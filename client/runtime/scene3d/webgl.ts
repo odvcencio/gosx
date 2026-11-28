@@ -8060,7 +8060,7 @@
     let prebuiltRigidBatchEpoch = 0;
     const meshColorVisibility = new Map();
     var rigidBatchSequence = 0;
-    var rigidShadowProgram = null;
+    var rigidShadowProgram: any = null;
     var rigidShadowProgramFailed = false;
     var rigidFrameDraws = 0;
     var rigidFrameInstances = 0;
@@ -9904,7 +9904,7 @@
     // drawInstancedShadowCasters draws every scene InstancedMesh that casts a shadow into the bound shadow map, through
     // the instanced depth program and the same retained transform streams the colour pass uploads. It draws all
     // instances (a culling kernel's survivors are a subset of them).
-    function drawInstancedShadowCasters(bundle, lightMatrix) {
+    function drawInstancedShadowCasters(bundle: any, lightMatrix: any) {
       const meshes = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
       let complete = true, bound = false;
       for (let i = 0; i < meshes.length; i++) {
@@ -9915,7 +9915,7 @@
         const geom = getInstancedGeometry(mesh);
         if (!geom || geom.vertexCount <= 0) continue;
         if (!rigidShadowProgram) {
-          /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ rigidShadowProgram = createSceneShadowProgram(gl, true);
+          rigidShadowProgram = createSceneShadowProgram(gl, true, false);
           if (!rigidShadowProgram || rigidShadowProgram.attributes.instanceMatrix < 0) { rigidShadowProgramFailed = true; continue; }
         }
         const ip = rigidShadowProgram;
@@ -9927,7 +9927,7 @@
         if (instanceCount <= 0) continue;
         gl.useProgram(ip.program); bound = true;
         gl.uniformMatrix4fv(ip.uniforms.lightViewProjection, false, lightMatrix);
-        const allowed = {};
+        const allowed: any = {};
         allowed[ip.attributes.position] = true;
         for (let c = 0; c < 4; c++) allowed[ip.attributes.instanceMatrix + c] = true;
         const positionCapacity = bindInstancedVertexAttribute(ip.attributes.position, geom.positions, 3, [0, 0, 0]);
