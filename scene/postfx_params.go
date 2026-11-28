@@ -2,8 +2,9 @@ package scene
 
 import (
 	"fmt"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -32,9 +33,8 @@ var postEffectPatchable = map[string][]string{
 // parameters SetPostEffectParamsCommand accepts.
 func PatchablePostEffectParams() map[string][]string {
 	out := make(map[string][]string, len(postEffectPatchable))
-	for kind, keys := range postEffectPatchable {
-		out[kind] = append([]string(nil), keys...)
-		sort.Strings(out[kind])
+	for _, kind := range slices.Sorted(maps.Keys(postEffectPatchable)) {
+		out[kind] = slices.Sorted(slices.Values(postEffectPatchable[kind]))
 	}
 	return out
 }
@@ -64,9 +64,10 @@ func SetPostEffectParamsCommand(patches []PostEffectPatch) (Command, error) {
 		if !ok {
 			return Command{}, fmt.Errorf("scene: post effect kind %q has no patchable parameters (patchable kinds: %s)", p.Kind, patchableKinds())
 		}
-		for key, value := range p.Params {
-			if !containsString(keys, key) {
-				return Command{}, fmt.Errorf("scene: post effect %q parameter %q is not patchable: it is unknown or would change shader text (patchable: %s)", p.Kind, key, strings.Join(sortedCopy(keys), ", "))
+		for _, key := range slices.Sorted(maps.Keys(p.Params)) {
+			value := p.Params[key]
+			if !slices.Contains(keys, key) {
+				return Command{}, fmt.Errorf("scene: post effect %q parameter %q is not patchable: it is unknown or would change shader text (patchable: %s)", p.Kind, key, strings.Join(slices.Sorted(slices.Values(keys)), ", "))
 			}
 			if math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 {
 				return Command{}, fmt.Errorf("scene: post effect %q parameter %q = %v: want a finite number above zero", p.Kind, key, value)
@@ -81,25 +82,5 @@ func SetPostEffectParamsCommand(patches []PostEffectPatch) (Command, error) {
 }
 
 func patchableKinds() string {
-	kinds := make([]string, 0, len(postEffectPatchable))
-	for kind := range postEffectPatchable {
-		kinds = append(kinds, kind)
-	}
-	sort.Strings(kinds)
-	return strings.Join(kinds, ", ")
-}
-
-func sortedCopy(in []string) []string {
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	return out
-}
-
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return strings.Join(slices.Sorted(maps.Keys(postEffectPatchable)), ", ")
 }
