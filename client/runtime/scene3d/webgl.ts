@@ -1416,6 +1416,29 @@
     return sceneMat4Multiply(proj, view);
   }
 
+  // An instanced caster's instances move its shadow without touching a mesh object: its count and its matrices
+  // (rewritten each frame by an instance stream) belong in the pass hash. Scenes with no instanced caster add 0.
+  function sceneShadowInstancedHash(instanced: any) {
+    var h = 0;
+    if (!instanced) return h;
+    for (var im = 0; im < instanced.length; im++) {
+      var ic = instanced[im];
+      if (!ic || !ic.castShadow || ic.viewCulled) continue;
+      var icount = sceneNumber(ic.instanceCount, sceneNumber(ic.count, 0));
+      var itf = ic._cachedTransforms || ic.transforms;
+      h += icount * 19.0 + im * 23.0;
+      if (itf) for (var iq = 0, ilen = Math.min(itf.length, icount * 16); iq < ilen; iq++) h += (itf[iq] || 0) * ((iq % 61) + 1);
+    }
+    return h;
+  }
+
+  // Scene InstancedMesh casters (static or stream-driven) are not mesh objects: the renderer's callback draws them as
+  // WebGPU does. It returns false while a caster could not draw yet (its depth program is still compiling): the pass
+  // is then not remembered, so the next frame draws it instead of being skipped as unchanged.
+  function sceneDrawInstancedShadowCasters(shadowResources: any, shadowState: any, bundle: any, lightMatrix: any) {
+    if (shadowState.drawInstancedMeshCasters && shadowState.drawInstancedMeshCasters(bundle, lightMatrix) === false) shadowResources._lastPassHash = null;
+  }
+
   // Computes a cheap change-detector hash for a shadow pass. When the
   // hash matches the last rendered pass for this light, the previously
   // drawn shadow map is still valid and the whole pass can be skipped.
@@ -1468,6 +1491,7 @@
       casterCount++;
     }
     h += casterCount * 17.0;
+    h += sceneShadowInstancedHash(opts.instancedMeshes);
     return h;
   }
 
@@ -1499,6 +1523,7 @@
       splitNear: shadowResources && typeof shadowResources.splitNear === "number" ? shadowResources.splitNear : 0,
       splitFar: shadowResources && typeof shadowResources.splitFar === "number" ? shadowResources.splitFar : 0,
       shadowSize: shadowResources && typeof shadowResources.size === "number" ? shadowResources.size : 0,
+      instancedMeshes: bundle.instancedMeshes,
     });
     if (shadowResources._lastPassHash === passHash) {
       return;
@@ -1594,6 +1619,8 @@
       }
       gl.drawArrays(gl.TRIANGLES, 0, count);
     }
+
+    sceneDrawInstancedShadowCasters(shadowResources, shadowState, bundle, lightMatrix);
 
     // Restore cull state.
     gl.cullFace(gl.BACK);
@@ -8557,7 +8584,7 @@
 
     // Persistent shadow pass state — reuses one GL buffer and one scratch
     // Float32Array across all objects and lights, grown as needed.
-    var shadowState = { buffer: gl.createBuffer(), scratch: null, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer };
+    var shadowState = { buffer: gl.createBuffer(), scratch: null, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer, drawInstancedMeshCasters: drawInstancedShadowCasters };
 
 	    // Pre-allocated scratch buffers for view/projection matrices (Fix 8).
 	    var scratchViewMatrix = new Float32Array(16);
@@ -9872,6 +9899,47 @@
       if (batch.motion) finishCrowdMotionBatch(batch, ip); else finishCrowdBatch(batch, ip);
       gl.useProgram(shadowProgram.program);
       return true;
+    }
+
+    // drawInstancedShadowCasters draws every scene InstancedMesh that casts a shadow into the bound shadow map, through
+    // the instanced depth program and the same retained transform streams the colour pass uploads. It draws all
+    // instances (a culling kernel's survivors are a subset of them).
+    function drawInstancedShadowCasters(bundle, lightMatrix) {
+      const meshes = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
+      let complete = true, bound = false;
+      for (let i = 0; i < meshes.length; i++) {
+        const mesh = meshes[i];
+        if (!mesh || !mesh.castShadow || mesh.viewCulled || !mesh.transforms || rigidShadowProgramFailed) continue;
+        let instanceCount = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0));
+        if (instanceCount <= 0) continue;
+        const geom = getInstancedGeometry(mesh);
+        if (!geom || geom.vertexCount <= 0) continue;
+        if (!rigidShadowProgram) {
+          /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ rigidShadowProgram = createSceneShadowProgram(gl, true);
+          if (!rigidShadowProgram || rigidShadowProgram.attributes.instanceMatrix < 0) { rigidShadowProgramFailed = true; continue; }
+        }
+        const ip = rigidShadowProgram;
+        if (!scenePBRPassReady(gl, ip)) { complete = false; continue; }
+        if (!mesh._cachedTransforms) mesh._cachedTransforms = scenePrepareInstancedTransforms(instancedStreamOwner(mesh, i), mesh.transforms);
+        const transformData = mesh._cachedTransforms;
+        if (!transformData) continue;
+        instanceCount = Math.min(instanceCount, sceneInstancedAttributeCapacity(transformData, 16));
+        if (instanceCount <= 0) continue;
+        gl.useProgram(ip.program); bound = true;
+        gl.uniformMatrix4fv(ip.uniforms.lightViewProjection, false, lightMatrix);
+        const allowed = {};
+        allowed[ip.attributes.position] = true;
+        for (let c = 0; c < 4; c++) allowed[ip.attributes.instanceMatrix + c] = true;
+        const positionCapacity = bindInstancedVertexAttribute(ip.attributes.position, geom.positions, 3, [0, 0, 0]);
+        if (positionCapacity <= 0) continue;
+        sceneDisableUnownedVertexAttribArrays(allowed);
+        gl.bindBuffer(gl.ARRAY_BUFFER, uploadInstancedStream(mesh, i, "transforms", transformData));
+        bindInstanceMatrixAttributes(ip.attributes.instanceMatrix);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, Math.min(geom.vertexCount, positionCapacity), instanceCount);
+        finishRigidBatchMatrices(ip.attributes);
+      }
+      if (bound) gl.useProgram(shadowProgram.program);
+      return complete;
     }
 
     function drawRigidPBRBatch(batch, bundle, mat, uploadFrameUniforms, frameRequest) {
