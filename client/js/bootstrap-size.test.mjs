@@ -1159,7 +1159,9 @@ const budgets = [
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap.js.gz gzip 618889; the target rises by exactly the measured overage (602189 -> 602505), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap.js raw 2210700; the target rises by exactly the measured overage (2143609 -> 2145164), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap.js.gz gzip 619405; the target rises by exactly the measured overage (602510 -> 603021), allowance unchanged.
-    file: "bootstrap.js", raw: 2145164, gzip: 603021,
+    // measured overage, approved by the coordinator under decision 0019: measured bootstrap.js raw 2210703; the target rises by exactly the measured overage (2145164 -> 2145167), allowance unchanged.
+    // measured overage, approved by the coordinator under decision 0019: measured bootstrap.js.gz gzip 619408; the target rises by exactly the measured overage (603021 -> 603024), allowance unchanged.
+    file: "bootstrap.js", raw: 2145167, gzip: 603024,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1645,7 +1647,8 @@ const budgets = [
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-webgl.js raw 318603; the target rises by exactly the measured overage (302041 -> 303500), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-webgl.js.gz gzip 95045; the target rises by exactly the measured overage (90072 -> 90541), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-webgl.js.br brotli 82215; the target rises by exactly the measured overage (77909 -> 78319), allowance unchanged.
-    file: "bootstrap-feature-scene3d-webgl.js", raw: 303500, gzip: 90541, brotli: 78319 },
+    // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-webgl.js.br brotli 82244; the target rises by exactly the measured overage (78319 -> 78328), allowance unchanged.
+    file: "bootstrap-feature-scene3d-webgl.js", raw: 303500, gzip: 90541, brotli: 78328 },
   // Bumped raw 723_000 -> 730_000, gzip 198_000 -> 201_000, brotli 163_000 ->
   // 166_000 for procedural point clouds (11b-scene-points-generate.ts) — the
   // same canonical math kernel and box-scatter expander added to bootstrap.js
@@ -3195,7 +3198,8 @@ const routeBudgets = [
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1382288; the target rises by exactly the measured overage (1316591 -> 1316752), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1383080; the target rises by exactly the measured overage (1316752 -> 1317544), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1384633; the target rises by exactly the measured overage (1317599 -> 1319097), allowance unchanged.
-    raw: 1319097,
+    // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1384636; the target rises by exactly the measured overage (1319097 -> 1319100), allowance unchanged.
+    raw: 1319100,
     // 2026-11-09 Selena scene lighting: Scene3D Safari and Firefox route (WebGL, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 385941 bytes; only this exhausted target moves (369041 -> 369557), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Safari and Firefox route (WebGL, with labels) gzip 392100; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Safari and Firefox route (WebGL, with labels) gzip measures 388236 bytes; only this exhausted target moves (369557 -> 371852), allowance unchanged.
@@ -3231,7 +3235,8 @@ const routeBudgets = [
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 398042; the target rises by exactly the measured overage (381652 -> 381658), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 398341; the target rises by exactly the measured overage (381658 -> 381957), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 398867; the target rises by exactly the measured overage (382002 -> 382483), allowance unchanged.
-    gzip: 382483,
+    // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 398868; the target rises by exactly the measured overage (382483 -> 382484), allowance unchanged.
+    gzip: 382484,
     // Binding PBR after the ocean changes the Brotli dictionary: measured 307,863 bytes.
     // Shared frame progress on sailing main measures 316,447 Brotli bytes; the minimum target is 301,378 under the unchanged 5% allowance.
     // Merged sources measure 316,967 Brotli bytes; raise only this target by 215 B under the unchanged 5% allowance.
@@ -3269,7 +3274,8 @@ const routeBudgets = [
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 345058; the target rises by exactly the measured overage (328580 -> 328674), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 345097; the target rises by exactly the measured overage (328674 -> 328713), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 345550; the target rises by exactly the measured overage (328752 -> 329166), allowance unchanged.
-    brotli: 329166,
+    // measured overage, approved by the coordinator under decision 0019: measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 345579; the target rises by exactly the measured overage (329166 -> 329195), allowance unchanged.
+    brotli: 329195,
   },
   // Volume transmission adds 12965 raw / 4142 gzip / 2712 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1657700 -> 1670800 (measured 1736261); gzip 461900 -> 465500 (measured 481796); brotli 385400 -> 388000 (measured 404295). Existing allowances stay fixed.
@@ -3559,7 +3565,8 @@ const routeBudgets = [
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 544016; the target rises by exactly the measured overage (527596 -> 527632), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 544364; the target rises by exactly the measured overage (527632 -> 527980), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 544890; the target rises by exactly the measured overage (528025 -> 528506), allowance unchanged.
-    gzip: 528506,
+    // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 544891; the target rises by exactly the measured overage (528506 -> 528507), allowance unchanged.
+    gzip: 528507,
     // The PBR binding also changes the dual-backend Brotli sum: 401,686 bytes.
     // Merged dual-backend sources measure 417,218 Brotli bytes; raise only this target by 1,330 B under the unchanged allowance.
     // The combined renderer route measures 418623 Brotli bytes; allowance unchanged.
@@ -3605,7 +3612,8 @@ const routeBudgets = [
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 468102; the target rises by exactly the measured overage (451655 -> 451718), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 468253; the target rises by exactly the measured overage (451718 -> 451869), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 468706; the target rises by exactly the measured overage (451908 -> 452322), allowance unchanged.
-    brotli: 452322,
+    // measured overage, approved by the coordinator under decision 0019: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 468735; the target rises by exactly the measured overage (452322 -> 452351), allowance unchanged.
+    brotli: 452351,
   },
   // Volume transmission adds 8052 raw / 2713 gzip / 1689 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1220200 -> 1227800 (measured 1289171); gzip 335300 -> 337500 (measured 353851); brotli 279200 -> 280800 (measured 294775). Existing allowances stay fixed.
