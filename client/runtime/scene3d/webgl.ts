@@ -5741,13 +5741,13 @@
   // Compile PBR vertex + fragment shaders and return a program object with
   // cached uniform locations. Returns null on compile/link failure so the
   // caller can fall back to the legacy renderer.
-  function createScenePBRProgram(gl, detail = false, variant: any = null) {
-    const warmed = detail || variant ? null : scenePBRTakeInitialProgram(gl, "base");
+  function createScenePBRProgram(gl, detail = false, variant: any = null, sheen = false) {
+    const warmed = detail || variant || sheen ? null : scenePBRTakeInitialProgram(gl, "base");
     if (warmed === false) return null;
     if (warmed) {
       return scenePBRFinalizeBaseProgram(gl, warmed);
     }
-    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE), "PBR shader");
+    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLSheenFragment(detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE, sheen)), "PBR shader");
     if (!compiled) return null;
     const { program, vertexShader, fragmentShader } = compiled;
 
@@ -6099,8 +6099,8 @@
   // Compile the skinned PBR vertex shader with the same PBR fragment shader.
   // Returns a program object with cached attribute/uniform locations including
   // the joint matrix array and skin flag, or null on failure.
-  function createScenePBRSkinnedProgram(gl, detail = false, variant: any = null) {
-    return scenePBRCreateProgramInfo(gl, variant ? variant.vertex(SCENE_PBR_SKINNED_VERTEX_SOURCE) : SCENE_PBR_SKINNED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE), "Skinned PBR shader", function(program: any) {
+  function createScenePBRSkinnedProgram(gl, detail = false, variant: any = null, sheen = false) {
+    return scenePBRCreateProgramInfo(gl, variant ? variant.vertex(SCENE_PBR_SKINNED_VERTEX_SOURCE) : SCENE_PBR_SKINNED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLSheenFragment(detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE, sheen)), "Skinned PBR shader", function(program: any) {
 
       // Cache attribute locations.
       var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights");
@@ -6150,13 +6150,13 @@
 
   // Compile the instanced PBR vertex shader with the shared PBR fragment shader.
   // Returns a program object with cached attribute/uniform locations, or null.
-  function createScenePBRInstancedProgram(gl, crowd = false, detail = false) {
-    var warmed = crowd && !detail ? scenePBRTakeInitialProgram(gl, "crowd") : null;
+  function createScenePBRInstancedProgram(gl, crowd = false, detail = false, sheen = false) {
+    var warmed = crowd && !detail && !sheen ? scenePBRTakeInitialProgram(gl, "crowd") : null;
     if (warmed === false) return null;
     if (warmed) {
       return scenePBRFinalizeInstancedProgram(gl, warmed, true);
     }
-    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
+    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLSheenFragment(detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE, sheen)), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
       return scenePBRFinalizeInstancedProgram(gl, {
         program: program,
         vertexShader: vertexShader,
@@ -6192,8 +6192,8 @@
 
   // Crowd-motion shaders join the shared parallel queue on first use.
   // @ts-ignore TS7006 -- this file is also parsed as JavaScript by the raw-source Scene3D tests.
-  function createScenePBRCrowdMotionProgram(gl, detail = false) {
-    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE), "Crowd motion PBR shader", function(program: any) {
+  function createScenePBRCrowdMotionProgram(gl, detail = false, sheen = false) {
+    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLSheenFragment(detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE, sheen)), "Crowd motion PBR shader", function(program: any) {
 
       var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights motionPrevPos motionPrevRot motionPrevScale tPrev motionNextPos motionNextRot motionNextScale tNext animState instanceColor");
       var uniforms = scenePBRCacheBaseUniforms(gl, program);
@@ -9944,9 +9944,8 @@
 
     function drawRigidPBRBatch(batch, bundle, mat, uploadFrameUniforms, frameRequest) {
       if (batch.motion) prepareCrowdMotionShaders();
-      const ip = mat && mat.detail
-        ? sceneWebGLDetailProgram(gl, detailResources, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced")
-        : batch.motion ? crowdMotionProgram : batch.atlas ? crowdProgram : ensureInstancedProgram();
+      const ip = sceneWebGLMaterialProgram(gl, detailResources, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced", mat)
+        || (batch.motion ? crowdMotionProgram : batch.atlas ? crowdProgram : ensureInstancedProgram());
       if (!scenePBRPassReady(gl, ip) || !batch.motion && ip.attributes.instanceMatrix < 0) return false;
       const obj = batch.objects[0];
       gl.useProgram(ip.program);
@@ -10139,8 +10138,8 @@
             uploadFrameUniformsForProgram(currentUniforms);
             lastMaterialIndex = -1;
           }
-        } else if (mat && mat.detail) {
-          var dp = sceneWebGLDetailProgram(gl, detailResources, isSkinned ? "skinned" : "base");
+        } else if (sceneWebGLNeedsVariant(mat)) {
+          var dp = sceneWebGLMaterialProgram(gl, detailResources, isSkinned ? "skinned" : "base", mat);
           if (!dp || !scenePBRProgramReady(gl, dp.program)) continue;
           if (currentProgram !== dp.program) {
             gl.useProgram(dp.program); currentProgram = dp.program;
@@ -10841,7 +10840,7 @@
         if (scenePBRObjectRenderPass(mesh, mat) !== renderPass) continue;
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
-        ip = surfaceIP || (mat && mat.detail ? sceneWebGLDetailProgram(gl, detailResources, "instanced") : ensureInstancedProgram());
+        ip = surfaceIP || sceneWebGLMaterialProgram(gl, detailResources, "instanced", mat) || ensureInstancedProgram();
         if (!ip) continue;
         gl.useProgram(ip.program); uploadInstancedFrame(ip);
         gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));

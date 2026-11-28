@@ -17,6 +17,8 @@
   if (typeof window !== "undefined" && window.__gosx_scene3d_api) {
     Object.assign(window.__gosx_scene3d_api, {
       sceneDetailVariantKey: typeof sceneDetailVariantKey === "function" ? sceneDetailVariantKey : undefined,
+      sceneMaterialShaderVariant: typeof sceneMaterialShaderVariant === "function" ? sceneMaterialShaderVariant : undefined,
+      sceneShaderSplice: typeof sceneShaderSplice === "function" ? sceneShaderSplice : undefined,
       sceneDetailUniformData: typeof sceneDetailUniformData === "function" ? sceneDetailUniformData : undefined,
       sceneDetailTextureRecords: typeof sceneDetailTextureRecords === "function" ? sceneDetailTextureRecords : undefined,
       sceneDetailShaderSource: typeof sceneDetailShaderSource === "function" ? sceneDetailShaderSource : undefined,

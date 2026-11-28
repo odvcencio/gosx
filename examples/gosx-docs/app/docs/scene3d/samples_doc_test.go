@@ -829,6 +829,16 @@ func sampleNativePreview(props scene.Props) error {
 	return session.WriteJSON(os.Stdout)
 }
 
+// sampleClothSheen mirrors scene3d/code-051.go.sample.
+func sampleClothSheen() (scene.StandardMaterial, scene.Environment) {
+	return scene.StandardMaterial{
+		Color:      "#7a1f2b",
+		Roughness:  0.8,
+		Sheen:      0.7,
+		SheenModel: scene.SheenModelCharlie,
+	}, scene.Environment{LightModel: "physical"}
+}
+
 func TestScene3DDocSamplesCompile(t *testing.T) {
 	// Taking the function values compiles every sample without running it.
 	guarded := []any{
@@ -839,6 +849,7 @@ func TestScene3DDocSamplesCompile(t *testing.T) {
 		sampleGeometry,
 		sampleMaterials,
 		sampleMaterialAnims,
+		sampleClothSheen,
 		sampleSelena,
 		sampleLights,
 		sampleShadowsAndPostFX,

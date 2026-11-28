@@ -225,18 +225,72 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 		full(glSrc.path, gl, "u_clearcoatRoughness", "clearcoatNormal").
 		assertAgrees("The coat lobe is real, but surfaceClearcoatRoughness is pinned at 0.04 and no coat normal exists.")
 
-	// Sheen: a view-angle rim, not the Charlie cloth lobe. gosxSheenLobe and
-	// gosxSheenAlbedo are the functions the sheen landing adds (future).
+	// Sheen with no model: the rim glow in the shared fragment shader. The
+	// cloth lobe lives only in the sheen variant (the GLSL_SHEEN_CHARLIE and
+	// WGSL_SHEEN_CHARLIE modules and their splice), so the shared shader must
+	// not name it. Each region is cut from the renderer's source set.
+	glShared := between(t, gl, "const SCENE_PBR_FRAGMENT_SOURCE = [", "].join(\"\\n\");")
+	gpuShared := between(t, gpu, "var WGSL_PBR_FRAGMENT = [", "].join(\"\\n\");")
+	glVariant := between(t, gl, "const GLSL_SHEEN_CHARLIE = `", "function sceneWebGLSheenFragment")
+	glSplice := between(t, gl, "function sceneWebGLSheenFragment", "\n}\n")
+	gpuVariant := between(t, gpu, "const WGSL_SHEEN_CHARLIE = `", "function sceneWebGPUSheenFragment")
+	gpuSplice := between(t, gpu, "function sceneWebGPUSheenFragment", "\n}\n")
+	for _, shared := range []struct{ name, text string }{{"the WebGL fragment shader", glShared}, {"the WebGPU fragment shader", gpuShared}} {
+		for _, name := range []string{"gosxSheenLobe", "gosxSheenAlbedo"} {
+			if strings.Contains(shared.text, name) {
+				t.Errorf("%s names %s: the cloth lobe belongs only to the sheen variant, so a material with no sheen model keeps the shader text it had", shared.name, name)
+			}
+		}
+	}
+	for _, name := range []string{"float gosxSheenLobe(", "float gosxSheenAlbedo("} {
+		if strings.Count(gl, name) != 1 {
+			t.Errorf("WebGL defines %s %d times, want once, in the variant", name, strings.Count(gl, name))
+		}
+	}
+	for _, name := range []string{"fn gosxSheenLobe(", "fn gosxSheenAlbedo("} {
+		if strings.Count(gpu, name) != 1 {
+			t.Errorf("WebGPU defines %s %d times, want once, in the variant", name, strings.Count(gpu, name))
+		}
+	}
 	lobeEvidenceFor(t, LobeSheen, BackendWebGPU).
-		core(gpuSrc.path, gpu, "surfaceSheen").
-		standIn(gpuSrc.path, gpu, "pow(1.0 - NoV, 3.0) * sheen").
-		full(gpuSrc.path, gpu, "gosxSheenLobe", "gosxSheenAlbedo").
-		assertAgrees("The shader adds albedo * (1 - NoV)^3 * sheen * 0.55 to the colour; no sheen colour, roughness or Charlie distribution exists.")
+		core("the WebGPU fragment shader", gpuShared, "surfaceSheen").
+		standIn("the WebGPU fragment shader", gpuShared, "pow(1.0 - NoV, 3.0) * sheen").
+		full("the WebGPU fragment shader", gpuShared, "gosxSheenLobe", "gosxSheenAlbedo").
+		assertAgrees("The shared shader adds albedo * (1 - NoV)^3 * sheen * 0.55 to the colour; no sheen colour, roughness or Charlie distribution exists in it.")
 	lobeEvidenceFor(t, LobeSheen, BackendWebGL).
-		core(glSrc.path, gl, "surfaceSheen").
-		standIn(glSrc.path, gl, "pow(1.0 - NoV, 3.0) * sheen").
-		full(glSrc.path, gl, "gosxSheenLobe", "gosxSheenAlbedo").
-		assertAgrees("The shader adds albedo * (1 - NoV)^3 * sheen * 0.55 to the colour; no sheen colour, roughness or Charlie distribution exists.")
+		core("the WebGL fragment shader", glShared, "surfaceSheen").
+		standIn("the WebGL fragment shader", glShared, "pow(1.0 - NoV, 3.0) * sheen").
+		full("the WebGL fragment shader", glShared, "gosxSheenLobe", "gosxSheenAlbedo").
+		assertAgrees("The shared shader adds albedo * (1 - NoV)^3 * sheen * 0.55 to the colour; no sheen colour, roughness or Charlie distribution exists in it.")
+
+	// Sheen model "charlie": the lobe and its albedo exist, and the legacy
+	// light model still falls back to the rim (the splice keeps that branch),
+	// so the reading stays approximate. sheenColor and sheenRoughness inputs
+	// (glTF's two) are the symbols a raise to exact would need (future).
+	for _, backend := range []struct {
+		backend      Backend
+		module, plug string
+		lobe         string
+		inputs       []string
+	}{
+		{BackendWebGPU, gpuVariant, gpuSplice, "fn gosxSheenLobe(", []string{"material.sheenColor", "material.sheenRoughness"}},
+		{BackendWebGL, glVariant, glSplice, "float gosxSheenLobe(", []string{"u_sheenColor", "u_sheenRoughness"}},
+	} {
+		both := backend.module + backend.plug
+		e := lobeEvidenceFor(t, LobeSheen, backend.backend).
+			core("the sheen variant", both, backend.lobe).
+			standIn("the sheen variant", both, "pow(1.0 - NoV, 3.0) * sheen").
+			full("the sheen variant", both, backend.inputs...)
+		e.assertLevelIs(SheenFidelityOf(SheenModelCharlie, backend.backend).Level,
+			"The variant adds the Charlie lobe and its albedo, but the legacy light model keeps the rim and no glTF sheen colour or roughness reaches the shader.")
+	}
+	for model, byBackend := range SheenFidelity {
+		for _, backend := range []Backend{BackendWebGPU, BackendWebGL} {
+			if byBackend[backend].Level == "" || byBackend[backend].Why == "" {
+				t.Errorf("SheenFidelity[%q][%s] has no label or no reason", model, backend)
+			}
+		}
+	}
 
 	// KHR specular: the factor, colour and both textures reach the dielectric
 	// F0 and F90 that direct light and image light share.
@@ -346,4 +400,39 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestSheenFidelityOfNamesTheModel pins the lookup a material's model makes.
+func TestSheenFidelityOfNamesTheModel(t *testing.T) {
+	for _, backend := range []Backend{BackendWebGPU, BackendWebGL} {
+		if got, want := SheenFidelityOf(SheenModelRim, backend), FidelityOf(LobeSheen, backend); got != want {
+			t.Errorf("the rim model on %s reads %v, want the lobe's own label %v", backend, got, want)
+		}
+		charlie := SheenFidelityOf(SheenModelCharlie, backend)
+		if charlie.Level != Approximate || !strings.Contains(charlie.Why, "Charlie") || charlie == SheenFidelityOf(SheenModelRim, backend) {
+			t.Errorf("the charlie model on %s must say it is the cloth lobe: %v", backend, charlie)
+		}
+		if got := SheenFidelityOf("velvet", backend).Level; got != Unsupported {
+			t.Errorf("an unknown model on %s reads %q, want unsupported", backend, got)
+		}
+	}
+	if got := SheenFidelityOf(SheenModelCharlie, BackendCanvas2D).Level; got != Unsupported {
+		t.Errorf("Canvas2D shades no material, got %q", got)
+	}
+}
+
+// between cuts the text from the first start to the first end after it. It
+// fails the test when either marker is missing, so a renamed source region
+// cannot make a reading pass on empty text.
+func between(t *testing.T, text, start, end string) string {
+	t.Helper()
+	i := strings.Index(text, start)
+	if i < 0 {
+		t.Fatalf("the renderer source has no %q", start)
+	}
+	j := strings.Index(text[i:], end)
+	if j < 0 {
+		t.Fatalf("the renderer source has no %q after %q", end, start)
+	}
+	return text[i : i+j]
 }

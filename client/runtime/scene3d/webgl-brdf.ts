@@ -96,3 +96,62 @@ vec3 gosxImageLight(vec3 N, vec3 V, float NoV, vec3 albedo, float metalness, flo
 }
 #endif
 `;
+
+// Cloth sheen, the "charlie" SheenModel: the lobe is Estevez and Kulla's
+// Charlie distribution (2017) with a visibility term that falls as
+// 1 / (4 (NoL + NoV - NoL NoV)), capped at 1. gosxSheenAlbedo is that lobe's
+// directional albedo E(NoV, roughness), integrated over the hemisphere and
+// fitted as exp of a polynomial (4 by 4); it stays at or under 0.94 for
+// roughness 0.35 to 1, the range the caller clamps to, and agrees with the
+// integral within 2 percent where E is 0.05 or more (scene3d-sheen-variant.test.js
+// integrates it again and compares). The base layer gives up max(sheenColor) * E.
+// The WGSL module is its twin; keep their maths identical.
+const GLSL_SHEEN_CHARLIE = `
+float gosxSheenLobe(float NoH, float NoV, float NoL, float roughness) {
+    float alpha = roughness * roughness;
+    float d = (2.0 + 1.0 / alpha) * pow(max(1.0 - NoH * NoH, 0.0078125), 0.5 / alpha) / (2.0 * PI);
+    return d * clamp(0.25 / max(NoL + NoV - NoL * NoV, 0.0001), 0.0, 1.0);
+}
+float gosxSheenAlbedo(float NoV, float roughness) {
+    float r = clamp(roughness, 0.35, 1.0);
+    float n = clamp(NoV, 0.0, 1.0);
+    float c0 = ((((0.9691172 * r - 3.659495) * r + 5.689771) * r - 4.607713) * r + 1.005121);
+    float c1 = ((((-9.734173 * r + 30.49848) * r - 36.6336) * r + 21.08823) * r - 6.474511);
+    float c2 = ((((-7.939273 * r + 40.25434) * r - 71.97118) * r + 56.3489) * r - 17.11583);
+    float c3 = ((((5.093631 * r - 46.71303) * r + 103.5751) * r - 89.78237) * r + 28.89109);
+    float c4 = ((((-10.63355 * r + 55.52074) * r - 100.2445) * r + 78.18918) * r - 23.57432);
+    return exp((((c4 * n + c3) * n + c2) * n + c1) * n + c0);
+}
+`;
+
+// sceneWebGLSheenFragment turns the shared PBR fragment into the cloth-sheen
+// variant. The physical light model lights the lobe from its lights and sky;
+// the legacy light model keeps the rim glow, because its ambient is not
+// radiance. With sheen false the source comes back unchanged.
+function sceneWebGLSheenFragment(source = "", sheen = false) {
+  if (!sheen) return source;
+  const lit = "max(sheenColor.x, max(sheenColor.y, sheenColor.z))";
+  // The build's shader packer leaves the literal arguments of a call named
+  // .replace as they are, because they are anchors into shader text it would
+  // otherwise re-indent and rename; each edit is written as such a call.
+  const edit = { replace: function(anchor: string, text: string) { return [anchor, text]; } };
+  return sceneShaderSplice(source, [
+    edit.replace("void main() {", GLSL_SHEEN_CHARLIE + "void main() {"),
+    edit.replace("    GosxLayer gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);",
+      "    GosxLayer gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);\n" +
+      "    vec3 sheenColor = u_lightModel == 1 ? albedo * clamp(surfaceSheen, 0.0, 1.0) : vec3(0.0); float sheenRough = clamp(roughness, 0.35, 1.0); vec3 sheenLo = vec3(0.0);"),
+    edit.replace("        Lo += brdf * radiance * NdotL * shadow;",
+      "        Lo += brdf * radiance * NdotL * shadow;\n" +
+      "        if (" + lit + " > 0.0) sheenLo += sheenColor * gosxSheenLobe(max(dot(N, normalize(V + L)), 0.0), NoV, NdotL, sheenRough) * radiance * NdotL * shadow;"),
+    // The rim glow's own lines stay as the else branch.
+    edit.replace("    if (sheen > 0.0001) {",
+      "    if (u_lightModel == 1 && sheen > 0.0001) {\n" +
+      "        vec3 sheenSky = indirectLight;\n" +
+      "#if GOSX_HDR_IBL\n" +
+      "        if (u_hasIBL) sheenSky += texture(u_iblIrradiance, rotateEnvY(N, u_envRotation)).rgb * u_envIntensity;\n" +
+      "#endif\n" +
+      "        float sheenE = gosxSheenAlbedo(NoV, sheenRough);\n" +
+      "        color = (color - emission) * (1.0 - " + lit + " * sheenE) + emission + sheenLo + sheenSky * sheenColor * sheenE * ambientOcclusion;\n" +
+      "    } else if (sheen > 0.0001) {"),
+  ], "sheen-charlie");
+}

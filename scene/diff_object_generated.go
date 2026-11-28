@@ -107,6 +107,7 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"Transmission", reflect.TypeFor[float64](), "json:\"transmission,omitempty\""},
 		{"Thickness", reflect.TypeFor[float64](), "json:\"thickness,omitempty\""},
 		{"ThicknessMap", reflect.TypeFor[string](), "json:\"thicknessMap,omitempty\""},
+		{"SheenModel", reflect.TypeFor[string](), "json:\"sheenModel,omitempty\""},
 		{"SpecularAA", reflect.TypeFor[*GeometricSpecularAA](), "json:\"specularAA,omitempty\""},
 		{"AttenuationDistance", reflect.TypeFor[float64](), "json:\"attenuationDistance,omitempty\""},
 		{"AttenuationColor", reflect.TypeFor[*[3]float64](), "json:\"attenuationColor,omitempty\""},
@@ -513,6 +514,9 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 		return false
 	}
 	if a.ThicknessMap != b.ThicknessMap {
+		return false
+	}
+	if a.SheenModel != b.SheenModel {
 		return false
 	}
 	if a.SpecularAA != nil || b.SpecularAA != nil {

@@ -43,3 +43,16 @@ func TestShaderIndentationLeavesTextPatchedOceanShadersAlone(t *testing.T) {
 		t.Errorf("another shader must still be compacted: %s", got)
 	}
 }
+
+// The cloth sheen variant edits three base shader lines by their text, so
+// compaction must leave them as authored.
+func TestCompactShaderSourceKeepsSheenSpliceAnchors(t *testing.T) {
+	var lines []string
+	for _, anchor := range shaderSpliceAnchors {
+		lines = append(lines, "  \"    "+anchor+"\",")
+	}
+	source := "const SCENE_PBR_FRAGMENT_SOURCE = [\n" + strings.Join(lines, "\n") + "\n].join(\"\\n\");\n"
+	if got := compactShaderIndentation(source); got != source {
+		t.Fatalf("a splice anchor changed:\n%s", got)
+	}
+}

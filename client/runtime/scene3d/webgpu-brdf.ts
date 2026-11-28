@@ -180,3 +180,52 @@ fn gosxImageLight(N: vec3f, V: vec3f, NoV: f32, albedo: vec3f, metalness: f32, r
     return gosxCoatOver(lit, textureSampleLevel(iblRadiance, iblSampler, Rr, layer.coatRoughness * maxLod).rgb, NoV, layer);
 }
 `;
+
+// Cloth sheen, the "charlie" SheenModel: the WGSL twin of GLSL_SHEEN_CHARLIE,
+// the GLSL module of the WebGL2 renderer. Keep their maths identical.
+const WGSL_SHEEN_CHARLIE = `
+fn gosxSheenLobe(NoH: f32, NoV: f32, NoL: f32, roughness: f32) -> f32 {
+    let alpha = roughness * roughness;
+    let d = (2.0 + 1.0 / alpha) * pow(max(1.0 - NoH * NoH, 0.0078125), 0.5 / alpha) / (2.0 * PI);
+    return d * clamp(0.25 / max(NoL + NoV - NoL * NoV, 0.0001), 0.0, 1.0);
+}
+fn gosxSheenAlbedo(NoV: f32, roughness: f32) -> f32 {
+    let r = clamp(roughness, 0.35, 1.0);
+    let n = clamp(NoV, 0.0, 1.0);
+    let c0 = ((((0.9691172 * r - 3.659495) * r + 5.689771) * r - 4.607713) * r + 1.005121);
+    let c1 = ((((-9.734173 * r + 30.49848) * r - 36.6336) * r + 21.08823) * r - 6.474511);
+    let c2 = ((((-7.939273 * r + 40.25434) * r - 71.97118) * r + 56.3489) * r - 17.11583);
+    let c3 = ((((5.093631 * r - 46.71303) * r + 103.5751) * r - 89.78237) * r + 28.89109);
+    let c4 = ((((-10.63355 * r + 55.52074) * r - 100.2445) * r + 78.18918) * r - 23.57432);
+    return exp((((c4 * n + c3) * n + c2) * n + c1) * n + c0);
+}
+`;
+
+// sceneWebGPUSheenFragment turns the shared PBR fragment into the cloth-sheen
+// variant, as sceneWebGLSheenFragment does for WebGL2. With sheen false the
+// source comes back unchanged.
+function sceneWebGPUSheenFragment(source: string, sheen: boolean) {
+  if (!sheen) return source;
+  const lit = "max(sheenColor.x, max(sheenColor.y, sheenColor.z))";
+  // The build's shader packer leaves the literal arguments of a call named
+  // .replace as they are, because they are anchors into shader text it would
+  // otherwise re-indent and rename; each edit is written as such a call.
+  const edit = { replace: function(anchor: string, text: string) { return [anchor, text]; } };
+  return sceneShaderSplice(source, [
+    edit.replace("fn gosxPBRColor(in: VertexOutput) -> vec4f {", WGSL_SHEEN_CHARLIE + "fn gosxPBRColor(in: VertexOutput) -> vec4f {"),
+    edit.replace("    let gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);",
+      "    let gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);\n" +
+      "    let sheenColor = albedo * clamp(surfaceSheen, 0.0, 1.0) * select(0.0, 1.0, env.lightModel == 1u); let sheenRough = clamp(roughness, 0.35, 1.0); var sheenLo = vec3f(0.0);"),
+    edit.replace("        Lo = Lo + lit.color * radiance * NdotL * shadowAtten;",
+      "        Lo = Lo + lit.color * radiance * NdotL * shadowAtten;\n" +
+      "        if (" + lit + " > 0.0) { sheenLo = sheenLo + sheenColor * gosxSheenLobe(max(dot(N, normalize(V + L)), 0.0), NoV, NdotL, sheenRough) * radiance * NdotL * shadowAtten; }"),
+    // The rim glow's own lines stay as the else branch.
+    edit.replace("    if (sheen > 0.0001) {",
+      "    if (env.lightModel == 1u && sheen > 0.0001) {\n" +
+      "        var sheenSky = indirectLight;\n" +
+      "        if (env.hasIBL != 0u) { sheenSky = sheenSky + textureSampleLevel(iblIrradiance, iblSampler, rotateEnvY(N, env.envRotation), 0.0).rgb * env.envIntensity; }\n" +
+      "        let sheenE = gosxSheenAlbedo(NoV, sheenRough);\n" +
+      "        color = (color - emission) * (1.0 - " + lit + " * sheenE) + emission + sheenLo + sheenSky * sheenColor * sheenE * ambientOcclusion;\n" +
+      "    } else if (sheen > 0.0001) {"),
+  ], "sheen-charlie");
+}

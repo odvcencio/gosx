@@ -648,10 +648,18 @@
   // edit a descriptor or tint in place without replacing the containing object.
   const sceneObjectMaterialProfiles = new WeakMap();
   const sceneSharedMaterialProfiles = new Map();
+  // StandardMaterial.SheenModel: "" keeps the rim glow, "charlie" lights sheen
+  // as a cloth lobe. The Go side rejects any other value by name
+  // (IR.Validate); an unknown value that reaches here reads as "" so a stale
+  // scene still draws.
+  function sceneNormalizeSheenModel(value) {
+    return typeof value === "string" && value.trim() === "charlie" ? "charlie" : "";
+  }
+
   const sceneObjectMaterialInputKeys = [
     "detail", "materialKind", "opacity", "color", "texture", "wireframe", "unlit", "alphaCutoff", "blendMode",
     "emissive", "emissiveColor", "normalScale", "normalUVScale", "occlusionStrength", "occlusionTexCoord", "emissiveTexCoord", "roughness", "metalness", "ior", "specularIntensity", "specularColor",
-    "clearcoat", "sheen", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "transmission", "iridescence", "anisotropy", "lineDash",
+    "clearcoat", "sheen", "sheenModel", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "transmission", "iridescence", "anisotropy", "lineDash",
     "dashSize", "gapSize", "customVertex", "customFragment", "customVertexWGSL",
     "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout",
     "shaderSource", "shaderSourceFiles", "normalMap", "roughnessMap", "metalnessMap",
@@ -754,6 +762,7 @@
       specularColor: sceneNormalizeMaterialSpecularColor(object && object.specularColor, null),
       clearcoat: sceneNumberOrCSSVar(object && object.clearcoat, 0),
       sheen: sceneNumberOrCSSVar(object && object.sheen, 0),
+      sheenModel: sceneNormalizeSheenModel(object && object.sheenModel),
       transmission: sceneNumberOrCSSVar(object && object.transmission, 0),
       thickness: Math.max(0, sceneNumber(object && object.thickness, 0)),
       thicknessMap: object && typeof object.thicknessMap === "string" ? object.thicknessMap.trim() : "",
@@ -873,6 +882,7 @@
       sceneCSSVarReference(profile && profile.specularColor) ? String(profile.specularColor).trim() : JSON.stringify(sceneNormalizeMaterialSpecularColor(profile && profile.specularColor, null)),
       sceneCSSVarReference(profile && profile.clearcoat) ? String(profile.clearcoat).trim() : sceneNumber(profile && profile.clearcoat, 0).toFixed(3),
       sceneCSSVarReference(profile && profile.sheen) ? String(profile.sheen).trim() : sceneNumber(profile && profile.sheen, 0).toFixed(3),
+      sceneNormalizeSheenModel(profile && profile.sheenModel),
       String(sceneNumber(profile && profile.thickness, 0)),
       String(profile && profile.thicknessMap || ""),
       JSON.stringify(profile && profile.specularAA || null),

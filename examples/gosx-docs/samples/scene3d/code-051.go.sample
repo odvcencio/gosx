@@ -1,0 +1,13 @@
+// Velvet that catches the light at its edges: opt in to the cloth lobe.
+// Sheen sets how strong the lobe is, the base colour tints it, and the
+// surface roughness sets how wide it is (cloth reads best from 0.5 to 0.9).
+scene.StandardMaterial{
+	Color:      "#7a1f2b",
+	Roughness:  0.8,
+	Sheen:      0.7,
+	SheenModel: scene.SheenModelCharlie, // "" keeps the view-angle rim glow
+}
+
+// The lobe is lit by the scene's lights and sky under the physical light
+// model. The legacy model keeps the rim glow whatever the material says.
+scene.Environment{LightModel: "physical"}

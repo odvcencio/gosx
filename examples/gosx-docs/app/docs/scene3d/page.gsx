@@ -498,6 +498,25 @@ func Page() Node {
 				is the PBR material. It uses the roughness and metalness workflow, plus five extended lobes: clearcoat, sheen, transmission, iridescence, and anisotropy. Each lobe is one scalar in the range 0 to 1. Anisotropy is the exception: it runs from -1 to 1, and the sign selects the tangent or the bitangent direction.
 			</p>
 			{CodeBlock("go", data.sample011)}
+			<h3>Cloth sheen</h3>
+			{CodeBlock("go", data.sample052)}
+			<p>
+				<span class="inline-code">SheenModel</span>
+				picks how a material's
+				<span class="inline-code">Sheen</span>
+				is lit. Leave it empty and sheen is a glow at the edge of the shape, as it has always been: no page changes its look when you update GoSX. Set it to
+				<span class="inline-code">scene.SheenModelCharlie</span>
+				and sheen becomes a cloth lobe (the Charlie distribution with a visibility term). The base colour tints it, the surface roughness sets its width, and the base layer gives up the energy the lobe takes, so a bright sheen never makes the cloth brighter than the light that falls on it. The lobe is lit by the scene's lights and sky under
+				<span class="inline-code">LightModel: "physical"</span>
+				; under the legacy light model a material that names the lobe keeps the glow. The roughness the lobe reads is clamped to 0.35 and above, the range where its energy stays under 1.
+			</p>
+			<p>
+				A material that names the model compiles its own shader program, on the first frame that draws it, so a scene that never names the model compiles nothing extra. Each kind of mesh a scene draws with cloth (a plain mesh, a skinned mesh, an instanced mesh, a crowd) adds one program. The glTF sheen colour and sheen roughness are not read: the tint is the base colour and the roughness is the surface's. The fidelity label depends on the model, so ask
+				<span class="inline-code">capability.SheenFidelityOf(model, backend)</span>
+				for the label of the model a material names; the glow and the lobe are both approximate, and the label says why. An unknown model fails
+				<span class="inline-code">IR.Validate</span>
+				by name.
+			</p>
 			<h3>Style presets</h3>
 			<p>
 				Five presets share the

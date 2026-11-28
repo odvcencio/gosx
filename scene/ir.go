@@ -148,6 +148,7 @@ type IRMaterial struct {
 	Transmission         float64                      `json:"transmission,omitempty"`
 	Thickness            float64                      `json:"thickness,omitempty"`
 	ThicknessMap         string                       `json:"thicknessMap,omitempty"`
+	SheenModel           string                       `json:"sheenModel,omitempty"`
 	SpecularAA           *GeometricSpecularAA         `json:"specularAA,omitempty"`
 	AttenuationDistance  float64                      `json:"attenuationDistance,omitempty"`
 	AttenuationColor     *[3]float64                  `json:"attenuationColor,omitempty"`
@@ -201,6 +202,7 @@ type IRMaterialVariant struct {
 	Transmission         float64                    `json:"transmission,omitempty"`
 	Thickness            float64                    `json:"thickness,omitempty"`
 	ThicknessMap         string                     `json:"thicknessMap,omitempty"`
+	SheenModel           string                     `json:"sheenModel,omitempty"`
 	SpecularAA           *GeometricSpecularAA       `json:"specularAA,omitempty"`
 	AttenuationDistance  float64                    `json:"attenuationDistance,omitempty"`
 	AttenuationColor     *[3]float64                `json:"attenuationColor,omitempty"`
@@ -552,6 +554,9 @@ func (ir *IR) Validate() error {
 		if problem := validateIRAlphaCutoff(fmt.Sprintf("materials[%d].alphaCutoff", i), material.AlphaCutoff); problem != "" {
 			problems = append(problems, problem)
 		}
+		if problem := validateIRSheenModel(fmt.Sprintf("materials[%d].sheenModel", i), material.SheenModel); problem != "" {
+			problems = append(problems, problem)
+		}
 		variantNames := make([]string, 0, len(material.Variants))
 		//gosx:allow map-range names are sorted on the next lines
 		for name := range material.Variants {
@@ -562,6 +567,9 @@ func (ir *IR) Validate() error {
 			variant := material.Variants[name]
 			path := fmt.Sprintf("materials[%d].variants[%q].alphaCutoff", i, name)
 			if problem := validateIRAlphaCutoff(path, variant.AlphaCutoff); problem != "" {
+				problems = append(problems, problem)
+			}
+			if problem := validateIRSheenModel(fmt.Sprintf("materials[%d].variants[%q].sheenModel", i, name), variant.SheenModel); problem != "" {
 				problems = append(problems, problem)
 			}
 		}
@@ -678,6 +686,17 @@ func validateIRLight(index int, light IRLight) []string {
 		}
 	}
 	return problems
+}
+
+// validateIRSheenModel accepts the empty model (the rim glow) and
+// SheenModelCharlie. It names the field and the rejected value, so a typo
+// fails here and never reaches a shader as a silent fallback.
+func validateIRSheenModel(path, model string) string {
+	switch model {
+	case "", SheenModelCharlie:
+		return ""
+	}
+	return fmt.Sprintf("%s %q is not a sheen model; use \"\" or %q", path, model, SheenModelCharlie)
 }
 
 func validateIRAlphaCutoff(path string, cutoff AlphaCutoff) string {
@@ -1142,6 +1161,7 @@ func materialFromObjectIR(object ObjectIR) IRMaterial {
 		Transmission:         object.Transmission,
 		Thickness:            object.Thickness,
 		ThicknessMap:         object.ThicknessMap,
+		SheenModel:           object.SheenModel,
 		SpecularAA:           copySpecularAA(object.SpecularAA),
 		AttenuationDistance:  object.AttenuationDistance,
 		AttenuationColor:     copySpecularColor(object.AttenuationColor),
@@ -1193,6 +1213,7 @@ func materialFromInstancedIR(mesh InstancedMeshIR) IRMaterial {
 		Transmission:         mesh.Transmission,
 		Thickness:            mesh.Thickness,
 		ThicknessMap:         mesh.ThicknessMap,
+		SheenModel:           mesh.SheenModel,
 		SpecularAA:           copySpecularAA(mesh.SpecularAA),
 		AttenuationDistance:  mesh.AttenuationDistance,
 		AttenuationColor:     copySpecularColor(mesh.AttenuationColor),

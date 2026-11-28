@@ -182,3 +182,22 @@ func TestCompiledSelenaVertexTextureLayoutReachesSceneIR(t *testing.T) {
 		})
 	}
 }
+
+func TestSelenaClothLibraryCompiles(t *testing.T) {
+	source := SelenaClothSource + `
+material WeaveProbe {
+ surface(geo) -> color {
+  let s = gsxClothWeave(geo.uv, vec2f(400.0, 400.0), 0.2)
+  return vec3f(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5, 1.0)
+ }
+}`
+	material, _, err := CompileSelenaMaterial([]byte(source), SelenaMaterialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range []struct{ body, derivative string }{{material.FragmentWGSL, "fwidth("}, {material.FragmentGLSL, "fwidth("}} {
+		if !strings.Contains(pair.body, pair.derivative) || !strings.Contains(pair.body, "smoothstep(") {
+			t.Fatal("the weave lost its pixel-footprint fade")
+		}
+	}
+}

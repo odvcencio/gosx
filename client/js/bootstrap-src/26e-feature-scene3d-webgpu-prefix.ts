@@ -30,6 +30,8 @@
   var sceneSpecularBloomRequested = sceneApi.sceneSpecularBloomRequested;
   var sceneSpecularBloomEffects = sceneApi.sceneSpecularBloomEffects;
   var sceneDetailVariantKey = sceneApi.sceneDetailVariantKey;
+  var sceneMaterialShaderVariant = sceneApi.sceneMaterialShaderVariant;
+  var sceneShaderSplice = sceneApi.sceneShaderSplice;
   var sceneDetailUniformData = sceneApi.sceneDetailUniformData;
   var sceneDetailTextureRecords = sceneApi.sceneDetailTextureRecords;
   var sceneDetailShaderSource = sceneApi.sceneDetailShaderSource;

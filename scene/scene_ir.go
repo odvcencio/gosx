@@ -283,6 +283,7 @@ type ObjectIR struct {
 	Transmission        float64              `json:"transmission,omitempty"`
 	Thickness           float64              `json:"thickness,omitempty"`
 	ThicknessMap        string               `json:"thicknessMap,omitempty"`
+	SheenModel          string               `json:"sheenModel,omitempty"`
 	SpecularAA          *GeometricSpecularAA `json:"specularAA,omitempty"`
 	AttenuationDistance float64              `json:"attenuationDistance,omitempty"`
 	AttenuationColor    *[3]float64          `json:"attenuationColor,omitempty"`
@@ -717,6 +718,7 @@ type InstancedMeshIR struct {
 	Transmission         float64                    `json:"transmission,omitempty"`
 	Thickness            float64                    `json:"thickness,omitempty"`
 	ThicknessMap         string                     `json:"thicknessMap,omitempty"`
+	SheenModel           string                     `json:"sheenModel,omitempty"`
 	SpecularAA           *GeometricSpecularAA       `json:"specularAA,omitempty"`
 	AttenuationDistance  float64                    `json:"attenuationDistance,omitempty"`
 	AttenuationColor     *[3]float64                `json:"attenuationColor,omitempty"`
@@ -2223,6 +2225,7 @@ func (item ObjectIR) legacyProps() map[string]any {
 	setNumeric(record, "transmission", item.Transmission)
 	setNumeric(record, "thickness", item.Thickness)
 	setString(record, "thicknessMap", item.ThicknessMap)
+	setString(record, "sheenModel", item.SheenModel)
 	if item.SpecularAA != nil {
 		record["specularAA"] = copySpecularAA(item.SpecularAA)
 	}
@@ -2343,6 +2346,7 @@ func (item ModelIR) legacyProps() map[string]any {
 	setNumeric(record, "transmission", item.Transmission)
 	setNumeric(record, "thickness", item.Thickness)
 	setString(record, "thicknessMap", item.ThicknessMap)
+	setString(record, "sheenModel", item.SheenModel)
 	if item.SpecularAA != nil {
 		record["specularAA"] = copySpecularAA(item.SpecularAA)
 	}
@@ -2584,6 +2588,7 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setNumeric(record, "transmission", item.Transmission)
 	setNumeric(record, "thickness", item.Thickness)
 	setString(record, "thicknessMap", item.ThicknessMap)
+	setString(record, "sheenModel", item.SheenModel)
 	if item.SpecularAA != nil {
 		record["specularAA"] = copySpecularAA(item.SpecularAA)
 	}

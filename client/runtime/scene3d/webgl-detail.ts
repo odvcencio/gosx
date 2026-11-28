@@ -6,20 +6,41 @@ function sceneWebGLDetailFragment(source = "", detail = false) {
     albedo = detailResult.albedo; N = detailResult.normal; roughness = detailResult.roughness;
     vec3 V = normalize(u_cameraPosition - v_worldPosition);`);
 }
-function sceneWebGLDetailProgram(gl = Object.create(null), resources = Object.create(null), kind = "base") {
-  const key = sceneDetailVariantKey(kind, true);
+// sceneWebGLVariantProgram returns the PBR program of one kind ("base",
+// "skinned", "instanced", "crowd" or "motion") compiled with the detail atlas,
+// the cloth-sheen lobe or both. Programs compile on first use and are cached
+// by kind and variant, so a scene pays only for the variants it draws.
+function sceneWebGLVariantProgram(gl = Object.create(null), resources = Object.create(null), kind = "base", detail = true, sheen = false) {
+  const key = sceneDetailVariantKey(kind, detail) + (sheen ? "+sheen-charlie" : "");
   if (resources.programs.has(key)) return resources.programs.get(key);
   const factories: Record<string, () => any> = {
-    base: function() { return createScenePBRProgram(gl, true); },
-    skinned: function() { return createScenePBRSkinnedProgram(gl, true); },
-    instanced: function() { return createScenePBRInstancedProgram(gl, false, true); },
-    crowd: function() { return createScenePBRInstancedProgram(gl, true, true); },
-    motion: function() { return createScenePBRCrowdMotionProgram(gl, true); },
+    base: function() { return createScenePBRProgram(gl, detail, null, sheen); },
+    skinned: function() { return createScenePBRSkinnedProgram(gl, detail, null, sheen); },
+    instanced: function() { return createScenePBRInstancedProgram(gl, false, detail, sheen); },
+    crowd: function() { return createScenePBRInstancedProgram(gl, true, detail, sheen); },
+    motion: function() { return createScenePBRCrowdMotionProgram(gl, detail, sheen); },
   };
   const program = factories[kind]();
-  if (program) Object.assign(program.uniforms, { detail: gl.getUniformLocation(program.program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(program.program, "u_detailAtlas") });
+  if (program && detail) Object.assign(program.uniforms, { detail: gl.getUniformLocation(program.program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(program.program, "u_detailAtlas") });
   resources.programs.set(key, program);
   return program;
+}
+function sceneWebGLDetailProgram(gl = Object.create(null), resources = Object.create(null), kind = "base") {
+  return sceneWebGLVariantProgram(gl, resources, kind, true, false);
+}
+// sceneWebGLMaterialProgram is the one place WebGL chooses a material's
+// compile-time program variant: the program of this kind that the material
+// needs for its detail atlas and its shader variant (sceneMaterialShaderVariant),
+// or null when it needs neither and the caller keeps its shared program.
+// A later variant, such as a clear coat, adds a key to
+// sceneMaterialShaderVariant and one rewrite beside sceneWebGLSheenFragment.
+function sceneWebGLNeedsVariant(material: any) {
+  return Boolean(material && material.detail) || sceneMaterialShaderVariant(material) !== "";
+}
+function sceneWebGLMaterialProgram(gl: any, resources: any, kind: string, material: any) {
+  const detail = Boolean(material && material.detail), variant = sceneMaterialShaderVariant(material);
+  if (!detail && !variant) return null;
+  return sceneWebGLVariantProgram(gl, resources, kind, detail, variant === "sheen-charlie");
 }
 function sceneWebGLDetailBakeResources(gl = Object.create(null), resources = Object.create(null)) {
   if (resources.bake) return resources.bake;

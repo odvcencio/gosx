@@ -175,6 +175,15 @@ reads one. Selena's
 [interop page](https://github.com/M31-Labs/selena/blob/main/docs/standard-material-interop.md)
 lists every field and rule.
 
+A woven look needs no texture: prepend `scene.SelenaClothSource` to the
+material source, then add the slope `gsxClothWeave(geo.uv, threads, depth)`
+returns to the slopes the material bends its normal by. `threads` is the thread
+count along `u` and `v`; `depth` of 0.1 to 0.3 reads as knit. The weave fades
+out where a thread is narrower than about three pixels, so it never shimmers at
+a distance, and it changes no colour. It uses screen derivatives, so call it
+before any divergent control flow, in the fragment stage only. For the sheen of
+cloth, set `StandardMaterial.SheenModel` (see the Scene3D page).
+
 | `geo` field | Meaning |
 |---|---|
 | `geo.worldPos`, `geo.worldNormal` | World position and the unit geometric normal. |

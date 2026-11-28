@@ -1706,6 +1706,10 @@ type TorusKnotGeometry struct {
 	TubularSegments int
 }
 
+// SheenModelCharlie is the StandardMaterial.SheenModel value that lights sheen
+// as a cloth lobe. The empty string keeps the rim glow.
+const SheenModelCharlie = "charlie"
+
 type FlatMaterial MaterialStyle
 type GhostMaterial MaterialStyle
 type GlassMaterial MaterialStyle
@@ -1714,13 +1718,18 @@ type MatteMaterial MaterialStyle
 
 // StandardMaterial is a PBR material using the roughness/metalness workflow.
 type StandardMaterial struct {
-	Detail       *Detail
-	Color        string
-	Texture      string
-	Roughness    float64
-	Metalness    float64
-	Clearcoat    float64
-	Sheen        float64
+	Detail    *Detail
+	Color     string
+	Texture   string
+	Roughness float64
+	Metalness float64
+	Clearcoat float64
+	Sheen     float64
+	// SheenModel picks how Sheen is lit. "" keeps the view-angle rim glow.
+	// "charlie" lights Sheen as a cloth lobe (the Charlie distribution with
+	// Neubelt's visibility term), tinted by the base colour and scaled by
+	// the lobe's directional albedo. Any other value is rejected by IR.Validate.
+	SheenModel   string
 	Transmission float64
 	// Thickness is the refraction path length in world units. Zero is a thin sheet.
 	Thickness float64
@@ -3354,6 +3363,7 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		record.Transmission = mapFloat64(materialProps["transmission"])
 		record.Thickness = mapFloat64(materialProps["thickness"])
 		record.ThicknessMap, _ = mapStringValue(materialProps["thicknessMap"])
+		record.SheenModel, _ = mapStringValue(materialProps["sheenModel"])
 		record.SpecularAA = specularAAFromValue(materialProps["specularAA"])
 		record.AttenuationDistance = mapFloat64(materialProps["attenuationDistance"])
 		if color, ok := specularColorFromAny(materialProps["attenuationColor"]); ok {
@@ -4519,6 +4529,7 @@ func applyMaterialProps(record *ObjectIR, props map[string]any) {
 	record.Transmission = mapFloat64(props["transmission"])
 	record.Thickness = mapFloat64(props["thickness"])
 	record.ThicknessMap, _ = mapStringValue(props["thicknessMap"])
+	record.SheenModel, _ = mapStringValue(props["sheenModel"])
 	record.SpecularAA = specularAAFromValue(props["specularAA"])
 	record.AttenuationDistance = mapFloat64(props["attenuationDistance"])
 	if color, ok := specularColorFromAny(props["attenuationColor"]); ok {
@@ -4976,6 +4987,7 @@ func applyStandardMaterialToObjectIR(record *ObjectIR, material StandardMaterial
 	record.Transmission = material.Transmission
 	record.Thickness = material.Thickness
 	record.ThicknessMap = material.ThicknessMap
+	record.SheenModel = material.SheenModel
 	record.SpecularAA = copySpecularAA(material.SpecularAA)
 	record.AttenuationDistance = material.AttenuationDistance
 	record.AttenuationColor = copySpecularColor(material.AttenuationColor)
@@ -5111,6 +5123,7 @@ func (m StandardMaterial) legacyMaterial() map[string]any {
 	setNumeric(out, "transmission", m.Transmission)
 	setNumeric(out, "thickness", m.Thickness)
 	setString(out, "thicknessMap", m.ThicknessMap)
+	setString(out, "sheenModel", m.SheenModel)
 	if m.SpecularAA != nil {
 		out["specularAA"] = copySpecularAA(m.SpecularAA)
 	}

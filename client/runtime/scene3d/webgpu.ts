@@ -6511,10 +6511,10 @@
   // An instanced PBR batch draws with the plain program, the detail variant
   // (detail === true) or a Selena surface variant (an object). These helpers
   // keep that choice out of the renderer closure.
-  function wgpuInstancedSurface(variant: any) { return variant && variant !== true ? variant : null; }
+  function wgpuInstancedSurface(variant: any) { return variant && variant !== true && !variant.sheen ? variant : null; }
   function wgpuInstancedPipelineParts(detail: any, plainLayout: any, detailResources: any, pbrFragment: any) {
-    const surface = wgpuInstancedSurface(detail);
-    if (surface) return { name: surface.key + ":pbr-instanced", layout: surface.pipelineLayout, fragment: surface.fragment };
+    const shaderVariant = detail && detail !== true ? detail : null;
+    if (shaderVariant) return { name: shaderVariant.key + ":pbr-instanced", layout: shaderVariant.pipelineLayout, fragment: shaderVariant.fragment };
     if (detail) return { name: "pbr-instanced-detail", layout: detailResources.pipelineLayout, fragment: pbrFragment(true) };
     return { name: "pbr-instanced", layout: plainLayout, fragment: pbrFragment(false) };
   }
@@ -7991,7 +7991,7 @@
         pipeState.pbrVertexModule = s.device.createShaderModule({ label: "pbr-vert", code: WGSL_PBR_VERTEX });
         pipeState.pbrInstancedVertexModule = s.device.createShaderModule({ label: "pbr-instanced-vert", code: WGSL_PBR_INSTANCED_VERTEX });
         pipeState.pbrInstancedCullVertexModule = s.device.createShaderModule({ label: "pbr-instanced-cull-vert", code: WGSL_PBR_INSTANCED_CULL_VERTEX });
-        pipeState.pbrFragmentModule = s.device.createShaderModule({ label: "pbr-frag", code: WGSL_PBR_FRAGMENT }); pipeState.pbrUnshadowedFragmentModule = null;
+        pipeState.pbrFragmentModule = s.device.createShaderModule({ label: "pbr-frag", code: WGSL_PBR_FRAGMENT }); pipeState.pbrUnshadowedFragmentModule = null; pipeState.materialVariants = null;
         pipeState.shadowVertexModule = s.device.createShaderModule({ label: "shadow-vert", code: WGSL_SHADOW_VERTEX });
         pipeState.shadowInstancedVertexModule = s.device.createShaderModule({ label: "shadow-instanced-vert", code: WGSL_SHADOW_INSTANCED_VERTEX });
         pipeState.shadowFragmentModule = s.device.createShaderModule({ label: "shadow-frag", code: WGSL_SHADOW_FRAGMENT });
@@ -8277,7 +8277,7 @@
     window.__gosx_scene3d_ktx2_texture_loader = wgpuUploadKTX2Texture;
   }
   // Exact material signatures also catch mutable callers without revisions.
-  var materialCacheFields = "kind materialKind color roughness metalness emissive opacity clearcoat sheen transmission iridescence anisotropy unlit normalUVScale ior alphaCutoff specularIntensity specularColor normalScale occlusionStrength emissiveColor rimPower rimStrength rimColor specularAA thickness attenuationDistance attenuationColor texture normalMap roughnessMap metalnessMap emissiveMap occlusionMap specularIntensityMap specularColorMap thicknessMap textureDescriptors blendMode renderPass revision version".split(" ");
+  var materialCacheFields = "kind materialKind color roughness metalness emissive opacity clearcoat sheen sheenModel transmission iridescence anisotropy unlit normalUVScale ior alphaCutoff specularIntensity specularColor normalScale occlusionStrength emissiveColor rimPower rimStrength rimColor specularAA thickness attenuationDistance attenuationColor texture normalMap roughnessMap metalnessMap emissiveMap occlusionMap specularIntensityMap specularColorMap thicknessMap textureDescriptors blendMode renderPass revision version".split(" ");
   // The signature of a material is read from its fields every frame, so an edit of
   // the material in place still shows. A material whose fields (an object field
   // by its JSON) equal the last read keeps its last signature string, which

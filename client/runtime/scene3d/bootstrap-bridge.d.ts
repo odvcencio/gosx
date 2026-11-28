@@ -281,6 +281,8 @@ declare function createSceneWebGLMipBloom(host: any): any;
 declare function createSceneWebGPUMipBloom(host: any): any;
 
 declare function sceneDetailVariantKey(kind: any, detail: any): any;
+declare function sceneMaterialShaderVariant(material: any): string;
+declare function sceneShaderSplice(source: string, edits: string[][], name: string): string;
 declare function sceneDetailUniformData(detail: any, masks: any, enabled: any): any;
 declare function sceneDetailTextureRecords(detail: any, load: any): any;
 declare function sceneDetailShaderSource(language: any): any;

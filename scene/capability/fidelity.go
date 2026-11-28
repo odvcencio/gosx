@@ -50,15 +50,41 @@ type FidelityNote struct {
 	Why   string
 }
 
+// The values of StandardMaterial.SheenModel that carry a label. The empty
+// model is the rim glow every page had before the cloth lobe existed.
+const (
+	SheenModelRim     = ""
+	SheenModelCharlie = "charlie"
+)
+
+var sheenRimNote = FidelityNote{Approximate, "a view-angle rim, not a cloth lobe: no sheen colour or roughness reaches the shader, and glTF sheen colour is reduced to its peak"}
+
+// sheenCharlieNote is the label of a material that sets SheenModel "charlie".
+// The lobe is the Charlie distribution with a visibility term, scaled by its
+// directional albedo, and lit by the scene's lights and sky. It is
+// approximate because the scene API carries one sheen scalar: the lobe's tint
+// is the base colour and its roughness the surface roughness (at least 0.35),
+// so a glTF sheen colour and sheen roughness do not reach it; and the legacy
+// light model keeps the rim, so the lobe needs LightModel "physical".
+var sheenCharlieNote = FidelityNote{Approximate, "a Charlie cloth lobe lit by the scene's lights and sky under the physical light model, tinted by the base colour with the surface roughness (at least 0.35): glTF sheen colour and sheen roughness do not reach it, and the legacy light model keeps the rim"}
+
+// SheenFidelity holds the sheen label for each model on each GPU backend.
+var SheenFidelity = map[string]map[Backend]FidelityNote{
+	SheenModelRim:     {BackendWebGPU: sheenRimNote, BackendWebGL: sheenRimNote},
+	SheenModelCharlie: {BackendWebGPU: sheenCharlieNote, BackendWebGL: sheenCharlieNote},
+}
+
 // Fidelity holds the label for every lobe on each GPU backend.
 var Fidelity = map[Lobe]map[Backend]FidelityNote{
 	LobeClearcoat: {
 		BackendWebGPU: {Approximate, "a real GGX coat lobe, but its roughness is fixed at 0.04 and there is no coat normal; glTF clearcoatRoughness is dropped on import"},
 		BackendWebGL:  {Approximate, "a real GGX coat lobe, but its roughness is fixed at 0.04 and there is no coat normal; glTF clearcoatRoughness is dropped on import"},
 	},
+	// LobeSheen is the label of a material that names no sheen model, the rim
+	// glow. SheenFidelityOf gives the label for the model a material names.
 	LobeSheen: {
-		BackendWebGPU: {Approximate, "a view-angle rim, not a cloth lobe: no sheen colour or roughness reaches the shader, and glTF sheen colour is reduced to its peak"},
-		BackendWebGL:  {Approximate, "a view-angle rim, not a cloth lobe: no sheen colour or roughness reaches the shader, and glTF sheen colour is reduced to its peak"},
+		BackendWebGPU: sheenRimNote,
+		BackendWebGL:  sheenRimNote,
 	},
 	LobeSpecular: {
 		BackendWebGPU: {Exact, "KHR specular factor, colour and both textures set the dielectric F0 and F90 that direct and image light share"},
@@ -113,4 +139,17 @@ func FidelityOf(l Lobe, b Backend) FidelityNote {
 		return note
 	}
 	return FidelityNote{Unsupported, "no label has been recorded for this lobe on this backend"}
+}
+
+// SheenFidelityOf returns the sheen label for the model a material names, so
+// one scene can hold the rim and the cloth lobe and report each. An unknown
+// model reads unsupported: the scene's validation rejects it by name.
+func SheenFidelityOf(model string, b Backend) FidelityNote {
+	if b == BackendCanvas2D {
+		return FidelityOf(LobeSheen, b)
+	}
+	if note, ok := SheenFidelity[model][b]; ok {
+		return note
+	}
+	return FidelityNote{Unsupported, "unknown sheen model"}
 }

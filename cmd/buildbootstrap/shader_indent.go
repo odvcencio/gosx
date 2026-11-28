@@ -10,6 +10,25 @@ var shaderWholeFloat = regexp.MustCompile(`\b([0-9]+)\.0\b`)
 var shaderCommaSpaces = regexp.MustCompile(`[ \t]*,[ \t]*`)
 var shaderEqualsSpaces = regexp.MustCompile(`[ \t]*=[ \t]*`)
 var shaderDivisionSpaces = regexp.MustCompile(`[ \t]+/[ \t]+`)
+
+// shaderSpliceAnchors are shader lines that code elsewhere edits by matching
+// their text (the cloth sheen variant's splice, sceneWebGLSheenFragment), so
+// compaction keeps them as authored. Each entry is a fragment of such a line.
+var shaderSpliceAnchors = []string{
+	"GosxLayer gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);",
+	"Lo += brdf * radiance * NdotL * shadow;",
+	"if (sheen > 0.0001) {",
+}
+
+func keepsSpliceAnchor(text string) bool {
+	for _, anchor := range shaderSpliceAnchors {
+		if strings.Contains(text, anchor) {
+			return true
+		}
+	}
+	return false
+}
+
 var shaderArrayStart = regexp.MustCompile(`^\s*(?:const|var|let) (SCENE_[A-Z0-9_]+_(?:SOURCE|GLSL)) = \[$`)
 
 // compactShaderIndentation keeps authored shader text and line origins intact
@@ -36,7 +55,7 @@ func compactShaderIndentation(code string) string {
 		if json.Unmarshal([]byte(quoted), &text) != nil {
 			continue
 		}
-		if strings.Contains(text, "gosxApplyCustom") || strings.Contains(text, "vec3 V = normalize(u_cameraPosition - v_worldPosition)") {
+		if strings.Contains(text, "gosxApplyCustom") || strings.Contains(text, "vec3 V = normalize(u_cameraPosition - v_worldPosition)") || keepsSpliceAnchor(text) {
 			continue
 		}
 		compact := strings.TrimLeft(text, " \t")

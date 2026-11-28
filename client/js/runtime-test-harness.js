@@ -5571,7 +5571,14 @@ function createWebGLRendererForPost(options) {
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true,
     rejectShaderSources: opts.rejectShaderSources });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
-  if (opts.fresh) {
+  if (opts.shipped) {
+    // The built feature chunks, as a browser loads them: their shader text is packed.
+    runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+    runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
+    runScript(bootstrapFeatureScene3DComputeSource, env.context, "bootstrap-feature-scene3d-compute.js");
+    runScript(bootstrapFeatureScene3DWebGLSource, env.context, "bootstrap-feature-scene3d-webgl.js");
+    runScript(bootstrapFeatureScene3DPostFXWebGLSource, env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
+  } else if (opts.fresh) {
     runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
     runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
     runScript(freshFeatureBundleSource("scene3d-compute"), env.context, "bootstrap-feature-scene3d-compute.js");

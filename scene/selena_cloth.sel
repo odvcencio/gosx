@@ -1,0 +1,11 @@
+fn gsxClothWeave(uv: vec2, threads: vec2, depth: float) -> vec2 {
+    let t = uv * threads
+    let reach = length(fwidth(t))
+    let cell = floor(t)
+    let f = fract(t) - vec2f(0.5, 0.5)
+    let warpUp = step(0.5, fract((cell.x + cell.y) * 0.5))
+    let warp = vec2f(-2.0 * f.x, 0.6 * sin(6.2831853 * f.y))
+    let weft = vec2f(0.6 * sin(6.2831853 * f.x), -2.0 * f.y)
+    let resolve = 1.0 - smoothstep(0.18, 0.4, reach)
+    return mix(weft, warp, warpUp) * (depth * resolve)
+}

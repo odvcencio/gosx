@@ -4,6 +4,33 @@ function sceneDetailVariantKey(kind, detail) {
   return detail ? kind + "-detail" : kind;
 }
 
+// The one place a material picks a compile-time shader variant: "" for the
+// shared program, else the variant's key. Each renderer maps a key to a
+// rewrite of its PBR fragment source (sceneWebGLMaterialProgram,
+// sceneWebGPUMaterialVariant); a later variant such as a clear coat adds a key
+// here and a rewrite there. A material with no sheen draws the same pixels
+// with or without the lobe, so it keeps the shared program. The material
+// profile has already normalised sheenModel (sceneNormalizeSheenModel).
+function sceneMaterialShaderVariant(material) {
+  if (!material || typeof material.sheenModel !== "string" || material.sheenModel.trim() !== "charlie") return "";
+  return Number(material.sheen) > 0.0001 ? "sheen-charlie" : "";
+}
+
+// sceneShaderSplice rewrites shader text for a material variant: each edit
+// swaps one anchor, which must appear exactly once, for new text. A missing or
+// repeated anchor throws and names the variant, so a base shader that moved
+// fails loudly in the variant's own test and never as a silent fallback. With
+// no edits the source comes back unchanged, byte for byte.
+function sceneShaderSplice(source, edits, name) {
+  let out = String(source);
+  for (const edit of edits) {
+    const at = out.indexOf(edit[0]);
+    if (at < 0 || out.indexOf(edit[0], at + 1) >= 0) throw new Error(name + " variant: anchor must appear exactly once: " + edit[0].slice(0, 72));
+    out = out.slice(0, at) + edit[1] + out.slice(at + edit[0].length);
+  }
+  return out;
+}
+
 function sceneDetailQualityEnabled(state) {
   if (!state) return true;
   if (state.mode === "ladder") {

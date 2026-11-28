@@ -6,6 +6,7 @@ package scene
 type instancedMeshReplacement struct {
 	InstancedMeshIR
 	ThicknessMap        string               `json:"thicknessMap"`
+	SheenModel          string               `json:"sheenModel"`
 	SpecularAA          *GeometricSpecularAA `json:"specularAA"`
 	Thickness           float64              `json:"thickness"`
 	AttenuationDistance float64              `json:"attenuationDistance"`
@@ -22,7 +23,7 @@ func instancedMeshReplacements(meshes []InstancedMeshIR) []instancedMeshReplacem
 		if mesh.AttenuationColor != nil {
 			tint = *mesh.AttenuationColor
 		}
-		out[i] = instancedMeshReplacement{InstancedMeshIR: mesh, ThicknessMap: mesh.ThicknessMap, SpecularAA: copySpecularAA(mesh.SpecularAA), Thickness: mesh.Thickness, AttenuationDistance: mesh.AttenuationDistance, AttenuationColor: tint}
+		out[i] = instancedMeshReplacement{InstancedMeshIR: mesh, ThicknessMap: mesh.ThicknessMap, SheenModel: mesh.SheenModel, SpecularAA: copySpecularAA(mesh.SpecularAA), Thickness: mesh.Thickness, AttenuationDistance: mesh.AttenuationDistance, AttenuationColor: tint}
 	}
 	return out
 }

@@ -221,7 +221,9 @@ func decalNavigate(t *testing.T, ctx context.Context, url, backend string) {
 			return
 		}
 		if state != "" && state != "none" && state != want {
-			t.Fatalf("backend %q, want %q", state, want)
+			var why string
+			_ = chromedp.Run(ctx, chromedp.Evaluate(`Array.from(document.getElementById('s').attributes).filter(a => /fallback|message|error|reason/.test(a.name)).map(a => a.name + '=' + a.value).join('; ') + ' | ' + JSON.stringify(window.__gosx_scene3d_debug && window.__gosx_scene3d_debug.inspect('s')).slice(0, 2500)`, &why))
+			t.Fatalf("backend %q, want %q (%s)", state, want, why)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

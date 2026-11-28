@@ -1840,11 +1840,32 @@
     return pipeState.pbrUnshadowedFragmentModule;
   }
 
+  // sceneWebGPUMaterialVariant is the one place WebGPU chooses a material's
+  // compile-time shader variant (sceneMaterialShaderVariant). It returns null
+  // for a material that needs none, so the shared module and pipeline stay in
+  // use, else a pipeline variant {key, pipelineLayout, fragment} built on
+  // first use from the module the material would have used (full, unshadowed
+  // or detail). A later variant, such as a clear coat, adds a key there and a
+  // rewrite beside sceneWebGPUSheenFragment.
+  function sceneWebGPUMaterialVariant(pipeState: any, device: any, material: any) {
+    var variant = sceneMaterialShaderVariant(material);
+    if (!variant) return null;
+    var detail = Boolean(material.detail);
+    var key = variant + (detail ? "+detail" : pipeState.pbrShadowsActive ? "" : "+unshadowed");
+    var cache = pipeState.materialVariants || (pipeState.materialVariants = Object.create(null));
+    if (!cache[key]) {
+      var source = detail ? sceneWebGPUDetailFragment(WGSL_PBR_FRAGMENT, true) : pipeState.pbrShadowsActive ? WGSL_PBR_FRAGMENT : wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT);
+      cache[key] = { key: key, sheen: true, pipelineLayout: detail ? pipeState.detailResources.pipelineLayout : pipeState.pbrPipelineLayout, fragment: device.createShaderModule({ label: "pbr-frag-" + key, code: sceneWebGPUSheenFragment(source, true) }) };
+    }
+    return cache[key];
+  }
+
   function pbrKeyPrefix(pipeState: any, detail: boolean) { return (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|"); }
 
   // Get or create a PBR pipeline for the given blend mode.
-  // PBR variant: true for detail, a Selena surface variant, else false.
-  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any) { return material && material.detail ? true : sceneWebGPUSelenaSurfaceVariant(device, pipeState.selenaSurfaces, material, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT) || false; }
+  // PBR variant: a material shader variant (sceneWebGPUMaterialVariant), true
+  // for detail, a Selena surface variant, else false.
+  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any) { return sceneWebGPUMaterialVariant(pipeState, device, material) || (material && material.detail ? true : sceneWebGPUSelenaSurfaceVariant(device, pipeState.selenaSurfaces, material, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT) || false); }
 
   function getPBRPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, frontFace: any, detail: any = false, uv1: any = "") {
     var reflected = frontFace === "cw", variant = detail === true ? pipeState.detailResources : detail || null, kind = sceneWebGPUPipelineKind(reflected, "pbr");
@@ -1866,9 +1887,10 @@
   }
 
   function getPBRInstancedCullPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false) {
-    var key = pbrKeyPrefix(pipeState, detail) + wgpuPipelineKey(detail ? "pbr-instanced-cull-detail" : "pbr-instanced-cull", blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var shaderVariant = detail && detail !== true ? detail : null;
+    var key = pbrKeyPrefix(pipeState, detail) + wgpuPipelineKey(shaderVariant ? shaderVariant.key + ":pbr-instanced-cull" : detail ? "pbr-instanced-cull-detail" : "pbr-instanced-cull", blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, detail ? pipeState.detailResources.pipelineLayout : pipeState.pbrPipelineLayout, pipeState.pbrInstancedCullVertexModule, pbrFragment(pipeState, device, detail), blendMode, depthWrite, sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, shaderVariant ? shaderVariant.pipelineLayout : detail ? pipeState.detailResources.pipelineLayout : pipeState.pbrPipelineLayout, pipeState.pbrInstancedCullVertexModule, shaderVariant ? shaderVariant.fragment : pbrFragment(pipeState, device, detail), blendMode, depthWrite, sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -2286,8 +2308,8 @@
       return false;
     }
     function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "") {
-      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant;
-      var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
+      var variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant;
+      var kind = variant === true ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1;
       if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
       if (currentPipelineKind === kind) return;
@@ -2630,7 +2652,7 @@
         // GPU-culled path: slot 4 = outputBuf (80B InstanceRecord, cull layout).
         // Use the cull pipeline (loc 8 = pickData vec4u) instead of the
         // standard pipeline (loc 8 = instanceColor vec4f).
-        pass.setPipeline(wgpuRequirePipeline(getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, Boolean(mat && mat.detail))));
+        pass.setPipeline(wgpuRequirePipeline(getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant && variant.sheen ? variant : Boolean(mat && mat.detail))));
         pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
         pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
@@ -4305,7 +4327,7 @@
     var materials = bundle.materials || [];
     var instancedVariants = (bundle.instancedMeshes || []).map(function(mesh: any) {
       var material = instancedMeshMaterial(mesh, materials), blend = scenePBRObjectRenderPass(mesh, material);
-      return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), instancedMeshUsesCull(mesh)].join(":");
+      return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), instancedMeshUsesCull(mesh), sceneMaterialShaderVariant(material)].join(":");
     }).sort().join(",");
     var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, instancedVariants, (bundle.instancedMeshes || []).length, (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
     if (key && key === s.preparedPipelineKey) return;
@@ -4330,7 +4352,7 @@
       var meshBlend = scenePBRObjectRenderPass(mesh, material);
       var meshDepth = sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque"), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
       getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
-      if (instancedMeshUsesCull(mesh)) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail === true);
+      if (instancedMeshUsesCull(mesh)) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail && meshDetail.sheen ? meshDetail : meshDetail === true);
       if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
     }
     if (bundle.waterSystems && bundle.waterSystems.length) ensureWaterPipelines(s.waterState, s.pipeState, device);

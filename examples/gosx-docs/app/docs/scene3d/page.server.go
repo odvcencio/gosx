@@ -65,6 +65,7 @@ func init() {
 					"sample049":   docsapp.DocSample("scene3d/code-048.bash.sample"),
 					"sample050":   docsapp.DocSample("scene3d/code-049.go.sample"),
 					"sample051":   docsapp.DocSample("scene3d/code-050.go.sample"),
+					"sample052":   docsapp.DocSample("scene3d/code-051.go.sample"),
 					"mode":        "",
 					"title":       "3D Engine",
 					"description": scene3dDescription,

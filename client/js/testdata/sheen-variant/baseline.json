@@ -1,0 +1,49 @@
+{
+  "webgl": {
+    "base": [
+      "44deceba388ac4e36ebf276e4c8640c5b89d3fde9461ab89589586cc97c54f3b",
+      "d39ccabe5031e3e1bfb722668d377ddcb3960e37d5e47728c720dc4286467e47"
+    ],
+    "base+detail": [
+      "44deceba388ac4e36ebf276e4c8640c5b89d3fde9461ab89589586cc97c54f3b",
+      "2ae50c5f569c7df7813add7edc95ed08a04b5d8662db47cf63d44a4662a5c5a9"
+    ],
+    "skinned": [
+      "368079a2a0dfd42ae5d8c0d36ee0206eda986283bd6f0c7ff98ff2c4163c2a10",
+      "d39ccabe5031e3e1bfb722668d377ddcb3960e37d5e47728c720dc4286467e47"
+    ],
+    "skinned+detail": [
+      "368079a2a0dfd42ae5d8c0d36ee0206eda986283bd6f0c7ff98ff2c4163c2a10",
+      "2ae50c5f569c7df7813add7edc95ed08a04b5d8662db47cf63d44a4662a5c5a9"
+    ],
+    "instanced": [
+      "3a0769ba0bec64ce6a0fffbed60c86c83175d1ef5385190088a274dbb2ceadaa",
+      "d39ccabe5031e3e1bfb722668d377ddcb3960e37d5e47728c720dc4286467e47"
+    ],
+    "instanced+detail": [
+      "3a0769ba0bec64ce6a0fffbed60c86c83175d1ef5385190088a274dbb2ceadaa",
+      "2ae50c5f569c7df7813add7edc95ed08a04b5d8662db47cf63d44a4662a5c5a9"
+    ],
+    "crowd": [
+      "54f0b025cf310867c25b259271520d8f465d8edceb7fb650af999756d511e884",
+      "d39ccabe5031e3e1bfb722668d377ddcb3960e37d5e47728c720dc4286467e47"
+    ],
+    "crowd+detail": [
+      "54f0b025cf310867c25b259271520d8f465d8edceb7fb650af999756d511e884",
+      "2ae50c5f569c7df7813add7edc95ed08a04b5d8662db47cf63d44a4662a5c5a9"
+    ],
+    "motion": [
+      "b77b4cbfa1bafa2ae3dc0f01cb97ce7695c6d42e897a35d25cbb0852af003b14",
+      "d39ccabe5031e3e1bfb722668d377ddcb3960e37d5e47728c720dc4286467e47"
+    ],
+    "motion+detail": [
+      "b77b4cbfa1bafa2ae3dc0f01cb97ce7695c6d42e897a35d25cbb0852af003b14",
+      "2ae50c5f569c7df7813add7edc95ed08a04b5d8662db47cf63d44a4662a5c5a9"
+    ]
+  },
+  "webgpu": {
+    "full": "0b886f644acbfba4a08db7c340a7931927699436b48739f8d3397d2ac6a26d83",
+    "unshadowed": "3a4da790c986f69e3fde1ff517c8d71e9ed620864ca5048f69a9d39273fa2383",
+    "detail": "e6a06fd3146b804429b7c1b7fbda63e7a818c2f4f64575d4dda447bc31b920a2"
+  }
+}

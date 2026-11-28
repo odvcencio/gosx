@@ -100,7 +100,7 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
     instancedMeshUsesCull: mesh => !!mesh.cull,
     getPBRInstancedPipeline: (_ps, _dev, ...args) => calls.push(["instanced", ...args]), getPBRInstancedCullPipeline: (_ps, _dev, ...args) => calls.push(["cull", ...args]),
     getShadowInstancedPipeline: () => calls.push(["shadow-instanced"]), pipelineGuard: { pending: 0 },
-    wgpuShadowCaster: light => !!light.castShadow,
+    wgpuShadowCaster: light => !!light.castShadow, sceneMaterialShaderVariant: () => "",
   });
   const s = { initialPipelinesPrepared: false, preparedPipelineKey: "", pipeState, gpuRes, meshState: {}, telemetryState: {} };
   const bundle = { materials: [{}, { selena: true }], lights: [{ castShadow: true }], instancedMeshes: [{ materialIndex: 0, cull: true, depthWrite: true }] };

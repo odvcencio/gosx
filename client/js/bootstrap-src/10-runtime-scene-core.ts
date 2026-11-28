@@ -852,6 +852,7 @@
     const aa = sceneObjectMaterialValue(item, "specularAA");
     out.specularAA = sceneNormalizeSpecularAA(aa === undefined ? current.specularAA : aa);
     out.thicknessMap = sceneMaterialString(item, current, "thicknessMap", true);
+    out.sheenModel = sceneNormalizeSheenModel(sceneMaterialString(item, current, "sheenModel", true));
     out.attenuationColor = sceneCopyFiniteRGB(sceneObjectMaterialValue(item, "attenuationColor"), current.attenuationColor || [1, 1, 1]);
     return out;
   }
@@ -1564,7 +1565,7 @@
       override.alphaCutoff = sceneNormalizeMaterialAlphaCutoff(sceneObjectMaterialValue(current, "alphaCutoff"), null);
     }
     if (sceneObjectMaterialHasValue(current, "detail")) override.detail = sceneNormalizeDetail(sceneObjectMaterialValue(current, "detail"));
-    for (const key of ["clearcoat", "sheen", "transmission", "iridescence", "anisotropy", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor"]) {
+    for (const key of ["clearcoat", "sheen", "sheenModel", "transmission", "iridescence", "anisotropy", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor"]) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -3656,7 +3657,7 @@
       shaderSourceFiles: sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : object.shaderSourceFiles,
       variantKey: material.variantKey || object.variantKey,
     });
-    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat sheen transmission iridescence anisotropy thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe depthWrite lineDash dashSize gapSize".split(" ")) {
+    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat sheen sheenModel transmission iridescence anisotropy thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe depthWrite lineDash dashSize gapSize".split(" ")) {
       if (material[key] != null) resolved[key] = material[key];
     }
     return resolved;
