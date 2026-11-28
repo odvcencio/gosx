@@ -4402,6 +4402,7 @@
   const SCENE_CMD_SET_POST_UNIFORMS = 14;
   const SCENE_CMD_SET_GROUPS = 15;
   const SCENE_CMD_PATCH_MODELS = 16;
+  const SCENE_CMD_SET_POST_EFFECT_PARAMS = 17;
 
   function applySceneCommands(state, commands) {
     if (!state || !Array.isArray(commands) || commands.length === 0) return;
@@ -4479,6 +4480,9 @@
         return;
       case SCENE_CMD_SET_POST_UNIFORMS:
         applyScenePostUniformsCommand(state, command.data);
+        return;
+      case SCENE_CMD_SET_POST_EFFECT_PARAMS:
+        applyScenePostEffectParamsCommand(state, command.data);
         return;
       case SCENE_CMD_PATCH_MODELS:
         return typeof applyScenePatchModelsCommand === "function" ? applyScenePatchModelsCommand(state, command.data) : null;
@@ -4824,6 +4828,77 @@
         state.postUniformPatches += matched;
       } else {
         state.postUniformPatchMisses += 1;
+      }
+    }
+  }
+
+  // applyScenePostEffectParamsCommand (SCENE_CMD_SET_POST_EFFECT_PARAMS):
+  // changes the numbers of built-in post effects already in the chain without
+  // replacing it. Payload: { effects: [{ kind: "dof", params: { focusDistance: 11 } }] }.
+  // Only the parameters in SCENE_POST_EFFECT_PATCHABLE are written, and only
+  // onto effects of that kind; every one is read from the effect on each frame
+  // by both renderers (dof-gl.ts, dof-wgpu.ts, the tone-map uploads), so the
+  // next frame draws with it and no pipeline, shader module or target is built.
+  // A parameter outside the list (it would change shader text) or a value that
+  // is not a finite number above zero is skipped. The patch reaches the effect
+  // objects the quality ladder keeps, so a rung that drops and restores an
+  // effect restores it with the patched numbers.
+  // Stats: state.postEffectPatches counts effects patched, and
+  // state.postEffectPatchMisses counts entries whose kind the chain does not
+  // hold, each with one console warning naming the kind.
+  const SCENE_POST_EFFECT_PATCHABLE = {
+    dof: ["aperture", "focusDistance", "maxBlur"],
+    toneMapping: ["exposure"],
+  };
+
+  function scenePostEffectPatchWarn(state, key, message) {
+    if (!state._postEffectPatchWarned) state._postEffectPatchWarned = new Set();
+    if (state._postEffectPatchWarned.has(key)) return;
+    state._postEffectPatchWarned.add(key);
+    if (typeof console !== "undefined" && console.warn) console.warn(message);
+  }
+
+  function applyScenePostEffectParamsCommand(state, data) {
+    if (!state) return;
+    state.postEffectPatches = Math.max(0, Math.floor(sceneNumber(state.postEffectPatches, 0)));
+    state.postEffectPatchMisses = Math.max(0, Math.floor(sceneNumber(state.postEffectPatchMisses, 0)));
+    const payload = sceneIsPlainObject(data) ? data : {};
+    const rawEntries = Array.isArray(data) ? data : (Array.isArray(payload.effects) ? payload.effects : []);
+    const seen = new Set();
+    const held = [];
+    for (const list of [state.postEffects, state._adaptiveSourcePostEffects, state._deferredPostEffects]) {
+      if (!Array.isArray(list)) continue;
+      for (const effect of list) {
+        if (effect && !seen.has(effect)) {
+          seen.add(effect);
+          held.push(effect);
+        }
+      }
+    }
+    for (let index = 0; index < rawEntries.length; index += 1) {
+      const entry = rawEntries[index];
+      if (!sceneIsPlainObject(entry) || !sceneIsPlainObject(entry.params)) continue;
+      const kind = sceneCanonicalPostEffectKind(entry.kind);
+      const keys = Object.prototype.hasOwnProperty.call(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
+      if (!keys) {
+        state.postEffectPatchMisses += 1;
+        scenePostEffectPatchWarn(state, "kind:" + String(entry.kind), "scene3d: post effect patch for kind \"" + String(entry.kind) + "\" is not patchable");
+        continue;
+      }
+      let matched = 0;
+      for (const effect of held) {
+        if (effect.kind !== kind) continue;
+        for (const key of keys) {
+          const value = entry.params[key];
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) effect[key] = value;
+        }
+        matched += 1;
+      }
+      if (matched > 0) {
+        state.postEffectPatches += matched;
+      } else {
+        state.postEffectPatchMisses += 1;
+        scenePostEffectPatchWarn(state, "miss:" + kind, "scene3d: post effect patch for kind \"" + kind + "\" found no such effect in the chain");
       }
     }
   }

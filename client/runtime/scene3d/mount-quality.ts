@@ -999,4 +999,8 @@
     // applied vs. targeted a name with no matching CustomPost pass.
     setAttrValue(mount, "data-gosx-scene3d-post-uniform-patches", String(Math.max(0, Math.floor(sceneNumber(state.postUniformPatches, 0)))));
     setAttrValue(mount, "data-gosx-scene3d-post-uniform-patch-misses", String(Math.max(0, Math.floor(sceneNumber(state.postUniformPatchMisses, 0)))));
+    // post-effect-patches / post-effect-patch-misses: the same counts for
+    // SCENE_CMD_SET_POST_EFFECT_PARAMS (applyScenePostEffectParamsCommand).
+    setAttrValue(mount, "data-gosx-scene3d-post-effect-patches", String(Math.max(0, Math.floor(sceneNumber(state.postEffectPatches, 0)))));
+    setAttrValue(mount, "data-gosx-scene3d-post-effect-patch-misses", String(Math.max(0, Math.floor(sceneNumber(state.postEffectPatchMisses, 0)))));
   }

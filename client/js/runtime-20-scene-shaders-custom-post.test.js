@@ -2703,3 +2703,114 @@ test("points authored profile: an INLINE authored material survives scene-state 
   assert.equal(withMaterials.length, 1);
   assert.equal(withMaterials[0].customVertex, vert, "inline authored shader must reach the render bundle");
 });
+
+// Landing: SCENE_CMD_SET_POST_EFFECT_PARAMS changes a built-in effect's numbers
+// in a running scene. The chain is depth of field then tone mapping; the patch
+// goes through applySceneCommands, batched with a camera command, and the
+// bundle is rebuilt from scene state each frame, as the mount loop does.
+const POST_PARAMS_CHAIN = [
+  { kind: "dof", focusDistance: 8, aperture: 0.04, maxBlur: 8 },
+  { kind: "toneMapping", exposure: 1 },
+];
+
+function postParamsScene(sceneAPI) {
+  return sceneAPI.createSceneState({ scene: { postEffects: POST_PARAMS_CHAIN.map((e) => Object.assign({}, e)) } });
+}
+
+function sendPostParams(sceneAPI, state, effects) {
+  sceneAPI.applySceneCommands(state, [
+    { kind: 5, data: { x: 0, y: 1, z: 6, fov: 60, near: 0.05, far: 128 } }, // SCENE_CMD_SET_CAMERA, batched
+    { kind: 17, data: { effects } }, // SCENE_CMD_SET_POST_EFFECT_PARAMS
+  ]);
+}
+
+test("post effect params WebGPU: a patch reaches the GPU and builds nothing, over 120 frames", async () => {
+  const fake = makeFakeGPUDeviceForCompute({
+    pipelineAsyncBehavior(desc) { return Promise.resolve({ __kind: "computePipeline", label: desc && desc.label }); },
+    errorScopeBehavior() { return Promise.resolve(null); },
+  });
+  fake.device.createRenderPipelineAsync = function(desc) {
+    return Promise.resolve({ __kind: "renderPipeline", label: desc && desc.label });
+  };
+  const harness = await createComputeParticleHarness(fake.device);
+  const sceneAPI = harness.env.context.__gosx_scene3d_api;
+  const viewport = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
+  const state = postParamsScene(sceneAPI);
+  await renderValidatedPostFrame(harness, orderedPostBundle(sceneAPI, state), viewport);
+  await flushAsyncWork();
+  await renderValidatedPostFrame(harness, orderedPostBundle(sceneAPI, state), viewport);
+
+  const sawRow = (from, row) => fake.state.writeBufferCalls.slice(from).some((call) =>
+    call.data && row.every((v, i) => Math.abs(call.data[i] - v) < 1e-6));
+  const modules = fake.state.shaderModules.length;
+  const pipelines = fake.state.renderPipelines.length;
+  const textures = fake.state.textures.length;
+  const from = fake.state.writeBufferCalls.length;
+  for (let frame = 0; frame < 120; frame++) {
+    const focus = 5 + frame * 0.1;
+    sendPostParams(sceneAPI, state, [
+      { kind: "dof", params: { focusDistance: focus, aperture: 0.02, maxBlur: 10 } },
+      { kind: "toneMapping", params: { exposure: 1.131 } },
+    ]);
+    await renderValidatedPostFrame(harness, orderedPostBundle(sceneAPI, state), viewport);
+  }
+  assert.equal(fake.state.shaderModules.length, modules, "120 patched frames must not create a shader module");
+  assert.equal(fake.state.renderPipelines.length, pipelines, "120 patched frames must not create a render pipeline");
+  assert.equal(fake.state.textures.length, textures, "120 patched frames must not create a render target");
+  assert.deepEqual(Array.from(state.postEffects, (e) => e.kind), ["dof", "toneMapping"], "a patch must not reorder or replace the chain");
+  assert.equal(state.postEffects[0].focusDistance, 5 + 119 * 0.1);
+  assert.equal(state.postEffectPatches, 240);
+  assert.equal(state.postEffectPatchMisses, 0);
+  // DOFParams starts with focusDistance, aperture, maxBlur; the tone map's with exposure.
+  assert.equal(sawRow(from, [5 + 119 * 0.1, 0.02, 10]), true, "the last patched depth of field must reach the GPU");
+  assert.equal(sawRow(from, [1.131]), true, "the patched exposure must reach the GPU");
+});
+
+test("post effect params WebGL2: a patch reaches the uniforms and builds nothing, over 120 frames", () => {
+  const { env, renderer, canvas } = createWebGLRendererForPost();
+  const viewport = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
+  const sceneAPI = env.context.__gosx_scene3d_api;
+  const state = postParamsScene(sceneAPI);
+  const bundleFor = () => Object.assign(makeWebGLBundleWithCustomPost({}), { postEffects: state.postEffects });
+  const gl = canvas.getContext("webgl2");
+  renderer.render(bundleFor(), viewport);
+  const creates = () => gl.ops.filter((op) => op[0] === "createProgram" || op[0] === "linkProgram" || op[0] === "createTexture" || op[0] === "createFramebuffer").length;
+  const before = creates();
+  const start = gl.ops.length;
+  for (let frame = 0; frame < 120; frame++) {
+    sendPostParams(sceneAPI, state, [
+      { kind: "dof", params: { focusDistance: 5 + frame * 0.1, aperture: 0.02, maxBlur: 10 } },
+      { kind: "toneMapping", params: { exposure: 1.131 } },
+    ]);
+    renderer.render(bundleFor(), viewport);
+  }
+  assert.equal(creates(), before, "120 patched frames must not create a program, texture or framebuffer");
+  const last = (name) => gl.ops.slice(start).filter((op) => op[0] === "uniform1f" && op[1] === name).at(-1);
+  assert.ok(last("u_focusDistance"), "depth of field must upload its focus");
+  assert.ok(Math.abs(last("u_focusDistance")[2] - (5 + 119 * 0.1)) < 1e-6, "the last patched focus must be uploaded");
+  assert.equal(last("u_aperture")[2], 0.02);
+  assert.equal(last("u_exposure")[2], 1.131);
+  renderer.dispose();
+});
+
+test("post effect params: unknown keys, bad values and a kind the chain lacks", () => {
+  const { env, renderer, warnLog } = createWebGLRendererForPost();
+  const warnings = warnLog;
+  const sceneAPI = env.context.__gosx_scene3d_api;
+  const state = sceneAPI.createSceneState({ scene: { postEffects: [{ kind: "toneMapping", exposure: 1, mode: "gt", contrast: 1.1 }] } });
+  sceneAPI.applySceneCommands(state, [{ kind: 17, data: { effects: [
+    { kind: "toneMapping", params: { exposure: 1.5, mode: 3, contrast: 2, bogus: 9 } },
+    { kind: "toneMapping", params: { exposure: -1 } },
+    { kind: "dof", params: { focusDistance: 9 } },
+    { kind: "bloom", params: { strength: 2 } },
+  ] } }]);
+  const tone = state.postEffects[0];
+  assert.equal(tone.exposure, 1.5, "a patchable parameter is applied");
+  assert.equal(tone.mode, "gt", "a parameter that would change shader text is ignored");
+  assert.equal(tone.contrast, 1.1);
+  assert.equal(tone.bogus, undefined);
+  assert.equal(state.postEffectPatches, 2, "the valid entry and the bad-value entry both matched the tone mapper");
+  assert.equal(state.postEffectPatchMisses, 2, "dof is not in the chain and bloom is not patchable");
+  assert.equal(warnings.filter((m) => m.includes("dof") || m.includes("bloom")).length, 2, "each miss names its kind: " + JSON.stringify(warnings));
+  renderer.dispose();
+});
