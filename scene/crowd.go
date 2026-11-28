@@ -3,6 +3,7 @@ package scene
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"m31labs.dev/gosx/det"
@@ -49,6 +50,15 @@ type Crowd struct {
 	Fill float64
 	// Fan sets the body of every fan.
 	Fan CrowdFan
+	// Figure names the built-in figure every fan is drawn with. Empty or
+	// CrowdFigureBox is the box figure; CrowdFigurePerson is a seated person
+	// with a tapered torso, an ovoid head, arms and legs that read as a person
+	// at the sizes a stand is seen at. An unknown name is an error.
+	Figure CrowdFigure
+	// ShadeVariation is how far each fan's brightness varies from its seed, in
+	// [0, 1]: a fan's albedo is scaled by a factor in [1-v, 1+v/2], the same
+	// in every level of detail. Zero keeps every fan at the palette colour.
+	ShadeVariation float64
 	// LOD sets the distance level of detail.
 	LOD CrowdLOD
 	// Material sets the fan and prop surfaces.
@@ -57,6 +67,16 @@ type Crowd struct {
 	// true. Fans never cast shadows.
 	ReceiveShadow *bool
 }
+
+// CrowdFigure names a built-in fan figure.
+type CrowdFigure string
+
+const (
+	// CrowdFigureBox is the figure made of boxes (the default).
+	CrowdFigureBox CrowdFigure = "box"
+	// CrowdFigurePerson is the tapered, rounded figure of a seated person.
+	CrowdFigurePerson CrowdFigure = "person"
+)
 
 // CrowdShape selects how a CrowdStand's front edge runs in plan view.
 type CrowdShape string
@@ -257,18 +277,23 @@ const (
 // browser expands seats from. Weights and fill fractions are already integer
 // thresholds out of 1<<24, so both sides choose identically.
 type CrowdIR struct {
-	ID            string           `json:"id"`
-	Seed          uint32           `json:"seed"`
-	X             float64          `json:"x,omitempty"`
-	Y             float64          `json:"y,omitempty"`
-	Z             float64          `json:"z,omitempty"`
-	Rotation      float64          `json:"rotation,omitempty"`
-	Stands        []CrowdStandIR   `json:"stands"`
-	Sections      []CrowdSectionIR `json:"sections"`
-	Fan           CrowdFanIR       `json:"fan"`
-	LOD           CrowdLODIR       `json:"lod"`
-	Material      CrowdMaterialIR  `json:"material"`
-	ReceiveShadow bool             `json:"receiveShadow"`
+	ID       string           `json:"id"`
+	Seed     uint32           `json:"seed"`
+	X        float64          `json:"x,omitempty"`
+	Y        float64          `json:"y,omitempty"`
+	Z        float64          `json:"z,omitempty"`
+	Rotation float64          `json:"rotation,omitempty"`
+	Stands   []CrowdStandIR   `json:"stands"`
+	Sections []CrowdSectionIR `json:"sections"`
+	Fan      CrowdFanIR       `json:"fan"`
+	// Figure is "person" for the person figure and absent for the box figure;
+	// ShadeVariation is absent at zero, so a crowd that sets neither has the
+	// same record as before these fields.
+	Figure         string          `json:"figure,omitempty"`
+	ShadeVariation float64         `json:"shadeVariation,omitempty"`
+	LOD            CrowdLODIR      `json:"lod"`
+	Material       CrowdMaterialIR `json:"material"`
+	ReceiveShadow  bool            `json:"receiveShadow"`
 	// Seats is the occupied seat count Layout produced. The browser checks its
 	// own expansion against it.
 	Seats int `json:"seats"`
@@ -374,6 +399,17 @@ func (c Crowd) IR() (CrowdIR, error) {
 		ir.ID = "crowd"
 	}
 	ir.Fan = normalizeCrowdFan(c.Fan)
+	switch c.Figure {
+	case "", CrowdFigureBox:
+	case CrowdFigurePerson:
+		ir.Figure = string(CrowdFigurePerson)
+	default:
+		return CrowdIR{}, fmt.Errorf("scene: crowd %q has unknown figure %q; use %q or %q", ir.ID, c.Figure, CrowdFigureBox, CrowdFigurePerson)
+	}
+	if v := c.ShadeVariation; math.IsNaN(v) || v < 0 || v > 1 {
+		return CrowdIR{}, fmt.Errorf("scene: crowd %q has shade variation %v; it must be between 0 and 1", ir.ID, v)
+	}
+	ir.ShadeVariation = c.ShadeVariation
 	ir.LOD = normalizeCrowdLOD(c.LOD)
 	ir.Material = normalizeCrowdMaterial(c.Material)
 	defaultFill := crowdFillThreshold(c.Fill)

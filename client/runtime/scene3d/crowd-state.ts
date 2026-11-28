@@ -253,7 +253,7 @@ function sceneCrowdModel(ir: any): Float32Array {
 function sceneCrowdUniforms(ir: any, store: any, bake: any, model: Float32Array, now: number, out: Float32Array): Float32Array {
   out.fill(0);
   out.set(model, 0);
-  out[16] = now; out[17] = Number(ir.rotation) || 0; out[19] = Number(ir.material && ir.material.lightGlow) || 1.5;
+  out[16] = now; out[17] = Number(ir.rotation) || 0; out[18] = Math.max(0, Math.min(1, Number(ir.shadeVariation) || 0)); out[19] = Number(ir.material && ir.material.lightGlow) || 1.5;
   const fan = ir.fan || {};
   const tones = Array.isArray(fan.skinTones) && fan.skinTones.length ? fan.skinTones.slice(0, 8) : ["#c68c5f"];
   out.set(sceneCrowdLinear(fan.legs || "#2b2f3a"), 20); out[23] = tones.length;

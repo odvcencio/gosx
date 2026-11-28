@@ -13,7 +13,23 @@
 // resource is a vertex buffer or a texture, so the pass needs no vertex-stage
 // storage buffers.
 
-function sceneCrowdVertexWGSL(frameStructs: string): string {
+function sceneCrowdVertexWGSL(frameStructs: string, shade = false): string {
+  const text = sceneCrowdVertexBaseWGSL(frameStructs);
+  return shade ? sceneCrowdShadeWGSL(text) : text;
+}
+
+// sceneCrowdShadeWGSL scales a fan's colour by its seeded brightness factor
+// (scene.Crowd.ShadeVariation, in uniform slot 18). The factor lies in
+// [1 - v, 1 + v / 2] and comes from the fan's seed alone, so every level of
+// detail gives one fan the same colour. The base text is not touched when no
+// crowd asks for it.
+function sceneCrowdShadeWGSL(text: string): string {
+  const anchor = "  out.instanceColor = vec4f(color, 1.0);";
+  if (text.indexOf(anchor) < 0) throw new Error("crowd: vertex colour anchor missing");
+  return text.replace(anchor, "  let shadeV = crowd.v[4].z;\n  let shadeH = fract(sin(seed * 91.7 + 3.1) * 43758.5453);\n  out.instanceColor = vec4f(color * (1.0 - shadeV + 1.5 * shadeV * shadeH), 1.0);");
+}
+
+function sceneCrowdVertexBaseWGSL(frameStructs: string): string {
   return frameStructs + `
 struct CrowdBlock { v: array<vec4f, 32> };
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -171,16 +187,16 @@ function sceneCrowdFragmentWGSL(pbr: string): string {
 
 const sceneCrowdGPUResources = new WeakMap<object, any>();
 
-function sceneCrowdGPUStatic(device: any, height: number): any {
+function sceneCrowdGPUStatic(device: any, height: number, figure = ""): any {
   let res = sceneCrowdGPUResources.get(device);
-  if (res && res.fanHeight === height) return res;
+  if (res && res.fanHeight === height && res.figure === figure) return res;
   if (res) sceneCrowdGPUDispose(device);
-  res = { crowds: new Map(), pipelines: new Map(), fanHeight: height };
+  res = { crowds: new Map(), pipelines: new Map(), fanHeight: height, figure };
   res.bake = sceneCrowdBake(height);
   res.palette = device.createTexture({ label: "gosx-crowd-palette", size: [res.bake.width, res.bake.height, 1], format: "rgba32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: res.palette }, res.bake.data, { bytesPerRow: res.bake.width * 16, rowsPerImage: res.bake.height }, [res.bake.width, res.bake.height, 1]);
   res.paletteView = res.palette.createView();
-  res.meshes = sceneCrowdMeshes(height).map(function(mesh: any) {
+  res.meshes = sceneCrowdMeshes(height, figure).map(function(mesh: any) {
     const vbo = device.createBuffer({ label: "gosx-crowd-mesh", size: Math.ceil(mesh.vertices.byteLength / 4) * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(vbo, 0, mesh.vertices);
     const indices = mesh.indices.length % 2 ? Uint16Array.from(Array.from(mesh.indices).concat([0])) : mesh.indices;
@@ -246,7 +262,7 @@ function sceneCrowdGPUCrowd(res: any, device: any, ir: any, store: any, o: any):
     if (gpu) sceneCrowdGPUDisposeCrowd(gpu);
     const packed = sceneCrowdPack(ir);
     if (packed.error) throw new Error(packed.error);
-    gpu = { ir, packed, model: sceneCrowdModel(ir), version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
+    gpu = { ir, packed, shade: Number(ir.shadeVariation) > 0, model: sceneCrowdModel(ir), version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
     gpu.instances = device.createBuffer({ label: "gosx-crowd-fans", size: Math.max(32, packed.records.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(gpu.instances, 0, packed.records);
     gpu.propInstances = device.createBuffer({ label: "gosx-crowd-props", size: Math.max(32, packed.propRecords.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
@@ -272,19 +288,20 @@ function sceneCrowdGPUCrowd(res: any, device: any, ir: any, store: any, o: any):
 // sceneCrowdGPUPipeline keys pipelines by level of detail, target and the
 // fragment the hook gives for the material (o.fragment may be a string, or a
 // function of the material for Selena surface materials).
-function sceneCrowdGPUPipeline(res: any, o: any, tier: number, material: any): any {
+function sceneCrowdGPUPipeline(res: any, o: any, tier: number, material: any, shade = false): any {
   const fragment = String((typeof o.fragment === "function" ? o.fragment(material) : o.fragment) || "");
   if (!res.fragmentIDs) { res.fragmentIDs = new Map(); res.fragmentModules = new Map(); }
   let fragmentID = res.fragmentIDs.get(fragment);
   if (fragmentID === undefined) { fragmentID = res.fragmentIDs.size; res.fragmentIDs.set(fragment, fragmentID); }
-  const key = tier + "|" + fragmentID + "|" + o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0);
+  const key = tier + "|" + fragmentID + "|" + o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + (shade ? "|shade" : "");
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
   if (!res.vertexModule || res.vertexSource !== o.frameStructs) {
     res.vertexModule = device.createShaderModule({ label: "gosx-crowd-vert", code: sceneCrowdVertexWGSL(o.frameStructs) });
-    res.vertexSource = o.frameStructs;
+    res.vertexSource = o.frameStructs; res.vertexShadeModule = null;
   }
+  if (shade && !res.vertexShadeModule) res.vertexShadeModule = device.createShaderModule({ label: "gosx-crowd-vert-shade", code: sceneCrowdVertexWGSL(o.frameStructs, true) });
   let fragmentModule = res.fragmentModules.get(fragmentID);
   if (!fragmentModule) {
     fragmentModule = device.createShaderModule({ label: "gosx-crowd-frag", code: sceneCrowdFragmentWGSL(fragment) });
@@ -294,7 +311,7 @@ function sceneCrowdGPUPipeline(res: any, o: any, tier: number, material: any): a
   const descriptor = {
     label: "gosx-crowd-" + tier,
     layout: device.createPipelineLayout({ bindGroupLayouts: [o.frameLayout, o.materialLayout, res.layout] }),
-    vertex: { module: res.vertexModule, entryPoint: "vertexMain", constants: { CROWD_TIER: tier }, buffers: [
+    vertex: { module: shade ? res.vertexShadeModule : res.vertexModule, entryPoint: "vertexMain", constants: { CROWD_TIER: tier }, buffers: [
       { arrayStride: SCENE_CROWD_VERTEX_BYTES, stepMode: "vertex", attributes: [
         { shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" },
         { shaderLocation: 2, offset: 24, format: "uint8x4" }, { shaderLocation: 3, offset: 28, format: "unorm8x4" },
@@ -323,8 +340,8 @@ function sceneCrowdGPUWarm(res: any, o: any, gpu: any, materials: any): void {
   if (gpu.warmed === key) return;
   gpu.warmed = key;
   for (let tier = 0; tier < 3; tier++) {
-    sceneCrowdGPUPipeline(res, o, tier, materials.fan);
-    if (gpu.packed.propBlocks) sceneCrowdGPUPipeline(res, o, tier, materials.props);
+    sceneCrowdGPUPipeline(res, o, tier, materials.fan, gpu.shade);
+    if (gpu.packed.propBlocks) sceneCrowdGPUPipeline(res, o, tier, materials.props, gpu.shade);
   }
 }
 
@@ -345,7 +362,7 @@ function sceneCrowdGPUDraw(pass: any, o: any): string {
       live.add(ir.id);
       const store = sceneCrowdStore(o.mount, ir);
       store.lastNow = now;
-      const res = sceneCrowdGPUStatic(o.device, Number(ir.fan && ir.fan.height) || 1.75);
+      const res = sceneCrowdGPUStatic(o.device, Number(ir.fan && ir.fan.height) || 1.75, ir.figure === "person" ? "person" : "");
       const gpu = sceneCrowdGPUCrowd(res, o.device, ir, store, o);
       const pick = sceneCrowdSelect(gpu, gpu.packed, ir, o);
       stats.fans += gpu.packed.count; stats.full += pick.fans[0]; stats.low += pick.fans[1]; stats.impostor += pick.fans[2];
@@ -360,7 +377,7 @@ function sceneCrowdGPUDraw(pass: any, o: any): string {
         // prop material over the prop holders only.
         for (const [material, group, first, count, buffer, list] of [[materials.fan, gpu.fanGroup, 0, mesh.bodyIndexCount, gpu.instances, ranges], [materials.props, gpu.propsGroup, mesh.bodyIndexCount, mesh.indexCount - mesh.bodyIndexCount, gpu.propInstances, pick.propRanges[tier]]]) {
           if (!list.length) continue;
-          const pipeline = sceneCrowdGPUPipeline(res, o, tier, material);
+          const pipeline = sceneCrowdGPUPipeline(res, o, tier, material, gpu.shade);
           const validation = o.validation && o.validation.get(pipeline);
           if (validation && !validation.ready) { stats.state = "pending"; continue; }
           pass.setPipeline(validation && validation.pipeline || pipeline);
