@@ -238,7 +238,7 @@ func TestShadowParityOnTheGPU(t *testing.T) {
 
 // TestShadowFrameCost reports the whole-frame GPU time of a shadowed 1920 by 1080 scene
 // (a floor that receives the light on every pixel, two cascades of 1536, the camera
-// moving each frame) on each backend, from the renderer's own timer (WebGL's timer query; WebGPU's perf events). It asserts nothing:
+// moving each frame, after a 3 s warm-up whose frames are dropped) on each backend, from the renderer's own timer (WebGL's timer query; WebGPU's perf events). It asserts nothing:
 // run it three times on the tree before and the tree after a change to the shadow
 // path and compare the medians.
 func TestShadowFrameCost(t *testing.T) {
@@ -256,7 +256,11 @@ func TestShadowFrameCost(t *testing.T) {
 			time.Sleep(1500 * time.Millisecond)
 			var raw string
 			err := chromedp.Run(ctx, chromedp.Evaluate(`(async () => {
- window.gpuFrames = []; const gpu = [], frames = []; let last = performance.now(), n = 0, seq = -1; const end = last + 4000;
+ let n = 0;
+ // Warm up: draw moving frames for 3 s and drop them, so the GPU leaves its idle clock before the timed frames.
+ const warmEnd = performance.now() + 3000;
+ await new Promise(resolve => { function warm(now) { n++; window.handle.setCamera({ x: (n % 40) * 0.01, y: 15, z: 0.001, fov: 50, near: 0.1, far: 100 }); if (now < warmEnd) requestAnimationFrame(warm); else resolve(); } requestAnimationFrame(warm); });
+ window.gpuFrames = []; const gpu = [], frames = []; let last = performance.now(), seq = -1; const end = last + 4000;
  await new Promise(resolve => { function tick(now) { frames.push(now - last); last = now; n++;
    const snap = window.__gosx_scene3d_debug && window.__gosx_scene3d_debug.inspect("s"), ft = snap && snap.frameTiming;
    if (ft && ft.status === "measured" && ft.gpuMS > 0 && ft.frameSeq !== seq) { seq = ft.frameSeq; gpu.push(ft.gpuMS); }
