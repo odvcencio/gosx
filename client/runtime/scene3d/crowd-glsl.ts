@@ -178,13 +178,24 @@ function sceneCrowdGLShader(gl: any, type: number, source: string): any {
 // surface in), so fans and props share a program when their materials do.
 // With start set it only compiles and links, without waiting for the driver:
 // the link is checked, and the uniforms read, on the program's first use.
-function sceneCrowdGLProgram(res: any, gl: any, o: any, tier: number, material: any, start = false): any {
+// sceneCrowdShadeGLSL scales a fan's colour by its seeded brightness factor
+// (scene.Crowd.ShadeVariation, in uniform slot 18), in [1 - v, 1 + v / 2], from
+// the fan's seed alone so every level of detail gives one fan the same colour.
+// Without shade the text comes back untouched.
+function sceneCrowdShadeGLSL(text: string, shade: boolean): string {
+  if (!shade) return text;
+  const anchor = "  v_instanceColor = vec4(color, 1.0);";
+  if (text.indexOf(anchor) < 0) throw new Error("crowd: vertex colour anchor missing");
+  return text.replace(anchor, "  float shadeV = u_crowd[4].z;\n  float shadeH = fract(sin(seed * 91.7 + 3.1) * 43758.5453);\n  v_instanceColor = vec4(color * (1.0 - shadeV + 1.5 * shadeV * shadeH), 1.0);");
+}
+
+function sceneCrowdGLProgram(res: any, gl: any, o: any, tier: number, material: any, start = false, shade = false): any {
   const pbr = typeof o.fragment === "function" ? o.fragment(material) : o.fragment;
-  const key = tier + "|" + String(pbr || "");
+  const key = tier + "|" + String(pbr || "") + (shade ? "|shade" : "");
   let entry = res.programs.get(key);
   if (entry && entry.uniforms) return entry;
   if (!entry) {
-    const vertex = sceneCrowdGLShader(gl, gl.VERTEX_SHADER, SCENE_CROWD_GLSL_VERTEX.replace("precision highp int;", "precision highp int;\n#define CROWD_TIER " + tier));
+    const vertex = sceneCrowdGLShader(gl, gl.VERTEX_SHADER, sceneCrowdShadeGLSL(SCENE_CROWD_GLSL_VERTEX, shade).replace("precision highp int;", "precision highp int;\n#define CROWD_TIER " + tier));
     const fragment = sceneCrowdGLShader(gl, gl.FRAGMENT_SHADER, sceneCrowdFragmentGLSL(String(pbr || "")));
     const program = gl.createProgram();
     gl.attachShader(program, vertex); gl.attachShader(program, fragment);
@@ -221,7 +232,7 @@ function sceneCrowdGLWarm(res: any, gl: any, o: any, gpu: any, materials: any, n
   for (let tier = 0; tier < 3; tier++) {
     for (const material of gpu.packed.propBlocks ? [materials.fan, materials.props] : [materials.fan]) {
       const known = res.programs.size;
-      sceneCrowdGLProgram(res, gl, o, tier, material, true);
+      sceneCrowdGLProgram(res, gl, o, tier, material, true, gpu.shade);
       if (res.programs.size > known) return;
     }
   }
@@ -248,15 +259,15 @@ function sceneCrowdGLInstanceAttributes(gl: any, offset: number): void {
   gl.vertexAttribIPointer(9, 4, gl.UNSIGNED_BYTE, 32, offset + 28);
 }
 
-function sceneCrowdGLStatic(res: any, gl: any, height: number): void {
-  if (res.meshes && res.fanHeight === height) return;
+function sceneCrowdGLStatic(res: any, gl: any, height: number, figure = ""): void {
+  if (res.meshes && res.fanHeight === height && res.figure === figure) return;
   if (res.meshes) for (const mesh of res.meshes) { gl.deleteBuffer(mesh.vbo); gl.deleteBuffer(mesh.ibo); gl.deleteVertexArray(mesh.vao); }
   if (res.palette) gl.deleteTexture(res.palette);
-  res.fanHeight = height;
+  res.fanHeight = height; res.figure = figure;
   res.bake = sceneCrowdBake(height);
   res.palette = sceneCrowdGLTexture(gl, res.bake.width, res.bake.height, res.bake.data);
   const previous = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
-  res.meshes = sceneCrowdMeshes(height).map(function(mesh: any) {
+  res.meshes = sceneCrowdMeshes(height, figure).map(function(mesh: any) {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const vbo = gl.createBuffer();
@@ -283,7 +294,7 @@ function sceneCrowdGLCrowd(res: any, gl: any, ir: any, store: any): any {
     if (gpu) sceneCrowdGLDisposeCrowd(gl, gpu);
     const packed = sceneCrowdPack(ir);
     if (packed.error) throw new Error(packed.error);
-    gpu = { ir, packed, model: sceneCrowdModel(ir), version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
+    gpu = { ir, packed, shade: Number(ir.shadeVariation) > 0, model: sceneCrowdModel(ir), version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
     gpu.instances = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, gpu.instances);
     gl.bufferData(gl.ARRAY_BUFFER, packed.records, gl.STATIC_DRAW);
@@ -350,7 +361,7 @@ function sceneCrowdGLDraw(gl: any, o: any): string {
       live.add(ir.id);
       const store = sceneCrowdStore(o.mount, ir);
       store.lastNow = now;
-      sceneCrowdGLStatic(res, gl, Number(ir.fan && ir.fan.height) || 1.75);
+      sceneCrowdGLStatic(res, gl, Number(ir.fan && ir.fan.height) || 1.75, ir.figure === "person" ? "person" : "");
       const gpu = sceneCrowdGLCrowd(res, gl, ir, store);
       const pick = sceneCrowdSelect(gpu, gpu.packed, ir, o);
       stats.fans += gpu.packed.count; stats.full += pick.fans[0]; stats.low += pick.fans[1]; stats.impostor += pick.fans[2];
@@ -368,7 +379,7 @@ function sceneCrowdGLDraw(gl: any, o: any): string {
           if (!list.length) continue;
           gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
           if (res.ext) sceneCrowdGLInstanceAttributes(gl, 0);
-          const program = sceneCrowdGLProgram(res, gl, o, tier, material), u = program.uniforms;
+          const program = sceneCrowdGLProgram(res, gl, o, tier, material, false, gpu.shade), u = program.uniforms;
           gl.useProgram(program.program);
           if (typeof o.prepare === "function") o.prepare(u, material);
           if (typeof o.surface === "function") o.surface(program, material);

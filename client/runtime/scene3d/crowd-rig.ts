@@ -284,9 +284,115 @@ function sceneCrowdFinish(b: SceneCrowdMeshBuilder, height: number, bodyIndexCou
   return { vertices: new Uint8Array(bytes), indices: new Uint16Array(b.i), vertexCount: count, indexCount: b.i.length, bodyIndexCount };
 }
 
+// The person figure (scene.Crowd.Figure "person"). Its pieces are lofts: rings
+// of corner points joined by quads, with the normals of the ring's ellipse so
+// the light rounds a long edge instead of showing it. A ring is {y, hx, hz,
+// cx, cz, joint}: the corners lie on the ellipse of half-widths hx and hz (a
+// four-sided ring has its corners at the half-widths). A piece has one colour
+// slot throughout: the instance colour is flat, so a triangle takes one
+// vertex's slot.
+interface SceneCrowdRing { y: number; hx: number; hz: number; cx?: number; cz?: number; joint: number; }
+
+function sceneCrowdRingPoint(r: SceneCrowdRing, sides: number, k: number): number[] {
+  const a = SCENE_CROWD_TAU * k / sides + (sides === 4 ? Math.PI / 4 : 0), s = sides === 4 ? Math.SQRT2 : 1;
+  return [(r.cx || 0) + r.hx * s * Math.cos(a), r.y, (r.cz || 0) + r.hz * s * Math.sin(a), r.hx * s * Math.cos(a) / (r.hx * r.hx), 0, r.hz * s * Math.sin(a) / (r.hz * r.hz)];
+}
+
+// sceneCrowdLoft joins the rings (lowest first) into a tube. top and bottom
+// close the ends with a flat cap.
+function sceneCrowdLoft(b: SceneCrowdMeshBuilder, rings: SceneCrowdRing[], sides: number, slot: number, top: boolean, bottom: boolean): void {
+  const first = b.v.length / 12;
+  for (const r of rings) for (let k = 0; k < sides; k++) {
+    const p = sceneCrowdRingPoint(r, sides, k), n = Math.hypot(p[3], p[5]) || 1;
+    sceneCrowdVertex(b, p[0], p[1], p[2], p[3] / n, 0, p[5] / n, r.joint, slot, 0);
+  }
+  for (let j = 0; j + 1 < rings.length; j++) for (let k = 0; k < sides; k++) {
+    const a = first + j * sides, c = first + (j + 1) * sides, k1 = (k + 1) % sides;
+    b.i.push(a + k, c + k1, a + k1, a + k, c + k, c + k1);
+  }
+  const cap = function(r: SceneCrowdRing, up: boolean): void {
+    const centre = sceneCrowdVertex(b, r.cx || 0, r.y, r.cz || 0, 0, up ? 1 : -1, 0, r.joint, slot, 0), ring: number[] = [];
+    for (let k = 0; k < sides; k++) { const p = sceneCrowdRingPoint(r, sides, k); ring.push(sceneCrowdVertex(b, p[0], p[1], p[2], 0, up ? 1 : -1, 0, r.joint, slot, 0)); }
+    for (let k = 0; k < sides; k++) { const k1 = (k + 1) % sides; if (up) b.i.push(centre, ring[k1], ring[k]); else b.i.push(centre, ring[k], ring[k1]); }
+  };
+  if (top) cap(rings[rings.length - 1], true);
+  if (bottom) cap(rings[0], false);
+}
+
+// sceneCrowdEllipsoid is a faceted ovoid of the given sides and inner rings,
+// its normals those of the smooth ellipsoid.
+function sceneCrowdEllipsoid(b: SceneCrowdMeshBuilder, c: number[], r: number[], sides: number, stacks: number, joint: number, slot: number): void {
+  const vertex = function(x: number, y: number, z: number): number {
+    return sceneCrowdVertex(b, c[0] + x, c[1] + y, c[2] + z, ...(sceneCrowdUnit([x / (r[0] * r[0]), y / (r[1] * r[1]), z / (r[2] * r[2])]) as [number, number, number]), joint, slot, 0);
+  };
+  const south = vertex(0, -r[1], 0), north = vertex(0, r[1], 0), rows: number[][] = [];
+  for (let j = 1; j <= stacks; j++) {
+    const phi = -Math.PI / 2 + Math.PI * j / (stacks + 1), row: number[] = [];
+    for (let k = 0; k < sides; k++) {
+      const a = SCENE_CROWD_TAU * k / sides;
+      row.push(vertex(r[0] * Math.cos(phi) * Math.cos(a), r[1] * Math.sin(phi), r[2] * Math.cos(phi) * Math.sin(a)));
+    }
+    rows.push(row);
+  }
+  for (let k = 0; k < sides; k++) {
+    const k1 = (k + 1) % sides;
+    b.i.push(south, rows[0][k], rows[0][k1]);
+    for (let j = 0; j + 1 < rows.length; j++) b.i.push(rows[j][k], rows[j + 1][k1], rows[j][k1], rows[j][k], rows[j + 1][k], rows[j + 1][k1]);
+    b.i.push(north, rows[rows.length - 1][k1], rows[rows.length - 1][k]);
+  }
+}
+
+function sceneCrowdUnit(v: number[]): number[] { const n = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / n, v[1] / n, v[2] / n]; }
+
+// sceneCrowdPersonMeshes builds the full, low and impostor meshes of the
+// person figure. Triangle counts of the body (props excluded): full 178, low
+// 58, impostor 6; the limits are 180, 64 and 8.
+function sceneCrowdPersonMeshes(height: number): any[] {
+  const full: SceneCrowdMeshBuilder = { v: [], i: [] };
+  // The torso tapers from the shoulders to the waist; the head is an ovoid
+  // narrower than the shoulders, set on a short neck.
+  sceneCrowdLoft(full, [{ y: 0.95, hx: 0.15, hz: 0.085, joint: 1 }, { y: 1.22, hx: 0.18, hz: 0.1, joint: 1 }, { y: 1.47, hx: 0.205, hz: 0.1, joint: 1 }], 8, 0, true, false);
+  sceneCrowdEllipsoid(full, [0, 1.62, 0.015], [0.105, 0.135, 0.11], 8, 2, 2, 1);
+  sceneCrowdBox(full, [0, 1.76, 0.03], [0.23, 0.05, 0.27], [2], 3, 5, true);
+  for (const side of [1, -1]) {
+    const up = side > 0 ? 3 : 5, fore = side > 0 ? 4 : 6, thigh = side > 0 ? 7 : 9, shin = side > 0 ? 8 : 10;
+    const x = 0.22 * side;
+    sceneCrowdLoft(full, [{ y: 0.86, hx: 0.04, hz: 0.04, cx: x, joint: fore }, { y: 1.13, hx: 0.05, hz: 0.05, cx: x, joint: fore }, { y: 1.45, hx: 0.062, hz: 0.06, cx: x, joint: up }], 4, 0, false, true);
+    sceneCrowdLoft(full, [{ y: 0.04, hx: 0.06, hz: 0.065, cx: 0.1 * side, cz: 0.04, joint: shin }, { y: 0.49, hx: 0.062, hz: 0.07, cx: 0.1 * side, joint: shin }, { y: 0.93, hx: 0.085, hz: 0.09, cx: 0.1 * side, joint: thigh }], 4, 2, false, true);
+  }
+  const fullBody = full.i.length;
+  sceneCrowdProps(full, true);
+  const low: SceneCrowdMeshBuilder = { v: [], i: [] };
+  sceneCrowdLoft(low, [{ y: 0.95, hx: 0.15, hz: 0.085, joint: 1 }, { y: 1.47, hx: 0.205, hz: 0.1, joint: 1 }], 6, 0, true, false);
+  sceneCrowdEllipsoid(low, [0, 1.62, 0.015], [0.108, 0.135, 0.11], 6, 1, 2, 1);
+  for (const side of [1, -1]) sceneCrowdLoft(low, [{ y: 0.86, hx: 0.04, hz: 0.04, cx: 0.22 * side, joint: side > 0 ? 4 : 6 }, { y: 1.45, hx: 0.062, hz: 0.06, cx: 0.22 * side, joint: side > 0 ? 3 : 5 }], 4, 0, false, false);
+  sceneCrowdLoft(low, [{ y: 0.04, hx: 0.14, hz: 0.075, cz: 0.05, joint: 8 }, { y: 0.93, hx: 0.16, hz: 0.09, joint: 7 }], 4, 2, true, false);
+  const lowBody = low.i.length;
+  sceneCrowdProps(low, false);
+  const imp: SceneCrowdMeshBuilder = { v: [], i: [] };
+  sceneCrowdQuadTrapezoid(imp, [-0.15, 0.95], [0.15, 0.95], [0.265, 1.47], [-0.265, 1.47], 0, [1], 0, 0);
+  sceneCrowdQuad(imp, -0.082, 1.52, 0.082, 1.72, 0.01, [2], 1, 0);
+  sceneCrowdQuad(imp, -0.16, 0.04, 0.16, 0.93, 0.02, [7, 8], 2, 0);
+  const impBody = imp.i.length;
+  sceneCrowdQuad(imp, -0.6, 1.33, -0.2, 1.6, 0.02, [6], 3, 4);
+  sceneCrowdQuad(imp, -0.3, 0.76, -0.12, 0.94, 0.02, [6], 4, 1);
+  return [sceneCrowdFinish(full, height, fullBody), sceneCrowdFinish(low, height, lowBody), sceneCrowdFinish(imp, height, impBody)];
+}
+
+// A quad whose corners are given in order: bottom left, bottom right, top
+// right, top left, each [x, y], in the plane z facing +Z.
+function sceneCrowdQuadTrapezoid(b: SceneCrowdMeshBuilder, bl: number[], br: number[], tr: number[], tl: number[], z: number, joints: number[], slot: number, kind: number): void {
+  const top = joints[0], bottom = joints.length > 1 ? joints[1] : joints[0];
+  const base = b.v.length / 12;
+  for (const [p, j] of [[bl, bottom], [br, bottom], [tr, top], [tl, top]] as [number[], number][]) sceneCrowdVertex(b, p[0], p[1], z, 0, 0, 1, j, slot, kind);
+  b.i.push(base, base + 1, base + 2, base, base + 2, base + 3);
+}
+
 // sceneCrowdMeshes builds the full, low and impostor meshes for a fan of the
-// given height.
-function sceneCrowdMeshes(height: number): any[] {
+// given height. figure "person" selects the person figure; any other value,
+// including none, is the box figure and its bytes do not depend on this code.
+function sceneCrowdMeshes(height: number, figure?: string): any[] {
+  if (figure === "person") return sceneCrowdPersonMeshes(height);
   const full: SceneCrowdMeshBuilder = { v: [], i: [] };
   sceneCrowdBox(full, [0, 1.2, 0], [0.38, 0.5, 0.22], [1], 0, 0, true);
   sceneCrowdBox(full, [0, 1.6, 0.01], [0.2, 0.24, 0.22], [2], 1, 0, true);

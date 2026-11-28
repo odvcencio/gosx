@@ -486,3 +486,56 @@ func TestCrowdMaterialsLowerLikeMeshMaterials(t *testing.T) {
 		t.Fatalf("prop material: %+v", ir.Material.Props)
 	}
 }
+
+func TestCrowdFigureOffKeepsTheRecordByteForByte(t *testing.T) {
+	base, err := testCrowdBowl(1).IR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(base)
+	for _, figure := range []CrowdFigure{"", CrowdFigureBox} {
+		c := testCrowdBowl(1)
+		c.Figure = figure
+		ir, err := c.IR()
+		if err != nil {
+			t.Fatalf("figure %q: %v", figure, err)
+		}
+		got, _ := json.Marshal(ir)
+		if string(got) != string(want) {
+			t.Errorf("figure %q changed the crowd's record", figure)
+		}
+	}
+	if strings.Contains(string(want), "figure") || strings.Contains(string(want), "shadeVariation") {
+		t.Error("a crowd that sets neither new field carries one in its record")
+	}
+}
+
+func TestCrowdPersonFigureAndShadeReachTheRecord(t *testing.T) {
+	c := testCrowdBowl(1)
+	c.Figure, c.ShadeVariation = CrowdFigurePerson, 0.25
+	ir, err := c.IR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(ir)
+	for _, want := range []string{`"figure":"person"`, `"shadeVariation":0.25`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the record lacks %s", want)
+		}
+	}
+}
+
+func TestCrowdUnknownFigureAndShadeFailByName(t *testing.T) {
+	c := testCrowdBowl(1)
+	c.Figure = "hologram"
+	if _, err := c.IR(); err == nil || !strings.Contains(err.Error(), `"hologram"`) {
+		t.Errorf("an unknown figure gave %v, want an error naming it", err)
+	}
+	for _, v := range []float64{-0.1, 1.5, math.NaN()} {
+		c := testCrowdBowl(1)
+		c.ShadeVariation = v
+		if _, err := c.IR(); err == nil || !strings.Contains(err.Error(), "shade variation") {
+			t.Errorf("shade variation %v gave %v, want an error", v, err)
+		}
+	}
+}

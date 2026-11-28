@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -29,7 +30,7 @@ function runtime(extra = {}) {
     globalThis.c = { sceneCrowdLayout, sceneCrowdPack, sceneCrowdHash, sceneCrowdBake, sceneCrowdMeshes, sceneCrowdSkinMatrices,
       sceneCrowdActionPose, sceneCrowdDecode, sceneCrowdApply, sceneCrowdStore, sceneCrowdNoteClock, sceneCrowdSelect, sceneCrowdModel,
       sceneCrowdUniforms, sceneCrowdInitialSections, sceneCrowdLevels, sceneCrowdFragmentGLSL, sceneCrowdFragmentWGSL, sceneCrowdVertexWGSL,
-      SCENE_CROWD_GLSL_VERTEX, SCENE_CROWD_ACTIONS, SCENE_CROWD_SECTION_TEXELS, SCENE_CROWD_BLOCK_SEATS };`, context);
+      SCENE_CROWD_GLSL_VERTEX, sceneCrowdShadeGLSL, SCENE_CROWD_ACTIONS, SCENE_CROWD_SECTION_TEXELS, SCENE_CROWD_BLOCK_SEATS };`, context);
   return { c: context.c, window };
 }
 
@@ -230,6 +231,151 @@ test("meshes are closed, outward-wound and use the 11-joint skeleton", () => {
       const vn = [0, 1, 2].map((k) => f32[a * 9 + 3 + k] + f32[b * 9 + 3 + k] + f32[d * 9 + 3 + k]);
       assert.ok(n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2] > 0, "triangle " + i / 3 + " faces its normals");
     }
+  }
+});
+
+// The box figure is today's figure: its vertex and index bytes are pinned, so
+// a change to the person figure or to the figure switch cannot move them.
+test("the box figure's meshes are byte-identical to the pinned ones", () => {
+  const { c } = runtime();
+  const sha = (a) => crypto.createHash("sha256").update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest("hex").slice(0, 16);
+  const want = [
+    [432, 648, 468, "f7de4ecacc126e14", "6e7333c7bb31601b"],
+    [80, 360, 180, "286ea2681bee2961", "8452b97ab8371260"],
+    [24, 36, 24, "7d3f893e02df9ec3", "111344a69a3f4c9c"],
+  ];
+  for (const figure of [undefined, "", "box"]) {
+    const got = c.sceneCrowdMeshes(1.75, figure).map((m) => [m.vertexCount, m.indexCount, m.bodyIndexCount, sha(m.vertices), sha(m.indices)]);
+    assert.equal(JSON.stringify(got), JSON.stringify(want), "figure " + JSON.stringify(figure));
+  }
+});
+
+test("the shaders of a crowd without shade variation are the pinned text", () => {
+  const { c } = runtime();
+  const sha = (t) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 16);
+  assert.equal(sha(c.SCENE_CROWD_GLSL_VERTEX), "a9a68e64cb6e25a4", "the GLSL vertex text moved");
+  assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS")), "ab1a6b5e715649f1", "the WGSL vertex text moved");
+  assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS", false)), "ab1a6b5e715649f1");
+  assert.equal(c.sceneCrowdShadeGLSL(c.SCENE_CROWD_GLSL_VERTEX, false), c.SCENE_CROWD_GLSL_VERTEX);
+});
+
+test("shade variation scales the colour from the seed in both shader languages", () => {
+  const { c } = runtime();
+  const wgsl = c.sceneCrowdVertexWGSL("FRAMESTRUCTS", true), glsl = c.sceneCrowdShadeGLSL(c.SCENE_CROWD_GLSL_VERTEX, true);
+  assert.match(wgsl, /crowd\.v\[4\]\.z/);
+  assert.match(wgsl, /color \* \(1\.0 - shadeV \+ 1\.5 \* shadeV \* shadeH\)/);
+  assert.match(glsl, /u_crowd\[4\]\.z/);
+  assert.match(glsl, /color \* \(1\.0 - shadeV \+ 1\.5 \* shadeV \* shadeH\)/);
+  // The glow keeps the palette colour, and the factor depends on the seed only (no tier term).
+  assert.match(wgsl, /crowdGlow = select\(vec4f\(0\.0\), vec4f\(color \*/);
+  assert.doesNotMatch(wgsl.split("shadeH =")[1].split(";")[0], /CROWD_TIER/);
+  const { c: d } = runtime();
+  const u = d.sceneCrowdUniforms({ rotation: 0, shadeVariation: 0.25, sections: [], fan: {} }, { waves: new Float32Array(32) }, { clips: new Float32Array(36) }, new Float32Array(16), 0, new Float32Array(128));
+  assert.equal(u[18], 0.25);
+  assert.equal(d.sceneCrowdUniforms({ rotation: 0, sections: [], fan: {} }, { waves: new Float32Array(32) }, { clips: new Float32Array(36) }, new Float32Array(16), 0, new Float32Array(128))[18], 0);
+});
+
+test("the person figure stays within its triangle limits", () => {
+  const { c } = runtime();
+  const [full, low, impostor] = c.sceneCrowdMeshes(1.75, "person");
+  assert.ok(full.bodyIndexCount / 3 <= 180, "full body triangles " + full.bodyIndexCount / 3);
+  assert.ok(low.bodyIndexCount / 3 <= 64, "low body triangles " + low.bodyIndexCount / 3);
+  assert.ok(impostor.bodyIndexCount / 3 <= 8, "impostor body triangles " + impostor.bodyIndexCount / 3);
+  assert.ok(low.bodyIndexCount / 3 > 40 && full.bodyIndexCount > low.bodyIndexCount, "the tiers still step down");
+});
+
+test("the person figure's meshes use the same vertex contract as the box figure", () => {
+  const { c } = runtime();
+  for (const mesh of c.sceneCrowdMeshes(1.75, "person")) {
+    assert.ok(mesh.bodyIndexCount > 0 && mesh.bodyIndexCount < mesh.indexCount && mesh.bodyIndexCount % 3 === 0);
+    const f32 = new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset, mesh.vertexCount * 9), u8 = mesh.vertices;
+    for (let v = 0; v < mesh.vertexCount; v++) {
+      assert.ok(u8[v * 36 + 24] < 11, "joint index");
+      assert.equal(u8[v * 36 + 28], 255, "one joint carries the whole weight");
+      assert.ok(u8[v * 36 + 32] <= 5 && u8[v * 36 + 33] <= 5, "slot and prop kind");
+      assert.ok(Math.abs(Math.hypot(f32[v * 9 + 3], f32[v * 9 + 4], f32[v * 9 + 5]) - 1) < 1e-5, "unit normal");
+    }
+    for (let i = 0; i < mesh.indexCount; i++) {
+      const kind = mesh.vertices[mesh.indices[i] * 36 + 33];
+      if (i < mesh.bodyIndexCount) assert.ok(kind === 0 || kind === 5, "body index " + i + " kind " + kind);
+      else assert.ok(kind >= 1 && kind <= 4, "prop index " + i + " kind " + kind);
+    }
+    for (let i = 0; i < mesh.bodyIndexCount; i += 3) {
+      // A triangle takes its colour slot from one vertex (the flat instance colour): all three agree.
+      const slots = [0, 1, 2].map((k) => mesh.vertices[mesh.indices[i + k] * 36 + 32]);
+      assert.ok(slots[0] === slots[1] && slots[1] === slots[2], "triangle " + i / 3 + " mixes colour slots " + slots);
+      const [a, b, d] = [mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]];
+      const p = (k) => [f32[k * 9], f32[k * 9 + 1], f32[k * 9 + 2]];
+      const [p0, p1, p2] = [p(a), p(b), p(d)];
+      const e1 = p1.map((x, k) => x - p0[k]), e2 = p2.map((x, k) => x - p0[k]);
+      const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      const vn = [0, 1, 2].map((k) => f32[a * 9 + 3 + k] + f32[b * 9 + 3 + k] + f32[d * 9 + 3 + k]);
+      assert.ok(n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2] > 0, "triangle " + i / 3 + " faces its normals");
+    }
+  }
+});
+
+test("the person figure's torso narrows to the waist and its head is narrower than the shoulders", () => {
+  const { c } = runtime();
+  const low = c.sceneCrowdMeshes(1.75, "person")[1];
+  const f32 = new Float32Array(low.vertices.buffer, low.vertices.byteOffset, low.vertexCount * 9);
+  const width = (slot, joint, lo, hi) => {
+    let w = 0;
+    for (let v = 0; v < low.vertexCount; v++) {
+      if (low.vertices[v * 36 + 32] !== slot || low.vertices[v * 36 + 24] !== joint) continue;
+      const y = f32[v * 9 + 1] / (1.75 / 1.75);
+      if (y >= lo && y <= hi) w = Math.max(w, Math.abs(f32[v * 9]));
+    }
+    return w;
+  };
+  const shoulders = width(0, 1, 1.4, 1.5), waist = width(0, 1, 0.9, 1.0), head = width(1, 2, 1.4, 1.8);
+  assert.ok(shoulders / waist > 1.3 && shoulders / waist < 1.45, "shoulders " + shoulders + " waist " + waist);
+  assert.ok(head < shoulders * 0.6, "head " + head + " shoulders " + shoulders);
+});
+
+// Rasterises a mesh's body in the idle (seated) pose from the front, in an
+// orthographic view that is `pixels` tall for the standing figure's height, and
+// returns the covered pixel count and the mean of the covered colours (shirt,
+// skin, legs slots). Later triangles draw over earlier ones, as depth would
+// order those in front.
+function rasterise(c, mesh, pixels) {
+  const bake = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(0, 0), 1.75);
+  const f32 = new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset, mesh.vertexCount * 9);
+  const colours = [[0.8, 0.1, 0.1], [0.78, 0.55, 0.4], [0.17, 0.18, 0.23]];
+  const scale = pixels / 1.85, w = Math.ceil(0.9 * scale) + 4, h = pixels + 4;
+  const grid = new Array(w * h).fill(null);
+  const pos = [];
+  for (let v = 0; v < mesh.vertexCount; v++) {
+    const m = bake[mesh.vertices[v * 36 + 24]], x = f32[v * 9], y = f32[v * 9 + 1], z = f32[v * 9 + 2];
+    pos.push([m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]]);
+  }
+  for (let i = 0; i < mesh.bodyIndexCount; i += 3) {
+    const t = [0, 1, 2].map((k) => mesh.indices[i + k]), slot = mesh.vertices[t[0] * 36 + 32];
+    const q = t.map((v) => [pos[v][0] * scale + w / 2, h - 2 - pos[v][1] * scale]);
+    const minX = Math.floor(Math.min(...q.map((p) => p[0]))), maxX = Math.ceil(Math.max(...q.map((p) => p[0])));
+    const minY = Math.floor(Math.min(...q.map((p) => p[1]))), maxY = Math.ceil(Math.max(...q.map((p) => p[1])));
+    for (let y = Math.max(0, minY); y <= Math.min(h - 1, maxY); y++) for (let x = Math.max(0, minX); x <= Math.min(w - 1, maxX); x++) {
+      const px = x + 0.5, py = y + 0.5;
+      const e = (a, b) => (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+      const s = [e(q[0], q[1]), e(q[1], q[2]), e(q[2], q[0])];
+      if (s.every((v) => v >= 0) || s.every((v) => v <= 0)) grid[y * w + x] = slot;
+    }
+  }
+  let area = 0; const sum = [0, 0, 0], bySlot = [0, 0, 0];
+  for (const slot of grid) if (slot !== null) { area++; bySlot[slot]++; colours[slot].forEach((v, k) => { sum[k] += v; }); }
+  return { area, bySlot, mean: sum.map((v) => v / Math.max(1, area)) };
+}
+
+test("the person figure's low tier and impostor match in area and colour at the 20 px threshold", () => {
+  const { c } = runtime();
+  const [, low, impostor] = c.sceneCrowdMeshes(1.75, "person");
+  const a = rasterise(c, low, 20), b = rasterise(c, impostor, 20);
+  const big = [rasterise(c, low, 200), rasterise(c, impostor, 200)];
+  for (const [name, x, y] of [["20 px", a, b], ["200 px", big[0], big[1]]]) {
+    assert.ok(Math.abs(x.area - y.area) / x.area <= 0.1, name + " covered area low " + x.area + " [" + x.bySlot + "] impostor " + y.area + " [" + y.bySlot + "]");
+    const lum = (m) => 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(x.mean[k] - y.mean[k]) / x.mean[k] <= 0.1, name + " (slots " + x.bySlot + " / " + y.bySlot + ") mean colour channel " + k + " low " + x.mean + " impostor " + y.mean);
+    assert.ok(Math.abs(lum(x.mean) - lum(y.mean)) / lum(x.mean) <= 0.1, name + " luminance");
   }
 });
 

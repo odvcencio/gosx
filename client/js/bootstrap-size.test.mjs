@@ -245,7 +245,11 @@ const budgets = [
   // raw / +0 gzip / -6 Brotli bytes; only exhausted minimums move.
   { file: "bootstrap-feature-scene3d-zoom.js", raw: 6287, gzip: 2480, brotli: 2196 },
   // Environment.Crowds (seat layout, fan rig, both backend passes, crowd frames, fan and prop materials) loads only for a scene that declares a crowd; measured 56767 raw / 17719 gzip / 16356 Brotli, targets rounded up to 100 bytes.
-  { file: "bootstrap-feature-scene3d-crowd.js", raw: 56800, gzip: 17800, brotli: 16400 },
+  // The person figure (scene.Crowd.Figure) and shade variation (scene.Crowd.ShadeVariation), 28 November 2026: the person figure's three meshes
+  // (loft, ellipsoid and trapezoid helpers), the shade variant of both vertex shaders and the figure key of both backends' static resources add
+  // 4,849 raw / 1,372 gzip / 1,178 Brotli bytes (57,491 / 17,935 / 16,600 on main, 62,340 / 19,307 / 17,778 now). The three targets move to the
+  // exact minima that clear the size; the allowance and every other target stay fixed.
+  { file: "bootstrap-feature-scene3d-crowd.js", raw: 59371, gzip: 18283, brotli: 16754 },
   { file: "bootstrap-feature-scene3d-particle-burst.js", raw: 5_600, gzip: 2_400, brotli: 2_200 },
   // Projected decals and motion blur, loaded only by scenes that declare them. Measured 49,311 raw / 15,404 gzip / 14,156 Brotli bytes.
   { file: "bootstrap-feature-scene3d-depthfx.js", raw: 49_500, gzip: 15_500, brotli: 14_200 },
