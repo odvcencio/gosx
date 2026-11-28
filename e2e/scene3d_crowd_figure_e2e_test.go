@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/png"
 	"math"
 	"os"
@@ -235,6 +236,97 @@ func TestCrowdFigureCost(t *testing.T) {
 			t.Logf("%s: the renderer gave no GPU frame times, so the cost is not compared", backend)
 		} else if d > 0.15 {
 			t.Errorf("%s: the person figure costs %.3f ms more GPU time at p50 than the box figure (limit 0.15)", backend, d)
+		}
+	}
+}
+
+// crowdStandStats is the number of stand pixels (neither the dark background
+// nor the field) in the rows above the field, and their mean colour.
+func crowdStandStats(img image.Image, rows int) (n int, mean [3]float64) {
+	b := img.Bounds()
+	var sum [3]float64
+	for y := b.Min.Y; y < b.Min.Y+rows; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			if r>>8 < 40 && g>>8 < 45 && bl>>8 < 60 {
+				continue
+			}
+			n++
+			sum[0] += float64(r >> 8)
+			sum[1] += float64(g >> 8)
+			sum[2] += float64(bl >> 8)
+		}
+	}
+	for k := range mean {
+		mean[k] = sum[k] / math.Max(1, float64(n))
+	}
+	return n, mean
+}
+
+// TestCrowdFigureTiersMatch draws one view twice with every fan forced to the
+// low figure, then to the impostor, and compares what the stands cover and
+// their mean colour: the switch at the level-of-detail threshold must not
+// change the look of a crowd by more than 10 per cent. The box figure is
+// logged beside the person figure for reference.
+//
+//	mac-gpu-run --host george --capture <worktree> go test -tags e2e -run CrowdFigureTiersMatch ./e2e
+func TestCrowdFigureTiersMatch(t *testing.T) {
+	if !gpuRunnerAvailable() {
+		t.Skip("needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
+	}
+	chrome := e2eChromePath(t)
+	root := e2eRepoRoot(t)
+	bootstrap, err := os.ReadFile(filepath.Join(root, "client/js/bootstrap.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n    int
+		mean [3]float64
+	}
+	for _, backend := range []string{"webgpu", "webgl"} {
+		for _, figure := range []scene.CrowdFigure{scene.CrowdFigureBox, scene.CrowdFigurePerson} {
+			got := map[string]result{}
+			for _, tier := range []string{"low", "impostor"} {
+				t.Run(fmt.Sprintf("%s/%s/%s", backend, figure, tier), func(t *testing.T) {
+					props := crowdFigureProps(backend, crowdFigureCase{figure, 0}, 1)
+					props.Camera = crowdFigureViews[0].camera
+					bowl := props.Environment.Crowds[0]
+					// FullPixels above any size keeps the full figure out; a LowPixels
+					// above any size (it clamps to FullPixels) makes every fan an impostor.
+					bowl.LOD = scene.CrowdLOD{FullPixels: 100000, LowPixels: 1}
+					if tier == "impostor" {
+						bowl.LOD.LowPixels = 100000
+					}
+					props.Environment.Crowds = []scene.Crowd{bowl}
+					url := crowdServe(t, root, bootstrap, props)
+					browser := crowdFigurePage(t, chrome, map[string]any{"enable-unsafe-webgpu": true}, 1300, 760)
+					browser.navigate(t, url+"/")
+					if !browser.pollFor(crowdFigureReady(backend), 90*time.Second) {
+						t.Fatalf("not ready\nConsole:\n%s", browser.Console())
+					}
+					time.Sleep(2500 * time.Millisecond)
+					var tiers string
+					browser.eval(t, `document.getElementById("crowd-root").getAttribute("data-gosx-scene3d-crowd-tiers") || ""`, &tiers)
+					img := crowdShot(t, browser)
+					n, mean := crowdStandStats(img, 620)
+					got[tier] = result{n, mean}
+					t.Logf("tiers %s: %d stand pixels, mean colour %.1f %.1f %.1f", tiers, n, mean[0], mean[1], mean[2])
+				})
+			}
+			low, imp := got["low"], got["impostor"]
+			if low.n == 0 || imp.n == 0 {
+				continue
+			}
+			area := math.Abs(float64(low.n-imp.n)) / float64(low.n)
+			worst := 0.0
+			for k := range low.mean {
+				worst = math.Max(worst, math.Abs(low.mean[k]-imp.mean[k])/low.mean[k])
+			}
+			t.Logf("%s %s: covered area differs by %.1f%%, mean colour by up to %.1f%%", backend, figure, area*100, worst*100)
+			if figure == scene.CrowdFigurePerson && (area > 0.10 || worst > 0.10) {
+				t.Errorf("%s: the person figure's low tier and impostor differ by %.1f%% in area and %.1f%% in colour (limit 10%%)", backend, area*100, worst*100)
+			}
 		}
 	}
 }
