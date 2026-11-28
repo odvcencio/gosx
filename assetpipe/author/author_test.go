@@ -10,7 +10,7 @@ import (
 
 // legRig is a small test figure: a pelvis block and two legs of two joints,
 // each a ring stack, with a clip that bends the left knee.
-func legRig(t *testing.T) (*Skeleton, *Mesh) {
+func legRig(t testing.TB) (*Skeleton, *Mesh) {
 	t.Helper()
 	sk := &Skeleton{}
 	sk.Add("pelvis", "", Vec3{0, 1, 0})
@@ -40,7 +40,7 @@ func bendClip(deg float64) Clip {
 	}}
 }
 
-func writeRead(t *testing.T, m *Model) (*Rig, []byte) {
+func writeRead(t testing.TB, m *Model) (*Rig, []byte) {
 	t.Helper()
 	d, err := m.Document()
 	if err != nil {
