@@ -3,8 +3,10 @@ package author
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // JointBand is a joint's natural range as local Euler angles in degrees
@@ -109,8 +111,16 @@ type probe struct {
 	leaf              bool
 }
 
-// Audit poses the rig at every key of every clip and measures it.
+// Audit poses the rig at every key of every clip and measures it. The clips
+// are measured on up to GOMAXPROCS workers; the report is the same, field for
+// field and in the same order, as a one-worker audit gives.
 func Audit(r *Rig, o AuditOptions) (AuditReport, error) {
+	return auditWith(r, o, runtime.GOMAXPROCS(0))
+}
+
+// auditWith is Audit on at most workers goroutines; one worker is the serial
+// audit, which the tests keep as the reference.
+func auditWith(r *Rig, o AuditOptions, workers int) (AuditReport, error) {
 	lo, hi := math.Inf(1), math.Inf(-1)
 	for _, p := range r.P {
 		lo, hi = math.Min(lo, p[1]), math.Max(hi, p[1])
@@ -270,7 +280,12 @@ func Audit(r *Rig, o AuditOptions) (AuditReport, error) {
 		}
 	}
 
-	for _, c := range r.Clips {
+	// Each clip's audit reads the rig and the setup above and writes only its
+	// own numbers, so the clips are measured on separate workers and each
+	// result lands in its own slot: the report is the serial one, in the
+	// rig's clip order.
+	rep.Clips = make([]ClipAudit, len(r.Clips))
+	auditClip := func(c RigClip) ClipAudit {
 		ca := ClipAudit{Name: c.Name, Waist: 1, Shortest: math.Inf(1)}
 		ja := make([]JointAudit, len(probes))
 		for k, pr := range probes {
@@ -376,8 +391,33 @@ func Audit(r *Rig, o AuditOptions) (AuditReport, error) {
 			}
 			return x.Axis < y.Axis
 		})
-		rep.Clips = append(rep.Clips, ca)
+		return ca
 	}
+	if workers > len(r.Clips) {
+		workers = len(r.Clips)
+	}
+	if workers <= 1 {
+		for i, c := range r.Clips {
+			rep.Clips[i] = auditClip(c)
+		}
+		return rep, nil
+	}
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				rep.Clips[i] = auditClip(r.Clips[i])
+			}
+		}()
+	}
+	for i := range r.Clips {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
 	return rep, nil
 }
 
