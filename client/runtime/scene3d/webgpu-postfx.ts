@@ -24,7 +24,7 @@ function wgpuPostfxModule(name: string, inert: any, resources: () => any) {
 function wgpuPostfxTemporalAA(resources: () => any) {
   return wgpuPostfxModule("temporalAA", { prepare: function() {}, beginFrame: function() { return false; },
     resolve: function(_encoder: any, effects: any[]) { return effects; }, capturePreviousSkins: function() {}, velocityView: function(): any { return null; },
-    stats: function() { return { taaActive: 0, taaHistoryValid: 0, taaMovers: 0, taaResets: 0 }; }, dispose: function() {} }, resources);
+    stats: function() { return { taaActive: 0, taaHistoryValid: 0, taaMovers: 0, taaResets: 0, taaInstancedVelocityDraws: 0, taaInstancedMaskDraws: 0, taaUntrackedMovers: 0 }; }, dispose: function() {} }, resources);
 }
 function wgpuPostfxAutoExposure(resources: () => any) {
   return wgpuPostfxModule("autoExposure", { prepare: function() {}, apply: function() { return false; },

@@ -4801,7 +4801,7 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
         return temporalEnabled;
       },
-      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { temporal.motion(bundle, helpers); },
+      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { temporal.motion(bundle, helpers, sceneFBO && sceneFBO.depthTex); },
       diagnostics: function() {
         var hdrSupported = Boolean(sceneFBO && sceneFBO.hdrSupported);
         return {
@@ -8089,7 +8089,7 @@
     const activeStaticPointKeys = new Set();
     var computeParticleSystems = new Map();
     var lastComputeParticleTimeSeconds = null;
-    var softParticles = createSceneWebGLSoftParticles(gl), exposureGL = sceneWebGLPostfxAutoExposure(gl), motionHelpers = { attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer };
+    var softParticles = createSceneWebGLSoftParticles(gl), exposureGL = sceneWebGLPostfxAutoExposure(gl), motionHelpers = { attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer, instanced: instancedMotionInfo };
     var lastPreparedScene = null;
     var webglComputeParticleDrawStats = {
       drawEntries: 0,
@@ -9899,6 +9899,26 @@
       if (batch.motion) finishCrowdMotionBatch(batch, ip); else finishCrowdBatch(batch, ip);
       gl.useProgram(shadowProgram.program);
       return true;
+    }
+
+    // instancedMotionInfo is what the TAA velocity pass needs of one scene InstancedMesh: its instance count, current matrices and geometry, whether
+    // it blends (it then marks the reactive mask instead of writing a vector), and the calls that bind its position stream and a matrix stream
+    // as per-instance attributes. It is null while the mesh cannot draw.
+    function instancedMotionInfo(bundle: any, mesh: any, index: number) {
+      if (!mesh || !mesh.transforms || mesh.viewCulled) return null;
+      let count = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0));
+      const geom = count > 0 ? getInstancedGeometry(mesh) : null;
+      if (!geom || geom.vertexCount <= 0) return null;
+      if (!mesh._cachedTransforms) mesh._cachedTransforms = scenePrepareInstancedTransforms(instancedStreamOwner(mesh, index), mesh.transforms);
+      const data = mesh._cachedTransforms;
+      count = data ? Math.min(count, sceneInstancedAttributeCapacity(data, 16)) : 0;
+      if (count <= 0) return null;
+      const materials = Array.isArray(bundle.materials) ? bundle.materials : [];
+      const mat = materials[sceneNumber(mesh.materialIndex, 0)] || (mesh.color ? { color: mesh.color, roughness: sceneNumber(mesh.roughness, 0.5), metalness: sceneNumber(mesh.metalness, 0) } : null);
+      return { count: count, matrices: data, vertexCount: geom.vertexCount, blended: scenePBRObjectRenderPass(mesh, mat) !== "opaque",
+        bindPositions: function(location: number) { return bindInstancedVertexAttribute(location, geom.positions, 3, [0, 0, 0]); },
+        bindMatrices: function(slot: string, base: number, array: Float32Array) { gl.bindBuffer(gl.ARRAY_BUFFER, uploadInstancedStream(mesh, index, slot, array)); bindInstanceMatrixAttributes(base); },
+        finish: function(base: number) { finishRigidBatchMatrices({ instanceMatrix: base }); } };
     }
 
     // drawInstancedShadowCasters draws every scene InstancedMesh that casts a shadow into the bound shadow map, through

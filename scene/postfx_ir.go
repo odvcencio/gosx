@@ -525,10 +525,17 @@ type TAAIR struct {
 	HistoryWeight  float64 `json:"historyWeight"`
 	ClampGamma     float64 `json:"clampGamma"`
 	DepthThreshold float64 `json:"depthThreshold"`
+	// TrackInstances is left out of the wire form when false, so a scene that
+	// does not set it lowers to the same bytes as before the field existed.
+	TrackInstances bool `json:"trackInstances,omitempty"`
 }
 
 func (ir TAAIR) legacyProps() map[string]any {
-	return map[string]any{"kind": PostEffectKindTAA, "historyWeight": ir.HistoryWeight, "clampGamma": ir.ClampGamma, "depthThreshold": ir.DepthThreshold}
+	props := map[string]any{"kind": PostEffectKindTAA, "historyWeight": ir.HistoryWeight, "clampGamma": ir.ClampGamma, "depthThreshold": ir.DepthThreshold}
+	if ir.TrackInstances {
+		props["trackInstances"] = true
+	}
+	return props
 }
 func (ir TAAIR) MarshalJSON() ([]byte, error) { return json.Marshal(ir.legacyProps()) }
 
@@ -741,7 +748,7 @@ func (pfx PostFX) sceneIR() []PostEffectIR {
 		case Grain:
 			out = append(out, GrainIR{Intensity: clampAtmosphereParam(float64(ev.Intensity), 0, 0.1)})
 		case TAA:
-			ir := TAAIR{HistoryWeight: float64(ev.HistoryWeight), ClampGamma: float64(ev.ClampGamma), DepthThreshold: float64(ev.DepthThreshold)}
+			ir := TAAIR{HistoryWeight: float64(ev.HistoryWeight), ClampGamma: float64(ev.ClampGamma), DepthThreshold: float64(ev.DepthThreshold), TrackInstances: ev.TrackInstances}
 			if ir.HistoryWeight <= 0 {
 				ir.HistoryWeight = 0.9
 			}

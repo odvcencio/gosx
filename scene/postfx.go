@@ -333,6 +333,12 @@ type TAA struct {
 	HistoryWeight  float32 // history contribution, 0..0.95 (default 0.9)
 	ClampGamma     float32 // neighborhood variance bound, 0.5..3 (default 1)
 	DepthThreshold float32 // relative depth rejection tolerance (default 0.01)
+	// TrackInstances also gives instanced meshes motion vectors, so an instanced
+	// mesh whose transforms change every frame (a ball, a marker) does not trail:
+	// the renderer keeps last frame's instance matrices for it. A blended instanced
+	// mover marks the pixels it covers reactive, so they keep less history. False
+	// keeps today's behaviour exactly.
+	TrackInstances bool
 }
 
 func (TAA) isPostEffect() {}

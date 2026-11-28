@@ -31,6 +31,38 @@ fn uvOf(clip: vec4f) -> vec2f { let n = clip.xy / clip.w; return vec2f(n.x * 0.5
     return vec4f(uvOf(in.previous) - uvOf(in.current), in.current.w, 1.0);
 }`;
 
+// An instanced mesh's velocity: the camera's current and previous view-projection with each instance's current and previous matrix, four
+// vec4 attributes each. Instance steps are per instance; slots 1 to 4 are this frame's matrices, 5 to 8 last frame's.
+const WGSL_TAA_VELOCITY_INSTANCED = `
+struct MoverUniforms { current: mat4x4f, previous: mat4x4f };
+@group(0) @binding(0) var<uniform> mover: MoverUniforms;
+struct VelocityOut { @builtin(position) clip: vec4f, @location(0) current: vec4f, @location(1) previous: vec4f };
+@vertex fn vertexMain(@location(0) position: vec3f,
+    @location(1) c0: vec4f, @location(2) c1: vec4f, @location(3) c2: vec4f, @location(4) c3: vec4f,
+    @location(5) p0: vec4f, @location(6) p1: vec4f, @location(7) p2: vec4f, @location(8) p3: vec4f) -> VelocityOut {
+    var out: VelocityOut;
+    out.clip = mover.current * (mat4x4f(c0, c1, c2, c3) * vec4f(position, 1.0));
+    out.current = out.clip;
+    out.previous = mover.previous * (mat4x4f(p0, p1, p2, p3) * vec4f(position, 1.0));
+    return out;
+}
+fn uvOf(clip: vec4f) -> vec2f { let n = clip.xy / clip.w; return vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5); }
+@fragment fn fragmentMain(in: VelocityOut) -> @location(0) vec4f {
+    return vec4f(uvOf(in.previous) - uvOf(in.current), in.current.w, 1.0);
+}`;
+// A blended instanced mover marks its pixels reactive (a = 2), where the scene depth shows it: an occluded mover discards, as a particle does.
+const WGSL_TAA_INSTANCED_MASK = `
+struct MoverUniforms { current: mat4x4f, previous: mat4x4f };
+@group(0) @binding(0) var<uniform> mover: MoverUniforms;
+@group(1) @binding(0) var sceneDepth: DEPTH_TYPE;
+@vertex fn vertexMain(@location(0) position: vec3f, @location(1) c0: vec4f, @location(2) c1: vec4f, @location(3) c2: vec4f, @location(4) c3: vec4f) -> @builtin(position) vec4f {
+    return mover.current * (mat4x4f(c0, c1, c2, c3) * vec4f(position, 1.0));
+}
+@fragment fn fragmentMain(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
+    if (fragCoord.z > textureLoad(sceneDepth, vec2i(fragCoord.xy), 0)) { discard; }
+    return vec4f(0.0, 0.0, 0.0, 2.0);
+}`;
+
 function wgpuTAAResolveWGSL(multisampled: boolean): string {
   return `
 struct TAAParams {
@@ -271,6 +303,36 @@ function taaMaskPipeline(st: any, r: any, ms: boolean) {
       primitive: { topology: "triangle-list" }, depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" } }) };
   });
 }
+// The attributes of an instance-step matrix buffer: four vec4s from first.
+function taaMatrixAttributes(first: number) {
+  return [0, 1, 2, 3].map(function(k: number) { return { shaderLocation: first + k, offset: k * 16, format: "float32x4" }; });
+}
+function taaInstancedVelocityPipeline(st: any, r: any) {
+  return taaPipeline(st, r, "velocity-instanced", function() {
+    var module = r.device.createShaderModule({ label: "taa-velocity-instanced", code: WGSL_TAA_VELOCITY_INSTANCED });
+    var layout = taaVelocityPipeline(st, r).layout;
+    var matrices = function(first: number) { return { arrayStride: 64, stepMode: "instance", attributes: taaMatrixAttributes(first) }; };
+    return { layout: layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-velocity-instanced", layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      vertex: { module: module, entryPoint: "vertexMain", buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }, matrices(1), matrices(5)] },
+      fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float" }] },
+      primitive: { topology: "triangle-list" }, depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" } }) };
+  });
+}
+function taaInstancedMaskPipeline(st: any, r: any, ms: boolean) {
+  return taaPipeline(st, r, "instanced-mask" + (ms ? "ms" : ""), function() {
+    var module = r.device.createShaderModule({ label: "taa-instanced-mask", code: WGSL_TAA_INSTANCED_MASK.replace("DEPTH_TYPE", ms ? "texture_depth_multisampled_2d" : "texture_depth_2d") });
+    var layout = taaVelocityPipeline(st, r).layout;
+    var depthLayout = r.device.createBindGroupLayout({ label: "gosx-taa-instanced-mask-depth", entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
+    ] });
+    return { layout: layout, depthLayout: depthLayout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-instanced-mask",
+      layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout, depthLayout] }),
+      vertex: { module: module, entryPoint: "vertexMain", buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }, { arrayStride: 64, stepMode: "instance", attributes: taaMatrixAttributes(1) }] },
+      fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float",
+        blend: { color: { operation: "add", srcFactor: "zero", dstFactor: "one" }, alpha: { operation: "max", srcFactor: "one", dstFactor: "one" } } }] },
+      primitive: { topology: "triangle-list" }, depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" } }) };
+  });
+}
 function taaEnsureMoverBuffer(st: any, r: any, count: number) {
   if (st.moverBuffer && st.moverCapacity >= count) return;
   if (st.moverBuffer) st.moverBuffer.destroy();
@@ -318,6 +380,81 @@ function taaDrawMovers(st: any, r: any, pass: any, objects: any[]) {
   }
   return drawn;
 }
+// taaInstancedLists is every instanced mesh the frame draws, with the blend of the list it came from.
+function taaInstancedLists(frame: any): any[] {
+  var lists = frame.instancedDrawList || {}, out: any[] = [];
+  ["opaque", "alpha", "additive"].forEach(function(blend: string) { (lists[blend] || []).forEach(function(mesh: any) { out.push({ mesh: mesh, blend: blend }); }); });
+  return out;
+}
+// taaGrowInstanceBuffer returns a vertex buffer of at least bytes, keeping the one it has when it is big enough.
+function taaGrowInstanceBuffer(r: any, owner: any, key: string, label: string, bytes: number) {
+  var buffer = owner[key];
+  if (buffer && buffer.size >= bytes) return buffer;
+  if (buffer) buffer.destroy();
+  return owner[key] = r.device.createBuffer({ label: label, size: Math.max(256, bytes * 2), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+}
+// taaPreviousInstanceMatrices is last frame's matrices for count instances: the ones kept for the slots that existed, and for slots a count
+// change added their own current matrix, so a new instance moves with the camera alone.
+function taaPreviousInstanceMatrices(record: any, current: Float32Array, count: number): Float32Array {
+  var previous = new Float32Array(count * 16);
+  previous.set(current.subarray(0, count * 16));
+  previous.set(record.data.subarray(0, Math.min(record.count, count) * 16));
+  return previous;
+}
+// taaDrawInstancedMovers draws a motion vector for every instanced mesh whose instance matrices changed since the previous frame, from last
+// frame's matrices kept here, and marks the reactive mask for a blended one. With trackInstances off it draws nothing and only counts the
+// movers it left untracked. It returns the draws made.
+function taaDrawInstancedMovers(st: any, r: any, pass: any, frame: any, ms: boolean, drawNow: boolean): number {
+  var entries = taaInstancedLists(frame), seen = new Set(), draws: any[] = [];
+  st.untrackedMovers = 0;
+  for (var i = 0; i < entries.length; i++) {
+    var mesh = entries[i].mesh, info = mesh && mesh.id && !mesh.viewCulled ? r.instancedMover(mesh) : null;
+    if (!info || info.count <= 0 || !info.matrices || info.matrices.length < info.count * 16) continue;
+    seen.add(mesh.id);
+    var record = st.instanced.get(mesh.id), count = info.count, current = info.matrices;
+    if (!record) { st.instanced.set(mesh.id, { data: new Float32Array(current.subarray(0, count * 16)), count: count, previous: null, currentBuffer: null }); continue; }
+    var changed = record.count !== count;
+    for (var k = 0, n = Math.min(record.count, count) * 16; !changed && k < n; k++) changed = record.data[k] !== current[k];
+    if (!changed) continue;
+    if (!st.trackInstances || !drawNow) { if (!st.trackInstances) st.untrackedMovers += 1; record.data = new Float32Array(current.subarray(0, count * 16)); record.count = count; continue; }
+    draws.push({ info: info, record: record, blend: entries[i].blend, previous: taaPreviousInstanceMatrices(record, current, count) });
+    record.data = new Float32Array(current.subarray(0, count * 16)); record.count = count;
+  }
+  st.instanced.forEach(function(value: any, id: any) { if (!seen.has(id)) { if (value.previousBuffer) value.previousBuffer.destroy(); if (value.currentBuffer) value.currentBuffer.destroy(); st.instanced.delete(id); } });
+  st.instancedVelocityDraws = 0; st.instancedMaskDraws = 0;
+  if (!draws.length) return 0;
+  var vp = taaInstancedVelocityPipeline(st, r), mask = null, data = new Float32Array(32), scratch = new Float32Array(16);
+  if (!st.instUniform || st.instUniformCapacity < draws.length) {
+    if (st.instUniform) st.instUniform.destroy();
+    st.instUniformCapacity = Math.max(8, draws.length * 2);
+    st.instUniform = r.device.createBuffer({ label: "gosx-taa-instanced-movers", size: st.instUniformCapacity * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  }
+  var group = r.device.createBindGroup({ layout: vp.layout, entries: [{ binding: 0, resource: { buffer: st.instUniform, size: 128 } }] });
+  for (var d = 0; d < draws.length; d++) {
+    var item = draws[d], bytes = item.info.count * 64, blended = item.blend !== "opaque";
+    data.set(blended ? st.jitteredViewProjection : st.viewProjection, 0); data.set(st.previousViewProjection, 16);
+    r.device.queue.writeBuffer(st.instUniform, d * 256, data, 0, 32);
+    var currentBuffer = taaGrowInstanceBuffer(r, item.record, "currentBuffer", "gosx-taa-current-instances", bytes);
+    r.device.queue.writeBuffer(currentBuffer, 0, item.info.matrices, 0, item.info.count * 16);
+    if (blended) {
+      if (!mask) { mask = taaInstancedMaskPipeline(st, r, ms); pass.setPipeline(wgpuRequirePipeline(mask.pipeline)); pass.setBindGroup(1, r.device.createBindGroup({ layout: mask.depthLayout, entries: [{ binding: 0, resource: frame.depthView }] })); }
+      pass.setBindGroup(0, group, [d * 256]);
+      pass.setVertexBuffer(0, item.info.positions); pass.setVertexBuffer(1, currentBuffer);
+      pass.draw(item.info.vertexCount, item.info.count);
+      st.instancedMaskDraws += 1;
+      continue;
+    }
+    var previousBuffer = taaGrowInstanceBuffer(r, item.record, "previousBuffer", "gosx-taa-previous-instances", bytes);
+    r.device.queue.writeBuffer(previousBuffer, 0, item.previous, 0, item.info.count * 16);
+    pass.setPipeline(wgpuRequirePipeline(vp.pipeline));
+    mask = null;
+    pass.setBindGroup(0, group, [d * 256]);
+    pass.setVertexBuffer(0, item.info.positions); pass.setVertexBuffer(1, currentBuffer); pass.setVertexBuffer(2, previousBuffer);
+    pass.draw(item.info.vertexCount, item.info.count);
+    st.instancedVelocityDraws += 1;
+  }
+  return st.instancedVelocityDraws + st.instancedMaskDraws;
+}
 function taaDrawParticleMask(st: any, r: any, pass: any, records: any[], depthView: any, ms: boolean, frameGroup: any) {
   var mp = null, drawn = 0;
   for (var i = 0; i < (records || []).length; i++) {
@@ -362,6 +499,9 @@ function taaBeginFrame(st: any, effects: any[], frame: any): boolean {
   st.viewProjection.set(frame.viewProjection);
   st.previousJitter = st.jitter;
   st.jitter = st.valid && st.taa ? sceneWebGPUTAAJitter(frame.projection, frame.projectionOffset, frame.width, frame.height, st.frameIndex) : [0, 0];
+  // The scene is drawn with the jittered projection (now in place): a blended mover's reactive mask is drawn with the same matrix, so its
+  // silhouette lands on the pixels the scene depth was written to and the depth compare does not flicker at the edge.
+  sceneMat4MultiplyInto(st.jitteredViewProjection, frame.projection.subarray(frame.projectionOffset, frame.projectionOffset + 16), frame.view);
   return st.valid && st.taa;
 }
 
@@ -380,6 +520,8 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
     colorAttachments: [{ view: st.velocity.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
     depthStencilAttachment: { view: st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
   st.moverCount = st.valid ? taaDrawMovers(st, r, vpass, frame.objects || []) : 0;
+  st.trackInstances = effect.trackInstances === true;
+  var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
   var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;
   vpass.end();
   if (!st.taa) { st.valid = true; return effects; } // velocity only, for motion blur
@@ -388,7 +530,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   st.params[48] = Math.max(0, Math.min(0.95, sceneNumber(effect.historyWeight, 0.9)));
   st.params[49] = Math.max(0.5, Math.min(3, sceneNumber(effect.clampGamma, 1)));
   st.params[50] = st.valid ? 1 : 0;
-  st.params[51] = st.moverCount + masked > 0 ? 1 : 0;
+  st.params[51] = st.moverCount + masked + instanced > 0 ? 1 : 0;
   // History holds the previous frame's jittered image: look it up at the
   // reprojected unjittered point plus that frame's st.jitter.
   st.params[52] = st.jitter[0]; st.params[53] = st.jitter[1]; st.params[54] = st.previousJitter[0]; st.params[55] = st.previousJitter[1];
@@ -435,10 +577,11 @@ function wgpuCreateTemporalAA(resources: () => any) {
   var st: any = {
     resources: resources, history: [], historyIndex: 0, width: 0, height: 0, samples: 0, valid: false,
     taa: false, velocityView: null, stamp: "", lastAt: -Infinity, frameIndex: 0, active: false, resets: 0, jitter: [0, 0], previousJitter: [0, 0],
-    viewProjection: new Float32Array(16), previousViewProjection: new Float32Array(16), inverse: new Float32Array(16),
+    viewProjection: new Float32Array(16), jitteredViewProjection: new Float32Array(16), previousViewProjection: new Float32Array(16), inverse: new Float32Array(16),
     previousEye: [0, 0, 0], previousForward: [0, 0, -1], previousProjection: new Float32Array(16),
     params: new Float32Array(16 * 3 + 4 * 3 + 16), paramBuffer: null, moverBuffer: null, moverCapacity: 0,
     velocity: null, velocityDepth: null, movers: new Map(), moverCount: 0, pipelines: {},
+    instanced: new Map(), trackInstances: false, instancedVelocityDraws: 0, instancedMaskDraws: 0, untrackedMovers: 0, instUniform: null, instUniformCapacity: 0,
   };
   return {
     // prepare creates the TAA pipelines with the frame's other pipelines, so
@@ -446,13 +589,14 @@ function wgpuCreateTemporalAA(resources: () => any) {
     prepare: function(effects: any[], postProcessing: boolean, samples: number) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
       var r = st.resources(); taaVelocityPipeline(st, r);
+      if (effects.some(function(e: any) { return e && e.kind === "taa" && e.trackInstances === true; })) { taaInstancedVelocityPipeline(st, r); taaInstancedMaskPipeline(st, r, samples > 1); }
       if (effects.some(function(e: any) { return e && e.kind === "taa"; })) { taaResolvePipeline(st, r, samples > 1); taaBlitPipeline(st, r, "rgba16float"); }
     },
     beginFrame: function(effects: any[], frame: any): boolean { return taaBeginFrame(st, effects, frame); },
     resolve: function(encoder: any, effects: any[], frame: any) { return taaResolve(st, encoder, effects, frame); },
     capturePreviousSkins: function(encoder: any, objects: any[]) { taaCapturePreviousSkins(st, encoder, objects); },
     velocityView: function() { return st.active && st.valid ? st.velocityView : null; },
-    stats: function() { return { taaActive: st.active ? 1 : 0, taaHistoryValid: st.valid ? 1 : 0, taaMovers: st.moverCount, taaResets: st.resets }; },
-    dispose: function() { taaDestroyTargets(st); if (st.paramBuffer) st.paramBuffer.destroy(); if (st.moverBuffer) st.moverBuffer.destroy(); st.paramBuffer = st.moverBuffer = null; st.movers.clear(); },
+    stats: function() { return { taaActive: st.active ? 1 : 0, taaHistoryValid: st.valid ? 1 : 0, taaMovers: st.moverCount, taaResets: st.resets, taaInstancedVelocityDraws: st.instancedVelocityDraws, taaInstancedMaskDraws: st.instancedMaskDraws, taaUntrackedMovers: st.untrackedMovers }; },
+    dispose: function() { taaDestroyTargets(st); if (st.paramBuffer) st.paramBuffer.destroy(); if (st.moverBuffer) st.moverBuffer.destroy(); if (st.instUniform) st.instUniform.destroy(); st.instanced.forEach(function(v: any) { if (v.previousBuffer) v.previousBuffer.destroy(); if (v.currentBuffer) v.currentBuffer.destroy(); }); st.paramBuffer = st.moverBuffer = st.instUniform = null; st.movers.clear(); st.instanced.clear(); },
   };
 }

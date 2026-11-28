@@ -1,0 +1,165 @@
+"use strict";
+// WebGPU temporal anti-aliasing with scene.TAA.TrackInstances: an instanced
+// mesh whose instance matrices change gets its own motion vectors from last
+// frame's matrices, an unchanged one gets none, a blended mover marks the
+// reactive mask where it is the visible surface, and with the option off the
+// frame's commands are the ones TAA always recorded.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const ts = require("../runtime/node_modules/typescript");
+
+function extract(file, name) {
+  const source = fs.readFileSync(path.join(__dirname, file), "utf8");
+  const start = source.indexOf("function " + name + "(");
+  return source.slice(start, source.indexOf("\n  }\n", start) + 4);
+}
+
+const pageSwitches = {};
+function loadTAA() {
+  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "taa-wgpu.ts"), "utf8");
+  const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set, Array, Number, Object };
+  vm.createContext(context);
+  vm.runInContext([
+    "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
+    "function wgpuCreateValidatedPipeline(device, kind, desc) { return { desc }; }",
+    "function wgpuRequirePipeline(p) { return p; }",
+    "var WGSL_FRAME_STRUCTS = '', WGSL_POINTS_UNIFORM_FIELDS = '', WGSL_POINTS_SHADE = '';",
+    extract("bootstrap-src/11-scene-math.ts", "sceneMat4MultiplyInto"),
+    ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
+    "globalThis.taa = { wgpuCreateTemporalAA };",
+  ].join("\n"), context);
+  return context.taa;
+}
+
+const api = loadTAA();
+const identity = () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+function stubDevice(writes, modules) {
+  const object = (kind) => (desc) => ({ kind, desc, size: desc.size, createView: () => ({ kind: kind + "-view" }), destroy() { this.destroyed = true; } });
+  return {
+    createTexture: object("texture"), createBuffer: (desc) => Object.assign(object("buffer")(desc), { mapAsync: () => Promise.resolve(), getMappedRange: () => new ArrayBuffer(desc.size), unmap() {} }), createBindGroup: object("group"),
+    createBindGroupLayout: object("layout"), createPipelineLayout: object("pipelineLayout"),
+    createShaderModule: (desc) => { modules.push(desc); return object("module")(desc); },
+    queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, data: Array.from(data) }) },
+  };
+}
+
+function stubPass(log) {
+  return {
+    setPipeline(pipeline) { log.push(["pipeline", pipeline && pipeline.desc && pipeline.desc.label]); },
+    setBindGroup(slot) { log.push(["group", slot]); },
+    setVertexBuffer(slot, buffer) { log.push(["vertex", slot, buffer && buffer.tag || buffer && buffer.desc && buffer.desc.label]); },
+    draw(n, i) { log.push(["draw", n, i]); }, drawIndexed(n) { log.push(["drawIndexed", n]); }, end() {},
+  };
+}
+
+function stubEncoder(log) {
+  return { beginRenderPass: (desc) => { log.push(["pass", desc.label]); return stubPass(log); }, copyBufferToBuffer() {}, copyTextureToBuffer(source, dest, size) { log.push(["copyTextureToBuffer", size.width, size.height, dest.bytesPerRow]); } };
+}
+
+// scene: one instanced mesh whose matrices the test changes between frames.
+function scene({ trackInstances = true, blend = "opaque" } = {}) {
+  const writes = [], log = [], modules = [], mount = {};
+  const device = stubDevice(writes, modules);
+  const mesh = { id: "ball", count: 2, matrices: new Float32Array(32), blend };
+  for (let i = 0; i < 2; i++) { mesh.matrices.set(identity(), i * 16); mesh.matrices[i * 16 + 12] = i * 3; }
+  const temporal = api.wgpuCreateTemporalAA(() => ({
+    device, linearSampler: {}, materialGroup: () => ({}), frameLayout: {}, materialLayout: {}, pointsLayout: {}, pointsVertex: {},
+    previousSkin: () => null, skinRecord: () => null, bindPositions: () => true, bindIndices: () => 0, mount: () => mount,
+    instancedMover: (m) => ({ count: m.count, vertexCount: 36, matrices: m.matrices.subarray(0, m.count * 16), positions: { tag: "positions" } }),
+  }));
+  const effects = [{ kind: "taa", trackInstances }];
+  const projection = new Float32Array(32);
+  projection.set([1.2, 0, 0, 0, 0, 1.6, 0, 0, 0, 0, -0.5, -1, 0, 0, -0.05, 0], 16);
+  let now = 0;
+  const step = () => {
+    log.length = 0;
+    const frame = { postProcessing: true, perspective: true, width: 320, height: 180, samples: 1, view: identity(), projection, projectionOffset: 16, viewProjection: identity(), now: now };
+    now += 16;
+    temporal.beginFrame(effects, frame);
+    temporal.resolve(stubEncoder(log), effects, { colorView: {}, colorFormat: "rgba16float", depthView: {}, samples: 1, objects: [], instancedDrawList: { opaque: blend === "opaque" ? [mesh] : [], alpha: blend === "alpha" ? [mesh] : [], additive: [] }, particles: [], frameGroup: {}, bundle: {} });
+    return log.map((entry) => entry.join(":"));
+  };
+  return { mesh, temporal, step, writes, log, modules, projection, mount };
+}
+
+const instancedDraws = (lines) => lines.filter((line) => line.startsWith("draw:36:"));
+
+test("a moved instanced mesh issues one instanced velocity draw whose previous buffer holds last frame's matrices", () => {
+  const s = scene();
+  for (let i = 0; i < 3; i++) s.step(); // history exists, matrices unchanged
+  const last = Array.from(s.mesh.matrices);
+  s.mesh.matrices[12] += 0.25; s.mesh.matrices[28] -= 0.5;
+  s.writes.length = 0;
+  const lines = s.step();
+  assert.deepEqual(instancedDraws(lines), ["draw:36:2"], "one draw, both instances");
+  assert.ok(lines.includes("pipeline:gosx-taa-velocity-instanced"));
+  const previous = s.writes.find((w) => w.buffer.desc && w.buffer.desc.label === "gosx-taa-previous-instances");
+  assert.ok(previous, "last frame's matrices are uploaded to the buffer the pass owns");
+  assert.deepEqual(previous.data, last, "and they are last frame's, not this frame's");
+  assert.equal(s.temporal.stats().taaInstancedVelocityDraws, 1);
+  assert.equal(s.temporal.stats().taaUntrackedMovers, 0);
+});
+
+test("an unchanged instanced mesh issues no velocity draw and uploads nothing", () => {
+  const s = scene();
+  for (let i = 0; i < 3; i++) s.step();
+  s.writes.length = 0;
+  const lines = s.step();
+  assert.deepEqual(instancedDraws(lines), []);
+  assert.ok(!s.writes.some((w) => w.buffer.desc && w.buffer.desc.label === "gosx-taa-previous-instances"));
+  assert.equal(s.temporal.stats().taaInstancedVelocityDraws, 0);
+});
+
+test("slots added by a count change get camera-only motion: their previous matrix is their current one", () => {
+  const s = scene();
+  for (let i = 0; i < 3; i++) s.step();
+  const grown = new Float32Array(48);
+  grown.set(s.mesh.matrices, 0); grown.set(identity(), 32); grown[44] = 9;
+  s.mesh.matrices = grown; s.mesh.count = 3;
+  s.writes.length = 0;
+  s.step();
+  const previous = s.writes.find((w) => w.buffer.desc && w.buffer.desc.label === "gosx-taa-previous-instances");
+  assert.deepEqual(previous.data.slice(0, 32), Array.from(grown.slice(0, 32)), "the old slots keep last frame's matrices");
+  assert.deepEqual(previous.data.slice(32), Array.from(grown.slice(32)), "the new slot is its own previous");
+});
+
+test("a blended mover writes the reactive mask where the scene depth lets it, and no velocity", () => {
+  const s = scene({ blend: "alpha" });
+  for (let i = 0; i < 3; i++) s.step();
+  s.mesh.matrices[12] += 0.25;
+  const lines = s.step();
+  assert.ok(lines.includes("pipeline:gosx-taa-instanced-mask"), "the mask pipeline draws it");
+  assert.ok(!lines.includes("pipeline:gosx-taa-velocity-instanced"), "a blended mover does not write a vector");
+  assert.ok(lines.includes("group:1"), "the scene depth is bound for the mask's depth test");
+  const mask = s.modules.find((m) => m.label === "taa-instanced-mask");
+  assert.match(mask.code, /fragCoord\.z > textureLoad\(sceneDepth/, "an occluded mover discards its pixels");
+  assert.match(mask.code, /return vec4f\(0\.0, 0\.0, 0\.0, 2\.0\)/, "a visible one writes the reactive value the resolve reads");
+});
+
+test("with TrackInstances off the frame's commands are the ones TAA always recorded", () => {
+  const withMesh = scene({ trackInstances: false }), without = scene({ trackInstances: false });
+  without.mesh.count = 0;
+  for (let i = 0; i < 3; i++) { withMesh.step(); without.step(); }
+  withMesh.mesh.matrices[12] += 0.25;
+  const a = withMesh.step(), b = without.step();
+  assert.deepEqual(a, b, "a moved instanced mesh changes no command");
+  assert.equal(withMesh.temporal.stats().taaInstancedVelocityDraws, 0);
+  assert.equal(withMesh.temporal.stats().taaUntrackedMovers, 1, "and the page can see that it moved untracked");
+});
+
+test("a blended mover's mask is drawn with the jittered view-projection the scene depth was drawn with", () => {
+  const s = scene({ blend: "alpha" });
+  for (let i = 0; i < 3; i++) s.step();
+  s.mesh.matrices[12] += 0.25;
+  s.writes.length = 0;
+  s.step();
+  const write = s.writes.find((w) => w.buffer.desc && w.buffer.desc.label === "gosx-taa-instanced-movers");
+  const jittered = Array.from(s.projection.subarray(16, 32)); // the view is the identity, so the view-projection is the jittered projection
+  assert.deepEqual(write.data.slice(0, 16), jittered, "the mask uses the jittered matrix");
+  assert.notDeepEqual(write.data.slice(0, 16), Array.from(identity()), "and that is not the unjittered one");
+});
+

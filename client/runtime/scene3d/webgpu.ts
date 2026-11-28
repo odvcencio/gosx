@@ -6553,7 +6553,7 @@
     var screenView: any = null;
     if (usePostProcessing && s.postProcessor) {
       screenView = wgpuDeferredCanvasView(s.pipelineGuard, s.gpuCtx);
-      var chain = s.temporalAA.resolve(encoder, f.postEffects, { colorView: f.postTarget.colorView, colorFormat: s.pipeState.targetFormat, depthView: f.depthView, samples: f.samples, objects: f.bundle.meshObjects, particles: f.particles, frameGroup: f.frameGroup, bundle: f.bundle }); s.autoExposure.apply(encoder, f.bundle.environment, f.postTarget, f.cam, f.now);
+      var chain = s.temporalAA.resolve(encoder, f.postEffects, { colorView: f.postTarget.colorView, colorFormat: s.pipeState.targetFormat, depthView: f.depthView, samples: f.samples, objects: f.bundle.meshObjects, particles: f.particles, instancedDrawList: f.instancedDrawList, frameGroup: f.frameGroup, bundle: f.bundle }); s.autoExposure.apply(encoder, f.bundle.environment, f.postTarget, f.cam, f.now);
       Object.assign(s.telemetryState.frameStats, s.postProcessor.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, f.bundle.camera, { lights: f.bundle.lights, environment: f.bundle.environment, camera: f.cam, viewProj: s.uniformState.scratchSelenaViewProjection, depthView: f.depthView, samples: f.samples, meta: f.meta, motion: { velocityView: s.temporalAA.velocityView() } }), s.temporalAA.stats(), s.autoExposure.stats());
     }
     endGPUPassTimingFrame(s.timingState, encoder, screenView);
@@ -7299,7 +7299,7 @@
       );
     }
 
-    encodeWebGPUPostAndFrameEnd(s, encoder, usePostProcessing, { postEffects: postEffects, postTarget: postTarget, depthView: mainDepthTargetView, samples: sampleCount, particles: computeParticleRecords, frameGroup: frameBindGroup, bundle: bundle, cam: cam, now: frameNowMS, scaledW: scaledW, scaledH: scaledH, width: width, height: height, meta: frameMeta });
+    encodeWebGPUPostAndFrameEnd(s, encoder, usePostProcessing, { postEffects: postEffects, postTarget: postTarget, depthView: mainDepthTargetView, samples: sampleCount, particles: computeParticleRecords, instancedDrawList: instancedDrawList, frameGroup: frameBindGroup, bundle: bundle, cam: cam, now: frameNowMS, scaledW: scaledW, scaledH: scaledH, width: width, height: height, meta: frameMeta });
     endGPUFrameTiming(timingState, encoder, gpuTimingToken);
     gpuDriven.finishEncoding(encoder);
     crowd.finishEncoding(encoder);
@@ -7686,7 +7686,12 @@
         // The owner's buffer, so the capture before this frame's dispatch sees last frame's skin.
         skinRecord: function(obj: any) { return webGPUObjectIsSkinned(obj) && webGPUObjectSkinOutputRecord(meshState, obj) || null; },
         bindPositions: function(pass: any, slot: number, obj: any) { return webGPUBindRetainedMeshAttribute(meshState, s.device, pass, slot, obj, "positions", 3); },
-        bindIndices: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(meshState, s.device, pass, obj); } };
+        bindIndices: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(meshState, s.device, pass, obj); },
+        // An instanced mesh's current matrices and its position buffer, for its motion vectors; null while its geometry cannot draw.
+        instancedMover: function(mesh: any) {
+          var count = instancedMeshCount(mesh), matrices = instancedMeshTransformData(drawState, s.device, mesh, count), geom = matrices && getInstancedGeometry(drawState, s.device, mesh);
+          return geom && geom.vertexCount > 0 ? { count: count, matrices: matrices, vertexCount: geom.vertexCount, positions: ensureInstancedGeometryGPUBuffer(drawState, s.device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions) } : null;
+        } };
     });
     s.autoExposure = wgpuPostfxAutoExposure(function() { return { device: s.device }; });
     s.softParticles = wgpuCreateSoftParticles(function() {
