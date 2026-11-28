@@ -234,7 +234,7 @@ function taaEnsureTargets(st: any, r: any, w: number, h: number) {
     st.history.push({ texture: texture, view: texture.createView() });
   }
   st.velocity = r.device.createTexture({ label: "gosx-taa-velocity", size: [w, h, 1], format: "rgba16float",
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
   st.velocityDepth = r.device.createTexture({ label: "gosx-taa-velocity-depth", size: [w, h, 1], format: "depth24plus",
     usage: GPUTextureUsage.RENDER_ATTACHMENT });
   st.velocityView = st.velocity.createView();
@@ -401,6 +401,13 @@ function taaPreviousInstanceMatrices(record: any, current: Float32Array, count: 
   previous.set(record.data.subarray(0, Math.min(record.count, count) * 16));
   return previous;
 }
+// taaInstancedMover is one instanced mesh's current matrices and position buffer, for its motion vectors, from the renderer's instancing
+// helpers (r.instanced); null while its geometry cannot draw.
+function taaInstancedMover(r: any, mesh: any) {
+  var h = r.instanced, count = h.count(mesh), matrices = h.data(mesh, count), geom = matrices && h.geometry(mesh);
+  if (!geom || geom.vertexCount <= 0) return null;
+  return { count: count, matrices: matrices, vertexCount: geom.vertexCount, positions: h.positions(geom) };
+}
 // taaDrawInstancedMovers draws a motion vector for every instanced mesh whose instance matrices changed since the previous frame, from last
 // frame's matrices kept here, and marks the reactive mask for a blended one. With trackInstances off it draws nothing and only counts the
 // movers it left untracked. It returns the draws made.
@@ -408,7 +415,7 @@ function taaDrawInstancedMovers(st: any, r: any, pass: any, frame: any, ms: bool
   var entries = taaInstancedLists(frame), seen = new Set(), draws: any[] = [];
   st.untrackedMovers = 0;
   for (var i = 0; i < entries.length; i++) {
-    var mesh = entries[i].mesh, info = mesh && mesh.id && !mesh.viewCulled ? r.instancedMover(mesh) : null;
+    var mesh = entries[i].mesh, info = mesh && mesh.id && !mesh.viewCulled ? taaInstancedMover(r, mesh) : null;
     if (!info || info.count <= 0 || !info.matrices || info.matrices.length < info.count * 16) continue;
     seen.add(mesh.id);
     var record = st.instanced.get(mesh.id), count = info.count, current = info.matrices;
@@ -524,6 +531,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
   var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;
   vpass.end();
+  taaReadback(st, r, encoder);
   if (!st.taa) { st.valid = true; return effects; } // velocity only, for motion blur
   if (!sceneWebGPUInvertMat4(st.viewProjection, st.inverse)) st.valid = false;
   st.params.set(st.inverse, 0); st.params.set(st.viewProjection, 16); st.params.set(st.previousViewProjection, 32);
@@ -553,6 +561,30 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   var resolved = st.valid;
   st.valid = true; st.historyIndex += 1; st.frameIndex += 1;
   return resolved ? effects.filter(function(e: any) { return !e || e.kind !== "taa"; }) : effects;
+}
+
+// taaReadback is a test-only switch: a page that sets window.__gosx_scene3d_webgpu_taa_readback = true gets the next frame's velocity target
+// (the motion vectors and the reactive mask) as mount.__gosxScene3DWebGPUTAAReadback. With the switch off nothing is encoded. The target's
+// format and what each channel means come with the data.
+function taaReadback(st: any, r: any, encoder: any) {
+  var page: any = typeof window !== "undefined" ? window : null;
+  if (!page || page.__gosx_scene3d_webgpu_taa_readback !== true || !st.velocity) return;
+  page.__gosx_scene3d_webgpu_taa_readback = false;
+  var width = st.width, height = st.height, row = Math.ceil(width * 8 / 256) * 256, frame = st.frameIndex;
+  var buffer = r.device.createBuffer({ label: "gosx-taa-readback", size: row * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  encoder.copyTextureToBuffer({ texture: st.velocity }, { buffer: buffer, bytesPerRow: row }, { width: width, height: height });
+  // The copy runs when the frame submits; map a little after.
+  setTimeout(function() { buffer.mapAsync(GPUMapMode.READ).then(function() {
+    var half = new Uint16Array(buffer.getMappedRange()), data = new Float32Array(width * height * 4), unhalf = function(v: number) {
+      var e = (v >> 10) & 31, m = v & 1023, sign = v & 32768 ? -1 : 1;
+      return e === 0 ? sign * m * 5.960464477539063e-8 : e === 31 ? (m ? NaN : sign * Infinity) : sign * Math.pow(2, e - 15) * (1 + m / 1024);
+    };
+    for (var y = 0; y < height; y++) for (var x = 0; x < width * 4; x++) data[y * width * 4 + x] = unhalf(half[y * row / 2 + x]);
+    buffer.unmap(); buffer.destroy();
+    var mount = r.canvas && r.canvas() && r.canvas().parentNode;
+    if (mount) mount.__gosxScene3DWebGPUTAAReadback = { frame: frame, width: width, height: height, format: "rgba16float", rowsTopFirst: true, read: "texture copy", data: data,
+      channels: { r: "uv x offset to the previous frame (previous minus current)", g: "uv y offset (y down)", b: "clip w of the moving surface", a: "1 a mover's vector, 2 the reactive mask, 0 nothing drawn" } };
+  }); }, 50);
 }
 
 // taaCapturePreviousSkins copies each skinned mesh's positions before this frame's skinning dispatch overwrites them. The copy belongs to the scene object (resourceOwner) on this device, not to the draw record rebuilt every frame.

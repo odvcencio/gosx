@@ -7686,12 +7686,7 @@
         // The owner's buffer, so the capture before this frame's dispatch sees last frame's skin.
         skinRecord: function(obj: any) { return webGPUObjectIsSkinned(obj) && webGPUObjectSkinOutputRecord(meshState, obj) || null; },
         bindPositions: function(pass: any, slot: number, obj: any) { return webGPUBindRetainedMeshAttribute(meshState, s.device, pass, slot, obj, "positions", 3); },
-        bindIndices: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(meshState, s.device, pass, obj); },
-        // An instanced mesh's current matrices and its position buffer, for its motion vectors; null while its geometry cannot draw.
-        instancedMover: function(mesh: any) {
-          var count = instancedMeshCount(mesh), matrices = instancedMeshTransformData(drawState, s.device, mesh, count), geom = matrices && getInstancedGeometry(drawState, s.device, mesh);
-          return geom && geom.vertexCount > 0 ? { count: count, matrices: matrices, vertexCount: geom.vertexCount, positions: ensureInstancedGeometryGPUBuffer(drawState, s.device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions) } : null;
-        } };
+        bindIndices: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(meshState, s.device, pass, obj); }, canvas: function() { return s.canvas; }, instanced: { count: instancedMeshCount, data: function(mesh: any, count: any) { return instancedMeshTransformData(drawState, s.device, mesh, count); }, geometry: function(mesh: any) { return getInstancedGeometry(drawState, s.device, mesh); }, positions: function(geom: any) { return ensureInstancedGeometryGPUBuffer(drawState, s.device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions); } } };
     });
     s.autoExposure = wgpuPostfxAutoExposure(function() { return { device: s.device }; });
     s.softParticles = wgpuCreateSoftParticles(function() {

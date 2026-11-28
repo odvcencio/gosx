@@ -20,7 +20,7 @@ function extract(file, name) {
 const pageSwitches = {};
 function loadTAA() {
   const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "taa-wgpu.ts"), "utf8");
-  const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set, Array, Number, Object };
+  const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32, MAP_READ: 1 }, GPUMapMode: { READ: 1 }, window: pageSwitches, setTimeout: (fn) => fn(), GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set, Array, Number, Object };
   vm.createContext(context);
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
@@ -68,8 +68,8 @@ function scene({ trackInstances = true, blend = "opaque" } = {}) {
   for (let i = 0; i < 2; i++) { mesh.matrices.set(identity(), i * 16); mesh.matrices[i * 16 + 12] = i * 3; }
   const temporal = api.wgpuCreateTemporalAA(() => ({
     device, linearSampler: {}, materialGroup: () => ({}), frameLayout: {}, materialLayout: {}, pointsLayout: {}, pointsVertex: {},
-    previousSkin: () => null, skinRecord: () => null, bindPositions: () => true, bindIndices: () => 0, mount: () => mount,
-    instancedMover: (m) => ({ count: m.count, vertexCount: 36, matrices: m.matrices.subarray(0, m.count * 16), positions: { tag: "positions" } }),
+    previousSkin: () => null, skinRecord: () => null, bindPositions: () => true, bindIndices: () => 0, canvas: () => ({ parentNode: mount }),
+    instanced: { count: (m) => m.count, data: (m, n) => m.matrices.subarray(0, n * 16), geometry: () => ({ vertexCount: 36, positions: [] }), positions: () => ({ tag: "positions" }) },
   }));
   const effects = [{ kind: "taa", trackInstances }];
   const projection = new Float32Array(32);
@@ -163,3 +163,21 @@ test("a blended mover's mask is drawn with the jittered view-projection the scen
   assert.notDeepEqual(write.data.slice(0, 16), Array.from(identity()), "and that is not the unjittered one");
 });
 
+test("the velocity readback is absent from the frame's commands while its switch is off, and one copy when a page asks", async () => {
+  const off = scene();
+  for (let i = 0; i < 3; i++) off.step();
+  assert.ok(!off.step().some((line) => line.startsWith("copyTextureToBuffer")), "no copy without the switch");
+  assert.equal(off.mount.__gosxScene3DWebGPUTAAReadback, undefined);
+  const on = scene();
+  for (let i = 0; i < 3; i++) on.step();
+  pageSwitches.__gosx_scene3d_webgpu_taa_readback = true;
+  const lines = on.step();
+  assert.deepEqual(lines.filter((line) => line.startsWith("copyTextureToBuffer")), ["copyTextureToBuffer:320:180:2560"], "one copy of the whole target, rows padded to 256 bytes");
+  assert.equal(pageSwitches.__gosx_scene3d_webgpu_taa_readback, false, "the switch clears itself: one frame");
+  assert.ok(!on.step().some((line) => line.startsWith("copyTextureToBuffer")), "and the next frame copies nothing");
+  await new Promise((resolve) => setImmediate(resolve));
+  const result = on.mount.__gosxScene3DWebGPUTAAReadback;
+  assert.equal(result.format, "rgba16float");
+  assert.equal(result.data.length, 320 * 180 * 4);
+  assert.match(result.channels.a, /reactive mask/, "the result says what each channel means");
+});

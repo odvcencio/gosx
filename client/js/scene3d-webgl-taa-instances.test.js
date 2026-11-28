@@ -89,3 +89,30 @@ test("with TrackInstances off no instanced mesh draws into the velocity pass", (
   } finally { h.renderer.dispose(); }
 });
 
+test("the velocity readback is absent while its switch is off and one float read when a page asks with render truth on", () => {
+  const h = harness(true);
+  const reads = [];
+  h.gl.canvas = h.canvas; // the fake context has no canvas back-reference; a real one does
+  h.gl.readPixels = (...args) => { reads.push(args.slice(4, 6)); };
+  h.gl.getError = () => h.gl.NO_ERROR;
+  const win = h.env.context;
+  try {
+    for (let i = 0; i < 3; i++) h.frame([0, 3]);
+    h.frame([0.25, 3.5]);
+    assert.deepEqual(reads, [], "no read without the switch");
+    win.__gosx_scene3d_webgl_taa_readback = true;
+    h.frame([0.5, 4]);
+    assert.deepEqual(reads, [], "the switch alone is not enough: render truth is off");
+    win.__gosx_scene3d_render_truth = true;
+    win.__gosx_scene3d_webgl_taa_readback = true;
+    h.frame([0.75, 4.5]);
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0][1], h.gl.FLOAT);
+    const result = h.canvas.parentNode.__gosxScene3DWebGLTAAReadback;
+    assert.equal(result.read, "float read");
+    assert.equal(result.format, "rgba16float");
+    assert.match(result.channels.a, /reactive mask/);
+    h.frame([1, 5]);
+    assert.equal(reads.length, 1, "one frame only");
+  } finally { h.renderer.dispose(); }
+});

@@ -58,7 +58,7 @@ function createSceneTemporalHistory(gl: any, quad: any) {
         return valid;
     }
     // drawMotion runs after the scene draws: water regions, mover records, and the velocity pass on frames with history.
-    function drawMotion(bundle: any, helpers: any, sceneDepth?: any) { motion.update(bundle, valid ? helpers : null, sceneDepth || null, currentProjection, currentView, previousProjection, previousView, [width, height]); }
+    function drawMotion(bundle: any, helpers: any, sceneTarget?: any) { motion.update(bundle, valid ? helpers : null, sceneTarget && sceneTarget.depthTex || null, [currentProjection, currentView, previousProjection, previousView], [width, height]); }
     function resolve(input: any, source: any, effect: any, frame: any) {
         if (!targets || !program || !frame) return input;
         var output = targets[index % 2], history = targets[(index + 1) % 2];
