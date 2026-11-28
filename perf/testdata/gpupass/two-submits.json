@@ -1,0 +1,1 @@
+[{"source":"gpu-timestamp","scope":"passes","frameSeq":42,"shadowMS":1.2,"mainMS":3.4,"sceneMS":4.6,"frameMS":6.1,"tailMS":1.5,"markerLeadMS":null,"skinMS":0.8,"submittedMS":6.1}, {"source":"gpu-timestamp","scope":"passes","frameSeq":42,"shadowMS":0.9,"mainMS":2.0,"sceneMS":2.9,"frameMS":3.5,"tailMS":0.6,"markerLeadMS":null,"skinMS":0.5,"submittedMS":3.5}]
