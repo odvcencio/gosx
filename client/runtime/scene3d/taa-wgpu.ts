@@ -583,7 +583,7 @@ function taaReadback(st: any, r: any, encoder: any) {
     buffer.unmap(); buffer.destroy();
     var mount = r.canvas && r.canvas() && r.canvas().parentNode;
     if (mount) mount.__gosxScene3DWebGPUTAAReadback = { frame: frame, width: width, height: height, format: "rgba16float", rowsTopFirst: true, read: "texture copy", data: data,
-      channels: { r: "uv x offset to the previous frame (previous minus current)", g: "uv y offset (y down)", b: "clip w of the moving surface", a: "1 a mover's vector, 2 the reactive mask, 0 nothing drawn" } };
+      channels: { r: "uv x offset, previous frame minus this frame (x grows rightward)", g: "uv y offset, previous frame minus this frame (y grows downward)", b: "clip w of the moving surface", a: "1 a mover's vector, 2 the reactive mask, 0 nothing drawn" } };
   }); }, 50);
 }
 

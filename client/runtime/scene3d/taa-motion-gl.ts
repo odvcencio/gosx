@@ -381,8 +381,8 @@ function sceneWebGLMotionReadback(st: any, w: number, h: number) {
   // WebGL reads from the bottom row up; the result is top row first, as the WebGPU one is.
   var flipped = new Float32Array(w * h * 4);
   for (var y = 0; y < h; y++) flipped.set(data.subarray(y * w * 4, (y + 1) * w * 4), (h - 1 - y) * w * 4);
-  gl.canvas.parentNode.__gosxScene3DWebGLTAAReadback = { frame: st.frame, width: w, height: h, format: "rgba16float", rowsTopFirst: true, read: read, data: flipped,
-    channels: { r: "uv x offset to the previous frame (previous minus current)", g: "uv y offset (y up, as the texture is addressed)", b: "clip w of the moving surface", a: "1 a mover's vector, 2 the reactive mask, 0 nothing drawn" } };
+  gl.canvas.parentNode.__gosxScene3DWebGLTAAReadback = { frame: st.frame, width: w, height: h, format: "rgba16float", rowsTopFirst: true, read: read, jitterPx: st.jitterPx, data: flipped,
+    channels: { r: "uv x offset, previous frame minus this frame (x grows rightward)", g: "uv y offset, previous frame minus this frame (y grows upward, as the texture is addressed)", b: "clip w of the moving surface", a: "1 a mover's vector, 2 the reactive mask, 0 nothing drawn" } };
 }
 
 // sceneWebGLMotionDraw renders the movers into the velocity target and puts
@@ -418,7 +418,9 @@ function sceneWebGLMotionUpdate(st: any, bundle: any, helpers: any, sceneDepth: 
   var instanced = sceneWebGLMotionCollectInstanced(st, bundle, helpers || st.lastHelpers, st.track);
   if (helpers) st.lastHelpers = helpers;
   sceneMat4MultiplyInto(st.currentVP, projection, view); sceneMat4MultiplyInto(st.previousVP, previousProjection, previousView);
-  var drawn = (movers.length || instanced.length) && helpers ? sceneWebGLMotionDraw(st, movers, helpers, size[0], size[1], instanced, sceneDepth) : 0;
+  st.jitterPx = [(previousProjection[8] - projection[8]) / projection[11] * size[0] / 2, (previousProjection[9] - projection[9]) / projection[11] * size[1] / 2];
+  var wanted = typeof window !== "undefined" && window.__gosx_scene3d_webgl_taa_readback === true;
+  var drawn = (movers.length || instanced.length || wanted) && helpers ? sceneWebGLMotionDraw(st, movers, helpers, size[0], size[1], instanced, sceneDepth) : 0;
   st.active = drawn > 0;
   var gl = st.gl;
   if (scenePBRRenderTruth().enabled() && gl.canvas && gl.canvas.parentNode) {
