@@ -44,7 +44,7 @@
       var view = liveView || (record && record.view ? record.view : (isCube ? placeholderCubeView : placeholderView));
       var wgsl = tex.wgsl || {};
       entries.push({ binding: sceneNumber(wgsl.textureBinding, 1 + i * 2), resource: view });
-      entries.push({ binding: sceneNumber(wgsl.samplerBinding, 2 + i * 2), resource: environmentSlot ? envMapSampler : sceneDataTextureSampler(context, tex) || linearSampler });
+      entries.push({ binding: sceneNumber(wgsl.samplerBinding, 2 + i * 2), resource: environmentSlot ? envMapSampler : sceneDataTextureSampler(context, tex) || (url && !isCube ? wgpuMaterialSampler(device, linearSampler, null, "") : linearSampler) });
       cacheViews.push(view);
     }
   }
