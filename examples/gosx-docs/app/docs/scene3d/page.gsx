@@ -1590,6 +1590,10 @@ func Page() Node {
 				<span class="inline-code">SetPostUniformsCommand</span>
 				is the non-destructive path: it patches effect uniforms without rebuilding the chain.
 			</p>
+			<p>
+				<span class="inline-code">SetPostEffectParamsCommand</span>
+				does the same for a built-in effect's numbers: depth of field's focus distance, aperture, and maximum blur, and the tone mapper's exposure. It fails by name for a parameter that would change shader text.
+			</p>
 		</section>
 		<section id="native-preview">
 			<h2>Native Preview and Certification</h2>
