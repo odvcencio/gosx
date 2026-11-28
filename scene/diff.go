@@ -33,6 +33,9 @@ const (
 	CommandSetGroups
 	// CommandPatchModels changes mounted models in place (PatchModelsCommand).
 	CommandPatchModels
+	// CommandSetPostEffectParams changes built-in post effects' numbers in
+	// place (SetPostEffectParamsCommand).
+	CommandSetPostEffectParams
 	// commandKindCount is one past the last declared kind. It lets a test walk
 	// every kind and prove each one is either emitted by a Diff function or
 	// recorded as constructor-only. Keep it last.
@@ -91,6 +94,9 @@ var commandKindOrigins = map[CommandKind]struct {
 	CommandPatchModels: {originConstructorOnly, "A model patch changes a mounted model without loading it " +
 		"again. A diff of two scenes sees a new model record and cannot tell a reload from an in-place " +
 		"change, so only the caller may claim one."},
+	CommandSetPostEffectParams: {originConstructorOnly, "A parameter patch keeps the chain, its shader " +
+		"modules and its targets. A diff of two whole post chains cannot prove that nothing but numbers " +
+		"changed, so only the caller may claim it."},
 }
 
 // Command is a server-authored Scene3D mutation. Send a JSON array of Commands
