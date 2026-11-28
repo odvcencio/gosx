@@ -191,6 +191,34 @@ wired into that hook. Until then a Selena material draws with its standard
 fields. Full Selena materials (`surface` returning a colour) are not supported:
 they replace the vertex stage the crowd needs.
 
+## A figure that reads as a person
+
+The default fan is built of boxes, and from the stands it reads as rows of
+blocks. Set `Figure` to draw every fan as a seated person instead: a torso that
+narrows from the shoulders to the waist, an ovoid head on a short neck, arms
+beside the body and legs as one wedge, with smooth normals so the light rounds
+the shapes. `ShadeVariation` varies each fan's brightness a little, from its own
+seed, so a row of fans in one shirt colour does not read as one flat tone.
+
+```go
+crowd := scene.Crowd{
+	Stands:         stands,
+	Figure:         scene.CrowdFigurePerson,
+	ShadeVariation: 0.25, // each fan's brightness lies in [0.75, 1.125]
+}
+```
+
+- `Figure` is `""` or `scene.CrowdFigureBox` for the box figure (what a crowd
+  that sets neither field draws, bit for bit) or `scene.CrowdFigurePerson`. Any
+  other value is an error that names it.
+- `ShadeVariation` is in [0, 1]: a fan's colour is scaled by a factor between
+  `1 - v` and `1 + v/2`. Zero changes nothing. A fan keeps its factor in every
+  level of detail, so a fan does not change shade when it changes tier.
+- The person figure costs about what the box figure does: 178 triangles at the
+  full tier, 58 at the low tier (the tier that is seen from the stands) and 6 at
+  the impostor tier, plus the props. It uses the same animations, level-of-detail
+  rules, culling and materials.
+
 ## Level of detail and cost
 
 Fans are culled and graded in blocks of up to 128 seats by their height on
@@ -262,7 +290,7 @@ only when its scene declares a crowd.
   four waves at a time.
 - Fans do not cast shadows, are not pickable, and are not reflected in water.
   Canvas and headless rendering ignore crowds.
-- The fan body is built in. Sculpted glTF fans are not supported yet; the bone
+- The fan body is built in (the box figure or the person figure). Sculpted glTF fans are not supported yet; the bone
   palette uses the same layout as the glTF crowd atlas, so they can be added
   without changing the shaders' interface.
 - An action change and an excitement ramp blend independently, but each section
