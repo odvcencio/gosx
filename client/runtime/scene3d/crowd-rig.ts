@@ -345,27 +345,35 @@ function sceneCrowdEllipsoid(b: SceneCrowdMeshBuilder, c: number[], r: number[],
 function sceneCrowdUnit(v: number[]): number[] { const n = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / n, v[1] / n, v[2] / n]; }
 
 // sceneCrowdPersonMeshes builds the full, low and impostor meshes of the
-// person figure. Triangle counts of the body (props excluded): full 178, low
-// 58, impostor 6; the limits are 180, 64 and 8.
+// person figure. Triangle counts of the body (props excluded): full 164, low
+// 64, impostor 6; the limits are 180, 64 and 8. The head is a quarter larger
+// than life (0.29 m tall, 16.6 per cent of the standing height of 1.75 m): at
+// the sizes a stand is seen at, a true head is under 5 px. The forearms and
+// hands wear the skin colour, so an arm separates from the torso.
 function sceneCrowdPersonMeshes(height: number): any[] {
   const full: SceneCrowdMeshBuilder = { v: [], i: [] };
   // The torso tapers from the shoulders to the waist; the head is an ovoid
   // narrower than the shoulders, set on a short neck.
   sceneCrowdLoft(full, [{ y: 0.95, hx: 0.15, hz: 0.085, joint: 1 }, { y: 1.22, hx: 0.18, hz: 0.1, joint: 1 }, { y: 1.47, hx: 0.205, hz: 0.1, joint: 1 }], 8, 0, true, false);
-  sceneCrowdEllipsoid(full, [0, 1.62, 0.015], [0.105, 0.135, 0.11], 8, 2, 2, 1);
-  sceneCrowdBox(full, [0, 1.76, 0.03], [0.23, 0.05, 0.27], [2], 3, 5, true);
+  sceneCrowdEllipsoid(full, [0, 1.62, 0.015], [0.118, 0.145, 0.122], 8, 2, 2, 1);
+  sceneCrowdBox(full, [0, 1.775, 0.03], [0.25, 0.05, 0.29], [2], 3, 5, true);
   for (const side of [1, -1]) {
     const up = side > 0 ? 3 : 5, fore = side > 0 ? 4 : 6, thigh = side > 0 ? 7 : 9, shin = side > 0 ? 8 : 10;
     const x = 0.22 * side;
-    sceneCrowdLoft(full, [{ y: 0.86, hx: 0.04, hz: 0.04, cx: x, joint: fore }, { y: 1.13, hx: 0.05, hz: 0.05, cx: x, joint: fore }, { y: 1.45, hx: 0.062, hz: 0.06, cx: x, joint: up }], 4, 0, false, true);
+    sceneCrowdLoft(full, [{ y: 1.13, hx: 0.05, hz: 0.05, cx: x, joint: fore }, { y: 1.45, hx: 0.062, hz: 0.06, cx: x, joint: up }], 4, 0, false, false);
+    sceneCrowdLoft(full, [{ y: 0.86, hx: 0.042, hz: 0.042, cx: x, joint: fore }, { y: 1.13, hx: 0.05, hz: 0.05, cx: x, joint: fore }], 4, 1, false, true);
     sceneCrowdLoft(full, [{ y: 0.04, hx: 0.06, hz: 0.065, cx: 0.1 * side, cz: 0.04, joint: shin }, { y: 0.49, hx: 0.062, hz: 0.07, cx: 0.1 * side, joint: shin }, { y: 0.93, hx: 0.085, hz: 0.09, cx: 0.1 * side, joint: thigh }], 4, 2, false, true);
   }
   const fullBody = full.i.length;
   sceneCrowdProps(full, true);
   const low: SceneCrowdMeshBuilder = { v: [], i: [] };
   sceneCrowdLoft(low, [{ y: 0.95, hx: 0.15, hz: 0.085, joint: 1 }, { y: 1.47, hx: 0.205, hz: 0.1, joint: 1 }], 6, 0, true, false);
-  sceneCrowdEllipsoid(low, [0, 1.62, 0.015], [0.108, 0.135, 0.11], 6, 1, 2, 1);
-  for (const side of [1, -1]) sceneCrowdLoft(low, [{ y: 0.86, hx: 0.04, hz: 0.04, cx: 0.22 * side, joint: side > 0 ? 4 : 6 }, { y: 1.45, hx: 0.062, hz: 0.06, cx: 0.22 * side, joint: side > 0 ? 3 : 5 }], 4, 0, false, false);
+  sceneCrowdEllipsoid(low, [0, 1.62, 0.015], [0.135, 0.145, 0.125], 5, 1, 2, 1);
+  for (const side of [1, -1]) {
+    const up = side > 0 ? 3 : 5, fore = side > 0 ? 4 : 6, x = 0.22 * side;
+    sceneCrowdLoft(low, [{ y: 1.13, hx: 0.056, hz: 0.052, cx: x, joint: fore }, { y: 1.45, hx: 0.07, hz: 0.064, cx: x, joint: up }], 3, 0, false, false);
+    sceneCrowdLoft(low, [{ y: 0.86, hx: 0.046, hz: 0.046, cx: x, joint: fore }, { y: 1.13, hx: 0.056, hz: 0.052, cx: x, joint: fore }], 3, 1, false, false);
+  }
   sceneCrowdLoft(low, [{ y: 0.04, hx: 0.14, hz: 0.075, cz: 0.05, joint: 8 }, { y: 0.93, hx: 0.16, hz: 0.09, joint: 7 }], 4, 2, true, false);
   const lowBody = low.i.length;
   sceneCrowdProps(low, false);

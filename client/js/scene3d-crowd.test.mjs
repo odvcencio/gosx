@@ -330,7 +330,8 @@ test("the person figure's torso narrows to the waist and its head is narrower th
   };
   const shoulders = width(0, 1, 1.4, 1.5), waist = width(0, 1, 0.9, 1.0), head = width(1, 2, 1.4, 1.8);
   assert.ok(shoulders / waist > 1.3 && shoulders / waist < 1.45, "shoulders " + shoulders + " waist " + waist);
-  assert.ok(head < shoulders * 0.6, "head " + head + " shoulders " + shoulders);
+  // A head a quarter larger than life is still well narrower than the shoulders (two thirds of their half-width at most).
+  assert.ok(head < shoulders * 0.7, "head " + head + " shoulders " + shoulders);
 });
 
 // Rasterises a mesh's body in the idle (seated) pose from the front, in an
@@ -365,6 +366,85 @@ function rasterise(c, mesh, pixels) {
   for (const slot of grid) if (slot !== null) { area++; bySlot[slot]++; colours[slot].forEach((v, k) => { sum[k] += v; }); }
   return { area, bySlot, mean: sum.map((v) => v / Math.max(1, area)) };
 }
+
+// seatedExtent is the height of the seated figure in the idle pose (the mesh's
+// highest point less its lowest), the figure the "40 px figure" below measures.
+function seatedExtent(c, mesh) {
+  const bake = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(0, 0), 1.75);
+  const f32 = new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset, mesh.vertexCount * 9);
+  let lo = Infinity, hi = -Infinity;
+  for (let v = 0; v < mesh.bodyIndexCount / 3 * 3 && v < mesh.vertexCount; v++) {
+    const m = bake[mesh.vertices[v * 36 + 24]], x = f32[v * 9], y = f32[v * 9 + 1], z = f32[v * 9 + 2];
+    const py = m[1] * x + m[5] * y + m[9] * z + m[13];
+    lo = Math.min(lo, py); hi = Math.max(hi, py);
+  }
+  return hi - lo;
+}
+
+// Pixels the head covers (its width and its area) for a seated figure `pixels`
+// tall, seen from the front: the triangles of the head joint's skin.
+function headCoverage(c, mesh, pixels, extent) {
+  const bake = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(0, 0), 1.75);
+  const f32 = new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset, mesh.vertexCount * 9);
+  const scale = pixels / extent;
+  const pos = [];
+  for (let v = 0; v < mesh.vertexCount; v++) {
+    const m = bake[mesh.vertices[v * 36 + 24]], x = f32[v * 9], y = f32[v * 9 + 1], z = f32[v * 9 + 2];
+    pos.push([(m[0] * x + m[4] * y + m[8] * z + m[12]) * scale, (m[1] * x + m[5] * y + m[9] * z + m[13]) * scale]);
+  }
+  const grid = new Set();
+  for (let i = 0; i < mesh.bodyIndexCount; i += 3) {
+    const t = [0, 1, 2].map((k) => mesh.indices[i + k]);
+    if (mesh.vertices[t[0] * 36 + 24] !== 2 || mesh.vertices[t[0] * 36 + 32] !== 1) continue;
+    const q = t.map((v) => pos[v]);
+    const minX = Math.floor(Math.min(...q.map((p) => p[0]))), maxX = Math.ceil(Math.max(...q.map((p) => p[0])));
+    const minY = Math.floor(Math.min(...q.map((p) => p[1]))), maxY = Math.ceil(Math.max(...q.map((p) => p[1])));
+    for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+      const px = x + 0.5, py = y + 0.5;
+      const e = (a, b) => (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+      const sgn = [e(q[0], q[1]), e(q[1], q[2]), e(q[2], q[0])];
+      if (sgn.every((v) => v >= 0) || sgn.every((v) => v <= 0)) grid.add(x + "," + y);
+    }
+  }
+  const xs = [...grid].map((k) => +k.split(",")[0]);
+  return { area: grid.size, width: xs.length ? Math.max(...xs) - Math.min(...xs) + 1 : 0 };
+}
+
+test("the person figure's head reads at the sizes a stand is seen at", () => {
+  const { c } = runtime();
+  const meshes = c.sceneCrowdMeshes(1.75, "person");
+  const extent = seatedExtent(c, meshes[1]);
+  for (const [name, mesh] of [["full", meshes[0]], ["low", meshes[1]]]) {
+    const head = headCoverage(c, mesh, 40, extent);
+    assert.ok(head.width >= 6 && head.area >= 30, name + " tier at a 40 px figure: the head covers " + head.width + " px across and " + head.area + " px");
+  }
+  // A quarter larger than life: 16 to 17 per cent of the 1.75 m figure.
+  const f32 = new Float32Array(meshes[1].vertices.buffer, meshes[1].vertices.byteOffset, meshes[1].vertexCount * 9);
+  let lo = Infinity, hi = -Infinity;
+  for (let v = 0; v < meshes[1].vertexCount; v++) if (meshes[1].vertices[v * 36 + 24] === 2 && meshes[1].vertices[v * 36 + 32] === 1) { lo = Math.min(lo, f32[v * 9 + 1]); hi = Math.max(hi, f32[v * 9 + 1]); }
+  assert.ok((hi - lo) / 1.75 >= 0.16 && (hi - lo) / 1.75 <= 0.17, "the head is " + ((hi - lo) / 1.75 * 100).toFixed(1) + " per cent of the figure's height");
+});
+
+test("the person figure's forearms and hands wear the skin colour in the full and low tiers", () => {
+  const { c } = runtime();
+  const [full, low] = c.sceneCrowdMeshes(1.75, "person");
+  for (const [name, mesh] of [["full", full], ["low", low]]) {
+    const slots = { 0: 0, 1: 0 }, joints = {};
+    for (let i = 0; i < mesh.bodyIndexCount; i += 3) {
+      const v = mesh.indices[i], slot = mesh.vertices[v * 36 + 32];
+      // A forearm triangle has all three corners on the forearm's joint (the elbow ring of the upper arm
+      // is skinned to it too, so one corner is not enough to tell).
+      const onForearm = [0, 1, 2].every((k) => [4, 6].includes(mesh.vertices[mesh.indices[i + k] * 36 + 24]) && mesh.vertices[mesh.indices[i + k] * 36 + 32] === slot);
+      if (onForearm && mesh.vertices[v * 36 + 24] !== undefined) {
+        const ys = [0, 1, 2].map((k) => new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset + mesh.indices[i + k] * 36, 3)[1]);
+        if (Math.max(...ys) <= 1.13 + 1e-6) joints[slot] = (joints[slot] || 0) + 1;
+      }
+      slots[slot] = (slots[slot] || 0) + 1;
+    }
+    assert.ok(joints[1] > 0, name + ": no forearm triangle is skin");
+    assert.equal(joints[0] || 0, 0, name + ": a forearm triangle is shirt");
+  }
+});
 
 test("the person figure's low tier and impostor match in area and colour at the 20 px threshold", () => {
   const { c } = runtime();

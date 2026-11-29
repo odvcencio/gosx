@@ -249,7 +249,10 @@ const budgets = [
   // (loft, ellipsoid and trapezoid helpers), the shade variant of both vertex shaders and the figure key of both backends' static resources add
   // 4,849 raw / 1,372 gzip / 1,178 Brotli bytes (57,491 / 17,935 / 16,600 on main, 62,340 / 19,307 / 17,778 now). The three targets move to the
   // exact minima that clear the size; the allowance and every other target stay fixed.
-  { file: "bootstrap-feature-scene3d-crowd.js", raw: 59371, gzip: 18283, brotli: 16754 },
+  // The person figure's readability (S18b): a head a quarter larger than life, skin-coloured forearms (a second loft a side in the full and low tiers)
+  // and 3-sided arms in the low tier add 194 raw / 37 gzip / 9 Brotli bytes (62,340 / 19,307 / 17,778 on main, 62,534 / 19,344 / 17,787 now). The three
+  // targets move to the exact minima that clear the size; the allowance and every other target stay fixed.
+  { file: "bootstrap-feature-scene3d-crowd.js", raw: 59556, gzip: 18320, brotli: 16763 },
   { file: "bootstrap-feature-scene3d-particle-burst.js", raw: 5_600, gzip: 2_400, brotli: 2_200 },
   // Projected decals and motion blur, loaded only by scenes that declare them. Measured 49,311 raw / 15,404 gzip / 14,156 Brotli bytes.
   { file: "bootstrap-feature-scene3d-depthfx.js", raw: 49_500, gzip: 15_500, brotli: 14_200 },
