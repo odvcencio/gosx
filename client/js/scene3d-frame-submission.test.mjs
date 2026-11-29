@@ -165,6 +165,7 @@ function completedFrame(outcome,checkEmpty=false,covered=true) {
     renderSceneLayers:step('layers'),statsOverlay:{update:step('stats')},inspectorOverlay:{update:step('inspector')},
     sceneUpdateAdaptiveQuality(){trace.push('quality');return true;},scheduleRender:step('schedule'),
     frameOwner:{},sceneFrameNowMS(){return 12;},sceneFrameMeterRecord:step('meter'),
+    sceneResourceReadings(){return {pending:0,failed:0};},sceneReadinessRecord:step('readiness'),sceneReadinessAnnounce(){},
     publishReady:step('ready'),publishRevealed:step('revealed'),notifySceneProgressiveModelRenderCommitted:step('progressive'),
     scheduleNextAnimationFrame:step('next')});
   const mount=source('mount.ts');
@@ -175,7 +176,7 @@ function completedFrame(outcome,checkEmpty=false,covered=true) {
 
 test("shared completion preserves runtime/native ordering, overlays, quality and submission admission", () => {
   const common=['coverage','sentinels','meta','render','water'];
-  const finish=['layers','stats','inspector','quality','schedule','meter','ready','revealed','progressive','next'];
+  const finish=['layers','stats','inspector','quality','schedule','meter','readiness','ready','revealed','progressive','next'];
   for(const native of [false,true]) {
     const {h,trace}=completedFrame('submitted',native);
     assert.deepEqual(trace,[...common,...(native?['empty']:[]),...finish]);
