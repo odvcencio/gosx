@@ -214,9 +214,10 @@ crowd := scene.Crowd{
 - `ShadeVariation` is in [0, 1]: a fan's colour is scaled by a factor between
   `1 - v` and `1 + v/2`. Zero changes nothing. A fan keeps its factor in every
   level of detail, so a fan does not change shade when it changes tier.
-- The person figure costs about what the box figure does: 178 triangles at the
-  full tier, 58 at the low tier (the tier that is seen from the stands) and 6 at
-  the impostor tier, plus the props. It uses the same animations, level-of-detail
+- The person figure costs about what the box figure does: 164 triangles at the
+  full tier, 64 at the low tier (the tier that is seen from the stands) and 6 at
+  the impostor tier, plus the props. The head is a quarter larger than life, so
+  it still reads at 25 to 55 px, and the forearms and hands take the skin tone. It uses the same animations, level-of-detail
   rules, culling and materials.
 
 ## Level of detail and cost
