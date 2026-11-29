@@ -56,6 +56,8 @@ func (*Surface) ApplyTextureProfile(context.Context, TextureDeliveryProfile, []M
 
 func (*Surface) OnGraphicsReset(func(GraphicsReset)) (func(), error) { return nil, errSurfaceBrowser }
 
+func (*Surface) OnFirstCompleteFrame(func()) (func(), error) { return nil, errSurfaceBrowser }
+
 func (*Surface) OnFrameSubmitted(func(MountFrameSubmission)) (func(), error) {
 	return nil, errSurfaceBrowser
 }

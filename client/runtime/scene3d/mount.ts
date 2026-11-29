@@ -170,6 +170,7 @@
     let publishMetrics = () => {};
     let clockLastFrameMS = NaN;
     const frameOwner = createSceneFrameOwner(); // the engine frame hook and the retained bundle (frame-owner.ts)
+    sceneReadinessReset(frameOwner, sceneFrameNowMS());
     let animationPaused = false;
     let animationToggle = null;
 
@@ -1564,6 +1565,7 @@
       pendingFrameRequest = null;
       renderer = nextRenderer;
       sceneState._crowdRenderer = renderer;
+      sceneReadinessReset(frameOwner, sceneFrameNowMS()); // another renderer starts the count again
       const variantScopeChange = replaceSceneModelTextureVariantScope(sceneState, renderer);
       /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ publishSceneModelTextureVariantContext(mount, variantScopeChange.scope);
       applySceneRendererState(mount, renderer, renderer.kind === "webgpu" ? "" : fallbackReason);
@@ -3081,6 +3083,7 @@
       }
       sceneFrameMeterRecord(frameOwner, now, frameStart, sceneFrameNowMS(), adaptiveQuality);
       if (finishSceneSubmission(frameOutcome, frameMeta)) {
+        sceneReadinessRecord(frameOwner, sceneFrameNowMS(), sceneResourceReadings(renderer, sceneState), (detail: any) => sceneReadinessAnnounce(mount, detail));
         publishMetrics();
         publishReady();
         publishRevealed(bundle);
