@@ -60,4 +60,24 @@ type FrameStats struct {
 	PixelRatio float64 `json:"pixelRatio"`
 	Width      int     `json:"width"`
 	Height     int     `json:"height"`
+	// PendingResources counts what the scene declares that a draw cannot use
+	// yet, as of the last frame: textures still loading (a placeholder stands
+	// in until the image decodes), models still hydrating, shader programs and
+	// pipelines still compiling (opt-in warmup included) and an image-based
+	// light still being built. FailedResources counts what failed for good (a
+	// missing file, a decode error, a pipeline that did not validate): it is
+	// not pending and never will load.
+	//
+	// CompleteFrames counts frames submitted since the mount started (or since
+	// a context loss or renderer swap restarted the count) in which nothing was
+	// pending. "Complete" means settled, not that everything loaded: read
+	// FailedResources to tell. FirstCompleteFrameMs is the time from the start
+	// of the count to the first such frame, 0 until it happens. They are about
+	// the scene's current declaration: a change that adds a texture or a model
+	// raises PendingResources again, and CompleteFrames keeps counting only
+	// settled frames. Zero values mean not reported.
+	PendingResources     int     `json:"pendingResources"`
+	FailedResources      int     `json:"failedResources"`
+	CompleteFrames       uint64  `json:"completeFrames"`
+	FirstCompleteFrameMs float64 `json:"firstCompleteFrameMs"`
 }

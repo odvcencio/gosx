@@ -162,6 +162,47 @@ func (s *Surface) OnGraphicsReset(handler func(GraphicsReset)) (cancel func(), e
 	return cancel, nil
 }
 
+// OnFirstCompleteFrame calls handler when the renderer submits a frame with
+// nothing pending (FrameStats.PendingResources is 0): once per start of the
+// count, so once after the mount starts and again after a context loss or a
+// renderer swap. If the mount already drew a complete frame, the handler is
+// not called for it: read FrameStats.CompleteFrames first. A page that shows a
+// still until its scene is ready reads FailedResources in the handler to tell a
+// loaded scene from one drawn with placeholders. Cancel releases the JS
+// callback, and Dispose cancels every subscription. Worker-hosted surfaces
+// cannot observe DOM events and return an error, as FrameStats does.
+func (s *Surface) OnFirstCompleteFrame(handler func()) (cancel func(), err error) {
+	defer surfaceRecover(&err)
+	if handler == nil {
+		return nil, errors.New("scene: first complete frame handler is nil")
+	}
+	if _, ok := workerBridge(); ok {
+		return nil, errWorkerDOM
+	}
+	mount, err := s.element()
+	if err != nil {
+		return nil, err
+	}
+	active := true
+	callback := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if !active || s.disposed || len(args) == 0 || !args[0].Get("target").Equal(mount) {
+			return nil
+		}
+		handler()
+		return nil
+	})
+	mount.Call("addEventListener", MountFirstCompleteFrameEvent, callback)
+	cancel = func() {
+		if active {
+			active = false
+			mount.Call("removeEventListener", MountFirstCompleteFrameEvent, callback)
+			callback.Release()
+		}
+	}
+	s.frameSubscriptions = append(s.frameSubscriptions, cancel)
+	return cancel, nil
+}
+
 // FrameStats reads the mount's frame meter: frames a second, the main
 // thread's and the GPU's time a frame, the renderer, the GPU and the quality
 // tier, over the last drawn frames. Read it a few times a second at most; a
