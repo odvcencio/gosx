@@ -26,3 +26,66 @@ test('decoded primitive custom, Selena and alpha material never qualifies for sk
 function failureRenderer({shaderFailure=false,uploadFailure=false,unsupported=false}={}){let active=102,flip=true,uploads=0,deletes=0,compiles=0;const prior={prior:true},bindings=new Map([[131,prior]]);const gl={MAX_TEXTURE_SIZE:1,MAX_COMBINED_TEXTURE_IMAGE_UNITS:2,MAX_VERTEX_TEXTURE_IMAGE_UNITS:3,MAX_TEXTURE_IMAGE_UNITS:4,ACTIVE_TEXTURE:5,UNPACK_FLIP_Y_WEBGL:6,TEXTURE_BINDING_2D:7,TEXTURE0:100,NO_ERROR:0,getParameter:k=>k===5?active:k===6?flip:k===7?bindings.get(active)||null:({1:4096,2:32,3:unsupported?0:16,4:16})[k],activeTexture:x=>active=x,bindTexture:(_t,x)=>bindings.set(active,x),pixelStorei:(_p,x)=>flip=x,createTexture:()=>({}),texParameteri(){},texImage2D(){uploads++},getError:()=>uploadFailure?1285:0,deleteTexture:()=>deletes++,deleteProgram(){},deleteShader(){}};const c=vm.createContext({gl,crowdAtlasTextures:new Map(),crowdProgram:null,crowdShadowProgram:null,crowdFrame:0,crowdPaletteUploads:0,crowdPaletteBytes:0,crowdCapabilities:null,crowdCapabilityError:null,crowdMotionProgram:null,crowdMotionShadowProgram:null,crowdMotionShaderError:null,createScenePBRInstancedProgram:()=>{compiles++;return shaderFailure?null:{}},createSceneShadowProgram:()=>{compiles++;return {}}});vm.runInContext(functionSource('webgl.ts','prepareCrowdAtlas','bindCrowdBatch'),c);return {c,state:()=>({active,flip,uploads,deletes,compiles,binding:bindings.get(131)}),prior};}
 test('failed upload restores active unit, previous binding and unpack flip, deletes allocation and memoizes failure',()=>{const r=failureRenderer({uploadFailure:true}),atlas={width:4,height:2,data:new Float32Array(32)};assert.throws(()=>r.c.prepareCrowdAtlas(atlas),/upload failed/);let s=r.state();assert.equal(s.active,102);assert.equal(s.flip,true);assert.equal(s.binding,r.prior);assert.equal(s.deletes,1);assert.equal(r.c.crowdPaletteBytes,0);assert.throws(()=>r.c.prepareCrowdAtlas(atlas),/upload failed/);assert.equal(r.state().uploads,1);});
 test('shader/capability failure is cached until renderer disposal/recreation',()=>{const atlas={width:4,height:2,data:new Float32Array(32)};for(const options of [{shaderFailure:true},{unsupported:true}]){const r=failureRenderer(options);for(let i=0;i<5;i++)assert.throws(()=>r.c.prepareCrowdAtlas(atlas),/unavailable/);assert.equal(r.state().compiles,options.shaderFailure?2:0);assert.equal(r.state().uploads,0);r.c.disposeCrowdResources();assert.equal(r.c.crowdCapabilityError,null);assert.throws(()=>r.c.prepareCrowdAtlas(atlas),/unavailable/);assert.equal(r.state().compiles,options.shaderFailure?4:0);}});
+
+test('full hydration reuses skinned actors with the incoming palette and newest binary pose', async () => {
+    const c = context();
+    const source = fs.readFileSync(new URL('../runtime/scene3d/mount-webgl.ts', import.meta.url), 'utf8');
+    const start = source.indexOf('  async function sceneHydrateModelGeneration(');
+    const end = source.indexOf('  function normalizeSceneCapabilityTier(', start);
+    vm.runInContext(ts.transpileModule(source.slice(start, end), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText, c);
+
+    for (const receivesPose of [false, true]) {
+        const oldTint = new Float32Array([1, 0, 0, 1]);
+        const newTint = new Float32Array([0, 1, 0, 1]);
+        const object = { id: 'fan/primitive', _crowdSkin: {
+            tint: oldTint, rows: new Float32Array(3), rev: 0,
+            poseRows: (_, pose) => new Float32Array([pose, pose, 0]),
+        } };
+        const before = { x: 1, _crowdPose: 1 };
+        const declaration = { x: 2, _crowdPose: 2 };
+        const latest = { x: 3, _crowdPose: 3 };
+        c.sceneInstancedGLBTints.set(declaration, newTint);
+        c.sceneInstancedGLBTints.set(latest, oldTint);
+        const saved = {
+            model: before, rigidInstanceModel: before, objects: [object],
+            modelSkins: [], modelAnimations: [], points: [], labels: [], sprites: [], html: [], lights: [],
+        };
+        const state = {
+            objects: new Map([[object.id, object]]),
+            _hydratedModelRecords: { rigidInstances: new Map([['fan', saved]]) },
+        };
+        Object.assign(c, {
+            sceneHydrationModels: () => [declaration],
+            sceneCloneHydrationModel(model) {
+                const copy = { ...model };
+                const tint = c.sceneInstancedGLBTints.get(model);
+                if (tint) c.sceneInstancedGLBTints.set(copy, tint);
+                return copy;
+            },
+            sceneModelHydrationCounts: () => ({}),
+            sceneModelHydrationOutcome: (_counts, _generation, _status, committed) => committed,
+            sceneStaticModelHydrationKey: () => '',
+            sceneRigidInstanceHydrationKey: () => 'fan',
+            sceneReusableRigidInstance: Boolean,
+            sceneModelHydrationIsCurrent: () => true,
+            sceneModelTransformMatrix: model => [model.x],
+            sceneRigidMembershipDescriptor: () => ({ id: 'fan' }),
+            sceneClearHydratedModelRecords: () => state.objects.clear(),
+            sceneDestroyModelWasmMixers() {},
+            publishSceneModelHydrationStatus() {},
+            gosxSceneEmit() {},
+            sceneCrowdBatchTouch() {},
+        });
+        if (receivesPose) queueMicrotask(() => {
+            saved.rigidInstanceModel = latest;
+            saved._poseRevision = 1;
+        });
+        assert.equal(await c.sceneHydrateModelGeneration(state, {}, 2), true);
+        assert.equal(state.objects.get(object.id), object);
+        assert.equal(object._crowdSkin.tint, newTint);
+        assert.equal(object._crowdSkin.rows[0], receivesPose ? 3 : 2);
+        assert.equal(object.parentMatrix[0], receivesPose ? 3 : 2);
+    }
+});
