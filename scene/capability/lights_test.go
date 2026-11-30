@@ -202,6 +202,16 @@ func TestHemisphereLightImplementedOnBothBackends(t *testing.T) {
 	assertLightKindClaimMatchesRenderers(t, "hemisphere", missing)
 }
 
+func TestClusteredLightingEvidence(t *testing.T) {
+	evidenceFor(t, FeatureClusteredLighting, BackendWebGPU).
+		needs(webgpuRendererPath, readRenderer(t, webgpuRendererPath),
+			"fn gosxLightSpan(", "function wgpuUploadLightGrid(", "gosxClusterLightIndex(ordinal)").
+		assertAgrees("WebGPU uploads per-view light lists and reads the original light indices in its PBR shader")
+	evidenceFor(t, FeatureClusteredLighting, BackendWebGL).
+		refutedBy(webglRendererPath, readRenderer(t, webglRendererPath), "gosxLightSpan", "wgpuUploadLightGrid").
+		assertAgrees("WebGL2 uses the forward renderer and its light budget")
+}
+
 // TestRectAreaLightWebGPUEvidence ties the true cell to the shipped renderer.
 // The named symbols are the load-bearing parts of the polygon form factor:
 //

@@ -160,23 +160,29 @@ fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, r
 }
 fn gosxCoatOver(base: GosxLit, coatRadiance: vec3f, NoV: f32, layer: GosxLayer) -> GosxLit {
     if (layer.coat <= 0.0) { return base; }
-    let dfg = gosxDFG(NoV, layer.coatRoughness);
+    return gosxCoatOverDFG(base, coatRadiance, gosxDFG(NoV, layer.coatRoughness), layer);
+}
+fn gosxCoatOverDFG(base: GosxLit, coatRadiance: vec3f, dfg: vec2f, layer: GosxLayer) -> GosxLit {
     let Ec = (0.04 * dfg.x + dfg.y) * layer.coat;
     return GosxLit(base.color * (1.0 - Ec) + coatRadiance * Ec, base.specular * (1.0 - Ec) + coatRadiance * Ec);
+}
+fn gosxImageLightFrom(irradiance: vec3f, radiance: vec3f, dfg: vec2f, albedo: vec3f, metalness: f32, F0: vec3f, F90: f32, specF0: vec3f, specF90: f32, transmission: f32) -> GosxLit {
+    let FssEss = F0 * dfg.x + vec3f(F90) * dfg.y;
+    var dielectric = specF0 * dfg.x + vec3f(specF90) * dfg.y;
+    dielectric = dielectric + gosxMultiscatter(dielectric, specF0, dfg);
+    let kD = (1.0 - max(dielectric.x, max(dielectric.y, dielectric.z))) * (1.0 - metalness);
+    let specular = radiance * FssEss + irradiance * gosxMultiscatter(FssEss, F0, dfg);
+    return GosxLit(irradiance * albedo * kD * (1.0 - transmission) + specular, specular);
 }
 fn gosxImageLight(N: vec3f, V: vec3f, NoV: f32, albedo: vec3f, metalness: f32, roughness: f32, F0: vec3f, F90: f32, specF0: vec3f, specF90: f32, transmission: f32, layer: GosxLayer) -> GosxLit {
     let Nr = rotateEnvY(N, env.envRotation);
     let Rr = rotateEnvY(reflect(-V, N), env.envRotation);
     let maxLod = f32(max(env.radianceMipLevels, 1u) - 1u);
     let dfg = textureSampleLevel(iblBRDFLUT, iblSampler, vec2f(NoV, roughness), 0.0).rg;
-    let irradiance = textureSampleLevel(iblIrradiance, iblSampler, Nr, 0.0).rgb;
-    let FssEss = F0 * dfg.x + vec3f(F90) * dfg.y;
-    var dielectric = specF0 * dfg.x + vec3f(specF90) * dfg.y;
-    dielectric = dielectric + gosxMultiscatter(dielectric, specF0, dfg);
-    let kD = (1.0 - max(dielectric.x, max(dielectric.y, dielectric.z))) * (1.0 - metalness);
-    let specular = textureSampleLevel(iblRadiance, iblSampler, Rr, roughness * maxLod).rgb * FssEss + irradiance * gosxMultiscatter(FssEss, F0, dfg);
-    let lit = GosxLit(irradiance * albedo * kD * (1.0 - transmission) + specular, specular);
+    let irradiance = textureSampleLevel(iblIrradiance, iblSampler, Nr, 0, 0.0).rgb;
+    let radiance = textureSampleLevel(iblRadiance, iblSampler, Rr, 0, roughness * maxLod).rgb;
+    let lit = gosxImageLightFrom(irradiance, radiance, dfg, albedo, metalness, F0, F90, specF0, specF90, transmission);
     if (layer.coat <= 0.0) { return lit; }
-    return gosxCoatOver(lit, textureSampleLevel(iblRadiance, iblSampler, Rr, layer.coatRoughness * maxLod).rgb, NoV, layer);
+    return gosxCoatOver(lit, textureSampleLevel(iblRadiance, iblSampler, Rr, 0, layer.coatRoughness * maxLod).rgb, NoV, layer);
 }
 `;

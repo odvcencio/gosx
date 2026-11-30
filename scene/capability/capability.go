@@ -48,6 +48,8 @@ type Feature string
 const (
 	FeatureSkinning                  Feature = "skinning"
 	FeatureIBL                       Feature = "ibl"
+	FeatureEnvironmentProbes         Feature = "environment-probes"
+	FeatureClusteredLighting         Feature = "clustered-lighting"
 	FeatureEnvironmentMap            Feature = "environment-map"
 	FeatureGPUPicking                Feature = "gpu-picking"
 	FeatureLineDashed                Feature = "line-dashed"
@@ -154,6 +156,10 @@ var Matrix = map[Feature]map[Backend]bool{
 	// The ad hoc (1.0 - roughness * 0.65) legacy equirect-tap response —
 	// unrelated to this row — lives under FeatureEnvironmentMap below.
 	FeatureIBL: {BackendWebGPU: true, BackendWebGL: true},
+	// Local PBR lighting uses WebGPU cubemap arrays. WebGL2 keeps its scene environment.
+	FeatureEnvironmentProbes: {BackendWebGPU: true, BackendWebGL: false},
+	// WebGPU uses per-view storage lists. WebGL2 evaluates its forward lights.
+	FeatureClusteredLighting: {BackendWebGPU: true, BackendWebGL: false},
 	// environment-map: does the backend READ Environment.EnvMap at all.
 	//
 	// This row exists because the ibl row above reads as parity and is not.

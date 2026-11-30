@@ -62,7 +62,7 @@ for (const optIn of [false, true]) test(`WebGPU per-pass query resolves require 
     await h.frame(192);
     const resolves = h.resolves.slice(before);
     assert.ok(resolves.includes(2), "adaptive quality retains frame timestamps");
-    assert.equal(resolves.includes(8), optIn);
+    assert.equal(resolves.includes(10), optIn);
   } finally { h.renderer.dispose(); }
 });
 
@@ -235,7 +235,8 @@ test("gosx perf collects a GPU frame sample for every measured frame and opts in
     assert.equal(frames.length, 60);
     assert.equal(new Set(frames.map(e => e.detail.frameSeq)).size, 60);
     assert.equal(passes.length, 60, "delayed pass ring still yields one sample per steady frame");
-    assert.ok(h.resolves.slice(resolves).includes(8), "eight pass stamps: shadow, main, the frame-end marker and skinning");
+    assert.ok(h.resolves.slice(resolves).includes(10), "the pass ring reserves two cluster-build stamps");
+    assert.ok(passes.every(e => e.detail.clusterMS === -1), "an unused cluster timer reports no GPU duration");
     assert.ok(h.writes.filter(([name]) => name.endsWith("webgpu-gpu-ms")).length < 10);
   } finally { h.renderer.dispose(); }
 });

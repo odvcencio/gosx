@@ -41,6 +41,10 @@
 
   var SCENE_POST_FXAA = "fxaa";
 
+  function sceneDecodeSRGB(c) {
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
   // Shared sky layout: camera basis, linear gradient stops, and sampling controls.
   // With night true and room for 14 vec4s, the block also carries the night layer (vec4s 11-13).
   function sceneSkyUniformData(out, environment, view, camera, aspect, linear, night) {
@@ -54,8 +58,7 @@
     var colors = [sceneColorRGBA(sky.topColor, horizon), horizon, sceneColorRGBA(sky.bottomColor, horizon)];
     for (var stop = 0; stop < 3; stop++) {
       for (var channel = 0; channel < 3; channel++) {
-        var c = colors[stop][channel];
-        out[12 + stop * 4 + channel] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        out[12 + stop * 4 + channel] = sceneDecodeSRGB(colors[stop][channel]);
       }
     }
     out[15] = Math.max(0, sceneNumber(sky.intensity, 1) || 1);
@@ -205,7 +208,7 @@
 
   function sceneOceanLinear(hex, out, offset) {
     var c = sceneColorRGBA(hex, [0, 0, 0, 1]);
-    for (var i = 0; i < 3; i++) out[offset + i] = c[i] <= 0.04045 ? c[i] / 12.92 : Math.pow((c[i] + 0.055) / 1.055, 2.4);
+    for (var i = 0; i < 3; i++) out[offset + i] = sceneDecodeSRGB(c[i]);
   }
 
   // sceneSkyPhysicalRadianceInto evaluates gosxPhysicalSky on the CPU (no sun
@@ -1370,7 +1373,7 @@
     var c = filmic ? [6.2, 0.5, 6.2, 1.7, 0.06] : mode === "reinhard" ? [0, 1, 0, 1, 1] : mode === "none" || mode === "linear" ? [0, 1, 0, 0, 1] : [2.51, 0.03, 2.43, 0.59, 0.14];
     return bg.map(function(value, index) {
       if (index === 3) return value;
-      var y = filmic ? value : Math.pow(value, 2.2), a = c[0] - c[2] * y, b = c[1] - c[3] * y;
+      var y = filmic ? value : sceneDecodeSRGB(value), a = c[0] - c[2] * y, b = c[1] - c[3] * y;
       var x = 2 * c[4] * y / Math.max(1e-6, Math.sqrt(b * b + 4 * a * c[4] * y) + b);
       return sceneClamp((x + (filmic ? 0.004 : 0)) / Math.max(1e-6, sceneNumber(effect.exposure, 1)), 0, 65504);
     });

@@ -13,7 +13,8 @@
   //   writes real stamps (it writes 0 for an empty compute pass). Reported on
   //   its own (skinMS), and as the span from its begin to the marker's end
   //   (submittedMS); the governor keeps the frame span.
-  const SCENE_WEBGPU_PASS_STAMPS = 8;
+  //   8 Elio cluster preparation begin   9 Elio grid build end
+  const SCENE_WEBGPU_PASS_STAMPS = 10;
   const SCENE_WEBGPU_PASS_RING = 3;
 
   function ensureGPUTiming(timingState: any, device: any) {
@@ -270,6 +271,7 @@
       slot.hasShadow = false;
       slot.hasFrameEnd = false;
       slot.hasSkin = false;
+      slot.hasCluster = false;
       timingState.gpuPassTimingSlot = { timing: timing, slot: slot, index: index };
       return;
     }
@@ -297,6 +299,13 @@
     if (passName === "skin") {
       timingState.gpuPassTimingSlot.slot.hasSkin = true;
       return { querySet: timingState.gpuPassTimingSlot.timing.querySet, beginningOfPassWriteIndex: base + 6, endOfPassWriteIndex: base + 7 };
+    }
+    if (passName === "cluster-begin") {
+      return { querySet: timingState.gpuPassTimingSlot.timing.querySet, beginningOfPassWriteIndex: base + 8 };
+    }
+    if (passName === "cluster-end") {
+      timingState.gpuPassTimingSlot.slot.hasCluster = true;
+      return { querySet: timingState.gpuPassTimingSlot.timing.querySet, endOfPassWriteIndex: base + 9 };
     }
     return null;
   }
@@ -408,6 +417,7 @@
       mainMS: mainMS,
       sceneMS: sceneMS < 0 ? mainMS : sceneMS,
       frameMS: frameMS, tailMS: tailMS, markerLeadMS: markerLeadMS, skinMS: skinMS, submittedMS: submittedMS,
+      clusterMS: slot.hasCluster ? toMS(values[8], values[9]) : -1,
       atMS: (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now(),
     };
     wgpuEmitGPUTiming(timingState.lastGPUPassSample);
@@ -1255,7 +1265,7 @@
     f[36] = width;                          // viewportWidth
     f[37] = height;                         // viewportHeight
     u[38] = Math.max(0, Math.min(4, Math.floor(sceneNumber(toneMapMode, 1)))); // toneMap/output mode
-    u[39] = 0;                              // pad
+    u[39] = 0;                              // per-view clustered-light flag
 
     device.queue.writeBuffer(gpuRes.frameUniformBuffer, 0, f);
     return cam;
@@ -1314,8 +1324,7 @@
   }
 
   // ensureLightCapacity grows the light storage buffer to hold capacity
-  // lights. The frame bind group is rebuilt every frame after uploadLights,
-  // so the new buffer reaches the shader on the same frame it appears.
+  // lights. The frame bind group picks up the new buffer on this frame.
   function ensureLightCapacity(uniformState: any, gpuRes: any, device: any, capacity: any) {
     if (capacity <= uniformState._lightCapacity && gpuRes.lightStorageBuffer) {
       return;
@@ -1325,6 +1334,7 @@
     }
     uniformState._lightCapacity = capacity;
     uniformState._lightDataF = new Float32Array(capacity * SCENE_WEBGPU_LIGHT_FLOATS);
+    uniformState._lightUpload = null;
     gpuRes.lightStorageBuffer = device.createBuffer({
       label: "gosx-lights",
       size: capacity * SCENE_WEBGPU_LIGHT_BYTES,
@@ -1364,15 +1374,9 @@
     reportLightIssuesOnce(uniformState, sceneWebGPULightIssues(census, lightArray.length, uniformState._lightCapacity));
 
     if (count > 0) {
-      // Write only the used prefix. The shader stops at lightCount, so stale
-      // floats past that point never reach a fragment.
-      device.queue.writeBuffer(
-        gpuRes.lightStorageBuffer,
-        0,
-        uniformState._lightDataF,
-        0,
-        count * SCENE_WEBGPU_LIGHT_FLOATS,
-      );
+      // Cluster binning still reads the current packed records on the CPU.
+      uniformState._lightUpload ||= wgpuRetainFloatUpload(uniformState._lightDataF);
+      wgpuWriteChangedFloats(device, gpuRes.lightStorageBuffer, uniformState._lightUpload, count * SCENE_WEBGPU_LIGHT_FLOATS);
     }
     return census;
   }
@@ -1504,7 +1508,7 @@
     words[15] = ibl.active ? Math.max(1, ibl.diagnostics.radianceMipLevels | 0) : 0;
     words[16] = envMap.active ? 1 : 0;
     data[17] = wgpuEnvMapMaxLod(envMap);
-    words[18] = physical ? 1 : 0; words[19] = 0;
+    words[18] = physical ? 1 : 0; words[19] = wgpuSyncEnvironmentProbes(uniformState, gpuRes, device, env.probes, ibl);
     device.queue.writeBuffer(gpuRes.envUniformBuffer, 0, data);
   }
   // uploadShadowUniforms packs every slot's cascades (webgpu-shadows module).
@@ -1678,9 +1682,10 @@
   function createFrameBindGroup(uniformState: any, gpuRes: any, device: any, shadowView0: any, shadowView1: any) {
     var view0 = shadowView0 || gpuRes.dummyShadowArrayView;
     var view1 = shadowView1 || gpuRes.dummyShadowArrayView;
-    var iblIrradianceView = uniformState.iblResources.active && uniformState.iblResources.irradiance ? uniformState.iblResources.irradiance.view : gpuRes.placeholderCubeView;
-    var iblRadianceView = uniformState.iblResources.active && uniformState.iblResources.radiance ? uniformState.iblResources.radiance.view : gpuRes.placeholderCubeView;
-    var iblBRDFView = uniformState.iblResources.active && uniformState.iblResources.brdfLUT ? uniformState.iblResources.brdfLUT.view : gpuRes.placeholderView;
+    var ibl = uniformState.iblResources, probes = uniformState.localProbes;
+    var iblIrradianceView = probes?.irradianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.irradiance, gpuRes.placeholderCubeArrayView);
+    var iblRadianceView = probes?.radianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.radiance, gpuRes.placeholderCubeArrayView);
+    var iblBRDFView = (ibl.active && ibl.brdfLUT?.view) || probes?.brdfView || gpuRes.placeholderView;
     var envMapView = uniformState.envMapResources.active && uniformState.envMapResources.record ? uniformState.envMapResources.record.view : gpuRes.placeholderView;
     var cache = uniformState._frameBindGroupCache;
     if (
@@ -1688,7 +1693,7 @@
       cache.device === device &&
       cache.layout === gpuRes.frameBindGroupLayout &&
       cache.frame === gpuRes.frameUniformBuffer &&
-      cache.lights === gpuRes.lightStorageBuffer &&
+      cache.lights === gpuRes.lightStorageBuffer && cache.lightGrid === gpuRes.lightGridState?.buffer &&
       cache.fog === gpuRes.fogUniformBuffer &&
       cache.env === gpuRes.envUniformBuffer &&
       cache.view0 === view0 &&
@@ -1709,7 +1714,7 @@
       device: device,
       layout: gpuRes.frameBindGroupLayout,
       frame: gpuRes.frameUniformBuffer,
-      lights: gpuRes.lightStorageBuffer,
+      lights: gpuRes.lightStorageBuffer, lightGrid: gpuRes.lightGridState?.buffer,
       fog: gpuRes.fogUniformBuffer,
       env: gpuRes.envUniformBuffer,
       view0: view0,
@@ -1729,6 +1734,7 @@
   }
 
   function _createFrameBindGroupUncached(uniformState: any, gpuRes: any, device: any, views: any[], reflectionFrame = false) { var shadowView0 = views[0], shadowView1 = views[1], iblIrradianceView = views[2], iblRadianceView = views[3], iblBRDFView = views[4], envMapView = views[5];
+    if (views.length === 2) { const current = uniformState._frameBindGroupCache; iblIrradianceView = current.iblIrradiance; iblRadianceView = current.iblRadiance; iblBRDFView = current.iblBRDF; envMapView = current.envMap; }
     return device.createBindGroup({
       layout: gpuRes.frameBindGroupLayout,
       entries: [
@@ -1741,15 +1747,15 @@
         { binding: 6, resource: shadowView1 || gpuRes.dummyShadowArrayView },
         { binding: 7, resource: gpuRes.comparisonSampler },
         { binding: 8, resource: { buffer: gpuRes.shadowUniformBuffer } },
-        { binding: 9, resource: iblIrradianceView || gpuRes.placeholderCubeView },
-        { binding: 10, resource: iblRadianceView || gpuRes.placeholderCubeView },
+        { binding: 9, resource: iblIrradianceView || gpuRes.placeholderCubeArrayView },
+        { binding: 10, resource: iblRadianceView || gpuRes.placeholderCubeArrayView },
         { binding: 11, resource: iblBRDFView || gpuRes.placeholderView },
         { binding: 12, resource: gpuRes.linearSampler },
         { binding: 13, resource: envMapView || gpuRes.placeholderView },
         { binding: 14, resource: gpuRes.envMapSampler },
         { binding: 15, resource: uniformState.transmissionView || gpuRes.placeholderView },
         { binding: 16, resource: uniformState.transmissionResources.sampler },
-        { binding: 17, resource: { buffer: uniformState.transmissionResources.uniform } },
+        { binding: 17, resource: { buffer: uniformState.transmissionResources.uniform } }, { binding: 18, resource: { buffer: gpuRes.lightGridState?.buffer || gpuRes.lightStorageBuffer } },
       ],
     });
   }
@@ -2546,6 +2552,10 @@
       shadowVertexLayout: WGPU_SHADOW_VERTEX_LAYOUT,
       blendState: wgpuBlendState,
       instancedMeshCount: instancedMeshCount,
+      instancedMeshMaterial: instancedMeshMaterial,
+      surfaceVariant: function(material: any) {
+        return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material));
+      },
       instancedMeshColorData: function(mesh: any, count: any) { return instancedMeshColorData(drawState, device, mesh, count); },
       getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); },
       ensureInstancedGeometryGPUBuffer: function(geom: any, slot: any, data: any) { return ensureInstancedGeometryGPUBuffer(drawState, device, geom, slot, data); },

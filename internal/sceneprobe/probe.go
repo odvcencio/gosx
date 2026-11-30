@@ -11,6 +11,8 @@ import (
 
 type Texture struct{ URI string }
 
+type IBLTextures struct{ Radiance, Irradiance, BRDFLUT Texture }
+
 func (m Record) Textures() []string {
 	sources := []string{m.Texture, m.NormalMap, m.RoughnessMap, m.MetalnessMap, m.OcclusionMap, m.EmissiveMap, m.SpecularIntensityMap, m.SpecularColorMap}
 	for i, name := range []string{"baseColor", "normal", "roughness", "metalness", "occlusion", "emissive", "specularIntensity", "specularColor"} {
@@ -173,10 +175,12 @@ type Probe struct {
 	Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, WaterSystems, Nodes []Record
 	Animations                                                                                                           []Clip
 	Environment                                                                                                          struct {
-		EnvMap       string
-		IBL          struct{ Radiance, Irradiance, BRDFLUT Texture }
-		Ocean        struct{ Spectrum Presence }
-		AutoExposure Presence
+		EnvMap            string
+		IBL               IBLTextures
+		Probes            []struct{ IBL IBLTextures }
+		ClusteredLighting bool
+		Ocean             struct{ Spectrum Presence }
+		AutoExposure      Presence
 		// Terrain, Wind and Crowds gate the terrain and crowd chunks.
 		Terrain, Wind Presence
 		Crowds        Items
@@ -370,6 +374,14 @@ func (p *Probe) NeedsTerrain() bool {
 // fetches bootstrap-feature-scene3d-crowd.js.
 func (p *Probe) NeedsCrowds() bool {
 	return p != nil && (p.Environment.Crowds.Any || p.Scene.NeedsCrowds())
+}
+
+func (p *Probe) NeedsEnvironmentProbes() bool {
+	return p != nil && (len(p.Environment.Probes) > 0 || p.Scene.NeedsEnvironmentProbes())
+}
+
+func (p *Probe) NeedsClusteredLighting() bool {
+	return p != nil && (p.Environment.ClusteredLighting || p.Scene.NeedsClusteredLighting())
 }
 
 // NeedsOceanFFT reports whether the scene's ocean carries a wave spectrum, in

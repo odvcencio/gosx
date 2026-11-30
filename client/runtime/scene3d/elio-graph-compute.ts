@@ -10,13 +10,26 @@
 (function () {
   const ELEMENT_BYTES: any = { "f32": 4, "vec2<f32>": 8, "vec4<f32>": 16 };
 
+  function destroyOwned(owned: any[], keep = 0) {
+    while (owned.length > keep) owned.pop().destroy?.();
+  }
+
   function make(ctx: any): any {
+    const owned: any[] = [];
+    try {
+      return prepare(ctx, owned);
+    } catch (error) {
+      destroyOwned(owned);
+      throw error;
+    }
+  }
+
+  function prepare(ctx: any, owned: any[]): any {
     const device = ctx.host.device, graph = ctx.graph, K = ctx.module.kernels, host = ctx.host;
     if (!device) throw Object.assign(new Error("no device"), { fallback: "no-device" });
     const prefix = "gosx-elio-" + ctx.label + "-";
-    const buffers: any[] = [], textures: any[] = [];
     const resources: any = Object.create(null), pipelines: any = Object.create(null), layouts: any = Object.create(null);
-    const groups = new Map(), views = new Map(); // views: one texture view per texture, so a surface can compare them by identity
+    const views = new Map(); // whole-texture export views retain their identity
     const state = { disposed: false };
     let seq = 0;
     const exported: any = {};
@@ -28,13 +41,13 @@
       if (r.kind === "buffer") {
         const size = Math.max(16, Math.ceil(r.count * (ELEMENT_BYTES[r.elementType] || 16) / 4) * 4);
         const buffer = device.createBuffer({ label: prefix + r.name, size: size, usage: STORAGE });
-        buffers.push(buffer);
+        owned.push(buffer);
         resources[r.name] = { name: r.name, id: ++seq, buffer: buffer };
       } else {
         const texture = device.createTexture({ label: prefix + r.name, size: [r.width, r.height, 1], format: r.format, mipLevelCount: r.mipLevels || 1,
           usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
-        textures.push(texture);
-        resources[r.name] = { name: r.name, id: ++seq, texture: texture, w: r.width, h: r.height, levels: r.mipLevels || 1, format: r.format };
+        owned.push(texture);
+        resources[r.name] = { name: r.name, id: ++seq, texture: texture, w: r.width, h: r.height, levels: r.mipLevels || 1, format: r.format, levelViews: [] };
       }
     }
 
@@ -68,7 +81,6 @@
       return !v || v.ready === true ? (v && v.pipeline) || p.handle : null;
     }
 
-    let planSeq = 0;
     const plans = ctx.steps.map(function (step: any) {
       const pass = step.pass;
       const p = pipelines[pass.kernel + "/" + pass.entry];
@@ -77,31 +89,38 @@
         if (!lay) throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + u.name);
         const size = Math.max(16, Math.ceil(lay.size / 16) * 16);
         const buffer = device.createBuffer({ label: prefix + pass.name + "-" + u.name, size: size, usage: UNIFORM });
-        buffers.push(buffer);
+        owned.push(buffer);
         return { name: u.name, layout: lay, values: u.values, buffer: buffer, constant: ctx.isStatic(u.values), written: false };
       });
-      return { pass: pass, p: p, blocks: blocks, id: ++planSeq };
+      const bindings = p.kernel.bindings.map(function (b: any) {
+        if (b.kind === "uniform") {
+          const block = blocks.find(function (x: any) { return x.name === b.name; });
+          if (!block) throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + b.name);
+          return { slot: b.binding, uniform: { buffer: block.buffer } };
+        }
+        const bound = pass.bindings.find(function (x: any) { return x.name === b.name; });
+        if (!bound) throw new Error("elio-graph: pass " + pass.name + " does not bind " + b.name);
+        return { slot: b.binding, name: bound.resource, level: bound.level || 0 };
+      });
+      return { pass, p, blocks, bindings, groups: new Map() };
     });
 
-    // bindGroup is memoised on the identity of the bound resources, so a frameSwaps flip builds each variant once.
+    // Pass bindings and their mips are static. frameSwaps changes only the
+    // resource identities, so a cached group costs no texture views.
     function bindGroup(plan: any): any {
-      const pass = plan.pass, entries: any[] = [], idParts: any[] = [pass.name, plan.id];
-      for (const b of plan.p.kernel.bindings) {
-        let resource: any;
-        if (b.kind === "uniform") resource = { buffer: plan.blocks.find(function (x: any) { return x.name === b.name; }).buffer };
-        else {
-          const bound = pass.bindings.find(function (x: any) { return x.name === b.name; });
-          if (!bound) throw new Error("elio-graph: pass " + pass.name + " does not bind " + b.name);
-          const r = resources[bound.resource];
-          idParts.push(r.id + "@" + (bound.level || 0));
-          if (b.kind === "storage-read" || b.kind === "storage-rw") resource = { buffer: r.buffer };
-          else resource = r.texture.createView({ baseMipLevel: bound.level || 0, mipLevelCount: 1 });
-        }
-        entries.push({ binding: b.binding, resource: resource });
-      }
-      const key = idParts.join("|");
-      let g = groups.get(key);
-      if (!g) { g = device.createBindGroup({ label: prefix + pass.name, layout: plan.p.layout, entries: entries }); groups.set(key, g); }
+      let key = "";
+      for (const b of plan.bindings) if (!b.uniform) key += resources[b.name].id + "|";
+      let g = plan.groups.get(key);
+      if (g) return g;
+      const entries = plan.bindings.map(function (b: any) {
+        if (b.uniform) return { binding: b.slot, resource: b.uniform };
+        const r = resources[b.name];
+        if (r.buffer) return { binding: b.slot, resource: { buffer: r.buffer } };
+        const view = r.levelViews[b.level] ||= r.texture.createView({ baseMipLevel: b.level, mipLevelCount: 1 });
+        return { binding: b.slot, resource: view };
+      });
+      g = device.createBindGroup({ label: prefix + plan.pass.name, layout: plan.p.layout, entries });
+      plan.groups.set(key, g);
       return g;
     }
 
@@ -114,14 +133,16 @@
     const RING = 3, TIME_SAMPLES = 120;
     let timing: any = null;
     if (host.timing !== false && device.features && device.features.has && device.features.has("timestamp-query")) {
+      const beforeTiming = owned.length;
       try {
         const slots: any[] = [];
         const querySet = device.createQuerySet({ label: prefix + "time", type: "timestamp", count: 2 });
+        owned.push(querySet);
         const resolve = device.createBuffer({ label: prefix + "time-resolve", size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-        buffers.push(resolve);
-        for (let i = 0; i < RING; i++) { const b = device.createBuffer({ label: prefix + "time-" + i, size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); buffers.push(b); slots.push({ buffer: b, state: "free" }); }
+        owned.push(resolve);
+        for (let i = 0; i < RING; i++) { const b = device.createBuffer({ label: prefix + "time-" + i, size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); owned.push(b); slots.push({ buffer: b, state: "free" }); }
         timing = { querySet: querySet, resolve: resolve, slots: slots, samples: [] as number[], ms: null as any };
-      } catch (_e) { timing = null; }
+      } catch (_e) { destroyOwned(owned, beforeTiming); }
     }
     function pollTiming(): void {
       if (!timing) return;
@@ -158,11 +179,9 @@
     function dispose(): void {
       if (state.disposed) return;
       state.disposed = true;
-      for (const b of buffers) b.destroy();
-      for (const t of textures) t.destroy();
-      buffers.length = textures.length = 0;
-      groups.clear(); views.clear();
-      if (timing) { timing.querySet.destroy && timing.querySet.destroy(); }
+      destroyOwned(owned);
+      for (const plan of plans) plan.groups.clear();
+      views.clear();
     }
 
     return {

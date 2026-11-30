@@ -67,8 +67,14 @@ function sceneWebGPUSelenaSurfaceTextures(material: any) {
     const texture = Array.isArray(list) ? list[i] : null;
     const uri = texture && typeof texture.uri === "string" ? texture.uri.trim() : "";
     const srgb = Boolean(texture && texture.colorSpace === "srgb");
-    if (uri) descriptors[SCENE_WEBGPU_SELENA_SURFACE_SLOTS[i][0]] = { uri: uri, role: srgb ? "base-color" : "data", colorSpace: srgb ? "srgb" : "linear", view: "2d", wrapS: 10497, wrapT: 10497 };
-    else delete descriptors[SCENE_WEBGPU_SELENA_SURFACE_SLOTS[i][0]];
+    const slot = SCENE_WEBGPU_SELENA_SURFACE_SLOTS[i][0];
+    if (uri) {
+      descriptors[slot] = { uri: uri, role: srgb ? "base-color" : "data", colorSpace: srgb ? "srgb" : "linear", view: "2d", wrapS: 10497, wrapT: 10497 };
+      if (texture.previewURI && texture.refinementURI) {
+        descriptors[slot].previewURI = texture.previewURI;
+        descriptors[slot].refinementURI = texture.refinementURI;
+      }
+    } else delete descriptors[slot];
   }
   material.textureDescriptors = descriptors;
   material._gosxSurfaceTextures = list;
@@ -113,7 +119,7 @@ function sceneWebGPUSelenaSurfaceVariant(device: any, resources: any, material: 
 }
 
 // sceneWebGPUSelenaSurfaceGroup returns the material's @group(2) param bind group,
-// packed once per frame (sceneWebGPUSelenaSurfaceFrame advances the frame).
+// resolved once per frame and uploaded only where the packed words change.
 function sceneWebGPUSelenaSurfaceGroup(device: any, resources: any, material: any, variant: any, frame: any) {
   if (!variant.groupLayout) return null;
   const layout = material.shaderLayout;
@@ -121,7 +127,7 @@ function sceneWebGPUSelenaSurfaceGroup(device: any, resources: any, material: an
   if (!state || state.device !== device || state.variant !== variant) {
     const size = Math.max(16, Math.ceil(sceneNumber(layout.uniformBlock.size, 16) / 16) * 16);
     const buffer = device.createBuffer({ label: "gosx-selena-surface-params", size: size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    state = { device: device, variant: variant, buffer: buffer, data: new Float32Array(size / 4), frame: -1,
+    state = { device: device, variant: variant, buffer: buffer, upload: wgpuRetainFloatUpload(new Float32Array(size / 4)), frame: -1,
       group: device.createBindGroup({ layout: variant.groupLayout, entries: [{ binding: 0, resource: { buffer: buffer } }] }) };
     material._gosxWGPUSurface = state;
     resources.states.add(state);
@@ -129,10 +135,10 @@ function sceneWebGPUSelenaSurfaceGroup(device: any, resources: any, material: an
   if (state.frame !== resources.frame) {
     for (const field of sceneWebGPUSelenaSurfaceFields(material)) {
       if (!field || typeof field.name !== "string") continue;
-      sceneSelenaWriteUniformField(state.data, Math.floor(sceneNumber(field.offset, 0) / 4), String(field.type || "float"),
+      sceneSelenaWriteUniformField(state.upload.data, Math.floor(sceneNumber(field.offset, 0) / 4), String(field.type || "float"),
         sceneSelenaUniformValue(material, layout, field, material, null, frame), field);
     }
-    device.queue.writeBuffer(state.buffer, 0, state.data);
+    wgpuWriteChangedFloats(device, state.buffer, state.upload);
     state.frame = resources.frame;
   }
   return state.group;

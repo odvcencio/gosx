@@ -7,7 +7,7 @@ const WGSL_TRANSMISSION = `
 fn transmissionEnvironment(ray: vec3f, roughness: f32) -> vec3f {
     let d = rotateEnvY(ray, env.envRotation);
     if (env.hasIBL != 0u) {
-        return textureSampleLevel(iblRadiance, iblSampler, d, roughness * f32(max(env.radianceMipLevels, 1u) - 1u)).rgb * env.envIntensity;
+        return textureSampleLevel(iblRadiance, iblSampler, d, 0, roughness * f32(max(env.radianceMipLevels, 1u) - 1u)).rgb * env.envIntensity;
     }
     if (env.hasEnvMap != 0u) {
         return textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(d), 0.0).rgb * env.envIntensity;

@@ -24,8 +24,8 @@ func TestWebGPUConsumesIBLProducts(t *testing.T) {
 	webgpu := readRenderer(t, webgpuRendererPath)
 	evidence := evidenceFor(t, FeatureIBL, BackendWebGPU).
 		needs(webgpuRendererPath, webgpu,
-			"var iblIrradiance: texture_cube<f32>",
-			"var iblRadiance: texture_cube<f32>",
+			"var iblIrradiance: texture_cube_array<f32>",
+			"var iblRadiance: texture_cube_array<f32>",
 			"var iblBRDFLUT: texture_2d<f32>",
 			"textureSampleLevel(iblRadiance",
 			"hasIBL",
@@ -36,6 +36,16 @@ func TestWebGPUConsumesIBLProducts(t *testing.T) {
 		"samples them through the split-sum split (irradiance, prefiltered radiance, BRDF LUT), and " +
 		"syncEnvironmentIBL loads and validates the authored KTX2 assets at runtime with no texture-unit " +
 		"budget to negotiate, so the cell is unconditionally true.")
+}
+
+func TestLocalEnvironmentProbeCapability(t *testing.T) {
+	webgpu := readRenderer(t, webgpuRendererPath)
+	evidenceFor(t, FeatureEnvironmentProbes, BackendWebGPU).
+		needs(webgpuRendererPath, webgpu, "gosxLocalImageLight", "gosxProbeDirection", "wgpuSyncEnvironmentProbes").
+		assertAgrees("WebGPU samples local irradiance and box-projected radiance in the built-in PBR shader")
+	if Matrix[FeatureEnvironmentProbes][BackendWebGL] || DefaultPolicy().Required[FeatureEnvironmentProbes] {
+		t.Fatal("WebGL2 must keep global lighting as a fallback for local probes")
+	}
 }
 
 // TestWebGL2ConsumesIBLAtTheCoreMinimum ties the capability to the depth-array

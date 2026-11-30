@@ -333,6 +333,7 @@ type TAA struct {
 	HistoryWeight  float32 // history contribution, 0..0.95 (default 0.9)
 	ClampGamma     float32 // neighborhood variance bound, 0.5..3 (default 1)
 	DepthThreshold float32 // relative depth rejection tolerance (default 0.01)
+	Upscale        bool    // reconstruct to canvas resolution on supported WebGPU post chains
 }
 
 func (TAA) isPostEffect() {}

@@ -32,9 +32,35 @@
 
   // Environment.LightModel "physical": light and environment colours decode from sRGB to linear.
   function wgpuLightChannel(c: number, physical: boolean) { return !physical ? c : c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
-  function wgpuIBLStatus(s: any) { var r = s && s.uniformState && s.uniformState.iblResources; return r && r.diagnostics || null; } function wgpuTextureReadiness(cache: any) { var pending = 0, failed = 0; for (var record of cache.values()) { if (record && record.failed) failed++; else if (record && record.pending) pending++; } return { pending: pending, failed: failed }; }
+  function wgpuIBLStatus(s: any) { const state = s?.uniformState, global = state?.iblResources?.diagnostics, probes = state?.localProbes?.diagnostics; return probes ? { ...global, probes } : global || null; }
+  function wgpuTextureReadiness(cache: any) {
+    let pending = 0, failed = 0, refinements = 0;
+    for (const record of cache.values()) {
+      if (record?.failed || record?.refinementFailed) failed++;
+      else if (record?.pending) { pending++; if (record.refining) refinements++; }
+    }
+    return refinements ? { pending, failed, refinements } : { pending, failed };
+  }
   function wgpuBundlePhysicalLights(bundle: any) { return wgpuPhysicalLights(bundle && bundle.environment); }
   function wgpuPhysicalLights(environment: any) { return Boolean(environment && String(environment.lightModel || "").trim().toLowerCase() === "physical"); }
+  function wgpuRetainFloatUpload(data: Float32Array) {
+    return { data, words: new Uint32Array(data.buffer, data.byteOffset, data.length), uploaded: new Uint32Array(data.length), written: 0, revision: 0 };
+  }
+
+  function wgpuWriteChangedFloats(device: any, buffer: any, state: ReturnType<typeof wgpuRetainFloatUpload>, length = state.data.length) {
+    // Compare the bits so packed integer uniforms, signed zero and NaN
+    // payloads have the same identity as the bytes sent to the GPU.
+    const { words, uploaded, written } = state;
+    let first = 0;
+    while (first < length && first < written && words[first] === uploaded[first]) first++;
+    if (first === length) return;
+    let end = length;
+    while (end > first && end <= written && words[end - 1] === uploaded[end - 1]) end--;
+    device.queue.writeBuffer(buffer, first * 4, state.data, first, end - first);
+    uploaded.set(words.subarray(first, end), first);
+    state.written = Math.max(written, end); state.revision++;
+  }
+
   function destroyGPUTimingResources(timing) {
     if (!timing || timing === false) return;
     destroyRendererGPUResource(timing.querySet);

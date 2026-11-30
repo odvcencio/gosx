@@ -1177,32 +1177,34 @@ type AnimationChannelIR struct {
 
 // EnvironmentIR is the typed compatibility record for scene-wide lighting.
 type EnvironmentIR struct {
-	AmbientColor     string         `json:"ambientColor,omitempty"`
-	AmbientIntensity float64        `json:"ambientIntensity,omitempty"`
-	SkyColor         string         `json:"skyColor,omitempty"`
-	SkyIntensity     float64        `json:"skyIntensity,omitempty"`
-	GroundColor      string         `json:"groundColor,omitempty"`
-	GroundIntensity  float64        `json:"groundIntensity,omitempty"`
-	EnvMap           string         `json:"envMap,omitempty"`
-	IBL              EnvironmentIBL `json:"ibl,omitzero"`
-	Sky              *Sky           `json:"sky,omitempty"`
-	Ocean            *Ocean         `json:"ocean,omitempty"`
-	Haze             *Haze          `json:"haze,omitempty"`
-	AutoExposure     *AutoExposure  `json:"autoExposure,omitempty"`
-	Terrain          *TerrainIR     `json:"terrain,omitempty"`
-	Wind             *WindIR        `json:"wind,omitempty"`
-	EnvIntensity     float64        `json:"envIntensity,omitempty"`
-	EnvRotation      float64        `json:"envRotation,omitempty"`
-	Exposure         float64        `json:"exposure,omitempty"`
-	ToneMapping      string         `json:"toneMapping,omitempty"`
-	LightModel       string         `json:"lightModel,omitempty"`
-	FogColor         string         `json:"fogColor,omitempty"`
-	FogDensity       float64        `json:"fogDensity,omitempty"`
-	Crowds           []CrowdIR      `json:"crowds,omitempty"`
-	Transition       TransitionIR   `json:"transition,omitzero"`
-	InState          map[string]any `json:"inState,omitempty"`
-	OutState         map[string]any `json:"outState,omitempty"`
-	Live             []string       `json:"live,omitempty"`
+	AmbientColor      string             `json:"ambientColor,omitempty"`
+	AmbientIntensity  float64            `json:"ambientIntensity,omitempty"`
+	SkyColor          string             `json:"skyColor,omitempty"`
+	SkyIntensity      float64            `json:"skyIntensity,omitempty"`
+	GroundColor       string             `json:"groundColor,omitempty"`
+	GroundIntensity   float64            `json:"groundIntensity,omitempty"`
+	EnvMap            string             `json:"envMap,omitempty"`
+	IBL               EnvironmentIBL     `json:"ibl,omitzero"`
+	Probes            []EnvironmentProbe `json:"probes,omitempty"`
+	ClusteredLighting bool               `json:"clusteredLighting,omitempty"`
+	Sky               *Sky               `json:"sky,omitempty"`
+	Ocean             *Ocean             `json:"ocean,omitempty"`
+	Haze              *Haze              `json:"haze,omitempty"`
+	AutoExposure      *AutoExposure      `json:"autoExposure,omitempty"`
+	Terrain           *TerrainIR         `json:"terrain,omitempty"`
+	Wind              *WindIR            `json:"wind,omitempty"`
+	EnvIntensity      float64            `json:"envIntensity,omitempty"`
+	EnvRotation       float64            `json:"envRotation,omitempty"`
+	Exposure          float64            `json:"exposure,omitempty"`
+	ToneMapping       string             `json:"toneMapping,omitempty"`
+	LightModel        string             `json:"lightModel,omitempty"`
+	FogColor          string             `json:"fogColor,omitempty"`
+	FogDensity        float64            `json:"fogDensity,omitempty"`
+	Crowds            []CrowdIR          `json:"crowds,omitempty"`
+	Transition        TransitionIR       `json:"transition,omitzero"`
+	InState           map[string]any     `json:"inState,omitempty"`
+	OutState          map[string]any     `json:"outState,omitempty"`
+	Live              []string           `json:"live,omitempty"`
 }
 
 // SceneIR lowers typed scene props into a typed intermediate representation.
@@ -3413,6 +3415,8 @@ func (item EnvironmentIR) IsZero() bool {
 		item.GroundIntensity == 0 &&
 		item.EnvMap == "" &&
 		item.IBL.IsZero() &&
+		len(item.Probes) == 0 &&
+		!item.ClusteredLighting &&
 		item.Sky == nil && item.Haze == nil && item.AutoExposure == nil &&
 		item.Ocean == nil &&
 		item.Terrain == nil &&
@@ -3445,6 +3449,12 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 	setString(record, "envMap", item.EnvMap)
 	if !item.IBL.IsZero() {
 		record["ibl"] = item.IBL
+	}
+	if len(item.Probes) > 0 {
+		record["probes"] = item.Probes
+	}
+	if item.ClusteredLighting {
+		record["clusteredLighting"] = true
 	}
 	if item.Sky != nil {
 		record["sky"] = item.Sky
@@ -3480,32 +3490,34 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 
 func (environment Environment) sceneIR() EnvironmentIR {
 	return EnvironmentIR{
-		AmbientColor:     strings.TrimSpace(environment.AmbientColor),
-		AmbientIntensity: environment.AmbientIntensity,
-		SkyColor:         strings.TrimSpace(environment.SkyColor),
-		SkyIntensity:     environment.SkyIntensity,
-		GroundColor:      strings.TrimSpace(environment.GroundColor),
-		GroundIntensity:  environment.GroundIntensity,
-		EnvMap:           strings.TrimSpace(environment.EnvironmentMap),
-		IBL:              normalizeEnvironmentIBL(environment.IBL),
-		Sky:              normalizeSky(environment.Sky),
-		Ocean:            shorelineOcean(normalizeOcean(environment.Ocean), environment.Terrain),
-		Haze:             normalizeHaze(environment.Haze),
-		AutoExposure:     normalizeAutoExposure(environment.AutoExposure),
-		Terrain:          environment.Terrain.SceneIR(),
-		Wind:             environment.Wind.SceneIR(),
-		EnvIntensity:     environment.EnvIntensity,
-		EnvRotation:      environment.EnvRotation,
-		Exposure:         environment.Exposure,
-		ToneMapping:      strings.TrimSpace(environment.ToneMapping),
-		LightModel:       strings.TrimSpace(environment.LightModel),
-		FogColor:         strings.TrimSpace(environment.FogColor),
-		FogDensity:       environment.FogDensity,
-		Crowds:           normalizeCrowds(environment.Crowds),
-		Transition:       lowerTransition(environment.Transition),
-		InState:          environment.InState.legacyProps(),
-		OutState:         environment.OutState.legacyProps(),
-		Live:             normalizeLive(environment.Live),
+		AmbientColor:      strings.TrimSpace(environment.AmbientColor),
+		AmbientIntensity:  environment.AmbientIntensity,
+		SkyColor:          strings.TrimSpace(environment.SkyColor),
+		SkyIntensity:      environment.SkyIntensity,
+		GroundColor:       strings.TrimSpace(environment.GroundColor),
+		GroundIntensity:   environment.GroundIntensity,
+		EnvMap:            strings.TrimSpace(environment.EnvironmentMap),
+		IBL:               normalizeEnvironmentIBL(environment.IBL),
+		Probes:            normalizeEnvironmentProbes(environment.Probes),
+		ClusteredLighting: environment.ClusteredLighting,
+		Sky:               normalizeSky(environment.Sky),
+		Ocean:             shorelineOcean(normalizeOcean(environment.Ocean), environment.Terrain),
+		Haze:              normalizeHaze(environment.Haze),
+		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
+		Terrain:           environment.Terrain.SceneIR(),
+		Wind:              environment.Wind.SceneIR(),
+		EnvIntensity:      environment.EnvIntensity,
+		EnvRotation:       environment.EnvRotation,
+		Exposure:          environment.Exposure,
+		ToneMapping:       strings.TrimSpace(environment.ToneMapping),
+		LightModel:        strings.TrimSpace(environment.LightModel),
+		FogColor:          strings.TrimSpace(environment.FogColor),
+		FogDensity:        environment.FogDensity,
+		Crowds:            normalizeCrowds(environment.Crowds),
+		Transition:        lowerTransition(environment.Transition),
+		InState:           environment.InState.legacyProps(),
+		OutState:          environment.OutState.legacyProps(),
+		Live:              normalizeLive(environment.Live),
 	}
 }
 
@@ -3640,6 +3652,12 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	}
 	if !ir.Environment.IBL.IsZero() {
 		seen[capability.FeatureIBL] = true
+	}
+	if len(ir.Environment.Probes) > 0 {
+		seen[capability.FeatureEnvironmentProbes] = true
+	}
+	if ir.Environment.ClusteredLighting {
+		seen[capability.FeatureClusteredLighting] = true
 	}
 
 	if skyRaisesEnvironmentFeature(ir.Environment.Sky) {

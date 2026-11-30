@@ -277,7 +277,7 @@ test("a frame without a shadow slot draws with the PBR fragment that omits the s
     assert.ok(modules.length > 0, "the scene draws PBR objects");
     assert.deepEqual([...new Set(modules.map((m) => m.label))], ["pbr-frag-unshadowed"]);
     assert.doesNotMatch(modules[0].code, /= shadowSlotFactor\(/);
-    assert.match(modules[0].code, /var shadowSlot0 = 1\.0;/, "the light loop still reads the default factor");
+    assert.match(modules[0].code, /var shadowAtten: f32 = 1\.0;/, "the light loop still reads the default factor");
     start = h.fake.state.renderPasses.length;
     h.renderer.render(solid([sun]), { width: 64, height: 64 }, { nowMS: 17, active: true });
     modules = pbrModules(start);

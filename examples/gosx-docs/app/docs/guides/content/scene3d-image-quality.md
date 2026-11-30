@@ -1,4 +1,117 @@
-# Scene3D temporal anti-aliasing, auto exposure and depth of field
+# Scene3D image quality
+
+## Display color
+
+The built-in lit material shaders work in linear light. On a direct render, the material shader applies the tone curve and writes sRGB to the standard display target. With a tone-mapping post effect, the material shader writes linear radiance to the HDR target and the post pass applies the curve and the sRGB transfer. Both paths use the same transfer within each browser backend.
+
+- Linear (`linear` or `none` on the environment), ACES and Reinhard use the piecewise sRGB transfer. The linear segment below `0.0031308` preserves levels just above black. Dark surfaces can look darker in scenes that were graded against the old gamma approximation.
+- The Hejl-Burgess-Dawson `filmic` curve already returns display values. GT applies the sRGB transfer in its tone-mapping pass and dithers the result by up to half an 8-bit code.
+- The renderer decodes the authored sRGB background when it inverts the tone curve for an implicit transmission pass. This keeps a flat background at its authored display values.
+
+DisplayWedge renders 60 opaque emissive patches with known linear RGB values, including samples on both sides of the sRGB breakpoint and highlights above white. It compares WebGL2 canvas pixels and WebGPU attachment readback to an independent reference within one 8-bit code per channel. It checks linear, ACES, Reinhard and filmic on both output paths, and GT in the HDR pass. The fixture checks the dispatched passes because GoSX promotes an authored environment tone curve to an HDR post effect when it lowers the scene. The test needs Chrome with SwiftShader and the current generated client bundles.
+
+```sh
+GOSX_E2E_CHROME=/path/to/chrome GOSX_REQUIRE_CHROME=1 \
+  go test -tags e2e ./e2e -run '^TestScene3DDisplayWedge$' -count=1
+```
+
+## Profile the desert museum
+
+Select **Desert museum** on `/demos/scene3d-bench`. The 12-second Go-authored camera move crosses the sandstone landscape, passes through the shaded entrance, and settles on an ammonite exhibit. The controls pause, resume and replay the move. With reduced motion enabled, the scene starts still and the button shows the interior.
+
+Select **Full HD WebGPU** to render a fixed 1920 × 1080 canvas and HDR scene target. CSS fits the canvas into the page. The responsive view follows the available display size and supports WebGL2. The benchmark fixes the quality settings and uses one geometry sample with temporal anti-aliasing, along with cascaded sun shadows, a shadowed exhibit spot, auto exposure, bloom and GT tone mapping.
+
+The terrain and fossil GLBs have separate meshopt streams and embedded material maps. The façade, approach walls and east gallery wall share a Selena StoneBands material. The loader preloads the critical models and can warm the renderer while they load. The gallery reveals the canvas and starts the timeline when it submits a usable frame, which can use a coarse StoneBands texture while the finest mips arrive.
+
+The WebGPU museum uses two local lighting captures, near the entrance and the exhibit. Append `&probes=off` to switch to the scene-wide lighting with the same materials, lights, exposure, and camera. Compare the floor and bronze trim for reflections and the shaded walls and fossil for diffuse bounce.
+
+Select **Many-light museum** or append `&lights=stress` to add 96 ceiling spots and 72 low accents, for 174 lights in total. Append `&clustered=off` to time the forward light loop with the same lights, shadows, probes, effects, and camera. Alternate the two modes with a cleared HTTP cache on the same adapter.
+
+Rebuild the mesh and material assets from the repository root.
+
+```sh
+go run ./examples/gosx-docs/app/demos/scene3d-bench/buildasset \
+  -out examples/gosx-docs/public/models/scene3d-bench
+```
+
+For a local preview, start `GOSX_ENV=development go run ./cmd/gosx dev ./examples/gosx-docs`. To measure compressed delivery and startup together, build and run the production artifact.
+
+```sh
+go run ./cmd/gosx build --prod ./examples/gosx-docs
+SESSION_SECRET="$(openssl rand -hex 32)" ./examples/gosx-docs/dist/run.sh
+```
+
+Use native WebGPU Chrome on the target adapter. Start each run with a fresh HTTP cache and the default motion preference. When you attach `gosx perf` to an existing test browser through `CHROME_WS_URL`, clear that test profile's HTTP cache between runs.
+
+```sh
+go run ./cmd/gosx perf 'http://localhost:8080/demos/scene3d-bench?workload=daylight-interior&resolution=1080p&backend=webgpu' \
+  --wait-for '#bench3d-gallery[data-state="complete"]' --timeout 90s \
+  --assert 'scene_failed_resources == 0' --assert 'gpu_total_p95 > 0' --json > museum.json
+```
+
+1. Check `scene.mounts[0]` for the WebGPU backend and 1920 × 1080 canvas. Its attributes record the actual sample count and HDR format. Compare runs on the same browser, adapter, and rendering configuration.
+2. Read `firstCompleteFrame.afterNavigationMs` for the fully settled frame and check its `failedResources`. Compare the time of the `gosx:scene3d:first-usable-frame` event and the resource waterfall to see when the preview appeared and when the largest mips finished loading. The timeline chunk is requested when playback starts.
+3. Compare `scene.gpu.passes` to find the expensive work inside the frame. Read `scene.cpuRenderSubmit` for CPU render submission and `scene.presentation` for browser animation-frame intervals. Repeat the move at least three times before comparing timing percentiles and their ranges.
+4. Use `--trace` on a separate diagnostic run to inspect `gosx:gallery:start` and `gosx:gallery:complete`. Use the responsive view with `--mobile pixel7` to check the narrow layout. Measure mobile GPU time and memory on a physical phone.
+
+### Bake and inspect StoneBands
+
+Append `&detail=rgba8` to compare the same StoneBands shader and mip data without BC7 compression or streaming. Append `&detail=off` to load the original sandstone color and normal maps. Compare the façade from the approach and the east wall as the camera enters the gallery. The material projects a single repeating texture along the three world axes, so layers continue across the approach walls and façade corners. It uses the same PBR lighting as other Scene3D materials, including the gallery's local probes.
+
+Elio builds a periodic height field on WebGPU and filters its mips as linear data. StoneBands reads signed surface slopes from RG, height from B and half the mean squared slope from A. When a mip averages out fine slopes, the remaining slope variance increases roughness.
+
+Pass a `scene.SelenaMipStream` as the texture uniform to opt into streamed BC7. Its `PreviewURL` supplies the 64 × 64 level and all coarser levels. Its `RefinementURL` supplies the 256 × 256 and 128 × 128 levels. Use linear BC7 KTX2 files with matching `GoSXMipChain` metadata and supply the complete linear RGBA8 KTX2 as a `scene.SelenaTexture` in `Fallback`.
+
+Scene3D uses `bc7-rgba-unorm` when the WebGPU device enabled `texture-compression-bc`. It first uploads the preview as a small texture and fetches the refinement after the preview frame submits. It binds the complete chain together on a later frame and retires the preview texture after submission. The shader samples both stages with the same trilinear sampler. WebGL2 and WebGPU devices without BC support fetch the RGBA8 asset. If a stage fails, Scene3D tries the RGBA8 asset and keeps any usable preview visible while it loads.
+
+Rebuild the texture with Elio and a WebGPU-capable Chrome. Rebuild the embedded Selena artifact after editing the material source.
+
+```sh
+go run ./examples/gosx-docs/app/demos/scene3d-bench/buildasset \
+  -detail -detail-bc7 -elio elio -out examples/gosx-docs/public/models/scene3d-bench
+go run ./cmd/gosx selena build ./examples/gosx-docs/app/demos/scene3d-bench/materials
+```
+
+The bake accepts `CHROME_WS_URL` for an existing test browser. The browser must be able to reach the baker's loopback HTTP origin. The RGBA8 container records the kernel's SHA-256 and seed. Run only `-detail-bc7` to encode the existing RGBA8 mips without running the browser bake again. Test both versions with `go test ./examples/gosx-docs/app/demos/scene3d-bench/buildasset`. The tests check wrapped slopes, mip averages, BC7 chain integrity, and the error in GGX roughness derived from the compressed slopes.
+
+## Local irradiance and reflection probes
+
+Add up to four `scene.EnvironmentProbe` entries to `Environment.Probes`. Each entry supplies a unique `ID`, a world-space capture `Position`, an axis-aligned `Influence` box, and an `EnvironmentIBL` set of linear KTX2 products. Use a Lambert irradiance cube, a GGX radiance cube with roughness increasing through the mips, and the split-sum BRDF LUT from the IBL baker. The probes can share one LUT with each other and the scene-wide environment. Radiance cubes in the same scene must match each other in dimensions and mip count. The same applies to the irradiance cubes.
+
+Assign the baked `scene.EnvironmentIBL` products and position the capture inside the room.
+
+```go
+environment.Probes = []scene.EnvironmentProbe{{
+    ID:       "gallery",
+    Position: scene.Vec3(0, 1.6, -3),
+    Influence: scene.ProbeBounds{
+        Min: scene.Vec3(-4, 0, -8),
+        Max: scene.Vec3(4, 3.5, 0),
+    },
+    BlendDistance: 0.4,
+    IBL:           galleryIBL,
+}}
+```
+
+For an enclosed space, set `Projection` to a box following the room's surfaces and place the capture position inside it. With no projection box, the influence box serves both purposes. Place influence boundaries at partition walls and use `BlendDistance` to fade toward the scene-wide environment. Overlapping volumes share the indirect-light contribution. Reflections inside the projection box use the world-space shading point and bounce direction to look up a direction from the capture position. `Intensity` defaults to one. Set it to zero to disable a probe.
+
+WebGPU's built-in PBR materials sample the local products per fragment. WebGL2 falls back to the scene's global IBL, environment map, or ambient lighting. Keep that fallback authored for rooms that must remain readable in both backends. The probe asset chunk is fetched only when the WebGPU renderer encounters probes. Failed products leave their share of lighting to the remaining volumes and the global environment. Check the mount's `data-gosx-scene3d-probes-active`, `-pending`, and `-failed` attributes to see which resources became usable.
+
+## Clustered lighting
+
+Set `Environment.ClusteredLighting = true` on a Scene3D view with many local lights and prefer WebGPU. Give point and spot lights finite positive `Range` values that match their intended coverage. Each fragment in the main PBR view uses its tile and depth slice to find an ordered light list. Global lights and lights without a finite range enter every list.
+
+The Elio builder runs two compute passes before the main view. The first reads the existing packed light and view buffers and projects point and spotlight bounds. The second tests those bounds, the range sphere and the spotlight cone against each cell. The cell volumes include room for float precision and TAA jitter. Perspective cameras use logarithmic depth slices. Orthographic cameras use linear slices.
+
+Elio stores two 16-bit light IDs in each word. Each cell has room for 64 lights, or 128 lights when the view has more than 128 lights. A cell that exceeds its capacity uses the full authored light loop. All paths preserve authored light order and the original shadow slots.
+
+Scene3D uploads the Elio grid parameters again when the projection or viewport changes, or when the view changes list capacity. A moving camera with the same projection can rebuild the lists from the view buffer. An unchanged camera, projection and light set can reuse the grid. Editing a light uploads the affected span of the separate light buffer.
+
+The CPU builder supplies packed lists while the Elio pipelines validate or if the compute path fails. The CPU grid defers to forward below 16 lights or when the view is too dense or exceeds 262,144 references. Planar reflections use the full forward loop. WebGL2 uses its own forward light budget. Indirect lighting from environment probes works independently of the light lists.
+
+The mount's `data-gosx-scene3d-light-clustering` attribute records the mode and `data-gosx-scene3d-light-cluster-builder` identifies the active builder. The `-cluster-upload-bytes` counter records CPU-built list transfers and `-cluster-input-bytes` records Elio parameter and header writes. The `-cluster-build-ms` attribute measures CPU work, including command encoding in Elio mode. GPU pass telemetry includes `clusterMS` for a timestamped Elio build. The CPU grid reports its mean and maximum list lengths. Use the timestamps, CPU submit times and cumulative transfers to profile a full camera move.
+
+## Enabling temporal and depth effects
 
 These three effects ship in a separate script for each renderer, which the
 page fetches together with the renderer, so the first frame already uses them.
@@ -33,9 +146,64 @@ PostFX: scene.PostFX{Effects: []scene.PostEffect{
 | WebGPU | Resolves the linear HDR image before the post chain. Static surfaces reproject through depth; moving retained meshes and skinned meshes draw motion vectors. Blended particles and pixels near an ocean or pool surface keep less history, because they move without depth. |
 | WebGL2 | Resolves inside the post chain. Static surfaces reproject through depth; moving retained meshes and skinned meshes draw motion vectors (skinned ones need 528 vertex uniform vectors, which most desktop GPUs have). Pixels near an ocean or pool surface keep less history. It has no particle mask and turns itself off over composited water. |
 
-The first frame, and any frame after a reset, uses FXAA. History resets on a
-resize, a projection change, a camera cut (more than 2 units or 60 degrees in
-one frame), a change to the post effects, and a gap over 250 ms.
+WebGPU uses a five-sample Catmull–Rom filter for reprojected history. It
+preserves more fine detail through repeated sub-pixel shifts. The resolve
+bounds history with the current frame's neighborhood to limit ringing.
+It also compares the reprojected surface with the previous frame's depth.
+`TAA.DepthThreshold` sets the tolerance in relative view-space depth and
+defaults to `0.01` (1%). A newly revealed pixel uses the current frame when
+the depths disagree. Moving meshes supply their previous depth with their
+motion vectors. WebGPU alternates between two scene depth attachments so
+the resolve can sample the previous frame's depth directly.
+When depth rejection would drop history on a moving edge, the resolve
+checks the eight neighboring pixels for a visible mover at the same depth.
+It reprojects that velocity and uses a depth-matched history texel at half
+the usual history weight. The search happens inside the resolve pass.
+Reactive water and particle pixels use bilinear history and a lower weight.
+
+The WebGPU resolve also carries one byte of confidence per pixel alongside
+each color history buffer. A depth-consistent pixel whose history fits the
+current neighborhood gains confidence over four frames. Established moving
+edges can then keep more history through subpixel brightness changes.
+Borrowed motion reduces confidence, and a rejected history sample starts at
+zero. Large shading changes and reactive pixels clear confidence as well.
+The resolve writes color and confidence together, preserving scene alpha.
+
+### Temporal upsampling
+
+Set `TAA.Upscale` and cap `PostFX.MaxPixels` to render below the canvas
+resolution. The canvas keeps its authored size. This example shades a
+1920×1080 perspective scene at 1280×720 on WebGPU.
+
+```go
+PostFX: scene.PostFX{
+    MaxPixels: scene.PostFXMaxPixels720p,
+    Effects: []scene.PostEffect{
+        scene.Tonemap{Mode: scene.TonemapACES},
+        scene.TAA{Upscale: true},
+    },
+},
+```
+
+Scene depth and velocity stay at render resolution. The resolve reconstructs
+HDR color and confidence on the canvas grid, using a longer jitter sequence
+to cover more subpixel positions. A reset seeds history with spatial
+reconstruction. Auto exposure and the color post effects work on the
+reconstructed image.
+
+The upsampler supports perspective WebGPU with bloom, tone mapping, color
+grading, vignette, FXAA, and SMAA. A chain with depth-dependent or custom post
+effects uses the render-resolution TAA path so those inputs stay aligned.
+Add `taa-upscale=720p` to the 1080p daylight gallery benchmark to try it.
+
+Open the daylight gallery benchmark with `workload=daylight-interior`,
+`backend=webgpu`, `resolution=1080p`, `lights=stress`, and `taa-motion=on`.
+Thin moving exhibit parts cross the fossil and walls during the camera move.
+
+Render-resolution TAA uses FXAA on the first frame after a reset. History
+resets on an input or output resize, a projection change, a camera cut (more
+than 2 units or 60 degrees in one frame), a post-effect change, and a gap
+over 250 ms.
 
 ## Auto exposure
 

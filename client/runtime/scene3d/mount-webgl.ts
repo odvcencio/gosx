@@ -2006,6 +2006,8 @@
         }
         const descriptors: any[] = Object.values(node.textureDescriptors || {});
         if (descriptors.some(descriptor => descriptor && isKTX2(descriptor.uri))) return true;
+        const surfaceTextures = node.shaderLayout?.surfaceTextures;
+        if (Array.isArray(surfaceTextures) && surfaceTextures.some(texture => isKTX2(texture?.uri))) return true;
       }
     }
     return false;

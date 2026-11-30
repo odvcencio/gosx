@@ -314,6 +314,8 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"data-texture", r.bootstrapFeatureScene3dDataTexturePath},
 				{"warmup", r.bootstrapFeatureScene3dWarmupPath}, {"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath},
 				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")},
+				{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes")},
+				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
 			} {
 				if gates[entry.name] {

@@ -1,6 +1,8 @@
 {
   "skinning": true,
   "ibl": true,
+  "environment-probes": false,
+  "clustered-lighting": false,
   "environment-map": true,
   "gpu-picking": true,
   "line-dashed": false,

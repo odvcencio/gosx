@@ -186,11 +186,16 @@
     "}",
   ].join("\n");
 
+  const SCENE_GLSL_ENCODE_SRGB = `vec3 gosxEncodeSRGB(vec3 radiance) {
+    vec3 c = max(radiance, vec3(0.0));
+    return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+  }`;
   const SCENE_PBR_FRAGMENT_SOURCE = [
     "#version 300 es",
     "precision highp float;",
     "precision highp int;",
     "#define GOSX_HDR_IBL 1",
+    SCENE_GLSL_ENCODE_SRGB,
     "",
     "in vec3 v_worldPosition;",
     "in vec3 v_normal;",
@@ -798,15 +803,7 @@
     "        color *= u_exposure;",
     "    }",
     "",
-    // Tone mapping, then the display encode.
-    //
-    // Mode 3 is the Hejl-Burgess-Dawson filmic curve, and it is the one branch
-    // that skips the encode below. That curve already returns display-referred
-    // values, so raising it to 1/2.2 a second time washes the whole image out.
-    // The other three branches return linear light and need the encode.
-    //
-    // Mode 3 arrives here only from sceneToneMapMode, which learned the name
-    // "filmic" on 2026-07-27. Before that the name fell through to ACES.
+    // The Hejl-Burgess-Dawson filmic curve already returns display values.
     "    if (u_outputLinear == 0 && u_toneMapMode == 3) {",
     "        vec3 hejl = max(vec3(0.0), color - vec3(0.004));",
     "        color = clamp((hejl * (6.2 * hejl + 0.5)) / (hejl * (6.2 * hejl + 1.7) + 0.06), 0.0, 1.0);",
@@ -821,7 +818,7 @@
     // else: mode 0, no curve. The draw target is 8-bit, so it clamps on write;
     // an explicit clamp here would also clamp the post chain, which forces mode
     // 0 and needs values above one to feed the bloom bright pass.
-    "        color = pow(color, vec3(1.0 / 2.2));",
+    "        color = gosxEncodeSRGB(color);",
     "    }",
     "",
     "    float opacity = u_opacity;",
@@ -1745,10 +1742,10 @@
     "}",
   ].join("\n");
 
-  // ACES filmic tone mapping pass.
   const SCENE_POST_TONEMAPPING_SOURCE = [
     "#version 300 es",
     "precision highp float;",
+    SCENE_GLSL_ENCODE_SRGB,
     "in vec2 v_uv;",
     "uniform sampler2D u_texture;",
     "uniform float u_exposure;",
@@ -1796,14 +1793,14 @@
     "        color = filmic(color);",
     "    } else if (u_toneMapMode == 5) {",
     "        color = gtCurve(color, max(u_toneContrast, 0.01));",
-    "        color = mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, vec3(lessThanEqual(color, vec3(0.0031308))));",
+    "        color = gosxEncodeSRGB(color);",
     "        fragColor = vec4(color + vec3(fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, texColor.a);",
     "        return;",
     "    } else {",
     "        color = aces(color);",
     "    }",
     "    if (u_toneMapMode != 3) {",
-    "        color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));",
+    "        color = gosxEncodeSRGB(color);",
     "    }",
     "    fragColor = vec4(color, texColor.a);",
     "}",

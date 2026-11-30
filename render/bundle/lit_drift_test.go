@@ -409,7 +409,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "shadow-follows-one-directional-light",
 		effect: "The shadow map lands on a light it was never fitted to, or on every light at once.",
 		goPat:  `if \(kind == 1u && i32\(i\) == shadowLightIndex\)`,
-		jsPat:  `if \(i32\(i\) == shadow\.lightIndex\.x\)`,
+		jsPat:  `if \(material\.receiveShadow != 0u && i32\(i\) == shadow\.lightIndex\.x\) \{ shadowAtten = shadowSlotFactor\(shadowMap0,`,
 	},
 }
 
@@ -749,7 +749,7 @@ func TestNativeKeyLightFallbackDivergesFromTheBrowser(t *testing.T) {
 		t.Fatalf("a scene with one ambient light packed %d records, first kind %v; the fallback must not join an authored scene",
 			len(authored), authored[0][3])
 	}
-	if !strings.Contains(readJSWebGPURenderer(t), "let lightCount = min(frame.lightCount, arrayLength(&lights));") {
+	if !strings.Contains(readJSWebGPURenderer(t), "return vec2u(0u, min(frame.lightCount, arrayLength(&lights)));") {
 		t.Errorf("%s no longer bounds its light loop by the authored count; re-measure the fallback gap", jsWebGPURendererFile)
 	}
 }

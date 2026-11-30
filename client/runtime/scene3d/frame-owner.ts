@@ -23,7 +23,7 @@ function createSceneFrameOwner() {
   return {
     hook: null, lastMS: NaN, alpha: 0, running: false, serial: 0, builds: 0, reuses: 0, arrays: {},
     retained: { serial: -1, renderer: null, width: 0, height: 0, camera: null },
-    ready: { since: 0, complete: 0, firstMS: 0, pending: 0, failed: 0, fired: false }, // readiness (sceneReadinessRecord)
+    ready: { since: 0, complete: 0, firstMS: 0, usableMS: 0, pending: 0, failed: 0, fired: false }, // readiness (sceneReadinessRecord)
   };
 }
 
@@ -159,7 +159,8 @@ function sceneFrameMeterStats() {
     cpuMS: sceneFrameMeterMean(cpu), cpuP95MS: sceneFrameMeterP95(cpu),
     gpuMS: sceneFrameMeterMean(gpu), gpuP95MS: sceneFrameMeterP95(gpu), gpuSamples: gpu.length, gpuTimer: gpu.length > 0 ? m.timer : "",
     pixelRatio: Number(viewport.devicePixelRatio) || 0, width: Math.round(Number(viewport.cssWidth) || 0), height: Math.round(Number(viewport.cssHeight) || 0),
-    pendingResources: ready.pending, failedResources: ready.failed, completeFrames: ready.complete, firstCompleteFrameMs: ready.firstMS,
+    pendingResources: ready.pending, failedResources: ready.failed, completeFrames: ready.complete,
+    firstCompleteFrameMs: ready.firstMS, firstUsableFrameMs: ready.usableMS,
   };
 }
 
@@ -175,35 +176,43 @@ function sceneFrameMeterStats() {
 // a context loss or a fallback to another renderer starts them again.
 function sceneResourceReadings() {
   const renderer = arguments[0], state = arguments[1] || {};
-  let pending = 0, failed = 0;
+  let pending = 0, failed = 0, refinements = 0;
   const add = function() { const r = arguments[0]; if (r) { pending += Number(r.pending) || 0; failed += Number(r.failed) || 0; } };
-  try { if (renderer && typeof renderer.textureReadiness === "function") add(renderer.textureReadiness()); } catch (_e) { pending += 1; }
+  try {
+    const textures = renderer?.textureReadiness?.();
+    add(textures);
+    refinements = Number(textures?.refinements) || 0;
+  } catch (_e) { pending += 1; }
   try { if (renderer && typeof renderer.shaderPrograms === "function") add(renderer.shaderPrograms()); } catch (_e) { pending += 1; }
   try {
     const ibl = renderer && typeof renderer.iblStatus === "function" ? renderer.iblStatus() : null;
     if (ibl && (ibl.state === "validating" || ibl.state === "loading")) pending += 1;
     else if (ibl && ibl.state === "failed") failed += 1;
+    if (ibl && ibl.probes) {
+      pending += ibl.probes.loaderPending || 0;
+      failed += ibl.probes.invalid || 0; // Upload failures are counted by textureReadiness.
+    }
   } catch (_e) { pending += 1; }
   if (state._modelHydrationFailed) failed += 1;
   else if (state._modelHydrationPromise || state._modelHydrationUncommitted) pending += Math.max(1, Array.isArray(state.models) ? state.models.length : 1);
-  return { pending: pending, failed: failed };
+  return refinements ? { pending, failed, refinements } : { pending, failed };
 }
 
-// sceneReadinessAnnounce(mount, detail) tells the page, on the mount, that a frame
-// was drawn with nothing pending ("gosx:scene3d:first-complete-frame"; Go's
-// scene.Surface.OnFirstCompleteFrame listens for it).
+// sceneReadinessAnnounce(mount, detail, usable) emits the first usable or
+// first complete frame. A usable frame can have pending texture refinements.
 function sceneReadinessAnnounce() {
   const mount = arguments[0], detail = arguments[1];
   if (!mount || typeof mount.dispatchEvent !== "function") return;
+  const type = arguments[2] ? "gosx:scene3d:first-usable-frame" : "gosx:scene3d:first-complete-frame";
   try {
-    mount.dispatchEvent(typeof CustomEvent === "function" ? new CustomEvent("gosx:scene3d:first-complete-frame", { detail: detail }) : { type: "gosx:scene3d:first-complete-frame", detail: detail });
+    mount.dispatchEvent(typeof CustomEvent === "function" ? new CustomEvent(type, { detail }) : { type, detail });
   } catch (_err) { /* a listener error must not stop the frame */ }
 }
 
 // sceneReadinessReset(owner, nowMS) starts the count again: at mount, after a
 // context loss and after a renderer swap.
 function sceneReadinessReset() {
-  arguments[0].ready = { since: Number(arguments[1]) || 0, complete: 0, firstMS: 0, pending: 0, failed: 0, fired: false };
+  arguments[0].ready = { since: Number(arguments[1]) || 0, complete: 0, firstMS: 0, usableMS: 0, pending: 0, failed: 0, fired: false };
 }
 
 // sceneReadinessRecord(owner, nowMS, readings, announce) is called after a
@@ -213,6 +222,12 @@ function sceneReadinessRecord() {
   const owner = arguments[0], now = Number(arguments[1]) || 0, readings = arguments[2], announce = arguments[3];
   const ready = owner.ready;
   ready.pending = readings.pending; ready.failed = readings.failed;
+  const refinements = readings.refinements || 0;
+  const usable = arguments[4];
+  if (!ready.usableMS && readings.pending === refinements && !readings.failed) {
+    ready.usableMS = Math.max(0.001, now - ready.since);
+    if (typeof usable === "function") usable({ firstUsableFrameMs: ready.usableMS, pendingTextureRefinements: refinements });
+  }
   if (readings.pending !== 0) return;
   ready.complete++;
   if (ready.fired) return;

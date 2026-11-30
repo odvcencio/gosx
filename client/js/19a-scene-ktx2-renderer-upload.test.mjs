@@ -489,6 +489,98 @@ test("specular-color and base-color WebGPU uploads decode unpremultiplied; other
     "specular-intensity linear format must be unchanged");
 });
 
+function mipStreamHarness({ bc = true, chainMatches = true, fallbackFails = false } = {}) {
+  const { win, loader } = loadInternalTextureLoader(webgpuChunk,
+    "({ load: wgpuLoadTexture, refine: wgpuStartTextureRefinements, retire: wgpuReleaseRetiredTextures })");
+  win.AbortController = AbortController;
+  win.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_DST: 2, RENDER_ATTACHMENT: 16 };
+  const chain = "a".repeat(64);
+  const part = (width, levels, format, id) => ({
+    width, height: width, depth: 1, layers: 1, faces: 1,
+    levels: Array.from({length: levels}), layout: { webgpuFormat: format }, keyValues: { GoSXMipChain: id },
+  });
+  const requests = [], uploads = [], destroyed = [];
+  const cache = new Map();
+  const generation = cache._gosxGeneration = {
+    textureRefinements: new Set(), retiredTextures: [], onResourceReady() {},
+  };
+  win.__gosx_scene3d_ktx2 = {
+    async load(url) {
+      requests.push(url);
+      if (url === "/tail.ktx2") return part(64, 7, "bc7-rgba-unorm", chain);
+      if (url === "/head.ktx2") return part(256, 2, "bc7-rgba-unorm", chainMatches ? chain : "b".repeat(64));
+      if (fallbackFails) throw new Error("fallback unavailable");
+      return part(256, 9, "rgba8unorm", null);
+    },
+    uploadWebGPU(device, image, {label}) {
+      uploads.push({label, levels: image.levels.length});
+      return device.createTexture({label});
+    },
+  };
+  const device = {
+    features: new Set(bc ? ["texture-compression-bc"] : []),
+    createTexture({label}) { return { createView() { return {}; }, destroy() { destroyed.push(label); } }; },
+    queue: { writeTexture() {} },
+    pushErrorScope() {},
+    popErrorScope() { return Promise.resolve(null); },
+  };
+  const descriptor = { uri: "/fallback.ktx2", previewURI: "/tail.ktx2", refinementURI: "/head.ktx2", colorSpace: "linear" };
+  const load = () => loader.load(device, descriptor.uri, cache, descriptor);
+  return { generation, requests, uploads, destroyed, load, refine: () => loader.refine(generation), retire: () => loader.retire(generation) };
+}
+
+test("WebGPU publishes one BC7 preview and replaces it with a full chain at refinement", async () => {
+  const h = mipStreamHarness();
+  const record = h.load();
+  assert.equal(h.load(), record, "material slots share the same texture load");
+  await settle(16);
+  assert.deepEqual(h.requests, ["/tail.ktx2"]);
+  assert.equal(record.loaded, true);
+  assert.equal(record.pending, true);
+  assert.equal(record.levels, 7);
+  h.refine();
+  await settle(16);
+  assert.deepEqual(h.requests, ["/tail.ktx2", "/head.ktx2"]);
+  assert.equal(record.pending, false);
+  assert.deepEqual(h.uploads, [{label: "gosx.ktx2:/tail.ktx2", levels: 7}, {label: "gosx.ktx2:/head.ktx2", levels: 9}]);
+  assert.ok(!h.destroyed.includes("gosx.ktx2:/tail.ktx2"), "keep the old texture through the next submit");
+  h.retire();
+  assert.ok(h.destroyed.includes("gosx.ktx2:/tail.ktx2"));
+});
+
+test("WebGPU rejects a mismatched refinement, retaining the preview if fallback fails", async () => {
+  const h = mipStreamHarness({chainMatches: false, fallbackFails: true});
+  const record = h.load();
+  await settle(16);
+  const coarseView = record.view;
+  h.refine();
+  await settle(16);
+  assert.deepEqual(h.requests, ["/tail.ktx2", "/head.ktx2", "/fallback.ktx2"]);
+  assert.equal(record.view, coarseView);
+  assert.equal(record.pending, false);
+  assert.equal(record.failed, false);
+  assert.equal(record.refinementFailed, true);
+});
+
+test("WebGPU without BC only fetches the lossless texture", async () => {
+  const h = mipStreamHarness({bc: false});
+  assert.ok(h.load());
+  await settle(16);
+  assert.deepEqual(h.requests, ["/fallback.ktx2"]);
+});
+
+test("WebGPU disposal prevents a queued mip refinement from starting", async () => {
+  const h = mipStreamHarness();
+  const record = h.load();
+  await settle(16);
+  h.generation.disposed = true;
+  record.mipStreamRequest.abort();
+  h.refine();
+  await settle(16);
+  assert.deepEqual(h.requests, ["/tail.ktx2"]);
+  assert.equal(h.uploads.length, 1);
+});
+
 test("the gate global is what sceneKTX2UploadPathReady reads", () => {
   // Pin the contract between the reader and the renderers. The reader tests
   // the global for null; the renderers assign it. Break either side and the

@@ -213,6 +213,8 @@ var outputs = []output{
 			// closure, so the packer cannot live inside that closure. It ships
 			// right after 16a because that placement compresses best.
 			sourceFile("../runtime/scene3d/webgpu-brdf.ts"),
+			sourceFile("../runtime/scene3d/webgpu-probes.ts"),
+			sourceFile("../runtime/scene3d/webgpu-clustered-lights.ts"),
 			sourceFile("../runtime/scene3d/webgpu-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
@@ -679,6 +681,8 @@ var outputs = []output{
 			sourceFile("bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts"),
 			sourceFile("bootstrap-src/16c3-scene-data-texture-shims.ts"),
 			sourceFile("../runtime/scene3d/webgpu-brdf.ts"),
+			sourceFile("../runtime/scene3d/webgpu-probes.ts"),
+			sourceFile("../runtime/scene3d/webgpu-clustered-lights.ts"),
 			sourceFile("../runtime/scene3d/webgpu-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
@@ -854,6 +858,18 @@ var outputs = []output{
 	{
 		name:    "bootstrap-feature-scene3d-timeline.js",
 		sources: []source{sourceFile("../runtime/scene3d/timeline.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-environment-probes.js",
+		sources: []source{sourceFile("../runtime/scene3d/environment-probes.ts")},
+	},
+	{
+		name: "bootstrap-feature-scene3d-clustered-lights.js",
+		sources: []source{
+			sourceFile("../runtime/scene3d/clustered-lights.ts"),
+			sourceFile("../runtime/scene3d/clustered-lights-kernel.ts"),
+			sourceFile("../runtime/scene3d/clustered-lights-elio.ts"),
+		},
 	},
 	{
 		// Environment.Crowds: seat layout, the fan rig and both backend

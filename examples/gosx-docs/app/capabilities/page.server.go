@@ -27,6 +27,8 @@ var capabilityBackendOrder = []capability.Backend{
 var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureSkinning:                  "Skinning",
 	capability.FeatureIBL:                       "Image-based lighting",
+	capability.FeatureEnvironmentProbes:         "Local environment probes",
+	capability.FeatureClusteredLighting:         "Clustered lighting",
 	capability.FeatureEnvironmentMap:            "Environment map",
 	capability.FeatureGPUPicking:                "GPU picking",
 	capability.FeatureLineDashed:                "Dashed lines",
@@ -57,6 +59,16 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGPU:   "The renderer binds irradiance, radiance, and BRDF lookup textures.",
 		capability.BackendWebGL:    "The renderer samples the IBL products within its core texture budget.",
 		capability.BackendCanvas2D: "Canvas2D draws no lit mesh surfaces to receive image-based lighting.",
+	},
+	capability.FeatureEnvironmentProbes: {
+		capability.BackendWebGPU:   "Lit materials blend box-local irradiance and parallax-corrected radiance from cubemap arrays.",
+		capability.BackendWebGL:    "Lit materials keep the scene-wide environment or ambient fill.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces to receive local environment lighting.",
+	},
+	capability.FeatureClusteredLighting: {
+		capability.BackendWebGPU:   "The renderer builds per-view light lists for screen tiles and depth slices.",
+		capability.BackendWebGL:    "The renderer evaluates the scene's lights in its forward pass.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces.",
 	},
 	capability.FeatureEnvironmentMap: {
 		capability.BackendWebGPU:   "The shader samples the authored equirectangular map when IBL is inactive.",

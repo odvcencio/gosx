@@ -74,6 +74,8 @@
         "../runtime/scene3d/webgl-postfx.ts",
         "bootstrap-src/16z-scene-webgpu-probe.ts",
         "../runtime/scene3d/webgpu-brdf.ts",
+        "../runtime/scene3d/webgpu-probes.ts",
+        "../runtime/scene3d/webgpu-clustered-lights.ts",
         "../runtime/scene3d/webgpu-transmission.ts",
         "../runtime/scene3d/webgpu-detail.ts",
         "../runtime/scene3d/webgpu-selena-surface.ts",
@@ -416,6 +418,8 @@
         "bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts",
         "bootstrap-src/16c3-scene-data-texture-shims.ts",
         "../runtime/scene3d/webgpu-brdf.ts",
+        "../runtime/scene3d/webgpu-probes.ts",
+        "../runtime/scene3d/webgpu-clustered-lights.ts",
         "../runtime/scene3d/webgpu-transmission.ts",
         "../runtime/scene3d/webgpu-detail.ts",
         "../runtime/scene3d/webgpu-selena-surface.ts",
@@ -598,6 +602,20 @@
       "name": "bootstrap-feature-scene3d-timeline.js",
       "sources": [
         "../runtime/scene3d/timeline.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-environment-probes.js",
+      "sources": [
+        "../runtime/scene3d/environment-probes.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-clustered-lights.js",
+      "sources": [
+        "../runtime/scene3d/clustered-lights.ts",
+        "../runtime/scene3d/clustered-lights-kernel.ts",
+        "../runtime/scene3d/clustered-lights-elio.ts"
       ]
     },
     {

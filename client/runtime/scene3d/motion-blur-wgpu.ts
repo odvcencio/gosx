@@ -2,7 +2,7 @@
 // comes from reprojecting the depth buffer through the previous frame's
 // view-projection. Moving meshes add their own velocity when the renderer
 // supplies frame.motion.velocityView (rgba16float: rg = uv offset to the
-// previous frame, b = clip w, a = 1 where a mover is the visible surface).
+// previous frame, b = current clip w, a = negative previous clip w for movers).
 (() => {
   const fx = (window as any).__gosx_scene3d_depthfx_api;
   if (!fx || !fx.motionBlurPlan) return;
@@ -41,7 +41,7 @@ struct Params {
   if (P.settings.w > 0.5) {
     let m = textureLoad(moverTex, px, 0);
     let surfaceW = (P.viewProj * vec4f(world.xyz, 1.0)).w;
-    if (m.a > 0.5 && m.a < 1.5 && abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) { v = m.xy; }
+    if (m.a < 0.0 && abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) { v = m.xy; }
   }
   var vp = v * P.size.xy * P.settings.x;
   let len = length(vp);

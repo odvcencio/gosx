@@ -1483,7 +1483,8 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
     assert.match(source, new RegExp(`function ${mapper}[\\s\\S]*?normalized === "gt"\\) return 5;`));
     assert.match(source, /float l0 = 0\.78 \* 0\.4 \/ a|let l0 = 0\.78 \* 0\.4 \/ a/, "P 1, middle from .22 for .4 of the range");
     assert.match(source, /pow\(max\(x, vec3f?\(0\.0\)\) \/ 0\.22, vec3f?\(1\.33\)\)/, "toe power 1.33");
-    assert.match(source, /1\.055 \* pow\(color, vec3f?\(1\.0 \/ 2\.4\)\) - 0\.055, color \* 12\.92/, "exact sRGB encode");
+    assert.match(source, /1\.055 \* pow\(c, vec3f?\(1\.0 \/ 2\.4\)\) - 0\.055, c \* 12\.92/, "exact sRGB encode");
+    assert.match(source, /color = gtCurve\(color,[^;]+;[\s\S]*?color = gosxEncodeSRGB\(color\)/, "GT uses the shared display transfer");
     assert.match(source, /- 0\.5\) \/ 255\.0/, "zero-mean dither of one code");
   }
   assert.match(webgl, /"u_toneContrast"\), sceneNumber\(effect\.contrast, 1\.0\)/);

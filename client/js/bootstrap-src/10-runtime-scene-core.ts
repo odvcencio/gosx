@@ -3286,6 +3286,8 @@
       groundIntensity: scalar("groundIntensity", 0, 4),
       envMap: text("envMap"),
       ibl: normalizeSceneEnvironmentIBL(source.ibl, base.ibl),
+      probes: has("probes") ? source.probes : base.probes,
+      clusteredLighting: (has("clusteredLighting") ? source.clusteredLighting : base.clusteredLighting) === true,
       sky: normalizeSceneSky(has("sky") ? source.sky : base.sky),
       ocean: has("ocean") ? normalizeSceneOcean(source.ocean) : (base.ocean || null), terrain: has("terrain") ? source.terrain || null : (base.terrain || null), wind: has("wind") ? source.wind || null : (base.wind || null),
       haze: sceneIsPlainObject(haze) ? sceneHaze(haze) : null,
@@ -3309,6 +3311,7 @@
       environment.groundIntensity !== 0 ||
       environment.envMap ||
       environment.ibl ||
+      (Array.isArray(environment.probes) && environment.probes.length > 0) ||
       environment.envIntensity !== 1 ||
       environment.envRotation !== 0 ||
       environment.fogColor ||
@@ -3337,6 +3340,8 @@
         groundIntensity: sceneClampNumberOrCSSVar(environment.groundIntensity, 0, 0, 4),
         envMap: sceneEnvironmentText(environment, "envMap"),
         ibl: normalizeSceneEnvironmentIBL(environment.ibl, null),
+        probes: environment.probes,
+        clusteredLighting: environment.clusteredLighting,
         sky: normalizeSceneSky(environment.sky),
         // Already normalized by normalizeSceneEnvironment; pass it through.
         ocean: environment.ocean || null, terrain: environment.terrain || null, wind: environment.wind || null,
@@ -8525,6 +8530,8 @@
   // namespace instead.
   window.__gosx_scene3d_api = {
     loadPresentation: ensureSceneGatedFeatureLoaded,
+    loadClusteredLights: loadSceneClusteredLights,
+    loadEnvironmentProbes: () => Promise.all([ensureGLTFFeatureLoaded(), ensureSceneGatedFeatureLoaded("environment-probes", "gosxScene3dEnvironmentProbesUrl", "/gosx/bootstrap-feature-scene3d-environment-probes.js", true)]),
     appendSceneObjectToBundle,
     appendSceneSurfaceToBundle,
     applySceneCommands,

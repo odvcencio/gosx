@@ -326,9 +326,9 @@
       dimension: "2d",
       format: layout.webgpuFormat,
       mipLevelCount: image.levels.length,
-      // TEXTURE_BINDING | COPY_DST. The bit values are stable WebGPU spec
+      // TEXTURE_BINDING | COPY_DST, with COPY_SRC for probe arrays. The bits are WebGPU spec
       // numbers, which encodeTextureUsage in render/gpu/jsgpu also writes out.
-      usage: 0x04 | 0x02,
+      usage: 0x04 | 0x02 | (opts.copySrc ? 0x01 : 0),
     });
     for (var i = 0; i < image.levels.length; i++) {
       var level = image.levels[i];

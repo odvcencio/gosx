@@ -89,6 +89,10 @@ type Environment struct {
 	// IBL carries prefiltered HDR products and their sampling semantics. It is
 	// additive metadata; renderer capability remains governed by capability.Matrix.
 	IBL EnvironmentIBL
+	// Probes supplies local image-based lighting volumes for the WebGPU PBR renderer.
+	Probes []EnvironmentProbe
+	// ClusteredLighting assigns finite-range lights to view-space cells on WebGPU.
+	ClusteredLighting bool
 	// Sky selects the background source drawn behind the scene. A nil Sky
 	// keeps the flat Props.Background clear color. See sky.go.
 	Sky *Sky
@@ -288,7 +292,9 @@ type Props struct {
 	// AdaptiveBudget "gpu" governs AdaptiveQuality by GPU time alone when the
 	// renderer has a GPU timer, so a frame that is slow on the CPU keeps its
 	// resolution and effects. Empty (default): the slower of CPU and GPU time.
-	AdaptiveBudget        string `json:"adaptiveBudget,omitempty"`
+	AdaptiveBudget string `json:"adaptiveBudget,omitempty"`
+	// MSAASamples selects the geometry sample count. One disables multisampling.
+	// Zero uses the backend's default.
 	MSAASamples           int    `json:"msaaSamples,omitempty"`
 	WebGPUAlphaMode       string `json:"webgpuAlphaMode,omitempty"`
 	WebGPUColorSpace      string `json:"webgpuColorSpace,omitempty"`

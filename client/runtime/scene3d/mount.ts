@@ -52,7 +52,8 @@
     // Probe an explicit WebGPU preference before GPU classification so a
     // usable WebGPU device needs no throwaway WebGL context.
     if (scenePrefersWebGPU(props)) {
-      await ensurePreferredWebGPUBackend(props, null);
+      const clusters = (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null) : null;
+      await Promise.all([ensurePreferredWebGPUBackend(props, null), clusters]);
       if (!scene3DFactoryCurrent()) return {};
     }
     const capability = sceneCapabilityProfile(props);
@@ -3083,7 +3084,10 @@
       }
       sceneFrameMeterRecord(frameOwner, now, frameStart, sceneFrameNowMS(), adaptiveQuality);
       if (finishSceneSubmission(frameOutcome, frameMeta)) {
-        sceneReadinessRecord(frameOwner, sceneFrameNowMS(), sceneResourceReadings(renderer, sceneState), (detail: any) => sceneReadinessAnnounce(mount, detail));
+        const readings = sceneResourceReadings(renderer, sceneState);
+        sceneReadinessRecord(frameOwner, sceneFrameNowMS(), readings, (detail: any) => sceneReadinessAnnounce(mount, detail),
+          (detail: any) => sceneReadinessAnnounce(mount, detail, true));
+        if (readings.refinements && readings.pending === readings.refinements) renderer?.startTextureRefinements?.();
         publishMetrics();
         publishReady();
         publishRevealed(bundle);

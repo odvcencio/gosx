@@ -19,6 +19,17 @@ type SelenaTexture struct {
 	ColorSpace TextureColorSpace
 }
 
+// SelenaMipStream binds a surface texture to two linear BC7 KTX2 files on
+// WebGPU devices with texture-compression-bc. PreviewURL holds the complete
+// coarse tail. RefinementURL holds the finer levels ahead of that tail.
+// Both files must carry the same GoSXMipChain metadata. Fallback supplies
+// the complete linear RGBA8 KTX2 texture for other devices and failed streams.
+type SelenaMipStream struct {
+	Fallback      SelenaTexture
+	PreviewURL    string
+	RefinementURL string
+}
+
 // selenaSurfaceMaterial adapts a surface-kind Selena material. The material
 // carries only fragment hooks (FragmentGLSL and FragmentWGSL); both Scene3D
 // renderers splice the hook into their standard PBR fragment, so the
@@ -49,11 +60,26 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 	uniforms := selenaUniforms(res.Layout, opts.Uniforms)
 	textures := make([]map[string]any, len(res.Layout.Textures))
 	for i, texture := range res.Layout.Textures {
-		binding, err := selenaSurfaceTexture(texture.Name, uniforms[texture.Name])
+		value := uniforms[texture.Name]
+		stream, streaming := value.(SelenaMipStream)
+		if streaming {
+			value = stream.Fallback
+		}
+		binding, err := selenaSurfaceTexture(texture.Name, value)
 		if err != nil {
 			return CustomMaterial{}, fmt.Errorf("selena surface material %q: %w", res.Layout.Material, err)
 		}
 		textures[i] = map[string]any{"name": texture.Name, "uri": binding.URL, "colorSpace": string(binding.ColorSpace)}
+		if streaming {
+			preview, refinement := strings.TrimSpace(stream.PreviewURL), strings.TrimSpace(stream.RefinementURL)
+			if binding.ColorSpace != TextureColorSpaceLinear ||
+				!selenaKTX2URL(binding.URL) || !selenaKTX2URL(preview) || !selenaKTX2URL(refinement) ||
+				binding.URL == preview || binding.URL == refinement || preview == refinement {
+				return CustomMaterial{}, fmt.Errorf("selena surface material %q: texture %s needs distinct linear KTX2 fallback, preview and refinement URLs", res.Layout.Material, texture.Name)
+			}
+			textures[i]["previewURI"] = preview
+			textures[i]["refinementURI"] = refinement
+		}
 		if binding.URL == "" {
 			delete(uniforms, texture.Name)
 		} else {
@@ -104,8 +130,15 @@ func selenaSurfaceTexture(name string, value any) (SelenaTexture, error) {
 		}
 		return normalizeSelenaTexture(name, *v)
 	default:
-		return SelenaTexture{}, fmt.Errorf("texture %s: want a URL string or scene.SelenaTexture, got %T", name, value)
+		return SelenaTexture{}, fmt.Errorf("texture %s: want a URL string, scene.SelenaTexture or scene.SelenaMipStream, got %T", name, value)
 	}
+}
+
+func selenaKTX2URL(url string) bool {
+	if i := strings.IndexAny(url, "?#"); i >= 0 {
+		url = url[:i]
+	}
+	return strings.HasSuffix(url, ".ktx2")
 }
 
 func normalizeSelenaTexture(name string, t SelenaTexture) (SelenaTexture, error) {
