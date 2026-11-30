@@ -32,6 +32,11 @@
   var PROTOCOL = 1;
   var DEFAULT_FRAME_HZ = 60;
   var SHUTDOWN_GRACE_MS = 250;
+  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
+  function decodeUTF8(buf: ArrayBuffer): string {
+    if (!utf8Decoder && typeof TextDecoder !== "undefined") utf8Decoder = new TextDecoder("utf-8");
+    return utf8Decoder ? utf8Decoder.decode(buf) : "";
+  }
 
   if (typeof window === "undefined") {
     if (typeof self !== "undefined" && typeof self.postMessage === "function") workerMain(self);
@@ -803,7 +808,7 @@
         rec.stats.signalBytes += isText ? msg.text.length : msg.buf.byteLength;
         var applied = true;
         try {
-          var text = isText ? msg.text : new TextDecoder("utf-8").decode(msg.buf);
+          var text = isText ? msg.text : decodeUTF8(msg.buf);
           rec.ctx.setSignalsJSON(text, msg.changedOnly === true);
         } catch (error) {
           applied = false;

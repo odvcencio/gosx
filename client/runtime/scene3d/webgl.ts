@@ -561,6 +561,9 @@
     "",
     // Resolve per-pixel normal via TBN matrix.
     "    vec3 N = normalize(v_normal);",
+    "    if (!gl_FrontFacing) {",
+    "        N = -N;",
+    "    }",
     "    if (u_hasNormalMap) {",
     "        vec3 T = normalize(v_tangent);",
     "        vec3 B = normalize(v_bitangent);",
@@ -1420,7 +1423,7 @@
     if (!instanced) return h;
     for (var im = 0; im < instanced.length; im++) {
       var ic = instanced[im];
-      if (!ic || !ic.castShadow || ic.viewCulled) continue;
+      if (!ic || !ic.castShadow || (ic.shadowCulled !== undefined ? ic.shadowCulled : ic.viewCulled)) continue;
       var icount = sceneNumber(ic.instanceCount, sceneNumber(ic.count, 0));
       var itf = ic._cachedTransforms || ic.transforms;
       h += icount * 19.0 + im * 23.0;
@@ -1467,7 +1470,7 @@
     var casterCount = 0;
     for (var j = 0; j < meshObjects.length; j++) {
       var o = meshObjects[j];
-      if (!o || !o.castShadow || o.viewCulled) continue;
+      if (!o || !o.castShadow || (o.shadowCulled !== undefined ? o.shadowCulled : o.viewCulled)) continue;
       h += (o.vertexOffset || 0) + (o.vertexCount || 0)
          + (o.depthNear || 0) + (o.depthFar || 0);
       if (o.retainedGeometry && o.modelMatrix) {
@@ -1567,7 +1570,7 @@
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || obj.viewCulled) continue;
+      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled)) continue;
       if (!obj.castShadow) continue;
       if (objectIsSkinned(obj) && drawSceneSkinnedShadowCaster(gl, shadowState, obj, lightMatrix, shadowProgram)) continue;
       if (typeof drawInstancedCaster === "function" && drawInstancedCaster(obj, lightMatrix)) continue;
@@ -9903,7 +9906,7 @@
       let complete = true, bound = false;
       for (let i = 0; i < meshes.length; i++) {
         const mesh = meshes[i];
-        if (!mesh || !mesh.castShadow || mesh.viewCulled || !mesh.transforms || rigidShadowProgramFailed) continue;
+        if (!mesh || !mesh.castShadow || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) || !mesh.transforms || rigidShadowProgramFailed) continue;
         let instanceCount = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0));
         if (instanceCount <= 0) continue;
         const geom = getInstancedGeometry(mesh);
@@ -11328,6 +11331,6 @@
   function sceneWebGLSetDefaultSelenaAttr(gl, loc, n) { if (n === "uv") gl.vertexAttrib2f(loc, 0, 0); else if (n === "tangent") gl.vertexAttrib4f(loc, 1, 0, 0, 1); else gl.vertexAttrib3f(loc, 0, 0, n === "normal" ? 1 : 0); }
   function sceneWebGLDrawSelenaTriangles(gl, mat, ref, idx, cnt) { var rc = Boolean(mat && mat.doubleSided && gl.isEnabled(gl.CULL_FACE)); if (rc) gl.disable(gl.CULL_FACE); sceneWebGLBeginReflectedFrontFace(gl, ref); if (idx > 0) gl.drawElements(gl.TRIANGLES, idx, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, cnt); sceneWebGLEndReflectedFrontFace(gl, ref); if (rc) gl.enable(gl.CULL_FACE); }
   function sceneWebGLCachedUniformLocation(gl, p, n) { var l = p._customUniformLocs || (p._customUniformLocs = Object.create(null)); return n in l ? l[n] : (l[n] = gl.getUniformLocation(p.program, n)); }
-  function sceneWebGLSyncElioGraphs(gl, owner, bundle, cam, tc, time, disposeOnly) { var bag = tc ? (tc._gosxElioExports = Object.create(null)) : null, api = window.__gosx_elio_graph; if (disposeOnly || !api?.syncSceneGraphs) { api?.syncSceneGraphs?.(owner, null, "webgl2", null, null, true); return; } if (bag) Object.assign(bag, api.syncSceneGraphs(owner, bundle?.computeGraphs, "webgl2", { gl: gl, caps: typeof sceneWaterGLFloatCaps !== "undefined" ? sceneWaterGLFloatCaps : null, textureCache: tc }, { time: time, camera: cam }) || {}, owner?.fft?.exports?.() ? { ocean: owner.fft.exports() } : {}); }
+  function sceneWebGLSyncElioGraphs(gl, owner, bundle, cam, tc, time, disposeOnly) { var bag = tc ? (tc._gosxElioExports = Object.create(null)) : null, api = window.__gosx_elio_graph; if (disposeOnly || !api?.syncSceneGraphs) { if (owner) owner._gosxElioLastTime = null; api?.syncSceneGraphs?.(owner, null, "webgl2", null, null, true); return; } var prev = owner && owner._gosxElioLastTime, clock = typeof prev === "number" ? Math.max(0, time - prev) : 0, dt = Math.min(0.25, clock); if (owner) owner._gosxElioLastTime = time; var nodePose = function(id: any) { var reg = window.__gosx_scene3d_node_poses; return reg && reg[id] ? reg[id] : null; }; if (bag) Object.assign(bag, api.syncSceneGraphs(owner, bundle?.computeGraphs, "webgl2", { gl: gl, caps: typeof sceneWaterGLFloatCaps !== "undefined" ? sceneWaterGLFloatCaps : null, textureCache: tc, nodePose: nodePose }, { time: time, dt: dt, accumulateDt: clock, cameraX: cam ? Number(cam.x) || 0 : 0, cameraY: cam ? Number(cam.y) || 0 : 0, cameraZ: cam ? Number(cam.z) || 0 : 0, nodePose: nodePose }) || {}, owner?.fft?.exports?.() ? { ocean: owner.fft.exports() } : {}); }
   function sceneWebGLBindElioUrl(gl, unit, samplerLoc, hasLoc, url, tc, ph) { var trimmed = typeof url === "string" ? url.trim() : "", parts = trimmed.startsWith("gosx:elio:") ? trimmed.slice(10).split(":") : trimmed.startsWith("elio:") ? trimmed.slice(5).split(":") : null; if (!parts || parts.length < 2) return false; var exp = tc?._gosxElioExports?.[parts[0]]?.[parts.slice(1).join(":")]; if (hasLoc != null) gl.uniform1i(hasLoc, exp && exp.tex ? 1 : 0); scenePBRBindTexture(gl, unit, (exp && exp.tex) || ph, gl.TEXTURE_2D); if (samplerLoc != null) gl.uniform1i(samplerLoc, unit); return true; }
   function sceneWebGLBindElioTexture(gl, unit, loc, mat, tex, tc, ph) { var n = tex && tex.name, val = typeof sceneSelenaMaterialValue === "function" ? sceneSelenaMaterialValue(mat, n) : (mat?.customUniforms?.[n] ?? mat?.[n]), raw = typeof val === "string" ? val : val && (val.resource || val.ref || val.sceneResource); return sceneWebGLBindElioUrl(gl, unit, loc, null, raw, tc, ph); }

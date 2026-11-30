@@ -2788,6 +2788,7 @@
         maskOpaque,
       ),
       wireframe: sceneBool(Object.prototype.hasOwnProperty.call(item, "wireframe") ? item.wireframe : current.wireframe, false),
+      doubleSided: Object.prototype.hasOwnProperty.call(item, "doubleSided") ? sceneBool(item.doubleSided, false) : current.doubleSided,
       lineDash: sceneBool(Object.prototype.hasOwnProperty.call(item, "lineDash") ? item.lineDash : current.lineDash, false),
       dashSize: sceneFallbackNumber(item, current, "dashSize", 0),
       gapSize: sceneFallbackNumber(item, current, "gapSize", 0),
@@ -3671,7 +3672,7 @@
       shaderSourceFiles: sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : object.shaderSourceFiles,
       variantKey: material.variantKey || object.variantKey,
     });
-    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat sheen transmission iridescence anisotropy thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe depthWrite lineDash dashSize gapSize".split(" ")) {
+    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat sheen transmission iridescence anisotropy thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ")) {
       if (material[key] != null) resolved[key] = material[key];
     }
     return resolved;
@@ -7817,6 +7818,7 @@
           depthFar: depth.far,
           depthCenter: depth.center,
           viewCulled: Boolean(object.viewCulled) || sceneBoundsViewCulled(bounds, camera, object),
+          shadowCulled: Boolean(object.viewCulled),
           doubleSided: Boolean(object.doubleSided),
           skin: null,
           vertices,
@@ -8051,6 +8053,7 @@
       depthFar: depth.far,
       depthCenter: depth.center,
       viewCulled: Boolean(object.viewCulled) || sceneBoundsViewCulled(bounds, camera, object),
+      shadowCulled: Boolean(object.viewCulled),
       doubleSided: Boolean(object.doubleSided),
       skin: object.skin,
       vertices: vertices,

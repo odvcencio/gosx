@@ -1852,6 +1852,7 @@
 
   var WGSL_PBR_FRAGMENT = [
     "var<private> gosxSpecularRadiance: vec3f;",
+    "var<private> gosxFrontFacing: bool = true;",
     WGSL_COMMON_CONSTANTS,
     WGSL_ENCODE_SRGB,
     "",
@@ -2033,6 +2034,9 @@
     "",
     // Resolve per-pixel normal via TBN matrix.
     "    var N = normalize(in.normal);",
+    "    if (!gosxFrontFacing) {",
+    "        N = -N;",
+    "    }",
     "    if (material.hasNormalMap != 0u) {",
     "        let T = normalize(in.tangent);",
     "        let B = normalize(in.bitangent);",
@@ -2264,6 +2268,12 @@
     "struct GosxSpecularOutput { @location(0) color: vec4f, @location(1) specular: vec4f };",
     "@fragment fn fragmentMainSpecular(in: VertexOutput) -> GosxSpecularOutput {",
     "  let color = gosxPBRColor(in); return GosxSpecularOutput(color, vec4f(max(gosxSpecularRadiance, vec3f(0)), color.a));",
+    "}",
+    "@fragment fn fragmentMainDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {",
+    "  gosxFrontFacing = frontFacing; return gosxPBRColor( in );",
+    "}",
+    "@fragment fn fragmentMainSpecularDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxSpecularOutput {",
+    "  gosxFrontFacing = frontFacing; let color = gosxPBRColor( in ); return GosxSpecularOutput(color, vec4f(max(gosxSpecularRadiance, vec3f(0)), color.a));",
     "}",
   ].join("\n");
 
@@ -3348,21 +3358,89 @@
     wgpuStartTextureLoad(device, record);
     return record;
   }
+  var _wgpuHalfF32 = new Float32Array(1);
+  var _wgpuHalfU32 = new Uint32Array(_wgpuHalfF32.buffer);
+  function wgpuFloatToHalf(value: number): number {
+    var v = Number.isFinite(value) && value > 0 ? value : 0;
+    _wgpuHalfF32[0] = v;
+    var bits = _wgpuHalfU32[0];
+    var exp = ((bits >>> 23) & 0xff) - 127;
+    if (exp > 15) return 0x7bff;
+    if (exp < -24) return 0;
+    var mant = bits & 0x7fffff;
+    if (exp < -14) return ((mant | 0x800000) >>> (12 - exp));
+    return ((exp + 15) << 10) | (mant >>> 13);
+  }
+  function wgpuHDRHalfPixels(parsed: any) {
+    var width = Math.max(1, Math.floor(sceneNumber(parsed && parsed.width, 1)));
+    var height = Math.max(1, Math.floor(sceneNumber(parsed && parsed.height, 1)));
+    var src = parsed && parsed.data, out = new Uint16Array(width * height * 4);
+    for (var i = 0, j = 0; i < width * height; i++, j += 3) {
+      out[i * 4] = wgpuFloatToHalf(src ? src[j] : 0);
+      out[i * 4 + 1] = wgpuFloatToHalf(src ? src[j + 1] : 0);
+      out[i * 4 + 2] = wgpuFloatToHalf(src ? src[j + 2] : 0);
+      out[i * 4 + 3] = 0x3c00;
+    }
+    return { width: width, height: height, data: out };
+  }
+  function wgpuLooksHDR(url: any): boolean {
+    var key = typeof url === "string" ? url.trim().toLowerCase() : "";
+    return key.endsWith(".hdr") || key.indexOf(".hdr?") >= 0 || key.indexOf(".hdr#") >= 0;
+  }
+  function wgpuFailTextureRecord(record: any, message?: string) {
+    record.failed = true;
+    record.pending = false;
+    if (message) record.error = message;
+    wgpuNotifyTextureSettled(record);
+  }
+  function wgpuLoadHDRTexture(device: any, record: any): boolean {
+    var key = record.src;
+    if (record.descriptor.view === "cube" || !wgpuLooksHDR(key)) return false;
+    var parseHDR = typeof sceneParseRadianceHDR === "function" ? sceneParseRadianceHDR : (typeof window !== "undefined" ? (window as any).__gosx_scene3d_resource_api?.parseRadianceHDR : null);
+    if (typeof fetch !== "function" || typeof parseHDR !== "function") { wgpuFailTextureRecord(record, "HDR loader unavailable"); return true; }
+    fetch(key).then(function(response: any) {
+      if (!response || response.ok === false) throw new Error("failed to fetch HDR texture");
+      return response.arrayBuffer();
+    }).then(async function(buffer: ArrayBuffer) {
+      if (wgpuTextureRecordDisposed(record)) return;
+      var half = wgpuHDRHalfPixels(parseHDR(buffer));
+      var levels = Math.floor(Math.log2(Math.max(1, half.width, half.height))) + 1;
+      var tex = device.createTexture({
+        size: [half.width, half.height, 1], format: "rgba16float", mipLevelCount: levels,
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      try {
+        device.queue.writeTexture({ texture: tex }, half.data, { bytesPerRow: half.width * 8, rowsPerImage: half.height }, [half.width, half.height, 1]);
+        await wgpuGenerateTextureMips(device, tex, "rgba16float", levels);
+        if (wgpuTextureRecordDisposed(record)) { tex.destroy(); return; }
+        record.texture.destroy();
+        record.texture = tex; record.view = tex.createView(); record.levels = levels;
+        record.colorSpace = "linear"; record.hdr = true; record.loaded = true; record.pending = false;
+        wgpuNotifyTextureSettled(record);
+      } catch (err) { tex.destroy(); throw err; }
+    }).catch(function(err: any) {
+      if (!wgpuTextureRecordDisposed(record)) wgpuFailTextureRecord(record, String(err?.message || err));
+    });
+    return true;
+  }
+  function wgpuStartKTX2Load(device: any, record: any): boolean {
+    var descriptor = record.descriptor, key = record.src, ktx2 = wgpuKTX2API();
+    if (!wgpuIsKTX2URL(key) || !ktx2) return false;
+    if (descriptor.view !== "cube" && descriptor.colorSpace === "linear" && record.generation?.textureRefinements &&
+        device.features?.has("texture-compression-bc") &&
+        wgpuIsKTX2URL(descriptor.previewURI) && wgpuIsKTX2URL(descriptor.refinementURI)) {
+      void wgpuLoadMipStream(device, ktx2, record);
+      return true;
+    }
+    wgpuUploadKTX2Texture(device, key, record);
+    return true;
+  }
   function wgpuStartTextureLoad(device, record) {
     var descriptor = record.descriptor, key = record.src;
     var cube = descriptor.view === "cube";
+    if (wgpuLoadHDRTexture(device, record)) return record;
     // KTX2 uploads supplied mips through its decoder, outside the Image path.
-    const ktx2 = wgpuKTX2API();
-    if (wgpuIsKTX2URL(key) && ktx2) {
-      if (!cube && descriptor.colorSpace === "linear" && record.generation?.textureRefinements &&
-          device.features?.has("texture-compression-bc") &&
-          wgpuIsKTX2URL(descriptor.previewURI) && wgpuIsKTX2URL(descriptor.refinementURI)) {
-        void wgpuLoadMipStream(device, ktx2, record);
-        return record;
-      }
-      wgpuUploadKTX2Texture(device, key, record);
-      return record;
-    }
+    if (wgpuStartKTX2Load(device, record)) return record;
     if (cube) {
       record.failed = true;
       record.pending = false;
@@ -3768,10 +3846,22 @@
     }
     return undefined; // opaque -- no blending
   }
+  function wgpuPBRCullMode(blendMode: any, targetFormat: any): any {
+    var ds = typeof targetFormat === "object" && targetFormat && targetFormat.doubleSided === true;
+    return blendMode === "opaque" && !ds ? "back" : "none";
+  }
+  function wgpuPBRFragmentStage(fragmentModule: any, targetFormat: any, blendMode: any, cullMode: any) {
+    var frag = sceneWebGPUColorFragment(fragmentModule, targetFormat, wgpuBlendState(blendMode));
+    if (cullMode === "none" && typeof targetFormat === "object" && targetFormat && targetFormat.pbrShader) {
+      frag.entryPoint = frag.entryPoint + "DoubleSided";
+    }
+    return frag;
+  }
   // The sample-count sign carries the determinant-selected front face while
   // its magnitude remains the actual MSAA count. This keeps the governed
   // factory signature at eight parameters without an allocation per variant.
   function wgpuCreatePBRPipeline(device, pipelineLayout, vertexModule, fragmentModule, blendMode, depthWrite, targetFormat, signedSampleCount) {
+    var cullMode = wgpuPBRCullMode(blendMode, targetFormat);
     return wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-pbr-" + blendMode,
       layout: pipelineLayout,
@@ -3780,8 +3870,8 @@
         entryPoint: "vertexMain",
         buffers: vertexModule.gosxVertexLayout || WGPU_PBR_VERTEX_LAYOUT,
       },
-      fragment: sceneWebGPUColorFragment(fragmentModule, targetFormat, wgpuBlendState(blendMode)),
-      primitive: { topology: "triangle-list", cullMode: "none", frontFace: signedSampleCount < 0 ? "cw" : "ccw" },
+      fragment: wgpuPBRFragmentStage(fragmentModule, targetFormat, blendMode, cullMode),
+      primitive: { topology: "triangle-list", cullMode: cullMode, frontFace: signedSampleCount < 0 ? "cw" : "ccw" },
       multisample: { count: Math.max(1, Math.floor(Math.abs(signedSampleCount) || 1)) },
       depthStencil: {
         format: "depth24plus",
@@ -3791,6 +3881,7 @@
     });
   }
   function wgpuCreatePBRInstancedPipeline(device, pipelineLayout, vertexModule, fragmentModule, blendMode, depthWrite, targetFormat, sampleCount) {
+    var cullMode = wgpuPBRCullMode(blendMode, targetFormat);
     return wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-pbr-instanced-" + blendMode,
       layout: pipelineLayout,
@@ -3799,8 +3890,8 @@
         entryPoint: "vertexMain",
         buffers: WGPU_PBR_INSTANCED_VERTEX_LAYOUT,
       },
-      fragment: sceneWebGPUColorFragment(fragmentModule, targetFormat, wgpuBlendState(blendMode)),
-      primitive: { topology: "triangle-list", cullMode: "none" },
+      fragment: wgpuPBRFragmentStage(fragmentModule, targetFormat, blendMode, cullMode),
+      primitive: { topology: "triangle-list", cullMode: cullMode },
       multisample: { count: Math.max(1, Math.floor(sampleCount || 1)) },
       depthStencil: {
         format: "depth24plus",
@@ -3814,6 +3905,7 @@
   // module is used — no per-instance color from vertex; fragment reads the
   // per-material uniform. Shadow pipeline is NOT added (shadows stay draw-all).
   function wgpuCreatePBRInstancedCullPipeline(device, pipelineLayout, vertexModule, fragmentModule, blendMode, depthWrite, targetFormat, sampleCount) {
+    var cullMode = wgpuPBRCullMode(blendMode, targetFormat);
     return wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-pbr-instanced-cull-" + blendMode,
       layout: pipelineLayout,
@@ -3822,8 +3914,8 @@
         entryPoint: "vertexMain",
         buffers: WGPU_PBR_INSTANCED_CULL_VERTEX_LAYOUT,
       },
-      fragment: sceneWebGPUColorFragment(fragmentModule, targetFormat, wgpuBlendState(blendMode)),
-      primitive: { topology: "triangle-list", cullMode: "none" },
+      fragment: wgpuPBRFragmentStage(fragmentModule, targetFormat, blendMode, cullMode),
+      primitive: { topology: "triangle-list", cullMode: cullMode },
       multisample: { count: Math.max(1, Math.floor(sampleCount || 1)) },
       depthStencil: {
         format: "depth24plus",
@@ -6622,6 +6714,14 @@
   // (detail === true) or a Selena surface variant (an object). These helpers
   // keep that choice out of the renderer closure.
   function wgpuInstancedSurface(variant: any) { return variant && variant !== true ? variant : null; }
+  function wgpuPBRTarget(target: any, doubleSided: boolean) {
+    return {
+      format: typeof target === "string" ? target : target.format,
+      specular: typeof target !== "string" && !!target.specular,
+      doubleSided: Boolean(doubleSided),
+      pbrShader: true,
+    };
+  }
   function wgpuInstancedPipelineParts(detail: any, plainLayout: any, detailResources: any, pbrFragment: any, base = "pbr-instanced") {
     const surface = wgpuInstancedSurface(detail);
     if (surface) return { name: surface.key + ":" + base, layout: surface.pipelineLayout, fragment: surface.fragment };
@@ -8534,9 +8634,12 @@
     return stats;
   }
   function wgpuSyncElioSceneGraphs(s: any, encoder: any, bundle: any, cam: any, time: number, frameMeta: any, selenaState: any, disposeOnly: boolean) {
-    if (disposeOnly) { window.__gosx_elio_graph?.syncSceneGraphs?.(s.oceanResources, null, "webgpu", null, null, true); if (selenaState) selenaState.elioExports = null; return; }
+    if (disposeOnly) { if (s.oceanResources) s.oceanResources._gosxElioLastTime = null; window.__gosx_elio_graph?.syncSceneGraphs?.(s.oceanResources, null, "webgpu", null, null, true); if (selenaState) selenaState.elioExports = null; return; }
     window.__gosx_scene3d_ocean_fft_api?.frame(s.oceanResources, { device: s.device, encoder: encoder, environment: bundle.environment, camera: cam, time: time, tier: frameMeta?.oceanTier, create: wgpuCreateValidatedPipeline, validation: wgpuPipelineValidation, guard: s.pipelineGuard });
-    const custom = window.__gosx_elio_graph?.syncSceneGraphs?.(s.oceanResources, bundle.computeGraphs, "webgpu", { device: s.device, create: wgpuCreateValidatedPipeline, validation: wgpuPipelineValidation, guard: s.pipelineGuard }, { encoder: encoder, time: time });
+    const prev = s.oceanResources && s.oceanResources._gosxElioLastTime, clock = typeof prev === "number" ? Math.max(0, time - prev) : 0, dt = Math.min(0.25, clock);
+    if (s.oceanResources) s.oceanResources._gosxElioLastTime = time;
+    const nodePose = function(id: string) { const reg = (window as any).__gosx_scene3d_node_poses; return reg && reg[id] ? reg[id] : null; };
+    const custom = window.__gosx_elio_graph?.syncSceneGraphs?.(s.oceanResources, bundle.computeGraphs, "webgpu", { device: s.device, create: wgpuCreateValidatedPipeline, validation: wgpuPipelineValidation, guard: s.pipelineGuard, nodePose: nodePose }, { encoder: encoder, time: time, dt: dt, accumulateDt: clock, cameraX: cam ? Number(cam.x) || 0 : 0, cameraY: cam ? Number(cam.y) || 0 : 0, cameraZ: cam ? Number(cam.z) || 0 : 0, nodePose: nodePose });
     selenaState.elioExports = Object.assign(Object.create(null), custom || {}, s.oceanResources?.fft?.exports?.() ? { ocean: s.oceanResources.fft.exports() } : {});
   }
   function wgpuCloneRenderPassDescriptor(d: any) { return Object.assign({}, d, { colorAttachments: d.colorAttachments.map(function(c: any) { return Object.assign({}, c); }), depthStencilAttachment: Object.assign({}, d.depthStencilAttachment) }); }

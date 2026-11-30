@@ -1851,29 +1851,33 @@
   // PBR variant: true for detail, a Selena surface variant, else false.
   function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any) { return material && material.detail ? true : sceneWebGPUSelenaSurfaceVariant(device, pipeState.selenaSurfaces, material, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT) || false; }
 
-  function getPBRPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, frontFace: any, detail: any = false, uv1: any = "") {
+  function wgpuObjectIsDoubleSided(obj: any, mat: any): boolean {
+    return Boolean((obj && (obj.doubleSided || obj.kind === "sprite")) || (mat && (mat.doubleSided || mat.kind === "sprite")));
+  }
+
+  function getPBRPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, frontFace: any, detail: any = false, uv1: any = "", doubleSided: boolean = false) {
     var reflected = frontFace === "cw", variant = detail === true ? pipeState.detailResources : detail || null, kind = sceneWebGPUPipelineKind(reflected, "pbr");
-    var key = pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var key = pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null; var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule, variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, depthWrite, sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount);
+    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null; var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule, variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
 
   // detail: true for the detail variant, a Selena surface variant object, or false.
-  function getPBRInstancedPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false) {
+  function getPBRInstancedPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false, doubleSided: boolean = false) {
     var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); });
-    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name, blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, depthWrite, sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
 
-  function getPBRInstancedCullPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false) {
-    var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull"), key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name, blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+  function getPBRInstancedCullPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false, doubleSided: boolean = false) {
+    var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull"), key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, depthWrite, sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -2198,7 +2202,7 @@
     var casterDraws = 0;
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || obj.viewCulled) continue;
+      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled)) continue;
       if (!obj.castShadow) continue;
       if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0) continue;
       if (obj._crowdBatch === true || obj._crowdSkin) continue;
@@ -2254,6 +2258,27 @@
     return casterDraws;
   }
 
+  function webGPUBindPBRObjectAttribute(meshState: any, device: any, pass: any, pbrBuffers: any, attr: any, obj: any, offset: any, count: any) {
+    if (webGPUObjectIsSkinned(obj)) return webGPUBindElioSelenaAttribute(meshState, device, pass, obj, attr, count);
+    if (obj.retainedGeometry && obj.directVertices) return webGPUBindRetainedMeshAttribute(meshState, device, pass, attr.slot, obj, attr.source === "custom" ? "custom:" + attr.name : attr.source, attr.components);
+    var computedRecord = webGPUObjectComputedMorphDrawRecord(obj);
+    if (attr.source === "positions") {
+      if (computedRecord && webGPUBindComputedMorphBuffer(pass, attr.slot, computedRecord.positionBuffer, count, 3)) return true;
+      return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.positions, offset, count);
+    }
+    if (attr.source === "normals") {
+      if (computedRecord && webGPUBindComputedMorphBuffer(pass, attr.slot, computedRecord.normalBuffer, count, 3)) return true;
+      return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.normals, offset, count);
+    }
+    if (attr.source === "uvs") return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.uvs, offset, count);
+    if (attr.source === "tangents") {
+      if (computedRecord && webGPUBindComputedMorphBuffer(pass, attr.slot, computedRecord.tangentBuffer, count, 4)) return true;
+      return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.tangents, offset, count);
+    }
+    if (attr.source === "custom") return webGPUBindRetainedMeshAttribute(meshState, device, pass, attr.slot, obj, "custom:" + attr.name, attr.components);
+    return false;
+  }
+
   function drawPBRObjects(drawState: any, device: any, pass: any, objectList: any, bundle: any, materials: any, frameBindGroup: any, blendMode: any, depthWrite: any, pbrBuffers: any, stats: any, frameRequest = null) {
     var lastMaterialIndex = -1;
     var lastReceiveShadow = null;
@@ -2262,41 +2287,15 @@
     var currentPipelineKind = "";
     var objectDepthWrite = depthWrite, worldBuffersBound = false;
     function bindMeshAttribute(attr, obj, offset, count) {
-      if (webGPUObjectIsSkinned(obj)) return webGPUBindElioSelenaAttribute(drawState.meshState, device, pass, obj, attr, count);
-      // Retained geometry keeps its own buffers; it is not in the world-baked
-      // pbrBuffers that vertexOffset indexes. Fail closed on a missing stream.
-      if (obj.retainedGeometry && obj.directVertices) return webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, attr.slot, obj, attr.source === "custom" ? "custom:" + attr.name : attr.source, attr.components);
-      var computedRecord = webGPUObjectComputedMorphDrawRecord(obj);
-      if (attr.source === "positions") {
-        if (computedRecord && webGPUBindComputedMorphBuffer(pass, attr.slot, computedRecord.positionBuffer, count, 3)) return true;
-        return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.positions, offset, count);
-      }
-      if (attr.source === "normals") {
-        if (computedRecord && webGPUBindComputedMorphBuffer(pass, attr.slot, computedRecord.normalBuffer, count, 3)) return true;
-        return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.normals, offset, count);
-      }
-      if (attr.source === "uvs") {
-        return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.uvs, offset, count);
-      }
-      if (attr.source === "tangents") {
-        if (computedRecord && webGPUBindComputedMorphBuffer(pass, attr.slot, computedRecord.tangentBuffer, count, 4)) return true;
-        return webGPUBindSceneMeshVertexBuffer(pass, attr.slot, pbrBuffers && pbrBuffers.tangents, offset, count);
-      }
-      // Custom attribute stream: bind fail-closed from the retained direct
-      // vertex data under its "custom:<name>" key. Any failure returns false
-      // so the caller skips the draw instead of binding a stale slot.
-      if (attr.source === "custom") {
-        return webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, attr.slot, obj, "custom:" + attr.name, attr.components);
-      }
-      return false;
+      return webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, attr, obj, offset, count);
     }
     function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "") {
-      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant;
+      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(obj, material);
       var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
-      kind += ":" + objectDepthWrite + uv1;
+      kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
       if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
       if (currentPipelineKind === kind) return;
-      pass.setPipeline(wgpuRequirePipeline(getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1)));
+      pass.setPipeline(wgpuRequirePipeline(ds ? getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1, true) : getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1)));
       pass.setBindGroup(0, frameBindGroup);
       currentPipelineKind = kind;
       lastMaterialIndex = -1;
@@ -2635,11 +2634,12 @@
       var cullRecord = instancedMeshUsesCull(mesh) ? drawState.instancedCullSystems.get(meshId) : null;
       var cullSys = cullRecord && cullRecord.system;
 
+      var meshDS = wgpuObjectIsDoubleSided(mesh, mat);
       if (wgpuInstancedCullReady(cullSys, surface)) {
         // GPU-culled path: slot 4 = outputBuf (80B InstanceRecord, cull layout).
         // Use the cull pipeline (loc 8 = pickData vec4u) instead of the
         // standard pipeline (loc 8 = instanceColor vec4f).
-        pass.setPipeline(wgpuRequirePipeline(getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
+        pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant, true) : getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
         pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
         pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
@@ -2648,7 +2648,7 @@
         pass.drawIndirect(cullSys.drawArgsBuf, 0);
       } else {
         // Draw-all path (not-ready, no kernel, or capability absent).
-        pass.setPipeline(wgpuRequirePipeline(getPBRInstancedPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
+        pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant, true) : getPBRInstancedPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
         pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
         pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
@@ -2665,7 +2665,7 @@
     var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
     for (var i = 0; i < meshes.length; i++) {
       var mesh = meshes[i];
-      if (!mesh || mesh.viewCulled) continue;
+      if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled)) continue;
       var count = instancedMeshCount(mesh);
       var transforms = instancedMeshTransformData(drawState, device, mesh, count);
       if (!transforms) continue;
@@ -2679,7 +2679,7 @@
     var drew = false;
     for (var i = 0; i < meshes.length; i++) {
       var mesh = meshes[i];
-      if (!mesh || mesh.viewCulled || !mesh.castShadow) continue;
+      if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) || !mesh.castShadow) continue;
       if (webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot)) { drew = false; continue; }
       var instanceCount = instancedMeshCount(mesh);
       var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
@@ -4312,9 +4312,10 @@
   function startInit() { /* no-op: device already initialized */ }
   function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) prepareBundlePipelines(s, device, warmup, warmup.prepared, [], false); // Props.ShaderWarmup variants (pipeline-warmup.ts)
     var materials = bundle.materials || [];
+    var isDS = function(o: any, m: any) { return Boolean((o && (o.doubleSided || o.kind === "sprite")) || (m && (m.doubleSided || m.kind === "sprite"))); };
     var instancedVariants = (bundle.instancedMeshes || []).map(function(mesh: any) {
       var material = instancedMeshMaterial(mesh, materials), blend = scenePBRObjectRenderPass(mesh, material);
-      return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), instancedMeshUsesCull(mesh)].join(":");
+      return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), instancedMeshUsesCull(mesh), isDS(mesh, material)].join(":");
     }).sort().join(",");
     var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, instancedVariants, (bundle.instancedMeshes || []).length, (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
     if (key && key === s.preparedPipelineKey) return;
@@ -4325,23 +4326,9 @@
     for (var blend of ["opaque", "alpha", "additive"]) {
       var objects = passes[blend] || [];
       var depth = blend === "opaque";
-      for (var object of objects) {
-        var material = materials[object.materialIndex];
-        var reflected = sceneWebGPUObjectReflected(object);
-        if (!getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(s.pipeState, s.selenaState, device, m, b, d, o); }, object, material, blend, depth)) getPBRPipeline(s.pipeState, device, blend, sceneTransmissionDepthWrite(object, material, depth), reflected ? "cw" : "ccw", pbrVariant(s.pipeState, s.gpuRes, device, material));
-        if (shadows && object.castShadow) getShadowPipeline(s.pipeState, device, reflected);
-        if (webGPUObjectIsSkinned(object)) ensureElioSkinPipeline(s.pipeState, s.meshState, device);
-        if (object.computedMorph) ensureComputedMorphPipeline(s.pipeState, s.meshState, device);
-      }
+      for (var object of objects) prepareBundleMeshPipeline(s, device, object, materials[object.materialIndex], blend, depth, shadows);
     }
-    for (var mesh of bundle.instancedMeshes || []) {
-      var material = instancedMeshMaterial(mesh, materials);
-      var meshBlend = scenePBRObjectRenderPass(mesh, material);
-      var meshDepth = sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque"), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
-      getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
-      if (instancedMeshUsesCull(mesh)) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
-      if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
-    }
+    for (var mesh of bundle.instancedMeshes || []) prepareBundleInstancedPipeline(s, device, mesh, materials, shadows);
     if (bundle.waterSystems && bundle.waterSystems.length) ensureWaterPipelines(s.waterState, s.pipeState, device);
     if (post) {
       if (!s.postProcessor) s.postProcessor = wgpuCreatePostProcessor(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
@@ -4351,6 +4338,30 @@
     }
     s.initialPipelinesPrepared = true;
     s.preparedPipelineKey = key;
+  }
+  function prepareBundleMeshPipeline(s: any, device: any, object: any, material: any, blend: string, depth: boolean, shadows: boolean) {
+    var reflected = sceneWebGPUObjectReflected(object);
+    if (!getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(s.pipeState, s.selenaState, device, m, b, d, o); }, object, material, blend, depth)) {
+      var ds = Boolean((object && (object.doubleSided || object.kind === "sprite")) || (material && (material.doubleSided || material.kind === "sprite")));
+      var objDepth = sceneTransmissionDepthWrite(object, material, depth), objVar = pbrVariant(s.pipeState, s.gpuRes, device, material);
+      if (ds) getPBRPipeline(s.pipeState, device, blend, objDepth, reflected ? "cw" : "ccw", objVar, "", true);
+      else getPBRPipeline(s.pipeState, device, blend, objDepth, reflected ? "cw" : "ccw", objVar);
+    }
+    if (shadows && object.castShadow) getShadowPipeline(s.pipeState, device, reflected);
+    if (webGPUObjectIsSkinned(object)) ensureElioSkinPipeline(s.pipeState, s.meshState, device);
+    if (object.computedMorph) ensureComputedMorphPipeline(s.pipeState, s.meshState, device);
+  }
+  function prepareBundleInstancedPipeline(s: any, device: any, mesh: any, materials: any, shadows: boolean) {
+    var material = instancedMeshMaterial(mesh, materials), meshBlend = scenePBRObjectRenderPass(mesh, material);
+    var meshDepth = sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque"), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
+    var meshDS = Boolean((mesh && (mesh.doubleSided || mesh.kind === "sprite")) || (material && (material.doubleSided || material.kind === "sprite")));
+    if (meshDS) getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, true);
+    else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
+    if (instancedMeshUsesCull(mesh)) {
+      if (meshDS) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, true);
+      else getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
+    }
+    if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
   }
   function supportsBundle(bundle) {
     if (webGPUUnsupportedLineStyles(bundle)) {

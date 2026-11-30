@@ -125,25 +125,22 @@ for (const [backend, draws] of backends) {
 }
 
 for (const [backend, draws] of backends) {
-  test(`${backend}: a mesh caster past the far plane is culled and does not draw today`, async () => {
+  test(`${backend}: a mesh caster past the far plane is view-culled yet still casts shadows`, async () => {
     const reference = await draws("mesh", [IN_VIEW, IN_VIEW_TOO]);
-    const alone = await draws("mesh", [IN_VIEW]);
     const far = await draws("mesh", [IN_VIEW, PAST_FAR]);
     assert.deepEqual(far.culled, ["m1"], "the cull marks the caster past the far plane");
-    assert.equal(far.draws, alone.draws, "the culled caster adds no shadow draw");
-    assert.ok(far.draws < reference.draws, "so it draws fewer casters than a caster in view");
+    assert.equal(far.draws, reference.draws, "the camera-culled caster still draws into the shadow map");
   });
 
-  test(`${backend}: an instanced caster past the far plane draws today (instanced casters are not view-culled)`, async () => {
+  test(`${backend}: an instanced caster past the far plane draws (instanced casters are not view-culled)`, async () => {
     const reference = await draws("instanced", [IN_VIEW, IN_VIEW_TOO]);
     const far = await draws("instanced", [IN_VIEW, PAST_FAR]);
     assert.equal(far.draws, reference.draws);
   });
 
   // A caster past the far plane can cast a shadow that falls into view (the sun is low, the caster tall).
-  // The shadow pass skips it today, so that shadow is missing. Row 4 of the scene3d roadmap is the landing
-  // that decides what to draw; until it lands this test fails, and node reports it as a todo.
-  test(`${backend}: a mesh caster past the far plane whose shadow falls into view draws`, { todo: "roadmap row 4" }, async () => {
+  // Shadow pass eligibility is separated from camera-far culling, so both backends draw it.
+  test(`${backend}: a mesh caster past the far plane whose shadow falls into view draws`, async () => {
     const reference = await draws("mesh", [IN_VIEW, IN_VIEW_TOO]);
     const far = await draws("mesh", [IN_VIEW, PAST_FAR]);
     assert.equal(far.draws, reference.draws);
