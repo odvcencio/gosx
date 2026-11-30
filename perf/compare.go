@@ -135,6 +135,8 @@ func CompareReports(baseline, candidate *Report) Comparison {
 
 	// Scene frame stats if both reports have them.
 	addRecorded("first_frame", "Scene first frame", "ms", LowerBetter)
+	addRecorded("scene_first_complete_frame_ms", "Scene first complete frame", "ms", LowerBetter)
+	addRecorded("scene_failed_resources", "Scene failed resources", "", LowerBetter)
 	addRecorded("p50", "Scene p50", "ms", LowerBetter)
 	addRecorded("p95", "Scene p95", "ms", LowerBetter)
 	addRecorded("p99", "Scene p99", "ms", LowerBetter)

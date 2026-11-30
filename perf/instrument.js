@@ -33,6 +33,7 @@
     coldFrameCount: 30,
     sceneStartedAt: 0,
     warmAt: 0,
+    sceneRenderMeasures: [],     // {name, startTime, duration}
     presentedFrameIntervals: [], // {duration, startTime, phase}
     sceneAttributeSamples: [],   // {mount, name, value, numericValue, startTime, phase}
     sceneTelemetryEvents: []     // {type, detail, startTime, phase}
@@ -76,12 +77,15 @@
   try {
     _observe("measure", function(entries) {
       for (var i = 0; i < entries.length; i++) {
-        if (entries[i].name === "scene3d-render") {
+        var entry = entries[i];
+        if (entry.name === "scene3d-render") {
           perf.availability.sceneFrames = true;
           perf.frameCount++;
+          // Pages can clear consumed entries after their own observer runs.
+          _boundedPush(perf.sceneRenderMeasures, {name: entry.name, startTime: entry.startTime, duration: entry.duration});
           if (!perf.firstFrame) {
             perf.firstFrame = true;
-            perf.sceneStartedAt = entries[i].startTime;
+            perf.sceneStartedAt = entry.startTime;
             performance.mark("gosx:scene:first-frame");
           }
         }
@@ -209,6 +213,22 @@
   document.addEventListener("gosx:scene3d:telemetry", _recordSceneTelemetryEvent);
   document.addEventListener("gosx:scene3d:perf", _recordSceneTelemetryEvent);
 
+  // Keep the first settled frame per mount for this navigation, across
+  // renderer recovery and later frame timing samples.
+  var _firstCompleteFrames = new WeakMap();
+  document.addEventListener("gosx:scene3d:first-complete-frame", function(event) {
+    var mount = event.target;
+    var detail = event.detail;
+    if (!mount || mount.nodeType !== 1 || _firstCompleteFrames.has(mount) || !detail ||
+        !Number.isFinite(detail.firstCompleteFrameMs) || detail.firstCompleteFrameMs <= 0 ||
+        !Number.isSafeInteger(detail.failedResources) || detail.failedResources < 0) return;
+    _firstCompleteFrames.set(mount, {
+      afterNavigationMs: performance.now(),
+      rendererElapsedMs: detail.firstCompleteFrameMs,
+      failedResources: detail.failedResources
+    });
+  }, true); // Scene3D dispatches on the mount without bubbling.
+
   window.__gosx_perf_scene_snapshot = function() {
     var mounts = _sceneMounts();
     var mountSnapshots = [];
@@ -237,7 +257,8 @@
         index: i,
         id: mount.id || "",
         attributes: attributes,
-        canvas: canvasSnapshot
+        canvas: canvasSnapshot,
+        firstCompleteFrame: _firstCompleteFrames.get(mount)
       });
     }
     return {

@@ -32,6 +32,7 @@ type PassEvent struct {
 	MarkerLeadMS *float64 `json:"markerLeadMS"`
 	SkinMS       float64  `json:"skinMS"`
 	SubmittedMS  float64  `json:"submittedMS"`
+	ClusterMS    float64  `json:"clusterMS,omitempty"`
 
 	// ShadowPasses is how many shadow passes the frame ran; only the first
 	// has a stamp pair. Zero means the event does not say.
@@ -125,6 +126,9 @@ func BuildPassReport(events []PassEvent) PassReport {
 		// No frame-end marker: the post chain, which runs between the main
 		// pass and the marker, has no timing either.
 		r.Passes[3].Note = "no frame-end marker: the frame's tail (post chain) is untimed"
+	}
+	if e.ClusterMS > 0 {
+		r.Passes = append(r.Passes, timed("cluster-grid", e.ClusterMS))
 	}
 	for i := 2; i <= e.ShadowPasses; i++ {
 		r.Passes = append(r.Passes, PassTiming{Name: fmt.Sprintf("shadow-%d", i), Status: PassNA, Note: "only the first shadow pass has a stamp pair"})

@@ -325,7 +325,11 @@ func (d *Driver) Evaluate(expr string, dst interface{}) error {
 
 // WaitReady waits for the page body to be present in the DOM.
 func (d *Driver) WaitReady() error {
-	return chromedp.Run(d.ctx, chromedp.WaitReady("body", chromedp.ByQuery))
+	return d.waitForSelector("body")
+}
+
+func (d *Driver) waitForSelector(selector string) error {
+	return chromedp.Run(d.ctx, chromedp.WaitReady(selector, chromedp.ByQuery))
 }
 
 func envFlag(name string) bool {

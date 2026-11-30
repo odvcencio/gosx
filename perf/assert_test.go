@@ -214,3 +214,29 @@ func TestResolveMetricNewSceneTelemetry(t *testing.T) {
 		}
 	}
 }
+
+func TestSceneReadinessBudgetRequiresEveryObservedMount(t *testing.T) {
+	snapshot := SceneTelemetrySnapshot{Mounts: []SceneMountSnapshot{
+		{Index: 0, FirstCompleteFrame: &SceneFirstCompleteFrame{AfterNavigationMs: 45, RendererElapsedMs: 20}},
+		{Index: 1},
+	}}
+	metrics := []string{"scene_first_complete_frame_ms < 100", "scene_failed_resources == 0"}
+	page := PageReport{Scene: BuildSceneMetric(nil, snapshot, 0)}
+	result := evalBudgetPage(page, "test", metrics)
+	for _, assertion := range result.Assertions {
+		if assertion.Found || assertion.Passed {
+			t.Fatalf("partially observed mounts passed a required metric: %+v", assertion)
+		}
+	}
+	snapshot.Mounts[1].FirstCompleteFrame = &SceneFirstCompleteFrame{AfterNavigationMs: 80, RendererElapsedMs: 50, FailedResources: 1}
+	page.Scene = BuildSceneMetric(nil, snapshot, 0)
+	result = evalBudgetPage(page, "test", metrics)
+	if timing, failures := result.Assertions[0], result.Assertions[1]; !timing.Passed || timing.Actual != 80 || !failures.Found || failures.Passed || failures.Actual != 1 {
+		t.Fatalf("want slowest first complete frame and one failure, got %+v", result.Assertions)
+	}
+	snapshot.Mounts[1].FirstCompleteFrame.FailedResources = 0
+	page.Scene = BuildSceneMetric(nil, snapshot, 0)
+	if result = evalBudgetPage(page, "test", metrics); !result.Passed {
+		t.Fatalf("two complete mounts with zero failures should pass: %+v", result.Assertions)
+	}
+}

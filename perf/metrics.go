@@ -279,6 +279,8 @@ type SceneMountMetric struct {
 	EffectivePixelRatio float64              `json:"effectivePixelRatio,omitempty"`
 	Canvas              *SceneCanvasSnapshot `json:"canvas,omitempty"`
 	Attributes          map[string]string    `json:"attributes,omitempty"`
+
+	FirstCompleteFrame *SceneFirstCompleteFrame `json:"firstCompleteFrame,omitempty"`
 }
 
 // InteractionMetric holds a single dispatch interaction measurement.
@@ -884,6 +886,8 @@ func buildSceneMountMetric(mount SceneMountSnapshot, devicePixelRatio float64) S
 		DevicePixelRatio: devicePixelRatio,
 		Canvas:           mount.Canvas,
 		Attributes:       attrs,
+
+		FirstCompleteFrame: mount.FirstCompleteFrame,
 	}
 	metric.PixelRatio, _ = parseMetricNumber(attrs["data-gosx-scene3d-pixel-ratio"])
 	if mount.Canvas != nil && mount.Canvas.CSSWidth > 0 {
@@ -913,7 +917,7 @@ func applyGPUEventSamples(gpu *SceneGPUTelemetry, snapshot SceneTelemetrySnapsho
 		}
 		keys := map[string]string{"total": "gpuMS"}
 		if event.Detail["scope"] == "passes" {
-			keys = map[string]string{"shadow": "shadowMS", "main": "mainMS", "scene": "sceneMS"}
+			keys = map[string]string{"shadow": "shadowMS", "main": "mainMS", "scene": "sceneMS", "cluster-grid": "clusterMS"}
 		} else if event.Detail["scope"] != "frame" {
 			continue
 		}
