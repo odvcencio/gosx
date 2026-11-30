@@ -63,11 +63,14 @@ const (
 	FeatureRectAreaSpecular          Feature = "rect-area-specular"
 	FeatureLightProbeSH              Feature = "light-probe-sh"
 	// Sky features cover GPU backgrounds. Canvas2D retains the flat clear color.
-	FeatureSkyEnvironment Feature = "sky-environment"
-	FeatureSkyGradient    Feature = "sky-gradient"
-	FeatureSkyPhysical    Feature = "sky-physical"
-	FeatureOcean          Feature = "ocean"
-	FeatureTransmission   Feature = "transmission"
+	FeatureSkyEnvironment  Feature = "sky-environment"
+	FeatureSkyGradient     Feature = "sky-gradient"
+	FeatureSkyPhysical     Feature = "sky-physical"
+	FeatureOcean           Feature = "ocean"
+	FeatureTransmission    Feature = "transmission"
+	FeatureManyLights      Feature = "many-lights"
+	FeatureTemporalUpscale Feature = "temporal-upscale"
+	FeatureMipStreaming    Feature = "mip-streaming"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
@@ -296,10 +299,13 @@ var Matrix = map[Feature]map[Backend]bool{
 	// so the cell stays false until one exists.
 	FeatureLightProbeSH: {BackendWebGPU: false, BackendWebGL: false},
 	// Both GPU backends draw gradient and environment skies. Canvas2D degrades.
-	FeatureSkyEnvironment: {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyGradient:    {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyPhysical:    {BackendWebGPU: true, BackendWebGL: true},
-	FeatureOcean:          {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyEnvironment:  {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyGradient:     {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyPhysical:     {BackendWebGPU: true, BackendWebGL: true},
+	FeatureOcean:           {BackendWebGPU: true, BackendWebGL: true},
+	FeatureManyLights:      {BackendWebGPU: true, BackendWebGL: false},
+	FeatureTemporalUpscale: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureMipStreaming:    {BackendWebGPU: true, BackendWebGL: false},
 }
 
 func supports(b Backend, f Feature) bool {

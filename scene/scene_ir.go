@@ -3563,6 +3563,9 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureSkinning,
 	capability.FeatureComputeParts,
 	capability.FeatureGPUCull,
+	capability.FeatureMipStreaming,
+	capability.FeatureManyLights,
+	capability.FeatureTemporalUpscale,
 	capability.FeatureRectAreaLight,
 	capability.FeatureRectAreaSpecular,
 	capability.FeatureLightProbeSH,
@@ -3791,6 +3794,24 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 			seen[f] = true
 		}
 	}
+	if len(ir.Lights) > 8 || ir.Environment.ClusteredLighting {
+		seen[capability.FeatureManyLights] = true
+	}
+	for _, effect := range ir.PostEffects {
+		switch e := effect.(type) {
+		case TAAIR:
+			if e.Upscale {
+				seen[capability.FeatureTemporalUpscale] = true
+			}
+		case *TAAIR:
+			if e != nil && e.Upscale {
+				seen[capability.FeatureTemporalUpscale] = true
+			}
+		}
+	}
+	if sceneIRUsesMipStreaming(ir) {
+		seen[capability.FeatureMipStreaming] = true
+	}
 
 	features := make([]capability.Feature, 0, len(seen))
 	for _, f := range collectFeatureOrder {
@@ -3802,4 +3823,67 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	// Features outside collectFeatureOrder follow in name order.
 	features = append(features, slices.Sorted(maps.Keys(seen))...)
 	return features
+}
+
+func sceneIRUsesMipStreaming(ir SceneIR) bool {
+	for _, obj := range ir.Objects {
+		if shaderLayoutHasMipStream(obj.ShaderLayout) {
+			return true
+		}
+	}
+	for _, mdl := range ir.Models {
+		if shaderLayoutHasMipStream(mdl.ShaderLayout) {
+			return true
+		}
+	}
+	for _, inst := range ir.InstancedMeshes {
+		if shaderLayoutHasMipStream(inst.ShaderLayout) {
+			return true
+		}
+	}
+	for _, inst := range ir.InstancedGLBMeshes {
+		if shaderLayoutHasMipStream(inst.ShaderLayout) {
+			return true
+		}
+	}
+	return false
+}
+
+func shaderLayoutHasMipStream(layout map[string]any) bool {
+	if len(layout) == 0 {
+		return false
+	}
+	raw, ok := layout["surfaceTextures"]
+	if !ok || raw == nil {
+		return false
+	}
+	entryStreams := func(m map[string]any) bool {
+		if len(m) == 0 {
+			return false
+		}
+		p, _ := m["previewURI"].(string)
+		if strings.TrimSpace(p) == "" {
+			p, _ = m["PreviewURI"].(string)
+		}
+		r, _ := m["refinementURI"].(string)
+		if strings.TrimSpace(r) == "" {
+			r, _ = m["RefinementURI"].(string)
+		}
+		return strings.TrimSpace(p) != "" && strings.TrimSpace(r) != ""
+	}
+	switch entries := raw.(type) {
+	case []map[string]any:
+		for _, entry := range entries {
+			if entryStreams(entry) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range entries {
+			if m, ok := item.(map[string]any); ok && entryStreams(m) {
+				return true
+			}
+		}
+	}
+	return false
 }

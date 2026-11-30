@@ -63,6 +63,10 @@
       "type": "array",
       "items": { "$ref": "#/$defs/postEffect" }
     },
+    "computeGraphs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/computeGraph" }
+    },
     "postFXMaxPixels": {
       "type": "integer",
       "minimum": 0
@@ -1153,6 +1157,21 @@
             "envRotation": { "type": "number" },
             "exposure": { "type": "number" },
             "toneMapping": { "type": "string" },
+            "lightModel": { "type": "string" },
+            "clusteredLighting": { "type": "boolean" },
+            "ibl": { "type": "object", "additionalProperties": true },
+            "probes": {
+              "type": "array",
+              "maxItems": 8,
+              "items": { "type": "object", "additionalProperties": true }
+            },
+            "sky": { "type": ["object", "null"], "additionalProperties": true },
+            "ocean": { "type": ["object", "null"], "additionalProperties": true },
+            "haze": { "type": ["object", "null"], "additionalProperties": true },
+            "autoExposure": { "type": ["object", "null"], "additionalProperties": true },
+            "terrain": { "type": ["object", "null"], "additionalProperties": true },
+            "wind": { "type": ["object", "null"], "additionalProperties": true },
+            "crowds": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
             "fogColor": { "type": "string" },
             "fogDensity": {
               "type": "number",
@@ -1169,6 +1188,7 @@
       "properties": {
         "kind": { "$ref": "#/$defs/id" },
         "mode": { "type": "string" },
+        "upscale": { "type": "boolean" },
         "exposure": { "type": "number" },
         "threshold": { "type": "number" },
         "intensity": { "type": "number" },
@@ -1232,6 +1252,23 @@
             }
           }
         }
+      }
+    },
+    "computeGraph": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "module": { "type": "object", "additionalProperties": true },
+        "tier": { "type": "string" },
+        "params": { "type": "object", "additionalProperties": true },
+        "nodes": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "tween": { "type": "number" },
+        "enabled": { "type": "boolean" }
       }
     }
   }

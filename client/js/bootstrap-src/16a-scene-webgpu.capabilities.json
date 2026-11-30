@@ -18,5 +18,8 @@
   "sky-gradient": true,
   "sky-physical": true,
   "ocean": true,
-  "transmission": true
+  "transmission": true,
+  "many-lights": true,
+  "temporal-upscale": true,
+  "mip-streaming": true
 }
