@@ -35,13 +35,13 @@ fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: 
             light = mix(light, scene, smoothstep(0.0, 0.025, edge));
         }
     }
-    // Exact black stays black for a finite optical path; zero path is neutral.
     if (pathLength > 0.0 && material.volume.z > 0.0) {
         light *= pow(material.attenuationColor, vec3f(pathLength * material.volume.z));
     }
     return light;
 }
 `;
+// Exact black stays black for a finite optical path; zero path is neutral.
 
 /** @param {*} device @returns {*} */
 function wgpuCreateTransmissionResources(device) {

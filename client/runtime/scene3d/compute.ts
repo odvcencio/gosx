@@ -1498,6 +1498,7 @@
     var ready = false;
     var computePipeline = null;
     var bindGroup = null;
+    var boundRecordBytes = 0;
     // Static-scene skip state. uploadedOnce guards the very first frame: the
     // input buffer holds nothing until one upload lands, so no skip may happen
     // before it.
@@ -1553,18 +1554,22 @@
     });
     var pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
 
+    function ensureBindGroup(liveCount) {
+      var liveBytes = Math.max(1, Math.min(capacity, Math.floor(sceneNumber(liveCount, instanceCount || 1)))) * INSTANCED_CULL_RECORD_STRIDE;
+      if (bindGroup && boundRecordBytes === liveBytes) return;
+      boundRecordBytes = liveBytes;
+      bindGroup = device.createBindGroup({ layout: bindGroupLayout, entries: [
+        { binding: 0, resource: { buffer: cullUniformBuf, size: INSTANCED_CULL_UNIFORM_SIZE } },
+        { binding: 1, resource: { buffer: inputBuf, size: liveBytes } },
+        { binding: 2, resource: { buffer: outputBuf, size: liveBytes } },
+        { binding: 3, resource: { buffer: drawArgsBuf, size: 16 } },
+      ] });
+    }
+
     function markReady(pipeline) {
       if (disposed) return;
       computePipeline = pipeline;
-      bindGroup = device.createBindGroup({
-        layout: bindGroupLayout,
-        entries: [
-          { binding: 0, resource: { buffer: cullUniformBuf, size: INSTANCED_CULL_UNIFORM_SIZE } },
-          { binding: 1, resource: { buffer: inputBuf,       size: bufBytes                    } },
-          { binding: 2, resource: { buffer: outputBuf,      size: bufBytes                    } },
-          { binding: 3, resource: { buffer: drawArgsBuf,    size: 16                          } },
-        ],
-      });
+      ensureBindGroup(instanceCount);
       ready = true;
     }
 
@@ -1631,22 +1636,16 @@
       // survivor count. A mapping flag prevents overlapping mapAsync calls.
       // Returns without error if a map is already in flight.
       pollSurvivors: function() {
-        var self = this;
-        if (!ready || disposed || stagingMapping) return;
+        var self = this, copy = stagingBuf;
+        if (!ready || disposed || stagingMapping || !copy) return;
         stagingMapping = true;
-        stagingBuf.mapAsync(GPUMapMode.READ).then(function() {
-          if (disposed) { stagingMapping = false; return; }
+        copy.mapAsync(GPUMapMode.READ).then(function() {
+          if (disposed) { try { copy.unmap(); copy.destroy(); } catch (_e) {} stagingMapping = false; return; }
           try {
-            var arr = new Uint32Array(stagingBuf.getMappedRange(0, 16));
-            self.lastVertexCount = arr[0];
-            self.lastSurvivors   = arr[1];
-          } finally {
-            stagingBuf.unmap();
-            stagingMapping = false;
-          }
-        }).catch(function() {
-          stagingMapping = false;
-        });
+            var arr = new Uint32Array(copy.getMappedRange(0, 16));
+            self.lastVertexCount = arr[0]; self.lastSurvivors = arr[1];
+          } finally { copy.unmap(); stagingMapping = false; }
+        }).catch(function() { if (disposed) try { copy.destroy(); } catch (_e) {} stagingMapping = false; });
       },
 
       // update() is called once per frame, before the main pass.
@@ -1718,6 +1717,8 @@
         uu[27] = 0;
         device.queue.writeBuffer(cullUniformBuf, 0, _cullUniformBytes);
 
+        ensureBindGroup(instanceCount);
+
         // Dispatch the cull compute pass.
         var pass = encoder.beginComputePass();
         pass.setPipeline(computePipeline);
@@ -1740,9 +1741,13 @@
         if (outputBuf)     outputBuf.destroy();
         if (drawArgsBuf)   drawArgsBuf.destroy();
         if (cullUniformBuf) cullUniformBuf.destroy();
-        if (stagingBuf)    stagingBuf.destroy();
+        if (stagingBuf) {
+          if (!stagingMapping) stagingBuf.destroy();
+          stagingBuf = null;
+        }
         computePipeline = null;
         bindGroup = null;
+        boundRecordBytes = 0;
         ready = false;
       },
     };

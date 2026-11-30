@@ -323,13 +323,11 @@
           if (!hg.pipeline) {
             if (!hg.building) {
               hg.building = true;
-              const scoped = typeof device.pushErrorScope === "function", failed = function (e: any): void { hostProbe.failed = "probe-pipeline: " + String(e && e.message || e); };
-              if (scoped) device.pushErrorScope("validation");
+              const failed = function (e: any): void { hostProbe.failed = "probe-pipeline: " + String(e && e.message || e); };
               try {
                 const desc = { label: "gosx-probe-ocean", layout: device.createPipelineLayout({ bindGroupLayouts: [hg.bgl] }), compute: { module: device.createShaderModule({ label: "gosx-probe-ocean", code: probeWGSL() }), entryPoint: "main" } };
                 (device.createComputePipelineAsync ? device.createComputePipelineAsync(desc) : Promise.resolve(device.createComputePipeline(desc))).then(function (made: any) { hg.pipeline = made; }, failed);
               } catch (e) { failed(e); }
-              if (scoped) device.popErrorScope().then(function (e: any) { if (e) failed(e); }, failed);
             }
             return; // the pipeline is still being built; asks again next frame
           }
@@ -485,7 +483,7 @@
     let s = "struct E { s: vec3<f32>, dx: vec3<f32>, dz: vec3<f32> };\nstruct P { count: u32, level: f32, a: f32, b: f32, cs: array<vec4<f32>, 4> };\n";
     s += "@group(0) @binding(0) var<uniform> P0: P;\n@group(0) @binding(1) var<storage, read> pts: array<vec4<f32>>;\n@group(0) @binding(2) var<storage, read_write> outp: array<vec4<f32>>;\n@group(0) @binding(3) var smp: sampler;\n";
     for (let i = 0; i < 4; i++) s += "@group(0) @binding(" + (4 + i) + ") var d" + i + ": texture_2d<f32>;\n@group(0) @binding(" + (8 + i) + ") var s" + i + ": texture_2d<f32>;\n";
-    s += "fn ev(q: vec2<f32>) -> E {\n  var e: E; e.s = vec3<f32>(0.0); e.dx = vec3<f32>(1.0, 0.0, 0.0); e.dz = vec3<f32>(0.0, 0.0, 1.0);\n";
+    s += "fn ev(q: vec2<f32>) -> E {\n  var e: E; e.s = vec3<f32>(0.0); e.dx = vec3<f32>(1.0,0.0,0.0); e.dz = vec3<f32>(0.0,0.0,1.0);\n";
     for (let i = 0; i < 4; i++) s += "  if (P0.cs[" + i + "].y > 0.5) { let uv = (q - P0.cs[" + i + "].zw) / P0.cs[" + i + "].x; let a = textureSampleLevel(d" + i + ", smp, uv, 0.0); let b = textureSampleLevel(s" + i + ", smp, uv, 0.0); e.s += a.xyz; e.dx += vec3<f32>(b.z, b.x, a.w); e.dz += vec3<f32>(a.w, b.y, b.w); }\n";
     s += "  return e;\n}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) {\n  let i = g.x; if (i >= P0.count) { return; }\n  let t = pts[i].xy; var q = t; var e: E;\n";
     s += "  for (var k = 0; k < 8; k = k + 1) {\n    e = ev(q); let ex = q.x + e.s.x - t.x; let ez = q.y + e.s.z - t.y; let det = e.dx.x * e.dz.z - e.dz.x * e.dx.z;\n";

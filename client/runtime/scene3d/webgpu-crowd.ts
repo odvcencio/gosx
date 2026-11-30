@@ -1175,7 +1175,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     // resolve targets prepareMainPass removed.
     resumeMainPass: function(descriptor: any): void {
       if (!occlusion.prepared) return;
-      descriptor.colorAttachments.forEach(function(color: any, index: number) { color.resolveTarget = occlusion.resolveTargets[index]; });
+      descriptor.colorAttachments.forEach(function(color: any, index: number) { if (occlusion.resolveTargets[index] !== undefined) color.resolveTarget = occlusion.resolveTargets[index]; });
     },
 
     // finishEncoding copies the indirect args to a readback buffer when no
@@ -1193,17 +1193,8 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     // endFrame runs after submit: it maps the readback copy, if one was made.
     endFrame: function(): any {
       if (readback.pending && !readback.busy) {
-        readback.pending = false;
-        readback.busy = true;
-        const copy = readback.buffer, bytes = readback.bytes, n = readback.batches;
-        copy.mapAsync(typeof GPUMapMode !== "undefined" ? GPUMapMode.READ : 1).then(function() {
-          const words = new Uint32Array(copy.getMappedRange(0, bytes).slice(0));
-          copy.unmap();
-          const sums = [0, 0, 0, 0];
-          for (let b = 0; b < n; b++) for (let s = 0; s < 4; s++) sums[s] += words[b * 32 + s * 8 + 1];
-          readback.early = sums[0]; readback.late = sums[1]; readback.shadow = sums[2] + sums[3];
-          readback.busy = false;
-        }).catch(function() { readback.busy = false; });
+        readback.pending = false; readback.busy = true;
+        wgpuCrowdMapReadback(readback.buffer, readback.bytes, readback.batches, function() { return disposed; }, function(e: number, l: number, s: number) { readback.early = e; readback.late = l; readback.shadow = s; }, function() { readback.busy = false; }, release);
       }
       return this.stats();
     },
@@ -1213,35 +1204,32 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       let agents = 0;
       for (let i = 0; i < frameBatches.length; i++) agents += frameBatches[i].count;
       return {
-        crowdBatches: frameBatches.length,
-        crowdAgents: agents,
-        crowdCulling: culling,
-        crowdOcclusion: culling && occlusion.on,
-        crowdBatchesCulled: counters.cpuCulled,
-        crowdDispatches: counters.dispatches,
-        crowdUploads: counters.uploads,
-        crowdUploadedBytes: counters.uploadedBytes,
-        crowdDraws: counters.draws,
-        crowdShadowDraws: counters.shadowDraws,
-        crowdEarlyVisible: readback.early,
-        crowdLateVisible: readback.late,
-        crowdShadowCasters: readback.shadow,
+        crowdBatches: frameBatches.length, crowdAgents: agents, crowdCulling: culling, crowdOcclusion: culling && occlusion.on,
+        crowdBatchesCulled: counters.cpuCulled, crowdDispatches: counters.dispatches, crowdUploads: counters.uploads,
+        crowdUploadedBytes: counters.uploadedBytes, crowdDraws: counters.draws, crowdShadowDraws: counters.shadowDraws,
+        crowdEarlyVisible: readback.early, crowdLateVisible: readback.late, crowdShadowCasters: readback.shadow,
       };
     },
 
     dispose: function(): void {
       disposed = true;
-      batches.forEach(function(state: any) {
-        release(state.params); release(state.agents); release(state.poses); release(state.tints); release(state.identity); release(state.visible); release(state.visibility);
-      });
+      batches.forEach(function(state: any) { release(state.params); release(state.agents); release(state.poses); release(state.tints); release(state.identity); release(state.visible); release(state.visibility); });
       batches.clear();
       atlases.forEach(function(record: any) { release(record.texture); });
       atlases.clear();
       [argsBuffer, hzb, hzbLevelsBuffer, hzbSeedBuffer, viewsBuffer].forEach(release);
-      if (!readback.busy) release(readback.buffer);
+      if (!readback.busy) release(readback.buffer); readback.buffer = null;
       argsBuffer = hzb = hzbLevelsBuffer = hzbSeedBuffer = viewsBuffer = null;
       frameBatches = [];
       pipelines = {};
     },
   };
+}
+function wgpuCrowdMapReadback(copy: any, bytes: number, n: number, isDisposed: () => boolean, onSums: (e: number, l: number, s: number) => void, onDone: () => void, release: (x: any) => void): void {
+  copy.mapAsync(typeof GPUMapMode !== "undefined" ? GPUMapMode.READ : 1).then(function() {
+    if (isDisposed()) { try { copy.unmap(); } catch (_e) {} release(copy); onDone(); return; }
+    const words = new Uint32Array(copy.getMappedRange(0, bytes).slice(0)), sums = [0, 0, 0, 0]; copy.unmap();
+    for (let b = 0; b < n; b++) for (let s = 0; s < 4; s++) sums[s] += words[b * 32 + s * 8 + 1];
+    onSums(sums[0], sums[1], sums[2] + sums[3]); onDone();
+  }).catch(function() { if (isDisposed()) release(copy); onDone(); });
 }

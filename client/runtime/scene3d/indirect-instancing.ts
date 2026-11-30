@@ -231,10 +231,12 @@
     "}",
   ].join("\n");
 
+  // Hi-Z pyramid pass: source = (width, height, offset, output level count), levels[i] = (offset, width, height, 0).
+  // All 8x8 lanes participate with edge clamping so odd dimensions reduce as 2x2 max filters; each stride writer owns a disjoint square.
   var SCENE_GPU_DRIVEN_HIZ_WGSL = `
 struct GDHiZTile {
-  source: vec4u, // width, height, offset, output level count
-  levels: array<vec4u, 4>, // offset, width, height, unused
+  source: vec4u,
+  levels: array<vec4u, 4>,
 };
 @group(0) @binding(0) var<uniform> gdHiZ: GDHiZTile;
 @group(0) @binding(1) var<storage, read_write> gdHzb: array<f32>;
@@ -251,8 +253,6 @@ fn gdWriteLevel(level: u32, p: vec2u, depth: f32) {
 
 @compute @workgroup_size(8, 8)
 fn build(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_id) lid: vec3u) {
-  // All lanes participate, including edge lanes. Clamp their reads so odd
-  // dimensions reduce exactly as repeated 2x2 max filters with edge padding.
   let edge = gdHiZ.source.xy - vec2u(1u);
   let p0 = min(gid.xy, gdHiZ.levels[0].yz - vec2u(1u)) * 2u;
   let p1 = min(p0 + vec2u(1u), edge);
@@ -269,8 +269,6 @@ fn build(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_id
     workgroupBarrier();
     let stride = 1u << level;
     if (all((lid.xy & vec2u(stride - 1u)) == vec2u(0u))) {
-      // Each writer owns one disjoint square. The other three lanes it reads
-      // are inactive during this step.
       let halfStride = stride / 2u;
       let top = max(gdTile[lane], gdTile[lane + halfStride]);
       let bottom = max(gdTile[lane + 8u * halfStride], gdTile[lane + 9u * halfStride]);
@@ -293,11 +291,10 @@ fn gdDepthAt(p: vec2u) -> f32 {
   return textureLoad(gdDepth, p, 0);
 }
 `);
+  // Multisampled Hi-Z seed reads all 4 samples (uncovered samples hold far-depth clear value).
   var SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
 @group(0) @binding(2) var gdDepth: texture_depth_multisampled_2d;
 fn gdDepthAt(p: vec2u) -> f32 {
-  // Scene3D selects one or four samples. Uncovered samples contribute the
-  // far-depth clear value when taking the maximum.
   return max(max(textureLoad(gdDepth, p, 0), textureLoad(gdDepth, p, 1)),
              max(textureLoad(gdDepth, p, 2), textureLoad(gdDepth, p, 3)));
 }
@@ -1224,7 +1221,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       resumeMainPass: function(descriptor) {
         if (!occlusion.prepared) return;
         descriptor.colorAttachments.forEach((color: any, index: number) => {
-          color.resolveTarget = occlusion.resolveTargets[index];
+          if (occlusion.resolveTargets[index] !== undefined) color.resolveTarget = occlusion.resolveTargets[index];
         });
       },
 
@@ -1251,6 +1248,12 @@ fn gdDepthAt(p: vec2u) -> f32 {
           var copy = buffers.readback;
           var meshes = readback.meshes;
           copy.mapAsync(typeof GPUMapMode !== "undefined" ? GPUMapMode.READ : 1).then(function() {
+            if (disposed) {
+              try { copy.unmap(); } catch (_err) {}
+              try { copy.destroy(); } catch (_err) {}
+              readback.busy = false;
+              return;
+            }
             var words = new Uint32Array(copy.getMappedRange(0, meshes * 64).slice(0));
             copy.unmap();
             var sums = [0, 0, 0, 0];
@@ -1262,6 +1265,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
             readback.shadow = sums[2] + sums[3];
             readback.busy = false;
           }).catch(function() {
+            if (disposed) { try { copy.destroy(); } catch (_err) {} }
             readback.busy = false;
           });
         }
@@ -1292,8 +1296,11 @@ fn gdDepthAt(p: vec2u) -> f32 {
         active = false;
         var names = Object.keys(buffers);
         for (var i = 0; i < names.length; i++) {
-          if (buffers[names[i]] && !readback.busy) buffers[names[i]].destroy();
-          buffers[names[i]] = null;
+          var key = names[i];
+          if (buffers[key] && (key !== "readback" || !readback.busy)) {
+            buffers[key].destroy();
+          }
+          buffers[key] = null;
         }
         records.clear();
         renderPipelines.clear();

@@ -2025,8 +2025,8 @@
     "",
     // Unlit path: output albedo directly.
     "    if (material.unlit != 0u) {",
+    // Alpha-cut discard after sampling to keep derivative uniformity.
     "        let color = albedo + emissiveColor * emissiveStrength;",
-    "        // Alpha-cut discard after sampling to keep derivative uniformity.",
     "        if (alphaEnabled && coverage < cutoff) { discard; }",
     "        return vec4f(color, select(blendOpacity, 1.0, alphaEnabled));",
     "    }",
@@ -2166,7 +2166,7 @@
     "        gosxSpecularRadiance += lit.specular * radiance * NdotL * shadowAtten;",
     "    }",
     "",
-    "    // Assetpipe split-sum IBL, with hemisphere fallback while products load.",
+    // Assetpipe split-sum IBL, with hemisphere fallback while products load.
     "    var ambient: vec3f;",
     "    var specularEnvironment = vec3f(0.0);",
     "    if (env.hasIBL != 0u) {",
@@ -2178,12 +2178,12 @@
     "        let Nr = rotateEnvY(N, env.envRotation);",
     "        let Rr = rotateEnvY(reflect(-V, N), env.envRotation);",
     "        let maxLod = env.envMapMaxLod;",
-    "        let envDiffuse = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Nr), maxLod).rgb * albedo;",
-    "        let envSpecular = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Rr), roughness * maxLod).rgb;",
-    "        let Fenv = fresnelSchlickRoughness(NoV, F0, F90, roughness);",
-    "        let FdielEnv = fresnelSchlickRoughness(NoV, specF0, specF90, roughness);",
-    "        let kDenv = (1.0 - max(FdielEnv.x, max(FdielEnv.y, FdielEnv.z))) * (1.0 - metalness);",
-    "        let envLit = gosxCoatOver(GosxLit((kDenv * envDiffuse * (1.0 - transmission) + envSpecular * Fenv * (1.0 - roughness * 0.65)) * env.envIntensity, envSpecular * Fenv * (1.0 - roughness * 0.65) * env.envIntensity), textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Rr), gosxLayer.coatRoughness * maxLod).rgb * env.envIntensity, NoV, gosxLayer);",
+    "let envDiffuse = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Nr), maxLod).rgb * albedo;",
+    "let envSpecular = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Rr), roughness * maxLod).rgb;",
+    "let Fenv = fresnelSchlickRoughness(NoV, F0, F90, roughness);",
+    "let FdielEnv = fresnelSchlickRoughness(NoV, specF0, specF90, roughness);",
+    "let kDenv = (1.0 - max(FdielEnv.x, max(FdielEnv.y, FdielEnv.z))) * (1.0 - metalness);",
+    "let envLit = gosxCoatOver(GosxLit((kDenv * envDiffuse * (1.0 - transmission) + envSpecular * Fenv * (1.0 - roughness * 0.65)) * env.envIntensity, envSpecular * Fenv * (1.0 - roughness * 0.65) * env.envIntensity), textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Rr), gosxLayer.coatRoughness * maxLod).rgb * env.envIntensity, NoV, gosxLayer);",
     "        ambient = envLit.color;",
     "        specularEnvironment = envLit.specular;",
     "    } else {",
@@ -2200,7 +2200,7 @@
     "        ambient += reflectedTransmission;",
     "        specularEnvironment += reflectedTransmission;",
     "    }",
-    "    if (env.lightModel == 1u) { ambient += indirectLight * albedo * (1.0 - metalness) * (1.0 - transmission); }", "    if (env.probeCount > 0u) { let probeLight = gosxLocalImageLight(GosxLit(ambient, specularEnvironment), in.worldPos, N, V, NoV, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = probeLight.color; specularEnvironment = probeLight.specular; } ambient *= ambientOcclusion;",
+    "    if (env.probeCount > 0u) { let probeLight = gosxLocalImageLight(GosxLit(ambient, specularEnvironment), in.worldPos, N, V, NoV, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = probeLight.color; specularEnvironment = probeLight.specular; }", "    if (env.lightModel == 1u) { ambient += indirectLight * albedo * (1.0 - metalness) * (1.0 - transmission); } ambient *= ambientOcclusion;",
     "    gosxSpecularRadiance += specularEnvironment * ambientOcclusion;",
     "",
     // Emissive contribution.
@@ -2317,7 +2317,7 @@
       "    let alphaEnabled = cutoff >= 0.0;",
       "    let coverage = unmaskedOpacity * texAlpha;",
       "    let blendOpacity = select(unmaskedOpacity, coverage, cutoff < -1.5);",
-      "    // Alpha-cut discard after sampling; equality survives the cut.",
+      // Alpha-cut discard after sampling; equality survives the cut.
       "    if (alphaEnabled && coverage < cutoff) { discard; }",
       "    return vec4f(color, select(blendOpacity, 1.0, alphaEnabled));",
       "}",
@@ -6855,7 +6855,7 @@
     uploadEnvUniforms(uniformState, gpuRes, s.device, selenaState.frame, bundle.environment); wgpuMirrorProbeStatus(telemetryState, uniformState.localProbes);
     if (s.temporalAA.beginFrame(postEffects, { postProcessing: usePostProcessing, perspective: !!cam && cam.kind !== "orthographic" && !(bundle.camera && bundle.camera.mode === "ortho2d"), width: scaledW, height: scaledH,
       outputWidth: temporalUpscale ? width : scaledW, outputHeight: temporalUpscale ? height : scaledH,
-      samples: sampleCount, view: uniformState.scratchViewMatrix, projection: uniformState._frameUniformF, projectionOffset: 16, viewProjection: uniformState.scratchSelenaViewProjection, now: performance.now() })) s.device.queue.writeBuffer(gpuRes.frameUniformBuffer, 64, uniformState._frameUniformF, 16, 16);
+      samples: sampleCount, view: uniformState.scratchViewMatrix, projection: uniformState._frameUniformF, projectionOffset: 16, viewProjection: uniformState.scratchSelenaViewProjection, now: performance.now() })) { s.device.queue.writeBuffer(gpuRes.frameUniformBuffer, 64, uniformState._frameUniformF, 16, 16); sceneMat4MultiplyInto(uniformState.scratchSelenaViewProjection, uniformState._frameUniformF.subarray(16, 32), uniformState.scratchViewMatrix); }
 
     // --- Shadow Pass ---
     var shadowLightMatrices = [null, null];
@@ -7331,7 +7331,7 @@
       // Two-phase occlusion: end the early pass, cull against its depth, and
       // draw the newly visible instances in a late pass that loads it.
       mainPass = gpuDriven.splitMainPass(encoder, mainPass, mainPassDescriptor, frameBindGroup, materials, instancedDrawList.opaque);
-      mainPass = crowd.splitMainPass(encoder, mainPass, mainPassDescriptor, frameBindGroup, materials);
+      mainPass = crowd.splitMainPass(encoder, mainPass, mainPassDescriptor, frameBindGroup, materials); gpuDriven.resumeMainPass(mainPassDescriptor); crowd.resumeMainPass(mainPassDescriptor);
 
       prepareOceanReflection();
       // The water surface writes depth before translucent world surfaces.
@@ -7582,7 +7582,9 @@
         destroyRendererGPUResource(record.texture);
       }
     }
-    sceneWebGPUDisposeDetail(pipeState.detailResources); pipeState.detailResources = null; sceneWebGPUDisposeSelenaSurfaces(pipeState.selenaSurfaces);
+    sceneWebGPUDisposeDetail(pipeState.detailResources);
+    pipeState.detailResources = null;
+    sceneWebGPUDisposeSelenaSurfaces(pipeState.selenaSurfaces);
     gpuRes.textureCache.clear();
     selenaState.pipelineCache.clear();
     selenaState.computePipelineCache.clear();
@@ -7603,10 +7605,8 @@
     waterState.waterManifestShaderSourcesByID = null;
     waterState.activeWaterShaderSourcesByID = null;
 
-    if (s.postProcessor) {
-      try { s.postProcessor.dispose(); s.specularTarget.dispose(); } catch (_err) {}
-      s.postProcessor = null;
-    }
+    // Dispose TAA, auto exposure, specular target, and post-FX chain unconditionally.
+    try { s.temporalAA.dispose(); s.autoExposure.dispose(); s.specularTarget.dispose(); if (s.postProcessor) s.postProcessor.dispose(); } catch (_err) {} s.postProcessor = null;
 
     s.device = null;
     telemetryState.configuredSurfaceKey = "";
@@ -8525,8 +8525,7 @@
   }
   function sceneWebGPUIsSelenaMaterial(material: any) {
     return Boolean(material && material.shaderBackend === "selena" && sceneSelenaMaterialLayout(material) && !sceneWebGPUSelenaSurfaceHook(material) &&
-      ((typeof material.customVertexWGSL === "string" && material.customVertexWGSL.trim()) ||
-       (typeof material.customFragmentWGSL === "string" && material.customFragmentWGSL.trim())));
+      ((typeof material.customVertexWGSL === "string" && material.customVertexWGSL.trim()) || (typeof material.customFragmentWGSL === "string" && material.customFragmentWGSL.trim())));
   }
   function webGPUCustomMaterialStats(materials: any) {
     var stats = { customMaterialFallbacks: 0, customWGSLFallbacks: 0, customUniformFallbacks: 0 };

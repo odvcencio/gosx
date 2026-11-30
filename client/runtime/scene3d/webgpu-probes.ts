@@ -59,12 +59,11 @@ fn gosxLocalImageLight(base: GosxLit, P: vec3f, N: vec3f, V: vec3f, NoV: f32, al
         let coatDFG = textureSampleLevel(iblBRDFLUT, iblSampler, vec2f(NoV, layer.coatRoughness), 0.0).rg;
         lit = gosxCoatOverDFG(lit, coatRadiance, coatDFG, layer);
     }
-    // The global environment fills the uncovered share. Overlaps share one
-    // unit of coverage, so two fully weighted probes cannot double the light.
     let globalWeight = max(1.0 - total, 0.0);
     let scale = 1.0 / max(total, 1.0);
     return GosxLit(base.color * globalWeight + lit.color * scale, base.specular * globalWeight + lit.specular * scale);
 }`;
+  // The global environment fills the uncovered share; overlapping probes share one unit of coverage so two cannot double the light.
 
   function wgpuSyncEnvironmentProbes(uniformState: any, gpuRes: any, device: any, source: any, ibl: any) {
     if (!Array.isArray(source) || !source.length) {

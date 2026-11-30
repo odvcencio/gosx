@@ -1,22 +1,17 @@
-// Temporal anti-aliasing (and the motion vectors motion blur reads), depth of
-// field and auto exposure ship in bootstrap-feature-scene3d-postfx-webgpu.js,
-// which a page fetches with the renderer chunk only when a scene declares
-// them. These stand-ins keep the renderer's calls in place: each one delegates
-// to the chunk once it has loaded and does nothing before that.
+// TAA, DoF and auto exposure ship in bootstrap-feature-scene3d-postfx-webgpu.js; stand-ins delegate once loaded.
 function wgpuPostfxHelpers() {
   return { wgpuCreateValidatedPipeline: wgpuCreateValidatedPipeline, wgpuRequirePipeline: wgpuRequirePipeline,
     WGSL_FRAME_STRUCTS: WGSL_FRAME_STRUCTS, WGSL_POINTS_SHADE: WGSL_POINTS_SHADE, WGSL_POINTS_UNIFORM_FIELDS: WGSL_POINTS_UNIFORM_FIELDS };
 }
-// wgpuPostfxModule returns an object with inert's methods. The first call
-// after the chunk lands builds the real module from resources.
+// Build the real module lazily on first non-dispose call after the chunk lands.
 function wgpuPostfxModule(name: string, inert: any, resources: () => any) {
   var impl: any = null, out: any = {};
   Object.keys(inert).forEach(function(method: string) {
+    if (method === "dispose") { out[method] = function() { var t = impl; impl = null; return t && t.dispose ? t.dispose() : undefined; }; return; }
     out[method] = function() {
       var api = (window as any).__gosx_scene3d_postfx_webgpu_api;
       if (!impl && api && api[name]) impl = api[name](resources, wgpuPostfxHelpers());
-      var target = impl || inert;
-      return target[method].apply(target, arguments);
+      return (impl || inert)[method].apply(impl || inert, arguments);
     };
   });
   return out;

@@ -74,8 +74,6 @@ struct CurrentFootprint { color: vec4f, mixedDepth: bool, nearDepth: f32, farDep
 fn toYCoCg(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), c.r * 0.5 - c.b * 0.5, -c.r * 0.25 + c.g * 0.5 - c.b * 0.25); }
 fn fromYCoCg(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 fn sampleHistory(uv: vec2f, size: vec2f) -> vec4f {
-    // Catmull–Rom. Merge the middle weights with hardware bilinear filtering,
-    // then skip the four corner taps and normalize the remaining weights.
     let pixel = uv * size - 0.5;
     let base = floor(pixel);
     let f = pixel - base;
@@ -106,8 +104,6 @@ fn waterAt(world: vec3f) -> bool {
     return false;
 }
 fn depthMatches(depth: f32, expectedW: f32, tolerance: f32) -> bool {
-    // View depth is projection[14] / (depth + projection[10]).
-    // Compare relative eye-space depths after multiplying out that division.
     let scaled = expectedW * (depth + taa.depthProjection.x);
     return depth < 1.0 && abs(taa.depthProjection.y - scaled) <= tolerance * abs(scaled);
 }
@@ -121,8 +117,6 @@ fn sameDepthLayer(a: f32, b: f32, tolerance: f32) -> bool {
     return select(b < 1.0 && abs(b - a) <= tolerance * abs(b + taa.depthProjection.x), b == 1.0, a == 1.0);
 }
 fn reconstructCurrent(position: vec2f, size: vec2i, px: vec2i, depth: f32) -> CurrentFootprint {
-    // A compact squared tent selects the nearby jittered samples. Keep
-    // colors at a depth discontinuity on their own side of the edge.
     let base = vec2i(floor(position));
     let fraction = fract(position);
     let farWeight = fraction * fraction;
@@ -180,8 +174,6 @@ fn sharesDepthLayer(position: vec2f, previousPosition: vec2f, size: vec2i, depth
     return false;
 }
 fn packConfidence(confidence: f32, coverageAge: u32) -> vec4f {
-    // Upscaling uses the high two bits of R for the remaining coverage frames.
-    // The native resolve keeps R8 and all eight confidence bits.
     let trust = select(confidence, (round(confidence * 63.0) + f32(coverageAge << 6u)) / 255.0, TAA_UPSCALE);
     return vec4f(trust, 0.0, 0.0, 0.0);
 }
@@ -212,8 +204,6 @@ fn coverageMotionWeight(uv: vec2f, nearUV: vec2f, farUV: vec2f, outputSize: vec2
     return (1.0 - smoothstep(0.9, 1.25, max(nearMotion, farMotion))) * (1.0 - smoothstep(0.5, 0.75, parallax));
 }
 fn packCoverage(confidence: f32, age: u32, depth: f32, offset: vec2f) -> vec4f {
-    // GBA hold a 12-bit logarithmic eye depth and two 6-bit offsets in
-    // output pixels. Zero depth code means no observed foreground sample.
     let eye = taa.depthProjection.y / (depth + taa.depthProjection.x);
     let code = 1u + u32(round((clamp(log2(eye), -16.0, 16.0) + 16.0) * (4094.0 / 32.0)));
     let xy = vec2u(round((clamp(offset, vec2f(-1.0), vec2f(1.0)) * 0.5 + 0.5) * 63.0));
@@ -225,8 +215,6 @@ fn observedCoverage(footprint: CurrentFootprint, size: vec2i, uv: vec2f, outputS
     let sampleUV = (vec2f(p) + 0.5) / vec2f(size) - taa.jitter.xy;
     let offset = (sampleUV - uv) * outputSize;
     if (dot(offset, offset) < 0.81) {
-        // A thin sample is bounded by the background on opposite sides.
-        // A one-sided depth edge must rely on the ordinary upscaler.
         let tolerance = taa.depthProjection.z;
         let far = footprint.farDepth;
         for (var axis = 0; axis < 2; axis++) {
@@ -264,8 +252,6 @@ fn missedCoverage(metadata: vec4f, historyPx: vec2i, uv: vec2f, historyUV: vec2f
     let projectedSample = (projectedUV + taa.jitter.xy) * vec2f(size);
     let sampleOffset = fract(projectedSample) - 0.5;
     let backDepth = select(taa.depthProjection.y / expectedW - taa.depthProjection.x, 1.0, depth == 1.0);
-    // If the jitter hit the saved sample, its absence is evidence of a
-    // visibility change. The reprojected background must also survive.
     if (dot(sampleOffset, sampleOffset) <= 0.0225 ||
         (!matched && !previousFootprintContains(historyUV + taa.jitter.zw, size, backDepth)) ||
         !stationaryFootprint(projectedSample - 0.5, size, hasVelocity)) {
@@ -276,9 +262,6 @@ fn missedCoverage(metadata: vec4f, historyPx: vec2i, uv: vec2f, historyUV: vec2f
     return ResolveOut(mix(current, old, weight), packCoverage(unpackConfidence(metadata.r), age - 1u, ndc.z, offset));
 }
 fn sampleMovingCoverage(position: vec2f, size: vec2i) -> vec4f {
-    // A compact tent limits the reach of a foreground sample into the
-    // background it is moving off. Shift the hardware bilinear tap to apply
-    // the weights without fetching all four colors separately.
     let fraction = fract(position);
     let left = max(vec2f(0.0), 0.75 - fraction);
     let right = max(vec2f(0.0), fraction - 0.25);
@@ -286,8 +269,6 @@ fn sampleMovingCoverage(position: vec2f, size: vec2i) -> vec4f {
     return textureSampleLevel(currentTex, linearSamp, (floor(position) + 0.5 + weight) / vec2f(size), 0.0);
 }
 fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMotion: vec2f, visibleMover: bool) -> vec2f {
-    // Try the closest pixels first. A donor must be visible and belong to
-    // the receiver's depth layer before its motion can extend to the receiver.
     let offsets = array<vec2i, 8>(vec2i(-1,0), vec2i(1,0), vec2i(0,-1), vec2i(0,1),
         vec2i(-1,-1), vec2i(1,-1), vec2i(-1,1), vec2i(1,1));
     let tolerance = min(0.01, taa.depthProjection.z);
@@ -307,8 +288,6 @@ fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMot
             let samplePixel = historyPixel(uv, size);
             if (depthMatches(textureLoad(previousDepthTex, samplePixel, 0), -v.a, taa.depthProjection.z)) { return uv; }
         }
-        // The receiver's projected sample can miss the old silhouette by a
-        // subpixel step. The donor's adjacent sample can carry the same surface.
         let donorUV = uv + vec2f(offset) / vec2f(size);
         if (insideHistory(donorUV)) {
             let samplePixel = historyPixel(donorUV, size);
@@ -331,8 +310,6 @@ fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMot
     else { footprint = CurrentFootprint(textureLoad(currentTex, px, 0), false, depth, depth, px); }
     let current = footprint.color;
     if (taa.settings.z < 0.5) { return ResolveOut(current, vec4f(0.0)); }
-    // Native history follows the jittered input grid. Upscaled history is
-    // already unjittered, so only the input lookups add that frame's jitter.
     let worldUV = uv - select(taa.jitter.xy, vec2f(0.0), TAA_UPSCALE);
     let ndc = vec4f(worldUV.x * 2.0 - 1.0, 1.0 - worldUV.y * 2.0, depth, 1.0);
     var world = taa.inverseViewProjection * ndc;
@@ -374,9 +351,6 @@ fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMot
             let trust = textureLoad(previousConfidenceTex, outputPx, 0).r;
             let age = u32(round(trust * 255.0)) >> 6u;
             if ((footprint.mixedDepth || age > 0u) && stationaryFootprint(renderPosition, size, hasVelocity)) {
-                // The same stationary silhouette can land on different taps
-                // under jitter. Reuse coverage while a depth layer survives in
-                // both footprints. A missed sample can hold it for three frames.
                 let previousPosition = previousDepthUV * vec2f(size) - vec2f(0.5);
                 let retain = age > 0u && (matched || sharesDepthLayer(renderPosition, previousPosition, size, depth, oldDepth));
                 if (footprint.mixedDepth || retain) {
@@ -394,9 +368,6 @@ fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMot
             let cameraMotion = (historyUV - uv) * outputScale;
             let slow = dot(cameraMotion, cameraMotion) < 1.5625;
             if (slow && footprint.mixedDepth && stationaryFootprint(renderPosition, size, hasVelocity)) {
-                // Advect coverage with the foreground. A depth-tested
-                // receiver on the background must still see that background
-                // at its own previous position.
                 let front = projectCoverageDepth(ndc.xy, footprint.nearDepth);
                 let back = projectCoverageDepth(ndc.xy, footprint.farDepth);
                 let strength = coverageMotionWeight(uv, front.xy, back.xy, outputScale);
@@ -461,8 +432,6 @@ fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMot
     var changeScale = 8.0;
     if (reactive == 0.0) {
         let previousConfidence = unpackConfidence(previousTrust);
-        // Compare the history with the neighborhood it was clipped to. A
-        // current sample can change with jitter even on a coherent edge.
         let clipped = abs(historySignal - bounded);
         let luminance = max(0.25, max(abs(historySignal.x), abs(bounded.x)));
         let colorChange = max(clipped.x, max(clipped.y, clipped.z)) / luminance;
@@ -470,8 +439,6 @@ fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMot
         let trust = previousConfidence * agreement;
         confidence = agreement * select(min(previousConfidence + 0.25, 1.0), previousConfidence * 0.75, dilated);
         historyTrust = mix(0.35, 1.0, previousConfidence) * agreement;
-        // Established moving contours can retain history through larger
-        // subpixel brightness changes without changing the author weight.
         changeScale = mix(8.0, 4.0, select(0.0, trust, visibleMover || dilated));
     }
     let motion = length((historyUV - uv) * vec2f(outputSize));
@@ -479,8 +446,6 @@ fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMot
     var weight = taa.settings.x * historyTrust * exp(-motion * 0.05) / (1.0 + change * changeScale) *
         (1.0 - reactive * 0.85) * select(1.0, 0.5, dilated);
     if (TAA_UPSCALE && reactive == 0.0 && !dilated) {
-        // A distant render sample is weaker evidence for this output pixel.
-        // Lean on established history within the authored weight limit.
         let offset = renderPosition - vec2f(px);
         let support = max(0.25, 1.0 - 1.5 * dot(offset, offset));
         let supportedHistory = weight / (weight + (1.0 - weight) * support);
@@ -853,6 +818,7 @@ function taaCapturePreviousSkins(st: any, encoder: any, objects: any[]) {
     if (!previous || previous.size !== size || owner._gosxTAAPreviousSkinDevice !== r.device) {
       previous?.destroy(); previous = owner._gosxTAAPreviousSkin = r.device.createBuffer({ label: "gosx-taa-previous-skin", size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); owner._gosxTAAPreviousSkinDevice = r.device;
     }
+    if (st.previousSkinOwners) st.previousSkinOwners.add(owner);
     encoder.copyBufferToBuffer(skin.outputBuffer, 0, previous, 0, size);
   }
 }
@@ -870,7 +836,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     previousEye: [0, 0, 0], previousForward: [0, 0, -1], previousProjection: new Float32Array(16),
     params: new Float32Array(96), paramBuffer: null, moverBuffer: null, moverCapacity: 0,
     spareDepth: null, spareDepthView: null, previousDepthView: null,
-    velocity: null, velocityDepth: null, movers: new Map(), moverCount: 0, pipelines: {},
+    velocity: null, velocityDepth: null, movers: new Map(), moverCount: 0, previousSkinOwners: new Set(), pipelines: {},
   };
   return {
     // prepare creates the TAA pipelines with the frame's other pipelines, so
@@ -894,6 +860,6 @@ function wgpuCreateTemporalAA(resources: () => any) {
       taaUpscaled: st.upscale ? 1 : 0, taaRenderWidth: st.width, taaRenderHeight: st.height,
       taaOutputWidth: st.outputWidth, taaOutputHeight: st.outputHeight, taaJitterPhases: st.jitterPhases,
     }; },
-    dispose: function() { taaDestroyTargets(st); if (st.paramBuffer) st.paramBuffer.destroy(); if (st.moverBuffer) st.moverBuffer.destroy(); st.paramBuffer = st.moverBuffer = null; st.movers.clear(); },
+    dispose: function() { taaDestroyTargets(st); if (st.paramBuffer) st.paramBuffer.destroy(); if (st.moverBuffer) st.moverBuffer.destroy(); st.paramBuffer = st.moverBuffer = null; st.movers.clear(); if (st.previousSkinOwners) { st.previousSkinOwners.forEach(function(owner: any) { if (owner && owner._gosxTAAPreviousSkin) { try { owner._gosxTAAPreviousSkin.destroy(); } catch (_err) {} owner._gosxTAAPreviousSkin = null; owner._gosxTAAPreviousSkinDevice = null; } }); st.previousSkinOwners.clear(); } },
   };
 }

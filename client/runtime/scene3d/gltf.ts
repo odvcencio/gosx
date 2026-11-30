@@ -16,20 +16,7 @@
   // ---------------------------------------------------------------------------
 
   function sceneDecodeUTF8Bytes(bytes) {
-    if (typeof TextDecoder === "function") {
-      return new TextDecoder().decode(bytes);
-    }
-    var chunkSize = 0x8000;
-    var decoded = "";
-    for (var index = 0; index < bytes.length; index += chunkSize) {
-      var chunk = bytes.subarray(index, Math.min(index + chunkSize, bytes.length));
-      decoded += String.fromCharCode.apply(null, Array.prototype.slice.call(chunk));
-    }
-    try {
-      return decodeURIComponent(escape(decoded));
-    } catch (_error) {
-      return decoded;
-    }
+    return new TextDecoder().decode(bytes);
   }
 
   function sceneParseGLB(arrayBuffer) {
@@ -1622,26 +1609,14 @@
         var source = entry.basePositions || null;
         var target = entry.object;
         if (source && source.length >= 3 && nodeMatrix) {
-          var count3 = Math.floor(source.length / 3) * 3;
+          var outPositions = gltfTransformPositions(source, nodeMatrix);
           if (entry.kind === "points") {
-            var outPositions = new Float32Array(count3);
-            for (var v = 0; v < count3; v += 3) {
-              var pt = gltfTransformPoint(nodeMatrix, source[v], source[v + 1], source[v + 2]);
-              outPositions[v] = pt.x;
-              outPositions[v + 1] = pt.y;
-              outPositions[v + 2] = pt.z;
-            }
             // Fresh array identity every rebuilt frame: the static point VBO
             // cache keys on the typed array, so this forces a real upload.
             target.positions = outPositions;
             target._cachedPos = outPositions;
           } else {
-            var linePoints = new Array(count3 / 3);
-            for (var lv = 0; lv < count3; lv += 3) {
-              var lp = gltfTransformPoint(nodeMatrix, source[lv], source[lv + 1], source[lv + 2]);
-              linePoints[lv / 3] = { x: lp.x, y: lp.y, z: lp.z };
-            }
-            target.points = linePoints;
+            target.points = gltfPositionsToLinePoints(outPositions);
           }
         }
         // Keep the exact model affine outside the animated node-local stream.
@@ -1964,6 +1939,11 @@
   // extraction resets the map, so re-parsing mutable input cannot retain old
   // image bytes. Weak document ownership does not retain parsed GLBs.
   var gltfEmbeddedImageURLs = new WeakMap();
+  var gltfEmbeddedBlobRegistry = typeof FinalizationRegistry === "function"
+    ? new FinalizationRegistry(function (urls: any) {
+        if (typeof URL !== "undefined" && URL.revokeObjectURL) urls.forEach(function (u: any) { URL.revokeObjectURL(u); });
+      })
+    : null;
 
   function gltfCreateBlobURLFromBufferView(gltf, image, binaryBuffer) {
     var urls = gltfEmbeddedImageURLs.get(gltf);
@@ -2985,7 +2965,8 @@
   }
 
   function gltfExtractSceneOnce(gltf: any, binaryBuffer: any) {
-    gltfEmbeddedImageURLs.set(gltf, new Map());
+    var embedded = new Map();
+    gltfEmbeddedImageURLs.set(gltf, embedded);
     gltfCheckExtensions(gltf);
     var result = {
       objects: [],
@@ -3022,7 +3003,7 @@
 
     // Extract animations.
     result.animations = gltfExtractAnimations(gltf, binaryBuffer);
-
+    if (embedded.size && gltfEmbeddedBlobRegistry) gltfEmbeddedBlobRegistry.register(result.materials, embedded);
     return result;
   }
 
