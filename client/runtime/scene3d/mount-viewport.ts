@@ -21,7 +21,7 @@
     return coarse && shortSide > 0 && shortSide <= 600 ? 1.5 : Infinity;
   }
 
-  function sceneViewportDevicePixelRatio(props, maxDevicePixelRatio, minDevicePixelRatio) {
+  function sceneViewportDevicePixelRatio(props: any, maxDevicePixelRatio: any, minDevicePixelRatio: any) {
     const environment = sceneEnvironmentState();
     const preferred = sceneNumber(
       props && (props.devicePixelRatio || props.pixelRatio),
@@ -31,7 +31,7 @@
     return Math.max(Math.max(1, Math.min(cap, sceneNumber(minDevicePixelRatio, 1))), Math.min(cap, preferred));
   }
 
-  function sceneViewportFromMount(mount, props, base, canvas, capability, adaptiveQuality) {
+  function sceneViewportFromMount(mount: any, props: any, base: any, canvas: any, capability: any, adaptiveQuality: any) {
     let cssWidth = base.baseWidth;
     let cssHeight = base.baseHeight;
     const useMeasuredHeight = sceneBool(props && (props.fillHeight || props.responsiveHeight), false);
@@ -143,7 +143,7 @@
     };
   }
 
-  function sceneViewportEnvironmentSignature(environment) {
+  function sceneViewportEnvironmentSignature(environment: any) {
     if (!environment || typeof environment !== "object") {
       return "";
     }
@@ -157,7 +157,7 @@
     ].join("|");
   }
 
-  function applySceneViewport(mount, canvas, labelLayer, viewport, base) {
+  function applySceneViewport(mount: any, canvas: any, labelLayer: any, viewport: any, base: any) {
     if (!mount || !canvas || !viewport) {
       return viewport;
     }
@@ -198,13 +198,13 @@
     return viewport;
   }
 
-  function observeSceneViewport(mount, refresh) {
+  function observeSceneViewport(mount: any, refresh: any) {
     if (!mount || typeof refresh !== "function") {
       return function() {};
     }
-    let resizeObserver = null;
-    let windowResizeListener = null;
-    let stopEnvironment = null;
+    let resizeObserver: any = null;
+    let windowResizeListener: any = null;
+    let stopEnvironment: any = null;
 
     // Coalesce ResizeObserver / window.resize fires via a microtask flag so
     // rapid-fire events (e.g., Firefox subpixel canvas dim fluctuations during
@@ -243,7 +243,7 @@
 
     if (window.__gosx.environment && typeof window.__gosx.environment.observe === "function") {
       let environmentSignature = sceneViewportEnvironmentSignature(sceneEnvironmentState());
-      stopEnvironment = window.__gosx.environment.observe(function(environment) {
+      stopEnvironment = window.__gosx.environment.observe(function(environment: any) {
         const nextSignature = sceneViewportEnvironmentSignature(environment);
         if (environmentSignature === nextSignature) {
           return;
@@ -274,7 +274,7 @@
     };
   }
 
-  function initialSceneMotionState(props) {
+  function initialSceneMotionState(props: any) {
     const respectReducedMotion = sceneBool(props && props.respectReducedMotion, true);
     const environment = sceneEnvironmentState();
     return {
@@ -285,14 +285,14 @@
     };
   }
 
-  function applySceneMotionState(mount, motion) {
+  function applySceneMotionState(mount: any, motion: any) {
     if (!mount || !motion) {
       return;
     }
     setAttrValue(mount, "data-gosx-scene3d-reduced-motion", motion.reducedMotion ? "true" : "false");
   }
 
-  function observeSceneMotion(mount, motion, onChange) {
+  function observeSceneMotion(mount: any, motion: any, onChange: any) {
     if (!mount || !motion || typeof onChange !== "function") {
       return function() {};
     }
@@ -302,7 +302,7 @@
       return function() {};
     }
 
-    return window.__gosx.environment.observe(function(environment) {
+    return window.__gosx.environment.observe(function(environment: any) {
       const next = Boolean(environment && environment.reducedMotion);
       if (motion.reducedMotion === next) {
         return;
@@ -313,7 +313,7 @@
     }, { immediate: false });
   }
 
-  function applySceneLifecycleState(mount, lifecycle) {
+  function applySceneLifecycleState(mount: any, lifecycle: any) {
     if (!mount || !lifecycle) {
       return;
     }
@@ -322,7 +322,7 @@
     setAttrValue(mount, "data-gosx-scene3d-active", lifecycle.pageVisible && lifecycle.inViewport ? "true" : "false");
   }
 
-  function sceneLifecyclePinnedToViewport(mount) {
+  function sceneLifecyclePinnedToViewport(mount: any) {
     if (!mount || typeof window.getComputedStyle !== "function") {
       return false;
     }
@@ -334,13 +334,13 @@
     }
   }
 
-  function observeSceneLifecycle(mount, lifecycle, onChange) {
+  function observeSceneLifecycle(mount: any, lifecycle: any, onChange: any) {
     if (!mount || !lifecycle || typeof onChange !== "function") {
       return function() {};
     }
 
-    let stopIntersection = null;
-    let stopEnvironment = null;
+    let stopIntersection: any = null;
+    let stopEnvironment: any = null;
 
     if (sceneLifecyclePinnedToViewport(mount)) {
       lifecycle.inViewport = true;
@@ -370,7 +370,7 @@
     }
 
     if (window.__gosx.environment && typeof window.__gosx.environment.observe === "function") {
-      stopEnvironment = window.__gosx.environment.observe(function(environment) {
+      stopEnvironment = window.__gosx.environment.observe(function(environment: any) {
         const next = Boolean(environment && environment.pageVisible);
         if (lifecycle.pageVisible === next) {
           return;

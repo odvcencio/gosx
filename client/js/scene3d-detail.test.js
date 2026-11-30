@@ -116,8 +116,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed physical light model base: env.lightModel routes ambient and hemisphere light into the indirect term.
   // Reviewed shadow-comparison base: the no-softness path takes the four centred taps of kShadowHard4, the same
   // taps the WebGL renderer takes (scene3d-shadow-parity.test.js).
-  // The base shader includes exact sRGB output, local probes, and clustered light lists.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "7eefe35dba1e19dfdcc6a8bddebfd9975119c87b7082b5253625ab622344fcce");
+  // The base shader includes exact sRGB output, local probes ordered before physical indirect light, and clustered light lists.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "f0508562f6e4dbbeb55bce3acab54c9faa8ba84d074577251e0bfe3a226e2a8d");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

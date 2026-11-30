@@ -74,7 +74,7 @@
       }
       seen[f.name] = true;
       const resolved = resolveValue(v, params, where);
-      const arrMatch = /^array<(.+),\s*(\d+)>$/.exec(f.type) || (f.count > 0 ? [null, f.elementType || f.type.replace(/\[\d+\]$/, ""), f.count] : null);
+      const arrMatch: any = /^array<(.+),\s*(\d+)>$/.exec(f.type) || (f.count > 0 ? [null, f.elementType || f.type.replace(/\[\d+\]$/, ""), f.count] : null);
       if (arrMatch) {
         const sub = parsePackType(String(arrMatch[1]).trim());
         if (!sub) throw new Error("elio-graph: " + where + ": unsupported uniform type " + f.type);

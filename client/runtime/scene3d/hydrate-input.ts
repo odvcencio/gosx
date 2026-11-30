@@ -5,7 +5,7 @@
 (function() {
   "use strict";
 
-  function scene3DHydrateRecord(value) {
+  function scene3DHydrateRecord(value: any) {
     if (!value || typeof value !== "object" || Array.isArray(value) ||
         typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(value)) return false;
     const proto = Object.getPrototypeOf(value);
@@ -18,9 +18,9 @@
       Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
   }
 
-  function scene3DHydrateShape(value, keys) {
-    const fields = [];
-    return scene3DHydrateRecord(value) && Reflect.ownKeys(value).length === keys.length && keys.every(function(key) {
+  function scene3DHydrateShape(value: any, keys: any) {
+    const fields: any[] = [];
+    return scene3DHydrateRecord(value) && Reflect.ownKeys(value).length === keys.length && keys.every(function(key: any) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       return descriptor && descriptor.enumerable && !("get" in descriptor) && (fields.push(descriptor.value), true);
     }) ? fields : null;
@@ -30,7 +30,7 @@
     throw new Error("invalid Scene3D hydrate envelope");
   }
 
-  function scene3DHydrateArray(value) {
+  function scene3DHydrateArray(value: any) {
     const items = Object.getOwnPropertyDescriptors(value);
     const length = items.length.value;
     if (Reflect.ownKeys(items).length - 1 !== length) return null;
@@ -40,7 +40,7 @@
     });
   }
 
-  function decodeScene3DInitialHydrateEnvelope(value, targetID) {
+  function decodeScene3DInitialHydrateEnvelope(value: any, targetID: any) {
     const envelope = scene3DHydrateShape(value, ["version", "surfaceKind", "outputKind", "targetId", "mode", "commands"]);
     if (!envelope || envelope[0] !== 1 || envelope[1] !== "scene3d" ||
         envelope[2] !== "scene3d.commands" || envelope[3] !== targetID ||
@@ -75,7 +75,7 @@
     return commands;
   }
 
-  async function hydrateScene3DInitialProgram(ctx) {
+  async function hydrateScene3DInitialProgram(ctx: any) {
     if (!ctx.runtime || !ctx.runtime.available()) scene3DHydrateFail();
     const output = await ctx.runtime.hydrateFromProgramRef();
     if (ctx.isCurrent && !ctx.isCurrent()) return null;

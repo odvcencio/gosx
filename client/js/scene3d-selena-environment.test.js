@@ -69,7 +69,7 @@ test("WebGL Selena shares validated IBL textures and uses cube-safe pending fall
     scenePBRPlaceholderCube:()=>({texture:cube}),
     scenePBRBindTexture:(gl,unit,value,target)=>bound.push({unit,value,target}),
     scenePBRLoadTexture:(gl,url)=>{fetched.push(url); return null;},
-    sceneSelenaShadowMapSlot:()=>undefined, sceneDataTextureBind:()=>false,
+    sceneSelenaShadowMapSlot:()=>undefined, sceneWebGLBindElioTexture:()=>false, sceneDataTextureBind:()=>false,
   });
   vm.runInContext(["sceneWebGLSelenaEnvironmentSlot","sceneSelenaTextureURL","sceneWebGLBindSelenaTextures"].map(n=>fn(source,n)).join("\n"),context);
   const gl = {TEXTURE_CUBE_MAP:34067,TEXTURE_2D:3553,getUniformLocation:()=>({}),uniform1i:()=>{}};

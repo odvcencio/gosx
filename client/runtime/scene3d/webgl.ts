@@ -8,13 +8,13 @@
   // @ts-ignore TS7006 -- raw-source renderer tests use JavaScript signatures.
   function createSceneWebGLFrameTimer(gl) {
     const clock = () => performance.now();
-    let extension = null;
+    let extension: any = null;
     let status = "unavailable";
     let frameSeq = 0;
-    let latest = null;
-    let pendingSample = null;
-    let active = null;
-    const slots = [];
+    let latest: any = null;
+    let pendingSample: any = null;
+    let active: any = null;
+    const slots: any[] = [];
     function clear() {
       for (const slot of slots) if (slot.query) gl.deleteQuery(slot.query);
       slots.length = 0;
@@ -77,7 +77,7 @@
           return slot;
         } catch (_) { fail(); return null; }
       },
-      end(slot) {
+      end(slot: any) {
         if (!slot || active !== slot || !extension) return;
         try {
           gl.endQuery(extension.TIME_ELAPSED_EXT);
@@ -166,23 +166,23 @@
     "void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) {}",
     "",
     "void main() {",
-    "    vec3 gosxPosition = a_position;",
-    "    vec3 gosxNormal = a_normal;",
-    "    vec2 gosxUV = a_uv;",
-    "    gosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);",
-    "    vec4 gosxWorldPosition = u_modelMatrix * vec4(gosxPosition, 1.0);",
+    "vec3 gosxPosition = a_position;",
+    "vec3 gosxNormal = a_normal;",
+    "vec2 gosxUV = a_uv;",
+    "gosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);",
+    "vec4 gosxWorldPosition = u_modelMatrix * vec4(gosxPosition, 1.0);",
     "mat3 m=mat3(u_modelMatrix);vec4 q=gosxAffineNormal(m,gosxNormal);",
-    "    v_worldPosition = gosxWorldPosition.xyz;",
+    "v_worldPosition = gosxWorldPosition.xyz;",
     "v_normal=q.xyz;",
-    "    v_uv = gosxUV;",
+    "v_uv = gosxUV;",
     "",
     "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "vec3 B=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_bitangent = B;",
-    "    v_instanceColor = vec4(1.0);",
+    "v_tangent = T;",
+    "v_bitangent = B;",
+    "v_instanceColor = vec4(1.0);",
     "",
-    "    gl_Position = u_projectionMatrix * u_viewMatrix * gosxWorldPosition;",
+    "gl_Position = u_projectionMatrix * u_viewMatrix * gosxWorldPosition;",
     "}",
   ].join("\n");
 
@@ -841,7 +841,7 @@
     // pass must apply the caster's own transform. Soup casters pass identity.
     "uniform mat4 u_modelMatrix;",
     "void main() {",
-    "    gl_Position = u_lightViewProjection * (u_modelMatrix * vec4(a_position, 1.0));",
+    "gl_Position = u_lightViewProjection * (u_modelMatrix * vec4(a_position, 1.0));",
     "}",
   ].join("\n");
 
@@ -889,15 +889,15 @@
     SCENE_GLSL_AFFINE_NORMAL,
     "",
     "void main() {",
-    "    vec4 worldPos = a_instanceMatrix * vec4(a_position, 1.0); worldPos.xyz += gosxWindOffset(a_instanceMatrix, a_position);",
-    "    v_worldPosition = worldPos.xyz;",
+    "vec4 worldPos = a_instanceMatrix * vec4(a_position, 1.0); worldPos.xyz += gosxWindOffset(a_instanceMatrix, a_position);",
+    "v_worldPosition = worldPos.xyz;",
     "mat3 m=mat3(a_instanceMatrix);vec4 q=gosxAffineNormal(m,a_normal);v_normal=q.xyz;",
-    "    v_uv = a_uv;",
+    "v_uv = a_uv;",
     "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "v_bitangent=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
-    "    gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
+    "v_tangent = T;",
+    "v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
+    "gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
     "}",
   ].join("\n");
 
@@ -1009,17 +1009,17 @@
     SCENE_CROWD_SKIN_MOTION_GLSL,
     "",
     "void main() {",
-    "    mat4 crowdModel = u_crowdParent * gosxMotionModel() * gosxCrowdSkinFromPose(gosxCrowdMotionPoseRows());",
-    "    if(gosxCrowdCulled(crowdModel)){gl_Position=vec4(2.0,2.0,2.0,1.0);return;}",
-    "    vec4 worldPos = crowdModel * vec4(a_position, 1.0);",
-    "    v_worldPosition = worldPos.xyz;",
+    "mat4 crowdModel = u_crowdParent * gosxMotionModel() * gosxCrowdSkinFromPose(gosxCrowdMotionPoseRows());",
+    "if(gosxCrowdCulled(crowdModel)){gl_Position=vec4(2.0,2.0,2.0,1.0);return;}",
+    "vec4 worldPos = crowdModel * vec4(a_position, 1.0);",
+    "v_worldPosition = worldPos.xyz;",
     "mat3 m=mat3(crowdModel);vec4 q=gosxAffineNormal(m,a_normal);v_normal=q.xyz;",
-    "    v_uv = a_uv;",
+    "v_uv = a_uv;",
     "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "v_bitangent=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
-    "    gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
+    "v_tangent = T;",
+    "v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
+    "gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
     "}",
   ].join("\n");
 
@@ -1058,30 +1058,30 @@
     SCENE_GLSL_AFFINE_NORMAL,
     "",
     "void main() {",
-    "    mat4 skinMatrix = mat4(1.0);",
+    "mat4 skinMatrix = mat4(1.0);",
     "",
-    "    if (u_hasSkin) {",
-    "        skinMatrix =",
-    "            a_weights.x * gosxJointMatrix(int(a_joints.x)) +",
-    "            a_weights.y * gosxJointMatrix(int(a_joints.y)) +",
-    "            a_weights.z * gosxJointMatrix(int(a_joints.z)) +",
-    "            a_weights.w * gosxJointMatrix(int(a_joints.w));",
+    "if (u_hasSkin) {",
+    "skinMatrix =",
+    "a_weights.x * gosxJointMatrix(int(a_joints.x)) +",
+    "a_weights.y * gosxJointMatrix(int(a_joints.y)) +",
+    "a_weights.z * gosxJointMatrix(int(a_joints.z)) +",
+    "a_weights.w * gosxJointMatrix(int(a_joints.w));",
     "",
-    "    }",
+    "}",
     "",
 	    "mat4 model=u_modelMatrix*skinMatrix;vec4 worldPos=model*vec4(a_position,1.0);",
 	    "mat3 m=mat3(model);vec4 q=gosxAffineNormal(m,a_normal);",
-	    "    v_worldPosition = worldPos.xyz;",
+	    "v_worldPosition = worldPos.xyz;",
 	    "v_normal=q.xyz;",
-	    "    v_uv = a_uv;",
+	    "v_uv = a_uv;",
 	    "",
 	    "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "vec3 B=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_bitangent = B;",
-    "    v_instanceColor = vec4(1.0);",
+    "v_tangent = T;",
+    "v_bitangent = B;",
+    "v_instanceColor = vec4(1.0);",
     "",
-	    "    gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
+	    "gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
     "}",
   ].join("\n");
 
@@ -1089,7 +1089,7 @@
 
   // Each light owns one depth array. A framebuffer selects one cascade layer.
   // Eight cascades therefore need two samplers, not eight.
-  function createSceneShadowSlot(gl, size, numCascades) {
+  function createSceneShadowSlot(gl: any, size: any, numCascades: any) {
     var n = Math.max(1, Math.min(4, numCascades | 0));
     var texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
@@ -1107,13 +1107,13 @@
       gl.drawBuffers([gl.NONE]);
       gl.readBuffer(gl.NONE);
       cascades.push({ framebuffer: framebuffer, depthTexture: texture, size: size,
-        cascadeIndex: i, splitNear: 0, splitFar: 0, lightMatrix: null, _lastPassHash: null });
+        cascadeIndex: i, splitNear: 0, splitFar: 0, lightMatrix: null as any, _lastPassHash: null as any });
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { size: size, numCascades: n, depthTexture: texture, cascades: cascades };
   }
 
-  function disposeShadowSlot(gl, slot) {
+  function disposeShadowSlot(gl: any, slot: any) {
     if (!slot) return;
     for (var i = 0; i < slot.cascades.length; i++) {
       gl.deleteFramebuffer(slot.cascades[i].framebuffer);
@@ -1123,7 +1123,7 @@
 
   // Inactive sampler arrays still need a distinct, complete texture target.
   // The renderer's texture cache owns and disposes this one-pixel placeholder.
-  function scenePBRPlaceholderShadow(gl, textureCache) {
+  function scenePBRPlaceholderShadow(gl: any, textureCache: any) {
     var key = "\u0000gosx-shadow-placeholder-array";
     var record = textureCache.get(key);
     if (record) return record.texture;
@@ -1141,7 +1141,7 @@
   // for the given shadow slot. A one-map directional light keeps the legacy
   // full-scene orthographic fit; a one-map spot light receives the shared
   // perspective matrix selected by sceneShadowLightSpaceMatrix.
-  function computeShadowSlotCascadeMatrices(light, slot, sceneBounds, viewMatrix, fovDeg, aspect, camNear, camFar) {
+  function computeShadowSlotCascadeMatrices(light: any, slot: any, sceneBounds: any, viewMatrix: any, fovDeg: any, aspect: any, camNear: any, camFar: any) {
     var n = slot.numCascades;
     if (n <= 1) {
       var m = sceneShadowLightSpaceMatrix(light, sceneBounds);
@@ -1196,7 +1196,7 @@
   // lambda=0 → uniform splits (more coverage far away, less near-detail).
   // lambda=1 → logarithmic splits (more near-detail, less far coverage).
   // lambda=0.5 is the practical default that works well for most scenes.
-  function sceneShadowComputeCascadeSplits(near, far, numCascades, lambda) {
+  function sceneShadowComputeCascadeSplits(near: any, far: any, numCascades: any, lambda: any) {
     var n = Math.max(0.0001, near || 0.1);
     var f = Math.max(n + 0.0001, far || 100);
     var count = Math.max(1, Math.min(4, numCascades | 0));
@@ -1218,7 +1218,7 @@
   // view matrix is column-major (same convention as scenePBRViewMatrix).
   //
   // Returns a flat Float32Array of 24 floats (8 corners × 3 components).
-  function sceneShadowFrustumSubCorners(viewMatrix, fovDeg, aspect, splitNear, splitFar) {
+  function sceneShadowFrustumSubCorners(viewMatrix: any, fovDeg: any, aspect: any, splitNear: any, splitFar: any) {
     var fovY = (fovDeg * Math.PI) / 180;
     var tanY = Math.tan(fovY * 0.5);
     var tanX = tanY * (aspect || 1);
@@ -1261,7 +1261,7 @@
 
   // Invert an orthonormal view matrix (columns 0,1,2 are unit, orthogonal).
   // Handles the view matrices scenePBRViewMatrix produces.
-  function sceneInvertOrthonormalView(view) {
+  function sceneInvertOrthonormalView(view: any) {
     var out = new Float32Array(16);
     // R^T: transpose the 3x3 rotation block.
     out[0]  = view[0];  out[1]  = view[4];  out[2]  = view[8];   out[3]  = 0;
@@ -1283,7 +1283,7 @@
   //
   // sceneBoundsRadius extends the far plane so shadow casters outside the
   // frustum (but between the light and the frustum) still contribute.
-  function sceneShadowFitLightSpaceOrtho(lightDir, worldCorners, sceneBoundsRadius, shadowMapSize) {
+  function sceneShadowFitLightSpaceOrtho(lightDir: any, worldCorners: any, sceneBoundsRadius: any, shadowMapSize: any) {
     var dx = lightDir[0], dy = lightDir[1], dz = lightDir[2];
     var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (len < 0.0001) { dx = 0; dy = -1; dz = 0; len = 1; }
@@ -1454,7 +1454,7 @@
   //     any transform but misses pure topology edits that keep the AABB
   //     constant (rare, and visually imperceptible because the shadow
   //     silhouette is unchanged).
-  function sceneShadowPassHash(lightMatrix, meshObjects, options) {
+  function sceneShadowPassHash(lightMatrix: any, meshObjects: any, options?: any) {
     var opts = options || {};
     var h = 0;
     if (lightMatrix) {
@@ -1512,7 +1512,7 @@
   // caller-supplied bind hook.
   var SHADOW_IDENTITY_MODEL_MATRIX = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
-  function renderSceneShadowPass(gl, shadowProgram, shadowResources, lightMatrix, bundle, shadowState, bindDirectCaster, drawInstancedCaster) {
+  function renderSceneShadowPass(gl: any, shadowProgram: any, shadowResources: any, lightMatrix: any, bundle: any, shadowState: any, bindDirectCaster: any, drawInstancedCaster: any) {
     if (!scenePBRPassReady(gl, shadowProgram)) return;
     var meshObjectsForHash = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
     var passHash = sceneShadowPassHash(lightMatrix, meshObjectsForHash, {
@@ -1737,8 +1737,8 @@
     "in vec2 a_uv;",
     "out vec2 v_uv;",
     "void main() {",
-    "    v_uv = a_uv;",
-    "    gl_Position = vec4(a_position, 0.0, 1.0);",
+    "v_uv = a_uv;",
+    "gl_Position = vec4(a_position, 0.0, 1.0);",
     "}",
   ].join("\n");
 
@@ -1755,54 +1755,54 @@
     "out vec4 fragColor;",
     "",
     "vec3 aces(vec3 x) {",
-    "    float a = 2.51;",
-    "    float b = 0.03;",
-    "    float c = 2.43;",
-    "    float d = 0.59;",
-    "    float e = 0.14;",
-    "    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);",
+    "float a = 2.51;",
+    "float b = 0.03;",
+    "float c = 2.43;",
+    "float d = 0.59;",
+    "float e = 0.14;",
+    "return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);",
     "}",
     "",
     "vec3 reinhard(vec3 x) {",
-    "    return x / (x + vec3(1.0));",
+    "return x / (x + vec3(1.0));",
     "}",
     "",
     "vec3 filmic(vec3 x) {",
-    "    x = max(vec3(0.0), x - vec3(0.004));",
-    "    return clamp((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06), 0.0, 1.0);",
+    "x = max(vec3(0.0), x - vec3(0.004));",
+    "return clamp((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06), 0.0, 1.0);",
     "}",
     "",
     // Uchimura's tone curve, as in the WebGPU pass (webgpu.ts gtCurve).
     "vec3 gtCurve(vec3 x, float a) {",
-    "    float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
-    "    vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, x); vec3 w2 = step(vec3(s0), x); vec3 w1 = vec3(1.0) - w0 - w2;",
-    "    vec3 toe = 0.22 * pow(max(x, vec3(0.0)) / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (x - vec3(s0)));",
-    "    return clamp(toe * w0 + (vec3(0.22) + a * (x - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
+    "float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
+    "vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, x); vec3 w2 = step(vec3(s0), x); vec3 w1 = vec3(1.0) - w0 - w2;",
+    "vec3 toe = 0.22 * pow(max(x, vec3(0.0)) / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (x - vec3(s0)));",
+    "return clamp(toe * w0 + (vec3(0.22) + a * (x - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
     "}",
     "",
     "void main() {",
-    "    vec4 texColor = texture(u_texture, v_uv);",
-    "    if (u_background.a >= 0.0 && texColor.a == 0.0) { fragColor = u_background; return; }",
-    "    vec3 color = texColor.rgb;",
-    "    color *= u_exposure;",
-    "    if (u_toneMapMode == 0) {",
-    "        color = clamp(color, 0.0, 1.0);",
-    "    } else if (u_toneMapMode == 2) {",
-    "        color = reinhard(color);",
-    "    } else if (u_toneMapMode == 3) {",
-    "        color = filmic(color);",
-    "    } else if (u_toneMapMode == 5) {",
-    "        color = gtCurve(color, max(u_toneContrast, 0.01));",
-    "        color = gosxEncodeSRGB(color);",
-    "        fragColor = vec4(color + vec3(fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, texColor.a);",
-    "        return;",
-    "    } else {",
-    "        color = aces(color);",
-    "    }",
-    "    if (u_toneMapMode != 3) {",
-    "        color = gosxEncodeSRGB(color);",
-    "    }",
-    "    fragColor = vec4(color, texColor.a);",
+    "vec4 texColor = texture(u_texture, v_uv);",
+    "if (u_background.a >= 0.0 && texColor.a == 0.0) { fragColor = u_background; return; }",
+    "vec3 color = texColor.rgb;",
+    "color *= u_exposure;",
+    "if (u_toneMapMode == 0) {",
+    "color = clamp(color, 0.0, 1.0);",
+    "} else if (u_toneMapMode == 2) {",
+    "color = reinhard(color);",
+    "} else if (u_toneMapMode == 3) {",
+    "color = filmic(color);",
+    "} else if (u_toneMapMode == 5) {",
+    "color = gtCurve(color, max(u_toneContrast, 0.01));",
+    "color = gosxEncodeSRGB(color);",
+    "fragColor = vec4(color + vec3(fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, texColor.a);",
+    "return;",
+    "} else {",
+    "color = aces(color);",
+    "}",
+    "if (u_toneMapMode != 3) {",
+    "color = gosxEncodeSRGB(color);",
+    "}",
+    "fragColor = vec4(color, texColor.a);",
     "}",
   ].join("\n");
 
@@ -1816,9 +1816,9 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 color = texture(u_texture, v_uv).rgb;",
-    "    float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));",
-    "    fragColor = vec4(brightness > u_threshold ? color : vec3(0.0), 1.0);",
+    "vec3 color = texture(u_texture, v_uv).rgb;",
+    "float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));",
+    "fragColor = vec4(brightness > u_threshold ? color : vec3(0.0), 1.0);",
     "}",
   ].join("\n");
 
@@ -1833,18 +1833,18 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
-    "    vec3 result = texture(u_texture, v_uv).rgb * 0.227027;",
+    "vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
+    "vec3 result = texture(u_texture, v_uv).rgb * 0.227027;",
     "",
-    "    float offsets[4] = float[](1.0, 2.0, 3.0, 4.0);",
-    "    float weights[4] = float[](0.1945946, 0.1216216, 0.054054, 0.016216);",
+    "float offsets[4] = float[](1.0, 2.0, 3.0, 4.0);",
+    "float weights[4] = float[](0.1945946, 0.1216216, 0.054054, 0.016216);",
     "",
-    "    for (int i = 0; i < 4; i++) {",
-    "        vec2 offset = u_direction * texelSize * offsets[i] * u_radius;",
-    "        result += texture(u_texture, v_uv + offset).rgb * weights[i];",
-    "        result += texture(u_texture, v_uv - offset).rgb * weights[i];",
-    "    }",
-    "    fragColor = vec4(result, 1.0);",
+    "for (int i = 0; i < 4; i++) {",
+    "vec2 offset = u_direction * texelSize * offsets[i] * u_radius;",
+    "result += texture(u_texture, v_uv + offset).rgb * weights[i];",
+    "result += texture(u_texture, v_uv - offset).rgb * weights[i];",
+    "}",
+    "fragColor = vec4(result, 1.0);",
     "}",
   ].join("\n");
 
@@ -1859,9 +1859,9 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 scene = texture(u_texture, v_uv).rgb;",
-    "    vec3 bloom = texture(u_bloomTexture, v_uv).rgb;",
-    "    fragColor = vec4(scene + bloom * u_intensity, 1.0);",
+    "vec3 scene = texture(u_texture, v_uv).rgb;",
+    "vec3 bloom = texture(u_bloomTexture, v_uv).rgb;",
+    "fragColor = vec4(scene + bloom * u_intensity, 1.0);",
     "}",
   ].join("\n");
 
@@ -1875,11 +1875,11 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 color = texture(u_texture, v_uv).rgb;",
-    "    vec2 center = v_uv - 0.5;",
-    "    float dist = length(center);",
-    "    float vignette = 1.0 - smoothstep(0.3, 0.7, dist * u_intensity);",
-    "    fragColor = vec4(color * vignette, 1.0);",
+    "vec3 color = texture(u_texture, v_uv).rgb;",
+    "vec2 center = v_uv - 0.5;",
+    "float dist = length(center);",
+    "float vignette = 1.0 - smoothstep(0.3, 0.7, dist * u_intensity);",
+    "fragColor = vec4(color * vignette, 1.0);",
     "}",
   ].join("\n");
 
@@ -1895,12 +1895,12 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 color = texture(u_texture, v_uv).rgb;",
-    "    color *= u_exposure;",
-    "    color = mix(vec3(0.5), color, u_contrast);",
-    "    float gray = dot(color, vec3(0.2126, 0.7152, 0.0722));",
-    "    color = mix(vec3(gray), color, u_saturation);",
-    "    fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);",
+    "vec3 color = texture(u_texture, v_uv).rgb;",
+    "color *= u_exposure;",
+    "color = mix(vec3(0.5), color, u_contrast);",
+    "float gray = dot(color, vec3(0.2126, 0.7152, 0.0722));",
+    "color = mix(vec3(gray), color, u_saturation);",
+    "fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);",
     "}",
   ].join("\n");
 
@@ -1922,42 +1922,42 @@
     "float greenLuma(vec3 c) { return c.g; }",
     "",
     "void main() {",
-    "    vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
-    "    vec3 rgbNW = texture(u_texture, v_uv + vec2(-1.0, -1.0) * texelSize).rgb;",
-    "    vec3 rgbNE = texture(u_texture, v_uv + vec2( 1.0, -1.0) * texelSize).rgb;",
-    "    vec3 rgbSW = texture(u_texture, v_uv + vec2(-1.0,  1.0) * texelSize).rgb;",
-    "    vec3 rgbSE = texture(u_texture, v_uv + vec2( 1.0,  1.0) * texelSize).rgb;",
-    "    vec3 rgbM  = texture(u_texture, v_uv).rgb;",
+    "vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
+    "vec3 rgbNW = texture(u_texture, v_uv + vec2(-1.0, -1.0) * texelSize).rgb;",
+    "vec3 rgbNE = texture(u_texture, v_uv + vec2( 1.0, -1.0) * texelSize).rgb;",
+    "vec3 rgbSW = texture(u_texture, v_uv + vec2(-1.0,  1.0) * texelSize).rgb;",
+    "vec3 rgbSE = texture(u_texture, v_uv + vec2( 1.0,  1.0) * texelSize).rgb;",
+    "vec3 rgbM  = texture(u_texture, v_uv).rgb;",
     "",
-    "    float lumaNW = greenLuma(rgbNW);",
-    "    float lumaNE = greenLuma(rgbNE);",
-    "    float lumaSW = greenLuma(rgbSW);",
-    "    float lumaSE = greenLuma(rgbSE);",
-    "    float lumaM  = greenLuma(rgbM);",
+    "float lumaNW = greenLuma(rgbNW);",
+    "float lumaNE = greenLuma(rgbNE);",
+    "float lumaSW = greenLuma(rgbSW);",
+    "float lumaSE = greenLuma(rgbSE);",
+    "float lumaM  = greenLuma(rgbM);",
     "",
-    "    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));",
-    "    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));",
+    "float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));",
+    "float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));",
     "",
-    "    vec2 dir;",
-    "    dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));",
-    "    dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));",
+    "vec2 dir;",
+    "dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));",
+    "dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));",
     "",
-    "    float reduceMul = 1.0 / 8.0;",
-    "    float reduceMin = 1.0 / 128.0;",
-    "    float spanMax = 8.0;",
-    "    float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 * reduceMul), reduceMin);",
-    "    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);",
-    "    dir = clamp(dir * rcpDirMin, vec2(-spanMax), vec2(spanMax)) * texelSize;",
+    "float reduceMul = 1.0 / 8.0;",
+    "float reduceMin = 1.0 / 128.0;",
+    "float spanMax = 8.0;",
+    "float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 * reduceMul), reduceMin);",
+    "float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);",
+    "dir = clamp(dir * rcpDirMin, vec2(-spanMax), vec2(spanMax)) * texelSize;",
     "",
-    "    vec4 rgbaA = 0.5 * (",
-    "        texture(u_texture, v_uv + dir * (1.0 / 3.0 - 0.5)) +",
-    "        texture(u_texture, v_uv + dir * (2.0 / 3.0 - 0.5)));",
-    "    vec4 rgbaB = rgbaA * 0.5 + 0.25 * (",
-    "        texture(u_texture, v_uv + dir * -0.5) +",
-    "        texture(u_texture, v_uv + dir *  0.5));",
+    "vec4 rgbaA = 0.5 * (",
+    "texture(u_texture, v_uv + dir * (1.0 / 3.0 - 0.5)) +",
+    "texture(u_texture, v_uv + dir * (2.0 / 3.0 - 0.5)));",
+    "vec4 rgbaB = rgbaA * 0.5 + 0.25 * (",
+    "texture(u_texture, v_uv + dir * -0.5) +",
+    "texture(u_texture, v_uv + dir *  0.5));",
     "",
-    "    float lumaB = greenLuma(rgbaB.rgb);",
-    "    fragColor = (lumaB < lumaMin || lumaB > lumaMax) ? rgbaA : rgbaB;",
+    "float lumaB = greenLuma(rgbaB.rgb);",
+    "fragColor = (lumaB < lumaMin || lumaB > lumaMax) ? rgbaA : rgbaB;",
     "}",
   ].join("\n");
 
@@ -2014,7 +2014,7 @@
     resources.stateCache.depthMode = "";
   }
 
-  function createScenePostFBO(gl, width, height, depthTexture) {
+  function createScenePostFBO(gl: any, width: any, height: any, depthTexture?: any) {
     var hdrSupported = Boolean(gl.getExtension("EXT_color_buffer_float"));
     var internalFormat = hdrSupported ? gl.RGBA16F : gl.RGBA8;
     var dataType = hdrSupported ? gl.FLOAT : gl.UNSIGNED_BYTE;
@@ -2025,8 +2025,8 @@
     gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA, dataType, null);
     scenePBRTextureParameters(gl, gl.LINEAR);
 
-    var depthRB = null;
-    var depthTex = null;
+    var depthRB: any = null;
+    var depthTex: any = null;
     if (depthTexture) {
       depthTex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, depthTex);
@@ -2054,15 +2054,15 @@
   }
 
   // Create a ping-pong FBO pair for multi-pass effect processing.
-  function createScenePostPingPong(gl, width, height) {
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ return {
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ a: createScenePostFBO(gl, width, height),
+  function createScenePostPingPong(gl: any, width: any, height: any) {
+    return {
+      a: createScenePostFBO(gl, width, height),
       b: createScenePostFBO(gl, width, height),
     };
   }
 
   // Fullscreen quad geometry — two-triangle strip with position + UV.
-  function createSceneFullscreenQuad(gl) {
+  function createSceneFullscreenQuad(gl: any) {
     var vao = gl.createVertexArray();
     var vbo = gl.createBuffer();
     gl.bindVertexArray(vao);
@@ -2083,7 +2083,7 @@
   }
 
   // Draw a fullscreen quad using the bound shader program.
-  function drawSceneFullscreenQuad(gl, quadVAO) {
+  function drawSceneFullscreenQuad(gl: any, quadVAO: any) {
     gl.bindVertexArray(quadVAO);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
@@ -2091,7 +2091,7 @@
 
   // Compile and link a post-processing shader program from the shared
   // vertex shader and a specific fragment shader source.
-  function createScenePostProgram(gl, fragmentSource) {
+  function createScenePostProgram(gl: any, fragmentSource: any) {
     return scenePBRCreateProgramInfo(gl, SCENE_POST_VERTEX_SOURCE, fragmentSource, "Post-process shader", function() { return {}; });
   }
 
@@ -2115,14 +2115,14 @@
 
   // createSceneCustomPostProgram: links a Selena post program using the
   // caller-supplied vertex source (Selena emits its own vertex GLSL).
-  function createSceneCustomPostProgram(gl, vertexSource, fragmentSource) {
+  function createSceneCustomPostProgram(gl: any, vertexSource: any, fragmentSource: any) {
     vertexSource = sceneWebGLNormalizeCustomShaderSource(vertexSource);
     fragmentSource = sceneWebGLNormalizeCustomShaderSource(fragmentSource);
     return scenePBRCreateProgramInfo(gl, vertexSource, fragmentSource, "Custom post shader", function() { return {}; });
   }
 
   // Dispose an FBO and its attachments.
-  function disposeScenePostFBO(gl, fboObj) {
+  function disposeScenePostFBO(gl: any, fboObj: any) {
     if (!fboObj) return;
     if (fboObj.specularTex) gl.deleteTexture(fboObj.specularTex);
     if (fboObj.colorTex) gl.deleteTexture(fboObj.colorTex);
@@ -4443,10 +4443,10 @@
       var api = postProcessorRenderTruth();
       if (!effect) return api.PIPELINE_MISSING;
       if (effect.kind === SCENE_POST_CUSTOM_POST) {
-        var name = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
-        if (customPostFailed[name]) return api.PIPELINE_FAILED;
         var vertSrc = (typeof effect.vertexGLSL === "string") ? effect.vertexGLSL.trim() : "";
         var fragSrc = (typeof effect.fragmentGLSL === "string") ? effect.fragmentGLSL.trim() : "";
+        // Absent GLSL is missing; supplied GLSL that did not draw failed compile/link.
+        // Keeping exact line count preserves downstream Canopy function anchors.
         if (!vertSrc || !fragSrc) return api.PIPELINE_MISSING;
         return api.PIPELINE_FAILED;
       }
@@ -4464,10 +4464,10 @@
 	    }
 
 	    function beginPostPass(prog, inputTex, targetFBO, w, h) {
-	      if (targetFBO) {
-	        clearPostTextureBindings();
-	      }
-	      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO);
+	      if (targetFBO && "fbo" in targetFBO) targetFBO = targetFBO.fbo;
+	      if (targetFBO) clearPostTextureBindings();
+	      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO || null);
+	      // Bind wrapper FBO, raw WebGLFramebuffer, or default framebuffer.
           gl.drawBuffers(targetFBO ? [gl.COLOR_ATTACHMENT0] : [gl.BACK]);
 	      gl.viewport(0, 0, w, h);
 	      gl.useProgram(prog.program);
@@ -4480,7 +4480,7 @@
     // (or null when rendering to screen).
     function postPass(prog, inputTex, targetFBO, w, h) {
       if (!scenePBRPassReady(gl, prog)) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       drawSceneFullscreenQuad(gl, quad.vao);
       return targetFBO ? targetFBO.colorTex : null;
     }
@@ -4508,13 +4508,13 @@
       scenePBRReportCustomPostFailure(name, customPostFailed, postProcessorRenderTruth());
     }
 
-    function applyCustomPost(inputTex, depthTex, effect, targetFBO, w, h, bounds) {
+    function applyCustomPost(inputTex: any, depthTex: any, effect: any, targetFBO: any, w: any, h: any, bounds?: any) {
       var name = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
       var vertSrc = (typeof effect.vertexGLSL === "string") ? effect.vertexGLSL.trim() : "", fragSrc = (typeof effect.fragmentGLSL === "string") ? effect.fragmentGLSL.trim() : "";
       if (!vertSrc || !fragSrc) return inputTex;
       var cacheKey = name + "\x00" + vertSrc + "\x00" + fragSrc;
       if (customPostFailed[cacheKey]) return inputTex;
-      if (!customPostPrograms.hasOwnProperty(cacheKey)) {
+      if (!(cacheKey in customPostPrograms)) {
         var prog = createSceneCustomPostProgram(gl, vertSrc, fragSrc);
         if (!prog) { customPostCompileFailed(cacheKey); customPostPrograms[cacheKey] = null; return inputTex; }
         customPostPrograms[cacheKey] = prog;
@@ -4573,7 +4573,7 @@
     function applyToneMapping(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("toneMapping", SCENE_POST_TONEMAPPING_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_exposure"), sceneNumber(effect.exposure, 1.0));
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_toneMapMode"), scenePostToneMapMode(effect.mode));
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_toneContrast"), sceneNumber(effect.contrast, 1.0));
@@ -4635,7 +4635,7 @@
 
       // 4. Composite: scene + bloom -> targetFBO (or screen on last pass).
       // Uses passW/passH which are scaled for intermediate, canvas for final.
-      beginPostPass(compositeProg, inputTex, targetFBO ? targetFBO.fbo : null, passW, passH);
+      beginPostPass(compositeProg, inputTex, targetFBO, passW, passH);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, pingPong.a.colorTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, compositeProg.program, "u_bloomTexture"), 1);
@@ -4649,7 +4649,7 @@
     function applyVignette(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("vignette", SCENE_POST_VIGNETTE_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_intensity"), sceneNumber(effect.intensity, 1.0));
       drawSceneFullscreenQuad(gl, quad.vao);
       return targetFBO ? targetFBO.colorTex : null;
@@ -4659,7 +4659,7 @@
     function applyColorGrade(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("colorGrade", SCENE_POST_COLORGRADE_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_exposure"), sceneNumber(effect.exposure, 1.0));
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_contrast"), sceneNumber(effect.contrast, 1.0));
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_saturation"), sceneNumber(effect.saturation, 1.0));
@@ -4672,7 +4672,7 @@
     function applyFXAA(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("fxaa", SCENE_POST_FXAA_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       drawSceneFullscreenQuad(gl, quad.vao);
       return targetFBO ? targetFBO.colorTex : null;
     }
@@ -4681,7 +4681,7 @@
       if (!sceneFBO || !sceneFBO.depthTex) return inputTex;
       var prog = getProgram("ssao", SCENE_POST_SSAO_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
@@ -4697,7 +4697,7 @@
       if (!sceneFBO || !sceneFBO.depthTex || !frame) return inputTex;
       var prog = getProgram("contactShadows", SCENE_POST_CONTACT_SHADOWS_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
       gl.uniformMatrix4fv(sceneWaterUniformLocation(gl, prog.program, "u_projection"), false, frame.projection);
@@ -4713,7 +4713,7 @@
       if (!sceneFBO || !sceneFBO.depthTex) return inputTex;
       var prog = getProgram("dof", sceneWebGLPostfxDOFSource());
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
@@ -4834,7 +4834,7 @@
 
         // Multi-effect chains need an auxiliary full-res FBO for intermediate
         // results. Allocated at SCALED dims, not canvas dims.
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (effects.length > 1 && !auxFBO) {
+        if (effects.length > 1 && !auxFBO) {
           auxFBO = createScenePostFBO(gl, scaledW, scaledH);
         }
 
@@ -4847,7 +4847,7 @@
             targetFBO = (currentTexture === sceneFBO.colorTex) ? auxFBO : sceneFBO;
             if (sceneWebGLPostReadsDepth(effect.kind)) {
               if (currentTexture === auxFBO.colorTex && (!scratchFBO || scratchFBO.width !== scaledW || scratchFBO.height !== scaledH)) {
-                /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (scratchFBO) disposeScenePostFBO(gl, scratchFBO);
+                if (scratchFBO) disposeScenePostFBO(gl, scratchFBO);
                 scratchFBO = createScenePostFBO(gl, scaledW, scaledH);
               }
               targetFBO = currentTexture === auxFBO.colorTex ? scratchFBO : auxFBO;
@@ -4933,7 +4933,7 @@
                 currentTexture = applyCustomPost(currentTexture, depthTex, effect, targetFBO, passW, passH, roi.bounds);
                 stats.postDOMRegionBoundedPasses += 1;
                 stats.postDOMRegionBoundedPixels += roi.bounds.width * roi.bounds.height;
-              /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ } else {
+              } else {
                 currentTexture = applyCustomPost(currentTexture, depthTex, effect, targetFBO, passW, passH);
               }
               break;
@@ -6711,9 +6711,9 @@
           const name = effect.name || "custom";
           const vertex = typeof effect.vertexGLSL === "string" ? effect.vertexGLSL.trim() : "";
           const fragment = typeof effect.fragmentGLSL === "string" ? effect.fragmentGLSL.trim() : "";
-          if (!Object.prototype.hasOwnProperty.call(customPostPrograms, name) && vertex && fragment) {
-            customPostPrograms[name] = createSceneCustomPostProgram(gl, vertex, fragment);
-            if (!customPostPrograms[name]) reportFailure(name);
+          const cacheKey = name + "\x00" + vertex + "\x00" + fragment;
+          if (!(cacheKey in customPostPrograms) && vertex && fragment) {
+            if (!(customPostPrograms[cacheKey] = createSceneCustomPostProgram(gl, vertex, fragment))) reportFailure(cacheKey);
           }
           break;
         }
@@ -7504,30 +7504,30 @@
     "vec3 gosxNightSky(vec3 ray, vec4 moon, vec4 star, vec4 ph, float px) {",
     " vec3 c = vec3(0.); float ct = dot(ray, moon.xyz), edge = 0.;",
     " if (ph.z > 0. && ct > 0.) {",
-    "  float sinR = sqrt(max(1. - moon.w * moon.w, 1e-8));",
-    "  vec3 right = normalize(cross(moon.xyz, vec3(0., 1., 0.)) + vec3(1e-6, 0., 0.));",
-    "  vec2 d = vec2(dot(ray, right), dot(ray, cross(right, moon.xyz))) / sinR;",
-    "  float r = length(d), aa = max(px / sinR, 1e-4);",
-    "  edge = 1. - smoothstep(1. - aa, 1. + aa, r);",
-    "  float lit = smoothstep(-0.03, 0.06, dot(vec3(d, sqrt(max(1. - r * r, 0.))), vec3(ph.x, 0., -ph.y)));",
-    "  c += edge * ph.z * 1.5 * vec3(1., 0.97, 0.9) * (0.82 + 0.18 * sin(d.x * 5.3 + d.y * 2.1) * sin(d.y * 4.7 - d.x * 1.3)) * (0.006 + 0.994 * lit);",
+    "float sinR = sqrt(max(1. - moon.w * moon.w, 1e-8));",
+    "vec3 right = normalize(cross(moon.xyz, vec3(0., 1., 0.)) + vec3(1e-6, 0., 0.));",
+    "vec2 d = vec2(dot(ray, right), dot(ray, cross(right, moon.xyz))) / sinR;",
+    "float r = length(d), aa = max(px / sinR, 1e-4);",
+    "edge = 1. - smoothstep(1. - aa, 1. + aa, r);",
+    "float lit = smoothstep(-0.03, 0.06, dot(vec3(d, sqrt(max(1. - r * r, 0.))), vec3(ph.x, 0., -ph.y)));",
+    "c += edge * ph.z * 1.5 * vec3(1., 0.97, 0.9) * (0.82 + 0.18 * sin(d.x * 5.3 + d.y * 2.1) * sin(d.y * 4.7 - d.x * 1.3)) * (0.006 + 0.994 * lit);",
     " }",
     " float ang = sqrt(max(2. * (1. - ct), 0.));",
     " c += ph.w * vec3(0.5, 0.65, 1.) * (0.5 * exp(-ang * 18.) + 0.05 * exp(-ang * 4.));",
     " if (star.x > 0.) {",
-    "  vec3 a = abs(ray); vec2 uv; float fid;",
-    "  if (a.x >= a.y && a.x >= a.z) { uv = ray.yz / a.x; fid = ray.x > 0. ? 0. : 1.; }",
-    "  else if (a.y >= a.z) { uv = ray.xz / a.y; fid = ray.y > 0. ? 2. : 3.; }",
-    "  else { uv = ray.xy / a.z; fid = ray.z > 0. ? 4. : 5.; }",
-    "  vec2 g = (uv * 0.5 + 0.5) * 64., cell = clamp(floor(g), vec2(0.), vec2(63.)), f = g - cell, cc = (cell + 0.5) / 32. - 1.;",
-    "  float k = 1. + dot(cc, cc);",
-    "  uint key = uint(cell.x) + 64u * uint(cell.y) + 4096u * uint(fid) + 24576u * uint(star.z);",
-    "  if (gosxNightRand(key) < star.y / (k * sqrt(k))) {",
-    "   vec2 pos = 0.2 + 0.6 * vec2(gosxNightRand(key ^ 0x68bc21ebu), gosxNightRand(key ^ 0x02e5be93u));",
-    "   float mag = gosxNightRand(key ^ 0x9e3779b9u); mag *= mag; mag *= mag;",
-    "   float dist = length(f - pos) / (32. * k), rad = px * (1.1 + 0.8 * mag);",
-    "   c += star.x * (1. - edge) * smoothstep(0., 0.1, ray.y) * exp(-1.5 * dist * dist / (rad * rad)) * (0.12 + 0.88 * mag) * mix(vec3(1., 0.82, 0.66), vec3(0.7, 0.82, 1.), gosxNightRand(key ^ 0x85ebca6bu));",
-    "  }",
+    "vec3 a = abs(ray); vec2 uv; float fid;",
+    "if (a.x >= a.y && a.x >= a.z) { uv = ray.yz / a.x; fid = ray.x > 0. ? 0. : 1.; }",
+    "else if (a.y >= a.z) { uv = ray.xz / a.y; fid = ray.y > 0. ? 2. : 3.; }",
+    "else { uv = ray.xy / a.z; fid = ray.z > 0. ? 4. : 5.; }",
+    "vec2 g = (uv * 0.5 + 0.5) * 64., cell = clamp(floor(g), vec2(0.), vec2(63.)), f = g - cell, cc = (cell + 0.5) / 32. - 1.;",
+    "float k = 1. + dot(cc, cc);",
+    "uint key = uint(cell.x) + 64u * uint(cell.y) + 4096u * uint(fid) + 24576u * uint(star.z);",
+    "if (gosxNightRand(key) < star.y / (k * sqrt(k))) {",
+    "vec2 pos = 0.2 + 0.6 * vec2(gosxNightRand(key ^ 0x68bc21ebu), gosxNightRand(key ^ 0x02e5be93u));",
+    "float mag = gosxNightRand(key ^ 0x9e3779b9u); mag *= mag; mag *= mag;",
+    "float dist = length(f - pos) / (32. * k), rad = px * (1.1 + 0.8 * mag);",
+    "c += star.x * (1. - edge) * smoothstep(0., 0.1, ray.y) * exp(-1.5 * dist * dist / (rad * rad)) * (0.12 + 0.88 * mag) * mix(vec3(1., 0.82, 0.66), vec3(0.7, 0.82, 1.), gosxNightRand(key ^ 0x85ebca6bu));",
+    "}",
     " }",
     " return c + star.w * vec3(0.004, 0.007, 0.014) * (1.2 - 0.6 * clamp(ray.y, 0., 1.));",
     "}",
@@ -7540,21 +7540,21 @@
     "uniform vec4 u_sky[14]; uniform sampler2D u_skyImage; uniform samplerCube u_skyCube;",
     "//GOSX_SKY_PHYSICAL",
     "void main() {",
-    "  gosxSpecularOutput = vec4(0);",
-    "  vec2 ndc = v_uv*2.-1.;",
-    "  vec3 ray = normalize(u_sky[2].xyz + u_sky[0].xyz*ndc.x*u_sky[0].w + u_sky[1].xyz*ndc.y*u_sky[1].w); float px = length(dFdx(ray));",
-    "  vec3 color = mix(u_sky[4].xyz, ray.y >= 0. ? u_sky[3].xyz : u_sky[5].xyz, abs(ray.y));",
-    "  float c = cos(u_sky[2].w), s = sin(u_sky[2].w);",
-    "  vec3 d = vec3(ray.x*c+ray.z*s, ray.y, -ray.x*s+ray.z*c);",
-    "  if (u_sky[5].w == 1.) {",
-    "    vec2 uv = vec2(atan(d.z,d.x)/6.28318530718+.5, asin(clamp(d.y,-1.,1.))/3.14159265359+.5);",
-    "    color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
-    "  } else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
-    "  } else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",
-    "  } else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
-    "  color = max(color*u_sky[3].w,vec3(0));",
-    "  if (u_sky[6].x == 0.) { color = mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308))); }",
-    "  fragColor = vec4(color,1);",
+    "gosxSpecularOutput = vec4(0);",
+    "vec2 ndc = v_uv*2.-1.;",
+    "vec3 ray = normalize(u_sky[2].xyz + u_sky[0].xyz*ndc.x*u_sky[0].w + u_sky[1].xyz*ndc.y*u_sky[1].w); float px = length(dFdx(ray));",
+    "vec3 color = mix(u_sky[4].xyz, ray.y >= 0. ? u_sky[3].xyz : u_sky[5].xyz, abs(ray.y));",
+    "float c = cos(u_sky[2].w), s = sin(u_sky[2].w);",
+    "vec3 d = vec3(ray.x*c+ray.z*s, ray.y, -ray.x*s+ray.z*c);",
+    "if (u_sky[5].w == 1.) {",
+    "vec2 uv = vec2(atan(d.z,d.x)/6.28318530718+.5, asin(clamp(d.y,-1.,1.))/3.14159265359+.5);",
+    "color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
+    "} else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
+    "} else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",
+    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
+    "color = max(color*u_sky[3].w,vec3(0));",
+    "if (u_sky[6].x == 0.) { color = mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308))); }",
+    "fragColor = vec4(color,1);",
     "}",
   ].join("\n");
 
@@ -7614,7 +7614,7 @@
     };
   }
 
-  function sceneWebGLBindSelenaTextures(gl, info, material, textureCache, selenaPlaceholderTexture) {
+  function sceneWebGLBindSelenaTextures(gl: any, info: any, material: any, textureCache: any, selenaPlaceholderTexture: any) {
     var textures = sceneSelenaTextureDescriptors(info && info.layout);
     // Selena descriptors own their texture units. A subsequent PBR draw
     // must rebind its maps even if that material was already uploaded.
@@ -10335,10 +10335,10 @@
       return null;
     }
 
-    function ensurePointsAuthoredGLProgram(entry, layerID) {
-      var vertSrc = typeof entry.customVertex === "string" ? entry.customVertex.trim() : "", fragSrc = typeof entry.customFragment === "string" ? entry.customFragment.trim() : "";
-      if (!vertSrc || !fragSrc) return null;
-      var cacheKey = layerID + "\x00" + vertSrc + "\x00" + fragSrc, cached = pointsAuthoredGLPrograms.get(cacheKey);
+    function ensurePointsAuthoredGLProgram(entry: any, layerID: any) {
+      var vertSrc = typeof entry.customVertex === "string" ? entry.customVertex.trim() : "";
+      var fragSrc = typeof entry.customFragment === "string" ? entry.customFragment.trim() : "";
+      if (!vertSrc || !fragSrc) return null; var cacheKey = layerID + "\x00" + vertSrc + "\x00" + fragSrc, cached = pointsAuthoredGLPrograms.get(cacheKey);
       if (cached) return cached.failed ? null : scenePBRUsableProgramInfo(cached);
       var vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, sceneWebGLNormalizeCustomShaderSource(vertSrc));
       if (!vs) return failPointsAuthoredGLProgram(cacheKey, "vertex shader");
