@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/server"
 )
 
 const (
@@ -53,6 +55,11 @@ type dependencyWatchTargets struct {
 type sseEvent struct {
 	Name string
 	Data string
+}
+
+type cachedProxyPage struct {
+	statusCode int
+	body       string
 }
 
 // Server fronts a running GoSX app process during development.
@@ -97,12 +104,16 @@ type Server struct {
 	SelenaChange   func([]string) ([]SelenaUpdate, error)
 	PollInterval   time.Duration
 	SceneInspector bool
+	// DisableLantern opts out of auto-injecting the Lantern Scene3D inspector
+	// overlay script into dev HTML responses.
+	DisableLantern bool
 	Logf           func(format string, args ...any)
 
 	mu          sync.RWMutex
 	clients     map[chan sseEvent]struct{}
 	lastBuild   time.Time
 	lastError   string
+	lastHealthy map[string]cachedProxyPage
 	quarantined bool
 	appStale    bool
 	rebuildMu   sync.Mutex
@@ -125,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 		{pattern: "GET /gosx/runtime.wasm", relative: "gosx-runtime.wasm", contentType: "application/wasm"},
 		{pattern: "GET /gosx/gosx-runtime.wasm", relative: "gosx-runtime.wasm", contentType: "application/wasm"},
 		{pattern: "GET /gosx/wasm_exec.js", relative: "wasm_exec.js"},
+		{pattern: "GET /gosx/standard-go-wasm_exec.js", relative: "standard-go-wasm_exec.js"},
 		{pattern: "GET /gosx/bootstrap.js", relative: "bootstrap.js"},
 		{pattern: "GET /gosx/patch.js", relative: "patch.js"},
 	} {
@@ -134,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 
+	mux.HandleFunc("GET "+server.DevtoolsLanternPath, server.ServeDevtoolsLantern)
 	mux.Handle("GET /gosx/islands/", http.StripPrefix("/gosx/islands/", s.buildDirFileServer("islands")))
 	mux.Handle("GET /gosx/css/", http.StripPrefix("/gosx/css/", s.buildDirFileServer("css")))
 	mux.HandleFunc("GET /gosx/assets/", s.serveAssetFile)
@@ -352,7 +365,9 @@ func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 	s.refreshStaleApp(r)
 	targetURL, err := s.proxyURL()
 	if err != nil {
-		http.Error(w, "gosx dev proxy target is not ready", http.StatusBadGateway)
+		if !s.serveProxyFallback(w, r) {
+			http.Error(w, "gosx dev proxy target is not ready", http.StatusBadGateway)
+		}
 		return
 	}
 
@@ -376,6 +391,7 @@ func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 		_ = resp.Body.Close()
 
 		injected := s.injectDevScripts(string(body))
+		s.recordHealthyProxyPage(r.URL.RequestURI(), resp.StatusCode, injected)
 		resp.Body = io.NopCloser(strings.NewReader(injected))
 		resp.ContentLength = int64(len(injected))
 		resp.Header.Del("Content-Encoding")
@@ -385,9 +401,68 @@ func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
 		s.logf("proxy error: %v", err)
-		http.Error(rw, "gosx dev: upstream app is unavailable", http.StatusBadGateway)
+		if !s.serveProxyFallback(rw, req) {
+			http.Error(rw, "gosx dev: upstream app is unavailable", http.StatusBadGateway)
+		}
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func (s *Server) recordHealthyProxyPage(uri string, status int, body string) {
+	if uri == "" || status < 200 || status >= 300 {
+		return
+	}
+	s.mu.Lock()
+	if s.lastHealthy == nil {
+		s.lastHealthy = make(map[string]cachedProxyPage)
+	}
+	if len(s.lastHealthy) >= 32 {
+		for k := range s.lastHealthy {
+			delete(s.lastHealthy, k)
+			break
+		}
+	}
+	s.lastHealthy[uri] = cachedProxyPage{statusCode: status, body: body}
+	s.mu.Unlock()
+}
+
+func (s *Server) serveProxyFallback(w http.ResponseWriter, r *http.Request) bool {
+	if r == nil || r.Method != http.MethodGet || !isDocumentRequest(r) {
+		return false
+	}
+	s.mu.RLock()
+	lastErr := s.lastError
+	cached, hasCached := s.lastHealthy[r.URL.RequestURI()]
+	s.mu.RUnlock()
+
+	if lastErr != "" {
+		page := s.injectDevScripts(renderDevCompileErrorPage(lastErr))
+		setDevNoCache(w.Header())
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, page)
+		return true
+	}
+	if hasCached {
+		setDevNoCache(w.Header())
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-GoSX-Dev-Healthy-Fallback", "1")
+		w.WriteHeader(cached.statusCode)
+		_, _ = io.WriteString(w, cached.body)
+		return true
+	}
+	return false
+}
+
+func renderDevCompileErrorPage(errText string) string {
+	escaped := html.EscapeString(strings.TrimSpace(errText))
+	return "<!doctype html><html><head><meta charset=\"utf-8\"><title>GoSX Dev Compile Error</title>" +
+		"<style>body{margin:0;background:#140d0b;color:#fceae3;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;padding:32px;}" +
+		".card{max-width:900px;margin:0 auto;background:#1f1411;border:1px solid #f97316;border-radius:12px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.5);}" +
+		"h1{margin:0 0 12px;font-size:18px;color:#fb923c;}pre{white-space:pre-wrap;word-break:break-word;background:#120b09;padding:16px;border-radius:8px;border:1px solid rgba(251,146,60,.25);color:#ffd7c9;margin:0;}" +
+		"p{margin:12px 0 0;color:#c7aba0;font-size:12px;}</style></head><body>" +
+		"<div class=\"card\" data-gosx-dev-error-page=\"true\"><h1>GoSX Dev Compile Error</h1><pre>" + escaped + "</pre>" +
+		"<p>Fix the error and save to automatically reload.</p></div></body></html>"
 }
 
 func (s *Server) proxyURL() (*url.URL, error) {
@@ -421,7 +496,7 @@ func injectReloadScript(body string) string {
 	if strings.Contains(body, "data-gosx-dev-reload") {
 		return body
 	}
-	snippet := `<script data-gosx-dev-reload="true">(function(){if(window.__gosxDevReload){return;}window.__gosxDevReload=true;var source=new EventSource("/gosx/dev/events");window.__gosxDevEvents=source;source.addEventListener("reload",function(){window.location.reload();});source.addEventListener("program",function(event){var payload;try{payload=JSON.parse(event.data||"{}");}catch(_){console.error("[gosx dev] bad program payload");return;}var swap=window.__gosx_reload_program;if(typeof swap!=="function"){window.location.reload();return;}var registry=window.__gosx&&window.__gosx.islands;if(!registry||typeof registry.forEach!=="function"){return;}var fmt=payload.format||"json";var matched=0;registry.forEach(function(entry,islandID){if(!entry||entry.component!==payload.component){return;}matched++;try{var res=swap(islandID,payload.program,fmt);if(typeof res==="string"&&res!==""){console.error("[gosx dev] hot-swap failed for "+islandID+": "+res);}}catch(err){console.error("[gosx dev] hot-swap error for "+islandID+":",err);}});if(matched===0&&console.debug){console.debug("[gosx dev] no live island for component "+payload.component);}});source.addEventListener("patch",function(event){var payload;try{payload=JSON.parse(event.data||"{}");}catch(_){return;}var apply=window.__gosx_apply_patches;if(typeof apply==="function"&&payload.islandID){apply(payload.islandID,payload.patch||"[]");}});source.addEventListener("build-error",function(event){try{var payload=JSON.parse(event.data||"{}");console.error("[gosx dev] build failed:",payload.error||payload);}catch(_){console.error("[gosx dev] build failed");}});source.onerror=function(){console.warn("[gosx dev] reload connection lost");};})();</script>`
+	snippet := `<script data-gosx-dev-reload="true">(function(){if(window.__gosxDevReload){return;}window.__gosxDevReload=true;var OVERLAY_ID="gosx-dev-error-overlay";function clearErrorOverlay(){var el=document.getElementById(OVERLAY_ID);if(el&&el.parentNode){el.parentNode.removeChild(el);}}function showErrorOverlay(msg){if(!msg){clearErrorOverlay();return;}var root=document.body||document.documentElement;if(!root){return;}var el=document.getElementById(OVERLAY_ID);if(!el){el=document.createElement("div");el.id=OVERLAY_ID;el.setAttribute("style","position:fixed;inset:0;z-index:2147483640;background:rgba(18,10,8,0.88);color:#fceae3;padding:28px;overflow:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;");root.appendChild(el);}el.innerHTML="";var card=document.createElement("div");card.setAttribute("style","max-width:880px;margin:24px auto;background:#1f1411;border:1px solid #f97316;border-radius:10px;padding:20px;box-shadow:0 18px 48px rgba(0,0,0,0.6);");var head=document.createElement("div");head.setAttribute("style","display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;");var title=document.createElement("strong");title.textContent="GoSX Dev Compile Error";title.setAttribute("style","color:#fb923c;font-size:15px;");var btn=document.createElement("button");btn.type="button";btn.textContent="Dismiss";btn.setAttribute("style","background:#2c1d18;color:#fceae3;border:1px solid rgba(251,146,60,0.4);border-radius:6px;padding:4px 10px;cursor:pointer;font:inherit;");btn.onclick=clearErrorOverlay;head.appendChild(title);head.appendChild(btn);var pre=document.createElement("pre");pre.textContent=String(msg);pre.setAttribute("style","margin:0;white-space:pre-wrap;word-break:break-word;background:#120b09;padding:14px;border-radius:8px;color:#ffd7c9;");card.appendChild(head);card.appendChild(pre);el.appendChild(card);}function swapStylesheets(ts){var links=document.querySelectorAll('link[rel~="stylesheet"]');for(var i=0;i<links.length;i++){var link=links[i];var href=link.getAttribute("href");if(!href){continue;}try{var u=new URL(href,window.location.href);if(u.origin!==window.location.origin){continue;}u.searchParams.set("_gosx_css",String(ts||Date.now()));link.href=u.pathname+u.search+u.hash;}catch(_){}}}var source=new EventSource("/gosx/dev/events");window.__gosxDevEvents=source;source.addEventListener("connected",function(event){try{var p=JSON.parse(event.data||"{}");if(p&&p.error){showErrorOverlay(p.error);}else{clearErrorOverlay();}}catch(_){}});source.addEventListener("reload",function(){clearErrorOverlay();window.location.reload();});source.addEventListener("css",function(event){clearErrorOverlay();var ts=Date.now();try{var p=JSON.parse(event.data||"{}");if(p&&p.ts){ts=p.ts;}}catch(_){}swapStylesheets(ts);});source.addEventListener("selena",function(){clearErrorOverlay();});source.addEventListener("program",function(event){clearErrorOverlay();var payload;try{payload=JSON.parse(event.data||"{}");}catch(_){console.error("[gosx dev] bad program payload");return;}var swap=window.__gosx_reload_program;if(typeof swap!=="function"){window.location.reload();return;}var registry=window.__gosx&&window.__gosx.islands;if(!registry||typeof registry.forEach!=="function"){return;}var fmt=payload.format||"json";var matched=0;registry.forEach(function(entry,islandID){if(!entry||entry.component!==payload.component){return;}matched++;try{var res=swap(islandID,payload.program,fmt);if(typeof res==="string"&&res!==""){console.error("[gosx dev] hot-swap failed for "+islandID+": "+res);}}catch(err){console.error("[gosx dev] hot-swap error for "+islandID+":",err);}});if(matched===0&&console.debug){console.debug("[gosx dev] no live island for component "+payload.component);}});source.addEventListener("patch",function(event){var payload;try{payload=JSON.parse(event.data||"{}");}catch(_){return;}var apply=window.__gosx_apply_patches;if(typeof apply==="function"&&payload.islandID){apply(payload.islandID,payload.patch||"[]");}});source.addEventListener("build-error",function(event){try{var payload=JSON.parse(event.data||"{}");var msg=payload.error||payload;console.error("[gosx dev] build failed:",msg);showErrorOverlay(typeof msg==="string"?msg:JSON.stringify(msg));}catch(_){console.error("[gosx dev] build failed");showErrorOverlay("Build failed");}});source.onerror=function(){console.warn("[gosx dev] reload connection lost");};})();</script>`
 	return injectDevScriptSnippet(body, snippet)
 }
 
@@ -429,6 +504,9 @@ func (s *Server) injectDevScripts(body string) string {
 	body = injectReloadScript(body)
 	if s.SelenaChange != nil && !strings.Contains(body, "data-gosx-dev-selena") {
 		body = injectDevScriptSnippet(body, selenaSwapScript)
+	}
+	if !s.DisableLantern && !strings.Contains(body, server.DevtoolsLanternPath) && !strings.Contains(body, "data-gosx-dev-lantern") {
+		body = injectDevScriptSnippet(body, `<script defer data-gosx-dev-lantern="true" src="`+server.DevtoolsLanternPath+`"></script>`)
 	}
 	if !s.SceneInspector || strings.Contains(body, "data-gosx-dev-scene-inspector") {
 		return body
@@ -1476,7 +1554,7 @@ func sameSnapshotEntry(left, right snapshotEntry) bool {
 
 func shouldWatchProjectFile(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".gsx", ".go", ".css", ".js", ".sel":
+	case ".gsx", ".go", ".css", ".js", ".sel", ".elio", ".glb", ".gltf", ".ktx2", ".png", ".hdr":
 		return true
 	default:
 		return false

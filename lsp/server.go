@@ -167,8 +167,8 @@ func (s *server) handle(req request) error {
 				"documentSymbolProvider":     true,
 				"hoverProvider":              true,
 				"definitionProvider":         true,
-				// Completion answers for .sel documents only.
-				"completionProvider": map[string]any{"triggerCharacters": []string{".", ":"}},
+				// Completion answers for .sel and .gsx documents.
+				"completionProvider": map[string]any{"triggerCharacters": []string{".", ":", "<", "-", " "}},
 			},
 			"serverInfo": map[string]any{
 				"name":    "gosx-lsp",
@@ -292,7 +292,11 @@ func (s *server) handle(req request) error {
 		if sellsp.IsSelena(params.TextDocument.URI) {
 			return s.respond(req.ID, s.selena.Completion(params.TextDocument.URI, sellsp.Position(params.Position)))
 		}
-		return s.respond(req.ID, []any{})
+		source, ok := s.docs[params.TextDocument.URI]
+		if !ok {
+			return s.respond(req.ID, []CompletionItem{})
+		}
+		return s.respond(req.ID, CompleteAt(URIToPath(params.TextDocument.URI), []byte(source), params.Position))
 	default:
 		return s.respondError(req.ID, -32601, "method not found: "+req.Method)
 	}

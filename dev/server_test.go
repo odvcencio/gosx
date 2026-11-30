@@ -1098,12 +1098,15 @@ func TestWatchedSourceSnapshotRejectsDependencySymlinkEscape(t *testing.T) {
 }
 
 func TestShouldWatchProjectFile(t *testing.T) {
-	for _, path := range []string{"page.gsx", "main.go", "style.CSS", "app.JS"} {
+	for _, path := range []string{
+		"page.gsx", "main.go", "style.CSS", "app.JS", "mat.sel",
+		"pass.elio", "hero.glb", "scene.gltf", "tex.ktx2", "image.png", "sky.hdr",
+	} {
 		if !shouldWatchProjectFile(path) {
 			t.Fatalf("%s should be watched", path)
 		}
 	}
-	for _, path := range []string{"README.md", "data.json", "image.png"} {
+	for _, path := range []string{"README.md", "data.json", "archive.zip"} {
 		if shouldWatchProjectFile(path) {
 			t.Fatalf("%s should not be watched", path)
 		}

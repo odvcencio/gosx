@@ -35,7 +35,11 @@ type islandProgram struct {
 //     hot-swaps the live island in place (signal state intact) — no
 //     window.location.reload(). Skipping the restart is what keeps the swap
 //     sub-100ms and preserves running state.
-//   - Any other change (.go / .css / .js, a deleted/unreadable .gsx, or a .gsx
+//   - If every changed path is a .css file (and not quarantined), restage
+//     sidecar CSS into BuildDir/css and broadcast a "css" event so the page
+//     refreshes stylesheet links in place without restarting the app or
+//     reloading the page.
+//   - Any other change (.go / .js / asset, a deleted/unreadable .gsx, or a .gsx
 //     that declares no islands) runs OnChange (rebuild assets + restart app)
 //     and then broadcasts a full "reload". Server, route, and Go changes need
 //     the app rebuilt/restarted, which only a reload picks up.
@@ -49,6 +53,10 @@ type islandProgram struct {
 func (s *Server) emitChange(paths []string) {
 	if s.SelenaChange != nil && isSelenaChange(paths) && !s.isQuarantined() {
 		s.emitSelena(paths)
+		return
+	}
+	if isCSSChange(paths) && !s.isQuarantined() {
+		s.emitCSS(paths)
 		return
 	}
 	if err := s.runPreflightChange(paths); err != nil {
@@ -141,6 +149,61 @@ func (s *Server) isQuarantined() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.quarantined
+}
+
+func isCSSChange(paths []string) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !strings.EqualFold(filepath.Ext(path), ".css") {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) emitCSS(paths []string) {
+	relPaths := make([]string, 0, len(paths))
+	for _, path := range paths {
+		rel := filepath.ToSlash(path)
+		if strings.TrimSpace(s.Dir) != "" {
+			if r, err := filepath.Rel(s.Dir, path); err == nil && !relOutsideRoot(r) {
+				rel = filepath.ToSlash(r)
+				s.restageCSSFile(path, r)
+			}
+		}
+		relPaths = append(relPaths, rel)
+	}
+	s.markBuilt()
+	now := time.Now()
+	s.logf("css changed (%s), hot-swapping stylesheets", strings.Join(relPaths, ", "))
+	s.broadcast("css", map[string]any{
+		"paths": relPaths,
+		"ts":    now.UnixMilli(),
+		"time":  now.Format(time.RFC3339Nano),
+	})
+}
+
+func (s *Server) restageCSSFile(srcPath, rel string) {
+	if strings.TrimSpace(s.BuildDir) == "" {
+		return
+	}
+	dst := filepath.Join(s.BuildDir, "css", rel)
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			_ = os.Remove(dst)
+		}
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		s.logf("restage css %s: %v", rel, err)
+		return
+	}
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		s.logf("restage css %s: %v", rel, err)
+	}
 }
 
 // restageIslandProgram rewrites the staged build/islands/<Component>.json so the
