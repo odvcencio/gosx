@@ -12,10 +12,11 @@ type window struct {
 	count   int
 }
 type Keyed struct {
-	mu       sync.Mutex
-	entries  map[string]window
-	capacity int
-	now      func() time.Time
+	mu         sync.Mutex
+	entries    map[string]window
+	capacity   int
+	now        func() time.Time
+	minExpires time.Time
 }
 
 // NewKeyed bounds the number of live keys. When full it rejects new keys;
@@ -38,15 +39,24 @@ func (l *Keyed) Allow(key string, limit int, duration time.Duration) bool {
 	now := l.now()
 	rate := l.entries[key]
 	if !now.Before(rate.expires) {
-		for k, v := range l.entries {
-			if !now.Before(v.expires) {
-				delete(l.entries, k)
+		if len(l.entries) >= l.capacity && (l.minExpires.IsZero() || !now.Before(l.minExpires)) {
+			var nextMin time.Time
+			for k, v := range l.entries {
+				if !now.Before(v.expires) {
+					delete(l.entries, k)
+				} else if nextMin.IsZero() || v.expires.Before(nextMin) {
+					nextMin = v.expires
+				}
 			}
+			l.minExpires = nextMin
 		}
 		if len(l.entries) >= l.capacity {
 			return false
 		}
 		rate = window{expires: now.Add(duration)}
+		if l.minExpires.IsZero() || rate.expires.Before(l.minExpires) {
+			l.minExpires = rate.expires
+		}
 	}
 	if rate.count >= limit {
 		return false

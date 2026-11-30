@@ -3,6 +3,7 @@ package lsp
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/strictcheck"
@@ -36,6 +37,9 @@ func AnalyzeProject(path string) []Diagnostic {
 	var diagErr *ir.DiagnosticsError
 	if errors.As(err, &diagErr) {
 		for _, raw := range diagErr.Diagnostics {
+			if raw.Span.File != "" && !sameDiagnosticFile(raw.Span.File, path) {
+				continue
+			}
 			diags = append(diags, Diagnostic{
 				Range:    rangeFromSpan(raw.Span),
 				Severity: SeverityError,
@@ -45,6 +49,9 @@ func AnalyzeProject(path string) []Diagnostic {
 		}
 	}
 	for _, diag := range warnings {
+		if diag.Span.File != "" && !sameDiagnosticFile(diag.Span.File, path) {
+			continue
+		}
 		diags = append(diags, Diagnostic{
 			Range:    rangeFromSpan(diag.Span),
 			Severity: SeverityWarning,
@@ -53,4 +60,16 @@ func AnalyzeProject(path string) []Diagnostic {
 		})
 	}
 	return diags
+}
+
+func sameDiagnosticFile(spanFile, targetPath string) bool {
+	if spanFile == targetPath {
+		return true
+	}
+	absSpan, errA := filepath.Abs(filepath.Clean(spanFile))
+	absTarget, errB := filepath.Abs(filepath.Clean(targetPath))
+	if errA == nil && errB == nil {
+		return absSpan == absTarget
+	}
+	return filepath.Clean(spanFile) == filepath.Clean(targetPath)
 }

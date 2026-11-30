@@ -245,4 +245,4 @@ func (c *lowerCtx) addIssue(node ast.Node, msg, suggestion string) {
 // escapeHatchSuggestion is the standard wording the lowerer uses when a
 // construct is unsupported. Centralized so updates to the reference
 // text only happen in one place.
-const escapeHatchSuggestion = "use the surface=wasm escape hatch (ADR 0006) — see gosx-vm-capability-gaps.md"
+const escapeHatchSuggestion = "rewrite using the supported GoSX VM subset (ADR 0006) or move unsupported logic to a server action or hub handler"

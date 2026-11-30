@@ -5,6 +5,7 @@
 package format
 
 import (
+	"fmt"
 	"strings"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -18,6 +19,9 @@ func Source(source []byte) ([]byte, error) {
 		return nil, err
 	}
 	root := tree.RootNode()
+	if root == nil || root.HasError() {
+		return nil, fmt.Errorf("format: cannot format GoSX source with syntax errors")
+	}
 	f := &formatter{
 		src:    source,
 		lang:   lang,
