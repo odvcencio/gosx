@@ -586,6 +586,8 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
     "function scenePBRHDRIBLAvailable() { return false; }",
     "function scenePBRLoadTexture() { return null; }",
     "function scenePBRBindTexture() {}",
+    "var selenaPlaceholderTexture = null;",
+    "function sceneWebGLBindDataTextureSlot() { return false; }",
   ].join("\n"), "webgl-upload-extract.js");
 
   const uploadWithIor = (iorLiteral) => callIn(context,

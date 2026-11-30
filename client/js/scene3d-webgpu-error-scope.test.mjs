@@ -49,7 +49,9 @@ function readSrc(name) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
-const computeSource = readSrc("../runtime/scene3d/compute.ts");
+const computeSource = ts.transpileModule(readSrc("../runtime/scene3d/compute.ts"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText;
 const webgpuSource = readSceneRendererBackendSrc("webgpu");
 const sharedSource = ts.transpileModule(readSrc("15a-scene-postfx-shared.ts"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },

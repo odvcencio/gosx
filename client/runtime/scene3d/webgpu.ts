@@ -3087,7 +3087,7 @@
       record.pending = false;
       record.error = error && error.message ? error.message : String(error);
       try {
-        console.warn("[gosx] KTX2 texture " + url + " failed: " + record.error);
+        console.warn("[gosx] KTX2 " + url + " failed: " + record.error);
       } catch (_e) {}
       wgpuNotifyTextureSettled(record);
       return record;
@@ -3127,13 +3127,13 @@
     const { previewURI, refinementURI } = record.descriptor;
     const controller = record.mipStreamRequest = new AbortController();
     const load = (url: string) => ktx2.load(url, { credentials: "same-origin", signal: controller.signal });
-    const warn = (url: string, error: any) => console.warn("[gosx] KTX2 mip stream " + url + ": " + (error?.message || error));
+    const warn = (url: string, error: any) => console.warn("[gosx] KTX2 mip " + url + ": " + (error?.message || error));
     let stage = previewURI;
     try {
       const preview = await load(previewURI);
       const chain = preview?.keyValues?.GoSXMipChain;
       if (!wgpuMipStreamImage(preview, "bc7-rgba-unorm", true) || !/^[0-9a-f]{64}$/.test(chain || "")) {
-        throw new Error("invalid BC7 preview chain");
+        throw new Error("bad BC7 preview");
       }
       if (!await wgpuPublishMipStreamTexture(device, ktx2, record, preview, previewURI, true)) return;
       // Defer refinement until the mount has submitted a usable preview.
@@ -3145,7 +3145,7 @@
       if (!wgpuMipStreamImage(head, "bc7-rgba-unorm", false) || head.keyValues?.GoSXMipChain !== chain ||
           Math.max(1, head.width >> offset) !== preview.width || Math.max(1, head.height >> offset) !== preview.height ||
           head.width === preview.width && head.height === preview.height) {
-        throw new Error("BC7 refinement does not match its preview");
+        throw new Error("BC7 refine mismatch");
       }
       const full = { ...head, levels: head.levels.concat(preview.levels) };
       await wgpuPublishMipStreamTexture(device, ktx2, record, full, refinementURI, false);
@@ -3154,7 +3154,7 @@
       warn(stage, error);
       try {
         const fallback = await load(record.src);
-        if (!wgpuMipStreamImage(fallback, "rgba8unorm", true)) throw new Error("invalid RGBA8 fallback chain");
+        if (!wgpuMipStreamImage(fallback, "rgba8unorm", true)) throw new Error("bad RGBA8 fallback");
         await wgpuPublishMipStreamTexture(device, ktx2, record, fallback, record.src, false);
       } catch (fallbackError) {
         if (wgpuTextureRecordDisposed(record)) return;
@@ -3177,21 +3177,21 @@
     generation.retiredTextures.length = 0;
   }
   function wgpuTextureDescriptor(raw, url, fallbackRole, fallbackColorSpace) {
-    var descriptor = raw && typeof raw === "object" ? raw : {};
+    var descriptor = raw && typeof raw === "object" ? raw : {}, t = function(s: any) { return typeof s === "string" ? s.trim() : ""; };
     return {
-      uri: (typeof sceneTextAtlasURL === "function" ? sceneTextAtlasURL : String)(typeof descriptor.uri === "string" && descriptor.uri.trim() ? descriptor.uri.trim() : String(url || "").trim()),
+      uri: (typeof sceneTextAtlasURL === "function" ? sceneTextAtlasURL : String)(t(descriptor.uri) || String(url || "").trim()),
       role: typeof descriptor.role === "string" ? descriptor.role.trim().toLowerCase() : String(fallbackRole || ""),
-      colorSpace: typeof descriptor.colorSpace === "string" && descriptor.colorSpace.trim()
-        ? descriptor.colorSpace.trim().toLowerCase()
-        : String(fallbackColorSpace || "linear"),
-      view: typeof descriptor.view === "string" && descriptor.view.trim() ? descriptor.view.trim().toLowerCase() : "2d",
-      format: typeof descriptor.format === "string" ? descriptor.format.trim().toLowerCase() : "",
+      colorSpace: t(descriptor.colorSpace)
+        .toLowerCase()
+        || String(fallbackColorSpace || "linear"),
+      view: t(descriptor.view).toLowerCase() || "2d",
+      format: t(descriptor.format).toLowerCase(),
       mipLevels: Math.max(0, Math.floor(sceneNumber(descriptor.mipLevels, 0))),
       width: Math.max(0, Math.floor(sceneNumber(descriptor.width, 0))),
       height: Math.max(0, Math.floor(sceneNumber(descriptor.height, 0))),
       faces: Math.max(0, Math.floor(sceneNumber(descriptor.faces, 0))),
-      previewURI: typeof descriptor.previewURI === "string" ? descriptor.previewURI.trim() : "",
-      refinementURI: typeof descriptor.refinementURI === "string" ? descriptor.refinementURI.trim() : "",
+      previewURI: t(descriptor.previewURI),
+      refinementURI: t(descriptor.refinementURI),
       wrapS: [33071, 33648, 10497].indexOf(descriptor.wrapS) >= 0 ? descriptor.wrapS : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071),
       wrapT: [33071, 33648, 10497].indexOf(descriptor.wrapT) >= 0 ? descriptor.wrapT : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071),
     };
@@ -4274,8 +4274,8 @@
 
     // buildCustomPostPipelineAsync: async-validates + caches a Selena post pipeline.
     function customPostWGSLModuleSource(effect) {
-      var fragment = typeof effect.fragmentWGSL === "string" ? effect.fragmentWGSL.trim() : "";
-      var vertex = typeof effect.vertexWGSL === "string" ? effect.vertexWGSL.trim() : "";
+      var fragment = wgpuTrim(effect.fragmentWGSL);
+      var vertex = wgpuTrim(effect.vertexWGSL);
       if (fragment && vertex && fragment === vertex) {
         return fragment;
       }
@@ -4309,7 +4309,7 @@
       function markFailed(reason) {
         sceneReportPipelineFailure("post", name, reason);
         if (!customPostFailed.has(name)) {
-          console.warn("[gosx] custom post pass '" + name + "' failed validation; becoming identity passthrough.", reason);
+          console.warn("[gosx] custom post pass '" + name + "' failed validation.", reason);
           customPostFailed.add(name);
         }
         customPostPipelineCache.set(cacheKey, { failed: true });
@@ -6300,7 +6300,7 @@
     drawShadowMesh: function() { return false; },
     splitsMainPass: function() { return false; },
     prepareMainPass: function() { return false; },
-    splitMainPass: function() { return arguments[1]; },
+    splitMainPass: function() { return arguments[1]; }, resumeMainPass: function() {},
     finishEncoding: function() { return false; },
     endFrame: function() { return false; },
     dispose: function() {},
@@ -8232,7 +8232,7 @@
         // code can't fall back to WebGL — but at least we log loudly
         // and stop doing broken work.
         s.initError = String(err && (err.message || err) || "unknown error");
-        console.warn("[gosx] WebGPU synchronous init failed:", err);
+        console.warn("[gosx] WebGPU sync init failed:", err);
         s.initFailed = true;
       }
     })();
@@ -8513,9 +8513,10 @@
     }
     return groups[shadow] = record.bg;
   }
+  function wgpuTrim(s: any) { return typeof s === "string" ? s.trim() : ""; }
   function sceneWebGPUIsSelenaMaterial(material: any) {
     return Boolean(material && material.shaderBackend === "selena" && sceneSelenaMaterialLayout(material) && !sceneWebGPUSelenaSurfaceHook(material) &&
-      ((typeof material.customVertexWGSL === "string" && material.customVertexWGSL.trim()) || (typeof material.customFragmentWGSL === "string" && material.customFragmentWGSL.trim())));
+      (wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL)));
   }
   function webGPUCustomMaterialStats(materials: any) {
     var stats = { customMaterialFallbacks: 0, customWGSLFallbacks: 0, customUniformFallbacks: 0 };
@@ -8523,8 +8524,7 @@
     for (var i = 0; i < source.length; i++) {
       var material = source[i] || {};
       if (sceneWebGPUIsSelenaMaterial(material) || sceneWebGPUSelenaSurfaceHook(material)) continue;
-      var hasWGSL = (typeof material.customVertexWGSL === "string" && material.customVertexWGSL.trim()) ||
-        (typeof material.customFragmentWGSL === "string" && material.customFragmentWGSL.trim());
+      var hasWGSL = wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL);
       var hasCustomUniforms = material.customUniforms && typeof material.customUniforms === "object" && Object.keys(material.customUniforms).length > 0;
       if (!hasWGSL && !hasCustomUniforms) continue;
       stats.customMaterialFallbacks += 1;

@@ -105,6 +105,8 @@ function setupWebGLRenderer() {
     sliceBetween(source, "function scenePBRTextureLayoutForFrame", "// Upload both array samplers"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
     sliceBetween(source, "function uploadMaterial", "function applyBlendMode"),
+    "var selenaPlaceholderTexture = null;",
+    "function sceneWebGLBindDataTextureSlot() { return false; }",
     [
       "function recordingGL() {",
       "  const floats = new Map();",
