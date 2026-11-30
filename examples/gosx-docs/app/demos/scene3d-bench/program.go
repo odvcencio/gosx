@@ -45,6 +45,8 @@ func BenchScene(workload string) scene.Props {
 		return BenchTerrainScene()
 	case "image-quality":
 		return BenchImageQualityScene()
+	case "daylight-interior":
+		return benchDaylightScene()
 	case "mixed":
 		fallthrough
 	default:

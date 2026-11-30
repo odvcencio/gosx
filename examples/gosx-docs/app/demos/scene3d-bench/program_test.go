@@ -109,6 +109,7 @@ func TestBenchScene_Dispatch(t *testing.T) {
 		{"crowd", len(BenchCrowdScene().Graph.Nodes)},
 		{"terrain", len(BenchTerrainScene().Graph.Nodes)},
 		{"image-quality", len(BenchImageQualityScene().Graph.Nodes)},
+		{"daylight-interior", len(benchDaylightScene().Graph.Nodes)},
 		{"mixed", len(BenchMixedScene().Graph.Nodes)},
 		{"", len(BenchMixedScene().Graph.Nodes)},
 		{"not-a-real-workload", len(BenchMixedScene().Graph.Nodes)},

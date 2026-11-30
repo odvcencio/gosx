@@ -196,6 +196,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/scene3d/program.go",
 	},
 	"scene3d-bench": {
+		"examples/gosx-docs/app/demos/scene3d-bench/daylight.go",
 		"examples/gosx-docs/app/demos/scene3d-bench/gpu_driven.go",
 		"examples/gosx-docs/app/demos/scene3d-bench/page.css",
 		"examples/gosx-docs/app/demos/scene3d-bench/page.gsx",

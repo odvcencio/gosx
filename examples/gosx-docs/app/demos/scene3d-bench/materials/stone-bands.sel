@@ -1,0 +1,42 @@
+material StoneBands {
+    param terrainDetail : texture2d
+    param lightLayer : color = rgb(0.50, 0.36, 0.245)
+    param darkLayer : color = rgb(0.29, 0.18, 0.115)
+    param frequency : float = 3.0
+    param detailScale : float = 0.72
+    param detailStrength : float = 0.42
+
+    surface(geo) -> Surface {
+        let p = geo.worldPos
+        let n = normalize(geo.worldNormal)
+        let w2 = n * n
+        let w4 = w2 * w2
+        let weights = w4 / (w4.x + w4.y + w4.z)
+        let xField = sample(terrainDetail, p.zy * detailScale)
+        let yField = sample(terrainDetail, p.xz * detailScale)
+        let zField = sample(terrainDetail, p.xy * detailScale)
+        let zeroSlope = vec2f(128.0, 128.0)
+        let xSlope = (xField.rg * 255.0 - zeroSlope) / 127.0
+        let ySlope = (yField.rg * 255.0 - zeroSlope) / 127.0
+        let zSlope = (zField.rg * 255.0 - zeroSlope) / 127.0
+        let gradient = weights.x * vec3f(0.0, xSlope.y, xSlope.x) +
+                       weights.y * vec3f(ySlope.x, 0.0, ySlope.y) +
+                       weights.z * vec3f(zSlope.x, zSlope.y, 0.0)
+
+        // Subtract the mean squared slope before mixing projections, so the
+        // change of orientation between projections adds no variance.
+        let variance = vec3f(max(2.0 * xField.a - dot(xSlope, xSlope), 0.0),
+                             max(2.0 * yField.a - dot(ySlope, ySlope), 0.0),
+                             max(2.0 * zField.a - dot(zSlope, zSlope), 0.0))
+        let height = dot(weights, vec3f(xField.b, yField.b, zField.b))
+        let bed = p.y + 0.18 * sin(p.x * 0.8) + 0.10 * sin(p.z * 1.3) + 0.22 * (height - 0.5)
+        let layer = 0.5 + 0.5 * sin(bed * frequency)
+        let strength = detailStrength * mix(0.65, 1.0, layer)
+        let normal = normalize(n - strength * (gradient - n * dot(n, gradient)))
+        let color = mix(darkLayer, lightLayer, layer) * (0.86 + 0.26 * height)
+        let roughness = mix(0.86, 0.66, layer)
+        let alpha = roughness * roughness
+        let filtered = sqrt(sqrt(min(1.0, alpha * alpha + strength * strength * dot(weights, variance))))
+        return withNormal(pbr(color, filtered, 0.0), normal)
+    }
+}
