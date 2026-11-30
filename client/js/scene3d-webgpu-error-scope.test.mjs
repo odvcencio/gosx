@@ -365,7 +365,14 @@ test("webgpu: resource scopes pop synchronously and authored async builds use pe
   //    re-entry by pendingWebGPUErrorScope.
   // 3. Builtin pipeline and shader-module scopes pop before returning.
   // 4. Image mip generation pops before awaiting its validation result.
-  assert.equal(pushes, 5, "pipeline, module, mip, allocation and frame scopes must be accounted for");
+  // 5. Streamed mip uploads pop their validation scope before yielding.
+  assert.equal(pushes, 6, "pipeline, module, mip, streamed upload, allocation and frame scopes must be accounted for");
+  const streamStart = webgpuSource.indexOf("function wgpuPublishMipStreamTexture(");
+  const streamEnd = webgpuSource.indexOf("function wgpuLoadMipStream(", streamStart);
+  const stream = webgpuSource.slice(streamStart, streamEnd);
+  assert.match(stream, /device\.pushErrorScope\("validation"\)/);
+  assert.match(stream, /await device\.popErrorScope\(\)/);
+  assert.equal(stream.indexOf("await "), stream.indexOf("await device.popErrorScope()"));
   assert.match(webgpuSource, /device\.pushErrorScope\("out-of-memory"\)/);
   assert.match(webgpuSource, /device\.pushErrorScope\("validation"\)/);
 

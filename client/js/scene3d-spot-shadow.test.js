@@ -72,7 +72,7 @@ function projectShaderF32(matrix, point) {
 function webGPUShadowMatrix(context, raw) {
   if (typeof context.sceneWebGPUShadowDepthMatrix !== "function") {
     const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
-    vm.runInContext(ts.transpileModule(between(webgpu, "function sceneWebGPUShadowDepthMatrix", "function createSceneWebGPURenderer"), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context);
+    vm.runInContext(ts.transpileModule(between(webgpu, "function sceneWebGPUShadowDepthMatrix", "// Night layer"), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context);
   }
   context.raw = raw;
   return vm.runInContext("sceneWebGPUShadowDepthMatrix(raw)", context);
@@ -236,7 +236,8 @@ test("WebGL and WebGPU receivers reject invalid perspective coordinates before s
   const gpuGuard = gpuSet.indexOf('"    if (p.w <= 0.0) { return 1.0; }",');
   const gpuSample = gpuSet.indexOf("textureSampleCompareLevel(map, samp,");
   assert.ok(gpuGuard >= 0 && gpuGuard < gpuSample);
-  assert.match(webgpu, /lightType == 1u \|\| lightType == 3u/);
+  assert.match(webgpu, /material\.receiveShadow != 0u && i32\(i\) == shadow\.lightIndex\.x\) \{ shadowAtten = shadowSlotFactor/);
+  assert.match(webgpu, /material\.receiveShadow != 0u && i32\(i\) == shadow\.lightIndex\.y\) \{ shadowAtten = shadowSlotFactor/);
 });
 
 test("WebGPU shadow depth conversion maps GL near/far to 0/1 without mutating input", () => {

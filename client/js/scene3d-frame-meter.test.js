@@ -23,7 +23,7 @@ const {
 // names (scene/surface_framestats_test.go).
 const FIELDS = ["backend", "adapter", "fallbackReason", "tier", "governed", "frames", "fps", "frameMS", "frameP95MS",
   "cpuMS", "cpuP95MS", "gpuMS", "gpuP95MS", "gpuSamples", "gpuTimer", "pixelRatio", "width", "height",
-  "pendingResources", "failedResources", "completeFrames", "firstCompleteFrameMs"];
+  "pendingResources", "failedResources", "completeFrames", "firstCompleteFrameMs", "firstUsableFrameMs"];
 
 function meter() {
   const context = vm.createContext({});

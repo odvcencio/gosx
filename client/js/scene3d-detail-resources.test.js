@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+const ts = require("../runtime/node_modules/typescript");
 const { createContext, createWebGLRendererForPost } = require("./runtime-test-harness.js");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
 
@@ -28,7 +29,7 @@ function detailRenderer() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../..", file), "utf8"), c);
   }
   const renderer = readSceneRendererBackendSrc("webgpu");
-  vm.runInContext(renderer, c);
+  vm.runInContext(ts.transpileModule(renderer, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, c);
   c.sceneWebGPUBakeDetailAtlas = () => {};
   c.wgpuLoadTexture = () => null;
   const start = renderer.indexOf("    pipeState.detailResources = sceneWebGPUPrepareDetailFrame");

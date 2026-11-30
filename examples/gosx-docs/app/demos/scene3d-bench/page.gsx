@@ -40,7 +40,12 @@ func Page() Node {
 				<h2 class="scene3d-bench__title">Live measurements</h2>
 				<p class="scene3d-bench__note" id="bench3d-render-status" role="status">Starting renderer…</p>
 				<If cond={data.workload == "daylight-interior"}>
-					<div id="bench3d-gallery" class="scene3d-bench__actions" data-timeline={data.galleryTimeline} data-state="loading">
+					<div
+						id="bench3d-gallery"
+						class="scene3d-bench__actions"
+						data-timeline={data.galleryTimeline}
+						data-state="loading"
+					>
 						<button type="button" id="bench3d-gallery-play" disabled>Play camera move</button>
 						<If cond={data.galleryResolution == "1080p"}>
 							<a data-gosx-native="true" href="?workload=daylight-interior">Responsive view</a>
@@ -49,8 +54,14 @@ func Page() Node {
 							<a data-gosx-native="true" href={"?workload=daylight-interior&resolution=1080p&backend=webgpu"}>Full HD WebGPU</a>
 						</If>
 						<If cond={data.galleryStress}>
-							<a data-gosx-native="true" href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress"}>Clustered</a>
-							<a data-gosx-native="true" href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress&clustered=off"}>Forward</a>
+							<a
+								data-gosx-native="true"
+								href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress"}
+							>Clustered</a>
+							<a
+								data-gosx-native="true"
+								href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress&clustered=off"}
+							>Forward</a>
 						</If>
 						<span id="bench3d-gallery-status" class="scene3d-bench__action-status" role="status">Loading the gallery…</span>
 					</div>
@@ -68,7 +79,10 @@ func Page() Node {
 					<a data-gosx-native="true" href="?workload=crowd">Stadium crowd</a>
 					<a data-gosx-native="true" href="?workload=image-quality">Image quality</a>
 					<a data-gosx-native="true" href="?workload=daylight-interior">Desert museum</a>
-					<a data-gosx-native="true" href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress"}>Many-light museum</a>
+					<a
+						data-gosx-native="true"
+						href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress"}
+					>Many-light museum</a>
 					<a data-gosx-native="true" href="?workload=mixed">Mixed</a>
 				</nav>
 				<div class="scene3d-bench__row">
