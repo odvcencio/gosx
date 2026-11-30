@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -11,18 +12,6 @@ import (
 	"m31labs.dev/gosx/assetpipe/texture"
 	"m31labs.dev/gosx/assetpipe/variantsel"
 )
-
-// init registers the texture stage with the executor table.
-//
-// The table lives in execute.go, which another agent owns. Appending from init
-// adds the stage without editing that file, and SupportedActions picks it up
-// because it reads the same slice.
-func init() {
-	executors = append(executors,
-		executor{action: "texture-transcode-ktx2", kinds: []string{"texture"}, run: runTextureKTX2},
-		executor{action: "generate-mips", kinds: []string{"texture"}, run: runGenerateMips},
-	)
-}
 
 // TextureOptions controls the raster texture stage.
 type TextureOptions struct {
@@ -55,33 +44,54 @@ type TextureOptions struct {
 	// format token and the device-feature token, so a selector hands it out
 	// only when the device itself reported the feature.
 	BlockCompression bool
+	// DisableBlockCompression explicitly opts out of block-compressed variants
+	// when passing a non-zero TextureOptions through ExecuteOptions.Texture.
+	DisableBlockCompression bool `json:"disableBlockCompression,omitempty"`
 	// Role forces the texture role instead of guessing from the file name.
 	// Use one of the texture.Role values, for example "normal" or "mask".
 	Role string
 	// BlockQuality picks the encoder effort: "fast", "balanced", or "best".
 	// An empty value selects balanced.
 	BlockQuality string
+	// MipStream emits a disjoint BC7 preview + refinement KTX2 pair sharing a
+	// GoSXMipChain hash alongside the standard tier outputs.
+	MipStream bool `json:"mipStream,omitempty"`
+	// MipStreamSplit selects the first mip index included in the preview tail
+	// (default 2 when <= 0).
+	MipStreamSplit int `json:"mipStreamSplit,omitempty"`
 }
 
-// DefaultTextureOptions returns the settings the Execute path applies.
+// DefaultTextureOptions returns the default settings the Execute path applies.
 //
-// Execute cannot carry per-stage texture settings yet. ExecuteOptions holds an
-// IBL field, a LOD field and an Optimize field, and adding a Texture field
-// means editing execute.go, which this change does not own. Until that field
-// exists, Execute runs the texture stage on these defaults, and a caller that
-// needs other settings calls BuildTexture directly.
+// ExecuteOptions.Texture supplies per-run overrides; any unset option falls
+// back to these defaults. BlockCompression is enabled by default unless
+// DisableBlockCompression is set.
 //
-// BlockCompression is on. A block variant costs encode time once and saves four
-// to eight times the GPU memory on every frame a device draws it.
-//
-// The lacks claim retires this workaround by itself. The moment execute.go
-// grows the field, the claim fails and names this comment, so the paragraph
-// cannot outlive the limit it describes.
-//
-//	gosx:claim lacks assetpipe/execute.go `Texture TextureOptions`
+//	gosx:claim has assetpipe/execute.go `Texture TextureOptions`
 //	gosx:claim has assetpipe/execute.go `Optimize OptimizeOptions`
 func DefaultTextureOptions() TextureOptions {
 	return TextureOptions{Filter: "lanczos3", BlockCompression: true, BlockQuality: "balanced"}
+}
+
+func effectiveTextureOptions(opts TextureOptions) TextureOptions {
+	if opts.Filter == "" && len(opts.Tiers) == 0 && !opts.NoSupercompress &&
+		!opts.KeepConstantAlpha && !opts.PortableOnly && opts.ColorSpace == "" &&
+		!opts.BlockCompression && !opts.DisableBlockCompression && opts.Role == "" &&
+		opts.BlockQuality == "" && !opts.MipStream && opts.MipStreamSplit == 0 {
+		return DefaultTextureOptions()
+	}
+	if opts.Filter == "" {
+		opts.Filter = "lanczos3"
+	}
+	if opts.BlockQuality == "" {
+		opts.BlockQuality = "balanced"
+	}
+	if !opts.DisableBlockCompression {
+		opts.BlockCompression = true
+	} else {
+		opts.BlockCompression = false
+	}
+	return opts
 }
 
 // RefusedTextureFormats names the targets the stage will not build, and why.
@@ -115,7 +125,7 @@ func runTextureKTX2(ctx *executeContext, asset Asset) (actionOutcome, error) {
 	if err != nil {
 		return actionOutcome{}, err
 	}
-	opts := DefaultTextureOptions()
+	opts := effectiveTextureOptions(ctx.opts.Texture)
 	result, plans, err := BuildTexture(asset.Path, data, opts)
 	if err != nil {
 		if errors.Is(err, texture.ErrUnsupportedSource) {
@@ -130,7 +140,7 @@ func runTextureKTX2(ctx *executeContext, asset Asset) (actionOutcome, error) {
 		return actionOutcome{skipReason: "the texture produced no variant"}, nil
 	}
 
-	outputs := make([]Variant, 0, len(plans)+1)
+	outputs := make([]Variant, 0, len(plans)+3)
 	for i, plan := range result.Variants {
 		written, err := ctx.writeOutput(plans[i].URI, plan.Data)
 		if err != nil {
@@ -142,6 +152,65 @@ func runTextureKTX2(ctx *executeContext, asset Asset) (actionOutcome, error) {
 	}
 
 	base := strings.TrimSuffix(asset.Path, filepath.Ext(asset.Path))
+	metrics := textureMetrics(result)
+	if opts.MipStream {
+		var bestUncompressed *texture.VariantPlan
+		for i := range result.Variants {
+			v := &result.Variants[i]
+			if !v.Block && (bestUncompressed == nil || v.Width*v.Height > bestUncompressed.Width*bestUncompressed.Height) {
+				bestUncompressed = v
+			}
+		}
+		if bestUncompressed != nil && bestUncompressed.Levels >= 2 && bestUncompressed.Width >= 8 && bestUncompressed.Height >= 8 {
+			ms, err := texture.BuildMipStreamFromKTX2(bestUncompressed.Data, texture.MipStreamOptions{
+				Quality:       parseBlockQuality(opts.BlockQuality),
+				SplitMip:      opts.MipStreamSplit,
+				Supercompress: !opts.NoSupercompress,
+			})
+			if err != nil {
+				return actionOutcome{}, fmt.Errorf("mip stream %s: %w", asset.Path, err)
+			}
+			previewURI := filepath.ToSlash(base + ".mipstream-preview.ktx2")
+			refinementURI := filepath.ToSlash(base + ".mipstream-refinement.ktx2")
+			prevBytes, err := ctx.writeOutput(previewURI, ms.Preview)
+			if err != nil {
+				return actionOutcome{}, err
+			}
+			refBytes, err := ctx.writeOutput(refinementURI, ms.Refinement)
+			if err != nil {
+				return actionOutcome{}, err
+			}
+			caps := mipStreamVariantCapabilities(ms.Codec, !opts.NoSupercompress)
+			for _, item := range []struct {
+				uri   string
+				kind  string
+				bytes int64
+				mips  int
+			}{
+				{previewURI, "texture-mipstream-preview", prevBytes, ms.MipCount - ms.SplitMip},
+				{refinementURI, "texture-mipstream-refinement", refBytes, ms.SplitMip},
+			} {
+				outputs = append(outputs, Variant{
+					URI:                  item.uri,
+					Kind:                 item.kind,
+					Role:                 result.Role,
+					ColorSpace:           result.ColorSpace,
+					Channels:             strconv.Itoa(bestUncompressed.Channels),
+					Format:               ms.Codec,
+					MipLevels:            item.mips,
+					Quality:              bestUncompressed.Tier,
+					Compression:          "ktx2-" + ms.Codec,
+					SourceAction:         "texture-transcode-ktx2",
+					State:                VariantBuilt,
+					Bytes:                item.bytes,
+					RequiredCapabilities: caps,
+				})
+			}
+			extra := map[string]string{"mipStreamHash": ms.ChainHash}
+			maps.Copy(metrics, extra)
+		}
+	}
+
 	sidecarURI := filepath.ToSlash(base + ".textures.json")
 	sidecarBytes, err := json.MarshalIndent(textureSidecar{
 		SchemaVersion:  1,
@@ -163,7 +232,20 @@ func runTextureKTX2(ctx *executeContext, asset Asset) (actionOutcome, error) {
 		Bytes:        sidecarSize,
 	})
 
-	return actionOutcome{outputs: outputs, metrics: textureMetrics(result)}, nil
+	return actionOutcome{outputs: outputs, metrics: metrics}, nil
+}
+
+func mipStreamVariantCapabilities(codec string, supercompress bool) []string {
+	tokens := []variantsel.Token{variantsel.ContainerKTX2, variantsel.FeatureTextureCompressionBC}
+	if supercompress {
+		tokens = append(tokens, variantsel.ContainerZlib)
+	}
+	if strings.Contains(codec, "srgb") {
+		tokens = append(tokens, variantsel.FormatBC7)
+	} else {
+		tokens = append(tokens, variantsel.FormatBC7Linear)
+	}
+	return variantsel.Strings(tokens...)
 }
 
 // BuildTexture builds every KTX2 variant of one source texture and returns the

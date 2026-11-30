@@ -8,7 +8,6 @@ import (
 
 	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/examples/gosx-docs/app/demos/scene3d-bench/museumlighting"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -21,32 +20,25 @@ func buildLightingProbes(output string) error {
 		fmt.Printf("%s: %d bytes\n", uri, len(data))
 		return os.WriteFile(filepath.Join(output, uri), data, 0644)
 	}
+	opts := ibl.DefaultProbeBakeOptions()
+	opts.IrradianceSize = museumlighting.IrradianceSize
 	for _, probe := range probes {
-		source := ibl.NewCube(museumlighting.RadianceSize)
-		for face := range source.Faces {
-			for y := range source.Size {
-				for x := range source.Size {
-					source.Set(face, x, y, roomRadiance(probe.Position, *probe.Projection, ibl.FaceDirection(face, x, y, source.Size)))
-				}
-			}
+		p := probe
+		baked, err := ibl.BakeProbeFunc(museumlighting.RadianceSize, func(dir ibl.Vec3) ibl.Vec3 {
+			return roomRadiance(p.Position, *p.Projection, dir)
+		}, opts)
+		if err != nil {
+			return fmt.Errorf("%s: %w", probe.ID, err)
 		}
-		radiance := ibl.Prefilter(source, ibl.PrefilterOptions{Samples: 128, MipSelect: true})
-		irradiance := ibl.IrradianceCube(ibl.ProjectSH(source), museumlighting.IrradianceSize)
-		data, err := ibl.EncodeCubeKTX2Options(radiance, probeMetadata(ibl.ProductRoleRadiance, ibl.BRDFModel), ktx2.SupercompressionZlib)
-		if err := write(probe.IBL.Radiance.URI, data, err); err != nil {
+		if err := write(probe.IBL.Radiance.URI, baked.RadianceKTX2, nil); err != nil {
 			return err
 		}
-		data, err = ibl.EncodeCubeKTX2Options(ibl.Chain{irradiance}, probeMetadata(ibl.ProductRoleIrradiance, "lambert-sh9"), ktx2.SupercompressionZlib)
-		if err := write(probe.IBL.Irradiance.URI, data, err); err != nil {
+		if err := write(probe.IBL.Irradiance.URI, baked.IrradianceKTX2, nil); err != nil {
 			return err
 		}
 	}
-	data, err := ibl.EncodeBRDFLUTKTX2(ibl.GenerateBRDFLUT(museumlighting.LUTSize, 512), probeMetadata(ibl.ProductRoleBRDFLUT, ibl.BRDFModel))
+	data, err := ibl.BakeBRDFLUT(museumlighting.LUTSize, 512)
 	return write(probes[0].IBL.BRDFLUT.URI, data, err)
-}
-
-func probeMetadata(role ibl.ProductRole, model string) map[string]string {
-	return map[string]string{"GoSXiblRole": string(role), "GoSXColorSpace": "linear", "GoSXiblModel": model}
 }
 
 // roomRadiance ray casts the static lighting proxy. Surface colours are linear

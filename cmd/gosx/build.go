@@ -839,6 +839,9 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			filepath.Join(distDir, "scene-assets.json"),
 		)
 	}
+	if err := runProjectBuildAssets(dir, distDir, cfg.Build.Assets, os.Stdout); err != nil {
+		return fmt.Errorf("scene assets execute: %w", err)
+	}
 
 	// Automatic .gsx engine-surface discovery is preview/post-v1 and is not
 	// part of the production build contract. Programmatic engine.Config is

@@ -17,19 +17,15 @@
 //
 // # Codec scope
 //
-// Execute materializes six actions today. Four register in execute.go:
+// Execute materializes six actions directly in execute.go:
 //
 //   - prefilter-ibl-ggx builds the GGX-prefiltered specular cubemap, the
 //     diffuse irradiance cubemap, and a spherical-harmonic sidecar.
 //   - generate-split-sum-lut bakes the scene-independent BRDF table.
 //   - build-lod-stack simplifies meshes with the quadric error metric.
 //   - optimize-mesh reorders indices and vertices for the GPU caches.
-//
-// Two more register from execute_texture.go, which appends to the same table
-// from init:
-//
 //   - texture-transcode-ktx2 writes one KTX2 container per tier, block
-//     compressed where an encoder exists.
+//     compressed where an encoder exists (and optional mip-stream pairs).
 //   - generate-mips writes the mip chain in linear light.
 //
 // Two actions stay plans on purpose:
@@ -48,8 +44,7 @@
 // texture action was still a plan, which told a reader to write an encoder that
 // already existed.
 //
-//	gosx:claim count=4 assetpipe/execute.go `\{action: "`
-//	gosx:claim count=2 assetpipe/execute_texture.go `executor\{action: "`
+//	gosx:claim count=6 assetpipe/execute.go `\{action: "`
 //	gosx:claim lacks assetpipe/execute.go `draco-compress`
 //	gosx:claim has assetpipe/texture/bc7/api.go `func Encode\(src Source, opts Options\)`
 //	gosx:claim has assetpipe/texture/bcn/bc1.go `func EncodeBC1\(`

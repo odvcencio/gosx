@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,37 +29,20 @@ func compressTerrainDetail(output string) error {
 		mips[0].Width != detailWidth || mips[0].Height != detailWidth {
 		return fmt.Errorf("%s needs a full %dx%d linear RGBA mip chain", detailName, detailWidth, detailWidth)
 	}
-	codec, ok := texture.BlockCodecFor("bc7-rgba-unorm")
-	if !ok {
-		return fmt.Errorf("linear BC7 codec is unavailable")
-	}
-	blocks := make([][]byte, len(mips))
-	chain := sha256.New()
-	for i, mip := range mips {
-		blocks[i], err = codec.Encode(mip, texture.BlockQualityBest)
-		if err != nil {
-			return fmt.Errorf("encode BC7 detail mip %d: %w", i, err)
-		}
-		_, _ = chain.Write(blocks[i])
-	}
-	options := texture.BlockEncodeOptions{KeyValues: map[string]string{
-		"GoSXMipChain":   fmt.Sprintf("%x", chain.Sum(nil)),
-		"KTXorientation": "rd",
-	}}
-	preview, err := texture.EncodeBlockKTX2(codec, mips[detailPreviewMip:], blocks[detailPreviewMip:], options)
+	result, err := texture.BuildMipStream(mips, texture.MipStreamOptions{
+		Codec:    "bc7-rgba-unorm",
+		Quality:  texture.BlockQualityBest,
+		SplitMip: detailPreviewMip,
+	})
 	if err != nil {
+		return fmt.Errorf("encode BC7 detail mip stream: %w", err)
+	}
+	if err := writeDetailAsset(output, detailRefinementName, result.Refinement); err != nil {
 		return err
 	}
-	refinement, err := texture.EncodeBlockKTX2(codec, mips[:detailPreviewMip], blocks[:detailPreviewMip], options)
-	if err != nil {
+	if err := writeDetailAsset(output, detailPreviewName, result.Preview); err != nil {
 		return err
 	}
-	if err := writeDetailAsset(output, detailRefinementName, refinement); err != nil {
-		return err
-	}
-	if err := writeDetailAsset(output, detailPreviewName, preview); err != nil {
-		return err
-	}
-	fmt.Printf("BC7 detail: %d preview bytes, %d refinement bytes, %d mips\n", len(preview), len(refinement), len(mips))
+	fmt.Printf("BC7 detail: %d preview bytes, %d refinement bytes, %d mips\n", len(result.Preview), len(result.Refinement), result.MipCount)
 	return nil
 }

@@ -60,6 +60,8 @@ type ExecuteOptions struct {
 	LOD LODOptions
 	// Optimize controls the mesh optimization stage.
 	Optimize OptimizeOptions
+	// Texture controls the raster texture and KTX2 transcoding stage.
+	Texture TextureOptions
 }
 
 // ExecutionReport records what the build step did. It never claims a file the
@@ -291,6 +293,8 @@ var executors = []executor{
 	{action: "generate-split-sum-lut", kinds: []string{"environment"}, run: runSplitSumLUT},
 	{action: "build-lod-stack", kinds: []string{"glb", "gltf"}, run: runBuildLODStack},
 	{action: "optimize-mesh", kinds: []string{"glb", "gltf"}, run: runOptimizeMesh},
+	{action: "texture-transcode-ktx2", kinds: []string{"texture"}, run: runTextureKTX2},
+	{action: "generate-mips", kinds: []string{"texture"}, run: runGenerateMips},
 }
 
 // SupportedActions lists the action names Execute can materialize.

@@ -87,6 +87,10 @@ type BuildOptions struct {
 	// EXT_meshopt_compression. The GLB then requires the extension, which the
 	// scene loader decodes in its glTF chunk.
 	Meshopt bool
+	// StripEmbeddedTextures removes embedded PNG/JPEG buffer views from emitted
+	// GLBs when KTX2 variants were generated, rewriting image URIs to the
+	// external high-tier KTX2 file and declaring KHR_texture_basisu.
+	StripEmbeddedTextures bool
 	// Optimize tunes the optimization stage.
 	Optimize OptimizeOptions
 	// LOD tunes simplification.
@@ -392,6 +396,14 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Mo
 	dir := path.Dir(input.Name)
 	for _, glb := range glbs {
 		data := glb.data
+		if opts.StripEmbeddedTextures && len(builtVariants) > 0 {
+			stripped, err := stripReplacedEmbeddedImages(data, resolve, builtVariants, dir)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %s kept embedded images: %v", input.Name, glb.uri, err))
+			} else {
+				data = stripped
+			}
+		}
 		if len(builtVariants) > 0 {
 			patched, err := injectImageVariants(data, builtVariants, dir)
 			if err != nil {
@@ -881,4 +893,34 @@ func injectImageVariants(glb []byte, variants map[int][]Variant, dir string) ([]
 		out = append(out, bin...)
 	}
 	return out, nil
+}
+
+func stripReplacedEmbeddedImages(glb []byte, resolve func(string) ([]byte, error), variants map[int][]Variant, dir string) ([]byte, error) {
+	doc, err := gltfedit.Parse(glb, resolve)
+	if err != nil {
+		return nil, err
+	}
+	prefix := ""
+	if dir != "." && dir != "" {
+		prefix = dir + "/"
+	}
+	stripped, err := doc.StripEmbeddedImages(func(index int, _, _ string) (string, string, bool) {
+		list := variants[index]
+		if len(list) == 0 {
+			return "", "", false
+		}
+		chosen := list[0].URI
+		for _, v := range list {
+			if strings.HasSuffix(v.URI, ".ktx2") && !strings.Contains(v.Compression, "bc") {
+				chosen = v.URI
+				break
+			}
+		}
+		return strings.TrimPrefix(chosen, prefix), "image/ktx2", true
+	})
+	if err != nil || stripped == 0 {
+		return glb, err
+	}
+	doc.DeclareExtension("KHR_texture_basisu")
+	return doc.WriteGLB()
 }
