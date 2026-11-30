@@ -205,10 +205,10 @@ func TestHemisphereLightImplementedOnBothBackends(t *testing.T) {
 func TestClusteredLightingEvidence(t *testing.T) {
 	evidenceFor(t, FeatureClusteredLighting, BackendWebGPU).
 		needs(webgpuRendererPath, readRenderer(t, webgpuRendererPath),
-			"fn gosxLightSpan(", "function wgpuUploadLightGrid(", "gosxClusterLightIndex(ordinal)").
+			"fn gosxLightSpan(", "function wgpuUpdateLightGrid(", "gosxClusterLightIndex(ordinal)").
 		assertAgrees("WebGPU uploads per-view light lists and reads the original light indices in its PBR shader")
 	evidenceFor(t, FeatureClusteredLighting, BackendWebGL).
-		refutedBy(webglRendererPath, readRenderer(t, webglRendererPath), "gosxLightSpan", "wgpuUploadLightGrid").
+		refutedBy(webglRendererPath, readRenderer(t, webglRendererPath), "gosxLightSpan", "wgpuUpdateLightGrid").
 		assertAgrees("WebGL2 uses the forward renderer and its light budget")
 }
 
