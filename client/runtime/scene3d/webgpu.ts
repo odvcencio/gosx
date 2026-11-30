@@ -3372,16 +3372,16 @@
     return ((exp + 15) << 10) | (mant >>> 13);
   }
   function wgpuHDRHalfPixels(parsed: any) {
-    var width = Math.max(1, Math.floor(sceneNumber(parsed && parsed.width, 1)));
-    var height = Math.max(1, Math.floor(sceneNumber(parsed && parsed.height, 1)));
-    var src = parsed && parsed.data, out = new Uint16Array(width * height * 4);
-    for (var i = 0, j = 0; i < width * height; i++, j += 3) {
+    var w = Math.max(1, Math.floor(sceneNumber(parsed?.width, 1)));
+    var h = Math.max(1, Math.floor(sceneNumber(parsed?.height, 1)));
+    var src = parsed?.data, n = w * h, out = new Uint16Array(n * 4);
+    for (var i = 0, j = 0; i < n; i++, j += 3) {
       out[i * 4] = wgpuFloatToHalf(src ? src[j] : 0);
       out[i * 4 + 1] = wgpuFloatToHalf(src ? src[j + 1] : 0);
       out[i * 4 + 2] = wgpuFloatToHalf(src ? src[j + 2] : 0);
       out[i * 4 + 3] = 0x3c00;
     }
-    return { width: width, height: height, data: out };
+    return { width: w, height: h, data: out };
   }
   function wgpuLooksHDR(url: any): boolean {
     var key = typeof url === "string" ? url.trim().toLowerCase() : "";
@@ -3397,9 +3397,9 @@
     var key = record.src;
     if (record.descriptor.view === "cube" || !wgpuLooksHDR(key)) return false;
     var parseHDR = typeof sceneParseRadianceHDR === "function" ? sceneParseRadianceHDR : (typeof window !== "undefined" ? (window as any).__gosx_scene3d_resource_api?.parseRadianceHDR : null);
-    if (typeof fetch !== "function" || typeof parseHDR !== "function") { wgpuFailTextureRecord(record, "HDR loader unavailable"); return true; }
+    if (typeof fetch !== "function" || typeof parseHDR !== "function") { wgpuFailTextureRecord(record, "no HDR loader"); return true; }
     fetch(key).then(function(response: any) {
-      if (!response || response.ok === false) throw new Error("failed to fetch HDR texture");
+      if (!response || response.ok === false) throw new Error("HDR fetch failed");
       return response.arrayBuffer();
     }).then(async function(buffer: ArrayBuffer) {
       if (wgpuTextureRecordDisposed(record)) return;
@@ -3438,9 +3438,9 @@
   function wgpuStartTextureLoad(device, record) {
     var descriptor = record.descriptor, key = record.src;
     var cube = descriptor.view === "cube";
-    if (wgpuLoadHDRTexture(device, record)) return record;
+    if (typeof wgpuLoadHDRTexture === "function" && wgpuLoadHDRTexture(device, record)) return record;
     // KTX2 uploads supplied mips through its decoder, outside the Image path.
-    if (wgpuStartKTX2Load(device, record)) return record;
+    if (typeof wgpuStartKTX2Load === "function" && wgpuStartKTX2Load(device, record)) return record;
     if (cube) {
       record.failed = true;
       record.pending = false;

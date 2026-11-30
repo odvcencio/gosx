@@ -11,6 +11,7 @@ const {
   flushAsyncWork,
   renderPreparedFrame,
 } = require("./runtime-test-harness.js");
+const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
 
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
 
@@ -345,7 +346,7 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
   assert.ok(hizPass, "crowd Hi-Z pass ran");
   assert.equal(hizPass.dispatches.length, 11, "1 seed + 10 downsample dispatches for 1280x720");
 
-  // Pin the EXACT Metal OOM hazard that remains in webgpu.ts / webgpu-crowd.ts:
+  // Pin the EXACT Metal OOM hazard that remains in the WebGPU renderer & crowd module:
   // 1) Early frustum cull runs on its own gosx-crowd-cull encoder (submitted before gosx-frame).
   const crowdCullEnc = submits.find((r) => r.label === "gosx-crowd-cull");
   const frameEnc = submits.find((r) => r.label === "gosx-frame");
@@ -363,10 +364,13 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
 });
 
 test("pin source-level Metal >= 10k crowd limits and missing guards across renderer files", () => {
-  const crowdTS = readRepoFile("client/runtime/scene3d/webgpu-crowd.ts");
+  const webgpuBundleSrc = readSceneRendererBackendSrc("webgpu");
+  const crowdIdx = webgpuBundleSrc.indexOf("function createSceneWebGPUCrowd");
+  assert.ok(crowdIdx !== -1, "createSceneWebGPUCrowd present in canonical WebGPU renderer source");
+  const crowdTS = webgpuBundleSrc.slice(crowdIdx);
   const indirectTS = readRepoFile("client/runtime/scene3d/indirect-instancing.ts");
   const elioTS = readRepoFile("client/runtime/scene3d/elio-graph-compute.ts");
-  const webgpuTS = readRepoFile("client/runtime/scene3d/webgpu.ts");
+  const webgpuTS = webgpuBundleSrc;
   const sceneCoreTS = readRepoFile("client/js/bootstrap-src/10-runtime-scene-core.ts");
   const workloadsGO = readRepoFile("examples/gosx-docs/app/demos/scene3d-bench/v060_workloads.go");
 
@@ -374,16 +378,16 @@ test("pin source-level Metal >= 10k crowd limits and missing guards across rende
   assert.match(workloadsGO, /const\s+benchCrowdSeatCeiling\s*=\s*5000/);
 
   // 2. indirect-instancing.ts bounds instances by 65535*64 and maxStorageBufferBindingSize/96 (1,398,101 at 128MiB);
-  //    webgpu-crowd.ts lacks both maxStorageBufferBindingSize and maxComputeWorkgroupsPerDimension checks!
+  //    crowd module lacks both maxStorageBufferBindingSize and maxComputeWorkgroupsPerDimension checks!
   assert.match(indirectTS, /sceneGPUDrivenMaxInstances/);
   assert.match(indirectTS, /maxStorageBufferBindingSize/);
   assert.match(indirectTS, /65535\s*\*\s*64/);
-  assert.doesNotMatch(crowdTS, /maxStorageBufferBindingSize/, "webgpu-crowd.ts has no maxStorageBufferBindingSize guard");
-  assert.doesNotMatch(crowdTS, /maxComputeWorkgroupsPerDimension/, "webgpu-crowd.ts has no 65535 workgroup dispatch guard");
+  assert.doesNotMatch(crowdTS, /maxStorageBufferBindingSize/, "crowd module has no maxStorageBufferBindingSize guard");
+  assert.doesNotMatch(crowdTS, /maxComputeWorkgroupsPerDimension/, "crowd module has no 65535 workgroup dispatch guard");
 
-  // 3. indirect-instancing.ts defers buffer destroy via onSubmittedWorkDone; webgpu-crowd.ts destroys synchronously.
+  // 3. indirect-instancing.ts defers buffer destroy via onSubmittedWorkDone; crowd module destroys synchronously.
   assert.match(indirectTS, /onSubmittedWorkDone/);
-  assert.doesNotMatch(crowdTS, /onSubmittedWorkDone/, "webgpu-crowd.ts destroys resized buffers synchronously");
+  assert.doesNotMatch(crowdTS, /onSubmittedWorkDone/, "crowd module destroys resized buffers synchronously");
 
   // 4. indirect-instancing.ts encodes culls & Hi-Z directly onto the frame encoder (no split encoder like crowdEncoder).
   assert.match(webgpuTS, /crowdEncoder\s*=\s*bundle\.gpuDriven\s*\?\s*s\.device\.createCommandEncoder/);

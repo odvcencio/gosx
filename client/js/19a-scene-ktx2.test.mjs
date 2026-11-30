@@ -189,7 +189,13 @@ test("portable assetpipe formats have byte-exact WebGL upload layouts", () => {
     assert.equal(info.bytesPerBlock, channels);
     assert.equal(info.compressed, false);
   }
-  assert.throws(() => api.formatInfo(157), (error) => error.code === "format", "ASTC has no built payload");
+  const astc = api.formatInfo(157);
+  assert.equal(astc.webgpuFormat, "astc-4x4-unorm");
+  assert.equal(astc.compressed, true);
+  const etc2 = api.formatInfo(151);
+  assert.equal(etc2.webgpuFormat, "etc2-rgba8unorm");
+  assert.equal(etc2.compressed, true);
+  assert.throws(() => api.formatInfo(999), (error) => error.code === "format", "unknown VkFormat is rejected");
 });
 
 // --- decoding ----------------------------------------------------------------

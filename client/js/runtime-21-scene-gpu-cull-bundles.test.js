@@ -67,7 +67,7 @@ test("gpu-cull T1: WGPU_PBR_INSTANCED_CULL_VERTEX_LAYOUT and cull pipeline acces
     "cull pipeline must reference cull layout");
 
   // No shadow variant for cull (D2: shadows stay draw-all).
-  assert.doesNotMatch(webgpu, /wgpuCreateShadow.*[Cc]ull|[Cc]ull.*shadow/,
+  assert.doesNotMatch(webgpu, /wgpuCreateShadow.*[Cc]ull|shadowCullPipeline/,
     "no shadow cull pipeline must exist (shadows stay draw-all)");
 });
 

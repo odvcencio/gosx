@@ -32,11 +32,7 @@
   var PROTOCOL = 1;
   var DEFAULT_FRAME_HZ = 60;
   var SHUTDOWN_GRACE_MS = 250;
-  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
-  function decodeUTF8(buf: ArrayBuffer): string {
-    if (!utf8Decoder && typeof TextDecoder !== "undefined") utf8Decoder = new TextDecoder("utf-8");
-    return utf8Decoder ? utf8Decoder.decode(buf) : "";
-  }
+  var utf8Decoder = new TextDecoder();
 
   if (typeof window === "undefined") {
     if (typeof self !== "undefined" && typeof self.postMessage === "function") workerMain(self);
@@ -774,19 +770,18 @@
         rec.bootDone(null);
       },
       fatal: function(rec, msg) {
-        var error = workerError(msg.code || "worker-failed", msg.message || "engine worker failed");
+        var error = workerError(msg.code || "worker-failed", msg.message || "engine worker failed"), w = rec.mountWaiter;
         if (rec.state === "booting") rec.bootDone(error);
-        else if (rec.mountWaiter) {
-          // The worker died while mounting: say so, and fail the calls it declared.
+        else if (w) {
           rec.finalStatus = true;
           setStatus(rec.entry, "crashed", rec.thread, error.code);
           failCalls(rec, "worker-crashed");
-          var w = rec.mountWaiter; rec.mountWaiter = null; w.bad(error);
+          rec.mountWaiter = null; w.bad(error);
         }
         else onWorkerCrash(rec, error);
       },
       mounted: function(rec) {
-        if (rec.mountWaiter) { var w = rec.mountWaiter; rec.mountWaiter = null; w.ok(); }
+        var w = rec.mountWaiter; if (w) { rec.mountWaiter = null; w.ok(); }
       },
       disposed: function(rec) {
         clearTimeout(rec.shutdownTimer);
@@ -808,13 +803,12 @@
         rec.stats.signalBytes += isText ? msg.text.length : msg.buf.byteLength;
         var applied = true;
         try {
-          var text = isText ? msg.text : decodeUTF8(msg.buf);
+          var text = isText ? msg.text : utf8Decoder.decode(msg.buf);
           rec.ctx.setSignalsJSON(text, msg.changedOnly === true);
         } catch (error) {
           applied = false;
           try { rec.worker.postMessage({ t: "fault", where: "signals", message: String(error && error.message || error) }); } catch (_) {}
         }
-        // Acknowledge a paced view batch (wasm.View) so the worker may send the next.
         if (typeof msg.seq === "number") { try { rec.worker.postMessage({ t: "ack", seq: msg.seq, ok: applied }); } catch (_) {} }
       },
       calls: function(rec, msg) { declareCalls(rec, msg); },
