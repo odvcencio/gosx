@@ -291,7 +291,7 @@ function createContext() {
   vm.runInContext(prelude, context, { filename: "prelude.js" });
   vm.runInContext(readSource("11-scene-math.ts"), context, { filename: "11-scene-math.ts" });
   vm.runInContext(readSource("17-scene-input.ts"), context, { filename: "17-scene-input.ts" });
-  vm.runInContext(webgpuScript, context, { filename: "webgpu.js" });
+  vm.runInContext(webgpuScript, context, { filename: "webgpu.ts" });
   return { context, sandbox };
 }
 
