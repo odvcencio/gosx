@@ -46,6 +46,10 @@ const (
 	PostEffectKindGrain          = "grain"
 	PostEffectKindDecals         = "decals"
 	PostEffectKindMotionBlur     = "motionBlur"
+	PostEffectKindGTAO           = "gtao"
+	PostEffectKindSSR            = "ssr"
+	PostEffectKindSharpen        = "sharpen"
+	PostEffectKindWBOIT          = "wboit"
 )
 
 // ErrUnknownPostEffectKind reports a postEffects entry whose "kind" field no
@@ -73,6 +77,10 @@ var postEffectIRDecoders = map[string]func([]byte) (PostEffectIR, error){
 	PostEffectKindGrain:          decodePostEffectIRAs[GrainIR],
 	PostEffectKindDecals:         decodePostEffectIRAs[DecalsIR],
 	PostEffectKindMotionBlur:     decodePostEffectIRAs[MotionBlurIR],
+	PostEffectKindGTAO:           decodePostEffectIRAs[GTAOIR],
+	PostEffectKindSSR:            decodePostEffectIRAs[SSRIR],
+	PostEffectKindSharpen:        decodePostEffectIRAs[SharpenIR],
+	PostEffectKindWBOIT:          decodePostEffectIRAs[WBOITIR],
 }
 
 // decodePostEffectIRAs decodes one entry into the concrete IR type T. The
@@ -399,9 +407,14 @@ func (ir ColorGradeIR) MarshalJSON() ([]byte, error) {
 
 // SSAOIR lowers SSAO.
 type SSAOIR struct {
-	Radius    float64
-	Intensity float64
-	Bias      float64
+	Radius           float64 `json:"radius"`
+	Intensity        float64 `json:"intensity"`
+	Bias             float64 `json:"bias,omitempty"`
+	Slices           int     `json:"slices,omitempty"`
+	Steps            int     `json:"steps,omitempty"`
+	Falloff          float64 `json:"falloff,omitempty"`
+	IndirectStrength float64 `json:"indirectStrength,omitempty"`
+	BilateralBlur    float64 `json:"bilateralBlur,omitempty"`
 }
 
 func (ir SSAOIR) legacyProps() map[string]any {
@@ -421,6 +434,21 @@ func (ir SSAOIR) legacyProps() map[string]any {
 	if ir.Bias != 0 {
 		out["bias"] = ir.Bias
 	}
+	if ir.Slices > 0 {
+		out["slices"] = ir.Slices
+	}
+	if ir.Steps > 0 {
+		out["steps"] = ir.Steps
+	}
+	if ir.Falloff > 0 {
+		out["falloff"] = ir.Falloff
+	}
+	if ir.IndirectStrength > 0 {
+		out["indirectStrength"] = ir.IndirectStrength
+	}
+	if ir.BilateralBlur > 0 {
+		out["bilateralBlur"] = ir.BilateralBlur
+	}
 	return out
 }
 
@@ -435,7 +463,7 @@ func (ir SSAOIR) MarshalJSON() ([]byte, error) {
 		intensity = 0.55
 	}
 	var b strings.Builder
-	b.Grow(96)
+	b.Grow(128)
 	b.WriteString(`{"kind":"ssao","radius":`)
 	b.WriteString(strconv.FormatFloat(radius, 'f', -1, 64))
 	b.WriteString(`,"intensity":`)
@@ -443,6 +471,26 @@ func (ir SSAOIR) MarshalJSON() ([]byte, error) {
 	if ir.Bias != 0 {
 		b.WriteString(`,"bias":`)
 		b.WriteString(strconv.FormatFloat(ir.Bias, 'f', -1, 64))
+	}
+	if ir.Slices > 0 {
+		b.WriteString(`,"slices":`)
+		b.WriteString(strconv.Itoa(ir.Slices))
+	}
+	if ir.Steps > 0 {
+		b.WriteString(`,"steps":`)
+		b.WriteString(strconv.Itoa(ir.Steps))
+	}
+	if ir.Falloff > 0 {
+		b.WriteString(`,"falloff":`)
+		b.WriteString(strconv.FormatFloat(ir.Falloff, 'f', -1, 64))
+	}
+	if ir.IndirectStrength > 0 {
+		b.WriteString(`,"indirectStrength":`)
+		b.WriteString(strconv.FormatFloat(ir.IndirectStrength, 'f', -1, 64))
+	}
+	if ir.BilateralBlur > 0 {
+		b.WriteString(`,"bilateralBlur":`)
+		b.WriteString(strconv.FormatFloat(ir.BilateralBlur, 'f', -1, 64))
 	}
 	b.WriteByte('}')
 	return []byte(b.String()), nil
@@ -707,11 +755,35 @@ func (pfx PostFX) sceneIR() []PostEffectIR {
 				Saturation: float64(ev.Saturation),
 			})
 		case SSAO:
-			out = append(out, SSAOIR{
+			ir := SSAOIR{
 				Radius:    float64(ev.Radius),
 				Intensity: float64(ev.Intensity),
 				Bias:      float64(ev.Bias),
-			})
+			}
+			if ev.Slices > 0 {
+				ir.Slices = max(1, min(8, ev.Slices))
+			}
+			if ev.Steps > 0 {
+				ir.Steps = max(2, min(12, ev.Steps))
+			}
+			if ev.Falloff > 0 {
+				ir.Falloff = clampAtmosphereParam(float64(ev.Falloff), 0.05, 32)
+			}
+			if ev.IndirectStrength > 0 {
+				ir.IndirectStrength = clampAtmosphereParam(float64(ev.IndirectStrength), 0.01, 1)
+			}
+			if ev.BilateralBlur > 0 {
+				ir.BilateralBlur = clampAtmosphereParam(float64(ev.BilateralBlur), 0.01, 2)
+			}
+			out = append(out, ir)
+		case GTAO:
+			out = append(out, ev.lower())
+		case SSR:
+			out = append(out, ev.lower())
+		case Sharpen:
+			out = append(out, ev.lower())
+		case WBOIT:
+			out = append(out, ev.lower())
 		case ContactShadows:
 			ir := ContactShadowsIR{Distance: float64(ev.Distance), Thickness: float64(ev.Thickness), Bias: float64(ev.Bias), Intensity: float64(ev.Intensity)}
 			if ir.Distance <= 0 {
@@ -954,4 +1026,204 @@ func (ir GrainIR) legacyProps() map[string]any {
 	out := map[string]any{}
 	_ = json.Unmarshal(b, &out)
 	return out
+}
+
+// GTAOIR lowers GTAO into the bundle.postEffects[i] shape.
+type GTAOIR struct {
+	Radius           float64 `json:"radius,omitempty"`
+	Intensity        float64 `json:"intensity,omitempty"`
+	Bias             float64 `json:"bias,omitempty"`
+	Slices           int     `json:"slices,omitempty"`
+	Steps            int     `json:"steps,omitempty"`
+	Falloff          float64 `json:"falloff,omitempty"`
+	IndirectStrength float64 `json:"indirectStrength,omitempty"`
+	BilateralBlur    float64 `json:"bilateralBlur,omitempty"`
+}
+
+func (ir GTAOIR) MarshalJSON() ([]byte, error) {
+	type wire GTAOIR
+	return json.Marshal(struct {
+		Kind string `json:"kind"`
+		wire
+	}{PostEffectKindGTAO, wire(ir)})
+}
+
+func (ir GTAOIR) legacyProps() map[string]any {
+	b, _ := ir.MarshalJSON()
+	out := map[string]any{}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func (g GTAO) lower() GTAOIR {
+	ir := GTAOIR{
+		Radius:           4.0,
+		Intensity:        0.55,
+		Bias:             0.01,
+		Slices:           3,
+		Steps:            6,
+		Falloff:          1.0,
+		IndirectStrength: 1.0,
+		BilateralBlur:    1.0,
+	}
+	if g.Radius > 0 {
+		ir.Radius = clampAtmosphereParam(float64(g.Radius), 1, 64)
+	}
+	if g.Intensity > 0 {
+		ir.Intensity = clampAtmosphereParam(float64(g.Intensity), 0.01, 2)
+	}
+	if g.Bias > 0 {
+		ir.Bias = clampAtmosphereParam(float64(g.Bias), 0.0001, 0.5)
+	}
+	if g.Slices > 0 {
+		ir.Slices = max(1, min(8, g.Slices))
+	}
+	if g.Steps > 0 {
+		ir.Steps = max(2, min(12, g.Steps))
+	}
+	if g.Falloff > 0 {
+		ir.Falloff = clampAtmosphereParam(float64(g.Falloff), 0.05, 32)
+	}
+	if g.IndirectStrength > 0 {
+		ir.IndirectStrength = clampAtmosphereParam(float64(g.IndirectStrength), 0.01, 1)
+	}
+	if g.BilateralBlur > 0 {
+		ir.BilateralBlur = clampAtmosphereParam(float64(g.BilateralBlur), 0.01, 2)
+	}
+	return ir
+}
+
+// SSRIR lowers SSR into the bundle.postEffects[i] shape.
+type SSRIR struct {
+	MaxDistance    float64 `json:"maxDistance,omitempty"`
+	Thickness      float64 `json:"thickness,omitempty"`
+	RoughnessLimit float64 `json:"roughnessLimit,omitempty"`
+	Intensity      float64 `json:"intensity,omitempty"`
+	MaxSteps       int     `json:"maxSteps,omitempty"`
+	BinarySteps    int     `json:"binarySteps,omitempty"`
+	EdgeFade       float64 `json:"edgeFade,omitempty"`
+}
+
+func (ir SSRIR) MarshalJSON() ([]byte, error) {
+	type wire SSRIR
+	return json.Marshal(struct {
+		Kind string `json:"kind"`
+		wire
+	}{PostEffectKindSSR, wire(ir)})
+}
+
+func (ir SSRIR) legacyProps() map[string]any {
+	b, _ := ir.MarshalJSON()
+	out := map[string]any{}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func (s SSR) lower() SSRIR {
+	ir := SSRIR{
+		MaxDistance:    24.0,
+		Thickness:      0.25,
+		RoughnessLimit: 0.65,
+		Intensity:      1.0,
+		MaxSteps:       32,
+		BinarySteps:    6,
+		EdgeFade:       0.15,
+	}
+	if s.MaxDistance > 0 {
+		ir.MaxDistance = clampAtmosphereParam(float64(s.MaxDistance), 0.5, 256)
+	}
+	if s.Thickness > 0 {
+		ir.Thickness = clampAtmosphereParam(float64(s.Thickness), 0.005, 8)
+	}
+	if s.RoughnessLimit > 0 {
+		ir.RoughnessLimit = clampAtmosphereParam(float64(s.RoughnessLimit), 0.01, 1)
+	}
+	if s.Intensity > 0 {
+		ir.Intensity = clampAtmosphereParam(float64(s.Intensity), 0.01, 2)
+	}
+	if s.MaxSteps > 0 {
+		ir.MaxSteps = max(4, min(64, s.MaxSteps))
+	}
+	if s.BinarySteps > 0 {
+		ir.BinarySteps = max(1, min(12, s.BinarySteps))
+	}
+	if s.EdgeFade > 0 {
+		ir.EdgeFade = clampAtmosphereParam(float64(s.EdgeFade), 0.01, 0.5)
+	}
+	return ir
+}
+
+// SharpenIR lowers Sharpen into the bundle.postEffects[i] shape.
+type SharpenIR struct {
+	Strength float64 `json:"strength,omitempty"`
+	Clamp    float64 `json:"clamp,omitempty"`
+}
+
+func (ir SharpenIR) MarshalJSON() ([]byte, error) {
+	type wire SharpenIR
+	return json.Marshal(struct {
+		Kind string `json:"kind"`
+		wire
+	}{PostEffectKindSharpen, wire(ir)})
+}
+
+func (ir SharpenIR) legacyProps() map[string]any {
+	b, _ := ir.MarshalJSON()
+	out := map[string]any{}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func (s Sharpen) lower() SharpenIR {
+	ir := SharpenIR{
+		Strength: 0.5,
+		Clamp:    0.25,
+	}
+	if s.Strength > 0 {
+		ir.Strength = clampAtmosphereParam(float64(s.Strength), 0.01, 1)
+	}
+	if s.Clamp > 0 {
+		ir.Clamp = clampAtmosphereParam(float64(s.Clamp), 0.01, 1)
+	}
+	return ir
+}
+
+// WBOITIR lowers WBOIT into the bundle.postEffects[i] shape.
+type WBOITIR struct {
+	WeightPower float64 `json:"weightPower,omitempty"`
+	DepthScale  float64 `json:"depthScale,omitempty"`
+	Opacity     float64 `json:"opacity,omitempty"`
+}
+
+func (ir WBOITIR) MarshalJSON() ([]byte, error) {
+	type wire WBOITIR
+	return json.Marshal(struct {
+		Kind string `json:"kind"`
+		wire
+	}{PostEffectKindWBOIT, wire(ir)})
+}
+
+func (ir WBOITIR) legacyProps() map[string]any {
+	b, _ := ir.MarshalJSON()
+	out := map[string]any{}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func (w WBOIT) lower() WBOITIR {
+	ir := WBOITIR{
+		WeightPower: 3.0,
+		DepthScale:  1.0,
+		Opacity:     1.0,
+	}
+	if w.WeightPower > 0 {
+		ir.WeightPower = clampAtmosphereParam(float64(w.WeightPower), 0.5, 8)
+	}
+	if w.DepthScale > 0 {
+		ir.DepthScale = clampAtmosphereParam(float64(w.DepthScale), 0.01, 100)
+	}
+	if w.Opacity > 0 {
+		ir.Opacity = clampAtmosphereParam(float64(w.Opacity), 0.01, 1)
+	}
+	return ir
 }

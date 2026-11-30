@@ -468,6 +468,38 @@ function wgpuTAABlitWGSL(): string {
 }`;
 }
 
+// AMD FidelityFX RCAS pass for sharpening TAA's resolved output.
+function wgpuTAARCASWGSL(): string {
+  return `
+struct TAARCASParams { strength: f32, clampLimit: f32, _p0: f32, _p1: f32 };
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> rcas: TAARCASParams;
+@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+    return vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let dims = vec2i(textureDimensions(source));
+    let px = clamp(vec2i(position.xy), vec2i(0), dims - vec2i(1));
+    let cRaw = textureLoad(source, px, 0);
+    let c = clamp(cRaw.rgb, vec3f(0.0), vec3f(1.0));
+    let n = clamp(textureLoad(source, clamp(px + vec2i(0, -1), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
+    let s = clamp(textureLoad(source, clamp(px + vec2i(0,  1), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
+    let w = clamp(textureLoad(source, clamp(px + vec2i(-1, 0), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
+    let e = clamp(textureLoad(source, clamp(px + vec2i( 1, 0), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
+    let min4 = min(min(n, s), min(w, e));
+    let max4 = max(max(n, s), max(w, e));
+    let hitMin = min(min4, c) / max(4.0 * max4, vec3f(1e-4));
+    let hitMax = (vec3f(1.0) - max(max4, c)) / max(4.0 * (vec3f(1.0) - min4), vec3f(1e-4));
+    let lobe3 = min(hitMin, hitMax);
+    let limit = clamp(0.25 - 0.18 * clamp(rcas.clampLimit, 0.0, 1.0), 0.04, 0.25);
+    let lobe = max(-limit, -min(lobe3.r, min(lobe3.g, lobe3.b)));
+    let weight = clamp(lobe * clamp(rcas.strength, 0.0, 1.0), -0.24, 0.0);
+    let outRGB = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);
+    return vec4f(max(outRGB, vec3f(0.0)), cRaw.a);
+}`;
+}
+
 const SCENE_WEBGPU_TAA_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 function sceneWebGPUTAAHalton(index: number, base: number): number {
@@ -853,6 +885,32 @@ function wgpuCreateTemporalAA(resources: () => any) {
     selectDepthView: function(main: any) { return taaMainDepthView(st, main); },
     resolve: function(encoder: any, effects: any[], frame: any) { return taaResolve(st, encoder, effects, frame); },
     reconstructedView: function() { return st.reconstructed; },
+    applyRCAS: function(encoder: any, inputView: any, outputView: any, strength = 0.5, clampLimit = 0.25, format = "rgba16float") {
+      if (!encoder || !inputView || !outputView) return false;
+      var r = st.resources();
+      var key = "rcas:" + format;
+      if (!st.pipelines[key]) {
+        var layout = r.device.createBindGroupLayout({ label: "gosx-taa-rcas", entries: [
+          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
+          { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+        ] });
+        var module = r.device.createShaderModule({ label: "taa-rcas", code: wgpuTAARCASWGSL() });
+        st.pipelines[key] = { layout: layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", {
+          label: "gosx-taa-rcas-" + format, layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+          vertex: { module: module, entryPoint: "vertexMain" },
+          fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: format }] },
+          primitive: { topology: "triangle-list" },
+        }) };
+      }
+      if (!st.rcasBuffer) st.rcasBuffer = r.device.createBuffer({ label: "gosx-taa-rcas-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      r.device.queue.writeBuffer(st.rcasBuffer, 0, new Float32Array([Math.max(0, Math.min(1, sceneNumber(strength, 0.5))), Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))), 0, 0]));
+      var rp = st.pipelines[key];
+      var pass = encoder.beginRenderPass({ label: "gosx-taa-rcas", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+      pass.setPipeline(wgpuRequirePipeline(rp.pipeline));
+      pass.setBindGroup(0, r.device.createBindGroup({ layout: rp.layout, entries: [{ binding: 0, resource: inputView }, { binding: 1, resource: { buffer: st.rcasBuffer } }] }));
+      pass.draw(3); pass.end();
+      return true;
+    },
     capturePreviousSkins: function(encoder: any, objects: any[]) { taaCapturePreviousSkins(st, encoder, objects); },
     velocityView: function() { return st.active && st.valid ? st.velocityView : null; },
     stats: function() { return {
@@ -860,6 +918,6 @@ function wgpuCreateTemporalAA(resources: () => any) {
       taaUpscaled: st.upscale ? 1 : 0, taaRenderWidth: st.width, taaRenderHeight: st.height,
       taaOutputWidth: st.outputWidth, taaOutputHeight: st.outputHeight, taaJitterPhases: st.jitterPhases,
     }; },
-    dispose: function() { taaDestroyTargets(st); if (st.paramBuffer) st.paramBuffer.destroy(); if (st.moverBuffer) st.moverBuffer.destroy(); st.paramBuffer = st.moverBuffer = null; st.movers.clear(); if (st.previousSkinOwners) { st.previousSkinOwners.forEach(function(owner: any) { if (owner && owner._gosxTAAPreviousSkin) { try { owner._gosxTAAPreviousSkin.destroy(); } catch (_err) {} owner._gosxTAAPreviousSkin = null; owner._gosxTAAPreviousSkinDevice = null; } }); st.previousSkinOwners.clear(); } },
+    dispose: function() { taaDestroyTargets(st); if (st.paramBuffer) st.paramBuffer.destroy(); if (st.moverBuffer) st.moverBuffer.destroy(); if (st.rcasBuffer) st.rcasBuffer.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); if (st.previousSkinOwners) { st.previousSkinOwners.forEach(function(owner: any) { if (owner && owner._gosxTAAPreviousSkin) { try { owner._gosxTAAPreviousSkin.destroy(); } catch (_err) {} owner._gosxTAAPreviousSkin = null; owner._gosxTAAPreviousSkinDevice = null; } }); st.previousSkinOwners.clear(); } },
   };
 }
