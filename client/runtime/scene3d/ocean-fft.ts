@@ -366,7 +366,7 @@
         for (const b of [hg.params, hg.pts, hg.out]) if (b) b.destroy();
       },
     };
-    const engine: any = { device: device, ready: false, layout: layout, group: null, disposed: false, tier: "", update: update, dispose: dispose, fail: fail };
+    const engine: any = { device: device, ready: false, layout: layout, group: null, disposed: false, tier: "", update: update, dispose: dispose, fail: fail, exports: function () { return state.runner ? state.runner.exports() : null; } };
 
     // fail reports a problem outside the graph (the surface shader patch) through the optional-pass route: the guard disables the
     // pass and the ocean falls back to Gerstner waves.
@@ -499,7 +499,7 @@
     const data = new Float32Array(SURFACE_FLOATS), cache = new Map();
     runner.waterGen = ++generation;
     const info = runner.graph ? describe(runner.graph) : null;
-    const engine: any = { gl: gl, runner: runner, tier: tierOf(host.tier), disposed: false, update: update, bind: bind, dispose: dispose, fail: function (reason: string) { runner.fail(reason); } };
+    const engine: any = { gl: gl, runner: runner, tier: tierOf(host.tier), disposed: false, update: update, bind: bind, dispose: dispose, fail: function (reason: string) { runner.fail(reason); }, exports: function () { return runner ? runner.exports() : null; } };
     function update(frame: any): boolean {
       if (runner.failed) return false;
       hostProbe.tick = ++updateTick;

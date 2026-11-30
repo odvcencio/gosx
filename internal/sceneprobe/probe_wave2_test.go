@@ -33,3 +33,15 @@ func TestProbeScansMaterialsPostEffectsWarmupAndSurfaceDataTextures(t *testing.T
 		t.Fatalf("expected SurfaceTextures previewURI in Record.Textures(), got %v", probe.Scene.Objects[0].Textures())
 	}
 }
+
+func TestProbeDetectsComputeGraphs(t *testing.T) {
+	if !Decode(json.RawMessage(`{"scene":{"computeGraphs":[{"id":"sim"}]}}`)).NeedsElioGraphs() {
+		t.Fatal("expected enabled ComputeGraphs entry to request Elio graphs")
+	}
+	if Decode(json.RawMessage(`{"scene":{"computeGraphs":[{"id":"sim","enabled":false}]}}`)).NeedsElioGraphs() {
+		t.Fatal("expected disabled ComputeGraphs entry not to request Elio graphs")
+	}
+	if !Decode(json.RawMessage(`{"environment":{"ocean":{"spectrum":{"windSpeed":8}}}}`)).NeedsElioGraphs() {
+		t.Fatal("expected ocean spectrum to satisfy NeedsElioGraphs")
+	}
+}

@@ -339,6 +339,9 @@ type Props struct {
 	// window.__gosx.audio.registerManifest — see the Audio type
 	// (scene/audio.go) for the two-engine (gosxAudio/arcadeAudio) model.
 	Audio *Audio
+	// ComputeGraphs attaches Elio pass graphs (from an ElioArtifact or Module)
+	// whose exports bind to Selena materials via "gosx:elio:<id>:<export>".
+	ComputeGraphs []ComputeGraph
 	// GPUDriven opts the scene into GPU-driven instancing on the WebGPU
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).

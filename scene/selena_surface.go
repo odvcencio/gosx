@@ -81,7 +81,11 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 		if err != nil {
 			return CustomMaterial{}, fmt.Errorf("selena surface material %q: %w", res.Layout.Material, err)
 		}
-		if err := validateSelenaDataTextureRef(texture, binding.URL); err != nil {
+		if _, _, isElio, err := ValidateElioResourceRef(binding.URL); isElio {
+			if err != nil {
+				return CustomMaterial{}, fmt.Errorf("selena surface material %q: texture %s: %w", res.Layout.Material, texture.Name, err)
+			}
+		} else if err := validateSelenaDataTextureRef(texture, binding.URL); err != nil {
 			return CustomMaterial{}, fmt.Errorf("selena surface material %q: %w", res.Layout.Material, err)
 		}
 		textures[i] = map[string]any{"name": texture.Name, "uri": binding.URL, "colorSpace": string(binding.ColorSpace)}

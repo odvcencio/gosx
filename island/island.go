@@ -3350,7 +3350,7 @@ func (r *Renderer) scene3DNeedsVesselChunk() bool {
 func (r *Renderer) scene3DNeedsOceanFFTChunk() bool {
 	for i := range r.manifest.Engines {
 		entry := &r.manifest.Engines[i]
-		if strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") && sceneProbe(entry).NeedsOceanFFT() {
+		if strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") && sceneProbe(entry).NeedsElioGraphs() {
 			return true
 		}
 	}

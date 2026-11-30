@@ -1871,9 +1871,9 @@
   }
 
   function getPBRInstancedCullPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false) {
-    var key = pbrKeyPrefix(pipeState, detail) + wgpuPipelineKey(detail ? "pbr-instanced-cull-detail" : "pbr-instanced-cull", blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull"), key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name, blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, detail ? pipeState.detailResources.pipelineLayout : pipeState.pbrPipelineLayout, pipeState.pbrInstancedCullVertexModule, pbrFragment(pipeState, device, detail), blendMode, depthWrite, sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, depthWrite, sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -2639,7 +2639,7 @@
         // GPU-culled path: slot 4 = outputBuf (80B InstanceRecord, cull layout).
         // Use the cull pipeline (loc 8 = pickData vec4u) instead of the
         // standard pipeline (loc 8 = instanceColor vec4f).
-        pass.setPipeline(wgpuRequirePipeline(getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, Boolean(mat && mat.detail))));
+        pass.setPipeline(wgpuRequirePipeline(getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
         pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
         pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
@@ -4339,7 +4339,7 @@
       var meshBlend = scenePBRObjectRenderPass(mesh, material);
       var meshDepth = sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque"), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
       getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
-      if (instancedMeshUsesCull(mesh)) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail === true);
+      if (instancedMeshUsesCull(mesh)) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
       if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
     }
     if (bundle.waterSystems && bundle.waterSystems.length) ensureWaterPipelines(s.waterState, s.pipeState, device);

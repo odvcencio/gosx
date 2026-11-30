@@ -198,6 +198,12 @@ func selenaCustomMaterial(res result.Result, opts SelenaMaterialOptions) (Custom
 func validateSelenaEnvironmentRefs(layout bindings.Layout, opts SelenaMaterialOptions) error {
 	for _, texture := range layout.Textures {
 		ref, _ := opts.Uniforms[texture.Name].(string)
+		if _, _, isElio, err := ValidateElioResourceRef(ref); isElio {
+			if err != nil {
+				return fmt.Errorf("Selena texture %s: %w", texture.Name, err)
+			}
+			continue
+		}
 		if !strings.HasPrefix(ref, "gosx:environment:") {
 			continue
 		}

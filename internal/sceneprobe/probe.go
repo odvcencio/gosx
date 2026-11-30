@@ -183,6 +183,7 @@ type Probe struct {
 	ShaderWarmup                                                                                                                    WarmupProbe // gate the opt-in warm-up and text atlas chunks
 	TextAtlases                                                                                                                     Presence
 	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, WaterSystems, Nodes []Record
+	ComputeGraphs                                                                                                                   []struct{ Enabled *bool }
 	Animations                                                                                                                      []Clip
 	Environment                                                                                                                     struct {
 		EnvMap            string
@@ -434,6 +435,23 @@ func (p *Probe) NeedsClusteredLighting() bool {
 // either accepted props shape. Only such a scene fetches the spectral ocean chunk.
 func (p *Probe) NeedsOceanFFT() bool {
 	return p != nil && (p.Environment.Ocean.Spectrum.NonNull || p.Scene.NeedsOceanFFT())
+}
+
+// NeedsElioGraphs reports whether the scene uses any Elio pass graph (either an
+// open-ocean FFT spectrum or declared ComputeGraphs).
+func (p *Probe) NeedsElioGraphs() bool {
+	if p == nil {
+		return false
+	}
+	if p.NeedsOceanFFT() {
+		return true
+	}
+	for _, g := range p.ComputeGraphs {
+		if g.Enabled == nil || *g.Enabled {
+			return true
+		}
+	}
+	return p.Scene.NeedsElioGraphs()
 }
 
 // NeedsMaterialMotion identifies declared native material programs in either

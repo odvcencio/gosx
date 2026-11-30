@@ -66,16 +66,18 @@ func (l ElementLayout) VertexBufferLayout(step gpu.VertexStepMode) gpu.VertexBuf
 	return gpu.VertexBufferLayout{ArrayStride: l.Stride, StepMode: step, Attributes: l.VertexAttributes()}
 }
 
-// GPUResource is one handle on the bus: a typed buffer with a role and element
-// layout that the producer (Elio kernel, Eos) and the consumer (renderer
-// draw, Selena material) both understand.
+// GPUResource is one handle on the bus: a typed buffer or texture with a role
+// and element layout that the producer (Elio kernel, Eos) and the consumer
+// (renderer draw, Selena material) both understand.
 type GPUResource struct {
-	Name    string
-	Buffer  gpu.Buffer
-	Role    ResourceRole
-	Element ElementLayout
-	Count   int
-	Access  Access
+	Name        string
+	Buffer      gpu.Buffer
+	Texture     gpu.Texture
+	TextureView gpu.TextureView
+	Role        ResourceRole
+	Element     ElementLayout
+	Count       int
+	Access      Access
 }
 
 // --- Canonical, versioned formats (proven against render/bundle/cull.go) ---

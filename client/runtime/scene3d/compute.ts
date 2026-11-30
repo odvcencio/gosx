@@ -817,7 +817,7 @@
 
         sceneComputeUploadSimParams(device, paramsBuffer, entry, deltaTime, totalTime);
 
-        var pass = encoder.beginComputePass();
+        var pass = encoder.beginComputePass({ label: "gosx-compute-particles" });
         pass.setPipeline(computePipeline);
         pass.setBindGroup(0, bindGroup);
         pass.dispatchWorkgroups(Math.ceil(count / 64));
@@ -1720,7 +1720,7 @@
         ensureBindGroup(instanceCount);
 
         // Dispatch the cull compute pass.
-        var pass = encoder.beginComputePass();
+        var pass = encoder.beginComputePass({ label: "gosx-instanced-cull" });
         pass.setPipeline(computePipeline);
         pass.setBindGroup(0, bindGroup);
         pass.dispatchWorkgroups(Math.ceil(Math.max(1, instanceCount) / 64));

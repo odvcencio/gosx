@@ -58,6 +58,7 @@ type SceneIR struct {
 	InstancedMeshes    []InstancedMeshIR    `json:"instancedMeshes,omitempty"`
 	InstancedGLBMeshes []InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
 	ComputeParticles   []ComputeParticlesIR `json:"computeParticles,omitempty"`
+	ComputeGraphs      []ComputeGraphIR     `json:"computeGraphs,omitempty"`
 	WaterSystems       []WaterSystemIR      `json:"waterSystems,omitempty"`
 	Animations         []AnimationClipIR    `json:"animations,omitempty"`
 	Labels             []LabelIR            `json:"labels,omitempty"`
@@ -1227,6 +1228,7 @@ func (p Props) SceneIR() SceneIR {
 		ir.PostFXMaxPixels = p.PostFX.resolveMaxPixels()
 	}
 	ir.ShadowMaxPixels = p.Shadows.resolveMaxPixels()
+	ir.ComputeGraphs = computeGraphsSceneIR(p.ComputeGraphs)
 	ir.GPUDriven = p.GPUDriven.sceneIR()
 	ir.QualityLadder = qualityLadderSceneIR(p.QualityLadder)
 	if len(ir.QualityLadder) > 0 {
@@ -1677,6 +1679,9 @@ func cloneShaderLibCollections(ir *SceneIR) {
 	if len(ir.ComputeParticles) > 0 {
 		ir.ComputeParticles = append([]ComputeParticlesIR(nil), ir.ComputeParticles...)
 	}
+	if len(ir.ComputeGraphs) > 0 {
+		ir.ComputeGraphs = append([]ComputeGraphIR(nil), ir.ComputeGraphs...)
+	}
 	if len(ir.WaterSystems) > 0 {
 		ir.WaterSystems = append([]WaterSystemIR(nil), ir.WaterSystems...)
 	}
@@ -1975,7 +1980,7 @@ func inflateShaderLibStruct(ir *SceneIR) {
 }
 
 func (ir SceneIR) isZero() bool {
-	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0
+	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.ComputeGraphs) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0
 }
 
 func (ir SceneIR) legacyProps() map[string]any {
@@ -2016,6 +2021,9 @@ func (ir SceneIR) legacyProps() map[string]any {
 	}
 	if computeParticles := legacyComputeParticles(ir.ComputeParticles); len(computeParticles) > 0 {
 		out["computeParticles"] = computeParticles
+	}
+	if computeGraphs := legacyComputeGraphs(ir.ComputeGraphs); len(computeGraphs) > 0 {
+		out["computeGraphs"] = computeGraphs
 	}
 	if waterSystems := legacyWaterSystems(ir.WaterSystems); len(waterSystems) > 0 {
 		out["waterSystems"] = waterSystems

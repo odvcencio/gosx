@@ -9,7 +9,7 @@
     }
     if (/^(gosx-post|post-|gosx-transmission)/.test(label)) return "post";
     if (/^gosx-elio-cluster-grid/.test(label)) return "clusterGrid";
-    if (/^gosx-(?:planar-)?reflection/.test(label)) return "reflections"; if (/^gosx-ocean-fft-/.test(label)) return "oceanFFT"; if (/^gosx-elio-/.test(label)) return "elioGraph";
+    if (/^gosx-(?:planar-)?reflection/.test(label)) return "reflections"; if (/^gosx-ocean-fft-/.test(label)) return "oceanFFT"; var cm = /^gosx-elio-custom-([^-]+)-/.exec(label); if (cm) return "elioGraph:" + cm[1]; if (/^gosx-elio-/.test(label)) return "elioGraph";
     return "";
   }
   function wgpuRecoverPipeline(guard: any, canvas: any, truth: any, label: string, message: string) {

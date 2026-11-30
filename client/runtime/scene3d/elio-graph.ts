@@ -33,20 +33,38 @@
     return Number(v);
   }
   // value resolves a uniform field value: a number, or "param:<name>" read from this frame's parameters.
-  function value(v: any, params: any, where: string): number {
+  function resolveValue(v: any, params: any, where: string): any {
     if (typeof v === "string") {
       if (v.indexOf("param:") !== 0) throw new Error("elio-graph: " + where + ": bad value " + v);
       const name = v.slice(6);
       if (!(name in params)) throw new Error("elio-graph: parameter " + name + " was not supplied");
-      return finiteNumber(params[name]);
+      return params[name];
     }
-    return finiteNumber(v);
+    return v;
+  }
+  function value(v: any, params: any, where: string): number { return finiteNumber(resolveValue(v, params, where)); }
+
+  function writeScalar(view: DataView, off: number, base: string, v: any): void {
+    const n = finiteNumber(v);
+    if (base === "u32") view.setUint32(off, n >>> 0, true);
+    else if (base === "i32") view.setInt32(off, n | 0, true);
+    else view.setFloat32(off, n, true);
+  }
+  function parsePackType(type: string): { base: string; lanes: number } | null {
+    if (type === "u32" || type === "i32" || type === "f32") return { base: type, lanes: 1 };
+    if (type === "mat4" || type === "mat4f" || type === "mat4x4<f32>") return { base: "f32", lanes: 16 };
+    const m = /^vec([234])(?:<([ufi]32)>|([ufi]))$/.exec(type);
+    if (m) return { base: m[2] || (m[3] + "32"), lanes: Number(m[1]) };
+    return null;
   }
 
   // pack writes one uniform block as the kernel's layout says (WGSL offsets on webgpu, std140 on webgl2). A missing
-  // field or a field the layout does not have throws; padding fields default to zero.
-  function pack(layout: any, values: any, params: any, where: string): ArrayBuffer {
-    const out = new ArrayBuffer(Math.max(16, Math.ceil(layout.size / 16) * 16)), view = new DataView(out);
+  // field or a field the layout does not have throws; padding fields default to zero. Pass scratch to reuse its buffer.
+  function pack(layout: any, values: any, params: any, where: string, scratch?: any): ArrayBuffer {
+    const byteLen = Math.max(16, Math.ceil(layout.size / 16) * 16);
+    const out = scratch && scratch.buf && scratch.buf.byteLength === byteLen ? (scratch.u8.fill(0), scratch.buf) : new ArrayBuffer(byteLen);
+    const view = out === (scratch && scratch.buf) && scratch.view ? scratch.view : new DataView(out);
+    if (scratch && scratch.buf !== out) { scratch.buf = out; scratch.u8 = new Uint8Array(out); scratch.view = view; }
     const seen: any = {};
     for (const f of layout.fields) {
       let v = values[f.name];
@@ -55,11 +73,29 @@
         v = 0;
       }
       seen[f.name] = true;
-      const n = value(v, params, where);
-      if (f.type === "u32") view.setUint32(f.offset, n >>> 0, true);
-      else if (f.type === "i32") view.setInt32(f.offset, n | 0, true);
-      else if (f.type === "f32") view.setFloat32(f.offset, n, true);
-      else throw new Error("elio-graph: " + where + ": unsupported uniform type " + f.type);
+      const resolved = resolveValue(v, params, where);
+      const arrMatch = /^array<(.+),\s*(\d+)>$/.exec(f.type) || (f.count > 0 ? [null, f.elementType || f.type.replace(/\[\d+\]$/, ""), f.count] : null);
+      if (arrMatch) {
+        const sub = parsePackType(String(arrMatch[1]).trim());
+        if (!sub) throw new Error("elio-graph: " + where + ": unsupported uniform type " + f.type);
+        const count = Number(arrMatch[2]), stride = f.stride || (sub.lanes === 3 ? 16 : sub.lanes * 4);
+        const seq = Array.isArray(resolved) || ArrayBuffer.isView(resolved) ? (resolved as any) : [];
+        for (let i = 0; i < count; i++) {
+          if (sub.lanes === 1) writeScalar(view, f.offset + i * stride, sub.base, seq[i] || 0);
+          else {
+            const item = sub.lanes > 1 && (Array.isArray(seq[i]) || ArrayBuffer.isView(seq[i])) ? seq[i] : null;
+            for (let k = 0; k < sub.lanes; k++) writeScalar(view, f.offset + i * stride + k * 4, sub.base, item ? (item[k] || 0) : (seq[i * sub.lanes + k] || 0));
+          }
+        }
+        continue;
+      }
+      const spec = parsePackType(f.type);
+      if (!spec) throw new Error("elio-graph: " + where + ": unsupported uniform type " + f.type);
+      if (spec.lanes === 1) writeScalar(view, f.offset, spec.base, resolved);
+      else {
+        const seq = Array.isArray(resolved) || ArrayBuffer.isView(resolved) ? (resolved as any) : [resolved];
+        for (let k = 0; k < spec.lanes; k++) writeScalar(view, f.offset + k * 4, spec.base, seq[k] || 0);
+      }
     }
     for (const k of Object.keys(values)) if (!seen[k]) throw new Error("elio-graph: " + where + ": uniform " + layout.struct + " has no field " + k);
     return out;
@@ -348,7 +384,7 @@
   // create builds a runner for one graph. options: module (the generated kernel set), backend, tier, graph (optional override), host.
   function create(options: any): any {
     const backend = options.backend, module = options.module, host = options.host || {};
-    const runner: any = { graph: null, backend: backend, ready: false, failed: null, disposed: false, buildCount: 0, run: run, nodePose: nodePoseOf, gpuTiming: gpuTiming, setValue: setValue, setNodes: setNodes, setTween: setTween, value: value, hasParam: hasParam, params: null, exportParams: exportParams, export: exportTexture, dispose: dispose, fail: fail };
+    const runner: any = { graph: null, backend: backend, ready: false, failed: null, disposed: false, buildCount: 0, run: run, nodePose: nodePoseOf, gpuTiming: gpuTiming, setValue: setValue, setNodes: setNodes, setTween: setTween, value: value, hasParam: hasParam, params: null, exportParams: exportParams, export: exportTexture, exports: allExports, dispose: dispose, fail: fail };
     let executor: any = null, evaluator: any = null;
     const disable = function (error: any): void {
       if (runner.failed) return;
@@ -368,7 +404,7 @@
       if (!make) throw Object.assign(new Error("elio-graph: no executor for " + backend), { fallback: "no-executor" });
       runner.graph = graph;
       evaluator = runner.params = createParams(graph.params);
-      executor = make({ steps: expand(graph).map(function (p: any) { return { pass: p }; }), graph: graph, module: module, host: host, pack: pack, isStatic: isStatic, kernelKey: kernelKey, holds: holds, label: options.label || graph.name });
+      executor = make({ steps: expand(graph).map(function (p: any) { return { pass: p }; }), graph: graph, module: module, host: host, pack: pack, isStatic: isStatic, kernelKey: kernelKey, holds: holds, label: options.label || graph.name, onFail: disable });
       runner.buildCount = 1;
       runner.ready = executor.isReady();
     } catch (error) { disable(error); }
@@ -409,6 +445,11 @@
       return out;
     }
     function exportTexture(name: string): any { return executor && !runner.failed ? executor.export(name) : null; }
+    function allExports(): any {
+      const out: any = {};
+      if (executor && !runner.failed && runner.graph && runner.graph.exports) for (const k of Object.keys(runner.graph.exports)) out[k] = executor.export(k);
+      return out;
+    }
     function fail(reason: string): void { disable({ message: reason, fallback: reason }); }
     function dispose(): void {
       if (runner.disposed) return;
@@ -418,5 +459,37 @@
     return runner;
   }
 
-  window.__gosx_elio_graph = { create: create, expand: expand, normalize: normalize, pack: pack, kernelKey: kernelKey, check: check, holds: holds, createParams: createParams, executors: {} };
+  function syncSceneGraphs(owner: any, graphs: any[], backend: string, host: any, frame: any, disposeOnly = false): any {
+    if (!owner) return null;
+    const bag = owner._gosxCustomElio || (owner._gosxCustomElio = Object.create(null));
+    if (disposeOnly || !Array.isArray(graphs) || graphs.length === 0) {
+      for (const k of Object.keys(bag)) { bag[k].runner?.dispose?.(); delete bag[k]; }
+      return null;
+    }
+    const active: any = Object.create(null), out: any = Object.create(null);
+    for (let i = 0; i < graphs.length; i++) {
+      const g = graphs[i];
+      if (!g || g.enabled === false || !g.module) continue;
+      const id = String(g.id || ("graph-" + i));
+      active[id] = true;
+      const tier = g.tier || "high";
+      let rec = bag[id];
+      if (!rec || rec.module !== g.module || rec.backend !== backend || rec.tier !== tier) {
+        rec?.runner?.dispose?.();
+        const runner = create({ module: g.module, backend: backend, tier: tier, host: host, label: "custom-" + id });
+        rec = bag[id] = { module: g.module, backend: backend, tier: tier, runner: runner };
+      }
+      const r = rec.runner;
+      if (!r || r.failed || r.disposed) continue;
+      if (g.nodes) r.setNodes(g.nodes);
+      if (typeof g.tween === "number" && Number.isFinite(g.tween)) r.setTween(g.tween);
+      if (g.params) for (const k of Object.keys(g.params)) if (r.hasParam(k)) r.setValue(k, g.params[k]);
+      r.run(frame);
+      if (!r.failed) out[id] = r.exports();
+    }
+    for (const k of Object.keys(bag)) if (!active[k]) { bag[k].runner?.dispose?.(); delete bag[k]; }
+    return out;
+  }
+
+  window.__gosx_elio_graph = { create: create, expand: expand, normalize: normalize, pack: pack, kernelKey: kernelKey, check: check, holds: holds, createParams: createParams, syncSceneGraphs: syncSceneGraphs, executors: {} };
 })();

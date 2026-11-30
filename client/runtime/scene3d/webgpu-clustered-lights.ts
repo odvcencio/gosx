@@ -73,7 +73,7 @@ fn gosxClusterLightIndex(slot: u32) -> u32 {
       state.buffer = result.buffer;
       return result;
     } catch (error) {
-      // The failed builder's buffers remain owned until renderer teardown.
+      state.gpu?.dispose(); state.gpu = null;
       state.buffer = null;
       pipelineGuard.fail("gosx-elio-cluster-grid", String(error));
       return null;

@@ -167,7 +167,7 @@
     }
     if (typeof value === "string") {
       var trimmed = value.trim();
-      if (trimmed.indexOf("gosx:") === 0 || trimmed.indexOf("water:") === 0) return trimmed;
+      if (trimmed.indexOf("gosx:") === 0 || trimmed.indexOf("water:") === 0 || trimmed.indexOf("elio:") === 0) return trimmed;
     }
     return "";
   }
@@ -178,8 +178,8 @@
     if (!trimmed) return null;
     var parts = trimmed.split(":").filter(function(part) { return part !== ""; });
     if (parts[0] === "gosx") parts.shift();
-    if (parts[0] !== "water" || parts.length < 3) return null;
-    return { kind: "water", id: parts[1], slot: parts.slice(2).join(":") };
+    if ((parts[0] !== "water" && parts[0] !== "elio") || parts.length < 3) return null;
+    return { kind: parts[0], id: parts[1], slot: parts.slice(2).join(":") };
   }
 
   function wgpuSceneSelenaTextureURL(material, texture, index) {
@@ -1346,8 +1346,8 @@
   }
 
   function sceneSelenaLiveTextureView(selenaState: any, material, texture) {
-    var resolved = sceneSelenaWaterSystem(selenaState, sceneSelenaResourceRef(material, texture));
-    if (!resolved || !resolved.system) return null;
+    var ref = sceneSelenaResourceRef(material, texture), parsed = sceneSelenaParseResourceRef(ref), elio = parsed && parsed.kind === "elio" ? selenaState?.elioExports?.[parsed.id]?.[parsed.slot] : null;
+    if (elio) return elio.view || null; var resolved = sceneSelenaWaterSystem(selenaState, ref); if (!resolved || !resolved.system) return null;
     switch (resolved.slot) {
     case "state":
     case "waterState":
@@ -1377,8 +1377,8 @@
   }
 
   function sceneSelenaLiveBuffer(selenaState: any, material, bufferDescriptor) {
-    var resolved = sceneSelenaWaterSystem(selenaState, sceneSelenaResourceRef(material, bufferDescriptor));
-    if (!resolved || !resolved.system) return null;
+    var ref = sceneSelenaResourceRef(material, bufferDescriptor), parsed = sceneSelenaParseResourceRef(ref), elio = parsed && parsed.kind === "elio" ? selenaState?.elioExports?.[parsed.id]?.[parsed.slot] : null;
+    if (elio) return elio.buffer || null; var resolved = sceneSelenaWaterSystem(selenaState, ref); if (!resolved || !resolved.system) return null;
     switch (resolved.slot) {
     case "state":
     case "waterState":

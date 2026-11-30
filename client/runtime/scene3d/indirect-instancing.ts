@@ -719,7 +719,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
     }
 
     function replaceBuffer(name, size, usage) {
-      if (buffers[name]) buffers[name].destroy();
+      var prev = buffers[name]; if (prev) (device.queue?.onSubmittedWorkDone ? device.queue.onSubmittedWorkDone().then(function() { try { prev.destroy(); } catch (_e) {} }, function() { try { prev.destroy(); } catch (_e) {} }) : prev.destroy());
       buffers[name] = device.createBuffer({ label: "gosx.gpu-driven." + name, size: size, usage: usage });
     }
 
@@ -742,7 +742,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         capacityMeshes = Math.max(4, Math.ceil(meshes * 1.25));
         replaceBuffer("meshes", capacityMeshes * SCENE_GPU_DRIVEN_MESH_BYTES, U.STORAGE | U.COPY_DST);
         replaceBuffer("args", capacityMeshes * 64, U.STORAGE | U.INDIRECT | U.COPY_DST | U.COPY_SRC);
-        if (buffers.readback) buffers.readback.destroy();
+        var staleReadback = buffers.readback; if (staleReadback) (device.queue?.onSubmittedWorkDone ? device.queue.onSubmittedWorkDone().then(function() { try { staleReadback.destroy(); } catch (_e) {} }, function() { try { staleReadback.destroy(); } catch (_e) {} }) : staleReadback.destroy());
         buffers.readback = null;
         meshStaging = new ArrayBuffer(capacityMeshes * SCENE_GPU_DRIVEN_MESH_BYTES);
         meshF32 = new Float32Array(meshStaging);

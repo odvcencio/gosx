@@ -8,7 +8,7 @@
 // pass "elioGraph"), never the renderer. Uniform blocks follow the WGSL layout in the kernel's metadata, one buffer
 // per pass so queued writes cannot overwrite each other.
 (function () {
-  const ELEMENT_BYTES: any = { "f32": 4, "vec2<f32>": 8, "vec4<f32>": 16 };
+  const ELEMENT_BYTES: any = { "f32": 4, "u32": 4, "i32": 4, "vec2<f32>": 8, "vec2f": 8, "vec2<u32>": 8, "vec2<i32>": 8, "vec3<f32>": 12, "vec3f": 12, "vec3<u32>": 12, "vec3<i32>": 12, "vec4<f32>": 16, "vec4f": 16, "vec4<u32>": 16, "vec4<i32>": 16, "mat4x4<f32>": 64, "mat4f": 64 };
 
   function destroyOwned(owned: any[], keep = 0) {
     while (owned.length > keep) owned.pop().destroy?.();
@@ -39,11 +39,21 @@
 
     for (const r of graph.resources) {
       if (r.kind === "buffer") {
-        const size = Math.max(16, Math.ceil(r.count * (ELEMENT_BYTES[r.elementType] || 16) / 4) * 4);
-        const buffer = device.createBuffer({ label: prefix + r.name, size: size, usage: STORAGE });
+        const ext = host.externalBuffers && host.externalBuffers[r.name];
+        if (ext) { resources[r.name] = { name: r.name, id: ++seq, buffer: ext }; continue; }
+        const elemBytes = r.elementBytes || r.stride || ELEMENT_BYTES[r.elementType] || 16;
+        const size = Math.max(16, Math.ceil(r.count * elemBytes / 4) * 4);
+        let usage = STORAGE;
+        const u = Array.isArray(r.usage) ? r.usage : (typeof r.usage === "string" ? [r.usage] : []);
+        if (u.includes("vertex")) usage |= GPUBufferUsage.VERTEX;
+        if (u.includes("indirect")) usage |= GPUBufferUsage.INDIRECT;
+        if (u.includes("uniform")) usage |= GPUBufferUsage.UNIFORM;
+        const buffer = device.createBuffer({ label: prefix + r.name, size: size, usage: usage });
         owned.push(buffer);
         resources[r.name] = { name: r.name, id: ++seq, buffer: buffer };
       } else {
+        const extTex = host.externalTextures && host.externalTextures[r.name];
+        if (extTex) { resources[r.name] = { name: r.name, id: ++seq, texture: extTex, w: r.width, h: r.height, levels: r.mipLevels || 1, format: r.format, levelViews: [] }; continue; }
         const texture = device.createTexture({ label: prefix + r.name, size: [r.width, r.height, 1], format: r.format, mipLevelCount: r.mipLevels || 1,
           usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
         owned.push(texture);
@@ -78,6 +88,11 @@
     }
     function validated(p: any): any {
       const v = host.validation && host.validation.get(p.handle);
+      if (v && (v.failed || v.error) && !state.disposed) {
+        const msg = String(v.error || v.message || "pipeline validation failed");
+        if (ctx.onFail) ctx.onFail(Object.assign(new Error(msg), { fallback: "pipeline-failed" }));
+        return null;
+      }
       return !v || v.ready === true ? (v && v.pipeline) || p.handle : null;
     }
 
@@ -87,10 +102,10 @@
       const blocks = (pass.uniforms || []).map(function (u: any) {
         const lay = p.kernel.uniforms.find(function (x: any) { return x.name === u.name; });
         if (!lay) throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + u.name);
-        const size = Math.max(16, Math.ceil(lay.size / 16) * 16);
+        const size = Math.max(16, Math.ceil(lay.size / 16) * 16), buf = new ArrayBuffer(size);
         const buffer = device.createBuffer({ label: prefix + pass.name + "-" + u.name, size: size, usage: UNIFORM });
         owned.push(buffer);
-        return { name: u.name, layout: lay, values: u.values, buffer: buffer, constant: ctx.isStatic(u.values), written: false };
+        return { name: u.name, layout: lay, values: u.values, buffer: buffer, constant: ctx.isStatic(u.values), written: false, scratch: { buf: buf, u8: new Uint8Array(buf), view: new DataView(buf) } };
       });
       const bindings = p.kernel.bindings.map(function (b: any) {
         if (b.kind === "uniform") {
@@ -174,7 +189,8 @@
     }
 
     const lost = device.lost && device.lost.then ? device.lost : null;
-    if (lost) lost.then(function () { dispose(); }, function () { dispose(); });
+    function onDeviceLost(): void { if (ctx.onFail) ctx.onFail(Object.assign(new Error("WebGPU device lost"), { fallback: "device-lost" })); dispose(); }
+    if (lost) lost.then(onDeviceLost, onDeviceLost);
 
     function dispose(): void {
       if (state.disposed) return;
@@ -200,7 +216,7 @@
         // On Metal (Apple M4 Pro, Chrome 157) a command buffer that holds ~400 compute passes and any timestampWrites (this graph's or
         // the renderer's frame stamps) fails with "Insufficient Memory" and loses the device. Queue order keeps the passes ahead of the
         // frame's own passes; the begin stamp is submitted before them and the end stamp rides in the frame's encoder after them.
-        const timed = !!timing && running.length > 0;
+        const timed = !!timing && running.length > 0 && !host.inlineTiming;
         const target = timed ? device.createCommandEncoder({ label: prefix + "graph" }) : encoder;
         if (timed) {
           const first = device.createCommandEncoder({ label: prefix + "time-begin" });
@@ -211,7 +227,8 @@
           const pass = plan.pass;
           for (const b of plan.blocks) {
             if (b.constant && b.written) continue;
-            queue.writeBuffer(b.buffer, 0, new Uint8Array(ctx.pack(b.layout, b.values, params, pass.name)));
+            ctx.pack(b.layout, b.values, params, pass.name, b.scratch);
+            queue.writeBuffer(b.buffer, 0, b.scratch.u8);
             b.written = true;
           }
           const cp = target.beginComputePass({ label: prefix + pass.name });
@@ -223,7 +240,10 @@
           queue.submit([target.finish()]);
           stampPass(encoder, "end", { endOfPassWriteIndex: 1 });
         }
-        if (timing && running.length) recordTiming(encoder);
+        if (timing && running.length) {
+          if (host.inlineTiming) { stampPass(encoder, "begin", { beginningOfPassWriteIndex: 0 }); stampPass(encoder, "end", { endOfPassWriteIndex: 1 }); }
+          recordTiming(encoder);
+        }
         exchange(graph.frameSwaps || []);
         return true;
       },

@@ -168,6 +168,7 @@
       "instancedMeshes",
       "instancedGLBMeshes",
       "computeParticles",
+      "computeGraphs",
       "waterSystems",
       "lines",
       "surfaces",
@@ -285,6 +286,14 @@
       return scene.waterSystems;
     }
     return props && Array.isArray(props.waterSystems) ? props.waterSystems : [];
+  }
+
+  function rawSceneComputeGraphs(props) {
+    const scene = sceneProps(props);
+    if (scene && Array.isArray(scene.computeGraphs)) {
+      return scene.computeGraphs;
+    }
+    return props && Array.isArray(props.computeGraphs) ? props.computeGraphs : [];
   }
 
   function rawSceneMaterials(props) {
@@ -3443,6 +3452,7 @@
       instancedGLBMeshes: sceneInstancedGLBMeshes(props),
       computeParticles: sceneComputeParticles(props),
       waterSystems: sceneWaterSystems(props),
+      computeGraphs: rawSceneComputeGraphs(props).map(sceneCloneData),
       animations: sceneAnimations(props),
       materials: sceneMaterials(props, capability),
       _materialSource: rawSceneMaterials(props).map(sceneCloneData),
@@ -4547,6 +4557,9 @@
     });
     state._waterShaderSourceByID = waterShaderSourceByID;
     scenePublishWaterShaderSourceMap(state._waterShaderSourceByID);
+    if (Array.isArray(payload.computeGraphs)) {
+      state.computeGraphs = payload.computeGraphs.map(sceneCloneData);
+    }
   }
 
   function sceneInstancedMeshID(entry, index) {
@@ -5598,6 +5611,7 @@
       instancedMeshes: [],
       computeParticles: Array.isArray(computeParticles) ? computeParticles : [],
       waterSystems: Array.isArray(waterSystems) ? waterSystems : [],
+      computeGraphs: Array.isArray(hierarchyState && hierarchyState.computeGraphs) ? hierarchyState.computeGraphs : [],
       positions: [],
       colors: [],
       worldPositions: [],

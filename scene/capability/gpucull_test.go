@@ -36,7 +36,7 @@ func TestGPUCullRendererEvidence(t *testing.T) {
 			"function createSceneInstancedCullSystem(",
 			"GPUBufferUsage.INDIRECT",
 			"atomicAdd(&drawArgs[1], 1u)",
-			"beginComputePass()",
+			"beginComputePass(",
 		).
 		needs(webgpuRendererPath, renderer,
 			"pass.drawIndirect(cullSys.drawArgsBuf, 0)",

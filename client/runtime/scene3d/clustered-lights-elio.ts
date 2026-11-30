@@ -41,12 +41,12 @@ function createSceneElioClusterGrid(device: any, create: any, validation: WeakMa
     label: "gosx-elio-cluster-grid-" + entryPoint, layout, compute: { module, entryPoint },
   }));
 
-  const previousProjection = new Float32Array(16), previousView = new Float32Array(16);
+  const previousProjection = new Float32Array(16), previousView = new Float32Array(16), deferDestroy = (b: any) => { if (b) (device.queue?.onSubmittedWorkDone ? device.queue.onSubmittedWorkDone().then(() => { try { b.destroy(); } catch (_e) {} }, () => { try { b.destroy(); } catch (_e) {} }) : b.destroy()); }; device.lost?.then?.(() => { disposed = true; output = prepared = params = group = lights = frame = result = null; }, () => {});
   let params: any, prepared: any, output: any, group: any, lights: any, frame: any;
-  let previousLayout = "", revision = -1, lightCount = 0, result: any;
+  let previousLayout = "", revision = -1, lightCount = 0, result: any, disposed = false;
 
   function build(next: SceneClusterGPUFrame) {
-    if (next.count < 16 || next.count > SCENE_CLUSTER_GPU_LIGHTS ||
+    if (disposed || next.count < 16 || next.count > SCENE_CLUSTER_GPU_LIGHTS ||
         kernels.some(kernel => validation.get(kernel)?.ready !== true)) return null;
     const grid = sceneClusterLayout(next.width, next.height, next.camera, next.projection);
     if (!grid || !grid.cells || !Number.isFinite(grid.scale)) return null;
@@ -68,7 +68,7 @@ function createSceneElioClusterGrid(device: any, create: any, validation: WeakMa
     if (!output || output.size < bytes) {
       const buffer = device.createBuffer({ label: "gosx-elio-cluster-grid", size: bytes,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-      output?.destroy();
+      deferDestroy(output);
       output = buffer;
       group = null;
     }
@@ -101,7 +101,7 @@ function createSceneElioClusterGrid(device: any, create: any, validation: WeakMa
   return {
     build,
     dispose() {
-      output?.destroy();
+      disposed = true; output?.destroy();
       prepared?.destroy();
       params?.destroy();
       output = prepared = params = group = lights = frame = result = null;
