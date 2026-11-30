@@ -25,6 +25,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import rendererSourceSet from "./scene3d-renderer-source-set.js";
+import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 
 const { readSceneRendererBackendSrc } = rendererSourceSet;
 
@@ -36,6 +37,7 @@ function readSource(name) {
 }
 
 const webgpuSource = readSceneRendererBackendSrc("webgpu");
+const webgpuScript = ts.transpileModule(webgpuSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const webglSource = readSceneRendererBackendSrc("webgl");
 
 // --- Bundle-shaped VM context ----------------------------------------------
@@ -95,7 +97,7 @@ function createContext() {
   vm.runInContext(prelude, context, { filename: "prelude.js" });
   vm.runInContext(readSource("11-scene-math.ts"), context, { filename: "11-scene-math.ts" });
   vm.runInContext(readSource("17-scene-input.ts"), context, { filename: "17-scene-input.ts" });
-  vm.runInContext(webgpuSource, context, { filename: "16a-scene-webgpu.js" });
+  vm.runInContext(webgpuScript, context, { filename: "16a-scene-webgpu.js" });
   return { context, sandbox };
 }
 

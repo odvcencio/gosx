@@ -96,14 +96,10 @@ test("the f32 variant carries no f16 type anywhere", () => {
 
 // --- The bounded-range argument ----------------------------------------------
 
-test("every post render target is an 8-bit canvas format, which bounds the range", () => {
-  // This is the reason half precision is exact here rather than merely cheaper.
-  // An f16 carries an 11-bit significand; the target stores 8 bits.
-  const start = webgpuSource.indexOf("function ensureFBOs(");
-  assert.notEqual(start, -1);
-  const body = webgpuSource.slice(start, start + 1600);
-  assert.match(body, /sceneTex = device\.createTexture\(\{ size: \[width, height, 1\], format: targetFormat/);
-  assert.match(body, /auxTex = device\.createTexture\(\{ size: \[width, height, 1\], format: targetFormat/);
+test("scene, bloom, and reconstructed post color use the HDR intermediate format", () => {
+  assert.match(webgpuSource, /function wgpuCreatePostProcessor\([^)]*\) \{\s*var targetFormat = "rgba16float"/);
+  assert.match(webgpuSource, /sceneTex = device\.createTexture\(\{ size: \[width, height, 1\], format: targetFormat/);
+  assert.match(webgpuSource, /label: "gosx-post-color", size: \[width, height, 1\], format: targetFormat/);
   const bloomStart = webgpuSource.indexOf("function ensureBloomPingPong(");
   const bloomBody = webgpuSource.slice(bloomStart, bloomStart + 900);
   assert.match(bloomBody, /pingPongA = device\.createTexture\(\{ size: \[w, h, 1\], format: targetFormat/);
