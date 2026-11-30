@@ -240,6 +240,20 @@ func Page() Node {
 							<td>no</td>
 						</tr>
 						<tr>
+							<th scope="row">environment-probes</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
+							<th scope="row">clustered-lighting</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
 							<th scope="row">line-dashed</th>
 							<td>no</td>
 							<td>no</td>

@@ -234,6 +234,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
 | `scripts` | internal-use | yes | Verifies the generated client bundle artifacts promised by client/js/bootstrap-src/chunks.json. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |
+| `scripts/scene3d-temporal-reference` | internal-use | yes | Records matched, fixed-step WebGPU frames from the Scene3D benchmark museum. |
 | `test/desktop/installer-smoke` | internal-use | yes | Smoke test program for the desktop installer. |
 | `test/desktop/update-check-fixture` | internal-use | yes | Update-feed fixture server for desktop update tests. |
 | `test/desktop/update-check-smoke` | internal-use | yes | Smoke test program for the desktop update check. |

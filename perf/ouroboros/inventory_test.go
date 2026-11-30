@@ -521,6 +521,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_smaa_api",    // SMAA, in the on-demand smaa chunk.
 		// TAA, depth of field and auto exposure, in the per-backend postfx chunks.
 		"__gosx_scene3d_postfx_webgl_api", "__gosx_scene3d_postfx_webgpu_api",
+		// Opt-in clustered lighting and local environment probes in their lazy Scene3D chunks.
+		"__gosx_scene3d_clustered_lights_api", "__gosx_scene3d_environment_probes_api",
 		// The WASM loader's readiness timeout, which now also bounds the runtime's wait for the Scene3D chunk.
 		"__gosx_runtime_ready_timeout_ms"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {

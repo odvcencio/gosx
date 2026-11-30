@@ -161,8 +161,8 @@ It reprojects that velocity and uses a depth-matched history texel at half
 the usual history weight. The search happens inside the resolve pass.
 Reactive water and particle pixels use bilinear history and a lower weight.
 
-The WebGPU resolve also carries one byte of confidence per pixel alongside
-each color history buffer. A depth-consistent pixel whose history fits the
+The WebGPU resolve carries confidence alongside each color history buffer.
+At native resolution it uses one byte per pixel. A depth-consistent pixel whose history fits the
 current neighborhood gains confidence over four frames. Established moving
 edges can then keep more history through subpixel brightness changes.
 Borrowed motion reduces confidence, and a rejected history sample starts at
@@ -191,6 +191,29 @@ to cover more subpixel positions. A reset seeds history with spatial
 reconstruction. Auto exposure and the color post effects work on the
 reconstructed image.
 
+With a stationary camera, the upsampler accumulates coverage across jitter
+phases at depth edges. A phase can miss a thin wire that the previous phase
+saw. The resolve blends the footprint's two sides when it has no nearby motion
+or reactive samples, and reuses history while a depth layer still matches. Two
+bits in the confidence channel let missing coverage survive for up to
+three frames. [Thin geometry and temporal accumulation](https://dev.epicgames.com/documentation/en-us/unreal-engine/thin-geometry-detection-with-temporal-super-resolution).
+
+During a slow camera move over static geometry, the resolve projects the
+foreground and background separately into the previous view. It moves history
+with the foreground and checks depth at the background's own projected position.
+A compact filter and lower history weight limit how far a wire's color spreads
+as the camera moves.
+
+When a raster sample shows a thin foreground feature bordered by background on
+both sides, the upsampler stores its depth and subpixel position in the other
+three bytes of its confidence texture. If the next jitter phase misses the
+feature, the resolve projects that stored position into the current view and
+fades its coverage over at most two missed frames. A sample that lands on the
+predicted feature and sees background retires the lock, as does a nearer
+occluder. Faster motion, large parallax, moving objects, and reactive pixels
+follow the regular history checks. The two upscaling history slots use about
+12 MiB of additional texture storage at 1920×1080. [Temporal antialiasing survey](https://research.nvidia.com/labs/rtr/publication/yang2020survey/).
+
 The upsampler supports perspective WebGPU with bloom, tone mapping, color
 grading, vignette, FXAA, and SMAA. A chain with depth-dependent or custom post
 effects uses the render-resolution TAA path so those inputs stay aligned.
@@ -204,6 +227,86 @@ Render-resolution TAA uses FXAA on the first frame after a reset. History
 resets on an input or output resize, a projection change, a camera cut (more
 than 2 units or 60 degrees in one frame), a post-effect change, and a gap
 over 250 ms.
+
+### Measure temporal image quality on WebGPU
+
+The museum reference harness compares native 1080p TAA and 720p temporal
+upsampling with a supersampled 1080p image at the same camera and animation
+time. The stress scene keeps the 12-second desert-to-museum move, then cuts
+between views of thin wires, a skinned exhibit, and wind-driven cutout foliage.
+It uses the same 174 lights throughout. Add `taa-reference=stress` to the
+1080p benchmark URL to play the longer take interactively.
+
+Add `taa-pan=on` to continue the final held shot into a three-second lateral
+camera move. Pass `-pan` to every capture and timing command to include that
+shot in a matched 21-second take. The original three hard cuts come before the
+pan.
+
+Serve the GoSX docs app from the build you want to measure. Run these commands
+from the repository root with hardware WebGPU Chrome, Go, and Python with NumPy.
+Set `CHROME_WS_URL` to use an existing Chrome DevTools endpoint. Use a new
+capture directory for each mode.
+
+```sh
+bench_url=http://127.0.0.1:8080/demos/scene3d-bench
+take=dist/temporal-check
+mkdir -p "$take/timings"
+for mode in reference native upscale; do
+  go run ./scripts/scene3d-temporal-reference \
+    -url "$bench_url" -mode "$mode" -out "$take/$mode"
+done
+for mode in native upscale; do
+  go run ./scripts/scene3d-temporal-reference \
+    -url "$bench_url" -mode "$mode" -timing -out "$take/timings/$mode-1.json"
+done
+python3 scripts/scene3d-temporal-reference/metrics.py \
+  --reference "$take/reference" --native "$take/native" --upscale "$take/upscale" \
+  --timings "$take/timings" --out "$take/measurements.json"
+```
+
+To compare renderer versions, capture each build with the same `-mode`. Give
+the scorer their directories with `--before` and `--after` and name the timing
+files `before-1.json`, `after-1.json`, and so on.
+
+The quality capture steps at 60 Hz and fixes exposure across modes. The default
+reference renders at 7680×4320 with TAA disabled and averages 16 spatial samples
+per 1080p pixel in display-linear light after tone mapping. Use `-scale 2` for
+a 3840×2160 reference with four samples per pixel on GPUs with smaller limits.
+Keep the same reference scale when comparing measurements across builds. The
+reference measures the output of this renderer, including resolution-dependent
+effects such as bloom. The harness reads color and depth through WebGPU.
+[WGSL texture reads](https://www.w3.org/TR/WGSL/#textureload-builtin).
+
+The candidate takes finish before the harness compresses or transfers their
+readbacks. This keeps the temporal history warm between cuts. A take with an
+unexpected reset fails before comparison.
+
+The comparison JSON gives error in 8-bit display luma levels and reports the
+number of samples for each temporal measurement.
+
+- **Edge shimmer** measures the RMS change in error between adjacent frames
+  on reference edges. The calculation subtracts the reference's own frame-to-frame
+  change. The fixed shots skip their first 16 frames in this score.
+- **Ghosting** measures the share of the old foreground luma at pixels with
+  increased eye-space depth and a visible luma change. It reports the first
+  newly revealed frame and four frames later when the surface stays visible.
+  Spatial reconstruction error can also contribute to this score.
+  During the pan, reference depth maps the revealed surface into the earlier
+  and later camera poses before the score looks up their pixels.
+- **Hard cuts** report the actual TAA history state before, on, and after each
+  cut, plus the image error and its alignment with the old shot's luma for the
+  first 16 frames.
+- **Frame times** come from separate real-time replays with auto exposure on.
+  Record several pairs in alternating order. The JSON reports the median of
+  each run's p50 and p95. Use `-timing -resolve` in separate runs with
+  `native-probe.json` and `upscale-probe.json` filenames to time the resolve
+  pass. GPU timings need Chrome with WebGPU timestamp queries enabled.
+  The 21-second take also reports GPU frame and resolve timings for the pan.
+
+Use `-movie` on a quality capture to save the stress shots, including the pan
+when enabled, on Chrome with H.264 WebCodecs encoding. Add `--stills` to the Python command
+to export matched 1920×1080 RGBA stills. Use `-preview` for a quick repeat of
+the inspection stills.
 
 ## Auto exposure
 
