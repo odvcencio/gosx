@@ -29,6 +29,9 @@ type SelenaMaterialOptions struct {
 	// that run-time compilation links before compiling. The artifact path
 	// ignores it: an artifact file records the modules it was built with.
 	Modules []string
+	// FirstInstanceLocation sets the vertex location of the first declared
+	// `instance` attribute (matching Elio cull records when 4).
+	FirstInstanceLocation int
 }
 
 // SelenaCompiledMaterial is one Scene3D material produced from a Selena source
@@ -192,17 +195,8 @@ func selenaCustomMaterial(res result.Result, opts SelenaMaterialOptions) (Custom
 // and intermediate representation need not be retained in a shipped bundle.
 // This avoids compiling shader source at startup or reimplementing backend
 // selection and host binding layout in applications.
-func MaterialFromSelena(res result.Result, opts SelenaMaterialOptions) (CustomMaterial, error) {
-	if res.Layout.Material == "" {
-		return CustomMaterial{}, fmt.Errorf("Selena artifact layout has no material name")
-	}
-	if res.Material.Name == "" {
-		res.Material.Name = res.Layout.Material
-	}
-	if res.Layout.Kind == bindings.SurfaceKindSurface {
-		return selenaSurfaceMaterial(res, opts)
-	}
-	for _, texture := range res.Layout.Textures {
+func validateSelenaEnvironmentRefs(layout bindings.Layout, opts SelenaMaterialOptions) error {
+	for _, texture := range layout.Textures {
 		ref, _ := opts.Uniforms[texture.Name].(string)
 		if !strings.HasPrefix(ref, "gosx:environment:") {
 			continue
@@ -213,44 +207,76 @@ func MaterialFromSelena(res result.Result, opts SelenaMaterialOptions) (CustomMa
 		case SelenaEnvironmentBRDFLUT:
 			want = "2d"
 		default:
-			return CustomMaterial{}, fmt.Errorf("unknown Selena environment resource %q", ref)
+			return fmt.Errorf("unknown Selena environment resource %q", ref)
 		}
 		if texture.Dimension != want {
-			return CustomMaterial{}, fmt.Errorf("Selena texture %s: %s requires %s, got %s", texture.Name, ref, want, texture.Dimension)
+			return fmt.Errorf("Selena texture %s: %s requires %s, got %s", texture.Name, ref, want, texture.Dimension)
 		}
 	}
-	m, err := selenaCustomMaterial(res, opts)
-	if err != nil {
-		return CustomMaterial{}, err
-	}
+	return nil
+}
+
+func validateSelenaUniformValues(layout bindings.Layout, uniforms map[string]any, allowMissing bool) error {
 	// Reserved transforms are supplied per draw and may not have authored
 	// defaults. Validate every authored value without publishing placeholders
 	// that could shadow the renderer's transforms.
-	validation := make(map[string]any, len(m.Uniforms)+3)
+	validation := make(map[string]any, len(uniforms)+len(layout.UniformBlock.Fields)+3)
 	//gosx:allow map-range copies each entry independently; order does not matter
-	for name, value := range m.Uniforms {
+	for name, value := range uniforms {
 		validation[name] = value
 	}
 	validation["mvp"] = []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
 	validation["modelMatrix"] = validation["mvp"]
 	validation["normalMatrix"] = []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}
-	// Context fields (engine inputs and host-custom context) are written by the
-	// renderer or host every frame and carry no authored default. Validate
-	// their shape with a zero placeholder instead of rejecting the material.
-	for _, field := range res.Layout.UniformBlock.Fields {
-		if field.Class != "context" {
+	hasDefault := make(map[string]bool, len(layout.UniformBlock.Defaults))
+	for _, d := range layout.UniformBlock.Defaults {
+		hasDefault[d.Name] = true
+	}
+	for _, field := range layout.UniformBlock.Fields {
+		if _, ok := validation[field.Name]; ok {
 			continue
 		}
-		if _, ok := validation[field.Name]; !ok {
+		if field.Class == "context" || (allowMissing && !hasDefault[field.Name]) {
 			validation[field.Name] = selenaZeroValue(field)
 		}
 	}
-	if _, err := bindings.PackUniformsWithDefaults(res.Layout, validation); err != nil {
-		return CustomMaterial{}, fmt.Errorf("Selena material %s: %w", res.Layout.Material, err)
+	if _, err := bindings.PackUniformsWithDefaults(layout, validation); err != nil {
+		return fmt.Errorf("Selena material %s: %w", layout.Material, err)
+	}
+	return nil
+}
+
+func adaptSelenaMaterial(res result.Result, opts SelenaMaterialOptions, allowMissing bool) (CustomMaterial, error) {
+	if res.Layout.Material == "" {
+		return CustomMaterial{}, fmt.Errorf("Selena artifact layout has no material name")
+	}
+	if res.Material.Name == "" {
+		res.Material.Name = res.Layout.Material
+	}
+	if res.Layout.Kind == bindings.SurfaceKindSurface {
+		return selenaSurfaceMaterial(res, opts)
+	}
+	if err := validateSelenaEnvironmentRefs(res.Layout, opts); err != nil {
+		return CustomMaterial{}, err
+	}
+	m, err := selenaCustomMaterial(res, opts)
+	if err != nil {
+		return CustomMaterial{}, err
+	}
+	if err := validateSelenaUniformValues(res.Layout, m.Uniforms, allowMissing); err != nil {
+		return CustomMaterial{}, err
 	}
 	m.VertexWGSL = selenaPointsWGSLRuntimeFrameLayout(m.VertexWGSL)
 	m.FragmentWGSL = selenaPointsWGSLRuntimeFrameLayout(m.FragmentWGSL)
 	return m, nil
+}
+
+func MaterialFromSelena(res result.Result, opts SelenaMaterialOptions) (CustomMaterial, error) {
+	return adaptSelenaMaterial(res, opts, false)
+}
+
+func compileMaterialFromSelena(res result.Result, opts SelenaMaterialOptions) (CustomMaterial, error) {
+	return adaptSelenaMaterial(res, opts, true)
 }
 
 // selenaZeroValue returns zeros sized for field: its component count times its
@@ -500,8 +526,10 @@ func selenaTargetRequirements(layout bindings.Layout, target result.Target) bind
 	if target != result.TargetGLSL {
 		requires.GLExtensions = nil
 		requires.GLSceneSizeUniform = ""
+		requires.GLTexSizeUniforms = nil
 	} else {
 		requires.GLExtensions = append([]string(nil), requires.GLExtensions...)
+		requires.GLTexSizeUniforms = append([]string(nil), requires.GLTexSizeUniforms...)
 	}
 	return requires
 }

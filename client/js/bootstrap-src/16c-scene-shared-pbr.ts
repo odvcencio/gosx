@@ -1329,8 +1329,9 @@
   // keep control of their own shading and passes.
   /** @param {*} mat */
   function sceneTransmissionMaterial(mat) {
+    const surfaceHook = typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(mat);
     return Boolean(mat && !mat.unlit && mat.kind !== "flat" && mat.kind !== "custom" && mat.kind !== "selena" &&
-      !mat.customFragment && !mat.customFragmentWGSL && sceneNumber(mat.transmission, 0) > 0 && sceneNumber(mat.metalness, 0) < 1);
+      ((!mat.customFragment && !mat.customFragmentWGSL) || surfaceHook) && sceneNumber(mat.transmission, 0) > 0 && sceneNumber(mat.metalness, 0) < 1);
   }
 
   /** @param {*} bundle */

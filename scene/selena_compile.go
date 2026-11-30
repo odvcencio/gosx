@@ -25,19 +25,18 @@ import (
 // plus the binding layout the runtime uses to wire uniforms and textures.
 func CompileSelenaMaterial(source []byte, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
 	result, err := compileSelenaCached(source, selena.CompileOptions{
-		Material:    opts.Material,
-		SpecularMRT: opts.SpecularMRT,
-		Targets:     selenaMaterialTargets(opts),
+		Material:              opts.Material,
+		SpecularMRT:           opts.SpecularMRT,
+		Targets:               selenaMaterialTargets(opts),
+		FirstInstanceLocation: opts.FirstInstanceLocation,
 	}, opts.Modules)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
 	}
-	material, err := selenaCustomMaterial(result, opts)
+	material, err := compileMaterialFromSelena(result, opts)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
 	}
-	material.VertexWGSL = selenaPointsWGSLRuntimeFrameLayout(material.VertexWGSL)
-	material.FragmentWGSL = selenaPointsWGSLRuntimeFrameLayout(material.FragmentWGSL)
 	return material, selenaWebGL2Layout(result.Layout), nil
 }
 
@@ -72,9 +71,10 @@ func CompileSelenaBundle(source []byte, materials ...SelenaMaterialOptions) ([]S
 	out := make([]SelenaCompiledMaterial, 0, len(materials))
 	for _, opts := range materials {
 		result, err := selena.CompileProgram(program, selena.CompileOptions{
-			Material:    opts.Material,
-			SpecularMRT: opts.SpecularMRT,
-			Targets:     selenaMaterialTargets(opts),
+			Material:              opts.Material,
+			SpecularMRT:           opts.SpecularMRT,
+			Targets:               selenaMaterialTargets(opts),
+			FirstInstanceLocation: opts.FirstInstanceLocation,
 		})
 		if err != nil {
 			label := opts.Material
@@ -83,7 +83,7 @@ func CompileSelenaBundle(source []byte, materials ...SelenaMaterialOptions) ([]S
 			}
 			return nil, fmt.Errorf("selena material %s: %w", label, err)
 		}
-		material, err := selenaCustomMaterial(result, opts)
+		material, err := compileMaterialFromSelena(result, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -104,9 +104,10 @@ func CompileSelenaBundle(source []byte, materials ...SelenaMaterialOptions) ([]S
 // surface-kind metadata.
 func CompileSelenaPoints(source []byte, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
 	result, err := selenaCompile(source, selena.CompileOptions{
-		Material:    opts.Material,
-		SpecularMRT: opts.SpecularMRT,
-		Targets:     selenaMaterialTargets(opts),
+		Material:              opts.Material,
+		SpecularMRT:           opts.SpecularMRT,
+		Targets:               selenaMaterialTargets(opts),
+		FirstInstanceLocation: opts.FirstInstanceLocation,
 	}, opts.Modules)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
@@ -114,12 +115,10 @@ func CompileSelenaPoints(source []byte, opts SelenaMaterialOptions) (CustomMater
 	if err := validateSelenaSurfaceKind(result, "points"); err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
 	}
-	material, err := selenaCustomMaterial(result, opts)
+	material, err := compileMaterialFromSelena(result, opts)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
 	}
-	material.VertexWGSL = selenaPointsWGSLRuntimeFrameLayout(material.VertexWGSL)
-	material.FragmentWGSL = selenaPointsWGSLRuntimeFrameLayout(material.FragmentWGSL)
 	return material, selenaWebGL2Layout(result.Layout), nil
 }
 
@@ -154,9 +153,10 @@ func CompileSelenaParticleRender(source []byte, opts SelenaMaterialOptions) (Cus
 // linked Selena bindings are too old to expose surface-kind metadata.
 func CompileSelenaPost(source []byte, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
 	result, err := selenaCompile(source, selena.CompileOptions{
-		Material:    opts.Material,
-		SpecularMRT: opts.SpecularMRT,
-		Targets:     selenaMaterialTargets(opts),
+		Material:              opts.Material,
+		SpecularMRT:           opts.SpecularMRT,
+		Targets:               selenaMaterialTargets(opts),
+		FirstInstanceLocation: opts.FirstInstanceLocation,
 	}, opts.Modules)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
@@ -164,7 +164,7 @@ func CompileSelenaPost(source []byte, opts SelenaMaterialOptions) (CustomMateria
 	if err := validateSelenaSurfaceKind(result, "post"); err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
 	}
-	material, err := selenaCustomMaterial(result, opts)
+	material, err := compileMaterialFromSelena(result, opts)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
 	}

@@ -16,3 +16,4 @@
   }
   var sceneNumber = sceneApi.sceneNumber || function(v, d) { var n = Number(v); return Number.isFinite(n) ? n : d; };
   var sceneColorRGBA = sceneApi.sceneColorRGBA || function(_value, fallback) { return fallback || [0, 0, 0, 1]; };
+  var sceneSkyPhysicalParams = sceneApi.sceneSkyPhysicalParams;

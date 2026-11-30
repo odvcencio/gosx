@@ -1,12 +1,12 @@
   type SceneSelenaTextureMaterial = { customUniforms?: Record<string, unknown> };
-  type SceneSelenaTextureDescriptor = { name?: string; dimension?: string; vertexStage?: boolean; wgsl?: { textureBinding?: number; samplerBinding?: number } };
+  type SceneSelenaTextureDescriptor = { name?: string; engine?: string; dimension?: string; format?: string; sampleMode?: string; vertexStage?: boolean; wgsl?: { textureBinding?: number; samplerBinding?: number } };
   type SceneSelenaIBLTextures = { active: boolean; radiance?: { view: unknown }; irradiance?: { view: unknown }; brdfLUT?: { view: unknown } };
   type SceneSelenaTextureBindingContext = {
     device: Parameters<typeof wgpuLoadTexture>[0];
     textureCache: Parameters<typeof wgpuLoadTexture>[2];
     iblResources: SceneSelenaIBLTextures;
-    placeholderCubeView: unknown; placeholderView: unknown;
-    envMapSampler: unknown; linearSampler: unknown; frame?: unknown;
+    placeholderCubeView: unknown; placeholderView: unknown; placeholderDepthView?: unknown;
+    envMapSampler: unknown; linearSampler: unknown; nearestSampler?: unknown; frame?: any;
     liveView: (material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor) => unknown;
     url: (material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor, index: number) => string;
   };
@@ -33,8 +33,10 @@
       var isCube = tex.dimension === "cube";
       var environmentSlot = sceneWebGPUSelenaEnvironmentSlot(material, tex);
       var environmentRecord = environmentSlot && iblResources.active ? iblResources[environmentSlot === "brdf-lut" ? "brdfLUT" : environmentSlot] : null;
-      var liveView = environmentSlot ? (environmentRecord && environmentRecord.view) : (sceneSelenaShadowMapView(context, tex) || sceneDataTextureView(context, material, tex) || context.liveView(material, tex));
-      var url = liveView || environmentSlot ? "" : context.url(material, tex, i);
+      var eng = tex.engine, engTex = eng && context.frame && context.frame._gosxEngineTextures;
+      var engineView = eng === "opaqueDepth" ? ((engTex && engTex.opaqueDepth) || context.placeholderDepthView || (context.placeholderDepthView = (device as any).createTexture({ size: [1, 1, 1], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView())) : (eng === "planarReflection" || eng === "opaqueColor") ? ((engTex && engTex[eng]) || placeholderView) : null;
+      var liveView = environmentSlot ? (environmentRecord && environmentRecord.view) : (sceneSelenaShadowMapView(context, tex) || engineView || sceneDataTextureView(context, material, tex) || context.liveView(material, tex));
+      var url = liveView || environmentSlot || engineView ? "" : context.url(material, tex, i);
       // dimension:"cube" (the water surface/surface-below "sky" environment
       // map) loads through wgpuLoadCubeTexture/placeholderCubeView instead
       // of the plain-2d wgpuLoadTexture/placeholderView path every other
@@ -50,7 +52,5 @@
   }
 
   function sceneWebGPUSelenaEnvironmentInfo(ibl: { active: boolean; diagnostics: { radianceMipLevels: number } }, env: { envIntensity?: number; envRotation?: number }) {
-    return ibl.active
-      ? [1, Math.max(0, sceneNumber(env.envIntensity, 1)), sceneNumber(env.envRotation, 0), Math.max(0, ibl.diagnostics.radianceMipLevels - 1)]
-      : [0, 0, 0, 0];
+    return ibl.active ? [1, Math.max(0, sceneNumber(env.envIntensity, 1)), sceneNumber(env.envRotation, 0), Math.max(0, ibl.diagnostics.radianceMipLevels - 1)] : [0, 0, 0, 0];
   }

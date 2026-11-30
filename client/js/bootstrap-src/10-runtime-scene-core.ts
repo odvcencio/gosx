@@ -7506,8 +7506,19 @@
     return typeof cutoff === "number" && Number.isFinite(cutoff);
   }
 
-  function sceneMaterialUsesAuthoredMeshShader(material) {
+  function sceneMaterialIsSelenaSurface(material) {
     if (!material || typeof material !== "object") {
+      return false;
+    }
+    if (String(material.shaderBackend || "").trim().toLowerCase() !== "selena") {
+      return false;
+    }
+    const layout = material.shaderLayout;
+    return Boolean(layout && layout.kind === "surface" && layout.surface && layout.surface.abi === "selena.surface.v1");
+  }
+
+  function sceneMaterialUsesAuthoredMeshShader(material) {
+    if (!material || typeof material !== "object" || sceneMaterialIsSelenaSurface(material)) {
       return false;
     }
     if (String(material.shaderBackend || "").trim().toLowerCase() === "selena") {
@@ -8614,6 +8625,7 @@
     registerSceneParticleForce: typeof registerSceneParticleForce === "function" ? registerSceneParticleForce : undefined,
     registerSceneParticleForceKind: typeof registerSceneParticleForceKind === "function" ? registerSceneParticleForceKind : undefined,
     sceneComputeSystemSignature: typeof sceneComputeSystemSignature === "function" ? sceneComputeSystemSignature : undefined,
+    sceneMaterialIsSelenaSurface,
     sceneMaterialShaderData: typeof sceneMaterialShaderData === "function" ? sceneMaterialShaderData : undefined,
     unregisterSceneMaterialProfile: typeof unregisterSceneMaterialProfile === "function" ? unregisterSceneMaterialProfile : undefined,
     unregisterSceneParticleForce: typeof unregisterSceneParticleForce === "function" ? unregisterSceneParticleForce : undefined,

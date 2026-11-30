@@ -1626,16 +1626,15 @@
       { prop: "specularColorMap", descriptor: "specularColor", role: "specular-color", colorSpace: "srgb", index: 51 },
       { prop: "thicknessMap", descriptor: "thickness", role: "data", colorSpace: "linear", index: 71 },
     ];
-    var texViews = [];
-    var texSamplers = [];
+    var texViews = [], texSamplers = [];
     for (var ti = 0; ti < textureMaps.length; ti++) {
-      var tm = textureMaps[ti];
-      var descriptor = mat.textureDescriptors && mat.textureDescriptors[tm.descriptor];
-      var url = descriptor && typeof descriptor.uri === "string" && descriptor.uri.trim()
-        ? descriptor.uri.trim()
-        : mat[tm.prop];
-      var record = url ? wgpuLoadTexture(device, url, gpuRes.textureCache, descriptor, tm.role, tm.colorSpace) : null;
-      var loaded = Boolean(record && record.loaded);
+      var tm = textureMaps[ti], descriptor = mat.textureDescriptors && mat.textureDescriptors[tm.descriptor];
+      var url = descriptor && typeof descriptor.uri === "string" && descriptor.uri.trim() ? descriptor.uri.trim() : mat[tm.prop];
+      if (url && typeof url === "string" && url.indexOf("gosx:data:") === 0) {
+        var dataView = typeof sceneDataTextureView === "function" ? sceneDataTextureView({ device: device }, mat, Object.assign({ name: tm.descriptor }, descriptor)) : null;
+        u[tm.index] = dataView ? 1 : 0; texViews.push(dataView || gpuRes.placeholderView); texSamplers.push((typeof sceneDataTextureSampler === "function" && sceneDataTextureSampler({ device: device }, descriptor)) || gpuRes.linearSampler); continue;
+      }
+      var record = url ? wgpuLoadTexture(device, url, gpuRes.textureCache, descriptor, tm.role, tm.colorSpace) : null, loaded = Boolean(record && record.loaded);
       u[tm.index] = loaded ? 1 : 0;
       texViews.push(loaded ? record.view : gpuRes.placeholderView);
       texSamplers.push(wgpuMaterialSampler(device, gpuRes.linearSampler, descriptor, tm.role));

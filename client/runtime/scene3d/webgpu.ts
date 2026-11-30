@@ -4155,6 +4155,7 @@
   function wgpuPostSupportsTemporalUpscale(effect: any): boolean {
     // These effects consume reconstructed color. Post passes that need scene
     // pixels of depth or velocity keep their render-resolution inputs.
+    if (effect?.kind === SCENE_POST_CUSTOM_POST) { const req = effect.shaderLayout?.requires, tex = effect.shaderLayout?.textures; return !(req?.sceneDepth || Array.isArray(tex) && tex.some((t: any) => t && (t.dimension === "depth2d" || t.engine === "opaqueDepth"))); }
     return ["taa", SCENE_POST_TONE_MAPPING, SCENE_POST_BLOOM, SCENE_POST_COLOR_GRADE,
       SCENE_POST_VIGNETTE, SCENE_POST_FXAA, "smaa"].includes(effect.kind);
   }
@@ -4345,27 +4346,16 @@
       return null; // pending this frame
     }
 
-    // ensureCustomPostUniformBuffer: 16-byte placeholder when no uniforms, or
-    // the Selena-packed uniform block from shaderLayout.
-    var customPostUniformBuffers = new Map(); // name → buffer
-    function ensureCustomPostUniformBuffer(effect) {
-      var name = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
-      var uniformData = typeof packSelenaUniforms === "function"
-        ? packSelenaUniforms({ customUniforms: effect.uniforms, shaderLayout: effect.shaderLayout })
-        : null;
-      if (!uniformData || uniformData.byteLength === 0) {
-        uniformData = new Float32Array(4); // 16-byte placeholder
-      }
-      var existing = customPostUniformBuffers.get(name);
+    var customPostUniformBuffers = new Map(); // passKey → buffer
+    function ensureCustomPostUniformBuffer(effect, passIndex = 0) {
+      var name = (typeof effect.name === "string" && effect.name) ? effect.name : "custom", key = passIndex + ":" + name;
+      var uniformData = typeof packSelenaUniforms === "function" ? packSelenaUniforms({ customUniforms: effect.uniforms, shaderLayout: effect.shaderLayout }) : null;
+      if (!uniformData || uniformData.byteLength === 0) uniformData = new Float32Array(4);
+      var existing = customPostUniformBuffers.get(key);
       if (!existing || existing.size < uniformData.byteLength) {
         if (existing) existing.destroy();
-        var buf = device.createBuffer({
-          size: Math.max(16, uniformData.byteLength),
-          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-          label: "gosx-selena-post-uniforms-" + name,
-        });
-        customPostUniformBuffers.set(name, buf);
-        existing = buf;
+        existing = device.createBuffer({ size: Math.max(16, uniformData.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: "gosx-selena-post-uniforms-" + name });
+        customPostUniformBuffers.set(key, existing);
       }
       device.queue.writeBuffer(existing, 0, uniformData);
       return existing;
@@ -4588,6 +4578,7 @@
           case SCENE_POST_FXAA: getPipeline("fxaa", postUsesF16 ? WGSL_POST_FXAA_FRAGMENT_F16 : WGSL_POST_FXAA_FRAGMENT, getPostBlitLayout()); break;
           case SCENE_POST_VIGNETTE: getPipeline("vignette", WGSL_POST_VIGNETTE_FRAGMENT, getPostParamsLayout()); break;
           case SCENE_POST_COLOR_GRADE: getPipeline("colorGrade", WGSL_POST_COLORGRADE_FRAGMENT, getPostParamsLayout()); break;
+          case SCENE_POST_CUSTOM_POST: buildCustomPostPipelineAsync(effect); break;
         }
       }
     }
@@ -4869,7 +4860,7 @@
                 }
                 break;
               }
-              var cpUniformBuf = ensureCustomPostUniformBuffer(effect);
+              var cpUniformBuf = ensureCustomPostUniformBuffer(effect, i);
               var roi = scenePostDOMRegionPixelBounds(effect, passW, passH);
               if (roi.mode === "union" && !roi.bounds) {
                 stats.postDOMRegionBoundedSkips += 1;
@@ -6896,8 +6887,7 @@
       : 0;
     var frameTimeSeconds = frameNowMS / 1000;
     // Shader time is seekable; telemetry and compute retain wall time.
-    selenaState.frame.time = frameMeta?.sceneTime ?? frameTimeSeconds;
-    selenaState.frame.cameraProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0)));
+    selenaState.frame.time = frameMeta?.sceneTime ?? frameTimeSeconds; selenaState.frame.cameraProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0))); wgpuSyncSelenaFrameState(selenaState, s.autoExposure, bundle, null, null, null);
     var computeParticleRecords = updateComputeParticleSystems(drawState, s.device, bundle.computeParticles, encoder, frameTimeSeconds);
     var computedMorphStats = updateComputedMorphMeshes(meshState, s.device, bundle, encoder);
     s.temporalAA.capturePreviousSkins(encoder, bundle.meshObjects); var elioSkinStats = updateElioSkinnedMeshes(meshState, s.device, bundle, encoder, function() { return gpuPassTimestampWrites(timingState, "skin"); }); window.__gosx_scene3d_ocean_fft_api?.frame(s.oceanResources, { device: s.device, encoder: encoder, environment: bundle.environment, camera: cam, time: selenaState.frame.time, tier: frameMeta?.oceanTier, create: wgpuCreateValidatedPipeline, validation: wgpuPipelineValidation, guard: pipelineGuard });
@@ -7016,7 +7006,7 @@
           return sceneSelenaUniformData(material, owner, renderContext, selenaState.frame);
         });
       }
-      postTarget = s.postProcessor.getSceneTarget(scaledW, scaledH);
+      postTarget = s.postProcessor.getSceneTarget(scaledW, scaledH); wgpuSyncSelenaFrameState(selenaState, null, null, postTarget, null, null);
       if (sampleCount > 1) {
         mainColorView = ensureMSAAColor(pipeState, s.device, pipeState.targetFormat, scaledW, scaledH, sampleCount);
         mainResolveView = postTarget.colorView;
@@ -7333,7 +7323,7 @@
       mainPass = gpuDriven.splitMainPass(encoder, mainPass, mainPassDescriptor, frameBindGroup, materials, instancedDrawList.opaque);
       mainPass = crowd.splitMainPass(encoder, mainPass, mainPassDescriptor, frameBindGroup, materials); gpuDriven.resumeMainPass(mainPassDescriptor); crowd.resumeMainPass(mainPassDescriptor);
 
-      prepareOceanReflection();
+      prepareOceanReflection(); wgpuSyncSelenaFrameState(selenaState, null, null, null, oceanOpts.reflection, null);
       // The water surface writes depth before translucent world surfaces.
       // A stele in front of the tide must remain visible after its HTML
       // texture is composited, while rocks behind the tide stay occluded.
@@ -7345,7 +7335,7 @@
       oceanOpts.drawn = wgpuOceanDraw(s.oceanResources, mainPass, oceanOpts);
       if (uniformState.transmissionView && postTarget) {
         mainPass.end();
-        uniformState.transmissionResources.capture(encoder, postTarget.colorView);
+        uniformState.transmissionResources.capture(encoder, postTarget.colorView); wgpuSyncSelenaFrameState(selenaState, null, null, postTarget, null, uniformState.transmissionView);
         gpuDriven.resumeMainPass(mainPassDescriptor);
         crowd.resumeMainPass(mainPassDescriptor);
         mainColorAttachment.loadOp = "load";

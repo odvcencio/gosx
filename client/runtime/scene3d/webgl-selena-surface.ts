@@ -66,7 +66,7 @@ function sceneWebGLSelenaSurfaceTextures(material: any) {
     const texture = Array.isArray(list) ? list[i] : null;
     const uri = texture && typeof texture.uri === "string" ? texture.uri.trim() : "";
     const srgb = Boolean(texture && texture.colorSpace === "srgb");
-    if (uri) descriptors[SCENE_WEBGL_SELENA_SURFACE_SLOTS[i][0]] = { uri: uri, role: srgb ? "base-color" : "data", colorSpace: srgb ? "srgb" : "linear", view: "2d", wrapS: 10497, wrapT: 10497 };
+    if (uri) descriptors[SCENE_WEBGL_SELENA_SURFACE_SLOTS[i][0]] = Object.assign({ uri: uri, role: srgb ? "base-color" : "data", colorSpace: srgb ? "srgb" : "linear", view: "2d", wrapS: 10497, wrapT: 10497 }, uri.indexOf("gosx:data:") === 0 && texture && texture.name ? { name: texture.name } : null);
     else delete descriptors[SCENE_WEBGL_SELENA_SURFACE_SLOTS[i][0]];
   }
   material.textureDescriptors = descriptors;
@@ -84,6 +84,7 @@ function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, materi
       uniforms.modelMatrix = gl.getUniformLocation(program, "u_modelMatrix");
       uniforms.hasSkin = gl.getUniformLocation(program, "u_hasSkin");
       uniforms.jointMatrices = gl.getUniformLocation(program, "u_jointMatrices[0]");
+      uniforms.jointTexture = gl.getUniformLocation(program, "u_jointTexture"); uniforms.jointTexCount = gl.getUniformLocation(program, "u_jointTexCount");
     }
     const params = [];
     for (const field of fields) {
@@ -100,13 +101,13 @@ function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, materi
 function sceneWebGLSelenaSurfaceProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean | "instanced") {
   const hook = sceneWebGLSelenaSurfaceHook(material);
   if (!hook) return null;
+  sceneWebGLSelenaSurfaceTextures(material);
   // Per-draw lookups reuse the material's last answer instead of rebuilding
   // the cache key, which would copy the hook source every frame.
   const slot = skinned === "instanced" ? "_gosxGLSurfaceInstanced" : skinned ? "_gosxGLSurfaceSkinned" : "_gosxGLSurfaceStatic";
   const memo = material[slot];
   let record = memo && memo.hook === material.customFragment && memo.cache === cache ? memo.record : null;
   if (!record) {
-    sceneWebGLSelenaSurfaceTextures(material);
     const key = (skinned === "instanced" ? "instanced\n" : skinned ? "skinned\n" : "static\n") + JSON.stringify(material.shaderLayout.surface) + "\n" + hook;
     record = cache.get(key);
     if (!record) {
@@ -135,9 +136,7 @@ function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string
 function sceneWebGLUploadSelenaSurface(gl: WebGL2RenderingContext, info: any, material: any, resolve: any) {
   if (!info || !info.surface) return;
   const layout = material.shaderLayout;
-  for (const param of info.surface) {
-    sceneSelenaUploadUniform(gl, param.location, param.field.type, resolve(material, layout, param.field, material), Math.floor(sceneNumber(param.field.count, 0)));
-  }
+  for (const param of info.surface) sceneSelenaUploadUniform(gl, param.location, param.field.type, resolve(material, layout, param.field, material), Math.floor(sceneNumber(param.field.count, 0)));
 }
 
 function sceneWebGLDisposeSelenaSurfaces(cache: Map<string, any>, disposeProgram: (info: any) => void) {

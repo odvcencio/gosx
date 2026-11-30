@@ -86,8 +86,15 @@ var shaderLibFields = []shaderLibFieldDesc{
 	{collection: "materials", field: "customFragmentWGSL"},
 	{collection: "materials", field: "specularFragmentGLSL"},
 	{collection: "materials", field: "specularFragmentWGSL"},
-	// InstancedMesh Elio GPU cull kernel — hoisted when ≥2 meshes share the
-	// same kernel source. Mirror entry exists in JS SHADER_LIB_FIELDS (10-runtime-scene-core.js).
+	// InstancedMesh authored-material & Elio GPU cull kernel — hoisted when ≥2
+	// meshes share the same kernel or shader source. Mirror entry exists in JS
+	// SHADER_LIB_FIELDS (10-runtime-scene-utils.ts).
+	{collection: "instancedMeshes", field: "customVertex"},
+	{collection: "instancedMeshes", field: "customFragment"},
+	{collection: "instancedMeshes", field: "customVertexWGSL"},
+	{collection: "instancedMeshes", field: "customFragmentWGSL"},
+	{collection: "instancedMeshes", field: "specularFragmentGLSL"},
+	{collection: "instancedMeshes", field: "specularFragmentWGSL"},
 	{collection: "instancedMeshes", field: "cullKernelWGSL"},
 }
 

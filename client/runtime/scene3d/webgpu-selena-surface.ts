@@ -70,6 +70,7 @@ function sceneWebGPUSelenaSurfaceTextures(material: any) {
     const slot = SCENE_WEBGPU_SELENA_SURFACE_SLOTS[i][0];
     if (uri) {
       descriptors[slot] = { uri: uri, role: srgb ? "base-color" : "data", colorSpace: srgb ? "srgb" : "linear", view: "2d", wrapS: 10497, wrapT: 10497 };
+      if (uri.indexOf("gosx:data:") === 0 && texture && texture.name) descriptors[slot].name = texture.name;
       if (texture.previewURI && texture.refinementURI) {
         descriptors[slot].previewURI = texture.previewURI;
         descriptors[slot].refinementURI = texture.refinementURI;
@@ -95,11 +96,11 @@ function sceneWebGPUSelenaSurfaceFields(material: any) {
 function sceneWebGPUSelenaSurfaceVariant(device: any, resources: any, material: any, frameLayout: any, materialLayout: any, base: string) {
   const hook = sceneWebGPUSelenaSurfaceHook(material);
   if (!hook) return null;
+  sceneWebGPUSelenaSurfaceTextures(material);
   // Per-draw lookups reuse the material's last answer instead of rebuilding
   // the cache key, which would copy the hook source every frame.
   const memo = material._gosxWGPUSurfaceVariant;
   if (memo && memo.hook === material.customFragmentWGSL && memo.resources === resources) return memo.variant;
-  sceneWebGPUSelenaSurfaceTextures(material);
   const key = JSON.stringify(material.shaderLayout.surface) + "\n" + hook;
   let variant = resources.variants.get(key);
   if (!variant) {
@@ -135,8 +136,7 @@ function sceneWebGPUSelenaSurfaceGroup(device: any, resources: any, material: an
   if (state.frame !== resources.frame) {
     for (const field of sceneWebGPUSelenaSurfaceFields(material)) {
       if (!field || typeof field.name !== "string") continue;
-      sceneSelenaWriteUniformField(state.upload.data, Math.floor(sceneNumber(field.offset, 0) / 4), String(field.type || "float"),
-        sceneSelenaUniformValue(material, layout, field, material, null, frame), field);
+      sceneSelenaWriteUniformField(state.upload.data, Math.floor(sceneNumber(field.offset, 0) / 4), String(field.type || "float"), sceneSelenaUniformValue(material, layout, field, material, null, frame), field);
     }
     wgpuWriteChangedFloats(device, state.buffer, state.upload);
     state.frame = resources.frame;
@@ -144,9 +144,7 @@ function sceneWebGPUSelenaSurfaceGroup(device: any, resources: any, material: an
   return state.group;
 }
 
-function sceneWebGPUSelenaSurfaceFrame(resources: any) {
-  resources.frame++;
-}
+function sceneWebGPUSelenaSurfaceFrame(resources: any) { resources.frame++; }
 
 function sceneWebGPUDisposeSelenaSurfaces(resources: any) {
   for (const state of resources.states) state.buffer.destroy();

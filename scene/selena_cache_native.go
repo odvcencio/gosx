@@ -16,10 +16,11 @@ import (
 )
 
 type selenaCacheKey struct {
-	source            [32]byte
-	material, targets string
-	modules           string
-	mrt               bool
+	source                [32]byte
+	material, targets     string
+	modules               string
+	mrt                   bool
+	firstInstanceLocation int
 }
 
 type selenaCacheEntry struct {
@@ -41,7 +42,7 @@ func compileSelenaCached(source []byte, opts selena.CompileOptions, modules []st
 		targets.WriteString(string(target))
 		targets.WriteByte(0)
 	}
-	key := selenaCacheKey{sha256.Sum256(source), opts.Material, targets.String(), strings.Join(modules, "\x00"), opts.SpecularMRT}
+	key := selenaCacheKey{sha256.Sum256(source), opts.Material, targets.String(), strings.Join(modules, "\x00"), opts.SpecularMRT, opts.FirstInstanceLocation}
 	compiledSelena.Lock()
 	entry := compiledSelena.entries[key]
 	if entry != nil {
@@ -98,7 +99,9 @@ func cloneSelenaLayout(layout bindings.Layout) bindings.Layout {
 	layout.Textures = slices.Clone(layout.Textures)
 	layout.States = slices.Clone(layout.States)
 	layout.Context = slices.Clone(layout.Context)
+	layout.InstanceAttributes = slices.Clone(layout.InstanceAttributes)
 	layout.Requires.GLExtensions = slices.Clone(layout.Requires.GLExtensions)
+	layout.Requires.GLTexSizeUniforms = slices.Clone(layout.Requires.GLTexSizeUniforms)
 	if layout.SpecularOutput != nil {
 		copy := *layout.SpecularOutput
 		copy.GLExtensions = slices.Clone(copy.GLExtensions)
@@ -107,6 +110,15 @@ func cloneSelenaLayout(layout bindings.Layout) bindings.Layout {
 	if layout.Grid != nil {
 		copy := *layout.Grid
 		layout.Grid = &copy
+	}
+	if layout.Surface != nil {
+		copy := *layout.Surface
+		copy.TextureNames = slices.Clone(copy.TextureNames)
+		layout.Surface = &copy
+	}
+	if layout.Pipeline != nil {
+		copy := *layout.Pipeline
+		layout.Pipeline = &copy
 	}
 	return layout
 }

@@ -38,16 +38,26 @@ func devSelenaChange(dir string) func([]string) ([]dev.SelenaUpdate, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := selenabuild.Build(dir, cfg.Build.Selena); err != nil {
-			return nil, err
-		}
-		var updates []dev.SelenaUpdate
+		var relPaths []string
 		for _, path := range paths {
 			rel, err := filepath.Rel(dir, path)
 			if err != nil || strings.HasPrefix(rel, "..") {
 				continue
 			}
-			update, ok, err := selenaHotSwapUpdate(dir, filepath.ToSlash(rel))
+			relPaths = append(relPaths, filepath.ToSlash(rel))
+		}
+		report, err := selenabuild.BuildFiles(dir, cfg.Build.Selena, relPaths)
+		if err != nil {
+			return nil, err
+		}
+		if len(report.Libraries) > 0 {
+			if _, err := selenabuild.Build(dir, cfg.Build.Selena); err != nil {
+				return nil, err
+			}
+		}
+		var updates []dev.SelenaUpdate
+		for _, rel := range relPaths {
+			update, ok, err := selenaHotSwapUpdate(dir, rel)
 			if err != nil {
 				return nil, err
 			}

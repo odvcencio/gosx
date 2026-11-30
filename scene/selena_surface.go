@@ -61,12 +61,27 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 	textures := make([]map[string]any, len(res.Layout.Textures))
 	for i, texture := range res.Layout.Textures {
 		value := uniforms[texture.Name]
-		stream, streaming := value.(SelenaMipStream)
-		if streaming {
-			value = stream.Fallback
+		var stream SelenaMipStream
+		var streaming bool
+		switch v := value.(type) {
+		case SelenaMipStream:
+			stream = v
+			streaming = true
+			value = v.Fallback
+		case *SelenaMipStream:
+			if v == nil {
+				value = nil
+			} else {
+				stream = *v
+				streaming = true
+				value = v.Fallback
+			}
 		}
 		binding, err := selenaSurfaceTexture(texture.Name, value)
 		if err != nil {
+			return CustomMaterial{}, fmt.Errorf("selena surface material %q: %w", res.Layout.Material, err)
+		}
+		if err := validateSelenaDataTextureRef(texture, binding.URL); err != nil {
 			return CustomMaterial{}, fmt.Errorf("selena surface material %q: %w", res.Layout.Material, err)
 		}
 		textures[i] = map[string]any{"name": texture.Name, "uri": binding.URL, "colorSpace": string(binding.ColorSpace)}
@@ -138,7 +153,7 @@ func selenaKTX2URL(url string) bool {
 	if i := strings.IndexAny(url, "?#"); i >= 0 {
 		url = url[:i]
 	}
-	return strings.HasSuffix(url, ".ktx2")
+	return strings.HasSuffix(strings.ToLower(url), ".ktx2")
 }
 
 func normalizeSelenaTexture(name string, t SelenaTexture) (SelenaTexture, error) {

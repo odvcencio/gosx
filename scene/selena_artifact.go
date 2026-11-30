@@ -36,9 +36,39 @@ func DecodeSelenaArtifact(data []byte) (SelenaArtifact, error) {
 // is not needed: the material transports every target the file carries when
 // opts.Targets is non-empty, as with CompileSelenaMaterial.
 func MaterialFromSelenaArtifact(file SelenaArtifact, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
+	return materialFromSelenaArtifact(file, opts, "")
+}
+
+// PointsFromSelenaArtifact is the artifact counterpart of CompileSelenaPoints: it
+// loads a decoded artifact file and validates that the target material has
+// kind "points".
+func PointsFromSelenaArtifact(file SelenaArtifact, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
+	return materialFromSelenaArtifact(file, opts, string(bindings.SurfaceKindPoints))
+}
+
+// ParticleRenderFromSelenaArtifact is the artifact counterpart of
+// CompileSelenaParticleRender: it validates that the target material has kind
+// "points".
+func ParticleRenderFromSelenaArtifact(file SelenaArtifact, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
+	return materialFromSelenaArtifact(file, opts, string(bindings.SurfaceKindPoints))
+}
+
+// PostFromSelenaArtifact is the artifact counterpart of CompileSelenaPost: it
+// loads a decoded artifact file and validates that the target material has
+// kind "post".
+func PostFromSelenaArtifact(file SelenaArtifact, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
+	return materialFromSelenaArtifact(file, opts, string(bindings.SurfaceKindPost))
+}
+
+func materialFromSelenaArtifact(file SelenaArtifact, opts SelenaMaterialOptions, wantKind string) (CustomMaterial, bindings.Layout, error) {
 	res, err := file.Result(opts.Material)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
+	}
+	if wantKind != "" {
+		if err := validateSelenaSurfaceKind(res, wantKind); err != nil {
+			return CustomMaterial{}, bindings.Layout{}, err
+		}
 	}
 	if err := checkSelenaArtifactOptions(file, res.Layout, opts); err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
@@ -78,6 +108,9 @@ func SelenaBundleFromArtifact(file SelenaArtifact, materials ...SelenaMaterialOp
 func checkSelenaArtifactOptions(file SelenaArtifact, layout bindings.Layout, opts SelenaMaterialOptions) error {
 	if opts.SpecularMRT && !file.Options.SpecularMRT && (layout.Kind == "" || layout.Kind == bindings.SurfaceKindMesh) {
 		return fmt.Errorf("selena artifact %s: material %s was built without the specular variant; rebuild with SpecularMRT", file.Source.Path, layout.Material)
+	}
+	if opts.FirstInstanceLocation != 0 && file.Options.FirstInstanceLocation != opts.FirstInstanceLocation && len(layout.InstanceAttributes) > 0 {
+		return fmt.Errorf("selena artifact %s: material %s was built with firstInstanceLocation %d, want %d", file.Source.Path, layout.Material, file.Options.FirstInstanceLocation, opts.FirstInstanceLocation)
 	}
 	have := make(map[string]bool, len(file.Options.Targets))
 	for _, t := range file.Options.Targets {

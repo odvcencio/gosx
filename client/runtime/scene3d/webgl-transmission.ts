@@ -69,8 +69,7 @@ function sceneCreateTransmissionWebGL(gl) {
                 if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { release(); return false; }
             }
             maxLod = Math.min(settings.levels - 1, Math.floor(Math.log2(Math.max(w, h))));
-            gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, maxLod);
+            gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, maxLod);
             return true;
         },
         /** @param {*} target */
@@ -93,6 +92,7 @@ function sceneCreateTransmissionWebGL(gl) {
             gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, ready ? texture : placeholder);
             gl.uniform1i(uniforms.transmissionScene, unit);
         },
+        texture: function() { return ready ? texture : null; },
         dispose: release,
     };
 }

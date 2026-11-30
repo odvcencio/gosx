@@ -122,7 +122,7 @@
   ];
   // These collections share the authored material envelope. Keep one field
   // vocabulary so additive compiler outputs do not duplicate loader payload.
-  for (const collection of ["objects", "models", "instancedGLBMeshes", "points", "materials"]) {
+  for (const collection of ["objects", "models", "instancedGLBMeshes", "instancedMeshes", "points", "materials"]) {
     for (const field of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL"]) {
       SHADER_LIB_FIELDS.push({ collection, field });
     }
