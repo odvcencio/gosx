@@ -4,7 +4,8 @@
 //
 //	gosx build [--offline|--msix|--sign|--scene-budget file] <dir>
 //	                              Build GoSX application
-//	gosx assets plan [path...]    Plan Scene3D asset optimization work
+//	gosx assets plan|build|execute [path...]
+//	                              Plan, build, or execute Scene3D/game assets
 //	gosx build-runtime [flags] [outdir]   Build TinyGo production WASM runtimes
 //	gosx dev [--scene-inspector] <dir>
 //	                              Start development server with hot reload
@@ -64,10 +65,21 @@ func main() {
 	}
 
 	cmd := os.Args[1]
-	if len(os.Args) > 2 && isHelpArg(os.Args[2]) {
-		if commandUsage(cmd, os.Stdout) {
+	if isHelpArg(cmd) {
+		if subcommandHelp(os.Args[2:], os.Stdout) {
 			return
 		}
+		if len(os.Args) > 2 && commandUsage(os.Args[2], os.Stdout) {
+			return
+		}
+		usage()
+		return
+	}
+	if len(os.Args) >= 4 && isHelpArg(os.Args[3]) && subcommandHelp(os.Args[1:3], os.Stdout) {
+		return
+	}
+	if len(os.Args) > 2 && isHelpArg(os.Args[2]) && commandUsage(cmd, os.Stdout) {
+		return
 	}
 
 	switch cmd {
@@ -124,9 +136,6 @@ func main() {
 	case "version":
 		fmt.Printf("gosx v%s\n", gosx.Version)
 	case "help", "-h", "--help":
-		if len(os.Args) > 2 && commandUsage(os.Args[2], os.Stdout) {
-			return
-		}
 		usage()
 	default:
 		fatal("unknown command: %s\nrun 'gosx help' for usage", cmd)
@@ -140,6 +149,14 @@ func isHelpArg(arg string) bool {
 	default:
 		return false
 	}
+}
+
+func subcommandHelp(args []string, w io.Writer) bool {
+	if len(args) >= 2 && args[0] == "desktop" && args[1] == "package" {
+		desktopPackageUsage(w)
+		return true
+	}
+	return false
 }
 
 func commandUsage(cmd string, w io.Writer) bool {
@@ -175,10 +192,6 @@ Usage:
 
 `)
 	case "desktop":
-		if len(os.Args) > 2 && os.Args[2] == "package" {
-			desktopPackageUsage(w)
-			break
-		}
 		fmt.Fprintf(w, `gosx desktop - Run a GoSX app in a native desktop host
 
 Usage:
@@ -307,7 +320,8 @@ Usage:
 Commands:
   build [--offline|--msix|--sign] [--appinstaller <uri>] <dir>
                        Build GoSX application
-  assets plan [path...] Plan build-time optimization for Scene3D assets
+  assets plan|build|execute [path...]
+                       Plan, build, or execute Scene3D/game assets
   build-runtime [--ouroboros-out dir --inventory file --root dir] [outdir]
                        Build TinyGo production WASM runtimes
   dev [--scene-inspector] <dir>
@@ -315,7 +329,8 @@ Commands:
   detlint <packages>   Check //gosx:deterministic packages for cross-platform hazards
   deploy check [--json] <dist>
                        Validate a built server bundle before deployment
-  desktop [dev] <dir>  Start dev server in a native desktop host
+  desktop [dev|package] <dir>
+                       Start dev server in a native desktop host or package app
   export <dir>         Pre-render static GoSX pages
   init [dir]           Scaffold a GoSX application or docs site
   compile <file>       Compile .gsx file to Go

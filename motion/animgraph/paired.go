@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"m31labs.dev/gosx/det"
 )
 
 // Paired animation: two characters play clips authored together (a tackle,
@@ -348,7 +350,7 @@ func pathAt(path []RootKey, t float64) (float64, float64) {
 
 // rotateYaw rotates (x, z) by yaw about +Y.
 func rotateYaw(x, z, yaw float64) (float64, float64) {
-	s, c := math.Sincos(yaw)
+	s, c := det.Sincos(yaw)
 	return c*x + s*z, -s*x + c*z
 }
 

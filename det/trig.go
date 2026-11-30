@@ -76,6 +76,12 @@ func reduceOctant(x float64) (j uint64, z float64) {
 	return j, z
 }
 
+// Sincos returns Sin(x), Cos(x) computed with the package's deterministic
+// range reduction and polynomial kernels.
+func Sincos(x float64) (sin, cos float64) {
+	return Sin(x), Cos(x)
+}
+
 // Cos returns the cosine of the radian argument x.
 //
 // Special cases are:

@@ -3,6 +3,8 @@ package animgraph
 import (
 	"math"
 	"sort"
+
+	"m31labs.dev/gosx/det"
 )
 
 // Animation level of detail. A character that covers fewer screen pixels
@@ -148,7 +150,7 @@ func projectedPixels(cam LODCamera, pos [3]float64, height float64) float64 {
 	if dist < 1e-3 {
 		return math.Inf(1)
 	}
-	return height / dist * cam.ViewportHeight / (2 * math.Tan(fov/2))
+	return height / dist * cam.ViewportHeight / (2 * det.Tan(fov/2))
 }
 
 // Update assigns each character a level and returns the instances whose pose

@@ -1,6 +1,10 @@
 package animgraph
 
-import "math"
+import (
+	"math"
+
+	"m31labs.dev/gosx/det"
+)
 
 // EndAimLimits bounds how far AimEnd may turn an end bone from its rest pose
 // and how much twist it may hand to the mid bone. All three are radians; zero
@@ -99,13 +103,13 @@ func quatRotate(q [4]float64, v [3]float64) [3]float64 {
 }
 
 func quatAxisAngle(axis [3]float64, angle float64) [4]float64 {
-	s, c := math.Sincos(angle / 2)
+	s, c := det.Sincos(angle / 2)
 	return [4]float64{axis[0] * s, axis[1] * s, axis[2] * s, c}
 }
 
 // quatAngle is the rotation angle of q in [0, pi].
 func quatAngle(q [4]float64) float64 {
-	return 2 * math.Atan2(math.Sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]), math.Abs(q[3]))
+	return 2 * det.Atan2(math.Sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]), math.Abs(q[3]))
 }
 
 // quatScaleAngle keeps q's axis and sets its angle to angle (at most pi).
@@ -118,7 +122,7 @@ func quatScaleAngle(q [4]float64, angle float64) [4]float64 {
 	if q[3] < 0 {
 		sign = -1
 	}
-	s, c := math.Sincos(angle / 2)
+	s, c := det.Sincos(angle / 2)
 	k := sign * s / n
 	return [4]float64{q[0] * k, q[1] * k, q[2] * k, c}
 }
@@ -156,9 +160,9 @@ func quatFromTo(a, b [3]float64, weight float64) [4]float64 {
 		}
 		s = math.Sqrt(x*x + y*y + z*z)
 	}
-	half := 0.5 * weight * math.Atan2(cross, d)
-	k := math.Sin(half) / s
-	return [4]float64{x * k, y * k, z * k, math.Cos(half)}
+	half := 0.5 * weight * det.Atan2(cross, d)
+	k := det.Sin(half) / s
+	return [4]float64{x * k, y * k, z * k, det.Cos(half)}
 }
 
 // splitSwingTwist writes q as twist * swing, where twist turns about the unit
@@ -170,7 +174,7 @@ func splitSwingTwist(q [4]float64, axis [3]float64) (swing [4]float64, twist flo
 		q = [4]float64{-q[0], -q[1], -q[2], -q[3]}
 	}
 	s := q[0]*axis[0] + q[1]*axis[1] + q[2]*axis[2]
-	twist = 2 * math.Atan2(s, q[3])
+	twist = 2 * det.Atan2(s, q[3])
 	tq := quatAxisAngle(axis, twist)
 	swing = quatMul(quatConj(tq), q)
 	if swing[3] < 0 {
@@ -196,9 +200,9 @@ func quatSlerpKeys(a, b [4]float64, t float64) [4]float64 {
 	}
 	w0, w1 := 1-t, t
 	if dot < 0.95 {
-		theta := math.Acos(dot)
-		sin := math.Sin(theta)
-		w0, w1 = math.Sin((1-t)*theta)/sin, math.Sin(t*theta)/sin
+		theta := det.Acos(dot)
+		sin := det.Sin(theta)
+		w0, w1 = det.Sin((1-t)*theta)/sin, det.Sin(t*theta)/sin
 		return [4]float64{a[0]*w0 + b[0]*w1, a[1]*w0 + b[1]*w1, a[2]*w0 + b[2]*w1, a[3]*w0 + b[3]*w1}
 	}
 	return quatNormalize([4]float64{a[0]*w0 + b[0]*w1, a[1]*w0 + b[1]*w1, a[2]*w0 + b[2]*w1, a[3]*w0 + b[3]*w1})

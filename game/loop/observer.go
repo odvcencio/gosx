@@ -30,3 +30,21 @@ func (d *Driver) SetObserver(o Observer) error {
 	d.observer = o
 	return nil
 }
+
+type durationObserver struct {
+	fn func(time.Duration)
+}
+
+func (o durationObserver) ObserveFrame(e FrameEvent) {
+	o.fn(e.Duration)
+}
+
+// ObserveDuration wraps a frame-duration callback (such as
+// (*telemetry.Telemetry).LoopObserver) as an Observer. Returns nil when fn
+// is nil so disabled or closed meters keep the no-observer fast path.
+func ObserveDuration(fn func(time.Duration)) Observer {
+	if fn == nil {
+		return nil
+	}
+	return durationObserver{fn: fn}
+}
