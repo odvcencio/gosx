@@ -800,7 +800,7 @@ func (d *Doc) CommandsForPatches(patches []crdt.Patch) []scene.Command {
 		switch key.field {
 		case fieldCreate:
 			if patch.Action != "put" {
-				if patch.Action == "del" {
+				if patch.Action == "delete" || patch.Action == "del" {
 					commands = append(commands, scene.RemoveObjectCommand(key.objectID))
 				}
 				continue

@@ -101,12 +101,24 @@ func sanitizeMarkdownNode(node *html.Node) []*html.Node {
 }
 
 func safeMarkdownURL(value string, link bool) bool {
-	parsed, err := url.Parse(strings.TrimSpace(value))
+	trimmed := strings.TrimSpace(value)
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < 0x20 || trimmed[i] == 0x7f {
+			return false
+		}
+	}
+	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "\\\\") ||
+		strings.HasPrefix(trimmed, "/\\") || strings.HasPrefix(trimmed, "\\/") {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
 	if err != nil {
 		return false
 	}
 	switch strings.ToLower(parsed.Scheme) {
-	case "", "http", "https":
+	case "":
+		return parsed.Host == ""
+	case "http", "https":
 		return true
 	case "mailto":
 		return link

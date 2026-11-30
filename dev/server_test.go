@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -1754,6 +1755,59 @@ func drainWatchPreflight(changes <-chan []string) {
 		case <-changes:
 		default:
 			return
+		}
+	}
+}
+
+func TestServerSSESurvivesShortWriteTimeout(t *testing.T) {
+	s := &Server{
+		Dir:      t.TempDir(),
+		BuildDir: t.TempDir(),
+	}
+	srv := httptest.NewUnstartedServer(s.Handler())
+	srv.Config.WriteTimeout = 50 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/gosx/dev/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	readLine := func() string {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("SSE read failed after WriteTimeout: %v", err)
+		}
+		return line
+	}
+	// Consume initial connected event.
+	for {
+		line := readLine()
+		if line == "\n" {
+			break
+		}
+	}
+
+	// Wait well past the 50ms WriteTimeout before pushing an event.
+	time.Sleep(110 * time.Millisecond)
+
+	s.mu.Lock()
+	for ch := range s.clients {
+		ch <- sseEvent{Name: "reload", Data: `{"ok":true}`}
+	}
+	s.mu.Unlock()
+
+	gotReload := false
+	for !gotReload {
+		line := readLine()
+		if strings.Contains(line, "event: reload") {
+			gotReload = true
 		}
 	}
 }

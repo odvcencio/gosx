@@ -68,3 +68,59 @@ func TestApplyStateKeepsRotationBits(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreIsBitExactWithWarmStartSleepAndConstraints(t *testing.T) {
+	runScenario := func(disableSleep bool) (*World, []byte) {
+		cfg := WorldConfig{Gravity: Vec3{Y: -9.81}, FixedTimestep: 1.0 / 60}
+		w := NewWorld(cfg)
+		w.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 30, Height: 1, Depth: 30, Offset: Vec3{Y: -0.5}})
+
+		b1 := w.AddBody(BodyConfig{Mass: 1, Friction: 0.6, CanSleep: !disableSleep, Position: Vec3{X: 0, Y: 0.52, Z: 0}})
+		b1.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 1, Height: 1, Depth: 1})
+		b2 := w.AddBody(BodyConfig{Mass: 1, Friction: 0.6, CanSleep: !disableSleep, Position: Vec3{X: 0.05, Y: 1.54, Z: 0}})
+		b2.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 1, Height: 1, Depth: 1})
+		b3 := w.AddBody(BodyConfig{Mass: 1, Friction: 0.4, Position: Vec3{X: 3, Y: 4, Z: 0}, AngularVelocity: Vec3{Z: 0.4}})
+		b3.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 0.8, Height: 0.8, Depth: 0.8})
+		b4 := w.AddBody(BodyConfig{Mass: 1, Friction: 0.4, Position: Vec3{X: 4.5, Y: 4, Z: 0}})
+		b4.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 0.8, Height: 0.8, Depth: 0.8})
+		b5 := w.AddBody(BodyConfig{Mass: 1, Friction: 0.4, Position: Vec3{X: 6.0, Y: 4, Z: 0}})
+		b5.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 0.8, Height: 0.8, Depth: 0.8})
+		b6 := w.AddBody(BodyConfig{Mass: 1, Friction: 0.4, Position: Vec3{X: 7.2, Y: 4, Z: 0}})
+		b6.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 0.8, Height: 0.8, Depth: 0.8})
+
+		w.AddConstraint(&DistanceConstraint{BodyA: b3, BodyB: b4, TargetDistance: 1.5})
+		w.AddConstraint(&PointConstraint{BodyA: b4, BodyB: b5, AttachA: Vec3{X: 0.75}, AttachB: Vec3{X: -0.75}})
+		w.AddConstraint(&HingeConstraint{BodyA: b3, BodyB: b5, AttachA: Vec3{X: 1.5}, AttachB: Vec3{X: -1.5}, AxisA: Vec3{Z: 1}, AxisB: Vec3{Z: 1}, MotorEnabled: true, MotorSpeed: 1.5, LimitEnabled: true, LowerLimit: -0.8, UpperLimit: 0.8})
+		w.AddConstraint(&FixedConstraint{BodyA: b5, BodyB: b6, AttachA: Vec3{X: 0.6}, AttachB: Vec3{X: -0.6}})
+		return w, nil
+	}
+
+	// Build baseline world, advance past sleep + warm-start buildup, checkpoint, advance further,
+	// THEN roll back in-place on the SAME World (the exact rollback netcode failure mode).
+	w, _ := runScenario(false)
+	var checkpoint []byte
+	var expectedEnd []byte
+	for i := 0; i < 240; i++ {
+		if i == 120 {
+			b2 := w.bodies[1]
+			b2.ApplyForce(Vec3{X: 0.2, Y: 0.1})
+			checkpoint = w.Snapshot()
+		}
+		w.StepFixed()
+	}
+	expectedEnd, _ = json.Marshal(w.StateSnapshot())
+
+	// Perturb future steps on the same world and then roll back in-place.
+	w.bodies[0].ApplyForce(Vec3{X: 500, Y: 800, Z: -300})
+	for i := 0; i < 30; i++ {
+		w.StepFixed()
+	}
+	w.Restore(checkpoint)
+	for i := 120; i < 240; i++ {
+		w.StepFixed()
+	}
+	gotEnd, _ := json.Marshal(w.StateSnapshot())
+	if string(gotEnd) != string(expectedEnd) {
+		t.Fatalf("in-place warm-start/sleep/constraint rollback drifted:\n got %s\nwant %s", gotEnd, expectedEnd)
+	}
+}

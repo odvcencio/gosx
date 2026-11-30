@@ -1330,6 +1330,7 @@ func (r *snapReader) readOp() (Op, error) {
 		if count > uint64(len(r.buf)) {
 			return Op{}, fmt.Errorf("delete run count %d exceeds body", count)
 		}
+		var totalDeletes uint64
 		op.DeleteRuns = make([]OpIDRun, 0, count)
 		for i := uint64(0); i < count; i++ {
 			runActorIndex, err := r.uint()
@@ -1348,6 +1349,10 @@ func (r *snapReader) readOp() (Op, error) {
 			if err != nil {
 				return Op{}, err
 			}
+			if runCount > maxDeleteRunExpansion-totalDeletes || start > math.MaxUint64-runCount {
+				return Op{}, fmt.Errorf("delete run count %d exceeds limit (%d)", runCount, maxDeleteRunExpansion)
+			}
+			totalDeletes += runCount
 			op.DeleteRuns = append(op.DeleteRuns, OpIDRun{Actor: runActor, Start: start, Count: runCount})
 		}
 	}

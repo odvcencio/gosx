@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/hex"
 	"sort"
+	stdsync "sync"
 )
 
 // State tracks per-peer sync progress.
 type State struct {
+	mu             stdsync.Mutex
 	Initialized    bool
 	LastSentHeads  [][32]byte
 	KnownHashes    map[string]struct{}
@@ -30,6 +32,8 @@ func (s *State) HasKnown(hash [32]byte) bool {
 	if s == nil {
 		return false
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, ok := s.KnownHashes[hex.EncodeToString(hash[:])]
 	return ok
 }
@@ -38,6 +42,8 @@ func (s *State) HasSent(hash [32]byte) bool {
 	if s == nil {
 		return false
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, ok := s.SentHashes[hex.EncodeToString(hash[:])]
 	return ok
 }
@@ -46,7 +52,12 @@ func (s *State) MarkSent(hash [32]byte) {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	key := hex.EncodeToString(hash[:])
+	if s.SentHashes == nil {
+		s.SentHashes = make(map[string]struct{})
+	}
 	s.SentHashes[key] = struct{}{}
 	delete(s.PeerNeedHashes, key)
 }
@@ -55,7 +66,12 @@ func (s *State) MarkKnown(hash [32]byte) {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	key := hex.EncodeToString(hash[:])
+	if s.KnownHashes == nil {
+		s.KnownHashes = make(map[string]struct{})
+	}
 	s.KnownHashes[key] = struct{}{}
 	delete(s.SentHashes, key)
 	delete(s.NeedHashes, key)
@@ -66,6 +82,11 @@ func (s *State) MarkNeed(hash [32]byte) {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.NeedHashes == nil {
+		s.NeedHashes = make(map[string]struct{})
+	}
 	key := hex.EncodeToString(hash[:])
 	s.NeedHashes[key] = struct{}{}
 }
@@ -73,6 +94,11 @@ func (s *State) MarkNeed(hash [32]byte) {
 func (s *State) MarkPeerNeed(hash [32]byte) {
 	if s == nil {
 		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.PeerNeedHashes == nil {
+		s.PeerNeedHashes = make(map[string]struct{})
 	}
 	key := hex.EncodeToString(hash[:])
 	delete(s.KnownHashes, key)
@@ -84,6 +110,8 @@ func (s *State) HasPeerNeed(hash [32]byte) bool {
 	if s == nil {
 		return false
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, ok := s.PeerNeedHashes[hex.EncodeToString(hash[:])]
 	return ok
 }
@@ -92,29 +120,47 @@ func (s *State) MarkPeerBloom(filter *BloomFilter) {
 	if s == nil {
 		return
 	}
-	if filter == nil {
-		s.PeerBloom = nil
-		return
+	var copied *BloomFilter
+	if filter != nil {
+		copied = NewBloomFilterFromBytes(filter.Bytes(), filter.Size())
 	}
-	s.PeerBloom = NewBloomFilterFromBytes(filter.Bytes(), filter.Size())
+	s.mu.Lock()
+	s.PeerBloom = copied
+	s.mu.Unlock()
 }
 
 func (s *State) PeerMayHave(hash [32]byte) bool {
-	if s == nil || s.PeerBloom == nil {
+	if s == nil {
 		return false
 	}
-	return s.PeerBloom.MaybeContains(hash)
+	s.mu.Lock()
+	bloom := s.PeerBloom
+	s.mu.Unlock()
+	if bloom == nil {
+		return false
+	}
+	return bloom.MaybeContains(hash)
 }
 
 func (s *State) Needed() [][32]byte {
-	if s == nil || len(s.NeedHashes) == 0 {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.NeedHashes) == 0 {
 		return nil
 	}
 	return hashMapValues(s.NeedHashes)
 }
 
 func (s *State) PeerNeeded() [][32]byte {
-	if s == nil || len(s.PeerNeedHashes) == 0 {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.PeerNeedHashes) == 0 {
 		return nil
 	}
 	return hashMapValues(s.PeerNeedHashes)
@@ -124,18 +170,23 @@ func (s *State) NoteHeads(heads [][32]byte) {
 	if s == nil {
 		return
 	}
+	norm := normalizeHeads(heads)
+	s.mu.Lock()
 	s.Initialized = true
-	s.LastSentHeads = normalizeHeads(heads)
+	s.LastSentHeads = norm
+	s.mu.Unlock()
 }
 
 func (s *State) ShouldSend(heads [][32]byte, hasChanges bool) bool {
 	if s == nil {
 		return false
 	}
+	current := normalizeHeads(heads)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !s.Initialized || hasChanges || len(s.NeedHashes) > 0 {
 		return true
 	}
-	current := normalizeHeads(heads)
 	if len(s.LastSentHeads) != len(current) {
 		return true
 	}

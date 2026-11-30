@@ -55,7 +55,13 @@ type SFXVoice struct {
 	source   SourceNode
 	chain    *sfxChain
 	follow   func() (game.Vec3, bool)
+	starting bool
 	done     bool
+}
+
+type sfxCleanup struct {
+	src   SourceNode
+	chain *sfxChain
 }
 
 // sfxChain is the per-voice gain (and optional panner) the pool reuses.
@@ -125,25 +131,7 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 		return nil, err
 	}
 
-	s.mu.Lock()
-	if !s.admitLocked(pb.Clip, req.Priority) {
-		s.dropped++
-		s.mu.Unlock()
-		return nil, ErrVoiceDropped
-	}
-	s.seq++
-	v := &SFXVoice{sfx: s, clip: pb.Clip, priority: req.Priority, seq: s.seq}
-	chain := s.takeChainLocked(pb.Position != nil, spatial)
-	v.chain = chain
-	s.voices = append(s.voices, v)
-	s.mu.Unlock()
-
 	host := s.mixer.host
-	source := host.CreateSource(buffer)
-	source.SetPlaybackRate(firstNonZero(pb.Rate, clip.Rate, 1))
-	source.SetLoop(false)
-	chain.gain.SetGain(firstNonZero(pb.Volume, clip.Volume, 1))
-
 	busID := firstNonEmpty(pb.Bus, clip.Bus, s.cfg.Bus)
 	dest := s.mixer.Bus(busID)
 	if dest == nil {
@@ -153,6 +141,35 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 		dest = s.mixer.Bus(MasterBus)
 	}
 	out := dest.Input()
+
+	s.mu.Lock()
+	cleanups, ok := s.admitLocked(pb.Clip, req.Priority)
+	if !ok {
+		s.dropped++
+		s.mu.Unlock()
+		s.finalizeCleanups(cleanups)
+		return nil, ErrVoiceDropped
+	}
+	s.seq++
+	chain := s.takeChainLocked(pb.Position != nil, spatial)
+	source := host.CreateSource(buffer)
+	v := &SFXVoice{
+		sfx:      s,
+		clip:     pb.Clip,
+		priority: req.Priority,
+		seq:      s.seq,
+		source:   source,
+		chain:    chain,
+		starting: true,
+	}
+	s.voices = append(s.voices, v)
+	s.mu.Unlock()
+
+	s.finalizeCleanups(cleanups)
+
+	source.SetPlaybackRate(firstNonZero(pb.Rate, clip.Rate, 1))
+	source.SetLoop(false)
+	chain.gain.SetGain(firstNonZero(pb.Volume, clip.Volume, 1))
 	if chain.panner != nil {
 		_ = chain.panner.Configure("", pb.RefDistance, pb.MaxDistance, pb.RolloffFactor)
 		_ = chain.panner.SetPosition(pb.Position.X, pb.Position.Y, pb.Position.Z)
@@ -161,16 +178,28 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 		chain.gain.Connect(out)
 	}
 	chain.dest = out
-	v.source = source
 	source.Connect(chain.gain)
 	source.OnEnded(func() { v.finish() })
 	source.Start(host.CurrentTime())
+
+	s.mu.Lock()
+	v.starting = false
+	var postCleanup []sfxCleanup
+	if v.done && (v.source != nil || v.chain != nil) {
+		postCleanup = append(postCleanup, sfxCleanup{src: v.source, chain: v.chain})
+		v.source, v.chain = nil, nil
+	}
+	s.mu.Unlock()
+	if len(postCleanup) > 0 {
+		s.finalizeCleanups(postCleanup)
+	}
 	return v, nil
 }
 
 // admitLocked makes room for one more voice of clip at priority, stealing the
 // least important voice if needed. It reports false if nothing may be stolen.
-func (s *SFX) admitLocked(clip game.AssetID, priority int) bool {
+func (s *SFX) admitLocked(clip game.AssetID, priority int) ([]sfxCleanup, bool) {
+	var cleanups []sfxCleanup
 	// Per-clip limit first, so a flood of one clip cannot evict others.
 	count := 0
 	for _, v := range s.voices {
@@ -181,18 +210,22 @@ func (s *SFX) admitLocked(clip game.AssetID, priority int) bool {
 	if count >= s.cfg.MaxPerClip {
 		victim := s.pickVictimLocked(func(v *SFXVoice) bool { return v.clip == clip }, priority)
 		if victim == nil {
-			return false
+			return nil, false
 		}
-		s.stealLocked(victim)
+		if c := s.stealLocked(victim); c.src != nil || c.chain != nil {
+			cleanups = append(cleanups, c)
+		}
 	}
 	if len(s.voices) >= s.cfg.MaxVoices {
 		victim := s.pickVictimLocked(func(*SFXVoice) bool { return true }, priority)
 		if victim == nil {
-			return false
+			return cleanups, false
 		}
-		s.stealLocked(victim)
+		if c := s.stealLocked(victim); c.src != nil || c.chain != nil {
+			cleanups = append(cleanups, c)
+		}
 	}
-	return true
+	return cleanups, true
 }
 
 // pickVictimLocked returns the lowest priority, then oldest, voice that match
@@ -210,21 +243,50 @@ func (s *SFX) pickVictimLocked(match func(*SFXVoice) bool, priority int) *SFXVoi
 	return victim
 }
 
-// stealLocked releases v now. The caller holds s.mu.
-func (s *SFX) stealLocked(v *SFXVoice) {
+// stealLocked releases v from the active voice list without dropping s.mu.
+// The caller must execute the returned sfxCleanup outside s.mu.
+func (s *SFX) stealLocked(v *SFXVoice) sfxCleanup {
 	s.stolen++
 	s.removeLocked(v)
 	v.done = true
+	if v.starting {
+		return sfxCleanup{}
+	}
 	src, chain := v.source, v.chain
 	v.source, v.chain = nil, nil
-	s.mu.Unlock()
-	if src != nil {
-		src.OnEnded(nil)
-		src.Stop(s.mixer.host.CurrentTime())
-		src.Disconnect()
+	return sfxCleanup{src: src, chain: chain}
+}
+
+func (s *SFX) finalizeCleanups(cleanups []sfxCleanup) {
+	for _, c := range cleanups {
+		if c.src != nil {
+			c.src.OnEnded(nil)
+			c.src.Stop(s.mixer.host.CurrentTime())
+			c.src.Disconnect()
+		}
+		if c.chain != nil {
+			if c.chain.panner != nil {
+				c.chain.panner.Disconnect()
+			} else {
+				c.chain.gain.Disconnect()
+			}
+		}
+	}
+	var hasChain bool
+	for _, c := range cleanups {
+		if c.chain != nil {
+			hasChain = true
+			break
+		}
+	}
+	if !hasChain {
+		return
 	}
 	s.mu.Lock()
-	s.releaseChainLocked(chain)
+	for _, c := range cleanups {
+		s.recycleChainLocked(c.chain)
+	}
+	s.mu.Unlock()
 }
 
 func (s *SFX) removeLocked(v *SFXVoice) {
@@ -258,16 +320,14 @@ func (s *SFX) takeChainLocked(positional bool, spatial SpatialHost) *sfxChain {
 	return &sfxChain{gain: s.mixer.host.CreateGain()}
 }
 
-func (s *SFX) releaseChainLocked(c *sfxChain) {
+func (s *SFX) recycleChainLocked(c *sfxChain) {
 	if c == nil {
 		return
 	}
 	if c.panner != nil {
-		c.panner.Disconnect()
 		s.freePan = append(s.freePan, c)
 		return
 	}
-	c.gain.Disconnect()
 	s.freeGain = append(s.freeGain, c)
 }
 
@@ -275,18 +335,33 @@ func (s *SFX) releaseChainLocked(c *sfxChain) {
 func (v *SFXVoice) finish() {
 	s := v.sfx
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if v.done {
+		s.mu.Unlock()
 		return
 	}
 	v.done = true
 	s.removeLocked(v)
+	if v.starting {
+		s.mu.Unlock()
+		return
+	}
 	src, chain := v.source, v.chain
 	v.source, v.chain = nil, nil
+	s.mu.Unlock()
+
 	if src != nil {
 		src.Disconnect()
 	}
-	s.releaseChainLocked(chain)
+	if chain != nil {
+		if chain.panner != nil {
+			chain.panner.Disconnect()
+		} else {
+			chain.gain.Disconnect()
+		}
+		s.mu.Lock()
+		s.recycleChainLocked(chain)
+		s.mu.Unlock()
+	}
 }
 
 // Stop ends the voice now. Stopping a finished voice is a no-op.
@@ -300,9 +375,12 @@ func (v *SFXVoice) Stop() {
 		s.mu.Unlock()
 		return
 	}
-	s.stealLocked(v)
+	cleanup := s.stealLocked(v)
 	s.stolen--
 	s.mu.Unlock()
+	if cleanup.src != nil || cleanup.chain != nil {
+		s.finalizeCleanups([]sfxCleanup{cleanup})
+	}
 }
 
 // Active reports whether the voice is still playing.

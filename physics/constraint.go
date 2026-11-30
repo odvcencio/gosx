@@ -650,6 +650,88 @@ func angularEffectiveMass(axis Vec3, invIA, invIB mat3) float64 {
 	return k
 }
 
+type constraintStateCodec interface {
+	captureState() ConstraintState
+	restoreState(ConstraintState)
+	resetWarmStart()
+}
+
+func (c *DistanceConstraint) captureState() ConstraintState {
+	return ConstraintState{Kind: "distance", Scalar: c.accumImpulse}
+}
+
+func (c *DistanceConstraint) restoreState(s ConstraintState) {
+	c.accumImpulse = s.Scalar
+}
+
+func (c *DistanceConstraint) resetWarmStart() { c.accumImpulse = 0 }
+
+func (c *PointConstraint) captureState() ConstraintState {
+	return ConstraintState{Kind: "point", VecA: c.accumImpulse}
+}
+
+func (c *PointConstraint) restoreState(s ConstraintState) {
+	c.accumImpulse = s.VecA
+}
+
+func (c *PointConstraint) resetWarmStart() { c.accumImpulse = Vec3{} }
+
+func (c *HingeConstraint) captureState() ConstraintState {
+	return ConstraintState{
+		Kind:     "hinge",
+		VecA:     c.accumPoint,
+		Angular2: c.accumAngular,
+		Motor:    c.accumMotor,
+		Limit:    c.accumLimit,
+		RefReady: c.refReady,
+		RefA:     c.RefA,
+		RefB:     c.RefB,
+	}
+}
+
+func (c *HingeConstraint) restoreState(s ConstraintState) {
+	c.accumPoint = s.VecA
+	c.accumAngular = s.Angular2
+	c.accumMotor = s.Motor
+	c.accumLimit = s.Limit
+	c.refReady = s.RefReady
+	c.RefA = s.RefA
+	c.RefB = s.RefB
+}
+
+func (c *HingeConstraint) resetWarmStart() {
+	c.accumPoint = Vec3{}
+	c.accumAngular = [2]float64{}
+	c.accumMotor = 0
+	c.accumLimit = 0
+	c.refReady = false
+}
+
+func (c *FixedConstraint) captureState() ConstraintState {
+	return ConstraintState{
+		Kind:             "fixed",
+		VecA:             c.accumPoint,
+		VecB:             c.accumAngular,
+		PoseReady:        c.poseReady,
+		RelativeRotation: c.RelativeRotation,
+	}
+}
+
+func (c *FixedConstraint) restoreState(s ConstraintState) {
+	c.accumPoint = s.VecA
+	c.accumAngular = s.VecB
+	c.poseReady = s.PoseReady
+	if s.PoseReady {
+		c.RelativeRotation = restoredRotation(s.RelativeRotation)
+	}
+}
+
+func (c *FixedConstraint) resetWarmStart() {
+	c.accumPoint = Vec3{}
+	c.accumAngular = Vec3{}
+	c.poseReady = false
+}
+
 // AddConstraint registers a constraint with the world. The constraint will
 // be solved alongside contacts every fixed step.
 func (w *World) AddConstraint(c Constraint) {

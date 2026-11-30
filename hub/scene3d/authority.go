@@ -90,7 +90,7 @@ func ChangeGate(docName string, d *Doc, guard Guard, next hub.BinaryChangeAuthor
 		var create createDecoder
 		for _, change := range changes {
 			for _, op := range change.Ops {
-				if op.Obj != crdt.Root || op.Action == "del" {
+				if op.Obj != crdt.Root || op.Action == "delete" || op.Action == "del" {
 					continue
 				}
 				key, ok := d.parseKey(op.Prop)
@@ -210,8 +210,13 @@ func (d *Doc) splitOps(change crdt.Change) (targets []Target, outside []crdt.Op)
 				continue
 			}
 			if key.index {
-				// The root key that declares the index list itself carries no
-				// object, so it needs no per-object check.
+				// Creating/initializing the root index list carries no object ID
+				// itself; deleting or replacing it with a non-list value fails closed
+				// through the guard.
+				if op.Action == "put" && op.Value.Kind == crdt.ValueKindList {
+					continue
+				}
+				targets = append(targets, Target{Namespace: d.ns, Index: true})
 				continue
 			}
 			targets = append(targets, Target{
