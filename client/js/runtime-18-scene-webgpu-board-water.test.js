@@ -2677,7 +2677,7 @@ test("Pass timing stamps the skinning compute pass and reports it beside the fra
   const skins = harness.fake.state.computePasses.filter(p => p.descriptor && p.descriptor.label === "gosx-elio-skin-lbs" && p.descriptor.timestampWrites);
   assert.ok(skins.length > 0, "the skinning pass carries stamps once pass timing is on");
   const writes = skins.at(-1).descriptor.timestampWrites;
-  assert.equal(writes.beginningOfPassWriteIndex % 8, 6, "skinning takes stamps 6 and 7 of its ring entry");
+  assert.equal(writes.beginningOfPassWriteIndex % 10, 6, "skinning takes stamps 6 and 7 of its ring entry");
   assert.equal(writes.endOfPassWriteIndex, writes.beginningOfPassWriteIndex + 1);
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-pass-skin-ms"), "0.400", "the fake ramp's 0.4 ms of skinning");
   harness.renderer.dispose();

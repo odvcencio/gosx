@@ -137,7 +137,8 @@ test("Scene3D WebGPU supports tiered MSAA render targets", () => {
   assert.match(webgpu, /colorSpace: telemetryState\.activePresentation\.colorSpace/);
   assert.match(webgpu, /config\.toneMapping = \{ mode: telemetryState\.activePresentation\.toneMappingMode \}/);
   assert.match(mount, /function sceneWebGPUOptions\(props, capability\)/);
-  assert.match(mount, /msaaSamples: requestedSamples > 1 \? 4 : \(antialias \? 4 : 1\)/);
+  assert.match(mount, /const antialias = requestedSamples === 0\s*\?\s*sceneBool\(props && props\.antialias, tierAllowsMSAA\)\s*:\s*requestedSamples > 1;/);
+  assert.match(mount, /msaaSamples: antialias \? 4 : 1/);
   assert.match(mount, /powerPreference: sceneWebGPUPowerPreference/);
   assert.match(mount, /presentation: sceneWebGPUPresentationOptions\(props\)/);
   assert.match(probe, /sceneWebGPUProbeOptionsFromManifest/);
