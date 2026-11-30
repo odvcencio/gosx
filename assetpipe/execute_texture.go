@@ -53,6 +53,8 @@ type TextureOptions struct {
 	// BlockQuality picks the encoder effort: "fast", "balanced", or "best".
 	// An empty value selects balanced.
 	BlockQuality string
+	// BlockCodecs overrides the role ladder with explicit codec identifiers.
+	BlockCodecs []string `json:"blockCodecs,omitempty"`
 	// MipStream emits a disjoint BC7 preview + refinement KTX2 pair sharing a
 	// GoSXMipChain hash alongside the standard tier outputs.
 	MipStream bool `json:"mipStream,omitempty"`
@@ -77,7 +79,7 @@ func effectiveTextureOptions(opts TextureOptions) TextureOptions {
 	if opts.Filter == "" && len(opts.Tiers) == 0 && !opts.NoSupercompress &&
 		!opts.KeepConstantAlpha && !opts.PortableOnly && opts.ColorSpace == "" &&
 		!opts.BlockCompression && !opts.DisableBlockCompression && opts.Role == "" &&
-		opts.BlockQuality == "" && !opts.MipStream && opts.MipStreamSplit == 0 {
+		opts.BlockQuality == "" && len(opts.BlockCodecs) == 0 && !opts.MipStream && opts.MipStreamSplit == 0 {
 		return DefaultTextureOptions()
 	}
 	if opts.Filter == "" {
@@ -99,12 +101,11 @@ func effectiveTextureOptions(opts TextureOptions) TextureOptions {
 // The list is part of the output record on purpose. A pipeline that quietly
 // dropped a target would let a reader assume the KTX2 file carries it.
 //
-// BC7, BC1, BC3, BC4 and BC5 left this list when the encoders landed. ASTC and
-// ETC2 stay: the mobile family needs its own encoders, and the container writer
-// still refuses both VkFormats rather than emit a file nobody filled in.
+// BC1, BC3, BC4, BC5, BC7 and ETC2 (RGB8/RGBA8 + sRGB) left this list when
+// their pure-Go encoders landed. ASTC (runtime upload supported for prebuilt
+// KTX2 assets) and BC6H stay until pure-Go encoders exist for them.
 var RefusedTextureFormats = map[string]string{
-	"astc": "needs an ASTC block encoder; the container writer refuses the VkFormat",
-	"etc2": "needs an ETC2 and EAC block encoder; the container writer refuses the VkFormat",
+	"astc": "needs an ASTC block encoder; runtime upload is supported for prebuilt KTX2 assets",
 	"bc6h": "needs a BC6H encoder for high dynamic range; the container writer has no descriptor for it",
 }
 
@@ -271,6 +272,7 @@ func BuildTexture(relPath string, data []byte, opts TextureOptions) (texture.Bui
 		Source:             relPath,
 		BlockCompression:   opts.BlockCompression,
 		Role:               texture.Role(strings.ToLower(strings.TrimSpace(opts.Role))),
+		BlockCodecs:        opts.BlockCodecs,
 		BlockQuality:       parseBlockQuality(opts.BlockQuality),
 	})
 	if err != nil {
@@ -327,7 +329,7 @@ func textureMetrics(result texture.BuildResult) map[string]string {
 		"decodeMs":     strconv.FormatInt(result.DecodeMS, 10),
 		"mipSpace":     "linear",
 		"blockCodecs":  strings.Join(texture.RegisteredBlockCodecs(), ", "),
-		"blockRefused": "astc, etc2, and bc6h need their own encoders",
+		"blockRefused": "astc and bc6h need their own encoders",
 	}
 	if result.Role != "" {
 		metrics["role"] = result.Role

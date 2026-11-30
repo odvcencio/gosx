@@ -41,7 +41,8 @@
         "Variants": [
           "hero.textures/albedo-0.high.rgba8unorm-srgb.ktx2",
           "hero.textures/albedo-0.high.rgb8unorm-srgb.ktx2",
-          "hero.textures/albedo-0.high.bc7-rgba-unorm-srgb.ktx2"
+          "hero.textures/albedo-0.high.bc7-rgba-unorm-srgb.ktx2",
+          "hero.textures/albedo-0.high.etc2-rgb8unorm-srgb.ktx2"
         ]
       }
     ]

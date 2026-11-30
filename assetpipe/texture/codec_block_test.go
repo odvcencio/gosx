@@ -263,6 +263,17 @@ func TestBlockMipChainBytesMatchesEncoderArithmetic(t *testing.T) {
 				}
 				continue
 			}
+			if strings.HasPrefix(id, "etc2") {
+				want, err := ETC2MipChainBytes(id, size[0], size[1])
+				if err != nil {
+					t.Fatalf("%s: %v", id, err)
+				}
+				if got != want {
+					t.Errorf("%s at %dx%d: %d GPU bytes, the etc2 package sums %d",
+						id, size[0], size[1], got, want)
+				}
+				continue
+			}
 			want, err := BCNMipChainBytes(id, size[0], size[1])
 			if err != nil {
 				t.Fatalf("%s: %v", id, err)
@@ -1057,6 +1068,18 @@ func storedCodeDecoders() map[string]func(payload []byte, width, height int) ([]
 		},
 		"bc7-rgba-unorm-srgb": decodeBC7Stored,
 		"bc7-rgba-unorm":      decodeBC7Stored,
+		"etc2-rgb8unorm-srgb": func(p []byte, w, h int) ([]byte, error) {
+			return decodeETC2Stored("etc2-rgb8unorm-srgb", p, w, h)
+		},
+		"etc2-rgb8unorm": func(p []byte, w, h int) ([]byte, error) {
+			return decodeETC2Stored("etc2-rgb8unorm", p, w, h)
+		},
+		"etc2-rgba8unorm-srgb": func(p []byte, w, h int) ([]byte, error) {
+			return decodeETC2Stored("etc2-rgba8unorm-srgb", p, w, h)
+		},
+		"etc2-rgba8unorm": func(p []byte, w, h int) ([]byte, error) {
+			return decodeETC2Stored("etc2-rgba8unorm", p, w, h)
+		},
 	}
 }
 
@@ -1455,14 +1478,25 @@ func TestLowTierTakesTheCheapRung(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		byTier := map[string]string{}
+		etcByTier := map[string]string{}
 		for _, plan := range result.Variants {
 			if !plan.Block {
 				continue
 			}
+			if strings.HasPrefix(plan.Codec, "etc2-") {
+				if old, ok := etcByTier[plan.Tier]; ok {
+					t.Errorf("%s tier %s ships two etc2 variants, %s and %s", tc.name, plan.Tier, old, plan.Codec)
+				}
+				etcByTier[plan.Tier] = plan.Codec
+				continue
+			}
 			if old, ok := byTier[plan.Tier]; ok {
-				t.Errorf("%s tier %s ships two block variants, %s and %s", tc.name, plan.Tier, old, plan.Codec)
+				t.Errorf("%s tier %s ships two desktop block variants, %s and %s", tc.name, plan.Tier, old, plan.Codec)
 			}
 			byTier[plan.Tier] = plan.Codec
+		}
+		if len(etcByTier) != 3 {
+			t.Errorf("%s expected mobile etc2 variants on all 3 tiers, got %v", tc.name, etcByTier)
 		}
 		for tier, want := range map[string]string{
 			"high":     tc.wantHigh,

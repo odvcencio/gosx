@@ -26,6 +26,32 @@ type MixerBus = audiohost.MixerBus
 type SharedMixer = audiohost.SharedMixer
 type PannerNode = audiohost.PannerNode
 type SpatialHost = audiohost.SpatialHost
+type FilterType = audiohost.FilterType
+type BiquadFilterConfig = audiohost.BiquadFilterConfig
+type BiquadFilterNode = audiohost.BiquadFilterNode
+type ConvolverNode = audiohost.ConvolverNode
+type ReverbConfig = audiohost.ReverbConfig
+type DSPHost = audiohost.DSPHost
+type SoundCone = audiohost.SoundCone
+type DirectionalPannerNode = audiohost.DirectionalPannerNode
+type FilterableMixerBus = audiohost.FilterableMixerBus
+type ReverbMixerBus = audiohost.ReverbMixerBus
+type ReverbMixer = audiohost.ReverbMixer
+
+const (
+	FilterLowpass  = audiohost.FilterLowpass
+	FilterHighpass = audiohost.FilterHighpass
+	FilterBandpass = audiohost.FilterBandpass
+	FilterPeaking  = audiohost.FilterPeaking
+)
+
+func GenerateImpulseResponse(channels, sampleRate int, duration, decay float64) ([][]float32, error) {
+	return audiohost.GenerateImpulseResponse(channels, sampleRate, duration, decay)
+}
+
+func OcclusionCutoffHz(occlusion float64) float64 {
+	return audiohost.OcclusionCutoffHz(occlusion)
+}
 
 func NewVoice(source ScheduledSource, onEnded func(), nodes ...Node) *Voice {
 	return audiohost.NewVoice(source, onEnded, nodes...)

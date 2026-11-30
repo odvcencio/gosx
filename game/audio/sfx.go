@@ -44,6 +44,12 @@ type SFXRequest struct {
 	// screen, and Play drops it with ErrVoiceLate. A zero MaxLate never drops.
 	Asked   time.Time
 	MaxLate time.Duration
+	// Orientation points a directional voice in world space (optional).
+	Orientation *game.Vec3
+	// Cone configures directional attenuation angles and outer gain (optional).
+	Cone *SoundCone
+	// Occlusion sets initial acoustic low-pass occlusion in [0, 1].
+	Occlusion float64
 }
 
 // SFXVoice is one playing one-shot.
@@ -66,9 +72,11 @@ type sfxCleanup struct {
 
 // sfxChain is the per-voice gain (and optional panner) the pool reuses.
 type sfxChain struct {
-	gain   GainNode
-	panner PannerNode
-	dest   Node
+	gain         GainNode
+	filter       BiquadFilterNode
+	filterActive bool
+	panner       PannerNode
+	dest         Node
 }
 
 // SFX is a pooled one-shot player with voice limits, priorities and optional
@@ -173,11 +181,26 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	if chain.panner != nil {
 		_ = chain.panner.Configure("", pb.RefDistance, pb.MaxDistance, pb.RolloffFactor)
 		_ = chain.panner.SetPosition(pb.Position.X, pb.Position.Y, pb.Position.Z)
+		if dp, ok := chain.panner.(DirectionalPannerNode); ok {
+			if req.Orientation != nil {
+				_ = dp.SetOrientation(req.Orientation.X, req.Orientation.Y, req.Orientation.Z)
+			} else {
+				_ = dp.SetOrientation(1, 0, 0)
+			}
+			if req.Cone != nil {
+				_ = dp.SetCone(req.Cone.InnerAngle, req.Cone.OuterAngle, req.Cone.OuterGain)
+			} else {
+				_ = dp.SetCone(360, 360, 0)
+			}
+		}
 		chain.panner.Connect(out)
 	} else {
 		chain.gain.Connect(out)
 	}
 	chain.dest = out
+	if req.Occlusion > 0 {
+		_ = v.SetOcclusion(req.Occlusion)
+	}
 	source.Connect(chain.gain)
 	source.OnEnded(func() { v.finish() })
 	source.Start(host.CurrentTime())
@@ -270,6 +293,17 @@ func (s *SFX) finalizeCleanups(cleanups []sfxCleanup) {
 			} else {
 				c.chain.gain.Disconnect()
 			}
+			if c.chain.filterActive {
+				c.chain.gain.Disconnect()
+				if c.chain.filter != nil {
+					c.chain.filter.Disconnect()
+				}
+				if c.chain.panner != nil {
+					c.chain.gain.Connect(c.chain.panner)
+				}
+				c.chain.filterActive = false
+			}
+			c.chain.dest = nil
 		}
 	}
 	var hasChain bool
@@ -413,6 +447,88 @@ func (v *SFXVoice) SetPosition(p game.Vec3) error {
 		return ErrUnsupported
 	}
 	return chain.panner.SetPosition(p.X, p.Y, p.Z)
+}
+
+// SetOrientation points a directional 3D voice along dir.
+func (v *SFXVoice) SetOrientation(dir game.Vec3) error {
+	v.sfx.mu.Lock()
+	chain := v.chain
+	v.sfx.mu.Unlock()
+	if chain == nil {
+		return nil
+	}
+	if chain.panner == nil {
+		return ErrUnsupported
+	}
+	dp, ok := chain.panner.(DirectionalPannerNode)
+	if !ok {
+		return ErrUnsupported
+	}
+	return dp.SetOrientation(dir.X, dir.Y, dir.Z)
+}
+
+// SetCone sets directional cone attenuation angles (in degrees) and outer gain.
+func (v *SFXVoice) SetCone(cone SoundCone) error {
+	v.sfx.mu.Lock()
+	chain := v.chain
+	v.sfx.mu.Unlock()
+	if chain == nil {
+		return nil
+	}
+	if chain.panner == nil {
+		return ErrUnsupported
+	}
+	dp, ok := chain.panner.(DirectionalPannerNode)
+	if !ok {
+		return ErrUnsupported
+	}
+	return dp.SetCone(cone.InnerAngle, cone.OuterAngle, cone.OuterGain)
+}
+
+// SetOcclusion applies an acoustic low-pass occlusion factor in [0, 1] on the
+// voice (0 = 20 kHz open, 1 = 300 Hz muffled).
+func (v *SFXVoice) SetOcclusion(occlusion float64) error {
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	chain := v.chain
+	if chain == nil {
+		return nil
+	}
+	if !chain.filterActive && (occlusion <= 0 || math.IsNaN(occlusion)) {
+		return nil
+	}
+	if chain.filter == nil {
+		dsp, ok := v.sfx.mixer.host.(DSPHost)
+		if !ok {
+			return ErrUnsupported
+		}
+		f := dsp.CreateBiquadFilter()
+		if f == nil {
+			return ErrUnsupported
+		}
+		chain.filter = f
+	}
+	cfg := BiquadFilterConfig{
+		Type:      FilterLowpass,
+		Frequency: OcclusionCutoffHz(occlusion),
+		Q:         0.707,
+	}
+	if err := chain.filter.Configure(cfg); err != nil {
+		return err
+	}
+	if !chain.filterActive {
+		var next Node = chain.dest
+		if chain.panner != nil {
+			next = chain.panner
+		}
+		if next != nil {
+			chain.gain.Disconnect()
+			chain.gain.Connect(chain.filter)
+			chain.filter.Connect(next)
+			chain.filterActive = true
+		}
+	}
+	return nil
 }
 
 // Follow makes the voice track a moving source. SFX.Update calls fn each

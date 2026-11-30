@@ -1,5 +1,10 @@
 package audiohost
 
+import (
+	"errors"
+	"math"
+)
+
 // MixerBus is one bus of a mixer that the page owns, such as the browser's
 // window.__gosx.audioMixer. Sources connect to Input and never set its gain:
 // the bus computes the gain from its volume, mute flag and active ducks.
@@ -44,4 +49,53 @@ type SpatialHost interface {
 	// SetListener places the shared listener. Call it each frame with the
 	// camera's position, forward direction and up vector.
 	SetListener(position, forward, up [3]float64) error
+}
+
+// SoundCone configures a directional 3D sound cone in degrees and outer gain [0, 1].
+type SoundCone struct {
+	InnerAngle float64
+	OuterAngle float64
+	OuterGain  float64
+}
+
+// ValidateSoundCone checks directional cone bounds.
+func ValidateSoundCone(innerAngle, outerAngle, outerGain float64) error {
+	for _, v := range []float64{innerAngle, outerAngle, outerGain} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("audio: invalid sound cone value")
+		}
+	}
+	if innerAngle < 0 || innerAngle > 360 || outerAngle < 0 || outerAngle > 360 {
+		return errors.New("audio: sound cone angles must be in [0, 360]")
+	}
+	if outerGain < 0 || outerGain > 1 {
+		return errors.New("audio: sound cone outer gain must be in [0, 1]")
+	}
+	return nil
+}
+
+// DirectionalPannerNode extends PannerNode with 3D orientation and directional cones.
+type DirectionalPannerNode interface {
+	PannerNode
+	SetOrientation(x, y, z float64) error
+	SetCone(innerAngle, outerAngle, outerGain float64) error
+}
+
+// FilterableMixerBus is an optional MixerBus capability for per-bus biquad filtering.
+type FilterableMixerBus interface {
+	MixerBus
+	SetFilter(cfg BiquadFilterConfig) error
+	ClearFilter() error
+}
+
+// ReverbMixerBus is an optional MixerBus capability for reverb aux sends.
+type ReverbMixerBus interface {
+	MixerBus
+	SetReverbSend(amount float64) error
+}
+
+// ReverbMixer is an optional SharedMixer capability for configuring global procedural reverb.
+type ReverbMixer interface {
+	SharedMixer
+	ConfigureReverb(cfg ReverbConfig) error
 }
