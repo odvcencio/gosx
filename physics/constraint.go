@@ -33,6 +33,12 @@ const (
 	constraintSlop = 0.005
 	// constraintMaxBias caps the bias velocity in metres or radians per second.
 	constraintMaxBias = 4.0
+	// constraintAngSlop is the angular position error left alone by NGS, in radians.
+	constraintAngSlop = 0.005
+	// constraintMaxLinearCorr caps one NGS linear projection step, in metres.
+	constraintMaxLinearCorr = 0.2
+	// constraintMaxAngularCorr caps one NGS angular projection step, in radians.
+	constraintMaxAngularCorr = 0.35
 )
 
 // jointAnchor holds the per-step world state that every anchored joint needs.
@@ -112,6 +118,69 @@ func applyJointAngularImpulse(bodyA, bodyB *RigidBody, impulse Vec3) {
 	if bodyB != nil && bodyB.IsDynamic() && !bodyB.invInertiaWorld.isZero() {
 		bodyB.AngularVelocity = bodyB.AngularVelocity.Add(bodyB.invInertiaWorld.mul(impulse))
 	}
+}
+
+// applyJointPositionImpulse applies an NGS linear+angular position impulse
+// directly to two bodies' transforms and refreshes their inertia tensors.
+func applyJointPositionImpulse(bodyA, bodyB *RigidBody, impulse, rA, rB Vec3) {
+	if bodyA != nil && bodyA.IsDynamic() && !bodyA.IsSleeping() {
+		impA := impulse.Neg()
+		bodyA.Position = bodyA.Position.Add(impA.Mul(bodyA.InvMass))
+		if !bodyA.invInertiaWorld.isZero() {
+			applyAngularPositionStep(bodyA, bodyA.invInertiaWorld.mul(rA.Cross(impA)))
+		}
+	}
+	if bodyB != nil && bodyB.IsDynamic() && !bodyB.IsSleeping() {
+		bodyB.Position = bodyB.Position.Add(impulse.Mul(bodyB.InvMass))
+		if !bodyB.invInertiaWorld.isZero() {
+			applyAngularPositionStep(bodyB, bodyB.invInertiaWorld.mul(rB.Cross(impulse)))
+		}
+	}
+}
+
+// applyJointAngularPositionImpulse applies an NGS angular position impulse
+// directly to two bodies' rotations and refreshes their inertia tensors.
+func applyJointAngularPositionImpulse(bodyA, bodyB *RigidBody, impulse Vec3) {
+	if bodyA != nil && bodyA.IsDynamic() && !bodyA.IsSleeping() && !bodyA.invInertiaWorld.isZero() {
+		applyAngularPositionStep(bodyA, bodyA.invInertiaWorld.mul(impulse.Neg()))
+	}
+	if bodyB != nil && bodyB.IsDynamic() && !bodyB.IsSleeping() && !bodyB.invInertiaWorld.isZero() {
+		applyAngularPositionStep(bodyB, bodyB.invInertiaWorld.mul(impulse))
+	}
+}
+
+func applyAngularPositionStep(body *RigidBody, angDelta Vec3) {
+	angle := angDelta.Len()
+	if angle <= epsilon {
+		return
+	}
+	if angle > constraintMaxAngularCorr {
+		angDelta = angDelta.Mul(constraintMaxAngularCorr / angle)
+		angle = constraintMaxAngularCorr
+	}
+	delta := QuatFromAxisAngle(angDelta.Div(angle), angle)
+	body.Rotation = delta.Mul(body.Rotation).Normalize()
+	body.refreshWorldInertia()
+}
+
+func solvePointPosition(bodyA, bodyB *RigidBody, attachA, attachB Vec3) {
+	anchor := prepareAnchor(bodyA, bodyB, attachA, attachB)
+	if (anchor.invMA + anchor.invMB) <= 0 {
+		return
+	}
+	drift := anchor.worldB.Sub(anchor.worldA)
+	dist := drift.Len()
+	if dist <= constraintSlop {
+		return
+	}
+	corrLen := minFloat(dist-constraintSlop, constraintMaxLinearCorr)
+	corr := drift.Mul(corrLen / dist)
+	invK, ok := linearEffectiveMassMatrix(anchor).inverse()
+	if !ok {
+		return
+	}
+	impulse := invK.mul(corr.Neg())
+	applyJointPositionImpulse(bodyA, bodyB, impulse, anchor.rA, anchor.rB)
 }
 
 func jointAngularVelocity(body *RigidBody) Vec3 {
@@ -215,8 +284,34 @@ func (c *DistanceConstraint) SolveVelocity() {
 }
 
 func (c *DistanceConstraint) SolvePosition() {
-	// The velocity Baumgarte term above handles the drift of a rod. Position
-	// solvers matter far more for the joints below, which lock more axes.
+	if c == nil || c.BodyA == nil || c.BodyB == nil || c.Softness > 0 {
+		return
+	}
+	anchor := prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	if (anchor.invMA + anchor.invMB) <= 0 {
+		return
+	}
+	delta := anchor.worldB.Sub(anchor.worldA)
+	dist := delta.Len()
+	err := dist - c.TargetDistance
+	var corr float64
+	if err > constraintSlop {
+		corr = minFloat(err-constraintSlop, constraintMaxLinearCorr)
+	} else if err < -constraintSlop {
+		corr = maxFloat(err+constraintSlop, -constraintMaxLinearCorr)
+	} else {
+		return
+	}
+	axis := Vec3{Y: 1}
+	if dist > epsilon {
+		axis = delta.Div(dist)
+	}
+	k := effectiveMassAlong(axis, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
+	if k <= epsilon {
+		return
+	}
+	lambda := -corr / k
+	applyJointPositionImpulse(c.BodyA, c.BodyB, axis.Mul(lambda), anchor.rA, anchor.rB)
 }
 
 // PointConstraint is a ball and socket joint. It holds one point of body A on
@@ -272,7 +367,12 @@ func (c *PointConstraint) SolveVelocity() {
 	applyJointImpulse(c.BodyA, c.BodyB, lambda, c.anchor.rA, c.anchor.rB)
 }
 
-func (c *PointConstraint) SolvePosition() {}
+func (c *PointConstraint) SolvePosition() {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return
+	}
+	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+}
 
 // HingeConstraint is a revolute joint. It holds one point of body A on one
 // point of body B and allows rotation about one axis only.
@@ -416,7 +516,7 @@ func (c *HingeConstraint) Prepare(dt float64) {
 		} else {
 			c.angularMass[i] = 0
 		}
-		c.angularBias[i] = biasFromError(-alignment.Dot(c.perp[i]), dt)
+		c.angularBias[i] = biasFromError(alignment.Dot(c.perp[i]), dt)
 	}
 
 	axialMass := angularEffectiveMass(axisA, c.anchor.invIA, c.anchor.invIB)
@@ -516,7 +616,47 @@ func (c *HingeConstraint) SolveVelocity() {
 	applyJointImpulse(c.BodyA, c.BodyB, lambda, c.anchor.rA, c.anchor.rB)
 }
 
-func (c *HingeConstraint) SolvePosition() {}
+func (c *HingeConstraint) SolvePosition() {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return
+	}
+	c.ensureReference()
+	invIA := inverseInertiaWorld(c.BodyA)
+	invIB := inverseInertiaWorld(c.BodyB)
+
+	if c.LimitEnabled {
+		axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+		axialK := angularEffectiveMass(axisA, invIA, invIB)
+		if axialK > epsilon {
+			angle := c.Angle()
+			var corr float64
+			if angle < c.LowerLimit-constraintAngSlop {
+				corr = minFloat((c.LowerLimit-angle)-constraintAngSlop, constraintMaxAngularCorr)
+			} else if angle > c.UpperLimit+constraintAngSlop {
+				corr = maxFloat((c.UpperLimit-angle)+constraintAngSlop, -constraintMaxAngularCorr)
+			}
+			if corr != 0 {
+				applyJointAngularPositionImpulse(c.BodyA, c.BodyB, axisA.Mul(corr/axialK))
+				invIA = inverseInertiaWorld(c.BodyA)
+				invIB = inverseInertiaWorld(c.BodyB)
+			}
+		}
+	}
+
+	axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	axisB := c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+	alignment := axisA.Cross(axisB)
+	if errLen := alignment.Len(); errLen > constraintAngSlop {
+		errAxis := alignment.Div(errLen)
+		k := angularEffectiveMass(errAxis, invIA, invIB)
+		if k > epsilon {
+			corr := minFloat(errLen-constraintAngSlop, constraintMaxAngularCorr)
+			applyJointAngularPositionImpulse(c.BodyA, c.BodyB, errAxis.Mul(-corr/k))
+		}
+	}
+
+	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+}
 
 // FixedConstraint locks two bodies together. It holds one point of each body on
 // the other and keeps their relative rotation at the value the joint recorded
@@ -635,7 +775,647 @@ func (c *FixedConstraint) SolveVelocity() {
 	applyJointImpulse(c.BodyA, c.BodyB, lambda, c.anchor.rA, c.anchor.rB)
 }
 
-func (c *FixedConstraint) SolvePosition() {}
+func (c *FixedConstraint) SolvePosition() {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return
+	}
+	c.ensurePose()
+	invIA := inverseInertiaWorld(c.BodyA)
+	invIB := inverseInertiaWorld(c.BodyB)
+	if angularMass, ok := invIA.add(invIB).inverse(); ok {
+		want := c.BodyA.Rotation.Mul(c.RelativeRotation)
+		errQ := c.BodyB.Rotation.Mul(want.Inverse()).Normalize()
+		if errQ.W < 0 {
+			errQ = Quat{X: -errQ.X, Y: -errQ.Y, Z: -errQ.Z, W: -errQ.W}
+		}
+		axis := Vec3{X: errQ.X, Y: errQ.Y, Z: errQ.Z}.Mul(2)
+		if errLen := axis.Len(); errLen > constraintAngSlop {
+			corrLen := minFloat(errLen-constraintAngSlop, constraintMaxAngularCorr)
+			corr := axis.Mul(corrLen / errLen)
+			angImpulse := angularMass.mul(corr.Neg())
+			applyJointAngularPositionImpulse(c.BodyA, c.BodyB, angImpulse)
+		}
+	}
+	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+}
+
+// PrismaticConstraint is a 1D slider joint. It locks relative rotation and
+// allows translation only along AxisA (in A's frame), with optional limits
+// and a linear motor.
+type PrismaticConstraint struct {
+	BodyA, BodyB *RigidBody
+	AttachA      Vec3 // body-local on A
+	AttachB      Vec3 // body-local on B
+	AxisA        Vec3 // body-local slider axis on A
+
+	// RelativeRotation is the rotation of B in A's frame that the joint holds.
+	// Leave it zero to record the pose at first use.
+	RelativeRotation Quat
+
+	MotorEnabled  bool
+	MotorSpeed    float64 // metres per second along AxisA
+	MaxMotorForce float64 // newtons; zero means unlimited
+
+	LimitEnabled bool
+	LowerLimit   float64 // metres along AxisA from AttachA
+	UpperLimit   float64 // metres along AxisA from AttachA
+
+	anchor      jointAnchor
+	worldAxis   Vec3
+	perp        [2]Vec3
+	perpMass    [2]float64
+	perpBias    [2]float64
+	angularMass mat3
+	angularBias Vec3
+	axialMass   float64
+	limitBias   float64
+	limitSign   float64
+	dt          float64
+	solvable    bool
+	poseReady   bool
+
+	accumPerp    [2]float64
+	accumAngular Vec3
+	accumMotor   float64
+	accumLimit   float64
+}
+
+// Translation returns the current signed displacement along the slider axis, in
+// metres.
+func (c *PrismaticConstraint) Translation() float64 {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return 0
+	}
+	c.ensurePose()
+	axis := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	worldA := c.BodyA.Position.Add(c.BodyA.Rotation.Rotate(c.AttachA))
+	worldB := c.BodyB.Position.Add(c.BodyB.Rotation.Rotate(c.AttachB))
+	return worldB.Sub(worldA).Dot(axis)
+}
+
+func (c *PrismaticConstraint) ensurePose() {
+	if c.poseReady {
+		return
+	}
+	if c.AxisA.Len2() <= epsilon {
+		c.AxisA = Vec3{Y: 1}
+	}
+	c.AxisA = c.AxisA.Normalize()
+	zero := c.RelativeRotation
+	if zero.X == 0 && zero.Y == 0 && zero.Z == 0 && zero.W == 0 {
+		if c.BodyA != nil && c.BodyB != nil {
+			c.RelativeRotation = c.BodyA.Rotation.Inverse().Mul(c.BodyB.Rotation).Normalize()
+		} else {
+			c.RelativeRotation = IdentityQuat()
+		}
+	} else {
+		c.RelativeRotation = zero.Normalize()
+	}
+	c.poseReady = true
+}
+
+func (c *PrismaticConstraint) Prepare(dt float64) {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return
+	}
+	c.ensurePose()
+	c.dt = dt
+	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	c.solvable = (c.anchor.invMA + c.anchor.invMB) > 0
+	if !c.solvable {
+		return
+	}
+
+	worldAxis := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	if worldAxis.Len2() <= epsilon {
+		worldAxis = Vec3{Y: 1}
+	}
+	c.worldAxis = worldAxis
+	p0, p1 := orthonormalBasis(worldAxis)
+	c.perp = [2]Vec3{p0, p1}
+	drift := c.anchor.worldB.Sub(c.anchor.worldA)
+
+	for i := 0; i < 2; i++ {
+		k := effectiveMassAlong(c.perp[i], c.anchor.invMA, c.anchor.invMB,
+			c.anchor.invIA, c.anchor.invIB, c.anchor.rA, c.anchor.rB)
+		if k > epsilon {
+			c.perpMass[i] = 1 / k
+		} else {
+			c.perpMass[i] = 0
+		}
+		c.perpBias[i] = biasFromError(drift.Dot(c.perp[i]), dt)
+	}
+
+	axialK := effectiveMassAlong(worldAxis, c.anchor.invMA, c.anchor.invMB,
+		c.anchor.invIA, c.anchor.invIB, c.anchor.rA, c.anchor.rB)
+	if axialK > epsilon {
+		c.axialMass = 1 / axialK
+	} else {
+		c.axialMass = 0
+	}
+
+	if angularMass, ok := c.anchor.invIA.add(c.anchor.invIB).inverse(); ok {
+		c.angularMass = angularMass
+		want := c.BodyA.Rotation.Mul(c.RelativeRotation)
+		errQ := c.BodyB.Rotation.Mul(want.Inverse()).Normalize()
+		if errQ.W < 0 {
+			errQ = Quat{X: -errQ.X, Y: -errQ.Y, Z: -errQ.Z, W: -errQ.W}
+		}
+		axis := Vec3{X: errQ.X, Y: errQ.Y, Z: errQ.Z}.Mul(2)
+		c.angularBias = Vec3{
+			X: biasFromError(axis.X, dt),
+			Y: biasFromError(axis.Y, dt),
+			Z: biasFromError(axis.Z, dt),
+		}
+	} else {
+		c.angularMass = mat3{}
+		c.angularBias = Vec3{}
+	}
+
+	c.limitSign = 0
+	c.limitBias = 0
+	if c.LimitEnabled && c.axialMass > 0 {
+		pos := drift.Dot(worldAxis)
+		switch {
+		case pos < c.LowerLimit:
+			c.limitSign = 1
+			c.limitBias = biasFromError(c.LowerLimit-pos, dt)
+		case pos > c.UpperLimit:
+			c.limitSign = -1
+			c.limitBias = biasFromError(pos-c.UpperLimit, dt)
+		}
+	}
+	if c.limitSign == 0 {
+		c.accumLimit = 0
+	}
+	if !c.MotorEnabled {
+		c.accumMotor = 0
+	}
+
+	// Warm start linear and angular rows.
+	linear := c.perp[0].Mul(c.accumPerp[0]).Add(c.perp[1].Mul(c.accumPerp[1]))
+	linear = linear.Add(worldAxis.Mul(c.accumMotor + c.accumLimit))
+	if linear.Len2() > 0 {
+		applyJointImpulse(c.BodyA, c.BodyB, linear, c.anchor.rA, c.anchor.rB)
+	}
+	if c.accumAngular.Len2() > 0 && !c.angularMass.isZero() {
+		applyJointAngularImpulse(c.BodyA, c.BodyB, c.accumAngular)
+	}
+}
+
+func (c *PrismaticConstraint) SolveVelocity() {
+	if c == nil || !c.solvable {
+		return
+	}
+	if !c.angularMass.isZero() {
+		relative := jointAngularVelocity(c.BodyB).Sub(jointAngularVelocity(c.BodyA))
+		lambda := c.angularMass.mul(relative.Add(c.angularBias).Neg())
+		c.accumAngular = c.accumAngular.Add(lambda)
+		applyJointAngularImpulse(c.BodyA, c.BodyB, lambda)
+	}
+
+	if c.MotorEnabled && c.axialMass > 0 {
+		vRel := relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB).Dot(c.worldAxis)
+		err := vRel - c.MotorSpeed
+		lambda := float64(-err * c.axialMass)
+		old := c.accumMotor
+		next := old + lambda
+		if c.MaxMotorForce > 0 && c.dt > 0 {
+			limit := float64(c.MaxMotorForce * c.dt)
+			next = clampFloat(next, -limit, limit)
+		}
+		if delta := next - old; delta != 0 {
+			applyJointImpulse(c.BodyA, c.BodyB, c.worldAxis.Mul(delta), c.anchor.rA, c.anchor.rB)
+		}
+		c.accumMotor = next
+	}
+
+	if c.limitSign != 0 && c.axialMass > 0 {
+		speed := float64(relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB).Dot(c.worldAxis) * c.limitSign)
+		lambda := float64(-(speed - c.limitBias) * c.axialMass)
+		old := float64(c.accumLimit * c.limitSign)
+		next := old + lambda
+		if next < 0 {
+			next = 0
+		}
+		if delta := next - old; delta != 0 {
+			applyJointImpulse(c.BodyA, c.BodyB, c.worldAxis.Mul(float64(delta*c.limitSign)), c.anchor.rA, c.anchor.rB)
+		}
+		c.accumLimit = float64(next * c.limitSign)
+	}
+
+	for i := 0; i < 2; i++ {
+		if c.perpMass[i] <= 0 {
+			continue
+		}
+		vRel := relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB).Dot(c.perp[i])
+		lambda := float64(-(vRel + c.perpBias[i]) * c.perpMass[i])
+		c.accumPerp[i] += lambda
+		applyJointImpulse(c.BodyA, c.BodyB, c.perp[i].Mul(lambda), c.anchor.rA, c.anchor.rB)
+	}
+}
+
+func (c *PrismaticConstraint) SolvePosition() {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return
+	}
+	c.ensurePose()
+
+	invIA := inverseInertiaWorld(c.BodyA)
+	invIB := inverseInertiaWorld(c.BodyB)
+	if angularMass, ok := invIA.add(invIB).inverse(); ok {
+		want := c.BodyA.Rotation.Mul(c.RelativeRotation)
+		errQ := c.BodyB.Rotation.Mul(want.Inverse()).Normalize()
+		if errQ.W < 0 {
+			errQ = Quat{X: -errQ.X, Y: -errQ.Y, Z: -errQ.Z, W: -errQ.W}
+		}
+		axis := Vec3{X: errQ.X, Y: errQ.Y, Z: errQ.Z}.Mul(2)
+		if errLen := axis.Len(); errLen > constraintAngSlop {
+			corrLen := minFloat(errLen-constraintAngSlop, constraintMaxAngularCorr)
+			corr := axis.Mul(corrLen / errLen)
+			angImpulse := angularMass.mul(corr.Neg())
+			applyJointAngularPositionImpulse(c.BodyA, c.BodyB, angImpulse)
+		}
+	}
+
+	anchor := prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	if (anchor.invMA + anchor.invMB) <= 0 {
+		return
+	}
+	worldAxis := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	if worldAxis.Len2() <= epsilon {
+		worldAxis = Vec3{Y: 1}
+	}
+	drift := anchor.worldB.Sub(anchor.worldA)
+	perpDrift := drift.Sub(worldAxis.Mul(drift.Dot(worldAxis)))
+	if perpLen := perpDrift.Len(); perpLen > constraintSlop {
+		corrLen := minFloat(perpLen-constraintSlop, constraintMaxLinearCorr)
+		dir := perpDrift.Div(perpLen)
+		k := effectiveMassAlong(dir, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
+		if k > epsilon {
+			applyJointPositionImpulse(c.BodyA, c.BodyB, dir.Mul(-corrLen/k), anchor.rA, anchor.rB)
+			anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+			drift = anchor.worldB.Sub(anchor.worldA)
+		}
+	}
+
+	if c.LimitEnabled {
+		pos := drift.Dot(worldAxis)
+		var corr float64
+		if pos < c.LowerLimit-constraintSlop {
+			corr = minFloat((c.LowerLimit-pos)-constraintSlop, constraintMaxLinearCorr)
+		} else if pos > c.UpperLimit+constraintSlop {
+			corr = maxFloat((c.UpperLimit-pos)+constraintSlop, -constraintMaxLinearCorr)
+		}
+		if corr != 0 {
+			k := effectiveMassAlong(worldAxis, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
+			if k > epsilon {
+				applyJointPositionImpulse(c.BodyA, c.BodyB, worldAxis.Mul(corr/k), anchor.rA, anchor.rB)
+			}
+		}
+	}
+}
+
+// ConeTwistConstraint is a ball-and-socket joint with an elliptical swing cone
+// limit and a symmetric twist limit, suited for ragdoll limbs and shoulders.
+type ConeTwistConstraint struct {
+	BodyA, BodyB *RigidBody
+	AttachA      Vec3 // body-local on A
+	AttachB      Vec3 // body-local on B
+	AxisA        Vec3 // body-local cone/twist axis on A (default +Y)
+	AxisB        Vec3 // body-local twist axis on B (default AxisA)
+	RefA         Vec3 // body-local perpendicular reference on A (optional)
+	RefB         Vec3 // body-local perpendicular reference on B (optional)
+
+	SwingLimitEnabled bool
+	SwingLimit1       float64 // half-cone angle in radians along RefA
+	SwingLimit2       float64 // half-cone angle along AxisA x RefA (0 uses SwingLimit1)
+
+	TwistLimitEnabled bool
+	TwistLimit        float64 // symmetric half-twist limit in radians
+
+	anchor     jointAnchor
+	pointMass  mat3
+	pointBias  Vec3
+	swingDir   Vec3
+	swingMass  float64
+	swingBias  float64
+	swingOn    bool
+	twistAxis  Vec3
+	twistMass  float64
+	twistBias  float64
+	twistSign  float64
+	solvable   bool
+	refReady   bool
+	accumPoint Vec3
+	accumSwing float64
+	accumTwist float64
+}
+
+func (c *ConeTwistConstraint) ensureReference() {
+	if c.refReady {
+		return
+	}
+	if c.AxisA.Len2() <= epsilon {
+		c.AxisA = Vec3{Y: 1}
+	}
+	if c.AxisB.Len2() <= epsilon {
+		c.AxisB = c.AxisA
+	}
+	c.AxisA = c.AxisA.Normalize()
+	c.AxisB = c.AxisB.Normalize()
+	if c.RefA.Len2() <= epsilon || c.RefB.Len2() <= epsilon {
+		refA, _ := orthonormalBasis(c.AxisA)
+		c.RefA = refA
+		world := refA
+		if c.BodyA != nil {
+			world = c.BodyA.Rotation.Rotate(refA)
+		}
+		if c.BodyB != nil {
+			c.RefB = c.BodyB.Rotation.Inverse().Rotate(world)
+		} else {
+			c.RefB = world
+		}
+	}
+	c.RefA = c.RefA.Normalize()
+	c.RefB = c.RefB.Normalize()
+	c.refReady = true
+}
+
+// SwingAngle returns the current swing angle between AxisA and AxisB, in
+// radians [0, pi].
+func (c *ConeTwistConstraint) SwingAngle() float64 {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return 0
+	}
+	c.ensureReference()
+	axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	axisB := c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+	return det.Atan2(axisA.Cross(axisB).Len(), axisA.Dot(axisB))
+}
+
+// TwistAngle returns the current signed twist angle about the cone axis, in
+// radians [-pi, pi].
+func (c *ConeTwistConstraint) TwistAngle() float64 {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return 0
+	}
+	c.ensureReference()
+	axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	axisB := c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+	return c.twistAngleForAxes(axisA, axisB)
+}
+
+func (c *ConeTwistConstraint) twistAngleForAxes(axisA, axisB Vec3) float64 {
+	qSwing := quatFromTo(axisA, axisB)
+	qNoSwing := qSwing.Conjugate().Mul(c.BodyB.Rotation).Normalize()
+	refA := c.BodyA.Rotation.Rotate(c.RefA)
+	refA = refA.Sub(axisA.Mul(axisA.Dot(refA)))
+	refB := qNoSwing.Rotate(c.RefB)
+	refB = refB.Sub(axisA.Mul(axisA.Dot(refB)))
+	if refA.Len2() <= epsilon || refB.Len2() <= epsilon {
+		return 0
+	}
+	refA = refA.Normalize()
+	refB = refB.Normalize()
+	return det.Atan2(axisA.Cross(refA).Dot(refB), refA.Dot(refB))
+}
+
+func (c *ConeTwistConstraint) swingActive() (float64, float64, bool) {
+	if c.SwingLimit1 < 0 || c.SwingLimit2 < 0 {
+		return 0, 0, false
+	}
+	if !c.SwingLimitEnabled && c.SwingLimit1 <= 0 && c.SwingLimit2 <= 0 {
+		return 0, 0, false
+	}
+	l1 := c.SwingLimit1
+	l2 := c.SwingLimit2
+	if l2 <= 0 {
+		l2 = l1
+	}
+	if l1 <= 0 && l2 > 0 {
+		l1 = l2
+	}
+	return l1, l2, true
+}
+
+func (c *ConeTwistConstraint) twistActive() (float64, bool) {
+	if c.TwistLimit < 0 {
+		return 0, false
+	}
+	if !c.TwistLimitEnabled && c.TwistLimit <= 0 {
+		return 0, false
+	}
+	return c.TwistLimit, true
+}
+
+func (c *ConeTwistConstraint) swingError(axisA, axisB Vec3) (Vec3, float64, bool) {
+	lim1, lim2, ok := c.swingActive()
+	if !ok {
+		return Vec3{}, 0, false
+	}
+	cross := axisA.Cross(axisB)
+	sinTheta := cross.Len()
+	cosTheta := axisA.Dot(axisB)
+	theta := det.Atan2(sinTheta, cosTheta)
+	if theta <= epsilon {
+		return Vec3{}, 0, false
+	}
+	var swingAxis Vec3
+	if sinTheta > epsilon {
+		swingAxis = cross.Div(sinTheta)
+	} else {
+		swingAxis = c.BodyA.Rotation.Rotate(c.RefA).Normalize()
+	}
+	if lim1 <= 1e-6 && lim2 <= 1e-6 {
+		return swingAxis.Neg(), theta, true
+	}
+	uA := c.BodyA.Rotation.Rotate(c.RefA).Normalize()
+	vA := axisA.Cross(uA).Normalize()
+	swingVec := swingAxis.Mul(theta)
+	thetaU := swingVec.Dot(uA)
+	thetaV := swingVec.Dot(vA)
+	l1 := maxFloat(lim1, 1e-6)
+	l2 := maxFloat(lim2, 1e-6)
+	eu := thetaU / l1
+	ev := thetaV / l2
+	ellipse2 := float64(eu*eu) + float64(ev*ev)
+	if ellipse2 <= 1 {
+		return Vec3{}, 0, false
+	}
+	e := math.Sqrt(ellipse2)
+	grad := uA.Mul(thetaU / float64(l1*l1)).Add(vA.Mul(thetaV / float64(l2*l2)))
+	gradNorm := grad.Normalize()
+	if gradNorm.Len2() <= epsilon {
+		gradNorm = swingAxis
+	}
+	err := swingVec.Mul(1 - 1/e).Dot(gradNorm)
+	if err <= 0 {
+		return Vec3{}, 0, false
+	}
+	return gradNorm.Neg(), err, true
+}
+
+func (c *ConeTwistConstraint) Prepare(dt float64) {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return
+	}
+	c.ensureReference()
+	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	c.solvable = (c.anchor.invMA + c.anchor.invMB) > 0
+	if !c.solvable {
+		return
+	}
+	pointMass, ok := linearEffectiveMassMatrix(c.anchor).inverse()
+	if !ok {
+		c.solvable = false
+		return
+	}
+	c.pointMass = pointMass
+	drift := c.anchor.worldB.Sub(c.anchor.worldA)
+	c.pointBias = Vec3{
+		X: biasFromError(drift.X, dt),
+		Y: biasFromError(drift.Y, dt),
+		Z: biasFromError(drift.Z, dt),
+	}
+
+	axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	axisB := c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+
+	c.swingOn = false
+	c.swingMass = 0
+	c.swingBias = 0
+	if dir, err, active := c.swingError(axisA, axisB); active {
+		k := angularEffectiveMass(dir, c.anchor.invIA, c.anchor.invIB)
+		if k > epsilon {
+			c.swingDir = dir
+			c.swingMass = 1 / k
+			c.swingBias = biasFromError(err, dt)
+			c.swingOn = true
+		}
+	}
+	if !c.swingOn {
+		c.accumSwing = 0
+	}
+
+	c.twistSign = 0
+	c.twistMass = 0
+	c.twistBias = 0
+	if lim, active := c.twistActive(); active {
+		c.twistAxis = axisA
+		k := angularEffectiveMass(axisA, c.anchor.invIA, c.anchor.invIB)
+		if k > epsilon {
+			c.twistMass = 1 / k
+			twist := c.twistAngleForAxes(axisA, axisB)
+			switch {
+			case twist < -lim:
+				c.twistSign = 1
+				c.twistBias = biasFromError(-lim-twist, dt)
+			case twist > lim:
+				c.twistSign = -1
+				c.twistBias = biasFromError(twist-lim, dt)
+			}
+		}
+	}
+	if c.twistSign == 0 {
+		c.accumTwist = 0
+	}
+
+	if c.accumPoint.Len2() > 0 {
+		applyJointImpulse(c.BodyA, c.BodyB, c.accumPoint, c.anchor.rA, c.anchor.rB)
+	}
+	var angular Vec3
+	if c.swingOn && c.accumSwing != 0 {
+		angular = angular.Add(c.swingDir.Mul(c.accumSwing))
+	}
+	if c.twistSign != 0 && c.accumTwist != 0 {
+		angular = angular.Add(c.twistAxis.Mul(c.accumTwist))
+	}
+	if angular.Len2() > 0 {
+		applyJointAngularImpulse(c.BodyA, c.BodyB, angular)
+	}
+}
+
+func (c *ConeTwistConstraint) SolveVelocity() {
+	if c == nil || !c.solvable {
+		return
+	}
+	if c.swingOn && c.swingMass > 0 {
+		relativeAngular := jointAngularVelocity(c.BodyB).Sub(jointAngularVelocity(c.BodyA))
+		speed := relativeAngular.Dot(c.swingDir)
+		lambda := float64(-(speed - c.swingBias) * c.swingMass)
+		old := c.accumSwing
+		next := old + lambda
+		if next < 0 {
+			next = 0
+		}
+		if delta := next - old; delta != 0 {
+			applyJointAngularImpulse(c.BodyA, c.BodyB, c.swingDir.Mul(delta))
+		}
+		c.accumSwing = next
+	}
+
+	if c.twistSign != 0 && c.twistMass > 0 {
+		relativeAngular := jointAngularVelocity(c.BodyB).Sub(jointAngularVelocity(c.BodyA))
+		speed := float64(relativeAngular.Dot(c.twistAxis) * c.twistSign)
+		lambda := float64(-(speed - c.twistBias) * c.twistMass)
+		old := float64(c.accumTwist * c.twistSign)
+		next := old + lambda
+		if next < 0 {
+			next = 0
+		}
+		if delta := next - old; delta != 0 {
+			applyJointAngularImpulse(c.BodyA, c.BodyB, c.twistAxis.Mul(float64(delta*c.twistSign)))
+		}
+		c.accumTwist = float64(next * c.twistSign)
+	}
+
+	vRel := relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB)
+	lambda := c.pointMass.mul(vRel.Add(c.pointBias).Neg())
+	c.accumPoint = c.accumPoint.Add(lambda)
+	applyJointImpulse(c.BodyA, c.BodyB, lambda, c.anchor.rA, c.anchor.rB)
+}
+
+func (c *ConeTwistConstraint) SolvePosition() {
+	if c == nil || c.BodyA == nil || c.BodyB == nil {
+		return
+	}
+	c.ensureReference()
+	invIA := inverseInertiaWorld(c.BodyA)
+	invIB := inverseInertiaWorld(c.BodyB)
+
+	axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	axisB := c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+	if dir, err, active := c.swingError(axisA, axisB); active && err > constraintAngSlop {
+		k := angularEffectiveMass(dir, invIA, invIB)
+		if k > epsilon {
+			corr := minFloat(err-constraintAngSlop, constraintMaxAngularCorr)
+			applyJointAngularPositionImpulse(c.BodyA, c.BodyB, dir.Mul(corr/k))
+			invIA = inverseInertiaWorld(c.BodyA)
+			invIB = inverseInertiaWorld(c.BodyB)
+			axisA = c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+			axisB = c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+		}
+	}
+
+	if lim, active := c.twistActive(); active {
+		k := angularEffectiveMass(axisA, invIA, invIB)
+		if k > epsilon {
+			twist := c.twistAngleForAxes(axisA, axisB)
+			var corr float64
+			if twist < -lim-constraintAngSlop {
+				corr = minFloat((-lim-twist)-constraintAngSlop, constraintMaxAngularCorr)
+			} else if twist > lim+constraintAngSlop {
+				corr = maxFloat((lim-twist)+constraintAngSlop, -constraintMaxAngularCorr)
+			}
+			if corr != 0 {
+				applyJointAngularPositionImpulse(c.BodyA, c.BodyB, axisA.Mul(corr/k))
+			}
+		}
+	}
+
+	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+}
 
 // angularEffectiveMass returns the inverse effective mass of an angular
 // constraint row about a unit axis.
@@ -730,6 +1510,65 @@ func (c *FixedConstraint) resetWarmStart() {
 	c.accumPoint = Vec3{}
 	c.accumAngular = Vec3{}
 	c.poseReady = false
+}
+
+func (c *PrismaticConstraint) captureState() ConstraintState {
+	return ConstraintState{
+		Kind:             "prismatic",
+		VecA:             c.accumAngular,
+		Angular2:         c.accumPerp,
+		Motor:            c.accumMotor,
+		Limit:            c.accumLimit,
+		PoseReady:        c.poseReady,
+		RelativeRotation: c.RelativeRotation,
+	}
+}
+
+func (c *PrismaticConstraint) restoreState(s ConstraintState) {
+	c.accumAngular = s.VecA
+	c.accumPerp = s.Angular2
+	c.accumMotor = s.Motor
+	c.accumLimit = s.Limit
+	c.poseReady = s.PoseReady
+	if s.PoseReady {
+		c.RelativeRotation = restoredRotation(s.RelativeRotation)
+	}
+}
+
+func (c *PrismaticConstraint) resetWarmStart() {
+	c.accumAngular = Vec3{}
+	c.accumPerp = [2]float64{}
+	c.accumMotor = 0
+	c.accumLimit = 0
+	c.poseReady = false
+}
+
+func (c *ConeTwistConstraint) captureState() ConstraintState {
+	return ConstraintState{
+		Kind:     "conetwist",
+		VecA:     c.accumPoint,
+		Scalar:   c.accumSwing,
+		Limit:    c.accumTwist,
+		RefReady: c.refReady,
+		RefA:     c.RefA,
+		RefB:     c.RefB,
+	}
+}
+
+func (c *ConeTwistConstraint) restoreState(s ConstraintState) {
+	c.accumPoint = s.VecA
+	c.accumSwing = s.Scalar
+	c.accumTwist = s.Limit
+	c.refReady = s.RefReady
+	c.RefA = s.RefA
+	c.RefB = s.RefB
+}
+
+func (c *ConeTwistConstraint) resetWarmStart() {
+	c.accumPoint = Vec3{}
+	c.accumSwing = 0
+	c.accumTwist = 0
+	c.refReady = false
 }
 
 // AddConstraint registers a constraint with the world. The constraint will

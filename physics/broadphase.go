@@ -25,6 +25,7 @@ type spatialEntry struct {
 
 	touchedBuild uint64
 	infinite     bool
+	treeLeaf     int32
 }
 
 // SpatialHash is a uniform-grid broadphase.
@@ -48,10 +49,13 @@ type SpatialHash struct {
 
 	entries  []spatialEntry
 	infinite []int32
+	dynLarge []int32
+	dynTree  dbvh
 
 	staticCells    map[cellKey][]int32
 	staticEntries  []spatialEntry
 	staticInfinite []int32
+	staticTree     dbvh
 	// staticSlot maps a collider's identity (the *Collider pointer itself,
 	// not collider.index) to its slot in staticEntries. The slot is stable
 	// for the collider's lifetime, which is what lets staticCells cache cell
@@ -128,11 +132,17 @@ func (s *SpatialHash) Rebuild(colliders []*Collider) {
 		}
 
 		index := int32(len(s.entries))
-		s.entries = append(s.entries, spatialEntry{collider: collider, aabb: aabb})
+		s.entries = append(s.entries, spatialEntry{collider: collider, aabb: aabb, treeLeaf: dbvhNull})
 
-		minCell, maxCell, ok := s.cellRange(aabb)
-		if !aabb.IsFinite() || !ok {
+		if !aabb.IsFinite() {
 			s.infinite = append(s.infinite, index)
+			continue
+		}
+		minCell, maxCell, ok := s.cellRange(aabb)
+		if !ok {
+			leaf := s.dynTree.insert(collider, index, aabb, 0)
+			s.entries[index].treeLeaf = leaf
+			s.dynLarge = append(s.dynLarge, index)
 			continue
 		}
 		for x := minCell.x; x <= maxCell.x; x++ {
@@ -175,6 +185,8 @@ func (s *SpatialHash) reset(colliderCount int) {
 	s.usedKeys = s.usedKeys[:0]
 	s.entries = s.entries[:0]
 	s.infinite = s.infinite[:0]
+	s.dynLarge = s.dynLarge[:0]
+	s.dynTree.reset()
 }
 
 // insert adds index to a cell. keys, when not nil, records each cell that
@@ -199,7 +211,7 @@ func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, build uint64) {
 	if !known {
 		slot = s.allocStaticSlot()
 		s.staticSlot[collider] = slot
-		s.staticEntries[slot] = spatialEntry{collider: collider, aabb: aabb, touchedBuild: build}
+		s.staticEntries[slot] = spatialEntry{collider: collider, aabb: aabb, touchedBuild: build, treeLeaf: dbvhNull}
 		s.insertStatic(slot, aabb)
 		return
 	}
@@ -224,18 +236,25 @@ func (s *SpatialHash) allocStaticSlot() int32 {
 		return slot
 	}
 	slot := int32(len(s.staticEntries))
-	s.staticEntries = append(s.staticEntries, spatialEntry{})
+	s.staticEntries = append(s.staticEntries, spatialEntry{treeLeaf: dbvhNull})
 	return slot
 }
 
 func (s *SpatialHash) insertStatic(slot int32, aabb AABB) {
-	minCell, maxCell, ok := s.cellRange(aabb)
-	if !aabb.IsFinite() || !ok {
+	if !aabb.IsFinite() {
 		s.staticEntries[slot].infinite = true
+		s.staticEntries[slot].treeLeaf = dbvhNull
 		s.staticInfinite = append(s.staticInfinite, slot)
 		return
 	}
+	minCell, maxCell, ok := s.cellRange(aabb)
+	if !ok {
+		s.staticEntries[slot].infinite = false
+		s.staticEntries[slot].treeLeaf = s.staticTree.insert(s.staticEntries[slot].collider, slot, aabb, 0)
+		return
+	}
 	s.staticEntries[slot].infinite = false
+	s.staticEntries[slot].treeLeaf = dbvhNull
 	for x := minCell.x; x <= maxCell.x; x++ {
 		for y := minCell.y; y <= maxCell.y; y++ {
 			for z := minCell.z; z <= maxCell.z; z++ {
@@ -249,6 +268,12 @@ func (s *SpatialHash) insertStatic(slot int32, aabb AABB) {
 func (s *SpatialHash) removeStatic(slot int32, aabb AABB, infinite bool) {
 	if infinite {
 		s.staticInfinite = removeInt32Value(s.staticInfinite, slot)
+		s.staticEntries[slot].infinite = false
+		return
+	}
+	if leaf := s.staticEntries[slot].treeLeaf; leaf != dbvhNull {
+		s.staticTree.remove(leaf)
+		s.staticEntries[slot].treeLeaf = dbvhNull
 		return
 	}
 	minCell, maxCell, ok := s.cellRange(aabb)
@@ -297,7 +322,7 @@ func (s *SpatialHash) pruneStatic(build uint64) {
 		}
 		s.removeStatic(slot, entry.aabb, entry.infinite)
 		delete(s.staticSlot, entry.collider)
-		*entry = spatialEntry{}
+		*entry = spatialEntry{treeLeaf: dbvhNull}
 		s.staticFree = append(s.staticFree, slot)
 	}
 }
@@ -359,6 +384,33 @@ func (s *SpatialHash) pairsFromGrid() []ColliderPair {
 				es := &s.staticEntries[slot]
 				s.appendCandidate(aID, ei.collider, ei.aabb, staticSideID(slot), es.collider, es.aabb)
 			}
+		}
+	}
+
+	if s.staticTree.count > 0 {
+		for other := range s.entries {
+			eo := &s.entries[other]
+			aID := dynamicSideID(int32(other))
+			s.staticTree.queryAABB(eo.aabb, func(node *dbvhNode) bool {
+				s.appendCandidate(aID, eo.collider, eo.aabb, staticSideID(node.slot), node.collider, node.tightAABB)
+				return true
+			})
+		}
+	}
+
+	for _, index := range s.dynLarge {
+		ei := &s.entries[index]
+		aID := dynamicSideID(index)
+		for other := range s.entries {
+			eo := &s.entries[other]
+			s.appendCandidate(aID, ei.collider, ei.aabb, dynamicSideID(int32(other)), eo.collider, eo.aabb)
+		}
+		for si := range s.staticEntries {
+			es := &s.staticEntries[si]
+			if es.collider == nil || es.treeLeaf != dbvhNull || es.infinite {
+				continue
+			}
+			s.appendCandidate(aID, ei.collider, ei.aabb, staticSideID(int32(si)), es.collider, es.aabb)
 		}
 	}
 
@@ -446,17 +498,17 @@ func (s *SpatialHash) appendCandidate(sideA uint32, a *Collider, aabbA AABB, sid
 // QueryAABB appends every collider whose cached bounds overlap box. Rebuild
 // must have run for the current step.
 func (s *SpatialHash) QueryAABB(box AABB, out []*Collider) []*Collider {
-	out = s.query(s.entries, s.cells, s.infinite, box, out)
-	return s.query(s.staticEntries, s.staticCells, s.staticInfinite, box, out)
+	out = s.query(s.entries, s.cells, s.infinite, &s.dynTree, box, out)
+	return s.query(s.staticEntries, s.staticCells, s.staticInfinite, &s.staticTree, box, out)
 }
 
 // QueryStaticAABB appends every immovable, non-trigger collider whose cached
 // bounds overlap box.
 func (s *SpatialHash) QueryStaticAABB(box AABB, out []*Collider) []*Collider {
-	return s.query(s.staticEntries, s.staticCells, s.staticInfinite, box, out)
+	return s.query(s.staticEntries, s.staticCells, s.staticInfinite, &s.staticTree, box, out)
 }
 
-func (s *SpatialHash) query(entries []spatialEntry, cells map[cellKey][]int32, unbounded []int32, box AABB, out []*Collider) []*Collider {
+func (s *SpatialHash) query(entries []spatialEntry, cells map[cellKey][]int32, unbounded []int32, tree *dbvh, box AABB, out []*Collider) []*Collider {
 	if s == nil || len(entries) == 0 {
 		return out
 	}
@@ -467,8 +519,9 @@ func (s *SpatialHash) query(entries []spatialEntry, cells map[cellKey][]int32, u
 	if !box.IsFinite() || !ok {
 		// The query box spans too many cells to walk. Fall back to a linear
 		// scan, which is still one pass instead of one pass per cell.
+		checkBounds := box.IsFinite()
 		for i := range entries {
-			out = s.take(entries, int32(i), generation, box, out, false)
+			out = s.take(entries, int32(i), generation, box, out, checkBounds)
 		}
 		return out
 	}
@@ -480,6 +533,12 @@ func (s *SpatialHash) query(entries []spatialEntry, cells map[cellKey][]int32, u
 				}
 			}
 		}
+	}
+	if tree != nil && tree.count > 0 {
+		tree.queryAABB(box, func(node *dbvhNode) bool {
+			out = s.take(entries, node.slot, generation, box, out, false)
+			return true
+		})
 	}
 	for _, index := range unbounded {
 		out = s.take(entries, index, generation, box, out, false)

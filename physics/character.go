@@ -167,6 +167,9 @@ type CharacterState struct {
 	JumpTimer float64 `json:"jumpTimer,omitempty"`
 	// Jumped reports a jump since the character last stood on the ground.
 	Jumped bool `json:"jumped,omitempty"`
+	// TotalHeight is the capsule height, in metres. Zero keeps the current
+	// height when restoring legacy snapshots.
+	TotalHeight float64 `json:"totalHeight,omitempty"`
 }
 
 // Character is a kinematic capsule controller. Create one with
@@ -407,6 +410,39 @@ func (c *Character) Radius() float64 { return c.radius }
 
 // TotalHeight returns the full capsule height.
 func (c *Character) TotalHeight() float64 { return float64(2 * c.footOffset) }
+
+// SetHeight resizes the character capsule to totalHeight while keeping its
+// foot position fixed. When growing taller (uncrouching), it sweeps the
+// current capsule upward to verify headroom; if blocked by a ceiling or other
+// solid geometry, the height is unchanged and SetHeight returns false.
+// Values smaller than 2*Radius are clamped to 2*Radius (a sphere).
+func (c *Character) SetHeight(totalHeight float64) bool {
+	if c == nil || c.world == nil || math.IsNaN(totalHeight) || math.IsInf(totalHeight, 0) || totalHeight <= 0 {
+		return false
+	}
+	h := math.Abs(totalHeight)
+	if h < 2*c.radius {
+		h = 2 * c.radius
+	}
+	oldHeight := c.TotalHeight()
+	if math.Abs(h-oldHeight) <= epsilon {
+		return true
+	}
+	newFootOffset := h * 0.5
+	if h > oldHeight {
+		expansion := h - oldHeight
+		if _, hit := c.cast(c.body.Position, c.up, expansion+c.skin, c.filter()); hit {
+			return false
+		}
+	}
+	c.footOffset = newFootOffset
+	c.shape = CapsuleShape(c.radius, h-2*c.radius)
+	c.body.Position = c.body.Position.Add(c.up.Mul(newFootOffset - float64(oldHeight*0.5)))
+	if c.collider != nil {
+		c.collider.Height = c.shape.Height
+	}
+	return true
+}
 
 // Position returns the capsule centre.
 func (c *Character) Position() Vec3 { return c.body.Position }
@@ -993,6 +1029,7 @@ func (c *Character) State() CharacterState {
 		AirTime:        c.airTime,
 		JumpTimer:      c.jumpTimer,
 		Jumped:         c.jumped,
+		TotalHeight:    c.TotalHeight(),
 	}
 	if c.ground != nil {
 		state.GroundCollider = c.ground.index
@@ -1038,4 +1075,15 @@ func (c *Character) applyState(state CharacterState, ground *Collider) {
 	c.airTime = state.AirTime
 	c.jumpTimer = state.JumpTimer
 	c.jumped = state.Jumped
+	if state.TotalHeight > 0 {
+		h := math.Abs(state.TotalHeight)
+		if h < 2*c.radius {
+			h = 2 * c.radius
+		}
+		c.footOffset = h * 0.5
+		c.shape = CapsuleShape(c.radius, h-2*c.radius)
+		if c.collider != nil {
+			c.collider.Height = c.shape.Height
+		}
+	}
 }

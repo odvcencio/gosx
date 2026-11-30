@@ -7,105 +7,101 @@ import (
 
 // Query candidates.
 //
-// A query asks the world which colliders a box reaches, then runs the exact
-// test on each. Two sources answer:
+// Queries (RaycastFiltered, ShapeCast, Overlap) traverse two deterministic
+// dynamic AABB trees (DBVHs): one for body-less colliders (static world
+// geometry and static triggers) and one for body-attached colliders (dynamic
+// and kinematic bodies). Non-finite colliders (such as infinite planes) live
+// in a tiny unbounded list.
 //
-//   - Body-less colliders, which is where level geometry lives, come from the
-//     broadphase's static grid. The step keeps that grid current, and a query
-//     rebuilds it only when colliders were added or removed since.
-//   - Every collider attached to a body comes from a list whose bounds are
-//     recomputed when the body's pose changed since the last query. A body
-//     moved by game code between steps (a kinematic platform, a character) is
-//     therefore always seen where it is now, not where the last step left it.
-//
-// Candidates are returned sorted by collider index, so every query result is
-// independent of the grid's internal order.
+// Body-attached colliders sync their poses lazily before each query via
+// fattened AABBs, so a body moved by game code between steps is always seen at
+// its current pose without a linear query scan over all movable colliders.
 
-// queryEntry caches one body-attached collider's world bounds for the body
-// pose they were computed at.
-type queryEntry struct {
+type staticQueryEntry struct {
+	collider *Collider
+	aabb     AABB
+	leaf     int32
+}
+
+type movableQueryEntry struct {
 	collider *Collider
 	position Vec3
 	rotation Quat
-	bounds   AABB
-	valid    bool
+	height   float64
+	leaf     int32
 }
 
-// currentBounds returns the entry's bounds, recomputing them when the body
-// moved.
-func (e *queryEntry) currentBounds() AABB {
-	body := e.collider.Body
-	if body == nil {
-		return e.collider.AABB()
-	}
-	if e.valid && body.Position == e.position && body.Rotation == e.rotation {
-		return e.bounds
-	}
-	e.bounds = e.collider.AABB()
-	e.position = body.Position
-	e.rotation = body.Rotation
-	e.valid = true
-	return e.bounds
-}
-
-// gridQueryCollider reports whether a query reads the collider from the static
-// grid: body-less and solid, which is exactly what the grid holds and what no
-// step ever moves.
-func gridQueryCollider(c *Collider) bool {
-	return c.Body == nil && !c.IsTrigger
-}
-
-// prepareQueries brings the query sources up to date with the collider set.
+// prepareQueries brings the query DBVHs up to date with the collider set and
+// current body poses.
 func (w *World) prepareQueries() {
-	if w.queryVersion != w.colliderVersion || w.broadphase.Built() == 0 {
-		w.broadphase.Rebuild(w.colliders)
+	if w.queryVersion != w.colliderVersion || !w.queryTreesReady {
+		w.rebuildQueryTrees()
 		w.queryVersion = w.colliderVersion
-		w.queryBuilt = 0
-	}
-	if w.queryBuilt == w.broadphase.Built() {
+		w.queryBuilt = w.broadphase.Built()
+		w.queryTreesReady = true
 		return
 	}
-	// Once per step: re-list the body-attached colliders. Their cached bounds
-	// are dropped too, which also picks up a collider resized in place.
-	clear(w.queryMovable)
-	w.queryMovable = w.queryMovable[:0]
-	for _, collider := range w.colliders {
-		if collider == nil || gridQueryCollider(collider) {
+	if w.queryBuilt != w.broadphase.Built() {
+		for i := range w.staticTracked {
+			e := &w.staticTracked[i]
+			aabb := e.collider.AABB()
+			if aabb != e.aabb {
+				e.aabb = aabb
+				w.staticQueryTree.move(e.leaf, aabb, 0)
+			}
+		}
+		w.queryBuilt = w.broadphase.Built()
+	}
+	for i := range w.movableTracked {
+		e := &w.movableTracked[i]
+		body := e.collider.Body
+		if body.Position == e.position && body.Rotation == e.rotation && e.collider.Height == e.height {
 			continue
 		}
-		w.queryMovable = append(w.queryMovable, queryEntry{collider: collider})
+		e.position = body.Position
+		e.rotation = body.Rotation
+		e.height = e.collider.Height
+		w.movableQueryTree.move(e.leaf, e.collider.AABB(), dbvhFatMargin)
 	}
-	w.queryBuilt = w.broadphase.Built()
 }
 
-// gatherQuery returns every collider the filter accepts whose bounds overlap
-// box, sorted by collider index. The slice is world scratch, reused by the
-// next query.
-func (w *World) gatherQuery(box AABB, filter *QueryFilter) []*Collider {
-	w.prepareQueries()
-	out := w.broadphase.QueryStaticAABB(box, w.queryOut[:0])
-	kept := out[:0]
-	for _, collider := range out {
-		// The static grid also holds solid colliders on static and kinematic
-		// bodies. The pose-tracked list owns those.
-		if gridQueryCollider(collider) && filter.accepts(collider) {
-			kept = append(kept, collider)
-		}
-	}
-	out = kept
-	for i := range w.queryMovable {
-		entry := &w.queryMovable[i]
-		if !filter.accepts(entry.collider) {
+func (w *World) rebuildQueryTrees() {
+	w.staticQueryTree.reset()
+	w.movableQueryTree.reset()
+	clear(w.staticTracked)
+	w.staticTracked = w.staticTracked[:0]
+	clear(w.movableTracked)
+	w.movableTracked = w.movableTracked[:0]
+	clear(w.unboundedQuery)
+	w.unboundedQuery = w.unboundedQuery[:0]
+
+	for _, collider := range w.colliders {
+		if collider == nil {
 			continue
 		}
-		if bounds := entry.currentBounds(); bounds.IsFinite() && !bounds.Overlaps(box) {
+		aabb := collider.AABB()
+		if !aabb.IsFinite() {
+			w.unboundedQuery = append(w.unboundedQuery, collider)
 			continue
 		}
-		out = append(out, entry.collider)
+		if collider.Body == nil {
+			leaf := w.staticQueryTree.insert(collider, int32(len(w.staticTracked)), aabb, 0)
+			w.staticTracked = append(w.staticTracked, staticQueryEntry{
+				collider: collider,
+				aabb:     aabb,
+				leaf:     leaf,
+			})
+			continue
+		}
+		leaf := w.movableQueryTree.insert(collider, int32(len(w.movableTracked)), aabb, dbvhFatMargin)
+		w.movableTracked = append(w.movableTracked, movableQueryEntry{
+			collider: collider,
+			position: collider.Body.Position,
+			rotation: collider.Body.Rotation,
+			height:   collider.Height,
+			leaf:     leaf,
+		})
 	}
-	slices.SortFunc(out, compareColliderIndex)
-	w.queryOut = out
-	return out
 }
 
 func compareColliderIndex(a, b *Collider) int {
@@ -123,25 +119,87 @@ func (w *World) RaycastFiltered(ray Ray, maxDistance float64, filter QueryFilter
 	if direction.Len2() <= epsilon {
 		return RaycastHit{}, false
 	}
+	w.prepareQueries()
 	limit := raycastMaxDistance(maxDistance)
-	box := AABB{
-		Min: Vec3{X: math.Inf(-1), Y: math.Inf(-1), Z: math.Inf(-1)},
-		Max: Vec3{X: math.Inf(1), Y: math.Inf(1), Z: math.Inf(1)},
-	}
-	if !math.IsInf(limit, 1) {
-		end := ray.Origin.Add(direction.Mul(limit))
-		box = AABB{Min: ray.Origin.Min(end), Max: ray.Origin.Max(end)}.Expand(epsilon)
-	}
+	rq := makeRayQueryParams(ray.Origin, direction)
+
 	best := RaycastHit{Distance: math.Inf(1)}
+	minDist := math.Inf(1)
 	found := false
-	for _, collider := range w.gatherQuery(box, &filter) {
-		hit, ok := collider.Raycast(ray, limit)
-		if !ok {
-			continue
+	var tieBuf [8]RaycastHit
+	ties := tieBuf[:0]
+
+	searchLimit := func() float64 {
+		if !found {
+			return limit
 		}
-		if !found || hit.Distance < best.Distance-epsilon {
+		tight := minDist + epsilon
+		if math.IsInf(limit, 1) || tight < limit {
+			return tight
+		}
+		return limit
+	}
+
+	record := func(hit RaycastHit) {
+		if !found {
+			minDist = hit.Distance
 			best = hit
 			found = true
+			return
+		}
+		if hit.Distance < minDist-epsilon {
+			minDist = hit.Distance
+			best = hit
+			ties = ties[:0]
+			return
+		}
+		if hit.Distance <= minDist+epsilon {
+			if len(ties) == 0 {
+				ties = append(ties, best)
+			}
+			ties = append(ties, hit)
+			if hit.Distance < minDist {
+				minDist = hit.Distance
+			}
+		}
+	}
+
+	for _, c := range w.unboundedQuery {
+		if !filter.accepts(c) {
+			continue
+		}
+		if hit, ok := c.Raycast(ray, searchLimit()); ok {
+			record(hit)
+		}
+	}
+
+	visit := func(node *dbvhNode, curLimit float64) float64 {
+		if !filter.accepts(node.collider) {
+			return curLimit
+		}
+		if hit, ok := node.collider.Raycast(ray, curLimit); ok {
+			record(hit)
+			return searchLimit()
+		}
+		return curLimit
+	}
+	w.staticQueryTree.queryRay(rq, searchLimit(), visit)
+	w.movableQueryTree.queryRay(rq, searchLimit(), visit)
+
+	if len(ties) > 0 {
+		bestIdx := 0
+		picked := false
+		for i := range ties {
+			h := ties[i]
+			if h.Distance > minDist+epsilon {
+				continue
+			}
+			idx := colliderIndex(h.Collider)
+			if !picked || idx < bestIdx {
+				best = h
+				bestIdx = idx
+				picked = true
+			}
 		}
 	}
 	return best, found
@@ -192,11 +250,24 @@ func (w *World) Overlap(shape QueryShape, center Vec3, rotation Quat, filter Que
 	if !prepareOverlap(q, shape, center, rotation) {
 		return out
 	}
+	w.prepareQueries()
 	q.tris, q.contacts, q.probe = &w.queryTris, &w.queryContacts, &w.queryProbe
-	for _, collider := range w.gatherQuery(q.bounds, &filter) {
-		if overlapCollider(collider, q) {
+	startLen := len(out)
+	for _, collider := range w.unboundedQuery {
+		if filter.accepts(collider) && overlapCollider(collider, q) {
 			out = append(out, collider)
 		}
+	}
+	visit := func(node *dbvhNode) bool {
+		if filter.accepts(node.collider) && overlapCollider(node.collider, q) {
+			out = append(out, node.collider)
+		}
+		return true
+	}
+	w.staticQueryTree.queryAABB(q.bounds, visit)
+	w.movableQueryTree.queryAABB(q.bounds, visit)
+	if len(out)-startLen > 1 {
+		slices.SortFunc(out[startLen:], compareColliderIndex)
 	}
 	return out
 }

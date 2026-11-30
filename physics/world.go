@@ -71,8 +71,9 @@ type World struct {
 	contactCache map[contactCacheKey]*cachedManifold
 	// cachePool recycles a *cachedManifold whose contact broke, so a new
 	// contact elsewhere reuses the allocation instead of making one.
-	cachePool   []*cachedManifold
-	constraints []Constraint
+	cachePool         []*cachedManifold
+	binaryContactKeys []contactCacheKey
+	constraints       []Constraint
 
 	// solveState mirrors contacts one to one and holds the per-step solver
 	// scratch. The backing array is reused, so a step allocates nothing here.
@@ -93,13 +94,17 @@ type World struct {
 	sweepTargets []*Collider
 
 	// colliderVersion counts collider additions and removals. Queries compare
-	// it with queryVersion to know when the static grid needs a rebuild
-	// before it can answer.
-	colliderVersion uint64
-	queryVersion    uint64
-	// queryBuilt is the broadphase build count queryMovable was listed at.
-	queryBuilt   uint64
-	queryMovable []queryEntry
+	// it with queryVersion to know when the query DBVHs need a rebuild
+	// before answering.
+	colliderVersion  uint64
+	queryVersion     uint64
+	queryBuilt       uint64
+	queryTreesReady  bool
+	staticQueryTree  dbvh
+	movableQueryTree dbvh
+	staticTracked    []staticQueryEntry
+	movableTracked   []movableQueryEntry
+	unboundedQuery   []*Collider
 	// Query scratch. One query runs at a time, so these are shared.
 	queryOut       []*Collider
 	queryTris      []int
@@ -438,9 +443,11 @@ func (w *World) solveContactsAndConstraints(dt float64) {
 		}
 	}
 	w.solveContactPositions(dt)
-	for _, c := range w.constraints {
-		if c != nil {
-			c.SolvePosition()
+	for iter := 0; iter < positionIterations; iter++ {
+		for _, c := range w.constraints {
+			if c != nil {
+				c.SolvePosition()
+			}
 		}
 	}
 }
@@ -671,8 +678,26 @@ func (w *World) integrateVelocities(dt float64) {
 		if w.continuousCollision && bodyNeedsSweep(body, displacement) {
 			w.ensureBroadphase()
 			if hit, ok := w.sweepBody(body, displacement); ok {
-				body.Position = body.Position.Add(displacement.Normalize().Mul(maxFloat(0, hit.Distance-ccdSlop)))
+				totalDist := displacement.Len()
+				travel := maxFloat(0, hit.Distance-ccdSlop)
+				if totalDist > epsilon {
+					body.Position = body.Position.Add(displacement.Div(totalDist).Mul(travel))
+				}
 				resolveCCDVelocity(body, hit)
+				remFrac := 1 - travel/maxFloat(totalDist, epsilon)
+				if remFrac > 1e-6 && body.Velocity.Len2() > epsilon {
+					remDisp := body.Velocity.Mul(float64(dt * remFrac))
+					if hit2, ok2 := w.sweepBody(body, remDisp); ok2 {
+						remDist := remDisp.Len()
+						travel2 := maxFloat(0, hit2.Distance-ccdSlop)
+						if remDist > epsilon {
+							body.Position = body.Position.Add(remDisp.Div(remDist).Mul(travel2))
+						}
+						resolveCCDVelocity(body, hit2)
+					} else {
+						body.Position = body.Position.Add(remDisp)
+					}
+				}
 				swept = true
 			}
 		}

@@ -32,7 +32,7 @@ func bodyNeedsSweep(body *RigidBody, displacement Vec3) bool {
 	}
 	largest := 0.0
 	for _, collider := range body.colliders {
-		radius, ok := movingSweepRadius(collider)
+		radius, ok := movingMinSweepRadius(collider)
 		if !ok || collider.IsTrigger {
 			continue
 		}
@@ -47,8 +47,8 @@ func bodyNeedsSweep(body *RigidBody, displacement Vec3) bool {
 	return travel2 > threshold*threshold
 }
 
-// sweepBody finds the nearest static collider that the body's swept volume
-// reaches this step.
+// sweepBody finds the nearest static or kinematic collider that the body's
+// swept volume reaches this step.
 //
 // Candidates come from the broadphase's static cell map, which holds only
 // immovable, non-trigger colliders. That keeps the per-body cost proportional
@@ -63,23 +63,19 @@ func (w *World) sweepBody(body *RigidBody, displacement Vec3) (ccdHit, bool) {
 	best := ccdHit{Distance: math.Inf(1)}
 	found := false
 	for _, moving := range body.colliders {
-		if moving == nil || moving.IsTrigger {
+		if moving == nil || moving.IsTrigger || moving.invalid != nil {
 			continue
 		}
-		origin := moving.WorldCenter()
-		radius, ok := movingSweepRadius(moving)
-		if !ok {
+		if !isSweptMover(moving) {
 			continue
 		}
-		w.sweepTargets = w.broadphase.QueryStaticAABB(
-			sweptSphereBounds(origin, radius, direction, distance),
-			w.sweepTargets[:0],
-		)
+		sweepBox := sweptColliderBounds(moving, displacement)
+		w.sweepTargets = w.broadphase.QueryStaticAABB(sweepBox, w.sweepTargets[:0])
 		for _, target := range w.sweepTargets {
-			if target == moving || target.Body == body || !collidersInteract(moving, target) {
+			if target == moving || target.Body == body || target.invalid != nil || !collidersInteract(moving, target) {
 				continue
 			}
-			hit, ok := sweepSphereLikeCollider(origin, radius, direction, distance, target)
+			hit, ok := sweepColliderAgainstTarget(moving, displacement, direction, distance, sweepBox, target, &w.queryTris)
 			if !ok {
 				continue
 			}
@@ -119,6 +115,49 @@ func staticCollider(c *Collider) bool {
 	return c.Body == nil || !c.Body.IsDynamic()
 }
 
+func isSweptMover(c *Collider) bool {
+	if c == nil || c.invalid != nil {
+		return false
+	}
+	switch c.Shape {
+	case ShapeSphere, ShapeCapsule, ShapeBox, ShapeConvexHull:
+		return true
+	default:
+		return false
+	}
+}
+
+func movingMinSweepRadius(c *Collider) (float64, bool) {
+	if c == nil || c.invalid != nil {
+		return 0, false
+	}
+	switch c.Shape {
+	case ShapeSphere:
+		return math.Abs(c.Radius), true
+	case ShapeCapsule:
+		return math.Abs(c.Radius) + math.Abs(c.Height)*0.5, true
+	case ShapeBox:
+		half := c.halfExtents()
+		r := minFloat(half.X, minFloat(half.Y, half.Z))
+		return r, r > 0
+	case ShapeConvexHull:
+		half := c.localBounds.Size().Mul(0.5)
+		r := minFloat(half.X, minFloat(half.Y, half.Z))
+		if r <= 0 {
+			r = c.BoundingRadius()
+		}
+		return r, r > 0
+	default:
+		return 0, false
+	}
+}
+
+func sweptColliderBounds(c *Collider, displacement Vec3) AABB {
+	start := c.AABB()
+	end := AABB{Min: start.Min.Add(displacement), Max: start.Max.Add(displacement)}
+	return start.Union(end).Expand(ccdSlop)
+}
+
 func movingSweepRadius(c *Collider) (float64, bool) {
 	if c == nil {
 		return 0, false
@@ -133,6 +172,36 @@ func movingSweepRadius(c *Collider) (float64, bool) {
 	}
 }
 
+func sweepColliderAgainstTarget(moving *Collider, displacement, direction Vec3, maxDistance float64, sweepBox AABB, target *Collider, tris *[]int) (ccdHit, bool) {
+	if moving == nil || target == nil || direction.Len2() <= epsilon {
+		return ccdHit{}, false
+	}
+	if moving.Shape == ShapeSphere {
+		origin := moving.WorldCenter()
+		radius := math.Abs(moving.Radius)
+		switch target.Shape {
+		case ShapePlane:
+			return sweepSpherePlane(origin, radius, direction, maxDistance, target)
+		case ShapeSphere:
+			return sweepSphereSphere(origin, radius, direction, maxDistance, target)
+		case ShapeBox:
+			return sweepSphereBox(origin, radius, direction, maxDistance, target)
+		}
+	}
+	switch target.Shape {
+	case ShapePlane:
+		return sweepCorePlane(moving, direction, maxDistance, target)
+	case ShapeSphere, ShapeBox, ShapeCapsule, ShapeCylinder, ShapeCone, ShapeConvexHull:
+		return sweepConvexTarget(moving, displacement, direction, maxDistance, target)
+	case ShapeTriangleMesh:
+		return sweepConvexMesh(moving, displacement, direction, maxDistance, sweepBox, target, tris)
+	case ShapeHeightfield:
+		return sweepConvexHeightfield(moving, displacement, direction, maxDistance, target)
+	default:
+		return ccdHit{}, false
+	}
+}
+
 func sweepSphereLikeCollider(origin Vec3, radius float64, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
 	if target == nil || direction.Len2() <= epsilon {
 		return ccdHit{}, false
@@ -144,9 +213,215 @@ func sweepSphereLikeCollider(origin Vec3, radius float64, direction Vec3, maxDis
 		return sweepSphereSphere(origin, radius, direction, maxDistance, target)
 	case ShapeBox:
 		return sweepSphereBox(origin, radius, direction, maxDistance, target)
+	case ShapeCapsule, ShapeCylinder, ShapeCone, ShapeConvexHull:
+		probe := Collider{Shape: ShapeSphere, Offset: origin, Radius: radius, Rotation: IdentityQuat()}
+		return sweepConvexTarget(&probe, direction.Mul(maxDistance), direction, maxDistance, target)
+	case ShapeTriangleMesh:
+		probe := Collider{Shape: ShapeSphere, Offset: origin, Radius: radius, Rotation: IdentityQuat()}
+		disp := direction.Mul(maxDistance)
+		var tris [meshCandidateBuffer]int
+		buf := tris[:0]
+		return sweepConvexMesh(&probe, disp, direction, maxDistance, sweptSphereBounds(origin, radius, direction, maxDistance), target, &buf)
+	case ShapeHeightfield:
+		probe := Collider{Shape: ShapeSphere, Offset: origin, Radius: radius, Rotation: IdentityQuat()}
+		return sweepConvexHeightfield(&probe, direction.Mul(maxDistance), direction, maxDistance, target)
 	default:
 		return ccdHit{}, false
 	}
+}
+
+func sweepCorePlane(moving *Collider, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
+	core, margin, ok := targetCore(moving)
+	if !ok {
+		return ccdHit{}, false
+	}
+	normal, planeDistance := target.Plane()
+	deepest := core.support(normal.Neg())
+	signed := normal.Dot(deepest) - planeDistance
+	if signed <= margin {
+		return ccdHit{}, false
+	}
+	denom := normal.Dot(direction)
+	if denom >= -epsilon {
+		return ccdHit{}, false
+	}
+	distance := (margin - signed) / denom
+	if distance <= 0 || distance > maxDistance {
+		return ccdHit{}, false
+	}
+	return ccdHit{Collider: target, Normal: normal, Distance: distance}, true
+}
+
+func sweepConvexTarget(moving *Collider, displacement, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
+	mCore, mMargin, okM := targetCore(moving)
+	tCore, tMargin, okT := targetCore(target)
+	if !okM || !okT {
+		return ccdHit{}, false
+	}
+	res, ok := gjkCast(&mCore, &tCore, mMargin+tMargin, displacement, 1.0)
+	if !ok || res.lambda <= 0 {
+		return ccdHit{}, false
+	}
+	normal := res.normal.Normalize()
+	if normal.Len2() <= epsilon || normal.Dot(direction) >= -epsilon {
+		return ccdHit{}, false
+	}
+	dist := float64(res.lambda * maxDistance)
+	if dist <= 0 || dist > maxDistance {
+		return ccdHit{}, false
+	}
+	return ccdHit{Collider: target, Normal: normal, Distance: dist}, true
+}
+
+func sweepConvexMesh(moving *Collider, displacement, direction Vec3, maxDistance float64, sweepBox AABB, target *Collider, tris *[]int) (ccdHit, bool) {
+	mesh := target.mesh
+	if mesh == nil {
+		return ccdHit{}, false
+	}
+	mCore, mMargin, ok := targetCore(moving)
+	if !ok {
+		return ccdHit{}, false
+	}
+	center := target.WorldCenter()
+	rotation := target.WorldRotation()
+	basis := mat3FromQuat(rotation)
+
+	localCore := mCore
+	localCore.center = basis.mulT(mCore.center.Sub(center))
+	localCore.basis = mat3FromQuat(rotation.Conjugate().Mul(moving.WorldRotation()))
+	localDisp := basis.mulT(displacement)
+	localDir := basis.mulT(direction)
+
+	*tris = mesh.queryAABB(target.localAABBFromWorld(sweepBox), (*tris)[:0])
+	bestLambda := math.Inf(1)
+	var bestNormal Vec3
+	found := false
+	limit := 1.0
+	for _, index := range *tris {
+		tri := mesh.tris[index]
+		shape := triangleShape(tri.a, tri.b, tri.c)
+		res, ok := gjkCast(&localCore, &shape, mMargin, localDisp, limit)
+		if !ok || res.lambda <= 0 {
+			continue
+		}
+		normal := filterMeshContactNormal(tri, res.pointB, res.normal).Normalize()
+		if normal.Len2() <= epsilon || normal.Dot(localDir) >= -epsilon {
+			continue
+		}
+		if !found || res.lambda < bestLambda {
+			bestLambda = res.lambda
+			bestNormal = normal
+			found = true
+			limit = res.lambda
+		}
+	}
+	if !found {
+		return ccdHit{}, false
+	}
+	worldNormal := basis.mul(bestNormal).Normalize()
+	if worldNormal.Len2() <= epsilon {
+		worldNormal = direction.Neg()
+	}
+	return ccdHit{
+		Collider: target,
+		Normal:   worldNormal,
+		Distance: float64(bestLambda * maxDistance),
+	}, true
+}
+
+func sweepConvexHeightfield(moving *Collider, displacement, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
+	h := target.heightfield
+	if h == nil {
+		return ccdHit{}, false
+	}
+	mCore, mMargin, ok := targetCore(moving)
+	if !ok {
+		return ccdHit{}, false
+	}
+	center := target.WorldCenter()
+	rotation := target.WorldRotation()
+	basis := mat3FromQuat(rotation)
+
+	localCore := mCore
+	localCore.center = basis.mulT(mCore.center.Sub(center))
+	localCore.basis = mat3FromQuat(rotation.Conjugate().Mul(moving.WorldRotation()))
+	localDisp := basis.mulT(displacement)
+	localDir := basis.mulT(direction)
+
+	localStartBox := target.localAABBFromWorld(moving.AABB())
+	dx := math.Abs(localDisp.X) / h.cellX
+	dz := math.Abs(localDisp.Z) / h.cellZ
+	steps := int(math.Ceil(maxFloat(dx, dz) / 8))
+	if steps < 1 {
+		steps = 1
+	}
+	if steps > 256 {
+		steps = 256
+	}
+
+	bestLambda := math.Inf(1)
+	var bestNormal Vec3
+	found := false
+	limit := 1.0
+
+	for s := 0; s < steps; s++ {
+		t0 := float64(s) / float64(steps)
+		t1 := float64(s+1) / float64(steps)
+		if found && bestLambda <= t0 {
+			break
+		}
+		d0 := localDisp.Mul(t0)
+		d1 := localDisp.Mul(t1)
+		subStart := AABB{Min: localStartBox.Min.Add(d0), Max: localStartBox.Max.Add(d0)}
+		subEnd := AABB{Min: localStartBox.Min.Add(d1), Max: localStartBox.Max.Add(d1)}
+		subBox := subStart.Union(subEnd).Expand(ccdSlop)
+		i0, i1, j0, j1, ok := h.cellRange(subBox.Min.X, subBox.Max.X, subBox.Min.Z, subBox.Max.Z)
+		if !ok {
+			continue
+		}
+		for j := j0; j <= j1; j++ {
+			for i := i0; i <= i1; i++ {
+				low := math.Min(math.Min(h.height(i, j), h.height(i+1, j)), math.Min(h.height(i, j+1), h.height(i+1, j+1)))
+				high := math.Max(math.Max(h.height(i, j), h.height(i+1, j)), math.Max(h.height(i, j+1), h.height(i+1, j+1)))
+				if high < subBox.Min.Y || low > subBox.Max.Y {
+					continue
+				}
+				for part := 0; part < 2; part++ {
+					tri := h.triangle(i, j, part)
+					if tri.normal.Len2() == 0 || !tri.bounds().Overlaps(subBox) {
+						continue
+					}
+					shape := triangleShape(tri.a, tri.b, tri.c)
+					res, hit := gjkCast(&localCore, &shape, mMargin, localDisp, limit)
+					if !hit || res.lambda <= 0 {
+						continue
+					}
+					normal := filterMeshContactNormal(tri, res.pointB, res.normal).Normalize()
+					if normal.Len2() <= epsilon || normal.Dot(localDir) >= -epsilon {
+						continue
+					}
+					if !found || res.lambda < bestLambda {
+						bestLambda = res.lambda
+						bestNormal = normal
+						found = true
+						limit = res.lambda
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		return ccdHit{}, false
+	}
+	worldNormal := basis.mul(bestNormal).Normalize()
+	if worldNormal.Len2() <= epsilon {
+		worldNormal = direction.Neg()
+	}
+	return ccdHit{
+		Collider: target,
+		Normal:   worldNormal,
+		Distance: float64(bestLambda * maxDistance),
+	}, true
 }
 
 func sweepSpherePlane(origin Vec3, radius float64, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
