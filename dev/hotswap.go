@@ -55,6 +55,10 @@ func (s *Server) emitChange(paths []string) {
 		s.emitSelena(paths)
 		return
 	}
+	if s.ElioChange != nil && isElioChange(paths) && !s.isQuarantined() {
+		s.emitElio(paths)
+		return
+	}
 	if isCSSChange(paths) && !s.isQuarantined() {
 		s.emitCSS(paths)
 		return

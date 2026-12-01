@@ -127,13 +127,19 @@ func TestSelenaSwapScriptSupportsModelsInstancedPointsAndPostEffects(t *testing.
 		"kind:8",
 		"kind:9",
 		"kind:10",
+		"kind:11",
 		"patchEntryMaterial",
+		"patchComputeParticleMaterial",
 		"postFXMaxPixels",
-		"computeParticles:state.computeParticles",
+		"computeParticles:nextCp",
+		"instancedGLBMeshes:nextGLB",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("selenaSwapScript missing %q", want)
 		}
+	}
+	if strings.Contains(out, "window.location.reload()") && strings.Contains(out[strings.Index(out, "data-gosx-dev-selena"):], "window.location.reload()") {
+		t.Fatal("selenaSwapScript must not call window.location.reload()")
 	}
 }
 
