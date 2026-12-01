@@ -181,6 +181,7 @@ const TEXTURED_PNG = texturedFixture.quadrantPNG(MUTATION === 'texture-white');
 const TEXTURED_PNG_SHA256 = require('crypto').createHash('sha256').update(TEXTURED_PNG).digest('hex');
 const textureBlobSessions = new Map();
 const workerBlobSessions = new Map();
+const pendingBlobRequests = [];
 
 const affinePick = require('./scene3d-affine-pick-geometry.cjs');
 // The parent matrix, camera and canvas size come from the helper, the single
@@ -460,9 +461,12 @@ function inspectNetworkRequest(rawURL, method) {
     return;
   }
   if (parsed.protocol === 'about:' || parsed.protocol === 'data:') return;
-  if (parsed.protocol === 'blob:' && method === 'GET' && parsed.origin === BASE &&
-      (textureBlobSessions.get(rawURL) === activeSessionId ||
-       workerBlobSessions.get(rawURL) === activeSessionId)) return;
+  if (parsed.protocol === 'blob:' && method === 'GET' && parsed.origin === BASE) {
+    if (textureBlobSessions.get(rawURL) === activeSessionId ||
+        workerBlobSessions.get(rawURL) === activeSessionId) return;
+    pendingBlobRequests.push({ url: rawURL, method, sessionId: activeSessionId });
+    return;
+  }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     networkFail(String(method || 'GET') + ' unsupported URL ' + rawURL);
     return;
@@ -518,6 +522,9 @@ function dispatch(raw) {
       if (receipt && receipt.type === 'application/javascript' && Number(receipt.size) > 0 &&
           typeof receipt.url === 'string' && receipt.url.startsWith('blob:' + BASE + '/')) {
         workerBlobSessions.set(receipt.url, m.sessionId);
+        for (const [reqId, req] of networkRequests.entries()) {
+          if (req && req.url === receipt.url) networkRequests.delete(reqId);
+        }
       } else networkFail('invalid worker blob registration');
     }
     if (m.method === 'Runtime.consoleAPICalled' && m.params && m.params.args) {
@@ -532,8 +539,8 @@ function dispatch(raw) {
     if (m.method === 'Network.requestWillBeSent' && m.params && m.params.request) {
       var reqUrl = m.params.request.url;
       inspectNetworkRequest(reqUrl, m.params.request.method);
-      if (!(typeof reqUrl === 'string' && reqUrl.startsWith('blob:') &&
-            workerBlobSessions.get(reqUrl) === m.sessionId)) {
+      if (!(typeof workerBlobSessions !== 'undefined' && typeof reqUrl === 'string' &&
+            reqUrl.startsWith('blob:') && workerBlobSessions.get(reqUrl) === m.sessionId)) {
         networkRequests.set(m.params.requestId, {
           method: m.params.request.method, url: reqUrl, caseName: activeCaseName,
         });
@@ -1856,17 +1863,38 @@ async function pollClock(send, label) {
   }
 }
 
+function reconcilePendingBlobs(sessionId) {
+  for (let i = pendingBlobRequests.length - 1; i >= 0; i -= 1) {
+    const entry = pendingBlobRequests[i];
+    if (entry.sessionId !== sessionId) continue;
+    pendingBlobRequests.splice(i, 1);
+    if (textureBlobSessions.get(entry.url) === sessionId ||
+        workerBlobSessions.get(entry.url) === sessionId) continue;
+    networkFail(String(entry.method || 'GET') + ' unsupported URL ' + entry.url);
+  }
+}
+
 async function waitForNetworkIdle(label) {
   const deadline = Date.now() + 10000;
   let idleSince = 0;
   for (;;) {
+    for (const [reqId, req] of networkRequests.entries()) {
+      if (req && typeof req.url === 'string' && req.url.startsWith('blob:') &&
+          workerBlobSessions.get(req.url) === activeSessionId) {
+        networkRequests.delete(reqId);
+      }
+    }
     if (networkRequests.size === 0) {
       if (idleSince === 0) idleSince = Date.now();
-      if (Date.now() - idleSince >= 100) return;
+      if (Date.now() - idleSince >= 100) {
+        reconcilePendingBlobs(activeSessionId);
+        return;
+      }
     } else {
       idleSince = 0;
     }
     if (Date.now() > deadline) {
+      reconcilePendingBlobs(activeSessionId);
       fail('[' + label + '] network did not become idle: ' +
         JSON.stringify(Array.from(networkRequests.values())));
       return;
@@ -2707,6 +2735,7 @@ const watchdog = setTimeout(() => {
         startByte: caseStderrStart,
         beforeTargetCloseByte: chromeStderrBytes,
       });
+      reconcilePendingBlobs(activeSessionId);
       activeSessionId = null;
       activeCaseName = null;
       networkRequests.clear();
@@ -2739,6 +2768,7 @@ const watchdog = setTimeout(() => {
       // Stop accepting diagnostics before intentional target destruction.
       // In particular, Chromium 154 destroys SwiftShader devices here and
       // reports that expected lifecycle event as a console warning.
+      reconcilePendingBlobs(activeSessionId);
       activeSessionId = null;
       activeCaseName = null;
       networkRequests.clear();
@@ -2767,6 +2797,7 @@ const watchdog = setTimeout(() => {
       await sleep(100);
       CASE_STDERR_RANGES.push({ name: c.name, startByte: caseStderrStart,
         beforeTargetCloseByte: chromeStderrBytes });
+      reconcilePendingBlobs(activeSessionId);
       activeSessionId = null;
       activeCaseName = null;
       networkRequests.clear();
