@@ -31,6 +31,11 @@ The spectral ocean consumes the displacement, slope and foam textures from
 its Elio pass graph in the dedicated ocean renderer. Those graph exports are
 internal to that renderer.
 
+On WebGPU, the graph reuses texture views for each bound mip level. Passes
+also reuse bind groups when the graph returns to a previous arrangement of
+swapped resources. Views and bind groups are rebuilt with the graph when its
+resources change size.
+
 ## Compile at build time, load without the compiler
 
 Browser code should load Selena materials from artifact files. An artifact
@@ -142,9 +147,14 @@ equal materials for equal source and options; `scene` tests check that.
 
 A surface material returns a typed `Surface` record instead of a color. Both
 renderers splice it into their standard PBR shader in place of the
-StandardMaterial's map and factor reads, so the record is lit by the same code:
-a surface material configured like a StandardMaterial renders the same pixels
-(the real-GPU test below measures a largest difference of 1/255).
+StandardMaterial's map and factor reads. Both then use the same lighting code.
+The browser regression compares a surface material with an equivalent
+StandardMaterial on both backends.
+
+On WebGPU, Scene3D resolves each surface material's uniform parameters once
+per rendered frame. It uploads the first set of values, then writes only a
+span of the buffer that covers the values that changed. Parameters driven by
+the scene clock still update as the scene advances.
 
 ```selena
 material WetRock {
@@ -200,12 +210,42 @@ instead.
 
 Limits today:
 
-- Meshes, models and skinned meshes draw surface materials on both renderers.
-  Instanced meshes still draw them with the standard material.
+- Meshes, models, skinned meshes and instanced meshes draw surface materials
+  on both renderers.
 - WebGL2 binds the occlusion slot (the sixth texture) only where the context
   supports half-float image-based lighting, which every desktop GPU does.
 - No `vertex()` hook, engine textures, early `return`, or WebGL 1 and Metal
   targets; Selena reports each at compile time.
+
+### GPU-driven instances on WebGPU
+
+Set `GPUDriven: &scene.GPUDriven{Occlusion: true}` on `scene.Props` to enable
+GPU frustum and hierarchical depth culling. Eligible `scene.InstancedMesh`
+batches write depth in the opaque pass and use the same Selena surface,
+textures and per-instance colors as the classic draw. Elio's culling kernels
+produce the visible-instance list and the indirect draw arguments. Each
+surface retains its own parameter bindings while the vertex shader reads the
+visible instances from GPU storage.
+
+If the device cannot build a surface's indirect pipeline, Scene3D draws that
+batch with its classic surface pipeline. Other eligible batches can still use
+GPU-driven instancing.
+
+To compare the two paths in Scene3D Bench, append these query parameters to
+`/demos/scene3d-bench`. Both workloads apply the same mipmapped StoneBands
+material to the same city geometry.
+
+- `?workload=gpu-driven&materials=stone&resolution=1080p&backend=webgpu`
+- `?workload=instanced-classic&materials=stone&resolution=1080p&backend=webgpu`
+
+On the Scene3D mount, `data-gosx-scene3d-webgpu-gpu-driven-active` identifies
+active GPU-driven draws. The `-meshes`, `-instances` and `-camera-visible`
+attributes with the same prefix report the owned batches, candidate instances
+and most recent visible-instance readback during profiling.
+`-dispatches` counts the camera culls, shadow culls and depth-pyramid
+dispatches issued by the instancing host in that frame. Each depth-pyramid
+dispatch writes up to four levels, including when it reads the depth
+attachment to start the pyramid.
 
 ### Authoring helpers
 
@@ -222,6 +262,33 @@ sculpted-asset game needs:
 
 The module reference is Selena's
 [material-library/surface.md](https://github.com/M31-Labs/selena/blob/main/docs/material-library/surface.md).
+
+### Procedural stone bands
+
+A broad world-space pattern lines up across seams between meshes. Use it to
+vary base color and roughness together. The surface still takes the scene's
+lighting, shadows and probes. This treatment is inspired by the
+[GLSL Studies layered stone gallery](https://github.com/gokayfem/glsl-studies#sculpt-studies).
+
+```selena
+material StoneBands {
+    param lightLayer : color = rgb(0.58, 0.40, 0.25)
+    param darkLayer : color = rgb(0.22, 0.13, 0.07)
+    param frequency : float = 3.0
+
+    surface(geo) -> Surface {
+        let p = geo.worldPos
+        let bed = p.y + 0.18 * sin(p.x * 0.8) + 0.10 * sin(p.z * 1.3)
+        let blend = 0.5 + 0.5 * sin(bed * frequency)
+        return pbr(mix(darkLayer, lightLayer, blend), mix(0.89, 0.67, blend), 0.0)
+    }
+}
+```
+
+Keep the main bands broad enough to resolve from the farthest intended
+camera. Put fine pores and scratches in a mipmapped normal or roughness
+texture. Generated terrain or sculpt fields can supply those maps, and
+Selena can sample the maps through its standard texture slots.
 
 ### Example: a sculpted rock
 

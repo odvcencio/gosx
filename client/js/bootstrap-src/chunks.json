@@ -62,6 +62,7 @@
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
         "../runtime/scene3d/webgl-points.ts",
+        "../runtime/scene3d/webgl-vao-ubo.ts",
         "../runtime/scene3d/webgl.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
@@ -74,6 +75,8 @@
         "../runtime/scene3d/webgl-postfx.ts",
         "bootstrap-src/16z-scene-webgpu-probe.ts",
         "../runtime/scene3d/webgpu-brdf.ts",
+        "../runtime/scene3d/webgpu-probes.ts",
+        "../runtime/scene3d/webgpu-clustered-lights.ts",
         "../runtime/scene3d/webgpu-transmission.ts",
         "../runtime/scene3d/webgpu-detail.ts",
         "../runtime/scene3d/webgpu-selena-surface.ts",
@@ -81,6 +84,7 @@
         "../runtime/scene3d/webgpu-selena-textures.ts",
         "../runtime/scene3d/webgpu-cutaway.ts",
         "../runtime/scene3d/webgpu-shadows.ts",
+        "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
         "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
@@ -101,6 +105,7 @@
         "bootstrap-src/17-scene-input.ts",
         "bootstrap-src/18-scene-canvas.ts",
         "bootstrap-src/19a-scene-ktx2.ts",
+        "../runtime/scene3d/gltf-decode-worker.ts",
         "../runtime/scene3d/gltf.ts",
         "../runtime/scene3d/asset-ext.ts",
         "../runtime/scene3d/asset-meshopt.ts",
@@ -370,6 +375,7 @@
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
         "../runtime/scene3d/webgl-points.ts",
+        "../runtime/scene3d/webgl-vao-ubo.ts",
         "../runtime/scene3d/webgl.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
@@ -416,6 +422,8 @@
         "bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts",
         "bootstrap-src/16c3-scene-data-texture-shims.ts",
         "../runtime/scene3d/webgpu-brdf.ts",
+        "../runtime/scene3d/webgpu-probes.ts",
+        "../runtime/scene3d/webgpu-clustered-lights.ts",
         "../runtime/scene3d/webgpu-transmission.ts",
         "../runtime/scene3d/webgpu-detail.ts",
         "../runtime/scene3d/webgpu-selena-surface.ts",
@@ -423,6 +431,7 @@
         "../runtime/scene3d/webgpu-selena-textures.ts",
         "../runtime/scene3d/webgpu-cutaway.ts",
         "../runtime/scene3d/webgpu-shadows.ts",
+        "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
         "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
@@ -528,6 +537,11 @@
         "../runtime/scene3d/taa-wgpu.ts",
         "../runtime/scene3d/dof-wgpu.ts",
         "../runtime/scene3d/exposure-wgpu.ts",
+        "../runtime/scene3d/gtao-wgpu.ts",
+        "../runtime/scene3d/ssr-wgpu.ts",
+        "../runtime/scene3d/wboit-wgpu.ts",
+        "../runtime/scene3d/rendergraph-wgpu.ts",
+        "../runtime/scene3d/volumetrics-wgpu.ts",
         "bootstrap-src/26o-feature-scene3d-postfx-webgpu-api.ts"
       ]
     },
@@ -601,6 +615,20 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-environment-probes.js",
+      "sources": [
+        "../runtime/scene3d/environment-probes.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-clustered-lights.js",
+      "sources": [
+        "../runtime/scene3d/clustered-lights.ts",
+        "../runtime/scene3d/clustered-lights-kernel.ts",
+        "../runtime/scene3d/clustered-lights-elio.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-crowd.js",
       "sources": [
         "../runtime/scene3d/crowd-layout.ts",
@@ -648,6 +676,7 @@
       "sources": [
         "bootstrap-src/26f-feature-scene3d-gltf-prefix.ts",
         "bootstrap-src/19a-scene-ktx2.ts",
+        "../runtime/scene3d/gltf-decode-worker.ts",
         "../runtime/scene3d/gltf.ts",
         "../runtime/scene3d/asset-ext.ts",
         "../runtime/scene3d/asset-meshopt.ts",

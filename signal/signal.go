@@ -159,23 +159,13 @@ func (s *Signal[T]) Set(value T) {
 	batchNotify(subs)
 }
 
-// Update applies a transformation to the current value.
+// Update applies a transformation to the current value without holding the
+// signal lock across fn, so fn may read this signal or derived Computeds.
 func (s *Signal[T]) Update(fn func(T) T) {
 	s.mu.Lock()
-	newVal := fn(s.value)
-	if s.equal != nil && s.equal(s.value, newVal) {
-		s.mu.Unlock()
-		return
-	}
-	s.value = newVal
-	s.rev.Add(1)
-	invalidators, subs := s.snapshotSubscribersLocked()
+	cur := s.value
 	s.mu.Unlock()
-
-	for _, fn := range invalidators {
-		fn()
-	}
-	batchNotify(subs)
+	s.Set(fn(cur))
 }
 
 // snapshotSubscribersLocked copies the callback list so notification runs with

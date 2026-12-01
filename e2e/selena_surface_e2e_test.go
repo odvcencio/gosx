@@ -21,6 +21,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/assetpipe/ibl"
+	"m31labs.dev/gosx/assetpipe/texture"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -375,6 +376,44 @@ func TestSelenaSurfaceMatchesStandardMaterial(t *testing.T) {
 		// PCSS with up to 4 cascades, WebGPU 4-tap PCF on one map) and their
 		// edge antialiasing differs.
 		t.Logf("Selena surface WebGL2 vs WebGPU: max %d, p99 %d, mean %.3f, %.3f%% of pixels over 2/255", d.Max, d.P99, d.Mean, d.OverTwoPct)
+	}
+}
+
+func TestSelenaSurfaceKTX2WithoutModels(t *testing.T) {
+	const source = `material BakedSurface {
+    param detail : texture2d
+    surface(geo) -> Surface {
+        return withEmissive(pbr(rgb(0.0, 0.0, 0.0), 0.8, 0.0), sample(detail, geo.uv).rgb)
+    }
+}`
+	const path = "/detail.ktx2"
+	material, _, err := scene.CompileSelenaMaterial([]byte(source), scene.SelenaMaterialOptions{
+		Uniforms: map[string]any{"detail": scene.SelenaTexture{URL: path, ColorSpace: scene.TextureColorSpaceLinear}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	level := texture.NewImage(4, 4)
+	for i := 0; i < len(level.Pix); i += 4 {
+		level.Pix[i+1] = 0.5
+		level.Pix[i+3] = 1
+	}
+	data, _, err := texture.EncodeKTX2([]*texture.Image{level}, texture.EncodeOptions{ColorSpace: texture.Linear, Supercompress: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := scene.Props{
+		Width: 128, Height: 128, Background: "#000000",
+		Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 3}, FOV: 45, Near: 0.1, Far: 10},
+		Graph:  scene.NewGraph(scene.Mesh{ID: "paint", Geometry: scene.BoxGeometry{Width: 2, Height: 2, Depth: 0.5}, Material: material}),
+	}
+	for _, backend := range e2eSceneBackends() {
+		t.Run(backend, func(t *testing.T) {
+			renderScene3DStable(t, backend, props, map[string][]byte{path: data}, func(img image.Image) bool {
+				p := pixel8(img, 64, 64)
+				return p[1] > 110 && p[0] < 10 && p[2] < 10
+			})
+		})
 	}
 }
 

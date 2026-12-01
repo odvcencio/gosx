@@ -97,12 +97,101 @@ function sceneWebGLPrepareDetailFrame(gl: any, resources: any, materials: any[],
     if (!active.has(atlas)) { gl.deleteTexture(atlas.texture); resources.atlases.delete(key); }
   }
 }
-function sceneWebGLUploadDetail(gl = Object.create(null), resources = Object.create(null), uniforms = Object.create(null), material = Object.create(null), enabled = true) {
+// Arbitrate WebGL2's 16-sampler fragment texture unit budget when Detail + IBL + Shadows coexist.
+// Keeps sampler2D, sampler2DArray, and samplerCube on distinct units so WebGL2 never raises
+// INVALID_OPERATION from mixed sampler types sharing one unit.
+function sceneWebGLArbitrateSamplerBudget(opts: any = Object.create(null)) {
+  const maxUnits = Math.max(8, Math.floor(sceneNumber(opts && opts.maxUnits, 16)));
+  const hasDetail = Boolean(opts && opts.detail);
+  const hasIBL = Boolean(opts && opts.ibl);
+  const hasTransmission = Boolean(opts && opts.transmission);
+  const requestedShadows = Math.max(0, Math.min(2, Math.floor(sceneNumber(opts && opts.shadowCount, 2))));
+  const warnings: string[] = [];
+  const degraded: string[] = [];
+
+  // Core 0..7 material sampler2D units + unit 8 thickness/fallback.
+  // Remaining units 9..maxUnits-1 are shared among shadows (sampler2DArray),
+  // IBL (2x samplerCube + 1x sampler2D), detail (1x sampler2DArray), and transmission.
+  const material = {
+    albedo: 0, normal: 1, roughness: 2, metalness: 3,
+    emissive: 4, occlusion: 5, specularIntensity: 6, specularColor: 7, thickness: 8,
+  };
+  let nextUnit = 9;
+  const available = Math.max(0, maxUnits - nextUnit);
+
+  // Reserve minimum units needed for coexisting systems:
+  // Detail (1) + IBL (3) + Shadows (up to 2) + Transmission (1)
+  let detailUnit = -1;
+  let iblUnits: any = null;
+  const shadowUnits: number[] = [];
+  let transmissionUnit = -1;
+
+  // Allocate shadows first (1 mandatory when requested; 2nd if budget permits with Detail+IBL).
+  const reserveAfterShadows = (hasIBL ? 3 : 0) + (hasDetail ? 1 : 0);
+  let shadowSlots = requestedShadows;
+  if (shadowSlots > 1 && nextUnit + shadowSlots + reserveAfterShadows > maxUnits) {
+    shadowSlots = Math.max(1, maxUnits - nextUnit - reserveAfterShadows);
+    if (shadowSlots < requestedShadows) {
+      warnings.push("shadows collapsed from " + requestedShadows + " to " + shadowSlots + " slot(s) within " + maxUnits + " units");
+      degraded.push("shadows-collapsed");
+    }
+  }
+  for (let s = 0; s < shadowSlots && nextUnit < maxUnits; s++) {
+    shadowUnits.push(nextUnit++);
+  }
+
+  // Allocate IBL (2 samplerCubes + 1 sampler2D = 3 units; note envMap shares brdfLUT unit when IBL active).
+  if (hasIBL) {
+    if (nextUnit + 2 < maxUnits) {
+      iblUnits = { irradiance: nextUnit, radiance: nextUnit + 1, brdfLUT: nextUnit + 2 };
+      nextUnit += 3;
+    } else {
+      warnings.push("IBL disabled under " + maxUnits + "-sampler budget (available=" + available + ")");
+      degraded.push("ibl");
+    }
+  }
+
+  // Allocate Detail atlas (sampler2DArray, 1 unit). In a 16-unit budget:
+  // 0..8 (9 mat) + 9..10 (2 shadows) + 11..13 (3 IBL) + 14 (detail) = 15 units used (< 16)!
+  if (hasDetail) {
+    if (nextUnit < maxUnits) {
+      detailUnit = nextUnit++;
+    } else {
+      warnings.push("Detail disabled under " + maxUnits + "-sampler budget");
+      degraded.push("detail");
+    }
+  }
+
+  if (hasTransmission) {
+    if (nextUnit < maxUnits) {
+      transmissionUnit = nextUnit++;
+    } else {
+      warnings.push("Transmission backdrop disabled under " + maxUnits + "-sampler budget");
+      degraded.push("transmission");
+    }
+  }
+
+  return {
+    maxUnits: maxUnits,
+    usedUnits: nextUnit,
+    fitsIn16: nextUnit <= 16,
+    material: material,
+    shadows: shadowUnits,
+    ibl: iblUnits,
+    detailAtlas: detailUnit,
+    transmission: transmissionUnit,
+    warnings: warnings,
+    degraded: degraded,
+  };
+}
+
+function sceneWebGLUploadDetail(gl = Object.create(null), resources = Object.create(null), uniforms = Object.create(null), material = Object.create(null), enabled = true, unit = 15) {
   if (!uniforms.detail || !material || !material.detail) return;
   const atlas = resources.materials.get(material);
+  const atlasUnit = Math.max(0, Math.floor(sceneNumber(unit, 15)));
   gl.uniform4fv(uniforms.detail, sceneDetailUniformData(material.detail, atlas.masks, enabled));
-  scenePBRBindTexture(gl, 15, atlas.texture, gl.TEXTURE_2D_ARRAY);
-  gl.uniform1i(uniforms.detailAtlas, 15);
+  scenePBRBindTexture(gl, atlasUnit, atlas.texture, gl.TEXTURE_2D_ARRAY);
+  gl.uniform1i(uniforms.detailAtlas, atlasUnit);
 }
 function sceneWebGLDisposeDetail(gl = Object.create(null), resources = Object.create(null)) {
   for (const atlas of resources.atlases.values()) gl.deleteTexture(atlas.texture);

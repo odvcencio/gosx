@@ -344,9 +344,6 @@ func (m *Manager) Protect(next http.Handler) http.Handler {
 					}
 				}
 			}
-			if actual == "" && contentType != "multipart/form-data" {
-				actual = r.URL.Query().Get(defaultCSRFField)
-			}
 		}
 		if !constantTimeSessionStringEqual(expected, unmaskCSRFToken(actual)) {
 			writeCSRFFailure(w, r)

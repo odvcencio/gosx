@@ -44,7 +44,7 @@ test("bootstrap keeps WebGPU Scene3D PBR mesh attributes on packed scene GPU buf
   const source = readSceneRendererBackendSrc("webgpu");
   const sceneBuffers = source.slice(source.indexOf("function ensurePBRSceneAttributeBuffers"), source.indexOf("function wgpuSameItems"));
   const bindSceneBuffer = source.slice(source.indexOf("function webGPUBindSceneMeshVertexBuffer"), source.indexOf("function buildDrawList"));
-  const shadowPass = source.slice(source.indexOf("function renderShadowPass"), source.indexOf("// -----------------------------------------------------------------------\n    // PBR object drawing"));
+  const shadowPass = source.slice(source.indexOf("function drawStaticShadowCaster"), source.indexOf("// -----------------------------------------------------------------------\n    // PBR object drawing"));
   const drawPBR = source.slice(source.indexOf("function drawPBRObjects"), source.indexOf("function instancedMeshTransformData"));
   const bindWorld = source.slice(source.indexOf("function wgpuBindWorldMeshBuffers"), source.indexOf("function createSceneWebGPURenderer"));
   const skinnedBind = source.slice(source.indexOf("function webGPUBindElioSkinnedBuffers"), source.indexOf("function ensurePBRSceneAttributeBuffers"));
@@ -1483,7 +1483,8 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
     assert.match(source, new RegExp(`function ${mapper}[\\s\\S]*?normalized === "gt"\\) return 5;`));
     assert.match(source, /float l0 = 0\.78 \* 0\.4 \/ a|let l0 = 0\.78 \* 0\.4 \/ a/, "P 1, middle from .22 for .4 of the range");
     assert.match(source, /pow\(max\(x, vec3f?\(0\.0\)\) \/ 0\.22, vec3f?\(1\.33\)\)/, "toe power 1.33");
-    assert.match(source, /1\.055 \* pow\(color, vec3f?\(1\.0 \/ 2\.4\)\) - 0\.055, color \* 12\.92/, "exact sRGB encode");
+    assert.match(source, /1\.055 \* pow\(c, vec3f?\(1\.0 \/ 2\.4\)\) - 0\.055, c \* 12\.92/, "exact sRGB encode");
+    assert.match(source, /color = gtCurve\(color,[^;]+;[\s\S]*?color = gosxEncodeSRGB\(color\)/, "GT uses the shared display transfer");
     assert.match(source, /- 0\.5\) \/ 255\.0/, "zero-mean dither of one code");
   }
   assert.match(webgl, /"u_toneContrast"\), sceneNumber\(effect\.contrast, 1\.0\)/);
@@ -1570,16 +1571,17 @@ test("Scene3D WebGPU material uniforms cover physical PBR fields", () => {
   assert.match(webgpu, /f\[9\] = clamp01\(sceneNumber\(mat\.transmission, 0\)\)/);
   assert.match(webgpu, /f\[10\] = clamp01\(sceneNumber\(mat\.iridescence, 0\)\)/);
   assert.match(webgpu, /f\[11\] = Math\.max\(-1, Math\.min\(1, sceneNumber\(mat\.anisotropy, 0\)\)\)/);
-  assert.match(webgpu, /roughness = clamp\(roughness \* \(1\.0 - abs\(material\.anisotropy\) \* 0\.28\), 0\.04, 1\.0\)/);
+  assert.match(webgpu, /fn gosxAnisotropicGGX\(/);
+  assert.match(webgpu, /fn gosxSetupLobes\(/);
   // The material's coat, sheen and transmission become surface inputs the
   // shared BRDF reads (a Selena surface hook supplies them instead).
   assert.match(webgpu, /let surfaceClearcoat = material\.clearcoat;/);
   assert.match(webgpu, /clamp\(coat, 0\.0, 1\.0\)/);
   assert.match(webgpu, /let surfaceSheen = material\.sheen;/);
-  assert.match(webgpu, /let sheen = clamp\(surfaceSheen, 0\.0, 1\.0\)/);
+  assert.match(webgpu, /if \(surfaceSheen > 0\.0001 && max\(sc\.x, max\(sc\.y, sc\.z\)\) <= 0\.0001\)/);
   assert.match(webgpu, /let iridescence = clamp\(material\.iridescence, 0\.0, 1\.0\)/);
-  assert.match(webgpu, /let surfaceTransmission = material\.transmission;/);
-  assert.match(webgpu, /let transmission = clamp\(surfaceTransmission, 0\.0, 1\.0\) \* \(1\.0 - metalness\)/);
+  assert.match(webgpu, /var surfaceTransmission = material\.transmission;/);
+  assert.match(webgpu, /let transmission = lobes\.y \* \(1\.0 - metalness\);/);
 });
 
 test("Scene3D WebGPU reports custom material fallback diagnostics", () => {
@@ -1619,7 +1621,7 @@ test("Scene3D executes Selena custom shader materials in WebGL and WebGPU", () =
   assert.match(webgpu, /function sceneSelenaUniformBufferSlot/);
   assert.match(webgpu, /var vectorValue = Array\.isArray\(value\) \|\| \(value && typeof value\.length === "number"\)/);
   assert.match(webgpu, /if \(!vectorValue\) \{[\s\S]{0,180}f32\[base\] = sceneSelenaScalar\(value\)/);
-  assert.match(webgpu, /if \(sceneWebGPUIsSelenaMaterial\(material\)\) continue;/);
+  assert.match(webgpu, /if \(sceneWebGPUIsSelenaMaterial\(material\) \|\| sceneWebGPUSelenaSurfaceHook\(material\)\) continue;/);
 });
 
 test("Scene3D selena time auto-uniform: both backends declare the clock var and assign it before draws", () => {
@@ -2020,7 +2022,7 @@ test("Scene3D WebGPU Selena materials can bind live water resources", () => {
   assert.match(webgpu, /function sceneSelenaStorageBufferDescriptors\(layout\)/);
   assert.match(webgpu, /buffer: \{ type: "read-only-storage" \}/);
   assert.match(webgpu, /liveView: function\(m\s*, t\s*\) \{ return sceneSelenaLiveTextureView\(selenaState, m, t\); \}, url: wgpuSceneSelenaTextureURL/);
-  assert.match(webgpu, /var liveView = environmentSlot \? \(environmentRecord && environmentRecord\.view\) : \(sceneSelenaShadowMapView\(context, tex\) \|\| sceneDataTextureView\(context, material, tex\) \|\| context\.liveView\(material, tex\)\)/);
+  assert.match(webgpu, /var liveView = environmentSlot \? \(environmentRecord && environmentRecord\.view\) : \(sceneSelenaShadowMapView\(context, tex\) \|\| engineView \|\| sceneDataTextureView\(context, material, tex\) \|\| context\.liveView\(material, tex\)\)/);
   assert.match(webgpu, /sceneWebGPUAppendSelenaTextures\(selenaState\.textureContext, material, textures, entries, cacheViews\)/);
   assert.match(webgpu, /var buffer = sceneSelenaLiveBuffer\(selenaState, material, bufferDescriptor\)/);
 });

@@ -105,6 +105,9 @@ function setupWebGLRenderer() {
     sliceBetween(source, "function scenePBRTextureLayoutForFrame", "// Upload both array samplers"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
     sliceBetween(source, "function uploadMaterial", "function applyBlendMode"),
+    "var selenaPlaceholderTexture = null;",
+    "function sceneWebGLBindDataTextureSlot() { return false; }",
+    "function sceneWebGLSafeUploadPBRLobeUniforms() {}",
     [
       "function recordingGL() {",
       "  const floats = new Map();",
@@ -712,7 +715,7 @@ test("WebGL PBR shader consumes the uploaded factors in direct and IBL paths", (
   // Direct Schlick carries F90: an omitted intensity must scale the lobe.
   assert.match(source, /vec3 fresnelSchlick\(float cosTheta, vec3 F0, float F90\) \{/);
   assert.match(source, /return F0 \+ \(vec3\(F90\) - F0\) \* pow/);
-  assert.match(source, /fresnelSchlick\(VdotH, F0, F90\) \/ denominator \* layer\.energy;/);
+  assert.match(source, /ndfVis \* fresnelSchlick\(VdotH, F0, F90\) \* layer\.energy;/);
   // The implicit-F90 Schlick form must not come back anywhere.
   assert.doesNotMatch(source, /return F0 \+ \(1\.0 - F0\) \* pow/);
   // Scalar dielectric diffuse, never the inverse RGB tint.
@@ -1040,7 +1043,7 @@ test("WebGPU material scratch buffer resets and neighbor slots stay put", () => 
   assert.strictEqual(clean.data[42], -1, "stale cutoff must not survive a repack");
   assert.strictEqual(clean.data[41], 0);
   assert.strictEqual(clean.data[43], 1);
-  assert.strictEqual(clean.data.length, 72);
+  assert.strictEqual(clean.data.length, 84);
   for (let c = 0; c < 3; c++) assert.ok(close6(clean.data[44 + c], 0.04));
   assert.strictEqual(clean.data[47], 1);
   assert.strictEqual(clean.u[51], 0);
@@ -1059,7 +1062,7 @@ test("WebGPU material scratch buffer resets and neighbor slots stay put", () => 
     assert.ok(Number.isFinite(edge.data[48 + c]));
     assert.ok(Math.abs(edge.data[48 + c] - expectedLog) <= 1e-6);
   }
-  assert.strictEqual(edge.data.buffer.byteLength, 288);
+  assert.strictEqual(edge.data.buffer.byteLength, 336);
 });
 
 test("WebGPU fragment shaders pin coverage discard and corrected alpha selects", () => {
@@ -1104,7 +1107,7 @@ test("WebGPU materialUniformData packs finite effective specular factors", () =>
   const { source, context } = setupWebGPURenderer();
   // The material buffer grew for the aligned vec3f plus the F90 scalar; the
   // earlier 176-byte layout must be gone.
-  assert.match(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(288\)/);
+  assert.match(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(336\)/);
   assert.doesNotMatch(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(192\)/);
   assert.doesNotMatch(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(176\)/);
 
@@ -1112,7 +1115,7 @@ test("WebGPU materialUniformData packs finite effective specular factors", () =>
     "materialUniformData(uniformState, " + literal + ", false)");
 
   const def = pack("{}");
-  assert.strictEqual(def.data.length, 72);
+  assert.strictEqual(def.data.length, 84);
   for (let c = 0; c < 3; c++) assert.ok(close6(def.data[44 + c], 0.04));
   assert.strictEqual(def.data[47], 1);
   // Finite pre-clamp log coefficients at 48..50, neutral loaded-color flag at 51.
@@ -1208,7 +1211,7 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
   // Direct Schlick carries F90: an omitted intensity must scale the lobe.
   assert.match(source, /fn fresnelSchlick\(cosTheta: f32, F0: vec3f, F90: f32\) -> vec3f \{/);
   assert.match(source, /return F0 \+ \(vec3f\(F90\) - F0\) \* pow/);
-  assert.match(source, /fresnelSchlick\(VdotH, F0, F90\) \/ denominator \* layer\.energy;/);
+  assert.match(source, /ndfVis \* fresnelSchlick\(VdotH, F0, F90\) \* layer\.energy;/);
   // The implicit-F90 Schlick form must not come back anywhere.
   assert.doesNotMatch(source, /return F0 \+ \(1\.0 - F0\) \* pow/);
   // Scalar dielectric diffuse, never the inverse RGB tint.
@@ -1771,7 +1774,7 @@ function setupTextureUploadHarness() {
   });
   let notifications = 0;
   context.canvas = { dispatchEvent() { notifications++; } };
-  runFragment(context, sliceBetween(source, "const textureCache = Object.assign(new Map()", "// Persistent shadow pass state"), "renderer-texture-generation.js");
+  runFragment(context, "var lobeResources = null;\n" + sliceBetween(source, "const textureCache = Object.assign(new Map()", "// Persistent shadow pass state"), "renderer-texture-generation.js");
   const cache = callIn(context, "textureCache");
   const uniforms = callIn(context, "uniformSlots()");
   const load = (url, descriptor) => context.scenePBRLoadTexture(gl, url, cache, descriptor, "base-color", "srgb");

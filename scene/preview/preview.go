@@ -7,6 +7,7 @@ package preview
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -66,28 +67,6 @@ type Result struct {
 	Duration time.Duration
 }
 
-type wireDocument struct {
-	Groups             []scene.GroupIR            `json:"groups,omitempty"`
-	Schema             string                     `json:"schema,omitempty"`
-	Objects            []scene.ObjectIR           `json:"objects,omitempty"`
-	Models             []scene.ModelIR            `json:"models,omitempty"`
-	Points             []scene.PointsIR           `json:"points,omitempty"`
-	InstancedMeshes    []scene.InstancedMeshIR    `json:"instancedMeshes,omitempty"`
-	InstancedGLBMeshes []scene.InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
-	ComputeParticles   []scene.ComputeParticlesIR `json:"computeParticles,omitempty"`
-	WaterSystems       []scene.WaterSystemIR      `json:"waterSystems,omitempty"`
-	Animations         []scene.AnimationClipIR    `json:"animations,omitempty"`
-	Labels             []scene.LabelIR            `json:"labels,omitempty"`
-	Sprites            []scene.SpriteIR           `json:"sprites,omitempty"`
-	HTML               []scene.HTMLIR             `json:"html,omitempty"`
-	Lights             []scene.LightIR            `json:"lights,omitempty"`
-	Environment        scene.EnvironmentIR        `json:"environment,omitempty"`
-	PostEffects        []json.RawMessage          `json:"postEffects,omitempty"`
-	PostFXMaxPixels    int                        `json:"postFXMaxPixels,omitempty"`
-	ShadowMaxPixels    int                        `json:"shadowMaxPixels,omitempty"`
-	ShaderLib          map[string]string          `json:"shaderLib,omitempty"`
-}
-
 // Render lowers typed scene props to the native RenderBundle contract and
 // rasterizes one frame entirely in Go.
 func Render(props scene.Props, opts Options) (*Result, error) {
@@ -138,21 +117,33 @@ func RenderJSON(data []byte, opts Options) (*Result, error) {
 			}
 		}
 	}
-	var doc wireDocument
-	if err := json.Unmarshal(payload, &doc); err != nil {
-		return nil, fmt.Errorf("scene preview: decode SceneIR: %w", err)
-	}
 	opts = normalizeOptions(opts)
-	ir := scene.SceneIR{
-		Groups: doc.Groups, Schema: doc.Schema, Objects: doc.Objects, Models: doc.Models, Points: doc.Points,
-		InstancedMeshes: doc.InstancedMeshes, InstancedGLBMeshes: doc.InstancedGLBMeshes,
-		ComputeParticles: doc.ComputeParticles, WaterSystems: doc.WaterSystems,
-		Animations: doc.Animations, Labels: doc.Labels, Sprites: doc.Sprites, HTML: doc.HTML,
-		Lights: doc.Lights, Environment: doc.Environment, PostFXMaxPixels: doc.PostFXMaxPixels,
-		ShadowMaxPixels: doc.ShadowMaxPixels, ShaderLib: doc.ShaderLib,
+	var ir scene.SceneIR
+	var rawPostEffects []json.RawMessage
+	if err := json.Unmarshal(payload, &ir); err != nil {
+		if !errors.Is(err, scene.ErrUnknownPostEffectKind) {
+			return nil, fmt.Errorf("scene preview: decode SceneIR: %w", err)
+		}
+		var obj map[string]json.RawMessage
+		if mapErr := json.Unmarshal(payload, &obj); mapErr != nil {
+			return nil, fmt.Errorf("scene preview: decode SceneIR: %w", err)
+		}
+		if rawFX, ok := obj["postEffects"]; ok && len(rawFX) > 0 && string(rawFX) != "null" {
+			if fxErr := json.Unmarshal(rawFX, &rawPostEffects); fxErr != nil {
+				return nil, fmt.Errorf("scene preview: decode SceneIR postEffects: %w", fxErr)
+			}
+			delete(obj, "postEffects")
+		}
+		stripped, marshalErr := json.Marshal(obj)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("scene preview: encode SceneIR: %w", marshalErr)
+		}
+		if retryErr := json.Unmarshal(stripped, &ir); retryErr != nil {
+			return nil, fmt.Errorf("scene preview: decode SceneIR: %w", retryErr)
+		}
 	}
 	frame := BundleIR(ir, opts)
-	for _, raw := range doc.PostEffects {
+	for _, raw := range rawPostEffects {
 		if effect, ok := renderPostEffectJSON(raw); ok {
 			frame.PostEffects = append(frame.PostEffects, effect)
 		}

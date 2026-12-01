@@ -46,6 +46,7 @@ type Renderer struct {
 	// per-frame bus of resources they publish for later passes to consume.
 	externalPasses []compute.ExternalComputePass
 	published      map[string]compute.GPUResource
+	frame          uint64
 
 	// Pipelines created once and reused across frames.
 	unlitPipeline            gpu.RenderPipeline
@@ -741,6 +742,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if width <= 0 || height <= 0 {
 		return nil
 	}
+	r.frame++
 	r.stats.setMaterialFallbacks(r.materialDiagnostics.update(b))
 	b = applyNativeAnimations(b, timeSeconds)
 	r.updatePickSpans(b)
@@ -1136,7 +1138,12 @@ func (r *Renderer) runExternalPasses(enc gpu.CommandEncoder, phase compute.PassP
 	ctx := compute.PassContext{
 		Device:  r.device,
 		Encoder: enc,
+		Frame:   r.frame,
 		Publish: func(res compute.GPUResource) { r.published[res.Name] = res },
+		Resolve: func(name string) (compute.GPUResource, bool) {
+			res, ok := r.published[name]
+			return res, ok
+		},
 	}
 	for _, p := range r.externalPasses {
 		if p.Phase() != phase {

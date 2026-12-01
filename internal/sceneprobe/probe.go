@@ -11,6 +11,8 @@ import (
 
 type Texture struct{ URI string }
 
+type IBLTextures struct{ Radiance, Irradiance, BRDFLUT Texture }
+
 func (m Record) Textures() []string {
 	sources := []string{m.Texture, m.NormalMap, m.RoughnessMap, m.MetalnessMap, m.OcclusionMap, m.EmissiveMap, m.SpecularIntensityMap, m.SpecularColorMap}
 	for i, name := range []string{"baseColor", "normal", "roughness", "metalness", "occlusion", "emissive", "specularIntensity", "specularColor"} {
@@ -25,6 +27,15 @@ func (m Record) Textures() []string {
 		}
 		if strings.TrimSpace(descriptor.URI) != "" {
 			sources[i] = descriptor.URI
+		}
+	}
+	if m.ShaderLayout != nil {
+		for _, st := range m.ShaderLayout.SurfaceTextures {
+			if src := strings.TrimSpace(st.PreviewURI); src != "" {
+				sources = append(sources, src)
+			} else if src := strings.TrimSpace(st.URI); src != "" {
+				sources = append(sources, src)
+			}
 		}
 	}
 	return sources
@@ -162,21 +173,25 @@ type Probe struct {
 
 	Controls string
 
-	Scene                                                                                                                *Probe
-	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                             bool
-	PostEffects, PostFX                                                                                                  json.RawMessage
-	ForceWebGL, RequireWebGL, PreferCanvas                                                                               bool
-	PreferWebGL                                                                                                          *bool
-	BackendCaps                                                                                                          *struct{ Capable []string }
-	Compression                                                                                                          Presence
-	ShaderWarmup, TextAtlases                                                                                            Presence // gate the opt-in warm-up and text atlas chunks
-	Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, WaterSystems, Nodes []Record
-	Animations                                                                                                           []Clip
-	Environment                                                                                                          struct {
-		EnvMap       string
-		IBL          struct{ Radiance, Irradiance, BRDFLUT Texture }
-		Ocean        struct{ Spectrum Presence }
-		AutoExposure Presence
+	Scene                                                                                                                           *Probe
+	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                        bool
+	PostEffects, PostFX                                                                                                             json.RawMessage
+	ForceWebGL, RequireWebGL, PreferCanvas                                                                                          bool
+	PreferWebGL                                                                                                                     *bool
+	BackendCaps                                                                                                                     *struct{ Capable []string }
+	Compression                                                                                                                     Presence
+	ShaderWarmup                                                                                                                    WarmupProbe // gate the opt-in warm-up and text atlas chunks
+	TextAtlases                                                                                                                     Presence
+	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, WaterSystems, Nodes []Record
+	ComputeGraphs                                                                                                                   []struct{ Enabled *bool }
+	Animations                                                                                                                      []Clip
+	Environment                                                                                                                     struct {
+		EnvMap            string
+		IBL               IBLTextures
+		Probes            []struct{ IBL IBLTextures }
+		ClusteredLighting bool
+		Ocean             struct{ Spectrum Presence }
+		AutoExposure      Presence
 		// Terrain, Wind and Crowds gate the terrain and crowd chunks.
 		Terrain, Wind Presence
 		Crowds        Items
@@ -193,17 +208,48 @@ type Probe struct {
 // ShaderLayout holds the Selena descriptor fields a page needs to decide
 // whether to advertise the Selena scene lighting chunk.
 type ShaderLayout struct {
-	Context  []string
-	Textures []struct{ Engine, Format, SampleMode string }
+	Context         []string
+	Textures        []struct{ Engine, Format, SampleMode string }
+	SurfaceTextures []struct {
+		URI           string `json:"uri"`
+		PreviewURI    string `json:"previewURI"`
+		RefinementURI string `json:"refinementURI"`
+	} `json:"surfaceTextures"`
 }
 
 // selenaLightingInputs are the Selena engine inputs only the lighting chunk
-// supplies. The classic cameraPos, sunDir, sunColor and ambient are not here:
-// the WebGL renderer supplies those without the chunk.
+// supplies. The classic cameraPos, sunDir, sunColor and ambient are supplied
+// inline by both the WebGL and WebGPU prefix shims on frame 0 without fetching
+// the lighting chunk.
 var selenaLightingInputs = map[string]bool{
-	"cameraForward": true, "fog": true, "lightCount": true, "lights": true,
+	"cameraForward": true, "fog": true, "exposure": true,
+	"skyBetaR": true, "skyBetaM": true, "skySun": true, "skyG": true,
+	"wind": true, "windGust": true,
+	"lightCount": true, "lights": true,
 	"shadow0": true, "shadow1": true, "shadowSplits0": true, "shadowSplits1": true,
 	"shadowMatrices0": true, "shadowMatrices1": true, "shadowMap0": true, "shadowMap1": true,
+	"planarReflection": true, "opaqueColor": true, "opaqueDepth": true,
+}
+
+func (p *Probe) selenaRecordGroups() [][]Record {
+	return [][]Record{
+		p.Objects, p.InstancedMeshes, p.Points, p.InstancedGLBMeshes, p.Models, p.Sprites,
+		p.Materials, p.ShaderWarmup.Materials, p.postEffectRecords(),
+	}
+}
+
+func (p *Probe) postEffectRecords() []Record {
+	var out []Record
+	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX} {
+		if len(bytes.TrimSpace(field)) == 0 {
+			continue
+		}
+		var list []Record
+		if json.Unmarshal(field, &list) == nil {
+			out = append(out, list...)
+		}
+	}
+	return out
 }
 
 // NeedsSelenaLighting reports whether any Selena material in the scene, in
@@ -212,7 +258,7 @@ func (p *Probe) NeedsSelenaLighting() bool {
 	if p == nil {
 		return false
 	}
-	for _, records := range [][]Record{p.Objects, p.InstancedMeshes, p.Points, p.InstancedGLBMeshes, p.Models, p.Sprites} {
+	for _, records := range p.selenaRecordGroups() {
 		for _, record := range records {
 			if record.ShaderLayout.readsSelenaLighting() {
 				return true
@@ -231,7 +277,7 @@ func (p *Probe) NeedsSelenaDataTexture() bool {
 	if p == nil {
 		return false
 	}
-	for _, records := range [][]Record{p.Objects, p.InstancedMeshes, p.Points, p.InstancedGLBMeshes, p.Models, p.Sprites} {
+	for _, records := range p.selenaRecordGroups() {
 		for _, record := range records {
 			if record.ShaderLayout.readsDataTexture() || record.referencesDataTexture() {
 				return true
@@ -252,6 +298,11 @@ func (l *ShaderLayout) readsDataTexture() bool {
 		}
 		switch texture.Format {
 		case "r16float", "r32float", "rgba16float", "rgba32float":
+			return true
+		}
+	}
+	for _, st := range l.SurfaceTextures {
+		if strings.HasPrefix(strings.TrimSpace(st.URI), "gosx:data:") {
 			return true
 		}
 	}
@@ -372,10 +423,35 @@ func (p *Probe) NeedsCrowds() bool {
 	return p != nil && (p.Environment.Crowds.Any || p.Scene.NeedsCrowds())
 }
 
+func (p *Probe) NeedsEnvironmentProbes() bool {
+	return p != nil && (len(p.Environment.Probes) > 0 || p.Scene.NeedsEnvironmentProbes())
+}
+
+func (p *Probe) NeedsClusteredLighting() bool {
+	return p != nil && (p.Environment.ClusteredLighting || p.Scene.NeedsClusteredLighting())
+}
+
 // NeedsOceanFFT reports whether the scene's ocean carries a wave spectrum, in
 // either accepted props shape. Only such a scene fetches the spectral ocean chunk.
 func (p *Probe) NeedsOceanFFT() bool {
 	return p != nil && (p.Environment.Ocean.Spectrum.NonNull || p.Scene.NeedsOceanFFT())
+}
+
+// NeedsElioGraphs reports whether the scene uses any Elio pass graph (either an
+// open-ocean FFT spectrum or declared ComputeGraphs).
+func (p *Probe) NeedsElioGraphs() bool {
+	if p == nil {
+		return false
+	}
+	if p.NeedsOceanFFT() {
+		return true
+	}
+	for _, g := range p.ComputeGraphs {
+		if g.Enabled == nil || *g.Enabled {
+			return true
+		}
+	}
+	return p.Scene.NeedsElioGraphs()
 }
 
 // NeedsMaterialMotion identifies declared native material programs in either
@@ -458,6 +534,26 @@ func (p *Presence) UnmarshalJSON(raw []byte) error {
 	p.Present = true
 	p.NonNull = !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 	p.Truthy = TruthyJSON(raw)
+	return nil
+}
+
+// WarmupProbe decodes ShaderWarmup presence while retaining any embedded
+// material descriptors for Selena feature-chunk gating.
+type WarmupProbe struct {
+	Presence
+	Materials []Record `json:"materials"`
+}
+
+func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
+	if err := w.Presence.UnmarshalJSON(raw); err != nil {
+		return err
+	}
+	var payload struct {
+		Materials []Record `json:"materials"`
+	}
+	if len(raw) > 0 && bytes.TrimSpace(raw)[0] == '{' && json.Unmarshal(raw, &payload) == nil {
+		w.Materials = payload.Materials
+	}
 	return nil
 }
 

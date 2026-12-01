@@ -121,6 +121,25 @@ func TestBudgetFromHints(t *testing.T) {
 	}
 }
 
+func TestBudgetFromClientHintsIOSAndMobileWebKit(t *testing.T) {
+	iphoneUA := "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
+	ipadUA := "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
+	desktopSafariUA := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
+
+	if got := BudgetFromClientHints(false, 0, iphoneUA); got != BudgetLow {
+		t.Errorf("iPhone without deviceMemory = %q, want %q", got, BudgetLow)
+	}
+	if got := BudgetFromClientHints(false, 0, ipadUA); got != BudgetLow {
+		t.Errorf("iPad without deviceMemory = %q, want %q", got, BudgetLow)
+	}
+	if got := BudgetFromClientHints(false, 0, desktopSafariUA); got != BudgetStandard {
+		t.Errorf("Desktop Safari without deviceMemory = %q, want %q", got, BudgetStandard)
+	}
+	if got := BudgetFromClientHints(false, 8, desktopSafariUA); got != BudgetHigh {
+		t.Errorf("Desktop with 8 GiB = %q, want %q", got, BudgetHigh)
+	}
+}
+
 // TestTierTokensGateOnlyTheHighTier states the ladder rule. A low budget must
 // still be able to take the standard and the low variant, otherwise a
 // data-saver page gets no texture at all.

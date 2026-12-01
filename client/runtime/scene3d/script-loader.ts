@@ -1,6 +1,10 @@
 // Shared Scene3D chunk loading: versioned URLs, CSP policy, coalescing and retry.
 var sceneGatedFeaturePromises = Object.create(null), sceneGatedFeatureReported = Object.create(null);
 
+function loadSceneClusteredLights() {
+  return ensureSceneGatedFeatureLoaded("clustered-lights", "gosxScene3dClusteredLightsUrl", "/gosx/bootstrap-feature-scene3d-clustered-lights.js", true);
+}
+
 function resolveSceneSubFeatureURL(datasetKey: string, fallback: string) {
   try {
     var tag = document.querySelector<HTMLScriptElement>('script[data-gosx-script="feature-scene3d"]') || document.querySelector<HTMLScriptElement>('script[data-gosx-script="bootstrap"]');

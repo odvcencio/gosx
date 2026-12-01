@@ -165,14 +165,69 @@ type ColorGrade struct {
 func (ColorGrade) isPostEffect() {}
 
 // SSAO applies depth-based screen-space ambient occlusion.
+// On WebGPU this runs Jimenez 2016 horizon-based GTAO with bilateral spatial
+// denoising and indirect-only ambient attenuation.
 // It is opt-in: admit "ssao" only on QualityLadder rungs with frame headroom.
 type SSAO struct {
-	Radius    float32 // sample radius in pixels (default 4)
-	Intensity float32 // 0..2, default 0.55
-	Bias      float32 // world-space self-occlusion bias (default 0.01 on WebGL2)
+	Radius           float32 // sample radius in pixels (default 4)
+	Intensity        float32 // 0..2, default 0.55
+	Bias             float32 // world-space self-occlusion bias (default 0.01 on WebGL2)
+	Slices           int     // GTAO horizon slice count, 1..8 (0 uses runtime default 3)
+	Steps            int     // GTAO steps per slice, 2..12 (0 uses runtime default 6)
+	Falloff          float32 // GTAO view-space distance falloff (0 uses runtime default 1.0)
+	IndirectStrength float32 // indirect-only ambient attenuation weight, 0..1 (0 uses runtime default 1.0)
+	BilateralBlur    float32 // depth-aware bilateral denoise strength, 0..2 (0 uses runtime default 1.0)
 }
 
 func (SSAO) isPostEffect() {}
+
+// GTAO applies horizon-based ground-truth ambient occlusion (Jimenez 2016)
+// with depth-aware bilateral spatial denoising and indirect-only ambient attenuation.
+type GTAO struct {
+	Radius           float32 // sample radius in pixels (default 4)
+	Intensity        float32 // 0..2, default 0.55
+	Bias             float32 // horizon bias (default 0.01)
+	Slices           int     // horizon slice count, 1..8 (default 3)
+	Steps            int     // steps per slice, 2..12 (default 6)
+	Falloff          float32 // view-space distance falloff (default 1.0)
+	IndirectStrength float32 // indirect-only ambient attenuation weight, 0..1 (default 1.0)
+	BilateralBlur    float32 // depth-aware bilateral denoise strength, 0..2 (default 1.0)
+}
+
+func (GTAO) isPostEffect() {}
+
+// SSR applies ray-marched screen-space reflections with roughness cone blur,
+// screen-edge fade, and automatic IBL fallback on ray misses.
+type SSR struct {
+	MaxDistance    float32 // maximum ray travel distance in world units (default 24)
+	Thickness      float32 // depth intersection slab thickness in world units (default 0.25)
+	RoughnessLimit float32 // maximum surface roughness receiving SSR, 0..1 (default 0.65)
+	Intensity      float32 // reflection blend intensity, 0..2 (default 1.0)
+	MaxSteps       int     // linear ray-march steps, 4..64 (default 32)
+	BinarySteps    int     // binary search refinement steps, 1..12 (default 6)
+	EdgeFade       float32 // screen-edge fade width, 0..0.5 (default 0.15)
+}
+
+func (SSR) isPostEffect() {}
+
+// Sharpen applies AMD FidelityFX RCAS contrast-adaptive sharpening.
+// Place after Tonemap / TAA so edges are sharpened without amplifying HDR noise.
+type Sharpen struct {
+	Strength float32 // RCAS sharpness, 0..1 (default 0.5)
+	Clamp    float32 // ringing clamp limit, 0..1 (default 0.25)
+}
+
+func (Sharpen) isPostEffect() {}
+
+// WBOIT enables opt-in McGuire-Bavoil Weighted-Blended Order-Independent Transparency
+// accumulation and resolve passes for transparent surfaces.
+type WBOIT struct {
+	WeightPower float32 // depth weight exponent, 0.5..8 (default 3.0)
+	DepthScale  float32 // view-space depth scale for weighting (default 1.0)
+	Opacity     float32 // resolve opacity scale, 0..1 (default 1.0)
+}
+
+func (WBOIT) isPostEffect() {}
 
 // ContactShadows adds short, soft screen-space shadows near visible objects.
 // It supplements shadow maps: casters outside the image still need those maps.
@@ -333,6 +388,7 @@ type TAA struct {
 	HistoryWeight  float32 // history contribution, 0..0.95 (default 0.9)
 	ClampGamma     float32 // neighborhood variance bound, 0.5..3 (default 1)
 	DepthThreshold float32 // relative depth rejection tolerance (default 0.01)
+	Upscale        bool    // reconstruct to canvas resolution on supported WebGPU post chains
 }
 
 func (TAA) isPostEffect() {}

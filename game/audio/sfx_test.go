@@ -2,6 +2,7 @@ package audio
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/game"
@@ -216,5 +217,137 @@ func TestSFXStopAndUnknownClip(t *testing.T) {
 	// Stop() is not counted as a steal.
 	if sfx.Stats().Stolen != 0 {
 		t.Fatalf("stolen = %d", sfx.Stats().Stolen)
+	}
+}
+
+type safeFakeNode struct {
+	mu          sync.Mutex
+	disconnects int
+}
+
+func (n *safeFakeNode) Connect(Node) {}
+func (n *safeFakeNode) Disconnect() {
+	n.mu.Lock()
+	n.disconnects++
+	n.mu.Unlock()
+}
+
+type safeFakeGain struct{ *safeFakeNode }
+
+func (g *safeFakeGain) SetGain(float64) {}
+
+type safeFakeCompressor struct{ *safeFakeNode }
+
+func (c *safeFakeCompressor) Configure(float64, float64, float64, float64) {}
+
+type safeFakeSource struct {
+	*safeFakeNode
+	mu      sync.Mutex
+	onEnded func()
+}
+
+func (s *safeFakeSource) SetLoop(bool)            {}
+func (s *safeFakeSource) SetPlaybackRate(float64) {}
+func (s *safeFakeSource) Start(float64)           {}
+func (s *safeFakeSource) Stop(float64) {
+	s.mu.Lock()
+	fn := s.onEnded
+	s.onEnded = nil
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+func (s *safeFakeSource) OnEnded(fn func()) {
+	s.mu.Lock()
+	s.onEnded = fn
+	s.mu.Unlock()
+}
+func (s *safeFakeSource) fire() {
+	s.mu.Lock()
+	fn := s.onEnded
+	s.onEnded = nil
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+type safeFakeHost struct {
+	mu      sync.Mutex
+	sources []*safeFakeSource
+	dest    *safeFakeNode
+}
+
+func (h *safeFakeHost) CurrentTime() float64 { return 0 }
+func (h *safeFakeHost) State() string        { return "running" }
+func (h *safeFakeHost) Resume() error        { return nil }
+func (h *safeFakeHost) CreateGain() GainNode { return &safeFakeGain{&safeFakeNode{}} }
+func (h *safeFakeHost) CreateCompressor() CompressorNode {
+	return &safeFakeCompressor{&safeFakeNode{}}
+}
+func (h *safeFakeHost) CreateSource(Buffer) SourceNode {
+	s := &safeFakeSource{safeFakeNode: &safeFakeNode{}}
+	h.mu.Lock()
+	h.sources = append(h.sources, s)
+	h.mu.Unlock()
+	return s
+}
+func (h *safeFakeHost) Destination() Node                      { return h.dest }
+func (h *safeFakeHost) DecodeAudioData([]byte) (Buffer, error) { return "buf", nil }
+
+func TestSFXConcurrentPlayStopAndEndRaceFree(t *testing.T) {
+	host := &safeFakeHost{dest: &safeFakeNode{}}
+	mixer := NewMixer(host)
+	player := NewPlayer(host, mixer.Graph(), nil)
+	player.RegisterBuffer(game.AudioClip{ID: "shot"}, "shot")
+	sfx := NewSFX(mixer, player, SFXConfig{MaxVoices: 4, MaxPerClip: 3})
+
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 60; i++ {
+				v, err := sfx.Play(SFXRequest{
+					Playback: game.AudioPlayback{Clip: "shot", Volume: 0.8},
+					Priority: i % 3,
+				})
+				if err != nil {
+					continue
+				}
+				if i%3 == 0 {
+					v.Stop()
+				}
+			}
+		}(g)
+	}
+	for g := 0; g < 2; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 120; i++ {
+				host.mu.Lock()
+				var src *safeFakeSource
+				if n := len(host.sources); n > 0 {
+					src = host.sources[(i*7)%n]
+				}
+				host.mu.Unlock()
+				if src != nil {
+					src.fire()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	host.mu.Lock()
+	sources := append([]*safeFakeSource(nil), host.sources...)
+	host.mu.Unlock()
+	for _, src := range sources {
+		src.fire()
+	}
+	if st := sfx.Stats(); st.Active != 0 {
+		t.Fatalf("active voices after firing all sources = %d, want 0", st.Active)
 	}
 }

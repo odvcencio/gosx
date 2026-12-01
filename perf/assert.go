@@ -150,6 +150,20 @@ func ResolvePageMetric(name string, p *PageReport) (float64, bool) {
 	switch name {
 	case "first_frame", "scene_first_frame":
 		return p.Scene.FirstFrameMs, p.Scene.FrameStats.Count > 0
+	case "scene_first_complete_frame_ms", "scene_failed_resources":
+		var elapsed float64
+		var failed int
+		for _, mount := range p.Scene.Mounts {
+			if mount.FirstCompleteFrame == nil {
+				return 0, false
+			}
+			elapsed = max(elapsed, mount.FirstCompleteFrame.AfterNavigationMs)
+			failed += mount.FirstCompleteFrame.FailedResources
+		}
+		if name == "scene_failed_resources" {
+			return float64(failed), len(p.Scene.Mounts) > 0
+		}
+		return elapsed, len(p.Scene.Mounts) > 0
 	case "p50", "scene_p50":
 		return p.Scene.FrameStats.P50, p.Scene.FrameStats.Count > 0
 	case "p95", "scene_p95":

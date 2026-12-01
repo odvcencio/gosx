@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"strconv"
+	"unicode/utf8"
 
 	"m31labs.dev/gosx/island/program"
 )
@@ -76,12 +78,23 @@ func (c *lowerCtx) lowerBasicLit(lit *ast.BasicLit) program.ExprID {
 	case token.FLOAT:
 		return c.addExpr(program.Expr{Op: program.OpLitFloat, Value: lit.Value, Type: program.TypeFloat})
 	case token.STRING:
-		// lit.Value includes the surrounding quotes; strip them.
-		v := lit.Value
-		if len(v) >= 2 && (v[0] == '"' || v[0] == '`') {
-			v = v[1 : len(v)-1]
+		v, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			v = lit.Value
+			if len(v) >= 2 && (v[0] == '"' || v[0] == '`') {
+				v = v[1 : len(v)-1]
+			}
 		}
 		return c.addExpr(program.Expr{Op: program.OpLitString, Value: v, Type: program.TypeString})
+	case token.CHAR:
+		v, err := strconv.Unquote(lit.Value)
+		if err == nil {
+			if r, width := utf8.DecodeRuneInString(v); width > 0 {
+				return c.addExpr(program.Expr{Op: program.OpLitInt, Value: strconv.FormatInt(int64(r), 10), Type: program.TypeInt})
+			}
+		}
+		c.addIssue(lit, fmt.Sprintf("unsupported literal kind %s", lit.Kind), escapeHatchSuggestion)
+		return c.addExpr(program.Expr{Op: program.OpLitString, Value: lit.Value, Type: program.TypeAny})
 	default:
 		c.addIssue(lit, fmt.Sprintf("unsupported literal kind %s", lit.Kind), escapeHatchSuggestion)
 		return c.addExpr(program.Expr{Op: program.OpLitString, Value: lit.Value, Type: program.TypeAny})

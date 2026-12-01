@@ -23,10 +23,10 @@ func Page() Node {
 			<p class="scene3d-showcase__eyebrow">Material study / Scene3D</p>
 			<h1 class="scene3d-showcase__title">Geometry Zoo</h1>
 			<p class="scene3d-showcase__tagline">
-				Seven surfaces under one light rig. Turn the scene to see how each material responds.
+				GoSX v0.61.0 physical PBR lobes under one light rig. Turn the scene to inspect each surface.
 			</p>
 			<p class="scene3d-showcase__shows">
-				What this shows: the five gold spheres on the front edge change only in roughness. Under the energy-conserving BRDF, a rougher surface spreads the same light into a wider, dimmer highlight.
+				What this shows: dispersive crystal refraction, thin-film iridescence, brushed anisotropy, velvet sheen, clearcoat obsidian, and the five-sphere gold roughness ladder under an energy-conserving BRDF.
 				<a
 					href="https://github.com/odvcencio/gosx/blob/main/docs/scene3d-image-quality.md"
 					target="_blank"
@@ -40,16 +40,16 @@ func Page() Node {
 				<summary>What GoSX owns</summary>
 				<ul>
 					<li>
-						Typed scene graph, stable mesh IDs, and per-mesh declarative spin
+						Typed scene graph, stable mesh IDs, and declarative spin
 					</li>
 					<li>
-						PBR materials and a three-point lighting rig
+						Physical PBR lobes: dispersion, iridescence, anisotropy, sheen, and clearcoat
 					</li>
 					<li>
-						Shadow, bloom, vignette, color grade, and ACES passes
+						GTAO, cascaded shadow, mip bloom, vignette, color grade, and ACES passes
 					</li>
 					<li>
-						Responsive orbit interaction and backend fallback
+						WebGPU and WebGL2 parity with responsive orbit controls
 					</li>
 				</ul>
 				<a

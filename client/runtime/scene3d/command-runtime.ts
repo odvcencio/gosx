@@ -12,6 +12,10 @@
   var revision = 0;
   var selector = 'script[type="application/json"][data-gosx-scene-commands]';
   var poseFields = ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "scaleX", "scaleY", "scaleZ", "animation", "animationTime", "animationLoop"];
+  var poseTransformFields = ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "scaleX", "scaleY", "scaleZ"];
+  var motionPrevFields = ["prevX", "prevY", "prevZ", "prevRotationX", "prevRotationY", "prevRotationZ", "prevScaleX", "prevScaleY", "prevScaleZ"];
+  var motionNextFields = ["nextX", "nextY", "nextZ", "nextRotationX", "nextRotationY", "nextRotationZ", "nextScaleX", "nextScaleY", "nextScaleZ"];
+  var utf8FatalDecoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { fatal: true }) : null;
   var poseQueues = new Map();
   const commandQueues = new WeakMap<object, Promise<any>>();
 
@@ -36,7 +40,7 @@
     var bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
     if (!(bytes instanceof Uint8Array)) throw new TypeError(kind + " frame must be an ArrayBuffer or Uint8Array");
     var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var decoder = new TextDecoder("utf-8", { fatal: true });
+    var decoder = utf8FatalDecoder || new TextDecoder("utf-8", { fatal: true });
     var offset = 0;
     function need(size: number) {
       if (size > view.byteLength - offset) throw new RangeError("truncated " + kind + " frame");
@@ -101,15 +105,13 @@
           instance = { id: instanceID };
         }
         if (motion) {
-          for (const side of ["prev", "next"]) {
-            for (const field of poseFields.slice(0, 9)) {
-              instance[side + field[0].toUpperCase() + field.slice(1)] = number();
-            }
-            instance[side === "prev" ? "tPrev" : "tNext"] = number();
-          }
+          for (var pf = 0; pf < 9; pf++) instance[motionPrevFields[pf]] = number();
+          instance.tPrev = number();
+          for (var nf = 0; nf < 9; nf++) instance[motionNextFields[nf]] = number();
+          instance.tNext = number();
           if (!(instance.tNext > instance.tPrev)) throw new RangeError("Scene3D motion frame requires tNext after tPrev");
         } else {
-          for (const field of poseFields.slice(0, 9)) instance[field] = number();
+          for (var pf = 0; pf < 9; pf++) instance[poseTransformFields[pf]] = number();
           instance.animationTime = number();
           if (instance.animationTime < 0) throw new TypeError("negative Scene3D animation time");
         }
@@ -646,7 +648,7 @@
   // decoder, so a caller must consume it before decoding again. Strings are
   // interned by byte content, so steady-state decoding allocates nothing.
   function createClipDecoder() {
-    var textDecoder = new TextDecoder("utf-8", { fatal: true });
+    var textDecoder = utf8FatalDecoder || new TextDecoder("utf-8", { fatal: true });
     var scratch = new DataView(new ArrayBuffer(4));
     var strings: any[] = [];
     var names: string[] = [];

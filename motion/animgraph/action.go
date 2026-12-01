@@ -115,17 +115,18 @@ func (in *Instance) Action(layer int) ActionInfo {
 	return ActionInfo{Playing: true, Clip: in.prog.clips[a.clip].name, Time: a.time, Weight: a.weight}
 }
 
-// advanceAction moves a layer's action clock, updates its weight, and fires
-// the clip events it crossed.
-func (in *Instance) advanceAction(li int, dt float64) {
+// advanceAction moves a layer's action clock, updates its weight, fires
+// the clip events it crossed, and returns the action's root-motion delta
+// (weighted by the action's current weight) if active.
+func (in *Instance) advanceAction(li int, dt float64) (delta [4]float64, weight float64, hasRoot bool) {
 	a := &in.actions[li]
 	if !a.active {
-		return
+		return delta, 0, false
 	}
 	def := &in.prog.clips[a.clip]
 	d := def.duration
 	a.prev = a.time
-	a.time += dt * a.rate
+	a.time += float64(dt * a.rate)
 	a.elapsed += dt
 	finished := false
 	if !a.loop && a.time >= d-timeEpsilon {
@@ -137,11 +138,11 @@ func (in *Instance) advanceAction(li int, dt float64) {
 		w = a.elapsed / a.blendIn
 	}
 	if !a.loop && a.blendOut > 0 && d-a.time < a.blendOut {
-		w *= clamp01((d - a.time) / a.blendOut)
+		w = float64(w * clamp01((d-a.time)/a.blendOut))
 	}
 	if a.stopping {
 		a.stopElapsed += dt
-		stop := a.stopFrom * (1 - a.stopElapsed/a.stopDuration)
+		stop := float64(a.stopFrom * (1 - a.stopElapsed/a.stopDuration))
 		if stop <= 0 {
 			finished = true
 		}
@@ -150,6 +151,12 @@ func (in *Instance) advanceAction(li int, dt float64) {
 		}
 	}
 	a.weight = clamp01(w)
+	weight = a.weight
+	if weight > 0 && len(def.rootMotion) > 0 && d > 0 {
+		dx, dy, dz, dyaw := clipRootDelta(def.rootMotion, d, a.prev/d, a.time/d, a.loop)
+		delta = [4]float64{dx, dy, dz, dyaw}
+		hasRoot = true
+	}
 	if a.weight > 0 && a.weight >= in.prog.eventMin {
 		for i := range def.events {
 			if crossed(a.prev/d, a.time/d, def.events[i].normalized, a.loop, a.fresh) {
@@ -161,6 +168,7 @@ func (in *Instance) advanceAction(li int, dt float64) {
 	if finished {
 		a.active, a.weight = false, 0
 	}
+	return delta, weight, hasRoot
 }
 
 // mergeAction scales the machine's samples by (1 - action weight) and adds
@@ -175,7 +183,7 @@ func (in *Instance) mergeAction(li int) {
 	kept := 0
 	for i := 0; i < ls.sampleCount; i++ {
 		s := ls.samples[i]
-		s.Weight *= 1 - w
+		s.Weight = float64(s.Weight * (1 - w))
 		if s.Weight < minSampleWeight {
 			continue
 		}
@@ -197,7 +205,7 @@ func (in *Instance) mergeAction(li int) {
 		}
 		ls.samples[smallest] = s
 	}
-	ls.weight = clamp01(in.layerScale(li) * (ls.playing*(1-w) + w))
+	ls.weight = clamp01(float64(in.layerScale(li) * (float64(ls.playing*(1-w)) + w)))
 }
 
 func nonNegative(v float64) float64 {

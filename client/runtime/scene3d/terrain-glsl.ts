@@ -18,6 +18,8 @@
 const SCENE_TERRAIN_GL_PIXEL_SCALE = 2;
 const SCENE_TERRAIN_GL_LAYER_UNITS = [2, 3, 4, 7];
 const SCENE_TERRAIN_GL_LAYER_SAMPLERS = ["u_roughnessMap", "u_metalnessMap", "u_emissiveMap", "u_specularColorMap"];
+const SCENE_TERRAIN_GL_NORMAL_UNITS = [6, 5, 14, 15];
+const SCENE_TERRAIN_GL_NORMAL_SAMPLERS = ["u_specularIntensityMap", "u_occlusionMap", "u_terrainNormal2", "u_terrainNormal3"];
 
 const SCENE_TERRAIN_VERTEX_GLSL = `#version 300 es
 precision highp float;
@@ -90,6 +92,11 @@ function sceneTerrainFragmentGLSL(pbr: string): string {
   const anchors = ["void main() {", "    vec3 V = normalize(u_cameraPosition - v_worldPosition);"];
   for (const anchor of anchors) if (pbr.indexOf(anchor) < 0) throw new Error("terrain: PBR fragment anchor missing: " + anchor.trim());
   return pbr.replace("void main() {", `uniform vec4 u_terrain[36];
+#if !defined(GOSX_HDR_IBL) || !GOSX_HDR_IBL
+uniform sampler2D u_occlusionMap;
+#endif
+uniform sampler2D u_terrainNormal2;
+uniform sampler2D u_terrainNormal3;
 float terrainMask(float lo, float hi, float blend, float v) {
   float b = blend * 0.5;
   return smoothstep(lo - b, lo + b, v) * (1.0 - smoothstep(hi - b, hi + b, v));
@@ -99,6 +106,21 @@ vec3 terrainTap(int layer, vec2 uv, vec2 gx, vec2 gy) {
   if (layer == 1) return textureGrad(u_metalnessMap, uv, gx, gy).rgb;
   if (layer == 2) return textureGrad(u_emissiveMap, uv, gx, gy).rgb;
   return textureGrad(u_specularColorMap, uv, gx, gy).rgb;
+}
+vec3 terrainNormalTap(int layer, vec2 uv, vec2 gx, vec2 gy) {
+  vec3 n;
+  if (layer == 0) n = textureGrad(u_specularIntensityMap, uv, gx, gy).xyz;
+  else if (layer == 1) n = textureGrad(u_occlusionMap, uv, gx, gy).xyz;
+  else if (layer == 2) n = textureGrad(u_terrainNormal2, uv, gx, gy).xyz;
+  else n = textureGrad(u_terrainNormal3, uv, gx, gy).xyz;
+  return n * 2.0 - 1.0;
+}
+vec3 terrainPerturb(vec3 N, vec3 tY, vec3 tX, vec3 tZ, vec3 w, float tri) {
+  vec3 nY = normalize(vec3(tY.x + N.x, N.y * tY.z, tY.y + N.z));
+  if (tri <= 0.001) return nY;
+  vec3 nX = normalize(vec3(N.x * tX.z, tX.y + N.y, tX.x + N.z));
+  vec3 nZ = normalize(vec3(tZ.x + N.x, tZ.y + N.y, N.z * tZ.z));
+  return normalize(mix(nY, normalize(nX * w.x + nY * w.y + nZ * w.z), tri));
 }
 vec3 terrainLayer(int layer, vec3 p, vec3 dx, vec3 dy, vec3 w, float tri) {
   vec4 a = u_terrain[16 + layer * 4];
@@ -113,6 +135,19 @@ vec3 terrainLayer(int layer, vec3 p, vec3 dx, vec3 dy, vec3 w, float tri) {
   }
   return a.rgb * c;
 }
+vec3 terrainLayerNormal(int layer, vec3 N, vec3 p, vec3 dx, vec3 dy, vec3 w, float tri) {
+  vec4 b = u_terrain[17 + layer * 4];
+  if (b.z < 0.5) return N;
+  float s = 1.0 / b.x;
+  vec3 tY = terrainNormalTap(layer, p.xz * s, dx.xz * s, dy.xz * s);
+  vec3 tX = vec3(0.0, 0.0, 1.0);
+  vec3 tZ = vec3(0.0, 0.0, 1.0);
+  if (tri > 0.001) {
+    tX = terrainNormalTap(layer, p.zy * s, dx.zy * s, dy.zy * s);
+    tZ = terrainNormalTap(layer, p.xy * s, dx.xy * s, dy.xy * s);
+  }
+  return terrainPerturb(N, tY, tX, tZ, w, tri);
+}
 void terrainSurfaceAt(vec3 dx, vec3 dy, vec2 ux, vec2 uy, out vec3 albedoOut, out vec3 normalOut, out float roughOut) {
   vec3 N = normalize(textureGrad(u_albedoMap, v_uv, ux, uy).xyz * 2.0 - 1.0);
   float slope = degrees(acos(clamp(N.y, -1.0, 1.0)));
@@ -126,6 +161,7 @@ void terrainSurfaceAt(vec3 dx, vec3 dy, vec2 ux, vec2 uy, out vec3 albedoOut, ou
   vec4 splat = u_terrain[3].x > 0.5 ? textureLod(u_normalMap, suv, 0.0) : vec4(1.0);
   vec3 albedo = terrainLayer(0, p, dx, dy, w, tri);
   float rough = u_terrain[16].w;
+  vec3 normalSum = terrainLayerNormal(0, N, p, dx, dy, w, tri);
   int count = int(u_terrain[2].z);
   for (int i = 1; i < 4; i++) {
     if (i >= count) break;
@@ -136,10 +172,11 @@ void terrainSurfaceAt(vec3 dx, vec3 dy, vec2 ux, vec2 uy, out vec3 albedoOut, ou
     if (m > 0.001) {
       albedo = mix(albedo, terrainLayer(i, p, dx, dy, w, tri), m);
       rough = mix(rough, u_terrain[16 + i * 4].w, m);
+      normalSum = normalize(mix(normalSum, terrainLayerNormal(i, N, p, dx, dy, w, tri), m));
     }
   }
   albedoOut = albedo * v_instanceColor.rgb;
-  normalOut = N;
+  normalOut = normalSum;
   roughOut = clamp(rough, 0.04, 1.0);
 }
 void main() {
@@ -183,7 +220,7 @@ function sceneTerrainGLProgram(res: any, gl: any, o: any): any {
   const uniforms = typeof o.uniforms === "function" ? o.uniforms(gl, program) : {};
   uniforms.terrain = gl.getUniformLocation(program, "u_terrain[0]") || gl.getUniformLocation(program, "u_terrain");
   uniforms.terrainHeights = gl.getUniformLocation(program, "u_terrainHeights");
-  uniforms.terrainMaps = ["u_albedoMap", "u_normalMap"].concat(SCENE_TERRAIN_GL_LAYER_SAMPLERS).map(function(name: string) { return gl.getUniformLocation(program, name); });
+  uniforms.terrainMaps = ["u_albedoMap", "u_normalMap"].concat(SCENE_TERRAIN_GL_LAYER_SAMPLERS, SCENE_TERRAIN_GL_NORMAL_SAMPLERS).map(function(name: string) { return gl.getUniformLocation(program, name); });
   res.program = { program, uniforms };
   return res.program;
 }
@@ -277,10 +314,13 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
     sceneTerrainGLModel(res, gl, model);
     const program = sceneTerrainGLProgram(res, gl, o);
     const layers = Array.isArray(ir.layers) ? ir.layers : [];
-    const flags = [0, 0, 0, 0], layerTextures = [res.white, res.white, res.white, res.white];
+    const flags = [0, 0, 0, 0], layerTextures = [res.white, res.white, res.white, res.white], normalTextures = [res.white, res.white, res.white, res.white];
     for (let i = 0; i < 4 && i < layers.length; i++) {
-      const record = layers[i] && layers[i].albedo && typeof o.load === "function" ? o.load(gl, layers[i].albedo, o.textureCache, null, "base-color", "srgb") : null;
-      if (record && record.loaded && record.texture) { layerTextures[i] = record.texture; flags[i] = 1; }
+      const layer = layers[i] || {};
+      const record = layer.albedo && typeof o.load === "function" ? o.load(gl, layer.albedo, o.textureCache, null, "base-color", "srgb") : null;
+      if (record && record.loaded && record.texture) { layerTextures[i] = record.texture; flags[i] |= 1; }
+      const nRecord = layer.normal && typeof o.load === "function" ? o.load(gl, layer.normal, o.textureCache, null, "normal", "linear") : null;
+      if (nRecord && nRecord.loaded && nRecord.texture) { normalTextures[i] = nRecord.texture; flags[i] |= 2; }
     }
     const count = sceneTerrainFrame(res, model, o.camera, o.viewProj, o.height, SCENE_TERRAIN_GL_PIXEL_SCALE);
     sceneTerrainUniforms(model, res.ranges, flags, sceneTerrainTint(), res.uniformData);
@@ -291,7 +331,7 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
     if (typeof o.prepare === "function") o.prepare(u, { color: "#ffffff", roughness: 1, metalness: 0 });
     if (u.receiveShadow) gl.uniform1i(u.receiveShadow, ir.receiveShadow === false ? 0 : 1);
     gl.uniform4fv(u.terrain, res.uniformData);
-    const units = [0, 1].concat(SCENE_TERRAIN_GL_LAYER_UNITS), textures = [res.normalTex, res.splatTex].concat(layerTextures);
+    const units = [0, 1].concat(SCENE_TERRAIN_GL_LAYER_UNITS, SCENE_TERRAIN_GL_NORMAL_UNITS), textures = [res.normalTex, res.splatTex].concat(layerTextures, normalTextures);
     for (let i = 0; i < units.length; i++) {
       gl.activeTexture(gl.TEXTURE0 + units[i]);
       gl.bindTexture(gl.TEXTURE_2D, textures[i]);
@@ -299,7 +339,8 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
     }
     // Layer textures tile: a sampler object repeats them without changing the
     // shared texture's own wrap state.
-    for (const unit of SCENE_TERRAIN_GL_LAYER_UNITS) gl.bindSampler(unit, res.repeat);
+    const repeatUnits = SCENE_TERRAIN_GL_LAYER_UNITS.concat(SCENE_TERRAIN_GL_NORMAL_UNITS);
+    for (const unit of repeatUnits) gl.bindSampler(unit, res.repeat);
     gl.activeTexture(gl.TEXTURE0 + res.heightUnit);
     gl.bindTexture(gl.TEXTURE_2D, res.heightTex);
     gl.uniform1i(u.terrainHeights, res.heightUnit);
@@ -309,7 +350,7 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
     gl.bindBuffer(gl.ARRAY_BUFFER, res.patchBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, res.patches, 0, count * 4);
     gl.drawElementsInstanced(gl.TRIANGLES, res.indexCount, gl.UNSIGNED_SHORT, 0, count);
-    for (const unit of SCENE_TERRAIN_GL_LAYER_UNITS) gl.bindSampler(unit, null);
+    for (const unit of repeatUnits) gl.bindSampler(unit, null);
     gl.bindVertexArray(previousVAO);
     gl.activeTexture(gl.TEXTURE0);
     if (o.textureCache) o.textureCache._sceneTextureEpoch = (o.textureCache._sceneTextureEpoch || 0) + 1;

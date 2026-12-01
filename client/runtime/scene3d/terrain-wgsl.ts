@@ -96,6 +96,8 @@ function sceneTerrainFragmentWGSL(pbr: string): string {
   const anchors = ["@fragment fn fragmentMain(in: VertexOutput)", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", "    let V = normalize(frame.cameraPos - in.worldPos);"];
   for (const anchor of anchors) if (pbr.indexOf(anchor) < 0) throw new Error("terrain: PBR fragment anchor missing: " + anchor.trim());
   return pbr.replace("@fragment fn fragmentMain(in: VertexOutput)", SCENE_TERRAIN_WGSL_BLOCK + `
+@group(2) @binding(2) var terrainNormal3: texture_2d<f32>;
+@group(2) @binding(3) var terrainNormal3Samp: sampler;
 struct TerrainSurface { albedo: vec3f, normal: vec3f, roughness: f32 };
 fn terrainMask(lo: f32, hi: f32, blend: f32, v: f32) -> f32 {
   let b = blend * 0.5;
@@ -106,6 +108,21 @@ fn terrainTap(layer: u32, uv: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
   if (layer == 1u) { return textureSampleGrad(metalnessTex, metalnessSamp, uv, gx, gy).rgb; }
   if (layer == 2u) { return textureSampleGrad(emissiveTex, emissiveSamp, uv, gx, gy).rgb; }
   return textureSampleGrad(specularColorTex, specularColorSamp, uv, gx, gy).rgb;
+}
+fn terrainNormalTap(layer: u32, uv: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
+  var n: vec3f;
+  if (layer == 0u) { n = textureSampleGrad(occlusionTex, occlusionSamp, uv, gx, gy).xyz; }
+  else if (layer == 1u) { n = textureSampleGrad(specularIntensityTex, specularIntensitySamp, uv, gx, gy).xyz; }
+  else if (layer == 2u) { n = textureSampleGrad(thicknessTex, thicknessSamp, uv, gx, gy).xyz; }
+  else { n = textureSampleGrad(terrainNormal3, terrainNormal3Samp, uv, gx, gy).xyz; }
+  return n * 2.0 - 1.0;
+}
+fn terrainPerturb(N: vec3f, tY: vec3f, tX: vec3f, tZ: vec3f, w: vec3f, tri: f32) -> vec3f {
+  let nY = normalize(vec3f(tY.x + N.x, N.y * tY.z, tY.y + N.z));
+  if (tri <= 0.001) { return nY; }
+  let nX = normalize(vec3f(N.x * tX.z, tX.y + N.y, tX.x + N.z));
+  let nZ = normalize(vec3f(tZ.x + N.x, tZ.y + N.y, N.z * tZ.z));
+  return normalize(mix(nY, normalize(nX * w.x + nY * w.y + nZ * w.z), tri));
 }
 fn terrainLayer(layer: u32, p: vec3f, dx: vec3f, dy: vec3f, w: vec3f, tri: f32) -> vec3f {
   let a = terrain.p[16u + layer * 4u];
@@ -120,6 +137,19 @@ fn terrainLayer(layer: u32, p: vec3f, dx: vec3f, dy: vec3f, w: vec3f, tri: f32) 
   }
   return a.rgb * c;
 }
+fn terrainLayerNormal(layer: u32, N: vec3f, p: vec3f, dx: vec3f, dy: vec3f, w: vec3f, tri: f32) -> vec3f {
+  let b = terrain.p[17u + layer * 4u];
+  if (b.z < 0.5) { return N; }
+  let s = 1.0 / b.x;
+  let tY = terrainNormalTap(layer, p.xz * s, dx.xz * s, dy.xz * s);
+  var tX = vec3f(0.0, 0.0, 1.0);
+  var tZ = vec3f(0.0, 0.0, 1.0);
+  if (tri > 0.001) {
+    tX = terrainNormalTap(layer, p.zy * s, dx.zy * s, dy.zy * s);
+    tZ = terrainNormalTap(layer, p.xy * s, dx.xy * s, dy.xy * s);
+  }
+  return terrainPerturb(N, tY, tX, tZ, w, tri);
+}
 fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f) -> TerrainSurface {
   let N = normalize(textureSampleGrad(albedoTex, albedoSamp, in.uv, ux, uy).xyz * 2.0 - 1.0);
   let slope = degrees(acos(clamp(N.y, -1.0, 1.0)));
@@ -133,6 +163,7 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
   let splat = select(vec4f(1.0), textureSampleLevel(normalTex, normalSamp, suv, 0.0), terrain.p[3].x > 0.5);
   var albedo = terrainLayer(0u, p, dx, dy, w, tri);
   var rough = terrain.p[16].w;
+  var normalSum = terrainLayerNormal(0u, N, p, dx, dy, w, tri);
   let count = u32(terrain.p[2].z);
   for (var i = 1u; i < 4u; i++) {
     if (i >= count) { break; }
@@ -143,9 +174,10 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
     if (m > 0.001) {
       albedo = mix(albedo, terrainLayer(i, p, dx, dy, w, tri), m);
       rough = mix(rough, terrain.p[16u + i * 4u].w, m);
+      normalSum = normalize(mix(normalSum, terrainLayerNormal(i, N, p, dx, dy, w, tri), m));
     }
   }
-  return TerrainSurface(albedo * in.instanceColor.rgb, N, clamp(rough, 0.04, 1.0));
+  return TerrainSurface(albedo * in.instanceColor.rgb, normalSum, clamp(rough, 0.04, 1.0));
 }
 @fragment fn fragmentMain(in: VertexOutput)`)
     .replace("fn gosxPBRColor(in: VertexOutput) -> vec4f {", `fn gosxPBRColor(in: VertexOutput) -> vec4f {
@@ -168,7 +200,7 @@ function sceneTerrainGPUTexture(device: any, width: number, height: number, form
 
 function sceneTerrainGPUDisposeModel(res: any): void {
   for (const key of ["heightTex", "normalTex", "splatTex"]) { if (res[key]) res[key].destroy(); res[key] = null; }
-  res.gpuModel = null; res.group1 = null; res.group2 = null;
+  res.gpuModel = null; res.group1 = null; res.group2 = null; res.group2Normal3 = null;
 }
 
 function sceneTerrainGPUDispose(res: any): void {
@@ -199,6 +231,8 @@ function sceneTerrainGPUStatic(res: any, device: any): void {
   res.layout = device.createBindGroupLayout({ label: "gosx-terrain", entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
     { binding: 1, visibility: GPUShaderStage.VERTEX, texture: { sampleType: "unfilterable-float" } },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+    { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
   ] });
   res.pipelines = new Map();
 }
@@ -214,23 +248,28 @@ function sceneTerrainGPUModel(res: any, device: any, model: any): void {
   res.gpuModel = model;
 }
 
-// sceneTerrainGPULayers resolves the layer albedo views. It returns the
-// per-layer flags (bit 0: albedo texture ready) for the uniform block.
+// sceneTerrainGPULayers resolves the layer albedo and normal views. It returns the
+// per-layer flags (bit 0: albedo ready, bit 1: normal ready) for the uniform block.
 function sceneTerrainGPULayers(res: any, o: any, model: any): number[] {
   const layers = Array.isArray(model.ir.layers) ? model.ir.layers : [];
   const flags = [0, 0, 0, 0];
   res.layerViews = [res.whiteView, res.whiteView, res.whiteView, res.whiteView];
+  res.layerNormalViews = [res.whiteView, res.whiteView, res.whiteView, res.whiteView];
   for (let i = 0; i < 4 && i < layers.length; i++) {
-    const url = layers[i] && layers[i].albedo;
+    const layer = layers[i] || {};
+    const url = layer.albedo;
     const record = url && typeof o.load === "function" ? o.load(o.device, url, o.textureCache, null, "base-color", "srgb") : null;
-    if (record && record.loaded && !record.failed && record.view) { res.layerViews[i] = record.view; flags[i] = 1; }
+    if (record && record.loaded && !record.failed && record.view) { res.layerViews[i] = record.view; flags[i] |= 1; }
+    const normalUrl = layer.normal;
+    const nRecord = normalUrl && typeof o.load === "function" ? o.load(o.device, normalUrl, o.textureCache, null, "normal", "linear") : null;
+    if (nRecord && nRecord.loaded && !nRecord.failed && nRecord.view) { res.layerNormalViews[i] = nRecord.view; flags[i] |= 2; }
   }
   return flags;
 }
 
 function sceneTerrainGPUGroups(res: any, o: any): void {
-  const views = [res.normalView, res.splatView, res.layerViews[0], res.layerViews[1], res.layerViews[2], res.whiteView, res.whiteView, res.layerViews[3], res.whiteView];
-  const samplers = [res.clamp, res.clamp, res.repeat, res.repeat, res.repeat, res.clamp, res.clamp, res.repeat, res.clamp];
+  const views = [res.normalView, res.splatView, res.layerViews[0], res.layerViews[1], res.layerViews[2], res.layerNormalViews[0], res.layerNormalViews[1], res.layerViews[3], res.layerNormalViews[2]];
+  const samplers = [res.clamp, res.clamp, res.repeat, res.repeat, res.repeat, res.repeat, res.repeat, res.repeat, res.repeat];
   const key = views.concat([o.materialLayout, res.material]);
   if (!res.group1 || res.group1Key.some(function(value: any, i: number) { return value !== key[i]; })) {
     const entries: any[] = [{ binding: 0, resource: { buffer: res.material } }];
@@ -239,11 +278,13 @@ function sceneTerrainGPUGroups(res: any, o: any): void {
     res.group1 = o.device.createBindGroup({ label: "gosx-terrain-material", layout: o.materialLayout, entries });
     res.group1Key = key;
   }
-  if (!res.group2 || res.group2View !== res.heightView) {
+  if (!res.group2 || res.group2View !== res.heightView || res.group2Normal3 !== res.layerNormalViews[3]) {
     res.group2 = o.device.createBindGroup({ label: "gosx-terrain", layout: res.layout, entries: [
       { binding: 0, resource: { buffer: res.uniform } }, { binding: 1, resource: res.heightView },
+      { binding: 2, resource: res.layerNormalViews[3] }, { binding: 3, resource: res.repeat },
     ] });
     res.group2View = res.heightView;
+    res.group2Normal3 = res.layerNormalViews[3];
   }
 }
 

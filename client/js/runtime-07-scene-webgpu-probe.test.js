@@ -66,19 +66,19 @@ test("Scene3D instanced meshes are WebGPU-native", () => {
   assert.doesNotMatch(mount, /instanced-meshes/);
 });
 
-test("Scene3D WebGPU PBR meshes do not cull double-sided GLB surfaces", () => {
+test("Scene3D WebGPU PBR meshes cull opaque backfaces while keeping doubleSided GLB surfaces unculled", () => {
   const webgpu = readSceneRendererBackendSrc("webgpu");
 
+  assert.match(webgpu, /function wgpuPBRCullMode/);
+  assert.match(webgpu, /blendMode === "opaque" && !ds \? "back" : "none"/);
   assert.match(webgpu, /function wgpuCreatePBRPipeline/);
-  assert.match(webgpu, /label: "gosx-pbr-" \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: "none", frontFace: signedSampleCount < 0 \? "cw" : "ccw" \}/);
+  assert.match(webgpu, /label: "gosx-pbr-" \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: cullMode, frontFace: signedSampleCount < 0 \? "cw" : "ccw" \}/);
   assert.match(webgpu, /multisample: \{ count: Math\.max\(1, Math\.floor\(Math\.abs\(signedSampleCount\) \|\| 1\)\) \}/);
   assert.match(webgpu, /function wgpuCreatePBRInstancedPipeline/);
-  assert.match(webgpu, /label: "gosx-pbr-instanced-" \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: "none" \}/);
-  assert.doesNotMatch(webgpu, /label: "gosx-pbr-" \+ blendMode[\s\S]{0,900}cullMode: "back"/);
-  assert.doesNotMatch(webgpu, /label: "gosx-pbr-instanced-" \+ blendMode[\s\S]{0,900}cullMode: "back"/);
-  assert.match(webgpu, /bindPBRPipeline\(reflectedDirect, mat\)/);
+  assert.match(webgpu, /label: "gosx-pbr-instanced-" \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: cullMode \}/);
+  assert.match(webgpu, /bindPBRPipeline\(reflectedDirect, mat(?:, obj)?\)/);
   assert.match(webgpu, /wgpuCreatePBRPipeline\([^\n]+reflected \? -pipeState\.activeSampleCount : pipeState\.activeSampleCount\)/);
-  assert.match(webgpu, /getPBRPipeline\(drawState\.pipeState, device, blendMode, objectDepthWrite, reflected \? "cw" : "ccw", variant, uv1\)/);
+  assert.match(webgpu, /ds \? getPBRPipeline\(drawState\.pipeState, device, blendMode, objectDepthWrite, reflected \? "cw" : "ccw", variant, uv1, true\)/);
 });
 
 test("Scene3D WebGPU Selena mesh pipeline honors obj.doubleSided (cullMode: none)", () => {
@@ -137,7 +137,8 @@ test("Scene3D WebGPU supports tiered MSAA render targets", () => {
   assert.match(webgpu, /colorSpace: telemetryState\.activePresentation\.colorSpace/);
   assert.match(webgpu, /config\.toneMapping = \{ mode: telemetryState\.activePresentation\.toneMappingMode \}/);
   assert.match(mount, /function sceneWebGPUOptions\(props, capability\)/);
-  assert.match(mount, /msaaSamples: requestedSamples > 1 \? 4 : \(antialias \? 4 : 1\)/);
+  assert.match(mount, /const antialias = requestedSamples === 0\s*\?\s*sceneBool\(props && props\.antialias, tierAllowsMSAA\)\s*:\s*requestedSamples > 1;/);
+  assert.match(mount, /msaaSamples: antialias \? 4 : 1/);
   assert.match(mount, /powerPreference: sceneWebGPUPowerPreference/);
   assert.match(mount, /presentation: sceneWebGPUPresentationOptions\(props\)/);
   assert.match(probe, /sceneWebGPUProbeOptionsFromManifest/);

@@ -89,6 +89,10 @@ type Environment struct {
 	// IBL carries prefiltered HDR products and their sampling semantics. It is
 	// additive metadata; renderer capability remains governed by capability.Matrix.
 	IBL EnvironmentIBL
+	// Probes supplies local image-based lighting volumes for the WebGPU PBR renderer.
+	Probes []EnvironmentProbe
+	// ClusteredLighting assigns finite-range lights to view-space cells on WebGPU.
+	ClusteredLighting bool
 	// Sky selects the background source drawn behind the scene. A nil Sky
 	// keeps the flat Props.Background clear color. See sky.go.
 	Sky *Sky
@@ -288,7 +292,9 @@ type Props struct {
 	// AdaptiveBudget "gpu" governs AdaptiveQuality by GPU time alone when the
 	// renderer has a GPU timer, so a frame that is slow on the CPU keeps its
 	// resolution and effects. Empty (default): the slower of CPU and GPU time.
-	AdaptiveBudget        string `json:"adaptiveBudget,omitempty"`
+	AdaptiveBudget string `json:"adaptiveBudget,omitempty"`
+	// MSAASamples selects the geometry sample count. One disables multisampling.
+	// Zero uses the backend's default.
 	MSAASamples           int    `json:"msaaSamples,omitempty"`
 	WebGPUAlphaMode       string `json:"webgpuAlphaMode,omitempty"`
 	WebGPUColorSpace      string `json:"webgpuColorSpace,omitempty"`
@@ -333,6 +339,9 @@ type Props struct {
 	// window.__gosx.audio.registerManifest — see the Audio type
 	// (scene/audio.go) for the two-engine (gosxAudio/arcadeAudio) model.
 	Audio *Audio
+	// ComputeGraphs attaches Elio pass graphs (from an ElioArtifact or Module)
+	// whose exports bind to Selena materials via "gosx:elio:<id>:<export>".
+	ComputeGraphs []ComputeGraph
 	// GPUDriven opts the scene into GPU-driven instancing on the WebGPU
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).
@@ -1714,14 +1723,24 @@ type MatteMaterial MaterialStyle
 
 // StandardMaterial is a PBR material using the roughness/metalness workflow.
 type StandardMaterial struct {
-	Detail       *Detail
-	Color        string
-	Texture      string
-	Roughness    float64
-	Metalness    float64
-	Clearcoat    float64
-	Sheen        float64
-	Transmission float64
+	Detail                *Detail
+	Color                 string
+	Texture               string
+	Roughness             float64
+	Metalness             float64
+	Clearcoat             float64
+	ClearcoatRoughness    float64
+	ClearcoatRoughnessMap string
+	ClearcoatNormalMap    string
+	ClearcoatNormalScale  *float64
+	Sheen                 float64
+	SheenColor            *[3]float64
+	SheenRoughness        *float64
+	SheenColorMap         string
+	SheenRoughnessMap     string
+	Transmission          float64
+	TransmissionMap       string
+	Dispersion            float64
 	// Thickness is the refraction path length in world units. Zero is a thin sheet.
 	Thickness float64
 	// ThicknessMap multiplies Thickness by its linear green channel (KHR volume).
@@ -1731,12 +1750,18 @@ type StandardMaterial struct {
 	// AttenuationDistance is the Beer-Lambert reference distance; zero means no absorption.
 	AttenuationDistance float64
 	// AttenuationColor is linear RGB transmittance at AttenuationDistance; nil is white.
-	AttenuationColor  *[3]float64
-	Iridescence       float64
-	Anisotropy        float64
-	SpecularIntensity *float64
-	SpecularColor     *[3]float64
-	IOR               *float64
+	AttenuationColor        *[3]float64
+	Iridescence             float64
+	IridescenceIOR          *float64
+	IridescenceThicknessMin *float64
+	IridescenceThicknessMax *float64
+	IridescenceThicknessMap string
+	Anisotropy              float64
+	AnisotropyRotation      float64
+	AnisotropyMap           string
+	SpecularIntensity       *float64
+	SpecularColor           *[3]float64
+	IOR                     *float64
 	// EmissiveColor is the optional glTF emissiveFactor linear RGB triple.
 	// Nil keeps the legacy scalar-emission shader behavior; an explicit black
 	// value stays present and disables that fallback.
@@ -3350,8 +3375,24 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		record.Roughness = mapFloat64(materialProps["roughness"])
 		record.Metalness = mapFloat64(materialProps["metalness"])
 		record.Clearcoat = mapFloat64(materialProps["clearcoat"])
+		record.ClearcoatRoughness = mapFloat64(materialProps["clearcoatRoughness"])
+		record.ClearcoatRoughnessMap, _ = mapStringValue(materialProps["clearcoatRoughnessMap"])
+		record.ClearcoatNormalMap, _ = mapStringValue(materialProps["clearcoatNormalMap"])
+		if v, ok := mapFloat64OK(materialProps["clearcoatNormalScale"]); ok {
+			record.ClearcoatNormalScale = Float(v)
+		}
 		record.Sheen = mapFloat64(materialProps["sheen"])
+		if sc, ok := specularColorFromAny(materialProps["sheenColor"]); ok {
+			record.SheenColor = &sc
+		}
+		if sr, ok := mapFloat64OK(materialProps["sheenRoughness"]); ok {
+			record.SheenRoughness = Float(sr)
+		}
+		record.SheenColorMap, _ = mapStringValue(materialProps["sheenColorMap"])
+		record.SheenRoughnessMap, _ = mapStringValue(materialProps["sheenRoughnessMap"])
 		record.Transmission = mapFloat64(materialProps["transmission"])
+		record.TransmissionMap, _ = mapStringValue(materialProps["transmissionMap"])
+		record.Dispersion = mapFloat64(materialProps["dispersion"])
 		record.Thickness = mapFloat64(materialProps["thickness"])
 		record.ThicknessMap, _ = mapStringValue(materialProps["thicknessMap"])
 		record.SpecularAA = specularAAFromValue(materialProps["specularAA"])
@@ -3360,7 +3401,19 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 			record.AttenuationColor = &color
 		}
 		record.Iridescence = mapFloat64(materialProps["iridescence"])
+		if v, ok := mapFloat64OK(materialProps["iridescenceIOR"]); ok {
+			record.IridescenceIOR = Float(v)
+		}
+		if v, ok := mapFloat64OK(materialProps["iridescenceThicknessMin"]); ok {
+			record.IridescenceThicknessMin = Float(v)
+		}
+		if v, ok := mapFloat64OK(materialProps["iridescenceThicknessMax"]); ok {
+			record.IridescenceThicknessMax = Float(v)
+		}
+		record.IridescenceThicknessMap, _ = mapStringValue(materialProps["iridescenceThicknessMap"])
 		record.Anisotropy = mapFloat64(materialProps["anisotropy"])
+		record.AnisotropyRotation = mapFloat64(materialProps["anisotropyRotation"])
+		record.AnisotropyMap, _ = mapStringValue(materialProps["anisotropyMap"])
 		if ior, ok := mapFloat64OK(materialProps["ior"]); ok {
 			record.IOR = Float(ior)
 		}
@@ -4515,8 +4568,24 @@ func applyMaterialProps(record *ObjectIR, props map[string]any) {
 	record.Roughness = mapFloat64(props["roughness"])
 	record.Metalness = mapFloat64(props["metalness"])
 	record.Clearcoat = mapFloat64(props["clearcoat"])
+	record.ClearcoatRoughness = mapFloat64(props["clearcoatRoughness"])
+	record.ClearcoatRoughnessMap, _ = mapStringValue(props["clearcoatRoughnessMap"])
+	record.ClearcoatNormalMap, _ = mapStringValue(props["clearcoatNormalMap"])
+	if v, ok := mapFloat64OK(props["clearcoatNormalScale"]); ok {
+		record.ClearcoatNormalScale = Float(v)
+	}
 	record.Sheen = mapFloat64(props["sheen"])
+	if sc, ok := specularColorFromAny(props["sheenColor"]); ok {
+		record.SheenColor = &sc
+	}
+	if sr, ok := mapFloat64OK(props["sheenRoughness"]); ok {
+		record.SheenRoughness = Float(sr)
+	}
+	record.SheenColorMap, _ = mapStringValue(props["sheenColorMap"])
+	record.SheenRoughnessMap, _ = mapStringValue(props["sheenRoughnessMap"])
 	record.Transmission = mapFloat64(props["transmission"])
+	record.TransmissionMap, _ = mapStringValue(props["transmissionMap"])
+	record.Dispersion = mapFloat64(props["dispersion"])
 	record.Thickness = mapFloat64(props["thickness"])
 	record.ThicknessMap, _ = mapStringValue(props["thicknessMap"])
 	record.SpecularAA = specularAAFromValue(props["specularAA"])
@@ -4525,7 +4594,19 @@ func applyMaterialProps(record *ObjectIR, props map[string]any) {
 		record.AttenuationColor = &color
 	}
 	record.Iridescence = mapFloat64(props["iridescence"])
+	if v, ok := mapFloat64OK(props["iridescenceIOR"]); ok {
+		record.IridescenceIOR = Float(v)
+	}
+	if v, ok := mapFloat64OK(props["iridescenceThicknessMin"]); ok {
+		record.IridescenceThicknessMin = Float(v)
+	}
+	if v, ok := mapFloat64OK(props["iridescenceThicknessMax"]); ok {
+		record.IridescenceThicknessMax = Float(v)
+	}
+	record.IridescenceThicknessMap, _ = mapStringValue(props["iridescenceThicknessMap"])
 	record.Anisotropy = mapFloat64(props["anisotropy"])
+	record.AnisotropyRotation = mapFloat64(props["anisotropyRotation"])
+	record.AnisotropyMap, _ = mapStringValue(props["anisotropyMap"])
 	if ior, ok := mapFloat64OK(props["ior"]); ok {
 		record.IOR = Float(ior)
 	}
@@ -4915,16 +4996,7 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 		record.Texture = strings.TrimSpace(m.Texture)
 		record.Roughness = m.Roughness
 		record.Metalness = m.Metalness
-		record.Clearcoat = m.Clearcoat
-		record.Sheen = m.Sheen
-		record.Transmission = m.Transmission
-		record.Thickness = m.Thickness
-		record.ThicknessMap = m.ThicknessMap
-		record.SpecularAA = copySpecularAA(m.SpecularAA)
-		record.AttenuationDistance = m.AttenuationDistance
-		record.AttenuationColor = copySpecularColor(m.AttenuationColor)
-		record.Iridescence = m.Iridescence
-		record.Anisotropy = m.Anisotropy
+		applyStandardLobesToObjectIR(record, m.StandardMaterial)
 		record.NormalMap = strings.TrimSpace(m.NormalMap)
 		record.RoughnessMap = strings.TrimSpace(m.RoughnessMap)
 		record.MetalnessMap = strings.TrimSpace(m.MetalnessMap)
@@ -4964,6 +5036,35 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 	}
 }
 
+func applyStandardLobesToObjectIR(record *ObjectIR, material StandardMaterial) {
+	record.Clearcoat = material.Clearcoat
+	record.ClearcoatRoughness = material.ClearcoatRoughness
+	record.ClearcoatRoughnessMap = strings.TrimSpace(material.ClearcoatRoughnessMap)
+	record.ClearcoatNormalMap = strings.TrimSpace(material.ClearcoatNormalMap)
+	record.ClearcoatNormalScale = material.ClearcoatNormalScale
+	record.Sheen = material.Sheen
+	record.SheenColor = copySpecularColor(material.SheenColor)
+	record.SheenRoughness = material.SheenRoughness
+	record.SheenColorMap = strings.TrimSpace(material.SheenColorMap)
+	record.SheenRoughnessMap = strings.TrimSpace(material.SheenRoughnessMap)
+	record.Transmission = material.Transmission
+	record.TransmissionMap = strings.TrimSpace(material.TransmissionMap)
+	record.Dispersion = material.Dispersion
+	record.Thickness = material.Thickness
+	record.ThicknessMap = material.ThicknessMap
+	record.SpecularAA = copySpecularAA(material.SpecularAA)
+	record.AttenuationDistance = material.AttenuationDistance
+	record.AttenuationColor = copySpecularColor(material.AttenuationColor)
+	record.Iridescence = material.Iridescence
+	record.IridescenceIOR = material.IridescenceIOR
+	record.IridescenceThicknessMin = material.IridescenceThicknessMin
+	record.IridescenceThicknessMax = material.IridescenceThicknessMax
+	record.IridescenceThicknessMap = strings.TrimSpace(material.IridescenceThicknessMap)
+	record.Anisotropy = material.Anisotropy
+	record.AnisotropyRotation = material.AnisotropyRotation
+	record.AnisotropyMap = strings.TrimSpace(material.AnisotropyMap)
+}
+
 func applyStandardMaterialToObjectIR(record *ObjectIR, material StandardMaterial) {
 	record.Detail = cloneDetail(material.Detail)
 	record.MaterialKind = "standard"
@@ -4971,16 +5072,7 @@ func applyStandardMaterialToObjectIR(record *ObjectIR, material StandardMaterial
 	record.Texture = strings.TrimSpace(material.Texture)
 	record.Roughness = material.Roughness
 	record.Metalness = material.Metalness
-	record.Clearcoat = material.Clearcoat
-	record.Sheen = material.Sheen
-	record.Transmission = material.Transmission
-	record.Thickness = material.Thickness
-	record.ThicknessMap = material.ThicknessMap
-	record.SpecularAA = copySpecularAA(material.SpecularAA)
-	record.AttenuationDistance = material.AttenuationDistance
-	record.AttenuationColor = copySpecularColor(material.AttenuationColor)
-	record.Iridescence = material.Iridescence
-	record.Anisotropy = material.Anisotropy
+	applyStandardLobesToObjectIR(record, material)
 	if material.IOR != nil {
 		record.IOR = material.IOR
 	}
@@ -5107,8 +5199,18 @@ func (m StandardMaterial) legacyMaterial() map[string]any {
 	setNumeric(out, "roughness", m.Roughness)
 	setNumeric(out, "metalness", m.Metalness)
 	setNumeric(out, "clearcoat", m.Clearcoat)
+	setNumeric(out, "clearcoatRoughness", m.ClearcoatRoughness)
+	setString(out, "clearcoatRoughnessMap", m.ClearcoatRoughnessMap)
+	setString(out, "clearcoatNormalMap", m.ClearcoatNormalMap)
+	setNumericPtr(out, "clearcoatNormalScale", m.ClearcoatNormalScale)
 	setNumeric(out, "sheen", m.Sheen)
+	setColor3Ptr(out, "sheenColor", m.SheenColor)
+	setNumericPtr(out, "sheenRoughness", m.SheenRoughness)
+	setString(out, "sheenColorMap", m.SheenColorMap)
+	setString(out, "sheenRoughnessMap", m.SheenRoughnessMap)
 	setNumeric(out, "transmission", m.Transmission)
+	setString(out, "transmissionMap", m.TransmissionMap)
+	setNumeric(out, "dispersion", m.Dispersion)
 	setNumeric(out, "thickness", m.Thickness)
 	setString(out, "thicknessMap", m.ThicknessMap)
 	if m.SpecularAA != nil {
@@ -5119,7 +5221,13 @@ func (m StandardMaterial) legacyMaterial() map[string]any {
 		out["attenuationColor"] = *m.AttenuationColor
 	}
 	setNumeric(out, "iridescence", m.Iridescence)
+	setNumericPtr(out, "iridescenceIOR", m.IridescenceIOR)
+	setNumericPtr(out, "iridescenceThicknessMin", m.IridescenceThicknessMin)
+	setNumericPtr(out, "iridescenceThicknessMax", m.IridescenceThicknessMax)
+	setString(out, "iridescenceThicknessMap", m.IridescenceThicknessMap)
 	setNumeric(out, "anisotropy", m.Anisotropy)
+	setNumeric(out, "anisotropyRotation", m.AnisotropyRotation)
+	setString(out, "anisotropyMap", m.AnisotropyMap)
 	setNumericPtr(out, "ior", m.IOR)
 	setNumericPtr(out, "specularIntensity", m.SpecularIntensity)
 	setColor3Ptr(out, "specularColor", m.SpecularColor)

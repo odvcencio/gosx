@@ -70,7 +70,9 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // Reviewed shadow-comparison base: a scene with no shadow softness compares four centred taps, each the 2 by 2
   // texels around it blended by bilinear weights (the comparison WebGPU's linear sampler makes), on the raw
   // sampler; no sampler is added (scene3d-shadow-parity.test.js; e2e TestShadowParityOnTheGPU checks the pixels).
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "fe5b980a69331984d06df44a705571fe95807b6b041ac6c4ad18686b21cf4256");
+  // Use the exact sRGB transfer for the final display color.
+  // Double-sided back-face normals flip N via gl_FrontFacing before normal mapping and lighting.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "1c317f026024edc0b74f575f7bc861ed4c5700134a587348614be931107bd96f");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -115,7 +117,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed physical light model base: env.lightModel routes ambient and hemisphere light into the indirect term.
   // Reviewed shadow-comparison base: the no-softness path takes the four centred taps of kShadowHard4, the same
   // taps the WebGL renderer takes (scene3d-shadow-parity.test.js).
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "0b886f644acbfba4a08db7c340a7931927699436b48739f8d3397d2ac6a26d83");
+  // The base shader includes exact sRGB output, local probes ordered before physical indirect light, clustered light lists, and double-sided back-face normal flipping.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "fab69ee0bc55e81e8f71979090eda8bdba617d097a4482857432e876a3a3e161");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

@@ -222,6 +222,9 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		ibl := scene.Environment.IBL
 		ktx := func(src string) bool { return perfKTX2Source.MatchString(strings.TrimSpace(src)) }
 		gates["gltf"] = gates["gltf"] || strings.TrimSpace(ibl.Radiance.URI) != "" && strings.TrimSpace(ibl.Irradiance.URI) != "" && strings.TrimSpace(ibl.BRDFLUT.URI) != "" || ktx(scene.Environment.EnvMap)
+		gates["gltf"] = gates["gltf"] || len(scene.Environment.Probes) > 0 && p.WebGPU
+		gates["environment-probes"] = gates["environment-probes"] || len(scene.Environment.Probes) > 0 && p.WebGPU
+		gates["clustered-lights"] = gates["clustered-lights"] || scene.Environment.ClusteredLighting && p.WebGPU
 		for _, records := range [][]sceneprobe.Record{scene.Objects, scene.Models, scene.InstancedMeshes, scene.Points, scene.Sprites} {
 			for _, record := range records {
 				for _, src := range []string{record.Texture, record.NormalMap, record.RoughnessMap, record.MetalnessMap, record.OcclusionMap, record.EmissiveMap, record.SpecularIntensityMap, record.SpecularColorMap} {

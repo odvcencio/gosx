@@ -59,6 +59,33 @@ type Clip struct {
 	// Curves are named float tracks keyed in clip seconds, blended by clip
 	// weight. Use them for IK weights (foot planted = 1) and gameplay values.
 	Curves []Curve
+	// Morphs are glTF morph-target "weights" animation tracks keyed in clip
+	// seconds, blended across active samples and layers.
+	Morphs []MorphTrack
+	// RootMotion is the authored model-space root trajectory (X, Y, Z, Yaw)
+	// keyed in clip seconds for per-tick RootMotionDelta extraction.
+	RootMotion []RootMotionKey
+}
+
+// MorphTrack is a glTF morph-target weight animation track on a Clip.
+// TargetCount is the number of morph targets per keyframe; if zero it is
+// inferred from Values and Times (or len(TargetNames)). Values holds
+// len(Times)*TargetCount floats for LINEAR/STEP, or len(Times)*3*TargetCount
+// floats for CUBICSPLINE (inTangent, value, outTangent per keyframe).
+type MorphTrack struct {
+	Node          string
+	TargetNames   []string
+	TargetCount   int
+	Interpolation string
+	Times         []float64
+	Values        []float64
+}
+
+// RootMotionKey is one key of an authored root-motion trajectory on a Clip,
+// in model space: translation (X, Y, Z) and yaw (radians about +Y) at clip
+// time T in seconds.
+type RootMotionKey struct {
+	T, X, Y, Z, Yaw float64
 }
 
 // Event marks a named moment in a clip, in seconds from the clip start.
@@ -104,6 +131,10 @@ type Graph struct {
 	// Pelvis lets foot placement lower the hips so a leg can reach ground below
 	// the animated foot. Zero value: no pelvis adjustment.
 	Pelvis Pelvis
+	// Springs and SpringColliders declare secondary-motion spring bone chains
+	// (hair, cape, tail) and the sphere colliders attached to skeleton bones.
+	Springs         []SpringChain
+	SpringColliders []SpringCollider
 	// Rig selects how the renderer maps node names to canonical humanoid bones.
 	Rig Rig
 	// EventMode and EventMinWeight filter which clips fire events.
@@ -325,6 +356,28 @@ type Pelvis struct {
 	MaxDrop float64
 }
 
+// SpringCollider declares a sphere collider attached to a skeleton bone for
+// spring-bone secondary motion.
+type SpringCollider struct {
+	Name   string
+	Bone   string
+	Offset [3]float64
+	Radius float64
+}
+
+// SpringChain declares a secondary-motion spring bone chain (hair, cape, tail,
+// skirt). Bones run in parent-before-child order.
+type SpringChain struct {
+	Name         string
+	Bones        []string
+	Stiffness    float64
+	Drag         float64
+	GravityPower float64
+	GravityDir   [3]float64
+	HitRadius    float64
+	Colliders    []string
+}
+
 // Rig tells the renderer how to name and source bones.
 type Rig struct {
 	// Humanoid selects the naming scheme: "auto" (default), "mixamo",
@@ -368,28 +421,74 @@ const (
 // Program is a compiled, immutable Graph. It is safe to share between
 // goroutines; each Instance is not.
 type Program struct {
-	params     []Param
-	paramIndex map[string]int
-	clips      []clipDef
-	clipIndex  map[string]int
-	curveNames []string
-	curveIndex map[string]int
-	layers     []layerDef
-	ik         []ikDef
-	look       []lookDef
-	eventMode  EventMode
-	eventMin   float64
-	maxPoints  int
-	rigJSON    []byte
-	rigHash    uint32
+	params          []Param
+	paramIndex      map[string]int
+	clips           []clipDef
+	clipIndex       map[string]int
+	curveNames      []string
+	curveIndex      map[string]int
+	morphNodes      []morphNodeDef
+	morphNodeIndex  map[string]int
+	morphTargetName map[string]morphTargetRef
+	layers          []layerDef
+	masks           []maskDef
+	ik              []ikDef
+	look            []lookDef
+	springs         []SpringChain
+	springColliders []SpringCollider
+	keepProportions bool
+	boneScaleKeys   []string
+	boneScaleVals   []float64
+	eventMode       EventMode
+	eventMin        float64
+	maxPoints       int
+	rigJSON         []byte
+	rigHash         uint32
+}
+
+type morphNodeDef struct {
+	node        string
+	targetCount int
+	targetNames []string
+}
+
+type morphTargetRef struct {
+	nodeIndex   int
+	targetIndex int
+}
+
+type maskDef struct {
+	name       string
+	include    []string
+	exclude    []string
+	weightKeys []string
+	weightVals []float64
 }
 
 type clipDef struct {
-	name     string
-	duration float64
-	loop     bool
-	events   []eventDef
-	curves   []curveDef
+	name       string
+	duration   float64
+	loop       bool
+	events     []eventDef
+	curves     []curveDef
+	morphs     []morphClipDef
+	rootMotion []RootMotionKey
+}
+
+type morphInterp uint8
+
+const (
+	morphLinear morphInterp = iota
+	morphStep
+	morphCubicSpline
+)
+
+type morphClipDef struct {
+	morphNode   int
+	targetCount int
+	interp      morphInterp
+	times       []float64
+	values      []float64
 }
 
 type eventDef struct {
@@ -406,6 +505,9 @@ type layerDef struct {
 	name        string
 	weightParam int
 	additive    bool
+	mask        int
+	refClip     int
+	refTime     float64
 	syncLayer   int
 	machine     machineDef
 }
@@ -478,11 +580,14 @@ func (g Graph) MustCompile() *Program {
 // Compile validates the graph and resolves every name to an index.
 func (g Graph) Compile() (*Program, error) {
 	p := &Program{
-		paramIndex: make(map[string]int, len(g.Params)),
-		clipIndex:  make(map[string]int, len(g.Clips)),
-		curveIndex: map[string]int{},
-		eventMode:  g.EventMode,
-		eventMin:   g.EventMinWeight,
+		paramIndex:      make(map[string]int, len(g.Params)),
+		clipIndex:       make(map[string]int, len(g.Clips)),
+		curveIndex:      map[string]int{},
+		morphNodeIndex:  map[string]int{},
+		morphTargetName: map[string]morphTargetRef{},
+		keepProportions: g.Rig.KeepProportions,
+		eventMode:       g.EventMode,
+		eventMin:        g.EventMinWeight,
 	}
 	if len(g.Layers) == 0 {
 		return nil, errors.New("animgraph: graph has no layers")
@@ -520,26 +625,50 @@ func (g Graph) Compile() (*Program, error) {
 		p.clipIndex[clip.Name] = len(p.clips)
 		p.clips = append(p.clips, def)
 	}
-	masks := map[string]bool{}
+	masks := map[string]int{}
 	for _, mask := range g.Masks {
-		if mask.Name == "" || masks[mask.Name] {
+		if mask.Name == "" {
 			return nil, fmt.Errorf("animgraph: mask name %q is empty or duplicate", mask.Name)
 		}
-		masks[mask.Name] = true
+		if _, dup := masks[mask.Name]; dup {
+			return nil, fmt.Errorf("animgraph: mask name %q is empty or duplicate", mask.Name)
+		}
+		masks[mask.Name] = len(p.masks)
+		md := maskDef{
+			name:       mask.Name,
+			include:    append([]string(nil), mask.Include...),
+			exclude:    append([]string(nil), mask.Exclude...),
+			weightKeys: sortedKeys(mask.Weights),
+		}
+		if len(md.weightKeys) > 0 {
+			md.weightVals = make([]float64, len(md.weightKeys))
+			for i, k := range md.weightKeys {
+				md.weightVals[i] = clamp01(mask.Weights[k])
+			}
+		}
+		p.masks = append(p.masks, md)
 	}
 	for i, layer := range g.Layers {
-		if layer.Mask != "" && !masks[layer.Mask] {
-			return nil, fmt.Errorf("animgraph: layer %d uses unknown mask %q", i, layer.Mask)
+		maskIdx := -1
+		if layer.Mask != "" {
+			idx, ok := masks[layer.Mask]
+			if !ok {
+				return nil, fmt.Errorf("animgraph: layer %d uses unknown mask %q", i, layer.Mask)
+			}
+			maskIdx = idx
 		}
+		refClipIdx := -1
 		if layer.RefClip != "" {
-			if _, ok := p.clipIndex[layer.RefClip]; !ok {
+			idx, ok := p.clipIndex[layer.RefClip]
+			if !ok {
 				return nil, fmt.Errorf("animgraph: layer %d reference clip %q is not declared", i, layer.RefClip)
 			}
+			refClipIdx = idx
 		}
 		if !finite(layer.RefTime) || layer.RefTime < 0 {
 			return nil, fmt.Errorf("animgraph: layer %d reference time must be finite and nonnegative", i)
 		}
-		def := layerDef{name: layer.Name, weightParam: -1, additive: layer.Additive, syncLayer: -1}
+		def := layerDef{name: layer.Name, weightParam: -1, additive: layer.Additive, mask: maskIdx, refClip: refClipIdx, refTime: layer.RefTime, syncLayer: -1}
 		if layer.SyncLayer != "" {
 			for j := 0; j < i; j++ {
 				if g.Layers[j].Name == layer.SyncLayer {
@@ -606,10 +735,48 @@ func (g Graph) Compile() (*Program, error) {
 	if !finite(g.Pelvis.MaxDrop) || g.Pelvis.MaxDrop < 0 {
 		return nil, errors.New("animgraph: Pelvis.MaxDrop must be finite and nonnegative")
 	}
-	for name, scale := range g.Rig.BoneScale {
+	for _, name := range sortedKeys(g.Rig.BoneScale) {
+		scale := g.Rig.BoneScale[name]
 		if name == "" || !finite(scale) || scale <= 0 || scale > 10 {
 			return nil, fmt.Errorf("animgraph: bone scale %q must be in (0, 10]", name)
 		}
+		p.boneScaleKeys = append(p.boneScaleKeys, name)
+		p.boneScaleVals = append(p.boneScaleVals, scale)
+	}
+	colliderNames := map[string]bool{}
+	for _, col := range g.SpringColliders {
+		if col.Name == "" || colliderNames[col.Name] || col.Bone == "" {
+			return nil, fmt.Errorf("animgraph: spring collider %q needs a unique name and Bone", col.Name)
+		}
+		if !finite(col.Radius) || col.Radius < 0 || !finite3(col.Offset) {
+			return nil, fmt.Errorf("animgraph: spring collider %q has an invalid radius or offset", col.Name)
+		}
+		colliderNames[col.Name] = true
+		p.springColliders = append(p.springColliders, col)
+	}
+	springNames := map[string]bool{}
+	for _, sp := range g.Springs {
+		if sp.Name == "" || springNames[sp.Name] || len(sp.Bones) == 0 {
+			return nil, fmt.Errorf("animgraph: spring chain %q needs a unique name and at least 1 bone", sp.Name)
+		}
+		if !finite(sp.Stiffness) || sp.Stiffness < 0 || !finite(sp.Drag) || sp.Drag < 0 || sp.Drag > 1 || !finite(sp.GravityPower) || !finite3(sp.GravityDir) || !finite(sp.HitRadius) || sp.HitRadius < 0 {
+			return nil, fmt.Errorf("animgraph: spring chain %q has invalid parameters", sp.Name)
+		}
+		for _, b := range sp.Bones {
+			if b == "" {
+				return nil, fmt.Errorf("animgraph: spring chain %q has an empty bone name", sp.Name)
+			}
+		}
+		for _, cn := range sp.Colliders {
+			if !colliderNames[cn] {
+				return nil, fmt.Errorf("animgraph: spring chain %q references unknown collider %q", sp.Name, cn)
+			}
+		}
+		springNames[sp.Name] = true
+		cp := sp
+		cp.Bones = append([]string(nil), sp.Bones...)
+		cp.Colliders = append([]string(nil), sp.Colliders...)
+		p.springs = append(p.springs, cp)
 	}
 	switch g.Rig.Humanoid {
 	case "", "auto", "mixamo", "rigify", "unreal", "meshy", "biped", "none":
@@ -656,6 +823,93 @@ func (p *Program) compileClip(clip Clip) (clipDef, error) {
 		}
 		keys := append([]CurveKey(nil), curve.Keys...)
 		def.curves = append(def.curves, curveDef{curve: index, keys: keys})
+	}
+	for mi, mt := range clip.Morphs {
+		if len(mt.Times) == 0 {
+			return clipDef{}, fmt.Errorf("animgraph: clip %q morph track %d has no keys", clip.Name, mi)
+		}
+		for i, t := range mt.Times {
+			if !finite(t) || (i > 0 && t < mt.Times[i-1]) {
+				return clipDef{}, fmt.Errorf("animgraph: clip %q morph track %d times must be finite and sorted", clip.Name, mi)
+			}
+		}
+		var interp morphInterp
+		mult := 1
+		switch mt.Interpolation {
+		case "", "LINEAR":
+			interp = morphLinear
+		case "STEP":
+			interp = morphStep
+		case "CUBICSPLINE":
+			interp = morphCubicSpline
+			mult = 3
+		default:
+			return clipDef{}, fmt.Errorf("animgraph: clip %q morph track %d has unknown interpolation %q", clip.Name, mi, mt.Interpolation)
+		}
+		count := mt.TargetCount
+		if count == 0 {
+			if len(mt.TargetNames) > 0 {
+				count = len(mt.TargetNames)
+			} else if len(mt.Times) > 0 && len(mt.Values)%(len(mt.Times)*mult) == 0 {
+				count = len(mt.Values) / (len(mt.Times) * mult)
+			}
+		}
+		if count <= 0 || len(mt.Values) < len(mt.Times)*mult*count {
+			return clipDef{}, fmt.Errorf("animgraph: clip %q morph track %d has invalid target count or values", clip.Name, mi)
+		}
+		for _, v := range mt.Values {
+			if !finite(v) {
+				return clipDef{}, fmt.Errorf("animgraph: clip %q morph track %d has non-finite value", clip.Name, mi)
+			}
+		}
+		nodeIdx, ok := p.morphNodeIndex[mt.Node]
+		if !ok {
+			nodeIdx = len(p.morphNodes)
+			p.morphNodeIndex[mt.Node] = nodeIdx
+			nd := morphNodeDef{
+				node:        mt.Node,
+				targetCount: count,
+				targetNames: append([]string(nil), mt.TargetNames...),
+			}
+			for ti, tn := range nd.targetNames {
+				if tn != "" {
+					if _, exists := p.morphTargetName[tn]; !exists {
+						p.morphTargetName[tn] = morphTargetRef{nodeIndex: nodeIdx, targetIndex: ti}
+					}
+				}
+			}
+			p.morphNodes = append(p.morphNodes, nd)
+		} else {
+			nd := &p.morphNodes[nodeIdx]
+			if count > nd.targetCount {
+				nd.targetCount = count
+			}
+			if len(nd.targetNames) == 0 && len(mt.TargetNames) > 0 {
+				nd.targetNames = append([]string(nil), mt.TargetNames...)
+				for ti, tn := range nd.targetNames {
+					if tn != "" {
+						if _, exists := p.morphTargetName[tn]; !exists {
+							p.morphTargetName[tn] = morphTargetRef{nodeIndex: nodeIdx, targetIndex: ti}
+						}
+					}
+				}
+			}
+		}
+		def.morphs = append(def.morphs, morphClipDef{
+			morphNode:   nodeIdx,
+			targetCount: count,
+			interp:      interp,
+			times:       append([]float64(nil), mt.Times...),
+			values:      append([]float64(nil), mt.Values...),
+		})
+	}
+	if len(clip.RootMotion) > 0 {
+		for i, k := range clip.RootMotion {
+			if !finite(k.T) || !finite(k.X) || !finite(k.Y) || !finite(k.Z) || !finite(k.Yaw) || (i > 0 && k.T < clip.RootMotion[i-1].T) {
+				return clipDef{}, fmt.Errorf("animgraph: clip %q root motion keys must be finite and sorted", clip.Name)
+			}
+		}
+		def.rootMotion = append([]RootMotionKey(nil), clip.RootMotion...)
 	}
 	return def, nil
 }
@@ -954,7 +1208,7 @@ func checkPalm(chain TwoBoneIK) error {
 		return nil
 	}
 	a := chain.PalmAxis
-	if !finite3(a) || a[0]*a[0]+a[1]*a[1]+a[2]*a[2] < 1e-12 {
+	if !finite3(a) || float64(a[0]*a[0])+float64(a[1]*a[1])+float64(a[2]*a[2]) < 1e-12 {
 		return fmt.Errorf("animgraph: IK chain %q has an invalid PalmAxis", chain.Name)
 	}
 	return nil

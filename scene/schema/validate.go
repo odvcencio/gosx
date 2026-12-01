@@ -57,7 +57,9 @@ type Document struct {
 	Sprites            []scene.SpriteIR           `json:"sprites,omitempty"`
 	HTML               []scene.HTMLIR             `json:"html,omitempty"`
 	Lights             []scene.LightIR            `json:"lights,omitempty"`
+	Environment        scene.EnvironmentIR        `json:"environment,omitzero"`
 	PostEffects        []json.RawMessage          `json:"postEffects,omitempty"`
+	ComputeGraphs      []scene.ComputeGraphIR     `json:"computeGraphs,omitempty"`
 	PostFXMaxPixels    int                        `json:"postFXMaxPixels,omitempty"`
 	ShadowMaxPixels    int                        `json:"shadowMaxPixels,omitempty"`
 	GPUDriven          json.RawMessage            `json:"gpuDriven,omitempty"`
@@ -200,7 +202,7 @@ func validateDocument(report *Report, doc Document, opts Options) {
 	if doc.ShadowMaxPixels < 0 {
 		report.add(Error, "scene.shadow.invalid_max_pixels", "shadowMaxPixels must not be negative", "shadowMaxPixels", "", nil)
 	}
-	validateGPUDriven(report, doc.GPUDriven, len(doc.InstancedMeshes))
+	validateGPUDriven(report, doc.GPUDriven, len(doc.InstancedMeshes)+len(doc.InstancedGLBMeshes))
 
 	ids := map[string]string{}
 	targetIDs := map[string]struct{}{}
@@ -405,8 +407,78 @@ func validateDocument(report *Report, doc Document, opts Options) {
 		addID(animation.Name, path+".name", true)
 		validateAnimation(report, animation, path, animatableIDs)
 	}
+	validateEnvironment(report, doc.Environment)
+	validateComputeGraphs(report, doc.ComputeGraphs, addID)
 	for i, raw := range doc.PostEffects {
 		validatePostEffect(report, raw, fmt.Sprintf("postEffects[%d]", i))
+	}
+}
+
+func validateEnvironment(report *Report, env scene.EnvironmentIR) {
+	validateNumericFields(report, "", "environment", map[string]float64{
+		"ambientIntensity": env.AmbientIntensity,
+		"skyIntensity":     env.SkyIntensity,
+		"groundIntensity":  env.GroundIntensity,
+		"envIntensity":     env.EnvIntensity,
+		"envRotation":      env.EnvRotation,
+		"exposure":         env.Exposure,
+		"fogDensity":       env.FogDensity,
+	})
+	for _, msg := range scene.ValidateEnvironmentIBL(env.IBL, "environment.ibl") {
+		report.add(Error, "scene.environment.invalid_ibl", msg, "environment.ibl", "", nil)
+	}
+	for _, msg := range scene.ValidateEnvironmentProbes(env.Probes, env.IBL) {
+		report.add(Error, "scene.environment.invalid_probes", msg, "environment.probes", "", nil)
+	}
+	if env.AutoExposure != nil {
+		ae := env.AutoExposure
+		validateNumericFields(report, "", "environment.autoExposure", map[string]float64{
+			"minExposure":  ae.MinExposure,
+			"maxExposure":  ae.MaxExposure,
+			"key":          ae.Key,
+			"speedUp":      ae.SpeedUp,
+			"speedDown":    ae.SpeedDown,
+			"compensation": ae.Compensation,
+		})
+		validateNonNegativeNumericFields(report, "", "environment.autoExposure", map[string]float64{
+			"minExposure": ae.MinExposure,
+			"maxExposure": ae.MaxExposure,
+			"key":         ae.Key,
+			"speedUp":     ae.SpeedUp,
+			"speedDown":   ae.SpeedDown,
+		})
+		if ae.MinExposure > 0 && ae.MaxExposure > 0 && ae.MinExposure > ae.MaxExposure {
+			report.add(Error, "scene.environment.invalid_auto_exposure", "autoExposure.minExposure must not exceed maxExposure", "environment.autoExposure.minExposure", "", map[string]any{
+				"minExposure": ae.MinExposure,
+				"maxExposure": ae.MaxExposure,
+			})
+		}
+	}
+}
+
+func validateComputeGraphs(report *Report, graphs []scene.ComputeGraphIR, addID func(id, path string, required bool)) {
+	for i, g := range graphs {
+		path := fmt.Sprintf("computeGraphs[%d]", i)
+		addID(g.ID, path+".id", true)
+		if g.Tween != nil {
+			validateFiniteFloat(report, g.ID, path+".tween", *g.Tween)
+		}
+		enabled := g.Enabled == nil || *g.Enabled
+		if !enabled {
+			continue
+		}
+		if len(g.Module) == 0 {
+			report.add(Error, "scene.compute_graph.module_missing", "ComputeGraph requires a precompiled module", path+".module", g.ID, nil)
+			continue
+		}
+		raw, err := json.Marshal(g.Module)
+		if err != nil {
+			report.add(Error, "scene.compute_graph.invalid_module", err.Error(), path+".module", g.ID, nil)
+			continue
+		}
+		if _, err := scene.DecodeElioArtifact(raw); err != nil {
+			report.add(Error, "scene.compute_graph.invalid_module", err.Error(), path+".module", g.ID, nil)
+		}
 	}
 }
 
@@ -1072,6 +1144,11 @@ func validatePostEffect(report *Report, raw json.RawMessage, path string) {
 	typ, hasType := stringField(record, "type")
 	if (!hasKind || strings.TrimSpace(kind) == "") && (!hasType || strings.TrimSpace(typ) == "") {
 		report.add(Error, "scene.post_effect.kind_missing", "Post effect record requires kind or type", path, "", nil)
+	}
+	if rawUpscale, ok := record["upscale"]; ok && rawUpscale != nil {
+		if _, ok := rawUpscale.(bool); !ok {
+			report.add(Error, "scene.post_effect.invalid_upscale", "Post effect upscale flag must be a boolean", path+".upscale", "", nil)
+		}
 	}
 	validateCustomPostDOMRegions(report, record, path)
 }

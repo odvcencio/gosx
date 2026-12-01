@@ -27,6 +27,10 @@ func BenchScene(workload string) scene.Props {
 		return BenchStaticScene()
 	case "pbr-heavy":
 		return BenchPBRHeavyScene()
+	case "pbr-lobes":
+		return BenchPBRLobesScene()
+	case "volumetrics":
+		return BenchVolumetricsScene()
 	case "thick-lines":
 		return BenchThickLinesScene()
 	case "particles":
@@ -45,6 +49,8 @@ func BenchScene(workload string) scene.Props {
 		return BenchTerrainScene()
 	case "image-quality":
 		return BenchImageQualityScene()
+	case "daylight-interior":
+		return benchDaylightScene()
 	case "mixed":
 		fallthrough
 	default:

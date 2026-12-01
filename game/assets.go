@@ -1,9 +1,13 @@
 package game
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+
+	"m31labs.dev/gosx/assetpipe/variantsel"
 )
 
 // AssetKind identifies the broad pipeline bucket for an asset.
@@ -451,4 +455,122 @@ func variantCapabilitiesSatisfied(variant AssetVariant, capabilities map[string]
 		}
 	}
 	return true
+}
+
+// SelectAssetVariantForCaps resolves ref against a typed assetpipe variantsel
+// capability set.
+func SelectAssetVariantForCaps(ref AssetRef, caps variantsel.Set) AssetRef {
+	return SelectAssetVariant(ref, caps.Sorted()...)
+}
+
+// LoadVariantManifest decodes an assetpipe VariantManifest JSON payload into
+// game AssetRef entries ready for runtime variant selection.
+func LoadVariantManifest(data []byte) ([]AssetRef, error) {
+	var manifest struct {
+		SchemaVersion int `json:"schemaVersion"`
+		Assets        []struct {
+			Path        string `json:"path"`
+			Kind        string `json:"kind"`
+			MetadataURI string `json:"metadataUri"`
+			Variants    []struct {
+				URI                  string   `json:"uri"`
+				Kind                 string   `json:"kind"`
+				Role                 string   `json:"role"`
+				ColorSpace           string   `json:"colorSpace"`
+				Channels             string   `json:"channels"`
+				View                 string   `json:"view"`
+				Format               string   `json:"format"`
+				MipLevels            int      `json:"mipLevels"`
+				Quality              string   `json:"quality"`
+				Compression          string   `json:"compression"`
+				Bytes                int64    `json:"bytes"`
+				SourceAction         string   `json:"sourceAction"`
+				RequiredCapabilities []string `json:"requiredCapabilities"`
+			} `json:"variants"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("game: decode variant manifest: %w", err)
+	}
+	if manifest.SchemaVersion != 0 && manifest.SchemaVersion != 2 {
+		return nil, fmt.Errorf("game: unsupported variant manifest schemaVersion %d", manifest.SchemaVersion)
+	}
+	refs := make([]AssetRef, 0, len(manifest.Assets))
+	for _, entry := range manifest.Assets {
+		path := strings.TrimSpace(entry.Path)
+		if path == "" {
+			continue
+		}
+		ref := Asset(AssetID(path), mapManifestAssetKind(entry.Kind), path)
+		if entry.MetadataURI != "" {
+			ref = WithMetadata(ref, "metadataUri", entry.MetadataURI)
+		}
+		for _, v := range entry.Variants {
+			uri := strings.TrimSpace(v.URI)
+			if uri == "" {
+				continue
+			}
+			meta := map[string]string{}
+			if v.Kind != "" {
+				meta["kind"] = v.Kind
+			}
+			if v.Role != "" {
+				meta["role"] = v.Role
+			}
+			if v.ColorSpace != "" {
+				meta["colorSpace"] = v.ColorSpace
+			}
+			if v.Channels != "" {
+				meta["channels"] = v.Channels
+			}
+			if v.View != "" {
+				meta["view"] = v.View
+			}
+			if v.Format != "" {
+				meta["format"] = v.Format
+			}
+			if v.MipLevels > 0 {
+				meta["mipLevels"] = strconv.Itoa(v.MipLevels)
+			}
+			if v.SourceAction != "" {
+				meta["sourceAction"] = v.SourceAction
+			}
+			if len(meta) == 0 {
+				meta = nil
+			}
+			av := AssetVariant{
+				URI:                  uri,
+				Quality:              strings.TrimSpace(v.Quality),
+				Compression:          strings.TrimSpace(v.Compression),
+				Bytes:                v.Bytes,
+				RequiredCapabilities: normalizeCapabilityStrings(v.RequiredCapabilities),
+				Metadata:             meta,
+			}
+			if strings.HasSuffix(strings.ToLower(uri), ".ktx2") {
+				av.ContentType = "image/ktx2"
+			}
+			ref.Variants = append(ref.Variants, av)
+		}
+		refs = append(refs, ref)
+	}
+	return refs, nil
+}
+
+func mapManifestAssetKind(kind string) AssetKind {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "gltf":
+		return AssetGLTF
+	case "glb":
+		return AssetGLB
+	case "texture", "environment", "ktx2":
+		return AssetTexture
+	case "audio":
+		return AssetAudio
+	case "shader":
+		return AssetShader
+	case "font":
+		return AssetFont
+	default:
+		return AssetData
+	}
 }

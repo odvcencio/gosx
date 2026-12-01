@@ -209,9 +209,17 @@ func splitLeadingCompound(selector string) (string, string) {
 		case '"', '\'':
 			i = advanceCSSString(selector, i)
 		case '[':
-			i = advanceCSSBracket(selector, i, '[', ']')
+			end := advanceCSSBracket(selector, i, '[', ']')
+			if end < 0 {
+				return selector, ""
+			}
+			i = end
 		case '(':
-			i = advanceCSSBracket(selector, i, '(', ')')
+			end := advanceCSSBracket(selector, i, '(', ')')
+			if end < 0 {
+				return selector, ""
+			}
+			i = end
 		case '>', '+', '~':
 			return selector[:i], selector[i:]
 		default:
@@ -231,9 +239,19 @@ func splitSelectorList(selectorList string) []string {
 		case '"', '\'':
 			i = advanceCSSString(selectorList, i)
 		case '[':
-			i = advanceCSSBracket(selectorList, i, '[', ']')
+			end := advanceCSSBracket(selectorList, i, '[', ']')
+			if end < 0 {
+				i = len(selectorList) - 1
+				continue
+			}
+			i = end
 		case '(':
-			i = advanceCSSBracket(selectorList, i, '(', ')')
+			end := advanceCSSBracket(selectorList, i, '(', ')')
+			if end < 0 {
+				i = len(selectorList) - 1
+				continue
+			}
+			i = end
 		case ',':
 			parts = append(parts, selectorList[start:i])
 			start = i + 1
@@ -249,6 +267,10 @@ func replaceGlobalWrappers(selector string) string {
 		if strings.HasPrefix(selector[i:], ":global(") {
 			start := i + len(":global")
 			end := advanceCSSBracket(selector, start, '(', ')')
+			if end < 0 {
+				out.WriteString(selector[i:])
+				break
+			}
 			content := selector[start+1 : end]
 			out.WriteString(content)
 			i = end
@@ -277,9 +299,17 @@ func findPseudoElementStart(compound string) int {
 		case '"', '\'':
 			i = advanceCSSString(compound, i)
 		case '[':
-			i = advanceCSSBracket(compound, i, '[', ']')
+			end := advanceCSSBracket(compound, i, '[', ']')
+			if end < 0 {
+				return -1
+			}
+			i = end
 		case '(':
-			i = advanceCSSBracket(compound, i, '(', ')')
+			end := advanceCSSBracket(compound, i, '(', ')')
+			if end < 0 {
+				return -1
+			}
+			i = end
 		case ':':
 			if i+1 < len(compound) && compound[i+1] == ':' {
 				return i
@@ -309,9 +339,17 @@ func findCSSBoundary(source string, start int) (int, byte) {
 		case '"', '\'':
 			i = advanceCSSString(source, i)
 		case '[':
-			i = advanceCSSBracket(source, i, '[', ']')
+			end := advanceCSSBracket(source, i, '[', ']')
+			if end < 0 {
+				return -1, 0
+			}
+			i = end
 		case '(':
-			i = advanceCSSBracket(source, i, '(', ')')
+			end := advanceCSSBracket(source, i, '(', ')')
+			if end < 0 {
+				return -1, 0
+			}
+			i = end
 		case '/':
 			if i+1 < len(source) && source[i+1] == '*' {
 				i = findCSSCommentEnd(source, i) - 1
@@ -373,6 +411,10 @@ func advanceCSSBracket(source string, start int, open, close byte) int {
 		switch source[i] {
 		case '"', '\'':
 			i = advanceCSSString(source, i)
+		case '/':
+			if i+1 < len(source) && source[i+1] == '*' {
+				i = findCSSCommentEnd(source, i) - 1
+			}
 		case open:
 			depth++
 		case close:
@@ -382,7 +424,7 @@ func advanceCSSBracket(source string, start int, open, close byte) int {
 			}
 		}
 	}
-	return len(source) - 1
+	return -1
 }
 
 func isCSSSpace(ch byte) bool {

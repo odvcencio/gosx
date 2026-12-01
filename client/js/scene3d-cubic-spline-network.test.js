@@ -171,7 +171,7 @@ test('affine receipt joins the model arena through the recorded dynamic offset',
   const local = [-0.4, -0.4, 0, 0.4, -0.4, 0, 0, 0.4, 0];
   const model = [-2,0,0,0,0,1,0,0,0,0,1,0,0.5,0.5,1,1];
   const identity = [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
-  const material = Array(72).fill(0); material.splice(20,16,...identity);
+  const material = Array(84).fill(0); material.splice(20,16,...identity);
   const arena = Array(80).fill(0); arena.splice(0,16,...identity); arena.splice(64,16,...model);
   const record = { kind:'drawIndexed', positionBuffer:1, materialBuffer:2, modelBuffer:3,
     modelOffset:256, bundle:1, frontFace:'cw', cullMode:'none' };

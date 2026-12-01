@@ -2,7 +2,8 @@ package animgraph
 
 import (
 	"hash/fnv"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 )
 
@@ -221,7 +222,65 @@ func rigJSON(g Graph) []byte {
 		b = appendJSONString(b, source.Prefix)
 		b = append(b, '}')
 	}
-	b = append(b, "]}"...)
+	b = append(b, ']')
+	if len(g.SpringColliders) > 0 || len(g.Springs) > 0 {
+		// Written only when set so graphs without springs keep their rig JSON
+		// and hash unchanged.
+		b = append(b, `,"springColliders":[`...)
+		for i, col := range g.SpringColliders {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, `{"name":`...)
+			b = appendJSONString(b, col.Name)
+			b = append(b, `,"bone":`...)
+			b = appendJSONString(b, col.Bone)
+			b = append(b, `,"offset":[`...)
+			b = appendJSONNumber(b, col.Offset[0])
+			b = append(b, ',')
+			b = appendJSONNumber(b, col.Offset[1])
+			b = append(b, ',')
+			b = appendJSONNumber(b, col.Offset[2])
+			b = append(b, `],"radius":`...)
+			b = appendJSONNumber(b, col.Radius)
+			b = append(b, '}')
+		}
+		b = append(b, `],"springs":[`...)
+		for i, sp := range g.Springs {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			gdir := sp.GravityDir
+			if gdir == [3]float64{} {
+				gdir = [3]float64{0, -1, 0}
+			} else {
+				gdir = vecUnit(gdir)
+			}
+			b = append(b, `{"name":`...)
+			b = appendJSONString(b, sp.Name)
+			b = append(b, `,"bones":`...)
+			b = appendJSONStrings(b, sp.Bones)
+			b = append(b, `,"stiffness":`...)
+			b = appendJSONNumber(b, sp.Stiffness)
+			b = append(b, `,"drag":`...)
+			b = appendJSONNumber(b, sp.Drag)
+			b = append(b, `,"gravityPower":`...)
+			b = appendJSONNumber(b, sp.GravityPower)
+			b = append(b, `,"gravityDir":[`...)
+			b = appendJSONNumber(b, gdir[0])
+			b = append(b, ',')
+			b = appendJSONNumber(b, gdir[1])
+			b = append(b, ',')
+			b = appendJSONNumber(b, gdir[2])
+			b = append(b, `],"hitRadius":`...)
+			b = appendJSONNumber(b, sp.HitRadius)
+			b = append(b, `,"colliders":`...)
+			b = appendJSONStrings(b, sp.Colliders)
+			b = append(b, '}')
+		}
+		b = append(b, ']')
+	}
+	b = append(b, '}')
 	return b
 }
 
@@ -235,12 +294,7 @@ func rigHash(data []byte) uint32 {
 }
 
 func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(m))
 }
 
 func appendJSONStringMap(b []byte, m map[string]string) []byte {

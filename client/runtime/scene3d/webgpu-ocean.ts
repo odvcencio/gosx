@@ -7,6 +7,7 @@
 // alpha. Uniform layout: sceneOceanUniformData (16c).
 
 const WGSL_SCENE_OCEAN = [
+  WGSL_ENCODE_SRGB,
   "struct Ocean { viewProj: mat4x4f, p: array<vec4f, 35> };",
   "@group(0) @binding(0) var<uniform> ocean: Ocean;",
   "@group(0) @binding(1) var oceanSampler: sampler;",
@@ -136,8 +137,7 @@ const WGSL_SCENE_OCEAN = [
   "  color = mix(color, oceanSky(hz), fog); alpha = mix(alpha, 1.0, fog);",
   "  if (sf <= 0.0) { discard; } color *= sf; alpha *= sf;",
   "  if (ocean.p[7].w == 0.0) {",
-  "    let c = color / max(alpha, 1e-4);",
-  "    color = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)) * alpha;",
+  "    color = gosxEncodeSRGB(color / max(alpha, 1e-4)) * alpha;",
   "  }",
   "  return vec4f(color, alpha);",
   "}",

@@ -614,28 +614,49 @@ func resolveRole(opts BuildOptions) (Role, bool) {
 
 // encodeBlockTier writes the block-compressed variants of one tier.
 //
-// The function encodes every mip level through one codec, then hands the block
-// payloads to the container writer. It returns no variant when the role has no
-// codec or when no registered codec suits the source, which is the honest
-// answer: the uncompressed variant already shipped.
+// The function encodes every mip level through the primary desktop codec and,
+// when no explicit BlockCodecs list overrides it, the mobile ETC2 codec for
+// colour and packed maps. It returns no variant when the role has no codec or
+// when no registered codec suits the source, which is the honest answer: the
+// uncompressed variant already shipped.
 func encodeBlockTier(chain []*Image, tier Tier, role Role, guessed bool, opts BuildOptions, alpha AlphaStats) ([]VariantPlan, string, error) {
 	base := chain[0]
-	codec, ok := selectBlockCodec(role, opts, tier, alpha)
-	if !ok {
+	var codecs []BlockCodec
+	if primary, ok := selectBlockCodec(role, opts, tier, alpha); ok {
+		codecs = append(codecs, primary)
+	}
+	if len(opts.BlockCodecs) == 0 {
+		if mobile, ok := selectMobileBlockCodec(role, alpha); ok {
+			codecs = append(codecs, mobile)
+		}
+	}
+	if len(codecs) == 0 {
 		return nil, fmt.Sprintf("tier %s: no registered block codec serves role %q", tier.Name, role), nil
 	}
-	// Skip a tier whose level 0 is not a whole number of texel blocks.
-	//
-	// WebGPU createTexture refuses a compressed texture whose width or height
-	// is not a multiple of the block size. The power-of-two ladder divides by
-	// four at every size of four and above, so only a tiny source reaches this
-	// branch. The uncompressed variant already shipped, so skipping costs
-	// nothing but the saving.
-	if base.Width%codec.BlockWidth != 0 || base.Height%codec.BlockHeight != 0 {
-		return nil, fmt.Sprintf("tier %s: %dx%d is not a whole number of %dx%d blocks, which WebGPU createTexture refuses",
-			tier.Name, base.Width, base.Height, codec.BlockWidth, codec.BlockHeight), nil
-	}
 
+	var plans []VariantPlan
+	var skipped []string
+	for _, codec := range codecs {
+		// Skip a tier whose level 0 is not a whole number of texel blocks.
+		//
+		// WebGPU createTexture refuses a compressed texture whose width or height
+		// is not a multiple of the block size.
+		if base.Width%codec.BlockWidth != 0 || base.Height%codec.BlockHeight != 0 {
+			skipped = append(skipped, fmt.Sprintf("tier %s (%s): %dx%d is not a whole number of %dx%d blocks, which WebGPU createTexture refuses",
+				tier.Name, codec.ID, base.Width, base.Height, codec.BlockWidth, codec.BlockHeight))
+			continue
+		}
+		plan, err := encodeOneBlockCodec(chain, tier, role, guessed, opts, alpha, codec)
+		if err != nil {
+			return nil, "", err
+		}
+		plans = append(plans, plan)
+	}
+	return plans, strings.Join(skipped, "; "), nil
+}
+
+func encodeOneBlockCodec(chain []*Image, tier Tier, role Role, guessed bool, opts BuildOptions, alpha AlphaStats, codec BlockCodec) (VariantPlan, error) {
+	base := chain[0]
 	keyValues := map[string]string{
 		"GoSXtextureSource":       opts.Source,
 		"GoSXtextureTier":         tier.Name,
@@ -659,11 +680,11 @@ func encodeBlockTier(chain []*Image, tier Tier, role Role, guessed bool, opts Bu
 	for i, level := range chain {
 		payload, err := codec.Encode(level, opts.BlockQuality)
 		if err != nil {
-			return nil, "", fmt.Errorf("%s level %d: %w", codec.ID, i, err)
+			return VariantPlan{}, fmt.Errorf("%s level %d: %w", codec.ID, i, err)
 		}
 		want := BlockChainLevelBytes(codec, level.Width, level.Height)
 		if len(payload) != want {
-			return nil, "", fmt.Errorf("%w: codec %s wrote %d bytes for a %dx%d level, want %d",
+			return VariantPlan{}, fmt.Errorf("%w: codec %s wrote %d bytes for a %dx%d level, want %d",
 				ErrShape, codec.ID, len(payload), level.Width, level.Height, want)
 		}
 		payloads[i] = payload
@@ -675,7 +696,7 @@ func encodeBlockTier(chain []*Image, tier Tier, role Role, guessed bool, opts Bu
 		KeyValues:     keyValues,
 	})
 	if err != nil {
-		return nil, "", err
+		return VariantPlan{}, err
 	}
 
 	plan := VariantPlan{
@@ -701,7 +722,35 @@ func encodeBlockTier(chain []*Image, tier Tier, role Role, guessed bool, opts Bu
 		Data:          data,
 	}
 	setGPURatio(&plan)
-	return []VariantPlan{plan}, "", nil
+	return plan, nil
+}
+
+// MobileCodecsForRole returns mobile-native ETC2 codec identifiers for colour
+// and packed roles.
+func MobileCodecsForRole(role Role, hasAlpha bool) []string {
+	switch role {
+	case RoleBaseColor, RoleEmissive:
+		if hasAlpha {
+			return []string{"etc2-rgba8unorm-srgb"}
+		}
+		return []string{"etc2-rgb8unorm-srgb"}
+	case RolePacked:
+		if hasAlpha {
+			return []string{"etc2-rgba8unorm"}
+		}
+		return []string{"etc2-rgb8unorm"}
+	}
+	return nil
+}
+
+func selectMobileBlockCodec(role Role, alpha AlphaStats) (BlockCodec, bool) {
+	for _, id := range MobileCodecsForRole(role, !alpha.Opaque) {
+		codec, ok := BlockCodecFor(id)
+		if ok && codecServesRole(codec, role) && (alpha.Opaque || codec.NeedsAlpha) {
+			return codec, true
+		}
+	}
+	return BlockCodec{}, false
 }
 
 // selectBlockCodec resolves the codec of one tier.

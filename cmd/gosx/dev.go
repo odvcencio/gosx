@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -10,11 +13,15 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/buildmanifest"
 	"m31labs.dev/gosx/dev"
 	"m31labs.dev/gosx/env"
 	"m31labs.dev/gosx/island/program"
@@ -24,6 +31,7 @@ const defaultDevListenAddr = ":3000"
 
 type DevOptions struct {
 	SceneInspector bool
+	DisableLantern bool
 }
 
 // RunDev stages local runtime assets, runs the target app on an internal port,
@@ -109,6 +117,7 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 		WatchGoFiles:   discovery.WatchGoFiles,
 		ProxyTarget:    internalBaseURL,
 		SceneInspector: options.SceneInspector,
+		DisableLantern: devLanternDisabled(options),
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, "gosx dev: "+format+"\n", args...)
 		},
@@ -250,16 +259,19 @@ func prepareDevAssetsWithPrograms(dir string, islands []*IslandProgramSource) er
 	if err != nil {
 		return err
 	}
-	if err := ensureWASMRuntimeDependencies(dir); err != nil {
+	wasmPath := filepath.Join(buildDir, "gosx-runtime.wasm")
+	if err := ensureCachedDevRuntimeWASM(dir, gosxRoot, wasmPath); err != nil {
 		return err
 	}
-	wasmPath := filepath.Join(buildDir, "gosx-runtime.wasm")
-	cmd := exec.Command("go", "build", "-o", wasmPath, gosxModuleImportPath+"/client/wasm")
-	cmd.Dir = dir
-	cmd.Env = append(execEnvWithoutGoFlags(), "GOOS=js", "GOARCH=wasm", "GOWORK=off", "GOFLAGS="+goModuleCommandFlags)
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("build runtime wasm: %w", err)
+
+	cfg, err := loadProjectConfig(dir)
+	if err != nil {
+		return err
+	}
+	if len(cfg.Build.GoWASM) > 0 {
+		if err := buildDevGoWASM(dir, cfg.Build.GoWASM); err != nil {
+			return err
+		}
 	}
 
 	if err := copyFirstExisting(
@@ -269,7 +281,12 @@ func prepareDevAssetsWithPrograms(dir string, islands []*IslandProgramSource) er
 	); err != nil {
 		return fmt.Errorf("stage wasm_exec.js: %w", err)
 	}
-	standardGoWASMExec, err := readStandardGoWASMExec()
+	var standardGoWASMExec []byte
+	if len(cfg.Build.GoWASM) > 0 {
+		standardGoWASMExec, err = readProjectStandardGoWASMExec(dir)
+	} else {
+		standardGoWASMExec, err = readStandardGoWASMExec()
+	}
 	if err != nil {
 		return err
 	}
@@ -291,6 +308,159 @@ func prepareDevAssetsWithPrograms(dir string, islands []*IslandProgramSource) er
 	// part of dev asset staging. The v1 engine surface is programmatic
 	// engine.Config, whose runtime assets are staged above.
 	return writeDevRuntimeManifest(buildDir, runtimeAssets)
+}
+
+func devLanternDisabled(options DevOptions) bool {
+	if options.DisableLantern {
+		return true
+	}
+	if strings.TrimSpace(os.Getenv("GOSX_NO_LANTERN")) == "1" {
+		return true
+	}
+	if strings.TrimSpace(os.Getenv("GOSX_DEV_LANTERN")) == "0" {
+		return true
+	}
+	return false
+}
+
+func runtimeWASMCacheKey(gosxRoot string) (string, error) {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "gosx=%s\ngo=%s\n", gosx.Version, runtime.Version())
+	wasmDir := filepath.Join(gosxRoot, "client", "wasm")
+	var files []string
+	err := filepath.WalkDir(wasmDir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasSuffix(name, "_test.go") || !strings.HasSuffix(name, ".go") {
+			return nil
+		}
+		rel, err := filepath.Rel(wasmDir, path)
+		if err != nil {
+			return err
+		}
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("hash client/wasm sources: %w", err)
+	}
+	sort.Strings(files)
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(wasmDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return "", fmt.Errorf("read client/wasm/%s: %w", rel, err)
+		}
+		_, _ = fmt.Fprintf(h, "%s:%d\n", rel, len(data))
+		_, _ = h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func isValidWASMBinary(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [8]byte
+	n, err := io.ReadFull(f, magic[:])
+	return err == nil && n == 8 && bytes.Equal(magic[:], []byte("\x00asm\x01\x00\x00\x00"))
+}
+
+var buildRuntimeWASMFunc = func(dir, wasmPath string) error {
+	cmd := exec.Command("go", "build", "-o", wasmPath, gosxModuleImportPath+"/client/wasm")
+	cmd.Dir = dir
+	cmd.Env = append(execEnvWithoutGoFlags(), "GOOS=js", "GOARCH=wasm", "GOWORK=off", "GOFLAGS="+goModuleCommandFlags)
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+func ensureCachedDevRuntimeWASM(dir, gosxRoot, wasmPath string) error {
+	key, err := runtimeWASMCacheKey(gosxRoot)
+	if err != nil {
+		return err
+	}
+	stampPath := filepath.Join(filepath.Dir(wasmPath), ".gosx-runtime.wasm.key")
+	if stamp, readErr := os.ReadFile(stampPath); readErr == nil && strings.TrimSpace(string(stamp)) == key && isValidWASMBinary(wasmPath) {
+		return nil
+	}
+
+	if err := ensureWASMRuntimeDependencies(dir); err != nil {
+		return err
+	}
+
+	userCachePath := ""
+	if cacheRoot, cacheErr := os.UserCacheDir(); cacheErr == nil && strings.TrimSpace(cacheRoot) != "" {
+		userCachePath = filepath.Join(cacheRoot, "gosx", "dev-runtime", "gosx-runtime-"+key+".wasm")
+		if isValidWASMBinary(userCachePath) {
+			if copyErr := copyFile(wasmPath, userCachePath); copyErr == nil && isValidWASMBinary(wasmPath) {
+				_ = os.WriteFile(stampPath, []byte(key+"\n"), 0644)
+				return nil
+			}
+		}
+	}
+
+	if err := buildRuntimeWASMFunc(dir, wasmPath); err != nil {
+		return fmt.Errorf("build runtime wasm: %w", err)
+	}
+	_ = os.WriteFile(stampPath, []byte(key+"\n"), 0644)
+	if userCachePath != "" {
+		if mkErr := os.MkdirAll(filepath.Dir(userCachePath), 0755); mkErr == nil {
+			tmpPath := userCachePath + fmt.Sprintf(".tmp-%d", os.Getpid())
+			if copyFile(tmpPath, wasmPath) == nil {
+				_ = os.Rename(tmpPath, userCachePath)
+			} else {
+				_ = os.Remove(tmpPath)
+			}
+		}
+	}
+	return nil
+}
+
+func buildDevGoWASM(dir string, entries map[string]string) error {
+	distDir := filepath.Join(dir, "dist")
+	assets, err := buildGoWASMAssetsWithOptions(dir, distDir, entries, false)
+	if err != nil {
+		return err
+	}
+	// Prune stale hashed builds from earlier dev saves for rebuilt modules.
+	assetDir := filepath.Join(distDir, "assets", "go-wasm")
+	keep := make(map[string]struct{}, len(assets))
+	for _, asset := range assets {
+		keep[asset.File] = struct{}{}
+	}
+	if dirEntries, readErr := os.ReadDir(assetDir); readErr == nil {
+		for _, entry := range dirEntries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if _, ok := keep[name]; ok {
+				continue
+			}
+			for modName := range entries {
+				if strings.HasPrefix(name, modName+".") && strings.HasSuffix(name, ".wasm") {
+					_ = os.Remove(filepath.Join(assetDir, name))
+					break
+				}
+			}
+		}
+	}
+	manifest, loadErr := buildmanifest.Load(filepath.Join(distDir, "build.json"))
+	if loadErr != nil || manifest == nil {
+		manifest = &BuildManifest{SourceRoot: dir}
+	}
+	if manifest.SourceRoot == "" {
+		manifest.SourceRoot = dir
+	}
+	manifest.GoWASM = assets
+	_, err = writeBuildManifest(distDir, manifest)
+	return err
 }
 
 func compileDevIslands(dir, islandDir string) error {

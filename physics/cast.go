@@ -198,23 +198,90 @@ func (w *World) ShapeCast(shape QueryShape, origin Vec3, rotation Quat, directio
 	if !prepareCast(q, shape, origin, rotation, direction, maxDistance) {
 		return ShapeCastHit{}, false
 	}
+	w.prepareQueries()
 	q.tris, q.contacts, q.probe = &w.queryTris, &w.queryContacts, &w.queryProbe
-	candidates := w.gatherQuery(q.bounds, &filter)
+
+	startBox := q.shape.bounds(q.origin, q.rotation)
+	boxCenter := startBox.Center()
+	halfExtents := startBox.Size().Mul(0.5).Add(Vec3{X: castLooseTolerance, Y: castLooseTolerance, Z: castLooseTolerance})
+	rq := makeRayQueryParams(boxCenter, q.direction)
+
 	var best ShapeCastHit
+	minDist := math.Inf(1)
 	found := false
-	limit := 1.0
-	for _, collider := range candidates {
-		hit, ok := castCollider(collider, q, limit)
-		if !ok {
+	var tieBuf [8]ShapeCastHit
+	ties := tieBuf[:0]
+
+	searchDist := func() float64 {
+		if !found {
+			return q.maxDistance
+		}
+		return minFloat(q.maxDistance, minDist+epsilon)
+	}
+
+	record := func(hit ShapeCastHit) {
+		if !found {
+			minDist = hit.Distance
+			best = hit
+			found = true
+			return
+		}
+		if hit.Distance < minDist-epsilon {
+			minDist = hit.Distance
+			best = hit
+			ties = ties[:0]
+			return
+		}
+		if hit.Distance <= minDist+epsilon {
+			if len(ties) == 0 {
+				ties = append(ties, best)
+			}
+			ties = append(ties, hit)
+			if hit.Distance < minDist {
+				minDist = hit.Distance
+			}
+		}
+	}
+
+	for _, c := range w.unboundedQuery {
+		if !filter.accepts(c) {
 			continue
 		}
-		// Candidates arrive in collider index order, so keeping the earlier
-		// of two hits within 1e-9 m of each other is the index tie-break.
-		if found && hit.Distance >= best.Distance-epsilon {
-			continue
+		limit := minFloat(1.0, searchDist()/q.maxDistance)
+		if hit, ok := castCollider(c, q, limit); ok {
+			record(hit)
 		}
-		best, found = hit, true
-		limit = hit.Fraction
+	}
+
+	visit := func(node *dbvhNode, curDist float64) float64 {
+		if !filter.accepts(node.collider) {
+			return curDist
+		}
+		limit := minFloat(1.0, curDist/q.maxDistance)
+		if hit, ok := castCollider(node.collider, q, limit); ok {
+			record(hit)
+			return searchDist()
+		}
+		return curDist
+	}
+	w.staticQueryTree.querySweptAABB(rq, halfExtents, searchDist(), visit)
+	w.movableQueryTree.querySweptAABB(rq, halfExtents, searchDist(), visit)
+
+	if len(ties) > 0 {
+		bestIdx := 0
+		picked := false
+		for i := range ties {
+			h := ties[i]
+			if h.Distance > minDist+epsilon {
+				continue
+			}
+			idx := colliderIndex(h.Collider)
+			if !picked || idx < bestIdx {
+				best = h
+				bestIdx = idx
+				picked = true
+			}
+		}
 	}
 	return best, found
 }

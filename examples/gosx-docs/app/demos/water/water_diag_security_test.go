@@ -51,10 +51,14 @@ func TestWaterDiagRendersQueryAndAttributeValuesAsText(t *testing.T) {
 	remoteCDP := strings.TrimSpace(os.Getenv("GOSX_TEST_CDP_URL"))
 	chromePath := ""
 	if remoteCDP == "" {
-		for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"} {
-			if path, err := exec.LookPath(name); err == nil {
-				chromePath = path
-				break
+		if envChrome := strings.TrimSpace(os.Getenv("GOSX_CHROME_BIN")); envChrome != "" {
+			chromePath = envChrome
+		} else {
+			for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"} {
+				if path, err := exec.LookPath(name); err == nil {
+					chromePath = path
+					break
+				}
 			}
 		}
 	}

@@ -49,7 +49,10 @@ const bootstrapFeatureScene3DPostFXWebGLSource = fs.readFileSync(path.join(__dir
 const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu");
 const bootstrapScene3DInputSourceFile = fs.readFileSync(path.join(__dirname, "bootstrap-src", "17-scene-input.ts"), "utf8");
 const bootstrapScene3DMountSourceFile = readSceneMountSrc();
-const bootstrapScene3DDOMRegionsSourceFile = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "dom-regions.ts"), "utf8");
+const bootstrapScene3DDOMRegionsSourceFile = runtimeTypescript.transpileModule(
+  fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "dom-regions.ts"), "utf8"),
+  { compilerOptions: { target: runtimeTypescript.ScriptTarget.ES2022, module: runtimeTypescript.ModuleKind.None } },
+).outputText;
 const runtimeContractSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "generated", "runtime-abi.ts"), "utf8");
 const runtimeManifestHashMatch = runtimeContractSource.match(/manifestHash:\s*"([a-f0-9]{64})"/);
 assert.ok(runtimeManifestHashMatch, "generated runtime ABI must publish a manifest hash");
@@ -2587,6 +2590,8 @@ function createContext(options) {
   context.__gosx_engine_factories = Object.assign({}, options.engineFactories || {});
   context.__engineMounts = engineMounts;
   context.__engineDisposals = engineDisposals;
+  context.TextDecoder = TextDecoder;
+  context.TextEncoder = TextEncoder;
   vm.createContext(context);
 
   document.scriptLoader = function(src, scriptElement) {

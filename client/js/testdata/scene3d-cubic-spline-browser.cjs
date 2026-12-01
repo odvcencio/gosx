@@ -180,6 +180,8 @@ const TEXTURED_GLB = texturedFixture.buildTexturedGLB({ white: MUTATION === 'tex
 const TEXTURED_PNG = texturedFixture.quadrantPNG(MUTATION === 'texture-white');
 const TEXTURED_PNG_SHA256 = require('crypto').createHash('sha256').update(TEXTURED_PNG).digest('hex');
 const textureBlobSessions = new Map();
+const workerBlobSessions = new Map();
+const pendingBlobRequests = [];
 
 const affinePick = require('./scene3d-affine-pick-geometry.cjs');
 // The parent matrix, camera and canvas size come from the helper, the single
@@ -459,8 +461,12 @@ function inspectNetworkRequest(rawURL, method) {
     return;
   }
   if (parsed.protocol === 'about:' || parsed.protocol === 'data:') return;
-  if (parsed.protocol === 'blob:' && method === 'GET' && parsed.origin === BASE &&
-      textureBlobSessions.get(rawURL) === activeSessionId) return;
+  if (parsed.protocol === 'blob:' && method === 'GET' && parsed.origin === BASE) {
+    if (textureBlobSessions.get(rawURL) === activeSessionId ||
+        workerBlobSessions.get(rawURL) === activeSessionId) return;
+    pendingBlobRequests.push({ url: rawURL, method, sessionId: activeSessionId });
+    return;
+  }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     networkFail(String(method || 'GET') + ' unsupported URL ' + rawURL);
     return;
@@ -510,6 +516,17 @@ function dispatch(raw) {
         textureBlobSessions.set(receipt.url, m.sessionId);
       } else networkFail('invalid embedded-texture blob registration');
     }
+    if (m.method === 'Runtime.bindingCalled' && m.params && m.params.name === '__workerBlobRegistered') {
+      let receipt;
+      try { receipt = JSON.parse(m.params.payload); } catch (_err) {}
+      if (receipt && receipt.type === 'application/javascript' && Number(receipt.size) > 0 &&
+          typeof receipt.url === 'string' && receipt.url.startsWith('blob:' + BASE + '/')) {
+        workerBlobSessions.set(receipt.url, m.sessionId);
+        for (const [reqId, req] of networkRequests.entries()) {
+          if (req && req.url === receipt.url) networkRequests.delete(reqId);
+        }
+      } else networkFail('invalid worker blob registration');
+    }
     if (m.method === 'Runtime.consoleAPICalled' && m.params && m.params.args) {
       const text = m.params.args.map((x) => x.value !== undefined ? String(x.value) : (x.description || '')).join(' ');
       if (m.params.type === 'error') errors.push('console.error: ' + text);
@@ -520,10 +537,14 @@ function dispatch(raw) {
         m.params.exceptionDetails.exception.description) || m.params.exceptionDetails.text));
     }
     if (m.method === 'Network.requestWillBeSent' && m.params && m.params.request) {
-      networkRequests.set(m.params.requestId, {
-        method: m.params.request.method, url: m.params.request.url, caseName: activeCaseName,
-      });
-      inspectNetworkRequest(m.params.request.url, m.params.request.method);
+      var reqUrl = m.params.request.url;
+      inspectNetworkRequest(reqUrl, m.params.request.method);
+      if (!(typeof workerBlobSessions !== 'undefined' && typeof reqUrl === 'string' &&
+            reqUrl.startsWith('blob:') && workerBlobSessions.get(reqUrl) === m.sessionId)) {
+        networkRequests.set(m.params.requestId, {
+          method: m.params.request.method, url: reqUrl, caseName: activeCaseName,
+        });
+      }
     }
     if (m.method === 'Network.responseReceived' && m.params && m.params.response) {
       const response = m.params.response;
@@ -1368,6 +1389,14 @@ window.__affineInputEvents = [];
   document.addEventListener('gosx:scene3d:input', function (event) {
     window.__affineInputEvents.push(event && event.detail || null);
   });
+  var origCreateObjectURL = URL.createObjectURL;
+  URL.createObjectURL = function (blob) {
+    var url = origCreateObjectURL.apply(this, arguments);
+    if (blob && blob.type === 'application/javascript' && typeof window.__workerBlobRegistered === 'function') {
+      window.__workerBlobRegistered(JSON.stringify({ url: url, type: blob.type, size: blob.size }));
+    }
+    return url;
+  };
 })();
 `;
 
@@ -1380,6 +1409,7 @@ window.__textureBlobReceipts = [];
   var create = URL.createObjectURL;
   URL.createObjectURL = function(blob) {
     var url = create.apply(this, arguments);
+    if (blob && blob.type === 'application/javascript') return url;
     var receipt = {url:url,type:blob.type,size:blob.size};
     window.__textureBlobReceipts.push(receipt);
     window.__textureBlobRegistered(JSON.stringify(receipt));
@@ -1552,7 +1582,7 @@ function affineEvidenceExpr() {
         '(draw.bundle!==0&&executed.indexOf(draw.bundle)<0))continue;' +
       'var materialUpload=null,modelUpload=null;' +
       'for(var ui=0;ui<wgUploads.length;ui++){' +
-        'var upload=wgUploads[ui];if(upload.buffer===draw.materialBuffer&&upload.values.length===72)materialUpload=upload;' +
+        'var upload=wgUploads[ui];if(upload.buffer===draw.materialBuffer&&upload.values.length===84)materialUpload=upload;' +
         'var row=(draw.modelOffset-(upload.offset||0))/4;' +
         'if(upload.buffer===draw.modelBuffer&&row>=0&&Number.isInteger(row)&&close(upload.values.slice(row,row+16),model))' +
           'modelUpload={buffer:upload.buffer,offset:draw.modelOffset,values:upload.values.slice(row,row+16)};}' +
@@ -1833,17 +1863,38 @@ async function pollClock(send, label) {
   }
 }
 
+function reconcilePendingBlobs(sessionId) {
+  for (let i = pendingBlobRequests.length - 1; i >= 0; i -= 1) {
+    const entry = pendingBlobRequests[i];
+    if (entry.sessionId !== sessionId) continue;
+    pendingBlobRequests.splice(i, 1);
+    if (textureBlobSessions.get(entry.url) === sessionId ||
+        workerBlobSessions.get(entry.url) === sessionId) continue;
+    networkFail(String(entry.method || 'GET') + ' unsupported URL ' + entry.url);
+  }
+}
+
 async function waitForNetworkIdle(label) {
   const deadline = Date.now() + 10000;
   let idleSince = 0;
   for (;;) {
+    for (const [reqId, req] of networkRequests.entries()) {
+      if (req && typeof req.url === 'string' && req.url.startsWith('blob:') &&
+          workerBlobSessions.get(req.url) === activeSessionId) {
+        networkRequests.delete(reqId);
+      }
+    }
     if (networkRequests.size === 0) {
       if (idleSince === 0) idleSince = Date.now();
-      if (Date.now() - idleSince >= 100) return;
+      if (Date.now() - idleSince >= 100) {
+        reconcilePendingBlobs(activeSessionId);
+        return;
+      }
     } else {
       idleSince = 0;
     }
     if (Date.now() > deadline) {
+      reconcilePendingBlobs(activeSessionId);
       fail('[' + label + '] network did not become idle: ' +
         JSON.stringify(Array.from(networkRequests.values())));
       return;
@@ -2672,6 +2723,7 @@ const watchdog = setTimeout(() => {
       await send('Runtime.enable');
       await send('Network.enable');
       await send('Log.enable');
+      await send('Runtime.addBinding', { name: '__workerBlobRegistered' });
       await send('Page.addScriptToEvaluateOnNewDocument', { source: PRELOAD() });
       activeCaseName = c.name;
       activeSessionId = sessionId;
@@ -2683,6 +2735,7 @@ const watchdog = setTimeout(() => {
         startByte: caseStderrStart,
         beforeTargetCloseByte: chromeStderrBytes,
       });
+      reconcilePendingBlobs(activeSessionId);
       activeSessionId = null;
       activeCaseName = null;
       networkRequests.clear();
@@ -2700,6 +2753,7 @@ const watchdog = setTimeout(() => {
       await send('Runtime.enable');
       await send('Network.enable');
       await send('Log.enable');
+      await send('Runtime.addBinding', { name: '__workerBlobRegistered' });
       await send('Page.addScriptToEvaluateOnNewDocument', { source: PRELOAD() });
       activeCaseName = c.name;
       activeSessionId = sessionId;
@@ -2714,6 +2768,7 @@ const watchdog = setTimeout(() => {
       // Stop accepting diagnostics before intentional target destruction.
       // In particular, Chromium 154 destroys SwiftShader devices here and
       // reports that expected lifecycle event as a console warning.
+      reconcilePendingBlobs(activeSessionId);
       activeSessionId = null;
       activeCaseName = null;
       networkRequests.clear();
@@ -2733,6 +2788,7 @@ const watchdog = setTimeout(() => {
       // Existing no-draw/no-submit controls retain their exact cubic failures.
       // Texture causality has its own white-image control at the GLB source.
       await send('Runtime.addBinding', { name: '__textureBlobRegistered' });
+      await send('Runtime.addBinding', { name: '__workerBlobRegistered' });
       await send('Page.addScriptToEvaluateOnNewDocument', { source: PRELOAD('') + TEXTURE_PRELOAD });
       activeCaseName = c.name;
       activeSessionId = sessionId;
@@ -2741,6 +2797,7 @@ const watchdog = setTimeout(() => {
       await sleep(100);
       CASE_STDERR_RANGES.push({ name: c.name, startByte: caseStderrStart,
         beforeTargetCloseByte: chromeStderrBytes });
+      reconcilePendingBlobs(activeSessionId);
       activeSessionId = null;
       activeCaseName = null;
       networkRequests.clear();

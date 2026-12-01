@@ -100,6 +100,8 @@ func TestBenchScene_Dispatch(t *testing.T) {
 	}{
 		{"static", len(BenchStaticScene().Graph.Nodes)},
 		{"pbr-heavy", len(BenchPBRHeavyScene().Graph.Nodes)},
+		{"pbr-lobes", len(BenchPBRLobesScene().Graph.Nodes)},
+		{"volumetrics", len(BenchVolumetricsScene().Graph.Nodes)},
 		{"thick-lines", len(BenchThickLinesScene().Graph.Nodes)},
 		{"particles", len(BenchParticlesScene().Graph.Nodes)},
 		{"mesh-swarm", len(BenchMeshSwarmScene().Graph.Nodes)},
@@ -109,6 +111,7 @@ func TestBenchScene_Dispatch(t *testing.T) {
 		{"crowd", len(BenchCrowdScene().Graph.Nodes)},
 		{"terrain", len(BenchTerrainScene().Graph.Nodes)},
 		{"image-quality", len(BenchImageQualityScene().Graph.Nodes)},
+		{"daylight-interior", len(benchDaylightScene().Graph.Nodes)},
 		{"mixed", len(BenchMixedScene().Graph.Nodes)},
 		{"", len(BenchMixedScene().Graph.Nodes)},
 		{"not-a-real-workload", len(BenchMixedScene().Graph.Nodes)},
@@ -279,5 +282,106 @@ func TestBenchImageQualitySceneUsesTheFullChain(t *testing.T) {
 	}
 	if !dof || !blur || props.Environment.AutoExposure == nil {
 		t.Fatalf("dof=%v motionBlur=%v autoExposure=%v, want all three", dof, blur, props.Environment.AutoExposure != nil)
+	}
+}
+
+// TestBenchPBRLobesSceneExercisesAllExtendedLobes verifies the pbr-lobes
+// workload exercises dispersion, transmission, iridescence, anisotropy, sheen,
+// clearcoat, and GTAO, and lowers cleanly into SceneIR.
+func TestBenchPBRLobesSceneExercisesAllExtendedLobes(t *testing.T) {
+	props := BenchPBRLobesScene()
+	var hasTransmission, hasDispersion, hasIridescence, hasAnisotropy, hasSheen, hasClearcoat bool
+	for _, node := range props.Graph.Nodes {
+		mesh, ok := node.(scene.Mesh)
+		if !ok {
+			continue
+		}
+		mat, ok := mesh.Material.(scene.StandardMaterial)
+		if !ok {
+			continue
+		}
+		if mat.Transmission > 0 {
+			hasTransmission = true
+		}
+		if mat.Dispersion > 0 {
+			hasDispersion = true
+		}
+		if mat.Iridescence > 0 {
+			hasIridescence = true
+		}
+		if mat.Anisotropy > 0 {
+			hasAnisotropy = true
+		}
+		if mat.Sheen > 0 {
+			hasSheen = true
+		}
+		if mat.Clearcoat > 0 {
+			hasClearcoat = true
+		}
+	}
+	if !hasTransmission || !hasDispersion || !hasIridescence || !hasAnisotropy || !hasSheen || !hasClearcoat {
+		t.Fatalf("missing extended PBR lobes: transmission=%v dispersion=%v iridescence=%v anisotropy=%v sheen=%v clearcoat=%v",
+			hasTransmission, hasDispersion, hasIridescence, hasAnisotropy, hasSheen, hasClearcoat)
+	}
+	var hasGTAO bool
+	for _, effect := range props.PostFX.Effects {
+		if _, ok := effect.(scene.GTAO); ok {
+			hasGTAO = true
+		}
+	}
+	if !hasGTAO {
+		t.Fatal("pbr-lobes workload should declare scene.GTAO")
+	}
+	if _, err := json.Marshal(props.SceneIR()); err != nil {
+		t.Fatalf("marshal pbr-lobes SceneIR: %v", err)
+	}
+}
+
+// TestBenchVolumetricsSceneDeclaresAtlasGTAOHazeAndFroxelGraph verifies the
+// volumetrics workload exercises multi-light shadow atlas requests, GTAO, haze,
+// physical sky, and the 3D froxel RenderGraph.
+func TestBenchVolumetricsSceneDeclaresAtlasGTAOHazeAndFroxelGraph(t *testing.T) {
+	props := BenchVolumetricsScene()
+	if props.Environment.Haze == nil || props.Environment.Sky == nil || props.Environment.Sky.Mode != "physical" {
+		t.Fatalf("volumetrics workload needs Haze and physical Sky, got %#v", props.Environment)
+	}
+	var hasGTAO, hasGodRays bool
+	for _, effect := range props.PostFX.Effects {
+		switch effect.(type) {
+		case scene.GTAO:
+			hasGTAO = true
+		case scene.GodRays:
+			hasGodRays = true
+		}
+	}
+	if !hasGTAO || !hasGodRays {
+		t.Fatalf("volumetrics workload requires GTAO and GodRays, got gtao=%v godRays=%v", hasGTAO, hasGodRays)
+	}
+	ir := props.SceneIR()
+	if _, err := json.Marshal(ir); err != nil {
+		t.Fatalf("marshal volumetrics SceneIR: %v", err)
+	}
+	requests := scene.BuildShadowAtlasRequests(ir.Lights, props.Camera.Position)
+	if len(requests) < 4 {
+		t.Fatalf("shadow atlas requests = %d, want at least 4 (sun + 3 spots)", len(requests))
+	}
+	plan := scene.NewShadowAtlasAllocator(scene.ShadowAtlasDefaultSize).Plan(requests, props.Shadows.MaxPixels)
+	if plan.AllocatedLights < 4 || plan.DroppedLights != 0 {
+		t.Fatalf("shadow atlas plan allocated=%d dropped=%d, want all >=4 lights allocated", plan.AllocatedLights, plan.DroppedLights)
+	}
+	volCfg := BenchVolumetricFogConfig()
+	if err := volCfg.Validate(); err != nil {
+		t.Fatalf("BenchVolumetricFogConfig invalid: %v", err)
+	}
+	graph, err := scene.BuildVolumetricRenderGraph(volCfg, 1280, 720)
+	if err != nil {
+		t.Fatalf("BuildVolumetricRenderGraph failed: %v", err)
+	}
+	compiled, err := graph.Compile(1280, 720)
+	if err != nil {
+		t.Fatalf("compile volumetric RenderGraph failed: %v", err)
+	}
+	if len(compiled.OrderedPasses) != 4 {
+		t.Fatalf("volumetric RenderGraph ordered passes = %d, want 4", len(compiled.OrderedPasses))
 	}
 }

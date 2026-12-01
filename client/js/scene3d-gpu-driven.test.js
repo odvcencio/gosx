@@ -1,7 +1,7 @@
 "use strict";
 
-// GPU-driven instancing (the GPU-driven instancing spec): the embedded Elio
-// kernels, the pure helpers in indirect-instancing.ts, and the renderer seam in
+// GPU-driven instancing: the Elio culling kernel, depth pyramid layout,
+// the pure helpers in indirect-instancing.ts, and the renderer seam in
 // the WebGPU renderer driven through the fake WebGPU device. Every renderer test builds
 // a NEW bundle per frame, the way mount.ts does.
 
@@ -21,10 +21,23 @@ async function apiOnly() {
   return harness.env.context.__gosx_scene3d_api;
 }
 
-test("gpu-driven: embedded kernels equal the Elio goldens", async () => {
+test("gpu-driven: embedded culling kernel equals the Elio golden", async () => {
   const api = await apiOnly();
   assert.equal(api.SCENE_GPU_DRIVEN_CULL_WGSL, golden("gpudriven_cull.wgsl"));
-  assert.equal(api.SCENE_GPU_DRIVEN_HIZ_DOWNSAMPLE_WGSL, golden("gpudriven_hiz_downsample.wgsl"));
+});
+
+test("gpu-driven: depth pyramid packs four levels per dispatch at odd sizes", async () => {
+  const api = await apiOnly(), width = 1921, height = 1081;
+  const { levels } = api.sceneGPUDrivenHiZLevels(width, height);
+  const table = api.sceneGPUDrivenPackHiZ(width, height, levels);
+  assert.equal(levels.length, 11);
+  assert.equal(table.byteLength, 3 * 256);
+  assert.deepEqual(Array.from(table.slice(0, 8)), [1921, 1081, 0, 4, 0, 961, 541, 0]);
+  assert.deepEqual(Array.from(table.slice(64, 68)), [levels[3].width, levels[3].height, levels[3].offset, 4]);
+  assert.deepEqual(Array.from(table.slice(128, 132)), [levels[7].width, levels[7].height, levels[7].offset, 3]);
+  assert.deepEqual(Array.from(table.slice(140, 148)), [levels[10].offset, 1, 1, 0, 0, 0, 0, 0]);
+  const smallest = api.sceneGPUDrivenPackHiZ(1, 1, api.sceneGPUDrivenHiZLevels(1, 1).levels);
+  assert.deepEqual(Array.from(smallest.slice(0, 8)), [1, 1, 0, 1, 0, 1, 1, 0]);
   assert.match(api.SCENE_GPU_DRIVEN_HIZ_SEED_WGSL, /var gdDepth: texture_depth_2d;/);
   assert.match(api.SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL, /var gdDepth: texture_depth_multisampled_2d;/);
 });
@@ -84,6 +97,16 @@ function sceneState(api, gpuDriven, options) {
       { id: "glass", count: 4, kind: "box", transforms: transformsFor(4), opacity: 0.4, ...(opts.transmission ? { materialKind: "standard", transmission: 0.8, thickness: 0.4 } : {}) },
     ],
   };
+  if (opts.surface) {
+    const fixture = path.join(__dirname, "testdata", "selena-surface");
+    Object.assign(scene.instancedMeshes[0], {
+      materialKind: "custom", shaderBackend: "selena",
+      shaderLayout: JSON.parse(fs.readFileSync(path.join(fixture, "rock.layout.json"), "utf8")),
+      customFragmentWGSL: fs.readFileSync(path.join(fixture, "rock.wgsl"), "utf8"),
+      customUniforms: { tint: [0.9, 0.85, 0.8], roughness: 0.6 },
+    });
+  }
+  if (opts.noDepthWrite) scene.instancedMeshes[0].depthWrite = false;
   if (opts.light) scene.lights = [{ id: "sun", kind: "directional", castShadow: true, x: -1, y: -2, z: -1, intensity: 1 }];
   if (gpuDriven) scene.gpuDriven = gpuDriven;
   return api.createSceneState({ scene }, { tier: "full" });
@@ -228,6 +251,55 @@ test("gpu-driven: material layout matches the renderer's dynamic model binding",
   }
 });
 
+test("gpu-driven: a Selena surface retains its fragment and uniform bindings in the indirect draw", async () => {
+  const { harness, api } = await gpuDrivenHarness({ production: true });
+  await renderFrames(harness, api, sceneState(api, { occlusion: true }, { surface: true }), 5);
+  const main = mainPasses(harness.fake);
+  const surface = main.flatMap(pass => pass.drawIndirects).find(draw => draw.pipeline.desc.label === "gosx-gpu-driven-pbr-selena");
+  assert.ok(surface, "the authored batch must reach an indirect Selena draw");
+  const pipeline = surface.pipeline.desc;
+  assert.match(pipeline.vertex.module.code, /@group\(3\) @binding\(0\) var<storage, read> gdInstances/);
+  assert.match(pipeline.fragment.module.code, /@group\(2\) @binding\(0\) var<uniform> selenaParams/);
+  assert.deepEqual(Array.from(pipeline.layout.desc.bindGroupLayouts).slice(2).map(layout => layout.desc.label),
+    ["gosx-selena-surface", "gosx-gpu-driven-instances"]);
+  const bindings = main.flatMap(pass => pass.bindGroups);
+  assert.ok(bindings.some(b => b.slot === 2 && b.group.desc.layout.desc.label === "gosx-selena-surface"));
+  assert.ok(bindings.some(b => b.slot === 3 && b.group.desc.layout.desc.label === "gosx-gpu-driven-instances"));
+  assert.ok(main.flatMap(pass => pass.drawIndirects).some(draw => draw.pipeline.desc.label === "gosx-gpu-driven-pbr"),
+    "the standard batch shares the same cull");
+});
+
+test("gpu-driven: failure to build the indirect Selena pipeline keeps its classic surface draw", async () => {
+  let rejected = 0;
+  const { harness, api } = await gpuDrivenHarness({ configureDevice(device) {
+    const create = device.createRenderPipelineAsync;
+    device.createRenderPipelineAsync = function(desc) {
+      if (desc.label === "gosx-gpu-driven-pbr-selena") {
+        rejected++;
+        return Promise.reject(new Error("test rejected the indirect pipeline"));
+      }
+      return create ? create.call(this, desc) : Promise.resolve(this.createRenderPipeline(desc));
+    };
+  } });
+  await renderFrames(harness, api, sceneState(api, {}, { surface: true }), 5);
+  const passes = mainPasses(harness.fake);
+  assert.equal(rejected, 1, JSON.stringify(harness.env.consoleLogs));
+  assert.ok(passes.flatMap(pass => pass.draws).some(draw => draw.pipeline?.desc.fragment.module.label === "selena-surface-frag"));
+  assert.ok(passes.flatMap(pass => pass.drawIndirects).some(draw => draw.pipeline.desc.label === "gosx-gpu-driven-pbr"));
+  assert.equal(harness.renderer.getFailureReason(), "");
+});
+
+test("gpu-driven: a surface without depth writes draws only in the classic opaque pass", async () => {
+  const { harness, api } = await gpuDrivenHarness();
+  await renderFrames(harness, api, sceneState(api, { occlusion: true }, { surface: true, noDepthWrite: true }), 5);
+  const [early, late] = mainPasses(harness.fake);
+  const surfaceDraws = pass => pass.draws.filter(draw => draw.pipeline?.desc.fragment.module.label === "selena-surface-frag");
+  assert.equal(surfaceDraws(early).length, 1);
+  assert.equal(surfaceDraws(early)[0].pipeline.desc.depthStencil.depthWriteEnabled, false);
+  assert.equal(surfaceDraws(late).length, 0);
+  assert.equal(harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-meshes"), "1");
+});
+
 test("gpu-driven: pipeline settlement wakes a stationary scene after host readiness", async () => {
   const { harness, api } = await gpuDrivenHarness();
   const createHost = api.createSceneGPUDrivenHost;
@@ -277,7 +349,10 @@ test("gpu-driven: two-phase occlusion splits the main pass around a Hi-Z build",
   assert.deepEqual(late.drawIndirects.map((d) => d.offset), [16, 80], "slot 1 of both owned meshes");
   const hiz = fake.state.computePasses.find((pass) => pass.descriptor && pass.descriptor.label === "gosx-gpu-driven-hiz");
   assert.ok(hiz, "Hi-Z pass ran");
-  assert.equal(hiz.dispatches.length, 6, "seed + 5 downsample levels for 64x64");
+  assert.deepEqual(hiz.dispatches.map(d => [d.workgroupCountX, d.workgroupCountY, d.pipeline.desc.label]), [
+    [4, 4, "gosx-gpu-driven-hiz-seed"],
+    [1, 1, "gosx-gpu-driven-hiz-downsample"],
+  ], "six pyramid levels in two dispatches");
   assert.equal(cullPasses(fake).length, 2, "early + late camera culls");
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-webgpu-bundle-reason"), "gpu-driven-occlusion");
 });

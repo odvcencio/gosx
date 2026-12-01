@@ -313,3 +313,20 @@ func TestPlaybackDoesNotAllocate(t *testing.T) {
 		t.Errorf("Seek allocates %v times per call pair", a)
 	}
 }
+
+func TestAdvanceTerminatesOnEmptyLoopingRecording(t *testing.T) {
+	rec := replay.NewRecorder(&nullSim{}, replay.Config{Interval: 10, TickRate: 60})
+	p, err := replay.NewPlayer(&nullSim{}, rec.Recording())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetLoop(true)
+	p.Resume()
+	ran := p.Advance(time.Second)
+	if ran != 0 {
+		t.Fatalf("ran = %d ticks on empty recording, want 0", ran)
+	}
+	if !p.Paused() {
+		t.Fatal("expected player to pause cleanly on empty looping recording")
+	}
+}

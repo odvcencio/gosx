@@ -215,6 +215,7 @@ test("water projected targets wait for deferred model texture decode and GPU upl
     createImageBitmap: () => decoded,
     wgpuGenerateTextureMips: () => uploaded,
     wgpuCreateImageTexture: () => ({ texture: texture(), format: "rgba8unorm", levels: 10 }),
+    wgpuKTX2API: () => null,
     wgpuTextureRecordDisposed: () => false,
   };
   for (const name of ["wgpuTextureDescriptor", "wgpuTextureCacheKey", "wgpuIsKTX2URL", "wgpuNotifyTextureSettled", "wgpuStartTextureLoad", "wgpuLoadTexture",

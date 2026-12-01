@@ -32,6 +32,21 @@ func BenchInstancedClassicScene() scene.Props {
 	return benchInstancedCity()
 }
 
+func applyCityStoneBands(props *scene.Props, streamed bool) error {
+	material, err := benchStoneBands(streamed)
+	if err != nil {
+		return err
+	}
+	for i, node := range props.Graph.Nodes {
+		batch, ok := node.(scene.InstancedMesh)
+		if ok && batch.Count == benchCityPerBatch {
+			batch.Material = material
+			props.Graph.Nodes[i] = batch
+		}
+	}
+	return nil
+}
+
 func benchInstancedCity() scene.Props {
 	palette := []string{"#f2a65a", "#6fb7e0", "#9bd46a", "#e06f8b", "#c7a4f0", "#f0e17a", "#7ae0c9", "#e0a07a"}
 	kinds := []scene.Geometry{

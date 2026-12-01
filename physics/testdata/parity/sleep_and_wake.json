@@ -1,7 +1,7 @@
 {
   "name": "sleep_and_wake",
   "why": "sleep countdown, sleep blocking through contacts, wake on arrival, warm-start cache reuse",
-  "generatedBy": "go1.26.4 linux/amd64",
+  "generatedBy": "go1.26.0 linux/amd64",
   "fmaContraction": false,
   "steps": 600,
   "sampleEvery": 60,

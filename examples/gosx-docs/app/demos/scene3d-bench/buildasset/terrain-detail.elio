@@ -1,0 +1,77 @@
+// A periodic height tile and a float32 pyramid of linear surface data.
+struct Tile {
+  width: u32;
+  source: u32;
+  destination: u32;
+  seed: u32;
+}
+
+@group(0) @binding(0) uniform tile: Tile;
+@group(0) @binding(1) storage read_write heights: []f32;
+@group(0) @binding(2) storage read_write detail: []vec4;
+
+@workgroup(8, 8) kernel bakeRelief(gid: global_invocation_id) {
+  if gid.x >= tile.width { return; }
+  if gid.y >= tile.width { return; }
+  let uv = (vec2(f32(gid.x), f32(gid.y)) + vec2(0.5)) / f32(tile.width);
+  var relief = 0.5;
+  var cells = 4u;
+  var amplitude = 0.48;
+  for (var octave: u32 = 0u; octave < 5u; octave = octave + 1u) {
+    // Anisotropic cells give the grain a direction within the bedding.
+    let span = vec2(f32(cells), f32(cells * 2u));
+    let q = uv * span;
+    let x = u32(floor(q.x));
+    let y = u32(floor(q.y));
+    let xf = fract(q.x);
+    let yf = fract(q.y);
+    let sx = xf * xf * (3.0 - 2.0 * xf);
+    let sy = yf * yf * (3.0 - 2.0 * yf);
+    var h00 = 0.0;
+    var h10 = 0.0;
+    var h01 = 0.0;
+    var h11 = 0.0;
+    for (var i: u32 = 0u; i < 4u; i = i + 1u) {
+      let cx = (x + i % 2u) % cells;
+      let cy = (y + i / 2u) % (cells * 2u);
+      let key = cx * 73856093u + cy * 19349663u + octave * 83492791u + tile.seed * 4613u;
+      let h = (key * 1664525u + 1013904223u) % 65521u;
+      let value = f32((h * (h + 241u)) % 65521u) / 65520.0;
+      if i == 0u { h00 = value; }
+      if i == 1u { h10 = value; }
+      if i == 2u { h01 = value; }
+      if i == 3u { h11 = value; }
+    }
+    relief = relief + amplitude * (mix(mix(h00, h10, sx), mix(h01, h11, sx), sy) - 0.5);
+    amplitude = amplitude * 0.56;
+    cells = cells * 2u;
+  }
+  let cuts = sin(6.2831853 * (uv.y * 13.0 + 0.35 * sin(6.2831853 * uv.x * 2.0)));
+  heights[gid.y * tile.width + gid.x] = clamp(relief + 0.05 * cuts, 0.0, 1.0);
+}
+
+@workgroup(8, 8) kernel bakeDetail(gid: global_invocation_id) {
+  let size = tile.width;
+  if gid.x >= size { return; }
+  if gid.y >= size { return; }
+  let x0 = (gid.x + size - 1u) % size;
+  let x1 = (gid.x + 1u) % size;
+  let y0 = (gid.y + size - 1u) % size;
+  let y1 = (gid.y + 1u) % size;
+  let dx = heights[gid.y * size + x1] - heights[gid.y * size + x0];
+  let dy = heights[y1 * size + gid.x] - heights[y0 * size + gid.x];
+  let slope = clamp(vec2(dx, dy) * (0.018 * f32(size)), vec2(-1.0), vec2(1.0));
+  let id = gid.y * size + gid.x;
+  // RGB stores two signed slopes and height. A stores half the squared slope.
+  detail[id] = vec4((vec2(128.0) + slope * 127.0) / 255.0, heights[id], 0.5 * dot(slope, slope));
+}
+
+@workgroup(8, 8) kernel filterMip(gid: global_invocation_id) {
+  let size = tile.width;
+  if gid.x >= size { return; }
+  if gid.y >= size { return; }
+  let sourceWidth = 2u * size;
+  let first = tile.source + 2u * gid.y * sourceWidth + 2u * gid.x;
+  let average = (detail[first] + detail[first + 1u] + detail[first + sourceWidth] + detail[first + sourceWidth + 1u]) * 0.25;
+  detail[tile.destination + gid.y * size + gid.x] = average;
+}

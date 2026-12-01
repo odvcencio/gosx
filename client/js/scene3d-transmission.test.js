@@ -3,6 +3,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createBoardWebGPUHarness, createWebGLRendererForPost, flushAsyncWork } = require("./runtime-test-harness.js");
 
+function displaySRGB(linear) {
+  return linear <= 0.0031308 ? 12.92 * linear : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
+}
+
 function triangle(material) {
   return { ...material, kind: "mesh", vertices: {
     count: 3, positions: [-1, -1, 0, 1, -1, 0, 0, 1, 0],
@@ -276,7 +280,8 @@ for (const backend of ["WebGL", "WebGPU"]) for (const purpose of ["pixel cap", "
     }
    }
    if (purpose === "flat background") for (const channel of rgb) {
-    const output = tier === "constrained" || backend === "WebGL" ? channel : Math.min(1, (channel*(2.51*channel+0.03))/(channel*(2.43*channel+0.59)+0.14)) ** (1/2.2);
+    const aces = (channel * (2.51 * channel + 0.03)) / (channel * (2.43 * channel + 0.59) + 0.14);
+    const output = tier === "constrained" || backend === "WebGL" ? channel : displaySRGB(Math.min(1, aces));
     assert.ok(Math.abs(output - 128/255) < 1e-4, `${tier} retains authored background: ${output}`);
    }
   }
@@ -302,6 +307,7 @@ for (const [backend, hdr] of [["WebGL",false],["WebGL",true],["WebGPU",true]]) t
  for (const [background, mode, exposure, expected] of [
   ["#ffffff","reinhard",0.05,255],["#ffffff","filmic",0.05,255],
   ["#808080","REINHARD",1,128],["#808080","Reinhard",1,128],["#808080"," FILMIC ",1,128],
+  ["#0a0a0a","reinhard",1,10],
   ["transparent","reinhard",0.05,0],
  ]) {
   const bundle = api.createSceneRenderBundle(64,64,background,{x:0,y:0,z:5,fov:60,near:0.1,far:100},
@@ -322,7 +328,8 @@ for (const [backend, hdr] of [["WebGL",false],["WebGL",true],["WebGPU",true]]) t
     pixels=stored.map((value,i)=>{
      if(i===3)return value;
      const x=Math.max(0,value*exposure-(normalized==="filmic"?0.004:0));
-     return normalized==="filmic"?x*(6.2*x+0.5)/(x*(6.2*x+1.7)+0.06):Math.pow(x/(x+1),1/2.2);
+     if(normalized==="filmic")return x*(6.2*x+0.5)/(x*(6.2*x+1.7)+0.06);
+     return displaySRGB(x / (x + 1));
     });
     if(gl && !hdr) {
      const ops=gl.ops.slice(start);

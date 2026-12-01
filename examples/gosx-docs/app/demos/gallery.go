@@ -16,16 +16,16 @@ import (
 )
 
 var demoSummaries = map[string]string{
-	"showreel":      "Orbit a compact sculpture assembled from typed Go scene data.",
-	"checkers":      "Play a two-seat Chinese Checkers match with Go-checked moves and CPU turns.",
-	"beacon":        "Walk a volcanic shoreline, switch the light, and sail from the jetty.",
-	"water":         "Draw ripples and watch the pool bend light around floating objects.",
+	"showreel":      "Orbit a compact Physical PBR sculpture assembled from typed Go scene data.",
+	"checkers":      "Play a two-seat Chinese Checkers match with Go-checked moves, Selena optics, and CPU turns.",
+	"beacon":        "Walk a volcanic shoreline with physical sky, SSR ocean, and volumetric haze, then sail from the jetty.",
+	"water":         "Draw ripples and watch Selena Surface v2 bend light through Elio-simulated water.",
 	"playground":    "Edit a GoSX component and compile its browser preview as you type.",
 	"fluid":         "Drag through a server-computed velocity field and trace its flow.",
 	"livesim":       "Drop circles into a physics world shared by every open tab.",
 	"collab":        "Edit one Markdown document from two tabs and watch changes converge.",
-	"scene3d":       "Turn seven materials under one composed Scene3D light rig.",
-	"scene3d-bench": "Compare renderer workloads with measured frame-time charts.",
+	"scene3d":       "Turn seven Physical PBR materials under one composed Scene3D light rig.",
+	"scene3d-bench": "Compare RenderGraph workloads—clustered lights, GPU culling, and image quality—with measured frame times.",
 	"html-surface":  "Orbit HTML panels textured onto geometry inside a 3D scene.",
 	"cms":           "Build a block page, inspect its live preview, and publish a validated draft.",
 	"rooms":         "Steer a body in a 30 second round against a bot, then see the results.",
@@ -35,16 +35,16 @@ var demoSummaries = map[string]string{
 // demoShows is the one-line "what this shows" on every gallery card. It names
 // the capability, not the interaction (demoSummaries covers the interaction).
 var demoShows = map[string]string{
-	"showreel":      "Typed Go scene data becomes a lit, post-processed 3D scene with no asset files.",
-	"checkers":      "A hub that owns the turn order, with Go-checked rules, bounded CPU search, and replay.",
-	"beacon":        "One Go program generates a whole outdoor scene: terrain, physical sky, and open ocean.",
-	"water":         "Water optics written once in Selena and drawn on WebGPU or WebGL2.",
+	"showreel":      "Typed Go scene data becomes a Physical PBR, post-processed 3D scene with no asset files.",
+	"checkers":      "A hub that owns the turn order, with Go-checked rules, Selena materials, bounded CPU search, and replay.",
+	"beacon":        "One Go program generates terrain, physical sky, volumetric haze, and SSR/planar open ocean.",
+	"water":         "Elio ComputeGraph wave simulation and Selena Surface v2 water optics on WebGPU or WebGL2.",
 	"playground":    "The GoSX compiler running on demand, with the result hydrated beside the source.",
 	"fluid":         "A server-computed 3D field streamed to the browser as six-bit deltas.",
 	"livesim":       "One authoritative simulation timeline shared by every open browser tab.",
 	"collab":        "A shared document and live presence synchronized through a hub.",
-	"scene3d":       "Lights, materials, and geometry declared as typed Go and rendered as PBR.",
-	"scene3d-bench": "Renderer workloads you select by URL and compare with measured frame times.",
+	"scene3d":       "Lights, clearcoat, and a five-step roughness ladder declared as typed Go for Physical PBR.",
+	"scene3d-bench": "RenderGraph workloads—clustered lights, GPU-driven occlusion, and post chains—selected by URL.",
 	"html-surface":  "Live HTML and CSS rendered as a textured quad inside a 3D scene.",
 	"cms":           "A client-side block editor and a CSRF-protected server action on one page.",
 	"rooms":         "A server-run room with lobby, countdown, bots, prediction and reconnect.",
@@ -196,6 +196,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/scene3d/program.go",
 	},
 	"scene3d-bench": {
+		"examples/gosx-docs/app/demos/scene3d-bench/daylight.go",
 		"examples/gosx-docs/app/demos/scene3d-bench/gpu_driven.go",
 		"examples/gosx-docs/app/demos/scene3d-bench/page.css",
 		"examples/gosx-docs/app/demos/scene3d-bench/page.gsx",
@@ -244,11 +245,11 @@ type DemoGroup struct {
 }
 
 var orderedDemoGroups = []DemoGroup{
-	{ID: "scenes-and-materials", Title: "Scenes and materials", Description: "Study typed geometry, lighting, animation, and HTML textures."},
-	{ID: "games-and-interaction", Title: "Games and interaction", Description: "Play a Go-checked board game, or a server-run room against a bot."},
+	{ID: "scenes-and-materials", Title: "Scenes and materials", Description: "Study Physical PBR, Dispersion-ready optics, lighting rigs, keyframed animation, and HTML textures."},
+	{ID: "games-and-interaction", Title: "Games and interaction", Description: "Play a Go-checked board game with Selena materials, or a server-run room against a bot."},
 	{ID: "live-systems", Title: "Live systems", Description: "Follow server-owned simulations, shared documents, and presence."},
 	{ID: "application-patterns", Title: "Application patterns", Description: "Compile components, edit content, and publish through server actions."},
-	{ID: "engine-studies", Title: "Engine studies", Description: "Explore Blackglass Coast and inspect renderer workloads."},
+	{ID: "engine-studies", Title: "Engine studies", Description: "Explore Blackglass Coast (GTAO / SSR, Volumetrics) and benchmark RenderGraph & Clustered lights workloads."},
 }
 
 var nonSceneBackends = map[string][]string{

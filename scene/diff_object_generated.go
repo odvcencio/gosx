@@ -103,15 +103,31 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"Roughness", reflect.TypeFor[float64](), "json:\"roughness,omitempty\""},
 		{"Metalness", reflect.TypeFor[float64](), "json:\"metalness,omitempty\""},
 		{"Clearcoat", reflect.TypeFor[float64](), "json:\"clearcoat,omitempty\""},
+		{"ClearcoatRoughness", reflect.TypeFor[float64](), "json:\"clearcoatRoughness,omitempty\""},
+		{"ClearcoatRoughnessMap", reflect.TypeFor[string](), "json:\"clearcoatRoughnessMap,omitempty\""},
+		{"ClearcoatNormalMap", reflect.TypeFor[string](), "json:\"clearcoatNormalMap,omitempty\""},
+		{"ClearcoatNormalScale", reflect.TypeFor[*float64](), "json:\"clearcoatNormalScale,omitempty\""},
 		{"Sheen", reflect.TypeFor[float64](), "json:\"sheen,omitempty\""},
+		{"SheenColor", reflect.TypeFor[*[3]float64](), "json:\"sheenColor,omitempty\""},
+		{"SheenRoughness", reflect.TypeFor[*float64](), "json:\"sheenRoughness,omitempty\""},
+		{"SheenColorMap", reflect.TypeFor[string](), "json:\"sheenColorMap,omitempty\""},
+		{"SheenRoughnessMap", reflect.TypeFor[string](), "json:\"sheenRoughnessMap,omitempty\""},
 		{"Transmission", reflect.TypeFor[float64](), "json:\"transmission,omitempty\""},
+		{"TransmissionMap", reflect.TypeFor[string](), "json:\"transmissionMap,omitempty\""},
+		{"Dispersion", reflect.TypeFor[float64](), "json:\"dispersion,omitempty\""},
 		{"Thickness", reflect.TypeFor[float64](), "json:\"thickness,omitempty\""},
 		{"ThicknessMap", reflect.TypeFor[string](), "json:\"thicknessMap,omitempty\""},
 		{"SpecularAA", reflect.TypeFor[*GeometricSpecularAA](), "json:\"specularAA,omitempty\""},
 		{"AttenuationDistance", reflect.TypeFor[float64](), "json:\"attenuationDistance,omitempty\""},
 		{"AttenuationColor", reflect.TypeFor[*[3]float64](), "json:\"attenuationColor,omitempty\""},
 		{"Iridescence", reflect.TypeFor[float64](), "json:\"iridescence,omitempty\""},
+		{"IridescenceIOR", reflect.TypeFor[*float64](), "json:\"iridescenceIOR,omitempty\""},
+		{"IridescenceThicknessMin", reflect.TypeFor[*float64](), "json:\"iridescenceThicknessMin,omitempty\""},
+		{"IridescenceThicknessMax", reflect.TypeFor[*float64](), "json:\"iridescenceThicknessMax,omitempty\""},
+		{"IridescenceThicknessMap", reflect.TypeFor[string](), "json:\"iridescenceThicknessMap,omitempty\""},
 		{"Anisotropy", reflect.TypeFor[float64](), "json:\"anisotropy,omitempty\""},
+		{"AnisotropyRotation", reflect.TypeFor[float64](), "json:\"anisotropyRotation,omitempty\""},
+		{"AnisotropyMap", reflect.TypeFor[string](), "json:\"anisotropyMap,omitempty\""},
 		{"SpecularIntensity", reflect.TypeFor[*float64](), "json:\"specularIntensity,omitempty\""},
 		{"SpecularColor", reflect.TypeFor[*[3]float64](), "json:\"specularColor,omitempty\""},
 		{"IOR", reflect.TypeFor[*float64](), "json:\"ior,omitempty\""},
@@ -503,10 +519,46 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 	if !provenFloatEqual(a.Clearcoat, b.Clearcoat) {
 		return false
 	}
+	if !provenFloatEqual(a.ClearcoatRoughness, b.ClearcoatRoughness) {
+		return false
+	}
+	if a.ClearcoatRoughnessMap != b.ClearcoatRoughnessMap {
+		return false
+	}
+	if a.ClearcoatNormalMap != b.ClearcoatNormalMap {
+		return false
+	}
+	if a.ClearcoatNormalScale != nil || b.ClearcoatNormalScale != nil {
+		if a.ClearcoatNormalScale == nil || b.ClearcoatNormalScale == nil || !provenFloatEqual(*a.ClearcoatNormalScale, *b.ClearcoatNormalScale) {
+			return false
+		}
+	}
 	if !provenFloatEqual(a.Sheen, b.Sheen) {
 		return false
 	}
+	if a.SheenColor != nil || b.SheenColor != nil {
+		if !provenJSONEqual(reflect.ValueOf(&a.SheenColor).Elem(), reflect.ValueOf(&b.SheenColor).Elem()) {
+			return false
+		}
+	}
+	if a.SheenRoughness != nil || b.SheenRoughness != nil {
+		if a.SheenRoughness == nil || b.SheenRoughness == nil || !provenFloatEqual(*a.SheenRoughness, *b.SheenRoughness) {
+			return false
+		}
+	}
+	if a.SheenColorMap != b.SheenColorMap {
+		return false
+	}
+	if a.SheenRoughnessMap != b.SheenRoughnessMap {
+		return false
+	}
 	if !provenFloatEqual(a.Transmission, b.Transmission) {
+		return false
+	}
+	if a.TransmissionMap != b.TransmissionMap {
+		return false
+	}
+	if !provenFloatEqual(a.Dispersion, b.Dispersion) {
 		return false
 	}
 	if !provenFloatEqual(a.Thickness, b.Thickness) {
@@ -531,7 +583,31 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 	if !provenFloatEqual(a.Iridescence, b.Iridescence) {
 		return false
 	}
+	if a.IridescenceIOR != nil || b.IridescenceIOR != nil {
+		if a.IridescenceIOR == nil || b.IridescenceIOR == nil || !provenFloatEqual(*a.IridescenceIOR, *b.IridescenceIOR) {
+			return false
+		}
+	}
+	if a.IridescenceThicknessMin != nil || b.IridescenceThicknessMin != nil {
+		if a.IridescenceThicknessMin == nil || b.IridescenceThicknessMin == nil || !provenFloatEqual(*a.IridescenceThicknessMin, *b.IridescenceThicknessMin) {
+			return false
+		}
+	}
+	if a.IridescenceThicknessMax != nil || b.IridescenceThicknessMax != nil {
+		if a.IridescenceThicknessMax == nil || b.IridescenceThicknessMax == nil || !provenFloatEqual(*a.IridescenceThicknessMax, *b.IridescenceThicknessMax) {
+			return false
+		}
+	}
+	if a.IridescenceThicknessMap != b.IridescenceThicknessMap {
+		return false
+	}
 	if !provenFloatEqual(a.Anisotropy, b.Anisotropy) {
+		return false
+	}
+	if !provenFloatEqual(a.AnisotropyRotation, b.AnisotropyRotation) {
+		return false
+	}
+	if a.AnisotropyMap != b.AnisotropyMap {
 		return false
 	}
 	if a.SpecularIntensity != nil || b.SpecularIntensity != nil {

@@ -98,20 +98,19 @@ func TestExecuteBuildsTextureVariants(t *testing.T) {
 		t.Fatal("the stage built nothing")
 	}
 
-	// No unbuildable block variant may survive. ASTC and ETC2 still have no
-	// encoder, so a variant naming either one must never claim a file. BC7 left
-	// this list when the encoder landed, and the check below proves the BC7 file
-	// really exists rather than only claiming to.
+	// No unbuildable block variant may survive. ASTC still has no pure-Go
+	// encoder, so a variant naming it must never claim a file. BC7 and ETC2
+	// left this list when their encoders landed, and the check below proves
+	// both files really exist rather than only claiming to.
 	for _, variant := range after.Variants {
-		for _, marker := range []string{"astc", "etc2"} {
-			if strings.Contains(variant.Compression, marker) && variant.Exists() {
-				t.Fatalf("variant %q claims a built %s file", variant.URI, marker)
-			}
+		if strings.Contains(variant.Compression, "astc") && variant.Exists() {
+			t.Fatalf("variant %q claims a built astc file", variant.URI)
 		}
 	}
 	// Every built variant must resolve to a real file of the size it reports.
 	// A selector that named a missing file would return a 404 at request time.
 	blockVariants := 0
+	etc2Variants := 0
 	for _, variant := range after.Variants {
 		if variant.Kind != "texture" || !variant.Exists() {
 			continue
@@ -123,6 +122,15 @@ func TestExecuteBuildsTextureVariants(t *testing.T) {
 		if info.Size() != variant.Bytes {
 			t.Errorf("variant %q reports %d bytes, the file holds %d", variant.URI, variant.Bytes, info.Size())
 		}
+		caps := strings.Join(variant.RequiredCapabilities, " ")
+		if strings.Contains(variant.Compression, "etc2") {
+			etc2Variants++
+			if !strings.Contains(caps, "device-feature:texture-compression-etc2") {
+				t.Errorf("etc2 variant %q does not require texture-compression-etc2: %v",
+					variant.URI, variant.RequiredCapabilities)
+			}
+			continue
+		}
 		if !strings.Contains(variant.Compression, "bc") {
 			continue
 		}
@@ -131,14 +139,16 @@ func TestExecuteBuildsTextureVariants(t *testing.T) {
 		// feature that token needs. Without the feature token a static server
 		// table could select it, and an adapter with no BC support would fail
 		// the upload in the browser.
-		caps := strings.Join(variant.RequiredCapabilities, " ")
 		if !strings.Contains(caps, "device-feature:texture-compression-bc") {
 			t.Errorf("block variant %q does not require texture-compression-bc: %v",
 				variant.URI, variant.RequiredCapabilities)
 		}
 	}
 	if blockVariants == 0 {
-		t.Fatal("no block-compressed variant was built; the encoders are wired to nothing")
+		t.Fatal("no BC block-compressed variant was built; the encoders are wired to nothing")
+	}
+	if etc2Variants == 0 {
+		t.Fatal("no ETC2 block-compressed variant was built; the ETC2 encoder is wired to nothing")
 	}
 
 	// Two distinct tiers, because 1024 caps at 1024, 1024, and 512. The high
@@ -203,8 +213,8 @@ func TestExecuteBuildsTextureVariants(t *testing.T) {
 	if sidecar.Build.SourceBytes != len(source) {
 		t.Fatalf("the sidecar reports %d source bytes, the file holds %d", sidecar.Build.SourceBytes, len(source))
 	}
-	if len(sidecar.RefusedFormats) != 3 {
-		t.Fatalf("the sidecar lists %d refused targets, want 3", len(sidecar.RefusedFormats))
+	if len(sidecar.RefusedFormats) != 2 {
+		t.Fatalf("the sidecar lists %d refused targets, want 2", len(sidecar.RefusedFormats))
 	}
 	for _, variant := range sidecar.Build.Variants {
 		if variant.Ratio <= 0 || variant.Levels == 0 {

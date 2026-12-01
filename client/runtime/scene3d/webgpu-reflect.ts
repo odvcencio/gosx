@@ -130,7 +130,7 @@ function createSceneReflectWebGPU(device) {
       if (doPlanar && opts.draw) {
         const data = new Float32Array(opts.frameData);
         data.set(matrices.view,0); data.set(matrices.projection,16);
-        data[33] = 2*(opts.environment.ocean.level || 0)-opts.camera.y;
+        data[33] = 2*(opts.environment.ocean.level || 0)-opts.camera.y; data[39] = 0; // The reflected view uses the forward loop.
         device.queue.writeBuffer(frame,0,data);
         const attachment = { view: targets.planarMSAA || targets.planar,loadOp: "clear",storeOp: "store",clearValue: {r:0,g:0,b:0,a:0} };
         if (targets.planarMSAA) attachment.resolveTarget = targets.planar;

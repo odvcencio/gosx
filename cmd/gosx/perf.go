@@ -30,6 +30,7 @@ func cmdPerf() {
 
 	fs := flag.NewFlagSet("perf", flag.ExitOnError)
 	frames := fs.Int("frames", 120, "scene3D frames to sample")
+	waitFor := fs.String("wait-for", "", "CSS selector to await after navigation, before collecting the report")
 	clickSel := fs.String("click", "", "CSS selector to click")
 	scrollPx := fs.String("scroll", "", "pixels to scroll")
 	typeSel := fs.String("type", "", "selector:text to type")
@@ -58,6 +59,7 @@ func cmdPerf() {
 	scenario := &perf.Scenario{
 		URLs:             urls,
 		Frames:           *frames,
+		WaitForSelector:  strings.TrimSpace(*waitFor),
 		Timeout:          *timeout,
 		Headless:         *headless,
 		RecordPath:       *record,
@@ -303,6 +305,7 @@ func interspersedPerfArgs(args []string) []string {
 		"budget-profile": true,
 		"click":          true,
 		"frames":         true,
+		"wait-for":       true,
 		"heap-snapshot":  true,
 		"mobile":         true,
 		"record":         true,

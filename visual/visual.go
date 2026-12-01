@@ -40,6 +40,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/orisano/pixelmatch"
+	"m31labs.dev/gosx/browsertest"
 	"m31labs.dev/gosx/perf"
 )
 
@@ -227,9 +228,9 @@ func (e *BackendRequirementError) Error() string {
 
 		b.WriteString("Fix: give headless Chrome a real (software) GPU. gosx visual's own\n")
 		b.WriteString("local Chrome launch already carries the working recipe (see\n")
-		b.WriteString("visual/visual.go: newAllocator):\n")
-		b.WriteString("  --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader\n")
-		b.WriteString("  --enable-webgl --ignore-gpu-blocklist\n")
+		b.WriteString("visual/visual.go: newAllocator and browsertest.SwiftShaderWebGPUFlags):\n")
+		b.WriteString("  --headless=new --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader\n")
+		b.WriteString("  --enable-webgl --ignore-gpu-blocklist --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader\n")
 		b.WriteString("If this capture went through CHROME_WS_URL (a remote or in-cluster\n")
 		b.WriteString("headless-shell), gosx does not control that service's launch flags —\n")
 		b.WriteString("confirm it was started with the same recipe.\n\n")
@@ -378,26 +379,15 @@ func newAllocator(ctx context.Context) (context.Context, context.CancelFunc, err
 		return nil, nil, err
 	}
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.Flag("headless", "new"),
-		chromedp.Flag("hide-scrollbars", true),
-		chromedp.Flag("mute-audio", true),
-		chromedp.Flag("use-gl", "angle"),
-		chromedp.Flag("use-angle", "swiftshader"),
-		chromedp.Flag("enable-unsafe-swiftshader", true),
-		chromedp.Flag("enable-webgl", true),
-		chromedp.Flag("ignore-gpu-blocklist", true),
-		chromedp.Flag("no-sandbox", true),
-		// WebGPU on SwiftShader. Without these a headless capture can never
-		// satisfy --require-backend webgpu: navigator.gpu.requestAdapter()
-		// resolves null and every Scene3D page silently exercises the WebGL
-		// fallback instead of the pipeline real visitors run.
-		chromedp.Flag("enable-unsafe-webgpu", true),
-		chromedp.Flag("use-webgpu-adapter", "swiftshader"),
-	)
-	allocCtx, cancel := chromedp.NewExecAllocator(ctx, opts...)
-	return allocCtx, cancel, nil
+	flags := browsertest.SwiftShaderWebGPUFlags()
+	if browsertest.NoSandboxRequested() {
+		flags = append(flags, "--no-sandbox")
+	}
+	browser, err := browsertest.Start(ctx, chromePath, flags...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return browser.Context, browser.Close, nil
 }
 
 // DiffResult summarizes a pixelmatch comparison.

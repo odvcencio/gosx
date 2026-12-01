@@ -114,7 +114,9 @@ const (
 	FormatASTC4x4Linear Token = "texture-format:astc-4x4-unorm"
 	FormatASTC8x8       Token = "texture-format:astc-8x8-unorm-srgb"
 	FormatETC2          Token = "texture-format:etc2-rgba8unorm-srgb"
+	FormatETC2Linear    Token = "texture-format:etc2-rgba8unorm"
 	FormatETC2RGB       Token = "texture-format:etc2-rgb8unorm-srgb"
+	FormatETC2RGBLinear Token = "texture-format:etc2-rgb8unorm"
 	FormatEACR11        Token = "texture-format:eac-r11unorm"
 	FormatEACRG11       Token = "texture-format:eac-rg11unorm"
 )
@@ -144,7 +146,7 @@ var blockFeatureFormats = map[Token][]Token{
 		FormatBC7, FormatBC7Linear,
 	},
 	FeatureTextureCompressionETC2: {
-		FormatETC2, FormatETC2RGB, FormatEACR11, FormatEACRG11,
+		FormatETC2, FormatETC2Linear, FormatETC2RGB, FormatETC2RGBLinear, FormatEACR11, FormatEACRG11,
 	},
 	FeatureTextureCompressionASTC: {
 		FormatASTC4x4, FormatASTC4x4Linear, FormatASTC8x8,
@@ -198,7 +200,7 @@ var webglExtensionFeatures = map[string][]Token{
 	"WEBGL_compressed_texture_s3tc_srgb": {FormatBC1SRGB, FormatBC3SRGB},
 	"EXT_texture_compression_rgtc":       {FormatBC4, FormatBC5},
 	"EXT_texture_compression_bptc":       {FormatBC7, FormatBC7Linear},
-	"WEBGL_compressed_texture_etc":       {FormatETC2, FormatETC2RGB, FormatEACR11, FormatEACRG11},
+	"WEBGL_compressed_texture_etc":       {FormatETC2, FormatETC2Linear, FormatETC2RGB, FormatETC2RGBLinear, FormatEACR11, FormatEACRG11},
 	"WEBGL_compressed_texture_astc":      {FormatASTC4x4, FormatASTC4x4Linear, FormatASTC8x8},
 }
 
@@ -427,7 +429,8 @@ func FromBackendCaps(caps capability.BackendCaps) Set {
 // saveData is the Save-Data request header, which is a user instruction and
 // therefore wins outright. deviceMemoryGiB is the Device-Memory client hint in
 // gibibytes, which Chromium rounds to a power of two between 0.25 and 8. A
-// value of zero means the hint was absent.
+// value of zero means the hint was absent (including Safari / iOS WebKit,
+// which omits Device-Memory entirely), so absent hints never promote to high.
 //
 // The thresholds are deliberate: 4 GiB and above is a desktop or a recent
 // flagship phone, 1 GiB and below is a low memory device that a 2048 pixel
@@ -443,6 +446,34 @@ func BudgetFromHints(saveData bool, deviceMemoryGiB float64) Token {
 	default:
 		return BudgetStandard
 	}
+}
+
+// IsMobileWebKitUserAgent reports whether userAgent identifies an iOS/iPadOS or
+// touch mobile WebKit browser where navigator.deviceMemory is unavailable.
+func IsMobileWebKitUserAgent(userAgent string) bool {
+	if userAgent == "" {
+		return false
+	}
+	for _, marker := range []string{"iPhone", "iPad", "iPod"} {
+		if strings.Contains(userAgent, marker) {
+			return true
+		}
+	}
+	return strings.Contains(userAgent, "Mobile") && strings.Contains(userAgent, "AppleWebKit")
+}
+
+// BudgetFromClientHints extends BudgetFromHints with User-Agent awareness for
+// browsers (notably iOS Safari) that omit Device-Memory entirely. When
+// deviceMemoryGiB is absent (<= 0) on mobile WebKit/iOS, it conservatively
+// returns BudgetLow so 2-3 GiB devices avoid high/desktop texture tiers.
+func BudgetFromClientHints(saveData bool, deviceMemoryGiB float64, userAgent string) Token {
+	if saveData {
+		return BudgetLow
+	}
+	if deviceMemoryGiB <= 0 && IsMobileWebKitUserAgent(userAgent) {
+		return BudgetLow
+	}
+	return BudgetFromHints(false, deviceMemoryGiB)
 }
 
 // TierTokens returns the capability tokens a delivery tier requires.

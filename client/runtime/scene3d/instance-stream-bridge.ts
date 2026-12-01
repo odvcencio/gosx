@@ -72,9 +72,10 @@
   // coalesce too, instead of growing the pending set once per call the
   // way the real decoder's eventual rejection would not.
   var GSXI_HEADER_BYTES = 24;
+  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
 
   function decodeBatchIDBytes(view, start, end) {
-    if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(view.subarray(start, end));
+    if (utf8Decoder) return utf8Decoder.decode(view.subarray(start, end));
     var out = "";
     for (var i = start; i < end; i++) out += String.fromCharCode(view[i]);
     return out;

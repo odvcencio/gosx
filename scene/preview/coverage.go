@@ -153,6 +153,11 @@ func unsupportedRecordDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 				"fifteen percent of its life, so a single frame shows nothing; "+
 				"closing this needs the preview to advance particle state before the captured frame"))
 	}
+	for _, graph := range ir.ComputeGraphs {
+		out = append(out, unsupported("compute-graphs", graph.ID,
+			"native preview does not execute Elio compute graphs or publish gosx:elio:<graph>:<export> textures; "+
+				"closing this needs a compute-graph runner in render/bundle"))
+	}
 	if diagnostic, ok := environmentDiagnostic(ir.Environment); ok {
 		out = append(out, diagnostic)
 	}
@@ -217,6 +222,39 @@ func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bo
 	if strings.TrimSpace(env.FogColor) != "" || env.FogDensity != 0 {
 		ignored = append(ignored, "fogColor", "fogDensity")
 	}
+	if env.Haze != nil {
+		ignored = append(ignored, "haze")
+	}
+	if !env.IBL.IsZero() {
+		ignored = append(ignored, "ibl")
+	}
+	if len(env.Probes) > 0 {
+		ignored = append(ignored, "probes")
+	}
+	if env.ClusteredLighting {
+		ignored = append(ignored, "clusteredLighting")
+	}
+	if env.Sky != nil {
+		ignored = append(ignored, "sky")
+	}
+	if env.Ocean != nil {
+		ignored = append(ignored, "ocean")
+	}
+	if env.Terrain != nil {
+		ignored = append(ignored, "terrain")
+	}
+	if len(env.Crowds) > 0 {
+		ignored = append(ignored, "crowds")
+	}
+	if env.AutoExposure != nil {
+		ignored = append(ignored, "autoExposure")
+	}
+	if strings.TrimSpace(env.LightModel) != "" {
+		ignored = append(ignored, "lightModel")
+	}
+	if env.Wind != nil {
+		ignored = append(ignored, "wind")
+	}
 	if len(ignored) == 0 {
 		return engine.RenderDiagnostic{}, false
 	}
@@ -226,8 +264,7 @@ func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bo
 		Code:     "scene.preview.environment_fields_ignored",
 		Backend:  "headless",
 		Message: "native preview shades the ambient, sky, ground and environment-map terms and runs the present pass; " +
-			"fog lives in the browser material shader and has no native counterpart, so these authored fields did not " +
-			"change the frame: " +
+			"the following authored environment fields have no native CPU counterpart and did not change the frame: " +
 			strings.Join(ignored, ", "),
 	}, true
 }

@@ -118,7 +118,7 @@ func canonicalDocsIndex(next http.Handler) http.Handler {
 			http.Redirect(w, r, target, http.StatusPermanentRedirect)
 			return
 		case "/docs":
-			r.Header.Set(isrBypassHeader, "docs-index-query")
+			r = r.WithContext(server.WithISRBypass(r.Context()))
 		}
 		next.ServeHTTP(w, r)
 	})

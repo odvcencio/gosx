@@ -1,0 +1,211 @@
+// The light input matches seven vec4s in the Scene3D PBR light buffer.
+// The output keeps original light IDs in order and packs two into each word.
+struct GridParams {
+  projection: vec4;
+  viewport: vec4u;
+  control: vec4u;
+  edges: [7]vec4;
+}
+
+struct ClusterFrame {
+  view: mat4;
+  projection: mat4;
+  camera: vec3;
+  lightCount: u32;
+}
+
+struct PackedLight {
+  position: vec4;
+  direction: vec4;
+  color: vec4;
+  params: vec4;
+  other: [3]vec4;
+}
+
+struct CullLight {
+  sphere: vec4;
+  cone: vec4;
+  depth: vec4;
+  screen: vec4;
+}
+
+@group(0) @binding(0) uniform grid: GridParams;
+@group(0) @binding(1) storage read lights: []PackedLight;
+@group(0) @binding(2) storage read_write prepared: []CullLight;
+@group(0) @binding(3) storage read_write lists: []u32;
+@group(0) @binding(4) uniform frame: ClusterFrame;
+
+@workgroup(64) kernel prepareLights(gid: global_invocation_id) {
+  let id = gid.x;
+  if id >= frame.lightCount { return; }
+  // The overflow span addresses a packed identity list in the same buffer.
+  if id % 2u == 0u {
+    var odd = 0u;
+    if id + 1u < frame.lightCount { odd = id + 1u; }
+    lists[8u + grid.control.z + id / 2u] = id + odd * 65536u;
+  }
+
+  let light = lights[id];
+  let range = light.color.w;
+  let position = light.position.xyz;
+  let kind = light.position.w;
+  // A zero radius marks an unbounded light. Keep extreme inputs in the list
+  // when their transformed or squared bounds could exceed float32 range.
+  prepared[id].sphere = vec4(0.0);
+  if kind != 2.0 {
+    if kind != 3.0 { return; }
+  }
+  if !(range > 0.0) { return; }
+  if !(range < 1000000000000000000.0) { return; }
+  if !(dot(position, position) < 1000000000000000000000000000000000000.0) { return; }
+  let p = frame.view * vec4(position, 1.0);
+  if !(dot(p.xyz, p.xyz) < 1000000000000000000000000000000000000.0) { return; }
+  let padding = 0.00002 * (1.0 + range + dot(abs(position) + abs(p.xyz), vec3(1.0)));
+  let radius = range + padding;
+  prepared[id].sphere = vec4(p.x, p.y, -p.z, radius * radius);
+
+  var back = vec3(radius);
+  var front = vec3(radius);
+  var cone = vec4(0.0);
+  var sine = 0.0;
+  let axis = light.direction.xyz;
+  let axis2 = dot(axis, axis);
+  let angle = light.params.w;
+  var spot = kind == 3.0;
+  if !(angle > 0.0) { spot = false; }
+  if !(angle < 1.5707963) { spot = false; }
+  if !(axis2 > 0.00000001) { spot = false; }
+  if !(axis2 < 100000000.0) { spot = false; }
+  if spot {
+    // Allow for the error in both the material and compute cosine evaluations.
+    let cosine = cos(angle) - 0.0012;
+    if cosine > 0.0 {
+      let a = frame.view * vec4(axis, 0.0);
+      let dir = normalize(vec3(a.x, a.y, -a.z));
+      sine = sqrt(max(0.0, 1.0 - cosine * cosine));
+      cone = vec4(dir, cosine * cosine);
+      // Axis support of the intersection of the finite range sphere and cone.
+      let rim = sine * sqrt(max(vec3(0.0), vec3(1.0) - dir * dir));
+      front = max(vec3(0.0), dir * cosine + rim);
+      back = max(vec3(0.0), -dir * cosine + rim);
+      for (var axisIndex: u32 = 0u; axisIndex < 3u; axisIndex = axisIndex + 1u) {
+        if dir[axisIndex] >= cosine { front[axisIndex] = 1.0; }
+        if -dir[axisIndex] >= cosine { back[axisIndex] = 1.0; }
+      }
+      front = min(vec3(radius), front * range + vec3(padding));
+      back = min(vec3(radius), back * range + vec3(padding));
+    }
+  }
+  let depthMin = -p.z - back.z;
+  let depthMax = -p.z + front.z;
+  prepared[id].cone = cone;
+  prepared[id].depth = vec4(depthMin, depthMax, sine, padding);
+  // A projected sector box is a cheap rejection before the per-cell test.
+  // Clip to positive depth, extending the interval for float32 rounding.
+  let lo = (p.xy - back.xy) * grid.projection.xy;
+  let hi = (p.xy + front.xy) * grid.projection.xy;
+  var low = vec2(-2.0);
+  var high = vec2(2.0);
+  if grid.control.y != 0u {
+    low = lo - grid.projection.zw;
+    high = hi - grid.projection.zw;
+  } else {
+    let near = max(grid.edges[0][0], depthMin);
+    let far = min(grid.edges[6][0], depthMax);
+    if far >= near {
+      low = min(lo / near, lo / far) - grid.projection.zw;
+      high = max(hi / near, hi / far) - grid.projection.zw;
+    }
+  }
+  low = low - 0.00002 * (vec2(1.0) + abs(low));
+  high = high + 0.00002 * (vec2(1.0) + abs(high));
+  prepared[id].screen = vec4(low, high);
+}
+
+@workgroup(32) kernel buildGrid(gid: global_invocation_id) {
+  let cell = gid.x;
+  if cell >= grid.control.z { return; }
+  let stride = grid.control.w;
+  let limit = 2u * stride;
+  let overflowStart = 8u + grid.control.z;
+  let offset = overflowStart + 128u + cell * stride;
+  let columns = grid.viewport.w;
+  let plane = columns * grid.control.x;
+  let slice = cell / plane;
+  let row = cell / columns % grid.control.x;
+  let col = cell % columns;
+  let tile = grid.viewport.z;
+  let nextSlice = slice + 1u;
+  let near = grid.edges[slice / 4u][slice % 4u];
+  let far = grid.edges[nextSlice / 4u][nextSlice % 4u];
+  let z0 = max(0.0, near - 0.0001 * (1.0 + near));
+  let z1 = far + 0.0001 * (1.0 + far);
+  let left = f32(col * tile) - 2.0;
+  let right = f32(min((col + 1u) * tile, grid.viewport.x)) + 2.0;
+  let top = f32(row * tile) - 2.0;
+  let bottom = f32(min((row + 1u) * tile, grid.viewport.y)) + 2.0;
+  let screenMin = vec2(2.0 * left / f32(grid.viewport.x) - 1.0, 1.0 - 2.0 * bottom / f32(grid.viewport.y));
+  let screenMax = vec2(2.0 * right / f32(grid.viewport.x) - 1.0, 1.0 - 2.0 * top / f32(grid.viewport.y));
+  let low = (screenMin + grid.projection.zw) / grid.projection.xy;
+  let high = (screenMax + grid.projection.zw) / grid.projection.xy;
+  var lo = low;
+  var hi = high;
+  if grid.control.y == 0u {
+    lo = min(low * z0, low * z1);
+    hi = max(high * z0, high * z1);
+  }
+  let minCorner = vec3(lo, z0);
+  let maxCorner = vec3(hi, z1);
+  let extent = (maxCorner - minCorner) * 0.5;
+  let center = minCorner + extent;
+  let cellRadius = length(extent);
+  var count = 0u;
+  var even = 0u;
+  // Each invocation owns a whole cell. Adjacent cells never share a word.
+  for (var id: u32 = 0u; id < frame.lightCount; id = id + 1u) {
+    let light = prepared[id];
+    var keep = true;
+    if light.sphere.w > 0.0 {
+      if z1 < light.depth.x { keep = false; }
+      if z0 > light.depth.y { keep = false; }
+      if screenMax.x < light.screen.x { keep = false; }
+      if screenMax.y < light.screen.y { keep = false; }
+      if screenMin.x > light.screen.z { keep = false; }
+      if screenMin.y > light.screen.w { keep = false; }
+      if keep {
+        let delta = center - light.sphere.xyz;
+        let outside = max(abs(delta) - extent, vec3(0.0));
+        if dot(outside, outside) > light.sphere.w { keep = false; }
+        if keep {
+          if light.cone.w > 0.0 {
+            // Reject the sphere enclosing the cell with a tangent half-space.
+            let axial = dot(delta, light.cone.xyz);
+            let reach = cellRadius + light.depth.w + light.depth.z * axial;
+            let radial2 = max(0.0, dot(delta, delta) - axial * axial);
+            if reach < 0.0 { keep = false; }
+            if light.cone.w * radial2 > reach * reach { keep = false; }
+          }
+        }
+      }
+    }
+    if keep {
+      if count < limit {
+        if count % 2u == 0u { even = id; }
+        else { lists[offset + count / 2u] = even + id * 65536u; }
+      }
+      count = count + 1u;
+    }
+  }
+  if count < limit {
+    if count % 2u == 1u { lists[offset + count / 2u] = even; }
+  }
+  // The low 20 bits address a 16-bit slot. The upper bits give the count.
+  // A full cell points to the identity list, so shading can decode both
+  // kinds of span with the same loop.
+  var start = offset;
+  if count > limit {
+    start = overflowStart;
+    count = frame.lightCount;
+  }
+  lists[8u + cell] = 2u * start + count * 1048576u;
+}

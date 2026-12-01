@@ -12,7 +12,7 @@
  * @property {HTMLElement} element
  * @property {(bundle: object, frameStart: number, renderer: object, viewport: object) => void} update
  */
-  function createSceneStatsOverlay(mount, enabled) {
+  function createSceneStatsOverlay(mount: any, enabled: any) {
     if (!mount || !enabled || typeof document.createElement !== "function") {
       return null;
     }
@@ -35,7 +35,7 @@
     mount.appendChild(element);
     return {
       element,
-      update(bundle, frameStart, renderer, viewport) {
+      update(bundle: any, frameStart: any, renderer: any, viewport: any) {
         const now = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
         const frameMS = Math.max(0, now - sceneNumber(frameStart, now));
         const fps = frameMS > 0 ? Math.min(999, 1000 / frameMS) : 0;
@@ -62,7 +62,7 @@
     };
   }
 
-  function createSceneInspectorOverlay(mount, enabled, readSnapshot) {
+  function createSceneInspectorOverlay(mount: any, enabled: any, readSnapshot: any) {
     if (!mount || !enabled || typeof document.createElement !== "function") {
       return null;
     }

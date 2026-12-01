@@ -25,6 +25,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import rendererSourceSet from "./scene3d-renderer-source-set.js";
+import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 
 const { readSceneRendererBackendSrc } = rendererSourceSet;
 
@@ -36,6 +37,7 @@ function readSource(name) {
 }
 
 const webgpuSource = readSceneRendererBackendSrc("webgpu");
+const webgpuScript = ts.transpileModule(webgpuSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const computeSource = readSource("../runtime/scene3d/compute.ts");
 const computeBridgeSource = readSource("26e1-feature-scene3d-webgpu-compute-bridge.ts");
 
@@ -111,7 +113,7 @@ function createContext() {
   vm.runInContext(prelude, context, { filename: "prelude.js" });
   vm.runInContext(readSource("11-scene-math.ts"), context, { filename: "11-scene-math.ts" });
   vm.runInContext(readSource("17-scene-input.ts"), context, { filename: "17-scene-input.ts" });
-  vm.runInContext(webgpuSource, context, { filename: "16a-scene-webgpu.js" });
+  vm.runInContext(webgpuScript, context, { filename: "16a-scene-webgpu.js" });
   return { context, sandbox };
 }
 
@@ -517,7 +519,7 @@ test("the bundle encoder is created with the same formats the main pass uses", (
   );
   assert.match(
     webgpuSource,
-    /wgpuPipelineKey\(\(detail === true \? sceneDetailVariantKey\(kind, true\) : variant \? variant\.key \+ ":" \+ kind : kind\) \+ \(uv1 \? ":uv1" \+ uv1 : ""\), blendMode, depthWrite, pipeState\.targetFormat, "depth24plus", pipeState\.activeSampleCount\)/,
+    /wgpuPipelineKey\(\(detail === true \? sceneDetailVariantKey\(kind, true\) : variant \? variant\.key \+ ":" \+ kind : kind\) \+ \(uv1 \? ":uv1" \+ uv1 : ""\)(?: \+ \(doubleSided \? ":ds" : ""\))?, blendMode, depthWrite, pipeState\.targetFormat, "depth24plus", pipeState\.activeSampleCount\)/,
   );
 });
 

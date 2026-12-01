@@ -56,6 +56,30 @@ func TestRunScenarioUsesFreshTimeoutForEachRealDriverRoute(t *testing.T) {
 	}
 }
 
+func TestRunScenarioWaitsForPageCompletion(t *testing.T) {
+	requireChromeAvailableForScenario(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><div id="shot" data-state="loading"></div><script>
+window.addEventListener('load', () => setTimeout(() => {
+  performance.measure('scene3d-render', {start: performance.now()});
+  document.getElementById('shot').dataset.state = 'complete';
+}, 800));
+</script>`)
+	}))
+	defer srv.Close()
+	report, err := RunScenario(&Scenario{
+		URLs: []string{srv.URL}, Frames: 1, Timeout: 12 * time.Second, Headless: true,
+		WaitForSelector: `#shot[data-state="complete"]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scene := report.PageReport.Scene; scene == nil || scene.CPURenderSubmit == nil || scene.CPURenderSubmit.Stats.Count != 1 {
+		t.Fatalf("report missed the render measure at the completion signal: %+v", scene)
+	}
+}
+
 func TestRunScenarioStaticWebGPUFallbackSampleWindowIsBestEffort(t *testing.T) {
 	requireChromeAvailableForScenario(t)
 

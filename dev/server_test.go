@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -1097,12 +1098,15 @@ func TestWatchedSourceSnapshotRejectsDependencySymlinkEscape(t *testing.T) {
 }
 
 func TestShouldWatchProjectFile(t *testing.T) {
-	for _, path := range []string{"page.gsx", "main.go", "style.CSS", "app.JS"} {
+	for _, path := range []string{
+		"page.gsx", "main.go", "style.CSS", "app.JS", "mat.sel",
+		"pass.elio", "hero.glb", "scene.gltf", "tex.ktx2", "image.png", "sky.hdr",
+	} {
 		if !shouldWatchProjectFile(path) {
 			t.Fatalf("%s should be watched", path)
 		}
 	}
-	for _, path := range []string{"README.md", "data.json", "image.png"} {
+	for _, path := range []string{"README.md", "data.json", "archive.zip"} {
 		if shouldWatchProjectFile(path) {
 			t.Fatalf("%s should not be watched", path)
 		}
@@ -1754,6 +1758,59 @@ func drainWatchPreflight(changes <-chan []string) {
 		case <-changes:
 		default:
 			return
+		}
+	}
+}
+
+func TestServerSSESurvivesShortWriteTimeout(t *testing.T) {
+	s := &Server{
+		Dir:      t.TempDir(),
+		BuildDir: t.TempDir(),
+	}
+	srv := httptest.NewUnstartedServer(s.Handler())
+	srv.Config.WriteTimeout = 50 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/gosx/dev/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	readLine := func() string {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("SSE read failed after WriteTimeout: %v", err)
+		}
+		return line
+	}
+	// Consume initial connected event.
+	for {
+		line := readLine()
+		if line == "\n" {
+			break
+		}
+	}
+
+	// Wait well past the 50ms WriteTimeout before pushing an event.
+	time.Sleep(110 * time.Millisecond)
+
+	s.mu.Lock()
+	for ch := range s.clients {
+		ch <- sseEvent{Name: "reload", Data: `{"ok":true}`}
+	}
+	s.mu.Unlock()
+
+	gotReload := false
+	for !gotReload {
+		line := readLine()
+		if strings.Contains(line, "event: reload") {
+			gotReload = true
 		}
 	}
 }

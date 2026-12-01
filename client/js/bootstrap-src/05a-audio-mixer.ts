@@ -21,6 +21,7 @@
     followsCamera: true,
     cameraKey: "",
     pose: null,
+    reverb: { duration: 1.8, decay: 2.5, wet: 0.35, inNode: null, convolver: null, wetNode: null },
   };
 
   function gosxMixerBusID(id) {
@@ -31,7 +32,18 @@
     const key = gosxMixerBusID(id);
     let bus = gosxMixerState.buses.get(key);
     if (!bus) {
-      bus = { id: key, parent: key === "master" ? "" : gosxMixerBusID(parent), volume: 1, muted: false, ducks: new Map(), node: null };
+      bus = {
+        id: key,
+        parent: key === "master" ? "" : gosxMixerBusID(parent),
+        volume: 1,
+        muted: false,
+        ducks: new Map(),
+        node: null,
+        filter: null,
+        filterNode: null,
+        reverbSend: 0,
+        reverbSendNode: null,
+      };
       gosxMixerState.buses.set(key, bus);
     } else if (parent && key !== "master") {
       bus.parent = gosxMixerBusID(parent);
@@ -77,6 +89,125 @@
     });
   }
 
+  function gosxMixerBusTarget(bus) {
+    if (!bus) return null;
+    if (bus.id === "master") {
+      return gosxMixerState.compressor || (gosxMixerState.context && gosxMixerState.context.destination) || null;
+    }
+    const parent = gosxMixerBus(bus.parent || "master");
+    gosxMixerBuildNode(parent);
+    return parent.node || null;
+  }
+
+  function gosxMixerWireBus(bus) {
+    const context = gosxMixerState.context, target = gosxMixerBusTarget(bus);
+    if (!context || !bus.node || !target) return;
+    bus.node.disconnect();
+    if (bus.filterNode) bus.filterNode.disconnect();
+    let out = bus.node;
+    const f = bus.filter;
+    if (f && typeof context.createBiquadFilter === "function") {
+      const fn = bus.filterNode || (bus.filterNode = context.createBiquadFilter());
+      fn.type = f.type || "lowpass";
+      if (fn.frequency) fn.frequency.value = gosxNumber(f.frequency, 1000);
+      if (fn.Q && f.Q !== undefined) fn.Q.value = gosxNumber(f.Q, 1);
+      if (fn.gain && f.gain !== undefined) fn.gain.value = gosxNumber(f.gain, 0);
+      bus.node.connect(fn);
+      out = fn;
+    } else {
+      bus.filterNode = null;
+    }
+    out.connect(target);
+    const rs = bus.reverbSendNode;
+    if (bus.reverbSend > 0 && bus.id !== "master") {
+      const revIn = gosxMixerEnsureReverb();
+      if (revIn) {
+        const s = rs || (bus.reverbSendNode = context.createGain());
+        s.disconnect();
+        s.gain.value = bus.reverbSend;
+        out.connect(s);
+        s.connect(revIn);
+      }
+    } else if (rs) {
+      rs.disconnect();
+      bus.reverbSendNode = null;
+    }
+  }
+
+  function gosxMixerBuildImpulse(context, duration, decay) {
+    if (!context || typeof context.createBuffer !== "function") {
+      return null;
+    }
+    const rate = context.sampleRate || 44100;
+    const len = Math.max(1, Math.floor(rate * Math.max(0.05, gosxNumber(duration, 1.8))));
+    const exp = Math.max(0.1, gosxNumber(decay, 2.5));
+    const buf = context.createBuffer(2, len, rate);
+    let seed = 0x12345678;
+    for (let ch = 0; ch < 2; ch++) {
+      const data = typeof buf.getChannelData === "function" ? buf.getChannelData(ch) : null;
+      if (!data) continue;
+      for (let i = 0; i < len; i++) {
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        const noise = ((seed >>> 0) / 4294967295) * 2 - 1;
+        data[i] = noise * Math.pow(1 - i / len, exp);
+      }
+    }
+    return buf;
+  }
+
+  function gosxMixerEnsureReverb() {
+    const ctx = gosxMixerState.context, rev = gosxMixerState.reverb;
+    if (!ctx || typeof ctx.createConvolver !== "function" || typeof ctx.createGain !== "function") return null;
+    if (!rev.inNode) {
+      const master = gosxMixerBus("master");
+      gosxMixerBuildNode(master);
+      rev.inNode = ctx.createGain();
+      rev.convolver = ctx.createConvolver();
+      rev.wetNode = ctx.createGain();
+      rev.wetNode.gain.value = rev.wet;
+      rev.convolver.buffer = gosxMixerBuildImpulse(ctx, rev.duration, rev.decay);
+      rev.inNode.connect(rev.convolver);
+      rev.convolver.connect(rev.wetNode);
+      if (master.node) rev.wetNode.connect(master.node);
+    }
+    return rev.inNode;
+  }
+
+  function gosxMixerConfigureReverb(options) {
+    const rev = gosxMixerState.reverb, opts = options || {};
+    if (opts.duration > 0) rev.duration = gosxNumber(opts.duration, rev.duration);
+    if (opts.decay > 0) rev.decay = gosxNumber(opts.decay, rev.decay);
+    if (opts.wet !== undefined) rev.wet = gosxAudioClamp01(opts.wet, rev.wet);
+    const ctx = gosxMixerState.context;
+    if (!ctx) return true;
+    if (!gosxMixerEnsureReverb()) return false;
+    if (rev.wetNode && rev.wetNode.gain) rev.wetNode.gain.value = rev.wet;
+    if (rev.convolver && (opts.duration > 0 || opts.decay > 0)) rev.convolver.buffer = gosxMixerBuildImpulse(ctx, rev.duration, rev.decay);
+    return true;
+  }
+
+  function gosxMixerSetBusFilter(id, options) {
+    const bus = gosxMixerBus(id, "master");
+    bus.filter = !options || !options.type || options.type === "none" ? null : {
+      type: String(options.type),
+      frequency: gosxNumber(options.frequency, 1000),
+      Q: options.Q !== undefined ? gosxNumber(options.Q, 1) : 1,
+      gain: options.gain !== undefined ? gosxNumber(options.gain, 0) : 0,
+    };
+    if (bus.node) gosxMixerWireBus(bus);
+    return true;
+  }
+
+  function gosxMixerSetBusReverbSend(id, amount) {
+    const bus = gosxMixerBus(id, "master");
+    if (bus.id === "master") return (bus.reverbSend = 0);
+    bus.reverbSend = gosxAudioClamp01(amount, 0);
+    if (bus.node) gosxMixerWireBus(bus);
+    return bus.reverbSend;
+  }
+
   function gosxMixerBuildNode(bus) {
     const context = gosxMixerState.context;
     if (!context || bus.node || typeof context.createGain !== "function") {
@@ -99,12 +230,19 @@
         gosxMixerState.compressor = compressor;
       }
       tail.connect(context.destination);
+      if (bus.filter || bus.reverbSend > 0) {
+        gosxMixerWireBus(bus);
+      }
       return;
     }
     const parent = gosxMixerBus(bus.parent || "master");
     gosxMixerBuildNode(parent);
     if (parent.node) {
-      bus.node.connect(parent.node);
+      if (bus.filter || bus.reverbSend > 0) {
+        gosxMixerWireBus(bus);
+      } else {
+        bus.node.connect(parent.node);
+      }
     }
   }
 
@@ -310,6 +448,12 @@
     },
     duck: gosxMixerDuck,
     unduck: gosxMixerUnduck,
+    setBusFilter: gosxMixerSetBusFilter,
+    clearBusFilter: function(id) {
+      return gosxMixerSetBusFilter(id, null);
+    },
+    configureReverb: gosxMixerConfigureReverb,
+    setBusReverbSend: gosxMixerSetBusReverbSend,
     snapshot: gosxMixerSnapshot,
     routeElement: gosxMixerRouteElement,
     setListener: gosxMixerSetListener,

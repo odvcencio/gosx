@@ -10,10 +10,9 @@
   // indirect-args entries. Slot 0 is the camera (early phase when occlusion is
   // on), slot 1 the camera late phase, slots 2 and 3 the two shadow lights.
   //
-  // The cull and Hi-Z downsample kernels are Elio sources (odvcencio/elio,
-  // stdlib/gpudriven). The embedded WGSL must equal the goldens in
-  // client/js/testdata/elio/; scene3d-gpu-driven.test.js checks it. Byte
-  // layouts: appendix B of the GPU-driven instancing spec.
+  // The cull kernel comes from Elio's stdlib/gpudriven. The embedded WGSL
+  // must match the checked-in golden. The WebGPU depth pyramid uses
+  // workgroup reductions and preserves the layout read by that kernel.
 
   var SCENE_GPU_DRIVEN_CULL_WGSL = [
     "struct GDInstance {",
@@ -232,103 +231,74 @@
     "}",
   ].join("\n");
 
-  var SCENE_GPU_DRIVEN_HIZ_DOWNSAMPLE_WGSL = [
-    "struct HiZLevel {",
-    "  srcOffset : u32,",
-    "  srcWidth : u32,",
-    "  srcHeight : u32,",
-    "  dstOffset : u32,",
-    "  dstWidth : u32,",
-    "  dstHeight : u32,",
-    "  _pad0 : u32,",
-    "  _pad1 : u32,",
-    "};",
-    "",
-    "@group(0) @binding(0) var<uniform> gdLevel : HiZLevel;",
-    "@group(0) @binding(1) var<storage, read_write> gdHzb : array<f32>;",
-    "",
-    "@compute @workgroup_size(64)",
-    "fn downsample(@builtin(global_invocation_id) gid : vec3<u32>) {",
-    "  let i = gid.x;",
-    "  if ((i >= (gdLevel.dstWidth * gdLevel.dstHeight))) {",
-    "    return;",
-    "  }",
-    "  let dx = (i % gdLevel.dstWidth);",
-    "  let dy = (i / gdLevel.dstWidth);",
-    "  let sx0 = (dx * 2u);",
-    "  let sy0 = (dy * 2u);",
-    "  let sx1 = min((sx0 + 1u), (gdLevel.srcWidth - 1u));",
-    "  let sy1 = min((sy0 + 1u), (gdLevel.srcHeight - 1u));",
-    "  let a = gdHzb[((gdLevel.srcOffset + (sy0 * gdLevel.srcWidth)) + sx0)];",
-    "  let b = gdHzb[((gdLevel.srcOffset + (sy0 * gdLevel.srcWidth)) + sx1)];",
-    "  let c = gdHzb[((gdLevel.srcOffset + (sy1 * gdLevel.srcWidth)) + sx0)];",
-    "  let d = gdHzb[((gdLevel.srcOffset + (sy1 * gdLevel.srcWidth)) + sx1)];",
-    "  gdHzb[(gdLevel.dstOffset + i)] = max(max(a, b), max(c, d));",
-    "}",
-  ].join("\n");
+  // Hi-Z pyramid pass: source = (width, height, offset, output level count), levels[i] = (offset, width, height, 0).
+  // All 8x8 lanes participate with edge clamping so odd dimensions reduce as 2x2 max filters; each stride writer owns a disjoint square.
+  var SCENE_GPU_DRIVEN_HIZ_WGSL = `
+struct GDHiZTile {
+  source: vec4u,
+  levels: array<vec4u, 4>,
+};
+@group(0) @binding(0) var<uniform> gdHiZ: GDHiZTile;
+@group(0) @binding(1) var<storage, read_write> gdHzb: array<f32>;
+var<workgroup> gdTile: array<f32, 64>;
 
-  var SCENE_GPU_DRIVEN_HIZ_SEED_WGSL = [
-    "struct GDHiZSeed {",
-    "  dstWidth: u32,",
-    "  dstHeight: u32,",
-    "  srcWidth: u32,",
-    "  srcHeight: u32,",
-    "};",
-    "",
-    "@group(0) @binding(0) var<uniform> gdSeed: GDHiZSeed;",
-    "@group(0) @binding(1) var gdDepth: texture_depth_2d;",
-    "@group(0) @binding(2) var<storage, read_write> gdHzb: array<f32>;",
-    "",
-    "@compute @workgroup_size(8, 8)",
-    "fn seed(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  if (gid.x >= gdSeed.dstWidth || gid.y >= gdSeed.dstHeight) { return; }",
-    "  let sx0 = gid.x * 2u;",
-    "  let sy0 = gid.y * 2u;",
-    "  let sx1 = min(sx0 + 1u, gdSeed.srcWidth - 1u);",
-    "  let sy1 = min(sy0 + 1u, gdSeed.srcHeight - 1u);",
-    "  let a = textureLoad(gdDepth, vec2<u32>(sx0, sy0), 0);",
-    "  let b = textureLoad(gdDepth, vec2<u32>(sx1, sy0), 0);",
-    "  let c = textureLoad(gdDepth, vec2<u32>(sx0, sy1), 0);",
-    "  let d = textureLoad(gdDepth, vec2<u32>(sx1, sy1), 0);",
-    "  gdHzb[gid.y * gdSeed.dstWidth + gid.x] = max(max(a, b), max(c, d));",
-    "}",
-  ].join("\n");
+GD_DEPTH_READER
 
-  var SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL = [
-    "struct GDHiZSeed {",
-    "  dstWidth: u32,",
-    "  dstHeight: u32,",
-    "  srcWidth: u32,",
-    "  srcHeight: u32,",
-    "};",
-    "",
-    "@group(0) @binding(0) var<uniform> gdSeed: GDHiZSeed;",
-    "@group(0) @binding(1) var gdDepth: texture_depth_multisampled_2d;",
-    "@group(0) @binding(2) var<storage, read_write> gdHzb: array<f32>;",
-    "",
-    "fn gdPixelMax(p: vec2<u32>) -> f32 {",
-    "  var d = 0.0;",
-    "  let n = textureNumSamples(gdDepth);",
-    "  for (var s = 0u; s < n; s = s + 1u) {",
-    "    d = max(d, textureLoad(gdDepth, p, s));",
-    "  }",
-    "  return d;",
-    "}",
-    "",
-    "@compute @workgroup_size(8, 8)",
-    "fn seed(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  if (gid.x >= gdSeed.dstWidth || gid.y >= gdSeed.dstHeight) { return; }",
-    "  let sx0 = gid.x * 2u;",
-    "  let sy0 = gid.y * 2u;",
-    "  let sx1 = min(sx0 + 1u, gdSeed.srcWidth - 1u);",
-    "  let sy1 = min(sy0 + 1u, gdSeed.srcHeight - 1u);",
-    "  let a = gdPixelMax(vec2<u32>(sx0, sy0));",
-    "  let b = gdPixelMax(vec2<u32>(sx1, sy0));",
-    "  let c = gdPixelMax(vec2<u32>(sx0, sy1));",
-    "  let d = gdPixelMax(vec2<u32>(sx1, sy1));",
-    "  gdHzb[gid.y * gdSeed.dstWidth + gid.x] = max(max(a, b), max(c, d));",
-    "}",
-  ].join("\n");
+fn gdWriteLevel(level: u32, p: vec2u, depth: f32) {
+  let levelInfo = gdHiZ.levels[level];
+  if (all(p < levelInfo.yz)) {
+    gdHzb[levelInfo.x + p.y * levelInfo.y + p.x] = depth;
+  }
+}
+
+@compute @workgroup_size(8, 8)
+fn build(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let edge = gdHiZ.source.xy - vec2u(1u);
+  let p0 = min(gid.xy, gdHiZ.levels[0].yz - vec2u(1u)) * 2u;
+  let p1 = min(p0 + vec2u(1u), edge);
+  let a = gdDepthAt(p0);
+  let b = gdDepthAt(vec2u(p1.x, p0.y));
+  let c = gdDepthAt(vec2u(p0.x, p1.y));
+  let d = gdDepthAt(p1);
+  let first = max(max(a, b), max(c, d));
+  let lane = lid.y * 8u + lid.x;
+  gdTile[lane] = first;
+  gdWriteLevel(0u, gid.xy, first);
+
+  for (var level = 1u; level < gdHiZ.source.w; level += 1u) {
+    workgroupBarrier();
+    let stride = 1u << level;
+    if (all((lid.xy & vec2u(stride - 1u)) == vec2u(0u))) {
+      let halfStride = stride / 2u;
+      let top = max(gdTile[lane], gdTile[lane + halfStride]);
+      let bottom = max(gdTile[lane + 8u * halfStride], gdTile[lane + 9u * halfStride]);
+      let depth = max(top, bottom);
+      gdTile[lane] = depth;
+      gdWriteLevel(level, gid.xy / vec2u(stride), depth);
+    }
+  }
+}
+`;
+
+  var SCENE_GPU_DRIVEN_HIZ_DOWNSAMPLE_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
+fn gdDepthAt(p: vec2u) -> f32 {
+  return gdHzb[gdHiZ.source.z + p.y * gdHiZ.source.x + p.x];
+}
+`);
+  var SCENE_GPU_DRIVEN_HIZ_SEED_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
+@group(0) @binding(2) var gdDepth: texture_depth_2d;
+fn gdDepthAt(p: vec2u) -> f32 {
+  return textureLoad(gdDepth, p, 0);
+}
+`);
+  // Multisampled Hi-Z seed reads all 4 samples (uncovered samples hold far-depth clear value).
+  var SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
+@group(0) @binding(2) var gdDepth: texture_depth_multisampled_2d;
+fn gdDepthAt(p: vec2u) -> f32 {
+  return max(max(textureLoad(gdDepth, p, 0), textureLoad(gdDepth, p, 1)),
+             max(textureLoad(gdDepth, p, 2), textureLoad(gdDepth, p, 3)));
+}
+`);
 
   var SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL = [
     "struct GDInstance {",
@@ -345,7 +315,9 @@
   var SCENE_GPU_DRIVEN_MESH_BYTES = 48;
   var SCENE_GPU_DRIVEN_VIEW_STRIDE = 512;
   var SCENE_GPU_DRIVEN_VIEW_BYTES = 480;
-  var SCENE_GPU_DRIVEN_LEVEL_STRIDE = 256;
+  var SCENE_GPU_DRIVEN_HIZ_LEVELS_PER_DISPATCH = 4;
+  var SCENE_GPU_DRIVEN_HIZ_BINDING_SIZE = 80;
+  var SCENE_GPU_DRIVEN_HIZ_STRIDE = 256;
   var SCENE_GPU_DRIVEN_MAX_LEVELS = 16;
   // The instance-rate attribute that carries one survivor index per instance.
   var SCENE_GPU_DRIVEN_SLOT_LAYOUT = {
@@ -378,11 +350,11 @@
   // per-instance matrix columns remain part of this renderer contract.
   var SCENE_GPU_DRIVEN_MODEL_ANCHOR = /[ \t]*\blet\s+([A-Za-z_][A-Za-z_0-9]*)\s*=\s*mat4x4f\(\s*in\.instanceMatrix0\s*,\s*in\.instanceMatrix1\s*,\s*in\.instanceMatrix2\s*,\s*in\.instanceMatrix3\s*\)\s*;/;
 
-  function sceneGPUDrivenPBRVertexWGSL(base) {
+  function sceneGPUDrivenPBRVertexWGSL(base, instanceGroup = 2) {
     var s = sceneGPUDrivenReplace(base, sceneGPUDrivenInstanceInputs(true), "    @location(4) gdSlot: u32,", "pbr inputs");
     s = sceneGPUDrivenReplace(s, "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
       "@group(0) @binding(0) var<uniform> frame: FrameUniforms;\n" + SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL +
-      "\n@group(2) @binding(0) var<storage, read> gdInstances: array<GDInstance>;", "pbr binding");
+      "\n@group(" + instanceGroup + ") @binding(0) var<storage, read> gdInstances: array<GDInstance>;", "pbr binding");
     s = sceneGPUDrivenReplace(s, SCENE_GPU_DRIVEN_MODEL_ANCHOR,
       function(_match, name) { return "    let gdInstance = gdInstances[in.gdSlot];\n    let " + name + " = gdInstance.model;"; }, "pbr model");
     s = sceneGPUDrivenReplace(s, /[ \t]*out\.instanceColor = in\.instanceColor;/,
@@ -413,6 +385,9 @@
   // hands the renderer a fresh copy of each mesh every frame.
   function sceneGPUDrivenMeshEligible(mesh, count) {
     if (!mesh || typeof mesh.id !== "string" || mesh.id === "") return false;
+    // The late pass changes draw order. Keep batches without depth writes
+    // in the classic pass, where their original order is preserved.
+    if (mesh.depthWrite === false) return false;
     if (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim() !== "") return false;
     if (!(count > 0)) return false;
     var transforms = mesh.transforms;
@@ -436,6 +411,24 @@
       h = Math.ceil(h / 2);
     }
     return { levels: levels, total: offset };
+  }
+
+  // One uniform record per dispatch. The first reads the depth attachment.
+  // Later records read the last level written by the previous dispatch.
+  function sceneGPUDrivenPackHiZ(width, height, levels) {
+    var batchSize = SCENE_GPU_DRIVEN_HIZ_LEVELS_PER_DISPATCH;
+    var stride = SCENE_GPU_DRIVEN_HIZ_STRIDE / 4;
+    var table = new Uint32Array(Math.ceil(levels.length / batchSize) * stride);
+    for (var first = 0, word = 0; first < levels.length; first += batchSize, word += stride) {
+      var source = first === 0 ? { offset: 0, width: width, height: height } : levels[first - 1];
+      var count = Math.min(batchSize, levels.length - first);
+      table.set([source.width, source.height, source.offset, count], word);
+      for (var i = 0; i < count; i++) {
+        var level = levels[first + i];
+        table.set([level.offset, level.width, level.height, 0], word + 4 * (i + 1));
+      }
+    }
+    return table;
   }
 
   // sceneGPUDrivenFrustumPlanes writes the six normalized planes of a
@@ -508,14 +501,35 @@
     }
   }
 
+  var SCENE_GPU_DRIVEN_CULL_2D_WGSL = SCENE_GPU_DRIVEN_CULL_WGSL.replace(
+    "fn cull(@builtin(global_invocation_id) gid : vec3<u32>) {\n  let i = gid.x;",
+    "fn cull(@builtin(workgroup_id) wgid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>, @builtin(num_workgroups) nwg : vec3<u32>) {\n  let i = (wgid.y * nwg.x + wgid.x) * 64u + lid.x;"
+  );
+
+  function sceneGPUDrivenSplitState(descriptor) {
+    if (!descriptor || typeof descriptor !== "object") return null;
+    if (!descriptor._gosxSplit) {
+      Object.defineProperty(descriptor, "_gosxSplit", {
+        value: { hizDone: false, latePass: null, hzb: null },
+        configurable: true,
+        writable: true,
+      });
+    }
+    return descriptor._gosxSplit;
+  }
+
   // sceneGPUDrivenMaxInstances is the most instances one frame may own: one
   // dispatch covers 65535 workgroups of 64, and the instance buffer must fit
-  // one storage binding. A missing limit means the WebGPU default.
+  // one storage binding and maxBufferSize. A missing limit means the WebGPU default.
   function sceneGPUDrivenMaxInstances(limits) {
     var binding = limits && typeof limits.maxStorageBufferBindingSize === "number"
       ? limits.maxStorageBufferBindingSize
       : 134217728;
-    return Math.min(65535 * 64, Math.floor(binding / SCENE_GPU_DRIVEN_INSTANCE_BYTES));
+    var maxBuf = limits && typeof limits.maxBufferSize === "number"
+      ? limits.maxBufferSize
+      : binding;
+    var capBytes = Math.min(binding, maxBuf);
+    return Math.min(65535 * 64, Math.floor(capBytes / SCENE_GPU_DRIVEN_INSTANCE_BYTES));
   }
 
   // sceneGPUDrivenInstanceCapacity keeps buffer growth within the admission
@@ -532,12 +546,13 @@
   function createSceneGPUDrivenHost(device, hooks) {
     var disposed = false;
     var layouts = null;
-    var compute = { cull: null, downsample: null, seed: null, seedMS: null };
-    var computeStarted = { cull: false, downsample: false, seed: false, seedMS: false };
+    var compute = { cull: null, cull2D: null, downsample: null, seed: null, seedMS: null };
+    var computeStarted = { cull: false, cull2D: false, downsample: false, seed: false, seedMS: false };
+    var pendingRetire = 0;
     var failed = "";
     var renderPipelines = new Map();
-    var shaderModules = { pbrVertex: null, pbrFragment: null, shadowVertex: null, shadowFragment: null };
-    var buffers = { instances: null, meshes: null, args: null, visible: null, visibility: null, views: null, hzb: null, hzbLevels: null, hzbSeed: null, readback: null };
+    var shaderModules = { pbrVertex: null, pbrSurfaceVertex: null, pbrFragment: null, shadowVertex: null, shadowFragment: null };
+    var buffers = { instances: null, meshes: null, args: null, visible: null, visibility: null, views: null, hzb: null, hzbLevels: null, readback: null };
     var capacityInstances = 0;
     var capacityMeshes = 0;
     var capacityHzbFloats = 0;
@@ -581,9 +596,8 @@
       }
       function seedLayout(label, multisampled) {
         return device.createBindGroupLayout({ label: label, entries: [
-          entry(0, "uniform"),
-          { binding: 1, visibility: C, texture: { sampleType: "depth", viewDimension: "2d", multisampled: multisampled } },
-          entry(2, "storage"),
+          entry(0, "uniform"), entry(1, "storage"),
+          { binding: 2, visibility: C, texture: { sampleType: "depth", viewDimension: "2d", multisampled: multisampled } },
         ] });
       }
       layouts = {
@@ -610,9 +624,9 @@
       return layouts;
     }
 
-    function fail(name, detail) {
+    function fail(name, detail, isolated = false) {
       if (disposed) return;
-      failed = name;
+      if (!isolated) failed = name;
       console.warn("[gosx] gpu-driven: " + name + " pipeline rejected:", detail);
       if (typeof sceneReportPipelineFailure === "function") sceneReportPipelineFailure("gpu-driven", name, String(detail));
       if (typeof hooks.onResourceReady === "function") hooks.onResourceReady();
@@ -620,12 +634,12 @@
 
     // settle waits for a pipeline promise, then for the module's compile
     // messages, and stores the pipeline only when both are clean.
-    function settle(name, promise, modules, store) {
+    function settle(name, promise, modules, store, reject = fail) {
       promise.then(function(pipeline) {
         var check = typeof sceneShaderModuleError === "function" ? sceneShaderModuleError(modules) : Promise.resolve(null);
         return check.then(function(error) {
           if (disposed) return;
-          if (error) fail(name, error);
+          if (error) reject(name, error);
           else {
             store(pipeline);
             // The device's own completion notification precedes shader
@@ -634,7 +648,7 @@
           }
         });
       }).catch(function(error) {
-        fail(name, error && error.message ? error.message : error);
+        reject(name, error && error.message ? error.message : error);
       });
     }
 
@@ -664,38 +678,50 @@
       settle(name, promise, [module], function(pipeline) { compute[name] = pipeline; });
     }
 
-    function startRender(key, descriptor, modules) {
+    function startRender(key, descriptor, modules, isolated = false) {
       renderPipelines.set(key, null);
       var promise = typeof device.createRenderPipelineAsync === "function"
         ? device.createRenderPipelineAsync(descriptor)
         : Promise.resolve().then(function() { return scopedSyncPipeline("createRenderPipeline", descriptor); });
-      settle(key, promise, modules, function(pipeline) { renderPipelines.set(key, pipeline); });
+      settle(key, promise, modules, function(pipeline) { renderPipelines.set(key, pipeline); },
+        isolated ? function(name, detail) {
+          if (disposed) return;
+          renderPipelines.set(key, false);
+          fail(name, detail, true);
+        } : fail);
     }
 
-    function pbrKey(depthWrite) {
-      return "pbr|" + target.format + "|" + target.sampleCount + "|" + (depthWrite ? 1 : 0) + "|" + (target.specular ? 1 : 0);
+    function pbrKey(surface) {
+      return "pbr|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) +
+        (surface ? "|" + surface.key : "");
     }
 
     // ensurePBRPipeline starts the vertex-pulling PBR pipeline for the current
-    // target and reports whether it is ready.
-    function ensurePBRPipeline(depthWrite) {
-      var key = pbrKey(depthWrite);
-      if (renderPipelines.has(key)) return !!renderPipelines.get(key);
+    // target and surface variant. Selena's optional params own group 2.
+    function ensurePBRPipeline(surface) {
+      var key = pbrKey(surface);
+      if (renderPipelines.has(key)) return renderPipelines.get(key);
       var l = ensureLayouts();
-      if (!shaderModules.pbrVertex) {
-        shaderModules.pbrVertex = device.createShaderModule({ label: "gosx-gpu-driven-pbr-vert", code: sceneGPUDrivenPBRVertexWGSL(hooks.pbrInstancedVertexWGSL) });
+      var paramLayout = surface && surface.groupLayout;
+      var vertexKey = paramLayout ? "pbrSurfaceVertex" : "pbrVertex";
+      if (!shaderModules[vertexKey]) {
+        shaderModules[vertexKey] = device.createShaderModule({ label: paramLayout ? "gosx-gpu-driven-selena-vert" : "gosx-gpu-driven-pbr-vert",
+          code: sceneGPUDrivenPBRVertexWGSL(hooks.pbrInstancedVertexWGSL, paramLayout ? 3 : 2) });
+      }
+      if (!surface && !shaderModules.pbrFragment) {
         shaderModules.pbrFragment = device.createShaderModule({ label: "gosx-gpu-driven-pbr-frag", code: hooks.pbrFragmentWGSL });
       }
+      var vertex = shaderModules[vertexKey], fragment = surface ? surface.fragment : shaderModules.pbrFragment;
       startRender(key, {
-        label: "gosx-gpu-driven-pbr",
-        layout: device.createPipelineLayout({ bindGroupLayouts: [l.frame, l.material, l.instances] }),
-        vertex: { module: shaderModules.pbrVertex, entryPoint: "vertexMain", buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
-        fragment: { module: shaderModules.pbrFragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
+        label: surface ? "gosx-gpu-driven-pbr-selena" : "gosx-gpu-driven-pbr",
+        layout: device.createPipelineLayout({ bindGroupLayouts: paramLayout ? [l.frame, l.material, paramLayout, l.instances] : [l.frame, l.material, l.instances] }),
+        vertex: { module: vertex, entryPoint: "vertexMain", buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
+        fragment: { module: fragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
         primitive: { topology: "triangle-list", cullMode: "none" },
         multisample: { count: target.sampleCount },
-        depthStencil: { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" },
-      }, [shaderModules.pbrVertex, shaderModules.pbrFragment]);
-      return false;
+        depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
+      }, [vertex, fragment], !!surface);
+      return null;
     }
 
     function ensureShadowPipeline() {
@@ -714,9 +740,29 @@
       return false;
     }
 
+    function retireBuffer(prev) {
+      if (!prev) return;
+      if (device.queue && typeof device.queue.onSubmittedWorkDone === "function" && pendingRetire < 64) {
+        pendingRetire += 1;
+        var finished = false;
+        var clean = function() {
+          if (finished) return;
+          finished = true;
+          pendingRetire = Math.max(0, pendingRetire - 1);
+          try { prev.destroy(); } catch (_e) {}
+        };
+        device.queue.onSubmittedWorkDone().then(clean, clean);
+        return;
+      }
+      try { prev.destroy(); } catch (_e) {}
+    }
+
     function replaceBuffer(name, size, usage) {
-      if (buffers[name]) buffers[name].destroy();
-      buffers[name] = device.createBuffer({ label: "gosx.gpu-driven." + name, size: size, usage: usage });
+      retireBuffer(buffers[name]);
+      var limits = device.limits || {};
+      var maxBuf = typeof limits.maxBufferSize === "number" ? limits.maxBufferSize : 0;
+      var allocSize = maxBuf > 0 ? Math.min(size, maxBuf) : size;
+      buffers[name] = device.createBuffer({ label: "gosx.gpu-driven." + name, size: Math.max(4, allocSize), usage: usage });
     }
 
     // ensureCapacity grows the shared buffers. Capacities never shrink. A
@@ -738,7 +784,7 @@
         capacityMeshes = Math.max(4, Math.ceil(meshes * 1.25));
         replaceBuffer("meshes", capacityMeshes * SCENE_GPU_DRIVEN_MESH_BYTES, U.STORAGE | U.COPY_DST);
         replaceBuffer("args", capacityMeshes * 64, U.STORAGE | U.INDIRECT | U.COPY_DST | U.COPY_SRC);
-        if (buffers.readback) buffers.readback.destroy();
+        var staleReadback = buffers.readback; if (staleReadback) (device.queue?.onSubmittedWorkDone ? device.queue.onSubmittedWorkDone().then(function() { try { staleReadback.destroy(); } catch (_e) {} }, function() { try { staleReadback.destroy(); } catch (_e) {} }) : staleReadback.destroy());
         buffers.readback = null;
         meshStaging = new ArrayBuffer(capacityMeshes * SCENE_GPU_DRIVEN_MESH_BYTES);
         meshF32 = new Float32Array(meshStaging);
@@ -788,26 +834,38 @@
 
     // selectOwned picks this frame's owned meshes from the renderer's opaque
     // instanced list, in list order, and builds the layout key.
-    function selectOwned(opaque, limit) {
+    function selectOwned(opaque, materials, limit) {
       var list = [];
       var seen = new Set();
       var instances = 0;
       var key = "";
+      var warming = false;
       for (var i = 0; i < opaque.length; i++) {
         var mesh = opaque[i];
         var count = hooks.instancedMeshCount(mesh);
         if (!sceneGPUDrivenMeshEligible(mesh, count) || seen.has(mesh.id)) continue;
         if (instances + count > limit) continue;
+        var material = hooks.instancedMeshMaterial(mesh, materials);
+        if (material && material.detail) continue;
         var geom = hooks.getInstancedGeometry(mesh);
         if (!geom || !(geom.vertexCount > 0)) continue;
+        var surface = hooks.surfaceVariant(material);
+        var instanceGroup = surface && surface.groupLayout ? 3 : 2;
+        if (device.limits?.maxBindGroups < instanceGroup + 1) continue;
+        var pipeline = ensurePBRPipeline(surface);
+        if (!pipeline) {
+          if (pipeline === null) warming = true;
+          continue;
+        }
         seen.add(mesh.id);
         var radius = hooks.instancedCullRadius(mesh);
         var castShadow = mesh.castShadow ? 1 : 0;
-        list.push({ mesh: mesh, count: count, geom: geom, radius: radius, castShadow: castShadow });
+        list.push({ mesh: mesh, count: count, geom: geom, radius: radius, castShadow: castShadow,
+          pipeline: pipeline, instanceGroup: instanceGroup });
         instances += count;
         key += mesh.id + ":" + count + ":" + geom.vertexCount + ":" + radius + ":" + castShadow + ";";
       }
-      return { list: list, instances: instances, key: key };
+      return { list: list, instances: instances, key: key, warming: warming };
     }
 
     function writeMeshTable() {
@@ -879,10 +937,27 @@
     }
 
     function dispatchCull(encoder, v) {
+      var limits = device.limits || {};
+      var maxDim = typeof limits.maxComputeWorkgroupsPerDimension === "number" && limits.maxComputeWorkgroupsPerDimension > 0
+        ? limits.maxComputeWorkgroupsPerDimension
+        : 65535;
+      var groups = Math.max(1, Math.ceil(total / 64));
+      var use2D = groups > maxDim;
+      if (use2D && !compute.cull2D) {
+        startCompute("cull2D", "gosx-gpu-driven-cull", SCENE_GPU_DRIVEN_CULL_2D_WGSL, "cull", ensureLayouts().cull);
+      }
       var pass = encoder.beginComputePass({ label: "gosx-gpu-driven-cull" });
-      pass.setPipeline(compute.cull);
-      pass.setBindGroup(0, cullGroups[v]);
-      pass.dispatchWorkgroups(Math.ceil(total / 64));
+      if (use2D && compute.cull2D) {
+        var gx = maxDim;
+        var gy = Math.min(maxDim, Math.ceil(groups / gx));
+        pass.setPipeline(compute.cull2D);
+        pass.setBindGroup(0, cullGroups[v]);
+        pass.dispatchWorkgroups(gx, gy, 1);
+      } else {
+        pass.setPipeline(compute.cull);
+        pass.setBindGroup(0, cullGroups[v]);
+        pass.dispatchWorkgroups(Math.min(groups, maxDim));
+      }
       pass.end();
       counters.dispatches += 1;
     }
@@ -892,11 +967,11 @@
     function occlusionReady() {
       if (!config.occlusion || failed === "downsample" || failed === "seed" || failed === "seedMS") return false;
       var l = ensureLayouts();
-      startCompute("downsample", "gosx-gpu-driven-hiz-downsample", SCENE_GPU_DRIVEN_HIZ_DOWNSAMPLE_WGSL, "downsample", l.downsample);
+      startCompute("downsample", "gosx-gpu-driven-hiz-downsample", SCENE_GPU_DRIVEN_HIZ_DOWNSAMPLE_WGSL, "build", l.downsample);
       if (target.sampleCount > 1) {
-        startCompute("seedMS", "gosx-gpu-driven-hiz-seed-ms", SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL, "seed", l.seedMS);
+        startCompute("seedMS", "gosx-gpu-driven-hiz-seed-ms", SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL, "build", l.seedMS);
       } else {
-        startCompute("seed", "gosx-gpu-driven-hiz-seed", SCENE_GPU_DRIVEN_HIZ_SEED_WGSL, "seed", l.seed);
+        startCompute("seed", "gosx-gpu-driven-hiz-seed", SCENE_GPU_DRIVEN_HIZ_SEED_WGSL, "build", l.seed);
       }
       return !!compute.downsample && !!(target.sampleCount > 1 ? compute.seedMS : compute.seed);
     }
@@ -914,17 +989,11 @@
         seedGroup = null;
         seedGroupView = null;
       }
-      if (!buffers.hzbLevels) replaceBuffer("hzbLevels", SCENE_GPU_DRIVEN_MAX_LEVELS * SCENE_GPU_DRIVEN_LEVEL_STRIDE, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-      if (!buffers.hzbSeed) replaceBuffer("hzbSeed", 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-      var table = new Uint32Array(SCENE_GPU_DRIVEN_MAX_LEVELS * SCENE_GPU_DRIVEN_LEVEL_STRIDE / 4);
-      for (var k = 1; k < hiz.levels.length; k++) {
-        var src = hiz.levels[k - 1];
-        var dst = hiz.levels[k];
-        table.set([src.offset, src.width, src.height, dst.offset, dst.width, dst.height, 0, 0], k * SCENE_GPU_DRIVEN_LEVEL_STRIDE / 4);
+      if (!buffers.hzbLevels) {
+        var maxBatches = Math.ceil(SCENE_GPU_DRIVEN_MAX_LEVELS / SCENE_GPU_DRIVEN_HIZ_LEVELS_PER_DISPATCH);
+        replaceBuffer("hzbLevels", maxBatches * SCENE_GPU_DRIVEN_HIZ_STRIDE, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       }
-      device.queue.writeBuffer(buffers.hzbLevels, 0, table);
-      device.queue.writeBuffer(buffers.hzbSeed, 0, new Uint32Array([hiz.levels[0].width, hiz.levels[0].height, target.width, target.height]));
-      levelGroups = [];
+      device.queue.writeBuffer(buffers.hzbLevels, 0, sceneGPUDrivenPackHiZ(target.width, target.height, hiz.levels));
     }
 
     function buildHiZ(encoder, depthView) {
@@ -932,9 +1001,9 @@
       var multisampled = target.sampleCount > 1;
       if (!seedGroup || seedGroupView !== depthView) {
         seedGroup = device.createBindGroup({ label: "gosx-gpu-driven-hiz-seed", layout: multisampled ? l.seedMS : l.seed, entries: [
-          { binding: 0, resource: { buffer: buffers.hzbSeed } },
-          { binding: 1, resource: depthView },
-          { binding: 2, resource: { buffer: buffers.hzb } },
+          { binding: 0, resource: { buffer: buffers.hzbLevels, size: SCENE_GPU_DRIVEN_HIZ_BINDING_SIZE } },
+          { binding: 1, resource: { buffer: buffers.hzb } },
+          { binding: 2, resource: depthView },
         ] });
         seedGroupView = depthView;
       }
@@ -943,19 +1012,20 @@
       pass.setPipeline(multisampled ? compute.seedMS : compute.seed);
       pass.setBindGroup(0, seedGroup);
       pass.dispatchWorkgroups(Math.ceil(level0.width / 8), Math.ceil(level0.height / 8));
-      pass.setPipeline(compute.downsample);
-      for (var k = 1; k < hiz.levels.length; k++) {
-        if (!levelGroups[k]) {
-          levelGroups[k] = device.createBindGroup({ label: "gosx-gpu-driven-hiz-level-" + k, layout: l.downsample, entries: [
-            { binding: 0, resource: { buffer: buffers.hzbLevels, offset: k * SCENE_GPU_DRIVEN_LEVEL_STRIDE, size: 32 } },
+      if (hiz.levels.length > SCENE_GPU_DRIVEN_HIZ_LEVELS_PER_DISPATCH) pass.setPipeline(compute.downsample);
+      var batch = 1;
+      for (var k = SCENE_GPU_DRIVEN_HIZ_LEVELS_PER_DISPATCH; k < hiz.levels.length; k += SCENE_GPU_DRIVEN_HIZ_LEVELS_PER_DISPATCH, batch++) {
+        if (!levelGroups[batch]) {
+          levelGroups[batch] = device.createBindGroup({ label: "gosx-gpu-driven-hiz-level-" + k, layout: l.downsample, entries: [
+            { binding: 0, resource: { buffer: buffers.hzbLevels, offset: batch * SCENE_GPU_DRIVEN_HIZ_STRIDE, size: SCENE_GPU_DRIVEN_HIZ_BINDING_SIZE } },
             { binding: 1, resource: { buffer: buffers.hzb } },
           ] });
         }
-        pass.setBindGroup(0, levelGroups[k]);
-        pass.dispatchWorkgroups(Math.ceil(hiz.levels[k].width * hiz.levels[k].height / 64));
+        pass.setBindGroup(0, levelGroups[batch]);
+        pass.dispatchWorkgroups(Math.ceil(hiz.levels[k].width / 8), Math.ceil(hiz.levels[k].height / 8));
       }
       pass.end();
-      counters.dispatches += hiz.levels.length;
+      counters.dispatches += batch;
     }
 
     function deactivate(why) {
@@ -999,7 +1069,7 @@
       // beginFrame decides whether the host runs this frame, uploads changed
       // records, resets the indirect args and culls the camera view. frame:
       // { viewProjection, camera, width, height, sampleCount, targetFormat,
-      // opaque } where opaque is the renderer's opaque instanced list.
+      // materials, opaque } where opaque is the renderer's opaque instanced list.
       beginFrame: function(bundle, encoder, frame) {
         frameSerial += 1;
         counters.dispatches = 0;
@@ -1024,13 +1094,12 @@
         target.sampleCount = Math.max(1, Math.floor(frame.sampleCount || 1));
         target.format = String(frame.targetFormat || "");
         target.specular = !!frame.specular;
-        var selection = selectOwned(Array.isArray(frame.opaque) ? frame.opaque : [], sceneGPUDrivenMaxInstances(limits));
-        if (selection.list.length === 0) return deactivate("no-eligible-meshes");
+        var selection = selectOwned(Array.isArray(frame.opaque) ? frame.opaque : [], frame.materials || [], sceneGPUDrivenMaxInstances(limits));
+        if (selection.list.length === 0 && !selection.warming) return deactivate("no-eligible-meshes");
         var l = ensureLayouts();
         startCompute("cull", "gosx-gpu-driven-cull", SCENE_GPU_DRIVEN_CULL_WGSL, "cull", l.cull);
         var shadowReady = ensureShadowPipeline();
-        var pbrReady = ensurePBRPipeline(true);
-        if (!compute.cull || !shadowReady || !pbrReady) return deactivate("warming");
+        if (!compute.cull || !shadowReady || selection.list.length === 0) return deactivate("warming");
         var grew = ensureCapacity(selection.instances, selection.list.length);
         var relayout = grew || selection.key !== layoutKey;
         owned = [];
@@ -1046,6 +1115,8 @@
           entry.geom = pick.geom;
           entry.radius = pick.radius;
           entry.castShadow = pick.castShadow;
+          entry.pipeline = pick.pipeline;
+          entry.instanceGroup = pick.instanceGroup;
           entry.serial = frameSerial;
           owned.push(entry);
         }
@@ -1084,7 +1155,13 @@
         lightDispatched = [0, 0];
         active = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
-        dispatchCull(encoder, 0);
+        var cullEnc = typeof device.createCommandEncoder === "function"
+          ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
+          : encoder;
+        dispatchCull(cullEnc, 0);
+        if (cullEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
+          device.queue.submit([cullEnc.finish()]);
+        }
         return true;
       },
 
@@ -1093,15 +1170,13 @@
       },
 
       // drawMesh draws one owned mesh's current camera list. The caller has
-      // bound group 0 (frame) and group 1 (material).
+      // bound the frame, material and any Selena parameters.
       drawMesh: function(pass, mesh, depthWrite) {
         var entry = ownedEntry(mesh);
-        if (!entry) return false;
-        var pipeline = renderPipelines.get(pbrKey(depthWrite !== false));
-        if (!pipeline) return false;
+        if (!entry || depthWrite === false) return false;
         var geom = entry.geom;
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(2, instancesGroup);
+        pass.setPipeline(entry.pipeline);
+        pass.setBindGroup(entry.instanceGroup, instancesGroup);
         pass.setVertexBuffer(0, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
         pass.setVertexBuffer(2, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
@@ -1123,7 +1198,13 @@
           viewProj: lightMatrix, passAll: !config.shadowCulling, width: target.width, height: target.height,
           eye: null, total: total, slot: v, phase: 2, levels: null,
         });
-        dispatchCull(encoder, v);
+        var lightEnc = typeof device.createCommandEncoder === "function"
+          ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
+          : encoder;
+        dispatchCull(lightEnc, v);
+        if (lightEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
+          device.queue.submit([lightEnc.finish()]);
+        }
         lightDispatched[light] = frameSerial;
         return true;
       },
@@ -1158,6 +1239,12 @@
       // resolves once and times the whole main pass.
       prepareMainPass: function(descriptor) {
         if (!active || !occlusion.thisFrame || !descriptor) return false;
+        var splitState = sceneGPUDrivenSplitState(descriptor);
+        if (splitState) {
+          splitState.hizDone = false;
+          splitState.latePass = null;
+          splitState.hzb = null;
+        }
         occlusion.resolveTargets = (descriptor.colorAttachments || []).map((color: any) => {
           const target = color && color.resolveTarget;
           if (color) delete color.resolveTarget;
@@ -1180,20 +1267,43 @@
       splitMainPass: function(encoder, pass, descriptor, frameBindGroup, materials, opaque) {
         if (!occlusion.prepared || occlusion.split) return pass;
         occlusion.split = true;
+        var splitState = sceneGPUDrivenSplitState(descriptor);
         var depthView = descriptor.depthStencilAttachment.view;
-        pass.end();
-        buildHiZ(encoder, depthView);
-        dispatchCull(encoder, 1);
-        var colorAttachments = descriptor.colorAttachments.map((color: any, index: number) => ({
-          ...color, loadOp: "load", storeOp: "store", resolveTarget: occlusion.resolveTargets[index],
-        }));
-        var late = {
-          label: "gosx-gpu-driven-late",
-          colorAttachments: colorAttachments,
-          depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" },
-        };
-        if (occlusion.timestamps) late.timestampWrites = occlusion.timestamps;
-        var latePass = encoder.beginRenderPass(late);
+        var alreadySplit = !!(splitState && splitState.hizDone && splitState.latePass === pass);
+        var latePass = pass;
+        if (!alreadySplit) {
+          pass.end();
+          var hizEnc = typeof device.createCommandEncoder === "function"
+            ? device.createCommandEncoder({ label: "gosx-gpu-driven-hiz" })
+            : encoder;
+          buildHiZ(hizEnc, depthView);
+          dispatchCull(hizEnc, 1);
+          if (hizEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
+            device.queue.submit([hizEnc.finish()]);
+          }
+          var colorAttachments = descriptor.colorAttachments.map((color: any, index: number) => ({
+            ...color, loadOp: "load", storeOp: "store", resolveTarget: occlusion.resolveTargets[index],
+          }));
+          var late = {
+            label: "gosx-gpu-driven-late",
+            colorAttachments: colorAttachments,
+            depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" },
+          };
+          if (occlusion.timestamps) late.timestampWrites = occlusion.timestamps;
+          latePass = encoder.beginRenderPass(late);
+          if (splitState) {
+            splitState.hizDone = true;
+            splitState.latePass = latePass;
+          }
+        } else {
+          var cullEnc = typeof device.createCommandEncoder === "function"
+            ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
+            : encoder;
+          dispatchCull(cullEnc, 1);
+          if (cullEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
+            device.queue.submit([cullEnc.finish()]);
+          }
+        }
         cameraSlot = 1;
         var lateMeshes = [];
         for (var i = 0; i < opaque.length; i++) {
@@ -1211,7 +1321,7 @@
       resumeMainPass: function(descriptor) {
         if (!occlusion.prepared) return;
         descriptor.colorAttachments.forEach((color: any, index: number) => {
-          color.resolveTarget = occlusion.resolveTargets[index];
+          if (occlusion.resolveTargets[index] !== undefined) color.resolveTarget = occlusion.resolveTargets[index];
         });
       },
 
@@ -1238,6 +1348,12 @@
           var copy = buffers.readback;
           var meshes = readback.meshes;
           copy.mapAsync(typeof GPUMapMode !== "undefined" ? GPUMapMode.READ : 1).then(function() {
+            if (disposed) {
+              try { copy.unmap(); } catch (_err) {}
+              try { copy.destroy(); } catch (_err) {}
+              readback.busy = false;
+              return;
+            }
             var words = new Uint32Array(copy.getMappedRange(0, meshes * 64).slice(0));
             copy.unmap();
             var sums = [0, 0, 0, 0];
@@ -1249,6 +1365,7 @@
             readback.shadow = sums[2] + sums[3];
             readback.busy = false;
           }).catch(function() {
+            if (disposed) { try { copy.destroy(); } catch (_err) {} }
             readback.busy = false;
           });
         }
@@ -1279,8 +1396,11 @@
         active = false;
         var names = Object.keys(buffers);
         for (var i = 0; i < names.length; i++) {
-          if (buffers[names[i]] && !readback.busy) buffers[names[i]].destroy();
-          buffers[names[i]] = null;
+          var key = names[i];
+          if (buffers[key] && (key !== "readback" || !readback.busy)) {
+            buffers[key].destroy();
+          }
+          buffers[key] = null;
         }
         records.clear();
         renderPipelines.clear();
@@ -1295,6 +1415,7 @@
       sceneGPUDrivenConfig,
       sceneGPUDrivenMeshEligible,
       sceneGPUDrivenHiZLevels,
+      sceneGPUDrivenPackHiZ,
       sceneGPUDrivenFrustumPlanes,
       sceneGPUDrivenPackView,
       sceneGPUDrivenMaxInstances,

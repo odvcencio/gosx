@@ -84,6 +84,8 @@ var runtimeFeatureChunks = []struct{ name, role string }{
 	// Environment.Crowds (scene/crowd.go). The Scene3D mount fetches
 	// /gosx/bootstrap-feature-scene3d-crowd.js itself when a scene declares one.
 	{"scene3d-crowd", "scene3d"},
+	{"scene3d-environment-probes", "scene3d"},
+	{"scene3d-clustered-lights", "scene3d"},
 	// The SMAA post effect (scene/postfx.go). The Scene3D renderers fetch
 	// /gosx/bootstrap-feature-scene3d-smaa.js when a scene's chain lists one.
 	{"scene3d-smaa", "scene3d"},
@@ -836,6 +838,9 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			assetReport.Totals.OptimizationActions,
 			filepath.Join(distDir, "scene-assets.json"),
 		)
+	}
+	if err := runProjectBuildAssets(dir, distDir, cfg.Build.Assets, os.Stdout); err != nil {
+		return fmt.Errorf("scene assets execute: %w", err)
 	}
 
 	// Automatic .gsx engine-surface discovery is preview/post-v1 and is not

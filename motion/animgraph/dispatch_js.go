@@ -10,9 +10,14 @@ import (
 	"syscall/js"
 )
 
+type rigKey struct {
+	target string
+	hash   uint32
+}
+
 type dispatcher struct {
 	encoder FrameEncoder
-	defined map[uint32]bool
+	defined map[rigKey]bool
 	buf     js.Value
 	bufCap  int
 	view    js.Value
@@ -47,14 +52,18 @@ func Dispatch(target string, models ...*Instance) error {
 		return ErrNotReady
 	}
 	if d.defined == nil {
-		d.defined = map[uint32]bool{}
+		d.defined = map[rigKey]bool{}
 	}
 	for _, in := range models {
-		if in == nil || d.defined[in.prog.rigHash] {
+		if in == nil {
+			continue
+		}
+		key := rigKey{target: target, hash: in.prog.rigHash}
+		if d.defined[key] {
 			continue
 		}
 		api.Call("defineAnimationRig", in.prog.rigHash, string(in.prog.rigJSON))
-		d.defined[in.prog.rigHash] = true
+		d.defined[key] = true
 	}
 	data, err := d.encoder.Encode(models...)
 	if err != nil {
@@ -87,6 +96,9 @@ func Dispatch(target string, models ...*Instance) error {
 		d.vals = make([]float64, feedbackFloats)
 	}
 	for _, in := range models {
+		if in == nil {
+			continue
+		}
 		n := api.Call("animationFeedback", target, in.id, d.fb).Int()
 		if n <= 0 || n > feedbackFloats {
 			continue
@@ -96,7 +108,7 @@ func Dispatch(target string, models ...*Instance) error {
 			d.vals[i] = math.Float64frombits(binary.LittleEndian.Uint64(d.fbGo[i*8:]))
 		}
 		if in.feedback.DecodeFeedback(d.vals[:n]) && in.feedback.RigHash != in.prog.rigHash {
-			d.defined[in.prog.rigHash] = false
+			d.defined[rigKey{target: target, hash: in.prog.rigHash}] = false
 		}
 	}
 	return nil

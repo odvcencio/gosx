@@ -21,8 +21,10 @@ type Scenario struct {
 	Interactions []Interaction
 	Timeout      time.Duration
 	Headless     bool
-	RecordPath   string // video output path (empty = no recording)
-	TracePath    string // Chrome DevTools trace output path (empty = no trace)
+	// WaitForSelector waits after navigation for a page-owned completion signal.
+	WaitForSelector string
+	RecordPath      string // video output path (empty = no recording)
+	TracePath       string // Chrome DevTools trace output path (empty = no trace)
 
 	// Device emulation — match Chrome DevTools' device toolbar.
 	CPUThrottle float64 // 1 = realtime, 4 = mid-range phone, 6 = low-end
@@ -178,6 +180,16 @@ func RunScenario(s *Scenario) (*Report, error) {
 				if err := runPhase("wait-ready", routeD.WaitReady); err != nil {
 					return err
 				}
+				if s.WaitForSelector != "" {
+					if err := runPhase("wait-selector", func() error {
+						if err := routeD.waitForSelector(s.WaitForSelector); err != nil {
+							return fmt.Errorf("selector %q: %w", s.WaitForSelector, err)
+						}
+						return nil
+					}); err != nil {
+						return err
+					}
+				}
 				if err := runPhase("settle", func() error {
 					select {
 					case <-time.After(300 * time.Millisecond):
@@ -306,7 +318,7 @@ func RunScenario(s *Scenario) (*Report, error) {
 						durations[i] = e.Duration
 					}
 					page.Scene.FrameStats = ComputeFrameStats(durations)
-					page.Scene.FrameCount = len(sceneEntries)
+					page.Scene.FrameCount = max(page.Scene.FrameCount, len(sceneEntries))
 				}
 			}
 

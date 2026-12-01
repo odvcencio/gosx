@@ -202,6 +202,16 @@ func TestHemisphereLightImplementedOnBothBackends(t *testing.T) {
 	assertLightKindClaimMatchesRenderers(t, "hemisphere", missing)
 }
 
+func TestClusteredLightingEvidence(t *testing.T) {
+	evidenceFor(t, FeatureClusteredLighting, BackendWebGPU).
+		needs(webgpuRendererPath, readRenderer(t, webgpuRendererPath),
+			"fn gosxLightSpan(", "function wgpuUpdateLightGrid(", "gosxClusterLightIndex(ordinal)").
+		assertAgrees("WebGPU uploads per-view light lists and reads the original light indices in its PBR shader")
+	evidenceFor(t, FeatureClusteredLighting, BackendWebGL).
+		refutedBy(webglRendererPath, readRenderer(t, webglRendererPath), "gosxLightSpan", "wgpuUpdateLightGrid").
+		assertAgrees("WebGL2 uses the forward renderer and its light budget")
+}
+
 // TestRectAreaLightWebGPUEvidence ties the true cell to the shipped renderer.
 // The named symbols are the load-bearing parts of the polygon form factor:
 //
@@ -402,4 +412,18 @@ func TestLightKindFeaturesNormalizesInput(t *testing.T) {
 			t.Errorf("LightKindFeatures(%q) = %v, want nil", kind, got)
 		}
 	}
+}
+
+func TestManyLightsEvidence(t *testing.T) {
+	evidenceFor(t, FeatureManyLights, BackendWebGPU).
+		needs(webgpuRendererPath, readRenderer(t, webgpuRendererPath),
+			"var<storage, read> lights: array<Light>;", "arrayLength(&lights)").
+		assertAgrees("WebGPU evaluates an unbounded storage buffer of lights")
+	webglSrc := readRenderer(t, webglRendererPath)
+	if !strings.Contains(webglSrc, "Math.min(lightArray.length, 8)") {
+		t.Fatal("expected WebGL2 forward-light cap of 8")
+	}
+	evidenceFor(t, FeatureManyLights, BackendWebGL).
+		refutedBy(webglRendererPath, webglSrc, "clusteredLighting", "lightCluster", "u_lightTex").
+		assertAgrees("WebGL2 caps forward lights to 8 uniforms")
 }

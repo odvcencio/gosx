@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"errors"
 	"sort"
 
 	"m31labs.dev/gosx/game"
@@ -124,6 +125,41 @@ func (m *Mixer) Duck(id, key string, amount, seconds float64) {
 // Unduck lets bus id recover from key's duck over seconds.
 func (m *Mixer) Unduck(id, key string, seconds float64) {
 	m.graph.Bus(id).Unduck(key, seconds)
+}
+
+// SetBusFilter configures a biquad filter in series on bus id.
+func (m *Mixer) SetBusFilter(id string, cfg BiquadFilterConfig) error {
+	b := m.graph.Bus(id)
+	if b == nil {
+		return errors.New("audio: unknown bus")
+	}
+	return b.SetFilter(cfg)
+}
+
+// ClearBusFilter removes any active biquad filter on bus id.
+func (m *Mixer) ClearBusFilter(id string) error {
+	b := m.graph.Bus(id)
+	if b == nil {
+		return errors.New("audio: unknown bus")
+	}
+	return b.ClearFilter()
+}
+
+// ConfigureReverb configures the shared procedural impulse-response reverb bus.
+func (m *Mixer) ConfigureReverb(cfg ReverbConfig) error {
+	if m == nil || m.graph == nil {
+		return errors.New("audio: nil mixer")
+	}
+	return m.graph.ConfigureReverb(cfg)
+}
+
+// SetBusReverbSend sets bus id's send level in [0, 1] to the procedural reverb bus.
+func (m *Mixer) SetBusReverbSend(id string, amount float64) error {
+	b := m.graph.Bus(id)
+	if b == nil {
+		return errors.New("audio: unknown bus")
+	}
+	return b.SetReverbSend(amount)
 }
 
 // BusSettings is one bus's persistable state.

@@ -2,9 +2,10 @@
 //
 // window.__gosx_scene3d_asset_ext.meshopt.decode(count, stride, source, mode, filter)
 // returns the decoded bytes of one bufferView: count elements of stride bytes.
-//   mode    "ATTRIBUTES" (vertex codec, version 0) or "TRIANGLES" (index codec,
-//           versions 0 and 1); "INDICES" throws
-//   filter  "NONE", "OCTAHEDRAL" or "EXPONENTIAL"; QUATERNION throws
+//   mode    "ATTRIBUTES" (vertex codec, versions 0 and 1), "TRIANGLES" (index
+//           buffer codec, versions 0 and 1), or "INDICES" (index sequence
+//           codec, versions 0 and 1)
+//   filter  "NONE", "OCTAHEDRAL", "QUATERNION", or "EXPONENTIAL"
 //
 // The formats are those of meshoptimizer, which the extension specifies. The
 // tests decode gltfpack output and compare it with the same asset written
@@ -54,35 +55,85 @@
 
   function decodeVertexBuffer(count: number, stride: number, src: Uint8Array): Uint8Array {
     if (stride <= 0 || stride > 256 || stride % 4) fail("vertex stride " + stride + " is not a multiple of 4 up to 256");
-    var tail = Math.max(stride, 32);
-    if (src.length < 1 + tail) fail("vertex buffer is too short");
+    if (src.length < 1) fail("vertex buffer is too short");
     if ((src[0] & 0xf0) !== 0xa0) fail("bad vertex buffer header");
-    if ((src[0] & 0x0f) !== 0) fail("vertex codec version " + (src[0] & 0x0f) + " is not supported");
+    var version = src[0] & 0x0f;
+    if (version > 1) fail("vertex codec version " + version + " is not supported");
+    var channelsSize = version === 1 ? (stride >> 2) : 0;
+    var tail = version === 0 ? Math.max(stride, 32) : Math.max(stride + channelsSize, 24);
+    if (src.length < 1 + tail) fail("vertex buffer is too short");
     var out = new Uint8Array(count * stride);
-    var last = src.slice(src.length - stride);
+    var last = version === 1
+      ? src.slice(src.length - channelsSize - stride, src.length - channelsSize)
+      : src.slice(src.length - stride);
+    var channels = version === 1 ? src.subarray(src.length - channelsSize) : null;
     var block = Math.min(BLOCK_MAX_VERTICES, ((BLOCK_BYTES / stride) | 0) & ~(GROUP - 1));
     var end = src.length - tail;
     var pos = 1;
-    var column = new Uint8Array(BLOCK_MAX_VERTICES);
+    var cols = [new Uint8Array(BLOCK_MAX_VERTICES), new Uint8Array(BLOCK_MAX_VERTICES), new Uint8Array(BLOCK_MAX_VERTICES), new Uint8Array(BLOCK_MAX_VERTICES)];
     for (var start = 0; start < count; start += block) {
       var n = Math.min(block, count - start);
       var aligned = (n + GROUP - 1) & ~(GROUP - 1);
       var groups = aligned / GROUP;
       var headerSize = (groups + 3) >> 2;
-      for (var k = 0; k < stride; k++) {
-        if (pos + headerSize > end) fail("truncated vertex data");
-        var header = pos;
-        pos += headerSize;
-        for (var g = 0; g < groups; g++) {
-          pos = decodeGroup(src, pos, (src[header + (g >> 2)] >> ((g & 3) * 2)) & 3, column, g * GROUP);
+      for (var c = 0; c < (stride >> 2); c++) {
+        var kBase = c * 4;
+        var ch = channels ? channels[c] : 0;
+        var chMode = ch & 0x0f;
+        for (var j = 0; j < 4; j++) {
+          if (pos + headerSize > end) fail("truncated vertex data");
+          var header = pos;
+          pos += headerSize;
+          for (var g = 0; g < groups; g++) {
+            pos = decodeGroup(src, pos, (src[header + (g >> 2)] >> ((g & 3) * 2)) & 3, cols[j], g * GROUP);
+          }
         }
-        var previous = last[k];
-        for (var v = 0; v < n; v++) {
-          var z = column[v];
-          previous = (previous + ((z >> 1) ^ -(z & 1))) & 0xff;
-          out[(start + v) * stride + k] = previous;
+        if (chMode === 0) {
+          for (var j = 0; j < 4; j++) {
+            var previous = last[kBase + j];
+            for (var v = 0; v < n; v++) {
+              var z = cols[j][v];
+              previous = (previous + ((z >> 1) ^ -(z & 1))) & 0xff;
+              out[(start + v) * stride + kBase + j] = previous;
+            }
+            last[kBase + j] = previous;
+          }
+        } else if (chMode === 1) {
+          for (var h = 0; h < 2; h++) {
+            var j0 = h * 2;
+            var prev16 = last[kBase + j0] | (last[kBase + j0 + 1] << 8);
+            for (var v = 0; v < n; v++) {
+              var z16 = cols[j0][v] | (cols[j0 + 1][v] << 8);
+              prev16 = (prev16 + ((z16 >>> 1) ^ -(z16 & 1))) & 0xffff;
+              out[(start + v) * stride + kBase + j0] = prev16 & 0xff;
+              out[(start + v) * stride + kBase + j0 + 1] = (prev16 >> 8) & 0xff;
+            }
+            last[kBase + j0] = prev16 & 0xff;
+            last[kBase + j0 + 1] = (prev16 >> 8) & 0xff;
+          }
+        } else if (chMode === 2) {
+          var rot = (ch >>> 4) & 31;
+          var prev32 = (last[kBase] | (last[kBase + 1] << 8) | (last[kBase + 2] << 16) | (last[kBase + 3] << 24)) >>> 0;
+          for (var v = 0; v < n; v++) {
+            var z32 = (cols[0][v] | (cols[1][v] << 8) | (cols[2][v] << 16) | (cols[3][v] << 24)) >>> 0;
+            var delta = rot ? (((z32 << rot) | (z32 >>> (32 - rot))) >>> 0) : z32;
+            prev32 = (prev32 ^ delta) >>> 0;
+            var oBase = (start + v) * stride + kBase;
+            out[oBase] = prev32 & 0xff;
+            out[oBase + 1] = (prev32 >>> 8) & 0xff;
+            out[oBase + 2] = (prev32 >>> 16) & 0xff;
+            out[oBase + 3] = (prev32 >>> 24) & 0xff;
+          }
+          last[kBase] = prev32 & 0xff;
+          last[kBase + 1] = (prev32 >>> 8) & 0xff;
+          last[kBase + 2] = (prev32 >>> 16) & 0xff;
+          last[kBase + 3] = (prev32 >>> 24) & 0xff;
+        } else {
+          for (var j = 0; j < 4; j++) {
+            for (var v = 0; v < n; v++) out[(start + v) * stride + kBase + j] = cols[j][v];
+            if (n > 0) last[kBase + j] = cols[j][n - 1];
+          }
         }
-        last[k] = previous;
       }
     }
     if (pos > end) fail("vertex data overruns its buffer");
@@ -183,6 +234,32 @@
     return out;
   }
 
+  function decodeIndexSequence(count: number, size: number, src: Uint8Array): Uint8Array {
+    if (size !== 2 && size !== 4) fail("index size " + size + " is not 2 or 4");
+    if (src.length < 1) fail("index sequence is too short");
+    if ((src[0] & 0xf0) !== 0xd0) fail("bad index sequence header");
+    var version = src[0] & 0x0f;
+    if (version > 1) fail("index sequence version " + version + " is not supported");
+    var out = new Uint8Array(count * size);
+    var last = [0, 0];
+    var state = { pos: 1 };
+    for (var i = 0; i < count; i++) {
+      var v = readVByte(src, state);
+      if (version === 0) {
+        var d0 = ((v >>> 1) ^ -(v & 1)) | 0;
+        last[0] = (last[0] + d0) >>> 0;
+        writeIndex(out, i, size, last[0]);
+      } else {
+        var c = v & 1;
+        var vv = v >>> 1;
+        var d1 = ((vv >>> 1) ^ -(vv & 1)) | 0;
+        last[c] = (last[c] + d1) >>> 0;
+        writeIndex(out, i, size, last[c]);
+      }
+    }
+    return out;
+  }
+
   function filterOctahedral(data: Uint8Array, count: number, stride: number) {
     if (stride !== 4 && stride !== 8) fail("octahedral filter needs a stride of 4 or 8");
     var wide = stride === 8;
@@ -214,13 +291,43 @@
     }
   }
 
+  function filterQuat(data: Uint8Array, count: number, stride: number) {
+    if (stride !== 8) fail("quaternion filter needs a stride of 8");
+    var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    for (var i = 0; i < count; i++) {
+      var o = i * 8;
+      var x = view.getInt16(o, true);
+      var y = view.getInt16(o + 2, true);
+      var z = view.getInt16(o + 4, true);
+      var w = view.getInt16(o + 6, true);
+      var qc = w & 3;
+      var range = Math.abs(w | 3) || 32767;
+      var inv = Math.SQRT1_2 / range;
+      var xf = x * inv;
+      var yf = y * inv;
+      var zf = z * inv;
+      var wf = Math.sqrt(Math.max(0, 1 - xf * xf - yf * yf - zf * zf));
+      var out = [0, 0, 0, 0];
+      out[qc] = Math.trunc(wf * 32767 + 0.5);
+      out[(qc + 1) & 3] = Math.trunc(xf * 32767 + (xf >= 0 ? 0.5 : -0.5));
+      out[(qc + 2) & 3] = Math.trunc(yf * 32767 + (yf >= 0 ? 0.5 : -0.5));
+      out[(qc + 3) & 3] = Math.trunc(zf * 32767 + (zf >= 0 ? 0.5 : -0.5));
+      view.setInt16(o, out[0], true);
+      view.setInt16(o + 2, out[1], true);
+      view.setInt16(o + 4, out[2], true);
+      view.setInt16(o + 6, out[3], true);
+    }
+  }
+
   ext.meshopt = {
     decode: function (count: number, stride: number, source: Uint8Array, mode: string, filter: string): Uint8Array {
       var out: Uint8Array;
       if (mode === "ATTRIBUTES") out = decodeVertexBuffer(count, stride, source);
       else if (mode === "TRIANGLES") out = decodeIndexBuffer(count, stride, source);
+      else if (mode === "INDICES") out = decodeIndexSequence(count, stride, source);
       else return fail("unknown mode " + mode);
       if (filter === "OCTAHEDRAL") filterOctahedral(out, count, stride);
+      else if (filter === "QUATERNION") filterQuat(out, count, stride);
       else if (filter === "EXPONENTIAL") filterExponential(out, count, stride);
       else if (filter && filter !== "NONE") fail("filter " + filter + " is not supported");
       return out;

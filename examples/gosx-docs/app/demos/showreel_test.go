@@ -34,6 +34,7 @@ func TestDemoShowreelStaysWithinItsRenderBudget(t *testing.T) {
 		t.Error("showreel must fill the bounded CSS stage at desktop and mobile sizes")
 	}
 	wantPostFX := []reflect.Type{
+		reflect.TypeOf(scene.GTAO{}),
 		reflect.TypeOf(scene.Bloom{}),
 		reflect.TypeOf(scene.Tonemap{}),
 		reflect.TypeOf(scene.Vignette{}),
@@ -44,7 +45,7 @@ func TestDemoShowreelStaysWithinItsRenderBudget(t *testing.T) {
 		gotPostFX = append(gotPostFX, reflect.TypeOf(effect))
 	}
 	if !reflect.DeepEqual(gotPostFX, wantPostFX) {
-		t.Errorf("showreel postfx order = %v, want Bloom → Tonemap → Vignette → TAA (TAA last)", gotPostFX)
+		t.Errorf("showreel postfx order = %v, want GTAO → Bloom → Tonemap → Vignette → TAA (TAA last)", gotPostFX)
 	}
 }
 

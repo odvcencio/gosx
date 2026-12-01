@@ -213,7 +213,7 @@ func (p *Player) Advance(dt time.Duration) int {
 	ran := 0
 	for p.acc >= p.step {
 		if p.tick >= p.rec.End() {
-			if p.loop {
+			if p.loop && p.rec.End() > p.rec.Start() {
 				carry := p.acc
 				if err := p.Seek(p.rec.Start()); err != nil {
 					p.paused = true

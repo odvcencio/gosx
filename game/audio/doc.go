@@ -30,9 +30,8 @@
 // click-free gain automation. A host lacking those optional capabilities
 // returns ErrUnsupported instead of silently playing a different sound.
 //
-// The manifest player covers one master bus with a compressor, named child
-// buses, and scheduled buffer playback with volume and rate. Positional/3D audio
-// (game.AudioPlayback's Position, Velocity, and rolloff fields) is not
-// implemented here; a game that needs it can read those fields itself from
-// whatever consumes game.Runtime.Events.
+// The manifest player covers a named bus graph (master with compressor and child
+// buses) with buffered playback, sprite regions, loops, and automated gain fades;
+// SFX adds priority voice stealing and 3D/positional playback through WebAudio
+// PannerNode when the host implements SpatialHost (HostJS does).
 package audio

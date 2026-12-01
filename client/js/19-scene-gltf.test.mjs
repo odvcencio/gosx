@@ -483,6 +483,7 @@ test("multi-buffer accessors honor buffer indices, interleaving, sparse views, a
       regular: Array.from(gltfReadAccessor(__multiDoc, 0, __multiBuffers)),
       interleaved: Array.from(gltfReadAccessor(__multiDoc, 1, __multiBuffers)),
       indices: Array.from(gltfReadAccessor(__multiDoc, 2, __multiBuffers)),
+      vertexIndices: Array.from(scene.objects[0].vertices.indices || []),
       sparse: Array.from(sparse),
       positions: Array.from(scene.objects[0].vertices.positions),
       normals: Array.from(scene.objects[0].vertices.normals),
@@ -498,7 +499,8 @@ test("multi-buffer accessors honor buffer indices, interleaving, sparse views, a
   assert.deepEqual(result.interleaved, [0, 0, 1, 0, 0, 1, 0, 0, 1]);
   assert.deepEqual(result.indices, [2, 1, 0]);
   assert.deepEqual(result.sparse, [0, 0, 0, 0, 0, 0, 9, 8, 7]);
-  assert.deepEqual(result.positions, [0, 1, 0, 1, 0, 0, 0, 0, 0]);
+  assert.deepEqual(result.vertexIndices, [2, 1, 0]);
+  assert.deepEqual(result.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
   assert.deepEqual(result.normals, [0, 0, 1, 0, 0, 1, 0, 0, 1]);
   assert.deepEqual(result.animationTimes, [0, 1]);
   assert.deepEqual(result.animationValues, [0, 0, 0, 1, 0, 0]);
@@ -1683,6 +1685,7 @@ test("KHR_mesh_quantization decodes positions through the node scale", () => {
     var object = scene.objects[0];
     ({
       count: object.vertices.count,
+      indices: Array.from(object.vertices.indices || []),
       positions: Array.from(object.vertices.positions),
       normals: Array.from(object.vertices.normals),
       uvs: Array.from(object.vertices.uvs),
@@ -1691,15 +1694,17 @@ test("KHR_mesh_quantization decodes positions through the node scale", () => {
   `));
 
   assert.equal(result.objects, 1);
-  assert.equal(result.count, 6);
+  assert.equal(result.count, 4);
+  assert.equal(result.indices.length, 6);
   // The quad corners must land on the world coordinates the lattice stands for.
   const wanted = [
     [0, 0, 0], [0, 0, 2], [2, 0, 0],
     [2, 0, 0], [0, 0, 2], [2, 0, 2],
   ];
   for (let i = 0; i < wanted.length; i++) {
+    const vIdx = result.indices[i];
     for (let axis = 0; axis < 3; axis++) {
-      const got = result.positions[i * 3 + axis];
+      const got = result.positions[vIdx * 3 + axis];
       assert.ok(
         Math.abs(got - wanted[i][axis]) < 1e-4,
         `corner ${i} axis ${axis} decoded ${got}, want ${wanted[i][axis]}`,
@@ -1755,7 +1760,7 @@ test("a normalized integer normal accessor comes back at unit length", () => {
 
 // --- EXT_mesh_gpu_instancing -----------------------------------------------
 
-test("EXT_mesh_gpu_instancing draws one object per instance", () => {
+test("EXT_mesh_gpu_instancing batches static rigid instances into an instanced mesh entry", () => {
   const { context } = createLoaderContext();
   const result = plain(call(context, `
     // 3 positions, then 3 instance translations, then 3 indices.
@@ -1780,19 +1785,26 @@ test("EXT_mesh_gpu_instancing draws one object per instance", () => {
       scenes: [{ nodes: [0] }]
     };
     var scene = gltfExtractScene(doc, buffer);
+    var mats = scene.objects[0] && scene.objects[0].instanceMatrices;
     ({
       objects: scene.objects.length,
-      ids: scene.objects.map(function(o) { return o.id; }),
-      wireframe: scene.objects.map(function(o) { return o.wireframe; }),
-      firstCorners: scene.objects.map(function(o) {
-        return [o.vertices.positions[0], o.vertices.positions[1], o.vertices.positions[2]];
-      })
+      instancedCount: (scene.instancedMeshes || []).length,
+      instanceCount: scene.objects[0] && scene.objects[0].instanceCount,
+      id: scene.objects[0] && scene.objects[0].id,
+      wireframe: scene.objects[0] && scene.objects[0].wireframe,
+      translations: mats ? [
+        [mats[12], mats[13], mats[14]],
+        [mats[16 + 12], mats[16 + 13], mats[16 + 14]],
+        [mats[32 + 12], mats[32 + 13], mats[32 + 14]]
+      ] : []
     });
   `));
-  assert.equal(result.objects, 3, "three instance translations must draw three objects");
-  assert.deepEqual(result.wireframe, [false, false, false], "untextured imported triangles stay solid");
-  assert.deepEqual(result.ids, ["tri-prim-0-inst-0", "tri-prim-0-inst-1", "tri-prim-0-inst-2"]);
-  assert.deepEqual(result.firstCorners, [[0, 0, 0], [10, 0, 0], [0, 0, 10]]);
+  assert.equal(result.objects, 1, "three instance translations batch into one instanced object");
+  assert.equal(result.instancedCount, 1);
+  assert.equal(result.instanceCount, 3);
+  assert.equal(result.wireframe, false, "untextured imported triangles stay solid");
+  assert.equal(result.id, "tri-prim-0");
+  assert.deepEqual(result.translations, [[0, 0, 0], [10, 0, 0], [0, 0, 10]]);
 });
 
 test("a node without EXT_mesh_gpu_instancing keeps its single object id", () => {

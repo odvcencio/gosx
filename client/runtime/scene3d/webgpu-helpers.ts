@@ -32,9 +32,35 @@
 
   // Environment.LightModel "physical": light and environment colours decode from sRGB to linear.
   function wgpuLightChannel(c: number, physical: boolean) { return !physical ? c : c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
-  function wgpuIBLStatus(s: any) { var r = s && s.uniformState && s.uniformState.iblResources; return r && r.diagnostics || null; } function wgpuTextureReadiness(cache: any) { var pending = 0, failed = 0; for (var record of cache.values()) { if (record && record.failed) failed++; else if (record && record.pending) pending++; } return { pending: pending, failed: failed }; }
+  function wgpuIBLStatus(s: any) { const state = s?.uniformState, global = state?.iblResources?.diagnostics, probes = state?.localProbes?.diagnostics; return probes ? { ...global, probes } : global || null; }
+  function wgpuTextureReadiness(cache: any) {
+    let pending = 0, failed = 0, refinements = 0;
+    for (const record of cache.values()) {
+      if (record?.failed || record?.refinementFailed) failed++;
+      else if (record?.pending) { pending++; if (record.refining) refinements++; }
+    }
+    return refinements ? { pending, failed, refinements } : { pending, failed };
+  }
   function wgpuBundlePhysicalLights(bundle: any) { return wgpuPhysicalLights(bundle && bundle.environment); }
   function wgpuPhysicalLights(environment: any) { return Boolean(environment && String(environment.lightModel || "").trim().toLowerCase() === "physical"); }
+  function wgpuRetainFloatUpload(data: Float32Array) {
+    return { data, words: new Uint32Array(data.buffer, data.byteOffset, data.length), uploaded: new Uint32Array(data.length), written: 0, revision: 0 };
+  }
+
+  function wgpuWriteChangedFloats(device: any, buffer: any, state: ReturnType<typeof wgpuRetainFloatUpload>, length = state.data.length) {
+    // Compare the bits so packed integer uniforms, signed zero and NaN
+    // payloads have the same identity as the bytes sent to the GPU.
+    const { words, uploaded, written } = state;
+    let first = 0;
+    while (first < length && first < written && words[first] === uploaded[first]) first++;
+    if (first === length) return;
+    let end = length;
+    while (end > first && end <= written && words[end - 1] === uploaded[end - 1]) end--;
+    device.queue.writeBuffer(buffer, first * 4, state.data, first, end - first);
+    uploaded.set(words.subarray(first, end), first);
+    state.written = Math.max(written, end); state.revision++;
+  }
+
   function destroyGPUTimingResources(timing) {
     if (!timing || timing === false) return;
     destroyRendererGPUResource(timing.querySet);
@@ -141,7 +167,7 @@
     }
     if (typeof value === "string") {
       var trimmed = value.trim();
-      if (trimmed.indexOf("gosx:") === 0 || trimmed.indexOf("water:") === 0) return trimmed;
+      if (trimmed.indexOf("gosx:") === 0 || trimmed.indexOf("water:") === 0 || trimmed.indexOf("elio:") === 0) return trimmed;
     }
     return "";
   }
@@ -152,8 +178,8 @@
     if (!trimmed) return null;
     var parts = trimmed.split(":").filter(function(part) { return part !== ""; });
     if (parts[0] === "gosx") parts.shift();
-    if (parts[0] !== "water" || parts.length < 3) return null;
-    return { kind: "water", id: parts[1], slot: parts.slice(2).join(":") };
+    if ((parts[0] !== "water" && parts[0] !== "elio") || parts.length < 3) return null;
+    return { kind: parts[0], id: parts[1], slot: parts.slice(2).join(":") };
   }
 
   function wgpuSceneSelenaTextureURL(material, texture, index) {
@@ -1320,8 +1346,8 @@
   }
 
   function sceneSelenaLiveTextureView(selenaState: any, material, texture) {
-    var resolved = sceneSelenaWaterSystem(selenaState, sceneSelenaResourceRef(material, texture));
-    if (!resolved || !resolved.system) return null;
+    var ref = sceneSelenaResourceRef(material, texture), parsed = sceneSelenaParseResourceRef(ref), elio = parsed && parsed.kind === "elio" ? selenaState?.elioExports?.[parsed.id]?.[parsed.slot] : null;
+    if (elio) return elio.view || null; var resolved = sceneSelenaWaterSystem(selenaState, ref); if (!resolved || !resolved.system) return null;
     switch (resolved.slot) {
     case "state":
     case "waterState":
@@ -1351,8 +1377,8 @@
   }
 
   function sceneSelenaLiveBuffer(selenaState: any, material, bufferDescriptor) {
-    var resolved = sceneSelenaWaterSystem(selenaState, sceneSelenaResourceRef(material, bufferDescriptor));
-    if (!resolved || !resolved.system) return null;
+    var ref = sceneSelenaResourceRef(material, bufferDescriptor), parsed = sceneSelenaParseResourceRef(ref), elio = parsed && parsed.kind === "elio" ? selenaState?.elioExports?.[parsed.id]?.[parsed.slot] : null;
+    if (elio) return elio.buffer || null; var resolved = sceneSelenaWaterSystem(selenaState, ref); if (!resolved || !resolved.system) return null;
     switch (resolved.slot) {
     case "state":
     case "waterState":

@@ -11,5 +11,6 @@
 //	p.WaitFor("ready", `document.documentElement.dataset.engine === "ready"`, 40*time.Second)
 //
 // It is test infrastructure, not part of the GoSX runtime or its browser
-// assets. Product, visual and performance launchers use package perf.
+// assets. Visual and headless performance launchers share Start and the GPU
+// flag helpers here.
 package browsertest

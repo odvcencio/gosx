@@ -130,8 +130,12 @@ type legacyPreload struct {
 	WaterSystems                           []legacyRecord
 	Animations                             []json.RawMessage
 	Environment                            struct {
-		EnvMap string
-		IBL    struct{ Radiance, Irradiance, BRDFLUT legacyTexture }
+		EnvMap            string
+		ClusteredLighting bool
+		IBL               struct{ Radiance, Irradiance, BRDFLUT legacyTexture }
+		Probes            []struct {
+			IBL struct{ Radiance, Irradiance, BRDFLUT legacyTexture }
+		}
 	}
 }
 

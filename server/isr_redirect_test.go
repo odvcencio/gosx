@@ -100,11 +100,14 @@ func TestISRTrailingSlashBypassesRenderOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeISRManifest(t, root, isrManifest{Routes: []isrRoute{{Path: "/notes", File: "notes/index.html"}}})
-	for _, tc := range []struct{ name, method, header, value string }{
-		{"cookie", "GET", "Cookie", "session=visitor"},
-		{"authorization", "GET", "Authorization", "Bearer visitor"},
-		{"head", "HEAD", "Cookie", "session=visitor"},
-		{"revalidation", "GET", isrBypassHeader, "1"},
+	for _, tc := range []struct {
+		name, method, header, value string
+		bypass                      bool
+	}{
+		{"cookie", "GET", "Cookie", "session=visitor", false},
+		{"authorization", "GET", "Authorization", "Bearer visitor", false},
+		{"head", "HEAD", "Cookie", "session=visitor", false},
+		{"revalidation", "GET", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := New()
@@ -121,7 +124,12 @@ func TestISRTrailingSlashBypassesRenderOrigin(t *testing.T) {
 			handler := app.Build()
 			req := httptest.NewRequest(tc.method, "/notes/?q=kept", nil)
 			req.Header.Set("Accept", "text/html")
-			req.Header.Set(tc.header, tc.value)
+			if tc.header != "" {
+				req.Header.Set(tc.header, tc.value)
+			}
+			if tc.bypass {
+				req = req.WithContext(withISRBypass(req.Context()))
+			}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 			if w.Code != 200 || w.Header().Get("X-GoSX-ISR") != "" || w.Header().Get("Location") != "" {
@@ -134,7 +142,12 @@ func TestISRTrailingSlashBypassesRenderOrigin(t *testing.T) {
 				t.Fatalf("middleware calls=%d original path=%q", calls, req.URL.Path)
 			}
 			unknown := httptest.NewRequest("GET", "/notes/unknown/", nil)
-			unknown.Header.Set(tc.header, tc.value)
+			if tc.header != "" {
+				unknown.Header.Set(tc.header, tc.value)
+			}
+			if tc.bypass {
+				unknown = unknown.WithContext(withISRBypass(unknown.Context()))
+			}
 			w = httptest.NewRecorder()
 			handler.ServeHTTP(w, unknown)
 			if w.Code != 404 {

@@ -54,6 +54,7 @@ type SurfaceReport struct {
 	Lights               int      `json:"lights"`
 	Animations           int      `json:"animations"`
 	PostEffects          int      `json:"postEffects"`
+	ComputeGraphs        int      `json:"computeGraphs,omitempty"`
 	EstimatedDrawCalls   int      `json:"estimatedDrawCalls"`
 	EstimatedUploadCount int      `json:"estimatedUploadCount"`
 }
@@ -153,7 +154,7 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 	references := newAssetReferenceIndex()
 	addAsset := func(src, id, docPath string) {
 		src = strings.TrimSpace(src)
-		if src == "" || strings.HasPrefix(src, "var(") {
+		if src == "" || strings.HasPrefix(src, "var(") || strings.HasPrefix(src, "gosx:") {
 			return
 		}
 		references.add(src, id, docPath)
@@ -189,33 +190,52 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 			addFeature("material.customGLSL")
 			report.Assets.Shaders++
 		}
+		if texCount := inspectShaderLayoutAssets(object.ShaderLayout, object.ID, docPath, addAsset, addFeature); texCount > 0 {
+			report.Assets.Textures += texCount
+			report.Memory.TextureBytes += int64(texCount) * defaultTextureBytes
+		}
 	}
 	for index, model := range doc.Models {
+		docPath := fmt.Sprintf("models[%d]", index)
 		report.Assets.Models++
-		addAsset(model.Src, model.ID, fmt.Sprintf("models[%d].src", index))
+		addAsset(model.Src, model.ID, docPath+".src")
 		addFeature("geometry.model")
 		if strings.EqualFold(filepath.Ext(stripQuery(model.Src)), ".glb") {
 			addFeature("asset.glb")
 		} else if strings.EqualFold(filepath.Ext(stripQuery(model.Src)), ".gltf") {
 			addFeature("asset.gltf")
 		}
+		if texCount := inspectShaderLayoutAssets(model.ShaderLayout, model.ID, docPath, addAsset, addFeature); texCount > 0 {
+			report.Assets.Textures += texCount
+			report.Memory.TextureBytes += int64(texCount) * defaultTextureBytes
+		}
 	}
 	for _, points := range doc.Points {
 		addFeature("geometry.points")
 		report.Memory.PointBytes += int64(maxInt(points.Count, positionsCount(points.Positions))) * 32
 	}
-	for _, mesh := range doc.InstancedMeshes {
+	for index, mesh := range doc.InstancedMeshes {
+		docPath := fmt.Sprintf("instancedMeshes[%d]", index)
 		kind := normalizeKind(mesh.Kind, "instanced")
 		addFeature("geometry.instancedMesh")
 		addFeature("geometry." + kind)
 		report.Memory.GeometryBytes += primitiveGeometryBytes(kind, mesh.Segments, mesh.RadialSegments, mesh.TubularSegments)
 		report.Memory.InstanceBytes += int64(maxInt(mesh.Count, len(mesh.Transforms)/16)) * 64
+		if texCount := inspectShaderLayoutAssets(mesh.ShaderLayout, mesh.ID, docPath, addAsset, addFeature); texCount > 0 {
+			report.Assets.Textures += texCount
+			report.Memory.TextureBytes += int64(texCount) * defaultTextureBytes
+		}
 	}
 	for index, mesh := range doc.InstancedGLBMeshes {
+		docPath := fmt.Sprintf("instancedGLBMeshes[%d]", index)
 		addFeature("geometry.instancedGLBMesh")
 		report.Assets.Models++
 		report.Memory.InstanceBytes += int64(len(mesh.Instances)) * 64
-		addAsset(mesh.Src, mesh.ID, fmt.Sprintf("instancedGLBMeshes[%d].src", index))
+		addAsset(mesh.Src, mesh.ID, docPath+".src")
+		if texCount := inspectShaderLayoutAssets(mesh.ShaderLayout, mesh.ID, docPath, addAsset, addFeature); texCount > 0 {
+			report.Assets.Textures += texCount
+			report.Memory.TextureBytes += int64(texCount) * defaultTextureBytes
+		}
 	}
 	for _, particles := range doc.ComputeParticles {
 		addFeature("particles.compute")
@@ -285,6 +305,53 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 			pixels = 1280 * 720
 		}
 		report.Memory.PostFXBytes = int64(pixels) * 16
+	}
+	if strings.TrimSpace(doc.Environment.EnvMap) != "" {
+		report.Assets.EnvironmentMaps++
+		addAsset(doc.Environment.EnvMap, "environment", "environment.envMap")
+		addFeature("environment.envMap")
+	}
+	if !doc.Environment.IBL.IsZero() {
+		report.Assets.EnvironmentMaps++
+		addFeature("environment.ibl")
+		addAsset(doc.Environment.IBL.Radiance.URI, "environment", "environment.ibl.radiance.uri")
+		addAsset(doc.Environment.IBL.Irradiance.URI, "environment", "environment.ibl.irradiance.uri")
+		addAsset(doc.Environment.IBL.BRDFLUT.URI, "environment", "environment.ibl.brdfLUT.uri")
+	}
+	for i, probe := range doc.Environment.Probes {
+		addFeature("environment.probe")
+		if !probe.IBL.IsZero() {
+			report.Assets.EnvironmentMaps++
+			prefix := fmt.Sprintf("environment.probes[%d].ibl", i)
+			addAsset(probe.IBL.Radiance.URI, probe.ID, prefix+".radiance.uri")
+			addAsset(probe.IBL.Irradiance.URI, probe.ID, prefix+".irradiance.uri")
+			addAsset(probe.IBL.BRDFLUT.URI, probe.ID, prefix+".brdfLUT.uri")
+		}
+	}
+	if doc.Environment.ClusteredLighting {
+		addFeature("environment.clusteredLighting")
+	}
+	if doc.Environment.Sky != nil {
+		addFeature("environment.sky")
+	}
+	if doc.Environment.Ocean != nil {
+		addFeature("environment.ocean")
+	}
+	if doc.Environment.Haze != nil {
+		addFeature("environment.haze")
+	}
+	if doc.Environment.Terrain != nil {
+		addFeature("environment.terrain")
+	}
+	if doc.Environment.AutoExposure != nil {
+		addFeature("environment.autoExposure")
+	}
+	if len(doc.Environment.Crowds) > 0 {
+		addFeature("environment.crowds")
+	}
+	for range doc.ComputeGraphs {
+		addFeature("compute.graph")
+		report.Assets.Shaders++
 	}
 
 	report.Assets.Textures += materialAssetTextureCount(doc.Objects)
@@ -370,6 +437,7 @@ func surfaceReport(path string, doc sceneschema.Document) SurfaceReport {
 		Lights:             len(doc.Lights),
 		Animations:         len(doc.Animations),
 		PostEffects:        len(doc.PostEffects),
+		ComputeGraphs:      len(doc.ComputeGraphs),
 		EstimatedDrawCalls: drawCalls,
 	}
 }
@@ -503,12 +571,70 @@ func materialAssetTextureCount(objects []scene.ObjectIR) int {
 }
 
 func addMaterialFeatures(add func(string), values ...string) {
-	names := []string{"material.textureMap", "material.normalMap", "material.roughnessMap", "material.metalnessMap", "material.emissiveMap"}
+	names := []string{"material.textureMap", "material.normalMap", "material.roughnessMap", "material.metalnessMap", "material.emissiveMap", "material.thicknessMap"}
 	for i, value := range values {
-		if strings.TrimSpace(value) != "" {
+		if i < len(names) && strings.TrimSpace(value) != "" {
 			add(names[i])
 		}
 	}
+}
+
+func inspectShaderLayoutAssets(layout map[string]any, ownerID, docPath string, addAsset func(src, id, docPath string), addFeature func(string)) int {
+	if len(layout) == 0 {
+		return 0
+	}
+	raw, ok := layout["surfaceTextures"]
+	if !ok || raw == nil {
+		return 0
+	}
+	seen := map[string]bool{}
+	inspectEntry := func(index int, entry map[string]any) {
+		if len(entry) == 0 {
+			return
+		}
+		stringVal := func(keys ...string) string {
+			for _, k := range keys {
+				if v, ok := entry[k].(string); ok && strings.TrimSpace(v) != "" {
+					return strings.TrimSpace(v)
+				}
+			}
+			return ""
+		}
+		uri := stringVal("uri", "URI")
+		previewURI := stringVal("previewURI", "PreviewURI")
+		refinementURI := stringVal("refinementURI", "RefinementURI")
+		entryPath := fmt.Sprintf("%s.shaderLayout.surfaceTextures[%d]", docPath, index)
+		for _, field := range []struct {
+			suffix string
+			val    string
+		}{
+			{".uri", uri},
+			{".previewURI", previewURI},
+			{".refinementURI", refinementURI},
+		} {
+			if field.val == "" {
+				continue
+			}
+			addAsset(field.val, ownerID, entryPath+field.suffix)
+			seen[field.val] = true
+		}
+		if previewURI != "" && refinementURI != "" {
+			addFeature("material.mipStreaming")
+		}
+	}
+	switch entries := raw.(type) {
+	case []map[string]any:
+		for i, entry := range entries {
+			inspectEntry(i, entry)
+		}
+	case []any:
+		for i, item := range entries {
+			if entry, ok := item.(map[string]any); ok {
+				inspectEntry(i, entry)
+			}
+		}
+	}
+	return len(seen)
 }
 
 func htmlTextureBytes(width, height int) int64 {

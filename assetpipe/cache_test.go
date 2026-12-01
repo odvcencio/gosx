@@ -1,0 +1,224 @@
+package assetpipe
+
+import (
+	"bytes"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestExecuteIncrementalCacheHitsAndInvalidation(t *testing.T) {
+	dir := t.TempDir()
+	cacheDir := t.TempDir()
+	outDir := t.TempDir()
+
+	pngBytes := writeTestPNG(t, 64, 64, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: uint8(x * 4), G: uint8(y * 4), B: 120, A: 255}
+	})
+	mustWriteBytes(t, filepath.Join(dir, "tex", "albedo.png"), pngBytes)
+	mustWriteBytes(t, filepath.Join(dir, "env", "sky.hdr"), writeTestHDR(t, 16, 8, 1, 0.8, 0.5))
+	mustWriteBytes(t, filepath.Join(dir, "models", "grid.glb"), buildGridGLB(t, 12))
+
+	report, err := Plan([]string{dir}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := ExecuteOptions{
+		Root:      dir,
+		OutputDir: outDir,
+		CacheDir:  cacheDir,
+		IBL:       IBLOptions{CubeSize: 8, Samples: 4, IrradianceSize: 4, BRDFLUTSize: 8, BRDFSamples: 8},
+		LOD:       LODOptions{Ratios: []float64{0.5}},
+		Texture:   TextureOptions{BlockQuality: "fast"},
+	}
+
+	// First run: cold cache misses.
+	firstExec, firstReport, err := Execute(report, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstReport.Totals.Executed == 0 || firstReport.Totals.Cached != 0 {
+		t.Fatalf("first run totals unexpected: %+v", firstReport.Totals)
+	}
+	for _, res := range firstReport.Results {
+		if res.Status == StatusExecuted && res.Metrics["cache"] != "miss" {
+			t.Errorf("%s %s first run cache metric = %q, want miss", res.Path, res.Action, res.Metrics["cache"])
+		}
+	}
+
+	// Verify meshopt-compress executed as part of Execute.
+	gridAsset := findAsset(t, firstExec, "models/grid.glb")
+	var meshoptBuilt bool
+	for _, v := range gridAsset.Variants {
+		if v.SourceAction == "meshopt-compress" && v.Exists() {
+			meshoptBuilt = true
+			if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(v.URI))); err != nil {
+				t.Fatalf("meshopt output missing: %v", err)
+			}
+		}
+	}
+	if !meshoptBuilt {
+		t.Fatal("meshopt-compress did not produce a built variant in Execute")
+	}
+
+	// Second run: same inputs and options -> every executed action hits cache.
+	_, secondReport, err := Execute(report, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondReport.Totals.Cached != secondReport.Totals.Executed || secondReport.Totals.Executed != firstReport.Totals.Executed {
+		t.Fatalf("second run totals = %+v, want all %d executed actions cached", secondReport.Totals, firstReport.Totals.Executed)
+	}
+
+	// Delete an output file and re-run: cache must restore it cleanly.
+	texOut := filepath.Join(outDir, "tex", "albedo.high.bc7-rgba-unorm-srgb.ktx2")
+	origBytes, err := os.ReadFile(texOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(texOut); err != nil {
+		t.Fatal(err)
+	}
+	_, restoreReport, err := Execute(report, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restoreReport.Totals.Cached != firstReport.Totals.Executed {
+		t.Fatalf("restore run cached=%d, want %d", restoreReport.Totals.Cached, firstReport.Totals.Executed)
+	}
+	restoredBytes, err := os.ReadFile(texOut)
+	if err != nil || !bytes.Equal(origBytes, restoredBytes) {
+		t.Fatalf("restored output mismatch (err=%v)", err)
+	}
+
+	// Change a texture option -> texture-transcode-ktx2 must miss and re-bake, while IBL/LOD/meshopt stay cached.
+	optsChanged := opts
+	optsChanged.Texture.NoSupercompress = true
+	_, optReport, err := Execute(report, optsChanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, res := range optReport.Results {
+		if res.Action == "texture-transcode-ktx2" && res.Metrics["cache"] != "miss" {
+			t.Errorf("texture-transcode-ktx2 should miss after option change, got %+v", res.Metrics)
+		}
+		if res.Action == "prefilter-ibl-ggx" && res.Metrics["cache"] != "hit" {
+			t.Errorf("prefilter-ibl-ggx should remain cached, got %+v", res.Metrics)
+		}
+	}
+
+	// Change source content -> texture-transcode-ktx2 must miss.
+	pngChanged := writeTestPNG(t, 64, 64, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: uint8(x * 3), G: uint8(y * 2), B: 50, A: 255}
+	})
+	mustWriteBytes(t, filepath.Join(dir, "tex", "albedo.png"), pngChanged)
+	_, srcReport, err := Execute(report, optsChanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, res := range srcReport.Results {
+		if res.Action == "texture-transcode-ktx2" && res.Metrics["cache"] != "miss" {
+			t.Errorf("texture-transcode-ktx2 should miss after source change, got %+v", res.Metrics)
+		}
+	}
+
+	// NoCache disables cache reads.
+	noCacheOpts := opts
+	noCacheOpts.NoCache = true
+	_, noCacheReport, err := Execute(report, noCacheOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noCacheReport.Totals.Cached != 0 {
+		t.Fatalf("NoCache run reported cached=%d, want 0", noCacheReport.Totals.Cached)
+	}
+}
+
+func TestBuildModelsIncrementalCacheRestoresCleanOutputDir(t *testing.T) {
+	src := t.TempDir()
+	cacheDir := t.TempDir()
+	out1 := t.TempDir()
+	out2 := t.TempDir()
+
+	writeSphere(t, src, "hero.glb", sphereFixture{rings: 12, segments: 16})
+	opts := BuildOptions{
+		Inputs:    []string{src},
+		OutputDir: out1,
+		LODRatios: []float64{0.5},
+		Meshopt:   true,
+		CacheDir:  cacheDir,
+	}
+	m1, err := BuildModels(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Build into a completely fresh output directory sharing the same CacheDir.
+	opts.OutputDir = out2
+	m2, err := BuildModels(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m1.Models) != 1 || len(m2.Models) != 1 || m1.Models[0].Bytes != m2.Models[0].Bytes {
+		t.Fatalf("cached model differs: %+v vs %+v", m1.Models, m2.Models)
+	}
+	for _, lod := range m2.Models[0].LODs {
+		b1, err := os.ReadFile(filepath.Join(out1, lod.URI))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b2, err := os.ReadFile(filepath.Join(out2, lod.URI))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(b1, b2) {
+			t.Fatalf("LOD %s differed between cold and cached output", lod.URI)
+		}
+	}
+	for _, tex := range m2.Models[0].Textures {
+		for _, v := range tex.Variants {
+			if _, err := os.Stat(filepath.Join(out2, v.URI)); err != nil {
+				t.Fatalf("cached texture %s missing from out2: %v", v.URI, err)
+			}
+		}
+	}
+}
+
+func TestPlanDetectsMorphTargetsInSkinManifest(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteBytes(t, filepath.Join(dir, "models", "face.glb"), buildTestGLB(t, map[string]any{
+		"asset": map[string]any{"version": "2.0"},
+		"meshes": []map[string]any{{
+			"primitives": []map[string]any{{
+				"attributes": map[string]any{"POSITION": 0},
+				"targets": []map[string]any{
+					{"POSITION": 1},
+					{"POSITION": 2},
+				},
+			}},
+		}},
+		"nodes": []map[string]any{{"mesh": 0}},
+	}))
+
+	report, err := Plan([]string{dir}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	face := findAsset(t, report, "models/face.glb")
+	if face.GLTF == nil || face.GLTF.MorphTargets != 2 {
+		t.Fatalf("GLTFInfo.MorphTargets = %+v, want 2", face.GLTF)
+	}
+	si, ok := report.SkinManifest["models/face.glb"]
+	if !ok {
+		t.Fatalf("expected models/face.glb in SkinManifest: %v", report.SkinManifest)
+	}
+	if si.Skinned || !si.MorphTargets {
+		t.Fatalf("SkinInfo = %+v, want Skinned=false MorphTargets=true", si)
+	}
+	if !strings.Contains(SupportedActions()[0], "build") {
+		t.Fatalf("unexpected SupportedActions: %v", SupportedActions())
+	}
+}

@@ -327,18 +327,18 @@
 
   var sceneParticleForceBuiltins = { gravity: 0, wind: 1, turbulence: 2, orbit: 3, drag: 4, radial: 5, eject: 5, outward: 5 };
   var sceneParticleForceAliases = Object.create(null);
-  var sceneParticleForceHandlers = Object.create(null);
+  var sceneParticleForceHandlers: Record<string, any> = Object.create(null);
   var sceneParticleForceRegistryVersion = 0;
 
-  function sceneParticleForceKindKey(value) {
+  function sceneParticleForceKindKey(value: any) {
     var key = typeof value === "string" ? value.trim().toLowerCase() : "";
     return key && /^[a-z][a-z0-9_-]*$/.test(key) ? key : "";
   }
 
-  function sceneParticleForceKindCode(kind) {
+  function sceneParticleForceKindCode(kind: any) {
     var key = sceneParticleForceKindKey(kind);
     if (Object.prototype.hasOwnProperty.call(sceneParticleForceBuiltins, key)) {
-      return sceneParticleForceBuiltins[key];
+      return (sceneParticleForceBuiltins as Record<string, number>)[key];
     }
     if (Object.prototype.hasOwnProperty.call(sceneParticleForceAliases, key)) {
       return sceneParticleForceAliases[key];
@@ -346,7 +346,7 @@
     return 0;
   }
 
-  function registerSceneParticleForceKind(kind, targetKind) {
+  function registerSceneParticleForceKind(kind: any, targetKind: any) {
     var key = sceneParticleForceKindKey(kind);
     var target = sceneParticleForceKindKey(targetKind);
     if (!key) {
@@ -354,7 +354,7 @@
     }
     var code;
     if (Object.prototype.hasOwnProperty.call(sceneParticleForceBuiltins, target)) {
-      code = sceneParticleForceBuiltins[target];
+      code = (sceneParticleForceBuiltins as Record<string, number>)[target];
     } else if (Object.prototype.hasOwnProperty.call(sceneParticleForceAliases, target)) {
       code = sceneParticleForceAliases[target];
     } else {
@@ -365,7 +365,7 @@
     return true;
   }
 
-  function registerSceneParticleForce(kind, force) {
+  function registerSceneParticleForce(kind: any, force: any) {
     var key = sceneParticleForceKindKey(kind);
     if (!key) {
       return false;
@@ -396,7 +396,7 @@
     return false;
   }
 
-  function unregisterSceneParticleForce(kind) {
+  function unregisterSceneParticleForce(kind: any) {
     var key = sceneParticleForceKindKey(kind);
     var removed = false;
     if (Object.prototype.hasOwnProperty.call(sceneParticleForceAliases, key)) {
@@ -427,12 +427,12 @@
     });
   }
 
-  function sceneParticleForceHandler(kind) {
+  function sceneParticleForceHandler(kind: any) {
     var key = sceneParticleForceKindKey(kind);
     return key && sceneParticleForceHandlers[key] || null;
   }
 
-  function sceneApplyParticleForceHandler(handler, context) {
+  function sceneApplyParticleForceHandler(handler: any, context: any) {
     var result = handler(context);
     if (!result) {
       return context.velocity;
@@ -458,12 +458,12 @@
 
   // --- SimParams Upload Helper ---
 
-  function sceneComputeUploadSimParams(device, buffer, entry, deltaTime, totalTime) {
+  function sceneComputeUploadSimParams(device: any, buffer: any, entry: any, deltaTime: any, totalTime: any) {
     var emitter = entry.emitter || {};
     var material = entry.material || {};
     var forces = entry.forces || [];
 
-    var kindMap = { point: 0, sphere: 1, disc: 2, spiral: 3 };
+    var kindMap: Record<string, number> = { point: 0, sphere: 1, disc: 2, spiral: 3 };
     var emitterKind = kindMap[emitter.kind] || 0;
 
     var colorStart = sceneColorRGBA(material.color || "#ffffff", [1, 1, 1, 1]);
@@ -817,7 +817,7 @@
 
         sceneComputeUploadSimParams(device, paramsBuffer, entry, deltaTime, totalTime);
 
-        var pass = encoder.beginComputePass();
+        var pass = encoder.beginComputePass({ label: "gosx-compute-particles" });
         pass.setPipeline(computePipeline);
         pass.setBindGroup(0, bindGroup);
         pass.dispatchWorkgroups(Math.ceil(count / 64));
@@ -1429,7 +1429,7 @@
   // _sceneFingerprintView exposes the raw bits of the float data as u32 without
   // copying when the source is a Float32Array. A plain Array falls back to a
   // reused scratch buffer, so the walk still allocates nothing per frame.
-  function _sceneFingerprintView(transforms, limit) {
+  function _sceneFingerprintView(transforms: any, limit: any) {
     if (transforms instanceof Float32Array) {
       return new Uint32Array(transforms.buffer, transforms.byteOffset, Math.min(limit, transforms.length));
     }
@@ -1444,7 +1444,7 @@
   // scenePlaneFingerprint folds the six frustum planes the same way. The cull
   // dispatch may be skipped only when BOTH the transforms and the planes
   // repeat, because a moving camera changes the survivor set on its own.
-  function scenePlaneFingerprint(planes) {
+  function scenePlaneFingerprint(planes: any) {
     if (!planes || planes.length < 6) return "";
     var out = "";
     for (var p = 0; p < 6; p++) {
@@ -1463,7 +1463,7 @@
   var _cullUniformF = new Float32Array(_cullUniformBytes);
   var _cullUniformU = new Uint32Array(_cullUniformBytes);
 
-  function createSceneInstancedCullSystem(device, mesh, options) {
+  function createSceneInstancedCullSystem(device: any, mesh: any, options: any) {
     var createOptions = options || {};
     // Validate and extract cull parameters from the mesh entry.
     var authoredWGSL = (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) ? mesh.cullKernelWGSL : null;
@@ -1496,13 +1496,14 @@
 
     var disposed = false;
     var ready = false;
-    var computePipeline = null;
-    var bindGroup = null;
+    var computePipeline: any = null;
+    var bindGroup: any = null;
+    var boundRecordBytes = 0;
     // Static-scene skip state. uploadedOnce guards the very first frame: the
     // input buffer holds nothing until one upload lands, so no skip may happen
     // before it.
     var uploadedOnce = false;
-    var lastTransformFingerprint = null;
+    var lastTransformFingerprint: any = null;
     var lastPlaneKey = "";
     var lastUniformVertexCount = -1;
     var lastUniformRadius = -1;
@@ -1553,18 +1554,22 @@
     });
     var pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
 
-    function markReady(pipeline) {
+    function ensureBindGroup(liveCount: any) {
+      var liveBytes = Math.max(1, Math.min(capacity, Math.floor(sceneNumber(liveCount, instanceCount || 1)))) * INSTANCED_CULL_RECORD_STRIDE;
+      if (bindGroup && boundRecordBytes === liveBytes) return;
+      boundRecordBytes = liveBytes;
+      bindGroup = device.createBindGroup({ layout: bindGroupLayout, entries: [
+        { binding: 0, resource: { buffer: cullUniformBuf, size: INSTANCED_CULL_UNIFORM_SIZE } },
+        { binding: 1, resource: { buffer: inputBuf, size: liveBytes } },
+        { binding: 2, resource: { buffer: outputBuf, size: liveBytes } },
+        { binding: 3, resource: { buffer: drawArgsBuf, size: 16 } },
+      ] });
+    }
+
+    function markReady(pipeline: any) {
       if (disposed) return;
       computePipeline = pipeline;
-      bindGroup = device.createBindGroup({
-        layout: bindGroupLayout,
-        entries: [
-          { binding: 0, resource: { buffer: cullUniformBuf, size: INSTANCED_CULL_UNIFORM_SIZE } },
-          { binding: 1, resource: { buffer: inputBuf,       size: bufBytes                    } },
-          { binding: 2, resource: { buffer: outputBuf,      size: bufBytes                    } },
-          { binding: 3, resource: { buffer: drawArgsBuf,    size: 16                          } },
-        ],
-      });
+      ensureBindGroup(instanceCount);
       ready = true;
     }
 
@@ -1580,8 +1585,8 @@
     device.createComputePipelineAsync({
       layout: pipelineLayout,
       compute: { module: cullModule, entryPoint: entryPoint },
-    }).then(function(pipeline) {
-      return sceneShaderModuleError([cullModule]).then(function(compileErr) {
+    }).then(function(pipeline: any) {
+      return sceneShaderModuleError([cullModule]).then(function(compileErr: any) {
         if (disposed) return;
         if (compileErr) {
           console.warn("[gosx] gpu-cull: kernel validation error for mesh '" + cullMeshID + "':", compileErr);
@@ -1591,8 +1596,8 @@
         }
         markReady(pipeline);
       });
-    }).catch(function(err) {
-      return sceneShaderModuleError([cullModule]).then(function(compileErr) {
+    }).catch(function(err: any) {
+      return sceneShaderModuleError([cullModule]).then(function(compileErr: any) {
         if (disposed) return;
         var reason = compileErr || err;
         console.warn("[gosx] gpu-cull: kernel pipeline rejected for mesh '" + cullMeshID + "':", reason);
@@ -1609,7 +1614,7 @@
       cullRadius: cullRadius,
       instanceCount: instanceCount,
       usesBuiltinKernel: usesBuiltinKernel,
-      lastSurvivors: null,  // null until first successful poll; then a number
+      lastSurvivors: null as any,  // null until first successful poll; then a number
       lastVertexCount: 0,
       // dispatchCount / skippedDispatchCount feed the renderer diagnostics so a
       // page can prove the static-scene skip fired.
@@ -1622,7 +1627,7 @@
       // pollSurvivors() can read it back on the CPU. Call once per encoder,
       // AFTER the compute dispatch (i.e. after update()). Zero overhead when
       // not called — the copy is only inserted when this method is invoked.
-      requestSurvivorReadback: function(encoder) {
+      requestSurvivorReadback: function(encoder: any) {
         if (!ready || disposed) return;
         encoder.copyBufferToBuffer(drawArgsBuf, 0, stagingBuf, 0, 16);
       },
@@ -1631,22 +1636,16 @@
       // survivor count. A mapping flag prevents overlapping mapAsync calls.
       // Returns without error if a map is already in flight.
       pollSurvivors: function() {
-        var self = this;
-        if (!ready || disposed || stagingMapping) return;
+        var self = this, copy = stagingBuf;
+        if (!ready || disposed || stagingMapping || !copy) return;
         stagingMapping = true;
-        stagingBuf.mapAsync(GPUMapMode.READ).then(function() {
-          if (disposed) { stagingMapping = false; return; }
+        copy.mapAsync(GPUMapMode.READ).then(function() {
+          if (disposed) { try { copy.unmap(); copy.destroy(); } catch (_e) {} stagingMapping = false; return; }
           try {
-            var arr = new Uint32Array(stagingBuf.getMappedRange(0, 16));
-            self.lastVertexCount = arr[0];
-            self.lastSurvivors   = arr[1];
-          } finally {
-            stagingBuf.unmap();
-            stagingMapping = false;
-          }
-        }).catch(function() {
-          stagingMapping = false;
-        });
+            var arr = new Uint32Array(copy.getMappedRange(0, 16));
+            self.lastVertexCount = arr[0]; self.lastSurvivors = arr[1];
+          } finally { copy.unmap(); stagingMapping = false; }
+        }).catch(function() { if (disposed) try { copy.destroy(); } catch (_e) {} stagingMapping = false; });
       },
 
       // update() is called once per frame, before the main pass.
@@ -1664,7 +1663,7 @@
       //   The built-in kernel scales per thread and ignores this. An authored
       //   kernel may ignore scale, so the uniform radius carries the bound.
       // Returns true when the dispatch was encoded, false when it was skipped.
-      update: function(device, encoder, planes, vertexCount, instanceRecords, instanceCount, options) {
+      update: function(device: any, encoder: any, planes: any, vertexCount: any, instanceRecords: any, instanceCount: any, options: any) {
         if (!ready) return false;
         var opts = options || {};
         var fingerprint = typeof opts.transformFingerprint === "string" ? opts.transformFingerprint : null;
@@ -1718,8 +1717,10 @@
         uu[27] = 0;
         device.queue.writeBuffer(cullUniformBuf, 0, _cullUniformBytes);
 
+        ensureBindGroup(instanceCount);
+
         // Dispatch the cull compute pass.
-        var pass = encoder.beginComputePass();
+        var pass = encoder.beginComputePass({ label: "gosx-instanced-cull" });
         pass.setPipeline(computePipeline);
         pass.setBindGroup(0, bindGroup);
         pass.dispatchWorkgroups(Math.ceil(Math.max(1, instanceCount) / 64));
@@ -1740,9 +1741,13 @@
         if (outputBuf)     outputBuf.destroy();
         if (drawArgsBuf)   drawArgsBuf.destroy();
         if (cullUniformBuf) cullUniformBuf.destroy();
-        if (stagingBuf)    stagingBuf.destroy();
+        if (stagingBuf) {
+          if (!stagingMapping) stagingBuf.destroy();
+          stagingBuf = null;
+        }
         computePipeline = null;
         bindGroup = null;
+        boundRecordBytes = 0;
         ready = false;
       },
     };

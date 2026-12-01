@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,15 +19,43 @@ import (
 	"m31labs.dev/gosx/session"
 )
 
-const isrBypassHeader = "X-GoSX-ISR-Revalidate"
+type isrBypassContextKey struct{}
+
+// WithISRBypass marks ctx so ISR skips cached static artifacts for trusted
+// internal middleware routes. External HTTP headers cannot set this marker.
+func WithISRBypass(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, isrBypassContextKey{}, true)
+}
+
+// HasISRBypass reports whether r carries a trusted WithISRBypass context marker.
+func HasISRBypass(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	v, _ := r.Context().Value(isrBypassContextKey{}).(bool)
+	return v
+}
+
+func withISRBypass(ctx context.Context) context.Context {
+	return WithISRBypass(ctx)
+}
+
+func hasISRBypass(r *http.Request) bool {
+	return HasISRBypass(r)
+}
 
 type isrConfig struct {
 	root      string
 	staticDir string
 	pages     map[string]isrRoute
 
-	mu    sync.Mutex
-	store ISRStore
+	mu        sync.Mutex
+	store     ISRStore
+	waitersMu sync.Mutex
+	waiters   map[string]chan struct{}
 }
 
 type isrManifest struct {
@@ -135,7 +162,7 @@ func (a *App) shouldAttemptISR(r *http.Request, dispatch func(http.ResponseWrite
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	if strings.TrimSpace(r.Header.Get(isrBypassHeader)) != "" {
+	if hasISRBypass(r) {
 		return false
 	}
 	// Static HTML is the anonymous representation. Session visitors must
@@ -178,8 +205,50 @@ func (a *App) isrServeArtifact(artifact isrArtifact, dispatch func(http.Response
 // the waiter render the page itself, which costs work but always answers.
 const isrColdStartWait = 5 * time.Second
 
-// isrColdStartPoll is the interval between artifact checks while waiting.
-const isrColdStartPoll = 2 * time.Millisecond
+// isrColdStartPoll is the fallback interval between artifact checks while
+// waiting on a cross-process lease; in-process concurrent misses wake via channel.
+const isrColdStartPoll = 25 * time.Millisecond
+
+func (c *isrConfig) waiterKey(artifact isrArtifact) string {
+	return artifact.bundleRoot + "\x00" + artifact.page.Path
+}
+
+func (c *isrConfig) beginWaiter(artifact isrArtifact) chan struct{} {
+	if c == nil {
+		return nil
+	}
+	ch := make(chan struct{})
+	c.waitersMu.Lock()
+	if c.waiters == nil {
+		c.waiters = make(map[string]chan struct{})
+	}
+	c.waiters[c.waiterKey(artifact)] = ch
+	c.waitersMu.Unlock()
+	return ch
+}
+
+func (c *isrConfig) endWaiter(artifact isrArtifact, ch chan struct{}) {
+	if c == nil || ch == nil {
+		return
+	}
+	key := c.waiterKey(artifact)
+	c.waitersMu.Lock()
+	if c.waiters[key] == ch {
+		delete(c.waiters, key)
+	}
+	c.waitersMu.Unlock()
+	close(ch)
+}
+
+func (c *isrConfig) currentWaiter(artifact isrArtifact) chan struct{} {
+	if c == nil {
+		return nil
+	}
+	c.waitersMu.Lock()
+	ch := c.waiters[c.waiterKey(artifact)]
+	c.waitersMu.Unlock()
+	return ch
+}
 
 // regenerateISRArtifact produces the first artifact for a page.
 //
@@ -199,7 +268,9 @@ func (a *App) regenerateISRArtifact(ctx context.Context, artifact isrArtifact, d
 	if !acquired {
 		return a.awaitISRArtifact(ctx, artifact)
 	}
+	waiter := a.isr.beginWaiter(artifact)
 	defer func() {
+		a.isr.endWaiter(artifact, waiter)
 		if lease != nil {
 			_ = lease.Release()
 		}
@@ -243,7 +314,8 @@ func (a *App) regenerateISRArtifact(ctx context.Context, artifact isrArtifact, d
 // It reports false on timeout or cancellation. The caller then falls through to
 // a dynamic render, which answers the request without the cached artifact.
 func (a *App) awaitISRArtifact(ctx context.Context, artifact isrArtifact) (isrArtifact, string, bool) {
-	deadline := time.Now().Add(isrColdStartWait)
+	timer := time.NewTimer(isrColdStartWait)
+	defer timer.Stop()
 	ticker := time.NewTicker(isrColdStartPoll)
 	defer ticker.Stop()
 	for {
@@ -255,16 +327,17 @@ func (a *App) awaitISRArtifact(ctx context.Context, artifact isrArtifact) (isrAr
 		if !errors.Is(err, ErrISRArtifactNotFound) {
 			return isrArtifact{}, "", false
 		}
-		if time.Now().After(deadline) {
-			return isrArtifact{}, "", false
-		}
-		if ctx == nil {
-			<-ticker.C
-			continue
+		waiter := a.isr.currentWaiter(artifact)
+		var ctxDone <-chan struct{}
+		if ctx != nil {
+			ctxDone = ctx.Done()
 		}
 		select {
-		case <-ctx.Done():
+		case <-ctxDone:
 			return isrArtifact{}, "", false
+		case <-timer.C:
+			return isrArtifact{}, "", false
+		case <-waiter:
 		case <-ticker.C:
 		}
 	}
@@ -517,26 +590,51 @@ func (c *isrConfig) refresh(artifact isrArtifact, revalidator *Revalidator, disp
 	}()
 }
 
+type isrResponseRecorder struct {
+	code   int
+	header http.Header
+	body   bytes.Buffer
+}
+
+func newISRResponseRecorder() *isrResponseRecorder {
+	return &isrResponseRecorder{
+		code:   http.StatusOK,
+		header: make(http.Header),
+	}
+}
+
+func (r *isrResponseRecorder) Header() http.Header { return r.header }
+
+func (r *isrResponseRecorder) WriteHeader(statusCode int) {
+	if statusCode > 0 {
+		r.code = statusCode
+	}
+}
+
+func (r *isrResponseRecorder) Write(p []byte) (int, error) {
+	return r.body.Write(p)
+}
+
 func (c *isrConfig) regenerate(artifact isrArtifact, revalidator *Revalidator, dispatch func(http.ResponseWriter, *http.Request, bool)) (ISRArtifactInfo, error) {
 	if c == nil || dispatch == nil || artifact.store == nil {
 		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate: dispatch and store required")
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "http://gosx.local"+artifact.page.Path, nil)
-	req.Header.Set("Accept", "text/html")
-	req.Header.Set(isrBypassHeader, "1")
-	rec := httptest.NewRecorder()
-	dispatch(rec, req, true)
-	result := rec.Result()
-	defer result.Body.Close()
-	if result.StatusCode != http.StatusOK {
-		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate %s: unexpected status %d", artifact.page.Path, result.StatusCode)
+	req, err := http.NewRequestWithContext(withISRBypass(context.Background()), http.MethodGet, "http://gosx.local"+artifact.page.Path, nil)
+	if err != nil {
+		return ISRArtifactInfo{}, err
 	}
-	if len(result.Header.Values("Set-Cookie")) > 0 || responseDisallowsSharedCache(result.Header) {
+	req.Header.Set("Accept", "text/html")
+	rec := newISRResponseRecorder()
+	dispatch(rec, req, true)
+	if rec.code != http.StatusOK {
+		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate %s: unexpected status %d", artifact.page.Path, rec.code)
+	}
+	if len(rec.header.Values("Set-Cookie")) > 0 || responseDisallowsSharedCache(rec.header) {
 		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate %s: response is private", artifact.page.Path)
 	}
 
-	info, err := artifact.store.WriteArtifact(artifact.staticDir, artifact.page.Path, artifact.page.File, rec.Body.Bytes())
+	info, err := artifact.store.WriteArtifact(artifact.staticDir, artifact.page.Path, artifact.page.File, rec.body.Bytes())
 	if err != nil {
 		return ISRArtifactInfo{}, err
 	}

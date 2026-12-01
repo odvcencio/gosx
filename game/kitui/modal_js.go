@@ -72,8 +72,10 @@ func (m Modal) Close() { m.El.CloseDialog() }
 // Open reports whether the dialog is open.
 func (m Modal) Open() bool { return m.El.Open() }
 
-// AnyOpen reports whether any dialog in doc is open.
-func AnyOpen(doc browser.Document) bool { return doc.Query("dialog[open]").Valid() }
+// AnyOpen reports whether any dialog or visible non-boot overlay in doc is open.
+func AnyOpen(doc browser.Document) bool {
+	return doc.Query("dialog[open]").Valid() || doc.Query(".kit-overlay:not([hidden]):not(.kit-overlay--boot)").Valid()
+}
 
 // OnAction runs do for each click inside the dialog on a control that
 // carries attr (for example "data-do"), with that attribute's value and the

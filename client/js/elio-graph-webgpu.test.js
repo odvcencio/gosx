@@ -88,17 +88,30 @@ test("textures and buffers follow the graph: sizes, formats, mips, and per-level
   assert.equal(s.runner.export("nope"), null);
 });
 
-test("frameSwaps exchange resources after each frame; each swapped variant builds its bind group once", () => {
+test("frameSwaps reuse bind groups, per-mip views and whole-texture export views", () => {
   const s = setup((g) => { g.frameSwaps = [["disp", "slope"]]; });
   s.settle();
+  const disp = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-disp"), slope = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-slope");
+  const mipViews = [];
+  for (const texture of [disp, slope]) {
+    const createView = texture.createView;
+    texture.createView = function (descriptor) {
+      const view = createView.call(this, descriptor);
+      if (descriptor?.mipLevelCount === 1) mipViews.push({ texture, level: descriptor.baseMipLevel, view });
+      return view;
+    };
+  }
+  const initial = s.runner.export("disp0");
   const before = s.fake.state.bindGroups.length;
   s.step(); s.step(); s.step(); s.step();
   const created = s.fake.state.bindGroups.length - before;
   assert.ok(created > 0 && created <= 12, "bind groups are memoised per swap state, got " + created);
-  const disp = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-disp"), slope = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-slope");
   assert.equal(s.runner.export("disp0").texture, disp, "an even number of frames swaps back");
+  assert.equal(s.runner.export("disp0").view, initial.view);
   s.step();
   assert.equal(s.runner.export("disp0").texture, slope);
+  assert.deepEqual(mipViews.map(({ texture, level }) => [texture, level]), [[disp, 0], [slope, 0]]);
+  assert.notEqual(mipViews[0].view, initial.view, "exports cover all mip levels");
 });
 
 test("a frame without an encoder disables the graph and releases its resources", () => {
@@ -124,6 +137,9 @@ test("a pipeline that fails to build in the host surfaces as a disabled graph", 
       host: { device: fake.device, create() { throw new Error("validation rejected"); } } });
     assert.equal(r.failed, "error");
     assert.match(r.error.message, /validation rejected/);
+    const allocated = [...fake.state.buffers, ...fake.state.textures];
+    assert.ok(allocated.length > 0);
+    assert.ok(allocated.every((resource) => resource.destroyed), "a partially built graph releases its resources");
   } finally { console.warn = warn; }
 });
 

@@ -15,18 +15,18 @@
   var SCENE_DOM_REGION_MAX = 16;
   var SCENE_DOM_REGION_DEFAULT_MAX = 8;
 
-  function sceneDOMRegionNumber(value, fallback) {
+  function sceneDOMRegionNumber(value: any, fallback: any) {
     var n = Number(value);
     return Number.isFinite(n) ? n : fallback;
   }
 
-  function sceneDOMRegionMax(value) {
+  function sceneDOMRegionMax(value: any) {
     var n = Math.floor(sceneDOMRegionNumber(value, SCENE_DOM_REGION_DEFAULT_MAX));
     if (n <= 0) n = SCENE_DOM_REGION_DEFAULT_MAX;
     return Math.max(1, Math.min(SCENE_DOM_REGION_MAX, n));
   }
 
-  function sceneDOMRegionUniformName(value, fallback) {
+  function sceneDOMRegionUniformName(value: any, fallback: any) {
     var name = typeof value === "string" ? value.trim() : "";
     if (!name) return fallback;
     for (var i = 0; i < name.length; i += 1) {
@@ -35,7 +35,7 @@
     return name;
   }
 
-  function sceneDOMRegionUniformPattern(value, fallback) {
+  function sceneDOMRegionUniformPattern(value: any, fallback: any) {
     var pattern = typeof value === "string" ? value.trim() : "";
     if (!pattern) return fallback;
     if ((pattern.match(/%d/g) || []).length !== 1) return fallback;
@@ -51,11 +51,11 @@
     return pattern;
   }
 
-  function sceneDOMRegionFormat(pattern, index) {
+  function sceneDOMRegionFormat(pattern: any, index: any) {
     return pattern.replace("%d", String(index));
   }
 
-  function sceneCustomPostDOMRegionsConfig(effect) {
+  function sceneCustomPostDOMRegionsConfig(effect: any) {
     var raw = effect && effect.domRegions && typeof effect.domRegions === "object" ? effect.domRegions : null;
     var selector = raw && typeof raw.selector === "string" ? raw.selector.trim() : "";
     if (!selector || !effect || typeof effect.name !== "string" || !effect.name.trim()) return null;
@@ -75,7 +75,7 @@
     };
   }
 
-  function sceneDOMRegionBoundsConfig(raw) {
+  function sceneDOMRegionBoundsConfig(raw: any) {
     if (!raw || typeof raw !== "object") return null;
     var mode = typeof raw.mode === "string" ? raw.mode.trim().toLowerCase() : "";
     if (mode !== "union") return null;
@@ -85,7 +85,7 @@
     };
   }
 
-  function sceneDOMRegionRect(element) {
+  function sceneDOMRegionRect(element: any) {
     if (!element || typeof element.getBoundingClientRect !== "function") {
       return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
     }
@@ -104,7 +104,7 @@
     };
   }
 
-  function sceneDOMRegionStyle(element) {
+  function sceneDOMRegionStyle(element: any) {
     if (typeof window === "undefined" || typeof window.getComputedStyle !== "function" || !element) return null;
     try {
       return window.getComputedStyle(element);
@@ -113,7 +113,7 @@
     }
   }
 
-  function sceneDOMRegionStyleValue(style, name) {
+  function sceneDOMRegionStyleValue(style: any, name: any) {
     if (!style) return "";
     if (typeof style.getPropertyValue === "function") {
       var value = style.getPropertyValue(name);
@@ -123,13 +123,13 @@
     return style[camel] != null ? String(style[camel]) : "";
   }
 
-  function sceneDOMRegionPixels(value) {
+  function sceneDOMRegionPixels(value: any) {
     if (typeof value !== "string") return 0;
     var match = value.match(/-?\d+(?:\.\d+)?/);
     return match ? Math.max(0, Number(match[0]) || 0) : 0;
   }
 
-  function sceneDOMRegionCornerRadius(element, basis) {
+  function sceneDOMRegionCornerRadius(element: any, basis: any) {
     var style = sceneDOMRegionStyle(element);
     var px = Math.max(
       sceneDOMRegionPixels(sceneDOMRegionStyleValue(style, "border-top-left-radius")),
@@ -138,7 +138,7 @@
     return basis > 0 ? px / basis : 0;
   }
 
-  function sceneDOMRegionHidden(element, rect) {
+  function sceneDOMRegionHidden(element: any, rect: any) {
     if (!element) return true;
     if (rect.width <= 0 || rect.height <= 0) return true;
     var style = sceneDOMRegionStyle(element);
@@ -148,7 +148,7 @@
     return display === "none" || visibility === "hidden" || visibility === "collapse" || opacity <= 0.001;
   }
 
-  function sceneDOMRegionOverlapPresence(target, viewport) {
+  function sceneDOMRegionOverlapPresence(target: any, viewport: any) {
     var left = Math.max(target.left, viewport.left);
     var top = Math.max(target.top, viewport.top);
     var right = Math.min(target.right, viewport.right);
@@ -159,7 +159,7 @@
     return Math.max(0, Math.min(1, area / targetArea));
   }
 
-  function sceneDOMRegionMeasure(canvas, targets, max, boundsConfig) {
+  function sceneDOMRegionMeasure(canvas: any, targets: any, max: any, boundsConfig: any) {
     var viewport = sceneDOMRegionRect(canvas);
     var width = Math.max(1, viewport.width);
     var height = Math.max(1, viewport.height);
@@ -224,8 +224,8 @@
     };
   }
 
-  function sceneDOMRegionPatch(config, measurement) {
-    var uniforms = {};
+  function sceneDOMRegionPatch(config: any, measurement: any) {
+    var uniforms: Record<string, any> = {};
     uniforms[config.uniforms.count] = measurement.count;
     uniforms[config.uniforms.aspect] = measurement.aspect;
     for (var i = 0; i < config.max; i += 1) {
@@ -243,8 +243,8 @@
         measurement.meta[base + 3] || 0,
       ];
     }
-    var patch = { name: config.name, uniforms: uniforms };
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (config.bounds && config.bounds.mode === "union") {
+    var patch: Record<string, any> = { name: config.name, uniforms: uniforms };
+    if (config.bounds && config.bounds.mode === "union") {
       patch.domRegionBounds = measurement && measurement.bounds ? measurement.bounds : {
         mode: "union",
         active: false,
@@ -254,24 +254,24 @@
         bottom: 0,
         paddingPx: config.bounds.paddingPx || 0,
       };
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ } else {
+    } else {
       patch.domRegionBounds = null;
     }
     return patch;
   }
 
-  function createSceneCustomPostDOMRegionTracker(mount, canvas, state, scheduleRender) {
+  function createSceneCustomPostDOMRegionTracker(mount: any, canvas: any, state: any, scheduleRender: any) {
     var disposed = false;
-    var raf = 0;
-    var configs = [];
+    var raf: any = 0;
+    var configs: any[] = [];
     var key = "";
     var lastPatchKey = "";
-    var resizeObserver = null;
-    var observed = [];
+    var resizeObserver: any = null;
+    var observed: any[] = [];
     var geometryTracking = false;
     var scheduledRender = typeof scheduleRender === "function" ? scheduleRender : function() {};
 
-    function currentCanvas() {
+    function currentCanvas(): any {
       if (typeof canvas === "function") {
         var resolved = canvas();
         if (resolved) return resolved;
@@ -291,9 +291,9 @@
       observed = [];
     }
 
-    function observeTargets(targets) {
+    function observeTargets(targets: any) {
       if (!resizeObserver || typeof resizeObserver.observe !== "function") return;
-      var next = [];
+      var next: any[] = [];
       if (mount) {
         next.push(mount);
       }
@@ -321,7 +321,7 @@
       observed = next;
     }
 
-    function queryTargets(selector) {
+    function queryTargets(selector: any) {
       if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return [];
       try {
         return Array.prototype.slice.call(document.querySelectorAll(selector));
@@ -333,9 +333,9 @@
     function measureNow() {
       raf = 0;
       if (disposed || configs.length === 0) return;
-      var entries = [];
-      var targetKeyParts = [];
-      var allTargets = [];
+      var entries: any[] = [];
+      var targetKeyParts: any[] = [];
+      var allTargets: any[] = [];
       var activeCanvas = currentCanvas();
       for (var i = 0; i < configs.length; i += 1) {
         var config = configs[i];
@@ -355,10 +355,10 @@
       if (mount && typeof mount.setAttribute === "function") {
         mount.setAttribute("data-gosx-scene3d-dom-regions", String(entries.length));
         mount.setAttribute("data-gosx-scene3d-dom-region-targets", targetKeyParts.join("|"));
-        var activeBounds = entries.reduce(function(sum, entry) {
+        var activeBounds = entries.reduce(function(sum: any, entry: any) {
           return sum + (entry && entry.domRegionBounds && entry.domRegionBounds.active ? 1 : 0);
         }, 0);
-        var area = entries.reduce(function(sum, entry) {
+        var area = entries.reduce(function(sum: any, entry: any) {
           var b = entry && entry.domRegionBounds;
           if (!b || !b.active) return sum;
           return sum + Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
@@ -410,8 +410,8 @@
       geometryTracking = false;
     }
 
-    function configure(postEffects) {
-      var next = [];
+    function configure(postEffects: any) {
+      var next: any[] = [];
       var effects = Array.isArray(postEffects) ? postEffects : [];
       for (var i = 0; i < effects.length; i += 1) {
         var config = sceneCustomPostDOMRegionsConfig(effects[i]);

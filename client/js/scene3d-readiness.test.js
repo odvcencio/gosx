@@ -112,6 +112,25 @@ test("a context loss or renderer swap restarts the count and the event fires aga
   assert.equal(h.events.length, 2, "the event fires again after the restart");
 });
 
+test("a texture preview is usable while its refinement blocks first complete", () => {
+  const h = owner();
+  const usable = [];
+  const texture = { pending: 2, failed: 0, refinements: 1 };
+  const renderer = { textureReadiness: () => texture };
+  const next = at => h.context.sceneReadinessRecord(h.owner, at, h.context.sceneResourceReadings(renderer, {}), h.announce, value => usable.push(value));
+  next(110);
+  assert.equal(usable.length, 0);
+  texture.pending = 1;
+  next(120);
+  next(130);
+  assert.deepEqual(plain(usable), [{ firstUsableFrameMs: 20, pendingTextureRefinements: 1 }]);
+  assert.equal(h.events.length, 0);
+  assert.equal(stats(h).pendingResources, 1);
+  texture.pending = texture.refinements = 0;
+  next(140);
+  assert.deepEqual(plain(h.events), [{ firstCompleteFrameMs: 40, failedResources: 0 }]);
+});
+
 test("readings add textures, programs (warmup included), a loading image-based light, a hydrating model and a failed model", () => {
   const h = owner();
   const renderer = {

@@ -53,32 +53,32 @@ type FidelityNote struct {
 // Fidelity holds the label for every lobe on each GPU backend.
 var Fidelity = map[Lobe]map[Backend]FidelityNote{
 	LobeClearcoat: {
-		BackendWebGPU: {Approximate, "a real GGX coat lobe, but its roughness is fixed at 0.04 and there is no coat normal; glTF clearcoatRoughness is dropped on import"},
-		BackendWebGL:  {Approximate, "a real GGX coat lobe, but its roughness is fixed at 0.04 and there is no coat normal; glTF clearcoatRoughness is dropped on import"},
+		BackendWebGPU: {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatNormal perturbation and clearcoatNormalScale with energy conservation"},
+		BackendWebGL:  {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatRoughnessMap, clearcoatNormalMap perturbation and clearcoatNormalScale with energy conservation"},
 	},
 	LobeSheen: {
-		BackendWebGPU: {Approximate, "a view-angle rim, not a cloth lobe: no sheen colour or roughness reaches the shader, and glTF sheen colour is reduced to its peak"},
-		BackendWebGL:  {Approximate, "a view-angle rim, not a cloth lobe: no sheen colour or roughness reaches the shader, and glTF sheen colour is reduced to its peak"},
+		BackendWebGPU: {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor and sheenRoughness"},
+		BackendWebGL:  {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor, sheenRoughness and both maps"},
 	},
 	LobeSpecular: {
 		BackendWebGPU: {Exact, "KHR specular factor, colour and both textures set the dielectric F0 and F90 that direct and image light share"},
 		BackendWebGL:  {Exact, "KHR specular factor, colour and both textures set the dielectric F0 and F90 that direct and image light share"},
 	},
 	LobeIridescence: {
-		BackendWebGPU: {Approximate, "a fixed cosine colour palette on the view angle, not a thin film: film IOR and thickness do not exist"},
-		BackendWebGL:  {Approximate, "a fixed cosine colour palette on the view angle, not a thin film: film IOR and thickness do not exist"},
+		BackendWebGPU: {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR and thickness bounds on conductor and dielectric F0"},
+		BackendWebGL:  {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap"},
 	},
 	LobeAnisotropy: {
-		BackendWebGPU: {Approximate, "lowers roughness by up to 28 percent with no direction: the highlight does not stretch along a tangent"},
-		BackendWebGL:  {Approximate, "lowers roughness by up to 28 percent with no direction: the highlight does not stretch along a tangent"},
+		BackendWebGPU: {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation"},
+		BackendWebGL:  {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation and anisotropyMap"},
 	},
 	LobeTransmission: {
-		BackendWebGPU: {Approximate, "refracts a screen-space copy of the opaque scene at one exit point; thickness ignores object scale and glass does not refract other glass"},
-		BackendWebGL:  {Approximate, "refracts a screen-space copy of the opaque scene at one exit point; thickness ignores object scale and glass does not refract other glass"},
+		BackendWebGPU: {Approximate, "refracts a screen-space copy of the opaque scene with object-scaled path length (volumeThicknessScale); glass does not refract other glass"},
+		BackendWebGL:  {Approximate, "refracts a screen-space copy of the opaque scene with object-scaled path length (volumeThicknessScale) and transmissionMap; glass does not refract other glass"},
 	},
 	LobeDispersion: {
-		BackendWebGPU: {Unsupported, "no scene input and no shader path: glass bends every colour by the same angle"},
-		BackendWebGL:  {Unsupported, "no scene input and no shader path: glass bends every colour by the same angle"},
+		BackendWebGPU: {Exact, "chromatic RGB refraction split in volumeTransmission shifts R/G/B IOR around material.dispersion"},
+		BackendWebGL:  {Exact, "chromatic RGB refraction split in volumeTransmission shifts R/G/B IOR around u_dispersion"},
 	},
 	LobeDiffuseTransmit: {
 		BackendWebGPU: {Unsupported, "no scene input and no shader path: thin leaves and paper do not glow when lit from behind"},

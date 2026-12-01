@@ -28,6 +28,8 @@ func runAssetsCommand(args []string, stdout io.Writer) error {
 		return runAssetPlanCommand(args[1:], stdout)
 	case "build":
 		return runAssetBuildCommand(args[1:], stdout)
+	case "execute":
+		return runAssetExecuteCommand(args[1:], stdout)
 	case "help", "-h", "--help":
 		assetsUsage(stdout)
 		return nil
@@ -139,8 +141,9 @@ func assetsUsage(w io.Writer) {
 Usage:
   gosx assets plan [--json] [--write report.json] [path...]
   gosx assets build [flags] [path|spec.json...]
+  gosx assets execute [flags] [path...]
 
-Run 'gosx assets build --help' for the export build step.
+Run 'gosx assets build --help' or 'gosx assets execute --help' for subcommand details.
 
 Examples:
   gosx assets plan public
@@ -170,4 +173,170 @@ func writeBuildSceneAssetPlan(projectDir, distDir string) (*assetpipe.Report, er
 		return nil, fmt.Errorf("write scene asset plan: %w", err)
 	}
 	return &report, nil
+}
+
+func runAssetExecuteCommand(args []string, stdout io.Writer) error {
+	if len(args) > 0 && isHelpArg(args[0]) {
+		fmt.Fprintf(stdout, `gosx assets execute - Materialize planned Scene3D asset variants
+
+Usage:
+  gosx assets execute [--out dir] [--only a,b] [--variant-manifest] [--mip-stream] [--mip-stream-split N] [--no-block-compression] [--block-quality fast|balanced|best] [--json] [path...]
+
+`)
+		return nil
+	}
+	fs := flag.NewFlagSet("gosx assets execute", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	out := fs.String("out", "", "output directory for generated variants (defaults to writing alongside sources)")
+	only := fs.String("only", "", "comma-separated subset of actions to execute")
+	variantManifest := fs.Bool("variant-manifest", true, "write variants.manifest.json in the output directory (or first root)")
+	mipStream := fs.Bool("mip-stream", false, "emit disjoint BC7 mip-stream preview/refinement pairs")
+	mipStreamSplit := fs.Int("mip-stream-split", 0, "first mip level placed into mipstream-preview (default 2)")
+	noBlock := fs.Bool("no-block-compression", false, "disable BC block-compressed KTX2 variants")
+	blockQuality := fs.String("block-quality", "balanced", "block encoder effort: fast, balanced, or best")
+	jsonOut := fs.Bool("json", false, "print execution report as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	roots := fs.Args()
+	if len(roots) == 0 {
+		roots = []string{"."}
+	}
+	var onlyList []string
+	for _, part := range strings.Split(*only, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			onlyList = append(onlyList, trimmed)
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(*blockQuality)) {
+	case "", "fast", "balanced", "best":
+	default:
+		return fmt.Errorf("--block-quality %q must be fast, balanced, or best", *blockQuality)
+	}
+
+	plan, err := assetpipe.Plan(roots, assetpipe.Options{})
+	if err != nil {
+		return err
+	}
+	updated, execReport, err := assetpipe.Execute(plan, assetpipe.ExecuteOptions{
+		OutputDir: *out,
+		Only:      onlyList,
+		Texture: assetpipe.TextureOptions{
+			BlockQuality:            strings.ToLower(strings.TrimSpace(*blockQuality)),
+			DisableBlockCompression: *noBlock,
+			MipStream:               *mipStream,
+			MipStreamSplit:          *mipStreamSplit,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if *variantManifest {
+		manifestDir := strings.TrimSpace(*out)
+		if manifestDir == "" && len(updated.Roots) > 0 {
+			manifestDir = updated.Roots[0]
+		}
+		if manifestDir != "" {
+			if err := writeVariantManifestFile(updated, filepath.Join(manifestDir, "variants.manifest.json")); err != nil {
+				return err
+			}
+		}
+	}
+	if *jsonOut {
+		payload := struct {
+			Report    assetpipe.Report          `json:"report"`
+			Execution assetpipe.ExecutionReport `json:"execution"`
+		}{Report: updated, Execution: execReport}
+		data, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal execution report: %w", err)
+		}
+		if _, err := stdout.Write(append(data, '\n')); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintf(stdout, "Executed %d asset action(s) (%d skipped, %d failed), %d output file(s), %d bytes\n",
+			execReport.Totals.Executed, execReport.Totals.Skipped, execReport.Totals.Failed,
+			execReport.Totals.OutputFiles, execReport.Totals.OutputBytes)
+	}
+	if execReport.Totals.Failed > 0 {
+		return fmt.Errorf("%d asset execution action(s) failed", execReport.Totals.Failed)
+	}
+	return nil
+}
+
+func runProjectBuildAssets(projectDir, distDir string, cfg projectBuildAssets, stdout io.Writer) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	roots := make([]string, 0, len(cfg.Roots))
+	for _, r := range cfg.Roots {
+		if trimmed := strings.TrimSpace(r); trimmed != "" {
+			if filepath.IsAbs(trimmed) {
+				roots = append(roots, trimmed)
+			} else {
+				roots = append(roots, filepath.Join(projectDir, filepath.FromSlash(trimmed)))
+			}
+		}
+	}
+	if len(roots) == 0 {
+		publicDir := filepath.Join(projectDir, "public")
+		if !isDir(publicDir) {
+			return nil
+		}
+		roots = []string{publicDir}
+	}
+	outDir := strings.TrimSpace(cfg.Out)
+	if outDir == "" {
+		outDir = filepath.Join(distDir, "assets")
+	} else if !filepath.IsAbs(outDir) {
+		outDir = filepath.Join(projectDir, filepath.FromSlash(outDir))
+	}
+	plan, err := assetpipe.Plan(roots, assetpipe.Options{})
+	if err != nil {
+		return err
+	}
+	if plan.Totals.Assets == 0 {
+		return nil
+	}
+	updated, execReport, err := assetpipe.Execute(plan, assetpipe.ExecuteOptions{
+		OutputDir: outDir,
+		Only:      append([]string(nil), cfg.Only...),
+		Texture: assetpipe.TextureOptions{
+			DisableBlockCompression: cfg.DisableBlockCompression,
+			BlockQuality:            strings.ToLower(strings.TrimSpace(cfg.BlockQuality)),
+			MipStream:               cfg.MipStream,
+			MipStreamSplit:          cfg.MipStreamSplit,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if cfg.variantManifestEnabled() {
+		if err := writeVariantManifestFile(updated, filepath.Join(outDir, "variants.manifest.json")); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(stdout, "    Scene assets execute: %d action(s) (%d skipped, %d failed), %d file(s) → %s\n",
+		execReport.Totals.Executed, execReport.Totals.Skipped, execReport.Totals.Failed,
+		execReport.Totals.OutputFiles, outDir)
+	if execReport.Totals.Failed > 0 {
+		return fmt.Errorf("%d asset execution action(s) failed", execReport.Totals.Failed)
+	}
+	return nil
+}
+
+func writeVariantManifestFile(report assetpipe.Report, path string) error {
+	vm := assetpipe.BuildVariantManifest(report)
+	data, err := json.MarshalIndent(vm, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal variant manifest: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create variant manifest dir: %w", err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write variant manifest: %w", err)
+	}
+	return nil
 }

@@ -240,6 +240,14 @@ func TestSkinInfoFromGLTF(t *testing.T) {
 			t.Error("expected Skinned=false for Skins=0; got true")
 		}
 	})
+
+	t.Run("morphTargets>0 sets MorphTargets=true", func(t *testing.T) {
+		info := GLTFInfo{Skins: 0, MorphTargets: 2, Meshes: 1}
+		got := skinInfoFromGLTF(info)
+		if got.Skinned || !got.MorphTargets {
+			t.Errorf("got %+v, want Skinned=false MorphTargets=true", got)
+		}
+	})
 }
 
 // TestPlanSkinManifest verifies that Plan populates Report.SkinManifest for a

@@ -202,6 +202,19 @@ function loadFixture(context, meshWeights, nodeTransforms) {
 // source vertex indices[k].
 const FLAT_TARGET0_POSITIONS = [0, 0.5, 0, 0, 0, 0.5, 0.5, 0, 0];
 
+// Expands an indexed stream back into corner order when preserved indices exist,
+// so oracle tests check exact per-corner values end to end.
+function cornerStream(geom, key, stride) {
+  const arr = geom[key];
+  if (!arr || !geom.indices) return arr;
+  const out = [];
+  for (let i = 0; i < geom.indices.length; i++) {
+    const v = geom.indices[i];
+    for (let k = 0; k < stride; k++) out.push(arr[v * stride + k]);
+  }
+  return out;
+}
+
 // --- primitive-level fold ------------------------------------------------------
 
 test("indexed morph targets fold into owned primitive-local streams through the index map", () => {
@@ -211,7 +224,8 @@ test("indexed morph targets fold into owned primitive-local streams through the 
     var geometry = gltfExtractMeshPrimitive(
       morphDoc, morphDoc.meshes[0].primitives[0], buffer, null, [0.5, 0.25]);
     ({
-      count: geometry.count,
+      count: geometry.indices ? geometry.indices.length : geometry.count,
+      indices: geometry.indices ? Array.from(geometry.indices) : null,
       positions: Array.from(geometry.positions),
       normals: Array.from(geometry.normals),
       tangents: Array.from(geometry.tangents),
@@ -228,9 +242,10 @@ test("indexed morph targets fold into owned primitive-local streams through the 
   const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   assert.equal(result.count, 3);
+  assert.deepEqual(result.indices, [1, 2, 0]);
   // Additive bake with mesh defaults [0.5, 0.25]: base corner + 0.5*target0 +
   // 0.25*target1 per expanded corner. Corners descend from indices [1, 2, 0].
-  assert.deepEqual(round6(result.positions), [
+  assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
     1, 0.3125, 0,
     0, 1, 0.3125,
     0.25, 0.0625, 0,
@@ -238,19 +253,19 @@ test("indexed morph targets fold into owned primitive-local streams through the 
   // Primitive extraction deliberately exposes additive primitive-local
   // normal sums before later world-transform normalization: raw fold is
   // base + 0.5*target0 + 0.25*target1 = [0.125, 0, 1.125].
-  assert.deepEqual(round6(result.normals), [
+  assert.deepEqual(round6(cornerStream(result, "normals", 3)), [
     0.125, 0, 1.125,
     0.125, 0, 1.125,
     0.125, 0, 1.125,
   ]);
   // Tangent xyz shifts by 0.5*(0,1,0); authored w=1 survives untouched.
-  assert.deepEqual(round6(result.tangents), [
+  assert.deepEqual(round6(cornerStream(result, "tangents", 4)), [
     1, 0.5, 0, 1,
     1, 0.5, 0, 1,
     1, 0.5, 0, 1,
   ]);
   // UV corners are untouched by morph folding and still fan out via indices.
-  assert.deepEqual(result.uvs, [1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(cornerStream(result, "uvs", 2), [1, 0, 0, 1, 0, 0]);
 
   // The fold hands back fresh copies, not views over the shared GLB buffer,
   // and reading targets never mutates the binary payload itself.
@@ -299,6 +314,7 @@ test("node weights override mesh defaults on baked object vertices", () => {
     var scene = gltfExtractScene(morphDoc, buffer);
     ({
       objectCount: scene.objects.length,
+      indices: scene.objects[0].vertices.indices ? Array.from(scene.objects[0].vertices.indices) : null,
       meshDefaultPositions: Array.from(scene.objects[0].vertices.positions),
       nodeOverridePositions: Array.from(scene.objects[1].vertices.positions),
       leakedMetadata: scene.objects.some(function(o) {
@@ -313,14 +329,14 @@ test("node weights override mesh defaults on baked object vertices", () => {
   // Both nodes sit under an identity transform here, so baked object-space
   // positions equal primitive-local base + weighted deltas exactly.
   // A plain node keeps the mesh's own default weights [0.5, 0.25].
-  assert.deepEqual(round6(result.meshDefaultPositions), [
+  assert.deepEqual(round6(cornerStream({ positions: result.meshDefaultPositions, indices: result.indices }, "positions", 3)), [
     1, 0.3125, 0,
     0, 1, 0.3125,
     0.25, 0.0625, 0,
   ]);
   // A node instantiating the mesh overrides them wholesale with [1, 0]
   // (glTF 2.0).
-  assert.deepEqual(round6(result.nodeOverridePositions), [
+  assert.deepEqual(round6(cornerStream({ positions: result.nodeOverridePositions, indices: result.indices }, "positions", 3)), [
     1, 0.5, 0,
     0, 1, 0.5,
     0.5, 0, 0,
@@ -337,19 +353,20 @@ test("node weights override mesh defaults on baked object vertices", () => {
     return JSON.parse(JSON.stringify(call(ctx, `
       var scene = gltfExtractScene(morphDoc, buffer);
       ({
+        indices: scene.objects[0].vertices.indices ? Array.from(scene.objects[0].vertices.indices) : null,
         paddedMesh: Array.from(scene.objects[0].vertices.positions),
         truncatedNode: Array.from(scene.objects[1].vertices.positions),
       });
     `)));
   })());
   const t0Flat = FLAT_TARGET0_POSITIONS;
-  assert.deepEqual(round6(partial.paddedMesh), [
+  assert.deepEqual(round6(cornerStream({ positions: partial.paddedMesh, indices: partial.indices }, "positions", 3)), [
     1 + 0.75 * t0Flat[0], 0 + 0.75 * t0Flat[1], 0 + 0.75 * t0Flat[2],
     0 + 0.75 * t0Flat[3], 1 + 0.75 * t0Flat[4], 0 + 0.75 * t0Flat[5],
     0 + 0.75 * t0Flat[6], 0 + 0.75 * t0Flat[7], 0 + 0.75 * t0Flat[8],
   ]);
   // Target 1 flat corner positions: c0=(0,0.25,0), c1=(0,0,0.25), c2=(0,0.25,0).
-  assert.deepEqual(round6(partial.truncatedNode), [
+  assert.deepEqual(round6(cornerStream({ positions: partial.truncatedNode, indices: partial.indices }, "positions", 3)), [
     1 + 0.5 * t0Flat[0] + 0.5 * 0,     0 + 0.5 * t0Flat[1] + 0.5 * 0.25, 0 + 0.5 * t0Flat[2] + 0.5 * 0,
     0 + 0.5 * t0Flat[3] + 0.5 * 0,     1 + 0.5 * t0Flat[4] + 0.5 * 0,    0 + 0.5 * t0Flat[5] + 0.5 * 0.25,
     0 + 0.5 * t0Flat[6] + 0.5 * 0,     0 + 0.5 * t0Flat[7] + 0.5 * 0.25, 0 + 0.5 * t0Flat[8] + 0.5 * 0,
@@ -366,6 +383,7 @@ test("zero and non-finite weights are skipped without touching their channels", 
     morphDoc.meshes[0].weights = [Infinity, NaN];
     var scene = gltfExtractScene(morphDoc, buffer);
     ({
+      indices: scene.objects[0].vertices.indices ? Array.from(scene.objects[0].vertices.indices) : null,
       positions: Array.from(scene.objects[0].vertices.positions),
       normals: Array.from(scene.objects[0].vertices.normals),
       uvs: Array.from(scene.objects[0].vertices.uvs),
@@ -373,18 +391,18 @@ test("zero and non-finite weights are skipped without touching their channels", 
   `));
   const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
-  assert.deepEqual(round6(result.positions), [
+  assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
     1, 0, 0,
     0, 1, 0,
     0, 0, 0,
   ]);
-  assert.deepEqual(round6(result.normals), [
+  assert.deepEqual(round6(cornerStream(result, "normals", 3)), [
     0, 0, 1,
     0, 0, 1,
     0, 0, 1,
   ]);
   // Corner order still descends from indices [1, 2, 0].
-  assert.deepEqual(result.uvs, [1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(cornerStream(result, "uvs", 2), [1, 0, 0, 1, 0, 0]);
 });
 
 test("a finite entry next to a non-finite one applies positionally", () => {
@@ -394,12 +412,15 @@ test("a finite entry next to a non-finite one applies positionally", () => {
     // Target 0 is rejected as non-finite; target 1 applies at weight 1.
     morphDoc.meshes[0].weights = [NaN, 1];
     var scene = gltfExtractScene(morphDoc, buffer);
-    ({ positions: Array.from(scene.objects[0].vertices.positions) });
+    ({
+      indices: scene.objects[0].vertices.indices ? Array.from(scene.objects[0].vertices.indices) : null,
+      positions: Array.from(scene.objects[0].vertices.positions),
+    });
   `));
   const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   // base + flat target1: c0=(0,0.25,0), c1=(0,0,0.25), c2=(0,0.25,0).
-  assert.deepEqual(round6(result.positions), [
+  assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
     1, 0.25, 0,
     0, 1, 0.25,
     0, 0.25, 0,
@@ -418,6 +439,7 @@ test("default weights fold onto morphed position/normal/tangent data per node", 
     var scene = gltfExtractScene(morphDoc, buffer);
     function read(vertices) {
       return {
+        indices: vertices.indices ? Array.from(vertices.indices) : null,
         positions: Array.from(vertices.positions),
         normals: Array.from(vertices.normals),
         tangents: Array.from(vertices.tangents),
@@ -432,14 +454,14 @@ test("default weights fold onto morphed position/normal/tangent data per node", 
 
   // Mesh-default weights [0.5, 0.25]: both nodes sit under an identity
   // transform, so object-space data equals the primitive-local bake.
-  assert.deepEqual(round6(result.meshDefault.positions), [
+  assert.deepEqual(round6(cornerStream(result.meshDefault, "positions", 3)), [
     1, 0.3125, 0,
     0, 1, 0.3125,
     0.25, 0.0625, 0,
   ]);
   // Baked normals are normalized after folding: raw sum is [0.125, 0, 1.125].
   const nLen = Math.sqrt(0.125 ** 2 + 1.125 ** 2);
-  assert.deepEqual(round6(result.meshDefault.normals), [
+  assert.deepEqual(round6(cornerStream(result.meshDefault, "normals", 3)), [
     round6([0.125 / nLen])[0], 0, round6([1.125 / nLen])[0],
     round6([0.125 / nLen])[0], 0, round6([1.125 / nLen])[0],
     round6([0.125 / nLen])[0], 0, round6([1.125 / nLen])[0],
@@ -450,26 +472,26 @@ test("default weights fold onto morphed position/normal/tangent data per node", 
   const dot = normal[0];
   const tangent = [1 - normal[0] * dot, 0.5, -normal[2] * dot];
   const tLen = Math.hypot(...tangent);
-  assert.deepEqual(round6(result.meshDefault.tangents), [
+  assert.deepEqual(round6(cornerStream(result.meshDefault, "tangents", 4)), [
     ...round6(tangent.map((v) => v / tLen)), 1,
     ...round6(tangent.map((v) => v / tLen)), 1,
     ...round6(tangent.map((v) => v / tLen)), 1,
   ]);
 
   // Node override [1, 0]: only target 0 applies, at full weight.
-  assert.deepEqual(round6(result.nodeOverride.positions), [
+  assert.deepEqual(round6(cornerStream(result.nodeOverride, "positions", 3)), [
     1, 0.5, 0,
     0, 1, 0.5,
     0.5, 0, 0,
   ]);
   // Raw baked normal [0, 0, 1.25] normalizes back to +Z.
-  assert.deepEqual(round6(result.nodeOverride.normals), [
+  assert.deepEqual(round6(cornerStream(result.nodeOverride, "normals", 3)), [
     0, 0, 1,
     0, 0, 1,
     0, 0, 1,
   ]);
   // Raw baked tangent xyz [1, 1, 0] normalizes; w stays 1.
-  assert.deepEqual(round6(result.nodeOverride.tangents), [
+  assert.deepEqual(round6(cornerStream(result.nodeOverride, "tangents", 4)), [
     round6([Math.SQRT1_2])[0], round6([Math.SQRT1_2])[0], 0, 1,
     round6([Math.SQRT1_2])[0], round6([Math.SQRT1_2])[0], 0, 1,
     round6([Math.SQRT1_2])[0], round6([Math.SQRT1_2])[0], 0, 1,
@@ -478,12 +500,12 @@ test("default weights fold onto morphed position/normal/tangent data per node", 
   // Both nodes keep their original UV corners: morph handling never touches
   // texture coordinates.
   const expectedUvs = [1, 0, 0, 1, 0, 0];
-  assert.deepEqual(result.meshDefault.uvs, expectedUvs);
-  assert.deepEqual(result.nodeOverride.uvs, expectedUvs);
+  assert.deepEqual(cornerStream(result.meshDefault, "uvs", 2), expectedUvs);
+  assert.deepEqual(cornerStream(result.nodeOverride, "uvs", 2), expectedUvs);
 
   // Index-driven corner order is preserved end to end: the first baked corner
   // descends from source vertex 1, not vertex 0.
-  assert.deepEqual(round6(result.meshDefault.positions.slice(0, 3)), [1, 0.3125, 0]);
+  assert.deepEqual(round6(cornerStream(result.meshDefault, "positions", 3).slice(0, 3)), [1, 0.3125, 0]);
 
   // Static morph metadata is consumed during extraction: nothing rides on
   // either node's vertices.
@@ -503,6 +525,7 @@ test("non-uniform node scale transforms primitive-local baked morph data", () =>
     var scene = gltfExtractScene(morphDoc, buffer);
     var vertices = scene.objects[0].vertices;
     ({
+      indices: vertices.indices ? Array.from(vertices.indices) : null,
       positions: Array.from(vertices.positions),
       normals: Array.from(vertices.normals),
       tangents: Array.from(vertices.tangents),
@@ -515,7 +538,7 @@ test("non-uniform node scale transforms primitive-local baked morph data", () =>
   // Primitive-local baked positions (identity case above) scaled by [2,3,4]:
   // [1,0.3125,0] -> [2,0.9375,0]; [0,1,0.3125] -> [0,3,1.25];
   // [0.25,0.0625,0] -> [0.5,0.1875,0]. Morphing happened before scaling.
-  assert.deepEqual(round6(result.positions), [
+  assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
     2, 0.9375, 0,
     0, 3, 1.25,
     0.5, 0.1875, 0,
@@ -527,7 +550,7 @@ test("non-uniform node scale transforms primitive-local baked morph data", () =>
   // AFTER normalization or skip the inverse-transpose and produce a different
   // direction here.
   const nl = Math.sqrt((0.125 / 2) ** 2 + (1.125 / 4) ** 2);
-  assert.deepEqual(round6(result.normals), [
+  assert.deepEqual(round6(cornerStream(result, "normals", 3)), [
     round6([(0.125 / 2) / nl])[0], 0, round6([(1.125 / 4) / nl])[0],
     round6([(0.125 / 2) / nl])[0], 0, round6([(1.125 / 4) / nl])[0],
     round6([(0.125 / 2) / nl])[0], 0, round6([(1.125 / 4) / nl])[0],
@@ -542,7 +565,7 @@ test("non-uniform node scale transforms primitive-local baked morph data", () =>
   const orthoT = [rawT[0] - n[0] * ndot, rawT[1], -n[2] * ndot];
   const orthoLen = Math.hypot(...orthoT);
   const expectedT = round6(orthoT.map((v) => v / orthoLen));
-  assert.deepEqual(round6(result.tangents), [
+  assert.deepEqual(round6(cornerStream(result, "tangents", 4)), [
     ...expectedT, 1,
     ...expectedT, 1,
     ...expectedT, 1,
@@ -572,6 +595,7 @@ test("malformed target accessors and short delta lengths stay safe", () => {
     var positions = Array.from(scene.objects[0].vertices.positions);
     var normals = Array.from(scene.objects[0].vertices.normals);
     ({
+      indices: scene.objects[0].vertices.indices ? Array.from(scene.objects[0].vertices.indices) : null,
       positions: positions,
       allFinite: positions.every(function(v) { return isFinite(v); })
         && normals.every(function(v) { return isFinite(v); }),
@@ -584,7 +608,7 @@ test("malformed target accessors and short delta lengths stay safe", () => {
   // corner 1 reads d=2 which is past the short accessor and is LEFT UNTOUCHED,
   // corner 2 reads d=0 (+0.5,0,0).
   assert.equal(result.allFinite, true);
-  assert.deepEqual(round6(result.positions), [
+  assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
     1, 0.5, 0,
     0, 1, 0,
     0.5, 0, 0,

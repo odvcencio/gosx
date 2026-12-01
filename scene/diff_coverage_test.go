@@ -32,6 +32,9 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 	"ComputeParticles": func(ir *SceneIR) {
 		ir.ComputeParticles = append(ir.ComputeParticles, ComputeParticlesIR{ID: "added-compute", Count: 8})
 	},
+	"ComputeGraphs": func(ir *SceneIR) {
+		ir.ComputeGraphs = append(ir.ComputeGraphs, ComputeGraphIR{ID: "added-graph", Tier: "high"})
+	},
 	"WaterSystems": func(ir *SceneIR) {
 		ir.WaterSystems = append(ir.WaterSystems, WaterSystemIR{ID: "added-water"})
 	},

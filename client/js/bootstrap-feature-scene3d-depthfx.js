@@ -218,7 +218,7 @@ struct Params {
   if (P.settings.w > 0.5) {
     let m = textureLoad(moverTex, px, 0);
     let surfaceW = (P.viewProj * vec4f(world.xyz, 1.0)).w;
-    if (m.a > 0.5 && m.a < 1.5 && abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) { v = m.xy; }
+    if (m.a < 0.0 && abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) { v = m.xy; }
   }
   var vp = v * P.size.xy * P.settings.x;
   let len = length(vp);

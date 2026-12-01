@@ -72,7 +72,7 @@
       // Equal render content can arrive in fresh per-frame mesh objects. The
       // renderer keys crowd/rigid batches by those identities, so cached pass
       // buckets must follow this bundle even when their ordering is unchanged.
-      lastPrepared.pbrPasses = prepareScenePBRPasses(source, lastPrepared.pbrPasses);
+      lastPrepared.pbrPasses = refreshScenePBRPasses(source, lastPrepared.pbrPasses);
       lastPrepared.camera = resolvedCamera;
       lastPrepared.viewport = viewport;
       lastPrepared.resolvedEnv = source.environment || {};
@@ -1355,6 +1355,54 @@
     }
   }
 
+  function scenePlannerSortOpaqueSpan(opaque, start, end) {
+    let sorted = true;
+    for (let k = start + 1; k < end; k += 1) {
+      if (opaque[k].depthCenter < opaque[k - 1].depthCenter) { sorted = false; break; }
+    }
+    if (sorted) return;
+    if (end - start <= 32) {
+      for (let i = start + 1; i < end; i += 1) {
+        const cur = opaque[i];
+        let j = i - 1;
+        while (j >= start && opaque[j].depthCenter > cur.depthCenter) {
+          opaque[j + 1] = opaque[j];
+          j -= 1;
+        }
+        opaque[j + 1] = cur;
+      }
+      return;
+    }
+    const slice = opaque.slice(start, end).sort(function(a, b) { return a.depthCenter - b.depthCenter; });
+    for (let i = 0; i < slice.length; i += 1) opaque[start + i] = slice[i];
+  }
+
+  function refreshScenePBRPasses(bundle, cached) {
+    const objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
+    const plan = cached && cached._cachePlan;
+    if (!plan || plan.meshCount !== objects.length) {
+      return prepareScenePBRPasses(bundle, cached);
+    }
+    const opaque = cached.opaque, alpha = cached.alpha, additive = cached.additive;
+    const oi = plan.opaqueIndices, ai = plan.alphaIndices, di = plan.additiveIndices;
+    opaque.length = oi.length;
+    alpha.length = ai.length;
+    additive.length = di.length;
+    for (let i = 0; i < oi.length; i += 1) opaque[i] = objects[oi[i]];
+    for (let i = 0; i < ai.length; i += 1) alpha[i] = objects[ai[i]];
+    for (let i = 0; i < di.length; i += 1) additive[i] = objects[di[i]];
+    const spans = plan.opaqueSpans;
+    if (spans.length > 0 && opaque.every(function(object) { return Number.isFinite(object.depthCenter); })) {
+      for (let s = 0; s < spans.length; s += 2) {
+        scenePlannerSortOpaqueSpan(opaque, spans[s], spans[s + 1]);
+      }
+    }
+    const sortFn = typeof scenePBRDepthSort === "function" ? scenePBRDepthSort : scenePlannerDepthSort;
+    if (alpha.length > 1) alpha.sort(sortFn);
+    if (additive.length > 1) additive.sort(sortFn);
+    return cached;
+  }
+
   function prepareScenePBRPasses(bundle, reuse) {
     const objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     const materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
@@ -1365,12 +1413,14 @@
     opaque.length = alpha.length = additive.length = 0;
     let pipelineVariants = 0;
     const pipelineMaterials = new Set();
+    const indexByObject = new Map();
 
     for (let index = 0; index < objects.length; index += 1) {
       const object = objects[index];
       if (!scenePlannerRenderableObject(object)) {
         continue;
       }
+      indexByObject.set(object, index);
       const material = materials[object.materialIndex] || null;
       const pass = typeof scenePBRObjectRenderPass === "function"
         ? scenePBRObjectRenderPass(object, material)
@@ -1392,8 +1442,9 @@
       }
     }
 
-    // Stable sorting preserves authored order within a pipeline/material group.
-    // Explicit depth-mask draws stay last, in authored order.
+    // Stable sorting preserves authored order within a pipeline/material group
+    // when depths match, orders front-to-back within each bucket, and keeps
+    // explicit depth-mask draws last in authored order.
     const pipelineKey = function(object) {
       const material = materials[object.materialIndex] || {};
       const reflected = object.directVertices && object.modelMatrix &&
@@ -1403,15 +1454,21 @@
         (material.customVertex || material.customVertexWGSL || "") + ":" +
         (material.customFragment || material.customFragmentWGSL || "");
     };
+    const isDepthOverride = function(object) {
+      return object.depthWrite != null || sceneNumber((materials[object.materialIndex] || {}).transmission, 0) > 0;
+    };
     const keys = new Map();
     for (const object of opaque) keys.set(object, pipelineKey(object));
     // Board wire bundles omit depth metadata and require painter order.
     if (opaque.every(function(object) { return Number.isFinite(object.depthCenter); })) opaque.sort(function(a, b) {
-      const aOverride = a.depthWrite != null || sceneNumber((materials[a.materialIndex] || {}).transmission, 0) > 0;
-      const bOverride = b.depthWrite != null || sceneNumber((materials[b.materialIndex] || {}).transmission, 0) > 0;
+      const aOverride = isDepthOverride(a);
+      const bOverride = isDepthOverride(b);
       if (aOverride || bOverride) return Number(aOverride) - Number(bOverride);
       const aKey = keys.get(a), bKey = keys.get(b);
-      return aKey < bKey ? -1 : aKey > bKey ? 1 : (a.materialIndex || 0) - (b.materialIndex || 0);
+      if (aKey !== bKey) return aKey < bKey ? -1 : 1;
+      const ma = a.materialIndex || 0, mb = b.materialIndex || 0;
+      if (ma !== mb) return ma - mb;
+      return a.depthCenter - b.depthCenter;
     });
 
     if (typeof scenePBRDepthSort === "function") {
@@ -1421,6 +1478,23 @@
       alpha.sort(scenePlannerDepthSort);
       additive.sort(scenePlannerDepthSort);
     }
+
+    const opaqueSpans = [];
+    for (let i = 0; i < opaque.length;) {
+      if (isDepthOverride(opaque[i])) { i += 1; continue; }
+      const k = keys.get(opaque[i]), m = opaque[i].materialIndex || 0;
+      let j = i + 1;
+      while (j < opaque.length && !isDepthOverride(opaque[j]) && keys.get(opaque[j]) === k && (opaque[j].materialIndex || 0) === m) j += 1;
+      if (j - i > 1) opaqueSpans.push(i, j);
+      i = j;
+    }
+    passes._cachePlan = {
+      meshCount: objects.length,
+      opaqueIndices: opaque.map(function(o) { return indexByObject.get(o); }),
+      opaqueSpans,
+      alphaIndices: alpha.map(function(o) { return indexByObject.get(o); }),
+      additiveIndices: additive.map(function(o) { return indexByObject.get(o); }),
+    };
 
     return Object.assign(passes, { pipelineVariantHash: pipelineVariants + ":" + Array.from(pipelineMaterials).sort().join(",") });
   }

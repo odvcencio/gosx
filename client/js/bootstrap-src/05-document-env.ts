@@ -1218,10 +1218,26 @@
   // Single source of truth for the device-capability gate. "Low-end" means
   // genuinely low memory AND few cores — deviceMemory<=4 alone is meaningless
   // (mobile Chrome reports 4 near-universally), so it must not gate by itself.
-  // Both lowPower (here) and constrainedHardware (20-scene-mount) call this so
-  // the predicate cannot drift across bundles again.
-  function gosxLowEndHardware(deviceMemory, hardwareConcurrency) {
-    return (deviceMemory > 0 && deviceMemory <= 4) && (hardwareConcurrency > 0 && hardwareConcurrency <= 4);
+  // When navigator.deviceMemory is absent (0 / undefined) on touch/mobile WebKit
+  // or iOS devices (where WebKit omits deviceMemory and enforces tight tab
+  // memory limits on 2-3 GB iPhones), classify conservatively as low-end so they
+  // are never promoted to desktop/high tier. Both lowPower (here) and
+  // constrainedHardware (20-scene-mount) call this.
+  function gosxLowEndHardware(deviceMemory, hardwareConcurrency, touchHint) {
+    if ((deviceMemory > 0 && deviceMemory <= 4) && (hardwareConcurrency > 0 && hardwareConcurrency <= 4)) {
+      return true;
+    }
+    if (gosxNumber(deviceMemory, 0) > 0) {
+      return false;
+    }
+    const nav = typeof window !== "undefined" && window && window.navigator ? window.navigator : {};
+    const ua = String(nav.userAgent || "");
+    if (/iPhone|iPad|iPod/i.test(ua)) {
+      return true;
+    }
+    const touchPoints = Math.max(0, Math.floor(gosxNumber(nav.maxTouchPoints, 0)));
+    const coarse = typeof touchHint === "boolean" ? touchHint : gosxPointerMode() === "coarse";
+    return (coarse || touchPoints > 0) && (/WebKit|Mobile|Safari/i.test(ua) || (nav.platform === "MacIntel" && touchPoints > 1) || coarse);
   }
 
   function gosxEnvironmentSnapshot() {
@@ -1236,10 +1252,10 @@
     const deviceMemory = Math.max(0, gosxNumber(navigatorRef && navigatorRef.deviceMemory, 0));
     const hardwareConcurrency = Math.max(0, Math.floor(gosxNumber(navigatorRef && navigatorRef.hardwareConcurrency, 0)));
     const maxTouchPoints = Math.max(0, Math.floor(gosxNumber(navigatorRef && navigatorRef.maxTouchPoints, 0)));
-    // Save-Data is always honored; otherwise pre-gate only genuinely low-end
-    // touch devices (see gosxLowEndHardware). AdaptiveQuality is the runtime
-    // backstop for devices slower than this heuristic predicts.
-    const lowEndHardware = gosxLowEndHardware(deviceMemory, hardwareConcurrency);
+    // Save-Data is always honored; otherwise pre-gate genuinely low-end
+    // touch devices and iOS/mobile WebKit missing deviceMemory (see gosxLowEndHardware).
+    // AdaptiveQuality is the runtime backstop for devices slower than predicted.
+    const lowEndHardware = gosxLowEndHardware(deviceMemory, hardwareConcurrency, coarsePointer);
     const lowPower = reducedData || (coarsePointer && lowEndHardware);
     const viewportWidth = Math.max(0, gosxNumber(window.innerWidth, document && document.documentElement && document.documentElement.clientWidth || 0));
     const viewportHeight = Math.max(0, gosxNumber(window.innerHeight, document && document.documentElement && document.documentElement.clientHeight || 0));

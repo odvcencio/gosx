@@ -782,6 +782,7 @@ function pointsHarness(h) {
   runSource(sourceBetween(webglSource, "function scenePointsProgramInfo", "// Compile the instanced PBR vertex shader"), h.context);
   runSource(sourceBetween(webglSource, "function failPointsAuthoredGLProgram", "function disposeComputeParticleSystemRecord"), h.context);
   runSource(sourceBetween(webglSource, "function drawPointsEntries(gl, pointsArray", "// Ensure the instanced PBR program"), h.context);
+  runSource(sourceBetween(webglSource, "function sceneWebGLCachedUniformLocation", "function sceneWebGLSyncElioGraphs"), h.context);
   return {
     ensurePointsAuthoredGLProgram: h.context.ensurePointsAuthoredGLProgram,
     ensurePointsProgram: h.context.ensurePointsProgram,
@@ -798,8 +799,8 @@ test("compute-particle preparation submits authored programs before frame readin
   assert.equal(callsNamed(h, "linkProgram").length, 2);
   assert.deepEqual(callsNamed(h, "shaderSource").map(call => call[2]),
     ["particle vertex", "particle fragment", "particle vertex", "particle fragment"]);
-  assert.ok(h.context.pointsAuthoredGLPrograms.has("sparks"));
-  assert.ok(h.context.pointsAuthoredGLPrograms.has("scene-compute-points-1"));
+  assert.ok(h.context.pointsAuthoredGLPrograms.has("sparks\x00particle vertex\x00particle fragment"));
+  assert.ok(h.context.pointsAuthoredGLPrograms.has("scene-compute-points-1\x00particle vertex\x00particle fragment"));
   assert.equal(h.context.scenePBRFrameProgramsReady(h.gl, {}), false);
   h.flushScheduled();
   assert.equal(callsNamed(h, "getAttribLocation").length, 0);

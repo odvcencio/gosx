@@ -242,6 +242,18 @@ test("a SwiftShader WebGPU adapter preserves constrained tier and one MSAA sampl
   assert.equal(probes, 4, "forced WebGL and default backend classification stay unchanged");
 });
 
+test("an authored MSAA sample count overrides the WebGPU tier default", () => {
+  const api = sceneCore();
+  sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGPUOptions", "  function sceneWebGPUPresentationOptions", api);
+  Object.assign(api, { sceneWebGPUPowerPreference: () => "default", sceneWebGPUPresentationOptions: () => ({}) });
+  const full = { tier: "full" };
+  assert.equal(api.sceneWebGPUOptions({}, full).msaaSamples, 4);
+  const single = api.sceneWebGPUOptions({ msaaSamples: 1 }, full);
+  assert.equal(single.msaaSamples, 1);
+  assert.equal(single.antialias, false);
+  assert.equal(api.sceneWebGPUOptions({ msaaSamples: 4 }, { tier: "constrained" }).msaaSamples, 4);
+});
+
 test("settling WebGPU has no extra animation-frame boundary", async () => {
   let frames = 0;
   const preparation = [];
