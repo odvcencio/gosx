@@ -23,10 +23,10 @@ func Page() Node {
 			<p class="orbital-study__eyebrow">A typed Scene3D study</p>
 			<h1 id="orbital-study-title">Orbital sculpture</h1>
 			<p>
-				Turn a scene made from typed Go data. Move around its rings, core, and satellites.
+				Turn a sculpture made from twelve typed Go nodes: dispersive glass core, brushed anisotropic rings, iridescent satellites, and a clearcoat obsidian plinth.
 			</p>
 			<p class="orbital-study__shows">
-				What this shows: a still scene made of twelve typed nodes. Temporal anti-aliasing, auto exposure, and a two-cascade shadow keep thin rings and contact shadows clean while you orbit.
+				What this shows: GoSX v0.61.0 physical PBR lobes within a strict 12-node budget, paired with horizon-based GTAO, temporal anti-aliasing, auto exposure, and two-cascade contact shadows.
 				<a
 					href="https://github.com/odvcencio/gosx/blob/main/docs/scene3d-image-quality.md"
 					target="_blank"

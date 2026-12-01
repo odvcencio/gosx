@@ -136,6 +136,10 @@ func workloadLabel(workload string) string {
 		return "static"
 	case "pbr-heavy":
 		return "pbr-heavy"
+	case "pbr-lobes":
+		return "pbr-lobes"
+	case "volumetrics":
+		return "volumetrics"
 	case "thick-lines":
 		return "thick-lines"
 	case "particles":

@@ -210,3 +210,448 @@ func BenchImageQualityScene() scene.Props {
 		Graph: scene.NewGraph(nodes...),
 	}
 }
+
+// BenchPBRLobesScene measures GoSX v0.61.0's full physical PBR lobe suite on a
+// ring of 24 specimens around a dispersive crystal core: chromatic dispersion +
+// volume transmission, thin-film iridescence, tangent-frame anisotropy, Charlie
+// velvet sheen, and clearcoat under GTAO and two-cascade shadows.
+func BenchPBRLobesScene() scene.Props {
+	const ringCount = 24
+	nodes := []scene.Node{
+		scene.DirectionalLight{
+			ID:             "bench-lobes-key",
+			Color:          "#fff2dc",
+			Intensity:      1.8,
+			Direction:      scene.Vec3(0.45, -1.0, -0.55),
+			CastShadow:     true,
+			ShadowSize:     2048,
+			ShadowCascades: 2,
+			ShadowDistance: 24,
+			ShadowSoftness: 0.14,
+			ShadowBias:     -0.001,
+		},
+		scene.PointLight{
+			ID:        "bench-lobes-fill",
+			Color:     "#82b8ff",
+			Intensity: 1.4,
+			Position:  scene.Vec3(-4.5, 3.6, 3.0),
+			Range:     18,
+			Decay:     2,
+		},
+		scene.PointLight{
+			ID:        "bench-lobes-rim",
+			Color:     "#ffd29a",
+			Intensity: 2.2,
+			Position:  scene.Vec3(2.0, 4.2, -6.5),
+			Range:     22,
+			Decay:     2,
+		},
+		scene.HemisphereLight{
+			ID:          "bench-lobes-hemi",
+			SkyColor:    "#7da3c4",
+			GroundColor: "#192028",
+			Intensity:   0.45,
+		},
+		scene.Mesh{
+			ID:       "bench-lobes-floor",
+			Geometry: scene.CylinderGeometry{RadiusTop: 6.5, RadiusBottom: 6.8, Height: 0.3, Segments: 64},
+			Material: scene.StandardMaterial{
+				Color:              "#141b23",
+				Roughness:          0.16,
+				Metalness:          0.08,
+				Clearcoat:          0.9,
+				ClearcoatRoughness: 0.06,
+			},
+			Position:      scene.Vec3(0, -0.2, 0),
+			ReceiveShadow: true,
+		},
+		scene.Mesh{
+			ID:       "bench-lobes-crystal-core",
+			Geometry: scene.SphereGeometry{Radius: 1.05, Segments: 48},
+			Material: scene.StandardMaterial{
+				Color:               "#6ab4d8",
+				Roughness:           0.03,
+				Metalness:           0.0,
+				Transmission:        0.96,
+				Dispersion:          0.88,
+				IOR:                 scene.Float(1.62),
+				Thickness:           1.3,
+				AttenuationDistance: 1.05,
+				AttenuationColor:    &[3]float64{0.3, 0.68, 0.94},
+				Clearcoat:           0.85,
+				ClearcoatRoughness:  0.03,
+				SpecularIntensity:   scene.Float(1.0),
+			},
+			Position: scene.Vec3(0, 1.25, 0),
+		},
+		scene.Mesh{
+			ID:       "bench-lobes-core-pillar",
+			Geometry: scene.TorusGeometry{Radius: 1.65, Tube: 0.1, RadialSegments: 24, TubularSegments: 80},
+			Material: scene.StandardMaterial{
+				Color:                   "#dce8f4",
+				Roughness:               0.14,
+				Metalness:               0.78,
+				Iridescence:             1.0,
+				IridescenceIOR:          scene.Float(1.42),
+				IridescenceThicknessMin: scene.Float(180),
+				IridescenceThicknessMax: scene.Float(520),
+				Clearcoat:               0.5,
+				ClearcoatRoughness:      0.06,
+			},
+			Position:   scene.Vec3(0, 1.25, 0),
+			Rotation:   scene.Rotate(0.45, 0.25, 0.2),
+			Spin:       scene.Rotate(0.004, 0.006, 0),
+			CastShadow: true,
+		},
+	}
+
+	for i := 0; i < ringCount; i++ {
+		angle := float64(i) / float64(ringCount) * 2 * math.Pi
+		radius := 4.1
+		if i%2 == 1 {
+			radius = 3.1
+		}
+		x := math.Cos(angle) * radius
+		z := math.Sin(angle) * radius
+		var geom scene.Geometry
+		var mat scene.StandardMaterial
+		switch i % 5 {
+		case 0: // Dispersive transmissive crystal prism
+			geom = scene.SphereGeometry{Radius: 0.42, Segments: 32}
+			mat = scene.StandardMaterial{
+				Color:               "#eff8ff",
+				Roughness:           0.05,
+				Transmission:        0.94,
+				Dispersion:          0.55,
+				IOR:                 scene.Float(1.54),
+				Thickness:           1.1,
+				AttenuationDistance: 2.0,
+				AttenuationColor:    &[3]float64{0.82, 0.92, 1.0},
+			}
+		case 1: // Thin-film iridescent pearl torus
+			geom = scene.TorusGeometry{Radius: 0.34, Tube: 0.11, RadialSegments: 20, TubularSegments: 48}
+			mat = scene.StandardMaterial{
+				Color:                   "#c8d6e6",
+				Roughness:               0.16,
+				Metalness:               0.68,
+				Iridescence:             1.0,
+				IridescenceIOR:          scene.Float(1.4),
+				IridescenceThicknessMin: scene.Float(200),
+				IridescenceThicknessMax: scene.Float(540),
+				Clearcoat:               0.45,
+				ClearcoatRoughness:      0.08,
+			}
+		case 2: // Brushed anisotropic titanium/gold cylinder
+			geom = scene.CylinderGeometry{RadiusTop: 0.32, RadiusBottom: 0.36, Height: 0.85, Segments: 32}
+			mat = scene.StandardMaterial{
+				Color:              "#d4b475",
+				Roughness:          0.22,
+				Metalness:          0.95,
+				Anisotropy:         0.9,
+				AnisotropyRotation: float64(i) * 0.3,
+			}
+		case 3: // Soft velvet sheen sphere
+			geom = scene.SphereGeometry{Radius: 0.4, Segments: 28}
+			mat = scene.StandardMaterial{
+				Color:          "#4f2440",
+				Roughness:      0.88,
+				Metalness:      0.0,
+				Sheen:          1.0,
+				SheenColor:     &[3]float64{0.96, 0.68, 0.84},
+				SheenRoughness: scene.Float(0.35),
+			}
+		default: // Clearcoat automotive lacquer cube
+			geom = scene.BoxGeometry{Width: 0.64, Height: 0.64, Depth: 0.64}
+			mat = scene.StandardMaterial{
+				Color:              "#19425c",
+				Roughness:          0.32,
+				Metalness:          0.28,
+				Clearcoat:          1.0,
+				ClearcoatRoughness: 0.04,
+			}
+		}
+		nodes = append(nodes, scene.Mesh{
+			ID:            "bench-lobes-item-" + string(rune('a'+i)),
+			Geometry:      geom,
+			Material:      mat,
+			Position:      scene.Vec3(x, 0.65, z),
+			Spin:          scene.Rotate(0.002, 0.008, 0.001),
+			CastShadow:    true,
+			ReceiveShadow: true,
+		})
+	}
+
+	return scene.Props{
+		Width:               1024,
+		Height:              600,
+		Background:          "#091119",
+		Responsive:          scene.Bool(true),
+		PreferWebGPU:        scene.Bool(true),
+		MaxDevicePixelRatio: 1.5,
+		MaxPixels:           scene.PostFXMaxPixels720p,
+		Controls:            "orbit",
+		ControlTarget:       scene.Vec3(0, 0.9, 0),
+		Camera: scene.PerspectiveCamera{
+			Position: scene.Vec3(0, 4.2, 9.4),
+			FOV:      50,
+			Near:     0.1,
+			Far:      80,
+		},
+		Environment: scene.Environment{
+			AmbientColor:     "#dce8f4",
+			AmbientIntensity: 0.24,
+			Sky:              &scene.Sky{Mode: "gradient", TopColor: "#091119", HorizonColor: "#233b4a", BottomColor: "#111c24"},
+		},
+		Shadows: scene.Shadows{MaxPixels: scene.ShadowMaxPixels2048},
+		PostFX: scene.PostFX{
+			MaxPixels: scene.PostFXMaxPixels720p,
+			Effects: []scene.PostEffect{
+				scene.GTAO{Radius: 4.5, Intensity: 0.72, Bias: 0.01, Slices: 3, Steps: 6, Falloff: 1.2, IndirectStrength: 0.9, BilateralBlur: 1.0},
+				scene.Bloom{Mode: "mip", Threshold: 0.85, Strength: 0.36, Radius: 10, Scale: 0.5},
+				scene.Tonemap{Mode: scene.TonemapACES, Exposure: 1.12},
+				scene.ColorGrade{Exposure: 1.02, Contrast: 1.05, Saturation: 1.08},
+			},
+		},
+		Graph: scene.NewGraph(nodes...),
+	}
+}
+
+// BenchVolumetricFogConfig returns the normalized 3D froxel fog configuration
+// paired with BenchVolumetricsScene for RenderGraph validation and runtime sweeps.
+func BenchVolumetricFogConfig() scene.VolumetricFogConfig {
+	cfg := scene.DefaultVolumetricFogConfig()
+	cfg.BaseDensity = 0.022
+	cfg.HeightFalloff = 0.14
+	cfg.Anisotropy = 0.68
+	cfg.GodRaysIntensity = 1.25
+	cfg.Lights = []scene.VolumetricLight{
+		{
+			Kind:       scene.VolumetricLightDirectional,
+			Direction:  [3]float64{0.45, -0.55, -0.7},
+			Color:      [3]float64{1.0, 0.86, 0.68},
+			Intensity:  2.8,
+			CastShadow: true,
+		},
+		{
+			Kind:       scene.VolumetricLightSpot,
+			Position:   [3]float64{-4.2, 5.2, 2.5},
+			Direction:  [3]float64{0.48, -0.78, -0.4},
+			Color:      [3]float64{1.0, 0.74, 0.44},
+			Intensity:  6.0,
+			Range:      18.0,
+			SpotAngle:  0.65,
+			CastShadow: true,
+		},
+		{
+			Kind:       scene.VolumetricLightSpot,
+			Position:   [3]float64{4.2, 5.2, -2.5},
+			Direction:  [3]float64{-0.48, -0.78, 0.4},
+			Color:      [3]float64{0.48, 0.76, 1.0},
+			Intensity:  5.5,
+			Range:      18.0,
+			SpotAngle:  0.65,
+			CastShadow: true,
+		},
+	}
+	return cfg.Normalized()
+}
+
+// BenchVolumetricsScene exercises GoSX v0.61.0's atmospheric and lighting
+// stack: physical sky + height haze, multi-light shadow atlas (directional
+// cascades + multiple shadow-casting spotlights), horizon-based GTAO, radial
+// god-rays, and mip bloom around an architectural colonnade.
+func BenchVolumetricsScene() scene.Props {
+	sunDir := scene.SunDirectionFromAngles(22, 148)
+	nodes := []scene.Node{
+		scene.DirectionalLight{
+			ID:             "bench-vol-sun",
+			Color:          "#ffdfb8",
+			Intensity:      2.4,
+			Direction:      scene.Vec3(-sunDir.X, -sunDir.Y, -sunDir.Z),
+			CastShadow:     true,
+			ShadowSize:     1024,
+			ShadowCascades: 2,
+			ShadowDistance: 36,
+			ShadowSoftness: 0.12,
+			ShadowBias:     0.0015,
+		},
+		scene.SpotLight{
+			ID:         "bench-vol-spot-warm",
+			Position:   scene.Vec3(-4.2, 5.2, 2.5),
+			Direction:  scene.Vec3(0.48, -0.78, -0.4),
+			Color:      "#ffc078",
+			Intensity:  14,
+			Range:      18,
+			Angle:      0.62,
+			Penumbra:   0.65,
+			CastShadow: true,
+			ShadowSize: 512,
+			ShadowBias: 0.002,
+		},
+		scene.SpotLight{
+			ID:         "bench-vol-spot-cool",
+			Position:   scene.Vec3(4.2, 5.2, -2.5),
+			Direction:  scene.Vec3(-0.48, -0.78, 0.4),
+			Color:      "#7eb8ff",
+			Intensity:  13,
+			Range:      18,
+			Angle:      0.62,
+			Penumbra:   0.65,
+			CastShadow: true,
+			ShadowSize: 512,
+			ShadowBias: 0.002,
+		},
+		scene.SpotLight{
+			ID:         "bench-vol-spot-crown",
+			Position:   scene.Vec3(0, 6.2, -4.8),
+			Direction:  scene.Vec3(0, -0.82, 0.57),
+			Color:      "#ffe6c4",
+			Intensity:  12,
+			Range:      20,
+			Angle:      0.58,
+			Penumbra:   0.7,
+			CastShadow: true,
+			ShadowSize: 512,
+			ShadowBias: 0.002,
+		},
+		scene.HemisphereLight{
+			ID:          "bench-vol-hemi",
+			SkyColor:    "#8cb0d4",
+			GroundColor: "#1b2229",
+			Intensity:   0.42,
+		},
+		scene.Mesh{
+			ID:       "bench-vol-floor",
+			Geometry: scene.PlaneGeometry{Width: 32, Height: 32},
+			Material: scene.StandardMaterial{
+				Color:              "#141c24",
+				Roughness:          0.36,
+				Metalness:          0.1,
+				Clearcoat:          0.55,
+				ClearcoatRoughness: 0.12,
+			},
+			Rotation:      scene.Rotate(-math.Pi/2, 0, 0),
+			ReceiveShadow: true,
+		},
+		scene.Mesh{
+			ID:       "bench-vol-altar-core",
+			Geometry: scene.SphereGeometry{Radius: 0.85, Segments: 40},
+			Material: scene.StandardMaterial{
+				Color:               "#6ab4d8",
+				Roughness:           0.04,
+				Transmission:        0.94,
+				Dispersion:          0.75,
+				IOR:                 scene.Float(1.58),
+				Thickness:           1.2,
+				AttenuationDistance: 1.0,
+				AttenuationColor:    &[3]float64{0.32, 0.7, 0.94},
+				Clearcoat:           0.8,
+				ClearcoatRoughness:  0.04,
+			},
+			Position: scene.Vec3(0, 1.4, 0),
+		},
+		scene.Mesh{
+			ID:       "bench-vol-altar-ring",
+			Geometry: scene.TorusGeometry{Radius: 1.35, Tube: 0.08, RadialSegments: 20, TubularSegments: 64},
+			Material: scene.StandardMaterial{
+				Color:              "#e2b46f",
+				Roughness:          0.22,
+				Metalness:          0.92,
+				Anisotropy:         0.85,
+				Clearcoat:          0.4,
+				ClearcoatRoughness: 0.08,
+			},
+			Position:   scene.Vec3(0, 1.4, 0),
+			Rotation:   scene.Rotate(0.45, 0.2, 0.25),
+			Spin:       scene.Rotate(0.004, 0.008, 0),
+			CastShadow: true,
+		},
+		scene.Mesh{
+			ID:       "bench-vol-altar-base",
+			Geometry: scene.CylinderGeometry{RadiusTop: 1.1, RadiusBottom: 1.35, Height: 0.45, Segments: 48},
+			Material: scene.StandardMaterial{
+				Color:              "#27333f",
+				Roughness:          0.26,
+				Metalness:          0.22,
+				Clearcoat:          0.72,
+				ClearcoatRoughness: 0.08,
+			},
+			Position:      scene.Vec3(0, 0.225, 0),
+			CastShadow:    true,
+			ReceiveShadow: true,
+		},
+	}
+
+	// 12 colonnade pillars offset by half a bay so the front archway stays open.
+	for i := 0; i < 12; i++ {
+		angle := (float64(i) + 0.5) / 12.0 * 2 * math.Pi
+		px := math.Cos(angle) * 4.8
+		pz := math.Sin(angle) * 4.8
+		nodes = append(nodes, scene.Mesh{
+			ID:       "bench-vol-pillar-" + string(rune('a'+i)),
+			Geometry: scene.CylinderGeometry{RadiusTop: 0.34, RadiusBottom: 0.4, Height: 4.8, Segments: 20},
+			Material: scene.StandardMaterial{
+				Color:     "#46515d",
+				Roughness: 0.64,
+				Metalness: 0.12,
+			},
+			Position:      scene.Vec3(px, 2.4, pz),
+			CastShadow:    true,
+			ReceiveShadow: true,
+		})
+	}
+	nodes = append(nodes, scene.Mesh{
+		ID:       "bench-vol-oculus-ring",
+		Geometry: scene.TorusGeometry{Radius: 4.8, Tube: 0.3, RadialSegments: 16, TubularSegments: 64},
+		Material: scene.StandardMaterial{
+			Color:              "#525d69",
+			Roughness:          0.42,
+			Metalness:          0.35,
+			Anisotropy:         0.55,
+			Clearcoat:          0.25,
+			ClearcoatRoughness: 0.14,
+		},
+		Position:      scene.Vec3(0, 4.9, 0),
+		CastShadow:    true,
+		ReceiveShadow: true,
+	})
+
+	return scene.Props{
+		Width:               1024,
+		Height:              600,
+		Background:          "#0e1924",
+		Responsive:          scene.Bool(true),
+		PreferWebGPU:        scene.Bool(true),
+		MaxDevicePixelRatio: 1.5,
+		MaxPixels:           scene.PostFXMaxPixels720p,
+		Controls:            "orbit",
+		ControlTarget:       scene.Vec3(0, 2.1, 0),
+		Camera: scene.PerspectiveCamera{
+			Position: scene.Vec3(0, 3.8, 12.6),
+			FOV:      50,
+			Near:     0.1,
+			Far:      140,
+		},
+		Environment: scene.Environment{
+			AmbientColor:     "#b8cee4",
+			AmbientIntensity: 0.22,
+			FogColor:         "#7e96ae",
+			FogDensity:       0.014,
+			Haze:             &scene.Haze{Density: 0.016, HeightFalloff: 0.14, SunScatter: 0.7},
+			Sky:              &scene.Sky{Mode: "physical", SunDirection: sunDir, Turbidity: 7.2, MieCoefficient: 0.014, MieDirectionalG: 0.82},
+			AutoExposure:     &scene.AutoExposure{MinExposure: 0.65, MaxExposure: 2.4, Key: 0.22},
+		},
+		Shadows: scene.Shadows{MaxPixels: scene.ShadowMaxPixels2048},
+		PostFX: scene.PostFX{
+			MaxPixels: scene.PostFXMaxPixels720p,
+			Effects: []scene.PostEffect{
+				scene.GTAO{Radius: 5.5, Intensity: 0.78, Bias: 0.01, Slices: 3, Steps: 6, Falloff: 1.4, IndirectStrength: 0.9, BilateralBlur: 1.0},
+				scene.GodRays{Intensity: 0.26, Decay: 0.95, Density: 0.85, Samples: 32},
+				scene.Bloom{Mode: "mip", Threshold: 0.82, Strength: 0.35, Radius: 10, Scale: 0.5},
+				scene.Tonemap{Mode: scene.TonemapACES, Exposure: 1.08},
+				scene.Vignette{Intensity: 0.4},
+			},
+		},
+		Graph: scene.NewGraph(nodes...),
+	}
+}
