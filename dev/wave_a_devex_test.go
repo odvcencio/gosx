@@ -1,14 +1,18 @@
 package dev
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/server"
 )
@@ -130,5 +134,86 @@ func TestSelenaSwapScriptSupportsModelsInstancedPointsAndPostEffects(t *testing.
 		if !strings.Contains(out, want) {
 			t.Fatalf("selenaSwapScript missing %q", want)
 		}
+	}
+}
+
+func TestShutdownClosesActiveSSEClients(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	s := &Server{
+		Dir:          t.TempDir(),
+		PollInterval: 50 * time.Millisecond,
+		Logf:         func(string, ...any) {},
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- s.ListenAndServe(addr)
+	}()
+
+	baseURL := "http://" + addr
+	client := &http.Client{}
+	ready := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		resp, reqErr := client.Get(baseURL + "/gosx/dev/info")
+		if reqErr == nil {
+			_ = resp.Body.Close()
+			ready = true
+			break
+		}
+	}
+	if !ready {
+		t.Fatal("dev server did not become ready")
+	}
+
+	sseResp, err := client.Get(baseURL + "/gosx/dev/events")
+	if err != nil {
+		t.Fatalf("connect SSE: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	reader := bufio.NewReader(sseResp.Body)
+	connected := false
+	for !connected {
+		line, readErr := reader.ReadString('\n')
+		if readErr != nil {
+			t.Fatalf("read initial SSE event: %v", readErr)
+		}
+		if strings.TrimSpace(line) == "event: connected" {
+			connected = true
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := s.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown with open SSE client: %v", err)
+	}
+
+	eofCh := make(chan error, 1)
+	go func() {
+		_, copyErr := io.Copy(io.Discard, reader)
+		eofCh <- copyErr
+	}()
+	select {
+	case copyErr := <-eofCh:
+		if copyErr != nil {
+			t.Fatalf("SSE body read after Shutdown: %v", copyErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SSE client did not reach EOF after Shutdown")
+	}
+
+	select {
+	case serveErr := <-serveDone:
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			t.Fatalf("ListenAndServe: %v", serveErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ListenAndServe did not return after Shutdown")
 	}
 }

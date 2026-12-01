@@ -109,17 +109,18 @@ type Server struct {
 	DisableLantern bool
 	Logf           func(format string, args ...any)
 
-	mu          sync.RWMutex
-	clients     map[chan sseEvent]struct{}
-	lastBuild   time.Time
-	lastError   string
-	lastHealthy map[string]cachedProxyPage
-	quarantined bool
-	appStale    bool
-	rebuildMu   sync.Mutex
-	proxyTarget string
-	server      *http.Server
-	stopWatch   chan struct{}
+	mu           sync.RWMutex
+	clients      map[chan sseEvent]struct{}
+	lastBuild    time.Time
+	lastError    string
+	lastHealthy  map[string]cachedProxyPage
+	quarantined  bool
+	appStale     bool
+	rebuildMu    sync.Mutex
+	proxyTarget  string
+	server       *http.Server
+	stopWatch    chan struct{}
+	shuttingDown bool
 }
 
 // Handler builds the dev proxy HTTP handler.
@@ -181,6 +182,7 @@ func (s *Server) ListenAndServe(addr string) error {
 	s.mu.Lock()
 	s.server = srv
 	s.stopWatch = stopWatch
+	s.shuttingDown = false
 	s.mu.Unlock()
 
 	go s.watchLoop(stopWatch)
@@ -195,6 +197,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	stopWatch := s.stopWatch
 	s.server = nil
 	s.stopWatch = nil
+	s.shuttingDown = true
 	s.mu.Unlock()
 
 	if stopWatch != nil {
@@ -226,22 +229,29 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
+
+	ch := make(chan sseEvent, 8)
+	s.mu.Lock()
+	if s.shuttingDown {
+		s.mu.Unlock()
+		http.Error(w, "dev server shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	if s.clients == nil {
+		s.clients = make(map[chan sseEvent]struct{})
+	}
+	s.clients[ch] = struct{}{}
+	stopWatch := s.stopWatch
+	lastBuild := s.lastBuild
+	lastError := s.lastError
+	s.mu.Unlock()
+
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	w.Header().Set("Connection", "keep-alive")
-
-	ch := make(chan sseEvent, 8)
-	s.mu.Lock()
-	if s.clients == nil {
-		s.clients = make(map[chan sseEvent]struct{})
-	}
-	s.clients[ch] = struct{}{}
-	lastBuild := s.lastBuild
-	lastError := s.lastError
-	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
@@ -272,6 +282,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 					"time": time.Now().Format(time.RFC3339Nano),
 				}),
 			})
+		case <-stopWatch:
+			return
 		case <-r.Context().Done():
 			return
 		}
