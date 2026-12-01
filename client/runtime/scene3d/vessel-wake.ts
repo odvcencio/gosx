@@ -61,7 +61,7 @@
     for(let patch=0;patch<3;patch++) {
       const side=patch-1,seed=Math.sin(point.time*.7+side*7),offset=side*spread+(side?0:seed*.2);
       const x=point.x+co*offset,z=point.z-si*offset,water=sample(x,z,time),n=water.normal||{x:0,y:1,z:0};
-      const nx=-n.x/Math.max(.4,n.y),nz=-n.z/Math.max(.4,n.y),width=(side?.38+.4*age:state.beam*.23*(1+.4*age))*(1+.15*seed),span=(.35+point.speed*6/limit*.52)*(1+.13*seed);
+      const nx=-n.x/Math.max(.4,n.y),nz=-n.z/Math.max(.4,n.y),width=(side?0.38+.4*age:state.beam*.23*(1+.4*age))*(1+.15*seed),span=(.35+point.speed*6/limit*.52)*(1+.13*seed);
       const turn=Math.sin(seed*.18),straight=Math.cos(seed*.18);
       for(let corner=0;corner<4;corner++) {
         const across=(corner%2?1:-1)*width,along=(corner<2?-1:1)*span;
