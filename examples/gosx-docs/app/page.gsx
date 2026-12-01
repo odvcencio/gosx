@@ -136,12 +136,7 @@ func Page() Node {
 				</div>
 				<div class="flagship-strip__grid">
 					<Each of={data.flagshipDemos} as="demo">
-						<a
-							class="flagship-card"
-							href={demo.href}
-							data-gosx-native={demo.native}
-							data-gosx-link="true"
-						>
+						<a class="flagship-card" href={demo.href} data-gosx-native={demo.native} data-gosx-link="true">
 							<div class="flagship-card__media">
 								<img src={demo.poster} alt="" width="960" height="600" loading="lazy" decoding="async" />
 								<span class="flagship-card__badge">WebGPU &middot; WebGL2</span>
