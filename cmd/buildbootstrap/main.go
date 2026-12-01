@@ -888,6 +888,17 @@ var outputs = []output{
 		sources: []source{sourceFile("../runtime/scene3d/elio-synth.ts")},
 	},
 	{
+		name: "bootstrap-feature-scene3d-world-stream.js",
+		sources: []source{
+			sourceFile("../runtime/scene3d/floating-origin.ts"),
+			sourceFile("../runtime/scene3d/world-stream.ts"),
+		},
+	},
+	{
+		name:    "bootstrap-feature-audio-worklet.js",
+		sources: []source{sourceFile("../runtime/host/audio-worklet-bridge.ts")},
+	},
+	{
 		name:    "bootstrap-feature-scene3d-model-preparation.js",
 		sources: []source{sourceFile("../runtime/scene3d/model-preparation.ts")},
 	},

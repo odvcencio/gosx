@@ -635,6 +635,19 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-world-stream.js",
+      "sources": [
+        "../runtime/scene3d/floating-origin.ts",
+        "../runtime/scene3d/world-stream.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-audio-worklet.js",
+      "sources": [
+        "../runtime/host/audio-worklet-bridge.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-model-preparation.js",
       "sources": [
         "../runtime/scene3d/model-preparation.ts"
