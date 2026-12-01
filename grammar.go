@@ -288,6 +288,12 @@ func GosxGrammar() *Grammar {
 		// Hook into Go grammar
 		// ---------------------------------------------------------------
 
+		// Island expression DSL allows JS-style `.map(...)` on slices/arrays
+		// (see examples/expressions/expressions.gsx and ir/exprparse.go).
+		// Go reserves `map` as a keyword, so explicitly accept it as a
+		// selector field_identifier after `.`.
+		AppendChoice(g, "_field_identifier", Alias(Str("map"), "field_identifier", true))
+
 		// Strict components provide the TSX-like spelling while deliberately
 		// reusing Go's type grammar and block grammar. The result type is implicit
 		// (always gosx.Node); the legacy `func Name(props Props) Node` form remains
