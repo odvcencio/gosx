@@ -129,15 +129,8 @@ var litSharedTerms = []sharedTerm{
 		id:     "roughness-floor",
 		effect: "A polished material turns into a pinpoint mirror on one backend only.",
 		goPat:  `clamp\(roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* [0-9.]+\), ([0-9.]+), 1\.0\)`,
-		jsPat:  `clamp\(roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* [0-9.]+\), ([0-9.]+), 1\.0\)`,
+		jsPat:  `roughness = clamp\(roughness, ([0-9.]+), 1\.0\);`,
 		want:   "0.04",
-	},
-	{
-		id:     "anisotropy-roughness-gain",
-		effect: "An anisotropic material reads sharper on one backend than the other.",
-		goPat:  `roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* ([0-9.]+)\)`,
-		jsPat:  `roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* ([0-9.]+)\)`,
-		want:   "0.28",
 	},
 	{
 		id:     "ggx-alpha-is-roughness-squared",
@@ -171,39 +164,13 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `kD \* albedo \* \(1\.0 - transmission\) / PI`,
 	},
 	{
-		// The Go copy used to inline this as baseColor * pow(1.0 - NdotV, 3.0).
-		// The sheen-composition fix gave it the same velvet local the browser
-		// uses, so the pinned pattern now names that local on both sides. The
-		// pattern got narrower, not looser: it still captures the exponent, and
-		// it now also pins that sheen scales the falloff rather than the sum.
-		id:     "sheen-falloff-exponent",
-		effect: "The velvet edge on a fabric widens or narrows.",
-		goPat:  `let velvet = pow\(1\.0 - NdotV, ([0-9.]+)\) \* sheen;`,
-		jsPat:  `let velvet = pow\(1\.0 - NoV, ([0-9.]+)\) \* sheen;`,
-		want:   "3.0",
-	},
-	{
-		id:     "iridescence-tint-base-and-gain",
-		effect: "An iridescent surface shifts hue range between backends.",
-		goPat:  `color \* \(vec3f\(([0-9.]+)\) \+ iri \* ([0-9.]+)\)`,
-		jsPat:  `color \* \(vec3f\(([0-9.]+)\) \+ iri \* ([0-9.]+)\)`,
-		want:   "0.65|0.7",
-	},
-	{
-		id:     "iridescence-facing-exponent",
-		effect: "The iridescent band moves toward or away from the silhouette.",
-		goPat:  `iridescence \* pow\(1\.0 - N(?:dot|o)V, ([0-9.]+)\)`,
-		jsPat:  `iridescence \* pow\(1\.0 - N(?:dot|o)V, ([0-9.]+)\)`,
-		want:   "2.0",
-	},
-	{
-		// The browser reads transmission through surfaceTransmission, which
-		// is material.transmission unless a Selena surface material replaces
-		// it (sceneWebGPUSelenaSurfaceFragment). The pattern pins both halves.
+		// The browser reads transmission through surfaceTransmission inside
+		// WGSL_PBR_FRAGMENT and clamps it inside gosxSetupLobes before scaling by
+		// (1.0 - metalness).
 		id:     "transmission-metal-gate",
 		effect: "A metal becomes translucent on one backend.",
 		goPat:  `clamp\(material\.physicalParams\.z, 0\.0, 1\.0\) \* \(1\.0 - metalness\)`,
-		jsPat:  `let surfaceTransmission = material\.transmission;[\s\S]*clamp\(surfaceTransmission, 0\.0, 1\.0\) \* \(1\.0 - metalness\)`,
+		jsPat:  `var surfaceTransmission = material\.transmission;[\s\S]*let transmission = lobes\.y \* \(1\.0 - metalness\);`,
 	},
 	{
 		id:     "hemisphere-normal-blend",
@@ -250,22 +217,13 @@ var litSharedTerms = []sharedTerm{
 		want:   "b",
 	},
 	{
-		// Both copies now add the velvet term. The native copy used to blend
-		// toward it, which dimmed the lit colour as sheen rose.
-		id:     "sheen-composition",
-		effect: "A fabric loses brightness and saturation on the backend that blends instead of adding.",
-		goPat:  `color = color \+ baseColor \* velvet \* ([0-9.]+);`,
-		jsPat:  `color = color \+ albedo \* velvet \* ([0-9.]+);`,
-		want:   "0.55",
-	},
-	{
-		// Both constants are arbitrary. Only agreement decides the colour a
-		// viewer sees at one angle, so both copies carry the same three numbers.
-		id:     "iridescence-phase-and-frequency",
-		effect: "An iridescent surface shows a different hue at the same viewing angle.",
-		goPat:  `cos\(vec3f\(0\.0, ([0-9.]+), ([0-9.]+)\) \+ NdotV \* ([0-9.]+)\)`,
-		jsPat:  `cos\(vec3f\(0\.0, ([0-9.]+), ([0-9.]+)\) \+ vec3f\(NoV \* ([0-9.]+)\)\)`,
-		want:   "2.1|4.2|8.0",
+		// The browser sums hemisphere ambient before gosxSheenAlbedo and
+		// gosxCoatOver. It carries the light-model factor
+		// select(1.0, 1.0 - metalness, env.lightModel == 1u).
+		id:     "ambient-scaled-by-base-colour",
+		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
+		goPat:  `let ambient = envDiffuse \* baseColor;`,
+		jsPat:  `var hemiColor = envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\);`,
 	},
 	{
 		// The emissive map replaces the emissive colour. The native copy used to
@@ -304,22 +262,6 @@ var litSharedTerms = []sharedTerm{
 		effect: "One intensity gates a colour it does not own, so the whole scene reads darker on one backend.",
 		goPat:  `let envDiffuse = scene\.ambientColor\.rgb \* scene\.ambientColor\.a\n\+ scene\.skyColor\.rgb \* hemi\n\+ scene\.groundColor\.rgb \* \(1\.0 - hemi\);`,
 		jsPat:  `let envDiffuse = env\.ambientColor \* env\.ambientIntensity\n\+ env\.skyColor \* env\.skyIntensity \* hemi\n\+ env\.groundColor \* env\.groundIntensity \* \(1\.0 - hemi\);`,
-	},
-	{
-		// The browser passes the hemisphere ambient through gosxCoatOver, so
-		// a clear coat can dim it; the coat itself is a ledger row.
-		//
-		// The browser term also carries a light-model factor,
-		// select(1.0, 1.0 - metalness, env.lightModel == 1u). It is 1.0 in the
-		// default legacy model and removes the metal's ambient diffuse in the
-		// opt-in physical model (951c76b814). The native shader has no light
-		// model and always shades as the legacy model, so it matches the
-		// browser's default and differs from an opted-in physical scene. The
-		// pattern pins the factor so a change to it sends a person here.
-		id:     "ambient-scaled-by-base-colour",
-		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
-		goPat:  `let ambient = envDiffuse \* baseColor;`,
-		jsPat:  `GosxLit\(envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\), vec3f\(0\.0\)\)`,
 	},
 
 	// The rows below arrived with the scene light array. The native copy read
@@ -842,7 +784,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "Follows from the geometry term above. Listed so both halves stay pinned.",
 		verdict: "Go carries no explicit divide because its visibility term already contains it. The browser divides. Each copy is consistent with itself and inconsistent with the other. This row closes when the browser copies adopt the correlated visibility term and drop their divide.",
 		goLine:  "let specular = D * G * F;",
-		jsLine:  "let denominator = 4.0 * max(dot(N, V), 0.0) * NdotL + 0.0001;",
+		jsLine:  "let denominator = 4.0 * NdotV * NdotL + 0.0001;",
 	},
 	{
 		// Opened 2026-11-09, when both browser renderers moved their standard
@@ -852,7 +794,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "Rough surfaces, rough metals most, read brighter in the browser than under server side rendering. Single scattering GGX loses the light that bounces between microfacets; the browser adds it back.",
 		verdict: "Keep the browser form. It follows Fdez-Aguera 2019: image light adds Fms * Ems lit by irradiance, and direct light scales the lobe by 1 + F0 * (1 / Ess - 1). The white-furnace test in e2e/selena_surface_e2e_test.go reads one uniform value across every roughness on both browser backends. Port gosxLayerSetup and gosxMultiscatter into litWGSL to close this row; the native copy has no lookup table, so it would use gosxDFGApprox.",
 		goLine:  "let specular = D * G * F;",
-		jsLine:  "let specular = distributionGGX(N, H, roughness) * geometrySmith(N, V, L, roughness) * fresnelSchlick(VdotH, F0, F90) / denominator * layer.energy;",
+		jsLine:  "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
 	},
 	{
 		// Opened 2026-11-09 together with the row above. Until then both
@@ -869,7 +811,28 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "A coated surface reflects more light than arrives under server side rendering. The browser dims the base by the light the coat reflects; the native copy adds the coat on top.",
 		verdict: "Keep the browser form: base * (1 - Fc) + coat conserves energy. The native gain of 0.28 was tuned to look right, not derived. This row closes with the row above.",
 		goLine:  "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat * 0.28);",
-		jsLine:  "return GosxLit(base * (1.0 - Fc) + coat, specular * (1.0 - Fc) + coat);",
+		jsLine:  "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
+	},
+	{
+		id:      "anisotropy-lobe",
+		effect:  "Brushed/anisotropic specular highlights stretch asymmetrically in browser WebGPU while native stays isotropic with scaled roughness.",
+		verdict: "Keep the browser form. Browser WebGPU uses Burley/Heitz tangent-frame anisotropic GGX (gosxAnisotropicGGX); native lit.go scales scalar roughness by 0.28 because its vertex format has no tangent attribute.",
+		goLine:  "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
+		jsLine:  "let at = max(mix(a, 1.0, s * s), 0.001);",
+	},
+	{
+		id:      "sheen-lobe",
+		effect:  "Fabric sheen grazes with Charlie/Estevez-Kulla microflake scattering in browser WebGPU instead of a view-facing pow3 tint.",
+		verdict: "Keep the browser form. Browser WebGPU evaluates gosxSheenLobe with directional albedo conservation; native lit.go uses a pow(1 - NdotV, 3) * 0.55 approximation.",
+		goLine:  "color = color + baseColor * velvet * 0.55;",
+		jsLine:  "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
+	},
+	{
+		id:      "iridescence-lobe",
+		effect:  "Thin-film iridescence computes wavelength phase interference over IOR/thickness in browser WebGPU instead of a cosine tint ramp.",
+		verdict: "Keep the browser form. Browser WebGPU evaluates Belcour-Barla gosxThinFilm interference into F0; native lit.go applies a cosine tint ramp.",
+		goLine:  "color = mix(color, color * (vec3f(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));",
+		jsLine:  "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
 	},
 	{
 		// Not a shader defect. The native lit vertex format has no per instance
@@ -1069,13 +1032,6 @@ type litGuardMutation struct {
 // litSharedGuardMutations are edits that break agreement between the copies.
 var litSharedGuardMutations = []litGuardMutation{
 	{
-		name:    "browser lowers the anisotropy roughness gain",
-		side:    "js",
-		from:    "abs(material.anisotropy) * 0.28",
-		to:      "abs(material.anisotropy) * 0.30",
-		wantRow: "anisotropy-roughness-gain",
-	},
-	{
 		name:    "native renderer replaces the authored F0 with the fixed default",
 		side:    "go",
 		from:    "mix(material.specularParams.xyz, baseColor, metalness)",
@@ -1158,27 +1114,6 @@ var litSharedGuardMutations = []litGuardMutation{
 		from:    "let metalSample = textureSample(metalnessMapTex, baseColorSampler, in.uv).b;",
 		to:      "let metalSample = textureSample(metalnessMapTex, baseColorSampler, in.uv).r;",
 		wantRow: "metalness-map-channel",
-	},
-	{
-		name:    "native renderer reverts the sheen term to a blend",
-		side:    "go",
-		from:    "color = color + baseColor * velvet * 0.55;",
-		to:      "color = mix(color, color + baseColor * velvet, sheen * 0.35);",
-		wantRow: "sheen-composition",
-	},
-	{
-		name:    "native renderer reverts the iridescence phases and frequency",
-		side:    "go",
-		from:    "cos(vec3f(0.0, 2.1, 4.2) + NdotV * 8.0)",
-		to:      "cos(vec3f(0.0, 2.0943951, 4.1887902) + NdotV * 6.2831853)",
-		wantRow: "iridescence-phase-and-frequency",
-	},
-	{
-		name:    "browser moves the iridescence frequency back to one turn",
-		side:    "js",
-		from:    "cos(vec3f(0.0, 2.1, 4.2) + vec3f(NoV * 8.0))",
-		to:      "cos(vec3f(0.0, 2.1, 4.2) + vec3f(NoV * 6.2831853))",
-		wantRow: "iridescence-phase-and-frequency",
 	},
 	{
 		name:    "native renderer reverts the emissive map to a tint",
@@ -1353,8 +1288,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser drops the multiple-scattering energy without updating the ledger",
 		side:    "js",
-		from:    "/ denominator * layer.energy;",
-		to:      "/ denominator;",
+		from:    "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
+		to:      "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
 		wantRow: "specular-multiple-scattering",
 	},
 	{
@@ -1381,8 +1316,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser adds the clear coat on top of the base without updating the ledger",
 		side:    "js",
-		from:    "return GosxLit(base * (1.0 - Fc) + coat, specular * (1.0 - Fc) + coat);",
-		to:      "return GosxLit(base + coat, specular + coat);",
+		from:    "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
+		to:      "return GosxLit(base + coat, specOut + coat);",
 		wantRow: "clearcoat-energy",
 	},
 	{
@@ -1391,6 +1326,48 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat * 0.28);",
 		to:      "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat);",
 		wantRow: "clearcoat-energy",
+	},
+	{
+		name:    "native renderer changes anisotropy roughness gain without updating the ledger",
+		side:    "go",
+		from:    "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
+		to:      "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.30), 0.04, 1.0);",
+		wantRow: "anisotropy-lobe",
+	},
+	{
+		name:    "browser drops anisotropic GGX stretch without updating the ledger",
+		side:    "js",
+		from:    "let at = max(mix(a, 1.0, s * s), 0.001);",
+		to:      "let at = max(a, 0.001);",
+		wantRow: "anisotropy-lobe",
+	},
+	{
+		name:    "native renderer reverts sheen to blend without updating the ledger",
+		side:    "go",
+		from:    "color = color + baseColor * velvet * 0.55;",
+		to:      "color = mix(color, color + baseColor * velvet, sheen * 0.35);",
+		wantRow: "sheen-lobe",
+	},
+	{
+		name:    "browser drops Charlie sheen lobe without updating the ledger",
+		side:    "js",
+		from:    "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
+		to:      "let sheenSpec = vec3f(0.0);",
+		wantRow: "sheen-lobe",
+	},
+	{
+		name:    "native renderer changes iridescence curve without updating the ledger",
+		side:    "go",
+		from:    "color = mix(color, color * (vec3f(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));",
+		to:      "color = mix(color, color * iri, iridescence * pow(1.0 - NdotV, 2.0));",
+		wantRow: "iridescence-lobe",
+	},
+	{
+		name:    "browser drops Belcour thin-film iridescence without updating the ledger",
+		side:    "js",
+		from:    "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
+		to:      "if (iridescence > 0.0001) { F0 = F0; }",
+		wantRow: "iridescence-lobe",
 	},
 	{
 		name:    "native renderer replaces the underived roughness factor without updating the ledger",
