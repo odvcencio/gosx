@@ -1,42 +1,42 @@
 {
   "schemaVersion": 1,
-  "measuredAt": "2026-11-30T22:23:42-08:00",
-  "commit": "f28c8edffa74b18aeb1252d54cea544ef33a5688",
-  "tree": "429aadf9d73df3fe240942ea251868d0d9cfa593",
+  "measuredAt": "2026-12-01T00:35:56-08:00",
+  "commit": "2c4a2392358c78fd21d4e98bd62e14e05fbd3d31",
+  "tree": "7434a2d23b0adc86bdf57abd34bbc2405e2d189a",
   "featuredPath": "/demos/water",
   "machine": {
     "name": "WSL2 VM · 20 vCPU",
     "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
     "cpu": "Intel(R) Core(TM) Ultra 9 285",
     "memoryGiB": 13.65,
-    "loadAverage": "start: 16.90 30.59 27.79; end: 35.00 32.31 29.82"
+    "loadAverage": "start: 29.72 35.65 34.20; end: 37.89 38.39 36.52"
   },
   "lighthouse": {
     "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 · Lighthouse 13.6.0",
     "method": "Lighthouse mobile emulation against the local production-shaped build; shared Chrome process with cache and origin storage cleared before each run; median of three cold runs.",
-    "loadAverageStart": "16.90 30.59 27.79",
-    "loadAverageEnd": "35.95 32.28 29.24",
+    "loadAverageStart": "29.72 35.65 34.20",
+    "loadAverageEnd": "45.82 39.16 35.92",
     "runCount": 3,
     "pages": [
       {
         "path": "/",
         "runs": [
           {
-            "performance": 76,
+            "performance": 73,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
             "cls": 0
           },
           {
-            "performance": 75,
+            "performance": 100,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
             "cls": 0
           },
           {
-            "performance": 77,
+            "performance": 79,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
@@ -44,7 +44,7 @@
           }
         ],
         "median": {
-          "performance": 76,
+          "performance": 79,
           "accessibility": 100,
           "bestPractices": 96,
           "seo": 100,
@@ -88,18 +88,18 @@
         "path": "/docs/getting-started/",
         "runs": [
           {
-            "performance": 97,
+            "performance": 95,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
-            "cls": 0
+            "cls": 0.021
           },
           {
-            "performance": 97,
+            "performance": 96,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
-            "cls": 0
+            "cls": 0.021
           },
           {
             "performance": 97,
@@ -110,18 +110,18 @@
           }
         ],
         "median": {
-          "performance": 97,
+          "performance": 96,
           "accessibility": 100,
           "bestPractices": 96,
           "seo": 100,
-          "cls": 0
+          "cls": 0.021
         }
       },
       {
         "path": "/demos/",
         "runs": [
           {
-            "performance": 97,
+            "performance": 96,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
@@ -135,7 +135,7 @@
             "cls": 0
           },
           {
-            "performance": 97,
+            "performance": 98,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
@@ -143,7 +143,7 @@
           }
         ],
         "median": {
-          "performance": 97,
+          "performance": 96,
           "accessibility": 100,
           "bestPractices": 96,
           "seo": 100,
@@ -154,21 +154,21 @@
         "path": "/demos/water",
         "runs": [
           {
-            "performance": 83,
+            "performance": 75,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
             "cls": 0
           },
           {
-            "performance": 81,
+            "performance": 78,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
             "cls": 0
           },
           {
-            "performance": 69,
+            "performance": 80,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
@@ -176,7 +176,7 @@
           }
         ],
         "median": {
-          "performance": 81,
+          "performance": 78,
           "accessibility": 100,
           "bestPractices": 96,
           "seo": 100,
@@ -187,7 +187,14 @@
         "path": "/capabilities/",
         "runs": [
           {
-            "performance": 99,
+            "performance": 90,
+            "accessibility": 100,
+            "bestPractices": 96,
+            "seo": 100,
+            "cls": 0
+          },
+          {
+            "performance": 87,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
@@ -198,18 +205,11 @@
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
-            "cls": 0
-          },
-          {
-            "performance": 100,
-            "accessibility": 100,
-            "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
+            "cls": 0.0022
           }
         ],
         "median": {
-          "performance": 100,
+          "performance": 90,
           "accessibility": 100,
           "bestPractices": 96,
           "seo": 100,
@@ -220,21 +220,21 @@
         "path": "/performance/",
         "runs": [
           {
-            "performance": 100,
-            "accessibility": 100,
-            "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
-          },
-          {
-            "performance": 100,
-            "accessibility": 100,
-            "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
-          },
-          {
             "performance": 99,
+            "accessibility": 100,
+            "bestPractices": 96,
+            "seo": 100,
+            "cls": 0
+          },
+          {
+            "performance": 97,
+            "accessibility": 100,
+            "bestPractices": 96,
+            "seo": 100,
+            "cls": 0
+          },
+          {
+            "performance": 100,
             "accessibility": 100,
             "bestPractices": 96,
             "seo": 100,
@@ -242,7 +242,7 @@
           }
         ],
         "median": {
-          "performance": 100,
+          "performance": 99,
           "accessibility": 100,
           "bestPractices": 96,
           "seo": 100,
@@ -262,17 +262,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 513,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.1,
-            "rafCpuP95Ms": 7.4
+            "firstDrawMs": 566,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.3,
+            "rafCpuP95Ms": 7.7
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 3320,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.1,
-            "rafCpuP95Ms": 6.8
+            "firstDrawMs": 2949,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.3,
+            "rafCpuP95Ms": 6.7
           }
         ]
       },
@@ -282,16 +282,16 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 535,
-            "cadenceP50Ms": 29.9,
-            "cadenceP95Ms": 70,
+            "firstDrawMs": 563,
+            "cadenceP50Ms": 31.4,
+            "cadenceP95Ms": 62.5,
             "rafCpuP95Ms": 2.2
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1285,
-            "cadenceP50Ms": 20.1,
-            "cadenceP95Ms": 50,
+            "firstDrawMs": 1353,
+            "cadenceP50Ms": 21.7,
+            "cadenceP95Ms": 33.8,
             "rafCpuP95Ms": 2.4
           }
         ]
@@ -302,16 +302,16 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 404,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.1,
-            "rafCpuP95Ms": 1.6
+            "firstDrawMs": 435,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.5,
+            "rafCpuP95Ms": 1.5
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 813,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.1,
+            "firstDrawMs": 913,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.6,
             "rafCpuP95Ms": 4.4
           }
         ]
@@ -322,16 +322,16 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 465,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 20,
+            "firstDrawMs": 480,
+            "cadenceP50Ms": 10.7,
+            "cadenceP95Ms": 20.8,
             "rafCpuP95Ms": 2.1
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1189,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 20,
+            "firstDrawMs": 1293,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.8,
             "rafCpuP95Ms": 2.6
           }
         ]
@@ -342,17 +342,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 472,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.1,
+            "firstDrawMs": 557,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.4,
             "rafCpuP95Ms": 2.8
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1111,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.1,
-            "rafCpuP95Ms": 2.9
+            "firstDrawMs": 1231,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.6,
+            "rafCpuP95Ms": 3.1
           }
         ]
       },
@@ -362,17 +362,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 418,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 20,
+            "firstDrawMs": 441,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.7,
             "rafCpuP95Ms": 1.7
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1091,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.3,
-            "rafCpuP95Ms": 2
+            "firstDrawMs": 1143,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.7,
+            "rafCpuP95Ms": 2.1
           }
         ]
       },
@@ -382,17 +382,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 4508,
-            "cadenceP50Ms": 20,
-            "cadenceP95Ms": 60.1,
-            "rafCpuP95Ms": 1.9
+            "firstDrawMs": 4437,
+            "cadenceP50Ms": 31.8,
+            "cadenceP95Ms": 54.5,
+            "rafCpuP95Ms": 1.8
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1355,
-            "cadenceP50Ms": 20.1,
-            "cadenceP95Ms": 50,
-            "rafCpuP95Ms": 2.1
+            "firstDrawMs": 1672,
+            "cadenceP50Ms": 22.1,
+            "cadenceP95Ms": 64.3,
+            "rafCpuP95Ms": 2.2
           }
         ]
       },
@@ -403,16 +403,16 @@
           {
             "backend": "WebGL2",
             "firstDrawMs": 1004,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.2,
-            "rafCpuP95Ms": 1.7
+            "cadenceP50Ms": 10.7,
+            "cadenceP95Ms": 11.6,
+            "rafCpuP95Ms": 1.6
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1111,
-            "cadenceP50Ms": 10,
-            "cadenceP95Ms": 10.1,
-            "rafCpuP95Ms": 3
+            "firstDrawMs": 1154,
+            "cadenceP50Ms": 10.6,
+            "cadenceP95Ms": 11.5,
+            "rafCpuP95Ms": 2.9
           }
         ]
       }
@@ -829,7 +829,7 @@
   "quickstart": {
     "command": "go install m31labs.dev/gosx/cmd/gosx@latest",
     "method": "Cold run used fresh isolated GOMODCACHE and GOCACHE directories. Warm run reused both caches. Times include compilation and module download.",
-    "coldSeconds": 94.86,
-    "warmSeconds": 1.78
+    "coldSeconds": 194.6,
+    "warmSeconds": 3.39
   }
 }
