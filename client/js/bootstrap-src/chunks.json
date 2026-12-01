@@ -648,6 +648,12 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-pipeline-idb-cache.js",
+      "sources": [
+        "../runtime/scene3d/pipeline-idb-cache.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-model-preparation.js",
       "sources": [
         "../runtime/scene3d/model-preparation.ts"

@@ -899,6 +899,10 @@ var outputs = []output{
 		sources: []source{sourceFile("../runtime/host/audio-worklet-bridge.ts")},
 	},
 	{
+		name:    "bootstrap-feature-scene3d-pipeline-idb-cache.js",
+		sources: []source{sourceFile("../runtime/scene3d/pipeline-idb-cache.ts")},
+	},
+	{
 		name:    "bootstrap-feature-scene3d-model-preparation.js",
 		sources: []source{sourceFile("../runtime/scene3d/model-preparation.ts")},
 	},

@@ -6,6 +6,8 @@ This repository contains independently versioned Go modules:
 - `m31labs.dev/gosx/editor`: the optional browser editor shell and assets.
 - `m31labs.dev/gosx/netplay/webrtc`: the WebRTC transport for netplay. It
   keeps the Pion WebRTC dependencies out of the core module.
+- `m31labs.dev/gosx/hub/webtransport`: optional WebTransport session transport
+  with WebSocket multiplexing fallback for hub messaging.
 - `m31labs.dev/gosx/game/teamai/arbiterrules`: compiles Arbiter `.arb` rule
   files into team AI rule bundles at build time. It keeps the Arbiter parser
   out of the core module and out of js/wasm builds.

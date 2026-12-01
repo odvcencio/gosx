@@ -102,6 +102,7 @@ var runtimeFeatureChunks = []struct{ name, role string }{
 	{"scene3d-elio-synth", "scene3d"},
 	{"scene3d-world-stream", "scene3d"},
 	{"audio-worklet", "hubs"},
+	{"scene3d-pipeline-idb-cache", "scene3d"},
 }
 
 type wasmCompiler string

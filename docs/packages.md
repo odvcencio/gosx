@@ -52,22 +52,27 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `assetpipe/author` | experimental | yes | Builds rigged, animated glTF models from Go code: a mesh builder (ring stacks, ellipsoids, swept tubes, merge, normals, atlas UVs), a skeleton with skin weights and joint bands, keyframed clips sampled from Go functions, a texture atlas, morph targets, and a writer on top of gltfedit. |
 | `assetpipe/gltfedit` | experimental | yes | Reads a glTF 2.0 or GLB document, rewrites mesh primitives, and writes a new GLB. |
 | `assetpipe/hdrimage` | experimental | yes | Decodes high dynamic range images into linear float32 pixels. |
+| `assetpipe/hlod` | experimental | yes | Builds deterministic Hierarchical Level of Detail (HLOD) cluster proxies from world-space source meshes, maintaining 64-bit cluster centers and cluster-local float32 proxy geometry for long-distance rendering. |
 | `assetpipe/ibl` | experimental | yes | Builds image-based lighting products from a linear high dynamic range environment image. |
+| `assetpipe/impostor` | experimental | yes | Provides deterministic octahedral impostor atlas projection, hemisphere and full-sphere direction encoding/decoding, quantized UV lookup, and baking metadata for distant 3D object rendering. |
 | `assetpipe/manifest` | experimental | yes | Defines the file `gosx assets build` writes and the runtime side reads. |
+| `assetpipe/meshlet` | experimental | yes | Builds deterministic 64-vertex / 124-triangle GPU meshlets, bounding sphere and backface-cull normal cones, packed GPU buffers, and hierarchical LOD cluster DAGs for GPU-driven rendering. |
 | `assetpipe/meshopt` | experimental | yes | Encodes glTF buffer views for EXT_meshopt_compression. |
 | `assetpipe/meshoptim` | experimental | yes | Reorders and merges mesh index and vertex data. |
 | `assetpipe/meshsimplify` | experimental | yes | Reduces triangle meshes with the quadric error metric of Garland and Heckbert. |
+| `assetpipe/motionbake` | experimental | yes | The offline pose database baker for Motion Matching: it samples skeleton animation clips at a fixed rate, extracts future root trajectories and root-local bone positions/velocities, normalizes features, and emits a deterministic binary MotionDatabase (.gsmm) for animgraph. |
 | `assetpipe/quantize` | experimental | yes | Turns floating point vertex attributes into small integers and reports the error the change introduces. |
+| `assetpipe/synth` | experimental | yes | Implements a compact (~2 KB) procedural .elio Substance-class material and terrain recipe compiler and validator. |
 | `assetpipe/texture` | experimental | yes | Builds GPU-ready raster texture variants in pure Go. |
 | `assetpipe/texture/bc7` | experimental | yes | Encodes and decodes BC7 texture blocks in pure Go. |
 | `assetpipe/texture/bcn` | experimental | yes | Encodes 4x4 block-compressed textures: BC1, BC3, BC4 and BC5. |
 | `assetpipe/texture/etc2` | experimental | yes | Encodes and decodes 4x4 ETC2 RGB8 and ETC2 RGBA8 (EAC alpha) texture blocks in pure Go. |
 | `assetpipe/variantsel` | experimental | yes | The capability vocabulary that asset variants and the server's fidelity verdict share. |
+| `assetpipe/worldstream` | experimental | yes | Partitions 64-bit world scenes into deterministic spatial streaming cells, ranks load/eviction priorities, and serializes streaming manifests in both JSON and compact binary formats. |
 | `engine` | stable | yes | Provides the runtime for GoSX engine components. |
 | `engine/host` | stable | yes | The transport-neutral half of an engine host: the part of an engine that publishes views to a page and answers its calls, with no knowledge of how the page is reached. |
 | `engine/surface` | stable | yes | Provides first-class canvas engine surface support for GoSX. |
 | `engine/surface/runtime` | stable | yes | The surface engine runtime registry. |
-| `field` | experimental | yes | Provides a 3D vector field type with trilinear sampling, standard operators (advection, curl, divergence, gradient, blur, resample), per-component scalar quantization with delta encoding, and hub streaming. |
 | `island/program` | stable | yes | Binary serialization for IslandProgram (prod mode). |
 | `motion` | experimental | yes | Provides a unified animation evaluator for GoSX. |
 | `motion/animgraph` | experimental | yes | Drives skeletal animation for Scene3D models from Go. |
@@ -81,6 +86,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | Package | Tier | js/wasm files | What it is |
 |---|---|---|---|
 | `.` | stable | yes | The GoSX core: components, the .gsx grammar and parser, and the compiler entry points. |
+| `field` | experimental | yes | Provides a 3D vector field type with trilinear sampling, standard operators (advection, curl, divergence, gradient, blur, resample), per-component scalar quantization with delta encoding, and hub streaming. |
 | `format` | stable | yes | Provides a canonical formatter for GoSX source files. |
 | `ir` | experimental | yes | Defines the intermediate representation for GoSX components. |
 | `ir/golower` | experimental | yes | Lowers Go function bodies in .gsx files to the island program. |
@@ -90,6 +96,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `render/bundle/ktx2` | experimental | yes | Implements a KTX2 container parser and writer for texture assets in GoSX's render/bundle.Renderer. |
 | `render/bundle2d` | experimental | yes | Computes the Canvas2D RenderBundle for a static gosx.CanvasBoard entirely in plain server Go — no syscall/js, builds under normal GOOS=linux. |
 | `render/compute` | experimental | yes | The render-coupled-compute extension surface for the GoSX renderer: the GPU Resource Bus (a typed descriptor over render/gpu buffer and texture handles) plus the ExternalComputePass hook (see pass.go) that lets out-of-tree systems — Elio-generated kernels today, in-frame Eos inference later — record compute passes onto the frame's command encoder and publish their outputs as render inputs. |
+| `render/compute/bus` | experimental | yes | Provides a typed multi-stage GPU compute graph bus layered over m31labs.dev/gosx/render/compute and m31labs.dev/gosx/render/gpu. |
 | `render/gpu` | experimental | yes | GoSX's platform-neutral GPU abstraction layer. |
 | `render/gpu/headless` | experimental | yes | A server-side, pure-Go implementation of gpu.Device that renders into a CPU-backed RGBA framebuffer instead of a real GPU. |
 | `render/gpu/jsgpu` | experimental | yes | The WebGPU backend for render/gpu, implemented against syscall/js and navigator.gpu. |
@@ -104,6 +111,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `scene/preview` | stable | yes | Renders typed GoSX Scene3D scenes without a browser, WebGPU, or a platform graphics driver. |
 | `scene/schema` | stable | yes | JSON schema and validation for scene data. |
 | `scene/selenabuild` | stable | yes | Compiles an application's Selena (.sel) sources into artifact files at build time and checks shipped artifact files against their sources. |
+| `scene/shadergraph` | stable | yes | Provides deterministic ABI v3 structured shader composition markers, hook composition, and WGSL override constant specialization metadata shared between Scene3D materials and asset tooling. |
 | `strictcheck` | internal-use | yes | Performs package-aware Go type checking for strict .gsx components by projecting only renderer-supported declarations to ordinary Go. |
 | `transpile` | internal-use | yes | Converts GoSX source files into standard Go code. |
 
@@ -143,6 +151,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 
 | Package | Tier | js/wasm files | What it is |
 |---|---|---|---|
+| `assetpipe/navbake` | experimental | yes | The offline 3D NavMesh baker: it voxelizes triangle meshes into a solid heightfield, filters walkable surfaces by slope and headroom clearance, erodes by agent radius, traces and simplifies region contours, triangulates and merges convex polygons, and emits a deterministic binary navmesh.NavMesh (.gsnm). |
 | `game` | experimental | yes | Provides a first-class runtime foundation for interactive simulations, games, and scientific visualizations in GoSX. |
 | `game/actions` | experimental | yes | Maps keyboard, mouse, pointer-lock, gamepad and touch input onto named game actions. |
 | `game/actions/bridge` | experimental | yes | Publishes action state from package actions to a game.Input, so systems that read game.Input see the same actions. |
@@ -168,6 +177,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `game/host/hosttest` | experimental | yes | Drives a page's gamepads from a native Go test. |
 | `game/kitui` | experimental | yes | Renders the screens every game needs (pause menu, settings, key rebinding, loading, error, and a dialog the game writes into) as GoSX nodes. |
 | `game/loop` | experimental | yes | Owns the browser's requestAnimationFrame driver so a game does not have to call js.FuncOf/requestAnimationFrame itself. |
+| `game/navmesh` | experimental | yes | Implements a deterministic 3D navigation polygon mesh, binary codec, A* corridor search, and 3D string-pulling funnel pathfinder with runtime agent radius and vertical clearance checks. |
 | `game/netsync` | experimental | yes | The client side of package room: it connects a GoSX game to a server-authoritative room, predicts the local player on a local copy of the simulation, and reconciles with the server's snapshots. |
 | `game/physicsys` | experimental | yes | Connects the physics package's gameplay features to game.Runtime: it drives character controllers at the fixed step and delivers trigger events to game code. |
 | `game/replay` | experimental | yes | Records a deterministic game cheaply and plays it back with scrubbing, pause, slow motion and step controls. |
