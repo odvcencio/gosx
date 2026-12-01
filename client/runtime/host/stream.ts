@@ -34,6 +34,19 @@
     }
   }
 
+  function mountInsertedNodes(nodes) {
+    if (!nodes || !nodes.length) return;
+    for (const node of nodes) {
+      if (!node || node.nodeType !== 1) continue;
+      if (gosxHost.surfaces && typeof gosxHost.surfaces.mount === "function") {
+        gosxHost.surfaces.mount(node);
+      }
+      if (gosxHost.regions && typeof gosxHost.regions.mount === "function") {
+        gosxHost.regions.mount(node);
+      }
+    }
+  }
+
   function replaceTarget(target, content) {
     const dom = window.__gosx && window.__gosx.dom;
     if (dom && typeof dom.replaceFragment === "function") {
@@ -44,12 +57,15 @@
       if (replaced !== false) return replaced;
     }
     if (!target || !target.parentNode) return false;
+    const inserted = content && content.childNodes ? Array.from(content.childNodes) : [];
     if (typeof target.replaceWith === "function") {
       target.replaceWith(content);
+      mountInsertedNodes(inserted);
       return true;
     }
     if (typeof target.parentNode.replaceChild === "function") {
       target.parentNode.replaceChild(content, target);
+      mountInsertedNodes(inserted);
       return true;
     }
     return false;
@@ -59,30 +75,80 @@
     const host = root || document.body || document.documentElement;
     if (!host || typeof host.querySelectorAll !== "function") return 0;
     let consumed = 0;
-    const templates = Array.from(host.querySelectorAll(selector));
-    for (const template of templates) {
-      const target = targetFor(template);
-      if (!target || !target.parentNode) continue;
-      const content = template.content && typeof template.content.cloneNode === "function"
-        ? template.content.cloneNode(true)
-        : null;
-      if (!content) continue;
-      if (!replaceTarget(target, content)) continue;
-      removeTemplate(template);
-      consumed += 1;
-      observe("debug", "stream template consumed", { target: target.id || "" });
-      if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
-        document.dispatchEvent(new CustomEvent("gosx:stream:consume", {
-          detail: { target, template },
-        }));
+    let passConsumed = 0;
+    const seen = new Set();
+    do {
+      passConsumed = 0;
+      const templates = Array.from(host.querySelectorAll(selector));
+      for (const template of templates) {
+        if (!template || seen.has(template)) continue;
+        const target = targetFor(template);
+        if (!target || !target.parentNode) continue;
+        const content = template.content && typeof template.content.cloneNode === "function"
+          ? template.content.cloneNode(true)
+          : null;
+        if (!content) continue;
+        if (!replaceTarget(target, content)) continue;
+        seen.add(template);
+        removeTemplate(template);
+        passConsumed += 1;
+        consumed += 1;
+        observe("debug", "stream template consumed", { target: target.id || "" });
+        if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+          document.dispatchEvent(new CustomEvent("gosx:stream:consume", {
+            detail: { target, template },
+          }));
+        }
       }
-    }
+    } while (passConsumed > 0);
     return consumed;
+  }
+
+  function observeStream(root) {
+    const host = root || document.body || document.documentElement;
+    if (!host) return function () {};
+    consume(host);
+    if (typeof MutationObserver !== "function") return function () {};
+    let scheduled = false;
+    const flush = function () {
+      scheduled = false;
+      consume(host);
+    };
+    const observer = new MutationObserver(function (records) {
+      let hasTemplates = false;
+      for (let i = 0; i < records.length && !hasTemplates; i++) {
+        const added = records[i].addedNodes;
+        if (!added) continue;
+        for (let j = 0; j < added.length; j++) {
+          const node = added[j];
+          if (!node || node.nodeType !== 1) continue;
+          if ((typeof node.matches === "function" && node.matches(selector)) ||
+              (typeof node.querySelector === "function" && node.querySelector(selector))) {
+            hasTemplates = true;
+            break;
+          }
+        }
+      }
+      if (!hasTemplates) return;
+      if (typeof queueMicrotask === "function") {
+        if (!scheduled) {
+          scheduled = true;
+          queueMicrotask(flush);
+        }
+      } else {
+        flush();
+      }
+    });
+    observer.observe(host, { childList: true, subtree: true });
+    return function () {
+      observer.disconnect();
+    };
   }
 
   const streamAPI = {
     mount: consume,
     consume,
+    observe: observeStream,
   };
   gosxHost.stream = streamAPI;
   gosxHostCompatibility.install("__gosx_mount_stream_templates", consume);
@@ -90,5 +156,6 @@
   if (window.__gosx) {
     window.__gosx.stream = window.__gosx.stream || {};
     window.__gosx.stream.consume = consume;
+    window.__gosx.stream.observe = observeStream;
   }
 })();

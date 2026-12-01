@@ -48,6 +48,24 @@ type HTMLResponse struct {
 	// attaches it to the inline script in every streamed chunk, so ctx.Defer and
 	// ctx.Suspense still work under a nonce-based policy.
 	Nonce string
+
+	// StreamShell enables non-blocking early shell streaming: <head> and shell
+	// HTML are written and flushed immediately before deferred ctx.Defer and
+	// ctx.Suspense goroutines finish, skipping buffered body ETag/304 hashing.
+	StreamShell bool
+
+	// Head is an optional early <head> inner node flushed by StreamShell before
+	// BodyFunc or deferred fragments complete.
+	Head gosx.Node
+
+	// Shell is an optional initial shell node inside <body> flushed by
+	// StreamShell alongside Head before BodyFunc or deferred fragments complete.
+	Shell gosx.Node
+
+	// BodyFunc is an optional deferred body producer evaluated after StreamShell
+	// flushes Head and Shell, so slow synchronous data loading does not block
+	// initial <head> and shell delivery.
+	BodyFunc func() gosx.Node
 }
 
 // WriteHTML writes an HTML response and, when possible, streams deferred
@@ -59,6 +77,10 @@ type HTMLResponse struct {
 // content-derived validator: the server cannot know the body is unchanged
 // without producing it.
 func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
+	if res.StreamShell || !res.Head.IsZero() || !res.Shell.IsZero() || res.BodyFunc != nil {
+		StreamShell(w, res)
+		return
+	}
 	status := res.Status
 	if status == 0 {
 		status = http.StatusOK
@@ -132,6 +154,147 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 	}
 }
 
+type deferredChunk struct {
+	slotID string
+	html   string
+}
+
+// StreamShell writes and flushes <head> and shell HTML immediately without
+// blocking on deferred ctx.Defer/ctx.Suspense goroutines or BodyFunc, then
+// streams completed deferred fragments out of order as each goroutine finishes.
+// Unlike WriteHTML's buffered path, StreamShell skips full-body ETag/304
+// derivation so initial bytes reach the client at once.
+func StreamShell(w http.ResponseWriter, res HTMLResponse) {
+	if w == nil {
+		return
+	}
+	status := res.Status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if session.HasState(res.Request) || (res.Request != nil &&
+		(res.Request.Header.Get("Cookie") != "" || res.Request.Header.Get("Authorization") != "")) {
+		if res.Cache == nil {
+			res.Cache = NewCacheState()
+		}
+		res.Cache.SetPolicy(NoStoreCache())
+	}
+
+	disableCompressedBodyCache(w)
+
+	sharedCacheable := res.Cache.SharedCacheable()
+	stripNonce := ""
+	if sharedCacheable {
+		applySharedCacheSecurityHeaders(w, res.Request)
+		stripNonce = res.Nonce
+		res.Nonce = ""
+	}
+
+	copyHeaders(w.Header(), res.Headers)
+	if res.Cache.shouldApply() {
+		if policy := res.Cache.policy.headerValue(); policy != "" {
+			w.Header().Set("Cache-Control", policy)
+		}
+		if lm := res.Cache.lastModifiedTime(); !lm.IsZero() {
+			w.Header().Set("Last-Modified", lm.Format(http.TimeFormat))
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+	bpPrefix := basepath.FromRequest(res.Request)
+	flusher, _ := w.(http.Flusher)
+
+	renderPart := func(node gosx.Node) string {
+		if node.IsZero() {
+			return ""
+		}
+		out := basepath.HTML(bpPrefix, gosx.RenderHTML(node))
+		if sharedCacheable {
+			out = stripResponseNonceAttribute(out, stripNonce)
+		}
+		return out
+	}
+
+	// Structured Head/Shell/BodyFunc streaming: flush <head> + shell first so
+	// stylesheets, preloads, and chrome arrive before BodyFunc or deferred work.
+	if !res.Head.IsZero() || !res.Shell.IsZero() || res.BodyFunc != nil {
+		shellBlocks := res.Deferred.snapshot()
+		shellChunks := startDeferredBlocks(shellBlocks)
+
+		w.WriteHeader(status)
+		headHTML := renderPart(res.Head)
+		shellHTML := renderPart(res.Shell)
+
+		io.WriteString(w, "<!DOCTYPE html>\n<html>\n<head>\n")
+		io.WriteString(w, headHTML)
+		io.WriteString(w, "\n</head>\n<body>\n")
+		io.WriteString(w, shellHTML)
+		if flusher != nil {
+			flusher.Flush()
+		}
+
+		if res.BodyFunc != nil {
+			bodyNode := res.BodyFunc()
+			if bodyHTML := renderPart(bodyNode); bodyHTML != "" {
+				io.WriteString(w, bodyHTML)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		} else if !res.Node.IsZero() {
+			if bodyHTML := renderPart(res.Node); bodyHTML != "" {
+				io.WriteString(w, bodyHTML)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		}
+
+		allBlocks := res.Deferred.snapshot()
+		var bodyChunks <-chan deferredChunk
+		bodyCount := 0
+		if len(allBlocks) > len(shellBlocks) {
+			extra := allBlocks[len(shellBlocks):]
+			bodyCount = len(extra)
+			bodyChunks = startDeferredBlocks(extra)
+		}
+
+		drainDeferredPair(w, flusher, res.Nonce, bpPrefix, shellChunks, len(shellBlocks), bodyChunks, bodyCount)
+		io.WriteString(w, "\n</body>\n</html>")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return
+	}
+
+	// Node-based early shell streaming: launch already-registered deferred
+	// goroutines immediately while rendering/flushing the shell prefix.
+	blocks := res.Deferred.snapshot()
+	chunks := startDeferredBlocks(blocks)
+
+	html := renderPart(res.Node)
+	prefix, suffix, marked := splitStreamTail(html)
+
+	w.WriteHeader(status)
+	if marked {
+		io.WriteString(w, prefix)
+	} else {
+		io.WriteString(w, html)
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	drainDeferredChunks(w, flusher, res.Nonce, bpPrefix, chunks, len(blocks))
+
+	if marked {
+		io.WriteString(w, suffix)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+}
+
 func stripResponseNonceAttribute(markup, nonce string) string {
 	if nonce == "" {
 		return markup
@@ -170,34 +333,64 @@ func splitStreamTail(html string) (string, string, bool) {
 	return before, after, true
 }
 
+func startDeferredBlocks(blocks []deferredBlock) <-chan deferredChunk {
+	if len(blocks) == 0 {
+		return nil
+	}
+	chunks := make(chan deferredChunk, len(blocks))
+	for _, block := range blocks {
+		go func(b deferredBlock) {
+			chunks <- deferredChunk{
+				slotID: b.id,
+				html:   resolveDeferredHTML(b),
+			}
+		}(block)
+	}
+	return chunks
+}
+
+func emitDeferredChunk(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunk deferredChunk) {
+	io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
+func drainDeferredChunks(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunks <-chan deferredChunk, count int) {
+	for i := 0; i < count; i++ {
+		emitDeferredChunk(w, flusher, nonce, prefix, <-chunks)
+	}
+}
+
+func drainDeferredPair(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, a <-chan deferredChunk, countA int, b <-chan deferredChunk, countB int) {
+	remA, remB := countA, countB
+	for remA > 0 || remB > 0 {
+		var chA <-chan deferredChunk
+		var chB <-chan deferredChunk
+		if remA > 0 {
+			chA = a
+		}
+		if remB > 0 {
+			chB = b
+		}
+		select {
+		case chunk := <-chA:
+			remA--
+			emitDeferredChunk(w, flusher, nonce, prefix, chunk)
+		case chunk := <-chB:
+			remB--
+			emitDeferredChunk(w, flusher, nonce, prefix, chunk)
+		}
+	}
+}
+
 func streamDeferredChunksWithBasePath(w http.ResponseWriter, registry *DeferredRegistry, flusher http.Flusher, nonce, prefix string) {
 	blocks := registry.snapshot()
 	if len(blocks) == 0 {
 		return
 	}
-
-	type deferredChunk struct {
-		slotID string
-		html   string
-	}
-
-	chunks := make(chan deferredChunk, len(blocks))
-	for _, block := range blocks {
-		go func() {
-			chunks <- deferredChunk{
-				slotID: block.id,
-				html:   resolveDeferredHTML(block),
-			}
-		}()
-	}
-
-	for range blocks {
-		chunk := <-chunks
-		io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
-		if flusher != nil {
-			flusher.Flush()
-		}
-	}
+	chunks := startDeferredBlocks(blocks)
+	drainDeferredChunks(w, flusher, nonce, prefix, chunks, len(blocks))
 }
 
 func resolveDeferredHTML(block deferredBlock) string {
