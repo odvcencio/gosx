@@ -279,22 +279,107 @@
     out[2] = m[o + 2] * x + m[o + 5] * y + m[o + 8] * z;
   }
 
+  // Ordered candidate child bones for measuring a bone's rest-pose limb
+  // direction when retargeting between differing rest shapes (e.g. T-pose vs A-pose).
+  const RIG_POSE_CHILDREN: Record<string, string[]> = {
+    spine: ["chest", "upperChest", "neck", "head"],
+    chest: ["upperChest", "neck", "head"],
+    upperChest: ["neck", "head"],
+    neck: ["head"],
+    leftShoulder: ["leftUpperArm"],
+    leftUpperArm: ["leftLowerArm"],
+    leftLowerArm: ["leftHand"],
+    leftHand: ["leftMiddleProximal"],
+    rightShoulder: ["rightUpperArm"],
+    rightUpperArm: ["rightLowerArm"],
+    rightLowerArm: ["rightHand"],
+    rightHand: ["rightMiddleProximal"],
+    leftUpperLeg: ["leftLowerLeg"],
+    leftLowerLeg: ["leftFoot"],
+    leftFoot: ["leftToes"],
+    rightUpperLeg: ["rightLowerLeg"],
+    rightLowerLeg: ["rightFoot"],
+    rightFoot: ["rightToes"],
+  };
+
+  function rigQuatFromTo(out: Float64Array, o: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
+    const la = Math.hypot(ax, ay, az), lb = Math.hypot(bx, by, bz);
+    if (la < 1e-9 || lb < 1e-9) { out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 1; return; }
+    const ux = ax / la, uy = ay / la, uz = az / la;
+    const vx = bx / lb, vy = by / lb, vz = bz / lb;
+    const dot = ux * vx + uy * vy + uz * vz;
+    if (dot > 1 - 1e-9) { out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 1; return; }
+    let cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    if (dot < -1 + 1e-9) {
+      cx = 0; cy = -uz; cz = uy;
+      if (Math.hypot(cx, cy, cz) < 1e-6) { cx = uz; cy = 0; cz = -ux; }
+      const cl = Math.hypot(cx, cy, cz) || 1;
+      out[o] = cx / cl; out[o + 1] = cy / cl; out[o + 2] = cz / cl; out[o + 3] = 0;
+      return;
+    }
+    out[o] = cx; out[o + 1] = cy; out[o + 2] = cz; out[o + 3] = 1 + dot;
+    agNormalizeQuat(out, o);
+  }
+
+  // Compute the per-canonical-bone world-space bind-pose alignment delta D(b)
+  // taking target rest limb directions into source rest limb directions so
+  // differing T-pose / A-pose rest shapes retarget accurately. Terminal bones
+  // without a mapped child inherit their nearest mapped ancestor's delta so
+  // wrists/ankles do not counter-rotate.
+  function rigBindPoseDelta(sourceMap: any, sRest: any, targetMap: any, tRest: any) {
+    const delta = new Float64Array(RIG_BONES.length * 4);
+    for (let i = 0; i < RIG_BONES.length; i++) delta[i * 4 + 3] = 1;
+    for (let i = 1; i < RIG_BONES.length; i++) {
+      const name = RIG_BONES[i];
+      const sNode = sourceMap.bone.get(name), tNode = targetMap.bone.get(name);
+      if (sNode === undefined || tNode === undefined) continue;
+      const candidates = RIG_POSE_CHILDREN[name];
+      let aligned = false;
+      if (candidates) {
+        for (let c = 0; c < candidates.length; c++) {
+          const sc = sourceMap.bone.get(candidates[c]), tc = targetMap.bone.get(candidates[c]);
+          if (sc === undefined || tc === undefined) continue;
+          const sx = sRest.pos[sc * 3] - sRest.pos[sNode * 3], sy = sRest.pos[sc * 3 + 1] - sRest.pos[sNode * 3 + 1], sz = sRest.pos[sc * 3 + 2] - sRest.pos[sNode * 3 + 2];
+          const tx = tRest.pos[tc * 3] - tRest.pos[tNode * 3], ty = tRest.pos[tc * 3 + 1] - tRest.pos[tNode * 3 + 1], tz = tRest.pos[tc * 3 + 2] - tRest.pos[tNode * 3 + 2];
+          if (Math.hypot(sx, sy, sz) > 1e-6 && Math.hypot(tx, ty, tz) > 1e-6) {
+            rigQuatFromTo(delta, i * 4, tx, ty, tz, sx, sy, sz);
+            aligned = true;
+            break;
+          }
+        }
+      }
+      if (!aligned) {
+        let p = targetMap.parent[tNode];
+        while (p >= 0 && targetMap.nodeBone[p] < 0) p = targetMap.parent[p];
+        if (p >= 0) {
+          const pb = targetMap.nodeBone[p];
+          delta.set(delta.subarray(pb * 4, pb * 4 + 4), i * 4);
+        }
+      }
+    }
+    return delta;
+  }
+
   // Retarget clips from a source skeleton onto a target model by canonical
-  // bone. For a mapped bone b with parents qs (source) and qt (target):
-  //   L_t(t) = W_t(qt)^-1 W_s(qs) L_s(t) W_s(b)^-1 W_t(b)
-  // where W are rest-pose world rotations. This transfers each bone's
-  // rotation relative to its rest pose, so rigs whose bone axes differ (a
-  // Mixamo clip on a Rigify rig) still move the same way, provided both rest
-  // poses have the same shape (both T-pose, or both A-pose). The hips
+  // bone. For a mapped bone b with parents qs (source) and qt (target), and
+  // bind-pose alignment delta D(b) rotating target rest limb direction to
+  // source rest limb direction:
+  //   W'_t(b) = D(b) * W_t(b)
+  //   L_t(t)  = W'_t(qt)^-1 * W_s(qs) * L_s(t) * W_s(b)^-1 * W'_t(b)
+  // where W_s(b)^-1 * W'_t(b) is the srcRestInv * dstRest bind-pose delta.
+  // When both rigs share the same rest pose shape (both T or both A), D = I
+  // and this reduces to W_t(qt)^-1 W_s(qs) L_s(t) W_s(b)^-1 W_t(b). The hips
   // translation transfers as a rest-relative offset scaled by hip height;
   // other translations, scales and morph weights are dropped.
   function rigRetargetClips(source: any, sourceMap: any, target: any, targetMap: any, prefix: string) {
     const sNodes = source.nodes, tNodes = target.nodes;
     const sRest = rigRestWorld(sNodes, sourceMap.parent), tRest = rigRestWorld(tNodes, targetMap.parent);
+    const poseDelta = rigBindPoseDelta(sourceMap, sRest, targetMap, tRest);
     const sHips = sourceMap.bone.get("hips"), tHips = targetMap.bone.get("hips");
     const sH = sHips === undefined ? 0 : sRest.pos[sHips * 3 + 1], tH = tHips === undefined ? 0 : tRest.pos[tHips * 3 + 1];
     const scale = sH > 1e-6 && tH > 1e-6 ? tH / sH : 1;
     const A = new Float64Array(4), B = new Float64Array(4), tmp = new Float64Array(4), q = new Float64Array(4), v3 = new Float64Array(3);
+    const tParentAligned = new Float64Array(4), tBoneAligned = new Float64Array(4);
     const clips: any[] = [];
     for (const clip of Array.isArray(source.animations) ? source.animations : []) {
       if (!clip || !Array.isArray(clip.channels)) continue;
@@ -310,12 +395,24 @@
         const values = ch.values;
         if (ch.property === "rotation") {
           const qs = sourceMap.parent[sNode], qt = targetMap.parent[tNode];
-          // A = W_t(qt)^-1 W_s(qs)
+          // A = (D(qt) * W_t(qt))^-1 * W_s(qs)
           tmp[0] = 0; tmp[1] = 0; tmp[2] = 0; tmp[3] = 1;
           if (qs >= 0) tmp.set(sRest.rot.subarray(qs * 4, qs * 4 + 4));
-          if (qt >= 0) agQuatDelta(A, 0, tRest.rot, qt * 4, tmp, 0); else A.set(tmp);
-          // B = W_s(b)^-1 W_t(b)
-          agQuatDelta(B, 0, sRest.rot, sNode * 4, tRest.rot, tNode * 4);
+          if (qt >= 0) {
+            let qp = qt;
+            while (qp >= 0 && targetMap.nodeBone[qp] < 0) qp = targetMap.parent[qp];
+            if (qp >= 0) {
+              agQuatMul(tParentAligned, 0, poseDelta, targetMap.nodeBone[qp] * 4, tRest.rot, qt * 4);
+            } else {
+              tParentAligned.set(tRest.rot.subarray(qt * 4, qt * 4 + 4));
+            }
+            agQuatDelta(A, 0, tParentAligned, 0, tmp, 0);
+          } else {
+            A.set(tmp);
+          }
+          // B = W_s(b)^-1 * (D(b) * W_t(b)) = srcRestInv * dstRestAligned
+          agQuatMul(tBoneAligned, 0, poseDelta, boneIndex * 4, tRest.rot, tNode * 4);
+          agQuatDelta(B, 0, sRest.rot, sNode * 4, tBoneAligned, 0);
           const out = new Float32Array(values.length);
           for (let k = 0; k + 4 <= values.length; k += 4) {
             q[0] = values[k]; q[1] = values[k + 1]; q[2] = values[k + 2]; q[3] = values[k + 3];
@@ -355,7 +452,7 @@
   function agResolveRig(m: any, rig: any) {
     const map = rigMapHumanoid(m.nodes, m.record.skins, String(rig.humanoid || "auto"), rig.bones);
     const rest = rigRestWorld(m.nodes, m.parent);
-    const out: any = { hash: rig.hash, map, rest, layers: [] as any[], ik: [] as any[], lookAt: [] as any[], hips: -1, maxDrop: 0, pelvis: 0, lastSerial: -1, missing: [] as string[] };
+    const out: any = { hash: rig.hash, map, rest, layers: [] as any[], ik: [] as any[], lookAt: [] as any[], springColliders: [] as any[], springs: [] as any[], hips: -1, maxDrop: 0, pelvis: 0, lastSerial: -1, missing: [] as string[] };
     const node = (name: string) => {
       const index = rigNode(m, map, name);
       if (index < 0 && name) out.missing.push(name);
@@ -428,6 +525,78 @@
     const pelvis = rig.pelvis || {};
     out.hips = node(pelvis.bone || "hips");
     out.maxDrop = Number(pelvis.maxDrop) > 0 ? Number(pelvis.maxDrop) : 0;
+    const colliderIndex = new Map<string, number>();
+    for (const col of Array.isArray(rig.springColliders) ? rig.springColliders : []) {
+      const bone = node(String(col.bone || ""));
+      const off = Array.isArray(col.offset) && col.offset.length === 3 ? col.offset : [0, 0, 0];
+      const idx = out.springColliders.length;
+      if (col.name) colliderIndex.set(String(col.name), idx);
+      out.springColliders.push({
+        name: String(col.name || ""),
+        bone,
+        valid: bone >= 0 && m.reached[bone],
+        offset: new Float64Array([Number(off[0]) || 0, Number(off[1]) || 0, Number(off[2]) || 0]),
+        radius: Math.max(0, Number(col.radius) || 0),
+      });
+    }
+    for (const sp of Array.isArray(rig.springs) ? rig.springs : []) {
+      const boneNames: string[] = Array.isArray(sp.bones) ? sp.bones : [];
+      const joints: any[] = [];
+      let prevX = 0, prevY = -1, prevZ = 0;
+      for (let bi = 0; bi < boneNames.length; bi++) {
+        const bone = node(String(boneNames[bi] || ""));
+        if (bone < 0 || !m.reached[bone]) continue;
+        let tx = 0, ty = 0, tz = 0, hasTail = false;
+        if (bi + 1 < boneNames.length) {
+          const nextBone = rigNode(m, map, String(boneNames[bi + 1] || ""));
+          if (nextBone >= 0 && m.parent[nextBone] === bone) {
+            tx = m.authT[nextBone * 3]; ty = m.authT[nextBone * 3 + 1]; tz = m.authT[nextBone * 3 + 2];
+            hasTail = true;
+          }
+        }
+        if (!hasTail) {
+          const kids = m.nodes[bone] && m.nodes[bone].children;
+          if (kids && kids.length > 0 && kids[0] >= 0 && kids[0] < m.n) {
+            tx = m.authT[kids[0] * 3]; ty = m.authT[kids[0] * 3 + 1]; tz = m.authT[kids[0] * 3 + 2];
+            hasTail = true;
+          }
+        }
+        let len = Math.hypot(tx, ty, tz);
+        let ax = prevX, ay = prevY, az = prevZ;
+        if (hasTail && len >= 1e-6) {
+          ax = tx / len; ay = ty / len; az = tz / len;
+        } else {
+          len = 0.1;
+        }
+        prevX = ax; prevY = ay; prevZ = az;
+        joints.push({
+          bone,
+          tailAxis: new Float64Array([ax, ay, az]),
+          boneLen: len,
+          currTail: new Float64Array(3),
+          prevTail: new Float64Array(3),
+          initialized: false,
+        });
+      }
+      const gd = Array.isArray(sp.gravityDir) && sp.gravityDir.length === 3 ? sp.gravityDir : [0, -1, 0];
+      const gdl = Math.hypot(Number(gd[0]) || 0, Number(gd[1]) || 0, Number(gd[2]) || 0);
+      const gdir = gdl >= 1e-9 ? new Float64Array([Number(gd[0]) / gdl, Number(gd[1]) / gdl, Number(gd[2]) / gdl]) : new Float64Array([0, -1, 0]);
+      const cols: number[] = [];
+      for (const cn of Array.isArray(sp.colliders) ? sp.colliders : []) {
+        const ci = colliderIndex.get(String(cn));
+        if (ci !== undefined) cols.push(ci);
+      }
+      out.springs.push({
+        name: String(sp.name || ""),
+        stiffness: Math.max(0, Number(sp.stiffness) || 0),
+        drag: Math.max(0, Math.min(1, Number(sp.drag) || 0)),
+        gravityPower: Number(sp.gravityPower) || 0,
+        gravityDir: gdir,
+        hitRadius: Math.max(0, Number(sp.hitRadius) || 0),
+        colliders: Int32Array.from(cols),
+        joints,
+      });
+    }
     if (out.missing.length && !m.warnedMissing) {
       m.warnedMissing = true;
       console.warn("[gosx] animation graph rig bones not found on " + (m.record.id || "model") + ":", out.missing.join(", "));

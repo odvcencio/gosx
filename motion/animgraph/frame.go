@@ -23,7 +23,8 @@ const FrameMagic = "GSA2"
 //	    u32 rig hash (Program.RigHash; 0 means no rig)
 //	    f32 seconds since this model's previous frame (drives smoothing)
 //	    u8  flags: bits 0-1 joint detail level (LODLevel.Detail),
-//	        bit 2 root placement follows, bit 3 placement only
+//	        bit 2 root placement follows, bit 3 placement only,
+//	        bit 5 morph weights follow (omitted when the program has none)
 //	    [f32 x3 root position, f32 root yaw]  (flags bit 2)
 //	    With flags bit 3 the model's entry ends here: the renderer keeps
 //	    the model's last pose and only moves it.
@@ -40,6 +41,9 @@ const FrameMagic = "GSA2"
 //	        is EndWeight x the chain weight)
 //	    u8  look-at count, then per chain:
 //	        u8 chain index, f32 weight, f32 x3 target
+//	    [u16 morph node count, then per morph node:
+//	        u16 node name index (0xffff = default/all morphed nodes),
+//	        u16 weight count, weight count x f32 weight]  (flags bit 5)
 type FrameEncoder struct {
 	out   []byte
 	names []string
@@ -97,6 +101,20 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 			}
 		}
 		size += len(in.ik)*(6+12+12+16+15+16) + len(in.look)*17
+		if len(in.morphs) > 0 {
+			size += 2
+			for mi := range in.morphs {
+				nodeName := in.prog.morphNodes[mi].node
+				if nodeName != "" && e.nameIndex(nodeName) < 0 {
+					if len(e.names) >= 0x8000 {
+						return nil, errors.New("animgraph: frame has too many names")
+					}
+					e.names = append(e.names, nodeName)
+					size += 2 + len(nodeName)
+				}
+				size += 4 + len(in.morphs[mi].weights)*4
+			}
+		}
 	}
 	if cap(e.out) < size {
 		e.out = make([]byte, 0, size)
@@ -143,6 +161,9 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 	}
 	out = appendF32(out, in.sinceEncode)
 	in.sinceEncode = 0
+	if len(in.morphs) > 0 {
+		flags |= frameFlagMorphWeights
+	}
 	out = append(out, flags)
 	if in.hasRoot {
 		out = appendRoot(out, in.root)
@@ -150,7 +171,7 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 	out = append(out, byte(len(in.layers)))
 	for li := range in.layers {
 		ls := &in.layers[li]
-		out = appendF32(out, ls.weight*in.lod.layerScale[li])
+		out = appendF32(out, float64(ls.weight*in.lod.layerScale[li]))
 		out = append(out, byte(ls.sampleCount))
 		for i := 0; i < ls.sampleCount; i++ {
 			s := &ls.samples[i]
@@ -212,7 +233,7 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 		}
 		if flags&16 != 0 {
 			out = appendVec3(out, ik.EndNormal)
-			out = appendF32(out, ik.EndWeight*w)
+			out = appendF32(out, float64(ik.EndWeight*w))
 		}
 		count++
 	}
@@ -231,6 +252,21 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 		count++
 	}
 	out[countAt] = byte(count)
+	if len(in.morphs) > 0 {
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(in.morphs)))
+		for mi := range in.morphs {
+			ref := uint16(0xffff)
+			if name := in.prog.morphNodes[mi].node; name != "" {
+				ref = uint16(e.nameIndex(name))
+			}
+			out = binary.LittleEndian.AppendUint16(out, ref)
+			w := in.morphs[mi].weights
+			out = binary.LittleEndian.AppendUint16(out, uint16(len(w)))
+			for _, val := range w {
+				out = appendF32(out, val)
+			}
+		}
+	}
 	return out
 }
 
@@ -238,6 +274,7 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 const (
 	frameFlagRoot          = 1 << 2
 	frameFlagPlacementOnly = 1 << 3
+	frameFlagMorphWeights  = 1 << 5
 )
 
 // placementOnly reports whether this frame sends the instance's root alone:

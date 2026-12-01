@@ -142,7 +142,7 @@ func approach(v, target, step float64) float64 {
 // projectedPixels is the on-screen height of an upright character.
 func projectedPixels(cam LODCamera, pos [3]float64, height float64) float64 {
 	dx, dy, dz := pos[0]-cam.Position[0], pos[1]+height/2-cam.Position[1], pos[2]-cam.Position[2]
-	dist := math.Sqrt(dx*dx + dy*dy + dz*dz)
+	dist := math.Sqrt(float64(dx*dx) + float64(dy*dy) + float64(dz*dz))
 	fov := cam.FOVY
 	if !(fov > 0) {
 		fov = math.Pi / 3
@@ -217,7 +217,7 @@ func (s *LODScheduler) Update(dt float64, cam LODCamera, chars []LODTarget) []*I
 			// Stagger first updates so characters at one rate spread over
 			// frames instead of all updating together.
 			s.seen++
-			st.accum = math.Mod(float64(s.seen)*0.6180339887, 1)
+			st.accum = math.Mod(float64(float64(s.seen)*0.6180339887), 1)
 			st.ik = boolWeight(levels[want].IK)
 			for li := range st.layerScale {
 				st.layerScale[li] = 1
