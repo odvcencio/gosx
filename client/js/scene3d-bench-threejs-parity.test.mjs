@@ -346,24 +346,29 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
   assert.ok(hizPass, "crowd Hi-Z pass ran");
   assert.equal(hizPass.dispatches.length, 11, "1 seed + 10 downsample dispatches for 1280x720");
 
-  // Pin the EXACT Metal OOM hazard that remains in the WebGPU renderer & crowd module:
+  // Verify the Wave B Metal >= 10k fix across the WebGPU renderer & crowd module:
   // 1) Early frustum cull runs on its own gosx-crowd-cull encoder (submitted before gosx-frame).
   const crowdCullEnc = submits.find((r) => r.label === "gosx-crowd-cull");
+  const hizEnc = submits.find((r) => r.label === "gosx-crowd-hiz");
   const frameEnc = submits.find((r) => r.label === "gosx-frame");
-  assert.ok(crowdCullEnc && frameEnc, "both encoders submitted");
+  assert.ok(crowdCullEnc && hizEnc && frameEnc, "early cull, late hiz, and frame encoders submitted");
   assert.equal(crowdCullEnc.hasTimestampWrites, false, "crowd-cull encoder carries no timestampWrites");
+  assert.equal(hizEnc.hasTimestampWrites, false, "crowd-hiz encoder carries no timestampWrites");
 
-  // 2) Under occlusion:true, crowd.splitMainPass STILL encodes gosx-crowd-hiz + late gosx-crowd-cull
-  //    onto gosx-frame, which ALSO holds timestampWrites!
+  // 2) Under occlusion:true, crowd.splitMainPass encodes gosx-crowd-hiz + late gosx-crowd-cull
+  //    onto dedicated unstamped gosx-crowd-hiz encoder, never onto timestamped gosx-frame!
+  const hizComputeLabels = hizEnc.computePasses.map((p) => p.label);
   const frameComputeLabels = frameEnc.computePasses.map((p) => p.label);
   assert.ok(frameEnc.hasTimestampWrites, "gosx-frame carries timestampWrites");
-  assert.ok(frameComputeLabels.includes("gosx-crowd-hiz"), "ROOT CAUSE: gosx-crowd-hiz still rides on timestamped gosx-frame");
-  assert.ok(frameComputeLabels.includes("gosx-crowd-cull"), "ROOT CAUSE: late gosx-crowd-cull still rides on timestamped gosx-frame");
+  assert.ok(hizComputeLabels.includes("gosx-crowd-hiz"), "gosx-crowd-hiz runs on unstamped gosx-crowd-hiz encoder");
+  assert.ok(hizComputeLabels.includes("gosx-crowd-cull"), "late gosx-crowd-cull runs on unstamped gosx-crowd-hiz encoder");
+  assert.equal(frameComputeLabels.includes("gosx-crowd-hiz"), false, "gosx-crowd-hiz never rides on timestamped gosx-frame");
+  assert.equal(frameComputeLabels.includes("gosx-crowd-cull"), false, "late gosx-crowd-cull never rides on timestamped gosx-frame");
 
   harness.renderer.dispose();
 });
 
-test("pin source-level Metal >= 10k crowd limits and missing guards across renderer files", () => {
+test("pin source-level Metal >= 10k crowd limits and fixed guards across renderer files", () => {
   const webgpuBundleSrc = readSceneRendererBackendSrc("webgpu");
   const crowdIdx = webgpuBundleSrc.indexOf("function createSceneWebGPUCrowd");
   assert.ok(crowdIdx !== -1, "createSceneWebGPUCrowd present in canonical WebGPU renderer source");
@@ -374,32 +379,41 @@ test("pin source-level Metal >= 10k crowd limits and missing guards across rende
   const sceneCoreTS = readRepoFile("client/js/bootstrap-src/10-runtime-scene-core.ts");
   const workloadsGO = readRepoFile("examples/gosx-docs/app/demos/scene3d-bench/v060_workloads.go");
 
-  // 1. v060_workloads.go still caps stadium crowd at half of 10,000.
+  // 1. Existing docs demo workload baseline remains intact (out of runtime scope).
   assert.match(workloadsGO, /const\s+benchCrowdSeatCeiling\s*=\s*5000/);
 
-  // 2. indirect-instancing.ts bounds instances by 65535*64 and maxStorageBufferBindingSize/96 (1,398,101 at 128MiB);
-  //    crowd module lacks both maxStorageBufferBindingSize and maxComputeWorkgroupsPerDimension checks!
+  // 2. Both indirect-instancing.ts and crowd module now enforce maxStorageBufferBindingSize,
+  //    maxBufferSize, and maxComputeWorkgroupsPerDimension (2D workgroup dispatch tiling + chunking).
   assert.match(indirectTS, /sceneGPUDrivenMaxInstances/);
   assert.match(indirectTS, /maxStorageBufferBindingSize/);
+  assert.match(indirectTS, /maxBufferSize/);
+  assert.match(indirectTS, /maxComputeWorkgroupsPerDimension/);
   assert.match(indirectTS, /65535\s*\*\s*64/);
-  assert.doesNotMatch(crowdTS, /maxStorageBufferBindingSize/, "crowd module has no maxStorageBufferBindingSize guard");
-  assert.doesNotMatch(crowdTS, /maxComputeWorkgroupsPerDimension/, "crowd module has no 65535 workgroup dispatch guard");
+  assert.match(crowdTS, /maxStorageBufferBindingSize/, "crowd module enforces maxStorageBufferBindingSize");
+  assert.match(crowdTS, /maxBufferSize/, "crowd module enforces maxBufferSize");
+  assert.match(crowdTS, /maxComputeWorkgroupsPerDimension/, "crowd module enforces 2D workgroup dispatch limit");
 
-  // 3. indirect-instancing.ts defers buffer destroy via onSubmittedWorkDone; crowd module destroys synchronously.
+  // 3. Both indirect-instancing.ts and crowd module use bounded onSubmittedWorkDone deferred buffer release.
   assert.match(indirectTS, /onSubmittedWorkDone/);
-  assert.doesNotMatch(crowdTS, /onSubmittedWorkDone/, "crowd module destroys resized buffers synchronously");
+  assert.match(crowdTS, /onSubmittedWorkDone/, "crowd module defers resized/stale buffer destruction safely");
 
-  // 4. indirect-instancing.ts encodes culls & Hi-Z directly onto the frame encoder (no split encoder like crowdEncoder).
+  // 4. indirect-instancing.ts splits compute culls & Hi-Z out of timestamped frame encoder and shares _gosxSplit.
   assert.match(webgpuTS, /crowdEncoder\s*=\s*bundle\.gpuDriven\s*\?\s*s\.device\.createCommandEncoder/);
   assert.match(webgpuTS, /gpuDriven\.beginFrame\(bundle,\s*encoder,/);
   assert.match(webgpuTS, /crowd\.splitMainPass\(encoder,/);
   assert.match(webgpuTS, /gpuDriven\.splitMainPass\(encoder,/);
+  assert.match(indirectTS, /createCommandEncoder\(\{\s*label:\s*"gosx-gpu-driven-cull"/);
+  assert.match(indirectTS, /createCommandEncoder\(\{\s*label:\s*"gosx-gpu-driven-hiz"/);
+  assert.match(indirectTS, /_gosxSplit/);
+  assert.match(crowdTS, /_gosxSplit/);
 
-  // 5. elio-graph-compute.ts documents the ~400 compute-pass + timestampWrites Metal Insufficient Memory limit.
+  // 5. elio-graph-compute.ts documents the ~400 compute-pass + timestampWrites Metal limit and guards inline timing.
   assert.match(elioTS, /Insufficient Memory/);
   assert.match(elioTS, /!host\.inlineTiming/);
+  assert.doesNotMatch(elioTS, /if\s*\(host\.inlineTiming\)\s*\{\s*stampPass\(encoder/);
 
-  // 6. Translucent crowd batches fall back to per-agent records (7 buffers per agent = 70,000 buffers at 10k).
+  // 6. Crowd module coalesces compatible _crowdSkin records (including translucent batches) to eliminate 7*N explosion.
   assert.match(sceneCoreTS, /if\s*\(renderPass\s*!==\s*"opaque"\)/);
-  assert.match(crowdTS, /o\._crowdSkin\s*&&\s*o\._crowdSkin\.atlas/);
+  assert.match(crowdTS, /wgpuCrowdCoalesceGroup/);
+  assert.match(crowdTS, /wgpuCrowdChunkBatch/);
 });

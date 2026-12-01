@@ -212,12 +212,14 @@
         for (const r of graph.resources) if (r.feed) queue.writeBuffer(resources[r.name].buffer, 0, params[r.feed]);
         pollTiming();
         const running = plans.filter(function (plan: any) { return ctx.holds(plan.pass.when, params, changed); });
-        // With GPU timing on, the graph's passes run in a command buffer of their own and the two stamps go on empty passes outside it.
-        // On Metal (Apple M4 Pro, Chrome 157) a command buffer that holds ~400 compute passes and any timestampWrites (this graph's or
-        // the renderer's frame stamps) fails with "Insufficient Memory" and loses the device. Queue order keeps the passes ahead of the
-        // frame's own passes; the begin stamp is submitted before them and the end stamp rides in the frame's encoder after them.
-        const timed = !!timing && running.length > 0 && !host.inlineTiming;
-        const target = timed ? device.createCommandEncoder({ label: prefix + "graph" }) : encoder;
+        // With GPU timing on, the graph's passes always run in a command buffer of their own (even if host.inlineTiming is set) and the
+        // two stamps go on empty passes outside it. On Metal (Apple M4 Pro, Chrome 157) a command buffer that holds many compute passes
+        // and any timestampWrites (this graph's, !host.inlineTiming fallback, or the renderer's frame stamps) fails with "Insufficient Memory"
+        // and loses the device. Also isolate large (>= 64 passes) unstamped compute graphs so they never ride inside a timestamped frame encoder.
+        const timed = !!timing && running.length > 0;
+        const isolateHeavy = !timed && running.length >= 64;
+        const splitEncoder = timed || isolateHeavy;
+        const target = splitEncoder ? device.createCommandEncoder({ label: prefix + "graph" }) : encoder;
         if (timed) {
           const first = device.createCommandEncoder({ label: prefix + "time-begin" });
           stampPass(first, "begin", { beginningOfPassWriteIndex: 0 });
@@ -236,12 +238,11 @@
           cp.dispatchWorkgroups(pass.dispatch[0], pass.dispatch[1] || 1, pass.dispatch[2] || 1);
           cp.end();
         });
-        if (timed) {
+        if (splitEncoder) {
           queue.submit([target.finish()]);
-          stampPass(encoder, "end", { endOfPassWriteIndex: 1 });
         }
-        if (timing && running.length) {
-          if (host.inlineTiming) { stampPass(encoder, "begin", { beginningOfPassWriteIndex: 0 }); stampPass(encoder, "end", { endOfPassWriteIndex: 1 }); }
+        if (timed) {
+          stampPass(encoder, "end", { endOfPassWriteIndex: 1 });
           recordTiming(encoder);
         }
         exchange(graph.frameSwaps || []);

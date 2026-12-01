@@ -277,8 +277,8 @@ const SCENE_WEBGPU_CROWD_CULL_WGSL = [
   // control: x = list slot, y = phase (0 early camera, 1 late camera, 2 shadow),
   // z = Hi-Z level count (0 without occlusion). counts.w = args word base.
   "@compute @workgroup_size(64)",
-  "fn cull(@builtin(global_invocation_id) gid: vec3u) {",
-  "    let i = gid.x;",
+  "fn cull(@builtin(workgroup_id) wgid: vec3u, @builtin(local_invocation_id) lid: vec3u, @builtin(num_workgroups) nwg: vec3u) {",
+  "    let i = (wgid.y * nwg.x + wgid.x) * 64u + lid.x;",
   "    let count = crowdParams.counts.x;",
   "    if (i >= count) { return; }",
   "    let slot = crowdView.control.x;",
@@ -526,8 +526,9 @@ function sceneWebGPUCrowdSlotLayouts(): any[] {
 }
 
 // Color and shadow share layout lifetime, topology and depth policy.
-function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean): any {
-  const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose");
+function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string): any {
+  const mode = !shadow && (blendMode === "alpha" || blendMode === "additive") ? blendMode : "opaque";
+  const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "");
   const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0);
   if (pipelines[key]) return pipelines[key];
   return pipelines[key] = wgpuCreateValidatedPipeline(device, "render", {
@@ -539,13 +540,12 @@ function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipeli
       buffers: (shadow ? [WGPU_SHADOW_VERTEX_LAYOUT[0]] : WGPU_PBR_VERTEX_LAYOUT).concat(sceneWebGPUCrowdSlotLayouts()),
     },
     fragment: shadow ? { module: module("shadow-fragment", WGSL_SHADOW_FRAGMENT), entryPoint: "fragmentMain", targets: [] }
-      : sceneWebGPUColorFragment(module("color-fragment", WGSL_PBR_FRAGMENT), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState("opaque")),
+      : sceneWebGPUColorFragment(module("color-fragment", WGSL_PBR_FRAGMENT), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode)),
     primitive: { topology: "triangle-list", cullMode: "none", frontFace: "ccw" },
     multisample: { count: shadow ? 1 : Math.max(1, target.sampleCount) },
-    depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: shadow || mode === "opaque", depthCompare: "less-equal" },
   });
 }
-
 
 function createSceneWebGPUCrowd(device: any, hooks: any): any {
   let disposed = false;
@@ -584,12 +584,12 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   let failed = "";
   let readback: any = { buffer: null, busy: false, pending: false, bytes: 0, batches: 0, early: 0, late: 0, shadow: 0 };
   let counters = { dispatches: 0, uploads: 0, uploadedBytes: 0, draws: 0, shadowDraws: 0, cpuCulled: 0 };
+  const retireState = { pending: 0 };
 
-  // Batches the current bundle no longer carries give their buffers back.
   function dropStale(): void {
     batches.forEach(function(state: any, id: string) {
       if (state.serial === serial) return;
-      release(state.params); release(state.agents); release(state.poses); release(state.tints); release(state.identity); release(state.visible); release(state.visibility);
+      wgpuCrowdReleaseState(state, retire);
       batches.delete(id);
     });
   }
@@ -604,36 +604,14 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   function ensureLayouts(): any {
     if (layouts) return layouts;
     const V = GPUShaderStage.VERTEX, C = GPUShaderStage.COMPUTE;
-    function buf(binding: number, visibility: number, type: string, dynamic?: boolean): any {
-      const buffer: any = { type };
-      if (dynamic) buffer.hasDynamicOffset = true;
-      return { binding, visibility, buffer };
-    }
-    function seedLayout(label: string, multisampled: boolean): any {
-      return device.createBindGroupLayout({ label, entries: [
-        buf(0, C, "uniform"),
-        { binding: 1, visibility: C, texture: { sampleType: "depth", viewDimension: "2d", multisampled } },
-        buf(2, C, "storage"),
-      ] });
-    }
+    const buf = (binding: number, visibility: number, type: string, dynamic?: boolean): any => ({ binding, visibility, buffer: dynamic ? { type, hasDynamicOffset: true } : { type } });
+    const seedLayout = (label: string, multisampled: boolean): any => device.createBindGroupLayout({ label, entries: [buf(0, C, "uniform"), { binding: 1, visibility: C, texture: { sampleType: "depth", viewDimension: "2d", multisampled } }, buf(2, C, "storage")] });
     layouts = {
-      frame: wgpuCreateFrameBindGroupLayout(device),
-      material: wgpuCreateMaterialBindGroupLayout(device, true),
-      shadow: wgpuCreateShadowBindGroupLayout(device),
-      crowd: device.createBindGroupLayout({ label: "gosx-crowd", entries: [
-        buf(0, V | C, "uniform"),
-        { binding: 1, visibility: V, texture: { sampleType: "unfilterable-float", viewDimension: "2d" } },
-        buf(2, V | C, "read-only-storage"),
-        buf(3, V, "read-only-storage"),
-        buf(4, V, "read-only-storage"),
-      ] }),
-      cull: device.createBindGroupLayout({ label: "gosx-crowd-cull", entries: [
-        buf(0, C, "uniform", true), buf(1, C, "uniform"), buf(2, C, "read-only-storage"),
-        buf(3, C, "storage"), buf(4, C, "storage"), buf(5, C, "storage"), buf(6, C, "read-only-storage"),
-      ] }),
+      frame: wgpuCreateFrameBindGroupLayout(device), material: wgpuCreateMaterialBindGroupLayout(device, true), shadow: wgpuCreateShadowBindGroupLayout(device),
+      crowd: device.createBindGroupLayout({ label: "gosx-crowd", entries: [buf(0, V | C, "uniform"), { binding: 1, visibility: V, texture: { sampleType: "unfilterable-float", viewDimension: "2d" } }, buf(2, V | C, "read-only-storage"), buf(3, V, "read-only-storage"), buf(4, V, "read-only-storage")] }),
+      cull: device.createBindGroupLayout({ label: "gosx-crowd-cull", entries: [buf(0, C, "uniform", true), buf(1, C, "uniform"), buf(2, C, "read-only-storage"), buf(3, C, "storage"), buf(4, C, "storage"), buf(5, C, "storage"), buf(6, C, "read-only-storage")] }),
       downsample: device.createBindGroupLayout({ label: "gosx-crowd-hiz-downsample", entries: [buf(0, C, "uniform"), buf(1, C, "storage")] }),
-      seed: seedLayout("gosx-crowd-hiz-seed", false),
-      seedMS: seedLayout("gosx-crowd-hiz-seed-ms", true),
+      seed: seedLayout("gosx-crowd-hiz-seed", false), seedMS: seedLayout("gosx-crowd-hiz-seed-ms", true),
     };
     return layouts;
   }
@@ -659,11 +637,15 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   }
 
   function buffer(label: string, size: number, usage: number): any {
-    return device.createBuffer({ label: "gosx.crowd." + label, size: Math.max(16, Math.ceil(size / 4) * 4), usage });
+    return device.createBuffer({ label: "gosx.crowd." + label, size: wgpuCrowdAllocSize(device.limits, size), usage });
   }
 
   function release(resource: any): void {
     if (resource && typeof resource.destroy === "function") resource.destroy();
+  }
+
+  function retire(resource: any): void {
+    wgpuCrowdRetire(device, retireState, resource);
   }
 
   // The joint-pose atlas, one rgba32float texel per matrix column. The mount
@@ -693,33 +675,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   }
 
   function ensureBatchBuffers(state: any, record: any): void {
-    const motion = record.crowdMotion === true;
-    const stride = motion ? SCENE_WEBGPU_CROWD_RECORD_FLOATS : 16;
-    const count = record.instanceCount;
-    let grew = false;
-    if (!state.params) {
-      state.params = buffer("params", SCENE_WEBGPU_CROWD_PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-      grew = true;
-    }
-    if (!state.agents || state.capacity < count || state.motion !== motion) {
-      release(state.agents); release(state.poses); release(state.tints); release(state.identity); release(state.visible); release(state.visibility);
-      state.capacity = Math.max(8, Math.ceil(count * 1.25));
-      state.motion = motion;
-      state.agents = buffer("agents", state.capacity * stride * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-      state.poses = buffer("poses", motion ? 16 : state.capacity * 12, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-      state.tints = buffer("tints", state.capacity * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-      state.colorGen = -1;
-      const identity = new Uint32Array(state.capacity);
-      for (let i = 0; i < identity.length; i++) identity[i] = i;
-      state.identity = buffer("identity", identity.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
-      device.queue.writeBuffer(state.identity, 0, identity);
-      state.visible = buffer("visible", state.capacity * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX);
-      state.visibility = buffer("visibility", state.capacity * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-      state.uploadedRevision = -1;
-      state.visibilityReset = true;
-      grew = true;
-    }
-    if (grew) { state.group = null; state.cullGroup = null; }
+    wgpuCrowdEnsureBatchBuffers(device, state, record, buffer, retire);
   }
 
   // Pose mode uploads the record's own streams after a revision change. Motion
@@ -811,11 +767,8 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     const l = ensureLayouts();
     if (!state.group || state.atlasView !== atlas.view) {
       state.group = device.createBindGroup({ label: "gosx-crowd", layout: l.crowd, entries: [
-        { binding: 0, resource: { buffer: state.params, size: SCENE_WEBGPU_CROWD_PARAMS_BYTES } },
-        { binding: 1, resource: atlas.view },
-        { binding: 2, resource: { buffer: state.agents } },
-        { binding: 3, resource: { buffer: state.poses } },
-        { binding: 4, resource: { buffer: state.tints } },
+        { binding: 0, resource: { buffer: state.params, size: SCENE_WEBGPU_CROWD_PARAMS_BYTES } }, { binding: 1, resource: atlas.view },
+        { binding: 2, resource: { buffer: state.agents } }, { binding: 3, resource: { buffer: state.poses } }, { binding: 4, resource: { buffer: state.tints } },
       ] });
       state.atlasView = atlas.view;
     }
@@ -823,10 +776,10 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
   function ensureArgs(count: number): boolean {
     if (count * SCENE_WEBGPU_CROWD_ARGS_BYTES <= argsCapacity) return false;
-    release(argsBuffer);
+    retire(argsBuffer);
     argsCapacity = Math.max(4, Math.ceil(count * 1.5)) * SCENE_WEBGPU_CROWD_ARGS_BYTES;
     argsBuffer = buffer("args", argsCapacity, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
-    release(readback.buffer);
+    retire(readback.buffer);
     readback.buffer = null;
     return true;
   }
@@ -835,16 +788,11 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     if (state.cullGroup && state.cullHzb === hzbEpoch && state.cullArgs === argsBuffer) return;
     const l = ensureLayouts();
     state.cullGroup = device.createBindGroup({ label: "gosx-crowd-cull", layout: l.cull, entries: [
-      { binding: 0, resource: { buffer: viewsBuffer, size: SCENE_WEBGPU_CROWD_VIEW_BYTES } },
-      { binding: 1, resource: { buffer: state.params, size: SCENE_WEBGPU_CROWD_PARAMS_BYTES } },
-      { binding: 2, resource: { buffer: state.agents } },
-      { binding: 3, resource: { buffer: argsBuffer } },
-      { binding: 4, resource: { buffer: state.visible } },
-      { binding: 5, resource: { buffer: state.visibility } },
-      { binding: 6, resource: { buffer: hzb } },
+      { binding: 0, resource: { buffer: viewsBuffer, size: SCENE_WEBGPU_CROWD_VIEW_BYTES } }, { binding: 1, resource: { buffer: state.params, size: SCENE_WEBGPU_CROWD_PARAMS_BYTES } },
+      { binding: 2, resource: { buffer: state.agents } }, { binding: 3, resource: { buffer: argsBuffer } },
+      { binding: 4, resource: { buffer: state.visible } }, { binding: 5, resource: { buffer: state.visibility } }, { binding: 6, resource: { buffer: hzb } },
     ] });
-    state.cullHzb = hzbEpoch;
-    state.cullArgs = argsBuffer;
+    state.cullHzb = hzbEpoch; state.cullArgs = argsBuffer;
   }
 
   function dispatchCull(encoder: any, viewIndex: number): void {
@@ -852,11 +800,10 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     pass.setPipeline(wgpuRequirePipeline(pipelines.cull));
     for (let i = 0; i < frameBatches.length; i++) {
       const state = frameBatches[i];
-      // A batch outside the camera frustum still casts shadows into view.
       if (state.agent || (viewIndex < 2 ? state.hidden : !state.castShadow)) continue;
       ensureCullGroup(state);
       pass.setBindGroup(0, state.cullGroup, [viewIndex * SCENE_WEBGPU_CROWD_VIEW_STRIDE]);
-      pass.dispatchWorkgroups(Math.ceil(state.count / 64));
+      wgpuCrowdDispatchWorkgroups(pass, device.limits, state.count);
     }
     pass.end();
     counters.dispatches += 1;
@@ -881,32 +828,21 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     const layout = sceneWebGPUCrowdHiZLevels(target.width, target.height);
     hiz = { width: target.width, height: target.height, levels: layout.levels, total: layout.total };
     if (!hzb || layout.total > hzbCapacityFloats) {
-      release(hzb);
-      hzbCapacityFloats = layout.total;
-      hzb = buffer("hzb", Math.max(16, layout.total * 4), GPUBufferUsage.STORAGE);
-      hzbEpoch += 1;
-      seedGroup = null;
+      retire(hzb); hzbCapacityFloats = layout.total; hzb = buffer("hzb", Math.max(16, layout.total * 4), GPUBufferUsage.STORAGE); hzbEpoch += 1; seedGroup = null;
     }
     if (!hzbLevelsBuffer) hzbLevelsBuffer = buffer("hiz-levels", SCENE_WEBGPU_CROWD_MAX_LEVELS * 256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     if (!hzbSeedBuffer) hzbSeedBuffer = buffer("hiz-seed", 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const table = new Uint32Array(SCENE_WEBGPU_CROWD_MAX_LEVELS * 64);
-    for (let k = 1; k < hiz.levels.length; k++) {
-      const src = hiz.levels[k - 1], dst = hiz.levels[k];
-      table.set([src.offset, src.width, src.height, dst.offset, dst.width, dst.height, 0, 0], k * 64);
-    }
+    for (let k = 1; k < hiz.levels.length; k++) { const src = hiz.levels[k - 1], dst = hiz.levels[k]; table.set([src.offset, src.width, src.height, dst.offset, dst.width, dst.height, 0, 0], k * 64); }
     device.queue.writeBuffer(hzbLevelsBuffer, 0, table);
     device.queue.writeBuffer(hzbSeedBuffer, 0, new Uint32Array([hiz.levels[0].width, hiz.levels[0].height, target.width, target.height]));
-    levelGroups = [];
-    seedGroup = null;
+    levelGroups = []; seedGroup = null;
   }
 
   function buildHiZ(encoder: any, depthView: any): void {
-    const l = ensureLayouts();
-    const ms = target.sampleCount > 1;
+    const l = ensureLayouts(), ms = target.sampleCount > 1;
     if (!seedGroup || seedGroupView !== depthView) {
-      seedGroup = device.createBindGroup({ label: "gosx-crowd-hiz-seed", layout: ms ? l.seedMS : l.seed, entries: [
-        { binding: 0, resource: { buffer: hzbSeedBuffer } }, { binding: 1, resource: depthView }, { binding: 2, resource: { buffer: hzb } },
-      ] });
+      seedGroup = device.createBindGroup({ label: "gosx-crowd-hiz-seed", layout: ms ? l.seedMS : l.seed, entries: [{ binding: 0, resource: { buffer: hzbSeedBuffer } }, { binding: 1, resource: depthView }, { binding: 2, resource: { buffer: hzb } }] });
       seedGroupView = depthView;
     }
     const pass = encoder.beginComputePass({ label: "gosx-crowd-hiz" });
@@ -915,11 +851,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     pass.dispatchWorkgroups(Math.ceil(hiz.levels[0].width / 8), Math.ceil(hiz.levels[0].height / 8));
     pass.setPipeline(wgpuRequirePipeline(pipelines.downsample));
     for (let k = 1; k < hiz.levels.length; k++) {
-      if (!levelGroups[k]) {
-        levelGroups[k] = device.createBindGroup({ label: "gosx-crowd-hiz-level-" + k, layout: l.downsample, entries: [
-          { binding: 0, resource: { buffer: hzbLevelsBuffer, offset: k * 256, size: 32 } }, { binding: 1, resource: { buffer: hzb } },
-        ] });
-      }
+      if (!levelGroups[k]) levelGroups[k] = device.createBindGroup({ label: "gosx-crowd-hiz-level-" + k, layout: l.downsample, entries: [{ binding: 0, resource: { buffer: hzbLevelsBuffer, offset: k * 256, size: 32 } }, { binding: 1, resource: { buffer: hzb } }] });
       pass.setBindGroup(0, levelGroups[k]);
       pass.dispatchWorkgroups(Math.ceil(hiz.levels[k].width * hiz.levels[k].height / 64));
     }
@@ -934,20 +866,8 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     }
   }
 
-  // The crowd batch records of a bundle, and every agent that left its batch as
-  // a batch of one.
   function gatherRecords(bundle: any): any[] {
-    const records: any[] = [];
-    const objects = bundle && bundle.meshObjects;
-    if (!Array.isArray(objects)) return records;
-    for (let i = 0; i < objects.length; i++) {
-      const o = objects[i];
-      if (!o || o.viewCulled) continue;
-      if (o._crowdBatch === true) {
-        if (o.instanceCount > 0 && o.crowdAtlas) records.push(o);
-      } else if (o._crowdSkin && o._crowdSkin.atlas && !o.skin && o.directVertices) records.push(sceneWebGPUCrowdAgentRecord(o, serial));
-    }
-    return records;
+    return wgpuCrowdGatherRecords(bundle, serial, device.limits);
   }
 
   // Brings one batch's GPU state up to date with its record.
@@ -1021,7 +941,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     const record = state.record;
     const motion = state.motion;
     const indexed = record.vertices && record.vertices.indices instanceof Uint32Array && record.vertices.indices.length >= 3;
-    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow));
+    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass));
     pass.setPipeline(pipeline);
     pass.setBindGroup(shadow ? 1 : 2, state.group);
     const attributes = shadow ? [["positions", 3, 0]] : [["positions", 3, 0], ["normals", 3, 1], ["uvs", 2, 2], ["tangents", 4, 3]];
@@ -1129,17 +1049,12 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     // True when this frame splits the main pass for two-phase occlusion.
     splitsMainPass: function(): boolean { return culling && occlusion.on; },
 
-    // prepareMainPass moves the MSAA resolve target and the end timestamp off
-    // the main pass descriptor. The late pass puts them back. Call it before
-    // the GPU-driven instancing host's own prepareMainPass, so that host's
-    // late pass (if any) hands the resolve to the last pass of the chain.
+    // prepareMainPass moves the MSAA resolve target and the end timestamp off the main pass descriptor.
     prepareMainPass: function(descriptor: any): boolean {
       if (!culling || !occlusion.on || !descriptor) return false;
-      occlusion.resolveTargets = (descriptor.colorAttachments || []).map(function(color: any) {
-        const resolve = color && color.resolveTarget;
-        if (color) delete color.resolveTarget;
-        return resolve;
-      });
+      const splitState = wgpuCrowdSplitState(descriptor);
+      if (splitState) { splitState.hizDone = false; splitState.latePass = null; }
+      occlusion.resolveTargets = (descriptor.colorAttachments || []).map(function(color: any) { const resolve = color && color.resolveTarget; if (color) delete color.resolveTarget; return resolve; });
       const stamps = descriptor.timestampWrites;
       if (stamps && stamps.endOfPassWriteIndex !== undefined) {
         occlusion.timestamps = { querySet: stamps.querySet, endOfPassWriteIndex: stamps.endOfPassWriteIndex };
@@ -1149,24 +1064,21 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       return true;
     },
 
-    // splitMainPass ends the early pass, builds the Hi-Z pyramid from its depth,
-    // culls the camera view against it and opens the late pass, which loads
-    // color and depth and draws the newly visible agents. Returns the pass the
-    // renderer keeps drawing into.
     splitMainPass: function(encoder: any, pass: any, descriptor: any, frameBindGroup: any, materials: any): any {
       if (!occlusion.prepared || occlusion.split) return pass;
       occlusion.split = true;
+      const splitState = wgpuCrowdSplitState(descriptor);
       const depthView = descriptor.depthStencilAttachment.view;
+      if (splitState && splitState.hizDone && splitState.latePass === pass) {
+        wgpuCrowdSubmitEncoder(device, encoder, "gosx-crowd-cull", function(enc: any) { dispatchCull(enc, 1); });
+        drawColor(pass, frameBindGroup, materials, 1);
+        return pass;
+      }
       pass.end();
-      buildHiZ(encoder, depthView);
-      dispatchCull(encoder, 1);
-      const colors = descriptor.colorAttachments.map(function(color: any, index: number) {
-        return { ...color, loadOp: "load", storeOp: "store", resolveTarget: occlusion.resolveTargets[index] };
-      });
-      const late: any = { label: "gosx-crowd-late", colorAttachments: colors,
-        depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" } };
-      if (occlusion.timestamps) late.timestampWrites = occlusion.timestamps;
+      wgpuCrowdSubmitEncoder(device, encoder, "gosx-crowd-hiz", function(enc: any) { buildHiZ(enc, depthView); dispatchCull(enc, 1); });
+      const late = { label: "gosx-crowd-late", colorAttachments: descriptor.colorAttachments.map(function(color: any, index: number) { return { ...color, loadOp: "load", storeOp: "store", resolveTarget: occlusion.resolveTargets[index] }; }), depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" }, timestampWrites: occlusion.timestamps || undefined };
       const latePass = encoder.beginRenderPass(late);
+      if (splitState) { splitState.hizDone = true; splitState.latePass = latePass; }
       drawColor(latePass, frameBindGroup, materials, 1);
       return latePass;
     },
@@ -1213,15 +1125,12 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
     dispose: function(): void {
       disposed = true;
-      batches.forEach(function(state: any) { release(state.params); release(state.agents); release(state.poses); release(state.tints); release(state.identity); release(state.visible); release(state.visibility); });
+      batches.forEach(function(state: any) { wgpuCrowdReleaseState(state, release); });
       batches.clear();
-      atlases.forEach(function(record: any) { release(record.texture); });
-      atlases.clear();
+      atlases.forEach(function(record: any) { release(record.texture); }); atlases.clear();
       [argsBuffer, hzb, hzbLevelsBuffer, hzbSeedBuffer, viewsBuffer].forEach(release);
       if (!readback.busy) release(readback.buffer); readback.buffer = null;
-      argsBuffer = hzb = hzbLevelsBuffer = hzbSeedBuffer = viewsBuffer = null;
-      frameBatches = [];
-      pipelines = {};
+      argsBuffer = hzb = hzbLevelsBuffer = hzbSeedBuffer = viewsBuffer = null; frameBatches = []; pipelines = {};
     },
   };
 }
@@ -1232,4 +1141,94 @@ function wgpuCrowdMapReadback(copy: any, bytes: number, n: number, isDisposed: (
     for (let b = 0; b < n; b++) for (let s = 0; s < 4; s++) sums[s] += words[b * 32 + s * 8 + 1];
     onSums(sums[0], sums[1], sums[2] + sums[3]); onDone();
   }).catch(function() { if (isDisposed()) release(copy); onDone(); });
+}
+function wgpuCrowdAllocSize(limits: any, size: number): number {
+  const aligned = Math.max(16, Math.ceil(size / 4) * 4), maxBuf = limits && typeof limits.maxBufferSize === "number" && limits.maxBufferSize > 0 ? limits.maxBufferSize : 0;
+  return maxBuf > 0 ? Math.min(aligned, Math.max(16, maxBuf)) : aligned;
+}
+function wgpuCrowdMaxBatchInstances(limits: any, motion: boolean): number {
+  const strideBytes = (motion ? SCENE_WEBGPU_CROWD_RECORD_FLOATS : 16) * 4;
+  const maxBind = limits && typeof limits.maxStorageBufferBindingSize === "number" ? limits.maxStorageBufferBindingSize : 134217728;
+  const maxBuf = limits && typeof limits.maxBufferSize === "number" ? limits.maxBufferSize : 268435456;
+  return Math.max(1, Math.floor(Math.min(maxBind, maxBuf) / strideBytes));
+}
+function wgpuCrowdRetire(device: any, state: any, resource: any): void {
+  if (!resource || typeof resource.destroy !== "function") return;
+  if (device && device.queue && typeof device.queue.onSubmittedWorkDone === "function" && state.pending < 64) {
+    state.pending += 1; let done = false;
+    const fin = function() { if (done) return; done = true; state.pending = Math.max(0, state.pending - 1); try { resource.destroy(); } catch (_e) {} };
+    device.queue.onSubmittedWorkDone().then(fin, fin); return;
+  }
+  resource.destroy();
+}
+function wgpuCrowdReleaseState(state: any, fn: (r: any) => void): void { fn(state.params); fn(state.agents); fn(state.poses); fn(state.tints); fn(state.identity); fn(state.visible); fn(state.visibility); }
+function wgpuCrowdEnsureBatchBuffers(device: any, state: any, record: any, buffer: (l: string, s: number, u: number) => any, retire: (r: any) => void): void {
+  const motion = record.crowdMotion === true, stride = motion ? SCENE_WEBGPU_CROWD_RECORD_FLOATS : 16, count = record.instanceCount;
+  const maxCap = wgpuCrowdMaxBatchInstances(device.limits, motion); let grew = false;
+  if (!state.params) { state.params = buffer("params", SCENE_WEBGPU_CROWD_PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST); grew = true; }
+  if (!state.agents || state.capacity < Math.min(count, maxCap) || state.motion !== motion) {
+    wgpuCrowdReleaseState(state, retire);
+    state.capacity = Math.min(maxCap, Math.max(8, Math.ceil(count * 1.25))); state.motion = motion; state.colorGen = -1;
+    state.agents = buffer("agents", state.capacity * stride * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    state.poses = buffer("poses", motion ? 16 : state.capacity * 12, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    state.tints = buffer("tints", state.capacity * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const identity = new Uint32Array(state.capacity); for (let i = 0; i < identity.length; i++) identity[i] = i;
+    state.identity = buffer("identity", identity.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST); device.queue.writeBuffer(state.identity, 0, identity);
+    state.visible = buffer("visible", state.capacity * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX);
+    state.visibility = buffer("visibility", state.capacity * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    state.uploadedRevision = -1; state.visibilityReset = true; grew = true;
+  }
+  if (grew) { state.group = null; state.cullGroup = null; }
+}
+function wgpuCrowdDispatchWorkgroups(pass: any, limits: any, count: number): void {
+  const maxDim = limits && typeof limits.maxComputeWorkgroupsPerDimension === "number" && limits.maxComputeWorkgroupsPerDimension > 0 ? limits.maxComputeWorkgroupsPerDimension : 65535;
+  const groups = Math.max(1, Math.ceil(count / 64)), gx = Math.min(groups, maxDim), gy = Math.ceil(groups / gx);
+  if (gy > 1) pass.dispatchWorkgroups(gx, gy, 1); else pass.dispatchWorkgroups(gx);
+}
+function wgpuCrowdSplitState(descriptor: any): any {
+  if (!descriptor || typeof descriptor !== "object") return null;
+  if (!descriptor._gosxSplit) Object.defineProperty(descriptor, "_gosxSplit", { value: { hizDone: false, latePass: null }, configurable: true, writable: true });
+  return descriptor._gosxSplit;
+}
+function wgpuCrowdSubmitEncoder(device: any, fallback: any, label: string, encodeFn: (enc: any) => void): void {
+  const enc = typeof device.createCommandEncoder === "function" ? device.createCommandEncoder({ label }) : fallback;
+  encodeFn(enc); if (enc !== fallback && device.queue && typeof device.queue.submit === "function") device.queue.submit([enc.finish()]);
+}
+function wgpuCrowdCoalesceGroup(id: string, group: any[], serial: number): any {
+  const first = group[0], skin = first._crowdSkin, n = group.length, transforms = new Float32Array(n * 16), poses = new Float32Array(n * 3), colors = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { const o = group[i], s = o._crowdSkin; transforms.set(o.modelMatrix instanceof Float32Array ? o.modelMatrix : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], i * 16); poses.set(s.rows || [0, 0, 0], i * 3); colors.set(s.tint || [1, 1, 1, 1], i * 4); }
+  return { id, _crowdBatch: true, _crowdAgent: false, crowdMotion: false, crowdMembers: group, crowdAtlas: skin.atlas, crowdClipTable: skin.clipTable || null,
+    crowdTransforms: transforms, crowdPoses: poses, crowdColors: colors, crowdRevision: serial, crowdShape: n, crowdColorGen: serial, instanceCount: n,
+    directVertices: first.directVertices, vertices: first.vertices, vertexCount: first.vertexCount, materialIndex: first.materialIndex, material: first.material, materialId: first.materialId, renderPass: first.renderPass || "opaque", castShadow: first.castShadow === true, bounds: first.bounds || null };
+}
+function wgpuCrowdChunkBatch(record: any, maxPer: number): any[] {
+  const total = record.instanceCount; if (total <= maxPer) return [record];
+  const out: any[] = [], motion = record.crowdMotion === true;
+  for (let off = 0, idx = 0; off < total; off += maxPer, idx++) {
+    const len = Math.min(maxPer, total - off), colors = record.crowdColors ? record.crowdColors.subarray(off * 4, (off + len) * 4) : null;
+    const chunk: any = Object.assign({}, record, { id: record.id + "#chunk" + idx, instanceCount: len, crowdColors: colors });
+    if (motion && Array.isArray(record.crowdMembers)) { chunk.crowdMembers = record.crowdMembers.slice(off, off + len); chunk.crowdDirtyRanges = null; }
+    else { chunk.crowdTransforms = record.crowdTransforms.subarray(off * 16, (off + len) * 16); chunk.crowdPoses = record.crowdPoses.subarray(off * 3, (off + len) * 3); }
+    out.push(chunk);
+  }
+  return out;
+}
+function wgpuCrowdGatherRecords(bundle: any, serial: number, limits: any): any[] {
+  const objects = bundle && bundle.meshObjects; if (!Array.isArray(objects)) return [];
+  const raw: any[] = [], skinGroups = new Map();
+  for (let i = 0; i < objects.length; i++) {
+    const o = objects[i]; if (!o || o.viewCulled) continue;
+    if (o._crowdBatch === true) { if (o.instanceCount > 0 && o.crowdAtlas) raw.push(o); }
+    else if (o._crowdSkin && o._crowdSkin.atlas && !o.skin && o.directVertices) {
+      const k = (o.materialIndex != null ? o.materialIndex : o.materialId || "") + "|" + (o.renderPass || "opaque") + "|" + (o.castShadow ? 1 : 0) + "|" + (o.vertexCount || 0) + "|" + (o._crowdSkin.batchID || "");
+      let g = skinGroups.get(k); if (!g) { g = []; skinGroups.set(k, g); } g.push(o);
+    }
+  }
+  skinGroups.forEach(function(g: any[], k: string) { raw.push(g.length >= 2 ? wgpuCrowdCoalesceGroup("__gosx_crowd_" + k, g, serial) : sceneWebGPUCrowdAgentRecord(g[0], serial)); });
+  const records: any[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const r = raw[i], chunks = r._crowdBatch ? wgpuCrowdChunkBatch(r, wgpuCrowdMaxBatchInstances(limits, r.crowdMotion === true)) : [r];
+    for (let c = 0; c < chunks.length; c++) records.push(chunks[c]);
+  }
+  return records;
 }
