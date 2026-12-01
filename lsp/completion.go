@@ -40,12 +40,13 @@ type propField struct {
 }
 
 type discoveredComponent struct {
-	Name        string
-	PropsName   string
-	PropsType   string
-	Detail      string
-	Description string
-	Span        ir.Span
+	Name          string
+	PropsName     string
+	PropsType     string
+	Detail        string
+	Description   string
+	Span          ir.Span
+	InCurrentFile bool
 }
 
 var (
@@ -95,18 +96,20 @@ func collectWorkspaceSymbols(path, currentText string, idx sourceIndex) (map[str
 		if prog != nil {
 			for _, c := range prog.Components {
 				comps[c.Name] = discoveredComponent{
-					Name:        c.Name,
-					PropsName:   c.PropsName,
-					PropsType:   c.PropsType,
-					Detail:      componentSignature(c),
-					Description: componentDescription(c),
-					Span:        c.Span,
+					Name:          c.Name,
+					PropsName:     c.PropsName,
+					PropsType:     c.PropsType,
+					Detail:        componentSignature(c),
+					Description:   componentDescription(c),
+					Span:          c.Span,
+					InCurrentFile: true,
 				}
 			}
 			return
 		}
 		for _, c := range extractComponentsFallback(src) {
 			if _, exists := comps[c.Name]; !exists {
+				c.InCurrentFile = true
 				comps[c.Name] = c
 			}
 		}
@@ -486,6 +489,9 @@ func completePropFields(ident, prefix string, offset int, text string, comps map
 	bestStart := -1
 	for _, c := range comps {
 		comp := c
+		if !comp.InCurrentFile {
+			continue
+		}
 		if comp.Span.StartLine > 0 && comp.Span.StartLine <= cursorLine && (comp.Span.EndLine == 0 || cursorLine <= comp.Span.EndLine) {
 			if comp.Span.StartLine > bestStart {
 				bestStart = comp.Span.StartLine
