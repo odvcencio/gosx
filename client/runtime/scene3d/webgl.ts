@@ -195,6 +195,7 @@
     "precision highp float;",
     "precision highp int;",
     "#define GOSX_HDR_IBL 1",
+    "#define GOSX_PBR_LOBE_MAPS 0",
     SCENE_GLSL_ENCODE_SRGB,
     "",
     "in vec3 v_worldPosition;",
@@ -217,6 +218,15 @@
     "uniform float u_transmission;",
     "uniform float u_iridescence;",
     "uniform float u_anisotropy;",
+    "uniform float u_clearcoatRoughness;",
+    "uniform float u_clearcoatNormalScale;",
+    "uniform vec3 u_sheenColor;",
+    "uniform float u_sheenRoughness;",
+    "uniform float u_iridescenceIOR;",
+    "uniform float u_iridescenceThicknessMin;",
+    "uniform float u_iridescenceThicknessMax;",
+    "uniform float u_anisotropyRotation;",
+    "uniform mat4 u_modelMatrix;",
     "uniform vec3 u_specularF0;",
     "uniform float u_specularF90;",
     "uniform vec3 u_specularColorLog;",
@@ -256,6 +266,10 @@
     "uniform bool u_hasEmissiveMap;",
     "uniform bool u_hasSpecularIntensityMap;",
     "uniform bool u_hasSpecularColorMap;",
+    "#if GOSX_PBR_LOBE_MAPS",
+    "uniform highp sampler2DArray u_pbrLobeMaps;",
+    "#endif",
+    "uniform int u_pbrLobeMapMask;",
     "",
     // Lights (max 8)
     "uniform int u_lightCount;",
@@ -474,6 +488,13 @@
     "    float kernel = min(2.0 * aa.x * (dot(dx, dx) + dot(dy, dy)), aa.y);",
     "    return kernel > 0.0 ? sqrt(sqrt(min(r*r*r*r + kernel, 1.0))) : r;",
     "}",
+    "vec4 gosxLobeMap(int layer, vec2 uv) {",
+    "#if GOSX_PBR_LOBE_MAPS",
+    "    return texture(u_pbrLobeMaps, vec3(uv, float(layer)));",
+    "#else",
+    "    return vec4(0.0);",
+    "#endif",
+    "}",
     GLSL_BRDF,
     GLSL_TRANSMISSION,
     "void main() {",
@@ -495,9 +516,8 @@
     "        roughness *= texture(u_roughnessMap, v_uv).g;",
     "    }",
     "    roughness = clamp(roughness, 0.04, 1.0);",
-    "    roughness = clamp(roughness * (1.0 - abs(u_anisotropy) * 0.28), 0.04, 1.0);",
     "    roughness = gsxSpecularRoughness(normalize(v_normal), roughness, u_specularAA);",
-    "    float volumePathLength = volumeThickness(v_uv);",
+    "    float volumePathLength = volumeThickness(v_uv) * volumeThicknessScale(u_modelMatrix);",
     "",
     "    float metalness = u_metalness;",
     "    if (u_hasMetalnessMap) {",
@@ -572,7 +592,7 @@
     "        mapNormal.xy *= u_normalScale;",
     "        N = normalize(TBN * mapNormal);",
     "    }",
-    "    float surfaceClearcoat = u_clearcoat, surfaceClearcoatRoughness = 0.04, surfaceSheen = u_sheen, surfaceTransmission = u_transmission;",
+    "    float surfaceClearcoat = u_clearcoat, surfaceClearcoatRoughness = u_clearcoatRoughness, surfaceSheen = u_sheen, surfaceTransmission = u_transmission;",
     "    vec3 V = normalize(u_cameraPosition - v_worldPosition);",
     "    float NoV = max(dot(N, V), 0.0);",
     "",
@@ -622,7 +642,14 @@
     "    }",
     "",
     // Accumulate direct lighting.
-    "    float transmission = clamp(surfaceTransmission, 0.0, 1.0) * (1.0 - metalness);",
+    "    vec3 geoN = gl_FrontFacing ? normalize(v_normal) : -normalize(v_normal);",
+    "    vec3 baseT = normalize(v_tangent);",
+    "    vec3 baseB = normalize(v_bitangent);",
+    "    vec3 gosxLobeResult = gosxSetupLobes(geoN, N, baseT, baseB, v_uv, surfaceClearcoatRoughness, u_clearcoatNormalScale, u_sheenRoughness, u_sheenColor, surfaceSheen, u_iridescenceThicknessMin, u_iridescenceThicknessMax, u_anisotropy, u_anisotropyRotation, surfaceTransmission, u_pbrLobeMapMask);",
+    "    surfaceClearcoatRoughness = gosxLobeResult.x;",
+    "    float transmission = gosxLobeResult.y * (1.0 - metalness);",
+    "    float iridescence = clamp(u_iridescence, 0.0, 1.0);",
+    "    if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), u_iridescenceIOR, gosxLobeResult.z, F0, NoV), iridescence); }",
     "    GosxLayer gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);",
     "    vec3 Lo = vec3(0.0); vec3 indirectLight = vec3(0.0);",
     "    vec3 specularRadiance = vec3(0.0);",
@@ -715,12 +742,14 @@
     "#endif",
     "    if (u_hasEnvMap) {",
     "        vec3 Nr = rotateEnvY(N, u_envRotation);",
-    "        vec3 Rr = rotateEnvY(reflect(-V, N), u_envRotation);",
+    "        vec3 Rbent = reflect(-V, gosxAnisoBentNormal(N, V, gosxAnisoB, roughness, gosxAnisoStrength));",
+    "        vec3 Rr = rotateEnvY(Rbent, u_envRotation);",
     // Diffuse irradiance stand-in: the loader mipmaps this equirect on
     // upload, so the heaviest mip already averages the whole sphere into a
     // few texels — a cheap substitute for a proper convolved irradiance map,
     // instead of resampling the sharp, unblurred radiance at the normal.
-    "        vec3 envDiffuse = textureLod(u_envMap, envEquirectUV(Nr), u_envMapMaxLod).rgb * albedo;",
+    "        vec3 envIrrad = textureLod(u_envMap, envEquirectUV(Nr), u_envMapMaxLod).rgb;",
+    "        vec3 envDiffuse = envIrrad * albedo;",
     // Specular reflection: walk the mip chain by roughness so rough
     // surfaces blur into the environment instead of mirror-sampling it.
     "        vec3 envSpecular = textureLod(u_envMap, envEquirectUV(Rr), roughness * u_envMapMaxLod).rgb;",
@@ -728,13 +757,33 @@
     "        vec3 FdielEnv = fresnelSchlickRoughness(max(dot(N, V), 0.0), specF0, specF90, roughness);",
     "        float kDenv = (1.0 - max(FdielEnv.x, max(FdielEnv.y, FdielEnv.z))) * (1.0 - metalness);",
     "        specularEnvironment = envSpecular * Fenv * (1.0 - roughness * 0.65) * u_envIntensity;",
-    "        ambient = gosxCoatOver(kDenv * envDiffuse * (1.0 - transmission) * u_envIntensity + specularEnvironment, textureLod(u_envMap, envEquirectUV(Rr), gosxLayer.coatRoughness * u_envMapMaxLod).rgb * u_envIntensity, NoV, gosxLayer, specularEnvironment);",
+    "        vec3 envBase = kDenv * envDiffuse * (1.0 - transmission) * u_envIntensity + specularEnvironment;",
+    "        float envSheenPeak = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z));",
+    "        if (envSheenPeak > 0.0001) {",
+    "            float envSheenE = gosxSheenAlbedo(NoV, gosxSheenRoughness);",
+    "            float envSheenScale = 1.0 - envSheenPeak * envSheenE;",
+    "            vec3 envSheenIBL = gosxSheenColor * envSheenE * envIrrad * u_envIntensity;",
+    "            envBase = envBase * envSheenScale + envSheenIBL;",
+    "            specularEnvironment = specularEnvironment * envSheenScale + envSheenIBL;",
+    "        }",
+    "        vec3 Rc = rotateEnvY(reflect(-V, gosxCoatNormal), u_envRotation);",
+    "        float NcDotV = max(dot(gosxCoatNormal, V), 0.0);",
+    "        ambient = gosxCoatOver(envBase, textureLod(u_envMap, envEquirectUV(Rc), gosxLayer.coatRoughness * u_envMapMaxLod).rgb * u_envIntensity, NcDotV, gosxLayer, specularEnvironment);",
     "    } else {",
     "        float hemi = N.y * 0.5 + 0.5;",
     "        vec3 envDiffuse = u_ambientColor * u_ambientIntensity",
     "                        + u_skyColor * u_skyIntensity * hemi",
     "                        + u_groundColor * u_groundIntensity * (1.0 - hemi);",
-    "        ambient = gosxCoatOver(envDiffuse * albedo * (1.0 - transmission) * (u_lightModel == 1 ? 1.0 - metalness : 1.0), envDiffuse, NoV, gosxLayer, specularEnvironment);",
+    "        vec3 hemiBase = envDiffuse * albedo * (1.0 - transmission) * (u_lightModel == 1 ? 1.0 - metalness : 1.0);",
+    "        float hemiSheenPeak = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z));",
+    "        if (hemiSheenPeak > 0.0001) {",
+    "            float hemiSheenE = gosxSheenAlbedo(NoV, gosxSheenRoughness);",
+    "            float hemiSheenScale = 1.0 - hemiSheenPeak * hemiSheenE;",
+    "            vec3 hemiSheenIBL = gosxSheenColor * hemiSheenE * envDiffuse;",
+    "            hemiBase = hemiBase * hemiSheenScale + hemiSheenIBL;",
+    "            specularEnvironment = specularEnvironment * hemiSheenScale + hemiSheenIBL;",
+    "        }",
+    "        ambient = gosxCoatOver(hemiBase, envDiffuse, max(dot(gosxCoatNormal, V), 0.0), gosxLayer, specularEnvironment);",
     "    }",
     "    if (!u_hasEnvMap) {",
     "#if GOSX_HDR_IBL",
@@ -766,18 +815,6 @@
     "    if (u_rimStrength > 0.0001) {",
     "        float rim = pow(clamp(1.0 - NoV, 0.0, 1.0), max(u_rimPower, 0.0001)) * u_rimStrength;",
     "        color += u_rimColor * rim;",
-    "    }",
-    "",
-    "    float sheen = clamp(surfaceSheen, 0.0, 1.0);",
-    "    if (sheen > 0.0001) {",
-    "        float velvet = pow(1.0 - NoV, 3.0) * sheen;",
-    "        color += albedo * velvet * 0.55;",
-    "    }",
-    "",
-    "    float iridescence = clamp(u_iridescence, 0.0, 1.0);",
-    "    if (iridescence > 0.0001) {",
-    "        vec3 iri = 0.5 + 0.5 * cos(vec3(0.0, 2.1, 4.2) + NoV * 8.0);",
-    "        color = mix(color, color * (0.65 + iri * 0.7), iridescence * pow(1.0 - NoV, 2.0));",
     "    }",
     "",
     "    if (transmission > 0.0001) {",
@@ -5481,7 +5518,7 @@
   // PBR programs. Returns a uniforms object with per-light arrays populated.
   function scenePBRCacheBaseUniforms(gl, program) {
 
-    var uniforms = Object.assign(scenePBRUniformLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat sheen transmission volume attenuationColor transmissionScene transmissionCapture iridescence anisotropy emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation shadowMap0 lightSpaceMatrices0 shadowCascadeSplits0 shadowCascades0 hasShadow0 shadowBias0 shadowSoftness0 shadowLightIndex0 shadowMap1 lightSpaceMatrices1 shadowCascadeSplits1 shadowCascades1 hasShadow1 shadowBias1 shadowSoftness1 shadowLightIndex1 receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor"), {
+    var uniforms = Object.assign(scenePBRUniformLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation shadowMap0 lightSpaceMatrices0 shadowCascadeSplits0 shadowCascades0 hasShadow0 shadowBias0 shadowSoftness0 shadowLightIndex0 shadowMap1 lightSpaceMatrices1 shadowCascadeSplits1 shadowCascades1 hasShadow1 shadowBias1 shadowSoftness1 shadowLightIndex1 receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor"), {
       alphaCutoff: gl.getUniformLocation(program, "u_alphaCutoff"),
       cut: gl.getUniformLocation(program, "u_cut"),
       specularF0: gl.getUniformLocation(program, "u_specularF0"),
@@ -5724,23 +5761,29 @@
     return maxUnits >= scenePBRHDRIBLTextureMinimum(detail);
   }
 
+  function scenePBRHDRIBLTextureMinimumWithLobes(detail: any = false, lobeMaps: any = false) {
+    return scenePBRHDRIBLTextureMinimum(detail) + (lobeMaps ? 1 : 0);
+  }
+
   function scenePBRFragmentSourceForContext(gl, source) {
-    return String(source || SCENE_PBR_FRAGMENT_SOURCE).replace(
-      "#define GOSX_HDR_IBL 1",
-      "#define GOSX_HDR_IBL " + (scenePBRHDRIBLAvailable(gl, String(source || "").includes("u_detailAtlas")) ? "1" : "0"),
-    );
+    const raw = String(source || SCENE_PBR_FRAGMENT_SOURCE);
+    const hasDetail = raw.includes("u_detailAtlas");
+    const hasLobes = raw.includes("#define GOSX_PBR_LOBE_MAPS 1");
+    const hdrOK = scenePBRHDRIBLAvailable(gl, hasDetail) && (!hasLobes || scenePBRMaxTextureUnits(gl) >= scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, true));
+    return raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0"));
   }
 
   // Compile PBR vertex + fragment shaders and return a program object with
   // cached uniform locations. Returns null on compile/link failure so the
   // caller can fall back to the legacy renderer.
-  function createScenePBRProgram(gl, detail = false, variant: any = null) {
-    const warmed = detail || variant ? null : scenePBRTakeInitialProgram(gl, "base");
+  function createScenePBRProgram(gl, detail = false, variant: any = null, lobeMaps = false) {
+    const warmed = detail || variant || lobeMaps ? null : scenePBRTakeInitialProgram(gl, "base");
     if (warmed === false) return null;
     if (warmed) {
       return scenePBRFinalizeBaseProgram(gl, warmed);
     }
-    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE), "PBR shader");
+    const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE;
+    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLPBRLobeFragment(fragSrc, lobeMaps)), "PBR shader");
     if (!compiled) return null;
     const { program, vertexShader, fragmentShader } = compiled;
 
@@ -6143,13 +6186,14 @@
 
   // Compile the instanced PBR vertex shader with the shared PBR fragment shader.
   // Returns a program object with cached attribute/uniform locations, or null.
-  function createScenePBRInstancedProgram(gl, crowd = false, detail = false) {
-    var warmed = crowd && !detail ? scenePBRTakeInitialProgram(gl, "crowd") : null;
+  function createScenePBRInstancedProgram(gl, crowd = false, detail = false, lobeMaps = false) {
+    var warmed = crowd && !detail && !lobeMaps ? scenePBRTakeInitialProgram(gl, "crowd") : null;
     if (warmed === false) return null;
     if (warmed) {
       return scenePBRFinalizeInstancedProgram(gl, warmed, true);
     }
-    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
+    const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
+    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLPBRLobeFragment(fragSrc, lobeMaps)), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
       return scenePBRFinalizeInstancedProgram(gl, {
         program: program,
         vertexShader: vertexShader,
@@ -6185,8 +6229,9 @@
 
   // Crowd-motion shaders join the shared parallel queue on first use.
   // @ts-ignore TS7006 -- this file is also parsed as JavaScript by the raw-source Scene3D tests.
-  function createScenePBRCrowdMotionProgram(gl, detail = false) {
-    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE), "Crowd motion PBR shader", function(program: any) {
+  function createScenePBRCrowdMotionProgram(gl, detail = false, lobeMaps = false) {
+    const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
+    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLPBRLobeFragment(fragSrc, lobeMaps)), "Crowd motion PBR shader", function(program: any) {
 
       var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights motionPrevPos motionPrevRot motionPrevScale tPrev motionNextPos motionNextRot motionNextScale tNext animState instanceColor");
       var uniforms = scenePBRCacheBaseUniforms(gl, program);
@@ -7693,7 +7738,7 @@
 	    // Skinned PBR program — compiled lazily on first skinned object.
 	    var skinnedProgram = null;
 	    var skinnedProgramFailed = false;
-    var detailResources = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null };
+    var detailResources = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null }, lobeResources = sceneWebGLCreatePBRLobeResources();
     var detailEnabled = true;
     var customProgramCache = new Map(), selenaSurfacePrograms = new Map();
     var selenaProgramCache = new Map();
@@ -8566,7 +8611,7 @@
     var instancedGeometryCache = {};
 
     // Local texture cache for this renderer instance.
-    const textureCache = Object.assign(new Map(), { _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
+    const textureCache = Object.assign(new Map(), { _gosxPBRLobeAtlasRes: lobeResources, _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
       disposed: false,
       onResourceReady: function() {
         textureCache._sceneTextureEpoch++;
@@ -8578,6 +8623,17 @@
         }
       },
     } });
+    function pbrDetailLobeProgram(mat: any, kind: string, builder: () => any) {
+      const hasLobes = sceneWebGLMaterialHasPBRLobeMaps(mat);
+      if (!hasLobes && !(mat && mat.detail)) return null;
+      if (!hasLobes) return sceneWebGLDetailProgram(gl, detailResources, kind);
+      const prog = sceneWebGLPBRLobeProgram(gl, lobeResources, (mat && mat.detail ? "detail:" : "") + kind, builder);
+      if (prog && mat && mat.detail && !prog._detailUniformsBound) {
+        prog._detailUniformsBound = true;
+        Object.assign(prog.uniforms, { detail: gl.getUniformLocation(prog.program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(prog.program, "u_detailAtlas") });
+      }
+      return prog;
+    }
 
     // Persistent shadow pass state — reuses one GL buffer and one scratch
     // Float32Array across all objects and lights, grown as needed.
@@ -8777,6 +8833,9 @@
           gl.uniform1i(uniforms[tm.sampler], tm.unit);
         }
       }
+      const lobeReady = { ready: true };
+      sceneWebGLUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
+      if (!lobeReady.ready) uniforms._lastMaterialTexturesReady = false;
       uploadCustomUniforms(gl, uniforms, mat.customUniforms);
     }
 
@@ -9941,9 +10000,9 @@
 
     function drawRigidPBRBatch(batch, bundle, mat, uploadFrameUniforms, frameRequest) {
       if (batch.motion) prepareCrowdMotionShaders();
-      const ip = mat && mat.detail
-        ? sceneWebGLDetailProgram(gl, detailResources, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced")
-        : batch.motion ? crowdMotionProgram : batch.atlas ? crowdProgram : ensureInstancedProgram();
+      const ip = pbrDetailLobeProgram(mat, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced", function() {
+        return batch.motion ? createScenePBRCrowdMotionProgram(gl, Boolean(mat && mat.detail), true) : createScenePBRInstancedProgram(gl, Boolean(batch.atlas), Boolean(mat && mat.detail), true);
+      }) || (batch.motion ? crowdMotionProgram : batch.atlas ? crowdProgram : ensureInstancedProgram());
       if (!scenePBRPassReady(gl, ip) || !batch.motion && ip.attributes.instanceMatrix < 0) return false;
       const obj = batch.objects[0];
       gl.useProgram(ip.program);
@@ -10130,8 +10189,15 @@
             uploadFrameUniformsForProgram(currentUniforms);
             lastMaterialIndex = -1;
           }
-        } else if (mat && mat.detail) {
-          var dp = sceneWebGLDetailProgram(gl, detailResources, isSkinned ? "skinned" : "base");
+        } else if (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) {
+          var dp = pbrDetailLobeProgram(mat, isSkinned ? "skinned" : "base", function() {
+            return isSkinned
+              ? createScenePBRSkinnedProgram(gl, false, {
+                  vertex: function(v: any) { return v; },
+                  fragment: function(f: any) { return sceneWebGLPBRLobeFragment(mat.detail ? sceneWebGLDetailFragment(f, true) : f, true); },
+                })
+              : createScenePBRProgram(gl, Boolean(mat.detail), null, true);
+          });
           if (!dp || !scenePBRProgramReady(gl, dp.program)) continue;
           if (currentProgram !== dp.program) {
             gl.useProgram(dp.program); currentProgram = dp.program;
@@ -10817,7 +10883,9 @@
         if (scenePBRObjectRenderPass(mesh, mat) !== renderPass) continue;
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
-        ip = surfaceIP || (mat && mat.detail ? sceneWebGLDetailProgram(gl, detailResources, "instanced") : ensureInstancedProgram());
+        ip = surfaceIP || (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))
+          ? scenePBRUsableProgramInfo(pbrDetailLobeProgram(mat, "instanced", function() { return createScenePBRInstancedProgram(gl, false, Boolean(mat.detail), true); }))
+          : ensureInstancedProgram());
         if (!ip) continue;
         gl.useProgram(ip.program); uploadInstancedFrame(ip);
         gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
@@ -10934,6 +11002,7 @@
 
     function dispose() {
       sceneWebGLDisposeDetail(gl, detailResources);
+      sceneWebGLDisposePBRLobeResources(gl, lobeResources);
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
       if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;

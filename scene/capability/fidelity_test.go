@@ -209,34 +209,29 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 	type src struct{ path, text string }
 	gpuSrc, glSrc := src{webgpuRendererPath, gpu}, src{webglRendererPath, gl}
 
-	// Clear coat: a GGX coat lobe with its own Fresnel and energy loss is
-	// present, but the roughness is the constant 0.04 and the scene API carries
-	// only a weight. A coat roughness input reaches the shader as
-	// clearcoatRoughness and a coat normal as clearcoatNormal (both future);
-	// the label is exact only when both are read.
+	// Clear coat: GGX coat lobe with authored roughness, normal scale, and coat normal perturbation.
 	lobeEvidenceFor(t, LobeClearcoat, BackendWebGPU).
 		core(gpuSrc.path, gpu, "fn gosxLayerSetup", "fn gosxCoatOver").
 		standIn(gpuSrc.path, gpu, "surfaceClearcoatRoughness = 0.04").
-		full(gpuSrc.path, gpu, "material.clearcoatRoughness", "clearcoatNormal").
-		assertAgrees("The coat lobe is real, but surfaceClearcoatRoughness is pinned at 0.04 and no coat normal exists.")
+		full(gpuSrc.path, gpu, "material.clearcoatRoughness", "clearcoatNormal", "clearcoatRoughnessMap", "clearcoatNormalMap", "material.clearcoatNormalScale").
+		assertAgrees("Clearcoat roughness, normal scale, coat normal perturbation and lobe map slots are wired.")
 	lobeEvidenceFor(t, LobeClearcoat, BackendWebGL).
 		core(glSrc.path, gl, "vec3 gosxCoatOver(", "GosxLayer gosxLayerSetup(").
 		standIn(glSrc.path, gl, "surfaceClearcoatRoughness = 0.04").
-		full(glSrc.path, gl, "u_clearcoatRoughness", "clearcoatNormal").
-		assertAgrees("The coat lobe is real, but surfaceClearcoatRoughness is pinned at 0.04 and no coat normal exists.")
+		full(glSrc.path, gl, "u_clearcoatRoughness", "clearcoatNormal", "clearcoatRoughnessMap", "clearcoatNormalMap", "u_clearcoatNormalScale").
+		assertAgrees("Clearcoat roughness, normal scale, coat normal perturbation and lobe maps are wired.")
 
-	// Sheen: a view-angle rim, not the Charlie cloth lobe. gosxSheenLobe and
-	// gosxSheenAlbedo are the functions the sheen landing adds (future).
+	// Sheen: Charlie (Estevez-Kulla) cloth lobe + directional albedo energy conservation.
 	lobeEvidenceFor(t, LobeSheen, BackendWebGPU).
-		core(gpuSrc.path, gpu, "surfaceSheen").
+		core(gpuSrc.path, gpu, "gosxSheenLobe").
 		standIn(gpuSrc.path, gpu, "pow(1.0 - NoV, 3.0) * sheen").
-		full(gpuSrc.path, gpu, "gosxSheenLobe", "gosxSheenAlbedo").
-		assertAgrees("The shader adds albedo * (1 - NoV)^3 * sheen * 0.55 to the colour; no sheen colour, roughness or Charlie distribution exists.")
+		full(gpuSrc.path, gpu, "gosxSheenLobe", "gosxSheenAlbedo", "material.sheenColor", "material.sheenRoughness", "sheenColorMap", "sheenRoughnessMap").
+		assertAgrees("Charlie sheen lobe, directional albedo energy conservation, sheenColor and sheenRoughness are wired.")
 	lobeEvidenceFor(t, LobeSheen, BackendWebGL).
-		core(glSrc.path, gl, "surfaceSheen").
+		core(glSrc.path, gl, "gosxSheenLobe").
 		standIn(glSrc.path, gl, "pow(1.0 - NoV, 3.0) * sheen").
-		full(glSrc.path, gl, "gosxSheenLobe", "gosxSheenAlbedo").
-		assertAgrees("The shader adds albedo * (1 - NoV)^3 * sheen * 0.55 to the colour; no sheen colour, roughness or Charlie distribution exists.")
+		full(glSrc.path, gl, "gosxSheenLobe", "gosxSheenAlbedo", "u_sheenColor", "u_sheenRoughness", "sheenColorMap", "sheenRoughnessMap").
+		assertAgrees("Charlie sheen lobe, directional albedo energy conservation, sheenColor, sheenRoughness and maps are wired.")
 
 	// KHR specular: the factor, colour and both textures reach the dielectric
 	// F0 and F90 that direct light and image light share.
@@ -249,55 +244,60 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 		full(glSrc.path, gl, "u_hasSpecularIntensityMap", "u_hasSpecularColorMap", "u_specularColorLog").
 		assertAgrees("Factor, colour, intensity texture and colour texture all feed F0 and F90 before the metallic mix.")
 
-	// Iridescence: a cosine palette on NoV, not a thin film. gosxThinFilm is the
-	// function a thin-film landing adds (future).
+	// Iridescence: Belcour-Barla thin-film interference with film IOR and thickness bounds.
 	lobeEvidenceFor(t, LobeIridescence, BackendWebGPU).
 		core(gpuSrc.path, gpu, "material.iridescence").
 		standIn(gpuSrc.path, gpu, "cos(vec3f(0.0, 2.1, 4.2)").
-		full(gpuSrc.path, gpu, "gosxThinFilm").
-		assertAgrees("The shader tints the colour with a fixed cosine palette on NoV; film IOR, thickness and interference do not exist.")
+		full(gpuSrc.path, gpu, "gosxThinFilm", "material.iridescenceIOR", "material.iridescenceThicknessMin", "material.iridescenceThicknessMax", "iridescenceThicknessMap").
+		assertAgrees("Belcour-Barla thin-film interference (gosxThinFilm), film IOR and thickness range are wired.")
 	lobeEvidenceFor(t, LobeIridescence, BackendWebGL).
 		core(glSrc.path, gl, "u_iridescence").
 		standIn(glSrc.path, gl, "cos(vec3(0.0, 2.1, 4.2)").
-		full(glSrc.path, gl, "gosxThinFilm").
-		assertAgrees("The shader tints the colour with a fixed cosine palette on NoV; film IOR, thickness and interference do not exist.")
+		full(glSrc.path, gl, "gosxThinFilm", "u_iridescenceIOR", "u_iridescenceThicknessMin", "u_iridescenceThicknessMax", "iridescenceThicknessMap").
+		assertAgrees("Belcour-Barla thin-film interference (gosxThinFilm), film IOR, thickness range and map are wired.")
 
-	// Anisotropy: roughness is lowered by up to 28 percent; there is no
-	// direction. gosxAnisotropicGGX is the function a real lobe adds (future).
+	// Anisotropy: tangent-frame anisotropic GGX with correlated Smith visibility and rotation.
 	lobeEvidenceFor(t, LobeAnisotropy, BackendWebGPU).
 		core(gpuSrc.path, gpu, "material.anisotropy").
 		standIn(gpuSrc.path, gpu, "abs(material.anisotropy) * 0.28").
-		full(gpuSrc.path, gpu, "gosxAnisotropicGGX").
-		assertAgrees("Anisotropy only scales the isotropic roughness by up to 28 percent; no tangent-aligned highlight stretch exists.")
+		full(gpuSrc.path, gpu, "gosxAnisotropicGGX", "material.anisotropyRotation", "anisotropyMap").
+		assertAgrees("Anisotropic GGX and Smith visibility with anisotropyRotation and tangent frame are wired.")
 	lobeEvidenceFor(t, LobeAnisotropy, BackendWebGL).
 		core(glSrc.path, gl, "u_anisotropy").
 		standIn(glSrc.path, gl, "abs(u_anisotropy) * 0.28").
-		full(glSrc.path, gl, "gosxAnisotropicGGX").
-		assertAgrees("Anisotropy only scales the isotropic roughness by up to 28 percent; no tangent-aligned highlight stretch exists.")
+		full(glSrc.path, gl, "gosxAnisotropicGGX", "u_anisotropyRotation", "anisotropyMap").
+		assertAgrees("Anisotropic GGX and Smith visibility with u_anisotropyRotation and anisotropyMap are wired.")
 
-	// Transmission with thickness and attenuation: a refracted screen-space
-	// read of the opaque scene plus Beer-Lambert attenuation. Thickness is the
-	// authored number, with no object scale (volumeThicknessScale, future), and
-	// glass behind glass is not captured.
+	// Transmission with object-scaled thickness, transmissionMap and attenuation:
+	// still refracts a screen-space copy of the opaque scene at one exit point.
 	lobeEvidenceFor(t, LobeTransmission, BackendWebGPU).
-		core(gpuSrc.path, gpu, "fn volumeTransmission", "refract(-V, N, 1.0 / ior)", "pow(material.attenuationColor").
+		core(gpuSrc.path, gpu, "fn volumeTransmission", "refract(-V, N, 1.0 / ior)", "pow(material.attenuationColor", "volumeThicknessScale").
 		standIn(gpuSrc.path, gpu, "textureSampleLevel(transmissionScene").
-		full(gpuSrc.path, gpu, "volumeThicknessScale").
-		assertAgrees("Refraction reads a screen-space copy of the opaque scene at one exit point; thickness has no object-scale term and glass does not refract glass.")
+		full(gpuSrc.path, gpu, "volumeThicknessScale", "transmissionMap").
+		assertAgrees("Refraction uses volumeThicknessScale and transmissionMap against a screen-space opaque copy; glass does not refract glass.")
 	lobeEvidenceFor(t, LobeTransmission, BackendWebGL).
-		core(glSrc.path, gl, "vec3 volumeTransmission(", "refract(-V, N, 1.0 / u_volume.y)", "pow(u_attenuationColor").
+		core(glSrc.path, gl, "vec3 volumeTransmission(", "refract(-V, N, 1.0 / u_volume.y)", "pow(u_attenuationColor", "volumeThicknessScale").
 		standIn(glSrc.path, gl, "textureLod(u_transmissionScene").
-		full(glSrc.path, gl, "volumeThicknessScale").
-		assertAgrees("Refraction reads a screen-space copy of the opaque scene at one exit point; thickness has no object-scale term and glass does not refract glass.")
+		full(glSrc.path, gl, "volumeThicknessScale", "transmissionMap").
+		assertAgrees("Refraction uses volumeThicknessScale and transmissionMap against a screen-space opaque copy; glass does not refract glass.")
 
-	// Dispersion, diffuse transmission and subsurface: no scene input and no
+	// Dispersion: chromatic RGB refraction split wired in volumeTransmission.
+	lobeEvidenceFor(t, LobeDispersion, BackendWebGPU).
+		core(gpuSrc.path, gpu, "material.dispersion", "volumeTransmission").
+		full(gpuSrc.path, gpu, "material.dispersion").
+		assertAgrees("Chromatic RGB dispersion split uses material.dispersion in volumeTransmission.")
+	lobeEvidenceFor(t, LobeDispersion, BackendWebGL).
+		core(glSrc.path, gl, "u_dispersion", "volumeTransmission").
+		full(glSrc.path, gl, "u_dispersion").
+		assertAgrees("Chromatic RGB dispersion split uses u_dispersion in volumeTransmission.")
+
+	// Diffuse transmission and subsurface: no scene input and no
 	// shader symbol on either backend. Each lowercase stem would appear in a
 	// uniform, a struct field or a function name once a path existed.
 	for _, c := range []struct {
 		lobe  Lobe
 		stems []string
 	}{
-		{LobeDispersion, []string{"dispersion", "Dispersion"}},
 		{LobeDiffuseTransmit, []string{"diffuseTransmission", "DiffuseTransmission"}},
 		{LobeSubsurface, []string{"subsurface", "Subsurface"}},
 	} {

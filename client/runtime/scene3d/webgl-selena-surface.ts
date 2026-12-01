@@ -38,7 +38,6 @@ function sceneWebGLSelenaSurfaceFragment(source: string, material: any) {
     .replace(/[ \t]*vec3 albedo ?= ?u_albedo;[\s\S]*?(?=[ \t]*if \(u_unlit\) \{)/, `    SelenaSurface gosxS = selenaSurface(SelenaSurfaceGeo(v_worldPosition, normalize(v_normal), v_uv, v_tangent, v_bitangent, normalize(u_cameraPosition - v_worldPosition), v_instanceColor));
     vec3 albedo = gosxS.baseColor${hook.indexOf("selenaGeo.color") < 0 ? " * v_instanceColor.rgb" : ""};
     float roughness = clamp(gosxS.roughness, 0.04, 1.0);
-    roughness = clamp(roughness * (1.0 - abs(u_anisotropy) * 0.28), 0.04, 1.0);
     roughness = gsxSpecularRoughness(normalize(v_normal), roughness, u_specularAA);
     float volumePathLength = volumeThickness(v_uv);
     float metalness = clamp(gosxS.metallic, 0.0, 1.0);

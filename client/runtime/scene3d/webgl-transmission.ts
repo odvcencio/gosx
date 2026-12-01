@@ -7,6 +7,7 @@ uniform vec4 u_volume;
 uniform sampler2D u_thicknessMap;
 uniform bool u_hasThicknessMap;
 uniform vec3 u_attenuationColor;
+uniform float u_dispersion;
 uniform mat4 u_projectionMatrix;
 vec3 transmissionEnvironment(vec3 ray, float roughness) {
     vec3 d = rotateEnvY(ray, u_envRotation);
@@ -22,9 +23,14 @@ float volumeThickness(vec2 uv) {
     if (u_hasThicknessMap) thickness *= clamp(texture(u_thicknessMap, uv).g, 0.0, 1.0);
     return thickness;
 }
-vec3 volumeTransmission(vec3 P, vec3 N, vec3 V, float roughness, float pathLength) {
-    if (u_volume.y == 0.0) return vec3(0.0);
-    vec3 ray = refract(-V, N, 1.0 / u_volume.y);
+float volumeThicknessScale(mat4 m) {
+    float sx = length(m[0].xyz);
+    float sy = length(m[1].xyz);
+    float sz = length(m[2].xyz);
+    if (sx + sy + sz < 0.00001) return 1.0;
+    return max(pow(max(sx * sy * sz, 1e-12), 1.0 / 3.0), 0.0001);
+}
+vec3 volumeSampleRefracted(vec3 P, vec3 ray, float roughness, float pathLength) {
     if (dot(ray, ray) < 0.0001) return vec3(0.0);
     vec3 light = transmissionEnvironment(ray, roughness);
     if (u_transmissionCapture.y > 0.5) {
@@ -35,6 +41,20 @@ vec3 volumeTransmission(vec3 P, vec3 N, vec3 V, float roughness, float pathLengt
             vec3 scene = textureLod(u_transmissionScene, clamp(uv, vec2(0.0), vec2(1.0)), roughness * u_transmissionCapture.x).rgb;
             light = mix(light, scene, smoothstep(0.0, 0.025, edge));
         }
+    }
+    return light;
+}
+vec3 volumeTransmission(vec3 P, vec3 N, vec3 V, float roughness, float pathLength) {
+    if (u_volume.y == 0.0) return vec3(0.0);
+    vec3 ray = refract(-V, N, 1.0 / u_volume.y);
+    vec3 light = volumeSampleRefracted(P, ray, roughness, pathLength);
+    float disp = max(u_dispersion, 0.0);
+    if (disp > 0.0001) {
+        float halfSpread = (u_volume.y - 1.0) * 0.025 * disp;
+        vec3 rayR = refract(-V, N, 1.0 / max(1.0, u_volume.y - halfSpread));
+        vec3 rayB = refract(-V, N, 1.0 / (u_volume.y + halfSpread));
+        light.r = volumeSampleRefracted(P, rayR, roughness, pathLength).r;
+        light.b = volumeSampleRefracted(P, rayB, roughness, pathLength).b;
     }
     if (pathLength > 0.0 && u_volume.z > 0.0) light *= pow(u_attenuationColor, vec3(pathLength * u_volume.z));
     return light;

@@ -43,7 +43,6 @@ function sceneWebGPUSelenaSurfaceFragment(source: string, material: any) {
     let coverage = finalOpacity * gosxS.alpha;
     let blendOpacity = coverage;
     var roughness = clamp(gosxS.roughness, 0.04, 1.0);
-    roughness = clamp(roughness * (1.0 - abs(material.anisotropy) * 0.28), 0.04, 1.0);
     roughness = gsxSpecularRoughness(normalize(in.normal), roughness, vec2f(material.specularAAVariance, material.volume.w));
     let volumePathLength = volumeThickness(in.uv);
     var metalness = clamp(gosxS.metallic, 0.0, 1.0);

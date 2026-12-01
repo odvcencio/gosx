@@ -20,10 +20,14 @@ fn volumeThickness(uv: vec2f) -> f32 {
     if (material.hasThicknessMap != 0u) { thickness *= clamp(textureSample(thicknessTex, thicknessSamp, uv).g, 0.0, 1.0); }
     return thickness;
 }
-fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: f32) -> vec3f {
-    let ior = material.volume.y;
-    if (ior == 0.0) { return vec3f(0.0); }
-    let ray = refract(-V, N, 1.0 / ior);
+fn volumeThicknessScale(m: mat4x4f) -> f32 {
+    let sx = length(m[0].xyz);
+    let sy = length(m[1].xyz);
+    let sz = length(m[2].xyz);
+    if (sx + sy + sz < 0.00001) { return 1.0; }
+    return max(pow(max(sx * sy * sz, 1e-12), 1.0 / 3.0), 0.0001);
+}
+fn volumeSampleRefracted(P: vec3f, ray: vec3f, roughness: f32, pathLength: f32) -> vec3f {
     if (dot(ray, ray) < 0.0001) { return vec3f(0.0); }
     var light = transmissionEnvironment(ray, roughness);
     if (transmissionCapture.y > 0.5) {
@@ -34,6 +38,21 @@ fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: 
             let scene = textureSampleLevel(transmissionScene, transmissionSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), roughness * transmissionCapture.x).rgb;
             light = mix(light, scene, smoothstep(0.0, 0.025, edge));
         }
+    }
+    return light;
+}
+fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: f32) -> vec3f {
+    let ior = material.volume.y;
+    if (ior == 0.0) { return vec3f(0.0); }
+    let ray = refract(-V, N, 1.0 / ior);
+    var light = volumeSampleRefracted(P, ray, roughness, pathLength);
+    let disp = max(material.dispersion, 0.0);
+    if (disp > 0.0001) {
+        let halfSpread = (ior - 1.0) * 0.025 * disp;
+        let rayR = refract(-V, N, 1.0 / max(1.0, ior - halfSpread));
+        let rayB = refract(-V, N, 1.0 / (ior + halfSpread));
+        light.r = volumeSampleRefracted(P, rayR, roughness, pathLength).r;
+        light.b = volumeSampleRefracted(P, rayB, roughness, pathLength).b;
     }
     if (pathLength > 0.0 && material.volume.z > 0.0) {
         light *= pow(material.attenuationColor, vec3f(pathLength * material.volume.z));
