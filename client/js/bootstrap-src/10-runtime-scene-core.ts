@@ -852,15 +852,26 @@
 
   function sceneNormalizeMaterialLobes(item, current) {
     const out = {};
-    for (const key of ["clearcoat", "sheen", "transmission", "iridescence", "anisotropy"]) {
-      out[key] = sceneClampNumberOrCSSVar(sceneObjectMaterialValue(item, key), sceneNumber(current[key], 0), key === "anisotropy" ? -1 : 0, 1);
+    for (const key of ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "iridescence", "anisotropy"]) {
+      const val = sceneObjectMaterialValue(item, key);
+      if (key === "sheenRoughness" && val === undefined && current.sheenRoughness === undefined) continue;
+      const fallback = key === "sheenRoughness" ? 0.5 : 0;
+      out[key] = sceneClampNumberOrCSSVar(val, sceneNumber(current[key], fallback), key === "anisotropy" ? -1 : 0, 1);
     }
-    for (const key of ["thickness", "attenuationDistance"]) {
-      out[key] = Math.max(0, sceneNumber(sceneObjectMaterialValue(item, key), sceneNumber(current[key], 0)));
+    for (const key of ["thickness", "attenuationDistance", "dispersion", "iridescenceThicknessMin", "iridescenceThicknessMax"]) {
+      const def = key === "iridescenceThicknessMin" ? 100 : (key === "iridescenceThicknessMax" ? 400 : 0);
+      out[key] = Math.max(0, sceneNumber(sceneObjectMaterialValue(item, key), sceneNumber(current[key], def)));
     }
+    out.clearcoatNormalScale = sceneNumber(sceneObjectMaterialValue(item, "clearcoatNormalScale"), sceneNumber(current.clearcoatNormalScale, 1));
+    out.iridescenceIOR = Math.max(1, sceneNumber(sceneObjectMaterialValue(item, "iridescenceIOR"), sceneNumber(current.iridescenceIOR, 1.3)));
+    out.anisotropyRotation = sceneNumber(sceneObjectMaterialValue(item, "anisotropyRotation"), sceneNumber(current.anisotropyRotation, 0));
     const aa = sceneObjectMaterialValue(item, "specularAA");
     out.specularAA = sceneNormalizeSpecularAA(aa === undefined ? current.specularAA : aa);
-    out.thicknessMap = sceneMaterialString(item, current, "thicknessMap", true);
+    for (const mkey of ["thicknessMap", "clearcoatRoughnessMap", "clearcoatNormalMap", "sheenColorMap", "sheenRoughnessMap", "transmissionMap", "iridescenceThicknessMap", "anisotropyMap"]) {
+      out[mkey] = sceneMaterialString(item, current, mkey, true);
+    }
+    const sc = sceneObjectMaterialValue(item, "sheenColor");
+    if (sc !== undefined || current.sheenColor !== undefined) out.sheenColor = sceneCopyFiniteRGB(sc, current.sheenColor || [1, 1, 1]);
     out.attenuationColor = sceneCopyFiniteRGB(sceneObjectMaterialValue(item, "attenuationColor"), current.attenuationColor || [1, 1, 1]);
     return out;
   }
@@ -1573,7 +1584,7 @@
       override.alphaCutoff = sceneNormalizeMaterialAlphaCutoff(sceneObjectMaterialValue(current, "alphaCutoff"), null);
     }
     if (sceneObjectMaterialHasValue(current, "detail")) override.detail = sceneNormalizeDetail(sceneObjectMaterialValue(current, "detail"));
-    for (const key of ["clearcoat", "sheen", "transmission", "iridescence", "anisotropy", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor"]) {
+    for (const key of ["clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor"]) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -3672,7 +3683,7 @@
       shaderSourceFiles: sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : object.shaderSourceFiles,
       variantKey: material.variantKey || object.variantKey,
     });
-    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat sheen transmission iridescence anisotropy thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ")) {
+    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ")) {
       if (material[key] != null) resolved[key] = material[key];
     }
     return resolved;

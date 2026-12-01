@@ -1610,6 +1610,21 @@
     return bg;
   }
 
+  function wgpuMaterialUniformChanged(meshState: any, owner: any, slot: string, u: Uint32Array): boolean {
+    var existing = owner[slot];
+    var snap = owner[slot + "Snap"];
+    if (existing && (!meshState?.pointsEntryGPUBuffers || meshState.pointsEntryGPUBuffers.has(existing)) && snap && snap.length === u.length) {
+      var same = true;
+      for (var ui = 0; ui < u.length; ui++) {
+        if (snap[ui] !== u[ui]) { same = false; break; }
+      }
+      if (same) return false;
+    }
+    if (!snap || snap.length !== u.length) snap = owner[slot + "Snap"] = new Uint32Array(u.length);
+    snap.set(u);
+    return true;
+  }
+
   function createMaterialBindGroup(uniformState: any, gpuRes: any, meshState: any, device: any, material: any, receiveShadow: any, cacheOwner: any) {
     var mat = material || {};
     var uniform = materialUniformData(uniformState, mat, receiveShadow);
@@ -1648,7 +1663,7 @@
       slot,
       uniform.data,
       GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      true
+      wgpuMaterialUniformChanged(meshState, owner, slot, u)
     );
     // Memoize the bind group. The material uniform buffer is written above
     // (dynamic=true) and referenced by identity in the bind group, so the
@@ -2236,6 +2251,63 @@
     return 1;
   }
 
+  function applyShadowPassViewport(pass: any, shadowResource: any) {
+    if (!shadowResource || !shadowResource.viewport) return;
+    var vp = shadowResource.viewport;
+    if (typeof pass.setViewport === "function") pass.setViewport(vp.x, vp.y, vp.width, vp.height, 0, 1);
+    if (typeof pass.setScissorRect === "function") pass.setScissorRect(vp.x, vp.y, vp.width, vp.height);
+  }
+
+  function bindShadowCasterPipeline(drawState: any, device: any, pass: any, shadowState: any, pipelineKey: string, pipeline: any, alphaBG: any) {
+    if (shadowState.pipeline !== pipelineKey) {
+      pass.setPipeline(wgpuRequirePipeline(pipeline));
+      shadowState.pipeline = pipelineKey;
+    }
+    if (alphaBG) pass.setBindGroup(1, alphaBG);
+  }
+
+  function drawRetainedShadowCaster(drawState: any, device: any, pass: any, shadowState: any, lightMatrix: any, obj: any, opts: any) {
+    var reflected = sceneWebGPUObjectReflected(obj);
+    var alphaCutoff = drawState.gpuRes ? wgpuShadowMaterialAlphaCutoff(opts.casterMat) : 0;
+    var alphaPipe = alphaCutoff > 0 && webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 1, obj, "uvs", 2)
+      ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, reflected) : null;
+    var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, opts.casterMat, alphaCutoff) : null;
+    if (alphaPipe && alphaBG) {
+      bindShadowCasterPipeline(drawState, device, pass, shadowState, sceneWebGPUPipelineKind(reflected, "shadow-alpha"), alphaPipe, alphaBG);
+    } else {
+      bindShadowCasterPipeline(drawState, device, pass, shadowState, sceneWebGPUPipelineKind(reflected, "static"), getShadowPipeline(drawState.pipeState, device, reflected), null);
+    }
+    if (!webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 0, obj, "positions", 3)) return false;
+    var casterIndexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
+    var casterMatrix = lightMatrix;
+    if (obj.modelMatrix && obj.modelMatrix.length >= 16) {
+      if (!drawState._shadowCombinedMatrixScratch) drawState._shadowCombinedMatrixScratch = new Float32Array(16);
+      sceneMat4MultiplyInto(drawState._shadowCombinedMatrixScratch, lightMatrix, obj.modelMatrix);
+      casterMatrix = drawState._shadowCombinedMatrixScratch;
+    }
+    var casterMatrixOffset = opts.matrixSlot * drawState.shadowFrameBufferStride;
+    device.queue.writeBuffer(drawState.shadowFrameBuffer, casterMatrixOffset, casterMatrix, 0, 16);
+    pass.setBindGroup(0, opts.shadowBG, [casterMatrixOffset]);
+    if (casterIndexCount > 0) pass.drawIndexed(casterIndexCount); else pass.draw(obj.vertexCount);
+    return true;
+  }
+
+  function drawStaticShadowCaster(drawState: any, device: any, pass: any, sp: any, shadowState: any, obj: any, pbrBuffers: any, opts: any) {
+    var alphaCutoff = drawState.gpuRes ? wgpuShadowMaterialAlphaCutoff(opts.casterMat) : 0;
+    var alphaPipe = alphaCutoff > 0 && pbrBuffers && pbrBuffers.uvs && webGPUBindSceneMeshVertexBuffer(pass, 1, pbrBuffers.uvs, obj.vertexOffset, obj.vertexCount)
+      ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, false) : null;
+    var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, opts.casterMat, alphaCutoff) : null;
+    if (alphaPipe && alphaBG) {
+      bindShadowCasterPipeline(drawState, device, pass, shadowState, "shadow-alpha", alphaPipe, alphaBG);
+    } else {
+      bindShadowCasterPipeline(drawState, device, pass, shadowState, "static", sp, null);
+    }
+    pass.setBindGroup(0, opts.shadowBG, [opts.baseMatrixOffset]);
+    if (!webGPUBindSceneMeshVertexBuffer(pass, 0, pbrBuffers && pbrBuffers.positions, obj.vertexOffset, obj.vertexCount)) return 0;
+    pass.draw(obj.vertexCount);
+    return 1;
+  }
+
   function renderShadowPass(drawState: any, device: any, encoder: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
     var sp = getShadowPipeline(drawState.pipeState, device);
     if (!sp) return;
@@ -2260,101 +2332,22 @@
     /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var shadowStamps = gpuPassTimestampWrites(drawState.timingState, "shadow");
     if (shadowStamps) shadowPassDescriptor.timestampWrites = shadowStamps;
     var pass = encoder.beginRenderPass(shadowPassDescriptor);
-    if (shadowResource && shadowResource.viewport) {
-      var vp = shadowResource.viewport;
-      if (typeof pass.setViewport === "function") pass.setViewport(vp.x, vp.y, vp.width, vp.height, 0, 1);
-      if (typeof pass.setScissorRect === "function") pass.setScissorRect(vp.x, vp.y, vp.width, vp.height);
-    }
+    applyShadowPassViewport(pass, shadowResource);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-    var shadowState = { pipeline: "" };
-    var retainedShadowMatrixSlot = baseSlot + 1;
-    var casterDraws = 0;
+    var shadowState = { pipeline: "" }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
     var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled)) continue;
-      if (!obj.castShadow) continue;
-      if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0) continue;
-      if (obj._crowdBatch === true || obj._crowdSkin) continue;
+      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled) || !obj.castShadow) continue;
+      if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0 || obj._crowdBatch === true || obj._crowdSkin) continue;
       var sharedBufferDraws = drawSharedBufferShadowCaster(drawState, device, pass, shadowBG, baseMatrixOffset, sp, shadowState, obj);
-      if (sharedBufferDraws >= 0) {
-        casterDraws += sharedBufferDraws;
-        continue;
-      }
+      if (sharedBufferDraws >= 0) { casterDraws += sharedBufferDraws; continue; }
       var casterMat = materials[sceneNumber(obj.materialIndex, 0)] || null;
-      var alphaCutoff = drawState.gpuRes ? wgpuShadowMaterialAlphaCutoff(casterMat) : 0;
-
       if (obj.retainedGeometry && obj.directVertices) {
-        // Retained geometry casts from cached model-space positions. Indexed
-        // meshes use drawIndexed; expanded procedural triangle lists use
-        // draw. The shadow uniform carries the light view-projection alone,
-        // so every model-space caster folds in its own transform per draw.
-        var reflectedCaster = sceneWebGPUObjectReflected(obj), retainedPipelineKind = sceneWebGPUPipelineKind(reflectedCaster, alphaCutoff > 0 ? "shadow-alpha" : "static");
-        var useAlphaRetained = alphaCutoff > 0 && webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 1, obj, "uvs", 2);
-        if (useAlphaRetained) {
-          var alphaPipe = getShadowAlphaCutoutPipeline(drawState.pipeState, device, reflectedCaster);
-          var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, alphaCutoff) : null;
-          if (alphaPipe && alphaBG) {
-            if (shadowState.pipeline !== retainedPipelineKind) {
-              pass.setPipeline(wgpuRequirePipeline(alphaPipe));
-              shadowState.pipeline = retainedPipelineKind;
-            }
-            pass.setBindGroup(1, alphaBG);
-          } else {
-            useAlphaRetained = false;
-          }
-        }
-        if (!useAlphaRetained) {
-          var opaqueKind = sceneWebGPUPipelineKind(reflectedCaster, "static");
-          if (shadowState.pipeline !== opaqueKind) {
-            pass.setPipeline(wgpuRequirePipeline(getShadowPipeline(drawState.pipeState, device, reflectedCaster)));
-            shadowState.pipeline = opaqueKind;
-          }
-        }
-        if (!webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 0, obj, "positions", 3)) continue;
-        var casterIndexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
-        var casterModel = obj.modelMatrix, casterMatrix = lightMatrix;
-        if (casterModel && casterModel.length >= 16) {
-          if (!drawState._shadowCombinedMatrixScratch) drawState._shadowCombinedMatrixScratch = new Float32Array(16);
-          sceneMat4MultiplyInto(drawState._shadowCombinedMatrixScratch, lightMatrix, casterModel);
-          casterMatrix = drawState._shadowCombinedMatrixScratch;
-        }
-        var casterMatrixOffset = retainedShadowMatrixSlot * drawState.shadowFrameBufferStride;
-        retainedShadowMatrixSlot += 1;
-        device.queue.writeBuffer(drawState.shadowFrameBuffer, casterMatrixOffset, casterMatrix, 0, 16);
-        pass.setBindGroup(0, shadowBG, [casterMatrixOffset]);
-        if (casterIndexCount > 0) pass.drawIndexed(casterIndexCount);
-        else pass.draw(obj.vertexCount);
-        casterDraws++;
+        if (drawRetainedShadowCaster(drawState, device, pass, shadowState, lightMatrix, obj, { casterMat, matrixSlot: retainedShadowMatrixSlot++, shadowBG })) casterDraws++;
         continue;
       }
-
-      if (alphaCutoff > 0 && pbrBuffers && pbrBuffers.uvs && webGPUBindSceneMeshVertexBuffer(pass, 1, pbrBuffers.uvs, obj.vertexOffset, obj.vertexCount)) {
-        var staticAlphaPipe = getShadowAlphaCutoutPipeline(drawState.pipeState, device, false);
-        var staticAlphaBG = staticAlphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, alphaCutoff) : null;
-        if (staticAlphaPipe && staticAlphaBG) {
-          if (shadowState.pipeline !== "shadow-alpha") {
-            pass.setPipeline(wgpuRequirePipeline(staticAlphaPipe));
-            shadowState.pipeline = "shadow-alpha";
-          }
-          pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-          pass.setBindGroup(1, staticAlphaBG);
-          if (!webGPUBindSceneMeshVertexBuffer(pass, 0, pbrBuffers && pbrBuffers.positions, obj.vertexOffset, obj.vertexCount)) continue;
-          pass.draw(obj.vertexCount);
-          casterDraws++;
-          continue;
-        }
-      }
-
-      if (shadowState.pipeline !== "static") {
-        pass.setPipeline(wgpuRequirePipeline(sp));
-        shadowState.pipeline = "static";
-      }
-
-      pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-      if (!webGPUBindSceneMeshVertexBuffer(pass, 0, pbrBuffers && pbrBuffers.positions, obj.vertexOffset, obj.vertexCount)) continue;
-      pass.draw(obj.vertexCount);
-      casterDraws++;
+      casterDraws += drawStaticShadowCaster(drawState, device, pass, sp, shadowState, obj, pbrBuffers, { shadowBG, baseMatrixOffset, casterMat });
     }
 
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);

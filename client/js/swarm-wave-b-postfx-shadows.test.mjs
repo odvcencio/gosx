@@ -153,7 +153,7 @@ function loadWaveBContext(extraGlobals = {}) {
 
 test("1. Horizon-Based GTAO: Jimenez 2016 slice integration, bilateral denoise & indirect attenuation", () => {
   const { ctx, device, calls } = loadWaveBContext();
-  vm.runInContext(transpile("client/runtime/scene3d/webgpu-gtao.ts"), ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/gtao-wgpu.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-postfx.ts"), ctx);
 
   assert.match(vm.runInContext("WGSL_POST_GTAO_FRAGMENT", ctx), /gtaoIntegrateArc/);
@@ -171,8 +171,7 @@ test("1. Horizon-Based GTAO: Jimenez 2016 slice integration, bilateral denoise &
     { id: "depth" },
     { kind: "gtao", radius: 6, intensity: 0.9, bias: 0.015, slices: 4, steps: 6, indirectStrength: 0.8, bilateralBlur: 1.0 },
     { fov: 60, near: 0.1, far: 200 },
-    640,
-    360
+    { width: 640, height: 360 }
   );
   assert.equal(ok, true);
   assert.equal(calls.renderPasses.length, 2);
@@ -183,15 +182,15 @@ test("1. Horizon-Based GTAO: Jimenez 2016 slice integration, bilateral denoise &
   // Verify lazy postfx module wrapper delegates once __gosx_scene3d_postfx_webgpu_api.gtao is wired.
   ctx.window.__gosx_scene3d_postfx_webgpu_api.gtao = (res, helpers) => ctx.wgpuCreateGTAO(res, helpers);
   const lazyGTAO = ctx.wgpuPostfxGTAO(() => ({ device }));
-  assert.equal(lazyGTAO.apply(encoder, { id: "in" }, { id: "out" }, { id: "depth" }, { kind: "ssao" }, { fov: 60 }, 320, 180), true);
+  assert.equal(lazyGTAO.apply(encoder, { id: "in" }, { id: "out" }, { id: "depth" }, { kind: "gtao" }, { fov: 60 }, { width: 320, height: 180 }), true);
   gtao.dispose();
   lazyGTAO.dispose();
 });
 
 test("2. Ray-Marched SSR: Hi-Z pyramid, linear+binary march, edge fade, roughness cone blur & IBL fallback", () => {
   const { ctx, device, calls } = loadWaveBContext();
-  vm.runInContext(transpile("client/runtime/scene3d/webgpu-gtao.ts"), ctx);
-  vm.runInContext(transpile("client/runtime/scene3d/webgpu-ssr.ts"), ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/gtao-wgpu.ts"), ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/ssr-wgpu.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-postfx.ts"), ctx);
 
   assert.match(vm.runInContext("WGSL_SSR_HIZ_INIT_COMPUTE", ctx), /initHiZ/);
@@ -210,8 +209,7 @@ test("2. Ray-Marched SSR: Hi-Z pyramid, linear+binary march, edge fade, roughnes
     { id: "depth" },
     { kind: "ssr", maxDistance: 28, thickness: 0.3, roughnessLimit: 0.65, intensity: 1.0, maxSteps: 24, binarySteps: 5, edgeFade: 0.15 },
     { fov: 60, near: 0.1, far: 200 },
-    320,
-    180
+    { width: 320, height: 180 }
   );
   assert.equal(ok, true);
   assert.ok(calls.computePasses.length >= 2, "Hi-Z compute init + mip passes dispatched");
@@ -301,7 +299,7 @@ test("4. AMD RCAS Sharpen & Opt-In WBOIT (McGuire-Bavoil)", () => {
   });
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-postfx.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/taa-wgpu.ts"), ctx);
-  vm.runInContext(transpile("client/runtime/scene3d/webgpu-wboit.ts"), ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/wboit-wgpu.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgl-postfx.ts"), ctx);
 
   // Verify RCAS WGSL & GLSL implementations.

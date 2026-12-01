@@ -213,196 +213,161 @@ const WGSL_SSR_RESOLVE_FRAGMENT = [
   "}",
 ].join("\n");
 
-function wgpuCreateSSR(resources: () => any, helpers?: any) {
-  let hizInitPipeline: any = null;
-  let hizMipPipeline: any = null;
-  let hizInitLayout: any = null;
-  let hizMipLayout: any = null;
-  let tracePipeline: any = null;
-  let traceLayout: any = null;
-  let resolvePipeline: any = null;
-  let resolveLayout: any = null;
-  let paramBuffer: any = null;
-  let resolveParamBuffer: any = null;
-  let hizTexture: any = null;
-  let hizViews: any[] = [];
-  let hizAllView: any = null;
-  let hitTexture: any = null;
-  let hitView: any = null;
-  let linearSampler: any = null;
-  let curW = 0;
-  let curH = 0;
-  let hizMipCount = 1;
-  let frameCounter = 0;
-  let disposed = false;
+function ssrCreateHelperFns(helpers: any) {
+  return {
+    create: (helpers && helpers.wgpuCreateValidatedPipeline) || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null),
+    require: (helpers && helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null),
+  };
+}
 
-  const invProj = new Float32Array(16);
-  const traceParams = new Float32Array(44); // 16 + 16 + 12 = 44 floats = 176 bytes
-  const resolveParams = new Float32Array(4);
-
-  function createPipeline(device: any, kind: "render" | "compute", desc: any) {
-    const fn = (helpers && helpers.wgpuCreateValidatedPipeline) || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null);
-    return fn ? fn(device, kind, desc) : (kind === "compute" ? device.createComputePipeline(desc) : device.createRenderPipeline(desc));
+function ssrEnsurePipelines(st: any, device: any, outputFormat: string, helpers: any) {
+  const fns = ssrCreateHelperFns(helpers);
+  const createPipe = (kind: "render" | "compute", desc: any) => fns.create ? fns.create(device, kind, desc) : (kind === "compute" ? device.createComputePipeline(desc) : device.createRenderPipeline(desc));
+  if (!st.linearSampler) st.linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  if (!st.hizInitLayout) {
+    st.hizInitLayout = device.createBindGroupLayout({
+      label: "gosx-ssr-hiz-init",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
+      ],
+    });
+    st.hizInitPipeline = createPipe("compute", {
+      label: "gosx-ssr-hiz-init",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.hizInitLayout] }),
+      compute: { module: device.createShaderModule({ label: "gosx-ssr-hiz-init", code: WGSL_SSR_HIZ_INIT_COMPUTE }), entryPoint: "initHiZ" },
+    });
   }
-  function requirePipeline(p: any) {
-    const fn = (helpers && helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null);
-    return fn ? fn(p) : p;
+  if (!st.hizMipLayout) {
+    st.hizMipLayout = device.createBindGroupLayout({
+      label: "gosx-ssr-hiz-mip",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
+      ],
+    });
+    st.hizMipPipeline = createPipe("compute", {
+      label: "gosx-ssr-hiz-mip",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.hizMipLayout] }),
+      compute: { module: device.createShaderModule({ label: "gosx-ssr-hiz-mip", code: WGSL_SSR_HIZ_MIP_COMPUTE }), entryPoint: "mipHiZ" },
+    });
   }
-
-  function ensurePipelines(r: any, outputFormat: string) {
-    const device = r.device;
-    if (!linearSampler) {
-      linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    }
-    if (!hizInitLayout) {
-      hizInitLayout = device.createBindGroupLayout({
-        label: "gosx-ssr-hiz-init",
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
-          { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
-        ],
-      });
-      hizInitPipeline = createPipeline(device, "compute", {
-        label: "gosx-ssr-hiz-init",
-        layout: device.createPipelineLayout({ bindGroupLayouts: [hizInitLayout] }),
-        compute: { module: device.createShaderModule({ label: "gosx-ssr-hiz-init", code: WGSL_SSR_HIZ_INIT_COMPUTE }), entryPoint: "initHiZ" },
-      });
-    }
-    if (!hizMipLayout) {
-      hizMipLayout = device.createBindGroupLayout({
-        label: "gosx-ssr-hiz-mip",
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
-          { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
-        ],
-      });
-      hizMipPipeline = createPipeline(device, "compute", {
-        label: "gosx-ssr-hiz-mip",
-        layout: device.createPipelineLayout({ bindGroupLayouts: [hizMipLayout] }),
-        compute: { module: device.createShaderModule({ label: "gosx-ssr-hiz-mip", code: WGSL_SSR_HIZ_MIP_COMPUTE }), entryPoint: "mipHiZ" },
-      });
-    }
-    if (!traceLayout) {
-      traceLayout = device.createBindGroupLayout({
-        label: "gosx-ssr-trace",
+  if (!st.traceLayout) {
+    st.traceLayout = device.createBindGroupLayout({
+      label: "gosx-ssr-trace",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+      ],
+    });
+    const mod = device.createShaderModule({ label: "gosx-ssr-trace", code: WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_TRACE_FRAGMENT });
+    st.tracePipeline = createPipe("render", {
+      label: "gosx-ssr-trace",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.traceLayout] }),
+      vertex: { module: mod, entryPoint: "vertexMain" },
+      fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: "rgba16float" }] },
+      primitive: { topology: "triangle-list" },
+    });
+    st.paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  }
+  if (!st.resolveLayout || st.resolvePipeline?._format !== outputFormat) {
+    if (!st.resolveLayout) {
+      st.resolveLayout = device.createBindGroupLayout({
+        label: "gosx-ssr-resolve",
         entries: [
           { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-          { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
-          { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-          { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+          { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+          { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+          { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
         ],
       });
-      const mod = device.createShaderModule({ label: "gosx-ssr-trace", code: WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_TRACE_FRAGMENT });
-      tracePipeline = createPipeline(device, "render", {
-        label: "gosx-ssr-trace",
-        layout: device.createPipelineLayout({ bindGroupLayouts: [traceLayout] }),
-        vertex: { module: mod, entryPoint: "vertexMain" },
-        fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: "rgba16float" }] },
-        primitive: { topology: "triangle-list" },
-      });
-      paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      st.resolveParamBuffer = device.createBuffer({ label: "gosx-ssr-resolve-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
-    if (!resolveLayout || resolvePipeline?._format !== outputFormat) {
-      if (!resolveLayout) {
-        resolveLayout = device.createBindGroupLayout({
-          label: "gosx-ssr-resolve",
-          entries: [
-            { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-            { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-            { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-            { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
-          ],
-        });
-        resolveParamBuffer = device.createBuffer({ label: "gosx-ssr-resolve-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      }
-      const mod = device.createShaderModule({ label: "gosx-ssr-resolve", code: WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_RESOLVE_FRAGMENT });
-      resolvePipeline = createPipeline(device, "render", {
-        label: "gosx-ssr-resolve",
-        layout: device.createPipelineLayout({ bindGroupLayouts: [resolveLayout] }),
-        vertex: { module: mod, entryPoint: "vertexMain" },
-        fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: outputFormat }] },
-        primitive: { topology: "triangle-list" },
-      });
-      if (resolvePipeline) resolvePipeline._format = outputFormat;
-    }
+    const mod = device.createShaderModule({ label: "gosx-ssr-resolve", code: WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_RESOLVE_FRAGMENT });
+    st.resolvePipeline = createPipe("render", {
+      label: "gosx-ssr-resolve",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.resolveLayout] }),
+      vertex: { module: mod, entryPoint: "vertexMain" },
+      fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: outputFormat }] },
+      primitive: { topology: "triangle-list" },
+    });
+    if (st.resolvePipeline) st.resolvePipeline._format = outputFormat;
   }
+}
+
+function ssrRunHiZ(st: any, device: any, encoder: any, depthView: any, w: number, h: number, requirePipeline: (p: any) => any) {
+  const initPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-init" });
+  initPass.setPipeline(requirePipeline(st.hizInitPipeline));
+  initPass.setBindGroup(0, device.createBindGroup({
+    layout: st.hizInitLayout,
+    entries: [{ binding: 0, resource: depthView }, { binding: 1, resource: st.hizViews[0] }],
+  }));
+  initPass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+  initPass.end();
+  for (let m = 1; m < st.hizMipCount; m++) {
+    const mw = Math.max(1, w >> m), mh = Math.max(1, h >> m);
+    const mipPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-mip-" + m });
+    mipPass.setPipeline(requirePipeline(st.hizMipPipeline));
+    mipPass.setBindGroup(0, device.createBindGroup({
+      layout: st.hizMipLayout,
+      entries: [{ binding: 0, resource: st.hizViews[m - 1] }, { binding: 1, resource: st.hizViews[m] }],
+    }));
+    mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8));
+    mipPass.end();
+  }
+}
+
+function wgpuCreateSSR(resources: () => any, helpers?: any) {
+  const st: any = {
+    hizInitPipeline: null, hizMipPipeline: null, hizInitLayout: null, hizMipLayout: null,
+    tracePipeline: null, traceLayout: null, resolvePipeline: null, resolveLayout: null,
+    paramBuffer: null, resolveParamBuffer: null, hizTexture: null, hizViews: [],
+    hizAllView: null, hitTexture: null, hitView: null, linearSampler: null,
+    curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, disposed: false,
+  };
+  const invProj = new Float32Array(16), traceParams = new Float32Array(44), resolveParams = new Float32Array(4);
+  const fns = ssrCreateHelperFns(helpers);
+  const requirePipeline = (p: any) => fns.require ? fns.require(p) : p;
 
   function ensureTargets(device: any, width: number, height: number) {
-    if (hizTexture && hitTexture && curW === width && curH === height) return;
-    if (hizTexture) hizTexture.destroy();
-    if (hitTexture) hitTexture.destroy();
-    const maxDim = Math.max(width, height);
-    hizMipCount = Math.max(1, Math.min(5, Math.floor(Math.log2(Math.max(2, maxDim)))));
-    hizTexture = device.createTexture({
-      label: "gosx-ssr-hiz",
-      size: [width, height, 1],
-      mipLevelCount: hizMipCount,
-      format: "r32float",
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    if (st.hizTexture && st.hitTexture && st.curW === width && st.curH === height) return;
+    if (st.hizTexture) st.hizTexture.destroy();
+    if (st.hitTexture) st.hitTexture.destroy();
+    st.hizMipCount = Math.max(1, Math.min(5, Math.floor(Math.log2(Math.max(2, width, height)))));
+    st.hizTexture = device.createTexture({
+      label: "gosx-ssr-hiz", size: [width, height, 1], mipLevelCount: st.hizMipCount,
+      format: "r32float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
     });
-    hizViews = [];
-    for (let m = 0; m < hizMipCount; m++) {
-      hizViews.push(hizTexture.createView({ baseMipLevel: m, mipLevelCount: 1 }));
-    }
-    hizAllView = hizTexture.createView();
-    hitTexture = device.createTexture({
-      label: "gosx-ssr-hit",
-      size: [width, height, 1],
-      format: "rgba16float",
+    st.hizViews = [];
+    for (let m = 0; m < st.hizMipCount; m++) st.hizViews.push(st.hizTexture.createView({ baseMipLevel: m, mipLevelCount: 1 }));
+    st.hizAllView = st.hizTexture.createView();
+    st.hitTexture = device.createTexture({
+      label: "gosx-ssr-hit", size: [width, height, 1], format: "rgba16float",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
-    hitView = hitTexture.createView();
-    curW = width;
-    curH = height;
+    st.hitView = st.hitTexture.createView();
+    st.curW = width; st.curH = height;
   }
 
   return {
     prepare: function(outputFormat: string = "rgba16float") {
-      if (disposed) return;
-      ensurePipelines(resources(), outputFormat);
+      if (!st.disposed) ssrEnsurePipelines(st, resources().device, outputFormat, helpers);
     },
-    apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, width: number, height: number, projMatrix?: Float32Array, outputFormat: string = "rgba16float") {
-      if (disposed || !encoder || !inputView || !outputView || !depthView) return false;
-      const r = resources();
-      const device = r.device;
-      ensurePipelines(r, outputFormat);
-      const w = Math.max(1, width | 0);
-      const h = Math.max(1, height | 0);
+    apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, opts: any) {
+      if (st.disposed || !encoder || !inputView || !outputView || !depthView) return false;
+      const w = Math.max(1, (opts && opts.width) | 0 || 1);
+      const h = Math.max(1, (opts && opts.height) | 0 || 1);
+      const outputFormat = (opts && opts.outputFormat) || "rgba16float";
+      const device = resources().device;
+      ssrEnsurePipelines(st, device, outputFormat, helpers);
       ensureTargets(device, w, h);
-      frameCounter = (frameCounter + 1) & 1023;
+      st.frameCounter = (st.frameCounter + 1) & 1023;
+      ssrRunHiZ(st, device, encoder, depthView, w, h, requirePipeline);
 
-      // 1. Build Hi-Z depth pyramid.
-      const initPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-init" });
-      initPass.setPipeline(requirePipeline(hizInitPipeline));
-      initPass.setBindGroup(0, device.createBindGroup({
-        layout: hizInitLayout,
-        entries: [
-          { binding: 0, resource: depthView },
-          { binding: 1, resource: hizViews[0] },
-        ],
-      }));
-      initPass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
-      initPass.end();
-
-      for (let m = 1; m < hizMipCount; m++) {
-        const mw = Math.max(1, w >> m);
-        const mh = Math.max(1, h >> m);
-        const mipPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-mip-" + m });
-        mipPass.setPipeline(requirePipeline(hizMipPipeline));
-        mipPass.setBindGroup(0, device.createBindGroup({
-          layout: hizMipLayout,
-          entries: [
-            { binding: 0, resource: hizViews[m - 1] },
-            { binding: 1, resource: hizViews[m] },
-          ],
-        }));
-        mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8));
-        mipPass.end();
-      }
-
-      // 2. Ray-march trace pass.
-      const proj = projMatrix && projMatrix.length >= 16 ? projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
+      const proj = opts && opts.projMatrix && opts.projMatrix.length >= 16 ? opts.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
       wgpuGTAOInvertMat4(proj, invProj);
       traceParams.set(proj.subarray(0, 16), 0);
       traceParams.set(invProj.subarray(0, 16), 16);
@@ -415,48 +380,43 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       traceParams[38] = sceneNumber(effect && effect.edgeFade, 0.15);
       traceParams[39] = 1 / w;
       traceParams[40] = 1 / h;
-      traceParams[41] = hizMipCount;
-      traceParams[42] = frameCounter;
+      traceParams[41] = st.hizMipCount;
+      traceParams[42] = st.frameCounter;
       traceParams[43] = 0.2;
-      device.queue.writeBuffer(paramBuffer, 0, traceParams);
+      device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
       const tracePass = encoder.beginRenderPass({
         label: "gosx-ssr-trace",
-        colorAttachments: [{ view: hitView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
+        colorAttachments: [{ view: st.hitView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
       });
-      tracePass.setPipeline(requirePipeline(tracePipeline));
+      tracePass.setPipeline(requirePipeline(st.tracePipeline));
       tracePass.setBindGroup(0, device.createBindGroup({
-        layout: traceLayout,
+        layout: st.traceLayout,
         entries: [
-          { binding: 0, resource: inputView },
-          { binding: 1, resource: linearSampler },
-          { binding: 2, resource: depthView },
-          { binding: 3, resource: hizAllView },
-          { binding: 4, resource: { buffer: paramBuffer } },
+          { binding: 0, resource: inputView }, { binding: 1, resource: st.linearSampler },
+          { binding: 2, resource: depthView }, { binding: 3, resource: st.hizAllView },
+          { binding: 4, resource: { buffer: st.paramBuffer } },
         ],
       }));
       tracePass.draw(3);
       tracePass.end();
 
-      // 3. Roughness cone blur + IBL fallback resolve pass.
       resolveParams[0] = 1 / w;
       resolveParams[1] = 1 / h;
       resolveParams[2] = sceneNumber(effect && effect.intensity, 1.0);
       resolveParams[3] = sceneNumber(effect && effect.roughnessLimit, 0.65);
-      device.queue.writeBuffer(resolveParamBuffer, 0, resolveParams);
+      device.queue.writeBuffer(st.resolveParamBuffer, 0, resolveParams);
 
       const resolvePass = encoder.beginRenderPass({
         label: "gosx-ssr-resolve",
         colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
       });
-      resolvePass.setPipeline(requirePipeline(resolvePipeline));
+      resolvePass.setPipeline(requirePipeline(st.resolvePipeline));
       resolvePass.setBindGroup(0, device.createBindGroup({
-        layout: resolveLayout,
+        layout: st.resolveLayout,
         entries: [
-          { binding: 0, resource: hitView },
-          { binding: 1, resource: inputView },
-          { binding: 2, resource: linearSampler },
-          { binding: 3, resource: { buffer: resolveParamBuffer } },
+          { binding: 0, resource: st.hitView }, { binding: 1, resource: inputView },
+          { binding: 2, resource: st.linearSampler }, { binding: 3, resource: { buffer: st.resolveParamBuffer } },
         ],
       }));
       resolvePass.draw(3);
@@ -464,12 +424,12 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       return true;
     },
     dispose: function() {
-      disposed = true;
-      if (hizTexture) { hizTexture.destroy(); hizTexture = null; hizViews = []; hizAllView = null; }
-      if (hitTexture) { hitTexture.destroy(); hitTexture = null; hitView = null; }
-      if (paramBuffer) { paramBuffer.destroy(); paramBuffer = null; }
-      if (resolveParamBuffer) { resolveParamBuffer.destroy(); resolveParamBuffer = null; }
-      hizInitPipeline = hizMipPipeline = tracePipeline = resolvePipeline = null;
+      st.disposed = true;
+      if (st.hizTexture) { st.hizTexture.destroy(); st.hizTexture = null; st.hizViews = []; st.hizAllView = null; }
+      if (st.hitTexture) { st.hitTexture.destroy(); st.hitTexture = null; st.hitView = null; }
+      if (st.paramBuffer) { st.paramBuffer.destroy(); st.paramBuffer = null; }
+      if (st.resolveParamBuffer) { st.resolveParamBuffer.destroy(); st.resolveParamBuffer = null; }
+      st.hizInitPipeline = st.hizMipPipeline = st.tracePipeline = st.resolvePipeline = null;
     },
   };
 }

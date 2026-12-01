@@ -81,12 +81,12 @@ function sceneWebGLPostfxRCASSource(): string {
   return SCENE_POST_RCAS_SOURCE;
 }
 
-function sceneWebGLApplySharpen(gl: any, quad: any, prog: any, beginPostPass: any, inputTex: any, effect: any, targetFBO: any, w: number, h: number) {
-  if (!prog) return inputTex;
-  beginPostPass(prog, inputTex, targetFBO, w, h);
-  gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_strength"), Math.max(0, Math.min(1, sceneNumber(effect && effect.strength, 0.5))));
-  gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_clamp"), Math.max(0, Math.min(1, sceneNumber(effect && effect.clamp, 0.25))));
-  drawSceneFullscreenQuad(gl, quad.vao);
+function sceneWebGLApplySharpen(gl: any, pass: any, inputTex: any, effect: any, targetFBO: any, w: number, h: number) {
+  if (!pass || !pass.prog) return inputTex;
+  pass.begin(pass.prog, inputTex, targetFBO, w, h);
+  gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_strength"), Math.max(0, Math.min(1, sceneNumber(effect && effect.strength, 0.5))));
+  gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_clamp"), Math.max(0, Math.min(1, sceneNumber(effect && effect.clamp, 0.25))));
+  drawSceneFullscreenQuad(gl, pass.vao);
   return targetFBO ? targetFBO.colorTex : null;
 }
 

@@ -266,9 +266,6 @@
     "uniform bool u_hasEmissiveMap;",
     "uniform bool u_hasSpecularIntensityMap;",
     "uniform bool u_hasSpecularColorMap;",
-    "#if GOSX_PBR_LOBE_MAPS",
-    "uniform highp sampler2DArray u_pbrLobeMaps;",
-    "#endif",
     "uniform int u_pbrLobeMapMask;",
     "",
     // Lights (max 8)
@@ -489,7 +486,7 @@
     "    return kernel > 0.0 ? sqrt(sqrt(min(r*r*r*r + kernel, 1.0))) : r;",
     "}",
     "vec4 gosxLobeMap(int layer, vec2 uv) {",
-    "#if GOSX_PBR_LOBE_MAPS",
+    "#if defined(GOSX_PBR_LOBE_MAPS) && GOSX_PBR_LOBE_MAPS",
     "    return texture(u_pbrLobeMaps, vec3(uv, float(layer)));",
     "#else",
     "    return vec4(0.0);",
@@ -4934,6 +4931,9 @@
             case SCENE_POST_FXAA:
               currentTexture = applyFXAA(currentTexture, effect, targetFBO, passW, passH);
               break;
+            case "sharpen":
+              currentTexture = sceneWebGLApplySharpen(gl, { vao: quad.vao, prog: getProgram("sharpen", sceneWebGLPostfxRCASSource()), begin: beginPostPass }, currentTexture, effect, targetFBO, passW, passH);
+              break;
             case SCENE_POST_CUSTOM_POST: {
               // Selena post contract (WebGL2): use provided GLSL pair.
               // On failure the pass is skipped (identity passthrough).
@@ -5783,7 +5783,7 @@
       return scenePBRFinalizeBaseProgram(gl, warmed);
     }
     const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE;
-    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLPBRLobeFragment(fragSrc, lobeMaps)), "PBR shader");
+    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(fragSrc, lobeMaps) : fragSrc), "PBR shader");
     if (!compiled) return null;
     const { program, vertexShader, fragmentShader } = compiled;
 
@@ -6193,7 +6193,7 @@
       return scenePBRFinalizeInstancedProgram(gl, warmed, true);
     }
     const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
-    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLPBRLobeFragment(fragSrc, lobeMaps)), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
+    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(fragSrc, lobeMaps) : fragSrc), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
       return scenePBRFinalizeInstancedProgram(gl, {
         program: program,
         vertexShader: vertexShader,
@@ -6231,7 +6231,7 @@
   // @ts-ignore TS7006 -- this file is also parsed as JavaScript by the raw-source Scene3D tests.
   function createScenePBRCrowdMotionProgram(gl, detail = false, lobeMaps = false) {
     const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
-    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, sceneWebGLPBRLobeFragment(fragSrc, lobeMaps)), "Crowd motion PBR shader", function(program: any) {
+    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(fragSrc, lobeMaps) : fragSrc), "Crowd motion PBR shader", function(program: any) {
 
       var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights motionPrevPos motionPrevRot motionPrevScale tPrev motionNextPos motionNextRot motionNextScale tNext animState instanceColor");
       var uniforms = scenePBRCacheBaseUniforms(gl, program);
@@ -6753,6 +6753,7 @@
         case SCENE_POST_VIGNETTE: scenePBRGetPostProgram(gl, programs, "vignette", SCENE_POST_VIGNETTE_SOURCE); break;
         case SCENE_POST_COLOR_GRADE: scenePBRGetPostProgram(gl, programs, "colorGrade", SCENE_POST_COLORGRADE_SOURCE); break;
         case SCENE_POST_SSAO: scenePBRGetPostProgram(gl, programs, "ssao", SCENE_POST_SSAO_SOURCE); break;
+        case "sharpen": scenePBRGetPostProgram(gl, programs, "sharpen", sceneWebGLPostfxRCASSource()); break;
         case SCENE_POST_DOF: scenePBRGetPostProgram(gl, programs, "dof", sceneWebGLPostfxDOFSource()); break;
         case SCENE_POST_FXAA: scenePBRGetPostProgram(gl, programs, "fxaa", SCENE_POST_FXAA_SOURCE); break;
         case SCENE_POST_CUSTOM_POST: {
@@ -7718,6 +7719,17 @@
     return scratch.subarray(0, length);
   }
 
+  function sceneWebGLSafeCreatePBRLobeResources(): any {
+    return typeof sceneWebGLCreatePBRLobeResources === "function"
+      ? sceneWebGLCreatePBRLobeResources()
+      : { atlases: new Map(), bake: null, placeholder: null, programs: new Map() };
+  }
+  function sceneWebGLSafeUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, lobeReady: any): void {
+    if (typeof sceneWebGLUploadPBRLobeUniforms === "function") {
+      sceneWebGLUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
+    }
+  }
+
   function createScenePBRRenderer(gl, canvas) {
     let selectiveBloom = false, lastPostEffects: any[] | null = null;
 
@@ -7738,7 +7750,7 @@
 	    // Skinned PBR program — compiled lazily on first skinned object.
 	    var skinnedProgram = null;
 	    var skinnedProgramFailed = false;
-    var detailResources = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null }, lobeResources = sceneWebGLCreatePBRLobeResources();
+    var detailResources = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null }, lobeResources = sceneWebGLSafeCreatePBRLobeResources();
     var detailEnabled = true;
     var customProgramCache = new Map(), selenaSurfacePrograms = new Map();
     var selenaProgramCache = new Map();
@@ -8834,7 +8846,7 @@
         }
       }
       const lobeReady = { ready: true };
-      sceneWebGLUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
+      sceneWebGLSafeUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
       if (!lobeReady.ready) uniforms._lastMaterialTexturesReady = false;
       uploadCustomUniforms(gl, uniforms, mat.customUniforms);
     }
@@ -10062,6 +10074,17 @@
       return true;
     }
 
+    function selectDetailLobeProgram(mat: any, isSkinned: any) {
+      return pbrDetailLobeProgram(mat, isSkinned ? "skinned" : "base", function() {
+        return isSkinned
+          ? createScenePBRSkinnedProgram(gl, false, {
+              vertex: function(v: any) { return v; },
+              fragment: function(f: any) { return sceneWebGLPBRLobeFragment(mat.detail ? sceneWebGLDetailFragment(f, true) : f, true); },
+            })
+          : createScenePBRProgram(gl, Boolean(mat.detail), null, true);
+      });
+    }
+
     function drawPBRObjectList(gl, objectList, bundle, materials, frameRequest = null) {
 
       gl.useProgram(program);
@@ -10190,14 +10213,7 @@
             lastMaterialIndex = -1;
           }
         } else if (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) {
-          var dp = pbrDetailLobeProgram(mat, isSkinned ? "skinned" : "base", function() {
-            return isSkinned
-              ? createScenePBRSkinnedProgram(gl, false, {
-                  vertex: function(v: any) { return v; },
-                  fragment: function(f: any) { return sceneWebGLPBRLobeFragment(mat.detail ? sceneWebGLDetailFragment(f, true) : f, true); },
-                })
-              : createScenePBRProgram(gl, Boolean(mat.detail), null, true);
-          });
+          var dp = selectDetailLobeProgram(mat, isSkinned);
           if (!dp || !scenePBRProgramReady(gl, dp.program)) continue;
           if (currentProgram !== dp.program) {
             gl.useProgram(dp.program); currentProgram = dp.program;
@@ -10883,9 +10899,7 @@
         if (scenePBRObjectRenderPass(mesh, mat) !== renderPass) continue;
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
-        ip = surfaceIP || (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))
-          ? scenePBRUsableProgramInfo(pbrDetailLobeProgram(mat, "instanced", function() { return createScenePBRInstancedProgram(gl, false, Boolean(mat.detail), true); }))
-          : ensureInstancedProgram());
+        ip = surfaceIP || selectInstancedDetailLobeProgram(mat);
         if (!ip) continue;
         gl.useProgram(ip.program); uploadInstancedFrame(ip);
         gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
@@ -10998,6 +11012,9 @@
       // Switch back to regular PBR program.
       gl.useProgram(program);
       if (renderPass === "additive") retireInstancedStreams();
+    }
+    function selectInstancedDetailLobeProgram(mat: any) {
+      return (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) ? scenePBRUsableProgramInfo(pbrDetailLobeProgram(mat, "instanced", function() { return createScenePBRInstancedProgram(gl, false, Boolean(mat.detail), true); })) : ensureInstancedProgram();
     }
 
     function dispose() {

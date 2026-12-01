@@ -24,10 +24,13 @@ function load(lod) {
  const parsed=context.sceneParseGLB(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength));
  return context.gltfExtractScene(parsed.json,parsed.binaryBuffer).objects;
 }
-function area(p) {
+function area(vertices) {
+ const p=vertices.positions,idx=vertices.indices;
+ const n=idx&&idx.length>=3?idx.length:p.length/3;
  let result=0;
- for(let i=0;i<p.length;i+=9) {
-  const a=[p[i+3]-p[i],p[i+4]-p[i+1],p[i+5]-p[i+2]],b=[p[i+6]-p[i],p[i+7]-p[i+1],p[i+8]-p[i+2]];
+ for(let i=0;i<n;i+=3) {
+  const i0=(idx?idx[i]:i)*3,i1=(idx?idx[i+1]:i+1)*3,i2=(idx?idx[i+2]:i+2)*3;
+  const a=[p[i1]-p[i0],p[i1+1]-p[i0+1],p[i1+2]-p[i0+2]],b=[p[i2]-p[i0],p[i2+1]-p[i0+1],p[i2+2]-p[i0+2]];
   const triangle=Math.hypot(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])/2;
   assert.ok(Number.isFinite(triangle)&&triangle>1e-7,'each cloth triangle has finite, nonzero area');
   result+=triangle;
@@ -55,7 +58,7 @@ test('all shipped clipper LODs have visible bundled and set canvas with nonzero 
    for(const sail of sails) {
     assert.equal(sail.visible,true);assert.equal(sail._modelHidden,false);
     assert.equal(sail.doubleSided,true);assert.equal(sail.material.opacity,1);
-    total+=area(sail.vertices.positions);
+    total+=area(sail.vertices);
     if(!trim) {const b=bounds(sail.vertices.positions);assert.ok(b.hi[1]-b.lo[1]>.2,'bundle is thick enough to see below the yard');}
    }
    if(!trim)furledArea=total;

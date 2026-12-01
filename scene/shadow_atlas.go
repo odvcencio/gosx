@@ -244,10 +244,10 @@ func (a *ShadowAtlasAllocator) Plan(requests []ShadowAtlasRequest, maxPixels int
 						Y:          y,
 						Size:       size,
 						UVRect: [4]float32{
-							float32(x) * invAtlas,
-							float32(y) * invAtlas,
-							float32(size) * invAtlas,
-							float32(size) * invAtlas,
+							float32(float32(x) * invAtlas),
+							float32(float32(y) * invAtlas),
+							float32(float32(size) * invAtlas),
+							float32(float32(size) * invAtlas),
 						},
 					})
 				}
@@ -342,7 +342,7 @@ func BuildShadowAtlasRequests(lights []LightIR, cameraPos Vector3) []ShadowAtlas
 
 func vecDistance(a, b Vector3) float64 {
 	dx, dy, dz := a.X-b.X, a.Y-b.Y, a.Z-b.Z
-	return math.Sqrt(dx*dx + dy*dy + dz*dz)
+	return math.Sqrt(float64(dx*dx) + float64(dy*dy) + float64(dz*dz))
 }
 
 func normalizeAtlasRequestKind(r ShadowAtlasRequest) (string, int, int) {

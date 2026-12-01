@@ -356,7 +356,7 @@ function sceneWebGLPBRLobePlaceholder(gl: any, res: any): any {
 
 function sceneWebGLPBRLobeFragment(source: string = "", lobeMaps: boolean = false): string {
   if (!lobeMaps) return source;
-  return String(source || "").replace("#define GOSX_PBR_LOBE_MAPS 0", "#define GOSX_PBR_LOBE_MAPS 1");
+  return String(source || "").replace("#define GOSX_PBR_LOBE_MAPS 0", "#define GOSX_PBR_LOBE_MAPS 1\nuniform highp sampler2DArray u_pbrLobeMaps;");
 }
 
 function sceneWebGLPBRLobeProgram(gl: any, resources: any, kind: string, builder: () => any): any {

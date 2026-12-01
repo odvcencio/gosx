@@ -10,7 +10,7 @@
 const SCENE_WEBGPU_SHADOW_ATLAS_DEFAULT_SIZE = 4096;
 const SCENE_WEBGPU_SHADOW_ATLAS_MIN_TILE = 128;
 const SCENE_WEBGPU_SHADOW_ATLAS_MAX_TILES = 64;
-const SCENE_WEBGPU_SHADOW_ATLAS_MAX_LIGHTS = 16;
+const SCENE_WEBGPU_SHADOW_ATLAS_LIGHT_CAP = 16;
 
 const WGSL_SHADOW_ATLAS_STRUCTS = [
   "struct ShadowAtlasTile {",
@@ -107,8 +107,8 @@ const WGSL_SHADOW_ATLAS_FNS = [
 ].join("\n");
 
 // Alpha-cutout depth-discard shaders (WGSL_SHADOW_ALPHA_CUTOUT_VERTEX /
-// WGSL_SHADOW_ALPHA_CUTOUT_FRAGMENT) live in webgpu-shadows.ts so
-// renderShadowPass in webgpu-passes.ts can share them for both CSM slots and atlas tiles.
+// WGSL_SHADOW_ALPHA_CUTOUT_FRAGMENT) live in the shadow module so
+// renderShadowPass can share them for both CSM slots and atlas tiles.
 
 function wgpuNormalizeShadowAtlasSize(size: number): number {
   let s = Math.floor(sceneNumber(size, SCENE_WEBGPU_SHADOW_ATLAS_DEFAULT_SIZE));
@@ -215,59 +215,94 @@ function wgpuPointFaceMatrices(px: number, py: number, pz: number, range: number
   return out;
 }
 
-function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Array, bounds: any, aspect: number, atlasSize: number = SCENE_WEBGPU_SHADOW_ATLAS_DEFAULT_SIZE, maxPixels: number = 0) {
-  const allocator = wgpuCreateShadowAtlasAllocator(atlasSize);
-  const effectiveAtlas = allocator.atlasSize;
+function wgpuCollectShadowRequests(lights: any[], camera: any, maxPixels: number, effectiveAtlas: number) {
   const lightArray = Array.isArray(lights) ? lights : [];
   const cam = camera || {};
   const camX = sceneNumber(cam.x, 0), camY = sceneNumber(cam.y, 0), camZ = sceneNumber(cam.z, 0);
-
   const requests: any[] = [];
   for (let li = 0; li < lightArray.length; li++) {
     const l = lightArray[li];
     if (!l || !l.castShadow) continue;
     const kind = typeof l.kind === "string" ? l.kind.toLowerCase() : "";
     if (kind !== "directional" && kind !== "spot" && kind !== "point") continue;
-    let tileCount = 1;
-    let priority = 0;
-    let defaultSize = 512;
+    let tileCount = 1, priority = 0, defaultSize = 512;
     if (kind === "directional") {
       tileCount = sceneWebGPUShadowCascadeCount(l, cam);
       priority = 1e6 + Math.max(0, sceneNumber(l.intensity, 1));
       defaultSize = 1024;
-    } else if (kind === "point") {
-      tileCount = l.shadowPointMode === "paraboloid" ? 2 : 6;
-      const d = Math.hypot(sceneNumber(l.x, 0) - camX, sceneNumber(l.y, 0) - camY, sceneNumber(l.z, 0) - camZ);
-      priority = 1e3 * Math.max(0.1, sceneNumber(l.intensity, 1)) / Math.max(1, d);
-      defaultSize = 256;
     } else {
+      tileCount = kind === "point" ? (l.shadowPointMode === "paraboloid" ? 2 : 6) : 1;
       const d = Math.hypot(sceneNumber(l.x, 0) - camX, sceneNumber(l.y, 0) - camY, sceneNumber(l.z, 0) - camZ);
       priority = 1e3 * Math.max(0.1, sceneNumber(l.intensity, 1)) / Math.max(1, d);
-      defaultSize = 512;
+      defaultSize = kind === "point" ? 256 : 512;
     }
     const reqSize = wgpuNormalizeShadowAtlasSize(Math.max(SCENE_WEBGPU_SHADOW_ATLAS_MIN_TILE, sceneNumber(l.shadowSize, defaultSize)));
     requests.push({ light: l, lightIndex: li, kind, tileCount, tileSize: reqSize, priority });
   }
-
   requests.sort(function(a: any, b: any) { return b.priority - a.priority || a.lightIndex - b.lightIndex; });
-  const cappedRequests = requests.slice(0, SCENE_WEBGPU_SHADOW_ATLAS_MAX_LIGHTS);
+  const capped = requests.slice(0, SCENE_WEBGPU_SHADOW_ATLAS_LIGHT_CAP);
   const budget = maxPixels > 0 ? Math.min(maxPixels, effectiveAtlas * effectiveAtlas) : effectiveAtlas * effectiveAtlas;
-
   for (let attempt = 0; attempt < 8; attempt++) {
     let area = 0;
-    for (let i = 0; i < cappedRequests.length; i++) area += cappedRequests[i].tileCount * cappedRequests[i].tileSize * cappedRequests[i].tileSize;
+    for (let i = 0; i < capped.length; i++) area += capped[i].tileCount * capped[i].tileSize * capped[i].tileSize;
     if (area <= budget) break;
     let shrunk = false;
-    for (let i = cappedRequests.length - 1; i >= 0 && area > budget; i--) {
-      if (cappedRequests[i].tileSize > SCENE_WEBGPU_SHADOW_ATLAS_MIN_TILE) {
-        const prev = cappedRequests[i].tileCount * cappedRequests[i].tileSize * cappedRequests[i].tileSize;
-        cappedRequests[i].tileSize = Math.max(SCENE_WEBGPU_SHADOW_ATLAS_MIN_TILE, cappedRequests[i].tileSize / 2);
-        area -= prev - cappedRequests[i].tileCount * cappedRequests[i].tileSize * cappedRequests[i].tileSize;
+    for (let i = capped.length - 1; i >= 0 && area > budget; i--) {
+      if (capped[i].tileSize > SCENE_WEBGPU_SHADOW_ATLAS_MIN_TILE) {
+        const prev = capped[i].tileCount * capped[i].tileSize * capped[i].tileSize;
+        capped[i].tileSize = Math.max(SCENE_WEBGPU_SHADOW_ATLAS_MIN_TILE, capped[i].tileSize / 2);
+        area -= prev - capped[i].tileCount * capped[i].tileSize * capped[i].tileSize;
         shrunk = true;
       }
     }
     if (!shrunk) break;
   }
+  return capped;
+}
+
+function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: Float32Array, bounds: any, aspect: number) {
+  const matrices: Float32Array[] = [], splitFars: number[] = [], biasScales: number[] = [];
+  if (req.kind === "directional") {
+    const raw = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
+    if (req.tileCount === 1 && raw) {
+      matrices.push(sceneWebGPUShadowDepthMatrix(raw));
+      splitFars.push(sceneNumber(cam.far, 100));
+      biasScales.push(1);
+    } else {
+      const fakeSlot: any = {
+        size, numCascades: req.tileCount,
+        cascades: Array.from({ length: req.tileCount }, function() { return { lightMatrix: null as Float32Array | null, splitFar: 0, biasScale: 1 }; }),
+      };
+      if (raw) wgpuFitShadowSlot(fakeSlot, req.light, raw, { view: viewMatrix, camera: cam, aspect, bounds });
+      for (let c = 0; c < req.tileCount; c++) {
+        matrices.push(fakeSlot.cascades[c].lightMatrix || new Float32Array(16));
+        splitFars.push(fakeSlot.cascades[c].splitFar || sceneNumber(cam.far, 100));
+        biasScales.push(fakeSlot.cascades[c].biasScale || 1);
+      }
+    }
+  } else if (req.kind === "point") {
+    const px = sceneNumber(req.light.x, 0), py = sceneNumber(req.light.y, 0), pz = sceneNumber(req.light.z, 0);
+    const range = Math.max(0.5, sceneNumber(req.light.range, 25));
+    const faceMats = req.tileCount === 6 ? wgpuPointFaceMatrices(px, py, pz, range) : [new Float32Array(16), new Float32Array(16)];
+    for (let f = 0; f < req.tileCount; f++) {
+      matrices.push(faceMats[f]);
+      splitFars.push(range);
+      biasScales.push(1);
+    }
+  } else {
+    const rawSpot = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
+    matrices.push(rawSpot ? sceneWebGPUShadowDepthMatrix(rawSpot) : new Float32Array(16));
+    splitFars.push(sceneNumber(req.light.range, 50));
+    biasScales.push(1);
+  }
+  return { matrices, splitFars, biasScales };
+}
+
+function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Array, bounds: any, aspect: number, atlasSize: number = SCENE_WEBGPU_SHADOW_ATLAS_DEFAULT_SIZE, maxPixels: number = 0) {
+  const allocator = wgpuCreateShadowAtlasAllocator(atlasSize);
+  const effectiveAtlas = allocator.atlasSize;
+  const cam = camera || {};
+  const cappedRequests = wgpuCollectShadowRequests(lights, cam, maxPixels, effectiveAtlas);
 
   const invAtlas = 1 / effectiveAtlas;
   const allocatedLights: any[] = [];
@@ -286,46 +321,7 @@ function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Arra
     if (!coords) continue;
 
     const tileStart = tiles.length;
-    const matrices: Float32Array[] = [];
-    const splitFars: number[] = [];
-    const biasScales: number[] = [];
-
-    if (req.kind === "directional") {
-      const raw = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
-      if (req.tileCount === 1 && raw) {
-        matrices.push(sceneWebGPUShadowDepthMatrix(raw));
-        splitFars.push(sceneNumber(cam.far, 100));
-        biasScales.push(1);
-      } else {
-        const fakeSlot: any = {
-          size: size,
-          numCascades: req.tileCount,
-          cascades: Array.from({ length: req.tileCount }, function() { return { lightMatrix: null as Float32Array | null, splitFar: 0, biasScale: 1 }; }),
-        };
-        if (raw) {
-          wgpuFitShadowSlot(fakeSlot, req.light, raw, { view: viewMatrix, camera: cam, aspect, bounds });
-        }
-        for (let c = 0; c < req.tileCount; c++) {
-          matrices.push(fakeSlot.cascades[c].lightMatrix || new Float32Array(16));
-          splitFars.push(fakeSlot.cascades[c].splitFar || sceneNumber(cam.far, 100));
-          biasScales.push(fakeSlot.cascades[c].biasScale || 1);
-        }
-      }
-    } else if (req.kind === "point") {
-      const px = sceneNumber(req.light.x, 0), py = sceneNumber(req.light.y, 0), pz = sceneNumber(req.light.z, 0);
-      const range = Math.max(0.5, sceneNumber(req.light.range, 25));
-      const faceMats = req.tileCount === 6 ? wgpuPointFaceMatrices(px, py, pz, range) : [new Float32Array(16), new Float32Array(16)];
-      for (let f = 0; f < req.tileCount; f++) {
-        matrices.push(faceMats[f]);
-        splitFars.push(range);
-        biasScales.push(1);
-      }
-    } else {
-      const rawSpot = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
-      matrices.push(rawSpot ? sceneWebGPUShadowDepthMatrix(rawSpot) : new Float32Array(16));
-      splitFars.push(sceneNumber(req.light.range, 50));
-      biasScales.push(1);
-    }
+    const data = wgpuBuildShadowTileData(req, size, cam, viewMatrix, bounds, aspect);
 
     for (let layer = 0; layer < coords.length; layer++) {
       const c = coords[layer];
@@ -337,10 +333,10 @@ function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Arra
         y: c.y,
         size: c.size,
         uvRect: [c.x * invAtlas, c.y * invAtlas, c.size * invAtlas, c.size * invAtlas],
-        matrix: matrices[layer],
-        bias: sceneNumber(req.light.shadowBias, 0.005) * (biasScales[layer] || 1),
+        matrix: data.matrices[layer],
+        bias: sceneNumber(req.light.shadowBias, 0.005) * (data.biasScales[layer] || 1),
         softness: Math.max(0, sceneNumber(req.light.shadowSoftness, 0)),
-        splitFar: splitFars[layer] || 100,
+        splitFar: data.splitFars[layer] || 100,
       });
     }
 
@@ -375,7 +371,7 @@ function wgpuPackShadowAtlasUniforms(plan: any, buffer?: ArrayBuffer): ArrayBuff
   if (!plan) return out;
   const lights = Array.isArray(plan.lights) ? plan.lights : [];
   const tiles = Array.isArray(plan.tiles) ? plan.tiles : [];
-  const lCount = Math.min(SCENE_WEBGPU_SHADOW_ATLAS_MAX_LIGHTS, lights.length);
+  const lCount = Math.min(SCENE_WEBGPU_SHADOW_ATLAS_LIGHT_CAP, lights.length);
   const tCount = Math.min(SCENE_WEBGPU_SHADOW_ATLAS_MAX_TILES, tiles.length);
   u32[0] = lCount;
   u32[1] = tCount;

@@ -25,10 +25,10 @@ for(const backend of ['WebGL','WebGPU'])test(`${backend} thickness and geometric
   const group=groups.at(-1),entries=group.desc.entries;assert.ok(entries.find(e=>e.binding===17)&&entries.find(e=>e.binding===18),'thickness texture and sampler are present');
   const buffer=entries.find(e=>e.binding===0).resource.buffer;
   const data=h.fake.state.writeBufferCalls.filter(w=>w.buffer===buffer).at(-1).data;
-  assert.equal(data.length,72,'reuse material padding instead of increasing uniform allocation');assert.ok(Math.abs(data[63]-.15)<1e-6);assert.ok(Math.abs(data[67]-.2)<1e-6);assert.equal(new Uint32Array(data.buffer,data.byteOffset,72)[71],1,'loaded thickness flag reaches GPU');
+  assert.equal(data.length,84,'reuse material padding instead of increasing uniform allocation');assert.ok(Math.abs(data[63]-.15)<1e-6);assert.ok(Math.abs(data[67]-.2)<1e-6);assert.equal(new Uint32Array(data.buffer,data.byteOffset,84)[71],1,'loaded thickness flag reaches GPU');
   h.renderer.render(disabled,{width:64,height:64});
-  const neutral=h.fake.state.writeBufferCalls.filter(w=>w.data?.length===72).at(-1).data;
-  assert.equal(neutral[63],0);assert.equal(neutral[67],0);assert.equal(new Uint32Array(neutral.buffer,neutral.byteOffset,72)[71],0,'removed map clears loaded flag');
+  const neutral=h.fake.state.writeBufferCalls.filter(w=>w.data?.length===84).at(-1).data;
+  assert.equal(neutral[63],0);assert.equal(neutral[67],0);assert.equal(new Uint32Array(neutral.buffer,neutral.byteOffset,84)[71],0,'removed map clears loaded flag');
  }
 });
 

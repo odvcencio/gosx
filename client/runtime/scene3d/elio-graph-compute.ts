@@ -217,7 +217,7 @@
         // and any timestampWrites (this graph's, !host.inlineTiming fallback, or the renderer's frame stamps) fails with "Insufficient Memory"
         // and loses the device. Also isolate large (>= 64 passes) unstamped compute graphs so they never ride inside a timestamped frame encoder.
         const timed = !!timing && running.length > 0;
-        const isolateHeavy = !timed && running.length >= 64;
+        const isolateHeavy = !timed && running.length >= 64 && (!!host.inlineTiming || !!(device.features && device.features.has && device.features.has("timestamp-query")));
         const splitEncoder = timed || isolateHeavy;
         const target = splitEncoder ? device.createCommandEncoder({ label: prefix + "graph" }) : encoder;
         if (timed) {

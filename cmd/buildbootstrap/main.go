@@ -222,6 +222,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
+			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
@@ -246,6 +247,7 @@ var outputs = []output{
 			// sceneKTX2UploadPathReady before it swaps an image URI for a block
 			// variant.
 			sourceFile("bootstrap-src/19a-scene-ktx2.ts"),
+			sourceFile("../runtime/scene3d/gltf-decode-worker.ts"),
 			sourceFile("../runtime/scene3d/gltf.ts"),
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),
@@ -690,6 +692,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
+			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
@@ -796,6 +799,9 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/taa-wgpu.ts"),
 			sourceFile("../runtime/scene3d/dof-wgpu.ts"),
 			sourceFile("../runtime/scene3d/exposure-wgpu.ts"),
+			sourceFile("../runtime/scene3d/gtao-wgpu.ts"),
+			sourceFile("../runtime/scene3d/ssr-wgpu.ts"),
+			sourceFile("../runtime/scene3d/wboit-wgpu.ts"),
 			sourceFile("bootstrap-src/26o-feature-scene3d-postfx-webgpu-api.ts"),
 		},
 	},
@@ -927,6 +933,7 @@ var outputs = []output{
 			// this chunk only: the base scene3d chunk has no lexical reader of
 			// it, and a second copy would be a second download.
 			sourceFile("bootstrap-src/19a-scene-ktx2.ts"),
+			sourceFile("../runtime/scene3d/gltf-decode-worker.ts"),
 			sourceFile("../runtime/scene3d/gltf.ts"),
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),

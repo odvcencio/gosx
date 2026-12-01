@@ -44,7 +44,7 @@ test("bootstrap keeps WebGPU Scene3D PBR mesh attributes on packed scene GPU buf
   const source = readSceneRendererBackendSrc("webgpu");
   const sceneBuffers = source.slice(source.indexOf("function ensurePBRSceneAttributeBuffers"), source.indexOf("function wgpuSameItems"));
   const bindSceneBuffer = source.slice(source.indexOf("function webGPUBindSceneMeshVertexBuffer"), source.indexOf("function buildDrawList"));
-  const shadowPass = source.slice(source.indexOf("function renderShadowPass"), source.indexOf("// -----------------------------------------------------------------------\n    // PBR object drawing"));
+  const shadowPass = source.slice(source.indexOf("function drawStaticShadowCaster"), source.indexOf("// -----------------------------------------------------------------------\n    // PBR object drawing"));
   const drawPBR = source.slice(source.indexOf("function drawPBRObjects"), source.indexOf("function instancedMeshTransformData"));
   const bindWorld = source.slice(source.indexOf("function wgpuBindWorldMeshBuffers"), source.indexOf("function createSceneWebGPURenderer"));
   const skinnedBind = source.slice(source.indexOf("function webGPUBindElioSkinnedBuffers"), source.indexOf("function ensurePBRSceneAttributeBuffers"));
@@ -1571,16 +1571,17 @@ test("Scene3D WebGPU material uniforms cover physical PBR fields", () => {
   assert.match(webgpu, /f\[9\] = clamp01\(sceneNumber\(mat\.transmission, 0\)\)/);
   assert.match(webgpu, /f\[10\] = clamp01\(sceneNumber\(mat\.iridescence, 0\)\)/);
   assert.match(webgpu, /f\[11\] = Math\.max\(-1, Math\.min\(1, sceneNumber\(mat\.anisotropy, 0\)\)\)/);
-  assert.match(webgpu, /roughness = clamp\(roughness \* \(1\.0 - abs\(material\.anisotropy\) \* 0\.28\), 0\.04, 1\.0\)/);
+  assert.match(webgpu, /fn gosxAnisotropicGGX\(/);
+  assert.match(webgpu, /fn gosxSetupLobes\(/);
   // The material's coat, sheen and transmission become surface inputs the
   // shared BRDF reads (a Selena surface hook supplies them instead).
   assert.match(webgpu, /let surfaceClearcoat = material\.clearcoat;/);
   assert.match(webgpu, /clamp\(coat, 0\.0, 1\.0\)/);
   assert.match(webgpu, /let surfaceSheen = material\.sheen;/);
-  assert.match(webgpu, /let sheen = clamp\(surfaceSheen, 0\.0, 1\.0\)/);
+  assert.match(webgpu, /if \(surfaceSheen > 0\.0001 && max\(sc\.x, max\(sc\.y, sc\.z\)\) <= 0\.0001\)/);
   assert.match(webgpu, /let iridescence = clamp\(material\.iridescence, 0\.0, 1\.0\)/);
-  assert.match(webgpu, /let surfaceTransmission = material\.transmission;/);
-  assert.match(webgpu, /let transmission = clamp\(surfaceTransmission, 0\.0, 1\.0\) \* \(1\.0 - metalness\)/);
+  assert.match(webgpu, /var surfaceTransmission = material\.transmission;/);
+  assert.match(webgpu, /let transmission = lobes\.y \* \(1\.0 - metalness\);/);
 });
 
 test("Scene3D WebGPU reports custom material fallback diagnostics", () => {

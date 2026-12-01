@@ -98,9 +98,8 @@ test("WebGPU and WebGL2 shaders eliminate all PBR lobe stand-ins and carry physi
     assert.ok(gl.includes(sym), `WebGL2 backend missing ${sym}`);
   }
 
-  const webgpuTs = fs.readFileSync(path.join(REPO_ROOT, "client/runtime/scene3d/webgpu.ts"), "utf8");
-  assert.match(webgpuTs, /_materialUniformBuf\s*=\s*new ArrayBuffer\(336\)/);
-  assert.ok(webgpuTs.includes("volumeThicknessScale(gosxObject.model)"), "WebGPU uses object transform scale in thickness");
+  assert.match(gpu, /_materialUniformBuf\s*=\s*new ArrayBuffer\(336\)/);
+  assert.ok(gpu.includes("volumeThicknessScale(gosxObject.model)"), "WebGPU uses object transform scale in thickness");
 });
 
 test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across default, HDR_IBL, lobeMap, and detail variants", () => {
@@ -152,7 +151,7 @@ test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across defa
 });
 
 test("WebGL2 texture unit budget drops GOSX_HDR_IBL cleanly on 16-unit context when GOSX_PBR_LOBE_MAPS is active", () => {
-  const glSrc = fs.readFileSync(path.join(REPO_ROOT, "client/runtime/scene3d/webgl.ts"), "utf8");
+  const glSrc = readSceneRendererBackendSrc("webgl");
   const cacheStart = glSrc.indexOf("var sceneGLConstantCache");
   const cacheEnd = glSrc.indexOf("function sceneInvalidateGLConstantCache", cacheStart);
   const gateStart = glSrc.indexOf("function scenePBRHDRIBLTextureMinimum(detail)");

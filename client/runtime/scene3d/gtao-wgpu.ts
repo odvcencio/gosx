@@ -186,111 +186,102 @@ const WGSL_POST_GTAO_DENOISE_FRAGMENT = [
   "}",
 ].join("\n");
 
-function wgpuCreateGTAO(resources: () => any, helpers?: any) {
-  let integratePipeline: any = null;
-  let integrateLayout: any = null;
-  let denoisePipeline: any = null;
-  let denoiseLayout: any = null;
-  let paramBuffer: any = null;
-  let denoiseParamBuffer: any = null;
-  let aoTexture: any = null;
-  let aoView: any = null;
-  let linearSampler: any = null;
-  let aoW = 0;
-  let aoH = 0;
-  let frameCounter = 0;
-  let disposed = false;
+function gtaoCreateHelperFns(helpers: any) {
+  return {
+    create: (helpers && helpers.wgpuCreateValidatedPipeline) || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null),
+    require: (helpers && helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null),
+  };
+}
 
-  const invProj = new Float32Array(16);
-  const paramFloats = new Float32Array(44); // 16 + 16 + 12 = 44 floats = 176 bytes
-  const denoiseFloats = new Float32Array(4);
-
-  function createPipeline(device: any, kind: "render" | "compute", desc: any) {
-    const fn = (helpers && helpers.wgpuCreateValidatedPipeline) || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null);
-    return fn ? fn(device, kind, desc) : device.createRenderPipeline(desc);
+function gtaoEnsurePipelines(state: any, device: any, outputFormat: string, helpers: any) {
+  const fns = gtaoCreateHelperFns(helpers);
+  const createPipe = (kind: "render" | "compute", desc: any) => fns.create ? fns.create(device, kind, desc) : device.createRenderPipeline(desc);
+  if (!state.linearSampler) {
+    state.linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   }
-  function requirePipeline(p: any) {
-    const fn = (helpers && helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null);
-    return fn ? fn(p) : p;
+  if (!state.integrateLayout) {
+    state.integrateLayout = device.createBindGroupLayout({
+      label: "gosx-gtao-integrate",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+      ],
+    });
+    const mod = device.createShaderModule({ label: "gosx-gtao-integrate", code: WGSL_GTAO_FULLSCREEN_VERTEX + "\n" + WGSL_POST_GTAO_FRAGMENT });
+    state.integratePipeline = createPipe("render", {
+      label: "gosx-gtao-integrate",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [state.integrateLayout] }),
+      vertex: { module: mod, entryPoint: "vertexMain" },
+      fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: "rg16float" }] },
+      primitive: { topology: "triangle-list" },
+    });
+    state.paramBuffer = device.createBuffer({ label: "gosx-gtao-params", size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
-
-  function ensurePipelines(r: any, outputFormat: string) {
-    const device = r.device;
-    if (!linearSampler) {
-      linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    }
-    if (!integrateLayout) {
-      integrateLayout = device.createBindGroupLayout({
-        label: "gosx-gtao-integrate",
+  if (!state.denoiseLayout || state.denoisePipeline?._format !== outputFormat) {
+    if (!state.denoiseLayout) {
+      state.denoiseLayout = device.createBindGroupLayout({
+        label: "gosx-gtao-denoise",
         entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+          { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+          { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+          { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
         ],
       });
-      const mod = device.createShaderModule({ label: "gosx-gtao-integrate", code: WGSL_GTAO_FULLSCREEN_VERTEX + "\n" + WGSL_POST_GTAO_FRAGMENT });
-      integratePipeline = createPipeline(device, "render", {
-        label: "gosx-gtao-integrate",
-        layout: device.createPipelineLayout({ bindGroupLayouts: [integrateLayout] }),
-        vertex: { module: mod, entryPoint: "vertexMain" },
-        fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: "rg16float" }] },
-        primitive: { topology: "triangle-list" },
-      });
-      paramBuffer = device.createBuffer({ label: "gosx-gtao-params", size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      state.denoiseParamBuffer = device.createBuffer({ label: "gosx-gtao-denoise-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
-    if (!denoiseLayout || denoisePipeline?._format !== outputFormat) {
-      if (!denoiseLayout) {
-        denoiseLayout = device.createBindGroupLayout({
-          label: "gosx-gtao-denoise",
-          entries: [
-            { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-            { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-            { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-            { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
-          ],
-        });
-        denoiseParamBuffer = device.createBuffer({ label: "gosx-gtao-denoise-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      }
-      const mod = device.createShaderModule({ label: "gosx-gtao-denoise", code: WGSL_GTAO_FULLSCREEN_VERTEX + "\n" + WGSL_POST_GTAO_DENOISE_FRAGMENT });
-      denoisePipeline = createPipeline(device, "render", {
-        label: "gosx-gtao-denoise",
-        layout: device.createPipelineLayout({ bindGroupLayouts: [denoiseLayout] }),
-        vertex: { module: mod, entryPoint: "vertexMain" },
-        fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: outputFormat }] },
-        primitive: { topology: "triangle-list" },
-      });
-      if (denoisePipeline) denoisePipeline._format = outputFormat;
-    }
+    const mod = device.createShaderModule({ label: "gosx-gtao-denoise", code: WGSL_GTAO_FULLSCREEN_VERTEX + "\n" + WGSL_POST_GTAO_DENOISE_FRAGMENT });
+    state.denoisePipeline = createPipe("render", {
+      label: "gosx-gtao-denoise",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [state.denoiseLayout] }),
+      vertex: { module: mod, entryPoint: "vertexMain" },
+      fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: outputFormat }] },
+      primitive: { topology: "triangle-list" },
+    });
+    if (state.denoisePipeline) state.denoisePipeline._format = outputFormat;
   }
+}
+
+function wgpuCreateGTAO(resources: () => any, helpers?: any) {
+  const st: any = {
+    integratePipeline: null, integrateLayout: null, denoisePipeline: null, denoiseLayout: null,
+    paramBuffer: null, denoiseParamBuffer: null, aoTexture: null, aoView: null,
+    linearSampler: null, aoW: 0, aoH: 0, frameCounter: 0, disposed: false,
+  };
+  const invProj = new Float32Array(16), paramFloats = new Float32Array(44), denoiseFloats = new Float32Array(4);
+  const fns = gtaoCreateHelperFns(helpers);
+  const requirePipeline = (p: any) => fns.require ? fns.require(p) : p;
 
   function ensureTargets(device: any, width: number, height: number) {
-    if (aoTexture && aoW === width && aoH === height) return;
-    if (aoTexture) aoTexture.destroy();
-    aoTexture = device.createTexture({
+    if (st.aoTexture && st.aoW === width && st.aoH === height) return;
+    if (st.aoTexture) st.aoTexture.destroy();
+    st.aoTexture = device.createTexture({
       label: "gosx-gtao-raw",
       size: [width, height, 1],
       format: "rg16float",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
-    aoView = aoTexture.createView();
-    aoW = width;
-    aoH = height;
+    st.aoView = st.aoTexture.createView();
+    st.aoW = width;
+    st.aoH = height;
   }
 
   return {
     prepare: function(outputFormat: string = "rgba16float") {
-      if (disposed) return;
-      ensurePipelines(resources(), outputFormat);
+      if (!st.disposed) gtaoEnsurePipelines(st, resources().device, outputFormat, helpers);
     },
-    aoView: function() { return aoView; },
-    apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, width: number, height: number, projMatrix?: Float32Array, outputFormat: string = "rgba16float") {
-      if (disposed || !encoder || !inputView || !outputView || !depthView) return false;
-      const r = resources();
-      const device = r.device;
-      ensurePipelines(r, outputFormat);
-      ensureTargets(device, Math.max(1, width | 0), Math.max(1, height | 0));
-      frameCounter = (frameCounter + 1) & 1023;
+    aoView: function() { return st.aoView; },
+    apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, opts: any) {
+      if (st.disposed || !encoder || !inputView || !outputView || !depthView) return false;
+      const width = Math.max(1, (opts && opts.width) | 0 || 1);
+      const height = Math.max(1, (opts && opts.height) | 0 || 1);
+      const outputFormat = (opts && opts.outputFormat) || "rgba16float";
+      const device = resources().device;
+      gtaoEnsurePipelines(st, device, outputFormat, helpers);
+      ensureTargets(device, width, height);
+      st.frameCounter = (st.frameCounter + 1) & 1023;
 
-      const proj = projMatrix && projMatrix.length >= 16 ? projMatrix : wgpuGTAODefaultProjection(camera, width / Math.max(1, height));
+      const proj = opts && opts.projMatrix && opts.projMatrix.length >= 16 ? opts.projMatrix : wgpuGTAODefaultProjection(camera, width / Math.max(1, height));
       wgpuGTAOInvertMat4(proj, invProj);
       paramFloats.set(invProj.subarray(0, 16), 0);
       paramFloats.set(proj.subarray(0, 16), 16);
@@ -300,62 +291,54 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       paramFloats[35] = sceneNumber(effect && effect.falloff, 1.0);
       paramFloats[36] = sceneNumber(effect && effect.slices, 3);
       paramFloats[37] = sceneNumber(effect && effect.steps, 6);
-      paramFloats[38] = 1 / Math.max(1, width);
-      paramFloats[39] = 1 / Math.max(1, height);
+      paramFloats[38] = 1 / width;
+      paramFloats[39] = 1 / height;
       paramFloats[40] = Math.max(0.001, sceneNumber(camera && camera.near, 0.1));
       paramFloats[41] = Math.max(1.0, sceneNumber(camera && camera.far, 1000));
       paramFloats[42] = sceneNumber(effect && effect.indirectStrength, 1.0);
-      paramFloats[43] = frameCounter;
-      device.queue.writeBuffer(paramBuffer, 0, paramFloats);
+      paramFloats[43] = st.frameCounter;
+      device.queue.writeBuffer(st.paramBuffer, 0, paramFloats);
 
-      denoiseFloats[0] = 1 / Math.max(1, width);
-      denoiseFloats[1] = 1 / Math.max(1, height);
+      denoiseFloats[0] = 1 / width;
+      denoiseFloats[1] = 1 / height;
       denoiseFloats[2] = sceneNumber(effect && effect.bilateralBlur, 1.0);
       denoiseFloats[3] = sceneNumber(effect && effect.indirectStrength, 1.0);
-      device.queue.writeBuffer(denoiseParamBuffer, 0, denoiseFloats);
+      device.queue.writeBuffer(st.denoiseParamBuffer, 0, denoiseFloats);
 
       const integrateBG = device.createBindGroup({
-        layout: integrateLayout,
-        entries: [
-          { binding: 0, resource: depthView },
-          { binding: 1, resource: { buffer: paramBuffer } },
-        ],
+        layout: st.integrateLayout,
+        entries: [{ binding: 0, resource: depthView }, { binding: 1, resource: { buffer: st.paramBuffer } }],
       });
       const pass1 = encoder.beginRenderPass({
         label: "gosx-gtao-integrate",
-        colorAttachments: [{ view: aoView, loadOp: "clear", storeOp: "store", clearValue: { r: 1, g: 1, b: 0, a: 1 } }],
+        colorAttachments: [{ view: st.aoView, loadOp: "clear", storeOp: "store", clearValue: { r: 1, g: 1, b: 0, a: 1 } }],
       });
-      pass1.setPipeline(requirePipeline(integratePipeline));
+      pass1.setPipeline(requirePipeline(st.integratePipeline));
       pass1.setBindGroup(0, integrateBG);
       pass1.draw(3);
       pass1.end();
 
       const denoiseBG = device.createBindGroup({
-        layout: denoiseLayout,
-        entries: [
-          { binding: 0, resource: aoView },
-          { binding: 1, resource: inputView },
-          { binding: 2, resource: linearSampler },
-          { binding: 3, resource: { buffer: denoiseParamBuffer } },
-        ],
+        layout: st.denoiseLayout,
+        entries: [{ binding: 0, resource: st.aoView }, { binding: 1, resource: inputView }, { binding: 2, resource: st.linearSampler }, { binding: 3, resource: { buffer: st.denoiseParamBuffer } }],
       });
       const pass2 = encoder.beginRenderPass({
         label: "gosx-gtao-denoise",
         colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
       });
-      pass2.setPipeline(requirePipeline(denoisePipeline));
+      pass2.setPipeline(requirePipeline(st.denoisePipeline));
       pass2.setBindGroup(0, denoiseBG);
       pass2.draw(3);
       pass2.end();
       return true;
     },
     dispose: function() {
-      disposed = true;
-      if (aoTexture) { aoTexture.destroy(); aoTexture = null; aoView = null; }
-      if (paramBuffer) { paramBuffer.destroy(); paramBuffer = null; }
-      if (denoiseParamBuffer) { denoiseParamBuffer.destroy(); denoiseParamBuffer = null; }
-      integratePipeline = null;
-      denoisePipeline = null;
+      st.disposed = true;
+      if (st.aoTexture) { st.aoTexture.destroy(); st.aoTexture = null; st.aoView = null; }
+      if (st.paramBuffer) { st.paramBuffer.destroy(); st.paramBuffer = null; }
+      if (st.denoiseParamBuffer) { st.denoiseParamBuffer.destroy(); st.denoiseParamBuffer = null; }
+      st.integratePipeline = null;
+      st.denoisePipeline = null;
     },
   };
 }

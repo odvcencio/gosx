@@ -588,6 +588,8 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
     "function scenePBRBindTexture() {}",
     "var selenaPlaceholderTexture = null;",
     "function sceneWebGLBindDataTextureSlot() { return false; }",
+    "function sceneWebGLUploadPBRLobeUniforms() {}",
+    "function sceneWebGLSafeUploadPBRLobeUniforms() {}",
   ].join("\n"), "webgl-upload-extract.js");
 
   const uploadWithIor = (iorLiteral) => callIn(context,
@@ -693,7 +695,7 @@ test("WebGPU material uniform packing carries the effective specular factors wit
     const flagLine = indexOfMatch(source, new RegExp('"\\s+' + flag + ': u32,"'));
     assert.ok(flagLine > structStart && flagLine < matrixLine, flag + " texture-flag slot preserved");
   }
-  assert.match(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(288\)/);
+  assert.match(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(336\)/);
   assert.doesNotMatch(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(176\)/);
   // Fragment shader consumes the effective specular factors; the fixed 0.04
   // default is gone.
@@ -708,7 +710,7 @@ test("WebGPU material uniform packing carries the effective specular factors wit
   // helpers — no hand copies of the buffer views or the math.
   const bufMatch = source.match(/_materialUniformBuf\s*=\s*new ArrayBuffer\(\d+\)/);
   assert.ok(bufMatch, "_materialUniformBuf allocation present");
-  assert.match(bufMatch[0], /new ArrayBuffer\(288\)/);
+  assert.match(bufMatch[0], /new ArrayBuffer\(336\)/);
   assert.match(source, /_materialUniformF:\s*new Float32Array\(_materialUniformBuf\)/);
   assert.match(source, /_materialUniformU:\s*new Uint32Array\(_materialUniformBuf\)/);
   const bufferDecls = "var " + bufMatch[0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf) };";
@@ -742,7 +744,7 @@ test("WebGPU material uniform packing carries the effective specular factors wit
 
   const packed = callIn(context,
     'materialUniformData(uniformState, { color: "#ffffff", roughness: 0.25, metalness: 0.5, ior: 2.42 }, true)');
-  assert.strictEqual(packed.data.length, 72);
+  assert.strictEqual(packed.data.length, 84);
   // PBR scalars keep their slots.
   assert.ok(Math.abs(packed.data[3] - 0.25) <= 1e-6);
   assert.ok(Math.abs(packed.data[4] - 0.5) <= 1e-6);
