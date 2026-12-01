@@ -1263,6 +1263,11 @@ type HTMLSurface struct {
 	AnchorY          float64
 	Occlude          bool
 	PointerEvents    string
+	Interactive      bool
+	WheelScroll      bool
+	DoubleSided      bool
+	RenderMode       string
+	TextQuad         *HTMLTextQuad
 	Transition       Transition
 	Live             []string
 }
@@ -2701,37 +2706,7 @@ func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
 }
 
 func htmlSurfaceFallback(surface HTMLSurface) HTML {
-	textureWidth, textureHeight := htmlSurfaceTextureSize(surface)
-	surfaceWidth, surfaceHeight := htmlSurfaceWorldSize(surface, textureWidth, textureHeight)
-	return HTML{
-		ID:               surface.ID,
-		Target:           surface.Target,
-		Mode:             HTMLTexture,
-		Markup:           surface.Markup,
-		ClassName:        surface.ClassName,
-		Fallback:         htmlSurfaceFallbackValue(surface),
-		FallbackReason:   htmlSurfaceFallbackReason(surface),
-		TextureKey:       strings.TrimSpace(surface.TextureKey),
-		TextureWidth:     textureWidth,
-		TextureHeight:    textureHeight,
-		MaxTexturePixels: surface.MaxTexturePixels,
-		SurfaceWidth:     surfaceWidth,
-		SurfaceHeight:    surfaceHeight,
-		Position:         surface.Position,
-		Rotation:         surface.Rotation,
-		Spin:             surface.Spin,
-		Priority:         surface.Priority,
-		Width:            surfaceWidth,
-		Height:           surfaceHeight,
-		Scale:            surface.Scale,
-		Opacity:          surface.Opacity,
-		AnchorX:          surface.AnchorX,
-		AnchorY:          surface.AnchorY,
-		Occlude:          surface.Occlude,
-		PointerEvents:    surface.PointerEvents,
-		Transition:       surface.Transition,
-		Live:             surface.Live,
-	}
+	return lowerHTMLSurface(surface)
 }
 
 func htmlSurfaceFallbackValue(surface HTMLSurface) string {

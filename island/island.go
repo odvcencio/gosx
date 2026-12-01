@@ -112,6 +112,8 @@ type Renderer struct {
 	bootstrapFeatureScene3dDepthFXPath          string
 	bootstrapFeatureScene3dPostFXWebGPUPath     string
 	bootstrapFeatureScene3dPostFXWebGLPath      string
+	bootstrapFeatureScene3dHTMLSurfacePath      string
+	bootstrapFeatureScene3dDOMRegionsPath       string
 	// bootstrapFeatureTextlayoutPath serves the demand-loaded text-layout
 	// engine. The client decides when to fetch it, so the server never
 	// emits a script tag or a preload hint for it. A preload would download
@@ -873,6 +875,24 @@ func (r *Renderer) SetBootstrapFeatureScene3DOceanFFTPath(path string) {
 		return
 	}
 	r.bootstrapFeatureScene3dOceanFFTPath = r.versionCompatRuntimePath(path, r.compatRuntimeHash(path))
+}
+
+// SetBootstrapFeatureScene3DHTMLSurfacePath overrides the content-gated
+// HTMLSurface v2 chunk URL.
+func (r *Renderer) SetBootstrapFeatureScene3DHTMLSurfacePath(path string) {
+	if r == nil || strings.TrimSpace(path) == "" {
+		return
+	}
+	r.bootstrapFeatureScene3dHTMLSurfacePath = r.versionCompatRuntimePath(path, r.compatRuntimeHash(path))
+}
+
+// SetBootstrapFeatureScene3DDOMRegionsPath overrides the content-gated
+// Scene3D DOM-regions / @scene3d v2 uniform-sync chunk URL.
+func (r *Renderer) SetBootstrapFeatureScene3DDOMRegionsPath(path string) {
+	if r == nil || strings.TrimSpace(path) == "" {
+		return
+	}
+	r.bootstrapFeatureScene3dDOMRegionsPath = r.versionCompatRuntimePath(path, r.compatRuntimeHash(path))
 }
 
 // SetBootstrapFeatureScene3DDecompressPath overrides the lazy Scene3D
@@ -2465,6 +2485,8 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes)},
 		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
+		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
+		{"dom-regions", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dDOMRegionsPath, "scene3d-dom-regions"), r.scene3DNeedsDOMRegionsChunk()},
 		{"compute", r.bootstrapFeatureScene3dComputePath, needsCompute},
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
 	} {
@@ -3366,4 +3388,146 @@ func (r *Renderer) scene3DNeedsExperienceChunk() bool {
 		}
 	}
 	return false
+}
+
+type scene3DOptionalPayloadProbe struct {
+	HTML            []scene3DHTMLProbe       `json:"html"`
+	PostEffects     []scene3DPostEffectProbe `json:"postEffects"`
+	PostFX          []scene3DPostEffectProbe `json:"postFX"`
+	Scene3DRules    json.RawMessage          `json:"scene3dRules"`
+	Scene3DBindings json.RawMessage          `json:"scene3dBindings"`
+	CSSUniforms     json.RawMessage          `json:"cssUniforms"`
+	Scene           *struct {
+		HTML            []scene3DHTMLProbe       `json:"html"`
+		PostEffects     []scene3DPostEffectProbe `json:"postEffects"`
+		PostFX          []scene3DPostEffectProbe `json:"postFX"`
+		Scene3DRules    json.RawMessage          `json:"scene3dRules"`
+		Scene3DBindings json.RawMessage          `json:"scene3dBindings"`
+		CSSUniforms     json.RawMessage          `json:"cssUniforms"`
+	} `json:"scene"`
+}
+
+type scene3DHTMLProbe struct {
+	Mode        string          `json:"mode"`
+	Interactive bool            `json:"interactive"`
+	WheelScroll bool            `json:"wheelScroll"`
+	TextQuad    json.RawMessage `json:"textQuad"`
+}
+
+type scene3DPostEffectProbe struct {
+	DOMRegions json.RawMessage `json:"domRegions"`
+}
+
+func (r *Renderer) optionalScene3DFeaturePath(override, featureName string) string {
+	if strings.TrimSpace(override) != "" {
+		return override
+	}
+	return r.requiredFeaturePath(featureName)
+}
+
+func jsonNonNullPresent(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	return trimmed != "" && trimmed != "null" && trimmed != "[]" && trimmed != "{}"
+}
+
+func (r *Renderer) scene3DNeedsHTMLSurfaceChunk() bool {
+	for i := range r.manifest.Engines {
+		entry := &r.manifest.Engines[i]
+		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
+			continue
+		}
+		var probe scene3DOptionalPayloadProbe
+		if json.Unmarshal(entry.Props, &probe) != nil {
+			continue
+		}
+		entries := probe.HTML
+		if probe.Scene != nil && len(probe.Scene.HTML) > 0 {
+			entries = append(entries, probe.Scene.HTML...)
+		}
+		for _, item := range entries {
+			if strings.EqualFold(strings.TrimSpace(item.Mode), "texture") || item.Interactive || item.WheelScroll || jsonNonNullPresent(item.TextQuad) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r *Renderer) scene3DNeedsDOMRegionsChunk() bool {
+	for i := range r.manifest.Engines {
+		entry := &r.manifest.Engines[i]
+		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
+			continue
+		}
+		var probe scene3DOptionalPayloadProbe
+		if json.Unmarshal(entry.Props, &probe) != nil {
+			continue
+		}
+		if jsonNonNullPresent(probe.Scene3DRules) || jsonNonNullPresent(probe.Scene3DBindings) || jsonNonNullPresent(probe.CSSUniforms) {
+			return true
+		}
+		if probe.Scene != nil && (jsonNonNullPresent(probe.Scene.Scene3DRules) || jsonNonNullPresent(probe.Scene.Scene3DBindings) || jsonNonNullPresent(probe.Scene.CSSUniforms)) {
+			return true
+		}
+		for _, fx := range probe.PostEffects {
+			if jsonNonNullPresent(fx.DOMRegions) {
+				return true
+			}
+		}
+		for _, fx := range probe.PostFX {
+			if jsonNonNullPresent(fx.DOMRegions) {
+				return true
+			}
+		}
+		if probe.Scene != nil {
+			for _, fx := range probe.Scene.PostEffects {
+				if jsonNonNullPresent(fx.DOMRegions) {
+					return true
+				}
+			}
+			for _, fx := range probe.Scene.PostFX {
+				if jsonNonNullPresent(fx.DOMRegions) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Scene3DChunkGates reports the content-gated optional Scene3D sub-chunk flags
+// computed for the current renderer manifest without loading or importing scene/.
+func (r *Renderer) Scene3DChunkGates() map[string]bool {
+	if r == nil {
+		return nil
+	}
+	needsCompute, needsDecompress := r.scene3DChunkNeeds()
+	return map[string]bool{
+		"experience":         r.scene3DNeedsExperienceChunk(),
+		"selena-lighting":    r.scene3DNeedsSelenaLightingChunk(),
+		"data-texture":       r.scene3DNeedsSelenaDataTextureChunk(),
+		"warmup":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShaderWarmup),
+		"text-atlas":         r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTextAtlases),
+		"particle-burst":     r.scene3DNeedsParticleBurstChunk(),
+		"depthfx":            r.scene3DNeedsDepthFXChunk(),
+		"postfx-webgpu":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPostFX),
+		"postfx-webgl":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsPostFX),
+		"timeline":           r.scene3DNeedsTimelineChunk(),
+		"walk":               r.scene3DNeedsWalkChunk(),
+		"model-preparation":  r.scene3DNeedsModelPreparationChunk(),
+		"zoom":               r.scene3DNeedsZoomChunk(),
+		"vessel":             r.scene3DNeedsVesselChunk(),
+		"ocean-query":        r.scene3DNeedsVesselChunk(),
+		"ocean-fft":          r.scene3DNeedsOceanFFTChunk(),
+		"terrain":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain),
+		"crowd":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
+		"environment-probes": r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes),
+		"clustered-lights":   r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting),
+		"smaa":               r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA),
+		"html-surface":       r.scene3DNeedsHTMLSurfaceChunk(),
+		"dom-regions":        r.scene3DNeedsDOMRegionsChunk(),
+		"compute":            needsCompute,
+		"decompress":         needsDecompress,
+		"hydrate":            r.scene3DNeedsHydrateChunk(),
+	}
 }
