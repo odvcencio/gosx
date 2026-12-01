@@ -7,17 +7,17 @@ func Page() Node {
 		<section id="scene-graph">
 			<h2>Scene Graph</h2>
 			<p>
-				Scene3D is a Go-first 3D layer. You declare a scene as typed Go structs. The server lowers those structs into a compact intermediate representation (IR) and ships it on the wire. A browser-side engine rebuilds the scene on WebGPU, WebGL2, or a 2D canvas. No JavaScript scene code runs on your server.
+				Scene3D is a Go-first 3D layer. You declare a scene as typed Go structs. The server lowers those structs into a compact intermediate representation (IR) and ships it on the wire (or drives live updates through a zero-copy binary <span class="inline-code">CommandRing</span>). A browser-side engine executes the scene across a declarative WebGPU <span class="inline-code">RenderGraph</span>, a VAO/UBO-accelerated WebGL2 parity backend, or a 2D canvas. No JavaScript scene code runs on your server.
 			</p>
 			<p>
-				Scene3D is not a wrapper around three.js or Babylon.js. It carries its own renderers, its own physically based rendering (PBR) shaders, and its own glTF loader. Read
+				Scene3D is not a wrapper around three.js or Babylon.js. It carries its own renderers, extended physically based rendering (PBR) and Selena Surface v2 shaders, Elio <span class="inline-code">ComputeGraph</span> runner, and indexed glTF/Meshopt loader. Read
 				<a href="/docs/scene3d-vs-threejs" data-gosx-link="true">Scene3D vs three.js</a>
-				for a measured feature-by-feature comparison, including where three.js wins.
+				for a v0.61.0 feature-by-feature comparison, including where three.js wins.
 			</p>
 			<p>
 				Read
 				<a href="/docs/scene3d-performance" data-gosx-link="true">Scene3D performance</a>
-				for automatic preloads, parallel shader compilation, and the phone DPR override.
+				for automatic preloads, <span class="inline-code">GoSXMipChain</span> streaming, <span class="inline-code">RenderGraph</span> resource aliasing, WebGL2 VAO/UBO turbo, binary command rings, and phone DPR limits.
 			</p>
 			<p>
 				A scene starts with
@@ -78,41 +78,24 @@ func Page() Node {
 			<p>Explore these constructs in <a href="/demos/beacon" data-gosx-link="true">Blackglass Coast</a>, whose application interactions are authored in Go and GSX.</p>
 		</section>
 		<section id="no-hierarchical-scale">
-			<h2>No Hierarchical Scale</h2>
+			<h2>Hierarchical and Leaf Scale</h2>
 			<div class="scene3d-warning" role="note">
 				<p class="scene3d-warning__title">
-					Read this before you port a three.js or glTF scene.
+					<span class="inline-code">scene.Group.Scale</span> propagates as an exact affine transform; leaf scales stay local.
 				</p>
 				<p>
-					A GoSX world transform carries position and rotation only. It carries no scale. A
-					<span class="inline-code">scene.Group</span>
-					has no
-					<span class="inline-code">Scale</span>
-					field at all. Parent scale never propagates to children.
+					<span class="inline-code">scene.Group</span> carries an optional <span class="inline-code">Scale</span> field (zero components default to unit scale). Non-uniform parent scale is preserved as an exact affine matrix so rotated children may carry shear, and lit shaders shade with the determinant-signed inverse-transpose normal and matching face winding.
 				</p>
 			</div>
 			<p>
-				<span class="inline-code">Mesh.Scale</span>
-				,
-				<span class="inline-code">Model.Scale</span>
-				, and
+				<span class="inline-code">Mesh.Scale</span>,
+				<span class="inline-code">Model.Scale</span>, and
 				<span class="inline-code">MeshInstance.Scale</span>
-				are leaf scales. Each one scales that node's own geometry and stops there. This is deliberate: a scale-free parent transform keeps normals correct without an inverse-transpose pass, and it keeps the ray tracer able to intersect primitives analytically.
+				are leaf scales. Each one scales only that node's own geometry and stops there. Prefer leaf scales when you want to avoid introducing shear into rotated child subtrees.
 			</p>
-			<p>Three consequences follow.</p>
-			<ul>
-				<li>
-					You cannot scale a subtree with one number. Scale each leaf.
-				</li>
-				<li>
-					A glTF file that scales a parent node loses that scale on import.
-				</li>
-				<li>
-					A three.js port that relies on
-					<span class="inline-code">group.scale.set()</span>
-					needs a rewrite, not a translation.
-				</li>
-			</ul>
+			<p>
+				Note on the legacy snippet below (whose comment predates <span class="inline-code">Group.Scale</span>): it demonstrates the leaf-scale pattern directly on child meshes.
+			</p>
 			{CodeBlock("go", data.sample004)}
 		</section>
 		<section id="backends">
@@ -341,7 +324,7 @@ func Page() Node {
 				</table>
 			</div>
 			<p>
-				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units. Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
+				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and v0.61.0 adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities. Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
 			</p>
 			<h3>Gate a scene to WebGPU on purpose</h3>
 			<p>
@@ -436,9 +419,7 @@ func Page() Node {
 			<p>
 				Ten types implement
 				<span class="inline-code">scene.Geometry</span>
-				. One constructor,
-				<span class="inline-code">scene.PolygonGeometry</span>
-				, builds an eleventh shape from a 2D outline.
+				. Five Go constructors—<span class="inline-code">scene.PolygonGeometry</span>, <span class="inline-code">scene.CapsuleGeometry</span>, <span class="inline-code">scene.LatheGeometry</span>, <span class="inline-code">scene.TubeGeometry</span>, and <span class="inline-code">scene.ParametricGeometry</span>—build indexed <span class="inline-code">BufferGeometry</span> shapes in pure Go.
 			</p>
 			<div class="scene3d-geometry-grid">
 				<div class="scene3d-geometry-card glass-panel">
@@ -491,6 +472,22 @@ func Page() Node {
 					<span class="scene3d-geometry-name">PolygonGeometry()</span>
 					<span class="scene3d-geometry-fields">polygon, holes, y</span>
 				</div>
+				<div class="scene3d-geometry-card glass-panel">
+					<span class="scene3d-geometry-name">CapsuleGeometry()</span>
+					<span class="scene3d-geometry-fields">Radius, Length, CapSegments, RadialSegments</span>
+				</div>
+				<div class="scene3d-geometry-card glass-panel">
+					<span class="scene3d-geometry-name">LatheGeometry()</span>
+					<span class="scene3d-geometry-fields">profile, segments, phiStart, phiLength</span>
+				</div>
+				<div class="scene3d-geometry-card glass-panel">
+					<span class="scene3d-geometry-name">TubeGeometry()</span>
+					<span class="scene3d-geometry-fields">path, Radius, RadialSegments, Closed</span>
+				</div>
+				<div class="scene3d-geometry-card glass-panel">
+					<span class="scene3d-geometry-name">ParametricGeometry()</span>
+					<span class="scene3d-geometry-fields">surface(u, v), slices, stacks</span>
+				</div>
 			</div>
 			<p>
 				There is no cone type. A cone is a
@@ -530,8 +527,25 @@ func Page() Node {
 			<h3>StandardMaterial</h3>
 			<p>
 				<span class="inline-code">scene.StandardMaterial</span>
-				is the PBR material. It uses the roughness and metalness workflow, plus five extended lobes: clearcoat, sheen, transmission, iridescence, and anisotropy. Each lobe is one scalar in the range 0 to 1. Anisotropy is the exception: it runs from -1 to 1, and the sign selects the tangent or the bitangent direction.
+				is the energy-conserving PBR material. Beyond base roughness/metalness, normal, occlusion, and emissive maps (<span class="inline-code">EmissiveColor</span>, <span class="inline-code">Emissive</span>, <span class="inline-code">EmissiveMap</span>, <span class="inline-code">SpecularAA</span>), v0.61.0 supports the full extended physical PBR lobe set on both WebGPU and WebGL2:
 			</p>
+			<ul>
+				<li>
+					<strong>Clearcoat:</strong> <span class="inline-code">Clearcoat</span>, <span class="inline-code">ClearcoatRoughness</span>, <span class="inline-code">ClearcoatRoughnessMap</span>, <span class="inline-code">ClearcoatNormalMap</span>, <span class="inline-code">ClearcoatNormalScale</span>.
+				</li>
+				<li>
+					<strong>Sheen:</strong> <span class="inline-code">Sheen</span>, <span class="inline-code">SheenColor</span>, <span class="inline-code">SheenRoughness</span>, <span class="inline-code">SheenColorMap</span>, <span class="inline-code">SheenRoughnessMap</span>.
+				</li>
+				<li>
+					<strong>Transmission, Volume &amp; Dispersion:</strong> <span class="inline-code">Transmission</span>, <span class="inline-code">TransmissionMap</span>, <span class="inline-code">Dispersion</span>, <span class="inline-code">IOR</span>, <span class="inline-code">Thickness</span>, <span class="inline-code">ThicknessMap</span>, <span class="inline-code">AttenuationDistance</span>, <span class="inline-code">AttenuationColor</span>.
+				</li>
+				<li>
+					<strong>Iridescence:</strong> <span class="inline-code">Iridescence</span>, <span class="inline-code">IridescenceIOR</span>, <span class="inline-code">IridescenceThicknessMin</span>, <span class="inline-code">IridescenceThicknessMax</span>, <span class="inline-code">IridescenceThicknessMap</span>.
+				</li>
+				<li>
+					<strong>Anisotropy &amp; Specular:</strong> <span class="inline-code">Anisotropy</span> (-1..1), <span class="inline-code">AnisotropyRotation</span>, <span class="inline-code">AnisotropyMap</span>, <span class="inline-code">SpecularIntensity</span>, <span class="inline-code">SpecularColor</span>.
+				</li>
+			</ul>
 			{CodeBlock("go", data.sample011)}
 			<h3>Style presets</h3>
 			<p>
@@ -679,6 +693,14 @@ func Page() Node {
 				<span class="inline-code">lighting</span>
 				module does the per-light math. WebGL2 provides up to four cascades per slot; WebGPU provides one, and the same compiled material uses more when the renderer provides them.
 			</p>
+			<h3>Selena Surface v2 &amp; <span class="inline-code">selenaDisplace</span></h3>
+			<p>
+				Selena Surface v2 (<span class="inline-code">SelenaSurfaceABIv2</span> / <span class="inline-code">selena.surface.v2</span>) expands the typed <span class="inline-code">Surface</span> hook with Wave B physical lobes (<span class="inline-code">SelenaSurfaceV2Lobes</span>: <span class="inline-code">clearcoatRoughness</span>, <span class="inline-code">sheenColor</span>, <span class="inline-code">sheenRoughness</span>, <span class="inline-code">iridescence</span>, <span class="inline-code">iridescenceIOR</span>, <span class="inline-code">iridescenceThickness</span>, <span class="inline-code">anisotropy</span>, <span class="inline-code">anisotropyRotation</span>, <span class="inline-code">dispersion</span>) shaded directly by the engine PBR pass on WebGPU and WebGL2, plus shader cache warmup via <span class="inline-code">Props.ShaderWarmup</span>. Attach optional vertex displacement (<span class="inline-code">SelenaVertexDisplacement</span>) implementing <span class="inline-code">selenaDisplace</span> to deform positions and normals in both WGSL and GLSL.
+			</p>
+			<h3>Elio ComputeGraph &amp; <span class="inline-code">gosx:elio:</span> resource bus</h3>
+			<p>
+				Attach generic compute pass graphs via <span class="inline-code">Props.ComputeGraphs</span> (<span class="inline-code">scene.ComputeGraph</span> loaded from <span class="inline-code">scene.DecodeElioArtifact</span> or precompiled modules). Both WebGPU compute and WebGL2 gather execute the graph before rendering and publish exported textures and buffers on the live resource bus as <span class="inline-code">gosx:elio:&lt;graphID&gt;:&lt;exportName&gt;</span> (<span class="inline-code">scene.ElioResourceRef</span>), ready to bind directly into Selena materials.
+			</p>
 		</section>
 		<section id="lights">
 			<h2>Lights</h2>
@@ -686,7 +708,7 @@ func Page() Node {
 				Seven light types exist, and all seven now render on WebGPU. Until recently the WebGPU backend honoured ambient and directional only; spot, hemisphere, rect-area, and light-probe all drew as point lights. That is fixed.
 			</p>
 			<p>
-				The old hard cap of 8 lights is also gone. The light storage buffer starts at 8 entries and doubles on demand up to 256. Past 256 the runtime reports the overflow instead of dropping lights in silence.
+				The old hard cap of 8 lights is also gone. The light storage buffer starts at 8 entries and doubles on demand up to 256, and enabling <span class="inline-code">Environment.ClusteredLighting</span> activates <span class="inline-code">FeatureManyLights</span> view-space clustered lighting on WebGPU (falling back to forward lights on WebGL2). Past 256 lights the runtime reports the overflow instead of dropping lights in silence.
 			</p>
 			{CodeBlock("go", data.sample018)}
 			<h3>Two honest shortfalls remain</h3>
@@ -733,6 +755,29 @@ func Page() Node {
 					to false or use an opaque proxy caster when a cutout-accurate silhouette is required.
 				</p>
 			</div>
+			<p>
+				For multi-light shadow tiling on WebGPU and WebGL2 parity passes, <span class="inline-code">ShadowAtlasAllocator</span> (<span class="inline-code">ShadowAtlasDefaultSize = 4096</span>, minimum tile <span class="inline-code">128</span>) packs directional, spot, and omnidirectional point shadows (<span class="inline-code">ShadowAtlasPointCube6</span> or <span class="inline-code">ShadowAtlasPointParaboloid</span>) into a single quadtree 2D atlas.
+			</p>
+		</section>
+		<section id="render-graph">
+			<h2>WebGPU RenderGraph DAG and 3D Froxel Volumetrics</h2>
+			<p>
+				On WebGPU, complex multi-pass pipelines compile through a declarative <span class="inline-code">scene.RenderGraph</span> DAG (<span class="inline-code">CompileRenderGraph</span>):
+			</p>
+			<ul>
+				<li>
+					<strong>Validation, pruning, and topological ordering:</strong>
+					each <span class="inline-code">RenderPassNode</span> (<span class="inline-code">render</span>, <span class="inline-code">compute</span>, or <span class="inline-code">copy</span>) declares <span class="inline-code">ResourceEdge</span> reads/writes over named <span class="inline-code">RenderTargetDesc</span> targets; unreachable passes are pruned before execution.
+				</li>
+				<li>
+					<strong>Transient resource aliasing:</strong>
+					transient 2D and 3D targets whose pass lifetimes do not overlap share pooled <span class="inline-code">AliasedSlot</span> GPU texture allocations, reducing peak VRAM across post-FX and volumetric passes.
+				</li>
+				<li>
+					<strong>3D froxel volumetrics:</strong>
+					<span class="inline-code">VolumetricFogConfig</span> (<span class="inline-code">BuildVolumetricRenderGraph</span>) configures a frustum-aligned 3D froxel grid (default 160×90×64, up to 64 volumetric local/directional lights, temporal reprojection, and god-rays) whose transient 3D volumes alias cleanly inside the RenderGraph.
+				</li>
+			</ul>
 		</section>
 		<section id="post-processing">
 			<h2>Post-processing</h2>
@@ -740,61 +785,56 @@ func Page() Node {
 				<span class="inline-code">Props.PostFX</span>
 				is an ordered chain. An empty chain renders straight to the canvas with no offscreen buffer. One or more effects switch the scene to a high dynamic range (HDR) offscreen target. The chain then ping-pongs between framebuffers, and the last pass blits to the canvas.
 			</p>
-			<p>Eight effect types exist.</p>
+			<p>Nineteen effect types implement <span class="inline-code">scene.PostEffect</span>:</p>
 			<ul>
 				<li>
 					<span class="inline-code">Tonemap</span>
 					— Mode selects
-					<span class="inline-code">TonemapACES</span>
-					,
-					<span class="inline-code">TonemapReinhard</span>
-					, or
-					<span class="inline-code">TonemapFilmic</span>
-					. Exposure multiplies before the curve.
+					<span class="inline-code">TonemapACES</span>,
+					<span class="inline-code">TonemapReinhard</span>,
+					<span class="inline-code">TonemapFilmic</span>,
+					<span class="inline-code">TonemapAgX</span>, or
+					<span class="inline-code">TonemapGT</span> (with <span class="inline-code">Contrast</span>). Exposure multiplies before the curve.
 				</li>
 				<li>
 					<span class="inline-code">Bloom</span>
-					— Threshold, Strength, Radius, and Scale. Scale is an extra internal downscale on top of the chain cap. Bloom is a low-frequency blur, so 0.25 costs a quarter of the pixels and loses nothing visible.
+					— <span class="inline-code">Source</span> (<span class="inline-code">BloomSourceColor</span> or <span class="inline-code">BloomSourceSpecular</span> MRT), <span class="inline-code">Mode</span> (<span class="inline-code">"mip"</span> soft-knee mip chain or separable blur), <span class="inline-code">Threshold</span>, <span class="inline-code">Strength</span>, <span class="inline-code">Radius</span>, and <span class="inline-code">Scale</span>.
 				</li>
 				<li>
-					<span class="inline-code">Vignette</span>
-					— Intensity darkens the edges.
+					<span class="inline-code">GTAO</span> and <span class="inline-code">SSAO</span>
+					— horizon-based ground-truth ambient occlusion (<span class="inline-code">Slices</span>, <span class="inline-code">Steps</span>, <span class="inline-code">Falloff</span>, <span class="inline-code">IndirectStrength</span>, <span class="inline-code">BilateralBlur</span>; <span class="inline-code">SSAO</span> runs Jimenez 2016 GTAO on WebGPU).
 				</li>
 				<li>
-					<span class="inline-code">ColorGrade</span>
-					— Exposure, Contrast, Saturation.
+					<span class="inline-code">SSR</span>
+					— ray-marched screen-space reflections with roughness cone blur, edge fade, and IBL fallback on miss (<span class="inline-code">MaxDistance</span>, <span class="inline-code">Thickness</span>, <span class="inline-code">RoughnessLimit</span>, <span class="inline-code">MaxSteps</span>, <span class="inline-code">BinarySteps</span>).
 				</li>
 				<li>
-					<span class="inline-code">SSAO</span>
-					— screen-space ambient occlusion. Radius, Intensity, Bias.
+					<span class="inline-code">Sharpen</span>
+					— AMD FidelityFX RCAS contrast-adaptive sharpening (<span class="inline-code">Strength</span>, <span class="inline-code">Clamp</span>); place after <span class="inline-code">Tonemap</span> / <span class="inline-code">TAA</span>.
 				</li>
 				<li>
-					<span class="inline-code">DOF</span>
-					— depth of field. FocusDistance, Aperture, MaxBlur.
+					<span class="inline-code">WBOIT</span>
+					— opt-in Weighted-Blended Order-Independent Transparency accumulation and resolve (<span class="inline-code">WeightPower</span>, <span class="inline-code">DepthScale</span>, <span class="inline-code">Opacity</span>).
 				</li>
 				<li>
-					<span class="inline-code">CustomPost</span>
-					— a Selena-authored pass. Stage selects
-					<span class="inline-code">beforeTonemap</span>
-					(the default) or
-					<span class="inline-code">afterTonemap</span>
-					. A shader that fails validation becomes an identity pass instead of killing the frame.
+					<span class="inline-code">ContactShadows</span>, <span class="inline-code">GodRays</span>, <span class="inline-code">DOF</span>, <span class="inline-code">MotionBlur</span>, and <span class="inline-code">Decals</span>
+					— depth-driven screen-space contact shadows, radial sun scattering, depth of field, motion blur, and projected decals.
 				</li>
 				<li>
-					<span class="inline-code">FXAA</span>
-					— fast approximate anti-aliasing. No tunable fields. Place it last.
+					<span class="inline-code">ColorGrade</span>, <span class="inline-code">Vignette</span>, <span class="inline-code">Grain</span>, and <span class="inline-code">CustomPost</span>
+					— colour adjustments, vignette, subtle film grain, and Selena-authored custom post passes (executed in declaration order).
+				</li>
+				<li>
+					<span class="inline-code">FXAA</span>, <span class="inline-code">SMAA</span>, and <span class="inline-code">TAA</span>
+					— spatial (<span class="inline-code">FXAA</span>, morphological <span class="inline-code">SMAA</span>) or temporal (<span class="inline-code">TAA</span>) edge anti-aliasing. Set <span class="inline-code">{"TAA{Upscale: true}"}</span> to enable <span class="inline-code">FeatureTemporalUpscale</span> reconstruction on WebGPU.
 				</li>
 			</ul>
 			<div class="scene3d-warning" role="note">
 				<p class="scene3d-warning__title">
-					Post-processing preserves WebGPU MSAA and supports spatial or temporal edge smoothing.
+					Post-processing preserves WebGPU MSAA and supports spatial or temporal upscaling.
 				</p>
 				<p>
-					WebGPU retains four-sample color rendering and resolves the nearest covered depth sample before depth-dependent effects. WebGL2 post targets use single-sample depth. Add
-					<span class="inline-code">FXAA</span>
-					last for spatial smoothing, or opt into
-					<span class="inline-code">TAA</span>
-					for WebGL2 temporal smoothing. TAA resolves color and alpha together. History resets use unjittered FXAA while seeding fresh history; upstream CustomPost passes stay on FXAA because their live inputs cannot be tracked. Unsupported WebGL2 targets and WebGPU also use FXAA. SSAO, contact shadows, and TAA remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them.
+					WebGPU retains four-sample color rendering, resolves the nearest covered depth sample before depth-dependent effects, and supports motion-vector <span class="inline-code">TAA</span> (plus <span class="inline-code">TAA.Upscale</span>). WebGL2 provides parity passes for <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">Sharpen</span> (RCAS), and <span class="inline-code">WBOIT</span>, alongside <span class="inline-code">SMAA</span>/<span class="inline-code">TAA</span>/<span class="inline-code">FXAA</span>. Expensive screen-space passes (<span class="inline-code">SSAO</span>, <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">ContactShadows</span>, <span class="inline-code">TAA</span>) remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them.
 				</p>
 			</div>
 			{CodeBlock("go", data.sample020)}
@@ -861,9 +901,7 @@ func Page() Node {
 			</p>
 			{CodeBlock("go", data.sample023)}
 			<p>
-				Two capabilities are absent, and a character pipeline usually wants both. There are no morph targets, and there is no blend tree. Cross-fade between two clips with the fade fields, or sequence clips with
-				<span class="inline-code">AnimationSeq</span>
-				.
+				For character pipelines, v0.61.0 adds <span class="inline-code">Model.MorphWeights</span> (and live updates via <span class="inline-code">PatchModelsCommand</span> sharing base geometry across instances), <span class="inline-code">Model.JointScales</span> for per-bone scaling, <span class="inline-code">Model.Attachments</span> for joint-bound gear, and <span class="inline-code">motion/animgraph</span> for layered state machines, blend spaces, <span class="inline-code">TwoBoneIK</span> (<span class="inline-code">AimEnd</span> / <span class="inline-code">PalmAxis</span>), spring bones, root-motion delta extraction, and <span class="inline-code">AnimationSeq</span> sequencing.
 			</p>
 		</section>
 		<section id="transitions">
@@ -1180,85 +1218,73 @@ func Page() Node {
 			<h2>glTF Loading</h2>
 			<p>
 				<span class="inline-code">scene.Model</span>
-				instances a glTF 2.0 asset. The loader reads binary glTF and JSON glTF, embedded textures included.
-				<span class="inline-code">Fit</span>
-				,
-				<span class="inline-code">FitAlign</span>
-				, and
+				instances a glTF 2.0 asset. The loader reads binary glTF and JSON glTF (preserving indexed geometry as <span class="inline-code">Uint16Array</span>/<span class="inline-code">Uint32Array</span>), embedded textures, <span class="inline-code">COLOR_0</span> vertex colors, <span class="inline-code">TEXCOORD_1</span>, <span class="inline-code">KHR_mesh_quantization</span>, and <span class="inline-code">EXT_mesh_gpu_instancing</span>. Decoding runs off the main thread in a Blob Web Worker (<span class="inline-code">gltf-decode-worker.ts</span>) with Transferable <span class="inline-code">ArrayBuffer</span>s and automatic inline fallback when <span class="inline-code">Worker</span> is unavailable.
+				<span class="inline-code">Fit</span>,
+				<span class="inline-code">FitAlign</span>, and
 				<span class="inline-code">Bounds</span>
 				normalize an asset into a target box, which saves guessing the author's unit scale.
 			</p>
 			{CodeBlock("go", data.sample036)}
-			<h3>Material extensions</h3>
+			<h3>Material and scene extensions</h3>
 			<ul>
 				<li>
 					<span class="inline-code">KHR_materials_clearcoat</span>
-					— maps to Clearcoat.
+					— clearcoat factor, <span class="inline-code">ClearcoatRoughness</span>, <span class="inline-code">ClearcoatRoughnessMap</span>, and <span class="inline-code">ClearcoatNormalMap</span>.
 				</li>
 				<li>
-					<span class="inline-code">KHR_materials_transmission</span>
-					— maps to Transmission.
+					<span class="inline-code">KHR_materials_transmission</span> &amp; <span class="inline-code">KHR_materials_volume</span>
+					— transmission factor + <span class="inline-code">TransmissionMap</span>, scalar thickness + <span class="inline-code">ThicknessMap</span>, <span class="inline-code">AttenuationDistance</span>, and <span class="inline-code">AttenuationColor</span>.
 				</li>
 				<li>
-					<span class="inline-code">KHR_materials_volume</span>
-					— scalar thickness, attenuation distance, and linear attenuation color. Thickness textures are not sampled.
+					<span class="inline-code">KHR_materials_dispersion</span>
+					— maps to <span class="inline-code">Dispersion</span>.
 				</li>
 				<li>
 					<span class="inline-code">KHR_materials_iridescence</span>
-					— maps to Iridescence.
+					— iridescence factor, <span class="inline-code">IridescenceIOR</span>, <span class="inline-code">IridescenceThicknessMin</span>/<span class="inline-code">Max</span>, and <span class="inline-code">IridescenceThicknessMap</span>.
 				</li>
 				<li>
 					<span class="inline-code">KHR_materials_sheen</span>
-					— maps to Sheen.
-					<strong>Lossy.</strong>
-					The extension carries a sheen colour and a sheen roughness. Scene3D has one scalar, so the loader takes the colour peak and drops the hue and the roughness.
+					— peak scalar <span class="inline-code">Sheen</span> plus <span class="inline-code">SheenColor</span>, <span class="inline-code">SheenRoughness</span>, <span class="inline-code">SheenColorMap</span>, and <span class="inline-code">SheenRoughnessMap</span>.
 				</li>
 				<li>
 					<span class="inline-code">KHR_materials_anisotropy</span>
-					— maps to Anisotropy.
-					<strong>Lossy.</strong>
-					The extension carries a strength and a rotation. Scene3D has one signed scalar, so the loader projects the rotation onto the tangent and bitangent pair. A rotation between the two axes loses its exact angle.
+					— projected signed <span class="inline-code">Anisotropy</span> plus <span class="inline-code">AnisotropyRotation</span> and <span class="inline-code">AnisotropyMap</span>.
+				</li>
+				<li>
+					<span class="inline-code">KHR_materials_specular</span> &amp; <span class="inline-code">KHR_materials_ior</span>
+					— maps to <span class="inline-code">SpecularIntensity</span>, <span class="inline-code">SpecularColor</span>, and <span class="inline-code">IOR</span>.
 				</li>
 				<li>
 					<span class="inline-code">KHR_materials_emissive_strength</span>
-					— maps to Emissive.
+					— maps to <span class="inline-code">Emissive</span> and linear <span class="inline-code">EmissiveColor</span>.
 				</li>
 				<li>
 					<span class="inline-code">KHR_materials_unlit</span>
 					— switches to the flat shading path. Both GPU backends read it.
 				</li>
 				<li>
-					<span class="inline-code">KHR_materials_ior</span>
-					—
-					<strong>parsed but inert.</strong>
-					The value reaches the material. The PBR shaders derive their base reflectance from a fixed 0.04, so nothing consumes it yet.
+					<span class="inline-code">KHR_texture_transform</span>
+					— builds per-map 2×3 UV matrices (honouring extension <span class="inline-code">texCoord</span> overrides).
 				</li>
 				<li>
-					<span class="inline-code">KHR_texture_transform</span>
-					— bakes into the texture-coordinate buffer at load time. A scale on the normal texture alone (a tiling detail map) is applied in the shader instead.
+					<span class="inline-code">EXT_mesh_gpu_instancing</span> &amp; <span class="inline-code">KHR_lights_punctual</span>
+					— builds direct GPU instanced batches and parses punctual light nodes.
 				</li>
 			</ul>
 			<p>
 				A required extension outside that list produces one console warning naming it, because a dropped required extension changes how the asset looks.
 			</p>
-			<h3>Geometry compression is not supported</h3>
+			<h3>Geometry and texture compression</h3>
 			<div class="scene3d-warning" role="note">
 				<p class="scene3d-warning__title">
-					No Draco. No meshopt. No KTX2 or Basis transcoding.
+					<span class="inline-code">EXT_meshopt_compression</span> is supported; Draco and inline glTF BasisU are not.
 				</p>
 				<p>
-					An asset that uses
-					<span class="inline-code">KHR_draco_mesh_compression</span>
-					or
-					<span class="inline-code">EXT_meshopt_compression</span>
-					now raises a named error at the point of use. It used to build a garbage mesh in silence. A texture that uses
-					<span class="inline-code">KHR_texture_basisu</span>
-					warns and renders without that map.
+					Assets compressed with <span class="inline-code">EXT_meshopt_compression</span> (including triangle <span class="inline-code">INDICES</span>, <span class="inline-code">QUATERNION</span> filters, and meshopt v1 headers) decode in the worker/runtime decoder (<span class="inline-code">asset-meshopt.ts</span>). Assets using <span class="inline-code">KHR_draco_mesh_compression</span> still raise a named error, and glTF textures using <span class="inline-code">KHR_texture_basisu</span> warn and render without that map.
 				</p>
 				<p>
-					Re-export the asset without compression, or run gltfpack without the
-					<span class="inline-code">-cc</span>
-					flag, until a decoder ships.
+					For compressed block textures and progressive mip delivery, export textures through the GoSX asset pipeline (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming / KTX2 / ETC2 / ASTC) rather than embedding BasisU inside glTF.
 				</p>
 			</div>
 			<p>
@@ -1627,7 +1653,11 @@ func Page() Node {
 			</p>
 			<p>
 				<span class="inline-code">SetPostEffectParamsCommand</span>
-				does the same for a built-in effect's numbers: depth of field's focus distance, aperture, and maximum blur, and the tone mapper's exposure. It fails by name for a parameter that would change shader text.
+				does the same for a built-in effect's numbers: depth of field's focus distance, aperture, and maximum blur, and the tone mapper's exposure. It fails by name for a parameter that would change shader text. <span class="inline-code">PatchModelsCommand</span> updates a mounted model's <span class="inline-code">MorphWeights</span>, <span class="inline-code">JointScales</span>, <span class="inline-code">Attachments</span>, <span class="inline-code">Scale</span>, <span class="inline-code">Visible</span>, and Selena <span class="inline-code">Uniforms</span> on the next frame without reloading.
+			</p>
+			<h3>Zero-copy binary CommandRing and worker offload</h3>
+			<p>
+				For high-rate frame loops driven by Web Workers or WASM engines, <span class="inline-code">engine.Ring</span> and <span class="inline-code">scene.CommandRing</span> encode 80-byte (20-word) fixed-stride binary records (<span class="inline-code">CommandRingOpTransform</span>, <span class="inline-code">CommandRingOpVisibility</span>, and <span class="inline-code">CommandRingOpScalar</span> up to 16 floats) with zero per-frame allocations. <span class="inline-code">engine-worker.ts</span> reads the ring directly over <span class="inline-code">SharedArrayBuffer</span>, transferred <span class="inline-code">ArrayBuffer</span>s, or WASM linear memory and dispatches to <span class="inline-code">scene3d.applyCommandRing</span>.
 			</p>
 		</section>
 		<section id="native-preview">
@@ -1722,7 +1752,7 @@ func Page() Node {
 		<section id="node-index">
 			<h2>Node Type Index</h2>
 			<p>
-				Twenty-eight types satisfy
+				Thirty types satisfy
 				<span class="inline-code">scene.Node</span>
 				. Every one may appear in
 				<span class="inline-code">scene.NewGraph</span>
@@ -1732,7 +1762,7 @@ func Page() Node {
 			<div class="scene3d-geometry-grid">
 				<div class="scene3d-geometry-card glass-panel">
 					<span class="scene3d-geometry-name">Group</span>
-					<span class="scene3d-geometry-fields">position and rotation only</span>
+					<span class="scene3d-geometry-fields">position, rotation, inherited affine scale</span>
 				</div>
 				<div class="scene3d-geometry-card glass-panel">
 					<span class="scene3d-geometry-name">Mesh</span>
@@ -1757,6 +1787,14 @@ func Page() Node {
 				<div class="scene3d-geometry-card glass-panel">
 					<span class="scene3d-geometry-name">InstancedGLBMesh</span>
 					<span class="scene3d-geometry-fields">N copies of one glTF</span>
+				</div>
+				<div class="scene3d-geometry-card glass-panel">
+					<span class="scene3d-geometry-name">Scatter</span>
+					<span class="scene3d-geometry-fields">seeded procedural instance scatter</span>
+				</div>
+				<div class="scene3d-geometry-card glass-panel">
+					<span class="scene3d-geometry-name">Text3D</span>
+					<span class="scene3d-geometry-fields">world-space extruded/textured 3D text</span>
 				</div>
 			</div>
 			<h3>Particles and simulation</h3>
