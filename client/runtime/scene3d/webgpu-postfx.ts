@@ -146,10 +146,8 @@ function wgpuBuildPostRenderGraphSpec(effects: any[], opts: { targetFormat: stri
   for (var i = 0; i < effects.length; i++) {
     var eff = effects[i] || {};
     var direct = wgpuPostCanPresent(eff.kind, opts.scaledW, opts.scaledH, opts.canvasW, opts.canvasH, opts.presentationFormat, i === effects.length - 1, opts.directDisabled);
-    var outName = direct ? "final-output" : "post-step-" + i;
-    if (!direct) {
-      targets.push({ name: outName, format: opts.targetFormat, lifetime: "transient", scale: 1 });
-    }
+    var outName = direct ? "final-output" : (currentName !== "scene-input" ? "scene-input" : "post-step-" + i);
+    if (!direct && outName !== "scene-input") targets.push({ name: outName, format: opts.targetFormat, lifetime: "transient", scale: 1 });
     var isLegacyBloom = eff.kind === "bloom" && eff.mode !== "mip";
     var bloomScale = isLegacyBloom ? ((eff.scale > 0 && eff.scale <= 1) ? eff.scale : 0.5) : 0;
     keyParts.push((eff.kind || "") + ":" + (eff.mode || "") + ":" + (direct ? 1 : 0) + ":" + bloomScale);
@@ -212,8 +210,8 @@ function wgpuCreatePostRenderGraphManager(device: any, presentationFormat: strin
     outputViewForPass: function(passIndex: number, currentTexView: any, finalView: any, directPresent: boolean): any {
       if (directPresent) return finalView;
       if (!executor) return null;
-      var view = executor.getView("post-step-" + passIndex);
-      if (view && view !== currentTexView) return view;
+      var sceneView = executor.getView("scene-input"); if (sceneView && sceneView !== currentTexView) return sceneView;
+      var view = executor.getView("post-step-" + passIndex); if (view && view !== currentTexView) return view;
       for (var k = 0; k < stepCount; k++) {
         var alt = executor.getView("post-step-" + k);
         if (alt && alt !== currentTexView) return alt;
@@ -222,6 +220,7 @@ function wgpuCreatePostRenderGraphManager(device: any, presentationFormat: strin
     },
     otherColorView: function(sourceView: any): any {
       if (!executor) return null;
+      var sceneView = executor.getView("scene-input"); if (sceneView && sceneView !== sourceView) return sceneView;
       for (var k = 0; k < stepCount; k++) {
         var view = executor.getView("post-step-" + k);
         if (view && view !== sourceView) return view;

@@ -6,7 +6,7 @@ islands, the CLI). The [package table](../README.md#packages) lists the main pac
 The hosted docs site is gosx.m31labs.dev.
 
 - [Package map](packages.md): every importable package, with its layer, stability tier and whether it has Go files for js/wasm. Generated from the tree.
-- [Moonshot v0.62–v1.0 developer guide](moonshot-guide.md): AOT islands, streaming SSR, typed RPC, GSXR signals, HTMLSurface v2, `@scene3d` v2, Selena ABI v3 / Elio Synth, content-gated WebGPU pipelines, 64-bit floating origin, Worklet HRTF audio, Lantern Studio, and rollback/edge deployment.
+- [v0.62+ capabilities developer guide](moonshot-guide.md): AOT islands, streaming SSR, typed RPC, GSXR signals, HTMLSurface v2, `@scene3d` v2, Selena ABI v3 / Elio Synth, content-gated WebGPU pipelines, 64-bit floating origin, Worklet HRTF audio, Lantern Studio, and rollback/edge deployment.
 - [Stability tiers](STABILITY.md): what stable, experimental and internal-use mean.
 - [Modules and dependency boundary](MODULES.md): root core runtime dependency boundary and optional nested Go modules (including `hub/webtransport` and `netplay/webrtc`).
 - [CI gates](ci-gates.md): what each check proves and how to run it.

@@ -152,6 +152,7 @@ test("WebGPU instanced pipelines take a surface variant's layout and fragment", 
   c.pipeState = { pipelineCache: {}, targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: true, pbrPipelineLayout: "pbr-layout", detailResources: { pipelineLayout: "detail-layout" }, pbrInstancedVertexModule: "instanced-vertex" };
   c.device = {};
   c.pbrKeyPrefix = () => ""; c.pbrFragment = (_ps, _dev, detail) => detail ? "detail-frag" : "pbr-frag";
+  c.wgpuActivePBRTarget = (ps, ds) => c.wgpuPBRTarget(c.sceneWebGPUColorTarget(ps.targetFormat, ps.selectiveBloom), ds);
   c.wgpuPipelineKey = (...parts) => parts.join("|"); c.sceneWebGPUColorTarget = (format) => format;
   c.wgpuCreatePBRInstancedPipeline = (...args) => (created.push(args), { n: created.length });
   // The variant choice lives in top-level helpers outside the renderer closure.

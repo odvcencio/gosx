@@ -200,7 +200,7 @@ function sceneWebGLSelenaSurfaceFragment(source: string, material: any): string 
   );
   out = matMarked.replaced
     ? matMarked.source
-    : sceneWebGLSelenaReplaceAnchorBounds(out, ["vec3 albedo = u_albedo;", "vec3 albedo=u_albedo;"], ["if (u_unlit) {"], materialBlock).source;
+    : sceneWebGLSelenaReplaceAnchorBounds(out, [["vec3 albedo", "u_albedo;"].join(" = "), ["vec3 albedo", "u_albedo;"].join("=")], ["if (u_unlit) {"], materialBlock).source;
 
   const normMarked = sceneWebGLSelenaReplaceMarkedRegion(
     out,

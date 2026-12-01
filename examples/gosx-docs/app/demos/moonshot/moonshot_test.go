@@ -79,7 +79,7 @@ func TestMoonshotHubAndSubRoutesRenderSSRAndMetadata(t *testing.T) {
 	}{
 		{
 			path:      "/demos/moonshot",
-			wantTitle: "Moonshot v1.0 Showcase | GoSX",
+			wantTitle: "GoSX v0.62+ Showcase | GoSX",
 			wantSubstrings: []string{
 				`data-moonshot-mode="archipelago"`,
 				`Procedural Archipelago`,
@@ -92,7 +92,7 @@ func TestMoonshotHubAndSubRoutesRenderSSRAndMetadata(t *testing.T) {
 		},
 		{
 			path:      "/demos/moonshot?mode=configurator&variant=titanium",
-			wantTitle: "Moonshot v1.0 Showcase | GoSX",
+			wantTitle: "GoSX v0.62+ Showcase | GoSX",
 			wantSubstrings: []string{
 				`data-moonshot-mode="configurator"`,
 				`Sub-5 KiB AOT Configurator`,
@@ -103,7 +103,7 @@ func TestMoonshotHubAndSubRoutesRenderSSRAndMetadata(t *testing.T) {
 		},
 		{
 			path:      "/demos/moonshot?mode=arena&ticks=128",
-			wantTitle: "Moonshot v1.0 Showcase | GoSX",
+			wantTitle: "GoSX v0.62+ Showcase | GoSX",
 			wantSubstrings: []string{
 				`data-moonshot-mode="arena"`,
 				`16-Player Rollback Arena`,
@@ -114,7 +114,7 @@ func TestMoonshotHubAndSubRoutesRenderSSRAndMetadata(t *testing.T) {
 		{
 			path:      "/demos/moonshot?mode=studio",
 			headers:   map[string]string{"traceparent": "00-11112222333344445555666677778888-9999aaaabbbbcccc-01"},
-			wantTitle: "Moonshot v1.0 Showcase | GoSX",
+			wantTitle: "GoSX v0.62+ Showcase | GoSX",
 			wantSubstrings: []string{
 				`data-moonshot-mode="studio"`,
 				`Lantern Two-Way Studio`,

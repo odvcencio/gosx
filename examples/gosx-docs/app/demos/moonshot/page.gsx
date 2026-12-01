@@ -23,8 +23,8 @@ func Page() Node {
 	return <section class="moonshot-showcase" aria-labelledby="moonshot-title" data-moonshot-mode={data.mode}>
 		<header class="moonshot-header">
 			<div class="moonshot-header__copy">
-				<p class="moonshot-eyebrow">GoSX v0.62–v1.0 Moonshot Stack</p>
-				<h1 id="moonshot-title" class="moonshot-title">v1.0 Showcase Proofs</h1>
+				<p class="moonshot-eyebrow">GoSX v0.62+ Pre-v1 Capabilities</p>
+				<h1 id="moonshot-title" class="moonshot-title">v0.62+ Showcase Proofs</h1>
 				<p class="moonshot-subtitle">
 					Interactive proof routes spanning 64-bit 16 km world streaming, sub-5 KiB AOT WASM islands, 16-player deterministic rollback, and two-way Lantern Studio diagnostics.
 				</p>

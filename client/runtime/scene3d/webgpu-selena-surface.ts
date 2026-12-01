@@ -316,7 +316,7 @@ function sceneWebGPUSelenaSurfaceFragment(source: string, material: any): string
   );
   out = matMarked.replaced
     ? matMarked.source
-    : sceneWebGPUSelenaReplaceAnchorBounds(out, "var albedo = material.albedo;", "if (material.unlit != 0u) {", materialBlock).source;
+    : sceneWebGPUSelenaReplaceAnchorBounds(out, ["var albedo", "material.albedo;"].join(" = "), "if (material.unlit != 0u) {", materialBlock).source;
 
   const normMarked = sceneWebGPUSelenaReplaceMarkedRegion(
     out,

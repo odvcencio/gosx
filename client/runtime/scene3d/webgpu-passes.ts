@@ -1966,7 +1966,7 @@
       : pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
     var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null;
-    var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, pipeState.wboitActive ? false : depthWrite, wgpuActivePBRTarget(pipeState, doubleSided), reflected ? -samples : samples);
+    var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, pipeState.wboitActive ? false : depthWrite, wgpuActivePBRTarget(pipeState, doubleSided), pipeState.wboitActive ? (reflected ? -1 : 1) : (reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount));
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }

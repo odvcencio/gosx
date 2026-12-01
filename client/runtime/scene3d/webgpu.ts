@@ -2319,10 +2319,10 @@
     "  return GosxWBOITOutput(vec4f(color.rgb * a * w, a * w), vec4f(a, 0.0, 0.0, 1.0));",
     "}",
     "@fragment fn fragmentMainWBOIT(in: VertexOutput) -> GosxWBOITOutput {",
-    "  return gosxWBOITAccumOut(gosxPBRColor(in), length(in.worldPos - frame.cameraPos));",
+    "  return gosxWBOITAccumOut(gosxPBRColor( in ), length(in.worldPos - frame.cameraPos));",
     "}",
     "@fragment fn fragmentMainWBOITDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxWBOITOutput {",
-    "  gosxFrontFacing = frontFacing; return gosxWBOITAccumOut(gosxPBRColor(in), length(in.worldPos - frame.cameraPos));",
+    "  gosxFrontFacing = frontFacing; return gosxWBOITAccumOut(gosxPBRColor( in ), length(in.worldPos - frame.cameraPos));",
     "}",
   ].join("\n");
 

@@ -8,16 +8,16 @@ import (
 	"m31labs.dev/gosx/route"
 )
 
-// ConfiguratorControlProps supplies initial scalar state for the AOT-eligible
+// ConfiguratorControlPropsData supplies initial scalar state for the AOT-eligible
 // preset selector island.
-type ConfiguratorControlProps struct {
+type ConfiguratorControlPropsData struct {
 	InitialPreset int32
 }
 
 func init() {
 	docsapp.RegisterStaticDocsPage(
-		"Moonshot v1.0 Showcase",
-		"Four live GoSX v0.62–v1.0 proof showcases: 16 km Procedural Archipelago, Sub-5 KiB AOT Configurator, 16-Player Rollback Arena, and Lantern Two-Way Studio.",
+		"GoSX v0.62+ Showcase",
+		"Four live GoSX v0.62+ proof showcases: 16 km Procedural Archipelago, Sub-5 KiB AOT Configurator, 16-Player Rollback Arena, and Lantern Two-Way Studio.",
 		route.FileModuleOptions{
 			Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 				mode := "archipelago"
@@ -51,7 +51,7 @@ func init() {
 					"isConfigurator": hub.Configurator != nil,
 					"isArena":        hub.Arena != nil,
 					"isStudio":       hub.Studio != nil,
-					"controlProps":   ConfiguratorControlProps{InitialPreset: presetIndexForVariant(variant)},
+					"controlProps":   ConfiguratorControlPropsData{InitialPreset: presetIndexForVariant(variant)},
 				}
 				switch {
 				case hub.Archipelago != nil:

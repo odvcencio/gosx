@@ -8,8 +8,8 @@ import (
 	"m31labs.dev/gosx/route"
 )
 
-// SlotControlProps configures the AOT-eligible scalar material slot island.
-type SlotControlProps struct {
+// SlotControlPropsData configures the AOT-eligible scalar material slot island.
+type SlotControlPropsData struct {
 	InitialSlot int32
 }
 
@@ -39,7 +39,7 @@ func init() {
 					"proof":         proof,
 					"scene":         proof.Scene,
 					"moonshotProps": proof.MoonshotProps,
-					"slotProps":     SlotControlProps{InitialSlot: slot},
+					"slotProps":     SlotControlPropsData{InitialSlot: slot},
 				}, nil
 			},
 		},

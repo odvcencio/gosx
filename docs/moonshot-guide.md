@@ -1,6 +1,6 @@
-# GoSX v0.62–v1.0 Moonshot Developer Guide
+# GoSX v0.62+ Capabilities Developer Guide
 
-This guide documents the GoSX v0.62–v1.0 APIs across ahead-of-time (AOT) islands, streaming SSR, typed RPC, Scene3D v2 surfaces and content-gated WebGPU rendering, 64-bit world streaming, deterministic physics/motion/navigation, zero-allocation Worklet HRTF audio, two-way Lantern Studio diagnostics, N-player rollback, and edge deployment.
+This guide documents the GoSX v0.62+ (`0.x` pre-v1) APIs across ahead-of-time (AOT) islands, streaming SSR, typed RPC, Scene3D v2 surfaces and content-gated WebGPU rendering, 64-bit world streaming, deterministic physics/motion/navigation, zero-allocation Worklet HRTF audio, two-way Lantern Studio diagnostics, N-player rollback, and edge deployment.
 
 Live runnable proofs for the stack are served in `examples/gosx-docs/app/demos/moonshot/` under `/demos/moonshot` (`/demos/moonshot/archipelago`, `/demos/moonshot/configurator`, `/demos/moonshot/arena`, `/demos/moonshot/studio`).
 

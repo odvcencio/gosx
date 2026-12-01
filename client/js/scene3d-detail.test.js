@@ -118,7 +118,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed shadow-comparison base: the no-softness path takes the four centred taps of kShadowHard4, the same
   // taps the WebGL renderer takes (scene3d-shadow-parity.test.js).
   // The base shader includes exact sRGB output, local probes ordered before physical indirect light, clustered light lists, and double-sided back-face normal flipping.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "fab69ee0bc55e81e8f71979090eda8bdba617d097a4482857432e876a3a3e161");
+  // Reviewed shadow-atlas + WBOIT + Selena v3 base: WBOIT fragment entry points, shadowAtlasTex sampling, and Selena v3 region markers leave the detail splice points unchanged.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "657fa210e0c4c52ef599eb38fe10ec70ab89c5d5b399d52d8bc7ccd7036c1b91");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);
