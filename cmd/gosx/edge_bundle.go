@@ -1,15 +1,70 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/httpcompress"
 )
+
+const (
+	EdgeProviderCloudflare = "cloudflare"
+	EdgeProviderFastly     = "fastly"
+	EdgeProviderDeno       = "deno"
+)
+
+type EdgeSSRBundleOptions struct {
+	Provider        string
+	DistDir         string
+	OriginEnv       string
+	AssetsNamespace string
+	Manifest        exportManifest
+	BuiltServer     bool
+	PrewarmRoutes   []string
+	IslandChunks    []string
+}
+
+type EdgePrewarmedRoute struct {
+	Path              string            `json:"path"`
+	File              string            `json:"file,omitempty"`
+	RevalidateSeconds int64             `json:"revalidateSeconds,omitempty"`
+	Tags              []string          `json:"tags,omitempty"`
+	CacheControl      string            `json:"cacheControl"`
+	Prewarm           bool              `json:"prewarm"`
+	PreloadAssets     []string          `json:"preloadAssets,omitempty"`
+	Capabilities      routeCapabilities `json:"capabilities"`
+}
+
+type EdgePrewarmManifest struct {
+	SchemaVersion     int                  `json:"schemaVersion"`
+	Provider          string               `json:"provider"`
+	BasePath          string               `json:"basePath,omitempty"`
+	ManifestHash      string               `json:"manifestHash"`
+	FallbackOriginEnv string               `json:"fallbackOriginEnv"`
+	AssetsNamespace   string               `json:"assetsNamespace"`
+	RuntimeAssets     []string             `json:"runtimeAssets,omitempty"`
+	Routes            []EdgePrewarmedRoute `json:"routes"`
+}
+
+type EdgeSSRBundleResult struct {
+	Provider        string              `json:"provider"`
+	EntryFile       string              `json:"entryFile"`
+	ConfigFile      string              `json:"configFile"`
+	ManifestFile    string              `json:"manifestFile"`
+	WorkerSource    string              `json:"-"`
+	AdapterConfig   string              `json:"-"`
+	PrewarmManifest EdgePrewarmManifest `json:"prewarmManifest"`
+	Files           map[string]string   `json:"-"`
+}
 
 type deploymentDescriptor struct {
 	Version         int                   `json:"version"`
@@ -322,4 +377,352 @@ func normalizeExportRoutePath(value string) string {
 		value = strings.TrimRight(value, "/")
 	}
 	return value
+}
+
+func normalizeEdgeProvider(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "cloudflare", "cloudflare-workers", "workers":
+		return EdgeProviderCloudflare, nil
+	case "fastly", "fastly-compute", "compute":
+		return EdgeProviderFastly, nil
+	case "deno", "deno-deploy":
+		return EdgeProviderDeno, nil
+	default:
+		return "", fmt.Errorf("edge bundle: unsupported provider %q (want cloudflare, fastly, or deno)", raw)
+	}
+}
+
+// BuildEdgeSSRBundle plans and generates an AOT Edge SSR worker adapter,
+// provider configuration, and deterministic pre-warmed route manifest for
+// Cloudflare Workers, Fastly Compute, or Deno Deploy.
+func BuildEdgeSSRBundle(opts EdgeSSRBundleOptions) (EdgeSSRBundleResult, error) {
+	provider, err := normalizeEdgeProvider(opts.Provider)
+	if err != nil {
+		return EdgeSSRBundleResult{}, err
+	}
+	originEnv := strings.TrimSpace(opts.OriginEnv)
+	if originEnv == "" {
+		originEnv = "GOSX_ORIGIN"
+	}
+	assetsNS := strings.TrimSpace(opts.AssetsNamespace)
+	if assetsNS == "" {
+		assetsNS = "ASSETS"
+	}
+
+	prewarmManifest, normalizedManifest, err := buildEdgePrewarmManifest(provider, originEnv, assetsNS, opts)
+	if err != nil {
+		return EdgeSSRBundleResult{}, err
+	}
+	prewarmJSONBytes, err := json.MarshalIndent(prewarmManifest, "", "  ")
+	if err != nil {
+		return EdgeSSRBundleResult{}, fmt.Errorf("marshal prewarm route manifest: %w", err)
+	}
+	prewarmJSON := string(prewarmJSONBytes) + "\n"
+
+	coreWorker := edgeWorkerSourceWithPrewarm(normalizedManifest, prewarmManifest)
+	manifestFile := filepath.ToSlash(filepath.Join("edge", "prewarm-routes.json"))
+
+	var entryFile, configFile, workerSource, adapterConfig string
+	switch provider {
+	case EdgeProviderCloudflare:
+		entryFile = filepath.ToSlash(filepath.Join("edge", "worker.js"))
+		configFile = filepath.ToSlash(filepath.Join("platform", "wrangler.toml"))
+		workerSource = cloudflareEdgeWorkerAdapter(coreWorker, originEnv, assetsNS)
+		adapterConfig = cloudflareWranglerConfig(originEnv, assetsNS, opts.Manifest.BasePath)
+	case EdgeProviderFastly:
+		entryFile = filepath.ToSlash(filepath.Join("edge", "fastly-compute.js"))
+		configFile = filepath.ToSlash(filepath.Join("platform", "fastly.toml"))
+		workerSource = fastlyComputeEdgeAdapter(coreWorker, originEnv, assetsNS)
+		adapterConfig = fastlyComputeConfig(originEnv)
+	case EdgeProviderDeno:
+		entryFile = filepath.ToSlash(filepath.Join("edge", "deno-deploy.js"))
+		configFile = filepath.ToSlash(filepath.Join("platform", "deno.json"))
+		workerSource = denoDeployEdgeAdapter(coreWorker, originEnv, assetsNS)
+		adapterConfig = denoDeployConfig(entryFile)
+	}
+
+	files := map[string]string{
+		entryFile:    workerSource,
+		configFile:   adapterConfig,
+		manifestFile: prewarmJSON,
+	}
+
+	result := EdgeSSRBundleResult{
+		Provider:        provider,
+		EntryFile:       entryFile,
+		ConfigFile:      configFile,
+		ManifestFile:    manifestFile,
+		WorkerSource:    workerSource,
+		AdapterConfig:   adapterConfig,
+		PrewarmManifest: prewarmManifest,
+		Files:           files,
+	}
+
+	if distDir := strings.TrimSpace(opts.DistDir); distDir != "" {
+		if err := writeEdgeBundle(distDir, normalizedManifest, opts.BuiltServer); err != nil {
+			return EdgeSSRBundleResult{}, err
+		}
+		if err := writeEdgeSSRBundleFiles(distDir, files); err != nil {
+			return EdgeSSRBundleResult{}, err
+		}
+	}
+
+	return result, nil
+}
+
+func writeEdgeSSRBundleFiles(distDir string, files map[string]string) error {
+	paths := make([]string, 0, len(files))
+	for rel := range files {
+		paths = append(paths, rel)
+	}
+	sort.Strings(paths)
+	for _, rel := range paths {
+		if !safeDeploymentPath(rel) {
+			return fmt.Errorf("edge bundle: invalid output path %q", rel)
+		}
+		target := filepath.Join(distDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, []byte(files[rel]), 0644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func buildEdgePrewarmManifest(provider, originEnv, assetsNS string, opts EdgeSSRBundleOptions) (EdgePrewarmManifest, exportManifest, error) {
+	runtimeSet := make(map[string]struct{})
+	for _, ref := range opts.Manifest.AssetRefs {
+		if trimmed := strings.TrimSpace(ref); trimmed != "" {
+			runtimeSet[trimmed] = struct{}{}
+		}
+	}
+	for _, chunk := range opts.IslandChunks {
+		if trimmed := strings.TrimSpace(chunk); trimmed != "" {
+			runtimeSet[trimmed] = struct{}{}
+		}
+	}
+	if runtimehost.NavigationRuntimePath != "" {
+		runtimeSet[runtimehost.NavigationRuntimePath] = struct{}{}
+	}
+	runtimeAssets := make([]string, 0, len(runtimeSet))
+	for asset := range runtimeSet {
+		runtimeAssets = append(runtimeAssets, asset)
+	}
+	sort.Strings(runtimeAssets)
+
+	byPath := make(map[string]EdgePrewarmedRoute)
+	normalizedRoutes := make([]exportRoute, 0, len(opts.Manifest.Routes))
+	for _, route := range opts.Manifest.Routes {
+		normPath := normalizeExportRoutePath(route.Path)
+		file := filepath.ToSlash(strings.TrimSpace(route.File))
+		if file != "" && !safeDeploymentPath(file) {
+			return EdgePrewarmManifest{}, exportManifest{}, fmt.Errorf("edge bundle: invalid static route file %q", route.File)
+		}
+		route.Path = normPath
+		route.File = file
+		normalizedRoutes = append(normalizedRoutes, route)
+
+		cacheControl := "public, max-age=0, must-revalidate"
+		if route.RevalidateSeconds > 0 {
+			cacheControl = "public, max-age=0, stale-while-revalidate=" + strconv.FormatInt(route.RevalidateSeconds, 10)
+		}
+		tags := slices.Clone(route.Tags)
+		sort.Strings(tags)
+		byPath[normPath] = EdgePrewarmedRoute{
+			Path:              normPath,
+			File:              file,
+			RevalidateSeconds: route.RevalidateSeconds,
+			Tags:              tags,
+			CacheControl:      cacheControl,
+			Prewarm:           true,
+			PreloadAssets:     slices.Clone(runtimeAssets),
+			Capabilities:      route.Capabilities,
+		}
+	}
+	for _, extra := range opts.PrewarmRoutes {
+		normPath := normalizeExportRoutePath(extra)
+		if _, exists := byPath[normPath]; exists {
+			continue
+		}
+		file := "index.html"
+		if normPath != "/" {
+			file = strings.TrimPrefix(normPath, "/") + "/index.html"
+		}
+		byPath[normPath] = EdgePrewarmedRoute{
+			Path:          normPath,
+			File:          file,
+			CacheControl:  "public, max-age=0, must-revalidate",
+			Prewarm:       true,
+			PreloadAssets: slices.Clone(runtimeAssets),
+		}
+		normalizedRoutes = append(normalizedRoutes, exportRoute{Path: normPath, File: file})
+	}
+
+	sort.Slice(normalizedRoutes, func(i, j int) bool { return normalizedRoutes[i].Path < normalizedRoutes[j].Path })
+	routes := make([]EdgePrewarmedRoute, 0, len(byPath))
+	for _, route := range byPath {
+		routes = append(routes, route)
+	}
+	sort.Slice(routes, func(i, j int) bool { return routes[i].Path < routes[j].Path })
+
+	normalizedManifest := opts.Manifest
+	normalizedManifest.Routes = normalizedRoutes
+
+	manifest := EdgePrewarmManifest{
+		SchemaVersion:     1,
+		Provider:          provider,
+		BasePath:          strings.TrimSpace(opts.Manifest.BasePath),
+		FallbackOriginEnv: originEnv,
+		AssetsNamespace:   assetsNS,
+		RuntimeAssets:     runtimeAssets,
+		Routes:            routes,
+	}
+	manifest.ManifestHash = computeEdgePrewarmManifestHash(manifest)
+	return manifest, normalizedManifest, nil
+}
+
+func computeEdgePrewarmManifestHash(manifest EdgePrewarmManifest) string {
+	copyManifest := manifest
+	copyManifest.ManifestHash = ""
+	raw, _ := json.Marshal(copyManifest)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+func edgeWorkerSourceWithPrewarm(manifest exportManifest, prewarm EdgePrewarmManifest) string {
+	base := edgeWorkerSource(manifest)
+	prewarmJSON, err := json.Marshal(prewarm)
+	if err != nil {
+		prewarmJSON = []byte("{}")
+	}
+	header := "export const GOSX_EDGE_PREWARM_MANIFEST = " + string(prewarmJSON) + ";\n"
+	return header + base
+}
+
+func cloudflareEdgeWorkerAdapter(coreWorker, originEnv, assetsNS string) string {
+	// edgeWorkerSource already emits `export default { async fetch(request, env) ... }`.
+	// Wrap cleanly so Cloudflare Workers receives env[assetsNS] and env[originEnv]
+	// plus prewarm route inspection helper.
+	coreModule := strings.Replace(coreWorker, "export default {", "const gosxEdgeCore = {", 1)
+	return strings.Join([]string{
+		coreModule,
+		"export function getPrewarmedRoute(pathname) {",
+		"  return GOSX_STATIC_ROUTES.get(normalizePath(pathname)) || null;",
+		"}",
+		"",
+		"export default {",
+		"  async fetch(request, env, ctx) {",
+		"    const boundEnv = Object.assign({}, env || {}, {",
+		"      GOSX_ORIGIN: (env && (env[" + strconv.Quote(originEnv) + "] || env.GOSX_ORIGIN || env.ORIGIN)) || \"\",",
+		"      ASSETS: env && (env[" + strconv.Quote(assetsNS) + "] || env.ASSETS),",
+		"    });",
+		"    const response = await gosxEdgeCore.fetch(request, boundEnv, ctx);",
+		"    if (ctx && typeof ctx.waitUntil === \"function\" && response && response.headers) {",
+		"      const cc = response.headers.get(\"Cache-Control\") || \"\";",
+		"      if (cc.includes(\"stale-while-revalidate\")) {",
+		"        ctx.waitUntil(Promise.resolve());",
+		"      }",
+		"    }",
+		"    return response;",
+		"  },",
+		"};",
+		"",
+	}, "\n")
+}
+
+func fastlyComputeEdgeAdapter(coreWorker, originEnv, assetsNS string) string {
+	coreModule := strings.Replace(coreWorker, "export default {", "const gosxEdgeCore = {", 1)
+	return strings.Join([]string{
+		coreModule,
+		"export async function handleFastlyRequest(request, runtimeEnv) {",
+		"  const env = runtimeEnv || {};",
+		"  const origin = env[" + strconv.Quote(originEnv) + "] || env.GOSX_ORIGIN || \"\";",
+		"  const assets = env[" + strconv.Quote(assetsNS) + "] || env.ASSETS;",
+		"  return gosxEdgeCore.fetch(request, { GOSX_ORIGIN: origin, ASSETS: assets });",
+		"}",
+		"",
+		"if (typeof addEventListener === \"function\") {",
+		"  addEventListener(\"fetch\", (event) => {",
+		"    const env = (typeof fastly !== \"undefined\" && fastly && fastly.env) ? fastly.env : {};",
+		"    event.respondWith(handleFastlyRequest(event.request, env));",
+		"  });",
+		"}",
+		"",
+		"export default { fetch: handleFastlyRequest };",
+		"",
+	}, "\n")
+}
+
+func denoDeployEdgeAdapter(coreWorker, originEnv, assetsNS string) string {
+	coreModule := strings.Replace(coreWorker, "export default {", "const gosxEdgeCore = {", 1)
+	return strings.Join([]string{
+		coreModule,
+		"export async function handleDenoRequest(request, runtimeEnv) {",
+		"  const denoEnv = (typeof Deno !== \"undefined\" && Deno && Deno.env && typeof Deno.env.get === \"function\")",
+		"    ? Deno.env.get(" + strconv.Quote(originEnv) + ") || Deno.env.get(\"GOSX_ORIGIN\") || \"\"",
+		"    : \"\";",
+		"  const env = runtimeEnv || {};",
+		"  const origin = env[" + strconv.Quote(originEnv) + "] || env.GOSX_ORIGIN || denoEnv;",
+		"  const assets = env[" + strconv.Quote(assetsNS) + "] || env.ASSETS;",
+		"  return gosxEdgeCore.fetch(request, { GOSX_ORIGIN: origin, ASSETS: assets });",
+		"}",
+		"",
+		"if (typeof Deno !== \"undefined\" && Deno && typeof Deno.serve === \"function\") {",
+		"  Deno.serve((request) => handleDenoRequest(request));",
+		"}",
+		"",
+		"export default { fetch: handleDenoRequest };",
+		"",
+	}, "\n")
+}
+
+func cloudflareWranglerConfig(originEnv, assetsNS, basePath string) string {
+	lines := []string{
+		"name = \"gosx-edge-app\"",
+		"main = \"../edge/worker.js\"",
+		"compatibility_date = \"2025-01-01\"",
+		"",
+		"[assets]",
+		"directory = \"../static\"",
+		"binding = " + strconv.Quote(assetsNS),
+		"",
+		"[vars]",
+		originEnv + " = \"\"",
+	}
+	if strings.TrimSpace(basePath) != "" {
+		lines = append(lines, "GOSX_BASE_PATH = "+strconv.Quote(strings.TrimSpace(basePath)))
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func fastlyComputeConfig(originEnv string) string {
+	return strings.Join([]string{
+		"manifest_version = 3",
+		"name = \"gosx-edge-app\"",
+		"language = \"javascript\"",
+		"",
+		"[scripts]",
+		"build = \"npx @fastly/js-compute ../edge/fastly-compute.js\"",
+		"",
+		"[local_server]",
+		"  [local_server.backends." + originEnv + "]",
+		"    url = \"http://127.0.0.1:8080\"",
+		"",
+	}, "\n")
+}
+
+func denoDeployConfig(entryFile string) string {
+	config := struct {
+		Tasks map[string]string `json:"tasks"`
+		Entry string            `json:"entry"`
+	}{
+		Tasks: map[string]string{
+			"start": "deno run --allow-net --allow-env --allow-read ../" + entryFile,
+		},
+		Entry: "../" + entryFile,
+	}
+	data, _ := json.MarshalIndent(config, "", "  ")
+	return string(data) + "\n"
 }
