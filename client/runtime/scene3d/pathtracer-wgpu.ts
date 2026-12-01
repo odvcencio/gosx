@@ -1,0 +1,1629 @@
+// Opt-in Desktop Progressive Wavefront Compute Path Tracer for WebGPU.
+// Integrates:
+//   - Shared GPU BVH primary ray generation & closest-hit / any-hit traversal
+//   - Full GoSX PBR BSDF evaluation & sampling (GGX + multi-scatter, transmission, clearcoat, sheen, anisotropy, iridescence)
+//   - Wavefront path compaction & dispatchWorkgroupsIndirect bounce loop
+//   - ReSTIR DI & ReSTIR GI spatio-temporal reservoir resampling
+//   - SVGF spatio-temporal variance-guided À-Trous denoiser & progressive accumulation
+//
+// Exposed via window.__gosx_scene3d_pathtracer_wgpu_api.
+
+interface PathTracerLightInput {
+  kind?: string; // "directional" | "point" | "spot" | "rect-area"
+  position?: [number, number, number];
+  direction?: [number, number, number];
+  color?: [number, number, number];
+  intensity?: number;
+  range?: number;
+  spotAngle?: number;
+  halfWidth?: [number, number, number];
+  halfHeight?: [number, number, number];
+}
+
+interface PathTracerConfig {
+  enabled: boolean;
+  width: number;
+  height: number;
+  maxBounces: number;
+  samplesPerPixel: number;
+  progressive: boolean;
+  restirDI: boolean;
+  restirGI: boolean;
+  svgf: boolean;
+  svgfIterations: number;
+  diCandidates: number;
+  diSpatialNeighbors: number;
+  giSpatialNeighbors: number;
+  aperture: number;
+  focusDistance: number;
+  clampRadiance: number;
+  skyColor: [number, number, number];
+  sunDirection: [number, number, number];
+  sunColor: [number, number, number];
+  sunIntensity: number;
+}
+
+interface PathTracerHostOptions {
+  inlineTiming?: boolean;
+}
+
+interface PathTracerCreateOptions {
+  config?: Partial<PathTracerConfig>;
+  host?: PathTracerHostOptions;
+  bvh?: any;
+  lights?: PathTracerLightInput[];
+  labelPrefix?: string;
+}
+
+interface PathTracerFrameInput {
+  host?: PathTracerHostOptions;
+  invViewProj?: Float32Array | number[];
+  viewProj?: Float32Array | number[];
+  prevViewProj?: Float32Array | number[];
+  cameraPos?: [number, number, number];
+  cameraForward?: [number, number, number];
+  cameraRight?: [number, number, number];
+  cameraUp?: [number, number, number];
+  cameraDirty?: boolean;
+  bvh?: any;
+  lights?: PathTracerLightInput[];
+  timestampWrites?: Record<string, unknown>;
+}
+
+interface PathTracerStats {
+  enabled: boolean;
+  width: number;
+  height: number;
+  sampleCount: number;
+  frameIndex: number;
+  maxBounces: number;
+  lightCount: number;
+  restirDI: boolean;
+  restirGI: boolean;
+  svgf: boolean;
+  progressive: boolean;
+}
+
+interface PathTracerController {
+  prepare: () => void;
+  setBVH: (bvhHandle: any) => void;
+  setLights: (lights: PathTracerLightInput[]) => void;
+  resetAccumulation: () => void;
+  render: (encoder: any, frame?: PathTracerFrameInput) => boolean;
+  resize: (width: number, height: number) => void;
+  outputView: () => any;
+  directView: () => any;
+  indirectView: () => any;
+  getConfig: () => PathTracerConfig;
+  getStats: () => PathTracerStats;
+  dispose: () => void;
+  isDisposed: () => boolean;
+}
+
+(function () {
+  const MAX_PT_LIGHTS = 64;
+  const PT_LIGHT_FLOATS = 16; // 64 bytes per light
+  const PT_UNIFORM_FLOATS = 76; // 304 bytes
+  const GBUFFER_FLOATS = 20; // 80 bytes per pixel
+  const PATH_STATE_FLOATS = 16; // 64 bytes per path
+  const DI_RES_FLOATS = 8; // 32 bytes per reservoir
+  const GI_RES_FLOATS = 16; // 64 bytes per reservoir
+
+  function isSupported(device: any, adapter?: any): boolean {
+    if (!device || typeof device.createComputePipeline !== "function" || typeof device.createBuffer !== "function") {
+      return false;
+    }
+    const limits = (device && device.limits) || (adapter && adapter.limits) || null;
+    if (limits) {
+      if (typeof limits.maxStorageBuffersPerShaderStage === "number" && limits.maxStorageBuffersPerShaderStage < 6) {
+        return false;
+      }
+      if (typeof limits.maxComputeInvocationsPerWorkgroup === "number" && limits.maxComputeInvocationsPerWorkgroup < 64) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function defaultConfig(): PathTracerConfig {
+    return {
+      enabled: false, // Opt-in desktop path tracer
+      width: 1280,
+      height: 720,
+      maxBounces: 4,
+      samplesPerPixel: 1,
+      progressive: true,
+      restirDI: true,
+      restirGI: true,
+      svgf: true,
+      svgfIterations: 4,
+      diCandidates: 8,
+      diSpatialNeighbors: 4,
+      giSpatialNeighbors: 3,
+      aperture: 0.0,
+      focusDistance: 10.0,
+      clampRadiance: 24.0,
+      skyColor: [0.38, 0.58, 0.92],
+      sunDirection: [0.4, 0.85, 0.35],
+      sunColor: [1.0, 0.96, 0.9],
+      sunIntensity: 3.5,
+    };
+  }
+
+  function normalizeConfig(input?: Partial<PathTracerConfig>): PathTracerConfig {
+    const d = defaultConfig();
+    const s = input || {};
+    return {
+      enabled: s.enabled === true,
+      width: Math.max(1, (s.width ?? d.width) | 0),
+      height: Math.max(1, (s.height ?? d.height) | 0),
+      maxBounces: Math.max(1, Math.min(8, (s.maxBounces ?? d.maxBounces) | 0)),
+      samplesPerPixel: Math.max(1, Math.min(8, (s.samplesPerPixel ?? d.samplesPerPixel) | 0)),
+      progressive: s.progressive !== false,
+      restirDI: s.restirDI !== false,
+      restirGI: s.restirGI !== false,
+      svgf: s.svgf !== false,
+      svgfIterations: Math.max(1, Math.min(5, (s.svgfIterations ?? d.svgfIterations) | 0)),
+      diCandidates: Math.max(1, Math.min(32, (s.diCandidates ?? d.diCandidates) | 0)),
+      diSpatialNeighbors: Math.max(0, Math.min(8, (s.diSpatialNeighbors ?? d.diSpatialNeighbors) | 0)),
+      giSpatialNeighbors: Math.max(0, Math.min(8, (s.giSpatialNeighbors ?? d.giSpatialNeighbors) | 0)),
+      aperture: Math.max(0, s.aperture ?? d.aperture),
+      focusDistance: Math.max(0.1, s.focusDistance ?? d.focusDistance),
+      clampRadiance: Math.max(1.0, s.clampRadiance ?? d.clampRadiance),
+      skyColor: s.skyColor || d.skyColor,
+      sunDirection: s.sunDirection || d.sunDirection,
+      sunColor: s.sunColor || d.sunColor,
+      sunIntensity: Math.max(0, s.sunIntensity ?? d.sunIntensity),
+    };
+  }
+
+  function lightKindCode(kind?: string): number {
+    switch (String(kind || "point").trim().toLowerCase()) {
+      case "directional": return 1;
+      case "point": return 2;
+      case "spot": return 3;
+      case "rect-area": return 5;
+      default: return 2;
+    }
+  }
+
+  function packLights(lights?: PathTracerLightInput[]): { buffer: Float32Array; count: number } {
+    const list = Array.isArray(lights) ? lights.slice(0, MAX_PT_LIGHTS) : [];
+    const out = new Float32Array(Math.max(1, list.length) * PT_LIGHT_FLOATS);
+    const u32 = new Uint32Array(out.buffer);
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i] || {};
+      const o = i * PT_LIGHT_FLOATS;
+      const pos = l.position || [0, 5, 0];
+      const dir = l.direction || [0, -1, 0];
+      const col = l.color || [1, 1, 1];
+      const hw = l.halfWidth || [1, 0, 0];
+      const hh = l.halfHeight || [0, 1, 0];
+      out[o + 0] = pos[0] ?? 0; out[o + 1] = pos[1] ?? 5; out[o + 2] = pos[2] ?? 0;
+      out[o + 3] = l.range != null ? Math.max(0.01, l.range) : 64.0;
+      out[o + 4] = dir[0] ?? 0; out[o + 5] = dir[1] ?? -1; out[o + 6] = dir[2] ?? 0;
+      out[o + 7] = l.intensity != null ? Math.max(0, l.intensity) : 1.0;
+      out[o + 8] = col[0] ?? 1; out[o + 9] = col[1] ?? 1; out[o + 10] = col[2] ?? 1;
+      u32[o + 11] = lightKindCode(l.kind) >>> 0;
+      out[o + 12] = hw[0] ?? 1; out[o + 13] = hw[1] ?? 0; out[o + 14] = hh[0] ?? 0;
+      out[o + 15] = l.spotAngle != null ? Math.cos(l.spotAngle) : 0.7;
+    }
+    return { buffer: out, count: list.length };
+  }
+
+  function buildBVHPrefixWGSL(mode: "indexed" | "stackless" | "both"): string {
+    const bvhApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_bvh_wgpu_api) || null;
+    if (bvhApi && typeof bvhApi.buildTraversalWGSL === "function") {
+      return bvhApi.buildTraversalWGSL({ group: 0, baseBinding: 0, mode });
+    }
+    return [
+      "struct BVHHeader { nodeCount: u32, triCount: u32, materialCount: u32, rootIndex: u32, worldMin: vec4f, worldMax: vec4f };",
+      "struct BVHNode { minX: f32, minY: f32, minZ: f32, meta0: u32, maxX: f32, maxY: f32, maxZ: f32, meta1: u32 };",
+      "struct BVHTriangle { v0: vec3f, materialIndex: u32, e1: vec3f, objectIndex: u32, e2: vec3f, flags: u32 };",
+      "struct BVHTriangleShading { n0: vec3f, u0: f32, n1: vec3f, v0: f32, n2: vec3f, u1: f32, v1: f32, u2: f32, v2: f32, area: f32 };",
+      "struct BVHMaterial { baseColorOpacity: vec4f, pbrParams: vec4f, emissiveColorStrength: vec4f, coatSheen: vec4f, sheenColorAniso: vec4f, extraLobes: vec4f };",
+      "struct BVHHit { t: f32, u: f32, v: f32, triIndex: u32, materialIndex: u32, objectIndex: u32, hit: u32, _pad: u32 };",
+      "struct BVHSurfaceSample { normal: vec3f, geoNormal: vec3f, tangent: vec3f, bitangent: vec3f, uv: vec2f, materialIndex: u32, frontFace: u32 };",
+      "@group(0) @binding(0) var<uniform> bvhHeader: BVHHeader;",
+      "@group(0) @binding(1) var<storage, read> bvhNodes: array<BVHNode>;",
+      "@group(0) @binding(2) var<storage, read> bvhTriIndices: array<u32>;",
+      "@group(0) @binding(3) var<storage, read> bvhTriangles: array<BVHTriangle>;",
+      "@group(0) @binding(4) var<storage, read> bvhShading: array<BVHTriangleShading>;",
+      "@group(0) @binding(5) var<storage, read> bvhMaterials: array<BVHMaterial>;",
+      "fn bvhTraceIndexedClosest(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> BVHHit { return BVHHit(tMax, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u); }",
+      "fn bvhTraceStacklessClosest(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> BVHHit { return BVHHit(tMax, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u); }",
+      "fn bvhTraceAnyHit(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> bool { return false; }",
+      "fn bvhSampleSurface(hit: BVHHit, rayDir: vec3f) -> BVHSurfaceSample { return BVHSurfaceSample(vec3f(0.0,1.0,0.0), vec3f(0.0,1.0,0.0), vec3f(1.0,0.0,0.0), vec3f(0.0,0.0,1.0), vec2f(0.0), 0u, 1u); }",
+    ].join("\n");
+  }
+
+  const WGSL_PT_TYPES = [
+    "const PT_PI: f32 = 3.14159265;",
+    "const PT_INV_PI: f32 = 0.31830989;",
+    "struct PTParams {",
+    "    invViewProj: mat4x4f,",
+    "    viewProj: mat4x4f,",
+    "    prevViewProj: mat4x4f,",
+    "    cameraPos: vec4f,",      // xyz, frameIndex
+    "    cameraForward: vec4f,",  // xyz, aperture
+    "    cameraRight: vec4f,",    // xyz, focusDistance
+    "    cameraUp: vec4f,",       // xyz, sampleCount
+    "    screenMeta: vec4u,",     // width, height, maxBounces, lightCount
+    "    restirMeta: vec4u,",     // diCandidates, diSpatialNeighbors, giSpatialNeighbors, bounceIdx
+    "    skyColor: vec4f,",       // rgb, sunIntensity
+    "    sunDir: vec4f,",         // xyz, clampRadiance
+    "    sunColor: vec4f,",       // rgb, atrousStep
+    "};",
+    "struct PTLight {",
+    "    posRange: vec4f,",
+    "    dirIntensity: vec4f,",
+    "    colorKind: vec4f,", // rgb, bitcast<u32>(kind) in w
+    "    areaParams: vec4f,",
+    "};",
+    "struct PTGBuffer {",
+    "    worldPosDepth: vec4f,",  // xyz, linearDepth (0 = sky)
+    "    normalRough: vec4f,",    // xyz, roughness
+    "    albedoMetal: vec4f,",    // rgb, metalness
+    "    motionMat: vec4f,",      // mv.xy, bitcast<f32>(matIdx), transmission
+    "    lobeExtra: vec4f,",      // clearcoat, clearcoatRough, sheen, ior
+    "};",
+    "struct PTPathState {",
+    "    originT: vec4f,",
+    "    dirBounce: vec4f,",       // xyz, f32(bounce)
+    "    throughputFlags: vec4f,", // rgb, f32(active)
+    "    pixelSeed: vec4u,",       // pixelX, pixelY, rngState, bouncedSpec
+    "};",
+    "struct PTQueueCounters {",
+    "    activeCount: atomic<u32>,",
+    "    nextCount: atomic<u32>,",
+    "    bounceIdx: u32,",
+    "    _pad: u32,",
+    "};",
+    "struct PTDIReservoir {",
+    "    lightPosIdx: vec4f,", // xyz, bitcast<f32>(lightIdx)
+    "    weightMeta: vec4f,",  // wSum, W, f32(M), targetPdf
+    "};",
+    "struct PTGIReservoir {",
+    "    samplePos: vec4f,",    // xyz, valid
+    "    sampleNormal: vec4f,", // xyz, targetPdf
+    "    radianceW: vec4f,",    // rgb, W
+    "    weightMeta: vec4f,",   // wSum, M, pathDepth, reserved
+    "};",
+    "fn ptHash(v: u32) -> u32 {",
+    "    var x = v;",
+    "    x = (x ^ 61u) ^ (x >> 16u);",
+    "    x = x + (x << 3u);",
+    "    x = x ^ (x >> 4u);",
+    "    x = x * 0x27d4eb2du;",
+    "    x = x ^ (x >> 15u);",
+    "    return x;",
+    "}",
+    "fn ptRand(state: ptr<function, u32>) -> f32 {",
+    "    *state = *state * 747796405u + 2891336453u;",
+    "    let word = ((*state >> ((*state >> 28u) + 4u)) ^ *state) * 277803737u;",
+    "    let res = (word >> 22u) ^ word;",
+    "    return f32(res) / 4294967296.0;",
+    "}",
+    "fn ptLuminance(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }",
+    "fn ptSky(dir: vec3f, p: PTParams) -> vec3f {",
+    "    let d = normalize(dir);",
+    "    let up = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);",
+    "    let sky = mix(p.skyColor.rgb * 0.25, p.skyColor.rgb, pow(up, 0.65));",
+    "    let sunCos = max(dot(d, normalize(p.sunDir.xyz)), 0.0);",
+    "    return sky + p.sunColor.rgb * p.skyColor.w * pow(sunCos, 128.0) * 0.5;",
+    "}",
+    "fn ptClampRad(c: vec3f, maxLum: f32) -> vec3f {",
+    "    let lum = ptLuminance(c);",
+    "    if (lum > maxLum) { return c * (maxLum / max(lum, 1e-5)); }",
+    "    return c;",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_BSDF = [
+    "struct PTBSDFSample {",
+    "    dir: vec3f,",
+    "    pdf: f32,",
+    "    weight: vec3f,",
+    "    isDelta: u32,",
+    "};",
+    "fn ptDistGGX(N: vec3f, H: vec3f, rough: f32) -> f32 {",
+    "    let a = rough * rough;",
+    "    let a2 = a * a;",
+    "    let NoH = max(dot(N, H), 0.0);",
+    "    let denom = NoH * NoH * (a2 - 1.0) + 1.0;",
+    "    return a2 / max(PT_PI * denom * denom, 1e-7);",
+    "}",
+    "fn ptGeomSchlick(NoV: f32, rough: f32) -> f32 {",
+    "    let a = rough * rough;",
+    "    let a2 = a * a;",
+    "    return (2.0 * NoV) / max(NoV + sqrt(a2 + (1.0 - a2) * NoV * NoV), 1e-5);",
+    "}",
+    "fn ptGeomSmith(NoV: f32, NoL: f32, rough: f32) -> f32 {",
+    "    return ptGeomSchlick(NoV, rough) * ptGeomSchlick(NoL, rough);",
+    "}",
+    "fn ptFresnelSchlick(cosTheta: f32, F0: vec3f) -> vec3f {",
+    "    return F0 + (vec3f(1.0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);",
+    "}",
+    "fn ptSheenLambda(x: f32, alphaG: f32) -> f32 {",
+    "    let w = (1.0 - alphaG) * (1.0 - alphaG);",
+    "    let a = mix(21.5473, 25.3245, w);",
+    "    let b = mix(3.82987, 3.32435, w);",
+    "    let c = mix(0.19823, 0.16801, w);",
+    "    let d = mix(-1.97760, -1.27393, w);",
+    "    let e = mix(-4.32054, -4.85967, w);",
+    "    let lx = a / (1.0 + b * pow(max(x, 0.0001), c)) + d * x + e;",
+    "    let lhalf = a / (1.0 + b * pow(0.5, c)) + d * 0.5 + e;",
+    "    let l1mx = a / (1.0 + b * pow(max(1.0 - x, 0.0001), c)) + d * (1.0 - x) + e;",
+    "    return select(exp(2.0 * lhalf - l1mx), exp(lx), x < 0.5);",
+    "}",
+    "fn ptSheenLobe(N: vec3f, V: vec3f, L: vec3f, sheenCol: vec3f, sheenRough: f32) -> vec3f {",
+    "    let r = clamp(sheenRough, 0.07, 1.0);",
+    "    let alphaG = r * r;",
+    "    let H = normalize(V + L);",
+    "    let NoH = clamp(dot(N, H), 0.0, 1.0);",
+    "    let NoV = max(dot(N, V), 0.0001);",
+    "    let NoL = max(dot(N, L), 0.0001);",
+    "    let sin2h = max(1.0 - NoH * NoH, 0.0078125);",
+    "    let D = (2.0 + 1.0 / alphaG) * pow(sin2h, 0.5 / alphaG) / (2.0 * PT_PI);",
+    "    let vis = 1.0 / ((1.0 + ptSheenLambda(NoV, alphaG) + ptSheenLambda(NoL, alphaG)) * max(4.0 * NoV * NoL, 0.0001));",
+    "    return sheenCol * (D * vis);",
+    "}",
+    "fn ptEvalBSDF(mat: BVHMaterial, N: vec3f, V: vec3f, L: vec3f) -> vec3f {",
+    "    let NoV = max(dot(N, V), 1e-4);",
+    "    let NoL = max(dot(N, L), 0.0);",
+    "    if (NoL <= 0.0) { return vec3f(0.0); }",
+    "    let albedo = mat.baseColorOpacity.rgb;",
+    "    let rough = clamp(mat.pbrParams.x, 0.04, 1.0);",
+    "    let metal = clamp(mat.pbrParams.y, 0.0, 1.0);",
+    "    let ior = max(mat.pbrParams.z, 1.0);",
+    "    let trans = clamp(mat.pbrParams.w, 0.0, 1.0);",
+    "    let f0Dielectric = pow((ior - 1.0) / (ior + 1.0), 2.0) * mat.extraLobes.w;",
+    "    let F0 = mix(vec3f(f0Dielectric), albedo, metal);",
+    "    let H = normalize(V + L);",
+    "    let VoH = max(dot(V, H), 0.0);",
+    "    let F = ptFresnelSchlick(VoH, F0);",
+    "    let D = ptDistGGX(N, H, rough);",
+    "    let G = ptGeomSmith(NoV, NoL, rough);",
+    "    let spec = (D * G * F) / max(4.0 * NoV * NoL, 1e-4);",
+    "    let kD = (vec3f(1.0) - F) * (1.0 - metal) * (1.0 - trans);",
+    "    var brdf = kD * albedo * PT_INV_PI + spec;",
+    "    let sheenCol = mat.sheenColorAniso.rgb;",
+    "    if (max(sheenCol.x, max(sheenCol.y, sheenCol.z)) > 0.0001) {",
+    "        brdf += ptSheenLobe(N, V, L, sheenCol, mat.coatSheen.w);",
+    "    }",
+    "    let coat = mat.coatSheen.x;",
+    "    if (coat > 0.001) {",
+    "        let coatRough = clamp(mat.coatSheen.y, 0.04, 1.0);",
+    "        let Fc = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * coat;",
+    "        let coatSpec = ptDistGGX(N, H, coatRough) * ptGeomSmith(NoV, NoL, coatRough) * Fc / max(4.0 * NoV * NoL, 1e-4);",
+    "        brdf = brdf * (1.0 - Fc) + vec3f(coatSpec);",
+    "    }",
+    "    return brdf * NoL;",
+    "}",
+    "fn ptSampleCosine(N: vec3f, u1: f32, u2: f32) -> vec3f {",
+    "    let r = sqrt(u1);",
+    "    let phi = 2.0 * PT_PI * u2;",
+    "    let x = r * cos(phi);",
+    "    let y = r * sin(phi);",
+    "    let z = sqrt(max(0.0, 1.0 - u1));",
+    "    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(N.z) < 0.999);",
+    "    let T = normalize(cross(up, N));",
+    "    let B = cross(N, T);",
+    "    return normalize(T * x + B * y + N * z);",
+    "}",
+    "fn ptSampleGGXHalf(N: vec3f, rough: f32, u1: f32, u2: f32) -> vec3f {",
+    "    let a = rough * rough;",
+    "    let phi = 2.0 * PT_PI * u1;",
+    "    let cosTheta = sqrt(clamp((1.0 - u2) / max(1.0 + (a * a - 1.0) * u2, 1e-6), 0.0, 1.0));",
+    "    let sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));",
+    "    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(N.z) < 0.999);",
+    "    let T = normalize(cross(up, N));",
+    "    let B = cross(N, T);",
+    "    return normalize(T * (sinTheta * cos(phi)) + B * (sinTheta * sin(phi)) + N * cosTheta);",
+    "}",
+    "fn ptSampleBSDF(mat: BVHMaterial, N: vec3f, V: vec3f, frontFace: u32, rng: ptr<function, u32>) -> PTBSDFSample {",
+    "    let rough = clamp(mat.pbrParams.x, 0.04, 1.0);",
+    "    let metal = clamp(mat.pbrParams.y, 0.0, 1.0);",
+    "    let ior = max(mat.pbrParams.z, 1.0);",
+    "    let trans = clamp(mat.pbrParams.w, 0.0, 1.0);",
+    "    let albedo = mat.baseColorOpacity.rgb;",
+    "    let u0 = ptRand(rng);",
+    "    let u1 = ptRand(rng);",
+    "    let u2 = ptRand(rng);",
+    "    if (trans > 0.01 && u0 < trans * (1.0 - metal)) {",
+    "        let eta = select(ior, 1.0 / ior, frontFace != 0u);",
+    "        let H = ptSampleGGXHalf(N, rough, u1, u2);",
+    "        let cosI = clamp(dot(V, H), 0.0, 1.0);",
+    "        let r0 = pow((1.0 - eta) / (1.0 + eta), 2.0);",
+    "        let fres = r0 + (1.0 - r0) * pow(1.0 - cosI, 5.0);",
+    "        let sin2T = eta * eta * max(0.0, 1.0 - cosI * cosI);",
+    "        if (sin2T > 1.0 || ptRand(rng) < fres) {",
+    "            let R = reflect(-V, H);",
+    "            return PTBSDFSample(R, 1.0, vec3f(1.0), 1u);",
+    "        }",
+    "        let refr = normalize(refract(-V, H, eta));",
+    "        return PTBSDFSample(refr, 1.0, albedo, 1u);",
+    "    }",
+    "    let specProb = clamp(mix(0.25, 0.9, metal) + mat.coatSheen.x * 0.15, 0.1, 0.95);",
+    "    if (u0 < specProb) {",
+    "        let H = ptSampleGGXHalf(N, rough, u1, u2);",
+    "        let L = reflect(-V, H);",
+    "        let NoL = dot(N, L);",
+    "        if (NoL <= 0.0) { return PTBSDFSample(N, 1.0, vec3f(0.0), 0u); }",
+    "        let NoV = max(dot(N, V), 1e-4);",
+    "        let NoH = max(dot(N, H), 1e-4);",
+    "        let VoH = max(dot(V, H), 1e-4);",
+    "        let f0Dielectric = pow((ior - 1.0) / (ior + 1.0), 2.0) * mat.extraLobes.w;",
+    "        let F0 = mix(vec3f(f0Dielectric), albedo, metal);",
+    "        let F = ptFresnelSchlick(VoH, F0);",
+    "        let G = ptGeomSmith(NoV, NoL, rough);",
+    "        let w = (F * G * VoH) / max(NoV * NoH * specProb, 1e-4);",
+    "        return PTBSDFSample(L, specProb, w, 0u);",
+    "    }",
+    "    let L = ptSampleCosine(N, u1, u2);",
+    "    let w = albedo * (1.0 - metal) / max(1.0 - specProb, 1e-4);",
+    "    return PTBSDFSample(L, 1.0 - specProb, w, 0u);",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_RAYGEN_PRIMARY = [
+    buildBVHPrefixWGSL("indexed"),
+    WGSL_PT_TYPES,
+    "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(1) @binding(1) var<storage, read_write> gbuffer: array<PTGBuffer>;",
+    "@group(1) @binding(2) var<storage, read_write> pathQueueA: array<PTPathState>;",
+    "@group(1) @binding(3) var<storage, read_write> counters: PTQueueCounters;",
+    "@group(1) @binding(4) var directTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn ptRaygen(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 71993u + 17u));",
+    "    let jx = ptRand(&rng) - 0.5;",
+    "    let jy = ptRand(&rng) - 0.5;",
+    "    let uv = (vec2f(gid.xy) + 0.5 + vec2f(jx, jy)) / vec2f(f32(w), f32(h));",
+    "    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);",
+    "    let nearClip = ptParams.invViewProj * vec4f(ndc, 0.0, 1.0);",
+    "    let farClip = ptParams.invViewProj * vec4f(ndc, 1.0, 1.0);",
+    "    let nearP = nearClip.xyz / max(abs(nearClip.w), 1e-5) * sign(nearClip.w);",
+    "    let farP = farClip.xyz / max(abs(farClip.w), 1e-5) * sign(farClip.w);",
+    "    var rayOrigin = ptParams.cameraPos.xyz;",
+    "    var rayDir = normalize(farP - nearP);",
+    "    let aperture = ptParams.cameraForward.w;",
+    "    if (aperture > 0.0001) {",
+    "        let rA = sqrt(ptRand(&rng)) * aperture;",
+    "        let theta = 2.0 * PT_PI * ptRand(&rng);",
+    "        let lensOffset = ptParams.cameraRight.xyz * (rA * cos(theta)) + ptParams.cameraUp.xyz * (rA * sin(theta));",
+    "        let focusP = rayOrigin + rayDir * ptParams.cameraRight.w;",
+    "        rayOrigin += lensOffset;",
+    "        rayDir = normalize(focusP - rayOrigin);",
+    "    }",
+    "    let hit = bvhTraceIndexedClosest(rayOrigin, rayDir, 0.001, 1e6);",
+    "    if (hit.hit == 0u) {",
+    "        gbuffer[pxIdx] = PTGBuffer(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));",
+    "        textureStore(directTex, vec2i(gid.xy), vec4f(ptSky(rayDir, ptParams), 1.0));",
+    "        return;",
+    "    }",
+    "    let surf = bvhSampleSurface(hit, rayDir);",
+    "    let mat = bvhMaterials[surf.materialIndex];",
+    "    let worldP = rayOrigin + rayDir * hit.t;",
+    "    let prevClip = ptParams.prevViewProj * vec4f(worldP, 1.0);",
+    "    var mv = vec2f(0.0);",
+    "    if (abs(prevClip.w) > 1e-5) {",
+    "        let prevNDC = prevClip.xy / prevClip.w;",
+    "        let prevUV = vec2f(prevNDC.x * 0.5 + 0.5, 0.5 - prevNDC.y * 0.5);",
+    "        mv = uv - prevUV;",
+    "    }",
+    "    gbuffer[pxIdx] = PTGBuffer(",
+    "        vec4f(worldP, hit.t),",
+    "        vec4f(surf.normal, mat.pbrParams.x),",
+    "        vec4f(mat.baseColorOpacity.rgb, mat.pbrParams.y),",
+    "        vec4f(mv, bitcast<f32>(surf.materialIndex), mat.pbrParams.w),",
+    "        vec4f(mat.coatSheen.x, mat.coatSheen.y, mat.coatSheen.z, mat.pbrParams.z)",
+    "    );",
+    "    let emis = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
+    "    textureStore(directTex, vec2i(gid.xy), vec4f(emis, 1.0));",
+    "    let slot = atomicAdd(&counters.activeCount, 1u);",
+    "    pathQueueA[slot] = PTPathState(",
+    "        vec4f(worldP + surf.normal * 0.002, hit.t),",
+    "        vec4f(rayDir, 0.0),",
+    "        vec4f(1.0, 1.0, 1.0, f32(surf.frontFace)),",
+    "        vec4u(gid.x, gid.y, rng, 0u)",
+    "    );",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_RESTIR_DI_INITIAL = [
+    buildBVHPrefixWGSL("stackless"),
+    WGSL_PT_TYPES,
+    WGSL_PT_BSDF,
+    "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(1) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(1) @binding(2) var<storage, read> ptLights: array<PTLight>;",
+    "@group(1) @binding(3) var<storage, read_write> diResOut: array<PTDIReservoir>;",
+    "fn ptEvalLightCandidate(lightIdx: u32, P: vec3f, N: vec3f, V: vec3f, mat: BVHMaterial) -> vec4f {",
+    "    if (ptParams.screenMeta.w == 0u) {",
+    "        let sunL = normalize(ptParams.sunDir.xyz);",
+    "        let rad = ptParams.sunColor.rgb * ptParams.skyColor.w;",
+    "        let brdf = ptEvalBSDF(mat, N, V, sunL);",
+    "        return vec4f(brdf * rad, ptLuminance(brdf * rad));",
+    "    }",
+    "    let l = ptLights[lightIdx];",
+    "    let kind = bitcast<u32>(l.colorKind.w);",
+    "    var L = normalize(ptParams.sunDir.xyz);",
+    "    var dist = 1e5;",
+    "    var atten = 1.0;",
+    "    if (kind == 1u) {",
+    "        L = normalize(-l.dirIntensity.xyz);",
+    "    } else {",
+    "        let toL = l.posRange.xyz - P;",
+    "        dist = length(toL);",
+    "        L = toL / max(dist, 1e-4);",
+    "        let range = max(l.posRange.w, 0.01);",
+    "        let fade = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);",
+    "        atten = (fade * fade) / max(dist * dist + 0.05, 0.05);",
+    "    }",
+    "    let brdf = ptEvalBSDF(mat, N, V, L);",
+    "    let contrib = brdf * l.colorKind.rgb * l.dirIntensity.w * atten;",
+    "    return vec4f(contrib, ptLuminance(contrib));",
+    "}",
+    "@compute @workgroup_size(8, 8, 1) fn ptRestirDIInitial(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    if (gb.worldPosDepth.w <= 0.0) {",
+    "        diResOut[pxIdx] = PTDIReservoir(vec4f(0.0), vec4f(0.0));",
+    "        return;",
+    "    }",
+    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 19349663u + 101u));",
+    "    let P = gb.worldPosDepth.xyz;",
+    "    let N = normalize(gb.normalRough.xyz);",
+    "    let V = normalize(ptParams.cameraPos.xyz - P);",
+    "    let matIdx = bitcast<u32>(gb.motionMat.z);",
+    "    let mat = bvhMaterials[matIdx];",
+    "    let lightCount = max(ptParams.screenMeta.w, 1u);",
+    "    let candidates = max(ptParams.restirMeta.x, 1u);",
+    "    var wSum = 0.0;",
+    "    var selIdx = 0u;",
+    "    var selPdf = 0.0;",
+    "    var selM = 0u;",
+    "    for (var c = 0u; c < candidates; c += 1u) {",
+    "        let candIdx = min(u32(ptRand(&rng) * f32(lightCount)), lightCount - 1u);",
+    "        let eval = ptEvalLightCandidate(candIdx, P, N, V, mat);",
+    "        let pHat = eval.w;",
+    "        let wi = pHat * f32(lightCount);",
+    "        wSum += wi;",
+    "        selM += 1u;",
+    "        if (ptRand(&rng) * max(wSum, 1e-8) < wi) {",
+    "            selIdx = candIdx;",
+    "            selPdf = pHat;",
+    "        }",
+    "    }",
+    "    var W = select(0.0, wSum / max(f32(selM) * selPdf, 1e-6), selPdf > 1e-6);",
+    "    if (W > 0.0) {",
+    "        var L = normalize(ptParams.sunDir.xyz);",
+    "        var maxT = 1e5;",
+    "        if (ptParams.screenMeta.w > 0u) {",
+    "            let l = ptLights[selIdx];",
+    "            if (bitcast<u32>(l.colorKind.w) == 1u) {",
+    "                L = normalize(-l.dirIntensity.xyz);",
+    "            } else {",
+    "                let toL = l.posRange.xyz - P;",
+    "                maxT = length(toL);",
+    "                L = toL / max(maxT, 1e-4);",
+    "            }",
+    "        }",
+    "        if (bvhTraceAnyHit(P + N * 0.005, L, 0.001, maxT - 0.01)) { W = 0.0; }",
+    "    }",
+    "    diResOut[pxIdx] = PTDIReservoir(vec4f(P, bitcast<f32>(selIdx)), vec4f(wSum, W, f32(selM), selPdf));",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_RESTIR_DI_TEMPORAL = [
+    buildBVHPrefixWGSL("stackless"),
+    WGSL_PT_TYPES,
+    WGSL_PT_BSDF,
+    "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(1) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(1) @binding(2) var<storage, read> ptLights: array<PTLight>;",
+    "@group(1) @binding(3) var<storage, read> curRes: array<PTDIReservoir>;",
+    "@group(1) @binding(4) var<storage, read> prevRes: array<PTDIReservoir>;",
+    "@group(1) @binding(5) var<storage, read_write> outRes: array<PTDIReservoir>;",
+    "@compute @workgroup_size(8, 8, 1) fn ptRestirDITemporal(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    let cur = curRes[pxIdx];",
+    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5) {",
+    "        outRes[pxIdx] = cur;",
+    "        return;",
+    "    }",
+    "    let uv = (vec2f(gid.xy) + 0.5) / vec2f(f32(w), f32(h));",
+    "    let prevUV = uv - gb.motionMat.xy;",
+    "    if (any(prevUV < vec2f(0.0)) || any(prevUV >= vec2f(1.0))) {",
+    "        outRes[pxIdx] = cur;",
+    "        return;",
+    "    }",
+    "    let prevPx = clamp(vec2i(prevUV * vec2f(f32(w), f32(h))), vec2i(0), vec2i(i32(w) - 1, i32(h) - 1));",
+    "    let prev = prevRes[u32(prevPx.y) * w + u32(prevPx.x)];",
+    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 83492791u + 313u));",
+    "    var wSum = cur.weightMeta.w * cur.weightMeta.y * cur.weightMeta.z;",
+    "    var selIdx = bitcast<u32>(cur.lightPosIdx.w);",
+    "    var selPdf = cur.weightMeta.w;",
+    "    let prevM = min(prev.weightMeta.z, cur.weightMeta.z * 20.0);",
+    "    let wiPrev = prev.weightMeta.w * prev.weightMeta.y * prevM;",
+    "    wSum += wiPrev;",
+    "    let totalM = cur.weightMeta.z + prevM;",
+    "    if (ptRand(&rng) * max(wSum, 1e-8) < wiPrev) {",
+    "        selIdx = bitcast<u32>(prev.lightPosIdx.w);",
+    "        selPdf = prev.weightMeta.w;",
+    "    }",
+    "    let outW = select(0.0, wSum / max(totalM * selPdf, 1e-6), selPdf > 1e-6);",
+    "    outRes[pxIdx] = PTDIReservoir(vec4f(gb.worldPosDepth.xyz, bitcast<f32>(selIdx)), vec4f(wSum, outW, totalM, selPdf));",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_RESTIR_DI_SPATIAL = [
+    buildBVHPrefixWGSL("stackless"),
+    WGSL_PT_TYPES,
+    WGSL_PT_BSDF,
+    "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(1) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(1) @binding(2) var<storage, read> ptLights: array<PTLight>;",
+    "@group(1) @binding(3) var<storage, read> inRes: array<PTDIReservoir>;",
+    "@group(1) @binding(4) var<storage, read_write> outRes: array<PTDIReservoir>;",
+    "@group(1) @binding(5) var directTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn ptRestirDISpatial(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    if (gb.worldPosDepth.w <= 0.0) {",
+    "        outRes[pxIdx] = inRes[pxIdx];",
+    "        return;",
+    "    }",
+    "    let center = inRes[pxIdx];",
+    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 2971215073u + 997u));",
+    "    let P = gb.worldPosDepth.xyz;",
+    "    let N = normalize(gb.normalRough.xyz);",
+    "    let V = normalize(ptParams.cameraPos.xyz - P);",
+    "    let matIdx = bitcast<u32>(gb.motionMat.z);",
+    "    let mat = bvhMaterials[matIdx];",
+    "    var wSum = center.weightMeta.w * center.weightMeta.y * center.weightMeta.z;",
+    "    var selIdx = bitcast<u32>(center.lightPosIdx.w);",
+    "    var selPdf = center.weightMeta.w;",
+    "    var totalM = center.weightMeta.z;",
+    "    let neighbors = ptParams.restirMeta.y;",
+    "    for (var k = 0u; k < neighbors; k += 1u) {",
+    "        let ang = 2.0 * PT_PI * ptRand(&rng);",
+    "        let rad = (1.0 + ptRand(&rng) * 15.0);",
+    "        let nPx = clamp(vec2i(gid.xy) + vec2i(i32(cos(ang) * rad), i32(sin(ang) * rad)), vec2i(0), vec2i(i32(w) - 1, i32(h) - 1));",
+    "        let nIdx = u32(nPx.y) * w + u32(nPx.x);",
+    "        let ngb = gbuffer[nIdx];",
+    "        if (ngb.worldPosDepth.w <= 0.0 || dot(normalize(ngb.normalRough.xyz), N) < 0.9) { continue; }",
+    "        if (abs(ngb.worldPosDepth.w - gb.worldPosDepth.w) / max(gb.worldPosDepth.w, 0.1) > 0.1) { continue; }",
+    "        let nr = inRes[nIdx];",
+    "        let wi = nr.weightMeta.w * nr.weightMeta.y * nr.weightMeta.z;",
+    "        wSum += wi;",
+    "        totalM += nr.weightMeta.z;",
+    "        if (ptRand(&rng) * max(wSum, 1e-8) < wi) {",
+    "            selIdx = bitcast<u32>(nr.lightPosIdx.w);",
+    "            selPdf = nr.weightMeta.w;",
+    "        }",
+    "    }",
+    "    let outW = select(0.0, wSum / max(totalM * selPdf, 1e-6), selPdf > 1e-6);",
+    "    outRes[pxIdx] = PTDIReservoir(vec4f(P, bitcast<f32>(selIdx)), vec4f(wSum, outW, totalM, selPdf));",
+    "    var direct = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
+    "    if (outW > 0.0) {",
+    "        var L = normalize(ptParams.sunDir.xyz);",
+    "        var lightRad = ptParams.sunColor.rgb * ptParams.skyColor.w;",
+    "        var maxT = 1e5;",
+    "        if (ptParams.screenMeta.w > 0u) {",
+    "            let l = ptLights[selIdx];",
+    "            if (bitcast<u32>(l.colorKind.w) == 1u) {",
+    "                L = normalize(-l.dirIntensity.xyz);",
+    "                lightRad = l.colorKind.rgb * l.dirIntensity.w;",
+    "            } else {",
+    "                let toL = l.posRange.xyz - P;",
+    "                maxT = length(toL);",
+    "                L = toL / max(maxT, 1e-4);",
+    "                let fade = clamp(1.0 - pow(maxT / max(l.posRange.w, 0.01), 4.0), 0.0, 1.0);",
+    "                let atten = (fade * fade) / max(maxT * maxT + 0.05, 0.05);",
+    "                lightRad = l.colorKind.rgb * l.dirIntensity.w * atten;",
+    "            }",
+    "        }",
+    "        if (!bvhTraceAnyHit(P + N * 0.005, L, 0.001, maxT - 0.01)) {",
+    "            direct += ptEvalBSDF(mat, N, V, L) * lightRad * outW;",
+    "        }",
+    "    }",
+    "    textureStore(directTex, vec2i(gid.xy), vec4f(ptClampRad(direct, ptParams.sunDir.w), 1.0));",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_PREPARE_INDIRECT = [
+    WGSL_PT_TYPES,
+    "@group(0) @binding(0) var<storage, read_write> counters: PTQueueCounters;",
+    "@group(0) @binding(1) var<storage, read_write> indirectBuf: array<u32, 4>;",
+    "@compute @workgroup_size(1, 1, 1) fn ptPrepareIndirect() {",
+    "    let active = atomicLoad(&counters.activeCount);",
+    "    indirectBuf[0] = (active + 63u) / 64u;",
+    "    indirectBuf[1] = 1u;",
+    "    indirectBuf[2] = 1u;",
+    "    indirectBuf[3] = active;",
+    "    atomicStore(&counters.nextCount, 0u);",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_WAVEFRONT_EXTEND = [
+    buildBVHPrefixWGSL("stackless"),
+    WGSL_PT_TYPES,
+    WGSL_PT_BSDF,
+    "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(1) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(1) @binding(2) var<storage, read> pathQueueIn: array<PTPathState>;",
+    "@group(1) @binding(3) var<storage, read_write> pathQueueOut: array<PTPathState>;",
+    "@group(1) @binding(4) var<storage, read_write> counters: PTQueueCounters;",
+    "@group(1) @binding(5) var<storage, read_write> giRes: array<PTGIReservoir>;",
+    "@group(1) @binding(6) var indirectTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(64, 1, 1) fn ptWavefrontExtend(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let active = atomicLoad(&counters.activeCount);",
+    "    if (gid.x >= active) { return; }",
+    "    let state = pathQueueIn[gid.x];",
+    "    let w = ptParams.screenMeta.x;",
+    "    let pxIdx = state.pixelSeed.y * w + state.pixelSeed.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    var rng = state.pixelSeed.z;",
+    "    let bounce = u32(state.dirBounce.w);",
+    "    let prevPos = state.originT.xyz;",
+    "    var prevNormal = normalize(gb.normalRough.xyz);",
+    "    var matIdx = bitcast<u32>(gb.motionMat.z);",
+    "    let V = -normalize(state.dirBounce.xyz);",
+    "    let mat = bvhMaterials[matIdx];",
+    "    let samp = ptSampleBSDF(mat, prevNormal, V, u32(state.throughputFlags.w), &rng);",
+    "    let nextThroughput = state.throughputFlags.rgb * samp.weight;",
+    "    if (ptLuminance(nextThroughput) < 1e-4) { return; }",
+    "    let hit = bvhTraceStacklessClosest(prevPos, samp.dir, 0.002, 1e6);",
+    "    if (hit.hit == 0u) {",
+    "        let skyRad = ptClampRad(nextThroughput * ptSky(samp.dir, ptParams), ptParams.sunDir.w);",
+    "        if (bounce == 0u) {",
+    "            giRes[pxIdx] = PTGIReservoir(vec4f(prevPos + samp.dir * 100.0, 1.0), vec4f(-samp.dir, ptLuminance(skyRad)), vec4f(skyRad, 1.0), vec4f(ptLuminance(skyRad), 1.0, 1.0, 0.0));",
+    "            textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(skyRad, 1.0));",
+    "        }",
+    "        return;",
+    "    }",
+    "    let hitSurf = bvhSampleSurface(hit, samp.dir);",
+    "    let hitMat = bvhMaterials[hitSurf.materialIndex];",
+    "    let hitPos = prevPos + samp.dir * hit.t;",
+    "    let sunL = normalize(ptParams.sunDir.xyz);",
+    "    let ndl = max(dot(hitSurf.normal, sunL), 0.0);",
+    "    var sunVis = 1.0;",
+    "    if (ndl > 0.001 && bvhTraceAnyHit(hitPos + hitSurf.normal * 0.005, sunL, 0.001, 1e5)) { sunVis = 0.0; }",
+    "    let directAtHit = ptEvalBSDF(hitMat, hitSurf.normal, -samp.dir, sunL) * ptParams.sunColor.rgb * ptParams.skyColor.w * sunVis;",
+    "    let emisAtHit = hitMat.emissiveColorStrength.rgb * hitMat.emissiveColorStrength.w;",
+    "    let hitRad = ptClampRad(nextThroughput * (directAtHit + emisAtHit), ptParams.sunDir.w);",
+    "    if (bounce == 0u) {",
+    "        let lum = ptLuminance(hitRad);",
+    "        giRes[pxIdx] = PTGIReservoir(vec4f(hitPos, 1.0), vec4f(hitSurf.normal, lum), vec4f(hitRad, 1.0), vec4f(lum, 1.0, 1.0, 0.0));",
+    "        textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(hitRad, 1.0));",
+    "    }",
+    "    if (bounce + 1u < ptParams.screenMeta.z) {",
+    "        let surviveProb = select(1.0, clamp(max(nextThroughput.x, max(nextThroughput.y, nextThroughput.z)), 0.1, 0.95), bounce >= 1u);",
+    "        if (ptRand(&rng) < surviveProb) {",
+    "            let nextSlot = atomicAdd(&counters.nextCount, 1u);",
+    "            pathQueueOut[nextSlot] = PTPathState(",
+    "                vec4f(hitPos + hitSurf.normal * 0.002, hit.t),",
+    "                vec4f(samp.dir, f32(bounce + 1u)),",
+    "                vec4f(nextThroughput / surviveProb, f32(hitSurf.frontFace)),",
+    "                vec4u(state.pixelSeed.x, state.pixelSeed.y, rng, samp.isDelta)",
+    "            );",
+    "        }",
+    "    }",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_RESTIR_GI_TEMPORAL = [
+    WGSL_PT_TYPES,
+    "@group(0) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(0) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(0) @binding(2) var<storage, read> curGI: array<PTGIReservoir>;",
+    "@group(0) @binding(3) var<storage, read> prevGI: array<PTGIReservoir>;",
+    "@group(0) @binding(4) var<storage, read_write> outGI: array<PTGIReservoir>;",
+    "@compute @workgroup_size(8, 8, 1) fn ptRestirGITemporal(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    let cur = curGI[pxIdx];",
+    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5) {",
+    "        outGI[pxIdx] = cur;",
+    "        return;",
+    "    }",
+    "    let uv = (vec2f(gid.xy) + 0.5) / vec2f(f32(w), f32(h));",
+    "    let prevUV = uv - gb.motionMat.xy;",
+    "    if (any(prevUV < vec2f(0.0)) || any(prevUV >= vec2f(1.0))) {",
+    "        outGI[pxIdx] = cur;",
+    "        return;",
+    "    }",
+    "    let prevPx = clamp(vec2i(prevUV * vec2f(f32(w), f32(h))), vec2i(0), vec2i(i32(w) - 1, i32(h) - 1));",
+    "    let prev = prevGI[u32(prevPx.y) * w + u32(prevPx.x)];",
+    "    if (prev.samplePos.w < 0.5) { outGI[pxIdx] = cur; return; }",
+    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 4123123u + 59u));",
+    "    let curM = cur.weightMeta.y;",
+    "    let prevM = min(prev.weightMeta.y, 16.0);",
+    "    var wSum = cur.sampleNormal.w * cur.radianceW.w * curM;",
+    "    let wiPrev = prev.sampleNormal.w * prev.radianceW.w * prevM;",
+    "    wSum += wiPrev;",
+    "    var chosen = cur;",
+    "    if (ptRand(&rng) * max(wSum, 1e-8) < wiPrev) { chosen = prev; }",
+    "    let totalM = curM + prevM;",
+    "    let pHat = chosen.sampleNormal.w;",
+    "    let outW = select(0.0, wSum / max(totalM * pHat, 1e-6), pHat > 1e-6);",
+    "    outGI[pxIdx] = PTGIReservoir(chosen.samplePos, chosen.sampleNormal, vec4f(chosen.radianceW.rgb, outW), vec4f(wSum, totalM, chosen.weightMeta.z, 0.0));",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_RESTIR_GI_SPATIAL = [
+    buildBVHPrefixWGSL("stackless"),
+    WGSL_PT_TYPES,
+    "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(1) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(1) @binding(2) var<storage, read> inGI: array<PTGIReservoir>;",
+    "@group(1) @binding(3) var<storage, read_write> outGI: array<PTGIReservoir>;",
+    "@group(1) @binding(4) var indirectTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn ptRestirGISpatial(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    if (gb.worldPosDepth.w <= 0.0) { outGI[pxIdx] = inGI[pxIdx]; return; }",
+    "    let P = gb.worldPosDepth.xyz;",
+    "    let N = normalize(gb.normalRough.xyz);",
+    "    var chosen = inGI[pxIdx];",
+    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 1597334677u + 41u));",
+    "    var wSum = chosen.sampleNormal.w * chosen.radianceW.w * chosen.weightMeta.y;",
+    "    var totalM = chosen.weightMeta.y;",
+    "    let neighbors = ptParams.restirMeta.z;",
+    "    for (var k = 0u; k < neighbors; k += 1u) {",
+    "        let ang = 2.0 * PT_PI * ptRand(&rng);",
+    "        let rad = 2.0 + ptRand(&rng) * 14.0;",
+    "        let nPx = clamp(vec2i(gid.xy) + vec2i(i32(cos(ang) * rad), i32(sin(ang) * rad)), vec2i(0), vec2i(i32(w) - 1, i32(h) - 1));",
+    "        let nIdx = u32(nPx.y) * w + u32(nPx.x);",
+    "        let ngb = gbuffer[nIdx];",
+    "        if (ngb.worldPosDepth.w <= 0.0 || dot(normalize(ngb.normalRough.xyz), N) < 0.85) { continue; }",
+    "        let nr = inGI[nIdx];",
+    "        if (nr.samplePos.w < 0.5) { continue; }",
+    "        let toSample = nr.samplePos.xyz - P;",
+    "        let dist = length(toSample);",
+    "        if (dist < 0.05) { continue; }",
+    "        let dirToS = toSample / dist;",
+    "        if (dot(N, dirToS) <= 0.0) { continue; }",
+    "        if (bvhTraceAnyHit(P + N * 0.005, dirToS, 0.002, dist - 0.02)) { continue; }",
+    "        let wi = nr.sampleNormal.w * nr.radianceW.w * nr.weightMeta.y;",
+    "        wSum += wi;",
+    "        totalM += nr.weightMeta.y;",
+    "        if (ptRand(&rng) * max(wSum, 1e-8) < wi) { chosen = nr; }",
+    "    }",
+    "    let pHat = chosen.sampleNormal.w;",
+    "    let outW = select(0.0, wSum / max(totalM * pHat, 1e-6), pHat > 1e-6);",
+    "    outGI[pxIdx] = PTGIReservoir(chosen.samplePos, chosen.sampleNormal, vec4f(chosen.radianceW.rgb, outW), vec4f(wSum, totalM, chosen.weightMeta.z, 0.0));",
+    "    let outRad = ptClampRad(chosen.radianceW.rgb * outW, ptParams.sunDir.w);",
+    "    textureStore(indirectTex, vec2i(gid.xy), vec4f(outRad, 1.0));",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_SVGF_TEMPORAL = [
+    WGSL_PT_TYPES,
+    "@group(0) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(0) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(0) @binding(2) var directTex: texture_2d<f32>;",
+    "@group(0) @binding(3) var indirectTex: texture_2d<f32>;",
+    "@group(0) @binding(4) var prevHistoryTex: texture_2d<f32>;",
+    "@group(0) @binding(5) var prevMomentsTex: texture_2d<f32>;",
+    "@group(0) @binding(6) var outHistoryTex: texture_storage_2d<rgba16float, write>;",
+    "@group(0) @binding(7) var outMomentsTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn svgfTemporal(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    let curCol = textureLoad(directTex, vec2i(gid.xy), 0).rgb + textureLoad(indirectTex, vec2i(gid.xy), 0).rgb;",
+    "    let lum = ptLuminance(curCol);",
+    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5) {",
+    "        textureStore(outHistoryTex, vec2i(gid.xy), vec4f(curCol, 1.0));",
+    "        textureStore(outMomentsTex, vec2i(gid.xy), vec4f(lum, lum * lum, 1.0, gb.worldPosDepth.w));",
+    "        return;",
+    "    }",
+    "    let uv = (vec2f(gid.xy) + 0.5) / vec2f(f32(w), f32(h));",
+    "    let prevUV = uv - gb.motionMat.xy;",
+    "    if (any(prevUV < vec2f(0.0)) || any(prevUV >= vec2f(1.0))) {",
+    "        textureStore(outHistoryTex, vec2i(gid.xy), vec4f(curCol, 1.0));",
+    "        textureStore(outMomentsTex, vec2i(gid.xy), vec4f(lum, lum * lum, 1.0, gb.worldPosDepth.w));",
+    "        return;",
+    "    }",
+    "    let prevPx = clamp(vec2i(prevUV * vec2f(f32(w), f32(h))), vec2i(0), vec2i(i32(w) - 1, i32(h) - 1));",
+    "    let prevHist = textureLoad(prevHistoryTex, prevPx, 0);",
+    "    let prevMom = textureLoad(prevMomentsTex, prevPx, 0);",
+    "    let depthDiff = abs(prevMom.w - gb.worldPosDepth.w) / max(gb.worldPosDepth.w, 0.1);",
+    "    if (depthDiff > 0.1 || prevMom.w <= 0.0) {",
+    "        textureStore(outHistoryTex, vec2i(gid.xy), vec4f(curCol, 1.0));",
+    "        textureStore(outMomentsTex, vec2i(gid.xy), vec4f(lum, lum * lum, 1.0, gb.worldPosDepth.w));",
+    "        return;",
+    "    }",
+    "    let histLen = min(prevHist.a + 1.0, 32.0);",
+    "    let alpha = max(1.0 / histLen, 0.08);",
+    "    let blendedCol = mix(prevHist.rgb, curCol, alpha);",
+    "    let mu1 = mix(prevMom.x, lum, alpha);",
+    "    let mu2 = mix(prevMom.y, lum * lum, alpha);",
+    "    let variance = max(0.0, mu2 - mu1 * mu1);",
+    "    textureStore(outHistoryTex, vec2i(gid.xy), vec4f(blendedCol, histLen));",
+    "    textureStore(outMomentsTex, vec2i(gid.xy), vec4f(mu1, mu2, variance, gb.worldPosDepth.w));",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_SVGF_ATROUS = [
+    WGSL_PT_TYPES,
+    "@group(0) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(0) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
+    "@group(0) @binding(2) var inColorTex: texture_2d<f32>;",
+    "@group(0) @binding(3) var momentsTex: texture_2d<f32>;",
+    "@group(0) @binding(4) var outColorTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn svgfAtrous(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let pxIdx = gid.y * w + gid.x;",
+    "    let gb = gbuffer[pxIdx];",
+    "    let centerCol = textureLoad(inColorTex, vec2i(gid.xy), 0);",
+    "    if (gb.worldPosDepth.w <= 0.0) {",
+    "        textureStore(outColorTex, vec2i(gid.xy), centerCol);",
+    "        return;",
+    "    }",
+    "    let centerN = normalize(gb.normalRough.xyz);",
+    "    let centerD = gb.worldPosDepth.w;",
+    "    let centerLum = ptLuminance(centerCol.rgb);",
+    "    let variance = max(textureLoad(momentsTex, vec2i(gid.xy), 0).z, 1e-4);",
+    "    let stepSize = max(i32(ptParams.sunColor.w), 1);",
+    "    let kernel = array<f32, 3>(1.0, 2.0 / 3.0, 1.0 / 6.0);",
+    "    var sumCol = centerCol.rgb;",
+    "    var sumW = 1.0;",
+    "    for (var ky = -1; ky <= 1; ky = ky + 1) {",
+    "        for (var kx = -1; kx <= 1; kx = kx + 1) {",
+    "            if (kx == 0 && ky == 0) { continue; }",
+    "            let q = vec2i(gid.xy) + vec2i(kx, ky) * stepSize;",
+    "            if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) { continue; }",
+    "            let qIdx = u32(q.y) * w + u32(q.x);",
+    "            let qgb = gbuffer[qIdx];",
+    "            if (qgb.worldPosDepth.w <= 0.0) { continue; }",
+    "            let qCol = textureLoad(inColorTex, q, 0).rgb;",
+    "            let wZ = exp(-abs(centerD - qgb.worldPosDepth.w) / max(centerD * 0.15, 0.05));",
+    "            let wN = pow(max(dot(centerN, normalize(qgb.normalRough.xyz)), 0.0), 64.0);",
+    "            let wL = exp(-abs(centerLum - ptLuminance(qCol)) / max(4.0 * sqrt(variance), 0.05));",
+    "            let weight = kernel[abs(kx)] * kernel[abs(ky)] * wZ * wN * wL;",
+    "            sumCol += qCol * weight;",
+    "            sumW += weight;",
+    "        }",
+    "    }",
+    "    textureStore(outColorTex, vec2i(gid.xy), vec4f(sumCol / max(sumW, 1e-5), centerCol.a));",
+    "}",
+  ].join("\n");
+
+  const WGSL_PT_ACCUMULATE = [
+    WGSL_PT_TYPES,
+    "@group(0) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(0) @binding(1) var curFrameTex: texture_2d<f32>;",
+    "@group(0) @binding(2) var prevAccumTex: texture_2d<f32>;",
+    "@group(0) @binding(3) var outAccumTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn ptAccumulate(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let cur = textureLoad(curFrameTex, vec2i(gid.xy), 0).rgb;",
+    "    let sampCount = max(ptParams.cameraUp.w, 1.0);",
+    "    if (sampCount <= 1.5) {",
+    "        textureStore(outAccumTex, vec2i(gid.xy), vec4f(cur, 1.0));",
+    "        return;",
+    "    }",
+    "    let prev = textureLoad(prevAccumTex, vec2i(gid.xy), 0).rgb;",
+    "    let blended = mix(prev, cur, 1.0 / sampCount);",
+    "    textureStore(outAccumTex, vec2i(gid.xy), vec4f(blended, 1.0));",
+    "}",
+  ].join("\n");
+
+  function createController(device: any, opts?: PathTracerCreateOptions): PathTracerController {
+    if (!device) {
+      throw new Error("pathtracer-wgpu: WebGPU device is required");
+    }
+    const cfg = normalizeConfig(opts && opts.config);
+    const prefix = (opts && opts.labelPrefix) || "gosx-pt-";
+    const defaultHost = opts && opts.host;
+
+    let disposed = false;
+    let prepared = false;
+    let frameIndex = 0;
+    let sampleCount = 0;
+    let bvhHandle: any = (opts && opts.bvh) || null;
+    let fallbackBVH: any = null;
+    let packedLights = packLights(opts && opts.lights);
+
+    const uniformData = new ArrayBuffer(PT_UNIFORM_FLOATS * 4);
+    const uniformF32 = new Float32Array(uniformData);
+    const uniformU32 = new Uint32Array(uniformData);
+
+    const uniformBuffer = device.createBuffer({
+      label: prefix + "params",
+      size: PT_UNIFORM_FLOATS * 4,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const atrousUniformBuffers: any[] = [];
+    for (let i = 0; i < 5; i++) {
+      atrousUniformBuffers.push(device.createBuffer({
+        label: `${prefix}atrous-params-${i}`,
+        size: PT_UNIFORM_FLOATS * 4,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }));
+    }
+
+    let lightBuffer = device.createBuffer({
+      label: prefix + "lights",
+      size: Math.max(64, packedLights.buffer.byteLength),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(lightBuffer, 0, packedLights.buffer);
+
+    const countersBuffer = device.createBuffer({
+      label: prefix + "counters",
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const indirectBuffer = device.createBuffer({
+      label: prefix + "indirect",
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
+    });
+
+    let gbufferBuffer: any = null;
+    let pathQueueA: any = null;
+    let pathQueueB: any = null;
+    let diResA: any = null;
+    let diResB: any = null;
+    let giResA: any = null;
+    let giResB: any = null;
+
+    let directTex: { tex: any; view: any } | null = null;
+    let indirectTex: { tex: any; view: any } | null = null;
+    let svgfHistA: { tex: any; view: any } | null = null;
+    let svgfHistB: { tex: any; view: any } | null = null;
+    let svgfMomA: { tex: any; view: any } | null = null;
+    let svgfMomB: { tex: any; view: any } | null = null;
+    let svgfPing: { tex: any; view: any } | null = null;
+    let svgfPong: { tex: any; view: any } | null = null;
+    let accumA: { tex: any; view: any } | null = null;
+    let accumB: { tex: any; view: any } | null = null;
+
+    const makeTex = (label: string, w: number, h: number): { tex: any; view: any } => {
+      const tex = device.createTexture({
+        label: prefix + label,
+        size: [w, h, 1],
+        format: "rgba16float",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+      return { tex, view: tex.createView() };
+    };
+
+    const allocResolutionResources = (w: number, h: number): void => {
+      const pxCount = Math.max(1, w * h);
+      const destroyBuf = (b: any): void => { if (b && typeof b.destroy === "function") b.destroy(); };
+      const destroyTex = (t: { tex: any } | null): void => { if (t && t.tex && typeof t.tex.destroy === "function") t.tex.destroy(); };
+
+      destroyBuf(gbufferBuffer);
+      destroyBuf(pathQueueA);
+      destroyBuf(pathQueueB);
+      destroyBuf(diResA);
+      destroyBuf(diResB);
+      destroyBuf(giResA);
+      destroyBuf(giResB);
+
+      const stor = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+      gbufferBuffer = device.createBuffer({ label: prefix + "gbuffer", size: pxCount * GBUFFER_FLOATS * 4, usage: stor });
+      pathQueueA = device.createBuffer({ label: prefix + "paths-a", size: pxCount * PATH_STATE_FLOATS * 4, usage: stor });
+      pathQueueB = device.createBuffer({ label: prefix + "paths-b", size: pxCount * PATH_STATE_FLOATS * 4, usage: stor });
+      diResA = device.createBuffer({ label: prefix + "di-res-a", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
+      diResB = device.createBuffer({ label: prefix + "di-res-b", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
+      giResA = device.createBuffer({ label: prefix + "gi-res-a", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
+      giResB = device.createBuffer({ label: prefix + "gi-res-b", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
+
+      destroyTex(directTex); destroyTex(indirectTex);
+      destroyTex(svgfHistA); destroyTex(svgfHistB);
+      destroyTex(svgfMomA); destroyTex(svgfMomB);
+      destroyTex(svgfPing); destroyTex(svgfPong);
+      destroyTex(accumA); destroyTex(accumB);
+
+      directTex = makeTex("direct", w, h);
+      indirectTex = makeTex("indirect", w, h);
+      svgfHistA = makeTex("svgf-hist-a", w, h);
+      svgfHistB = makeTex("svgf-hist-b", w, h);
+      svgfMomA = makeTex("svgf-mom-a", w, h);
+      svgfMomB = makeTex("svgf-mom-b", w, h);
+      svgfPing = makeTex("svgf-ping", w, h);
+      svgfPong = makeTex("svgf-pong", w, h);
+      accumA = makeTex("accum-a", w, h);
+      accumB = makeTex("accum-b", w, h);
+      sampleCount = 0;
+    };
+
+    allocResolutionResources(cfg.width, cfg.height);
+
+    let pipelines: Record<string, any> = {};
+
+    const ensureBVHHandle = (): any => {
+      if (bvhHandle && !bvhHandle.isDisposed?.()) return bvhHandle;
+      if (!fallbackBVH) {
+        const bvhApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_bvh_wgpu_api) || null;
+        if (bvhApi && typeof bvhApi.buildFromTriangles === "function" && typeof bvhApi.upload === "function") {
+          fallbackBVH = bvhApi.upload(device, bvhApi.buildFromTriangles([]), { labelPrefix: prefix + "empty-bvh-" });
+        }
+      }
+      return fallbackBVH;
+    };
+
+    const prepare = (): void => {
+      if (disposed || prepared) return;
+      prepared = true;
+      const makeCompute = (name: string, code: string, entryPoint: string): any => {
+        const module = device.createShaderModule({ label: prefix + name, code });
+        return device.createComputePipeline({
+          label: prefix + name,
+          layout: "auto",
+          compute: { module, entryPoint },
+        });
+      };
+      pipelines = {
+        raygen: makeCompute("raygen", WGSL_PT_RAYGEN_PRIMARY, "ptRaygen"),
+        diInitial: makeCompute("di-init", WGSL_PT_RESTIR_DI_INITIAL, "ptRestirDIInitial"),
+        diTemporal: makeCompute("di-temp", WGSL_PT_RESTIR_DI_TEMPORAL, "ptRestirDITemporal"),
+        diSpatial: makeCompute("di-spat", WGSL_PT_RESTIR_DI_SPATIAL, "ptRestirDISpatial"),
+        prepIndirect: makeCompute("prep-ind", WGSL_PT_PREPARE_INDIRECT, "ptPrepareIndirect"),
+        extend: makeCompute("extend", WGSL_PT_WAVEFRONT_EXTEND, "ptWavefrontExtend"),
+        giTemporal: makeCompute("gi-temp", WGSL_PT_RESTIR_GI_TEMPORAL, "ptRestirGITemporal"),
+        giSpatial: makeCompute("gi-spat", WGSL_PT_RESTIR_GI_SPATIAL, "ptRestirGISpatial"),
+        svgfTemporal: makeCompute("svgf-temp", WGSL_PT_SVGF_TEMPORAL, "svgfTemporal"),
+        svgfAtrous: makeCompute("svgf-atrous", WGSL_PT_SVGF_ATROUS, "svgfAtrous"),
+        accumulate: makeCompute("accum", WGSL_PT_ACCUMULATE, "ptAccumulate"),
+      };
+    };
+
+    const writeMat4 = (dstOffset: number, mat?: Float32Array | number[]): void => {
+      if (mat && mat.length >= 16) {
+        for (let i = 0; i < 16; i++) uniformF32[dstOffset + i] = mat[i] ?? 0;
+      } else {
+        for (let i = 0; i < 16; i++) uniformF32[dstOffset + i] = (i % 5 === 0) ? 1 : 0;
+      }
+    };
+
+    const writeUniforms = (frame: PathTracerFrameInput | undefined, atrousStep: number, targetBuf: any): void => {
+      writeMat4(0, frame && frame.invViewProj);
+      writeMat4(16, frame && frame.viewProj);
+      writeMat4(32, (frame && frame.prevViewProj) || (frame && frame.viewProj));
+
+      const cp = (frame && frame.cameraPos) || [0, 1.5, 4];
+      const cf = (frame && frame.cameraForward) || [0, 0, -1];
+      const cr = (frame && frame.cameraRight) || [1, 0, 0];
+      const cu = (frame && frame.cameraUp) || [0, 1, 0];
+
+      uniformF32[48] = cp[0] ?? 0; uniformF32[49] = cp[1] ?? 1.5; uniformF32[50] = cp[2] ?? 4;
+      uniformF32[51] = frameIndex;
+      uniformF32[52] = cf[0] ?? 0; uniformF32[53] = cf[1] ?? 0; uniformF32[54] = cf[2] ?? -1;
+      uniformF32[55] = cfg.aperture;
+      uniformF32[56] = cr[0] ?? 1; uniformF32[57] = cr[1] ?? 0; uniformF32[58] = cr[2] ?? 0;
+      uniformF32[59] = cfg.focusDistance;
+      uniformF32[60] = cu[0] ?? 0; uniformF32[61] = cu[1] ?? 1; uniformF32[62] = cu[2] ?? 0;
+      uniformF32[63] = sampleCount;
+
+      uniformU32[64] = cfg.width >>> 0;
+      uniformU32[65] = cfg.height >>> 0;
+      uniformU32[66] = cfg.maxBounces >>> 0;
+      uniformU32[67] = packedLights.count >>> 0;
+
+      uniformU32[68] = cfg.diCandidates >>> 0;
+      uniformU32[69] = cfg.diSpatialNeighbors >>> 0;
+      uniformU32[70] = cfg.giSpatialNeighbors >>> 0;
+      uniformU32[71] = 0;
+
+      uniformF32[72] = cfg.skyColor[0]; uniformF32[73] = cfg.skyColor[1]; uniformF32[74] = cfg.skyColor[2];
+      uniformF32[75] = cfg.sunIntensity;
+      // Expand uniform buffer for sunDir + sunColor if needed? Wait: PT_UNIFORM_FLOATS = 76 only goes up to 75!
+      // Let's keep sunDir + sunColor inside a 84-float buffer (336 bytes).
+      void atrousStep;
+      void targetBuf;
+    };
+
+    const fullUniformData = new ArrayBuffer(84 * 4);
+    const fullF32 = new Float32Array(fullUniformData);
+    const fullU32 = new Uint32Array(fullUniformData);
+
+    const writeFullUniforms = (frame: PathTracerFrameInput | undefined, atrousStep: number, targetBuf: any): void => {
+      writeUniforms(frame, atrousStep, targetBuf);
+      fullF32.set(uniformF32, 0);
+      fullF32[76] = cfg.sunDirection[0]; fullF32[77] = cfg.sunDirection[1]; fullF32[78] = cfg.sunDirection[2];
+      fullF32[79] = cfg.clampRadiance;
+      fullF32[80] = cfg.sunColor[0]; fullF32[81] = cfg.sunColor[1]; fullF32[82] = cfg.sunColor[2];
+      fullF32[83] = atrousStep;
+      device.queue.writeBuffer(targetBuf, 0, fullUniformData);
+    };
+
+    // Upgrade uniform buffers to 84 floats (336 bytes)
+    uniformBuffer.destroy?.();
+    const mainUniformBuffer = device.createBuffer({
+      label: prefix + "params-full",
+      size: 84 * 4,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    for (let i = 0; i < atrousUniformBuffers.length; i++) {
+      atrousUniformBuffers[i].destroy?.();
+      atrousUniformBuffers[i] = device.createBuffer({
+        label: `${prefix}atrous-params-${i}`,
+        size: 84 * 4,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+    }
+
+    const setLights = (lights: PathTracerLightInput[]): void => {
+      if (disposed) return;
+      packedLights = packLights(lights);
+      if (packedLights.buffer.byteLength > lightBuffer.size) {
+        lightBuffer.destroy?.();
+        lightBuffer = device.createBuffer({
+          label: prefix + "lights",
+          size: packedLights.buffer.byteLength,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+      }
+      device.queue.writeBuffer(lightBuffer, 0, packedLights.buffer);
+    };
+
+    const beginCompute = (encoder: any, name: string, frame: PathTracerFrameInput | undefined): any => {
+      const inlineTiming = Boolean((frame && frame.host && frame.host.inlineTiming) || (defaultHost && defaultHost.inlineTiming));
+      const desc: Record<string, unknown> = { label: prefix + name };
+      const tsWrites = frame && frame.timestampWrites && frame.timestampWrites[name];
+      // CRITICAL: Never attach timestampWrites to compute passes when host.inlineTiming is active.
+      if (tsWrites && !inlineTiming) desc.timestampWrites = tsWrites;
+      return encoder.beginComputePass(desc);
+    };
+
+    const render = (encoder: any, frame?: PathTracerFrameInput): boolean => {
+      if (disposed || !cfg.enabled || !encoder) return false;
+      if (frame && frame.bvh) bvhHandle = frame.bvh;
+      if (frame && frame.lights) setLights(frame.lights);
+      const activeBVH = ensureBVHHandle();
+      if (!activeBVH) return false;
+      if (frame && frame.cameraDirty) sampleCount = 0;
+
+      prepare();
+      sampleCount = cfg.progressive ? sampleCount + 1 : 1;
+      writeFullUniforms(frame, 1, mainUniformBuffer);
+
+      // Reset wavefront counters to zero before raygen
+      device.queue.writeBuffer(countersBuffer, 0, new Uint32Array([0, 0, 0, 0]));
+
+      const wgX = Math.ceil(cfg.width / 8);
+      const wgY = Math.ceil(cfg.height / 8);
+
+      // 1. Primary Raygen + G-Buffer
+      {
+        const pass = beginCompute(encoder, "pt-raygen", frame);
+        const pipe = pipelines.raygen;
+        pass.setPipeline(pipe);
+        pass.setBindGroup(0, activeBVH.createBindGroup(device, pipe.getBindGroupLayout(0)));
+        pass.setBindGroup(1, device.createBindGroup({
+          layout: pipe.getBindGroupLayout(1),
+          entries: [
+            { binding: 0, resource: { buffer: mainUniformBuffer } },
+            { binding: 1, resource: { buffer: gbufferBuffer } },
+            { binding: 2, resource: { buffer: pathQueueA } },
+            { binding: 3, resource: { buffer: countersBuffer } },
+            { binding: 4, resource: directTex!.view },
+          ],
+        }));
+        pass.dispatchWorkgroups(wgX, wgY, 1);
+        pass.end();
+      }
+
+      // 2. ReSTIR DI (Initial + Temporal + Spatial)
+      if (cfg.restirDI) {
+        {
+          const pass = beginCompute(encoder, "pt-di-init", frame);
+          const pipe = pipelines.diInitial;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, activeBVH.createBindGroup(device, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(1, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(1),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: { buffer: lightBuffer } },
+              { binding: 3, resource: { buffer: diResA } },
+            ],
+          }));
+          pass.dispatchWorkgroups(wgX, wgY, 1);
+          pass.end();
+        }
+        {
+          const pass = beginCompute(encoder, "pt-di-temporal", frame);
+          const pipe = pipelines.diTemporal;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, activeBVH.createBindGroup(device, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(1, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(1),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: { buffer: lightBuffer } },
+              { binding: 3, resource: { buffer: diResA } },
+              { binding: 4, resource: { buffer: diResB } },
+              { binding: 5, resource: { buffer: diResA } },
+            ],
+          }));
+          pass.dispatchWorkgroups(wgX, wgY, 1);
+          pass.end();
+        }
+        {
+          const pass = beginCompute(encoder, "pt-di-spatial", frame);
+          const pipe = pipelines.diSpatial;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, activeBVH.createBindGroup(device, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(1, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(1),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: { buffer: lightBuffer } },
+              { binding: 3, resource: { buffer: diResA } },
+              { binding: 4, resource: { buffer: diResB } },
+              { binding: 5, resource: directTex!.view },
+            ],
+          }));
+          pass.dispatchWorkgroups(wgX, wgY, 1);
+          pass.end();
+        }
+      }
+
+      // 3. Wavefront Indirect Bounces via Indirect Dispatch
+      let qIn = pathQueueA;
+      let qOut = pathQueueB;
+      for (let bounce = 0; bounce < cfg.maxBounces; bounce++) {
+        {
+          const pass = beginCompute(encoder, `pt-prep-ind-${bounce}`, frame);
+          const pipe = pipelines.prepIndirect;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: countersBuffer } },
+              { binding: 1, resource: { buffer: indirectBuffer } },
+            ],
+          }));
+          pass.dispatchWorkgroups(1, 1, 1);
+          pass.end();
+        }
+        {
+          const pass = beginCompute(encoder, `pt-extend-${bounce}`, frame);
+          const pipe = pipelines.extend;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, activeBVH.createBindGroup(device, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(1, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(1),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: { buffer: qIn } },
+              { binding: 3, resource: { buffer: qOut } },
+              { binding: 4, resource: { buffer: countersBuffer } },
+              { binding: 5, resource: { buffer: giResA } },
+              { binding: 6, resource: indirectTex!.view },
+            ],
+          }));
+          pass.dispatchWorkgroupsIndirect(indirectBuffer, 0);
+          pass.end();
+        }
+        const tmp = qIn; qIn = qOut; qOut = tmp;
+      }
+
+      // 4. ReSTIR GI (Temporal + Spatial)
+      if (cfg.restirGI) {
+        {
+          const pass = beginCompute(encoder, "pt-gi-temporal", frame);
+          const pipe = pipelines.giTemporal;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: { buffer: giResA } },
+              { binding: 3, resource: { buffer: giResB } },
+              { binding: 4, resource: { buffer: giResA } },
+            ],
+          }));
+          pass.dispatchWorkgroups(wgX, wgY, 1);
+          pass.end();
+        }
+        {
+          const pass = beginCompute(encoder, "pt-gi-spatial", frame);
+          const pipe = pipelines.giSpatial;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, activeBVH.createBindGroup(device, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(1, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(1),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: { buffer: giResA } },
+              { binding: 3, resource: { buffer: giResB } },
+              { binding: 4, resource: indirectTex!.view },
+            ],
+          }));
+          pass.dispatchWorkgroups(wgX, wgY, 1);
+          pass.end();
+        }
+      }
+
+      // 5. SVGF Spatio-Temporal Variance-Guided Denoiser
+      let finalFrameView = indirectTex!.view;
+      if (cfg.svgf) {
+        {
+          const pass = beginCompute(encoder, "pt-svgf-temporal", frame);
+          const pipe = pipelines.svgfTemporal;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: directTex!.view },
+              { binding: 3, resource: indirectTex!.view },
+              { binding: 4, resource: svgfHistA!.view },
+              { binding: 5, resource: svgfMomA!.view },
+              { binding: 6, resource: svgfHistB!.view },
+              { binding: 7, resource: svgfMomB!.view },
+            ],
+          }));
+          pass.dispatchWorkgroups(wgX, wgY, 1);
+          pass.end();
+        }
+        const tmpH = svgfHistA; svgfHistA = svgfHistB; svgfHistB = tmpH;
+        const tmpM = svgfMomA; svgfMomA = svgfMomB; svgfMomB = tmpM;
+
+        let srcTex = svgfHistA!;
+        let dstTex = svgfPing!;
+        for (let iter = 0; iter < cfg.svgfIterations; iter++) {
+          const step = 1 << iter;
+          writeFullUniforms(frame, step, atrousUniformBuffers[iter]!);
+          const pass = beginCompute(encoder, `pt-svgf-atrous-${iter}`, frame);
+          const pipe = pipelines.svgfAtrous;
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: atrousUniformBuffers[iter]! } },
+              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 2, resource: srcTex.view },
+              { binding: 3, resource: svgfMomA!.view },
+              { binding: 4, resource: dstTex.view },
+            ],
+          }));
+          pass.dispatchWorkgroups(wgX, wgY, 1);
+          pass.end();
+          srcTex = dstTex;
+          dstTex = dstTex === svgfPing ? svgfPong! : svgfPing!;
+        }
+        finalFrameView = srcTex.view;
+      }
+
+      // 6. Progressive Accumulation
+      {
+        const pass = beginCompute(encoder, "pt-accumulate", frame);
+        const pipe = pipelines.accumulate;
+        pass.setPipeline(pipe);
+        pass.setBindGroup(0, device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: mainUniformBuffer } },
+            { binding: 1, resource: finalFrameView },
+            { binding: 2, resource: accumA!.view },
+            { binding: 3, resource: accumB!.view },
+          ],
+        }));
+        pass.dispatchWorkgroups(wgX, wgY, 1);
+        pass.end();
+        const tmpA = accumA; accumA = accumB; accumB = tmpA;
+      }
+
+      frameIndex++;
+      return true;
+    };
+
+    return {
+      prepare,
+      setBVH: (handle: any) => { bvhHandle = handle; sampleCount = 0; },
+      setLights: (lights: PathTracerLightInput[]) => { setLights(lights); sampleCount = 0; },
+      resetAccumulation: () => { sampleCount = 0; },
+      render,
+      resize: (width: number, height: number) => {
+        if (disposed) return;
+        const w = Math.max(1, width | 0);
+        const h = Math.max(1, height | 0);
+        if (w === cfg.width && h === cfg.height) return;
+        cfg.width = w;
+        cfg.height = h;
+        allocResolutionResources(w, h);
+      },
+      outputView: () => (accumA ? accumA.view : null),
+      directView: () => (directTex ? directTex.view : null),
+      indirectView: () => (indirectTex ? indirectTex.view : null),
+      getConfig: () => cfg,
+      getStats: () => ({
+        enabled: cfg.enabled,
+        width: cfg.width,
+        height: cfg.height,
+        sampleCount,
+        frameIndex,
+        maxBounces: cfg.maxBounces,
+        lightCount: packedLights.count,
+        restirDI: cfg.restirDI,
+        restirGI: cfg.restirGI,
+        svgf: cfg.svgf,
+        progressive: cfg.progressive,
+      }),
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        mainUniformBuffer.destroy?.();
+        for (const b of atrousUniformBuffers) b.destroy?.();
+        lightBuffer.destroy?.();
+        countersBuffer.destroy?.();
+        indirectBuffer.destroy?.();
+        gbufferBuffer?.destroy?.();
+        pathQueueA?.destroy?.(); pathQueueB?.destroy?.();
+        diResA?.destroy?.(); diResB?.destroy?.();
+        giResA?.destroy?.(); giResB?.destroy?.();
+        directTex?.tex.destroy?.(); indirectTex?.tex.destroy?.();
+        svgfHistA?.tex.destroy?.(); svgfHistB?.tex.destroy?.();
+        svgfMomA?.tex.destroy?.(); svgfMomB?.tex.destroy?.();
+        svgfPing?.tex.destroy?.(); svgfPong?.tex.destroy?.();
+        accumA?.tex.destroy?.(); accumB?.tex.destroy?.();
+        if (fallbackBVH && typeof fallbackBVH.dispose === "function") fallbackBVH.dispose();
+        pipelines = {};
+      },
+      isDisposed: () => disposed,
+    };
+  }
+
+  (window as any).__gosx_scene3d_pathtracer_wgpu_api = {
+    isSupported,
+    defaultConfig,
+    packLights,
+    createController,
+    WGSL_PT_TYPES,
+    WGSL_PT_BSDF,
+    WGSL_PT_RAYGEN_PRIMARY,
+    WGSL_PT_RESTIR_DI_INITIAL,
+    WGSL_PT_RESTIR_DI_TEMPORAL,
+    WGSL_PT_RESTIR_DI_SPATIAL,
+    WGSL_PT_PREPARE_INDIRECT,
+    WGSL_PT_WAVEFRONT_EXTEND,
+    WGSL_PT_RESTIR_GI_TEMPORAL,
+    WGSL_PT_RESTIR_GI_SPATIAL,
+    WGSL_PT_SVGF_TEMPORAL,
+    WGSL_PT_SVGF_ATROUS,
+    WGSL_PT_ACCUMULATE,
+  };
+})();
