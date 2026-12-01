@@ -849,6 +849,45 @@ var outputs = []output{
 		},
 	},
 	{
+		name: "bootstrap-feature-scene3d-visbuffer.js",
+		sources: []source{
+			sourceFile("../runtime/scene3d/gpu-scene-wgpu.ts"),
+			sourceFile("../runtime/scene3d/visbuffer-wgpu.ts"),
+		},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-vsm.js",
+		sources: []source{sourceFile("../runtime/scene3d/vsm-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-taau.js",
+		sources: []source{sourceFile("../runtime/scene3d/taau-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-hair-sss.js",
+		sources: []source{sourceFile("../runtime/scene3d/hair-sss-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-gpu-bvh.js",
+		sources: []source{sourceFile("../runtime/scene3d/gpu-bvh-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-gi.js",
+		sources: []source{sourceFile("../runtime/scene3d/gi-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-pathtracer.js",
+		sources: []source{sourceFile("../runtime/scene3d/pathtracer-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-elio-vfx.js",
+		sources: []source{sourceFile("../runtime/scene3d/elio-vfx.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-elio-synth.js",
+		sources: []source{sourceFile("../runtime/scene3d/elio-synth.ts")},
+	},
+	{
 		name:    "bootstrap-feature-scene3d-model-preparation.js",
 		sources: []source{sourceFile("../runtime/scene3d/model-preparation.ts")},
 	},

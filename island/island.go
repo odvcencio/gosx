@@ -2505,6 +2505,22 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 			}
 		}
 	}
+	moonshotFlags := r.Scene3DMoonshotChunkFlags()
+	if gpuBVHPath := r.requiredFeaturePath("scene3d-gpu-bvh"); gpuBVHPath != "" && (moonshotFlags[MoonshotChunkGI] || moonshotFlags[MoonshotChunkPathTracer]) {
+		b.WriteString(` data-gosx-scene3d-gpu-bvh-url="`)
+		b.WriteString(html.EscapeString(gpuBVHPath))
+		b.WriteByte('"')
+		integrity := r.compatRuntimeIntegrity(gpuBVHPath)
+		if integrity == "" {
+			integrity = sriIntegrity(r.compatRuntimeHash(gpuBVHPath))
+		}
+		if integrity != "" {
+			b.WriteString(` data-gosx-scene3d-gpu-bvh-integrity="`)
+			b.WriteString(html.EscapeString(integrity))
+			b.WriteByte('"')
+		}
+	}
+	r.writeMoonshotChunkURLs(b, moonshotFlags)
 }
 
 // bootstrapScriptSrcs returns the set of URLs BootstrapScript() emits as

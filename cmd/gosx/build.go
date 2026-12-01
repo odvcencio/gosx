@@ -90,6 +90,16 @@ var runtimeFeatureChunks = []struct{ name, role string }{
 	// The SMAA post effect (scene/postfx.go). The Scene3D renderers fetch
 	// /gosx/bootstrap-feature-scene3d-smaa.js when a scene's chain lists one.
 	{"scene3d-smaa", "scene3d"},
+	{"scene3d-html-surface", "scene3d"},
+	{"scene3d-visbuffer", "scene3d"},
+	{"scene3d-vsm", "scene3d"},
+	{"scene3d-taau", "scene3d"},
+	{"scene3d-hair-sss", "scene3d"},
+	{"scene3d-gpu-bvh", "scene3d"},
+	{"scene3d-gi", "scene3d"},
+	{"scene3d-pathtracer", "scene3d"},
+	{"scene3d-elio-vfx", "scene3d"},
+	{"scene3d-elio-synth", "scene3d"},
 }
 
 type wasmCompiler string
