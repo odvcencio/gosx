@@ -5,10 +5,10 @@
 ## v0.61.0
 
 ### Scene3D, WebGPU, WebGL2 & Engine Runtime
-- **WebGPU render graph & volumetrics (`scene`, `webgpu`):** Added a declarative `RenderGraph` DAG and 3D froxel volumetric lighting/fog pass (`rendergraph-wgpu.ts`, `volumetrics-wgpu.ts`), alongside clustered many-lights (`FeatureManyLights`), GTAO ambient occlusion, SSR reflections, shadow atlas tiling, RCAS sharpening, temporal upscaling (`FeatureTemporalUpscale`), and Weighted Blended OIT (`WBOIT`).
+- **WebGPU render graph & volumetrics (`scene`, `webgpu`):** Added a declarative render-graph DAG and 3D froxel volumetric lighting/fog pass, alongside clustered many-lights (`FeatureManyLights`), GTAO ambient occlusion, SSR reflections, shadow atlas tiling, RCAS sharpening, temporal upscaling (`FeatureTemporalUpscale`), and Weighted Blended OIT (`WBOIT`).
 - **Physical PBR lobes & glTF extensions (`scene`, `gltf`):** Added extended PBR lobes (dispersion, anisotropy, iridescence, clearcoat, sheen, specular, emissive strength, volume scale), indexed glTF decoding with `EXT_meshopt_compression` and worker decode, double-sided normals, culling, and HDR pipeline upgrades.
-- **WebGL2 VAO/UBO turbo & feature parity (`scene3d/webgl`):** Added a WebGL2 VAO cache, `std140` uniform buffer objects, and multi-draw batching (`webgl-vao-ubo.ts`), plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, and WBOIT.
-- **Zero-copy binary command ring & worker offload (`engine`, `scene`, `runtime/host`):** Added zero-copy `SharedArrayBuffer` / binary command ring buffers (`engine/ring.go`, `scene/command_ring.go`, `engine-worker.ts`) and Three.js parity benchmark suite (`perf/scene3d_bench`).
+- **WebGL2 VAO/UBO turbo & feature parity (`scene3d/webgl`):** Added a WebGL2 VAO cache, `std140` uniform buffer objects, and multi-draw batching, plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, and WBOIT.
+- **Zero-copy binary command ring & worker offload (`engine`, `scene`, `runtime/host`):** Added zero-copy `SharedArrayBuffer` / binary command ring buffers (`engine.Ring`, `scene.CommandRing`, engine worker dispatch) and Three.js parity benchmark suite (`perf/scene3d_bench`).
 
 ### Selena, Elio & Asset Pipeline
 - **Selena Surface v2 & displacement (`scene`, `scene3d`, `selena`):** Added first-class Selena Surface v2 PBR interop, Wave B material lobes, shader cache warmup, and `selenaDisplace` wiring on WebGPU and WebGL2.
