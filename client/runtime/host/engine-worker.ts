@@ -33,6 +33,70 @@
   var DEFAULT_FRAME_HZ = 60;
   var SHUTDOWN_GRACE_MS = 250;
   var utf8Decoder = new TextDecoder();
+  var RING_MAGIC = 0x52585347; // "GSXR" LE
+  var RING_VERSION = 1;
+  var RING_HDR_WORDS = 16;
+
+  // Zero-copy binary command ring reader over ArrayBuffer / SharedArrayBuffer /
+  // WASM linear memory views. Caches Uint32Array + Float32Array views per buffer
+  // slice and advances u32[5] (tail) in place with zero JSON or per-record allocs.
+  function createCommandRingReader() {
+    var cachedBuf = null, cachedOff = -1, cachedLen = -1, u32 = null, f32 = null, isSAB = false;
+    function attach(buf, byteOffset, byteLength) {
+      var view = ArrayBuffer.isView(buf);
+      var ab = view ? buf.buffer : buf;
+      var off = byteOffset == null ? (view ? buf.byteOffset : 0) : (byteOffset >>> 0);
+      var len = byteLength == null ? (view ? buf.byteLength : (ab && ab.byteLength) || 0) : (byteLength >>> 0);
+      if (!ab || (off & 3) !== 0 || len < 64 || off + len > ab.byteLength) return false;
+      if (ab !== cachedBuf || off !== cachedOff || len !== cachedLen) {
+        var words = len >>> 2;
+        u32 = new Uint32Array(ab, off, words);
+        f32 = new Float32Array(ab, off, words);
+        cachedBuf = ab; cachedOff = off; cachedLen = len;
+        isSAB = typeof SharedArrayBuffer === "function" && ab instanceof SharedArrayBuffer;
+      }
+      return true;
+    }
+    return {
+      header: function(buf, byteOffset, byteLength) {
+        if (!attach(buf, byteOffset, byteLength)) return null;
+        var useAtomics = isSAB && typeof Atomics === "object";
+        return {
+          magic: u32[0] >>> 0, version: u32[1] >>> 0, capacityRecords: u32[2] >>> 0, recordWords: u32[3] >>> 0,
+          head: (useAtomics ? Atomics.load(u32, 4) : u32[4]) >>> 0,
+          tail: (useAtomics ? Atomics.load(u32, 5) : u32[5]) >>> 0,
+          dropped: u32[6] >>> 0, flags: u32[7] >>> 0,
+        };
+      },
+      drain: function(buf, visitor, byteOffset, byteLength) {
+        if (typeof visitor !== "function" || !attach(buf, byteOffset, byteLength)) return -1;
+        if ((u32[0] >>> 0) !== RING_MAGIC || (u32[1] >>> 0) !== RING_VERSION) return -1;
+        var cap = u32[2] >>> 0, stride = u32[3] >>> 0;
+        if (cap === 0 || stride < 4 || u32.length < RING_HDR_WORDS + cap * stride) return -1;
+        var cap2 = cap * 2;
+        var useAtomics = isSAB && typeof Atomics === "object";
+        var head = (useAtomics ? Atomics.load(u32, 4) : u32[4]) >>> 0;
+        var tail = (useAtomics ? Atomics.load(u32, 5) : u32[5]) >>> 0;
+        if (head >= cap2 || tail >= cap2) return -1;
+        var pending = head >= tail ? head - tail : cap2 - tail + head;
+        if (pending > cap) return -1;
+        if (pending === 0) return 0;
+        var consumed = 0;
+        for (var i = 0; i < pending; i++) {
+          var idx = tail >= cap ? tail - cap : tail;
+          var slot = RING_HDR_WORDS + idx * stride;
+          var keepGoing = visitor(u32[slot] >>> 0, u32[slot + 1] >>> 0, u32[slot + 2] >>> 0, u32[slot + 3] >>> 0, f32, slot + 4, u32, stride - 4);
+          tail = tail + 1;
+          if (tail >= cap2) tail = 0;
+          consumed++;
+          if (keepGoing === false) break;
+        }
+        if (useAtomics) Atomics.store(u32, 5, tail);
+        else u32[5] = tail;
+        return consumed;
+      },
+    };
+  }
 
   if (typeof window === "undefined") {
     if (typeof self !== "undefined" && typeof self.postMessage === "function") workerMain(self);
@@ -362,8 +426,8 @@
         }
         var rec = {
           entry: entry, worker: worker, thread: nativeApi ? "native" : "worker", state: "booting", ctx: null, disposed: false,
-          subs: new Map(), calls: new Map(), vessel: new Map(), crashedStatus: false, listeners: new Map(), appHandlers: new Map(), nets: new Map(), netModes: {}, mountWaiter: null,
-          stats: { messagesIn: 0, framesIn: 0, frameBytes: 0, signalBatches: 0, signalBytes: 0, appMessages: 0, inputSent: 0, vesselRejected: 0 },
+          subs: new Map(), calls: new Map(), vessel: new Map(), crashedStatus: false, listeners: new Map(), appHandlers: new Map(), ringHandlers: new Set(), ringReader: null, nets: new Map(), netModes: {}, mountWaiter: null,
+          stats: { messagesIn: 0, framesIn: 0, frameBytes: 0, ringRecords: 0, signalBatches: 0, signalBytes: 0, appMessages: 0, inputSent: 0, vesselRejected: 0 },
           terminate: function() { terminate(rec); },
         };
         setStatus(entry, "booting", rec.thread, "");
@@ -422,6 +486,7 @@
       rec.subs.clear();
       for (var off2 of rec.listeners.values()) { try { off2(); } catch (_) {} }
       rec.listeners.clear();
+      if (rec.ringHandlers) rec.ringHandlers.clear();
       var netApi = window.__gosx && window.__gosx.netplay;
       if (netApi) for (var netID of rec.nets.values()) { try { netApi.close(netID); } catch (_) {} }
       rec.nets.clear();
@@ -906,6 +971,10 @@
             vesselResult(rec, "pose", msg.target, "", typeof pose === "function" && pose(String(msg.target), bytes) === true);
             return;
           }
+          if (msg.kind === "command-ring") {
+            handleCommandRing(rec, msg);
+            return;
+          }
           if (msg.kind === "instance" || msg.kind === "data-texture") {
             var mount = resolveMount(msg.target);
             var handle = mount && mount.__gosxScene3DHandle;
@@ -1008,6 +1077,9 @@
         if (api && id) api.close(id);
       },
 
+      // Zero-copy binary command ring over ArrayBuffer / SharedArrayBuffer / linear memory.
+      ring: function(rec, msg) { handleCommandRing(rec, msg); },
+
       // Messages the application defines between its page code and its engine.
       app: function(rec, msg) {
         rec.stats.appMessages++;
@@ -1042,6 +1114,49 @@
     function frameFault(rec, msg, error) {
       console.error("[gosx] engine worker " + msg.kind + " frame rejected:", error);
       dispatchDocumentEvent("worker-frame-error", { engineID: rec.entry.id, kind: msg.kind, target: msg.target, message: String(error && error.message || error) });
+    }
+
+    function dispatchRingRecord(rec, handle, target, op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords) {
+      if (handle && typeof handle.applyRingCommand === "function") {
+        handle.applyRingCommand(op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
+      }
+      var globalFn = window.__gosx_scene3d_command_ring;
+      if (typeof globalFn === "function") {
+        globalFn(target, op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
+      }
+      if (rec.ringHandlers && rec.ringHandlers.size > 0) {
+        for (var fn of Array.from(rec.ringHandlers)) {
+          fn(op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
+        }
+      }
+    }
+
+    function handleCommandRing(rec, msg) {
+      if (!current(rec) || !msg || !msg.buf) return;
+      var mount = msg.target ? resolveMount(msg.target) : null;
+      var handle = mount && mount.__gosxScene3DHandle;
+      if (handle && typeof handle.applyCommandRing === "function") {
+        var bytes = ArrayBuffer.isView(msg.buf)
+          ? new Uint8Array(msg.buf.buffer, msg.buf.byteOffset, msg.buf.byteLength)
+          : new Uint8Array(msg.buf, msg.byteOffset || 0, msg.byteLength != null ? msg.byteLength : msg.buf.byteLength);
+        rec.stats.framesIn++;
+        rec.stats.frameBytes += bytes.byteLength;
+        var res = handle.applyCommandRing(bytes);
+        if (res && typeof res.catch === "function") res.catch(function(error) { frameFault(rec, { kind: "command-ring", target: msg.target }, error); });
+        return;
+      }
+      if (!rec.ringReader) rec.ringReader = createCommandRingReader();
+      var len = msg.byteLength != null ? msg.byteLength : (msg.buf.byteLength || 0);
+      var count = rec.ringReader.drain(msg.buf, function(op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords) {
+        dispatchRingRecord(rec, handle, msg.target, op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
+      }, msg.byteOffset, msg.byteLength);
+      if (count < 0) {
+        frameFault(rec, { kind: "command-ring", target: msg.target }, new Error("invalid Scene3D command ring"));
+        return;
+      }
+      rec.stats.framesIn++;
+      rec.stats.frameBytes += len;
+      rec.stats.ringRecords += count;
     }
 
     // ---- page -> worker ---------------------------------------------------
@@ -1081,6 +1196,10 @@
           set.add(fn); rec.appHandlers.set(name, set);
           return function() { set.delete(fn); };
         },
+        onRingCommand: function(fn) {
+          rec.ringHandlers.add(fn);
+          return function() { rec.ringHandlers.delete(fn); };
+        },
         // How each netplay connection moves datagrams: "transfer" (the worker owns
         // the RTCDataChannel) or "relay" (the page forwards them), by connection id.
         netModes: function() { return Object.assign({}, rec.netModes); },
@@ -1106,6 +1225,7 @@
       resolve: resolve,
       get: get,
       ids: function() { return Array.from(records.keys()); },
+      createRingReader: createCommandRingReader,
       disposePage: disposePage,
     };
   }
@@ -1254,6 +1374,22 @@
       onInputBytes: function(fn) { inputByteHandlers.add(fn); return function() { inputByteHandlers.delete(fn); }; },
       request: request,
       postFrame: postFrame,
+      createRingReader: createCommandRingReader,
+      postRing: function(target, bytes, byteOffset, byteLength) {
+        if (!bytes) return;
+        var view = ArrayBuffer.isView(bytes);
+        var backing = view ? bytes.buffer : bytes;
+        var off = byteOffset == null ? (view ? bytes.byteOffset : 0) : (byteOffset >>> 0);
+        var len = byteLength == null ? (view ? bytes.byteLength : backing.byteLength) : (byteLength >>> 0);
+        if (typeof SharedArrayBuffer === "function" && backing instanceof SharedArrayBuffer) {
+          post({ t: "ring", target: String(target || ""), buf: backing, byteOffset: off, byteLength: len });
+          return;
+        }
+        var buf = (off === 0 && len === backing.byteLength && backing instanceof ArrayBuffer)
+          ? backing
+          : new Uint8Array(backing, off, len).slice().buffer;
+        post({ t: "ring", target: String(target || ""), buf: buf, byteOffset: 0, byteLength: buf.byteLength }, [buf]);
+      },
       // Scene3D mount access without a document (see the page handlers).
       mountOp: function(target, op, name, json) {
         post({ t: "mount.op", target: String(target), op: String(op), name: String(name), json: json === undefined ? undefined : String(json) });
@@ -1295,6 +1431,10 @@
       return { applied: true, queued: true };
     };
     scene3d.applyDataTexture = function(target, bytes) { return scene3d.applyInstanceStream(target, bytes, "data-texture"); };
+    scene3d.applyCommandRing = function(target, bytes, byteOffset, byteLength) {
+      workerAPI.postRing(target, bytes, byteOffset, byteLength);
+      return { applied: true, queued: true };
+    };
 
     var netplayShim = createNetplayShim(scope, post, function() { return init; });
     var gosx = scope.__gosx = scope.__gosx || {};
