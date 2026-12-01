@@ -182,7 +182,7 @@ func Page() Node {
 				</li>
 				<li>
 					<strong>Zero-copy binary command ring &amp; WebGL2 VAO/UBO turbo.</strong>
-					<span class="inline-code">engine.Ring</span> and <span class="inline-code">scene.CommandRing</span> pass 80-byte fixed-stride records over <span class="inline-code">SharedArrayBuffer</span> or transferred <span class="inline-code">ArrayBuffer</span>s from Web Workers (<span class="inline-code">engine-worker.ts</span>), while WebGL2 accelerates draws with a 1,024-entry VAO cache, <span class="inline-code">std140</span> Frame/Material UBOs, and <span class="inline-code">WEBGL_multi_draw</span> batching.
+					<span class="inline-code">engine.Ring</span> and <span class="inline-code">scene.CommandRing</span> pass 80-byte fixed-stride records over <span class="inline-code">SharedArrayBuffer</span> or transferred <span class="inline-code">ArrayBuffer</span>s from Web Workers, while WebGL2 accelerates draws with a 1,024-entry VAO cache, <span class="inline-code">std140</span> Frame/Material UBOs, and <span class="inline-code">WEBGL_multi_draw</span> batching.
 				</li>
 				<li>
 					<strong>Server-authored SSR/WASM, deterministic Go physics/animation, &amp; GPU-free CI.</strong>

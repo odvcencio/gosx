@@ -1218,7 +1218,7 @@ func Page() Node {
 			<h2>glTF Loading</h2>
 			<p>
 				<span class="inline-code">scene.Model</span>
-				instances a glTF 2.0 asset. The loader reads binary glTF and JSON glTF (preserving indexed geometry as <span class="inline-code">Uint16Array</span>/<span class="inline-code">Uint32Array</span>), embedded textures, <span class="inline-code">COLOR_0</span> vertex colors, <span class="inline-code">TEXCOORD_1</span>, <span class="inline-code">KHR_mesh_quantization</span>, and <span class="inline-code">EXT_mesh_gpu_instancing</span>. Decoding runs off the main thread in a Blob Web Worker (<span class="inline-code">gltf-decode-worker.ts</span>) with Transferable <span class="inline-code">ArrayBuffer</span>s and automatic inline fallback when <span class="inline-code">Worker</span> is unavailable.
+				instances a glTF 2.0 asset. The loader reads binary glTF and JSON glTF (preserving indexed geometry as <span class="inline-code">Uint16Array</span>/<span class="inline-code">Uint32Array</span>), embedded textures, <span class="inline-code">COLOR_0</span> vertex colors, <span class="inline-code">TEXCOORD_1</span>, <span class="inline-code">KHR_mesh_quantization</span>, and <span class="inline-code">EXT_mesh_gpu_instancing</span>. Decoding runs off the main thread in a Blob Web Worker with Transferable <span class="inline-code">ArrayBuffer</span>s and automatic inline fallback when <span class="inline-code">Worker</span> is unavailable.
 				<span class="inline-code">Fit</span>,
 				<span class="inline-code">FitAlign</span>, and
 				<span class="inline-code">Bounds</span>
@@ -1281,7 +1281,7 @@ func Page() Node {
 					<span class="inline-code">EXT_meshopt_compression</span> is supported; Draco and inline glTF BasisU are not.
 				</p>
 				<p>
-					Assets compressed with <span class="inline-code">EXT_meshopt_compression</span> (including triangle <span class="inline-code">INDICES</span>, <span class="inline-code">QUATERNION</span> filters, and meshopt v1 headers) decode in the worker/runtime decoder (<span class="inline-code">asset-meshopt.ts</span>). Assets using <span class="inline-code">KHR_draco_mesh_compression</span> still raise a named error, and glTF textures using <span class="inline-code">KHR_texture_basisu</span> warn and render without that map.
+					Assets compressed with <span class="inline-code">EXT_meshopt_compression</span> (including triangle <span class="inline-code">INDICES</span>, <span class="inline-code">QUATERNION</span> filters, and meshopt v1 headers) decode in the worker/runtime decoder. Assets using <span class="inline-code">KHR_draco_mesh_compression</span> still raise a named error, and glTF textures using <span class="inline-code">KHR_texture_basisu</span> warn and render without that map.
 				</p>
 				<p>
 					For compressed block textures and progressive mip delivery, export textures through the GoSX asset pipeline (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming / KTX2 / ETC2 / ASTC) rather than embedding BasisU inside glTF.
@@ -1657,7 +1657,7 @@ func Page() Node {
 			</p>
 			<h3>Zero-copy binary CommandRing and worker offload</h3>
 			<p>
-				For high-rate frame loops driven by Web Workers or WASM engines, <span class="inline-code">engine.Ring</span> and <span class="inline-code">scene.CommandRing</span> encode 80-byte (20-word) fixed-stride binary records (<span class="inline-code">CommandRingOpTransform</span>, <span class="inline-code">CommandRingOpVisibility</span>, and <span class="inline-code">CommandRingOpScalar</span> up to 16 floats) with zero per-frame allocations. <span class="inline-code">engine-worker.ts</span> reads the ring directly over <span class="inline-code">SharedArrayBuffer</span>, transferred <span class="inline-code">ArrayBuffer</span>s, or WASM linear memory and dispatches to <span class="inline-code">scene3d.applyCommandRing</span>.
+				For high-rate frame loops driven by Web Workers or WASM engines, <span class="inline-code">engine.Ring</span> and <span class="inline-code">scene.CommandRing</span> encode 80-byte (20-word) fixed-stride binary records (<span class="inline-code">CommandRingOpTransform</span>, <span class="inline-code">CommandRingOpVisibility</span>, and <span class="inline-code">CommandRingOpScalar</span> up to 16 floats) with zero per-frame allocations. The engine worker reads the ring directly over <span class="inline-code">SharedArrayBuffer</span>, transferred <span class="inline-code">ArrayBuffer</span>s, or WASM linear memory and dispatches directly into Scene3D.
 			</p>
 		</section>
 		<section id="native-preview">

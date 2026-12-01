@@ -11,7 +11,7 @@ func Page() Node {
 				The server reads each engine's scene data and emits script preloads for the WebGPU and WebGL2 backend candidates. A forced WebGL scene preloads WebGL2. A scene whose backend verdict allows only WebGPU preloads WebGPU. When both backends are candidates, neither is preloaded: the browser chooses its backend at runtime and downloads only that renderer, so a WebGPU page does not pay for the WebGL2 renderer.
 			</p>
 			<p>
-				Scenes with models preload the glTF chunk, which also handles <span class="inline-code">EXT_meshopt_compression</span> and off-main-thread Blob Web Worker decoding (<span class="inline-code">gltf-decode-worker.ts</span>) with Transferable <span class="inline-code">ArrayBuffer</span>s and automatic inline fallback when <span class="inline-code">Worker</span> is unavailable. Authored animation, compute particles or instanced meshes, and compressed arrays or generated points preload their corresponding chunks. Image-based lighting products and authored KTX2 textures preload the glTF/KTX2 reader, and shared scene programs preload the command chunk. Pages without Scene3D receive no Scene3D preloads.
+				Scenes with models preload the glTF chunk, which also handles <span class="inline-code">EXT_meshopt_compression</span> and off-main-thread Blob Web Worker decoding with Transferable <span class="inline-code">ArrayBuffer</span>s and automatic inline fallback when <span class="inline-code">Worker</span> is unavailable. Authored animation, compute particles or instanced meshes, and compressed arrays or generated points preload their corresponding chunks. Image-based lighting products and authored KTX2 textures preload the glTF/KTX2 reader, and shared scene programs preload the command chunk. Pages without Scene3D receive no Scene3D preloads.
 			</p>
 			<p>
 				For large BC7 surface textures, <span class="inline-code">GoSXMipChain</span> (<span class="inline-code">assetpipe/texture</span> <span class="inline-code">BuildMipStream</span>, tracked by <span class="inline-code">FeatureMipStreaming</span>) splits a mip chain into a coarse preview KTX2 container and a fine refinement KTX2 container linked by a shared SHA-256 chain hash, so scenes render immediately on coarse mips before streaming high-resolution detail. Asset hints remain bounded (first model per scene, first material per node class, environment lighting, first water system's tile/cubemap images), and progressive models preload only the preview.
@@ -44,7 +44,7 @@ func Page() Node {
 		<section id="webgl-turbo">
 			<h2>WebGL2 VAO/UBO turbo and parallel shader compilation</h2>
 			<p>
-				In v0.61.0, the WebGL2 backend pairs <span class="inline-code">KHR_parallel_shader_compile</span> with a dedicated state-reduction layer (<span class="inline-code">webgl-vao-ubo.ts</span>):
+				In v0.61.0, the WebGL2 backend pairs <span class="inline-code">KHR_parallel_shader_compile</span> with a dedicated VAO/UBO state-reduction layer:
 			</p>
 			<ul>
 				<li>
@@ -81,7 +81,7 @@ func Page() Node {
 				</li>
 			</ul>
 			<p>
-				<span class="inline-code">engine-worker.ts</span> reads the ring zero-copy over <span class="inline-code">SharedArrayBuffer</span>, transferred <span class="inline-code">ArrayBuffer</span>s, or WASM linear memory and dispatches directly to <span class="inline-code">scene3d.applyCommandRing</span>, keeping allocation and GC pressure near zero during continuous motion.
+				The engine worker runtime reads the ring zero-copy over <span class="inline-code">SharedArrayBuffer</span>, transferred <span class="inline-code">ArrayBuffer</span>s, or WASM linear memory and dispatches directly to Scene3D's command-ring applier, keeping allocation and GC pressure near zero during continuous motion.
 			</p>
 		</section>
 		<section id="resolution">
