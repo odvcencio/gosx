@@ -48,6 +48,7 @@
         "bootstrap-src/15c-scene-backend-registry.ts",
         "bootstrap-src/15a-scene-postfx-shared.ts",
         "../runtime/scene3d/dom-regions.ts",
+        "../runtime/scene3d/html-surface.ts",
         "bootstrap-src/15a1-scene-texture-budget.ts",
         "bootstrap-src/16b-scene-hdr.ts",
         "../runtime/scene3d/ocean-waves.ts",
@@ -139,6 +140,7 @@
         "../runtime/host/deferred-engines.ts",
         "bootstrap-src/30b-tail-engine-mounting.ts",
         "../runtime/host/hubs.ts",
+        "../runtime/host/gsxr.ts",
         "bootstrap-src/30c1-tail-hub-fight-input.ts",
         "bootstrap-src/30c2-tail-arcade-audio.ts",
         "../runtime/host/disposal.ts",
@@ -243,6 +245,7 @@
         "../runtime/host/hubs.ts",
         "bootstrap-src/30c1-tail-hub-fight-input.ts",
         "bootstrap-src/30c2-tail-arcade-audio.ts",
+        "../runtime/host/gsxr.ts",
         "../runtime/host/hub-disposal.ts",
         "bootstrap-src/26c-feature-hubs-suffix.ts"
       ]
@@ -644,6 +647,12 @@
       "sources": [
         "../runtime/scene3d/mount-pan.ts",
         "../runtime/scene3d/mount-zoom.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-html-surface.js",
+      "sources": [
+        "../runtime/scene3d/html-surface.ts"
       ]
     },
     {

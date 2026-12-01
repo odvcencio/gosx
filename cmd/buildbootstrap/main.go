@@ -168,6 +168,7 @@ var outputs = []output{
 			sourceFile("bootstrap-src/15c-scene-backend-registry.ts"),
 			sourceFile("bootstrap-src/15a-scene-postfx-shared.ts"),
 			sourceFile("../runtime/scene3d/dom-regions.ts"),
+			sourceFile("../runtime/scene3d/html-surface.ts"),
 			sourceFile("bootstrap-src/15a1-scene-texture-budget.ts"),
 			sourceFile("bootstrap-src/16b-scene-hdr.ts"),
 			// 16c holds the backend-agnostic PBR helpers 16-scene-webgl.js used
@@ -290,6 +291,7 @@ var outputs = []output{
 			sourceFile("../runtime/host/deferred-engines.ts"),
 			sourceFile(tailEngineMountingFile),
 			sourceFile(tailHubConnectionsFile),
+			sourceFile("../runtime/host/gsxr.ts"),
 			sourceFile(tailHubFightInputFile),
 			sourceFile(tailArcadeAudioFile),
 			sourceFile(tailIslandDisposeFile),
@@ -413,6 +415,7 @@ var outputs = []output{
 			// one path when that typed Go API retires.
 			sourceFile(tailHubFightInputFile),
 			sourceFile(tailArcadeAudioFile),
+			sourceFile("../runtime/host/gsxr.ts"),
 			sourceFile(tailHubDisconnectFile),
 			sourceFile("bootstrap-src/26c-feature-hubs-suffix.ts"),
 		},
@@ -898,6 +901,10 @@ var outputs = []output{
 	{
 		name:    "bootstrap-feature-scene3d-zoom.js",
 		sources: []source{sourceFile("../runtime/scene3d/mount-pan.ts"), sourceFile("../runtime/scene3d/mount-zoom.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-html-surface.js",
+		sources: []source{sourceFile("../runtime/scene3d/html-surface.ts")},
 	},
 	{
 		// Environment.Terrain: the CDLOD selection and both backend passes.
