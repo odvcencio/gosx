@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v0.61.0
+
+### Scene3D, WebGPU, WebGL2 & Engine Runtime
+- **WebGPU render graph & volumetrics (`scene`, `webgpu`):** Added a declarative `RenderGraph` DAG and 3D froxel volumetric lighting/fog pass (`rendergraph-wgpu.ts`, `volumetrics-wgpu.ts`), alongside clustered many-lights (`FeatureManyLights`), GTAO ambient occlusion, SSR reflections, shadow atlas tiling, RCAS sharpening, temporal upscaling (`FeatureTemporalUpscale`), and Weighted Blended OIT (`WBOIT`).
+- **Physical PBR lobes & glTF extensions (`scene`, `gltf`):** Added extended PBR lobes (dispersion, anisotropy, iridescence, clearcoat, sheen, specular, emissive strength, volume scale), indexed glTF decoding with `EXT_meshopt_compression` and worker decode, double-sided normals, culling, and HDR pipeline upgrades.
+- **WebGL2 VAO/UBO turbo & feature parity (`scene3d/webgl`):** Added a WebGL2 VAO cache, `std140` uniform buffer objects, and multi-draw batching (`webgl-vao-ubo.ts`), plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, and WBOIT.
+- **Zero-copy binary command ring & worker offload (`engine`, `scene`, `runtime/host`):** Added zero-copy `SharedArrayBuffer` / binary command ring buffers (`engine/ring.go`, `scene/command_ring.go`, `engine-worker.ts`) and Three.js parity benchmark suite (`perf/scene3d_bench`).
+
+### Selena, Elio & Asset Pipeline
+- **Selena Surface v2 & displacement (`scene`, `scene3d`, `selena`):** Added first-class Selena Surface v2 PBR interop, Wave B material lobes, shader cache warmup, and `selenaDisplace` wiring on WebGPU and WebGL2.
+- **Elio ComputeGraph & live resource bus (`scene3d`, `elio`, `render`):** Wired generic `ComputeGraph` execution and `gosx:elio` live resource bus integration.
+- **Asset pipeline (`assetpipe`, `cli`, `game`):** Unified `ExecuteOptions.Texture`, added ETC2 block texture support, `GoSXMipChain` BC7 mip streaming (`FeatureMipStreaming`), IBL probe baking, GLB image stripping, `audiobake.BakeDir`, cache tiers, mobile ETC2/ASTC & Safari tiering, 3D audio DSP & streaming, and `gosx assets execute`.
+
+### Animation, Physics, Tooling & Core Security
+- **Motion & Physics (`motion/animgraph`, `physics`):** Added morph tracks, root-motion delta extraction, spring bones, Go FK evaluation, and T/A-pose retargeting; hardened physics DBVH, extended CCD, NGS/ragdoll joints, binary snapshots, and terrain `SetHeight`.
+- **Developer experience (`dev`, `lsp`, `lantern`):** Sped up the `gosx dev` loop with an interactive Lantern inspector, restricted GSX LSP prop dot completion to current-file components, and extended Chrome/CLI ergonomics.
+- **Server, docs & security (`server`, `examples/gosx-docs`, `game`):** Exported `server.WithISRBypass` / `server.HasISRBypass` for trusted middleware ISR bypass while rejecting untrusted `X-GoSX-ISR-Revalidate` HTTP headers, hardened CRDT sync, sanitizer, CSS scoper, dev SSE, rollback physics, game audio/replay, and updated `/capabilities` and `docs/scene3d` documentation.
 - Link the rooms demo card and its "See it live" pairing to the rooms guide at `/docs/guides/rooms`. The game performance guide now summarizes what to expect from the stress scene instead of listing every run.
 
 ### Breaking changes and migration

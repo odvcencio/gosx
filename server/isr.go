@@ -21,19 +21,30 @@ import (
 
 type isrBypassContextKey struct{}
 
-func withISRBypass(ctx context.Context) context.Context {
+// WithISRBypass marks ctx so ISR skips cached static artifacts for trusted
+// internal middleware routes. External HTTP headers cannot set this marker.
+func WithISRBypass(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, isrBypassContextKey{}, true)
 }
 
-func hasISRBypass(r *http.Request) bool {
+// HasISRBypass reports whether r carries a trusted WithISRBypass context marker.
+func HasISRBypass(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
 	v, _ := r.Context().Value(isrBypassContextKey{}).(bool)
 	return v
+}
+
+func withISRBypass(ctx context.Context) context.Context {
+	return WithISRBypass(ctx)
+}
+
+func hasISRBypass(r *http.Request) bool {
+	return HasISRBypass(r)
 }
 
 type isrConfig struct {

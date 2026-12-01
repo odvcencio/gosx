@@ -316,6 +316,27 @@ func Page() Node {
 							<td>no</td>
 							<td>no</td>
 						</tr>
+						<tr>
+							<th scope="row">many-lights</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
+							<th scope="row">temporal-upscale</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
+							<th scope="row">mip-streaming</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
 					</tbody>
 				</table>
 			</div>

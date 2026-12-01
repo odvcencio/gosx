@@ -9,8 +9,14 @@ import (
 	"math"
 	"runtime"
 	"sync"
+)
 
-	"m31labs.dev/gosx/render/bundle/ktx2"
+const (
+	// Standard Khronos Vulkan VkFormat enum values verified by TestVkFormatConstantsAndOpaqueAlphaExact.
+	vkFormatETC2R8G8B8UnormBlock   = 147
+	vkFormatETC2R8G8B8SRGBBlock    = 148
+	vkFormatETC2R8G8B8A8UnormBlock = 151
+	vkFormatETC2R8G8B8A8SRGBBlock  = 152
 )
 
 // Format identifies the ETC2 block layout.
@@ -37,14 +43,14 @@ const (
 func (f Format) VkFormat(space ColorSpace) int {
 	if f == FormatRGBA8 {
 		if space == SRGB {
-			return ktx2.VkFormatETC2R8G8B8A8SRGBBlock
+			return vkFormatETC2R8G8B8A8SRGBBlock
 		}
-		return ktx2.VkFormatETC2R8G8B8A8UnormBlock
+		return vkFormatETC2R8G8B8A8UnormBlock
 	}
 	if space == SRGB {
-		return ktx2.VkFormatETC2R8G8B8SRGBBlock
+		return vkFormatETC2R8G8B8SRGBBlock
 	}
-	return ktx2.VkFormatETC2R8G8B8UnormBlock
+	return vkFormatETC2R8G8B8UnormBlock
 }
 
 // BlockBytes returns the byte size of one 4x4 block (8 for RGB8, 16 for RGBA8).

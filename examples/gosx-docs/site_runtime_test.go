@@ -178,31 +178,35 @@ func TestDocsSecurityHeadersPreserveSameOriginInteractiveSurfaces(t *testing.T) 
 
 func TestDocsSecurityHeadersRejectsPublicISRBypass(t *testing.T) {
 	var observed string
+	var bypassed bool
 	handler := docsSecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		observed = r.Header.Get(isrBypassHeader)
+		bypassed = server.HasISRBypass(r)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	request := httptest.NewRequest(http.MethodGet, "/docs/getting-started", nil)
 	request.Header.Set(isrBypassHeader, "attacker-controlled")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, request)
-	if observed != "" {
-		t.Fatalf("downstream observed public ISR bypass header %q", observed)
+	if observed != "" || bypassed {
+		t.Fatalf("downstream observed public ISR bypass header=%q ctx=%v", observed, bypassed)
 	}
 }
 
 func TestDocsIndexSetsISRBypassOnlyAfterPublicHeaderIsStripped(t *testing.T) {
 	var observed string
+	var bypassed bool
 	handler := docsSecurityHeaders(canonicalDocsIndex(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		observed = r.Header.Get(isrBypassHeader)
+		bypassed = server.HasISRBypass(r)
 		w.WriteHeader(http.StatusNoContent)
 	})))
 	request := httptest.NewRequest(http.MethodGet, "/docs?q=webgpu", nil)
 	request.Header.Set(isrBypassHeader, "attacker-controlled")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, request)
-	if observed != "docs-index-query" {
-		t.Fatalf("trusted docs index marker = %q", observed)
+	if observed != "" || !bypassed {
+		t.Fatalf("trusted docs index header=%q ctx=%v", observed, bypassed)
 	}
 }
 
