@@ -9,7 +9,7 @@ func Page() Node {
 				Switch workloads and watch render time and frame cadence change.
 			</span>
 			<span class="scene3d-bench__shows">
-				What this shows: how much frame time each renderer feature costs on your machine, including the v0.60.0 terrain, stadium crowd, and image-quality chain.
+				What this shows: how much frame time each renderer feature costs on your machine, including the v0.61.0 physical PBR lobes, 3D froxel volumetrics, GTAO, shadow atlas, terrain, stadium crowd, and image-quality chain.
 				<a
 					href="https://github.com/odvcencio/gosx/blob/main/docs/performance-metrics.md"
 					target="_blank"
@@ -69,6 +69,8 @@ func Page() Node {
 				<nav class="scene3d-bench__workloads" aria-label="Switch workload">
 					<a data-gosx-native="true" href="?workload=static">Static</a>
 					<a data-gosx-native="true" href="?workload=pbr-heavy">PBR heavy</a>
+					<a data-gosx-native="true" href="?workload=pbr-lobes">PBR lobes</a>
+					<a data-gosx-native="true" href="?workload=volumetrics">Volumetrics</a>
 					<a data-gosx-native="true" href="?workload=thick-lines">Thick lines</a>
 					<a data-gosx-native="true" href="?workload=particles">Particles</a>
 					<a data-gosx-native="true" href="?workload=mesh-swarm">Mesh swarm</a>
