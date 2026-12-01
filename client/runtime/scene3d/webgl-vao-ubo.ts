@@ -110,7 +110,7 @@ interface SceneWebGLTurboState {
   };
 }
 
-const sceneWebGLTurboStates = new WeakMap<object, SceneWebGLTurboState>();
+const sceneWebGLTurboStates: WeakMap<object, SceneWebGLTurboState> = new WeakMap();
 
 function sceneWebGLTurboNum(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -204,9 +204,9 @@ function sceneWebGLCreateVAOCache(maxEntries = SCENE_WEBGL_DEFAULT_VAO_LIMIT): S
     disposed: false,
     contextEpoch: 1,
     boundVAO: null,
-    bufferMeta: new WeakMap<object, SceneWebGLVAOBufferMeta>(),
-    bufferToKeys: new Map<object, Set<string>>(),
-    entries: new Map<string, SceneWebGLVAORecord>(),
+    bufferMeta: new WeakMap(),
+    bufferToKeys: new Map(),
+    entries: new Map(),
     stats: {
       hits: 0,
       misses: 0,
@@ -407,7 +407,7 @@ function sceneWebGLAcquireVAO(
     const buf = built.buffers[i];
     let set = cache.bufferToKeys.get(buf);
     if (!set) {
-      set = new Set<string>();
+      set = new Set();
       cache.bufferToKeys.set(buf, set);
     }
     set.add(built.key);
@@ -833,10 +833,10 @@ function sceneWebGLWordsEqual(a: Uint32Array, b: Uint32Array, count: number): bo
 
 function sceneWebGLCreateUBOPool(): SceneWebGLUBOPool {
   return {
-    slots: new Map<string, SceneWebGLUBOSlot>(),
-    boundRanges: new Map<number, { buffer: object; offset: number; size: number }>(),
-    programBlockCache: new WeakMap<object, Record<string, number>>(),
-    programBindings: new WeakMap<object, Record<string, number>>(),
+    slots: new Map(),
+    boundRanges: new Map(),
+    programBlockCache: new WeakMap(),
+    programBindings: new WeakMap(),
     stats: {
       uploads: 0,
       skippedUploads: 0,

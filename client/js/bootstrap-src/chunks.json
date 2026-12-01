@@ -62,6 +62,7 @@
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
         "../runtime/scene3d/webgl-points.ts",
+        "../runtime/scene3d/webgl-vao-ubo.ts",
         "../runtime/scene3d/webgl.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
@@ -374,6 +375,7 @@
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
         "../runtime/scene3d/webgl-points.ts",
+        "../runtime/scene3d/webgl-vao-ubo.ts",
         "../runtime/scene3d/webgl.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
@@ -538,6 +540,8 @@
         "../runtime/scene3d/gtao-wgpu.ts",
         "../runtime/scene3d/ssr-wgpu.ts",
         "../runtime/scene3d/wboit-wgpu.ts",
+        "../runtime/scene3d/rendergraph-wgpu.ts",
+        "../runtime/scene3d/volumetrics-wgpu.ts",
         "bootstrap-src/26o-feature-scene3d-postfx-webgpu-api.ts"
       ]
     },

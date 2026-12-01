@@ -1938,7 +1938,7 @@
     var reflected = frontFace === "cw", variant = detail === true ? pipeState.detailResources : detail || null, kind = sceneWebGPUPipelineKind(reflected, "pbr");
     var key = pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null; var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule, variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount);
+    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null; var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -1948,7 +1948,7 @@
     var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); });
     var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -1956,7 +1956,7 @@
   function getPBRInstancedCullPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false, doubleSided: boolean = false) {
     var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull"), key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }

@@ -44,7 +44,7 @@ function sceneWebGPUSelenaSurfaceVertexHook(material: any): string {
 
 function sceneWebGPUSelenaSurfaceOutputs(material: any): Set<string> {
   const surface = sceneWebGPUSelenaSurfaceMeta(material);
-  const out = new Set<string>();
+  const out: Set<string> = new Set();
   if (!surface) return out;
   if (Array.isArray(surface.outputs)) {
     for (const name of surface.outputs) {

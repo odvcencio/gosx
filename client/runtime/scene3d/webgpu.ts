@@ -6763,7 +6763,7 @@
   }
   function wgpuInstancedPipelineParts(detail: any, plainLayout: any, detailResources: any, pbrFragment: any, base = "pbr-instanced") {
     const surface = wgpuInstancedSurface(detail);
-    if (surface) return { name: surface.key + ":" + base, layout: surface.pipelineLayout, fragment: surface.fragment };
+    if (surface) return { name: surface.key + ":" + base, layout: surface.pipelineLayout, fragment: surface.fragment, vertex: base === "pbr-instanced-cull" ? surface.instancedCullVertex : surface.instancedVertex };
     if (detail) return { name: base + "-detail", layout: detailResources.pipelineLayout, fragment: pbrFragment(true) };
     return { name: base, layout: plainLayout, fragment: pbrFragment(false) };
   }
