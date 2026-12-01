@@ -3,38 +3,111 @@
 // A surface material carries a GLSL fragment hook, not a shader: Selena
 // emits `SelenaSurface selenaSurface(SelenaSurfaceGeo selenaGeo)` plus its
 // records and prefixed param uniforms (bindings.SurfaceABI
-// "selena.surface.v1"). This module splices the hook into the standard PBR
-// fragment in place of its material-resolution block, so the surface is lit
-// by the same lights, shadows, image light, fog, exposure and tone mapping as
-// a StandardMaterial. The hook's textures ride the standard material slots:
-// texture i is bound through the slot's texture descriptor with the authored
-// color space and REPEAT wrap, so no new texture units are needed.
+// "selena.surface.v1", with Surface v2 Wave B lobe outputs and optional
+// `selenaDisplace` vertex displacement). This module splices the hook into the
+// standard PBR fragment/vertex shaders, so the surface is lit by the same
+// lights, shadows, image light, fog, exposure and tone mapping as a
+// StandardMaterial. The hook's textures ride the standard material slots.
 
 const SCENE_WEBGL_SELENA_SURFACE_ABI = "selena.surface.v1";
+const SCENE_WEBGL_SELENA_SURFACE_ABI_V2 = "selena.surface.v2";
+const SCENE_WEBGL_SELENA_SURFACE_V2_LOBES = [
+  "clearcoatRoughness", "sheenColor", "sheenRoughness",
+  "iridescence", "iridescenceIOR", "iridescenceThickness",
+  "anisotropy", "anisotropyRotation", "dispersion",
+];
 // Slot i: [descriptor name, sampler uniform]. Order matches the WebGPU twin.
 const SCENE_WEBGL_SELENA_SURFACE_SLOTS = [["baseColor", "u_albedoMap"], ["normal", "u_normalMap"], ["roughness", "u_roughnessMap"],
   ["metalness", "u_metalnessMap"], ["emissive", "u_emissiveMap"], ["occlusion", "u_occlusionMap"]];
 
+function sceneWebGLSelenaSurfaceMeta(material: any): any {
+  const layout = material && material.shaderBackend === "selena" ? material.shaderLayout : null;
+  if (!layout || layout.kind !== "surface" || !layout.surface) return null;
+  const surface = layout.surface;
+  if (surface.abi === SCENE_WEBGL_SELENA_SURFACE_ABI) return surface;
+  if (surface.abi === SCENE_WEBGL_SELENA_SURFACE_ABI_V2 && (surface.version === 2 || Array.isArray(surface.outputs))) return surface;
+  return null;
+}
+
 // sceneWebGLSelenaSurfaceHook returns the material's GLSL surface hook, or "" when
 // the material is not a usable surface-kind Selena material.
-function sceneWebGLSelenaSurfaceHook(material: any) {
-  const layout = material && material.shaderBackend === "selena" ? material.shaderLayout : null;
-  if (!layout || layout.kind !== "surface" || !layout.surface || layout.surface.abi !== SCENE_WEBGL_SELENA_SURFACE_ABI) return "";
+function sceneWebGLSelenaSurfaceHook(material: any): string {
+  if (!sceneWebGLSelenaSurfaceMeta(material)) return "";
   return typeof material.customFragment === "string" ? material.customFragment.trim() : "";
+}
+
+function sceneWebGLSelenaSurfaceVertexHook(material: any): string {
+  if (!sceneWebGLSelenaSurfaceHook(material)) return "";
+  const vertex = typeof material.customVertex === "string" ? material.customVertex.trim() : "";
+  return vertex && vertex.indexOf("selenaDisplace") >= 0 ? vertex : "";
+}
+
+function sceneWebGLSelenaSurfaceOutputs(material: any): Set<string> {
+  const surface = sceneWebGLSelenaSurfaceMeta(material);
+  const out = new Set<string>();
+  if (!surface) return out;
+  if (Array.isArray(surface.outputs)) {
+    for (const name of surface.outputs) {
+      if (typeof name === "string" && name) out.add(name);
+    }
+    return out;
+  }
+  if (surface.abi === SCENE_WEBGL_SELENA_SURFACE_ABI_V2 || surface.version === 2) {
+    for (const name of SCENE_WEBGL_SELENA_SURFACE_V2_LOBES) out.add(name);
+  }
+  return out;
+}
+
+function sceneWebGLSelenaSurfaceApplyV2Lobes(source: string, outputs: Set<string>): { source: string; decls: string } {
+  if (outputs.size === 0) return { source: source, decls: "" };
+  let out = source;
+  const decls: string[] = [];
+  if (outputs.has("dispersion") && out.indexOf("u_dispersion") >= 0) {
+    out = out
+      .replace("uniform float u_dispersion;", "uniform float u_dispersion;\nfloat gosxSurfaceDispersion = 0.0;")
+      .replace(/max\(\s*u_dispersion\s*,\s*0(?:\.0*)?\s*\)/, "max(gosxSurfaceDispersion, 0.0)");
+    decls.push("    gosxSurfaceDispersion = gosxS.dispersion;");
+  }
+  const mainAt = out.indexOf("void main() {");
+  if (mainAt < 0) return { source: out, decls: decls.join("\n") };
+  let head = out.slice(0, mainAt);
+  let tail = out.slice(mainAt);
+  if (outputs.has("sheenColor")) {
+    decls.push("    vec3 surfaceSheenColor = gosxS.sheenColor;");
+    tail = tail.replace(/\bu_sheenColor\b/g, "surfaceSheenColor");
+  }
+  if (outputs.has("sheenRoughness")) {
+    decls.push("    float surfaceSheenRoughness = clamp(gosxS.sheenRoughness, 0.07, 1.0);");
+    tail = tail.replace(/\bu_sheenRoughness\b/g, "surfaceSheenRoughness");
+  }
+  if (outputs.has("iridescenceThickness")) {
+    decls.push("    float surfaceIridescenceThickness = max(gosxS.iridescenceThickness, 0.0);");
+    tail = tail.replace(/\bu_iridescenceThicknessMax\b/g, "surfaceIridescenceThickness");
+  }
+  if (outputs.has("anisotropy")) {
+    decls.push("    float surfaceAnisotropy = clamp(gosxS.anisotropy, -1.0, 1.0);");
+    tail = tail.replace(/\bu_anisotropy\b/g, "surfaceAnisotropy");
+  }
+  if (outputs.has("anisotropyRotation")) {
+    decls.push("    float surfaceAnisotropyRotation = gosxS.anisotropyRotation;");
+    tail = tail.replace(/\bu_anisotropyRotation\b/g, "surfaceAnisotropyRotation");
+  }
+  if (outputs.has("iridescence")) tail = tail.replace(/\bu_iridescence\b/g, "gosxS.iridescence");
+  if (outputs.has("iridescenceIOR")) tail = tail.replace(/\bu_iridescenceIOR\b/g, "max(gosxS.iridescenceIOR, 1.0)");
+  return { source: head + tail, decls: decls.join("\n") };
 }
 
 // sceneWebGLSelenaSurfaceFragment splices a Selena surface hook into the
 // standard PBR fragment. The material block runs from the albedo read to the
 // unlit branch, and from the per-pixel normal to the view vector; the unlit
-// branch between them stays. The bundle builder strips shader indentation and
-// operator spacing and renames shader locals, except names that appear in the
-// string arguments of a .replace call: so the boundaries are regexes and the
-// replacement blocks stay inline literals here.
-function sceneWebGLSelenaSurfaceFragment(source: string, material: any) {
+// branch between them stays.
+function sceneWebGLSelenaSurfaceFragment(source: string, material: any): string {
   const names = (material.shaderLayout.surface.textureNames || []).slice(0, SCENE_WEBGL_SELENA_SURFACE_SLOTS.length);
   const defines = names.map(function(name: string, i: number) { return "#define " + name + " " + SCENE_WEBGL_SELENA_SURFACE_SLOTS[i][1] + "\n"; }).join("");
   const hook = defines + sceneWebGLSelenaSurfaceHook(material) + "\n";
-  const out = source.replace("void main() {", function() { return hook + "void main() {"; })
+  const v2 = sceneWebGLSelenaSurfaceApplyV2Lobes(source, sceneWebGLSelenaSurfaceOutputs(material));
+  const lobeDecls = v2.decls ? v2.decls + "\n" : "";
+  const out = v2.source.replace("void main() {", function() { return hook + "void main() {"; })
     .replace(/[ \t]*vec3 albedo ?= ?u_albedo;[\s\S]*?(?=[ \t]*if \(u_unlit\) \{)/, `    SelenaSurface gosxS = selenaSurface(SelenaSurfaceGeo(v_worldPosition, normalize(v_normal), v_uv, v_tangent, v_bitangent, normalize(u_cameraPosition - v_worldPosition), v_instanceColor));
     vec3 albedo = gosxS.baseColor${hook.indexOf("selenaGeo.color") < 0 ? " * v_instanceColor.rgb" : ""};
     float roughness = clamp(gosxS.roughness, 0.04, 1.0);
@@ -50,17 +123,72 @@ function sceneWebGLSelenaSurfaceFragment(source: string, material: any) {
     vec3 emissiveColor = gosxS.emissive;
 `).replace(/[ \t]*vec3 N ?= ?normalize\(v_normal\);[\s\S]*?(?=[ \t]*vec3 V ?= ?normalize\(u_cameraPosition - v_worldPosition\);)/, `    vec3 N = normalize(gosxS.normal);
     float surfaceClearcoat = gosxS.clearcoat, surfaceClearcoatRoughness = gosxS.clearcoatRoughness, surfaceSheen = gosxS.sheen, surfaceTransmission = gosxS.transmission;
-`);
+` + lobeDecls);
   if (out.indexOf("SelenaSurface gosxS") < 0 || out.indexOf("vec3 N = normalize(gosxS.normal);") < 0) throw new Error("[gosx] PBR fragment lost a Selena surface anchor");
   return out;
 }
 
+function sceneWebGLSelenaType(typeName: string): string {
+  if (typeName === "vec2" || typeName === "vec3" || typeName === "vec4" || typeName === "mat3" || typeName === "mat4" || typeName === "int" || typeName === "uint" || typeName === "bool") return typeName;
+  return "float";
+}
+
+function sceneWebGLSelenaVertexUniforms(source: string, vHook: string, material: any): string {
+  const lines: string[] = [];
+  if (source.indexOf("u_time") < 0 && vHook.indexOf("u_time") < 0) lines.push("uniform float u_time;");
+  const fields = material.shaderLayout.uniformBlock && Array.isArray(material.shaderLayout.uniformBlock.fields) ? material.shaderLayout.uniformBlock.fields : [];
+  const prefix = String(material.shaderLayout.surface && material.shaderLayout.surface.glUniformPrefix || "");
+  for (const field of fields) {
+    if (!field || typeof field.name !== "string") continue;
+    const uname = prefix + field.name;
+    if (vHook.indexOf(uname) >= 0 && !new RegExp("uniform\\s+\\S+\\s+" + uname + "\\b").test(vHook)) {
+      const count = Math.floor(sceneNumber(field.count, 0));
+      lines.push("uniform " + sceneWebGLSelenaType(String(field.type || "float")) + " " + uname + (count > 1 ? "[" + count + "]" : "") + ";");
+    }
+  }
+  if (vHook.indexOf("SelenaDisplaceOut") >= 0 && vHook.indexOf("struct SelenaDisplaceOut") < 0) {
+    lines.push("struct SelenaDisplaceOut {\n  vec3 position;\n  vec3 normal;\n};");
+  }
+  return lines.length > 0 ? lines.join("\n") + "\n" : "";
+}
+
+function sceneWebGLSelenaDisplaceCall(vHook: string): string {
+  if (/\bSelenaDisplaceOut\s+selenaDisplace\s*\(/.test(vHook)) {
+    return "  SelenaDisplaceOut gosxD = selenaDisplace(position, normal, uv, u_time);\n  position = gosxD.position;\n  normal = normalize(gosxD.normal);";
+  }
+  if (/\bvec3\s+selenaDisplace\s*\(/.test(vHook)) {
+    return "  position = selenaDisplace(position, normal, uv, u_time);";
+  }
+  return "  selenaDisplace(position, normal, uv, u_time);";
+}
+
+// sceneWebGLSelenaSurfaceVertex splices an optional `selenaDisplace` hook into
+// static, skinned, or instanced PBR vertex shaders before model/skinning/instancing.
+function sceneWebGLSelenaSurfaceVertex(source: string, material: any): string {
+  const vHook = sceneWebGLSelenaSurfaceVertexHook(material);
+  if (!vHook) return source;
+  const header = sceneWebGLSelenaVertexUniforms(source, vHook, material) + vHook + "\n";
+  const applyFn = "void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) {\n" + sceneWebGLSelenaDisplaceCall(vHook) + "\n}";
+  const placeholder = "void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) {}";
+  if (source.indexOf(placeholder) >= 0) {
+    return source.replace(placeholder, header + applyFn);
+  }
+  const mainAt = source.indexOf("void main() {");
+  if (mainAt < 0) throw new Error("[gosx] PBR vertex lost main() anchor");
+  const head = source.slice(0, mainAt);
+  const body = source.slice(mainAt + "void main() {".length)
+    .replace(/\ba_position\b/g, "gosxPosition")
+    .replace(/\ba_normal\b/g, "gosxNormal")
+    .replace(/\ba_uv\b/g, "gosxUV");
+  return head + header + applyFn + "\nvoid main() {\nvec3 gosxPosition = a_position;\nvec3 gosxNormal = a_normal;\nvec2 gosxUV = a_uv;\ngosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);" + body;
+}
+
 // sceneWebGLSelenaSurfaceTextures binds the hook's textures through the standard
 // slot descriptors once per material record.
-function sceneWebGLSelenaSurfaceTextures(material: any) {
+function sceneWebGLSelenaSurfaceTextures(material: any): void {
   const list = material.shaderLayout.surfaceTextures;
   if (material._gosxSurfaceTextures === list) return;
-  const descriptors = Object.assign({}, material.textureDescriptors || null);
+  const descriptors: Record<string, any> = Object.assign({}, material.textureDescriptors || null);
   for (let i = 0; i < SCENE_WEBGL_SELENA_SURFACE_SLOTS.length; i++) {
     const texture = Array.isArray(list) ? list[i] : null;
     const uri = texture && typeof texture.uri === "string" ? texture.uri.trim() : "";
@@ -72,11 +200,24 @@ function sceneWebGLSelenaSurfaceTextures(material: any) {
   material._gosxSurfaceTextures = list;
 }
 
-function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, material: any, skinned: boolean | "instanced") {
+function sceneWebGLSelenaSurfaceCacheStatsRecord(cache: any): { hits: number; misses: number; warmups: number; failed: number } {
+  if (!cache._gosxStats) cache._gosxStats = { hits: 0, misses: 0, warmups: 0, failed: 0 };
+  return cache._gosxStats;
+}
+
+function sceneWebGLSelenaSurfaceStats(cache: Map<string, any>): { hits: number; misses: number; warmups: number; entries: number; failed: number } {
+  const stats = cache ? sceneWebGLSelenaSurfaceCacheStatsRecord(cache) : { hits: 0, misses: 0, warmups: 0, failed: 0 };
+  return { hits: stats.hits, misses: stats.misses, warmups: stats.warmups, entries: cache ? cache.size : 0, failed: stats.failed };
+}
+
+function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, material: any, skinned: boolean | "instanced"): any {
   const fragment = scenePBRFragmentSourceForContext(gl, sceneWebGLSelenaSurfaceFragment(SCENE_PBR_FRAGMENT_SOURCE, material));
-  const inst = skinned === "instanced", vertex = inst ? SCENE_PBR_INSTANCED_VERTEX_SOURCE : skinned ? SCENE_PBR_SKINNED_VERTEX_SOURCE : SCENE_PBR_VERTEX_SOURCE;
+  const inst = skinned === "instanced";
+  const baseVertex = inst ? SCENE_PBR_INSTANCED_VERTEX_SOURCE : skinned ? SCENE_PBR_SKINNED_VERTEX_SOURCE : SCENE_PBR_VERTEX_SOURCE;
+  const vertex = sceneWebGLSelenaSurfaceVertex(baseVertex, material);
   const fields = material.shaderLayout.uniformBlock && Array.isArray(material.shaderLayout.uniformBlock.fields) ? material.shaderLayout.uniformBlock.fields : [];
   const prefix = String(material.shaderLayout.surface.glUniformPrefix || "");
+  const hasDisplace = Boolean(sceneWebGLSelenaSurfaceVertexHook(material));
   return scenePBRCreateProgramInfo(gl, vertex, fragment, skinned ? "Selena surface shader (skinned)" : "Selena surface shader", function(program: any) {
     const base = inst ? scenePBRFinalizeInstancedProgram(gl, { program: program }, false) : null, uniforms = base ? base.uniforms : scenePBRCacheBaseUniforms(gl, program);
     if (skinned && !inst) {
@@ -85,45 +226,74 @@ function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, materi
       uniforms.jointMatrices = gl.getUniformLocation(program, "u_jointMatrices[0]");
       uniforms.jointTexture = gl.getUniformLocation(program, "u_jointTexture"); uniforms.jointTexCount = gl.getUniformLocation(program, "u_jointTexCount");
     }
-    const params = [];
+    const params: Array<{ field: any; location: any }> = [];
     for (const field of fields) {
       const location = field && typeof field.name === "string" ? gl.getUniformLocation(program, prefix + field.name) : null;
       if (location) params.push({ field: field, location: location });
     }
-    return { attributes: base ? base.attributes : scenePBRAttributeLocations(gl, program, skinned ? "position normal uv tangent joints weights" : "position normal uv tangent"), uniforms: uniforms, surface: params };
+    const surfaceTime = hasDisplace ? gl.getUniformLocation(program, "u_time") : null;
+    return { attributes: base ? base.attributes : scenePBRAttributeLocations(gl, program, skinned ? "position normal uv tangent joints weights" : "position normal uv tangent"), uniforms: uniforms, surface: params, surfaceTime: surfaceTime };
   });
 }
 
-// sceneWebGLSelenaSurfaceProgram returns the linked surface program for material,
-// false while it is still compiling, or null when material is not a surface
-// material or its program failed (the caller then draws the standard path).
-function sceneWebGLSelenaSurfaceProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean | "instanced") {
+function sceneWebGLSelenaSurfaceProgramKey(material: any, skinned: boolean | "instanced", hook: string, vHook: string): string {
+  const mode = skinned === "instanced" ? "instanced\n" : skinned ? "skinned\n" : "static\n";
+  return mode + JSON.stringify(material.shaderLayout.surface) + "\n" + hook + (vHook ? "\n#V\n" + vHook : "");
+}
+
+function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean | "instanced", warmup: boolean): any {
   const hook = sceneWebGLSelenaSurfaceHook(material);
   if (!hook) return null;
+  const vHook = sceneWebGLSelenaSurfaceVertexHook(material);
   sceneWebGLSelenaSurfaceTextures(material);
+  const stats = sceneWebGLSelenaSurfaceCacheStatsRecord(cache);
   // Per-draw lookups reuse the material's last answer instead of rebuilding
   // the cache key, which would copy the hook source every frame.
   const slot = skinned === "instanced" ? "_gosxGLSurfaceInstanced" : skinned ? "_gosxGLSurfaceSkinned" : "_gosxGLSurfaceStatic";
   const memo = material[slot];
-  let record = memo && memo.hook === material.customFragment && memo.cache === cache ? memo.record : null;
-  if (!record) {
-    const key = (skinned === "instanced" ? "instanced\n" : skinned ? "skinned\n" : "static\n") + JSON.stringify(material.shaderLayout.surface) + "\n" + hook;
+  let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === material.shaderLayout.surface && memo.cache === cache ? memo.record : null;
+  if (record) {
+    stats.hits++;
+  } else {
+    const key = sceneWebGLSelenaSurfaceProgramKey(material, skinned, hook, vHook);
     record = cache.get(key);
-    if (!record) {
+    if (record) {
+      stats.hits++;
+    } else {
+      if (warmup) stats.warmups++;
+      else stats.misses++;
       const info = sceneWebGLCreateSelenaSurfaceProgram(gl, material, skinned);
+      if (!info) stats.failed++;
       record = info ? { program: info } : { failed: true };
       cache.set(key, record);
     }
-    material[slot] = { hook: material.customFragment, cache: cache, record: record };
+    material[slot] = { hook: material.customFragment, vertexHook: material.customVertex, surface: material.shaderLayout.surface, cache: cache, record: record };
   }
   if (record.failed || scenePBRProgramFailed(record.program.program)) return null;
   return scenePBRProgramReady(gl, record.program.program) ? record.program : false;
 }
 
+// sceneWebGLSelenaSurfaceProgram returns the linked surface program for material,
+// false while it is still compiling, or null when material is not a surface
+// material or its program failed (the caller then draws the standard path).
+function sceneWebGLSelenaSurfaceProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean | "instanced"): any {
+  return sceneWebGLSelenaSurfaceProgramLookup(gl, cache, material, skinned, false);
+}
+
+function sceneWebGLWarmupSelenaSurfaces(gl: WebGL2RenderingContext, cache: Map<string, any>, materials: any[], variants: Array<boolean | "instanced"> = [false]): { hits: number; misses: number; warmups: number; entries: number; failed: number } {
+  for (const material of Array.isArray(materials) ? materials : []) {
+    if (!sceneWebGLSelenaSurfaceHook(material)) continue;
+    for (const skinned of variants) {
+      sceneWebGLSelenaSurfaceProgramLookup(gl, cache, material, skinned, true);
+    }
+  }
+  return sceneWebGLSelenaSurfaceStats(cache);
+}
+
 // sceneWebGLAuthoredProgram picks the authored PBR program for a draw: the Selena surface
 // program (false while compiling), else the glTF second-UV variant when creators are given
 // (standard materials only), else the CustomMaterial hook program for a static mesh, else null.
-function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean, ensureCustom: (material: any) => any, obj: any = null, creators: any = null) {
+function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean, ensureCustom: (material: any) => any, obj: any = null, creators: any = null): any {
   const surface = sceneWebGLSelenaSurfaceProgram(gl, cache, material, skinned);
   if (surface !== null) return surface;
   return (creators && window.__gosx_scene3d_asset_ext.uv1.use?.(gl, obj, material, skinned, creators)) || (skinned ? null : ensureCustom(material));
@@ -132,13 +302,14 @@ function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string
 // sceneWebGLUploadSelenaSurface writes a surface program's params for one
 // draw; resolve is the renderer's Selena uniform resolver (params, defaults,
 // engine inputs). Other programs are left alone.
-function sceneWebGLUploadSelenaSurface(gl: WebGL2RenderingContext, info: any, material: any, resolve: any) {
+function sceneWebGLUploadSelenaSurface(gl: WebGL2RenderingContext, info: any, material: any, resolve: any): void {
   if (!info || !info.surface) return;
   const layout = material.shaderLayout;
   for (const param of info.surface) sceneSelenaUploadUniform(gl, param.location, param.field.type, resolve(material, layout, param.field, material), Math.floor(sceneNumber(param.field.count, 0)));
+  if (info.surfaceTime) gl.uniform1f(info.surfaceTime, sceneNumber(resolve(material, layout, { name: "time", type: "float", class: "context" }, material), 0));
 }
 
-function sceneWebGLDisposeSelenaSurfaces(cache: Map<string, any>, disposeProgram: (info: any) => void) {
+function sceneWebGLDisposeSelenaSurfaces(cache: Map<string, any>, disposeProgram: (info: any) => void): void {
   for (const record of cache.values()) disposeProgram(record && record.program);
   cache.clear();
 }

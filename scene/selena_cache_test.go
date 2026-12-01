@@ -65,3 +65,66 @@ func TestSelenaCacheConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSelenaCacheWarmupAndTelemetry(t *testing.T) {
+	ResetSelenaCompileCache()
+	if s := SelenaCompileCacheStats(); s != (SelenaCacheStats{}) {
+		t.Fatalf("expected zeroed cache stats after reset, got %+v", s)
+	}
+
+	srcA := []byte(selenaDefaultsSource)
+	srcB := []byte(`
+material WarmSurface {
+	param tint : color = rgb(0.3, 0.6, 0.9)
+	surface(geo) -> Surface {
+		return pbr(tint, 0.4, 0.1)
+	}
+}
+`)
+	stats, err := WarmupSelenaCache(
+		SelenaWarmupSpec{Source: srcA},
+		SelenaWarmupSpec{Source: srcB},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Warmups != 2 || stats.Misses != 0 || stats.Hits != 0 || stats.Entries != 2 || stats.Bytes <= 0 {
+		t.Fatalf("unexpected warmup stats: %+v", stats)
+	}
+
+	// Re-warming an already cached material counts as a hit, not a second warmup.
+	alreadyWarm, err := WarmupSelenaMaterial(srcA, SelenaMaterialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !alreadyWarm {
+		t.Fatal("expected WarmupSelenaMaterial on already-cached source to report alreadyWarm=true")
+	}
+
+	if _, _, err := CompileSelenaMaterial(srcA, SelenaMaterialOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CompileSelenaMaterial(srcB, SelenaMaterialOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	stats = SelenaCompileCacheStats()
+	if stats.Hits != 3 || stats.Misses != 0 || stats.Warmups != 2 {
+		t.Fatalf("expected 3 hits, 0 misses, 2 warmups; got %+v", stats)
+	}
+
+	// Cold compile increments Misses.
+	srcC := []byte(`
+material ColdSurface {
+	surface(geo) -> Surface {
+		return pbr(rgb(0.5, 0.5, 0.5), 0.5, 0.0)
+	}
+}
+`)
+	if _, _, err := CompileSelenaMaterial(srcC, SelenaMaterialOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	stats = SelenaCompileCacheStats()
+	if stats.Misses != 1 || stats.Hits != 3 || stats.Warmups != 2 || stats.Entries != 3 {
+		t.Fatalf("after cold compile: %+v", stats)
+	}
+}

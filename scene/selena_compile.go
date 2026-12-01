@@ -40,6 +40,24 @@ func CompileSelenaMaterial(source []byte, opts SelenaMaterialOptions) (CustomMat
 	return material, selenaWebGL2Layout(result.Layout), nil
 }
 
+// CompileSelenaSurfaceV2 compiles a surface-kind Selena .sel source and upgrades
+// it with Surface v2 Wave B physical lobe outputs and optional `selenaDisplace`
+// vertex displacement hooks.
+func CompileSelenaSurfaceV2(source []byte, opts SelenaSurfaceV2Options) (CustomMaterial, bindings.Layout, error) {
+	material, layout, err := CompileSelenaMaterial(source, opts.SelenaMaterialOptions)
+	if err != nil {
+		return CustomMaterial{}, bindings.Layout{}, err
+	}
+	if layout.Kind != bindings.SurfaceKindSurface {
+		return CustomMaterial{}, bindings.Layout{}, fmt.Errorf("selena surface v2 material %q has kind %q, expected %q", layout.Material, layout.Kind, bindings.SurfaceKindSurface)
+	}
+	upgraded, err := ApplySelenaSurfaceV2(material, opts)
+	if err != nil {
+		return CustomMaterial{}, bindings.Layout{}, err
+	}
+	return upgraded, layout, nil
+}
+
 // CompileSelenaBundle compiles one .sel source into an ordered set of Scene3D
 // custom materials. It parses the source once, then compiles each requested
 // material name with its own standard material and host uniform overrides.
