@@ -3,11 +3,17 @@ package docs
 func Page() Node {
 	return <section class="demos-gallery" aria-labelledby="demos-gallery-title">
 		<header class="demos-gallery__header">
-			<p class="demos-gallery__eyebrow">GoSX demos</p>
+			<p class="demos-gallery__eyebrow">GoSX v0.61.0 · Interactive showcase</p>
 			<h1 id="demos-gallery-title">Explore what you can build.</h1>
 			<p>
 				Every demo on this site is below, with what it shows, the capabilities it covers, the doc page that teaches it, and its source. Open one to try it.
 			</p>
+			<ul class="demos-gallery__highlights" aria-label="Showcase highlights">
+				<li>{data.total + " live studies"}</li>
+				<li>WebGPU · WebGL2 parity</li>
+				<li>Elio ComputeGraph + Selena Surface v2</li>
+				<li>Go-authored · zero demo JS</li>
+			</ul>
 		</header>
 		<section class="demos-gallery__featured" aria-labelledby="demos-featured-title">
 			<div class="demos-gallery__section-heading">
@@ -16,7 +22,7 @@ func Page() Node {
 					<h2 id="demos-featured-title">Start here.</h2>
 				</div>
 				<p>
-					Try the featured demo and follow its source into GoSX.
+					Try the flagship study and follow its source into GoSX.
 				</p>
 			</div>
 			<div class="demos-gallery__featured-list">
@@ -32,7 +38,14 @@ func Page() Node {
 							<img src={demo.PosterPath} alt="" width="960" height="600" decoding="async" fetchpriority="high" />
 						</a>
 						<div class="demo-card__body">
-							<p class="demo-card__status">Featured</p>
+							<div class="demo-card__meta-row">
+								<p class="demo-card__status">Featured</p>
+								<ul class="demo-card__backend-badges" aria-hidden="true">
+									<Each of={demo.Backends} as="backend">
+										<li class="demo-card__backend-pill" data-backend={backend}>{backend}</li>
+									</Each>
+								</ul>
+							</div>
 							<h3 class="demo-card__title">
 								<a
 									href={"/demos/" + demo.Slug}
@@ -104,7 +117,14 @@ func Page() Node {
 								<img src={demo.PosterPath} alt="" width="960" height="600" loading="lazy" decoding="async" />
 							</a>
 							<div class="demo-card__body">
-								<p class="demo-card__status">{demoStatusLabel(demo.Status)}</p>
+								<div class="demo-card__meta-row">
+									<p class="demo-card__status">{demoStatusLabel(demo.Status)}</p>
+									<ul class="demo-card__backend-badges" aria-hidden="true">
+										<Each of={demo.Backends} as="backend">
+											<li class="demo-card__backend-pill" data-backend={backend}>{backend}</li>
+										</Each>
+									</ul>
+								</div>
 								<h3 class="demo-card__title">
 									<a
 										href={"/demos/" + demo.Slug}
