@@ -9240,7 +9240,7 @@
       scenePBRUploadEnvironmentMap(gl, uniforms, bundle.environment, textureCache, shadowSlots, shadowLightIndices);
 
       // Upload shadow map uniforms through the shared Scene3D texture-unit allocator.
-      scenePBRUploadShadowUniforms(gl, uniforms, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache);
+      scenePBRUploadShadowUniforms(gl, uniforms, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache); sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear);
 
       // Draw opaque pass.
       applyBlendMode(gl, "opaque");
@@ -9580,7 +9580,7 @@
       var record = entry && entry.attributes && entry.attributes[key];
       if (!record) return;
       if (record.buffer) {
-        gl.deleteBuffer(record.buffer);
+        sceneWebGLSafeInvalidateVAOBuffer(gl, record.buffer); gl.deleteBuffer(record.buffer);
         pointsEntryBuffers.delete(record.buffer);
       }
       if (entry.retained) {
@@ -9640,7 +9640,7 @@
           retainedMeshBufferStats.liveBytes += data.byteLength;
         }
         gl.bindBuffer(target, record.buffer);
-        gl.bufferData(target, data, retained ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW);
+        gl.bufferData(target, data, retained ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW); sceneWebGLSafeInvalidateVAOBuffer(gl, record.buffer, data.byteLength);
         if (retained) {
           retainedMeshBufferStats.uploadCalls += 1;
           retainedMeshBufferStats.uploadBytes += data.byteLength;
@@ -9648,7 +9648,7 @@
       } else {
         gl.bindBuffer(target, record.buffer);
         if (retained) retainedMeshBufferStats.hits += 1;
-        else if (target === gl.ARRAY_BUFFER) gl.bufferData(target, data, gl.DYNAMIC_DRAW);
+        else if (target === gl.ARRAY_BUFFER) { gl.bufferData(target, data, gl.DYNAMIC_DRAW); sceneWebGLSafeInvalidateVAOBuffer(gl, record.buffer, data.byteLength); }
       }
     }
 
@@ -9929,8 +9929,8 @@
     function drawRigidBatchGeometry(batch) {
       const obj = batch.objects[0];
       const indices = bindScenePBRDirectIndexBuffer(obj);
-      if (indices > 0) gl.drawElementsInstanced(gl.TRIANGLES, indices, gl.UNSIGNED_INT, 0, batch.count);
-      else gl.drawArraysInstanced(gl.TRIANGLES, 0, obj.vertexCount, batch.count);
+      sceneWebGLSafeDrawInstancedBatch(gl, indices, obj.vertexCount, batch.count);
+      // Delegated to webgl-vao-ubo indexed/multi-draw helper when loaded.
     }
 
     function drawRigidShadowBatch(obj, lightMatrix) {
@@ -10243,7 +10243,7 @@
 
         // Upload material uniforms only when the material changes.
         if (matIndex !== lastMaterialIndex) {
-          uploadMaterial(gl, currentUniforms, mat, textureCache);
+          uploadMaterial(gl, currentUniforms, mat, textureCache); sceneWebGLSafeSyncMaterialUBO(gl, currentProgram, mat, matIndex, textureCache);
           lastMaterialIndex = matIndex;
         }
 
@@ -11057,7 +11057,7 @@
       }
       pointsEntryBuffers.clear();
       instancedStreamRecords.clear();
-      rigidBatchRecords.clear();
+      rigidBatchRecords.clear(); sceneWebGLSafeDisposeTurbo(gl);
       disposeCrowdResources();
       sceneDisposeJointPalette(gl); window.__gosx_scene3d_asset_ext.uv1.dispose?.(gl);
       meshColorVisibility.clear();
@@ -11420,3 +11420,25 @@
   function sceneWebGLSyncElioGraphs(gl, owner, bundle, cam, tc, time, disposeOnly) { var bag = tc ? (tc._gosxElioExports = Object.create(null)) : null, api = window.__gosx_elio_graph; if (disposeOnly || !api?.syncSceneGraphs) { if (owner) owner._gosxElioLastTime = null; api?.syncSceneGraphs?.(owner, null, "webgl2", null, null, true); return; } var prev = owner && owner._gosxElioLastTime, clock = typeof prev === "number" ? Math.max(0, time - prev) : 0, dt = Math.min(0.25, clock); if (owner) owner._gosxElioLastTime = time; var nodePose = function(id: any) { var reg = window.__gosx_scene3d_node_poses; return reg && reg[id] ? reg[id] : null; }; if (bag) Object.assign(bag, api.syncSceneGraphs(owner, bundle?.computeGraphs, "webgl2", { gl: gl, caps: typeof sceneWaterGLFloatCaps !== "undefined" ? sceneWaterGLFloatCaps : null, textureCache: tc, nodePose: nodePose }, { time: time, dt: dt, accumulateDt: clock, cameraX: cam ? Number(cam.x) || 0 : 0, cameraY: cam ? Number(cam.y) || 0 : 0, cameraZ: cam ? Number(cam.z) || 0 : 0, nodePose: nodePose }) || {}, owner?.fft?.exports?.() ? { ocean: owner.fft.exports() } : {}); }
   function sceneWebGLBindElioUrl(gl, unit, samplerLoc, hasLoc, url, tc, ph) { var trimmed = typeof url === "string" ? url.trim() : "", parts = trimmed.startsWith("gosx:elio:") ? trimmed.slice(10).split(":") : trimmed.startsWith("elio:") ? trimmed.slice(5).split(":") : null; if (!parts || parts.length < 2) return false; var exp = tc?._gosxElioExports?.[parts[0]]?.[parts.slice(1).join(":")]; if (hasLoc != null) gl.uniform1i(hasLoc, exp && exp.tex ? 1 : 0); scenePBRBindTexture(gl, unit, (exp && exp.tex) || ph, gl.TEXTURE_2D); if (samplerLoc != null) gl.uniform1i(samplerLoc, unit); return true; }
   function sceneWebGLBindElioTexture(gl, unit, loc, mat, tex, tc, ph) { var n = tex && tex.name, val = typeof sceneSelenaMaterialValue === "function" ? sceneSelenaMaterialValue(mat, n) : (mat?.customUniforms?.[n] ?? mat?.[n]), raw = typeof val === "string" ? val : val && (val.resource || val.ref || val.sceneResource); return sceneWebGLBindElioUrl(gl, unit, loc, null, raw, tc, ph); }
+  function sceneWebGLSafeInvalidateVAOBuffer(gl: WebGL2RenderingContext, buffer: WebGLBuffer | null, byteLength?: number): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLInvalidateContextVAOBuffer === "function") sceneWebGLInvalidateContextVAOBuffer(gl, buffer, byteLength);
+  }
+  function sceneWebGLSafeSyncFrameUBO(gl: WebGL2RenderingContext, program: WebGLProgram, view: Float32Array, proj: Float32Array, cam: any, bundle: any, linear: boolean): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLSyncFrameUBO === "function") sceneWebGLSyncFrameUBO(gl, program, view, proj, cam, bundle, linear);
+  }
+  function sceneWebGLSafeSyncMaterialUBO(gl: WebGL2RenderingContext, program: WebGLProgram, mat: any, matIndex: number, textureCache: any): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLSyncMaterialUBO === "function") sceneWebGLSyncMaterialUBO(gl, program, mat, matIndex, textureCache);
+  }
+  function sceneWebGLSafeDrawInstancedBatch(gl: WebGL2RenderingContext, indexCount: number, vertexCount: number, instanceCount: number): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLDrawInstancedBatch === "function") { sceneWebGLDrawInstancedBatch(gl, indexCount, vertexCount, instanceCount); return; }
+    if (indexCount > 0) gl.drawElementsInstanced(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0, instanceCount);
+    else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
+  }
+  function sceneWebGLSafeDisposeTurbo(gl: WebGL2RenderingContext): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLDisposeTurboState === "function") sceneWebGLDisposeTurboState(gl);
+  }
