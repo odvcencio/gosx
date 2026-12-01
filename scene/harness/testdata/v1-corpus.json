@@ -151,11 +151,18 @@
     },
     {
       "id": "desktop-gizmo-commit",
-      "state": "blocked",
+      "state": "enforced",
       "requirement": "Fly, pointer-lock, object-drag, and transform-gizmo commit behavior has one end-to-end proof.",
       "targetBackends": ["webgpu", "webgl2"],
-      "ciOwners": [],
-      "evidence": []
+      "ciOwners": [
+        {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"},
+        {"label": "go-tests", "job": "go-tests", "step": "Non-CLI unit and integration tests", "command": "make test-unit"}
+      ],
+      "evidence": [
+        {"kind": "node-test", "path": "client/js/w1-gpu-wireup.test.mjs", "contains": "v1 desktop-gizmo-commit WebGPU: fly controls, pointer-lock, object-drag, and transform-gizmo commit", "backends": ["webgpu"], "ciLabel": "js-tests-b"},
+        {"kind": "node-test", "path": "client/js/w1-gpu-wireup.test.mjs", "contains": "v1 desktop-gizmo-commit WebGL2: fly controls, pointer-lock, object-drag, and transform-gizmo commit", "backends": ["webgl2"], "ciLabel": "js-tests-b"},
+        {"kind": "go-test", "path": "scene/harness/v1_proofs_moonshot_test.go", "contains": "TestV1DesktopGizmoCommitEndToEndProof", "backends": ["webgpu", "webgl2"], "ciLabel": "go-tests"}
+      ]
     },
     {
       "id": "ordered-post-custom-uniforms",
@@ -209,11 +216,18 @@
     },
     {
       "id": "scene-p95-budget-route",
-      "state": "blocked",
+      "state": "enforced",
       "requirement": "A release-pinned Scene3D corpus route records p95 and p99 frame evidence under budgets.",
       "targetBackends": ["webgpu", "webgl2"],
-      "ciOwners": [],
-      "evidence": []
+      "ciOwners": [
+        {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"},
+        {"label": "go-tests", "job": "go-tests", "step": "Non-CLI unit and integration tests", "command": "make test-unit"}
+      ],
+      "evidence": [
+        {"kind": "node-test", "path": "client/js/w1-gpu-wireup.test.mjs", "contains": "v1 scene-p95-budget-route WebGPU: release-pinned route records p95 and p99 under scene3d budget", "backends": ["webgpu"], "ciLabel": "js-tests-b"},
+        {"kind": "node-test", "path": "client/js/w1-gpu-wireup.test.mjs", "contains": "v1 scene-p95-budget-route WebGL2: release-pinned route records p95 and p99 under scene3d budget", "backends": ["webgl2"], "ciLabel": "js-tests-b"},
+        {"kind": "go-test", "path": "scene/harness/v1_proofs_moonshot_test.go", "contains": "TestV1SceneP95BudgetRouteProof", "backends": ["webgpu", "webgl2"], "ciLabel": "go-tests"}
+      ]
     },
     {
       "id": "generic-adapter-command-envelope",

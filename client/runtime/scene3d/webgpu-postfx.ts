@@ -40,6 +40,205 @@ function wgpuPostfxWBOIT(resources: () => any) {
     views: function() { return { accumView: null as any, revealView: null as any }; }, dispose: function() {} }, resources);
 }
 
+function wgpuIsVolumetricEffect(effect: any, env?: any): boolean {
+  if (!effect || typeof effect !== "object") return false;
+  var kind = effect.kind;
+  if (kind === "volumetrics" || kind === "volumetricFog" || kind === "volumetricClouds" || kind === "volumetric") return true;
+  if (kind === "atmosphere") {
+    return Boolean(effect.volumetric || effect.volumetricFog || effect.volumetrics || effect.volumetricClouds ||
+      (env && (env.volumetricFog || env.volumetrics)));
+  }
+  return false;
+}
+
+function wgpuMapVolumetricLights(lights: any): any[] {
+  if (!Array.isArray(lights) || lights.length === 0) return [];
+  var out: any[] = [];
+  for (var i = 0; i < lights.length && out.length < 64; i++) {
+    var l = lights[i];
+    if (!l || typeof l !== "object") continue;
+    var kind = typeof l.kind === "string" ? l.kind.toLowerCase() : "point";
+    if (kind !== "point" && kind !== "spot" && kind !== "directional") continue;
+    out.push({
+      kind: kind,
+      position: [sceneNumber(l.x, 0), sceneNumber(l.y, 0), sceneNumber(l.z, 0)],
+      direction: [sceneNumber(l.directionX, 0), sceneNumber(l.directionY, -1), sceneNumber(l.directionZ, 0)],
+      color: Array.isArray(l.color) ? l.color : [1, 1, 1],
+      intensity: sceneNumber(l.intensity, 1),
+      range: sceneNumber(l.range, 25),
+      spotAngle: sceneNumber(l.angle, Math.PI * 0.25),
+    });
+  }
+  return out;
+}
+
+function wgpuBuildVolumetricConfig(effect: any, ctx: any): Record<string, any> {
+  var env = ctx && ctx.environment ? ctx.environment : null;
+  var envVol = env && (env.volumetricFog || env.volumetrics) ? (env.volumetricFog || env.volumetrics) : null;
+  var effCfg = effect && typeof effect.config === "object" && effect.config ? effect.config : effect;
+  var cfg: Record<string, any> = Object.assign({}, envVol || {}, effCfg || {});
+  if (cfg.godRaysIntensity === undefined && effect && effect.rays && typeof effect.rays.intensity === "number") {
+    cfg.godRaysIntensity = effect.rays.intensity;
+  }
+  if (!cfg.sunDirection && env && env.sky && Array.isArray(env.sky.sunDirection)) {
+    cfg.sunDirection = env.sky.sunDirection;
+  }
+  if (!cfg.lights && ctx && Array.isArray(ctx.lights)) {
+    cfg.lights = wgpuMapVolumetricLights(ctx.lights);
+  }
+  if (effect && (effect.kind === "volumetricClouds" || effect.clouds) && cfg.baseHeight === undefined) {
+    var clouds = effect.clouds || (env && env.sky && env.sky.clouds);
+    if (clouds && typeof clouds === "object") {
+      cfg.baseHeight = sceneNumber(clouds.altitude, 1500);
+      if (cfg.baseDensity === undefined) cfg.baseDensity = sceneNumber(clouds.coverage, 0.45) * 0.04;
+    }
+  }
+  return cfg;
+}
+
+function wgpuPostfxVolumetrics(resources: () => any) {
+  var impl: any = null;
+  var prevViewProj: Float32Array | null = null;
+  return {
+    prepare: function(outputFormat: string = "rgba16float") {
+      var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_volumetrics_wgpu_api : null;
+      if (!impl && api && typeof api.createVolumetrics === "function") impl = api.createVolumetrics(resources, {});
+      if (impl && typeof impl.prepare === "function") impl.prepare(outputFormat);
+    },
+    apply: function(encoder: any, inputView: any, depthView: any, outputView: any, effect: any, camera: any, ctx: any, outputFormat: string = "rgba16float"): boolean {
+      var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_volumetrics_wgpu_api : null;
+      if (!impl && api && typeof api.createVolumetrics === "function") {
+        impl = api.createVolumetrics(resources, { host: { inlineTiming: Boolean(ctx && ctx.inlineTiming) } });
+      }
+      if (!impl) return false;
+      var vp = ctx && ctx.viewProj ? new Float32Array(ctx.viewProj) : null;
+      var invFn = typeof (window as any).sceneAtmosphereInverse === "function" ? (window as any).sceneAtmosphereInverse : null;
+      var invVP = vp && invFn ? invFn(vp) : null;
+      var updated = impl.update(encoder, {
+        host: { inlineTiming: Boolean(ctx && ctx.inlineTiming) },
+        config: wgpuBuildVolumetricConfig(effect, ctx),
+        invViewProj: invVP || undefined,
+        prevViewProj: (prevViewProj || vp) || undefined,
+        cameraPos: camera ? [sceneNumber(camera.x, 0), sceneNumber(camera.y, 0), sceneNumber(camera.z, 0)] : [0, 0, 0],
+      });
+      if (vp) prevViewProj = vp;
+      if (!updated) return false;
+      return Boolean(impl.composite(encoder, inputView, depthView, outputView, { outputFormat: outputFormat }));
+    },
+    dispose: function() {
+      if (impl && typeof impl.dispose === "function") impl.dispose();
+      impl = null;
+      prevViewProj = null;
+    },
+  };
+}
+
+function wgpuBuildPostRenderGraphSpec(effects: any[], opts: { targetFormat: string; presentationFormat: string; scaledW: number; scaledH: number; canvasW: number; canvasH: number; directDisabled: boolean }): { key: string; spec: any } {
+  var targets: any[] = [
+    { name: "scene-input", format: opts.targetFormat, lifetime: "external", scale: 1 },
+    { name: "final-output", format: opts.presentationFormat, lifetime: "external", width: opts.canvasW, height: opts.canvasH },
+  ];
+  var passes: any[] = [];
+  var keyParts: string[] = [opts.targetFormat, opts.presentationFormat];
+  var currentName = "scene-input";
+  var wroteFinal = false;
+
+  for (var i = 0; i < effects.length; i++) {
+    var eff = effects[i] || {};
+    var direct = wgpuPostCanPresent(eff.kind, opts.scaledW, opts.scaledH, opts.canvasW, opts.canvasH, opts.presentationFormat, i === effects.length - 1, opts.directDisabled);
+    var outName = direct ? "final-output" : "post-step-" + i;
+    if (!direct) {
+      targets.push({ name: outName, format: opts.targetFormat, lifetime: "transient", scale: 1 });
+    }
+    var isLegacyBloom = eff.kind === "bloom" && eff.mode !== "mip";
+    var bloomScale = isLegacyBloom ? ((eff.scale > 0 && eff.scale <= 1) ? eff.scale : 0.5) : 0;
+    keyParts.push((eff.kind || "") + ":" + (eff.mode || "") + ":" + (direct ? 1 : 0) + ":" + bloomScale);
+    if (isLegacyBloom) {
+      var ba = "bloom-a-" + i, bb = "bloom-b-" + i;
+      targets.push({ name: ba, format: opts.targetFormat, lifetime: "transient", scale: bloomScale });
+      targets.push({ name: bb, format: opts.targetFormat, lifetime: "transient", scale: bloomScale });
+      passes.push({ name: "bloom-" + i + "-bright", kind: "copy", edges: [{ target: currentName, access: "read" }, { target: ba, access: "write" }] });
+      passes.push({ name: "bloom-" + i + "-blur-h", kind: "copy", edges: [{ target: ba, access: "read" }, { target: bb, access: "write" }] });
+      passes.push({ name: "bloom-" + i + "-blur-v", kind: "copy", edges: [{ target: bb, access: "read" }, { target: ba, access: "write" }] });
+      passes.push({ name: "bloom-" + i + "-composite", kind: "copy", edges: [{ target: currentName, access: "read" }, { target: ba, access: "read" }, { target: outName, access: "write" }] });
+    } else {
+      passes.push({ name: "post-pass-" + i, kind: "copy", edges: [{ target: currentName, access: "read" }, { target: outName, access: "write" }] });
+    }
+    currentName = outName;
+    if (direct) wroteFinal = true;
+  }
+  if (!wroteFinal && effects.length > 0) {
+    passes.push({ name: "post-present", kind: "copy", edges: [{ target: currentName, access: "read" }, { target: "final-output", access: "write" }] });
+  }
+  return { key: keyParts.join("|"), spec: { targets: targets, passes: passes, outputs: ["final-output"] } };
+}
+
+function wgpuCreatePostRenderGraphManager(device: any, presentationFormat: string, targetFormat: string) {
+  var executor: any = null;
+  var planKey = "";
+  var stepCount = 0;
+
+  function dispose() {
+    if (executor && typeof executor.dispose === "function") executor.dispose();
+    executor = null;
+    planKey = "";
+    stepCount = 0;
+  }
+
+  return {
+    ensure: function(effects: any[], scaledW: number, scaledH: number, canvasW: number, canvasH: number, inlineTiming: boolean, directDisabled: boolean): boolean {
+      var rgApi = typeof window !== "undefined" ? (window as any).__gosx_scene3d_rendergraph_wgpu_api : null;
+      if (!rgApi || typeof rgApi.compile !== "function" || typeof rgApi.createExecutor !== "function" || !effects || effects.length === 0) {
+        dispose();
+        return false;
+      }
+      var built = wgpuBuildPostRenderGraphSpec(effects, { targetFormat: targetFormat, presentationFormat: presentationFormat, scaledW: scaledW, scaledH: scaledH, canvasW: canvasW, canvasH: canvasH, directDisabled: directDisabled });
+      if (!executor || executor.isDisposed() || planKey !== built.key) {
+        dispose();
+        var plan = rgApi.compile(built.spec, scaledW, scaledH);
+        executor = rgApi.createExecutor(device, plan, { host: { inlineTiming: inlineTiming }, labelPrefix: "gosx-post-rg-" });
+        planKey = built.key;
+        stepCount = effects.length;
+      } else {
+        executor.resize(scaledW, scaledH);
+      }
+      return Boolean(executor);
+    },
+    setExternals: function(sceneInputView: any, finalView: any) {
+      if (!executor) return;
+      executor.setExternal("scene-input", sceneInputView ? { view: sceneInputView } : null);
+      executor.setExternal("final-output", finalView ? { view: finalView } : null);
+    },
+    outputViewForPass: function(passIndex: number, currentTexView: any, finalView: any, directPresent: boolean): any {
+      if (directPresent) return finalView;
+      if (!executor) return null;
+      var view = executor.getView("post-step-" + passIndex);
+      if (view && view !== currentTexView) return view;
+      for (var k = 0; k < stepCount; k++) {
+        var alt = executor.getView("post-step-" + k);
+        if (alt && alt !== currentTexView) return alt;
+      }
+      return view;
+    },
+    otherColorView: function(sourceView: any): any {
+      if (!executor) return null;
+      for (var k = 0; k < stepCount; k++) {
+        var view = executor.getView("post-step-" + k);
+        if (view && view !== sourceView) return view;
+      }
+      return null;
+    },
+    bloomTargets: function(passIndex: number): { aView: any; bView: any } | null {
+      if (!executor) return null;
+      var aView = executor.getView("bloom-a-" + passIndex);
+      var bView = executor.getView("bloom-b-" + passIndex);
+      return aView && bView ? { aView: aView, bView: bView } : null;
+    },
+    stats: function() { return executor ? executor.getSlotStats() : null; },
+    dispose: dispose,
+  };
+}
+
 // AMD FidelityFX RCAS (Robust Contrast-Adaptive Sharpening) for WebGPU postfx.
 // Matches getPostParamsLayout(): binding 0 inputTex, binding 1 inputSamp, binding 2 params.
 var WGSL_POST_RCAS_FRAGMENT = [

@@ -431,6 +431,8 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
 
   return {
     ensureAtlas,
+    atlasView: function() { return view; },
+    atlasSize: function() { return allocatedSize; },
     uniformBuffer: function() {
       if (!uniformBuffer) {
         uniformBuffer = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });

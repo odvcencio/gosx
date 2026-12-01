@@ -1693,7 +1693,7 @@
     return matBG;
   }
 
-  function createFrameBindGroup(uniformState: any, gpuRes: any, device: any, shadowView0: any, shadowView1: any) {
+  function createFrameBindGroup(uniformState: any, gpuRes: any, device: any, shadowView0: any, shadowView1: any, shadowAtlas?: any) {
     var view0 = shadowView0 || gpuRes.dummyShadowArrayView;
     var view1 = shadowView1 || gpuRes.dummyShadowArrayView;
     var ibl = uniformState.iblResources, probes = uniformState.localProbes;
@@ -1701,6 +1701,8 @@
     var iblRadianceView = probes?.radianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.radiance, gpuRes.placeholderCubeArrayView);
     var iblBRDFView = (ibl.active && ibl.brdfLUT?.view) || probes?.brdfView || gpuRes.placeholderView;
     var envMapView = uniformState.envMapResources.active && uniformState.envMapResources.record ? uniformState.envMapResources.record.view : gpuRes.placeholderView;
+    var atlasView = (uniformState && uniformState.shadowAtlasView) || (shadowAtlas && typeof shadowAtlas.atlasView === "function" ? shadowAtlas.atlasView() : null) || gpuRes.dummyShadowView;
+    var atlasUniforms = (uniformState && uniformState.shadowAtlasUniformBuffer) || (shadowAtlas && typeof shadowAtlas.uniformBuffer === "function" ? shadowAtlas.uniformBuffer() : null) || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer;
     var cache = uniformState._frameBindGroupCache;
     if (
       cache &&
@@ -1719,11 +1721,14 @@
       cache.iblBRDF === iblBRDFView &&
       cache.iblSampler === gpuRes.linearSampler &&
       cache.envMap === envMapView &&
-      cache.envMapSampler === gpuRes.envMapSampler && cache.transmission === uniformState.transmissionView
+      cache.envMapSampler === gpuRes.envMapSampler && cache.transmission === uniformState.transmissionView &&
+      cache.shadowAtlasView === atlasView &&
+      cache.shadowAtlasSampler === gpuRes.comparisonSampler &&
+      cache.shadowAtlasUniforms === atlasUniforms
     ) {
       return cache.bindGroup;
     }
-    var bindGroup = _createFrameBindGroupUncached(uniformState, gpuRes, device, [view0, view1, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView]);
+    var bindGroup = _createFrameBindGroupUncached(uniformState, gpuRes, device, [view0, view1, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms]);
     uniformState._frameBindGroupCache = {
       device: device,
       layout: gpuRes.frameBindGroupLayout,
@@ -1742,13 +1747,16 @@
       envMap: envMapView,
       envMapSampler: gpuRes.envMapSampler,
       transmission: uniformState.transmissionView,
+      shadowAtlasView: atlasView,
+      shadowAtlasSampler: gpuRes.comparisonSampler,
+      shadowAtlasUniforms: atlasUniforms,
       bindGroup: bindGroup,
     };
     return bindGroup;
   }
 
-  function _createFrameBindGroupUncached(uniformState: any, gpuRes: any, device: any, views: any[], reflectionFrame = false) { var shadowView0 = views[0], shadowView1 = views[1], iblIrradianceView = views[2], iblRadianceView = views[3], iblBRDFView = views[4], envMapView = views[5];
-    if (views.length === 2) { const current = uniformState._frameBindGroupCache; iblIrradianceView = current.iblIrradiance; iblRadianceView = current.iblRadiance; iblBRDFView = current.iblBRDF; envMapView = current.envMap; }
+  function _createFrameBindGroupUncached(uniformState: any, gpuRes: any, device: any, views: any[], reflectionFrame = false) { var shadowView0 = views[0], shadowView1 = views[1], iblIrradianceView = views[2], iblRadianceView = views[3], iblBRDFView = views[4], envMapView = views[5], atlasView = views[6], atlasUniforms = views[7];
+    if (views.length === 2) { const current = uniformState._frameBindGroupCache; iblIrradianceView = current.iblIrradiance; iblRadianceView = current.iblRadiance; iblBRDFView = current.iblBRDF; envMapView = current.envMap; atlasView = current.shadowAtlasView; atlasUniforms = current.shadowAtlasUniforms; }
     return device.createBindGroup({
       layout: gpuRes.frameBindGroupLayout,
       entries: [
@@ -1770,6 +1778,9 @@
         { binding: 15, resource: uniformState.transmissionView || gpuRes.placeholderView },
         { binding: 16, resource: uniformState.transmissionResources.sampler },
         { binding: 17, resource: { buffer: uniformState.transmissionResources.uniform } }, { binding: 18, resource: { buffer: gpuRes.lightGridState?.buffer || gpuRes.lightStorageBuffer } },
+        { binding: 19, resource: atlasView || gpuRes.dummyShadowView },
+        { binding: 20, resource: gpuRes.comparisonSampler },
+        { binding: 21, resource: { buffer: atlasUniforms || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer } },
       ],
     });
   }
@@ -1920,11 +1931,23 @@
   function pbrFragment(pipeState: any, device: any, detail: boolean) {
     if (detail) return pipeState.detailResources.fragment;
     if (pipeState.pbrShadowsActive) return pipeState.pbrFragmentModule;
-    if (!pipeState.pbrUnshadowedFragmentModule) pipeState.pbrUnshadowedFragmentModule = device.createShaderModule({ label: "pbr-frag-unshadowed", code: wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT) });
+    if (!pipeState.pbrUnshadowedFragmentModule) {
+      var unshadowed = wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT).split("\n").filter(function(line: string) {
+        return line.indexOf("= gosxSampleShadowAtlas(") < 0;
+      }).join("\n");
+      pipeState.pbrUnshadowedFragmentModule = device.createShaderModule({ label: "pbr-frag-unshadowed", code: unshadowed });
+    }
     return pipeState.pbrUnshadowedFragmentModule;
   }
 
-  function pbrKeyPrefix(pipeState: any, detail: boolean) { return (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|"); }
+  function pbrKeyPrefix(pipeState: any, detail: boolean) { return (pipeState.wboitActive ? "wboit|" : "") + (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|"); }
+
+  function wgpuActivePBRTarget(pipeState: any, doubleSided: boolean) {
+    if (pipeState.wboitActive && Array.isArray(pipeState.wboitTargets) && pipeState.wboitTargets.length === 2) {
+      return { wboit: true, targets: pipeState.wboitTargets, doubleSided: doubleSided };
+    }
+    return wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided);
+  }
 
   // Get or create a PBR pipeline for the given blend mode.
   // PBR variant: true for detail, a Selena surface variant, else false.
@@ -1936,9 +1959,14 @@
 
   function getPBRPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, frontFace: any, detail: any = false, uv1: any = "", doubleSided: boolean = false) {
     var reflected = frontFace === "cw", variant = detail === true ? pipeState.detailResources : detail || null, kind = sceneWebGPUPipelineKind(reflected, "pbr");
-    var key = pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var variantId = (detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : "");
+    var samples = pipeState.wboitActive ? 1 : pipeState.activeSampleCount;
+    var key = pipeState.wboitActive
+      ? pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey(variantId, blendMode, false, pipeState.targetFormat, "depth24plus", samples)
+      : pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null; var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount);
+    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null;
+    var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, pipeState.wboitActive ? false : depthWrite, wgpuActivePBRTarget(pipeState, doubleSided), reflected ? -samples : samples);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -1946,17 +1974,22 @@
   // detail: true for the detail variant, a Selena surface variant object, or false.
   function getPBRInstancedPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false, doubleSided: boolean = false) {
     var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); });
-    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var effectiveSamples = pipeState.wboitActive ? 1 : pipeState.activeSampleCount;
+    var effectiveDepthWrite = pipeState.wboitActive ? false : depthWrite;
+    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, effectiveDepthWrite, pipeState.targetFormat, "depth24plus", effectiveSamples);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, effectiveDepthWrite, wgpuActivePBRTarget(pipeState, doubleSided), effectiveSamples);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
 
   function getPBRInstancedCullPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false, doubleSided: boolean = false) {
-    var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull"), key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull");
+    var effectiveSamples = pipeState.wboitActive ? 1 : pipeState.activeSampleCount;
+    var effectiveDepthWrite = pipeState.wboitActive ? false : depthWrite;
+    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, effectiveDepthWrite, pipeState.targetFormat, "depth24plus", effectiveSamples);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, effectiveDepthWrite, wgpuActivePBRTarget(pipeState, doubleSided), effectiveSamples);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -2406,7 +2439,7 @@
       if (obj._crowdBatch === true || obj._crowdSkin) continue;
       var matIndex = sceneNumber(obj.materialIndex, 0);
       var mat = materials[matIndex] || null;
-      objectDepthWrite = sceneTransmissionDepthWrite(obj, mat, depthWrite);
+      objectDepthWrite = drawState.pipeState.wboitActive ? false : sceneTransmissionDepthWrite(obj, mat, depthWrite);
       var receiveShadow = !!obj.receiveShadow;
       var offset = Math.max(0, Math.floor(obj.vertexOffset));
       var count = obj.vertexCount;
@@ -2452,7 +2485,7 @@
       // three settings. See client/js/12-scene-geometry-winding.test.mjs for
       // the winding numbers.
       var reflectedDirect = sceneWebGPUObjectReflected(obj);
-      var selenaResource = getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, depthWrite);
+      var selenaResource = drawState.pipeState.wboitActive ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, depthWrite);
       if (selenaResource) {
         worldBuffersBound = false;
         var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(obj, reflectedDirect);
