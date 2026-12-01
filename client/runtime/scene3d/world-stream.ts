@@ -1,0 +1,943 @@
+// Lazy world-streaming cell loader/evictor, binary manifest decoder,
+// and octahedral impostor selector for 16 km+ floating-origin worlds.
+// Exposed via window.__gosx_scene3d_world_stream_api.
+
+type WorldStreamLODTier = "full" | "hlod" | "impostor" | "culled";
+type OctahedralMode = "hemisphere" | "full-sphere";
+
+interface WorldStreamCellObject {
+  id: string;
+  assetUri: string;
+  cellOffset: [number, number, number];
+  radius: number;
+  importance: number;
+  triangleCount: number;
+  byteSize: number;
+  hlodLevel: number;
+  impostorAtlasUri: string;
+  tags: string[];
+}
+
+interface WorldStreamCell {
+  key: string;
+  coord: { x: number; y: number; z: number };
+  origin: [number, number, number];
+  center: [number, number, number];
+  boundsMin: [number, number, number];
+  boundsMax: [number, number, number];
+  radius: number;
+  objects: WorldStreamCellObject[];
+  hlodMeshUri?: string;
+  hlodError?: number;
+  impostorAtlasUri?: string;
+  totalTriangles: number;
+  totalBytes: number;
+  priority: number;
+}
+
+interface WorldStreamManifest {
+  schemaVersion: number;
+  cellSize: number;
+  partition3d?: boolean;
+  loadRadius: number;
+  unloadRadius: number;
+  hlodDistance: number;
+  impostorDistance: number;
+  worldMin: [number, number, number];
+  worldMax: [number, number, number];
+  cells: WorldStreamCell[];
+  totalObjects: number;
+  totalTriangles: number;
+  totalBytes: number;
+  digestHex: string;
+}
+
+interface ResidentWorldCell {
+  key: string;
+  cell: WorldStreamCell;
+  tier: WorldStreamLODTier;
+  distance: number;
+  priorityScore: number;
+  payload: any;
+  lastUsedTick: number;
+}
+
+interface WorldStreamPlanEntry {
+  key: string;
+  tier: WorldStreamLODTier;
+  distance: number;
+  score: number;
+}
+
+interface WorldStreamUpdateReport {
+  tick: number;
+  originShifted: boolean;
+  loaded: string[];
+  evicted: string[];
+  tierChanged: string[];
+  pending: number;
+  residentCount: number;
+  residentBytes: number;
+}
+
+interface WorldStreamStats {
+  tick: number;
+  totalCells: number;
+  residentCount: number;
+  loadingCount: number;
+  residentBytes: number;
+  loadCount: number;
+  evictCount: number;
+  tierCounts: { full: number; hlod: number; impostor: number };
+}
+
+interface WorldStreamControllerOptions {
+  manifest: WorldStreamManifest | ArrayBuffer | Uint8Array;
+  loadCell?: (cell: WorldStreamCell, tier: WorldStreamLODTier) => Promise<any> | any;
+  evictCell?: (cellKey: string, entry: ResidentWorldCell) => void;
+  maxResidentCells?: number;
+  maxLoadsPerUpdate?: number;
+  loadRadius?: number;
+  unloadRadius?: number;
+  hlodDistance?: number;
+  impostorDistance?: number;
+  floatingOrigin?: any;
+}
+
+interface WorldStreamController {
+  plan: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => WorldStreamPlanEntry[];
+  update: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => Promise<WorldStreamUpdateReport>;
+  getResidentCells: () => ResidentWorldCell[];
+  getCellState: (key: string) => { state: "unloaded" | "loading" | "resident"; tier: WorldStreamLODTier | null; entry: ResidentWorldCell | null };
+  stats: () => WorldStreamStats;
+  dispose: () => void;
+  isDisposed: () => boolean;
+}
+
+interface OctahedralGridOptions {
+  mode?: OctahedralMode;
+  gridSize?: number;
+  atlasSize?: number;
+  paddingTexels?: number;
+  boundingRadius?: number;
+  alphaCutoff?: number;
+}
+
+interface OctahedralGridView {
+  index: number;
+  gx: number;
+  gy: number;
+  uv: [number, number];
+  direction: [number, number, number];
+  uvRect: [number, number, number, number];
+}
+
+interface OctahedralGridData {
+  mode: OctahedralMode;
+  gridSize: number;
+  atlasSize: number;
+  tileSize: number;
+  paddingTexels: number;
+  boundingRadius: number;
+  alphaCutoff: number;
+  views: OctahedralGridView[];
+}
+
+interface ImpostorSelectionResult {
+  octUv: [number, number];
+  quantizedUv: [number, number];
+  gridCoord: [number, number];
+  primaryCell: [number, number];
+  tileIndices: [number, number, number, number];
+  blendWeights: [number, number, number, number];
+  tileUvRects: [
+    [number, number, number, number],
+    [number, number, number, number],
+    [number, number, number, number],
+    [number, number, number, number],
+  ];
+  billboardRight: [number, number, number];
+  billboardUp: [number, number, number];
+  billboardForward: [number, number, number];
+}
+
+(function () {
+  const MANIFEST_MAGIC = 0x31535747; // "GWS1"
+  const SCHEMA_VERSION = 1;
+  const FNV64_OFFSET = 0xcbf29ce484222325n;
+  const FNV64_PRIME = 0x100000001b3n;
+  const U64_MASK = 0xffffffffffffffffn;
+
+  const WGSL_IMPOSTOR_HELPERS = [
+    "fn octSignNotZero(v: vec2f) -> vec2f {",
+    "    return vec2f(select(-1.0, 1.0, v.x >= 0.0), select(-1.0, 1.0, v.y >= 0.0));",
+    "}",
+    "fn octahedralEncodeHemi(dir: vec3f) -> vec2f {",
+    "    let d = normalize(vec3f(dir.x, max(dir.y, 0.0), dir.z));",
+    "    let l1 = abs(d.x) + abs(d.y) + abs(d.z);",
+    "    let p = vec2f(d.x, d.z) / max(l1, 1e-6);",
+    "    return clamp(vec2f(p.x + p.y, p.x - p.y) * 0.5 + 0.5, vec2f(0.0), vec2f(1.0));",
+    "}",
+    "fn octahedralEncodeFull(dir: vec3f) -> vec2f {",
+    "    let d = normalize(dir);",
+    "    let l1 = abs(d.x) + abs(d.y) + abs(d.z);",
+    "    var p = vec2f(d.x, d.z) / max(l1, 1e-6);",
+    "    if (d.y < 0.0) {",
+    "        p = (vec2f(1.0) - abs(p.yx)) * octSignNotZero(p);",
+    "    }",
+    "    return clamp(p * 0.5 + 0.5, vec2f(0.0), vec2f(1.0));",
+    "}",
+  ].join("\n");
+
+  function finiteNum(v: unknown, fallback: number): number {
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function clamp01Local(v: number): number {
+    if (!Number.isFinite(v) || v < 0) return 0;
+    if (v > 1) return 1;
+    return v;
+  }
+
+  function signNotZero(v: number): number {
+    return v >= 0 ? 1.0 : -1.0;
+  }
+
+  function normalize3(x: number, y: number, z: number): [number, number, number] {
+    const l = Math.hypot(x, y, z);
+    if (!Number.isFinite(l) || l <= 1e-12) return [0, 1, 0];
+    return [x / l, y / l, z / l];
+  }
+
+  function fnv1a64(bytes: Uint8Array): bigint {
+    let h = FNV64_OFFSET;
+    for (let i = 0; i < bytes.length; i++) {
+      h ^= BigInt(bytes[i]);
+      h = (h * FNV64_PRIME) & U64_MASK;
+    }
+    return h;
+  }
+
+  function decodeUTF8(bytes: Uint8Array): string {
+    if (typeof TextDecoder !== "undefined") {
+      return new TextDecoder().decode(bytes);
+    }
+    let out = "";
+    for (let i = 0; i < bytes.length; i++) {
+      out += String.fromCharCode(bytes[i]);
+    }
+    return out;
+  }
+
+  function decodeBinaryManifest(input: ArrayBuffer | Uint8Array): WorldStreamManifest {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (bytes.byteLength < 16) {
+      throw new Error("world-stream: binary manifest truncated");
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const payloadLen = bytes.byteLength - 8;
+    const expectedSum = view.getBigUint64(payloadLen, true);
+    const actualSum = fnv1a64(bytes.subarray(0, payloadLen));
+    if (actualSum !== expectedSum) {
+      throw new Error("world-stream: binary manifest checksum mismatch");
+    }
+
+    let off = 0;
+    const u32 = (): number => {
+      if (off + 4 > payloadLen) throw new Error("world-stream: unexpected EOF reading u32");
+      const v = view.getUint32(off, true);
+      off += 4;
+      return v;
+    };
+    const i32 = (): number => {
+      if (off + 4 > payloadLen) throw new Error("world-stream: unexpected EOF reading i32");
+      const v = view.getInt32(off, true);
+      off += 4;
+      return v;
+    };
+    const i64 = (): number => {
+      if (off + 8 > payloadLen) throw new Error("world-stream: unexpected EOF reading i64");
+      const v = view.getBigInt64(off, true);
+      off += 8;
+      return Number(v);
+    };
+    const f32 = (): number => {
+      if (off + 4 > payloadLen) throw new Error("world-stream: unexpected EOF reading f32");
+      const v = view.getFloat32(off, true);
+      off += 4;
+      return v;
+    };
+    const f64 = (): number => {
+      if (off + 8 > payloadLen) throw new Error("world-stream: unexpected EOF reading f64");
+      const v = view.getFloat64(off, true);
+      off += 8;
+      return v;
+    };
+    const str = (): string => {
+      const len = u32();
+      if (off + len > payloadLen) throw new Error("world-stream: unexpected EOF reading string");
+      const s = decodeUTF8(bytes.subarray(off, off + len));
+      off += len;
+      return s;
+    };
+
+    const magic = u32();
+    if (magic !== MANIFEST_MAGIC) {
+      throw new Error("world-stream: invalid binary manifest magic");
+    }
+    const schemaVersion = u32();
+    if (schemaVersion !== SCHEMA_VERSION) {
+      throw new Error("world-stream: unsupported manifest schema version " + schemaVersion);
+    }
+    const flags = u32();
+    const cellCount = u32();
+    const cellSize = f64();
+    const loadRadius = f64();
+    const unloadRadius = f64();
+    const hlodDistance = f64();
+    const impostorDistance = f64();
+    const worldMin: [number, number, number] = [f64(), f64(), f64()];
+    const worldMax: [number, number, number] = [f64(), f64(), f64()];
+    const totalObjects = u32();
+    const totalTriangles = u32();
+    const totalBytes = i64();
+    const digestHex = str();
+
+    const cells: WorldStreamCell[] = new Array(cellCount);
+    for (let c = 0; c < cellCount; c++) {
+      const key = str();
+      const cx = i32(), cy = i32(), cz = i32();
+      const origin: [number, number, number] = [f64(), f64(), f64()];
+      const center: [number, number, number] = [f64(), f64(), f64()];
+      const boundsMin: [number, number, number] = [f64(), f64(), f64()];
+      const boundsMax: [number, number, number] = [f64(), f64(), f64()];
+      const radius = f64();
+      const hlodMeshUri = str();
+      const hlodError = f64();
+      const impostorAtlasUri = str();
+      const cellTriangles = u32();
+      const cellBytes = i64();
+      const priority = f64();
+      const objCount = u32();
+      const objects: WorldStreamCellObject[] = new Array(objCount);
+
+      for (let o = 0; o < objCount; o++) {
+        const id = str();
+        const assetUri = str();
+        const cellOffset: [number, number, number] = [f32(), f32(), f32()];
+        const objRadius = f32();
+        const importance = f64();
+        const triangleCount = u32();
+        const byteSize = i64();
+        const hlodLevel = i32();
+        const objImpostorUri = str();
+        const tagCount = u32();
+        const tags: string[] = new Array(tagCount);
+        for (let t = 0; t < tagCount; t++) {
+          tags[t] = str();
+        }
+        objects[o] = {
+          id,
+          assetUri,
+          cellOffset,
+          radius: objRadius,
+          importance,
+          triangleCount,
+          byteSize,
+          hlodLevel,
+          impostorAtlasUri: objImpostorUri,
+          tags,
+        };
+      }
+
+      cells[c] = {
+        key,
+        coord: { x: cx, y: cy, z: cz },
+        origin,
+        center,
+        boundsMin,
+        boundsMax,
+        radius,
+        objects,
+        hlodMeshUri: hlodMeshUri || undefined,
+        hlodError: hlodError || undefined,
+        impostorAtlasUri: impostorAtlasUri || undefined,
+        totalTriangles: cellTriangles,
+        totalBytes: cellBytes,
+        priority,
+      };
+    }
+
+    if (off !== payloadLen) {
+      throw new Error("world-stream: trailing bytes in binary manifest");
+    }
+
+    return {
+      schemaVersion,
+      cellSize,
+      partition3d: (flags & 1) !== 0,
+      loadRadius,
+      unloadRadius,
+      hlodDistance,
+      impostorDistance,
+      worldMin,
+      worldMax,
+      cells,
+      totalObjects,
+      totalTriangles,
+      totalBytes,
+      digestHex,
+    };
+  }
+
+  function normalizeManifest(input: WorldStreamManifest | ArrayBuffer | Uint8Array): WorldStreamManifest {
+    if (input instanceof ArrayBuffer || input instanceof Uint8Array) {
+      return decodeBinaryManifest(input);
+    }
+    return {
+      schemaVersion: finiteNum(input.schemaVersion, SCHEMA_VERSION),
+      cellSize: Math.max(1, finiteNum(input.cellSize, 512)),
+      partition3d: Boolean(input.partition3d),
+      loadRadius: Math.max(1, finiteNum(input.loadRadius, 2048)),
+      unloadRadius: Math.max(1, finiteNum(input.unloadRadius, 2560)),
+      hlodDistance: Math.max(1, finiteNum(input.hlodDistance, 512)),
+      impostorDistance: Math.max(1, finiteNum(input.impostorDistance, 1536)),
+      worldMin: input.worldMin || [0, 0, 0],
+      worldMax: input.worldMax || [0, 0, 0],
+      cells: Array.isArray(input.cells) ? input.cells : [],
+      totalObjects: finiteNum(input.totalObjects, 0),
+      totalTriangles: finiteNum(input.totalTriangles, 0),
+      totalBytes: finiteNum(input.totalBytes, 0),
+      digestHex: String(input.digestHex || ""),
+    };
+  }
+
+  function cellSurfaceDistance(cell: WorldStreamCell, cam: readonly [number, number, number]): number {
+    let sq = 0;
+    for (let i = 0; i < 3; i++) {
+      const p = finiteNum(cam[i], 0);
+      const bMin = cell.boundsMin[i];
+      const bMax = cell.boundsMax[i];
+      if (p < bMin) {
+        const d = bMin - p;
+        sq += d * d;
+      } else if (p > bMax) {
+        const d = p - bMax;
+        sq += d * d;
+      }
+    }
+    return Math.sqrt(sq);
+  }
+
+  function computePriorityScore(
+    cell: WorldStreamCell,
+    cam: readonly [number, number, number],
+    fwd: readonly [number, number, number],
+    distance: number
+  ): number {
+    const dx = cell.center[0] - cam[0];
+    const dy = cell.center[1] - cam[1];
+    const dz = cell.center[2] - cam[2];
+    const cDist = Math.hypot(dx, dy, dz);
+    let viewBoost = 0;
+    if (cDist > 1e-6) {
+      const dot = (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / cDist;
+      if (dot > 0) viewBoost = dot * 0.25;
+    }
+    let maxImp = 0;
+    for (let i = 0; i < cell.objects.length; i++) {
+      if (cell.objects[i].importance > maxImp) maxImp = cell.objects[i].importance;
+    }
+    return 1000.0 / (1.0 + distance) + viewBoost + maxImp * 0.1;
+  }
+
+  function compareCoord(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+    if (a.x !== b.x) return a.x - b.x;
+    if (a.y !== b.y) return a.y - b.y;
+    return a.z - b.z;
+  }
+
+  function octahedralEncode(dx: number, dy: number, dz: number, mode?: OctahedralMode): [number, number] {
+    let [nx, ny, nz] = normalize3(dx, dy, dz);
+    if (mode !== "full-sphere") {
+      if (ny < 0) {
+        [nx, , nz] = normalize3(nx, 0, nz);
+        ny = 0;
+      }
+      const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+      if (l1 <= 1e-12) return [0.5, 0.5];
+      const px = nx / l1;
+      const pz = nz / l1;
+      return [clamp01Local((px + pz) * 0.5 + 0.5), clamp01Local((px - pz) * 0.5 + 0.5)];
+    }
+
+    const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+    if (l1 <= 1e-12) return [0.5, 0.5];
+    let ox = nx / l1;
+    let oz = nz / l1;
+    if (ny < 0) {
+      const tx = (1.0 - Math.abs(oz)) * signNotZero(ox);
+      const tz = (1.0 - Math.abs(ox)) * signNotZero(oz);
+      ox = tx;
+      oz = tz;
+    }
+    return [clamp01Local(ox * 0.5 + 0.5), clamp01Local(oz * 0.5 + 0.5)];
+  }
+
+  function octahedralDecode(u: number, v: number, mode?: OctahedralMode): [number, number, number] {
+    const cu = clamp01Local(u);
+    const cv = clamp01Local(v);
+    if (mode !== "full-sphere") {
+      const ox = cu * 2.0 - 1.0;
+      const oy = cv * 2.0 - 1.0;
+      const px = (ox + oy) * 0.5;
+      const pz = (ox - oy) * 0.5;
+      const py = Math.max(0.0, 1.0 - Math.abs(px) - Math.abs(pz));
+      return normalize3(px, py, pz);
+    }
+
+    const fx = cu * 2.0 - 1.0;
+    const fz = cv * 2.0 - 1.0;
+    const fy = 1.0 - Math.abs(fx) - Math.abs(fz);
+    let x = fx;
+    let z = fz;
+    if (fy < 0) {
+      x = (1.0 - Math.abs(fz)) * signNotZero(fx);
+      z = (1.0 - Math.abs(fx)) * signNotZero(fz);
+    }
+    return normalize3(x, fy, z);
+  }
+
+  function quantizeOctahedralUV(uv: readonly [number, number]): [number, number] {
+    return [
+      Math.round(clamp01Local(uv[0]) * 65535),
+      Math.round(clamp01Local(uv[1]) * 65535),
+    ];
+  }
+
+  function dequantizeOctahedralUV(q: readonly [number, number]): [number, number] {
+    return [
+      clamp01Local(finiteNum(q[0], 0) / 65535),
+      clamp01Local(finiteNum(q[1], 0) / 65535),
+    ];
+  }
+
+  function createOctahedralGrid(opts?: OctahedralGridOptions): OctahedralGridData {
+    const o = opts || {};
+    const mode: OctahedralMode = o.mode === "full-sphere" ? "full-sphere" : "hemisphere";
+    const gridSize = Math.min(64, Math.max(2, Math.floor(finiteNum(o.gridSize, 8))));
+    const atlasSize = Math.min(8192, Math.max(gridSize * 4, Math.floor(finiteNum(o.atlasSize, 1024))));
+    const tileSize = Math.floor(atlasSize / gridSize);
+    const defaultPad = tileSize >= 16 ? 2 : 0;
+    let paddingTexels = Math.max(0, Math.floor(finiteNum(o.paddingTexels, defaultPad)));
+    if (paddingTexels * 2 >= tileSize) {
+      paddingTexels = Math.max(0, Math.floor(tileSize / 4) - 1);
+    }
+    const boundingRadius = Math.max(0.01, finiteNum(o.boundingRadius, 1.0));
+    const alphaRaw = finiteNum(o.alphaCutoff, 0.5);
+    const alphaCutoff = alphaRaw > 0 && alphaRaw <= 1 ? alphaRaw : 0.5;
+
+    const views: OctahedralGridView[] = [];
+    const inner = tileSize - paddingTexels * 2;
+    const uScale = inner / atlasSize;
+    const vScale = inner / atlasSize;
+    const denom = gridSize - 1;
+
+    for (let gy = 0; gy < gridSize; gy++) {
+      const v = gy / denom;
+      for (let gx = 0; gx < gridSize; gx++) {
+        const u = gx / denom;
+        const direction = octahedralDecode(u, v, mode);
+        const px = gx * tileSize;
+        const py = gy * tileSize;
+        const uMin = (px + paddingTexels) / atlasSize;
+        const vMin = (py + paddingTexels) / atlasSize;
+        views.push({
+          index: gy * gridSize + gx,
+          gx,
+          gy,
+          uv: [u, v],
+          direction,
+          uvRect: [uMin, vMin, uScale, vScale],
+        });
+      }
+    }
+
+    return {
+      mode,
+      gridSize,
+      atlasSize,
+      tileSize,
+      paddingTexels,
+      boundingRadius,
+      alphaCutoff,
+      views,
+    };
+  }
+
+  function selectImpostorViews(
+    grid: OctahedralGridData,
+    objectWorldPos: readonly [number, number, number],
+    cameraWorldPos: readonly [number, number, number]
+  ): ImpostorSelectionResult {
+    // Compute view direction from object to camera in float64.
+    const dx = finiteNum(cameraWorldPos[0], 0) - finiteNum(objectWorldPos[0], 0);
+    const dy = finiteNum(cameraWorldPos[1], 0) - finiteNum(objectWorldPos[1], 0);
+    const dz = finiteNum(cameraWorldPos[2], 0) - finiteNum(objectWorldPos[2], 0);
+    const dir = normalize3(dx, dy, dz);
+
+    const octUv = octahedralEncode(dir[0], dir[1], dir[2], grid.mode);
+    const quantizedUv = quantizeOctahedralUV(octUv);
+    const dqUv = dequantizeOctahedralUV(quantizedUv);
+
+    const maxIdx = grid.gridSize - 1;
+    const gxF = dqUv[0] * maxIdx;
+    const gyF = dqUv[1] * maxIdx;
+
+    let x0 = Math.floor(gxF);
+    let y0 = Math.floor(gyF);
+    if (x0 < 0) x0 = 0;
+    else if (x0 >= maxIdx) x0 = maxIdx - 1;
+    if (y0 < 0) y0 = 0;
+    else if (y0 >= maxIdx) y0 = maxIdx - 1;
+    const x1 = x0 + 1;
+    const y1 = y0 + 1;
+
+    const fx = clamp01Local(gxF - x0);
+    const fy = clamp01Local(gyF - y0);
+
+    const i00 = y0 * grid.gridSize + x0;
+    const i10 = y0 * grid.gridSize + x1;
+    const i01 = y1 * grid.gridSize + x0;
+    const i11 = y1 * grid.gridSize + x1;
+
+    const w00 = (1.0 - fx) * (1.0 - fy);
+    const w10 = fx * (1.0 - fy);
+    const w01 = (1.0 - fx) * fy;
+    const w11 = fx * fy;
+
+    const primaryX = fx >= 0.5 ? x1 : x0;
+    const primaryY = fy >= 0.5 ? y1 : y0;
+
+    // Billboard basis facing camera (forward points from billboard toward camera).
+    const fwd = dir;
+    let refUp: [number, number, number] = [0, 1, 0];
+    if (Math.abs(fwd[1]) > 0.99) {
+      refUp = fwd[1] > 0 ? [0, 0, -1] : [0, 0, 1];
+    }
+    const rx = refUp[1] * fwd[2] - refUp[2] * fwd[1];
+    const ry = refUp[2] * fwd[0] - refUp[0] * fwd[2];
+    const rz = refUp[0] * fwd[1] - refUp[1] * fwd[0];
+    const right = normalize3(rx, ry, rz);
+    const ux = fwd[1] * right[2] - fwd[2] * right[1];
+    const uy = fwd[2] * right[0] - fwd[0] * right[2];
+    const uz = fwd[0] * right[1] - fwd[1] * right[0];
+    const up = normalize3(ux, uy, uz);
+
+    return {
+      octUv,
+      quantizedUv,
+      gridCoord: [gxF, gyF],
+      primaryCell: [primaryX, primaryY],
+      tileIndices: [i00, i10, i01, i11],
+      blendWeights: [w00, w10, w01, w11],
+      tileUvRects: [
+        grid.views[i00].uvRect,
+        grid.views[i10].uvRect,
+        grid.views[i01].uvRect,
+        grid.views[i11].uvRect,
+      ],
+      billboardRight: right,
+      billboardUp: up,
+      billboardForward: fwd,
+    };
+  }
+
+  function createWorldStreamController(options: WorldStreamControllerOptions): WorldStreamController {
+    const manifest = normalizeManifest(options.manifest);
+    const maxResidentCells = Math.max(1, Math.floor(finiteNum(options.maxResidentCells, 128)));
+    const maxLoadsPerUpdate = Math.max(1, Math.floor(finiteNum(options.maxLoadsPerUpdate, 4)));
+    const loadRadius = Math.max(1, finiteNum(options.loadRadius, manifest.loadRadius));
+    const unloadRadius = Math.max(loadRadius, finiteNum(options.unloadRadius, manifest.unloadRadius));
+    const hlodDistance = Math.max(1, finiteNum(options.hlodDistance, manifest.hlodDistance));
+    const impostorDistance = Math.max(hlodDistance, finiteNum(options.impostorDistance, manifest.impostorDistance));
+    const floatingOrigin = options.floatingOrigin || null;
+
+    const cellsByKey = new Map<string, WorldStreamCell>();
+    for (let i = 0; i < manifest.cells.length; i++) {
+      cellsByKey.set(manifest.cells[i].key, manifest.cells[i]);
+    }
+
+    const resident = new Map<string, ResidentWorldCell>();
+    const loading = new Map<string, { tier: WorldStreamLODTier; cancelled: boolean }>();
+
+    let tick = 0;
+    let loadCount = 0;
+    let evictCount = 0;
+    let disposed = false;
+
+    function resolveTier(distance: number): WorldStreamLODTier {
+      if (distance > unloadRadius) return "culled";
+      if (distance >= impostorDistance) return "impostor";
+      if (distance >= hlodDistance) return "hlod";
+      return "full";
+    }
+
+    function plan(
+      cameraWorld: readonly [number, number, number],
+      cameraForward?: readonly [number, number, number]
+    ): WorldStreamPlanEntry[] {
+      const fwdRaw = cameraForward || [0, 0, -1];
+      const fwd = normalize3(
+        finiteNum(fwdRaw[0], 0),
+        finiteNum(fwdRaw[1], 0),
+        finiteNum(fwdRaw[2], -1)
+      );
+      const cam: [number, number, number] = [
+        finiteNum(cameraWorld[0], 0),
+        finiteNum(cameraWorld[1], 0),
+        finiteNum(cameraWorld[2], 0),
+      ];
+
+      const out: WorldStreamPlanEntry[] = [];
+      for (let i = 0; i < manifest.cells.length; i++) {
+        const cell = manifest.cells[i];
+        const distance = cellSurfaceDistance(cell, cam);
+        const tier = resolveTier(distance);
+        const score = computePriorityScore(cell, cam, fwd, distance);
+        out.push({ key: cell.key, tier, distance, score });
+      }
+      out.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (a.distance !== b.distance) return a.distance - b.distance;
+        const ca = cellsByKey.get(a.key)!;
+        const cb = cellsByKey.get(b.key)!;
+        return compareCoord(ca.coord, cb.coord);
+      });
+      return out;
+    }
+
+    function evictEntry(key: string): boolean {
+      const entry = resident.get(key);
+      if (!entry) return false;
+      resident.delete(key);
+      evictCount++;
+      if (typeof options.evictCell === "function") {
+        options.evictCell(key, entry);
+      }
+      return true;
+    }
+
+    async function update(
+      cameraWorld: readonly [number, number, number],
+      cameraForward?: readonly [number, number, number]
+    ): Promise<WorldStreamUpdateReport> {
+      if (disposed) {
+        return {
+          tick,
+          originShifted: false,
+          loaded: [],
+          evicted: [],
+          tierChanged: [],
+          pending: 0,
+          residentCount: 0,
+          residentBytes: 0,
+        };
+      }
+      tick++;
+
+      let originShifted = false;
+      if (floatingOrigin && typeof floatingOrigin.update === "function") {
+        const shiftRes = floatingOrigin.update(cameraWorld);
+        originShifted = Boolean(shiftRes && shiftRes.shifted);
+      }
+
+      const entries = plan(cameraWorld, cameraForward);
+      const entryByKey = new Map<string, WorldStreamPlanEntry>();
+      for (let i = 0; i < entries.length; i++) {
+        entryByKey.set(entries[i].key, entries[i]);
+      }
+
+      const evicted: string[] = [];
+      const tierChanged: string[] = [];
+
+      // 1. Evict cells outside unloadRadius (hysteresis boundary) and cancel stale inflight loads.
+      for (const [key, inflight] of loading.entries()) {
+        const p = entryByKey.get(key);
+        if (!p || p.distance > unloadRadius) {
+          inflight.cancelled = true;
+          loading.delete(key);
+        }
+      }
+
+      for (const [key, entry] of Array.from(resident.entries())) {
+        const p = entryByKey.get(key);
+        if (!p || p.distance > unloadRadius) {
+          if (evictEntry(key)) evicted.push(key);
+          continue;
+        }
+        entry.distance = p.distance;
+        entry.priorityScore = p.score;
+        entry.lastUsedTick = tick;
+        if (entry.tier !== p.tier && p.tier !== "culled") {
+          entry.tier = p.tier;
+          tierChanged.push(key);
+        }
+      }
+
+      // 2. Select up to maxLoadsPerUpdate cells inside loadRadius (or needing load) by priority.
+      const toLoad: WorldStreamPlanEntry[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        const p = entries[i];
+        if (p.distance > loadRadius) continue;
+        if (resident.has(p.key) || loading.has(p.key)) continue;
+        toLoad.push(p);
+      }
+
+      const batch = toLoad.slice(0, maxLoadsPerUpdate);
+      const loaded: string[] = [];
+
+      const loadPromises = batch.map(async (p) => {
+        const cell = cellsByKey.get(p.key);
+        if (!cell) return;
+        const token = { tier: p.tier, cancelled: false };
+        loading.set(p.key, token);
+        try {
+          const payload = typeof options.loadCell === "function"
+            ? await options.loadCell(cell, p.tier)
+            : { cellKey: cell.key, tier: p.tier, objects: cell.objects };
+          if (disposed || token.cancelled) {
+            if (typeof options.evictCell === "function") {
+              options.evictCell(p.key, {
+                key: p.key,
+                cell,
+                tier: p.tier,
+                distance: p.distance,
+                priorityScore: p.score,
+                payload,
+                lastUsedTick: tick,
+              });
+            }
+            return;
+          }
+          loading.delete(p.key);
+          resident.set(p.key, {
+            key: p.key,
+            cell,
+            tier: p.tier,
+            distance: p.distance,
+            priorityScore: p.score,
+            payload,
+            lastUsedTick: tick,
+          });
+          loadCount++;
+          loaded.push(p.key);
+        } catch (err) {
+          loading.delete(p.key);
+          throw err;
+        }
+      });
+
+      await Promise.all(loadPromises);
+
+      // 3. Enforce maxResidentCells cap by evicting lowest-priority cells first.
+      if (resident.size > maxResidentCells) {
+        const candidates = Array.from(resident.values()).sort((a, b) => {
+          if (a.priorityScore !== b.priorityScore) return a.priorityScore - b.priorityScore;
+          if (a.lastUsedTick !== b.lastUsedTick) return a.lastUsedTick - b.lastUsedTick;
+          return b.distance - a.distance;
+        });
+        while (resident.size > maxResidentCells && candidates.length > 0) {
+          const victim = candidates.shift()!;
+          if (evictEntry(victim.key)) evicted.push(victim.key);
+        }
+      }
+
+      let residentBytes = 0;
+      for (const entry of resident.values()) {
+        residentBytes += entry.cell.totalBytes;
+      }
+
+      return {
+        tick,
+        originShifted,
+        loaded,
+        evicted,
+        tierChanged,
+        pending: Math.max(0, toLoad.length - batch.length),
+        residentCount: resident.size,
+        residentBytes,
+      };
+    }
+
+    function getResidentCells(): ResidentWorldCell[] {
+      return Array.from(resident.values()).sort((a, b) => b.priorityScore - a.priorityScore);
+    }
+
+    function getCellState(key: string) {
+      const r = resident.get(key) || null;
+      if (r) return { state: "resident" as const, tier: r.tier, entry: r };
+      const l = loading.get(key);
+      if (l) return { state: "loading" as const, tier: l.tier, entry: null };
+      return { state: "unloaded" as const, tier: null, entry: null };
+    }
+
+    function stats(): WorldStreamStats {
+      let residentBytes = 0;
+      const tierCounts = { full: 0, hlod: 0, impostor: 0 };
+      for (const entry of resident.values()) {
+        residentBytes += entry.cell.totalBytes;
+        if (entry.tier === "full") tierCounts.full++;
+        else if (entry.tier === "hlod") tierCounts.hlod++;
+        else if (entry.tier === "impostor") tierCounts.impostor++;
+      }
+      return {
+        tick,
+        totalCells: manifest.cells.length,
+        residentCount: resident.size,
+        loadingCount: loading.size,
+        residentBytes,
+        loadCount,
+        evictCount,
+        tierCounts,
+      };
+    }
+
+    function dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      for (const inflight of loading.values()) {
+        inflight.cancelled = true;
+      }
+      loading.clear();
+      for (const key of Array.from(resident.keys())) {
+        evictEntry(key);
+      }
+    }
+
+    return {
+      plan,
+      update,
+      getResidentCells,
+      getCellState,
+      stats,
+      dispose,
+      isDisposed: () => disposed,
+    };
+  }
+
+  (window as any).__gosx_scene3d_world_stream_api = {
+    MANIFEST_MAGIC,
+    SCHEMA_VERSION,
+    WGSL_IMPOSTOR_HELPERS,
+    decodeBinaryManifest,
+    octahedralEncode,
+    octahedralDecode,
+    quantizeOctahedralUV,
+    dequantizeOctahedralUV,
+    createOctahedralGrid,
+    selectImpostorViews,
+    createWorldStreamController,
+  };
+})();
