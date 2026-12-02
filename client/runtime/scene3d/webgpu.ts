@@ -6891,7 +6891,7 @@
       var inlineTiming = Boolean(s.timingState && s.timingState.gpuTiming && !s.timingState.gpuFrameTimerUnusable);
       Object.assign(s.telemetryState.frameStats, s.postProcessor.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, f.bundle.camera, { lights: f.bundle.lights, environment: f.bundle.environment, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewProj: s.uniformState.scratchSelenaViewProjection, depthView: f.depthView, samples: f.samples, meta: f.meta, reconstructedColor, motion: { velocityView: s.temporalAA.velocityView() }, inlineTiming }), s.temporalAA.stats(), s.autoExposure.stats());
     }
-    endGPUPassTimingFrame(s.timingState, encoder, screenView);
+    wgpuMoonshotPostFrame(s, encoder, f); endGPUPassTimingFrame(s.timingState, encoder, screenView);
   }
   function wgpuRenderShadowAtlasTiles(s: any, drawState: any, encoder: any, bundle: any, cam: any, sceneBounds: any, opts: any) {
     s.shadowAtlasActive = false; s.shadowSlotLimit = 2; s.shadowAtlasBinding = null;
@@ -7152,7 +7152,7 @@
       : 0;
     var frameTimeSeconds = frameNowMS / 1000;
     // Shader time is seekable; telemetry and compute retain wall time.
-    selenaState.frame.time = frameMeta?.sceneTime ?? frameTimeSeconds; selenaState.frame.cameraProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0))); wgpuSyncSelenaFrameState(selenaState, s.autoExposure, bundle, null, null, null);
+    selenaState.frame.time = frameMeta?.sceneTime ?? frameTimeSeconds; selenaState.frame.cameraProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0))); wgpuSyncSelenaFrameState(selenaState, s.autoExposure, bundle, null, null, null); wgpuMoonshotPreFrame(s, encoder, bundle, { cam: cam, width: scaledW, height: scaledH, time: selenaState.frame.time, dt: frameMeta?.dt, meta: frameMeta });
     var computeParticleRecords = updateComputeParticleSystems(drawState, s.device, bundle.computeParticles, encoder, frameTimeSeconds);
     var computedMorphStats = updateComputedMorphMeshes(meshState, s.device, bundle, encoder);
     s.temporalAA.capturePreviousSkins(encoder, bundle.meshObjects); var elioSkinStats = updateElioSkinnedMeshes(meshState, s.device, bundle, encoder, function() { return gpuPassTimestampWrites(timingState, "skin"); }); wgpuSyncElioSceneGraphs(s, encoder, bundle, cam, selenaState.frame.time, frameMeta, selenaState, false);
@@ -7718,7 +7718,7 @@
     if (telemetryState.rendererResourcesDisposed) return;
     telemetryState.rendererResourcesDisposed = true; clearTimeout(telemetryState.webGPUAttributeTimer); telemetryState.webGPUAttributeTimer = null;
     if (s.skyResources.renderer) s.skyResources.renderer.dispose(); s.terrainResources.dispose?.(); sceneCloudDispose(s.skyResources); if (s.oceanResources.renderer) s.oceanResources.renderer.dispose(); s.oceanResources.fft?.dispose(); sceneReflectDispose(s.oceanResources); wgpuSyncElioSceneGraphs(s, null, null, null, 0, null, selenaState, true);
-    if (uniformState.transmissionResources) uniformState.transmissionResources.dispose(); uniformState.transmissionResources = null; uniformState.transmissionView = null; s.shadowAtlas?.dispose(); s.shadowAtlas = null; window.__gosx_scene3d_crowd_api?.dispose(s.device);
+    if (uniformState.transmissionResources) uniformState.transmissionResources.dispose(); uniformState.transmissionResources = null; uniformState.transmissionView = null; s.shadowAtlas?.dispose(); s.shadowAtlas = null; window.__gosx_scene3d_crowd_api?.dispose(s.device); wgpuMoonshotDispose(s.device, s);
     s.skyResources.renderer = null;
 
     timingState.gpuTimingDisposed = true;

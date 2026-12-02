@@ -10,14 +10,14 @@
       "/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 308630,
+          "frameworkJsWireBytes": 310611,
           "htmlWireBytes": 14159,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 308630,
-          "lazyJsWireBytes": 292616,
+          "jsWireBytes": 310611,
+          "lazyJsWireBytes": 295810,
           "requests": 9,
-          "totalWireBytes": 380456,
+          "totalWireBytes": 382427,
           "wasmWireBytes": 256
         },
         "require": [
@@ -97,14 +97,14 @@
       "/demos/scene3d/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 291065,
+          "frameworkJsWireBytes": 293046,
           "htmlWireBytes": 19276,
           "imageWireBytes": 12744,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 291065,
-          "lazyJsWireBytes": 292616,
+          "jsWireBytes": 293046,
+          "lazyJsWireBytes": 295810,
           "requests": 7,
-          "totalWireBytes": 344201,
+          "totalWireBytes": 346187,
           "wasmWireBytes": 256
         },
         "require": [
@@ -134,8 +134,8 @@
           "htmlWireBytes": 54725,
           "imageWireBytes": 193942,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 291065,
-          "lazyJsWireBytes": 292616,
+          "jsWireBytes": 293046,
+          "lazyJsWireBytes": 295810,
           "requests": 14,
           "totalWireBytes": 1204485,
           "wasmWireBytes": 646384

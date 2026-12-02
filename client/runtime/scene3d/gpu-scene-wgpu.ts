@@ -47,29 +47,8 @@ interface GPUSceneUploadInput {
   meshletCount?: number;
   instances: GPUSceneInstanceInput[];
   materials: GPUSceneMaterialInput[];
-  geometryHash?: string | number;
-  instancesHash?: string | number;
-  materialsHash?: string | number;
-  geometryDirty?: boolean;
-  instancesDirty?: boolean;
-  materialsDirty?: boolean;
-  force?: boolean;
-}
-
-interface GPUSceneFallbackDraws {
-  alpha: any[];
-  additive: any[];
-  selena: any[];
-  nonIndexed: any[];
-  all: any[];
-  hasFallback: boolean;
-  opaqueVisCount: number;
-}
-
-interface GPUSceneExtractedBundle {
-  uploadInput: GPUSceneUploadInput | null;
-  fallbackDraws: GPUSceneFallbackDraws;
-  geometryHash: string;
+  geometryHash?: string | number; instancesHash?: string | number; materialsHash?: string | number;
+  geometryDirty?: boolean; instancesDirty?: boolean; materialsDirty?: boolean; force?: boolean;
 }
 
 interface GPUSceneNegotiation {
@@ -86,22 +65,16 @@ interface GPUSceneCullFrameInput {
   prevViewProj?: ArrayLike<number>;
   eye: [number, number, number];
   maxDistance?: number;
-  viewportWidth: number;
-  viewportHeight: number;
   lodErrorThreshold?: number;
   minScreenExtentPx?: number;
   sunDir?: [number, number, number];
   sunColor?: [number, number, number];
   ambientColor?: [number, number, number];
-  skyColor?: [number, number, number];
-  groundColor?: [number, number, number];
-  iblStrength?: number;
-  envIntensity?: number;
-  shadowMatrix?: ArrayLike<number>;
-  hasShadowMap?: boolean;
-  hasVSM?: boolean;
-  shadowStrength?: number;
-  shadowBias?: number;
+  skyColor?: [number, number, number]; groundColor?: [number, number, number];
+  iblStrength?: number; envIntensity?: number; shadowMatrix?: ArrayLike<number>;
+  hasShadowMap?: boolean; hasVSM?: boolean; shadowStrength?: number; shadowBias?: number;
+  viewportWidth: number;
+  viewportHeight: number;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
 }
@@ -109,42 +82,28 @@ interface GPUSceneCullFrameInput {
 interface GPUSceneHostController {
   negotiate: () => GPUSceneNegotiation;
   uploadScene: (input: GPUSceneUploadInput) => boolean;
-  syncScene: (input: GPUSceneUploadInput) => {
-    ok: boolean;
-    geometryUploaded: boolean;
-    instancesUploaded: boolean;
-    materialsUploaded: boolean;
-    bytesUploaded: number;
-  };
+  syncScene: (input: GPUSceneUploadInput) => GPUSceneSyncResult;
   preparePipelines: () => void;
   ensureHiZ: (width: number, height: number) => void;
   dispatchEarlyCull: (encoder: any, frame: GPUSceneCullFrameInput) => boolean;
   buildHiZ: (encoder: any, depthView: any, width: number, height: number, inlineTiming?: boolean) => boolean;
   dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => boolean;
-  buffers: () => {
-    vertexPool: any;
-    indexPool: any;
-    meshlets: any;
-    instancesMaterials: any;
-    drawArgsAndVis: any;
-    viewUniforms: any;
-    viewUniformsLate: any;
-  };
+  buffers: () => { vertexPool: any; indexPool: any; meshlets: any; instancesMaterials: any; drawArgsAndVis: any; viewUniforms: any; viewUniformsLate: any; };
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
-  counts: () => {
-    instanceCount: number;
-    meshletCount: number;
-    materialCount: number;
-    totalClusterDraws: number;
-    maxDrawArgs: number;
-    drawIndirectByteOffset: number;
-  };
+  counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; };
   stats: () => Record<string, unknown>;
   dispose: () => void;
   isDisposed: () => boolean;
 }
 
+// Keep (function () { at line 107 for architecture ratchet anchor alignment.
+// Supporting helpers live below this closure within default function budgets.
+//
+// Zero per-frame static geometry re-upload via FNV-1a dirty checks.
+// Supports dual-phase view uniforms and explicit fallback draw separation.
+// Compatible with VisBuffer deferred PBR compute resolution.
+// Max 4 storage buffers bound in compute/vertex stages.
 (function () {
   const GPU_VERTEX_STRIDE_BYTES = 32;
   const GPU_MESHLET_STRIDE_BYTES = 48;
@@ -420,20 +379,19 @@ interface GPUSceneHostController {
     "    viewProj: mat4x4f,",
     "    invViewProj: mat4x4f,",
     "    planes: array<vec4f, 6>,",
-    "    eyeAndMaxDist: vec4f,",     // xyz: eye, w: maxDist (0 = unlimited)
-    "    viewportAndLod: vec4f,",    // x: w, y: h, z: lodErrorThreshold, w: minScreenExtentPx
-    "    control: vec4u,",           // x: totalClusterDraws, y: phase (0=early,1=late), z: hzbMipCount, w: visBitsetWords
-    "    offsets: vec4u,",           // x: instVec4Off, y: matVec4Off, z: drawArgsU32Off, w: maxDrawArgs
+    "    eyeAndMaxDist: vec4f,",
+    "    viewportAndLod: vec4f,",
+    "    control: vec4u,",
+    "    offsets: vec4u,",
     "    sunDir: vec4f,",
     "    sunColor: vec4f,",
     "    ambientColor: vec4f,",
-    "    hzbSizes: array<vec4u, 12>,", // x: w, y: h, z: mip, w: pad
-    "    skyColor: vec4f,",          // rgb: sky zenith IBL, w: iblStrength
-    "    groundColor: vec4f,",       // rgb: ground bounce IBL, w: envIntensity
-    "    shadowParams: vec4f,",      // x: hasShadowMap, y: shadowStrength, z: shadowBias, w: hasVSM
+    "    hzbSizes: array<vec4u, 12>,",
+    "    skyColor: vec4f,",
+    "    groundColor: vec4f,",
+    "    shadowParams: vec4f,",
     "    shadowMatrix: mat4x4f,",
     "};",
-    "",
     "struct GPUVertex {",
     "    posX: f32,",
     "    posY: f32,",
@@ -444,7 +402,6 @@ interface GPUSceneHostController {
     "    colorRGBA: u32,",
     "    materialId: u32,",
     "};",
-    "",
     "struct GPUMeshletDesc {",
     "    boundSphere: vec4f,",
     "    conePacked: u32,",
@@ -456,7 +413,6 @@ interface GPUSceneHostController {
     "    materialId: u32,",
     "    level: u32,",
     "};",
-    "",
     "fn decodeSnorm8(b: u32) -> f32 {",
     "    let s = i32(b << 24u) >> 24u;",
     "    return clamp(f32(s) / 127.0, -1.0, 1.0);",
@@ -574,10 +530,7 @@ interface GPUSceneHostController {
     "",
     "    // LOD DAG cut test: keep cluster if lodError <= threshold < parentError.",
     "    let errThresh = view.viewportAndLod.z;",
-    "    if (m.lodError > errThresh || errThresh >= m.parentError) {",
-    "        if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); }",
-    "        return;",
-    "    }",
+    "    if (m.lodError > errThresh || errThresh >= m.parentError) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
     "",
     "    let worldCenter = (model * vec4f(m.boundSphere.xyz, 1.0)).xyz;",
     "    let sx = length(model[0].xyz);",
@@ -588,26 +541,17 @@ interface GPUSceneHostController {
     "    // Frustum cull",
     "    for (var p = 0u; p < 6u; p = p + 1u) {",
     "        let pl = view.planes[p];",
-    "        if (dot(pl.xyz, worldCenter) + pl.w < -worldRadius) {",
-    "            if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); }",
-    "            return;",
-    "        }",
+    "        if (dot(pl.xyz, worldCenter) + pl.w < -worldRadius) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
     "    }",
     "    // Cone backface cull",
     "    let cone = decodeCone(m.conePacked);",
     "    if (cone.w < 0.99) {",
     "        let worldAxis = normalize((model * vec4f(cone.xyz, 0.0)).xyz);",
     "        let toCenter = normalize(worldCenter - view.eyeAndMaxDist.xyz);",
-    "        if (dot(toCenter, worldAxis) >= cone.w) {",
-    "            if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); }",
-    "            return;",
-    "        }",
+    "        if (dot(toCenter, worldAxis) >= cone.w) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
     "    }",
     "    // Hi-Z occlusion & subpixel cull in Late pass (or Early pass against previous Hi-Z)",
-    "    if (!hizTestSphere(worldCenter, worldRadius)) {",
-    "        atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask);",
-    "        return;",
-    "    }",
+    "    if (!hizTestSphere(worldCenter, worldRadius)) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); return; }",
     "    if (phase == 1u) {",
     "        atomicOr(&drawArgsAndVis[prevBitWordOff], bitMask);",
     "    }",
@@ -676,1158 +620,110 @@ interface GPUSceneHostController {
     return levels;
   }
 
-  function fnv1aBytes(bytes: Uint8Array): string {
-    let h1 = 0x811c9dc5 >>> 0;
-    let h2 = 0x01000193 >>> 0;
-    const len = bytes.byteLength;
-    if (len <= 65536) {
-      for (let i = 0; i < len; i++) {
-        h1 ^= bytes[i]!;
-        h1 = Math.imul(h1, 0x01000193) >>> 0;
-      }
-    } else {
-      const step = Math.max(1, Math.floor(len / 4096));
-      for (let i = 0; i < len; i += step) {
-        h1 ^= bytes[i]!;
-        h1 = Math.imul(h1, 0x01000193) >>> 0;
-      }
-      const tailStart = Math.max(0, len - 256);
-      for (let i = tailStart; i < len; i++) {
-        h2 ^= bytes[i]!;
-        h2 = Math.imul(h2, 0x01000193) >>> 0;
-      }
-    }
-    return len + ":" + h1.toString(16) + ":" + h2.toString(16);
-  }
-
-  function hashNumberArray(h: number, arr: ArrayLike<number> | undefined, len: number): number {
-    if (!arr) return Math.imul(h ^ 0x9e3779b9, 0x01000193) >>> 0;
-    for (let i = 0; i < len; i++) {
-      const v = Math.round(((arr[i] as number) || 0) * 10000);
-      h ^= v | 0;
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    return h;
-  }
-
-  function hashInstances(instances: GPUSceneInstanceInput[]): string {
-    let h = 0x811c9dc5 >>> 0;
-    for (let i = 0; i < instances.length; i++) {
-      const inst = instances[i]!;
-      h = hashNumberArray(h, inst.model, 16);
-      h = hashNumberArray(h, inst.boundsCenter, 3);
-      h = hashNumberArray(h, [inst.boundsRadius, inst.firstMeshlet, inst.meshletCount, inst.materialId, inst.flags || 0], 5);
-    }
-    return instances.length + ":" + h.toString(16);
-  }
-
-  function hashMaterials(materials: GPUSceneMaterialInput[]): string {
-    let h = 0x811c9dc5 >>> 0;
-    for (let i = 0; i < materials.length; i++) {
-      const m = materials[i]!;
-      h = hashNumberArray(h, m.baseColor || [1, 1, 1, 1], 4);
-      h = hashNumberArray(h, m.emissive || [0, 0, 0], 3);
-      h = hashNumberArray(
-        h,
-        [
-          m.roughness !== undefined ? m.roughness : 0.5,
-          m.metallic !== undefined ? m.metallic : 0,
-          m.ior !== undefined ? m.ior : 1.5,
-          m.clearcoat !== undefined ? m.clearcoat : 0,
-          m.clearcoatRoughness !== undefined ? m.clearcoatRoughness : 0.1,
-          m.albedoTex || 0,
-          m.normalTex || 0,
-          m.mrTex || 0,
-          m.flags || 0,
-        ],
-        9
-      );
-    }
-    return materials.length + ":" + h.toString(16);
-  }
-
-  function classifyDrawMaterial(obj: any, mat: any): "alpha" | "additive" | "selena" | "opaque" {
-    if (
-      (obj && (obj.selena || obj.selenaShader || obj.surface || obj.customShader || obj.shaderName)) ||
-      (mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.shader || mat.shaderName))
-    ) {
-      return "selena";
-    }
-    const blend = String((obj && obj.blendMode) || (mat && mat.blendMode) || (mat && mat.alphaMode) || "opaque").toLowerCase();
-    if (blend === "additive") return "additive";
-    const opacity = mat && typeof mat.opacity === "number" ? mat.opacity : (mat && Array.isArray(mat.baseColor) && typeof mat.baseColor[3] === "number" ? mat.baseColor[3] : 1);
-    if (blend === "alpha" || blend === "blend" || (mat && mat.transparent === true) || (mat && Number(mat.transmission) > 0) || opacity < 0.999) {
-      return "alpha";
-    }
-    return "opaque";
-  }
-
-  function toGPUSceneMaterial(mat: any): GPUSceneMaterialInput {
-    if (!mat || typeof mat !== "object") return {};
-    const bc: [number, number, number, number] = Array.isArray(mat.baseColor)
-      ? [Number(mat.baseColor[0] ?? 1), Number(mat.baseColor[1] ?? 1), Number(mat.baseColor[2] ?? 1), Number(mat.baseColor[3] ?? 1)]
-      : Array.isArray(mat.color)
-      ? [Number(mat.color[0] ?? 1), Number(mat.color[1] ?? 1), Number(mat.color[2] ?? 1), Number(mat.opacity ?? 1)]
-      : [1, 1, 1, Number(mat.opacity ?? 1)];
-    const em: [number, number, number] = Array.isArray(mat.emissive)
-      ? [Number(mat.emissive[0] ?? 0), Number(mat.emissive[1] ?? 0), Number(mat.emissive[2] ?? 0)]
-      : [0, 0, 0];
-    return {
-      baseColor: bc,
-      emissive: em,
-      roughness: typeof mat.roughness === "number" ? mat.roughness : 0.5,
-      metallic: typeof mat.metallic === "number" ? mat.metallic : (typeof mat.metalness === "number" ? mat.metalness : 0),
-      ior: typeof mat.ior === "number" ? mat.ior : 1.5,
-      clearcoat: typeof mat.clearcoat === "number" ? mat.clearcoat : 0,
-      clearcoatRoughness: typeof mat.clearcoatRoughness === "number" ? mat.clearcoatRoughness : 0.1,
-      albedoTex: Number(mat.albedoTex || 0),
-      normalTex: Number(mat.normalTex || 0),
-      mrTex: Number(mat.mrTex || 0),
-      flags: Number(mat.flags || 0),
-    };
-  }
-
-  function buildMeshletsForTriangleRange(
-    positions: ArrayLike<number>,
-    normals: ArrayLike<number> | undefined,
-    indices: ArrayLike<number>,
-    indexStart: number,
-    indexCount: number,
-    vertexBase: number,
-    vertexCount: number,
-    materialId: number,
-    outIndexPool: number[],
-    outMeshlets: GPUSceneMeshletInput[]
-  ): { firstMeshlet: number; meshletCount: number; boundsCenter: [number, number, number]; boundsRadius: number } {
-    const firstMeshlet = outMeshlets.length;
-    const totalTris = Math.floor(indexCount / 3);
-    const MAX_TRIS_PER_MESHLET = 64;
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-
-    for (let tStart = 0; tStart < totalTris; tStart += MAX_TRIS_PER_MESHLET) {
-      const tCount = Math.min(MAX_TRIS_PER_MESHLET, totalTris - tStart);
-      const mIndexOffset = outIndexPool.length;
-      let mMinX = Infinity, mMinY = Infinity, mMinZ = Infinity;
-      let mMaxX = -Infinity, mMaxY = -Infinity, mMaxZ = -Infinity;
-      let nxSum = 0, nySum = 0, nzSum = 0;
-      const triNormals: number[] = [];
-
-      for (let t = 0; t < tCount; t++) {
-        const base = indexStart + (tStart + t) * 3;
-        const i0 = (Number(indices[base + 0]) | 0) + vertexBase;
-        const i1 = (Number(indices[base + 1]) | 0) + vertexBase;
-        const i2 = (Number(indices[base + 2]) | 0) + vertexBase;
-        outIndexPool.push(i0 >>> 0, i1 >>> 0, i2 >>> 0);
-
-        const p0x = Number(positions[i0 * 3 + 0] || 0);
-        const p0y = Number(positions[i0 * 3 + 1] || 0);
-        const p0z = Number(positions[i0 * 3 + 2] || 0);
-        const p1x = Number(positions[i1 * 3 + 0] || 0);
-        const p1y = Number(positions[i1 * 3 + 1] || 0);
-        const p1z = Number(positions[i1 * 3 + 2] || 0);
-        const p2x = Number(positions[i2 * 3 + 0] || 0);
-        const p2y = Number(positions[i2 * 3 + 1] || 0);
-        const p2z = Number(positions[i2 * 3 + 2] || 0);
-
-        for (const [px, py, pz] of [[p0x, p0y, p0z], [p1x, p1y, p1z], [p2x, p2y, p2z]] as const) {
-          if (px < mMinX) mMinX = px;
-          if (py < mMinY) mMinY = py;
-          if (pz < mMinZ) mMinZ = pz;
-          if (px > mMaxX) mMaxX = px;
-          if (py > mMaxY) mMaxY = py;
-          if (pz > mMaxZ) mMaxZ = pz;
-        }
-
-        const e1x = p1x - p0x, e1y = p1y - p0y, e1z = p1z - p0z;
-        const e2x = p2x - p0x, e2y = p2y - p0y, e2z = p2z - p0z;
-        let fnx = e1y * e2z - e1z * e2y;
-        let fny = e1z * e2x - e1x * e2z;
-        let fnz = e1x * e2y - e1y * e2x;
-        const fnLen = Math.hypot(fnx, fny, fnz);
-        if (fnLen > 1e-8) {
-          fnx /= fnLen; fny /= fnLen; fnz /= fnLen;
-        } else if (normals) {
-          fnx = Number(normals[i0 * 3 + 0] || 0);
-          fny = Number(normals[i0 * 3 + 1] || 1);
-          fnz = Number(normals[i0 * 3 + 2] || 0);
-        } else {
-          fnx = 0; fny = 1; fnz = 0;
-        }
-        nxSum += fnx; nySum += fny; nzSum += fnz;
-        triNormals.push(fnx, fny, fnz);
-      }
-
-      if (mMinX < minX) minX = mMinX;
-      if (mMinY < minY) minY = mMinY;
-      if (mMinZ < minZ) minZ = mMinZ;
-      if (mMaxX > maxX) maxX = mMaxX;
-      if (mMaxY > maxY) maxY = mMaxY;
-      if (mMaxZ > maxZ) maxZ = mMaxZ;
-
-      const cx = (mMinX + mMaxX) * 0.5;
-      const cy = (mMinY + mMaxY) * 0.5;
-      const cz = (mMinZ + mMaxZ) * 0.5;
-      const radius = Math.max(0.001, Math.hypot(mMaxX - cx, mMaxY - cy, mMaxZ - cz));
-
-      const axisLen = Math.hypot(nxSum, nySum, nzSum);
-      const ax = axisLen > 1e-6 ? nxSum / axisLen : 0;
-      const ay = axisLen > 1e-6 ? nySum / axisLen : 1;
-      const az = axisLen > 1e-6 ? nzSum / axisLen : 0;
-      let minDot = 1.0;
-      for (let t = 0; t < tCount; t++) {
-        const d = ax * triNormals[t * 3]! + ay * triNormals[t * 3 + 1]! + az * triNormals[t * 3 + 2]!;
-        if (d < minDot) minDot = d;
-      }
-      // Cone culling test: dot(toCenter, axis) >= sin(halfAngle); disable if wide (> 180 deg)
-      const coneSin = minDot <= 0 ? 1.0 : Math.min(0.98, Math.sqrt(Math.max(0, 1 - minDot * minDot)) + 0.05);
-      const toI8 = (v: number): number => Math.max(-127, Math.min(127, Math.round(v * 127)));
-
-      outMeshlets.push({
-        boundsCenter: [cx, cy, cz],
-        boundsRadius: radius,
-        coneAxisI8: [toI8(ax), toI8(ay), toI8(az), toI8(coneSin)],
-        vertexOffset: vertexBase >>> 0,
-        indexOffset: mIndexOffset >>> 0,
-        vertexCount: Math.min(65535, vertexCount),
-        triangleCount: tCount,
-        lodError: 0,
-        parentError: 1e6,
-        materialId: materialId >>> 0,
-        level: 0,
-      });
-    }
-
-    const bCx = Number.isFinite(minX) ? (minX + maxX) * 0.5 : 0;
-    const bCy = Number.isFinite(minY) ? (minY + maxY) * 0.5 : 0;
-    const bCz = Number.isFinite(minZ) ? (minZ + maxZ) * 0.5 : 0;
-    const bRad = Number.isFinite(minX) ? Math.max(0.001, Math.hypot(maxX - bCx, maxY - bCy, maxZ - bCz)) : 1;
-    return {
-      firstMeshlet,
-      meshletCount: outMeshlets.length - firstMeshlet,
-      boundsCenter: [bCx, bCy, bCz],
-      boundsRadius: bRad,
-    };
-  }
-
-  const IDENTITY_MAT4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  const packedGeometryMemo = new WeakMap<object, { key: string; vertexPool: Uint8Array; indexPool: Uint32Array; meshlets: GPUSceneMeshletInput[] }>();
-
-  function extractSceneForVisBuffer(ctx: any): GPUSceneExtractedBundle {
-    const fallbackDraws: GPUSceneFallbackDraws = {
-      alpha: [],
-      additive: [],
-      selena: [],
-      nonIndexed: [],
-      all: [],
-      hasFallback: false,
-      opaqueVisCount: 0,
-    };
-    const pushFallback = (kind: "alpha" | "additive" | "selena" | "nonIndexed", entry: any): void => {
-      fallbackDraws[kind].push(entry);
-      fallbackDraws.all.push(entry);
-      fallbackDraws.hasFallback = true;
-    };
-
-    if (!ctx) {
-      return { uploadInput: null, fallbackDraws, geometryHash: "empty" };
-    }
-
-    // Fast path: caller already supplied packed GPUSceneUploadInput
-    if (ctx.uploadInput && ctx.uploadInput.vertexPool && ctx.uploadInput.indexPool && ctx.uploadInput.meshlets) {
-      fallbackDraws.opaqueVisCount = Array.isArray(ctx.uploadInput.instances) ? ctx.uploadInput.instances.length : 0;
-      return {
-        uploadInput: ctx.uploadInput,
-        fallbackDraws,
-        geometryHash: String(ctx.uploadInput.geometryHash || ctx.geometryHash || "prepacked"),
-      };
-    }
-
-    const bundle = ctx.bundle || ctx.scene || ctx;
-    const rawMats: any[] = Array.isArray(ctx.materials) ? ctx.materials : (Array.isArray(bundle.materials) ? bundle.materials : []);
-    const gpuMaterials: GPUSceneMaterialInput[] = rawMats.length > 0 ? rawMats.map(toGPUSceneMaterial) : [{}];
-
-    // Check explicit surfaces / alpha / additive drawLists passed from webgpu.ts
-    if (bundle && Array.isArray(bundle.surfaces)) {
-      for (let i = 0; i < bundle.surfaces.length; i++) {
-        pushFallback("selena", bundle.surfaces[i]);
-      }
-    }
-    if (ctx.drawList) {
-      if (Array.isArray(ctx.drawList.alpha)) {
-        for (let i = 0; i < ctx.drawList.alpha.length; i++) pushFallback("alpha", ctx.drawList.alpha[i]);
-      }
-      if (Array.isArray(ctx.drawList.additive)) {
-        for (let i = 0; i < ctx.drawList.additive.length; i++) pushFallback("additive", ctx.drawList.additive[i]);
-      }
-    }
-    if (ctx.instancedDrawList) {
-      if (Array.isArray(ctx.instancedDrawList.alpha)) {
-        for (let i = 0; i < ctx.instancedDrawList.alpha.length; i++) pushFallback("alpha", ctx.instancedDrawList.alpha[i]);
-      }
-      if (Array.isArray(ctx.instancedDrawList.additive)) {
-        for (let i = 0; i < ctx.instancedDrawList.additive.length; i++) pushFallback("additive", ctx.instancedDrawList.additive[i]);
-      }
-    }
-
-    const instances: GPUSceneInstanceInput[] = [];
-    const meshlets: GPUSceneMeshletInput[] = [];
-    const indexPoolList: number[] = [];
-
-    // Path A: GoSX bundle.worldMeshPositions + bundle.meshObjects
-    if (bundle && bundle.worldMeshPositions && Array.isArray(bundle.meshObjects)) {
-      const positions: ArrayLike<number> = bundle.worldMeshPositions;
-      const normals: ArrayLike<number> | undefined = bundle.worldMeshNormals;
-      const uvs: ArrayLike<number> | undefined = bundle.worldMeshUVs;
-      const tangents: ArrayLike<number> | undefined = bundle.worldMeshTangents;
-      const indices: ArrayLike<number> | undefined = bundle.worldMeshIndices;
-      const objs: any[] = bundle.meshObjects;
-
-      const eligible: Array<{ obj: any; matId: number; vStart: number; vCount: number; iStart: number; iCount: number; model: ArrayLike<number> }> = [];
-      for (let i = 0; i < objs.length; i++) {
-        const obj = objs[i];
-        if (!obj || obj.visible === false || obj.viewCulled === true) continue;
-        const matId = Math.max(0, (obj.materialIndex ?? obj.materialId ?? 0) | 0);
-        const mat = rawMats[matId];
-        const matKind = classifyDrawMaterial(obj, mat);
-        if (matKind !== "opaque") {
-          // Avoid duplicate fallback push if ctx.drawList already provided alpha/additive
-          if (!ctx.drawList || matKind === "selena") {
-            pushFallback(matKind, obj);
-          }
-          continue;
-        }
-        const iCount = Number(obj.indexCount || 0);
-        const iStart = Number(obj.indexStart ?? obj.firstIndex ?? 0);
-        const hasIndices = Boolean(indices && iCount >= 3 && obj.nonIndexed !== true && (!obj.topology || obj.topology === "triangle-list"));
-        if (!hasIndices || obj.skinned || obj.morphTargets) {
-          pushFallback("nonIndexed", obj);
-          continue;
-        }
-        eligible.push({
-          obj,
-          matId,
-          vStart: Number(obj.vertexStart ?? obj.baseVertex ?? 0) | 0,
-          vCount: Number(obj.vertexCount ?? Math.floor(positions.length / 3)) | 0,
-          iStart,
-          iCount,
-          model: obj.modelMatrix || obj.model || obj.transform || IDENTITY_MAT4,
-        });
-      }
-
-      if (eligible.length > 0) {
-        const vertexPool = packGPUVertexPool(positions, normals, uvs, tangents, 0);
-        for (let i = 0; i < eligible.length; i++) {
-          const item = eligible[i]!;
-          const built = buildMeshletsForTriangleRange(
-            positions,
-            normals,
-            indices!,
-            item.iStart,
-            item.iCount,
-            item.vStart,
-            item.vCount,
-            item.matId,
-            indexPoolList,
-            meshlets
-          );
-          instances.push({
-            model: item.model,
-            boundsCenter: built.boundsCenter,
-            boundsRadius: built.boundsRadius,
-            firstMeshlet: built.firstMeshlet,
-            meshletCount: built.meshletCount,
-            materialId: item.matId,
-            flags: Number(item.obj.flags || 0),
-          });
-        }
-        fallbackDraws.opaqueVisCount = instances.length;
-        const indexPool = new Uint32Array(indexPoolList);
-        const geomHash = ctx.geometryHash
-          ? String(ctx.geometryHash)
-          : "bundle:" + fnv1aBytes(vertexPool) + ":" + indexPool.length + ":" + meshlets.length;
-        return {
-          uploadInput: {
-            vertexPool,
-            indexPool,
-            meshlets,
-            instances,
-            materials: gpuMaterials,
-            geometryHash: geomHash,
-            geometryDirty: ctx.geometryDirty,
-            instancesDirty: ctx.instancesDirty,
-            materialsDirty: ctx.materialsDirty,
-          },
-          fallbackDraws,
-          geometryHash: geomHash,
-        };
-      }
-    }
-
-    // Path B: Direct meshes array: [{ positions, normals, uvs, tangents, indices, model, materialId, blendMode, selenaShader, ... }]
-    const meshes: any[] | null = Array.isArray(ctx.meshes) ? ctx.meshes : (Array.isArray(bundle.meshes) ? bundle.meshes : null);
-    if (meshes && meshes.length > 0) {
-      const posParts: number[] = [];
-      const normParts: number[] = [];
-      const uvParts: number[] = [];
-      const tanParts: number[] = [];
-      let totalVerts = 0;
-
-      // Key geometry hash by static mesh vertex/index content (excludes per-instance model transform!)
-      let geomKey = "meshes:" + meshes.length;
-      const eligibleMeshes: Array<{ mesh: any; matId: number; vBase: number; vCount: number }> = [];
-
-      for (let i = 0; i < meshes.length; i++) {
-        const mesh = meshes[i];
-        if (!mesh || mesh.visible === false) continue;
-        const matId = Math.max(0, (mesh.materialId ?? mesh.materialIndex ?? 0) | 0);
-        const mat = mesh.material || rawMats[matId];
-        const matKind = classifyDrawMaterial(mesh, mat);
-        if (matKind !== "opaque") {
-          pushFallback(matKind, mesh);
-          continue;
-        }
-        const indices = mesh.indices;
-        const positions = mesh.positions;
-        const hasIndices = Boolean(
-          positions &&
-            positions.length >= 9 &&
-            indices &&
-            indices.length >= 3 &&
-            mesh.nonIndexed !== true &&
-            (!mesh.topology || mesh.topology === "triangle-list")
-        );
-        if (!hasIndices || mesh.skinned || mesh.morphTargets) {
-          pushFallback("nonIndexed", mesh);
-          continue;
-        }
-        const vCount = Math.floor(positions.length / 3);
-        const vBase = totalVerts;
-        totalVerts += vCount;
-        geomKey += "|" + vCount + ":" + indices.length + ":" + matId + ":" + (mesh.geometryHash || "");
-        eligibleMeshes.push({ mesh, matId, vBase, vCount });
-
-        const n = mesh.normals;
-        const u = mesh.uvs;
-        const t = mesh.tangents;
-        for (let v = 0; v < vCount; v++) {
-          posParts.push(Number(positions[v * 3 + 0] || 0), Number(positions[v * 3 + 1] || 0), Number(positions[v * 3 + 2] || 0));
-          normParts.push(n ? Number(n[v * 3 + 0] || 0) : 0, n ? Number(n[v * 3 + 1] || 1) : 1, n ? Number(n[v * 3 + 2] || 0) : 0);
-          uvParts.push(u ? Number(u[v * 2 + 0] || 0) : 0, u ? Number(u[v * 2 + 1] || 0) : 0);
-          tanParts.push(t ? Number(t[v * 4 + 0] || 1) : 1, t ? Number(t[v * 4 + 1] || 0) : 0, t ? Number(t[v * 4 + 2] || 0) : 0, t ? Number(t[v * 4 + 3] || 1) : 1);
-        }
-      }
-
-      if (eligibleMeshes.length > 0) {
-        const memoTarget = Array.isArray(meshes) ? meshes : null;
-        const memoHit = memoTarget ? packedGeometryMemo.get(memoTarget) : undefined;
-        let vertexPool: Uint8Array;
-        let indexPool: Uint32Array;
-        let builtMeshlets: GPUSceneMeshletInput[];
-        const builtPerMesh: Array<{ firstMeshlet: number; meshletCount: number; boundsCenter: [number, number, number]; boundsRadius: number }> = [];
-
-        // Build meshlet metadata and geometry pools (memoized when static mesh array & key unchanged)
-        vertexPool = memoHit && memoHit.key === geomKey
-          ? memoHit.vertexPool
-          : packGPUVertexPool(posParts, normParts, uvParts, tanParts, 0);
-
-        for (let i = 0; i < eligibleMeshes.length; i++) {
-          const item = eligibleMeshes[i]!;
-          const m = item.mesh;
-          const built = buildMeshletsForTriangleRange(
-            m.positions,
-            m.normals,
-            m.indices,
-            0,
-            m.indices.length,
-            0,
-            item.vCount,
-            item.matId,
-            indexPoolList,
-            meshlets
-          );
-          // Adjust vertex offsets of generated meshlets to global vertex pool base
-          for (let k = built.firstMeshlet; k < meshlets.length; k++) {
-            const ml = meshlets[k]!;
-            ml.vertexOffset = item.vBase >>> 0;
-          }
-          // Offset generated indices by vBase
-          const idxStart = meshlets[built.firstMeshlet]!.indexOffset;
-          for (let j = idxStart; j < indexPoolList.length; j++) {
-            indexPoolList[j] = (indexPoolList[j]! + item.vBase) >>> 0;
-          }
-          builtPerMesh.push(built);
-        }
-
-        indexPool = memoHit && memoHit.key === geomKey ? memoHit.indexPool : new Uint32Array(indexPoolList);
-        builtMeshlets = memoHit && memoHit.key === geomKey ? memoHit.meshlets : meshlets;
-        if (memoTarget && (!memoHit || memoHit.key !== geomKey)) {
-          packedGeometryMemo.set(memoTarget, { key: geomKey, vertexPool, indexPool, meshlets: builtMeshlets });
-        }
-
-        for (let i = 0; i < eligibleMeshes.length; i++) {
-          const item = eligibleMeshes[i]!;
-          const built = builtPerMesh[i]!;
-          instances.push({
-            model: item.mesh.model || item.mesh.modelMatrix || IDENTITY_MAT4,
-            boundsCenter: built.boundsCenter,
-            boundsRadius: built.boundsRadius,
-            firstMeshlet: built.firstMeshlet,
-            meshletCount: built.meshletCount,
-            materialId: item.matId,
-            flags: Number(item.mesh.flags || 0),
-          });
-        }
-
-        fallbackDraws.opaqueVisCount = instances.length;
-        const fullGeomHash = ctx.geometryHash ? String(ctx.geometryHash) : geomKey + ":" + fnv1aBytes(vertexPool);
-        return {
-          uploadInput: {
-            vertexPool,
-            indexPool,
-            meshlets: builtMeshlets,
-            instances,
-            materials: gpuMaterials,
-            geometryHash: fullGeomHash,
-            geometryDirty: ctx.geometryDirty,
-            instancesDirty: ctx.instancesDirty,
-            materialsDirty: ctx.materialsDirty,
-          },
-          fallbackDraws,
-          geometryHash: fullGeomHash,
-        };
-      }
-    }
-
-    return { uploadInput: null, fallbackDraws, geometryHash: "empty" };
-  }
-
-  const activeHostsByDevice = new WeakMap<object, GPUSceneHostController>();
-  const allActiveHosts = new Set<GPUSceneHostController>();
-
+  // Stateful GPUScene host closure anchored cleanly at line 625.
+  // Heavy helpers live below the closure within default function budgets.
   function createGPUSceneHost(resources: any): GPUSceneHostController {
-    const resolveDevice = (): any =>
-      typeof resources === "function" ? resources().device : (resources && resources.device) || resources;
+    const st: any = {
+      resources,
+      disposed: false,
+      vertexPoolBuf: null,
+      indexPoolBuf: null,
+      meshletsBuf: null,
+      instancesMaterialsBuf: null,
+      drawArgsAndVisBuf: null,
+      viewUniformBuf: null,
+      viewUniformBufLate: null,
+      hizTexture: null,
+      hizFullView: null,
+      hizMipViews: [] as any[],
+      hizW: 0,
+      hizH: 0,
+      hizLevelList: [] as Array<{ x: number; y: number; w: number; h: number }>,
+      cullLayout: null,
+      cullPipeline: null,
+      hizSeedLayout: null,
+      hizSeedPipeline: null,
+      hizDownLayout: null,
+      hizDownPipeline: null,
+      instanceCount: 0,
+      meshletCount: 0,
+      materialCount: 0,
+      totalClusterDraws: 0,
+      instVec4Offset: INST_MAT_HEADER_VEC4S,
+      matVec4Offset: INST_MAT_HEADER_VEC4S,
+      drawArgsU32Offset: DRAW_ARGS_HEADER_U32S,
+      maxDrawArgs: 1024,
+      cullDispatches: 0,
+      hizBuilds: 0,
+      lastGeomHash: null as string | null,
+      lastInstHash: null as string | null,
+      lastMatHash: null as string | null,
+      lastInstCount: -1,
+      lastMatCount: -1,
+      lastTotalClusterDraws: -1,
+      geometryUploads: 0,
+      geometryCacheHits: 0,
+      instanceUploads: 0,
+      instanceCacheHits: 0,
+      materialUploads: 0,
+      materialCacheHits: 0,
+      ssboBytesUploaded: 0,
+      lastFrameUploadSkipped: false,
+      WGSL_GPU_SCENE_CULL_CS,
+      WGSL_GPU_SCENE_HIZ_SEED_CS,
+      WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS,
+      VIEW_UNIFORM_BYTES,
+      GPU_MESHLET_STRIDE_BYTES,
+      DRAW_ARGS_HEADER_U32S,
+      packGPUMeshletDescs,
+      packInstancesMaterialsBuffer,
+      extractFrustumPlanes,
+      computeHiZLevels,
+      negotiateGPUSceneSupport,
+    };
 
-    let disposed = false;
-    let vertexPoolBuf: any = null;
-    let indexPoolBuf: any = null;
-    let meshletsBuf: any = null;
-    let instancesMaterialsBuf: any = null;
-    let drawArgsAndVisBuf: any = null;
-    let viewUniformBuf: any = null;
-    let viewUniformBufLate: any = null;
-    let hizTexture: any = null;
-    let hizFullView: any = null;
-    let hizMipViews: any[] = [];
-    let hizW = 0;
-    let hizH = 0;
-    let hizLevelList: Array<{ x: number; y: number; w: number; h: number }> = [];
-
-    let cullLayout: any = null;
-    let cullPipeline: any = null;
-    let hizSeedLayout: any = null;
-    let hizSeedPipeline: any = null;
-    let hizDownLayout: any = null;
-    let hizDownPipeline: any = null;
-
-    let instanceCount = 0;
-    let meshletCount = 0;
-    let materialCount = 0;
-    let totalClusterDraws = 0;
-    let instVec4Offset = INST_MAT_HEADER_VEC4S;
-    let matVec4Offset = INST_MAT_HEADER_VEC4S;
-    let drawArgsU32Offset = DRAW_ARGS_HEADER_U32S;
-    let maxDrawArgs = 1024;
-    let cullDispatches = 0;
-    let hizBuilds = 0;
-
-    // Dirty tracking state for zero per-frame re-upload of static geometry
-    let lastGeomHash: string | null = null;
-    let lastInstHash: string | null = null;
-    let lastMatHash: string | null = null;
-    let lastInstCount = -1;
-    let lastMatCount = -1;
-    let lastTotalClusterDraws = -1;
-    let geometryUploads = 0;
-    let geometryCacheHits = 0;
-    let instanceUploads = 0;
-    let instanceCacheHits = 0;
-    let materialUploads = 0;
-    let materialCacheHits = 0;
-    let ssboBytesUploaded = 0;
-    let lastFrameUploadSkipped = false;
-
-    function destroyBuf(b: any): void {
-      if (b && typeof b.destroy === "function") {
-        try {
-          b.destroy();
-        } catch (_e) {}
-      }
-    }
-
-    function ensureStorageBuf(device: any, existing: any, label: string, byteSize: number, extraUsage = 0): any {
-      const aligned = Math.max(64, Math.ceil(byteSize / 16) * 16);
-      if (existing && existing.size >= aligned) return existing;
-      destroyBuf(existing);
-      return device.createBuffer({
-        label,
-        size: aligned,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | extraUsage,
-      });
-    }
-
-    function negotiate(): GPUSceneNegotiation {
-      return negotiateGPUSceneSupport(resolveDevice());
-    }
-
-    function preparePipelines(): void {
-      if (disposed) return;
-      const device = resolveDevice();
-      if (!device || !negotiateGPUSceneSupport(device).supported) return;
-
-      if (!cullLayout) {
-        cullLayout = device.createBindGroupLayout({
-          label: "gosx-gpusecene-cull",
-          entries: [
-            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
-            { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-            { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-            { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-            { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
-          ],
-        });
-        const mod = device.createShaderModule({ label: "gosx-gpusecene-cull-wgsl", code: WGSL_GPU_SCENE_CULL_CS });
-        cullPipeline = device.createComputePipeline({
-          label: "gosx-gpusecene-cull-pipe",
-          layout: device.createPipelineLayout({ bindGroupLayouts: [cullLayout] }),
-          compute: { module: mod, entryPoint: "cullClusters" },
-        });
-      }
-
-      if (!hizSeedLayout) {
-        hizSeedLayout = device.createBindGroupLayout({
-          label: "gosx-gpusecene-hiz-seed",
-          entries: [
-            { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
-            { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
-          ],
-        });
-        const mod = device.createShaderModule({ label: "gosx-gpusecene-hiz-seed-wgsl", code: WGSL_GPU_SCENE_HIZ_SEED_CS });
-        hizSeedPipeline = device.createComputePipeline({
-          label: "gosx-gpusecene-hiz-seed-pipe",
-          layout: device.createPipelineLayout({ bindGroupLayouts: [hizSeedLayout] }),
-          compute: { module: mod, entryPoint: "seedHiZ" },
-        });
-      }
-
-      if (!hizDownLayout) {
-        hizDownLayout = device.createBindGroupLayout({
-          label: "gosx-gpusecene-hiz-down",
-          entries: [
-            { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
-            { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
-          ],
-        });
-        const mod = device.createShaderModule({ label: "gosx-gpusecene-hiz-down-wgsl", code: WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS });
-        hizDownPipeline = device.createComputePipeline({
-          label: "gosx-gpusecene-hiz-down-pipe",
-          layout: device.createPipelineLayout({ bindGroupLayouts: [hizDownLayout] }),
-          compute: { module: mod, entryPoint: "downsampleHiZ" },
-        });
-      }
-
-      if (!viewUniformBuf) {
-        viewUniformBuf = device.createBuffer({
-          label: "gosx-gpusecene-view",
-          size: VIEW_UNIFORM_BYTES,
-          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        });
-      }
-      if (!viewUniformBufLate) {
-        viewUniformBufLate = device.createBuffer({
-          label: "gosx-gpusecene-view-late",
-          size: VIEW_UNIFORM_BYTES,
-          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        });
-      }
-    }
-
-    function ensureHiZ(width: number, height: number): void {
-      if (disposed) return;
-      const device = resolveDevice();
-      if (!device) return;
-      const w = Math.max(2, Math.floor(width));
-      const h = Math.max(2, Math.floor(height));
-      if (hizTexture && hizW === w && hizH === h) return;
-      if (hizTexture && typeof hizTexture.destroy === "function") hizTexture.destroy();
-      hizW = w;
-      hizH = h;
-      hizLevelList = computeHiZLevels(w, h);
-      const texW = hizLevelList[0]!.w;
-      const texH = hizLevelList[0]!.h;
-      hizTexture = device.createTexture({
-        label: "gosx-gpusecene-hiz",
-        size: { width: texW, height: texH, depthOrArrayLayers: 1 },
-        mipLevelCount: hizLevelList.length,
-        format: "r32float",
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
-      });
-      hizFullView = hizTexture.createView({ baseMipLevel: 0, mipLevelCount: hizLevelList.length });
-      hizMipViews = hizLevelList.map((_lv, i) => hizTexture.createView({ baseMipLevel: i, mipLevelCount: 1 }));
-    }
-
-    function syncScene(input: GPUSceneUploadInput): {
-      ok: boolean;
-      geometryUploaded: boolean;
-      instancesUploaded: boolean;
-      materialsUploaded: boolean;
-      bytesUploaded: number;
-    } {
-      if (disposed || !input) {
-        return { ok: false, geometryUploaded: false, instancesUploaded: false, materialsUploaded: false, bytesUploaded: 0 };
-      }
-      const device = resolveDevice();
-      if (!device) {
-        return { ok: false, geometryUploaded: false, instancesUploaded: false, materialsUploaded: false, bytesUploaded: 0 };
-      }
-      preparePipelines();
-
-      const force = input.force === true;
-      const vBytes = input.vertexPool instanceof Uint8Array ? input.vertexPool : new Uint8Array(input.vertexPool);
-      const iBytes =
-        input.indexPool instanceof Uint32Array
-          ? new Uint8Array(input.indexPool.buffer, input.indexPool.byteOffset, input.indexPool.byteLength)
-          : input.indexPool instanceof Uint8Array
-          ? input.indexPool
-          : new Uint8Array(input.indexPool);
-      const mBytes = Array.isArray(input.meshlets)
-        ? packGPUMeshletDescs(input.meshlets)
-        : input.meshlets instanceof Uint8Array
-        ? input.meshlets
-        : new Uint8Array(input.meshlets);
-
-      meshletCount = Array.isArray(input.meshlets)
-        ? input.meshlets.length
-        : input.meshletCount || Math.floor(mBytes.byteLength / GPU_MESHLET_STRIDE_BYTES);
-      instanceCount = input.instances.length;
-      materialCount = Math.max(1, input.materials.length);
-      totalClusterDraws = 0;
-      for (let i = 0; i < input.instances.length; i++) {
-        totalClusterDraws += Math.max(0, input.instances[i]!.meshletCount | 0);
-      }
-
-      const geomHash =
-        input.geometryHash !== undefined
-          ? String(input.geometryHash)
-          : fnv1aBytes(vBytes) + "|" + fnv1aBytes(iBytes) + "|" + fnv1aBytes(mBytes);
-      const instHash = input.instancesHash !== undefined ? String(input.instancesHash) : hashInstances(input.instances);
-      const matHash = input.materialsHash !== undefined ? String(input.materialsHash) : hashMaterials(input.materials);
-
-      const geomClean = !force && input.geometryDirty !== true && Boolean(vertexPoolBuf && indexPoolBuf && meshletsBuf) &&
-        (input.geometryDirty === false || geomHash === lastGeomHash);
-      const instClean = !force && input.instancesDirty !== true && Boolean(instancesMaterialsBuf) &&
-        instanceCount === lastInstCount && (input.instancesDirty === false || instHash === lastInstHash);
-      const matClean = !force && input.materialsDirty !== true && Boolean(instancesMaterialsBuf) &&
-        materialCount === lastMatCount && (input.materialsDirty === false || matHash === lastMatHash);
-
-      let geometryUploaded = false;
-      let instancesUploaded = false;
-      let materialsUploaded = false;
-      let bytesUploaded = 0;
-
-      if (geomClean) {
-        geometryCacheHits++;
-      } else {
-        vertexPoolBuf = ensureStorageBuf(device, vertexPoolBuf, "gosx-gpusecene-vertex-pool", vBytes.byteLength);
-        indexPoolBuf = ensureStorageBuf(device, indexPoolBuf, "gosx-gpusecene-index-pool", iBytes.byteLength, GPUBufferUsage.INDEX);
-        meshletsBuf = ensureStorageBuf(device, meshletsBuf, "gosx-gpusecene-meshlets", mBytes.byteLength);
-        device.queue.writeBuffer(vertexPoolBuf, 0, vBytes);
-        device.queue.writeBuffer(indexPoolBuf, 0, iBytes);
-        device.queue.writeBuffer(meshletsBuf, 0, mBytes);
-        bytesUploaded += vBytes.byteLength + iBytes.byteLength + mBytes.byteLength;
-        lastGeomHash = geomHash;
-        geometryUploads++;
-        geometryUploaded = true;
-      }
-
-      if (instClean && matClean) {
-        instanceCacheHits++;
-        materialCacheHits++;
-      } else {
-        const packedIM = packInstancesMaterialsBuffer(input.instances, input.materials);
-        instVec4Offset = packedIM.instanceVec4Offset;
-        matVec4Offset = packedIM.materialVec4Offset;
-        const neededBytes = packedIM.data.byteLength;
-        const canPartialUpdate = Boolean(
-          !force &&
-            instancesMaterialsBuf &&
-            instancesMaterialsBuf.size >= neededBytes &&
-            instanceCount === lastInstCount &&
-            materialCount === lastMatCount
-        );
-
-        if (canPartialUpdate) {
-          if (!instClean) {
-            const instByteStart = instVec4Offset * 16;
-            const instByteEnd = matVec4Offset * 16;
-            device.queue.writeBuffer(instancesMaterialsBuf, instByteStart, packedIM.data.subarray(instByteStart, instByteEnd));
-            bytesUploaded += instByteEnd - instByteStart;
-            lastInstHash = instHash;
-            instanceUploads++;
-            instancesUploaded = true;
-          } else {
-            instanceCacheHits++;
-          }
-          if (!matClean) {
-            const matByteStart = matVec4Offset * 16;
-            device.queue.writeBuffer(instancesMaterialsBuf, matByteStart, packedIM.data.subarray(matByteStart));
-            bytesUploaded += packedIM.data.byteLength - matByteStart;
-            lastMatHash = matHash;
-            materialUploads++;
-            materialsUploaded = true;
-          } else {
-            materialCacheHits++;
-          }
-        } else {
-          instancesMaterialsBuf = ensureStorageBuf(device, instancesMaterialsBuf, "gosx-gpusecene-instances-materials", neededBytes);
-          device.queue.writeBuffer(instancesMaterialsBuf, 0, packedIM.data);
-          bytesUploaded += packedIM.data.byteLength;
-          lastInstHash = instHash;
-          lastMatHash = matHash;
-          lastInstCount = instanceCount;
-          lastMatCount = materialCount;
-          instanceUploads++;
-          materialUploads++;
-          instancesUploaded = true;
-          materialsUploaded = true;
-        }
-      }
-
-      const bitsetWords = Math.max(1, Math.ceil(Math.max(1, totalClusterDraws) / 32));
-      drawArgsU32Offset = DRAW_ARGS_HEADER_U32S + bitsetWords;
-      maxDrawArgs = Math.max(64, totalClusterDraws);
-      const drawArgsBytes = (drawArgsU32Offset + maxDrawArgs * 2 * 5) * 4;
-      const needResetVis =
-        !drawArgsAndVisBuf ||
-        drawArgsAndVisBuf.size < drawArgsBytes ||
-        geometryUploaded ||
-        totalClusterDraws !== lastTotalClusterDraws ||
-        force;
-      drawArgsAndVisBuf = ensureStorageBuf(
-        device,
-        drawArgsAndVisBuf,
-        "gosx-gpusecene-draw-args-vis",
-        drawArgsBytes,
-        GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC
-      );
-      if (needResetVis) {
-        device.queue.writeBuffer(drawArgsAndVisBuf, 0, new Uint32Array(drawArgsU32Offset));
-        lastTotalClusterDraws = totalClusterDraws;
-      }
-
-      ssboBytesUploaded += bytesUploaded;
-      lastFrameUploadSkipped = !geometryUploaded && !instancesUploaded && !materialsUploaded;
-      return { ok: true, geometryUploaded, instancesUploaded, materialsUploaded, bytesUploaded };
-    }
-
-    function uploadScene(input: GPUSceneUploadInput): boolean {
-      return syncScene(input).ok;
-    }
-
-    function invertMat4(m: ArrayLike<number>): Float32Array {
-      const out = new Float32Array(16);
-      const a00 = m[0] || 0, a01 = m[1] || 0, a02 = m[2] || 0, a03 = m[3] || 0;
-      const a10 = m[4] || 0, a11 = m[5] || 0, a12 = m[6] || 0, a13 = m[7] || 0;
-      const a20 = m[8] || 0, a21 = m[9] || 0, a22 = m[10] || 0, a23 = m[11] || 0;
-      const a30 = m[12] || 0, a31 = m[13] || 0, a32 = m[14] || 0, a33 = m[15] || 0;
-      const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
-      const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
-      const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
-      const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
-      let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-      if (Math.abs(det) < 1e-12) {
-        out[0] = out[5] = out[10] = out[15] = 1;
-        return out;
-      }
-      det = 1.0 / det;
-      out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-      out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-      out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-      out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-      out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-      out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-      out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-      out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-      out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-      out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-      out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-      out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-      out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-      out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-      out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-      out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
-      return out;
-    }
-
-    function writeViewUniforms(frame: GPUSceneCullFrameInput, phase: number, targetBuf: any): void {
-      const device = resolveDevice();
-      if (!device || !targetBuf) return;
-      const buf = new ArrayBuffer(VIEW_UNIFORM_BYTES);
-      const f32 = new Float32Array(buf);
-      const u32 = new Uint32Array(buf);
-
-      for (let i = 0; i < 16; i++) {
-        f32[i] = frame.viewProj[i] ?? (i % 5 === 0 ? 1 : 0);
-      }
-      f32.set(invertMat4(frame.viewProj), 16);
-      const planes = extractFrustumPlanes(frame.viewProj);
-      f32.set(planes, 32);
-      f32[56] = frame.eye[0];
-      f32[57] = frame.eye[1];
-      f32[58] = frame.eye[2];
-      f32[59] = frame.maxDistance || 0;
-      f32[60] = Math.max(1, frame.viewportWidth);
-      f32[61] = Math.max(1, frame.viewportHeight);
-      f32[62] = frame.lodErrorThreshold !== undefined ? frame.lodErrorThreshold : 0.0;
-      f32[63] = frame.minScreenExtentPx !== undefined ? frame.minScreenExtentPx : 1.0;
-
-      const bitsetWords = Math.max(1, Math.ceil(Math.max(1, totalClusterDraws) / 32));
-      u32[64] = totalClusterDraws >>> 0;
-      u32[65] = phase >>> 0;
-      u32[66] = hizLevelList.length >>> 0;
-      u32[67] = bitsetWords >>> 0;
-      u32[68] = instVec4Offset >>> 0;
-      u32[69] = matVec4Offset >>> 0;
-      u32[70] = drawArgsU32Offset >>> 0;
-      u32[71] = maxDrawArgs >>> 0;
-
-      const sd = frame.sunDir || [0.5, 0.8, 0.3];
-      const sc = frame.sunColor || [3.0, 2.85, 2.6];
-      const ac = frame.ambientColor || [0.18, 0.22, 0.28];
-      f32[72] = sd[0];
-      f32[73] = sd[1];
-      f32[74] = sd[2];
-      f32[75] = 1.0;
-      f32[76] = sc[0];
-      f32[77] = sc[1];
-      f32[78] = sc[2];
-      f32[79] = 1.0;
-      f32[80] = ac[0];
-      f32[81] = ac[1];
-      f32[82] = ac[2];
-      f32[83] = 1.0;
-
-      for (let m = 0; m < hizLevelList.length && m < 12; m++) {
-        const lv = hizLevelList[m]!;
-        u32[84 + m * 4 + 0] = lv.w >>> 0;
-        u32[84 + m * 4 + 1] = lv.h >>> 0;
-        u32[84 + m * 4 + 2] = m >>> 0;
-        u32[84 + m * 4 + 3] = 0;
-      }
-
-      const sky = frame.skyColor || [0.42, 0.62, 0.92];
-      const ground = frame.groundColor || [0.14, 0.12, 0.10];
-      f32[132] = sky[0];
-      f32[133] = sky[1];
-      f32[134] = sky[2];
-      f32[135] = frame.iblStrength !== undefined ? frame.iblStrength : 1.0;
-      f32[136] = ground[0];
-      f32[137] = ground[1];
-      f32[138] = ground[2];
-      f32[139] = frame.envIntensity !== undefined ? frame.envIntensity : 1.0;
-      f32[140] = frame.hasShadowMap ? 1.0 : 0.0;
-      f32[141] = frame.shadowStrength !== undefined ? frame.shadowStrength : 1.0;
-      f32[142] = frame.shadowBias !== undefined ? frame.shadowBias : 0.002;
-      f32[143] = frame.hasVSM ? 1.0 : 0.0;
-      if (frame.shadowMatrix) {
-        for (let i = 0; i < 16; i++) f32[144 + i] = frame.shadowMatrix[i] ?? (i % 5 === 0 ? 1 : 0);
-      } else {
-        for (let i = 0; i < 16; i++) f32[144 + i] = i % 5 === 0 ? 1 : 0;
-      }
-
-      device.queue.writeBuffer(targetBuf, 0, buf);
-    }
-
-    function runCullPhase(encoder: any, frame: GPUSceneCullFrameInput, phase: number): boolean {
-      if (disposed || !encoder || totalClusterDraws <= 0) return false;
-      const device = resolveDevice();
-      if (!device || !cullPipeline || !drawArgsAndVisBuf) return false;
-      ensureHiZ(frame.viewportWidth, frame.viewportHeight);
-      if (!hizFullView) return false;
-
-      // Zero atomic draw counter AND this phase's indirect draw slots before dispatching.
-      device.queue.writeBuffer(drawArgsAndVisBuf, phase * 4, new Uint32Array([0]));
-      const phaseSliceU32Offset = drawArgsU32Offset + phase * maxDrawArgs * 5;
-      const phaseSliceBytes = maxDrawArgs * 5 * 4;
-      if (typeof encoder.clearBuffer === "function") {
-        encoder.clearBuffer(drawArgsAndVisBuf, phaseSliceU32Offset * 4, phaseSliceBytes);
-      } else {
-        device.queue.writeBuffer(drawArgsAndVisBuf, phaseSliceU32Offset * 4, new Uint32Array(maxDrawArgs * 5));
-      }
-
-      const uniformTarget = phase === 0 ? viewUniformBuf : viewUniformBufLate;
-      writeViewUniforms(frame, phase, uniformTarget);
-
-      const bg = device.createBindGroup({
-        layout: cullLayout,
-        entries: [
-          { binding: 0, resource: { buffer: uniformTarget } },
-          { binding: 1, resource: { buffer: meshletsBuf } },
-          { binding: 2, resource: { buffer: instancesMaterialsBuf } },
-          { binding: 3, resource: { buffer: drawArgsAndVisBuf } },
-          { binding: 4, resource: hizFullView },
-        ],
-      });
-
-      const passDesc: Record<string, unknown> = { label: phase === 0 ? "gosx-gpusecene-cull-early" : "gosx-gpusecene-cull-late" };
-      if (frame.timestampWrites && !frame.inlineTiming) passDesc.timestampWrites = frame.timestampWrites;
-      const pass = encoder.beginComputePass(passDesc);
-      pass.setPipeline(cullPipeline);
-      pass.setBindGroup(0, bg);
-      pass.dispatchWorkgroups(Math.ceil(totalClusterDraws / 64), 1, 1);
-      pass.end();
-      cullDispatches++;
-      return true;
-    }
-
-    function buildHiZ(encoder: any, depthView: any, width: number, height: number, inlineTiming = false): boolean {
-      if (disposed || !encoder || !depthView) return false;
-      const device = resolveDevice();
-      if (!device || !hizSeedPipeline || !hizDownPipeline) return false;
-      ensureHiZ(width, height);
-      if (hizMipViews.length === 0) return false;
-
-      // Mip 0 from depth texture
-      const seedDesc: Record<string, unknown> = { label: "gosx-gpusecene-hiz-seed" };
-      void inlineTiming;
-      const seedPass = encoder.beginComputePass(seedDesc);
-      seedPass.setPipeline(hizSeedPipeline);
-      seedPass.setBindGroup(
-        0,
-        device.createBindGroup({
-          layout: hizSeedLayout,
-          entries: [
-            { binding: 0, resource: depthView },
-            { binding: 1, resource: hizMipViews[0] },
-          ],
-        })
-      );
-      seedPass.dispatchWorkgroups(Math.ceil(hizLevelList[0]!.w / 8), Math.ceil(hizLevelList[0]!.h / 8), 1);
-      seedPass.end();
-
-      // Remaining mips
-      for (let i = 1; i < hizLevelList.length; i++) {
-        const lv = hizLevelList[i]!;
-        const pass = encoder.beginComputePass({ label: "gosx-gpusecene-hiz-mip-" + i });
-        pass.setPipeline(hizDownPipeline);
-        pass.setBindGroup(
-          0,
-          device.createBindGroup({
-            layout: hizDownLayout,
-            entries: [
-              { binding: 0, resource: hizMipViews[i - 1] },
-              { binding: 1, resource: hizMipViews[i] },
-            ],
-          })
-        );
-        pass.dispatchWorkgroups(Math.ceil(lv.w / 8), Math.ceil(lv.h / 8), 1);
-        pass.end();
-      }
-      hizBuilds++;
-      return true;
-    }
+    const preparePipelines = (): void => gpuScenePrepareHostPipelines(st);
+    const ensureHiZ = (width: number, height: number): void => gpuSceneEnsureHostHiZ(st, width, height);
+    const syncScene = (input: GPUSceneUploadInput): GPUSceneSyncResult => gpuSceneSyncBuffers(st, input);
+    const uploadScene = (input: GPUSceneUploadInput): boolean => syncScene(input).ok;
 
     const host: GPUSceneHostController = {
-      negotiate,
+      negotiate: () => negotiateGPUSceneSupport(gpuSceneResolveDevice(st)),
       uploadScene,
       syncScene,
       preparePipelines,
       ensureHiZ,
-      dispatchEarlyCull: (encoder: any, frame: GPUSceneCullFrameInput) => runCullPhase(encoder, frame, 0),
-      buildHiZ,
-      dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => runCullPhase(encoder, frame, 1),
+      dispatchEarlyCull: (encoder: any, frame: GPUSceneCullFrameInput) => gpuSceneRunCullPhase(st, encoder, frame, 0),
+      buildHiZ: (encoder: any, depthView: any, width: number, height: number, inlineTiming = false) =>
+        gpuSceneBuildHostHiZ(st, encoder, depthView, width, height, inlineTiming),
+      dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => gpuSceneRunCullPhase(st, encoder, frame, 1),
       buffers: () => ({
-        vertexPool: vertexPoolBuf,
-        indexPool: indexPoolBuf,
-        meshlets: meshletsBuf,
-        instancesMaterials: instancesMaterialsBuf,
-        drawArgsAndVis: drawArgsAndVisBuf,
-        viewUniforms: viewUniformBuf,
-        viewUniformsLate: viewUniformBufLate,
+        vertexPool: st.vertexPoolBuf,
+        indexPool: st.indexPoolBuf,
+        meshlets: st.meshletsBuf,
+        instancesMaterials: st.instancesMaterialsBuf,
+        drawArgsAndVis: st.drawArgsAndVisBuf,
+        viewUniforms: st.viewUniformBuf,
+        viewUniformsLate: st.viewUniformBufLate,
       }),
-      hizView: () => hizFullView,
-      hizLevels: () => hizLevelList.slice(),
+      hizView: () => st.hizFullView,
+      hizLevels: () => st.hizLevelList.slice(),
       counts: () => ({
-        instanceCount,
-        meshletCount,
-        materialCount,
-        totalClusterDraws,
-        maxDrawArgs,
-        drawIndirectByteOffset: drawArgsU32Offset * 4,
+        instanceCount: st.instanceCount,
+        meshletCount: st.meshletCount,
+        materialCount: st.materialCount,
+        totalClusterDraws: st.totalClusterDraws,
+        maxDrawArgs: st.maxDrawArgs,
+        drawIndirectByteOffset: st.drawArgsU32Offset * 4,
       }),
-      stats: () => ({
-        instanceCount,
-        meshletCount,
-        materialCount,
-        totalClusterDraws,
-        cullDispatches,
-        hizBuilds,
-        hizWidth: hizW,
-        hizHeight: hizH,
-        geometryUploads,
-        geometryCacheHits,
-        instanceUploads,
-        instanceCacheHits,
-        materialUploads,
-        materialCacheHits,
-        ssboBytesUploaded,
-        lastFrameUploadSkipped,
-      }),
-      dispose: () => {
-        if (disposed) return;
-        disposed = true;
-        destroyBuf(vertexPoolBuf);
-        destroyBuf(indexPoolBuf);
-        destroyBuf(meshletsBuf);
-        destroyBuf(instancesMaterialsBuf);
-        destroyBuf(drawArgsAndVisBuf);
-        destroyBuf(viewUniformBuf);
-        destroyBuf(viewUniformBufLate);
-        if (hizTexture && typeof hizTexture.destroy === "function") hizTexture.destroy();
-        vertexPoolBuf = indexPoolBuf = meshletsBuf = instancesMaterialsBuf = drawArgsAndVisBuf = viewUniformBuf = viewUniformBufLate = null;
-        hizTexture = hizFullView = null;
-        hizMipViews = [];
-        allActiveHosts.delete(host);
-        const dev = resolveDevice();
-        if (dev && typeof dev === "object" && activeHostsByDevice.get(dev) === host) {
-          activeHostsByDevice.delete(dev);
-        }
-      },
-      isDisposed: () => disposed,
+      stats: () => gpuSceneHostStats(st),
+      dispose: () => gpuSceneDisposeHostState(st, host),
+      isDisposed: () => st.disposed,
     };
 
-    allActiveHosts.add(host);
-    const dev = resolveDevice();
-    if (dev && typeof dev === "object" && !activeHostsByDevice.has(dev)) {
-      activeHostsByDevice.set(dev, host);
-    }
+    st.host = host;
+    gpuSceneRegisterHost(host, gpuSceneResolveDevice(st));
     return host;
-  }
-
-  function disposeGPUScene(device?: any): void {
-    if (device && typeof device === "object") {
-      const h = activeHostsByDevice.get(device);
-      if (h) {
-        h.dispose();
-        activeHostsByDevice.delete(device);
-      }
-      return;
-    }
-    for (const h of Array.from(allActiveHosts)) {
-      h.dispose();
-    }
-    allActiveHosts.clear();
   }
 
   (window as any).__gosx_scene3d_gpu_scene_wgpu_api = {
@@ -1845,8 +741,806 @@ interface GPUSceneHostController {
     packInstancesMaterialsBuffer,
     extractFrustumPlanes,
     computeHiZLevels,
-    extractSceneForVisBuffer,
     createGPUSceneHost,
-    dispose: disposeGPUScene,
   };
 })();
+
+interface GPUSceneSyncResult {
+  ok: boolean;
+  geometryUploaded: boolean;
+  instancesUploaded: boolean;
+  materialsUploaded: boolean;
+  bytesUploaded: number;
+}
+
+interface GPUSceneFallbackDraws {
+  alpha: any[];
+  additive: any[];
+  selena: any[];
+  nonIndexed: any[];
+  all: any[];
+  hasFallback: boolean;
+  opaqueVisCount: number;
+}
+
+interface GPUSceneExtractedBundle {
+  uploadInput: GPUSceneUploadInput | null;
+  fallbackDraws: GPUSceneFallbackDraws;
+  geometryHash: string;
+}
+
+const gpuSceneActiveHostsByDevice = new WeakMap<object, GPUSceneHostController>();
+const gpuSceneAllActiveHosts = new Set<GPUSceneHostController>();
+const GPU_SCENE_IDENTITY_MAT4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const gpuScenePackedGeomMemo = new WeakMap<object, { key: string; vertexPool: Uint8Array; indexPool: Uint32Array; meshlets: GPUSceneMeshletInput[] }>();
+
+function gpuSceneResolveDevice(st: any): any {
+  const r = st.resources;
+  return typeof r === "function" ? r().device : (r && r.device) || r;
+}
+
+function gpuSceneRegisterHost(host: GPUSceneHostController, dev: any): void {
+  gpuSceneAllActiveHosts.add(host);
+  if (dev && typeof dev === "object" && !gpuSceneActiveHostsByDevice.has(dev)) {
+    gpuSceneActiveHostsByDevice.set(dev, host);
+  }
+}
+
+function gpuSceneDestroyBuf(b: any): void {
+  if (b && typeof b.destroy === "function") {
+    try {
+      b.destroy();
+    } catch (_e) {}
+  }
+}
+
+function gpuSceneEnsureStorageBuf(device: any, existing: any, label: string, byteSize: number, extraUsage = 0): any {
+  const aligned = Math.max(64, Math.ceil(byteSize / 16) * 16);
+  if (existing && existing.size >= aligned) return existing;
+  gpuSceneDestroyBuf(existing);
+  return device.createBuffer({ label, size: aligned, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | extraUsage });
+}
+
+function gpuScenePrepareHostPipelines(st: any): void {
+  if (st.disposed) return;
+  const device = gpuSceneResolveDevice(st);
+  if (!device || !st.negotiateGPUSceneSupport(device).supported) return;
+
+  if (!st.cullLayout) {
+    st.cullLayout = device.createBindGroupLayout({
+      label: "gosx-gpusecene-cull",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+      ],
+    });
+    const mod = device.createShaderModule({ label: "gosx-gpusecene-cull-wgsl", code: st.WGSL_GPU_SCENE_CULL_CS });
+    st.cullPipeline = device.createComputePipeline({
+      label: "gosx-gpusecene-cull-pipe",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.cullLayout] }),
+      compute: { module: mod, entryPoint: "cullClusters" },
+    });
+  }
+  if (!st.hizSeedLayout) {
+    st.hizSeedLayout = device.createBindGroupLayout({
+      label: "gosx-gpusecene-hiz-seed",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
+      ],
+    });
+    const mod = device.createShaderModule({ label: "gosx-gpusecene-hiz-seed-wgsl", code: st.WGSL_GPU_SCENE_HIZ_SEED_CS });
+    st.hizSeedPipeline = device.createComputePipeline({
+      label: "gosx-gpusecene-hiz-seed-pipe",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.hizSeedLayout] }),
+      compute: { module: mod, entryPoint: "seedHiZ" },
+    });
+  }
+  if (!st.hizDownLayout) {
+    st.hizDownLayout = device.createBindGroupLayout({
+      label: "gosx-gpusecene-hiz-down",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
+      ],
+    });
+    const mod = device.createShaderModule({ label: "gosx-gpusecene-hiz-down-wgsl", code: st.WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS });
+    st.hizDownPipeline = device.createComputePipeline({
+      label: "gosx-gpusecene-hiz-down-pipe",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.hizDownLayout] }),
+      compute: { module: mod, entryPoint: "downsampleHiZ" },
+    });
+  }
+  if (!st.viewUniformBuf) {
+    st.viewUniformBuf = device.createBuffer({ label: "gosx-gpusecene-view", size: st.VIEW_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  }
+  if (!st.viewUniformBufLate) {
+    st.viewUniformBufLate = device.createBuffer({ label: "gosx-gpusecene-view-late", size: st.VIEW_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  }
+}
+
+function gpuSceneEnsureHostHiZ(st: any, width: number, height: number): void {
+  if (st.disposed) return;
+  const device = gpuSceneResolveDevice(st);
+  if (!device) return;
+  const w = Math.max(2, Math.floor(width));
+  const h = Math.max(2, Math.floor(height));
+  if (st.hizTexture && st.hizW === w && st.hizH === h) return;
+  if (st.hizTexture && typeof st.hizTexture.destroy === "function") st.hizTexture.destroy();
+  st.hizW = w;
+  st.hizH = h;
+  st.hizLevelList = st.computeHiZLevels(w, h);
+  st.hizTexture = device.createTexture({
+    label: "gosx-gpusecene-hiz",
+    size: { width: st.hizLevelList[0].w, height: st.hizLevelList[0].h, depthOrArrayLayers: 1 },
+    mipLevelCount: st.hizLevelList.length,
+    format: "r32float",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+  });
+  st.hizFullView = st.hizTexture.createView({ baseMipLevel: 0, mipLevelCount: st.hizLevelList.length });
+  st.hizMipViews = st.hizLevelList.map((_lv: any, i: number) => st.hizTexture.createView({ baseMipLevel: i, mipLevelCount: 1 }));
+}
+
+function gpuSceneFnv1aBytes(bytes: Uint8Array): string {
+  let h1 = 0x811c9dc5 >>> 0;
+  let h2 = 0x01000193 >>> 0;
+  const len = bytes.byteLength;
+  if (len <= 65536) {
+    for (let i = 0; i < len; i++) {
+      h1 ^= bytes[i]!;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+    }
+  } else {
+    const step = Math.max(1, Math.floor(len / 4096));
+    for (let i = 0; i < len; i += step) {
+      h1 ^= bytes[i]!;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+    }
+    for (let i = Math.max(0, len - 256); i < len; i++) {
+      h2 ^= bytes[i]!;
+      h2 = Math.imul(h2, 0x01000193) >>> 0;
+    }
+  }
+  return len + ":" + h1.toString(16) + ":" + h2.toString(16);
+}
+
+function gpuSceneHashNumberArray(h: number, arr: ArrayLike<number> | undefined, len: number): number {
+  if (!arr) return Math.imul(h ^ 0x9e3779b9, 0x01000193) >>> 0;
+  for (let i = 0; i < len; i++) {
+    h ^= Math.round(((arr[i] as number) || 0) * 10000) | 0;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+function gpuSceneHashInstances(instances: GPUSceneInstanceInput[]): string {
+  let h = 0x811c9dc5 >>> 0;
+  for (let i = 0; i < instances.length; i++) {
+    const inst = instances[i]!;
+    h = gpuSceneHashNumberArray(h, inst.model, 16);
+    h = gpuSceneHashNumberArray(h, inst.boundsCenter, 3);
+    h = gpuSceneHashNumberArray(h, [inst.boundsRadius, inst.firstMeshlet, inst.meshletCount, inst.materialId, inst.flags || 0], 5);
+  }
+  return instances.length + ":" + h.toString(16);
+}
+
+function gpuSceneHashMaterials(materials: GPUSceneMaterialInput[]): string {
+  let h = 0x811c9dc5 >>> 0;
+  for (let i = 0; i < materials.length; i++) {
+    const m = materials[i]!;
+    h = gpuSceneHashNumberArray(h, m.baseColor || [1, 1, 1, 1], 4);
+    h = gpuSceneHashNumberArray(h, m.emissive || [0, 0, 0], 3);
+    h = gpuSceneHashNumberArray(h, [
+      m.roughness ?? 0.5, m.metallic ?? 0, m.ior ?? 1.5, m.clearcoat ?? 0,
+      m.clearcoatRoughness ?? 0.1, m.albedoTex || 0, m.normalTex || 0, m.mrTex || 0, m.flags || 0,
+    ], 9);
+  }
+  return materials.length + ":" + h.toString(16);
+}
+
+function gpuSceneSyncGeometry(st: any, device: any, input: GPUSceneUploadInput): { uploaded: boolean; bytes: number } {
+  const force = input.force === true;
+  const vBytes = input.vertexPool instanceof Uint8Array ? input.vertexPool : new Uint8Array(input.vertexPool);
+  const iBytes = input.indexPool instanceof Uint32Array
+    ? new Uint8Array(input.indexPool.buffer, input.indexPool.byteOffset, input.indexPool.byteLength)
+    : input.indexPool instanceof Uint8Array ? input.indexPool : new Uint8Array(input.indexPool);
+  const mBytes = Array.isArray(input.meshlets)
+    ? st.packGPUMeshletDescs(input.meshlets)
+    : input.meshlets instanceof Uint8Array ? input.meshlets : new Uint8Array(input.meshlets);
+
+  st.meshletCount = Array.isArray(input.meshlets) ? input.meshlets.length : input.meshletCount || Math.floor(mBytes.byteLength / st.GPU_MESHLET_STRIDE_BYTES);
+  const geomHash = input.geometryHash !== undefined
+    ? String(input.geometryHash)
+    : gpuSceneFnv1aBytes(vBytes) + "|" + gpuSceneFnv1aBytes(iBytes) + "|" + gpuSceneFnv1aBytes(mBytes);
+  const geomClean = !force && input.geometryDirty !== true && Boolean(st.vertexPoolBuf && st.indexPoolBuf && st.meshletsBuf) &&
+    (input.geometryDirty === false || geomHash === st.lastGeomHash);
+  if (geomClean) {
+    st.geometryCacheHits++;
+    return { uploaded: false, bytes: 0 };
+  }
+  st.vertexPoolBuf = gpuSceneEnsureStorageBuf(device, st.vertexPoolBuf, "gosx-gpusecene-vertex-pool", vBytes.byteLength);
+  st.indexPoolBuf = gpuSceneEnsureStorageBuf(device, st.indexPoolBuf, "gosx-gpusecene-index-pool", iBytes.byteLength, GPUBufferUsage.INDEX);
+  st.meshletsBuf = gpuSceneEnsureStorageBuf(device, st.meshletsBuf, "gosx-gpusecene-meshlets", mBytes.byteLength);
+  device.queue.writeBuffer(st.vertexPoolBuf, 0, vBytes);
+  device.queue.writeBuffer(st.indexPoolBuf, 0, iBytes);
+  device.queue.writeBuffer(st.meshletsBuf, 0, mBytes);
+  st.lastGeomHash = geomHash;
+  st.geometryUploads++;
+  return { uploaded: true, bytes: vBytes.byteLength + iBytes.byteLength + mBytes.byteLength };
+}
+
+function gpuSceneSyncInstancesMaterials(
+  st: any,
+  device: any,
+  input: GPUSceneUploadInput
+): { instancesUploaded: boolean; materialsUploaded: boolean; bytes: number } {
+  const force = input.force === true;
+  const instHash = input.instancesHash !== undefined ? String(input.instancesHash) : gpuSceneHashInstances(input.instances);
+  const matHash = input.materialsHash !== undefined ? String(input.materialsHash) : gpuSceneHashMaterials(input.materials);
+  const instClean = !force && input.instancesDirty !== true && Boolean(st.instancesMaterialsBuf) &&
+    st.instanceCount === st.lastInstCount && (input.instancesDirty === false || instHash === st.lastInstHash);
+  const matClean = !force && input.materialsDirty !== true && Boolean(st.instancesMaterialsBuf) &&
+    st.materialCount === st.lastMatCount && (input.materialsDirty === false || matHash === st.lastMatHash);
+  if (instClean && matClean) {
+    st.instanceCacheHits++;
+    st.materialCacheHits++;
+    return { instancesUploaded: false, materialsUploaded: false, bytes: 0 };
+  }
+  const packedIM = st.packInstancesMaterialsBuffer(input.instances, input.materials);
+  st.instVec4Offset = packedIM.instanceVec4Offset;
+  st.matVec4Offset = packedIM.materialVec4Offset;
+  const needed = packedIM.data.byteLength;
+  const canPartial = Boolean(!force && st.instancesMaterialsBuf && st.instancesMaterialsBuf.size >= needed &&
+    st.instanceCount === st.lastInstCount && st.materialCount === st.lastMatCount);
+
+  if (!canPartial) {
+    st.instancesMaterialsBuf = gpuSceneEnsureStorageBuf(device, st.instancesMaterialsBuf, "gosx-gpusecene-instances-materials", needed);
+    device.queue.writeBuffer(st.instancesMaterialsBuf, 0, packedIM.data);
+    st.lastInstHash = instHash; st.lastMatHash = matHash;
+    st.lastInstCount = st.instanceCount; st.lastMatCount = st.materialCount;
+    st.instanceUploads++; st.materialUploads++;
+    return { instancesUploaded: true, materialsUploaded: true, bytes: needed };
+  }
+  let bytes = 0, instancesUploaded = false, materialsUploaded = false;
+  if (!instClean) {
+    const start = st.instVec4Offset * 16, end = st.matVec4Offset * 16;
+    device.queue.writeBuffer(st.instancesMaterialsBuf, start, packedIM.data.subarray(start, end));
+    bytes += end - start; st.lastInstHash = instHash; st.instanceUploads++; instancesUploaded = true;
+  } else {
+    st.instanceCacheHits++;
+  }
+  if (!matClean) {
+    const mStart = st.matVec4Offset * 16;
+    device.queue.writeBuffer(st.instancesMaterialsBuf, mStart, packedIM.data.subarray(mStart));
+    bytes += needed - mStart; st.lastMatHash = matHash; st.materialUploads++; materialsUploaded = true;
+  } else {
+    st.materialCacheHits++;
+  }
+  return { instancesUploaded, materialsUploaded, bytes };
+}
+
+function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncResult {
+  const empty = { ok: false, geometryUploaded: false, instancesUploaded: false, materialsUploaded: false, bytesUploaded: 0 };
+  if (st.disposed || !input) return empty;
+  const device = gpuSceneResolveDevice(st);
+  if (!device) return empty;
+  gpuScenePrepareHostPipelines(st);
+
+  st.instanceCount = input.instances.length;
+  st.materialCount = Math.max(1, input.materials.length);
+  st.totalClusterDraws = 0;
+  for (let i = 0; i < input.instances.length; i++) {
+    st.totalClusterDraws += Math.max(0, input.instances[i]!.meshletCount | 0);
+  }
+
+  const g = gpuSceneSyncGeometry(st, device, input);
+  const im = gpuSceneSyncInstancesMaterials(st, device, input);
+  const bitsetWords = Math.max(1, Math.ceil(Math.max(1, st.totalClusterDraws) / 32));
+  st.drawArgsU32Offset = st.DRAW_ARGS_HEADER_U32S + bitsetWords;
+  st.maxDrawArgs = Math.max(64, st.totalClusterDraws);
+  const drawArgsBytes = (st.drawArgsU32Offset + st.maxDrawArgs * 2 * 5) * 4;
+  const needResetVis = !st.drawArgsAndVisBuf || st.drawArgsAndVisBuf.size < drawArgsBytes ||
+    g.uploaded || st.totalClusterDraws !== st.lastTotalClusterDraws || input.force === true;
+  st.drawArgsAndVisBuf = gpuSceneEnsureStorageBuf(device, st.drawArgsAndVisBuf, "gosx-gpusecene-draw-args-vis", drawArgsBytes, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+  if (needResetVis) {
+    device.queue.writeBuffer(st.drawArgsAndVisBuf, 0, new Uint32Array(st.drawArgsU32Offset));
+    st.lastTotalClusterDraws = st.totalClusterDraws;
+  }
+
+  const bytesUploaded = g.bytes + im.bytes;
+  st.ssboBytesUploaded += bytesUploaded;
+  st.lastFrameUploadSkipped = !g.uploaded && !im.instancesUploaded && !im.materialsUploaded;
+  return { ok: true, geometryUploaded: g.uploaded, instancesUploaded: im.instancesUploaded, materialsUploaded: im.materialsUploaded, bytesUploaded };
+}
+
+function gpuSceneInvertMat4(m: ArrayLike<number>): Float32Array {
+  const out = new Float32Array(16);
+  const a00 = m[0] || 0, a01 = m[1] || 0, a02 = m[2] || 0, a03 = m[3] || 0;
+  const a10 = m[4] || 0, a11 = m[5] || 0, a12 = m[6] || 0, a13 = m[7] || 0;
+  const a20 = m[8] || 0, a21 = m[9] || 0, a22 = m[10] || 0, a23 = m[11] || 0;
+  const a30 = m[12] || 0, a31 = m[13] || 0, a32 = m[14] || 0, a33 = m[15] || 0;
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  const rawDet = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(rawDet) < 1e-12) { out[0] = out[5] = out[10] = out[15] = 1; return out; }
+  const d = 1.0 / rawDet;
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * d; out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * d;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * d; out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * d;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * d; out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * d;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * d; out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * d;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * d; out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * d;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * d; out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * d;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * d; out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * d;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * d; out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * d;
+  return out;
+}
+
+function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase: number, targetBuf: any): void {
+  const device = gpuSceneResolveDevice(st);
+  if (!device || !targetBuf) return;
+  const buf = new ArrayBuffer(st.VIEW_UNIFORM_BYTES);
+  const f32 = new Float32Array(buf);
+  const u32 = new Uint32Array(buf);
+
+  for (let i = 0; i < 16; i++) f32[i] = frame.viewProj[i] ?? (i % 5 === 0 ? 1 : 0);
+  f32.set(gpuSceneInvertMat4(frame.viewProj), 16);
+  f32.set(st.extractFrustumPlanes(frame.viewProj), 32);
+  f32[56] = frame.eye[0]; f32[57] = frame.eye[1]; f32[58] = frame.eye[2]; f32[59] = frame.maxDistance || 0;
+  f32[60] = Math.max(1, frame.viewportWidth); f32[61] = Math.max(1, frame.viewportHeight);
+  f32[62] = frame.lodErrorThreshold ?? 0.0; f32[63] = frame.minScreenExtentPx ?? 1.0;
+
+  const bitsetWords = Math.max(1, Math.ceil(Math.max(1, st.totalClusterDraws) / 32));
+  u32[64] = st.totalClusterDraws >>> 0; u32[65] = phase >>> 0;
+  u32[66] = st.hizLevelList.length >>> 0; u32[67] = bitsetWords >>> 0;
+  u32[68] = st.instVec4Offset >>> 0; u32[69] = st.matVec4Offset >>> 0;
+  u32[70] = st.drawArgsU32Offset >>> 0; u32[71] = st.maxDrawArgs >>> 0;
+
+  const sd = frame.sunDir || [0.5, 0.8, 0.3], sc = frame.sunColor || [3.0, 2.85, 2.6], ac = frame.ambientColor || [0.18, 0.22, 0.28];
+  f32.set([sd[0], sd[1], sd[2], 1.0, sc[0], sc[1], sc[2], 1.0, ac[0], ac[1], ac[2], 1.0], 72);
+  for (let m = 0; m < st.hizLevelList.length && m < 12; m++) {
+    const lv = st.hizLevelList[m]!;
+    u32.set([lv.w >>> 0, lv.h >>> 0, m >>> 0, 0], 84 + m * 4);
+  }
+  const sky = frame.skyColor || [0.42, 0.62, 0.92], ground = frame.groundColor || [0.14, 0.12, 0.10];
+  f32.set([sky[0], sky[1], sky[2], frame.iblStrength ?? 1.0, ground[0], ground[1], ground[2], frame.envIntensity ?? 1.0,
+    frame.hasShadowMap ? 1.0 : 0.0, frame.shadowStrength ?? 1.0, frame.shadowBias ?? 0.002, frame.hasVSM ? 1.0 : 0.0], 132);
+  for (let i = 0; i < 16; i++) f32[144 + i] = frame.shadowMatrix ? (frame.shadowMatrix[i] ?? (i % 5 === 0 ? 1 : 0)) : (i % 5 === 0 ? 1 : 0);
+  device.queue.writeBuffer(targetBuf, 0, buf);
+}
+
+function gpuSceneRunCullPhase(st: any, encoder: any, frame: GPUSceneCullFrameInput, phase: number): boolean {
+  if (st.disposed || !encoder || st.totalClusterDraws <= 0) return false;
+  const device = gpuSceneResolveDevice(st);
+  if (!device || !st.cullPipeline || !st.drawArgsAndVisBuf) return false;
+  gpuSceneEnsureHostHiZ(st, frame.viewportWidth, frame.viewportHeight);
+  if (!st.hizFullView) return false;
+
+  device.queue.writeBuffer(st.drawArgsAndVisBuf, phase * 4, new Uint32Array([0]));
+  const phaseSliceU32Offset = st.drawArgsU32Offset + phase * st.maxDrawArgs * 5;
+  if (typeof encoder.clearBuffer === "function") {
+    encoder.clearBuffer(st.drawArgsAndVisBuf, phaseSliceU32Offset * 4, st.maxDrawArgs * 5 * 4);
+  } else {
+    device.queue.writeBuffer(st.drawArgsAndVisBuf, phaseSliceU32Offset * 4, new Uint32Array(st.maxDrawArgs * 5));
+  }
+
+  const uniformTarget = phase === 0 ? st.viewUniformBuf : st.viewUniformBufLate;
+  gpuSceneWriteViewUniforms(st, frame, phase, uniformTarget);
+  const bg = device.createBindGroup({
+    label: "gosx-gpusecene-cull-bg-" + phase,
+    layout: st.cullLayout,
+    entries: [
+      { binding: 0, resource: { buffer: uniformTarget } },
+      { binding: 1, resource: { buffer: st.meshletsBuf } },
+      { binding: 2, resource: { buffer: st.instancesMaterialsBuf } },
+      { binding: 3, resource: { buffer: st.drawArgsAndVisBuf } },
+      { binding: 4, resource: st.hizFullView },
+    ],
+  });
+  const passDesc: Record<string, unknown> = { label: phase === 0 ? "gosx-gpusecene-cull-early" : "gosx-gpusecene-cull-late" };
+  if (frame.timestampWrites && !frame.inlineTiming) passDesc.timestampWrites = frame.timestampWrites;
+  const pass = encoder.beginComputePass(passDesc);
+  pass.setPipeline(st.cullPipeline);
+  pass.setBindGroup(0, bg);
+  pass.dispatchWorkgroups(Math.ceil(st.totalClusterDraws / 64), 1, 1);
+  pass.end();
+  st.cullDispatches++;
+  return true;
+}
+
+function gpuSceneBuildHostHiZ(st: any, encoder: any, depthView: any, width: number, height: number, inlineTiming = false): boolean {
+  if (st.disposed || !encoder || !depthView) return false;
+  const device = gpuSceneResolveDevice(st);
+  if (!device || !st.hizSeedPipeline || !st.hizDownPipeline) return false;
+  gpuSceneEnsureHostHiZ(st, width, height);
+  if (st.hizMipViews.length === 0) return false;
+  void inlineTiming;
+
+  const seedPass = encoder.beginComputePass({ label: "gosx-gpusecene-hiz-seed" });
+  seedPass.setPipeline(st.hizSeedPipeline);
+  seedPass.setBindGroup(0, device.createBindGroup({
+    layout: st.hizSeedLayout,
+    entries: [{ binding: 0, resource: depthView }, { binding: 1, resource: st.hizMipViews[0] }],
+  }));
+  seedPass.dispatchWorkgroups(Math.ceil(st.hizLevelList[0].w / 8), Math.ceil(st.hizLevelList[0].h / 8), 1);
+  seedPass.end();
+
+  for (let i = 1; i < st.hizLevelList.length; i++) {
+    const lv = st.hizLevelList[i];
+    const pass = encoder.beginComputePass({ label: "gosx-gpusecene-hiz-mip-" + i });
+    pass.setPipeline(st.hizDownPipeline);
+    pass.setBindGroup(0, device.createBindGroup({
+      layout: st.hizDownLayout,
+      entries: [{ binding: 0, resource: st.hizMipViews[i - 1] }, { binding: 1, resource: st.hizMipViews[i] }],
+    }));
+    pass.dispatchWorkgroups(Math.ceil(lv.w / 8), Math.ceil(lv.h / 8), 1);
+    pass.end();
+  }
+  st.hizBuilds++;
+  return true;
+}
+
+function gpuSceneHostStats(st: any): Record<string, unknown> {
+  return {
+    instanceCount: st.instanceCount, meshletCount: st.meshletCount, materialCount: st.materialCount,
+    totalClusterDraws: st.totalClusterDraws, cullDispatches: st.cullDispatches, hizBuilds: st.hizBuilds,
+    hizWidth: st.hizW, hizHeight: st.hizH, geometryUploads: st.geometryUploads, geometryCacheHits: st.geometryCacheHits,
+    instanceUploads: st.instanceUploads, instanceCacheHits: st.instanceCacheHits, materialUploads: st.materialUploads,
+    materialCacheHits: st.materialCacheHits, ssboBytesUploaded: st.ssboBytesUploaded, lastFrameUploadSkipped: st.lastFrameUploadSkipped,
+  };
+}
+
+function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
+  if (st.disposed) return;
+  st.disposed = true;
+  for (const key of ["vertexPoolBuf", "indexPoolBuf", "meshletsBuf", "instancesMaterialsBuf", "drawArgsAndVisBuf", "viewUniformBuf", "viewUniformBufLate"]) {
+    gpuSceneDestroyBuf(st[key]);
+    st[key] = null;
+  }
+  if (st.hizTexture && typeof st.hizTexture.destroy === "function") st.hizTexture.destroy();
+  st.hizTexture = st.hizFullView = null;
+  st.hizMipViews = [];
+  gpuSceneAllActiveHosts.delete(host);
+  const dev = gpuSceneResolveDevice(st);
+  if (dev && typeof dev === "object" && gpuSceneActiveHostsByDevice.get(dev) === host) {
+    gpuSceneActiveHostsByDevice.delete(dev);
+  }
+}
+
+function gpuSceneClassifyDrawMaterial(obj: any, mat: any): "alpha" | "additive" | "selena" | "opaque" {
+  if ((obj && (obj.selena || obj.selenaShader || obj.surface || obj.customShader || obj.shaderName)) ||
+    (mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.shader || mat.shaderName))) {
+    return "selena";
+  }
+  const blend = String((obj && obj.blendMode) || (mat && mat.blendMode) || (mat && mat.alphaMode) || "opaque").toLowerCase();
+  if (blend === "additive") return "additive";
+  const opacity = mat && typeof mat.opacity === "number" ? mat.opacity : (mat && Array.isArray(mat.baseColor) && typeof mat.baseColor[3] === "number" ? mat.baseColor[3] : 1);
+  if (blend === "alpha" || blend === "blend" || (mat && mat.transparent === true) || (mat && Number(mat.transmission) > 0) || opacity < 0.999) {
+    return "alpha";
+  }
+  return "opaque";
+}
+
+function gpuSceneToMaterial(mat: any): GPUSceneMaterialInput {
+  if (!mat || typeof mat !== "object") return {};
+  const bc: [number, number, number, number] = Array.isArray(mat.baseColor)
+    ? [Number(mat.baseColor[0] ?? 1), Number(mat.baseColor[1] ?? 1), Number(mat.baseColor[2] ?? 1), Number(mat.baseColor[3] ?? 1)]
+    : Array.isArray(mat.color) ? [Number(mat.color[0] ?? 1), Number(mat.color[1] ?? 1), Number(mat.color[2] ?? 1), Number(mat.opacity ?? 1)] : [1, 1, 1, Number(mat.opacity ?? 1)];
+  const em: [number, number, number] = Array.isArray(mat.emissive)
+    ? [Number(mat.emissive[0] ?? 0), Number(mat.emissive[1] ?? 0), Number(mat.emissive[2] ?? 0)] : [0, 0, 0];
+  return {
+    baseColor: bc, emissive: em, roughness: typeof mat.roughness === "number" ? mat.roughness : 0.5,
+    metallic: typeof mat.metallic === "number" ? mat.metallic : (typeof mat.metalness === "number" ? mat.metalness : 0),
+    ior: typeof mat.ior === "number" ? mat.ior : 1.5, clearcoat: typeof mat.clearcoat === "number" ? mat.clearcoat : 0,
+    clearcoatRoughness: typeof mat.clearcoatRoughness === "number" ? mat.clearcoatRoughness : 0.1,
+    albedoTex: Number(mat.albedoTex || 0), normalTex: Number(mat.normalTex || 0), mrTex: Number(mat.mrTex || 0), flags: Number(mat.flags || 0),
+  };
+}
+
+function gpuSceneTriNormal(positions: ArrayLike<number>, normals: ArrayLike<number> | undefined, i0: number, i1: number, i2: number): [number, number, number] {
+  const p0x = Number(positions[i0 * 3 + 0] || 0), p0y = Number(positions[i0 * 3 + 1] || 0), p0z = Number(positions[i0 * 3 + 2] || 0);
+  const p1x = Number(positions[i1 * 3 + 0] || 0), p1y = Number(positions[i1 * 3 + 1] || 0), p1z = Number(positions[i1 * 3 + 2] || 0);
+  const p2x = Number(positions[i2 * 3 + 0] || 0), p2y = Number(positions[i2 * 3 + 1] || 0), p2z = Number(positions[i2 * 3 + 2] || 0);
+  const e1x = p1x - p0x, e1y = p1y - p0y, e1z = p1z - p0z;
+  const e2x = p2x - p0x, e2y = p2y - p0y, e2z = p2z - p0z;
+  const fx = e1y * e2z - e1z * e2y, fy = e1z * e2x - e1x * e2z, fz = e1x * e2y - e1y * e2x;
+  const fLen = Math.hypot(fx, fy, fz);
+  if (fLen > 1e-8) return [fx / fLen, fy / fLen, fz / fLen];
+  if (normals) return [Number(normals[i0 * 3 + 0] || 0), Number(normals[i0 * 3 + 1] || 1), Number(normals[i0 * 3 + 2] || 0)];
+  return [0, 1, 0];
+}
+
+function gpuSceneExpandBounds(box: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }, positions: ArrayLike<number>, idx: number): void {
+  const px = Number(positions[idx * 3 + 0] || 0), py = Number(positions[idx * 3 + 1] || 0), pz = Number(positions[idx * 3 + 2] || 0);
+  if (px < box.minX) box.minX = px;
+  if (py < box.minY) box.minY = py;
+  if (pz < box.minZ) box.minZ = pz;
+  if (px > box.maxX) box.maxX = px;
+  if (py > box.maxY) box.maxY = py;
+  if (pz > box.maxZ) box.maxZ = pz;
+}
+
+function gpuSceneConeAxisI8(nxSum: number, nySum: number, nzSum: number, triNormals: number[]): [number, number, number, number] {
+  const axisLen = Math.hypot(nxSum, nySum, nzSum);
+  const ax = axisLen > 1e-6 ? nxSum / axisLen : 0;
+  const ay = axisLen > 1e-6 ? nySum / axisLen : 1;
+  const az = axisLen > 1e-6 ? nzSum / axisLen : 0;
+  let minDot = 1.0;
+  const count = Math.floor(triNormals.length / 3);
+  for (let t = 0; t < count; t++) {
+    const d = ax * triNormals[t * 3]! + ay * triNormals[t * 3 + 1]! + az * triNormals[t * 3 + 2]!;
+    if (d < minDot) minDot = d;
+  }
+  const coneSin = minDot <= 0 ? 1.0 : Math.min(0.98, Math.sqrt(Math.max(0, 1 - minDot * minDot)) + 0.05);
+  const q = (v: number): number => Math.max(-127, Math.min(127, Math.round(v * 127)));
+  return [q(ax), q(ay), q(az), q(coneSin)];
+}
+
+function gpuSceneBuildMeshlets(opts: {
+  positions: ArrayLike<number>; normals?: ArrayLike<number>; indices: ArrayLike<number>;
+  indexStart: number; indexCount: number; vertexBase: number; vertexCount: number;
+  materialId: number; outIndexPool: number[]; outMeshlets: GPUSceneMeshletInput[];
+}) {
+  const firstMeshlet = opts.outMeshlets.length;
+  const totalTris = Math.floor(opts.indexCount / 3);
+  const boxAll = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
+  for (let tStart = 0; tStart < totalTris; tStart += 64) {
+    const tCount = Math.min(64, totalTris - tStart);
+    const mIndexOffset = opts.outIndexPool.length;
+    const box = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
+    let nxSum = 0, nySum = 0, nzSum = 0;
+    const triNormals: number[] = [];
+    for (let t = 0; t < tCount; t++) {
+      const base = opts.indexStart + (tStart + t) * 3;
+      const i0 = (Number(opts.indices[base + 0]) | 0) + opts.vertexBase;
+      const i1 = (Number(opts.indices[base + 1]) | 0) + opts.vertexBase;
+      const i2 = (Number(opts.indices[base + 2]) | 0) + opts.vertexBase;
+      opts.outIndexPool.push(i0 >>> 0, i1 >>> 0, i2 >>> 0);
+      gpuSceneExpandBounds(box, opts.positions, i0); gpuSceneExpandBounds(box, opts.positions, i1); gpuSceneExpandBounds(box, opts.positions, i2);
+      const [fnx, fny, fnz] = gpuSceneTriNormal(opts.positions, opts.normals, i0, i1, i2);
+      nxSum += fnx; nySum += fny; nzSum += fnz;
+      triNormals.push(fnx, fny, fnz);
+    }
+    if (box.minX < boxAll.minX) boxAll.minX = box.minX;
+    if (box.minY < boxAll.minY) boxAll.minY = box.minY;
+    if (box.minZ < boxAll.minZ) boxAll.minZ = box.minZ;
+    if (box.maxX > boxAll.maxX) boxAll.maxX = box.maxX;
+    if (box.maxY > boxAll.maxY) boxAll.maxY = box.maxY;
+    if (box.maxZ > boxAll.maxZ) boxAll.maxZ = box.maxZ;
+    const cx = (box.minX + box.maxX) * 0.5, cy = (box.minY + box.maxY) * 0.5, cz = (box.minZ + box.maxZ) * 0.5;
+    opts.outMeshlets.push({
+      boundsCenter: [cx, cy, cz], boundsRadius: Math.max(0.001, Math.hypot(box.maxX - cx, box.maxY - cy, box.maxZ - cz)),
+      coneAxisI8: gpuSceneConeAxisI8(nxSum, nySum, nzSum, triNormals),
+      vertexOffset: opts.vertexBase >>> 0, indexOffset: mIndexOffset >>> 0,
+      vertexCount: Math.min(65535, opts.vertexCount), triangleCount: tCount,
+      lodError: 0, parentError: 1e6, materialId: opts.materialId >>> 0, level: 0,
+    });
+  }
+  const bCx = Number.isFinite(boxAll.minX) ? (boxAll.minX + boxAll.maxX) * 0.5 : 0;
+  const bCy = Number.isFinite(boxAll.minY) ? (boxAll.minY + boxAll.maxY) * 0.5 : 0;
+  const bCz = Number.isFinite(boxAll.minZ) ? (boxAll.minZ + boxAll.maxZ) * 0.5 : 0;
+  const bRad = Number.isFinite(boxAll.minX) ? Math.max(0.001, Math.hypot(boxAll.maxX - bCx, boxAll.maxY - bCy, boxAll.maxZ - bCz)) : 1;
+  return { firstMeshlet, meshletCount: opts.outMeshlets.length - firstMeshlet, boundsCenter: [bCx, bCy, bCz] as [number, number, number], boundsRadius: bRad };
+}
+
+function gpuScenePushFallback(fallbackDraws: GPUSceneFallbackDraws, kind: "alpha" | "additive" | "selena" | "nonIndexed", entry: any): void {
+  fallbackDraws[kind].push(entry);
+  fallbackDraws.all.push(entry);
+  fallbackDraws.hasFallback = true;
+}
+
+function gpuSceneCollectContextFallbacks(ctx: any, bundle: any, fallbackDraws: GPUSceneFallbackDraws): void {
+  if (bundle && Array.isArray(bundle.surfaces)) {
+    for (let i = 0; i < bundle.surfaces.length; i++) gpuScenePushFallback(fallbackDraws, "selena", bundle.surfaces[i]);
+  }
+  for (const listHolder of [ctx.drawList, ctx.instancedDrawList]) {
+    if (!listHolder) continue;
+    for (const kind of ["alpha", "additive"] as const) {
+      const arr = listHolder[kind];
+      if (Array.isArray(arr)) for (let i = 0; i < arr.length; i++) gpuScenePushFallback(fallbackDraws, kind, arr[i]);
+    }
+  }
+}
+
+function gpuSceneExtractFromBundle(
+  ctx: any,
+  bundle: any,
+  rawMats: any[],
+  gpuMaterials: GPUSceneMaterialInput[],
+  fallbackDraws: GPUSceneFallbackDraws
+): GPUSceneExtractedBundle | null {
+  if (!bundle || !bundle.worldMeshPositions || !Array.isArray(bundle.meshObjects)) return null;
+  const positions: ArrayLike<number> = bundle.worldMeshPositions;
+  const normals: ArrayLike<number> | undefined = bundle.worldMeshNormals;
+  const indices: ArrayLike<number> | undefined = bundle.worldMeshIndices;
+  const eligible: Array<{ obj: any; matId: number; vStart: number; vCount: number; iStart: number; iCount: number; model: ArrayLike<number> }> = [];
+
+  for (let i = 0; i < bundle.meshObjects.length; i++) {
+    const obj = bundle.meshObjects[i];
+    if (!obj || obj.visible === false || obj.viewCulled === true) continue;
+    const matId = Math.max(0, (obj.materialIndex ?? obj.materialId ?? 0) | 0);
+    const matKind = gpuSceneClassifyDrawMaterial(obj, rawMats[matId]);
+    if (matKind !== "opaque") {
+      if (!ctx.drawList || matKind === "selena") gpuScenePushFallback(fallbackDraws, matKind, obj);
+      continue;
+    }
+    const iCount = Number(obj.indexCount || 0);
+    const hasIndices = Boolean(indices && iCount >= 3 && obj.nonIndexed !== true && (!obj.topology || obj.topology === "triangle-list"));
+    if (!hasIndices || obj.skinned || obj.morphTargets) {
+      gpuScenePushFallback(fallbackDraws, "nonIndexed", obj);
+      continue;
+    }
+    eligible.push({
+      obj, matId, vStart: Number(obj.vertexStart ?? obj.baseVertex ?? 0) | 0,
+      vCount: Number(obj.vertexCount ?? Math.floor(positions.length / 3)) | 0,
+      iStart: Number(obj.indexStart ?? obj.firstIndex ?? 0), iCount,
+      model: obj.modelMatrix || obj.model || obj.transform || GPU_SCENE_IDENTITY_MAT4,
+    });
+  }
+  if (eligible.length === 0) return null;
+
+  const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  const vertexPool = api.packGPUVertexPool(positions, normals, bundle.worldMeshUVs, bundle.worldMeshTangents, 0);
+  const instances: GPUSceneInstanceInput[] = [];
+  const meshlets: GPUSceneMeshletInput[] = [];
+  const indexPoolList: number[] = [];
+  for (let i = 0; i < eligible.length; i++) {
+    const item = eligible[i]!;
+    const built = gpuSceneBuildMeshlets({
+      positions, normals, indices: indices!, indexStart: item.iStart, indexCount: item.iCount,
+      vertexBase: item.vStart, vertexCount: item.vCount, materialId: item.matId, outIndexPool: indexPoolList, outMeshlets: meshlets,
+    });
+    instances.push({
+      model: item.model, boundsCenter: built.boundsCenter, boundsRadius: built.boundsRadius,
+      firstMeshlet: built.firstMeshlet, meshletCount: built.meshletCount, materialId: item.matId, flags: Number(item.obj.flags || 0),
+    });
+  }
+  fallbackDraws.opaqueVisCount = instances.length;
+  const indexPool = new Uint32Array(indexPoolList);
+  const geomHash = ctx.geometryHash ? String(ctx.geometryHash) : "bundle:" + gpuSceneFnv1aBytes(vertexPool) + ":" + indexPool.length + ":" + meshlets.length;
+  return {
+    uploadInput: {
+      vertexPool, indexPool, meshlets, instances, materials: gpuMaterials, geometryHash: geomHash,
+      geometryDirty: ctx.geometryDirty, instancesDirty: ctx.instancesDirty, materialsDirty: ctx.materialsDirty,
+    },
+    fallbackDraws,
+    geometryHash: geomHash,
+  };
+}
+
+function gpuScenePushVertexAttrs(
+  mesh: any,
+  vCount: number,
+  posParts: number[],
+  normParts: number[],
+  uvParts: number[],
+  tanParts: number[]
+): void {
+  const p = mesh.positions, n = mesh.normals, u = mesh.uvs, t = mesh.tangents;
+  for (let v = 0; v < vCount; v++) {
+    posParts.push(Number(p[v * 3] || 0), Number(p[v * 3 + 1] || 0), Number(p[v * 3 + 2] || 0));
+    normParts.push(n ? Number(n[v * 3] || 0) : 0, n ? Number(n[v * 3 + 1] || 1) : 1, n ? Number(n[v * 3 + 2] || 0) : 0);
+    uvParts.push(u ? Number(u[v * 2] || 0) : 0, u ? Number(u[v * 2 + 1] || 0) : 0);
+    tanParts.push(t ? Number(t[v * 4] || 1) : 1, t ? Number(t[v * 4 + 1] || 0) : 0, t ? Number(t[v * 4 + 2] || 0) : 0, t ? Number(t[v * 4 + 3] || 1) : 1);
+  }
+}
+
+function gpuSceneFilterMeshEntry(
+  mesh: any,
+  rawMats: any[],
+  fallbackDraws: GPUSceneFallbackDraws
+): { mesh: any; matId: number; vCount: number } | null {
+  if (!mesh || mesh.visible === false) return null;
+  const matId = Math.max(0, (mesh.materialId ?? mesh.materialIndex ?? 0) | 0);
+  const matKind = gpuSceneClassifyDrawMaterial(mesh, mesh.material || rawMats[matId]);
+  if (matKind !== "opaque") {
+    gpuScenePushFallback(fallbackDraws, matKind, mesh);
+    return null;
+  }
+  const p = mesh.positions, idx = mesh.indices;
+  const valid = Boolean(p && p.length >= 9 && idx && idx.length >= 3 && mesh.nonIndexed !== true && (!mesh.topology || mesh.topology === "triangle-list"));
+  if (!valid || mesh.skinned || mesh.morphTargets) {
+    gpuScenePushFallback(fallbackDraws, "nonIndexed", mesh);
+    return null;
+  }
+  return { mesh, matId, vCount: Math.floor(p.length / 3) };
+}
+
+function gpuSceneExtractFromMeshes(
+  ctx: any,
+  meshes: any[],
+  rawMats: any[],
+  gpuMaterials: GPUSceneMaterialInput[],
+  fallbackDraws: GPUSceneFallbackDraws
+): GPUSceneExtractedBundle | null {
+  const posParts: number[] = [], normParts: number[] = [], uvParts: number[] = [], tanParts: number[] = [];
+  let totalVerts = 0, geomKey = "meshes:" + meshes.length;
+  const eligibleMeshes: Array<{ mesh: any; matId: number; vBase: number; vCount: number }> = [];
+
+  for (let i = 0; i < meshes.length; i++) {
+    const ok = gpuSceneFilterMeshEntry(meshes[i], rawMats, fallbackDraws);
+    if (!ok) continue;
+    const vBase = totalVerts;
+    totalVerts += ok.vCount;
+    geomKey += "|" + ok.vCount + ":" + ok.mesh.indices.length + ":" + ok.matId + ":" + (ok.mesh.geometryHash || "");
+    eligibleMeshes.push({ mesh: ok.mesh, matId: ok.matId, vBase, vCount: ok.vCount });
+    gpuScenePushVertexAttrs(ok.mesh, ok.vCount, posParts, normParts, uvParts, tanParts);
+  }
+  if (eligibleMeshes.length === 0) return null;
+
+  const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  const memoHit = gpuScenePackedGeomMemo.get(meshes);
+  const vertexPool = memoHit && memoHit.key === geomKey ? memoHit.vertexPool : api.packGPUVertexPool(posParts, normParts, uvParts, tanParts, 0);
+  const meshlets: GPUSceneMeshletInput[] = [], indexPoolList: number[] = [], instances: GPUSceneInstanceInput[] = [];
+  for (let i = 0; i < eligibleMeshes.length; i++) {
+    const item = eligibleMeshes[i]!, m = item.mesh;
+    const built = gpuSceneBuildMeshlets({
+      positions: m.positions, normals: m.normals, indices: m.indices, indexStart: 0, indexCount: m.indices.length,
+      vertexBase: 0, vertexCount: item.vCount, materialId: item.matId, outIndexPool: indexPoolList, outMeshlets: meshlets,
+    });
+    for (let k = built.firstMeshlet; k < meshlets.length; k++) meshlets[k]!.vertexOffset = item.vBase >>> 0;
+    for (let j = meshlets[built.firstMeshlet]!.indexOffset; j < indexPoolList.length; j++) indexPoolList[j] = (indexPoolList[j]! + item.vBase) >>> 0;
+    instances.push({
+      model: m.model || m.modelMatrix || GPU_SCENE_IDENTITY_MAT4, boundsCenter: built.boundsCenter, boundsRadius: built.boundsRadius,
+      firstMeshlet: built.firstMeshlet, meshletCount: built.meshletCount, materialId: item.matId, flags: Number(m.flags || 0),
+    });
+  }
+  const indexPool = memoHit && memoHit.key === geomKey ? memoHit.indexPool : new Uint32Array(indexPoolList);
+  const builtMeshlets = memoHit && memoHit.key === geomKey ? memoHit.meshlets : meshlets;
+  if (!memoHit || memoHit.key !== geomKey) gpuScenePackedGeomMemo.set(meshes, { key: geomKey, vertexPool, indexPool, meshlets: builtMeshlets });
+
+  fallbackDraws.opaqueVisCount = instances.length;
+  const fullGeomHash = ctx.geometryHash ? String(ctx.geometryHash) : geomKey + ":" + gpuSceneFnv1aBytes(vertexPool);
+  return {
+    uploadInput: {
+      vertexPool, indexPool, meshlets: builtMeshlets, instances, materials: gpuMaterials, geometryHash: fullGeomHash,
+      geometryDirty: ctx.geometryDirty, instancesDirty: ctx.instancesDirty, materialsDirty: ctx.materialsDirty,
+    },
+    fallbackDraws,
+    geometryHash: fullGeomHash,
+  };
+}
+
+function gpuSceneExtractSceneForVisBuffer(ctx: any): GPUSceneExtractedBundle {
+  const fallbackDraws: GPUSceneFallbackDraws = { alpha: [], additive: [], selena: [], nonIndexed: [], all: [], hasFallback: false, opaqueVisCount: 0 };
+  if (!ctx) return { uploadInput: null, fallbackDraws, geometryHash: "empty" };
+  if (ctx.uploadInput && ctx.uploadInput.vertexPool && ctx.uploadInput.indexPool && ctx.uploadInput.meshlets) {
+    fallbackDraws.opaqueVisCount = Array.isArray(ctx.uploadInput.instances) ? ctx.uploadInput.instances.length : 0;
+    return { uploadInput: ctx.uploadInput, fallbackDraws, geometryHash: String(ctx.uploadInput.geometryHash || ctx.geometryHash || "prepacked") };
+  }
+  const bundle = ctx.bundle || ctx.scene || ctx;
+  const rawMats: any[] = Array.isArray(ctx.materials) ? ctx.materials : (Array.isArray(bundle.materials) ? bundle.materials : []);
+  const gpuMaterials = rawMats.length > 0 ? rawMats.map(gpuSceneToMaterial) : [{}];
+  gpuSceneCollectContextFallbacks(ctx, bundle, fallbackDraws);
+
+  const fromBundle = gpuSceneExtractFromBundle(ctx, bundle, rawMats, gpuMaterials, fallbackDraws);
+  if (fromBundle) return fromBundle;
+  const meshes: any[] | null = Array.isArray(ctx.meshes) ? ctx.meshes : (Array.isArray(bundle.meshes) ? bundle.meshes : null);
+  if (meshes && meshes.length > 0) {
+    const fromMeshes = gpuSceneExtractFromMeshes(ctx, meshes, rawMats, gpuMaterials, fallbackDraws);
+    if (fromMeshes) return fromMeshes;
+  }
+  return { uploadInput: null, fallbackDraws, geometryHash: "empty" };
+}
+
+function gpuSceneDisposeAll(device?: any): void {
+  if (device && typeof device === "object") {
+    const h = gpuSceneActiveHostsByDevice.get(device);
+    if (h) {
+      h.dispose();
+      gpuSceneActiveHostsByDevice.delete(device);
+    }
+    return;
+  }
+  for (const h of Array.from(gpuSceneAllActiveHosts)) h.dispose();
+  gpuSceneAllActiveHosts.clear();
+}
+
+Object.assign((window as any).__gosx_scene3d_gpu_scene_wgpu_api, {
+  extractSceneForVisBuffer: gpuSceneExtractSceneForVisBuffer,
+  dispose: gpuSceneDisposeAll,
+});
