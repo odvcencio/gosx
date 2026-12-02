@@ -8,14 +8,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	"m31labs.dev/gosx/buildmanifest"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/assetmeasure"
 )
 
@@ -103,19 +101,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 		uses.Assets = append(uses.Assets, use)
 		return nil
 	}
-	runtimeAssets := runtimeSizeAssets(manifest)
-	managedDependencies := make(map[string][]string)
-	for _, asset := range runtimehost.ManagedRuntimeAssets() {
-		name := asset.Name + ".js"
-		for _, dependency := range asset.DependencyNames() {
-			managedDependencies[name] = append(managedDependencies[name], "framework/runtime/"+dependency+".js")
-		}
-		runtimeAssets = append(runtimeAssets, runtimeSizeAsset{
-			name: name, file: path.Base(asset.Path),
-			embedded: asset.Source, gzipSidecar: asset.Gzip, brotliSidecar: asset.Brotli,
-		})
-	}
-	for _, asset := range runtimeAssets {
+	for _, asset := range runtimeSizeAssets(manifest) {
 		if asset.file == "" {
 			continue
 		}
@@ -171,7 +157,11 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 				}
 			}
 		}
-		if err := add("framework/runtime/"+name, file, url, "framework", kind, condition, asset.embedded, managedDependencies[name]...); err != nil {
+		dependencies := make([]string, 0, len(asset.dependencies))
+		for _, dependency := range asset.dependencies {
+			dependencies = append(dependencies, "framework/runtime/"+dependency+".js")
+		}
+		if err := add("framework/runtime/"+name, file, url, "framework", kind, condition, asset.embedded, dependencies...); err != nil {
 			return err
 		}
 	}

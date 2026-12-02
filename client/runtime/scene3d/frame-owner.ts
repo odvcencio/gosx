@@ -213,7 +213,7 @@ function sceneReadinessRecord(owner: any, nowArg: any, readings: any, announce: 
   const ready = owner.ready;
   ready.pending = readings.pending; ready.failed = readings.failed;
   const refinements = readings.refinements || 0;
-  
+
   if (!ready.usableMS && readings.pending === refinements && !readings.failed) {
     ready.usableMS = Math.max(0.001, now - ready.since);
     if (typeof usable === "function") usable({ firstUsableFrameMs: ready.usableMS, pendingTextureRefinements: refinements });

@@ -1102,7 +1102,7 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 	case a.document != nil:
 		return a.document(doc)
 	case a.layout != nil:
-		head := ctx.Head()
+		head := doc.Head
 		if a.navigation {
 			head = gosx.Fragment(head, gosx.RawHTML(navigationCompanionScripts(bodyHTML, ctx.Nonce())))
 		}

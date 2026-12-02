@@ -3111,8 +3111,8 @@
       if (committing || !beginCommit()) return committing;
       committing = (async function() {
         await disposeCurrentPage(reuseIDs, nextDoc);
+        captureNavigationCompanionURLs(nextDoc, nextDoc.querySelector?.("script[data-gosx-navigation]"), nextURL);
         await replaceManagedHead(nextDoc, nextURL);
-        captureNavigationCompanionURLs(nextDoc.querySelector?.("script[data-gosx-navigation]"), nextURL);
         resetNavigationCompanions(nextURL);
         reconciliation = replaceBody(nextDoc, nextURL, reuseIDs);
         updateHistory(nextURL, !!replace);
@@ -4418,25 +4418,26 @@
     },
   };
 
-  function scriptCompanionURL(script, name, baseURL) {
-    const url = script?.getAttribute("data-gosx-navigation-" + name + "-url");
+  function scriptCompanionURL(doc, script, name, baseURL) {
+    const url = script?.getAttribute("data-gosx-navigation-" + name + "-url")
+      || doc.querySelector?.('script[data-gosx-navigation-companion="' + name + '"][src]')?.getAttribute("src");
     return url ? absolutizeURL(url, baseURL) : "";
   }
 
-  function captureNavigationCompanionURLs(script, baseURL) {
+  function captureNavigationCompanionURLs(doc, script, baseURL) {
     navigationCompanionURLs.clear();
     for (const name of companionNames) {
-      const url = scriptCompanionURL(script, name, baseURL);
+      const url = scriptCompanionURL(doc, script, name, baseURL);
       if (url) navigationCompanionURLs.set(name, url);
     }
   }
 
-  captureNavigationCompanionURLs(navScript, windowLocationHref());
+  captureNavigationCompanionURLs(document, navScript, windowLocationHref());
 
   function navigationCompanionURL(name, doc, baseURL) {
     const configured = doc === document
       ? navigationCompanionURLs.get(name)
-      : scriptCompanionURL(doc.querySelector?.("script[data-gosx-navigation]"), name, baseURL);
+      : scriptCompanionURL(doc, doc.querySelector?.("script[data-gosx-navigation]"), name, baseURL);
     const prefix = doc.querySelector?.('meta[name="gosx-base-path"]')?.getAttribute("content") || "";
     return configured
       || absolutizeURL(prefix + "/gosx/assets/runtime/navigation-" + name + ".js", baseURL);

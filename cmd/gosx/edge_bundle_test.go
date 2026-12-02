@@ -107,6 +107,7 @@ func TestEdgeWorkerNavigationStaleHashRevalidates(t *testing.T) {
 	for _, tc := range []struct{ name, mount, ref string }{
 		{"legacy", "", runtimehost.NavigationRuntimePath},
 		{"mounted managed", "/app", runtimehost.ManagedNavigationAsset.Path},
+		{"mounted countdown companion", "/app", runtimehost.NavigationCompanionAssets()[1].Path},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

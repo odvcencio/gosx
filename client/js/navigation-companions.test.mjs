@@ -4,7 +4,7 @@ import {
   buildNavigatedDocument, createContext, FakeElement, flushAsyncWork,
   hostCompatibilityBundle, createFakeAudioContextHarness, installManualClock,
   installManualTimers, navigationCompanionSources, navigationManagedSource,
-  navigationSource, runScript,
+  navigationRuntimeMinifiedSource, navigationSource, runScript,
 } from "./runtime-test-harness.js";
 
 const base = "http://localhost:3000";
@@ -185,6 +185,52 @@ for (const mode of ["readable", "emitted"]) {
     assert.equal(env.context.__gosx.countdown.retarget(countdown), false);
   });
 }
+
+test("standalone navigation uses companion tags from the static head and the next page", async () => {
+  const runtime = marked("script", {
+    "data-gosx-navigation": "true",
+    src: "/gosx/assets/runtime/navigation.1234.js",
+  });
+  const countdown = () => marked("span", {
+    id: "countdown",
+    "data-gosx-countdown": "2026-01-01T00:00:10Z",
+    "data-gosx-countdown-format": "mm:ss",
+  });
+  const companion = (src) => marked("script", { src, "data-gosx-navigation-companion": "countdown" });
+  const initialPath = "/gosx/assets/runtime/navigation-countdown.1234.js";
+  const nextPath = "/gosx/assets/runtime/navigation-countdown.5678.js";
+  const initialTag = companion("." + initialPath);
+  const initial = countdown();
+  const env = createContext({
+    hostCompatibility: false,
+    elements: [initial],
+    fetchRoutes: { [base + "/next/"]: { text: "next" } },
+    parseHTML: () => buildNavigatedDocument({
+      headNodes: [runtime.cloneNode(false), companion(".." + nextPath)],
+      bodyNodes: [countdown()],
+    }),
+  });
+  const clock = installManualClock(env.context, Date.parse("2026-01-01T00:00:00Z"));
+  const timers = installManualTimers(env.context);
+  const loader = delayCompanions(env, "emitted");
+  env.document.head.appendChild(runtime);
+  env.document.head.appendChild(initialTag);
+  loader.loads.clear();
+  runScript(navigationRuntimeMinifiedSource, env.context, "navigation-runtime.min.js", runtime);
+  assert.equal(loader.loads.size, 0, "reuse the companion already in the static head");
+  runScript(navigationCompanionSources.countdown.emitted, env.context, initialPath, initialTag);
+  initialTag.onload();
+  clock.advance(1000);
+  timers.runInterval(1000);
+  assert.equal(initial.textContent, "0:09");
+
+  assert.equal(await env.context.__gosx.navigation.navigate("/next/"), true);
+  assert.deepEqual([...loader.loads.keys()], [base + nextPath]);
+  loader.finish("countdown", true, base + nextPath);
+  clock.advance(1000);
+  timers.runInterval(1000);
+  assert.equal(env.document.getElementById("countdown").textContent, "0:08");
+});
 
 test("soft navigation preloads a parsed companion before disposal and installs only after activation", async () => {
   const added = reorderList();

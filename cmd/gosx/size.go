@@ -273,6 +273,7 @@ type runtimeSizeAsset struct {
 	coldStart                  bool
 	embedded                   []byte
 	gzipSidecar, brotliSidecar []byte
+	dependencies               []string
 }
 
 func runtimeSizeAssets(manifest *buildmanifest.Manifest) []runtimeSizeAsset {
@@ -336,6 +337,13 @@ func runtimeSizeAssets(manifest *buildmanifest.Manifest) []runtimeSizeAsset {
 	}
 	assets = append(assets, runtimeSizeAsset{name: "navigation.js", file: filepath.Base(runtimehost.NavigationRuntimePath), role: "navigation runtime",
 		embedded: []byte(runtimehost.NavigationRuntime), gzipSidecar: runtimehost.NavigationRuntimeGzip, brotliSidecar: runtimehost.NavigationRuntimeBrotli})
+	for _, asset := range runtimehost.ManagedRuntimeAssets() {
+		assets = append(assets, runtimeSizeAsset{
+			name: asset.Name + ".js", file: filepath.Base(asset.Path), role: "managed host script",
+			embedded: asset.Source, gzipSidecar: asset.Gzip, brotliSidecar: asset.Brotli,
+			dependencies: asset.DependencyNames(),
+		})
+	}
 	ids := make([]string, 0, len(rt.WASMVariants))
 	for id := range rt.WASMVariants {
 		ids = append(ids, id)

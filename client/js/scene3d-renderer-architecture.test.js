@@ -51,6 +51,15 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+test("the shipped WebGPU renderer destroys all startup allocations on disposal", async () => {
+  const { renderer, fake } = await createBoardWebGPUHarness();
+  const allocations = [...fake.state.buffers, ...fake.state.textures];
+  assert.equal(allocations.length, 10, "startup allocations");
+  assert.equal(allocations.filter(resource => !resource.destroyed).length, 10, "live before disposal");
+  renderer.dispose();
+  assert.equal(allocations.filter(resource => !resource.destroyed).length, 0, "live after disposal");
+});
+
 test("renderer source sets are manifest-ordered and reject missing, reordered, duplicate, or unregistered sources", () => {
   for (const backend of ["webgl", "webgpu"]) {
     assert.deepEqual(rendererBackendSources(backend), architecture.sourceSets[backend].sources);

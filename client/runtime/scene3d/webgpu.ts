@@ -5006,11 +5006,15 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     wgpuSafeDispose(() => drainDeferredGPUResources(timingState, true));
     timingState.deferredWaterTextureRetirements.length = timingState.deferredWaterSystemRetirements.length = 0;
     meshState.retainedMeshAttributeCache.forEach((v: any, k: any) => webGPURetireRetainedMeshEntry(meshState, k, v));
-    for (const k of ["frameUniformBuffer", "lightStorageBuffer", "fogUniformBuffer", "envUniformBuffer", "shadowUniformBuffer", "dummyShadowAtlasUniformBuffer"]) { destroyRendererGPUResource(gpuRes[k]); gpuRes[k] = null; }
+    for (const buffer of [gpuRes.frameUniformBuffer, gpuRes.lightStorageBuffer, gpuRes.fogUniformBuffer, gpuRes.envUniformBuffer, gpuRes.shadowUniformBuffer, gpuRes.dummyShadowAtlasUniformBuffer]) destroyRendererGPUResource(buffer);
+    gpuRes.frameUniformBuffer = gpuRes.lightStorageBuffer = gpuRes.fogUniformBuffer = gpuRes.envUniformBuffer = gpuRes.shadowUniformBuffer = gpuRes.dummyShadowAtlasUniformBuffer = null;
     wgpuReleaseLightGrid(gpuRes);
     for (const rb of uniformState._retiredLightBuffers) destroyRendererGPUResource(rb);
     uniformState._retiredLightBuffers.length = 0;
-    for (const [o, k] of [[meshState, "positionBuffer"], [meshState, "normalBuffer"], [meshState, "tangentBuffer"], [s, "uvBuffer"], [s, "shadowPositionBuffer"], [drawState, "shadowFrameBuffer"], [pipeState, "mainDepthTexture"], [pipeState, "mainMSAATexture"], [s, "dummyShadowTex"], [s, "placeholderTex"], [s, "placeholderCubeTex"]] as [any, string][]) { destroyRendererGPUResource(o[k]); o[k] = null; }
+    for (const resource of [meshState.positionBuffer, meshState.normalBuffer, meshState.tangentBuffer, s.uvBuffer, s.shadowPositionBuffer, drawState.shadowFrameBuffer, pipeState.mainDepthTexture, pipeState.mainMSAATexture]) destroyRendererGPUResource(resource);
+    meshState.positionBuffer = meshState.normalBuffer = meshState.tangentBuffer = s.uvBuffer = s.shadowPositionBuffer = drawState.shadowFrameBuffer = null;
+    pipeState.mainDepthTexture = pipeState.mainMSAATexture = null;
+    s.startupTextures.forEach(destroyRendererGPUResource); s.startupTextures.length = 0;
     drawState.shadowFrameBindGroups.length = 0;
     meshState.pointsEntryGPUBuffers.forEach(destroyRendererGPUResource);
     uniformState.materialFrame.groups = []; uniformState.materialFrame.buffer = uniformState.materialFrame.data = null;
@@ -5238,7 +5242,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     s.shadowPositionBuffer = null;
 
     // 1x1 dummy depth texture for shadow map bind group when no shadows.
-    s.dummyShadowTex = null;
+    s.startupTextures = [];
 
     // Water simulation resources.
     var _waterUniformBuf = new ArrayBuffer(256);
@@ -5278,7 +5282,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         }
       },
     };
-    s.placeholderTex = null; s.placeholderCubeTex = null;
     // @ts-ignore TS7018 -- lazily allocated backend sky resources.
     s.skyResources = { renderer: null }; s.oceanResources = { renderer: null, failed: false }; s.terrainResources = {};
     var selenaState: any = { pipelineCache: new Map(), computePipelineCache: new Map(), postPipelineCache: new Map(), frame: { viewProjection: uniformState.scratchSelenaViewProjection, time: 0, cameraProximity: 0, environmentInfo: [0, 0, 0, 0] }, textureContext: null, waterPostBGL: null, waterPostDepthSampler: null, waterSystems: waterState.waterSystems, gpuRes: gpuRes, instancedCacheOwner: function(meshId?: any, fallback?: any, namespace?: any) { return webGPUInstancedCacheOwner(drawState, s.device, meshId, fallback, namespace); } }; waterState.selenaState = selenaState; waterState.uniformState = uniformState;
@@ -5391,10 +5394,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         pipeState.computedMorphPipelineLayout = mkPL(meshState.computedMorphBindGroupLayout);
         waterState.waterComputePipelineLayout = mkPL(waterState.waterComputeBindGroupLayout);
         waterState.waterRenderPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, waterState.waterRenderBindGroupLayout);
-        waterState.waterPoolPipelineLayout = s.device.createPipelineLayout({ bindGroupLayouts: [gpuRes.frameBindGroupLayout, waterState.waterPoolBindGroupLayout] });
-        waterState.waterCausticsPipelineLayout = s.device.createPipelineLayout({ bindGroupLayouts: [waterState.waterCausticsBindGroupLayout] });
-        waterState.waterObjectTexturePipelineLayout = s.device.createPipelineLayout({ bindGroupLayouts: [waterState.waterObjectTextureBindGroupLayout] });
-        waterState.waterObjectMeshShadowPipelineLayout = s.device.createPipelineLayout({ bindGroupLayouts: [waterState.waterObjectMeshShadowBindGroupLayout] });
+        waterState.waterPoolPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, waterState.waterPoolBindGroupLayout);
+        waterState.waterCausticsPipelineLayout = mkPL(waterState.waterCausticsBindGroupLayout);
+        waterState.waterObjectTexturePipelineLayout = mkPL(waterState.waterObjectTextureBindGroupLayout);
+        waterState.waterObjectMeshShadowPipelineLayout = mkPL(waterState.waterObjectMeshShadowBindGroupLayout);
         pipeState.pointsPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, drawState.pointsBindGroupLayout);
         pipeState.pointsVertexPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, drawState.pointsUniformBindGroupLayout);
 
@@ -5437,16 +5440,19 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         waterState.waterTileSampler = lin("repeat");
         gpuRes.comparisonSampler = s.device.createSampler({ compare: "less", magFilter: "linear", minFilter: "linear" });
         gpuRes.envMapSampler = lin("repeat", "clamp-to-edge");
-        s.dummyShadowTex = s.device.createTexture({ size: [1, 1, 1], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-        gpuRes.dummyShadowView = s.dummyShadowTex.createView(); gpuRes.dummyShadowArrayView = s.dummyShadowTex.createView({ dimension: "2d-array" });
+        const dummyShadowTexture = s.device.createTexture({ size: [1, 1, 1], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+        s.startupTextures.push(dummyShadowTexture);
+        gpuRes.dummyShadowView = dummyShadowTexture.createView(); gpuRes.dummyShadowArrayView = dummyShadowTexture.createView({ dimension: "2d-array" });
         var initEncoder = s.device.createCommandEncoder();
         initEncoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: gpuRes.dummyShadowView, depthLoadOp: "clear", depthClearValue: 1.0, depthStoreOp: "store" } }).end();
         s.device.queue.submit([initEncoder.finish()]);
-        s.placeholderTex = s.device.createTexture({ size: [1, 1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-        s.device.queue.writeTexture({ texture: s.placeholderTex }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
-        gpuRes.placeholderView = s.placeholderTex.createView();
-        s.placeholderCubeTex = wgpuCreatePlaceholderCubeTexture(s.device);
-        gpuRes.placeholderCubeView = s.placeholderCubeTex.createView({ dimension: "cube" }); gpuRes.placeholderCubeArrayView = s.placeholderCubeTex.createView({ dimension: "cube-array" });
+        const placeholderTexture = s.device.createTexture({ size: [1, 1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        s.startupTextures.push(placeholderTexture);
+        s.device.queue.writeTexture({ texture: placeholderTexture }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
+        gpuRes.placeholderView = placeholderTexture.createView();
+        const placeholderCubeTexture = wgpuCreatePlaceholderCubeTexture(s.device);
+        s.startupTextures.push(placeholderCubeTexture);
+        gpuRes.placeholderCubeView = placeholderCubeTexture.createView({ dimension: "cube" }); gpuRes.placeholderCubeArrayView = placeholderCubeTexture.createView({ dimension: "cube-array" });
       } catch (err) {
         // Synchronous GPU resource setup failed — the probe said the
         // device was good, but something in the texture/buffer/shader
