@@ -12,6 +12,8 @@
   }
 
   registerFeature("controllers", function(api) {
+    const gosxHost = window.__gosx.host;
+    const gosxHostCompatibility = gosxHost.compatibility;
     const loadScriptTag = api.loadScriptTag;
     const gosxReadSharedSignal = api.gosxReadSharedSignal;
     const gosxSubscribeSharedSignal = api.gosxSubscribeSharedSignal;

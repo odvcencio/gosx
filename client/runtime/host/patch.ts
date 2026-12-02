@@ -14,6 +14,10 @@
 (function () {
   "use strict";
 
+  const gosxHost = window.__gosx.host;
+  const gosxHostCompatibility = gosxHost.compatibility;
+  const gosxRuntime = window.__gosx.runtime;
+
   // ---------------------------------------------------------------------------
   // Constants
   // ---------------------------------------------------------------------------

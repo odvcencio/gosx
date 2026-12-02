@@ -9,7 +9,7 @@ const {
   disposeRuntimeTestContext, activeTestContexts, buildMinimalGLBBytes,
 } = require("./runtime-test-harness.js");
 
-const dir = path.join(__dirname, "testdata", "perf-loader");
+const dir = process.env.GOSX_PERF_LOADER_FIXTURES || path.join(__dirname, "testdata", "perf-loader");
 const files = fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort();
 const sources = new Map();
 const timeline = JSON.parse(fs.readFileSync(path.join(__dirname, "../../scene/testdata/timeline.json")));
@@ -86,6 +86,7 @@ async function visit(pair, page) {
   fetchRoutes["/fixture.glb"] = {bytes: [...buildMinimalGLBBytes()]};
   fetchRoutes["/fixture.ktx2"] = {bytes: [...fs.readFileSync(path.join(__dirname, "../../render/bundle/ktx2/testdata/bc1.ktx2"))]};
   const env = createContext({
+    hostCompatibility: !pair.assets.some((asset) => asset.source === "../runtime/host/host-compat.js"),
     fetchRoutes, enableWebGL: true, enableWebGL2: true,
     enableWebGPU: pair.gpu !== "absent", webgpuDevice: gpu.device,
     navigatorGPU: {requestAdapter: async () => gpuAvailable ? {requestDevice: async () => gpu.device, features: gpu.device.features, limits: gpu.device.limits} : null, getPreferredCanvasFormat: () => "rgba8unorm"},

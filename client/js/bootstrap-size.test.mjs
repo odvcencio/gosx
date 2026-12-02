@@ -1194,7 +1194,7 @@ const budgets = [
     // Exact Scene3D output and implicit background transfers measure 620313 gzip bytes.
     // Wave A (scene3d foundations, audio DSP streaming, mobile variants, Elio graph sync): measured bootstrap.js raw 2247330; only this exhausted target moves (2173064 -> 2181794), allowance unchanged.
     // v0.62+ capabilities + Tier 1 hardening exact minima.
-    file: "bootstrap.js", raw: 2440135, gzip: 688391,
+    file: "bootstrap.js", raw: 2304000, gzip: 672000,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1235,7 +1235,7 @@ const budgets = [
     // Wave A: measured bootstrap.js brotli 514227; only exhausted target moves (495600 -> 497843), allowance unchanged.
     // 2026-11-30: WebGPU ocean+clouds WGSL deduplication shifts compressed brotli to 543172; raise only exhausted target by +368 (526420 -> 526788), allowance unchanged.
     // v0.62+ capabilities + Tier 1 hardening exact minimum.
-    brotli: 554939 },
+    brotli: 544000 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
@@ -1329,7 +1329,7 @@ const budgets = [
   // 9 November 2026 (PR #834 Scene3D chunk loading, merged with main: the bounded Scene3D chunk wait and feature issue report in the runtime core, the gated-chunk failure report, the terrain/crowd fallback removal, and the WebGPU device-loss re-probe wait): measured bootstrap-runtime.js raw 201125; only this exhausted target moves (190718 -> 191547), allowance unchanged.
   // Wave A: CSS hot-swap SSE, Safari tier heuristic, Audio DSP + streaming; exhausted targets move to exact minima.
   // v0.62+ capabilities exact minima.
-  { file: "bootstrap-runtime.js", raw: 206676, gzip: 57974, brotli: 51777 },
+  { file: "bootstrap-runtime.js", raw: 202000, gzip: 57600, brotli: 51400 },
   // Bumped raw 102_000 -> 105_000 for the same transport bridge. Bumped raw
   // 105_000 -> 107_000 for latest-request coordination. Bumped raw
   // 107_000 -> 110_000 for the shared runtime DOM replacement lifecycle.
@@ -2495,7 +2495,9 @@ const budgets = [
   // minimums move.
     // The merge of main at 0e48b8acd5 (planar-mirror change and call mailboxes) measures 115,579 raw and 30,545 Brotli bytes on the monolith;
     // only the raw and Brotli minimums move, to the smallest values that clear them.
-  { file: "bootstrap-feature-engines.js", raw: 110000, gzip: 32050, brotli: 29200 },
+  { file: "bootstrap-feature-engines.js", raw: 57500, gzip: 17300, brotli: 15600 },
+  { file: "bootstrap-feature-video.js", raw: 51053, gzip: 15724, brotli: 14674 },
+  { file: "../runtime/host/host-compat.js", raw: 5707, gzip: 1014, brotli: 895 },
   { file: "bootstrap-feature-deferred-engines.js", raw: 2948, gzip: 1245, brotli: 1106 },
   // New split controller host chunk. Measured: 9_390 / 3_103 / 2_759.
   // Wave 1 M2: exact chords and anyModifiers. Measured: 14481 / 4002 / 3663;
@@ -2541,7 +2543,7 @@ const budgets = [
 const routeBudgets = [
   {
     name: "video selective runtime",
-    files: ["bootstrap-runtime.js", "bootstrap-feature-engines.js"],
+    files: ["bootstrap-runtime.js", "bootstrap-feature-engines.js", "bootstrap-feature-video.js"],
     // raw bumped 160_000 -> 164_000 for 28-video-sync-fallback.ts folded into
     // the engines surface. Bumped again 164_000 -> 167_000 (gzip 46_000 ->
     // 48_000) for the canvas2d paint loop folded into the engines surface.
@@ -4060,7 +4062,10 @@ function fileSize(relativePath) {
 // action state, and lifecycle cleanup). Measured after generation: 105_784;
 // the reviewed target is 106_000, retaining the existing 5% governed
 // regression ceiling without hiding unrelated bundle growth.
-const navigationRuntimeMinBudget = { file: "../runtime/host/navigation-runtime.min.js", raw: 107118 };
+const navigationBudgets = [
+  { file: "../runtime/host/navigation-runtime.min.js", raw: 95000 },
+  { file: "../runtime/host/navigation-managed.js", raw: 89500 },
+];
 
 function assertGovernedSize(t, actual, target, metric, label) {
   const result = evaluateSizeBudget(actual, target, metric);
@@ -4077,9 +4082,10 @@ function assertGovernedSize(t, actual, target, metric, label) {
   );
 }
 
-test("navigation-runtime.min.js stays within its governed raw size budget", (t) => {
-  const raw = fileSize(navigationRuntimeMinBudget.file);
-  assertGovernedSize(t, raw, navigationRuntimeMinBudget.raw, "raw", navigationRuntimeMinBudget.file);
+test("both navigation entry points stay within their governed raw size budgets", (t) => {
+  for (const budget of navigationBudgets) {
+    assertGovernedSize(t, fileSize(budget.file), budget.raw, "raw", budget.file);
+  }
 });
 
 test("generated bootstrap bundles stay within governed runtime size budgets", (t) => {

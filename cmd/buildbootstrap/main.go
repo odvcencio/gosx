@@ -111,13 +111,18 @@ func sourceFile(rel string) source {
 }
 
 type output struct {
-	name    string // bundle file name relative to client/js
-	sources []source
+	name     string // bundle file name relative to client/js
+	sources  []source
+	requires []string // managed script dependencies, in execution order
 }
+
+const hostCompatOutput = "../runtime/host/host-compat.js"
+const navigationManagedOutput = "../runtime/host/navigation-managed.js"
 
 var outputs = []output{
 	{
-		name: "bootstrap.js",
+		name:     "bootstrap.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/00-textlayout.ts"),
 			// The monolith keeps the text-layout engine inline. 01a/01b wrap it
@@ -132,7 +137,6 @@ var outputs = []output{
 			sourceFile("bootstrap-src/05-document-env.ts"),
 			sourceFile("bootstrap-src/05a-audio-mixer.ts"),
 			sourceFile("bootstrap-src/06-motion-core.ts"),
-			sourceFile(hostCompatibilityFile),
 			sourceFile("../runtime/host/document-lifecycle.ts"),
 			sourceFile(runtimeContractFile),
 			sourceFile(runtimeABISupportFile),
@@ -285,10 +289,6 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/mount-lifecycle.ts"),
 			sourceFile("../runtime/scene3d/mount-presentation.ts"),
 			sourceFile("../runtime/scene3d/mount.ts"),
-			// 28 installs window.__gosx_video_sync_js_create — the pure-JS drift
-			// engine the video factory (in 30b) uses on the brain-absent path. It
-			// must load before the tail.
-			sourceFile(videoSyncFallbackFile),
 			// The 30a..30k set replaces the former single 30-tail.js. The
 			// monolith ships every part, in the original order.
 			sourceFile(tailEventDelegationFile),
@@ -310,14 +310,14 @@ var outputs = []output{
 		},
 	},
 	{
-		name: "bootstrap-lite.js",
+		name:     "bootstrap-lite.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/00-textlayout.ts"),
 			sourceFile("bootstrap-src/04-telemetry.ts"),
 			sourceFile("bootstrap-src/05-document-env.ts"),
 			sourceFile("bootstrap-src/05a-audio-mixer.ts"),
 			sourceFile("bootstrap-src/06-motion-core.ts"),
-			sourceFile(hostCompatibilityFile),
 			sourceFile("../runtime/host/document-lifecycle.ts"),
 			sourceFile(disclosureFile),
 			sourceFile("../runtime/host/request.ts"),
@@ -331,14 +331,14 @@ var outputs = []output{
 		},
 	},
 	{
-		name: "bootstrap-runtime.js",
+		name:     "bootstrap-runtime.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/00-textlayout.ts"),
 			sourceFile("bootstrap-src/04-telemetry.ts"),
 			sourceFile("bootstrap-src/05-document-env.ts"),
 			sourceFile("bootstrap-src/05a-audio-mixer.ts"),
 			sourceFile("bootstrap-src/06-motion-core.ts"),
-			sourceFile(hostCompatibilityFile),
 			sourceFile("../runtime/host/document-lifecycle.ts"),
 			sourceFile(runtimeContractFile),
 			sourceFile(runtimeABISupportFile),
@@ -366,10 +366,10 @@ var outputs = []output{
 		},
 	},
 	{
-		name: "bootstrap-feature-islands.js",
+		name:     "bootstrap-feature-islands.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/26a-feature-islands-prefix.ts"),
-			sourceFile(hostCompatibilityFile),
 			sourceFile(tailEventDelegationFile),
 			sourceFile(tailIslandDisposeFile),
 			// 30h holds entryRequiresAsyncWebGPUProbe. The hydration path calls
@@ -382,11 +382,11 @@ var outputs = []output{
 		},
 	},
 	{
-		name: "bootstrap-feature-engines.js",
+		name:     "bootstrap-feature-engines.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/feature-registration-prefix.ts"),
 			sourceFile("bootstrap-src/26b-feature-engines-prefix.ts"),
-			sourceFile(hostCompatibilityFile),
 			// 26b1 installs window.__gosx_paint_canvas_bundle — the standalone 2D
 			// painter the canvas2d surface-kind render loop (in 26b-prefix's
 			// _startCanvasSurfaceRAF) calls each frame. Self-contained IIFE; load
@@ -397,11 +397,6 @@ var outputs = []output{
 			// board so text stays in the DOM (subpixel rendering, future editability).
 			// Self-contained IIFE; the RAF loop calls sync each frame.
 			sourceFile("bootstrap-src/26b2-canvas-board-labels.ts"),
-			// 28 installs window.__gosx_video_sync_js_create, the pure-JS drift
-			// engine the video factory uses when the WASM brain is absent. The
-			// engines feature carries the video factory, so it must carry the
-			// fallback engine too.
-			sourceFile(videoSyncFallbackFile),
 			sourceFile(tailCapabilityProbeFile),
 			sourceFile("../runtime/host/modules.ts"),
 			sourceFile(tailEngineMountingFile),
@@ -410,10 +405,18 @@ var outputs = []output{
 		},
 	},
 	{
-		name: "bootstrap-feature-hubs.js",
+		name: "bootstrap-feature-video.js",
+		sources: []source{
+			sourceFile("bootstrap-src/feature-registration-prefix.ts"),
+			sourceFile(videoSyncFallbackFile),
+			sourceFile("bootstrap-src/video-player.ts"),
+		},
+	},
+	{
+		name:     "bootstrap-feature-hubs.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/26c-feature-hubs-prefix.ts"),
-			sourceFile(hostCompatibilityFile),
 			sourceFile(tailHubConnectionsFile),
 			// 30c1 is one application's fighting-game controller set. It ships
 			// only because hydrate.HubInputConfig.Mode routes to it. Drop this
@@ -439,10 +442,10 @@ var outputs = []output{
 		},
 	},
 	{
-		name: "bootstrap-feature-controllers.js",
+		name:     "bootstrap-feature-controllers.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/26h-feature-controllers-prefix.ts"),
-			sourceFile(hostCompatibilityFile),
 			sourceFile(controllersFile),
 			sourceFile("bootstrap-src/26h-feature-controllers-suffix.ts"),
 		},
@@ -1073,28 +1076,38 @@ var outputs = []output{
 		},
 	},
 	{
-		name: "stripe-bridge.js",
+		name:     "stripe-bridge.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
-			sourceFile(hostCompatibilityFile),
 			sourceFile("../runtime/host/stripe-bridge.ts"),
 		},
 	},
 }
 
-// inlineAssets lists standalone artifacts embedded in the Go binary rather
-// than staged through the bootstrap chunk graph. The navigation head loads
-// its embedded asset by content hash as a deferred script before bootstrap. Generate
-// compressed sidecars for serving and exporting, without a source map or a
-// chunks.json entry (the server owns the URL).
+// inlineAssets are embedded in the server and exported by content hash.
+var navigationSources = []source{
+	sourceFile(disclosureFile),
+	sourceFile("../runtime/host/navigation.ts"),
+	sourceFile("../runtime/host/navigation-page-services.ts"),
+}
+
 var inlineAssets = []output{
-	{
-		name: "../runtime/host/navigation-runtime.min.js",
-		sources: []source{
-			sourceFile(hostCompatibilityFile),
-			sourceFile(disclosureFile),
-			sourceFile("../runtime/host/navigation.ts"),
-		},
-	},
+	{name: hostCompatOutput, sources: []source{sourceFile(hostCompatibilityFile)}},
+	{name: navigationManagedOutput, sources: navigationSources, requires: []string{hostCompatOutput}},
+	{name: "../runtime/host/navigation-runtime.min.js",
+		sources: append([]source{sourceFile(hostCompatibilityFile)}, navigationSources...)},
+	{name: "../runtime/host/navigation-reorder.js",
+		sources: []source{sourceFile("../runtime/host/navigation-reorder.ts")}, requires: []string{navigationManagedOutput}},
+	{name: "../runtime/host/navigation-transfer.js",
+		sources: []source{sourceFile("../runtime/host/navigation-transfer.ts")}, requires: []string{navigationManagedOutput}},
+	{name: "../runtime/host/navigation-countdown.js",
+		sources: []source{sourceFile("../runtime/host/navigation-countdown.ts")}, requires: []string{navigationManagedOutput}},
+	{name: "../runtime/host/navigation-cues.js",
+		sources: []source{sourceFile("../runtime/host/navigation-cues.ts")}, requires: []string{navigationManagedOutput}},
+	{name: "../runtime/host/patch-managed.js",
+		sources: []source{sourceFile("../runtime/host/patch.ts")}, requires: []string{hostCompatOutput}},
+	{name: "../runtime/host/relay-managed.js",
+		sources: []source{sourceFile("../runtime/host/relay.ts")}, requires: []string{hostCompatOutput}},
 }
 
 const base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -1838,6 +1851,7 @@ func chunksManifestJSON() string {
 	for i, entry := range outputs {
 		b.WriteString("    {\n      \"name\": ")
 		b.WriteString(jsQuote(entry.name))
+		writeOutputDependencies(&b, entry)
 		if compactSceneRelease(entry.name) {
 			b.WriteString(",\n      \"sourceMap\": \"debug-only\"")
 		}
@@ -1856,8 +1870,40 @@ func chunksManifestJSON() string {
 		}
 		b.WriteByte('\n')
 	}
+	b.WriteString("  ],\n  \"embedded\": [\n")
+	for i, entry := range inlineAssets {
+		b.WriteString("    {\n      \"name\": ")
+		b.WriteString(jsQuote(entry.name))
+		writeOutputDependencies(&b, entry)
+		b.WriteString(",\n      \"sources\": [")
+		for j, src := range entry.sources {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(jsQuote(src.rel))
+		}
+		b.WriteString("]\n    }")
+		if i < len(inlineAssets)-1 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('\n')
+	}
 	b.WriteString("  ]\n}\n")
 	return b.String()
+}
+
+func writeOutputDependencies(b *strings.Builder, entry output) {
+	if len(entry.requires) == 0 {
+		return
+	}
+	b.WriteString(",\n      \"requires\": [")
+	for i, dependency := range entry.requires {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(jsQuote(dependency))
+	}
+	b.WriteByte(']')
 }
 
 func run() error {

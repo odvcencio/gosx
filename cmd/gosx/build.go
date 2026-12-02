@@ -67,6 +67,7 @@ type BuildOptions struct {
 // key. The change that adds a chunk file appends its row here.
 var runtimeFeatureChunks = []struct{ name, role string }{
 	{"browser-services", "engines"},
+	{"video", "video"},
 	{"workbench", "workbench"},
 	{"hub-document", "hubs"},
 	{"netplay", "hubs"},
@@ -1615,7 +1616,7 @@ func manifestRuntimeRefSourcePath(distDir string, manifest *BuildManifest, ref s
 	ref = path.Clean("/" + strings.TrimLeft(strings.TrimSpace(ref), "/"))
 	// Prerender fetches the embedded navigation asset from the app binary;
 	// it has no source file in the manifest runtime directory.
-	if ref == runtimehost.NavigationRuntimePath {
+	if _, ok := runtimehost.LookupRuntimeAsset(ref); ok {
 		return "", false
 	}
 	if rel, ok := strings.CutPrefix(ref, "/gosx/assets/"); ok && rel != "" {

@@ -7,6 +7,7 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/buildmanifest"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 )
 
 // preview-bootstrap tests cover the island.EnablePreviewBootstrap() flag.
@@ -45,7 +46,7 @@ func TestEnablePreviewBootstrapEmitsBootstrapWithNoIslands(t *testing.T) {
 	if !strings.Contains(head, `data-gosx-bootstrap-mode="preview"`) {
 		t.Fatalf("expected preview bootstrap mode, got %q", head)
 	}
-	if !strings.Contains(head, "/gosx/relay.js") {
+	if !strings.Contains(head, runtimehost.ManagedRelayAsset.Path) {
 		t.Fatalf("expected relay.js script tag, got %q", head)
 	}
 	if !strings.Contains(head, "data-gosx-script=\"relay\"") {
@@ -101,7 +102,7 @@ func TestEnablePreviewBootstrapDoesNotBlockIslands(t *testing.T) {
 	if !strings.Contains(head, "gosx-manifest") {
 		t.Fatalf("islands present should still emit manifest; got %q", head)
 	}
-	if !strings.Contains(head, "/gosx/relay.js") {
+	if !strings.Contains(head, runtimehost.ManagedRelayAsset.Path) {
 		t.Fatalf("preview bootstrap should still emit relay.js when islands also present; got %q", head)
 	}
 }
@@ -190,7 +191,7 @@ func TestPreviewSelectiveBootstrapWithoutIslandsAssets(t *testing.T) {
 		t.Fatalf("missing islands assets must not force the monolith: %+v", r.Summary())
 	}
 	head := gosx.RenderHTML(r.PageHead())
-	for _, integrity := range []string{"sha384-bootstrap", "sha384-loader", "sha384-relay"} {
+	for _, integrity := range []string{"sha384-bootstrap", "sha384-loader"} {
 		if !strings.Contains(head, `integrity="`+integrity+`"`) {
 			t.Fatalf("preview script integrity %q missing: %s", integrity, head)
 		}

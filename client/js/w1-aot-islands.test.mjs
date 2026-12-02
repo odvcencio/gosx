@@ -1,4 +1,5 @@
 import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -51,7 +52,7 @@ function directRuntimeSources() {
   ];
   cachedDirectSources = files.map((rel) => ({
     name: path.basename(rel),
-    code: transpileTS(fs.readFileSync(path.join(__dirname, rel), "utf8"), rel),
+    code: transpileTS(rel.endsWith("/compatibility.ts") ? hostFragmentScope : fs.readFileSync(path.join(__dirname, rel), "utf8"), rel),
   }));
   return cachedDirectSources;
 }

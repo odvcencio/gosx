@@ -925,6 +925,9 @@ func renderDocumentHTML(doc *DocumentContext) string {
 	// structure/trust escape hatch and is never parsed or rewritten here.
 	headHTML := gosx.RenderHTML(HeadOutlet(head))
 	bodyHTML := gosx.RenderHTML(body)
+	if doc.Navigation && strings.Contains(headHTML, `data-gosx-navigation="true"`) {
+		headHTML += navigationCompanionScripts("<body"+bodyAttrs+">"+bodyHTML, doc.Nonce)
+	}
 
 	// Pre-size the builder to roughly the static template size plus
 	// the dynamic chunks. Avoids 2-3 grow doublings on a typical page.
@@ -1099,7 +1102,11 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 	case a.document != nil:
 		return a.document(doc)
 	case a.layout != nil:
-		return renderLegacyLayout(a.layout(pageTitle(ctx, pattern, defaultTitle), renderedBody), ctx.Head())
+		head := ctx.Head()
+		if a.navigation {
+			head = gosx.Fragment(head, gosx.RawHTML(navigationCompanionScripts(bodyHTML, ctx.Nonce())))
+		}
+		return renderLegacyLayout(a.layout(pageTitle(ctx, pattern, defaultTitle), renderedBody), head)
 	default:
 		return HTMLDocument(doc)
 	}

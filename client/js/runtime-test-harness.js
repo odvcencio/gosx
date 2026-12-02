@@ -32,6 +32,7 @@ const bootstrapLiteSource = fs.readFileSync(path.join(__dirname, "bootstrap-lite
 const bootstrapRuntimeSource = fs.readFileSync(path.join(__dirname, "bootstrap-runtime.js"), "utf8");
 const bootstrapFeatureTextLayoutSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-textlayout.js"), "utf8");
 const bootstrapFeatureIslandsSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-islands.js"), "utf8");
+const bootstrapFeatureVideoSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-video.js"), "utf8");
 const bootstrapFeatureEnginesSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-engines.js"), "utf8");
 const bootstrapFeatureHubsSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-hubs.js"), "utf8");
 const bootstrapFeatureScene3DSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d.js"), "utf8");
@@ -62,22 +63,18 @@ const stripeBridgeSource = [
   hostCompatibilitySource,
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "stripe-bridge.ts"), "utf8"),
 ].join("\n");
-const navigationSource = [
-  hostCompatibilitySource,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "navigation.ts"), "utf8"),
-].join("\n");
-// navigationRuntimeMinifiedSource is the generated, committed artifact
-// client/runtime/host/navigation_asset.go go:embeds for app.EnableNavigation
-// serves as a standalone asset. Every behavioral test in this
-// suite exercises navigationSource above (the readable .ts source) — this
-// minified copy exists only so navigation-runtime-minified.test.js can prove
-// it parses and boots (its IIFE installs its globals) the same way
-// navigationSource does. cmd/buildbootstrap --check (make test-js) is the
-// gate that keeps it byte-current with navigationSource.
-const navigationRuntimeMinifiedSource = fs.readFileSync(
-  path.join(__dirname, "..", "runtime", "host", "navigation-runtime.min.js"),
-  "utf8",
-);
+const hostDir = path.join(__dirname, "..", "runtime", "host");
+const hostCompatibilityBundle = fs.readFileSync(path.join(hostDir, "host-compat.js"), "utf8");
+const navigationSource = ["compatibility.ts", "disclosure.ts", "navigation.ts", "navigation-page-services.ts"]
+  .map((name) => fs.readFileSync(path.join(hostDir, name), "utf8")).join("\n");
+const navigationManagedSource = fs.readFileSync(path.join(hostDir, "navigation-managed.js"), "utf8");
+const navigationRuntimeMinifiedSource = fs.readFileSync(path.join(hostDir, "navigation-runtime.min.js"), "utf8");
+const navigationCompanionSources = Object.fromEntries(["countdown", "cues", "reorder", "transfer"].map((name) => [
+  name, {
+    readable: fs.readFileSync(path.join(hostDir, "navigation-" + name + ".ts"), "utf8"),
+    emitted: fs.readFileSync(path.join(hostDir, "navigation-" + name + ".js"), "utf8"),
+  },
+]));
 
 function bootstrapSourceMapSource(mapName, sourceName) {
   const sourceMap = JSON.parse(fs.readFileSync(path.join(__dirname, mapName), "utf8"));
@@ -2590,31 +2587,36 @@ function createContext(options) {
   context.TextEncoder = TextEncoder;
   vm.createContext(context);
 
+  if (options.hostCompatibility !== false) {
+    vm.runInContext(hostCompatibilityBundle, context, { filename: "host-compat.js" });
+  }
+
   document.scriptLoader = function(src, scriptElement) {
     fetchCalls.push({ url: src, init: {} });
-    if (!routes.has(src)) {
-      setTimeout(() => {
-        if (typeof scriptElement.onerror === "function") {
-          scriptElement.onerror(new Error("script not found: " + src));
-        }
-      }, 0);
-      return;
-    }
+    const pathname = new URL(src, context.location.href).pathname;
+    const companionName = /\/navigation-(countdown|cues|reorder|transfer)(?:\.[0-9a-f]+)?\.js$/.exec(pathname)?.[1];
     const route = routes.get(src);
-    const source = route.text || "";
-    setTimeout(() => {
+    const companion = companionName && navigationCompanionSources[companionName];
+    const testSource = companion && companion[options.navigationCompanionMode || "readable"];
+    const source = route?.text ?? (pathname.endsWith("/bootstrap-feature-video.js") ? bootstrapFeatureVideoSource : testSource);
+    const deliver = function() {
       try {
-        vm.runInContext(source, context, { filename: src });
-      } catch (e) {
-        if (typeof scriptElement.onerror === "function") {
-          scriptElement.onerror(e);
+        if (route?.status >= 400 || source == null) {
+          scriptElement.onerror?.(new Error("script not found: " + src));
           return;
         }
+        runScript(source, context, src, scriptElement);
+      } catch (error) {
+        if (typeof scriptElement.onerror === "function") {
+          scriptElement.onerror(error);
+          return;
+        }
+        throw error;
       }
-      if (typeof scriptElement.onload === "function") {
-        scriptElement.onload({});
-      }
-    }, 0);
+      if (typeof scriptElement.onload === "function") scriptElement.onload({});
+    };
+    if (companion && !route) deliver();
+    else setTimeout(deliver, route?.delayMs || 0);
   };
 
   if (options.manifest) {
@@ -2886,8 +2888,15 @@ function createFakeAudioContextHarness(options) {
   return { AudioContext: FakeCueAudioContext, instances: instances };
 }
 
-function runScript(source, context, filename) {
-  vm.runInContext(source, context, { filename });
+function runScript(source, context, filename, scriptElement) {
+  if (!scriptElement) return vm.runInContext(source, context, { filename });
+  const previous = context.document.currentScript;
+  context.document.currentScript = scriptElement;
+  try {
+    return vm.runInContext(source, context, { filename });
+  } finally {
+    context.document.currentScript = previous;
+  }
 }
 
 async function flushAsyncWork() {
@@ -5913,6 +5922,9 @@ module.exports = {
   patchSource,
   stripeBridgeSource,
   navigationSource,
+  hostCompatibilityBundle,
+  navigationManagedSource,
+  navigationCompanionSources,
   navigationRuntimeMinifiedSource,
   bootstrapSourceMapSource,
   ELEMENT_NODE,

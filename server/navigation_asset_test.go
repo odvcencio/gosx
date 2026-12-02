@@ -135,7 +135,7 @@ func TestNavigationScriptDefersExternalRuntimeBeforeBootstrap(t *testing.T) {
 	w := httptest.NewRecorder()
 	app.Build().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	body := w.Body.String()
-	tag := `<script data-gosx-navigation="true" nonce="page-nonce" defer crossorigin="anonymous" referrerpolicy="no-referrer" src="` + runtimehost.NavigationRuntimePath + `"></script>`
+	tag := `<script data-gosx-navigation="true" nonce="page-nonce" defer crossorigin="anonymous" referrerpolicy="no-referrer" src="` + runtimehost.ManagedNavigationAsset.Path + `"`
 	nav := strings.Index(body, tag)
 	boot := strings.Index(body, `data-gosx-script="bootstrap"`)
 	if nav < 0 || boot <= nav || !strings.Contains(body, `<script defer data-gosx-script="bootstrap"`) || strings.Contains(body, runtimehost.NavigationRuntime) {
@@ -180,6 +180,64 @@ func TestNavigationAssetStaleHashRevalidatesCurrentBytes(t *testing.T) {
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gosx/assets/runtime/navigation."+hash+".js", nil))
 		if w.Code != http.StatusNotFound {
 			t.Fatalf("malformed hash %q: status=%d", hash, w.Code)
+		}
+	}
+}
+
+func TestManagedNavigationAssetsDiscoverMarkupAndServeCompressed(t *testing.T) {
+	app := New()
+	if err := app.SetBasePath("/demo"); err != nil {
+		t.Fatal(err)
+	}
+	app.EnableNavigation()
+	app.Page("GET /", func(ctx *Context) gosx.Node {
+		ctx.SetNonce("feature-nonce")
+		ctx.Runtime().EnableBootstrap()
+		return gosx.RawHTML(`<ol data-gosx-reorder></ol><section data-gosx-transfer="true"></section><span data-gosx-countdown="2026-12-03T00:00:00Z"></span><span data-gosx-watch-effect="class:visible, cue:beep"></span>`)
+	})
+	app.Page("GET /plain", func(ctx *Context) gosx.Node {
+		return gosx.RawHTML(`<a href="/">Back</a><button data-gosx-cue-toggle></button><ul data-gosx-reorder="false"></ul><template><div data-gosx-countdown></div></template>`)
+	})
+	handler := app.Build()
+
+	for _, route := range []string{"/", "/plain"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", "/demo"+route, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned %d", route, w.Code)
+		}
+		html := w.Body.String()
+		provider := strings.Index(html, "/demo"+runtimehost.HostCompatibilityAsset.Path)
+		nav := strings.Index(html, "/demo"+runtimehost.ManagedNavigationAsset.Path)
+		if provider < 0 || nav <= provider || strings.Count(html, runtimehost.HostCompatibilityAsset.Path) != 1 {
+			t.Fatalf("%s does not order a single provider before navigation", route)
+		}
+		for _, asset := range runtimehost.NavigationCompanionAssets() {
+			attr := `data-gosx-` + asset.Name + `-url="` + "/demo" + asset.Path + `"`
+			if !strings.Contains(html, attr) {
+				t.Errorf("%s missing the hashed companion URL for %s", route, asset.Name)
+			}
+			name := strings.TrimPrefix(asset.Name, "navigation-")
+			role := `data-gosx-navigation-companion="` + name + `"`
+			if count := strings.Count(html, role); route == "/" && count != 1 || route == "/plain" && count != 0 {
+				t.Errorf("%s has %d script tags for %s", route, count, name)
+			}
+		}
+	}
+	for _, asset := range runtimehost.ManagedRuntimeAssets() {
+		for _, encoding := range []string{"br", "gzip", "identity"} {
+			req := httptest.NewRequest("GET", "/demo"+asset.Path, nil)
+			req.Header.Set("Accept-Encoding", encoding)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			want := map[string][]byte{"br": asset.Brotli, "gzip": asset.Gzip, "identity": asset.Source}[encoding]
+			header := encoding
+			if encoding == "identity" {
+				header = ""
+			}
+			if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != header || !bytes.Equal(w.Body.Bytes(), want) {
+				t.Errorf("%s (%s) returned %d (%s), %d bytes", asset.Name, encoding, w.Code, w.Header().Get("Content-Encoding"), w.Body.Len())
+			}
 		}
 	}
 }

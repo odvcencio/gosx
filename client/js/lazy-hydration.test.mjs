@@ -1,4 +1,5 @@
 import test from "node:test";
+import { hostProviderSource } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -175,7 +176,7 @@ function createHydrationEnv(elementsById, opts = {}) {
   }
 
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(featureIslandsCode, sandbox);
+  vm.runInNewContext(hostProviderSource + "\n" + featureIslandsCode, sandbox);
   features.islands({
     async fetchProgram(ref, fmt) {
       const resp = await sandbox.fetch(ref);

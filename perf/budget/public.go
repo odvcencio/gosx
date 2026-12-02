@@ -119,9 +119,9 @@ func NewPublicValidator(catalogPath string, opts LoadOptions, hubs []HubBudget) 
 	if v.sources["client/js/bootstrap-src/chunks.json"] {
 		data, err := readWithin(root, filepath.Join(root, "client/js/bootstrap-src/chunks.json"), maxInputBytes)
 		var chunks struct {
-			Chunks []struct {
+			Chunks, Embedded []struct {
 				Name string `json:"name"`
-			} `json:"chunks"`
+			}
 		}
 		if err != nil || json.Unmarshal(data, &chunks) != nil {
 			return fail("/assets")
@@ -129,6 +129,15 @@ func NewPublicValidator(catalogPath string, opts LoadOptions, hubs []HubBudget) 
 		for _, chunk := range chunks.Chunks {
 			if safePath(chunk.Name) && v.sources["client/js/"+chunk.Name] {
 				v.assets["framework/runtime/"+chunk.Name] = "framework"
+			}
+		}
+		for _, chunk := range chunks.Embedded {
+			name, ok := strings.CutPrefix(chunk.Name, "../runtime/host/")
+			if ok && safePath(name) && v.sources["client/runtime/host/"+name] {
+				if name == "navigation-runtime.min.js" {
+					name = "navigation.js"
+				}
+				v.assets["framework/runtime/"+name] = "framework"
 			}
 		}
 	}

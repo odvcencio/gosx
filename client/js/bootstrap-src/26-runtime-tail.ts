@@ -36,6 +36,7 @@
       fetchProgram,
       inferProgramFormat,
       loadScriptTag,
+      gosxBasePathURL,
       engineFrame,
       cancelEngineFrame,
       capabilityList,
@@ -178,7 +179,9 @@
       if (!jsRef) {
         return null;
       }
-      await loadScriptTag(jsRef, "feature-" + name);
+      const video = name === "video";
+      await loadScriptTag(jsRef, "feature-" + name, video ? () => bootstrapFeatureFactories.video : null,
+        video ? runtimeFeatureAssets().bootstrapFeatureVideoIntegrity : "");
       factory = bootstrapFeatureFactories[name];
     }
 

@@ -66,7 +66,7 @@ func HTML(prefix, markup string) string {
 					a.Val = strings.Join(parts, ", ")
 				}
 			}
-			if strings.HasPrefix(a.Key, "data-gosx-scene3d-") && strings.HasSuffix(a.Key, "-url") {
+			if (strings.HasPrefix(a.Key, "data-gosx-scene3d-") || strings.HasPrefix(a.Key, "data-gosx-navigation-")) && strings.HasSuffix(a.Key, "-url") {
 				a.Val = URL(prefix, value)
 			}
 			changed = changed || value != a.Val

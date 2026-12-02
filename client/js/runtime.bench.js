@@ -86,8 +86,8 @@ function createBenchContext() {
   const documentStub = {
     readyState: "complete",
     visibilityState: "visible",
-    documentElement: { scrollTop: 0, scrollHeight: 0, clientHeight: 0 },
-    body: { scrollTop: 0, scrollHeight: 0 },
+    documentElement: { scrollTop: 0, scrollHeight: 0, clientHeight: 0, getAttribute() { return null; }, setAttribute() {} },
+    body: { scrollTop: 0, scrollHeight: 0, getAttribute() { return null; }, setAttribute() {} },
     createElement() {
       return {
         style: {},
@@ -110,6 +110,7 @@ function createBenchContext() {
   };
 
   const windowStub = {
+    AbortController,
     performance: { now: () => Number(process.hrtime.bigint()) / 1e6 },
     requestAnimationFrame() { return 0; },
     cancelAnimationFrame() {},
@@ -136,6 +137,11 @@ function createBenchContext() {
 }
 
 function loadBootstrapInto(context) {
+  const hostSource = fs.readFileSync(
+    path.join(__dirname, "../runtime/host/host-compat.js"),
+    "utf8",
+  );
+  vm.runInContext(hostSource, context, { filename: "host-compat.js" });
   const bootstrapSource = fs.readFileSync(
     path.join(__dirname, "bootstrap.js"),
     "utf8",
@@ -151,6 +157,7 @@ function loadBootstrapInto(context) {
       throw new Error(
         "bench exports missing: " + err.message +
         "\n(bootstrap.js failed before reaching the bench-exports hook)",
+        { cause: err },
       );
     }
   }

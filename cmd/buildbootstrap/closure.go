@@ -198,6 +198,9 @@ func verifyChunkClosure(dir string) error {
 	entries := make([]output, 0, len(outputs)+len(inlineAssets))
 	entries = append(entries, outputs...)
 	entries = append(entries, inlineAssets...)
+	if err := verifyOutputDependencies(entries); err != nil {
+		return err
+	}
 	for _, entry := range entries {
 		free, err := chunkFreeIdentifiers(dir, entry)
 		if err != nil {
@@ -212,6 +215,47 @@ func verifyChunkClosure(dir string) error {
 			"Move the declaration into the chunk, bridge it through a window.__gosx_* handoff, "+
 			"or guard the read with `typeof X === \"function\"`",
 			strings.Join(report, "\n  "))
+	}
+	return nil
+}
+
+// verifyOutputDependencies checks the execution dependencies independently
+// of lexical closure, which cannot tell whether a namespace provider ran.
+func verifyOutputDependencies(entries []output) error {
+	byName := make(map[string]output, len(entries))
+	for _, entry := range entries {
+		if _, exists := byName[entry.name]; exists {
+			return fmt.Errorf("duplicate output %q", entry.name)
+		}
+		byName[entry.name] = entry
+	}
+	done := make(map[string]bool, len(entries))
+	visiting := make(map[string]bool, len(entries))
+	var visit func(string) error
+	visit = func(name string) error {
+		if done[name] {
+			return nil
+		}
+		if visiting[name] {
+			return fmt.Errorf("cyclic output dependency at %q", name)
+		}
+		visiting[name] = true
+		for _, dep := range byName[name].requires {
+			if _, ok := byName[dep]; !ok {
+				return fmt.Errorf("%s requires missing output %q", name, dep)
+			}
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		delete(visiting, name)
+		done[name] = true
+		return nil
+	}
+	for _, entry := range entries {
+		if err := visit(entry.name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

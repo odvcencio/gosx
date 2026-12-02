@@ -20,7 +20,7 @@ func TestEdgeWorkerSessionCacheBoundaries(t *testing.T) {
 	worker := edgeWorkerSource(exportManifest{Routes: []exportRoute{
 		{Path: "/", File: "index.html"},
 		{Path: "/news", File: "news/index.html", RevalidateSeconds: 60},
-	}})
+	}}, "")
 	if err := os.WriteFile(filepath.Join(dir, "worker.mjs"), []byte(worker), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -104,12 +104,19 @@ func TestEdgeWorkerNavigationStaleHashRevalidates(t *testing.T) {
 	if err != nil {
 		t.Skip("node is required to execute the generated worker")
 	}
-	dir := t.TempDir()
-	writeTempFile(t, dir, "worker.mjs", edgeWorkerSource(exportManifest{}))
-	script := `import assert from "node:assert/strict";
+	for _, tc := range []struct{ name, mount, ref string }{
+		{"legacy", "", runtimehost.NavigationRuntimePath},
+		{"mounted managed", "/app", runtimehost.ManagedNavigationAsset.Path},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTempFile(t, dir, "static"+tc.mount+tc.ref, "current navigation")
+			writeTempFile(t, dir, "worker.mjs", edgeWorkerSource(exportManifest{BasePath: tc.mount}, dir))
+			script := `import assert from "node:assert/strict";
 import worker from "./worker.mjs";
-const current = ` + strconv.Quote(runtimehost.NavigationRuntimePath) + `;
-const stale = "/gosx/assets/runtime/navigation." + "0".repeat(64) + ".js";
+const current = ` + strconv.Quote(tc.mount+tc.ref) + `;
+const stale = current.replace(/[0-9a-f]{64}\.js$/, "0".repeat(64) + ".js");
+const invalid = current.replace(/[0-9a-f]{64}\.js$/, "wrong.js");
 let calls = [];
 const env = { ASSETS: { fetch: async request => {
   const path = new URL(request.url).pathname;
@@ -133,13 +140,15 @@ let response = await worker.fetch(new Request("https://app.example" + current), 
 assert.equal(response.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
 assert.deepEqual(calls, [current]);
 calls = [];
-response = await worker.fetch(new Request("https://app.example/gosx/assets/runtime/navigation.wrong.js"), env);
+response = await worker.fetch(new Request("https://app.example" + invalid), env);
 assert.equal(response.status, 404);
-assert.deepEqual(calls, ["/gosx/assets/runtime/navigation.wrong.js"]);
+assert.deepEqual(calls, [invalid]);
 `
-	writeTempFile(t, dir, "check.mjs", script)
-	if output, err := exec.Command(node, filepath.Join(dir, "check.mjs")).CombinedOutput(); err != nil {
-		t.Fatalf("generated edge worker navigation fallback: %v\n%s", err, output)
+			writeTempFile(t, dir, "check.mjs", script)
+			if output, err := exec.Command(node, filepath.Join(dir, "check.mjs")).CombinedOutput(); err != nil {
+				t.Fatalf("generated edge worker navigation fallback: %v\n%s", err, output)
+			}
+		})
 	}
 }
 

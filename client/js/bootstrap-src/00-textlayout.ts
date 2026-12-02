@@ -11,6 +11,11 @@
 (function() {
   "use strict";
 
+  const gosxNamespace = window.__gosx;
+  const gosxHost = gosxNamespace.host;
+  const gosxHostCompatibility = gosxHost.compatibility;
+  const gosxRuntime = gosxNamespace.runtime;
+
   const GOSX_VERSION = "0.11.0";
 
   // --- GoSX runtime namespace ---
@@ -128,8 +133,6 @@
     }
   }
 
-  const gosxNamespace = window.__gosx || {};
-  window.__gosx = gosxNamespace;
   if (!gosxNamespace.navigation && window.__gosx_page_nav) {
     gosxNamespace.navigation = window.__gosx_page_nav;
   }

@@ -388,7 +388,7 @@
     }
   }
 
-  function loadScriptTag(src, role) {
+  function loadScriptTag(src, role, registered, integrity = "") {
     if (!src) return Promise.resolve();
     if (loadedScriptTags.has(src)) {
       return loadedScriptTags.get(src);
@@ -402,14 +402,23 @@
       script.setAttribute("crossorigin", "anonymous");
       script.setAttribute("referrerpolicy", "no-referrer");
       script.setAttribute("data-gosx-script", role || "managed-runtime");
+      if (integrity) script.setAttribute("integrity", integrity);
       gosxApplyCurrentScriptNonce(script);
-      script.onload = resolve;
-      script.onerror = function() {
+      function fail() {
+        script.parentNode?.removeChild(script);
         reject(new Error("failed to load script: " + src));
+      }
+      script.onload = function() {
+        if (registered && !registered()) fail();
+        else resolve();
       };
+      script.onerror = fail;
       (document.head || document.documentElement).appendChild(script);
     });
     loadedScriptTags.set(src, promise);
+    promise.catch(function() {
+      if (loadedScriptTags.get(src) === promise) loadedScriptTags.delete(src);
+    });
     return promise;
   }
 

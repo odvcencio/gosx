@@ -77,6 +77,43 @@ func perfAssetRendererFixture(t *testing.T) (*Renderer, *buildmanifest.Manifest)
 	return r, m
 }
 
+func TestPerfAssetUsesRefreshesEmbeddedRowsFromAnOlderManifest(t *testing.T) {
+	r, manifest := perfAssetRendererFixture(t)
+	oldHash := strings.Repeat("0", 64)
+	hostID := "framework/runtime/host-compat.js"
+	countdownID := "framework/runtime/navigation-countdown.js"
+	for _, id := range []string{hostID, countdownID} {
+		name := strings.TrimSuffix(strings.TrimPrefix(id, "framework/runtime/"), ".js")
+		manifest.PerfAssetUses.Assets = append(manifest.PerfAssetUses.Assets, buildmanifest.PerfAssetUse{
+			ID: id, URL: "/gosx/assets/runtime/" + name + "." + oldHash + ".js", SHA256: oldHash,
+			Owner: "framework", Kind: "js", Phase: "dormant", Condition: "always", Dependencies: []string{},
+		})
+	}
+	if err := r.ApplyBuildManifest(manifest, "/gosx/assets"); err != nil {
+		t.Fatal(err)
+	}
+	countdown, ok := runtimehost.LookupRuntimeAsset("/gosx/assets/runtime/navigation-countdown.js")
+	if !ok {
+		t.Fatal("countdown is missing from the embedded registry")
+	}
+	uses, err := r.PerfAssetUses(PerfAssetOptions{
+		Navigation: true, RuntimeFetches: []PerfRuntimeFetch{{URL: countdown.Path, Phase: "startup"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, asset := range map[string]runtimehost.RuntimeAsset{hostID: runtimehost.HostCompatibilityAsset, countdownID: countdown} {
+		row := perfAssetByID(t, uses, id)
+		digest := sha256.Sum256(asset.Source)
+		if row.URL != asset.Path || row.SHA256 != hex.EncodeToString(digest[:]) || row.Phase != "startup" {
+			t.Fatalf("stale embedded row for %s: %+v", id, row)
+		}
+	}
+	if row := perfAssetByID(t, uses, countdownID); !reflect.DeepEqual(row.Dependencies, []string{"framework/runtime/navigation-managed.js"}) {
+		t.Fatalf("countdown dependencies: %v", row.Dependencies)
+	}
+}
+
 func TestPerfAssetRendererStartupZoom(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		for _, missing := range []bool{false, true} {
@@ -446,7 +483,7 @@ func TestPerfAssetRendererSelectedRuntime(t *testing.T) {
 					t.Fatalf("%s selected %s: %+v", shape, selected, a)
 				}
 			}
-			if a := perfAssetByID(t, uses, "framework/runtime/navigation.js"); a.Phase != "startup" {
+			if a := perfAssetByID(t, uses, "framework/runtime/navigation-managed.js"); a.Phase != "startup" {
 				t.Fatal("navigation omitted")
 			}
 			if a := perfAssetByID(t, uses, "framework/runtime/bootstrap.js"); a.Phase != "dormant" {
@@ -463,7 +500,7 @@ func TestPerfAssetRendererSelectedRuntime(t *testing.T) {
 				t.Fatal("producer mutated manifest graph")
 			}
 			again, err := r.PerfAssetUses(PerfAssetOptions{Backend: backend})
-			if err != nil || perfAssetByID(t, again, "framework/runtime/navigation.js").Phase != "dormant" {
+			if err != nil || perfAssetByID(t, again, "framework/runtime/navigation-managed.js").Phase != "dormant" {
 				t.Fatalf("producer leaked previous page options: %v", err)
 			}
 		})
@@ -488,7 +525,7 @@ func TestPerfAssetRendererStaticAndLite(t *testing.T) {
 	}
 	for _, asset := range uses.Assets {
 		want := "dormant"
-		if asset.ID == "framework/runtime/bootstrap-lite.js" {
+		if asset.ID == "framework/runtime/bootstrap-lite.js" || asset.ID == "framework/runtime/host-compat.js" {
 			want = "startup"
 		}
 		if asset.Phase != want {
@@ -523,7 +560,7 @@ func TestPerfAssetRendererMonolithFallbacks(t *testing.T) {
 			if a := perfAssetByID(t, uses, "framework/runtime/bootstrap.js"); a.Phase != "startup" {
 				t.Fatalf("fallback dropped monolith: %+v", a)
 			}
-			if shape == "preview-unconfigured" && perfAssetByID(t, uses, "framework/runtime/relay.js").Phase != "startup" {
+			if shape == "preview-unconfigured" && perfAssetByID(t, uses, "framework/runtime/relay-managed.js").Phase != "startup" {
 				t.Fatal("preview omitted relay")
 			}
 			if shape == "unconfigured-full" && perfAssetByID(t, uses, "framework/runtime/full.wasm").Phase != "startup" {
@@ -562,7 +599,7 @@ func TestPerfAssetRendererPreviewFollowsPlan(t *testing.T) {
 			if monolith != wantMonolith || selective != wantSelective {
 				t.Fatalf("graph disagrees with plan %+v: monolith=%s selective=%s", plan, monolith, selective)
 			}
-			if perfAssetByID(t, uses, "framework/runtime/relay.js").Phase != "startup" {
+			if perfAssetByID(t, uses, "framework/runtime/relay-managed.js").Phase != "startup" {
 				t.Fatal("preview omitted relay")
 			}
 		})
@@ -711,7 +748,7 @@ func TestPerfAssetRendererUnknownAndRewrite(t *testing.T) {
 	if a := perfAssetByID(t, uses, "app/fixture/islands/Counter"); !strings.HasPrefix(a.URL, "/demo/assets/islands/") || a.Owner != "app" {
 		t.Fatalf("rewritten identity: %+v", a)
 	}
-	if a := perfAssetByID(t, uses, "framework/runtime/navigation.js"); a.URL != "/demo"+runtimehost.NavigationRuntimePath {
+	if a := perfAssetByID(t, uses, "framework/runtime/navigation-managed.js"); a.URL != "/demo"+runtimehost.ManagedNavigationAsset.Path {
 		t.Fatalf("rewritten navigation: %+v", a)
 	}
 }
@@ -724,13 +761,13 @@ func TestPerfAssetNavigationTransferTransition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nav := perfAssetByID(t, uses, "framework/runtime/navigation.js")
-	inline := `<script data-gosx-script="navigation">` + runtimehost.NavigationRuntime + `</script>`
+	nav := perfAssetByID(t, uses, "framework/runtime/navigation-managed.js")
+	inline := `<script data-gosx-script="navigation">` + string(runtimehost.ManagedNavigationAsset.Source) + `</script>`
 	external := `<script defer data-gosx-script="navigation" src="` + nav.URL + `"></script>`
-	if !strings.Contains(inline, runtimehost.NavigationRuntime) || strings.Contains(external, runtimehost.NavigationRuntime) {
+	if !strings.Contains(inline, string(runtimehost.ManagedNavigationAsset.Source)) || strings.Contains(external, string(runtimehost.ManagedNavigationAsset.Source)) {
 		t.Fatal("representations overlap")
 	}
-	digest := sha256.Sum256([]byte(runtimehost.NavigationRuntime))
+	digest := sha256.Sum256(runtimehost.ManagedNavigationAsset.Source)
 	if nav.SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatal("external production hash does not match the moved body")
 	}

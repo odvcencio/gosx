@@ -1016,10 +1016,10 @@ async function telemetryResponseFixture(transport, response) {
       return Promise.resolve(response);
     };
   } else {
-    env.context.__gosx = { request(url, init) {
+    env.context.__gosx.request = (url, init) => {
       requests.push({ url, init });
       return transport === "custom-sync" ? response : Promise.resolve(response);
-    } };
+    };
   }
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
