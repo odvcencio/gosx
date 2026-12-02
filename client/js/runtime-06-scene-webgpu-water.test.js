@@ -533,7 +533,7 @@ test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and
   assert.match(webgpu, /SCENE_WATER_POOL_VERTEX_SOURCE/);
   assert.match(webgpu, /SCENE_WATER_POOL_FRAGMENT_SOURCE/);
   assert.match(webgpu, /label: "gosx-water-pool"/);
-  assert.match(webgpu, /waterPoolPipelineLayout = s\.device\.createPipelineLayout/);
+  assert.match(webgpu, /waterPoolPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
   assert.match(webgpu, /waterPoolVertexModule = device\.createShaderModule/);
   assert.match(webgpu, /function getWaterPoolPipeline\(system, forceBuiltin, waterState\s*, device\s*\)/);
   assert.match(webgpu, /function createWaterPoolBindGroup\(system, buffer, waterState\s*, device\s*\)/);
@@ -990,7 +990,7 @@ test("Scene3D WebGPU water renders dynamic caustics to a sampled texture", () =>
   assert.match(webgpu, /WATER_CAUSTICS_TEXTURE_FORMAT = "rgba8unorm"/);
   assert.match(webgpu, /WATER_CAUSTICS_TEXTURE_SIZE = 1024/);
   assert.match(webgpu, /waterCausticsBindGroupLayout = s\.device\.createBindGroupLayout/);
-  assert.match(webgpu, /waterCausticsPipelineLayout = s\.device\.createPipelineLayout/);
+  assert.match(webgpu, /waterCausticsPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
   assert.match(webgpu, /waterCausticsPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /label: "gosx-water-caustics-pass"/);
   assert.match(webgpu, /format: WATER_CAUSTICS_TEXTURE_FORMAT/);
@@ -1097,8 +1097,8 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(webgpu, /WATER_OBJECT_SHADOW_TEXTURE_SIZE = 256/);
   assert.match(webgpu, /waterObjectTextureBindGroupLayout = s\.device\.createBindGroupLayout/);
   assert.match(webgpu, /waterObjectMeshShadowBindGroupLayout = s\.device\.createBindGroupLayout/);
-  assert.match(webgpu, /waterObjectTexturePipelineLayout = s\.device\.createPipelineLayout/);
-  assert.match(webgpu, /waterObjectMeshShadowPipelineLayout = s\.device\.createPipelineLayout/);
+  assert.match(webgpu, /waterObjectTexturePipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
+  assert.match(webgpu, /waterObjectMeshShadowPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
   assert.match(webgpu, /waterObjectTexturePipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /waterObjectShadowPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /waterObjectMeshShadowPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
