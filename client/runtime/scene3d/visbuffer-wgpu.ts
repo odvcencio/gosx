@@ -34,6 +34,11 @@ interface VisBufferFrameInput {
   sunDir?: [number, number, number];
   sunColor?: [number, number, number];
   ambientColor?: [number, number, number];
+  skyColor?: [number, number, number];
+  groundColor?: [number, number, number];
+  iblStrength?: number;
+  envIntensity?: number;
+  vsm?: any;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
 }
@@ -43,11 +48,13 @@ interface VisBufferController {
   isSupported: () => boolean;
   prepare: (width: number, height: number) => boolean;
   uploadScene: (input: any) => boolean;
+  syncScene: (input: any) => any;
   render: (encoder: any, frame: VisBufferFrameInput) => boolean;
   colorView: () => any;
   depthView: () => any;
   visView: () => any;
   normalRoughnessView: () => any;
+  shadowMaskView: () => any;
   gpuScene: () => any;
   stats: () => Record<string, unknown>;
   dispose: () => void;
@@ -148,6 +155,10 @@ interface VisBufferController {
       "    sunColor: vec4f,",
       "    ambientColor: vec4f,",
       "    hzbSizes: array<vec4u, 12>,",
+      "    skyColor: vec4f,",
+      "    groundColor: vec4f,",
+      "    shadowParams: vec4f,",
+      "    shadowMatrix: mat4x4f,",
       "};",
       "struct GPUVertex { posX: f32, posY: f32, posZ: f32, octNormal: u32, uvHalf: u32, tangentSnorm: u32, colorRGBA: u32, materialId: u32 };",
       "struct GPUMeshletDesc { boundSphere: vec4f, conePacked: u32, vertexOffset: u32, indexOffset: u32, counts: u32, lodError: f32, parentError: f32, materialId: u32, level: u32 };",
@@ -210,6 +221,7 @@ interface VisBufferController {
       "@group(0) @binding(6) var depthTex: texture_depth_2d;",
       "@group(0) @binding(7) var outColor: texture_storage_2d<rgba16float, write>;",
       "@group(0) @binding(8) var outNormalRoughness: texture_storage_2d<rgba16float, write>;",
+      "@group(0) @binding(9) var shadowMaskTex: texture_2d<f32>;",
       "",
       "const VB_PI : f32 = 3.14159265359;",
       "",
@@ -284,6 +296,12 @@ interface VisBufferController {
       "fn vbHalfVector(N: vec3f, V: vec3f, L: vec3f) -> vec3f {",
       "    let vl = V + L; let len = length(vl); return select(N, vl / max(len, 1e-5), len > 1e-5);",
       "}",
+      "fn vbEnvIBL(R: vec3f, roughness: f32, sky: vec3f, ground: vec3f, sunDir: vec3f, sunCol: vec3f) -> vec3f {",
+      "    let h = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);",
+      "    let hemi = mix(ground, sky, smoothstep(0.15, 0.85, h));",
+      "    let sunGloss = pow(max(dot(normalize(R), normalize(sunDir)), 0.0), mix(64.0, 4.0, roughness)) * (1.0 - roughness * 0.7);",
+      "    return hemi + sunCol * sunGloss * 0.12;",
+      "}",
       "@compute @workgroup_size(8, 8, 1)",
       "fn shadeVisBuffer(@builtin(global_invocation_id) gid: vec3u) {",
       "    let dim = textureDimensions(visTex);",
@@ -291,7 +309,8 @@ interface VisBufferController {
       "    let px = vec2i(gid.xy);",
       "    let vis = textureLoad(visTex, px, 0);",
       "    if (vis.x == 0xffffffffu) {",
-      "        textureStore(outColor, px, vec4f(view.ambientColor.rgb * 0.35, 0.0));",
+      "        let skyBg = mix(view.groundColor.rgb, view.skyColor.rgb, 0.5) * view.ambientColor.rgb;",
+      "        textureStore(outColor, px, vec4f(skyBg * 0.35, 0.0));",
       "        textureStore(outNormalRoughness, px, vec4f(0.0, 1.0, 0.0, 1.0));",
       "        return;",
       "    }",
@@ -323,7 +342,17 @@ interface VisBufferController {
       "    let n0 = normalize((model * vec4f(decodeOctNormal(v0.octNormal), 0.0)).xyz);",
       "    let n1 = normalize((model * vec4f(decodeOctNormal(v1.octNormal), 0.0)).xyz);",
       "    let n2 = normalize((model * vec4f(decodeOctNormal(v2.octNormal), 0.0)).xyz);",
-      "    let N = normalize(n0 * bary.lambda.x + n1 * bary.lambda.y + n2 * bary.lambda.z);",
+      "    let Ngeom = normalize(n0 * bary.lambda.x + n1 * bary.lambda.y + n2 * bary.lambda.z);",
+      "    let t0 = decodeTangent(v0.tangentSnorm);",
+      "    let t1 = decodeTangent(v1.tangentSnorm);",
+      "    let t2 = decodeTangent(v2.tangentSnorm);",
+      "    let tRaw = (model * vec4f(t0.xyz * bary.lambda.x + t1.xyz * bary.lambda.y + t2.xyz * bary.lambda.z, 0.0)).xyz;",
+      "    let T = normalize(tRaw - Ngeom * dot(Ngeom, tRaw) + vec3f(1e-5, 0.0, 0.0));",
+      "    let B = cross(Ngeom, T) * select(-1.0, 1.0, t0.w >= 0.0);",
+      "    let N = Ngeom;",
+      "    let dNdx = n0 * bary.ddx.x + n1 * bary.ddx.y + n2 * bary.ddx.z;",
+      "    let dNdy = n0 * bary.ddy.x + n1 * bary.ddy.y + n2 * bary.ddy.z;",
+      "    let normalVariance = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.25);",
       "    let uv0 = unpack2x16float(v0.uvHalf);",
       "    let uv1 = unpack2x16float(v1.uvHalf);",
       "    let uv2 = unpack2x16float(v2.uvHalf);",
@@ -337,7 +366,7 @@ interface VisBufferController {
       "    let mat2 = bitcast<vec4f>(instancesMaterials[matBase + 2u]);",
       "    let baseColor = mat0.rgb;",
       "    let emissive = mat1.rgb;",
-      "    let roughness = clamp(mat1.w, 0.04, 1.0);",
+      "    let roughness = clamp(sqrt(mat1.w * mat1.w + normalVariance * 0.5), 0.04, 1.0);",
       "    let metallic = clamp(mat2.x, 0.0, 1.0);",
       "    let ior = max(mat2.y, 1.0);",
       "    let clearcoat = clamp(mat2.z, 0.0, 1.0);",
@@ -360,14 +389,65 @@ interface VisBufferController {
       "    let coatD = vbDGGX(NdotH, clearcoatRoughness);",
       "    let coatF = 0.04 + 0.96 * pow(1.0 - VdotH, 5.0);",
       "    let coatSpec = min(clearcoat * coatD * coatF * 0.25, 64.0);",
-      "    let mipHint = clamp(0.5 * log2(max(dot(duvdx, duvdx) + dot(duvdy, duvdy), 1e-8)), -2.0, 2.0) * 0.001;",
-      "    let direct = (diff + spec + vec3f(coatSpec)) * view.sunColor.rgb * NdotL;",
-      "    let ambient = baseColor * view.ambientColor.rgb * (0.5 + 0.5 * N.y);",
-      "    let hdr = direct + ambient + emissive + vec3f(max(mipHint, 0.0));",
+      "    let shadowDim = textureDimensions(shadowMaskTex);",
+      "    let shadowPx = min(px, vec2i(i32(shadowDim.x) - 1, i32(shadowDim.y) - 1));",
+      "    let shadowFactor = mix(1.0, textureLoad(shadowMaskTex, shadowPx, 0).r, clamp(view.shadowParams.y, 0.0, 1.0));",
+      "    let direct = (diff + spec + vec3f(coatSpec)) * view.sunColor.rgb * NdotL * shadowFactor;",
+      "    let R = reflect(-V, N);",
+      "    let iblStr = max(view.skyColor.w, 0.0);",
+      "    let envInt = max(view.groundColor.w, 0.0);",
+      "    let F_ibl = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);",
+      "    let kD_ibl = (vec3f(1.0) - F_ibl) * (1.0 - metallic);",
+      "    let irradiance = mix(view.groundColor.rgb, view.skyColor.rgb, N.y * 0.5 + 0.5) * view.ambientColor.rgb;",
+      "    let iblDiffuse = kD_ibl * baseColor * irradiance * iblStr;",
+      "    let envSpecCol = vbEnvIBL(R, roughness, view.skyColor.rgb, view.groundColor.rgb, L, view.sunColor.rgb);",
+      "    let envBRDF = (1.0 - roughness * 0.65);",
+      "    let iblSpecular = F_ibl * envSpecCol * envBRDF * envInt;",
+      "    let coatIBL = clearcoat * (0.04 + 0.96 * pow(1.0 - NdotV, 5.0)) * envSpecCol * (1.0 - clearcoatRoughness * 0.6) * envInt;",
+      "    let mipHint = clamp(0.5 * log2(max(dot(duvdx, duvdx) + dot(duvdy, duvdy), 1e-8)), -2.0, 2.0) * 0.0001;",
+      "    let tbnHint = (abs(B.x) + abs(uv.x)) * 0.0;",
+      "    let hdr = direct + iblDiffuse + iblSpecular + vec3f(coatIBL) + emissive + vec3f(max(mipHint, 0.0) + tbnHint);",
       "    textureStore(outColor, px, vec4f(hdr, 1.0));",
       "    textureStore(outNormalRoughness, px, vec4f(N * 0.5 + 0.5, roughness));",
       "}",
     ].join("\n");
+  }
+
+  function wgpuVisBufferVSMEvalCS(vsmTranslateSnippet: string): string {
+    return [
+      vsmTranslateSnippet,
+      "@group(0) @binding(0) var<uniform> vsm: VSMUniforms;",
+      "@group(0) @binding(1) var<storage, read> pageTable: array<u32>;",
+      "@group(0) @binding(2) var poolTex: texture_depth_2d;",
+      "@group(0) @binding(3) var poolSamp: sampler_comparison;",
+      "@group(0) @binding(4) var sceneDepth: texture_depth_2d;",
+      "@group(0) @binding(5) var outShadowMask: texture_storage_2d<rgba16float, write>;",
+      "",
+      "@compute @workgroup_size(8, 8, 1)",
+      "fn evalVSMShadowMask(@builtin(global_invocation_id) gid: vec3u) {",
+      "    let dim = textureDimensions(sceneDepth);",
+      "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
+      "    let px = vec2i(gid.xy);",
+      "    let depth = textureLoad(sceneDepth, px, 0);",
+      "    if (depth >= 0.99999 || vsm.dims.x == 0u) {",
+      "        textureStore(outShadowMask, px, vec4f(1.0, 1.0, 1.0, 1.0));",
+      "        return;",
+      "    }",
+      "    let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(dim.x), f32(dim.y));",
+      "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
+      "    let wp4 = vsm.invViewProj * ndc;",
+      "    let worldPos = wp4.xyz / max(abs(wp4.w), 1e-5);",
+      "    let shadow = vsmSampleShadow(&pageTable, poolTex, poolSamp, vsm, 0u, worldPos);",
+      "    textureStore(outShadowMask, px, vec4f(shadow, shadow, shadow, 1.0));",
+      "}",
+    ].join("\n");
+  }
+
+  const activeVisControllersByDevice = new WeakMap<object, VisBufferController>();
+  const allVisControllers = new Set<VisBufferController>();
+
+  function getVSMAPI(): any {
+    return typeof window !== "undefined" ? (window as any).__gosx_scene3d_vsm_wgpu_api : null;
   }
 
   function createVisBufferController(resources: any, opts?: VisBufferCreateOptions): VisBufferController {
@@ -384,6 +464,11 @@ interface VisBufferController {
     let rasterPipeline: any = null;
     let shadeLayout: any = null;
     let shadePipeline: any = null;
+    let vsmEvalLayout: any = null;
+    let vsmEvalPipeline: any = null;
+    let vsmCompSampler: any = null;
+    let fallbackShadowTex: any = null;
+    let fallbackShadowView: any = null;
 
     let visTex: any = null;
     let visViewObj: any = null;
@@ -393,12 +478,15 @@ interface VisBufferController {
     let colorViewObj: any = null;
     let normalRoughTex: any = null;
     let normalRoughViewObj: any = null;
+    let shadowMaskTex: any = null;
+    let shadowMaskViewObj: any = null;
     let curW = 0;
     let curH = 0;
 
     let renderedFrames = 0;
     let fallbackFrames = 0;
     let indirectCalls = 0;
+    let vsmShadowPasses = 0;
 
     function negotiate(): VisBufferNegotiation {
       negotiation = negotiateSupport(resolveDevice(), opts);
@@ -409,20 +497,22 @@ interface VisBufferController {
       return negotiate().supported;
     }
 
+    function destroyTex(t: any): void {
+      if (t && typeof t.destroy === "function") {
+        try {
+          t.destroy();
+        } catch (_e) {}
+      }
+    }
+
     function destroyTargets(): void {
-      const destroyTex = (t: any): void => {
-        if (t && typeof t.destroy === "function") {
-          try {
-            t.destroy();
-          } catch (_e) {}
-        }
-      };
       destroyTex(visTex);
       destroyTex(depthTex);
       destroyTex(colorTex);
       destroyTex(normalRoughTex);
-      visTex = depthTex = colorTex = normalRoughTex = null;
-      visViewObj = depthViewObj = colorViewObj = normalRoughViewObj = null;
+      destroyTex(shadowMaskTex);
+      visTex = depthTex = colorTex = normalRoughTex = shadowMaskTex = null;
+      visViewObj = depthViewObj = colorViewObj = normalRoughViewObj = shadowMaskViewObj = null;
       curW = curH = 0;
     }
 
@@ -464,9 +554,35 @@ interface VisBufferController {
         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
       });
       normalRoughViewObj = normalRoughTex.createView();
+
+      shadowMaskTex = device.createTexture({
+        label: labelPrefix + "shadow-mask",
+        size: { width: w, height: h, depthOrArrayLayers: 1 },
+        format: "rgba16float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      shadowMaskViewObj = shadowMaskTex.createView();
     }
 
     function ensurePipelines(device: any, neg: VisBufferNegotiation): void {
+      if (!fallbackShadowTex) {
+        fallbackShadowTex = device.createTexture({
+          label: labelPrefix + "shadow-fallback-1x1",
+          size: { width: 1, height: 1, depthOrArrayLayers: 1 },
+          format: "rgba8unorm",
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+        if (device.queue && typeof device.queue.writeTexture === "function") {
+          device.queue.writeTexture(
+            { texture: fallbackShadowTex },
+            new Uint8Array([255, 255, 255, 255]),
+            { bytesPerRow: 4, rowsPerImage: 1 },
+            { width: 1, height: 1, depthOrArrayLayers: 1 }
+          );
+        }
+        fallbackShadowView = fallbackShadowTex.createView();
+      }
+
       if (!rasterLayout) {
         // 3 storage buffers in vertex stage (<= 4 limit)
         rasterLayout = device.createBindGroupLayout({
@@ -506,6 +622,7 @@ interface VisBufferController {
             { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
             { binding: 7, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
             { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+            { binding: 9, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
           ],
         });
         const mod = device.createShaderModule({
@@ -518,6 +635,43 @@ interface VisBufferController {
           compute: { module: mod, entryPoint: "shadeVisBuffer" },
         });
       }
+    }
+
+    function ensureVSMEvalPipeline(device: any): boolean {
+      const vsmApi = getVSMAPI();
+      if (!vsmApi || !vsmApi.WGSL_VSM_TRANSLATE_WGSL) return false;
+      if (!vsmCompSampler && typeof device.createSampler === "function") {
+        vsmCompSampler = device.createSampler({
+          label: labelPrefix + "vsm-comp-sampler",
+          compare: "less-equal",
+          magFilter: "linear",
+          minFilter: "linear",
+        });
+      }
+      if (!vsmEvalLayout) {
+        // 1 storage buffer (pageTable) -> well within <= 4 limit
+        vsmEvalLayout = device.createBindGroupLayout({
+          label: labelPrefix + "vsm-eval-bgl",
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, sampler: { type: "comparison" } },
+            { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+            { binding: 5, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+          ],
+        });
+        const mod = device.createShaderModule({
+          label: labelPrefix + "vsm-eval-wgsl",
+          code: wgpuVisBufferVSMEvalCS(vsmApi.WGSL_VSM_TRANSLATE_WGSL),
+        });
+        vsmEvalPipeline = device.createComputePipeline({
+          label: labelPrefix + "vsm-eval-pipe",
+          layout: device.createPipelineLayout({ bindGroupLayouts: [vsmEvalLayout] }),
+          compute: { module: mod, entryPoint: "evalVSMShadowMask" },
+        });
+      }
+      return Boolean(vsmEvalPipeline && vsmCompSampler);
     }
 
     function prepare(width: number, height: number): boolean {
@@ -536,6 +690,13 @@ interface VisBufferController {
     function uploadScene(input: any): boolean {
       if (disposed || !gpuScene) return false;
       return gpuScene.uploadScene(input);
+    }
+
+    function syncScene(input: any): any {
+      if (disposed || !gpuScene) return { ok: false, geometryUploaded: false, instancesUploaded: false, materialsUploaded: false, bytesUploaded: 0 };
+      if (typeof gpuScene.syncScene === "function") return gpuScene.syncScene(input);
+      const ok = gpuScene.uploadScene(input);
+      return { ok, geometryUploaded: ok, instancesUploaded: ok, materialsUploaded: ok, bytesUploaded: 0 };
     }
 
     function render(encoder: any, frame: VisBufferFrameInput): boolean {
@@ -570,6 +731,15 @@ interface VisBufferController {
         ],
       });
 
+      const vsmBindings = frame.vsm && frame.vsm.vsmPageTableView ? frame.vsm : null;
+      const hasVSM = Boolean(
+        vsmBindings &&
+          vsmBindings.vsmPageTableView &&
+          vsmBindings.vsmPhysicalPoolView &&
+          vsmBindings.vsmUniformBuffer &&
+          shadowMaskViewObj
+      );
+
       const cullArgs = {
         viewProj: frame.viewProj,
         prevViewProj: frame.prevViewProj,
@@ -582,6 +752,12 @@ interface VisBufferController {
         sunDir: frame.sunDir,
         sunColor: frame.sunColor,
         ambientColor: frame.ambientColor,
+        skyColor: frame.skyColor,
+        groundColor: frame.groundColor,
+        iblStrength: frame.iblStrength,
+        envIntensity: frame.envIntensity,
+        hasVSM,
+        shadowStrength: hasVSM ? 1.0 : 0.0,
         inlineTiming: frame.inlineTiming,
       };
 
@@ -646,6 +822,33 @@ interface VisBufferController {
       }
       pass1.end();
 
+      // Optional VSM shadow mask pre-pass (1 storage buffer; keeps shadeVisBuffer at <= 4 SSBOs)
+      let activeShadowView = fallbackShadowView;
+      if (hasVSM && ensureVSMEvalPipeline(device)) {
+        const ptResource = vsmBindings.vsmPageTableView && vsmBindings.vsmPageTableView.buffer
+          ? vsmBindings.vsmPageTableView
+          : { buffer: vsmBindings.vsmPageTableBuffer || vsmBindings.vsmPageTableView };
+        const vsmBG = device.createBindGroup({
+          label: labelPrefix + "vsm-eval-bg",
+          layout: vsmEvalLayout,
+          entries: [
+            { binding: 0, resource: { buffer: vsmBindings.vsmUniformBuffer } },
+            { binding: 1, resource: ptResource },
+            { binding: 2, resource: vsmBindings.vsmPhysicalPoolView },
+            { binding: 3, resource: vsmCompSampler },
+            { binding: 4, resource: depthViewObj },
+            { binding: 5, resource: shadowMaskViewObj },
+          ],
+        });
+        const vsmPass = encoder.beginComputePass({ label: labelPrefix + "vsm-shadow" });
+        vsmPass.setPipeline(vsmEvalPipeline);
+        vsmPass.setBindGroup(0, vsmBG);
+        vsmPass.dispatchWorkgroups(Math.ceil(curW / 8), Math.ceil(curH / 8), 1);
+        vsmPass.end();
+        activeShadowView = shadowMaskViewObj;
+        vsmShadowPasses++;
+      }
+
       // Deferred Compute PBR Resolve (exact 4 storage buffers)
       const shadeBG = device.createBindGroup({
         label: labelPrefix + "shade-bg",
@@ -660,6 +863,7 @@ interface VisBufferController {
           { binding: 6, resource: depthViewObj },
           { binding: 7, resource: colorViewObj },
           { binding: 8, resource: normalRoughViewObj },
+          { binding: 9, resource: activeShadowView },
         ],
       });
       const shadeDesc: Record<string, unknown> = { label: labelPrefix + "deferred-pbr" };
@@ -674,16 +878,18 @@ interface VisBufferController {
       return true;
     }
 
-    return {
+    const ctrl: VisBufferController = {
       negotiate,
       isSupported,
       prepare,
       uploadScene,
+      syncScene,
       render,
       colorView: () => colorViewObj,
       depthView: () => depthViewObj,
       visView: () => visViewObj,
       normalRoughnessView: () => normalRoughViewObj,
+      shadowMaskView: () => shadowMaskViewObj,
       gpuScene: () => gpuScene,
       stats: () => ({
         mode: negotiation ? negotiation.mode : negotiate().mode,
@@ -692,6 +898,7 @@ interface VisBufferController {
         renderedFrames,
         fallbackFrames,
         indirectCalls,
+        vsmShadowPasses,
         width: curW,
         height: curH,
         gpuScene: gpuScene ? gpuScene.stats() : null,
@@ -700,9 +907,221 @@ interface VisBufferController {
         if (disposed) return;
         disposed = true;
         destroyTargets();
+        destroyTex(fallbackShadowTex);
+        fallbackShadowTex = fallbackShadowView = null;
+        vsmCompSampler = null;
+        rasterLayout = rasterPipeline = shadeLayout = shadePipeline = vsmEvalLayout = vsmEvalPipeline = null;
         if (gpuScene && typeof gpuScene.dispose === "function") gpuScene.dispose();
+        allVisControllers.delete(ctrl);
+        const dev = resolveDevice();
+        if (dev && typeof dev === "object" && activeVisControllersByDevice.get(dev) === ctrl) {
+          activeVisControllersByDevice.delete(dev);
+        }
       },
       isDisposed: () => disposed,
+    };
+
+    allVisControllers.add(ctrl);
+    const dev = resolveDevice();
+    if (dev && typeof dev === "object" && !activeVisControllersByDevice.has(dev)) {
+      activeVisControllersByDevice.set(dev, ctrl);
+    }
+    return ctrl;
+  }
+
+  function getVisController(device: any, opts?: VisBufferCreateOptions): VisBufferController | null {
+    if (!device || typeof device !== "object") return null;
+    let ctrl = activeVisControllersByDevice.get(device);
+    if (!ctrl || ctrl.isDisposed()) {
+      ctrl = createVisBufferController({ device }, opts);
+      activeVisControllersByDevice.set(device, ctrl);
+    }
+    return ctrl;
+  }
+
+  function disposeVisBuffer(device?: any): void {
+    if (device && typeof device === "object") {
+      const c = activeVisControllersByDevice.get(device);
+      if (c) {
+        c.dispose();
+        activeVisControllersByDevice.delete(device);
+      }
+      return;
+    }
+    for (const c of Array.from(allVisControllers)) {
+      c.dispose();
+    }
+    allVisControllers.clear();
+  }
+
+  function extractLightingFromCtx(ctx: any): {
+    sunDir: [number, number, number];
+    sunColor: [number, number, number];
+    ambientColor: [number, number, number];
+    skyColor: [number, number, number];
+    groundColor: [number, number, number];
+  } {
+    const env = (ctx && ctx.environment) || (ctx && ctx.bundle && ctx.bundle.environment) || {};
+    const lights: any[] = (ctx && ctx.lights) || (ctx && ctx.bundle && ctx.bundle.lights) || [];
+    let sunDir: [number, number, number] = ctx && ctx.sunDir ? ctx.sunDir : [0.5, 0.8, 0.3];
+    let sunColor: [number, number, number] = ctx && ctx.sunColor ? ctx.sunColor : [3.0, 2.85, 2.6];
+    for (let i = 0; i < lights.length; i++) {
+      const l = lights[i];
+      if (!l || String(l.kind || "").toLowerCase() !== "directional") continue;
+      if (typeof l.directionX === "number" || typeof l.directionY === "number") {
+        sunDir = [-Number(l.directionX || 0), -Number(l.directionY || -1), -Number(l.directionZ || 0)];
+      } else if (Array.isArray(l.direction)) {
+        sunDir = [-Number(l.direction[0] || 0), -Number(l.direction[1] || -1), -Number(l.direction[2] || 0)];
+      }
+      if (Array.isArray(l.color)) {
+        const inten = typeof l.intensity === "number" ? l.intensity : 1;
+        sunColor = [Number(l.color[0] || 1) * inten, Number(l.color[1] || 1) * inten, Number(l.color[2] || 1) * inten];
+      }
+      break;
+    }
+    const ambientColor: [number, number, number] =
+      (ctx && ctx.ambientColor) ||
+      (env && Array.isArray(env.ambientColor) ? env.ambientColor : [0.18, 0.22, 0.28]);
+    const skyColor: [number, number, number] =
+      (ctx && ctx.skyColor) ||
+      (env && env.sky && Array.isArray(env.sky.zenithColor) ? env.sky.zenithColor : [0.42, 0.62, 0.92]);
+    const groundColor: [number, number, number] =
+      (ctx && ctx.groundColor) ||
+      (env && env.sky && Array.isArray(env.sky.groundColor) ? env.sky.groundColor : [0.14, 0.12, 0.10]);
+    return { sunDir, sunColor, ambientColor, skyColor, groundColor };
+  }
+
+  function renderVisBufferFrame(ctx: any): Record<string, unknown> {
+    const emptyFallback: {
+      alpha: any[];
+      additive: any[];
+      selena: any[];
+      nonIndexed: any[];
+      all: any[];
+      hasFallback: boolean;
+      opaqueVisCount: number;
+    } = {
+      alpha: [],
+      additive: [],
+      selena: [],
+      nonIndexed: [],
+      all: [],
+      hasFallback: false,
+      opaqueVisCount: 0,
+    };
+    if (!ctx) {
+      return { ok: false, rendered: false, mode: "forward-fallback", reason: "missing-context", fallbackDraws: emptyFallback };
+    }
+    const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
+    const gpuSceneApi = getGPUSceneAPI();
+    const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"
+      ? gpuSceneApi.extractSceneForVisBuffer(ctx)
+      : { uploadInput: ctx.uploadInput || null, fallbackDraws: emptyFallback, geometryHash: "none" };
+
+    const neg = negotiateSupport(device, ctx.options);
+    if (!neg.supported) {
+      return {
+        ok: false,
+        rendered: false,
+        mode: "forward-fallback",
+        reason: neg.reason,
+        fallbackDraws: extracted.fallbackDraws,
+        colorView: null,
+        depthView: null,
+        visView: null,
+        normalRoughnessView: null,
+        shadowMaskView: null,
+        controller: null,
+      };
+    }
+
+    const encoder = ctx.encoder;
+    if (!encoder) {
+      return {
+        ok: false,
+        rendered: false,
+        mode: "forward-fallback",
+        reason: "missing-encoder",
+        fallbackDraws: extracted.fallbackDraws,
+      };
+    }
+
+    if (!extracted.uploadInput || extracted.fallbackDraws.opaqueVisCount === 0) {
+      return {
+        ok: true,
+        rendered: false,
+        mode: "visbuffer",
+        reason: "no-visbuffer-draws",
+        fallbackDraws: extracted.fallbackDraws,
+        colorView: null,
+        depthView: null,
+        visView: null,
+        normalRoughnessView: null,
+        shadowMaskView: null,
+        controller: null,
+      };
+    }
+
+    const ctrl = ctx.controller || getVisController(device, ctx.options);
+    if (!ctrl) {
+      return {
+        ok: false,
+        rendered: false,
+        mode: "forward-fallback",
+        reason: "missing-controller",
+        fallbackDraws: extracted.fallbackDraws,
+      };
+    }
+
+    const syncStats = ctrl.syncScene(extracted.uploadInput);
+    const width = Math.max(1, (ctx.width || ctx.scaledW || ctx.viewportWidth || 1280) | 0);
+    const height = Math.max(1, (ctx.height || ctx.scaledH || ctx.viewportHeight || 720) | 0);
+    const cam = ctx.camera || {};
+    const eye: [number, number, number] = ctx.eye || [
+      Number(cam.x || 0),
+      Number(cam.y || 0),
+      Number(cam.z !== undefined ? cam.z : 5),
+    ];
+    const viewProj = ctx.viewProj || ctx.viewProjection || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const lighting = extractLightingFromCtx(ctx);
+    const vsmApi = getVSMAPI();
+    const vsmBindings = ctx.vsm || (vsmApi && typeof vsmApi.getBindings === "function" ? vsmApi.getBindings(device) : null);
+
+    const rendered = ctrl.render(encoder, {
+      width,
+      height,
+      viewProj,
+      prevViewProj: ctx.prevViewProj,
+      eye,
+      maxDistance: ctx.maxDistance,
+      lodErrorThreshold: ctx.lodErrorThreshold,
+      minScreenExtentPx: ctx.minScreenExtentPx,
+      sunDir: lighting.sunDir,
+      sunColor: lighting.sunColor,
+      ambientColor: lighting.ambientColor,
+      skyColor: lighting.skyColor,
+      groundColor: lighting.groundColor,
+      iblStrength: ctx.iblStrength,
+      envIntensity: ctx.envIntensity,
+      vsm: vsmBindings,
+      inlineTiming: Boolean(ctx.inlineTiming),
+      timestampWrites: ctx.timestampWrites,
+    });
+
+    return {
+      ok: rendered,
+      rendered,
+      mode: rendered ? "visbuffer" : "forward-fallback",
+      reason: rendered ? "ok" : "render-skipped",
+      colorView: ctrl.colorView(),
+      depthView: ctrl.depthView(),
+      visView: ctrl.visView(),
+      normalRoughnessView: ctrl.normalRoughnessView(),
+      shadowMaskView: ctrl.shadowMaskView(),
+      fallbackDraws: extracted.fallbackDraws,
+      syncStats,
+      stats: ctrl.stats(),
+      controller: ctrl,
     };
   }
 
@@ -712,6 +1131,10 @@ interface VisBufferController {
     negotiateSupport,
     wgpuVisBufferRasterWGSL,
     wgpuVisBufferShadeCS,
+    wgpuVisBufferVSMEvalCS,
     createVisBufferController,
+    getController: getVisController,
+    renderVisBufferFrame,
+    dispose: disposeVisBuffer,
   };
 })();

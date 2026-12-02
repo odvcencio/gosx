@@ -47,6 +47,16 @@ interface VSMCreateOptions {
   labelPrefix?: string;
 }
 
+interface VSMBindings {
+  vsmPageTableView: { buffer: any; offset: number; size: number } | null;
+  vsmPageTableBuffer: any;
+  vsmPhysicalPoolView: any;
+  vsmPhysicalPoolTexture: any;
+  vsmUniformBuffer: any;
+  vsmComparisonSampler: any;
+  wgslSnippet: string;
+}
+
 interface VSMController {
   prepare: () => boolean;
   allocator: () => any;
@@ -73,6 +83,8 @@ interface VSMController {
     dirty: boolean;
     staticCached: boolean;
   };
+  writeFrameUniforms: (invViewProj: ArrayLike<number>, lights: VSMVirtualLight[]) => void;
+  getBindings: () => VSMBindings;
   pageTableBuffer: () => any;
   physicalPoolView: () => any;
   uniformBuffer: () => any;
@@ -465,14 +477,24 @@ interface VSMController {
   const WGSL_VSM_RASTER_WGSL = [
     "struct VSMTileUniform {",
     "    lightViewProj: mat4x4f,",
-    "    tileRect: vec4f,", // x: minX, y: minY, z: scaleX, w: scaleY
+    "    tileRect: vec4f,", // x: minU, y: minV, z: scaleU, w: scaleV
     "};",
     "@group(0) @binding(0) var<uniform> tile: VSMTileUniform;",
     "@vertex fn vertexMain(@location(0) position: vec3f) -> @builtin(position) vec4f {",
     "    let clip = tile.lightViewProj * vec4f(position, 1.0);",
-    "    return clip;",
+    "    let invW = 1.0 / max(abs(clip.w), 1e-5);",
+    "    let ndcX = clip.x * invW;",
+    "    let ndcY = clip.y * invW;",
+    "    let u = ndcX * 0.5 + 0.5;",
+    "    let v = 0.5 - ndcY * 0.5;",
+    "    let tx = ((u - tile.tileRect.x) / max(tile.tileRect.z, 1e-5)) * 2.0 - 1.0;",
+    "    let ty = 1.0 - ((v - tile.tileRect.y) / max(tile.tileRect.w, 1e-5)) * 2.0;",
+    "    return vec4f(tx * clip.w, ty * clip.w, clip.z, clip.w);",
     "}",
   ].join("\n");
+
+  const activeVSMByDevice = new WeakMap<object, { controller: VSMController; staticHash: string; lightHashes: Map<number, string>; frameSeq: number }>();
+  const allVSMControllers = new Set<VSMController>();
 
   function createVSMController(resources: any, opts?: VSMCreateOptions): VSMController {
     const resolveDevice = (): any =>
@@ -486,15 +508,32 @@ interface VSMController {
     let disposed = false;
     let poolTex: any = null;
     let poolView: any = null;
+    let compSampler: any = null;
     let pageTableBuf: any = null;
     let requestMaskBuf: any = null;
+    let requestMaskBytes = 64;
     let uniformBuf: any = null;
     let tileUniformBuf: any = null;
+    let tileUniformPoolCapacity = 0;
     let markLayout: any = null;
     let markPipeline: any = null;
     let rasterLayout: any = null;
     let rasterPipeline: any = null;
     let dirtyTilesRendered = 0;
+    let markPassesRun = 0;
+    let cachedFramesSkipped = 0;
+
+    function ensureTileUniformPool(device: any, tileCount: number): void {
+      const neededSlots = Math.max(1, tileCount);
+      if (tileUniformBuf && tileUniformPoolCapacity >= neededSlots) return;
+      if (tileUniformBuf && typeof tileUniformBuf.destroy === "function") tileUniformBuf.destroy();
+      tileUniformPoolCapacity = Math.max(16, neededSlots);
+      tileUniformBuf = device.createBuffer({
+        label: labelPrefix + "tile-uniform",
+        size: tileUniformPoolCapacity * 256,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+    }
 
     function prepare(): boolean {
       if (disposed) return false;
@@ -510,6 +549,14 @@ interface VSMController {
         });
         poolView = poolTex.createView();
       }
+      if (!compSampler && typeof device.createSampler === "function") {
+        compSampler = device.createSampler({
+          label: labelPrefix + "comp-sampler",
+          compare: "less-equal",
+          magFilter: "linear",
+          minFilter: "linear",
+        });
+      }
       const tableBytes = maxLights * virtualPagesPerAxis * virtualPagesPerAxis * 4;
       if (!pageTableBuf) {
         pageTableBuf = device.createBuffer({
@@ -519,9 +566,10 @@ interface VSMController {
         });
       }
       if (!requestMaskBuf) {
+        requestMaskBytes = Math.max(64, Math.ceil(tableBytes / 32));
         requestMaskBuf = device.createBuffer({
           label: labelPrefix + "request-mask",
-          size: Math.max(64, Math.ceil(tableBytes / 32)),
+          size: requestMaskBytes,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
         });
       }
@@ -533,13 +581,7 @@ interface VSMController {
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
       }
-      if (!tileUniformBuf) {
-        tileUniformBuf = device.createBuffer({
-          label: labelPrefix + "tile-uniform",
-          size: 80,
-          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        });
-      }
+      ensureTileUniformPool(device, 16);
 
       if (!markLayout && typeof device.createComputePipeline === "function") {
         markLayout = device.createBindGroupLayout({
@@ -622,6 +664,11 @@ interface VSMController {
       if (!prepare() || !markPipeline) return false;
       const device = resolveDevice();
       writeUniforms(invViewProj, lights);
+      if (typeof encoder.clearBuffer === "function") {
+        encoder.clearBuffer(requestMaskBuf, 0, requestMaskBytes);
+      } else {
+        device.queue.writeBuffer(requestMaskBuf, 0, new Uint8Array(requestMaskBytes));
+      }
       void inlineTiming;
       const bg = device.createBindGroup({
         label: labelPrefix + "mark-bg",
@@ -637,6 +684,7 @@ interface VSMController {
       pass.setBindGroup(0, bg);
       pass.dispatchWorkgroups(Math.ceil(Math.max(1, width) / 8), Math.ceil(Math.max(1, height) / 8), 1);
       pass.end();
+      markPassesRun++;
       return true;
     }
 
@@ -675,9 +723,14 @@ interface VSMController {
       lights: VSMVirtualLight[],
       drawTileCasters?: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight) => void
     ): number {
-      if (disposed || !encoder || !dirtyPages.length) return 0;
+      if (disposed || !encoder) return 0;
+      if (!dirtyPages.length) {
+        cachedFramesSkipped++;
+        return 0;
+      }
       if (!prepare() || !poolView) return 0;
       const device = resolveDevice();
+      ensureTileUniformPool(device, dirtyPages.length);
       const lightById = new Map<number, VSMVirtualLight>();
       for (let i = 0; i < lights.length; i++) lightById.set(lights[i]!.lightId, lights[i]!);
 
@@ -708,15 +761,16 @@ interface VSMController {
         tileData[17] = slot.vy / virtualPagesPerAxis;
         tileData[18] = 1 / virtualPagesPerAxis;
         tileData[19] = 1 / virtualPagesPerAxis;
-        device.queue.writeBuffer(tileUniformBuf, 0, tileData);
+        const tileByteOffset = i * 256;
+        device.queue.writeBuffer(tileUniformBuf, tileByteOffset, tileData);
 
         if (rasterLayout) {
           pass.setBindGroup(
             0,
             device.createBindGroup({
-              label: labelPrefix + "tile-bg",
+              label: labelPrefix + "tile-bg-" + i,
               layout: rasterLayout,
-              entries: [{ binding: 0, resource: { buffer: tileUniformBuf } }],
+              entries: [{ binding: 0, resource: { buffer: tileUniformBuf, offset: tileByteOffset, size: 80 } }],
             })
           );
         }
@@ -733,7 +787,19 @@ interface VSMController {
       return renderedIndices.length;
     }
 
-    return {
+    function getBindings(): VSMBindings {
+      return {
+        vsmPageTableView: pageTableBuf ? { buffer: pageTableBuf, offset: 0, size: pageTableBuf.size || 0 } : null,
+        vsmPageTableBuffer: pageTableBuf,
+        vsmPhysicalPoolView: poolView,
+        vsmPhysicalPoolTexture: poolTex,
+        vsmUniformBuffer: uniformBuf,
+        vsmComparisonSampler: compSampler,
+        wgslSnippet: WGSL_VSM_TRANSLATE_WGSL,
+      };
+    }
+
+    const ctrl: VSMController = {
       prepare,
       allocator: () => alloc,
       markPages,
@@ -741,12 +807,16 @@ interface VSMController {
       renderDirtyPages,
       translateVirtualToPhysical: (lightId: number, virtualU: number, virtualV: number, mip = 0) =>
         alloc.translate(lightId, virtualU, virtualV, mip),
+      writeFrameUniforms: writeUniforms,
+      getBindings,
       pageTableBuffer: () => pageTableBuf,
       physicalPoolView: () => poolView,
       uniformBuffer: () => uniformBuf,
       stats: () => ({
         ...alloc.stats(),
         dirtyTilesRendered,
+        markPassesRun,
+        cachedFramesSkipped,
       }),
       dispose: () => {
         if (disposed) return;
@@ -756,10 +826,280 @@ interface VSMController {
         if (requestMaskBuf && typeof requestMaskBuf.destroy === "function") requestMaskBuf.destroy();
         if (uniformBuf && typeof uniformBuf.destroy === "function") uniformBuf.destroy();
         if (tileUniformBuf && typeof tileUniformBuf.destroy === "function") tileUniformBuf.destroy();
-        poolTex = poolView = pageTableBuf = requestMaskBuf = uniformBuf = tileUniformBuf = null;
+        poolTex = poolView = compSampler = pageTableBuf = requestMaskBuf = uniformBuf = tileUniformBuf = null;
+        markLayout = markPipeline = rasterLayout = rasterPipeline = null;
         alloc.clear();
+        allVSMControllers.delete(ctrl);
+        const dev = resolveDevice();
+        if (dev && typeof dev === "object") {
+          const entry = activeVSMByDevice.get(dev);
+          if (entry && entry.controller === ctrl) activeVSMByDevice.delete(dev);
+        }
       },
       isDisposed: () => disposed,
+    };
+
+    allVSMControllers.add(ctrl);
+    return ctrl;
+  }
+
+  function invertMat4VSM(m: ArrayLike<number>): Float32Array {
+    const out = new Float32Array(16);
+    const a00 = m[0] || 0, a01 = m[1] || 0, a02 = m[2] || 0, a03 = m[3] || 0;
+    const a10 = m[4] || 0, a11 = m[5] || 0, a12 = m[6] || 0, a13 = m[7] || 0;
+    const a20 = m[8] || 0, a21 = m[9] || 0, a22 = m[10] || 0, a23 = m[11] || 0;
+    const a30 = m[12] || 0, a31 = m[13] || 0, a32 = m[14] || 0, a33 = m[15] || 0;
+    const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+    const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+    const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+    const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    if (Math.abs(det) < 1e-12) {
+      out[0] = out[5] = out[10] = out[15] = 1;
+      return out;
+    }
+    det = 1.0 / det;
+    out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+    out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+    out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+    out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+    out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+    out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+    out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+    out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+    out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+    out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+    out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+    out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+    out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+    out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+    out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+    out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+    return out;
+  }
+
+  function buildDefaultOrthoLightViewProj(dir: [number, number, number], range = 50): Float32Array {
+    let fx = dir[0], fy = dir[1], fz = dir[2];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let ux = 0, uy = 1, uz = 0;
+    if (Math.abs(fy) > 0.99) { uy = 0; uz = 1; }
+    let rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; ry /= rl; rz /= rl;
+    ux = ry * fz - rz * fy; uy = rz * fx - rx * fz; uz = rx * fy - ry * fx;
+    const eye = [-fx * range, -fy * range, -fz * range];
+    const s = 1 / range;
+    const zScale = 1 / (range * 2);
+    return new Float32Array([
+      rx * s, ux * s, -fx * zScale, 0,
+      ry * s, uy * s, -fy * zScale, 0,
+      rz * s, uz * s, -fz * zScale, 0,
+      -(rx * eye[0]! + ry * eye[1]! + rz * eye[2]!) * s,
+      -(ux * eye[0]! + uy * eye[1]! + uz * eye[2]!) * s,
+      (fx * eye[0]! + fy * eye[1]! + fz * eye[2]!) * zScale + 0.5,
+      1,
+    ]);
+  }
+
+  function hashLightDef(l: VSMVirtualLight): string {
+    let h = (l.lightId * 73856093) ^ ((l.mipLevel || 0) * 19349663);
+    for (let i = 0; i < 16; i++) {
+      h = Math.imul(h ^ Math.round(((l.viewProj[i] as number) || 0) * 10000), 0x01000193) >>> 0;
+    }
+    return l.lightId + ":" + (l.kind || "directional") + ":" + (l.splitFar || 100) + ":" + h.toString(16);
+  }
+
+  function normalizeVSMLights(rawLights: any[]): VSMVirtualLight[] {
+    if (!Array.isArray(rawLights) || rawLights.length === 0) {
+      return [{
+        lightId: 0,
+        kind: "directional",
+        mipLevel: 0,
+        viewProj: buildDefaultOrthoLightViewProj([0.4, -0.8, 0.3], 50),
+        bias: 0.001,
+        softness: 1.0,
+        splitFar: 100.0,
+      }];
+    }
+    const out: VSMVirtualLight[] = [];
+    for (let i = 0; i < rawLights.length && out.length < VSM_MAX_LIGHTS; i++) {
+      const l = rawLights[i];
+      if (!l || typeof l !== "object") continue;
+      const lightId = typeof l.lightId === "number" ? l.lightId : out.length;
+      const kind = (l.kind || "directional").toLowerCase() as "directional" | "spot" | "point";
+      let vp: ArrayLike<number> | null = l.viewProj || l.lightMatrix || null;
+      if (!vp) {
+        const dx = typeof l.directionX === "number" ? l.directionX : (Array.isArray(l.direction) ? Number(l.direction[0] || 0) : 0.4);
+        const dy = typeof l.directionY === "number" ? l.directionY : (Array.isArray(l.direction) ? Number(l.direction[1] || -1) : -0.8);
+        const dz = typeof l.directionZ === "number" ? l.directionZ : (Array.isArray(l.direction) ? Number(l.direction[2] || 0) : 0.3);
+        vp = buildDefaultOrthoLightViewProj([dx, dy, dz], Number(l.range || 50));
+      }
+      out.push({
+        lightId,
+        kind: kind === "spot" || kind === "point" ? kind : "directional",
+        mipLevel: l.mipLevel || 0,
+        viewProj: vp,
+        bias: l.bias,
+        softness: l.softness,
+        splitFar: l.splitFar,
+      });
+    }
+    return out;
+  }
+
+  function computeStaticGeoHash(ctx: any): string {
+    if (ctx.staticGeometryHash !== undefined) return String(ctx.staticGeometryHash);
+    if (ctx.geometryHash !== undefined) return String(ctx.geometryHash);
+    const b = ctx.bundle || ctx.scene || ctx;
+    if (b && b.worldMeshPositions) {
+      return "mesh:" + b.worldMeshPositions.length + ":" + (Array.isArray(b.meshObjects) ? b.meshObjects.length : 0);
+    }
+    if (b && Array.isArray(b.meshes)) {
+      return "meshes:" + b.meshes.length + ":" + b.meshes.map((m: any) => (m && m.positions ? m.positions.length : 0)).join(",");
+    }
+    return "static-default";
+  }
+
+  function getVSMState(device: any, opts?: VSMCreateOptions) {
+    if (!device || typeof device !== "object") return null;
+    let state = activeVSMByDevice.get(device);
+    if (!state || state.controller.isDisposed()) {
+      state = {
+        controller: createVSMController({ device }, opts),
+        staticHash: "",
+        lightHashes: new Map<number, string>(),
+        frameSeq: 0,
+      };
+      activeVSMByDevice.set(device, state);
+    }
+    return state;
+  }
+
+  function getBindings(device?: any): VSMBindings | null {
+    if (device && typeof device === "object") {
+      const state = activeVSMByDevice.get(device);
+      if (state && !state.controller.isDisposed()) return state.controller.getBindings();
+    }
+    for (const c of allVSMControllers) {
+      if (!c.isDisposed()) return c.getBindings();
+    }
+    return null;
+  }
+
+  function disposeVSM(device?: any): void {
+    if (device && typeof device === "object") {
+      const state = activeVSMByDevice.get(device);
+      if (state) {
+        state.controller.dispose();
+        activeVSMByDevice.delete(device);
+      }
+      return;
+    }
+    for (const c of Array.from(allVSMControllers)) {
+      c.dispose();
+    }
+    allVSMControllers.clear();
+  }
+
+  function renderVSMFrame(ctx: any): Record<string, unknown> {
+    if (!ctx) return { ok: false, reason: "missing-context", dirtyPagesRendered: 0, skippedCachedRender: false };
+    const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
+    if (!device) return { ok: false, reason: "missing-device", dirtyPagesRendered: 0, skippedCachedRender: false };
+    const encoder = ctx.encoder;
+    if (!encoder) return { ok: false, reason: "missing-encoder", dirtyPagesRendered: 0, skippedCachedRender: false };
+
+    const state = getVSMState(device, ctx.options);
+    if (!state) return { ok: false, reason: "missing-controller", dirtyPagesRendered: 0, skippedCachedRender: false };
+    const ctrl = state.controller;
+    ctrl.prepare();
+    state.frameSeq++;
+
+    const rawLights = ctx.lights || (ctx.bundle && ctx.bundle.lights) || [];
+    const lights = normalizeVSMLights(rawLights);
+    const width = Math.max(1, (ctx.width || ctx.scaledW || ctx.viewportWidth || 1280) | 0);
+    const height = Math.max(1, (ctx.height || ctx.scaledH || ctx.viewportHeight || 720) | 0);
+    const invViewProj =
+      ctx.invViewProj ||
+      (ctx.viewProj ? invertMat4VSM(ctx.viewProj) : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+    const depthView = ctx.depthView || null;
+    let markPagesDispatched = false;
+    if (depthView) {
+      markPagesDispatched = ctrl.markPages(encoder, depthView, invViewProj, lights, width, height, Boolean(ctx.inlineTiming));
+    } else {
+      ctrl.writeFrameUniforms(invViewProj, lights);
+    }
+
+    // Static geometry hash & per-light hash invalidation
+    const staticHash = computeStaticGeoHash(ctx);
+    const alloc = ctrl.allocator();
+    let hashInvalidatedCount = 0;
+
+    if (state.staticHash !== "" && state.staticHash !== staticHash) {
+      if (Array.isArray(ctx.invalidatedAABBs) && ctx.invalidatedAABBs.length > 0) {
+        for (let i = 0; i < ctx.invalidatedAABBs.length; i++) {
+          hashInvalidatedCount += alloc.invalidateAABB(ctx.invalidatedAABBs[i]!, lights);
+        }
+      } else {
+        for (let i = 0; i < lights.length; i++) {
+          hashInvalidatedCount += alloc.invalidateLight(lights[i]!.lightId);
+        }
+      }
+    }
+    state.staticHash = staticHash;
+
+    for (let i = 0; i < lights.length; i++) {
+      const l = lights[i]!;
+      const lh = hashLightDef(l);
+      const prevLh = state.lightHashes.get(l.lightId);
+      if (prevLh !== undefined && prevLh !== lh) {
+        hashInvalidatedCount += alloc.invalidateLight(l.lightId);
+      }
+      state.lightHashes.set(l.lightId, lh);
+    }
+
+    // Derive visible virtual page requests if caller didn't pass explicit requests
+    let requests: VSMPageRequest[] = Array.isArray(ctx.requests) ? ctx.requests : [];
+    if (requests.length === 0) {
+      const st = alloc.stats();
+      const vAxis = st.virtualPagesPerAxis || VSM_VIRTUAL_PAGES_PER_AXIS;
+      const mid = Math.floor(vAxis / 2);
+      const autoReqs: VSMPageRequest[] = [];
+      for (let i = 0; i < lights.length && i < 4; i++) {
+        const lid = lights[i]!.lightId;
+        const mip = lights[i]!.mipLevel || 0;
+        for (let dy = -1; dy <= 0; dy++) {
+          for (let dx = -1; dx <= 0; dx++) {
+            autoReqs.push({ lightId: lid, mip, vx: Math.max(0, mid + dx), vy: Math.max(0, mid + dy) });
+          }
+        }
+      }
+      requests = autoReqs;
+    }
+
+    const movedAABBs: VSMAABB[] = Array.isArray(ctx.movedAABBs)
+      ? ctx.movedAABBs
+      : (Array.isArray(ctx.dynamicAABBs) ? ctx.dynamicAABBs : []);
+    const frameNumber = typeof ctx.frameNumber === "number" ? ctx.frameNumber : state.frameSeq;
+    const allocRes = ctrl.allocateAndInvalidate(requests, movedAABBs, lights, frameNumber);
+
+    const drawCasters = ctx.drawTileCasters || ctx.drawCasters;
+    const dirtyPagesRendered = ctrl.renderDirtyPages(encoder, allocRes.dirtyPages, lights, drawCasters);
+    const skippedCachedRender = allocRes.dirtyPages.length === 0;
+
+    return {
+      ok: true,
+      controller: ctrl,
+      markPagesDispatched,
+      dirtyPagesRendered,
+      skippedCachedRender,
+      cacheHits: allocRes.cacheHits,
+      allocations: allocRes.allocations,
+      evictions: allocRes.evictions,
+      invalidatedCount: allocRes.invalidatedCount + hashInvalidatedCount,
+      bindings: ctrl.getBindings(),
+      stats: ctrl.stats(),
     };
   }
 
@@ -772,9 +1112,14 @@ interface VSMController {
     PAGE_DIRTY_BIT,
     PAGE_STATIC_CACHED_BIT,
     WGSL_VSM_TRANSLATE_WGSL,
+    WGSL_VSM_SAMPLE_SNIPPET: WGSL_VSM_TRANSLATE_WGSL,
     WGSL_VSM_MARK_PAGES_CS,
     WGSL_VSM_RASTER_WGSL,
     createVSMPageAllocator,
     createVSMController,
+    getController: (device: any, opts?: VSMCreateOptions) => getVSMState(device, opts)?.controller || null,
+    getBindings,
+    renderVSMFrame,
+    dispose: disposeVSM,
   };
 })();
