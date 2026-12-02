@@ -82,6 +82,7 @@ type ExecutionReport struct {
 	Results       []ActionResult `json:"results,omitempty"`
 	Warnings      []string       `json:"warnings,omitempty"`
 	Totals        ExecuteTotals  `json:"totals"`
+	DAG           *DAGReport     `json:"dag,omitempty"`
 }
 
 // ExecuteTotals summarizes an execution run.
@@ -202,6 +203,14 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 		updated := cloneAsset(asset)
 		executedActions := map[string]bool{}
 		var built []Variant
+
+		dag := NewBuildDAG()
+		type actionStep struct {
+			idx  int
+			exec executor
+		}
+		byAction := map[string]string{}
+		var steps []actionStep
 		for i, action := range updated.Actions {
 			exec, ok := executorFor(action.Name, updated.Kind)
 			if !ok {
@@ -213,43 +222,83 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 			if action.Status == StatusExecuted {
 				continue
 			}
-			actionStart := time.Now()
-			outcome, err, cacheHit := runCachedAction(ctx, updated, exec)
-			elapsed := time.Since(actionStart)
-			result := ActionResult{
-				Path:       updated.Path,
-				Action:     action.Name,
-				DurationMS: elapsed.Milliseconds(),
-				Metrics:    outcome.metrics,
-			}
-			switch {
-			case err != nil:
-				result.Status = StatusFailed
-				result.Reason = err.Error()
-				updated.Actions[i].Status = StatusFailed
-				updated.Actions[i].Reason = err.Error()
-				execReport.Totals.Failed++
-			case outcome.skipReason != "":
-				result.Status = StatusSkipped
-				result.Reason = outcome.skipReason
-				execReport.Totals.Skipped++
-			default:
-				result.Status = StatusExecuted
-				result.Outputs = outcome.outputs
-				updated.Actions[i].Status = StatusExecuted
-				executedActions[action.Name] = true
-				built = append(built, outcome.outputs...)
-				execReport.Totals.Executed++
-				if cacheHit {
-					execReport.Totals.Cached++
-				}
-				for _, output := range outcome.outputs {
-					result.OutputBytes += output.Bytes
-					execReport.Totals.OutputBytes += output.Bytes
-					execReport.Totals.OutputFiles++
+			nodeID := updated.Path + "#" + action.Name
+			byAction[action.Name] = nodeID
+			steps = append(steps, actionStep{idx: i, exec: exec})
+		}
+		for _, st := range steps {
+			step := st
+			nodeID := byAction[step.exec.action]
+			var deps []string
+			for _, depAction := range actionDAGDependencies(step.exec.action) {
+				if depID, ok := byAction[depAction]; ok {
+					deps = append(deps, depID)
 				}
 			}
-			execReport.Results = append(execReport.Results, result)
+			if err := dag.Add(DAGNode{
+				ID:     nodeID,
+				Kind:   "action:" + step.exec.action,
+				Deps:   deps,
+				OutDir: ctx.outputDir,
+				Run: func(_ *DAGRunContext) (DAGOutput, error) {
+					actionStart := time.Now()
+					outcome, err, cacheHit := runCachedAction(ctx, updated, step.exec)
+					elapsed := time.Since(actionStart)
+					result := ActionResult{
+						Path:       updated.Path,
+						Action:     step.exec.action,
+						DurationMS: elapsed.Milliseconds(),
+						Metrics:    outcome.metrics,
+					}
+					switch {
+					case err != nil:
+						result.Status = StatusFailed
+						result.Reason = err.Error()
+						updated.Actions[step.idx].Status = StatusFailed
+						updated.Actions[step.idx].Reason = err.Error()
+						execReport.Totals.Failed++
+					case outcome.skipReason != "":
+						result.Status = StatusSkipped
+						result.Reason = outcome.skipReason
+						execReport.Totals.Skipped++
+					default:
+						result.Status = StatusExecuted
+						result.Outputs = outcome.outputs
+						updated.Actions[step.idx].Status = StatusExecuted
+						executedActions[step.exec.action] = true
+						built = append(built, outcome.outputs...)
+						execReport.Totals.Executed++
+						if cacheHit {
+							execReport.Totals.Cached++
+						}
+						for _, output := range outcome.outputs {
+							result.OutputBytes += output.Bytes
+							execReport.Totals.OutputBytes += output.Bytes
+							execReport.Totals.OutputFiles++
+						}
+					}
+					execReport.Results = append(execReport.Results, result)
+					return DAGOutput{Outputs: outcome.outputs, Metrics: outcome.metrics, SkipReason: outcome.skipReason}, nil
+				},
+			}); err != nil {
+				return out, execReport, err
+			}
+		}
+		dagRep, err := dag.executeWithCache(nil)
+		if err != nil {
+			return out, execReport, err
+		}
+		if len(dagRep.Order) > 0 {
+			if execReport.DAG == nil {
+				execReport.DAG = &DAGReport{Results: map[string]DAGNodeResult{}}
+			}
+			execReport.DAG.Order = append(execReport.DAG.Order, dagRep.Order...)
+			for k, v := range dagRep.Results {
+				execReport.DAG.Results[k] = v
+			}
+			execReport.DAG.Executed += dagRep.Executed
+			execReport.DAG.Cached += dagRep.Cached
+			execReport.DAG.Skipped += dagRep.Skipped
 		}
 		if len(executedActions) > 0 {
 			updated.Variants = mergeVariants(updated.Variants, built, executedActions)
@@ -271,6 +320,21 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 // mergeVariants drops the planned variants of every executed action and keeps
 // the real outputs in their place. Variants of actions that did not run stay
 // as plans.
+func actionDAGDependencies(action string) []string {
+	switch action {
+	case "build-lod-stack":
+		return []string{"optimize-mesh"}
+	case "meshopt-compress":
+		return []string{"build-lod-stack", "optimize-mesh"}
+	case "generate-mips":
+		return []string{"texture-transcode-ktx2"}
+	case "prefilter-ibl-ggx":
+		return []string{"generate-split-sum-lut"}
+	default:
+		return nil
+	}
+}
+
 func mergeVariants(planned, built []Variant, executed map[string]bool) []Variant {
 	out := make([]Variant, 0, len(planned)+len(built))
 	for _, variant := range planned {

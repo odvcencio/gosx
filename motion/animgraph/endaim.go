@@ -193,17 +193,24 @@ func swingTwistAngles(q [4]float64, axis [3]float64) (swing, twist float64) {
 // quatSlerpKeys blends a toward b by t the way the browser does: normalized
 // lerp when the two are within about 36 degrees, slerp for wider gaps.
 func quatSlerpKeys(a, b [4]float64, t float64) [4]float64 {
+	a = quatNormalize(a)
+	b = quatNormalize(b)
 	dot := float64(a[0]*b[0]) + float64(a[1]*b[1]) + float64(a[2]*b[2]) + float64(a[3]*b[3])
 	if dot < 0 {
 		dot = -dot
 		b = [4]float64{-b[0], -b[1], -b[2], -b[3]}
 	}
+	if dot > 1 {
+		dot = 1
+	}
 	w0, w1 := 1-t, t
 	if dot < 0.95 {
 		theta := det.Acos(dot)
 		sin := det.Sin(theta)
-		w0, w1 = det.Sin(float64((1-t)*theta))/sin, det.Sin(float64(t*theta))/sin
-		return [4]float64{float64(a[0]*w0) + float64(b[0]*w1), float64(a[1]*w0) + float64(b[1]*w1), float64(a[2]*w0) + float64(b[2]*w1), float64(a[3]*w0) + float64(b[3]*w1)}
+		if sin > 1e-9 {
+			w0, w1 = det.Sin(float64((1-t)*theta))/sin, det.Sin(float64(t*theta))/sin
+			return quatNormalize([4]float64{float64(a[0]*w0) + float64(b[0]*w1), float64(a[1]*w0) + float64(b[1]*w1), float64(a[2]*w0) + float64(b[2]*w1), float64(a[3]*w0) + float64(b[3]*w1)})
+		}
 	}
 	return quatNormalize([4]float64{float64(a[0]*w0) + float64(b[0]*w1), float64(a[1]*w0) + float64(b[1]*w1), float64(a[2]*w0) + float64(b[2]*w1), float64(a[3]*w0) + float64(b[3]*w1)})
 }
