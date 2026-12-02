@@ -88,10 +88,10 @@ type fixedEdgeState struct {
 
 // Input stores current action state plus the raw events delivered this frame.
 type Input struct {
-	bindings    []Binding
-	actions     map[string]ActionState
-	fixedEdges  map[string]fixedEdgeState
-	inFixedStep bool
+	bindings      []Binding
+	actions       map[string]ActionState
+	fixedEdges    map[string]fixedEdgeState
+	inFixedStep   bool
 	events        []InputEvent
 	pointerX      float64
 	pointerY      float64

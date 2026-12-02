@@ -233,7 +233,7 @@ func TestBVHFindNearestPolyEquivalenceAndTieBreak(t *testing.T) {
 		{navmesh.Vec3{X: 23.9, Y: 0, Z: 23.9}, navmesh.Vec3{X: 3, Y: 2, Z: 3}},
 		{navmesh.Vec3{X: -3.0, Y: 0, Z: 10.0}, navmesh.Vec3{X: 4, Y: 2, Z: 4}},
 		{navmesh.Vec3{X: -3.0, Y: 0, Z: 10.0}, navmesh.Vec3{X: 1, Y: 1, Z: 1}}, // out of range
-		{navmesh.Vec3{X: 15.0, Y: 1.5, Z: 15.0}, navmesh.Vec3{}},              // unbounded
+		{navmesh.Vec3{X: 15.0, Y: 1.5, Z: 15.0}, navmesh.Vec3{}},               // unbounded
 		{navmesh.Vec3{X: 31.0, Y: 0, Z: 31.0}, navmesh.Vec3{X: 2, Y: 2, Z: 2}},
 	}
 

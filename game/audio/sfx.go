@@ -336,23 +336,23 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	}
 	baseRev := s.cfg.ReverbBase.Resolved()
 	v := &SFXVoice{
-		sfx:                s,
-		clip:               pb.Clip,
-		priority:           req.Priority,
-		seq:                s.seq,
-		source:             source,
-		chain:              chain,
-		pos:                pos,
-		prevPos:            pos,
-		hasPrevPos:         pb.Position != nil,
-		vel:                vel,
-		positional:         pb.Position != nil,
-		userVolume:         userVolume,
-		occGain:            1.0,
-		reverbDry:          1.0,
-		baseRate:           baseRate,
-		dopplerRate:        1.0,
-		appliedRate:        baseRate,
+		sfx:         s,
+		clip:        pb.Clip,
+		priority:    req.Priority,
+		seq:         s.seq,
+		source:      source,
+		chain:       chain,
+		pos:         pos,
+		prevPos:     pos,
+		hasPrevPos:  pb.Position != nil,
+		vel:         vel,
+		positional:  pb.Position != nil,
+		userVolume:  userVolume,
+		occGain:     1.0,
+		reverbDry:   1.0,
+		baseRate:    baseRate,
+		dopplerRate: 1.0,
+		appliedRate: baseRate,
 		occState: OcclusionResult{
 			Transmittance: 1.0 - occInit,
 			Occlusion:     occInit,
@@ -1125,15 +1125,15 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 
 	// 2. Apply follow updates, auto-velocity, and snapshot spatial voice work under s.mu.
 	type voiceSnapshot struct {
-		v                  *SFXVoice
-		pos                game.Vec3
-		vel                game.Vec3
-		baseRate           float64
-		occPrev            OcclusionResult
-		revPrev            ReverbBlendResult
-		disableOcclusion   bool
-		disableDoppler     bool
-		disableReverb      bool
+		v                *SFXVoice
+		pos              game.Vec3
+		vel              game.Vec3
+		baseRate         float64
+		occPrev          OcclusionResult
+		revPrev          ReverbBlendResult
+		disableOcclusion bool
+		disableDoppler   bool
+		disableReverb    bool
 	}
 
 	s.mu.Lock()

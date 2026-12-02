@@ -79,8 +79,8 @@ func TestBlendReverbZonesOverlappingAndPriority(t *testing.T) {
 	if mid.ActiveZones != 2 {
 		t.Fatalf("expected 2 overlapping active zones, got %d", mid.ActiveZones)
 	}
-	wantWet := 0.5*(wantRoom.Wet+wantCave.Wet)
-	wantDur := 0.5*(wantRoom.Duration+wantCave.Duration)
+	wantWet := 0.5 * (wantRoom.Wet + wantCave.Wet)
+	wantDur := 0.5 * (wantRoom.Duration + wantCave.Duration)
 	if math.Abs(mid.Wet-wantWet) > 1e-6 || math.Abs(mid.Duration-wantDur) > 1e-6 {
 		t.Fatalf("50/50 overlap blend = %+v, want wet=%v dur=%v", mid, wantWet, wantDur)
 	}

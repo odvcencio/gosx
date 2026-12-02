@@ -85,19 +85,19 @@ type DynamicNavMesh struct {
 	stats      CarveStats
 
 	// In-place active mesh bookkeeping (zero full-mesh cloning on updates).
-	vertIdx        map[quantizedVert]int32
-	vertRefs       []int32
-	freeVertSlots  []int32
-	freePolySlots  []int
-	edgePairs      map[edgeKey]activeEdgePair
-	affectedStamp  []int
-	affectedGen    int
-	gridCellSize   float64
-	vertGridHead   map[xzCellKey]int32
-	vertGridNext   []int32
-	vertGridCell   []xzCellKey
-	vertStamp      []int
-	vertStampGen   int
+	vertIdx       map[quantizedVert]int32
+	vertRefs      []int32
+	freeVertSlots []int32
+	freePolySlots []int
+	edgePairs     map[edgeKey]activeEdgePair
+	affectedStamp []int
+	affectedGen   int
+	gridCellSize  float64
+	vertGridHead  map[xzCellKey]int32
+	vertGridNext  []int32
+	vertGridCell  []xzCellKey
+	vertStamp     []int
+	vertStampGen  int
 }
 
 // NewDynamicNavMesh constructs an incremental carving navmesh around base.

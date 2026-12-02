@@ -239,9 +239,9 @@ func TestSFXEarlyReflectionsGracefulFallbackWithoutDelayHost(t *testing.T) {
 }
 
 type raceStubHost struct {
-	mu          sync.Mutex
-	stub        *audiohost.StubHost
-	sources     []*raceStubSource
+	mu      sync.Mutex
+	stub    *audiohost.StubHost
+	sources []*raceStubSource
 }
 
 type raceStubNode struct {
@@ -266,10 +266,10 @@ func (g *raceStubGain) SetGain(float64) {}
 
 type raceStubFilter struct{ *raceStubNode }
 
-func (f *raceStubFilter) SetType(FilterType) error          { return nil }
-func (f *raceStubFilter) SetFrequency(float64) error        { return nil }
-func (f *raceStubFilter) SetQ(float64) error                { return nil }
-func (f *raceStubFilter) SetGain(float64) error             { return nil }
+func (f *raceStubFilter) SetType(FilterType) error           { return nil }
+func (f *raceStubFilter) SetFrequency(float64) error         { return nil }
+func (f *raceStubFilter) SetQ(float64) error                 { return nil }
+func (f *raceStubFilter) SetGain(float64) error              { return nil }
 func (f *raceStubFilter) Configure(BiquadFilterConfig) error { return nil }
 
 type raceStubConvolver struct{ *raceStubNode }
@@ -283,10 +283,10 @@ func (d *raceStubDelay) SetDelay(float64) error { return nil }
 
 type raceStubPanner struct{ *raceStubNode }
 
-func (p *raceStubPanner) SetPosition(float64, float64, float64) error        { return nil }
-func (p *raceStubPanner) Configure(string, float64, float64, float64) error  { return nil }
-func (p *raceStubPanner) SetOrientation(float64, float64, float64) error     { return nil }
-func (p *raceStubPanner) SetCone(float64, float64, float64) error            { return nil }
+func (p *raceStubPanner) SetPosition(float64, float64, float64) error       { return nil }
+func (p *raceStubPanner) Configure(string, float64, float64, float64) error { return nil }
+func (p *raceStubPanner) SetOrientation(float64, float64, float64) error    { return nil }
+func (p *raceStubPanner) SetCone(float64, float64, float64) error           { return nil }
 
 type raceStubSource struct {
 	*raceStubNode
@@ -321,17 +321,21 @@ func (s *raceStubSource) fire() {
 	}
 }
 
-func (h *raceStubHost) CurrentTime() float64                          { return 0 }
-func (h *raceStubHost) State() string                                 { return "running" }
-func (h *raceStubHost) Resume() error                                 { return nil }
-func (h *raceStubHost) CreateGain() GainNode                          { return &raceStubGain{&raceStubNode{}} }
-func (h *raceStubHost) CreateCompressor() CompressorNode              { return &audiohost.StubCompressor{StubNode: &audiohost.StubNode{}} }
-func (h *raceStubHost) Destination() Node                             { return &raceStubNode{} }
-func (h *raceStubHost) DecodeAudioData(d []byte) (Buffer, error)      { return d, nil }
-func (h *raceStubHost) CreateBiquadFilter() BiquadFilterNode          { return &raceStubFilter{&raceStubNode{}} }
-func (h *raceStubHost) CreateConvolver() ConvolverNode                { return &raceStubConvolver{&raceStubNode{}} }
-func (h *raceStubHost) CreateDelay(float64) (DelayNode, error)        { return &raceStubDelay{&raceStubNode{}}, nil }
-func (h *raceStubHost) CreatePanner() PannerNode                      { return &raceStubPanner{&raceStubNode{}} }
+func (h *raceStubHost) CurrentTime() float64 { return 0 }
+func (h *raceStubHost) State() string        { return "running" }
+func (h *raceStubHost) Resume() error        { return nil }
+func (h *raceStubHost) CreateGain() GainNode { return &raceStubGain{&raceStubNode{}} }
+func (h *raceStubHost) CreateCompressor() CompressorNode {
+	return &audiohost.StubCompressor{StubNode: &audiohost.StubNode{}}
+}
+func (h *raceStubHost) Destination() Node                        { return &raceStubNode{} }
+func (h *raceStubHost) DecodeAudioData(d []byte) (Buffer, error) { return d, nil }
+func (h *raceStubHost) CreateBiquadFilter() BiquadFilterNode     { return &raceStubFilter{&raceStubNode{}} }
+func (h *raceStubHost) CreateConvolver() ConvolverNode           { return &raceStubConvolver{&raceStubNode{}} }
+func (h *raceStubHost) CreateDelay(float64) (DelayNode, error) {
+	return &raceStubDelay{&raceStubNode{}}, nil
+}
+func (h *raceStubHost) CreatePanner() PannerNode                             { return &raceStubPanner{&raceStubNode{}} }
 func (h *raceStubHost) SetListener([3]float64, [3]float64, [3]float64) error { return nil }
 func (h *raceStubHost) CreateImpulseBuffer(dur, decay float64) (Buffer, error) {
 	return GenerateImpulseResponse(2, 48000, dur, decay)
@@ -372,7 +376,7 @@ func TestSFXSpatialAudioConcurrentRaceFree(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 40; i++ {
 				pos := game.Vec3{X: float64(i % 5), Z: -6}
-				vel := game.Vec3{X: float64((i % 3) - 1) * 20}
+				vel := game.Vec3{X: float64((i%3)-1) * 20}
 				v, err := sfx.Play(SFXRequest{
 					Playback: game.AudioPlayback{Clip: "shot", Volume: 0.7, Position: &pos},
 					Velocity: &vel,

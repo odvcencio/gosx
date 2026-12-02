@@ -47,9 +47,9 @@ type dspFakeSource struct {
 	onEnded func()
 }
 
-func (s *dspFakeSource) SetLoop(bool)               {}
-func (s *dspFakeSource) SetPlaybackRate(r float64)  { s.rate = r }
-func (s *dspFakeSource) Start(float64)           {}
+func (s *dspFakeSource) SetLoop(bool)              {}
+func (s *dspFakeSource) SetPlaybackRate(r float64) { s.rate = r }
+func (s *dspFakeSource) Start(float64)             {}
 func (s *dspFakeSource) Stop(float64) {
 	if s.onEnded != nil {
 		fn := s.onEnded
