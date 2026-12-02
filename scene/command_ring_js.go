@@ -15,7 +15,7 @@ import (
 
 var (
 	commandRingRevSeq atomic.Uint64
-	commandRingU8Mu   sync.Mutex
+	commandRingCopyMu sync.Mutex
 	commandRingU8Buf  js.Value
 	commandRingU8Cap  int
 )
@@ -72,17 +72,21 @@ func DispatchCommandRing(target string, ring *CommandRing, fallbackCommands []Co
 		opts.Set("byteOffset", int(ptr))
 		opts.Set("byteLength", len(raw))
 		res := api.Call("applyCommandRing", target, mem, opts)
+		observePromiseRejection(res)
 		if !commandRingAppliedBinary(res) && len(fallbackCommands) == 0 {
 			return errors.New("scene: binary command ring was rejected")
 		}
 		return nil
 	}
 
-	u8 := acquireCommandRingUint8View(len(raw))
+	commandRingCopyMu.Lock()
+	defer commandRingCopyMu.Unlock()
+	u8 := acquireCommandRingUint8ViewLocked(len(raw))
 	js.CopyBytesToJS(u8, raw)
 	opts.Set("byteOffset", 0)
 	opts.Set("byteLength", len(raw))
 	res := api.Call("applyCommandRing", target, u8, opts)
+	observePromiseRejection(res)
 	if commandRingAppliedBinary(res) {
 		// Sync the 4-byte consumer Tail word back into Go's ring header.
 		js.CopyBytesToGo(raw[20:24], u8.Call("subarray", 20, 24))
@@ -101,20 +105,48 @@ func commandRingAppliedBinary(res js.Value) bool {
 	return res.Truthy() && res.Get("binary").Type() == js.TypeBoolean && res.Get("binary").Bool()
 }
 
-func wasmLinearMemoryBuffer() js.Value {
-	mem := js.Global().Get("__gosx_wasm_memory")
-	if !mem.Truthy() {
-		return js.Undefined()
+func observePromiseRejection(v js.Value) {
+	if !v.Truthy() || v.Get("catch").Type() != js.TypeFunction {
+		return
 	}
-	if buf := mem.Get("buffer"); buf.Truthy() {
-		return buf
-	}
-	return mem
+	var cb js.Func
+	cb = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		defer cb.Release()
+		if len(args) > 0 {
+			js.Global().Get("console").Call("error", "[gosx] command ring async failure:", args[0])
+		}
+		return nil
+	})
+	v.Call("catch", cb)
 }
 
-func acquireCommandRingUint8View(size int) js.Value {
-	commandRingU8Mu.Lock()
-	defer commandRingU8Mu.Unlock()
+func wasmLinearMemoryBuffer() js.Value {
+	for _, key := range []string{"__gosx_wasm_memory", "__gosx_set_input_batch"} {
+		v := js.Global().Get(key)
+		if !v.Truthy() {
+			continue
+		}
+		if key == "__gosx_set_input_batch" {
+			exp := v.Get("exports")
+			if !exp.Truthy() {
+				continue
+			}
+			v = exp.Get("mem")
+			if !v.Truthy() {
+				v = exp.Get("memory")
+			}
+		}
+		if v.Truthy() {
+			if buf := v.Get("buffer"); buf.Truthy() {
+				return buf
+			}
+			return v
+		}
+	}
+	return js.Undefined()
+}
+
+func acquireCommandRingUint8ViewLocked(size int) js.Value {
 	if !commandRingU8Buf.Truthy() || commandRingU8Cap < size {
 		commandRingU8Buf = js.Global().Get("Uint8Array").New(size)
 		commandRingU8Cap = size

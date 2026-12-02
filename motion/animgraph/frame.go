@@ -358,8 +358,13 @@ type Feedback struct {
 	EvalMicros float64
 }
 
-// Feedback returns the renderer's last report for this instance.
-func (in *Instance) Feedback() *Feedback { return &in.feedback }
+// Feedback returns a snapshot of the renderer's last report for this instance.
+func (in *Instance) Feedback() *Feedback {
+	in.mu.RLock()
+	cp := in.feedback
+	in.mu.RUnlock()
+	return &cp
+}
 
 // AnimatedEnd returns a chain's pre-IK end-bone position, if reported.
 func (f *Feedback) AnimatedEnd(chain int) ([3]float64, bool) {

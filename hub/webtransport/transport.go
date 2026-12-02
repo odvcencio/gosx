@@ -557,8 +557,19 @@ func (f *FallbackWebSocket) SendDatagram(ctx context.Context, data []byte) error
 		f.dgramDrop.Add(1)
 		return ErrDatagramTooLarge
 	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = f.conn.SetWriteDeadline(dl)
+		defer func() {
+			if !f.isClosed() {
+				_ = f.conn.SetWriteDeadline(time.Time{})
+			}
+		}()
+	}
 	if err := f.sendFrame(wsFrameDatagram, 0, data); err != nil {
 		f.dgramDrop.Add(1)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
 	f.dgramSent.Add(1)
@@ -688,15 +699,18 @@ func (f *FallbackWebSocket) Close() error {
 	f.closeOnce.Do(func() {
 		close(f.closed)
 		f.dgrams.close()
-
-		f.writeMu.Lock()
-		_ = f.conn.WriteControl(
-			websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
-			time.Now().Add(100*time.Millisecond),
-		)
-		f.closeErr = f.conn.Close()
-		f.writeMu.Unlock()
+		_ = f.conn.SetWriteDeadline(time.Now())
+		if f.writeMu.TryLock() {
+			_ = f.conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+				time.Now().Add(100*time.Millisecond),
+			)
+			f.closeErr = f.conn.Close()
+			f.writeMu.Unlock()
+		} else {
+			f.closeErr = f.conn.Close()
+		}
 
 		f.mu.Lock()
 		for _, st := range f.streams {
@@ -977,7 +991,11 @@ func (d *Dialer) Dial(ctx context.Context, endpoint string) (Transport, error) {
 	}
 
 	if d.cfg.Policy != FallbackOnly {
-		wtCtx, cancel := context.WithTimeout(ctx, d.cfg.HandshakeTimeout)
+		wtCtx, cancel := context.WithCancel(ctx)
+		var timer *time.Timer
+		if d.cfg.HandshakeTimeout > 0 {
+			timer = time.AfterFunc(d.cfg.HandshakeTimeout, cancel)
+		}
 		var tr Transport
 		var wtErr error
 		if d.cfg.WebTransportDial != nil {
@@ -987,10 +1005,14 @@ func (d *Dialer) Dial(ctx context.Context, endpoint string) (Transport, error) {
 		} else {
 			wtErr = ErrWebTransportUnavailable
 		}
+		if timer != nil {
+			timer.Stop()
+		}
 		if wtErr == nil && tr != nil {
-			// Wait: DialQUICWithConfig uses context.WithoutCancel after handshake,
-			// so calling cancel() here is safe and releases the timer immediately.
-			cancel()
+			go func() {
+				<-tr.Closed()
+				cancel()
+			}()
 			return tr, nil
 		}
 		cancel()
@@ -1059,6 +1081,8 @@ type Acceptor struct {
 	acceptCh chan Transport
 	closed   chan struct{}
 	once     sync.Once
+	sessMu   sync.Mutex
+	sessions map[Transport]struct{}
 }
 
 // NewAcceptor constructs an Acceptor.
@@ -1075,6 +1099,7 @@ func NewAcceptor(cfg AcceptorConfig) *Acceptor {
 		},
 		acceptCh: make(chan Transport, cfg.AcceptQueue),
 		closed:   make(chan struct{}),
+		sessions: make(map[Transport]struct{}),
 	}
 	return a
 }
@@ -1095,12 +1120,14 @@ func (a *Acceptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if handled && tr != nil {
-			a.enqueue(tr)
+			a.enqueue(r.Context(), tr)
 			if r.ProtoMajor == 3 {
 				select {
 				case <-tr.Closed():
 				case <-a.closed:
+					_ = tr.Close()
 				case <-r.Context().Done():
+					_ = tr.Close()
 				}
 			}
 			return
@@ -1113,7 +1140,7 @@ func (a *Acceptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tr := NewFallbackWebSocket(conn, false, a.cfg.Session)
-		a.enqueue(tr)
+		a.enqueue(r.Context(), tr)
 		return
 	}
 
@@ -1121,12 +1148,36 @@ func (a *Acceptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "webtransport or websocket upgrade required", http.StatusUpgradeRequired)
 }
 
-func (a *Acceptor) enqueue(tr Transport) {
+func (a *Acceptor) trackSession(tr Transport) bool {
+	a.sessMu.Lock()
+	defer a.sessMu.Unlock()
+	select {
+	case <-a.closed:
+		return false
+	default:
+	}
+	a.sessions[tr] = struct{}{}
+	go func() {
+		<-tr.Closed()
+		a.sessMu.Lock()
+		delete(a.sessions, tr)
+		a.sessMu.Unlock()
+	}()
+	return true
+}
+
+func (a *Acceptor) enqueue(ctx context.Context, tr Transport) {
+	if !a.trackSession(tr) {
+		_ = tr.Close()
+		return
+	}
 	if a.cfg.OnSession != nil {
 		a.cfg.OnSession(tr)
 	}
 	select {
 	case a.acceptCh <- tr:
+	case <-ctx.Done():
+		_ = tr.Close()
 	case <-a.closed:
 		_ = tr.Close()
 	}
@@ -1144,10 +1195,29 @@ func (a *Acceptor) Accept(ctx context.Context) (Transport, error) {
 	}
 }
 
-// Close shuts down the Acceptor and stops accepting new sessions.
+// Close shuts down the Acceptor, stops accepting new sessions, and closes all
+// active tracked sessions.
 func (a *Acceptor) Close() error {
 	a.once.Do(func() {
 		close(a.closed)
+		a.sessMu.Lock()
+		active := make([]Transport, 0, len(a.sessions))
+		for tr := range a.sessions {
+			active = append(active, tr)
+		}
+		a.sessions = make(map[Transport]struct{})
+		a.sessMu.Unlock()
+		for _, tr := range active {
+			_ = tr.Close()
+		}
+		for {
+			select {
+			case tr := <-a.acceptCh:
+				_ = tr.Close()
+			default:
+				return
+			}
+		}
 	})
 	return nil
 }

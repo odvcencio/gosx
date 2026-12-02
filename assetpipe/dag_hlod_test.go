@@ -2,11 +2,13 @@ package assetpipe
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/assetpipe/gltfedit"
 	"m31labs.dev/gosx/assetpipe/hlod"
 )
 
@@ -222,5 +224,171 @@ func TestExecuteUnifiedDAGOrderAndCache(t *testing.T) {
 	}
 	if ex2.Totals.Cached == 0 {
 		t.Fatalf("expected Execute 2 to hit cache, got totals %+v", ex2.Totals)
+	}
+}
+
+func TestDAGWriteOutputSliceAliasAndVariantDigest(t *testing.T) {
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	out1 := filepath.Join(t.TempDir(), "out1")
+	out2 := filepath.Join(t.TempDir(), "out2")
+
+	// Caller mutates slice passed to WriteOutput; cached blob must stay pristine.
+	d1 := NewBuildDAG()
+	_ = d1.Add(DAGNode{
+		ID: "emit", Kind: "step", CacheKey: "k1", OutDir: out1,
+		Run: func(c *DAGRunContext) (DAGOutput, error) {
+			buf := []byte("original-payload")
+			if _, err := c.WriteOutput("a.bin", buf); err != nil {
+				return DAGOutput{}, err
+			}
+			buf[0] = 'X'
+			return DAGOutput{Outputs: []Variant{{URI: "a.bin", Kind: "mesh", Quality: "lod0"}}}, nil
+		},
+	})
+	if _, err := d1.Execute(cacheDir, false); err != nil {
+		t.Fatalf("Execute d1: %v", err)
+	}
+	out1Replay := filepath.Join(t.TempDir(), "out1-replay")
+	d1Replay := NewBuildDAG()
+	_ = d1Replay.Add(DAGNode{
+		ID: "emit", Kind: "step", CacheKey: "k1", OutDir: out1Replay,
+		Run: func(_ *DAGRunContext) (DAGOutput, error) {
+			t.Fatal("expected cache hit on replay")
+			return DAGOutput{}, nil
+		},
+	})
+	if _, err := d1Replay.Execute(cacheDir, false); err != nil {
+		t.Fatalf("Execute d1Replay: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(out1Replay, "a.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "original-payload" {
+		t.Fatalf("WriteOutput aliased caller slice: got %q, want %q", got, "original-payload")
+	}
+
+	// Variant metadata difference with identical files/key must alter OutputHash.
+	d2 := NewBuildDAG()
+	_ = d2.Add(DAGNode{
+		ID: "emit", Kind: "step", CacheKey: "k1", OutDir: out2,
+		Run: func(c *DAGRunContext) (DAGOutput, error) {
+			if _, err := c.WriteOutput("a.bin", []byte("original-payload")); err != nil {
+				return DAGOutput{}, err
+			}
+			return DAGOutput{Outputs: []Variant{{URI: "a.bin", Kind: "mesh", Quality: "lod1"}}}, nil
+		},
+	})
+	rep1, err := d1Replay.Execute(cacheDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep2, err := d2.Execute(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep1.Results["emit"].OutputHash == rep2.Results["emit"].OutputHash {
+		t.Fatalf("OutputHash ignored Variant metadata change: %q", rep1.Results["emit"].OutputHash)
+	}
+}
+
+func TestHLODMultiPrimitiveNodeTransformsAndEncoderCacheKey(t *testing.T) {
+	doc := gltfedit.New("hlod-test")
+	p0, err := doc.AddAccessor([]float64{
+		0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0,
+	}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i0, err := doc.AddAccessorInts([]int32{0, 1, 2, 0, 2, 3}, "SCALAR", gltfedit.ComponentUnsignedShort, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, err := doc.AddAccessor([]float64{
+		0, 0, 2, 2, 0, 2, 2, 2, 2, 0, 2, 2,
+	}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i1, err := doc.AddAccessorInts([]int32{0, 1, 2, 0, 2, 3}, "SCALAR", gltfedit.ComponentUnsignedShort, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Meshes = []gltfedit.Mesh{{
+		Primitives: []gltfedit.Primitive{
+			{Attributes: map[string]int{"POSITION": p0}, Indices: &i0},
+			{Attributes: map[string]int{"POSITION": p1}, Indices: &i1},
+		},
+	}}
+	meshIdx := 0
+	// Parent at (200,0,0), child at (10,0,0) -> world center around (211, 1, 1).
+	child := doc.AddNode(gltfedit.Node{Name: "child", Mesh: &meshIdx, Translation: []float64{10, 0, 0}})
+	parent := doc.AddNode(gltfedit.Node{Name: "parent", Children: []int{child}, Translation: []float64{200, 0, 0}})
+	doc.Scenes = []gltfedit.Scene{{Nodes: []int{parent}}}
+	doc.MarkScenesChanged()
+
+	glb, err := doc.WriteGLB()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := t.TempDir()
+	glbPath := filepath.Join(outDir, "multi.glb")
+	if err := os.WriteFile(glbPath, glb, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, _, _, err := buildHLODFromBuiltModels(
+		[]BuildInput{{Name: "multi", Path: glbPath}},
+		outDir,
+		HLODBuildOptions{Enabled: true, CellSize: 64, Levels: 1, TargetRatio: 0.5},
+	)
+	if err != nil {
+		t.Fatalf("buildHLODFromBuiltModels: %v", err)
+	}
+	if len(res.Clusters) == 0 {
+		t.Fatal("expected HLOD cluster from multi-primitive transformed mesh")
+	}
+	cl := res.Clusters[0]
+	if cl.InputTriangles != 4 {
+		t.Fatalf("InputTriangles = %d, want 4 across both primitives", cl.InputTriangles)
+	}
+	if math.Abs(cl.Center[0]-211.0) > 1.5 {
+		t.Fatalf("Center[0] = %v, want ~211.0 from glTF node transform", cl.Center[0])
+	}
+
+	// Verify draco_encoder is NOT falsely invoked with GLB -i/-o args, and
+	// encoder binary changes alter compressionCacheIdentity.
+	toolDir := t.TempDir()
+	marker := filepath.Join(toolDir, "draco_encoder.ran")
+	dracoEnc := filepath.Join(toolDir, "draco_encoder")
+	if err := os.WriteFile(dracoEnc, []byte("#!/bin/sh\ntouch "+marker+"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcDir := t.TempDir()
+	spherePath := writeSphere(t, srcDir, "s.glb", sphereFixture{rings: 8, segments: 12})
+	sphereRaw, _ := os.ReadFile(spherePath)
+	cres, err := CompressGLB(sphereRaw, CompressOptions{Mode: CompressDraco, EncoderBin: dracoEnc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("draco_encoder should not be invoked for GLB transcoding")
+	}
+	if !cres.FallbackUsed || cres.Backend != "meshopt-go" {
+		t.Fatalf("expected meshopt-go fallback when only draco_encoder given, got %+v", cres)
+	}
+
+	fakeTool := filepath.Join(toolDir, "draco_transcoder")
+	if err := os.WriteFile(fakeTool, []byte("#!/bin/sh\ncp \"$2\" \"$4\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	idA := compressionCacheIdentity(CompressOptions{Mode: CompressDraco, EncoderBin: fakeTool})
+	if err := os.WriteFile(fakeTool, []byte("#!/bin/sh\n# v2\ncp \"$2\" \"$4\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	idB := compressionCacheIdentity(CompressOptions{Mode: CompressDraco, EncoderBin: fakeTool})
+	if idA == idB {
+		t.Fatalf("expected encoder binary content change to invalidate cache identity: %q", idA)
 	}
 }

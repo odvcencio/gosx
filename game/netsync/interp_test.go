@@ -150,6 +150,50 @@ func TestInterpolatorSlerpYawAndHermite(t *testing.T) {
 	}
 }
 
+func TestInterpolatorNormalizesQuatInAllBranchesAndHermiteVel(t *testing.T) {
+	ip, err := NewTypedInterpolator(4, ChannelHermitePos, ChannelQuat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip.SetTickDuration(0.5)
+
+	// Entity 1: zero quat (should become identity [0,0,0,1]) and only present at tick 1 (missing in tick 2).
+	// Entity 2: unnormalized quat [0, 3, 0, 4] (norm=5 -> [0, 0.6, 0, 0.8]) at ticks 1 and 2.
+	ip.Begin(1)
+	ip.Add(1, []float32{0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	ip.Add(2, []float32{0, 0, 0, 0, 0, 0, 0, 3, 0, 4})
+	ip.Begin(2)
+	ip.Add(2, []float32{10, 0, 0, 0, 0, 0, 0, 6, 0, 8})
+
+	checkUnit := func(label string, v []float32) {
+		t.Helper()
+		q := [4]float32{v[6], v[7], v[8], v[9]}
+		n2 := q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]
+		if math.Abs(float64(n2-1)) > 1e-5 {
+			t.Fatalf("%s quat not normalized: %v (n2=%v)", label, q, n2)
+		}
+	}
+
+	// Before oldest tick: entity 1 gets identity [0,0,0,1], entity 2 normalized [0,0.6,0,0.8].
+	ip.Sample(0.5, func(id uint32, v []float32) {
+		checkUnit("before-oldest", v)
+		if id == 1 && v[9] != 1 {
+			t.Fatalf("zero quat fallback = %v, want identity", v[6:10])
+		}
+	})
+	// After newest tick: entity 2 normalized.
+	ip.Sample(5, func(_ uint32, v []float32) { checkUnit("after-newest", v) })
+
+	// Between ticks 1 and 2 (dt = 0.5s): entity 1 missing from tick 2 -> still normalized;
+	// entity 2 at midpoint t=0.5 has p0=(0,0,0), v0=0, p1=(10,0,0), v1=0 -> true derivative vx = 6*(-0.25)*(-10)/0.5 = 30.
+	ip.Sample(1.5, func(id uint32, v []float32) {
+		checkUnit("mid", v)
+		if id == 2 && math.Abs(float64(v[3]-30.0)) > 1e-4 {
+			t.Fatalf("Hermite derivative vx = %v, want 30", v[3])
+		}
+	})
+}
+
 func TestErrorSmootherExponentialDecayAndSnap(t *testing.T) {
 	sm := NewErrorSmoother(SmootherConfig{
 		HalfLife:      0.1,

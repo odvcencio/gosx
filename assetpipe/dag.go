@@ -58,7 +58,9 @@ func (c *DAGRunContext) WriteOutput(relURI string, data []byte) (int64, error) {
 	if c.Files == nil {
 		c.Files = map[string][]byte{}
 	}
-	c.Files[filepath.ToSlash(relURI)] = data
+	copied := make([]byte, len(data))
+	copy(copied, data)
+	c.Files[filepath.ToSlash(relURI)] = copied
 	return int64(len(data)), nil
 }
 
@@ -291,9 +293,14 @@ func computeDAGOutputHash(key string, outputs []Variant, files map[string][]byte
 	h := sha256.New()
 	h.Write([]byte(key))
 	h.Write([]byte(skipReason))
-	for _, v := range outputs {
-		h.Write([]byte(v.URI))
+	if encoded, err := json.Marshal(outputs); err == nil {
+		h.Write(encoded)
 		h.Write([]byte{0})
+	} else {
+		for _, v := range outputs {
+			h.Write([]byte(v.URI))
+			h.Write([]byte{0})
+		}
 	}
 	uris := make([]string, 0, len(files))
 	for u := range files {

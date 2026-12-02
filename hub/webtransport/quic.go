@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
@@ -22,7 +23,6 @@ import (
 type quicStream struct {
 	st         *wt.Stream
 	id         uint32
-	writeMu    sync.Mutex
 	writeClose atomic.Bool
 	closed     atomic.Bool
 }
@@ -57,11 +57,6 @@ func (s *quicStream) Write(p []byte) (int, error) {
 	if s.closed.Load() || s.writeClose.Load() {
 		return 0, ErrClosed
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.closed.Load() || s.writeClose.Load() {
-		return 0, ErrClosed
-	}
 	return s.st.Write(p)
 }
 
@@ -69,10 +64,8 @@ func (s *quicStream) CloseWrite() error {
 	if s.writeClose.Swap(true) {
 		return nil
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	// webtransport-go's Stream.Close closes the send direction without closing
-	// the receive direction.
+	// the receive direction and without waiting on any concurrent blocked Write.
 	return s.st.Close()
 }
 
@@ -80,7 +73,9 @@ func (s *quicStream) Close() error {
 	if s.closed.Swap(true) {
 		return nil
 	}
-	err := s.CloseWrite()
+	s.writeClose.Store(true)
+	_ = s.st.SetWriteDeadline(time.Now())
+	err := s.st.Close()
 	s.st.CancelRead(0)
 	return err
 }
@@ -89,15 +84,17 @@ func (s *quicStream) Close() error {
 type quicSession struct {
 	sess      *wt.Session
 	transport *wt.Transport
+	udpConn   net.PacketConn
 	closed    chan struct{}
 	closeOnce sync.Once
 	closeErr  error
 }
 
-func newQUICSession(sess *wt.Session, transport *wt.Transport) *quicSession {
+func newQUICSession(sess *wt.Session, transport *wt.Transport, udpConn net.PacketConn) *quicSession {
 	qs := &quicSession{
 		sess:      sess,
 		transport: transport,
+		udpConn:   udpConn,
 		closed:    make(chan struct{}),
 	}
 	go func() {
@@ -106,6 +103,9 @@ func newQUICSession(sess *wt.Session, transport *wt.Transport) *quicSession {
 			close(qs.closed)
 			if qs.transport != nil {
 				_ = qs.transport.Close()
+			}
+			if qs.udpConn != nil {
+				_ = qs.udpConn.Close()
 			}
 		})
 	}()
@@ -179,6 +179,9 @@ func (s *quicSession) Close() error {
 		if s.transport != nil {
 			_ = s.transport.Close()
 		}
+		if s.udpConn != nil {
+			_ = s.udpConn.Close()
+		}
 	})
 	return s.closeErr
 }
@@ -194,16 +197,17 @@ func normalizeWebTransportURL(endpoint string) (string, error) {
 	default:
 		return "", fmt.Errorf("%w: webtransport requires https or webtransport scheme, got %q", ErrInvalidEndpoint, u.Scheme)
 	}
+	if u.Port() == "" {
+		host := u.Hostname()
+		if host == "" {
+			return "", fmt.Errorf("%w: %q", ErrInvalidEndpoint, endpoint)
+		}
+		u.Host = net.JoinHostPort(host, "443")
+	}
 	return u.String(), nil
 }
 
-func cloneTLSForH3(tlsCfg *tls.Config) *tls.Config {
-	var cfg *tls.Config
-	if tlsCfg != nil {
-		cfg = tlsCfg.Clone()
-	} else {
-		cfg = &tls.Config{MinVersion: tls.VersionTLS13}
-	}
+func ensureH3TLSFields(cfg *tls.Config) *tls.Config {
 	if cfg.MinVersion == 0 || cfg.MinVersion < tls.VersionTLS13 {
 		cfg.MinVersion = tls.VersionTLS13
 	}
@@ -216,6 +220,29 @@ func cloneTLSForH3(tlsCfg *tls.Config) *tls.Config {
 	}
 	if !hasH3 {
 		cfg.NextProtos = append([]string{http3.NextProtoH3}, cfg.NextProtos...)
+	}
+	return cfg
+}
+
+func cloneTLSForH3(tlsCfg *tls.Config) *tls.Config {
+	var cfg *tls.Config
+	if tlsCfg != nil {
+		cfg = tlsCfg.Clone()
+	} else {
+		cfg = &tls.Config{MinVersion: tls.VersionTLS13}
+	}
+	ensureH3TLSFields(cfg)
+	if cfg.GetConfigForClient != nil {
+		orig := cfg.GetConfigForClient
+		cfg.GetConfigForClient = func(chi *tls.ClientHelloInfo) (*tls.Config, error) {
+			sub, err := orig(chi)
+			if err != nil || sub == nil {
+				return sub, err
+			}
+			cp := sub.Clone()
+			ensureH3TLSFields(cp)
+			return cp, nil
+		}
 	}
 	return cfg
 }
@@ -249,23 +276,46 @@ func DialQUICWithConfig(ctx context.Context, endpoint string, headers http.Heade
 		return nil, err
 	}
 	cfg = normalizeSessionConfig(cfg)
+	var udpMu sync.Mutex
+	var udpConn net.PacketConn
 	tr := &wt.Transport{
 		TLSClientConfig: cloneTLSForH3(tlsCfg),
 		QUICConfig:      cloneQUICWithDatagrams(quicCfg),
+		DialAddr: func(dctx context.Context, addr string, tcfg *tls.Config, qcfg *quic.Config) (*quic.Conn, error) {
+			raddr, rerr := net.ResolveUDPAddr("udp", addr)
+			if rerr != nil {
+				return nil, rerr
+			}
+			pc, lerr := net.ListenUDP("udp", nil)
+			if lerr != nil {
+				return nil, lerr
+			}
+			qc, derr := quic.DialEarly(dctx, pc, raddr, tcfg, qcfg)
+			if derr != nil {
+				_ = pc.Close()
+				return nil, derr
+			}
+			udpMu.Lock()
+			udpConn = pc
+			udpMu.Unlock()
+			return qc, nil
+		},
 	}
-	// Abort handshake if ctx cancels during Dial without tying the established
-	// CONNECT stream's lifetime to a short-lived dial context.
-	stopAbort := context.AfterFunc(ctx, func() { _ = tr.Close() })
-	_, sess, err := tr.Dial(context.WithoutCancel(ctx), target, headers)
-	aborted := !stopAbort()
+	_, sess, err := tr.Dial(ctx, target, headers)
+	udpMu.Lock()
+	pc := udpConn
+	udpMu.Unlock()
 	if err != nil {
 		_ = tr.Close()
-		if aborted && ctx.Err() != nil {
+		if pc != nil {
+			_ = pc.Close()
+		}
+		if ctx.Err() != nil {
 			return nil, fmt.Errorf("%w: %v", ErrWebTransportUnavailable, ctx.Err())
 		}
 		return nil, fmt.Errorf("%w: %v", ErrWebTransportUnavailable, err)
 	}
-	return WrapWebTransport(newQUICSession(sess, tr), cfg), nil
+	return WrapWebTransport(newQUICSession(sess, tr, pc), cfg), nil
 }
 
 // NewQUICDialFunc returns a WebTransportDialFunc backed by quic-go/webtransport-go.
@@ -290,7 +340,7 @@ func NewWebTransportUpgrade(srv *wt.Server, cfg SessionConfig) WebTransportUpgra
 		if err != nil {
 			return nil, true, err
 		}
-		return WrapWebTransport(newQUICSession(sess, nil), cfg), true, nil
+		return WrapWebTransport(newQUICSession(sess, nil, nil), cfg), true, nil
 	}
 }
 
@@ -318,6 +368,7 @@ type Server struct {
 	httpSrv  *http.Server
 	mux      *http.ServeMux
 	quicOn   bool
+	errCh    chan error
 
 	mu       sync.Mutex
 	udpConn  net.PacketConn
@@ -347,6 +398,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		cfg:    cfg,
 		mux:    http.NewServeMux(),
 		quicOn: hasTLSCertificate(cfg.TLSConfig),
+		errCh:  make(chan error, 4),
 	}
 
 	var upgradeFn WebTransportUpgradeFunc
@@ -397,6 +449,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.acceptor.ServeHTTP(w, r)
 }
 
+// Errors returns a channel receiving asynchronous listener errors from Serve.
+func (s *Server) Errors() <-chan error { return s.errCh }
+
+func (s *Server) reportServeErr(err error) {
+	if err == nil {
+		return
+	}
+	select {
+	case s.errCh <- err:
+	default:
+	}
+}
+
 // Serve serves HTTP/3 WebTransport on udpConn (when QUIC/TLS is enabled) and
 // HTTP/WebSocket fallback on tcpLn (when non-nil). Either listener may be nil
 // if only one protocol surface is needed; when QUIC is disabled and udpConn is
@@ -439,6 +504,7 @@ func (s *Server) Serve(udpConn net.PacketConn, tcpLn net.Listener) error {
 				qconn, err := quicLn.Accept(serveCtx)
 				if err != nil {
 					if !s.isClosed() && !errors.Is(err, net.ErrClosed) && !errors.Is(err, context.Canceled) {
+						s.reportServeErr(err)
 						select {
 						case errCh <- err:
 						default:
@@ -472,6 +538,7 @@ func (s *Server) Serve(udpConn net.PacketConn, tcpLn net.Listener) error {
 				err = s.httpSrv.Serve(tcpLn)
 			}
 			if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				s.reportServeErr(err)
 				select {
 				case errCh <- err:
 				default:

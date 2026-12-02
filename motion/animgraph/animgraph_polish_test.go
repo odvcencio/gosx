@@ -293,3 +293,92 @@ func TestConcurrentInstanceEvaluationAndEncodingRaceFree(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestInstanceDefensiveCopiesAndEvalUnlock(t *testing.T) {
+	skel, err := animgraph.NewSkeleton([]animgraph.BoneDef{
+		{Name: "root", Parent: -1, Translation: [3]float64{0, 0, 0}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clips := []animgraph.SkeletonClip{
+		{
+			Name:     "Idle",
+			Duration: 1.0,
+			Channels: []animgraph.BoneChannel{
+				{
+					Bone:          "root",
+					Property:      animgraph.TrackRotation,
+					Interpolation: "LINEAR",
+					Times:         []float64{0, 1},
+					Values:        []float64{0, 0, 0, 1, 0, 0, 0, 1},
+				},
+			},
+		},
+	}
+	prog := (animgraph.Graph{
+		Clips: []animgraph.Clip{{
+			Name: "Idle", Duration: 1.0, Loop: true,
+			Events: []animgraph.Event{{Name: "step", Time: 0.25}},
+		}},
+		Layers: []animgraph.Layer{{
+			Machine: animgraph.StateMachine{
+				States: []animgraph.State{{Name: "Idle", Clip: "Idle"}},
+			},
+		}},
+	}).MustCompile()
+
+	inst := prog.New("defensive-copy")
+	inst.Step(0.3)
+
+	// Events() returns a defensive copy: mutating it must not alter internal state.
+	evs := inst.Events()
+	if len(evs) != 1 || evs[0].Name != "step" {
+		t.Fatalf("Events = %+v, want 1 'step' event", evs)
+	}
+	evs[0].Name = "corrupted"
+	evs2 := inst.Events()
+	if len(evs2) != 1 || evs2[0].Name != "step" {
+		t.Fatalf("Events mutated internal buffer: got %+v", evs2)
+	}
+
+	// Samples() returns a defensive copy: mutating it must not alter internal state.
+	samps := inst.Samples(0)
+	if len(samps) != 1 {
+		t.Fatalf("Samples(0) len = %d, want 1", len(samps))
+	}
+	origWeight := samps[0].Weight
+	samps[0].Weight = 999
+	samps2 := inst.Samples(0)
+	if len(samps2) != 1 || samps2[0].Weight != origWeight {
+		t.Fatalf("Samples mutated internal slice: got %v, want %v", samps2[0].Weight, origWeight)
+	}
+
+	// Feedback() returns a snapshot copy without aliasing internal struct.
+	fb := inst.Feedback()
+	fb.Valid = true
+	if inst.Feedback().Valid {
+		t.Fatal("Feedback() returned aliased pointer to internal struct")
+	}
+
+	// Concurrent Step / Events / Samples / Feedback / EvalWorldPoseInto must stay race-free.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			inst.Step(1.0 / 60.0)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		pose := animgraph.NewWorldPose(skel)
+		for i := 0; i < 60; i++ {
+			_ = animgraph.EvalWorldPoseInto(pose, skel, inst, clips)
+			_ = inst.Events()
+			_ = inst.Samples(0)
+			_ = inst.Feedback()
+		}
+	}()
+	wg.Wait()
+}

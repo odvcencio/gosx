@@ -286,3 +286,86 @@ func TestServerAutomaticWebSocketFallbackWhenTLSUnconfigured(t *testing.T) {
 	_ = cs.Close()
 	_ = ss.Close()
 }
+
+func TestNormalizeWebTransportURLDefaultPort(t *testing.T) {
+	got, err := normalizeWebTransportURL("https://example.com/wt")
+	if err != nil || got != "https://example.com:443/wt" {
+		t.Fatalf("normalize portless ipv4/host = %q, %v; want https://example.com:443/wt", got, err)
+	}
+	got6, err := normalizeWebTransportURL("webtransport://[::1]/wt")
+	if err != nil || got6 != "https://[::1]:443/wt" {
+		t.Fatalf("normalize portless ipv6 = %q, %v; want https://[::1]:443/wt", got6, err)
+	}
+}
+
+func TestCloneTLSForH3WrapsGetConfigForClient(t *testing.T) {
+	srvTLS, _ := selfSignedLoopbackTLS(t)
+	base := &tls.Config{
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return &tls.Config{Certificates: srvTLS.Certificates}, nil
+		},
+	}
+	h3Cfg := cloneTLSForH3(base)
+	sub, err := h3Cfg.GetConfigForClient(&tls.ClientHelloInfo{ServerName: "127.0.0.1"})
+	if err != nil || sub == nil {
+		t.Fatalf("GetConfigForClient = %v, %v", sub, err)
+	}
+	found := false
+	for _, p := range sub.NextProtos {
+		if p == "h3" {
+			found = true
+			break
+		}
+	}
+	if !found || sub.MinVersion < tls.VersionTLS13 {
+		t.Fatalf("cloned SNI config missing h3 ALPN or TLS1.3: protos=%v min=%v", sub.NextProtos, sub.MinVersion)
+	}
+}
+
+func TestServerCloseClosesAcceptedWebSocketsAndReportsErrors(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(ServerConfig{
+		CheckOrigin: func(*http.Request) bool { return true },
+		Path:        "/hub",
+	})
+	if err != nil {
+		_ = tcpLn.Close()
+		t.Fatal(err)
+	}
+	if err := srv.Serve(nil, tcpLn); err != nil {
+		t.Fatal(err)
+	}
+	dialer := NewDialer(DialerConfig{Policy: FallbackOnly, HandshakeTimeout: time.Second})
+	clientTr, err := dialer.Dial(ctx, fmt.Sprintf("http://%s/hub", tcpLn.Addr().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientTr.Close()
+	serverTr, err := srv.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatalf("Server.Close: %v", err)
+	}
+	select {
+	case <-serverTr.Closed():
+	case <-time.After(2 * time.Second):
+		t.Fatal("accepted fallback session did not close on Server.Close()")
+	}
+}
+
+func TestDialQUICCanceledDeadlineClosesUDP(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := DialQUIC(ctx, "https://127.0.0.1:1/wt", nil, &tls.Config{InsecureSkipVerify: true}, SessionConfig{})
+	if err == nil {
+		t.Fatal("expected error dialing unreachable QUIC endpoint")
+	}
+}

@@ -22,7 +22,7 @@ const OP_TRANSFORM = 1;
 const OP_VISIBILITY = 2;
 const OP_SCALAR = 3;
 
-function bootBridge({ mounts = {}, dispatchLog = [], loadRuntime = true } = {}) {
+function bootBridge({ mounts = {}, dispatchLog = [], loadRuntime = true, mockDispatch = true } = {}) {
   const doc = {
     getElementById: (id) => mounts[id] || null,
   };
@@ -71,7 +71,9 @@ function bootBridge({ mounts = {}, dispatchLog = [], loadRuntime = true } = {}) 
   });
   if (loadRuntime) {
     vm.runInContext(runtimeSource, ctx, { filename: "command-runtime.ts" });
-    win.__gosx_scene3d_command_bridge.dispatchCommands = runtimeBridge.dispatchCommands;
+    if (mockDispatch) {
+      win.__gosx_scene3d_command_bridge.dispatchCommands = runtimeBridge.dispatchCommands;
+    }
   }
   vm.runInContext(bridgeSource, ctx, { filename: "command-bridge.ts" });
   return { win, api: win.__gosx.scene3d, dispatchLog, getPreloadCount: () => preloadCount };
@@ -130,8 +132,8 @@ test("command-bridge decodes Go CommandRing binary layout across wrap-around and
   const consumed1 = api.decodeCommandRing(
     ring.ab,
     (op, id, a0, a1, dv, po, pw) => {
+      if (firstPass.length === 2) return false; // stop before 3rd record
       firstPass.push({ op, id, a0, a1, pw, f0: dv.getFloat32(po, true), f12: dv.getFloat32(po + 48, true) });
-      return firstPass.length < 2; // early-stop after 2 records
     },
     ring.byteOffset,
     ring.byteLength,
@@ -162,6 +164,27 @@ test("command-bridge decodes Go CommandRing binary layout across wrap-around and
   assert.equal(secondPass[1].f0, 1);
   assert.equal(secondPass[2].f0, 9.5);
   assert.equal(api.decodeCommandRing(ring.ab, () => {}, ring.byteOffset, ring.byteLength), 0);
+
+  // Stop-on-false must NOT skip the rejected record, and throw-on-record must commit prior records cleanly.
+  const partialRing = makeRing(4);
+  pushRecord(partialRing, OP_VISIBILITY, 1, 1, 0);
+  pushRecord(partialRing, OP_VISIBILITY, 2, 0, 0);
+  pushRecord(partialRing, OP_SCALAR, 3, 2, 1, [9.5]);
+  const stopSeen = [];
+  const consumedPartial = api.decodeCommandRing(partialRing.ab, (op, id) => {
+    if (id === 2) return false;
+    stopSeen.push([op, id]);
+  }, partialRing.byteOffset, partialRing.byteLength);
+  assert.equal(consumedPartial, 1);
+  assert.deepEqual(stopSeen, [[OP_VISIBILITY, 1]]);
+  const partialU32 = new Uint32Array(partialRing.ab, partialRing.byteOffset, 6);
+  assert.equal(partialU32[5], 1, "tail must remain at rejected record #2");
+  assert.throws(() => {
+    api.decodeCommandRing(partialRing.ab, (op, id) => {
+      if (id === 3) throw new Error("boom");
+    }, partialRing.byteOffset, partialRing.byteLength);
+  }, /boom/);
+  assert.equal(partialU32[5], 2, "tail must advance past applied record #2 before throw on #3");
 
   // Reject bad magic or corrupt bounds.
   ring.dv.setUint32(0, 0xdeadbeef, true);
@@ -206,20 +229,75 @@ test("command-bridge decodes SharedArrayBuffer ring with Atomics and supports mo
     [OP_VISIBILITY, 88, 1, 0x0f, 0],
   ]);
 
-  // Target without applyRingCommand falls back seamlessly to JSON dispatchCommands when fallbackCommands are supplied.
-  const fbRing = makeRing(2);
-  pushRecord(fbRing, OP_VISIBILITY, 99, 1, 0);
-  const fbRes = await api.applyCommandRing("jsonOnly", fbRing.ab, {
+  // Stock mount.ts handle (without applyRingCommand) translates binary ring records directly via applyCommands.
+  const stockRing = makeRing(4);
+  pushRecord(stockRing, OP_TRANSFORM, 55, 1, 9, [1, 2, 3, 0.25, 0.5, 0.75, 1, 1, 1]);
+  pushRecord(stockRing, OP_VISIBILITY, 99, 1, 0);
+  const stockCount = api.applyCommandRing("jsonOnly", stockRing.ab, {
+    fallbackCommands: [{ kind: "setVisibility", objectId: "cube", visible: true }],
+  });
+  assert.equal(stockCount, 2);
+  assert.equal(dispatchLog.length, 1);
+  assert.equal(dispatchLog[0].cmds.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(dispatchLog[0].cmds[0])), {
+    kind: 2,
+    objectId: "55",
+    data: { x: 1, y: 2, z: 3, rotationX: 0.25, rotationY: 0.5, rotationZ: 0.75, scaleX: 1, scaleY: 1, scaleZ: 1 },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(dispatchLog[0].cmds[1])), {
+    kind: 3,
+    objectId: "99",
+    data: { visible: true },
+  });
+
+  // Invalid binary ring falls back cleanly to fallbackCommands when supplied.
+  const fbRes = await api.applyCommandRing("jsonOnly", new ArrayBuffer(8), {
     fallbackCommands: [{ kind: "setVisibility", objectId: "cube", visible: true }],
   });
   assert.equal(fbRes.applied, true);
-  assert.equal(dispatchLog.length, 1);
-  assert.equal(dispatchLog[0].cmds.length, 1);
+  assert.equal(dispatchLog.length, 2);
 
   // Direct JSON array fallback when no binary ring is supplied.
   const jsonRes = await api.applyCommandRing("jsonOnly", [{ kind: "removeObject", objectId: "old" }]);
   assert.equal(jsonRes.applied, true);
-  assert.equal(dispatchLog.length, 2);
+  assert.equal(dispatchLog.length, 3);
+});
+
+test("command-bridge serializes applyCommandRing behind pending async dispatchCommands queue", async () => {
+  const order = [];
+  let releaseResolve;
+  const gate = new Promise((r) => { releaseResolve = r; });
+  const mounts = {
+    asyncMount: {
+      __gosxScene3DHandle: {
+        __gosxScene3DCommandReady: true,
+        applyCommands(cmds) {
+          order.push(cmds.map((c) => c.kind + ":" + c.objectId));
+        },
+      },
+    },
+  };
+  const { api, win } = bootBridge({ mounts, mockDispatch: false });
+  win.__gosx_scene3d_assets = {
+    async resolveCommands(cmds) {
+      await gate;
+      return cmds.map((c) => ({ ...c, data: { ...c.data, props: { ...c.data.props, vertices: [0, 0, 0] } } }));
+    },
+  };
+  const pendingJson = api.dispatchCommands("asyncMount", [
+    { kind: 1, objectId: "mesh1", data: { props: { verticesURL: "/mesh.bin" } } },
+  ]);
+  await Promise.resolve();
+  const ring = makeRing(2);
+  pushRecord(ring, OP_VISIBILITY, 42, 1, 0);
+  const queuedRing = api.applyCommandRing("asyncMount", ring.ab);
+  assert.equal(typeof queuedRing?.then, "function");
+  assert.equal(order.length, 0);
+  releaseResolve();
+  const [jsonOut, ringCount] = await Promise.all([pendingJson, queuedRing]);
+  assert.equal(jsonOut.applied, true);
+  assert.equal(ringCount, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(order)), [["1:mesh1"], ["3:42"]]);
 });
 
 test("command-bridge preloads command-runtime and routes fallbackCommands before runtime is loaded", async () => {

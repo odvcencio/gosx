@@ -136,6 +136,9 @@ type Config struct {
 	// authoritative snapshot, before the local inputs are replayed. Read
 	// remote entities from it into an Interpolator. It must not keep s.
 	OnSnapshot func(tick uint64, s sim.Simulation)
+	// OnAOISnapshot, when set, receives spatial AOI-filtered entity frames from
+	// rooms running SpatialSnapshotProvider.
+	OnAOISnapshot func(tick uint64, entities []wire.AOIEntity)
 	// OnStatus, when set, is called on every status change.
 	OnStatus func(status Status, reason string)
 	// Dial opens connections. Nil selects DialWebSocket.
@@ -183,8 +186,8 @@ type Stats struct {
 	// Reconciles counts snapshot restores; Replayed the ticks re-run after
 	// them; Resyncs the hard clock corrections.
 	Reconciles, Replayed, Resyncs uint64
-	// Keyframes, Deltas and Stale count snapshots applied and ignored.
-	Keyframes, Deltas, Stale, DecodeErrors uint64
+	// Keyframes, Deltas, AOISnapshots and Stale count snapshots applied and ignored.
+	Keyframes, Deltas, AOISnapshots, Stale, DecodeErrors uint64
 	// BytesIn and BytesOut count frame bytes.
 	BytesIn, BytesOut uint64
 	// InputFrames counts input frames sent.
@@ -671,6 +674,19 @@ func (c *Client) onFrame(frame []byte) {
 		}
 	case wire.KindKeyframe, wire.KindDelta:
 		c.onSnapshot(frame, now)
+	case wire.KindAOISnapshot:
+		tick, ents, err := wire.DecodeAOISnapshot(frame)
+		if err != nil {
+			c.stats.DecodeErrors++
+			return
+		}
+		c.stats.AOISnapshots++
+		if !c.haveAuth || tick > c.authTick {
+			c.authTick, c.authAt, c.haveAuth = tick, now, true
+		}
+		if c.cfg.OnAOISnapshot != nil {
+			c.cfg.OnAOISnapshot(tick, ents)
+		}
 	}
 }
 

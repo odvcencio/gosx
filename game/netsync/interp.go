@@ -197,7 +197,7 @@ func (b *Interpolator) Sample(tick float64, fn func(id uint32, values []float32)
 	if lo < 0 || lo == b.size-1 {
 		f := b.frame(max(lo, 0)) // before the oldest or after the newest: hold
 		for i, id := range f.ids {
-			fn(id, f.vals[i*b.width:(i+1)*b.width])
+			fn(id, b.normalizeHold(f.vals[i*b.width:(i+1)*b.width]))
 		}
 		return
 	}
@@ -224,7 +224,7 @@ func (b *Interpolator) Sample(tick float64, fn func(id uint32, values []float32)
 			}
 		}
 		if k < 0 {
-			fn(id, av)
+			fn(id, b.normalizeHold(av))
 			continue
 		}
 		j = k + 1
@@ -238,6 +238,22 @@ func (b *Interpolator) Sample(tick float64, fn func(id uint32, values []float32)
 		}
 		fn(id, b.out)
 	}
+}
+
+func (b *Interpolator) normalizeHold(vals []float32) []float32 {
+	if len(b.channels) == 0 {
+		return vals
+	}
+	copy(b.out, vals)
+	off := 0
+	for _, ch := range b.channels {
+		if ch == ChannelQuat {
+			q := NormalizeQuat([4]float32{b.out[off], b.out[off+1], b.out[off+2], b.out[off+3]})
+			b.out[off], b.out[off+1], b.out[off+2], b.out[off+3] = q[0], q[1], q[2], q[3]
+		}
+		off += ch.width()
+	}
+	return b.out
 }
 
 func (b *Interpolator) blendTyped(av, cv []float32, dt, t float32) {
@@ -262,10 +278,9 @@ func (b *Interpolator) blendTyped(av, cv []float32, dt, t float32) {
 			p1 := [3]float32{cv[off], cv[off+1], cv[off+2]}
 			v1 := [3]float32{cv[off+3], cv[off+4], cv[off+5]}
 			p := HermitePos(p0, v0, p1, v1, dt, t)
+			v := HermiteVel(p0, v0, p1, v1, dt, t)
 			b.out[off], b.out[off+1], b.out[off+2] = p[0], p[1], p[2]
-			b.out[off+3] = v0[0] + (v1[0]-v0[0])*t
-			b.out[off+4] = v0[1] + (v1[1]-v0[1])*t
-			b.out[off+5] = v0[2] + (v1[2]-v0[2])*t
+			b.out[off+3], b.out[off+4], b.out[off+5] = v[0], v[1], v[2]
 			off += 6
 		}
 	}
@@ -352,6 +367,29 @@ func HermitePos(p0, v0, p1, v1 [3]float32, dt, t float32) [3]float32 {
 		h00*p0[0] + h10*(dt*v0[0]) + h01*p1[0] + h11*(dt*v1[0]),
 		h00*p0[1] + h10*(dt*v0[1]) + h01*p1[1] + h11*(dt*v1[1]),
 		h00*p0[2] + h10*(dt*v0[2]) + h01*p1[2] + h11*(dt*v1[2]),
+	}
+}
+
+// HermiteVel evaluates the derivative velocity dp/ds (in units/sec) of the
+// cubic Hermite spline defined by (p0, v0, p1, v1) over interval dt at t in [0, 1].
+func HermiteVel(p0, v0, p1, v1 [3]float32, dt, t float32) [3]float32 {
+	if dt <= 1e-6 {
+		return [3]float32{
+			v0[0] + (v1[0]-v0[0])*t,
+			v0[1] + (v1[1]-v0[1])*t,
+			v0[2] + (v1[2]-v0[2])*t,
+		}
+	}
+	t2 := t * t
+	dh00 := 6*t2 - 6*t
+	dh10 := 3*t2 - 4*t + 1
+	dh01 := -dh00
+	dh11 := 3*t2 - 2*t
+	invDT := 1 / dt
+	return [3]float32{
+		(dh00*p0[0]+dh01*p1[0])*invDT + dh10*v0[0] + dh11*v1[0],
+		(dh00*p0[1]+dh01*p1[1])*invDT + dh10*v0[1] + dh11*v1[1],
+		(dh00*p0[2]+dh01*p1[2])*invDT + dh10*v0[2] + dh11*v1[2],
 	}
 }
 

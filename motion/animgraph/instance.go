@@ -473,12 +473,16 @@ func (in *Instance) Step(dt float64) {
 	in.advanceLOD(dt)
 }
 
-// Events returns the events the last Step raised. The slice is reused by the
-// next Step.
+// Events returns a defensive copy of the events raised by the last Step.
 func (in *Instance) Events() []FiredEvent {
 	in.mu.RLock()
 	defer in.mu.RUnlock()
-	return in.events
+	if len(in.events) == 0 {
+		return nil
+	}
+	out := make([]FiredEvent, len(in.events))
+	copy(out, in.events)
+	return out
 }
 
 // State reports the newest state of a layer.
@@ -586,8 +590,8 @@ func (in *Instance) morphNodeSlot(node string) int {
 	return -1
 }
 
-// Samples returns the clips the renderer will sample for a layer. The slice
-// is reused by the next Step.
+// Samples returns a defensive copy of the clips the renderer will sample for
+// a layer.
 func (in *Instance) Samples(layer int) []Sample {
 	in.mu.RLock()
 	defer in.mu.RUnlock()
@@ -595,7 +599,12 @@ func (in *Instance) Samples(layer int) []Sample {
 		return nil
 	}
 	ls := &in.layers[layer]
-	return ls.samples[:ls.sampleCount]
+	if ls.sampleCount <= 0 {
+		return nil
+	}
+	out := make([]Sample, ls.sampleCount)
+	copy(out, ls.samples[:ls.sampleCount])
+	return out
 }
 
 // SetIKWeight sets a chain's weight in [0, 1]; zero disables the chain.

@@ -168,7 +168,26 @@ func BuildModels(opts BuildOptions) (manifest.Manifest, error) {
 		}
 	}
 	if opts.HLOD.Enabled && len(inputs) > 0 {
-		hlodKey, err := hashJSONKey("hlod-stage", opts.HLOD)
+		hlodInputs := append([]BuildInput(nil), inputs...)
+		sort.Slice(hlodInputs, func(i, j int) bool {
+			if hlodInputs[i].Name != hlodInputs[j].Name {
+				return hlodInputs[i].Name < hlodInputs[j].Name
+			}
+			return hlodInputs[i].Path < hlodInputs[j].Path
+		})
+		modelNames := make([]string, len(hlodInputs))
+		for i, in := range hlodInputs {
+			modelNames[i] = in.Name
+		}
+		hlodKey, err := hashJSONKey("hlod-stage", struct {
+			HLOD       HLODBuildOptions `json:"hlod"`
+			Models     []string         `json:"models"`
+			Compressor string           `json:"compressor"`
+		}{
+			HLOD:       opts.HLOD,
+			Models:     modelNames,
+			Compressor: compressionCacheIdentity(effectiveCompressOpts(opts)),
+		})
 		if err != nil {
 			return result, err
 		}
@@ -179,7 +198,7 @@ func BuildModels(opts BuildOptions) (manifest.Manifest, error) {
 			CacheKey: hlodKey,
 			OutDir:   outDir,
 			Run: func(runCtx *DAGRunContext) (DAGOutput, error) {
-				_, variants, files, err := buildHLODFromBuiltModels(inputs, outDir, opts.HLOD)
+				_, variants, files, err := buildHLODFromBuiltModels(hlodInputs, outDir, opts.HLOD)
 				if err != nil {
 					return DAGOutput{}, err
 				}
@@ -277,6 +296,14 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 	return m, w, err
 }
 
+func effectiveCompressOpts(opts BuildOptions) CompressOptions {
+	compressOpts := opts.Compress
+	if compressOpts.Mode == CompressNone && opts.Meshopt {
+		compressOpts.Mode = CompressMeshopt
+	}
+	return compressOpts
+}
+
 func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache *buildCache) (manifest.Model, []string, string, error) {
 	var warnings []string
 	source, err := os.ReadFile(input.Path)
@@ -307,10 +334,7 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 	load := func() (*gltfedit.Document, error) { return gltfedit.Parse(source, resolve) }
 
 	var meshoptStats manifest.Meshopt
-	compressOpts := opts.Compress
-	if compressOpts.Mode == CompressNone && opts.Meshopt {
-		compressOpts.Mode = CompressMeshopt
-	}
+	compressOpts := effectiveCompressOpts(opts)
 	finish := func(document *gltfedit.Document) ([]byte, error) {
 		if !opts.NoOptimize {
 			if _, err := optimizeDocument(document, opts.Optimize); err != nil {
@@ -536,6 +560,7 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 		NoOptimize            bool            `json:"noOptimize"`
 		Meshopt               bool            `json:"meshopt"`
 		Compress              CompressOptions `json:"compress,omitempty"`
+		CompressIdentity      string          `json:"compressIdentity,omitempty"`
 		StripEmbeddedTextures bool            `json:"stripEmbeddedTextures"`
 		Optimize              OptimizeOptions `json:"optimize"`
 		LOD                   LODOptions      `json:"lod"`
@@ -550,6 +575,7 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 		NoOptimize:            opts.NoOptimize,
 		Meshopt:               opts.Meshopt,
 		Compress:              opts.Compress,
+		CompressIdentity:      compressionCacheIdentity(effectiveCompressOpts(opts)),
 		StripEmbeddedTextures: opts.StripEmbeddedTextures,
 		Optimize:              opts.Optimize,
 		LOD:                   opts.LOD,

@@ -78,10 +78,11 @@ type Room struct {
 	after  []func() // work that must run after Room.mu is released
 	frame  []byte   // scratch for small replies
 
-	aoi      *SpatialAOI
-	aoiBuf   []AOIEntity
-	aoiFrame []byte
-	rewind   *HitboxRewindBuffer
+	aoi         *SpatialAOI
+	aoiDisabled bool
+	aoiBuf      []AOIEntity
+	aoiFrame    []byte
+	rewind      *HitboxRewindBuffer
 }
 
 type attachment struct {
@@ -509,13 +510,14 @@ func (r *Room) snapshotLocked() {
 		r.stats.DeltaBytes += uint64(len(delta))
 	}
 	r.sinceKey++
-	r.hub.BroadcastBinarySnapshot(r.epoch, r.keyframe, delta)
-	for _, a := range r.links {
-		if c := a.link.local(); c != nil {
-			c.offerSnapshot(r.epoch, r.keyframe, delta)
+	if !r.replicateSpatialLocked(delta) {
+		r.hub.BroadcastBinarySnapshot(r.epoch, r.keyframe, delta)
+		for _, a := range r.links {
+			if c := a.link.local(); c != nil {
+				c.offerSnapshot(r.epoch, r.keyframe, delta)
+			}
 		}
 	}
-	r.replicateSpatialLocked()
 }
 
 // SetAOIConfig enables or updates grid-cell spatial AOI relevancy and priority
@@ -523,11 +525,14 @@ func (r *Room) snapshotLocked() {
 func (r *Room) SetAOIConfig(cfg AOIConfig) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !cfg.Enabled && cfg.ByteBudget <= 0 && cfg.Radius <= 0 {
-		r.aoi = nil
+	if !cfg.Enabled {
+		r.aoiDisabled = true
+		if r.aoi != nil {
+			r.aoi.SetConfig(cfg)
+		}
 		return
 	}
-	cfg.Enabled = true
+	r.aoiDisabled = false
 	if r.aoi == nil {
 		r.aoi = NewSpatialAOI(cfg)
 	} else {
@@ -558,29 +563,33 @@ func (r *Room) RewindRaycast(compensatedTick float64, origin, dir [3]float64, ma
 	return r.rewind.RewindRaycast(compensatedTick, origin, dir, maxDist, ignoreEntity)
 }
 
-func (r *Room) replicateSpatialLocked() {
+func (r *Room) replicateSpatialLocked(delta []byte) bool {
+	if r.aoiDisabled {
+		return false
+	}
 	provider, hasProvider := r.sim.(SpatialSnapshotProvider)
-	if !hasProvider && r.aoi == nil {
-		return
+	if !hasProvider {
+		return false
 	}
 	if r.aoi == nil {
 		r.aoi = NewSpatialAOI(AOIConfig{Enabled: true})
 	}
 	if !r.aoi.Config().Enabled {
-		return
+		return false
 	}
-	if hasProvider {
-		r.aoi.UpdateEntities(provider.SpatialEntities())
-	} else if !r.aoi.HasEntities() {
-		return
-	}
+	r.aoi.UpdateEntities(provider.SpatialEntities())
 	for id, a := range r.links {
-		var obs [3]float64
-		hasObs := false
-		if hasProvider {
-			obs, hasObs = provider.ObserverPosition(a.seat)
-		}
+		obs, hasObs := provider.ObserverPosition(a.seat)
 		if !hasObs {
+			// Spectators or observers without a world position still receive the
+			// room snapshot rather than a stale/empty AOI frame.
+			if c := a.link.local(); c != nil {
+				c.offerSnapshot(r.epoch, r.keyframe, delta)
+			} else if delta != nil {
+				a.link.sendReliable(delta)
+			} else if r.keyframe != nil {
+				a.link.sendReliable(r.keyframe)
+			}
 			continue
 		}
 		var selected []AOIEntity
@@ -589,6 +598,7 @@ func (r *Room) replicateSpatialLocked() {
 		r.aoiFrame = EncodeAOISnapshot(r.tick, selected, r.aoiFrame[:0])
 		a.link.sendReliable(r.aoiFrame)
 	}
+	return true
 }
 
 // expireSeatsLocked ends reservations whose person did not come back in time.

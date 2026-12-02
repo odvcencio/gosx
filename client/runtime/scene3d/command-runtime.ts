@@ -12,15 +12,19 @@
   var revision = 0;
   var selector = 'script[type="application/json"][data-gosx-scene-commands]';
   var poseTransformFields = "x y z rotationX rotationY rotationZ scaleX scaleY scaleZ".split(" ");
-  var poseFields = poseTransformFields.concat(["animation", "animationTime", "animationLoop"]);
+  var poseFields = [...poseTransformFields, "animation", "animationTime", "animationLoop"];
   var prefixFields = (prefix: string) => poseTransformFields.map(f => prefix + f[0].toUpperCase() + f.slice(1));
   var motionPrevFields = prefixFields("prev");
   var motionNextFields = prefixFields("next");
   var utf8FatalDecoder: any;
   var utf8 = () => utf8FatalDecoder ||= new TextDecoder("utf-8", { fatal: true });
   var poseQueues = new Map();
-  const commandQueues = new WeakMap<object, Promise<any>>();
+  var commandQueues = new WeakMap<object, Promise<any>>();
   var isFn = (v: any) => typeof v === "function";
+  var isArr = Array.isArray;
+  var S3 = "Scene3D ";
+  var noIdSfx = " has no stable id";
+  var evtPfx = "gosx:scene3d:";
   var errT = (m: string): never => { throw new TypeError(m); };
   var errR = (m: string): never => { throw new RangeError(m); };
   var abortErr = () => new DOMException("Scene3D canceled", "AbortError");
@@ -30,50 +34,53 @@
     var b = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
     return b instanceof Uint8Array ? b : errT(kind + " must be ArrayBuffer/Uint8Array");
   };
-  var readFields = (fields: string[], obj: any, fn: () => number) => {
-    for (var q = 0; q < 9; q++) obj[fields[q]] = fn();
+  var readFields = (fields: string[], obj: any, fn: (i: number) => number) => {
+    for (var q = 0; q < 9; q++) obj[fields[q]] = fn(q);
   };
 
-  function key(t, o) {
-    return (typeof o?.engineID === "string" && o.engineID.trim()) || (typeof t === "string" ? t.trim() : typeof t?.id === "string" && t.id.trim() || "");
-  }
+  var strTrim = (v: any) => typeof v === "string" ? v.trim() : "";
 
-  function ready(handle) {
-    return Boolean(handle && handle.__gosxScene3DCommandReady === true && isFn(handle.applyCommands));
-  }
+  var key = (t: any, o: any) => strTrim(o?.engineID) || strTrim(typeof t === "string" ? t : t?.id);
+
+  var ready = (handle: any) => Boolean(handle && handle.__gosxScene3DCommandReady === true && isFn(handle.applyCommands));
 
   // GSP2, GSP3 and GSP5 share strict framing, IDs and scalar validation. Format
   // fields remain separate, and nothing reaches the renderer until decoding ends.
   // GSP5 is the partial motion frame: a motion frame whose instances are named
   // by slot (their position in the mounted batch) instead of by ID, and which
   // lists only the instances that changed.
-  function decodeInstanceFrame(input: any, motion: boolean) {
-    var kind = "Scene3D " + (motion ? "motion" : "pose");
+  var gf = (v: DataView, i: number) => v.getFloat32(i, true),
+    gu = (v: DataView, i: number) => v.getUint32(i, true),
+    frameDV: DataView | null = null,
+    getDV = (b: Uint8Array) => frameDV?.buffer === b.buffer ? frameDV : (frameDV = new DataView(b.buffer));
+
+  var decodeInstanceFrame = (input: any, motion: boolean) => {
+    var kind = S3 + (motion ? "motion" : "pose");
     var bytes = toBytes(input, kind);
-    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var view = getDV(bytes);
     var decoder = utf8();
     var offset = 0;
-    function need(size: number) {
-      if (size > view.byteLength - offset) errR("truncated data");
-    }
-    function u16() { need(2); var value = view.getUint16(offset, true); offset += 2; return value; }
-    function id() {
+    var need = (size: number) => {
+      if (size > bytes.length - offset) errR("truncated data");
+    };
+    var u16 = () => (need(2), bytes[offset++] | (bytes[offset++] << 8));
+    var id = () => {
       var length = u16();
-      if (!length) errT("empty ID");
+      if (!length) errT("invalid ID");
       need(length);
       var value = decoder.decode(bytes.subarray(offset, offset + length));
       offset += length;
       return value;
-    }
-    function number() {
+    };
+    var number = () => {
       need(4);
-      var value = view.getFloat32(offset, true);
+      var value = gf(view, bytes.byteOffset + offset);
       offset += 4;
       if (!Number.isFinite(value)) errT("non-finite value");
       return value;
-    }
+    };
     need(6);
-    var version = view.getUint8(3);
+    var version = bytes[3];
     var partial = motion && version === 53;
     if (!(magic(bytes, motion ? 51 : 50) || partial)) {
       errT("unsupported " + kind + " version");
@@ -81,10 +88,9 @@
     offset = 4;
     var clipCount = u16();
     var clips = [""];
-    var clipIDs = new Set();
     for (var c = 0; c < clipCount; c++) {
       var clip = id();
-      addUnique(clipIDs, clip, "clip");
+      if (clips.indexOf(clip, 1) > 0) errT("duplicate");
       clips.push(clip);
     }
     var count = u16();
@@ -121,28 +127,30 @@
         } else {
           readFields(poseTransformFields, instance, number);
           instance.animationTime = number();
-          if (instance.animationTime < 0) errT("negative anim time");
+          if (instance.animationTime < 0) errT("negative value");
         }
         var clipIndex = u16();
         if (clipIndex >= clips.length) errR("unknown clip");
         instance.animation = clips[clipIndex];
         if (motion) instance.clipStartTime = number();
         need(1);
-        var loop = view.getUint8(offset++);
+        var loop = bytes[offset++];
         if (loop > 1) errT("invalid loop");
         instance.animationLoop = loop === 1;
         if (motion) instance.playbackRate = number();
         instances.push(instance);
       }
-      batches.push(partial ? { id: batchID, partial: true, size: batchSize, instances: instances } : { id: batchID, instances: instances });
+      var batchEntry: any = { id: batchID, instances };
+      if (partial) batchEntry.partial = true, batchEntry.size = batchSize;
+      batches.push(batchEntry);
     }
-    if (offset !== view.byteLength) errR("trailing data");
+    if (offset !== bytes.length) errR("trailing data");
     return batches;
   }
 
-  function decodePoseFrame(input) { return decodeInstanceFrame(input, false); }
+  var decodePoseFrame = (input: any) => decodeInstanceFrame(input, false);
 
-  function record(target, options, ring?) {
+  var record = (target: any, options: any, ring?: any) => {
     var ok = (h: any) => ready(h) || ring && isFn(h?.applyRingCommand);
     if (ok(target)) return { handle: target, mount: null };
     if (target && ok(target.__gosxScene3DHandle)) return { handle: target.__gosxScene3DHandle, mount: target };
@@ -151,39 +159,39 @@
     if (mount && ok(mount.__gosxScene3DHandle)) return { handle: mount.__gosxScene3DHandle, mount: mount };
     var engine = id && isFn(window.__gosx?.engines?.get) ? window.__gosx.engines.get(id) : null;
     return engine && ok(engine.handle) ? { handle: engine.handle, mount: engine.mount || mount || null } : null;
-  }
+  };
 
-  function setAttr(mount, name, value) {
-    if (mount && isFn(mount.setAttribute)) mount.setAttribute("data-gosx-scene3d-command-" + name, String(value));
-  }
+  var cmdAttr = "data-gosx-scene3d-command-";
+  var setAttr = (mount: any, name: string, value: any) => {
+    if (mount && isFn(mount.setAttribute)) mount.setAttribute(cmdAttr + name, String(value));
+  };
 
-  function aborted(opts: any) {
+  var aborted = (opts: any) => {
     if (opts?.signal?.aborted) throw abortErr();
-  }
+  };
 
-  function apply(rec, commands, rev, opts) {
+  var chainCmd = (h: object, run: () => any) => {
+    var prev = commandQueues.get(h), op = prev ? prev.catch(() => {}).then(run) : run(),
+      done = () => { if (commandQueues.get(h) === op) commandQueues.delete(h); };
+    return commandQueues.set(h, op), op.then(done, done), op;
+  };
+
+  var apply = (rec: any, commands: any[], rev: number, opts: any) => {
     // Asset fetch latency must not reorder mutations. A failed transaction
     // rejects its caller while leaving the mounted scene and queue healthy.
-    const previous = commandQueues.get(rec.handle);
-    const run = async () => {
+    return chainCmd(rec.handle, async () => {
       aborted(opts);
-      const assets = window.__gosx_scene3d_assets;
-      const referenced = commands.some((c: any) => c?.data?.props?.verticesURL && !c.data.props.vertices);
+      var assets = window.__gosx_scene3d_assets;
+      var referenced = commands.some((c: any) => c?.data?.props?.verticesURL && !c.data.props.vertices);
       if (!assets && referenced) throw new Error("resolver is unavailable");
-      const resolved = assets && referenced ? await assets.resolveCommands(commands) : commands;
+      var resolved = assets && referenced ? await assets.resolveCommands(commands) : commands;
       aborted(opts);
-      if (rec.mount && !ready(rec.mount.__gosxScene3DHandle)) throw new Error("mount disposed");
-      if (rec.mount && rec.mount.__gosxScene3DHandle !== rec.handle) throw new Error("mount replaced");
+      if (rec.mount && (rec.mount.__gosxScene3DHandle !== rec.handle || !ready(rec.handle))) throw new Error("mount disposed");
       setAttr(rec.mount, "revision", rev);
       await rec.handle.applyCommands(resolved);
       setAttr(rec.mount, "applied-revision", rev);
       return { revision: rev, applied: true };
-    };
-    const operation = previous ? previous.catch(() => {}).then(run) : run();
-    commandQueues.set(rec.handle, operation);
-    const done = () => { if (commandQueues.get(rec.handle) === operation) commandQueues.delete(rec.handle); };
-    operation.then(done, done);
-    return operation;
+    });
   }
 
   // Commands, frames and presentation share readiness and cancellation. A mount
@@ -192,18 +200,19 @@
   function waitForCommandMount(target: any, opts: any, format: string, apply: (rec: any, resolve: (value: any) => void, reject: (error: unknown) => void, retry: (why: string) => void) => unknown) {
     var id = key(target, opts);
     var deadline = opts.timeoutMS === 0 ? Infinity : Date.now() + Math.max(0, Math.floor(Number(opts.timeoutMS) || 10000));
-    return new Promise<any>(function(resolve, reject) {
-      let timer: any = null, settled = false;
-      const finish = (handler: any, value: any) => {
+    return new Promise<any>((resolve, reject) => {
+      var timer: any = null, settled = false;
+      var finish = (handler: any, value: any) => {
         if (settled) return;
         settled = true;
         if (timer !== null) clearTimeout(timer);
         opts.signal?.removeEventListener("abort", cancel);
         handler(value);
       };
-      const notReady = (why?: string) => new Error("Scene3D " + format + " target did not become ready" + (id ? ": " + id : "") + (why ? " (" + why + ")" : ""));
-      const cancel = () => finish(reject, abortErr());
-      const retry = (why: string) => {
+      var pfx = S3 + format + " target ";
+      var notReady = (why?: string) => new Error(pfx + "did not become ready" + (id ? ": " + id : "") + (why ? " (" + why + ")" : ""));
+      var cancel = () => finish(reject, abortErr());
+      var retry = (why: string) => {
         if (settled) return;
         if (Date.now() >= deadline) return finish(reject, notReady(why));
         timer = setTimeout(poll, 16);
@@ -212,7 +221,7 @@
       function poll() {
         if (opts.signal?.aborted) return cancel();
         var rec = record(target, opts);
-        const mount = typeof target === "object" && target ? target : (id ? document.getElementById(id) : null);
+        var mount = typeof target === "object" && target ? target : (id ? document.getElementById(id) : null);
         if (mount?.getAttribute?.("data-gosx-scene3d-renderer") === "unsupported" || mount?.querySelector?.("[data-gosx-engine-unsupported]")) {
           return finish(reject, new Error("renderer unavailable"));
         }
@@ -220,95 +229,90 @@
           try { return apply(rec, value => finish(resolve, value), error => finish(reject, error), retry); }
           catch (error) { return finish(reject, error); }
         }
-        if (!id) return finish(reject, new Error("Scene3D " + format + " target is not ready and has no stable id"));
-        if (Date.now() >= deadline) return finish(reject, notReady());
-        timer = setTimeout(poll, 16);
+        if (!id) return finish(reject, new Error(pfx + "is not ready and" + noIdSfx));
+        return retry("");
       }
       poll();
     });
   }
 
-  function getCamera(target: any) {
-    const rec = record(target, {});
+  var getCamera = (target: any) => {
+    var rec = record(target, {});
     return rec && isFn(rec.handle.getCamera) ? rec.handle.getCamera() : null;
-  }
+  };
 
   // oceanWater makes (once) and returns the Float64Array a host reads the drawn water's frame from (Scene3D.OceanWater); sink, when given, is
   // added to the mount's sinks and called with it after every drawn frame; with stop it is removed again. recordOceanWater (mount-backend.ts) fills it. A handle given without its mount has none.
-  function oceanWater(target: any, sink?: any, stop?: boolean) {
-    const mount: any = record(target, {})?.mount;
+  var oceanWater = (target: any, sink?: any, stop?: boolean) => {
+    var mount: any = record(target, {})?.mount;
     if (!mount) return null;
     if (!mount.__gosxOceanWater) mount.__gosxOceanWater = new Float64Array(340);
-    if (sink) { const sinks = mount.__gosxOceanWaterSinks || (mount.__gosxOceanWaterSinks = new Set()); if (stop) { sinks.delete(sink); if (!sinks.size) mount.__gosxOceanWater[10] = 0; } else sinks.add(sink); } // the last sink gone: no host is left to ask
+    if (sink) { var sinks = mount.__gosxOceanWaterSinks || (mount.__gosxOceanWaterSinks = new Set()); if (stop) { sinks.delete(sink); if (!sinks.size) mount.__gosxOceanWater[10] = 0; } else sinks.add(sink); } // the last sink gone: no host is left to ask
     return mount.__gosxOceanWater;
-  }
+  };
 
-  function whenReady(target: any, opts: any = {}) {
-    return waitForCommandMount(target, { timeoutMS: 0, ...opts }, "readiness", (_rec, resolve) => resolve(true));
-  }
+  var whenReady = (target: any, opts: any = {}) =>
+    waitForCommandMount(target, { timeoutMS: 0, ...opts }, "readiness", (_rec, resolve) => resolve(true));
 
-  function mountSetter(format: string, method: string) {
-    return (target: any, value: any, opts: any = {}) => waitForCommandMount(target, opts, format, (rec, resolve, reject) => {
+  var mountSetter = (format: string, method: string) =>
+    (target: any, value: any, opts: any = {}) => waitForCommandMount(target, opts, format, (rec, resolve, reject) => {
       aborted(opts);
       if (!isFn(rec.handle[method])) return reject(new Error(format + " unavailable"));
       rec.handle[method](value);
       resolve(true);
     });
-  }
   var setCamera = mountSetter("camera", "setCamera");
   var setOrbit = mountSetter("orbit", "setOrbit");
   var setAnimationClock = mountSetter("animation clock", "setAnimationClock");
 
-  function dispatchCommands(target, commands, options) {
-    if (!Array.isArray(commands)) return Promise.reject(new TypeError("commands must be array"));
+  var dispatchCommands = (target: any, commands: any, options?: any) => {
+    if (!isArr(commands)) return Promise.reject(new TypeError("invalid commands"));
     var opts = options || {};
     var rev = ++revision;
-    return waitForCommandMount(target, opts, "command", function(rec, resolve, reject) {
-      return apply(rec, commands, rev, opts).then(resolve, reject);
-    });
-  }
+    return waitForCommandMount(target, opts, "command", (rec, resolve, reject) =>
+      apply(rec, commands, rev, opts).then(resolve, reject));
+  };
 
-  function live(target: any, eventName: any, data: any, options: any) {
-    if (typeof eventName !== "string" || !eventName.trim()) return Promise.reject(new TypeError("live event name required"));
+  var live = (target: any, eventName: any, data: any, options?: any) => {
+    if (!strTrim(eventName)) return Promise.reject(new TypeError("live required"));
     var opts = options || {};
-    return waitForCommandMount(target, opts, "live event", function(rec, resolve, reject) {
+    return waitForCommandMount(target, opts, "live event", (rec, resolve, reject) => {
       aborted(opts);
-      if (!isFn(rec.handle.applyLive)) return reject(new Error("live events unavailable"));
+      if (!isFn(rec.handle.applyLive)) return reject(new Error("live unavailable"));
       return Promise.resolve(rec.handle.applyLive(eventName, data)).then(resolve, reject);
     });
-  }
+  };
 
   // One adapter per handle, shared by optional presentation features. Lower
   // orders run first, regardless of the order in which chunks were loaded.
-  const commandHooks = new WeakMap<object, any>();
-  function addCommandHook(mount: any, handle: any, name: string, order: number,
-    beforeCommands: (commands: any[]) => void, dispose: () => void, alive: () => boolean) {
-    let rec = commandHooks.get(handle);
+  var commandHooks = new WeakMap<object, any>();
+  var addCommandHook = (mount: any, handle: any, name: string, order: number,
+    beforeCommands: (commands: any[]) => void, dispose: () => void, alive: () => boolean) => {
+    var rec = commandHooks.get(handle);
     if (!rec) {
-      const apply = handle.applyCommands, teardown = handle.dispose;
+      var apply = handle.applyCommands, teardown = handle.dispose;
       rec = { hooks: new Map(), ordered: [], observer: null };
-      const close = () => {
+      var close = () => {
         if (!commandHooks.delete(handle)) return;
         rec.observer?.disconnect();
         if (handle.applyCommands === rec.commands) handle.applyCommands = apply;
         if (handle.dispose === rec.dispose) handle.dispose = teardown;
-        const hooks = rec.ordered;
-        rec.hooks.clear(); rec.ordered = [];
-        let failure;
-        for (const hook of hooks) {
+        var hooks = rec.ordered, failure;
+        rec.ordered = [];
+        for (var hook of hooks) {
           try { hook.dispose(); } catch (error) { failure ??= error; }
         }
         if (failure) throw failure;
       };
-      rec.commands = handle.applyCommands = function(commands: any[]) {
-        for (const hook of rec.ordered) hook.beforeCommands(commands);
+      rec.commands = handle.applyCommands = (commands: any[]) => {
+        for (var hook of rec.ordered) hook.beforeCommands(commands);
         return apply.call(handle, commands);
       };
-      rec.dispose = handle.dispose = function() { try { close(); } finally { teardown?.apply(handle, arguments); } };
+      rec.dispose = handle.dispose = (...a: any[]) => { try { close(); } finally { teardown?.apply(handle, a); } };
       rec.apply = (commands: any[]) => apply.call(handle, commands);
       if (typeof MutationObserver !== 'undefined') {
         rec.observer = new MutationObserver(() => { if (!alive() || !mount.isConnected) close(); });
-        rec.observer.observe(mount, { attributes: true, attributeFilter: ['data-gosx-scene3d-command-ready'] });
+        rec.observer.observe(mount, { attributes: true, attributeFilter: [cmdAttr + 'ready'] });
         if (mount.parentNode) rec.observer.observe(mount.parentNode, { childList: true });
       }
       commandHooks.set(handle, rec);
@@ -316,29 +320,29 @@
     rec.hooks.set(name, { order, beforeCommands, dispose });
     rec.ordered = [...rec.hooks.values()].sort((a: any, b: any) => a.order - b.order);
     return rec.apply;
-  }
+  };
   (window.__gosx_scene3d_api ||= {}).addCommandHook = addCommandHook;
 
-  async function playPresentation(target: any, plan: any, opts: any, kind: string, method: string, datasetKey: string) {
+  var playPresentation = async (target: any, plan: any, opts: any, kind: string, method: string, datasetKey: string) => {
     opts ||= {};
-    const rec = record(target, opts) || await waitForCommandMount(target, opts, kind, (rec, resolve) => resolve(rec));
+    var rec = record(target, opts) || await waitForCommandMount(target, opts, kind, (rec, resolve) => resolve(rec));
     if (!rec.mount && isFn(rec.handle[method])) return Promise.resolve().then(() => rec.handle[method](plan));
-    const mount = rec.mount || Array.from(document.querySelectorAll('[data-gosx-scene3d-command-ready]')).find((el: any) => el.__gosxScene3DHandle === rec.handle);
-    if (!mount) throw new Error(kind + " mount unavailable");
-    const api = await (window.__gosx_scene3d_api ||= {}).loadPresentation(kind, datasetKey);
+    var mount = rec.mount || Array.from(document.querySelectorAll('[' + cmdAttr + 'ready]')).find((el: any) => el.__gosxScene3DHandle === rec.handle);
+    if (!mount) throw new Error(kind + " no mount");
+    var api = await (window.__gosx_scene3d_api ||= {}).loadPresentation(kind, datasetKey);
     if (api.load) await api.load();
     return api.attach(plan, mount, rec.handle, () => mount.__gosxScene3DHandle === rec.handle);
-  }
+  };
 
   var pres = (k: string, m: string, d: string) => (t: any, p: any, o: any) => playPresentation(t, p, o, k, m, d);
   var playTimeline = pres("timeline", "playTimeline", "gosxScene3dTimelineUrl");
   var burstParticles = pres("particle-burst", "burstParticles", "gosxScene3dParticleBurstUrl");
 
   var tag = (m: boolean) => m ? "motion" : "pose";
-  var noId = (kind: string) => Promise.reject(new Error("Scene3D " + kind + " frame target has no stable id"));
+  var noId = (kind: string) => Promise.reject(new Error(S3 + kind + " frame target" + noIdSfx));
   var noSupport = (kind: string) => new Error(kind + " frames unsupported");
 
-  function dispatchPoseFrame(target, frame, options) {
+  var dispatchPoseFrame = (target: any, frame: any, options?: any) => {
     var opts = options || {};
     // Timed frames (options.at, options.step) are interpolated by pose-interp.ts
     // once the mount takes commands; until then they queue like any frame.
@@ -351,12 +355,12 @@
       }
     }
     return enqueueFrame(poseQueues, false, target, frame, opts);
-  }
+  };
 
   function enqueueFrame(queues: Map<any, any>, motion: boolean, target: any, frame: any, opts: any) {
     var queueKey = key(target, opts) || target;
     if (!queueKey) return noId(tag(motion));
-    return new Promise(function(resolve, reject) {
+    return new Promise((resolve, reject) => {
       var queue = queues.get(queueKey);
       if (!queue) queues.set(queueKey, queue = { running: false, pending: null, ahead: [], stats: null, sequence: 0, progressed: 0, waitingForCommands: false });
       var partial = motion && isPartialMotionFrame(frame), decoded: any = null;
@@ -391,9 +395,9 @@
 
   function carryBeforeMembership(older: any, opts: any) {
     var newer = opts.beforeCommands, oldMembership: any = null;
-    if (Array.isArray(older)) for (var i = older.length - 1; i >= 0; i--) if (older[i]?.kind === 11) { oldMembership = older[i]; break; }
-    if (oldMembership && !(Array.isArray(newer) && newer.some((c: any) => c?.kind === 11))) {
-      return { ...opts, beforeCommands: [oldMembership, ...(Array.isArray(newer) ? newer : [])] };
+    if (isArr(older)) for (var i = older.length - 1; i >= 0; i--) if (older[i]?.kind === 11) { oldMembership = older[i]; break; }
+    if (oldMembership && !(isArr(newer) && newer.some((c: any) => c?.kind === 11))) {
+      return { ...opts, beforeCommands: [oldMembership, ...(isArr(newer) ? newer : [])] };
     }
     return opts;
   }
@@ -408,33 +412,31 @@
   }
 
   function fallbackToJSON(target: any, opts: any, error: any) {
-    if (!Array.isArray(opts.fallbackCommands)) throw error;
+    if (!isArr(opts.fallbackCommands)) throw error;
     return dispatchCommands(target, opts.fallbackCommands, opts).then((result: any) => (
       { applied: true, binary: false, fallbackReason: String(error?.message || error), commandResult: result }
     ));
   }
 
-  function newStats(kind?: number) {
+  var newStats = (kind?: number) => {
     var s: any = { accepted: 0, errors: 0, lastError: "", rejected: Object.create(null) };
     if (kind) s.superseded = 0;
-    if (kind && kind > 1) s.plannerCallsSkipped = s.fallback = 0;
+    if (kind! > 1) s.plannerCallsSkipped = s.fallback = 0;
     return s;
-  }
+  };
 
-  function ensureStats(holder: any, prop: string, pose?: number) {
-    return (holder[prop] ||= newStats(pose));
-  }
+  var ensureStats = (holder: any, prop: string, pose?: number) => (holder[prop] ||= newStats(pose));
 
-  function frameReject(stats: any, kind: string, reason: string, extra?: string) {
+  var frameReject = (stats: any, kind: string, reason: string, extra?: string) => {
     stats.rejected[reason] = (stats.rejected[reason] || 0) + 1;
-    throw new Error("Scene3D " + kind + " frame rejected: " + reason + (extra || ""));
-  }
+    throw new Error(S3 + kind + " frame rejected: " + reason + (extra || ""));
+  };
 
   function frameStats(target: any, opts: any, motion: boolean) {
-    const queue = (motion ? motionQueues : poseQueues).get(key(target, opts) || target);
-    const rec = record(target, opts), property = "__gosx" + (motion ? "Motion" : "Pose") + "FrameStats";
+    var queue = (motion ? motionQueues : poseQueues).get(key(target, opts) || target);
+    var rec = record(target, opts), property = "__gosx" + (motion ? "Motion" : "Pose") + "FrameStats";
     if (rec && rec.handle[property]) return rec.handle[property];
-    const stats = queue?.stats || newStats(motion ? 1 : 2);
+    var stats = queue?.stats || newStats(motion ? 1 : 2);
     if (queue) queue.stats = stats;
     if (rec) rec.handle[property] = stats;
     return stats;
@@ -447,32 +449,28 @@
     queue.running = true;
     var operation: any;
     try {
-      var hasBefore = Array.isArray(job.opts.beforeCommands);
+      var hasBefore = isArr(job.opts.beforeCommands);
       if (!motion) queue.waitingForCommands = hasBefore;
-      var runNow = () => {
-        if (!motion) {
-          queue.waitingForCommands = false;
-          if (queue.progressed > job.sequence) return { applied: false, binary: true, superseded: true };
-          return dispatchFrameNow(job.target, job.frame, job.opts, false);
-        }
-        return dispatchFrameNow(job.target, job.frame, job.opts, true, job.decoded);
-      };
+      var runNow = () => !motion && (queue.waitingForCommands = false, queue.progressed > job.sequence)
+        ? { applied: false, binary: true, superseded: true }
+        : dispatchFrameNow(job.target, job.frame, job.opts, motion, job.decoded);
       operation = hasBefore ? dispatchCommands(job.target, job.opts.beforeCommands, job.opts).then(runNow) : runNow();
     } catch (error) {
       operation = Promise.reject(error);
     }
-    Promise.resolve(operation).then(function(result: any) {
+    var next = () => runFrameQueue(queues, queueKey, queue, motion);
+    Promise.resolve(operation).then((result: any) => {
       if (result?.applied && result?.binary === false) {
         var st = frameStats(job.target, job.opts, motion);
         st.fallback = (st.fallback || 0) + 1;
       }
       job.resolve(result);
-      runFrameQueue(queues, queueKey, queue, motion);
-    }, function(error: any) {
-      emitFrameError(frameStats(job.target, job.opts, motion), job.target, job.opts, "gosx:scene3d:" + tag(motion) + "-frame-error", error);
+      next();
+    }, (error: any) => {
+      emitFrameError(frameStats(job.target, job.opts, motion), job.target, job.opts, evtPfx + tag(motion) + "-frame-error", error);
       if (!motion) queue.waitingForCommands = false;
       job.reject(error);
-      runFrameQueue(queues, queueKey, queue, motion);
+      next();
     });
   }
 
@@ -483,7 +481,7 @@
       : fallbackToJSON(target, opts, error);
     var batches: any;
     try { batches = decoded || decodeInstanceFrame(frame, motion); } catch (error) { return Promise.resolve().then(() => fallback(error)); }
-    return waitForCommandMount(target, opts, kind + " frame", function(rec, resolve, reject, retry) {
+    return waitForCommandMount(target, opts, kind + " frame", (rec, resolve, reject, retry) => {
       frameStats(target, opts, motion);
       var fn = rec.handle[motion ? "applyMotionFrame" : "applyPoseFrame"];
       if (!isFn(fn)) return reject(noSupport(kind));
@@ -497,129 +495,115 @@
   // matrix currently installed on any primitive. Shared declaration metadata
   // is still normalized once per selected batch on every frame; authored
   // material changes must retain their ordinary hydration rejection path.
-  function sceneTryRetainedBinaryInstancePoses(state: any, batches: any[], records: any, bindings: SceneRetainedPoseBindings): boolean | null {
-    const {scopeKey: sceneRigidMembershipScopeKey, templates: sceneInstancedGLBHydrationTemplates, expand: sceneInstancedGLBMeshToModels,
+  var sceneTryRetainedBinaryInstancePoses = (state: any, batches: any[], records: any, bindings: SceneRetainedPoseBindings): boolean | null => {
+    var {scopeKey: sceneRigidMembershipScopeKey, templates: sceneInstancedGLBHydrationTemplates, expand: sceneInstancedGLBMeshToModels,
       clone: sceneCloneHydrationModel, matrix: sceneModelTransformMatrix, eligible: sceneRigidInstanceHydrationEligible,
       prepare: scenePrepareRigidInstancePatch, commit: sceneCommitRigidInstancePatch, number: sceneNumber, local: localPose} = bindings;
-    const mounted: any[] = Array.isArray(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
-    const memberships = records.rigidInstancesByID;
+    var mounted: any[] = isArr(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
+    var memberships = records.rigidInstancesByID;
     if (!(memberships instanceof Map)) return null;
-    const scope = sceneRigidMembershipScopeKey(state);
-    let held: any = state._retainedBinaryPoseCache;
+    var scope = sceneRigidMembershipScopeKey(state);
+    var held: any = state._retainedBinaryPoseCache;
     if (!held || held.records !== records || held.mounted !== mounted || held.scope !== scope) {
       held = { records, mounted, scope, batches: new WeakMap() };
       state._retainedBinaryPoseCache = held;
     }
-    const patches: { entry: any; patch: any }[] = [];
-    const keys = new Set<string>();
-    const seenBatches = new Set<string>();
-    for (const batch of batches) {
-      if (!batch || typeof batch.id !== "string" || seenBatches.has(batch.id) || !Array.isArray(batch.instances)) return false;
+    var patches: { entry: any; patch: any }[] = [];
+    var keys = new Set<string>();
+    var seenBatches = new Set<string>();
+    for (var batch of batches) {
+      if (!batch || typeof batch.id !== "string" || seenBatches.has(batch.id) || !isArr(batch.instances)) return false;
       seenBatches.add(batch.id);
-      const batchIndex = mounted.findIndex(function(candidate: any) { return candidate.id === batch.id; });
-      const current = mounted[batchIndex];
-      const drop = () => (held.batches.delete(current), null);
-      if (!current || !Array.isArray(current.instances) || current.instances.length !== batch.instances.length) return false;
-      if (!current.instances.length) return drop();
-      // Parented/paletted declarations keep the established path. In
-      // particular, a group/ParentNode's world affine matrix is never cached
-      // here; the existing per-frame hierarchy owns its live composition.
-      if (current.parentNode || current.palette && current.palette.length) return drop();
-      for (let index = 0; index < current.instances.length; index++) {
-        if (!batch.instances[index] || current.instances[index].id !== batch.instances[index].id) return false;
-        if (current.instances[index].parentMatrix) return drop();
+      var batchIndex = mounted.findIndex((c: any) => c.id === batch.id);
+      var current = mounted[batchIndex];
+      var ci = current?.instances;
+      var drop = () => (held.batches.delete(current), null);
+      if (!current || !isArr(ci) || ci.length !== batch.instances.length) return false;
+      if (!ci.length) return drop();
+      if (current.parentNode || current.palette?.length) return drop();
+      for (var index = 0; index < ci.length; index++) {
+        if (!batch.instances[index] || ci[index].id !== batch.instances[index].id) return false;
+        if (ci[index].parentMatrix) return drop();
       }
-      const seedBatch = { ...current, instances: [current.instances[0]] };
-      const seed = sceneInstancedGLBMeshToModels(seedBatch, batchIndex)[0];
-      const template = seed && sceneInstancedGLBHydrationTemplates.get(seed);
+      var seed = sceneInstancedGLBMeshToModels({ ...current, instances: [ci[0]] }, batchIndex)[0];
+      var template = seed && sceneInstancedGLBHydrationTemplates.get(seed);
       if (!template || seed.fit) return drop();
-      const stale = (m: any) => !m || m.template !== template || m.scope !== scope || m.staged !== records.rigidInstances.get(m.key);
-      let entries: any[] = held.batches.get(current);
+      var stale = (m: any) => !m || m.template !== template || m.scope !== scope || m.staged !== records.rigidInstances.get(m.key);
+      var entries: any[] = held.batches.get(current);
       if (!entries) {
         entries = [];
-        for (const instance of current.instances) {
-          const membership = memberships.get(current.id + "/" + instance.id);
+        for (var instance of ci) {
+          var membership = memberships.get(current.id + "/" + instance.id);
           if (stale(membership)) return false;
-          const original = membership.staged.rigidInstanceModel;
+          var original = membership.staged.rigidInstanceModel;
           if (!original || original.fit || sceneInstancedGLBHydrationTemplates.get(original) !== template) return false;
-          // Parent/tint metadata is outside the hydration key. Let ordinary
-          // staging clear a previous declaration before cloning local slots.
           if (!localPose(original)) return null;
-          entries.push({ membership, staged: membership.staged, key: membership.key, template, next: 0, models: [sceneCloneHydrationModel(original), sceneCloneHydrationModel(original)] });
+          entries.push({ membership, staged: membership.staged, next: 0, models: [sceneCloneHydrationModel(original), sceneCloneHydrationModel(original)] });
         }
         held.batches.set(current, entries);
       }
-      if (entries.length !== current.instances.length) return drop();
-      for (let index = 0; index < entries.length; index++) {
-        const entry = entries[index], membership = entry.membership, instance = current.instances[index];
-        if (memberships.get(current.id + "/" + instance.id) !== membership || membership.staged !== entry.staged || membership.key !== entry.key || template !== entry.template || stale(membership)) {
-          // A valid rehydration may reuse its containers. Drop old wrappers and
-          // let ordinary atomic staging validate the new committed identities.
+      if (entries.length !== ci.length) return drop();
+      for (var index = 0; index < entries.length; index++) {
+        var entry = entries[index], membership = entry.membership, instance = ci[index];
+        if (memberships.get(current.id + "/" + instance.id) !== membership || membership.staged !== entry.staged || stale(membership)) {
           return drop();
         }
         if (keys.has(membership.key)) return false;
         keys.add(membership.key);
-        const model = entry.models[entry.next];
-        for (let ti = 0; ti < 9; ti++) { const tf = poseTransformFields[ti]; model[tf] = sceneNumber(instance[tf], ti > 5 ? 1 : 0); }
-        const pose = model._crowdPose || (model._crowdPose = {});
+        var model = entry.models[entry.next];
+        readFields(poseTransformFields, model, (ti) => sceneNumber(instance[poseTransformFields[ti]], ti > 5 ? 1 : 0));
+        var pose = model._crowdPose || (model._crowdPose = {});
         pose.animation = instance.animation || ""; pose.animationTime = instance.animationTime || 0; pose.animationLoop = instance.animationLoop === true;
-        const matrix = sceneModelTransformMatrix(model);
+        var matrix = sceneModelTransformMatrix(model);
         if (!sceneRigidInstanceHydrationEligible(model, matrix)) return false;
-        const patch = scenePrepareRigidInstancePatch(state, membership.staged, model, matrix);
+        var patch = scenePrepareRigidInstancePatch(state, membership.staged, model, matrix);
         if (!patch) return false;
         patches.push({ entry, patch });
       }
     }
-    // All ownership, pose rows, and affine eligibility checks finish first.
-    for (const { entry, patch } of patches) {
+    for (var { entry, patch } of patches) {
       sceneCommitRigidInstancePatch(patch);
-      for (const object of patch.staged.objects) delete object._crowdMotion;
+      for (var object of patch.staged.objects) delete object._crowdMotion;
       patch.staged._poseRevision = patch.poseRevision + 1;
       entry.next = 1 - entry.next;
     }
     return true;
-  }
+  };
 
 
-  function assertBatchOrder(current: any, batch: any, reject: (r: string) => void) {
-    if (!current || !Array.isArray(batch.instances) || current.instances.length !== batch.instances.length) reject("membership-changed");
+  var assertBatchOrder = (current: any, batch: any, reject: (r: string) => void) => {
+    if (!current || !isArr(batch.instances) || current.instances.length !== batch.instances.length) reject("membership-changed");
     for (var index = 0; index < batch.instances.length; index++) {
       if (current.instances[index].id !== batch.instances[index].id) reject("membership-order-changed");
     }
-  }
+  };
 
-  function applyMountedPoseFrame(state, batches, updateRigidPoses, scheduleRender, handle) {
+  var applyMountedPoseFrame = (state: any, batches: any, updateRigidPoses: any, scheduleRender: any, handle: any) => {
     var stats = ensureStats(handle, "__gosxPoseFrameStats", 2);
     var reject = (reason: string) => frameReject(stats, "pose", reason);
-    if (!Array.isArray(batches)) reject("invalid-frame");
+    if (!isArr(batches)) reject("invalid-frame");
     var pending = Boolean(state._modelHydrationPromise || state._modelHydrationUncommitted);
     if (!state._hydratedModelRecords) {
-      if (pending) return { applied: false, binary: true, pending: true };
+      if (pending) return MOTION_FRAME_PENDING;
       reject("renderer-not-ready");
     }
-    var mounted = Array.isArray(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
+    var mounted = isArr(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
     var targets = [];
     var selected = pending ? [] : batches;
     for (var batch of batches) {
-      var current = mounted.find(function(candidate) { return candidate.id === batch.id; });
-      if (!Array.isArray(batch.instances)) reject("membership-changed");
+      var current = mounted.find((c: any) => c.id === batch.id);
+      if (!isArr(batch.instances)) reject("membership-changed");
       if (pending) {
-        // The next queued declaration can add or reorder members while this
-        // transaction loads. Advance only identities in its current snapshot;
-        // their committed template, scope and wrapper are checked by the renderer.
         if (!current) continue;
-        var instances = [];
-        var poses = [];
-        var currentByID = new Map();
-        for (var instance of current.instances) currentByID.set(instance.id, instance);
+        var instances = [], poses = [];
         for (var pose of batch.instances) {
-          var instance = currentByID.get(pose.id);
+          var instance = current.instances.find((x: any) => x.id === pose.id);
           if (!instance) continue;
           instances.push(instance);
           poses.push(pose);
         }
         if (poses.length) {
-          targets.push({ instances: instances });
+          targets.push({ instances });
           selected.push({ id: batch.id, instances: poses });
         }
       } else {
@@ -633,8 +617,8 @@
     var previous = handle.__gosxPosePrevious || (handle.__gosxPosePrevious = []);
     var swap = (write: boolean) => {
       for (var off = 0, b = 0; b < batches.length; b++) {
-        for (var i = 0; i < batches[b].instances.length; i++) {
-          var inst = targets[b].instances[i], p = batches[b].instances[i];
+        for (var i = 0, bi = batches[b].instances, ti = targets[b].instances; i < bi.length; i++) {
+          var inst = ti[i], p = bi[i];
           for (var f of poseFields) write ? (previous[off++] = inst[f], inst[f] = p[f]) : (inst[f] = previous[off++]);
         }
       }
@@ -662,22 +646,22 @@
   // model and each layer object) is REUSED by the next call to the same
   // decoder, so a caller must consume it before decoding again. Strings are
   // interned by byte content, so steady-state decoding allocates nothing.
-  function createClipDecoder() {
+  var createClipDecoder = () => {
     var textDecoder = utf8();
-    var scratch = new DataView(new ArrayBuffer(4));
+    var dv: DataView;
     var strings: any[] = [];
     var names: string[] = [];
     var models: any[] = [];
     var pools: any[][] = [];
     var bytes: Uint8Array = new Uint8Array(0);
     var offset = 0;
-    function need(size: number) {
+    var need = (size: number) => {
       if (size > bytes.length - offset) errR("truncated data");
-    }
-    function u16() { need(2); var value = bytes[offset] | (bytes[offset + 1] << 8); offset += 2; return value; }
-    function text() {
+    };
+    var u16 = () => (need(2), bytes[offset++] | (bytes[offset++] << 8));
+    var text = () => {
       var length = u16();
-      if (!length) errT("empty ID");
+      if (!length) errT("invalid ID");
       need(length);
       for (var i = 0; i < strings.length; i++) {
         var known = strings[i].bytes;
@@ -690,12 +674,13 @@
       if (strings.length < 512) strings.push({ bytes: bytes.slice(offset, offset + length), text: value });
       offset += length;
       return value;
-    }
-    return function decode(input: any) {
+    };
+    return (input: any) => {
       bytes = toBytes(input, "Scene3D clip");
+      dv = getDV(bytes);
       offset = 0;
       need(6);
-      if (!magic(bytes, 52)) errT("unsupported clip version");
+      if (!magic(bytes, 52)) errT("unsupported version");
       offset = 4;
       var nameCount = u16();
       for (var n = 0; n < nameCount; n++) names[n] = text();
@@ -704,7 +689,7 @@
         var model = models[i] || (models[i] = { id: "", layers: [] });
         var pool = pools[i] || (pools[i] = []);
         var modelID = text();
-        for (var d = 0; d < i; d++) if (models[d].id === modelID) errT("duplicate clip");
+        for (var d = 0; d < i; d++) if (models[d].id === modelID) errT("duplicate");
         model.id = modelID;
         need(1);
         var layerCount = bytes[offset++];
@@ -718,15 +703,12 @@
           if (ref & 0x8000) { layer.index = ref & 0x7fff; layer.name = ""; }
           else if (ref < nameCount) { layer.index = 0; layer.name = names[ref]; }
           else errR("unknown clip");
-          for (var k = 0; k < 4; k++) scratch.setUint8(k, bytes[offset + 2 + k]);
-          layer.time = scratch.getFloat32(0, true);
-          for (var w = 0; w < 4; w++) scratch.setUint8(w, bytes[offset + 6 + w]);
-          layer.weight = scratch.getFloat32(0, true);
+          layer.time = gf(dv, bytes.byteOffset + offset + 2);
+          layer.weight = gf(dv, bytes.byteOffset + offset + 6);
           if (!Number.isFinite(layer.time) || !Number.isFinite(layer.weight)) errT("non-finite value");
           if (layer.time < 0 || layer.weight < 0) errR("negative value");
-          var flags = bytes[offset + 10];
-          if (flags > 1) errT("invalid flags");
-          layer.loop = flags === 1;
+          if (bytes[offset + 10] > 1) errT("invalid flags");
+          layer.loop = bytes[offset + 10] === 1;
           offset += 11;
           model.layers[j] = layer;
         }
@@ -736,17 +718,17 @@
       if (offset !== bytes.length) errR("trailing data");
       return models;
     };
-  }
+  };
 
   // decodeClipFrame decodes into fresh storage that the caller owns.
-  function decodeClipFrame(input: any) { return createClipDecoder()(input); }
+  var decodeClipFrame = (input: any) => createClipDecoder()(input);
 
-  function dispatchClipFrame(target: any, frame: any, options: any) {
+  var dispatchClipFrame = (target: any, frame: any, options?: any) => {
     var opts = options || {};
     if (!key(target, opts) && !target) return noId("clip");
     var fail = (error: any) => {
       var rec = record(target, opts);
-      emitFrameError(rec ? ensureStats(rec.handle, "__gosxClipFrameStats") : newStats(), target, opts, "gosx:scene3d:clip-frame-error", error);
+      emitFrameError(rec ? ensureStats(rec.handle, "__gosxClipFrameStats") : newStats(), target, opts, evtPfx + "clip-frame-error", error);
       return error;
     };
     var rec = record(target, opts);
@@ -759,7 +741,7 @@
     }
     var models;
     try { models = decodeClipFrame(frame); } catch (error) { return Promise.reject(error); }
-    return waitForCommandMount(target, opts, "clip frame", function(rec, resolve, reject) {
+    return waitForCommandMount(target, opts, "clip frame", (rec, resolve, reject) => {
       if (!isFn(rec.handle.applyClipFrame)) return reject(noSupport("clip"));
       try { resolve(rec.handle.applyClipFrame(models)); } catch (error) { reject(error); }
     }).catch((error) => { throw fail(error); });
@@ -770,11 +752,11 @@
   // patchModel, when the mount passes it, is the mount's live transform patch
   // (state, record, {x, y, z, rotationY}). The animation graph chunk uses it
   // to move a model to the root a frame carries.
-  function applyMountedClipFrame(state: any, models: any, animationApi: any, applyPose: any, scheduleRender: any, handle: any, patchModel?: any) {
+  var applyMountedClipFrame = (state: any, models: any, animationApi: any, applyPose: any, scheduleRender: any, handle: any, patchModel?: any) => {
     var stats = ensureStats(handle, "__gosxClipFrameStats");
     // The animation chunk loads with the first skinned model. Without it no
     // model can be sampled yet, which is the same as a renderer that is not ready.
-    var result = animationApi && animationApi.applyClipFrame ? animationApi.applyClipFrame(state, models, applyPose, patchModel) : { applied: false, reason: "renderer-not-ready" };
+    var result = animationApi?.applyClipFrame ? animationApi.applyClipFrame(state, models, applyPose, patchModel) : { applied: false, reason: "renderer-not-ready" };
     if (!result || result.applied !== true) {
       var reason = String(result && result.reason || "invalid-frame");
       frameReject(stats, "clip", reason, result?.id ? " (" + result.id + ")" : "");
@@ -822,45 +804,26 @@
     }));
   }
 
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function dispatchMotionFrame(target, frame, options) {
-    return enqueueFrame(motionQueues, true, target, frame, options || {});
-  }
+  var dispatchMotionFrame = (target: any, frame: any, options?: any) =>
+    enqueueFrame(motionQueues, true, target, frame, options || {});
 
-  // applyMountedMotionFrame validates EVERY batch/instance ID and order
-  // against state.instancedGLBMeshes before writing anything (mirroring
-  // applyMountedPoseFrame's membership checks), then hands the whole decoded
-  // frame to updateRigidMotion (sceneUpdateRigidInstanceMotion in
-  // mount-webgl.ts) to resolve and write. Unlike applyMountedPoseFrame, no
-  // scalar pose field is copied onto the instance objects here first: a
-  // GPU-motion instance's authoritative state lives in
-  // object._crowdMotion.record, not in instance.x/y/z/animation*, so there
-  // is nothing to roll back -- updateRigidMotion validates every target
-  // BEFORE writing any of them (see its doc comment), so a rejected frame
-  // changes nothing.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function applyMountedMotionFrame(state, batches, updateRigidMotion, scheduleRender, handle) {
-    var stats = ensureStats(handle, "__gosxMotionFrameStats");
-    stats.superseded ??= 0;
+  var applyMountedMotionFrame = (state: any, batches: any, updateRigidMotion: any, scheduleRender: any, handle: any) => {
+    var stats = ensureStats(handle, "__gosxMotionFrameStats", 1);
     var reject = (reason: string) => frameReject(stats, "motion", reason);
-    if (!Array.isArray(batches)) reject("invalid-frame");
+    if (!isArr(batches)) reject("invalid-frame");
     if (state._modelHydrationPromise || !state._hydratedModelRecords) {
-      // The crowd's models are loading or about to be replaced; the motion
-      // records need the committed objects. dispatchMotionFrame tries again. A
-      // hydration that failed will not commit, so a frame does not wait for it.
-      if (state._modelHydrationPromise || (state._modelHydrationUncommitted && !state._modelHydrationFailed)) return MOTION_FRAME_PENDING;
+      if (state._modelHydrationPromise || state._modelHydrationUncommitted && !state._modelHydrationFailed) return MOTION_FRAME_PENDING;
       reject("renderer-not-ready");
     }
-    var mounted = Array.isArray(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
+    var mounted = isArr(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
     for (var batch of batches) {
-      // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-      var current = mounted.find(function(candidate) { return candidate.id === batch.id; });
+      var current = mounted.find((c: any) => c.id === batch.id);
       if (batch && batch.partial === true) {
         // A partial batch names agents by slot. Its size must equal the
         // mounted instance count; a frame built before a membership change
         // would otherwise move the wrong agents. Slots become the mounted IDs
         // so the writer below handles partial and full frames alike.
-        if (!current || !Array.isArray(batch.instances) || current.instances.length !== batch.size) reject("membership-changed");
+        if (!current || !isArr(batch.instances) || current.instances.length !== batch.size) reject("membership-changed");
         for (var slotted of batch.instances) slotted.id = current.instances[slotted.slot].id || ("instance-" + slotted.slot);
         continue;
       }
@@ -876,29 +839,45 @@
     reject("retained-motion-unavailable");
   }
 
-  var gu = (v: DataView, i: number) => v.getUint32(i, true);
-
-  function decodeCommandRing(s: any, fn: any, a?: number, c?: number): number {
+  var decodeCommandRing = (s: any, fn: any, a?: number, c?: number): number => {
     var ab = s?.buffer || s, o = (a ?? s?.byteOffset) >>> 0, l = (c ?? s?.byteLength) >>> 0;
     if (!ab || l < 64 || o + l > ab.byteLength) return -1;
     var dv = new DataView(ab, o, l), cap = gu(dv, 8), st = gu(dv, 12), m = cap * 2,
-      sab = ab instanceof (typeof SharedArrayBuffer < "u" ? SharedArrayBuffer : Array) && !(o & 3) ? new Uint32Array(ab as any, o, 6) : null,
+      sab = typeof SharedArrayBuffer < "u" && ab instanceof SharedArrayBuffer && !(o & 3) ? new Uint32Array(ab, o, 6) : null,
       L = (x: number) => sab ? Atomics.load(sab, x) : gu(dv, x * 4),
       h = L(4), tl = L(5), v = (h - tl + m) % m, j = 0, q: number;
     if (!isFn(fn) || gu(dv, 0) !== 0x52585347 || gu(dv, 4) !== 1 || !cap || st < 4 || 64 + cap * st * 4 > l || h >= m || tl >= m || v > cap) return -1;
-    for (; j < v && (q = 64 + (tl % cap) * st * 4, tl = (tl + 1) % m, j++, fn(gu(dv, q), gu(dv, q + 4), gu(dv, q + 8), gu(dv, q + 12), dv, q + 16, st - 4) !== false););
-    return sab ? Atomics.store(sab, 5, tl) : dv.setUint32(20, tl, true), j;
-  }
+    try {
+      for (; j < v && fn(gu(dv, q = 64 + tl % cap * st * 4), gu(dv, q + 4), gu(dv, q + 8), gu(dv, q + 12), dv, q + 16, st - 4) !== false; j++, tl = (tl + 1) % m);
+    } finally {
+      sab ? Atomics.store(sab, 5, tl) : dv.setUint32(20, tl, true);
+    }
+    return j;
+  };
 
-  function applyCommandRing(target: any, source: any, opts?: any): any {
-    var h: any = record(target, opts, 1)?.handle,
-      fn = opts?.onRecord || h?.applyRingCommand,
-      n = isFn(fn) ? decodeCommandRing(source, fn.bind(h), opts?.byteOffset, opts?.byteLength) : -1,
-      fb = n < 0 && (opts?.fallbackCommands || Array.isArray(source) && source);
-    return fb ? dispatchCommands(target, fb, opts) : n;
-  }
+  var applyCommandRing = (t: any, s: any, o?: any): any => {
+    var h: any = record(t, o, 1)?.handle, fn = o?.onRecord || h?.applyRingCommand, cmds: any[] | null = null, n: number;
+    if (!isFn(fn) && isFn(h?.applyCommands)) {
+      cmds = [];
+      fn = (op: number, id: number, a0: number, a1: number, dv: DataView, po: number, wc: number) => {
+        var d: any = {}, k = 0, r: number[] = [], trs = op === 1 && a0 === 1 && wc >= 9,
+          m = trs ? 0 : op === 1 && !a0 && wc >= 16 ? 16 : op === 3 ? Math.min(a1, wc) : -1;
+        if (m < 0 && op !== 2) return false;
+        if (trs) readFields(poseTransformFields, d, (i) => gf(dv, po + i * 4));
+        else {
+          for (; k < m; k++) r[k] = gf(dv, po + k * 4);
+          d = op === 1 ? { parentMatrix: r } : op === 2 ? { visible: Boolean(a0 & 1) } : { slot: a0, values: r };
+        }
+        cmds!.push({ kind: op === 1 ? 2 : 3, objectId: String(id), data: d });
+      };
+    }
+    n = isFn(fn) ? decodeCommandRing(s, fn.bind(h), o?.byteOffset, o?.byteLength) : -1;
+    if (n < 0) return (s = o?.fallbackCommands || isArr(s) && s) ? dispatchCommands(t, s, o) : -1;
+    o = () => (cmds?.length && h.applyCommands(cmds), n);
+    return commandQueues.get(h) ? chainCmd(h, o) : o();
+  };
 
-  function applyCommandScripts(root) {
+  var applyCommandScripts = (root: any) => {
     if (!isFn(root?.querySelectorAll) || !window.__gosx?.engines) return;
     for (var t of root.querySelectorAll(selector)) {
       var commands;
@@ -908,8 +887,8 @@
         console.warn("[gosx] scene command payload parse failed:", err);
         continue;
       }
-      if (Array.isArray(commands) && commands.length) {
-        window.__gosx.engines.forEach(function(rec: any) {
+      if (isArr(commands) && commands.length) {
+        window.__gosx.engines.forEach((rec: any) => {
           if (rec?.component === "GoSXScene3D" && isFn(rec.handle?.applyCommands)) rec.handle.applyCommands(commands);
         });
       }

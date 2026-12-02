@@ -310,105 +310,107 @@ func EvalWorldPoseInto(dst *WorldPose, skel *Skeleton, in *Instance, clips []Ske
 	dst.rootQuat = [4]float64{0, 0, 0, 1}
 
 	if in != nil {
-		in.mu.RLock()
-		n := len(skel.names)
-		for li := range in.layers {
-			ls := &in.layers[li]
-			lw := clamp01(float64(ls.weight * in.lod.layerScale[li]))
-			if lw <= 0 || ls.sampleCount == 0 {
-				continue
-			}
-			ld := &in.prog.layers[li]
-			hasMask := ld.mask >= 0
-			if hasMask {
-				fkResolveMask(skel, &in.prog.masks[ld.mask], dst.maskW)
-			}
-			hasRefPose := false
-			if ld.additive && ld.refClip >= 0 {
-				refClip := findSkeletonClip(clips, in.prog.clips[ld.refClip].name)
-				if refClip != nil {
-					fkEvalRefPose(skel, refClip, ld.refTime, dst.refT, dst.refR, dst.refS)
-					hasRefPose = true
-				}
-			}
-			clear(dst.lflags)
-			for si := 0; si < ls.sampleCount; si++ {
-				s := &ls.samples[si]
-				if !(s.Weight > 0) {
+		func() {
+			in.mu.RLock()
+			defer in.mu.RUnlock()
+			n := len(skel.names)
+			for li := range in.layers {
+				ls := &in.layers[li]
+				lw := clamp01(float64(ls.weight * in.lod.layerScale[li]))
+				if lw <= 0 || ls.sampleCount == 0 {
 					continue
 				}
-				clipName := in.prog.clips[s.Clip].name
-				sc := findSkeletonClip(clips, clipName)
-				if sc == nil {
-					continue
+				ld := &in.prog.layers[li]
+				hasMask := ld.mask >= 0
+				if hasMask {
+					fkResolveMask(skel, &in.prog.masks[ld.mask], dst.maskW)
 				}
-				t := fkSampleTime(s.Time, sc.Duration, s.Loop)
-				for ci := range sc.Channels {
-					ch := &sc.Channels[ci]
-					bone := skel.BoneIndex(ch.Bone)
-					if bone < 0 {
+				hasRefPose := false
+				if ld.additive && ld.refClip >= 0 {
+					refClip := findSkeletonClip(clips, in.prog.clips[ld.refClip].name)
+					if refClip != nil {
+						fkEvalRefPose(skel, refClip, ld.refTime, dst.refT, dst.refR, dst.refS)
+						hasRefPose = true
+					}
+				}
+				clear(dst.lflags)
+				for si := 0; si < ls.sampleCount; si++ {
+					s := &ls.samples[si]
+					if !(s.Weight > 0) {
 						continue
 					}
-					if in.prog.keepProportions && ch.Property == TrackTranslation && !skel.isRoot[bone] {
+					clipName := in.prog.clips[s.Clip].name
+					sc := findSkeletonClip(clips, clipName)
+					if sc == nil {
 						continue
 					}
-					var val [4]float64
-					if !fkEvalChannel(ch, t, &val) {
-						continue
-					}
-					if ld.additive {
-						var ref [4]float64
-						if hasRefPose {
+					t := fkSampleTime(s.Time, sc.Duration, s.Loop)
+					for ci := range sc.Channels {
+						ch := &sc.Channels[ci]
+						bone := skel.BoneIndex(ch.Bone)
+						if bone < 0 {
+							continue
+						}
+						if in.prog.keepProportions && ch.Property == TrackTranslation && !skel.isRoot[bone] {
+							continue
+						}
+						var val [4]float64
+						if !fkEvalChannel(ch, t, &val) {
+							continue
+						}
+						if ld.additive {
+							var ref [4]float64
+							if hasRefPose {
+								switch ch.Property {
+								case TrackTranslation:
+									ref = [4]float64{dst.refT[bone][0], dst.refT[bone][1], dst.refT[bone][2], 0}
+								case TrackRotation:
+									ref = dst.refR[bone]
+								case TrackScale:
+									ref = [4]float64{dst.refS[bone][0], dst.refS[bone][1], dst.refS[bone][2], 0}
+								}
+							} else {
+								fkEvalChannel(ch, 0, &ref)
+							}
 							switch ch.Property {
 							case TrackTranslation:
-								ref = [4]float64{dst.refT[bone][0], dst.refT[bone][1], dst.refT[bone][2], 0}
+								val[0] -= ref[0]
+								val[1] -= ref[1]
+								val[2] -= ref[2]
 							case TrackRotation:
-								ref = dst.refR[bone]
+								val = quatNormalize(quatMul(quatConj(quatNormalize(ref)), quatNormalize(val)))
 							case TrackScale:
-								ref = [4]float64{dst.refS[bone][0], dst.refS[bone][1], dst.refS[bone][2], 0}
-							}
-						} else {
-							fkEvalChannel(ch, 0, &ref)
-						}
-						switch ch.Property {
-						case TrackTranslation:
-							val[0] -= ref[0]
-							val[1] -= ref[1]
-							val[2] -= ref[2]
-						case TrackRotation:
-							val = quatNormalize(quatMul(quatConj(quatNormalize(ref)), quatNormalize(val)))
-						case TrackScale:
-							for k := 0; k < 3; k++ {
-								if ref[k] != 0 {
-									val[k] /= ref[k]
-								} else {
-									val[k] = 1
+								for k := 0; k < 3; k++ {
+									if ref[k] != 0 {
+										val[k] /= ref[k]
+									} else {
+										val[k] = 1
+									}
 								}
 							}
 						}
+						fkAccumulateLayer(dst, bone, ch.Property, val, s.Weight)
 					}
-					fkAccumulateLayer(dst, bone, ch.Property, val, s.Weight)
 				}
+				fkApplyLayer(dst, n, lw, hasMask, ld.additive)
 			}
-			fkApplyLayer(dst, n, lw, hasMask, ld.additive)
-		}
-		for i, name := range in.prog.boneScaleKeys {
-			bone := skel.BoneIndex(name)
-			if bone < 0 {
-				continue
+			for i, name := range in.prog.boneScaleKeys {
+				bone := skel.BoneIndex(name)
+				if bone < 0 {
+					continue
+				}
+				f := in.prog.boneScaleVals[i]
+				dst.localS[bone][0] = float64(dst.localS[bone][0] * f)
+				dst.localS[bone][1] = float64(dst.localS[bone][1] * f)
+				dst.localS[bone][2] = float64(dst.localS[bone][2] * f)
+				dst.flags[bone] |= 4
 			}
-			f := in.prog.boneScaleVals[i]
-			dst.localS[bone][0] = float64(dst.localS[bone][0] * f)
-			dst.localS[bone][1] = float64(dst.localS[bone][1] * f)
-			dst.localS[bone][2] = float64(dst.localS[bone][2] * f)
-			dst.flags[bone] |= 4
-		}
-		if in.hasRoot {
-			dst.hasRoot = true
-			dst.rootMat = poseToMat4(in.root)
-			dst.rootQuat = quatAxisAngle([3]float64{0, 1, 0}, in.root.Yaw)
-		}
-		in.mu.RUnlock()
+			if in.hasRoot {
+				dst.hasRoot = true
+				dst.rootMat = poseToMat4(in.root)
+				dst.rootQuat = quatAxisAngle([3]float64{0, 1, 0}, in.root.Yaw)
+			}
+		}()
 	}
 	dst.RecomputeWorld()
 	return nil

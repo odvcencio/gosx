@@ -178,13 +178,21 @@ func (b *HitboxRewindBuffer) RecordCapsules(tick uint64, entityID uint32, pos [3
 	})
 }
 
+func (b *HitboxRewindBuffer) minAllowedTickLocked() uint64 {
+	newest := b.frames[b.head].tick
+	if newest > b.cfg.MaxRewindTicks {
+		return newest - b.cfg.MaxRewindTicks
+	}
+	return 0
+}
+
 func (b *HitboxRewindBuffer) clampTickLocked(compensatedTick float64) (float64, bool) {
 	if b.size == 0 || math.IsNaN(compensatedTick) || math.IsInf(compensatedTick, 0) {
 		return 0, false
 	}
 	newest := float64(b.frames[b.head].tick)
 	oldest := float64(b.frameAt(0).tick)
-	if minAllowed := newest - float64(b.cfg.MaxRewindTicks); minAllowed > oldest {
+	if minAllowed := float64(b.minAllowedTickLocked()); minAllowed > oldest {
 		oldest = minAllowed
 	}
 	if compensatedTick < oldest {
@@ -197,8 +205,16 @@ func (b *HitboxRewindBuffer) clampTickLocked(compensatedTick float64) (float64, 
 }
 
 func (b *HitboxRewindBuffer) bracketLocked(tick float64) (lo, hi *rewindFrame, alpha float64) {
-	loIdx := 0
+	minTick := b.minAllowedTickLocked()
+	firstAllowed := b.size - 1
 	for i := 0; i < b.size; i++ {
+		if b.frameAt(i).tick >= minTick {
+			firstAllowed = i
+			break
+		}
+	}
+	loIdx := firstAllowed
+	for i := firstAllowed; i < b.size; i++ {
 		if float64(b.frameAt(i).tick) <= tick {
 			loIdx = i
 		} else {
@@ -325,10 +341,29 @@ func lerpEntityPose(a, b EntityPose, t float64) EntityPose {
 	if len(a.Capsules) == 0 {
 		return out
 	}
+	var byPart map[uint32]HitboxCapsule
+	if len(b.Capsules) > 4 {
+		byPart = make(map[uint32]HitboxCapsule, len(b.Capsules))
+		for _, cb := range b.Capsules {
+			byPart[cb.PartID] = cb
+		}
+	}
 	out.Capsules = make([]HitboxCapsule, len(a.Capsules))
 	for i, ca := range a.Capsules {
-		if i < len(b.Capsules) && b.Capsules[i].PartID == ca.PartID {
-			cb := b.Capsules[i]
+		var cb HitboxCapsule
+		found := false
+		if byPart != nil {
+			cb, found = byPart[ca.PartID]
+		} else {
+			for _, cand := range b.Capsules {
+				if cand.PartID == ca.PartID {
+					cb = cand
+					found = true
+					break
+				}
+			}
+		}
+		if found {
 			out.Capsules[i] = HitboxCapsule{
 				EntityID: ca.EntityID,
 				PartID:   ca.PartID,
@@ -445,7 +480,7 @@ func rayIntersectCapsule(origin, dir [3]float64, maxDist float64, a, b [3]float6
 	var bestPt, bestNrm [3]float64
 	hit := false
 
-	if quadA > 1e-12 {
+	if quadA > 1e-12*abLenSq*abLenSq {
 		disc := quadB*quadB - 4*quadA*quadC
 		if disc >= 0 {
 			sqrtDisc := math.Sqrt(disc)
