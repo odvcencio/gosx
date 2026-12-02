@@ -315,11 +315,6 @@
       "count": 5
     },
     {
-      "file": "client/runtime/scene3d/command-runtime.ts",
-      "source": "mount-webgl.ts",
-      "count": 1
-    },
-    {
       "file": "client/runtime/scene3d/mount.ts",
       "source": "mount-webgl.ts",
       "count": 1
