@@ -288,22 +288,7 @@ func (s *SFX) finalizeCleanups(cleanups []sfxCleanup) {
 			c.src.Disconnect()
 		}
 		if c.chain != nil {
-			if c.chain.panner != nil {
-				c.chain.panner.Disconnect()
-			} else {
-				c.chain.gain.Disconnect()
-			}
-			if c.chain.filterActive {
-				c.chain.gain.Disconnect()
-				if c.chain.filter != nil {
-					c.chain.filter.Disconnect()
-				}
-				if c.chain.panner != nil {
-					c.chain.gain.Connect(c.chain.panner)
-				}
-				c.chain.filterActive = false
-			}
-			c.chain.dest = nil
+			resetSFXChain(c.chain)
 		}
 	}
 	var hasChain bool
@@ -354,6 +339,28 @@ func (s *SFX) takeChainLocked(positional bool, spatial SpatialHost) *sfxChain {
 	return &sfxChain{gain: s.mixer.host.CreateGain()}
 }
 
+func resetSFXChain(chain *sfxChain) {
+	if chain == nil {
+		return
+	}
+	if chain.panner != nil {
+		chain.panner.Disconnect()
+	} else {
+		chain.gain.Disconnect()
+	}
+	if chain.filterActive {
+		chain.gain.Disconnect()
+		if chain.filter != nil {
+			chain.filter.Disconnect()
+		}
+		if chain.panner != nil {
+			chain.gain.Connect(chain.panner)
+		}
+		chain.filterActive = false
+	}
+	chain.dest = nil
+}
+
 func (s *SFX) recycleChainLocked(c *sfxChain) {
 	if c == nil {
 		return
@@ -387,11 +394,7 @@ func (v *SFXVoice) finish() {
 		src.Disconnect()
 	}
 	if chain != nil {
-		if chain.panner != nil {
-			chain.panner.Disconnect()
-		} else {
-			chain.gain.Disconnect()
-		}
+		resetSFXChain(chain)
 		s.mu.Lock()
 		s.recycleChainLocked(chain)
 		s.mu.Unlock()

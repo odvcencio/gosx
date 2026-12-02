@@ -178,7 +178,7 @@ func (s *Server) ListenAndServe(addr string) error {
 	stopWatch := make(chan struct{})
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           s.Handler(),
+		Handler:           s.StudioHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      45 * time.Second,

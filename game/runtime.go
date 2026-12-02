@@ -672,10 +672,12 @@ func (r *Runtime) Step(delta time.Duration) (Frame, error) {
 		if ran > 0 && budgeted && r.clock.wallClock()-start >= r.clock.budget {
 			break
 		}
+		r.input.BeginFixedStep()
 		capture(r.runPhase(ctx, PhaseFixedUpdate, frame.FixedStep, ran))
 		if r.physics != nil && !r.manualPhysics {
 			r.physics.StepFixed()
 		}
+		r.input.EndFixedStep()
 	}
 	if ran < frame.FixedSteps {
 		frame = r.clock.settle(frame, ran)

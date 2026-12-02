@@ -418,6 +418,7 @@ type HingeConstraint struct {
 	limitMass   float64
 	limitBias   float64
 	limitSign   float64
+	dt          float64
 	solvable    bool
 	refReady    bool
 
@@ -486,6 +487,7 @@ func (c *HingeConstraint) Prepare(dt float64) {
 	if c == nil || c.BodyA == nil || c.BodyB == nil {
 		return
 	}
+	c.dt = dt
 	c.ensureReference()
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
 	c.solvable = (c.anchor.invMA + c.anchor.invMB) > 0
@@ -577,7 +579,10 @@ func (c *HingeConstraint) SolveVelocity() {
 		old := c.accumMotor
 		next := old + lambda
 		if c.MaxMotorTorque > 0 {
-			limit := c.MaxMotorTorque
+			limit := c.MaxMotorTorque * c.dt
+			if c.dt <= 0 {
+				limit = 0
+			}
 			next = clampFloat(next, -limit, limit)
 		}
 		delta := next - old

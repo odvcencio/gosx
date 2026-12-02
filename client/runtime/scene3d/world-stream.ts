@@ -1011,28 +1011,32 @@ interface ImpostorSelectionResult {
     camFwd: readonly [number, number, number]
   ): any {
     if (!ctx) return null;
-    let ctrl: WorldStreamController | null = ctx.worldStream || null;
+    const rawCtrl = ctx.worldStream;
+    const isCtrl = rawCtrl && typeof rawCtrl.evictOutOfRange === "function" && typeof rawCtrl.update === "function";
+    const wsOpts = ctx.worldStreamOptions || (!isCtrl && rawCtrl && typeof rawCtrl === "object" ? rawCtrl : undefined);
+    const wsManifest = ctx.manifest || (wsOpts && wsOpts.manifest);
+    let ctrl: WorldStreamController | null = isCtrl ? rawCtrl : null;
     if (!ctrl) {
       if (ctx.owner) {
         const cachedCtrl = ownerStreamControllers.get(ctx.owner) || null;
         if (cachedCtrl && !cachedCtrl.isDisposed()) {
           ctrl = cachedCtrl;
-        } else if (ctx.manifest) {
+        } else if (wsManifest) {
           ctrl = createWorldStreamController({
-            ...(ctx.worldStreamOptions || {}),
-            manifest: ctx.manifest,
+            ...(wsOpts || {}),
+            manifest: wsManifest,
             floatingOrigin: floatingOriginCtrl,
           });
           ownerStreamControllers.set(ctx.owner, ctrl);
         }
-      } else if (ctx.manifest) {
-        if (!defaultStreamController || defaultStreamController.isDisposed() || ctx.worldStreamOptions) {
+      } else if (wsManifest) {
+        if (!defaultStreamController || defaultStreamController.isDisposed() || wsOpts) {
           if (defaultStreamController && !defaultStreamController.isDisposed()) {
             defaultStreamController.dispose();
           }
           defaultStreamController = createWorldStreamController({
-            ...(ctx.worldStreamOptions || {}),
-            manifest: ctx.manifest,
+            ...(wsOpts || {}),
+            manifest: wsManifest,
             floatingOrigin: floatingOriginCtrl,
           });
         }

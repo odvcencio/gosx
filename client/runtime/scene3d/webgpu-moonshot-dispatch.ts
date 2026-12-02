@@ -137,8 +137,8 @@ function wgpuMoonshotDispose(device: any, owner: any): void {
     ["__gosx_scene3d_pathtracer_wgpu_api", "disposePathTracerResources", "device"],
     ["__gosx_scene3d_taau_wgpu_api", "disposeTAAUResources", "device"],
     ["__gosx_scene3d_hair_sss_wgpu_api", "disposeHairSSSResources", "device"],
-    ["__gosx_scene3d_elio_vfx_api", "disposeDevice", "device"],
-    ["__gosx_scene3d_elio_synth_api", "disposeDevice", "device"],
+    ["__gosx_scene3d_elio_vfx_api", "disposeDevice", "owner"],
+    ["__gosx_scene3d_elio_synth_api", "disposeDevice", "owner"],
     ["__gosx_scene3d_floating_origin_api", "rebaseFrame", "disposeCtx"],
     ["__gosx_scene3d_world_stream_api", "disposeOwner", "owner"],
   ];

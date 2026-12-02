@@ -351,3 +351,57 @@ func TestSFXConcurrentPlayStopAndEndRaceFree(t *testing.T) {
 		t.Fatalf("active voices after firing all sources = %d, want 0", st.Active)
 	}
 }
+
+type occlusionFakeHost struct {
+	*dspFakeHost
+	sources []*dspFakeSource
+}
+
+func (h *occlusionFakeHost) CreateSource(b Buffer) SourceNode {
+	s := h.dspFakeHost.CreateSource(b).(*dspFakeSource)
+	h.sources = append(h.sources, s)
+	return s
+}
+
+func TestSFXFinishResetsOcclusionFilterBeforeRecycle(t *testing.T) {
+	host := &occlusionFakeHost{dspFakeHost: newDSPFakeHost()}
+	mixer := NewMixer(host)
+	player := NewPlayer(host, mixer.Graph(), nil)
+	player.RegisterBuffer(game.AudioClip{ID: "shot"}, "shot")
+	sfx := NewSFX(mixer, player, SFXConfig{})
+
+	v1, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "shot", Position: &game.Vec3{X: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v1.SetOcclusion(0.9); err != nil {
+		t.Fatal(err)
+	}
+	// Natural end (not v1.Stop()): chain must restore gain -> panner and clear filterActive before reuse.
+	if fn := host.sources[0].onEnded; fn != nil {
+		host.sources[0].onEnded = nil
+		fn()
+	} else {
+		t.Fatal("expected onEnded callback")
+	}
+
+	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "shot", Position: &game.Vec3{X: 2}}}); err != nil {
+		t.Fatal(err)
+	}
+	if st := sfx.Stats(); st.Created != 1 {
+		t.Fatalf("expected pooled chain reuse, created = %d", st.Created)
+	}
+	if len(sfx.freePan) != 0 {
+		t.Fatalf("expected chain popped from pool")
+	}
+	v2 := sfx.voices[0]
+	if v2.chain.filterActive {
+		t.Fatal("natural finish leaked filterActive = true into pooled chain")
+	}
+	// Recycled filter must be disconnected and gain reconnected to panner -> bus, not bypassing filter into stale links.
+	gain := v2.chain.gain.(*dspFakeGain).dspFakeNode
+	panner := v2.chain.panner.(*dspFakePanner).dspFakeNode
+	if len(gain.connectedTo) != 1 || gain.connectedTo[0] != panner {
+		t.Fatalf("recycled occluded chain gain connected to %v, want [panner]", gain.connectedTo)
+	}
+}

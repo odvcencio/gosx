@@ -98,8 +98,8 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
       ensureSynthesizedMaterials(arg) {
         calls.push(["synth", arg.device.id]);
       },
-      disposeDevice(device) {
-        calls.push(["synth.dispose", device.id]);
+      disposeDevice(owner) {
+        calls.push(["synth.dispose", owner && owner.id]);
       },
     },
     __gosx_scene3d_vsm_wgpu_api: {
@@ -125,8 +125,8 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
       stepAndRenderVFX(arg) {
         calls.push(["vfx", arg.time]);
       },
-      disposeDevice(device) {
-        calls.push(["vfx.dispose", device.id]);
+      disposeDevice(owner) {
+        calls.push(["vfx.dispose", owner && owner.id]);
       },
     },
     __gosx_scene3d_wboit_wgpu_api: {
@@ -168,7 +168,7 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
     },
   });
 
-  const state = { device: { id: "gpu0" }, postProcessor: {} };
+  const state = { id: "owner0", device: { id: "gpu0" }, postProcessor: {} };
   const encoder = { id: "enc0" };
   const bundle = {
     lights: [{ kind: "directional" }],
@@ -227,8 +227,8 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
     ["pathtracer.dispose", "gpu0"],
     ["taau.dispose", "gpu0"],
     ["hair-sss.dispose", "gpu0"],
-    ["vfx.dispose", "gpu0"],
-    ["synth.dispose", "gpu0"],
+    ["vfx.dispose", "owner0"],
+    ["synth.dispose", "owner0"],
     ["fo.dispose", true],
     ["ws.dispose", true],
   ]);

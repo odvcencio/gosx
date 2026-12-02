@@ -77,14 +77,21 @@ type ActionState struct {
 	Sequence uint64  `json:"sequence,omitempty"`
 }
 
+type fixedEdgeState struct {
+	pressed  bool
+	released bool
+}
+
 // Input stores current action state plus the raw events delivered this frame.
 type Input struct {
-	bindings []Binding
-	actions  map[string]ActionState
-	events   []InputEvent
-	pointerX float64
-	pointerY float64
-	sequence uint64
+	bindings    []Binding
+	actions     map[string]ActionState
+	fixedEdges  map[string]fixedEdgeState
+	inFixedStep bool
+	events      []InputEvent
+	pointerX    float64
+	pointerY    float64
+	sequence    uint64
 	// normalized caches the normalized form of action names and key codes
 	// that are not already normalized ("ArrowLeft" -> "arrowleft"), so Apply
 	// does not allocate a lowercase copy for every event.
@@ -187,9 +194,11 @@ func (in *Input) trigger(action string, down bool, value float64, event InputEve
 	state := in.actions[action]
 	if down && !state.Down {
 		state.Pressed = true
+		in.setFixedEdge(action, true, false)
 	}
 	if !down && state.Down {
 		state.Released = true
+		in.setFixedEdge(action, false, true)
 	}
 	state.Down = down
 	state.Value = value
@@ -208,9 +217,11 @@ func (in *Input) value(action string, value float64, event InputEvent) {
 	state := in.actions[action]
 	if value != 0 && !state.Down {
 		state.Pressed = true
+		in.setFixedEdge(action, true, false)
 	}
 	if value == 0 && state.Down {
 		state.Released = true
+		in.setFixedEdge(action, false, true)
 	}
 	state.Down = value != 0
 	state.Value = value
@@ -221,8 +232,41 @@ func (in *Input) value(action string, value float64, event InputEvent) {
 	in.actions[action] = state
 }
 
+func (in *Input) setFixedEdge(action string, pressed, released bool) {
+	if in.fixedEdges == nil {
+		in.fixedEdges = make(map[string]fixedEdgeState)
+	}
+	edge := in.fixedEdges[action]
+	if pressed {
+		edge.pressed = true
+	}
+	if released {
+		edge.released = true
+	}
+	in.fixedEdges[action] = edge
+}
+
+// BeginFixedStep switches edge queries (Pressed/Released) to the accumulated
+// fixed-step latches so 0-step render frames do not drop edges before a fixed step runs.
+func (in *Input) BeginFixedStep() {
+	if in == nil {
+		return
+	}
+	in.inFixedStep = true
+}
+
+// EndFixedStep clears fixed-step edge latches after one fixed tick so multi-step
+// catch-up frames do not fire a single edge multiple times.
+func (in *Input) EndFixedStep() {
+	if in == nil {
+		return
+	}
+	in.inFixedStep = false
+	clear(in.fixedEdges)
+}
+
 // EndFrame clears edge-triggered flags and raw events while preserving held
-// action state.
+// action state. Fixed-step edge latches survive 0-step frames until EndFixedStep.
 func (in *Input) EndFrame() {
 	if in == nil {
 		return
@@ -245,7 +289,14 @@ func (in *Input) Action(action string) ActionState {
 	if in == nil {
 		return ActionState{}
 	}
-	return in.actions[normalizeAction(action)]
+	key := normalizeAction(action)
+	state := in.actions[key]
+	if in.inFixedStep {
+		edge := in.fixedEdges[key]
+		state.Pressed = edge.pressed
+		state.Released = edge.released
+	}
+	return state
 }
 
 // Down reports whether action is currently held.

@@ -131,6 +131,8 @@ interface FloatingOriginRebaseFrameContext {
   owner?: object;
   controller?: FloatingOriginController;
   originConfig?: FloatingOriginConfigInput;
+  floatingOrigin?: FloatingOriginConfigInput;
+  config?: FloatingOriginConfigInput;
   cameraPosition?: readonly [number, number, number] | { x?: number; y?: number; z?: number };
   camera?: { position?: readonly [number, number, number] | { x?: number; y?: number; z?: number }; rotation?: readonly [number, number, number]; forward?: readonly [number, number, number]; x?: number; y?: number; z?: number };
   cameraRotation?: readonly [number, number, number];
@@ -859,13 +861,15 @@ interface FloatingOriginRebaseFrameResult {
     if (!ctrl) {
       if (ctx.owner) {
         ctrl = ownerControllers.get(ctx.owner) || null;
+        const originCfg = ctx.originConfig || ctx.floatingOrigin || ctx.config;
         if (!ctrl) {
-          ctrl = createFloatingOriginState(ctx.originConfig);
+          ctrl = createFloatingOriginState(originCfg);
           ownerControllers.set(ctx.owner, ctrl);
         }
       } else {
-        if (!defaultOwnerController || ctx.originConfig) {
-          defaultOwnerController = createFloatingOriginState(ctx.originConfig);
+        const originCfg = ctx.originConfig || ctx.floatingOrigin || ctx.config;
+        if (!defaultOwnerController || originCfg) {
+          defaultOwnerController = createFloatingOriginState(originCfg);
         }
         ctrl = defaultOwnerController;
       }
