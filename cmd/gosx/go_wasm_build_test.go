@@ -147,10 +147,13 @@ func TestGoWASMBuildCompilesHashesCompressesAndReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Assets) != 2 || report.Assets[0].Name != "navigation.js" || report.Assets[1].Name != "go-wasm:controls" || report.TotalBytes != previous.Size+int64(len(runtimehost.NavigationRuntime)) || report.TotalBrotli == 0 || report.ColdStartBytes != 0 {
+	hostBytes := checkSizeReportManagedHostAssets(t, report.Assets)
+	managedCount := len(runtimehost.ManagedRuntimeAssets())
+	wasmEntry := report.Assets[len(report.Assets)-1]
+	if len(report.Assets) != 2+managedCount || report.Assets[0].Name != "navigation.js" || wasmEntry.Name != "go-wasm:controls" || report.TotalBytes != previous.Size+int64(len(runtimehost.NavigationRuntime))+hostBytes || report.TotalBrotli == 0 || report.ColdStartBytes != 0 {
 		t.Fatalf("application module missing or counted as unconditional runtime: %+v", report)
 	}
-	if info, err := os.Stat(filepath.Join(report.RuntimeDir, report.Assets[1].File)); err != nil || info.Size() != previous.Size {
+	if info, err := os.Stat(filepath.Join(report.RuntimeDir, wasmEntry.File)); err != nil || info.Size() != previous.Size {
 		t.Fatalf("reported asset path is not usable: %v", err)
 	}
 	entries, err := os.ReadDir(relocated)
