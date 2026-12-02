@@ -22,37 +22,21 @@
 // History resets on resize, sample-count or post-chain change, a projection change, a camera cut (more than 2 units or 60 degrees in one
 // frame), a gap over 250 ms, and renderer replacement (a new renderer owns new history).
 
-const WGSL_TAA_VELOCITY = `
-struct MoverUniforms { current: mat4x4f, previous: mat4x4f, jitter: vec4f };
+const WGSL_TAA_VELOCITY = `struct MoverUniforms { current: mat4x4f, previous: mat4x4f, jitter: vec4f };
 @group(0) @binding(0) var<uniform> mover: MoverUniforms;
 struct VelocityOut { @builtin(position) clip: vec4f, @location(0) current: vec4f, @location(1) previous: vec4f };
 @vertex fn vertexMain(@location(0) position: vec3f, @location(1) previousPosition: vec3f) -> VelocityOut {
-    var out: VelocityOut;
-    out.current = mover.current * vec4f(position, 1.0);
-    out.clip = out.current + vec4f(mover.jitter.xy * out.current.w, 0.0, 0.0);
-    out.previous = mover.previous * vec4f(previousPosition, 1.0);
-    return out;
-}
+var out: VelocityOut; out.current = mover.current * vec4f(position, 1.0);
+out.clip = out.current + vec4f(mover.jitter.xy * out.current.w, 0.0, 0.0); out.previous = mover.previous * vec4f(previousPosition, 1.0); return out; }
 fn uvOf(clip: vec4f) -> vec2f { let n = clip.xy / clip.w; return vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5); }
 @fragment fn fragmentMain(in: VelocityOut) -> @location(0) vec4f {
-    if (in.previous.w <= 0.0) { return vec4f(0.0, 0.0, in.current.w, -0.0001); }
-    return vec4f(uvOf(in.previous) - uvOf(in.current), in.current.w, -min(in.previous.w, 65504.0));
-}`;
+if (in.previous.w <= 0.0) { return vec4f(0.0, 0.0, in.current.w, -0.0001); }
+return vec4f(uvOf(in.previous) - uvOf(in.current), in.current.w, -min(in.previous.w, 65504.0)); }`;
 
 function wgpuTAAResolveWGSL(multisampled: boolean, upscale: boolean): string {
   return `
 const TAA_UPSCALE = ${upscale ? "true" : "false"};
-struct TAAParams {
-    inverseViewProjection: mat4x4f,
-    viewProjection: mat4x4f,
-    previousViewProjection: mat4x4f,
-    settings: vec4f,
-    jitter: vec4f,
-    ocean: vec4f,
-    pools: array<vec4f, 4>,
-    depthProjection: vec4f,
-    previousToCurrentClip: mat4x4f,
-};
+struct TAAParams { inverseViewProjection: mat4x4f, viewProjection: mat4x4f, previousViewProjection: mat4x4f, settings: vec4f, jitter: vec4f, ocean: vec4f, pools: array<vec4f, 4>, depthProjection: vec4f, previousToCurrentClip: mat4x4f, };
 @group(0) @binding(0) var currentTex: texture_2d<f32>;
 @group(0) @binding(1) var historyTex: texture_2d<f32>;
 @group(0) @binding(2) var depthTex: ${multisampled ? "texture_depth_multisampled_2d" : "texture_depth_2d"};
@@ -63,440 +47,302 @@ struct TAAParams {
 @group(0) @binding(7) var previousConfidenceTex: texture_2d<f32>;
 struct FullscreenOut { @builtin(position) position: vec4f, @location(0) uv: vec2f };
 struct ResolveOut { @location(0) color: vec4f, @location(1) confidence: vec4f };
-struct CurrentFootprint { color: vec4f, mixedDepth: bool, nearDepth: f32, farDepth: f32, nearPixel: vec2i };
+struct CF { c: vec4f, m: bool, n: f32, f: f32, p: vec2i };
 @vertex fn vertexMain(@builtin(vertex_index) i: u32) -> FullscreenOut {
-    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-    var out: FullscreenOut;
-    out.position = vec4f(p[i], 0.0, 1.0);
-    out.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);
-    return out;
+let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+var out: FullscreenOut; out.position = vec4f(p[i], 0.0, 1.0); out.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5); return out;
 }
 fn toYCoCg(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), c.r * 0.5 - c.b * 0.5, -c.r * 0.25 + c.g * 0.5 - c.b * 0.25); }
 fn fromYCoCg(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
-fn sampleHistory(uv: vec2f, size: vec2f) -> vec4f {
-    let pixel = uv * size - 0.5;
-    let base = floor(pixel);
-    let f = pixel - base;
-    let f2 = f * f;
-    let w0 = 0.5 * f * (-1.0 + f * (2.0 - f));
-    let w1 = 1.0 + f2 * (-2.5 + 1.5 * f);
-    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
-    let w3 = 0.5 * f2 * (f - 1.0);
-    let middle = w1 + w2;
-    let lo = (base - 0.5) / size;
-    let hi = (base + 2.5) / size;
-    let center = (base + 0.5 + w2 / middle) / size;
-    let coreWeight = middle.x * middle.y;
-    let sides = vec4f(w0.x * middle.y, w3.x * middle.y, middle.x * w0.y, middle.x * w3.y);
-    let sum = textureSampleLevel(historyTex, linearSamp, center, 0.0) * coreWeight
-        + textureSampleLevel(historyTex, linearSamp, vec2f(lo.x, center.y), 0.0) * sides.x
-        + textureSampleLevel(historyTex, linearSamp, vec2f(hi.x, center.y), 0.0) * sides.y
-        + textureSampleLevel(historyTex, linearSamp, vec2f(center.x, lo.y), 0.0) * sides.z
-        + textureSampleLevel(historyTex, linearSamp, vec2f(center.x, hi.y), 0.0) * sides.w;
-    return sum / (coreWeight + dot(sides, vec4f(1.0)));
+fn taaHist(p: vec2f) -> vec4f { return textureSampleLevel(historyTex, linearSamp, p, 0.0); }
+fn curDepth(p: vec2i) -> f32 { return textureLoad(depthTex, p, 0); }
+fn prevDepth(p: vec2i) -> f32 { return textureLoad(previousDepthTex, p, 0); }
+fn clampPx(p: vec2i, s: vec2i) -> vec2i { return clamp(p, vec2i(0), s - vec2i(1)); }
+fn reject(c: vec4f) -> ResolveOut { return ResolveOut(c, vec4f(0.0)); }
+fn sHist(uv: vec2f, sz: vec2f) -> vec4f {
+let px = uv * sz - 0.5; let bs = floor(px); let f = px - bs; let f2 = f * f;
+let w0 = 0.5 * f * (-1.0 + f * (2.0 - f)); let w1 = 1.0 + f2 * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = 0.5 * f2 * (f - 1.0);
+let md = w1 + w2; let lo = (bs - 0.5) / sz; let hi = (bs + 2.5) / sz; let ct = (bs + 0.5 + w2 / md) / sz;
+let cw = md.x * md.y; let sd = vec4f(w0.x * md.y, w3.x * md.y, md.x * w0.y, md.x * w3.y);
+let sm = taaHist(ct) * cw + taaHist(vec2f(lo.x, ct.y)) * sd.x + taaHist(vec2f(hi.x, ct.y)) * sd.y + taaHist(vec2f(ct.x, lo.y)) * sd.z + taaHist(vec2f(ct.x, hi.y)) * sd.w;
+return sm / (cw + dot(sd, vec4f(1.0)));
 }
-fn waterAt(world: vec3f) -> bool {
-    if (taa.ocean.z > 0.5 && abs(world.y - taa.ocean.x) <= taa.ocean.y) { return true; }
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let pool = taa.pools[k];
-        if (pool.w > 0.5 && abs(world.x) <= pool.x && abs(world.z) <= pool.y && abs(world.y) <= pool.z) { return true; }
-    }
-    return false;
+fn waterAt(w: vec3f) -> bool {
+if (taa.ocean.z > 0.5 && abs(w.y - taa.ocean.x) <= taa.ocean.y) { return true; }
+for (var k = 0u; k < 4u; k = k + 1u) { let pl = taa.pools[k]; if (pl.w > 0.5 && abs(w.x) <= pl.x && abs(w.z) <= pl.y && abs(w.y) <= pl.z) { return true; } }
+return false;
 }
-fn depthMatches(depth: f32, expectedW: f32, tolerance: f32) -> bool {
-    let scaled = expectedW * (depth + taa.depthProjection.x);
-    return depth < 1.0 && abs(taa.depthProjection.y - scaled) <= tolerance * abs(scaled);
+fn depthMatches(d: f32, ew: f32, tl: f32) -> bool {
+let sc = ew * (d + taa.depthProjection.x);
+return d < 1.0 && abs(taa.depthProjection.y - sc) <= tl * abs(sc);
 }
-fn insideHistory(uv: vec2f) -> bool {
-    return all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0));
+fn inHist(uv: vec2f) -> bool { return all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0)); }
+fn hPx(uv: vec2f, s: vec2i) -> vec2i { return min(vec2i(uv * vec2f(s)), s - vec2i(1)); }
+fn sameDL(a: f32, b: f32, tl: f32) -> bool {
+return select(b < 1.0 && abs(b - a) <= tl * abs(b + taa.depthProjection.x), b == 1.0, a == 1.0);
 }
-fn historyPixel(uv: vec2f, size: vec2i) -> vec2i {
-    return min(vec2i(uv * vec2f(size)), size - vec2i(1));
+fn recCur(ps: vec2f, sz: vec2i, px: vec2i, dp: f32) -> CF {
+let bs = vec2i(floor(ps)); let fr = fract(ps);
+let fw = fr * fr; let nw = (1.0 - fr) * (1.0 - fr);
+let rt = fw / (nw + fw); let lf = 1.0 - rt;
+let tl = min(0.03, 2.0 * taa.depthProjection.z);
+var cl = vec4f(0.0); var sm = 0.0; var mx = false; var nd = dp; var fd = dp; var np = px;
+for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) {
+let p = clampPx(bs + vec2i(x, y), sz);
+let nb = curDepth(p);
+if (nb < nd) { nd = nb; np = p; }
+fd = max(fd, nb);
+let cp = sameDL(dp, nb, tl);
+mx = mx || !cp;
+if (cp) { let w = select(lf.x, rt.x, x == 1) * select(lf.y, rt.y, y == 1); cl += textureLoad(currentTex, p, 0) * w; sm += w; }
+} }
+return CF(cl / max(sm, 1e-6), mx, nd, fd, np);
 }
-fn sameDepthLayer(a: f32, b: f32, tolerance: f32) -> bool {
-    return select(b < 1.0 && abs(b - a) <= tolerance * abs(b + taa.depthProjection.x), b == 1.0, a == 1.0);
+fn statFP(position: vec2f, size: vec2i, hasVelocity: bool) -> bool {
+if (!hasVelocity) { return true; }
+let base = vec2i(floor(position));
+for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) { if (textureLoad(velocityTex, clampPx(base + vec2i(x, y), size), 0).a != 0.0) { return false; } } }
+return true;
 }
-fn reconstructCurrent(position: vec2f, size: vec2i, px: vec2i, depth: f32) -> CurrentFootprint {
-    let base = vec2i(floor(position));
-    let fraction = fract(position);
-    let farWeight = fraction * fraction;
-    let nearWeight = (1.0 - fraction) * (1.0 - fraction);
-    let right = farWeight / (nearWeight + farWeight);
-    let left = 1.0 - right;
-    let tolerance = min(0.03, 2.0 * taa.depthProjection.z);
-    var color = vec4f(0.0);
-    var sum = 0.0;
-    var mixedDepth = false;
-    var nearDepth = depth;
-    var farDepth = depth;
-    var nearPixel = px;
-    for (var y = 0; y < 2; y++) {
-        for (var x = 0; x < 2; x++) {
-            let p = clamp(base + vec2i(x, y), vec2i(0), size - vec2i(1));
-            let neighbor = textureLoad(depthTex, p, 0);
-            if (neighbor < nearDepth) { nearDepth = neighbor; nearPixel = p; }
-            farDepth = max(farDepth, neighbor);
-            let compatible = sameDepthLayer(depth, neighbor, tolerance);
-            mixedDepth = mixedDepth || !compatible;
-            if (compatible) {
-                let weight = select(left.x, right.x, x == 1) * select(left.y, right.y, y == 1);
-                color += textureLoad(currentTex, p, 0) * weight;
-                sum += weight;
-            }
-        }
-    }
-    return CurrentFootprint(color / max(sum, 1e-6), mixedDepth, nearDepth, farDepth, nearPixel);
+fn shrDL(p: vec2f, pp: vec2f, size: vec2i, depth: f32, pd: f32) -> bool {
+let cb = vec2i(floor(p)); let pb = vec2i(floor(pp)); let tl = taa.depthProjection.z;
+for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) {
+let offset = vec2i(x, y);
+if (sameDL(depth, prevDepth(clampPx(pb + offset, size)), tl)) { return true; }
+if (sameDL(pd, curDepth(clampPx(cb + offset, size)), tl)) { return true; }
+} }
+return false;
 }
-fn stationaryFootprint(position: vec2f, size: vec2i, hasVelocity: bool) -> bool {
-    if (!hasVelocity) { return true; }
-    let base = vec2i(floor(position));
-    for (var y = 0; y < 2; y++) {
-        for (var x = 0; x < 2; x++) {
-            let p = clamp(base + vec2i(x, y), vec2i(0), size - vec2i(1));
-            if (textureLoad(velocityTex, p, 0).a != 0.0) { return false; }
-        }
-    }
-    return true;
+fn pkC(cf: f32, cAg: u32) -> vec4f {
+return vec4f(select(cf, (round(cf * 63.0) + f32(cAg << 6u)) / 255.0, TAA_UPSCALE), 0.0, 0.0, 0.0);
 }
-fn sharesDepthLayer(position: vec2f, previousPosition: vec2f, size: vec2i, depth: f32, previousDepth: f32) -> bool {
-    let currentBase = vec2i(floor(position));
-    let previousBase = vec2i(floor(previousPosition));
-    let tolerance = taa.depthProjection.z;
-    for (var y = 0; y < 2; y++) {
-        for (var x = 0; x < 2; x++) {
-            let offset = vec2i(x, y);
-            let p = clamp(previousBase + offset, vec2i(0), size - vec2i(1));
-            if (sameDepthLayer(depth, textureLoad(previousDepthTex, p, 0), tolerance)) { return true; }
-            let q = clamp(currentBase + offset, vec2i(0), size - vec2i(1));
-            if (sameDepthLayer(previousDepth, textureLoad(depthTex, q, 0), tolerance)) { return true; }
-        }
-    }
-    return false;
+fn ukC(value: f32) -> f32 { return select(value, f32(u32(round(value * 255.0)) & 63u) / 63.0, TAA_UPSCALE); }
+fn pCD(ndc: vec2f, depth: f32) -> vec3f {
+let pv = taa.previousViewProjection * (taa.inverseViewProjection * vec4f(ndc, depth, 1.0));
+if (pv.w <= 0.0) { return vec3f(-1.0); }
+let clip = pv.xyz / pv.w;
+return vec3f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5, select(clip.z, 1.0, depth == 1.0));
 }
-fn packConfidence(confidence: f32, coverageAge: u32) -> vec4f {
-    let trust = select(confidence, (round(confidence * 63.0) + f32(coverageAge << 6u)) / 255.0, TAA_UPSCALE);
-    return vec4f(trust, 0.0, 0.0, 0.0);
+fn pFC(uv: vec2f, size: vec2i, depth: f32) -> bool {
+if (!inHist(uv)) { return false; }
+let base = vec2i(floor(uv * vec2f(size) - vec2f(0.5)));
+for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) { if (sameDL(depth, prevDepth(clampPx(base + vec2i(x, y), size)), taa.depthProjection.z)) { return true; } } }
+return false;
 }
-fn unpackConfidence(value: f32) -> f32 {
-    return select(value, f32(u32(round(value * 255.0)) & 63u) / 63.0, TAA_UPSCALE);
+fn cMW(uv: vec2f, nearUV: vec2f, farUV: vec2f, oS: vec2f) -> f32 {
+return (1.0 - smoothstep(0.9, 1.25, max(length((nearUV - uv) * oS), length((farUV - uv) * oS)))) * (1.0 - smoothstep(0.5, 0.75, length((nearUV - farUV) * oS)));
 }
-fn projectCoverageDepth(ndc: vec2f, depth: f32) -> vec3f {
-    let previous = taa.previousViewProjection * (taa.inverseViewProjection * vec4f(ndc, depth, 1.0));
-    if (previous.w <= 0.0) { return vec3f(-1.0); }
-    let clip = previous.xyz / previous.w;
-    return vec3f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5, select(clip.z, 1.0, depth == 1.0));
+fn pCv(cf: f32, age: u32, depth: f32, offset: vec2f) -> vec4f {
+let eye = taa.depthProjection.y / (depth + taa.depthProjection.x);
+let code = 1u + u32(round((clamp(log2(eye), -16.0, 16.0) + 16.0) * (4094.0 / 32.0)));
+let xy = vec2u(round((clamp(offset, vec2f(-1.0), vec2f(1.0)) * 0.5 + 0.5) * 63.0));
+return unpack4x8unorm((u32(round(cf * 63.0)) | (age << 6u)) | (code << 8u) | (xy.x << 20u) | (xy.y << 26u));
 }
-fn previousFootprintContains(uv: vec2f, size: vec2i, depth: f32) -> bool {
-    if (!insideHistory(uv)) { return false; }
-    let base = vec2i(floor(uv * vec2f(size) - vec2f(0.5)));
-    for (var y = 0; y < 2; y++) {
-        for (var x = 0; x < 2; x++) {
-            let p = clamp(base + vec2i(x, y), vec2i(0), size - vec2i(1));
-            if (sameDepthLayer(depth, textureLoad(previousDepthTex, p, 0), taa.depthProjection.z)) { return true; }
-        }
-    }
-    return false;
+fn oCv(fp: CF, sz: vec2i, uv: vec2f, oS: vec2f, cf: f32) -> vec4f {
+let p = fp.p; let off = ((vec2f(p) + 0.5) / vec2f(sz) - taa.jitter.xy - uv) * oS;
+if (dot(off, off) < 0.81) {
+let tl = taa.depthProjection.z; let far = fp.f;
+for (var ax = 0; ax < 2; ax++) {
+let d = select(vec2i(1, 0), vec2i(0, 1), ax == 1);
+if (all(p - d >= vec2i(0)) && all(p + d < sz) && sameDL(far, curDepth(p - d), tl) && sameDL(far, curDepth(p + d), tl)) { return pCv(cf, 2u, fp.n, off); }
 }
-fn coverageMotionWeight(uv: vec2f, nearUV: vec2f, farUV: vec2f, outputSize: vec2f) -> f32 {
-    let nearMotion = length((nearUV - uv) * outputSize);
-    let farMotion = length((farUV - uv) * outputSize);
-    let parallax = length((nearUV - farUV) * outputSize);
-    return (1.0 - smoothstep(0.9, 1.25, max(nearMotion, farMotion))) * (1.0 - smoothstep(0.5, 0.75, parallax));
 }
-fn packCoverage(confidence: f32, age: u32, depth: f32, offset: vec2f) -> vec4f {
-    let eye = taa.depthProjection.y / (depth + taa.depthProjection.x);
-    let code = 1u + u32(round((clamp(log2(eye), -16.0, 16.0) + 16.0) * (4094.0 / 32.0)));
-    let xy = vec2u(round((clamp(offset, vec2f(-1.0), vec2f(1.0)) * 0.5 + 0.5) * 63.0));
-    let trust = u32(round(confidence * 63.0)) | (age << 6u);
-    return unpack4x8unorm(trust | (code << 8u) | (xy.x << 20u) | (xy.y << 26u));
+return pkC(cf, 3u);
 }
-fn observedCoverage(footprint: CurrentFootprint, size: vec2i, uv: vec2f, outputSize: vec2f, confidence: f32) -> vec4f {
-    let p = footprint.nearPixel;
-    let sampleUV = (vec2f(p) + 0.5) / vec2f(size) - taa.jitter.xy;
-    let offset = (sampleUV - uv) * outputSize;
-    if (dot(offset, offset) < 0.81) {
-        let tolerance = taa.depthProjection.z;
-        let far = footprint.farDepth;
-        for (var axis = 0; axis < 2; axis++) {
-            let delta = select(vec2i(1, 0), vec2i(0, 1), axis == 1);
-            if (all(p - delta >= vec2i(0)) && all(p + delta < size) &&
-                sameDepthLayer(far, textureLoad(depthTex, p - delta, 0), tolerance) &&
-                sameDepthLayer(far, textureLoad(depthTex, p + delta, 0), tolerance)) {
-                return packCoverage(confidence, 2u, footprint.nearDepth, offset);
-            }
-        }
-    }
-    return packConfidence(confidence, 3u);
+fn mCv(md: vec4f, hp: vec2i, uv: vec2f, hU: vec2f, dp: f32, eW: f32, mt: bool, sz: vec2i, oS: vec2f, cur: vec4f, hV: bool) -> ResolveOut {
+let bt = pack4x8unorm(md); let cd = (bt >> 8u) & 4095u; let ag = (bt >> 6u) & 3u;
+if (cd == 0u || ag == 0u) { return reject(cur); }
+let oUV = (vec2f(hp) + 0.5 + vec2f(f32((bt >> 20u) & 63u), f32(bt >> 26u)) * (2.0 / 63.0) - 1.0) / oS;
+let oDp = taa.depthProjection.y / exp2(f32(cd - 1u) * (32.0 / 4094.0) - 16.0) - taa.depthProjection.x;
+let cl = taa.previousToCurrentClip * vec4f(oUV.x * 2.0 - 1.0, 1.0 - oUV.y * 2.0, oDp, 1.0);
+if (cl.w <= 0.0) { return reject(cur); }
+let ndc = cl.xyz / cl.w; let pUV = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+let off = (pUV - uv) * oS; let dst = length(off);
+if (dst >= 0.9 || ndc.z < 0.0 || ndc.z >= dp || sameDL(dp, ndc.z, taa.depthProjection.z)) { return reject(cur); }
+let st = cMW(uv, uv + (oUV - pUV), hU, oS);
+if (st <= 0.0) { return reject(cur); }
+let pSm = (pUV + taa.jitter.xy) * vec2f(sz); let sOff = fract(pSm) - 0.5;
+let bD = select(taa.depthProjection.y / eW - taa.depthProjection.x, 1.0, dp == 1.0);
+if (dot(sOff, sOff) <= 0.0225 || (!mt && !pFC(hU + taa.jitter.zw, sz, bD)) || !statFP(pSm - 0.5, sz, hV)) { return reject(cur); }
+let wt = min(taa.settings.x, 0.55) * st * (1.0 - smoothstep(0.25, 0.9, dst));
+return ResolveOut(mix(cur, textureLoad(historyTex, hp, 0), wt), pCv(ukC(md.r), ag - 1u, ndc.z, off));
 }
-fn missedCoverage(metadata: vec4f, historyPx: vec2i, uv: vec2f, historyUV: vec2f, depth: f32,
-        expectedW: f32, matched: bool, size: vec2i, outputSize: vec2f, current: vec4f, hasVelocity: bool) -> ResolveOut {
-    let bits = pack4x8unorm(metadata);
-    let code = (bits >> 8u) & 4095u;
-    let age = (bits >> 6u) & 3u;
-    if (code == 0u || age == 0u) { return ResolveOut(current, vec4f(0.0)); }
-    let oldOffset = vec2f(f32((bits >> 20u) & 63u), f32(bits >> 26u)) * (2.0 / 63.0) - 1.0;
-    let oldUV = (vec2f(historyPx) + 0.5 + oldOffset) / outputSize;
-    let eye = exp2(f32(code - 1u) * (32.0 / 4094.0) - 16.0);
-    let oldDepth = taa.depthProjection.y / eye - taa.depthProjection.x;
-    let clip = taa.previousToCurrentClip * vec4f(oldUV.x * 2.0 - 1.0, 1.0 - oldUV.y * 2.0, oldDepth, 1.0);
-    if (clip.w <= 0.0) { return ResolveOut(current, vec4f(0.0)); }
-    let ndc = clip.xyz / clip.w;
-    let projectedUV = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    let offset = (projectedUV - uv) * outputSize;
-    let distance = length(offset);
-    if (distance >= 0.9 || ndc.z < 0.0 || ndc.z >= depth || sameDepthLayer(depth, ndc.z, taa.depthProjection.z)) {
-        return ResolveOut(current, vec4f(0.0));
-    }
-    let strength = coverageMotionWeight(uv, uv + (oldUV - projectedUV), historyUV, outputSize);
-    if (strength <= 0.0) { return ResolveOut(current, vec4f(0.0)); }
-    let projectedSample = (projectedUV + taa.jitter.xy) * vec2f(size);
-    let sampleOffset = fract(projectedSample) - 0.5;
-    let backDepth = select(taa.depthProjection.y / expectedW - taa.depthProjection.x, 1.0, depth == 1.0);
-    if (dot(sampleOffset, sampleOffset) <= 0.0225 ||
-        (!matched && !previousFootprintContains(historyUV + taa.jitter.zw, size, backDepth)) ||
-        !stationaryFootprint(projectedSample - 0.5, size, hasVelocity)) {
-        return ResolveOut(current, vec4f(0.0));
-    }
-    let weight = min(taa.settings.x, 0.55) * strength * (1.0 - smoothstep(0.25, 0.9, distance));
-    let old = textureLoad(historyTex, historyPx, 0);
-    return ResolveOut(mix(current, old, weight), packCoverage(unpackConfidence(metadata.r), age - 1u, ndc.z, offset));
+fn sMC(p: vec2f, sz: vec2i) -> vec4f {
+let f = fract(p); let l = max(vec2f(0.0), 0.75 - f); let r = max(vec2f(0.0), f - 0.25);
+return textureSampleLevel(currentTex, linearSamp, (floor(p) + 0.5 + r * r / (l * l + r * r)) / vec2f(sz), 0.0);
 }
-fn sampleMovingCoverage(position: vec2f, size: vec2i) -> vec4f {
-    let fraction = fract(position);
-    let left = max(vec2f(0.0), 0.75 - fraction);
-    let right = max(vec2f(0.0), fraction - 0.25);
-    let weight = right * right / (left * left + right * right);
-    return textureSampleLevel(currentTex, linearSamp, (floor(position) + 0.5 + weight) / vec2f(size), 0.0);
+fn dH(px: vec2i, sz: vec2i, bUV: vec2f, sW: f32, cM: vec2f, vM: bool) -> vec2f {
+let offs = array<vec2i, 8>(vec2i(-1,0), vec2i(1,0), vec2i(0,-1), vec2i(0,1), vec2i(-1,-1), vec2i(1,-1), vec2i(-1,1), vec2i(1,1));
+let tl = min(0.01, taa.depthProjection.z);
+for (var i = 0u; i < 8u; i++) {
+let off = offs[i]; let nb = px + off;
+if (any(nb < vec2i(0)) || any(nb >= sz)) { continue; }
+let v = textureLoad(velocityTex, nb, 0);
+if (v.a >= 0.0 || abs(v.b - sW) > tl * sW || !depthMatches(curDepth(nb), v.b, tl)) { continue; }
+let dl = (v.xy - cM) * vec2f(sz);
+if (vM && dot(dl, dl) > 1.0) { continue; }
+let uv = bUV + v.xy;
+if (inHist(uv) && depthMatches(prevDepth(hPx(uv, sz)), -v.a, taa.depthProjection.z)) { return uv; }
+let dUV = uv + vec2f(off) / vec2f(sz);
+if (inHist(dUV) && depthMatches(prevDepth(hPx(dUV, sz)), -v.a, taa.depthProjection.z)) { return dUV; }
 }
-fn dilateHistory(px: vec2i, size: vec2i, baseUV: vec2f, surfaceW: f32, centerMotion: vec2f, visibleMover: bool) -> vec2f {
-    let offsets = array<vec2i, 8>(vec2i(-1,0), vec2i(1,0), vec2i(0,-1), vec2i(0,1),
-        vec2i(-1,-1), vec2i(1,-1), vec2i(-1,1), vec2i(1,1));
-    let tolerance = min(0.01, taa.depthProjection.z);
-    for (var i = 0u; i < 8u; i++) {
-        let offset = offsets[i];
-        let neighbor = px + offset;
-        if (any(neighbor < vec2i(0)) || any(neighbor >= size)) { continue; }
-        let v = textureLoad(velocityTex, neighbor, 0);
-        if (v.a >= 0.0 || abs(v.b - surfaceW) > tolerance * surfaceW) { continue; }
-        let neighborDepth = textureLoad(depthTex, neighbor, 0);
-        if (!depthMatches(neighborDepth, v.b, tolerance)) { continue; }
-        let delta = (v.xy - centerMotion) * vec2f(size);
-        if (visibleMover && dot(delta, delta) > 1.0) { continue; }
-
-        let uv = baseUV + v.xy;
-        if (insideHistory(uv)) {
-            let samplePixel = historyPixel(uv, size);
-            if (depthMatches(textureLoad(previousDepthTex, samplePixel, 0), -v.a, taa.depthProjection.z)) { return uv; }
-        }
-        let donorUV = uv + vec2f(offset) / vec2f(size);
-        if (insideHistory(donorUV)) {
-            let samplePixel = historyPixel(donorUV, size);
-            if (depthMatches(textureLoad(previousDepthTex, samplePixel, 0), -v.a, taa.depthProjection.z)) { return donorUV; }
-        }
-    }
-    return vec2f(-1.0);
+return vec2f(-1.0);
 }
 @fragment fn fragmentMain(in: FullscreenOut) -> ResolveOut {
-    let size = vec2i(textureDimensions(currentTex));
-    let outputSize = select(size, vec2i(textureDimensions(historyTex)), TAA_UPSCALE);
-    let outputPx = clamp(vec2i(in.position.xy), vec2i(0), outputSize - vec2i(1));
-    let uv = (vec2f(outputPx) + vec2f(0.5)) / vec2f(outputSize);
-    let renderUV = uv + select(vec2f(0.0), taa.jitter.xy, TAA_UPSCALE);
-    let renderPosition = renderUV * vec2f(size) - vec2f(0.5);
-    let px = select(outputPx, clamp(vec2i(floor(renderPosition + vec2f(0.5))), vec2i(0), size - vec2i(1)), TAA_UPSCALE);
-    let depth = textureLoad(depthTex, px, 0);
-    var footprint: CurrentFootprint;
-    if (TAA_UPSCALE) { footprint = reconstructCurrent(renderPosition, size, px, depth); }
-    else { footprint = CurrentFootprint(textureLoad(currentTex, px, 0), false, depth, depth, px); }
-    let current = footprint.color;
-    if (taa.settings.z < 0.5) { return ResolveOut(current, vec4f(0.0)); }
-    let worldUV = uv - select(taa.jitter.xy, vec2f(0.0), TAA_UPSCALE);
-    let ndc = vec4f(worldUV.x * 2.0 - 1.0, 1.0 - worldUV.y * 2.0, depth, 1.0);
-    var world = taa.inverseViewProjection * ndc;
-    world = world / world.w;
-    let previous = taa.previousViewProjection * vec4f(world.xyz, 1.0);
-    if (previous.w <= 0.0) { return ResolveOut(current, vec4f(0.0)); }
-    var historyUV = vec2f(previous.x / previous.w * 0.5 + 0.5, 0.5 - previous.y / previous.w * 0.5);
-    var expectedW = previous.w;
-    var reactive = 0.0;
-    var surfaceW = 0.0;
-    var centerMotion = vec2f(0.0);
-    var visibleMover = false;
-    let frameFlags = u32(taa.settings.w);
-    let hasVelocity = (frameFlags & 1u) != 0u;
-    if (hasVelocity) {
-        let v = textureLoad(velocityTex, px, 0);
-        surfaceW = (taa.viewProjection * vec4f(world.xyz, 1.0)).w;
-        if (v.a < 0.0 && abs(v.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) {
-            historyUV = worldUV + v.xy;
-            expectedW = -v.a;
-            centerMotion = v.xy;
-            visibleMover = true;
-        }
-        if (v.a > 1.5) { reactive = 1.0; }
-    }
-    if (depth < 0.99999 && waterAt(world.xyz)) { reactive = max(reactive, 0.75); }
-    let previousDepthUV = historyUV + taa.jitter.zw;
-    historyUV = select(previousDepthUV, historyUV, TAA_UPSCALE);
-    if (!insideHistory(historyUV) || !insideHistory(previousDepthUV)) { return ResolveOut(current, vec4f(0.0)); }
-    var dilated = false;
-    var previousTrust = 0.0;
-    if (reactive == 0.0) {
-        let oldDepth = textureLoad(previousDepthTex, historyPixel(previousDepthUV, size), 0);
-        let matched = select(depthMatches(oldDepth, expectedW, taa.depthProjection.z), oldDepth == 1.0, depth == 1.0);
-        let historyPx = historyPixel(historyUV, outputSize);
-        let metadata = textureLoad(previousConfidenceTex, historyPx, 0);
-        previousTrust = metadata.r;
-        if (TAA_UPSCALE && (frameFlags & 2u) != 0u && !visibleMover) {
-            let trust = textureLoad(previousConfidenceTex, outputPx, 0).r;
-            let age = u32(round(trust * 255.0)) >> 6u;
-            if ((footprint.mixedDepth || age > 0u) && stationaryFootprint(renderPosition, size, hasVelocity)) {
-                let previousPosition = previousDepthUV * vec2f(size) - vec2f(0.5);
-                let retain = age > 0u && (matched || sharesDepthLayer(renderPosition, previousPosition, size, depth, oldDepth));
-                if (footprint.mixedDepth || retain) {
-                    let remaining = select(age - min(age, 1u), 3u, footprint.mixedDepth);
-                    let covered = textureSampleLevel(currentTex, linearSamp, renderUV, 0.0);
-                    let old = textureLoad(historyTex, outputPx, 0);
-                    let weight = select(0.0, taa.settings.x, retain);
-                    let confidence = min(select(0.0, unpackConfidence(trust), retain) + 0.25, 1.0);
-                    return ResolveOut(mix(covered, old, weight), packConfidence(confidence, remaining));
-                }
-            }
-        }
-        if (TAA_UPSCALE && (frameFlags & 2u) == 0u && !visibleMover) {
-            let outputScale = vec2f(outputSize);
-            let cameraMotion = (historyUV - uv) * outputScale;
-            let slow = dot(cameraMotion, cameraMotion) < 1.5625;
-            if (slow && footprint.mixedDepth && stationaryFootprint(renderPosition, size, hasVelocity)) {
-                let front = projectCoverageDepth(ndc.xy, footprint.nearDepth);
-                let back = projectCoverageDepth(ndc.xy, footprint.farDepth);
-                let strength = coverageMotionWeight(uv, front.xy, back.xy, outputScale);
-                if (strength > 0.0 && insideHistory(front.xy)) {
-                    let trust = textureLoad(previousConfidenceTex, historyPixel(front.xy, outputSize), 0).r;
-                    let age = u32(round(trust * 255.0)) >> 6u;
-                    let backgroundReceiver = sameDepthLayer(footprint.farDepth, depth, taa.depthProjection.z);
-                    let retain = age > 0u && (!backgroundReceiver || matched) &&
-                        previousFootprintContains(back.xy + taa.jitter.zw, size, back.z);
-                    let covered = sampleMovingCoverage(renderPosition, size);
-                    if (!retain) { return ResolveOut(covered, observedCoverage(footprint, size, uv, outputScale, 0.25)); }
-                    let old = sampleHistory(front.xy, outputScale);
-                    let weight = min(taa.settings.x, 0.65) * strength;
-                    let confidence = min(unpackConfidence(trust) + 0.25, 1.0);
-                    let color = vec4f(max(old.rgb, vec3f(0.0)), clamp(old.a, 0.0, 1.0));
-                    return ResolveOut(mix(covered, color, weight), observedCoverage(footprint, size, uv, outputScale, confidence));
-                }
-            }
-            if (slow && !footprint.mixedDepth && metadata.r >= 0.25) {
-                let locked = missedCoverage(metadata, historyPx, uv, historyUV, depth, expectedW, matched, size, outputScale, current, hasVelocity);
-                if (locked.confidence.r > 0.0) { return locked; }
-            }
-        }
-        if (!matched) {
-            if (taa.depthProjection.w < 0.5 || depth == 1.0) { return ResolveOut(current, vec4f(0.0)); }
-            let donorUV = dilateHistory(px, size, worldUV + taa.jitter.zw, surfaceW, centerMotion, visibleMover);
-            if (donorUV.x < 0.0) { return ResolveOut(current, vec4f(0.0)); }
-            historyUV = select((vec2f(historyPixel(donorUV, size)) + vec2f(0.5)) / vec2f(size),
-                donorUV - taa.jitter.zw, TAA_UPSCALE);
-            if (!insideHistory(historyUV)) { return ResolveOut(current, vec4f(0.0)); }
-            previousTrust = textureLoad(previousConfidenceTex, historyPixel(historyUV, outputSize), 0).r;
-            dilated = true;
-        }
-    }
-    var low = vec4f(1e20);
-    var high = vec4f(-1e20);
-    var mean = vec4f(0.0);
-    var square = vec4f(0.0);
-    for (var y = -1; y <= 1; y = y + 1) {
-        for (var x = -1; x <= 1; x = x + 1) {
-            let s = textureLoad(currentTex, clamp(px + vec2i(x, y), vec2i(0), size - vec2i(1)), 0);
-            let c = vec4f(toYCoCg(s.rgb), s.a);
-            low = min(low, c); high = max(high, c); mean = mean + c / 9.0; square = square + c * c / 9.0;
-        }
-    }
-    let sigma = sqrt(max(vec4f(0.0), square - mean * mean));
-    low = max(low, mean - sigma * taa.settings.y);
-    high = min(high, mean + sigma * taa.settings.y);
-    let historyTexel = historyPixel(historyUV, outputSize);
-    var historySample: vec4f;
-    if (dilated) {
-        historySample = textureLoad(historyTex, historyTexel, 0);
-    } else if (reactive > 0.0) {
-        historySample = textureSampleLevel(historyTex, linearSamp, historyUV, 0.0);
-    } else {
-        historySample = sampleHistory(historyUV, vec2f(outputSize));
-    }
-    let historySignal = vec4f(toYCoCg(historySample.rgb), historySample.a);
-    let bounded = clamp(historySignal, low, high);
-    var confidence = 0.0;
-    var historyTrust = 1.0;
-    var changeScale = 8.0;
-    if (reactive == 0.0) {
-        let previousConfidence = unpackConfidence(previousTrust);
-        let clipped = abs(historySignal - bounded);
-        let luminance = max(0.25, max(abs(historySignal.x), abs(bounded.x)));
-        let colorChange = max(clipped.x, max(clipped.y, clipped.z)) / luminance;
-        let agreement = 1.0 - smoothstep(0.08, 0.32, max(colorChange, clipped.a));
-        let trust = previousConfidence * agreement;
-        confidence = agreement * select(min(previousConfidence + 0.25, 1.0), previousConfidence * 0.75, dilated);
-        historyTrust = mix(0.35, 1.0, previousConfidence) * agreement;
-        changeScale = mix(8.0, 4.0, select(0.0, trust, visibleMover || dilated));
-    }
-    let motion = length((historyUV - uv) * vec2f(outputSize));
-    let change = abs(bounded.x - toYCoCg(current.rgb).x);
-    var weight = taa.settings.x * historyTrust * exp(-motion * 0.05) / (1.0 + change * changeScale) *
-        (1.0 - reactive * 0.85) * select(1.0, 0.5, dilated);
-    if (TAA_UPSCALE && reactive == 0.0 && !dilated) {
-        let offset = renderPosition - vec2f(px);
-        let support = max(0.25, 1.0 - 1.5 * dot(offset, offset));
-        let supportedHistory = weight / (weight + (1.0 - weight) * support);
-        weight = mix(weight, min(taa.settings.x, supportedHistory), confidence);
-    }
-    let color = vec4f(mix(current.rgb, fromYCoCg(bounded.rgb), weight), mix(current.a, bounded.a, weight));
-    return ResolveOut(color, packConfidence(confidence, 0u));
+let sz = vec2i(textureDimensions(currentTex));
+let oSz = select(sz, vec2i(textureDimensions(historyTex)), TAA_UPSCALE);
+let oPx = clampPx(vec2i(in.position.xy), oSz);
+let uv = (vec2f(oPx) + vec2f(0.5)) / vec2f(oSz);
+let rUV = uv + select(vec2f(0.0), taa.jitter.xy, TAA_UPSCALE);
+let rPos = rUV * vec2f(sz) - vec2f(0.5);
+let px = select(oPx, clampPx(vec2i(floor(rPos + vec2f(0.5))), sz), TAA_UPSCALE);
+let dp = curDepth(px);
+var fp: CF;
+if (TAA_UPSCALE) { fp = recCur(rPos, sz, px, dp); }
+else { fp = CF(textureLoad(currentTex, px, 0), false, dp, dp, px); }
+let cur = fp.c;
+if (taa.settings.z < 0.5) { return reject(cur); }
+let wUV = uv - select(taa.jitter.xy, vec2f(0.0), TAA_UPSCALE);
+let ndc = vec4f(wUV.x * 2.0 - 1.0, 1.0 - wUV.y * 2.0, dp, 1.0);
+var wd = taa.inverseViewProjection * ndc; wd = wd / wd.w;
+let pv = taa.previousViewProjection * vec4f(wd.xyz, 1.0);
+if (pv.w <= 0.0) { return reject(cur); }
+var hU = vec2f(pv.x / pv.w * 0.5 + 0.5, 0.5 - pv.y / pv.w * 0.5);
+var eW = pv.w; var reactive = 0.0; var sW = 0.0; var cM = vec2f(0.0); var vM = false;
+let fF = u32(taa.settings.w); let hV = (fF & 1u) != 0u;
+if (hV) {
+let v = textureLoad(velocityTex, px, 0); sW = (taa.viewProjection * vec4f(wd.xyz, 1.0)).w;
+if (v.a < 0.0 && abs(v.b - sW) <= 0.02 * abs(sW) + 0.02) { hU = wUV + v.xy; eW = -v.a; cM = v.xy; vM = true; }
+if (v.a > 1.5) { reactive = 1.0; }
+}
+if (dp < 0.99999 && waterAt(wd.xyz)) { reactive = max(reactive, 0.75); }
+let pdUV = hU + taa.jitter.zw;
+hU = select(pdUV, hU, TAA_UPSCALE);
+if (!inHist(hU) || !inHist(pdUV)) { return reject(cur); }
+var dil = false; var pTr = 0.0;
+if (reactive == 0.0) {
+let oDp = prevDepth(hPx(pdUV, sz));
+let mtc = select(depthMatches(oDp, eW, taa.depthProjection.z), oDp == 1.0, dp == 1.0);
+let hPx2 = hPx(hU, oSz);
+let md = textureLoad(previousConfidenceTex, hPx2, 0);
+pTr = md.r;
+if (TAA_UPSCALE && (fF & 2u) != 0u && !vM) {
+let tr = textureLoad(previousConfidenceTex, oPx, 0).r;
+let ag = u32(round(tr * 255.0)) >> 6u;
+if ((fp.m || ag > 0u) && statFP(rPos, sz, hV)) {
+let pPos = pdUV * vec2f(sz) - vec2f(0.5);
+let ret = ag > 0u && (mtc || shrDL(rPos, pPos, sz, dp, oDp));
+if (fp.m || ret) {
+let rm = select(ag - min(ag, 1u), 3u, fp.m);
+let cv = textureSampleLevel(currentTex, linearSamp, rUV, 0.0);
+let old = textureLoad(historyTex, oPx, 0);
+let wt = select(0.0, taa.settings.x, ret);
+let cf = min(select(0.0, ukC(tr), ret) + 0.25, 1.0);
+return ResolveOut(mix(cv, old, wt), pkC(cf, rm));
+}
+}
+}
+if (TAA_UPSCALE && (fF & 2u) == 0u && !vM) {
+let oS = vec2f(oSz); let cMo = (hU - uv) * oS;
+let slw = dot(cMo, cMo) < 1.5625;
+if (slw && fp.m && statFP(rPos, sz, hV)) {
+let fr = pCD(ndc.xy, fp.n); let bk = pCD(ndc.xy, fp.f);
+let st = cMW(uv, fr.xy, bk.xy, oS);
+if (st > 0.0 && inHist(fr.xy)) {
+let tr = textureLoad(previousConfidenceTex, hPx(fr.xy, oSz), 0).r;
+let ag = u32(round(tr * 255.0)) >> 6u;
+let bgR = sameDL(fp.f, dp, taa.depthProjection.z);
+let ret = ag > 0u && (!bgR || mtc) && pFC(bk.xy + taa.jitter.zw, sz, bk.z);
+let cv = sMC(rPos, sz);
+if (!ret) { return ResolveOut(cv, oCv(fp, sz, uv, oS, 0.25)); }
+let old = sHist(fr.xy, oS);
+let wt = min(taa.settings.x, 0.65) * st;
+let cf = min(ukC(tr) + 0.25, 1.0);
+let cl = vec4f(max(old.rgb, vec3f(0.0)), clamp(old.a, 0.0, 1.0));
+return ResolveOut(mix(cv, cl, wt), oCv(fp, sz, uv, oS, cf));
+}
+}
+if (slw && !fp.m && md.r >= 0.25) {
+let lk = mCv(md, hPx2, uv, hU, dp, eW, mtc, sz, oS, cur, hV);
+if (lk.confidence.r > 0.0) { return lk; }
+}
+}
+if (!mtc) {
+if (taa.depthProjection.w < 0.5 || dp == 1.0) { return reject(cur); }
+let dUV = dH(px, sz, wUV + taa.jitter.zw, sW, cM, vM);
+if (dUV.x < 0.0) { return reject(cur); }
+hU = select((vec2f(hPx(dUV, sz)) + vec2f(0.5)) / vec2f(sz), dUV - taa.jitter.zw, TAA_UPSCALE);
+if (!inHist(hU)) { return reject(cur); }
+pTr = textureLoad(previousConfidenceTex, hPx(hU, oSz), 0).r;
+dil = true;
+}
+}
+var low = vec4f(1e20); var high = vec4f(-1e20); var mean = vec4f(0.0); var square = vec4f(0.0);
+for (var y = -1; y <= 1; y = y + 1) {
+for (var x = -1; x <= 1; x = x + 1) {
+let s = textureLoad(currentTex, clampPx(px + vec2i(x, y), sz), 0);
+let c = vec4f(toYCoCg(s.rgb), s.a);
+low = min(low, c); high = max(high, c); mean = mean + c / 9.0; square = square + c * c / 9.0;
+}
+}
+let sigma = sqrt(max(vec4f(0.0), square - mean * mean));
+low = max(low, mean - sigma * taa.settings.y); high = min(high, mean + sigma * taa.settings.y);
+let hTx = hPx(hU, oSz);
+var hSm: vec4f;
+if (dil) { hSm = textureLoad(historyTex, hTx, 0); }
+else if (reactive > 0.0) { hSm = taaHist(hU); }
+else { hSm = sHist(hU, vec2f(oSz)); }
+let hSig = vec4f(toYCoCg(hSm.rgb), hSm.a);
+let bounded = clamp(hSig, low, high);
+var cf = 0.0; var hTr = 1.0; var cSc = 8.0;
+if (reactive == 0.0) {
+let pCf = ukC(pTr);
+let clipped = abs(hSig - bounded);
+let lum = max(0.25, max(abs(hSig.x), abs(bounded.x)));
+let cCh = max(clipped.x, max(clipped.y, clipped.z)) / lum;
+let agr = 1.0 - smoothstep(0.08, 0.32, max(cCh, clipped.a));
+let trust = pCf * agr;
+cf = agr * select(min(pCf + 0.25, 1.0), pCf * 0.75, dil);
+hTr = mix(0.35, 1.0, pCf) * agr;
+cSc = mix(8.0, 4.0, select(0.0, trust, vM || dil));
+}
+let motion = length((hU - uv) * vec2f(oSz));
+let change = abs(bounded.x - toYCoCg(cur.rgb).x);
+var weight = taa.settings.x * hTr * exp(-motion * 0.05) / (1.0 + change * cSc) * (1.0 - reactive * 0.85) * select(1.0, 0.5, dil);
+if (TAA_UPSCALE && reactive == 0.0 && !dil) {
+let offset = rPos - vec2f(px);
+let support = max(0.25, 1.0 - 1.5 * dot(offset, offset));
+let supH = weight / (weight + (1.0 - weight) * support);
+weight = mix(weight, min(taa.settings.x, supH), cf);
+}
+let color = vec4f(mix(cur.rgb, fromYCoCg(bounded.rgb), weight), mix(cur.a, bounded.a, weight));
+return ResolveOut(color, pkC(cf, 0u));
 }`;
 }
 
 function wgpuTAABlitWGSL(): string {
-  return `
-@group(0) @binding(0) var source: texture_2d<f32>;
-@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-    return vec4f(p[i], 0.0, 1.0);
-}
-@fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    return textureLoad(source, vec2i(position.xy), 0);
-}`;
+  return `@group(0) @binding(0) var source: texture_2d<f32>;
+@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return vec4f(p[i], 0.0, 1.0); }
+@fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f { return textureLoad(source, vec2i(position.xy), 0); }`;
 }
 
 // AMD FidelityFX RCAS pass for sharpening TAA's resolved output.
 function wgpuTAARCASWGSL(): string {
-  return `
-struct TAARCASParams { strength: f32, clampLimit: f32, _p0: f32, _p1: f32 };
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> rcas: TAARCASParams;
-@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-    return vec4f(p[i], 0.0, 1.0);
-}
+  return `struct TAARCASParams { strength: f32, clampLimit: f32, _p0: f32, _p1: f32 };
+@group(0) @binding(0) var source: texture_2d<f32>; @group(0) @binding(1) var<uniform> rcas: TAARCASParams;
+@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return vec4f(p[i], 0.0, 1.0); }
+fn rcT(p: vec2i, dm: vec2i) -> vec3f { return clamp(textureLoad(source, clamp(p, vec2i(0), dm), 0).rgb, vec3f(0.0), vec3f(1.0)); }
 @fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let dims = vec2i(textureDimensions(source));
-    let px = clamp(vec2i(position.xy), vec2i(0), dims - vec2i(1));
-    let cRaw = textureLoad(source, px, 0);
-    let c = clamp(cRaw.rgb, vec3f(0.0), vec3f(1.0));
-    let n = clamp(textureLoad(source, clamp(px + vec2i(0, -1), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
-    let s = clamp(textureLoad(source, clamp(px + vec2i(0,  1), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
-    let w = clamp(textureLoad(source, clamp(px + vec2i(-1, 0), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
-    let e = clamp(textureLoad(source, clamp(px + vec2i( 1, 0), vec2i(0), dims - vec2i(1)), 0).rgb, vec3f(0.0), vec3f(1.0));
-    let min4 = min(min(n, s), min(w, e));
-    let max4 = max(max(n, s), max(w, e));
-    let hitMin = min(min4, c) / max(4.0 * max4, vec3f(1e-4));
-    let hitMax = (vec3f(1.0) - max(max4, c)) / max(4.0 * (vec3f(1.0) - min4), vec3f(1e-4));
-    let lobe3 = min(hitMin, hitMax);
-    let limit = clamp(0.25 - 0.18 * clamp(rcas.clampLimit, 0.0, 1.0), 0.04, 0.25);
-    let lobe = max(-limit, -min(lobe3.r, min(lobe3.g, lobe3.b)));
-    let weight = clamp(lobe * clamp(rcas.strength, 0.0, 1.0), -0.24, 0.0);
-    let outRGB = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);
-    return vec4f(max(outRGB, vec3f(0.0)), cRaw.a);
+let dm = vec2i(textureDimensions(source)) - vec2i(1); let px = clamp(vec2i(position.xy), vec2i(0), dm);
+let cRaw = textureLoad(source, px, 0); let c = clamp(cRaw.rgb, vec3f(0.0), vec3f(1.0));
+let n = rcT(px + vec2i(0, -1), dm); let s = rcT(px + vec2i(0, 1), dm); let w = rcT(px + vec2i(-1, 0), dm); let e = rcT(px + vec2i(1, 0), dm);
+let min4 = min(min(n, s), min(w, e)); let max4 = max(max(n, s), max(w, e));
+let lobe3 = min(min(min4, c) / max(4.0 * max4, vec3f(1e-4)), (vec3f(1.0) - max(max4, c)) / max(4.0 * (vec3f(1.0) - min4), vec3f(1e-4)));
+let limit = clamp(0.25 - 0.18 * clamp(rcas.clampLimit, 0.0, 1.0), 0.04, 0.25);
+let lobe = max(-limit, -min(lobe3.r, min(lobe3.g, lobe3.b)));
+let weight = clamp(lobe * clamp(rcas.strength, 0.0, 1.0), -0.24, 0.0);
+let outRGB = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);
+return vec4f(max(outRGB, vec3f(0.0)), cRaw.a);
 }`;
 }
 
@@ -522,26 +368,19 @@ function sceneWebGPUTAAJitter(projection: Float32Array, offset: number, width: n
 }
 
 function sceneWebGPUInvertMat4(m: Float32Array, out: Float32Array): boolean {
-  var a = m, inv = out;
-  inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
-  inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
-  inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
-  inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
-  inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
-  inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
-  inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
-  inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
-  inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
-  inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
-  inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
-  inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
-  inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
-  inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
-  inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
-  inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
-  var det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
-  if (!det || !isFinite(det)) return false;
-  for (var i = 0; i < 16; i++) inv[i] /= det;
+  const a = new Float32Array(m); out.fill(0); for (let i = 0; i < 4; i++) out[i * 5] = 1;
+  for (let i = 0; i < 4; i++) {
+    let p = i; for (let r = i + 1; r < 4; r++) if (Math.abs(a[r * 4 + i]!) > Math.abs(a[p * 4 + i]!)) p = r;
+    const d = a[p * 4 + i]!; if (!d || !isFinite(d)) return false;
+    for (let c = 0; c < 4; c++) {
+      let t = a[i * 4 + c]!; a[i * 4 + c] = a[p * 4 + c]! / d; if (p !== i) a[p * 4 + c] = t;
+      t = out[i * 4 + c]!; out[i * 4 + c] = out[p * 4 + c]! / d; if (p !== i) out[p * 4 + c] = t;
+    }
+    for (let r = 0; r < 4; r++) if (r !== i) {
+      const f = a[r * 4 + i]!;
+      for (let c = 0; c < 4; c++) { a[r * 4 + c] -= f * a[i * 4 + c]!; out[r * 4 + c] -= f * out[i * 4 + c]!; }
+    }
+  }
   return true;
 }
 
@@ -604,49 +443,37 @@ function taaEnsureTargets(st: any, r: any, w: number, h: number, outputWidth: nu
   st.velocityView = st.velocity.createView();
   st.width = w; st.height = h; st.outputWidth = outputWidth; st.outputHeight = outputHeight;
 }
-function taaPipeline(st: any, r: any, key: string, build: () => any) {
-  return st.pipelines[key] || (st.pipelines[key] = build());
+function taaPipeline(st: any, r: any, key: string, build: () => any) { return st.pipelines[key] || (st.pipelines[key] = build()); }
+function taaBuildPass(r: any, label: string, wgslLabel: string, code: string, entries: any[], targets: any[], bglLabel?: string, vbufs?: any[], depthStencil?: any) {
+  const layout = r.device.createBindGroupLayout({ label: bglLabel || label, entries });
+  const mod = r.device.createShaderModule({ label: wgslLabel, code });
+  const desc: any = { label, layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+    vertex: { module: mod, entryPoint: "vertexMain" }, fragment: { module: mod, entryPoint: "fragmentMain", targets }, primitive: { topology: "triangle-list" } };
+  if (vbufs) desc.vertex.buffers = vbufs;
+  if (depthStencil) desc.depthStencil = depthStencil;
+  return { layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", desc) };
 }
 function taaResolvePipeline(st: any, r: any, ms: boolean, upscale: boolean) {
   return taaPipeline(st, r, (upscale ? "upscale" : "resolve") + (ms ? "ms" : ""), function() {
-    var module = r.device.createShaderModule({ label: upscale ? "taa-upscale-resolve" : "taa-resolve", code: wgpuTAAResolveWGSL(ms, upscale) });
-    var layout = r.device.createBindGroupLayout({ label: "gosx-taa-resolve", entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
-      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
-      { binding: 5, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
-      { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
-      { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-    ] });
-    return { layout: layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-resolve", layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      vertex: { module: module, entryPoint: "vertexMain" }, fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float" }, { format: upscale ? "rgba8unorm" : "r8unorm" }] },
-      primitive: { topology: "triangle-list" } }) };
+    const F = GPUShaderStage.FRAGMENT, dm = { sampleType: "depth", multisampled: ms }, fl = { sampleType: "float" }, uf = { sampleType: "unfilterable-float" };
+    return taaBuildPass(r, "gosx-taa-resolve", upscale ? "taa-upscale-resolve" : "taa-resolve", wgpuTAAResolveWGSL(ms, upscale),
+      [{ binding: 0, visibility: F, texture: fl }, { binding: 1, visibility: F, texture: fl }, { binding: 2, visibility: F, texture: dm },
+       { binding: 3, visibility: F, texture: uf }, { binding: 4, visibility: F, sampler: { type: "filtering" } }, { binding: 5, visibility: F, buffer: { type: "uniform" } },
+       { binding: 6, visibility: F, texture: dm }, { binding: 7, visibility: F, texture: uf }],
+      [{ format: "rgba16float" }, { format: upscale ? "rgba8unorm" : "r8unorm" }]);
   });
 }
 function taaBlitPipeline(st: any, r: any, format: string) {
-  return taaPipeline(st, r, "blit|" + format, function() {
-    var module = r.device.createShaderModule({ label: "taa-blit", code: wgpuTAABlitWGSL() });
-    var layout = r.device.createBindGroupLayout({ label: "gosx-taa-blit", entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-    ] });
-    return { layout: layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-blit", layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      vertex: { module: module, entryPoint: "vertexMain" }, fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: format }] },
-      primitive: { topology: "triangle-list" } }) };
-  });
+  return taaPipeline(st, r, "blit|" + format, () => taaBuildPass(r, "gosx-taa-blit", "taa-blit", wgpuTAABlitWGSL(),
+    [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } }], [{ format }]));
 }
 function taaVelocityPipeline(st: any, r: any) {
   return taaPipeline(st, r, "velocity", function() {
-    var module = r.device.createShaderModule({ label: "taa-velocity", code: WGSL_TAA_VELOCITY });
-    var layout = r.device.createBindGroupLayout({ label: "gosx-taa-mover", entries: [
-      { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: 144 } },
-    ] });
-    var position = function(location: number) { return { arrayStride: 12, attributes: [{ shaderLocation: location, offset: 0, format: "float32x3" }] }; };
-    return { layout: layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-velocity", layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      vertex: { module: module, entryPoint: "vertexMain", buffers: [position(0), position(1)] },
-      fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float" }] },
-      primitive: { topology: "triangle-list" }, depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" } }) };
+    const pos = (loc: number) => ({ arrayStride: 12, attributes: [{ shaderLocation: loc, offset: 0, format: "float32x3" }] });
+    return taaBuildPass(r, "gosx-taa-velocity", "taa-velocity", WGSL_TAA_VELOCITY,
+      [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: 144 } }],
+      [{ format: "rgba16float" }], "gosx-taa-mover", [pos(0), pos(1)],
+      { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" });
   });
 }
 function taaMaskPipeline(st: any, r: any, ms: boolean) {
@@ -785,8 +612,8 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   taaVelocityPipeline(st, r);
   if (Array.isArray(frame.particles) && frame.particles.length) taaMaskPipeline(st, r, ms);
   var effect = effects.find(function(e: any) { return e && e.kind === "taa"; }) || {};
-  var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity",
-    colorAttachments: [{ view: st.velocity.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
+  const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
+  var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocity.createView())],
     depthStencilAttachment: { view: st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
   st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || []);
   var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;
@@ -803,12 +630,9 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   st.params[48] = Math.max(0, Math.min(0.95, sceneNumber(effect.historyWeight, 0.9)));
   st.params[49] = Math.max(0.5, Math.min(3, sceneNumber(effect.clampGamma, 1)));
   st.params[50] = st.valid ? 1 : 0;
-  // The resolve packs velocity presence and stationary unjittered camera into one uniform.
   st.params[51] = (st.moverCount + masked > 0 ? 1 : 0) | (st.stationary ? 2 : 0);
   var tolerance = sceneNumber(effect.depthThreshold, 0.01);
-  st.params[78] = tolerance > 0 ? tolerance : 0.01;
-  st.params[79] = st.moverCount > 0 ? 1 : 0;
-  // Scene depth follows each frame's jitter even when output history does not.
+  st.params[78] = tolerance > 0 ? tolerance : 0.01; st.params[79] = st.moverCount > 0 ? 1 : 0;
   st.params[52] = st.jitter[0]; st.params[53] = st.jitter[1]; st.params[54] = st.previousJitter[0]; st.params[55] = st.previousJitter[1];
   sceneWebGPUTAAWaterRegions(frame.bundle, st.params, 56);
   if (!st.paramBuffer) st.paramBuffer = r.device.createBuffer({ label: "gosx-taa-params", size: st.params.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -821,10 +645,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
     { binding: 6, resource: st.valid && st.previousDepthView ? st.previousDepthView : frame.depthView },
     { binding: 7, resource: previous.confidenceView },
   ] });
-  var pass = encoder.beginRenderPass({ label: "gosx-taa-resolve", colorAttachments: [
-    { view: target.view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } },
-    { view: target.confidenceView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } },
-  ] });
+  var pass = encoder.beginRenderPass({ label: "gosx-taa-resolve", colorAttachments: [clr(target.view), clr(target.confidenceView)] });
   pass.setPipeline(wgpuRequirePipeline(rp.pipeline)); pass.setBindGroup(0, group); pass.draw(3); pass.end();
   if (st.upscale) {
     st.reconstructed = target.view;
@@ -890,23 +711,12 @@ function wgpuCreateTemporalAA(resources: () => any) {
     applyRCAS: function(encoder: any, inputView: any, outputView: any, strength = 0.5, clampLimit = 0.25, format = "rgba16float") {
       if (!encoder || !inputView || !outputView) return false;
       var r = st.resources();
-      var key = "rcas:" + format;
-      if (!st.pipelines[key]) {
-        var layout = r.device.createBindGroupLayout({ label: "gosx-taa-rcas", entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
-        ] });
-        var module = r.device.createShaderModule({ label: "taa-rcas", code: wgpuTAARCASWGSL() });
-        st.pipelines[key] = { layout: layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", {
-          label: "gosx-taa-rcas-" + format, layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-          vertex: { module: module, entryPoint: "vertexMain" },
-          fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: format }] },
-          primitive: { topology: "triangle-list" },
-        }) };
-      }
+      var rp = taaPipeline(st, r, "rcas:" + format, () => taaBuildPass(r, "gosx-taa-rcas-" + format, "taa-rcas", wgpuTAARCASWGSL(), [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+      ], [{ format }], "gosx-taa-rcas"));
       if (!st.rcasBuffer) st.rcasBuffer = r.device.createBuffer({ label: "gosx-taa-rcas-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       r.device.queue.writeBuffer(st.rcasBuffer, 0, new Float32Array([Math.max(0, Math.min(1, sceneNumber(strength, 0.5))), Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))), 0, 0]));
-      var rp = st.pipelines[key];
       var pass = encoder.beginRenderPass({ label: "gosx-taa-rcas", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
       pass.setPipeline(wgpuRequirePipeline(rp.pipeline));
       pass.setBindGroup(0, r.device.createBindGroup({ layout: rp.layout, entries: [{ binding: 0, resource: inputView }, { binding: 1, resource: { buffer: st.rcasBuffer } }] }));
@@ -920,6 +730,6 @@ function wgpuCreateTemporalAA(resources: () => any) {
       taaUpscaled: st.upscale ? 1 : 0, taaRenderWidth: st.width, taaRenderHeight: st.height,
       taaOutputWidth: st.outputWidth, taaOutputHeight: st.outputHeight, taaJitterPhases: st.jitterPhases,
     }; },
-    dispose: function() { taaDestroyTargets(st); if (st.paramBuffer) st.paramBuffer.destroy(); if (st.moverBuffer) st.moverBuffer.destroy(); if (st.rcasBuffer) st.rcasBuffer.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); if (st.previousSkinOwners) { st.previousSkinOwners.forEach(function(owner: any) { if (owner && owner._gosxTAAPreviousSkin) { try { owner._gosxTAAPreviousSkin.destroy(); } catch (_err) {} owner._gosxTAAPreviousSkin = null; owner._gosxTAAPreviousSkinDevice = null; } }); st.previousSkinOwners.clear(); } },
+    dispose: function() { taaDestroyTargets(st); for (const b of [st.paramBuffer, st.moverBuffer, st.rcasBuffer]) b?.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); st.previousSkinOwners?.forEach((owner: any) => { try { owner?._gosxTAAPreviousSkin?.destroy(); } catch (_e) {} if (owner) owner._gosxTAAPreviousSkin = owner._gosxTAAPreviousSkinDevice = null; }); st.previousSkinOwners?.clear(); },
   };
 }

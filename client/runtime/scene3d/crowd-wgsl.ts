@@ -187,39 +187,39 @@ function sceneCrowdFragmentWGSL(pbr: string): string {
 
 const sceneCrowdGPUResources = new WeakMap<object, any>();
 
-function sceneCrowdGPUStatic(device: any, height: number, figure = ""): any {
-  let res = sceneCrowdGPUResources.get(device);
+function sceneCrowdGPUStatic(device: any, height: number, figure = "", owner?: any): any {
+  const key = owner || device;
+  let res = sceneCrowdGPUResources.get(key);
   if (res && res.fanHeight === height && res.figure === figure) return res;
-  if (res) sceneCrowdGPUDispose(device);
-  res = { crowds: new Map(), pipelines: new Map(), fanHeight: height, figure };
-  res.bake = sceneCrowdBake(height);
-  res.palette = device.createTexture({ label: "gosx-crowd-palette", size: [res.bake.width, res.bake.height, 1], format: "rgba32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  if (res) sceneCrowdGPUDispose(key);
+  res = { crowds: new Map(), pipelines: new Map(), fanHeight: height, figure, bake: sceneCrowdBake(height) };
+  res.palette = device.createTexture({ label: "c-p", size: [res.bake.width, res.bake.height, 1], format: "rgba32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: res.palette }, res.bake.data, { bytesPerRow: res.bake.width * 16, rowsPerImage: res.bake.height }, [res.bake.width, res.bake.height, 1]);
   res.paletteView = res.palette.createView();
-  res.meshes = sceneCrowdMeshes(height, figure).map(function(mesh: any) {
-    const vbo = device.createBuffer({ label: "gosx-crowd-mesh", size: Math.ceil(mesh.vertices.byteLength / 4) * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  res.meshes = sceneCrowdMeshes(height, figure).map((mesh: any) => {
+    const vbo = device.createBuffer({ label: "c-v", size: Math.ceil(mesh.vertices.byteLength / 4) * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(vbo, 0, mesh.vertices);
-    const indices = mesh.indices.length % 2 ? Uint16Array.from(Array.from(mesh.indices).concat([0])) : mesh.indices;
-    const ibo = device.createBuffer({ label: "gosx-crowd-index", size: indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(ibo, 0, indices);
+    const idx = mesh.indices.length % 2 ? Uint16Array.from(Array.from(mesh.indices).concat([0])) : mesh.indices;
+    const ibo = device.createBuffer({ label: "c-i", size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(ibo, 0, idx);
     return { vbo, ibo, indexCount: mesh.indexCount, bodyIndexCount: mesh.bodyIndexCount };
   });
-  res.white = device.createTexture({ label: "gosx-crowd-white", size: [1, 1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  res.white = device.createTexture({ label: "c-w", size: [1, 1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: res.white }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
   res.whiteView = res.white.createView();
   res.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-  res.slot = device.createBuffer({ label: "gosx-crowd-object", size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  res.slot = device.createBuffer({ label: "c-o", size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   res.layout = device.createBindGroupLayout({ label: "gosx-crowd", entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "uniform" } },
     { binding: 1, visibility: GPUShaderStage.VERTEX, texture: { sampleType: "unfilterable-float" } },
     { binding: 2, visibility: GPUShaderStage.VERTEX, texture: { sampleType: "unfilterable-float" } },
   ] });
-  sceneCrowdGPUResources.set(device, res);
+  sceneCrowdGPUResources.set(key, res);
   return res;
 }
 
 function sceneCrowdGPUDisposeCrowd(gpu: any): void {
-  for (const key of ["instances", "propInstances", "uniform", "sections"]) { if (gpu[key]) gpu[key].destroy(); gpu[key] = null; }
+  for (const k of ["instances", "propInstances", "uniform", "sections"]) { if (gpu[k]) gpu[k].destroy(); gpu[k] = null; }
   for (const side of gpu.sides || []) if (side.buffer) side.buffer.destroy();
   gpu.sides = [];
 }
@@ -233,7 +233,7 @@ function sceneCrowdGPUMaterial(res: any, device: any, gpu: any, o: any, index: n
   const data = uniform && uniform.data;
   if (!side.buffer || side.size !== data.byteLength) {
     if (side.buffer) side.buffer.destroy();
-    side.buffer = device.createBuffer({ label: "gosx-crowd-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    side.buffer = device.createBuffer({ label: "c-mat", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     side.size = data.byteLength; side.group = null;
   }
   device.queue.writeBuffer(side.buffer, 0, data);
@@ -241,16 +241,16 @@ function sceneCrowdGPUMaterial(res: any, device: any, gpu: any, o: any, index: n
     const entries: any[] = [{ binding: 0, resource: { buffer: side.buffer } }];
     for (let i = 0; i < 9; i++) entries.push({ binding: 2 * i + 1, resource: res.whiteView }, { binding: 2 * i + 2, resource: res.sampler });
     entries.push({ binding: 19, resource: { buffer: res.slot, size: 112 } });
-    side.group = device.createBindGroup({ label: "gosx-crowd-material", layout: o.materialLayout, entries });
+    side.group = device.createBindGroup({ label: "c-mat", layout: o.materialLayout, entries });
     side.layout = o.materialLayout;
   }
   return side.group;
 }
 
-function sceneCrowdGPUDispose(device: any): void {
-  const res = sceneCrowdGPUResources.get(device);
+function sceneCrowdGPUDispose(ownerOrDevice: any): void {
+  const res = sceneCrowdGPUResources.get(ownerOrDevice);
   if (!res) return;
-  sceneCrowdGPUResources.delete(device);
+  sceneCrowdGPUResources.delete(ownerOrDevice);
   for (const gpu of res.crowds.values()) sceneCrowdGPUDisposeCrowd(gpu);
   for (const mesh of res.meshes || []) { mesh.vbo.destroy(); mesh.ibo.destroy(); }
   for (const key of ["palette", "white", "slot"]) if (res[key]) res[key].destroy();
@@ -263,12 +263,12 @@ function sceneCrowdGPUCrowd(res: any, device: any, ir: any, store: any, o: any):
     const packed = sceneCrowdPack(ir);
     if (packed.error) throw new Error(packed.error);
     gpu = { ir, packed, shade: Number(ir.shadeVariation) > 0, model: sceneCrowdModel(ir), version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
-    gpu.instances = device.createBuffer({ label: "gosx-crowd-fans", size: Math.max(32, packed.records.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    gpu.instances = device.createBuffer({ label: "c-f", size: Math.max(32, packed.records.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(gpu.instances, 0, packed.records);
-    gpu.propInstances = device.createBuffer({ label: "gosx-crowd-props", size: Math.max(32, packed.propRecords.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    gpu.propInstances = device.createBuffer({ label: "c-pr", size: Math.max(32, packed.propRecords.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     if (packed.propRecords.byteLength) device.queue.writeBuffer(gpu.propInstances, 0, packed.propRecords);
-    gpu.uniform = device.createBuffer({ label: "gosx-crowd-uniform", size: gpu.uniforms.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    gpu.sections = device.createTexture({ label: "gosx-crowd-sections", size: [SCENE_CROWD_SECTION_TEXELS, ir.sections.length, 1], format: "rgba32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    gpu.uniform = device.createBuffer({ label: "c-u", size: gpu.uniforms.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    gpu.sections = device.createTexture({ label: "c-s", size: [SCENE_CROWD_SECTION_TEXELS, ir.sections.length, 1], format: "rgba32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     gpu.group = device.createBindGroup({ label: "gosx-crowd", layout: res.layout, entries: [
       { binding: 0, resource: { buffer: gpu.uniform } }, { binding: 1, resource: res.paletteView }, { binding: 2, resource: gpu.sections.createView() },
     ] });
@@ -301,7 +301,7 @@ function sceneCrowdGPUPipeline(res: any, o: any, tier: number, material: any, sh
     res.vertexModule = device.createShaderModule({ label: "gosx-crowd-vert", code: sceneCrowdVertexWGSL(o.frameStructs) });
     res.vertexSource = o.frameStructs; res.vertexShadeModule = null;
   }
-  if (shade && !res.vertexShadeModule) res.vertexShadeModule = device.createShaderModule({ label: "gosx-crowd-vert-shade", code: sceneCrowdVertexWGSL(o.frameStructs, true) });
+  if (shade && !res.vertexShadeModule) res.vertexShadeModule = device.createShaderModule({ label: "c-vs", code: sceneCrowdVertexWGSL(o.frameStructs, true) });
   let fragmentModule = res.fragmentModules.get(fragmentID);
   if (!fragmentModule) {
     fragmentModule = device.createShaderModule({ label: "gosx-crowd-frag", code: sceneCrowdFragmentWGSL(fragment) });
@@ -352,7 +352,8 @@ function sceneCrowdGPUDraw(pass: any, o: any): string {
   const stats = { state: "none", fans: 0, full: 0, low: 0, impostor: 0, draws: 0, cpuMs: 0, error: "" };
   const started = typeof performance !== "undefined" ? performance.now() : 0;
   try {
-    if (!crowds || !crowds.length) { if (o.device && sceneCrowdGPUResources.has(o.device)) sceneCrowdGPUDispose(o.device); return stats.state; }
+    const owner = o.owner || o.device;
+    if (!crowds || !crowds.length) { if (owner && sceneCrowdGPUResources.has(owner)) sceneCrowdGPUDispose(owner); return stats.state; }
     const now = Number(o.time) || 0;
     sceneCrowdNoteClock(o.mount, now);
     const live = new Set();
@@ -362,7 +363,7 @@ function sceneCrowdGPUDraw(pass: any, o: any): string {
       live.add(ir.id);
       const store = sceneCrowdStore(o.mount, ir);
       store.lastNow = now;
-      const res = sceneCrowdGPUStatic(o.device, Number(ir.fan && ir.fan.height) || 1.75, ir.figure === "person" ? "person" : "");
+      const res = sceneCrowdGPUStatic(o.device, Number(ir.fan && ir.fan.height) || 1.75, ir.figure === "person" ? "person" : "", owner);
       const gpu = sceneCrowdGPUCrowd(res, o.device, ir, store, o);
       const pick = sceneCrowdSelect(gpu, gpu.packed, ir, o);
       stats.fans += gpu.packed.count; stats.full += pick.fans[0]; stats.low += pick.fans[1]; stats.impostor += pick.fans[2];
@@ -391,7 +392,7 @@ function sceneCrowdGPUDraw(pass: any, o: any): string {
         }
       }
     }
-    const res = sceneCrowdGPUResources.get(o.device);
+    const res = sceneCrowdGPUResources.get(owner);
     if (res) for (const id of Array.from(res.crowds.keys())) if (!live.has(id)) { sceneCrowdGPUDisposeCrowd(res.crowds.get(id)); res.crowds.delete(id); }
   } catch (error) {
     stats.state = "failed";

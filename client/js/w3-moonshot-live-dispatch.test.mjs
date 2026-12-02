@@ -123,7 +123,7 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
     },
     __gosx_scene3d_elio_vfx_api: {
       stepAndRenderVFX(arg) {
-        calls.push(["vfx", arg.time]);
+        calls.push(["vfx", arg.time, arg.colorView && arg.colorView.id, arg.depthView && arg.depthView.id, arg.sampleCount]);
       },
       disposeDevice(owner) {
         calls.push(["vfx.dispose", owner && owner.id]);
@@ -139,7 +139,7 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
     },
     __gosx_scene3d_hair_sss_wgpu_api: {
       renderHairSSSFrame(arg) {
-        calls.push(["hair-sss", (arg.areaLights || []).length]);
+        calls.push(["hair-sss", (arg.areaLights || []).length, arg.normalRoughnessView && arg.normalRoughnessView.id]);
       },
       disposeHairSSSResources(device) {
         calls.push(["hair-sss.dispose", device.id]);
@@ -147,7 +147,7 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
     },
     __gosx_scene3d_gi_wgpu_api: {
       renderGIFrame(arg) {
-        calls.push(["gi", arg.device.id]);
+        calls.push(["gi", arg.device.id, arg.normalRoughnessView && arg.normalRoughnessView.id]);
       },
       disposeGIResources(device) {
         calls.push(["gi.dispose", device.id]);
@@ -156,19 +156,20 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
     __gosx_scene3d_pathtracer_wgpu_api: {
       renderPathTracerFrame(arg) {
         calls.push(["pathtracer", arg.device.id]);
+        return { rendered: true, outputView: { id: "pt-out" } };
       },
       disposePathTracerResources(device) {
         calls.push(["pathtracer.dispose", device.id]);
       },
     },
     __gosx_scene3d_taau_wgpu_api: {
-      disposeTAAUResources(device) {
-        calls.push(["taau.dispose", device.id]);
+      disposeTAAUResources(owner) {
+        calls.push(["taau.dispose", owner.id]);
       },
     },
   });
 
-  const state = { id: "owner0", device: { id: "gpu0" }, postProcessor: {} };
+  const state = { id: "owner0", device: { id: "gpu0" }, pipeState: { targetFormat: "rgba16float" }, postProcessor: {} };
   const encoder = { id: "enc0" };
   const bundle = {
     lights: [{ kind: "directional" }],
@@ -190,14 +191,18 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
 
   ctx.wgpuMoonshotPreFrame(state, encoder, bundle, { cam: {}, width: 1280, height: 720, time: 1.5, dt: 0.016 });
   ctx.wgpuMoonshotPreFrame(state, encoder, bundle, { cam: {}, width: 1280, height: 720, time: 1.516, dt: 0.016 });
-  ctx.wgpuMoonshotPostFrame(state, encoder, {
+  const overrideColor = ctx.wgpuMoonshotPostFrame(state, encoder, {
     bundle,
     cam: {},
+    time: 1.516,
     scaledW: 960,
     scaledH: 540,
-    depthView: { id: "depth" },
+    depthView: { id: "msaa-depth" },
+    resolvedDepthView: { id: "depth-1x" },
+    normalRoughnessView: { id: "nr-1x" },
     postTarget: { colorView: { id: "hdr" } },
   });
+  assert.equal(overrideColor && overrideColor.id, "pt-out");
   ctx.wgpuMoonshotDispose(state.device, state);
   await Promise.resolve();
 
@@ -207,25 +212,24 @@ test("live opt-in moonshot scene dispatches all pre-frame, post-frame, and dispo
     ["synth", "gpu0"],
     ["vsm", 1280, 720],
     ["visbuffer", true],
-    ["vfx", 1.5],
     // Second frame does not re-warm IDB cache.
     ["fo.rebase", true],
     ["synth", "gpu0"],
     ["vsm", 1280, 720],
     ["visbuffer", true],
-    ["vfx", 1.516],
-    // Post frame passes.
+    // Post frame passes (including HDR ElioVFX composited over chained outputView).
     ["wboit", 960, 540],
-    ["hair-sss", 1],
-    ["gi", "gpu0"],
+    ["hair-sss", 1, "nr-1x"],
+    ["gi", "gpu0", "nr-1x"],
     ["pathtracer", "gpu0"],
+    ["vfx", 1.516, "pt-out", "depth-1x", 1],
     // Dispose teardown.
     ["visbuffer.dispose", "gpu0"],
     ["vsm.dispose", "gpu0"],
     ["wboit.dispose", "gpu0"],
     ["gi.dispose", "gpu0"],
     ["pathtracer.dispose", "gpu0"],
-    ["taau.dispose", "gpu0"],
+    ["taau.dispose", "owner0"],
     ["hair-sss.dispose", "gpu0"],
     ["vfx.dispose", "owner0"],
     ["synth.dispose", "owner0"],
@@ -241,4 +245,26 @@ test("webgpu backend and mount.ts wire thin moonshot hooks cleanly", () => {
   assert.match(webgpuSrc, /wgpuMoonshotPostFrame\(/);
   assert.match(webgpuSrc, /wgpuMoonshotDispose\(/);
   assert.match(mountSrc, /sceneLoadMoonshotChunks\(/);
+  // Verify lean PBR layout + MRT + Normal/Roughness anchors stay <= 12 sampled textures.
+  const bglStart = webgpuSrc.indexOf("function wgpuCreateFrameBindGroupLayout");
+  const bglEnd = webgpuSrc.indexOf("function wgpuCreatePointsBindGroupLayout");
+  assert.ok(bglStart >= 0 && bglEnd > bglStart);
+  const bglCtx = {
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+    SCENE_WEBGPU_CUTAWAY_SLOT_BYTES: 112,
+  };
+  vm.createContext(bglCtx);
+  vm.runInContext(
+    ts.transpileModule(webgpuSrc.slice(bglStart, bglEnd), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    }).outputText,
+    bglCtx,
+  );
+  const dev = { createBindGroupLayout(d) { return d; } };
+  const frameLean = bglCtx.wgpuCreateFrameBindGroupLayout(dev, true);
+  const matLean = bglCtx.wgpuCreateMaterialBindGroupLayout(dev, true, 6);
+  const texCount = (bgl) => bgl.entries.filter((e) => e.texture).length;
+  assert.equal(texCount(frameLean), 5);
+  assert.equal(texCount(matLean), 6);
+  assert.ok(texCount(frameLean) + texCount(matLean) <= 12, "lean PBR reclaims >=4 fragment texture slots");
 });

@@ -1,0 +1,264 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const ROOT = path.join(__dirname, "../..");
+const ts = fs.existsSync(path.join(ROOT, "client/runtime/node_modules/typescript"))
+  ? require(path.join(ROOT, "client/runtime/node_modules/typescript"))
+  : require("typescript");
+
+function transpile(relPath) {
+  return ts.transpileModule(fs.readFileSync(path.join(ROOT, relPath), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+}
+
+function makeMockDevice() {
+  const calls = { createBindGroup: 0, renderPasses: [], computePasses: [], bufferWrites: [], destroyed: [] };
+  let id = 1;
+  const device = {
+    limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048 },
+    queue: {
+      writeBuffer(buf, _off, data) { const n = Math.floor(Math.min(384, data && data.byteLength || 0) / 4); calls.bufferWrites.push({ buf, data: n > 0 ? new Float32Array(data.buffer || data, data.byteOffset || 0, n) : new Float32Array(0) }); },
+      writeTexture() {},
+    },
+    createShaderModule(d) { return { label: d && d.label, code: d && d.code }; },
+    createBindGroupLayout(d) { return { id: "bgl-" + id++, label: d && d.label, entries: (d && d.entries) || [] }; },
+    createPipelineLayout(d) { return { id: "pl-" + id++, bgls: d && d.bindGroupLayouts }; },
+    createRenderPipeline(d) { return { id: "rp-" + id++, label: d && d.label, _desc: d }; },
+    createComputePipeline(d) { return { id: "cp-" + id++, label: d && d.label, _desc: d }; },
+    createSampler(d) { return { id: "samp-" + id++, ...d }; },
+    createBuffer(d) { const b = { id: "buf-" + id++, size: d.size, destroy() { calls.destroyed.push(b); } }; return b; },
+    createTexture(d) {
+      const t = { id: "tex-" + id++, ...d, createView(vd) { return { id: "view-" + id++, tex: t, desc: vd }; }, destroy() { calls.destroyed.push(t); } };
+      return t;
+    },
+    createBindGroup(d) { calls.createBindGroup++; return { id: "bg-" + id++, layout: d.layout, entries: d.entries }; },
+    createCommandEncoder(d) {
+      const enc = {
+        label: d && d.label,
+        beginRenderPass(pd) {
+          const rec = { label: pd && pd.label, pd, draws: 0 };
+          calls.renderPasses.push(rec);
+          return { setPipeline() {}, setBindGroup() {}, setViewport() {}, setScissorRect() {}, draw() { rec.draws++; }, end() {} };
+        },
+        beginComputePass(pd) {
+          const rec = { label: pd && pd.label, bgs: [], dispatches: 0 };
+          calls.computePasses.push(rec);
+          return { setPipeline() {}, setBindGroup(_s, bg) { rec.bgs.push(bg); }, dispatchWorkgroups() { rec.dispatches++; }, end() {} };
+        },
+        copyTextureToTexture() {}, copyBufferToBuffer() {}, finish() { return { id: "cmd" }; },
+      };
+      return enc;
+    },
+  };
+  return { device, calls };
+}
+
+test("1. EnvironmentIR preserves all 14 Moonshot keys across normalize + resolve + _envHash", () => {
+  const coreSrc = transpile("client/js/bootstrap-src/10-runtime-scene-core.ts");
+  const keys = [
+    "visBuffer", "vsm", "gi", "pathTracer", "taau", "hairSSS",
+    "gpuBVH", "elioVFX", "elioSynth", "floatingOrigin",
+    "worldStream", "pipelineIDBCache", "areaLights", "wboit",
+  ];
+  const raw = {
+    visBuffer: { enabled: true }, vsm: { enabled: true }, gi: { enabled: true }, pathTracer: { enabled: true },
+    taau: { enabled: true, renderScale: 0.75 }, hairSSS: { enabled: true }, gpuBVH: { enabled: true },
+    elioVFX: { enabled: true }, elioSynth: { enabled: true }, floatingOrigin: { enabled: true },
+    worldStream: { enabled: true }, pipelineIDBCache: { enabled: true }, areaLights: [{ kind: "rect" }], wboit: true,
+  };
+  const start = coreSrc.indexOf("const MOONSHOT_ENV_KEYS");
+  const end = coreSrc.indexOf("function sceneNormalizeGroups");
+  assert.ok(start >= 0 && end > start, "EnvironmentIR block present in 10-runtime-scene-core.ts");
+  const envSlice = coreSrc.slice(start, end);
+  const testCtx = {
+    Math, JSON, Array, Object, Number, String, Boolean,
+    sceneIsPlainObject(v) { return Boolean(v && typeof v === "object" && !Array.isArray(v)); },
+    sceneNumber(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; },
+    sceneEnvironmentText: (s, k) => (s && typeof s[k] === "string" ? s[k] : ""),
+    sceneClampNumberOrCSSVar: (v, d) => (typeof v === "number" ? v : d),
+    normalizeSceneEnvironmentIBL: () => null,
+    normalizeSceneSky: () => null,
+    normalizeSceneOcean: () => null,
+    sceneHaze: () => null,
+    sceneEnvironmentCrowds: () => null,
+    sceneNormalizeLifecycle: () => ({}),
+    hashEnvironmentContent(env) { return env && env.ambientIntensity ? 99 : 12345; },
+  };
+  vm.createContext(testCtx);
+  vm.runInContext(envSlice, testCtx);
+  const norm = testCtx.normalizeSceneEnvironment(raw, null);
+  assert.equal(norm.specified, true);
+  for (const k of keys) assert.notEqual(norm[k], undefined, `normalize preserves ${k}`);
+  const h1 = norm._envHash;
+  assert.equal(typeof h1, "number");
+
+  const resolved = testCtx.sceneResolveLightingEnvironment(norm, true);
+  for (const k of keys) assert.notEqual(resolved[k], undefined, `resolve preserves ${k}`);
+  assert.equal(resolved._envHash, h1);
+
+  const changed = testCtx.normalizeSceneEnvironment({ ...raw, gi: { enabled: false } }, null);
+  assert.notEqual(changed._envHash, h1, "_envHash updates when Moonshot key changes");
+});
+
+test("2. Volumetrics binds directional shadow map, stores prevCameraPos, reuses bind groups, and accepts sky LUTs", () => {
+  const { device, calls } = makeMockDevice();
+  const ctx = {
+    window: {}, Math, Float32Array, GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, COPY_DST: 8 },
+    GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8 },
+    GPUShaderStage: { COMPUTE: 4, FRAGMENT: 2 },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/volumetrics-wgpu.ts"), ctx);
+  const api = ctx.window.__gosx_scene3d_volumetrics_wgpu_api;
+  assert.match(api.WGSL_FROXEL_INJECT_COMPUTE, /shadowMapTex/);
+  assert.match(api.WGSL_FROXEL_INJECT_COMPUTE, /skyTransmittanceLUT/);
+  assert.match(api.WGSL_FROXEL_TEMPORAL_COMPUTE, /prevCameraPos\.xyz/);
+
+  const vol = api.createVolumetrics({ device });
+  const enc = device.createCommandEncoder({ label: "vol" });
+  const sharedShadowView = { id: "csm-view" };
+  const sharedShadowSamp = { id: "csm-samp" };
+  const sharedSkyT = { id: "sky-t" };
+  const sharedSkyV = { id: "sky-v" };
+  const idMat = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+
+  vol.update(enc, { cameraPos: [1, 2, 3], invViewProj: idMat, prevViewProj: idMat, shadowView: sharedShadowView, shadowSampler: sharedShadowSamp, shadowMatrix: idMat, skyTransmittanceLUT: sharedSkyT, skyViewLUT: sharedSkyV });
+  const writes1 = calls.bufferWrites.length;
+  assert.equal(calls.bufferWrites[2].data[3], 1, "hasShadow flag packed");
+  assert.equal(calls.bufferWrites[2].data[22], 1, "hasSkyLUT flag packed");
+
+  // Frame 2 moves cameraPos -> prevCameraPos must equal Frame 1's [1, 2, 3]!
+  vol.update(enc, { cameraPos: [10, 20, 30], invViewProj: idMat, prevViewProj: idMat, shadowView: sharedShadowView, shadowSampler: sharedShadowSamp, shadowMatrix: idMat, skyTransmittanceLUT: sharedSkyT, skyViewLUT: sharedSkyV });
+  assert.deepEqual(Array.from(calls.bufferWrites[writes1 + 2].data.slice(0, 3)), [1, 2, 3]);
+
+  // Frame 3 & 4 with stable views must hit bind group cache -> 0 new createBindGroup calls!
+  vol.update(enc, { cameraPos: [11, 20, 30], invViewProj: idMat, prevViewProj: idMat, shadowView: sharedShadowView, shadowSampler: sharedShadowSamp, shadowMatrix: idMat, skyTransmittanceLUT: sharedSkyT, skyViewLUT: sharedSkyV });
+  const bgAfterWarm = calls.createBindGroup;
+  vol.update(enc, { cameraPos: [12, 20, 30], invViewProj: idMat, prevViewProj: idMat, shadowView: sharedShadowView, shadowSampler: sharedShadowSamp, shadowMatrix: idMat, skyTransmittanceLUT: sharedSkyT, skyViewLUT: sharedSkyV });
+  assert.equal(calls.createBindGroup, bgAfterWarm, "steady frames incur zero createBindGroup allocations");
+  vol.dispose();
+});
+
+test("3. GTAO modulates ambient/IBL only without attenuating direct sunlight", () => {
+  const { device } = makeMockDevice();
+  const ctx = {
+    window: {}, Math, Float32Array,
+    GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 },
+    GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 },
+    GPUShaderStage: { FRAGMENT: 2 },
+    sceneNumber(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(
+    transpile("client/runtime/scene3d/gtao-wgpu.ts") +
+      "\n;globalThis.__gtaoOut = { WGSL_POST_GTAO_FRAGMENT, WGSL_POST_GTAO_DENOISE_FRAGMENT };",
+    ctx,
+  );
+  assert.match(ctx.__gtaoOut.WGSL_POST_GTAO_DENOISE_FRAGMENT, /direct \+ occludedAmbient/);
+  assert.match(ctx.__gtaoOut.WGSL_POST_GTAO_FRAGMENT, /normalTex/);
+  const gtao = ctx.wgpuCreateGTAO(() => ({ device }));
+  const ok = gtao.apply(device.createCommandEncoder({ label: "gtao" }), { id: "in" }, { id: "out" }, { id: "d" }, { kind: "gtao" }, { fov: 60 }, { width: 320, height: 180, normalRoughnessView: { id: "nr" }, environment: { ambientColor: [0.1, 0.2, 0.3], ambientIntensity: 0.4 } });
+  assert.equal(ok, true);
+  gtao.dispose();
+});
+
+test("4. Built WebGPU bundle contains tile-level shadow atlas clear and Lean/MRT anchors", () => {
+  const webgpuBundle = fs.readFileSync(path.join(ROOT, "client/js/bootstrap-feature-scene3d-webgpu.js"), "utf8");
+  assert.match(webgpuBundle, /gosx-shadow-atlas-tile-clear/);
+  assert.match(webgpuBundle, /gosx-shadow-atlas-clear/);
+  assert.match(webgpuBundle, /gosx-frame-lean/);
+  assert.match(webgpuBundle, /fragmentMainMRT/);
+  assert.match(webgpuBundle, /fragmentMainNormalRoughness/);
+  assert.match(webgpuBundle, /gosxLastNR/);
+  assert.match(webgpuBundle, /gosx-normal-roughness/);
+});
+
+test("5. TAAU fixes: accepts bundle, honors renderScale, resolves MSAA depth, wires velocityView, and keys cache by owner", () => {
+  const { device } = makeMockDevice();
+  const ctx = {
+    window: {}, Math, Float32Array, Uint32Array, ArrayBuffer, WeakMap, Map, Set,
+    GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 },
+    GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_SRC: 1, COPY_DST: 2 },
+    GPUShaderStage: { COMPUTE: 4, FRAGMENT: 2 },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/taau-wgpu.ts"), ctx);
+  const api = ctx.window.__gosx_scene3d_taau_wgpu_api;
+  const ownerA = { id: "sceneA" }, ownerB = { id: "sceneB" };
+  const enc = device.createCommandEncoder({ label: "taau" });
+  const rA = api.renderTAAUFrame({
+    owner: ownerA, device, encoder: enc, width: 1280, height: 720,
+    bundle: { environment: { taau: { enabled: true, renderScale: 0.5 } }, camera: { view: new Float32Array(16), projection: new Float32Array(16) } },
+    colorView: { id: "cA" }, depthView: { id: "dA" }, samples: 4, depthResolved: false,
+  });
+  const rB = api.renderTAAUFrame({
+    owner: ownerB, device, encoder: enc, width: 1280, height: 720,
+    colorView: { id: "cB" }, depthView: { id: "dB" }, taau: { enabled: true, renderScale: 0.75 },
+  });
+  assert.equal(rA.rendered, true);
+  assert.equal(rA.renderWidth, 640);
+  assert.equal(rA.renderHeight, 360);
+  assert.equal(rB.renderWidth, 960);
+  api.disposeTAAUResources(ownerA);
+  assert.equal(rA.controller.isDisposed(), true);
+  assert.equal(rB.controller.isDisposed(), false, "disposing sceneA must not dispose sceneB on shared GPUDevice");
+  api.disposeTAAUResources(ownerB);
+});
+
+test("6. Owner-keyed caches isolate asset-ext (uv1/color0) and crowd-wgsl across scenes sharing GPUDevice", () => {
+  const { device } = makeMockDevice();
+  const ctx = {
+    window: {}, Math, Float32Array, Uint16Array, Map, WeakMap, Set, Object,
+    GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64 },
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/asset-ext.ts"), ctx);
+  const ext = ctx.window.__gosx_scene3d_asset_ext;
+  const ownerA = { id: "A" }, ownerB = { id: "B" };
+  const pass = { setVertexBuffer() {}, draw() {} };
+  const obj = { id: "mesh1", uvs1: new Float32Array([0, 0, 1, 0, 0, 1]), colors: new Float32Array(12) };
+  assert.equal(ext.uv1.gpuBind(device, pass, obj, 4, ownerA), true);
+  assert.equal(ext.uv1.gpuBind(device, pass, obj, 4, ownerB), true);
+  assert.equal(ext.color0.gpuBind(device, pass, obj, 4, ownerA), true);
+  assert.equal(ext.color0.gpuBind(device, pass, obj, 4, ownerB), true);
+  ext.uv1.gpuDispose(ownerA);
+  ext.color0.gpuDispose(ownerA);
+  assert.equal(ext.uv1.gpuBind(device, pass, obj, 4, ownerB), true, "ownerB uv1 cache intact after ownerA disposal");
+  assert.equal(ext.color0.gpuBind(device, pass, obj, 4, ownerB), true, "ownerB color0 cache intact after ownerA disposal");
+  ext.uv1.gpuDispose(ownerB);
+  ext.color0.gpuDispose(ownerB);
+
+  const crowdCtx = {
+    window: {}, Math, Float32Array, Uint8Array, Uint16Array, Map, WeakMap, Set, Object,
+    GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64 },
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+    SCENE_CROWD_VERTEX_BYTES: 36, SCENE_CROWD_RECORD_BYTES: 32,
+    SCENE_CROWD_UNIFORM_VEC4S: 16, SCENE_CROWD_SECTION_TEXELS: 4,
+    sceneCrowdBake: () => ({ width: 2, height: 2, data: new Float32Array(16) }),
+    sceneCrowdMeshes: () => [{ vertices: new Float32Array(16), indices: new Uint16Array([0, 1, 2]), indexCount: 3, bodyIndexCount: 3 }],
+  };
+  vm.createContext(crowdCtx);
+  vm.runInContext(
+    transpile("client/runtime/scene3d/crowd-wgsl.ts") +
+      "\n;globalThis.__crowdOut = { sceneCrowdGPUStatic, sceneCrowdGPUDispose, sceneCrowdGPUResources };",
+    crowdCtx,
+  );
+  const resA = crowdCtx.__crowdOut.sceneCrowdGPUStatic(device, 1.75, "", ownerA);
+  const resB = crowdCtx.__crowdOut.sceneCrowdGPUStatic(device, 1.75, "", ownerB);
+  assert.notEqual(resA, resB);
+  crowdCtx.__crowdOut.sceneCrowdGPUDispose(ownerA);
+  assert.equal(crowdCtx.__crowdOut.sceneCrowdGPUResources.has(ownerA), false);
+  assert.equal(crowdCtx.__crowdOut.sceneCrowdGPUResources.get(ownerB), resB, "ownerB crowd cache intact after ownerA disposal");
+  crowdCtx.__crowdOut.sceneCrowdGPUDispose(ownerB);
+});
