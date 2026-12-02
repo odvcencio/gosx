@@ -26,6 +26,7 @@ interface PathTracerConfig {
   height: number;
   maxBounces: number;
   samplesPerPixel: number;
+  maxFrames: number;
   progressive: boolean;
   restirDI: boolean;
   restirGI: boolean;
@@ -65,8 +66,15 @@ interface PathTracerFrameInput {
   cameraRight?: [number, number, number];
   cameraUp?: [number, number, number];
   cameraDirty?: boolean;
+  forceRender?: boolean;
+  geometryHash?: string;
   bvh?: any;
   lights?: PathTracerLightInput[];
+  skyColor?: [number, number, number];
+  sunDirection?: [number, number, number];
+  sunColor?: [number, number, number];
+  sunIntensity?: number;
+  hdrOutputView?: any;
   timestampWrites?: Record<string, unknown>;
 }
 
@@ -75,6 +83,13 @@ interface PathTracerStats {
   width: number;
   height: number;
   sampleCount: number;
+  maxFrames: number;
+  converged: boolean;
+  convergence: number;
+  resets: number;
+  resetReason: string;
+  geometryHash: string;
+  lightHash: string;
   frameIndex: number;
   maxBounces: number;
   lightCount: number;
@@ -132,6 +147,7 @@ interface PathTracerController {
       height: 720,
       maxBounces: 4,
       samplesPerPixel: 1,
+      maxFrames: 64,
       progressive: true,
       restirDI: true,
       restirGI: true,
@@ -159,6 +175,7 @@ interface PathTracerController {
       height: Math.max(1, (s.height ?? d.height) | 0),
       maxBounces: Math.max(1, Math.min(8, (s.maxBounces ?? d.maxBounces) | 0)),
       samplesPerPixel: Math.max(1, Math.min(8, (s.samplesPerPixel ?? d.samplesPerPixel) | 0)),
+      maxFrames: s.maxFrames != null ? Math.max(0, s.maxFrames | 0) : d.maxFrames,
       progressive: s.progressive !== false,
       restirDI: s.restirDI !== false,
       restirGI: s.restirGI !== false,
@@ -175,6 +192,44 @@ interface PathTracerController {
       sunColor: s.sunColor || d.sunColor,
       sunIntensity: Math.max(0, s.sunIntensity ?? d.sunIntensity),
     };
+  }
+
+  function hashBytesHex(bytes: Uint8Array): string {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < bytes.length; i++) {
+      h = Math.imul(h ^ bytes[i]!, 16777619) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+  }
+
+  function hashLightState(packed: { buffer: Float32Array; count: number }, sky: number[], sunD: number[], sunC: number[], sunInt: number): string {
+    const f = new Float32Array(packed.buffer.length + 11);
+    f.set(packed.buffer, 0);
+    const o = packed.buffer.length;
+    f[o + 0] = packed.count;
+    f[o + 1] = sky[0] ?? 0; f[o + 2] = sky[1] ?? 0; f[o + 3] = sky[2] ?? 0;
+    f[o + 4] = sunD[0] ?? 0; f[o + 5] = sunD[1] ?? 0; f[o + 6] = sunD[2] ?? 0;
+    f[o + 7] = sunC[0] ?? 0; f[o + 8] = sunC[1] ?? 0; f[o + 9] = sunC[2] ?? 0;
+    f[o + 10] = sunInt;
+    return hashBytesHex(new Uint8Array(f.buffer));
+  }
+
+  function mat4Changed(a: Float32Array | null, b: ArrayLike<number> | undefined, eps = 1e-5): boolean {
+    if (!b || b.length < 16) return false;
+    if (!a) return true;
+    for (let i = 0; i < 16; i++) {
+      if (Math.abs((a[i] || 0) - (Number(b[i]) || 0)) > eps) return true;
+    }
+    return false;
+  }
+
+  function vec3Changed(a: number[] | null, b: ArrayLike<number> | undefined, eps = 1e-5): boolean {
+    if (!b || b.length < 3) return false;
+    if (!a) return true;
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs((a[i] || 0) - (Number(b[i]) || 0)) > eps) return true;
+    }
+    return false;
   }
 
   function lightKindCode(kind?: string): number {
@@ -1042,6 +1097,20 @@ interface PathTracerController {
     "}",
   ].join("\n");
 
+  const WGSL_PT_BLIT_HDR = [
+    WGSL_PT_TYPES,
+    "@group(0) @binding(0) var<uniform> ptParams: PTParams;",
+    "@group(0) @binding(1) var srcTex: texture_2d<f32>;",
+    "@group(0) @binding(2) var dstTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn ptBlitHDR(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let w = ptParams.screenMeta.x;",
+    "    let h = ptParams.screenMeta.y;",
+    "    if (gid.x >= w || gid.y >= h) { return; }",
+    "    let c = textureLoad(srcTex, vec2i(gid.xy), 0);",
+    "    textureStore(dstTex, vec2i(gid.xy), vec4f(max(c.rgb, vec3f(0.0)), 1.0));",
+    "}",
+  ].join("\n");
+
   function createController(device: any, opts?: PathTracerCreateOptions): PathTracerController {
     if (!device) {
       throw new Error("pathtracer-wgpu: WebGPU device is required");
@@ -1054,6 +1123,13 @@ interface PathTracerController {
     let prepared = false;
     let frameIndex = 0;
     let sampleCount = 0;
+    let resets = 0;
+    let resetReason = "";
+    let lastViewProj: Float32Array | null = null;
+    let lastInvViewProj: Float32Array | null = null;
+    let lastCameraPos: number[] | null = null;
+    let lastGeometryHash = "";
+    let lastLightHash = "";
     let bvhHandle: any = (opts && opts.bvh) || null;
     let fallbackBVH: any = null;
     let packedLights = packLights(opts && opts.lights);
@@ -1202,6 +1278,7 @@ interface PathTracerController {
         svgfTemporal: makeCompute("svgf-temp", WGSL_PT_SVGF_TEMPORAL, "svgfTemporal"),
         svgfAtrous: makeCompute("svgf-atrous", WGSL_PT_SVGF_ATROUS, "svgfAtrous"),
         accumulate: makeCompute("accum", WGSL_PT_ACCUMULATE, "ptAccumulate"),
+        blitHDR: makeCompute("blit-hdr", WGSL_PT_BLIT_HDR, "ptBlitHDR"),
       };
     };
 
@@ -1309,17 +1386,79 @@ interface PathTracerController {
       if (frame && frame.lights) setLights(frame.lights);
       const activeBVH = ensureBVHHandle();
       if (!activeBVH) return false;
-      if (frame && frame.cameraDirty) sampleCount = 0;
+
+      if (frame && frame.skyColor) cfg.skyColor = frame.skyColor;
+      if (frame && frame.sunDirection) cfg.sunDirection = frame.sunDirection;
+      if (frame && frame.sunColor) cfg.sunColor = frame.sunColor;
+      if (frame && frame.sunIntensity != null) cfg.sunIntensity = Math.max(0, frame.sunIntensity);
+
+      const geomHash = (frame && frame.geometryHash) || (activeBVH.getPack ? activeBVH.getPack().digestHex : "") || "";
+      const lightHash = hashLightState(packedLights, cfg.skyColor, cfg.sunDirection, cfg.sunColor, cfg.sunIntensity);
+      const camMoved =
+        Boolean(frame && frame.cameraDirty) ||
+        mat4Changed(lastViewProj, frame && frame.viewProj) ||
+        mat4Changed(lastInvViewProj, frame && frame.invViewProj) ||
+        vec3Changed(lastCameraPos, frame && frame.cameraPos);
+      const lightsChanged = lastLightHash !== "" && lightHash !== lastLightHash;
+      const geomChanged = lastGeometryHash !== "" && geomHash !== lastGeometryHash;
+
+      let triggeredReason = "";
+      if (camMoved) triggeredReason = "camera";
+      else if (lightsChanged) triggeredReason = "lights";
+      else if (geomChanged) triggeredReason = "geometry";
+
+      if (triggeredReason) {
+        if (sampleCount > 0) resets++;
+        sampleCount = 0;
+        resetReason = triggeredReason;
+      }
+
+      if (frame && frame.viewProj && frame.viewProj.length >= 16) {
+        if (!lastViewProj) lastViewProj = new Float32Array(16);
+        for (let i = 0; i < 16; i++) lastViewProj[i] = Number(frame.viewProj[i]) || 0;
+      }
+      if (frame && frame.invViewProj && frame.invViewProj.length >= 16) {
+        if (!lastInvViewProj) lastInvViewProj = new Float32Array(16);
+        for (let i = 0; i < 16; i++) lastInvViewProj[i] = Number(frame.invViewProj[i]) || 0;
+      }
+      if (frame && frame.cameraPos && frame.cameraPos.length >= 3) {
+        lastCameraPos = [frame.cameraPos[0] ?? 0, frame.cameraPos[1] ?? 0, frame.cameraPos[2] ?? 0];
+      }
+      lastLightHash = lightHash;
+      lastGeometryHash = geomHash;
 
       prepare();
+
+      const wgX = Math.ceil(cfg.width / 8);
+      const wgY = Math.ceil(cfg.height / 8);
+
+      const converged = cfg.progressive && cfg.maxFrames > 0 && sampleCount >= cfg.maxFrames;
+      if (converged && !(frame && frame.forceRender)) {
+        if (frame && frame.hdrOutputView && accumA) {
+          writeFullUniforms(frame, 1, mainUniformBuffer);
+          const blitPass = beginCompute(encoder, "pt-blit-hdr", frame);
+          const pipe = pipelines.blitHDR;
+          blitPass.setPipeline(pipe);
+          blitPass.setBindGroup(0, device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: mainUniformBuffer } },
+              { binding: 1, resource: accumA.view },
+              { binding: 2, resource: frame.hdrOutputView },
+            ],
+          }));
+          blitPass.dispatchWorkgroups(wgX, wgY, 1);
+          blitPass.end();
+        }
+        frameIndex++;
+        return true;
+      }
+
       sampleCount = cfg.progressive ? sampleCount + 1 : 1;
       writeFullUniforms(frame, 1, mainUniformBuffer);
 
       // Reset wavefront counters to zero before raygen
       device.queue.writeBuffer(countersBuffer, 0, new Uint32Array([0, 0, 0, 0]));
-
-      const wgX = Math.ceil(cfg.width / 8);
-      const wgY = Math.ceil(cfg.height / 8);
 
       // 1. Primary Raygen + G-Buffer
       {
@@ -1551,15 +1690,56 @@ interface PathTracerController {
         const tmpA = accumA; accumA = accumB; accumB = tmpA;
       }
 
+      if (frame && frame.hdrOutputView && accumA) {
+        const blitPass = beginCompute(encoder, "pt-blit-hdr", frame);
+        const pipe = pipelines.blitHDR;
+        blitPass.setPipeline(pipe);
+        blitPass.setBindGroup(0, device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: mainUniformBuffer } },
+            { binding: 1, resource: accumA.view },
+            { binding: 2, resource: frame.hdrOutputView },
+          ],
+        }));
+        blitPass.dispatchWorkgroups(wgX, wgY, 1);
+        blitPass.end();
+      }
+
       frameIndex++;
       return true;
     };
 
+    const buildStats = (): PathTracerStats => {
+      const converged = cfg.progressive && cfg.maxFrames > 0 && sampleCount >= cfg.maxFrames;
+      const convergence = cfg.maxFrames > 0 ? Math.min(1, sampleCount / cfg.maxFrames) : 0;
+      return {
+        enabled: cfg.enabled,
+        width: cfg.width,
+        height: cfg.height,
+        sampleCount,
+        maxFrames: cfg.maxFrames,
+        converged,
+        convergence,
+        resets,
+        resetReason,
+        geometryHash: lastGeometryHash,
+        lightHash: lastLightHash,
+        frameIndex,
+        maxBounces: cfg.maxBounces,
+        lightCount: packedLights.count,
+        restirDI: cfg.restirDI,
+        restirGI: cfg.restirGI,
+        svgf: cfg.svgf,
+        progressive: cfg.progressive,
+      };
+    };
+
     return {
       prepare,
-      setBVH: (handle: any) => { bvhHandle = handle; sampleCount = 0; },
-      setLights: (lights: PathTracerLightInput[]) => { setLights(lights); sampleCount = 0; },
-      resetAccumulation: () => { sampleCount = 0; },
+      setBVH: (handle: any) => { bvhHandle = handle; sampleCount = 0; resetReason = "bvh"; },
+      setLights: (lights: PathTracerLightInput[]) => { setLights(lights); sampleCount = 0; resetReason = "lights"; },
+      resetAccumulation: () => { sampleCount = 0; resetReason = "manual"; },
       render,
       resize: (width: number, height: number) => {
         if (disposed) return;
@@ -1574,19 +1754,7 @@ interface PathTracerController {
       directView: () => (directTex ? directTex.view : null),
       indirectView: () => (indirectTex ? indirectTex.view : null),
       getConfig: () => cfg,
-      getStats: () => ({
-        enabled: cfg.enabled,
-        width: cfg.width,
-        height: cfg.height,
-        sampleCount,
-        frameIndex,
-        maxBounces: cfg.maxBounces,
-        lightCount: packedLights.count,
-        restirDI: cfg.restirDI,
-        restirGI: cfg.restirGI,
-        svgf: cfg.svgf,
-        progressive: cfg.progressive,
-      }),
+      getStats: buildStats,
       dispose: () => {
         if (disposed) return;
         disposed = true;
@@ -1611,11 +1779,171 @@ interface PathTracerController {
     };
   }
 
+  const devicePTState = new WeakMap<object, {
+    controller: PathTracerController | null;
+    bvhSync: any;
+    configKey: string;
+  }>();
+
+  function disposePathTracerResources(device?: any): void {
+    if (!device || typeof device !== "object") return;
+    const entry = devicePTState.get(device);
+    if (!entry) return;
+    entry.controller?.dispose();
+    entry.bvhSync?.dispose?.();
+    devicePTState.delete(device);
+  }
+
+  function mapBundleLights(rawLights: any): PathTracerLightInput[] | undefined {
+    if (!Array.isArray(rawLights)) return undefined;
+    return rawLights.map((l: any) => ({
+      kind: l.kind || "point",
+      position: l.position || [l.x ?? 0, l.y ?? 5, l.z ?? 0],
+      direction: l.direction || [l.directionX ?? 0, l.directionY ?? -1, l.directionZ ?? 0],
+      color: Array.isArray(l.color) ? l.color : [1, 1, 1],
+      intensity: l.intensity ?? 1.0,
+      range: l.range ?? 64.0,
+      spotAngle: l.angle ?? l.spotAngle,
+      halfWidth: l.halfWidth,
+      halfHeight: l.halfHeight,
+    }));
+  }
+
+  function renderPathTracerFrame(ctx: any): Record<string, any> {
+    if (!ctx || typeof ctx !== "object") return { rendered: false, reason: "missing-ctx" };
+    const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
+    if (!device || !isSupported(device, ctx.adapter)) return { rendered: false, reason: "unsupported" };
+
+    const env = ctx.environment || (ctx.bundle && ctx.bundle.environment) || {};
+    const bundlePT = env.pathTracer;
+    const rawCfg = ctx.config || ctx.pathTracer || bundlePT || {};
+    const explicitRun = Boolean(ctx.config || ctx.pathTracer || ctx.forceEnable);
+    if (rawCfg.enabled === false || (!explicitRun && bundlePT && bundlePT.enabled !== true)) {
+      return { rendered: false, reason: "disabled" };
+    }
+
+    const width = Math.max(1, (ctx.width ?? rawCfg.width ?? 1280) | 0);
+    const height = Math.max(1, (ctx.height ?? rawCfg.height ?? 720) | 0);
+    const mergedCfg: Partial<PathTracerConfig> = {
+      ...rawCfg,
+      enabled: rawCfg.enabled !== false,
+      width,
+      height,
+      skyColor: rawCfg.skyColor || (env.sky && env.sky.color) || ctx.skyColor,
+      sunDirection: rawCfg.sunDirection || (env.sky && env.sky.sunDirection) || ctx.sunDirection,
+      sunColor: rawCfg.sunColor || (env.sky && env.sky.sunColor) || ctx.sunColor,
+      sunIntensity: rawCfg.sunIntensity ?? (env.sky && env.sky.sunIntensity) ?? ctx.sunIntensity,
+    };
+    const normCfg = normalizeConfig(mergedCfg);
+    const cfgKey = [
+      normCfg.maxBounces,
+      normCfg.samplesPerPixel,
+      normCfg.maxFrames,
+      normCfg.restirDI ? 1 : 0,
+      normCfg.restirGI ? 1 : 0,
+      normCfg.svgf ? normCfg.svgfIterations : 0,
+      normCfg.progressive ? 1 : 0,
+    ].join("|");
+
+    let state = devicePTState.get(device);
+    if (!state) {
+      state = { controller: null, bvhSync: null, configKey: "" };
+      devicePTState.set(device, state);
+    }
+
+    const bvhApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_bvh_wgpu_api) || null;
+    let activeBVH = ctx.bvh || null;
+    let geometryHash = ctx.geometryHash || "";
+    if (!activeBVH && bvhApi && typeof bvhApi.createSceneSync === "function") {
+      if (!state.bvhSync || state.bvhSync.isDisposed?.()) {
+        state.bvhSync = bvhApi.createSceneSync(device, { labelPrefix: "gosx-pt-bvh-" });
+      }
+      const sceneInput = ctx.scene || ctx.bundle || {
+        meshes: ctx.meshes,
+        meshObjects: ctx.meshObjects,
+        instancedMeshes: ctx.instancedMeshes,
+        instances: ctx.instances,
+        triangles: ctx.triangles,
+        materials: ctx.materials,
+      };
+      const syncRes = state.bvhSync.sync(sceneInput);
+      activeBVH = syncRes.handle;
+      geometryHash = ctx.geometryHash != null ? String(ctx.geometryHash) : (syncRes.geometryHash || geometryHash);
+    }
+
+    const lights = mapBundleLights(ctx.lights || (ctx.bundle && ctx.bundle.lights));
+    if (!state.controller || state.controller.isDisposed() || state.configKey !== cfgKey) {
+      state.controller?.dispose();
+      state.controller = createController(device, {
+        config: mergedCfg,
+        host: ctx.host || (ctx.inlineTiming != null ? { inlineTiming: Boolean(ctx.inlineTiming) } : undefined),
+        bvh: activeBVH,
+        lights,
+      });
+      state.configKey = cfgKey;
+    } else {
+      state.controller.resize(width, height);
+    }
+
+    if (ctx.reset === true) state.controller.resetAccumulation();
+
+    const prevResets = state.controller.getStats().resets;
+    const ownEncoder = !ctx.encoder;
+    const encoder = ctx.encoder || device.createCommandEncoder({ label: "gosx-pt-frame" });
+    const cam = ctx.camera || {};
+    const frameInput: PathTracerFrameInput = {
+      host: ctx.host || (ctx.inlineTiming != null ? { inlineTiming: Boolean(ctx.inlineTiming) } : undefined),
+      invViewProj: ctx.invViewProj,
+      viewProj: ctx.viewProj,
+      prevViewProj: ctx.prevViewProj,
+      cameraPos: ctx.cameraPos || (cam.x != null ? [cam.x, cam.y ?? 1.5, cam.z ?? 4] : undefined),
+      cameraForward: ctx.cameraForward,
+      cameraRight: ctx.cameraRight,
+      cameraUp: ctx.cameraUp,
+      cameraDirty: ctx.cameraDirty,
+      forceRender: ctx.forceRender,
+      geometryHash: geometryHash || undefined,
+      bvh: activeBVH,
+      lights,
+      skyColor: mergedCfg.skyColor,
+      sunDirection: mergedCfg.sunDirection,
+      sunColor: mergedCfg.sunColor,
+      sunIntensity: mergedCfg.sunIntensity,
+      hdrOutputView: ctx.hdrOutputView || ctx.outputView,
+      timestampWrites: ctx.timestampWrites,
+    };
+
+    const rendered = state.controller.render(encoder, frameInput);
+    if (ownEncoder && rendered && device.queue && typeof device.queue.submit === "function") {
+      device.queue.submit([encoder.finish()]);
+    }
+
+    const stats = state.controller.getStats();
+    return {
+      rendered,
+      converged: stats.converged,
+      convergence: stats.convergence,
+      sampleCount: stats.sampleCount,
+      maxFrames: stats.maxFrames,
+      geometryHash: stats.geometryHash,
+      lightHash: stats.lightHash,
+      resetTriggered: stats.resets > prevResets,
+      resetReason: stats.resetReason,
+      outputView: ctx.hdrOutputView || ctx.outputView || state.controller.outputView(),
+      directView: state.controller.directView(),
+      indirectView: state.controller.indirectView(),
+      controller: state.controller,
+      stats,
+    };
+  }
+
   (window as any).__gosx_scene3d_pathtracer_wgpu_api = {
     isSupported,
     defaultConfig,
     packLights,
     createController,
+    renderPathTracerFrame,
+    disposePathTracerResources,
     WGSL_PT_TYPES,
     WGSL_PT_BSDF,
     WGSL_PT_RAYGEN_PRIMARY,
@@ -1629,5 +1957,6 @@ interface PathTracerController {
     WGSL_PT_SVGF_TEMPORAL,
     WGSL_PT_SVGF_ATROUS,
     WGSL_PT_ACCUMULATE,
+    WGSL_PT_BLIT_HDR,
   };
 })();

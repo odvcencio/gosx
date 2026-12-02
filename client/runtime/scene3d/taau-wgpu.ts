@@ -20,14 +20,17 @@ interface TAAUFrameInput {
   outputHeight: number;
   colorView: any;
   depthView: any;
-  velocityView: any;
+  velocityView?: any;
   reactiveView?: any;
   viewProjection: ArrayLike<number>;
   projection: ArrayLike<number>;
+  projectionOffset?: number;
+  applyJitter?: boolean;
   view: ArrayLike<number>;
   nowMs?: number;
   config?: TAAUConfig;
   inlineTiming?: boolean;
+  timestampWrites?: Record<string, unknown>;
 }
 
 interface TAAUController {
@@ -84,6 +87,53 @@ interface TAAUController {
     return [(jx * 2.0) / Math.max(1, renderWidth), (-jy * 2.0) / Math.max(1, renderHeight)];
   }
 
+  function computeScaledDimensions(
+    outputWidth: number,
+    outputHeight: number,
+    renderScale?: number
+  ): {
+    renderWidth: number;
+    renderHeight: number;
+    outputWidth: number;
+    outputHeight: number;
+    renderScale: number;
+    upscaled: boolean;
+  } {
+    const ow = Math.max(1, outputWidth | 0);
+    const oh = Math.max(1, outputHeight | 0);
+    const rawScale = typeof renderScale === "number" && Number.isFinite(renderScale) && renderScale > 0 ? renderScale : 1.0;
+    const scale = Math.max(0.5, Math.min(1.0, rawScale));
+    const rw = Math.max(1, Math.min(ow, Math.round(ow * scale)));
+    const rh = Math.max(1, Math.min(oh, Math.round(oh * scale)));
+    return {
+      renderWidth: rw,
+      renderHeight: rh,
+      outputWidth: ow,
+      outputHeight: oh,
+      renderScale: scale,
+      upscaled: ow > rw || oh > rh,
+    };
+  }
+
+  function applyProjectionJitter(
+    projection: Float32Array | number[] | null | undefined,
+    offset: number,
+    frameIndex: number,
+    phases: number,
+    renderWidth: number,
+    renderHeight: number
+  ): { jitter: [number, number]; uvOffset: [number, number] } {
+    const jitter = haltonJitter(frameIndex, phases, renderWidth, renderHeight);
+    if (projection && projection.length >= offset + 16) {
+      for (let col = 0; col < 4; col++) {
+        const w = projection[offset + col * 4 + 3] || 0;
+        (projection as number[])[offset + col * 4 + 0] = (projection[offset + col * 4 + 0] || 0) + jitter[0] * w;
+        (projection as number[])[offset + col * 4 + 1] = (projection[offset + col * 4 + 1] || 0) + jitter[1] * w;
+      }
+    }
+    return { jitter, uvOffset: [jitter[0] * 0.5, -jitter[1] * 0.5] };
+  }
+
   const WGSL_TAAU_PARAMS = [
     "struct TAAUParams {",
     "    invViewProj: mat4x4f,",
@@ -116,7 +166,8 @@ interface TAAUController {
     "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
     "    let px = vec2i(gid.xy);",
     "    let col = textureLoad(colorTex, px, 0).rgb;",
-    "    let vel = textureLoad(velocityTex, px, 0);",
+    "    let velDim = vec2i(textureDimensions(velocityTex));",
+    "    let vel = textureLoad(velocityTex, clamp(px, vec2i(0), velDim - vec2i(1)), 0);",
     "    let luma = taauLuma(col);",
     "    let logLuma = log2(max(luma, 1e-4));",
     "    let uv = (vec2f(gid.xy) + vec2f(0.5)) * params.renderSize.zw;",
@@ -128,7 +179,8 @@ interface TAAUController {
     "    }",
     "    var authored = select(0.0, clamp((vel.a - 1.5) * 2.0, 0.0, 1.0), vel.a > 1.5);",
     "    if (params.flags.z != 0u) {",
-    "        authored = max(authored, textureLoad(authoredReactiveTex, px, 0).r);",
+    "        let rDim = vec2i(textureDimensions(authoredReactiveTex));",
+    "        authored = max(authored, textureLoad(authoredReactiveTex, clamp(px, vec2i(0), rDim - vec2i(1)), 0).r);",
     "    }",
     "    let reactive = clamp(max(authored, instability * 0.65) * params.settings.z, 0.0, 1.0);",
     "    textureStore(outReactiveTex, px, vec4f(reactive, authored, instability, 1.0));",
@@ -161,7 +213,8 @@ interface TAAUController {
     "        }",
     "    }",
     "    let nearPx = clamp(px + bestOffset, vec2i(0), vec2i(dim) - vec2i(1));",
-    "    let mover = textureLoad(velocityTex, nearPx, 0);",
+    "    let velDim = vec2i(textureDimensions(velocityTex));",
+    "    let mover = textureLoad(velocityTex, clamp(nearPx, vec2i(0), velDim - vec2i(1)), 0);",
     "    var mv = mover.xy;",
     "    if (abs(mover.z) <= 1e-5 && bestDepth < 0.99999) {",
     "        let uv = (vec2f(nearPx) + vec2f(0.5)) * params.renderSize.zw;",
@@ -260,7 +313,7 @@ interface TAAUController {
     "    if (i32(gid.x) >= outDim.x || i32(gid.y) >= outDim.y) { return; }",
     "    let outPx = vec2i(gid.xy);",
     "    let uv = (vec2f(outPx) + vec2f(0.5)) * params.outputSize.zw;",
-    "    let renderUV = clamp(uv - params.jitter.xy * vec2f(0.5, -0.5), vec2f(0.0), vec2f(1.0));",
+    "    let renderUV = clamp(uv + params.jitter.xy * vec2f(0.5, -0.5), vec2f(0.0), vec2f(1.0));",
     "    let currSample = max(textureSampleLevel(colorTex, linearSamp, renderUV, 0.0).rgb, vec3f(0.0));",
     "    let currYCoCg = toYCoCg(currSample);",
     "",
@@ -400,6 +453,8 @@ interface TAAUController {
     let reactiveViewObj: any = null;
     let fallbackReactiveTex: any = null;
     let fallbackReactiveViewObj: any = null;
+    let fallbackVelTex: any = null;
+    let fallbackVelViewObj: any = null;
     let dilatedVelTex: any = null;
     let dilatedVelViewObj: any = null;
     let historyTexs: any[] = [];
@@ -429,11 +484,12 @@ interface TAAUController {
       };
       kill(reactiveTex);
       kill(fallbackReactiveTex);
+      kill(fallbackVelTex);
       kill(dilatedVelTex);
       kill(rcasTex);
       for (const t of historyTexs) kill(t);
       for (const t of lumaTexs) kill(t);
-      reactiveTex = reactiveViewObj = fallbackReactiveTex = fallbackReactiveViewObj = null;
+      reactiveTex = reactiveViewObj = fallbackReactiveTex = fallbackReactiveViewObj = fallbackVelTex = fallbackVelViewObj = null;
       dilatedVelTex = dilatedVelViewObj = rcasTex = rcasViewObj = finalOutputView = null;
       historyTexs = [];
       historyViews = [];
@@ -566,6 +622,14 @@ interface TAAUController {
         });
         fallbackReactiveViewObj = fallbackReactiveTex.createView();
 
+        fallbackVelTex = device.createTexture({
+          label: labelPrefix + "vel-empty",
+          size: { width: 1, height: 1, depthOrArrayLayers: 1 },
+          format: "rgba16float",
+          usage: GPUTextureUsage.TEXTURE_BINDING,
+        });
+        fallbackVelViewObj = fallbackVelTex.createView();
+
         dilatedVelTex = device.createTexture({
           label: labelPrefix + "dilated-vel",
           size: { width: nrw, height: nrh, depthOrArrayLayers: 1 },
@@ -612,7 +676,9 @@ interface TAAUController {
       const oh = Math.max(rh, frame.outputHeight | 0);
       prepare(rw, rh, ow, oh);
 
-      const v = frame.view;
+      const idMat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      const v = frame.view && frame.view.length >= 16 ? frame.view : idMat;
+      const proj = frame.projection && frame.projection.length >= 16 ? frame.projection : idMat;
       const eye = [
         -(v[0]! * v[12]! + v[1]! * v[13]! + v[2]! * v[14]!),
         -(v[4]! * v[12]! + v[5]! * v[13]! + v[6]! * v[14]!),
@@ -622,7 +688,7 @@ interface TAAUController {
       const cut =
         Math.hypot(eye[0]! - prevEye[0]!, eye[1]! - prevEye[1]!, eye[2]! - prevEye[2]!) > 2.0 ||
         forward[0]! * prevForward[0]! + forward[1]! * prevForward[1]! + forward[2]! * prevForward[2]! < 0.5;
-      const projChanged = [0, 5, 10, 11, 14].some((k) => Math.abs((frame.projection[k] || 0) - (prevProj[k] || 0)) > 1e-5);
+      const projChanged = [0, 5, 10, 11, 14].some((k) => Math.abs((proj[k] || 0) - (prevProj[k] || 0)) > 1e-5);
       const gapReset = frame.nowMs !== undefined && frame.nowMs - lastNow > 250;
       if (cut || projChanged || gapReset) {
         if (historyValid) resets++;
@@ -631,11 +697,15 @@ interface TAAUController {
       if (frame.nowMs !== undefined) lastNow = frame.nowMs;
       prevEye = eye;
       prevForward = forward;
-      for (let i = 0; i < 16; i++) prevProj[i] = frame.projection[i] || 0;
+      for (let i = 0; i < 16; i++) prevProj[i] = proj[i] || 0;
 
       const phases = computeJitterPhases(rw, rh, ow, oh);
       prevJitter = currJitter;
-      currJitter = haltonJitter(frameIndex, phases, rw, rh);
+      if (frame.applyJitter === true && frame.projection) {
+        currJitter = applyProjectionJitter(frame.projection as any, frame.projectionOffset || 0, frameIndex, phases, rw, rh).jitter;
+      } else {
+        currJitter = haltonJitter(frameIndex, phases, rw, rh);
+      }
       return {
         jitter: currJitter,
         mipBias: computeMipBias(rw, ow),
@@ -643,6 +713,13 @@ interface TAAUController {
         historyValid,
         upscaled: ow > rw || oh > rh,
       };
+    }
+
+    function beginCompute(encoder: any, name: string, frame: TAAUFrameInput): any {
+      const desc: Record<string, unknown> = { label: labelPrefix + name };
+      const tsWrites = frame.timestampWrites && frame.timestampWrites[name];
+      if (tsWrites && !frame.inlineTiming) desc.timestampWrites = tsWrites;
+      return encoder.beginComputePass(desc);
     }
 
     function resolve(encoder: any, frame: TAAUFrameInput): boolean {
@@ -688,10 +765,10 @@ interface TAAUController {
 
       const dstIdx = historyIdx % 2;
       const prevIdx = (historyIdx + 1) % 2;
-      void frame.inlineTiming;
+      const velView = frame.velocityView || fallbackVelViewObj;
 
       // 1. Reactive mask
-      const p1 = encoder.beginComputePass({ label: labelPrefix + "reactive" });
+      const p1 = beginCompute(encoder, "reactive", frame);
       p1.setPipeline(reactivePipeline);
       p1.setBindGroup(
         0,
@@ -700,7 +777,7 @@ interface TAAUController {
           entries: [
             { binding: 0, resource: { buffer: paramBuf } },
             { binding: 1, resource: frame.colorView },
-            { binding: 2, resource: frame.velocityView },
+            { binding: 2, resource: velView },
             { binding: 3, resource: frame.reactiveView || fallbackReactiveViewObj },
             { binding: 4, resource: lumaViews[prevIdx] },
             { binding: 5, resource: reactiveViewObj },
@@ -712,7 +789,7 @@ interface TAAUController {
       p1.end();
 
       // 2. Closest-depth 3x3 velocity dilation
-      const p2 = encoder.beginComputePass({ label: labelPrefix + "dilate" });
+      const p2 = beginCompute(encoder, "dilate", frame);
       p2.setPipeline(dilatePipeline);
       p2.setBindGroup(
         0,
@@ -721,7 +798,7 @@ interface TAAUController {
           entries: [
             { binding: 0, resource: { buffer: paramBuf } },
             { binding: 1, resource: frame.depthView },
-            { binding: 2, resource: frame.velocityView },
+            { binding: 2, resource: velView },
             { binding: 3, resource: dilatedVelViewObj },
           ],
         })
@@ -730,7 +807,7 @@ interface TAAUController {
       p2.end();
 
       // 3. FSR2-class compute accumulate + upscale
-      const p3 = encoder.beginComputePass({ label: labelPrefix + "accumulate" });
+      const p3 = beginCompute(encoder, "accumulate", frame);
       p3.setPipeline(accumPipeline);
       p3.setBindGroup(
         0,
@@ -753,7 +830,7 @@ interface TAAUController {
 
       // 4. Compute RCAS sharpening pass
       if (cfg.enableRCAS !== false) {
-        const p4 = encoder.beginComputePass({ label: labelPrefix + "rcas" });
+        const p4 = beginCompute(encoder, "rcas", frame);
         p4.setPipeline(rcasPipeline);
         p4.setBindGroup(
           0,
@@ -809,6 +886,100 @@ interface TAAUController {
     };
   }
 
+  const deviceTAAUState = new WeakMap<object, TAAUController>();
+
+  function disposeTAAUResources(device?: any): void {
+    if (!device || typeof device !== "object") return;
+    const ctrl = deviceTAAUState.get(device);
+    if (ctrl) {
+      ctrl.dispose();
+      deviceTAAUState.delete(device);
+    }
+  }
+
+  function renderTAAUFrame(ctx: any): Record<string, any> {
+    if (!ctx || typeof ctx !== "object") return { rendered: false, reason: "missing-ctx" };
+    const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
+    if (!device) return { rendered: false, reason: "missing-device" };
+    const taauCfg = ctx.config || ctx.taau || (ctx.bundle && ctx.bundle.environment && ctx.bundle.environment.taau) || {};
+    if (taauCfg.enabled === false) return { rendered: false, reason: "disabled" };
+
+    const outW = Math.max(1, (ctx.outputWidth ?? ctx.width ?? 1280) | 0);
+    const outH = Math.max(1, (ctx.outputHeight ?? ctx.height ?? 720) | 0);
+    const dims = computeScaledDimensions(outW, outH, ctx.renderScale ?? taauCfg.renderScale);
+    const rw = ctx.renderWidth ? Math.max(1, ctx.renderWidth | 0) : dims.renderWidth;
+    const rh = ctx.renderHeight ? Math.max(1, ctx.renderHeight | 0) : dims.renderHeight;
+
+    let ctrl = deviceTAAUState.get(device);
+    if (!ctrl || ctrl.isDisposed()) {
+      ctrl = createTAAUController({ device });
+      deviceTAAUState.set(device, ctrl);
+    }
+
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const begin = ctrl.beginFrame({
+      renderWidth: rw,
+      renderHeight: rh,
+      outputWidth: outW,
+      outputHeight: outH,
+      colorView: ctx.colorView,
+      depthView: ctx.depthView,
+      velocityView: ctx.velocityView,
+      reactiveView: ctx.reactiveView,
+      viewProjection: ctx.viewProjection || identity,
+      projection: ctx.projection || identity,
+      projectionOffset: ctx.projectionOffset || 0,
+      applyJitter: ctx.applyJitter === true,
+      view: ctx.view || identity,
+      nowMs: ctx.nowMs,
+      inlineTiming: Boolean(ctx.inlineTiming),
+    });
+
+    let resolved = false;
+    if (ctx.encoder && ctx.colorView && ctx.depthView) {
+      resolved = ctrl.resolve(ctx.encoder, {
+        renderWidth: rw,
+        renderHeight: rh,
+        outputWidth: outW,
+        outputHeight: outH,
+        colorView: ctx.colorView,
+        depthView: ctx.depthView,
+        velocityView: ctx.velocityView,
+        reactiveView: ctx.reactiveView,
+        viewProjection: ctx.viewProjection || identity,
+        projection: ctx.projection || identity,
+        view: ctx.view || identity,
+        nowMs: ctx.nowMs,
+        config: {
+          sharpness: taauCfg.sharpness,
+          historyWeight: taauCfg.historyWeight,
+          clampGamma: taauCfg.clampGamma,
+          reactiveWeight: taauCfg.reactiveWeight,
+          depthThreshold: taauCfg.depthThreshold,
+          rcasClampLimit: taauCfg.rcasClampLimit,
+          enableRCAS: taauCfg.enableRCAS,
+        },
+        inlineTiming: Boolean(ctx.inlineTiming),
+        timestampWrites: ctx.timestampWrites,
+      });
+    }
+
+    return {
+      rendered: resolved,
+      ...begin,
+      renderWidth: rw,
+      renderHeight: rh,
+      outputWidth: outW,
+      outputHeight: outH,
+      renderScale: dims.renderScale,
+      outputView: ctrl.outputView(),
+      reactiveView: ctrl.reactiveView(),
+      dilatedVelocityView: ctrl.dilatedVelocityView(),
+      controller: ctrl,
+      stats: ctrl.stats(),
+    };
+  }
+
   (window as any).__gosx_scene3d_taau_wgpu_api = {
     WGSL_TAAU_REACTIVE_MASK_CS,
     WGSL_TAAU_DILATE_VELOCITY_CS,
@@ -816,7 +987,11 @@ interface TAAUController {
     WGSL_TAAU_RCAS_CS,
     computeJitterPhases,
     computeMipBias,
+    computeScaledDimensions,
     haltonJitter,
+    applyProjectionJitter,
     createTAAUController,
+    renderTAAUFrame,
+    disposeTAAUResources,
   };
 })();

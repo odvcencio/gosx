@@ -31,10 +31,18 @@ interface GIDDGIConfig {
 
 interface GIConfig {
   enabled: boolean;
+  mode: string;
   width: number;
   height: number;
   rcWeight: number;
   ddgiWeight: number;
+  indirectStrength: number;
+  ssrEnabled: boolean;
+  ssrRoughnessLimit: number;
+  ssrMaxSteps: number;
+  ssrMaxDistance: number;
+  ssrThickness: number;
+  ssrStrength: number;
   skyColor: [number, number, number];
   sunDirection: [number, number, number];
   sunColor: [number, number, number];
@@ -49,6 +57,10 @@ interface GIHostOptions {
 
 interface GICreateOptions {
   config?: Partial<GIConfig> & {
+    cascadeCount?: number;
+    probeSpacing?: number | [number, number, number];
+    raysPerProbe?: number;
+    hysteresis?: number;
     cascades?: Partial<GICascadeConfig>;
     ddgi?: Partial<GIDDGIConfig>;
   };
@@ -59,6 +71,7 @@ interface GICreateOptions {
 
 interface GIFrameInput {
   host?: GIHostOptions;
+  viewProj?: Float32Array | number[];
   invViewProj?: Float32Array | number[];
   cameraPos?: [number, number, number];
   frameIndex?: number;
@@ -66,6 +79,11 @@ interface GIFrameInput {
   depthView?: any;
   normalView?: any;
   albedoView?: any;
+  hdrColorView?: any;
+  hdrOutputView?: any;
+  indirectStrength?: number;
+  ssrEnabled?: boolean;
+  ssrRoughnessLimit?: number;
   skyColor?: [number, number, number];
   sunDirection?: [number, number, number];
   sunColor?: [number, number, number];
@@ -79,9 +97,13 @@ interface GIStats {
   cascadeCount: number;
   probeCount: number;
   raysPerProbe: number;
+  indirectStrength: number;
   frameIndex: number;
   rcEnabled: boolean;
   ddgiEnabled: boolean;
+  ssrEnabled: boolean;
+  ssrPasses: number;
+  compositePasses: number;
 }
 
 interface GIController {
@@ -89,8 +111,13 @@ interface GIController {
   setBVH: (bvhHandle: any) => void;
   update: (encoder: any, frame?: GIFrameInput) => boolean;
   resolve: (encoder: any, frame?: GIFrameInput) => boolean;
+  traceSSR: (encoder: any, frame?: GIFrameInput) => boolean;
+  compositeHDR: (encoder: any, frame?: GIFrameInput) => boolean;
+  renderFrame: (encoder: any, frame?: GIFrameInput) => boolean;
   resize: (width: number, height: number) => void;
   outputView: () => any;
+  ssrView: () => any;
+  compositeView: () => any;
   rcResolvedView: () => any;
   irradianceAtlasView: () => any;
   distanceAtlasView: () => any;
@@ -616,6 +643,206 @@ interface GIController {
     "}",
   ].join("\n");
 
+  const WGSL_GI_HIZ_INIT = [
+    "@group(0) @binding(0) var depthTex: texture_depth_2d;",
+    "@group(0) @binding(1) var hizOut: texture_storage_2d<r32float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn initHiZ(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let dstDims = textureDimensions(hizOut);",
+    "    if (gid.x >= dstDims.x || gid.y >= dstDims.y) { return; }",
+    "    let srcDims = vec2i(textureDimensions(depthTex));",
+    "    let p = clamp(vec2i(gid.xy), vec2i(0), srcDims - vec2i(1));",
+    "    let d = textureLoad(depthTex, p, 0);",
+    "    textureStore(hizOut, vec2i(gid.xy), vec4f(d, 0.0, 0.0, 0.0));",
+    "}",
+  ].join("\n");
+
+  const WGSL_GI_HIZ_MIP = [
+    "@group(0) @binding(0) var prevMip: texture_2d<f32>;",
+    "@group(0) @binding(1) var nextMip: texture_storage_2d<r32float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn mipHiZ(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let dstDims = textureDimensions(nextMip);",
+    "    if (gid.x >= dstDims.x || gid.y >= dstDims.y) { return; }",
+    "    let srcDims = vec2i(textureDimensions(prevMip));",
+    "    let base = vec2i(gid.xy) * 2;",
+    "    let d00 = textureLoad(prevMip, clamp(base, vec2i(0), srcDims - vec2i(1)), 0).r;",
+    "    let d10 = textureLoad(prevMip, clamp(base + vec2i(1, 0), vec2i(0), srcDims - vec2i(1)), 0).r;",
+    "    let d01 = textureLoad(prevMip, clamp(base + vec2i(0, 1), vec2i(0), srcDims - vec2i(1)), 0).r;",
+    "    let d11 = textureLoad(prevMip, clamp(base + vec2i(1, 1), vec2i(0), srcDims - vec2i(1)), 0).r;",
+    "    textureStore(nextMip, vec2i(gid.xy), vec4f(min(min(d00, d10), min(d01, d11)), 0.0, 0.0, 0.0));",
+    "}",
+  ].join("\n");
+
+  const WGSL_GI_SSR_TRACE = [
+    WGSL_GI_COMMON,
+    WGSL_DDGI_SAMPLE,
+    "struct GISSRParams {",
+    "    viewProj: mat4x4f,",
+    "    invViewProj: mat4x4f,",
+    "    cameraPos: vec4f,",       // xyz, frameIndex
+    "    ssrSettings: vec4f,",     // x: maxDist, y: thickness, z: roughLimit, w: strength
+    "    screenMeta: vec4f,",      // x: w, y: h, z: maxSteps, w: hizMipCount
+    "    skySun: vec4f,",          // rgb: skyColor, w: sunIntensity
+    "    sunDir: vec4f,",          // xyz: sunDir, w: indirectStrength
+    "    sunColor: vec4f,",        // rgb: sunColor, w: reserved
+    "    ddgiOrigin: vec4f,",      // xyz, hysteresis
+    "    ddgiSpacing: vec4f,",     // xyz, normalBias
+    "    ddgiGrid: vec4u,",        // nx, ny, nz, raysPerProbe
+    "    atlasParams: vec4u,",     // irrSize, distSize, 0, 0
+    "};",
+    "@group(0) @binding(0) var<uniform> ssrParams: GISSRParams;",
+    "@group(0) @binding(1) var depthTex: texture_depth_2d;",
+    "@group(0) @binding(2) var normalRoughTex: texture_2d<f32>;",
+    "@group(0) @binding(3) var hizTex: texture_2d<f32>;",
+    "@group(0) @binding(4) var hdrColorTex: texture_2d<f32>;",
+    "@group(0) @binding(5) var irrAtlas: texture_2d<f32>;",
+    "@group(0) @binding(6) var distAtlas: texture_2d<f32>;",
+    "@group(0) @binding(7) var linearSamp: sampler;",
+    "@group(0) @binding(8) var ssrOut: texture_storage_2d<rgba16float, write>;",
+    "fn giSSRSky(dir: vec3f) -> vec3f {",
+    "    let up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);",
+    "    let sky = mix(ssrParams.skySun.rgb * 0.25, ssrParams.skySun.rgb, pow(up, 0.65));",
+    "    let sunCos = max(dot(normalize(dir), normalize(ssrParams.sunDir.xyz)), 0.0);",
+    "    return sky + ssrParams.sunColor.rgb * ssrParams.skySun.w * pow(sunCos, 64.0) * 0.35;",
+    "}",
+    "fn giProjectWorldUVZ(wp: vec3f) -> vec3f {",
+    "    let clip = ssrParams.viewProj * vec4f(wp, 1.0);",
+    "    if (clip.w <= 1e-5) { return vec3f(-1.0); }",
+    "    let ndc = clip.xyz / clip.w;",
+    "    return vec3f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, ndc.z);",
+    "}",
+    "fn giReadHiZ(uv: vec2f, mip: i32) -> f32 {",
+    "    let maxMip = max(0, i32(ssrParams.screenMeta.w) - 1);",
+    "    let m = clamp(mip, 0, maxMip);",
+    "    let dims = vec2i(textureDimensions(hizTex, m));",
+    "    let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1));",
+    "    return textureLoad(hizTex, px, m).r;",
+    "}",
+    "@compute @workgroup_size(8, 8, 1) fn giSSRTrace(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let dims = vec2i(textureDimensions(ssrOut));",
+    "    if (i32(gid.x) >= dims.x || i32(gid.y) >= dims.y) { return; }",
+    "    let px = vec2i(gid.xy);",
+    "    let depth = textureLoad(depthTex, px, 0);",
+    "    if (depth >= 0.99999) {",
+    "        textureStore(ssrOut, px, vec4f(0.0));",
+    "        return;",
+    "    }",
+    "    let uv = (vec2f(px) + 0.5) / vec2f(dims);",
+    "    let nr = textureLoad(normalRoughTex, px, 0);",
+    "    let N = normalize(nr.xyz * 2.0 - 1.0);",
+    "    let roughness = clamp(select(nr.a, 0.25, nr.a <= 0.0001), 0.04, 1.0);",
+    "    let worldPos = giReconstructWorld(uv, depth, ssrParams.invViewProj);",
+    "    let V = normalize(ssrParams.cameraPos.xyz - worldPos);",
+    "    let R = normalize(reflect(-V, N));",
+    "    let ddgiFallback = ddgiSampleVolume(worldPos, R, V, irrAtlas, distAtlas, linearSamp, ssrParams.ddgiOrigin.xyz, ssrParams.ddgiSpacing.xyz, ssrParams.ddgiGrid.xyz, ssrParams.ddgiSpacing.w, 0.05, ssrParams.atlasParams.x, ssrParams.atlasParams.y);",
+    "    let iblFallback = giSSRSky(R);",
+    "    let glossyFallback = mix(iblFallback, ddgiFallback, 0.7);",
+    "    let roughLimit = max(ssrParams.ssrSettings.z, 0.05);",
+    "    if (roughness >= roughLimit) {",
+    "        textureStore(ssrOut, px, vec4f(glossyFallback * ssrParams.ssrSettings.w, 0.0));",
+    "        return;",
+    "    }",
+    "    let maxDist = max(ssrParams.ssrSettings.x, 0.5);",
+    "    let thickness = max(ssrParams.ssrSettings.y, 0.005);",
+    "    let maxSteps = i32(clamp(ssrParams.screenMeta.z, 4.0, 64.0));",
+    "    let rayStart = worldPos + N * 0.03;",
+    "    var hit = false;",
+    "    var prevT = 0.0;",
+    "    var hitT = 0.0;",
+    "    var hitUV = vec2f(0.0);",
+    "    let hizMip = select(0, 1, ssrParams.screenMeta.w > 1.5);",
+    "    for (var i = 1; i <= maxSteps; i = i + 1) {",
+    "        let curT = (f32(i) / f32(maxSteps)) * maxDist;",
+    "        let sampleP = rayStart + R * curT;",
+    "        let proj = giProjectWorldUVZ(sampleP);",
+    "        if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) { break; }",
+    "        let hizD = giReadHiZ(proj.xy, hizMip);",
+    "        if (proj.z > hizD) {",
+    "            let finePx = clamp(vec2i(proj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
+    "            let fineD = textureLoad(depthTex, finePx, 0);",
+    "            if (fineD < 0.99999 && abs(proj.z - fineD) < thickness * 0.02) {",
+    "                hit = true;",
+    "                hitT = curT;",
+    "                hitUV = proj.xy;",
+    "                break;",
+    "            }",
+    "        }",
+    "        prevT = curT;",
+    "    }",
+    "    if (hit) {",
+    "        var lo = prevT;",
+    "        var hi = hitT;",
+    "        for (var b = 0; b < 4; b = b + 1) {",
+    "            let mid = 0.5 * (lo + hi);",
+    "            let midProj = giProjectWorldUVZ(rayStart + R * mid);",
+    "            if (midProj.x < 0.0 || midProj.x > 1.0 || midProj.y < 0.0 || midProj.y > 1.0) { break; }",
+    "            let fPx = clamp(vec2i(midProj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
+    "            let fD = textureLoad(depthTex, fPx, 0);",
+    "            if (midProj.z >= fD && fD < 0.99999) { hi = mid; hitUV = midProj.xy; hitT = mid; } else { lo = mid; }",
+    "        }",
+    "        let edgeDist = min(min(hitUV.x, 1.0 - hitUV.x), min(hitUV.y, 1.0 - hitUV.y));",
+    "        let edgeFade = clamp(smoothstep(0.0, 0.15, edgeDist), 0.0, 1.0);",
+    "        let distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, hitT);",
+    "        let roughFade = 1.0 - smoothstep(roughLimit * 0.6, roughLimit, roughness);",
+    "        let conf = clamp(edgeFade * distFade * roughFade, 0.0, 1.0);",
+    "        let ssrCol = textureSampleLevel(hdrColorTex, linearSamp, hitUV, 0.0).rgb;",
+    "        let outSpec = mix(glossyFallback, ssrCol, conf) * ssrParams.ssrSettings.w;",
+    "        textureStore(ssrOut, px, vec4f(outSpec, conf));",
+    "        return;",
+    "    }",
+    "    textureStore(ssrOut, px, vec4f(glossyFallback * ssrParams.ssrSettings.w, 0.0));",
+    "}",
+  ].join("\n");
+
+  const WGSL_GI_COMPOSITE_HDR = [
+    WGSL_GI_COMMON,
+    "struct GICompositeParams {",
+    "    viewProj: mat4x4f,",
+    "    invViewProj: mat4x4f,",
+    "    cameraPos: vec4f,",
+    "    ssrSettings: vec4f,",
+    "    screenMeta: vec4f,",
+    "    skySun: vec4f,",
+    "    sunDir: vec4f,",
+    "    sunColor: vec4f,",
+    "    ddgiOrigin: vec4f,",
+    "    ddgiSpacing: vec4f,",
+    "    ddgiGrid: vec4u,",
+    "    atlasParams: vec4u,",
+    "};",
+    "@group(0) @binding(0) var<uniform> compParams: GICompositeParams;",
+    "@group(0) @binding(1) var hdrInTex: texture_2d<f32>;",
+    "@group(0) @binding(2) var giDiffuseTex: texture_2d<f32>;",
+    "@group(0) @binding(3) var ssrSpecTex: texture_2d<f32>;",
+    "@group(0) @binding(4) var albedoTex: texture_2d<f32>;",
+    "@group(0) @binding(5) var normalRoughTex: texture_2d<f32>;",
+    "@group(0) @binding(6) var depthTex: texture_depth_2d;",
+    "@group(0) @binding(7) var hdrOutTex: texture_storage_2d<rgba16float, write>;",
+    "@compute @workgroup_size(8, 8, 1) fn giCompositeHDR(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let dims = vec2i(textureDimensions(hdrOutTex));",
+    "    if (i32(gid.x) >= dims.x || i32(gid.y) >= dims.y) { return; }",
+    "    let px = vec2i(gid.xy);",
+    "    let baseHDR = textureLoad(hdrInTex, px, 0);",
+    "    let depth = textureLoad(depthTex, px, 0);",
+    "    if (depth >= 0.99999) {",
+    "        textureStore(hdrOutTex, px, baseHDR);",
+    "        return;",
+    "    }",
+    "    let uv = (vec2f(px) + 0.5) / vec2f(dims);",
+    "    let worldPos = giReconstructWorld(uv, depth, compParams.invViewProj);",
+    "    let nr = textureLoad(normalRoughTex, px, 0);",
+    "    let N = normalize(nr.xyz * 2.0 - 1.0);",
+    "    let V = normalize(compParams.cameraPos.xyz - worldPos);",
+    "    let NoV = clamp(dot(N, V), 0.0, 1.0);",
+    "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
+    "    let albedo = textureLoad(albedoTex, px, 0).rgb;",
+    "    let diffGI = textureLoad(giDiffuseTex, px, 0).rgb;",
+    "    let specGI = textureLoad(ssrSpecTex, px, 0).rgb;",
+    "    let indirectStrength = max(compParams.sunDir.w, 0.0);",
+    "    let indirectColor = (diffGI * albedo + specGI * fresnel) * indirectStrength;",
+    "    textureStore(hdrOutTex, px, vec4f(max(baseHDR.rgb + indirectColor, vec3f(0.0)), baseHDR.a));",
+    "}",
+  ].join("\n");
+
   function buildCascadeConfig(input?: Partial<GICascadeConfig>): GICascadeConfig {
     const src = input || {};
     return {
@@ -658,18 +885,40 @@ interface GIController {
     const sky = src.skyColor || [0.35, 0.55, 0.9];
     const sunD = src.sunDirection || [0.4, 0.85, 0.35];
     const sunC = src.sunColor || [1.0, 0.96, 0.9];
+    const mode = String(src.mode || "hybrid").trim().toLowerCase();
+    const cascadesSrc: Partial<GICascadeConfig> = { ...(src.cascades || {}) };
+    if (src.cascadeCount != null && cascadesSrc.cascadeCount == null) cascadesSrc.cascadeCount = src.cascadeCount;
+    if (mode === "ddgi") cascadesSrc.enabled = false;
+    const ddgiSrc: Partial<GIDDGIConfig> = { ...(src.ddgi || {}) };
+    if (src.probeSpacing != null && ddgiSrc.probeSpacing == null) {
+      ddgiSrc.probeSpacing = Array.isArray(src.probeSpacing)
+        ? src.probeSpacing
+        : [Number(src.probeSpacing), Number(src.probeSpacing), Number(src.probeSpacing)];
+    }
+    if (src.raysPerProbe != null && ddgiSrc.raysPerProbe == null) ddgiSrc.raysPerProbe = src.raysPerProbe;
+    if (src.hysteresis != null && ddgiSrc.hysteresis == null) ddgiSrc.hysteresis = src.hysteresis;
+    if (mode === "rc" || mode === "cascades") ddgiSrc.enabled = false;
+
     return {
       enabled: src.enabled !== false,
+      mode,
       width: Math.max(1, (src.width ?? 640) | 0),
       height: Math.max(1, (src.height ?? 360) | 0),
-      rcWeight: Math.max(0, src.rcWeight ?? 0.55),
-      ddgiWeight: Math.max(0, src.ddgiWeight ?? 0.45),
+      rcWeight: Math.max(0, src.rcWeight ?? (mode === "ddgi" ? 0.0 : 0.55)),
+      ddgiWeight: Math.max(0, src.ddgiWeight ?? (mode === "rc" || mode === "cascades" ? 0.0 : 0.45)),
+      indirectStrength: Math.max(0, src.indirectStrength ?? 1.0),
+      ssrEnabled: src.ssrEnabled !== false,
+      ssrRoughnessLimit: Math.max(0.05, Math.min(1.0, src.ssrRoughnessLimit ?? 0.65)),
+      ssrMaxSteps: Math.max(4, Math.min(64, (src.ssrMaxSteps ?? 32) | 0)),
+      ssrMaxDistance: Math.max(0.5, src.ssrMaxDistance ?? 24.0),
+      ssrThickness: Math.max(0.005, src.ssrThickness ?? 0.25),
+      ssrStrength: Math.max(0, src.ssrStrength ?? 1.0),
       skyColor: [sky[0] ?? 0.35, sky[1] ?? 0.55, sky[2] ?? 0.9],
       sunDirection: [sunD[0] ?? 0.4, sunD[1] ?? 0.85, sunD[2] ?? 0.35],
       sunColor: [sunC[0] ?? 1.0, sunC[1] ?? 0.96, sunC[2] ?? 0.9],
       sunIntensity: Math.max(0, src.sunIntensity ?? 3.0),
-      cascades: buildCascadeConfig(src.cascades),
-      ddgi: buildDDGIConfig(src.ddgi),
+      cascades: buildCascadeConfig(cascadesSrc),
+      ddgi: buildDDGIConfig(ddgiSrc),
     };
   }
 
@@ -742,8 +991,18 @@ interface GIController {
     let rcCascadesB: { tex: any; view: any }[] = [];
     let rcResolved: { tex: any; view: any } | null = null;
     let giOutput: { tex: any; view: any } | null = null;
+    let ssrOutput: { tex: any; view: any } | null = null;
+    let compositeOutput: { tex: any; view: any } | null = null;
+    let hizTex: any = null;
+    let hizMips: any[] = [];
+    let hizAllView: any = null;
+    let hizMipCount = 1;
     let fallbackDepth: { tex: any; view: any } | null = null;
     let fallbackNormal: { tex: any; view: any } | null = null;
+    let fallbackAlbedo: { tex: any; view: any } | null = null;
+    let fallbackHDR: { tex: any; view: any } | null = null;
+    let ssrPasses = 0;
+    let compositePasses = 0;
 
     const allocScreenTextures = (w: number, h: number): void => {
       const destroyPair = (p: { tex: any } | null): void => {
@@ -753,10 +1012,17 @@ interface GIController {
       for (const c of rcCascadesB) destroyPair(c);
       destroyPair(rcResolved);
       destroyPair(giOutput);
+      destroyPair(ssrOutput);
+      destroyPair(compositeOutput);
       destroyPair(fallbackDepth);
       destroyPair(fallbackNormal);
+      destroyPair(fallbackAlbedo);
+      destroyPair(fallbackHDR);
+      if (hizTex && typeof hizTex.destroy === "function") hizTex.destroy();
       rcCascadesA = [];
       rcCascadesB = [];
+      hizMips = [];
+      hizTex = hizAllView = null;
 
       for (let c = 0; c < cfg.cascades.cascadeCount; c++) {
         const probeSpace = cfg.cascades.baseProbeSpacing << c;
@@ -771,6 +1037,21 @@ interface GIController {
       }
       rcResolved = makeAtlasTex("rc-resolved", w, h, "rgba16float");
       giOutput = makeAtlasTex("output", w, h, "rgba16float");
+      ssrOutput = makeAtlasTex("ssr-out", w, h, "rgba16float");
+      compositeOutput = makeAtlasTex("hdr-composite", w, h, "rgba16float");
+
+      hizMipCount = Math.max(1, Math.min(5, Math.floor(Math.log2(Math.max(2, w, h)))));
+      hizTex = device.createTexture({
+        label: prefix + "hiz",
+        size: [w, h, 1],
+        mipLevelCount: hizMipCount,
+        format: "r32float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      for (let m = 0; m < hizMipCount; m++) {
+        hizMips.push(hizTex.createView({ baseMipLevel: m, mipLevelCount: 1 }));
+      }
+      hizAllView = hizTex.createView();
 
       const fdTex = device.createTexture({
         label: prefix + "fallback-depth",
@@ -780,11 +1061,16 @@ interface GIController {
       });
       fallbackDepth = { tex: fdTex, view: fdTex.createView() };
       fallbackNormal = makeAtlasTex("fallback-normal", w, h, "rgba16float");
+      fallbackAlbedo = makeAtlasTex("fallback-albedo", w, h, "rgba16float");
+      fallbackHDR = makeAtlasTex("fallback-hdr", w, h, "rgba16float");
     };
 
     allocScreenTextures(cfg.width, cfg.height);
 
     let pipelines: Record<string, any> = {};
+    let hizInitLayout: any = null;
+    let hizMipLayout: any = null;
+    let ssrTraceLayout: any = null;
 
     const ensureBVHHandle = (): any => {
       if (bvhHandle && !bvhHandle.isDisposed?.()) return bvhHandle;
@@ -801,14 +1087,48 @@ interface GIController {
     const prepare = (): void => {
       if (disposed || prepared) return;
       prepared = true;
-      const makeCompute = (name: string, code: string, entryPoint: string): any => {
+      const hasExplicitLayout = typeof device.createPipelineLayout === "function"
+        && typeof device.createBindGroupLayout === "function";
+      const makeCompute = (name: string, code: string, entryPoint: string, explicitLayout?: any): any => {
         const module = device.createShaderModule({ label: prefix + name, code });
         return device.createComputePipeline({
           label: prefix + name,
-          layout: "auto",
+          layout: (explicitLayout && hasExplicitLayout)
+            ? device.createPipelineLayout({ bindGroupLayouts: [explicitLayout] })
+            : "auto",
           compute: { module, entryPoint },
         });
       };
+      if (hasExplicitLayout) {
+        hizInitLayout = device.createBindGroupLayout({
+          label: prefix + "hiz-init-bgl",
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
+          ],
+        });
+        hizMipLayout = device.createBindGroupLayout({
+          label: prefix + "hiz-mip-bgl",
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
+          ],
+        });
+        ssrTraceLayout = device.createBindGroupLayout({
+          label: prefix + "ssr-trace-bgl",
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "float" } },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+            { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "float" } },
+            { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "float" } },
+            { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "float" } },
+            { binding: 7, visibility: GPUShaderStage.COMPUTE, sampler: {} },
+            { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+          ],
+        });
+      }
       pipelines = {
         ddgiTrace: makeCompute("ddgi-trace", buildDDGITraceWGSL(), "ddgiTrace"),
         ddgiIrr: makeCompute("ddgi-irr", buildDDGIUpdateIrradianceWGSL(), "updateIrradiance"),
@@ -817,6 +1137,10 @@ interface GIController {
         rcMerge: makeCompute("rc-merge", WGSL_RC_MERGE, "rcMerge"),
         rcResolve: makeCompute("rc-resolve", WGSL_RC_RESOLVE, "rcResolve"),
         combine: makeCompute("combine", WGSL_GI_COMBINE, "giCombine"),
+        hizInit: makeCompute("hiz-init", WGSL_GI_HIZ_INIT, "initHiZ", hizInitLayout),
+        hizMip: makeCompute("hiz-mip", WGSL_GI_HIZ_MIP, "mipHiZ", hizMipLayout),
+        ssrTrace: makeCompute("ssr-trace", WGSL_GI_SSR_TRACE, "giSSRTrace", ssrTraceLayout),
+        compositeHDR: makeCompute("composite-hdr", WGSL_GI_COMPOSITE_HDR, "giCompositeHDR"),
       };
     };
 
@@ -1047,6 +1371,94 @@ interface GIController {
       return true;
     };
 
+    const ssrUniformData = new ArrayBuffer(64 * 4);
+    const ssrF32 = new Float32Array(ssrUniformData);
+    const ssrU32 = new Uint32Array(ssrUniformData);
+    const ssrUniformBuffer = device.createBuffer({
+      label: prefix + "ssr-params",
+      size: 64 * 4,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+
+    const writeSSRParams = (frame: GIFrameInput | undefined): void => {
+      const vp = frame && frame.viewProj;
+      const invVP = frame && frame.invViewProj;
+      for (let i = 0; i < 16; i++) {
+        ssrF32[i] = vp && vp.length >= 16 ? (vp[i] ?? 0) : (i % 5 === 0 ? 1 : 0);
+        ssrF32[16 + i] = invVP && invVP.length >= 16 ? (invVP[i] ?? 0) : (i % 5 === 0 ? 1 : 0);
+      }
+      const cam = (frame && frame.cameraPos) || [0, 1.5, 4];
+      ssrF32[32] = cam[0] ?? 0;
+      ssrF32[33] = cam[1] ?? 1.5;
+      ssrF32[34] = cam[2] ?? 4;
+      ssrF32[35] = (frame && frame.frameIndex != null ? frame.frameIndex : frameIndex) >>> 0;
+
+      ssrF32[36] = cfg.ssrMaxDistance;
+      ssrF32[37] = cfg.ssrThickness;
+      ssrF32[38] = frame && frame.ssrRoughnessLimit != null ? frame.ssrRoughnessLimit : cfg.ssrRoughnessLimit;
+      ssrF32[39] = cfg.ssrStrength;
+
+      ssrF32[40] = cfg.width;
+      ssrF32[41] = cfg.height;
+      ssrF32[42] = cfg.ssrMaxSteps;
+      ssrF32[43] = hizMipCount;
+
+      const sky = (frame && frame.skyColor) || cfg.skyColor;
+      ssrF32[44] = sky[0] ?? 0.35;
+      ssrF32[45] = sky[1] ?? 0.55;
+      ssrF32[46] = sky[2] ?? 0.9;
+      ssrF32[47] = frame && frame.sunIntensity != null ? frame.sunIntensity : cfg.sunIntensity;
+
+      const sunD = (frame && frame.sunDirection) || cfg.sunDirection;
+      ssrF32[48] = sunD[0] ?? 0.4;
+      ssrF32[49] = sunD[1] ?? 0.85;
+      ssrF32[50] = sunD[2] ?? 0.35;
+      ssrF32[51] = frame && frame.indirectStrength != null ? frame.indirectStrength : cfg.indirectStrength;
+
+      const sunC = (frame && frame.sunColor) || cfg.sunColor;
+      ssrF32[52] = sunC[0] ?? 1.0;
+      ssrF32[53] = sunC[1] ?? 0.96;
+      ssrF32[54] = sunC[2] ?? 0.9;
+      ssrF32[55] = 0;
+
+      ssrF32[56] = cfg.ddgi.origin[0];
+      ssrF32[57] = cfg.ddgi.origin[1];
+      ssrF32[58] = cfg.ddgi.origin[2];
+      ssrF32[59] = cfg.ddgi.hysteresis;
+
+      ssrF32[60] = cfg.ddgi.probeSpacing[0];
+      ssrF32[61] = cfg.ddgi.probeSpacing[1];
+      ssrF32[62] = cfg.ddgi.probeSpacing[2];
+      ssrF32[63] = cfg.ddgi.normalBias;
+
+      // Note: reusing ssrUniformData indices 56..63 for origin/spacing; ddgiGrid + atlasParams are passed via GI_SSR_EXTRA if needed;
+      // keep 68-float buffer (272 bytes) for ddgiGrid + atlasParams!
+    };
+
+    const ssrFullData = new ArrayBuffer(72 * 4);
+    const ssrFullF32 = new Float32Array(ssrFullData);
+    const ssrFullU32 = new Uint32Array(ssrFullData);
+    ssrUniformBuffer.destroy?.();
+    const ssrFullUniformBuffer = device.createBuffer({
+      label: prefix + "ssr-params-full",
+      size: 72 * 4,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+
+    const writeFullSSRParams = (frame: GIFrameInput | undefined): void => {
+      writeSSRParams(frame);
+      ssrFullF32.set(ssrF32, 0);
+      ssrFullU32[64] = cfg.ddgi.gridDims[0] >>> 0;
+      ssrFullU32[65] = cfg.ddgi.gridDims[1] >>> 0;
+      ssrFullU32[66] = cfg.ddgi.gridDims[2] >>> 0;
+      ssrFullU32[67] = cfg.ddgi.raysPerProbe >>> 0;
+      ssrFullU32[68] = cfg.ddgi.irradianceProbeSize >>> 0;
+      ssrFullU32[69] = cfg.ddgi.distanceProbeSize >>> 0;
+      ssrFullU32[70] = 0;
+      ssrFullU32[71] = 0;
+      device.queue.writeBuffer(ssrFullUniformBuffer, 0, ssrFullData);
+    };
+
     const resolve = (encoder: any, frame?: GIFrameInput): boolean => {
       if (disposed || !cfg.enabled || !encoder) return false;
       prepare();
@@ -1075,11 +1487,116 @@ interface GIController {
       return true;
     };
 
+    const traceSSR = (encoder: any, frame?: GIFrameInput): boolean => {
+      if (disposed || !cfg.enabled || !encoder) return false;
+      const enabled = frame && frame.ssrEnabled !== undefined ? frame.ssrEnabled : cfg.ssrEnabled;
+      if (!enabled) return false;
+      prepare();
+      writeFullSSRParams(frame);
+      const depthView = (frame && frame.depthView) || fallbackDepth!.view;
+      const normalView = (frame && frame.normalView) || fallbackNormal!.view;
+      const hdrView = (frame && frame.hdrColorView) || fallbackHDR!.view;
+
+      // Build Hi-Z depth pyramid (mip 0..hizMipCount-1)
+      const initPass = beginCompute(encoder, "gi-hiz-init", frame);
+      initPass.setPipeline(pipelines.hizInit);
+      initPass.setBindGroup(0, device.createBindGroup({
+        layout: hizInitLayout || pipelines.hizInit.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: depthView },
+          { binding: 1, resource: hizMips[0] },
+        ],
+      }));
+      initPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
+      initPass.end();
+
+      for (let m = 1; m < hizMipCount; m++) {
+        const mw = Math.max(1, cfg.width >> m);
+        const mh = Math.max(1, cfg.height >> m);
+        const mipPass = beginCompute(encoder, `gi-hiz-mip-${m}`, frame);
+        mipPass.setPipeline(pipelines.hizMip);
+        mipPass.setBindGroup(0, device.createBindGroup({
+          layout: hizMipLayout || pipelines.hizMip.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: hizMips[m - 1] },
+            { binding: 1, resource: hizMips[m] },
+          ],
+        }));
+        mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
+        mipPass.end();
+      }
+
+      // Hi-Z screen-space reflection ray-march with roughness-gated DDGI/IBL fallback
+      const ssrPass = beginCompute(encoder, "gi-ssr-trace", frame);
+      ssrPass.setPipeline(pipelines.ssrTrace);
+      ssrPass.setBindGroup(0, device.createBindGroup({
+        layout: ssrTraceLayout || pipelines.ssrTrace.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: ssrFullUniformBuffer } },
+          { binding: 1, resource: depthView },
+          { binding: 2, resource: normalView },
+          { binding: 3, resource: hizAllView },
+          { binding: 4, resource: hdrView },
+          { binding: 5, resource: irrA.view },
+          { binding: 6, resource: distA.view },
+          { binding: 7, resource: linearSampler },
+          { binding: 8, resource: ssrOutput!.view },
+        ],
+      }));
+      ssrPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
+      ssrPass.end();
+      ssrPasses++;
+      return true;
+    };
+
+    const compositeHDR = (encoder: any, frame?: GIFrameInput): boolean => {
+      if (disposed || !cfg.enabled || !encoder) return false;
+      prepare();
+      writeFullSSRParams(frame);
+      const depthView = (frame && frame.depthView) || fallbackDepth!.view;
+      const normalView = (frame && frame.normalView) || fallbackNormal!.view;
+      const albedoView = (frame && frame.albedoView) || fallbackAlbedo!.view;
+      const hdrInView = (frame && frame.hdrColorView) || fallbackHDR!.view;
+      const hdrOutView = (frame && frame.hdrOutputView) || compositeOutput!.view;
+
+      const pass = beginCompute(encoder, "gi-composite-hdr", frame);
+      const pipe = pipelines.compositeHDR;
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: ssrFullUniformBuffer } },
+          { binding: 1, resource: hdrInView },
+          { binding: 2, resource: giOutput!.view },
+          { binding: 3, resource: ssrOutput!.view },
+          { binding: 4, resource: albedoView },
+          { binding: 5, resource: normalView },
+          { binding: 6, resource: depthView },
+          { binding: 7, resource: hdrOutView },
+        ],
+      }));
+      pass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
+      pass.end();
+      compositePasses++;
+      return true;
+    };
+
+    const renderFrame = (encoder: any, frame?: GIFrameInput): boolean => {
+      if (!update(encoder, frame)) return false;
+      if (!resolve(encoder, frame)) return false;
+      traceSSR(encoder, frame);
+      compositeHDR(encoder, frame);
+      return true;
+    };
+
     return {
       prepare,
       setBVH: (handle: any) => { bvhHandle = handle; },
       update,
       resolve,
+      traceSSR,
+      compositeHDR,
+      renderFrame,
       resize: (width: number, height: number) => {
         if (disposed) return;
         const w = Math.max(1, width | 0);
@@ -1090,6 +1607,8 @@ interface GIController {
         allocScreenTextures(w, h);
       },
       outputView: () => (giOutput ? giOutput.view : null),
+      ssrView: () => (ssrOutput ? ssrOutput.view : null),
+      compositeView: () => (compositeOutput ? compositeOutput.view : null),
       rcResolvedView: () => (rcResolved ? rcResolved.view : null),
       irradianceAtlasView: () => irrA.view,
       distanceAtlasView: () => distA.view,
@@ -1100,14 +1619,19 @@ interface GIController {
         cascadeCount: cfg.cascades.cascadeCount,
         probeCount: totalProbes,
         raysPerProbe: cfg.ddgi.raysPerProbe,
+        indirectStrength: cfg.indirectStrength,
         frameIndex,
         rcEnabled: cfg.cascades.enabled,
         ddgiEnabled: cfg.ddgi.enabled,
+        ssrEnabled: cfg.ssrEnabled,
+        ssrPasses,
+        compositePasses,
       }),
       dispose: () => {
         if (disposed) return;
         disposed = true;
         mainUniformBuffer.destroy?.();
+        ssrFullUniformBuffer.destroy?.();
         for (const b of cascadeUniformBuffers) b.destroy?.();
         ddgiRayBuffer.destroy?.();
         irrA.tex.destroy?.(); irrB.tex.destroy?.();
@@ -1116,12 +1640,158 @@ interface GIController {
         for (const c of rcCascadesB) c.tex.destroy?.();
         rcResolved?.tex.destroy?.();
         giOutput?.tex.destroy?.();
+        ssrOutput?.tex.destroy?.();
+        compositeOutput?.tex.destroy?.();
+        hizTex?.destroy?.();
         fallbackDepth?.tex.destroy?.();
         fallbackNormal?.tex.destroy?.();
+        fallbackAlbedo?.tex.destroy?.();
+        fallbackHDR?.tex.destroy?.();
         if (fallbackBVH && typeof fallbackBVH.dispose === "function") fallbackBVH.dispose();
         pipelines = {};
       },
       isDisposed: () => disposed,
+    };
+  }
+
+  const deviceGIState = new WeakMap<object, {
+    controller: GIController | null;
+    bvhSync: any;
+    configKey: string;
+  }>();
+
+  function disposeGIResources(device?: any): void {
+    if (!device || typeof device !== "object") return;
+    const entry = deviceGIState.get(device);
+    if (!entry) return;
+    entry.controller?.dispose();
+    entry.bvhSync?.dispose?.();
+    deviceGIState.delete(device);
+  }
+
+  function renderGIFrame(ctx: any): Record<string, any> {
+    if (!ctx || typeof ctx !== "object") return { rendered: false, reason: "missing-ctx" };
+    const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
+    if (!device) return { rendered: false, reason: "missing-device" };
+
+    const rawCfg = ctx.config || ctx.gi || (ctx.bundle && ctx.bundle.environment && ctx.bundle.environment.gi) || (ctx.environment && ctx.environment.gi) || {};
+    if (rawCfg.enabled === false) return { rendered: false, reason: "disabled" };
+
+    const width = Math.max(1, (ctx.width ?? rawCfg.width ?? 640) | 0);
+    const height = Math.max(1, (ctx.height ?? rawCfg.height ?? 360) | 0);
+    const env = ctx.environment || (ctx.bundle && ctx.bundle.environment) || {};
+    const mergedCfg = {
+      ...rawCfg,
+      width,
+      height,
+      skyColor: rawCfg.skyColor || (env.sky && env.sky.color) || ctx.skyColor,
+      sunDirection: rawCfg.sunDirection || (env.sky && env.sky.sunDirection) || ctx.sunDirection,
+      sunColor: rawCfg.sunColor || (env.sky && env.sky.sunColor) || ctx.sunColor,
+      sunIntensity: rawCfg.sunIntensity ?? (env.sky && env.sky.sunIntensity) ?? ctx.sunIntensity,
+    };
+    const normCfg = normalizeConfig(mergedCfg);
+    const cfgKey = [
+      normCfg.mode,
+      normCfg.cascades.cascadeCount,
+      normCfg.ddgi.gridDims.join(","),
+      normCfg.ddgi.probeSpacing.join(","),
+      normCfg.ddgi.raysPerProbe,
+    ].join("|");
+
+    let state = deviceGIState.get(device);
+    if (!state) {
+      state = { controller: null, bvhSync: null, configKey: "" };
+      deviceGIState.set(device, state);
+    }
+
+    const bvhApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_bvh_wgpu_api) || null;
+    let activeBVH = ctx.bvh || null;
+    let bvhSyncStats: any = null;
+    if (!activeBVH && bvhApi && typeof bvhApi.createSceneSync === "function") {
+      if (!state.bvhSync || state.bvhSync.isDisposed?.()) {
+        state.bvhSync = bvhApi.createSceneSync(device, { labelPrefix: "gosx-gi-bvh-" });
+      }
+      const sceneInput = ctx.scene || ctx.bundle || {
+        meshes: ctx.meshes,
+        meshObjects: ctx.meshObjects,
+        instancedMeshes: ctx.instancedMeshes,
+        instances: ctx.instances,
+        triangles: ctx.triangles,
+        materials: ctx.materials,
+      };
+      const syncRes = state.bvhSync.sync(sceneInput);
+      activeBVH = syncRes.handle;
+      bvhSyncStats = {
+        updated: syncRes.updated,
+        dirty: syncRes.dirty,
+        dirtyInstances: syncRes.dirtyInstances,
+        blasRebuilt: syncRes.blasRebuilt,
+        tlasRebuilt: syncRes.tlasRebuilt,
+        incrementalSkips: syncRes.incrementalSkips,
+        geometryHash: syncRes.geometryHash,
+        blasCount: syncRes.blasCount,
+        tlasNodeCount: syncRes.tlasNodeCount,
+      };
+    }
+
+    if (!state.controller || state.controller.isDisposed() || state.configKey !== cfgKey) {
+      state.controller?.dispose();
+      state.controller = createController(device, {
+        config: mergedCfg,
+        host: ctx.host || (ctx.inlineTiming != null ? { inlineTiming: Boolean(ctx.inlineTiming) } : undefined),
+        bvh: activeBVH,
+      });
+      state.configKey = cfgKey;
+    } else {
+      state.controller.resize(width, height);
+      if (activeBVH) state.controller.setBVH(activeBVH);
+      const liveCfg = state.controller.getConfig();
+      liveCfg.indirectStrength = normCfg.indirectStrength;
+      liveCfg.ssrEnabled = normCfg.ssrEnabled;
+      liveCfg.ssrRoughnessLimit = normCfg.ssrRoughnessLimit;
+      liveCfg.ssrStrength = normCfg.ssrStrength;
+    }
+
+    const ownEncoder = !ctx.encoder;
+    const encoder = ctx.encoder || device.createCommandEncoder({ label: "gosx-gi-frame" });
+    const frameInput: GIFrameInput = {
+      host: ctx.host || (ctx.inlineTiming != null ? { inlineTiming: Boolean(ctx.inlineTiming) } : undefined),
+      viewProj: ctx.viewProj,
+      invViewProj: ctx.invViewProj,
+      cameraPos: ctx.cameraPos,
+      frameIndex: ctx.frameIndex,
+      bvh: activeBVH,
+      depthView: ctx.depthView,
+      normalView: ctx.normalView || ctx.normalRoughnessView,
+      albedoView: ctx.albedoView,
+      hdrColorView: ctx.hdrColorView || ctx.colorView,
+      hdrOutputView: ctx.hdrOutputView || ctx.outputView,
+      indirectStrength: normCfg.indirectStrength,
+      ssrEnabled: normCfg.ssrEnabled,
+      ssrRoughnessLimit: normCfg.ssrRoughnessLimit,
+      skyColor: mergedCfg.skyColor,
+      sunDirection: mergedCfg.sunDirection,
+      sunColor: mergedCfg.sunColor,
+      sunIntensity: mergedCfg.sunIntensity,
+      timestampWrites: ctx.timestampWrites,
+    };
+
+    const rendered = state.controller.renderFrame(encoder, frameInput);
+    if (ownEncoder && rendered && device.queue && typeof device.queue.submit === "function") {
+      device.queue.submit([encoder.finish()]);
+    }
+
+    return {
+      rendered,
+      controller: state.controller,
+      bvhSync: state.bvhSync,
+      bvhStats: bvhSyncStats,
+      giStats: state.controller.getStats(),
+      outputView: ctx.hdrOutputView || ctx.outputView || state.controller.compositeView(),
+      diffuseView: state.controller.outputView(),
+      ssrView: state.controller.ssrView(),
+      irradianceAtlasView: state.controller.irradianceAtlasView(),
+      distanceAtlasView: state.controller.distanceAtlasView(),
     };
   }
 
@@ -1131,11 +1801,17 @@ interface GIController {
     buildCascadeConfig,
     buildDDGIConfig,
     createController,
+    renderGIFrame,
+    disposeGIResources,
     WGSL_GI_COMMON,
     WGSL_DDGI_SAMPLE,
     WGSL_RC_MERGE,
     WGSL_RC_RESOLVE,
     WGSL_GI_COMBINE,
+    WGSL_GI_HIZ_INIT,
+    WGSL_GI_HIZ_MIP,
+    WGSL_GI_SSR_TRACE,
+    WGSL_GI_COMPOSITE_HDR,
     buildDDGITraceWGSL,
     buildDDGIUpdateIrradianceWGSL,
     buildDDGIUpdateDistanceWGSL,
