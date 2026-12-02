@@ -1695,13 +1695,13 @@
 
   function createFrameBindGroup(uniformState: any, gpuRes: any, device: any, shadowView0: any, shadowView1: any, shadowAtlas?: any) {
     var view0 = shadowView0 || gpuRes.dummyShadowArrayView;
-    var view1 = shadowView1 || gpuRes.dummyShadowArrayView;
     var ibl = uniformState.iblResources, probes = uniformState.localProbes;
     var iblIrradianceView = probes?.irradianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.irradiance, gpuRes.placeholderCubeArrayView);
     var iblRadianceView = probes?.radianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.radiance, gpuRes.placeholderCubeArrayView);
     var iblBRDFView = (ibl.active && ibl.brdfLUT?.view) || probes?.brdfView || gpuRes.placeholderView;
     var envMapView = uniformState.envMapResources.active && uniformState.envMapResources.record ? uniformState.envMapResources.record.view : gpuRes.placeholderView;
-    var atlasView = (uniformState && uniformState.shadowAtlasView) || (shadowAtlas && typeof shadowAtlas.atlasView === "function" ? shadowAtlas.atlasView() : null) || gpuRes.dummyShadowView;
+    var atlasView = (uniformState && uniformState.shadowAtlasView) || (shadowAtlas && typeof shadowAtlas.atlasView === "function" ? shadowAtlas.atlasView() : null);
+    var view1 = atlasView || shadowView1 || gpuRes.dummyShadowArrayView;
     var atlasUniforms = (uniformState && uniformState.shadowAtlasUniformBuffer) || (shadowAtlas && typeof shadowAtlas.uniformBuffer === "function" ? shadowAtlas.uniformBuffer() : null) || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer;
     var cache = uniformState._frameBindGroupCache;
     if (
@@ -1723,7 +1723,6 @@
       cache.envMap === envMapView &&
       cache.envMapSampler === gpuRes.envMapSampler && cache.transmission === uniformState.transmissionView &&
       cache.shadowAtlasView === atlasView &&
-      cache.shadowAtlasSampler === gpuRes.comparisonSampler &&
       cache.shadowAtlasUniforms === atlasUniforms
     ) {
       return cache.bindGroup;
@@ -1748,7 +1747,6 @@
       envMapSampler: gpuRes.envMapSampler,
       transmission: uniformState.transmissionView,
       shadowAtlasView: atlasView,
-      shadowAtlasSampler: gpuRes.comparisonSampler,
       shadowAtlasUniforms: atlasUniforms,
       bindGroup: bindGroup,
     };
@@ -1766,7 +1764,7 @@
         { binding: 3, resource: { buffer: gpuRes.envUniformBuffer } },
         { binding: 4, resource: shadowView0 || gpuRes.dummyShadowArrayView },
         { binding: 5, resource: gpuRes.comparisonSampler },
-        { binding: 6, resource: shadowView1 || gpuRes.dummyShadowArrayView },
+        { binding: 6, resource: atlasView || shadowView1 || gpuRes.dummyShadowArrayView },
         { binding: 7, resource: gpuRes.comparisonSampler },
         { binding: 8, resource: { buffer: gpuRes.shadowUniformBuffer } },
         { binding: 9, resource: iblIrradianceView || gpuRes.placeholderCubeArrayView },
@@ -1778,9 +1776,11 @@
         { binding: 15, resource: uniformState.transmissionView || gpuRes.placeholderView },
         { binding: 16, resource: uniformState.transmissionResources.sampler },
         { binding: 17, resource: { buffer: uniformState.transmissionResources.uniform } }, { binding: 18, resource: { buffer: gpuRes.lightGridState?.buffer || gpuRes.lightStorageBuffer } },
-        { binding: 19, resource: atlasView || gpuRes.dummyShadowView },
-        { binding: 20, resource: gpuRes.comparisonSampler },
-        { binding: 21, resource: { buffer: atlasUniforms || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer } },
+        // Bindings 20/21 removed: shadow atlas texture/sampler reuse binding 6/7 (shadowMap1/shadowSampler1)
+        // so total fragment sampled textures stay <= 16 (7 in group 0 + 9 in group 1).
+        // ShadowAtlasUniforms occupies binding 19 as a read-only uniform buffer.
+        // Slot 1 CSM is capped to 1 when the atlas is active so binding 6 never competes.
+        { binding: 19, resource: { buffer: atlasUniforms || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer } },
       ],
     });
   }

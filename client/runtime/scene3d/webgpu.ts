@@ -1929,9 +1929,9 @@
       "@group(1) @binding(17) var thicknessTex: texture_2d<f32>;",
       "@group(1) @binding(18) var thicknessSamp: sampler;",
       "",
-    "@group(0) @binding(19) var shadowAtlasTex: texture_depth_2d;",
-    "@group(0) @binding(20) var shadowAtlasSampler: sampler_comparison;",
-    "@group(0) @binding(21) var<uniform> shadowAtlas: ShadowAtlasUniforms;",
+    "// @binding(19): shadowAtlas uniforms; atlas texture/sampler reuse @binding(6)/@binding(7) (shadowMap1/shadowSampler1)",
+    "// so total fragment sampled textures stay <= 16 (7 in group 0 + 9 in group 1).",
+    "@group(0) @binding(19) var<uniform> shadowAtlas: ShadowAtlasUniforms;",
     "",
     // Cascaded shadow sampling (webgpu-shadows module).
     WGSL_SHADOW_CASCADE_FNS,
@@ -1945,7 +1945,7 @@
     "    for (var a = 0u; a < count; a = a + 1u) {",
     "        let al = shadowAtlas.lights[a];",
     "        if (al.lightIndex == lightIdx) {",
-    "            return shadowAtlasFactor(shadowAtlasTex, shadowAtlasSampler, al, shadowAtlas.tiles, worldPos, vd, shadowAtlas.atlasTexel);",
+    "            return shadowAtlasFactor(shadowMap1, shadowSampler1, al, shadowAtlas.tiles, worldPos, vd, shadowAtlas.atlasTexel);",
     "        }",
     "    }",
     "    return 1.0;",
@@ -3712,9 +3712,9 @@
         { binding: 15, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         { binding: 16, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
         { binding: 17, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }, { binding: 18, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
-        { binding: 19, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d" } },
-        { binding: 20, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
-        { binding: 21, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+        // Reuse binding 6/7 (shadowMap1/shadowSampler1) for shadowAtlas so
+        // group 0 (7) + group 1 (9) stays within the 16-texture Fragment limit.
+        { binding: 19, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
       ],
     });
   }
@@ -6894,7 +6894,7 @@
     endGPUPassTimingFrame(s.timingState, encoder, screenView);
   }
   function wgpuRenderShadowAtlasTiles(s: any, drawState: any, encoder: any, bundle: any, cam: any, sceneBounds: any, opts: any) {
-    s.shadowAtlasActive = false;
+    s.shadowAtlasActive = false; s.shadowSlotLimit = 2; s.shadowAtlasBinding = null;
     if (s.uniformState) { s.uniformState.shadowAtlasView = null; s.uniformState.shadowAtlasUniformBuffer = null; }
     var lightArray = Array.isArray(bundle.lights) ? bundle.lights : [];
     if (!bundle || !bundle.shadowAtlas || !wgpuShadowNeedsAtlas(lightArray)) return sceneBounds;
@@ -6904,7 +6904,7 @@
     var atlasPlan = wgpuPlanShadowAtlas(lightArray, cam, opts.viewMatrix, sceneBounds, opts.aspect, 4096, shadowMaxPixels);
     s.shadowAtlas.renderTiles(encoder, atlasPlan, function(tile: any, atlasView: any, idx: number) { renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 8 + idx, arenaSlots: 8 + atlasPlan.tiles.length }, opts.pbrSceneBuffers); });
     if (atlasPlan && Array.isArray(atlasPlan.tiles) && atlasPlan.tiles.length > 0) {
-      s.shadowAtlasActive = true;
+      s.shadowAtlasActive = true; s.shadowSlotLimit = 1; s.shadowAtlasBinding = s.shadowAtlas;
       if (s.uniformState) {
         s.uniformState.shadowAtlasView = typeof s.shadowAtlas.atlasView === "function" ? s.shadowAtlas.atlasView() : null;
         s.uniformState.shadowAtlasUniformBuffer = typeof s.shadowAtlas.uniformBuffer === "function" ? s.shadowAtlas.uniformBuffer() : null;
@@ -7189,7 +7189,7 @@
     var shadowFrame = { bundle: bundle, camera: cam, maxPixels: shadowMaxPixels, gpuDriven: gpuDriven, crowd: crowd, crowdEncoder: crowdEncoder, aspect: scaledW / scaledH, buffers: pbrSceneBuffers, matrices: shadowLightMatrices, indices: shadowLightIndices };
     sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, pbrSceneBuffers });
 
-    for (var li = 0; li < lightArray.length && activeShadowCount < 2; li++) {
+    for (var li = 0; li < lightArray.length && activeShadowCount < s.shadowSlotLimit; li++) {
       var light = lightArray[li];
       if (!wgpuShadowCaster(light)) continue;
 
@@ -7225,7 +7225,7 @@
     uniformState.transmissionView = uniformState.transmissionResources.prepare(scaledW, scaledH, pipeState.targetFormat, transmissionSettings);
     if (!uniformState.transmissionView) uniformState.transmissionResources.fallback();
     sceneTransmissionPublish(s.canvas.parentNode, hasTransmission ? uniformState.transmissionView ? "screen" : "environment" : "none");
-    var frameBindGroup = createFrameBindGroup(uniformState, gpuRes, s.device, shadowView0, shadowView1, s.shadowAtlas);
+    var frameBindGroup = createFrameBindGroup(uniformState, gpuRes, s.device, shadowView0, shadowView1, s.shadowAtlasBinding);
     var waterObjectSceneTextureStats = sceneWebGPUWaterDebugSkipsDraw(waterDebugMode)
       ? renderWaterObjectSceneTexturePasses([], encoder, bundle, materials, frameBindGroup, pbrSceneBuffers, scaledW, scaledH, !usePostProcessing, waterState, s.device)
       : renderWaterObjectSceneTexturePasses(

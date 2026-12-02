@@ -374,28 +374,35 @@ test("2b. Volumetrics inverts non-identity viewProj via sceneAtmosphereInverse a
   post.dispose();
 });
 
-test("3. Shadow Atlas bindings 19/20/21, tile metadata upload, and WGSL_PBR_FRAGMENT shadowAtlasFactor sampling", () => {
+test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile metadata upload, and WGSL_PBR_FRAGMENT shadowAtlasFactor sampling", () => {
   const { ctx } = createWebGPURendererVM({ includeRenderGraph: false, includeVolumetrics: false });
-  const { device, calls } = makeWireupMockGPUDevice();
+  const { device } = makeWireupMockGPUDevice();
 
   const frameLayout = ctx.wgpuCreateFrameBindGroupLayout(device);
+  const b6 = frameLayout.desc.entries.find((e) => e.binding === 6);
+  const b7 = frameLayout.desc.entries.find((e) => e.binding === 7);
   const b19 = frameLayout.desc.entries.find((e) => e.binding === 19);
-  const b20 = frameLayout.desc.entries.find((e) => e.binding === 20);
-  const b21 = frameLayout.desc.entries.find((e) => e.binding === 21);
-  assert.deepEqual(JSON.parse(JSON.stringify(b19.texture)), { sampleType: "depth", viewDimension: "2d" });
-  assert.deepEqual(JSON.parse(JSON.stringify(b20.sampler)), { type: "comparison" });
-  assert.deepEqual(JSON.parse(JSON.stringify(b21.buffer)), { type: "uniform" });
+  assert.deepEqual(JSON.parse(JSON.stringify(b6.texture)), { sampleType: "depth", viewDimension: "2d-array" });
+  assert.deepEqual(JSON.parse(JSON.stringify(b7.sampler)), { type: "comparison" });
+  assert.deepEqual(JSON.parse(JSON.stringify(b19.buffer)), { type: "uniform" });
+  assert.equal(frameLayout.desc.entries.find((e) => e.binding === 20), undefined);
+  assert.equal(frameLayout.desc.entries.find((e) => e.binding === 21), undefined);
 
-  assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(19\)\s*var shadowAtlasTex:\s*texture_depth_2d;/);
-  assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(20\)\s*var shadowAtlasSampler:\s*sampler_comparison;/);
-  assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(21\)\s*var<uniform> shadowAtlas:\s*ShadowAtlasUniforms;/);
-  assert.match(ctx.WGSL_PBR_FRAGMENT, /shadowAtlasFactor\(shadowAtlasTex,\s*shadowAtlasSampler/);
+  assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(19\)\s*var<uniform>\s+shadowAtlas:\s*ShadowAtlasUniforms;/);
+  assert.doesNotMatch(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(20\)/);
+  assert.doesNotMatch(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(21\)/);
+  assert.match(ctx.WGSL_PBR_FRAGMENT, /fn shadowAtlasSampleTile\(atlas:\s*texture_depth_2d_array/);
+  assert.match(ctx.WGSL_PBR_FRAGMENT, /textureSampleCompareLevel\(atlas,\s*samp,\s*suv,\s*0,\s*receiver\)/);
+  assert.match(ctx.WGSL_PBR_FRAGMENT, /shadowAtlasFactor\(shadowMap1,\s*shadowSampler1/);
   assert.match(ctx.WGSL_PBR_FRAGMENT, /atlasAtten\s*=\s*gosxSampleShadowAtlas\(/);
 
   // Run wgpuRenderShadowAtlasTiles with a point light requiring the shadow atlas.
   const rendererState = { device, uniformState: {} };
+  const seenTileViews = [];
   const origRenderShadowPass = ctx.renderShadowPass;
-  ctx.renderShadowPass = function() {};
+  ctx.renderShadowPass = function(_ds, _dev, _enc, _mat, _bundle, opts) {
+    if (opts && opts.view) seenTileViews.push(opts.view);
+  };
   try {
     const encoder = device.createCommandEncoder({ label: "test-shadow-atlas" });
     const bundle = {
@@ -413,10 +420,14 @@ test("3. Shadow Atlas bindings 19/20/21, tile metadata upload, and WGSL_PBR_FRAG
     ctx.renderShadowPass = origRenderShadowPass;
   }
   assert.equal(rendererState.shadowAtlasActive, true, "shadowAtlasActive must flip true when tiles render");
+  assert.equal(rendererState.shadowSlotLimit, 1, "legacy CSM slots must cap to 1 while shadowAtlas is active");
   assert.ok(rendererState.uniformState.shadowAtlasView, "uniformState.shadowAtlasView must be populated");
   assert.ok(rendererState.uniformState.shadowAtlasUniformBuffer, "uniformState.shadowAtlasUniformBuffer must carry tile metadata");
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererState.shadowAtlas.renderView().viewDesc)), { dimension: "2d", baseArrayLayer: 0, arrayLayerCount: 1 });
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererState.shadowAtlas.atlasView().viewDesc)), { dimension: "2d-array" });
+  assert.ok(seenTileViews.length > 0 && seenTileViews.every((v) => v === rendererState.shadowAtlas.renderView()));
 
-  // Bind frame bind group and confirm entries 19/20/21 receive atlas view, comparison sampler, and atlas uniforms.
+  // Bind frame bind group and confirm binding 6 reuses shadowMap1 for atlasView and binding 19 gets atlasUniforms.
   const texView = () => ({ view: true });
   const bufObj = (size) => ({ size });
   const gpuRes = {
@@ -438,7 +449,7 @@ test("3. Shadow Atlas bindings 19/20/21, tile metadata upload, and WGSL_PBR_FRAG
     lightGridState: { buffer: bufObj(256), uniformBuffer: bufObj(64) },
   };
   const uniformState = {
-    _frameBindGroupCache: { entries: new Array(22) },
+    _frameBindGroupCache: { entries: new Array(20) },
     iblResources: { active: false },
     envMapResources: { active: false },
     localProbes: { irradView: texView(), specView: texView(), irradianceView: texView(), radianceView: texView(), brdfView: texView() },
@@ -450,9 +461,43 @@ test("3. Shadow Atlas bindings 19/20/21, tile metadata upload, and WGSL_PBR_FRAG
     shadowAtlasUniformBuffer: rendererState.uniformState.shadowAtlasUniformBuffer,
   };
   const bg = ctx.createFrameBindGroup(uniformState, gpuRes, device, null, null, rendererState.shadowAtlas);
-  assert.equal(bg.desc.entries.find((e) => e.binding === 19).resource, rendererState.shadowAtlas.atlasView());
-  assert.equal(bg.desc.entries.find((e) => e.binding === 20).resource, gpuRes.comparisonSampler);
-  assert.equal(bg.desc.entries.find((e) => e.binding === 21).resource.buffer, rendererState.shadowAtlas.uniformBuffer());
+  assert.equal(bg.desc.entries.find((e) => e.binding === 6).resource, rendererState.shadowAtlas.atlasView());
+  assert.equal(bg.desc.entries.find((e) => e.binding === 7).resource, gpuRes.comparisonSampler);
+  assert.equal(bg.desc.entries.find((e) => e.binding === 19).resource.buffer, rendererState.shadowAtlas.uniformBuffer());
+  assert.equal(bg.desc.entries.find((e) => e.binding === 20), undefined);
+  assert.equal(bg.desc.entries.find((e) => e.binding === 21), undefined);
+
+  // When shadowAtlas is inactive, binding 6 falls back to legacy shadowView1 and binding 19 gets dummy uniforms.
+  uniformState.shadowAtlasView = null;
+  uniformState.shadowAtlasUniformBuffer = null;
+  const csmSlot1View = texView();
+  const bgCSM = ctx.createFrameBindGroup(uniformState, gpuRes, device, null, csmSlot1View, null);
+  assert.equal(bgCSM.desc.entries.find((e) => e.binding === 6).resource, csmSlot1View);
+  assert.equal(bgCSM.desc.entries.find((e) => e.binding === 19).resource.buffer, gpuRes.dummyShadowAtlasUniformBuffer);
+});
+
+test("3b. Fragment stage sampled textures and samplers across frame + material layouts stay within WebGPU 16-per-stage limit", () => {
+  const { ctx, sandbox } = createWebGPURendererVM({ includeRenderGraph: false, includeVolumetrics: false });
+  const { device } = makeWireupMockGPUDevice();
+  const fragBit = sandbox.GPUShaderStage.FRAGMENT;
+
+  const frameLayout = ctx.wgpuCreateFrameBindGroupLayout(device);
+  for (const models of [false, true]) {
+    const materialLayout = ctx.wgpuCreateMaterialBindGroupLayout(device, models);
+    const allEntries = [...frameLayout.desc.entries, ...materialLayout.desc.entries];
+    const fragTextures = allEntries.filter((e) => (e.visibility & fragBit) !== 0 && e.texture);
+    const fragSamplers = allEntries.filter((e) => (e.visibility & fragBit) !== 0 && e.sampler);
+    assert.ok(
+      fragTextures.length <= 16,
+      `Fragment sampled textures (${fragTextures.length}) exceed WebGPU maxSampledTexturesPerShaderStage (16) for models=${models}`,
+    );
+    assert.ok(
+      fragSamplers.length <= 16,
+      `Fragment samplers (${fragSamplers.length}) exceed WebGPU maxSamplersPerShaderStage (16) for models=${models}`,
+    );
+    assert.equal(fragTextures.length, 16, `expected 7 frame + 9 material = 16 fragment textures (models=${models})`);
+    assert.equal(fragSamplers.length, 14, `expected 5 frame + 9 material = 14 fragment samplers (models=${models})`);
+  }
 });
 
 test("4. WBOIT beginAccumulationPass wraps transparent draws prior to resolve and targets fragmentMainWBOIT", async () => {
