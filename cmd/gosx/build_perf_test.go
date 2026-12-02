@@ -94,6 +94,15 @@ func TestPerfGraphBuildInventory(t *testing.T) {
 			}
 		}
 	}
+	for name, dependency := range map[string]string{
+		"navigation-managed":   "host-compat",
+		"navigation-countdown": "navigation-managed",
+	} {
+		row := seen["framework/runtime/"+name+".js"]
+		if !reflect.DeepEqual(row.Dependencies, []string{"framework/runtime/" + dependency + ".js"}) {
+			t.Fatalf("managed runtime asset %s dependencies: %v", name, row.Dependencies)
+		}
+	}
 	for _, name := range []string{"core", "engine", "collab", "full", "islands"} {
 		if a := seen["framework/runtime/"+name+".wasm"]; a.Owner != "framework" || a.Kind != "wasm" {
 			t.Fatalf("missing capability artifact %s", name)

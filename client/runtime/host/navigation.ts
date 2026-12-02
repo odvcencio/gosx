@@ -158,6 +158,7 @@
   let navigationFetchApplied = 0;
   let activeNavigationController = null;
   let activeNavigationURL = "";
+  let activeNavigationCommit = null;
   let announceSeq = 0;
   let formErrorSeq = 0;
   let toastSeq = 0;
@@ -2130,7 +2131,8 @@
       // replacing TinyGo's shared constructor. Load it first, then TinyGo,
       // before any bootstrap can instantiate either runtime.
       const order = {
-        "host-compat": -1,
+        "host-compat": -2,
+        relay: -1,
         "standard-go-wasm-exec": 0,
         "wasm-exec": 1,
         patch: 2,
@@ -2900,6 +2902,7 @@
 
   async function navigate(url, options) {
     const opts = options || {};
+    while (activeNavigationCommit) await activeNavigationCommit;
     const target = navigationURLParts(url);
     if (!isHTTPNavigationURL(target)) {
       throw new Error("blocked unsafe navigation URL");
@@ -2959,6 +2962,7 @@
     const signal = activeNavigationController ? activeNavigationController.signal : null;
     startNavigation(target.href);
     let beforeApply = true;
+    let finishCommit;
     let pageRequest;
     try {
       const loading = resolveNavigationPage(target.href, signal);
@@ -2968,12 +2972,22 @@
         observeNavigation("debug", "navigation superseded", { url: String(url || "") });
         return false;
       }
+      const nextNavScript = page.nextDoc.querySelector?.("script[data-gosx-navigation]");
+      const nextRuntimeSrc = nextNavScript?.getAttribute("src");
+      if (navigationRuntimeURL && nextRuntimeSrc && absolutizeURL(nextRuntimeSrc, page.nextURL) !== navigationRuntimeURL) {
+        hardNavigate(page.nextURL, !!opts.replace);
+        return true;
+      }
       beforeApply = false;
       const reconciliation = await applyNavigatedPage(
         page.nextDoc,
         page.nextURL,
         !!opts.replace,
-        () => navigationIsCurrent(sequence),
+        () => {
+          if (!navigationIsCurrent(sequence)) return false;
+          activeNavigationCommit = new Promise(resolve => { finishCommit = resolve; });
+          return true;
+        },
         opts.viewTransition === true && !opts.revalidate,
       );
       if (!navigationIsCurrent(sequence)) {
@@ -3012,6 +3026,10 @@
       if (navigationIsCurrent(sequence)) {
         activeNavigationController = null;
         activeNavigationURL = "";
+      }
+      if (finishCommit) {
+        activeNavigationCommit = null;
+        finishCommit();
       }
     }
   }
@@ -3077,36 +3095,29 @@
     }
   }
 
-  async function applyNavigatedPage(nextDoc, nextURL, replace, isCurrent, viewTransition) {
-    if (isCurrent && !isCurrent()) return;
+  async function applyNavigatedPage(nextDoc, nextURL, replace, beginCommit, viewTransition) {
     discoverNavigationCompanions(nextDoc, nextURL);
     // Computed BEFORE disposal — it compares the OUTGOING (still-live)
     // engines against the INCOMING manifest parsed from nextDoc.
     const reuseIDs = await reusableEngineIDs(nextDoc);
-    if (isCurrent && !isCurrent()) return;
-    await disposeCurrentPage(reuseIDs, nextDoc);
-    if (isCurrent && !isCurrent()) return;
     // Head/body replacement adopts nodes out of the parsed document. Capture
     // managed scripts first so head-owned patch/lifecycle chunks are not lost
     // before the ordered loader sees them.
     const managedScripts = collectManagedScripts(nextDoc.head, nextURL)
       .concat(collectManagedScripts(nextDoc.body, nextURL));
-    await replaceManagedHead(nextDoc, nextURL);
-    if (isCurrent && !isCurrent()) return;
     let reconciliation;
-    let committed = false;
-    let commitError;
+    let committing;
     function commit() {
-      if (committed || (isCurrent && !isCurrent())) return;
-      committed = true;
-      try {
-        resetNavigationCompanions();
+      if (committing || !beginCommit()) return committing;
+      committing = (async function() {
+        await disposeCurrentPage(reuseIDs, nextDoc);
+        await replaceManagedHead(nextDoc, nextURL);
+        captureNavigationCompanionURLs(nextDoc.querySelector?.("script[data-gosx-navigation]"), nextURL);
+        resetNavigationCompanions(nextURL);
         reconciliation = replaceBody(nextDoc, nextURL, reuseIDs);
         updateHistory(nextURL, !!replace);
-      } catch (error) {
-        commitError = { error };
-        throw error;
-      }
+      })();
+      return committing;
     }
 
     if (viewTransition && typeof document.startViewTransition === "function"
@@ -3114,34 +3125,27 @@
       let transition;
       try {
         transition = document.startViewTransition(commit);
-      } catch (error) {
-        if (commitError) throw commitError.error;
-      }
+      } catch (_error) {}
       if (transition) {
         transition.ready?.catch(function() {});
         transition.finished?.catch(function() {});
         try {
           await transition.updateCallbackDone;
         } catch (error) {
-          if (commitError) throw commitError.error;
+          if (committing) await committing;
           if (!navigationAbortError(error) && error?.name !== "InvalidStateError") throw error;
         }
       }
     }
-    commit();
-    if (commitError) throw commitError.error;
-    if (isCurrent && !isCurrent()) return;
-    captureNavigationCompanionURLs(nextDoc.querySelector?.("script[data-gosx-navigation]"), nextURL);
+    await commit();
+    if (!committing) return;
     registerCountdownRoots();
     // Pre-bootstrap replays run before the managed scene chunks load and
     // before bootstrap consumes the manifest. A manifest-rewriting boot
     // script therefore observes the same ordering a full page load gives it.
     replayInlineNavigationScripts(document.body, "pre-bootstrap");
-    if (isCurrent && !isCurrent()) return;
     const bootstrapLoadedNow = await ensureManagedScripts(nextDoc, nextURL, managedScripts);
-    if (isCurrent && !isCurrent()) return;
     await bootstrapCurrentPage(bootstrapLoadedNow, reuseIDs);
-    if (isCurrent && !isCurrent()) return;
     replayInlineNavigationScripts(document.body, "post");
     return reconciliation;
   }
@@ -4347,6 +4351,8 @@
   let pendingNavigationGesture = null;
   const companionLoads = new Map();
   const navScript = document.currentScript || document.querySelector?.("script[data-gosx-navigation]");
+  const navigationRuntimeSrc = navScript?.getAttribute("src");
+  const navigationRuntimeURL = navigationRuntimeSrc ? absolutizeURL(navigationRuntimeSrc, windowLocationHref()) : "";
   const navigationCompanionURLs = new Map();
   const companionDefinitions = {
     cues: {
@@ -4402,9 +4408,13 @@
   gosxHost.navigationCompanions = {
     register(name, install) {
       if (!Object.prototype.hasOwnProperty.call(companionDefinitions, name) || typeof install !== "function") return;
+      const src = document.currentScript?.getAttribute("src");
+      if (!src) return;
+      const url = absolutizeURL(src, windowLocationHref());
       const feature = companionDefinitions[name];
-      feature.install ||= install;
-      if (feature.generation === navigationDocumentGeneration) installNavigationCompanion(name);
+      feature.factories ||= new Map();
+      if (!feature.factories.has(url)) feature.factories.set(url, install);
+      if (feature.url === url) installNavigationCompanion(name);
     },
   };
 
@@ -4414,6 +4424,7 @@
   }
 
   function captureNavigationCompanionURLs(script, baseURL) {
+    navigationCompanionURLs.clear();
     for (const name of companionNames) {
       const url = scriptCompanionURL(script, name, baseURL);
       if (url) navigationCompanionURLs.set(name, url);
@@ -4423,17 +4434,18 @@
   captureNavigationCompanionURLs(navScript, windowLocationHref());
 
   function navigationCompanionURL(name, doc, baseURL) {
-    const incoming = doc !== document && scriptCompanionURL(
-      doc.querySelector?.("script[data-gosx-navigation]"), name, baseURL,
-    );
-    const prefix = document.querySelector?.('meta[name="gosx-base-path"]')?.getAttribute("content") || "";
-    return incoming || navigationCompanionURLs.get(name)
+    const configured = doc === document
+      ? navigationCompanionURLs.get(name)
+      : scriptCompanionURL(doc.querySelector?.("script[data-gosx-navigation]"), name, baseURL);
+    const prefix = doc.querySelector?.('meta[name="gosx-base-path"]')?.getAttribute("content") || "";
+    return configured
       || absolutizeURL(prefix + "/gosx/assets/runtime/navigation-" + name + ".js", baseURL);
   }
 
   function loadNavigationCompanion(name, doc, baseURL) {
-    if (companionDefinitions[name].install) return Promise.resolve();
     const url = navigationCompanionURL(name, doc, baseURL);
+    const feature = companionDefinitions[name];
+    if (feature.factories?.has(url)) return Promise.resolve();
     const pending = companionLoads.get(url);
     if (pending) return pending;
     const initial = findLoadedScript(url, true);
@@ -4444,7 +4456,7 @@
         reject(new Error("navigation companion failed to load: " + url));
       }
       script.onload = function() {
-        if (companionDefinitions[name].install) resolve();
+        if (feature.factories?.has(url)) resolve();
         else fail();
       };
       script.onerror = fail;
@@ -4464,19 +4476,22 @@
 
   function installNavigationCompanion(name) {
     const feature = companionDefinitions[name];
-    if (!feature.install || feature.instance || feature.generation !== navigationDocumentGeneration) return;
+    const install = feature.factories?.get(feature.url);
+    if (!install || feature.instance || feature.generation !== navigationDocumentGeneration) return;
     if (!findElement(document.body, node => node.hasAttribute && feature.matches(node))) return;
-    feature.instance = feature.install(feature.api());
+    if (name === "countdown") registerCountdownRoots();
+    feature.instance = install(feature.api());
     feature.instance.scan?.();
     if (pendingNavigationGesture?.name === name) replayNavigationGesture(feature);
   }
 
   function activateNavigationCompanion(name) {
     const feature = companionDefinitions[name];
+    feature.url = navigationCompanionURL(name, document, windowLocationHref());
     feature.generation = navigationDocumentGeneration;
     if (feature.instance) {
       feature.instance.scan?.();
-    } else if (feature.install) {
+    } else if (feature.factories?.has(feature.url)) {
       installNavigationCompanion(name);
     } else {
       const generation = navigationDocumentGeneration;
@@ -4512,11 +4527,15 @@
     }
   }
 
-  function resetNavigationCompanions() {
+  function resetNavigationCompanions(nextURL) {
     navigationDocumentGeneration += 1;
     clearNavigationGesture();
     countdownTargets.clear();
-    for (const name of companionNames) companionDefinitions[name].instance?.cancel?.();
+    for (const name of companionNames) {
+      const feature = companionDefinitions[name];
+      feature.instance?.cancel?.();
+      if (feature.url !== navigationCompanionURL(name, document, nextURL)) feature.instance = undefined;
+    }
   }
 
   const countdownTargets = new Map();

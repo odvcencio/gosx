@@ -160,6 +160,61 @@ test("a superseded transition cannot commit after a newer navigation", async () 
   assert.deepEqual(calls, { transition: 1, body: 1, history: 1, navigate: 1 });
 });
 
+test("a fragment navigation supersedes a waiting transition without disposing the page", async () => {
+  let runUpdate;
+  let started;
+  const starting = new Promise((resolve) => { started = resolve; });
+  const { env, calls, input, navigation } = softNavigation({
+    transition(commit) {
+      const updateCallbackDone = new Promise((resolve) => {
+        runUpdate = () => resolve(commit());
+      });
+      started();
+      return { updateCallbackDone };
+    },
+  });
+  env.document.title = "Original";
+  input.id = "section";
+  let disposals = 0;
+  env.context.__gosx_dispose_page = () => { disposals++; };
+
+  const first = navigation.navigate("/next", { viewTransition: true });
+  await starting;
+  assert.equal(await navigation.navigate("/#section"), true);
+  runUpdate();
+  assert.equal(await first, false);
+  assert.equal(disposals, 0);
+  assert.equal(env.document.title, "Original");
+  assert.equal(env.document.getElementById("section"), input);
+  assert.equal(env.context.location.href, "http://localhost:3000/#section");
+  assert.deepEqual(calls, { transition: 1, body: 0, history: 1, navigate: 1 });
+});
+
+test("a navigation waits for a transition commit that has started disposal", async () => {
+  const { env, navigation } = softNavigation({ transition: fakeTransition });
+  let finishDisposal;
+  let started;
+  const starting = new Promise((resolve) => { started = resolve; });
+  env.context.__gosx_dispose_page = () => {
+    if (finishDisposal) return;
+    return new Promise((resolve) => {
+      finishDisposal = resolve;
+      started();
+    });
+  };
+  const first = navigation.navigate("/next", { viewTransition: true });
+  await starting;
+  const second = navigation.navigate("/next#section");
+  await flushAsyncWork();
+  assert.equal(env.context.location.href, "http://localhost:3000/");
+  assert.equal(env.fetchCalls.length, 1);
+  finishDisposal();
+  assert.equal(await first, true);
+  assert.equal(await second, true);
+  assert.equal(env.document.body.getAttribute("data-route"), "/next");
+  assert.equal(env.context.location.href, "http://localhost:3000/next#section");
+});
+
 test("a throwing DOM update reaches navigation failure without retrying the commit", async () => {
   const broken = new Error("reconciliation failed");
   const { calls, navigation } = softNavigation({

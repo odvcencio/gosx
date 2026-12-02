@@ -93,25 +93,29 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 	uses := clonePerfAssetUses(r.perfAssets)
 	// The app binary owns these exact bytes, independently of the staged
 	// build manifest. Older manifests can still provide the rest of the graph.
-	embeddedIDs := map[string]bool{}
-	for _, asset := range uses.Assets {
-		embeddedIDs[asset.ID] = true
+	embeddedIDs := make(map[string]int, len(uses.Assets))
+	for i, asset := range uses.Assets {
+		embeddedIDs[asset.ID] = i
 	}
-	for _, asset := range runtimehost.ManagedRuntimeAssets() {
+	embeddedAssets := runtimehost.ManagedRuntimeAssets()
+	if _, ok := embeddedIDs["framework/runtime/navigation.js"]; ok {
+		legacy, _ := runtimehost.LookupRuntimeAsset(runtimehost.NavigationRuntimePath)
+		embeddedAssets = append(embeddedAssets, legacy)
+	}
+	for _, asset := range embeddedAssets {
 		id := "framework/runtime/" + asset.Name + ".js"
-		if !embeddedIDs[id] {
-			deps := []string{}
-			switch asset.Name {
-			case "host-compat":
-			case "navigation-managed", "patch-managed", "relay-managed":
-				deps = append(deps, "framework/runtime/host-compat.js")
-			default:
-				deps = append(deps, "framework/runtime/navigation-managed.js")
-			}
-			uses.Assets = append(uses.Assets, buildmanifest.PerfAssetUse{
-				ID: id, URL: asset.Path, SHA256: fmt.Sprintf("%x", sha256.Sum256(asset.Source)),
-				Owner: "framework", Kind: "js", Phase: "dormant", Condition: "always", Dependencies: deps,
-			})
+		deps := []string{}
+		for _, name := range asset.DependencyNames() {
+			deps = append(deps, "framework/runtime/"+name+".js")
+		}
+		row := buildmanifest.PerfAssetUse{
+			ID: id, URL: asset.Path, SHA256: fmt.Sprintf("%x", sha256.Sum256(asset.Source)),
+			Owner: "framework", Kind: "js", Phase: "dormant", Condition: "always", Dependencies: deps,
+		}
+		if i, ok := embeddedIDs[id]; ok {
+			uses.Assets[i] = row
+		} else {
+			uses.Assets = append(uses.Assets, row)
 		}
 	}
 	byURL, byID := map[string]int{}, map[string]int{}

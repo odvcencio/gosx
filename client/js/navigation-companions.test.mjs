@@ -55,12 +55,11 @@ function delayCompanions(env, mode) {
   };
   return {
     loads,
-    finish(name, successful = true) {
-      const url = companionURL(name);
+    finish(name, successful = true, url = companionURL(name), source = navigationCompanionSources[name][mode]) {
       const element = loads.get(url)?.at(-1);
       assert.ok(element, "requested " + url);
       if (successful) {
-        runScript(navigationCompanionSources[name][mode], env.context, url);
+        runScript(source, env.context, url, element);
         element.onload();
       } else {
         element.onerror();
@@ -205,6 +204,84 @@ test("soft navigation preloads a parsed companion before disposal and installs o
   assert.equal(await env.context.__gosx.navigation.navigate("/next"), true);
   assert.equal(env.document.querySelector("[data-gosx-reorder-handle]").getAttribute("tabindex"), "0");
   assert.equal(loader.loads.get(companionURL("reorder")).length, 1);
+});
+
+test("a late companion registers only for the page that selected its URL", async () => {
+  const pages = ["/first", "/second"];
+  const urls = pages.map((page) => base + page + "/navigation-countdown.js");
+  const env = createContext({
+    fetchRoutes: Object.fromEntries(pages.map((page) => [base + page, { text: page }])),
+    parseHTML(page) {
+      return buildNavigatedDocument({
+        headNodes: [marked("script", {
+          "data-gosx-navigation": "true",
+          "data-gosx-navigation-countdown-url": urls[pages.indexOf(page)],
+        })],
+        bodyNodes: [marked("span", { id: page.slice(1), "data-gosx-countdown": "2026-01-01T00:00:10Z" })],
+      });
+    },
+  });
+  const loader = delayCompanions(env, "emitted");
+  let finishReuse;
+  env.context.__gosx_reusable_engines = () => finishReuse ? new Set() : new Promise((resolve) => { finishReuse = resolve; });
+  runScript(navigationManagedSource, env.context, "navigation-managed.js");
+  const navigation = env.context.__gosx.navigation;
+
+  const first = navigation.navigate(pages[0]);
+  await flushAsyncWork();
+  assert.ok(loader.loads.has(urls[0]));
+  assert.equal(await navigation.navigate(pages[1]), true);
+  finishReuse(new Set());
+  assert.equal(await first, false);
+  assert.ok(loader.loads.has(urls[1]));
+
+  const countdown = env.document.getElementById("second");
+  const register = (label) => `window.__gosx.host.navigationCompanions.register("countdown", api => ({
+    scan() { api.findCountdownRootElements()[0].textContent = "${label}"; }
+  }));`;
+  loader.finish("countdown", true, urls[0], register("first factory"));
+  assert.equal(countdown.textContent, "");
+  loader.finish("countdown", true, urls[1], register("second factory"));
+  assert.equal(countdown.textContent, "second factory");
+});
+
+test("a different navigation runtime build falls back before disposal or head updates", async () => {
+  const env = createContext({
+    fetchRoutes: { [base + "/next"]: { text: "next" } },
+    parseHTML: () => buildNavigatedDocument({
+      title: "Next",
+      headNodes: [marked("script", { "data-gosx-navigation": "true", src: "/navigation.new.js" })],
+    }),
+  });
+  const runtime = marked("script", { "data-gosx-navigation": "true", src: "/navigation.old.js" });
+  env.document.title = "Original";
+  let destination;
+  let disposals = 0;
+  env.context.location.assign = (url) => { destination = url; };
+  env.context.__gosx_dispose_page = () => { disposals++; };
+  runScript(navigationManagedSource, env.context, "navigation-managed.js", runtime);
+  assert.equal(await env.context.__gosx.navigation.navigate("/next"), true);
+  assert.equal(destination, base + "/next");
+  assert.equal(env.context.location.href, base + "/");
+  assert.equal(env.document.title, "Original");
+  assert.equal(disposals, 0);
+});
+
+test("the first countdown scan reads a deadline edited while its script downloads", () => {
+  const countdown = marked("span", {
+    "data-gosx-countdown": "2026-01-01T00:00:10Z",
+    "data-gosx-countdown-format": "mm:ss",
+  });
+  const env = createContext({ elements: [countdown] });
+  const loader = delayCompanions(env, "emitted");
+  const clock = installManualClock(env.context, Date.parse("2026-01-01T00:00:00Z"));
+  const timers = installManualTimers(env.context);
+  runScript(navigationManagedSource, env.context, "navigation-managed.js");
+  countdown.setAttribute("data-gosx-countdown", "2026-01-01T00:01:00Z");
+  loader.finish("countdown");
+  clock.advance(1000);
+  timers.runInterval(1000);
+  assert.equal(countdown.textContent, "0:59");
 });
 
 test("pending pointer cancellation and keyboard detachment discard the first input", async () => {

@@ -61,12 +61,6 @@
       gosxNotifySharedSignal(signalName, payload);
     }
 
-    function subscribeVideoSignal(name, listener) {
-      return gosxSubscribeSharedSignal(videoSignalName(name), function(value) {
-        listener(value);
-      }, { immediate: true });
-    }
-
     function videoClearChildren(node) {
       if (!node) {
         return;
@@ -911,6 +905,9 @@
       // observe the restored value as if the island had set it itself.
       restorePersistedVideoPrefs();
       let disposed = false;
+      const isCurrent = () => !disposed && ctx.isCurrent();
+      let sourceGeneration = 0;
+      let mounted = false;
       let hls = null;
       let syncSocket = null;
       let reconnectTimer = 0;
@@ -946,7 +943,6 @@
       let cacheStatus = "";
       let videoViewport = null;
       let nativeSubtitleTrack = null;
-      let sourceSignalInitialized = false;
       let hlsLiveFlag = false;
       let lastAudioTracksSignature = "";
       let lastQualityLevelsSignature = "";
@@ -955,6 +951,16 @@
       let telemetryStallRecoveries = 0;
       const videoOutputPayloads = new Map();
       const videoOutputPrimitiveValues = new Map();
+
+      function subscribeVideoSignal(name, listener, immediate = true) {
+        if (!isCurrent()) return;
+        const signal = videoSignalName(name);
+        const unsubscribe = gosxSubscribeSharedSignal(signal, function(value) {
+          if (isCurrent()) listener(value);
+        }, { immediate: false });
+        unsubscribers.push(unsubscribe);
+        if (immediate) listener(gosxReadSharedSignal(signal, null));
+      }
 
       function writeVideoOutputSignal(name, value) {
         if (value == null || typeof value !== "object") {
@@ -2017,6 +2023,7 @@
       }
 
       function retryMutedPlay(error) {
+        if (!isCurrent()) return Promise.resolve();
         if (video.muted) {
           setError(error && error.message ? error.message : "playback failed");
           updateVideoOutputs();
@@ -2048,6 +2055,7 @@
       }
 
       function safePlay() {
+        if (!isCurrent()) return Promise.resolve();
         try {
           const result = video.play();
           if (result && typeof result.then === "function") {
@@ -2791,6 +2799,8 @@
       }
 
       async function applySource(source) {
+        if (!isCurrent()) return;
+        const generation = ++sourceGeneration;
         const requestedSource = String(source || "").trim();
         let nextSource = requestedSource;
         let useAuthoredSources = false;
@@ -2860,11 +2870,16 @@
           // the browser to load natively — hls.js owns it. Do NOT set
           // video.src = "" here: in Firefox an empty src resolves to the page URL
           // and triggers MediaLoadInvalidURI.
-          const HlsCtor = await ensureVideoHLSLibrary();
-          if (!HlsCtor) {
-            setError("HLS.js unavailable");
-            updateVideoOutputs();
+          let HlsCtor;
+          try {
+            HlsCtor = await ensureVideoHLSLibrary();
+          } catch (error) {
+            if (isCurrent() && generation === sourceGeneration) throw error;
             return;
+          }
+          if (!isCurrent() || generation !== sourceGeneration) return;
+          if (!HlsCtor) {
+            throw new Error("HLS.js unavailable");
           }
           const supported = typeof HlsCtor.isSupported === "function" ? HlsCtor.isSupported() : true;
           if (!supported) {
@@ -2963,335 +2978,345 @@
         }
       }
 
-      video.setAttribute("data-gosx-video", "true");
-      setInteractionState("active");
-      videoApplyElementProps(video, props);
-      if (videoInputLockActive() && typeof video.removeAttribute === "function") {
-        // lockInput (Slice 5) suppresses native controls so they cannot fight
-        // the swallowed click/dblclick/keyboard transport interaction below.
-        video.removeAttribute("controls");
-      }
-      videoEnsureAuthoredChildren(video, props);
-      syncNativeSubtitleTrackMode();
-      subtitleState.status = subtitleState.tracks.length > 0 ? "ready" : "idle";
-      readInitialVideoCacheState();
-      updateSubtitleOutputs();
-      writeVideoOutputSignal("activeCues", []);
-      writeVideoOutputSignal("syncConnected", false);
-      writeVideoOutputSignal("error", "");
-      writeVideoOutputSignal("audioTracks", []);
-      writeVideoOutputSignal("qualityLevels", []);
-      writeVideoOutputSignal("qualityLevel", -1);
-
-      addListener(video, "timeupdate", function() {
-        updateVideoOutputs();
-        sendLeadSnapshot(false);
-      });
-      addListener(video, "durationchange", updateVideoOutputs);
-      addListener(video, "loadedmetadata", updateVideoOutputs);
-      addListener(video, "progress", updateVideoOutputs);
-      addListener(video, "loadedmetadata", function() {
-        updateAudioTrackOutputs();
-        const requested = readVideoSignal("audioTrack", videoPropValue(props, ["audioTrack"], ""));
-        if (String(requested || "").trim() !== "") {
-          applyAudioTrackSelection(requested);
-        }
-      });
-      if (video.audioTracks && typeof video.audioTracks.addEventListener === "function") {
-        addListener(video.audioTracks, "addtrack", updateAudioTrackOutputs);
-        addListener(video.audioTracks, "removetrack", updateAudioTrackOutputs);
-        addListener(video.audioTracks, "change", updateAudioTrackOutputs);
-      }
-      if (videoInputLockActive()) {
-        // Swallow click/dblclick/space/Enter transport interaction on the
-        // <video> element itself, in the capture phase so it preempts the
-        // browser's own default click-to-toggle-play / keyboard shortcuts.
-        addListener(video, "click", function(event) {
-          if (videoInputLockActive() && event) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-        }, true);
-        addListener(video, "dblclick", function(event) {
-          if (videoInputLockActive() && event) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-        }, true);
-        addListener(video, "keydown", function(event) {
-          if (videoInputLockActive() && videoInputLockBlocksKey(event)) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-        }, true);
-      }
-      addListener(video, "canplay", function() {
-        stalled = false;
+      function dispose() {
+        if (disposed) return;
+        disposed = true;
+        sourceGeneration += 1;
+        clearInteractionTimer();
         clearTelemetryStallTimer();
-        clearError();
-        updateVideoOutputs();
-      });
-      addListener(video, "play", function() {
-        if (shouldBlockLocalPlayback()) {
-          if (!cacheWaiting && syncPhase !== "prepare") {
-            syncPhase = "waiting";
+        if (telemetryQualityTimer) {
+          clearInterval(telemetryQualityTimer);
+          telemetryQualityTimer = 0;
+        }
+        clearCountdownTimer();
+        closeSyncSocket();
+        // Dispose the brain AFTER intervals are cleared and `disposed` is set,
+        // so no correction tick can race the dispose.
+        if (syncBrainActive) {
+          syncBrainActive = false;
+          try {
+            window.__gosx_video_sync_dispose(syncBrainID);
+          } catch (_error) {
           }
-          video.pause();
+        }
+        // Release the JS fallback engine (no native handle to free; just drop
+        // the reference so no post-dispose tick can touch it).
+        jsBrain = null;
+        teardownHLS();
+        if (resizeObserver && typeof resizeObserver.disconnect === "function") {
+          resizeObserver.disconnect();
+        }
+        for (const entry of eventListeners) {
+          if (entry.target && typeof entry.target.removeEventListener === "function") {
+            entry.target.removeEventListener(entry.type, entry.listener, entry.options);
+          }
+        }
+        for (const unsub of unsubscribers) {
+          if (typeof unsub === "function") {
+            unsub();
+          }
+        }
+        if (mounted) videoRestoreChildren(mount, fallbackChildren);
+      }
+
+      ctx._setPendingCleanup(dispose);
+      try {
+        video.setAttribute("data-gosx-video", "true");
+        setInteractionState("active");
+        videoApplyElementProps(video, props);
+        if (videoInputLockActive() && typeof video.removeAttribute === "function") {
+          // lockInput (Slice 5) suppresses native controls so they cannot fight
+          // the swallowed click/dblclick/keyboard transport interaction below.
+          video.removeAttribute("controls");
+        }
+        videoEnsureAuthoredChildren(video, props);
+        syncNativeSubtitleTrackMode();
+        subtitleState.status = subtitleState.tracks.length > 0 ? "ready" : "idle";
+        readInitialVideoCacheState();
+        updateSubtitleOutputs();
+        writeVideoOutputSignal("activeCues", []);
+        writeVideoOutputSignal("syncConnected", false);
+        writeVideoOutputSignal("error", "");
+        writeVideoOutputSignal("audioTracks", []);
+        writeVideoOutputSignal("qualityLevels", []);
+        writeVideoOutputSignal("qualityLevel", -1);
+
+        addListener(video, "timeupdate", function() {
+          updateVideoOutputs();
+          sendLeadSnapshot(false);
+        });
+        addListener(video, "durationchange", updateVideoOutputs);
+        addListener(video, "loadedmetadata", updateVideoOutputs);
+        addListener(video, "progress", updateVideoOutputs);
+        addListener(video, "loadedmetadata", function() {
+          updateAudioTrackOutputs();
+          const requested = readVideoSignal("audioTrack", videoPropValue(props, ["audioTrack"], ""));
+          if (String(requested || "").trim() !== "") {
+            applyAudioTrackSelection(requested);
+          }
+        });
+        if (video.audioTracks && typeof video.audioTracks.addEventListener === "function") {
+          addListener(video.audioTracks, "addtrack", updateAudioTrackOutputs);
+          addListener(video.audioTracks, "removetrack", updateAudioTrackOutputs);
+          addListener(video.audioTracks, "change", updateAudioTrackOutputs);
+        }
+        if (videoInputLockActive()) {
+          // Swallow click/dblclick/space/Enter transport interaction on the
+          // <video> element itself, in the capture phase so it preempts the
+          // browser's own default click-to-toggle-play / keyboard shortcuts.
+          addListener(video, "click", function(event) {
+            if (videoInputLockActive() && event) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }, true);
+          addListener(video, "dblclick", function(event) {
+            if (videoInputLockActive() && event) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }, true);
+          addListener(video, "keydown", function(event) {
+            if (videoInputLockActive() && videoInputLockBlocksKey(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }, true);
+        }
+        addListener(video, "canplay", function() {
           stalled = false;
+          clearTelemetryStallTimer();
+          clearError();
+          updateVideoOutputs();
+        });
+        addListener(video, "play", function() {
+          if (shouldBlockLocalPlayback()) {
+            if (!cacheWaiting && syncPhase !== "prepare") {
+              syncPhase = "waiting";
+            }
+            video.pause();
+            stalled = false;
+            markInteractionActive(0);
+            renderSyncOverlay();
+            updateVideoOutputs();
+            return;
+          }
+          stalled = false;
+          clearTelemetryStallTimer();
+          clearError();
+          markInteractionActive(1800);
+          syncBrainPlaybackStart();
+          jsBrainPlaybackStart();
+          updateVideoOutputs();
+          sendLeadSnapshot(true);
+        });
+        addListener(video, "pause", function() {
+          stalled = false;
+          clearTelemetryStallTimer();
+          markInteractionActive(0);
+          updateVideoOutputs();
+          sendLeadSnapshot(true);
+        });
+        addListener(video, "seeked", function() {
+          updateVideoOutputs();
+          sendLeadSnapshot(true);
+        });
+        addListener(video, "waiting", function() {
+          stalled = true;
           markInteractionActive(0);
           renderSyncOverlay();
+          scheduleTelemetryStallRecovery("waiting");
           updateVideoOutputs();
-          return;
-        }
-        stalled = false;
-        clearTelemetryStallTimer();
-        clearError();
-        markInteractionActive(1800);
-        syncBrainPlaybackStart();
-        jsBrainPlaybackStart();
-        updateVideoOutputs();
-        sendLeadSnapshot(true);
-      });
-      addListener(video, "pause", function() {
-        stalled = false;
-        clearTelemetryStallTimer();
-        markInteractionActive(0);
-        updateVideoOutputs();
-        sendLeadSnapshot(true);
-      });
-      addListener(video, "seeked", function() {
-        updateVideoOutputs();
-        sendLeadSnapshot(true);
-      });
-      addListener(video, "waiting", function() {
-        stalled = true;
-        markInteractionActive(0);
-        renderSyncOverlay();
-        scheduleTelemetryStallRecovery("waiting");
-        updateVideoOutputs();
-      });
-      addListener(video, "stalled", function() {
-        stalled = true;
-        markInteractionActive(0);
-        renderSyncOverlay();
-        scheduleTelemetryStallRecovery("stalled");
-        updateVideoOutputs();
-      });
-      addListener(video, "volumechange", function() {
-        updateVideoOutputs();
-      });
-      addListener(video, "ratechange", function() {
-        updateVideoOutputs();
-        sendLeadSnapshot(true);
-      });
-      addListener(video, "error", function() {
-        const mediaError = video && video.error && video.error.message ? video.error.message : "video playback failed";
-        setError(mediaError);
-        markInteractionActive(0);
-        updateVideoOutputs();
-      });
-      addListener(mount, "pointerenter", function() {
-        markInteractionActive(2400);
-      });
-      addListener(mount, "pointermove", function() {
-        markInteractionActive(2400);
-      });
-      addListener(mount, "pointerleave", function() {
-        scheduleInteractionIdle(450);
-      });
-      addListener(mount, "focusin", function() {
-        markInteractionActive(0);
-      });
-      addListener(mount, "focusout", function() {
-        scheduleInteractionIdle(900);
-      });
-      addListener(document, "fullscreenchange", function() {
-        refreshVideoViewportOutput();
-        updateVideoOutputs();
-      });
-      addListener(document, "webkitfullscreenchange", function() {
-        refreshVideoViewportOutput();
-        updateVideoOutputs();
-      });
-      addListener(video, "enterpictureinpicture", syncNativeSubtitleTrackMode);
-      addListener(video, "leavepictureinpicture", syncNativeSubtitleTrackMode);
-      addListener(video, "enterpictureinpicture", updateVideoOutputs);
-      addListener(video, "leavepictureinpicture", updateVideoOutputs);
-
-      if (typeof ResizeObserver === "function") {
-        resizeObserver = new ResizeObserver(function() {
+        });
+        addListener(video, "stalled", function() {
+          stalled = true;
+          markInteractionActive(0);
+          renderSyncOverlay();
+          scheduleTelemetryStallRecovery("stalled");
+          updateVideoOutputs();
+        });
+        addListener(video, "volumechange", function() {
+          updateVideoOutputs();
+        });
+        addListener(video, "ratechange", function() {
+          updateVideoOutputs();
+          sendLeadSnapshot(true);
+        });
+        addListener(video, "error", function() {
+          const mediaError = video && video.error && video.error.message ? video.error.message : "video playback failed";
+          setError(mediaError);
+          markInteractionActive(0);
+          updateVideoOutputs();
+        });
+        addListener(mount, "pointerenter", function() {
+          markInteractionActive(2400);
+        });
+        addListener(mount, "pointermove", function() {
+          markInteractionActive(2400);
+        });
+        addListener(mount, "pointerleave", function() {
+          scheduleInteractionIdle(450);
+        });
+        addListener(mount, "focusin", function() {
+          markInteractionActive(0);
+        });
+        addListener(mount, "focusout", function() {
+          scheduleInteractionIdle(900);
+        });
+        addListener(document, "fullscreenchange", function() {
           refreshVideoViewportOutput();
           updateVideoOutputs();
         });
-        resizeObserver.observe(mount);
-      }
+        addListener(document, "webkitfullscreenchange", function() {
+          refreshVideoViewportOutput();
+          updateVideoOutputs();
+        });
+        addListener(video, "enterpictureinpicture", syncNativeSubtitleTrackMode);
+        addListener(video, "leavepictureinpicture", syncNativeSubtitleTrackMode);
+        addListener(video, "enterpictureinpicture", updateVideoOutputs);
+        addListener(video, "leavepictureinpicture", updateVideoOutputs);
 
-      unsubscribers.push(subscribeVideoSignal("src", function(value) {
-        if (!sourceSignalInitialized) {
-          sourceSignalInitialized = true;
-          if (value == null) {
+        if (typeof ResizeObserver === "function") {
+          resizeObserver = new ResizeObserver(function() {
+            refreshVideoViewportOutput();
+            updateVideoOutputs();
+          });
+          resizeObserver.observe(mount);
+        }
+
+        subscribeVideoSignal("src", function(value) {
+          applySource(value).catch(function(error) {
+            if (!isCurrent()) return;
+            setError(error.message);
+            updateVideoOutputs();
+          });
+        }, false);
+        subscribeVideoSignal("seek", function(value) {
+          const mode = String(videoPropValue(props, ["syncMode", "sync_mode"], "follow")).trim().toLowerCase();
+          if (mode === "follow" && String(videoPropValue(props, ["sync"], "")).trim() !== "") {
             return;
           }
-        }
-        applySource(value);
-      }));
-      unsubscribers.push(subscribeVideoSignal("seek", function(value) {
-        const mode = String(videoPropValue(props, ["syncMode", "sync_mode"], "follow")).trim().toLowerCase();
-        if (mode === "follow" && String(videoPropValue(props, ["sync"], "")).trim() !== "") {
-          return;
-        }
-        const nextTime = sceneNumber(value, -1);
-        if (nextTime >= 0) {
-          video.currentTime = nextTime;
-          updateVideoOutputs();
-        }
-      }));
-      unsubscribers.push(subscribeVideoSignal("command", function(value) {
-        const mode = String(videoPropValue(props, ["syncMode", "sync_mode"], "follow")).trim().toLowerCase();
-        if (mode === "follow" && String(videoPropValue(props, ["sync"], "")).trim() !== "") {
-          return;
-        }
-        const command = String(value || "").trim().toLowerCase();
-        if (!command) {
-          return;
-        }
-        if (command === "play") {
-          safePlay();
-        } else if (command === "pause") {
-          video.pause();
-        } else if (command === "toggle") {
-          if (sceneBool(video.paused, true)) {
+          const nextTime = sceneNumber(value, -1);
+          if (nextTime >= 0) {
+            video.currentTime = nextTime;
+            updateVideoOutputs();
+          }
+        });
+        subscribeVideoSignal("command", function(value) {
+          const mode = String(videoPropValue(props, ["syncMode", "sync_mode"], "follow")).trim().toLowerCase();
+          if (mode === "follow" && String(videoPropValue(props, ["sync"], "")).trim() !== "") {
+            return;
+          }
+          const command = String(value || "").trim().toLowerCase();
+          if (!command) {
+            return;
+          }
+          if (command === "play") {
             safePlay();
-          } else {
+          } else if (command === "pause") {
             video.pause();
-          }
-        } else if (command === "enter-fullscreen") {
-          requestVideoFullscreen();
-        } else if (command === "toggle-fullscreen") {
-          if (videoIsFullscreen()) {
-            exitVideoFullscreen();
-          } else {
+          } else if (command === "toggle") {
+            if (sceneBool(video.paused, true)) {
+              safePlay();
+            } else {
+              video.pause();
+            }
+          } else if (command === "enter-fullscreen") {
             requestVideoFullscreen();
-          }
-        } else if (command === "exit-fullscreen") {
-          exitVideoFullscreen();
-        } else if (command === "enter-pip") {
-          enterPiP();
-        } else if (command === "exit-pip") {
-          exitPiP();
-        } else if (command === "toggle-pip") {
-          if (videoIsPoppedOut()) {
-            exitPiP();
-          } else {
+          } else if (command === "toggle-fullscreen") {
+            if (videoIsFullscreen()) {
+              exitVideoFullscreen();
+            } else {
+              requestVideoFullscreen();
+            }
+          } else if (command === "exit-fullscreen") {
+            exitVideoFullscreen();
+          } else if (command === "enter-pip") {
             enterPiP();
-          }
-        }
-        updateVideoOutputs();
-      }));
-      unsubscribers.push(subscribeVideoSignal("volume", function(value) {
-        const volume = Math.max(0, Math.min(1, sceneNumber(value, sceneNumber(video.volume, 1))));
-        video.volume = volume;
-        updateVideoOutputs();
-        persistPrefsIfEnabled();
-      }));
-      unsubscribers.push(subscribeVideoSignal("mute", function(value) {
-        video.muted = sceneBool(value, Boolean(video.muted));
-        updateVideoOutputs();
-        persistPrefsIfEnabled();
-      }));
-      unsubscribers.push(subscribeVideoSignal("rate", function(value) {
-        requestedRate = Math.max(0.1, sceneNumber(value, requestedRate));
-        const mode = String(videoPropValue(props, ["syncMode", "sync_mode"], "follow")).trim().toLowerCase();
-        if (!(mode === "follow" && String(videoPropValue(props, ["sync"], "")).trim() !== "")) {
-          applyRequestedRate();
-        }
-        persistPrefsIfEnabled();
-      }));
-      unsubscribers.push(subscribeVideoSignal("subtitleTrack", function(value) {
-        startSubtitleLoad(value);
-        persistPrefsIfEnabled();
-      }));
-      unsubscribers.push(subscribeVideoSignal("subtitleOffsetMs", refreshSubtitleOptionsFromSignals));
-      unsubscribers.push(subscribeVideoSignal("subtitleScale", refreshSubtitleOptionsFromSignals));
-      unsubscribers.push(subscribeVideoSignal("subtitleStyle", refreshSubtitleOptionsFromSignals));
-      unsubscribers.push(subscribeVideoSignal("audioTrack", function(value) {
-        applyAudioTrackSelection(value);
-      }));
-      unsubscribers.push(subscribeVideoSignal("qualityLevel", function(value) {
-        if (!hls) {
-          return;
-        }
-        const requested = sceneNumber(value, -1);
-        // Use nextLevel (not currentLevel): hls.js's currentLevel setter calls
-        // immediateLevelSwitch(), which flushes the already-buffered-ahead
-        // media and forces an immediate re-buffer/stall. nextLevel calls
-        // nextLevelSwitch() instead, which only takes effect at the next
-        // fragment boundary — no flush, no visible stall, at the cost of the
-        // switch not being instantaneous. That trade-off is the right default
-        // for a user-driven "change quality" action.
-        hls.nextLevel = requested;
-        updateQualityLevelOutputs();
-        persistPrefsIfEnabled();
-      }));
-
-      const initialVolume = Math.max(0, Math.min(1, sceneNumber(readVideoSignal("volume", videoPropValue(props, ["volume"], 1)), 1)));
-      video.volume = initialVolume;
-      video.muted = sceneBool(readVideoSignal("mute", videoPropValue(props, ["muted"], false)), false);
-      video.playbackRate = requestedRate;
-      startVideoQualityTelemetry();
-      refreshVideoViewportOutput();
-      updateVideoOutputs();
-
-      const initialSource = readVideoSignal("src", videoPropValue(props, ["src", "Src"], ""));
-      await applySource(initialSource);
-      videoClearChildren(mount);
-      mount.appendChild(video);
-      mount.appendChild(ensureSubtitleOverlay());
-      mount.appendChild(ensureSyncOverlay());
-      refreshVideoViewportOutput();
-      updateVideoOutputs();
-
-      return {
-        video,
-        dispose() {
-          disposed = true;
-          clearInteractionTimer();
-          clearTelemetryStallTimer();
-          if (telemetryQualityTimer) {
-            clearInterval(telemetryQualityTimer);
-            telemetryQualityTimer = 0;
-          }
-          clearCountdownTimer();
-          closeSyncSocket();
-          // Dispose the brain AFTER intervals are cleared and `disposed` is set,
-          // so no correction tick can race the dispose.
-          if (syncBrainActive) {
-            syncBrainActive = false;
-            try {
-              window.__gosx_video_sync_dispose(syncBrainID);
-            } catch (_error) {
+          } else if (command === "exit-pip") {
+            exitPiP();
+          } else if (command === "toggle-pip") {
+            if (videoIsPoppedOut()) {
+              exitPiP();
+            } else {
+              enterPiP();
             }
           }
-          // Release the JS fallback engine (no native handle to free; just drop
-          // the reference so no post-dispose tick can touch it).
-          jsBrain = null;
-          teardownHLS();
-          if (resizeObserver && typeof resizeObserver.disconnect === "function") {
-            resizeObserver.disconnect();
+          updateVideoOutputs();
+        });
+        subscribeVideoSignal("volume", function(value) {
+          const volume = Math.max(0, Math.min(1, sceneNumber(value, sceneNumber(video.volume, 1))));
+          video.volume = volume;
+          updateVideoOutputs();
+          persistPrefsIfEnabled();
+        });
+        subscribeVideoSignal("mute", function(value) {
+          video.muted = sceneBool(value, Boolean(video.muted));
+          updateVideoOutputs();
+          persistPrefsIfEnabled();
+        });
+        subscribeVideoSignal("rate", function(value) {
+          requestedRate = Math.max(0.1, sceneNumber(value, requestedRate));
+          const mode = String(videoPropValue(props, ["syncMode", "sync_mode"], "follow")).trim().toLowerCase();
+          if (!(mode === "follow" && String(videoPropValue(props, ["sync"], "")).trim() !== "")) {
+            applyRequestedRate();
           }
-          for (const entry of eventListeners) {
-            if (entry.target && typeof entry.target.removeEventListener === "function") {
-              entry.target.removeEventListener(entry.type, entry.listener, entry.options);
-            }
+          persistPrefsIfEnabled();
+        });
+        subscribeVideoSignal("subtitleTrack", function(value) {
+          startSubtitleLoad(value);
+          persistPrefsIfEnabled();
+        });
+        subscribeVideoSignal("subtitleOffsetMs", refreshSubtitleOptionsFromSignals);
+        subscribeVideoSignal("subtitleScale", refreshSubtitleOptionsFromSignals);
+        subscribeVideoSignal("subtitleStyle", refreshSubtitleOptionsFromSignals);
+        subscribeVideoSignal("audioTrack", function(value) {
+          applyAudioTrackSelection(value);
+        });
+        subscribeVideoSignal("qualityLevel", function(value) {
+          if (!hls) {
+            return;
           }
-          for (const unsub of unsubscribers) {
-            if (typeof unsub === "function") {
-              unsub();
-            }
-          }
-          videoRestoreChildren(mount, fallbackChildren);
-        },
-      };
+          const requested = sceneNumber(value, -1);
+          // Use nextLevel (not currentLevel): hls.js's currentLevel setter calls
+          // immediateLevelSwitch(), which flushes the already-buffered-ahead
+          // media and forces an immediate re-buffer/stall. nextLevel calls
+          // nextLevelSwitch() instead, which only takes effect at the next
+          // fragment boundary — no flush, no visible stall, at the cost of the
+          // switch not being instantaneous. That trade-off is the right default
+          // for a user-driven "change quality" action.
+          hls.nextLevel = requested;
+          updateQualityLevelOutputs();
+          persistPrefsIfEnabled();
+        });
+
+        const initialVolume = Math.max(0, Math.min(1, sceneNumber(readVideoSignal("volume", videoPropValue(props, ["volume"], 1)), 1)));
+        video.volume = initialVolume;
+        video.muted = sceneBool(readVideoSignal("mute", videoPropValue(props, ["muted"], false)), false);
+        video.playbackRate = requestedRate;
+        startVideoQualityTelemetry();
+        refreshVideoViewportOutput();
+        updateVideoOutputs();
+
+        const initialSource = readVideoSignal("src", videoPropValue(props, ["src", "Src"], ""));
+        await applySource(initialSource);
+        if (!isCurrent()) {
+          dispose();
+          return {};
+        }
+        mounted = true;
+        videoClearChildren(mount);
+        mount.appendChild(video);
+        mount.appendChild(ensureSubtitleOverlay());
+        mount.appendChild(ensureSyncOverlay());
+        refreshVideoViewportOutput();
+        updateVideoOutputs();
+
+        return { video, dispose };
+      } catch (error) {
+        dispose();
+        throw error;
+      }
     }
 
     return {

@@ -59,7 +59,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 	defer root.Close()
 	uses := &buildmanifest.PerfAssetUses{Version: 1, Assets: []buildmanifest.PerfAssetUse{}}
 	seen := make(map[string]buildmanifest.PerfAssetUse)
-	add := func(id, file, url, owner, kind, condition string, raw []byte) error {
+	add := func(id, file, url, owner, kind, condition string, raw []byte, dependencies ...string) error {
 		index := strconv.Itoa(len(uses.Assets))
 		pointer := "/perfAssetUses/assets/" + index
 		if raw == nil {
@@ -69,7 +69,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 			}
 		}
 		use := buildmanifest.PerfAssetUse{ID: id, SHA256: perfBuildDigest(raw), URL: url,
-			Owner: owner, Kind: kind, Phase: "dormant", Condition: condition, Dependencies: []string{}}
+			Owner: owner, Kind: kind, Phase: "dormant", Condition: condition, Dependencies: append([]string{}, dependencies...)}
 		if file != "" && !strings.Contains(file, "."+buildmanifest.ContentHash(raw)+".") {
 			return perfBuildError("invalid-input", pointer+"/sha256")
 		}
@@ -104,9 +104,14 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 		return nil
 	}
 	runtimeAssets := runtimeSizeAssets(manifest)
+	managedDependencies := make(map[string][]string)
 	for _, asset := range runtimehost.ManagedRuntimeAssets() {
+		name := asset.Name + ".js"
+		for _, dependency := range asset.DependencyNames() {
+			managedDependencies[name] = append(managedDependencies[name], "framework/runtime/"+dependency+".js")
+		}
 		runtimeAssets = append(runtimeAssets, runtimeSizeAsset{
-			name: asset.Name + ".js", file: path.Base(asset.Path),
+			name: name, file: path.Base(asset.Path),
 			embedded: asset.Source, gzipSidecar: asset.Gzip, brotliSidecar: asset.Brotli,
 		})
 	}
@@ -166,7 +171,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 				}
 			}
 		}
-		if err := add("framework/runtime/"+name, file, url, "framework", kind, condition, asset.embedded); err != nil {
+		if err := add("framework/runtime/"+name, file, url, "framework", kind, condition, asset.embedded, managedDependencies[name]...); err != nil {
 			return err
 		}
 	}

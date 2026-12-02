@@ -740,7 +740,7 @@
     }
   }
 
-  function loadScriptTag(src, role, registered) {
+  function loadScriptTag(src, role, registered, integrity = "") {
     if (!src) return Promise.resolve();
     if (loadedScriptTags.has(src)) {
       return loadedScriptTags.get(src);
@@ -754,6 +754,7 @@
       script.setAttribute("crossorigin", "anonymous");
       script.setAttribute("referrerpolicy", "no-referrer");
       script.setAttribute("data-gosx-script", role || "managed-runtime");
+      if (integrity) script.setAttribute("integrity", integrity);
       gosxApplyCurrentScriptNonce(script);
       function fail() {
         script.parentNode?.removeChild(script);

@@ -179,7 +179,9 @@
       if (!jsRef) {
         return null;
       }
-      await loadScriptTag(jsRef, "feature-" + name, name === "video" ? () => bootstrapFeatureFactories.video : null);
+      const video = name === "video";
+      await loadScriptTag(jsRef, "feature-" + name, video ? () => bootstrapFeatureFactories.video : null,
+        video ? runtimeFeatureAssets().bootstrapFeatureVideoIntegrity : "");
       factory = bootstrapFeatureFactories[name];
     }
 

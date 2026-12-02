@@ -52,6 +52,7 @@ type PageRuntimeSummary struct {
 	BootstrapControllerInputPath    string
 	BootstrapFeatureScene3DPath     string
 	BootstrapFeatureTextLayoutPath  string
+	BootstrapFeatureVideoIntegrity  string
 	HLSPath                         string
 	Islands                         int
 	ComputeIslands                  int
@@ -445,6 +446,7 @@ func (r *PageRuntime) Summary() PageRuntimeSummary {
 		BootstrapControllerInputPath:    summary.BootstrapControllerInputPath,
 		BootstrapFeatureScene3DPath:     summary.BootstrapFeatureScene3DPath,
 		BootstrapFeatureTextLayoutPath:  summary.BootstrapFeatureTextLayoutPath,
+		BootstrapFeatureVideoIntegrity:  summary.BootstrapFeatureVideoIntegrity,
 		HLSPath:                         summary.HLSPath,
 		Islands:                         summary.Islands,
 		ComputeIslands:                  summary.ComputeIslands,

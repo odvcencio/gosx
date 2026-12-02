@@ -451,6 +451,14 @@
     }
     releaseGoWASMEngineWaiter(pending);
     if (pending.workerRecord) pending.workerRecord.terminate();
+    if (pending.factoryCleanup) {
+      try {
+        pending.factoryCleanup();
+      } catch (error) {
+        console.error("[gosx] pending engine cleanup failed:", error);
+      }
+      pending.factoryCleanup = null;
+    }
     if (!owned) return;
     if (!pending.runtimeDisposed && pending.runtime && typeof pending.runtime.dispose === "function") {
       pending.runtimeDisposed = true;
@@ -469,6 +477,7 @@
     if (!pending || pending.closed) return false;
     if (!pendingEngineOwned(pending)) return false;
     pending.closed = true;
+    pending.factoryCleanup = null;
     pendingEngineRuntimes.delete(pending.id);
     releaseGoWASMEngineWaiter(pending);
     return true;
@@ -1300,6 +1309,9 @@
         return scene[method](target, ...args);
       },
       isCurrent,
+      _setPendingCleanup(cleanup) {
+        pending.factoryCleanup = cleanup;
+      },
       emit: function(name, detail) {
         document.dispatchEvent(new CustomEvent("gosx:engine:" + name, {
           detail: { engineID: entry.id, component: entry.component, detail: detail },
@@ -1339,6 +1351,7 @@
       moduleWaiter: null,
       moduleRecord: null,
       runtimeDisposed: false,
+      factoryCleanup: null,
       closed: false,
     };
     pendingEngineRuntimes.set(entry.id, pending);
@@ -1496,10 +1509,10 @@
     if (monolithicVideoFeature) return monolithicVideoFeature;
     const getFactory = () => window.__gosx_bootstrap_features?.video;
     if (!getFactory()) {
-      const state = window.__gosx.document?.get?.();
-      const src = state?.assets?.runtime?.bootstrapFeatureVideoPath
+      const assets = window.__gosx.document?.get?.()?.assets?.runtime;
+      const src = assets?.bootstrapFeatureVideoPath
         || gosxBasePathURL("/gosx/bootstrap-feature-video.js");
-      await loadScriptTag(src, "feature-video", getFactory);
+      await loadScriptTag(src, "feature-video", getFactory, assets?.bootstrapFeatureVideoIntegrity);
     }
     const factory = getFactory();
     if (typeof factory !== "function") return null;

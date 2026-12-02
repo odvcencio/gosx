@@ -160,6 +160,7 @@ type Summary struct {
 	// a scene label; without this URL the loader falls back to an unhashed
 	// /gosx/ URL.
 	BootstrapFeatureTextLayoutPath string
+	BootstrapFeatureVideoIntegrity string
 	HLSPath                        string
 	Islands                        int
 	ComputeIslands                 int
@@ -2719,6 +2720,9 @@ func (r *Renderer) Summary() Summary {
 	}
 	if r.hasVideoEngines() {
 		summary.HLSPath = r.videoHLSPath
+	}
+	if r.hasVideoEngines() || slices.Contains(r.manifest.Features, "video") {
+		summary.BootstrapFeatureVideoIntegrity = r.runtimeAssets.Features["video"].Integrity
 	}
 	if plan.Bootstrap && r.pageFeatures()["textlayout"] {
 		// A Scene3D label lays out through the text-layout chunk, and the

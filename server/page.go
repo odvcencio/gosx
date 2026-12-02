@@ -239,6 +239,7 @@ type documentContractAssets struct {
 	BootstrapControllerInputPath    string `json:"bootstrapControllerInputPath,omitempty"`
 	BootstrapFeatureScene3DPath     string `json:"bootstrapFeatureScene3dPath,omitempty"`
 	BootstrapFeatureTextLayoutPath  string `json:"bootstrapFeatureTextLayoutPath,omitempty"`
+	BootstrapFeatureVideoIntegrity  string `json:"bootstrapFeatureVideoIntegrity,omitempty"`
 	HLSPath                         string `json:"hlsPath,omitempty"`
 	Islands                         int    `json:"islands,omitempty"`
 	ComputeIslands                  int    `json:"computeIslands,omitempty"`
@@ -323,6 +324,7 @@ func documentContractNode(doc *DocumentContext) gosx.Node {
 			BootstrapControllerInputPath:    basepath.URL(basepath.FromRequest(doc.Request), doc.Runtime.BootstrapControllerInputPath),
 			BootstrapFeatureScene3DPath:     basepath.URL(basepath.FromRequest(doc.Request), doc.Runtime.BootstrapFeatureScene3DPath),
 			BootstrapFeatureTextLayoutPath:  basepath.URL(basepath.FromRequest(doc.Request), doc.Runtime.BootstrapFeatureTextLayoutPath),
+			BootstrapFeatureVideoIntegrity:  doc.Runtime.BootstrapFeatureVideoIntegrity,
 			HLSPath:                         basepath.URL(basepath.FromRequest(doc.Request), doc.Runtime.HLSPath),
 			Islands:                         doc.Runtime.Islands,
 			ComputeIslands:                  doc.Runtime.ComputeIslands,

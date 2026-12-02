@@ -2609,7 +2609,7 @@ function createContext(options) {
           scriptElement.onerror?.(new Error("script not found: " + src));
           return;
         }
-        vm.runInContext(source, context, { filename: src });
+        runScript(source, context, src, scriptElement);
       } catch (error) {
         if (typeof scriptElement.onerror === "function") {
           scriptElement.onerror(error);
@@ -2892,8 +2892,15 @@ function createFakeAudioContextHarness(options) {
   return { AudioContext: FakeCueAudioContext, instances: instances };
 }
 
-function runScript(source, context, filename) {
-  vm.runInContext(source, context, { filename });
+function runScript(source, context, filename, scriptElement) {
+  if (!scriptElement) return vm.runInContext(source, context, { filename });
+  const previous = context.document.currentScript;
+  context.document.currentScript = scriptElement;
+  try {
+    return vm.runInContext(source, context, { filename });
+  } finally {
+    context.document.currentScript = previous;
+  }
 }
 
 async function flushAsyncWork() {

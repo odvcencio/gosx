@@ -77,6 +77,43 @@ func perfAssetRendererFixture(t *testing.T) (*Renderer, *buildmanifest.Manifest)
 	return r, m
 }
 
+func TestPerfAssetUsesRefreshesEmbeddedRowsFromAnOlderManifest(t *testing.T) {
+	r, manifest := perfAssetRendererFixture(t)
+	oldHash := strings.Repeat("0", 64)
+	hostID := "framework/runtime/host-compat.js"
+	countdownID := "framework/runtime/navigation-countdown.js"
+	for _, id := range []string{hostID, countdownID} {
+		name := strings.TrimSuffix(strings.TrimPrefix(id, "framework/runtime/"), ".js")
+		manifest.PerfAssetUses.Assets = append(manifest.PerfAssetUses.Assets, buildmanifest.PerfAssetUse{
+			ID: id, URL: "/gosx/assets/runtime/" + name + "." + oldHash + ".js", SHA256: oldHash,
+			Owner: "framework", Kind: "js", Phase: "dormant", Condition: "always", Dependencies: []string{},
+		})
+	}
+	if err := r.ApplyBuildManifest(manifest, "/gosx/assets"); err != nil {
+		t.Fatal(err)
+	}
+	countdown, ok := runtimehost.LookupRuntimeAsset("/gosx/assets/runtime/navigation-countdown.js")
+	if !ok {
+		t.Fatal("countdown is missing from the embedded registry")
+	}
+	uses, err := r.PerfAssetUses(PerfAssetOptions{
+		Navigation: true, RuntimeFetches: []PerfRuntimeFetch{{URL: countdown.Path, Phase: "startup"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, asset := range map[string]runtimehost.RuntimeAsset{hostID: runtimehost.HostCompatibilityAsset, countdownID: countdown} {
+		row := perfAssetByID(t, uses, id)
+		digest := sha256.Sum256(asset.Source)
+		if row.URL != asset.Path || row.SHA256 != hex.EncodeToString(digest[:]) || row.Phase != "startup" {
+			t.Fatalf("stale embedded row for %s: %+v", id, row)
+		}
+	}
+	if row := perfAssetByID(t, uses, countdownID); !reflect.DeepEqual(row.Dependencies, []string{"framework/runtime/navigation-managed.js"}) {
+		t.Fatalf("countdown dependencies: %v", row.Dependencies)
+	}
+}
+
 func TestPerfAssetRendererStartupZoom(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		for _, missing := range []bool{false, true} {

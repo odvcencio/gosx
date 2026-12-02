@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -14,6 +15,7 @@ import (
 
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/httpcompress"
+	"m31labs.dev/gosx/internal/urlpath"
 )
 
 const (
@@ -94,7 +96,7 @@ func writeEdgeBundle(distDir string, manifest exportManifest, builtServer bool) 
 		return err
 	}
 
-	if err := os.WriteFile(filepath.Join(edgeDir, "worker.js"), []byte(edgeWorkerSource(manifest)), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(edgeDir, "worker.js"), []byte(edgeWorkerSource(manifest, distDir)), 0644); err != nil {
 		return err
 	}
 
@@ -128,7 +130,36 @@ func writeEdgeBundle(distDir string, manifest exportManifest, builtServer bool) 
 	return nil
 }
 
-func edgeWorkerSource(manifest exportManifest) string {
+func edgeRuntimeFallbacks(manifest exportManifest, distDir string) map[string]string {
+	const runtimeDir = "/gosx/assets/runtime"
+	refs := manifest.AssetRefs
+	if distDir != "" {
+		// AssetRefs is in-memory only. Deploys reopened from export.json
+		// must use the runtime files that are actually present in static/.
+		dir := urlpath.URL(manifest.BasePath, runtimeDir)
+		entries, _ := os.ReadDir(filepath.Join(distDir, "static", filepath.FromSlash(strings.TrimPrefix(dir, "/"))))
+		refs = make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if entry.Type().IsRegular() {
+				refs = append(refs, path.Join(runtimeDir, entry.Name()))
+			}
+		}
+	}
+	fallbacks := make(map[string]string)
+	for _, ref := range refs {
+		asset, ok := runtimehost.LookupRuntimeAsset(ref)
+		if !ok {
+			continue
+		}
+		key := urlpath.URL(manifest.BasePath, path.Join(path.Dir(ref), asset.Name+".js"))
+		if fallbacks[key] == "" || ref == asset.Path {
+			fallbacks[key] = urlpath.URL(manifest.BasePath, ref)
+		}
+	}
+	return fallbacks
+}
+
+func edgeWorkerSource(manifest exportManifest, distDir string) string {
 	routes := make([]exportRoute, 0, len(manifest.Routes))
 	for _, route := range manifest.Routes {
 		route.Path = normalizeExportRoutePath(route.Path)
@@ -139,11 +170,12 @@ func edgeWorkerSource(manifest exportManifest) string {
 	if err != nil {
 		routesJSON = []byte("[]")
 	}
+	fallbacksJSON, _ := json.Marshal(edgeRuntimeFallbacks(manifest, distDir))
 
 	return strings.Join([]string{
 		"const GOSX_STATIC_ROUTES = new Map((" + string(routesJSON) + ").map((route) => [normalizePath(route.path), route]));",
 		"const GOSX_STATIC_PREFIXES = [\"/assets/\", \"/gosx/\"];",
-		"const GOSX_NAVIGATION_RUNTIME = " + fmt.Sprintf("%q", runtimehost.NavigationRuntimePath) + ";",
+		"const GOSX_RUNTIME_FALLBACKS = new Map(Object.entries(" + string(fallbacksJSON) + "));",
 		"",
 		"function normalizePath(pathname) {",
 		"  if (!pathname) return \"/\";",
@@ -286,9 +318,10 @@ func edgeWorkerSource(manifest exportManifest) string {
 		"      }",
 		"      if (!routeAsset && isStaticAsset(pathname) && (!hasState || !/\\.html$/i.test(pathname))) {",
 		"        let response = await fetchStatic(request, url.pathname, env);",
-		"        if (response && response.status === 404 && url.pathname !== GOSX_NAVIGATION_RUNTIME && /^\\/gosx\\/assets\\/runtime\\/navigation\\.[0-9a-f]{64}\\.js$/i.test(url.pathname)) {",
+		"        const fallback = /\\.[0-9a-f]{64}\\.js$/i.test(url.pathname) && GOSX_RUNTIME_FALLBACKS.get(url.pathname.replace(/\\.[0-9a-f]{64}\\.js$/i, \".js\"));",
+		"        if (response && response.status === 404 && fallback && fallback !== url.pathname) {",
 		"          if (response.body) await response.body.cancel();",
-		"          response = await fetchStatic(request, GOSX_NAVIGATION_RUNTIME, env);",
+		"          response = await fetchStatic(request, fallback, env);",
 		"          if (response) {",
 		"            const headers = new Headers(response.headers);",
 		"            headers.set(\"Cache-Control\", \"no-cache\");",
@@ -419,7 +452,7 @@ func BuildEdgeSSRBundle(opts EdgeSSRBundleOptions) (EdgeSSRBundleResult, error) 
 	}
 	prewarmJSON := string(prewarmJSONBytes) + "\n"
 
-	coreWorker := edgeWorkerSourceWithPrewarm(normalizedManifest, prewarmManifest)
+	coreWorker := edgeWorkerSourceWithPrewarm(normalizedManifest, prewarmManifest, opts.DistDir)
 	manifestFile := filepath.ToSlash(filepath.Join("edge", "prewarm-routes.json"))
 
 	var entryFile, configFile, workerSource, adapterConfig string
@@ -591,8 +624,8 @@ func computeEdgePrewarmManifestHash(manifest EdgePrewarmManifest) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-func edgeWorkerSourceWithPrewarm(manifest exportManifest, prewarm EdgePrewarmManifest) string {
-	base := edgeWorkerSource(manifest)
+func edgeWorkerSourceWithPrewarm(manifest exportManifest, prewarm EdgePrewarmManifest, distDir string) string {
+	base := edgeWorkerSource(manifest, distDir)
 	prewarmJSON, err := json.Marshal(prewarm)
 	if err != nil {
 		prewarmJSON = []byte("{}")

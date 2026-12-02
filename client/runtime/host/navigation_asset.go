@@ -64,6 +64,18 @@ type RuntimeAsset struct {
 	Brotli []byte
 }
 
+// DependencyNames returns the embedded scripts that must run before this asset.
+func (asset RuntimeAsset) DependencyNames() []string {
+	switch asset.Name {
+	case "navigation-managed", "patch-managed", "relay-managed":
+		return []string{"host-compat"}
+	case "navigation-cues", "navigation-countdown", "navigation-reorder", "navigation-transfer":
+		return []string{"navigation-managed"}
+	default:
+		return nil
+	}
+}
+
 //go:embed host-compat.js* navigation-*.js* patch-managed.js* relay-managed.js*
 var managedAssetsFS embed.FS
 
