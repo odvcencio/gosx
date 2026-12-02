@@ -529,8 +529,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_lantern", "__gosx_lantern_studio_endpoint",
 		// Opt-in Elio procedural material synthesis and GPU VFX particle/cloth simulation APIs in their lazy Scene3D chunks (client/runtime/scene3d/elio-synth.ts, elio-vfx.ts).
 		"__gosx_scene3d_elio_synth_api", "__gosx_scene3d_elio_vfx_api",
-		// Scene3D DOM-region overlay host API (client/runtime/scene3d/dom-regions.ts).
-		"__gosx_scene3d_dom_regions_api"))
+		// Scene3D DOM-region overlay host API (client/runtime/scene3d/dom-regions.ts) and lazy model hydration API (client/runtime/scene3d/model-hydration.ts).
+		"__gosx_scene3d_dom_regions_api", "__gosx_scene3d_model_hydration_api"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}

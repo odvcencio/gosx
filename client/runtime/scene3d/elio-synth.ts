@@ -1068,7 +1068,7 @@ interface ElioSynthMaterialsResult {
     }
   }
 
-  (window as any).__gosx_scene3d_elio_synth_api = {
+  window.__gosx_scene3d_elio_synth_api = {
     WGSL_DOWNSAMPLE_MIP,
     decodeBinaryRecipe,
     compileRecipe,
