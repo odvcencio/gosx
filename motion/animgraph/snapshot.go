@@ -49,6 +49,8 @@ func (in *Instance) Snapshot() Snapshot {
 	if in == nil || in.prog == nil {
 		return Snapshot{}
 	}
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	s := Snapshot{
 		rigHash:     in.prog.rigHash,
 		params:      append([]float64(nil), in.params...),
@@ -98,6 +100,8 @@ func (in *Instance) Restore(snap Snapshot) error {
 	if in == nil || in.prog == nil {
 		return fmt.Errorf("animgraph: restore on nil instance")
 	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if snap.rigHash != in.prog.rigHash ||
 		len(snap.params) != len(in.params) ||
 		len(snap.layers) != len(in.layers) ||

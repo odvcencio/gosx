@@ -310,6 +310,7 @@ func EvalWorldPoseInto(dst *WorldPose, skel *Skeleton, in *Instance, clips []Ske
 	dst.rootQuat = [4]float64{0, 0, 0, 1}
 
 	if in != nil {
+		in.mu.RLock()
 		n := len(skel.names)
 		for li := range in.layers {
 			ls := &in.layers[li]
@@ -375,7 +376,7 @@ func EvalWorldPoseInto(dst *WorldPose, skel *Skeleton, in *Instance, clips []Ske
 							val[1] -= ref[1]
 							val[2] -= ref[2]
 						case TrackRotation:
-							val = quatMul(quatConj(ref), val)
+							val = quatNormalize(quatMul(quatConj(quatNormalize(ref)), quatNormalize(val)))
 						case TrackScale:
 							for k := 0; k < 3; k++ {
 								if ref[k] != 0 {
@@ -407,6 +408,7 @@ func EvalWorldPoseInto(dst *WorldPose, skel *Skeleton, in *Instance, clips []Ske
 			dst.rootMat = poseToMat4(in.root)
 			dst.rootQuat = quatAxisAngle([3]float64{0, 1, 0}, in.root.Yaw)
 		}
+		in.mu.RUnlock()
 	}
 	dst.RecomputeWorld()
 	return nil
@@ -693,7 +695,7 @@ func fkAccumulateLayer(dst *WorldPose, bone int, prop TrackProperty, v [4]float6
 		case TrackTranslation:
 			dst.lt[bone] = [3]float64{v[0], v[1], v[2]}
 		case TrackRotation:
-			dst.lr[bone] = v
+			dst.lr[bone] = quatNormalize(v)
 		case TrackScale:
 			dst.ls[bone] = [3]float64{v[0], v[1], v[2]}
 		}
@@ -736,9 +738,9 @@ func fkApplyLayer(dst *WorldPose, n int, lw float64, hasMask, additive bool) {
 				}
 			}
 			if f&2 != 0 {
-				q := dst.lr[b]
+				q := quatNormalize(dst.lr[b])
 				if w < 1 {
-					q = quatNlerp(quatIdentity, dst.lr[b], w)
+					q = quatNlerp(quatIdentity, q, w)
 				}
 				dst.localR[b] = quatNormalize(quatMul(dst.localR[b], q))
 			}
@@ -752,7 +754,7 @@ func fkApplyLayer(dst *WorldPose, n int, lw float64, hasMask, additive bool) {
 				dst.localT[b] = dst.lt[b]
 			}
 			if f&2 != 0 {
-				dst.localR[b] = dst.lr[b]
+				dst.localR[b] = quatNormalize(dst.lr[b])
 			}
 			if f&4 != 0 {
 				dst.localS[b] = dst.ls[b]
@@ -777,6 +779,8 @@ func fkApplyLayer(dst *WorldPose, n int, lw float64, hasMask, additive bool) {
 }
 
 func quatNlerp(a, b [4]float64, t float64) [4]float64 {
+	a = quatNormalize(a)
+	b = quatNormalize(b)
 	dot := float64(a[0]*b[0]) + float64(a[1]*b[1]) + float64(a[2]*b[2]) + float64(a[3]*b[3])
 	if dot < 0 {
 		b = [4]float64{-b[0], -b[1], -b[2], -b[3]}

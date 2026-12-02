@@ -1,6 +1,9 @@
 package animgraph
 
-import "math"
+import (
+	"math"
+	"sync"
+)
 
 // EventKind tells a FiredEvent apart: a clip notify, or a state change.
 type EventKind uint8
@@ -114,10 +117,12 @@ type morphState struct {
 	has     bool
 }
 
-// Instance is one character's animation state. It is not safe for
-// concurrent use. Step does not allocate once the event buffer has grown to
-// its peak size.
+// Instance is one character's animation state. Public methods, FrameEncoder,
+// and FK evaluation synchronize via mu so concurrent evaluation and stepping
+// are race-free. Step does not allocate once the event buffer has grown to its
+// peak size.
 type Instance struct {
+	mu        sync.RWMutex
 	prog      *Program
 	id        string
 	params    []float64
@@ -215,6 +220,8 @@ func (in *Instance) Program() *Program { return in.prog }
 // zero, and clears events. Sampled layers return to their state machines. IK
 // inputs, layer weights and the root placement are kept.
 func (in *Instance) Reset() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	for i, param := range in.prog.params {
 		in.params[i] = param.Default
 		if param.Kind != Float && param.Default != 0 {
@@ -253,6 +260,8 @@ func (in *Instance) ResetTrigger(name string) { in.SetBoolID(in.prog.ParamID(nam
 
 // SetFloatID sets a parameter by ParamID. Non-finite values are ignored.
 func (in *Instance) SetFloatID(id int, v float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if id < 0 || id >= len(in.params) || !finite(v) {
 		return
 	}
@@ -266,6 +275,8 @@ func (in *Instance) SetFloatID(id int, v float64) {
 
 // SetBoolID sets a Bool or Trigger parameter by ParamID.
 func (in *Instance) SetBoolID(id int, v bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if id < 0 || id >= len(in.params) {
 		return
 	}
@@ -278,6 +289,8 @@ func (in *Instance) SetBoolID(id int, v bool) {
 
 // Float returns a parameter value by name (Bool and Trigger read 0 or 1).
 func (in *Instance) Float(name string) float64 {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	if id := in.prog.ParamID(name); id >= 0 {
 		return in.params[id]
 	}
@@ -286,6 +299,8 @@ func (in *Instance) Float(name string) float64 {
 
 // SetLayerWeight scales a layer at run time, clamped to [0, 1].
 func (in *Instance) SetLayerWeight(layer int, w float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if layer < 0 || layer >= len(in.layers) || !finite(w) {
 		return
 	}
@@ -296,6 +311,8 @@ func (in *Instance) SetLayerWeight(layer int, w float64) {
 // after the last Step: run-time weight, weight parameter, and the share of
 // states that play a motion.
 func (in *Instance) LayerWeight(layer int) float64 {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	if layer < 0 || layer >= len(in.layers) {
 		return 0
 	}
@@ -317,6 +334,8 @@ func (in *Instance) LayerWeight(layer int) float64 {
 // curves follow the samples. SetLayerWeight and the layer's WeightParam still
 // scale the layer.
 func (in *Instance) SetLayerSamples(layer int, samples ...Sample) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if layer < 0 || layer >= len(in.layers) || len(samples) > MaxLayerSamples {
 		return false
 	}
@@ -340,6 +359,8 @@ func (in *Instance) SetLayerSamples(layer int, samples ...Sample) bool {
 // resumes from the state it held before SetLayerSamples. It does nothing for
 // a layer that is not sampled.
 func (in *Instance) ReleaseLayerSamples(layer int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if layer < 0 || layer >= len(in.layers) || !in.layers[layer].sampled {
 		return
 	}
@@ -351,6 +372,8 @@ func (in *Instance) ReleaseLayerSamples(layer int) {
 
 // LayerSampled reports whether SetLayerSamples owns a layer.
 func (in *Instance) LayerSampled(layer int) bool {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	return layer >= 0 && layer < len(in.layers) && in.layers[layer].sampled
 }
 
@@ -381,6 +404,8 @@ func (in *Instance) sampledWeight(li int) float64 {
 // root: pass every instance to Dispatch and the ones whose pose is not due
 // send their placement alone.
 func (in *Instance) SetRoot(p Pose) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if !finite(p.X) || !finite(p.Y) || !finite(p.Z) || !finite(p.Yaw) {
 		return
 	}
@@ -389,15 +414,25 @@ func (in *Instance) SetRoot(p Pose) {
 
 // ClearRoot stops sending a placement. The model stays where the last frame
 // put it.
-func (in *Instance) ClearRoot() { in.hasRoot = false }
+func (in *Instance) ClearRoot() {
+	in.mu.Lock()
+	in.hasRoot = false
+	in.mu.Unlock()
+}
 
 // Root returns the placement SetRoot stored, and whether one is set.
-func (in *Instance) Root() (Pose, bool) { return in.root, in.hasRoot }
+func (in *Instance) Root() (Pose, bool) {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	return in.root, in.hasRoot
+}
 
 // RootMotionDelta returns the blended model-space root motion delta (dx, dy,
 // dz, dyaw) extracted during the most recent Step, handling clip loop
 // wraparound cleanly.
 func (in *Instance) RootMotionDelta() (dx, dy, dz, dyaw float32) {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	return in.rootDelta[0], in.rootDelta[1], in.rootDelta[2], in.rootDelta[3]
 }
 
@@ -405,6 +440,8 @@ func (in *Instance) RootMotionDelta() (dx, dy, dz, dyaw float32) {
 // then at most one transition per layer. Negative or non-finite dt counts as
 // zero.
 func (in *Instance) Step(dt float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if !finite(dt) || dt < 0 {
 		dt = 0
 	}
@@ -438,10 +475,16 @@ func (in *Instance) Step(dt float64) {
 
 // Events returns the events the last Step raised. The slice is reused by the
 // next Step.
-func (in *Instance) Events() []FiredEvent { return in.events }
+func (in *Instance) Events() []FiredEvent {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	return in.events
+}
 
 // State reports the newest state of a layer.
 func (in *Instance) State(layer int) StateInfo {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	if layer < 0 || layer >= len(in.layers) {
 		return StateInfo{}
 	}
@@ -461,6 +504,8 @@ func (in *Instance) State(layer int) StateInfo {
 
 // Curve returns a blended curve value after the last Step, or 0.
 func (in *Instance) Curve(name string) float64 {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	if index, ok := in.prog.curveIndex[name]; ok {
 		return in.curves[index]
 	}
@@ -469,7 +514,11 @@ func (in *Instance) Curve(name string) float64 {
 
 // MorphNodeCount returns the number of morphed nodes declared across the
 // program's clips.
-func (in *Instance) MorphNodeCount() int { return len(in.morphs) }
+func (in *Instance) MorphNodeCount() int {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	return len(in.morphs)
+}
 
 // MorphWeights returns a newly allocated slice of the blended morph target
 // weights for node after the last Step (or nil if node has no morph tracks).
@@ -481,6 +530,8 @@ func (in *Instance) MorphWeights(node string) []float64 {
 // MorphWeightsInto writes the blended morph target weights for node into dst
 // (reusing dst's backing array when large enough) and returns the slice.
 func (in *Instance) MorphWeightsInto(node string, dst []float64) []float64 {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	idx := in.morphNodeSlot(node)
 	if idx < 0 {
 		return nil
@@ -497,6 +548,8 @@ func (in *Instance) MorphWeightsInto(node string, dst []float64) []float64 {
 
 // MorphWeight returns the blended morph weight for node at target index, or 0.
 func (in *Instance) MorphWeight(node string, target int) float64 {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	idx := in.morphNodeSlot(node)
 	if idx < 0 || target < 0 || target >= len(in.morphs[idx].weights) {
 		return 0
@@ -507,6 +560,8 @@ func (in *Instance) MorphWeight(node string, target int) float64 {
 // MorphWeightByName returns the blended morph weight for a named morph target,
 // or 0 if not declared.
 func (in *Instance) MorphWeightByName(name string) float64 {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	ref, ok := in.prog.morphTargetName[name]
 	if !ok || ref.nodeIndex < 0 || ref.nodeIndex >= len(in.morphs) {
 		return 0
@@ -534,6 +589,8 @@ func (in *Instance) morphNodeSlot(node string) int {
 // Samples returns the clips the renderer will sample for a layer. The slice
 // is reused by the next Step.
 func (in *Instance) Samples(layer int) []Sample {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	if layer < 0 || layer >= len(in.layers) {
 		return nil
 	}
@@ -543,6 +600,8 @@ func (in *Instance) Samples(layer int) []Sample {
 
 // SetIKWeight sets a chain's weight in [0, 1]; zero disables the chain.
 func (in *Instance) SetIKWeight(chain int, w float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain >= 0 && chain < len(in.ik) && finite(w) {
 		in.ik[chain].Weight = clamp01(w)
 	}
@@ -550,6 +609,8 @@ func (in *Instance) SetIKWeight(chain int, w float64) {
 
 // SetIKTarget moves a chain's end bone toward a world position.
 func (in *Instance) SetIKTarget(chain int, pos [3]float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain >= 0 && chain < len(in.ik) && finite3(pos) {
 		in.ik[chain].Target, in.ik[chain].HasTarget = pos, true
 	}
@@ -558,6 +619,8 @@ func (in *Instance) SetIKTarget(chain int, pos [3]float64) {
 // ClearIKTarget stops target reaching for a chain, for a position or a
 // bone target.
 func (in *Instance) ClearIKTarget(chain int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain >= 0 && chain < len(in.ik) {
 		in.ik[chain].HasTarget = false
 		in.ik[chain].BoneTarget = nil
@@ -569,6 +632,8 @@ func (in *Instance) ClearIKTarget(chain int) {
 // Send both instances in the same Dispatch. It reports false for an unknown
 // bone or chain.
 func (in *Instance) SetIKTargetBone(chain int, other *Instance, bone string, offset [3]float64) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	index := HumanoidBoneID(bone)
 	if chain < 0 || chain >= len(in.ik) || other == nil || other == in || index < 0 || !finite3(offset) {
 		return false
@@ -592,6 +657,8 @@ func HumanoidBoneID(name string) int {
 // SetIKPole sets the world position the knee or elbow bends toward. Without
 // a pole the chain bends toward its animated mid bone.
 func (in *Instance) SetIKPole(chain int, pos [3]float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain >= 0 && chain < len(in.ik) && finite3(pos) {
 		in.ik[chain].Pole, in.ik[chain].HasPole = pos, true
 	}
@@ -599,6 +666,8 @@ func (in *Instance) SetIKPole(chain int, pos [3]float64) {
 
 // ClearIKPole returns a chain to its animated bend direction.
 func (in *Instance) ClearIKPole(chain int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain >= 0 && chain < len(in.ik) {
 		in.ik[chain].HasPole = false
 	}
@@ -611,6 +680,8 @@ func (in *Instance) ClearIKPole(chain int) {
 // and the aim fades with the chain's own weight. Inside the limits the chain
 // declares, the palm turns by the weight's share of the angle to the normal.
 func (in *Instance) SetIKEndNormal(chain int, n [3]float64, w float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain < 0 || chain >= len(in.ik) || !in.prog.ik[chain].palm || !finite3(n) || !finite(w) {
 		return
 	}
@@ -625,6 +696,8 @@ func (in *Instance) SetIKEndNormal(chain int, n [3]float64, w float64) {
 
 // ClearIKEnd stops the palm aim of a chain.
 func (in *Instance) ClearIKEnd(chain int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain >= 0 && chain < len(in.ik) {
 		in.ik[chain].HasEnd = false
 	}
@@ -633,6 +706,8 @@ func (in *Instance) ClearIKEnd(chain int) {
 // SetGround gives a foot chain the ground under its foot: a world height and
 // a normal, typically from a downward raycast at Feedback().Animated(chain).
 func (in *Instance) SetGround(chain int, height float64, normal [3]float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain < 0 || chain >= len(in.ik) || !finite(height) || !finite3(normal) {
 		return
 	}
@@ -647,6 +722,8 @@ func (in *Instance) SetGround(chain int, height float64, normal [3]float64) {
 
 // ClearGround stops ground placement for a foot chain.
 func (in *Instance) ClearGround(chain int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if chain >= 0 && chain < len(in.ik) {
 		in.ik[chain].HasGround = false
 	}
@@ -654,6 +731,8 @@ func (in *Instance) ClearGround(chain int) {
 
 // IK returns a chain's current input.
 func (in *Instance) IK(chain int) IKInput {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	if chain >= 0 && chain < len(in.ik) {
 		return in.ik[chain]
 	}
@@ -663,6 +742,12 @@ func (in *Instance) IK(chain int) IKInput {
 // IKWeight returns the weight sent for a chain: SetIKWeight times its weight
 // curve, if it has one, times the level-of-detail IK fade.
 func (in *Instance) IKWeight(chain int) float64 {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	return in.ikWeightLocked(chain)
+}
+
+func (in *Instance) ikWeightLocked(chain int) float64 {
 	if chain < 0 || chain >= len(in.ik) {
 		return 0
 	}
@@ -675,10 +760,11 @@ func (in *Instance) IKWeight(chain int) float64 {
 
 // SetLookAt aims a look-at chain at a world position with weight in [0, 1].
 func (in *Instance) SetLookAt(chain int, target [3]float64, weight float64) {
-	if chain < 0 || chain >= len(in.look) || !finite3(target) || !finite(weight) {
-		return
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if chain >= 0 && chain < len(in.look) && finite3(target) && finite(weight) {
+		in.look[chain] = LookInput{Weight: clamp01(weight), Target: target}
 	}
-	in.look[chain] = LookInput{Weight: clamp01(weight), Target: target}
 }
 
 func (in *Instance) stepLayer(li int, dt float64) ([4]float64, bool) {

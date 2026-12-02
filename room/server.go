@@ -121,6 +121,11 @@ type Config struct {
 	// goroutine that advanced the room (the room's own, or the caller of
 	// Server.Advance with Manual set), with no room lock held.
 	OnPanic func(Panic)
+	// AOI configures optional grid-cell spatial relevancy and bandwidth
+	// budgeting per client during room snapshot replication.
+	AOI AOIConfig
+	// Rewind configures the per-room server-side hitbox rewind ring buffer.
+	Rewind RewindConfig
 }
 
 // Panic describes a panic recovered from a room's game code: the

@@ -11,23 +11,35 @@
   if (typeof window === "undefined" || window.__gosx_scene3d_command_bridge) return;
   var revision = 0;
   var selector = 'script[type="application/json"][data-gosx-scene-commands]';
-  var poseFields = ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "scaleX", "scaleY", "scaleZ", "animation", "animationTime", "animationLoop"];
-  var poseTransformFields = ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "scaleX", "scaleY", "scaleZ"];
-  var motionPrevFields = ["prevX", "prevY", "prevZ", "prevRotationX", "prevRotationY", "prevRotationZ", "prevScaleX", "prevScaleY", "prevScaleZ"];
-  var motionNextFields = ["nextX", "nextY", "nextZ", "nextRotationX", "nextRotationY", "nextRotationZ", "nextScaleX", "nextScaleY", "nextScaleZ"];
-  var utf8FatalDecoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { fatal: true }) : null;
+  var poseTransformFields = "x y z rotationX rotationY rotationZ scaleX scaleY scaleZ".split(" ");
+  var poseFields = poseTransformFields.concat(["animation", "animationTime", "animationLoop"]);
+  var prefixFields = (prefix: string) => poseTransformFields.map(f => prefix + f[0].toUpperCase() + f.slice(1));
+  var motionPrevFields = prefixFields("prev");
+  var motionNextFields = prefixFields("next");
+  var utf8FatalDecoder: any;
+  var utf8 = () => utf8FatalDecoder ||= new TextDecoder("utf-8", { fatal: true });
   var poseQueues = new Map();
   const commandQueues = new WeakMap<object, Promise<any>>();
+  var isFn = (v: any) => typeof v === "function";
+  var errT = (m: string): never => { throw new TypeError(m); };
+  var errR = (m: string): never => { throw new RangeError(m); };
+  var abortErr = () => new DOMException("Scene3D canceled", "AbortError");
+  var magic = (b: Uint8Array, v: number) => b[0] === 71 && b[1] === 83 && b[2] === 80 && b[3] === v;
+  var addUnique = (s: Set<any>, v: string, w: string) => { if (s.has(v)) errT("duplicate " + w); s.add(v); };
+  var toBytes = (input: any, kind: string): Uint8Array => {
+    var b = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+    return b instanceof Uint8Array ? b : errT(kind + " must be ArrayBuffer/Uint8Array");
+  };
+  var readFields = (fields: string[], obj: any, fn: () => number) => {
+    for (var q = 0; q < 9; q++) obj[fields[q]] = fn();
+  };
 
-  function key(target, options) {
-    if (options && typeof options.engineID === "string" && options.engineID.trim()) return options.engineID.trim();
-    if (typeof target === "string" && target.trim()) return target.trim();
-    if (target && typeof target.id === "string" && target.id.trim()) return target.id.trim();
-    return "";
+  function key(t, o) {
+    return (typeof o?.engineID === "string" && o.engineID.trim()) || (typeof t === "string" ? t.trim() : typeof t?.id === "string" && t.id.trim() || "");
   }
 
   function ready(handle) {
-    return Boolean(handle && handle.__gosxScene3DCommandReady === true && typeof handle.applyCommands === "function");
+    return Boolean(handle && handle.__gosxScene3DCommandReady === true && isFn(handle.applyCommands));
   }
 
   // GSP2, GSP3 and GSP5 share strict framing, IDs and scalar validation. Format
@@ -37,18 +49,17 @@
   // lists only the instances that changed.
   function decodeInstanceFrame(input: any, motion: boolean) {
     var kind = "Scene3D " + (motion ? "motion" : "pose");
-    var bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
-    if (!(bytes instanceof Uint8Array)) throw new TypeError(kind + " frame must be an ArrayBuffer or Uint8Array");
+    var bytes = toBytes(input, kind);
     var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var decoder = utf8FatalDecoder || new TextDecoder("utf-8", { fatal: true });
+    var decoder = utf8();
     var offset = 0;
     function need(size: number) {
-      if (size > view.byteLength - offset) throw new RangeError("truncated " + kind + " frame");
+      if (size > view.byteLength - offset) errR("truncated data");
     }
     function u16() { need(2); var value = view.getUint16(offset, true); offset += 2; return value; }
     function id() {
       var length = u16();
-      if (!length) throw new TypeError("empty " + kind + " ID");
+      if (!length) errT("empty ID");
       need(length);
       var value = decoder.decode(bytes.subarray(offset, offset + length));
       offset += length;
@@ -58,14 +69,14 @@
       need(4);
       var value = view.getFloat32(offset, true);
       offset += 4;
-      if (!Number.isFinite(value)) throw new TypeError("non-finite " + kind + " value");
+      if (!Number.isFinite(value)) errT("non-finite value");
       return value;
     }
     need(6);
     var version = view.getUint8(3);
     var partial = motion && version === 53;
-    if (view.getUint8(0) !== 71 || view.getUint8(1) !== 83 || view.getUint8(2) !== 80 || (version !== (motion ? 51 : 50) && !partial)) {
-      throw new TypeError("unsupported " + kind + " frame version");
+    if (!(magic(bytes, motion ? 51 : 50) || partial)) {
+      errT("unsupported " + kind + " version");
     }
     offset = 4;
     var clipCount = u16();
@@ -73,8 +84,7 @@
     var clipIDs = new Set();
     for (var c = 0; c < clipCount; c++) {
       var clip = id();
-      if (clipIDs.has(clip)) throw new TypeError("duplicate Scene3D animation clip");
-      clipIDs.add(clip);
+      addUnique(clipIDs, clip, "clip");
       clips.push(clip);
     }
     var count = u16();
@@ -82,11 +92,10 @@
     var batchIDs = new Set();
     for (var i = 0; i < count; i++) {
       var batchID = id();
-      if (batchIDs.has(batchID)) throw new TypeError("duplicate " + kind + " batch ID");
-      batchIDs.add(batchID);
+      addUnique(batchIDs, batchID, kind + " batch ID");
       var batchSize = partial ? u16() : 0;
       var instanceCount = u16();
-      if (partial && instanceCount > batchSize) throw new RangeError("Scene3D partial motion frame lists more instances than its batch holds");
+      if (partial && instanceCount > batchSize) errR("more instances than batch");
       var instances = [];
       var instanceIDs = new Set();
       var lastSlot = -1;
@@ -94,62 +103,62 @@
         var instance: any;
         if (partial) {
           var slot = u16();
-          if (slot <= lastSlot) throw new RangeError("Scene3D partial motion frame slots must ascend strictly");
-          if (slot >= batchSize) throw new RangeError("Scene3D partial motion frame slot is outside its batch");
+          if (slot <= lastSlot) errR("slots must ascend strictly");
+          if (slot >= batchSize) errR("slot outside its batch");
           lastSlot = slot;
           instance = { slot: slot };
         } else {
           var instanceID = id();
-          if (instanceIDs.has(instanceID)) throw new TypeError("duplicate " + kind + " instance ID");
-          instanceIDs.add(instanceID);
+          addUnique(instanceIDs, instanceID, kind + " instance ID");
           instance = { id: instanceID };
         }
         if (motion) {
-          for (var pf = 0; pf < 9; pf++) instance[motionPrevFields[pf]] = number();
+          readFields(motionPrevFields, instance, number);
           instance.tPrev = number();
-          for (var nf = 0; nf < 9; nf++) instance[motionNextFields[nf]] = number();
+          readFields(motionNextFields, instance, number);
           instance.tNext = number();
-          if (!(instance.tNext > instance.tPrev)) throw new RangeError("Scene3D motion frame requires tNext after tPrev");
+          if (!(instance.tNext > instance.tPrev)) errR("requires tNext after tPrev");
         } else {
-          for (var pf = 0; pf < 9; pf++) instance[poseTransformFields[pf]] = number();
+          readFields(poseTransformFields, instance, number);
           instance.animationTime = number();
-          if (instance.animationTime < 0) throw new TypeError("negative Scene3D animation time");
+          if (instance.animationTime < 0) errT("negative anim time");
         }
         var clipIndex = u16();
-        if (clipIndex >= clips.length) throw new RangeError("unknown Scene3D animation clip index");
+        if (clipIndex >= clips.length) errR("unknown clip");
         instance.animation = clips[clipIndex];
         if (motion) instance.clipStartTime = number();
         need(1);
         var loop = view.getUint8(offset++);
-        if (loop > 1) throw new TypeError("invalid Scene3D animation loop flag");
+        if (loop > 1) errT("invalid loop");
         instance.animationLoop = loop === 1;
         if (motion) instance.playbackRate = number();
         instances.push(instance);
       }
       batches.push(partial ? { id: batchID, partial: true, size: batchSize, instances: instances } : { id: batchID, instances: instances });
     }
-    if (offset !== view.byteLength) throw new RangeError("trailing " + kind + " frame data");
+    if (offset !== view.byteLength) errR("trailing data");
     return batches;
   }
 
   function decodePoseFrame(input) { return decodeInstanceFrame(input, false); }
 
-  function record(target, options) {
-    if (ready(target)) return { handle: target, mount: null };
-    if (target && ready(target.__gosxScene3DHandle)) return { handle: target.__gosxScene3DHandle, mount: target };
+  function record(target, options, ring?) {
+    var ok = (h: any) => ready(h) || ring && isFn(h?.applyRingCommand);
+    if (ok(target)) return { handle: target, mount: null };
+    if (target && ok(target.__gosxScene3DHandle)) return { handle: target.__gosxScene3DHandle, mount: target };
     var id = key(target, options || {});
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var mount = id && document && typeof document.getElementById === "function" ? document.getElementById(id) : null;
-    if (mount && ready(mount.__gosxScene3DHandle)) return { handle: mount.__gosxScene3DHandle, mount: mount };
-    var engine = id && window.__gosx && window.__gosx.engines && typeof window.__gosx.engines.get === "function" ? window.__gosx.engines.get(id) : null;
-    return engine && ready(engine.handle) ? { handle: engine.handle, mount: engine.mount || mount || null } : null;
+    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var mount = id && document && isFn(document.getElementById) ? document.getElementById(id) : null;
+    if (mount && ok(mount.__gosxScene3DHandle)) return { handle: mount.__gosxScene3DHandle, mount: mount };
+    var engine = id && isFn(window.__gosx?.engines?.get) ? window.__gosx.engines.get(id) : null;
+    return engine && ok(engine.handle) ? { handle: engine.handle, mount: engine.mount || mount || null } : null;
   }
 
   function setAttr(mount, name, value) {
-    if (mount && typeof mount.setAttribute === "function") mount.setAttribute(name, String(value));
+    if (mount && isFn(mount.setAttribute)) mount.setAttribute("data-gosx-scene3d-command-" + name, String(value));
   }
 
   function aborted(opts: any) {
-    if (opts?.signal?.aborted) throw new DOMException("Scene3D operation canceled", "AbortError");
+    if (opts?.signal?.aborted) throw abortErr();
   }
 
   function apply(rec, commands, rev, opts) {
@@ -159,22 +168,21 @@
     const run = async () => {
       aborted(opts);
       const assets = window.__gosx_scene3d_assets;
-      if (!assets && commands.some((command: any) => command?.data?.props?.verticesURL && !command.data.props.vertices)) {
-        throw new Error("Scene3D geometry resolver is unavailable");
-      }
-      const referenced = commands.some(command => command?.data?.props?.verticesURL && !command.data.props.vertices);
+      const referenced = commands.some((c: any) => c?.data?.props?.verticesURL && !c.data.props.vertices);
+      if (!assets && referenced) throw new Error("resolver is unavailable");
       const resolved = assets && referenced ? await assets.resolveCommands(commands) : commands;
       aborted(opts);
-      if (rec.mount && !ready(rec.mount.__gosxScene3DHandle)) throw new Error("Scene3D mount disposed");
-      if (rec.mount && rec.mount.__gosxScene3DHandle !== rec.handle) throw new Error("Scene3D mount replaced");
-      setAttr(rec.mount, "data-gosx-scene3d-command-revision", rev);
+      if (rec.mount && !ready(rec.mount.__gosxScene3DHandle)) throw new Error("mount disposed");
+      if (rec.mount && rec.mount.__gosxScene3DHandle !== rec.handle) throw new Error("mount replaced");
+      setAttr(rec.mount, "revision", rev);
       await rec.handle.applyCommands(resolved);
-      setAttr(rec.mount, "data-gosx-scene3d-command-applied-revision", rev);
+      setAttr(rec.mount, "applied-revision", rev);
       return { revision: rev, applied: true };
     };
     const operation = previous ? previous.catch(() => {}).then(run) : run();
     commandQueues.set(rec.handle, operation);
-    operation.then(() => { if (commandQueues.get(rec.handle) === operation) commandQueues.delete(rec.handle); }, () => { if (commandQueues.get(rec.handle) === operation) commandQueues.delete(rec.handle); });
+    const done = () => { if (commandQueues.get(rec.handle) === operation) commandQueues.delete(rec.handle); };
+    operation.then(done, done);
     return operation;
   }
 
@@ -193,10 +201,11 @@
         opts.signal?.removeEventListener("abort", cancel);
         handler(value);
       };
-      const cancel = () => finish(reject, new DOMException("Scene3D operation canceled", "AbortError"));
+      const notReady = (why?: string) => new Error("Scene3D " + format + " target did not become ready" + (id ? ": " + id : "") + (why ? " (" + why + ")" : ""));
+      const cancel = () => finish(reject, abortErr());
       const retry = (why: string) => {
         if (settled) return;
-        if (Date.now() >= deadline) return finish(reject, new Error("Scene3D " + format + " target did not become ready" + (id ? ": " + id : "") + " (" + why + ")"));
+        if (Date.now() >= deadline) return finish(reject, notReady(why));
         timer = setTimeout(poll, 16);
       };
       opts.signal?.addEventListener("abort", cancel, { once: true });
@@ -205,14 +214,14 @@
         var rec = record(target, opts);
         const mount = typeof target === "object" && target ? target : (id ? document.getElementById(id) : null);
         if (mount?.getAttribute?.("data-gosx-scene3d-renderer") === "unsupported" || mount?.querySelector?.("[data-gosx-engine-unsupported]")) {
-          return finish(reject, new Error("Scene3D renderer is unavailable"));
+          return finish(reject, new Error("renderer unavailable"));
         }
         if (rec) {
           try { return apply(rec, value => finish(resolve, value), error => finish(reject, error), retry); }
           catch (error) { return finish(reject, error); }
         }
         if (!id) return finish(reject, new Error("Scene3D " + format + " target is not ready and has no stable id"));
-        if (Date.now() >= deadline) return finish(reject, new Error("Scene3D " + format + " target did not become ready: " + id));
+        if (Date.now() >= deadline) return finish(reject, notReady());
         timer = setTimeout(poll, 16);
       }
       poll();
@@ -221,7 +230,7 @@
 
   function getCamera(target: any) {
     const rec = record(target, {});
-    return rec && typeof rec.handle.getCamera === "function" ? rec.handle.getCamera() : null;
+    return rec && isFn(rec.handle.getCamera) ? rec.handle.getCamera() : null;
   }
 
   // oceanWater makes (once) and returns the Float64Array a host reads the drawn water's frame from (Scene3D.OceanWater); sink, when given, is
@@ -238,37 +247,20 @@
     return waitForCommandMount(target, { timeoutMS: 0, ...opts }, "readiness", (_rec, resolve) => resolve(true));
   }
 
-  function setCamera(target: any, camera: any, opts: any = {}) {
-    return waitForCommandMount(target, opts, "camera", (rec, resolve, reject) => {
+  function mountSetter(format: string, method: string) {
+    return (target: any, value: any, opts: any = {}) => waitForCommandMount(target, opts, format, (rec, resolve, reject) => {
       aborted(opts);
-      if (typeof rec.handle.setCamera !== "function") return reject(new Error("Scene3D camera is unavailable"));
-      rec.handle.setCamera(camera);
+      if (!isFn(rec.handle[method])) return reject(new Error(format + " unavailable"));
+      rec.handle[method](value);
       resolve(true);
     });
   }
-
-  // setOrbit moves the orbit target and limits of a mounted scene without moving
-  // the camera. orbit is {target?, minDistance?, maxDistance?, pitchLimit?}.
-  function setOrbit(target: any, orbit: any, opts: any = {}) {
-    return waitForCommandMount(target, opts, "orbit", (rec, resolve, reject) => {
-      aborted(opts);
-      if (typeof rec.handle.setOrbit !== "function") return reject(new Error("Scene3D orbit is unavailable"));
-      rec.handle.setOrbit(orbit);
-      resolve(true);
-    });
-  }
-
-  function setAnimationClock(target: any, clock: any, opts: any = {}) {
-    return waitForCommandMount(target, opts, "animation clock", (rec, resolve, reject) => {
-      aborted(opts);
-      if (typeof rec.handle.setAnimationClock !== "function") return reject(new Error("Scene3D animation clock is unavailable"));
-      rec.handle.setAnimationClock(clock);
-      resolve(true);
-    });
-  }
+  var setCamera = mountSetter("camera", "setCamera");
+  var setOrbit = mountSetter("orbit", "setOrbit");
+  var setAnimationClock = mountSetter("animation clock", "setAnimationClock");
 
   function dispatchCommands(target, commands, options) {
-    if (!Array.isArray(commands)) return Promise.reject(new TypeError("Scene3D commands must be an array"));
+    if (!Array.isArray(commands)) return Promise.reject(new TypeError("commands must be array"));
     var opts = options || {};
     var rev = ++revision;
     return waitForCommandMount(target, opts, "command", function(rec, resolve, reject) {
@@ -277,16 +269,14 @@
   }
 
   function live(target: any, eventName: any, data: any, options: any) {
-    if (typeof eventName !== "string" || !eventName.trim()) return Promise.reject(new TypeError("Scene3D Live event name is required"));
+    if (typeof eventName !== "string" || !eventName.trim()) return Promise.reject(new TypeError("live event name required"));
     var opts = options || {};
     return waitForCommandMount(target, opts, "live event", function(rec, resolve, reject) {
       aborted(opts);
-      if (typeof rec.handle.applyLive !== "function") return reject(new Error("Scene3D Live events are unavailable"));
+      if (!isFn(rec.handle.applyLive)) return reject(new Error("live events unavailable"));
       return Promise.resolve(rec.handle.applyLive(eventName, data)).then(resolve, reject);
     });
   }
-
-  const sceneAPI = window.__gosx_scene3d_api || (window.__gosx_scene3d_api = {});
 
   // One adapter per handle, shared by optional presentation features. Lower
   // orders run first, regardless of the order in which chunks were loaded.
@@ -324,29 +314,29 @@
       commandHooks.set(handle, rec);
     }
     rec.hooks.set(name, { order, beforeCommands, dispose });
-    rec.ordered = Array.from(rec.hooks.values()).sort((a: any, b: any) => a.order - b.order);
+    rec.ordered = [...rec.hooks.values()].sort((a: any, b: any) => a.order - b.order);
     return rec.apply;
   }
-  sceneAPI.addCommandHook = addCommandHook;
+  (window.__gosx_scene3d_api ||= {}).addCommandHook = addCommandHook;
 
   async function playPresentation(target: any, plan: any, opts: any, kind: string, method: string, datasetKey: string) {
     opts ||= {};
     const rec = record(target, opts) || await waitForCommandMount(target, opts, kind, (rec, resolve) => resolve(rec));
-    if (!rec.mount && typeof rec.handle[method] === "function") return Promise.resolve().then(() => rec.handle[method](plan));
-    const mount = rec.mount || Array.from(document.querySelectorAll('[data-gosx-scene3d-command-ready]')).find(function() { return arguments[0].__gosxScene3DHandle === rec.handle; });
-    if (!mount) throw new Error("Scene3D " + kind + " mount is unavailable");
-    const api = await sceneAPI.loadPresentation(kind, datasetKey);
+    if (!rec.mount && isFn(rec.handle[method])) return Promise.resolve().then(() => rec.handle[method](plan));
+    const mount = rec.mount || Array.from(document.querySelectorAll('[data-gosx-scene3d-command-ready]')).find((el: any) => el.__gosxScene3DHandle === rec.handle);
+    if (!mount) throw new Error(kind + " mount unavailable");
+    const api = await (window.__gosx_scene3d_api ||= {}).loadPresentation(kind, datasetKey);
     if (api.load) await api.load();
     return api.attach(plan, mount, rec.handle, () => mount.__gosxScene3DHandle === rec.handle);
   }
 
-  function playTimeline(...args: any[]) {
-    return playPresentation(args[0], args[1], args[2], "timeline", "playTimeline", "gosxScene3dTimelineUrl");
-  }
+  var pres = (k: string, m: string, d: string) => (t: any, p: any, o: any) => playPresentation(t, p, o, k, m, d);
+  var playTimeline = pres("timeline", "playTimeline", "gosxScene3dTimelineUrl");
+  var burstParticles = pres("particle-burst", "burstParticles", "gosxScene3dParticleBurstUrl");
 
-  function burstParticles(...args: any[]) {
-    return playPresentation(args[0], args[1], args[2], "particle-burst", "burstParticles", "gosxScene3dParticleBurstUrl");
-  }
+  var tag = (m: boolean) => m ? "motion" : "pose";
+  var noId = (kind: string) => Promise.reject(new Error("Scene3D " + kind + " frame target has no stable id"));
+  var noSupport = (kind: string) => new Error(kind + " frames unsupported");
 
   function dispatchPoseFrame(target, frame, options) {
     var opts = options || {};
@@ -360,111 +350,145 @@
         return Promise.reject(error);
       }
     }
+    return enqueueFrame(poseQueues, false, target, frame, opts);
+  }
+
+  function enqueueFrame(queues: Map<any, any>, motion: boolean, target: any, frame: any, opts: any) {
     var queueKey = key(target, opts) || target;
-    if (!queueKey) return Promise.reject(new Error("Scene3D pose frame target has no stable id"));
+    if (!queueKey) return noId(tag(motion));
     return new Promise(function(resolve, reject) {
-      var queue = poseQueues.get(queueKey);
-      if (!queue) {
-        queue = { running: false, pending: null, stats: null, sequence: 0, progressed: 0, waitingForCommands: false };
-        poseQueues.set(queueKey, queue);
+      var queue = queues.get(queueKey);
+      if (!queue) queues.set(queueKey, queue = { running: false, pending: null, ahead: [], stats: null, sequence: 0, progressed: 0, waitingForCommands: false });
+      var partial = motion && isPartialMotionFrame(frame), decoded: any = null;
+      if (motion && queue.pending && (partial || queue.pending.partial)) {
+        var folded: any = null;
+        if (partial && queue.pending.partial) {
+          try { folded = mergePartialMotionBatches(queue.pending.decoded || decodeMotionFrame(queue.pending.frame), decodeMotionFrame(frame)); } catch { folded = null; }
+        }
+        if (folded) decoded = folded;
+        else { queue.ahead.push(queue.pending); queue.pending = null; }
       }
       if (queue.pending) {
-        var older = queue.pending.opts.beforeCommands;
-        var newer = opts.beforeCommands;
-        var oldMembership = null;
-        if (Array.isArray(older)) for (var i = older.length - 1; i >= 0; i--) {
-          if (older[i] && older[i].kind === 11) { oldMembership = older[i]; break; }
-        }
-        var hasNewMembership = Array.isArray(newer) && newer.some(function(command) { return command && command.kind === 11; });
-        if (oldMembership && !hasNewMembership) {
-          opts = Object.assign({}, opts, { beforeCommands: [oldMembership].concat(Array.isArray(newer) ? newer : []) });
-        }
-        poseStats(queue.pending.target, queue.pending.opts).superseded++;
+        opts = carryBeforeMembership(queue.pending.opts.beforeCommands, opts);
+        frameStats(queue.pending.target, queue.pending.opts, motion).superseded++;
         queue.pending.resolve({ applied: false, binary: false, superseded: true });
       }
-      queue.pending = { target: target, frame: frame, opts: opts, resolve: resolve, reject: reject, sequence: ++queue.sequence };
-      // Membership commands retain their transaction ordering. While their
-      // assets are pending, a mounted renderer may synchronously advance only
-      // compatible committed identities; keep the latest job for final replay.
-      if (queue.waitingForCommands) {
+      queue.pending = motion
+        ? { target, frame, opts, resolve, reject, partial, decoded }
+        : { target, frame, opts, resolve, reject, sequence: ++queue.sequence };
+      if (!motion && queue.waitingForCommands) {
         var rec = record(target, opts);
-        if (rec && typeof rec.handle.applyPendingPoseFrame === "function") {
+        if (rec && isFn(rec.handle.applyPendingPoseFrame)) {
           try {
             var progress = rec.handle.applyPendingPoseFrame(decodePoseFrame(frame));
-            if (progress && progress.applied === true && progress.binary === true) queue.progressed = queue.pending.sequence;
-          } catch (_error) { /* The queued transaction remains authoritative. */ }
+            if (progress?.applied === true && progress.binary === true) queue.progressed = queue.pending.sequence;
+          } catch {}
         }
       }
-      if (!queue.running) runPoseQueue(queueKey, queue);
+      if (!queue.running) runFrameQueue(queues, queueKey, queue, motion);
     });
+  }
+
+  function carryBeforeMembership(older: any, opts: any) {
+    var newer = opts.beforeCommands, oldMembership: any = null;
+    if (Array.isArray(older)) for (var i = older.length - 1; i >= 0; i--) if (older[i]?.kind === 11) { oldMembership = older[i]; break; }
+    if (oldMembership && !(Array.isArray(newer) && newer.some((c: any) => c?.kind === 11))) {
+      return { ...opts, beforeCommands: [oldMembership, ...(Array.isArray(newer) ? newer : [])] };
+    }
+    return opts;
+  }
+
+  function emitFrameError(stats: any, target: any, opts: any, eventName: string, error: any) {
+    stats.errors++;
+    stats.lastError = String(error?.message || error);
+    var rec = record(target, opts), eventTarget = rec?.mount || window;
+    if (typeof CustomEvent === "function" && isFn(eventTarget?.dispatchEvent)) {
+      try { eventTarget.dispatchEvent(new CustomEvent(eventName, { detail: { reason: stats.lastError } })); } catch {}
+    }
+  }
+
+  function fallbackToJSON(target: any, opts: any, error: any) {
+    if (!Array.isArray(opts.fallbackCommands)) throw error;
+    return dispatchCommands(target, opts.fallbackCommands, opts).then((result: any) => (
+      { applied: true, binary: false, fallbackReason: String(error?.message || error), commandResult: result }
+    ));
+  }
+
+  function newStats(kind?: number) {
+    var s: any = { accepted: 0, errors: 0, lastError: "", rejected: Object.create(null) };
+    if (kind) s.superseded = 0;
+    if (kind && kind > 1) s.plannerCallsSkipped = s.fallback = 0;
+    return s;
+  }
+
+  function ensureStats(holder: any, prop: string, pose?: number) {
+    return (holder[prop] ||= newStats(pose));
+  }
+
+  function frameReject(stats: any, kind: string, reason: string, extra?: string) {
+    stats.rejected[reason] = (stats.rejected[reason] || 0) + 1;
+    throw new Error("Scene3D " + kind + " frame rejected: " + reason + (extra || ""));
   }
 
   function frameStats(target: any, opts: any, motion: boolean) {
     const queue = (motion ? motionQueues : poseQueues).get(key(target, opts) || target);
     const rec = record(target, opts), property = "__gosx" + (motion ? "Motion" : "Pose") + "FrameStats";
     if (rec && rec.handle[property]) return rec.handle[property];
-    const stats = queue && queue.stats || { accepted: 0, superseded: 0, errors: 0, lastError: "", rejected: Object.create(null) };
-    if (!motion && !queue?.stats) Object.assign(stats, { plannerCallsSkipped: 0, fallback: 0 });
+    const stats = queue?.stats || newStats(motion ? 1 : 2);
     if (queue) queue.stats = stats;
     if (rec) rec.handle[property] = stats;
     return stats;
   }
 
-  function poseStats(target, opts) { return frameStats(target, opts, false); }
-
-  function runPoseQueue(queueKey, queue) {
-    var job = queue.pending;
-    if (!job) { queue.running = false; poseQueues.delete(queueKey); return; }
-    queue.pending = null;
+  function runFrameQueue(queues: Map<any, any>, queueKey: any, queue: any, motion: boolean) {
+    var job = queue.ahead?.length ? queue.ahead.shift() : queue.pending;
+    if (!job) { queue.running = false; queues.delete(queueKey); return; }
+    if (job === queue.pending) queue.pending = null;
     queue.running = true;
-    var operation;
+    var operation: any;
     try {
-      queue.waitingForCommands = Array.isArray(job.opts.beforeCommands);
-      operation = queue.waitingForCommands
-        ? dispatchCommands(job.target, job.opts.beforeCommands, job.opts).then(function() {
+      var hasBefore = Array.isArray(job.opts.beforeCommands);
+      if (!motion) queue.waitingForCommands = hasBefore;
+      var runNow = () => {
+        if (!motion) {
           queue.waitingForCommands = false;
-          // A newer compatible pose already reached the committed wrappers.
-          // Replaying this captured frame would roll them back after loading.
-          return queue.progressed > job.sequence
-            ? { applied: false, binary: true, superseded: true }
-            : dispatchPoseFrameNow(job.target, job.frame, job.opts);
-        })
-        : dispatchPoseFrameNow(job.target, job.frame, job.opts);
+          if (queue.progressed > job.sequence) return { applied: false, binary: true, superseded: true };
+          return dispatchFrameNow(job.target, job.frame, job.opts, false);
+        }
+        return dispatchFrameNow(job.target, job.frame, job.opts, true, job.decoded);
+      };
+      operation = hasBefore ? dispatchCommands(job.target, job.opts.beforeCommands, job.opts).then(runNow) : runNow();
     } catch (error) {
       operation = Promise.reject(error);
     }
-    Promise.resolve(operation).then(function(result) {
-      if (result && result.applied && result.binary === false) poseStats(job.target, job.opts).fallback++;
-      job.resolve(result);
-      runPoseQueue(queueKey, queue);
-    }, function(error) {
-      var stats = poseStats(job.target, job.opts);
-      stats.errors++;
-      stats.lastError = String(error && error.message || error);
-      var rec = record(job.target, job.opts);
-      var eventTarget = rec && rec.mount || window;
-      if (typeof CustomEvent === "function" && eventTarget && typeof eventTarget.dispatchEvent === "function") {
-        try { eventTarget.dispatchEvent(new CustomEvent("gosx:scene3d:pose-frame-error", { detail: { reason: stats.lastError } })); } catch (_error) {}
+    Promise.resolve(operation).then(function(result: any) {
+      if (result?.applied && result?.binary === false) {
+        var st = frameStats(job.target, job.opts, motion);
+        st.fallback = (st.fallback || 0) + 1;
       }
-      queue.waitingForCommands = false;
+      job.resolve(result);
+      runFrameQueue(queues, queueKey, queue, motion);
+    }, function(error: any) {
+      emitFrameError(frameStats(job.target, job.opts, motion), job.target, job.opts, "gosx:scene3d:" + tag(motion) + "-frame-error", error);
+      if (!motion) queue.waitingForCommands = false;
       job.reject(error);
-      runPoseQueue(queueKey, queue);
+      runFrameQueue(queues, queueKey, queue, motion);
     });
   }
 
-  function dispatchPoseFrameNow(target, frame, opts) {
-    function fallback(error) {
-      if (!Array.isArray(opts.fallbackCommands)) throw error;
-      return dispatchCommands(target, opts.fallbackCommands, opts).then(function(result) {
-        return { applied: true, binary: false, fallbackReason: String(error && error.message || error), commandResult: result };
-      });
-    }
-    var batches;
-    try { batches = decodePoseFrame(frame); } catch (error) { return Promise.resolve().then(function() { return fallback(error); }); }
-    return waitForCommandMount(target, opts, "pose frame", function(rec, resolve, reject) {
-      poseStats(target, opts);
-      if (typeof rec.handle.applyPoseFrame !== "function") return reject(new Error("Scene3D pose frames are unsupported by this mount"));
-      return Promise.resolve().then(function() { return rec.handle.applyPoseFrame(batches); }).then(resolve, reject);
+  function dispatchFrameNow(target: any, frame: any, opts: any, motion: boolean, decoded?: any): Promise<any> {
+    var kind = tag(motion);
+    var fallback = (error: any) => motion && opts.fallbackPoseFrame
+      ? dispatchFrameNow(target, opts.fallbackPoseFrame, opts, false)
+      : fallbackToJSON(target, opts, error);
+    var batches: any;
+    try { batches = decoded || decodeInstanceFrame(frame, motion); } catch (error) { return Promise.resolve().then(() => fallback(error)); }
+    return waitForCommandMount(target, opts, kind + " frame", function(rec, resolve, reject, retry) {
+      frameStats(target, opts, motion);
+      var fn = rec.handle[motion ? "applyMotionFrame" : "applyPoseFrame"];
+      if (!isFn(fn)) return reject(noSupport(kind));
+      return Promise.resolve().then(() => fn.call(rec.handle, batches))
+        .then((result: any) => motion && result?.pending === true ? retry("still hydrating") : resolve(result), reject);
     }).catch(fallback);
   }
 
@@ -494,27 +518,28 @@
       seenBatches.add(batch.id);
       const batchIndex = mounted.findIndex(function(candidate: any) { return candidate.id === batch.id; });
       const current = mounted[batchIndex];
+      const drop = () => (held.batches.delete(current), null);
       if (!current || !Array.isArray(current.instances) || current.instances.length !== batch.instances.length) return false;
-      if (!current.instances.length) { held.batches.delete(current); return null; }
+      if (!current.instances.length) return drop();
       // Parented/paletted declarations keep the established path. In
       // particular, a group/ParentNode's world affine matrix is never cached
       // here; the existing per-frame hierarchy owns its live composition.
-      if (current.parentNode || current.palette && current.palette.length) { held.batches.delete(current); return null; }
+      if (current.parentNode || current.palette && current.palette.length) return drop();
       for (let index = 0; index < current.instances.length; index++) {
         if (!batch.instances[index] || current.instances[index].id !== batch.instances[index].id) return false;
-        if (current.instances[index].parentMatrix) { held.batches.delete(current); return null; }
+        if (current.instances[index].parentMatrix) return drop();
       }
-      const seedBatch = Object.assign({}, current, { instances: [current.instances[0]] });
+      const seedBatch = { ...current, instances: [current.instances[0]] };
       const seed = sceneInstancedGLBMeshToModels(seedBatch, batchIndex)[0];
       const template = seed && sceneInstancedGLBHydrationTemplates.get(seed);
-      if (!template || seed.fit) { held.batches.delete(current); return null; }
+      if (!template || seed.fit) return drop();
+      const stale = (m: any) => !m || m.template !== template || m.scope !== scope || m.staged !== records.rigidInstances.get(m.key);
       let entries: any[] = held.batches.get(current);
       if (!entries) {
         entries = [];
         for (const instance of current.instances) {
-          const id = current.id + "/" + instance.id;
-          const membership = memberships.get(id);
-          if (!membership || membership.template !== template || membership.scope !== scope || membership.staged !== records.rigidInstances.get(membership.key)) return false;
+          const membership = memberships.get(current.id + "/" + instance.id);
+          if (stale(membership)) return false;
           const original = membership.staged.rigidInstanceModel;
           if (!original || original.fit || sceneInstancedGLBHydrationTemplates.get(original) !== template) return false;
           // Parent/tint metadata is outside the hydration key. Let ordinary
@@ -524,21 +549,18 @@
         }
         held.batches.set(current, entries);
       }
-      if (entries.length !== current.instances.length) { held.batches.delete(current); return null; }
+      if (entries.length !== current.instances.length) return drop();
       for (let index = 0; index < entries.length; index++) {
         const entry = entries[index], membership = entry.membership, instance = current.instances[index];
-        if (memberships.get(current.id + "/" + instance.id) !== membership || membership.staged !== entry.staged || membership.key !== entry.key || template !== entry.template || membership.template !== template || membership.scope !== scope || membership.staged !== records.rigidInstances.get(membership.key)) {
+        if (memberships.get(current.id + "/" + instance.id) !== membership || membership.staged !== entry.staged || membership.key !== entry.key || template !== entry.template || stale(membership)) {
           // A valid rehydration may reuse its containers. Drop old wrappers and
           // let ordinary atomic staging validate the new committed identities.
-          held.batches.delete(current);
-          return null;
+          return drop();
         }
         if (keys.has(membership.key)) return false;
         keys.add(membership.key);
         const model = entry.models[entry.next];
-        model.x = sceneNumber(instance.x, 0); model.y = sceneNumber(instance.y, 0); model.z = sceneNumber(instance.z, 0);
-        model.rotationX = sceneNumber(instance.rotationX, 0); model.rotationY = sceneNumber(instance.rotationY, 0); model.rotationZ = sceneNumber(instance.rotationZ, 0);
-        model.scaleX = sceneNumber(instance.scaleX, 1); model.scaleY = sceneNumber(instance.scaleY, 1); model.scaleZ = sceneNumber(instance.scaleZ, 1);
+        for (let ti = 0; ti < 9; ti++) { const tf = poseTransformFields[ti]; model[tf] = sceneNumber(instance[tf], ti > 5 ? 1 : 0); }
         const pose = model._crowdPose || (model._crowdPose = {});
         pose.animation = instance.animation || ""; pose.animationTime = instance.animationTime || 0; pose.animationLoop = instance.animationLoop === true;
         const matrix = sceneModelTransformMatrix(model);
@@ -559,12 +581,16 @@
   }
 
 
-  function applyMountedPoseFrame(state, batches, updateRigidPoses, scheduleRender, handle) {
-    var stats = handle.__gosxPoseFrameStats || (handle.__gosxPoseFrameStats = { accepted: 0, plannerCallsSkipped: 0, fallback: 0, superseded: 0, errors: 0, lastError: "", rejected: Object.create(null) });
-    function reject(reason) {
-      stats.rejected[reason] = (stats.rejected[reason] || 0) + 1;
-      throw new Error("Scene3D pose frame rejected: " + reason);
+  function assertBatchOrder(current: any, batch: any, reject: (r: string) => void) {
+    if (!current || !Array.isArray(batch.instances) || current.instances.length !== batch.instances.length) reject("membership-changed");
+    for (var index = 0; index < batch.instances.length; index++) {
+      if (current.instances[index].id !== batch.instances[index].id) reject("membership-order-changed");
     }
+  }
+
+  function applyMountedPoseFrame(state, batches, updateRigidPoses, scheduleRender, handle) {
+    var stats = ensureStats(handle, "__gosxPoseFrameStats", 2);
+    var reject = (reason: string) => frameReject(stats, "pose", reason);
     if (!Array.isArray(batches)) reject("invalid-frame");
     var pending = Boolean(state._modelHydrationPromise || state._modelHydrationUncommitted);
     if (!state._hydratedModelRecords) {
@@ -597,10 +623,7 @@
           selected.push({ id: batch.id, instances: poses });
         }
       } else {
-        if (!current || current.instances.length !== batch.instances.length) reject("membership-changed");
-        for (var index = 0; index < batch.instances.length; index++) {
-          if (current.instances[index].id !== batch.instances[index].id) reject("membership-order-changed");
-        }
+        assertBatchOrder(current, batch, reject);
         targets.push(current);
       }
     }
@@ -608,34 +631,26 @@
     // Reuse one flat rollback buffer across frames. No per-instance maps,
     // patch objects, or snapshot arrays are created on the accepted path.
     var previous = handle.__gosxPosePrevious || (handle.__gosxPosePrevious = []);
-    var offset = 0;
-    for (var batchIndex = 0; batchIndex < batches.length; batchIndex++) {
-      for (var instanceIndex = 0; instanceIndex < batches[batchIndex].instances.length; instanceIndex++) {
-        var instance = targets[batchIndex].instances[instanceIndex];
-        var pose = batches[batchIndex].instances[instanceIndex];
-        for (var field of poseFields) {
-          previous[offset++] = instance[field];
-          instance[field] = pose[field];
+    var swap = (write: boolean) => {
+      for (var off = 0, b = 0; b < batches.length; b++) {
+        for (var i = 0; i < batches[b].instances.length; i++) {
+          var inst = targets[b].instances[i], p = batches[b].instances[i];
+          for (var f of poseFields) write ? (previous[off++] = inst[f], inst[f] = p[f]) : (inst[f] = previous[off++]);
         }
       }
-    }
-    previous.length = offset;
-    var retained = false;
-    try { retained = updateRigidPoses(state, null, batches); } catch (_error) { retained = false; }
-    if (!retained) {
-      offset = 0;
-      for (var batchIndex = 0; batchIndex < batches.length; batchIndex++) {
-        for (var instanceIndex = 0; instanceIndex < batches[batchIndex].instances.length; instanceIndex++) {
-          var instance = targets[batchIndex].instances[instanceIndex];
-          for (var field of poseFields) instance[field] = previous[offset++];
-        }
+      return off;
+    };
+    previous.length = swap(true);
+    try {
+      if (updateRigidPoses(state, null, batches)) {
+        stats.accepted++;
+        stats.plannerCallsSkipped++;
+        scheduleRender("pose-frame");
+        return { applied: true, binary: true };
       }
-      reject("retained-pose-unavailable");
-    }
-    stats.accepted++;
-    stats.plannerCallsSkipped++;
-    scheduleRender("pose-frame");
-    return { applied: true, binary: true };
+    } catch {}
+    swap(false);
+    reject("retained-pose-unavailable");
   }
 
   // Sampled clip frames (GSP4) pose skinned models from exact clip times. A
@@ -648,7 +663,7 @@
   // decoder, so a caller must consume it before decoding again. Strings are
   // interned by byte content, so steady-state decoding allocates nothing.
   function createClipDecoder() {
-    var textDecoder = utf8FatalDecoder || new TextDecoder("utf-8", { fatal: true });
+    var textDecoder = utf8();
     var scratch = new DataView(new ArrayBuffer(4));
     var strings: any[] = [];
     var names: string[] = [];
@@ -657,12 +672,12 @@
     var bytes: Uint8Array = new Uint8Array(0);
     var offset = 0;
     function need(size: number) {
-      if (size > bytes.length - offset) throw new RangeError("truncated Scene3D clip frame");
+      if (size > bytes.length - offset) errR("truncated data");
     }
     function u16() { need(2); var value = bytes[offset] | (bytes[offset + 1] << 8); offset += 2; return value; }
     function text() {
       var length = u16();
-      if (!length) throw new TypeError("empty Scene3D clip frame ID");
+      if (!length) errT("empty ID");
       need(length);
       for (var i = 0; i < strings.length; i++) {
         var known = strings[i].bytes;
@@ -677,11 +692,10 @@
       return value;
     }
     return function decode(input: any) {
-      bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
-      if (!(bytes instanceof Uint8Array)) throw new TypeError("Scene3D clip frame must be an ArrayBuffer or Uint8Array");
+      bytes = toBytes(input, "Scene3D clip");
       offset = 0;
       need(6);
-      if (bytes[0] !== 71 || bytes[1] !== 83 || bytes[2] !== 80 || bytes[3] !== 52) throw new TypeError("unsupported Scene3D clip frame version");
+      if (!magic(bytes, 52)) errT("unsupported clip version");
       offset = 4;
       var nameCount = u16();
       for (var n = 0; n < nameCount; n++) names[n] = text();
@@ -690,11 +704,11 @@
         var model = models[i] || (models[i] = { id: "", layers: [] });
         var pool = pools[i] || (pools[i] = []);
         var modelID = text();
-        for (var d = 0; d < i; d++) if (models[d].id === modelID) throw new TypeError("duplicate Scene3D clip frame model ID");
+        for (var d = 0; d < i; d++) if (models[d].id === modelID) errT("duplicate clip");
         model.id = modelID;
         need(1);
         var layerCount = bytes[offset++];
-        if (layerCount > 4) throw new RangeError("too many Scene3D clip frame layers");
+        if (layerCount > 4) errR("too many layers");
         for (var j = 0; j < layerCount; j++) {
           // One bounds check per 11-byte layer. The floats are read inline: a
           // helper that returns a double would box it into a heap number.
@@ -703,15 +717,15 @@
           var layer = pool[j] || (pool[j] = { name: "", index: 0, time: 0, weight: 0, loop: false });
           if (ref & 0x8000) { layer.index = ref & 0x7fff; layer.name = ""; }
           else if (ref < nameCount) { layer.index = 0; layer.name = names[ref]; }
-          else throw new RangeError("unknown Scene3D clip frame clip name");
+          else errR("unknown clip");
           for (var k = 0; k < 4; k++) scratch.setUint8(k, bytes[offset + 2 + k]);
           layer.time = scratch.getFloat32(0, true);
           for (var w = 0; w < 4; w++) scratch.setUint8(w, bytes[offset + 6 + w]);
           layer.weight = scratch.getFloat32(0, true);
-          if (!Number.isFinite(layer.time) || !Number.isFinite(layer.weight)) throw new TypeError("non-finite Scene3D clip frame value");
-          if (layer.time < 0 || layer.weight < 0) throw new RangeError("negative Scene3D clip frame time or weight");
+          if (!Number.isFinite(layer.time) || !Number.isFinite(layer.weight)) errT("non-finite value");
+          if (layer.time < 0 || layer.weight < 0) errR("negative value");
           var flags = bytes[offset + 10];
-          if (flags > 1) throw new TypeError("invalid Scene3D clip frame layer flags");
+          if (flags > 1) errT("invalid flags");
           layer.loop = flags === 1;
           offset += 11;
           model.layers[j] = layer;
@@ -719,7 +733,7 @@
         model.layers.length = layerCount;
       }
       models.length = count;
-      if (offset !== bytes.length) throw new RangeError("trailing Scene3D clip frame data");
+      if (offset !== bytes.length) errR("trailing data");
       return models;
     };
   }
@@ -727,48 +741,28 @@
   // decodeClipFrame decodes into fresh storage that the caller owns.
   function decodeClipFrame(input: any) { return createClipDecoder()(input); }
 
-  function clipFrameStats(target: any, opts: any) {
-    var rec = record(target, opts);
-    var stats = (rec && rec.handle.__gosxClipFrameStats) || { accepted: 0, errors: 0, lastError: "", rejected: Object.create(null) };
-    if (rec) rec.handle.__gosxClipFrameStats = stats;
-    return stats;
-  }
-
-  function clipFrameFailed(target: any, opts: any, error: any) {
-    var stats = clipFrameStats(target, opts);
-    stats.errors++;
-    stats.lastError = String(error && error.message || error);
-    var rec = record(target, opts);
-    var eventTarget = rec && rec.mount || window;
-    if (typeof CustomEvent === "function" && eventTarget && typeof eventTarget.dispatchEvent === "function") {
-      try { eventTarget.dispatchEvent(new CustomEvent("gosx:scene3d:clip-frame-error", { detail: { reason: stats.lastError } })); } catch (_error) {}
-    }
-  }
-
   function dispatchClipFrame(target: any, frame: any, options: any) {
     var opts = options || {};
-    if (!key(target, opts) && !target) return Promise.reject(new Error("Scene3D clip frame target has no stable id"));
-    // Fast path: a mounted, ready target decodes into its own reusable decoder
-    // and applies synchronously, so nothing is retained between frames.
+    if (!key(target, opts) && !target) return noId("clip");
+    var fail = (error: any) => {
+      var rec = record(target, opts);
+      emitFrameError(rec ? ensureStats(rec.handle, "__gosxClipFrameStats") : newStats(), target, opts, "gosx:scene3d:clip-frame-error", error);
+      return error;
+    };
     var rec = record(target, opts);
-    if (rec && typeof rec.handle.applyClipFrame === "function") {
+    if (rec && isFn(rec.handle.applyClipFrame)) {
       try {
-        var decode = rec.handle.__gosxClipDecoder || (rec.handle.__gosxClipDecoder = createClipDecoder());
-        return Promise.resolve(rec.handle.applyClipFrame(decode(frame)));
+        return Promise.resolve(rec.handle.applyClipFrame((rec.handle.__gosxClipDecoder ||= createClipDecoder())(frame)));
       } catch (error) {
-        clipFrameFailed(target, opts, error);
-        return Promise.reject(error);
+        return Promise.reject(fail(error));
       }
     }
     var models;
     try { models = decodeClipFrame(frame); } catch (error) { return Promise.reject(error); }
     return waitForCommandMount(target, opts, "clip frame", function(rec, resolve, reject) {
-      if (typeof rec.handle.applyClipFrame !== "function") return reject(new Error("Scene3D clip frames are unsupported by this mount"));
+      if (!isFn(rec.handle.applyClipFrame)) return reject(noSupport("clip"));
       try { resolve(rec.handle.applyClipFrame(models)); } catch (error) { reject(error); }
-    }).catch(function(error) {
-      clipFrameFailed(target, opts, error);
-      throw error;
-    });
+    }).catch((error) => { throw fail(error); });
   }
 
   var CLIP_FRAME_RESULTS = [{ applied: true, binary: true, pending: false }, { applied: true, binary: true, pending: true }];
@@ -777,14 +771,13 @@
   // (state, record, {x, y, z, rotationY}). The animation graph chunk uses it
   // to move a model to the root a frame carries.
   function applyMountedClipFrame(state: any, models: any, animationApi: any, applyPose: any, scheduleRender: any, handle: any, patchModel?: any) {
-    var stats = handle.__gosxClipFrameStats || (handle.__gosxClipFrameStats = { accepted: 0, errors: 0, lastError: "", rejected: Object.create(null) });
+    var stats = ensureStats(handle, "__gosxClipFrameStats");
     // The animation chunk loads with the first skinned model. Without it no
     // model can be sampled yet, which is the same as a renderer that is not ready.
     var result = animationApi && animationApi.applyClipFrame ? animationApi.applyClipFrame(state, models, applyPose, patchModel) : { applied: false, reason: "renderer-not-ready" };
     if (!result || result.applied !== true) {
       var reason = String(result && result.reason || "invalid-frame");
-      stats.rejected[reason] = (stats.rejected[reason] || 0) + 1;
-      throw new Error("Scene3D clip frame rejected: " + reason + (result && result.id ? " (" + result.id + ")" : ""));
+      frameReject(stats, "clip", reason, result?.id ? " (" + result.id + ")" : "");
     }
     stats.accepted++;
     if (!result.pending) scheduleRender("clip-frame");
@@ -803,7 +796,7 @@
   // @ts-ignore TS7006 -- untyped, matching this file's convention.
   function isPartialMotionFrame(frame) {
     var bytes = frame instanceof ArrayBuffer ? new Uint8Array(frame, 0, Math.min(4, frame.byteLength)) : frame;
-    return bytes instanceof Uint8Array && bytes.length >= 4 && bytes[0] === 71 && bytes[1] === 83 && bytes[2] === 80 && bytes[3] === 53;
+    return bytes instanceof Uint8Array && bytes.length >= 4 && magic(bytes, 53);
   }
 
   // mergePartialMotionBatches folds the changes of a newer partial frame over
@@ -823,133 +816,15 @@
         for (var instance of batch.instances) entry.slots.set(instance.slot, instance);
       }
     }
-    var out = [];
-    for (var entry of merged.values()) {
-      var slots = Array.from(entry.slots.keys()).sort(function(a: number, b: number) { return a - b; });
-      out.push({ id: entry.id, partial: true, size: entry.size, instances: slots.map(function(slot) { return entry.slots.get(slot); }) });
-    }
-    return out;
+    return [...merged.values()].map(e => ({
+      id: e.id, partial: true, size: e.size,
+      instances: [...e.slots.entries()].sort((a: any, b: any) => a[0] - b[0]).map((s: any) => s[1])
+    }));
   }
 
   // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
   function dispatchMotionFrame(target, frame, options) {
-    var opts = options || {};
-    var queueKey = key(target, opts) || target;
-    if (!queueKey) return Promise.reject(new Error("Scene3D motion frame target has no stable id"));
-    return new Promise(function(resolve, reject) {
-      var queue = motionQueues.get(queueKey);
-      if (!queue) {
-        queue = { running: false, pending: null, ahead: [], stats: null };
-        motionQueues.set(queueKey, queue);
-      }
-      var partial = isPartialMotionFrame(frame);
-      var decoded = null;
-      if (queue.pending && (partial || queue.pending.partial)) {
-        // Only two partial frames fold into one. A partial frame and a full
-        // frame each depend on the other being applied, so both run, in order.
-        var folded = null;
-        if (partial && queue.pending.partial) {
-          try { folded = mergePartialMotionBatches(queue.pending.decoded || decodeMotionFrame(queue.pending.frame), decodeMotionFrame(frame)); } catch (_error) { folded = null; }
-        }
-        if (folded) decoded = folded;
-        else { queue.ahead.push(queue.pending); queue.pending = null; }
-      }
-      if (queue.pending) {
-        var older = queue.pending.opts.beforeCommands;
-        var newer = opts.beforeCommands;
-        var oldMembership = null;
-        if (Array.isArray(older)) for (var i = older.length - 1; i >= 0; i--) {
-          if (older[i] && older[i].kind === 11) { oldMembership = older[i]; break; }
-        }
-        var hasNewMembership = Array.isArray(newer) && newer.some(function(command) { return command && command.kind === 11; });
-        if (oldMembership && !hasNewMembership) {
-          opts = Object.assign({}, opts, { beforeCommands: [oldMembership].concat(Array.isArray(newer) ? newer : []) });
-        }
-        motionStats(queue.pending.target, queue.pending.opts).superseded++;
-        queue.pending.resolve({ applied: false, binary: false, superseded: true });
-      }
-      queue.pending = { target: target, frame: frame, opts: opts, resolve: resolve, reject: reject, partial: partial, decoded: decoded };
-      if (!queue.running) runMotionQueue(queueKey, queue);
-    });
-  }
-
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function motionStats(target, opts) { return frameStats(target, opts, true); }
-
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function runMotionQueue(queueKey, queue) {
-    var job = queue.ahead.length ? queue.ahead.shift() : queue.pending;
-    if (!job) { queue.running = false; motionQueues.delete(queueKey); return; }
-    if (job === queue.pending) queue.pending = null;
-    queue.running = true;
-    var operation;
-    try {
-      operation = Array.isArray(job.opts.beforeCommands)
-        ? dispatchCommands(job.target, job.opts.beforeCommands, job.opts).then(function() { return dispatchMotionFrameNow(job.target, job.frame, job.opts, job.decoded); })
-        : dispatchMotionFrameNow(job.target, job.frame, job.opts, job.decoded);
-    } catch (error) {
-      operation = Promise.reject(error);
-    }
-    Promise.resolve(operation).then(function(result) {
-      if (result && typeof result === "object" && "applied" in result && "binary" in result && result.applied && result.binary === false) {
-        motionStats(job.target, job.opts).fallback = (motionStats(job.target, job.opts).fallback || 0) + 1;
-      }
-      job.resolve(result);
-      runMotionQueue(queueKey, queue);
-    }, function(error) {
-      var stats = motionStats(job.target, job.opts);
-      stats.errors++;
-      stats.lastError = String(error && error.message || error);
-      var rec = record(job.target, job.opts);
-      var eventTarget = rec && rec.mount || window;
-      if (typeof CustomEvent === "function" && eventTarget && typeof eventTarget.dispatchEvent === "function") {
-        try { eventTarget.dispatchEvent(new CustomEvent("gosx:scene3d:motion-frame-error", { detail: { reason: stats.lastError } })); } catch (_error) {}
-      }
-      job.reject(error);
-      runMotionQueue(queueKey, queue);
-    });
-  }
-
-  // dispatchMotionFrameNow falls back, in order, to
-  // options.fallbackPoseFrame (GSP2 bytes, applied through the existing
-  // pose-frame path) and then options.fallbackCommands (the JSON command
-  // path) -- so a page can adopt MotionFrame per crowd without a hard
-  // dependency on the mount already supporting it.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function dispatchMotionFrameNow(target, frame, opts, decoded) {
-    // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-    function fallbackToCommands(error) {
-      if (!Array.isArray(opts.fallbackCommands)) throw error;
-      return dispatchCommands(target, opts.fallbackCommands, opts).then(function(result) {
-        return { applied: true, binary: false, fallbackReason: String(error && error.message || error), commandResult: result };
-      });
-    }
-    // dispatchPoseFrameNow already tries opts.fallbackCommands itself (the
-    // SAME opts this function received) when the pose frame it is handed
-    // also fails, so falling back to a PoseFrame is a straight delegation:
-    // whatever it resolves or rejects with -- a direct pose success, its own
-    // command fallback, or a final rejection -- is this frame's outcome
-    // too. This is deliberately NOT wrapped to relabel fallbackReason with
-    // the MotionFrame's own failure: the pose (or command) layer's reason is
-    // the more specific, more actionable one once the frame gets that far.
-    // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-    function fallback(error) {
-      if (opts.fallbackPoseFrame) return dispatchPoseFrameNow(target, opts.fallbackPoseFrame, opts);
-      return fallbackToCommands(error);
-    }
-    // @ts-ignore TS7034 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-    var batches;
-    try { batches = decoded || decodeMotionFrame(frame); } catch (error) { return Promise.resolve().then(function() { return fallback(error); }); }
-    return waitForCommandMount(target, opts, "motion frame", function(rec, resolve, reject, retry) {
-      motionStats(target, opts);
-      if (typeof rec.handle.applyMotionFrame !== "function") return reject(new Error("Scene3D motion frames are unsupported by this mount"));
-      // A mount whose models are still hydrating reports pending. A motion
-      // frame is sent once per change, so it is held (up to the call's timeout
-      // and signal) and applied when they commit. A pose frame is staged
-      // instead: it advances the identities already declared and does not wait.
-      return Promise.resolve().then(function() { return rec.handle.applyMotionFrame(batches); })
-        .then(function(result) { return result && result.pending === true ? retry("models are still hydrating") : resolve(result); }, reject);
-    }).catch(fallback);
+    return enqueueFrame(motionQueues, true, target, frame, options || {});
   }
 
   // applyMountedMotionFrame validates EVERY batch/instance ID and order
@@ -965,12 +840,9 @@
   // changes nothing.
   // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
   function applyMountedMotionFrame(state, batches, updateRigidMotion, scheduleRender, handle) {
-    var stats = handle.__gosxMotionFrameStats || (handle.__gosxMotionFrameStats = { accepted: 0, superseded: 0, errors: 0, lastError: "", rejected: Object.create(null) });
-    // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-    function reject(reason) {
-      stats.rejected[reason] = (stats.rejected[reason] || 0) + 1;
-      throw new Error("Scene3D motion frame rejected: " + reason);
-    }
+    var stats = ensureStats(handle, "__gosxMotionFrameStats");
+    stats.superseded ??= 0;
+    var reject = (reason: string) => frameReject(stats, "motion", reason);
     if (!Array.isArray(batches)) reject("invalid-frame");
     if (state._modelHydrationPromise || !state._hydratedModelRecords) {
       // The crowd's models are loading or about to be replaced; the motion
@@ -992,36 +864,55 @@
         for (var slotted of batch.instances) slotted.id = current.instances[slotted.slot].id || ("instance-" + slotted.slot);
         continue;
       }
-      if (!current || !Array.isArray(batch.instances) || current.instances.length !== batch.instances.length) reject("membership-changed");
-      for (var index = 0; index < batch.instances.length; index++) {
-        if (current.instances[index].id !== batch.instances[index].id) reject("membership-order-changed");
-      }
+      assertBatchOrder(current, batch, reject);
     }
-    var retained = false;
-    try { retained = updateRigidMotion(state, batches); } catch (_error) { retained = false; }
-    if (!retained) reject("retained-motion-unavailable");
-    stats.accepted++;
-    scheduleRender("motion-frame");
-    return { applied: true, binary: true };
+    try {
+      if (updateRigidMotion(state, batches)) {
+        stats.accepted++;
+        scheduleRender("motion-frame");
+        return { applied: true, binary: true };
+      }
+    } catch {}
+    reject("retained-motion-unavailable");
+  }
+
+  var gu = (v: DataView, i: number) => v.getUint32(i, true);
+
+  function decodeCommandRing(s: any, fn: any, a?: number, c?: number): number {
+    var ab = s?.buffer || s, o = (a ?? s?.byteOffset) >>> 0, l = (c ?? s?.byteLength) >>> 0;
+    if (!ab || l < 64 || o + l > ab.byteLength) return -1;
+    var dv = new DataView(ab, o, l), cap = gu(dv, 8), st = gu(dv, 12), m = cap * 2,
+      sab = ab instanceof (typeof SharedArrayBuffer < "u" ? SharedArrayBuffer : Array) && !(o & 3) ? new Uint32Array(ab as any, o, 6) : null,
+      L = (x: number) => sab ? Atomics.load(sab, x) : gu(dv, x * 4),
+      h = L(4), tl = L(5), v = (h - tl + m) % m, j = 0, q: number;
+    if (!isFn(fn) || gu(dv, 0) !== 0x52585347 || gu(dv, 4) !== 1 || !cap || st < 4 || 64 + cap * st * 4 > l || h >= m || tl >= m || v > cap) return -1;
+    for (; j < v && (q = 64 + (tl % cap) * st * 4, tl = (tl + 1) % m, j++, fn(gu(dv, q), gu(dv, q + 4), gu(dv, q + 8), gu(dv, q + 12), dv, q + 16, st - 4) !== false););
+    return sab ? Atomics.store(sab, 5, tl) : dv.setUint32(20, tl, true), j;
+  }
+
+  function applyCommandRing(target: any, source: any, opts?: any): any {
+    var h: any = record(target, opts, 1)?.handle,
+      fn = opts?.onRecord || h?.applyRingCommand,
+      n = isFn(fn) ? decodeCommandRing(source, fn.bind(h), opts?.byteOffset, opts?.byteLength) : -1,
+      fb = n < 0 && (opts?.fallbackCommands || Array.isArray(source) && source);
+    return fb ? dispatchCommands(target, fb, opts) : n;
   }
 
   function applyCommandScripts(root) {
-    if (!root || typeof root.querySelectorAll !== "function" || !window.__gosx || !window.__gosx.engines) return;
-    var tags = root.querySelectorAll(selector);
-    for (var i = 0; i < tags.length; i++) {
+    if (!isFn(root?.querySelectorAll) || !window.__gosx?.engines) return;
+    for (var t of root.querySelectorAll(selector)) {
       var commands;
       try {
-        commands = JSON.parse(tags[i].textContent || "[]");
+        commands = JSON.parse(t.textContent || "[]");
       } catch (err) {
         console.warn("[gosx] scene command payload parse failed:", err);
         continue;
       }
-      if (!Array.isArray(commands) || !commands.length) continue;
-      window.__gosx.engines.forEach(function(rec) {
-        if (rec && rec.component === "GoSXScene3D" && rec.handle && typeof rec.handle.applyCommands === "function") {
-          rec.handle.applyCommands(commands);
-        }
-      });
+      if (Array.isArray(commands) && commands.length) {
+        window.__gosx.engines.forEach(function(rec: any) {
+          if (rec?.component === "GoSXScene3D" && isFn(rec.handle?.applyCommands)) rec.handle.applyCommands(commands);
+        });
+      }
     }
   }
 
@@ -1046,6 +937,8 @@
     dispatchMotionFrame: dispatchMotionFrame,
     decodeMotionFrame: decodeMotionFrame,
     applyMountedMotionFrame: applyMountedMotionFrame,
+    decodeCommandRing: decodeCommandRing,
+    applyCommandRing: applyCommandRing,
     applyCommandScripts: applyCommandScripts,
   };
 })();

@@ -56,6 +56,8 @@ func (in *Instance) PlayAction(clip string, opts ActionOptions) bool {
 
 // PlayActionID is PlayAction with a clip index from Program.ClipID.
 func (in *Instance) PlayActionID(clip int, opts ActionOptions) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if clip < 0 || clip >= len(in.prog.clips) || opts.Layer < 0 || opts.Layer >= len(in.actions) {
 		return false
 	}
@@ -84,6 +86,8 @@ func (in *Instance) PlayActionID(clip int, opts ActionOptions) bool {
 // StopAction blends a layer's action out over blendOut seconds (0 stops it
 // at once).
 func (in *Instance) StopAction(layer int, blendOut float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if layer < 0 || layer >= len(in.actions) || !in.actions[layer].active {
 		return
 	}
@@ -98,6 +102,8 @@ func (in *Instance) StopAction(layer int, blendOut float64) {
 // SetActionRate changes a playing action's playback rate (negative counts
 // as zero).
 func (in *Instance) SetActionRate(layer int, rate float64) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	if layer >= 0 && layer < len(in.actions) && finite(rate) {
 		if rate < 0 {
 			rate = 0
@@ -108,6 +114,8 @@ func (in *Instance) SetActionRate(layer int, rate float64) {
 
 // Action reports a layer's action.
 func (in *Instance) Action(layer int) ActionInfo {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
 	if layer < 0 || layer >= len(in.actions) || !in.actions[layer].active {
 		return ActionInfo{}
 	}

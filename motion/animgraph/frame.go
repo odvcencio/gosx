@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // FrameMagic opens every animation graph frame.
@@ -45,9 +46,10 @@ const FrameMagic = "GSA2"
 //	        u16 node name index (0xffff = default/all morphed nodes),
 //	        u16 weight count, weight count x f32 weight]  (flags bit 5)
 type FrameEncoder struct {
-	out   []byte
-	names []string
-	seen  map[string]struct{}
+	out    []byte
+	names  []string
+	seen   map[string]struct{}
+	locked []*Instance
 }
 
 // EncodeFrame encodes one frame with a fresh encoder.
@@ -61,6 +63,38 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 	if len(models) > math.MaxUint16 {
 		return nil, errors.New("animgraph: frame has too many models")
 	}
+	e.locked = e.locked[:0]
+	for _, in := range models {
+		if in == nil {
+			return nil, errors.New("animgraph: nil instance")
+		}
+		e.locked = append(e.locked, in)
+	}
+	// Lock distinct instances in deterministic pointer order to prevent deadlocks
+	// when concurrent encoders share overlapping model sets.
+	for i := 1; i < len(e.locked); i++ {
+		cur := e.locked[i]
+		cp := uintptr(unsafe.Pointer(cur))
+		j := i - 1
+		for j >= 0 && uintptr(unsafe.Pointer(e.locked[j])) > cp {
+			e.locked[j+1] = e.locked[j]
+			j--
+		}
+		e.locked[j+1] = cur
+	}
+	unique := 0
+	for i := 0; i < len(e.locked); i++ {
+		if unique == 0 || e.locked[i] != e.locked[unique-1] {
+			e.locked[unique] = e.locked[i]
+			e.locked[unique].mu.Lock()
+			unique++
+		}
+	}
+	defer func() {
+		for i := unique - 1; i >= 0; i-- {
+			e.locked[i].mu.Unlock()
+		}
+	}()
 	if e.seen == nil {
 		e.seen = make(map[string]struct{}, len(models))
 	} else {
@@ -69,9 +103,6 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 	e.names = e.names[:0]
 	size := 8
 	for _, in := range models {
-		if in == nil {
-			return nil, errors.New("animgraph: nil instance")
-		}
 		if in.id == "" || len(in.id) > math.MaxUint16 || !utf8.ValidString(in.id) {
 			return nil, errors.New("animgraph: instance needs a bounded nonempty UTF-8 model ID")
 		}
@@ -190,7 +221,7 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 	count := 0
 	for chain := range in.ik {
 		ik := &in.ik[chain]
-		w := in.IKWeight(chain)
+		w := in.ikWeightLocked(chain)
 		other := -1
 		if ik.BoneTarget != nil {
 			other = modelIndex(models, ik.BoneTarget)

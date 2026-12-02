@@ -6,6 +6,7 @@ package webtransport
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/quic-go/quic-go"
 )
 
 const (
@@ -936,13 +938,16 @@ type WebTransportUpgradeFunc func(w http.ResponseWriter, r *http.Request) (Trans
 
 // DialerConfig configures a Dialer.
 type DialerConfig struct {
-	Policy           FallbackPolicy
-	WebTransportDial WebTransportDialFunc
-	WebSocketDialer  *websocket.Dialer
-	FallbackURL      string
-	Headers          http.Header
-	HandshakeTimeout time.Duration
-	Session          SessionConfig
+	Policy             FallbackPolicy
+	WebTransportDial   WebTransportDialFunc
+	TLSClientConfig    *tls.Config
+	QUICConfig         *quic.Config
+	EnableWebTransport bool
+	WebSocketDialer    *websocket.Dialer
+	FallbackURL        string
+	Headers            http.Header
+	HandshakeTimeout   time.Duration
+	Session            SessionConfig
 }
 
 // Dialer establishes a Transport session, preferring WebTransport and
@@ -977,13 +982,18 @@ func (d *Dialer) Dial(ctx context.Context, endpoint string) (Transport, error) {
 		var wtErr error
 		if d.cfg.WebTransportDial != nil {
 			tr, wtErr = d.cfg.WebTransportDial(wtCtx, endpoint, d.cfg.Headers)
+		} else if d.cfg.EnableWebTransport || d.cfg.TLSClientConfig != nil {
+			tr, wtErr = DialQUICWithConfig(wtCtx, endpoint, d.cfg.Headers, d.cfg.TLSClientConfig, d.cfg.QUICConfig, d.cfg.Session)
 		} else {
 			wtErr = ErrWebTransportUnavailable
 		}
-		cancel()
 		if wtErr == nil && tr != nil {
+			// Wait: DialQUICWithConfig uses context.WithoutCancel after handshake,
+			// so calling cancel() here is safe and releases the timer immediately.
+			cancel()
 			return tr, nil
 		}
+		cancel()
 		if d.cfg.Policy == FallbackDisabled {
 			return nil, wtErr
 		}
@@ -1086,6 +1096,13 @@ func (a *Acceptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if handled && tr != nil {
 			a.enqueue(tr)
+			if r.ProtoMajor == 3 {
+				select {
+				case <-tr.Closed():
+				case <-a.closed:
+				case <-r.Context().Done():
+				}
+			}
 			return
 		}
 	}
