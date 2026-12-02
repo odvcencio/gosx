@@ -58,9 +58,18 @@ interface ElioVFXFrameInput {
   velocityFieldView?: any;
   renderPass?: any;
   colorView?: any;
+  renderTargetView?: any;
+  outputView?: any;
+  targetView?: any;
+  postTarget?: { colorView?: any };
   depthAttachmentView?: any;
+  depthTargetView?: any;
   targetFormat?: string;
+  colorFormat?: string;
+  depthFormat?: string;
   sampleCount?: number;
+  width?: number;
+  height?: number;
   timestampWrites?: Record<string, unknown>;
 }
 
@@ -515,10 +524,10 @@ interface ElioVFXLiveStepResult {
     return entry.ready === true ? (entry.pipeline || handle) : null;
   }
 
-  function createRenderPipeline(device: any, host: ElioVFXHost | undefined, label: string, wgsl: string, format: string, sampleCount: number, topology: string): any {
+  function createRenderPipeline(device: any, host: ElioVFXHost | undefined, label: string, wgsl: string, format: string, sampleCount: number, topology: string, depthFormat = ""): any {
     if (!device || typeof device.createRenderPipeline !== "function") return null;
     const module = device.createShaderModule({ label: label + "-mod", code: wgsl });
-    const desc = {
+    const desc: Record<string, unknown> = {
       label,
       layout: "auto",
       vertex: { module, entryPoint: "vs_main" },
@@ -536,6 +545,9 @@ interface ElioVFXLiveStepResult {
       primitive: { topology, cullMode: "none" },
       multisample: sampleCount > 1 ? { count: sampleCount } : undefined,
     };
+    if (depthFormat) {
+      desc.depthStencil = { format: depthFormat, depthWriteEnabled: false, depthCompare: "less-equal" };
+    }
     if (host && typeof host.create === "function") {
       return host.create(device, "render", desc);
     }
@@ -655,6 +667,7 @@ interface ElioVFXLiveStepResult {
     let pRibbonRender: any = null;
     let renderFormat = targetFormat;
     let renderSamples = sampleCount;
+    let renderDepthFormat = "";
 
     const uniformBytes = new ArrayBuffer(224);
     const uniformF32 = new Float32Array(uniformBytes);
@@ -944,33 +957,37 @@ interface ElioVFXLiveStepResult {
       return true;
     }
 
-    function ensureRenderPipelines(fmt: string, samples: number): void {
-      if (pBillboardRender && renderFormat === fmt && renderSamples === samples) return;
+    function ensureRenderPipelines(fmt: string, samples: number, depthFmt: string): void {
+      if (pBillboardRender && renderFormat === fmt && renderSamples === samples && renderDepthFormat === depthFmt) return;
       renderFormat = fmt;
       renderSamples = samples;
-      pBillboardRender = createRenderPipeline(device, host, prefix + "billboard-render", WGSL_BILLBOARD_RENDER, fmt, samples, "triangle-list");
+      renderDepthFormat = depthFmt;
+      pBillboardRender = createRenderPipeline(device, host, prefix + "billboard-render", WGSL_BILLBOARD_RENDER, fmt, samples, "triangle-list", depthFmt);
       if (ribbonSegments > 0 && ribbonBuf) {
-        pRibbonRender = createRenderPipeline(device, host, prefix + "ribbon-render", WGSL_RIBBON_RENDER, fmt, samples, "triangle-strip");
+        pRibbonRender = createRenderPipeline(device, host, prefix + "ribbon-render", WGSL_RIBBON_RENDER, fmt, samples, "triangle-strip", depthFmt);
       }
     }
 
     function render(passOrEncoder: any, frame: ElioVFXFrameInput = {}): boolean {
       if (disposed || !passOrEncoder) return false;
-      const fmt = frame.targetFormat || renderFormat;
+      const fmt = frame.targetFormat || frame.colorFormat || renderFormat;
       const samples = clampInt(frame.sampleCount, renderSamples, 1, 8);
-      ensureRenderPipelines(fmt, samples);
+      const colorView = frame.colorView || frame.renderTargetView || frame.outputView || frame.targetView || (frame.postTarget && frame.postTarget.colorView) || null;
+      const depthAttView = frame.depthAttachmentView || frame.depthTargetView || null;
+      const depthFmt = depthAttView ? (frame.depthFormat || "depth24plus") : "";
+      ensureRenderPipelines(fmt, samples, depthFmt);
       const pipeBill = resolvePipeline(host, pBillboardRender);
       if (!pipeBill) return false;
 
       let pass = frame.renderPass || (typeof passOrEncoder.draw === "function" ? passOrEncoder : null);
       let ownPass = false;
-      if (!pass && typeof passOrEncoder.beginRenderPass === "function" && frame.colorView) {
+      if (!pass && typeof passOrEncoder.beginRenderPass === "function" && colorView) {
         const rpDesc: Record<string, unknown> = {
           label: prefix + "render-pass",
-          colorAttachments: [{ view: frame.colorView, loadOp: "load", storeOp: "store" }],
+          colorAttachments: [{ view: colorView, loadOp: "load", storeOp: "store" }],
         };
-        if (frame.depthAttachmentView) {
-          rpDesc.depthStencilAttachment = { view: frame.depthAttachmentView, depthLoadOp: "load", depthStoreOp: "store" };
+        if (depthAttView) {
+          rpDesc.depthStencilAttachment = { view: depthAttView, depthLoadOp: "load", depthStoreOp: "store" };
         }
         pass = passOrEncoder.beginRenderPass(rpDesc);
         ownPass = true;
@@ -1076,6 +1093,36 @@ interface ElioVFXLiveStepResult {
     return [0, 0, 10];
   }
 
+  function computeCameraViewProj(cam: any, eye: [number, number, number], w?: number, h?: number): number[] {
+    const tgt: [number, number, number] = (cam && Array.isArray(cam.target))
+      ? [Number(cam.target[0]) || 0, Number(cam.target[1]) || 0, Number(cam.target[2]) || 0]
+      : [Number(cam && cam.targetX) || 0, Number(cam && cam.targetY) || 0, Number(cam && cam.targetZ) || 0];
+    let fx = tgt[0] - eye[0], fy = tgt[1] - eye[1], fz = tgt[2] - eye[2];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = fy * 0 - fz * 1, ry = fz * 0 - fx * 0, rz = fx * 1 - fy * 0;
+    const rl = Math.hypot(rx, ry, rz);
+    if (rl < 1e-5) { rx = 1; ry = 0; rz = 0; } else { rx /= rl; ry /= rl; rz /= rl; }
+    const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+    const tx = -(rx * eye[0] + ry * eye[1] + rz * eye[2]);
+    const ty = -(ux * eye[0] + uy * eye[1] + uz * eye[2]);
+    const tz = fx * eye[0] + fy * eye[1] + fz * eye[2];
+    const fovRad = ((Number(cam && (cam.fov ?? cam.fovDeg)) || 50) * Math.PI) / 180;
+    const aspect = (w && h && h > 0) ? w / h : 16 / 9;
+    const f = 1 / Math.tan(fovRad * 0.5);
+    const near = Number(cam && cam.near) > 0 ? Number(cam.near) : 0.1;
+    const far = Number(cam && cam.far) > near ? Number(cam.far) : 500;
+    const nf = 1 / (near - far);
+    // Column-major WebGPU perspective (z in [0, 1]) * view matrix
+    const p00 = f / aspect, p11 = f, p22 = far * nf, p32 = far * near * nf;
+    return [
+      p00 * rx, p11 * ux, -p22 * fx, -fx,
+      p00 * ry, p11 * uy, -p22 * fy, -fy,
+      p00 * rz, p11 * uz, -p22 * fz, -fz,
+      p00 * tx, p11 * ty, p22 * tz + p32, tz,
+    ];
+  }
+
   function stepAndRenderVFX(ctx: ElioVFXLiveContext): ElioVFXLiveStepResult {
     const empty: ElioVFXLiveStepResult = {
       active: false,
@@ -1104,6 +1151,7 @@ interface ElioVFXLiveStepResult {
       return empty;
     }
 
+    const resolvedColorFormat = ctx.targetFormat ?? ctx.colorFormat ?? "bgra8unorm";
     let sys = deviceSystems.get(ownerKey);
     if (!sys || sys.stats().disposed) {
       const cfg = typeof envCfg === "object" && envCfg ? envCfg : {};
@@ -1115,7 +1163,7 @@ interface ElioVFXLiveStepResult {
         clothSubsteps: ctx.clothSubsteps ?? cfg.clothSubsteps ?? 4,
         fluidAdvect: ctx.fluidAdvect ?? cfg.fluidAdvect ?? true,
         fluidGridSize: ctx.fluidGridSize ?? cfg.fluidGridSize ?? [16, 16, 16],
-        targetFormat: ctx.targetFormat ?? "bgra8unorm",
+        targetFormat: resolvedColorFormat,
         sampleCount: ctx.sampleCount ?? 1,
         host: ctx.host,
         depthView: ctx.depthView,
@@ -1126,6 +1174,11 @@ interface ElioVFXLiveStepResult {
     }
 
     const camPos = resolveCamPos(ctx.camera, ctx.cameraPos);
+    const resolvedViewProj = (ctx.viewProj && ctx.viewProj.length >= 16)
+      ? ctx.viewProj
+      : (ctx.camera ? computeCameraViewProj(ctx.camera, camPos, ctx.width, ctx.height) : undefined);
+    const resolvedColorView = ctx.colorView || ctx.renderTargetView || ctx.outputView || ctx.targetView || (ctx.postTarget && ctx.postTarget.colorView) || undefined;
+    const resolvedDepthAtt = ctx.depthAttachmentView || ctx.depthTargetView || undefined;
     const frameInput: ElioVFXFrameInput = {
       dt: ctx.dt,
       time: ctx.time,
@@ -1133,7 +1186,7 @@ interface ElioVFXLiveStepResult {
       gravity: ctx.gravity,
       restitution: ctx.restitution,
       friction: ctx.friction,
-      viewProj: ctx.viewProj,
+      viewProj: resolvedViewProj,
       invViewProj: ctx.invViewProj,
       cameraPos: camPos,
       emitterPos: ctx.emitterPos,
@@ -1147,16 +1200,23 @@ interface ElioVFXLiveStepResult {
       sdfTextureView: ctx.sdfTextureView,
       velocityFieldView: ctx.velocityFieldView,
       renderPass: ctx.renderPass,
-      colorView: ctx.colorView,
-      depthAttachmentView: ctx.depthAttachmentView,
-      targetFormat: ctx.targetFormat,
+      colorView: resolvedColorView,
+      depthAttachmentView: resolvedDepthAtt,
+      targetFormat: resolvedColorFormat,
+      colorFormat: resolvedColorFormat,
+      depthFormat: ctx.depthFormat,
       sampleCount: ctx.sampleCount,
       timestampWrites: ctx.timestampWrites,
     };
 
-    const stepped = Boolean(ctx.encoder && sys.step(ctx.encoder, frameInput));
-    const canRender = Boolean(ctx.renderPass || (ctx.encoder && ctx.colorView));
-    const rendered = canRender ? sys.render(ctx.renderPass || ctx.encoder, frameInput) : false;
+    const ownEncoder = !ctx.encoder;
+    const encoder = ctx.encoder || ctx.device.createCommandEncoder({ label: "gosx-elio-vfx-frame" });
+    const stepped = Boolean(encoder && sys.step(encoder, frameInput));
+    const canRender = Boolean(ctx.renderPass || (encoder && resolvedColorView));
+    const rendered = canRender ? sys.render(ctx.renderPass || encoder, frameInput) : false;
+    if (ownEncoder && (stepped || rendered) && ctx.device.queue && typeof ctx.device.queue.submit === "function") {
+      ctx.device.queue.submit([encoder.finish()]);
+    }
     const st = sys.stats();
     return {
       active: true,

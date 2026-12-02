@@ -79,6 +79,7 @@
     // so a driver that refuses the program just falls back to the legacy
     // gl.LINES path. Buffers exist up-front so the draw path doesn't allocate
     // per frame.
+    const glc = (k: string, d: number) => typeof gl[k] === "number" ? gl[k] : d;
     const thickLineProgram = createSceneThickLineProgram(gl);
     const result = {
       program,
@@ -117,24 +118,24 @@
       surfaceEmissiveLocation: null,
       surfaceTextureLocation: null,
       surfaceOutputLinearLocation: null,
-      floatType: typeof gl.FLOAT === "number" ? gl.FLOAT : 0x1406,
-      arrayBuffer: typeof gl.ARRAY_BUFFER === "number" ? gl.ARRAY_BUFFER : 0x8892,
-      staticDraw: typeof gl.STATIC_DRAW === "number" ? gl.STATIC_DRAW : 0x88E4,
-      dynamicDraw: typeof gl.DYNAMIC_DRAW === "number" ? gl.DYNAMIC_DRAW : 0x88E8,
-      trianglesMode: typeof gl.TRIANGLES === "number" ? gl.TRIANGLES : 0x0004,
-      colorBufferBit: typeof gl.COLOR_BUFFER_BIT === "number" ? gl.COLOR_BUFFER_BIT : 0x4000,
-      depthBufferBit: typeof gl.DEPTH_BUFFER_BIT === "number" ? gl.DEPTH_BUFFER_BIT : 0x0100,
-      linesMode: typeof gl.LINES === "number" ? gl.LINES : 0x0001,
-      texture2D: typeof gl.TEXTURE_2D === "number" ? gl.TEXTURE_2D : 0x0DE1,
-      texture0: typeof gl.TEXTURE0 === "number" ? gl.TEXTURE0 : 0x84C0,
-      rgbaFormat: typeof gl.RGBA === "number" ? gl.RGBA : 0x1908,
-      unsignedByte: typeof gl.UNSIGNED_BYTE === "number" ? gl.UNSIGNED_BYTE : 0x1401,
-      linearFilter: typeof gl.LINEAR === "number" ? gl.LINEAR : 0x2601,
-      clampToEdge: typeof gl.CLAMP_TO_EDGE === "number" ? gl.CLAMP_TO_EDGE : 0x812F,
-      textureMinFilter: typeof gl.TEXTURE_MIN_FILTER === "number" ? gl.TEXTURE_MIN_FILTER : 0x2801,
-      textureMagFilter: typeof gl.TEXTURE_MAG_FILTER === "number" ? gl.TEXTURE_MAG_FILTER : 0x2800,
-      textureWrapS: typeof gl.TEXTURE_WRAP_S === "number" ? gl.TEXTURE_WRAP_S : 0x2802,
-      textureWrapT: typeof gl.TEXTURE_WRAP_T === "number" ? gl.TEXTURE_WRAP_T : 0x2803,
+      floatType: glc("FLOAT", 0x1406),
+      arrayBuffer: glc("ARRAY_BUFFER", 0x8892),
+      staticDraw: glc("STATIC_DRAW", 0x88E4),
+      dynamicDraw: glc("DYNAMIC_DRAW", 0x88E8),
+      trianglesMode: glc("TRIANGLES", 0x0004),
+      colorBufferBit: glc("COLOR_BUFFER_BIT", 0x4000),
+      depthBufferBit: glc("DEPTH_BUFFER_BIT", 0x0100),
+      linesMode: glc("LINES", 0x0001),
+      texture2D: glc("TEXTURE_2D", 0x0DE1),
+      texture0: glc("TEXTURE0", 0x84C0),
+      rgbaFormat: glc("RGBA", 0x1908),
+      unsignedByte: glc("UNSIGNED_BYTE", 0x1401),
+      linearFilter: glc("LINEAR", 0x2601),
+      clampToEdge: glc("CLAMP_TO_EDGE", 0x812F),
+      textureMinFilter: glc("TEXTURE_MIN_FILTER", 0x2801),
+      textureMagFilter: glc("TEXTURE_MAG_FILTER", 0x2800),
+      textureWrapS: glc("TEXTURE_WRAP_S", 0x2802),
+      textureWrapT: glc("TEXTURE_WRAP_T", 0x2803),
       passCache: {
         staticOpaque: {
           key: null,
@@ -162,18 +163,19 @@
     if (typeof scenePBRWhenProgramReady === "function") scenePBRWhenProgramReady(gl, program, initializeprogram);
     else initializeprogram();
     function initializeSurface() {
-      result.surfacePositionLocation = surfaceProgram ? gl.getAttribLocation(surfaceProgram, "a_position") : -1;
-      result.surfaceUVLocation = surfaceProgram ? gl.getAttribLocation(surfaceProgram, "a_uv") : -1;
-      result.surfaceCameraLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_camera") : null;
-      result.surfaceCameraRotationLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_camera_rotation") : null;
       result.surfaceDepthRangeLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_depth_range") : null;
-      result.surfaceAspectLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_aspect") : null;
-      result.surfaceCameraModeLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_camera_mode") : null;
-      result.surfaceOrthoLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_ortho") : null;
-      result.surfaceTintLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_tint") : null;
-      result.surfaceEmissiveLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_emissive") : null;
-      result.surfaceTextureLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_texture") : null;
-      result.surfaceOutputLinearLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_outputLinear") : null;
+      if (!surfaceProgram) return;
+      result.surfacePositionLocation = gl.getAttribLocation(surfaceProgram, "a_position");
+      result.surfaceUVLocation = gl.getAttribLocation(surfaceProgram, "a_uv");
+      result.surfaceCameraLocation = gl.getUniformLocation(surfaceProgram, "u_camera");
+      result.surfaceCameraRotationLocation = gl.getUniformLocation(surfaceProgram, "u_camera_rotation");
+      result.surfaceAspectLocation = gl.getUniformLocation(surfaceProgram, "u_aspect");
+      result.surfaceCameraModeLocation = gl.getUniformLocation(surfaceProgram, "u_camera_mode");
+      result.surfaceOrthoLocation = gl.getUniformLocation(surfaceProgram, "u_ortho");
+      result.surfaceTintLocation = gl.getUniformLocation(surfaceProgram, "u_tint");
+      result.surfaceEmissiveLocation = gl.getUniformLocation(surfaceProgram, "u_emissive");
+      result.surfaceTextureLocation = gl.getUniformLocation(surfaceProgram, "u_texture");
+      result.surfaceOutputLinearLocation = gl.getUniformLocation(surfaceProgram, "u_outputLinear");
     }
     if (surfaceProgram && typeof scenePBRWhenProgramReady === "function") scenePBRWhenProgramReady(gl, surfaceProgram, initializeSurface);
     else initializeSurface();
@@ -204,44 +206,26 @@
     gl.clear(usePerspective ? resources.colorBufferBit | resources.depthBufferBit : resources.colorBufferBit);
   }
 
-  function applySceneWebGLUniforms(gl, bundle, canvas, usePerspective, resources) {
+  function applySceneLegacyCamera(gl, canvas, camera, camLoc, rotLoc, aspLoc, modeLoc, orthoLoc) {
     const aspect = Math.max(0.0001, canvas.width / Math.max(1, canvas.height));
-    // Resolve the camera object once per invocation — sceneRenderCamera
-    // allocates, and this function used to call it twice (once per uniform
-    // group) which doubled GC pressure for no reason.
+    if (typeof gl.uniform4f === "function" && camLoc) gl.uniform4f(camLoc, camera.x, camera.y, camera.z, camera.fov);
+    if (typeof gl.uniform3f === "function" && rotLoc) gl.uniform3f(rotLoc, camera.rotationX, camera.rotationY, camera.rotationZ);
+    if (typeof gl.uniform1f === "function" && aspLoc) gl.uniform1f(aspLoc, aspect);
+    if (typeof gl.uniform1f === "function" && modeLoc) gl.uniform1f(modeLoc, camera.kind === "orthographic" ? 1 : 0);
+    if (typeof gl.uniform4f === "function" && orthoLoc) {
+      const b = sceneOrthographicBounds(camera, canvas.width, canvas.height);
+      gl.uniform4f(orthoLoc, b.left, b.right, b.top, b.bottom);
+    }
+  }
+
+  function applySceneWebGLUniforms(gl, bundle, canvas, usePerspective, resources) {
     const camera = sceneRenderCamera(bundle && bundle.camera);
-    if (typeof gl.uniform4f === "function" && resources.cameraLocation) {
-      gl.uniform4f(
-        resources.cameraLocation,
-        camera.x,
-        camera.y,
-        camera.z,
-        camera.fov,
-      );
-    }
-    if (typeof gl.uniform3f === "function" && resources.cameraRotationLocation) {
-      gl.uniform3f(
-        resources.cameraRotationLocation,
-        camera.rotationX,
-        camera.rotationY,
-        camera.rotationZ,
-      );
-    }
+    applySceneLegacyCamera(gl, canvas, camera, resources.cameraLocation, resources.cameraRotationLocation, resources.aspectLocation, resources.cameraModeLocation, resources.orthoLocation);
     if (typeof gl.uniform2f === "function" && resources.depthRangeLocation) {
       gl.uniform2f(resources.depthRangeLocation, camera.near, camera.far);
     }
-    if (typeof gl.uniform1f === "function" && resources.aspectLocation) {
-      gl.uniform1f(resources.aspectLocation, aspect);
-    }
     if (typeof gl.uniform1f === "function" && resources.perspectiveLocation) {
       gl.uniform1f(resources.perspectiveLocation, usePerspective ? 1 : 0);
-    }
-    if (typeof gl.uniform1f === "function" && resources.cameraModeLocation) {
-      gl.uniform1f(resources.cameraModeLocation, camera.kind === "orthographic" ? 1 : 0);
-    }
-    if (typeof gl.uniform4f === "function" && resources.orthoLocation) {
-      const bounds = sceneOrthographicBounds(camera, canvas.width, canvas.height);
-      gl.uniform4f(resources.orthoLocation, bounds.left, bounds.right, bounds.top, bounds.bottom);
     }
   }
 
@@ -284,44 +268,26 @@
       if (thickDrew) {
         gl.useProgram(resources.program);
         applySceneWebGLUniforms(gl, bundle, canvas, true, resources);
-        drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "alpha") || drew || true;
-        drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "additive") || drew;
-        return true;
-      }
-      // Thick-line draw failed (e.g. segment count overflow). Fall through
-      // to the legacy gl.LINES path so the scene still renders.
-    }
-
-    gl.useProgram(resources.program);
-    applySceneWebGLUniforms(gl, bundle, canvas, true, resources);
-    if (sceneBundleCanUseBundledPasses(bundle)) {
-      const bundledPasses = createSceneWorldWebGLPassesFromBundle(bundle, resources.passBuffers, {
-        staticDraw: resources.staticDraw,
-        dynamicDraw: resources.dynamicDraw,
-      });
-      if (bundledPasses.length > 0) {
-        drawSceneWebGLPasses(gl, resources.arrayBuffer, resources.floatType, resources.linesMode, resources.positionLocation, resources.colorLocation, resources.materialLocation, bundledPasses, resources.passCache, resources.stateCache);
         drew = true;
-        drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "alpha") || drew;
-        drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "additive") || drew;
-        return true;
       }
     }
-    const drawPlan = buildSceneWorldDrawPlan(bundle, resources.drawScratch);
-    if (!drawPlan) {
-      drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "alpha") || drew;
-      drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "additive") || drew;
-      return drew;
+    if (!drew) {
+      gl.useProgram(resources.program);
+      applySceneWebGLUniforms(gl, bundle, canvas, true, resources);
+      const usages = { staticDraw: resources.staticDraw, dynamicDraw: resources.dynamicDraw };
+      const bundledPasses = sceneBundleCanUseBundledPasses(bundle) ? createSceneWorldWebGLPassesFromBundle(bundle, resources.passBuffers, usages) : [];
+      const passes = bundledPasses.length > 0 ? bundledPasses : (() => {
+        const dp = buildSceneWorldDrawPlan(bundle, resources.drawScratch);
+        return dp ? createSceneWorldWebGLPasses(dp, resources.passBuffers, usages) : null;
+      })();
+      if (passes) {
+        drawSceneWebGLPasses(gl, resources.arrayBuffer, resources.floatType, resources.linesMode, resources.positionLocation, resources.colorLocation, resources.materialLocation, passes, resources.passCache, resources.stateCache);
+        drew = true;
+      }
     }
-    const worldPasses = createSceneWorldWebGLPasses(drawPlan, resources.passBuffers, {
-      staticDraw: resources.staticDraw,
-      dynamicDraw: resources.dynamicDraw,
-    });
-    drawSceneWebGLPasses(gl, resources.arrayBuffer, resources.floatType, resources.linesMode, resources.positionLocation, resources.colorLocation, resources.materialLocation, worldPasses, resources.passCache, resources.stateCache);
-    drew = true;
     drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "alpha") || drew;
     drew = renderSceneWebGLSurfaces(gl, bundle, canvas, resources, "additive") || drew;
-    return true;
+    return drew;
   }
 
   function renderSceneWebGLMeshWorldBundle(gl, bundle, canvas, resources) {
@@ -399,31 +365,7 @@
     const positions = sceneSliceFloatArray(bundle.worldMeshPositions, vertexOffset * 3, vertexCount * 3);
     const colors = sceneSliceFloatArray(bundle.worldMeshColors, vertexOffset * 4, vertexCount * 4);
     const materials = sceneMeshMaterialArray(vertexCount, material);
-    uploadSceneWebGLBuffers(
-      gl,
-      resources.arrayBuffer,
-      object && object.static ? resources.staticDraw : resources.dynamicDraw,
-      resources.fallbackBuffers.position,
-      resources.fallbackBuffers.color,
-      resources.fallbackBuffers.material,
-      positions,
-      colors,
-      materials,
-    );
-    drawSceneWebGLPrimitives(
-      gl,
-      resources.arrayBuffer,
-      resources.floatType,
-      resources.trianglesMode,
-      resources.positionLocation,
-      resources.colorLocation,
-      resources.materialLocation,
-      resources.fallbackBuffers.position,
-      resources.fallbackBuffers.color,
-      resources.fallbackBuffers.material,
-      vertexCount,
-      3,
-    );
+    drawSceneWebGLFallback(gl, resources, object && object.static ? resources.staticDraw : resources.dynamicDraw, resources.trianglesMode, positions, colors, materials, vertexCount, 3);
     return true;
   }
 
@@ -537,27 +479,11 @@
   }
 
   function applySceneWebGLSurfaceUniforms(gl, bundle, canvas, resources) {
-    const aspect = Math.max(0.0001, canvas.width / Math.max(1, canvas.height));
     const camera = sceneRenderCamera(bundle && bundle.camera);
     gl.uniform1i(resources.surfaceOutputLinearLocation, bundle && bundle.outputLinear ? 1 : 0);
-    if (typeof gl.uniform4f === "function" && resources.surfaceCameraLocation) {
-      gl.uniform4f(resources.surfaceCameraLocation, camera.x, camera.y, camera.z, camera.fov);
-    }
-    if (typeof gl.uniform3f === "function" && resources.surfaceCameraRotationLocation) {
-      gl.uniform3f(resources.surfaceCameraRotationLocation, camera.rotationX, camera.rotationY, camera.rotationZ);
-    }
+    applySceneLegacyCamera(gl, canvas, camera, resources.surfaceCameraLocation, resources.surfaceCameraRotationLocation, resources.surfaceAspectLocation, resources.surfaceCameraModeLocation, resources.surfaceOrthoLocation);
     if (typeof gl.uniform2f === "function" && resources.surfaceDepthRangeLocation) {
       gl.uniform2f(resources.surfaceDepthRangeLocation, camera.near, camera.far);
-    }
-    if (typeof gl.uniform1f === "function" && resources.surfaceAspectLocation) {
-      gl.uniform1f(resources.surfaceAspectLocation, aspect);
-    }
-    if (typeof gl.uniform1f === "function" && resources.surfaceCameraModeLocation) {
-      gl.uniform1f(resources.surfaceCameraModeLocation, camera.kind === "orthographic" ? 1 : 0);
-    }
-    if (typeof gl.uniform4f === "function" && resources.surfaceOrthoLocation) {
-      const bounds = sceneOrthographicBounds(camera, canvas.width, canvas.height);
-      gl.uniform4f(resources.surfaceOrthoLocation, bounds.left, bounds.right, bounds.top, bounds.bottom);
     }
   }
 
@@ -666,10 +592,8 @@
     return null;
   }
 
-  function initializeSceneWebGLTexture(gl, resources, texture) {
-    if (typeof gl.bindTexture !== "function" || typeof gl.texImage2D !== "function") {
-      return;
-    }
+  function bindSceneWebGLTexture2D(gl, resources, texture) {
+    if (typeof gl.bindTexture !== "function" || typeof gl.texImage2D !== "function") return false;
     gl.bindTexture(resources.texture2D, texture);
     if (typeof gl.texParameteri === "function") {
       gl.texParameteri(resources.texture2D, resources.textureMinFilter, resources.linearFilter);
@@ -677,61 +601,37 @@
       gl.texParameteri(resources.texture2D, resources.textureWrapS, resources.clampToEdge);
       gl.texParameteri(resources.texture2D, resources.textureWrapT, resources.clampToEdge);
     }
-    gl.texImage2D(resources.texture2D, 0, resources.rgbaFormat, 1, 1, 0, resources.rgbaFormat, resources.unsignedByte, new Uint8Array([255, 255, 255, 255]));
+    return true;
+  }
+
+  function initializeSceneWebGLTexture(gl, resources, texture) {
+    if (bindSceneWebGLTexture2D(gl, resources, texture)) {
+      gl.texImage2D(resources.texture2D, 0, resources.rgbaFormat, 1, 1, 0, resources.rgbaFormat, resources.unsignedByte, new Uint8Array([255, 255, 255, 255]));
+    }
   }
 
   function uploadSceneWebGLTextureImage(gl, resources, texture, image) {
-    if (typeof gl.bindTexture !== "function" || typeof gl.texImage2D !== "function") {
-      return;
+    if (bindSceneWebGLTexture2D(gl, resources, texture)) {
+      gl.texImage2D(resources.texture2D, 0, resources.rgbaFormat, resources.rgbaFormat, resources.unsignedByte, image);
     }
-    gl.bindTexture(resources.texture2D, texture);
-    if (typeof gl.texParameteri === "function") {
-      gl.texParameteri(resources.texture2D, resources.textureMinFilter, resources.linearFilter);
-      gl.texParameteri(resources.texture2D, resources.textureMagFilter, resources.linearFilter);
-      gl.texParameteri(resources.texture2D, resources.textureWrapS, resources.clampToEdge);
-      gl.texParameteri(resources.texture2D, resources.textureWrapT, resources.clampToEdge);
-    }
-    gl.texImage2D(resources.texture2D, 0, resources.rgbaFormat, resources.rgbaFormat, resources.unsignedByte, image);
+  }
+
+  function drawSceneWebGLFallback(gl, r, usage, mode, pos, col, mat, count, comps) {
+    uploadSceneWebGLBuffers(gl, r.arrayBuffer, usage, r.fallbackBuffers.position, r.fallbackBuffers.color, r.fallbackBuffers.material, pos, col, mat);
+    drawSceneWebGLPrimitives(gl, r.arrayBuffer, r.floatType, mode, r.positionLocation, r.colorLocation, r.materialLocation, r.fallbackBuffers.position, r.fallbackBuffers.color, r.fallbackBuffers.material, count, comps);
   }
 
   function renderSceneWebGLFallbackBundle(gl, geometry, resources) {
     applySceneWebGLDepth(gl, "disabled", resources.stateCache);
     applySceneWebGLBlend(gl, "opaque", resources.stateCache);
-    uploadSceneWebGLBuffers(
-      gl,
-      resources.arrayBuffer,
-      resources.dynamicDraw,
-      resources.fallbackBuffers.position,
-      resources.fallbackBuffers.color,
-      resources.fallbackBuffers.material,
-      geometry.positions,
-      geometry.colors,
-      sceneFallbackMaterialData(geometry.vertexCount),
-    );
-    drawSceneWebGLLines(
-      gl,
-      resources.arrayBuffer,
-      resources.floatType,
-      resources.linesMode,
-      resources.positionLocation,
-      resources.colorLocation,
-      resources.materialLocation,
-      resources.fallbackBuffers.position,
-      resources.fallbackBuffers.color,
-      resources.fallbackBuffers.material,
-      geometry.vertexCount,
-      geometry.usePerspective ? 3 : 2,
-    );
+    drawSceneWebGLFallback(gl, resources, resources.dynamicDraw, resources.linesMode, geometry.positions, geometry.colors, sceneFallbackMaterialData(geometry.vertexCount), geometry.vertexCount, geometry.usePerspective ? 3 : 2);
   }
 
   function disposeSceneWebGLRenderer(gl, program, resources) {
     if (typeof gl.deleteBuffer === "function") {
-      deleteSceneWebGLBufferSet(gl, resources.fallbackBuffers);
-      deleteSceneWebGLBufferSet(gl, resources.passBuffers.staticOpaque);
-      deleteSceneWebGLBufferSet(gl, resources.passBuffers.alpha);
-      deleteSceneWebGLBufferSet(gl, resources.passBuffers.additive);
-      deleteSceneWebGLBufferSet(gl, resources.passBuffers.dynamicOpaque);
-      deleteSceneWebGLSurfaceBufferSet(gl, resources.surfaceBuffers);
+      for (const b of [resources.fallbackBuffers, resources.passBuffers.staticOpaque, resources.passBuffers.alpha, resources.passBuffers.additive, resources.passBuffers.dynamicOpaque, resources.surfaceBuffers, resources.thickLineBuffers]) {
+        deleteSceneWebGLBufferSet(gl, b);
+      }
     }
     if (resources && resources.textureCache && typeof gl.deleteTexture === "function") {
       for (const record of resources.textureCache.values()) {
@@ -745,93 +645,48 @@
       if (resources && resources.surfaceProgram) {
         gl.deleteProgram(resources.surfaceProgram);
       }
+      if (resources && resources.thickLineProgram) {
+        gl.deleteProgram(resources.thickLineProgram.program || resources.thickLineProgram);
+        resources.thickLineProgram = null;
+      }
     }
+  }
+
+  function createSceneWebGLBufferMap(gl, keys) {
+    const map: any = {};
+    for (const k of keys) map[k] = gl.createBuffer();
+    return map;
   }
 
   function createSceneWebGLBufferSet(gl) {
-    return {
-      position: gl.createBuffer(),
-      color: gl.createBuffer(),
-      material: gl.createBuffer(),
-    };
+    return createSceneWebGLBufferMap(gl, ["position", "color", "material"]);
   }
 
   function createSceneWebGLSurfaceBufferSet(gl) {
-    return {
-      position: gl.createBuffer(),
-      uv: gl.createBuffer(),
-    };
+    return createSceneWebGLBufferMap(gl, ["position", "uv"]);
   }
 
   function deleteSceneWebGLBufferSet(gl, buffers) {
-    if (!buffers) {
-      return;
-    }
-    gl.deleteBuffer(buffers.position);
-    gl.deleteBuffer(buffers.color);
-    gl.deleteBuffer(buffers.material);
-  }
-
-  function deleteSceneWebGLSurfaceBufferSet(gl, buffers) {
-    if (!buffers) {
-      return;
-    }
-    gl.deleteBuffer(buffers.position);
-    gl.deleteBuffer(buffers.uv);
+    if (!buffers) return;
+    for (const k in buffers) if (buffers[k]) gl.deleteBuffer(buffers[k]);
   }
 
   function createSceneWorldWebGLPasses(drawPlan, buffers, usages) {
-    const passes = [];
-    passes.push({
-      name: "staticOpaque",
-      blend: "opaque",
-      depth: "opaque",
-      usage: usages.staticDraw,
-      cacheSlot: "staticOpaque",
-      cacheKey: drawPlan.staticOpaqueKey,
-      buffers: buffers.staticOpaque,
-      positions: drawPlan.staticOpaquePositions,
-      colors: drawPlan.staticOpaqueColors,
-      materials: drawPlan.staticOpaqueMaterials,
-      vertexCount: drawPlan.staticOpaqueVertexCount,
+    const mk = (name, blend, depth, usage, cacheSlot, prefix) => ({
+      name, blend, depth, usage, cacheSlot,
+      cacheKey: cacheSlot ? drawPlan[prefix + "Key"] : undefined,
+      buffers: buffers[name],
+      positions: drawPlan[prefix + "Positions"],
+      colors: drawPlan[prefix + "Colors"],
+      materials: drawPlan[prefix + "Materials"],
+      vertexCount: drawPlan[prefix + "VertexCount"],
     });
-    passes.push({
-      name: "dynamicOpaque",
-      blend: "opaque",
-      depth: "opaque",
-      usage: usages.dynamicDraw,
-      buffers: buffers.dynamicOpaque,
-      positions: drawPlan.dynamicOpaquePositions,
-      colors: drawPlan.dynamicOpaqueColors,
-      materials: drawPlan.dynamicOpaqueMaterials,
-      vertexCount: drawPlan.dynamicOpaqueVertexCount,
-    });
-    if (drawPlan.hasAlphaPass) {
-      passes.push({
-        name: "alpha",
-        blend: "alpha",
-        depth: "translucent",
-        usage: usages.dynamicDraw,
-        buffers: buffers.alpha,
-        positions: drawPlan.alphaPositions,
-        colors: drawPlan.alphaColors,
-        materials: drawPlan.alphaMaterials,
-        vertexCount: drawPlan.alphaVertexCount,
-      });
-    }
-    if (drawPlan.hasAdditivePass) {
-      passes.push({
-        name: "additive",
-        blend: "additive",
-        depth: "translucent",
-        usage: usages.dynamicDraw,
-        buffers: buffers.additive,
-        positions: drawPlan.additivePositions,
-        colors: drawPlan.additiveColors,
-        materials: drawPlan.additiveMaterials,
-        vertexCount: drawPlan.additiveVertexCount,
-      });
-    }
+    const passes = [
+      mk("staticOpaque", "opaque", "opaque", usages.staticDraw, "staticOpaque", "staticOpaque"),
+      mk("dynamicOpaque", "opaque", "opaque", usages.dynamicDraw, "", "dynamicOpaque"),
+    ];
+    if (drawPlan.hasAlphaPass) passes.push(mk("alpha", "alpha", "translucent", usages.dynamicDraw, "", "alpha"));
+    if (drawPlan.hasAdditivePass) passes.push(mk("additive", "additive", "translucent", usages.dynamicDraw, "", "additive"));
     return passes;
   }
 
@@ -840,32 +695,25 @@
     const passes = [];
     for (const source of sourcePasses) {
       const pass = sceneWorldWebGLPassFromSource(source, buffers, usages);
-      if (pass) {
-        passes.push(pass);
-      }
+      if (pass) passes.push(pass);
     }
     return passes;
   }
 
   function sceneWorldWebGLPassFromSource(source, buffers, usages) {
-    const name = sceneWorldWebGLPassName(source);
-    if (!name) {
-      return null;
-    }
-    const targetBuffers = buffers[name];
-    if (!targetBuffers) {
-      return null;
-    }
+    const name = String(source && source.name || "");
+    const targetBuffers = name ? buffers[name] : null;
+    if (!targetBuffers) return null;
     const isStatic = Boolean(source && source.static);
     const positions = sceneTypedFloatArray(source && source.positions);
     const colors = sceneTypedFloatArray(source && source.colors);
     const materials = sceneTypedFloatArray(source && source.materials);
     return {
       name,
-      blend: sceneWorldWebGLPassMode(source && source.blend, "opaque"),
-      depth: sceneWorldWebGLPassMode(source && source.depth, "opaque"),
+      blend: String(source && source.blend || "") || "opaque",
+      depth: String(source && source.depth || "") || "opaque",
       usage: isStatic ? usages.staticDraw : usages.dynamicDraw,
-      cacheSlot: sceneWorldWebGLPassCacheSlot(name, isStatic),
+      cacheSlot: isStatic ? name : "",
       cacheKey: String(source && source.cacheKey || ""),
       buffers: targetBuffers,
       positions,
@@ -873,22 +721,6 @@
       materials,
       vertexCount: sceneWorldWebGLPassVertexCount(source, positions, colors, materials),
     };
-  }
-
-  function sceneWorldWebGLPassName(source) {
-    return String(source && source.name || "");
-  }
-
-  function sceneWorldWebGLPassMode(value, fallback) {
-    const mode = String(value || fallback);
-    return mode || fallback;
-  }
-
-  function sceneWorldWebGLPassCacheSlot(name, isStatic) {
-    if (!isStatic) {
-      return "";
-    }
-    return name;
   }
 
   function sceneWorldWebGLPassVertexCount(source, positions, colors, materials) {
@@ -999,102 +831,67 @@
   }
 
   function drawSceneWebGLPrimitives(gl, arrayBuffer, floatType, drawMode, positionLocation, colorLocation, materialLocation, positionBuffer, colorBuffer, materialBuffer, vertexCount, positionSize) {
-    if (!vertexCount) {
-      return;
-    }
+    if (!vertexCount) return;
     gl.bindBuffer(arrayBuffer, positionBuffer);
     gl.enableVertexAttribArray(positionLocation);
     gl.vertexAttribPointer(positionLocation, positionSize, floatType, false, 0, 0);
-
     gl.bindBuffer(arrayBuffer, colorBuffer);
     gl.enableVertexAttribArray(colorLocation);
     gl.vertexAttribPointer(colorLocation, 4, floatType, false, 0, 0);
-
     gl.bindBuffer(arrayBuffer, materialBuffer);
     gl.enableVertexAttribArray(materialLocation);
     gl.vertexAttribPointer(materialLocation, 3, floatType, false, 0, 0);
-
     gl.drawArrays(drawMode, 0, vertexCount);
   }
 
   function applySceneWebGLBlend(gl, mode, stateCache) {
-    if (sceneWebGLStateUnchanged(stateCache, "blendMode", mode)) {
+    if (stateCache && stateCache.blendMode === mode) {
       return;
     }
+    if (stateCache) {
+      stateCache.blendMode = mode;
+    }
     const blendConst = typeof gl.BLEND === "number" ? gl.BLEND : 0x0BE2;
-    const one = typeof gl.ONE === "number" ? gl.ONE : 1;
-    const srcAlpha = typeof gl.SRC_ALPHA === "number" ? gl.SRC_ALPHA : 0x0302;
-    const oneMinusSrcAlpha = typeof gl.ONE_MINUS_SRC_ALPHA === "number" ? gl.ONE_MINUS_SRC_ALPHA : 0x0303;
-    const config = sceneWebGLBlendConfig(mode, srcAlpha, oneMinusSrcAlpha, one);
-    rememberSceneWebGLState(stateCache, "blendMode", mode);
-    setSceneWebGLCapability(gl, blendConst, config.enabled);
-    if (config.enabled && typeof gl.blendFunc === "function") {
-      gl.blendFunc(config.src, config.dst);
+    if (mode !== "alpha" && mode !== "additive") {
+      if (typeof gl.disable === "function") {
+        gl.disable(blendConst);
+      }
+      return;
+    }
+    if (typeof gl.enable === "function") {
+      gl.enable(blendConst);
+    }
+    if (typeof gl.blendFunc === "function") {
+      const srcAlpha = typeof gl.SRC_ALPHA === "number" ? gl.SRC_ALPHA : 0x0302;
+      const dst = mode === "alpha"
+        ? (typeof gl.ONE_MINUS_SRC_ALPHA === "number" ? gl.ONE_MINUS_SRC_ALPHA : 0x0303)
+        : (typeof gl.ONE === "number" ? gl.ONE : 1);
+      gl.blendFunc(srcAlpha, dst);
     }
   }
 
   function applySceneWebGLDepth(gl, mode, stateCache) {
-    if (sceneWebGLStateUnchanged(stateCache, "depthMode", mode)) {
+    if (stateCache && stateCache.depthMode === mode) {
       return;
+    }
+    if (stateCache) {
+      stateCache.depthMode = mode;
     }
     const depthTest = typeof gl.DEPTH_TEST === "number" ? gl.DEPTH_TEST : 0x0B71;
-    const lequal = typeof gl.LEQUAL === "number" ? gl.LEQUAL : 0x0203;
-    const config = sceneWebGLDepthConfig(mode);
-    rememberSceneWebGLState(stateCache, "depthMode", mode);
-    setSceneWebGLCapability(gl, depthTest, config.enabled);
-    if (!config.enabled) {
-      return;
-    }
-    if (typeof gl.depthFunc === "function") {
-      gl.depthFunc(lequal);
-    }
-    if (typeof gl.depthMask === "function") {
-      gl.depthMask(config.mask);
-    }
-  }
-
-  function sceneWebGLStateUnchanged(stateCache, key, mode) {
-    return Boolean(stateCache && stateCache[key] === mode);
-  }
-
-  function rememberSceneWebGLState(stateCache, key, mode) {
-    if (!stateCache) {
-      return;
-    }
-    stateCache[key] = mode;
-  }
-
-  function setSceneWebGLCapability(gl, capability, enabled) {
-    if (enabled) {
-      if (typeof gl.enable === "function") {
-        gl.enable(capability);
+    if (mode !== "opaque" && mode !== "translucent") {
+      if (typeof gl.disable === "function") {
+        gl.disable(depthTest);
       }
       return;
     }
-    if (typeof gl.disable === "function") {
-      gl.disable(capability);
+    if (typeof gl.enable === "function") {
+      gl.enable(depthTest);
     }
-  }
-
-  function sceneWebGLBlendConfig(mode, srcAlpha, oneMinusSrcAlpha, one) {
-    switch (mode) {
-    case "alpha":
-      return { enabled: true, src: srcAlpha, dst: oneMinusSrcAlpha };
-    case "additive":
-      return { enabled: true, src: srcAlpha, dst: one };
-    default:
-      return { enabled: false };
+    if (typeof gl.depthFunc === "function") {
+      gl.depthFunc(typeof gl.LEQUAL === "number" ? gl.LEQUAL : 0x0203);
     }
-  }
-
-  function sceneWebGLDepthConfig(mode) {
-    switch (mode) {
-    case "opaque":
-      return { enabled: true, mask: true };
-    case "translucent":
-      return { enabled: true, mask: false };
-    default:
-      return { enabled: false, mask: false };
+    if (typeof gl.depthMask === "function") {
+      gl.depthMask(mode === "opaque");
     }
   }
 
@@ -1104,58 +901,71 @@
 
 
 
+
+  const SCENE_LEGACY_VERT_COMMON = [
+    "uniform vec4 u_camera;",
+    "uniform vec3 u_camera_rotation;",
+    "uniform vec2 u_depth_range;",
+    "uniform float u_aspect;",
+    "uniform float u_camera_mode;",
+    "uniform vec4 u_ortho;",
+    "vec3 inverseRotatePoint(vec3 point, vec3 rotation) {",
+    "  float sinZ = sin(-rotation.z), cosZ = cos(-rotation.z);",
+    "  point = vec3(point.x * cosZ - point.y * sinZ, point.x * sinZ + point.y * cosZ, point.z);",
+    "  float sinY = sin(-rotation.y), cosY = cos(-rotation.y);",
+    "  point = vec3(point.x * cosY + point.z * sinY, point.y, -point.x * sinY + point.z * cosY);",
+    "  float sinX = sin(-rotation.x), cosX = cos(-rotation.x);",
+    "  return vec3(point.x, point.y * cosX - point.z * sinX, point.y * sinX + point.z * cosX);",
+    "}",
+    "vec4 projectLegacyLocal(vec3 delta) {",
+    "  vec3 local = inverseRotatePoint(delta, u_camera_rotation);",
+    "  float depth = -local.z;",
+    "  float nearDepth = max(u_depth_range.x, 0.0001);",
+    "  float farDepth = max(u_depth_range.y, nearDepth + 0.0001);",
+    "  if (u_camera_mode > 0.5) {",
+    "    float ox = ((local.x - u_ortho.x) / max(u_ortho.y - u_ortho.x, 0.0001)) * 2.0 - 1.0;",
+    "    float oy = ((local.y - u_ortho.w) / max(u_ortho.z - u_ortho.w, 0.0001)) * 2.0 - 1.0;",
+    "    float clipDepth = ((depth - nearDepth) / max(farDepth - nearDepth, 0.0001)) * 2.0 - 1.0;",
+    "    return vec4(ox, oy, clipDepth, 1.0);",
+    "  }",
+    "  float focal = 1.0 / tan(radians(u_camera.w) * 0.5);",
+    "  float rangeInv = 1.0 / (nearDepth - farDepth);",
+    "  float clipZ = ((nearDepth + farDepth) * rangeInv) * local.z + (2.0 * nearDepth * farDepth * rangeInv);",
+    "  return vec4(local.x * focal / max(u_aspect, 0.0001), local.y * focal, clipZ, depth);",
+    "}",
+    "vec4 projectLegacyPoint(vec3 world) { return projectLegacyLocal(vec3(world.x - u_camera.x, world.y - u_camera.y, world.z - u_camera.z)); }",
+  ].join("\n");
+
+  function linkSceneLegacyProgram(gl, vertexSource, fragmentSource, label, warn) {
+    const vertexShader = createSceneShader(gl, gl.VERTEX_SHADER, vertexSource);
+    const fragmentShader = createSceneShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
+    if (!vertexShader || !fragmentShader) return null;
+    const parallelLink = typeof scenePBRLinkProgram === "function";
+    const program = parallelLink ? scenePBRLinkProgram(gl, vertexShader, fragmentShader, label) : gl.createProgram();
+    if (!program) return null;
+    if (!parallelLink) {
+      gl.attachShader(program, vertexShader);
+      gl.attachShader(program, fragmentShader);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        console.warn(warn);
+        return null;
+      }
+    }
+    return { program, vertexShader, fragmentShader };
+  }
 
   function createSceneWebGLProgram(gl) {
     const vertexSource = [
       "attribute vec3 a_position;",
       "attribute vec4 a_color;",
       "attribute vec3 a_material;",
-      "uniform vec4 u_camera;",
-      "uniform vec3 u_camera_rotation;",
-      "uniform vec2 u_depth_range;",
-      "uniform float u_aspect;",
       "uniform float u_use_perspective;",
-      "uniform float u_camera_mode;",
-      "uniform vec4 u_ortho;",
       "varying vec4 v_color;",
       "varying vec3 v_material;",
-      "vec3 inverseRotatePoint(vec3 point, vec3 rotation) {",
-      "  float sinZ = sin(-rotation.z);",
-      "  float cosZ = cos(-rotation.z);",
-      "  float nextX = point.x * cosZ - point.y * sinZ;",
-      "  float nextY = point.x * sinZ + point.y * cosZ;",
-      "  point = vec3(nextX, nextY, point.z);",
-      "  float sinY = sin(-rotation.y);",
-      "  float cosY = cos(-rotation.y);",
-      "  nextX = point.x * cosY + point.z * sinY;",
-      "  float nextZ = -point.x * sinY + point.z * cosY;",
-      "  point = vec3(nextX, point.y, nextZ);",
-      "  float sinX = sin(-rotation.x);",
-      "  float cosX = cos(-rotation.x);",
-      "  nextY = point.y * cosX - point.z * sinX;",
-      "  nextZ = point.y * sinX + point.z * cosX;",
-      "  return vec3(point.x, nextY, nextZ);",
-      "}",
+      SCENE_LEGACY_VERT_COMMON,
       "void main() {",
-      "  vec4 clip = vec4(a_position.xy, 0.0, 1.0);",
-      "  if (u_use_perspective > 0.5) {",
-      "    vec3 local = inverseRotatePoint(vec3(a_position.x - u_camera.x, a_position.y - u_camera.y, a_position.z - u_camera.z), u_camera_rotation);",
-      "    float depth = -local.z;",
-      "    float nearDepth = max(u_depth_range.x, 0.0001);",
-      "    float farDepth = max(u_depth_range.y, nearDepth + 0.0001);",
-      "    if (u_camera_mode > 0.5) {",
-      "      float ox = ((local.x - u_ortho.x) / max(u_ortho.y - u_ortho.x, 0.0001)) * 2.0 - 1.0;",
-      "      float oy = ((local.y - u_ortho.w) / max(u_ortho.z - u_ortho.w, 0.0001)) * 2.0 - 1.0;",
-      "      float clipDepth = ((depth - nearDepth) / max(farDepth - nearDepth, 0.0001)) * 2.0 - 1.0;",
-      "      clip = vec4(ox, oy, clipDepth, 1.0);",
-      "    } else {",
-      "      float focal = 1.0 / tan(radians(u_camera.w) * 0.5);",
-      "      float rangeInv = 1.0 / (nearDepth - farDepth);",
-      "      float clipZ = ((nearDepth + farDepth) * rangeInv) * local.z + (2.0 * nearDepth * farDepth * rangeInv);",
-      "      clip = vec4(local.x * focal / max(u_aspect, 0.0001), local.y * focal, clipZ, depth);",
-      "    }",
-      "  }",
-      "  gl_Position = clip;",
+      "  gl_Position = u_use_perspective > 0.5 ? projectLegacyLocal(vec3(a_position.x - u_camera.x, a_position.y - u_camera.y, a_position.z - u_camera.z)) : vec4(a_position.xy, 0.0, 1.0);",
       "  v_color = a_color;",
       "  v_material = a_material;",
       "}",
@@ -1185,72 +995,18 @@
       "  gl_FragColor = vec4(clamp(color.rgb, 0.0, 1.0), clamp(color.a, 0.0, 1.0));",
       "}",
     ].join("\n");
-
-    const vertexShader = createSceneShader(gl, gl.VERTEX_SHADER, vertexSource);
-    const fragmentShader = createSceneShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-    if (!vertexShader || !fragmentShader) {
-      return null;
-    }
-
-    const parallelLink = typeof scenePBRLinkProgram === "function";
-    const program = parallelLink ? scenePBRLinkProgram(gl, vertexShader, fragmentShader, "Scene3D lines") : gl.createProgram();
-    if (!program) return null;
-    if (!parallelLink) {
-      gl.attachShader(program, vertexShader);
-      gl.attachShader(program, fragmentShader);
-      gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        console.warn("[gosx] Scene3D WebGL link failed");
-        return null;
-      }
-    }
-    return program;
+    const linked = linkSceneLegacyProgram(gl, vertexSource, fragmentSource, "Scene3D lines", "[gosx] Scene3D WebGL link failed");
+    return linked ? linked.program : null;
   }
 
   function createSceneWebGLSurfaceProgram(gl) {
     const vertexSource = [
       "attribute vec3 a_position;",
       "attribute vec2 a_uv;",
-      "uniform vec4 u_camera;",
-      "uniform vec3 u_camera_rotation;",
-      "uniform vec2 u_depth_range;",
-      "uniform float u_aspect;",
-      "uniform float u_camera_mode;",
-      "uniform vec4 u_ortho;",
       "varying vec2 v_uv;",
-      "vec3 inverseRotatePoint(vec3 point, vec3 rotation) {",
-      "  float sinZ = sin(-rotation.z);",
-      "  float cosZ = cos(-rotation.z);",
-      "  float nextX = point.x * cosZ - point.y * sinZ;",
-      "  float nextY = point.x * sinZ + point.y * cosZ;",
-      "  point = vec3(nextX, nextY, point.z);",
-      "  float sinY = sin(-rotation.y);",
-      "  float cosY = cos(-rotation.y);",
-      "  nextX = point.x * cosY + point.z * sinY;",
-      "  float nextZ = -point.x * sinY + point.z * cosY;",
-      "  point = vec3(nextX, point.y, nextZ);",
-      "  float sinX = sin(-rotation.x);",
-      "  float cosX = cos(-rotation.x);",
-      "  nextY = point.y * cosX - point.z * sinX;",
-      "  nextZ = point.y * sinX + point.z * cosX;",
-      "  return vec3(point.x, nextY, nextZ);",
-      "}",
+      SCENE_LEGACY_VERT_COMMON,
       "void main() {",
-      "  vec3 local = inverseRotatePoint(vec3(a_position.x - u_camera.x, a_position.y - u_camera.y, a_position.z - u_camera.z), u_camera_rotation);",
-      "  float depth = -local.z;",
-      "  float nearDepth = max(u_depth_range.x, 0.0001);",
-      "  float farDepth = max(u_depth_range.y, nearDepth + 0.0001);",
-      "  if (u_camera_mode > 0.5) {",
-      "    float ox = ((local.x - u_ortho.x) / max(u_ortho.y - u_ortho.x, 0.0001)) * 2.0 - 1.0;",
-      "    float oy = ((local.y - u_ortho.w) / max(u_ortho.z - u_ortho.w, 0.0001)) * 2.0 - 1.0;",
-      "    float clipDepth = ((depth - nearDepth) / max(farDepth - nearDepth, 0.0001)) * 2.0 - 1.0;",
-      "    gl_Position = vec4(ox, oy, clipDepth, 1.0);",
-      "  } else {",
-      "    float focal = 1.0 / tan(radians(u_camera.w) * 0.5);",
-      "    float rangeInv = 1.0 / (nearDepth - farDepth);",
-      "    float clipZ = ((nearDepth + farDepth) * rangeInv) * local.z + (2.0 * nearDepth * farDepth * rangeInv);",
-      "    gl_Position = vec4(local.x * focal / max(u_aspect, 0.0001), local.y * focal, clipZ, depth);",
-      "  }",
+      "  gl_Position = projectLegacyPoint(a_position);",
       "  v_uv = a_uv;",
       "}",
     ].join("\n");
@@ -1264,32 +1020,13 @@
       "void main() {",
       "  vec4 sampleColor = texture2D(u_texture, v_uv);",
       "  vec3 rgb = sampleColor.rgb * u_tint.rgb;",
-      // HTML rasters use RGBA8 sRGB bytes. Decode before the linear post chain.
       "  if (u_outputLinear) rgb = mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), rgb));",
       "  rgb *= 1.0 + max(u_emissive, 0.0) * 0.5;",
       "  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), clamp(sampleColor.a * u_tint.a, 0.0, 1.0));",
       "}",
     ].join("\n");
-
-    const vertexShader = createSceneShader(gl, gl.VERTEX_SHADER, vertexSource);
-    const fragmentShader = createSceneShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-    if (!vertexShader || !fragmentShader) {
-      return null;
-    }
-
-    const parallelLink = typeof scenePBRLinkProgram === "function";
-    const program = parallelLink ? scenePBRLinkProgram(gl, vertexShader, fragmentShader, "Scene3D surfaces") : gl.createProgram();
-    if (!program) return null;
-    if (!parallelLink) {
-      gl.attachShader(program, vertexShader);
-      gl.attachShader(program, fragmentShader);
-      gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        console.warn("[gosx] Scene3D WebGL surface link failed");
-        return null;
-      }
-    }
-    return program;
+    const linked = linkSceneLegacyProgram(gl, vertexSource, fragmentSource, "Scene3D surfaces", "[gosx] Scene3D WebGL surface link failed");
+    return linked ? linked.program : null;
   }
 
   function createSceneShader(gl, type, source) {
@@ -1326,71 +1063,20 @@
       "attribute float a_side;",
       "attribute float a_endpoint;",
       "attribute float a_width;",
-      "uniform vec4 u_camera;",
-      "uniform vec3 u_camera_rotation;",
-      "uniform vec2 u_depth_range;",
-      "uniform float u_aspect;",
       "uniform vec2 u_viewport;",
-      "uniform float u_camera_mode;",
-      "uniform vec4 u_ortho;",
       "varying vec4 v_color;",
-      "vec3 inverseRotatePoint(vec3 point, vec3 rotation) {",
-      "  float sinZ = sin(-rotation.z);",
-      "  float cosZ = cos(-rotation.z);",
-      "  float nextX = point.x * cosZ - point.y * sinZ;",
-      "  float nextY = point.x * sinZ + point.y * cosZ;",
-      "  point = vec3(nextX, nextY, point.z);",
-      "  float sinY = sin(-rotation.y);",
-      "  float cosY = cos(-rotation.y);",
-      "  nextX = point.x * cosY + point.z * sinY;",
-      "  float nextZ = -point.x * sinY + point.z * cosY;",
-      "  point = vec3(nextX, point.y, nextZ);",
-      "  float sinX = sin(-rotation.x);",
-      "  float cosX = cos(-rotation.x);",
-      "  nextY = point.y * cosX - point.z * sinX;",
-      "  nextZ = point.y * sinX + point.z * cosX;",
-      "  return vec3(point.x, nextY, nextZ);",
-      "}",
-      "vec4 projectEndpoint(vec3 world) {",
-      "  vec3 local = inverseRotatePoint(vec3(world.x - u_camera.x, world.y - u_camera.y, world.z - u_camera.z), u_camera_rotation);",
-      "  float depth = -local.z;",
-      "  float nearDepth = max(u_depth_range.x, 0.0001);",
-      "  float farDepth = max(u_depth_range.y, nearDepth + 0.0001);",
-      "  if (u_camera_mode > 0.5) {",
-      "    float ox = ((local.x - u_ortho.x) / max(u_ortho.y - u_ortho.x, 0.0001)) * 2.0 - 1.0;",
-      "    float oy = ((local.y - u_ortho.w) / max(u_ortho.z - u_ortho.w, 0.0001)) * 2.0 - 1.0;",
-      "    float clipDepth = ((depth - nearDepth) / max(farDepth - nearDepth, 0.0001)) * 2.0 - 1.0;",
-      "    return vec4(ox, oy, clipDepth, 1.0);",
-      "  }",
-      "  float focal = 1.0 / tan(radians(u_camera.w) * 0.5);",
-      "  float rangeInv = 1.0 / (nearDepth - farDepth);",
-      "  float clipZ = ((nearDepth + farDepth) * rangeInv) * local.z + (2.0 * nearDepth * farDepth * rangeInv);",
-      "  return vec4(local.x * focal / max(u_aspect, 0.0001), local.y * focal, clipZ, depth);",
-      "}",
+      SCENE_LEGACY_VERT_COMMON,
       "void main() {",
-      "  vec4 clipA = projectEndpoint(a_positionA);",
-      "  vec4 clipB = projectEndpoint(a_positionB);",
+      "  vec4 clipA = projectLegacyPoint(a_positionA);",
+      "  vec4 clipB = projectLegacyPoint(a_positionB);",
       "  vec4 base = mix(clipA, clipB, a_endpoint);",
-      // Compute the screen-space direction using post-divide NDC positions
-      // scaled by half the viewport. Short-segment guard prevents a NaN when
-      // both endpoints collapse onto the same pixel.
       "  vec2 ndcA = clipA.xy / max(clipA.w, 0.0001);",
       "  vec2 ndcB = clipB.xy / max(clipB.w, 0.0001);",
-      "  vec2 screenA = ndcA * (u_viewport * 0.5);",
-      "  vec2 screenB = ndcB * (u_viewport * 0.5);",
-      "  vec2 dir = screenB - screenA;",
+      "  vec2 dir = (ndcB - ndcA) * (u_viewport * 0.5);",
       "  float len = length(dir);",
-      "  if (len < 0.0001) {",
-      "    dir = vec2(1.0, 0.0);",
-      "  } else {",
-      "    dir = dir / len;",
-      "  }",
+      "  dir = len < 0.0001 ? vec2(1.0, 0.0) : dir / len;",
       "  vec2 normal = vec2(-dir.y, dir.x);",
-      // Offset = (side * width/2) pixels → NDC via division by half-viewport
-      // → clip space via multiplication by base.w.
-      "  vec2 pixelOffset = normal * (a_side * a_width * 0.5);",
-      "  vec2 ndcOffset = pixelOffset / max(u_viewport * 0.5, vec2(0.0001));",
-      "  vec2 clipOffset = ndcOffset * base.w;",
+      "  vec2 clipOffset = (normal * (a_side * a_width * 0.5) / max(u_viewport * 0.5, vec2(0.0001))) * base.w;",
       "  gl_Position = base + vec4(clipOffset, 0.0, 0.0);",
       "  v_color = mix(a_colorA, a_colorB, a_endpoint);",
       "}",
@@ -1404,23 +1090,9 @@
       "}",
     ].join("\n");
 
-    const vertexShader = createSceneShader(gl, gl.VERTEX_SHADER, vertexSource);
-    const fragmentShader = createSceneShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-    if (!vertexShader || !fragmentShader) {
-      return null;
-    }
-    const parallelLink = typeof scenePBRLinkProgram === "function";
-    const program = parallelLink ? scenePBRLinkProgram(gl, vertexShader, fragmentShader, "Scene3D thick lines") : gl.createProgram();
-    if (!program) return null;
-    if (!parallelLink) {
-      gl.attachShader(program, vertexShader);
-      gl.attachShader(program, fragmentShader);
-      gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        console.warn("[gosx] Scene3D thick-line link failed");
-        return null;
-      }
-    }
+    const linked = linkSceneLegacyProgram(gl, vertexSource, fragmentSource, "Scene3D thick lines", "[gosx] Scene3D thick-line link failed");
+    if (!linked) return null;
+    const { program, vertexShader, fragmentShader } = linked;
     function finalize() {
       return {
         program,
@@ -1445,20 +1117,7 @@
   }
 
   function createSceneThickLineBufferSet(gl) {
-    return {
-      positionA: gl.createBuffer(),
-      positionB: gl.createBuffer(),
-      colorA: gl.createBuffer(),
-      colorB: gl.createBuffer(),
-      side: gl.createBuffer(),
-      endpoint: gl.createBuffer(),
-      width: gl.createBuffer(),
-      // One GL index buffer per render pass so the draw path can swap
-      // between them without re-uploading index data.
-      opaqueIndex: gl.createBuffer(),
-      alphaIndex: gl.createBuffer(),
-      additiveIndex: gl.createBuffer(),
-    };
+    return createSceneWebGLBufferMap(gl, ["positionA", "positionB", "colorA", "colorB", "side", "endpoint", "width", "opaqueIndex", "alphaIndex", "additiveIndex"]);
   }
 
   // Uploads the expanded vertex attributes once (shared across all passes)
@@ -1466,37 +1125,18 @@
   // clipped to the used length via subarray so a 16k-capacity scratch
   // running 128 opaque segments only pushes 768 u16s to the GPU, not 96k.
   function uploadSceneThickLineBuffers(gl, resources, scratch, segmentCount) {
-    const buffers = resources.thickLineBuffers;
-    const arrayBuffer = resources.arrayBuffer;
-    const elementArrayBuffer = typeof gl.ELEMENT_ARRAY_BUFFER === "number" ? gl.ELEMENT_ARRAY_BUFFER : 0x8893;
+    const buffers = resources.thickLineBuffers, ab = resources.arrayBuffer;
+    const eb = typeof gl.ELEMENT_ARRAY_BUFFER === "number" ? gl.ELEMENT_ARRAY_BUFFER : 0x8893;
     const usedVerts = segmentCount * 4;
-
-    gl.bindBuffer(arrayBuffer, buffers.positionA);
-    gl.bufferData(arrayBuffer, scratch.positionsA.subarray(0, usedVerts * 3), resources.dynamicDraw);
-    gl.bindBuffer(arrayBuffer, buffers.positionB);
-    gl.bufferData(arrayBuffer, scratch.positionsB.subarray(0, usedVerts * 3), resources.dynamicDraw);
-    gl.bindBuffer(arrayBuffer, buffers.colorA);
-    gl.bufferData(arrayBuffer, scratch.colorsA.subarray(0, usedVerts * 4), resources.dynamicDraw);
-    gl.bindBuffer(arrayBuffer, buffers.colorB);
-    gl.bufferData(arrayBuffer, scratch.colorsB.subarray(0, usedVerts * 4), resources.dynamicDraw);
-    gl.bindBuffer(arrayBuffer, buffers.side);
-    gl.bufferData(arrayBuffer, scratch.sides.subarray(0, usedVerts), resources.dynamicDraw);
-    gl.bindBuffer(arrayBuffer, buffers.endpoint);
-    gl.bufferData(arrayBuffer, scratch.endpoints.subarray(0, usedVerts), resources.dynamicDraw);
-    gl.bindBuffer(arrayBuffer, buffers.width);
-    gl.bufferData(arrayBuffer, scratch.widths.subarray(0, usedVerts), resources.dynamicDraw);
-
-    if (scratch.opaqueIndexCount > 0) {
-      gl.bindBuffer(elementArrayBuffer, buffers.opaqueIndex);
-      gl.bufferData(elementArrayBuffer, scratch.opaqueIndices.subarray(0, scratch.opaqueIndexCount), resources.dynamicDraw);
+    for (const [bufKey, srcKey, stride] of [["positionA", "positionsA", 3], ["positionB", "positionsB", 3], ["colorA", "colorsA", 4], ["colorB", "colorsB", 4], ["side", "sides", 1], ["endpoint", "endpoints", 1], ["width", "widths", 1]]) {
+      gl.bindBuffer(ab, buffers[bufKey]);
+      gl.bufferData(ab, scratch[srcKey].subarray(0, usedVerts * (stride as number)), resources.dynamicDraw);
     }
-    if (scratch.alphaIndexCount > 0) {
-      gl.bindBuffer(elementArrayBuffer, buffers.alphaIndex);
-      gl.bufferData(elementArrayBuffer, scratch.alphaIndices.subarray(0, scratch.alphaIndexCount), resources.dynamicDraw);
-    }
-    if (scratch.additiveIndexCount > 0) {
-      gl.bindBuffer(elementArrayBuffer, buffers.additiveIndex);
-      gl.bufferData(elementArrayBuffer, scratch.additiveIndices.subarray(0, scratch.additiveIndexCount), resources.dynamicDraw);
+    for (const [bufKey, srcKey, cntKey] of [["opaqueIndex", "opaqueIndices", "opaqueIndexCount"], ["alphaIndex", "alphaIndices", "alphaIndexCount"], ["additiveIndex", "additiveIndices", "additiveIndexCount"]]) {
+      if (scratch[cntKey] > 0) {
+        gl.bindBuffer(eb, buffers[bufKey]);
+        gl.bufferData(eb, scratch[srcKey].subarray(0, scratch[cntKey]), resources.dynamicDraw);
+      }
     }
   }
 
@@ -1528,85 +1168,31 @@
     gl.useProgram(thickProgram.program);
 
     const camera = sceneRenderCamera(bundle && bundle.camera);
-    if (thickProgram.cameraLocation && typeof gl.uniform4f === "function") {
-      gl.uniform4f(thickProgram.cameraLocation, camera.x, camera.y, camera.z, camera.fov);
-    }
-    if (thickProgram.cameraRotationLocation && typeof gl.uniform3f === "function") {
-      gl.uniform3f(thickProgram.cameraRotationLocation, camera.rotationX, camera.rotationY, camera.rotationZ);
-    }
+    applySceneLegacyCamera(gl, canvas, camera, thickProgram.cameraLocation, thickProgram.cameraRotationLocation, thickProgram.aspectLocation, thickProgram.cameraModeLocation, thickProgram.orthoLocation);
     if (thickProgram.depthRangeLocation && typeof gl.uniform2f === "function") {
       gl.uniform2f(thickProgram.depthRangeLocation, camera.near, camera.far);
     }
-    if (thickProgram.aspectLocation && typeof gl.uniform1f === "function") {
-      const aspect = Math.max(0.0001, canvas.width / Math.max(1, canvas.height));
-      gl.uniform1f(thickProgram.aspectLocation, aspect);
-    }
     if (thickProgram.viewportLocation && typeof gl.uniform2f === "function") {
       gl.uniform2f(thickProgram.viewportLocation, canvas.width, canvas.height);
-    }
-    if (thickProgram.cameraModeLocation && typeof gl.uniform1f === "function") {
-      gl.uniform1f(thickProgram.cameraModeLocation, camera.kind === "orthographic" ? 1 : 0);
-    }
-    if (thickProgram.orthoLocation && typeof gl.uniform4f === "function") {
-      const bounds = sceneOrthographicBounds(camera, canvas.width, canvas.height);
-      gl.uniform4f(thickProgram.orthoLocation, bounds.left, bounds.right, bounds.top, bounds.bottom);
     }
 
     const arrayBuffer = resources.arrayBuffer;
     const floatType = resources.floatType;
     const buffers = resources.thickLineBuffers;
-
-    gl.bindBuffer(arrayBuffer, buffers.positionA);
-    gl.enableVertexAttribArray(thickProgram.positionALocation);
-    gl.vertexAttribPointer(thickProgram.positionALocation, 3, floatType, false, 0, 0);
-
-    gl.bindBuffer(arrayBuffer, buffers.positionB);
-    gl.enableVertexAttribArray(thickProgram.positionBLocation);
-    gl.vertexAttribPointer(thickProgram.positionBLocation, 3, floatType, false, 0, 0);
-
-    gl.bindBuffer(arrayBuffer, buffers.colorA);
-    gl.enableVertexAttribArray(thickProgram.colorALocation);
-    gl.vertexAttribPointer(thickProgram.colorALocation, 4, floatType, false, 0, 0);
-
-    gl.bindBuffer(arrayBuffer, buffers.colorB);
-    gl.enableVertexAttribArray(thickProgram.colorBLocation);
-    gl.vertexAttribPointer(thickProgram.colorBLocation, 4, floatType, false, 0, 0);
-
-    gl.bindBuffer(arrayBuffer, buffers.side);
-    gl.enableVertexAttribArray(thickProgram.sideLocation);
-    gl.vertexAttribPointer(thickProgram.sideLocation, 1, floatType, false, 0, 0);
-
-    gl.bindBuffer(arrayBuffer, buffers.endpoint);
-    gl.enableVertexAttribArray(thickProgram.endpointLocation);
-    gl.vertexAttribPointer(thickProgram.endpointLocation, 1, floatType, false, 0, 0);
-
-    gl.bindBuffer(arrayBuffer, buffers.width);
-    gl.enableVertexAttribArray(thickProgram.widthLocation);
-    gl.vertexAttribPointer(thickProgram.widthLocation, 1, floatType, false, 0, 0);
-
+    for (const [bufKey, locKey, size] of [["positionA", "positionALocation", 3], ["positionB", "positionBLocation", 3], ["colorA", "colorALocation", 4], ["colorB", "colorBLocation", 4], ["side", "sideLocation", 1], ["endpoint", "endpointLocation", 1], ["width", "widthLocation", 1]]) {
+      gl.bindBuffer(arrayBuffer, buffers[bufKey]);
+      gl.enableVertexAttribArray(thickProgram[locKey]);
+      gl.vertexAttribPointer(thickProgram[locKey], size, floatType, false, 0, 0);
+    }
     const elementArrayBuffer = typeof gl.ELEMENT_ARRAY_BUFFER === "number" ? gl.ELEMENT_ARRAY_BUFFER : 0x8893;
     const unsignedShort = typeof gl.UNSIGNED_SHORT === "number" ? gl.UNSIGNED_SHORT : 0x1403;
-
-    // Opaque pass first (depth writes on), then alpha, then additive.
-    // Matches the draw plan's standard pass ordering so thick lines
-    // composite correctly against triangle meshes drawn by the PBR path.
-    if (scratch.opaqueIndexCount > 0) {
-      applySceneWebGLDepth(gl, "opaque", resources.stateCache);
-      applySceneWebGLBlend(gl, "opaque", resources.stateCache);
-      gl.bindBuffer(elementArrayBuffer, buffers.opaqueIndex);
-      gl.drawElements(resources.trianglesMode, scratch.opaqueIndexCount, unsignedShort, 0);
-    }
-    if (scratch.alphaIndexCount > 0) {
-      applySceneWebGLDepth(gl, "translucent", resources.stateCache);
-      applySceneWebGLBlend(gl, "alpha", resources.stateCache);
-      gl.bindBuffer(elementArrayBuffer, buffers.alphaIndex);
-      gl.drawElements(resources.trianglesMode, scratch.alphaIndexCount, unsignedShort, 0);
-    }
-    if (scratch.additiveIndexCount > 0) {
-      applySceneWebGLDepth(gl, "translucent", resources.stateCache);
-      applySceneWebGLBlend(gl, "additive", resources.stateCache);
-      gl.bindBuffer(elementArrayBuffer, buffers.additiveIndex);
-      gl.drawElements(resources.trianglesMode, scratch.additiveIndexCount, unsignedShort, 0);
+    for (const [depth, blend, cntKey, bufKey] of [["opaque", "opaque", "opaqueIndexCount", "opaqueIndex"], ["translucent", "alpha", "alphaIndexCount", "alphaIndex"], ["translucent", "additive", "additiveIndexCount", "additiveIndex"]]) {
+      if (scratch[cntKey] > 0) {
+        applySceneWebGLDepth(gl, depth, resources.stateCache);
+        applySceneWebGLBlend(gl, blend, resources.stateCache);
+        gl.bindBuffer(elementArrayBuffer, buffers[bufKey]);
+        gl.drawElements(resources.trianglesMode, scratch[cntKey], unsignedShort, 0);
+      }
     }
     return true;
   }

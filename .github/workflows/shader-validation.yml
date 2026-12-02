@@ -3,15 +3,17 @@ name: shader-validation
 on:
   pull_request:
     paths:
-      - 'client/runtime/scene3d/webgpu*.ts'
+      - 'client/runtime/scene3d/*.ts'
       - 'client/js/16a-scene-webgpu-f16.test.mjs'
+      - 'client/js/scene3d-all-wgsl-naga.test.mjs'
       - 'client/js/bootstrap-feature-scene3d-webgpu.js*'
       - '.github/workflows/shader-validation.yml'
   push:
     branches: [main]
     paths:
-      - 'client/runtime/scene3d/webgpu*.ts'
+      - 'client/runtime/scene3d/*.ts'
       - 'client/js/16a-scene-webgpu-f16.test.mjs'
+      - 'client/js/scene3d-all-wgsl-naga.test.mjs'
       - 'client/js/bootstrap-feature-scene3d-webgpu.js*'
       - '.github/workflows/shader-validation.yml'
   workflow_dispatch:
@@ -43,9 +45,11 @@ jobs:
         run: cargo install naga-cli --version 29.0.3 --locked
       - name: Install runtime test dependencies
         run: npm ci --prefix client/runtime
-      - name: Validate every built-in post shader through HLSL
+      - name: Validate every built-in post shader through HLSL and all WGSL shaders via Naga
         env:
+          GOSX_REQUIRE_NAGA: '1'
           GOSX_REQUIRE_NAGA_HLSL: '1'
         run: |
           test "$(naga --version)" = '29.0.3'
+          node --test client/js/scene3d-all-wgsl-naga.test.mjs
           node --test --test-name-pattern HLSL client/js/16a-scene-webgpu-f16.test.mjs

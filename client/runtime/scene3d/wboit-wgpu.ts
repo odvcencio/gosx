@@ -44,8 +44,6 @@ const WGSL_WBOIT_RESOLVE_FRAGMENT = [
   "@group(0) @binding(3) var linearSamp: sampler;",
   "@group(0) @binding(4) var<uniform> params: WBOITParams;",
   "",
-  "fn wboitMax3(v: vec3f) -> f32 { return max(v.x, max(v.y, v.z)); }",
-  "",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "    let opaque = textureSampleLevel(opaqueTex, linearSamp, uv, 0.0);",
   "    let accum = textureSampleLevel(accumTex, linearSamp, uv, 0.0);",
@@ -78,22 +76,6 @@ function wgpuWBOITBlendTargets(revealFormat: string = "r8unorm") {
   ];
 }
 
-function wboitToNum(val: any, def: number): number {
-  if (typeof sceneNumber === "function") return sceneNumber(val, def);
-  const n = Number(val);
-  return Number.isFinite(n) ? n : def;
-}
-
-function wboitCreatePipeline(helpers: any, device: any, kind: "render" | "compute", desc: any) {
-  const fn = (helpers && helpers.wgpuCreateValidatedPipeline) || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null);
-  return fn ? fn(device, kind, desc) : device.createRenderPipeline(desc);
-}
-
-function wboitRequirePipeline(helpers: any, p: any) {
-  const fn = (helpers && helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null);
-  return fn ? fn(p) : p;
-}
-
 function wboitEnsurePipelines(st: any, r: any, outputFormat: string): void {
   const device = r.device;
   if (!st.linearSampler) {
@@ -114,67 +96,39 @@ function wboitEnsurePipelines(st: any, r: any, outputFormat: string): void {
       st.paramBuffer = device.createBuffer({ label: st.labelPrefix + "params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
     const mod = device.createShaderModule({ label: st.labelPrefix + "resolve", code: WGSL_WBOIT_FULLSCREEN_VERTEX + "\n" + WGSL_WBOIT_RESOLVE_FRAGMENT });
-    st.resolvePipeline = wboitCreatePipeline(st.helpers, device, "render", {
+    const desc = {
       label: st.labelPrefix + "resolve",
       layout: device.createPipelineLayout({ bindGroupLayouts: [st.resolveLayout] }),
       vertex: { module: mod, entryPoint: "vertexMain" },
       fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: outputFormat }] },
       primitive: { topology: "triangle-list" },
-    });
+    };
+    const mkP = (st.helpers && st.helpers.wgpuCreateValidatedPipeline) || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null);
+    st.resolvePipeline = mkP ? mkP(device, "render", desc) : device.createRenderPipeline(desc);
     if (st.resolvePipeline) st.resolvePipeline._format = outputFormat;
   }
 }
 
+const wboitDrop = (t: any) => t?.destroy?.();
+
 function wboitDestroyTargets(st: any): void {
-  if (st.accumTex && typeof st.accumTex.destroy === "function") st.accumTex.destroy();
-  if (st.revealTex && typeof st.revealTex.destroy === "function") st.revealTex.destroy();
-  if (st.compositeTex && typeof st.compositeTex.destroy === "function") st.compositeTex.destroy();
+  wboitDrop(st.accumTex); wboitDrop(st.revealTex); wboitDrop(st.compositeTex);
   st.accumTex = st.accumView = st.revealTex = st.revealView = st.compositeTex = st.compositeView = null;
-  st.compositeFormat = "";
-  st.curW = st.curH = 0;
+  st.compositeFormat = ""; st.curW = st.curH = 0;
 }
 
 function wboitEnsureTargets(st: any, device: any, width: number, height: number, revealFormatOverride?: string): void {
-  const w = Math.max(1, width | 0);
-  const h = Math.max(1, height | 0);
-  const targetReveal = (revealFormatOverride === "r16float" || revealFormatOverride === "rgba8unorm" || revealFormatOverride === "r8unorm")
-    ? revealFormatOverride
-    : st.curRevealFormat;
+  const w = Math.max(1, width | 0), h = Math.max(1, height | 0);
+  const targetReveal = (revealFormatOverride === "r16float" || revealFormatOverride === "rgba8unorm" || revealFormatOverride === "r8unorm") ? revealFormatOverride : st.curRevealFormat;
   if (st.accumTex && st.revealTex && st.curW === w && st.curH === h && st.curRevealFormat === targetReveal) return;
   wboitDestroyTargets(st);
   st.curRevealFormat = targetReveal;
-  st.accumTex = device.createTexture({
-    label: st.labelPrefix + "accum",
-    size: [w, h, 1],
-    format: "rgba16float",
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-  });
+  const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+  st.accumTex = device.createTexture({ label: st.labelPrefix + "accum", size: [w, h, 1], format: "rgba16float", usage });
   st.accumView = st.accumTex.createView();
-  st.revealTex = device.createTexture({
-    label: st.labelPrefix + "reveal",
-    size: [w, h, 1],
-    format: st.curRevealFormat,
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-  });
+  st.revealTex = device.createTexture({ label: st.labelPrefix + "reveal", size: [w, h, 1], format: targetReveal, usage });
   st.revealView = st.revealTex.createView();
-  st.curW = w;
-  st.curH = h;
-}
-
-function wboitEnsureCompositeView(st: any, device: any, width: number, height: number, outputFormat: string) {
-  const w = Math.max(1, width | 0);
-  const h = Math.max(1, height | 0);
-  if (st.compositeTex && st.curW === w && st.curH === h && st.compositeFormat === outputFormat) return st.compositeView;
-  if (st.compositeTex && typeof st.compositeTex.destroy === "function") st.compositeTex.destroy();
-  st.compositeTex = device.createTexture({
-    label: st.labelPrefix + "composite",
-    size: [w, h, 1],
-    format: outputFormat,
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
-  });
-  st.compositeView = st.compositeTex.createView();
-  st.compositeFormat = outputFormat;
-  return st.compositeView;
+  st.curW = w; st.curH = h;
 }
 
 function wboitBeginAccumPass(st: any, encoder: any, depthView: any, width: number, height: number, allowNoDepth: boolean, revealFormat?: string) {
@@ -193,16 +147,16 @@ function wboitBeginAccumPass(st: any, encoder: any, depthView: any, width: numbe
   return encoder.beginRenderPass(passDesc);
 }
 
-function wboitRunResolve(st: any, encoder: any, opaqueView: any, outputView: any, effect: any, opts: { width: number; height: number; outputFormat: string }): boolean {
+function wboitRunResolve(st: any, encoder: any, opaqueView: any, outputView: any, effect: any, width: number, height: number, outputFormat: string): boolean {
   if (st.disposed || !encoder || !opaqueView || !outputView) return false;
-  const r = st.resources();
-  const device = r.device;
-  wboitEnsurePipelines(st, r, opts.outputFormat);
-  wboitEnsureTargets(st, device, opts.width, opts.height);
+  const r = st.resources(), device = r.device;
+  wboitEnsurePipelines(st, r, outputFormat);
+  wboitEnsureTargets(st, device, width, height);
 
-  st.resolveFloats[0] = wboitToNum(effect && effect.opacity, 1.0);
-  st.resolveFloats[1] = wboitToNum(effect && effect.weightPower, 3.0);
-  st.resolveFloats[2] = wboitToNum(effect && effect.depthScale, 1.0);
+  const num = (v: any, d: number) => typeof sceneNumber === "function" ? sceneNumber(v, d) : (Number.isFinite(+v) ? +v : d);
+  st.resolveFloats[0] = num(effect && effect.opacity, 1.0);
+  st.resolveFloats[1] = num(effect && effect.weightPower, 3.0);
+  st.resolveFloats[2] = num(effect && effect.depthScale, 1.0);
   st.resolveFloats[3] = 0;
   device.queue.writeBuffer(st.paramBuffer, 0, st.resolveFloats);
 
@@ -210,7 +164,8 @@ function wboitRunResolve(st: any, encoder: any, opaqueView: any, outputView: any
     label: st.labelPrefix + "resolve",
     colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
   });
-  pass.setPipeline(wboitRequirePipeline(st.helpers, st.resolvePipeline));
+  const reqP = (st.helpers && st.helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null);
+  pass.setPipeline(reqP ? reqP(st.resolvePipeline) : st.resolvePipeline);
   pass.setBindGroup(0, device.createBindGroup({
     layout: st.resolveLayout,
     entries: [
@@ -230,165 +185,101 @@ function wboitRunResolve(st: any, encoder: any, opaqueView: any, outputView: any
 function wgpuCreateWBOIT(resources: () => any, helpers?: any, opts?: { revealFormat?: string; labelPrefix?: string }) {
   const initReveal = (opts && (opts.revealFormat === "r16float" || opts.revealFormat === "rgba8unorm")) ? opts.revealFormat : "r8unorm";
   const st: any = {
-    resources,
-    helpers,
-    resolvePipeline: null,
-    resolveLayout: null,
-    paramBuffer: null,
-    accumTex: null,
-    accumView: null,
-    revealTex: null,
-    revealView: null,
-    compositeTex: null,
-    compositeView: null,
-    compositeFormat: "",
-    linearSampler: null,
-    curW: 0,
-    curH: 0,
-    curRevealFormat: initReveal,
-    disposed: false,
-    accumPassesRun: 0,
-    resolvePassesRun: 0,
-    labelPrefix: (opts && opts.labelPrefix) || "gosx-wboit-",
-    resolveFloats: new Float32Array(4),
+    resources, helpers, resolvePipeline: null, resolveLayout: null, paramBuffer: null,
+    accumTex: null, accumView: null, revealTex: null, revealView: null, compositeTex: null, compositeView: null,
+    compositeFormat: "", linearSampler: null, curW: 0, curH: 0, curRevealFormat: initReveal,
+    disposed: false, accumPassesRun: 0, resolvePassesRun: 0,
+    labelPrefix: (opts && opts.labelPrefix) || "gosx-wboit-", resolveFloats: new Float32Array(4),
   };
-
   return {
-    prepare: function(width: number, height: number, outputFormat: string = "rgba16float", revealFormat?: string) {
+    prepare(width: number, height: number, outputFormat = "rgba16float", revealFormat?: string) {
       if (st.disposed) return;
       const r = resources();
       wboitEnsurePipelines(st, r, outputFormat);
       if (width > 0 && height > 0) wboitEnsureTargets(st, r.device, width, height, revealFormat);
     },
-    pipelineTargets: function(revealFormat?: string) {
-      return wgpuWBOITBlendTargets(revealFormat || st.curRevealFormat);
-    },
-    beginAccumulationPass: function(encoder: any, depthView: any, width: number, height: number, allowNoDepth: boolean = false, revealFormat?: string) {
+    pipelineTargets(revealFormat?: string) { return wgpuWBOITBlendTargets(revealFormat || st.curRevealFormat); },
+    beginAccumulationPass(encoder: any, depthView: any, width: number, height: number, allowNoDepth = false, revealFormat?: string) {
       return wboitBeginAccumPass(st, encoder, depthView, width, height, allowNoDepth, revealFormat);
     },
-    resolve: function(encoder: any, opaqueView: any, outputView: any, effect: any, width: number, height: number, outputFormat: string = "rgba16float") {
-      return wboitRunResolve(st, encoder, opaqueView, outputView, effect, { width, height, outputFormat });
+    resolve(encoder: any, opaqueView: any, outputView: any, effect: any, width: number, height: number, outputFormat = "rgba16float") {
+      return wboitRunResolve(st, encoder, opaqueView, outputView, effect, width, height, outputFormat);
     },
-    ensureCompositeView: function(width: number, height: number, outputFormat: string = "rgba16float") {
+    ensureCompositeView(width: number, height: number, outputFormat = "rgba16float") {
       if (st.disposed) return null;
-      return wboitEnsureCompositeView(st, resources().device, width, height, outputFormat);
+      const w = Math.max(1, width | 0), h = Math.max(1, height | 0);
+      if (st.compositeTex && st.curW === w && st.curH === h && st.compositeFormat === outputFormat) return st.compositeView;
+      wboitDrop(st.compositeTex);
+      st.compositeTex = resources().device.createTexture({ label: st.labelPrefix + "composite", size: [w, h, 1], format: outputFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+      st.compositeView = st.compositeTex.createView();
+      st.compositeFormat = outputFormat;
+      return st.compositeView;
     },
-    views: function() { return { accumView: st.accumView, revealView: st.revealView, compositeView: st.compositeView }; },
-    stats: function() {
-      return { width: st.curW, height: st.curH, revealFormat: st.curRevealFormat, accumPassesRun: st.accumPassesRun, resolvePassesRun: st.resolvePassesRun, disposed: st.disposed };
-    },
-    isDisposed: function() { return st.disposed; },
-    dispose: function() {
+    views() { return { accumView: st.accumView, revealView: st.revealView, compositeView: st.compositeView }; },
+    stats() { return { width: st.curW, height: st.curH, revealFormat: st.curRevealFormat, accumPassesRun: st.accumPassesRun, resolvePassesRun: st.resolvePassesRun, disposed: st.disposed }; },
+    isDisposed() { return st.disposed; },
+    dispose() {
       if (st.disposed) return;
       st.disposed = true;
       wboitDestroyTargets(st);
-      if (st.paramBuffer && typeof st.paramBuffer.destroy === "function") { st.paramBuffer.destroy(); st.paramBuffer = null; }
-      st.linearSampler = st.resolveLayout = st.resolvePipeline = null;
+      wboitDrop(st.paramBuffer);
+      st.paramBuffer = st.linearSampler = st.resolveLayout = st.resolvePipeline = null;
     },
   };
 }
 
-const wboitControllersByDevice = new WeakMap<object, ReturnType<typeof wgpuCreateWBOIT>>();
+const wboitControllersByOwner = new WeakMap<object, ReturnType<typeof wgpuCreateWBOIT>>();
 const wboitActiveControllers = new Set<ReturnType<typeof wgpuCreateWBOIT>>();
 
-function wboitGetController(device: any, opts?: { revealFormat?: string; labelPrefix?: string }) {
-  if (!device || typeof device !== "object") return null;
-  let ctrl = wboitControllersByDevice.get(device);
+function wboitKey(o: any, fb?: any): object | null {
+  const r = o?.resources;
+  return o && typeof o === "object" ? (o.owner || r?.owner || r?.device || r || fb || null) : (fb || null);
+}
+
+function wboitGetController(ownerOrDevice: any, opts?: { revealFormat?: string; labelPrefix?: string }, deviceHint?: any) {
+  const key = wboitKey(ownerOrDevice, deviceHint ? null : ownerOrDevice), device = deviceHint || ownerOrDevice?.device || ownerOrDevice?.resources?.device || ownerOrDevice;
+  if (!key || !device || typeof device !== "object") return null;
+  let ctrl = wboitControllersByOwner.get(key);
   if (!ctrl || ctrl.isDisposed()) {
-    ctrl = wgpuCreateWBOIT(() => ({ device }), undefined, opts);
-    wboitControllersByDevice.set(device, ctrl);
-    wboitActiveControllers.add(ctrl);
+    ctrl = wgpuCreateWBOIT(() => ({ device, owner: key }), undefined, opts);
+    wboitControllersByOwner.set(key, ctrl); wboitActiveControllers.add(ctrl);
   }
   return ctrl;
 }
 
-function wboitDispose(device?: any): void {
-  if (device && typeof device === "object") {
-    const ctrl = wboitControllersByDevice.get(device);
-    if (ctrl) {
-      ctrl.dispose();
-      wboitActiveControllers.delete(ctrl);
-      wboitControllersByDevice.delete(device);
-    }
+function wboitDispose(ownerOrDevice?: any): void {
+  const key = wboitKey(ownerOrDevice);
+  if (key) {
+    const ctrl = wboitControllersByOwner.get(key);
+    if (ctrl) { ctrl.dispose(); wboitActiveControllers.delete(ctrl); wboitControllersByOwner.delete(key); }
     return;
   }
-  for (const ctrl of Array.from(wboitActiveControllers)) {
-    ctrl.dispose();
-  }
+  for (const ctrl of Array.from(wboitActiveControllers)) ctrl.dispose();
   wboitActiveControllers.clear();
-}
-
-function wboitResolvePassEffect(ctx: any) {
-  return ctx.effect || {
-    opacity: ctx.opacity !== undefined ? ctx.opacity : 1.0,
-    weightPower: ctx.weightPower !== undefined ? ctx.weightPower : 3.0,
-    depthScale: ctx.depthScale !== undefined ? ctx.depthScale : 1.0,
-  };
-}
-
-function wboitBuildPassTargets(ctrl: any, revealFormat: string | undefined, width: number, height: number) {
-  const views = ctrl.views();
-  const blendTargets = ctrl.pipelineTargets(revealFormat);
-  return {
-    views,
-    targets: {
-      wboit: true,
-      fragmentEntryPoint: "fragmentMainWBOIT",
-      doubleSidedEntryPoint: "fragmentMainWBOITDoubleSided",
-      targets: blendTargets,
-      accumView: views.accumView,
-      revealView: views.revealView,
-      accumFormat: "rgba16float",
-      revealFormat: blendTargets[1]?.format || "r8unorm",
-      width,
-      height,
-    },
-  };
 }
 
 function wboitRenderTransparentPass(ctx: any): Record<string, unknown> {
   if (!ctx) return { ok: false, rendered: false, reason: "missing-context" };
-  const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
-  const encoder = ctx.encoder || null;
-  if (!device || !encoder) {
-    return { ok: false, rendered: false, reason: !device ? "missing-device" : "missing-encoder" };
-  }
+  const device = ctx.device || ctx.resources?.device || null, encoder = ctx.encoder || null;
+  if (!device || !encoder) return { ok: false, rendered: false, reason: !device ? "missing-device" : "missing-encoder" };
   const width = Math.max(1, (ctx.width || ctx.scaledW || ctx.viewportWidth || 1280) | 0);
   const height = Math.max(1, (ctx.height || ctx.scaledH || ctx.viewportHeight || 720) | 0);
-  const outputFormat = typeof ctx.outputFormat === "string" ? ctx.outputFormat : "rgba16float";
-  const revealFormat = typeof ctx.revealFormat === "string" ? ctx.revealFormat : undefined;
-
-  const ctrl = ctx.controller || wboitGetController(device, revealFormat ? { revealFormat } : undefined);
+  const outFmt = typeof ctx.outputFormat === "string" ? ctx.outputFormat : "rgba16float", revFmt = typeof ctx.revealFormat === "string" ? ctx.revealFormat : undefined;
+  const ctrl = ctx.controller || wboitGetController(ctx.owner || device, revFmt ? { revealFormat: revFmt } : undefined, device);
   if (!ctrl) return { ok: false, rendered: false, reason: "missing-controller" };
-
-  ctrl.prepare(width, height, outputFormat, revealFormat);
-  const accumPass = ctrl.beginAccumulationPass(encoder, ctx.depthView || null, width, height, !ctx.depthView, revealFormat);
+  ctrl.prepare(width, height, outFmt, revFmt);
+  const accumPass = ctrl.beginAccumulationPass(encoder, ctx.depthView || null, width, height, !ctx.depthView, revFmt);
   if (!accumPass) return { ok: false, rendered: false, reason: "accum-pass-failed" };
-
-  const { views, targets } = wboitBuildPassTargets(ctrl, revealFormat, width, height);
-  if (typeof ctx.drawTransparent === "function") ctx.drawTransparent(accumPass, targets);
+  const { accumView, revealView } = ctrl.views(), blendTargets = ctrl.pipelineTargets(revFmt);
+  const targets = { wboit: true, fragmentEntryPoint: "fragmentMainWBOIT", doubleSidedEntryPoint: "fragmentMainWBOITDoubleSided", targets: blendTargets, accumView, revealView, accumFormat: "rgba16float", revealFormat: blendTargets[1]?.format || "r8unorm", width, height };
+  ctx.drawTransparent?.(accumPass, targets);
   accumPass.end();
-
   const opaqueView = ctx.opaqueView || ctx.colorView || null;
   let outputView = ctx.outputView || ctx.targetView || null;
-  if (opaqueView && (!outputView || outputView === opaqueView)) {
-    outputView = ctrl.ensureCompositeView(width, height, outputFormat);
-  }
-  const resolved = Boolean(opaqueView && outputView && ctrl.resolve(encoder, opaqueView, outputView, wboitResolvePassEffect(ctx), width, height, outputFormat));
-
-  return {
-    ok: true,
-    rendered: true,
-    resolved,
-    accumView: views.accumView,
-    revealView: views.revealView,
-    outputView: outputView || opaqueView,
-    targets,
-    width,
-    height,
-    stats: ctrl.stats(),
-    controller: ctrl,
-  };
+  if (opaqueView && (!outputView || outputView === opaqueView)) outputView = ctrl.ensureCompositeView(width, height, outFmt);
+  const effect = ctx.effect || { opacity: ctx.opacity ?? 1, weightPower: ctx.weightPower ?? 3, depthScale: ctx.depthScale ?? 1 };
+  const resolved = Boolean(opaqueView && outputView && ctrl.resolve(encoder, opaqueView, outputView, effect, width, height, outFmt));
+  return { ok: true, rendered: true, resolved, accumView, revealView, outputView: outputView || opaqueView, targets, width, height, stats: ctrl.stats(), controller: ctrl };
 }
 
 if (typeof window !== "undefined") {

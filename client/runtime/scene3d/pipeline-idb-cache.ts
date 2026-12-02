@@ -89,6 +89,7 @@ interface PipelineWarmRenderResult {
 interface PipelineWarmRenderOptions {
   async?: boolean;
   adapterTag?: string;
+  owner?: object;
   wgslSources?: { vertex?: string; fragment?: string };
 }
 
@@ -104,6 +105,7 @@ interface PipelineWarmupManifestEntry {
 interface PipelineManifestCallOptions {
   async?: boolean;
   adapterTag?: string;
+  owner?: object;
   cache?: PipelineIDBCache;
   indexedDBFactory?: IDBFactory | null;
 }
@@ -138,11 +140,12 @@ interface PipelineIDBCache {
   entries: () => Promise<PipelineCacheRecord[]>;
   pruneLRU: (targetMaxEntries?: number, targetMaxBytes?: number) => Promise<PipelineLRUPruneResult>;
   stats: () => Promise<PipelineCacheStats>;
-  warmShaderModule: (device: any, desc: PipelineShaderModuleDesc, adapterTag?: string) => Promise<PipelineWarmShaderResult>;
+  warmShaderModule: (device: any, desc: PipelineShaderModuleDesc, adapterTag?: string, owner?: object) => Promise<PipelineWarmShaderResult>;
   warmRenderPipeline: (device: any, desc: any, opts?: PipelineWarmRenderOptions) => Promise<PipelineWarmRenderResult>;
   recordPipelines: (key: string, descriptors: any[], opts?: PipelineManifestCallOptions) => Promise<PipelineRecordManifestResult>;
   warmFromCache: (device: any, key: string, opts?: PipelineManifestCallOptions) => Promise<PipelineWarmFromCacheResult>;
-  close: () => void;
+  disposeOwner: (ownerOrDevice: object) => void;
+  close: (ownerOrDevice?: object) => void;
 }
 
 (function () {
@@ -409,8 +412,46 @@ interface PipelineIDBCache {
       : (typeof indexedDB !== "undefined" ? indexedDB : null);
 
     const memoryStore = new Map<string, PipelineCacheRecord>();
-    const liveModules = new Map<string, unknown>();
-    const livePipelines = new Map<string, unknown>();
+    const liveModulesByOwner = new WeakMap<object, Map<string, unknown>>();
+    const livePipelinesByOwner = new WeakMap<object, Map<string, unknown>>();
+    const trackedLiveOwners = new Set<object>();
+
+    function resolveOwnerKey(ownerOrCtx: any, deviceHint?: any): object {
+      if (ownerOrCtx && typeof ownerOrCtx === "object") {
+        if (ownerOrCtx.owner && typeof ownerOrCtx.owner === "object") return ownerOrCtx.owner;
+        if (ownerOrCtx.resources && typeof ownerOrCtx.resources === "object") {
+          return ownerOrCtx.resources.owner || ownerOrCtx.resources.device || ownerOrCtx.resources;
+        }
+        return ownerOrCtx;
+      }
+      if (deviceHint && typeof deviceHint === "object") return deviceHint;
+      return memoryStore;
+    }
+
+    function ownerMap(wm: WeakMap<object, Map<string, unknown>>, owner: object): Map<string, unknown> {
+      let m = wm.get(owner);
+      if (!m) {
+        m = new Map<string, unknown>();
+        wm.set(owner, m);
+        trackedLiveOwners.add(owner);
+      }
+      return m;
+    }
+
+    function deleteFromAllOwners(key: string): void {
+      for (const o of trackedLiveOwners) {
+        liveModulesByOwner.get(o)?.delete(key);
+        livePipelinesByOwner.get(o)?.delete(key);
+      }
+    }
+
+    function clearAllOwners(): void {
+      for (const o of trackedLiveOwners) {
+        liveModulesByOwner.delete(o);
+        livePipelinesByOwner.delete(o);
+      }
+      trackedLiveOwners.clear();
+    }
 
     let db: IDBDatabase | null = null;
     let openPromise: Promise<IDBDatabase | null> | null = null;
@@ -707,8 +748,7 @@ interface PipelineIDBCache {
     }
 
     async function remove(key: string): Promise<boolean> {
-      liveModules.delete(key);
-      livePipelines.delete(key);
+      deleteFromAllOwners(key);
       const database = await ensureDB();
       if (!database) {
         return memoryStore.delete(key);
@@ -731,8 +771,7 @@ interface PipelineIDBCache {
     }
 
     async function clear(): Promise<void> {
-      liveModules.clear();
-      livePipelines.clear();
+      clearAllOwners();
       memoryStore.clear();
       const database = await ensureDB();
       if (!database) return;
@@ -791,7 +830,8 @@ interface PipelineIDBCache {
     async function warmShaderModule(
       device: any,
       desc: PipelineShaderModuleDesc,
-      adapterTag?: string
+      adapterTag?: string,
+      owner?: object
     ): Promise<PipelineWarmShaderResult> {
       const key = await computePipelineKey({
         kind: "shader-module",
@@ -804,8 +844,10 @@ interface PipelineIDBCache {
         schemaVersion,
       });
 
+      const ownerKey = resolveOwnerKey(owner, device);
+      const liveMods = ownerMap(liveModulesByOwner, ownerKey);
       const cachedMeta = await get(key);
-      const existingLive = liveModules.get(key);
+      const existingLive = liveMods.get(key);
       if (existingLive) {
         return { key, cacheHit: true, module: existingLive };
       }
@@ -817,7 +859,7 @@ interface PipelineIDBCache {
           code: desc.code,
           label: desc.label || "",
         });
-        liveModules.set(key, mod);
+        liveMods.set(key, mod);
       }
       if (!cachedMeta) {
         await set({
@@ -853,8 +895,10 @@ interface PipelineIDBCache {
         schemaVersion,
       });
 
+      const ownerKey = resolveOwnerKey(optsObj.owner, device);
+      const livePipes = ownerMap(livePipelinesByOwner, ownerKey);
       const cachedMeta = await get(key);
-      const existingLive = livePipelines.get(key);
+      const existingLive = livePipes.get(key);
       if (existingLive) {
         return { key, cacheHit: true, pipeline: existingLive };
       }
@@ -865,7 +909,7 @@ interface PipelineIDBCache {
         : device.createRenderPipeline(desc);
 
       if (pipeline && typeof pipeline === "object") {
-        livePipelines.set(key, pipeline);
+        livePipes.set(key, pipeline);
       }
       if (!cachedMeta) {
         await set({
@@ -985,12 +1029,14 @@ interface PipelineIDBCache {
       const modules: unknown[] = [];
       const errors: string[] = [];
       const useAsync = manifestOpts?.async !== false;
+      const ownerObj = resolveOwnerKey(manifestOpts?.owner, device);
+      const livePipes = ownerMap(livePipelinesByOwner, ownerObj);
 
       for (let i = 0; i < entriesList.length; i++) {
         const entry = entriesList[i]!;
         try {
           if (entry.kind === "shader-module" || entry.kind === "wgsl") {
-            const res = await warmShaderModule(device, { label: entry.label, code: entry.wgsl }, entry.adapterTag);
+            const res = await warmShaderModule(device, { label: entry.label, code: entry.wgsl }, entry.adapterTag, ownerObj);
             modules.push(res.module);
             continue;
           }
@@ -1000,30 +1046,30 @@ interface PipelineIDBCache {
           if (entry.kind === "compute-pipeline") {
             const cCode = entry.wgslSources?.compute || entry.wgsl;
             if (cCode) {
-              const modRes = await warmShaderModule(device, { label: (entry.label || "compute") + "-mod", code: cCode }, entry.adapterTag);
+              const modRes = await warmShaderModule(device, { label: (entry.label || "compute") + "-mod", code: cCode }, entry.adapterTag, ownerObj);
               modules.push(modRes.module);
               descClone.compute = Object.assign({}, descClone.compute || { entryPoint: "main" }, { module: modRes.module });
             }
             if (!descClone.layout) descClone.layout = "auto";
             const pipeKey = await computePipelineKey({ kind: "compute-pipeline", wgsl: cCode, descriptor: entry.descriptor, adapterTag: entry.adapterTag, schemaVersion });
-            let pipe = livePipelines.get(pipeKey);
+            let pipe = livePipes.get(pipeKey);
             if (!pipe) {
               pipe = useAsync && typeof device.createComputePipelineAsync === "function"
                 ? await device.createComputePipelineAsync(descClone)
                 : device.createComputePipeline(descClone);
-              if (pipe && typeof pipe === "object") livePipelines.set(pipeKey, pipe);
+              if (pipe && typeof pipe === "object") livePipes.set(pipeKey, pipe);
             }
             pipelines.push(pipe);
           } else {
             const vCode = entry.wgslSources?.vertex || "";
             const fCode = entry.wgslSources?.fragment || "";
             if (vCode) {
-              const vMod = await warmShaderModule(device, { label: (entry.label || "vs") + "-vs", code: vCode }, entry.adapterTag);
+              const vMod = await warmShaderModule(device, { label: (entry.label || "vs") + "-vs", code: vCode }, entry.adapterTag, ownerObj);
               modules.push(vMod.module);
               descClone.vertex = Object.assign({}, descClone.vertex || { entryPoint: "vs_main" }, { module: vMod.module });
             }
             if (fCode) {
-              const fMod = await warmShaderModule(device, { label: (entry.label || "fs") + "-fs", code: fCode }, entry.adapterTag);
+              const fMod = await warmShaderModule(device, { label: (entry.label || "fs") + "-fs", code: fCode }, entry.adapterTag, ownerObj);
               modules.push(fMod.module);
               descClone.fragment = Object.assign({}, descClone.fragment || { entryPoint: "fs_main" }, { module: fMod.module });
             }
@@ -1031,6 +1077,7 @@ interface PipelineIDBCache {
             const res = await warmRenderPipeline(device, descClone, {
               async: useAsync,
               adapterTag: entry.adapterTag,
+              owner: ownerObj,
               wgslSources: { vertex: vCode || undefined, fragment: fCode || undefined },
             });
             pipelines.push(res.pipeline);
@@ -1052,10 +1099,21 @@ interface PipelineIDBCache {
       };
     }
 
-    function close(): void {
+    function disposeOwner(ownerOrDevice: object): void {
+      if (!ownerOrDevice || typeof ownerOrDevice !== "object") return;
+      const key = resolveOwnerKey(ownerOrDevice);
+      liveModulesByOwner.delete(key);
+      livePipelinesByOwner.delete(key);
+      trackedLiveOwners.delete(key);
+    }
+
+    function close(ownerOrDevice?: object): void {
+      if (ownerOrDevice && typeof ownerOrDevice === "object") {
+        disposeOwner(ownerOrDevice);
+        return;
+      }
       closed = true;
-      liveModules.clear();
-      livePipelines.clear();
+      clearAllOwners();
       if (db) {
         try {
           db.close();
@@ -1078,6 +1136,7 @@ interface PipelineIDBCache {
       warmRenderPipeline,
       recordPipelines,
       warmFromCache,
+      disposeOwner,
       close,
     };
   }
@@ -1138,6 +1197,12 @@ interface PipelineIDBCache {
     return cache.warmFromCache(device, normalizedKey, opts);
   }
 
+  function dispose(ownerOrDevice?: object): void {
+    if (defaultCache && ownerOrDevice && typeof ownerOrDevice === "object") {
+      defaultCache.disposeOwner(ownerOrDevice);
+    }
+  }
+
   (window as any).__gosx_scene3d_pipeline_idb_cache_api = {
     schemaVersion: PIPELINE_IDB_SCHEMA_VERSION,
     DEFAULT_DB_NAME,
@@ -1149,5 +1214,6 @@ interface PipelineIDBCache {
     getDefaultCache,
     recordPipelines,
     warmFromCache,
+    dispose,
   };
 })();

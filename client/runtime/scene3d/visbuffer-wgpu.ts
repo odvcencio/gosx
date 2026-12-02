@@ -161,7 +161,7 @@ interface VisBufferController {
       "@vertex fn vertexMain(@builtin(vertex_index) vid: u32, @builtin(instance_index) instSlot: u32) -> VisVertexOut {",
       "    let instId = instSlot >> 14u;",
       "    let instBase = view.offsets.x + instId * 8u;",
-      "    let model = readInstMat4(&instancesMaterials, instBase);",
+      "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
       "    let v = vertexPool[vid];",
       "    let worldPos = model * vec4f(v.posX, v.posY, v.posZ, 1.0);",
       "    var out: VisVertexOut;",
@@ -282,7 +282,7 @@ interface VisBufferController {
       "    let instId = vis.x >> 14u;",
       "    let localMeshlet = vis.x & 0x3fffu;",
       "    let instBase = view.offsets.x + instId * 8u;",
-      "    let model = readInstMat4(&instancesMaterials, instBase);",
+      "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
       "    let instMeta = instancesMaterials[instBase + 5u];",
       "    let m = meshlets[instMeta.x + localMeshlet];",
       "    let triId = min(vis.y, max(m.counts & 0xffffu, 1u) - 1u);",
@@ -397,12 +397,12 @@ interface VisBufferController {
       shadowMaskView: () => st.shadowMaskViewObj,
       gpuScene: () => st.gpuScene,
       stats: () => visBufferControllerStats(st, negotiate),
-      dispose: () => visBufferDisposeController(st, ctrl, resolveDevice()),
+      dispose: () => visBufferDisposeController(st, ctrl, visBufferResolveOwnerKey(st.resources, resolveDevice())),
       isDisposed: () => st.disposed,
     };
 
     st.ctrl = ctrl;
-    visBufferRegisterController(ctrl, resolveDevice());
+    visBufferRegisterController(ctrl, visBufferResolveOwnerKey(st.resources, resolveDevice()));
     return ctrl;
   }
 
@@ -416,12 +416,24 @@ interface VisBufferController {
   };
 })();
 
-const visActiveControllersByDevice = new WeakMap<object, VisBufferController>();
+const visActiveControllersByOwner = new WeakMap<object, VisBufferController>();
 const visAllControllers = new Set<VisBufferController>();
 
 function visBufferResolveDevice(st: any): any {
   const res = st.resources;
   return typeof res === "function" ? res().device : (res && res.device) || res;
+}
+
+function visBufferResolveOwnerKey(ownerOrCtx: any, deviceHint?: any): any {
+  const res = typeof ownerOrCtx === "function" ? ownerOrCtx() : ownerOrCtx;
+  if (res && typeof res === "object") {
+    if (res.owner && typeof res.owner === "object") return res.owner;
+    if (res.resources && typeof res.resources === "object") {
+      return res.resources.owner || res.resources.device || res.resources;
+    }
+    if (!deviceHint) return res;
+  }
+  return deviceHint || null;
 }
 
 function visBufferGetVSMAPI(): any {
@@ -449,9 +461,6 @@ function visBufferFallbackStructsWGSL(): string {
     "};",
     "struct GPUVertex { posX: f32, posY: f32, posZ: f32, octNormal: u32, uvHalf: u32, tangentSnorm: u32, colorRGBA: u32, materialId: u32 };",
     "struct GPUMeshletDesc { boundSphere: vec4f, conePacked: u32, vertexOffset: u32, indexOffset: u32, counts: u32, lodError: f32, parentError: f32, materialId: u32, level: u32 };",
-    "fn readInstMat4(buf: ptr<storage, array<vec4u>, read>, baseVec4: u32) -> mat4x4f {",
-    "    return mat4x4f(bitcast<vec4f>((*buf)[baseVec4]), bitcast<vec4f>((*buf)[baseVec4 + 1u]), bitcast<vec4f>((*buf)[baseVec4 + 2u]), bitcast<vec4f>((*buf)[baseVec4 + 3u]));",
-    "}",
   ].join("\n");
 }
 
@@ -533,7 +542,7 @@ function visBufferShadeMainWGSL(): string {
     "    let instId = vis.x >> 14u;",
     "    let localMeshlet = vis.x & 0x3fffu;",
     "    let instBase = view.offsets.x + instId * 8u;",
-    "    let model = readInstMat4(&instancesMaterials, instBase);",
+    "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
     "    let instMeta = instancesMaterials[instBase + 5u];",
     "    let m = meshlets[instMeta.x + localMeshlet];",
     "    let triCount = max(m.counts & 0xffffu, 1u);",
@@ -633,7 +642,9 @@ function visBufferVSMEvalCS(vsmTranslateSnippet: string): string {
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
     "    let wp4 = vsm.invViewProj * ndc;",
     "    let worldPos = wp4.xyz / max(abs(wp4.w), 1e-5);",
-    "    let shadow = vsmSampleShadow(&pageTable, poolTex, poolSamp, vsm, 0u, worldPos);",
+    "    let vsmPageIdx = vsmComputePageIndex(vsm, 0u, worldPos);",
+    "    let vsmEntry = select(0u, pageTable[vsmPageIdx], vsmPageIdx != 0xffffffffu);",
+    "    let shadow = vsmSampleShadow(vsmEntry, poolTex, poolSamp, vsm, 0u, worldPos);",
     "    textureStore(outShadowMask, px, vec4f(shadow, shadow, shadow, 1.0));",
     "}",
   ].join("\n");
@@ -1019,35 +1030,38 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   st.rasterLayout = st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.vsmEvalLayout = st.vsmEvalPipeline = null;
   if (st.gpuScene && typeof st.gpuScene.dispose === "function") st.gpuScene.dispose();
   visAllControllers.delete(ctrl);
-  if (dev && typeof dev === "object" && visActiveControllersByDevice.get(dev) === ctrl) {
-    visActiveControllersByDevice.delete(dev);
+  if (dev && typeof dev === "object" && visActiveControllersByOwner.get(dev) === ctrl) {
+    visActiveControllersByOwner.delete(dev);
   }
 }
 
-function visBufferRegisterController(ctrl: VisBufferController, dev: any): void {
+function visBufferRegisterController(ctrl: VisBufferController, ownerOrDev: any): void {
   visAllControllers.add(ctrl);
-  if (dev && typeof dev === "object" && !visActiveControllersByDevice.has(dev)) {
-    visActiveControllersByDevice.set(dev, ctrl);
+  if (ownerOrDev && typeof ownerOrDev === "object" && !visActiveControllersByOwner.has(ownerOrDev)) {
+    visActiveControllersByOwner.set(ownerOrDev, ctrl);
   }
 }
 
-function visBufferGetController(device: any, opts?: VisBufferCreateOptions): VisBufferController | null {
-  if (!device || typeof device !== "object") return null;
-  let ctrl = visActiveControllersByDevice.get(device);
+function visBufferGetController(ownerOrDevice: any, opts?: VisBufferCreateOptions, deviceHint?: any): VisBufferController | null {
+  const ownerKey = visBufferResolveOwnerKey(ownerOrDevice, deviceHint) || ownerOrDevice;
+  const device = deviceHint || (ownerOrDevice && (ownerOrDevice.device || (ownerOrDevice.resources && ownerOrDevice.resources.device) || ownerOrDevice));
+  if (!ownerKey || !device || typeof device !== "object") return null;
+  let ctrl = visActiveControllersByOwner.get(ownerKey);
   const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
   if ((!ctrl || ctrl.isDisposed()) && api && typeof api.createVisBufferController === "function") {
-    ctrl = api.createVisBufferController({ device }, opts);
-    if (ctrl) visActiveControllersByDevice.set(device, ctrl);
+    ctrl = api.createVisBufferController({ device, owner: ownerKey }, opts);
+    if (ctrl) visActiveControllersByOwner.set(ownerKey, ctrl);
   }
   return ctrl || null;
 }
 
-function visBufferDisposeAll(device?: any): void {
-  if (device && typeof device === "object") {
-    const c = visActiveControllersByDevice.get(device);
+function visBufferDisposeAll(ownerOrDevice?: any): void {
+  const key = visBufferResolveOwnerKey(ownerOrDevice);
+  if (key && typeof key === "object") {
+    const c = visActiveControllersByOwner.get(key);
     if (c) {
       c.dispose();
-      visActiveControllersByDevice.delete(device);
+      visActiveControllersByOwner.delete(key);
     }
     return;
   }
@@ -1119,7 +1133,8 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   if (!extracted.uploadInput || extracted.fallbackDraws.opaqueVisCount === 0) {
     return visBufferFallbackResult(true, "visbuffer", "no-visbuffer-draws", extracted.fallbackDraws);
   }
-  const ctrl = ctx.controller || visBufferGetController(device, ctx.options);
+  const ownerKey = visBufferResolveOwnerKey(ctx, device) || device;
+  const ctrl = ctx.controller || visBufferGetController(ownerKey, ctx.options, device);
   if (!ctrl) return visBufferFallbackResult(false, "forward-fallback", "missing-controller", extracted.fallbackDraws);
 
   const syncStats = ctrl.syncScene(extracted.uploadInput);

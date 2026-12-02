@@ -1621,6 +1621,65 @@ function gpuBvhExtractMeshesAndInstances(
   }
 }
 
+function gpuBvhSliceWorldMesh(sceneInput: any, obj: any): GPUBVHMeshInput | null {
+  const worldPos: ArrayLike<number> | undefined = sceneInput && sceneInput.worldMeshPositions;
+  if (!worldPos || worldPos.length < 9) return null;
+  const worldIdx: ArrayLike<number> | undefined = sceneInput.worldMeshIndices;
+  const worldNrm: ArrayLike<number> | undefined = sceneInput.worldMeshNormals;
+  const worldUVs: ArrayLike<number> | undefined = sceneInput.worldMeshUVs;
+  const vStart = Math.max(0, Number(obj.vertexOffset ?? obj.offset ?? obj.vertexStart ?? obj.baseVertex ?? 0) | 0);
+  const vCountRaw = Number(obj.vertexCount ?? obj.count ?? 0) | 0;
+  const iStart = Math.max(0, Number(obj.indexOffset ?? obj.indexStart ?? obj.firstIndex ?? 0) | 0);
+  const iCount = Math.max(0, Number(obj.indexCount ?? 0) | 0);
+  const totalVerts = Math.floor(worldPos.length / 3);
+  if (worldIdx && iCount >= 3 && obj.nonIndexed !== true) {
+    const outIdx = new Uint32Array(iCount);
+    let maxIdx = 0;
+    for (let k = 0; k < iCount; k++) {
+      const idxVal = (Number(worldIdx[iStart + k]) | 0) + vStart;
+      outIdx[k] = Math.max(0, idxVal) >>> 0;
+      if (idxVal > maxIdx) maxIdx = idxVal;
+    }
+    const maxVertexAvail = Math.min(totalVerts, maxIdx + 1);
+    const localCount = Math.max(1, maxVertexAvail - vStart);
+    for (let k = 0; k < iCount; k++) outIdx[k] = (outIdx[k]! - vStart) >>> 0;
+    return {
+      positions: (worldPos as any).subarray ? (worldPos as Float32Array).subarray(vStart * 3, (vStart + localCount) * 3) : Array.prototype.slice.call(worldPos, vStart * 3, (vStart + localCount) * 3),
+      normals: worldNrm && (worldNrm as any).subarray ? (worldNrm as Float32Array).subarray(vStart * 3, (vStart + localCount) * 3) : undefined,
+      uvs: worldUVs && (worldUVs as any).subarray ? (worldUVs as Float32Array).subarray(vStart * 2, (vStart + localCount) * 2) : undefined,
+      indices: outIdx,
+    };
+  }
+  const vCount = vCountRaw >= 3 ? Math.min(vCountRaw, totalVerts - vStart) : Math.max(0, totalVerts - vStart);
+  const usable = Math.floor(vCount / 3) * 3;
+  if (usable < 3) return null;
+  const slicePos = (arr: ArrayLike<number>, stride: number) =>
+    (arr as any).subarray ? (arr as Float32Array).subarray(vStart * stride, (vStart + usable) * stride) : Array.prototype.slice.call(arr, vStart * stride, (vStart + usable) * stride);
+  return {
+    positions: slicePos(worldPos, 3),
+    normals: worldNrm && worldNrm.length >= (vStart + usable) * 3 ? slicePos(worldNrm, 3) : undefined,
+    uvs: worldUVs && worldUVs.length >= (vStart + usable) * 2 ? slicePos(worldUVs, 2) : undefined,
+  };
+}
+
+function gpuBvhResolveObjGeometry(sceneInput: GPUBVHSceneInput, obj: any): GPUBVHMeshInput | null {
+  const geomObj = obj.meshGeometry || (obj.vertices && !Array.isArray(obj.vertices) && !ArrayBuffer.isView(obj.vertices) ? obj.vertices : null) || obj.geometry || null;
+  const rawPos = obj.positions || (geomObj && geomObj.positions) || ((Array.isArray(obj.vertices) || ArrayBuffer.isView(obj.vertices)) ? obj.vertices : undefined);
+  const rawTris = obj.triangles || (geomObj && geomObj.triangles);
+  if ((rawPos && rawPos.length >= 9) || (Array.isArray(rawTris) && rawTris.length > 0)) {
+    return {
+      geometryHash: obj.geometryHash ?? obj.meshHash ?? obj.version ?? (geomObj && geomObj.geometryHash),
+      positions: rawPos,
+      normals: obj.normals || (geomObj && geomObj.normals),
+      uvs: obj.uvs || (geomObj && geomObj.uvs),
+      indices: obj.indices || (geomObj && geomObj.indices),
+      triangles: rawTris,
+      materialIndex: typeof obj.materialIndex === "number" ? obj.materialIndex : 0,
+    };
+  }
+  return gpuBvhSliceWorldMesh(sceneInput, obj);
+}
+
 function gpuBvhExtractMeshObjects(
   sceneInput: GPUBVHSceneInput,
   meshes: Map<string, GPUBVHMeshInput>,
@@ -1631,18 +1690,19 @@ function gpuBvhExtractMeshObjects(
   for (let i = 0; i < sceneInput.meshObjects.length; i++) {
     const obj = sceneInput.meshObjects[i];
     if (!obj || obj.visible === false) continue;
-    const meshId = String(obj.meshId || obj.geometryId || obj.id || `meshObj-${i}`);
+    const baseMeshId = String(obj.meshId || obj.geometryId || obj.id || `meshObj-${i}`);
+    const hasOffsetSlice = !obj.positions && !obj.triangles && !obj.meshGeometry && !(obj.vertices && obj.vertices.positions) && Boolean((sceneInput as any).worldMeshPositions);
+    const meshId = hasOffsetSlice ? `${baseMeshId}#${i}` : baseMeshId;
     if (!meshes.has(meshId)) {
-      meshes.set(meshId, {
-        id: meshId,
-        geometryHash: obj.geometryHash ?? obj.meshHash ?? obj.version,
-        positions: obj.positions || obj.vertices,
-        normals: obj.normals,
-        uvs: obj.uvs,
-        indices: obj.indices,
-        triangles: obj.triangles,
-        materialIndex: typeof obj.materialIndex === "number" ? obj.materialIndex : 0,
-      });
+      const resolved = gpuBvhResolveObjGeometry(sceneInput, obj);
+      if (resolved) {
+        meshes.set(meshId, {
+          ...resolved,
+          id: meshId,
+          geometryHash: resolved.geometryHash ?? obj.geometryHash ?? obj.meshHash ?? obj.version,
+          materialIndex: typeof obj.materialIndex === "number" ? obj.materialIndex : 0,
+        });
+      }
     }
     const baseMat = typeof obj.materialIndex === "number" ? obj.materialIndex : 0;
     instances.push({
@@ -1848,6 +1908,39 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
   };
 }
 
+const gpuBvhSyncsByOwner = new WeakMap<object, GPUBVHSceneSync>();
+
+function gpuBvhResolveOwnerKey(ownerOrDevice: any): object | null {
+  if (!ownerOrDevice || typeof ownerOrDevice !== "object") return null;
+  if (ownerOrDevice.owner && typeof ownerOrDevice.owner === "object") return ownerOrDevice.owner;
+  if (ownerOrDevice.resources && typeof ownerOrDevice.resources === "object") {
+    return ownerOrDevice.resources.owner || ownerOrDevice.resources;
+  }
+  return ownerOrDevice;
+}
+
+function gpuBvhGetSceneSync(ownerOrCtx: any, opts?: GPUBVHUploadOptions): GPUBVHSceneSync | null {
+  const device = ownerOrCtx && (ownerOrCtx.device || (ownerOrCtx.resources && ownerOrCtx.resources.device) || ownerOrCtx);
+  const ownerKey = gpuBvhResolveOwnerKey(ownerOrCtx) || device;
+  if (!device || !ownerKey) return null;
+  let sync = gpuBvhSyncsByOwner.get(ownerKey);
+  if (!sync || sync.isDisposed()) {
+    sync = gpuBvhCreateSceneSync(device, opts);
+    gpuBvhSyncsByOwner.set(ownerKey, sync);
+  }
+  return sync;
+}
+
+function gpuBvhDispose(ownerOrDevice?: any): void {
+  const key = gpuBvhResolveOwnerKey(ownerOrDevice);
+  if (!key) return;
+  const sync = gpuBvhSyncsByOwner.get(key);
+  if (sync) {
+    sync.dispose();
+    gpuBvhSyncsByOwner.delete(key);
+  }
+}
+
 Object.assign((window as any).__gosx_scene3d_bvh_wgpu_api, {
   FLAG_SAH: GPU_BVH_FLAG_SAH,
   FLAG_STACKLESS: GPU_BVH_FLAG_STACKLESS,
@@ -1859,4 +1952,6 @@ Object.assign((window as any).__gosx_scene3d_bvh_wgpu_api, {
   buildTLAS: gpuBvhBuildTLAS,
   extractSceneGeometry: gpuBvhExtractSceneGeometry,
   createSceneSync: gpuBvhCreateSceneSync,
+  getSceneSync: gpuBvhGetSceneSync,
+  dispose: gpuBvhDispose,
 });
