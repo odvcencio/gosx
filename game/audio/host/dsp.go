@@ -55,6 +55,12 @@ type DSPHost interface {
 	CreateImpulseBuffer(duration, decay float64) (Buffer, error)
 }
 
+// DelayHost is an optional Host capability for creating DelayNode instances
+// (used for multi-tap early reflections and delay effects).
+type DelayHost interface {
+	CreateDelay(maximum float64) (DelayNode, error)
+}
+
 // ValidateFilterConfig validates a BiquadFilterConfig.
 func ValidateFilterConfig(cfg BiquadFilterConfig) error {
 	switch cfg.Type {

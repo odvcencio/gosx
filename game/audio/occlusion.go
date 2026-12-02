@@ -128,6 +128,10 @@ func vecAddScale(a, d game.Vec3, s float64) game.Vec3 {
 	return game.Vec3{X: a.X + d.X*s, Y: a.Y + d.Y*s, Z: a.Z + d.Z*s}
 }
 
+func vecScale(v game.Vec3, s float64) game.Vec3 {
+	return game.Vec3{X: v.X * s, Y: v.Y * s, Z: v.Z * s}
+}
+
 func vecDot(a, b game.Vec3) float64 {
 	return a.X*b.X + a.Y*b.Y + a.Z*b.Z
 }
@@ -335,10 +339,11 @@ func SmoothOcclusion(prev, target OcclusionResult, dtSeconds, halfLifeSeconds fl
 	return out
 }
 
-// ApplyOcclusion applies solved occlusion onto an active SFXVoice.
+// ApplyOcclusion applies solved occlusion (low-pass cutoff, direct gain, and
+// early reflections) onto an active SFXVoice.
 func ApplyOcclusion(v *SFXVoice, res OcclusionResult) error {
 	if v == nil {
 		return nil
 	}
-	return v.SetOcclusion(res.Occlusion)
+	return v.ApplyOcclusionResult(res)
 }
