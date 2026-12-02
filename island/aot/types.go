@@ -166,7 +166,7 @@ func expressionTypes(u Unit) *rejection {
 			valid = kind == AnyZero && sameScalar(args[0], states[e.Value]) && e.Type == program.TypeAny
 		case program.OpAdd:
 			valid = integerKind(args[0]) && integerKind(args[1]) && integerKind(kind) || args[0] == String && args[1] == String && kind == String
-		case program.OpSub, program.OpMul:
+		case program.OpSub, program.OpMul, program.OpDiv, program.OpMod:
 			valid = integerKind(args[0]) && integerKind(args[1]) && integerKind(kind)
 		case program.OpNeg:
 			valid = integerKind(args[0]) && integerKind(kind)

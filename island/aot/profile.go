@@ -17,7 +17,10 @@ import (
 
 type Profile uint32
 
-const ScalarDOMV1 Profile = 1
+const (
+	ScalarDOMV1 Profile = 1
+	ESModuleV1  Profile = 2
+)
 
 // Limits are fixed by ScalarDOMV1; callers cannot widen them.
 type Limits struct {
@@ -38,8 +41,10 @@ type ScalarKind string
 const (
 	Int          ScalarKind = "int"
 	Int32        ScalarKind = "int32"
+	Float        ScalarKind = "float64"
 	Bool         ScalarKind = "bool"
 	String       ScalarKind = "string"
+	Slice        ScalarKind = "slice"
 	AnyZero      ScalarKind = "any-zero"
 	SelectorPath ScalarKind = "selector-path"
 )

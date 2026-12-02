@@ -254,10 +254,43 @@ func renderFileLayout(file string, ctx *RouteContext, content gosx.Node, page Fi
 	if !content.IsZero() {
 		slotHTML = gosx.RenderHTML(content)
 	}
+	var layoutOwn any
+	var preloaded bool
+	var parentProps any
+	if ctx != nil && ctx.layoutData != nil {
+		layoutOwn, preloaded = ctx.layoutData[file]
+	}
+	if ctx != nil && ctx.layoutParentProps != nil {
+		parentProps = ctx.layoutParentProps[file]
+	}
+	if !preloaded && module.Load != nil {
+		loaded, err := module.Load(ctx, page)
+		if err != nil {
+			return gosx.Node{}, err
+		}
+		layoutOwn = loaded
+		if ctx != nil && loaded != nil {
+			if ctx.layoutData == nil {
+				ctx.layoutData = make(map[string]any)
+			}
+			ctx.layoutData[file] = loaded
+		}
+	}
+	layoutCtx := ctx
+	if ctx != nil && (ctx.layoutParentProps != nil || preloaded) {
+		clone := *ctx
+		clone.parentData = routeDataToMap(parentProps)
+		clone.Data = mergeRouteLoadData(parentProps, layoutOwn)
+		clone.entryProps = nil
+		layoutCtx = &clone
+	}
+	entryProps := forwardStrictStructProps(parentProps, layoutOwn)
 	return renderFileNode(file, fileRenderOptions{
 		ComponentReplacements: slotComponentReplacements(slotHTML, opts),
 		HTMLPlaceholders:      htmlSlotPlaceholders(opts),
-		EvalEnv:               filePageRenderEnv(ctx, page, module),
+		EvalEnv:               filePageRenderEnv(layoutCtx, page, module),
+		EntryProps:            entryProps,
+		EntryChildren:         content,
 		RequireReplacement:    true,
 	})
 }

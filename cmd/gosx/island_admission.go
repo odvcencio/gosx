@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"m31labs.dev/gosx/ir"
@@ -9,10 +10,12 @@ import (
 )
 
 func validateIslandsBackend(backend string) error {
-	if backend != "" && backend != "vm" && backend != "auto" {
-		return fmt.Errorf("build.islands.backend must be vm or auto")
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "", "auto", "vm", "wasm", "aot":
+		return nil
+	default:
+		return fmt.Errorf("build.islands.backend must be auto, vm, wasm, or aot")
 	}
-	return nil
 }
 
 func admitBuildIslands(programs []*IslandProgramSource, backend string, check func(*ir.Program, int) (aot.Unit, error)) error {
@@ -29,7 +32,14 @@ func admitAndLinkBuildIslands(
 	if err := validateIslandsBackend(backend); err != nil {
 		return nil, err
 	}
-	if backend != "auto" {
+	normalized := strings.ToLower(strings.TrimSpace(backend))
+	if normalized == "" {
+		normalized = "auto"
+	}
+	if normalized == "vm" || normalized == "wasm" {
+		return nil, nil
+	}
+	if check == nil {
 		return nil, nil
 	}
 	start := time.Now()
@@ -44,12 +54,18 @@ func admitAndLinkBuildIslands(
 		}
 		unit, err := check(candidate.Candidate, candidate.ComponentIndex)
 		if err != nil {
+			if normalized == "aot" {
+				return nil, fmt.Errorf("aot backend: island %s is not AOT-eligible: %w", candidate.Name, err)
+			}
 			fmt.Printf("  Island %s: VM (%v)\n", candidate.Name, err)
 			continue
 		}
 		if link != nil {
 			artifact, err := link([]aot.Unit{unit})
 			if err != nil {
+				if normalized == "aot" {
+					return nil, fmt.Errorf("aot backend: island %s failed AOT link: %w", candidate.Name, err)
+				}
 				fmt.Printf("  Island %s: VM (%v)\n", candidate.Name, err)
 				continue
 			}

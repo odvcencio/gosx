@@ -132,9 +132,15 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 	// byte-for-byte, not a bound empty Fragment.
 	if !opts.EntryChildren.IsZero() {
 		if comp.Syntax != ir.ComponentSyntaxStrict {
-			return "", false, fmt.Errorf("render entry %s is not a strict component; children only bind to a strict render entry (see RenderProgramComponent)", comp.Name)
+			if len(opts.ComponentReplacements) == 0 {
+				return "", false, fmt.Errorf("render entry %s is not a strict component; children only bind to a strict render entry (see RenderProgramComponent)", comp.Name)
+			}
+		} else {
+			entryEnv = entryEnv.withValue("children", opts.EntryChildren)
+			if comp.AcceptsChildren {
+				renderer.replaced = true
+			}
 		}
-		entryEnv = entryEnv.withValue("children", opts.EntryChildren)
 	}
 	// gosx#249: a strict component rendered as the render entry has no
 	// caller-side slot="Name" markup for writeLocalComponent to partition,
