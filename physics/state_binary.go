@@ -10,8 +10,9 @@ import (
 
 const (
 	binarySnapshotMagic   = "GSXP"
-	binarySnapshotVersion = uint32(1)
-	binaryHeaderSize      = 4 + 4 + 8 + 8 + 4*5  // 44 bytes
+	binarySnapshotVersion = uint32(2)
+	binaryHeaderSizeV1    = 4 + 4 + 8 + 8 + 4*5  // 44 bytes
+	binaryHeaderSize      = 4 + 4 + 8 + 8 + 4*6  // 48 bytes
 	binaryBodyFixedSize   = 4 + 4 + 19*8 + 1 + 8 // 169 bytes + len(ID)
 	binaryCharFixedSize   = 4 + 4 + 19*8 + 1 + 4 + 2*8 + 1 + 8
 	binaryContactPtsHdr   = 4 + 4 + 1
@@ -87,6 +88,7 @@ func (w *World) BinarySize() int {
 		}
 	}
 	size += len(w.constraints) * binaryConstraintSize
+	size += len(w.ignoredPairs) * 8
 	return size
 }
 
@@ -135,6 +137,15 @@ func (w *World) AppendBinary(dst []byte) ([]byte, error) {
 	}
 	nContacts := uint32(len(w.binaryContactKeys))
 	nConstraints := uint32(len(w.constraints))
+	w.binaryIgnoredKeys = w.binaryIgnoredKeys[:0]
+	if len(w.ignoredPairs) > 0 {
+		//gosx:allow map-range keys are sorted immediately below for deterministic encoding
+		for k := range w.ignoredPairs {
+			w.binaryIgnoredKeys = append(w.binaryIgnoredKeys, k)
+		}
+		slices.SortFunc(w.binaryIgnoredKeys, compareBodyPairKeys)
+	}
+	nIgnored := uint32(len(w.binaryIgnoredKeys))
 
 	dst = append(dst, binarySnapshotMagic...)
 	dst = binary.LittleEndian.AppendUint32(dst, binarySnapshotVersion)
@@ -145,6 +156,7 @@ func (w *World) AppendBinary(dst []byte) ([]byte, error) {
 	dst = binary.LittleEndian.AppendUint32(dst, nTriggers)
 	dst = binary.LittleEndian.AppendUint32(dst, nContacts)
 	dst = binary.LittleEndian.AppendUint32(dst, nConstraints)
+	dst = binary.LittleEndian.AppendUint32(dst, nIgnored)
 
 	for _, body := range w.bodies {
 		if body == nil {
@@ -251,6 +263,11 @@ func (w *World) AppendBinary(dst []byte) ([]byte, error) {
 		dst = appendQuatBits(dst, st.RelativeRotation)
 	}
 
+	for _, pair := range w.binaryIgnoredKeys {
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(pair.a))
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(pair.b))
+	}
+
 	return dst, nil
 }
 
@@ -260,14 +277,24 @@ func (w *World) UnmarshalBinary(data []byte) error {
 	if w == nil {
 		return errBinaryNilWorld
 	}
-	if len(data) < binaryHeaderSize {
+	if len(data) < binaryHeaderSizeV1 {
 		return errBinaryTruncated
 	}
 	if string(data[:4]) != binarySnapshotMagic {
 		return errBinaryCorrupt
 	}
 	version := binary.LittleEndian.Uint32(data[4:8])
-	if version != binarySnapshotVersion {
+	pos := binaryHeaderSizeV1
+	nIgnored := 0
+	switch version {
+	case 1:
+	case binarySnapshotVersion:
+		if len(data) < binaryHeaderSize {
+			return errBinaryTruncated
+		}
+		nIgnored = int(binary.LittleEndian.Uint32(data[44:48]))
+		pos = binaryHeaderSize
+	default:
 		return errBinaryVersion
 	}
 
@@ -278,9 +305,8 @@ func (w *World) UnmarshalBinary(data []byte) error {
 	nTriggers := int(binary.LittleEndian.Uint32(data[32:36]))
 	nContacts := int(binary.LittleEndian.Uint32(data[36:40]))
 	nConstraints := int(binary.LittleEndian.Uint32(data[40:44]))
-	pos := binaryHeaderSize
 
-	if nBodies < 0 || nChars < 0 || nTriggers < 0 || nContacts < 0 || nConstraints < 0 {
+	if nBodies < 0 || nChars < 0 || nTriggers < 0 || nContacts < 0 || nConstraints < 0 || nIgnored < 0 {
 		return errBinaryCorrupt
 	}
 
@@ -327,6 +353,10 @@ func (w *World) UnmarshalBinary(data []byte) error {
 		return errBinaryTruncated
 	}
 	scanPos += nConstraints * binaryConstraintSize
+	if scanPos+nIgnored*8 > len(data) {
+		return errBinaryTruncated
+	}
+	scanPos += nIgnored * 8
 	if scanPos != len(data) {
 		return errBinaryTrailing
 	}
@@ -522,6 +552,17 @@ func (w *World) UnmarshalBinary(data []byte) error {
 		}
 	}
 
+	clear(w.ignoredPairs)
+	if nIgnored > 0 && w.ignoredPairs == nil {
+		w.ignoredPairs = make(map[bodyPairKey]struct{}, nIgnored)
+	}
+	for i := 0; i < nIgnored; i++ {
+		a := int(int32(binary.LittleEndian.Uint32(data[pos : pos+4])))
+		b := int(int32(binary.LittleEndian.Uint32(data[pos+4 : pos+8])))
+		pos += 8
+		w.ignoredPairs[orderedBodyPairKey(a, b)] = struct{}{}
+	}
+
 	return nil
 }
 
@@ -594,6 +635,13 @@ func (w *World) findColliderByIndex(index int) *Collider {
 }
 
 func compareContactCacheKeys(a, b contactCacheKey) int {
+	if a.a != b.a {
+		return a.a - b.a
+	}
+	return a.b - b.b
+}
+
+func compareBodyPairKeys(a, b bodyPairKey) int {
 	if a.a != b.a {
 		return a.a - b.a
 	}

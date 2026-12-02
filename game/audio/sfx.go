@@ -18,7 +18,20 @@ var ErrVoiceDropped = errors.New("audio: sfx voice limit reached")
 // MaxLate allows.
 var ErrVoiceLate = errors.New("audio: sfx cue too late")
 
-// SFXConfig sets the pool's limits. A zero field takes its default.
+const (
+	// DefaultOcclusionHalfLife is the default half-life (seconds) for smoothing
+	// automatic occlusion transitions across frame updates.
+	DefaultOcclusionHalfLife = 0.08
+	// DefaultReverbHalfLife is the default half-life (seconds) for smoothing
+	// ReverbZone parameter transitions.
+	DefaultReverbHalfLife = 0.15
+	// DefaultMaxReflectionTaps is the default cap on DelayNode reflection taps per voice.
+	DefaultMaxReflectionTaps = 4
+	// DefaultMaxReflectionDelay is the default DelayNode max delay in seconds.
+	DefaultMaxReflectionDelay = 0.25
+)
+
+// SFXConfig sets the pool's limits and spatial audio options. A zero field takes its default.
 type SFXConfig struct {
 	// MaxVoices is the most one-shots playing at once. Default 32.
 	MaxVoices int
@@ -27,6 +40,36 @@ type SFXConfig struct {
 	MaxPerClip int
 	// Bus is the bus voices play on unless the request names one. Default sfx.
 	Bus string
+
+	// OcclusionSolver and Raycast enable automatic per-frame spatial occlusion
+	// solving during SFX.Update / SFX.UpdateWithDelta.
+	OcclusionSolver *OcclusionSolver
+	Raycast         RaycastFunc
+	// OcclusionHalfLife is the exponential smoothing half-life in seconds for
+	// automatic occlusion (0 uses DefaultOcclusionHalfLife; negative disables smoothing).
+	OcclusionHalfLife float64
+
+	// MaxReflectionTaps caps per-voice DelayNode early-reflection taps
+	// (0 uses DefaultMaxReflectionTaps; negative disables reflection taps).
+	MaxReflectionTaps int
+	// MaxReflectionDelay sets the maximum delay time in seconds for created
+	// reflection DelayNodes (0 uses DefaultMaxReflectionDelay).
+	MaxReflectionDelay float64
+	// ReflectionGain scales early-reflection tap gains (0 uses 1.0; negative disables gain).
+	ReflectionGain float64
+
+	// Doppler configures velocity-based Doppler pitch shifting. When nil,
+	// DefaultDopplerConfig() is used.
+	Doppler *DopplerConfig
+
+	// ReverbBase sets ambient reverb parameters outside all ReverbZones.
+	ReverbBase ReverbZoneParams
+	// ReverbHalfLife is the smoothing half-life in seconds for ReverbZone
+	// transitions (0 uses DefaultReverbHalfLife; negative disables smoothing).
+	ReverbHalfLife float64
+	// ReverbBus is the bus whose reverb send is enabled when ReverbZones are active
+	// (0 uses Bus).
+	ReverbBus string
 }
 
 // SFXRequest asks the pool to play one clip once.
@@ -50,24 +93,60 @@ type SFXRequest struct {
 	Cone *SoundCone
 	// Occlusion sets initial acoustic low-pass occlusion in [0, 1].
 	Occlusion float64
+	// Velocity sets initial emitter velocity in world units/sec for Doppler (optional).
+	Velocity *game.Vec3
+	// DisableOcclusion opts this voice out of automatic OcclusionSolver updates.
+	DisableOcclusion bool
+	// DisableReflections opts this voice out of multi-tap early reflections.
+	DisableReflections bool
+	// DisableDoppler opts this voice out of Doppler pitch scaling.
+	DisableDoppler bool
+	// DisableReverb opts this voice out of ReverbZone dry/wet blending.
+	DisableReverb bool
 }
 
 // SFXVoice is one playing one-shot.
 type SFXVoice struct {
-	sfx      *SFX
-	clip     game.AssetID
-	priority int
-	seq      uint64
-	source   SourceNode
-	chain    *sfxChain
-	follow   func() (game.Vec3, bool)
-	starting bool
-	done     bool
+	sfx                *SFX
+	bus                *Bus
+	clip               game.AssetID
+	priority           int
+	seq                uint64
+	source             SourceNode
+	chain              *sfxChain
+	follow             func() (game.Vec3, bool)
+	pos                game.Vec3
+	prevPos            game.Vec3
+	hasPrevPos         bool
+	vel                game.Vec3
+	positional         bool
+	userVolume         float64
+	occGain            float64
+	reverbDry          float64
+	baseRate           float64
+	dopplerRate        float64
+	appliedRate        float64
+	occState           OcclusionResult
+	reverbState        ReverbBlendResult
+	activeTapGains     [MaxReflectionRays]float64
+	activeTapCount     int
+	disableOcclusion   bool
+	disableReflections bool
+	disableDoppler     bool
+	disableReverb      bool
+	starting           bool
+	done               bool
 }
 
 type sfxCleanup struct {
 	src   SourceNode
 	chain *sfxChain
+}
+
+type sfxReflectionTap struct {
+	delay  DelayNode
+	gain   GainNode
+	active bool
 }
 
 // sfxChain is the per-voice gain (and optional panner) the pool reuses.
@@ -77,6 +156,10 @@ type sfxChain struct {
 	filterActive bool
 	panner       PannerNode
 	dest         Node
+	wetSend      GainNode
+	wetTarget    Node
+	wetActive    bool
+	reflections  []sfxReflectionTap
 }
 
 // SFX is a pooled one-shot player with voice limits, priorities and optional
@@ -89,14 +172,38 @@ type SFX struct {
 	player *Player
 	cfg    SFXConfig
 
-	mu       sync.Mutex
-	voices   []*SFXVoice
-	seq      uint64
-	freeGain []*sfxChain
-	freePan  []*sfxChain
-	created  int
-	dropped  int
-	stolen   int
+	mu                 sync.Mutex
+	reverbMu           sync.Mutex
+	voices             []*SFXVoice
+	seq                uint64
+	freeGain           []*sfxChain
+	freePan            []*sfxChain
+	created            int
+	dropped            int
+	stolen             int
+	listenerPos        game.Vec3
+	prevListenerPos    game.Vec3
+	hasPrevListenerPos bool
+	listenerFwd        game.Vec3
+	listenerUp         game.Vec3
+	listenerVel        game.Vec3
+	hasListener        bool
+	occSolver          *OcclusionSolver
+	raycast            RaycastFunc
+	occHalfLife        float64
+	doppler            DopplerConfig
+	reverbZones        []*ReverbZone
+	reverbState        ReverbBlendResult
+	reverbHalfLife     float64
+	reverbWasActive    bool
+	reverbSendEnsured  bool
+	reverbAppliedInit  bool
+	lastAppliedDur     float64
+	lastAppliedDecay   float64
+	lastAppliedWet     float64
+	lastUpdateHostTime float64
+	hasHostTime        bool
+	lastUpdateWall     time.Time
 }
 
 // NewSFX builds a pool that plays through mixer's buses.
@@ -110,7 +217,66 @@ func NewSFX(mixer *Mixer, player *Player, cfg SFXConfig) *SFX {
 	if cfg.Bus == "" {
 		cfg.Bus = SFXBus
 	}
-	return &SFX{mixer: mixer, player: player, cfg: cfg}
+	if cfg.ReverbBus == "" {
+		cfg.ReverbBus = cfg.Bus
+	}
+	occHalfLife := cfg.OcclusionHalfLife
+	if occHalfLife == 0 {
+		occHalfLife = DefaultOcclusionHalfLife
+	} else if occHalfLife < 0 {
+		occHalfLife = 0
+	}
+	reverbHalfLife := cfg.ReverbHalfLife
+	if reverbHalfLife == 0 {
+		reverbHalfLife = DefaultReverbHalfLife
+	} else if reverbHalfLife < 0 {
+		reverbHalfLife = 0
+	}
+	if cfg.MaxReflectionTaps == 0 {
+		cfg.MaxReflectionTaps = DefaultMaxReflectionTaps
+	} else if cfg.MaxReflectionTaps < 0 {
+		cfg.MaxReflectionTaps = 0
+	} else if cfg.MaxReflectionTaps > MaxReflectionRays {
+		cfg.MaxReflectionTaps = MaxReflectionRays
+	}
+	if cfg.MaxReflectionDelay <= 0 {
+		cfg.MaxReflectionDelay = DefaultMaxReflectionDelay
+	}
+	if cfg.ReflectionGain == 0 {
+		cfg.ReflectionGain = 1.0
+	} else if cfg.ReflectionGain < 0 {
+		cfg.ReflectionGain = 0
+	}
+	doppler := DefaultDopplerConfig()
+	if cfg.Doppler != nil {
+		doppler = cfg.Doppler.normalized()
+	}
+
+	baseRev := cfg.ReverbBase.Resolved()
+	s := &SFX{
+		mixer:          mixer,
+		player:         player,
+		cfg:            cfg,
+		listenerFwd:    game.Vec3{Z: -1},
+		listenerUp:     game.Vec3{Y: 1},
+		occSolver:      cfg.OcclusionSolver,
+		raycast:        cfg.Raycast,
+		occHalfLife:    occHalfLife,
+		doppler:        doppler,
+		reverbHalfLife: reverbHalfLife,
+		reverbState: ReverbBlendResult{
+			Duration: baseRev.Duration,
+			Decay:    baseRev.Decay,
+			Wet:      baseRev.Wet,
+			Dry:      baseRev.Dry,
+		},
+		lastUpdateWall: time.Now(),
+	}
+	if mixer != nil && mixer.host != nil {
+		s.lastUpdateHostTime = mixer.host.CurrentTime()
+		s.hasHostTime = true
+	}
+	return s
 }
 
 // Play starts one voice. It returns ErrVoiceDropped when the pool is full of
@@ -161,23 +327,63 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	s.seq++
 	chain := s.takeChainLocked(pb.Position != nil, spatial)
 	source := host.CreateSource(buffer)
+	baseRate := firstNonZero(pb.Rate, clip.Rate, 1)
+	userVolume := firstNonZero(pb.Volume, clip.Volume, 1)
+	occInit := clamp01(req.Occlusion)
+	var pos game.Vec3
+	if pb.Position != nil {
+		pos = *pb.Position
+	}
+	var vel game.Vec3
+	if req.Velocity != nil {
+		vel = *req.Velocity
+	}
+	baseRev := s.cfg.ReverbBase.Resolved()
 	v := &SFXVoice{
-		sfx:      s,
-		clip:     pb.Clip,
-		priority: req.Priority,
-		seq:      s.seq,
-		source:   source,
-		chain:    chain,
-		starting: true,
+		sfx:         s,
+		bus:         dest,
+		clip:        pb.Clip,
+		priority:    req.Priority,
+		seq:         s.seq,
+		source:      source,
+		chain:       chain,
+		pos:         pos,
+		prevPos:     pos,
+		hasPrevPos:  pb.Position != nil,
+		vel:         vel,
+		positional:  pb.Position != nil,
+		userVolume:  userVolume,
+		occGain:     1.0,
+		reverbDry:   1.0,
+		baseRate:    baseRate,
+		dopplerRate: 1.0,
+		appliedRate: baseRate,
+		occState: OcclusionResult{
+			Transmittance: 1.0 - occInit,
+			Occlusion:     occInit,
+			CutoffHz:      OcclusionCutoffHz(occInit),
+			DirectGain:    1.0,
+		},
+		reverbState: ReverbBlendResult{
+			Duration: baseRev.Duration,
+			Decay:    baseRev.Decay,
+			Wet:      baseRev.Wet,
+			Dry:      baseRev.Dry,
+		},
+		disableOcclusion:   req.DisableOcclusion,
+		disableReflections: req.DisableReflections,
+		disableDoppler:     req.DisableDoppler,
+		disableReverb:      req.DisableReverb,
+		starting:           true,
 	}
 	s.voices = append(s.voices, v)
 	s.mu.Unlock()
 
 	s.finalizeCleanups(cleanups)
 
-	source.SetPlaybackRate(firstNonZero(pb.Rate, clip.Rate, 1))
+	source.SetPlaybackRate(baseRate)
 	source.SetLoop(false)
-	chain.gain.SetGain(firstNonZero(pb.Volume, clip.Volume, 1))
+	chain.gain.SetGain(userVolume)
 	if chain.panner != nil {
 		_ = chain.panner.Configure("", pb.RefDistance, pb.MaxDistance, pb.RolloffFactor)
 		_ = chain.panner.SetPosition(pb.Position.X, pb.Position.Y, pb.Position.Z)
@@ -358,6 +564,23 @@ func resetSFXChain(chain *sfxChain) {
 		}
 		chain.filterActive = false
 	}
+	for i := range chain.reflections {
+		tap := &chain.reflections[i]
+		if tap.gain != nil {
+			tap.gain.SetGain(0)
+			tap.gain.Disconnect()
+		}
+		if tap.delay != nil {
+			tap.delay.Disconnect()
+		}
+		tap.active = false
+	}
+	if chain.wetSend != nil {
+		chain.wetSend.SetGain(0)
+		chain.wetSend.Disconnect()
+		chain.wetActive = false
+	}
+	chain.wetTarget = nil
 	chain.dest = nil
 }
 
@@ -427,36 +650,120 @@ func (v *SFXVoice) Active() bool {
 	return !v.done
 }
 
-// SetVolume changes the voice's own gain.
+// SetVolume changes the voice's own gain without clobbering automatic
+// occlusion or reverb dry attenuation.
 func (v *SFXVoice) SetVolume(volume float64) {
 	v.sfx.mu.Lock()
-	chain := v.chain
-	v.sfx.mu.Unlock()
-	if chain != nil {
-		chain.gain.SetGain(volume)
+	defer v.sfx.mu.Unlock()
+	v.userVolume = volume
+	v.refreshGainLocked()
+}
+
+func (v *SFXVoice) refreshGainLocked() {
+	if v.chain == nil {
+		return
 	}
+	v.chain.gain.SetGain(v.userVolume * v.occGain * v.reverbDry)
+	wetBypass := clamp01(1.0 - v.reverbDry)
+	if !v.disableReverb && wetBypass > 1e-6 && v.source != nil && v.chain.wetTarget != nil && v.sfx != nil && v.sfx.mixer != nil && v.sfx.mixer.host != nil {
+		if v.chain.wetSend == nil {
+			v.chain.wetSend = v.sfx.mixer.host.CreateGain()
+		}
+		if !v.chain.wetActive {
+			v.source.Connect(v.chain.wetSend)
+			v.chain.wetSend.Connect(v.chain.wetTarget)
+			v.chain.wetActive = true
+		}
+		v.chain.wetSend.SetGain(v.userVolume * v.occGain * wetBypass)
+	} else if v.chain.wetSend != nil && v.chain.wetActive {
+		v.chain.wetSend.SetGain(0)
+	}
+	for i := 0; i < v.activeTapCount && i < len(v.chain.reflections); i++ {
+		tap := &v.chain.reflections[i]
+		if tap.active && tap.gain != nil {
+			tap.gain.SetGain(v.activeTapGains[i] * v.userVolume)
+		}
+	}
+}
+
+// SetPlaybackRate updates the voice's base playback rate while preserving any
+// active Doppler pitch multiplier.
+func (v *SFXVoice) SetPlaybackRate(rate float64) {
+	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return
+	}
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	v.baseRate = rate
+	if v.source == nil || v.done {
+		return
+	}
+	d := v.dopplerRate
+	if d <= 0 {
+		d = 1
+	}
+	effective := rate * d
+	v.appliedRate = effective
+	v.source.SetPlaybackRate(effective)
+}
+
+// SetVelocity updates the emitter's world-space velocity vector (units/sec)
+// for Doppler pitch calculation.
+func (v *SFXVoice) SetVelocity(vel game.Vec3) {
+	v.sfx.mu.Lock()
+	v.vel = vel
+	v.sfx.mu.Unlock()
+}
+
+// Velocity returns the emitter's current velocity vector.
+func (v *SFXVoice) Velocity() game.Vec3 {
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	return v.vel
+}
+
+// Position returns the voice's world position and whether it is positional.
+func (v *SFXVoice) Position() (game.Vec3, bool) {
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	return v.pos, v.positional
+}
+
+// Occlusion returns the voice's most recent smoothed occlusion state.
+func (v *SFXVoice) Occlusion() OcclusionResult {
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	return v.occState
+}
+
+// Reverb returns the voice's most recent blended ReverbZone state.
+func (v *SFXVoice) Reverb() ReverbBlendResult {
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	return v.reverbState
 }
 
 // SetPosition moves a positioned voice. It returns ErrUnsupported for a voice
 // that was started without a Position.
 func (v *SFXVoice) SetPosition(p game.Vec3) error {
 	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
 	chain := v.chain
-	v.sfx.mu.Unlock()
 	if chain == nil {
 		return nil
 	}
 	if chain.panner == nil {
 		return ErrUnsupported
 	}
+	v.pos = p
 	return chain.panner.SetPosition(p.X, p.Y, p.Z)
 }
 
 // SetOrientation points a directional 3D voice along dir.
 func (v *SFXVoice) SetOrientation(dir game.Vec3) error {
 	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
 	chain := v.chain
-	v.sfx.mu.Unlock()
 	if chain == nil {
 		return nil
 	}
@@ -473,8 +780,8 @@ func (v *SFXVoice) SetOrientation(dir game.Vec3) error {
 // SetCone sets directional cone attenuation angles (in degrees) and outer gain.
 func (v *SFXVoice) SetCone(cone SoundCone) error {
 	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
 	chain := v.chain
-	v.sfx.mu.Unlock()
 	if chain == nil {
 		return nil
 	}
@@ -493,12 +800,58 @@ func (v *SFXVoice) SetCone(cone SoundCone) error {
 func (v *SFXVoice) SetOcclusion(occlusion float64) error {
 	v.sfx.mu.Lock()
 	defer v.sfx.mu.Unlock()
+	occ := clamp01(occlusion)
+	cutoff := OcclusionCutoffHz(occ)
+	v.occState.Occlusion = occ
+	v.occState.Transmittance = 1.0 - occ
+	v.occState.CutoffHz = cutoff
+	return v.setOcclusionCutoffLocked(occ, cutoff)
+}
+
+// ApplyOcclusionResult applies low-pass cutoff, direct-path gain (preserving
+// user volume), and multi-tap early reflections from res onto the voice.
+func (v *SFXVoice) ApplyOcclusionResult(res OcclusionResult) error {
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	return v.applySmoothedOcclusionLocked(res, res)
+}
+
+func (v *SFXVoice) applySmoothedOcclusionLocked(smoothed, target OcclusionResult) error {
+	if v.chain == nil || v.done {
+		return nil
+	}
+	v.occState = smoothed
+	cutoff := smoothed.CutoffHz
+	if cutoff <= 0 || math.IsNaN(cutoff) {
+		cutoff = OcclusionCutoffHz(smoothed.Occlusion)
+	}
+	err := v.setOcclusionCutoffLocked(smoothed.Occlusion, cutoff)
+
+	if smoothed.DirectGain > 0 && !math.IsNaN(smoothed.DirectGain) {
+		v.occGain = clamp01(smoothed.DirectGain)
+	} else if smoothed.Occlusion <= 0 && smoothed.Transmittance >= 1 {
+		v.occGain = 1.0
+	}
+
+	reflRatio := 1.0
+	if target.EarlyReflectionGain > 1e-6 && smoothed.EarlyReflectionGain >= 0 {
+		reflRatio = clamp01(smoothed.EarlyReflectionGain / target.EarlyReflectionGain)
+	}
+	v.applyReflectionsLocked(target, reflRatio)
+	v.refreshGainLocked()
+	return err
+}
+
+func (v *SFXVoice) setOcclusionCutoffLocked(occlusion, cutoffHz float64) error {
 	chain := v.chain
 	if chain == nil {
 		return nil
 	}
 	if !chain.filterActive && (occlusion <= 0 || math.IsNaN(occlusion)) {
 		return nil
+	}
+	if cutoffHz <= 0 || math.IsNaN(cutoffHz) {
+		cutoffHz = OcclusionCutoffHz(occlusion)
 	}
 	if chain.filter == nil {
 		dsp, ok := v.sfx.mixer.host.(DSPHost)
@@ -513,7 +866,7 @@ func (v *SFXVoice) SetOcclusion(occlusion float64) error {
 	}
 	cfg := BiquadFilterConfig{
 		Type:      FilterLowpass,
-		Frequency: OcclusionCutoffHz(occlusion),
+		Frequency: cutoffHz,
 		Q:         0.707,
 	}
 	if err := chain.filter.Configure(cfg); err != nil {
@@ -534,6 +887,89 @@ func (v *SFXVoice) SetOcclusion(occlusion float64) error {
 	return nil
 }
 
+func (v *SFXVoice) applyReflectionsLocked(res OcclusionResult, gainScale float64) {
+	chain := v.chain
+	s := v.sfx
+	if chain == nil || v.source == nil || chain.dest == nil {
+		return
+	}
+	maxTaps := s.cfg.MaxReflectionTaps
+	if v.disableReflections || maxTaps <= 0 || s.cfg.ReflectionGain <= 0 || res.ReflectionCount <= 0 {
+		v.activeTapCount = 0
+		for i := range chain.reflections {
+			tap := &chain.reflections[i]
+			if tap.active && tap.gain != nil {
+				tap.gain.SetGain(0)
+			}
+		}
+		return
+	}
+
+	delayHost, ok := s.mixer.host.(DelayHost)
+	if !ok {
+		return
+	}
+
+	// Select top K strongest taps into a stack-allocated array (zero heap allocs).
+	var top [MaxReflectionRays]EarlyReflection
+	n := res.ReflectionCount
+	if n > MaxReflectionRays {
+		n = MaxReflectionRays
+	}
+	for i := 0; i < n; i++ {
+		top[i] = res.Reflections[i]
+	}
+	k := n
+	if k > maxTaps {
+		k = maxTaps
+	}
+	for i := 0; i < k; i++ {
+		best := i
+		for j := i + 1; j < n; j++ {
+			if top[j].Gain > top[best].Gain {
+				best = j
+			}
+		}
+		if best != i {
+			top[i], top[best] = top[best], top[i]
+		}
+	}
+
+	maxDelay := s.cfg.MaxReflectionDelay
+	activeCount := 0
+	for i := 0; i < k; i++ {
+		if i >= len(chain.reflections) {
+			d, err := delayHost.CreateDelay(maxDelay)
+			if err != nil || d == nil {
+				break
+			}
+			g := s.mixer.host.CreateGain()
+			g.SetGain(0)
+			chain.reflections = append(chain.reflections, sfxReflectionTap{delay: d, gain: g})
+		}
+		tap := &chain.reflections[i]
+		delaySec := clampRange(top[i].DelaySeconds, 0, maxDelay)
+		_ = tap.delay.SetDelay(delaySec)
+		baseTapGain := clamp01(top[i].Gain * s.cfg.ReflectionGain * gainScale)
+		v.activeTapGains[i] = baseTapGain
+		tap.gain.SetGain(baseTapGain * v.userVolume)
+		if !tap.active {
+			v.source.Connect(tap.delay)
+			tap.delay.Connect(tap.gain)
+			tap.gain.Connect(chain.dest)
+			tap.active = true
+		}
+		activeCount++
+	}
+	v.activeTapCount = activeCount
+	for i := activeCount; i < len(chain.reflections); i++ {
+		tap := &chain.reflections[i]
+		if tap.active && tap.gain != nil {
+			tap.gain.SetGain(0)
+		}
+	}
+}
+
 // Follow makes the voice track a moving source. SFX.Update calls fn each
 // frame and moves the voice to the point it returns; when fn reports false
 // (the object is gone) the voice stops following and keeps its last position.
@@ -543,39 +979,434 @@ func (v *SFXVoice) Follow(fn func() (game.Vec3, bool)) {
 	v.sfx.mu.Unlock()
 }
 
-// Update moves every following voice to its object's current position. Call
-// it once per frame, before drawing, after the simulation step.
-func (s *SFX) Update() {
-	s.mu.Lock()
-	type move struct {
-		v *SFXVoice
-		p game.Vec3
+// SetOcclusionSolver configures automatic per-frame occlusion solving and
+// exponential smoothing (halfLifeSeconds <= 0 disables smoothing).
+func (s *SFX) SetOcclusionSolver(solver *OcclusionSolver, raycast RaycastFunc, halfLifeSeconds float64) {
+	if halfLifeSeconds < 0 || math.IsNaN(halfLifeSeconds) || math.IsInf(halfLifeSeconds, 0) {
+		halfLifeSeconds = 0
 	}
-	var moves []move
-	for _, v := range s.voices {
-		fn := v.follow
-		if fn == nil {
-			continue
+	s.mu.Lock()
+	s.occSolver = solver
+	s.raycast = raycast
+	s.occHalfLife = halfLifeSeconds
+	s.mu.Unlock()
+}
+
+// SetDoppler updates Doppler pitch scaling configuration (Factor <= 0 disables Doppler).
+func (s *SFX) SetDoppler(cfg DopplerConfig) {
+	s.mu.Lock()
+	s.doppler = cfg.normalized()
+	s.mu.Unlock()
+}
+
+// Doppler returns the current Doppler configuration.
+func (s *SFX) Doppler() DopplerConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.doppler
+}
+
+// SetListenerVelocity updates the shared listener's world velocity (units/sec)
+// for Doppler pitch calculation.
+func (s *SFX) SetListenerVelocity(vel game.Vec3) {
+	s.mu.Lock()
+	s.listenerVel = vel
+	s.mu.Unlock()
+}
+
+// ListenerVelocity returns the shared listener's velocity vector.
+func (s *SFX) ListenerVelocity() game.Vec3 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listenerVel
+}
+
+// ListenerPosition returns the last recorded listener world position and whether
+// SetListener has been called.
+func (s *SFX) ListenerPosition() (game.Vec3, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listenerPos, s.hasListener
+}
+
+// AddReverbZone registers a 3D ReverbZone for spatial blending.
+func (s *SFX) AddReverbZone(zone *ReverbZone) {
+	if zone == nil {
+		return
+	}
+	s.mu.Lock()
+	for _, existing := range s.reverbZones {
+		if existing == zone {
+			s.mu.Unlock()
+			return
 		}
-		s.mu.Unlock()
-		p, ok := fn()
-		s.mu.Lock()
-		if !ok {
-			v.follow = nil
-			continue
+	}
+	s.reverbZones = append(s.reverbZones, zone)
+	s.mu.Unlock()
+}
+
+// RemoveReverbZone unregisters zone from spatial reverb blending.
+func (s *SFX) RemoveReverbZone(zone *ReverbZone) {
+	if zone == nil {
+		return
+	}
+	s.mu.Lock()
+	for i, existing := range s.reverbZones {
+		if existing == zone {
+			s.reverbZones = append(s.reverbZones[:i], s.reverbZones[i+1:]...)
+			break
 		}
-		moves = append(moves, move{v, p})
 	}
 	s.mu.Unlock()
-	for _, m := range moves {
-		_ = m.v.SetPosition(m.p)
+}
+
+// ClearReverbZones removes all registered ReverbZones.
+func (s *SFX) ClearReverbZones() {
+	s.mu.Lock()
+	s.reverbZones = nil
+	s.mu.Unlock()
+}
+
+// SetReverbZones replaces the registered ReverbZone list.
+func (s *SFX) SetReverbZones(zones []*ReverbZone) {
+	s.mu.Lock()
+	s.reverbZones = append([]*ReverbZone(nil), zones...)
+	s.mu.Unlock()
+}
+
+// ReverbZones returns a snapshot of registered ReverbZones.
+func (s *SFX) ReverbZones() []*ReverbZone {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]*ReverbZone(nil), s.reverbZones...)
+}
+
+// CurrentReverb returns the listener's most recent blended ReverbZone state.
+func (s *SFX) CurrentReverb() ReverbBlendResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reverbState
+}
+
+// Update advances following voices, automatic occlusion smoothing, multi-tap
+// early reflections, ReverbZone blending, and Doppler pitch scaling using
+// elapsed host or wall-clock time. Call once per frame after simulation.
+func (s *SFX) Update() {
+	hostNow := s.mixer.host.CurrentTime()
+	var dt float64
+	s.mu.Lock()
+	if s.hasHostTime && hostNow > s.lastUpdateHostTime {
+		dt = hostNow - s.lastUpdateHostTime
+		s.lastUpdateHostTime = hostNow
+		s.lastUpdateWall = time.Now()
+	} else {
+		now := time.Now()
+		if !s.lastUpdateWall.IsZero() {
+			dt = now.Sub(s.lastUpdateWall).Seconds()
+		}
+		s.lastUpdateHostTime = hostNow
+		s.hasHostTime = true
+		s.lastUpdateWall = now
 	}
+	s.mu.Unlock()
+	if dt > 0.25 {
+		dt = 0.25
+	}
+	s.UpdateWithDelta(dt)
+}
+
+// UpdateWithDelta advances following voices, automatic occlusion smoothing,
+// multi-tap early reflections, ReverbZone blending, and Doppler pitch scaling
+// using an explicit frame time delta in seconds.
+func (s *SFX) UpdateWithDelta(dtSeconds float64) {
+	if dtSeconds < 0 || math.IsNaN(dtSeconds) || math.IsInf(dtSeconds, 0) {
+		dtSeconds = 0
+	}
+
+	// 1. Snapshot voices and follow callbacks under s.mu, then invoke callbacks outside s.mu.
+	s.mu.Lock()
+	type followTask struct {
+		v  *SFXVoice
+		fn func() (game.Vec3, bool)
+	}
+	var follows []followTask
+	for _, v := range s.voices {
+		if v.done || v.starting {
+			continue
+		}
+		if v.follow != nil {
+			follows = append(follows, followTask{v: v, fn: v.follow})
+		}
+	}
+	s.mu.Unlock()
+
+	type followResult struct {
+		v  *SFXVoice
+		p  game.Vec3
+		ok bool
+	}
+	var followResults []followResult
+	for _, ft := range follows {
+		p, ok := ft.fn()
+		followResults = append(followResults, followResult{v: ft.v, p: p, ok: ok})
+	}
+
+	// 2. Apply follow updates, auto-velocity, and snapshot spatial voice work under s.mu.
+	type voiceSnapshot struct {
+		v                *SFXVoice
+		bus              *Bus
+		pos              game.Vec3
+		vel              game.Vec3
+		baseRate         float64
+		occPrev          OcclusionResult
+		revPrev          ReverbBlendResult
+		disableOcclusion bool
+		disableDoppler   bool
+		disableReverb    bool
+	}
+
+	s.mu.Lock()
+	for _, fr := range followResults {
+		if fr.v.done || fr.v.starting {
+			continue
+		}
+		if !fr.ok {
+			fr.v.follow = nil
+			continue
+		}
+		if fr.v.chain != nil && fr.v.chain.panner != nil {
+			fr.v.pos = fr.p
+			_ = fr.v.chain.panner.SetPosition(fr.p.X, fr.p.Y, fr.p.Z)
+		}
+	}
+
+	dopplerCfg := s.doppler
+	if dopplerCfg.AutoVelocity && dtSeconds > 0 {
+		if s.hasPrevListenerPos {
+			s.listenerVel = vecScale(vecSub(s.listenerPos, s.prevListenerPos), 1.0/dtSeconds)
+		}
+		s.prevListenerPos = s.listenerPos
+		s.hasPrevListenerPos = true
+	}
+
+	listenerPos := s.listenerPos
+	listenerVel := s.listenerVel
+	occSolver := s.occSolver
+	raycast := s.raycast
+	occHalfLife := s.occHalfLife
+	zones := append([]*ReverbZone(nil), s.reverbZones...)
+	reverbBase := s.cfg.ReverbBase
+	reverbHalfLife := s.reverbHalfLife
+	prevListenerRev := s.reverbState
+	reverbActive := len(zones) > 0 || s.reverbWasActive
+	reverbBusID := s.cfg.ReverbBus
+	reverbSendEnsured := s.reverbSendEnsured
+
+	var snaps []voiceSnapshot
+	for _, v := range s.voices {
+		if v.done || v.starting || !v.positional {
+			continue
+		}
+		if dopplerCfg.AutoVelocity && dtSeconds > 0 {
+			if v.hasPrevPos {
+				v.vel = vecScale(vecSub(v.pos, v.prevPos), 1.0/dtSeconds)
+			}
+			v.prevPos = v.pos
+			v.hasPrevPos = true
+		}
+		snaps = append(snaps, voiceSnapshot{
+			v:                v,
+			bus:              v.bus,
+			pos:              v.pos,
+			vel:              v.vel,
+			baseRate:         v.baseRate,
+			occPrev:          v.occState,
+			revPrev:          v.reverbState,
+			disableOcclusion: v.disableOcclusion,
+			disableDoppler:   v.disableDoppler,
+			disableReverb:    v.disableReverb,
+		})
+	}
+	s.mu.Unlock()
+
+	// 3. Solve occlusion, Doppler, and reverb blends outside s.mu (zero-alloc SolveInto).
+	type voiceSolved struct {
+		v           *SFXVoice
+		bus         *Bus
+		wetTarget   Node
+		hasOcc      bool
+		occTarget   OcclusionResult
+		occSmoothed OcclusionResult
+		hasDoppler  bool
+		doppler     float64
+		targetRate  float64
+		hasRev      bool
+		rev         ReverbBlendResult
+	}
+	var solved []voiceSolved
+	if len(snaps) > 0 {
+		solved = make([]voiceSolved, len(snaps))
+	}
+	var occTarget OcclusionResult
+	for i, sn := range snaps {
+		res := voiceSolved{v: sn.v, bus: sn.bus}
+		if occSolver != nil && raycast != nil && !sn.disableOcclusion {
+			occSolver.SolveInto(listenerPos, sn.pos, raycast, &occTarget)
+			res.hasOcc = true
+			res.occTarget = occTarget
+			res.occSmoothed = SmoothOcclusion(sn.occPrev, occTarget, dtSeconds, occHalfLife)
+		}
+		if dopplerCfg.Factor > 0 && !sn.disableDoppler {
+			d := ComputeDopplerPitch(listenerPos, listenerVel, sn.pos, sn.vel, dopplerCfg)
+			res.hasDoppler = true
+			res.doppler = d
+			res.targetRate = sn.baseRate * d
+		}
+		if reverbActive && !sn.disableReverb {
+			targetRev := BlendReverbZones(sn.pos, zones, reverbBase)
+			res.hasRev = true
+			res.rev = SmoothReverbBlend(sn.revPrev, targetRev, dtSeconds, reverbHalfLife)
+		}
+		solved[i] = res
+	}
+
+	var listenerRev ReverbBlendResult
+	var updateMixerReverb bool
+	if reverbActive {
+		targetRev := BlendReverbZones(listenerPos, zones, reverbBase)
+		listenerRev = SmoothReverbBlend(prevListenerRev, targetRev, dtSeconds, reverbHalfLife)
+		updateMixerReverb = true
+	}
+
+	// 4. Update Mixer reverb aux bus outside s.mu (graceful fallback on non-DSP hosts).
+	if updateMixerReverb && s.mixer != nil {
+		s.reverbMu.Lock()
+		if !reverbSendEnsured {
+			if bus := s.mixer.Bus(reverbBusID); bus != nil && !bus.hasReverbSend() {
+				_ = bus.SetReverbSend(1.0)
+			}
+			s.mu.Lock()
+			s.reverbSendEnsured = true
+			s.mu.Unlock()
+		}
+		for i := range solved {
+			if solved[i].hasRev && solved[i].bus != nil && solved[i].bus.id != MasterBus {
+				if !solved[i].bus.hasReverbSend() {
+					_ = solved[i].bus.SetReverbSend(1.0)
+				}
+				solved[i].wetTarget = solved[i].bus.wetInput()
+			}
+		}
+		s.mu.Lock()
+		needConfig := !s.reverbAppliedInit ||
+			math.Abs(listenerRev.Duration-s.lastAppliedDur) > 0.05 ||
+			math.Abs(listenerRev.Decay-s.lastAppliedDecay) > 0.05
+		needWet := math.Abs(listenerRev.Wet-s.lastAppliedWet) > 1e-3
+		s.mu.Unlock()
+
+		if needConfig {
+			if err := s.mixer.ConfigureReverb(ReverbConfig{
+				Duration: listenerRev.Duration,
+				Decay:    listenerRev.Decay,
+				Wet:      listenerRev.Wet,
+			}); err == nil {
+				s.mu.Lock()
+				s.reverbAppliedInit = true
+				s.lastAppliedDur = listenerRev.Duration
+				s.lastAppliedDecay = listenerRev.Decay
+				s.lastAppliedWet = listenerRev.Wet
+				s.mu.Unlock()
+			}
+		} else if needWet {
+			if err := s.mixer.SetReverbWet(listenerRev.Wet); err == nil {
+				s.mu.Lock()
+				s.lastAppliedWet = listenerRev.Wet
+				s.mu.Unlock()
+			}
+		}
+		s.reverbMu.Unlock()
+	}
+
+	// 5. Commit solved per-voice DSP updates under s.mu so chain recycling cannot race.
+	s.mu.Lock()
+	for _, sr := range solved {
+		v := sr.v
+		if v.done || v.starting {
+			continue
+		}
+		if sr.wetTarget != nil && v.chain != nil {
+			v.chain.wetTarget = sr.wetTarget
+		}
+		if sr.hasRev {
+			v.reverbState = sr.rev
+			v.reverbDry = sr.rev.Dry
+		}
+		if sr.hasOcc {
+			_ = v.applySmoothedOcclusionLocked(sr.occSmoothed, sr.occTarget)
+		} else if sr.hasRev {
+			v.refreshGainLocked()
+		}
+		if sr.hasDoppler && v.source != nil && math.Abs(sr.targetRate-v.appliedRate) > 1e-6 {
+			v.source.SetPlaybackRate(sr.targetRate)
+			v.appliedRate = sr.targetRate
+			v.dopplerRate = sr.doppler
+		}
+	}
+	if updateMixerReverb {
+		s.reverbState = listenerRev
+		baseResolved := reverbBase.Resolved()
+		stillActive := len(zones) > 0 || !reverbBlendConverged(listenerRev, baseResolved, 1e-4)
+		if !stillActive {
+			for _, v := range s.voices {
+				if v.done || v.starting || !v.positional || v.disableReverb {
+					continue
+				}
+				if !reverbBlendConverged(v.reverbState, baseResolved, 1e-4) {
+					stillActive = true
+					break
+				}
+			}
+		}
+		s.reverbWasActive = stillActive
+		if !stillActive {
+			baseBlend := ReverbBlendResult{
+				Duration: baseResolved.Duration,
+				Decay:    baseResolved.Decay,
+				Wet:      baseResolved.Wet,
+				Dry:      baseResolved.Dry,
+			}
+			s.reverbState = baseBlend
+			for _, v := range s.voices {
+				if v.done || v.starting || !v.positional || v.disableReverb {
+					continue
+				}
+				v.reverbState = baseBlend
+				v.reverbDry = baseBlend.Dry
+				v.refreshGainLocked()
+			}
+		}
+	}
+	s.mu.Unlock()
+}
+
+func reverbBlendConverged(a ReverbBlendResult, b ReverbZoneParams, eps float64) bool {
+	return math.Abs(a.Duration-b.Duration) <= eps &&
+		math.Abs(a.Decay-b.Decay) <= eps &&
+		math.Abs(a.Wet-b.Wet) <= eps &&
+		math.Abs(a.Dry-b.Dry) <= eps
 }
 
 // SetListener places the shared listener, normally at the camera. Pass the
 // camera's world position, forward direction and up vector each frame. It
 // returns ErrUnsupported on a host that cannot position sounds.
 func (s *SFX) SetListener(position, forward, up game.Vec3) error {
+	s.mu.Lock()
+	s.listenerPos = position
+	s.listenerFwd = forward
+	s.listenerUp = up
+	s.hasListener = true
+	s.mu.Unlock()
+
 	spatial, ok := s.mixer.host.(SpatialHost)
 	if !ok {
 		return ErrUnsupported

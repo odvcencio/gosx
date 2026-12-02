@@ -578,3 +578,64 @@ func TestDirectorTakingItsOwnBaseStaysOnBase(t *testing.T) {
 		t.Fatal("taking the base source left the director busy")
 	}
 }
+
+func TestSpringArmObstaclePullInAndSmoothRecovery(t *testing.T) {
+	occluded := false
+	hitDist := 3.0
+	var gotRadius float64
+	arm := &SpringArm{
+		Yaw:                0,
+		Pitch:              0,
+		Distance:           10,
+		MinDistance:        1.5,
+		Offset:             Vec3{0, 1.5, 0},
+		ProbeRadius:        0.35,
+		CollisionMargin:    0.2,
+		PullInSmoothTime:   0,
+		RecoverySmoothTime: 0.4,
+		Sweep: func(_ Vec3, _ Vec3, maxDist, radius float64) (float64, bool) {
+			gotRadius = radius
+			if !occluded || hitDist > maxDist {
+				return 0, false
+			}
+			return hitDist, true
+		},
+	}
+	arm.SetTarget(Vec3{0, 0, 0})
+
+	// Unobstructed starts at full Distance.
+	p0 := arm.Update(dt60)
+	if gotRadius != 0.35 {
+		t.Fatalf("Sweep probe radius = %v, want 0.35", gotRadius)
+	}
+	if !near(arm.CurrentDistance(), 10, 1e-9) || !near(p0.Position.Z, 10, 1e-9) {
+		t.Fatalf("unobstructed arm = %v, pose %+v", arm.CurrentDistance(), p0)
+	}
+
+	// Obstacle appears at 3.0 m -> instant pull-in to 3.0 - 0.2 = 2.8 m.
+	occluded = true
+	p1 := arm.Update(dt60)
+	if !near(arm.CurrentDistance(), 2.8, 1e-6) || !near(p1.Position.Z, 2.8, 1e-6) {
+		t.Fatalf("pull-in distance = %v, want 2.8", arm.CurrentDistance())
+	}
+
+	// Very close obstacle clamps at MinDistance (1.5 m).
+	hitDist = 0.5
+	_ = arm.Update(dt60)
+	if !near(arm.CurrentDistance(), 1.5, 1e-6) {
+		t.Fatalf("clamped distance = %v, want MinDistance 1.5", arm.CurrentDistance())
+	}
+
+	// Obstacle clears -> smooth recovery moves gradually toward Distance without snapping.
+	occluded = false
+	pRec1 := arm.Update(dt60)
+	if pRec1.Position.Z <= 1.5 || pRec1.Position.Z >= 10 {
+		t.Fatalf("expected smooth partial recovery after 1 frame, got Z=%v", pRec1.Position.Z)
+	}
+	for i := 0; i < 180; i++ {
+		pRec1 = arm.Update(dt60)
+	}
+	if !near(pRec1.Position.Z, 10, 1e-2) {
+		t.Fatalf("arm did not recover to Distance=10, got Z=%v", pRec1.Position.Z)
+	}
+}

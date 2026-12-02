@@ -19,6 +19,7 @@ func (w *World) RemoveBody(body *RigidBody) bool {
 	w.bodies = removeBodyFromSlice(w.bodies, body)
 	w.colliders = filterColliders(w.colliders, removedColliders)
 	w.constraints = filterConstraintsForBody(w.constraints, body)
+	w.pruneIgnoredPairsForBody(body.index)
 	w.pruneContactState(removedColliders)
 	w.pruneTriggers(removedColliders)
 	w.dropCharacterForBody(body)
@@ -104,9 +105,17 @@ func filterConstraintsForBody(constraints []Constraint, body *RigidBody) []Const
 	}
 	out := constraints[:0]
 	for _, constraint := range constraints {
-		if !constraintTouchesBody(constraint, body) {
-			out = append(out, constraint)
+		a, b := constraintBodies(constraint)
+		if a == body || b == body {
+			if a != nil && a != body {
+				a.Wake()
+			}
+			if b != nil && b != body {
+				b.Wake()
+			}
+			continue
 		}
+		out = append(out, constraint)
 	}
 	for i := len(out); i < len(constraints); i++ {
 		constraints[i] = nil
@@ -114,24 +123,43 @@ func filterConstraintsForBody(constraints []Constraint, body *RigidBody) []Const
 	return out
 }
 
-func constraintTouchesBody(constraint Constraint, body *RigidBody) bool {
+func constraintBodies(constraint Constraint) (*RigidBody, *RigidBody) {
 	switch c := constraint.(type) {
 	case *DistanceConstraint:
-		return c.BodyA == body || c.BodyB == body
+		if c != nil {
+			return c.BodyA, c.BodyB
+		}
 	case *PointConstraint:
-		return c.BodyA == body || c.BodyB == body
+		if c != nil {
+			return c.BodyA, c.BodyB
+		}
 	case *HingeConstraint:
-		return c.BodyA == body || c.BodyB == body
+		if c != nil {
+			return c.BodyA, c.BodyB
+		}
 	case *FixedConstraint:
-		return c.BodyA == body || c.BodyB == body
+		if c != nil {
+			return c.BodyA, c.BodyB
+		}
 	case *PrismaticConstraint:
-		return c.BodyA == body || c.BodyB == body
+		if c != nil {
+			return c.BodyA, c.BodyB
+		}
 	case *ConeTwistConstraint:
-		return c.BodyA == body || c.BodyB == body
+		if c != nil {
+			return c.BodyA, c.BodyB
+		}
 	case *SpringConstraint:
-		return c.BodyA == body || c.BodyB == body
+		if c != nil {
+			return c.BodyA, c.BodyB
+		}
 	}
-	return false
+	return nil, nil
+}
+
+func constraintTouchesBody(constraint Constraint, body *RigidBody) bool {
+	a, b := constraintBodies(constraint)
+	return a == body || b == body
 }
 
 func (w *World) pruneContactState(removed map[*Collider]struct{}) {

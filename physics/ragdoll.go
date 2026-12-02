@@ -116,7 +116,6 @@ func NewActiveRagdoll(w *World, spec RagdollSpec) (*ActiveRagdoll, error) {
 		Strength:  strength,
 	}
 
-	depths := make([]int, n)
 	for i, bs := range spec.Bones {
 		if bs.Name != "" {
 			if _, dup := r.nameIndex[bs.Name]; dup {
@@ -129,9 +128,6 @@ func NewActiveRagdoll(w *World, spec RagdollSpec) (*ActiveRagdoll, error) {
 		}
 		r.BoneNames[i] = bs.Name
 		r.Parents[i] = bs.Parent
-		if bs.Parent >= 0 {
-			depths[i] = depths[bs.Parent] + 1
-		}
 
 		bodyCfg := bs.Body
 		if bodyCfg.ID == "" && bs.Name != "" {
@@ -145,25 +141,7 @@ func NewActiveRagdoll(w *World, spec RagdollSpec) (*ActiveRagdoll, error) {
 
 		hasCol := bs.HasCollider || bs.Collider.Shape != 0
 		if hasCol {
-			colCfg := bs.Collider
-			if spec.DisableAdjacentCollision {
-				// Use two reserved tree-parity layer bits (bits 30 and 31) as the
-				// bone's layer (instead of LayerDefault) so parent and child never
-				// share a bit while both still interact with world geometry (LayerAll).
-				const parityEvenBit = uint32(1) << 30
-				const parityOddBit = uint32(1) << 31
-				if colCfg.Mask == 0 {
-					colCfg.Mask = LayerAll
-				}
-				if depths[i]&1 == 0 {
-					colCfg.Layer = (colCfg.Layer &^ (LayerDefault | parityOddBit)) | parityEvenBit
-					colCfg.Mask &^= parityOddBit
-				} else {
-					colCfg.Layer = (colCfg.Layer &^ (LayerDefault | parityEvenBit)) | parityOddBit
-					colCfg.Mask &^= parityEvenBit
-				}
-			}
-			body.AddCollider(colCfg)
+			body.AddCollider(bs.Collider)
 		}
 	}
 
@@ -173,6 +151,9 @@ func NewActiveRagdoll(w *World, spec RagdollSpec) (*ActiveRagdoll, error) {
 		}
 		parentBody := r.Bones[bs.Parent]
 		childBody := r.Bones[i]
+		if spec.DisableAdjacentCollision {
+			w.IgnorePair(parentBody, childBody)
+		}
 
 		axisA := bs.AxisParent
 		if axisA.Len2() <= epsilon {
