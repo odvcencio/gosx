@@ -1177,7 +1177,21 @@
             "fogDensity": {
               "type": "number",
               "minimum": 0
-            }
+            },
+            "visBuffer": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "vsm": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "gi": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "pathTracer": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "taau": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "hairSSS": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "gpuBVH": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "elioVFX": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "elioSynth": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "floatingOrigin": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "worldStream": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "pipelineIDBCache": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "wboit": { "type": ["object", "boolean", "null"], "additionalProperties": true },
+            "areaLights": { "type": ["array", "null"], "items": { "type": "object", "additionalProperties": true } }
           }
         }
       ]
