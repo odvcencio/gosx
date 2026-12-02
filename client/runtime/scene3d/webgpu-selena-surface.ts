@@ -299,7 +299,7 @@ function sceneWebGPUSelenaSurfaceFragment(source: string, material: any): string
     var emissiveColor = gosxS.emissive;
 `;
   const normalBlock = `    var N = normalize(gosxS.normal);
-    let surfaceClearcoat = gosxS.clearcoat; let surfaceClearcoatRoughness = gosxS.clearcoatRoughness; let surfaceSheen = gosxS.sheen; let surfaceTransmission = gosxS.transmission;
+    let surfaceClearcoat = gosxS.clearcoat; var surfaceClearcoatRoughness = gosxS.clearcoatRoughness; let surfaceSheen = gosxS.sheen; var surfaceTransmission = gosxS.transmission;
 ` + lobeDecls;
 
   const pbrColorAnchor = "fn gosxPBRColor(in: VertexOutput) -> vec4f {";

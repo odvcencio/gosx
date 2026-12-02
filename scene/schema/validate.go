@@ -454,6 +454,26 @@ func validateEnvironment(report *Report, env scene.EnvironmentIR) {
 			})
 		}
 	}
+	if env.VolumetricFog != nil && env.VolumetricFog.Enabled {
+		vf := env.VolumetricFog
+		validateNumericFields(report, "", "environment.volumetricFog", map[string]float64{
+			"near":              vf.Near,
+			"far":               vf.Far,
+			"depthDistribution": vf.DepthDistribution,
+			"baseDensity":       vf.BaseDensity,
+			"heightFalloff":     vf.HeightFalloff,
+			"baseHeight":        vf.BaseHeight,
+			"anisotropy":        vf.Anisotropy,
+			"ambientIntensity":  vf.AmbientIntensity,
+			"sunIntensity":      vf.SunIntensity,
+			"temporalBlend":     vf.TemporalBlend,
+			"extinctionScale":   vf.ExtinctionScale,
+			"godRaysIntensity":  vf.GodRaysIntensity,
+		})
+		if err := vf.Validate(); err != nil {
+			report.add(Error, "scene.environment.invalid_volumetric_fog", err.Error(), "environment.volumetricFog", "", nil)
+		}
+	}
 }
 
 func validateComputeGraphs(report *Report, graphs []scene.ComputeGraphIR, addID func(id, path string, required bool)) {

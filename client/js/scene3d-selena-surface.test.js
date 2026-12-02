@@ -74,6 +74,10 @@ test("WebGPU splices the surface hook into the standard PBR fragment", (t) => {
   assert.match(color, /let gosxS = selenaSurface\(SelenaSurfaceGeo\(in\.worldPos, normalize\(in\.normal\), in\.uv/);
   assert.match(color, /var N = normalize\(gosxS\.normal\);/);
   assert.match(color, /let surfaceClearcoat = gosxS\.clearcoat;/);
+  assert.match(color, /var surfaceClearcoatRoughness = gosxS\.clearcoatRoughness;/);
+  assert.match(color, /var surfaceTransmission = gosxS\.transmission;/);
+  assert.doesNotMatch(color, /let surfaceClearcoatRoughness\b/);
+  assert.doesNotMatch(color, /let surfaceTransmission\b/);
   // The material block is gone; the standard lighting is untouched.
   assert.doesNotMatch(color, /material\.albedo|textureSample\(albedoTex|material\.hasNormalMap/);
   for (const shared of ["gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness)", "gosxDirectBRDF(N, V, L,", "gosxImageLight(N, V, NoV,", "shadowSlotFactor(", "fog.hasFog"]) {

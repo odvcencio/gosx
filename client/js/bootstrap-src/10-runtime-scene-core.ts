@@ -3298,6 +3298,7 @@
     // Auto exposure stays the authored object; the renderers' post-effect
     // chunks fill its defaults where they use it.
     const autoExposure = has("autoExposure") ? source.autoExposure : base.autoExposure;
+    const volumetricFog = has("volumetricFog") ? source.volumetricFog : base.volumetricFog;
     const environment = {
       ambientColor: text("ambientColor"),
       ambientIntensity: scalar("ambientIntensity", 0, 4),
@@ -3312,6 +3313,7 @@
       sky: normalizeSceneSky(has("sky") ? source.sky : base.sky),
       ocean: has("ocean") ? normalizeSceneOcean(source.ocean) : (base.ocean || null), terrain: has("terrain") ? source.terrain || null : (base.terrain || null), wind: has("wind") ? source.wind || null : (base.wind || null),
       haze: sceneIsPlainObject(haze) ? sceneHaze(haze) : null,
+      volumetricFog: volumetricFog && typeof volumetricFog === "object" && volumetricFog.enabled !== false ? volumetricFog : null,
       envIntensity: sceneClampNumberOrCSSVar(has("envIntensity") ? source.envIntensity : undefined, sceneNumber(base.envIntensity, 1) || 1, 0, 8),
       envRotation: scalar("envRotation", Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
       exposure: sceneClampNumberOrCSSVar(has("exposure") ? source.exposure : undefined, sceneNumber(base.exposure, 1) || 1, 0.05, 4),
@@ -3333,6 +3335,7 @@
       environment.envMap ||
       environment.ibl ||
       (Array.isArray(environment.probes) && environment.probes.length > 0) ||
+      Boolean(environment.volumetricFog) ||
       environment.envIntensity !== 1 ||
       environment.envRotation !== 0 ||
       environment.fogColor ||
@@ -3367,6 +3370,7 @@
         // Already normalized by normalizeSceneEnvironment; pass it through.
         ocean: environment.ocean || null, terrain: environment.terrain || null, wind: environment.wind || null,
         haze: environment.haze || null,
+        volumetricFog: environment.volumetricFog || null,
         envIntensity: sceneClampNumberOrCSSVar(environment.envIntensity, 1, 0, 8),
         envRotation: sceneClampNumberOrCSSVar(environment.envRotation, 0, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
         exposure: sceneClampNumberOrCSSVar(environment.exposure, 1, 0.05, 4),
@@ -8631,6 +8635,7 @@
     sceneAtmosphereBundle: typeof sceneAtmosphereBundle === "function" ? sceneAtmosphereBundle : undefined,
     sceneAtmosphereEffects: typeof sceneAtmosphereEffects === "function" ? sceneAtmosphereEffects : undefined,
     sceneAtmospherePostUniforms: typeof sceneAtmospherePostUniforms === "function" ? sceneAtmospherePostUniforms : undefined,
+    sceneAtmosphereInverse: typeof sceneAtmosphereInverse === "function" ? sceneAtmosphereInverse : undefined,
     sceneAgXSource: typeof sceneAgXSource === "function" ? sceneAgXSource : undefined,
     sceneAtmospherePostKey: typeof sceneAtmospherePostKey === "function" ? sceneAtmospherePostKey : undefined,
     sceneOceanUniformData: typeof sceneOceanUniformData === "function" ? sceneOceanUniformData : undefined,

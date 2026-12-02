@@ -114,10 +114,14 @@ interface VolumetricsController {
     "fn froxelWorldAtSlice(uv: vec2f, sliceF: f32, p: FroxelParams) -> vec3f {",
     "    let ndcXY = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);",
     "    let farClip = p.invViewProj * vec4f(ndcXY, 1.0, 1.0);",
-    "    let farWorld = farClip.xyz / max(abs(farClip.w), 1e-5) * sign(farClip.w);",
+    "    let farW = select(max(abs(farClip.w), 1e-5), -max(abs(farClip.w), 1e-5), farClip.w < 0.0);",
+    "    let farWorld = farClip.xyz / farW;",
     "    let nearClip = p.invViewProj * vec4f(ndcXY, 0.0, 1.0);",
-    "    let nearWorld = nearClip.xyz / max(abs(nearClip.w), 1e-5) * sign(nearClip.w);",
-    "    let rayDir = normalize(farWorld - nearWorld);",
+    "    let nearW = select(max(abs(nearClip.w), 1e-5), -max(abs(nearClip.w), 1e-5), nearClip.w < 0.0);",
+    "    let nearWorld = nearClip.xyz / nearW;",
+    "    let rayDelta = farWorld - nearWorld;",
+    "    let rayLen = length(rayDelta);",
+    "    let rayDir = select(vec3f(0.0, 0.0, -1.0), rayDelta / max(rayLen, 1e-6), rayLen > 1e-6);",
     "    let zDist = froxelSliceDepth(sliceF, p.gridParams.z, p.gridParams.w, p.depthParams.x, p.depthParams.y);",
     "    return p.cameraPos.xyz + rayDir * zDist;",
     "}",
@@ -149,36 +153,44 @@ interface VolumetricsController {
     "    let jitter = select(0.0, froxelIGN3(vec3f(gid), params.cameraPos.w) - 0.5, params.depthParams.w > 0.5);",
     "    let sliceF = clamp(f32(gid.z) + 0.5 + jitter, 0.01, f32(dims.z));",
     "    let worldPos = froxelWorldAtSlice(uv, sliceF, params);",
-    "    let viewDir = normalize(worldPos - params.cameraPos.xyz);",
+    "    let viewVec = worldPos - params.cameraPos.xyz;",
+    "    let viewLen = length(viewVec);",
+    "    let viewDir = select(vec3f(0.0, 0.0, -1.0), viewVec / max(viewLen, 1e-6), viewLen > 1e-6);",
     "    let density = froxelHeightDensity(worldPos.y, params.fogParams.x, params.fogParams.y, params.fogParams.z);",
-    "    let extinction = density * params.fogParams.w;",
-    "    let sunCos = dot(viewDir, normalize(params.sunDir.xyz));",
+    "    let extinction = density * max(0.0, params.fogParams.w);",
+    "    let sunLen = length(params.sunDir.xyz);",
+    "    let sunDir = select(vec3f(0.0, 1.0, 0.0), params.sunDir.xyz / max(sunLen, 1e-6), sunLen > 1e-6);",
+    "    let sunCos = dot(viewDir, sunDir);",
     "    let sunPhase = froxelHenyeyGreenstein(sunCos, params.sunColor.w);",
-    "    var scatter = params.sunColor.rgb * params.sunDir.w * params.ambientColor.w * sunPhase;",
-    "    scatter += params.ambientColor.rgb * 0.07957747;",
-    "    let lightCount = min(u32(params.albedoParams.w + 0.5), 64u);",
+    "    var scatter = max(params.sunColor.rgb, vec3f(0.0)) * max(0.0, params.sunDir.w) * max(0.0, params.ambientColor.w) * sunPhase;",
+    "    scatter += max(params.ambientColor.rgb, vec3f(0.0)) * 0.07957747;",
+    "    let lightCount = min(u32(max(0.0, params.albedoParams.w) + 0.5), 64u);",
     "    for (var i = 0u; i < lightCount; i = i + 1u) {",
     "        let l = lights[i];",
     "        let kindVal = l.dirSpotKind.w;",
-    "        var lDir = normalize(-l.dirSpotKind.xyz);",
+    "        let ldLen = length(l.dirSpotKind.xyz);",
+    "        let lightFwd = select(vec3f(0.0, -1.0, 0.0), l.dirSpotKind.xyz / max(ldLen, 1e-6), ldLen > 1e-6);",
+    "        var lDir = -lightFwd;",
     "        var atten = 1.0;",
     "        if (kindVal < 2.5) {",
     "            let toLight = l.posRange.xyz - worldPos;",
     "            let dist = length(toLight);",
-    "            lDir = toLight / max(dist, 1e-4);",
+    "            lDir = select(vec3f(0.0, 1.0, 0.0), toLight / max(dist, 1e-4), dist > 1e-4);",
     "            let rNorm = clamp(dist / max(l.posRange.w, 0.1), 0.0, 1.0);",
     "            let w = max(0.0, 1.0 - rNorm * rNorm * rNorm * rNorm);",
     "            atten = (w * w) / (1.0 + dist * dist);",
     "            if (kindVal <= 1.0) {",
-    "                let cosA = dot(-lDir, normalize(l.dirSpotKind.xyz));",
+    "                let cosA = dot(-lDir, lightFwd);",
     "                atten *= smoothstep(kindVal - 0.08, kindVal + 0.08, cosA);",
     "            }",
     "        }",
     "        let lPhase = froxelHenyeyGreenstein(dot(viewDir, lDir), params.sunColor.w);",
-    "        scatter += l.colorIntensity.rgb * l.colorIntensity.w * atten * lPhase;",
+    "        scatter += max(l.colorIntensity.rgb, vec3f(0.0)) * max(0.0, l.colorIntensity.w) * atten * lPhase;",
     "    }",
-    "    let inScatter = scatter * params.albedoParams.rgb * density;",
-    "    textureStore(rawOut, vec3i(gid), vec4f(inScatter, extinction));",
+    "    let inScatter = scatter * max(params.albedoParams.rgb, vec3f(0.0)) * density;",
+    "    let safeScatter = clamp(select(vec3f(0.0), inScatter, inScatter == inScatter), vec3f(0.0), vec3f(64.0));",
+    "    let safeExtinction = clamp(select(0.0, extinction, extinction == extinction), 0.0, 64.0);",
+    "    textureStore(rawOut, vec3i(gid), vec4f(safeScatter, safeExtinction));",
     "}",
   ].join("\n");
 
@@ -192,7 +204,8 @@ interface VolumetricsController {
     "@compute @workgroup_size(4, 4, 4) fn temporalMain(@builtin(global_invocation_id) gid: vec3u) {",
     "    let dims = textureDimensions(accumOut);",
     "    if (gid.x >= dims.x || gid.y >= dims.y || gid.z >= dims.z) { return; }",
-    "    let curr = textureLoad(rawTex, vec3i(gid), 0);",
+    "    let currRaw = textureLoad(rawTex, vec3i(gid), 0);",
+    "    let curr = clamp(select(vec4f(0.0), currRaw, currRaw == currRaw), vec4f(0.0), vec4f(64.0));",
     "    let blend = clamp(params.depthParams.z, 0.0, 0.98);",
     "    if (blend <= 0.001 || params.cameraPos.w <= 1.0) {",
     "        textureStore(accumOut, vec3i(gid), curr);",
@@ -209,8 +222,9 @@ interface VolumetricsController {
     "        let prevSlice = froxelSliceFromViewZ(prevZ, f32(dims.z), params.gridParams.w, params.depthParams.x, params.depthParams.y);",
     "        let prevW = prevSlice / f32(dims.z);",
     "        if (all(prevUV >= vec2f(0.0)) && all(prevUV <= vec2f(1.0)) && prevW >= 0.0 && prevW <= 1.0) {",
-    "            let prevSample = textureSampleLevel(historyTex, linearSamp, vec3f(prevUV, prevW), 0.0);",
-    "            outVal = mix(curr, prevSample, blend);",
+    "            let prevRaw = textureSampleLevel(historyTex, linearSamp, vec3f(prevUV, prevW), 0.0);",
+    "            let prevSample = clamp(select(curr, prevRaw, prevRaw == prevRaw), vec4f(0.0), vec4f(64.0));",
+    "            outVal = clamp(mix(curr, prevSample, blend), vec4f(0.0), vec4f(64.0));",
     "        }",
     "    }",
     "    textureStore(accumOut, vec3i(gid), outVal);",
@@ -230,14 +244,15 @@ interface VolumetricsController {
     "    var transmittance = 1.0;",
     "    for (var z = 0u; z < dims.z; z = z + 1u) {",
     "        let sampleVal = textureLoad(accumTex, vec3i(i32(gid.x), i32(gid.y), i32(z)), 0);",
+    "        let safeRGB = clamp(select(vec3f(0.0), sampleVal.rgb, sampleVal.rgb == sampleVal.rgb), vec3f(0.0), vec3f(64.0));",
     "        let z0 = froxelSliceDepth(f32(z), numSlices, params.gridParams.w, params.depthParams.x, params.depthParams.y);",
     "        let z1 = froxelSliceDepth(f32(z) + 1.0, numSlices, params.gridParams.w, params.depthParams.x, params.depthParams.y);",
     "        let dz = max(0.0, z1 - z0);",
-    "        let sigma = max(0.0, sampleVal.a);",
+    "        let sigma = clamp(select(0.0, sampleVal.a, sampleVal.a == sampleVal.a), 0.0, 64.0);",
     "        let sliceTrans = exp(-sigma * dz);",
     "        let weight = select(dz * (1.0 - 0.5 * sigma * dz), (1.0 - sliceTrans) / max(sigma, 1e-5), sigma > 1e-5);",
-    "        accumLight += transmittance * sampleVal.rgb * weight;",
-    "        transmittance *= sliceTrans;",
+    "        accumLight = clamp(accumLight + transmittance * safeRGB * weight, vec3f(0.0), vec3f(64.0));",
+    "        transmittance = clamp(transmittance * sliceTrans, 0.0, 1.0);",
     "        textureStore(integratedOut, vec3i(i32(gid.x), i32(gid.y), i32(z)), vec4f(accumLight, transmittance));",
     "    }",
     "}",
@@ -268,97 +283,21 @@ interface VolumetricsController {
     "    let d = textureLoad(depthTex, px, 0);",
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);",
     "    let wp = params.invViewProj * ndc;",
-    "    let worldPos = wp.xyz / max(abs(wp.w), 1e-5) * sign(wp.w);",
+    "    let wpW = select(max(abs(wp.w), 1e-5), -max(abs(wp.w), 1e-5), wp.w < 0.0);",
+    "    let worldPos = wp.xyz / wpW;",
     "    let viewZ = select(params.depthParams.x, length(worldPos - params.cameraPos.xyz), d < 0.99999);",
     "    let sliceF = froxelSliceFromViewZ(viewZ, params.gridParams.z, params.gridParams.w, params.depthParams.x, params.depthParams.y);",
     "    let w = clamp(sliceF / max(params.gridParams.z, 1.0), 0.0, 1.0);",
     "    let fog = textureSampleLevel(integratedTex, linearSamp, vec3f(uv, w), 0.0);",
-    "    return vec4f(sceneColor.rgb * fog.a + fog.rgb, sceneColor.a);",
+    "    let safeScene = clamp(select(vec3f(0.0), sceneColor.rgb, sceneColor.rgb == sceneColor.rgb), vec3f(0.0), vec3f(1024.0));",
+    "    let safeFogRGB = clamp(select(vec3f(0.0), fog.rgb, fog.rgb == fog.rgb), vec3f(0.0), vec3f(64.0));",
+    "    let safeFogA = clamp(select(1.0, fog.a, fog.a == fog.a), 0.0, 1.0);",
+    "    let safeAlpha = clamp(select(1.0, sceneColor.a, sceneColor.a == sceneColor.a), 0.0, 1.0);",
+    "    return vec4f(safeScene * safeFogA + safeFogRGB, safeAlpha);",
     "}",
   ].join("\n");
 
-  function volClamp(v: unknown, lo: number, hi: number, def: number): number {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return def;
-    return Math.min(hi, Math.max(lo, n));
-  }
-
-  function volNormalizeGrid(cfg: VolumetricConfigInput): [number, number, number] {
-    const gw = Math.min(512, Math.max(8, (cfg.gridWidth || 160) | 0));
-    const gh = Math.min(256, Math.max(8, (cfg.gridHeight || 90) | 0));
-    const gd = Math.min(256, Math.max(8, (cfg.gridDepth || 64) | 0));
-    return [gw, gh, gd];
-  }
-
-  function volIdentityMat4(): Float32Array {
-    return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  }
-
-  function volWriteVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number]): void {
-    dst[offset] = v && Number.isFinite(v[0]) ? v[0]! : def[0];
-    dst[offset + 1] = v && Number.isFinite(v[1]) ? v[1]! : def[1];
-    dst[offset + 2] = v && Number.isFinite(v[2]) ? v[2]! : def[2];
-  }
-
-  function volPackParams(
-    out: Float32Array,
-    cfg: VolumetricConfigInput,
-    grid: [number, number, number],
-    frameCounter: number,
-    frame: VolumetricsFrameInput | undefined
-  ): void {
-    const invVP = frame && frame.invViewProj && frame.invViewProj.length >= 16 ? frame.invViewProj : volIdentityMat4();
-    const prevVP = frame && frame.prevViewProj && frame.prevViewProj.length >= 16 ? frame.prevViewProj : volIdentityMat4();
-    for (let i = 0; i < 16; i++) {
-      out[i] = Number(invVP[i]) || 0;
-      out[16 + i] = Number(prevVP[i]) || 0;
-    }
-    volWriteVec3(out, 32, frame && frame.cameraPos, [0, 0, 0]);
-    out[35] = frameCounter;
-    volWriteVec3(out, 36, cfg.sunDirection, [0.42, 0.56, -0.71]);
-    out[39] = volClamp(cfg.sunIntensity, 0, 100, 2.5);
-    volWriteVec3(out, 40, cfg.sunColor, [1.0, 0.95, 0.85]);
-    out[43] = volClamp(cfg.anisotropy, -0.95, 0.95, 0.62);
-    const ambInt = volClamp(cfg.ambientIntensity, 0, 10, 0.35);
-    volWriteVec3(out, 44, cfg.ambientColor, [0.18, 0.22, 0.28]);
-    out[44] *= ambInt;
-    out[45] *= ambInt;
-    out[46] *= ambInt;
-    out[47] = volClamp(cfg.godRaysIntensity, 0, 8, 1.0);
-    out[48] = volClamp(cfg.baseDensity, 0, 2, 0.015);
-    out[49] = volClamp(cfg.heightFalloff, 0, 4, 0.08);
-    out[50] = volClamp(cfg.baseHeight, -10000, 10000, 0.0);
-    out[51] = volClamp(cfg.extinctionScale, 0, 8, 1.0);
-    out[52] = grid[0];
-    out[53] = grid[1];
-    out[54] = grid[2];
-    const nearZ = volClamp(cfg.near, 0.01, 100, 0.1);
-    out[55] = nearZ;
-    out[56] = Math.max(nearZ + 1.0, volClamp(cfg.far, 1, 10000, 120.0));
-    out[57] = volClamp(cfg.depthDistribution, 0.5, 4, 2.0);
-    out[58] = volClamp(cfg.temporalBlend, 0, 0.98, 0.88);
-    out[59] = cfg.jitter === false ? 0.0 : 1.0;
-    volWriteVec3(out, 60, cfg.albedo, [0.85, 0.90, 0.98]);
-    out[63] = Math.min(MAX_LIGHTS, cfg.lights ? cfg.lights.length : 0);
-  }
-
-  function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undefined): void {
-    out.fill(0);
-    if (!lights || !lights.length) return;
-    const count = Math.min(MAX_LIGHTS, lights.length);
-    for (let i = 0; i < count; i++) {
-      const l = lights[i]!;
-      const base = i * 12;
-      volWriteVec3(out, base, l.position, [0, 0, 0]);
-      out[base + 3] = volClamp(l.range, 0.1, 2000, 25.0);
-      volWriteVec3(out, base + 4, l.color, [1, 1, 1]);
-      out[base + 7] = volClamp(l.intensity, 0, 1000, 1.0);
-      volWriteVec3(out, base + 8, l.direction, [0, -1, 0]);
-      const kind = (l.kind || "point").toLowerCase();
-      out[base + 11] = kind === "directional" ? 3.0 : (kind === "spot" ? Math.cos(volClamp(l.spotAngle, 0.05, Math.PI, Math.PI * 0.25)) : 2.0);
-    }
-  }
-
+  // Packing helpers live below the IIFE (module-scoped inside postfx-webgpu) to keep the IIFE complexity bounded.
   interface VolumetricsState {
     disposed: boolean;
     grid: [number, number, number];
@@ -678,3 +617,103 @@ interface VolumetricsController {
     createVolumetrics,
   };
 })();
+
+function volClamp(v: unknown, lo: number, hi: number, def: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(hi, Math.max(lo, n));
+}
+
+function volNormalizeGrid(cfg: VolumetricConfigInput): [number, number, number] {
+  const gw = Math.min(512, Math.max(8, (cfg.gridWidth || 160) | 0));
+  const gh = Math.min(256, Math.max(8, (cfg.gridHeight || 90) | 0));
+  const gd = Math.min(256, Math.max(8, (cfg.gridDepth || 64) | 0));
+  return [gw, gh, gd];
+}
+
+function volIdentityMat4(): Float32Array {
+  return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+}
+
+function volWriteVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number], lo: number = -1e6, hi: number = 1e6): void {
+  dst[offset] = v ? volClamp(v[0], lo, hi, def[0]) : def[0];
+  dst[offset + 1] = v ? volClamp(v[1], lo, hi, def[1]) : def[1];
+  dst[offset + 2] = v ? volClamp(v[2], lo, hi, def[2]) : def[2];
+}
+
+function volWriteNormVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number]): void {
+  let x = v ? volClamp(v[0], -1e6, 1e6, def[0]) : def[0];
+  let y = v ? volClamp(v[1], -1e6, 1e6, def[1]) : def[1];
+  let z = v ? volClamp(v[2], -1e6, 1e6, def[2]) : def[2];
+  let lenSq = x * x + y * y + z * z;
+  if (!Number.isFinite(lenSq) || lenSq <= 1e-12) {
+    x = def[0]; y = def[1]; z = def[2];
+    lenSq = x * x + y * y + z * z;
+  }
+  const invLen = 1.0 / Math.sqrt(Math.max(lenSq, 1e-12));
+  dst[offset] = x * invLen;
+  dst[offset + 1] = y * invLen;
+  dst[offset + 2] = z * invLen;
+}
+
+function volPackParams(
+  out: Float32Array,
+  cfg: VolumetricConfigInput,
+  grid: [number, number, number],
+  frameCounter: number,
+  frame: VolumetricsFrameInput | undefined
+): void {
+  const invVP = frame && frame.invViewProj && frame.invViewProj.length >= 16 ? frame.invViewProj : volIdentityMat4();
+  const prevVP = frame && frame.prevViewProj && frame.prevViewProj.length >= 16 ? frame.prevViewProj : volIdentityMat4();
+  for (let i = 0; i < 16; i++) {
+    const id = i % 5 === 0 ? 1 : 0;
+    const a = Number(invVP[i]);
+    const b = Number(prevVP[i]);
+    out[i] = Number.isFinite(a) ? a : id;
+    out[16 + i] = Number.isFinite(b) ? b : id;
+  }
+  volWriteVec3(out, 32, frame && frame.cameraPos, [0, 0, 0]);
+  out[35] = frameCounter;
+  volWriteNormVec3(out, 36, cfg.sunDirection, [0.42, 0.56, -0.71]);
+  out[39] = volClamp(cfg.sunIntensity, 0, 100, 2.5);
+  volWriteVec3(out, 40, cfg.sunColor, [1.0, 0.95, 0.85], 0, 100);
+  out[43] = volClamp(cfg.anisotropy, -0.95, 0.95, 0.62);
+  const ambInt = volClamp(cfg.ambientIntensity, 0, 10, 0.35);
+  volWriteVec3(out, 44, cfg.ambientColor, [0.18, 0.22, 0.28], 0, 100);
+  out[44] *= ambInt;
+  out[45] *= ambInt;
+  out[46] *= ambInt;
+  out[47] = volClamp(cfg.godRaysIntensity, 0, 8, 1.0);
+  out[48] = volClamp(cfg.baseDensity, 0, 2, 0.015);
+  out[49] = volClamp(cfg.heightFalloff, 0, 4, 0.08);
+  out[50] = volClamp(cfg.baseHeight, -10000, 10000, 0.0);
+  out[51] = volClamp(cfg.extinctionScale, 0, 8, 1.0);
+  out[52] = grid[0];
+  out[53] = grid[1];
+  out[54] = grid[2];
+  const nearZ = volClamp(cfg.near, 0.01, 100, 0.1);
+  out[55] = nearZ;
+  out[56] = Math.max(nearZ + 1.0, volClamp(cfg.far, 1, 10000, 120.0));
+  out[57] = volClamp(cfg.depthDistribution, 0.5, 4, 2.0);
+  out[58] = volClamp(cfg.temporalBlend, 0, 0.98, 0.88);
+  out[59] = cfg.jitter === false ? 0.0 : 1.0;
+  volWriteVec3(out, 60, cfg.albedo, [0.85, 0.90, 0.98], 0, 100);
+  out[63] = Math.min(64, cfg.lights ? cfg.lights.length : 0);
+}
+
+function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undefined): void {
+  out.fill(0);
+  if (!lights || !lights.length) return;
+  const count = Math.min(64, lights.length);
+  for (let i = 0; i < count; i++) {
+    const l = lights[i]!;
+    const base = i * 12;
+    volWriteVec3(out, base, l.position, [0, 0, 0]);
+    out[base + 3] = volClamp(l.range, 0.1, 2000, 25.0);
+    volWriteVec3(out, base + 4, l.color, [1, 1, 1], 0, 100);
+    out[base + 7] = volClamp(l.intensity, 0, 1000, 1.0);
+    volWriteNormVec3(out, base + 8, l.direction, [0, -1, 0]);
+    const kind = (l.kind || "point").toLowerCase();
+    out[base + 11] = kind === "directional" ? 3.0 : (kind === "spot" ? Math.cos(volClamp(l.spotAngle, 0.05, Math.PI, Math.PI * 0.25)) : 2.0);
+  }
+}

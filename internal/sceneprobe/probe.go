@@ -191,6 +191,7 @@ type Probe struct {
 		Probes            []struct{ IBL IBLTextures }
 		ClusteredLighting bool
 		Ocean             struct{ Spectrum Presence }
+		VolumetricFog     VolumetricFogProbe
 		AutoExposure      Presence
 		// Terrain, Wind and Crowds gate the terrain and crowd chunks.
 		Terrain, Wind Presence
@@ -365,11 +366,11 @@ func (p *Probe) NeedsPostFX() bool {
 	return p != nil && (p.Environment.AutoExposure.Truthy || p.hasPostEffect("taa", "dof") || p.Scene.NeedsPostFX())
 }
 
-// NeedsWebGPUPostFX adds a motionBlur post effect to NeedsPostFX: WebGPU motion
-// blur reads the velocity pass in the WebGPU post-effects chunk. WebGL2 motion
-// blur follows the camera only and needs no post-effects chunk.
+// NeedsWebGPUPostFX adds motionBlur and volumetricFog to NeedsPostFX: WebGPU
+// motion blur reads the velocity pass and froxel volumetrics run in the WebGPU
+// post-effects chunk. WebGL2 ignores volumetrics and keeps motion blur camera-only.
 func (p *Probe) NeedsWebGPUPostFX() bool {
-	return p != nil && (p.NeedsPostFX() || p.hasPostEffect("motionBlur") || p.Scene.NeedsWebGPUPostFX())
+	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
 }
 
 // NeedsSMAA reports whether the scene declares an smaa post effect in either
@@ -536,6 +537,30 @@ func (p *Presence) UnmarshalJSON(raw []byte) error {
 	p.Truthy = TruthyJSON(raw)
 	return nil
 }
+
+// VolumetricFogProbe decodes environment.volumetricFog presence while honoring
+// explicit {"enabled": false} so disabled configs do not advertise postfx chunks.
+type VolumetricFogProbe struct {
+	Presence
+	Disabled bool
+}
+
+func (v *VolumetricFogProbe) UnmarshalJSON(raw []byte) error {
+	if err := v.Presence.UnmarshalJSON(raw); err != nil {
+		return err
+	}
+	var payload struct {
+		Enabled *bool `json:"enabled"`
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '{' && json.Unmarshal(trimmed, &payload) == nil && payload.Enabled != nil && !*payload.Enabled {
+		v.Disabled = true
+	}
+	return nil
+}
+
+// Active reports whether volumetric fog is present and not explicitly disabled.
+func (v VolumetricFogProbe) Active() bool { return v.Truthy && !v.Disabled }
 
 // WarmupProbe decodes ShaderWarmup presence while retaining any embedded
 // material descriptors for Selena feature-chunk gating.

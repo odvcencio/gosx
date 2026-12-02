@@ -72,7 +72,8 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // sampler; no sampler is added (scene3d-shadow-parity.test.js; e2e TestShadowParityOnTheGPU checks the pixels).
   // Use the exact sRGB transfer for the final display color.
   // Double-sided back-face normals flip N via gl_FrontFacing before normal mapping and lighting.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "1c317f026024edc0b74f575f7bc861ed4c5700134a587348614be931107bd96f");
+  // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "c6504de1a1f03949a3ae7adb1ace5047430b6bfe4a10780a64bfb5f02f57d04f");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -119,7 +120,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // taps the WebGL renderer takes (scene3d-shadow-parity.test.js).
   // The base shader includes exact sRGB output, local probes ordered before physical indirect light, clustered light lists, and double-sided back-face normal flipping.
   // Reviewed shadow-atlas + WBOIT + Selena v3 base: WBOIT fragment entry points, shadowAtlasTex sampling, and Selena v3 region markers leave the detail splice points unchanged.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "657fa210e0c4c52ef599eb38fe10ec70ab89c5d5b399d52d8bc7ccd7036c1b91");
+  // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "a1654a5347a084d821f8ba9103db2d04e5055ceb3e30ccb87d1adbcc4a4fb35f");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

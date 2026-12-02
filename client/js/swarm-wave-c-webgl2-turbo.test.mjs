@@ -456,7 +456,7 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   vm.runInContext(transpileTS(webglSource), env.context);
   assert.equal(
     crypto.createHash("sha256").update(vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context)).digest("hex"),
-    "1c317f026024edc0b74f575f7bc861ed4c5700134a587348614be931107bd96f"
+    "c6504de1a1f03949a3ae7adb1ace5047430b6bfe4a10780a64bfb5f02f57d04f"
   );
 
   const safeSliceStart = webglSource.indexOf("function sceneWebGLSafeInvalidateVAOBuffer");

@@ -1210,34 +1210,35 @@ type AnimationChannelIR struct {
 
 // EnvironmentIR is the typed compatibility record for scene-wide lighting.
 type EnvironmentIR struct {
-	AmbientColor      string             `json:"ambientColor,omitempty"`
-	AmbientIntensity  float64            `json:"ambientIntensity,omitempty"`
-	SkyColor          string             `json:"skyColor,omitempty"`
-	SkyIntensity      float64            `json:"skyIntensity,omitempty"`
-	GroundColor       string             `json:"groundColor,omitempty"`
-	GroundIntensity   float64            `json:"groundIntensity,omitempty"`
-	EnvMap            string             `json:"envMap,omitempty"`
-	IBL               EnvironmentIBL     `json:"ibl,omitzero"`
-	Probes            []EnvironmentProbe `json:"probes,omitempty"`
-	ClusteredLighting bool               `json:"clusteredLighting,omitempty"`
-	Sky               *Sky               `json:"sky,omitempty"`
-	Ocean             *Ocean             `json:"ocean,omitempty"`
-	Haze              *Haze              `json:"haze,omitempty"`
-	AutoExposure      *AutoExposure      `json:"autoExposure,omitempty"`
-	Terrain           *TerrainIR         `json:"terrain,omitempty"`
-	Wind              *WindIR            `json:"wind,omitempty"`
-	EnvIntensity      float64            `json:"envIntensity,omitempty"`
-	EnvRotation       float64            `json:"envRotation,omitempty"`
-	Exposure          float64            `json:"exposure,omitempty"`
-	ToneMapping       string             `json:"toneMapping,omitempty"`
-	LightModel        string             `json:"lightModel,omitempty"`
-	FogColor          string             `json:"fogColor,omitempty"`
-	FogDensity        float64            `json:"fogDensity,omitempty"`
-	Crowds            []CrowdIR          `json:"crowds,omitempty"`
-	Transition        TransitionIR       `json:"transition,omitzero"`
-	InState           map[string]any     `json:"inState,omitempty"`
-	OutState          map[string]any     `json:"outState,omitempty"`
-	Live              []string           `json:"live,omitempty"`
+	AmbientColor      string               `json:"ambientColor,omitempty"`
+	AmbientIntensity  float64              `json:"ambientIntensity,omitempty"`
+	SkyColor          string               `json:"skyColor,omitempty"`
+	SkyIntensity      float64              `json:"skyIntensity,omitempty"`
+	GroundColor       string               `json:"groundColor,omitempty"`
+	GroundIntensity   float64              `json:"groundIntensity,omitempty"`
+	EnvMap            string               `json:"envMap,omitempty"`
+	IBL               EnvironmentIBL       `json:"ibl,omitzero"`
+	Probes            []EnvironmentProbe   `json:"probes,omitempty"`
+	ClusteredLighting bool                 `json:"clusteredLighting,omitempty"`
+	Sky               *Sky                 `json:"sky,omitempty"`
+	Ocean             *Ocean               `json:"ocean,omitempty"`
+	Haze              *Haze                `json:"haze,omitempty"`
+	VolumetricFog     *VolumetricFogConfig `json:"volumetricFog,omitempty"`
+	AutoExposure      *AutoExposure        `json:"autoExposure,omitempty"`
+	Terrain           *TerrainIR           `json:"terrain,omitempty"`
+	Wind              *WindIR              `json:"wind,omitempty"`
+	EnvIntensity      float64              `json:"envIntensity,omitempty"`
+	EnvRotation       float64              `json:"envRotation,omitempty"`
+	Exposure          float64              `json:"exposure,omitempty"`
+	ToneMapping       string               `json:"toneMapping,omitempty"`
+	LightModel        string               `json:"lightModel,omitempty"`
+	FogColor          string               `json:"fogColor,omitempty"`
+	FogDensity        float64              `json:"fogDensity,omitempty"`
+	Crowds            []CrowdIR            `json:"crowds,omitempty"`
+	Transition        TransitionIR         `json:"transition,omitzero"`
+	InState           map[string]any       `json:"inState,omitempty"`
+	OutState          map[string]any       `json:"outState,omitempty"`
+	Live              []string             `json:"live,omitempty"`
 }
 
 // SceneIR lowers typed scene props into a typed intermediate representation.
@@ -3505,7 +3506,7 @@ func (item EnvironmentIR) IsZero() bool {
 		item.IBL.IsZero() &&
 		len(item.Probes) == 0 &&
 		!item.ClusteredLighting &&
-		item.Sky == nil && item.Haze == nil && item.AutoExposure == nil &&
+		item.Sky == nil && item.Haze == nil && item.VolumetricFog == nil && item.AutoExposure == nil &&
 		item.Ocean == nil &&
 		item.Terrain == nil &&
 		item.Wind == nil &&
@@ -3550,6 +3551,9 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 	if item.Haze != nil {
 		record["haze"] = item.Haze
 	}
+	if item.VolumetricFog != nil {
+		record["volumetricFog"] = item.VolumetricFog
+	}
 	if item.AutoExposure != nil {
 		record["autoExposure"] = item.AutoExposure
 	}
@@ -3591,6 +3595,7 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		Sky:               normalizeSky(environment.Sky),
 		Ocean:             shorelineOcean(normalizeOcean(environment.Ocean), environment.Terrain),
 		Haze:              normalizeHaze(environment.Haze),
+		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog),
 		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
 		Terrain:           environment.Terrain.SceneIR(),
 		Wind:              environment.Wind.SceneIR(),

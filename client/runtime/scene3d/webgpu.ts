@@ -2689,10 +2689,10 @@
     // Uchimura's tone curve (P 1, middle from .22 for .4 of the range,
     // toe power 1.33): the middle's slope a is the contrast.
     "fn gtCurve(x: vec3f, a: f32) -> vec3f {",
-    "    let l0 = 0.78 * 0.4 / a; let s0 = 0.22 + l0; let s1 = 0.22 + a * l0;",
-    "    let w0 = vec3f(1.0) - smoothstep(vec3f(0.0), vec3f(0.22), x); let w2 = step(vec3f(s0), x); let w1 = vec3f(1.0) - w0 - w2;",
-    "    let toe = 0.22 * pow(max(x, vec3f(0.0)) / 0.22, vec3f(1.33)); let shoulder = vec3f(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (x - vec3f(s0)));",
-    "    return clamp(toe * w0 + (vec3f(0.22) + a * (x - vec3f(0.22))) * w1 + shoulder * w2, vec3f(0.0), vec3f(1.0));",
+    "    let cx = clamp(select(vec3f(0.0), x, x == x), vec3f(0.0), vec3f(1024.0)); let l0 = 0.78 * 0.4 / a; let s0 = 0.22 + l0; let s1 = 0.22 + a * l0;",
+    "    let w0 = vec3f(1.0) - smoothstep(vec3f(0.0), vec3f(0.22), cx); let w2 = step(vec3f(s0), cx); let w1 = vec3f(1.0) - w0 - w2;",
+    "    let toe = 0.22 * pow(cx / 0.22, vec3f(1.33)); let shoulder = vec3f(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (cx - vec3f(s0)));",
+    "    return clamp(toe * w0 + (vec3f(0.22) + a * (cx - vec3f(0.22))) * w1 + shoulder * w2, vec3f(0.0), vec3f(1.0));",
     "}",
     "",
     "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
@@ -4374,7 +4374,7 @@
   function wgpuPostAtmosphereVolumetrics(atmospherePost: any, volumetricsPost: any, postRG: any, nextColorTarget: any, encoder: any, currentTexView: any, depthTexView: any, outputView: any, effect: any, width: number, height: number, ctx: any, outputFormat: string, rgActive: boolean) {
     var afterAtmos = atmospherePost.apply({ encoder: encoder, input: currentTexView, effect: effect, output: outputView, width: width, height: height, context: ctx });
     if (!wgpuIsVolumetricEffect(effect, ctx && ctx.environment)) return afterAtmos;
-    var volOut = rgActive ? postRG.otherColorView(afterAtmos) : nextColorTarget(afterAtmos, width, height);
+    var volOut = (rgActive ? postRG.otherColorView(afterAtmos) : null) || nextColorTarget(afterAtmos, width, height);
     if (volOut && volumetricsPost.apply(encoder, afterAtmos, depthTexView, volOut, effect, ctx ? ctx.camera : null, ctx, outputFormat)) {
       return volOut;
     }

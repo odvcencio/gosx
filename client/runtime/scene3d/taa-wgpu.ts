@@ -660,9 +660,11 @@ function taaMaskPipeline(st: any, r: any, ms: boolean) {
     var depthLayout = r.device.createBindGroupLayout({ label: "gosx-taa-mask-depth", entries: [
       { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
     ] });
+    var emptyLayout = r.device.createBindGroupLayout({ label: "gosx-taa-mask-empty", entries: [] });
+    var emptyGroup = r.device.createBindGroup({ label: "gosx-taa-mask-empty", layout: emptyLayout, entries: [] });
     var module = r.device.createShaderModule({ label: "taa-particle-mask", code: code });
-    return { depthLayout: depthLayout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-particle-mask",
-      layout: r.device.createPipelineLayout({ bindGroupLayouts: [r.frameLayout, r.materialLayout, r.pointsLayout, depthLayout] }),
+    return { depthLayout: depthLayout, emptyGroup: emptyGroup, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-particle-mask",
+      layout: r.device.createPipelineLayout({ bindGroupLayouts: [r.frameLayout, emptyLayout, r.pointsLayout, depthLayout] }),
       vertex: { module: r.pointsVertex, entryPoint: "vertexMain", buffers: [] },
       fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float",
         blend: { color: { operation: "add", srcFactor: "zero", dstFactor: "one" }, alpha: { operation: "max", srcFactor: "one", dstFactor: "one" } } }] },
@@ -728,7 +730,7 @@ function taaDrawParticleMask(st: any, r: any, pass: any, records: any[], depthVi
       mp = taaMaskPipeline(st, r, ms);
       pass.setPipeline(wgpuRequirePipeline(mp.pipeline));
       pass.setBindGroup(0, frameGroup);
-      pass.setBindGroup(1, r.materialGroup(), [0]);
+      pass.setBindGroup(1, mp.emptyGroup);
       pass.setBindGroup(3, r.device.createBindGroup({ layout: mp.depthLayout, entries: [{ binding: 0, resource: depthView }] }));
     }
     pass.setBindGroup(2, cached.bg);

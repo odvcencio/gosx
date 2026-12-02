@@ -40,15 +40,27 @@ function wgpuPostfxWBOIT(resources: () => any) {
     views: function() { return { accumView: null as any, revealView: null as any }; }, dispose: function() {} }, resources);
 }
 
-function wgpuIsVolumetricEffect(effect: any, env?: any): boolean {
+function wgpuIsVolumetricEffect(effect: any, _env?: any): boolean {
   if (!effect || typeof effect !== "object") return false;
   var kind = effect.kind;
   if (kind === "volumetrics" || kind === "volumetricFog" || kind === "volumetricClouds" || kind === "volumetric") return true;
   if (kind === "atmosphere") {
-    return Boolean(effect.volumetric || effect.volumetricFog || effect.volumetrics || effect.volumetricClouds ||
-      (env && (env.volumetricFog || env.volumetrics)));
+    return Boolean(effect.volumetric || effect.volumetricFog || effect.volumetrics || effect.volumetricClouds);
   }
   return false;
+}
+
+function wgpuClampColorVec3(raw: any, def: [number, number, number]): [number, number, number] {
+  var isArr = Array.isArray(raw);
+  var src = isArr ? raw : (typeof raw === "string" && typeof sceneColorRGBA === "function" ? sceneColorRGBA(raw, [def[0], def[1], def[2], 1]) : def);
+  var out: [number, number, number] = [def[0], def[1], def[2]];
+  for (var i = 0; i < 3; i++) {
+    var n = Number(src[i]);
+    if (!Number.isFinite(n)) { out[i] = def[i]; continue; }
+    n = Math.min(100, Math.max(0, n));
+    out[i] = !isArr && typeof raw === "string" && typeof wgpuLightChannel === "function" ? wgpuLightChannel(n, true) : n;
+  }
+  return out;
 }
 
 function wgpuMapVolumetricLights(lights: any): any[] {
@@ -63,10 +75,10 @@ function wgpuMapVolumetricLights(lights: any): any[] {
       kind: kind,
       position: [sceneNumber(l.x, 0), sceneNumber(l.y, 0), sceneNumber(l.z, 0)],
       direction: [sceneNumber(l.directionX, 0), sceneNumber(l.directionY, -1), sceneNumber(l.directionZ, 0)],
-      color: Array.isArray(l.color) ? l.color : [1, 1, 1],
-      intensity: sceneNumber(l.intensity, 1),
-      range: sceneNumber(l.range, 25),
-      spotAngle: sceneNumber(l.angle, Math.PI * 0.25),
+      color: wgpuClampColorVec3(l.color, [1, 1, 1]),
+      intensity: Math.min(1000, Math.max(0, sceneNumber(l.intensity, 1))),
+      range: Math.min(2000, Math.max(0.1, sceneNumber(l.range, 25))),
+      spotAngle: Math.min(Math.PI, Math.max(0.05, sceneNumber(l.angle, Math.PI * 0.25))),
     });
   }
   return out;
@@ -112,7 +124,9 @@ function wgpuPostfxVolumetrics(resources: () => any) {
       }
       if (!impl) return false;
       var vp = ctx && ctx.viewProj ? new Float32Array(ctx.viewProj) : null;
-      var invFn = typeof (window as any).sceneAtmosphereInverse === "function" ? (window as any).sceneAtmosphereInverse : null;
+      var invFn = typeof sceneAtmosphereInverse === "function"
+        ? sceneAtmosphereInverse
+        : (typeof window !== "undefined" && typeof (window as any).sceneAtmosphereInverse === "function" ? (window as any).sceneAtmosphereInverse : null);
       var invVP = vp && invFn ? invFn(vp) : null;
       var updated = impl.update(encoder, {
         host: { inlineTiming: Boolean(ctx && ctx.inlineTiming) },

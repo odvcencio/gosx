@@ -75,12 +75,14 @@ function wgpuCreateSoftParticles(resources: () => any) {
   function layoutFor(r: any, samples: number) {
     var key = samples > 1 ? "ms" : "single";
     if (layouts[key]) return layouts[key];
+    var emptyLayout = r.device.createBindGroupLayout({ label: "gosx-soft-particle-empty", entries: [] });
     var depthLayout = r.device.createBindGroupLayout({ label: "gosx-soft-particle-depth", entries: [
       { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: samples > 1 } },
     ] });
     layouts[key] = {
       depth: depthLayout,
-      pipeline: r.device.createPipelineLayout({ bindGroupLayouts: [r.frame, r.material, r.points, depthLayout] }),
+      emptyGroup: r.device.createBindGroup({ label: "gosx-soft-particle-empty", layout: emptyLayout, entries: [] }),
+      pipeline: r.device.createPipelineLayout({ bindGroupLayouts: [r.frame, emptyLayout, r.points, depthLayout] }),
     };
     return layouts[key];
   }
@@ -147,7 +149,7 @@ function wgpuCreateSoftParticles(resources: () => any) {
           { binding: 1, resource: { buffer: system.renderBuffer } },
         ]);
         pass.setPipeline(wgpuRequirePipeline(pipelineFor(r, material.blendMode.toLowerCase())));
-        pass.setBindGroup(1, r.materialGroup(), [0]);
+        pass.setBindGroup(1, layoutFor(r, r.samples).emptyGroup);
         pass.setBindGroup(2, points);
         pass.setBindGroup(3, depthGroup(r, depthView));
         pass.draw(6, system.count);

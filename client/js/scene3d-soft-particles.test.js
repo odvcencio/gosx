@@ -42,6 +42,7 @@ test("WebGPU draws soft sprites in a read-only depth continuation pass", async (
     assert.ok(pass.descriptor.colorAttachments.every((attachment) => attachment.loadOp === "load"));
     assert.equal(pass.draws.length, 1, "only the soft system draws in the soft pass");
     assert.equal(pass.draws[0].pipeline.desc.fragment.module.label, "points-soft-frag");
+    assert.equal(pass.draws[0].pipeline.desc.layout.desc.bindGroupLayouts[1].desc.entries.length, 0, "soft particles use an empty group(1) layout without material textures");
     assert.equal(pass.draws[0].pipeline.desc.depthStencil.depthWriteEnabled, false);
     assert.ok(pass.bindGroups.some((record) => record.slot === 3), "the depth texture binds at group 3");
     const stats = h.mount.__gosxScene3DWebGPUStats;

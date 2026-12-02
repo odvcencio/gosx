@@ -747,3 +747,53 @@ for (const parallel of [true, false]) {
     assert.equal(new Set(links).size, links.length, "no program is compiled twice");
   });
 }
+
+test("wgpuCrowdEnsureBatchBuffers keeps state.params alive across initial alloc and capacity growth", async () => {
+  const webgpuSrc = readSceneRendererBackendSrc("webgpu");
+  const sliceStart = webgpuSrc.indexOf("function wgpuCrowdMaxBatchInstances(");
+  const sliceEnd = webgpuSrc.indexOf("function wgpuCrowdDispatchWorkgroups(");
+  assert.ok(sliceStart >= 0 && sliceEnd > sliceStart, "crowd buffer helpers found in webgpu source set");
+  const helpersTS = webgpuSrc.slice(sliceStart, sliceEnd);
+  const pendingDone = [];
+  const created = [];
+  const device = {
+    limits: { maxStorageBufferBindingSize: 134217728, maxBufferSize: 268435456 },
+    queue: {
+      writeBuffer() {},
+      onSubmittedWorkDone: () => new Promise((resolve) => pendingDone.push(resolve)),
+    },
+  };
+  const ctx = vm.createContext({
+    Math, Uint32Array, GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, VERTEX: 32, COPY_DST: 8 },
+    SCENE_WEBGPU_CROWD_RECORD_FLOATS: 24,
+    SCENE_WEBGPU_CROWD_PARAMS_BYTES: 656,
+  });
+  vm.runInContext(transpile(helpersTS), ctx);
+  const makeBuffer = (label, size, usage) => {
+    const buf = { label, size, usage, destroyed: false, destroy() { buf.destroyed = true; } };
+    created.push(buf);
+    return buf;
+  };
+  const state = { params: null, agents: null, poses: null, tints: null, identity: null, visible: null, visibility: null, capacity: 0, motion: false, pending: 0 };
+  const retire = (r) => ctx.wgpuCrowdRetire(device, state, r);
+
+  ctx.wgpuCrowdEnsureBatchBuffers(device, state, { crowdMotion: false, instanceCount: 4 }, makeBuffer, retire);
+  const paramsBuf = state.params;
+  const firstAgents = state.agents;
+  assert.ok(paramsBuf && firstAgents);
+  while (pendingDone.length) pendingDone.shift()();
+  await Promise.resolve();
+  assert.equal(paramsBuf.destroyed, false, "params must stay alive after initial batch creation");
+
+  ctx.wgpuCrowdEnsureBatchBuffers(device, state, { crowdMotion: false, instanceCount: 64 }, makeBuffer, retire);
+  assert.equal(state.params, paramsBuf, "capacity growth must reuse params buffer");
+  while (pendingDone.length) pendingDone.shift()();
+  await Promise.resolve();
+  assert.equal(paramsBuf.destroyed, false, "params must stay alive after capacity growth");
+  assert.equal(firstAgents.destroyed, true, "replaced agents buffer must be retired on capacity growth");
+
+  ctx.wgpuCrowdReleaseState(state, retire);
+  while (pendingDone.length) pendingDone.shift()();
+  await Promise.resolve();
+  assert.equal(paramsBuf.destroyed, true, "stale eviction / dispose must destroy params buffer");
+});

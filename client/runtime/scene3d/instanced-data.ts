@@ -31,12 +31,27 @@ function scenePrepareInstancedTransforms(owner: object, source: any): Float32Arr
   return cached.transforms;
 }
 
+function sceneInstancedSRGBChannelToLinear(value: any): any {
+  if (typeof value !== "number" || !Number.isFinite(value)) return value;
+  const channel = Math.max(0, Math.min(1, value));
+  return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+}
+
+function sceneInstancedDecodeRGBA(raw: any[]): number[] {
+  return [
+    sceneInstancedSRGBChannelToLinear(raw[0]),
+    sceneInstancedSRGBChannelToLinear(raw[1]),
+    sceneInstancedSRGBChannelToLinear(raw[2]),
+    raw[3],
+  ];
+}
+
 function sceneInstancedPreparedColor(value: any): number[] {
-  if (typeof value !== "string") return sceneColorRGBA(value, [1, 1, 1, 1]);
+  if (typeof value !== "string") return sceneInstancedDecodeRGBA(sceneColorRGBA(value, [1, 1, 1, 1]));
   const colors = sceneInstancedParsedColors || (sceneInstancedParsedColors = new Map());
   let rgba = colors.get(value);
   if (!rgba) {
-    rgba = sceneColorRGBA(value, [1, 1, 1, 1]);
+    rgba = sceneInstancedDecodeRGBA(sceneColorRGBA(value, [1, 1, 1, 1]));
     if (colors.size >= 512) colors.clear();
     colors.set(value, rgba);
   }
