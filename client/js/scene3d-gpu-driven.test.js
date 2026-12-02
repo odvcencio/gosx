@@ -243,11 +243,13 @@ test("gpu-driven: material layout matches the renderer's dynamic model binding",
   const pipeline = harness.fake.state.renderPipelines.find(value => value.desc.label === "gosx-gpu-driven-pbr");
   assert.ok(pipeline, "the indirect PBR pipeline must be created");
   const expected = pipeline.desc.layout.desc.bindGroupLayouts[1].desc.entries;
-  const bound = mainPasses(harness.fake).flatMap(pass => pass.bindGroups).filter(value => value.slot === 1 && value.group.desc.layout.desc.label === "gosx-material");
-  assert.ok(bound.length > 0, "the renderer must bind an actual material group");
-  for (const value of bound) {
-    assert.deepEqual(expected, value.group.desc.layout.desc.entries, "indirect draws must accept the exact material ABI, including dynamic model binding 19");
-    assert.deepEqual(value.dynamicOffsets, [0]);
+  const draws = mainPasses(harness.fake).flatMap(pass => pass.drawIndirects).filter(draw => draw.pipeline === pipeline);
+  assert.ok(draws.length > 0, "the indirect pipeline must draw");
+  for (const draw of draws) {
+    const bound = draw.materialBinding;
+    assert.ok(bound, "the indirect draw must bind a material group");
+    assert.deepEqual(expected, bound.group.desc.layout.desc.entries, "indirect draws must accept the exact material ABI, including dynamic model binding 19");
+    assert.deepEqual(bound.dynamicOffsets, [0]);
   }
 });
 

@@ -545,15 +545,16 @@ test("backends wire uint32 index buffers and indexed draws for indexed direct me
   assert.match(webgpu, /function drawSharedBufferShadowCaster\([^)]*\)[\s\S]*?pass\.drawIndexed\(indexCount\)/, "skinned and computed-morph shadow casters share one indexed draw");
   assert.match(webgpu, /obj\.directVertices \|\| webGPUObjectIsSkinned\(obj\) \? webGPUBindRetainedMeshIndexBuffer\(meshState, device, pass, obj\) : 0/);
   assert.match(webgpu, /var selenaIndexCount = webGPUSelenaIndexCount\(drawState\.meshState, device, pass, obj\);\s*if \(selenaIndexCount > 0\) pass\.drawIndexed\(selenaIndexCount\)/);
-  assert.match(webgpu, /pass\.drawIndexed\(skinnedPBRIndexCount\)/);
+  assert.match(webgpu, /webGPUBindElioSkinnedBuffers\([^)]*\)\) \{\s*var sIdx = webGPUBindRetainedMeshIndexBuffer\([^)]*\);\s*if \(sIdx > 0\) pass\.drawIndexed\(sIdx\)/);
 
   const mountWebGL = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
   assert.match(mountWebGL, /function sceneCloneModelMeshIndices\(indices, reverseTriangles, count\)/);
+  const hydration = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "model-hydration.ts"), "utf8");
   assert.equal(
-    (mountWebGL.match(/indices: sceneCloneModelMeshIndices\(vertices\.indices/g) || []).length,
+    (hydration.match(/indices: sceneCloneModelMeshIndices\(vertices\.indices/g) || []).length,
     3,
     "skinned, transformed, and model-local clones must all preserve topology",
   );
-  assert.match(mountWebGL, /sceneCloneModelMeshIndices\(vertices\.indices, modelOrientation < 0, vertexCount\)/,
+  assert.match(hydration, /sceneCloneModelMeshIndices\(vertices\.indices, modelOrientation < 0, vertexCount\)/,
     "a reflected unindexed primitive must gain determinant-correct indices");
 });

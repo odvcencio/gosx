@@ -274,7 +274,7 @@
   };
 
   var live = (target: any, eventName: any, data: any, options?: any) => {
-    if (!strTrim(eventName)) return Promise.reject(new TypeError("live required"));
+    if (!strTrim(eventName)) return Promise.reject(new TypeError("live event required"));
     var opts = options || {};
     return waitForCommandMount(target, opts, "live event", (rec, resolve, reject) => {
       aborted(opts);

@@ -275,17 +275,17 @@ test("a frame without a shadow slot draws with the PBR fragment that omits the s
     h.renderer.render(solid([unlit]), { width: 64, height: 64 }, { nowMS: 0, active: true });
     let modules = pbrModules(start);
     assert.ok(modules.length > 0, "the scene draws PBR objects");
-    assert.deepEqual([...new Set(modules.map((m) => m.label))], ["pbr-frag-unshadowed"]);
+    assert.deepEqual([...new Set(modules.map((m) => m.label))], ["pbr-frag-lean-unshadowed"]);
     assert.doesNotMatch(modules[0].code, /= shadowSlotFactor\(/);
     assert.match(modules[0].code, /var shadowAtten: f32 = 1\.0;/, "the light loop still reads the default factor");
     start = h.fake.state.renderPasses.length;
     h.renderer.render(solid([sun]), { width: 64, height: 64 }, { nowMS: 17, active: true });
     modules = pbrModules(start);
-    assert.deepEqual([...new Set(modules.map((m) => m.label))], ["pbr-frag"], "a shadow slot switches to the full fragment");
+    assert.deepEqual([...new Set(modules.map((m) => m.label))], ["pbr-frag-lean"], "a shadow slot switches to the shadowed fragment");
     // A point light that asks for shadows takes no slot, so it keeps the cheap module.
     start = h.fake.state.renderPasses.length;
     h.renderer.render(solid([{ id: "p", kind: "point", castShadow: true, y: 3 }]), { width: 64, height: 64 }, { nowMS: 34, active: true });
-    assert.deepEqual([...new Set(pbrModules(start).map((m) => m.label))], ["pbr-frag-unshadowed"]);
+    assert.deepEqual([...new Set(pbrModules(start).map((m) => m.label))], ["pbr-frag-lean-unshadowed"]);
   } finally { h.renderer.dispose(); }
 });
 

@@ -1470,6 +1470,11 @@ function gpuScenePushVertexAttrs(
   }
 }
 
+function gpuSceneMeshRequiresForwardDraw(mesh: any): boolean {
+  return mesh.nonIndexed || mesh.skinned || mesh._gosxWGPUElioSkinOutputBuffer ||
+    mesh.morphTargets || mesh._crowdBatch || mesh._crowdSkin || mesh.cutaway;
+}
+
 function gpuSceneFilterMeshEntry(
   mesh: any,
   rawMats: any[],
@@ -1486,12 +1491,12 @@ function gpuSceneFilterMeshEntry(
   const p = mesh.positions || (geomObj && geomObj.positions) || ((Array.isArray(mesh.vertices) || ArrayBuffer.isView(mesh.vertices)) ? mesh.vertices : null);
   const rawIdx = mesh.indices || (geomObj && geomObj.indices);
   const topologyOk = !mesh.topology || mesh.topology === "triangle-list";
-  if (!p || p.length < 9 || !topologyOk || mesh.nonIndexed || mesh.skinned || mesh._gosxWGPUElioSkinOutputBuffer || mesh.morphTargets || mesh._crowdBatch || mesh._crowdSkin || mesh.cutaway) {
+  if (!p || p.length < 9 || !topologyOk || gpuSceneMeshRequiresForwardDraw(mesh)) {
     gpuScenePushFallback(fallbackDraws, "nonIndexed", mesh);
     return null;
   }
   const vCount = Math.floor(p.length / 3);
-  const idx = (rawIdx && rawIdx.length >= 3 && mesh.nonIndexed !== true) ? rawIdx : gpuSceneSequentialIndices(vCount);
+  const idx = (rawIdx && rawIdx.length >= 3) ? rawIdx : gpuSceneSequentialIndices(vCount);
   if (!idx || idx.length < 3) {
     gpuScenePushFallback(fallbackDraws, "nonIndexed", mesh);
     return null;

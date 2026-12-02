@@ -110,8 +110,9 @@ test("WebGL reads the selected shape's authored material color, preserving duck 
   assert.equal(color(bundle, "float-duck", fallback), white);
   assert.equal(color(bundle, "float-cube", fallback), fallback);
   assert.equal(color(null, "float-torus", fallback), fallback);
-  const directStart = source.indexOf("      // ---- 2. object ----");
+  const directStart = source.indexOf("      if (isMeshObject && meshData && scenePBRProgramReady(gl, meshProgram)");
   const directEnd = source.indexOf("      // ---- 3. surface", directStart);
+  assert.ok(directStart >= 0 && directEnd > directStart);
   assert.equal(source.slice(directStart, directEnd).match(/baseColor: liveBaseColor/g)?.length, 2,
     "both mesh and analytic direct draws use the same authored color");
 });
@@ -130,10 +131,14 @@ test("WebGL clears a retained shadow for None once, even if the optional shadow 
     lastShadowSignature: "duck", shadowRefreshCount: 0,
     scenePBRProgramReady: () => false, waterShadowSignature: () => "none",
   });
+  const rttStart = source.indexOf("      const beginRTTPass =");
+  const rttEnd = source.indexOf("      if (scenePBRProgramReady(gl, causticsProgram)", rttStart);
+  assert.ok(rttStart >= 0 && rttEnd > rttStart);
+  const beginPass = source.slice(rttStart, rttEnd).replace("(t: any)", "(t)");
   const start = source.indexOf("      var compoundSphereCount = isMeshObject");
   const end = source.indexOf("      // ---- pre-pass C:", start);
   assert.ok(start >= 0 && end > start);
-  const frame = () => vm.runInContext(source.slice(start, end), context);
+  const frame = () => vm.runInContext("{\n" + beginPass + source.slice(start, end) + "\n}", context);
   frame();
   assert.equal(clears, 1);
   assert.equal(context.lastShadowSignature, "none");

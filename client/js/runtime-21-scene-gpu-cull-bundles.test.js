@@ -59,8 +59,8 @@ test("gpu-cull T1: WGPU_PBR_INSTANCED_CULL_VERTEX_LAYOUT and cull pipeline acces
     "cull vertex shader must declare pickData: vec4u at location 8");
 
   // Pipeline factory and accessor.
-  assert.match(webgpu, /function wgpuCreatePBRInstancedCullPipeline/,
-    "wgpuCreatePBRInstancedCullPipeline factory must exist");
+  assert.match(webgpu, /instance === "instanced-cull" \? WGPU_PBR_INSTANCED_CULL_VERTEX_LAYOUT/,
+    "the shared PBR factory must choose the cull vertex layout");
   assert.match(webgpu, /function getPBRInstancedCullPipeline/,
     "getPBRInstancedCullPipeline accessor must exist");
   assert.match(webgpu, /WGPU_PBR_INSTANCED_CULL_VERTEX_LAYOUT/,

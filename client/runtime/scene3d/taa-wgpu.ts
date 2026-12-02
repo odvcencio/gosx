@@ -444,13 +444,15 @@ function taaEnsureTargets(st: any, r: any, w: number, h: number, outputWidth: nu
   st.width = w; st.height = h; st.outputWidth = outputWidth; st.outputHeight = outputHeight;
 }
 function taaPipeline(st: any, r: any, key: string, build: () => any) { return st.pipelines[key] || (st.pipelines[key] = build()); }
-function taaBuildPass(r: any, label: string, wgslLabel: string, code: string, entries: any[], targets: any[], bglLabel?: string, vbufs?: any[], depthStencil?: any) {
+function taaBuildPass(r: any, label: string, wgslLabel: string, code: string, entries: any[], targets: any[], bglLabel?: string, geometry?: { buffers: any[]; depthStencil: any }) {
   const layout = r.device.createBindGroupLayout({ label: bglLabel || label, entries });
   const mod = r.device.createShaderModule({ label: wgslLabel, code });
   const desc: any = { label, layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
     vertex: { module: mod, entryPoint: "vertexMain" }, fragment: { module: mod, entryPoint: "fragmentMain", targets }, primitive: { topology: "triangle-list" } };
-  if (vbufs) desc.vertex.buffers = vbufs;
-  if (depthStencil) desc.depthStencil = depthStencil;
+  if (geometry) {
+    desc.vertex.buffers = geometry.buffers;
+    desc.depthStencil = geometry.depthStencil;
+  }
   return { layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", desc) };
 }
 function taaResolvePipeline(st: any, r: any, ms: boolean, upscale: boolean) {
@@ -472,8 +474,8 @@ function taaVelocityPipeline(st: any, r: any) {
     const pos = (loc: number) => ({ arrayStride: 12, attributes: [{ shaderLocation: loc, offset: 0, format: "float32x3" }] });
     return taaBuildPass(r, "gosx-taa-velocity", "taa-velocity", WGSL_TAA_VELOCITY,
       [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: 144 } }],
-      [{ format: "rgba16float" }], "gosx-taa-mover", [pos(0), pos(1)],
-      { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" });
+      [{ format: "rgba16float" }], "gosx-taa-mover",
+      { buffers: [pos(0), pos(1)], depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" } });
   });
 }
 function taaMaskPipeline(st: any, r: any, ms: boolean) {

@@ -21,4 +21,4 @@ package main
 //
 // Keep this allowlist explicit: a blanket underscore pattern would rename
 // fields the base chunk creates, or strings used as dynamic property keys.
-const webGLPrivatePropertyPattern = "^(_cpuCullScratchColors|_cpuCullScratchTransforms|_jointMatrixUploadViews|_lastExposure|_lastLightsHash|_lastMaterial|_lastMaterialTextureEpoch|_lastMaterialTexturesReady|_lastOutputLinear|_lastPassHash|_lastToneMapMode|_motionBuffer|_motionDirtyFlags|_motionDirtyRanges|_motionGeneration|_motionMembers|_motionUploadedGeneration|_pbrAttributeViews|_rigidBatchKeyCache|initialize|initialProgramOwner)$"
+const webGLPrivatePropertyPattern = "^(_cpuCullScratchColors|_cpuCullScratchTransforms|_jointMatrixUploadViews|_lastExposure|_lastLightsHash|_lastMaterial|_lastMaterialTextureEpoch|_lastMaterialTexturesReady|_lastOutputLinear|_lastPassHash|_lastToneMapMode|_motionBuffer|_motionDirtyFlags|_motionDirtyRanges|_motionGeneration|_motionMembers|_motionUploadedGeneration|_pbrAttributeViews|_rigidBatchKeyCache|programInitializers|initialProgramOwner)$"

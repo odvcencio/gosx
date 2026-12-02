@@ -4316,7 +4316,7 @@
           sceneFBO = createScenePostFBO(gl, sw, sh, true);
           if (!sceneFBO.hdrSupported && !hdrDegradationReported) {
             hdrDegradationReported = true;
-            console.warn("[gosx] WebGL post RGBA8 fallback.");
+            console.warn("[gosx] WebGL post uses an RGBA8 LDR intermediate.");
             postProcessorRenderTruth().record("post-hdr-degraded", "rgba8-no-ext-color-buffer-float");
           }
           if (auxFBO) disposeScenePostFBO(gl, auxFBO);
@@ -5271,22 +5271,23 @@
     return sceneNumber(value, 0);
   }
 
+  function sceneSelenaUploadUniformArray(gl: any, loc: any, type: any, value: any, count: number) {
+    var size = sceneSelenaFloatCount(type), flat = value && typeof value.length === "number" ? value : [];
+    var data = flat instanceof Float32Array && flat.length >= size * count ? flat.subarray(0, size * count) : Float32Array.from({ length: size * count }, (_, k) => sceneNumber(flat[k], 0));
+    if (size === 4) gl.uniform4fv(loc, data); else if (size === 3) gl.uniform3fv(loc, data); else if (size === 2) gl.uniform2fv(loc, data); else gl.uniform1fv(loc, data);
+  }
+
   function sceneSelenaUploadUniform(gl, loc, type, value, count = 0) {
     // An array field (count > 1, e.g. the `lights` engine input) uploads every
     // element from one flat value: count times the type's components.
-    if (count > 1) {
-      var size = sceneSelenaFloatCount(type), flat = value && typeof value.length === "number" ? value : [];
-      var data = flat instanceof Float32Array && flat.length >= size * count ? flat.subarray(0, size * count) : Float32Array.from({ length: size * count }, (_, k) => sceneNumber(flat[k], 0));
-      if (size === 4) gl.uniform4fv(loc, data); else if (size === 3) gl.uniform3fv(loc, data); else if (size === 2) gl.uniform2fv(loc, data); else gl.uniform1fv(loc, data);
-      return;
-    }
+    if (count > 1) { sceneSelenaUploadUniformArray(gl, loc, type, value, count); return; }
     const n = (i) => sceneNumber(value && value[i], 0), t = String(type || "");
-    if (t === "mat4") gl.uniformMatrix4fv(loc, false, value);
-    else if (t === "mat3") gl.uniformMatrix3fv(loc, false, value);
-    else if (t === "vec4") gl.uniform4f(loc, n(0), n(1), n(2), n(3));
-    else if (t === "vec3") gl.uniform3f(loc, n(0), n(1), n(2));
-    else if (t === "vec2") gl.uniform2f(loc, n(0), n(1));
-    else gl.uniform1f(loc, sceneSelenaUploadScalar(value));
+    if (t === "mat4") return gl.uniformMatrix4fv(loc, false, value);
+    if (t === "mat3") return gl.uniformMatrix3fv(loc, false, value);
+    if (t === "vec4") return gl.uniform4f(loc, n(0), n(1), n(2), n(3));
+    if (t === "vec3") return gl.uniform3f(loc, n(0), n(1), n(2));
+    if (t === "vec2") return gl.uniform2f(loc, n(0), n(1));
+    gl.uniform1f(loc, sceneSelenaUploadScalar(value));
   }
 
   // Degraded resolver used only when a post processor is built without the
@@ -6137,7 +6138,7 @@
   function scenePBRWhenProgramReady(gl: WebGL2RenderingContext, program: WebGLProgram, initialize: any) {
     const record = scenePBRProgramStates.get(program);
     if (!record || record.status === "ready") { initialize(); return; }
-    if (record.status === "pending") record.initialize.push(initialize);
+    if (record.status === "pending") record.programInitializers.push(initialize);
   }
 
   function scenePBRDeferredProgramInfo(gl: WebGL2RenderingContext, program: WebGLProgram, initialize: any, shaders: any) {
@@ -6164,7 +6165,7 @@
         record.status = !lost && gl.getProgramParameter(record.program, gl.LINK_STATUS) ? "ready" : "failed";
         if (record.status === "failed") state.failed++;
         if (record.status === "ready") {
-          for (const initialize of record.initialize) initialize();
+          for (const initialize of record.programInitializers) initialize();
         } else {
           if (!lost) console.warn("[gosx] " + record.label + " program link failed:", gl.getProgramInfoLog(record.program));
           gl.deleteProgram(record.program); gl.deleteShader(record.vertexShader); gl.deleteShader(record.fragmentShader);
@@ -6173,7 +6174,7 @@
         record.status = "failed";
         gl.deleteProgram(record.program); gl.deleteShader(record.vertexShader); gl.deleteShader(record.fragmentShader);
       }
-      record.initialize = [];
+      record.programInitializers = [];
       state.pending.delete(record);
     }
     if (state.pending.size) scenePBRScheduleProgramPoll(gl, state);
@@ -6195,7 +6196,7 @@
     state.disposed = true;
     state.frame?.cancel();
     for (const record of state.pending) {
-      record.status = "failed"; record.initialize = [];
+      record.status = "failed"; record.programInitializers = [];
       gl.deleteProgram(record.program); gl.deleteShader(record.vertexShader); gl.deleteShader(record.fragmentShader);
     }
     state.pending.clear();
@@ -6256,7 +6257,7 @@
     gl.linkProgram(program);
     const queue = scenePBRCompileContext(gl); queue.total++; // shaderPrograms() counts every link
     if (queue.extension) {
-      const record = { program, vertexShader, fragmentShader, label, status: "pending", initialize: [] as Array<() => void> };
+      const record = { program, vertexShader, fragmentShader, label, status: "pending", programInitializers: [] as Array<() => void> };
       scenePBRProgramStates.set(program, record);
       queue.pending.add(record);
       scenePBRScheduleProgramPoll(gl, queue);
@@ -6345,43 +6346,46 @@
     const lightArray = Array.isArray(lights) ? lights : [];
     const count = Math.min(lightArray.length, 8);
 
-    // Per-call color cache: eliminates redundant sceneColorRGBA regex parsing
-    // when multiple lights share the same color string within a single frame.
+    if (!uniforms._hasLightsUBO && !uniforms._hasFrameUBO) gl.uniform1i(uniforms.lightCount, count);
+    const physical = scenePBRUploadLightModel(gl, uniforms, environment);
+    if (uniforms._hasLightsUBO) return;
+    // Share parsed colors among lights within this upload.
     var colorCache = {};
+    for (var i = 0; i < 8; i++) scenePBRUploadLegacyLight(gl, uniforms, lightArray[i] || null, i, colorCache, physical);
+    scenePBRUploadLegacyAmbient(gl, uniforms, environment, colorCache, physical);
+  }
 
-    if (!uniforms._hasLightsUBO && !uniforms._hasFrameUBO) gl.uniform1i(uniforms.lightCount, count); const physical = scenePBRUploadLightModel(gl, uniforms, environment);
-      if (!uniforms._hasLightsUBO) {
-        for (var i = 0; i < 8; i++) {
-          var light = i < count ? lightArray[i] : null, kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
-          var lightType = 2; // default: point
-          if (kind === "ambient") { lightType = 0; } else if (kind === "light-probe") { lightType = 0; } else if (kind === "directional") { lightType = 1; } else if (kind === "rect-area") { lightType = 2; } else if (kind === "spot") { lightType = 3; } else if (kind === "hemisphere") { lightType = 4; }
-          if (!light) { lightType = 0; }
-          gl.uniform1i(uniforms.lightTypes[i], lightType);
-          gl.uniform3f(uniforms.lightPositions[i], light ? sceneNumber(light.x, 0) : 0, light ? sceneNumber(light.y, 0) : 0, light ? sceneNumber(light.z, 0) : 0);
-          gl.uniform3f(uniforms.lightDirections[i], light ? sceneNumber(light.directionX, 0) : 0, light ? sceneNumber(light.directionY, -1) : -1, light ? sceneNumber(light.directionZ, 0) : 0);
-          var lc = light ? scenePBRLightColor(colorCache, light.color, [1, 1, 1, 1], physical) : [0, 0, 0];
-          gl.uniform3f(uniforms.lightColors[i], lc[0], lc[1], lc[2]);
-          gl.uniform1f(uniforms.lightIntensities[i], light ? sceneNumber(light.intensity, 1) : 0);
-          gl.uniform1f(uniforms.lightRanges[i], light ? sceneNumber(light.range, 0) : 0);
-          gl.uniform1f(uniforms.lightDecays[i], light ? sceneNumber(light.decay, 2) : 2);
-          gl.uniform1f(uniforms.lightAngles[i], light ? sceneNumber(light.angle, 0) : 0);
-          gl.uniform1f(uniforms.lightPenumbras[i], light ? sceneNumber(light.penumbra, 0) : 0);
-          var gc = light ? scenePBRLightColor(colorCache, light.groundColor, [0, 0, 0, 1], physical) : [0, 0, 0];
-          gl.uniform3f(uniforms.lightGroundColors[i], gc[0], gc[1], gc[2]);
-        }
-        var env = environment || {};
-        var ac = scenePBRLightColor(colorCache, env.ambientColor, [1, 1, 1, 1], physical);
-        gl.uniform3f(uniforms.ambientColor, ac[0], ac[1], ac[2]);
-        gl.uniform1f(uniforms.ambientIntensity, sceneNumber(env.ambientIntensity, 0));
-        var sc = scenePBRLightColor(colorCache, env.skyColor, [0.88, 0.94, 1, 1], physical);
-        gl.uniform3f(uniforms.skyColor, sc[0], sc[1], sc[2]);
-        gl.uniform1f(uniforms.skyIntensity, sceneNumber(env.skyIntensity, 0));
-        var gnd = scenePBRLightColor(colorCache, env.groundColor, [0.12, 0.16, 0.22, 1], physical);
-        gl.uniform3f(uniforms.groundColor, gnd[0], gnd[1], gnd[2]);
-        gl.uniform1f(uniforms.groundIntensity, sceneNumber(env.groundIntensity, 0));
-        var fogDensity = sceneNumber(env.fogDensity, 0), fc = scenePBRLightColor(colorCache, env.fogColor, [0.5, 0.5, 0.5, 1], physical);
-        gl.uniform1i(uniforms.hasFog, fogDensity > 0 ? 1 : 0); gl.uniform1f(uniforms.fogDensity, fogDensity); gl.uniform3f(uniforms.fogColor, fc[0], fc[1], fc[2]);
-      }
+  const scenePBRLegacyLightTypes = new Map([["ambient", 0], ["light-probe", 0], ["directional", 1], ["spot", 3], ["hemisphere", 4]]);
+  function scenePBRUploadLegacyLight(gl: any, uniforms: any, light: any, i: number, colorCache: any, physical: boolean) {
+    var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
+    const lightType = light ? scenePBRLegacyLightTypes.get(kind) ?? 2 : 0;
+    gl.uniform1i(uniforms.lightTypes[i], lightType);
+    gl.uniform3f(uniforms.lightPositions[i], light ? sceneNumber(light.x, 0) : 0, light ? sceneNumber(light.y, 0) : 0, light ? sceneNumber(light.z, 0) : 0);
+    gl.uniform3f(uniforms.lightDirections[i], light ? sceneNumber(light.directionX, 0) : 0, light ? sceneNumber(light.directionY, -1) : -1, light ? sceneNumber(light.directionZ, 0) : 0);
+    var lc = light ? scenePBRLightColor(colorCache, light.color, [1, 1, 1, 1], physical) : [0, 0, 0];
+    gl.uniform3f(uniforms.lightColors[i], lc[0], lc[1], lc[2]);
+    gl.uniform1f(uniforms.lightIntensities[i], light ? sceneNumber(light.intensity, 1) : 0);
+    gl.uniform1f(uniforms.lightRanges[i], light ? sceneNumber(light.range, 0) : 0);
+    gl.uniform1f(uniforms.lightDecays[i], light ? sceneNumber(light.decay, 2) : 2);
+    gl.uniform1f(uniforms.lightAngles[i], light ? sceneNumber(light.angle, 0) : 0);
+    gl.uniform1f(uniforms.lightPenumbras[i], light ? sceneNumber(light.penumbra, 0) : 0);
+    var gc = light ? scenePBRLightColor(colorCache, light.groundColor, [0, 0, 0, 1], physical) : [0, 0, 0];
+    gl.uniform3f(uniforms.lightGroundColors[i], gc[0], gc[1], gc[2]);
+  }
+
+  function scenePBRUploadLegacyAmbient(gl: any, uniforms: any, environment: any, colorCache: any, physical: boolean) {
+    var env = environment || {};
+    var ac = scenePBRLightColor(colorCache, env.ambientColor, [1, 1, 1, 1], physical);
+    gl.uniform3f(uniforms.ambientColor, ac[0], ac[1], ac[2]);
+    gl.uniform1f(uniforms.ambientIntensity, sceneNumber(env.ambientIntensity, 0));
+    var sc = scenePBRLightColor(colorCache, env.skyColor, [0.88, 0.94, 1, 1], physical);
+    gl.uniform3f(uniforms.skyColor, sc[0], sc[1], sc[2]);
+    gl.uniform1f(uniforms.skyIntensity, sceneNumber(env.skyIntensity, 0));
+    var gnd = scenePBRLightColor(colorCache, env.groundColor, [0.12, 0.16, 0.22, 1], physical);
+    gl.uniform3f(uniforms.groundColor, gnd[0], gnd[1], gnd[2]);
+    gl.uniform1f(uniforms.groundIntensity, sceneNumber(env.groundIntensity, 0));
+    var fogDensity = sceneNumber(env.fogDensity, 0), fc = scenePBRLightColor(colorCache, env.fogColor, [0.5, 0.5, 0.5, 1], physical);
+    gl.uniform1i(uniforms.hasFog, fogDensity > 0 ? 1 : 0); gl.uniform1f(uniforms.fogDensity, fogDensity); gl.uniform3f(uniforms.fogColor, fc[0], fc[1], fc[2]);
   }
 
   // Convert a tone mapping string to the shader int mode, for the MATERIAL
@@ -6604,6 +6608,23 @@
     };
   }
 
+  function scenePBRBindPlaceholderIBL(gl: any, uniforms: any, textureCache: any, shadowSlots: any, shadowLightIndices: any, maxUnits: number) {
+    // An active samplerCube may not alias a sampler2D unit in WebGL even when
+    // a branch flag is false. Assign both cube samplers to a real black cube
+    // on a dedicated unit before considering authored products.
+    var safeLayout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, { ibl: { radiance: {}, irradiance: {}, brdfLUT: {} } }, maxUnits);
+    if (safeLayout && safeLayout.ibl) {
+      var cubePlaceholder = scenePBRPlaceholderCube(gl, textureCache);
+      scenePBRBindTexture(gl, safeLayout.ibl.radiance, cubePlaceholder.texture, gl.TEXTURE_CUBE_MAP);
+      gl.uniform1i(uniforms.iblIrradiance, safeLayout.ibl.radiance);
+      gl.uniform1i(uniforms.iblRadiance, safeLayout.ibl.radiance);
+    }
+  }
+
+  function scenePBREnvironmentTextureReady(record: any) {
+    return Boolean(record && record.texture && record.loaded && !record.failed);
+  }
+
   function scenePBRUploadEnvironmentMap(gl, uniforms, environment, textureCache, shadowSlots, shadowLightIndices) {
 
     var env = environment || {};
@@ -6613,18 +6634,7 @@
     var maxUnits = scenePBRMaxTextureUnits(gl);
     var layout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, env, maxUnits);
     var unit = layout && layout.ibl ? layout.ibl.brdfLUT : null;
-    // An active samplerCube may not alias a sampler2D unit in WebGL even when
-    // a branch flag is false. Assign both cube samplers to a real black cube
-    // on a dedicated unit before considering authored products.
-    if (hdrIBLAvailable) {
-      var safeLayout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, { ibl: { radiance: {}, irradiance: {}, brdfLUT: {} } }, maxUnits);
-      if (safeLayout && safeLayout.ibl) {
-        var cubePlaceholder = scenePBRPlaceholderCube(gl, textureCache);
-        scenePBRBindTexture(gl, safeLayout.ibl.radiance, cubePlaceholder.texture, gl.TEXTURE_CUBE_MAP);
-        gl.uniform1i(uniforms.iblIrradiance, safeLayout.ibl.radiance);
-        gl.uniform1i(uniforms.iblRadiance, safeLayout.ibl.radiance);
-      }
-    }
+    if (hdrIBLAvailable) scenePBRBindPlaceholderIBL(gl, uniforms, textureCache, shadowSlots, shadowLightIndices, maxUnits);
     textureCache._gosxSelenaEnvironment = null;
     var hasIBLDescriptor = Boolean(ibl);
     var iblStatus = {
@@ -6691,13 +6701,17 @@
     }
 
     uniforms._gosxIBLDiagnostics = iblStatus;
+    scenePBRUploadLegacyEnvironmentMap(gl, uniforms, env, textureCache, envMap, unit, iblStatus);
+  }
+
+  function scenePBRUploadLegacyEnvironmentMap(gl: any, uniforms: any, env: any, textureCache: any, envMap: string, unit: number | null, iblStatus: any) {
     var defInt = Math.max(0, sceneNumber(env.envIntensity, 1));
     var rot = sceneNumber(env.envRotation, 0);
-    var hasE = 0, intV = hasIBLDescriptor ? defInt : 0, maxLod = 0;
+    var hasE = 0, intV = iblStatus.requested ? defInt : 0, maxLod = 0;
     var available = false, record = null;
     if (envMap && !iblStatus.active) {
       record = scenePBRLoadTexture(gl, envMap, textureCache, null, "environment-radiance", "srgb");
-      available = Boolean(record && record.texture && record.loaded && !record.failed);
+      available = scenePBREnvironmentTextureReady(record);
       hasE = available ? 1 : 0;
       intV = Object.prototype.hasOwnProperty.call(env, "envIntensity") ? defInt : 1;
       maxLod = available && record.width && record.height ? Math.max(0, Math.floor(Math.log2(Math.max(record.width, record.height)))) : 0;
@@ -6711,6 +6725,37 @@
   }
 
   // --- Renderer ---
+
+  function scenePBRUploadLegacyMaterial(gl: any, uniforms: any, mat: any) {
+    const albedoRGBA = sceneColorRGBA(mat.color, [0.8, 0.8, 0.8, 1]);
+    const specularFactors = scenePBRSpecularFactors(mat), specularColorLogs = scenePBRSpecularColorLogs(mat), em = scenePBREmissiveColor(mat), rim = scenePBRRimColor(mat), aa = mat.specularAA || {};
+    const alphaCutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
+    const cutoffValue = (typeof alphaCutoff === "number" && Number.isFinite(alphaCutoff) && alphaCutoff >= 0) ? (alphaCutoff <= 1 ? Math.fround(alphaCutoff) : 2) : (["alpha", "additive"].includes(mat.renderPass || mat.blendMode) ? -2 : -1);
+    gl.uniform3f(uniforms.albedo, scenePBRSRGBChannelToLinear(albedoRGBA[0]), scenePBRSRGBChannelToLinear(albedoRGBA[1]), scenePBRSRGBChannelToLinear(albedoRGBA[2]));
+    gl.uniform1f(uniforms.roughness, sceneNumber(mat.roughness, 0.5));
+    gl.uniform1f(uniforms.metalness, sceneNumber(mat.metalness, 0));
+    gl.uniform1f(uniforms.clearcoat, clamp01(sceneNumber(mat.clearcoat, 0)));
+    gl.uniform1f(uniforms.sheen, clamp01(sceneNumber(mat.sheen, 0)));
+    gl.uniform1f(uniforms.transmission, clamp01(sceneNumber(mat.transmission, 0)));
+    gl.uniform1f(uniforms.iridescence, clamp01(sceneNumber(mat.iridescence, 0)));
+    gl.uniform1f(uniforms.anisotropy, Math.max(-1, Math.min(1, sceneNumber(mat.anisotropy, 0))));
+    gl.uniform3f(uniforms.specularF0, specularFactors.f0[0], specularFactors.f0[1], specularFactors.f0[2]);
+    gl.uniform1f(uniforms.specularF90, specularFactors.f90);
+    gl.uniform3f(uniforms.specularColorLog, specularColorLogs[0], specularColorLogs[1], specularColorLogs[2]);
+    gl.uniform1f(uniforms.emissive, sceneNumber(mat.emissive, 0));
+    gl.uniform3f(uniforms.emissiveColor, em[0], em[1], em[2]);
+    gl.uniform1f(uniforms.normalScale, sceneNumber(mat.normalScale, 1));
+    gl.uniform1f(uniforms.occlusionStrength, clamp01(sceneNumber(mat.occlusionStrength, 1)));
+    gl.uniform3f(uniforms.rimColor, rim[0], rim[1], rim[2]);
+    gl.uniform1f(uniforms.rimPower, Math.max(0.0001, sceneNumber(mat.rimPower, 2)));
+    gl.uniform1f(uniforms.rimStrength, Math.max(0, sceneNumber(mat.rimStrength, 0)));
+    gl.uniform1f(uniforms.opacity, clamp01(sceneNumber(mat.opacity, 1)));
+    gl.uniform1f(uniforms.alphaCutoff, cutoffValue);
+    gl.uniform2f(uniforms.specularAA, clamp01(sceneNumber(aa.variance, 0)), clamp01(sceneNumber(aa.threshold, 0)));
+    if (uniforms.normalUVScale) gl.uniform2f(uniforms.normalUVScale, mat.normalUVScale ? sceneNumber(mat.normalUVScale[0], 1) : 1, mat.normalUVScale ? sceneNumber(mat.normalUVScale[1], 1) : 1);
+    gl.uniform1i(uniforms.hasEmissiveColor, scenePBRHasEmissiveColor(mat) ? 1 : 0);
+    gl.uniform1i(uniforms.unlit, mat.unlit ? 1 : 0);
+  }
 
   function sceneWebGLObjectReflected(obj, directVertices) {
     var reflectedDirect = directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) < 0;
@@ -7908,36 +7953,7 @@
       uniforms._lastMaterial = material;
       uniforms._lastMaterialTexturesReady = true;
       uniforms._lastMaterialTextureEpoch = textureEpoch;
-      if (!uniforms._hasMaterialUBO) {
-        const albedoRGBA = sceneColorRGBA(mat.color, [0.8, 0.8, 0.8, 1]);
-        const specularFactors = scenePBRSpecularFactors(mat), specularColorLogs = scenePBRSpecularColorLogs(mat), em = scenePBREmissiveColor(mat), rim = scenePBRRimColor(mat), aa = mat.specularAA || {};
-        const alphaCutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
-        const cutoffValue = (typeof alphaCutoff === "number" && Number.isFinite(alphaCutoff) && alphaCutoff >= 0) ? (alphaCutoff <= 1 ? Math.fround(alphaCutoff) : 2) : (["alpha", "additive"].includes(mat.renderPass || mat.blendMode) ? -2 : -1);
-        gl.uniform3f(uniforms.albedo, scenePBRSRGBChannelToLinear(albedoRGBA[0]), scenePBRSRGBChannelToLinear(albedoRGBA[1]), scenePBRSRGBChannelToLinear(albedoRGBA[2]));
-        gl.uniform1f(uniforms.roughness, sceneNumber(mat.roughness, 0.5));
-        gl.uniform1f(uniforms.metalness, sceneNumber(mat.metalness, 0));
-        gl.uniform1f(uniforms.clearcoat, clamp01(sceneNumber(mat.clearcoat, 0)));
-        gl.uniform1f(uniforms.sheen, clamp01(sceneNumber(mat.sheen, 0)));
-        gl.uniform1f(uniforms.transmission, clamp01(sceneNumber(mat.transmission, 0)));
-        gl.uniform1f(uniforms.iridescence, clamp01(sceneNumber(mat.iridescence, 0)));
-        gl.uniform1f(uniforms.anisotropy, Math.max(-1, Math.min(1, sceneNumber(mat.anisotropy, 0))));
-        gl.uniform3f(uniforms.specularF0, specularFactors.f0[0], specularFactors.f0[1], specularFactors.f0[2]);
-        gl.uniform1f(uniforms.specularF90, specularFactors.f90);
-        gl.uniform3f(uniforms.specularColorLog, specularColorLogs[0], specularColorLogs[1], specularColorLogs[2]);
-        gl.uniform1f(uniforms.emissive, sceneNumber(mat.emissive, 0));
-        gl.uniform3f(uniforms.emissiveColor, em[0], em[1], em[2]);
-        gl.uniform1f(uniforms.normalScale, sceneNumber(mat.normalScale, 1));
-        gl.uniform1f(uniforms.occlusionStrength, clamp01(sceneNumber(mat.occlusionStrength, 1)));
-        gl.uniform3f(uniforms.rimColor, rim[0], rim[1], rim[2]);
-        gl.uniform1f(uniforms.rimPower, Math.max(0.0001, sceneNumber(mat.rimPower, 2)));
-        gl.uniform1f(uniforms.rimStrength, Math.max(0, sceneNumber(mat.rimStrength, 0)));
-        gl.uniform1f(uniforms.opacity, clamp01(sceneNumber(mat.opacity, 1)));
-        gl.uniform1f(uniforms.alphaCutoff, cutoffValue);
-        gl.uniform2f(uniforms.specularAA, clamp01(sceneNumber(aa.variance, 0)), clamp01(sceneNumber(aa.threshold, 0)));
-        if (uniforms.normalUVScale) gl.uniform2f(uniforms.normalUVScale, mat.normalUVScale ? sceneNumber(mat.normalUVScale[0], 1) : 1, mat.normalUVScale ? sceneNumber(mat.normalUVScale[1], 1) : 1);
-        gl.uniform1i(uniforms.hasEmissiveColor, scenePBRHasEmissiveColor(mat) ? 1 : 0);
-        gl.uniform1i(uniforms.unlit, mat.unlit ? 1 : 0);
-      }
+      if (!uniforms._hasMaterialUBO) scenePBRUploadLegacyMaterial(gl, uniforms, mat);
 
       // Bind texture maps. Each map uses a dedicated texture unit.
       var textureMaps = textureCache && textureCache._pbrTextureMaps;
@@ -9383,6 +9399,7 @@
         const uv1Loc = uv1Want ? (currentAttribs.uv1 >= 0 ? currentAttribs.uv1 : (currentAttribs.uv1 = gl.getAttribLocation(currentProgram, "a_uv1"))) : -1;
         const cachedDirect = directVertices ? directMeshAttributeCache.get(obj.vertices) : null;
         let boundDirectVAO = Boolean(cachedDirect?.retained && obj.retainedGeometry === true && cachedDirect.revision === obj.geometryRevision && (!uv1Want || uv1Loc < 0 || cachedDirect.attributes?.uvs1)) && sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
+        if (boundDirectVAO) retainedMeshBufferStats.hits += 1;
         let directIndexCount = 0;
         const setUV1Flags = () => {
           const set1i = (n: string, v: number) => { const l = gl.getUniformLocation(currentProgram, n); if (l) gl.uniform1i(l, v); };

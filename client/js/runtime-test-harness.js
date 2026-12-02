@@ -4206,6 +4206,7 @@ function makeFakeGPUDevice(options) {
           buffer,
           offset: offset == null ? 0 : offset,
           pipeline: pass.pipelines.length ? pass.pipelines[pass.pipelines.length - 1] : null,
+          materialBinding: pass.bindGroups.findLast(binding => binding.slot === 1),
         });
       },
       // dispatchWorkgroups: mirrors draw() recording for the compute path.
@@ -5587,7 +5588,7 @@ function makeBundleWithCustomPost(options) {
 function createWebGLRendererForPost(options) {
   const opts = options || {};
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true,
-    rejectShaderSources: opts.rejectShaderSources });
+    rejectShaderSources: opts.rejectShaderSources, fetchRoutes: opts.fetchRoutes });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
   if (opts.fresh) {
     runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");

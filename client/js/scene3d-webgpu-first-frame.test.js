@@ -1,7 +1,9 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardWebGPUHarness, flushAsyncWork, bundleMeshScene, bundleBoxes, deviceCallSnapshot } = require("./runtime-test-harness.js");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createBoardWebGPUHarness, flushAsyncWork, bundleMeshScene, bundleBoxes, deviceCallSnapshot, runScript } = require("./runtime-test-harness.js");
 
 function firstScene(api, lit) {
   if (!lit) return bundleMeshScene(api, bundleBoxes(10, 1));
@@ -172,4 +174,32 @@ test("a reflected retained render bundle prepares only its drawn winding variant
   assert.equal(evidence.counts.pending, 1);
   assert.equal(evidence.counts.renderPipelines, 1);
   assert.ok(evidence.counts.bundleEncodes > 0, "the render-bundle path must run");
+});
+
+test("the shipped VSM chunk draws shadow casters with its own uniform arena", async () => {
+  const h = await createBoardWebGPUHarness();
+  const file = "bootstrap-feature-scene3d-vsm.js";
+  runScript(fs.readFileSync(path.join(__dirname, file), "utf8"), h.env.context, file);
+  const bundle = firstScene(h.env.context.__gosx_scene3d_api, true);
+  bundle.postEffects = [];
+  bundle.environment.vsm = { enabled: true, physicalPoolSize: 512 };
+  let result;
+  try {
+    for (let i = 0; i < 12 && result !== "submitted"; i++) {
+      result = h.renderer.render(bundle, { width: 64, height: 64 });
+      await flushAsyncWork();
+    }
+    assert.equal(result, "submitted", h.renderer.diagnostics().lastError);
+    const passes = h.fake.state.renderPasses;
+    const vsm = passes.find(pass => pass.descriptor.label === "gosx-vsm-dirty-pages-raster");
+    const hasDraws = pass => pass.draws.length > 0 || pass.drawIndexeds.length > 0;
+    assert.ok(vsm && hasDraws(vsm), "the VSM atlas must contain actual caster draws");
+    const csm = passes.find(pass => pass !== vsm && pass.descriptor.colorAttachments.length === 0 && hasDraws(pass));
+    assert.ok(csm, "the regular shadow map also draws casters");
+    const shadowBuffer = pass => pass.bindGroups.find(binding => binding.slot === 0).group.desc.entries[0].resource.buffer;
+    const vsmBuffer = shadowBuffer(vsm);
+    assert.notEqual(vsmBuffer, shadowBuffer(csm), "the two passes must not overwrite a shared uniform arena");
+    h.renderer.dispose();
+    assert.equal(vsmBuffer.destroyed, true, "disposal retires the VSM caster arena");
+  } finally { h.renderer.dispose(); }
 });

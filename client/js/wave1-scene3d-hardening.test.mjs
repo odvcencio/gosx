@@ -303,9 +303,7 @@ test("wave1 1A-d: main WebGPU backend fixes (lighting order, jitter VP, resumeMa
   assert.ok(disposeIdx > 0);
   const diagIdx = webgpu.indexOf("function diagnostics(s", disposeIdx);
   const disposeBody = webgpu.slice(disposeIdx, diagIdx > disposeIdx ? diagIdx : disposeIdx + 12000);
-  for (const sym of ["s.temporalAA.dispose()", "s.autoExposure.dispose()", "s.specularTarget.dispose()", "s.postProcessor.dispose()"]) {
-    assert.ok(disposeBody.includes(sym), `dispose() must invoke ${sym}`);
-  }
+  assert.match(disposeBody, /for \(const r of \[s\.temporalAA, s\.autoExposure, s\.specularTarget, s\.postProcessor\]\) wgpuSafeDispose\(\(\) => r\?\.dispose\(\)\)/);
 });
 
 test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose readback cleanup", async () => {
@@ -330,20 +328,23 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
   device.createBindGroup = (d) => ({ d });
 
   // Crowd check: resumeMainPass(undefined) is safe and dispose handles in-flight readback
-  const crowdSrc = sourceBySymbol(null, "function sceneWebGPUCrowdBlock(");
+  const crowdSrc = sourceBySymbol("bootstrap-feature-scene3d-webgpu-crowd.js.map", "__gosx_scene3d_webgpu_crowd_api");
   const crowdCtx = vm.createContext(gpuStubGlobals({
+    window: {},
     sceneMat4Multiply: () => new Float32Array(16),
     wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
     wgpuRequirePipeline: (p) => p,
-    WGSL_FRAME_STRUCTS: "",
   }));
   vm.runInContext(crowdSrc, crowdCtx);
-  const crowd = crowdCtx.createSceneWebGPUCrowd({
-    device,
+  const crowd = crowdCtx.window.__gosx_scene3d_webgpu_crowd_api.createSceneWebGPUCrowd(device, {
     scene: () => ({}),
     ensureMesh: () => {},
     materialLayout: {},
     materialBindGroup: () => ({}),
+    WGSL_FRAME_STRUCTS: "",
+    sceneMat4Multiply: crowdCtx.sceneMat4Multiply,
+    wgpuCreateValidatedPipeline: crowdCtx.wgpuCreateValidatedPipeline,
+    wgpuRequirePipeline: crowdCtx.wgpuRequirePipeline,
   });
   assert.doesNotThrow(() => crowd.resumeMainPass(undefined), "crowd resumeMainPass(undefined) must not throw");
   assert.doesNotThrow(() => crowd.dispose());

@@ -576,9 +576,13 @@ test("4. WBOIT beginAccumulationPass wraps transparent draws prior to resolve an
     assert.equal(accumEnded, true, "accumPass.end() must close before resuming mainPass");
     assert.equal(mainColorAttachment.loadOp, "load");
 
-    // Now invoke postProcessor.apply to trigger wboitPass.resolve AFTER beginAccumulationPass.
-    const finalView = { id: 7777, label: "wboit-final" };
-    post.apply(encoder, [{ kind: "wboit", opacity: 1.0, weightPower: 3.0, depthScale: 1.0 }], 256, 256, 256, 256, finalView, { x: 0, y: 0, z: 4 }, { lights: [] });
+    // Resolve the accumulated transparency into HDR before later post effects.
+    const resolved = ctx.wgpuCompositeFrameTransparency(post, encoder, sceneTarget.colorView, {
+      wboitAccumulated: res.handledPBRAlpha,
+      postEffects: [{ kind: "wboit", opacity: 1.0, weightPower: 3.0, depthScale: 1.0 }],
+      scaledW: 256, scaledH: 256, targetFormat: "rgba16float",
+    });
+    assert.notEqual(resolved, sceneTarget.colorView, "resolve must write a separate HDR target");
     const accumIdx = passSequence.indexOf("gosx-wboit-accum");
     const drawIdx = passSequence.indexOf("drawAlphaPBR");
     const resolveIdx = passSequence.indexOf("gosx-wboit-resolve");

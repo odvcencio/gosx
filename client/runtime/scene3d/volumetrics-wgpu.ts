@@ -22,11 +22,11 @@ interface VolumetricsController {
   dispose: () => void; isDisposed: () => boolean;
 }
 
-(function () {
-  const MAX_LIGHTS = 64;
-  const UNIFORM_FLOATS = 64; // 256 bytes
-  const EXTRA_FLOATS = 24; // 96 bytes
+const VOL_MAX_LIGHTS = 64;
+const VOL_UNIFORM_FLOATS = 64;
+const VOL_EXTRA_FLOATS = 24;
 
+(function () {
   const WGSL_FROXEL_COMMON = [
     "struct FroxelParams { invViewProj: mat4x4f, prevViewProj: mat4x4f, cameraPos: vec4f, sunDir: vec4f, sunColor: vec4f, ambientColor: vec4f, fogParams: vec4f, gridParams: vec4f, depthParams: vec4f, albedoParams: vec4f, };",
     "struct FroxelExtra { prevCameraPos: vec4f, shadowMatrix: mat4x4f, shadowParams: vec4f, };",
@@ -118,14 +118,13 @@ interface VolumetricsController {
   ].join("\n");
 
   // Packing helpers live below the IIFE (module-scoped inside postfx-webgpu) to keep the IIFE complexity bounded.
-  interface VolBGCache { bg: any; keys: any[]; }
   function createVolumetrics(deviceOrResources: any, opts?: VolumetricsCreateOptions): VolumetricsController {
     const resolveDevice = (): any => (typeof deviceOrResources === "function" ? deviceOrResources().device : (deviceOrResources.device || deviceOrResources));
     const prefix = (opts && opts.labelPrefix) || "gosx-volumetrics-";
     const defaultCfg = (opts && opts.config) || {};
-    const paramFloats = new Float32Array(UNIFORM_FLOATS);
-    const extraFloats = new Float32Array(EXTRA_FLOATS);
-    const lightFloats = new Float32Array(MAX_LIGHTS * 12);
+    const paramFloats = new Float32Array(VOL_UNIFORM_FLOATS);
+    const extraFloats = new Float32Array(VOL_EXTRA_FLOATS);
+    const lightFloats = new Float32Array(VOL_MAX_LIGHTS * 12);
 
     let disposed = false, grid: [number, number, number] = volNormalizeGrid(defaultCfg), fc = 0, hi = 0;
     let prevCam: number[] | undefined;
@@ -138,13 +137,7 @@ interface VolumetricsController {
     let bgR: VolBGCache = { bg: null, keys: [] }, bgC: VolBGCache = { bg: null, keys: [] };
 
     function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgR, bgC]) { c.bg = null; c.keys = []; } }
-    function getBG(device: any, c: VolBGCache, layout: any, resList: any[]): any {
-      if (c.bg && c.keys[0] === layout && resList.every((r, idx) => c.keys[idx + 1] === r)) return c.bg;
-      c.keys = [layout].concat(resList);
-      const res = (r: any) => r === pBuf || r === lBuf ? { buffer: r, offset: 0, size: r === pBuf ? UNIFORM_FLOATS * 4 : MAX_LIGHTS * 48 } : (r === "extra" ? { buffer: lBuf, offset: MAX_LIGHTS * 48, size: EXTRA_FLOATS * 4 } : r);
-      return (c.bg = device.createBindGroup({ layout, entries: resList.map((r, binding) => ({ binding, resource: res(r) })) }));
-    }
-    const tu = typeof GPUTextureUsage !== "undefined" ? GPUTextureUsage : { TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_SRC: 1, COPY_DST: 2 };
+    const tu = volTextureUsage();
     function mk3d(device: any, name: string, g: [number, number, number], extra: number) {
       const texture = device.createTexture({ label: prefix + name, dimension: "3d", size: g, format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING | extra });
       return [texture, texture.createView({ dimension: "3d" })];
@@ -162,10 +155,10 @@ interface VolumetricsController {
     }
     function ensureCompute(device: any) {
       if (iP) return;
-      const bu = typeof GPUBufferUsage !== "undefined" ? GPUBufferUsage : { UNIFORM: 64, STORAGE: 128, COPY_DST: 8 };
-      const C = (typeof GPUShaderStage !== "undefined" ? GPUShaderStage : { COMPUTE: 4 }).COMPUTE;
-      pBuf = device.createBuffer({ label: prefix + "params", size: UNIFORM_FLOATS * 4, usage: bu.UNIFORM | bu.COPY_DST });
-      lBuf = device.createBuffer({ label: prefix + "lights", size: MAX_LIGHTS * 48 + EXTRA_FLOATS * 4, usage: bu.STORAGE | bu.UNIFORM | bu.COPY_DST });
+      const bu = volBufferUsage();
+      const C = volShaderStage().COMPUTE;
+      pBuf = device.createBuffer({ label: prefix + "params", size: VOL_UNIFORM_FLOATS * 4, usage: bu.UNIFORM | bu.COPY_DST });
+      lBuf = device.createBuffer({ label: prefix + "lights", size: VOL_MAX_LIGHTS * 48 + VOL_EXTRA_FLOATS * 4, usage: bu.STORAGE | bu.UNIFORM | bu.COPY_DST });
       lSamp = device.createSampler({ magFilter: "linear", minFilter: "linear" });
       sSamp = device.createSampler({ compare: "less", magFilter: "linear", minFilter: "linear" });
       kSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
@@ -182,7 +175,7 @@ interface VolumetricsController {
     }
     function ensureComp(device: any, format: string) {
       if (cP && cFmt === format) return;
-      const F = (typeof GPUShaderStage !== "undefined" ? GPUShaderStage : { FRAGMENT: 2 }).FRAGMENT;
+      const F = volShaderStage().FRAGMENT;
       if (!cL) cL = device.createBindGroupLayout({ label: prefix + "composite", entries: [{ binding: 0, visibility: F, buffer: { type: "uniform" } }, { binding: 1, visibility: F, texture: { sampleType: "float" } }, { binding: 2, visibility: F, texture: { sampleType: "depth" } }, { binding: 3, visibility: F, texture: { sampleType: "float", viewDimension: "3d" } }, { binding: 4, visibility: F, sampler: { type: "filtering" } }] });
       const mod = device.createShaderModule({ label: prefix + "composite", code: WGSL_FROXEL_FULLSCREEN_VERTEX + "\n" + WGSL_FROXEL_COMPOSITE_FRAGMENT });
       cP = device.createRenderPipeline({ label: prefix + "composite", layout: device.createPipelineLayout({ bindGroupLayouts: [cL] }), vertex: { module: mod, entryPoint: "vertexMain" }, fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format }] }, primitive: { topology: "triangle-list" } });
@@ -198,7 +191,7 @@ interface VolumetricsController {
         const desc: any = { label: prefix + nm }, ts = tsMap?.[nm];
         if (ts && !inlineTiming) desc.timestampWrites = ts;
         const pass = encoder.beginComputePass(desc);
-        pass.setPipeline(pipe); pass.setBindGroup(0, getBG(device, cache, bgl, resList));
+        pass.setPipeline(pipe); pass.setBindGroup(0, volBindGroup(device, cache, bgl, resList, pBuf, lBuf));
         pass.dispatchWorkgroups(wx, wy, wz); pass.end();
       };
       runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra"], gx4, gy4, gz4);
@@ -226,8 +219,8 @@ interface VolumetricsController {
         volPackLights(lightFloats, cfg.lights);
         device.queue.writeBuffer(pBuf, 0, paramFloats);
         device.queue.writeBuffer(lBuf, 0, lightFloats);
-        if (fc > 1 || frame?.prevCameraPos || extraFloats[3]! > 0 || extraFloats[22]! > 0) device.queue.writeBuffer(lBuf, MAX_LIGHTS * 48, extraFloats);
-        dispatchComputePasses(device, encoder, Boolean(frame?.host?.inlineTiming || opts?.host?.inlineTiming), frame);
+        if (volNeedsExtraUniforms(fc, frame, extraFloats)) device.queue.writeBuffer(lBuf, VOL_MAX_LIGHTS * 48, extraFloats);
+        dispatchComputePasses(device, encoder, volInlineTiming(frame, opts), frame);
         return true;
       },
       composite: (encoder: any, inputView: any, depthView: any, outputView: any, compOpts?: VolumetricsCompositeOptions): boolean => {
@@ -236,7 +229,7 @@ interface VolumetricsController {
         ensureComp(device, compOpts?.outputFormat || "rgba16float");
         const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
         pass.setPipeline(cP);
-        pass.setBindGroup(0, getBG(device, bgC, cL, [pBuf, inputView, depthView, intV, lSamp]));
+        pass.setBindGroup(0, volBindGroup(device, bgC, cL, [pBuf, inputView, depthView, intV, lSamp], pBuf, lBuf));
         pass.draw(3); pass.end();
         return true;
       },
@@ -348,4 +341,27 @@ function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undef
     volWriteNormVec3(out, b + 8, l.direction, [0, -1, 0]);
     out[b + 11] = k === "directional" ? 3 : (k === "spot" ? Math.cos(vc(l.spotAngle, 0.05, Math.PI, Math.PI * 0.25)) : 2);
   }
+}
+
+interface VolBGCache { bg: any; keys: any[]; }
+
+function volBindGroup(device: any, cache: VolBGCache, layout: any, resources: any[], params: any, lights: any) {
+  if (cache.bg && cache.keys[0] === layout && resources.every((r, i) => cache.keys[i + 1] === r)) return cache.bg;
+  cache.keys = [layout].concat(resources);
+  cache.bg = device.createBindGroup({ layout, entries: resources.map((resource, binding) => {
+    if (resource === params) resource = { buffer: params, offset: 0, size: VOL_UNIFORM_FLOATS * 4 };
+    else if (resource === lights) resource = { buffer: lights, offset: 0, size: VOL_MAX_LIGHTS * 48 };
+    else if (resource === "extra") resource = { buffer: lights, offset: VOL_MAX_LIGHTS * 48, size: VOL_EXTRA_FLOATS * 4 };
+    return { binding, resource };
+  }) });
+  return cache.bg;
+}
+function volTextureUsage() { return typeof GPUTextureUsage !== "undefined" ? GPUTextureUsage : { TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_SRC: 1, COPY_DST: 2 }; }
+function volBufferUsage() { return typeof GPUBufferUsage !== "undefined" ? GPUBufferUsage : { UNIFORM: 64, STORAGE: 128, COPY_DST: 8 }; }
+function volShaderStage() { return typeof GPUShaderStage !== "undefined" ? GPUShaderStage : { COMPUTE: 4, FRAGMENT: 2 }; }
+function volNeedsExtraUniforms(fc: number, frame: VolumetricsFrameInput | undefined, extra: Float32Array) {
+  return fc > 1 || frame?.prevCameraPos || extra[3]! > 0 || extra[22]! > 0;
+}
+function volInlineTiming(frame?: VolumetricsFrameInput, opts?: VolumetricsCreateOptions) {
+  return Boolean(frame?.host?.inlineTiming || opts?.host?.inlineTiming);
 }
