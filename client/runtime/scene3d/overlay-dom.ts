@@ -845,56 +845,6 @@ function createSceneOverlayDom(host: any) {
     return dpr > 0 ? Math.min(4, dpr) : 1;
   }
 
-  const sceneHTMLTextureInvalidations = new Map();
-  let sceneHTMLTextureGlobalInvalidation = 0;
-
-  function sceneHTMLTextureInvalidationToken(id) {
-    const scoped = id ? sceneHTMLTextureInvalidations.get(id) : 0;
-    return sceneHTMLTextureGlobalInvalidation + (scoped || 0);
-  }
-
-  function invalidateSceneHTMLTexture(surfaceID) {
-    const key = typeof surfaceID === "string" ? surfaceID.trim() : "";
-    if (key) {
-      sceneHTMLTextureInvalidations.set(key, (sceneHTMLTextureInvalidations.get(key) || 0) + 1);
-    } else {
-      sceneHTMLTextureGlobalInvalidation += 1;
-    }
-    return true;
-  }
-
-  function publishSceneHTMLTextureAPI() {
-    if (typeof window === "undefined") {
-      return;
-    }
-    if (window.__gosx_scene3d_html && window.__gosx_scene3d_html.schema === "gosx.scene3d.html.v1") {
-      return;
-    }
-    const api = {
-      schema: "gosx.scene3d.html.v1",
-      invalidate: invalidateSceneHTMLTexture,
-      invalidateStyles: function() {
-        sceneHTMLTextureInvalidateStyles();
-        return true;
-      },
-      styleState: function() {
-        return {
-          revision: sceneHTMLTextureStyleCache.revision,
-          styleSheets: sceneHTMLTextureStyleCache.sheetCount,
-          blockedSheets: sceneHTMLTextureStyleCache.blockedSheets,
-          fontFaces: sceneHTMLTextureStyleCache.fontFaces,
-          fontBytes: sceneHTMLTextureStyleCache.fontBytes,
-          fontState: sceneHTMLTextureStyleCache.fontState,
-        };
-      },
-    };
-    try {
-      Object.defineProperty(window, "__gosx_scene3d_html", { configurable: true, value: api });
-    } catch (_err) {
-      window.__gosx_scene3d_html = api;
-    }
-  }
-
   function applySceneHTMLTextureRasterFields(html, record) {
     if (!html || !record) {
       return;
@@ -920,7 +870,7 @@ function createSceneOverlayDom(host: any) {
       sceneNumber(html && html.textureMaxBytes, 0),
       sceneHTMLTextureCurrentDevicePixelRatio().toFixed(3),
       sceneHTMLTextureStyleCache.revision,
-      sceneHTMLTextureInvalidationToken(record && record.id),
+      host.sceneHTMLRevisions.token(record && record.id),
       html && html.html ? html.html : "",
     ].join("|");
   }
@@ -930,7 +880,6 @@ function createSceneOverlayDom(host: any) {
     if (!state || !state.records) {
       return lifecycle;
     }
-    publishSceneHTMLTextureAPI();
     const active = new Set();
     for (let index = 0; index < entries.length; index += 1) {
       const html = entries[index] && entries[index].html;
@@ -1053,17 +1002,7 @@ function createSceneOverlayDom(host: any) {
     return stats;
   }
 
-  const sceneHTMLTextureStyleCache = {
-    revision: 0,
-    css: "",
-    sheetCount: 0,
-    blockedSheets: 0,
-    fontCSS: "",
-    fontFaces: 0,
-    fontBytes: 0,
-    fontState: "idle",
-    collected: false,
-  };
+  const sceneHTMLTextureStyleCache = host.sceneHTMLRevisions.styles;
   const SCENE_HTML_TEXTURE_FONT_BYTE_CAP = 4 * 1024 * 1024;
   const SCENE_HTML_TEXTURE_INHERITED = [
     "font-family",
@@ -1133,11 +1072,6 @@ function createSceneOverlayDom(host: any) {
     sceneHTMLTextureStyleCache.blockedSheets = collected.blocked;
     sceneHTMLTextureStyleCache.collected = true;
     return sceneHTMLTextureStyleCache;
-  }
-
-  function sceneHTMLTextureInvalidateStyles() {
-    sceneHTMLTextureStyleCache.collected = false;
-    sceneHTMLTextureStyleCache.revision += 1;
   }
 
   function sceneHTMLTextureFontURLs(cssText) {
@@ -1618,7 +1552,7 @@ function createSceneOverlayDom(host: any) {
     const h = equations.map(function(row) { return row[8]; });
     return "matrix3d(" + [h[0], h[3], 0, h[6], h[1], h[4], 0, h[7], 0, 0, 1, 0, h[2], h[5], 0, 1].join(",") + ")";
   }
-  return { renderSceneLabels, renderSceneSprites, renderSceneHTML, createSceneHTMLTextureState, disposeSceneHTMLTextureState, settleSceneHTMLTextureUpload, dispatchSceneHTMLTexturePointer, applySceneHTMLTextureRecordsToState, publishSceneHTMLTextureAPI };
+  return { renderSceneLabels, renderSceneSprites, renderSceneHTML, createSceneHTMLTextureState, disposeSceneHTMLTextureState, settleSceneHTMLTextureUpload, dispatchSceneHTMLTexturePointer, applySceneHTMLTextureRecordsToState };
 }
 
 if (typeof window !== "undefined") {

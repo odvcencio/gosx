@@ -56,7 +56,7 @@
       await Promise.all([ensurePreferredWebGPUBackend(props, null), clusters]);
       if (!scene3DFactoryCurrent()) return {};
     }
-    const capability = sceneCapabilityProfile(props);
+    const capability = { ...sceneCapabilityProfile(props), webgpuWaterReady: true };
     const viewportBase = sceneViewportBase(props);
     const adaptiveQuality = createSceneAdaptiveQualityState(props, viewportBase, capability);
     // Settle decompression and the shared glTF/KTX2 IBL reader before state/resource creation.
@@ -79,7 +79,8 @@
     /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ // Allocate model texture variants while state remains private.
     sceneState._modelTextureVariantScope = createSceneModelTextureVariantScope();
     rememberSceneModelTextureVariantScope(sceneState, sceneState._modelTextureVariantScope);
-    await ensurePreferredWebGPUBackend(props, capability);
+    const webgpuReady = await ensurePreferredWebGPUBackend(props, capability);
+    capability.webgpuWaterReady = !(props.scene || props).waterSystems?.length || webgpuReady;
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     // Settle lazy WebGL and compute before first renderer creation/fallback.
     await settlePreferredWebGLBackend(props, capability);
@@ -803,7 +804,7 @@
       return { seq: progress?.frameSeq || 0, at: progress?.frameAt || 0 };
     }
 
-    /* @ts-expect-error TS2367 -- sceneWebGLFallbackOwner is a tri-state sentinel: 0 | null | false | the owning renderer instance */ function publishSceneRenderWatchdogState(reason, stalledFor) {
+    function publishSceneRenderWatchdogState(reason, stalledFor) {
       setAttrValue(mount, sceneAttr("render-watchdog"), sceneWebGLFallbackOwner === false ? "terminal" : (reason ? "recovering" : "ok"));
       setAttrValue(mount, sceneAttr("render-watchdog-reason"), reason || "");
       setAttrValue(mount, sceneAttr("render-watchdog-stalled-ms"), stalledFor > 0 ? Math.round(stalledFor) : "");
@@ -830,7 +831,7 @@
       return "";
     }
 
-    /* @ts-expect-error TS2322 -- sceneWebGLFallbackOwner is a tri-state sentinel: 0 | null | false | the owning renderer instance */ function terminalSceneWebGPURecovery(reason) {
+    function terminalSceneWebGPURecovery(reason) {
       /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ sceneWebGLFallbackOwner = false;
       applySceneRendererState(mount, { kind: "unsupported" }, sceneDebugAttr(mount, sceneAttr("renderer-fallback")) || reason);
       setAttrValue(mount, readyAttr, "false");
@@ -885,7 +886,7 @@
           nextRenderer.dispose();
         }
       }
-      /* @ts-expect-error TS2367 -- sceneWebGLFallbackOwner is a tri-state sentinel: 0 | null | false | the owning renderer instance */ if (nativeOnly) {
+      if (nativeOnly) {
         if (sceneWebGLFallbackOwner === false) publishSceneRenderWatchdogState("webgpu-device-lost", 0);
         return false;
       }
@@ -963,7 +964,7 @@
       if (!reason) {
         return;
       }
-      /* @ts-expect-error TS2367 -- sceneWebGLFallbackOwner is a tri-state sentinel: 0 | null | false | the owning renderer instance */ if (reason === "webgpu-device-lost") {
+      if (reason === "webgpu-device-lost") {
         /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) return;
         recoverSceneWebGPURenderer(reason, 0, !sceneWebGPULossReturnAllowed(graphicsRecovery, sceneFrameNowMS(), diagnostics && diagnostics.deviceLostInfo ? diagnostics.deviceLostInfo.reason : ""));
         return;
@@ -1096,7 +1097,7 @@
       if (renderer.kind !== "webgpu") {
         checkSceneWebGLLossRecovery();
         return;
-      /* @ts-expect-error TS2367 -- sceneWebGLFallbackOwner is a tri-state sentinel: 0 | null | false | the owning renderer instance */ }
+      }
       if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) return;
       const animation = sceneAnimationState();
       if (!animation.wants || !sceneCanRender()) {
@@ -1479,6 +1480,7 @@
     // promptly; the continuous chain stays single-owner and honors maxFrameRate.
     function scheduleNextAnimationFrame() {
       if (disposed) return;
+      if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) { cancelFrame(); return; }
       const animation = sceneAnimationState();
       if (!animation.wants || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
       if (frameHandle !== 0) return;
@@ -1671,9 +1673,9 @@
 
     // WebGL fallback owner: null = idle, 0 = settled, false = terminal, or the
     // renderer generation owning a pending fetch (so stale completions lose).
-    let sceneWebGLFallbackOwner = sceneWebGLRendererFactory() ? 0 : null;
+    let sceneWebGLFallbackOwner: object | 0 | false | null = sceneWebGLRendererFactory() ? 0 : null;
 
-    function settleSceneWebGLFallback(reason, owner, error) {
+    function settleSceneWebGLFallback(reason: string, owner: typeof renderer, error?: Error) {
       if (disposed || owner !== renderer || sceneWebGLFallbackOwner !== owner) return;
       sceneWebGLFallbackOwner = 0;
       if (error) {
@@ -1696,16 +1698,16 @@
         return false;
       }
       const owner = sceneWebGLFallbackOwner = renderer;
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ gosxSceneEmit("info", "webgl-fallback-chunk-fetch", { reason: reason || "" });
+      gosxSceneEmit("info", "webgl-fallback-chunk-fetch", { reason: reason || "" });
       ensureWebGLFeatureLoaded().then(function() { settleSceneWebGLFallback(reason, owner); })
         .catch(function(error) { settleSceneWebGLFallback(reason, owner, error); });
       return true;
     }
 
-	    function createFallbackSceneWebGLRenderer(reason) {
+	    function createFallbackSceneWebGLRenderer(reason: string, fallbackProps = props) {
 	      const useReplacementCanvas = sceneFallbackRequiresReplacementCanvas(reason);
 	      if (!useReplacementCanvas) {
-	        const currentResult = createSceneWebGLResult(canvas, props, capability, reason || "webgl-fallback");
+	        const currentResult = createSceneWebGLResult(canvas, fallbackProps, capability, reason || "webgl-fallback");
 	        if (currentResult && currentResult.renderer) {
 	          return {
 	            canvas: canvas,
@@ -1714,7 +1716,7 @@
 	        }
 	      }
 	      const nextCanvas = prepareSceneReplacementCanvas();
-	      const result = createSceneWebGLResult(nextCanvas, props, capability, reason || "webgl-fallback");
+	      const result = createSceneWebGLResult(nextCanvas, fallbackProps, capability, reason || "webgl-fallback");
 	      if (!result || !result.renderer) {
 	        return null;
 	      }
@@ -1749,6 +1751,7 @@
 
             function fallbackSceneRenderer(reason) {
               const fallbackReason = reason || "webgl-unavailable";
+              const fallbackProps = sceneFallbackProps(props, sceneState, fallbackReason);
               const backendCaps = sceneBackendCapsOf(props);
               const allowWebGLFallback = sceneBackendCapsAllowsKind(backendCaps, "webgl");
               // __gosx_scene3d_require_gpu (see /docs/debugging-scene3d on the
@@ -1767,7 +1770,7 @@
                 if (!sceneWebGLRendererFactory() && deferSceneWebGLFallback(fallbackReason)) {
                   return false;
                 }
-                const webglFallback = createFallbackSceneWebGLRenderer(fallbackReason);
+                const webglFallback = createFallbackSceneWebGLRenderer(fallbackReason, fallbackProps);
                 if (webglFallback && webglFallback.result && webglFallback.result.renderer) {
                   if (webglFallback.canvas !== canvas) {
                     commitSceneCanvasReplacement(webglFallback.canvas, fallbackReason);
@@ -1775,7 +1778,7 @@
                   return swapRenderer(webglFallback.result.renderer, fallbackReason);
                 }
               }
-              if (sceneFirstWaterEntry(props)) {
+              if (sceneFirstWaterEntry(fallbackProps)) {
                 // Canvas2D and generic WebGL cannot represent the water
                 // simulation. Expose the backend failure instead of swapping
                 // to a renderer that would produce a plausible-but-blank demo.
@@ -1822,6 +1825,7 @@
       if (!renderer || !bundle) {
         return true;
       }
+      if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) return false;
       const failureReason = typeof renderer.getFailureReason === "function" ? renderer.getFailureReason() : "";
       if (failureReason) {
         if (renderer.isWaterForced) {
@@ -1833,6 +1837,7 @@
           return false;
         }
         if (fallbackSceneRenderer(failureReason)) scheduleRenderWithViewport(failureReason);
+        else if (renderer.kind === "webgpu" && sceneWebGLFallbackOwner !== renderer) terminalSceneWebGPURecovery(failureReason);
         return false;
       }
       let feature = "";
@@ -2017,7 +2022,7 @@
       mount.__gosxScene3DScheduleCounts = counters;
     }
 
-    /* @ts-expect-error TS2367 -- sceneWebGLFallbackOwner is a tri-state sentinel: 0 | null | false | the owning renderer instance */ function scheduleRender(reason) {
+    function scheduleRender(reason) {
       if (disposed || sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) {
         return;
       }
@@ -2085,7 +2090,7 @@
       scheduleRender(reason);
     }
 
-    const domRegionTracker = sceneLazyDOMRegionTracker(ctx.mount, () => canvas, sceneState, scheduleRender, props.scene || props);
+    const domRegionTracker = sceneLazyDOMRegionTracker(ctx.mount, () => canvas, sceneState, scheduleRender, props);
 
     function markSceneCSSInvalidated(reason) {
       const revision = Number(mount && mount.__gosxScene3DCSSRevision);
@@ -3658,10 +3663,8 @@
             applyScenePostFXState(mount, sceneState);
           }
         }
-        const config = partial.scene || partial;
-        if ("scene3dBindings" in config || "scene3dRules" in config) {
-          domRegionTracker.configureBindings(config.scene3dBindings || config.scene3dRules || []);
-        }
+        const bindings = sceneDOMRegionBindings(partial);
+        if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
         if (Object.prototype.hasOwnProperty.call(partial, "postEffects") && domRegionTracker) {
           domRegionTracker.configure(sceneState.postEffects);
         }

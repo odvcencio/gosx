@@ -54,21 +54,22 @@
 
   let sceneManagedLeafProfiles;
   function sceneManagedLazyBind(name, form, mount, state, apply, options) {
-    let disposed = false, binding;
+    let binding;
     function bind(api) {
-      if (disposed) return;
-      sceneManagedLeafProfiles ||= api.create({
-    SCENE_CMD_SET_MODELS, SCENE_CMD_SET_PARTICLES, SCENE_CMD_SET_TRANSFORM, sceneNumber,
-    sceneRayIntersectAABB, sceneRayIntersectPlane, sceneRayIntersectSphere,
-    sceneRayIntersectYPlane, sceneRaycastPickGroup, sceneRenderCamera, sceneRotatePoint,
-    sceneScreenToRay,
-  });
-      binding = sceneManagedLeafProfiles[name](form, mount, state, apply, options);
+      try {
+        sceneManagedLeafProfiles ||= api.create({
+          SCENE_CMD_SET_MODELS, SCENE_CMD_SET_PARTICLES, SCENE_CMD_SET_TRANSFORM, sceneNumber,
+          sceneRayIntersectAABB, sceneRayIntersectPlane, sceneRayIntersectSphere,
+          sceneRayIntersectYPlane, sceneRaycastPickGroup, sceneRenderCamera, sceneRotatePoint,
+          sceneScreenToRay,
+        });
+        binding = sceneManagedLeafProfiles[name](form, mount, state, apply, options);
+      } catch (error) {
+        reportMoonshotChunkIssue("control-forms-" + name, "", error);
+      }
     }
-    const api = window.__gosx_scene3d_control_forms_api;
-    if (api) bind(api);
-    else sceneEnsureMoonshotChunkLoaded("control-forms").then(result => bind(result.api), () => {});
-    return { dispose() { disposed = true; binding?.dispose(); } };
+    const unsubscribe = sceneOnChunkReady("control-forms", bind);
+    return { dispose() { unsubscribe(); binding?.dispose(); } };
   }
 
   const SCENE_MANAGED_CONTROL_PROFILES = {};

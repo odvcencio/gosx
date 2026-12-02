@@ -1,4 +1,6 @@
 {
+  "../js/bootstrap-src/scene3d-control-forms.ts": 251,
+  "../js/bootstrap-src/scene3d-navigation-reuse.ts": 39,
   "scene3d/animation.ts": 74,
   "scene3d/command-bridge.ts": 7,
   "scene3d/command-runtime.ts": 8,
@@ -8,11 +10,11 @@
   "scene3d/mount-controls.ts": 113,
   "scene3d/mount-quality.ts": 61,
   "scene3d/mount-webgl.ts": 421,
-  "scene3d/mount.ts": 332,
-  "scene3d/overlay-dom.ts": 133,
+  "scene3d/mount.ts": 328,
+  "scene3d/overlay-dom.ts": 131,
   "scene3d/webgl.ts": 921,
   "scene3d/webgpu-helpers.ts": 183,
   "scene3d/webgpu-passes.ts": 166,
   "scene3d/webgpu-water.ts": 360,
-  "scene3d/webgpu.ts": 420
+  "scene3d/webgpu.ts": 419
 }

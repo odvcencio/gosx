@@ -136,10 +136,15 @@
   }
 
   function sceneFirstWaterEntry(props) {
-    var scene = props && props.scene && typeof props.scene === "object" ? props.scene : null;
+    var scene = props?.scene || props;
     var systems = scene && Array.isArray(scene.waterSystems) ? scene.waterSystems : null;
     if (!systems || !systems.length) return null;
     return systems[0] || null;
+  }
+
+  function sceneFallbackProps(props: any, state: any, reason: string) {
+    if (reason !== "webgpu-water-chunk-failed") return props;
+    return { ...props, scene: { ...(props.scene || props), waterSystems: state.waterSystems } };
   }
 
   async function prepareSceneInitialWebGLRenderer(canvas, props, capability, state, isCurrent) {
@@ -182,7 +187,7 @@
     var entry = sceneFirstWaterEntry(props);
     if (!entry) return null;
     var initialAPI = sceneWebGLInitialProgramAPI();
-    var sceneDoc = props?.scene;
+    var sceneDoc = props?.scene || props;
     var environment = sceneDoc?.environment || props?.environment;
     var waterOnly = !(Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean));
     var gl = initialAPI.createContext ? initialAPI.createContext(canvas, props, capability, false, waterOnly) : typeof canvas.getContext === "function" ? canvas.getContext("webgl2", {
@@ -272,9 +277,13 @@
   // the WebGL2 water runtime instead of the generic PBR path (which cannot draw
   // the simulation). Returns null when WebGPU will render the scene — WebGPU
   // stays primary — or when this is not a water scene.
+  function sceneMountWebGPUAvailable(capability: any) {
+    return capability?.webgpuWaterReady !== false && typeof sceneWebGPUAvailable === "function" && sceneWebGPUAvailable();
+  }
+
   function sceneWaterWebGLAutoResult(canvas, props, capability) {
     if (!sceneFirstWaterEntry(props)) return null;
-    var webgpuAvail = typeof sceneWebGPUAvailable === "function" && sceneWebGPUAvailable();
+    var webgpuAvail = sceneMountWebGPUAvailable(capability);
     var backendCaps = sceneBackendCapsOf(props);
     var verdict = chooseSceneBackend(backendCaps, {
       requireWebGL: sceneRequiresWebGL(props),
@@ -317,7 +326,7 @@
 
     const webglPreference = sceneCapabilityWebGLPreference(props, capability);
     const webgpuPreference = sceneCapabilityWebGPUPreference(props, capability);
-    const webgpuAvail = typeof sceneWebGPUAvailable === "function" && sceneWebGPUAvailable();
+    const webgpuAvail = sceneMountWebGPUAvailable(capability);
     const prefs = {
       requireWebGL: sceneRequiresWebGL(props),
       forceWebGL: sceneForcesWebGL(props),
@@ -382,12 +391,12 @@
     const requireWebGL = sceneRequiresWebGL(props);
     const webgpuFeatureGap = sceneNeedsWebGLForWebGPUCoverage(props);
     const backendCaps = sceneBackendCapsOf(props);
-    const webgpuAvail = typeof sceneWebGPUAvailable === "function" && sceneWebGPUAvailable();
+    const webgpuAvail = sceneMountWebGPUAvailable(capability);
     const verdict = chooseSceneBackend(backendCaps, {
       requireWebGL, forceWebGL: sceneForcesWebGL(props),
       preferCanvas: sceneBool(props && props.preferCanvas, false), preferWebGPU: webgpuPreference === "prefer",
     }, { webgpu: webgpuAvail, webgl: true });
-    const preferWebGPU = verdict ? verdict.backend === "webgpu" : (webgpuPreference === "prefer" && !webgpuFeatureGap);
+    const preferWebGPU = capability?.webgpuWaterReady !== false && (verdict ? verdict.backend === "webgpu" : (webgpuPreference === "prefer" && !webgpuFeatureGap));
     const verdictFallback = verdict ? verdict.fallbackReason : "";
     // Same fix as sceneWebGLBackendRequest above: trust the verdict over the
     // raw avoid/prefer/force preference when backendCaps gave chooseSceneBackend
@@ -1071,15 +1080,6 @@
     return value && typeof value === "object" ? sceneModelFinalizeBounds(value) : null;
   }
 
-  // resolveSceneSubFeatureURL reads a hashed sub-feature URL that the
-  // island renderer embedded as a data-* attribute on the main scene3d
-  // script tag. Using the hashed URL (rather than the unhashed compat
-  // URL) lets the browser cache the sub-feature forever, keyed on its
-  // content hash. Falls back to the unhashed URL when the attribute
-  // isn't present (dev mode, manual integration without the island
-  // renderer, etc.).
-
-
   // Cached promise for the WebGPU sub-feature chunk. Scene3D now treats
   // WebGPU as the default accelerated backend when the browser exposes it,
   // so the first mount awaits this before choosing its renderer. Failed or
@@ -1120,7 +1120,7 @@
         return false;
       }
       await ensureWebGPUFeatureLoaded();
-      if ((props.scene || props).waterSystems?.length) await sceneEnsureMoonshotChunkLoaded("webgpu-water");
+      if (capability && (props.scene || props).waterSystems?.length) await sceneEnsureMoonshotChunkLoaded("webgpu-water");
       return sceneWebGPUAvailable();
     } catch (error) {
       console.warn("[gosx] failed to prepare Scene3D WebGPU backend:", error && error.message ? error.message : error);
@@ -1162,7 +1162,7 @@
     const webgpuPreference = sceneCapabilityWebGPUPreference(props, capability);
     const requireWebGL = sceneRequiresWebGL(props);
     const backendCaps = sceneBackendCapsOf(props);
-    const webgpuAvail = typeof sceneWebGPUAvailable === "function" && sceneWebGPUAvailable();
+    const webgpuAvail = sceneMountWebGPUAvailable(capability);
     const verdict = chooseSceneBackend(backendCaps, {
       requireWebGL,
       forceWebGL: sceneForcesWebGL(props),
@@ -3437,7 +3437,7 @@
       return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
     }
 
-    const api = await sceneLoadModelHydration();
+    const api = window.__gosx_scene3d_model_hydration_api ? sceneModelHydrationAPI() : await sceneLoadModelHydration();
     if (!sceneModelHydrationIsCurrent({state, generation})) {
       return sceneModelHydrationOutcome(counts, generation, "stale", false, true, "");
     }

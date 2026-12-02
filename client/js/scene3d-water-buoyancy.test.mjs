@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { sceneControlFormsProbe } from "./scene3d-test-source.js";
 import vm from "node:vm";
 
-const controlsSource = fs.readFileSync(new URL("./bootstrap-src/19b-scene-control-forms.ts", import.meta.url), "utf8");
 
 function fixture(globals = {}) {
   let now = 1000;
@@ -20,7 +19,7 @@ function fixture(globals = {}) {
     window: {},
     ...globals,
   });
-  vm.runInContext(controlsSource + `
+  vm.runInContext(sceneControlFormsProbe(`
     globalThis.fluidTest = {
       observeSelection: sceneManagedFluidObjectObserveSelection,
       objectState: sceneManagedFluidObjectObjectState,
@@ -30,7 +29,7 @@ function fixture(globals = {}) {
       activeObjectHit: sceneManagedFluidObjectActiveObjectHit,
       hitMatchesConfig: sceneManagedFluidObjectHitMatchesConfig,
     };
-  `, context, { filename: "19b-scene-control-forms.ts" });
+  `), context, { filename: "scene3d-control-forms.ts" });
   const sphere = {
     id: "float-sphere", label: "Sphere", objectKind: "sphere",
     objectX: 0.37, objectY: -0.75, objectZ: -0.22,

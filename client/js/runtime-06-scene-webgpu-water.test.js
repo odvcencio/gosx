@@ -657,7 +657,7 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.match(controls, /Math\.exp\(sceneNumber\(event && event\.deltaY, 0\) \* 0\.001\)/);
   assert.match(controls, /function sceneManagedFluidObjectStopCameraInertia/);
   assert.match(controls, /sceneManagedFluidObjectStopCameraInertia\(options\)/);
-  assert.match(controls, /const touchPointers = new Map\(\)/);
+  assert.match(controls, /const touchPointers: SceneControlTouchPoints = new Map\(\)/);
   assert.match(controls, /let pinchDistance = null/);
   assert.match(controls, /pinching = true/);
   assert.match(controls, /sceneManagedFluidObjectZoomCameraByScale\(sceneState, options, pinchDistance \/ nextDistance, profile\)/);

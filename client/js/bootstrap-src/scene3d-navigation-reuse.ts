@@ -182,7 +182,7 @@
   }
 
   function sceneNavigationCreateCommand(record, recordKind) {
-    const data = { props: sceneNavigationClone(record) };
+    const data: { props: typeof record; kind?: string; geometry?: string } = { props: sceneNavigationClone(record) };
     if (recordKind) {
       data.kind = recordKind;
     } else if (typeof record.kind === "string" && record.kind) {

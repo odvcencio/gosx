@@ -935,7 +935,9 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectTouchDistance(touchPointers) {
+  type SceneControlTouchPoints = Map<number | string, { x: number; y: number }>;
+
+  function sceneManagedFluidObjectTouchDistance(touchPointers: SceneControlTouchPoints) {
     if (!touchPointers || typeof touchPointers.values !== "function" || touchPointers.size < 2) return 0;
     const values = Array.from(touchPointers.values());
     const first = values[0];
@@ -1420,7 +1422,7 @@ function createSceneControlForms(host: any) {
     let readyTimer = 0;
     let pointerActive = false;
     let activePointerId = null;
-    const touchPointers = new Map();
+    const touchPointers: SceneControlTouchPoints = new Map();
     let pinchDistance = null;
     let pinching = false;
     let suppressMouseUntil = 0;

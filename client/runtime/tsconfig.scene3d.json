@@ -173,6 +173,8 @@
     "scene3d/webgpu-transmission.ts",
     "scene3d/world-stream.ts",
     "scene3d/model-hydration.ts",
+    "../js/bootstrap-src/scene3d-control-forms.ts",
+    "../js/bootstrap-src/scene3d-navigation-reuse.ts",
     "../js/bootstrap-src/scene3d-webgpu-water-shaders.ts"
   ]
 }

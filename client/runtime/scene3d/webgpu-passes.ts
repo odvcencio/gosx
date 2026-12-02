@@ -2448,19 +2448,14 @@
     return host;
   }
 
-  // webGPUCrowdHost returns this renderer's crowd host. The
-  // hooks bind a batch record's retained geometry and its material group.
-  function webGPUPrepareCrowd(drawState: any, device: any, method: string, atlas?: any) {
-    const prepare = () => webGPUCrowdHost(drawState, device)[method](atlas);
-    return (window as any).__gosx_scene3d_webgpu_crowd_api ? prepare()
-      : window.__gosx_scene3d_api.ensureMoonshotChunkLoaded("webgpu-crowd").then(prepare);
-  }
   const sceneIdleWebGPUCrowd = {
     present: () => false, beginFrame() {}, lightView() {}, drawShadow() {}, prepareMainPass() {},
     drawColor: () => 0, splitMainPass: (_encoder: any, pass: any) => pass, resumeMainPass() {},
     finishEncoding() {}, endFrame: () => SCENE_WEBGPU_CROWD_IDLE_STATS, dispose() {},
   };
   const SCENE_WEBGPU_CROWD_IDLE_STATS = Object.freeze({});
+  // webGPUCrowdHost returns this renderer's crowd host. The
+  // hooks bind a batch record's retained geometry and its material group.
   function webGPUCrowdHost(drawState: any, device: any) {
     var host = drawState.gpuDrivenHosts.get("crowd");
     if (host) return host;

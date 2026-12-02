@@ -49,10 +49,6 @@ const bootstrapFeatureScene3DPostFXWebGLSource = fs.readFileSync(path.join(__dir
 const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu");
 const bootstrapScene3DInputSourceFile = fs.readFileSync(path.join(__dirname, "bootstrap-src", "17-scene-input.ts"), "utf8");
 const bootstrapScene3DMountSourceFile = readSceneMountSrc();
-const bootstrapScene3DDOMRegionsSourceFile = runtimeTypescript.transpileModule(
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "dom-regions.ts"), "utf8"),
-  { compilerOptions: { target: runtimeTypescript.ScriptTarget.ES2022, module: runtimeTypescript.ModuleKind.None } },
-).outputText;
 const runtimeContractSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "generated", "runtime-abi.ts"), "utf8");
 const runtimeManifestHashMatch = runtimeContractSource.match(/manifestHash:\s*"([a-f0-9]{64})"/);
 assert.ok(runtimeManifestHashMatch, "generated runtime ABI must publish a manifest hash");
@@ -4603,6 +4599,12 @@ async function createBoardWebGPUHarness(options) {
 
   runScript(scene3DWebGPUSource, env.context, "bootstrap-feature-scene3d-webgpu.js");
   runScript(opts.fresh ? freshFeatureBundleSource("scene3d-postfx-webgpu") : bootstrapFeatureScene3DPostFXWebGPUSource, env.context, "bootstrap-feature-scene3d-postfx-webgpu.js");
+  // Renderer unit tests supply their leaves up front. Loader tests opt into an empty set.
+  for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd"]) {
+    const name = "scene3d-" + leaf;
+    const file = "bootstrap-feature-" + name + ".js";
+    runScript(opts.fresh ? freshFeatureBundleSource(name) : fs.readFileSync(path.join(__dirname, file), "utf8"), env.context, file);
+  }
   const api = env.context.__gosx_scene3d_webgpu_api;
   assert.ok(api && typeof api.createRenderer === "function", "webgpu chunk must publish createRenderer");
 
@@ -5908,7 +5910,6 @@ module.exports = {
   scene3DWebGPUBackendSource,
   bootstrapScene3DInputSourceFile,
   bootstrapScene3DMountSourceFile,
-  bootstrapScene3DDOMRegionsSourceFile,
   patchSource,
   stripeBridgeSource,
   navigationSource,

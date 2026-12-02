@@ -576,7 +576,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
       waterQualityAllocationPending: 0,
       waterQualityAllocationFailures: 0,
       waterQualityAllocationRetryFrame: 0,
-      waterQualityDPRCap: Infinity,
+      waterQualityDPRCap: records.length ? Infinity : 1,
       waterExpensivePassCadence: 1,
       waterAuthoredComputeSystems: 0,
       waterAuthoredComputeDispatches: 0,
@@ -689,14 +689,38 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
       waterObjectTextureCandidateProfile: "",
     };
   }
+  function webGPUActiveCrowdHost(state: any, device: any) {
+    if (!device || device !== state.device || state.telemetryState.rendererResourcesDisposed || state.initFailed)
+      throw new Error("crowd renderer device is no longer active");
+    if (!(window as any).__gosx_scene3d_webgpu_crowd_api) throw new Error("crowd shaders unavailable");
+    return webGPUCrowdHost(state.drawState, device);
+  }
+  function webGPUPrepareCrowdAtlas(state: any, atlas: any, ownsRenderer?: () => boolean) {
+    const device = state.device;
+    const prepare = () => {
+      if (ownsRenderer && !ownsRenderer()) throw new Error("crowd renderer changed during hydration");
+      return webGPUActiveCrowdHost(state, device).prepareCrowdAtlas(atlas);
+    };
+    if ((window as any).__gosx_scene3d_webgpu_crowd_api) return prepare();
+    return window.__gosx_scene3d_api.ensureMoonshotChunkLoaded("webgpu-crowd").then(prepare);
+  }
+
+  function sceneWebGPUFailureReason(state: any) {
+    return state.leafFailure || (state.pipelineGuard.coreError ? "webgpu-pipeline-failed" : "");
+  }
   function sceneWebGPURequestLeaf(state: any, key: string) {
-    const pending = state.pendingLeafLoads ||= new Map();
+    const pending = state.pendingLeafLoads ||= new Set();
     if (!pending.has(key)) {
-      pending.set(key, window.__gosx_scene3d_api.ensureMoonshotChunkLoaded(key).then(() => {
+      pending.add(key);
+      const settled = (failed: boolean) => {
         pending.delete(key);
-        state.canvas?.dispatchEvent(new Event("gosx:scene3d:program-ready", { bubbles: true }));
-      }, () => { pending.delete(key); }));
+        if (state.telemetryState.rendererResourcesDisposed) return;
+        if (failed) state.leafFailure = key + "-chunk-failed";
+        state.canvas?.parentNode?.dispatchEvent?.(new CustomEvent("gosx:scene3d:program-ready"));
+      };
+      window.__gosx_scene3d_api.ensureMoonshotChunkLoaded(key).then(() => settled(false), () => settled(true));
     }
+    return "pending";
   }
   let sceneWaterImplementation: any;
   function sceneWebGPUWaterAPI() {
@@ -4433,7 +4457,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       startInit();
       return "pending";
     }
-    if (s.initFailed || pipelineGuard.coreError) return "failed";
+    if (s.initFailed || sceneWebGPUFailureReason(s)) return "failed";
     if (pipelineGuard.pending) return "pending";
     if (!bundle) return "empty";
 
@@ -4446,12 +4470,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     });
     var { hasPBRData, hasPointsData, hasInstancedData, hasWorldLines, hasScreenLines, hasSurfaces, hasLabels, hasWaterData } = sceneFlags(bundle);
     if (hasWaterData && !(window as any).__gosx_scene3d_webgpu_water_api) {
-      sceneWebGPURequestLeaf(s, "webgpu-water");
-      return "pending";
+      return sceneWebGPURequestLeaf(s, "webgpu-water");
     }
     if (!(window as any).__gosx_scene3d_webgpu_crowd_api && bundle.meshObjects?.some((o: any) => o?._crowdBatch || o?._crowdSkin)) {
-      sceneWebGPURequestLeaf(s, "webgpu-crowd");
-      return "pending";
+      return sceneWebGPURequestLeaf(s, "webgpu-crowd");
     }
     const { updateWaterSystems, renderWaterObjectSceneTexturePasses, drawWaterPoolEntries, drawWaterSystemEntries,
       sceneWaterShaderSourcesFromEntries, sceneHydrateWaterEntriesFromSources } = sceneWebGPUWaterAPI() || sceneIdleWater;
@@ -5538,8 +5560,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       type: "webgpu",
       supportsRetainedGeometry: true,
       supportsBundle: supportsBundle,
-      prepareCrowdAtlas: function(atlas: any) { return webGPUPrepareCrowd(drawState, s.device, "prepareCrowdAtlas", atlas); },
-      prepareCrowdMotionShaders: function() { return webGPUPrepareCrowd(drawState, s.device, "prepareCrowdMotionShaders"); }, texturePreparation: { generation: gpuRes.textureCache["_gosxGeneration"], load: (url: any, descriptor: any, role: any, colorSpace: any, retryFailed = false) => wgpuLoadTexture(s.device, url, gpuRes.textureCache, descriptor, role, colorSpace, retryFailed) },
+      prepareCrowdAtlas: function(atlas: any, ownsRenderer?: () => boolean) { return webGPUPrepareCrowdAtlas(s, atlas, ownsRenderer); },
+      prepareCrowdMotionShaders: function() { return webGPUActiveCrowdHost(s, s.device).prepareCrowdMotionShaders(); }, texturePreparation: { generation: gpuRes.textureCache["_gosxGeneration"], load: (url: any, descriptor: any, role: any, colorSpace: any, retryFailed = false) => wgpuLoadTexture(s.device, url, gpuRes.textureCache, descriptor, role, colorSpace, retryFailed) },
       queuePick: function(x: any, y: any, width: any, height: any, callback: any) { return queuePick(drawState, s.device, x, y, width, height, callback); },
       setLifecycle: function(state: any) { return sceneWebGPUWaterAPI()?.setLifecycle(waterState, state); },
       pollPerformanceSample: function() { return pollPerformanceSample(timingState, s.device); },
@@ -5549,7 +5571,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       textureReadiness: function() { return wgpuTextureReadiness(gpuRes.textureCache); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length }; },
       startTextureRefinements: function() { wgpuStartTextureRefinements(gpuRes.textureCache._gosxGeneration); },
       render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { endWebGPUErrorScope(telemetryState, s.device); }),
-      getFailureReason: function() { return pipelineGuard.coreError ? "webgpu-pipeline-failed" : ""; },
+      getFailureReason: function() { return sceneWebGPUFailureReason(s); },
       dispose: function() { return dispose(s); },
       disablePostProcessing: function() { return disablePostProcessing(s); },
       enablePostProcessing: function() { return enablePostProcessing(s); },

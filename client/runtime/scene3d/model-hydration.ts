@@ -914,9 +914,12 @@ function createSceneModelHydration(host: any) {
       let crowdAPI = null;
       if (crowdCandidate) {
         try {
+          const renderer = state._crowdRenderer;
+          const ownsRenderer = () => state._crowdRenderer === renderer && sceneModelHydrationIsCurrent({ state, generation });
           crowdAPI = await ensureAnimationFeatureLoaded();
           for (const skin of new Set(asset.objects.map((o: any) => o.skinIndex))) {
-            await state._crowdRenderer.prepareCrowdAtlas(crowdAPI.buildCrowdAtlas(asset, skin));
+            if (!ownsRenderer()) throw new Error("crowd renderer changed during hydration");
+            await renderer.prepareCrowdAtlas(crowdAPI.buildCrowdAtlas(asset, skin), ownsRenderer);
           }
         } catch (error) {
           // Preserve the explicit clock through ordinary skin/morph playback.

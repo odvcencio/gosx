@@ -94,7 +94,7 @@ test("base shims load the opt-in chunks and delegate to them", async () => {
   const loads = [];
   const events = [];
   const window = { __gosx_scene3d_api: {} };
-  const helpers = { sceneObjectMaterialProfile() {}, sceneWorldObjectRenderPass() {}, scenePBRObjectRenderPass() {} };
+  const helpers = { applyScenePostUniformsCommand() {}, sceneObjectMaterialProfile() {}, sceneWorldObjectRenderPass() {}, scenePBRObjectRenderPass() {} };
   const context = vm.createContext(Object.assign({ window, CustomEvent: class { constructor(type) { this.type = type; } },
     ensureSceneGatedFeatureLoaded(kind, key, fallback) { loads.push([kind, key, fallback]); return Promise.resolve({}); } }, helpers));
   vm.runInContext(shimCode + "\n;globalThis.__s = { sceneTextAtlasURL, sceneRegisterTextAtlases, sceneShaderWarmupFrame, sceneShaderWarmupSettle };", context);
