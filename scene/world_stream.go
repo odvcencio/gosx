@@ -49,6 +49,7 @@ const (
 
 // FloatingOriginConfig configures 64-bit camera-relative floating-origin rebasing.
 type FloatingOriginConfig struct {
+	Enabled        bool    `json:"enabled,omitempty"`
 	CellSize       float64 `json:"cellSize,omitempty"`
 	ShiftThreshold float64 `json:"shiftThreshold,omitempty"`
 	Hysteresis     float64 `json:"hysteresis,omitempty"`
@@ -56,10 +57,16 @@ type FloatingOriginConfig struct {
 	SnapStep       float64 `json:"snapStep,omitempty"`
 }
 
+// IsEnabled reports whether c explicitly opts into 64-bit floating-origin rebasing.
+func (c *FloatingOriginConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
+}
+
 // DefaultFloatingOriginConfig returns production defaults for 16 km+ worlds:
 // 512 m cells, 1024 m shift threshold, 128 m hysteresis, cell-snapped origins.
 func DefaultFloatingOriginConfig() FloatingOriginConfig {
 	return FloatingOriginConfig{
+		Enabled:        true,
 		CellSize:       DefaultWorldCellSize,
 		ShiftThreshold: DefaultOriginShiftThreshold,
 		Hysteresis:     DefaultOriginHysteresis,
@@ -99,7 +106,12 @@ type WorldStreamConfig struct {
 	HLODDistance     float64              `json:"hlodDistance,omitempty"`
 	ImpostorDistance float64              `json:"impostorDistance,omitempty"`
 	MaxResidentCells int                  `json:"maxResidentCells,omitempty"`
-	FloatingOrigin   FloatingOriginConfig `json:"floatingOrigin,omitempty"`
+	FloatingOrigin   FloatingOriginConfig `json:"floatingOrigin,omitzero"`
+}
+
+// IsEnabled reports whether c explicitly opts into lazy world cell streaming.
+func (c *WorldStreamConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
 }
 
 // Normalized returns a copy of cfg with safe hysteresis-preserving defaults.

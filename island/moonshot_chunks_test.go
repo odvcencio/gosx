@@ -151,17 +151,21 @@ func TestMoonshotChunkResolutionParityAndManifestWiring(t *testing.T) {
 	// Cross-check every individual feature between scene.DetectMoonshotFeatures
 	// and island.DetectMoonshotChunkFlags + ResolveMoonshotChunkURLs.
 	samples := []struct {
-		key string
-		raw string
+		key      string
+		raw      string
+		wantKeys []string
 	}{
-		{MoonshotChunkVisBuffer, `{"visBuffer":{"enabled":true}}`},
-		{MoonshotChunkVSM, `{"scene":{"vsm":{"enabled":true}}}`},
-		{MoonshotChunkTAAU, `{"postEffects":[{"kind":"taau"}]}`},
-		{MoonshotChunkHairSSS, `{"scene":{"hair-sss":{"enabled":true}}}`},
-		{MoonshotChunkGI, `{"gi":{"enabled":true}}`},
-		{MoonshotChunkPathTracer, `{"scene":{"pathTracer":{"enabled":true}}}`},
-		{MoonshotChunkElioVFX, `{"scene":{"computeParticles":[{"elioVFX":{"enabled":true}}]}}`},
-		{MoonshotChunkElioSynth, `{"scene":{"materials":[{"elioSynth":{"enabled":true}}]}}`},
+		{MoonshotChunkVisBuffer, `{"visBuffer":{"enabled":true}}`, []string{MoonshotChunkVisBuffer}},
+		{MoonshotChunkVSM, `{"scene":{"vsm":{"enabled":true}}}`, []string{MoonshotChunkVSM}},
+		{MoonshotChunkTAAU, `{"postEffects":[{"kind":"taau"}]}`, []string{MoonshotChunkTAAU}},
+		{MoonshotChunkHairSSS, `{"scene":{"hair-sss":{"enabled":true}}}`, []string{MoonshotChunkHairSSS}},
+		{MoonshotChunkGPUBVH, `{"scene":{"environment":{"gpuBVH":{"enabled":true}}}}`, []string{MoonshotChunkGPUBVH}},
+		{MoonshotChunkGI, `{"gi":{"enabled":true}}`, []string{MoonshotChunkGPUBVH, MoonshotChunkGI}},
+		{MoonshotChunkPathTracer, `{"scene":{"pathTracer":{"enabled":true}}}`, []string{MoonshotChunkGPUBVH, MoonshotChunkPathTracer}},
+		{MoonshotChunkElioVFX, `{"scene":{"computeParticles":[{"elioVFX":{"enabled":true}}]}}`, []string{MoonshotChunkElioVFX}},
+		{MoonshotChunkElioSynth, `{"scene":{"materials":[{"elioSynth":{"enabled":true}}]}}`, []string{MoonshotChunkElioSynth}},
+		{MoonshotChunkWorldStream, `{"scene":{"environment":{"worldStream":{"enabled":true}}}}`, []string{MoonshotChunkWorldStream}},
+		{MoonshotChunkPipelineIDBCache, `{"scene":{"environment":{"pipelineIDBCache":{"enabled":true}}}}`, []string{MoonshotChunkPipelineIDBCache}},
 	}
 
 	manifest := &buildmanifest.Manifest{}
@@ -182,8 +186,13 @@ func TestMoonshotChunkResolutionParityAndManifestWiring(t *testing.T) {
 			if !reflect.DeepEqual(sceneFlags.EnabledKeys(), []string{tc.key}) {
 				t.Fatalf("scene enabled keys = %v, want [%s]", sceneFlags.EnabledKeys(), tc.key)
 			}
-			if len(islandFlags) != 1 || !islandFlags[tc.key] {
-				t.Fatalf("island flags = %+v, want only %q", islandFlags, tc.key)
+			if len(islandFlags) != len(tc.wantKeys) {
+				t.Fatalf("island flags = %+v, want keys %v", islandFlags, tc.wantKeys)
+			}
+			for _, wk := range tc.wantKeys {
+				if !islandFlags[wk] {
+					t.Fatalf("island flags missing %q: %+v", wk, islandFlags)
+				}
 			}
 
 			r := NewRenderer("main")
@@ -193,18 +202,21 @@ func TestMoonshotChunkResolutionParityAndManifestWiring(t *testing.T) {
 			r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(tc.raw)}, gosx.Text(""))
 
 			resolved := r.ResolveMoonshotChunks(r.Scene3DMoonshotChunkFlags())
-			if len(resolved) != 1 {
-				t.Fatalf("len(resolved) = %d, want 1", len(resolved))
+			if len(resolved) != len(tc.wantKeys) {
+				t.Fatalf("len(resolved) = %d, want %d (%+v)", len(resolved), len(tc.wantKeys), resolved)
 			}
-			wantURL := "/games/x/gosx/assets/runtime/bootstrap-feature-scene3d-" + tc.key + ".h1.js"
-			if resolved[0].URL != wantURL || resolved[0].Integrity != "sha384-"+tc.key {
-				t.Fatalf("resolved[0] = %+v, want URL=%q Integrity=%q", resolved[0], wantURL, "sha384-"+tc.key)
+			var wantAttrs strings.Builder
+			for i, wk := range tc.wantKeys {
+				wantURL := "/games/x/gosx/assets/runtime/bootstrap-feature-scene3d-" + wk + ".h1.js"
+				if resolved[i].URL != wantURL || resolved[i].Integrity != "sha384-"+wk {
+					t.Fatalf("resolved[%d] = %+v, want URL=%q Integrity=%q", i, resolved[i], wantURL, "sha384-"+wk)
+				}
+				wantAttrs.WriteString(` data-gosx-scene3d-` + wk + `-url="` + wantURL + `" data-gosx-scene3d-` + wk + `-integrity="sha384-` + wk + `"`)
 			}
 
 			attrs := FormatMoonshotChunkDataAttrs(resolved)
-			wantAttrs := ` data-gosx-scene3d-` + tc.key + `-url="` + wantURL + `" data-gosx-scene3d-` + tc.key + `-integrity="sha384-` + tc.key + `"`
-			if attrs != wantAttrs {
-				t.Fatalf("attrs = %q, want %q", attrs, wantAttrs)
+			if attrs != wantAttrs.String() {
+				t.Fatalf("attrs = %q, want %q", attrs, wantAttrs.String())
 			}
 		})
 	}
@@ -260,5 +272,73 @@ func TestMoonshotIslandProdDepsDoNotImportScene(t *testing.T) {
 		if pkg == "m31labs.dev/gosx/scene" {
 			t.Fatalf("package island production dependencies must not import %s", pkg)
 		}
+	}
+}
+
+func TestMoonshotTypedEnvironmentHTMLAttrsFloatingOriginAreaLightsAndWBOIT(t *testing.T) {
+	manifest := &buildmanifest.Manifest{}
+	manifest.Runtime.BootstrapFeatureScene3D = buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d.b1.js", Hash: "b1"}
+	manifest.Runtime.BootstrapFeatureScene3DPostFXWebGPU = buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d-postfx-webgpu.p1.js", Hash: "p1", Integrity: "sha384-postfx"}
+	manifest.Runtime.Features = map[string]buildmanifest.HashedAsset{}
+	for _, spec := range MoonshotChunkSpecs() {
+		manifest.Runtime.Features[spec.FeatureName] = buildmanifest.HashedAsset{
+			File:      "bootstrap-feature-" + spec.FeatureName + ".h1.js",
+			Hash:      "h1",
+			Integrity: "sha384-" + spec.Key,
+		}
+	}
+
+	// Default scene emits zero Moonshot and zero postfx-webgpu attrs.
+	defaultProps := scene.Props{
+		Graph: scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}}),
+	}.RawPropsJSON()
+	rDefault := NewRenderer("main")
+	if err := rDefault.ApplyBuildManifest(manifest, "/assets"); err != nil {
+		t.Fatal(err)
+	}
+	rDefault.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(defaultProps)}, gosx.Text(""))
+	defaultHTML := gosx.RenderHTML(rDefault.BootstrapScript())
+	for _, spec := range MoonshotChunkSpecs() {
+		if strings.Contains(defaultHTML, spec.DataAttr) {
+			t.Fatalf("default HTML unexpectedly emitted %s", spec.DataAttr)
+		}
+	}
+	if strings.Contains(defaultHTML, "data-gosx-scene3d-postfx-webgpu-url") {
+		t.Fatal("default HTML unexpectedly emitted postfx-webgpu")
+	}
+
+	// Typed scene.Props with FloatingOrigin, AreaLights, GI, and WBOIT emits exact hashed URLs + SRI integrity.
+	optedProps := scene.Props{
+		Environment: scene.Environment{
+			GI:             &scene.GIConfig{Enabled: true, CascadeCount: 4},
+			FloatingOrigin: &scene.FloatingOriginConfig{Enabled: true, CellSize: 512},
+			AreaLights:     []scene.AreaLight{{ID: "panel", Shape: scene.AreaLightShapeRect, Width: 2, Height: 1, Intensity: 3}},
+		},
+		PostFX: scene.PostFX{Effects: []scene.PostEffect{scene.WBOIT{}}},
+	}.RawPropsJSON()
+	rOpted := NewRenderer("main")
+	if err := rOpted.ApplyBuildManifest(manifest, "/assets"); err != nil {
+		t.Fatal(err)
+	}
+	rOpted.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(optedProps)}, gosx.Text(""))
+	optedHTML := gosx.RenderHTML(rOpted.BootstrapScript())
+	for _, want := range []string{
+		`data-gosx-scene3d-hair-sss-url="/assets/runtime/bootstrap-feature-scene3d-hair-sss.h1.js"`,
+		`data-gosx-scene3d-hair-sss-integrity="sha384-hair-sss"`,
+		`data-gosx-scene3d-gpu-bvh-url="/assets/runtime/bootstrap-feature-scene3d-gpu-bvh.h1.js"`,
+		`data-gosx-scene3d-gpu-bvh-integrity="sha384-gpu-bvh"`,
+		`data-gosx-scene3d-gi-url="/assets/runtime/bootstrap-feature-scene3d-gi.h1.js"`,
+		`data-gosx-scene3d-gi-integrity="sha384-gi"`,
+		`data-gosx-scene3d-world-stream-url="/assets/runtime/bootstrap-feature-scene3d-world-stream.h1.js"`,
+		`data-gosx-scene3d-world-stream-integrity="sha384-world-stream"`,
+		`data-gosx-scene3d-postfx-webgpu-url="/assets/runtime/bootstrap-feature-scene3d-postfx-webgpu.p1.js"`,
+		`data-gosx-scene3d-postfx-webgpu-integrity="sha384-postfx"`,
+	} {
+		if !strings.Contains(optedHTML, want) {
+			t.Fatalf("opted-in HTML missing %s\nHTML:\n%s", want, optedHTML)
+		}
+	}
+	if strings.Count(optedHTML, "data-gosx-scene3d-gpu-bvh-url") != 1 {
+		t.Fatalf("expected gpu-bvh URL emitted once on feature-scene3d tag, got:\n%s", optedHTML)
 	}
 }

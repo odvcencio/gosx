@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -213,5 +214,23 @@ func mulMat4Vec4(m [16]float32, v [4]float32) [4]float32 {
 		m[1]*v[0] + m[5]*v[1] + m[9]*v[2] + m[13]*v[3],
 		m[2]*v[0] + m[6]*v[1] + m[10]*v[2] + m[14]*v[3],
 		m[3]*v[0] + m[7]*v[1] + m[11]*v[2] + m[15]*v[3],
+	}
+}
+
+func TestWorldStreamAndFloatingOriginEnabledJSONOmission(t *testing.T) {
+	if (*FloatingOriginConfig)(nil).IsEnabled() || (*WorldStreamConfig)(nil).IsEnabled() {
+		t.Fatal("nil config must report IsEnabled() == false")
+	}
+	defFO := DefaultFloatingOriginConfig()
+	if !defFO.IsEnabled() {
+		t.Fatal("DefaultFloatingOriginConfig must be enabled")
+	}
+	ws := WorldStreamConfig{Enabled: true, CellSize: 256}
+	b, err := json.Marshal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"enabled":true,"cellSize":256}` {
+		t.Fatalf("unexpected WorldStreamConfig JSON (expected zero FloatingOrigin omitted): %s", b)
 	}
 }

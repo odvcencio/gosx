@@ -2467,7 +2467,7 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		{"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTextAtlases)},
 		{"particle-burst", r.bootstrapFeatureScene3dParticleBurstPath, r.scene3DNeedsParticleBurstChunk()},
 		{"depthfx", r.bootstrapFeatureScene3dDepthFXPath, r.scene3DNeedsDepthFXChunk()},
-		{"postfx-webgpu", r.bootstrapFeatureScene3dPostFXWebGPUPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPostFX)},
+		{"postfx-webgpu", r.bootstrapFeatureScene3dPostFXWebGPUPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPostFX) || r.scene3DNeedsWBOITChunk()},
 		{"postfx-webgl", r.bootstrapFeatureScene3dPostFXWebGLPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsPostFX)},
 		{"timeline", r.bootstrapFeatureScene3dTimelinePath, r.scene3DNeedsTimelineChunk()},
 		{"animation", r.bootstrapFeatureScene3dAnimationPath, true},
@@ -2505,22 +2505,30 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 			}
 		}
 	}
-	moonshotFlags := r.Scene3DMoonshotChunkFlags()
-	if gpuBVHPath := r.requiredFeaturePath("scene3d-gpu-bvh"); gpuBVHPath != "" && (moonshotFlags[MoonshotChunkGI] || moonshotFlags[MoonshotChunkPathTracer]) {
-		b.WriteString(` data-gosx-scene3d-gpu-bvh-url="`)
-		b.WriteString(html.EscapeString(gpuBVHPath))
-		b.WriteByte('"')
-		integrity := r.compatRuntimeIntegrity(gpuBVHPath)
-		if integrity == "" {
-			integrity = sriIntegrity(r.compatRuntimeHash(gpuBVHPath))
+	r.writeMoonshotChunkURLs(b, r.Scene3DMoonshotChunkFlags())
+}
+
+func (r *Renderer) scene3DNeedsWBOITChunk() bool {
+	if r == nil || r.manifest == nil {
+		return false
+	}
+	for i := range r.manifest.Engines {
+		entry := &r.manifest.Engines[i]
+		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
+			continue
 		}
-		if integrity != "" {
-			b.WriteString(` data-gosx-scene3d-gpu-bvh-integrity="`)
-			b.WriteString(html.EscapeString(integrity))
-			b.WriteByte('"')
+		var env rawMoonshotChunkEnvelope
+		if json.Unmarshal(entry.Props, &env) != nil {
+			continue
+		}
+		if hasMoonshotPostEffect(env.PostEffects, "wboit") || hasMoonshotPostEffect(env.PostFX, "wboit") {
+			return true
+		}
+		if env.Scene != nil && (hasMoonshotPostEffect(env.Scene.PostEffects, "wboit") || hasMoonshotPostEffect(env.Scene.PostFX, "wboit")) {
+			return true
 		}
 	}
-	r.writeMoonshotChunkURLs(b, moonshotFlags)
+	return false
 }
 
 // bootstrapScriptSrcs returns the set of URLs BootstrapScript() emits as

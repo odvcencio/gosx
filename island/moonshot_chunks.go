@@ -11,14 +11,17 @@ import (
 // These match scene.MoonshotFeature* without importing package scene into
 // package island's production dependency graph.
 const (
-	MoonshotChunkVisBuffer  = "visbuffer"
-	MoonshotChunkVSM        = "vsm"
-	MoonshotChunkTAAU       = "taau"
-	MoonshotChunkHairSSS    = "hair-sss"
-	MoonshotChunkGI         = "gi"
-	MoonshotChunkPathTracer = "pathtracer"
-	MoonshotChunkElioVFX    = "elio-vfx"
-	MoonshotChunkElioSynth  = "elio-synth"
+	MoonshotChunkVisBuffer        = "visbuffer"
+	MoonshotChunkVSM              = "vsm"
+	MoonshotChunkTAAU             = "taau"
+	MoonshotChunkHairSSS          = "hair-sss"
+	MoonshotChunkGPUBVH           = "gpu-bvh"
+	MoonshotChunkGI               = "gi"
+	MoonshotChunkPathTracer       = "pathtracer"
+	MoonshotChunkElioVFX          = "elio-vfx"
+	MoonshotChunkElioSynth        = "elio-synth"
+	MoonshotChunkWorldStream      = "world-stream"
+	MoonshotChunkPipelineIDBCache = "pipeline-idb-cache"
 )
 
 // MoonshotChunkSpec describes one content-gated v0.70 Scene3D lazy feature chunk.
@@ -49,10 +52,13 @@ var moonshotChunkRegistry = [...]MoonshotChunkSpec{
 	makeMoonshotChunkSpec(MoonshotChunkVSM),
 	makeMoonshotChunkSpec(MoonshotChunkTAAU),
 	makeMoonshotChunkSpec(MoonshotChunkHairSSS),
+	makeMoonshotChunkSpec(MoonshotChunkGPUBVH),
 	makeMoonshotChunkSpec(MoonshotChunkGI),
 	makeMoonshotChunkSpec(MoonshotChunkPathTracer),
 	makeMoonshotChunkSpec(MoonshotChunkElioVFX),
 	makeMoonshotChunkSpec(MoonshotChunkElioSynth),
+	makeMoonshotChunkSpec(MoonshotChunkWorldStream),
+	makeMoonshotChunkSpec(MoonshotChunkPipelineIDBCache),
 }
 
 // MoonshotChunkSpecs returns the canonical ordered table of content-gated
@@ -280,8 +286,14 @@ func DetectMoonshotChunkFlags(propsJSON []byte) map[string]bool {
 		flags[key] = true
 	}
 	collectMoonshotChunkEnvelope(&root, add)
+	if root.Environment != nil {
+		collectMoonshotChunkEnvelope(root.Environment, add)
+	}
 	if root.Scene != nil {
 		collectMoonshotChunkEnvelope(root.Scene, add)
+		if root.Scene.Environment != nil {
+			collectMoonshotChunkEnvelope(root.Scene.Environment, add)
+		}
 	}
 	return flags
 }
@@ -301,23 +313,33 @@ type rawMoonshotChunkNode struct {
 }
 
 type rawMoonshotChunkEnvelope struct {
-	VisBuffer        json.RawMessage              `json:"visBuffer"`
-	VSM              json.RawMessage              `json:"vsm"`
-	TAAU             json.RawMessage              `json:"taau"`
-	HairSSS          json.RawMessage              `json:"hairSSS"`
-	HairSSSKebab     json.RawMessage              `json:"hair-sss"`
-	GI               json.RawMessage              `json:"gi"`
-	PathTracer       json.RawMessage              `json:"pathTracer"`
-	ElioVFX          json.RawMessage              `json:"elioVFX"`
-	ElioVFXKebab     json.RawMessage              `json:"elio-vfx"`
-	ElioSynth        json.RawMessage              `json:"elioSynth"`
-	ElioSynthKebab   json.RawMessage              `json:"elio-synth"`
-	PostEffects      []rawMoonshotChunkPostEffect `json:"postEffects"`
-	PostFX           []rawMoonshotChunkPostEffect `json:"postFX"`
-	Materials        []rawMoonshotChunkNode       `json:"materials"`
-	Objects          []rawMoonshotChunkNode       `json:"objects"`
-	ComputeParticles []rawMoonshotChunkNode       `json:"computeParticles"`
-	Scene            *rawMoonshotChunkEnvelope    `json:"scene"`
+	VisBuffer             json.RawMessage              `json:"visBuffer"`
+	VSM                   json.RawMessage              `json:"vsm"`
+	TAAU                  json.RawMessage              `json:"taau"`
+	HairSSS               json.RawMessage              `json:"hairSSS"`
+	HairSSSKebab          json.RawMessage              `json:"hair-sss"`
+	GPUBVH                json.RawMessage              `json:"gpuBVH"`
+	GPUBVHKebab           json.RawMessage              `json:"gpu-bvh"`
+	GI                    json.RawMessage              `json:"gi"`
+	PathTracer            json.RawMessage              `json:"pathTracer"`
+	ElioVFX               json.RawMessage              `json:"elioVFX"`
+	ElioVFXKebab          json.RawMessage              `json:"elio-vfx"`
+	ElioSynth             json.RawMessage              `json:"elioSynth"`
+	ElioSynthKebab        json.RawMessage              `json:"elio-synth"`
+	FloatingOrigin        json.RawMessage              `json:"floatingOrigin"`
+	FloatingOriginKebab   json.RawMessage              `json:"floating-origin"`
+	WorldStream           json.RawMessage              `json:"worldStream"`
+	WorldStreamKebab      json.RawMessage              `json:"world-stream"`
+	PipelineIDBCache      json.RawMessage              `json:"pipelineIDBCache"`
+	PipelineIDBCacheKebab json.RawMessage              `json:"pipeline-idb-cache"`
+	AreaLights            []json.RawMessage            `json:"areaLights"`
+	PostEffects           []rawMoonshotChunkPostEffect `json:"postEffects"`
+	PostFX                []rawMoonshotChunkPostEffect `json:"postFX"`
+	Materials             []rawMoonshotChunkNode       `json:"materials"`
+	Objects               []rawMoonshotChunkNode       `json:"objects"`
+	ComputeParticles      []rawMoonshotChunkNode       `json:"computeParticles"`
+	Environment           *rawMoonshotChunkEnvelope    `json:"environment"`
+	Scene                 *rawMoonshotChunkEnvelope    `json:"scene"`
 }
 
 func collectMoonshotChunkEnvelope(env *rawMoonshotChunkEnvelope, add func(string)) {
@@ -333,16 +355,21 @@ func collectMoonshotChunkEnvelope(env *rawMoonshotChunkEnvelope, add func(string
 	if isMoonshotFieldEnabled(env.TAAU) || hasMoonshotPostEffect(env.PostEffects, MoonshotChunkTAAU) || hasMoonshotPostEffect(env.PostFX, MoonshotChunkTAAU) {
 		add(MoonshotChunkTAAU)
 	}
-	if isMoonshotFieldEnabledTwo(env.HairSSS, env.HairSSSKebab) || anyNodeMoonshotField(env.Materials, env.Objects, func(n rawMoonshotChunkNode) bool {
+	if isMoonshotFieldEnabledTwo(env.HairSSS, env.HairSSSKebab) || len(env.AreaLights) > 0 || anyNodeMoonshotField(env.Materials, env.Objects, func(n rawMoonshotChunkNode) bool {
 		return isMoonshotFieldEnabledTwo(n.HairSSS, n.HairSSSKebab)
 	}) {
 		add(MoonshotChunkHairSSS)
 	}
+	if isMoonshotFieldEnabledTwo(env.GPUBVH, env.GPUBVHKebab) {
+		add(MoonshotChunkGPUBVH)
+	}
 	if isMoonshotFieldEnabled(env.GI) {
 		add(MoonshotChunkGI)
+		add(MoonshotChunkGPUBVH)
 	}
 	if isMoonshotFieldEnabled(env.PathTracer) {
 		add(MoonshotChunkPathTracer)
+		add(MoonshotChunkGPUBVH)
 	}
 	if isMoonshotFieldEnabledTwo(env.ElioVFX, env.ElioVFXKebab) || anyNodeMoonshotField(env.ComputeParticles, nil, func(n rawMoonshotChunkNode) bool {
 		return isMoonshotFieldEnabledTwo(n.ElioVFX, n.ElioVFXKebab)
@@ -353,6 +380,12 @@ func collectMoonshotChunkEnvelope(env *rawMoonshotChunkEnvelope, add func(string
 		return isMoonshotFieldEnabledTwo(n.ElioSynth, n.ElioSynthKebab)
 	}) {
 		add(MoonshotChunkElioSynth)
+	}
+	if isMoonshotFieldEnabledTwo(env.FloatingOrigin, env.FloatingOriginKebab) || isMoonshotFieldEnabledTwo(env.WorldStream, env.WorldStreamKebab) {
+		add(MoonshotChunkWorldStream)
+	}
+	if isMoonshotFieldEnabledTwo(env.PipelineIDBCache, env.PipelineIDBCacheKebab) {
+		add(MoonshotChunkPipelineIDBCache)
 	}
 }
 

@@ -120,11 +120,25 @@ type Environment struct {
 	FogDensity float64 // for exponential fog (0 = no fog)
 	// Crowds are stadium, arena and concert audiences. See crowd.go and
 	// docs/scene3d-crowd.md.
-	Crowds     []Crowd
-	Transition Transition
-	InState    *EnvironmentProps
-	OutState   *EnvironmentProps
-	Live       []string
+	Crowds []Crowd
+	// Content-gated Moonshot WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
+	VisBuffer        *VisBufferConfig        `json:"visBuffer,omitempty"`
+	VSM              *VSMConfig              `json:"vsm,omitempty"`
+	GI               *GIConfig               `json:"gi,omitempty"`
+	PathTracer       *PathTracerConfig       `json:"pathTracer,omitempty"`
+	TAAU             *TAAUConfig             `json:"taau,omitempty"`
+	HairSSS          *HairSSSConfig          `json:"hairSSS,omitempty"`
+	GPUBVH           *GPUBVHConfig           `json:"gpuBVH,omitempty"`
+	ElioVFX          *ElioVFXConfig          `json:"elioVFX,omitempty"`
+	ElioSynth        *ElioSynthConfig        `json:"elioSynth,omitempty"`
+	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
+	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
+	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
+	Transition       Transition
+	InState          *EnvironmentProps
+	OutState         *EnvironmentProps
+	Live             []string
 }
 
 // Props is the typed Go-side Scene3D surface. It lowers into the current
@@ -347,6 +361,20 @@ type Props struct {
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).
 	GPUDriven *GPUDriven
+	// Content-gated Moonshot WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
+	VisBuffer        *VisBufferConfig        `json:"visBuffer,omitempty"`
+	VSM              *VSMConfig              `json:"vsm,omitempty"`
+	GI               *GIConfig               `json:"gi,omitempty"`
+	PathTracer       *PathTracerConfig       `json:"pathTracer,omitempty"`
+	TAAU             *TAAUConfig             `json:"taau,omitempty"`
+	HairSSS          *HairSSSConfig          `json:"hairSSS,omitempty"`
+	GPUBVH           *GPUBVHConfig           `json:"gpuBVH,omitempty"`
+	ElioVFX          *ElioVFXConfig          `json:"elioVFX,omitempty"`
+	ElioSynth        *ElioSynthConfig        `json:"elioSynth,omitempty"`
+	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
+	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
+	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 }
 
 // Compression configures scalar quantization for Scene3D vertex data.

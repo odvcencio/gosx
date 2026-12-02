@@ -10,14 +10,17 @@ import (
 // These keys map 1:1 to island.MoonshotChunkSpec entries and
 // bootstrap-feature-scene3d-<key>.js lazy runtime chunks.
 const (
-	MoonshotFeatureVisBuffer  = "visbuffer"
-	MoonshotFeatureVSM        = "vsm"
-	MoonshotFeatureTAAU       = "taau"
-	MoonshotFeatureHairSSS    = "hair-sss"
-	MoonshotFeatureGI         = "gi"
-	MoonshotFeaturePathTracer = "pathtracer"
-	MoonshotFeatureElioVFX    = "elio-vfx"
-	MoonshotFeatureElioSynth  = "elio-synth"
+	MoonshotFeatureVisBuffer        = "visbuffer"
+	MoonshotFeatureVSM              = "vsm"
+	MoonshotFeatureTAAU             = "taau"
+	MoonshotFeatureHairSSS          = "hair-sss"
+	MoonshotFeatureGPUBVH           = "gpu-bvh"
+	MoonshotFeatureGI               = "gi"
+	MoonshotFeaturePathTracer       = "pathtracer"
+	MoonshotFeatureElioVFX          = "elio-vfx"
+	MoonshotFeatureElioSynth        = "elio-synth"
+	MoonshotFeatureWorldStream      = "world-stream"
+	MoonshotFeaturePipelineIDBCache = "pipeline-idb-cache"
 )
 
 var moonshotFeatureOrder = [...]string{
@@ -25,10 +28,13 @@ var moonshotFeatureOrder = [...]string{
 	MoonshotFeatureVSM,
 	MoonshotFeatureTAAU,
 	MoonshotFeatureHairSSS,
+	MoonshotFeatureGPUBVH,
 	MoonshotFeatureGI,
 	MoonshotFeaturePathTracer,
 	MoonshotFeatureElioVFX,
 	MoonshotFeatureElioSynth,
+	MoonshotFeatureWorldStream,
+	MoonshotFeaturePipelineIDBCache,
 }
 
 // AllMoonshotFeatureKeys returns the canonical ordered list of v0.70
@@ -169,17 +175,92 @@ func (c *ElioSynthConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
+// GPUBVHConfig opts a Scene3D into GPU-side LBVH acceleration structures.
+type GPUBVHConfig struct {
+	Enabled      bool `json:"enabled,omitempty"`
+	MaxTriangles int  `json:"maxTriangles,omitempty"`
+	RefitDynamic bool `json:"refitDynamic,omitempty"`
+}
+
+// IsEnabled reports whether c explicitly opts into GPU BVH acceleration.
+func (c *GPUBVHConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
+}
+
+// PipelineIDBCacheConfig opts a Scene3D into IndexedDB WGSL/pipeline warmup caching.
+type PipelineIDBCacheConfig struct {
+	Enabled    bool   `json:"enabled,omitempty"`
+	DBName     string `json:"dbName,omitempty"`
+	MaxEntries int    `json:"maxEntries,omitempty"`
+}
+
+// IsEnabled reports whether c explicitly opts into IndexedDB pipeline caching.
+func (c *PipelineIDBCacheConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
+}
+
+// AreaLightShape identifies the emitter geometry for an LTC area light.
+type AreaLightShape string
+
+const (
+	AreaLightShapeRect AreaLightShape = "rect"
+	AreaLightShapeDisk AreaLightShape = "disk"
+	AreaLightShapeTube AreaLightShape = "tube"
+)
+
+// AreaLight describes a physically based LTC rect, disk, or tube area light.
+type AreaLight struct {
+	ID         string         `json:"id,omitempty"`
+	Shape      AreaLightShape `json:"shape,omitempty"`
+	Position   Vector3        `json:"position,omitzero"`
+	Direction  Vector3        `json:"direction,omitzero"`
+	Normal     Vector3        `json:"normal,omitzero"`
+	Tangent    Vector3        `json:"tangent,omitzero"`
+	Width      float64        `json:"width,omitempty"`
+	Height     float64        `json:"height,omitempty"`
+	Radius     float64        `json:"radius,omitempty"`
+	Color      string         `json:"color,omitempty"`
+	Intensity  float64        `json:"intensity,omitempty"`
+	CastShadow bool           `json:"castShadow,omitempty"`
+	TwoSided   bool           `json:"twoSided,omitempty"`
+}
+
+func normalizeAreaLights(lights []AreaLight) []AreaLight {
+	if len(lights) == 0 {
+		return nil
+	}
+	out := make([]AreaLight, len(lights))
+	for i, l := range lights {
+		l.ID = strings.TrimSpace(l.ID)
+		l.Color = strings.TrimSpace(l.Color)
+		shape := AreaLightShape(strings.ToLower(strings.TrimSpace(string(l.Shape))))
+		switch shape {
+		case AreaLightShapeRect, AreaLightShapeDisk, AreaLightShapeTube:
+			l.Shape = shape
+		case "":
+			l.Shape = AreaLightShapeRect
+		default:
+			l.Shape = shape
+		}
+		out[i] = l
+	}
+	return out
+}
+
 // MoonshotFeatureFlags holds the content-gated opt-in state for each v0.70
 // Moonshot Scene3D feature. All fields are false for standard simple scenes.
 type MoonshotFeatureFlags struct {
-	VisBuffer  bool `json:"visbuffer,omitempty"`
-	VSM        bool `json:"vsm,omitempty"`
-	TAAU       bool `json:"taau,omitempty"`
-	HairSSS    bool `json:"hair-sss,omitempty"`
-	GI         bool `json:"gi,omitempty"`
-	PathTracer bool `json:"pathtracer,omitempty"`
-	ElioVFX    bool `json:"elio-vfx,omitempty"`
-	ElioSynth  bool `json:"elio-synth,omitempty"`
+	VisBuffer        bool `json:"visbuffer,omitempty"`
+	VSM              bool `json:"vsm,omitempty"`
+	TAAU             bool `json:"taau,omitempty"`
+	HairSSS          bool `json:"hair-sss,omitempty"`
+	GPUBVH           bool `json:"gpu-bvh,omitempty"`
+	GI               bool `json:"gi,omitempty"`
+	PathTracer       bool `json:"pathtracer,omitempty"`
+	ElioVFX          bool `json:"elio-vfx,omitempty"`
+	ElioSynth        bool `json:"elio-synth,omitempty"`
+	WorldStream      bool `json:"world-stream,omitempty"`
+	PipelineIDBCache bool `json:"pipeline-idb-cache,omitempty"`
 }
 
 // Any reports whether any Moonshot feature flag is enabled.
@@ -188,10 +269,13 @@ func (f MoonshotFeatureFlags) Any() bool {
 		f.VSM ||
 		f.TAAU ||
 		f.HairSSS ||
+		f.GPUBVH ||
 		f.GI ||
 		f.PathTracer ||
 		f.ElioVFX ||
-		f.ElioSynth
+		f.ElioSynth ||
+		f.WorldStream ||
+		f.PipelineIDBCache
 }
 
 // Has reports whether the named Moonshot feature key is enabled.
@@ -205,6 +289,8 @@ func (f MoonshotFeatureFlags) Has(key string) bool {
 		return f.TAAU
 	case MoonshotFeatureHairSSS, "hairsss":
 		return f.HairSSS
+	case MoonshotFeatureGPUBVH, "gpubvh":
+		return f.GPUBVH
 	case MoonshotFeatureGI:
 		return f.GI
 	case MoonshotFeaturePathTracer:
@@ -213,6 +299,10 @@ func (f MoonshotFeatureFlags) Has(key string) bool {
 		return f.ElioVFX
 	case MoonshotFeatureElioSynth, "eliosynth":
 		return f.ElioSynth
+	case MoonshotFeatureWorldStream, "worldstream", "floatingorigin", "floating-origin":
+		return f.WorldStream
+	case MoonshotFeaturePipelineIDBCache, "pipelineidbcache":
+		return f.PipelineIDBCache
 	default:
 		return false
 	}
@@ -221,14 +311,17 @@ func (f MoonshotFeatureFlags) Has(key string) bool {
 // Merge returns the logical OR of f and other.
 func (f MoonshotFeatureFlags) Merge(other MoonshotFeatureFlags) MoonshotFeatureFlags {
 	return MoonshotFeatureFlags{
-		VisBuffer:  f.VisBuffer || other.VisBuffer,
-		VSM:        f.VSM || other.VSM,
-		TAAU:       f.TAAU || other.TAAU,
-		HairSSS:    f.HairSSS || other.HairSSS,
-		GI:         f.GI || other.GI,
-		PathTracer: f.PathTracer || other.PathTracer,
-		ElioVFX:    f.ElioVFX || other.ElioVFX,
-		ElioSynth:  f.ElioSynth || other.ElioSynth,
+		VisBuffer:        f.VisBuffer || other.VisBuffer,
+		VSM:              f.VSM || other.VSM,
+		TAAU:             f.TAAU || other.TAAU,
+		HairSSS:          f.HairSSS || other.HairSSS,
+		GPUBVH:           f.GPUBVH || other.GPUBVH,
+		GI:               f.GI || other.GI,
+		PathTracer:       f.PathTracer || other.PathTracer,
+		ElioVFX:          f.ElioVFX || other.ElioVFX,
+		ElioSynth:        f.ElioSynth || other.ElioSynth,
+		WorldStream:      f.WorldStream || other.WorldStream,
+		PipelineIDBCache: f.PipelineIDBCache || other.PipelineIDBCache,
 	}
 }
 
@@ -250,35 +343,43 @@ func (f MoonshotFeatureFlags) EnabledKeys() []string {
 // Map returns a map of all Moonshot feature keys to their boolean state.
 func (f MoonshotFeatureFlags) Map() map[string]bool {
 	return map[string]bool{
-		MoonshotFeatureVisBuffer:  f.VisBuffer,
-		MoonshotFeatureVSM:        f.VSM,
-		MoonshotFeatureTAAU:       f.TAAU,
-		MoonshotFeatureHairSSS:    f.HairSSS,
-		MoonshotFeatureGI:         f.GI,
-		MoonshotFeaturePathTracer: f.PathTracer,
-		MoonshotFeatureElioVFX:    f.ElioVFX,
-		MoonshotFeatureElioSynth:  f.ElioSynth,
+		MoonshotFeatureVisBuffer:        f.VisBuffer,
+		MoonshotFeatureVSM:              f.VSM,
+		MoonshotFeatureTAAU:             f.TAAU,
+		MoonshotFeatureHairSSS:          f.HairSSS,
+		MoonshotFeatureGPUBVH:           f.GPUBVH,
+		MoonshotFeatureGI:               f.GI,
+		MoonshotFeaturePathTracer:       f.PathTracer,
+		MoonshotFeatureElioVFX:          f.ElioVFX,
+		MoonshotFeatureElioSynth:        f.ElioSynth,
+		MoonshotFeatureWorldStream:      f.WorldStream,
+		MoonshotFeaturePipelineIDBCache: f.PipelineIDBCache,
 	}
 }
 
 // MoonshotFeatures bundles the resolved feature flags alongside the decoded
 // opt-in configuration structs for a Scene3D payload.
 type MoonshotFeatures struct {
-	Flags      MoonshotFeatureFlags `json:"flags,omitempty"`
-	VisBuffer  *VisBufferConfig     `json:"visBuffer,omitempty"`
-	VSM        *VSMConfig           `json:"vsm,omitempty"`
-	TAAU       *TAAUConfig          `json:"taau,omitempty"`
-	HairSSS    *HairSSSConfig       `json:"hairSSS,omitempty"`
-	GI         *GIConfig            `json:"gi,omitempty"`
-	PathTracer *PathTracerConfig    `json:"pathTracer,omitempty"`
-	ElioVFX    *ElioVFXConfig       `json:"elioVFX,omitempty"`
-	ElioSynth  *ElioSynthConfig     `json:"elioSynth,omitempty"`
+	Flags            MoonshotFeatureFlags    `json:"flags,omitempty"`
+	VisBuffer        *VisBufferConfig        `json:"visBuffer,omitempty"`
+	VSM              *VSMConfig              `json:"vsm,omitempty"`
+	TAAU             *TAAUConfig             `json:"taau,omitempty"`
+	HairSSS          *HairSSSConfig          `json:"hairSSS,omitempty"`
+	GPUBVH           *GPUBVHConfig           `json:"gpuBVH,omitempty"`
+	GI               *GIConfig               `json:"gi,omitempty"`
+	PathTracer       *PathTracerConfig       `json:"pathTracer,omitempty"`
+	ElioVFX          *ElioVFXConfig          `json:"elioVFX,omitempty"`
+	ElioSynth        *ElioSynthConfig        `json:"elioSynth,omitempty"`
+	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
+	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
+	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 }
 
 // DetectMoonshotFeatures inspects a serialized Scene3D props payload (either
-// flat props or IR-wrapped props.scene) and returns the opt-in Moonshot
-// feature flags. Standard simple scenes, /demos/water, empty payloads, and
-// malformed JSON all return all-false flags.
+// flat props, IR-wrapped props.scene, or environment blocks) and returns the
+// opt-in Moonshot feature flags. Standard simple scenes, /demos/water, empty
+// payloads, and malformed JSON all return all-false flags.
 func DetectMoonshotFeatures(propsJSON []byte) MoonshotFeatureFlags {
 	return ParseMoonshotFeatures(propsJSON).Flags
 }
@@ -295,9 +396,14 @@ func ParseMoonshotFeatures(propsJSON []byte) MoonshotFeatures {
 		return MoonshotFeatures{}
 	}
 	out := parseMoonshotEnvelope(&root)
+	if root.Environment != nil {
+		out = mergeMoonshotFeatures(out, parseMoonshotEnvelope(root.Environment))
+	}
 	if root.Scene != nil {
-		nested := parseMoonshotEnvelope(root.Scene)
-		out = mergeMoonshotFeatures(out, nested)
+		out = mergeMoonshotFeatures(out, parseMoonshotEnvelope(root.Scene))
+		if root.Scene.Environment != nil {
+			out = mergeMoonshotFeatures(out, parseMoonshotEnvelope(root.Scene.Environment))
+		}
 	}
 	return out
 }
@@ -317,23 +423,33 @@ type rawMoonshotNode struct {
 }
 
 type rawMoonshotEnvelope struct {
-	VisBuffer        json.RawMessage         `json:"visBuffer"`
-	VSM              json.RawMessage         `json:"vsm"`
-	TAAU             json.RawMessage         `json:"taau"`
-	HairSSS          json.RawMessage         `json:"hairSSS"`
-	HairSSSKebab     json.RawMessage         `json:"hair-sss"`
-	GI               json.RawMessage         `json:"gi"`
-	PathTracer       json.RawMessage         `json:"pathTracer"`
-	ElioVFX          json.RawMessage         `json:"elioVFX"`
-	ElioVFXKebab     json.RawMessage         `json:"elio-vfx"`
-	ElioSynth        json.RawMessage         `json:"elioSynth"`
-	ElioSynthKebab   json.RawMessage         `json:"elio-synth"`
-	PostEffects      []rawMoonshotPostEffect `json:"postEffects"`
-	PostFX           []rawMoonshotPostEffect `json:"postFX"`
-	Materials        []rawMoonshotNode       `json:"materials"`
-	Objects          []rawMoonshotNode       `json:"objects"`
-	ComputeParticles []rawMoonshotNode       `json:"computeParticles"`
-	Scene            *rawMoonshotEnvelope    `json:"scene"`
+	VisBuffer             json.RawMessage         `json:"visBuffer"`
+	VSM                   json.RawMessage         `json:"vsm"`
+	TAAU                  json.RawMessage         `json:"taau"`
+	HairSSS               json.RawMessage         `json:"hairSSS"`
+	HairSSSKebab          json.RawMessage         `json:"hair-sss"`
+	GPUBVH                json.RawMessage         `json:"gpuBVH"`
+	GPUBVHKebab           json.RawMessage         `json:"gpu-bvh"`
+	GI                    json.RawMessage         `json:"gi"`
+	PathTracer            json.RawMessage         `json:"pathTracer"`
+	ElioVFX               json.RawMessage         `json:"elioVFX"`
+	ElioVFXKebab          json.RawMessage         `json:"elio-vfx"`
+	ElioSynth             json.RawMessage         `json:"elioSynth"`
+	ElioSynthKebab        json.RawMessage         `json:"elio-synth"`
+	FloatingOrigin        json.RawMessage         `json:"floatingOrigin"`
+	FloatingOriginKebab   json.RawMessage         `json:"floating-origin"`
+	WorldStream           json.RawMessage         `json:"worldStream"`
+	WorldStreamKebab      json.RawMessage         `json:"world-stream"`
+	PipelineIDBCache      json.RawMessage         `json:"pipelineIDBCache"`
+	PipelineIDBCacheKebab json.RawMessage         `json:"pipeline-idb-cache"`
+	AreaLights            []AreaLight             `json:"areaLights"`
+	PostEffects           []rawMoonshotPostEffect `json:"postEffects"`
+	PostFX                []rawMoonshotPostEffect `json:"postFX"`
+	Materials             []rawMoonshotNode       `json:"materials"`
+	Objects               []rawMoonshotNode       `json:"objects"`
+	ComputeParticles      []rawMoonshotNode       `json:"computeParticles"`
+	Environment           *rawMoonshotEnvelope    `json:"environment"`
+	Scene                 *rawMoonshotEnvelope    `json:"scene"`
 }
 
 func parseMoonshotEnvelope(env *rawMoonshotEnvelope) MoonshotFeatures {
@@ -365,7 +481,15 @@ func parseMoonshotEnvelope(env *rawMoonshotEnvelope) MoonshotFeatures {
 		out.HairSSS = cfg
 		out.Flags.HairSSS = true
 	}
+	if len(env.AreaLights) > 0 {
+		out.AreaLights = normalizeAreaLights(env.AreaLights)
+		out.Flags.HairSSS = true
+	}
 
+	if cfg, ok := decodeOptInConfigTwo[GPUBVHConfig](env.GPUBVH, env.GPUBVHKebab, func(c *GPUBVHConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.GPUBVH = cfg
+		out.Flags.GPUBVH = true
+	}
 	if cfg, ok := decodeOptInConfig[GIConfig](env.GI, func(c *GIConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
 		out.GI = cfg
 		out.Flags.GI = true
@@ -389,6 +513,19 @@ func parseMoonshotEnvelope(env *rawMoonshotEnvelope) MoonshotFeatures {
 	} else if cfg, ok := firstNodeElioSynth(env.Materials, env.Objects); ok {
 		out.ElioSynth = cfg
 		out.Flags.ElioSynth = true
+	}
+
+	if cfg, ok := decodeOptInConfigTwo[FloatingOriginConfig](env.FloatingOrigin, env.FloatingOriginKebab, func(c *FloatingOriginConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.FloatingOrigin = cfg
+		out.Flags.WorldStream = true
+	}
+	if cfg, ok := decodeOptInConfigTwo[WorldStreamConfig](env.WorldStream, env.WorldStreamKebab, func(c *WorldStreamConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.WorldStream = cfg
+		out.Flags.WorldStream = true
+	}
+	if cfg, ok := decodeOptInConfigTwo[PipelineIDBCacheConfig](env.PipelineIDBCache, env.PipelineIDBCacheKebab, func(c *PipelineIDBCacheConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.PipelineIDBCache = cfg
+		out.Flags.PipelineIDBCache = true
 	}
 
 	return out
@@ -465,15 +602,20 @@ func decodeOptInConfig[T any](raw json.RawMessage, enable func(*T)) (*T, bool) {
 
 func mergeMoonshotFeatures(a, b MoonshotFeatures) MoonshotFeatures {
 	out := MoonshotFeatures{
-		Flags:      a.Flags.Merge(b.Flags),
-		VisBuffer:  a.VisBuffer,
-		VSM:        a.VSM,
-		TAAU:       a.TAAU,
-		HairSSS:    a.HairSSS,
-		GI:         a.GI,
-		PathTracer: a.PathTracer,
-		ElioVFX:    a.ElioVFX,
-		ElioSynth:  a.ElioSynth,
+		Flags:            a.Flags.Merge(b.Flags),
+		VisBuffer:        a.VisBuffer,
+		VSM:              a.VSM,
+		TAAU:             a.TAAU,
+		HairSSS:          a.HairSSS,
+		GPUBVH:           a.GPUBVH,
+		GI:               a.GI,
+		PathTracer:       a.PathTracer,
+		ElioVFX:          a.ElioVFX,
+		ElioSynth:        a.ElioSynth,
+		FloatingOrigin:   a.FloatingOrigin,
+		WorldStream:      a.WorldStream,
+		PipelineIDBCache: a.PipelineIDBCache,
+		AreaLights:       a.AreaLights,
 	}
 	if out.VisBuffer == nil {
 		out.VisBuffer = b.VisBuffer
@@ -487,6 +629,9 @@ func mergeMoonshotFeatures(a, b MoonshotFeatures) MoonshotFeatures {
 	if out.HairSSS == nil {
 		out.HairSSS = b.HairSSS
 	}
+	if out.GPUBVH == nil {
+		out.GPUBVH = b.GPUBVH
+	}
 	if out.GI == nil {
 		out.GI = b.GI
 	}
@@ -499,5 +644,86 @@ func mergeMoonshotFeatures(a, b MoonshotFeatures) MoonshotFeatures {
 	if out.ElioSynth == nil {
 		out.ElioSynth = b.ElioSynth
 	}
+	if out.FloatingOrigin == nil {
+		out.FloatingOrigin = b.FloatingOrigin
+	}
+	if out.WorldStream == nil {
+		out.WorldStream = b.WorldStream
+	}
+	if out.PipelineIDBCache == nil {
+		out.PipelineIDBCache = b.PipelineIDBCache
+	}
+	if len(out.AreaLights) == 0 && len(b.AreaLights) > 0 {
+		out.AreaLights = b.AreaLights
+	}
 	return out
+}
+
+func cloneEnabledConfig[T any](cfg *T, enabled func(*T) bool) *T {
+	if cfg == nil || !enabled(cfg) {
+		return nil
+	}
+	copyVal := *cfg
+	return &copyVal
+}
+
+func normalizeFloatingOriginConfig(cfg *FloatingOriginConfig) *FloatingOriginConfig {
+	if !cfg.IsEnabled() {
+		return nil
+	}
+	norm := cfg.Normalized()
+	return &norm
+}
+
+func normalizeWorldStreamConfig(cfg *WorldStreamConfig) *WorldStreamConfig {
+	if !cfg.IsEnabled() {
+		return nil
+	}
+	norm := cfg.Normalized()
+	return &norm
+}
+
+func applyPropsMoonshotConfigs(dst *EnvironmentIR, p Props) {
+	if dst == nil {
+		return
+	}
+	if dst.VisBuffer == nil {
+		dst.VisBuffer = cloneEnabledConfig(p.VisBuffer, (*VisBufferConfig).IsEnabled)
+	}
+	if dst.VSM == nil {
+		dst.VSM = cloneEnabledConfig(p.VSM, (*VSMConfig).IsEnabled)
+	}
+	if dst.GI == nil {
+		dst.GI = cloneEnabledConfig(p.GI, (*GIConfig).IsEnabled)
+	}
+	if dst.PathTracer == nil {
+		dst.PathTracer = cloneEnabledConfig(p.PathTracer, (*PathTracerConfig).IsEnabled)
+	}
+	if dst.TAAU == nil {
+		dst.TAAU = cloneEnabledConfig(p.TAAU, (*TAAUConfig).IsEnabled)
+	}
+	if dst.HairSSS == nil {
+		dst.HairSSS = cloneEnabledConfig(p.HairSSS, (*HairSSSConfig).IsEnabled)
+	}
+	if dst.GPUBVH == nil {
+		dst.GPUBVH = cloneEnabledConfig(p.GPUBVH, (*GPUBVHConfig).IsEnabled)
+	}
+	if dst.ElioVFX == nil {
+		dst.ElioVFX = cloneEnabledConfig(p.ElioVFX, (*ElioVFXConfig).IsEnabled)
+	}
+	if dst.ElioSynth == nil {
+		dst.ElioSynth = cloneEnabledConfig(p.ElioSynth, (*ElioSynthConfig).IsEnabled)
+	}
+	if dst.FloatingOrigin == nil {
+		dst.FloatingOrigin = normalizeFloatingOriginConfig(p.FloatingOrigin)
+	}
+	if dst.WorldStream == nil {
+		dst.WorldStream = normalizeWorldStreamConfig(p.WorldStream)
+	}
+	if dst.PipelineIDBCache == nil {
+		dst.PipelineIDBCache = cloneEnabledConfig(p.PipelineIDBCache, (*PipelineIDBCacheConfig).IsEnabled)
+	}
+	if len(dst.AreaLights) == 0 && len(p.AreaLights) > 0 {
+		dst.AreaLights = normalizeAreaLights(p.AreaLights)
+	}
 }

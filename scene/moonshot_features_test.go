@@ -311,23 +311,30 @@ func TestMoonshotFeaturesMergeOrderAndDeterminism(t *testing.T) {
 		(*VSMConfig)(nil).IsEnabled() ||
 		(*TAAUConfig)(nil).IsEnabled() ||
 		(*HairSSSConfig)(nil).IsEnabled() ||
+		(*GPUBVHConfig)(nil).IsEnabled() ||
 		(*GIConfig)(nil).IsEnabled() ||
 		(*PathTracerConfig)(nil).IsEnabled() ||
 		(*ElioVFXConfig)(nil).IsEnabled() ||
-		(*ElioSynthConfig)(nil).IsEnabled() {
+		(*ElioSynthConfig)(nil).IsEnabled() ||
+		(*FloatingOriginConfig)(nil).IsEnabled() ||
+		(*WorldStreamConfig)(nil).IsEnabled() ||
+		(*PipelineIDBCacheConfig)(nil).IsEnabled() {
 		t.Fatal("nil config pointer must report IsEnabled() == false")
 	}
 
 	// Verify deterministic output across 100 repeated parses.
 	payload, err := json.Marshal(map[string]any{
-		"visBuffer":  VisBufferConfig{Enabled: true, HiZOcclusion: true},
-		"vsm":        VSMConfig{Enabled: true, PageSize: 128},
-		"taau":       TAAUConfig{Enabled: true, RenderScale: 0.75},
-		"hairSSS":    HairSSSConfig{Enabled: true, HairMarschner: true},
-		"gi":         GIConfig{Enabled: true, Mode: "ddgi"},
-		"pathTracer": PathTracerConfig{Enabled: true, SVGF: true},
-		"elioVFX":    ElioVFXConfig{Enabled: true, XPBDCloth: true},
-		"elioSynth":  ElioSynthConfig{Enabled: true, Resolution: 512},
+		"visBuffer":        VisBufferConfig{Enabled: true, HiZOcclusion: true},
+		"vsm":              VSMConfig{Enabled: true, PageSize: 128},
+		"taau":             TAAUConfig{Enabled: true, RenderScale: 0.75},
+		"hairSSS":          HairSSSConfig{Enabled: true, HairMarschner: true},
+		"gpuBVH":           GPUBVHConfig{Enabled: true, MaxTriangles: 100000, RefitDynamic: true},
+		"gi":               GIConfig{Enabled: true, Mode: "ddgi"},
+		"pathTracer":       PathTracerConfig{Enabled: true, SVGF: true},
+		"elioVFX":          ElioVFXConfig{Enabled: true, XPBDCloth: true},
+		"elioSynth":        ElioSynthConfig{Enabled: true, Resolution: 512},
+		"worldStream":      WorldStreamConfig{Enabled: true, CellSize: 512},
+		"pipelineIDBCache": PipelineIDBCacheConfig{Enabled: true, MaxEntries: 64},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -341,5 +348,139 @@ func TestMoonshotFeaturesMergeOrderAndDeterminism(t *testing.T) {
 		if !reflect.DeepEqual(next, first) {
 			t.Fatalf("iteration %d produced non-deterministic parse: %+v vs %+v", i, next, first)
 		}
+	}
+}
+
+func TestMoonshotTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.T) {
+	// 1. Default scene and explicitly-disabled moonshot structs emit zero extra bytes.
+	baseProps := Props{
+		Width:  800,
+		Height: 600,
+		Environment: Environment{
+			AmbientColor:     "#ffffff",
+			AmbientIntensity: 0.25,
+		},
+		Graph: NewGraph(Mesh{ID: "cube", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}}),
+	}
+	disabledProps := baseProps
+	disabledProps.Environment.VisBuffer = &VisBufferConfig{Enabled: false, HiZOcclusion: true}
+	disabledProps.Environment.VSM = &VSMConfig{Enabled: false, VirtualResolution: 4096}
+	disabledProps.Environment.GI = &GIConfig{Enabled: false, CascadeCount: 4}
+	disabledProps.Environment.PathTracer = &PathTracerConfig{Enabled: false, MaxBounces: 4}
+	disabledProps.Environment.TAAU = &TAAUConfig{Enabled: false, RenderScale: 0.5}
+	disabledProps.Environment.HairSSS = &HairSSSConfig{Enabled: false, HairMarschner: true}
+	disabledProps.Environment.GPUBVH = &GPUBVHConfig{Enabled: false}
+	disabledProps.Environment.ElioVFX = &ElioVFXConfig{Enabled: false, MaxParticles: 1024}
+	disabledProps.Environment.ElioSynth = &ElioSynthConfig{Enabled: false, Resolution: 256}
+	disabledProps.Environment.FloatingOrigin = &FloatingOriginConfig{Enabled: false, CellSize: 512}
+	disabledProps.Environment.WorldStream = &WorldStreamConfig{Enabled: false, CellSize: 512}
+	disabledProps.Environment.PipelineIDBCache = &PipelineIDBCacheConfig{Enabled: false, MaxEntries: 32}
+	disabledProps.VisBuffer = &VisBufferConfig{Enabled: false}
+
+	baseBytes, err := json.Marshal(baseProps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledBytes, err := json.Marshal(disabledProps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(baseBytes) != string(disabledBytes) {
+		t.Fatalf("disabled Moonshot configs leaked bytes:\nbase:     %s\ndisabled: %s", baseBytes, disabledBytes)
+	}
+	if DetectMoonshotFeatures(disabledBytes).Any() {
+		t.Fatalf("disabled Moonshot configs triggered feature detection: %+v", DetectMoonshotFeatures(disabledBytes))
+	}
+	if !(Environment{VisBuffer: &VisBufferConfig{Enabled: false}}).sceneIR().IsZero() {
+		t.Fatal("disabled Moonshot Environment must lower to IsZero() == true")
+	}
+
+	// 2. Populated Environment + AreaLights round-trips cleanly through SceneIR JSON & LegacyProps.
+	enabledProps := Props{
+		Environment: Environment{
+			VisBuffer:        &VisBufferConfig{Enabled: true, HiZOcclusion: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124},
+			VSM:              &VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128, PhysicalPages: 512, StaticPageCache: true},
+			GI:               &GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4, ProbeSpacing: 2.0, RaysPerProbe: 64},
+			PathTracer:       &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true},
+			TAAU:             &TAAUConfig{Enabled: true, RenderScale: 0.67, ReactiveMask: true, Sharpness: 0.3},
+			HairSSS:          &HairSSSConfig{Enabled: true, HairMarschner: true, Subsurface: true, LTCAreaLights: true, ScatterRadius: 1.2},
+			GPUBVH:           &GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
+			ElioVFX:          &ElioVFXConfig{Enabled: true, MaxParticles: 32768, RibbonTrails: true, XPBDCloth: true},
+			ElioSynth:        &ElioSynthConfig{Enabled: true, Resolution: 1024, GenerateMips: true, NormalMap: true, ORMMap: true},
+			FloatingOrigin:   &FloatingOriginConfig{Enabled: true, CellSize: 512, ShiftThreshold: 1024, Hysteresis: 128, SnapToCell: true},
+			WorldStream:      &WorldStreamConfig{Enabled: true, ManifestURI: "/world/cells.gws", CellSize: 512, LoadRadius: 2048},
+			PipelineIDBCache: &PipelineIDBCacheConfig{Enabled: true, DBName: "gosx-pipelines", MaxEntries: 128},
+			AreaLights: []AreaLight{
+				{
+					ID:         "key-panel",
+					Shape:      AreaLightShapeRect,
+					Position:   Vec3(0, 3, 2),
+					Direction:  Vec3(0, -0.5, -0.86),
+					Tangent:    Vec3(1, 0, 0),
+					Width:      2.5,
+					Height:     1.25,
+					Color:      "#fff4e0",
+					Intensity:  4.5,
+					CastShadow: true,
+					TwoSided:   false,
+				},
+				{
+					ID:        "rim-tube",
+					Shape:     AreaLightShapeTube,
+					Position:  Vec3(-2, 2, -1),
+					Normal:    Vec3(1, 0, 0),
+					Tangent:   Vec3(0, 1, 0),
+					Width:     1.8,
+					Radius:    0.08,
+					Color:     "#80d0ff",
+					Intensity: 2.0,
+					TwoSided:  true,
+				},
+			},
+		},
+	}
+
+	ir := enabledProps.SceneIR()
+	irBytes, err := json.Marshal(ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decodedIR SceneIR
+	if err := json.Unmarshal(irBytes, &decodedIR); err != nil {
+		t.Fatalf("unmarshal SceneIR: %v", err)
+	}
+	if !decodedIR.Environment.VisBuffer.IsEnabled() || !decodedIR.Environment.VSM.IsEnabled() ||
+		!decodedIR.Environment.GI.IsEnabled() || !decodedIR.Environment.PathTracer.IsEnabled() ||
+		!decodedIR.Environment.TAAU.IsEnabled() || !decodedIR.Environment.HairSSS.IsEnabled() ||
+		!decodedIR.Environment.GPUBVH.IsEnabled() || !decodedIR.Environment.ElioVFX.IsEnabled() ||
+		!decodedIR.Environment.ElioSynth.IsEnabled() || !decodedIR.Environment.FloatingOrigin.IsEnabled() ||
+		!decodedIR.Environment.WorldStream.IsEnabled() || !decodedIR.Environment.PipelineIDBCache.IsEnabled() {
+		t.Fatalf("SceneIR round-trip lost enabled moonshot config: %+v", decodedIR.Environment)
+	}
+	if len(decodedIR.Environment.AreaLights) != 2 || decodedIR.Environment.AreaLights[1].Shape != AreaLightShapeTube || decodedIR.Environment.AreaLights[1].Radius != 0.08 {
+		t.Fatalf("SceneIR round-trip lost AreaLights: %+v", decodedIR.Environment.AreaLights)
+	}
+
+	rawProps := enabledProps.RawPropsJSON()
+	parsed := ParseMoonshotFeatures(rawProps)
+	if !reflect.DeepEqual(parsed.Flags.EnabledKeys(), AllMoonshotFeatureKeys()) {
+		t.Fatalf("ParseMoonshotFeatures(Props.RawPropsJSON) = %v, want %v", parsed.Flags.EnabledKeys(), AllMoonshotFeatureKeys())
+	}
+	if len(parsed.AreaLights) != 2 {
+		t.Fatalf("expected 2 AreaLights parsed, got %d", len(parsed.AreaLights))
+	}
+
+	// Verify top-level Props fields lower into SceneIR.Environment as well.
+	topProps := Props{
+		VisBuffer:      &VisBufferConfig{Enabled: true},
+		FloatingOrigin: &FloatingOriginConfig{Enabled: true, CellSize: 256},
+		AreaLights:     []AreaLight{{ID: "disk", Shape: AreaLightShapeDisk, Radius: 0.75, Intensity: 3.0}},
+	}
+	topIR := topProps.SceneIR()
+	if !topIR.Environment.VisBuffer.IsEnabled() || !topIR.Environment.FloatingOrigin.IsEnabled() || len(topIR.Environment.AreaLights) != 1 {
+		t.Fatalf("expected top-level Props fields to lower into SceneIR.Environment: %+v", topIR.Environment)
+	}
+	if _, ok := topProps.LegacyProps()["scene"].(map[string]any)["environment"]; !ok {
+		t.Fatal("expected LegacyProps().scene.environment to contain lowered Moonshot fields")
 	}
 }
