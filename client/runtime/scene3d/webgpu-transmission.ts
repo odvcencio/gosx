@@ -4,16 +4,6 @@ const WGSL_TRANSMISSION_SCREEN_BINDINGS = `@group(0) @binding(15) var transmissi
 @group(0) @binding(16) var transmissionSampler: sampler;
 @group(0) @binding(17) var<uniform> transmissionCapture: vec4f;
 `;
-const WGSL_TRANSMISSION_SCREEN_SAMPLE = `    if (transmissionCapture.y > 0.5) {
-        let exit = frame.projMatrix * frame.viewMatrix * vec4f(P + ray * pathLength, 1.0);
-        if (exit.w > 0.0 && exit.z >= 0.0) {
-            let uv = exit.xy / exit.w * vec2f(0.5, -0.5) + vec2f(0.5);
-            let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
-            let scene = textureSampleLevel(transmissionScene, transmissionSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), roughness * transmissionCapture.x).rgb;
-            return mix(light, scene, smoothstep(0.0, 0.025, edge));
-        }
-    }
-`;
 const WGSL_TRANSMISSION = `
 ${WGSL_TRANSMISSION_SCREEN_BINDINGS}fn transmissionEnvironment(ray: vec3f, roughness: f32) -> vec3f {
     let d = rotateEnvY(ray, env.envRotation);
@@ -41,7 +31,16 @@ fn volumeThicknessScale(m: mat4x4f) -> f32 {
 fn volumeSampleRefracted(P: vec3f, ray: vec3f, roughness: f32, pathLength: f32) -> vec3f {
     if (dot(ray, ray) < 0.0001) { return vec3f(0.0); }
     let light = transmissionEnvironment(ray, roughness);
-${WGSL_TRANSMISSION_SCREEN_SAMPLE}    return light;
+    if (transmissionCapture.y > 0.5) {
+        let exit = frame.projMatrix * frame.viewMatrix * vec4f(P + ray * pathLength, 1.0);
+        if (exit.w > 0.0 && exit.z >= 0.0) {
+            let uv = exit.xy / exit.w * vec2f(0.5, -0.5) + vec2f(0.5);
+            let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+            let scene = textureSampleLevel(transmissionScene, transmissionSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), roughness * transmissionCapture.x).rgb;
+            return mix(light, scene, smoothstep(0.0, 0.025, edge));
+        }
+    }
+    return light;
 }
 fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: f32) -> vec3f {
     let ior = material.volume.y;
@@ -62,8 +61,9 @@ fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: 
     return light;
 }
 `;
+const WGSL_TRANSMISSION_NO_SCREEN_FALLBACK = "fn volumeSampleRefracted(P: vec3f, ray: vec3f, roughness: f32, pathLength: f32) -> vec3f {\n    if (dot(ray, ray) < 0.0001) { return vec3f(0.0); }\n    return transmissionEnvironment(ray, roughness);\n}";
 function wgpuPBRWithoutScreenTransmission(src: string): string {
-    return src.replace(WGSL_TRANSMISSION_SCREEN_BINDINGS, "").replace(WGSL_TRANSMISSION_SCREEN_SAMPLE, "");
+    return src.replace(WGSL_TRANSMISSION_SCREEN_BINDINGS, "").replace(/fn volumeSampleRefracted\([\s\S]*?(?=\nfn volumeTransmission\()/, WGSL_TRANSMISSION_NO_SCREEN_FALLBACK);
 }
 function wgpuCreateTransmissionResources(device: any) {
     var sampler = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear" });

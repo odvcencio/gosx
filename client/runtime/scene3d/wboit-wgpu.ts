@@ -231,13 +231,13 @@ function wgpuCreateWBOIT(resources: () => any, helpers?: any, opts?: { revealFor
 const wboitControllersByOwner = new WeakMap<object, ReturnType<typeof wgpuCreateWBOIT>>();
 const wboitActiveControllers = new Set<ReturnType<typeof wgpuCreateWBOIT>>();
 
-function wboitKey(o: any, fb?: any): object | null {
+function wboitKey(o: any): object | null {
   const r = o?.resources;
-  return o && typeof o === "object" ? (o.owner || r?.owner || r?.device || r || fb || null) : (fb || null);
+  return o && typeof o === "object" ? o.owner || r?.owner || r?.device || r || o : null;
 }
 
 function wboitGetController(ownerOrDevice: any, opts?: { revealFormat?: string; labelPrefix?: string }, deviceHint?: any) {
-  const key = wboitKey(ownerOrDevice, deviceHint ? null : ownerOrDevice), device = deviceHint || ownerOrDevice?.device || ownerOrDevice?.resources?.device || ownerOrDevice;
+  const key = wboitKey(ownerOrDevice), device = deviceHint || ownerOrDevice?.device || ownerOrDevice?.resources?.device || ownerOrDevice;
   if (!key || !device || typeof device !== "object") return null;
   let ctrl = wboitControllersByOwner.get(key);
   if (!ctrl || ctrl.isDisposed()) {
@@ -254,7 +254,8 @@ function wboitDispose(ownerOrDevice?: any): void {
     if (ctrl) { ctrl.dispose(); wboitActiveControllers.delete(ctrl); wboitControllersByOwner.delete(key); }
     return;
   }
-  for (const ctrl of Array.from(wboitActiveControllers)) ctrl.dispose();
+  if (arguments.length !== 0) return;
+  for (const ctrl of wboitActiveControllers) ctrl.dispose();
   wboitActiveControllers.clear();
 }
 

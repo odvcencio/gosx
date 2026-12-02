@@ -443,9 +443,14 @@ function collectStandaloneAndModuleShaders(collected) {
       const vb = api.getController?.(dev, "rgba16float");
       vb?.prepare?.();
       vb?.dispose?.();
+      for (const specular of [false, true]) {
+        api.seedForwardPass({ owner: {}, device: dev, pass: dev.createCommandEncoder().beginRenderPass({}),
+          vis: {}, samples: 1, specular, createPipeline: (device, _kind, desc) => device.createRenderPipeline(desc),
+          requirePipeline: pipeline => pipeline });
+      }
     });
     invokeController("__gosx_scene3d_vsm_wgpu_api", (api, dev) => {
-      const vsm = api.createController?.(dev);
+      const vsm = api.createVSMController?.(dev);
       vsm?.prepare?.();
       vsm?.dispose?.();
     });

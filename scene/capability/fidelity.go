@@ -85,7 +85,7 @@ var Fidelity = map[Lobe]map[Backend]FidelityNote{
 		BackendWebGL:  {Unsupported, "no scene input and no shader path: thin leaves and paper do not glow when lit from behind"},
 	},
 	LobeSubsurface: {
-		BackendWebGPU: {Unsupported, "no scene input and no shader path: skin and wax shade as opaque surfaces"},
+		BackendWebGPU: {Approximate, "material subsurface mask drives opt-in screen-space separable SSS diffusion via the hair-sss post pass; direct lighting shades as opaque without hairSSS enabled"},
 		BackendWebGL:  {Unsupported, "no scene input and no shader path: skin and wax shade as opaque surfaces"},
 	},
 	LobeObjectMotionBlur: {

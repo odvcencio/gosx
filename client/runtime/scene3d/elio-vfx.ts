@@ -250,7 +250,7 @@ interface ElioVFXLiveStepResult {
     "@group(0) @binding(4) var<storage, read_write> deadList: array<u32>;",
     "@group(0) @binding(5) var<storage, read_write> counters: Counters;",
     "@group(0) @binding(6) var sdfField: texture_3d<f32>;",
-    "@group(0) @binding(7) var depthTex: texture_2d<f32>;",
+    "@group(0) @binding(7) var depthTex: texture_depth_2d;",
     "@group(0) @binding(8) var velocityField: texture_3d<f32>;",
     "@compute @workgroup_size(64, 1, 1)",
     "fn main(@builtin(global_invocation_id) gid: vec3u) {",
@@ -291,7 +291,7 @@ interface ElioVFXLiveStepResult {
     "        let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
     "        if (all(uv >= vec2f(0.0)) && all(uv < vec2f(1.0))) {",
     "            let dDims = vec2f(textureDimensions(depthTex, 0));",
-    "            let sceneZ = textureLoad(depthTex, vec2i(uv * dDims), 0).r;",
+    "            let sceneZ = textureLoad(depthTex, vec2i(uv * dDims), 0);",
     "            if (ndc.z > sceneZ && ndc.z < sceneZ + 0.05) { vel.y = abs(vel.y) * u.dtTimeEmitRestitution.w; }",
     "        }",
     "    }",
@@ -602,8 +602,8 @@ interface ElioVFXLiveStepResult {
       label: prefix + "fallback-depth",
       dimension: "2d",
       size: [1, 1, 1],
-      format: "r32float",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      format: "depth24plus",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
     });
     const fallbackVel = device.createTexture({
       label: prefix + "fallback-velocity",
@@ -694,14 +694,14 @@ interface ElioVFXLiveStepResult {
     let submittedCommandBuffers = 0;
     let inlineTimingGuarded = false;
 
-    const bgCache = new Map<string, any>();
-    function cachedBindGroup(key: string, pipeline: any, entries: any[]): any {
-      let bg = bgCache.get(key);
-      if (bg) return bg;
+    const bgCache = new Map<string, { pipeline: any; views: any[]; group: any }>();
+    function cachedBindGroup(key: string, pipeline: any, entries: any[], views: any[] = []): any {
+      const cached = bgCache.get(key);
+      if (cached?.pipeline === pipeline && views.every((view, index) => view === cached.views[index])) return cached.group;
       const layout = pipeline.getBindGroupLayout ? pipeline.getBindGroupLayout(0) : undefined;
-      bg = device.createBindGroup({ label: prefix + key, layout, entries });
-      bgCache.set(key, bg);
-      return bg;
+      const group = device.createBindGroup({ label: prefix + key, layout, entries });
+      bgCache.set(key, { pipeline, views, group });
+      return group;
     }
 
     function makePassDesc(label: string, inlineTiming: boolean, frameTS: Record<string, unknown> | undefined): Record<string, unknown> {
@@ -835,7 +835,7 @@ interface ElioVFXLiveStepResult {
         });
       }
 
-      const simKey = "sim-" + (parity % 2) + (frame.sdfTextureView ? "-customsdf" : "") + (frame.depthView ? "-customdepth" : "") + (frame.velocityFieldView ? "-customvel" : "");
+      const simKey = "sim-" + (parity % 2);
       const bgSim = cachedBindGroup(simKey, pipeSim, [
         { binding: 0, resource: { buffer: uniforms } },
         { binding: 1, resource: { buffer: particles } },
@@ -846,7 +846,7 @@ interface ElioVFXLiveStepResult {
         { binding: 6, resource: sdfView },
         { binding: 7, resource: depthView },
         { binding: 8, resource: velView },
-      ]);
+      ], [sdfView, depthView, velView]);
       ops.push((enc, allowTS) => {
         const cp = enc.beginComputePass(makePassDesc(prefix + "sim-compact", !allowTS, frame.timestampWrites));
         cp.setPipeline(pipeSim);
@@ -898,17 +898,22 @@ interface ElioVFXLiveStepResult {
         const pipeCP = resolvePipeline(host, pClothPredict);
         const pipeCS = resolvePipeline(host, pClothSolve);
         if (pipeCP && pipeCS) {
-          const bgCloth = cachedBindGroup("cloth", pipeCP, [
+          const bgClothPredict = cachedBindGroup("cloth-predict", pipeCP, [
             { binding: 0, resource: { buffer: uniforms } },
             { binding: 1, resource: { buffer: clothPos } },
             { binding: 2, resource: { buffer: clothPrev } },
+            { binding: 3, resource: { buffer: clothInvMass } },
+          ]);
+          const bgClothSolve = cachedBindGroup("cloth-solve", pipeCS, [
+            { binding: 0, resource: { buffer: uniforms } },
+            { binding: 1, resource: { buffer: clothPos } },
             { binding: 3, resource: { buffer: clothInvMass } },
             { binding: 4, resource: { buffer: clothConstraintBuf } },
           ]);
           ops.push((enc, allowTS) => {
             const cp = enc.beginComputePass(makePassDesc(prefix + "cloth-predict", !allowTS, frame.timestampWrites));
             cp.setPipeline(pipeCP);
-            cp.setBindGroup(0, bgCloth);
+            cp.setBindGroup(0, bgClothPredict);
             cp.dispatchWorkgroups(Math.ceil(clothVertices / wgSize), 1, 1);
             cp.end();
           });
@@ -916,7 +921,7 @@ interface ElioVFXLiveStepResult {
             ops.push((enc, allowTS) => {
               const cp = enc.beginComputePass(makePassDesc(prefix + "cloth-solve-" + sub, !allowTS, frame.timestampWrites));
               cp.setPipeline(pipeCS);
-              cp.setBindGroup(0, bgCloth);
+              cp.setBindGroup(0, bgClothSolve);
               cp.dispatchWorkgroups(Math.ceil(clothConstraints / wgSize), 1, 1);
               cp.end();
             });

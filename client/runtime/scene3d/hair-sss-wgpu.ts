@@ -1528,7 +1528,9 @@ interface HairSSSController {
     let curColor = ensureView(ctx.inputColorView || ctx.hdrColorView || ctx.colorView, "in", "rgba16float", colorUsage, 0);
     const outView = ensureView(ctx.outputColorView || ctx.hdrOutputView || ctx.outputView, "out", "rgba16float", colorUsage, 1);
     const depthView = ensureView(ctx.depthView, "depth", ctx.depthFormat || "depth24plus", depthUsage, 2);
-    const normalMaskView = ensureView(ctx.normalRoughnessView || ctx.normalMaskView || ctx.normalView, "nrm", "rgba16float", colorUsage, 3);
+    const normalView = ensureView(ctx.normalRoughnessView || ctx.normalView, "nrm", "rgba16float", colorUsage, 3);
+    const sssMaskView = ctx.sssMaskView || ctx.normalMaskView;
+    const runSubsurface = cfg.subsurface !== false && Boolean(sssMaskView);
 
     const ownEncoder = !ctx.encoder;
     const encoder = ctx.encoder || device.createCommandEncoder({ label: "gosx-hair-sss-frame" });
@@ -1541,14 +1543,14 @@ interface HairSSSController {
 
     let ltcEvaluated = 0;
     if (cfg.ltcAreaLights !== false && areaLights.length > 0) {
-      const ltcOut = cfg.subsurface !== false ? ensureView(ctx.ltcOutputView, "ltc", "rgba16float", colorUsage, 4) : outView;
+      const ltcOut = runSubsurface ? ensureView(ctx.ltcOutputView, "ltc", "rgba16float", colorUsage, 4) : outView;
       if (st.controller.applyAreaLights(encoder, {
         areaLights,
         invViewProj: ctx.invViewProj || identity,
         cameraPos: ctx.cameraPos || [0, 1.5, 4],
         inputColorView: curColor,
         depthView,
-        normalRoughnessView: normalMaskView,
+        normalRoughnessView: normalView,
         albedoView: ctx.albedoView,
         outputColorView: ltcOut,
         width,
@@ -1562,8 +1564,8 @@ interface HairSSSController {
     }
 
     let sssExecuted = false;
-    if (cfg.subsurface !== false) {
-      sssExecuted = st.controller.runSSS(encoder, curColor, depthView, normalMaskView, outView, width, height, {
+    if (runSubsurface) {
+      sssExecuted = st.controller.runSSS(encoder, curColor, depthView, sssMaskView, outView, width, height, {
         sssWidth: ctx.scatterRadius ?? cfg.scatterRadius ?? ctx.sssWidth,
         numSamples: ctx.sampleCount ?? cfg.sampleCount ?? ctx.numSamples,
         strength: ctx.strength ?? cfg.strength,

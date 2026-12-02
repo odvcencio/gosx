@@ -61,6 +61,7 @@ interface PathTracerFrameInput {
   invViewProj?: Float32Array | number[];
   viewProj?: Float32Array | number[];
   prevViewProj?: Float32Array | number[];
+  historyViewProj?: Float32Array | number[];
   cameraPos?: [number, number, number];
   cameraForward?: [number, number, number];
   cameraRight?: [number, number, number];
@@ -124,11 +125,27 @@ interface PathTracerController {
   const DI_RES_FLOATS = 8; // 32 bytes per reservoir
   const GI_RES_FLOATS = 16; // 64 bytes per reservoir
 
+  const PT_PIXEL_BYTES = Math.max(GBUFFER_FLOATS, PATH_STATE_FLOATS, DI_RES_FLOATS, GI_RES_FLOATS) * 4;
+
+  function pathTracerPixelLimit(limits: any): number {
+    return Math.floor(Math.min(limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
+      limits?.maxBufferSize ?? Infinity) / PT_PIXEL_BYTES);
+  }
+
+  function pathTracerResolution(device: any, width: number, height: number): [number, number] {
+    const limit = pathTracerPixelLimit(device.limits);
+    const maxSide = device.limits?.maxTextureDimension2D ?? 8192;
+    const scale = Math.min(1, Math.sqrt(limit / (width * height)), maxSide / width, maxSide / height);
+    const w = Math.max(1, Math.min(limit, Math.floor(width * scale)));
+    return [w, Math.max(1, Math.min(Math.floor(limit / w), Math.floor(height * scale)))];
+  }
+
   function isSupported(device: any, adapter?: any): boolean {
     if (!device || typeof device.createComputePipeline !== "function" || typeof device.createBuffer !== "function") {
       return false;
     }
     const limits = (device && device.limits) || (adapter && adapter.limits) || null;
+    if (pathTracerPixelLimit(limits) < 1) return false;
     if (limits) {
       if (typeof limits.maxStorageBuffersPerShaderStage === "number" && limits.maxStorageBuffersPerShaderStage < 6) {
         return false;
@@ -1116,6 +1133,7 @@ interface PathTracerController {
       throw new Error("pathtracer-wgpu: WebGPU device is required");
     }
     const cfg = normalizeConfig(opts && opts.config);
+    [cfg.width, cfg.height] = pathTracerResolution(device, cfg.width, cfg.height);
     const prefix = (opts && opts.labelPrefix) || "gosx-pt-";
     const defaultHost = opts && opts.host;
 
@@ -1126,6 +1144,7 @@ interface PathTracerController {
     let resets = 0;
     let resetReason = "";
     let lastViewProj: Float32Array | null = null;
+    let prevRayViewProj: Float32Array | undefined;
     let lastInvViewProj: Float32Array | null = null;
     let lastCameraPos: number[] | null = null;
     let lastGeometryHash = "";
@@ -1400,10 +1419,14 @@ interface PathTracerController {
 
       const geomHash = (frame && frame.geometryHash) || (activeBVH.getPack ? activeBVH.getPack().digestHex : "") || "";
       const lightHash = hashLightState(packedLights, cfg.skyColor, cfg.sunDirection, cfg.sunColor, cfg.sunIntensity);
+      // Temporal jitter changes the ray matrices every frame. Only stable
+      // camera motion should invalidate the accumulated samples.
+      const historyViewProj = frame?.historyViewProj || frame?.viewProj;
+      const historyInvViewProj = frame?.historyViewProj ? null : frame?.invViewProj;
       const camMoved =
         Boolean(frame && frame.cameraDirty) ||
-        mat4Changed(lastViewProj, frame && frame.viewProj) ||
-        mat4Changed(lastInvViewProj, frame && frame.invViewProj) ||
+        mat4Changed(lastViewProj, historyViewProj) ||
+        mat4Changed(lastInvViewProj, historyInvViewProj || undefined) ||
         vec3Changed(lastCameraPos, frame && frame.cameraPos);
       const lightsChanged = lastLightHash !== "" && lightHash !== lastLightHash;
       const geomChanged = lastGeometryHash !== "" && geomHash !== lastGeometryHash;
@@ -1419,13 +1442,17 @@ interface PathTracerController {
         resetReason = triggeredReason;
       }
 
-      if (frame && frame.viewProj && frame.viewProj.length >= 16) {
+      if (historyViewProj && historyViewProj.length >= 16) {
         if (!lastViewProj) lastViewProj = new Float32Array(16);
-        for (let i = 0; i < 16; i++) lastViewProj[i] = Number(frame.viewProj[i]) || 0;
+        for (let i = 0; i < 16; i++) lastViewProj[i] = Number(historyViewProj[i]) || 0;
       }
-      if (frame && frame.invViewProj && frame.invViewProj.length >= 16) {
+      if (historyInvViewProj && historyInvViewProj.length >= 16) {
         if (!lastInvViewProj) lastInvViewProj = new Float32Array(16);
-        for (let i = 0; i < 16; i++) lastInvViewProj[i] = Number(frame.invViewProj[i]) || 0;
+        for (let i = 0; i < 16; i++) lastInvViewProj[i] = Number(historyInvViewProj[i]) || 0;
+      } else lastInvViewProj = null;
+      if (frame?.viewProj && frame.viewProj.length >= 16) {
+        frame = { ...frame, prevViewProj: frame.prevViewProj || prevRayViewProj };
+        prevRayViewProj = new Float32Array(frame.viewProj!.slice(0, 16));
       }
       if (frame && frame.cameraPos && frame.cameraPos.length >= 3) {
         lastCameraPos = [frame.cameraPos[0] ?? 0, frame.cameraPos[1] ?? 0, frame.cameraPos[2] ?? 0];
@@ -1755,8 +1782,7 @@ interface PathTracerController {
       render,
       resize: (width: number, height: number) => {
         if (disposed) return;
-        const w = Math.max(1, width | 0);
-        const h = Math.max(1, height | 0);
+        const [w, h] = pathTracerResolution(device, Math.max(1, width | 0), Math.max(1, height | 0));
         if (w === cfg.width && h === cfg.height) return;
         cfg.width = w;
         cfg.height = h;
@@ -1921,6 +1947,7 @@ interface PathTracerController {
       invViewProj: ctx.invViewProj,
       viewProj: ctx.viewProj,
       prevViewProj: ctx.prevViewProj,
+      historyViewProj: ctx.historyViewProj,
       cameraPos: ctx.cameraPos || (cam.x != null ? [cam.x, cam.y ?? 1.5, cam.z ?? 4] : undefined),
       cameraForward: ctx.cameraForward,
       cameraRight: ctx.cameraRight,

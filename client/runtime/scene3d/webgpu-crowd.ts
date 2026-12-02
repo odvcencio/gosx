@@ -1040,7 +1040,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       for (let i = 0; i < frameBatches.length; i++) {
         const state = frameBatches[i];
         if (!state.castShadow) continue;
-        state.shadowListed = Boolean(config && config.shadowLists) && culling && !state.agent && lightDispatched[light] === serial;
+        state.shadowListed = lightSlot >= 0 && Boolean(config && config.shadowLists) && culling && !state.agent && lightDispatched[light] === serial;
         if (drawBatch(pass, state, 2 + light, true)) { drawn += 1; counters.shadowDraws += 1; }
       }
       return drawn;

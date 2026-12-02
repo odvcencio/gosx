@@ -262,3 +262,161 @@ test("6. Owner-keyed caches isolate asset-ext (uv1/color0) and crowd-wgsl across
   assert.equal(crowdCtx.__crowdOut.sceneCrowdGPUResources.get(ownerB), resB, "ownerB crowd cache intact after ownerA disposal");
   crowdCtx.__crowdOut.sceneCrowdGPUDispose(ownerB);
 });
+
+test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on one device", () => {
+  const { device, calls } = makeMockDevice();
+  const ctx = vm.createContext({
+    window: {},
+    GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, COPY_SRC: 4, COPY_DST: 8 },
+    GPUTextureUsage: { TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+  });
+  for (const name of ["vsm-wgpu", "visbuffer-wgpu", "wboit-wgpu"]) {
+    vm.runInContext(transpile("client/runtime/scene3d/" + name + ".ts"), ctx);
+  }
+  const vsm = ctx.window.__gosx_scene3d_vsm_wgpu_api;
+  const vis = ctx.window.__gosx_scene3d_visbuffer_wgpu_api;
+  const wboit = ctx.window.__gosx_scene3d_wboit_wgpu_api;
+  const ownerA = { resources: {} }, ownerB = {}, unknown = {};
+  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const lights = [{ lightId: 0, viewProj: matrix }];
+  const bounds = { min: [0.5, 0.55, 0], max: [0.6, 0.6, 0.5] };
+  const frame = {
+    device, lights, options: { physicalPoolSize: 512, virtualPagesPerAxis: 8 },
+    visiblePages: (activeLights, stats) => vsm.visiblePageRequests(matrix, bounds, activeLights, stats),
+  };
+  const render = (owner, drawTileCasters) => vsm.renderVSMFrame({
+    ...frame, owner, encoder: device.createCommandEncoder(), drawTileCasters,
+  });
+  const unavailable = render(ownerA);
+  assert.equal(unavailable.dirtyPagesRendered, 0);
+  assert.equal(unavailable.stats.dirtyPages, 1);
+  assert.equal(calls.renderPasses.length, 0);
+  assert.equal(render(ownerA, () => false).stats.dirtyPages, 1);
+  const draw = (pass, slot) => {
+    assert.deepEqual([slot.vx, slot.vy], [6, 1]);
+    pass.draw(12);
+  };
+  const a = render(ownerA, draw), b = render(ownerB, draw);
+  assert.equal(a.dirtyPagesRendered, 1);
+  assert.equal(a.stats.dirtyPages, 0);
+  assert.equal(calls.renderPasses.at(-1).draws, 2, "page is cleared and receives caster geometry");
+  assert.equal(render(ownerA, draw).skippedCachedRender, true);
+  assert.notEqual(a.bindings.vsmPageTableBuffer, b.bindings.vsmPageTableBuffer);
+  assert.equal(vsm.getBindings(unknown), null);
+
+  const bindingsByOwner = new Map([[ownerA, a.bindings.vsmPageTableBuffer], [ownerB, b.bindings.vsmPageTableBuffer]]);
+  ctx.window.__gosx_scene3d_gpu_scene_wgpu_api = {
+    negotiateGPUSceneSupport: () => ({ supported: true, indirectFirstInstance: true, maxStorageBuffersPerShaderStage: 8 }),
+    extractSceneForVisBuffer: () => ({ uploadInput: {}, fallbackDraws: { opaqueVisCount: 1 } }),
+  };
+  vis.createVisBufferController = ({ owner }) => {
+    let disposed = false;
+    const color = {};
+    return {
+      syncScene() {}, render(_encoder, frame) {
+        assert.equal(frame.vsm.vsmPageTableBuffer, bindingsByOwner.get(owner));
+        return true;
+      },
+      depthView() {}, visView() {}, normalRoughnessView() {}, shadowMaskView() {}, stats() {},
+      colorView: () => color, isDisposed: () => disposed, dispose: () => { disposed = true; },
+    };
+  };
+  const visFrame = owner => vis.renderVisBufferFrame({ owner, device, encoder: {} });
+  const visA = visFrame(ownerA), visB = visFrame(ownerB);
+  assert.notEqual(visA.controller, visB.controller);
+  assert.equal(visFrame(ownerA).controller, visA.controller);
+
+  const oitA = wboit.getController(ownerA, {}, device);
+  const oitB = wboit.getController(ownerB, {}, device);
+  wboit.dispose(device);
+  wboit.dispose(undefined);
+  assert.equal(oitA.isDisposed(), false);
+  assert.equal(oitB.isDisposed(), false);
+  for (const api of [vsm, vis, wboit]) api.dispose(ownerA);
+  assert.equal(visA.controller.isDisposed(), true);
+  assert.equal(visB.controller.isDisposed(), false);
+  assert.equal(a.controller.isDisposed(), true);
+  assert.equal(b.controller.isDisposed(), false);
+  assert.equal(oitA.isDisposed(), true);
+  assert.equal(oitB.isDisposed(), false);
+  wboit.dispose();
+  assert.equal(oitB.isDisposed(), true);
+});
+
+test("pipeline cache replays tracked explicit layouts and skips opaque handles", async () => {
+  const ctx = vm.createContext({ window: {}, TextEncoder });
+  vm.runInContext(transpile("client/runtime/scene3d/pipeline-idb-cache.ts"), ctx);
+  const api = ctx.window.__gosx_scene3d_pipeline_idb_cache_api;
+  const cache = api.createCache();
+  const layouts = new WeakMap();
+  const device = {
+    createBindGroupLayout(desc) { const handle = {}; layouts.set(handle, desc); return handle; },
+    createPipelineLayout(desc) { const handle = {}; layouts.set(handle, desc); return handle; },
+    createShaderModule: desc => ({ desc }),
+    createRenderPipeline: desc => ({ desc }),
+    createComputePipeline: desc => ({ desc }),
+  };
+  const makeLayout = binding => api.createPipelineLayout(device, { bindGroupLayouts: [
+    api.createBindGroupLayout(device, { entries: new Set([{ binding, visibility: 4, buffer: { type: "uniform" } }]) }),
+  ] });
+  const layoutA = makeLayout(0), layoutB = makeLayout(1);
+  const wgsl = "@vertex fn main() -> @builtin(position) vec4f { return vec4f(0); }";
+  const renderDesc = layout => ({ layout, vertex: { entryPoint: "main", module: device.createShaderModule({ code: wgsl }) } });
+  const opts = { wgslSources: { vertex: wgsl } };
+  const a = await cache.warmRenderPipeline(device, renderDesc(layoutA), opts);
+  const same = await cache.warmRenderPipeline(device, renderDesc(layoutA), opts);
+  const b = await cache.warmRenderPipeline(device, renderDesc(layoutB), opts);
+  assert.equal(a.pipeline, same.pipeline);
+  assert.notEqual(a.key, b.key);
+  assert.notEqual(a.pipeline, b.pipeline);
+  const opaque = device.createPipelineLayout({ bindGroupLayouts: [] });
+  assert.equal((await cache.warmRenderPipeline(device, renderDesc(opaque), opts)).key, "");
+  const untracked = await cache.warmRenderPipeline(device, renderDesc(opaque), opts);
+  assert.equal(untracked.cacheHit, false);
+  const recorded = await cache.recordPipelines("scene", [
+    { descriptor: renderDesc(layoutA), ...opts },
+    { descriptor: renderDesc(opaque), ...opts },
+    { kind: "compute-pipeline", descriptor: { layout: layoutB, compute: { entryPoint: "main" } },
+      wgslSources: { compute: "@compute @workgroup_size(1) fn main() {}" } },
+  ]);
+  assert.equal(recorded.recorded, 2);
+  const replay = await cache.warmFromCache(device, "scene", { owner: {} });
+  assert.equal(replay.pipelines.length, 2);
+  assert.equal(replay.errors.length, 0);
+  for (const [index, old] of [layoutA, layoutB].entries()) {
+    const { layout } = replay.pipelines[index].desc;
+    assert.notEqual(layout, old);
+    assert.equal(layouts.get(layouts.get(layout).bindGroupLayouts[0]).entries[0].binding, index);
+  }
+  cache.close();
+});
+
+test("disposing a pipeline owner cancels warmup before and during async creation", async () => {
+  const ctx = vm.createContext({ window: {}, TextEncoder });
+  vm.runInContext(transpile("client/runtime/scene3d/pipeline-idb-cache.ts"), ctx);
+  const cache = ctx.window.__gosx_scene3d_pipeline_idb_cache_api.createCache();
+  const owner = {}, peer = {};
+  let modules = 0;
+  await cache.recordPipelines("scene", [{ kind: "render-pipeline",
+    descriptor: { layout: "auto", vertex: { entryPoint: "main" } }, wgslSources: { vertex: "vertex source" } }]);
+  let started, finish;
+  const building = new Promise(resolve => { started = resolve; });
+  const device = {
+    createShaderModule() { modules++; return {}; },
+    createRenderPipeline: () => ({}),
+    createRenderPipelineAsync: () => new Promise(resolve => { finish = resolve; started(); }),
+  };
+  const early = cache.warmFromCache(device, "scene", { owner });
+  cache.disposeOwner(owner);
+  assert.equal((await early).warmed, 0);
+  assert.equal(modules, 0);
+  const inflight = cache.warmFromCache(device, "scene", { owner });
+  await building;
+  cache.disposeOwner(owner);
+  finish({});
+  assert.equal((await inflight).pipelines.length, 0);
+  assert.equal((await cache.warmFromCache(device, "scene", { owner: peer, async: false })).pipelines.length, 1);
+  assert.equal(modules, 2);
+  cache.close();
+});

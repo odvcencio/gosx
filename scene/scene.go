@@ -1775,6 +1775,8 @@ type StandardMaterial struct {
 	Transmission          float64
 	TransmissionMap       string
 	Dispersion            float64
+	// Subsurface is the WebGPU screen-space scattering weight in [0, 1].
+	Subsurface float64
 	// Thickness is the refraction path length in world units. Zero is a thin sheet.
 	Thickness float64
 	// ThicknessMap multiplies Thickness by its linear green channel (KHR volume).
@@ -3405,6 +3407,7 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		record.Transmission = mapFloat64(materialProps["transmission"])
 		record.TransmissionMap, _ = mapStringValue(materialProps["transmissionMap"])
 		record.Dispersion = mapFloat64(materialProps["dispersion"])
+		record.Subsurface = mapFloat64(materialProps["subsurface"])
 		record.Thickness = mapFloat64(materialProps["thickness"])
 		record.ThicknessMap, _ = mapStringValue(materialProps["thicknessMap"])
 		record.SpecularAA = specularAAFromValue(materialProps["specularAA"])
@@ -4598,6 +4601,7 @@ func applyMaterialProps(record *ObjectIR, props map[string]any) {
 	record.Transmission = mapFloat64(props["transmission"])
 	record.TransmissionMap, _ = mapStringValue(props["transmissionMap"])
 	record.Dispersion = mapFloat64(props["dispersion"])
+	record.Subsurface = mapFloat64(props["subsurface"])
 	record.Thickness = mapFloat64(props["thickness"])
 	record.ThicknessMap, _ = mapStringValue(props["thicknessMap"])
 	record.SpecularAA = specularAAFromValue(props["specularAA"])
@@ -5062,6 +5066,7 @@ func applyStandardLobesToObjectIR(record *ObjectIR, material StandardMaterial) {
 	record.Transmission = material.Transmission
 	record.TransmissionMap = strings.TrimSpace(material.TransmissionMap)
 	record.Dispersion = material.Dispersion
+	record.Subsurface = material.Subsurface
 	record.Thickness = material.Thickness
 	record.ThicknessMap = material.ThicknessMap
 	record.SpecularAA = copySpecularAA(material.SpecularAA)
@@ -5223,6 +5228,7 @@ func (m StandardMaterial) legacyMaterial() map[string]any {
 	setNumeric(out, "transmission", m.Transmission)
 	setString(out, "transmissionMap", m.TransmissionMap)
 	setNumeric(out, "dispersion", m.Dispersion)
+	setNumeric(out, "subsurface", m.Subsurface)
 	setNumeric(out, "thickness", m.Thickness)
 	setString(out, "thicknessMap", m.ThicknessMap)
 	if m.SpecularAA != nil {

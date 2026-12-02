@@ -324,6 +324,15 @@ test("pathtracer uses ping-pong reservoir buffers without read/write aliasing an
   assert.ok(resA && resA.controller && resB && resB.controller);
   assert.equal(resA.rendered, true);
   assert.equal(resB.rendered, true);
+  const jittered = mat4.slice();
+  jittered[12] = 0.03;
+  const jitterFrame = { device: mock.device, owner: ownerA, bundle, width: 32, height: 32,
+    camera: { x: 0, y: 1, z: 4 }, viewProj: jittered, invViewProj: jittered, historyViewProj: mat4 };
+  const jitterResult = api.renderPathTracerFrame(jitterFrame);
+  assert.equal(jitterResult.sampleCount, 2);
+  const moved = api.renderPathTracerFrame({ ...jitterFrame, historyViewProj: jittered });
+  assert.equal(moved.sampleCount, 1);
+  assert.equal(moved.resetReason, "camera");
 
   // Check bind groups never bind the same reservoir buffer twice in one group (no read-only-storage + storage aliasing)
   for (const bg of mock.bindGroups) {
@@ -348,6 +357,34 @@ test("pathtracer uses ping-pong reservoir buffers without read/write aliasing an
   api.disposePathTracerResources(ownerB);
 });
 
+test("pathtracer caps its bound storage buffers at 1080p and again after resize", () => {
+  const { windowObj } = loadScene3DModules(["gpu-bvh-wgpu.ts", "pathtracer-wgpu.ts"]);
+  const api = windowObj.__gosx_scene3d_pathtracer_wgpu_api;
+  const mock = makeMockDevice();
+  const limit = 128 * 1024 * 1024;
+  mock.device.limits.maxStorageBufferBindingSize = limit;
+  const allocated = [];
+  const createBuffer = mock.device.createBuffer;
+  mock.device.createBuffer = (desc) => {
+    if (desc.usage & 128) {
+      assert.ok(desc.size <= limit, desc.label);
+      allocated.push(desc);
+    }
+    return createBuffer(desc);
+  };
+  const controller = api.createController(mock.device, { config: { enabled: true, width: 1920, height: 1080 } });
+  let stats = controller.getStats();
+  assert.ok(stats.width < 1920 && stats.height < 1080);
+  assert.equal(allocated.find(d => d.label.endsWith("-gbuffer")).size, stats.width * stats.height * 80);
+  controller.resize(3840, 2160);
+  stats = controller.getStats();
+  assert.ok(stats.width * stats.height * 80 <= limit);
+  controller.resize(640, 360);
+  assert.equal(controller.getStats().width, 640);
+  assert.equal(controller.getStats().height, 360);
+  controller.dispose();
+});
+
 test("hair-sss uses separate H/V SSS uniform buffers, depth-delta transmittance, cached 64x64x2 LTC LUT, and owner cache", () => {
   const { windowObj } = loadScene3DModules(["hair-sss-wgpu.ts"]);
   const api = windowObj.__gosx_scene3d_hair_sss_wgpu_api;
@@ -361,6 +398,7 @@ test("hair-sss uses separate H/V SSS uniform buffers, depth-delta transmittance,
   const colorView = mock.device.createTexture().createView();
   const depthView = mock.device.createTexture().createView();
   const nrView = mock.device.createTexture().createView();
+  const sssMaskView = mock.device.createTexture().createView();
   const outView = mock.device.createTexture().createView();
   const resA = api.renderHairSSSFrame({
     device: mock.device,
@@ -369,6 +407,7 @@ test("hair-sss uses separate H/V SSS uniform buffers, depth-delta transmittance,
     inputColorView: colorView,
     depthView,
     normalRoughnessView: nrView,
+    sssMaskView,
     outputColorView: outView,
     width: 64,
     height: 64,
@@ -381,12 +420,19 @@ test("hair-sss uses separate H/V SSS uniform buffers, depth-delta transmittance,
     inputColorView: colorView,
     depthView,
     normalRoughnessView: nrView,
+    sssMaskView,
     outputColorView: outView,
     width: 64,
     height: 64,
     sssWidth: 1.5,
   });
   assert.equal(resA.sssExecuted, true, "runSSS must run");
+  const normalsOnly = api.renderHairSSSFrame({ device: mock.device, owner: ownerA, encoder: enc,
+    inputColorView: colorView, depthView, normalRoughnessView: nrView, width: 64, height: 64 });
+  assert.equal(normalsOnly.sssExecuted, false);
+  for (const pass of mock.computePasses.filter(p => p.desc.label.includes("sss-"))) {
+    assert.equal(pass.dispatches.find(d => d.bg)?.bg.entries.find(e => e.binding === 3).resource, sssMaskView);
+  }
   assert.ok(mock.computePasses.length >= 2, "SSS must run separate H and V compute passes");
 
   // Confirm H and V passes use distinct uniform bind groups / buffers so second write does not clobber first
@@ -450,11 +496,12 @@ test("elio-vfx supports creating its own render pass and renders visible billboa
   const enc = mock.device.createCommandEncoder();
   const colorView = mock.device.createTexture().createView();
   const depthView = mock.device.createTexture().createView();
-  const res = api.stepAndRenderVFX({
+  const frame = {
     device: mock.device,
     owner,
     encoder: enc,
     colorView,
+    depthView,
     depthAttachmentView: depthView,
     targetFormat: "rgba16float",
     width: 128,
@@ -464,12 +511,22 @@ test("elio-vfx supports creating its own render pass and renders visible billboa
     enabled: true,
     viewProj: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
     camera: { x: 0, y: 1, z: 4 },
-  });
+  };
+  const res = api.stepAndRenderVFX(frame);
   assert.equal(res.rendered, true, "rendered must be true when colorView/viewProj provided");
   assert.ok(mock.renderPasses.length >= 1, "elio-vfx must begin its own render pass when colorView supplied");
   assert.equal(mock.renderPasses[0].desc.colorAttachments[0].loadOp, "load");
   assert.equal(mock.renderPasses[0].desc.colorAttachments[0].storeOp, "store");
   assert.ok(mock.renderPasses[0].draws.length >= 1, "billboard quads must issue a draw call");
+  assert.equal(mock.renderPasses[0].desc.depthStencilAttachment.view, depthView);
+  api.stepAndRenderVFX(frame);
+  const resized = mock.device.createTexture().createView();
+  api.stepAndRenderVFX({ ...frame, depthView: resized, depthAttachmentView: resized });
+  const simulation = mock.computePasses.filter(p => p.desc.label.endsWith("sim-compact"));
+  const boundDepth = pass => pass.dispatches.find(d => d.bg).bg.entries.find(e => e.binding === 7).resource;
+  assert.equal(boundDepth(simulation[0]), depthView);
+  assert.equal(boundDepth(simulation[2]), resized);
+  assert.equal(mock.renderPasses.at(-1).desc.depthStencilAttachment.view, resized);
   api.disposeDevice(owner);
 });
 

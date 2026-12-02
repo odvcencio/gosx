@@ -62,6 +62,7 @@ interface GPUSceneNegotiation {
 
 interface GPUSceneCullFrameInput {
   viewProj: ArrayLike<number>;
+  invViewProj?: ArrayLike<number>;
   prevViewProj?: ArrayLike<number>;
   eye: [number, number, number];
   maxDistance?: number;
@@ -753,6 +754,7 @@ interface GPUSceneFallbackDraws {
   all: any[];
   hasFallback: boolean;
   opaqueVisCount: number;
+  coveredDraws?: any[];
 }
 
 interface GPUSceneExtractedBundle {
@@ -1092,7 +1094,7 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
   const u32 = new Uint32Array(buf);
 
   for (let i = 0; i < 16; i++) f32[i] = frame.viewProj[i] ?? (i % 5 === 0 ? 1 : 0);
-  f32.set(gpuSceneInvertMat4(frame.viewProj), 16);
+  f32.set(frame.invViewProj || gpuSceneInvertMat4(frame.viewProj), 16);
   f32.set(st.extractFrustumPlanes(frame.viewProj), 32);
   f32[56] = frame.eye[0]; f32[57] = frame.eye[1]; f32[58] = frame.eye[2]; f32[59] = frame.maxDistance || 0;
   f32[60] = Math.max(1, frame.viewportWidth); f32[61] = Math.max(1, frame.viewportHeight);
@@ -1217,13 +1219,13 @@ function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
 
 function gpuSceneClassifyDrawMaterial(obj: any, mat: any): "alpha" | "additive" | "selena" | "opaque" {
   if ((obj && (obj.selena || obj.selenaShader || obj.surface || obj.customShader || obj.shaderName)) ||
-    (mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.shader || mat.shaderName))) {
+    (mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.customFragmentWGSL || mat.customVertexWGSL || mat.shader || mat.shaderName || mat.shaderBackend || mat.detail))) {
     return "selena";
   }
-  const blend = String((obj && obj.blendMode) || (mat && mat.blendMode) || (mat && mat.alphaMode) || "opaque").toLowerCase();
+  const blend = String((obj && (obj.renderPass || obj.blendMode)) || (mat && (mat.renderPass || mat.blendMode)) || (mat && mat.alphaMode) || "opaque").toLowerCase();
   if (blend === "additive") return "additive";
   const opacity = mat && typeof mat.opacity === "number" ? mat.opacity : (mat && Array.isArray(mat.baseColor) && typeof mat.baseColor[3] === "number" ? mat.baseColor[3] : 1);
-  if (blend === "alpha" || blend === "blend" || (mat && mat.transparent === true) || (mat && Number(mat.transmission) > 0) || opacity < 0.999) {
+  if (blend === "alpha" || blend === "blend" || (mat && Number(mat.alphaCutoff) > 0) || (mat && mat.transparent === true) || (mat && Number(mat.transmission) > 0) || opacity < 0.999) {
     return "alpha";
   }
   return "opaque";
@@ -1362,7 +1364,7 @@ function gpuSceneResolveInlineGeom(obj: any): any {
   const g = obj.meshGeometry || (v && !Array.isArray(v) && !ArrayBuffer.isView(v) ? v : null) || obj.geometry || null;
   const positions = obj.positions || g?.positions || (Array.isArray(v) || ArrayBuffer.isView(v) ? v : null);
   if (!positions || positions.length < 9) return null;
-  return { ...obj, positions, normals: obj.normals || g?.normals, uvs: obj.uvs || g?.uvs, tangents: obj.tangents || g?.tangents, indices: obj.indices || g?.indices };
+  return { ...obj, _gosxVisSource: obj, positions, normals: obj.normals || g?.normals, uvs: obj.uvs || g?.uvs, tangents: obj.tangents || g?.tangents, indices: obj.indices || g?.indices };
 }
 
 function gpuSceneCollectInlineMeshes(ctx: any, meshObjects: any[], rawMats: any[], gpuMaterials: GPUSceneMaterialInput[], fallbackDraws: GPUSceneFallbackDraws): GPUSceneExtractedBundle | null {
@@ -1386,7 +1388,7 @@ function gpuScenePushBundleObject(
   const matKind = gpuSceneClassifyDrawMaterial(obj, rawMats[matId]);
   if (matKind !== "opaque") { if (!ctx.drawList || matKind === "selena") gpuScenePushFallback(fallbackDraws, matKind, obj); return null; }
   const topologyOk = (!obj.topology || obj.topology === "triangle-list") && obj.nonIndexed !== true;
-  if (!topologyOk || obj.skinned || obj.morphTargets) { gpuScenePushFallback(fallbackDraws, "nonIndexed", obj); return null; }
+  if (!topologyOk || obj.skinned || obj._gosxWGPUElioSkinOutputBuffer || obj.morphTargets || obj._crowdBatch || obj._crowdSkin || obj.cutaway) { gpuScenePushFallback(fallbackDraws, "nonIndexed", obj); return null; }
   const totalWorldVerts = Math.floor(bundle.worldMeshPositions.length / 3);
   const vStart = Math.max(0, Number(obj.vertexOffset ?? obj.offset ?? obj.vertexStart ?? obj.baseVertex ?? 0) | 0);
   const vCount = Math.max(0, Number(obj.vertexCount ?? obj.count ?? (totalWorldVerts - vStart)) | 0);
@@ -1438,6 +1440,7 @@ function gpuSceneExtractFromBundle(
     });
   }
   fallbackDraws.opaqueVisCount = instances.length;
+  fallbackDraws.coveredDraws = eligible.map(item => item.obj);
   const indexPool = new Uint32Array(indexPoolList);
   const geomHash = ctx.geometryHash ? String(ctx.geometryHash) : "bundle:" + gpuSceneFnv1aBytes(vertexPool) + ":" + indexPool.length + ":" + meshlets.length;
   return {
@@ -1483,7 +1486,7 @@ function gpuSceneFilterMeshEntry(
   const p = mesh.positions || (geomObj && geomObj.positions) || ((Array.isArray(mesh.vertices) || ArrayBuffer.isView(mesh.vertices)) ? mesh.vertices : null);
   const rawIdx = mesh.indices || (geomObj && geomObj.indices);
   const topologyOk = !mesh.topology || mesh.topology === "triangle-list";
-  if (!p || p.length < 9 || !topologyOk || mesh.skinned || mesh.morphTargets) {
+  if (!p || p.length < 9 || !topologyOk || mesh.nonIndexed || mesh.skinned || mesh._gosxWGPUElioSkinOutputBuffer || mesh.morphTargets || mesh._crowdBatch || mesh._crowdSkin || mesh.cutaway) {
     gpuScenePushFallback(fallbackDraws, "nonIndexed", mesh);
     return null;
   }
@@ -1550,6 +1553,7 @@ function gpuSceneExtractFromMeshes(
   if (!memoHit || memoHit.key !== geomKey) gpuScenePackedGeomMemo.set(meshes, { key: geomKey, vertexPool, indexPool, meshlets: builtMeshlets });
 
   fallbackDraws.opaqueVisCount = instances.length;
+  fallbackDraws.coveredDraws = eligibleMeshes.map(({ mesh }) => mesh._gosxVisSource || mesh);
   const fullGeomHash = ctx.geometryHash ? String(ctx.geometryHash) : geomKey + ":" + gpuSceneFnv1aBytes(vertexPool);
   return {
     uploadInput: {

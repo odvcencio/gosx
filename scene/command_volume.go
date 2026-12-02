@@ -7,6 +7,7 @@ type instancedMeshReplacement struct {
 	InstancedMeshIR
 	ThicknessMap        string               `json:"thicknessMap"`
 	SpecularAA          *GeometricSpecularAA `json:"specularAA"`
+	Subsurface          float64              `json:"subsurface"`
 	Thickness           float64              `json:"thickness"`
 	AttenuationDistance float64              `json:"attenuationDistance"`
 	AttenuationColor    [3]float64           `json:"attenuationColor"`
@@ -22,7 +23,7 @@ func instancedMeshReplacements(meshes []InstancedMeshIR) []instancedMeshReplacem
 		if mesh.AttenuationColor != nil {
 			tint = *mesh.AttenuationColor
 		}
-		out[i] = instancedMeshReplacement{InstancedMeshIR: mesh, ThicknessMap: mesh.ThicknessMap, SpecularAA: copySpecularAA(mesh.SpecularAA), Thickness: mesh.Thickness, AttenuationDistance: mesh.AttenuationDistance, AttenuationColor: tint}
+		out[i] = instancedMeshReplacement{InstancedMeshIR: mesh, ThicknessMap: mesh.ThicknessMap, SpecularAA: copySpecularAA(mesh.SpecularAA), Subsurface: mesh.Subsurface, Thickness: mesh.Thickness, AttenuationDistance: mesh.AttenuationDistance, AttenuationColor: tint}
 	}
 	return out
 }

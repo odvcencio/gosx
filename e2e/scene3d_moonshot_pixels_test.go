@@ -223,6 +223,43 @@ func TestScene3DMoonshotPixels(t *testing.T) {
 		initScript := `
 			window.__gosx_scene3d_render_truth = true;
 			window.__wgpuErrors = [];
+			if (typeof GPUDevice !== "undefined" && GPUDevice.prototype && GPUDevice.prototype.createShaderModule) {
+				const origSM = GPUDevice.prototype.createShaderModule;
+				GPUDevice.prototype.createShaderModule = function(desc) {
+					const mod = origSM.call(this, desc);
+					if (mod && typeof mod.getCompilationInfo === "function") {
+						mod.getCompilationInfo().then((info) => {
+							for (const m of (info && info.messages) || []) {
+								if (m && m.type === "error") {
+									const text = "[wgsl " + (desc && desc.label) + ":" + m.lineNum + ":" + m.linePos + "] " + m.message;
+									window.__wgpuErrors.push(text);
+									console.error(text);
+								}
+							}
+						}).catch(() => {});
+					}
+					return mod;
+				};
+			}
+			if (typeof GPUCommandEncoder !== "undefined" && GPUCommandEncoder.prototype && GPUCommandEncoder.prototype.beginRenderPass) {
+				const origBRP = GPUCommandEncoder.prototype.beginRenderPass;
+				GPUCommandEncoder.prototype.beginRenderPass = function(desc) {
+					const st = (new Error("open-pass:" + (desc && desc.label || "unlabeled"))).stack;
+					const rp = origBRP.call(this, desc);
+					window.__openPasses = window.__openPasses || new Set();
+					window.__openPasses.add(st);
+					const origEnd = rp.end.bind(rp);
+					rp.end = function(...a) { window.__openPasses.delete(st); return origEnd(...a); };
+					return rp;
+				};
+				const origFinish = GPUCommandEncoder.prototype.finish;
+				GPUCommandEncoder.prototype.finish = function(...a) {
+					if (window.__openPasses && window.__openPasses.size) {
+						console.error("[open-passes-at-finish]", Array.from(window.__openPasses).join("\n---\n"));
+					}
+					return origFinish.apply(this, a);
+				};
+			}
 			if (typeof GPUAdapter !== "undefined" && GPUAdapter.prototype && GPUAdapter.prototype.requestDevice) {
 				const orig = GPUAdapter.prototype.requestDevice;
 				GPUAdapter.prototype.requestDevice = async function(...args) {

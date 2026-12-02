@@ -1527,6 +1527,7 @@
     f.set(sceneTransmissionVolume(mat), 64);
     f[67] = clamp01(sceneNumber(aa.threshold, 0));
     u[71] = 0; // thickness texture ready flag; existing padding, no buffer growth
+    u[83] = Math.round(clamp01(sceneNumber(mat.subsurface, 0)) * 255) << 24; // Preserve the low lobe-map bits.
     return { data: f, u: u };
   }
 
@@ -1837,12 +1838,12 @@
   }
 
   function pbrKeyPrefix(pipeState: any, detail: boolean, lean: boolean = false) {
-    if (pipeState._nrP) return "nr|" + (lean && !detail ? "lean|" : "");
+    if (pipeState._nrP) return (pipeState._sssP ? "nr-sss|" : "nr|") + (lean && !detail ? "lean|" : "");
     return (lean && !detail ? "lean|" : "") + (pipeState.wboitActive ? "wboit|" : "") + (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|");
   }
 
   function wgpuActivePBRTarget(pipeState: any, doubleSided: boolean): any {
-    if (pipeState._nrP) return { format: "rgba16float", normalRoughness: true, doubleSided: doubleSided, pbrShader: true };
+    if (pipeState._nrP) return { format: "rgba16float", normalRoughness: true, sssMask: pipeState._sssP, doubleSided: doubleSided, pbrShader: true };
     if (pipeState.wboitActive && Array.isArray(pipeState.wboitTargets) && pipeState.wboitTargets.length === 2) return { wboit: true, targets: pipeState.wboitTargets, doubleSided: doubleSided };
     return wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided);
   }
@@ -2177,6 +2178,25 @@
   }
 
   function renderShadowPass(drawState: any, device: any, encoder: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
+    var shadowPassDescriptor: any = {
+      colorAttachments: [],
+      depthStencilAttachment: {
+        view: shadowResource.view,
+        depthLoadOp: shadowResource.viewport?.loadOp || "clear",
+        depthClearValue: 1.0,
+        depthStoreOp: "store",
+      },
+    };
+    var shadowStamps = gpuPassTimestampWrites(drawState.timingState, "shadow");
+    if (shadowStamps) shadowPassDescriptor.timestampWrites = shadowStamps;
+    var pass = encoder.beginRenderPass(shadowPassDescriptor);
+    applyShadowPassViewport(pass, shadowResource);
+    var draws = wgpuDrawShadowCasters(drawState, device, pass, lightMatrix, bundle, shadowResource, pbrBuffers);
+    pass.end();
+    return draws;
+  }
+
+  function wgpuDrawShadowCasters(drawState: any, device: any, pass: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
     var sp = getShadowPipeline(drawState.pipeState, device);
     if (!sp) return;
     var objects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
@@ -2188,19 +2208,6 @@
     if (!ensureShadowFrameBufferCapacity(drawState, device, Math.max(sceneNumber(shadowResource.arenaSlots, 2) * (objects.length + 1), baseSlot + objects.length + 1))) return;
     device.queue.writeBuffer(drawState.shadowFrameBuffer, baseMatrixOffset, lightMatrix, 0, 16);
     var shadowBG = wgpuShadowFrameBindGroup(device, drawState.shadowFrameBindGroups, drawState.pipeState.shadowBindGroupLayout, drawState.shadowFrameBuffer);
-    var shadowPassDescriptor = {
-      colorAttachments: [],
-      depthStencilAttachment: {
-        view: shadowResource.view,
-        depthLoadOp: (shadowResource && shadowResource.viewport && shadowResource.viewport.loadOp) || "clear",
-        depthClearValue: 1.0,
-        depthStoreOp: "store",
-      },
-    };
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var shadowStamps = gpuPassTimestampWrites(drawState.timingState, "shadow");
-    if (shadowStamps) shadowPassDescriptor.timestampWrites = shadowStamps;
-    var pass = encoder.beginRenderPass(shadowPassDescriptor);
-    applyShadowPassViewport(pass, shadowResource);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
     var shadowState = { pipeline: "" }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
     var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
@@ -2219,9 +2226,9 @@
     }
 
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-    webGPUCrowdHost(drawState, device).drawShadow(pass, Math.max(0, Math.floor(sceneNumber(shadowResource.lightSlot, 0))));
-    drawInstancedShadowMeshes(drawState, device, pass, bundle, Math.max(0, Math.floor(sceneNumber(shadowResource.lightSlot, 0))));
-    pass.end();
+    var lightSlot = Math.floor(sceneNumber(shadowResource.lightSlot, 0));
+    webGPUCrowdHost(drawState, device).drawShadow(pass, lightSlot);
+    drawInstancedShadowMeshes(drawState, device, pass, bundle, lightSlot);
     return casterDraws;
   }
 
@@ -2321,7 +2328,7 @@
       // three settings. See client/js/12-scene-geometry-winding.test.mjs for
       // the winding numbers.
       var reflectedDirect = sceneWebGPUObjectReflected(obj);
-      var selenaResource = drawState.pipeState.wboitActive ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, depthWrite);
+      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, depthWrite);
       if (selenaResource) {
         worldBuffersBound = false;
         var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(obj, reflectedDirect);
@@ -2622,7 +2629,7 @@
     for (var i = 0; i < meshes.length; i++) {
       var mesh = meshes[i];
       if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) || !mesh.castShadow) continue;
-      if (webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot)) { drew = false; continue; }
+      if (lightSlot >= 0 && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot)) { drew = false; continue; }
       var instanceCount = instancedMeshCount(mesh);
       var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
       if (!transformData) continue;
