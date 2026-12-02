@@ -1022,6 +1022,10 @@ func (r *Runtime) RestoreSnapshot(snapshot []byte) error {
 		r.snapshot.Restore(r, snapshot)
 		return nil
 	}
+	return r.restoreDefaultSnapshot(snapshot)
+}
+
+func (r *Runtime) restoreDefaultSnapshot(snapshot []byte) error {
 	if bytes.HasPrefix(snapshot, []byte(binaryRuntimeMagic)) {
 		state, physBytes, err := decodeBinaryRuntimeState(snapshot)
 		if err != nil {
@@ -1076,12 +1080,7 @@ func JSONSnapshotCodec() SnapshotCodec {
 			if len(data) == 0 {
 				return errors.New("game: empty snapshot")
 			}
-			state, err := decodeRuntimeState(data)
-			if err != nil {
-				return err
-			}
-			r.applyRuntimeState(state)
-			return nil
+			return r.restoreDefaultSnapshot(data)
 		},
 	}
 }

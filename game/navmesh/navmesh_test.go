@@ -404,3 +404,54 @@ func BenchmarkRecomputeBoundsAndAdjacency(b *testing.B) {
 		m.RecomputeBoundsAndAdjacency()
 	}
 }
+
+func TestAStarAdmissibleHeuristicFindsOptimalShortcutPortal(t *testing.T) {
+	// Start at X=0 -> choice between:
+	//   - Direct polygon path to X=20 along a long detour via X=-100..20 or high-cost edge (cost 30)
+	//   - Portal shortcut located slightly backwards at X=1 -> X=19 (link cost 1.0, total cost ~3.0)
+	// With inadmissible Euclidean heuristic, A* stays on direct expensive route instead of detouring to portal.
+	m := &navmesh.NavMesh{
+		CellSize:    0.5,
+		CellHeight:  0.2,
+		AgentRadius: 0.3,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			// Poly 0: [0..4] x [0..4]
+			{X: 0, Z: 0}, {X: 0, Z: 4}, {X: 4, Z: 4}, {X: 4, Z: 0},
+			// Poly 1: [4..16] x [0..4] expensive bridge (Area 2, cost 10x -> 120)
+			{X: 16, Z: 4}, {X: 16, Z: 0},
+			// Poly 2: [16..22] x [0..4] goal island
+			{X: 22, Z: 4}, {X: 22, Z: 0},
+			// Poly 3: [-6..0] x [0..4] slightly behind start, holds portal entrance at X=-2!
+			{X: -6, Z: 0}, {X: -6, Z: 4},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1},
+			{Verts: []int32{3, 2, 4, 5}, Area: 2, Flags: 1},
+			{Verts: []int32{5, 4, 6, 7}, Area: 1, Flags: 1},
+			{Verts: []int32{8, 9, 1, 0}, Area: 1, Flags: 1},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	m.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind:  navmesh.OffMeshPortal,
+		Start: navmesh.Vec3{X: -2, Y: 0, Z: 2},
+		End:   navmesh.Vec3{X: 18, Y: 0, Z: 2},
+		Cost:  1.0,
+		Area:  1,
+		Flags: 1,
+	})
+
+	f := navmesh.DefaultFilter()
+	f.AreaCost[2] = 10.0
+	res, ok := m.FindPath(navmesh.Vec3{X: 2, Y: 0, Z: 2}, navmesh.Vec3{X: 20, Y: 0, Z: 2}, f)
+	if !ok || res.Partial {
+		t.Fatalf("FindPath failed: ok=%v partial=%v", ok, res.Partial)
+	}
+	if len(res.Links) != 1 {
+		t.Fatalf("expected optimal path to backtrack to shortcut OffMeshPortal, got polys=%v links=%+v cost=%.2f", res.Polys, res.Links, res.TotalCost)
+	}
+	if res.TotalCost > 15.0 {
+		t.Fatalf("expected shortcut total cost <= 15, got %.2f", res.TotalCost)
+	}
+}

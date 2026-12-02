@@ -81,6 +81,7 @@ type World struct {
 	// contact elsewhere reuses the allocation instead of making one.
 	cachePool         []*cachedManifold
 	binaryContactKeys []contactCacheKey
+	binaryIgnoredKeys []bodyPairKey
 	constraints       []Constraint
 
 	// solveState mirrors contacts one to one and holds the per-step solver
@@ -586,7 +587,7 @@ func orderedBodyPairKey(a, b int) bodyPairKey {
 }
 
 // IgnorePair disables narrowphase and broadphase collisions between bodies a and b
-// within this world.
+// within this world, waking any sleeping simulation island connected to a or b.
 func (w *World) IgnorePair(a, b *RigidBody) {
 	if w == nil || a == nil || b == nil || a == b || a.world != w || b.world != w {
 		return
@@ -594,7 +595,47 @@ func (w *World) IgnorePair(a, b *RigidBody) {
 	if w.ignoredPairs == nil {
 		w.ignoredPairs = make(map[bodyPairKey]struct{})
 	}
-	w.ignoredPairs[orderedBodyPairKey(a.index, b.index)] = struct{}{}
+	key := orderedBodyPairKey(a.index, b.index)
+	if _, exists := w.ignoredPairs[key]; exists {
+		return
+	}
+	w.ignoredPairs[key] = struct{}{}
+	w.wakeIslandsOf(a, b)
+}
+
+func (w *World) wakeIslandsOf(a, b *RigidBody) {
+	if w == nil || len(w.bodies) == 0 {
+		return
+	}
+	hasSleeping := false
+	for _, body := range w.bodies {
+		if body != nil && body.IsDynamic() && body.IsSleeping() {
+			hasSleeping = true
+			break
+		}
+	}
+	if !hasSleeping {
+		return
+	}
+	w.buildIslands()
+	rootA := -1
+	if a != nil && a.IsDynamic() && a.islandPos >= 0 && a.islandPos < len(w.bodies) {
+		rootA = w.islandFind(a.islandPos)
+	}
+	rootB := -1
+	if b != nil && b.IsDynamic() && b.islandPos >= 0 && b.islandPos < len(w.bodies) {
+		rootB = w.islandFind(b.islandPos)
+	}
+	for _, body := range w.bodies {
+		if body == nil || !body.IsDynamic() || !body.IsSleeping() {
+			continue
+		}
+		root := w.islandFind(body.islandPos)
+		if root == rootA || root == rootB {
+			body.Wake()
+			body.refreshWorldInertia()
+		}
+	}
 }
 
 // UnignorePair re-enables collisions between bodies a and b previously suppressed

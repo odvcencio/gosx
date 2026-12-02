@@ -505,6 +505,13 @@ func bakeGridRegion(
 	// 4. Distance field & agent-radius erosion (computed on full padded region).
 	erodeWalkableArea(width, depth, cells, spans, p.walkableRadius)
 
+	// Unlink neighbors to eroded spans before building regions across the full padded tile
+	// so walkable border fragments still merge with padded neighbors instead of failing minRegion.
+	unlinkZeroAreaNeighbors(spans)
+
+	// 5. O(Spans) deterministic 2.5D non-overlapping region flood fill on the padded tile.
+	regionCount := buildNonOverlappingRegions(width, depth, cells, spans, spanCol, p.minRegion)
+
 	isTiled := coreX0 > 0 || coreX1 < width || coreZ0 > 0 || coreZ1 < depth
 	var preMaskWalkable []bool
 	if isTiled {
@@ -512,31 +519,17 @@ func bakeGridRegion(
 		for i := range spans {
 			preMaskWalkable[i] = spans[i].area != 0
 		}
-		// Mask out tile border padding cells before region building & contour tracing.
+		// Mask out tile border padding cells only after region labeling.
 		for i := range spans {
 			gx := spanGX[i]
 			gz := spanGZ[i]
 			if gx < coreX0 || gx >= coreX1 || gz < coreZ0 || gz >= coreZ1 {
 				spans[i].area = 0
+				spans[i].region = -1
 			}
 		}
+		unlinkZeroAreaNeighbors(spans)
 	}
-
-	// Unlink neighbors to eroded or masked-out spans.
-	for i := range spans {
-		if spans[i].area == 0 {
-			spans[i].neighbors = [4]int{-1, -1, -1, -1}
-			continue
-		}
-		for d := 0; d < 4; d++ {
-			if nb := spans[i].neighbors[d]; nb >= 0 && spans[nb].area == 0 {
-				spans[i].neighbors[d] = -1
-			}
-		}
-	}
-
-	// 5. O(Spans) deterministic 2.5D non-overlapping region flood fill.
-	regionCount := buildNonOverlappingRegions(width, depth, cells, spans, spanCol, p.minRegion)
 
 	// 6. Trace contours per region, handle holes, triangulate & O(P log P) convex poly merge.
 	internVert := func(gx, gz int, yWorld float64) int32 {
@@ -946,6 +939,20 @@ func addSolidSpan(col []solidSpan, ns solidSpan, climb int) []solidSpan {
 		out = append(out, ns)
 	}
 	return out
+}
+
+func unlinkZeroAreaNeighbors(spans []openSpan) {
+	for i := range spans {
+		if spans[i].area == 0 {
+			spans[i].neighbors = [4]int{-1, -1, -1, -1}
+			continue
+		}
+		for d := 0; d < 4; d++ {
+			if nb := spans[i].neighbors[d]; nb >= 0 && spans[nb].area == 0 {
+				spans[i].neighbors[d] = -1
+			}
+		}
+	}
 }
 
 func erodeWalkableArea(width, depth int, cells []gridCell, spans []openSpan, walkableRadius int) {

@@ -417,13 +417,23 @@ func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
 	invTimeHorizonObst := 1.0 / ag.TimeHorizonObst
 	obstRange := float64(ag.TimeHorizonObst*ag.MaxSpeed) + ag.Radius
 	for _, seg := range c.obstacles {
-		segMinY := math.Min(seg.A.Y, seg.B.Y)
-		segMaxY := math.Max(seg.A.Y, seg.B.Y) + wallH
-		if !verticalRangesOverlap(agMinY, agMaxY, segMinY, segMaxY) {
-			continue
-		}
 		a := vec2{x: seg.A.X, z: seg.A.Z}
 		b := vec2{x: seg.B.X, z: seg.B.Z}
+		ab := b.sub(a)
+		abLen2 := ab.len2()
+		if abLen2 <= rvoEpsilon*rvoEpsilon {
+			continue
+		}
+		t := posA.sub(a).dot(ab) / abLen2
+		if t < 0 {
+			t = 0
+		} else if t > 1 {
+			t = 1
+		}
+		segY := seg.A.Y + float64((seg.B.Y-seg.A.Y)*t)
+		if !verticalRangesOverlap(agMinY, agMaxY, segY, segY+wallH) {
+			continue
+		}
 		if line, ok := obstacleSegmentORCALine(posA, velA, ag.Radius, invTimeHorizonObst, dt, obstRange, a, b); ok {
 			c.orcaScratch = append(c.orcaScratch, line)
 		}

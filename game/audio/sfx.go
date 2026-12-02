@@ -108,6 +108,7 @@ type SFXRequest struct {
 // SFXVoice is one playing one-shot.
 type SFXVoice struct {
 	sfx                *SFX
+	bus                *Bus
 	clip               game.AssetID
 	priority           int
 	seq                uint64
@@ -155,6 +156,9 @@ type sfxChain struct {
 	filterActive bool
 	panner       PannerNode
 	dest         Node
+	wetSend      GainNode
+	wetTarget    Node
+	wetActive    bool
 	reflections  []sfxReflectionTap
 }
 
@@ -337,6 +341,7 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	baseRev := s.cfg.ReverbBase.Resolved()
 	v := &SFXVoice{
 		sfx:         s,
+		bus:         dest,
 		clip:        pb.Clip,
 		priority:    req.Priority,
 		seq:         s.seq,
@@ -570,6 +575,12 @@ func resetSFXChain(chain *sfxChain) {
 		}
 		tap.active = false
 	}
+	if chain.wetSend != nil {
+		chain.wetSend.SetGain(0)
+		chain.wetSend.Disconnect()
+		chain.wetActive = false
+	}
+	chain.wetTarget = nil
 	chain.dest = nil
 }
 
@@ -653,6 +664,20 @@ func (v *SFXVoice) refreshGainLocked() {
 		return
 	}
 	v.chain.gain.SetGain(v.userVolume * v.occGain * v.reverbDry)
+	wetBypass := clamp01(1.0 - v.reverbDry)
+	if !v.disableReverb && wetBypass > 1e-6 && v.source != nil && v.chain.wetTarget != nil && v.sfx != nil && v.sfx.mixer != nil && v.sfx.mixer.host != nil {
+		if v.chain.wetSend == nil {
+			v.chain.wetSend = v.sfx.mixer.host.CreateGain()
+		}
+		if !v.chain.wetActive {
+			v.source.Connect(v.chain.wetSend)
+			v.chain.wetSend.Connect(v.chain.wetTarget)
+			v.chain.wetActive = true
+		}
+		v.chain.wetSend.SetGain(v.userVolume * v.occGain * wetBypass)
+	} else if v.chain.wetSend != nil && v.chain.wetActive {
+		v.chain.wetSend.SetGain(0)
+	}
 	for i := 0; i < v.activeTapCount && i < len(v.chain.reflections); i++ {
 		tap := &v.chain.reflections[i]
 		if tap.active && tap.gain != nil {
@@ -1106,6 +1131,9 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	}
 	var follows []followTask
 	for _, v := range s.voices {
+		if v.done || v.starting {
+			continue
+		}
 		if v.follow != nil {
 			follows = append(follows, followTask{v: v, fn: v.follow})
 		}
@@ -1126,6 +1154,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	// 2. Apply follow updates, auto-velocity, and snapshot spatial voice work under s.mu.
 	type voiceSnapshot struct {
 		v                *SFXVoice
+		bus              *Bus
 		pos              game.Vec3
 		vel              game.Vec3
 		baseRate         float64
@@ -1138,7 +1167,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 
 	s.mu.Lock()
 	for _, fr := range followResults {
-		if fr.v.done {
+		if fr.v.done || fr.v.starting {
 			continue
 		}
 		if !fr.ok {
@@ -1175,7 +1204,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 
 	var snaps []voiceSnapshot
 	for _, v := range s.voices {
-		if v.done || !v.positional {
+		if v.done || v.starting || !v.positional {
 			continue
 		}
 		if dopplerCfg.AutoVelocity && dtSeconds > 0 {
@@ -1187,6 +1216,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 		}
 		snaps = append(snaps, voiceSnapshot{
 			v:                v,
+			bus:              v.bus,
 			pos:              v.pos,
 			vel:              v.vel,
 			baseRate:         v.baseRate,
@@ -1202,6 +1232,8 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	// 3. Solve occlusion, Doppler, and reverb blends outside s.mu (zero-alloc SolveInto).
 	type voiceSolved struct {
 		v           *SFXVoice
+		bus         *Bus
+		wetTarget   Node
 		hasOcc      bool
 		occTarget   OcclusionResult
 		occSmoothed OcclusionResult
@@ -1217,7 +1249,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	}
 	var occTarget OcclusionResult
 	for i, sn := range snaps {
-		res := voiceSolved{v: sn.v}
+		res := voiceSolved{v: sn.v, bus: sn.bus}
 		if occSolver != nil && raycast != nil && !sn.disableOcclusion {
 			occSolver.SolveInto(listenerPos, sn.pos, raycast, &occTarget)
 			res.hasOcc = true
@@ -1257,6 +1289,14 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 			s.reverbSendEnsured = true
 			s.mu.Unlock()
 		}
+		for i := range solved {
+			if solved[i].hasRev && solved[i].bus != nil && solved[i].bus.id != MasterBus {
+				if !solved[i].bus.hasReverbSend() {
+					_ = solved[i].bus.SetReverbSend(1.0)
+				}
+				solved[i].wetTarget = solved[i].bus.wetInput()
+			}
+		}
 		s.mu.Lock()
 		needConfig := !s.reverbAppliedInit ||
 			math.Abs(listenerRev.Duration-s.lastAppliedDur) > 0.05 ||
@@ -1289,14 +1329,13 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 
 	// 5. Commit solved per-voice DSP updates under s.mu so chain recycling cannot race.
 	s.mu.Lock()
-	if updateMixerReverb {
-		s.reverbState = listenerRev
-		s.reverbWasActive = len(zones) > 0
-	}
 	for _, sr := range solved {
 		v := sr.v
-		if v.done {
+		if v.done || v.starting {
 			continue
+		}
+		if sr.wetTarget != nil && v.chain != nil {
+			v.chain.wetTarget = sr.wetTarget
 		}
 		if sr.hasRev {
 			v.reverbState = sr.rev
@@ -1313,7 +1352,48 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 			v.dopplerRate = sr.doppler
 		}
 	}
+	if updateMixerReverb {
+		s.reverbState = listenerRev
+		baseResolved := reverbBase.Resolved()
+		stillActive := len(zones) > 0 || !reverbBlendConverged(listenerRev, baseResolved, 1e-4)
+		if !stillActive {
+			for _, v := range s.voices {
+				if v.done || v.starting || !v.positional || v.disableReverb {
+					continue
+				}
+				if !reverbBlendConverged(v.reverbState, baseResolved, 1e-4) {
+					stillActive = true
+					break
+				}
+			}
+		}
+		s.reverbWasActive = stillActive
+		if !stillActive {
+			baseBlend := ReverbBlendResult{
+				Duration: baseResolved.Duration,
+				Decay:    baseResolved.Decay,
+				Wet:      baseResolved.Wet,
+				Dry:      baseResolved.Dry,
+			}
+			s.reverbState = baseBlend
+			for _, v := range s.voices {
+				if v.done || v.starting || !v.positional || v.disableReverb {
+					continue
+				}
+				v.reverbState = baseBlend
+				v.reverbDry = baseBlend.Dry
+				v.refreshGainLocked()
+			}
+		}
+	}
 	s.mu.Unlock()
+}
+
+func reverbBlendConverged(a ReverbBlendResult, b ReverbZoneParams, eps float64) bool {
+	return math.Abs(a.Duration-b.Duration) <= eps &&
+		math.Abs(a.Decay-b.Decay) <= eps &&
+		math.Abs(a.Wet-b.Wet) <= eps &&
+		math.Abs(a.Dry-b.Dry) <= eps
 }
 
 // SetListener places the shared listener, normally at the camera. Pass the

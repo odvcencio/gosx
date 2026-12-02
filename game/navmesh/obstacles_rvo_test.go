@@ -452,3 +452,101 @@ func BenchmarkDynamicNavMeshAddRemove(b *testing.B) {
 		dyn.RemoveObstacle(id)
 	}
 }
+
+func TestDynamicNavMeshObstacleBlocksAndRestoresOffMeshLink(t *testing.T) {
+	base := &navmesh.NavMesh{
+		CellSize:    0.5,
+		CellHeight:  0.2,
+		AgentRadius: 0.4,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			// Left platform [0..8] x [0..4] at Y=0
+			{X: 0, Z: 0}, {X: 0, Z: 4}, {X: 8, Z: 4}, {X: 8, Z: 0},
+			// Right platform [12..20] x [0..4] at Y=0 (gap across X=8..12)
+			{X: 12, Z: 0}, {X: 12, Z: 4}, {X: 20, Z: 4}, {X: 20, Z: 0},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1},
+			{Verts: []int32{4, 5, 6, 7}, Area: 1, Flags: 1},
+		},
+	}
+	base.RecomputeBoundsAndAdjacency()
+	linkIdx := base.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind:   navmesh.OffMeshJump,
+		Start:  navmesh.Vec3{X: 7.0, Y: 0, Z: 2.0},
+		End:    navmesh.Vec3{X: 13.0, Y: 0, Z: 2.0},
+		Radius: 1.0,
+		Cost:   6.0,
+		Area:   1,
+		Flags:  1,
+	})
+	dyn := navmesh.NewDynamicNavMesh(base)
+	f := navmesh.DefaultFilter()
+
+	res, ok := dyn.Mesh().FindPath(navmesh.Vec3{X: 2, Y: 0, Z: 2}, navmesh.Vec3{X: 18, Y: 0, Z: 2}, f)
+	if !ok || res.Partial || len(res.Links) != 1 {
+		t.Fatalf("expected jump link active before obstacle, ok=%v partial=%v links=%+v", ok, res.Partial, res.Links)
+	}
+
+	// Place an obstacle covering Start (within its snap radius too).
+	obsID := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 7.0, Y: 0.5, Z: 2.0},
+		HalfExtents: navmesh.Vec3{X: 0.9, Y: 1.0, Z: 0.9},
+	})
+	if dyn.Mesh().OffMeshLinks[linkIdx].StartPoly >= 0 {
+		t.Fatalf("expected blocked OffMeshLink StartPoly == -1, got %d", dyn.Mesh().OffMeshLinks[linkIdx].StartPoly)
+	}
+	blocked, ok := dyn.Mesh().FindPath(navmesh.Vec3{X: 2, Y: 0, Z: 2}, navmesh.Vec3{X: 18, Y: 0, Z: 2}, f)
+	if ok && !blocked.Partial {
+		t.Fatalf("expected complete path across blocked OffMeshLink to fail, got %+v", blocked)
+	}
+
+	// Removing obstacle must restore exact original Start/End and re-enable path.
+	if !dyn.RemoveObstacle(obsID) {
+		t.Fatal("RemoveObstacle failed")
+	}
+	if dyn.Mesh().OffMeshLinks[linkIdx].Start != (navmesh.Vec3{X: 7.0, Y: 0, Z: 2.0}) {
+		t.Fatalf("expected original Start preserved, got %+v", dyn.Mesh().OffMeshLinks[linkIdx].Start)
+	}
+	restored, ok := dyn.Mesh().FindPath(navmesh.Vec3{X: 2, Y: 0, Z: 2}, navmesh.Vec3{X: 18, Y: 0, Z: 2}, f)
+	if !ok || restored.Partial || len(restored.Links) != 1 {
+		t.Fatalf("expected jump link restored after obstacle removal, ok=%v partial=%v links=%+v", ok, restored.Partial, restored.Links)
+	}
+}
+
+func TestRVOSlopedObstacleSegmentHeightInterpolation(t *testing.T) {
+	// Sloped obstacle rises from Y=0 at Z=-10 to Y=6 at Z=10.
+	// Agent near Z=8 (where interpolated wall height is Y=5.4..7.2) at ground floor Y=0
+	// must NOT treat the high end as blocking ground floor!
+	crowd := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0})
+	crowd.SetObstacleSegments([][2]navmesh.Vec3{
+		{{X: 3, Y: 0, Z: -10}, {X: 3, Y: 6, Z: 10}},
+	})
+	highEndGround := crowd.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 0, Y: 0, Z: 8},
+		PreferredVelocity: navmesh.Vec3{X: 2.0, Z: 0},
+		Radius:            0.4,
+		Height:            1.8,
+		MaxSpeed:          2.0,
+	})
+	lowEndGround := crowd.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 0, Y: 0, Z: -8},
+		PreferredVelocity: navmesh.Vec3{X: 2.0, Z: 0},
+		Radius:            0.4,
+		Height:            1.8,
+		MaxSpeed:          2.0,
+	})
+	dt := 1.0 / 30.0
+	for i := 0; i < 60; i++ {
+		crowd.Step(dt)
+	}
+	aHighEnd, _ := crowd.Agent(highEndGround)
+	aLowEnd, _ := crowd.Agent(lowEndGround)
+	if aHighEnd.Position.X < 3.5 {
+		t.Fatalf("agent under elevated end of sloped wall (Y~5.4) should walk under at Y=0, got %+v", aHighEnd.Position)
+	}
+	if aLowEnd.Position.X >= 3.0 {
+		t.Fatalf("agent at low end of sloped wall (Y~0.6) should avoid wall at X=3, got %+v", aLowEnd.Position)
+	}
+}

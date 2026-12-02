@@ -219,3 +219,67 @@ func TestSFXReverbZoneGracefulFallbackOnNonDSPHost(t *testing.T) {
 		t.Fatalf("expected StubHost convolver created, got %d", len(stub.Convolvers))
 	}
 }
+
+func TestSFXReverbZoneWetOnlyAndClearSmoothDecay(t *testing.T) {
+	host := newDSPFakeHost()
+	m := NewMixer(host)
+	p := NewPlayer(host, m.Graph(), nil)
+	p.RegisterBuffer(game.AudioClip{ID: "step", Bus: SFXBus, Volume: 1}, "buf")
+
+	// Use smooth half-life so ClearReverbZones must decay gradually rather than snapping/freezing.
+	sfx := NewSFX(m, p, SFXConfig{
+		ReverbHalfLife: 0.1,
+	})
+	wetOnly := NewSphereReverbZone("wet-only", game.Vec3{X: 0}, 5, 10, ReverbZoneParams{
+		Preset:  ReverbPresetHall,
+		Wet:     0.8,
+		WetOnly: true,
+	})
+	sfx.AddReverbZone(wetOnly)
+	_ = sfx.SetListener(game.Vec3{X: 0}, game.Vec3{Z: -1}, game.Vec3{Y: 1})
+	voicePos := game.Vec3{X: 1}
+	v, err := sfx.Play(SFXRequest{
+		Playback: game.AudioPlayback{Clip: "step", Volume: 0.75, Position: &voicePos},
+	})
+	if err != nil {
+		t.Fatalf("Play: %v", err)
+	}
+
+	// Converge inside the WetOnly zone over multiple steps.
+	for i := 0; i < 40; i++ {
+		sfx.UpdateWithDelta(0.05)
+	}
+	dryGain := v.chain.gain.(*dspFakeGain)
+	if dryGain.gain > 1e-3 {
+		t.Fatalf("expected WetOnly dry chain gain near 0, got %v", dryGain.gain)
+	}
+	if v.chain.wetSend == nil || !v.chain.wetActive {
+		t.Fatal("expected WetOnly voice to activate wet bypass send to bus reverb")
+	}
+	wetSendGain := v.chain.wetSend.(*dspFakeGain)
+	if math.Abs(wetSendGain.gain-0.75) > 1e-3 {
+		t.Fatalf("expected WetOnly wet bypass gain ~0.75, got %v", wetSendGain.gain)
+	}
+	bus := m.Bus(SFXBus)
+	busWetGain := bus.wetGain.(*dspFakeGain)
+	bus.SetVolume(0.5)
+	if math.Abs(busWetGain.gain-0.5) > 1e-6 {
+		t.Fatalf("expected bus SetVolume(0.5) to scale wetGain to 0.5, got %v", busWetGain.gain)
+	}
+
+	// Clearing all reverb zones must continue smoothing back to ReverbBase (Dry=1, Wet=0)
+	// over subsequent frames instead of clearing reverbWasActive after frame 1.
+	sfx.ClearReverbZones()
+	sfx.UpdateWithDelta(0.05)
+	midWet := sfx.CurrentReverb().Wet
+	midDry := v.Reverb().Dry
+	if midWet <= 0.05 || midWet >= 0.75 || midDry <= 0.05 || midDry >= 0.95 {
+		t.Fatalf("expected smooth intermediate decay after ClearReverbZones frame 1, got wet=%v dry=%v", midWet, midDry)
+	}
+	for i := 0; i < 40; i++ {
+		sfx.UpdateWithDelta(0.05)
+	}
+	if sfx.CurrentReverb().Wet > 1e-4 || math.Abs(v.Reverb().Dry-1.0) > 1e-4 {
+		t.Fatalf("expected smooth convergence to base after ClearReverbZones, got wet=%v dry=%v", sfx.CurrentReverb().Wet, v.Reverb().Dry)
+	}
+}

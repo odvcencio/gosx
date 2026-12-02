@@ -336,4 +336,27 @@ func TestSyncWorldAndRagdollTransformsAndPoseFrame(t *testing.T) {
 	if rCmds, err := bridge.SyncRagdoll(rag, "hero-ragdoll", "hero/", nil, &ragFrame); err != nil || len(rCmds) == 0 {
 		t.Fatalf("expected ragdoll diff commands after step, got %d err=%v", len(rCmds), err)
 	}
+
+	// Custom mounted batch order must be preserved even on fresh PoseFrame construction,
+	// and membership mismatches must fail loudly instead of silently reordering.
+	reversed := make([]string, 0, len(rag.BoneNames))
+	for i := len(rag.BoneNames) - 1; i >= 0; i-- {
+		reversed = append(reversed, "hero/"+rag.BoneNames[i])
+	}
+	bridge.SetMountedBatchOrder("hero-ragdoll", reversed)
+	var fresh PoseFrame
+	if _, err := bridge.SyncRagdoll(rag, "hero-ragdoll", "hero/", nil, &fresh); err != nil {
+		t.Fatalf("SyncRagdoll with mounted order failed: %v", err)
+	}
+	if len(fresh.Batches) != 1 || len(fresh.Batches[0].Instances) != len(reversed) {
+		t.Fatalf("unexpected fresh batch count/instances: %+v", fresh.Batches)
+	}
+	for i, wantID := range reversed {
+		if fresh.Batches[0].Instances[i].ID != wantID {
+			t.Fatalf("instance[%d].ID = %q, want %q", i, fresh.Batches[0].Instances[i].ID, wantID)
+		}
+	}
+	if err := SyncRagdollPoseFrameWithOrder(rag, "hero-ragdoll", "hero/", []string{"hero/missing-bone"}, &PoseFrame{}); err == nil {
+		t.Fatal("expected error when mounted batch order references missing bone")
+	}
 }

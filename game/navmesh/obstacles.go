@@ -468,6 +468,7 @@ func (d *DynamicNavMesh) collectOverlappingBaseIDs(bmin, bmax Vec3, existing []i
 func (d *DynamicNavMesh) rebuildDirtyIDs(dirtyIDs []int) {
 	dirtyCount := len(dirtyIDs)
 	if dirtyCount == 0 {
+		d.refreshActiveOffMeshLinks()
 		d.stats.DirtyBasePolys = 0
 		d.stats.RebuiltPolys = 0
 		d.stats.ActiveObstacles = len(d.obstacles)
@@ -554,14 +555,67 @@ func (d *DynamicNavMesh) rebuildDirtyIDs(dirtyIDs []int) {
 
 	// 4. Rebuild BVH & rebind OffMeshLinks on d.active.
 	d.active.BuildBVH()
-	if len(d.active.OffMeshLinks) > 0 {
-		d.active.BindOffMeshLinks()
-	}
+	d.refreshActiveOffMeshLinks()
 
 	d.stats.DirtyBasePolys = dirtyCount
 	d.stats.RebuiltPolys = rebuiltCount
 	d.stats.TotalCarves++
 	d.stats.ActiveObstacles = len(d.obstacles)
+}
+
+func (d *DynamicNavMesh) refreshActiveOffMeshLinks() {
+	if d == nil || d.active == nil || len(d.active.OffMeshLinks) == 0 {
+		return
+	}
+	d.active.BindOffMeshLinks()
+	if len(d.obstacles) == 0 {
+		return
+	}
+	for i := range d.active.OffMeshLinks {
+		l := &d.active.OffMeshLinks[i]
+		if d.pointBlockedByObstacle(l.Start) {
+			l.StartPoly = -1
+		}
+		if d.pointBlockedByObstacle(l.End) {
+			l.EndPoly = -1
+		}
+	}
+}
+
+func (d *DynamicNavMesh) pointBlockedByObstacle(pt Vec3) bool {
+	agentH := 0.0
+	if d.base != nil {
+		agentH = d.base.AgentHeight
+	}
+	for i := range d.obstacles {
+		entry := &d.obstacles[i]
+		if pt.X < entry.bmin.X-1e-6 || pt.X > entry.bmax.X+1e-6 ||
+			pt.Z < entry.bmin.Z-1e-6 || pt.Z > entry.bmax.Z+1e-6 {
+			continue
+		}
+		if entry.bmax.Y < pt.Y-1e-4 || entry.bmin.Y > pt.Y+agentH+1e-4 {
+			continue
+		}
+		if pointInConvexXZ(pt, entry.footprint) {
+			return true
+		}
+	}
+	return false
+}
+
+func pointInConvexXZ(pt Vec3, poly []Vec3) bool {
+	if len(poly) < 3 {
+		return false
+	}
+	for i := range poly {
+		a := poly[i]
+		b := poly[(i+1)%len(poly)]
+		cross := float64((b.X-a.X)*(pt.Z-a.Z)) - float64((b.Z-a.Z)*(pt.X-a.X))
+		if cross < -1e-6 {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *DynamicNavMesh) allocPolySlot() int {

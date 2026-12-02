@@ -241,3 +241,53 @@ func BenchmarkNavBakeTiled(b *testing.B) {
 		}
 	}
 }
+
+func TestBakeTiledPreservesBorderSliverAcrossTileSeam(t *testing.T) {
+	// Anchor bounds at (0,0,0)..(16,0,16) using two corner platforms, and place an
+	// isolated 1.5m x 2.0m walkable platform centered on tile boundary X=8.0 (X=[7.25..8.75], Z=[7..9]).
+	// Each tile's half has fewer cells than MinRegionArea (18), while the padded combined region survives!
+	var verts [][3]float64
+	var tris [][3]int32
+	verts, tris = appendQuad(verts, tris,
+		[3]float64{0, 0, 0},
+		[3]float64{0, 0, 2},
+		[3]float64{2, 0, 2},
+		[3]float64{2, 0, 0},
+	)
+	verts, tris = appendQuad(verts, tris,
+		[3]float64{14, 0, 14},
+		[3]float64{14, 0, 16},
+		[3]float64{16, 0, 16},
+		[3]float64{16, 0, 14},
+	)
+	verts, tris = appendQuad(verts, tris,
+		[3]float64{7.25, 0, 7},
+		[3]float64{7.25, 0, 9},
+		[3]float64{8.75, 0, 9},
+		[3]float64{8.75, 0, 7},
+	)
+	m, err := navbake.BakeTiled(navbake.BakeConfig{
+		Vertices:         verts,
+		Triangles:        tris,
+		CellSize:         0.25,
+		CellHeight:       0.1,
+		AgentHeight:      1.8,
+		AgentRadius:      0.2,
+		AgentMaxClimb:    0.4,
+		AgentMaxSlopeDeg: 45,
+		MinRegionArea:    18, // cells: whole eroded platform (~24 cells) >= 18, each side alone (~12 cells) < 18!
+		MaxVertsPerPoly:  6,
+		TileSize:         32, // 32 * 0.25 = 8.0m -> split directly down X=8.0
+	})
+	if err != nil {
+		t.Fatalf("BakeTiled: %v", err)
+	}
+	f := navmesh.DefaultFilter()
+	res, ok := m.FindPath(navmesh.Vec3{X: 7.75, Y: 0, Z: 8}, navmesh.Vec3{X: 8.25, Y: 0, Z: 8}, f)
+	if !ok || res.Partial {
+		t.Fatalf("expected path across seam sliver platform, got ok=%v partial=%v polys=%v", ok, res.Partial, res.Polys)
+	}
+	if len(res.Polys) < 2 {
+		t.Fatalf("expected path across X=8 tile seam to traverse >=2 tile polygons, got %v", res.Polys)
+	}
+}

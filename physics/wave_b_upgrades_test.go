@@ -233,3 +233,110 @@ func TestCCDAngularSweepMarginAndMultiBodyResolve(t *testing.T) {
 		t.Fatalf("expected bullet to bounce forward again after hitting backStop, pos=%+v vel=%+v", bullet.Position, bullet.Velocity)
 	}
 }
+
+func TestStepDynamicCCDDoesNotStallOnZeroTOIRestingOrSeparatingPair(t *testing.T) {
+	w := NewWorld(WorldConfig{
+		FixedTimestep: 1.0 / 60.0,
+		Gravity:       Vec3{},
+	})
+
+	// Two resting spheres touching at TOI == 0 with separating/tangential angular motion
+	// must NOT stall a fast bullet pair elsewhere in the world during StepDynamicCCD.
+	restA := w.AddBody(BodyConfig{Mass: 1, Position: Vec3{Y: 10, Z: 0}, AngularVelocity: Vec3{Z: 5}})
+	restA.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 0.5})
+	restB := w.AddBody(BodyConfig{Mass: 1, Position: Vec3{Y: 10.99, Z: 0}, Velocity: Vec3{Y: 0.01}, AngularVelocity: Vec3{Z: -5}})
+	restB.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 0.5})
+
+	bullet := w.AddBody(BodyConfig{Mass: 1, Position: Vec3{X: -2}, Velocity: Vec3{X: 300}, Restitution: 1})
+	bullet.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 0.2})
+	target := w.AddBody(BodyConfig{Mass: 1000, Position: Vec3{X: 0}, Restitution: 1})
+	target.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 0.2})
+
+	w.StepDynamicCCD()
+	if bullet.Velocity.X >= 0 {
+		t.Fatalf("expected bullet to impact target and bounce back despite zero-TOI resting pair, vel=%+v", bullet.Velocity)
+	}
+}
+
+func TestIgnorePairWakesSleepingIsland(t *testing.T) {
+	w := NewWorld(WorldConfig{
+		FixedTimestep:     1.0 / 60.0,
+		Gravity:           Vec3{Y: -9.81},
+		SleepTime:         0.1,
+		SleepLinearSpeed:  0.2,
+		SleepAngularSpeed: 0.2,
+	})
+	floor := w.AddBody(BodyConfig{Position: Vec3{Y: -0.5}})
+	floor.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 10, Height: 1, Depth: 10})
+
+	lower := w.AddBody(BodyConfig{Mass: 1, Position: Vec3{Y: 0.5}, CanSleep: true})
+	lower.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 1, Height: 1, Depth: 1})
+
+	upper := w.AddBody(BodyConfig{Mass: 1, Position: Vec3{Y: 1.5}, CanSleep: true})
+	upper.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 1, Height: 1, Depth: 1})
+
+	for i := 0; i < 60 && (!lower.IsSleeping() || !upper.IsSleeping()); i++ {
+		w.StepFixed()
+	}
+	if !lower.IsSleeping() || !upper.IsSleeping() {
+		t.Fatalf("expected stacked boxes to sleep, lower=%v upper=%v", lower.IsSleeping(), upper.IsSleeping())
+	}
+
+	// Removing collision between floor and lower must wake both lower and upper.
+	w.IgnorePair(floor, lower)
+	if lower.IsSleeping() || upper.IsSleeping() {
+		t.Fatalf("expected IgnorePair to wake sleeping stack island, lower=%v upper=%v", lower.IsSleeping(), upper.IsSleeping())
+	}
+
+	startY := upper.Position.Y
+	for i := 0; i < 15; i++ {
+		w.StepFixed()
+	}
+	if upper.Position.Y >= startY-0.1 {
+		t.Fatalf("expected upper box to fall after IgnorePair(floor, lower), startY=%v now=%v", startY, upper.Position.Y)
+	}
+}
+
+func TestIgnorePairRoundTripsInBinaryAndJSONSnapshots(t *testing.T) {
+	w := NewWorld(WorldConfig{FixedTimestep: 1.0 / 60.0, Gravity: Vec3{}})
+	a := w.AddBody(BodyConfig{ID: "a", Mass: 1, Position: Vec3{X: 0}})
+	a.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 0.5})
+	b := w.AddBody(BodyConfig{ID: "b", Mass: 1, Position: Vec3{X: 0.2}})
+	b.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 0.5})
+
+	// Capture pre-ignore GSXP and JSON baselines.
+	preJSON := w.Snapshot()
+	preBin, err := w.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary(pre): %v", err)
+	}
+
+	w.IgnorePair(a, b)
+	postJSON := w.Snapshot()
+	postBin, err := w.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary(post): %v", err)
+	}
+
+	// Rollback before IgnorePair must clear ignoredPairs, then restoring post must re-apply it.
+	w.Restore(preBin)
+	if w.IsPairIgnored(a, b) {
+		t.Fatal("expected binary rollback before IgnorePair to clear ignored pair")
+	}
+	w.Restore(postBin)
+	if !w.IsPairIgnored(a, b) {
+		t.Fatal("expected binary restore to preserve ignored pair")
+	}
+	if _, hit := Collide(a.colliders[0], b.colliders[0]); hit {
+		t.Fatal("expected Collide to stay suppressed after binary snapshot restore")
+	}
+
+	w.Restore(preJSON)
+	if w.IsPairIgnored(a, b) {
+		t.Fatal("expected JSON rollback before IgnorePair to clear ignored pair")
+	}
+	w.Restore(postJSON)
+	if !w.IsPairIgnored(a, b) {
+		t.Fatal("expected JSON restore to preserve ignored pair")
+	}
+}

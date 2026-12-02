@@ -93,6 +93,23 @@ type OffMeshLink struct {
 	StartPoly     int32 // bound polygon index at Start (-1 if unbound)
 	EndPoly       int32 // bound polygon index at End (-1 if unbound)
 	Bound         bool  // true once StartPoly/EndPoly have been resolved
+	BoundStart    Vec3  // snapped mesh point used for pathing (Start stays immutable)
+	BoundEnd      Vec3  // snapped mesh point used for pathing (End stays immutable)
+	boundPts      bool
+}
+
+func (l *OffMeshLink) effectiveStart() Vec3 {
+	if l != nil && l.boundPts {
+		return l.BoundStart
+	}
+	return l.Start
+}
+
+func (l *OffMeshLink) effectiveEnd() Vec3 {
+	if l != nil && l.boundPts {
+		return l.BoundEnd
+	}
+	return l.End
 }
 
 // PathLinkStep records an OffMeshLink traversed in a solved PathResult.
@@ -759,16 +776,21 @@ func (m *NavMesh) bindOffMeshLink(link *OffMeshLink) {
 	}
 	ext := Vec3{X: r, Y: yExt, Z: r}
 	f := DefaultFilter()
-	sp, _, okS := m.FindNearestPoly(link.Start, ext, f)
+	sp, snappedS, okS := m.FindNearestPoly(link.Start, ext, f)
 	if !okS {
 		sp = -1
+		snappedS = link.Start
 	}
-	ep, _, okE := m.FindNearestPoly(link.End, ext, f)
+	ep, snappedE, okE := m.FindNearestPoly(link.End, ext, f)
 	if !okE {
 		ep = -1
+		snappedE = link.End
 	}
 	link.StartPoly = int32(sp)
 	link.EndPoly = int32(ep)
+	link.BoundStart = snappedS
+	link.BoundEnd = snappedE
+	link.boundPts = okS && okE
 	link.Bound = true
 }
 
@@ -1299,29 +1321,107 @@ func (m *NavMesh) buildOffMeshAdj(nPolys int, filter QueryFilter) [][]offMeshAdj
 		if !filter.allows(&m.Polys[sp]) || !filter.allows(&m.Polys[ep]) {
 			continue
 		}
+		startPos := l.effectiveStart()
+		endPos := l.effectiveEnd()
 		cost := l.Cost
 		if cost <= 0 {
-			cost = l.Start.Distance(l.End)
+			cost = startPos.Distance(endPos)
 		}
 		cost = float64(cost * filter.costFor(l.Area))
 		adj[sp] = append(adj[sp], offMeshAdj{
 			linkIdx: li,
 			toPoly:  ep,
-			fromPt:  l.Start,
-			toPt:    l.End,
+			fromPt:  startPos,
+			toPt:    endPos,
 			cost:    cost,
 		})
 		if l.Bidirectional {
 			adj[ep] = append(adj[ep], offMeshAdj{
 				linkIdx: li,
 				toPoly:  sp,
-				fromPt:  l.End,
-				toPt:    l.Start,
+				fromPt:  endPos,
+				toPt:    startPos,
 				cost:    cost,
 			})
 		}
 	}
 	return adj
+}
+
+type astarHeuristic struct {
+	endPt       Vec3
+	minAreaCost float64
+	shortcuts   []offMeshAdj
+	toEnd       []float64
+}
+
+func newAstarHeuristic(endPt Vec3, filter QueryFilter, offMeshAdjList [][]offMeshAdj) astarHeuristic {
+	minCost := 1.0
+	for _, c := range filter.AreaCost {
+		if c > 0 && c < minCost {
+			minCost = c
+		}
+	}
+	h := astarHeuristic{
+		endPt:       endPt,
+		minAreaCost: minCost,
+	}
+	for _, edges := range offMeshAdjList {
+		for _, edge := range edges {
+			direct := float64(edge.fromPt.Distance(edge.toPt) * minCost)
+			if edge.cost < direct-navEpsilon {
+				h.shortcuts = append(h.shortcuts, edge)
+			}
+		}
+	}
+	if len(h.shortcuts) == 0 {
+		return h
+	}
+	// Precompute exact minimum remaining shortcut-augmented lower bound from each
+	// shortcut exit to endPt via deterministic reverse Dijkstra (O(S^2)).
+	sCount := len(h.shortcuts)
+	h.toEnd = make([]float64, sCount)
+	done := make([]bool, sCount)
+	for i := range h.shortcuts {
+		h.toEnd[i] = float64(h.shortcuts[i].toPt.Distance(endPt) * minCost)
+	}
+	for step := 0; step < sCount; step++ {
+		bestIdx := -1
+		bestVal := math.Inf(1)
+		for i := 0; i < sCount; i++ {
+			if !done[i] && h.toEnd[i] < bestVal {
+				bestVal = h.toEnd[i]
+				bestIdx = i
+			}
+		}
+		if bestIdx < 0 {
+			break
+		}
+		done[bestIdx] = true
+		chosen := h.shortcuts[bestIdx]
+		chosenTotal := chosen.cost + bestVal
+		for i := 0; i < sCount; i++ {
+			if done[i] {
+				continue
+			}
+			cand := float64(h.shortcuts[i].toPt.Distance(chosen.fromPt)*minCost) + chosenTotal
+			if cand < h.toEnd[i] {
+				h.toEnd[i] = cand
+			}
+		}
+	}
+	return h
+}
+
+func (h astarHeuristic) estimate(pt Vec3) float64 {
+	best := float64(pt.Distance(h.endPt) * h.minAreaCost)
+	for i, sc := range h.shortcuts {
+		cand := float64(pt.Distance(sc.fromPt)*h.minAreaCost) + sc.cost + h.toEnd[i]
+		if cand < best {
+			best = cand
+		}
+	}
+	return best
 }
 
 func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, extraRadius float64, filter QueryFilter) ([]int, []astarLinkEdge, float64, bool) {
@@ -1334,7 +1434,10 @@ func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, ext
 	for i := range nodes {
 		nodes[i] = astarNode{poly: i, parent: -1, viaLink: -1, g: math.Inf(1), f: math.Inf(1)}
 	}
-	h0 := startPt.Distance(endPt)
+	offMeshAdjList := m.buildOffMeshAdj(nPolys, filter)
+	heur := newAstarHeuristic(endPt, filter, offMeshAdjList)
+
+	h0 := heur.estimate(startPt)
 	nodes[startPoly] = astarNode{
 		poly:    startPoly,
 		parent:  -1,
@@ -1346,8 +1449,6 @@ func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, ext
 	}
 	seen[startPoly] = true
 	inOpen[startPoly] = true
-
-	offMeshAdjList := m.buildOffMeshAdj(nPolys, filter)
 
 	heap := astarHeap{items: make([]int, 0, 32), nodes: nodes}
 	heap.push(startPoly)
@@ -1398,7 +1499,7 @@ func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, ext
 			edgeLen := curNode.entry.Distance(portalMid)
 			stepCost := float64(edgeLen * filter.costFor(nbPoly.Area))
 			candG := curNode.g + stepCost
-			candH := portalMid.Distance(endPt)
+			candH := heur.estimate(portalMid)
 			candF := candG + candH
 
 			if !seen[nbIdx] || candG < nodes[nbIdx].g-navEpsilon {
@@ -1425,7 +1526,7 @@ func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, ext
 				}
 				walkCost := float64(curNode.entry.Distance(edge.fromPt) * filter.costFor(curPoly.Area))
 				candG := curNode.g + walkCost + edge.cost
-				candH := edge.toPt.Distance(endPt)
+				candH := heur.estimate(edge.toPt)
 				candF := candG + candH
 				if !seen[nbIdx] || candG < nodes[nbIdx].g-navEpsilon {
 					nodes[nbIdx] = astarNode{

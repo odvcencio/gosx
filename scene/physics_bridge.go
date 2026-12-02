@@ -402,8 +402,18 @@ func SyncRagdollTransformCommands(ragdoll *physics.ActiveRagdoll, prefix string,
 }
 
 // SyncRagdollPoseFrame updates or appends a PoseBatch named batchID in frame
-// with world-space bone transforms from ragdoll.
+// SyncRagdollPoseFrame updates an existing PoseBatch matching batchID (or
+// appends one if missing) inside frame with world-space bone transforms from
+// ragdoll, preserving any pre-populated instance order on the batch.
 func SyncRagdollPoseFrame(ragdoll *physics.ActiveRagdoll, batchID, prefix string, frame *PoseFrame) error {
+	return SyncRagdollPoseFrameWithOrder(ragdoll, batchID, prefix, nil, frame)
+}
+
+// SyncRagdollPoseFrameWithOrder updates or creates batchID inside frame using
+// mountedOrder when provided so PoseFrame instances match the mounted scene
+// batch membership and order exactly. If an existing batch already holds
+// instances and mountedOrder is nil, its current instance order is preserved.
+func SyncRagdollPoseFrameWithOrder(ragdoll *physics.ActiveRagdoll, batchID, prefix string, mountedOrder []string, frame *PoseFrame) error {
 	if ragdoll == nil {
 		return errors.New("scene: nil ActiveRagdoll")
 	}
@@ -414,37 +424,7 @@ func SyncRagdollPoseFrame(ragdoll *physics.ActiveRagdoll, batchID, prefix string
 		return errors.New("scene: SyncRagdollPoseFrame requires non-empty batchID")
 	}
 
-	batchIdx := -1
-	for i := range frame.Batches {
-		if frame.Batches[i].ID == batchID {
-			batchIdx = i
-			break
-		}
-	}
-	if batchIdx < 0 {
-		instances := make([]MeshInstanceIR, 0, len(ragdoll.Bones))
-		for i, bone := range ragdoll.Bones {
-			if bone == nil {
-				continue
-			}
-			inst := MeshInstanceIR{
-				ID:     ragdollBoneSceneID(ragdoll, i, prefix),
-				ScaleX: 1,
-				ScaleY: 1,
-				ScaleZ: 1,
-			}
-			applyBodyToInstance(bone, &inst)
-			instances = append(instances, inst)
-		}
-		frame.Batches = append(frame.Batches, PoseBatch{
-			ID:        batchID,
-			Instances: instances,
-		})
-		return nil
-	}
-
-	batch := &frame.Batches[batchIdx]
-	byID := make(map[string]*physics.RigidBody, len(ragdoll.Bones))
+	byID := make(map[string]*physics.RigidBody, len(ragdoll.Bones)*2)
 	for i, bone := range ragdoll.Bones {
 		if bone == nil {
 			continue
@@ -455,13 +435,96 @@ func SyncRagdollPoseFrame(ragdoll *physics.ActiveRagdoll, batchID, prefix string
 			byID[ragdoll.BoneNames[i]] = bone
 		}
 	}
+
+	batchIdx := -1
+	for i := range frame.Batches {
+		if frame.Batches[i].ID == batchID {
+			batchIdx = i
+			break
+		}
+	}
+	if batchIdx < 0 {
+		instances, err := buildRagdollBatchInstances(ragdoll, prefix, mountedOrder, byID)
+		if err != nil {
+			return err
+		}
+		frame.Batches = append(frame.Batches, PoseBatch{
+			ID:        batchID,
+			Instances: instances,
+		})
+		return nil
+	}
+
+	batch := &frame.Batches[batchIdx]
+	if len(batch.Instances) == 0 {
+		instances, err := buildRagdollBatchInstances(ragdoll, prefix, mountedOrder, byID)
+		if err != nil {
+			return err
+		}
+		batch.Instances = instances
+		return nil
+	}
+	if len(mountedOrder) > 0 {
+		if len(batch.Instances) != len(mountedOrder) {
+			return fmt.Errorf("scene: ragdoll batch %q instance count %d does not match mounted order %d", batchID, len(batch.Instances), len(mountedOrder))
+		}
+		for i, id := range mountedOrder {
+			if batch.Instances[i].ID != id {
+				return fmt.Errorf("scene: ragdoll batch %q instance[%d]=%q does not match mounted order %q", batchID, i, batch.Instances[i].ID, id)
+			}
+		}
+	}
 	for ii := range batch.Instances {
 		inst := &batch.Instances[ii]
 		if bone, ok := byID[inst.ID]; ok {
 			applyBodyToInstance(bone, inst)
+		} else if len(mountedOrder) > 0 {
+			return fmt.Errorf("scene: mounted ragdoll instance %q missing from ActiveRagdoll", inst.ID)
 		}
 	}
 	return nil
+}
+
+func buildRagdollBatchInstances(ragdoll *physics.ActiveRagdoll, prefix string, mountedOrder []string, byID map[string]*physics.RigidBody) ([]MeshInstanceIR, error) {
+	if len(mountedOrder) > 0 {
+		instances := make([]MeshInstanceIR, 0, len(mountedOrder))
+		seen := make(map[string]struct{}, len(mountedOrder))
+		for _, id := range mountedOrder {
+			if _, dup := seen[id]; dup {
+				return nil, fmt.Errorf("scene: duplicate mounted ragdoll instance %q", id)
+			}
+			seen[id] = struct{}{}
+			bone, ok := byID[id]
+			if !ok {
+				return nil, fmt.Errorf("scene: mounted ragdoll instance %q missing from ActiveRagdoll", id)
+			}
+			inst := MeshInstanceIR{
+				ID:     id,
+				ScaleX: 1,
+				ScaleY: 1,
+				ScaleZ: 1,
+			}
+			applyBodyToInstance(bone, &inst)
+			instances = append(instances, inst)
+		}
+		return instances, nil
+	}
+
+	instances := make([]MeshInstanceIR, 0, len(ragdoll.Bones))
+	for i, bone := range ragdoll.Bones {
+		if bone == nil {
+			continue
+		}
+		inst := MeshInstanceIR{
+			ID:     ragdollBoneSceneID(ragdoll, i, prefix),
+			ScaleX: 1,
+			ScaleY: 1,
+			ScaleZ: 1,
+		}
+		applyBodyToInstance(bone, &inst)
+		instances = append(instances, inst)
+	}
+	return instances, nil
 }
 
 type syncedPoseKey struct {
@@ -473,14 +536,35 @@ type syncedPoseKey struct {
 // live simulation updates emit only changed CommandSetTransform commands while
 // keeping PoseFrame batches current.
 type PhysicsSceneBridge struct {
-	last map[string]syncedPoseKey
+	last        map[string]syncedPoseKey
+	batchOrders map[string][]string
 }
 
 // NewPhysicsSceneBridge creates a stateful physics-to-scene transform sync bridge.
 func NewPhysicsSceneBridge() *PhysicsSceneBridge {
 	return &PhysicsSceneBridge{
-		last: make(map[string]syncedPoseKey),
+		last:        make(map[string]syncedPoseKey),
+		batchOrders: make(map[string][]string),
 	}
+}
+
+// SetMountedBatchOrder registers the mounted scene instance ID order for
+// batchID so SyncRagdoll preserves exact PoseFrame membership and ordering even
+// when constructing a fresh PoseFrame.
+func (b *PhysicsSceneBridge) SetMountedBatchOrder(batchID string, instanceIDs []string) {
+	if b == nil || strings.TrimSpace(batchID) == "" {
+		return
+	}
+	if b.batchOrders == nil {
+		b.batchOrders = make(map[string][]string)
+	}
+	if len(instanceIDs) == 0 {
+		delete(b.batchOrders, batchID)
+		return
+	}
+	copied := make([]string, len(instanceIDs))
+	copy(copied, instanceIDs)
+	b.batchOrders[batchID] = copied
 }
 
 // Reset clears cached poses so the next sync emits transforms for all bodies.
@@ -550,7 +634,7 @@ func (b *PhysicsSceneBridge) SyncRagdoll(ragdoll *physics.ActiveRagdoll, batchID
 		cmds = append(cmds, SetTransformCommand(id, BodyTransformPatch(bone, scale)))
 	}
 	if frame != nil && strings.TrimSpace(batchID) != "" {
-		if err := SyncRagdollPoseFrame(ragdoll, batchID, prefix, frame); err != nil {
+		if err := SyncRagdollPoseFrameWithOrder(ragdoll, batchID, prefix, b.batchOrders[batchID], frame); err != nil {
 			return cmds, err
 		}
 	}

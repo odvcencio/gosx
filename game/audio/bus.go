@@ -23,6 +23,7 @@ type Bus struct {
 	filter       BiquadFilterNode
 	filterActive bool
 	reverbSend   GainNode
+	wetGain      GainNode
 	volume       float64
 	muted        bool
 	ducks        map[string]float64
@@ -145,6 +146,11 @@ func (b *Bus) effective() float64 {
 // click-free gain automation when it has any.
 func (b *Bus) apply(seconds float64) {
 	value := b.effective()
+	if b.wetGain != nil {
+		if seconds <= 0 || b.host == nil || SetGainTarget(b.wetGain, value, b.host.CurrentTime(), seconds/3) != nil {
+			b.wetGain.SetGain(value)
+		}
+	}
 	if seconds > 0 && b.host != nil {
 		// A time constant of seconds/3 reaches 95% of the target in seconds.
 		if err := SetGainTarget(b.gain, value, b.host.CurrentTime(), seconds/3); err == nil {
@@ -180,6 +186,12 @@ func (b *Bus) rewireLocal() {
 	}
 	if b.reverbSend != nil {
 		b.gain.Connect(b.reverbSend)
+	}
+	if b.wetGain != nil {
+		b.wetGain.Disconnect()
+		if b.reverbSend != nil {
+			b.wetGain.Connect(b.reverbSend)
+		}
 	}
 }
 
@@ -259,6 +271,20 @@ func (b *Bus) hasReverbSend() bool {
 	return b.reverbSend != nil
 }
 
+func (b *Bus) wetInput() Node {
+	if b == nil || b.shared != nil {
+		return nil
+	}
+	if b.graph != nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
+	}
+	if b.wetGain == nil {
+		return nil
+	}
+	return b.wetGain
+}
+
 // SetReverbSend sets this bus's post-fader send level in [0, 1] to the mixer's
 // shared procedural reverb bus. Master cannot send to reverb to prevent a loop.
 func (b *Bus) SetReverbSend(amount float64) error {
@@ -291,6 +317,8 @@ func (b *Bus) SetReverbSend(amount float64) error {
 	if b.reverbSend == nil {
 		b.reverbSend = b.host.CreateGain()
 		b.reverbSend.Connect(convolver)
+		b.wetGain = b.host.CreateGain()
+		b.wetGain.SetGain(b.effective())
 		b.rewireLocal()
 	}
 	b.reverbSend.SetGain(amount)

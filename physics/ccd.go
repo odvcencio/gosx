@@ -879,6 +879,15 @@ func ConservativeAdvancementTOI(a, b *Collider, motionA, motionB SweptTransform,
 				if closing0 <= epsilon {
 					return TOIResult{}, false
 				}
+				if !overlap && angBound > 0 {
+					rA := pA.Sub(motionA.Position)
+					rB := pB.Sub(motionB.Position)
+					velA0 := motionA.LinearVel.Add(motionA.AngularVel.Cross(rA))
+					velB0 := motionB.LinearVel.Add(motionB.AngularVel.Cross(rB))
+					if velB0.Sub(velA0).Dot(normal) <= epsilon {
+						return TOIResult{}, false
+					}
+				}
 				return TOIResult{
 					Hit:          true,
 					StartOverlap: true,
@@ -1341,6 +1350,71 @@ func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
 	return hits
 }
 
+// pickEarliestDynamicTOI selects the earliest valid impact in hits, skipping
+// TOI == 0 pairs whose contact points are already separating so resting or
+// separating contacts cannot stall later impacts in the same timestep.
+func pickEarliestDynamicTOI(hits []TOIResult, dt float64) (TOIResult, bool) {
+	for _, hit := range hits {
+		a, b := hit.BodyA, hit.BodyB
+		if a == nil || b == nil {
+			continue
+		}
+		normal := hit.Normal.Normalize()
+		if normal.Len2() <= epsilon {
+			continue
+		}
+		if hit.TOI > epsilon {
+			return hit, true
+		}
+		posA, _ := bodyMotion(a).PoseAt(hit.TOI, dt)
+		posB, _ := bodyMotion(b).PoseAt(hit.TOI, dt)
+		contactPt := hit.PointA.Add(hit.PointB).Mul(0.5)
+		velA := a.Velocity.Add(a.AngularVelocity.Cross(contactPt.Sub(posA)))
+		velB := b.Velocity.Add(b.AngularVelocity.Cross(contactPt.Sub(posB)))
+		// Normal points from B toward A, so closing occurs when (velA - velB).Dot(normal) < 0.
+		if velA.Sub(velB).Dot(normal) < 0 {
+			return hit, true
+		}
+	}
+	return TOIResult{}, false
+}
+
+// applyDynamicCCDImpulse exchanges a restitution impulse between hit.BodyA and
+// hit.BodyB when their contact points have closing relative velocity.
+func applyDynamicCCDImpulse(hit TOIResult) bool {
+	a, b := hit.BodyA, hit.BodyB
+	if a == nil || b == nil {
+		return false
+	}
+	normal := hit.Normal.Normalize()
+	if normal.Len2() <= epsilon {
+		return false
+	}
+	contactPt := hit.PointA.Add(hit.PointB).Mul(0.5)
+	rA := contactPt.Sub(a.Position)
+	rB := contactPt.Sub(b.Position)
+	velA := a.Velocity.Add(a.AngularVelocity.Cross(rA))
+	velB := b.Velocity.Add(b.AngularVelocity.Cross(rB))
+	// Normal points from B toward A, so closing occurs when (velA - velB).Dot(normal) < 0.
+	vn := velA.Sub(velB).Dot(normal)
+	if vn >= 0 {
+		return false
+	}
+	effMass := effectiveMassAlong(normal, a.InvMass, b.InvMass, a.invInertiaWorld, b.invInertiaWorld, rA, rB)
+	if effMass <= epsilon {
+		return false
+	}
+	restitution := maxFloat(a.Restitution, b.Restitution)
+	jMag := float64(-(1+restitution)*vn) / effMass
+	if jMag <= 0 {
+		return false
+	}
+	impulse := normal.Mul(jMag)
+	a.ApplyImpulse(impulse, contactPt)
+	b.ApplyImpulse(impulse.Neg(), contactPt)
+	return true
+}
+
 // ResolveDynamicCCD detects and resolves dynamic-vs-dynamic swept collisions
 // over timestep dt deterministically across multi-body impacts: it advances
 // iteratively to each earliest TOI, exchanges the normal impulse with
@@ -1377,38 +1451,11 @@ func (w *World) ResolveDynamicCCD(dt float64) int {
 			break
 		}
 
-		// Pick the earliest closing impact (or earliest non-zero TOI impact).
-		pickedIdx := -1
-		for idx, hit := range hits {
-			a, b := hit.BodyA, hit.BodyB
-			if a == nil || b == nil {
-				continue
-			}
-			normal := hit.Normal.Normalize()
-			if normal.Len2() <= epsilon {
-				continue
-			}
-			if hit.TOI > epsilon {
-				pickedIdx = idx
-				break
-			}
-			// At TOI == 0, skip already-separating pairs so a touching pair
-			// never stalls later impacts in the same timestep.
-			posA, _ := bodyMotion(a).PoseAt(hit.TOI, remDT)
-			posB, _ := bodyMotion(b).PoseAt(hit.TOI, remDT)
-			contactPt := hit.PointA.Add(hit.PointB).Mul(0.5)
-			velA := a.Velocity.Add(a.AngularVelocity.Cross(contactPt.Sub(posA)))
-			velB := b.Velocity.Add(b.AngularVelocity.Cross(contactPt.Sub(posB)))
-			if velA.Sub(velB).Dot(normal) < 0 {
-				pickedIdx = idx
-				break
-			}
-		}
-		if pickedIdx < 0 {
+		earliest, ok := pickEarliestDynamicTOI(hits, remDT)
+		if !ok {
 			break
 		}
 
-		earliest := hits[pickedIdx]
 		sub := clampFloat(earliest.TOI, 0, 1)
 		if sub > 0 {
 			for _, b := range w.bodies {
@@ -1424,29 +1471,15 @@ func (w *World) ResolveDynamicCCD(dt float64) int {
 		involved[a.islandPos] = true
 		involved[b.islandPos] = true
 
-		normal := earliest.Normal.Normalize()
-		contactPt := earliest.PointA.Add(earliest.PointB).Mul(0.5)
-		rA := contactPt.Sub(a.Position)
-		rB := contactPt.Sub(b.Position)
-		velA := a.Velocity.Add(a.AngularVelocity.Cross(rA))
-		velB := b.Velocity.Add(b.AngularVelocity.Cross(rB))
-		// Normal points from B toward A, so closing occurs when (velA - velB).Dot(normal) < 0.
-		vn := velA.Sub(velB).Dot(normal)
-		if vn < 0 {
-			effMass := effectiveMassAlong(normal, a.InvMass, b.InvMass, a.invInertiaWorld, b.invInertiaWorld, rA, rB)
-			if effMass > epsilon {
-				restitution := maxFloat(a.Restitution, b.Restitution)
-				jMag := float64(-(1+restitution)*vn) / effMass
-				if jMag > 0 {
-					impulse := normal.Mul(jMag)
-					a.ApplyImpulse(impulse, contactPt)
-					b.ApplyImpulse(impulse.Neg(), contactPt)
-					resolved++
-				}
-			}
+		applied := applyDynamicCCDImpulse(earliest)
+		if applied {
+			resolved++
 		}
 
 		rem = float64(rem * (1 - sub))
+		if sub <= epsilon && !applied {
+			break
+		}
 	}
 
 	if resolved == 0 {
@@ -1508,7 +1541,7 @@ func (w *World) StepDynamicCCD() {
 }
 
 func (w *World) integrateVelocitiesWithDynamicCCD(dt float64) {
-	const maxDynamicTOIPasses = 4
+	const maxDynamicTOIPasses = 8
 	rem := 1.0
 	for pass := 0; pass < maxDynamicTOIPasses && rem > 1e-6; pass++ {
 		remDT := float64(dt * rem)
@@ -1516,38 +1549,18 @@ func (w *World) integrateVelocitiesWithDynamicCCD(dt float64) {
 		if len(hits) == 0 {
 			break
 		}
-		earliest := hits[0]
+		earliest, ok := pickEarliestDynamicTOI(hits, remDT)
+		if !ok {
+			break
+		}
 		sub := clampFloat(earliest.TOI, 0, 1)
 		subDT := float64(remDT * sub)
 		if subDT > 0 {
 			w.integrateVelocities(subDT)
 		}
-		a, b := earliest.BodyA, earliest.BodyB
-		if a != nil && b != nil {
-			normal := earliest.Normal.Normalize()
-			if normal.Len2() > epsilon {
-				contactPt := earliest.PointA.Add(earliest.PointB).Mul(0.5)
-				rA := contactPt.Sub(a.Position)
-				rB := contactPt.Sub(b.Position)
-				velA := a.Velocity.Add(a.AngularVelocity.Cross(rA))
-				velB := b.Velocity.Add(b.AngularVelocity.Cross(rB))
-				vn := velA.Sub(velB).Dot(normal)
-				if vn < 0 {
-					effMass := effectiveMassAlong(normal, a.InvMass, b.InvMass, a.invInertiaWorld, b.invInertiaWorld, rA, rB)
-					if effMass > epsilon {
-						restitution := maxFloat(a.Restitution, b.Restitution)
-						jMag := float64(-(1+restitution)*vn) / effMass
-						if jMag > 0 {
-							impulse := normal.Mul(jMag)
-							a.ApplyImpulse(impulse, contactPt)
-							b.ApplyImpulse(impulse.Neg(), contactPt)
-						}
-					}
-				}
-			}
-		}
+		applied := applyDynamicCCDImpulse(earliest)
 		rem = float64(rem * (1 - sub))
-		if sub == 0 {
+		if sub <= epsilon && !applied {
 			break
 		}
 	}

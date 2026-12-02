@@ -1018,4 +1018,27 @@ func TestRuntimePhysicsSnapshotDefaultsToBinaryGSXPWithJSONOptIn(t *testing.T) {
 	if err := json.Unmarshal(rtCodec.State(), &decoded); err != nil {
 		t.Fatalf("JSONSnapshotCodec().State() did not emit valid JSON: %v", err)
 	}
+	// JSONSnapshotCodec() must also restore GSR1+GSXP and raw GSXP binary payloads.
+	if _, err := rt.Step(time.Second / 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := rtCodec.RestoreSnapshot(snap); err != nil {
+		t.Fatalf("JSONSnapshotCodec().RestoreSnapshot(GSR1+GSXP): %v", err)
+	}
+	if body.Position.X != wantX {
+		t.Fatalf("JSONSnapshotCodec() binary restore pos = %v, want %v", body.Position.X, wantX)
+	}
+	rawGSXP, err := phys.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Step(time.Second / 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := rtCodec.RestoreSnapshot(rawGSXP); err != nil {
+		t.Fatalf("JSONSnapshotCodec().RestoreSnapshot(GSXP): %v", err)
+	}
+	if body.Position.X != wantX {
+		t.Fatalf("JSONSnapshotCodec() GSXP restore pos = %v, want %v", body.Position.X, wantX)
+	}
 }
