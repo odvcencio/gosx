@@ -129,9 +129,17 @@ func main() {
 					t.Fatal(css)
 				}
 				readFile(t, filepath.Join(output, mountDir, "style.css"))
-				navigationPath := filepath.FromSlash(strings.TrimPrefix(runtimehost.NavigationRuntimePath, "/"))
-				if got := readFile(t, filepath.Join(output, mountDir, navigationPath)); got != runtimehost.NavigationRuntime {
-					t.Fatal("exported navigation runtime differs from the served asset")
+				assets := append(runtimehost.NavigationCompanionAssets(), runtimehost.HostCompatibilityAsset, runtimehost.ManagedNavigationAsset)
+				for _, asset := range assets {
+					outputPath := filepath.Join(output, mountDir, filepath.FromSlash(strings.TrimPrefix(asset.Path, "/")))
+					if got := readFile(t, outputPath); got != string(asset.Source) {
+						t.Fatalf("exported %s differs from the served asset", asset.Name)
+					}
+					for _, ext := range []string{".br", ".gz"} {
+						if !isFile(outputPath + ext) {
+							t.Errorf("export missing %s%s", asset.Name, ext)
+						}
+					}
 				}
 			})
 		}

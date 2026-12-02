@@ -2,13 +2,16 @@ package main
 
 import (
 	"encoding/json"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/internal/assetmeasure"
+	"m31labs.dev/gosx/internal/bundlepolicy"
 )
 
 func TestRunExportWritesStaticBundleForStarterApp(t *testing.T) {
@@ -38,8 +41,8 @@ func TestRunExportWritesStaticBundleForStarterApp(t *testing.T) {
 			t.Fatalf("expected export artifact %s: %v", rel, err)
 		}
 	}
-	asset := filepath.Join(dir, "dist", "static", filepath.FromSlash(strings.TrimPrefix(runtimehost.NavigationRuntimePath, "/")))
-	if got := readFile(t, asset); got != runtimehost.NavigationRuntime {
+	asset := filepath.Join(dir, "dist", "static", filepath.FromSlash(strings.TrimPrefix(runtimehost.ManagedNavigationAsset.Path, "/")))
+	if got := readFile(t, asset); got != string(runtimehost.ManagedNavigationAsset.Source) {
 		t.Fatal("exported navigation runtime differs from the embedded runtime")
 	}
 	for _, suffix := range []string{".gz", ".br"} {
@@ -423,5 +426,62 @@ func TestExportComputeCapabilitiesRetainRuntime(t *testing.T) {
 func TestExportCapabilitiesRejectMalformedManifest(t *testing.T) {
 	if _, err := routeCapabilitiesFromHTML("<script id=gosx-manifest type=application/json>{</script>"); err == nil {
 		t.Fatal("invalid manifest became a static export")
+	}
+}
+
+func TestStaticExportStagesManagedHostAndVideo(t *testing.T) {
+	root := t.TempDir()
+	refMap := map[string]struct{}{}
+	hostAssets := runtimehost.ManagedRuntimeAssets()
+	for _, asset := range hostAssets {
+		refMap[asset.Path] = struct{}{}
+	}
+	const videoName = "bootstrap-feature-video.1234567890abcdef.js"
+	const videoRef = "/gosx/assets/runtime/" + videoName
+	refMap[videoRef] = struct{}{}
+	refs := sortedExportRuntimeAssetRefs(refMap)
+	dist := filepath.Join(root, "dist")
+	videoSource := filepath.Join(dist, "assets", "runtime", videoName)
+	mustWriteFile(t, videoSource, "/* video player */")
+	for _, suffix := range []string{".gz", ".br"} {
+		mustWriteFile(t, videoSource+suffix, "video "+suffix)
+	}
+	contentDir := filepath.Join(root, "static", "demo")
+	var fetched []string
+	if err := stageEmbeddedRuntimeAssets(contentDir, refs, func(ref string) (string, error) {
+		fetched = append(fetched, ref)
+		asset, _ := runtimehost.LookupRuntimeAsset(ref)
+		return string(asset.Source), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fetched) != len(hostAssets) {
+		t.Fatalf("embedded reads = %d, want %d", len(fetched), len(hostAssets))
+	}
+	manifest := &BuildManifest{}
+	manifest.Runtime.Features = map[string]HashedAsset{"video": {File: videoName}}
+	if err := stageManifestCompatibilityRuntime(dist, manifest, contentDir, refs); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTextSidecars(contentDir, bundlepolicy.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range hostAssets {
+		dst, _ := exportRuntimeOutputPath(contentDir, asset.Path)
+		if got := readFile(t, dst); got != string(asset.Source) {
+			t.Errorf("%s differs from the served asset", asset.Name)
+		}
+		for _, variant := range []struct{ suffix, encoding string }{{".br", "br"}, {".gz", "gzip"}} {
+			compressed := []byte(readFile(t, dst+variant.suffix))
+			if err := assetmeasure.VerifySidecar(asset.Source, compressed, variant.encoding); err != nil {
+				t.Errorf("%s%s: %v", asset.Name, variant.suffix, err)
+			}
+		}
+	}
+	videoDst, _ := exportRuntimeOutputPath(contentDir, videoRef)
+	for _, suffix := range []string{"", ".gz", ".br"} {
+		if got, want := readFile(t, videoDst+suffix), readFile(t, videoSource+suffix); got != want {
+			t.Errorf("video%s differs from the staged asset", suffix)
+		}
 	}
 }

@@ -2,6 +2,7 @@
 // interaction primitives (data-gosx-action / -submit-on / -set). Runs the module
 // in a node:vm with a minimal DOM stub and asserts the delegated handlers.
 import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8"),
+  hostFragmentScope,
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "request.ts"), "utf8"),
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "actions.ts"), "utf8"),
 ].join("\n");
@@ -32,8 +33,8 @@ const textLayoutSourceStandalone = fs.readFileSync(
   path.join(__dirname, "bootstrap-src", "00-textlayout.ts"), "utf8"
 ) + "\n})();\n";
 const integratedModuleSrc = [
+  hostFragmentScope,
   textLayoutSourceStandalone,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8"),
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "request.ts"), "utf8"),
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "actions.ts"), "utf8"),
 ].join("\n");

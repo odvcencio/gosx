@@ -2,6 +2,7 @@ package island
 
 import (
 	"encoding/json"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestPerfFixtureRendererKeepsCompatibilityDebtAndGlobalState(t *testing.T) {
 			if mode == "full-unconfigured" && perfAssetByID(t, uses, "framework/runtime/full.wasm").Phase != "startup" {
 				t.Fatal("explicit full fallback was dropped")
 			}
-			if mode == "preview" && (r.Summary().BootstrapMode != "preview" || perfAssetByID(t, uses, "framework/runtime/relay.js").Phase != "startup") {
+			if mode == "preview" && (r.Summary().BootstrapMode != "preview" || perfAssetByID(t, uses, "framework/runtime/relay-managed.js").Phase != "startup") {
 				t.Fatal("preview relay contract missing")
 			}
 			if PreviewBootstrapEnabled() {
@@ -44,7 +45,7 @@ func TestPerfFixtureRendererKeepsCompatibilityDebtAndGlobalState(t *testing.T) {
 				t.Fatal("fixture mode leaked to another renderer", err)
 			}
 			after, _ := json.Marshal(manifest)
-			if string(before) != string(after) || len(uses.Assets) != len(manifest.PerfAssetUses.Assets) {
+			if string(before) != string(after) || len(uses.Assets) != len(manifest.PerfAssetUses.Assets)+len(runtimehost.ManagedRuntimeAssets()) {
 				t.Fatal("fixture altered or omitted the build inventory")
 			}
 		})

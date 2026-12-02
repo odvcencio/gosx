@@ -295,12 +295,11 @@ func filesInMoreThanOneLazyChunk() map[string][]string {
 // showing up later as a size budget breach with no named cause.
 func TestNoUnexpectedSourceFileShipsInTwoLazyChunks(t *testing.T) {
 	allowed := map[string]string{
-		"bootstrap-src/feature-registration-prefix.ts":   "both the engines and disclosure helper chunks can execute before bootstrap, so each registers its factory with the shared registry",
+		"bootstrap-src/feature-registration-prefix.ts":   "the engines, disclosure and video chunks can execute before bootstrap, so each registers its factory with the shared registry",
 		"../runtime/motion/easing.ts":                    "the small, idempotent easing compiler is shared by independently optional SVG and scene transitions; its guarded motion.createEasing handoff avoids an eager base/transport dependency or another network request",
 		"bootstrap-src/30h-tail-capability-probe.ts":     "the islands chunk and the engines chunk both call entryRequiresAsyncWebGPUProbe, and either can load without the other",
 		"bootstrap-src/30c2-tail-arcade-audio.ts":        "the hubs chunk's fight controller calls the synth as in-scope functions, and a page without hubs (a Go WASM engine playing arcade cues) requires the standalone arcade-audio chunk instead; the chunk keeps an already published synth, and a page needing both is rare and pays 8 KB",
 		"bootstrap-src/16c3-scene-data-texture-shims.ts": "both renderer chunks request the data-texture chunk and bind its textures through the same 0.6 KB shim; a page loads both backends only after a WebGPU device loss, and the upload code itself ships once in the data-texture chunk",
-		"../runtime/host/compatibility.ts":               "each independently loadable typed host chunk must install the same reload-safe adapter until Stack 07 collapses the final facade",
 	}
 	for rel, chunks := range filesInMoreThanOneLazyChunk() {
 		if _, ok := allowed[rel]; ok {
@@ -342,6 +341,62 @@ func TestEveryChunkNameIsUniqueAndEveryChunkHasSources(t *testing.T) {
 			if src.label != src.rel {
 				t.Errorf("chunk %s labels %s as %q; the source map label must be the path", entry.name, src.rel, src.label)
 			}
+		}
+	}
+}
+
+func TestManagedHostProviderDependencies(t *testing.T) {
+	entries := append(append([]output{}, outputs...), inlineAssets...)
+	if err := verifyOutputDependencies(entries); err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]output, len(entries))
+	for _, entry := range entries {
+		byName[entry.name] = entry
+	}
+	var hasProvider func(string) bool
+	hasProvider = func(name string) bool {
+		if name == hostCompatOutput {
+			return true
+		}
+		for _, dep := range byName[name].requires {
+			if hasProvider(dep) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, name := range []string{
+		"bootstrap.js", "bootstrap-lite.js", "bootstrap-runtime.js",
+		"bootstrap-feature-islands.js", "bootstrap-feature-engines.js",
+		"bootstrap-feature-hubs.js", "bootstrap-feature-controllers.js",
+		"stripe-bridge.js", navigationManagedOutput,
+		"../runtime/host/navigation-cues.js", "../runtime/host/navigation-countdown.js",
+		"../runtime/host/navigation-reorder.js", "../runtime/host/navigation-transfer.js",
+		"../runtime/host/patch-managed.js", "../runtime/host/relay-managed.js",
+	} {
+		if !hasProvider(name) {
+			t.Errorf("%s has no dependency path to %s", name, hostCompatOutput)
+		}
+		for _, src := range byName[name].sources {
+			if src.rel == hostCompatibilityFile {
+				t.Errorf("%s embeds a duplicate compatibility provider", name)
+			}
+		}
+	}
+}
+
+func TestVerifyOutputDependenciesRejectsInvalidGraphs(t *testing.T) {
+	for _, tc := range []struct {
+		want    string
+		entries []output
+	}{
+		{"missing", []output{{name: "consumer", requires: []string{"provider"}}}},
+		{"cyclic", []output{{name: "consumer", requires: []string{"provider"}}, {name: "provider", requires: []string{"consumer"}}}},
+	} {
+		err := verifyOutputDependencies(tc.entries)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("expected %s error, got %v", tc.want, err)
 		}
 	}
 }

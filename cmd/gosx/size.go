@@ -394,7 +394,7 @@ var runtimeExcludableAssetRoles = map[string][]string{
 		"bootstrap-feature-scene3d-ocean-fft.js",
 		"bootstrap-feature-scene3d-instance-stream.js",
 	},
-	"video":    {"hls.min.js"},
+	"video":    {"hls.min.js", "bootstrap-feature-video.js"},
 	"payments": {"stripe-bridge.js"},
 	"relay":    {"relay.js"},
 	// edits and morph are filled by the milestone that adds their chunks

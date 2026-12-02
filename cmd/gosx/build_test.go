@@ -697,8 +697,8 @@ func TestRunBuildProdWritesHybridStaticBundleForStarterApp(t *testing.T) {
 		}
 	}
 
-	asset := filepath.Join(dir, "dist", "static", filepath.FromSlash(strings.TrimPrefix(runtimehost.NavigationRuntimePath, "/")))
-	if readFile(t, asset) != runtimehost.NavigationRuntime {
+	asset := filepath.Join(dir, "dist", "static", filepath.FromSlash(strings.TrimPrefix(runtimehost.ManagedNavigationAsset.Path, "/")))
+	if readFile(t, asset) != string(runtimehost.ManagedNavigationAsset.Source) {
 		t.Fatal("production export lost the standalone navigation asset")
 	}
 	stackHTML := readFile(t, filepath.Join(dir, "dist", "static", "stack", "index.html"))

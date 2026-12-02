@@ -18,6 +18,9 @@
   }
 
   registerFeature("islands", function(api) {
+    const gosxHost = window.__gosx.host;
+    const gosxHostCompatibility = gosxHost.compatibility;
+    const gosxRuntime = window.__gosx.runtime;
     const fetchProgram = api.fetchProgram;
     const inferProgramFormat = api.inferProgramFormat;
     const runtimeCapabilityStatus = api.runtimeCapabilityStatus;

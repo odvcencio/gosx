@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/controller"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/internal/basepath"
@@ -351,13 +352,15 @@ func (s *PageState) Head() gosx.Node {
 		nodes = append(nodes, metaHead)
 	}
 	nodes = append(nodes, s.head...)
+	hostProvided := false
 	if s.navigationHead != nil {
 		if nav := s.navigationHead(s.nonce); !nav.IsZero() {
-			nodes = append(nodes, nav)
+			nodes = append(nodes, gosx.RawHTML(runtimehost.HostCompatibilityScript(s.nonce)), nav)
+			hostProvided = true
 		}
 	}
 	if s.runtime != nil {
-		if runtimeHead := s.runtime.HeadWithNonce(s.nonce); !runtimeHead.IsZero() {
+		if runtimeHead := s.runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
 			nodes = append(nodes, runtimeHead)
 		}
 	}

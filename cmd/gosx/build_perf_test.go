@@ -77,8 +77,22 @@ func TestPerfGraphBuildInventory(t *testing.T) {
 			t.Fatalf("unproven startup use: %+v", a)
 		}
 	}
-	if !sort.StringsAreSorted(ids) || len(ids) != 13 {
+	managed := runtimehost.ManagedRuntimeAssets()
+	if !sort.StringsAreSorted(ids) || len(ids) != 13+len(managed) {
 		t.Fatalf("inventory: %v", ids)
+	}
+	for _, asset := range managed {
+		id := "framework/runtime/" + asset.Name + ".js"
+		entry, ok := seen[id]
+		if !ok || entry.Owner != "framework" || entry.Kind != "js" || entry.URL != asset.Path || entry.SHA256 != perfBuildDigest(asset.Source) {
+			t.Fatalf("managed runtime asset %s: %+v", id, entry)
+		}
+		for suffix, want := range map[string][]byte{"": asset.Source, ".gz": asset.Gzip, ".br": asset.Brotli} {
+			got, err := os.ReadFile(filepath.Join(dist, "assets/runtime", filepath.Base(entry.URL)+suffix))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("managed asset %s%s missing: %v", asset.Name, suffix, err)
+			}
+		}
 	}
 	for _, name := range []string{"core", "engine", "collab", "full", "islands"} {
 		if a := seen["framework/runtime/"+name+".wasm"]; a.Owner != "framework" || a.Kind != "wasm" {

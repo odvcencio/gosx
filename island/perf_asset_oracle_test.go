@@ -101,7 +101,10 @@ func TestPerfLoaderCorpus(t *testing.T) {
 	for i, page := range pages {
 		expected[fmt.Sprintf("%03d.html", i)] = []byte(page)
 	}
-	dir := filepath.Join("..", "client", "js", "testdata", "perf-loader")
+	dir := os.Getenv("GOSX_PERF_LOADER_FIXTURES")
+	if dir == "" {
+		dir = filepath.Join("..", "client", "js", "testdata", "perf-loader")
+	}
 	if *updatePerfLoader {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
@@ -138,6 +141,21 @@ func TestPerfLoaderCorpus(t *testing.T) {
 func perfLoaderPage(t *testing.T, variant, base string, features []string) (string, loaderPair) {
 	t.Helper()
 	r, m := perfAssetRendererFixture(t)
+	if m.Runtime.Features == nil {
+		m.Runtime.Features = make(map[string]buildmanifest.HashedAsset)
+	}
+	const videoName = "bootstrap-feature-video.js"
+	video, err := os.ReadFile(filepath.Join("..", "client", "js", videoName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	videoHash := buildmanifest.ContentHash(video)
+	videoFile := "bootstrap-feature-video." + videoHash + ".js"
+	m.Runtime.Features["video"] = buildmanifest.HashedAsset{File: videoFile, Hash: videoHash, Size: int64(len(video))}
+	m.PerfAssetUses.Assets = append(m.PerfAssetUses.Assets, buildmanifest.PerfAssetUse{
+		ID: "framework/runtime/" + videoName, URL: "/gosx/assets/runtime/" + videoFile,
+		Owner: "framework", Kind: "js", Phase: "dormant", Condition: "always", Dependencies: []string{},
+	})
 	bodies, sources := perfLoaderBodies(t, m)
 	if err := r.ApplyBuildManifest(m, "/gosx/assets"); err != nil {
 		t.Fatal(err)
@@ -281,6 +299,7 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 			props = json.RawMessage(`{"src":"/fixture.m3u8","autoplay":false,"muted":true}`)
 		}
 		content = append(content, r.RenderEngine(engine.Config{Name: "Video", Kind: engine.KindVideo, Props: props}, gosx.Text("")))
+		opts.RuntimeFetches = append(opts.RuntimeFetches, PerfRuntimeFetch{URL: base + r.FeaturePaths()["video"], Phase: "startup"})
 		if set["video-hls"] {
 			for _, a := range r.perfAssets.Assets {
 				if a.ID == "framework/runtime/hls.min.js" {
@@ -314,6 +333,9 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 			t.Fatal("unexpected runtime phase")
 		}
 		asset := loaderAsset{URL: a.URL, Source: sources[a.ID]}
+		if embedded, ok := runtimehost.LookupRuntimeAsset(strings.TrimPrefix(a.URL, base)); ok && embedded.Name != "navigation" {
+			asset.Source = "../runtime/host/" + embedded.Name + ".js"
+		}
 		if asset.Source == "" {
 			asset.Body = bodies[a.ID]
 		}
@@ -324,23 +346,16 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 	sort.Strings(pair.Dormant)
 	head := gosx.RenderHTML(gosx.Fragment(r.PreloadHints(), r.PageHead()))
 	if opts.Navigation {
-		head = `<script data-gosx-navigation="true" defer crossorigin="anonymous" referrerpolicy="no-referrer" src="` + navigationLoaderPath(r) + `"></script>` + head
+		provider := runtimehost.HostCompatibilityScript("")
+		nav := `<script data-gosx-navigation="true" defer crossorigin="anonymous" referrerpolicy="no-referrer" src="` + runtimehost.ManagedNavigationAsset.Path + `"></script>`
+		head = strings.Replace(head, provider, provider+nav, 1)
 	}
-	document := map[string]any{"base": base, "head": head, "body": gosx.RenderHTML(gosx.Fragment(content...)), "runtime": r.Summary(), "navigation": opts.Navigation}
+	document := map[string]any{"base": base, "head": head, "body": gosx.RenderHTML(gosx.Fragment(content...)), "runtime": r.Summary(), "navigation": opts.Navigation, "featurePaths": r.FeaturePaths()}
 	data, err := json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(data), pair
-}
-
-func navigationLoaderPath(r *Renderer) string {
-	for _, a := range r.perfAssets.Assets {
-		if a.ID == "framework/runtime/navigation.js" {
-			return a.URL
-		}
-	}
-	return ""
 }
 
 func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byte, map[string]string) {

@@ -22,7 +22,7 @@ const {
   theatreSyncHeartbeat,
   theatrePing,
   VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT,
-  readBootstrapTailSrc,
+  readBootstrapSrc,
 } = require("./runtime-test-harness.js");
 
 test("bootstrap mounts builtin video engines and bridges shared signals", async () => {
@@ -735,7 +735,7 @@ test("bootstrap video follow sync consumes binary heartbeats and answers pings",
 test("video sync binary decode parses a 0x04 pong frame into an echoedTimestamp", () => {
   // Extract the module-private decode helpers from the unminified source so we
   // can exercise the new 0x04 case directly without a full DOM/brain mount.
-  const videoSource = readBootstrapTailSrc();
+  const videoSource = readBootstrapSrc("video-player.ts");
   function extractFn(name) {
     const marker = "function " + name + "(";
     const start = videoSource.indexOf(marker);
@@ -1847,3 +1847,120 @@ test("bootstrap video engine persists and restores playback preferences when per
   assert.equal(videoB.volume, 0.3);
   assert.equal(sharedSignalValue(envB, "$video.muted"), true);
 });
+
+const fs = require("node:fs");
+const {
+  bootstrapRuntimeSource,
+  bootstrapFeatureEnginesSource,
+  hostCompatibilityBundle,
+} = require("./runtime-test-harness.js");
+
+const lazyVideoPath = "/runtime/bootstrap-feature-video.2a5d.js";
+const lazyHLSPath = "/runtime/hls.18c9.js";
+const playerScript = fs.readFileSync(path.join(__dirname, "bootstrap-feature-video.js"), "utf8");
+
+function lazyVideoFixture(mode, options = {}) {
+  const mount = new FakeElement("div", null);
+  mount.id = "lazy-video";
+  const fallback = new FakeElement("video", null);
+  fallback.id = "server-video";
+  if (options.native) fallback.setCanPlayType("application/vnd.apple.mpegurl", "probably");
+  mount.appendChild(fallback);
+  const env = createContext({
+    elements: [mount],
+    hostCompatibility: false,
+    manifest: { engines: [{
+      id: "lazy-video", component: "GoSXVideo", kind: "video", mountId: mount.id,
+      props: { src: options.hls ? "/video/live.m3u8" : "/video/clip.mp4" },
+    }] },
+    fetchRoutes: {
+      "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
+      [lazyHLSPath]: { text: VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT },
+    },
+  });
+  const contract = env.document.createElement("script");
+  contract.id = "gosx-document";
+  contract.setAttribute("type", "application/json");
+  contract.setAttribute("data-gosx-document-contract", "");
+  contract.textContent = JSON.stringify({
+    version: 1, page: { id: "video", path: "/", title: "Video", status: 200 },
+    enhancement: { bootstrap: true },
+    assets: {
+      bootstrapMode: mode === "selective" ? "selective" : "full",
+      manifest: true, engines: 1, hlsPath: lazyHLSPath, bootstrapFeatureVideoPath: lazyVideoPath,
+    },
+  });
+  appendManagedHead(env.document, [contract]);
+  const queued = [];
+  const originalLoader = env.document.scriptLoader;
+  env.document.scriptLoader = (src, element) => {
+    if (src === lazyVideoPath) queued.push(element);
+    else originalLoader(src, element);
+  };
+  runScript(hostCompatibilityBundle, env.context, "host-compat.js");
+  runScript(mode === "selective" ? bootstrapRuntimeSource : bootstrapSource, env.context, mode);
+  return {
+    env, queued, fallback, mount,
+    deliver() {
+      runScript(playerScript, env.context, lazyVideoPath);
+      queued.at(-1).onload();
+    },
+  };
+}
+
+for (const mode of ["selective", "monolithic"]) {
+  for (const options of [{}, { hls: true, native: true }, { hls: true, native: false }]) {
+    const backend = options.native ? "native HLS" : options.hls ? "MSE HLS" : "MP4";
+    test(mode + " emitted video loads the player once and gates vendor download for " + backend, async () => {
+      const { env, queued, fallback, mount, deliver } = lazyVideoFixture(mode, options);
+      await flushAsyncWork();
+      assert.equal(queued.length, 1);
+      assert.equal(mount.children[0], fallback);
+      assert.equal(env.context.__gosx_video_sync_js_create, undefined);
+      assert.equal(env.fetchCalls.filter((call) => call.url === lazyHLSPath).length, 0);
+      deliver();
+      await flushAsyncWork();
+      assert.equal(typeof env.context.__gosx_video_sync_js_create, "function");
+      assert.ok(env.context.__gosx.engines.get("lazy-video")?.handle.video);
+      assert.equal(env.fetchCalls.filter((call) => call.url === lazyHLSPath).length, options.hls && !options.native ? 1 : 0);
+      await env.context.__gosx_dispose_page();
+    });
+  }
+
+  test(mode + " emitted video retries a failed script without removing server playback", async () => {
+    const { env, queued, mount, fallback, deliver } = lazyVideoFixture(mode);
+    await flushAsyncWork();
+    assert.equal(queued.length, 1);
+    queued[0].onerror();
+    await flushAsyncWork();
+    assert.equal(mount.children[0], fallback);
+    assert.equal(queued[0].parentNode, null);
+    void env.context.__gosx_bootstrap_page();
+    await flushAsyncWork();
+    assert.equal(queued.length, 2);
+    deliver();
+    await flushAsyncWork();
+    assert.ok(env.context.__gosx.engines.get("lazy-video"));
+    await env.context.__gosx_dispose_page();
+  });
+
+  test(mode + " emitted video leaves a disposed mount untouched and shares its in-flight request", async () => {
+    const { env, queued, mount, fallback, deliver } = lazyVideoFixture(mode);
+    await flushAsyncWork();
+    assert.equal(queued.length, 1);
+    await env.context.__gosx_dispose_page();
+    assert.equal(mount.children[0], fallback);
+    const replacement = new FakeElement("div", null);
+    replacement.id = mount.id;
+    env.document.body.removeChild(mount);
+    env.document.body.appendChild(replacement);
+    void env.context.__gosx_bootstrap_page();
+    await flushAsyncWork();
+    assert.equal(queued.length, 1, "both pending generations use the same request");
+    deliver();
+    await flushAsyncWork();
+    assert.equal(mount.children[0], fallback);
+    assert.equal(env.context.__gosx.engines.get("lazy-video")?.mount, replacement);
+    await env.context.__gosx_dispose_page();
+  });
+}

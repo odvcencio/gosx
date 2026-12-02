@@ -1,4 +1,5 @@
 import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const source = [
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8"),
+  hostFragmentScope,
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "controllers.ts"), "utf8"),
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "page-disposal.ts"), "utf8"),
 ].join("\n");

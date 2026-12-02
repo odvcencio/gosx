@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -102,7 +103,14 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 		uses.Assets = append(uses.Assets, use)
 		return nil
 	}
-	for _, asset := range runtimeSizeAssets(manifest) {
+	runtimeAssets := runtimeSizeAssets(manifest)
+	for _, asset := range runtimehost.ManagedRuntimeAssets() {
+		runtimeAssets = append(runtimeAssets, runtimeSizeAsset{
+			name: asset.Name + ".js", file: path.Base(asset.Path),
+			embedded: asset.Source, gzipSidecar: asset.Gzip, brotliSidecar: asset.Brotli,
+		})
+	}
+	for _, asset := range runtimeAssets {
 		if asset.file == "" {
 			continue
 		}
@@ -132,7 +140,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 		file, url := "assets/runtime/"+asset.file, buildmanifest.AssetURL("/gosx/assets", "runtime", asset.file)
 		if asset.embedded != nil {
 			staged := file
-			file, url = "", runtimehost.NavigationRuntimePath
+			file = ""
 			for _, sidecar := range []struct {
 				data     []byte
 				encoding string
@@ -141,8 +149,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 					return perfBuildError("invalid-sidecar", "/perfAssetUses")
 				}
 			}
-			hash, ok := runtimehost.NavigationRuntimeAssetHash(url)
-			if !ok || hash != perfBuildDigest(asset.embedded) {
+			if !strings.HasSuffix(url, "."+perfBuildDigest(asset.embedded)+".js") {
 				return perfBuildError("invalid-input", "/perfAssetUses")
 			}
 			// Retain this revision's embedded body and representations so a

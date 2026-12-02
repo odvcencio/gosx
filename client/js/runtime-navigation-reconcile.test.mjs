@@ -1,20 +1,18 @@
-"use strict";
-
 // Focused coverage for navigation.ts's document reconciliation and automatic
 // safe-navigation defaults. The broad lifecycle suite stays in runtime-14;
 // these tests pin node identity, live form state, and native opt-out behavior.
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
+import test from "node:test";
+import assert from "node:assert/strict";
 
-const {
+import {
   navigationSource,
   FakeElement,
   createContext,
   runScript,
   flushAsyncWork,
   buildNavigatedDocument,
-} = require("./runtime-test-harness.js");
+} from "./runtime-test-harness.js";
 
 function navigationEvent(target, overrides = {}) {
   let prevented = false;
@@ -212,7 +210,7 @@ test("plain same-origin anchors are managed and data-gosx-native opts out", asyn
   assert.equal(managed.getAttribute("data-gosx-link-state"), "idle");
   assert.equal(native.hasAttribute("data-gosx-link-state"), false);
 
-  const click = env.document.eventListeners.get("click")[0];
+  const click = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
   const nativeClick = navigationEvent(native);
   click(nativeClick.event);
   await flushAsyncWork();
