@@ -579,7 +579,7 @@ func (c *HingeConstraint) SolveVelocity() {
 		old := c.accumMotor
 		next := old + lambda
 		if c.MaxMotorTorque > 0 {
-			limit := c.MaxMotorTorque * c.dt
+			limit := float64(c.MaxMotorTorque * c.dt)
 			if c.dt <= 0 {
 				limit = 0
 			}
