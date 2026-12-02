@@ -1,5 +1,7 @@
 package physics
 
+import "math"
+
 type WorldConfig struct {
 	Gravity          Vec3
 	FixedTimestep    float64
@@ -23,6 +25,11 @@ type WorldConfig struct {
 	// zero to use 0.05 and 0.1.
 	SleepLinearSpeed  float64
 	SleepAngularSpeed float64
+}
+
+type bodyPairKey struct {
+	a int
+	b int
 }
 
 type contactCacheKey struct {
@@ -125,6 +132,22 @@ type World struct {
 	// characters lists the character controllers in creation order.
 	characters         []*Character
 	nextCharacterIndex int
+
+	ignoredPairs map[bodyPairKey]struct{}
+
+	// Island solver scratch buffers (reused across steps for zero allocations).
+	islandParent   []int
+	islandRank     []int
+	islandWake     []bool
+	islandCanSleep []bool
+	islandSlow     []bool
+	islandMinTimer []float64
+
+	// Dynamic CCD broadphase scratch buffers.
+	ccdTree   dbvh
+	ccdBodies []*RigidBody
+	ccdBoxes  []AABB
+	ccdHits   []TOIResult
 }
 
 func DefaultWorldConfig() WorldConfig {
@@ -321,24 +344,65 @@ func (w *World) StepCount() uint64 {
 	return w.steps
 }
 
-// wakeTouchedBodies wakes a sleeping body that a moving body now touches. A
-// sleeping body takes no impulse, so it would sink through an arriving body
-// without this pass.
+// wakeTouchedBodies wakes sleeping bodies whose connected-component island
+// (spanning both contacts and constraints) contains a moving disturbance or an
+// active constraint partner. A sleeping body takes no impulse, so it would sink
+// through an arriving body or drift from an active joint without this pass.
 func (w *World) wakeTouchedBodies() {
+	n := len(w.bodies)
+	if n == 0 {
+		return
+	}
+	w.buildIslands()
+	if cap(w.islandWake) < n {
+		w.islandWake = make([]bool, n)
+	}
+	w.islandWake = w.islandWake[:n]
+	for i := 0; i < n; i++ {
+		w.islandWake[i] = false
+	}
+
 	for i := range w.contacts {
 		manifold := &w.contacts[i]
 		if manifold.IsTrigger() {
 			continue
 		}
 		a, b := manifold.BodyA, manifold.BodyB
-		// Wake only a body that is asleep. Calling Wake on a body that is
-		// already awake would restart its countdown, and one restless body in a
-		// tower would then stop the whole tower from ever settling.
-		if b.IsSleeping() && bodyDisturbs(w, a) {
-			b.Wake()
+		// Wake only a sleeping island when an awake moving body disturbs it.
+		if b != nil && b.IsDynamic() && b.IsSleeping() && bodyDisturbs(w, a) {
+			w.islandWake[w.islandFind(b.islandPos)] = true
 		}
-		if a.IsSleeping() && bodyDisturbs(w, b) {
-			a.Wake()
+		if a != nil && a.IsDynamic() && a.IsSleeping() && bodyDisturbs(w, b) {
+			w.islandWake[w.islandFind(a.islandPos)] = true
+		}
+	}
+
+	for _, c := range w.constraints {
+		a, b := constraintBodies(c)
+		if a == nil || b == nil {
+			continue
+		}
+		if a.IsDynamic() && !a.IsSleeping() && b.IsDynamic() && b.IsSleeping() {
+			w.islandWake[w.islandFind(b.islandPos)] = true
+		}
+		if b.IsDynamic() && !b.IsSleeping() && a.IsDynamic() && a.IsSleeping() {
+			w.islandWake[w.islandFind(a.islandPos)] = true
+		}
+		if !a.IsDynamic() && bodyDisturbs(w, a) && b.IsDynamic() && b.IsSleeping() {
+			w.islandWake[w.islandFind(b.islandPos)] = true
+		}
+		if !b.IsDynamic() && bodyDisturbs(w, b) && a.IsDynamic() && a.IsSleeping() {
+			w.islandWake[w.islandFind(a.islandPos)] = true
+		}
+	}
+
+	for _, body := range w.bodies {
+		if body == nil || !body.IsDynamic() || !body.IsSleeping() {
+			continue
+		}
+		if w.islandWake[w.islandFind(body.islandPos)] {
+			body.Wake()
+			body.refreshWorldInertia()
 		}
 	}
 }
@@ -352,43 +416,93 @@ func bodyDisturbs(w *World, body *RigidBody) bool {
 		body.AngularVelocity.Len2() > w.sleepAngularSpeed*w.sleepAngularSpeed
 }
 
-// updateSleep puts a slow body to sleep once it has stayed slow for long
-// enough. A sleeping body keeps its pose, takes no impulse and costs the solver
-// nothing, which is what stops a settled stack from creeping over thousands of
-// steps.
+// updateSleep puts connected-component simulation islands (spanning both
+// contacts and constraints) to sleep once every body in the island can sleep
+// and has stayed slow for long enough.
 //
 // Only a body whose BodyConfig sets CanSleep is eligible. Every other body
-// keeps simulating, which preserves the behaviour callers had before.
+// keeps its island simulating, which preserves the behaviour callers had before.
 func (w *World) updateSleep(dt float64) {
 	if w.sleepTime <= 0 {
 		return
 	}
+	n := len(w.bodies)
+	if n == 0 {
+		return
+	}
+	w.buildIslands()
 
-	// Mark the bodies that are slow enough to be sleep candidates.
+	if cap(w.islandCanSleep) < n {
+		w.islandCanSleep = make([]bool, n)
+		w.islandSlow = make([]bool, n)
+		w.islandMinTimer = make([]float64, n)
+	}
+	w.islandCanSleep = w.islandCanSleep[:n]
+	w.islandSlow = w.islandSlow[:n]
+	w.islandMinTimer = w.islandMinTimer[:n]
+	for i := 0; i < n; i++ {
+		w.islandCanSleep[i] = true
+		w.islandSlow[i] = true
+		w.islandMinTimer[i] = math.Inf(1)
+	}
+
+	linSq := float64(w.sleepLinearSpeed * w.sleepLinearSpeed)
+	angSq := float64(w.sleepAngularSpeed * w.sleepAngularSpeed)
 	for _, body := range w.bodies {
 		if body == nil {
 			continue
 		}
 		body.sleepBlocked = false
-		body.sleepSlow = body.Velocity.Len2() <= w.sleepLinearSpeed*w.sleepLinearSpeed &&
-			body.AngularVelocity.Len2() <= w.sleepAngularSpeed*w.sleepAngularSpeed
+		body.sleepSlow = body.Velocity.Len2() <= linSq && body.AngularVelocity.Len2() <= angSq
+		if !body.IsDynamic() || body.sleeping {
+			continue
+		}
+		root := w.islandFind(body.islandPos)
+		if !body.CanSleep {
+			w.islandCanSleep[root] = false
+		}
+		if !body.sleepSlow {
+			w.islandSlow[root] = false
+		}
 	}
 
-	// A body that leans on a moving body cannot sleep. Letting it sleep anyway
-	// turns it into an immovable support for one step, which shakes the pile it
-	// belongs to and wakes it again. The block travels one contact per step, so
-	// a whole tower goes quiet before any part of it sleeps.
 	for i := range w.contacts {
 		manifold := &w.contacts[i]
 		if manifold.IsTrigger() {
 			continue
 		}
 		a, b := manifold.BodyA, manifold.BodyB
-		if a != nil && a.IsDynamic() && !a.sleepSlow && b != nil {
-			b.sleepBlocked = true
+		if a != nil && !a.IsDynamic() && !a.sleepSlow && b != nil && b.IsDynamic() && !b.sleeping {
+			w.islandSlow[w.islandFind(b.islandPos)] = false
 		}
-		if b != nil && b.IsDynamic() && !b.sleepSlow && a != nil {
-			a.sleepBlocked = true
+		if b != nil && !b.IsDynamic() && !b.sleepSlow && a != nil && a.IsDynamic() && !a.sleeping {
+			w.islandSlow[w.islandFind(a.islandPos)] = false
+		}
+	}
+
+	for _, c := range w.constraints {
+		a, b := constraintBodies(c)
+		if a != nil && !a.IsDynamic() && !a.sleepSlow && b != nil && b.IsDynamic() && !b.sleeping {
+			w.islandSlow[w.islandFind(b.islandPos)] = false
+		}
+		if b != nil && !b.IsDynamic() && !b.sleepSlow && a != nil && a.IsDynamic() && !a.sleeping {
+			w.islandSlow[w.islandFind(a.islandPos)] = false
+		}
+	}
+
+	for _, body := range w.bodies {
+		if body == nil || !body.IsDynamic() || body.sleeping {
+			continue
+		}
+		root := w.islandFind(body.islandPos)
+		if !body.CanSleep || !w.islandCanSleep[root] || !w.islandSlow[root] {
+			body.sleepBlocked = !w.islandSlow[root]
+			body.sleepTimer = 0
+			continue
+		}
+		body.sleepTimer += dt
+		if body.sleepTimer < w.islandMinTimer[root] {
+			w.islandMinTimer[root] = body.sleepTimer
 		}
 	}
 
@@ -396,18 +510,120 @@ func (w *World) updateSleep(dt float64) {
 		if body == nil || !body.CanSleep || !body.IsDynamic() || body.sleeping {
 			continue
 		}
-		if !body.sleepSlow || body.sleepBlocked {
+		root := w.islandFind(body.islandPos)
+		if w.islandCanSleep[root] && w.islandSlow[root] && w.islandMinTimer[root] >= w.sleepTime {
+			body.sleeping = true
 			body.sleepTimer = 0
+			body.Velocity = Vec3{}
+			body.AngularVelocity = Vec3{}
+		}
+	}
+}
+
+func (w *World) buildIslands() {
+	n := len(w.bodies)
+	if cap(w.islandParent) < n {
+		w.islandParent = make([]int, n)
+		w.islandRank = make([]int, n)
+	}
+	w.islandParent = w.islandParent[:n]
+	w.islandRank = w.islandRank[:n]
+	for i, body := range w.bodies {
+		w.islandParent[i] = i
+		w.islandRank[i] = 0
+		if body != nil {
+			body.islandPos = i
+		}
+	}
+	for i := range w.contacts {
+		manifold := &w.contacts[i]
+		if manifold.IsTrigger() {
 			continue
 		}
-		body.sleepTimer += dt
-		if body.sleepTimer < w.sleepTime {
-			continue
+		w.unionIslandBodies(manifold.BodyA, manifold.BodyB)
+	}
+	for _, c := range w.constraints {
+		a, b := constraintBodies(c)
+		w.unionIslandBodies(a, b)
+	}
+}
+
+func (w *World) unionIslandBodies(a, b *RigidBody) {
+	if a == nil || b == nil || a == b || !a.IsDynamic() || !b.IsDynamic() {
+		return
+	}
+	w.islandUnion(a.islandPos, b.islandPos)
+}
+
+func (w *World) islandFind(x int) int {
+	for w.islandParent[x] != x {
+		w.islandParent[x] = w.islandParent[w.islandParent[x]]
+		x = w.islandParent[x]
+	}
+	return x
+}
+
+func (w *World) islandUnion(a, b int) {
+	ra := w.islandFind(a)
+	rb := w.islandFind(b)
+	if ra == rb {
+		return
+	}
+	if w.islandRank[ra] < w.islandRank[rb] {
+		ra, rb = rb, ra
+	}
+	w.islandParent[rb] = ra
+	if w.islandRank[ra] == w.islandRank[rb] {
+		w.islandRank[ra]++
+	}
+}
+
+func orderedBodyPairKey(a, b int) bodyPairKey {
+	if b < a {
+		a, b = b, a
+	}
+	return bodyPairKey{a: a, b: b}
+}
+
+// IgnorePair disables narrowphase and broadphase collisions between bodies a and b
+// within this world.
+func (w *World) IgnorePair(a, b *RigidBody) {
+	if w == nil || a == nil || b == nil || a == b || a.world != w || b.world != w {
+		return
+	}
+	if w.ignoredPairs == nil {
+		w.ignoredPairs = make(map[bodyPairKey]struct{})
+	}
+	w.ignoredPairs[orderedBodyPairKey(a.index, b.index)] = struct{}{}
+}
+
+// UnignorePair re-enables collisions between bodies a and b previously suppressed
+// by IgnorePair.
+func (w *World) UnignorePair(a, b *RigidBody) {
+	if w == nil || a == nil || b == nil || len(w.ignoredPairs) == 0 {
+		return
+	}
+	delete(w.ignoredPairs, orderedBodyPairKey(a.index, b.index))
+}
+
+// IsPairIgnored reports whether collisions between a and b are suppressed by IgnorePair.
+func (w *World) IsPairIgnored(a, b *RigidBody) bool {
+	if w == nil || a == nil || b == nil || len(w.ignoredPairs) == 0 || a.world != w || b.world != w {
+		return false
+	}
+	_, ignored := w.ignoredPairs[orderedBodyPairKey(a.index, b.index)]
+	return ignored
+}
+
+func (w *World) pruneIgnoredPairsForBody(bodyIndex int) {
+	if w == nil || len(w.ignoredPairs) == 0 || bodyIndex == 0 {
+		return
+	}
+	//gosx:allow map-range deletes entries matching a removed body index, so order does not matter
+	for key := range w.ignoredPairs {
+		if key.a == bodyIndex || key.b == bodyIndex {
+			delete(w.ignoredPairs, key)
 		}
-		body.sleeping = true
-		body.sleepTimer = 0
-		body.Velocity = Vec3{}
-		body.AngularVelocity = Vec3{}
 	}
 }
 

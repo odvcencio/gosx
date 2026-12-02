@@ -104,6 +104,18 @@ func skewMatrix(r Vec3) mat3 {
 	}
 }
 
+// constraintActive reports whether at least one body of a constraint is awake
+// and dynamic (so sleeping/static-only pairs skip constraint preparation and solving).
+func constraintActive(bodyA, bodyB *RigidBody) bool {
+	if bodyA == nil || bodyB == nil {
+		return false
+	}
+	if bodyA.IsSleeping() && bodyB.IsSleeping() {
+		return false
+	}
+	return (bodyA.IsDynamic() && !bodyA.IsSleeping()) || (bodyB.IsDynamic() && !bodyB.IsSleeping())
+}
+
 // applyJointImpulse pushes a world impulse through a two body joint.
 func applyJointImpulse(bodyA, bodyB *RigidBody, impulse, rA, rB Vec3) {
 	applyImpulseAtOffset(bodyA, impulse.Neg(), rA)
@@ -112,10 +124,10 @@ func applyJointImpulse(bodyA, bodyB *RigidBody, impulse, rA, rB Vec3) {
 
 // applyJointAngularImpulse pushes an angular impulse through a two body joint.
 func applyJointAngularImpulse(bodyA, bodyB *RigidBody, impulse Vec3) {
-	if bodyA != nil && bodyA.IsDynamic() && !bodyA.invInertiaWorld.isZero() {
+	if bodyA != nil && bodyA.IsDynamic() && !bodyA.IsSleeping() && !bodyA.invInertiaWorld.isZero() {
 		bodyA.AngularVelocity = bodyA.AngularVelocity.Sub(bodyA.invInertiaWorld.mul(impulse))
 	}
-	if bodyB != nil && bodyB.IsDynamic() && !bodyB.invInertiaWorld.isZero() {
+	if bodyB != nil && bodyB.IsDynamic() && !bodyB.IsSleeping() && !bodyB.invInertiaWorld.isZero() {
 		bodyB.AngularVelocity = bodyB.AngularVelocity.Add(bodyB.invInertiaWorld.mul(impulse))
 	}
 }
@@ -231,7 +243,10 @@ type DistanceConstraint struct {
 }
 
 func (c *DistanceConstraint) Prepare(dt float64) {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
+		if c != nil {
+			c.effMass = 0
+		}
 		return
 	}
 
@@ -273,7 +288,7 @@ func (c *DistanceConstraint) Prepare(dt float64) {
 }
 
 func (c *DistanceConstraint) SolveVelocity() {
-	if c == nil || c.effMass == 0 {
+	if c == nil || c.effMass == 0 || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	vRel := relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB).Dot(c.axis)
@@ -284,7 +299,7 @@ func (c *DistanceConstraint) SolveVelocity() {
 }
 
 func (c *DistanceConstraint) SolvePosition() {
-	if c == nil || c.BodyA == nil || c.BodyB == nil || c.Softness > 0 {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) || c.Softness > 0 {
 		return
 	}
 	anchor := prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
@@ -337,7 +352,10 @@ type PointConstraint struct {
 type BallSocketConstraint = PointConstraint
 
 func (c *PointConstraint) Prepare(dt float64) {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
+		if c != nil {
+			c.solvable = false
+		}
 		return
 	}
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
@@ -363,7 +381,7 @@ func (c *PointConstraint) Prepare(dt float64) {
 }
 
 func (c *PointConstraint) SolveVelocity() {
-	if c == nil || !c.solvable {
+	if c == nil || !c.solvable || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	vRel := relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB)
@@ -373,7 +391,7 @@ func (c *PointConstraint) SolveVelocity() {
 }
 
 func (c *PointConstraint) SolvePosition() {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
@@ -484,7 +502,10 @@ func (c *HingeConstraint) ensureReference() {
 }
 
 func (c *HingeConstraint) Prepare(dt float64) {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
+		if c != nil {
+			c.solvable = false
+		}
 		return
 	}
 	c.dt = dt
@@ -567,7 +588,7 @@ func (c *HingeConstraint) Prepare(dt float64) {
 }
 
 func (c *HingeConstraint) SolveVelocity() {
-	if c == nil || !c.solvable {
+	if c == nil || !c.solvable || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	relativeAngular := jointAngularVelocity(c.BodyB).Sub(jointAngularVelocity(c.BodyA))
@@ -579,7 +600,7 @@ func (c *HingeConstraint) SolveVelocity() {
 		old := c.accumMotor
 		next := old + lambda
 		if c.MaxMotorTorque > 0 {
-			limit := c.MaxMotorTorque * c.dt
+			limit := float64(c.MaxMotorTorque * c.dt)
 			if c.dt <= 0 {
 				limit = 0
 			}
@@ -627,7 +648,7 @@ func (c *HingeConstraint) SolveVelocity() {
 }
 
 func (c *HingeConstraint) SolvePosition() {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	c.ensureReference()
@@ -713,7 +734,10 @@ func (c *FixedConstraint) ensurePose() {
 }
 
 func (c *FixedConstraint) Prepare(dt float64) {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
+		if c != nil {
+			c.solvable = false
+		}
 		return
 	}
 	c.ensurePose()
@@ -769,7 +793,7 @@ func (c *FixedConstraint) Prepare(dt float64) {
 }
 
 func (c *FixedConstraint) SolveVelocity() {
-	if c == nil || !c.solvable {
+	if c == nil || !c.solvable || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	if !c.angularMass.isZero() {
@@ -786,7 +810,7 @@ func (c *FixedConstraint) SolveVelocity() {
 }
 
 func (c *FixedConstraint) SolvePosition() {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	c.ensurePose()
@@ -885,7 +909,10 @@ func (c *PrismaticConstraint) ensurePose() {
 }
 
 func (c *PrismaticConstraint) Prepare(dt float64) {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
+		if c != nil {
+			c.solvable = false
+		}
 		return
 	}
 	c.ensurePose()
@@ -974,7 +1001,7 @@ func (c *PrismaticConstraint) Prepare(dt float64) {
 }
 
 func (c *PrismaticConstraint) SolveVelocity() {
-	if c == nil || !c.solvable {
+	if c == nil || !c.solvable || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	if !c.angularMass.isZero() {
@@ -1026,7 +1053,7 @@ func (c *PrismaticConstraint) SolveVelocity() {
 }
 
 func (c *PrismaticConstraint) SolvePosition() {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	c.ensurePose()
@@ -1267,7 +1294,10 @@ func (c *ConeTwistConstraint) swingError(axisA, axisB Vec3) (Vec3, float64, bool
 }
 
 func (c *ConeTwistConstraint) Prepare(dt float64) {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
+		if c != nil {
+			c.solvable = false
+		}
 		return
 	}
 	c.ensureReference()
@@ -1347,7 +1377,7 @@ func (c *ConeTwistConstraint) Prepare(dt float64) {
 }
 
 func (c *ConeTwistConstraint) SolveVelocity() {
-	if c == nil || !c.solvable {
+	if c == nil || !c.solvable || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	if c.swingOn && c.swingMass > 0 {
@@ -1387,7 +1417,7 @@ func (c *ConeTwistConstraint) SolveVelocity() {
 }
 
 func (c *ConeTwistConstraint) SolvePosition() {
-	if c == nil || c.BodyA == nil || c.BodyB == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	c.ensureReference()
@@ -1634,7 +1664,11 @@ func (c *SpringConstraint) ensureRest(dist float64) {
 }
 
 func (c *SpringConstraint) Prepare(dt float64) {
-	if c == nil || c.BodyA == nil || c.BodyB == nil || dt <= 0 {
+	if c == nil || dt <= 0 || !constraintActive(c.BodyA, c.BodyB) {
+		if c != nil {
+			c.springOn = false
+			c.limitSign = 0
+		}
 		return
 	}
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
@@ -1712,7 +1746,7 @@ func (c *SpringConstraint) Prepare(dt float64) {
 }
 
 func (c *SpringConstraint) SolveVelocity() {
-	if c == nil {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		return
 	}
 	if c.springOn && c.springMass > 0 {
@@ -1750,7 +1784,7 @@ func (c *SpringConstraint) SolveVelocity() {
 }
 
 func (c *SpringConstraint) SolvePosition() {
-	if c == nil || c.BodyA == nil || c.BodyB == nil || !c.LimitEnabled || c.MaxLength < c.MinLength {
+	if c == nil || !constraintActive(c.BodyA, c.BodyB) || !c.LimitEnabled || c.MaxLength < c.MinLength {
 		return
 	}
 	anchor := prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)

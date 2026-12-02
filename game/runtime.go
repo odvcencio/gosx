@@ -1,6 +1,8 @@
 package game
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -543,6 +545,9 @@ type Config struct {
 	Scene         SceneBuilder
 	Snapshot      SnapshotCodec
 	ManualPhysics bool
+	// JSONSnapshots opts into legacy JSON snapshots when a physics.World is
+	// attached instead of the default GSXP binary format.
+	JSONSnapshots bool
 }
 
 // Runtime coordinates input, systems, physics, assets, and scene output.
@@ -559,6 +564,7 @@ type Runtime struct {
 	snapshot         SnapshotCodec
 	manualPhysics    bool
 	physicsFromScene bool
+	jsonSnapshots    bool
 
 	frame         Frame
 	ctx           Context // reused by every Step
@@ -629,6 +635,7 @@ func New(cfg Config) *Runtime {
 		snapshot:         cfg.Snapshot,
 		manualPhysics:    cfg.ManualPhysics,
 		physicsFromScene: cfg.Physics == nil && !cfg.ManualPhysics,
+		jsonSnapshots:    cfg.JSONSnapshots,
 		sceneDirty:       true,
 	}
 }
@@ -1015,12 +1022,68 @@ func (r *Runtime) RestoreSnapshot(snapshot []byte) error {
 		r.snapshot.Restore(r, snapshot)
 		return nil
 	}
+	if bytes.HasPrefix(snapshot, []byte(binaryRuntimeMagic)) {
+		state, physBytes, err := decodeBinaryRuntimeState(snapshot)
+		if err != nil {
+			return err
+		}
+		if r.physics != nil && len(physBytes) > 0 {
+			if err := r.physics.UnmarshalBinary(physBytes); err != nil {
+				return fmt.Errorf("game: decode physics snapshot: %w", err)
+			}
+		}
+		r.applyRuntimeState(state)
+		return nil
+	}
+	if bytes.HasPrefix(snapshot, []byte("GSXP")) {
+		if r.physics == nil {
+			return errors.New("game: GSXP physics snapshot requires an attached physics.World")
+		}
+		if err := r.physics.UnmarshalBinary(snapshot); err != nil {
+			return fmt.Errorf("game: decode physics snapshot: %w", err)
+		}
+		r.sceneDirty = true
+		return nil
+	}
 	state, err := decodeRuntimeState(snapshot)
 	if err != nil {
 		return err
 	}
 	r.applyRuntimeState(state)
 	return nil
+}
+
+// JSONSnapshotCodec returns a SnapshotCodec that explicitly forces JSON
+// encoding for Snapshot and State even when a physics.World is attached.
+func JSONSnapshotCodec() SnapshotCodec {
+	return SnapshotCodecFuncs{
+		SnapshotFunc: func(r *Runtime) []byte {
+			if r == nil {
+				return nil
+			}
+			return r.defaultJSONState(true)
+		},
+		StateFunc: func(r *Runtime) []byte {
+			if r == nil {
+				return nil
+			}
+			return r.defaultJSONState(false)
+		},
+		RestoreSnapshotFunc: func(r *Runtime, data []byte) error {
+			if r == nil {
+				return errors.New("game: nil Runtime")
+			}
+			if len(data) == 0 {
+				return errors.New("game: empty snapshot")
+			}
+			state, err := decodeRuntimeState(data)
+			if err != nil {
+				return err
+			}
+			r.applyRuntimeState(state)
+			return nil
+		},
+	}
 }
 
 // decodeRuntimeState parses and checks a snapshot without touching the runtime,
@@ -1139,12 +1202,221 @@ func (r *Runtime) State() []byte {
 	return r.defaultState(false)
 }
 
+const binaryRuntimeMagic = "GSR1"
+
 func (r *Runtime) defaultState(restorable bool) []byte {
+	if r.physics != nil && !r.jsonSnapshots {
+		return r.defaultBinaryState(restorable)
+	}
+	return r.defaultJSONState(restorable)
+}
+
+func (r *Runtime) defaultJSONState(restorable bool) []byte {
 	data, err := json.Marshal(r.runtimeState(restorable))
 	if err != nil {
 		return nil
 	}
 	return data
+}
+
+func (r *Runtime) defaultBinaryState(restorable bool) []byte {
+	nanos := int64(r.frame.Time)
+	var flags uint8
+	if restorable {
+		flags |= 1 << 0
+	}
+	var scale float64 = 1
+	var paused bool
+	if r.clock != nil {
+		flags |= 1 << 1
+		scale = r.clock.TimeScale()
+		paused = r.clock.Paused()
+		if paused {
+			flags |= 1 << 2
+		}
+	}
+	var cadence []CadenceState
+	if restorable {
+		cadence = r.cadenceStates()
+	}
+	physSize := r.physics.BinarySize()
+	buf := make([]byte, 0, 64+len(cadence)*32+physSize)
+	buf = append(buf, binaryRuntimeMagic...)
+	buf = append(buf, flags)
+	buf = binary.LittleEndian.AppendUint64(buf, r.frame.Index)
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(nanos))
+	buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(scale))
+	if restorable {
+		var acc, lag int64
+		var frac float64
+		if r.clock != nil {
+			acc = int64(r.clock.accumulator)
+			frac = r.clock.scaleFrac
+			lag = int64(r.clock.lag)
+		}
+		buf = binary.LittleEndian.AppendUint64(buf, uint64(r.FixedStep()))
+		buf = binary.LittleEndian.AppendUint64(buf, uint64(acc))
+		buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(frac))
+		buf = binary.LittleEndian.AppendUint64(buf, uint64(lag))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(cadence)))
+		for _, c := range cadence {
+			buf = appendBinString(buf, c.System)
+			buf = appendBinString(buf, string(c.Phase))
+			buf = appendBinString(buf, c.Kind)
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(c.Param))
+			buf = binary.LittleEndian.AppendUint32(buf, uint32(int32(c.Depth)))
+			buf = binary.LittleEndian.AppendUint64(buf, uint64(c.GatheredNanos))
+		}
+	}
+	lenOff := len(buf)
+	buf = binary.LittleEndian.AppendUint32(buf, 0)
+	physStart := len(buf)
+	var err error
+	buf, err = r.physics.AppendBinary(buf)
+	if err != nil {
+		return nil
+	}
+	binary.LittleEndian.PutUint32(buf[lenOff:lenOff+4], uint32(len(buf)-physStart))
+	return buf
+}
+
+func appendBinString(dst []byte, s string) []byte {
+	dst = binary.LittleEndian.AppendUint16(dst, uint16(len(s)))
+	return append(dst, s...)
+}
+
+func readBinString(data []byte, off *int) (string, error) {
+	if *off+2 > len(data) {
+		return "", errors.New("game: truncated binary snapshot")
+	}
+	n := int(binary.LittleEndian.Uint16(data[*off : *off+2]))
+	*off += 2
+	if *off+n > len(data) {
+		return "", errors.New("game: truncated binary snapshot")
+	}
+	s := string(data[*off : *off+n])
+	*off += n
+	return s, nil
+}
+
+func decodeBinaryRuntimeState(data []byte) (RuntimeState, []byte, error) {
+	var state RuntimeState
+	const minHdr = 4 + 1 + 8 + 8 + 8
+	if len(data) < minHdr || string(data[:4]) != binaryRuntimeMagic {
+		return state, nil, errors.New("game: invalid binary snapshot header")
+	}
+	flags := data[4]
+	restorable := flags&(1<<0) != 0
+	hasClock := flags&(1<<1) != 0
+	paused := flags&(1<<2) != 0
+	off := 5
+
+	state.Frame = binary.LittleEndian.Uint64(data[off : off+8])
+	off += 8
+	nanos := int64(binary.LittleEndian.Uint64(data[off : off+8]))
+	off += 8
+	state.TimeNanos = &nanos
+	state.TimeSeconds = time.Duration(nanos).Seconds()
+	scale := math.Float64frombits(binary.LittleEndian.Uint64(data[off : off+8]))
+	off += 8
+	if hasClock {
+		state.TimeScale = &scale
+		state.Paused = &paused
+	}
+	if restorable {
+		if off+36 > len(data) {
+			return state, nil, errors.New("game: truncated binary snapshot clock state")
+		}
+		state.Version = RuntimeStateVersion
+		state.FixedStepNanos = int64(binary.LittleEndian.Uint64(data[off : off+8]))
+		off += 8
+		state.AccumulatorNanos = int64(binary.LittleEndian.Uint64(data[off : off+8]))
+		off += 8
+		state.ScaleFrac = math.Float64frombits(binary.LittleEndian.Uint64(data[off : off+8]))
+		off += 8
+		state.LagNanos = int64(binary.LittleEndian.Uint64(data[off : off+8]))
+		off += 8
+		nCadence := int(binary.LittleEndian.Uint32(data[off : off+4]))
+		off += 4
+		if nCadence < 0 || nCadence > 65536 {
+			return state, nil, errors.New("game: invalid binary snapshot cadence count")
+		}
+		if nCadence > 0 {
+			state.Cadence = make([]CadenceState, nCadence)
+			for i := 0; i < nCadence; i++ {
+				sys, err := readBinString(data, &off)
+				if err != nil {
+					return state, nil, err
+				}
+				phase, err := readBinString(data, &off)
+				if err != nil {
+					return state, nil, err
+				}
+				kind, err := readBinString(data, &off)
+				if err != nil {
+					return state, nil, err
+				}
+				if off+20 > len(data) {
+					return state, nil, errors.New("game: truncated binary snapshot cadence entry")
+				}
+				param := int64(binary.LittleEndian.Uint64(data[off : off+8]))
+				off += 8
+				depth := int(int32(binary.LittleEndian.Uint32(data[off : off+4])))
+				off += 4
+				gathered := int64(binary.LittleEndian.Uint64(data[off : off+8]))
+				off += 8
+				state.Cadence[i] = CadenceState{
+					System:        sys,
+					Phase:         Phase(phase),
+					Kind:          kind,
+					Param:         param,
+					Depth:         depth,
+					GatheredNanos: gathered,
+				}
+			}
+		}
+	} else {
+		state.Version = 1
+	}
+
+	if off+4 > len(data) {
+		return state, nil, errors.New("game: truncated binary snapshot physics length")
+	}
+	physLen := int(binary.LittleEndian.Uint32(data[off : off+4]))
+	off += 4
+	if physLen < 0 || off+physLen != len(data) {
+		return state, nil, errors.New("game: corrupt binary snapshot physics section")
+	}
+	physBytes := data[off : off+physLen]
+
+	if _, err := state.elapsed(); err != nil {
+		return state, nil, err
+	}
+	if state.Version >= 2 {
+		step := time.Duration(state.FixedStepNanos)
+		if step <= 0 {
+			return state, nil, fmt.Errorf("game: snapshot fixed step %v is not positive", step)
+		}
+		if acc := time.Duration(state.AccumulatorNanos); acc < 0 || acc >= step {
+			return state, nil, fmt.Errorf("game: snapshot clock accumulator %v is not within one fixed step (%v)", acc, step)
+		}
+		if state.ScaleFrac < 0 || state.ScaleFrac >= 1 || math.IsNaN(state.ScaleFrac) {
+			return state, nil, fmt.Errorf("game: snapshot scale fraction %v is not in [0, 1)", state.ScaleFrac)
+		}
+		if lag := time.Duration(state.LagNanos); lag < 0 || lag%step != 0 {
+			return state, nil, fmt.Errorf("game: snapshot lag %v is not a whole number of fixed steps (%v)", lag, step)
+		}
+		for _, c := range state.Cadence {
+			if c.GatheredNanos < 0 {
+				return state, nil, fmt.Errorf("game: snapshot cadence %q has negative gathered time %v", c.System, time.Duration(c.GatheredNanos))
+			}
+			if c.Kind == cadenceKindInterval && c.GatheredNanos >= max(c.Param, 1) {
+				return state, nil, fmt.Errorf("game: snapshot cadence %q has gathered time %v, but an interval of %v runs before that much gathers",
+					c.System, time.Duration(c.GatheredNanos), time.Duration(c.Param))
+			}
+		}
+	}
+	return state, physBytes, nil
 }
 
 // runtimeState captures the clock, time control settings and physics. A

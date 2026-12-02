@@ -234,3 +234,106 @@ func TestIRPhysicsTopicFallsBackToDefault(t *testing.T) {
 		t.Fatalf("no-physics topic should be empty, got %q", got)
 	}
 }
+
+func TestSyncWorldAndRagdollTransformsAndPoseFrame(t *testing.T) {
+	w := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{Y: -9.81}, FixedTimestep: 1.0 / 60.0, SolverIterations: 10})
+	w.AddCollider(physics.ColliderConfig{Shape: physics.ShapePlane, Normal: physics.Vec3{Y: 1}})
+	crate := w.AddBody(physics.BodyConfig{
+		ID:       "crate",
+		Mass:     1,
+		Position: physics.Vec3{X: 2, Y: 3, Z: -1},
+		Rotation: physics.QuatFromAxisAngle(physics.Vec3{Y: 1}, 0.5),
+	})
+	crate.AddCollider(physics.ColliderConfig{Shape: physics.ShapeBox, Width: 1, Height: 1, Depth: 1})
+
+	rag, err := physics.NewActiveRagdoll(w, physics.HumanoidRagdollSpec(physics.Vec3{Y: 2.0}))
+	if err != nil {
+		t.Fatalf("NewActiveRagdoll: %v", err)
+	}
+	_ = rag.SetTargetRotationByName("torso", physics.QuatFromAxisAngle(physics.Vec3{Z: 1}, 0.35))
+	for i := 0; i < 15; i++ {
+		rag.Step()
+	}
+
+	// World rigid body sync -> CommandSetTransform + PoseFrame.
+	cmds := SyncWorldTransformCommands(w, map[string]Vector3{"crate": {X: 2, Y: 2, Z: 2}})
+	foundCrate := false
+	for _, cmd := range cmds {
+		if cmd.ObjectID == "crate" && cmd.Kind == CommandSetTransform {
+			patch, ok := cmd.Data.(TransformPatch)
+			if !ok {
+				t.Fatalf("unexpected command data %T", cmd.Data)
+			}
+			if math.Abs(patch.X-crate.Position.X) > 1e-9 || math.Abs(patch.Y-crate.Position.Y) > 1e-9 || patch.ScaleX != 2 {
+				t.Fatalf("crate TransformPatch mismatch: %+v vs pos %+v", patch, crate.Position)
+			}
+			foundCrate = true
+		}
+	}
+	if !foundCrate {
+		t.Fatal("missing CommandSetTransform for crate")
+	}
+
+	worldFrame := PoseFrame{Batches: []PoseBatch{{
+		ID:        "props",
+		Instances: []MeshInstanceIR{{ID: "crate"}},
+	}}}
+	if n := SyncWorldPoseFrame(w, &worldFrame); n != 1 {
+		t.Fatalf("SyncWorldPoseFrame updated %d, want 1", n)
+	}
+	if math.Abs(worldFrame.Batches[0].Instances[0].Y-crate.Position.Y) > 1e-9 {
+		t.Fatalf("PoseFrame crate Y = %v, want %v", worldFrame.Batches[0].Instances[0].Y, crate.Position.Y)
+	}
+
+	// Ragdoll joint transforms (world + parent-relative local).
+	joints := RagdollJointTransforms(rag)
+	if len(joints) != len(rag.Bones) {
+		t.Fatalf("RagdollJointTransforms len = %d, want %d", len(joints), len(rag.Bones))
+	}
+	if joints[0].ParentIndex != -1 || joints[1].BoneName != "torso" {
+		t.Fatalf("unexpected ragdoll joint metadata: %+v", joints[:2])
+	}
+	// Verify local position reconstructs child world position from parent world pose.
+	pelvis := rag.Bones[0]
+	torso := rag.Bones[1]
+	localVec := physics.Vec3{X: joints[1].LocalPosition.X, Y: joints[1].LocalPosition.Y, Z: joints[1].LocalPosition.Z}
+	reconstructed := pelvis.Position.Add(pelvis.Rotation.Rotate(localVec))
+	if !reconstructed.Near(torso.Position, 1e-6) {
+		t.Fatalf("reconstructed torso pos %+v != %+v", reconstructed, torso.Position)
+	}
+
+	// Ragdoll PoseFrame + wire EncodePoseFrame round-trip.
+	var ragFrame PoseFrame
+	if err := SyncRagdollPoseFrame(rag, "hero-ragdoll", "hero/", &ragFrame); err != nil {
+		t.Fatalf("SyncRagdollPoseFrame: %v", err)
+	}
+	if len(ragFrame.Batches) != 1 || len(ragFrame.Batches[0].Instances) != len(rag.Bones) {
+		t.Fatalf("unexpected ragdoll PoseFrame: %+v", ragFrame)
+	}
+	if ragFrame.Batches[0].Instances[0].ID != "hero/pelvis" {
+		t.Fatalf("unexpected bone ID %q", ragFrame.Batches[0].Instances[0].ID)
+	}
+	encoded, err := EncodePoseFrame(ragFrame)
+	if err != nil || len(encoded) == 0 {
+		t.Fatalf("EncodePoseFrame failed: %v", err)
+	}
+
+	// Stateful PhysicsSceneBridge skips unchanged poses and emits changed ones.
+	bridge := NewPhysicsSceneBridge()
+	if first := bridge.SyncWorld(w, nil); len(first) == 0 {
+		t.Fatal("expected initial PhysicsSceneBridge.SyncWorld commands")
+	}
+	if second := bridge.SyncWorld(w, nil); len(second) != 0 {
+		t.Fatalf("expected 0 commands when world has not stepped, got %d", len(second))
+	}
+	if rCmds, err := bridge.SyncRagdoll(rag, "hero-ragdoll", "hero/", nil, &ragFrame); err != nil || len(rCmds) != len(rag.Bones) {
+		t.Fatalf("expected %d initial ragdoll commands with prefix, got %d err=%v", len(rag.Bones), len(rCmds), err)
+	}
+	if rCmds, err := bridge.SyncRagdoll(rag, "hero-ragdoll", "hero/", nil, &ragFrame); err != nil || len(rCmds) != 0 {
+		t.Fatalf("expected 0 ragdoll diff commands when unstepped, got %d err=%v", len(rCmds), err)
+	}
+	rag.Step()
+	if rCmds, err := bridge.SyncRagdoll(rag, "hero-ragdoll", "hero/", nil, &ragFrame); err != nil || len(rCmds) == 0 {
+		t.Fatalf("expected ragdoll diff commands after step, got %d err=%v", len(rCmds), err)
+	}
+}

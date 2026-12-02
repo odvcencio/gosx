@@ -17,21 +17,25 @@ const (
 	EventPointerMove EventKind = "pointer:move"
 	EventPointerDown EventKind = "pointer:down"
 	EventPointerUp   EventKind = "pointer:up"
+	EventPointerLock EventKind = "pointer:lock"
 	EventGamepad     EventKind = "gamepad"
 	EventTouch       EventKind = "touch"
 )
 
 // InputEvent is the transport-neutral input record consumed by Input.
 type InputEvent struct {
-	Kind     EventKind       `json:"kind"`
-	Action   string          `json:"action,omitempty"`
-	Code     string          `json:"code,omitempty"`
-	PlayerID string          `json:"playerID,omitempty"`
-	DeviceID string          `json:"deviceID,omitempty"`
-	Value    float64         `json:"value,omitempty"`
-	X        float64         `json:"x,omitempty"`
-	Y        float64         `json:"y,omitempty"`
-	Data     json.RawMessage `json:"data,omitempty"`
+	Kind          EventKind       `json:"kind"`
+	Action        string          `json:"action,omitempty"`
+	Code          string          `json:"code,omitempty"`
+	PlayerID      string          `json:"playerID,omitempty"`
+	DeviceID      string          `json:"deviceID,omitempty"`
+	Value         float64         `json:"value,omitempty"`
+	X             float64         `json:"x,omitempty"`
+	Y             float64         `json:"y,omitempty"`
+	DX            float64         `json:"dx,omitempty"`
+	DY            float64         `json:"dy,omitempty"`
+	PointerLocked bool            `json:"pointerLocked,omitempty"`
+	Data          json.RawMessage `json:"data,omitempty"`
 }
 
 // Binding maps a low-level input event onto an action name.
@@ -88,10 +92,14 @@ type Input struct {
 	actions     map[string]ActionState
 	fixedEdges  map[string]fixedEdgeState
 	inFixedStep bool
-	events      []InputEvent
-	pointerX    float64
-	pointerY    float64
-	sequence    uint64
+	events        []InputEvent
+	pointerX      float64
+	pointerY      float64
+	pointerDX     float64
+	pointerDY     float64
+	hasPointerPos bool
+	pointerLocked bool
+	sequence      uint64
 	// normalized caches the normalized form of action names and key codes
 	// that are not already normalized ("ArrowLeft" -> "arrowleft"), so Apply
 	// does not allocate a lowercase copy for every event.
@@ -139,9 +147,28 @@ func (in *Input) Apply(event InputEvent) {
 	in.sequence++
 	in.events = append(in.events, event)
 	switch event.Kind {
-	case EventPointerMove, EventPointerDown, EventPointerUp, EventTouch:
+	case EventPointerLock:
+		in.pointerLocked = event.PointerLocked || event.Value != 0
+		in.hasPointerPos = false
+	case EventPointerMove:
+		if event.DX != 0 || event.DY != 0 {
+			in.pointerDX += event.DX
+			in.pointerDY += event.DY
+		} else if !in.pointerLocked && in.hasPointerPos {
+			in.pointerDX += event.X - in.pointerX
+			in.pointerDY += event.Y - in.pointerY
+		}
 		in.pointerX = event.X
 		in.pointerY = event.Y
+		in.hasPointerPos = true
+	case EventPointerDown, EventPointerUp, EventTouch:
+		if event.DX != 0 || event.DY != 0 {
+			in.pointerDX += event.DX
+			in.pointerDY += event.DY
+		}
+		in.pointerX = event.X
+		in.pointerY = event.Y
+		in.hasPointerPos = true
 	}
 	if event.Action != "" {
 		switch event.Kind {
@@ -282,6 +309,8 @@ func (in *Input) EndFrame() {
 	// Keep the buffer: Events returns a copy, so nothing outside holds it.
 	clear(in.events)
 	in.events = in.events[:0]
+	in.pointerDX = 0
+	in.pointerDY = 0
 }
 
 // Action returns the current state for action.
@@ -320,6 +349,30 @@ func (in *Input) Pointer() (x, y float64) {
 		return 0, 0
 	}
 	return in.pointerX, in.pointerY
+}
+
+// PointerDelta returns the accumulated mouse/pointer movement delta (dx, dy)
+// for the current frame, including pointer-lock movement deltas, and resets
+// to zero on EndFrame.
+func (in *Input) PointerDelta() (dx, dy float64) {
+	if in == nil {
+		return 0, 0
+	}
+	return in.pointerDX, in.pointerDY
+}
+
+// PointerLocked reports whether pointer-lock mode is active.
+func (in *Input) PointerLocked() bool {
+	return in != nil && in.pointerLocked
+}
+
+// SetPointerLocked sets pointer-lock mode and resets position delta anchoring.
+func (in *Input) SetPointerLocked(locked bool) {
+	if in == nil {
+		return
+	}
+	in.pointerLocked = locked
+	in.hasPointerPos = false
 }
 
 // Events returns the raw events delivered in the current frame.

@@ -3,6 +3,8 @@
 package hubrunner
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 
 	"m31labs.dev/gosx/hub"
@@ -66,11 +68,12 @@ func TestSimulationSnapshotRestoreRoundTrips(t *testing.T) {
 
 	simulation.Tick(nil)
 	snapshot := simulation.Snapshot()
-	if len(snapshot) == 0 {
-		t.Fatal("Snapshot() returned no bytes")
+	if !bytes.HasPrefix(snapshot, []byte("GSXP")) {
+		t.Fatalf("Snapshot() should default to GSXP binary format, got %q", snapshot)
 	}
-	if len(simulation.State()) == 0 {
-		t.Fatal("State() returned no bytes")
+	state := simulation.State()
+	if !bytes.HasPrefix(state, []byte("GSXP")) {
+		t.Fatalf("State() should default to GSXP binary format, got %q", state)
 	}
 
 	body.Position = physics.Vec3{X: 42}
@@ -82,6 +85,28 @@ func TestSimulationSnapshotRestoreRoundTrips(t *testing.T) {
 	}
 	if !body.Velocity.Near(physics.Vec3{X: 2}, 1e-12) {
 		t.Fatalf("restored velocity = %+v", body.Velocity)
+	}
+}
+
+func TestSimulationExplicitJSONOptIn(t *testing.T) {
+	world := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{}, FixedTimestep: 0.5, SolverIter: 1})
+	body := world.AddBody(physics.BodyConfig{ID: "ball", Mass: 1, Velocity: physics.Vec3{X: 2}})
+	simulation := NewWithOptions(world, Options{JSONSnapshots: true})
+
+	simulation.Tick(nil)
+	snapshot := simulation.Snapshot()
+	var decoded physics.WorldState
+	if err := json.Unmarshal(snapshot, &decoded); err != nil {
+		t.Fatalf("explicit JSON Snapshot() did not emit valid JSON: %v", err)
+	}
+	if err := json.Unmarshal(simulation.State(), &decoded); err != nil {
+		t.Fatalf("explicit JSON State() did not emit valid JSON: %v", err)
+	}
+
+	body.Position = physics.Vec3{X: 99}
+	simulation.Restore(snapshot)
+	if !body.Position.Near(physics.Vec3{X: 1}, 1e-12) {
+		t.Fatalf("restored JSON position = %+v", body.Position)
 	}
 }
 
