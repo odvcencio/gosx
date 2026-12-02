@@ -331,6 +331,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 			if err != nil {
 				return nil, err
 			}
+			gates["model-hydration"] = models && summary.BootstrapPath != r.bootstrapPath
 			if models && opts.RuntimeFetches == nil {
 				return fail("unknown-reachability", "/runtimeFetches")
 			}
@@ -347,6 +348,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes")},
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
+				{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration")},
 			} {
 				if gates[entry.name] {
 					if err := mark(public(entry.path), "startup", "always", base); err != nil {
@@ -390,6 +392,11 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 			return fail("unknown-reachability", "/manifest")
 		}
 		if summary.BootstrapPath != r.bootstrapPath && summary.BootstrapFeatureScene3DPath != "" && (strings.Contains(string(text), `"labels":[{`) || strings.Contains(string(text), `"label":{`) || strings.Contains(string(text), `"kind":"label"`)) {
+			// Label layout is needed at startup. The DOM renderer is requested
+			// on the first animation frame that presents the labels.
+			if err := mark(public(r.requiredFeaturePath("scene3d-overlay-dom")), "after-ready", "always", base); err != nil {
+				return nil, err
+			}
 			if err := mark(public(summary.BootstrapFeatureTextLayoutPath), "startup", "always", public(summary.BootstrapPath)); err != nil {
 				return nil, err
 			}

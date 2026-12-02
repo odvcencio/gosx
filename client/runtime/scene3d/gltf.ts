@@ -235,7 +235,7 @@
   }
 
   function gltfNonnegativeInteger(value) {
-    return typeof value === "number" && isFinite(value) && value >= 0 && Math.floor(value) === value;
+    return Number.isInteger(value) && value >= 0;
   }
 
   function gltfResolveBuffer(gltf, source, index, owner) {
@@ -258,15 +258,18 @@
       throw new Error("glTF buffer " + index + " is unavailable for " + owner);
     }
     var bytes = new Uint8Array(buffer);
-    var declaredLength = declaration && declaration.byteLength;
-    if (declaredLength != null && !gltfNonnegativeInteger(declaredLength)) {
+    return { bytes: bytes, byteLength: gltfBufferByteLength(index, declaration?.byteLength, bytes.byteLength) };
+  }
+
+  function gltfBufferByteLength(index: number, declaredLength: number | null | undefined, available: number): number {
+    if (declaredLength == null) return available;
+    if (!gltfNonnegativeInteger(declaredLength)) {
       throw new Error("glTF buffer " + index + " has invalid byteLength " + declaredLength);
     }
-    var byteLength = declaredLength == null ? bytes.byteLength : declaredLength;
-    if (bytes.byteLength < byteLength) {
-      throw new Error("glTF buffer " + index + " is shorter than declared byteLength " + byteLength);
+    if (available < declaredLength) {
+      throw new Error("glTF buffer " + index + " is shorter than declared byteLength " + declaredLength);
     }
-    return { bytes: bytes, byteLength: byteLength };
+    return declaredLength;
   }
 
   function gltfResolveBufferView(gltf, source, index, owner) {
@@ -3384,38 +3387,24 @@
         throw new Error("glTF buffer " + i + " is unavailable");
       }
       var uri = typeof declaration.uri === "string" ? declaration.uri.trim() : "";
-      if (!uri && i === 0 && embeddedBuffer != null) {
-        var embeddedLength = declaration.byteLength;
-        if (embeddedLength != null && !gltfNonnegativeInteger(embeddedLength)) {
-          throw new Error("glTF buffer 0 has invalid byteLength " + embeddedLength);
-        }
-        if (embeddedLength != null && embeddedBuffer.byteLength < embeddedLength) {
-          throw new Error("glTF buffer 0 is shorter than declared byteLength " + embeddedLength);
-        }
-        if (embeddedLength != null && embeddedBuffer.byteLength > embeddedLength + 3) {
-          throw new Error("glTF buffer 0 embedded BIN has more than 3 padding bytes");
-        }
-        buffers.push(embeddedBuffer);
-        continue;
-      }
-      var meshoptFallback = declaration.extensions && declaration.extensions.EXT_meshopt_compression;
-      if (!uri && meshoptFallback && meshoptFallback.fallback === true) {
-        // An uncompressed fallback copy; the decoder replaces every view that reads it.
+      var embedded = !uri && i === 0 && embeddedBuffer != null;
+      var data;
+      if (embedded) {
+        data = embeddedBuffer;
+      } else if (uri) {
+        var resolved = /^data:/i.test(uri) ? uri : new URL(uri, baseURL).toString();
+        var response = await gltfFetchModelResource(resolved, "glTF buffer " + i);
+        data = await response.arrayBuffer();
+      } else if (declaration.extensions?.EXT_meshopt_compression?.fallback === true) {
+        // The decoder replaces every view that reads the uncompressed fallback.
         buffers.push(null);
         continue;
-      }
-      if (!uri) {
+      } else {
         throw new Error("glTF buffer " + i + " has no URI or embedded data");
       }
-      var resolved = /^data:/i.test(uri) ? uri : new URL(uri, baseURL).toString();
-      var response = await gltfFetchModelResource(resolved, "glTF buffer " + i);
-      var data = await response.arrayBuffer();
-      var declaredLength = declaration.byteLength;
-      if (declaredLength != null && !gltfNonnegativeInteger(declaredLength)) {
-        throw new Error("glTF buffer " + i + " has invalid byteLength " + declaredLength);
-      }
-      if (declaredLength != null && data.byteLength < declaredLength) {
-        throw new Error("glTF buffer " + i + " is shorter than declared byteLength " + declaredLength);
+      var declaredLength = gltfBufferByteLength(i, declaration.byteLength, data.byteLength);
+      if (embedded && data.byteLength > declaredLength + 3) {
+        throw new Error("glTF buffer 0 embedded BIN has more than 3 padding bytes");
       }
       buffers.push(data);
     }

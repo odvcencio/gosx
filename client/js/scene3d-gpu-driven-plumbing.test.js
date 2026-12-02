@@ -1,4 +1,5 @@
 "use strict";
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 
 // GPU-driven instancing plumbing (spec task G04): the scene state carries the
 // normalized gpuDriven mode, and the instance stream stamps a revision on the
@@ -39,7 +40,7 @@ test("gpu-driven plumbing: mount.ts copies the mode onto both bundle paths", () 
 });
 
 function loadInstanceStreamApply() {
-  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "instance-stream.ts"), "utf8");
+  const source = transpileScene3DSource("../runtime/scene3d/instance-stream.ts");
   const window = {};
   new Function("window", "document", "TextDecoder", source + "\nreturn window;")(window, {}, TextDecoder);
   return window.__gosx_scene3d_instance_stream_apply;

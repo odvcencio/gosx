@@ -900,8 +900,8 @@ test("Scene3D fallbackSceneRenderer honors window.__gosx_scene3d_require_gpu wit
 test("Scene3D WebGPU water debug gates isolate update and draw stages", () => {
   const source = readSceneRendererBackendSrc("webgpu");
   assert.match(source, /new URLSearchParams\(window\.location\.search\)\.get\("gosx-water-debug"\)/);
-  assert.match(source, /function sceneWebGPUWaterDebugSkipsUpdate\(mode\) \{[\s\S]*no-water[\s\S]*no-update/);
-  assert.match(source, /function sceneWebGPUWaterDebugSkipsDraw\(mode\) \{[\s\S]*compute-only[\s\S]*no-draw/);
+  assert.match(source, /function sceneWebGPUWaterDebugSkipsUpdate\(mode\s*\) \{[\s\S]*no-water[\s\S]*no-update/);
+  assert.match(source, /function sceneWebGPUWaterDebugSkipsDraw\(mode\s*\) \{[\s\S]*compute-only[\s\S]*no-draw/);
   assert.match(source, /sceneWebGPUWaterDebugSkipsUpdate\(waterDebugMode\)[\s\S]*updateWaterSystems\(\[\]/);
   assert.match(source, /hasWaterData && !sceneWebGPUWaterDebugSkipsDraw\(waterDebugMode\)/);
 });

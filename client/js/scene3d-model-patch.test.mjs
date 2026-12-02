@@ -40,10 +40,10 @@ function fixture() {
   context.sceneApplyStaticModelObjectTransform = () => {};
   vm.runInContext(
     functions('sceneModelLocalTransformVector', 'sceneModelMaxScale') +
-    functions('sceneModelTransformMatrix', 'sceneModelIdentityBindMatrices') +
+    functions('sceneModelTransformMatrix', 'sceneCloneModelAnimations') +
     functions('sceneApplyModelLiveOpacity', 'sceneApplyModelComputedPose') +
     functions('sceneApplyModelLivePatch', 'sceneApplyModelLiveEvent') +
-    functions('sceneModelEffectivelyHidden', 'sceneModelRotateDirection') + looks,
+    functions('sceneModelEffectivelyHidden', 'sceneModelTransformMatrix') + looks,
     context,
   );
   context.sceneModelMaxScale = () => 1;
@@ -128,9 +128,9 @@ function attachFixture() {
     { id: 'visor-prim-0', vertices: { count: 2, positions: new Float32Array(6) } },
   ] };
   context.loadSceneModelAsset = async () => context.gear;
-  context.sceneInstantiateModelObject = (raw, model, prefix, index, skins) => Object.assign({}, raw, {
+  context.sceneModelHydrationAPI = () => ({ instantiateObject: (raw, model, prefix, index, skins) => Object.assign({}, raw, {
     id: prefix + '/' + index, skin: skins[raw.skinIndex], owner: model,
-    _modelHidden: context.sceneModelEffectivelyHidden(model, raw) });
+    _modelHidden: context.sceneModelEffectivelyHidden(model, raw) }) });
   context.sceneModelMaxScale = () => 1;
   context.sceneModelZeroOpacityHidesObject = () => false;
   vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneApplyModelObjectHiddenState') + looks, context);

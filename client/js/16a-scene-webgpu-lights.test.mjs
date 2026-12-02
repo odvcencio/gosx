@@ -119,20 +119,17 @@ const ALL_KINDS = [
   "light-probe",
 ];
 
-// webglTypeCodes parses the kind-to-code mapping out of the WebGL2 renderer,
-// so the parity claim below rests on shipped source and not on a copy.
 function webglTypeCodes() {
-  const anchor = webglSource.indexOf('var lightType = 2; // default: point');
-  assert.notEqual(anchor, -1, "the WebGL kind mapping moved; update this parser");
-  const block = webglSource.slice(anchor, webglSource.indexOf("gl.uniform1i(uniforms.lightTypes[i]", anchor));
-  // WebGL never names "point": code 2 is its declared default, which the
-  // anchor line above pins.
-  const codes = { "": 2, point: 2 };
-  const pattern = /kind === "([a-z-]+)"\)\s*\{\s*lightType = (\d)/g;
-  let match = pattern.exec(block);
-  while (match) {
-    codes[match[1]] = Number(match[2]);
-    match = pattern.exec(block);
+  const start = webglSource.indexOf("const scenePBRLegacyLightTypes");
+  const end = webglSource.indexOf("function scenePBRUploadLegacyAmbient", start);
+  assert.ok(start >= 0 && end > start);
+  const codes = {};
+  const uniforms = new Proxy({}, { get: (_, key) => [key] });
+  const context = vm.createContext({ sceneNumber: Number, scenePBRLightColor: () => [1, 1, 1] });
+  vm.runInContext(webglSource.slice(start, end), context);
+  for (const kind of ALL_KINDS) {
+    const gl = { uniform1i(slot, value) { if (slot === "lightTypes") codes[kind] = value; }, uniform3f() {}, uniform1f() {} };
+    context.scenePBRUploadLegacyLight(gl, uniforms, { kind }, 0, {}, false);
   }
   return codes;
 }

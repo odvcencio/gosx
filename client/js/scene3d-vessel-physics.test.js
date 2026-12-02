@@ -1,7 +1,8 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
 const context={window:{}};
-for(const name of ['ocean-waves','ocean-query','vessel-navigation','vessel-physics','vessel-input','vessel-model','walk-surfaces'])vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../runtime/scene3d',name+'.ts'),'utf8'),context);
+for(const name of ['ocean-waves','ocean-query','vessel-navigation','vessel-physics','vessel-input','vessel-model','walk-surfaces'])vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/' + name + '.ts'),context);
 const api=context.window.__gosx_scene3d_vessel_physics,touch=context.window.__gosx_scene3d_vessel_input;
 const flat=(x,z,t)=>({y:0}),deep=()=>-10,radians=Math.PI/180;
 function ship(config={},collision={}) {return api.create({nodeId:'ship',...config},{windDirection:0},collision);}
@@ -201,7 +202,7 @@ test('model LODs, cloth trim and wind flag update reusable scene records',()=>{
 });
 
 test('wake is bounded, follows wave height, uses alpha without depth writes and disposes',()=>{
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../runtime/scene3d/vessel-wake.ts'),'utf8'),context);
+ vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/vessel-wake.ts'),context);
  const scene={objects:new Map()},helpers={addObject:(s,id,p)=>s.objects.set(id,p)},s=ship();s.mode='sailing';s.speed=5;
  const wake=context.window.__gosx_scene3d_vessel_wake.create(scene,helpers,{nodeId:'ship',wakeTexture:'/foam.png'});
  const wave=(x,z,t)=>({y:.2*Math.sin(x+t)+.1*Math.cos(z)});

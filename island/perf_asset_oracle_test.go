@@ -410,6 +410,9 @@ func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byt
 			}
 		}
 	}
+	for name, asset := range m.Runtime.Features {
+		m.Runtime.Features[name] = replacements[asset.File]
+	}
 	for name, variant := range m.Runtime.WASMVariants {
 		variant.HashedAsset = replacements[variant.File]
 		m.Runtime.WASMVariants[name] = variant

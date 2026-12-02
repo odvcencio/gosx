@@ -7,7 +7,7 @@
 // Minification defaults to esbuild's native Go library (esbuild is written in
 // Go; the npm package was only a wrapper around it), which keeps the minified
 // bundles byte-identical to what the retired Node pipeline produced and keeps
-// composed source maps. The production Scene3D core and renderer chunks also
+// composed source maps. Selected production Scene3D chunks also
 // use tdewolff after esbuild. That pass cannot compose maps, so those release
 // chunks omit them; GOSX_BUNDLE_DEBUG=1 emits esbuild's output and matching maps.
 // A pure tdewolff/minify backend is available via
@@ -1734,7 +1734,8 @@ func normalizeGeneratedCode(code, mapName string, debugSourcemaps bool) string {
 
 func compactSceneRelease(name string) bool {
 	switch name {
-	case "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js":
+	case "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
+		"bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-postfx-webgpu.js":
 		return true
 	}
 	return false
@@ -1765,7 +1766,7 @@ func buildBundle(dir string, entry output, minifier string, debugSourcemaps bool
 			return builtBundle{}, err
 		}
 		if compactSceneRelease(entry.name) && !debugSourcemaps {
-			// Reuse the WebGL release pass for the core and WebGPU chunks.
+			// A second minification pass reduces these chunks on the wire.
 			// Keep accurate maps available through GOSX_BUNDLE_DEBUG=1.
 			minified.code, err = minifyTdewolff(minified.code)
 			if err != nil {

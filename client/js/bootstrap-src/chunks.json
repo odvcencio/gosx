@@ -464,6 +464,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-compute.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26k-feature-scene3d-compute-prefix.ts",
         "../runtime/scene3d/compute.ts",
@@ -544,6 +545,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-postfx-webgpu.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26o-feature-scene3d-postfx-webgpu-prefix.ts",
         "../runtime/scene3d/taa-wgpu.ts",

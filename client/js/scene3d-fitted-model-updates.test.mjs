@@ -1,14 +1,14 @@
+import { transpileScene3DSource } from "./scene3d-test-source.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
-const source = fs.readFileSync(path.join(root, 'client/runtime/scene3d/mount-webgl.ts'), 'utf8');
+const mountFile = 'client/runtime/scene3d/mount-webgl.ts';
+const source = fs.readFileSync(path.join(root, mountFile), 'utf8');
 function functions(first, next) {
   return source.slice(source.indexOf('  function ' + first + '('), source.indexOf('  function ' + next + '('));
 }
@@ -18,20 +18,19 @@ function fixture() {
     '11-scene-math.ts', '12-scene-geometry.ts', '13-scene-material.ts', '10-runtime-scene-core.ts']) {
     let text = fs.readFileSync(path.join(root, 'client/js/bootstrap-src', name), 'utf8');
     if (name === '10-runtime-scene-core.ts') text = text.slice(0, text.indexOf('// Scene3D shared API'));
-    vm.runInContext(text, context, { filename: name });
+    vm.runInContext(transpileScene3DSource(name, text), context, { filename: name });
   }
   context.sceneHydrationModels = state => state.models;
   context.sceneOwns = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   context.sceneApplyModelSkinPose = () => { throw new Error('unexpected skin playback in rigid fit fixture'); };
-  vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-pose-data.ts'), 'utf8'),
-    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/model-pose-data.ts"), context);
   vm.runInContext(
-    functions('sceneModelLocalTransformVector', 'sceneModelMaxScale') +
-    functions('sceneModelTransformMatrix', 'sceneModelIdentityBindMatrices') +
-    functions('sceneModelBoundsNumber', 'sceneModelExpandPositionArray') +
+    transpileScene3DSource(mountFile, functions('sceneModelLocalTransformVector', 'sceneModelMaxScale') +
+    functions('sceneModelTransformMatrix', 'sceneCloneModelAnimations') +
+    functions('sceneModelBoundsNumber', 'sceneHasNavigatorWebGPU') +
     functions('sceneStaticModelHydrationKey', 'sceneCommitRigidInstancePatch') +
     functions('sceneCommitRigidInstancePatch', 'sceneUpdateRigidInstanceMotion') +
-    functions('sceneRigidMembershipModelID', 'sceneRigidMembershipSnapshotModel'),
+    functions('sceneRigidMembershipModelID', 'sceneRigidMembershipSnapshotModel')),
     context,
   );
   vm.runInContext([

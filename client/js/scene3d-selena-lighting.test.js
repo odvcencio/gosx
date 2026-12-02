@@ -214,7 +214,7 @@ test("WebGL uploads array fields whole and binds shadow maps as depth arrays", (
     scenePBRPlaceholderCube: () => ({texture: "cube"}),
     scenePBRLoadTexture: () => null,
   });
-  vm.runInContext(["sceneSelenaFloatCount", "sceneSelenaUploadScalar", "sceneSelenaUploadUniform", "sceneWebGLSelenaEnvironmentSlot",
+  vm.runInContext(["sceneSelenaFloatCount", "sceneSelenaUploadScalar", "sceneSelenaUploadUniformArray", "sceneSelenaUploadUniform", "sceneWebGLSelenaEnvironmentSlot",
     "sceneSelenaTextureURL", "sceneWebGLBindSelenaTextures"].map((n) => fn(source, n)).join("\n"), ctx);
   const uploads = [];
   const gl = {TEXTURE_2D: 3553, TEXTURE_2D_ARRAY: 35866, TEXTURE_CUBE_MAP: 34067,

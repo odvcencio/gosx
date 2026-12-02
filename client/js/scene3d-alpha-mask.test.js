@@ -79,7 +79,7 @@ function createSceneCoreContext() {
   runFragment(context,
     sliceBetween(readRuntimeSource("mount-webgl.ts"),
       "function sceneModelMaxScale",
-      "function sceneModelRotateDirection"),
+      "function sceneModelTransformMatrix"),
     "mount-webgl.ts#scene-model-hidden");
   return context;
 }
@@ -185,7 +185,7 @@ test("sceneApplyMaterialOverride normalizes unlit fallbacks without mutating raw
   const overridesSource = sliceBetween(
     readRuntimeSource("mount-webgl.ts"),
     "function sceneModelMaterialOverrideSource",
-    "function sceneApplyModelLOD");
+    "function sceneModelTransformMeshFloats");
   const scene = createSceneCoreContext();
   runFragment(scene, overridesSource, "mount-webgl-overrides.ts");
 
@@ -645,11 +645,11 @@ test("BLEND meshes retain an explicit alpha route and disable depth writes at fu
 test("mount model override plumbing applies alphaCutoff to raw and nested material", () => {
   const mountSource = readRuntimeSource("mount-webgl.ts");
   assert.ok(mountSource.includes("function sceneModelMaterialOverrideSource"));
-  assert.ok(mountSource.includes("function sceneApplyModelLOD"));
+  assert.ok(mountSource.includes("function sceneModelTransformMeshFloats"));
   const context = createSceneCoreContext();
   runFragment(context, sliceBetween(mountSource,
     "function sceneModelMaterialOverrideSource",
-    "function sceneApplyModelLOD"), "mount-override-extract.js");
+    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
 
   // Direct raw model: authored cutoffs are preserved, 0 and >1 included.
   const applied = callIn(context,
@@ -691,7 +691,7 @@ test("instanced GLB -> override chain preserves alphaCutoff masking end to end",
   const context = createSceneCoreContext();
   runFragment(context, sliceBetween(mountSource,
     "function sceneModelMaterialOverrideSource",
-    "function sceneApplyModelLOD"), "mount-override-extract.js");
+    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
 
   // The chain runs the real instanced-GLB batch normalization (one default
   // instance merged into the raw entry), the real batch-to-models conversion,

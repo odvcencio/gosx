@@ -126,7 +126,7 @@ function createActionEnv(fetchImpl) {
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
-  vm.runInContext([textLayoutSrc, compatSrc, requestSrc, actionsSrc].join("\n"), ctx);
+  vm.runInContext([compatSrc, textLayoutSrc, requestSrc, actionsSrc].join("\n"), ctx);
   return { ctx, listeners, events, targets, document };
 }
 

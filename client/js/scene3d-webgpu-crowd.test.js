@@ -152,7 +152,7 @@ function bufferWithLabel(harness, label) {
 test("the shader constants match the WebGL and animation sources", () => {
   const animation = runtimeSource("animation.ts");
   const webgl = readSceneRendererBackendSrc("webgl");
-  const crowd = readSceneRendererBackendSrc("webgpu");
+  const crowd = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
   const value = (source, name) => Number(new RegExp("const " + name + " = ([0-9.]+);").exec(source)[1]);
   assert.equal(value(crowd, "SCENE_WEBGPU_CROWD_RECORD_FLOATS"), value(animation, "SCENE_CROWD_MOTION_RECORD_FLOATS"));
   assert.equal(value(crowd, "SCENE_WEBGPU_CROWD_RECORD_FLOATS"), value(webgl, "SCENE_CROWD_MOTION_RECORD_FLOATS"));
@@ -166,7 +166,7 @@ test("the motion shader repeats the WebGL motion math", () => {
   // Same expressions as the WebGL SCENE_CROWD_SKIN_MOTION_GLSL, in WGSL: the
   // factor with extrapolation, the shortest-arc angle lerp, the R = Rz*Ry*Rx
   // columns, the loop wrap and the segment blend.
-  const crowd = readSceneRendererBackendSrc("webgpu");
+  const crowd = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
   for (const piece of [
     "return 1.0 + min(now - tNext, crowdParams.timing.y) / span;",
     "d = d - CROWD_TWO_PI * floor((d + CROWD_PI) / CROWD_TWO_PI);",

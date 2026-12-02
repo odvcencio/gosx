@@ -322,7 +322,7 @@ test("mount model override plumbing applies specular factors to raw and inline m
   const context = createSceneCoreContext();
   runFragment(context, sliceBetween(mountSource,
     "function sceneModelMaterialOverrideSource",
-    "function sceneApplyModelLOD"), "mount-override-extract.js");
+    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
 
   const applied = callIn(context,
     'sceneApplyMaterialOverride({ material: { specularIntensity: 1, specularColor: [1, 1, 1], color: "#ffffff" } }, { specularIntensity: 0, specularColor: [0, 0, 0] })');
@@ -377,7 +377,7 @@ test("instanced GLB -> override chain preserves asset-authored specular factors"
   const context = createSceneCoreContext();
   runFragment(context, sliceBetween(mountSource,
     "function sceneModelMaterialOverrideSource",
-    "function sceneApplyModelLOD"), "mount-override-extract.js");
+    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
 
   // The chain runs the real instanced-GLB batch normalization, the real
   // batch-to-models conversion and the real override application against a

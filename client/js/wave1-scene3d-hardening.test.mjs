@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
 const {
   bootstrapRuntimeSource,
@@ -128,7 +129,7 @@ test("wave1 1A-a: auto-exposure disposes buffers safely and defers busy staging 
     wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
     wgpuRequirePipeline: (p) => p,
   }));
-  vm.runInContext(sourceBySymbol("bootstrap-feature-scene3d-postfx-webgpu.js.map", "function wgpuCreateAutoExposure("), ctx);
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/exposure-wgpu.ts"), ctx);
   const ae = ctx.wgpuCreateAutoExposure(resources);
   const envArg = { autoExposure: {} };
   const targetArg = { colorView: {}, width: 16, height: 16 };
@@ -227,7 +228,7 @@ test("wave1 1A-c: TAA dispose destroys _gosxTAAPreviousSkin buffers registered o
     WGSL_POINTS_SHADE: "",
     sceneMat4MultiplyInto: () => {},
   }));
-  vm.runInContext(sourceBySymbol("bootstrap-feature-scene3d-postfx-webgpu.js.map", "function wgpuCreateTemporalAA("), ctx);
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/taa-wgpu.ts"), ctx);
   const taa = ctx.wgpuCreateTemporalAA(() => ({
     device,
     linearSampler: {},
@@ -271,7 +272,7 @@ test("wave1 1A-c: TAA dispose destroys _gosxTAAPreviousSkin buffers registered o
 });
 
 test("wave1 1A-c2: taaCapturePreviousSkins registers owners whose buffers are destroyed on taa.dispose()", () => {
-  const src = sourceBySymbol("bootstrap-feature-scene3d-postfx-webgpu.js.map", "function wgpuCreateTemporalAA(");
+  const src = transpileScene3DSource("../runtime/scene3d/taa-wgpu.ts");
   assert.match(src, /previousSkinOwners:\s*new Set\(/);
   assert.match(src, /previousSkinOwners\.add\(owner\)/);
   assert.match(src, /owner\._gosxTAAPreviousSkin[\s\S]{0,120}\.destroy\(\)/);

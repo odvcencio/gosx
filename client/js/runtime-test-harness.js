@@ -2216,6 +2216,16 @@ function createContext(options) {
   }
 
   const routes = new Map();
+  if (options.scene3DLazyChunks) {
+    const tag = document.createElement("script");
+    tag.setAttribute("data-gosx-script", "feature-scene3d");
+    for (const key of ["webgpu-water", "webgpu-crowd", "model-hydration", "control-forms", "overlay-dom", "dom-regions"]) {
+      const file = "bootstrap-feature-scene3d-" + key + ".js";
+      tag.setAttribute("data-gosx-scene3d-" + key + "-url", "/gosx/" + file);
+      routes.set("/gosx/" + file, { text: fs.readFileSync(path.join(__dirname, file), "utf8") });
+    }
+    document.head.appendChild(tag);
+  }
   // The text-layout engine now ships as a lazily fetched chunk instead of
   // riding in every bundle (see bootstrap-src/00-textlayout.ts). Serve it by
   // default: any page with a data-gosx-text-layout element, and any page whose

@@ -4788,6 +4788,10 @@
     // to do with the region that just refreshed. setupPageFilters also
     // passes { announce: false } here — see its own doc comment — so a
     // rescan never re-announces an unchanged filter result on every swap.
+    document.addEventListener("gosx:navigate", function() {
+      clearNavigationGesture();
+      for (const name of gestureCompanions) companionDefinitions[name].instance?.cancel();
+    });
     document.addEventListener("gosx:region:after", function() {
       companionDefinitions.transfer.instance?.cancel();
       discoverNavigationCompanions(document, windowLocationHref());

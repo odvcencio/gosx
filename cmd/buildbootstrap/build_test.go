@@ -20,6 +20,8 @@ func TestSceneReleaseRemovesStaleMapsAndDebugRestoresComposedMaps(t *testing.T) 
 		chunk("bootstrap-feature-scene3d.js", src),
 		chunk("bootstrap-feature-scene3d-webgl.js", src),
 		chunk("bootstrap-feature-scene3d-webgpu.js", src),
+		chunk("bootstrap-feature-scene3d-compute.js", src),
+		chunk("bootstrap-feature-scene3d-postfx-webgpu.js", src),
 	}
 	useOutputs(t, entries...)
 	t.Setenv("GOSX_BUNDLE_DEBUG", "1")

@@ -20,7 +20,7 @@ function sceneFactoryProbe(file, factory, probe, host = "globalThis") {
   if (!result) throw new Error("missing factory return in " + file);
   const offset = result.getStart(tree);
   return transpileScene3DSource(file, source.slice(0, offset) + probe + "\n" + source.slice(offset))
-    + "\n" + factory + "(" + host + ");";
+    + (host === null ? "" : "\n" + factory + "(" + host + ");");
 }
 
 function sceneControlFormsProbe(probe) {

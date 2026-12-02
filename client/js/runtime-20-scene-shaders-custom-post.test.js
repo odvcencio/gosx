@@ -18,7 +18,6 @@ const {
   bootstrapRuntimeSource,
   bootstrapFeatureEnginesSource,
   bootstrapFeatureScene3DSource,
-  scene3DWebGPUBackendSource,
   bootstrapScene3DInputSourceFile,
   bootstrapScene3DMountSourceFile,
   FakeWebGLContext,
@@ -902,6 +901,7 @@ test("normalizeSceneInstancedMeshEntry preserves cullKernelWGSL/cullKernelEntry/
 });
 
 test("WebGPU water sampled state only uses the defined ping-pong textures", () => {
+  const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   assert.doesNotMatch(scene3DWebGPUBackendSource, /stateTexture:\s*stateTexture[,\n]/);
   assert.doesNotMatch(scene3DWebGPUBackendSource, /system\.stateTexture(?![A-Z])/);
   assert.match(scene3DWebGPUBackendSource, /stateTextureA:\s*stateTextureA/);
