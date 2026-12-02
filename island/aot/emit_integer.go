@@ -35,6 +35,14 @@ func (e *expressionEmitter) integer(id program.ExprID, expr program.Expr) (wasmg
 		locals = 3
 		e.operand(&b, expr.Operands[1], program.TypeInt)
 		b.index(0x21, 3)
+		if expr.Op == program.OpDiv || expr.Op == program.OpMod {
+			b.index(0x20, 3)
+			b.op(0x50) // i64.eqz
+			b.op(0x04)
+			b.op(0x40)
+			b.failure(statusIntegerDomain)
+			b.op(0x0b)
+		}
 		b.index(0x20, 2)
 		b.index(0x20, 3)
 		switch expr.Op {
@@ -44,6 +52,10 @@ func (e *expressionEmitter) integer(id program.ExprID, expr program.Expr) (wasmg
 			b.op(0x7d)
 		case program.OpMul:
 			b.op(0x7e)
+		case program.OpDiv:
+			b.op(0x7f)
+		case program.OpMod:
+			b.op(0x81)
 		}
 	}
 	result := uint32(1) + locals

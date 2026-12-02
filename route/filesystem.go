@@ -26,9 +26,10 @@ type FilePage struct {
 	Pattern   string
 	Params    []string
 	Layouts   []string
-	Config    FileRouteConfig
-	ErrorPage *FilePage
-	cssAssets *fileCSSAssets
+	Config        FileRouteConfig
+	ErrorPage     *FilePage
+	cssAssets     *fileCSSAssets
+	layoutModules []fileLayoutModule
 }
 
 // FileRoutes is the discovered result of scanning a file-based route tree.
@@ -361,6 +362,7 @@ func (r *fileRouteRegistrar) resolve(page FilePage) (resolvedFilePage, error) {
 	}
 	module, _ := resolveFileModule(r.moduleRegistry, r.root, page)
 	dirModules := resolveDirModules(r.dirModuleRegistry, r.root, page.Dir)
+	page.layoutModules = resolvePageLayoutModules(r.moduleRegistry, r.root, page.Layouts)
 	layout, err := loadFileLayoutChain(r.layoutCache, page.Layouts, r.opts.Layout, r.root, r.moduleRegistry)
 	if err != nil {
 		return resolvedFilePage{}, err
@@ -563,12 +565,45 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 	if err := applyDirModules(ctx, page, dirModules); err != nil {
 		return err
 	}
+	var forwarded any = ctx.Data
+	for _, lm := range page.layoutModules {
+		if lm.module.Load == nil {
+			continue
+		}
+		if ctx != nil && forwarded != nil {
+			if pd := routeDataToMap(forwarded); pd != nil {
+				ctx.parentData = pd
+			}
+		}
+		loaded, err := lm.module.Load(ctx, lm.page)
+		if err != nil {
+			return err
+		}
+		if ctx != nil {
+			if ctx.layoutData == nil {
+				ctx.layoutData = make(map[string]any)
+			}
+			ctx.layoutData[lm.page.FilePath] = loaded
+		}
+		if loaded != nil {
+			forwarded = mergeRouteLoadData(forwarded, loaded)
+			if ctx != nil {
+				if pd := routeDataToMap(forwarded); pd != nil {
+					ctx.parentData = pd
+				}
+				ctx.Data = forwarded
+			}
+		}
+	}
 	if module.Load != nil {
 		data, err := module.Load(ctx, page)
 		if err != nil {
 			return err
 		}
-		ctx.Data = data
+		ctx.Data = mergeRouteLoadData(forwarded, data)
+		ctx.entryProps = forwardStrictStructProps(forwarded, data)
+	} else if forwarded != nil {
+		ctx.entryProps = forwarded
 	}
 	return nil
 }
@@ -588,17 +623,16 @@ func renderFilePage(ctx *RouteContext, page FilePage, module FileModule, renderF
 		return module.Render(ctx, page, ctx.Data)
 	}
 	if renderFn == nil {
+		entryProps := ctx.entryProps
+		if entryProps == nil {
+			entryProps = ctx.Data
+		}
 		return renderFileNode(page.FilePath, fileRenderOptions{
 			EvalEnv: filePageRenderEnv(ctx, page, module),
-			// EntryProps threads this page's own Load return value to a
-			// strict Page/not-found/error entry that declares props
-			// (gosx#248): ctx.Data already holds it, set by
-			// prepareFileRouteContext before this renders. A legacy
-			// component never reads EntryProps (see
-			// renderFileProgramHTML's strict-entry branch), so this is a
-			// no-op for every non-strict page and does not change what
-			// ctx.Data itself renders through data.X.
-			EntryProps: ctx.Data,
+			// EntryProps threads this page's own Load return value (plus forwarded
+			// parent layout Load props) to a strict Page/not-found/error entry
+			// that declares props (gosx#248).
+			EntryProps: entryProps,
 		})
 	}
 	return renderFn(ctx, page)

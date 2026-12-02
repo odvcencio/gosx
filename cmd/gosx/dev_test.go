@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -480,5 +481,26 @@ func writeTempFile(t *testing.T, dir, name, contents string) {
 	}
 	if err := os.WriteFile(path, []byte(contents), 0644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestWaitForAppReadyWithExitFailsFastAndIncludesStderr(t *testing.T) {
+	done := make(chan error, 1)
+	done <- errors.New("exit status 1")
+	close(done)
+
+	start := time.Now()
+	err := waitForAppReadyWithExit("http://127.0.0.1:1", 10*time.Second, done, func() string {
+		return "app/page.gsx:12:4: undefined: missingSymbol"
+	})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected error on premature app exit")
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("waitForAppReadyWithExit took %v; expected fast exit before timeout", elapsed)
+	}
+	if !strings.Contains(err.Error(), "undefined: missingSymbol") {
+		t.Fatalf("expected captured stderr diagnostic in error, got %v", err)
 	}
 }

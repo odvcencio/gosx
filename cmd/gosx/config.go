@@ -79,10 +79,11 @@ type projectBuildIslands struct {
 }
 
 func (i projectBuildIslands) resolvedBackend() string {
-	if strings.TrimSpace(i.Backend) == "" {
-		return "vm"
+	b := strings.ToLower(strings.TrimSpace(i.Backend))
+	if b == "" {
+		return "auto"
 	}
-	return strings.TrimSpace(i.Backend)
+	return b
 }
 
 type projectBuildHooks struct {

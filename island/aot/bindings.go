@@ -129,6 +129,8 @@ func bindingEventType(name string) string {
 		return "focus"
 	case "onBlur":
 		return "blur"
+	case "onSubmit":
+		return "submit"
 	default:
 		return name
 	}

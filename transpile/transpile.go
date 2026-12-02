@@ -1002,6 +1002,10 @@ func (t *transpiler) emitDefault(n *gotreesitter.Node) string {
 		childType := t.nodeType(child)
 		if childType == "jsx_element" || childType == "jsx_self_closing_element" || childType == "jsx_fragment" {
 			b.WriteString(t.emit(child))
+		} else if childType == "gsx_ternary_expression" {
+			b.WriteString(t.emitTernaryContainer(child))
+		} else if cond, rhs, ok := t.jsxShortCircuitParts(child); ok {
+			b.WriteString(t.emitShortCircuitNode(cond, rhs))
 		} else {
 			b.WriteString(t.emitDefault(child))
 		}
@@ -1435,13 +1439,241 @@ func (t *transpiler) emitExprContainer(n *gotreesitter.Node) string {
 		return ""
 	}
 
-	// If the expression contains GSX, transpile it
+	// If the expression contains GSX, ternary, or short-circuit && <Tag/>, transpile it
 	exprType := t.nodeType(exprNode)
 	if exprType == "jsx_element" || exprType == "jsx_self_closing_element" || exprType == "jsx_fragment" {
 		return t.emit(exprNode)
 	}
+	if exprType == "gsx_ternary_expression" {
+		return t.emitTernaryContainer(exprNode)
+	}
+	if cond, rhs, ok := t.jsxShortCircuitParts(exprNode); ok {
+		return t.emitShortCircuitNode(cond, rhs)
+	}
 
-	return fmt.Sprintf("%s(%s)", t.gosxRef("Expr"), t.text(exprNode))
+	return fmt.Sprintf("%s(%s)", t.gosxRef("Expr"), t.emitGoExpr(exprNode))
+}
+
+func (t *transpiler) unwrapParens(n *gotreesitter.Node) *gotreesitter.Node {
+	for n != nil && t.nodeType(n) == "parenthesized_expression" {
+		if n.NamedChildCount() == 0 {
+			break
+		}
+		n = n.NamedChild(0)
+	}
+	return n
+}
+
+func (t *transpiler) isJSXNodeType(n *gotreesitter.Node) bool {
+	n = t.unwrapParens(n)
+	if n == nil {
+		return false
+	}
+	typ := t.nodeType(n)
+	return typ == "jsx_element" || typ == "jsx_self_closing_element" || typ == "jsx_fragment"
+}
+
+func (t *transpiler) containsJSXOrShortCircuit(n *gotreesitter.Node) bool {
+	n = t.unwrapParens(n)
+	if n == nil {
+		return false
+	}
+	if t.isJSXNodeType(n) {
+		return true
+	}
+	if t.nodeType(n) == "gsx_ternary_expression" {
+		return t.containsJSXOrShortCircuit(t.childByField(n, "consequence")) ||
+			t.containsJSXOrShortCircuit(t.childByField(n, "alternative"))
+	}
+	_, _, ok := t.jsxShortCircuitParts(n)
+	return ok
+}
+
+func (t *transpiler) jsxShortCircuitParts(n *gotreesitter.Node) (cond, rhs string, ok bool) {
+	n = t.unwrapParens(n)
+	if n == nil || t.nodeType(n) != "binary_expression" {
+		return "", "", false
+	}
+	op := t.childByField(n, "operator")
+	if op == nil || strings.TrimSpace(t.text(op)) != "&&" {
+		return "", "", false
+	}
+	left := t.childByField(n, "left")
+	right := t.childByField(n, "right")
+	if !t.containsJSXOrShortCircuit(right) {
+		return "", "", false
+	}
+	return t.emitGoExpr(left), t.emitNodeBranch(right), true
+}
+
+func (t *transpiler) emitShortCircuitNode(cond, rhsNode string) string {
+	return fmt.Sprintf("func() %s { if %s { return %s }; return %s(\"\") }()",
+		t.gosxRef("Node"), cond, rhsNode, t.gosxRef("Text"))
+}
+
+func (t *transpiler) emitNodeBranch(n *gotreesitter.Node) string {
+	u := t.unwrapParens(n)
+	if u == nil {
+		return fmt.Sprintf("%s(\"\")", t.gosxRef("Text"))
+	}
+	if t.isJSXNodeType(u) {
+		return t.emit(u)
+	}
+	if t.nodeType(u) == "gsx_ternary_expression" {
+		return t.emitTernaryContainer(u)
+	}
+	if cond, rhs, ok := t.jsxShortCircuitParts(u); ok {
+		return t.emitShortCircuitNode(cond, rhs)
+	}
+	if strings.TrimSpace(t.text(u)) == "nil" {
+		return fmt.Sprintf("%s(\"\")", t.gosxRef("Text"))
+	}
+	return fmt.Sprintf("%s(%s)", t.gosxRef("Expr"), t.emitGoExpr(u))
+}
+
+func (t *transpiler) emitTernaryContainer(n *gotreesitter.Node) string {
+	cond := t.childByField(n, "condition")
+	cons := t.childByField(n, "consequence")
+	alt := t.childByField(n, "alternative")
+	if t.containsJSXOrShortCircuit(cons) || t.containsJSXOrShortCircuit(alt) {
+		return fmt.Sprintf("func() %s { if %s { return %s }; return %s }()",
+			t.gosxRef("Node"), t.emitGoExpr(cond), t.emitNodeBranch(cons), t.emitNodeBranch(alt))
+	}
+	return fmt.Sprintf("%s(%s)", t.gosxRef("Expr"), t.emitTernaryValue(n))
+}
+
+func (t *transpiler) inferTernaryBranchGoType(n *gotreesitter.Node) string {
+	n = t.unwrapParens(n)
+	if n == nil {
+		return ""
+	}
+	if t.containsJSXOrShortCircuit(n) {
+		return t.gosxRef("Node")
+	}
+	switch t.nodeType(n) {
+	case "interpreted_string_literal", "raw_string_literal":
+		return "string"
+	case "true", "false":
+		return "bool"
+	case "int_literal":
+		return "int"
+	case "float_literal":
+		return "float64"
+	case "gsx_ternary_expression":
+		ct := t.inferTernaryBranchGoType(t.childByField(n, "consequence"))
+		at := t.inferTernaryBranchGoType(t.childByField(n, "alternative"))
+		if ct != "" && ct == at {
+			return ct
+		}
+		return "any"
+	}
+	return ""
+}
+
+func (t *transpiler) emitTernaryValue(n *gotreesitter.Node) string {
+	cond := t.childByField(n, "condition")
+	cons := t.childByField(n, "consequence")
+	alt := t.childByField(n, "alternative")
+	if t.containsJSXOrShortCircuit(cons) || t.containsJSXOrShortCircuit(alt) {
+		return fmt.Sprintf("func() %s { if %s { return %s }; return %s }()",
+			t.gosxRef("Node"), t.emitGoExpr(cond), t.emitNodeBranch(cons), t.emitNodeBranch(alt))
+	}
+	retType := "any"
+	ct := t.inferTernaryBranchGoType(cons)
+	at := t.inferTernaryBranchGoType(alt)
+	if ct != "" && ct == at {
+		retType = ct
+	}
+	return fmt.Sprintf("func() %s { if %s { return %s }; return %s }()",
+		retType, t.emitGoExpr(cond), t.emitGoExpr(cons), t.emitGoExpr(alt))
+}
+
+func (t *transpiler) emitGoExpr(n *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	switch t.nodeType(n) {
+	case "gsx_ternary_expression":
+		return t.emitTernaryValue(n)
+	case "jsx_element", "jsx_self_closing_element", "jsx_fragment":
+		return t.emit(n)
+	}
+	if cond, rhs, ok := t.jsxShortCircuitParts(n); ok {
+		return t.emitShortCircuitNode(cond, rhs)
+	}
+	if n.NamedChildCount() == 0 {
+		return t.text(n)
+	}
+	var b strings.Builder
+	lastEnd := n.StartByte()
+	for i := 0; i < int(n.ChildCount()); i++ {
+		child := n.Child(i)
+		if child.StartByte() > lastEnd {
+			b.Write(t.src[lastEnd:child.StartByte()])
+		}
+		b.WriteString(t.emitGoExpr(child))
+		lastEnd = child.EndByte()
+	}
+	if lastEnd < n.EndByte() {
+		b.Write(t.src[lastEnd:n.EndByte()])
+	}
+	return b.String()
+}
+
+func (t *transpiler) emitReparsedAttrExpr(inner string) string {
+	trimmed := strings.TrimSpace(inner)
+	if !strings.Contains(trimmed, "?") && !strings.Contains(trimmed, "<") && !strings.Contains(trimmed, "&&") {
+		return trimmed
+	}
+	const prefix = "package _p\nfunc _f() { _ = ("
+	wrapper := []byte(prefix + inner + ") }\n")
+	tree, lang, err := gosx.Parse(wrapper)
+	if err != nil {
+		return inner
+	}
+	root := tree.RootNode()
+	if root == nil || root.HasError() {
+		return inner
+	}
+	lo := uint32(len(prefix))
+	hi := lo + uint32(len(inner))
+	var findExpr func(*gotreesitter.Node) *gotreesitter.Node
+	findExpr = func(cur *gotreesitter.Node) *gotreesitter.Node {
+		if cur == nil {
+			return nil
+		}
+		if cur.StartByte() >= lo && cur.EndByte() <= hi {
+			return cur
+		}
+		for i := 0; i < int(cur.NamedChildCount()); i++ {
+			if found := findExpr(cur.NamedChild(i)); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	exprNode := findExpr(root)
+	if exprNode == nil {
+		return inner
+	}
+	sub := &transpiler{
+		src:               wrapper,
+		lang:              lang,
+		sourceFile:        t.sourceFile,
+		imports:           t.imports,
+		propsTypes:        t.propsTypes,
+		propsFields:       t.propsFields,
+		structFieldTypes:  t.structFieldTypes,
+		strictNames:       t.strictNames,
+		slotNames:         t.slotNames,
+		currentPropsType:  t.currentPropsType,
+		islandSliceTypes:  t.islandSliceTypes,
+		currentSliceTypes: t.currentSliceTypes,
+		gosxAlias:         t.gosxAlias,
+		hasStrict:         t.hasStrict,
+		injectGosx:        t.injectGosx,
+	}
+	return sub.emitGoExpr(exprNode)
 }
 
 // emitGSXText emits a GSX child text node. A production page rendered a
@@ -1936,11 +2168,11 @@ func (t *transpiler) emitAttrValue(n *gotreesitter.Node) (string, bool, bool) {
 	case "jsx_string_literal":
 		return t.text(valueNode), false, true
 	case "jsx_attribute_expression":
-		return stripGSXAttributeExpressionText(t.text(valueNode)), false, true
+		return t.emitReparsedAttrExpr(stripGSXAttributeExpressionText(t.text(valueNode))), false, true
 	case "jsx_expression_container":
 		exprNode := t.childByField(valueNode, "expression")
 		if exprNode != nil {
-			return t.text(exprNode), false, true
+			return t.emitGoExpr(exprNode), false, true
 		}
 	}
 

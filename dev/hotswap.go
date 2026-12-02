@@ -1,7 +1,10 @@
 package dev
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,27 +67,20 @@ func (s *Server) emitChange(paths []string) {
 		return
 	}
 	if err := s.runPreflightChange(paths); err != nil {
-		s.recordBuildError(err)
+		s.emitBuildError("preflight", err)
 		s.setQuarantined(true)
 		s.logf("change preflight failed: %v", err)
-		s.broadcast("build-error", map[string]any{
-			"error": err.Error(),
-			"time":  time.Now().Format(time.RFC3339Nano),
-		})
 		return
 	}
 	if s.isQuarantined() {
 		if err := s.runOnChange(); err != nil {
-			s.recordBuildError(err)
+			s.emitBuildError("rebuild", err)
 			s.logf("quarantined change recovery failed: %v", err)
-			s.broadcast("build-error", map[string]any{
-				"error": err.Error(),
-				"time":  time.Now().Format(time.RFC3339Nano),
-			})
 			return
 		}
 		s.setQuarantined(false)
 		s.markBuilt()
+		s.RecordBaselineGSX(paths...)
 		s.logf("strict source recovered, restarting app and reloading clients")
 		s.broadcastReload("strict_recovered")
 		return
@@ -92,27 +88,19 @@ func (s *Server) emitChange(paths []string) {
 	programs, fullReload, compileErr := s.classifyChange(paths)
 
 	if compileErr != nil {
-		s.recordBuildError(compileErr)
-		s.logf("island recompile failed, falling back to reload: %v", compileErr)
-		s.broadcast("build-error", map[string]any{
-			"error": compileErr.Error(),
-			"time":  time.Now().Format(time.RFC3339Nano),
-		})
-		s.broadcastReload("build_error")
+		s.emitBuildError("gsx", compileErr)
+		s.logf("gsx recompile failed (overlay pushed without reload): %v", compileErr)
 		return
 	}
 
 	if fullReload || len(programs) == 0 {
 		if err := s.runOnChange(); err != nil {
-			s.recordBuildError(err)
+			s.emitBuildError("rebuild", err)
 			s.logf("change handling failed: %v", err)
-			s.broadcast("build-error", map[string]any{
-				"error": err.Error(),
-				"time":  time.Now().Format(time.RFC3339Nano),
-			})
 			return
 		}
 		s.markBuilt()
+		s.RecordBaselineGSX(paths...)
 		s.logf("change detected, reloading clients")
 		s.broadcastReload("file_change")
 		return
@@ -263,6 +251,43 @@ func (s *Server) markBuilt() {
 	s.mu.Unlock()
 }
 
+// ReportBuildError records a build or compile error and pushes structured
+// diagnostics over the dev socket without dropping or crashing the dev server.
+// Passing nil clears the current build error and dismisses active overlays.
+func (s *Server) ReportBuildError(subsystem string, err error) {
+	if err == nil {
+		s.ClearBuildError()
+		return
+	}
+	s.emitBuildError(subsystem, err)
+}
+
+// ClearBuildError clears the stored build error and notifies connected
+// clients to dismiss any active compile-error overlay.
+func (s *Server) ClearBuildError() {
+	s.markBuilt()
+	s.broadcast("build-recovered", map[string]any{
+		"time": time.Now().Format(time.RFC3339Nano),
+	})
+}
+
+func (s *Server) emitBuildError(subsystem string, err error) {
+	if err == nil {
+		return
+	}
+	diags := ParseHotSwapDiagnostics(subsystem, err)
+	s.mu.Lock()
+	s.lastError = err.Error()
+	s.lastDiagnostics = diags
+	s.mu.Unlock()
+	s.broadcast("build-error", map[string]any{
+		"subsystem":   subsystem,
+		"error":       err.Error(),
+		"diagnostics": diags,
+		"time":        time.Now().Format(time.RFC3339Nano),
+	})
+}
+
 func (s *Server) broadcastReload(reason string) {
 	s.broadcast("reload", map[string]any{
 		"reason": reason,
@@ -296,15 +321,19 @@ func (s *Server) classifyChange(paths []string) (programs []islandProgram, fullR
 			// declared is gone. Reload so the page reflects its removal.
 			return nil, true, nil
 		}
-		compiled, serverBearing, compileErr := compileChangedGSX(path)
+		compiled, serverBearing, serverDigest, compileErr := compileChangedGSXWithDigest(path)
 		if compileErr != nil {
 			return nil, false, compileErr
 		}
 		if serverBearing {
 			// Replacing only the island bytecode would leave co-located server
-			// component code stale in the running Go process. Conservatively
-			// rebuild/restart the whole app for mixed or server-bearing files.
-			return nil, true, nil
+			// component code stale if the server/page portion changed. When a
+			// baseline server digest matches, only the island body changed and
+			// can hot-swap in place without restarting the app server.
+			prevDigest, hasBaseline := s.gsxServerDigest(path)
+			if !hasBaseline || serverDigest != prevDigest {
+				return nil, true, nil
+			}
 		}
 		if len(compiled) == 0 {
 			// A .gsx with no island components (e.g. a server page template)
@@ -314,6 +343,79 @@ func (s *Server) classifyChange(paths []string) (programs []islandProgram, fullR
 		programs = append(programs, compiled...)
 	}
 	return programs, false, nil
+}
+
+// RecordBaselineGSX compiles and records the non-island server digest for .gsx
+// files so subsequent edits limited to co-located //gosx:island component
+// bodies can hot-swap in place without triggering a full server restart.
+// When no paths are supplied, it scans all watched directories and files.
+func (s *Server) RecordBaselineGSX(paths ...string) {
+	if len(paths) == 0 {
+		seen := make(map[string]struct{})
+		addPath := func(p string) {
+			if strings.EqualFold(filepath.Ext(p), ".gsx") {
+				clean := filepath.Clean(p)
+				if _, ok := seen[clean]; !ok {
+					seen[clean] = struct{}{}
+					paths = append(paths, clean)
+				}
+			}
+		}
+		for _, p := range s.WatchFiles {
+			addPath(p)
+		}
+		var roots []string
+		if strings.TrimSpace(s.Dir) != "" {
+			roots = append(roots, s.Dir)
+		}
+		roots = append(roots, s.WatchDirs...)
+		for _, root := range roots {
+			if strings.TrimSpace(root) == "" {
+				continue
+			}
+			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return nil
+				}
+				if d.IsDir() {
+					name := d.Name()
+					if name == ".git" || name == "node_modules" || name == "build" || strings.HasPrefix(name, ".") {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				addPath(p)
+				return nil
+			})
+		}
+	}
+	for _, p := range paths {
+		if !strings.EqualFold(filepath.Ext(p), ".gsx") {
+			continue
+		}
+		clean := filepath.Clean(p)
+		_, _, digest, err := compileChangedGSXWithDigest(clean)
+		if err != nil || digest == "" {
+			continue
+		}
+		s.mu.Lock()
+		if s.lastGSXServerDigest == nil {
+			s.lastGSXServerDigest = make(map[string]string)
+		}
+		s.lastGSXServerDigest[clean] = digest
+		s.mu.Unlock()
+	}
+}
+
+func (s *Server) gsxServerDigest(path string) (string, bool) {
+	clean := filepath.Clean(path)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.lastGSXServerDigest == nil {
+		return "", false
+	}
+	digest, ok := s.lastGSXServerDigest[clean]
+	return digest, ok
 }
 
 // compileIslandPrograms recompiles a single .gsx file and returns the JSON wire
@@ -329,13 +431,18 @@ func compileIslandPrograms(path string) ([]islandProgram, error) {
 // declares any server component. Only a source whose component set is purely
 // islands is safe for the no-restart hot-swap path.
 func compileChangedGSX(path string) ([]islandProgram, bool, error) {
+	programs, serverBearing, _, err := compileChangedGSXWithDigest(path)
+	return programs, serverBearing, err
+}
+
+func compileChangedGSXWithDigest(path string) ([]islandProgram, bool, string, error) {
 	source, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", path, err)
+		return nil, false, "", fmt.Errorf("read %s: %w", path, err)
 	}
 	irProg, err := gosx.Compile(source)
 	if err != nil {
-		return nil, false, fmt.Errorf("compile %s: %w", path, err)
+		return nil, false, "", fmt.Errorf("compile %s: %w", path, err)
 	}
 	irProg.Dir = filepath.Dir(path)
 
@@ -348,13 +455,212 @@ func compileChangedGSX(path string) ([]islandProgram, bool, error) {
 		}
 		isl, err := ir.LowerIsland(irProg, i)
 		if err != nil {
-			return nil, false, fmt.Errorf("lower island %s in %s: %w", comp.Name, path, err)
+			return nil, false, "", fmt.Errorf("lower island %s in %s: %w", comp.Name, path, err)
 		}
 		data, err := program.EncodeJSON(isl)
 		if err != nil {
-			return nil, false, fmt.Errorf("encode island %s: %w", comp.Name, err)
+			return nil, false, "", fmt.Errorf("encode island %s: %w", comp.Name, err)
 		}
 		out = append(out, islandProgram{Component: comp.Name, ProgramJSON: data})
 	}
-	return out, serverBearing, nil
+	return out, serverBearing, gsxServerDigest(source, irProg), nil
+}
+
+func gsxServerDigest(source []byte, irProg *ir.Program) string {
+	islandNames := make(map[string]bool)
+	for _, comp := range irProg.Components {
+		if comp.IsIsland && comp.Name != "" {
+			islandNames[comp.Name] = true
+		}
+	}
+	if len(islandNames) == 0 {
+		sum := sha256.Sum256(source)
+		return hex.EncodeToString(sum[:])
+	}
+
+	var masked []byte
+	matched := 0
+	depth := 0
+	lastCopied := 0
+	n := len(source)
+	for i := 0; i < n; {
+		switch source[i] {
+		case '"', '\'', '`':
+			i = skipGSXQuoted(source, i)
+			continue
+		case '/':
+			if i+1 < n && source[i+1] == '/' {
+				i = skipGSXLineComment(source, i+2)
+				continue
+			}
+			if i+1 < n && source[i+1] == '*' {
+				i = skipGSXBlockComment(source, i+2)
+				continue
+			}
+		case '{':
+			depth++
+			i++
+			continue
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+			i++
+			continue
+		}
+		if depth == 0 && (matchGSXKeyword(source, i, "func") || matchGSXKeyword(source, i, "component")) {
+			kwLen := 4
+			if source[i] == 'c' {
+				kwLen = 9
+			}
+			j := skipGSXSpaces(source, i+kwLen)
+			nameStart := j
+			for j < n && isGSXIdentChar(source[j], j == nameStart) {
+				j++
+			}
+			name := string(source[nameStart:j])
+			if islandNames[name] {
+				k := skipGSXSpaces(source, j)
+				if k < n && source[k] == '(' {
+					parenEnd := findGSXMatching(source, k, '(', ')')
+					if parenEnd > k {
+						bodyStart := findGSXBodyOpen(source, parenEnd)
+						if bodyStart >= 0 {
+							bodyEnd := findGSXMatching(source, bodyStart, '{', '}')
+							if bodyEnd > bodyStart {
+								masked = append(masked, source[lastCopied:bodyStart+1]...)
+								masked = append(masked, "/*island*/"...)
+								lastCopied = bodyEnd
+								matched++
+								i = bodyEnd + 1
+								continue
+							}
+						}
+					}
+				}
+			}
+		}
+		i++
+	}
+	if matched != len(islandNames) {
+		sum := sha256.Sum256(source)
+		return hex.EncodeToString(sum[:])
+	}
+	masked = append(masked, source[lastCopied:]...)
+	sum := sha256.Sum256(masked)
+	return hex.EncodeToString(sum[:])
+}
+
+func matchGSXKeyword(b []byte, idx int, kw string) bool {
+	if idx+len(kw) >= len(b) || string(b[idx:idx+len(kw)]) != kw {
+		return false
+	}
+	if idx > 0 && isGSXIdentChar(b[idx-1], false) {
+		return false
+	}
+	next := b[idx+len(kw)]
+	return next == ' ' || next == '\t'
+}
+
+func isGSXIdentChar(ch byte, first bool) bool {
+	if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' {
+		return true
+	}
+	return !first && ch >= '0' && ch <= '9'
+}
+
+func skipGSXSpaces(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
+		i++
+	}
+	return i
+}
+
+func skipGSXQuoted(b []byte, start int) int {
+	q := b[start]
+	i := start + 1
+	for i < len(b) {
+		if q != '`' && b[i] == '\\' {
+			i += 2
+			continue
+		}
+		if b[i] == q {
+			return i + 1
+		}
+		i++
+	}
+	return len(b)
+}
+
+func skipGSXLineComment(b []byte, i int) int {
+	for i < len(b) && b[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func skipGSXBlockComment(b []byte, i int) int {
+	for i+1 < len(b) {
+		if b[i] == '*' && b[i+1] == '/' {
+			return i + 2
+		}
+		i++
+	}
+	return len(b)
+}
+
+func findGSXMatching(b []byte, start int, openCh, closeCh byte) int {
+	depth := 0
+	for i := start; i < len(b); {
+		switch b[i] {
+		case '"', '\'', '`':
+			i = skipGSXQuoted(b, i)
+			continue
+		case '/':
+			if i+1 < len(b) && b[i+1] == '/' {
+				i = skipGSXLineComment(b, i+2)
+				continue
+			}
+			if i+1 < len(b) && b[i+1] == '*' {
+				i = skipGSXBlockComment(b, i+2)
+				continue
+			}
+		case openCh:
+			depth++
+		case closeCh:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+		i++
+	}
+	return -1
+}
+
+func findGSXBodyOpen(b []byte, start int) int {
+	for i := start; i < len(b); {
+		switch b[i] {
+		case '"', '\'', '`':
+			i = skipGSXQuoted(b, i)
+			continue
+		case '/':
+			if i+1 < len(b) && b[i+1] == '/' {
+				i = skipGSXLineComment(b, i+2)
+				continue
+			}
+			if i+1 < len(b) && b[i+1] == '*' {
+				i = skipGSXBlockComment(b, i+2)
+				continue
+			}
+		case '{':
+			return i
+		case ';', '\n':
+			// Wait past newlines only inside signature? If an island line has newline before {, keep scanning up to { on non-empty lines unless another func/component appears first.
+			i++
+			continue
+		}
+		i++
+	}
+	return -1
 }

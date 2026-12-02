@@ -661,7 +661,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	// Keep every capability-linked variant, but respect the caller's existing
 	// Go concurrency limit rather than launching five compilers unconditionally.
-	buildIslands := !tinyGoFullRuntimeEnabled()
+	buildIslands := !tinyGoFullRuntimeEnabled() && needsWASMIslandsRuntime(islandProgs, backend, aotArtifacts)
 	jobs := []struct {
 		result       *wasmResult
 		name, output string
@@ -1145,6 +1145,31 @@ func runtimeVariantBuildTags(variant runtimewasm.Variant) []string {
 	default:
 		return nil
 	}
+}
+
+// needsWASMIslandsRuntime returns true when TinyGo's islands-only WASM VM
+// runtime is needed by at least one discovered island. When backend is "aot",
+// or under "auto" when every island has a linked AOT artifact, the unused WASM
+// island binary is skipped.
+func needsWASMIslandsRuntime(programs []*IslandProgramSource, backend string, aotArtifacts map[*IslandProgramSource]aot.Artifact) bool {
+	if len(programs) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "aot":
+		return false
+	case "vm", "wasm":
+		return true
+	}
+	for _, prog := range programs {
+		if prog == nil {
+			continue
+		}
+		if _, ok := aotArtifacts[prog]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 func islandOnlyWASMTags(compiler wasmCompiler) []string {

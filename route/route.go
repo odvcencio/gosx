@@ -98,6 +98,8 @@ type RouteContext struct {
 	Params     map[string]string
 	Data       any
 	parentData map[string]any
+	layoutData map[string]any
+	entryProps any
 	handlerErr error
 	pattern    string
 	server.PageState

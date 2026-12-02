@@ -267,7 +267,7 @@ func TestEmitRejectsWidthCasesAndUnimplementedKinds(t *testing.T) {
 			t.Fatalf("accepted target-width case %s", value)
 		}
 	}
-	for _, op := range []program.OpCode{program.OpDiv, program.OpMod, program.OpToFloat, program.OpToRunes, program.OpHostCall} {
+	for _, op := range []program.OpCode{program.OpToFloat, program.OpToRunes, program.OpHostCall} {
 		u, _ := integerUnit(t, program.OpAdd, 1, 1)
 		u.Program.Exprs[2].Op = op
 		u = refreshUnit(t, u)
