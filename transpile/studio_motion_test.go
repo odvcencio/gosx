@@ -22,7 +22,12 @@ import (
 func Page() gosx.Node {
 	p := m.NewProgram("intro")
 	p.Spring("spring", 0, m.SpringOptions{Physics: m.Spring{Damping: 15}})
-	return <div value={p.ScrollProgress("scroll", "#stage", m.AxisY)} />
+	return <div value={p.ScrollProgress("scroll", "#stage", m.AxisY)
+	}>
+		{/* Keep this author comment. */}
+		{p.Hover("hover", "#card")
+		}
+	</div>
 }
 `)
 	file := filepath.Join(t.TempDir(), "page.gsx")
@@ -42,7 +47,7 @@ func Page() gosx.Node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]string{"NewProgram": `m.NewProgram("intro")`, "Spring": `p.Spring("spring", 0, m.SpringOptions{Physics: m.Spring{Damping: 15}})`, "ScrollProgress": `p.ScrollProgress("scroll", "#stage", m.AxisY)`}
+	expected := map[string]string{"NewProgram": `m.NewProgram("intro")`, "Spring": `p.Spring("spring", 0, m.SpringOptions{Physics: m.Spring{Damping: 15}})`, "ScrollProgress": `p.ScrollProgress("scroll", "#stage", m.AxisY)`, "Hover": `p.Hover("hover", "#card")`}
 	ast.Inspect(tree, func(node ast.Node) bool {
 		expr, ok := node.(ast.Expr)
 		if !ok {

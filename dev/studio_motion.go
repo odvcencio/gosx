@@ -18,6 +18,8 @@ type motionField struct {
 	key, kind    string
 	wrap, member string
 	bounds       []ast.Expr
+	trackArity   int
+	nullable     bool
 }
 
 func applyMotionSourceEdit(src []byte, ext string, edit StudioEdit) ([]byte, StudioEditResult, error) {
@@ -32,7 +34,8 @@ func applyMotionSourceEdit(src []byte, ext string, edit StudioEdit) ([]byte, Stu
 	if err != nil {
 		return nil, res, err
 	}
-	if err := orderStudioPatches(patches); err != nil {
+	patches, err = normalizeStudioPatches(patches)
+	if err != nil {
 		return nil, res, err
 	}
 	out := applyStudioPatches(src, patches)
@@ -98,26 +101,32 @@ func motionPatches(s *studiomotion.Source, edit StudioEdit) ([]studioPatch, Stud
 	if err != nil {
 		return nil, res, err
 	}
-	if (field.expr == nil && field.bounds == nil) != expectMissing {
+	absent := field.bounds == nil && (field.expr == nil || field.nullable && extractMotionNil(field.expr))
+	if absent != expectMissing {
 		return nil, res, fmt.Errorf("%w: presence of %s", ErrStudioConflict, edit.Field)
 	}
 
 	var patches []studioPatch
 	switch {
-	case edit.Op == "splice" && field.kind == "frames" && field.expr != nil:
-		patches, err = spliceMotionFrames(s, field.expr, edit)
+	case edit.Op == "splice" && (field.kind == "frames" || field.kind == "trackFrames") && field.expr != nil:
+		patches, err = spliceMotionFrames(s, field.expr, field.kind == "trackFrames", edit)
 	case edit.Op != "" && edit.Op != "set":
 		err = fmt.Errorf("%w: invalid operation for %s", ErrStudioNonLiteral, edit.Field)
 	case field.bounds != nil:
 		patches, err = setClampBounds(s, field.bounds, edit.Expected, edit.Value)
-	case field.expr == nil:
+	case absent:
 		var text string
-		text, err = formatMotionValue(s, field.kind, edit.Value)
-		if err == nil {
-			if field.wrap != "" {
-				text = field.wrap + "{" + field.member + ": " + text + "}"
-			}
-			patches, err = insertMotionField(s, field.parent, field.key, text)
+		if field.kind == "trackValue" || field.kind == "trackTangent" {
+			text, err = formatTrackValue(s, field.kind, field.trackArity, edit.Value)
+		} else {
+			text, err = formatMotionValue(s, field.kind, edit.Value)
+		}
+		if err == nil && field.expr != nil {
+			patches, err = motionToken(s, field.expr, text)
+		} else if err == nil {
+			patches, err = insertMotionField(s, field.parent, studioFieldInsertion{
+				key: field.key, wrapper: field.wrap, member: field.member, value: text,
+			})
 		}
 	default:
 		patches, err = setMotionValue(s, field.expr, field.kind, edit.Expected, edit.Value)
@@ -125,25 +134,26 @@ func motionPatches(s *studiomotion.Source, edit StudioEdit) ([]studioPatch, Stud
 	if err != nil {
 		return nil, res, err
 	}
-	if err := orderStudioPatches(patches); err != nil {
+	normalized, err := normalizeStudioPatches(patches)
+	if err != nil {
 		return nil, res, err
 	}
 	start, end := 0, 0
 	if field.bounds != nil {
 		start = min(s.Offset(field.bounds[0].Pos()), s.Offset(field.bounds[1].Pos()))
-		end = max(s.End(field.bounds[0].End()), s.End(field.bounds[1].End()))
+		end = max(s.ExprEnd(field.bounds[0]), s.ExprEnd(field.bounds[1]))
 	} else if field.expr != nil {
-		start, end = s.Offset(field.expr.Pos()), s.End(field.expr.End())
+		start, end = s.Offset(field.expr.Pos()), s.ExprEnd(field.expr)
 	} else {
 		start, end = patches[0].start, patches[0].end
 	}
 	// Claims use the actual splice range so two disjoint key edits can coexist.
-	if edit.Op == "splice" && len(patches) > 0 {
-		start, end = patches[len(patches)-1].start, patches[0].end
+	if edit.Op == "splice" && len(normalized) > 0 {
+		start, end = normalized[len(normalized)-1].start, normalized[0].end
 	}
-	local := make([]studioPatch, len(patches))
-	for i, patch := range patches {
-		local[i] = studioPatch{patch.start - start, patch.end - start, patch.text}
+	local := make([]studioPatch, len(normalized))
+	for i, patch := range normalized {
+		local[i] = studioPatch{start: patch.start - start, end: patch.end - start, text: patch.text}
 	}
 	res = StudioEditResult{OK: true, File: edit.File, Field: edit.Field, Kind: field.kind, Changed: len(patches) > 0,
 		ByteStart: start, ByteEnd: end, Line: edit.Line, OldText: string(s.Bytes[start:end]), NewText: string(applyStudioPatches(s.Bytes[start:end], local))}
@@ -268,7 +278,11 @@ func resolveMotionField(s *studiomotion.Source, site studiomotion.Site, path str
 		if err != nil {
 			return field, err
 		}
-		field, err = compositeField(el, frameFields[parts[1]], fieldKind(parts[1]))
+		frames := field
+		field, err = frameMotionField(el, parts[1], frames.kind == "trackFrames")
+		if err == nil && (field.expr == nil || field.nullable && extractMotionNil(field.expr)) && (field.kind == "trackTangent" || field.kind == "trackValue") {
+			field.trackArity, err = trackFrameArity(s, frames.expr)
+		}
 		if err != nil {
 			return field, err
 		}
@@ -277,7 +291,7 @@ func resolveMotionField(s *studiomotion.Source, site studiomotion.Site, path str
 	if len(parts) == 1 {
 		return field, nil
 	}
-	if field.kind != "ease" || len(parts) != 2 {
+	if (field.kind != "ease" && field.kind != "trackEase") || len(parts) != 2 {
 		return field, ErrStudioTargetNotFound
 	}
 	if parts[1] == "kind" {
@@ -410,7 +424,12 @@ func builderMotionField(s *studiomotion.Source, call *ast.CallExpr, method, fiel
 		positions = "input min max"
 	case "Mix":
 		positions = "a b weight"
-	case "Velocity", "SampleTrack":
+	case "SampleTrack":
+		if field == "frames" && len(call.Args) == 3 {
+			return sampleTrackFrames(s, call.Args[2])
+		}
+		positions = "input"
+	case "Velocity":
 		positions = "input"
 	case "Curve":
 		positions = "input - smooth"
@@ -444,14 +463,14 @@ func studioJSON(value any) any {
 func motionEqual(a, b any) bool { return reflect.DeepEqual(studioJSON(a), studioJSON(b)) }
 
 func motionToken(s *studiomotion.Source, expr ast.Expr, replacement string) ([]studioPatch, error) {
-	start, end := s.Offset(expr.Pos()), s.End(expr.End())
+	start, end := s.Offset(expr.Pos()), s.ExprEnd(expr)
 	if string(s.Bytes[start:end]) == replacement {
 		return nil, nil
 	}
 	if motionComments(s, start, end) {
 		return nil, fmt.Errorf("%w: replacement would remove comments", ErrStudioNonLiteral)
 	}
-	return []studioPatch{{start, end, replacement}}, nil
+	return []studioPatch{{start: start, end: end, text: replacement}}, nil
 }
 
 func motionComments(s *studiomotion.Source, from, to int) bool {
@@ -465,28 +484,34 @@ func motionComments(s *studiomotion.Source, from, to int) bool {
 	return false
 }
 
-func insertMotionField(s *studiomotion.Source, lit *ast.CompositeLit, key, value string) ([]studioPatch, error) {
-	if lit == nil || key == "" {
+func insertMotionField(s *studiomotion.Source, lit *ast.CompositeLit, field studioFieldInsertion) ([]studioPatch, error) {
+	if lit == nil || field.key == "" {
 		return nil, ErrStudioNonLiteral
 	}
+	field.literal = lit
+	field.separator = ", "
 	start := s.Offset(lit.Lbrace) + 1
 	end := s.Offset(lit.Rbrace)
 	if len(lit.Elts) == 0 {
 		if motionComments(s, start, end) {
 			return nil, ErrStudioNonLiteral
 		}
-		return []studioPatch{{start, start, key + ": " + value + motionTrailingComma(s.Bytes[start:end])}}, nil
+		field.suffix = motionTrailingComma(s.Bytes[start:end])
+	} else {
+		start = s.ExprEnd(lit.Elts[len(lit.Elts)-1])
+		if motionComments(s, start, end) {
+			return nil, fmt.Errorf("%w: ambiguous trailing comment", ErrStudioNonLiteral)
+		}
+		if comma := bytes.IndexByte(s.Bytes[start:end], ','); comma >= 0 {
+			start += comma + 1
+			field.prefix = motionSeparator(s, lit)
+			field.separator = "," + field.prefix
+			field.suffix = ","
+		} else {
+			field.prefix = ", "
+		}
 	}
-	last := s.End(lit.Elts[len(lit.Elts)-1].End())
-	if motionComments(s, last, end) {
-		return nil, fmt.Errorf("%w: ambiguous trailing comment", ErrStudioNonLiteral)
-	}
-	gap := s.Bytes[last:end]
-	if comma := bytes.IndexByte(gap, ','); comma >= 0 {
-		pos := last + comma + 1
-		return []studioPatch{{pos, pos, motionSeparator(s, lit) + key + ": " + value + ","}}, nil
-	}
-	return []studioPatch{{last, last, ", " + key + ": " + value}}, nil
+	return []studioPatch{{start: start, end: start, insertion: &field}}, nil
 }
 
 func motionTrailingComma(gap []byte) string {

@@ -5,7 +5,12 @@ interface LanternMotionStudio {
   /** Resolves after the final pose has been submitted and presented. */
   seek(ms: number): Promise<void>
   useSlot(slot: "v1" | "v2" | "v3"): Promise<void>
-  commit(): Promise<{ok: boolean, results: Array<{file: string, field: string, changed: boolean}>, durationMs: number} | undefined>
+  /** Saves the active slot. Retrying unchanged pending edits reuses their batch key. */
+  commit(): Promise<{
+    ok: boolean
+    results: Array<{ok: boolean, file: string, nodeId?: string, field: string, changed: boolean}>
+    durationMs: number
+  } | undefined>
   dispose(): Promise<void>
 }
 

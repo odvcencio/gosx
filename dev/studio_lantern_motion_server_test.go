@@ -85,7 +85,7 @@ func build() {
 		}
 		edit = StudioEdit{File: file, Line: site.Line, Column: site.Column, Field: "stagger.delay", Expected: site.Fields["stagger.delay"], Value: 0.5, BaseSHA256: studioSHA(source), Motion: &StudioMotionTarget{"test", "shift"}, Op: "set"}
 	}
-	body, err := json.Marshal(studioBatchRequest{Edits: []StudioEdit{edit}})
+	body, err := json.Marshal(StudioBatchRequest{Edits: []StudioEdit{edit}})
 	if err != nil {
 		t.Fatal(err)
 	}

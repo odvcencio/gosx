@@ -5,6 +5,7 @@
   const project = document.currentScript?.dataset.gosxMotionProject || location.origin;
   const programs = new Map(), previewRoots = new WeakMap(), assets = new Map();
   const drafts = new Map(), pendingSaves = new WeakMap();
+  const mountIds = new WeakMap();
   const missing = {missing: true};
   const copy = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
   function same(a,b) {
@@ -48,9 +49,20 @@
     let origins;
     try { origins = JSON.parse(record.root.getAttribute("data-gosx-motion-origins")); } catch {}
     if (origins?.schema !== 1 || origins.programId !== program.id) origins = {};
-    const entry = {record, program: copy(program), origins, metadata: new Map(), base: {}};
-    for (const o of [origins.program, ...Object.values(origins.signals || {}), ...(origins.stagger || [])]) {
+    const entry = {record, program: copy(program), origins, metadata: new Map(), locations:new Map(), base: {}};
+    const sites = signalSites(entry);
+    const owner = origins.program;
+    // A shared signal builder alone cannot identify the program that called it.
+    entry.identity = owner?.file && owner.line > 0 && owner.column > 0 ?
+      JSON.stringify([program.id,owner.file,owner.line,owner.column]) : null;
+    for (const o of [origins.program, ...sites.map(s => s.site)]) {
       if (o?.file && o.sha256) entry.base[o.file] = o.sha256;
+    }
+    for (const {id,site} of sites) {
+      const frames = Array.isArray(site.frames) ? site.frames : site.expected;
+      const fields = {...site.fields};
+      if (Array.isArray(frames)) fields.frames = frames;
+      if (Object.keys(fields).length) entry.metadata.set(siteKey(id,site),{fields:copy(fields),inline:Object.keys(fields)});
     }
     programs.set(record.root, entry);
     record.stops.push(() => {
@@ -66,27 +78,50 @@
   }
 
   function draftFor(entry) {
-    const id = entry.program.id, key = "gosx:lantern:motion:1:" + project + ":" + id;
-    let d = drafts.get(key);
+    const id = entry.program.id, key = entry.identity && "gosx:lantern:motion:2:" + JSON.stringify([project,entry.identity]);
+    let d = key ? drafts.get(key) : entry.draft;
     if (!d) {
-      try { d = JSON.parse(window.localStorage.getItem(key)); } catch {}
-      if (d?.schema !== 1 || d.programId !== id || !slots.includes(d.active) ||
+      if (key) try { d = JSON.parse(window.localStorage.getItem(key)); } catch {}
+      if (d?.schema !== 2 || d.programId !== id || d.identity !== entry.identity || !slots.includes(d.active) ||
           !slots.every(s => Array.isArray(d.slots?.[s]?.edits))) {
-        d = {schema: 1, programId: id, base: {...entry.base}, active: "v1", compare: null,
+        d = {schema: 2, programId: id, identity:entry.identity, base: {...entry.base}, active: "v1", compare: null,
           playheadMs: 0, slots: Object.fromEntries(slots.map(s => [s, {edits: []}]))};
       }
-      drafts.set(key, d);
+      if (key) drafts.set(key,d);
+      else entry.draft = d;
     }
     const dirty = slots.some(s => d.slots[s].edits.length);
     if (!dirty) d.base = {...entry.base};
     return {key, d, stale: dirty && Object.entries(d.base).some(([f, hash]) => entry.base[f] && entry.base[f] !== hash)};
   }
   function persist(p) {
+    for (const slot of Object.values(p.d.slots)) {
+      if (slot.attempt && !same(slot.attempt.edits,slot.edits)) delete slot.attempt;
+    }
+    if (!p.key) return;
     try { window.localStorage.setItem(p.key, JSON.stringify(p.d)); }
     catch { note("Browser storage unavailable. This draft is held in memory."); }
   }
   const siteKey = (id, origin) => JSON.stringify([origin?.file, origin?.line, origin?.column, id]);
+  function uniqueKey() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
+  }
+  function signalSites(entry) {
+    const sites = [];
+    for (const [id,site] of Object.entries(entry.origins.signals || {})) {
+      sites.push({id,site,kind:"signal"});
+      if (site.frames?.file) sites.push({id,site:site.frames,kind:"frames"});
+    }
+    for (const site of entry.origins.stagger || []) sites.push({id:site.signalId,site,kind:"recipe"});
+    return sites;
+  }
+  function fieldOrigin(entry,id,field) {
+    if (field.startsWith("stagger.")) return entry.origins.stagger?.find(o => o.signalId === id);
+    const signal = entry.origins.signals?.[id];
+    return /^frames(?:\[|$)/.test(field) && signal?.frames?.file ? signal.frames : signal;
+  }
   async function readOrigins(entry, files=entry.base, rebase) {
+    if (rebase && rebase.d.identity !== entry.identity) throw new Error("Draft belongs to another motion program");
     await Promise.all(Object.entries(files).map(async ([file, revision]) => {
       const url = new URL("/gosx/dev/studio/origins", location.href);
       url.search = new URLSearchParams({file, revision, program: entry.program.id});
@@ -96,27 +131,44 @@
       if (rebase) {
         // A preceding literal can change a later owner's byte column or line.
         // Move only an unambiguous owner in our own acknowledged revision.
-        const origins = [...Object.entries(entry.origins.signals || {}).map(([id,site])=>({id,site,recipe:false})),
-          ...(entry.origins.stagger || []).map(site=>({id:site.signalId,site,recipe:true}))];
-        for (const {id,site,recipe} of origins) {
+        for (const {id,site,kind} of signalSites(entry)) {
           if (site.file !== file || !site.editable) continue;
-          const matches = sites.filter(s=>s.signalId === id && Boolean(s.recipe) === recipe);
-          if (matches.length !== 1) {rebase.stale = true;continue;}
-          const fresh = matches[0];
+          const candidate = s => s.signalId === id && Boolean(s.recipe) === (kind === "recipe");
+          const position = (a,b) => a.line-b.line || a.column-b.column;
+          const matches = sites.filter(candidate).sort(position);
+          const oldKey = siteKey(id,site);
+          // A literal-only batch preserves the order of declarations. Match
+          // the previous exact site even when several programs reuse both IDs.
+          const previous = (entry.locations.get(file) || []).filter(candidate).sort(position);
+          const index = previous.findIndex(s => s.line === site.line && s.column === site.column);
+          const fresh = previous.length ? previous.length === matches.length && matches[index] :
+            matches.length === 1 && matches[0];
+          if (!fresh) {rebase.stale = true;continue;}
           for (const slot of slots) for (const edit of rebase.d.slots[slot].edits) {
-            if (edit.file === file && edit.motion?.signalId === id && edit.field.startsWith("stagger.") === recipe) {
+            if (edit.file === file && edit.motion?.signalId === id && fieldOrigin(entry,id,edit.field) === site) {
+              if (edit.line !== site.line || edit.column !== site.column) { rebase.stale = true; continue; }
               edit.line = fresh.line; edit.column = fresh.column;
             }
           }
           site.line = fresh.line; site.column = fresh.column; site.sha256 = revision;
+          if (entry.metadata.has(oldKey)) entry.metadata.set(siteKey(id,site),entry.metadata.get(oldKey));
         }
       }
-      for (const site of sites) entry.metadata.set(siteKey(site.signalId, {...site, file}), site);
+      entry.locations.set(file,sites);
+      for (const site of sites) {
+        const key = siteKey(site.signalId, {...site,file});
+        const prior = entry.metadata.get(key), fields = {};
+        for (const field of prior?.inline || []) {
+          if (Array.isArray(site.fields.frames) && field.startsWith("frames[")) continue;
+          fields[field] = prior.fields[field];
+        }
+        entry.metadata.set(key,{...site,fields:{...fields,...site.fields},inline:prior?.inline});
+      }
     }));
   }
 
   function patchId(e) {
-    return JSON.stringify([e.file, e.nodeId, e.line, e.column,
+    return JSON.stringify([e.file, e.mountId, e.nodeId, e.line, e.column,
       e.motion?.programId, e.field.startsWith("stagger.") ? "" : e.motion?.signalId, e.field]);
   }
   function pathParts(field) {
@@ -135,14 +187,15 @@
   function signal(program, id) { return program.signals.find(s => s.id === id); }
   function motionEdit(p, id, field, value, op = "set") {
     const e = p.entry;
-    const origin = field.startsWith("stagger.") ? e.origins.stagger?.find(s => s.signalId === id) : e.origins.signals?.[id];
+    const origin = fieldOrigin(e,id,field);
     const meta = e.metadata.get(siteKey(id, origin));
     const parts = pathParts(field), parent = parts.shift();
     let expected = meta?.fields[field];
     if (expected === undefined && meta && Object.hasOwn(meta.fields, parent)) {
       expected = parts.reduce((v,k) => v?.[k], meta.fields[parent]) ?? missing;
     }
-    const editable = origin?.editable && expected !== undefined;
+    const editable = origin?.editable && expected !== undefined &&
+      (parent !== "frames" || Array.isArray(meta?.fields.frames));
     if (!editable) expected = getField(signal(e.program, id), specPath(field)) ?? missing;
     return {file: editable ? origin.file : "", line: origin?.line, column: origin?.column,
       baseSha256: editable ? p.d.base[origin.file] : undefined, motion: {programId:e.program.id, signalId:id},
@@ -240,6 +293,13 @@
     p.values = previewRoots.get(graph).signals;
     p.drivers = orderedDrivers(program);
     p.hasPhysics = p.drivers.some(s => s.kind === "spring" || s.kind === "velocity");
+    p.springTargets = new Map();
+    for (const edit of edits) if (edit.motion && edit.field === "to") p.springTargets.set(edit.motion.signalId,edit.value);
+    if (!p.saved) {
+      p.durationMs = Math.max(1000,...program.signals.map(s =>
+        1000*((s.delay || 0) + Math.max(s.duration || 0,s.frames?.at(-1)?.at || 0,s.kind === "spring" ? 3 : 0))));
+      p.transport.refresh();
+    }
     sample(p,p.d.playheadMs);
   }
   const mix = (a,b,t) => Array.isArray(a) ? a.map((v,i) => mix(v,b[i],t)) : a+(b-a)*t;
@@ -256,9 +316,9 @@
     const a = keys[i-1], b = keys[i];
     return mix(a.value,b.value,motion().ease((t-a.at)/(b.at-a.at || 1),a.ease));
   }
-  function inputAt(p, id, t) {
+  function inputAt(p, id, t, baseline = p.initial.get(id)) {
     const history = p.inputs.get(id);
-    return history?.findLast(v => v.time <= t + 1e-9)?.value ?? p.initial.get(id) ?? 0;
+    return history?.findLast(v => v.time <= t + 1e-9)?.value ?? baseline ?? 0;
   }
   function recordInput(p, id, value) {
     p.physics = null;
@@ -297,7 +357,7 @@
         if (s.kind === "spring") {
           let state = states.get(s.id);
           if (!state) states.set(s.id, state = {x:s.from || 0, v:s.velocity || 0});
-          const target = s.input ? p.values.get(s.input)?.get() : inputAt(p,"target:"+s.id,t);
+          const target = s.input ? p.values.get(s.input)?.get() : inputAt(p,"target:"+s.id,t,p.springTargets.get(s.id));
           if (integrate || reduced) springStep(s,state,target,reduced);
           p.values.get(s.id).set(state.x);
         }
@@ -317,6 +377,7 @@
   }
 
   function cssProperty(binding) {
+    if (binding.property.startsWith("--")) return binding.property;
     return binding.property.split(".")[0].replace(/[A-Z]/g,c => "-"+c.toLowerCase());
   }
   function rememberStyle(p, el, prop) {
@@ -339,12 +400,14 @@
     for (const el of elements(root,"[data-gosx-scene3d-backend]")) mounts.add(el);
     for (const selector of program.transport?.scenes || []) for (const el of elements(root,selector)) mounts.add(el);
     for (const [mount,item] of p.scenes) if (!mounts.has(mount) || item.handle !== mount.__gosxScene3DHandle) {
-      item.stop(); if (item.clock) item.handle.setAnimationClock(item.clock);
+      item.stop();
+      if (item.clock && item.handle === mount.__gosxScene3DHandle) item.handle.setAnimationClock(item.clock);
       p.scenes.delete(mount);
     }
     for (const mount of mounts) {
       const handle = mount.__gosxScene3DHandle;
       if (!handle?.getAnimationClock || p.scenes.has(mount)) continue;
+      mountIdentity(mount);
       const clock = handle.getAnimationClock();
       const stop = motion().bindTransportScene(p.transport,mount);
       p.scenes.set(mount,{handle,clock,stop});
@@ -370,28 +433,28 @@
       if (!entry.read) entry.read = readOrigins(entry).catch(error => { entry.read = null; throw error; });
       try { await entry.read; }
       catch (e) { p.sourceError = e.message; }
-      if (!p.stale && !p.sourceError) {
+      if (ticket !== selection) return;
+      if (!p.stale && !p.sourceError && p.d.identity === entry.identity) {
         for (const slot of slots) for (const edit of p.d.slots[slot].edits) {
           if (!edit.motion) continue;
           const id = edit.motion.signalId;
-          const site = edit.field.startsWith("stagger.") ? entry.origins.stagger?.find(o => o.signalId === id) : entry.origins.signals?.[id];
-          if (!site?.editable || site.file !== edit.file || site.sha256 !== edit.baseSha256) { p.stale = true; continue; }
-          edit.line = site.line;
-          edit.column = site.column;
+          const site = fieldOrigin(entry,id,edit.field);
+          if (!site?.editable || site.file !== edit.file || site.sha256 !== edit.baseSha256 ||
+              edit.motion.programId !== entry.program.id || site.line !== edit.line || site.column !== edit.column) p.stale = true;
         }
       }
-      if (ticket !== selection) return;
       p.transport = m.transport(root);
       if (p.transport) p.saved = p.transport.state();
       else {
-        const span = Math.max(1000,...entry.program.signals.map(s =>
-          1000*Math.max((s.duration||0)+(s.delay||0),s.frames?.at(-1)?.at || 0, s.kind === "spring" ? 3 : 0)));
-        p.transport = m.createTransport({durationMs:span});
+        p.transport = m.createTransport({durationMs:() => p.durationMs ?? 1000});
       }
       for (const s of entry.program.signals) {
         const value = entry.record.signals.get(s.id);
         p.initial.set(s.id,value?.get() ?? 0);
-        if (s.kind === "spring") p.initial.set("target:"+s.id,value?.target?.() ?? s.to ?? 0);
+        if (s.kind === "spring") {
+          const original = signal(entry.record.program,s.id);
+          p.initial.set("target:"+s.id,s.to !== original?.to ? s.to : value?.target?.() ?? s.to ?? 0);
+        }
         if (!value) continue;
         // The original producers retain their own time and subscriptions. Park
         // their writes until ownership returns to the original graph.
@@ -463,7 +526,7 @@
       if (p.saved) p.transport.restore(p.saved);
       else p.transport.dispose();
     } else if (!p.saved) p.transport?.dispose();
-    for (const {handle,clock} of p.scenes.values()) handle.setAnimationClock(clock);
+    for (const [mount,{handle,clock}] of p.scenes) if (handle === mount.__gosxScene3DHandle) handle.setAnimationClock(clock);
     releasing = Promise.resolve(gesture).then(() => {
       restorePoses(p);
       return p.commands;
@@ -522,19 +585,17 @@
   function keyframe(p,s,value) {
     const at = s.input ? p.values.get(s.input).get() : p.d.playheadMs/1000;
     const i = s.frames.findIndex(f => Math.abs(f.at-at) < 1e-9);
-    const edits = p.d.slots[p.d.active].edits;
-    if (i >= 0 && !edits.some(e => e.motion?.signalId === s.id && e.field === "frames")) {
-      return stage(p,motionEdit(p,s.id,"frames["+i+"].value",value));
-    }
-    const frames = copy(s.frames);
-    if (i >= 0) frames[i].value = value;
-    else frames.splice(frames.filter(f => f.at < at).length,0,{at,value});
-    const edit = motionEdit(p,s.id,"frames",frames,"splice");
+    if (i >= 0) return stage(p,motionEdit(p,s.id,"frames["+i+"].value",value));
+    const edit = motionEdit(p,s.id,"frames",[],"splice");
     const base = edit.expected;
-    if (!Array.isArray(base)) throw new Error("Frame source unavailable");
-    for (const list of [edits,p.local[p.d.active]]) {
-      for (let j=list.length-1;j>=0;j--) if (list[j].motion?.signalId === s.id && /^frames\[/.test(list[j].field)) list.splice(j,1);
+    const edits = edit.file ? p.d.slots[p.d.active].edits : p.local[p.d.active];
+    const prior = edits.find(e => e.motion?.signalId === s.id && e.field === "frames");
+    const frames = prior ? editedFrames(prior) : copy(base);
+    for (const e of edits) {
+      if (e.motion?.signalId === s.id && e.field.startsWith("frames[")) setField({frames},e.field,e.value);
     }
+    frames.splice(s.frames.filter(f => f.at < at).length,0,{at,value});
+    for (let j=edits.length-1;j>=0;j--) if (edits[j].motion?.signalId === s.id && edits[j].field.startsWith("frames[")) edits.splice(j,1);
     stage(p,spliceEdit(edit,base,frames));
   }
   function acknowledge(p, name, sent, result, revisions) {
@@ -545,20 +606,30 @@
       const id = patchId(e), next = e.op === "splice" ? editedFrames(e) : e.value;
       const origin = {file:e.file,line:e.line,column:e.column};
       const metadata = p.entry.metadata.get(siteKey(e.motion?.signalId,origin));
-      if (!e.motion && gizmo?.target.file === e.file && gizmo.target.id === e.nodeId && gizmo.target.literal) {
-        gizmo.target.literal.value[e.field] = copy(next);
-        gizmo.target.literal.revision = revisions[e.file];
+      const target = preview === p ? gizmo?.target : null;
+      if (e.mountId && target?.mountId === e.mountId && target.file === e.file && target.id === e.nodeId && target.literal) {
+        target.literal.value[e.field] = copy(next);
+        target.literal.revision = revisions[e.file];
       }
-      if (!e.motion && gizmo?.target.el?.id === e.nodeId && gizmo.target.literal?.file === e.file) {
-        gizmo.target.literal.expected = next;
-        gizmo.target.literal.baseSha256 = revisions[e.file];
+      if (!e.motion && target?.el?.id === e.nodeId && target.literal?.file === e.file) {
+        target.literal.expected = next;
+        target.literal.baseSha256 = revisions[e.file];
+      }
+      if (!e.motion && (e.field === "style" || e.field === "transform")) {
+        for (const [el,pair] of p.literalStyles || []) if (el.id === e.nodeId) {
+          const baseline = literalTransform(e,pair[1]);
+          p.literalStyles.set(el,baseline);
+          p.styles.get(el).set("transform",baseline);
+        }
       }
       if (!e.motion && ["Position","Rotation","Scale"].includes(e.field)) {
         for (const targets of p.poses.values()) for (const t of targets.values()) {
-          if (t.id === e.nodeId && t.field === e.field) t.original = copy(next);
+          if (t.mountId === e.mountId && t.mount.__gosxScene3DHandle === t.handle &&
+              t.id === e.nodeId && t.field === e.field) t.original = copy(next);
         }
       }
-      if (metadata) {
+      const alreadyApplied = revisions[e.file] === p.entry.base[e.file] && e.baseSha256 !== revisions[e.file];
+      if (metadata && !alreadyApplied) {
         if (e.field.startsWith("stagger.")) {
           // Advance the baseline of the expanded keys before updating the recipe.
           shiftStaggers(p,p.entry.program,[e]);
@@ -566,11 +637,24 @@
             const m = p.entry.metadata.get(siteKey(o.signalId,o));
             if (m) m.fields[e.field] = copy(next);
           }
-        } else setField(metadata.fields,e.field,next);
+        } else {
+          setField(metadata.fields,e.field,next);
+          if (e.field.startsWith("frames[") && Object.hasOwn(metadata.fields,e.field)) metadata.fields[e.field] = copy(next);
+        }
       }
-      applyEdit(p.entry.program,e);
+      if (!alreadyApplied) applyEdit(p.entry.program,e);
+      if (e.motion && e.field === "to") p.initial.set("target:"+e.motion.signalId,next);
       for (const slot of slots) {
         const edits = d.slots[slot].edits;
+        if (e.motion && e.field.startsWith("frames[")) {
+          const whole = edits.findIndex(other => other.field === "frames" && other.file === e.file &&
+            other.line === e.line && other.column === e.column && other.motion?.signalId === e.motion.signalId);
+          if (whole >= 0) {
+            const pending = edits[whole], base = copy(pending.expected);
+            setField({frames:base},e.field,next);
+            edits[whole] = spliceEdit(pending,base,editedFrames(pending));
+          }
+        }
         const index = edits.findIndex(other => patchId(other) === id);
         if (index < 0) continue;
         if (slot === name && same(edits[index],e)) edits.splice(index,1);
@@ -580,33 +664,57 @@
     }
     for (const [file,hash] of Object.entries(revisions)) {
       d.base[file] = p.entry.base[file] = hash;
+      for (const {site} of signalSites(p.entry)) if (site.file === file) site.sha256 = hash;
       for (const slot of slots) for (const e of d.slots[slot].edits) if (e.file === file) e.baseSha256 = hash;
     }
     persist(p);
   }
   async function commit() {
-    const p = preview;
+    let p = preview;
     if (!p) return;
     await p.ready;
+    if (preview !== p || p.d.identity !== p.entry.identity) return;
     if (pendingSaves.has(p.d)) return pendingSaves.get(p.d);
-    if (p.sourceError) throw new Error(p.sourceError);
-    if (p.stale) throw new Error("Stale draft. Review the source revision before saving.");
     const slot = p.d.active, sent = copy(p.d.slots[slot].edits);
+    const draft = p.d.slots[slot], retry = draft.attempt && same(draft.attempt.edits,sent);
+    if (p.sourceError && !retry) throw new Error(p.sourceError);
+    if (p.stale && !retry) throw new Error("Stale draft. Review the source revision before saving.");
     if (!sent.length) { note("No source edits to save."); return; }
     const job = (async () => {
-      const response = await fetch("/gosx/dev/studio",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({edits:sent})});
+      if (!retry) draft.attempt = {key:uniqueKey(),edits:sent};
+      persist(p);
+      const {key,edits} = draft.attempt;
+      const body = JSON.stringify({idempotencyKey:key,edits:edits.map(({mountId,...edit}) => edit)});
+      const response = await fetch("/gosx/dev/studio",{method:"POST",headers:{"Content-Type":"application/json"},body});
       const result = await response.json();
       const hashes = JSON.parse(response.headers.get("X-GoSX-Studio-Revisions") || "{}");
+      if (preview !== p && preview?.entry === p.entry && preview.d === p.d) {
+        p = preview;
+        await p.ready;
+      }
+      // A cached response can arrive after a reload which already saw the saved file.
+      if (retry && p.stale) {
+        const changed = Object.entries(p.d.base).filter(([file,hash]) => p.entry.base[file] && p.entry.base[file] !== hash);
+        if (changed.length && changed.every(([file]) => hashes[file] === p.entry.base[file])) p.stale = false;
+      }
       acknowledge(p,slot,sent,result,hashes);
       if (Object.keys(hashes).length) {
         // Refresh coordinates and source expectations independently of save success
         // (a partial batch also moves source). Never send another write here.
-        try { await readOrigins(p.entry,hashes,p); }
+        try {
+          await readOrigins(p.entry,p.sourceError ? p.entry.base : hashes,p);
+          p.sourceError = null;
+        }
         catch (e) { p.sourceError=e.message; }
         persist(p);
       }
+      if (preview === p && result.results?.some(r => r.ok)) {
+        rebuild(p);
+        if (sent.some(e => (e.field === "style" || e.field === "transform") && hashes[e.file])) applyLiteralStyles(p);
+        render();
+      }
       if (!response.ok || !result.ok) throw new Error(response.status+" · "+(result.error || "Save failed"));
-      if (preview === p) { rebuild(p); render(); note("Saved "+(result.results?.length || 0)+" source edits."+(p.sourceError ? " "+p.sourceError : "")); }
+      if (preview === p) note("Saved "+(result.results?.length || 0)+" source edits."+(p.sourceError ? " "+p.sourceError : ""));
       return result;
     })();
     pendingSaves.set(p.d,job);
@@ -625,12 +733,14 @@
     const p = m.transformPoint(new DOMPoint(...v));
     return [p.x/p.w,p.y/p.w,p.z/p.w];
   }
-  function command(p, mount, id, field, value) {
+  function command(p, target, value) {
+    const {mount,handle,id,field} = target;
     const data = {};
     axes.forEach((axis,i) => { data[field === "Position" ? axis : field.toLowerCase()+axis.toUpperCase()] = value[i]; });
     // A rejected drag must still allow a later restoration command to run.
     const send = async () => {
-      const result = await window.__gosx.scene3d.dispatchCommands(mount,[{kind:2,objectId:id,data}]);
+      if (mount.__gosxScene3DHandle !== handle) return;
+      const result = await window.__gosx.scene3d.dispatchCommands(handle,[{kind:2,objectId:id,data}]);
       if (!result || result.applied === false || result.ok === false) throw new Error("Scene rejected the transform");
     };
     return p.commands = p.commands.catch(() => {}).then(send);
@@ -640,40 +750,53 @@
   }
   function poseSlot(p,mount,id,field) {
     const key = [id,field].join("\n");
-    let objects = p.poses.get(mount);
-    if (!objects) p.poses.set(mount,objects=new Map());
+    const handle = mount.__gosxScene3DHandle;
+    let objects = p.poses.get(handle);
+    if (!objects) p.poses.set(handle,objects=new Map());
     if (!objects.has(key)) {
       const obj = mount.__gosxScene3DState?.objects?.get(id);
       if (!obj) throw new Error("Scene object is no longer mounted");
-      objects.set(key,{mount,id,field,original:pose(obj,field)});
+      objects.set(key,{mount,mountId:mountIdentity(mount),handle,id,field,original:pose(obj,field)});
     }
     return objects.get(key);
   }
+  function mountIdentity(mount) {
+    if (!mountIds.has(mount)) {
+      const unique = mount.id && Array.from(document.querySelectorAll("[id]")).filter(el => el.id === mount.id).length === 1;
+      mountIds.set(mount,unique ? "id:"+mount.id : "instance:"+uniqueKey());
+    }
+    return mountIds.get(mount);
+  }
   function restorePoses(p) {
     for (const targets of p.poses.values()) for (const t of targets.values()) {
-      command(p,t.mount,t.id,t.field,t.original).catch(e => note(e.message));
+      command(p,t,t.original).catch(e => note(e.message));
+    }
+  }
+  function literalTransform(edit,priority) {
+    if (edit.field === "transform") return [edit.value,priority];
+    const tmp = document.createElement("div");
+    tmp.setAttribute("style",edit.value);
+    return [tmp.style.transform,tmp.style.getPropertyPriority("transform")];
+  }
+  function applyLiteralStyles(p) {
+    for (const [el,style] of p.literalStyles || []) restoreStyle(el,"transform",style);
+    for (const e of [...p.d.slots[p.d.active].edits,...p.local[p.d.active]]) {
+      if (!e.motion && (e.field === "style" || e.field === "transform")) {
+        const el = elements(p.entry.record.root,"[id]").find(el => el.id === e.nodeId);
+        if (!el) continue;
+        rememberLiteral(p,el);
+        restoreStyle(el,"transform",literalTransform(e,el.style.getPropertyPriority("transform")));
+      }
     }
   }
   async function applyLiteralSlot(p) {
     restorePoses(p);
-    for (const [el,style] of p.literalStyles || []) restoreStyle(el,"transform",style);
+    applyLiteralStyles(p);
     for (const e of [...p.d.slots[p.d.active].edits,...p.local[p.d.active]]) {
-      if (e.motion) continue;
-      if (e.field === "style" || e.field === "transform") {
-        const el = elements(p.entry.record.root,"[id]").find(el => el.id === e.nodeId);
-        if (!el) continue;
-        rememberLiteral(p,el);
-        if (e.field === "style") {
-          const tmp = document.createElement("div");
-          tmp.setAttribute("style",e.value);
-          el.style.setProperty("transform",tmp.style.transform,tmp.style.getPropertyPriority("transform"));
-        } else el.style.setProperty("transform",e.value,el.style.getPropertyPriority("transform"));
-        continue;
-      }
+      if (!e.mountId) continue;
       for (const mount of p.scenes.keys()) {
-        if (!mount.__gosxScene3DState?.objects?.has(e.nodeId)) continue;
-        poseSlot(p,mount,e.nodeId,e.field);
-        await command(p,mount,e.nodeId,e.field,e.value);
+        if (mountIdentity(mount) !== e.mountId || !mount.__gosxScene3DHandle || !mount.__gosxScene3DState?.objects?.has(e.nodeId)) continue;
+        command(p,poseSlot(p,mount,e.nodeId,e.field),e.value);
         break;
       }
     }
@@ -840,6 +963,7 @@
     });
     const pivotDot = document.createElement("i"); overlay.append(pivotDot);
     function redraw() {
+      if (target.mount && target.mount.__gosxScene3DHandle !== target.handle) { clearGizmo(); return; }
       const geo = space(), o = geo.project(geo.pivot);
       pivotDot.style.left = o[0]+"px"; pivotDot.style.top = o[1]+"px";
       handles.forEach((b,i) => {
@@ -880,14 +1004,15 @@
     const bindings = p.spec.bindings || [], root = p.entry.record.root;
     const mount = el.closest("[data-gosx-scene3d-backend]") || [...p.scenes.keys()].find(m => m.contains(el));
     if (mount) {
+      const handle = mount.__gosxScene3DHandle;
       await loadAsset("bootstrapControllerInputPath","bootstrap-controller-input",() => window.__gosx.host?.controllers?.pickScene);
-      if (p !== preview) return;
+      if (p !== preview || !handle || mount.__gosxScene3DHandle !== handle) return;
       const hit = pickRay(mount,e.clientX,e.clientY).hit, obj = mount.__gosxScene3DState?.objects?.get(hit?.id);
       if (!obj) throw new Error("No editable mesh at this point");
       const file = obj.sourceFile || mount.closest("[data-gosx-source-file]")?.getAttribute("data-gosx-source-file") || sceneFile || lantern.state.studio.file;
       const literal = await sourceLiteral(p,file,hit.id,"","pose");
-      if (preview !== p) return;
-      showGizmo(p,{mount,obj,id:hit.id,literal,file,bindings:bindings.filter(b => b.target === "sceneNode" && b.node === hit.id && elements(root,b.selector).includes(mount))});
+      if (preview !== p || mount.__gosxScene3DHandle !== handle) return;
+      showGizmo(p,{mount,handle,mountId:mountIdentity(mount),obj,id:hit.id,literal,file,bindings:bindings.filter(b => b.target === "sceneNode" && b.node === hit.id && elements(root,b.selector).includes(mount))});
     } else {
       let item = el, matches;
       while (item && root.contains(item)) {
@@ -913,6 +1038,7 @@
 
   function beginDrag(p,target,axis,event) {
     if (event.button !== 0 || gizmo.cancel) return;
+    if (target.mount && target.mount.__gosxScene3DHandle !== target.handle) { clearGizmo(); return; }
     event.preventDefault();
     const owner = gizmo, geo = owner.space(), field = tool, mode = destination;
     const handle = event.currentTarget, pointer = event.pointerId, el = target.el;
@@ -931,7 +1057,7 @@
     const firstVector = planeVector(first,geo.pivot,axis);
     let latest, request, chain = Promise.resolve(), ended = false, changed = false, failure, value, nextPose;
     let cancelled = false, finishing;
-    let transform, lastX = event.clientX, lastY = event.clientY;
+    let transform, deltaTransform, lastX = event.clientX, lastY = event.clientY;
     function update(e) {
       if (e.clientX === lastX && e.clientY === lastY) return;
       lastX = e.clientX; lastY = e.clientY;
@@ -954,20 +1080,22 @@
           output.set(value);
           if (originalVar) el.style.setProperty(binding.property,value+(binding.unit || ""),originalVar[1]);
         } else {
-          transform = [authored === "none" ? "" : authored,cssDelta(field,axis,delta)].filter(Boolean).join(" ");
+          deltaTransform = cssDelta(field,axis,delta);
+          transform = [authored === "none" ? "" : authored,deltaTransform].filter(Boolean).join(" ");
           el.style.setProperty("transform",transform,inline[1]);
         }
       } else {
         nextPose = initialPose.slice(); nextPose[axis] += delta;
         value = Array.isArray(initialValue) ? (initialValue.length === 4 ? quaternion(nextPose) : nextPose.slice()) : nextPose[axis];
         if (mode === "Keyframe" && output) output.set(value);
-        return command(p,target.mount,target.id,field,nextPose);
+        return command(p,poseInfo,nextPose);
       }
     }
     function flush() {
       request = null;
       const next = latest; latest = null;
-      if (next) chain = chain.then(() => preview === p && update(next)).catch(error => { failure = error; note(error.message); });
+      if (next) chain = chain.then(() => !cancelled && preview === p &&
+        (el || target.mount.__gosxScene3DHandle === target.handle) && update(next)).catch(error => { failure = error; note(error.message); });
     }
     function move(e) {
       if (e.pointerId !== pointer || ended) return;
@@ -982,8 +1110,16 @@
       try { handle.releasePointerCapture(pointer); } catch {}
     }
     function finish(cancel,e) {
-      if (cancel) cancelled = true;
+      if (cancel && !cancelled) {
+        cancelled = true;
+        if (el && changed) rollbackElement();
+      }
       return finishing ||= end(e).finally(() => { owner.cancel=null; });
+    }
+    function rollbackElement() {
+      if (output) { output.set(initialValue); sample(p,p.d.playheadMs); }
+      restoreStyle(el,"transform",inline);
+      if (originalVar) restoreStyle(el,binding.property,originalVar);
     }
     async function end(e) {
       ended = true;
@@ -991,26 +1127,25 @@
       if (!cancelled && e) { latest = {clientX:e.clientX,clientY:e.clientY}; flush(); }
       cleanup();
       await chain;
-      if (cancelled || failure || preview !== p || !changed) {
-        if (changed && !el) await command(p,target.mount,target.id,field,original);
-        if (changed && el) {
-          restoreStyle(el,"transform",inline);
-          if (originalVar) restoreStyle(el,binding.property,originalVar);
-        }
-        if (output && preview === p) { output.set(initialValue); sample(p,p.d.playheadMs); }
+      if (cancelled || failure || preview !== p || !changed || (!el && target.handle !== target.mount.__gosxScene3DHandle)) {
+        if (changed && !el) await command(p,poseInfo,original);
+        if (changed && preview === p && el && !cancelled) rollbackElement();
+        if (!el && output && preview === p) { output.set(initialValue); sample(p,p.d.playheadMs); }
         return;
       }
       if (spec && (el || mode === "Keyframe") && spec.frames?.length) {
-        if (!el) await command(p,target.mount,target.id,field,original);
+        if (!el) await command(p,poseInfo,original);
+        if (cancelled || preview !== p || (!el && target.handle !== target.mount.__gosxScene3DHandle)) return;
         keyframe(p,spec,value);
       }
       else if (el && spec && ["spring","tween"].includes(spec.kind)) stage(p,motionEdit(p,spec.id,"to",value));
       else if (el && !binding && literal) {
-        const next = literal.field === "style" ? replaceTransformLiteral(literal.expected,transform) : transform;
+        const pending = p.d.slots[p.d.active].edits.find(e => e.nodeId === el.id && e.file === literal.file && e.field === literal.field);
+        const next = literal.field === "style" ? replaceTransformLiteral(pending?.value ?? literal.expected,deltaTransform) : transform;
         stage(p,{...literal,nodeId:el.id,nodeType:el.tagName,kind:"string",value:next});
       } else if (!el && mode === "Node") {
         const expected = literal?.value[field];
-        stage(p,{file:expected ? target.file : "",nodeId:target.id,field,kind:"vector3",expected:expected || poseInfo.original,value:nextPose,
+        stage(p,{file:expected ? target.file : "",mountId:target.mountId,nodeId:target.id,field,kind:"vector3",expected:expected || poseInfo.original,value:nextPose,
           baseSha256:literal?.revision});
       } else note("Preview only — no mapped "+(el ? "motion component or CSS literal." : "keyframe signal."));
       if (owner === gizmo) owner.redraw();
@@ -1024,10 +1159,39 @@
     handle.addEventListener("lostpointercapture",cancelPointer);
     handle.setPointerCapture(pointer);
   }
-  function replaceTransformLiteral(style, transform) {
-    const declaration = /(^|;)(\s*transform\s*:\s*)([^;]*?)(\s*!important\s*|\s*)(?=;|$)/i;
-    return declaration.test(style) ? style.replace(declaration,(_,a,b,_c,d) => a+b+transform+d) :
-      style+";transform:"+transform;
+  function replaceTransformLiteral(style, delta) {
+    // CSSOM decides validity and priority. Keep token offsets to edit the source
+    // without serializing other declarations, comments, or the priority marker.
+    const tokens = /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S]|\s+|[^\s:;"'\\()[\]{}!/]+|[\s\S]/g;
+    let start = 0, depth = 0, colon = false, first, last, beforePriority, winner;
+    function declaration(end) {
+      if (first !== undefined) {
+        const probe = document.createElement("div");
+        probe.setAttribute("style",style.slice(start,end));
+        const value = probe.style.transform, priority = probe.style.getPropertyPriority("transform");
+        if (value && (priority || !winner?.priority)) {
+          winner = {start:first,end:priority ? beforePriority : last,value,priority};
+        }
+      }
+      start = end+1; colon = false; first = last = beforePriority = undefined;
+    }
+    for (const token of style.matchAll(tokens)) {
+      const part = token[0];
+      if (part.startsWith("/*") || /^\s/.test(part)) continue;
+      if (!depth && part === ";") { declaration(token.index); continue; }
+      if (!colon && part === ":") colon = true;
+      else if (colon) {
+        first ??= token.index;
+        if (!depth && part === "!") beforePriority = last;
+        last = token.index+part.length;
+      }
+      if (["(","[","{"].includes(part)) depth++;
+      if ([")","]","}"].includes(part) && depth) depth--;
+    }
+    declaration(style.length);
+    if (!winner) throw new Error("Editable transform declaration unavailable");
+    const replace = /^(none|initial|inherit|unset|revert|revert-layer)$/i.test(winner.value);
+    return style.slice(0,replace ? winner.start : winner.end)+(replace ? "" : " ")+delta+style.slice(winner.end);
   }
 
   function node(tag,text,cls) {

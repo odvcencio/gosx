@@ -49,17 +49,19 @@ func TestStudioOriginsBuilderCallersAndProgramIdentity(t *testing.T) {
 	}
 }
 
-func TestStudioOriginsBareAndStagger(t *testing.T) {
-	// Two different literals deliberately share an ID. Literal structure
-	// distinguishes the rendered owner.
-	decoy := &m.Program{ID: "literal", Version: 1, Signals: []m.SignalSpec{{ID: "bare", Kind: m.SignalSpring, Damping: 12}}}
-	p := &m.Program{ID: "literal", Version: 1, Signals: []m.SignalSpec{{ID: "bare", Kind: m.SignalSpring, Damping: 13}}}
-	origin := m.StudioOrigins(p)
-	other := m.StudioOrigins(decoy)
-	if !origin.Program.Editable || !origin.Signals["bare"].Editable || origin.Program.Line == other.Program.Line {
-		t.Fatalf("bare origins: %+v / %+v", origin, other)
+func TestStudioOriginsBareProgramIsPreviewOnlyAfterMutation(t *testing.T) {
+	p := &m.Program{ID: "literal", Version: 1, Signals: []m.SignalSpec{{ID: "bare", Kind: m.SignalSpring, Damping: 12}}}
+	decoy := &m.Program{ID: "literal", Version: 1, Signals: []m.SignalSpec{{ID: "bare", Kind: m.SignalSpring, Damping: 13}}}
+	p.Signals[0].Damping = decoy.Signals[0].Damping
+	for _, program := range []*m.Program{p, decoy} {
+		origin := m.StudioOrigins(program)
+		if origin.Program == nil || *origin.Program != (m.StudioOrigin{}) || origin.Signals["bare"] != (m.StudioOrigin{}) {
+			t.Fatalf("uncaptured program exposed source coordinates: %+v, %+v", origin.Program, origin.Signals["bare"])
+		}
 	}
+}
 
+func TestStudioOriginsStagger(t *testing.T) {
 	built := m.NewProgram("recipe")
 	clock := built.Playhead("time")
 	_, _, recipeLine, _ := runtime.Caller(0)
@@ -101,4 +103,14 @@ func TestStudioOriginsComputedValuesArePreviewOnly(t *testing.T) {
 
 func studioComputed(p *m.Program) {
 	p.Spring("computed", 1, m.SpringOptions{})
+}
+
+func TestStudioOriginsSameLineConstructorsArePreviewOnly(t *testing.T) {
+	// Evaluating both constructors on one line leaves runtime provenance ambiguous.
+	programs := []*m.Program{m.NewProgram("first"), m.NewProgram("second")}
+	for _, p := range programs {
+		if origin := m.StudioOrigins(p).Program; *origin != (m.StudioOrigin{}) {
+			t.Fatalf("same-line constructor exposed source coordinates: %+v", origin)
+		}
+	}
 }

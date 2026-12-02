@@ -11,8 +11,6 @@ import (
 
 	"reflect"
 	"testing"
-
-	"m31labs.dev/gosx/transpile"
 )
 
 func TestDevLanternTags(t *testing.T) {
@@ -49,9 +47,13 @@ func Page() gosx.Node {
 	return <div/>
 }
 `
-	initial, err := transpile.Transpile([]byte(source), transpile.Options{SourceFile: gsxPath, StudioOrigins: true})
+	t.Setenv("GOSX_STUDIO_ORIGINS", "1")
+	initial, err := compileGSX([]byte(source), gsxPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(initial, "gosx-motion-origin-") || devMappedGSX(dir, []byte(initial)) != gsxPath {
+		t.Fatalf("ordinary compile output: %s", initial)
 	}
 	if err := os.WriteFile(goPath, []byte(initial), 0600); err != nil {
 		t.Fatal(err)
@@ -78,7 +80,7 @@ func Page() gosx.Node {
 		t.Fatal(err)
 	}
 	generated, err := os.ReadFile(overlay.Replace[goPath])
-	if err != nil || !bytes.Contains(generated, []byte("Damping: 18")) || devMappedGSX(dir, generated) != gsxPath {
+	if err != nil || !bytes.Contains(generated, []byte("Damping: 18")) || !bytes.Contains(generated, []byte("gosx-motion-origin-")) || devMappedGSX(dir, generated) != gsxPath {
 		t.Fatalf("dev overlay: %v\n%s", err, generated)
 	}
 	data, err = os.ReadFile(goPath)

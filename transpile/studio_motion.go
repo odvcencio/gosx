@@ -42,7 +42,7 @@ func studioMotionPositions(src []byte, filename, generated string) string {
 			origins[key] = span{}
 			continue
 		}
-		origins[key] = span{authored.Offset(site.Expr.Pos()), authored.End(site.Expr.End())}
+		origins[key] = span{authored.Offset(site.Expr.Pos()), authored.ExprEnd(site.Expr)}
 	}
 	revision := fmt.Sprintf("%x", sha256.Sum256(src))
 	var markers []struct {
@@ -53,7 +53,7 @@ func studioMotionPositions(src []byte, filename, generated string) string {
 	seen := map[span]bool{}
 	for _, site := range lowered.Sites {
 		if origin := origins[signature(site)]; origin.end > origin.start {
-			physical := span{lowered.Offset(site.Expr.Pos()), lowered.End(site.Expr.End())}
+			physical := span{lowered.Offset(site.Expr.Pos()), lowered.ExprEnd(site.Expr)}
 			if seen[physical] {
 				continue
 			}

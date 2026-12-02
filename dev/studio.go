@@ -19,6 +19,7 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/internal/studiomotion"
 )
 
 const (
@@ -44,6 +45,8 @@ var (
 // StudioEdit describes one two-way Lantern Studio mutation against a .go or
 // .gsx source file. Only literal Vector3, float, string, and bool values are
 // mutated; binary scene files and dynamic expressions are always rejected.
+// For a node ID, optional line and column identify the start of its source
+// element or composite literal. Without coordinates, the ID must be unique.
 type StudioEdit struct {
 	File        string              `json:"file"`
 	NodeID      string              `json:"nodeId,omitempty"`
@@ -79,8 +82,11 @@ type StudioEditResult struct {
 	DurationMS float64 `json:"durationMs"`
 }
 
-type studioBatchRequest struct {
-	Edits []StudioEdit `json:"edits"`
+// StudioBatchRequest commits a group of source edits. An optional
+// idempotency key allows the caller to retry the same payload after a lost response.
+type StudioBatchRequest struct {
+	Edits          []StudioEdit `json:"edits"`
+	IdempotencyKey string       `json:"idempotencyKey,omitempty"`
 }
 
 type studioBatchResponse struct {
@@ -126,9 +132,13 @@ func (s *Server) ServeStudioCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, studioMaxRequestBytes))
+	body, err := io.ReadAll(io.LimitReader(r.Body, studioMaxRequestBytes+1))
 	if err != nil {
 		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		return
+	}
+	if len(body) > studioMaxRequestBytes {
+		http.Error(w, "studio edit payload too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	trimmed := bytes.TrimSpace(body)
@@ -137,42 +147,15 @@ func (s *Server) ServeStudioCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var batch studioBatchRequest
-	isBatch := false
-	if err := json.Unmarshal(trimmed, &batch); err == nil && len(batch.Edits) > 0 {
-		isBatch = true
-	}
-
-	start := time.Now()
+	var batch StudioBatchRequest
 	w.Header().Set("Content-Type", "application/json")
-
-	if isBatch {
-		revisions := make(map[string]string)
-		results, err := applyStudioBatch(s.Dir, batch.Edits, revisions)
-		if len(revisions) > 0 {
-			data, _ := json.Marshal(revisions)
-			w.Header().Set("X-GoSX-Studio-Revisions", string(data))
-		}
-		for _, res := range results {
-			if res.Changed {
-				s.broadcast("studio-commit", res)
-			}
-		}
-		if err != nil {
-			writeStudioHTTPError(w, err, results...)
-			return
-		}
-		resp := studioBatchResponse{
-			OK:         true,
-			Results:    results,
-			DurationMS: float64(time.Since(start).Microseconds()) / 1000.0,
-		}
-		_ = json.NewEncoder(w).Encode(resp)
+	if err := decodeStudioRequest(trimmed, &batch); err == nil && (batch.Edits != nil || batch.IdempotencyKey != "") {
+		s.serveStudioBatch(w, r, batch, body)
 		return
 	}
 
 	var single StudioEdit
-	if err := json.Unmarshal(trimmed, &single); err != nil {
+	if err := decodeStudioRequest(trimmed, &single); err != nil {
 		http.Error(w, fmt.Sprintf("invalid studio edit JSON: %v", err), http.StatusBadRequest)
 		return
 	}
@@ -184,7 +167,26 @@ func (s *Server) ServeStudioCommit(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(res)
 }
 
+func decodeStudioRequest(body []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("expected a single JSON object")
+	}
+	return nil
+}
+
 func writeStudioHTTPError(w http.ResponseWriter, err error, results ...StudioEditResult) {
+	status, response := studioHTTPError(err, results)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func studioHTTPError(err error, results []StudioEditResult) (int, map[string]any) {
 	status := http.StatusBadRequest
 	switch {
 	case errors.Is(err, ErrStudioTargetNotFound):
@@ -199,13 +201,11 @@ func writeStudioHTTPError(w http.ResponseWriter, err error, results ...StudioEdi
 			status = http.StatusInternalServerError
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
 	response := map[string]any{"ok": false, "error": err.Error()}
 	if len(results) > 0 {
 		response["results"] = results
 	}
-	_ = json.NewEncoder(w).Encode(response)
+	return status, response
 }
 
 // ApplyStudioEdit applies a literal source edit to a .go or .gsx file inside
@@ -325,40 +325,33 @@ func resolveStudioSourcePath(rootDir, file string) (absPath, relPath, ext string
 	return realCandidate, filepath.ToSlash(rel), ext, nil
 }
 
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".lantern-studio-*.tmp")
+func stageStudioFile(path string, data []byte, perm os.FileMode) (string, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".lantern-studio-*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
-	tmpName := tmp.Name()
-	cleanup := true
+	name := tmp.Name()
+	ready := false
 	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
+		if !ready {
+			_ = tmp.Close()
+			_ = os.Remove(name)
 		}
 	}()
-
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return err
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return "", err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	ready = true
+	return name, nil
 }
 
 func normalizeStudioEditValue(kind string, val any) (normalizedStudioValue, error) {
@@ -571,6 +564,7 @@ func applyGoSourceEdit(src []byte, edit StudioEdit, want normalizedStudioValue, 
 
 func findGoASTTarget(fset *token.FileSet, file *ast.File, src []byte, edit StudioEdit) (studioByteMatch, error) {
 	var candidates []studioByteMatch
+	var nodes int
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		if n == nil {
@@ -578,7 +572,17 @@ func findGoASTTarget(fset *token.FileSet, file *ast.File, src []byte, edit Studi
 		}
 		switch node := n.(type) {
 		case *ast.CompositeLit:
-			if !compositeMatchesTarget(node, edit) {
+			if !compositeHasStudioID(node, edit.NodeID) {
+				return true
+			}
+			pos := fset.PositionFor(node.Pos(), false)
+			if edit.NodeID != "" {
+				if !studioCoordinatesMatch(edit, pos.Line, pos.Column) {
+					return true
+				}
+				nodes++
+			}
+			if !studioTypeMatches(compositeTypeName(node.Type), edit.NodeType) {
 				return true
 			}
 			for _, elt := range node.Elts {
@@ -590,13 +594,13 @@ func findGoASTTarget(fset *token.FileSet, file *ast.File, src []byte, edit Studi
 				if keyName == "" || !studioFieldMatches(keyName, edit.Field) {
 					continue
 				}
-				start := fset.Position(kv.Value.Pos()).Offset
-				end := fset.Position(kv.Value.End()).Offset
+				start := fset.PositionFor(kv.Value.Pos(), false).Offset
+				end := studiomotion.PhysicalEnd(src, fset.File(kv.Value.Pos()), kv.Value)
 				if start >= 0 && end <= len(src) && start < end {
 					candidates = append(candidates, studioByteMatch{
 						start: start,
 						end:   end,
-						line:  fset.Position(kv.Value.Pos()).Line,
+						line:  fset.PositionFor(kv.Value.Pos(), false).Line,
 						expr:  kv.Value,
 						src:   src[start:end],
 					})
@@ -615,13 +619,13 @@ func findGoASTTarget(fset *token.FileSet, file *ast.File, src []byte, edit Studi
 					continue
 				}
 				rhs := node.Rhs[i]
-				start := fset.Position(rhs.Pos()).Offset
-				end := fset.Position(rhs.End()).Offset
+				start := fset.PositionFor(rhs.Pos(), false).Offset
+				end := studiomotion.PhysicalEnd(src, fset.File(rhs.Pos()), rhs)
 				if start >= 0 && end <= len(src) && start < end {
 					candidates = append(candidates, studioByteMatch{
 						start: start,
 						end:   end,
-						line:  fset.Position(rhs.Pos()).Line,
+						line:  fset.PositionFor(rhs.Pos(), false).Line,
 						expr:  rhs,
 						src:   src[start:end],
 					})
@@ -639,13 +643,13 @@ func findGoASTTarget(fset *token.FileSet, file *ast.File, src []byte, edit Studi
 					continue
 				}
 				val := node.Values[i]
-				start := fset.Position(val.Pos()).Offset
-				end := fset.Position(val.End()).Offset
+				start := fset.PositionFor(val.Pos(), false).Offset
+				end := studiomotion.PhysicalEnd(src, fset.File(val.Pos()), val)
 				if start >= 0 && end <= len(src) && start < end {
 					candidates = append(candidates, studioByteMatch{
 						start: start,
 						end:   end,
-						line:  fset.Position(val.Pos()).Line,
+						line:  fset.PositionFor(val.Pos(), false).Line,
 						expr:  val,
 						src:   src[start:end],
 					})
@@ -655,43 +659,38 @@ func findGoASTTarget(fset *token.FileSet, file *ast.File, src []byte, edit Studi
 		return true
 	})
 
+	if edit.NodeID == "" && (edit.Line != 0 || edit.Column != 0) {
+		matching := candidates[:0]
+		for _, candidate := range candidates {
+			if line, col := studiomotion.Position(src, candidate.start); studioCoordinatesMatch(edit, line, col) {
+				matching = append(matching, candidate)
+			}
+		}
+		candidates = matching
+	}
+	if nodes > 1 || len(candidates) > 1 {
+		return studioByteMatch{}, studioAmbiguousTarget(edit)
+	}
 	if len(candidates) == 0 {
 		return studioByteMatch{}, fmt.Errorf("%w: %s (nodeId=%q)", ErrStudioTargetNotFound, edit.Field, edit.NodeID)
 	}
-	return selectBestCandidate(candidates, edit.Line), nil
+	return candidates[0], nil
 }
 
-func selectBestCandidate(candidates []studioByteMatch, hintLine int) studioByteMatch {
-	if hintLine <= 0 || len(candidates) == 1 {
-		return candidates[0]
-	}
-	best := candidates[0]
-	bestDist := absInt(best.line - hintLine)
-	for _, c := range candidates[1:] {
-		d := absInt(c.line - hintLine)
-		if d < bestDist {
-			best = c
-			bestDist = d
-		}
-	}
-	return best
+func studioCoordinatesMatch(edit StudioEdit, line, column int) bool {
+	return edit.Line == 0 && edit.Column == 0 || edit.Line == line && edit.Column == column
 }
 
-func absInt(v int) int {
-	if v < 0 {
-		return -v
-	}
-	return v
+func studioAmbiguousTarget(edit StudioEdit) error {
+	return fmt.Errorf("%w: ambiguous %s target (nodeId=%q)", ErrStudioConflict, edit.Field, edit.NodeID)
 }
 
-func compositeMatchesTarget(lit *ast.CompositeLit, edit StudioEdit) bool {
-	if edit.NodeType != "" {
-		typeName := compositeTypeName(lit.Type)
-		if typeName != "" && !strings.EqualFold(typeName, edit.NodeType) {
-			return false
-		}
-	}
-	if edit.NodeID == "" {
+func studioTypeMatches(name, want string) bool {
+	return want == "" || name == "" || strings.EqualFold(name, want)
+}
+
+func compositeHasStudioID(lit *ast.CompositeLit, id string) bool {
+	if id == "" {
 		return true
 	}
 	for _, elt := range lit.Elts {
@@ -701,7 +700,7 @@ func compositeMatchesTarget(lit *ast.CompositeLit, edit StudioEdit) bool {
 		}
 		key := keyExprName(kv.Key)
 		if strings.EqualFold(key, "ID") || strings.EqualFold(key, "Name") {
-			if str, ok := extractStringLiteral(kv.Value); ok && str == edit.NodeID {
+			if str, ok := extractStringLiteral(kv.Value); ok && str == id {
 				return true
 			}
 		}
@@ -1046,31 +1045,61 @@ type gsxCandidate struct {
 func findGSXCSTTarget(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, edit StudioEdit, want normalizedStudioValue) (studioByteMatch, string, normalizedStudioValue, error) {
 	var candidates []gsxCandidate
 	var firstErr error
-
+	var nodes int
+	match := func(n *gotreesitter.Node) (*gsxCandidate, error) {
+		matchNode := func(name string) bool {
+			if edit.NodeID != "" {
+				point := n.StartPoint()
+				if !studioCoordinatesMatch(edit, int(point.Row)+1, int(point.Column)+1) {
+					return false
+				}
+				nodes++
+			}
+			return studioTypeMatches(name, edit.NodeType)
+		}
+		switch n.Type(lang) {
+		case "jsx_opening_element", "jsx_self_closing_element":
+			var attrs []*gotreesitter.Node
+			for i := 0; i < int(n.NamedChildCount()); i++ {
+				if child := n.NamedChild(i); child.Type(lang) == "jsx_attribute" {
+					attrs = append(attrs, child)
+				}
+			}
+			if !gsxElementHasStudioID(attrs, lang, src, edit.NodeID) {
+				break
+			}
+			var tag string
+			if name := n.ChildByFieldName("name", lang); name != nil {
+				tag = strings.TrimSpace(string(src[name.StartByte():name.EndByte()]))
+				tag = tag[strings.LastIndexByte(tag, '.')+1:]
+			}
+			if matchNode(tag) {
+				return matchGSXElementAttr(attrs, lang, src, edit, want)
+			}
+		case "composite_literal":
+			start, end := int(n.StartByte()), int(n.EndByte())
+			fset := token.NewFileSet()
+			expr, err := parser.ParseExprFrom(fset, "", src[start:end], parser.SkipObjectResolution)
+			lit, ok := expr.(*ast.CompositeLit)
+			if err == nil && ok && compositeHasStudioID(lit, edit.NodeID) && matchNode(compositeTypeName(lit.Type)) {
+				return matchGSXCompositeLiteral(src, start, end, fset.File(lit.Pos()), lit, edit, want)
+			}
+		}
+		return nil, nil
+	}
 	var walk func(*gotreesitter.Node)
 	walk = func(n *gotreesitter.Node) {
 		if n == nil {
 			return
 		}
-		typ := n.Type(lang)
-		switch typ {
-		case "jsx_opening_element", "jsx_self_closing_element":
-			cand, err := matchGSXElementAttr(n, lang, src, edit, want)
-			if err == nil && cand != nil {
-				candidates = append(candidates, *cand)
-			} else if err != nil && firstErr == nil {
-				firstErr = err
-			}
-		case "composite_literal":
-			start := int(n.StartByte())
-			end := int(n.EndByte())
-			if start >= 0 && end <= len(src) && start < end {
-				cand, err := matchGSXCompositeLiteral(src, start, end, edit, want)
-				if err == nil && cand != nil {
-					candidates = append(candidates, *cand)
-				} else if err != nil && firstErr == nil {
-					firstErr = err
-				}
+		candidate, err := match(n)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		if candidate != nil {
+			line, col := studiomotion.Position(src, candidate.match.start)
+			if edit.NodeID != "" || studioCoordinatesMatch(edit, line, col) {
+				candidates = append(candidates, *candidate)
 			}
 		}
 		for i := 0; i < int(n.NamedChildCount()); i++ {
@@ -1079,6 +1108,9 @@ func findGSXCSTTarget(root *gotreesitter.Node, lang *gotreesitter.Language, src 
 	}
 	walk(root)
 
+	if nodes > 1 || len(candidates) > 1 {
+		return studioByteMatch{}, "", normalizedStudioValue{}, studioAmbiguousTarget(edit)
+	}
 	if len(candidates) == 0 {
 		if firstErr != nil {
 			return studioByteMatch{}, "", normalizedStudioValue{}, firstErr
@@ -1086,67 +1118,31 @@ func findGSXCSTTarget(root *gotreesitter.Node, lang *gotreesitter.Language, src 
 		return studioByteMatch{}, "", normalizedStudioValue{}, fmt.Errorf("%w: %s (nodeId=%q)", ErrStudioTargetNotFound, edit.Field, edit.NodeID)
 	}
 
-	best := candidates[0]
-	if edit.Line > 0 && len(candidates) > 1 {
-		bestDist := absInt(best.match.line - edit.Line)
-		for _, c := range candidates[1:] {
-			d := absInt(c.match.line - edit.Line)
-			if d < bestDist {
-				best = c
-				bestDist = d
-			}
-		}
-	}
-	return best.match, best.replacement, best.oldVal, nil
+	candidate := candidates[0]
+	return candidate.match, candidate.replacement, candidate.oldVal, nil
 }
 
-func matchGSXElementAttr(elem *gotreesitter.Node, lang *gotreesitter.Language, src []byte, edit StudioEdit, want normalizedStudioValue) (*gsxCandidate, error) {
-	if edit.NodeType != "" {
-		nameNode := elem.ChildByFieldName("name", lang)
-		if nameNode != nil {
-			tag := strings.TrimSpace(string(src[nameNode.StartByte():nameNode.EndByte()]))
-			if dot := strings.LastIndexByte(tag, '.'); dot >= 0 {
-				tag = tag[dot+1:]
-			}
-			if !strings.EqualFold(tag, edit.NodeType) {
-				return nil, nil
+func gsxElementHasStudioID(attrs []*gotreesitter.Node, lang *gotreesitter.Language, src []byte, id string) bool {
+	if id == "" {
+		return true
+	}
+	for _, attr := range attrs {
+		name := attr.ChildByFieldName("name", lang)
+		value := attr.ChildByFieldName("value", lang)
+		if name == nil || value == nil {
+			continue
+		}
+		attrName := string(src[name.StartByte():name.EndByte()])
+		if strings.EqualFold(attrName, "id") || strings.EqualFold(attrName, "name") {
+			if literal, ok := extractGSXAttrString(src, lang, value); ok && literal == id {
+				return true
 			}
 		}
 	}
+	return false
+}
 
-	var attrs []*gotreesitter.Node
-	for i := 0; i < int(elem.NamedChildCount()); i++ {
-		ch := elem.NamedChild(i)
-		if ch != nil && ch.Type(lang) == "jsx_attribute" {
-			attrs = append(attrs, ch)
-		}
-	}
-	if len(attrs) == 0 {
-		return nil, nil
-	}
-
-	if edit.NodeID != "" {
-		matchedID := false
-		for _, attr := range attrs {
-			nameNode := attr.ChildByFieldName("name", lang)
-			valNode := attr.ChildByFieldName("value", lang)
-			if nameNode == nil || valNode == nil {
-				continue
-			}
-			attrName := strings.TrimSpace(string(src[nameNode.StartByte():nameNode.EndByte()]))
-			if !strings.EqualFold(attrName, "id") && !strings.EqualFold(attrName, "name") {
-				continue
-			}
-			if strVal, ok := extractGSXAttrString(src, lang, valNode); ok && strVal == edit.NodeID {
-				matchedID = true
-				break
-			}
-		}
-		if !matchedID {
-			return nil, nil
-		}
-	}
-
+func matchGSXElementAttr(attrs []*gotreesitter.Node, lang *gotreesitter.Language, src []byte, edit StudioEdit, want normalizedStudioValue) (*gsxCandidate, error) {
 	for _, attr := range attrs {
 		nameNode := attr.ChildByFieldName("name", lang)
 		if nameNode == nil {
@@ -1225,7 +1221,7 @@ func matchGSXElementAttr(elem *gotreesitter.Node, lang *gotreesitter.Language, s
 				return nil, fmt.Errorf("%w: %s expression is not a Go literal (%v)", ErrStudioNonLiteral, attrName, err)
 			}
 			exprStart := start + 1 + trimLeft + fset.Position(expr.Pos()).Offset
-			exprEnd := start + 1 + trimLeft + fset.Position(expr.End()).Offset
+			exprEnd := start + 1 + trimLeft + studiomotion.PhysicalEnd(innerTrimmed, fset.File(expr.Pos()), expr)
 			if exprStart < 0 || exprEnd > len(src) || exprStart >= exprEnd {
 				return nil, fmt.Errorf("%w: invalid expression bounds for %s", ErrStudioNonLiteral, attrName)
 			}
@@ -1272,17 +1268,7 @@ func extractGSXAttrString(src []byte, lang *gotreesitter.Language, valNode *gotr
 	return "", false
 }
 
-func matchGSXCompositeLiteral(src []byte, start, end int, edit StudioEdit, want normalizedStudioValue) (*gsxCandidate, error) {
-	compBytes := src[start:end]
-	fset := token.NewFileSet()
-	expr, err := parser.ParseExprFrom(fset, "", compBytes, 0)
-	if err != nil {
-		return nil, nil
-	}
-	lit, ok := expr.(*ast.CompositeLit)
-	if !ok || !compositeMatchesTarget(lit, edit) {
-		return nil, nil
-	}
+func matchGSXCompositeLiteral(src []byte, start, end int, file *token.File, lit *ast.CompositeLit, edit StudioEdit, want normalizedStudioValue) (*gsxCandidate, error) {
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
@@ -1292,8 +1278,8 @@ func matchGSXCompositeLiteral(src []byte, start, end int, edit StudioEdit, want 
 		if keyName == "" || !studioFieldMatches(keyName, edit.Field) {
 			continue
 		}
-		vStart := start + fset.Position(kv.Value.Pos()).Offset
-		vEnd := start + fset.Position(kv.Value.End()).Offset
+		vStart := start + file.Offset(kv.Value.Pos())
+		vEnd := start + studiomotion.PhysicalEnd(src[start:end], file, kv.Value)
 		if vStart < 0 || vEnd > len(src) || vStart >= vEnd {
 			continue
 		}

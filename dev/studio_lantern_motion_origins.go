@@ -2,12 +2,14 @@ package dev
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"net/http"
 	"os"
+	"strconv"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/internal/studiomotion"
@@ -35,6 +37,14 @@ func (s *Server) serveMotionOrigins(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if id := q.Get("node"); id != "" {
 		edit := StudioEdit{File: q.Get("file"), NodeID: id, NodeType: q.Get("tag"), Field: q.Get("field")}
+		if q.Has("line") || q.Has("column") {
+			edit.Line, _ = strconv.Atoi(q.Get("line"))
+			edit.Column, _ = strconv.Atoi(q.Get("column"))
+			if edit.Line < 1 || edit.Column < 1 {
+				http.Error(w, "gizmo requires exact source coordinates", http.StatusUnprocessableEntity)
+				return
+			}
+		}
 		values, err := studioGizmoLiterals(ext, src, edit)
 		if err != nil {
 			writeStudioHTTPError(w, err)
@@ -95,22 +105,28 @@ func (s *Server) serveMotionOrigins(w http.ResponseWriter, r *http.Request) {
 			}
 			var v any
 			switch field.kind {
-			case "frames":
+			case "frames", "trackFrames":
 				if lit := studiomotion.Literal(field.expr); lit != nil {
-					v, err = readMotionFrames(source, lit)
-					// The ordered slice gives At its semantic default. A field
-					// edit must still distinguish an omitted At from literal zero.
-					for i, expr := range lit.Elts {
-						if frame := studiomotion.Literal(expr); frame != nil && studiomotion.Key(frame, "At") == nil {
-							loc.Fields[fmt.Sprintf("frames[%d].at", i)] = map[string]bool{"missing": true}
+					track := field.kind == "trackFrames"
+					v, err = readMotionFrames(source, lit, track)
+					// The frame array includes the semantic default time. An
+					// indexed edit also needs to know when its field is absent.
+					if err == nil {
+						for i, expr := range lit.Elts {
+							for fieldName := range frameFields {
+								key, err := frameMotionField(expr, fieldName, track)
+								if err == nil && (key.expr == nil || key.nullable && extractMotionNil(key.expr)) {
+									loc.Fields[fmt.Sprintf("frames[%d].%s", i, fieldName)] = map[string]bool{"missing": true}
+								}
+							}
 						}
 					}
 				}
 			case "grid":
 				v, err = readMotionValue(source, field.expr, "value")
 			case "seconds", "milliseconds":
-				if _, n, _, ok := durationValue(source, field.expr, field.kind); ok {
-					v = n
+				if _, n, _, ok := durationValue(source, field.expr); ok {
+					v = float64(n) / float64(studioDurationScale(field.kind))
 				}
 			default:
 				v, err = readMotionValue(source, field.expr, field.kind)
@@ -168,6 +184,8 @@ func studioGizmoLiterals(ext string, src []byte, edit StudioEdit) (any, error) {
 			edit.Field = field
 			if value, err := read(edit, normalizedStudioValue{kind: "vector3"}); err == nil {
 				fields[field] = value.v3
+			} else if errors.Is(err, ErrStudioConflict) {
+				return nil, err
 			}
 		}
 		return fields, nil

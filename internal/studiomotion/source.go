@@ -107,21 +107,19 @@ func project(src []byte) ([]byte, []int, error) {
 	var emit, markup func(*ts.Node)
 	markup = func(n *ts.Node) {
 		switch n.Type(lang) {
-		case "jsx_expression_container", "jsx_attribute_expression":
+		case "jsx_expression_container":
+			if expr := n.ChildByFieldName("expression", lang); expr != nil {
+				emit(expr)
+				insert(expr.EndByte(), ",")
+			}
+			return
+		case "jsx_attribute_expression":
+			// The external scanner returns the entire attribute expression as
+			// one token. Parse its Go body to locate the expression.
 			from, to := n.StartByte()+1, n.EndByte()-1
-			if from <= to && len(bytes.TrimSpace(src[from:to])) != 0 {
-				at := from
-				for i := 0; i < int(n.NamedChildCount()); i++ {
-					child := n.NamedChild(i)
-					if child.StartByte() < from || child.EndByte() > to {
-						continue
-					}
-					copySource(at, child.StartByte())
-					emit(child)
-					at = child.EndByte()
-				}
-				copySource(at, to)
-				insert(to, ",")
+			if start, end, ok := attributeExpressionSpan(src[from:to]); ok {
+				copySource(from+uint32(start), from+uint32(end))
+				insert(from+uint32(end), ",")
 			}
 			return
 		}
@@ -169,6 +167,25 @@ func project(src []byte) ([]byte, []int, error) {
 	return out, offsets, nil
 }
 
+func attributeExpressionSpan(src []byte) (start, end int, ok bool) {
+	// A declaration allows the expression to have a trailing semicolon.
+	const prefix = "package p\nvar _ = "
+	input := append([]byte(prefix), src...)
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "", input, parser.SkipObjectResolution)
+	if err != nil || len(parsed.Decls) != 1 {
+		return 0, 0, false
+	}
+	decl := parsed.Decls[0].(*ast.GenDecl)
+	spec := decl.Specs[0].(*ast.ValueSpec)
+	if len(spec.Values) != 1 {
+		return 0, 0, false
+	}
+	expr := spec.Values[0]
+	file := fset.File(expr.Pos())
+	return file.Offset(expr.Pos()) - len(prefix), PhysicalEnd(input, file, expr) - len(prefix), true
+}
+
 func (s *Source) Offset(p token.Pos) int {
 	offset := s.Positions.Offset(p)
 	if s.offsets != nil {
@@ -182,6 +199,35 @@ func (s *Source) End(p token.Pos) int {
 		return s.offsets[s.Positions.Offset(p)-1] + 1
 	}
 	return s.Offset(p)
+}
+
+// PhysicalEnd returns an expression's exclusive end in the bytes parsed by
+// file. go/scanner removes carriage returns from raw string literal values.
+func PhysicalEnd(src []byte, file *token.File, expr ast.Expr) int {
+	return expressionEnd(src, expr, file.Offset, file.Offset)
+}
+
+func (s *Source) ExprEnd(expr ast.Expr) int {
+	return expressionEnd(s.Bytes, expr, s.Offset, s.End)
+}
+
+func expressionEnd(src []byte, expr ast.Expr, offset, end func(token.Pos) int) int {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		start := offset(e.Pos())
+		if e.Kind == token.STRING && src[start] == '`' {
+			if close := bytes.IndexByte(src[start+1:], '`'); close >= 0 {
+				return start + close + 2
+			}
+		}
+	case *ast.UnaryExpr:
+		return expressionEnd(src, e.X, offset, end)
+	case *ast.BinaryExpr:
+		return expressionEnd(src, e.Y, offset, end)
+	case *ast.KeyValueExpr:
+		return expressionEnd(src, e.Value, offset, end)
+	}
+	return end(expr.End())
 }
 
 func Position(src []byte, offset int) (line, column int) {
@@ -389,5 +435,5 @@ func (s *Source) index() {
 }
 
 func (s *Source) String(expr ast.Expr) string {
-	return string(s.Bytes[s.Offset(expr.Pos()):s.End(expr.End())])
+	return string(s.Bytes[s.Offset(expr.Pos()):s.ExprEnd(expr)])
 }

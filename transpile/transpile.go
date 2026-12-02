@@ -31,7 +31,7 @@ type Options struct {
 	SourceFile string
 	Debug      bool
 
-	// StudioOrigins emits exact source spans for a Lantern-tagged app build.
+	// StudioOrigins emits exact source spans for a temporary Lantern dev overlay.
 	StudioOrigins bool
 
 	// strictProjection is used by the package checker to emit only declarations

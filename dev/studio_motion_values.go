@@ -2,10 +2,13 @@ package dev
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -75,39 +78,82 @@ func numberValue(value any, integral bool) (float64, error) {
 	return n, nil
 }
 
-func durationValue(s *studiomotion.Source, expr ast.Expr, kind string) (ast.Expr, float64, float64, bool) {
-	ratio := float64(1e9)
+func studioDurationScale(kind string) int64 {
 	if kind == "milliseconds" {
-		ratio = 1e6
+		return 1e6
 	}
-	if n, ok := motionNumber(expr); ok && math.Trunc(n) == n {
-		return expr, n / ratio, ratio, true
+	return 1e9
+}
+
+func durationValue(s *studiomotion.Source, expr ast.Expr) (coefficient ast.Expr, nanos, scale int64, ok bool) {
+	expr = unwrapMotionExpr(expr)
+	if n, ok := durationConstant(expr); ok {
+		return expr, n, 1, true
 	}
 	unit := expr
-	var coefficient ast.Expr
 	if b, ok := expr.(*ast.BinaryExpr); ok && b.Op == token.MUL {
 		coefficient, unit = b.X, b.Y
-		if _, ok := motionNumber(coefficient); !ok {
+		if _, ok := durationConstant(coefficient); !ok {
 			coefficient, unit = b.Y, b.X
 		}
 	}
-	sel, ok := unit.(*ast.SelectorExpr)
+	sel, ok := unwrapMotionExpr(unit).(*ast.SelectorExpr)
 	if !ok || !s.IsPackage(sel.X, "time") {
 		return nil, 0, 0, false
 	}
-	nanos := map[string]float64{"Nanosecond": 1, "Microsecond": 1e3, "Millisecond": 1e6, "Second": 1e9, "Minute": 60e9, "Hour": 3600e9}[sel.Sel.Name]
-	if nanos == 0 {
+	scale = map[string]int64{"Nanosecond": 1, "Microsecond": 1e3, "Millisecond": 1e6, "Second": 1e9, "Minute": 60e9, "Hour": 3600e9}[sel.Sel.Name]
+	if scale == 0 {
 		return nil, 0, 0, false
 	}
-	n := float64(1)
+	n := int64(1)
 	if coefficient != nil {
-		var ok bool
-		n, ok = motionNumber(coefficient)
-		if !ok {
+		if n, ok = durationConstant(coefficient); !ok {
 			return nil, 0, 0, false
 		}
 	}
-	return coefficient, n * nanos / ratio, ratio / nanos, true
+	product := constant.BinaryOp(constant.MakeInt64(n), token.MUL, constant.MakeInt64(scale))
+	nanos, ok = constant.Int64Val(product)
+	return coefficient, nanos, scale, ok
+}
+
+func durationConstant(expr ast.Expr) (int64, bool) {
+	expr = unwrapMotionExpr(expr)
+	op := token.ADD
+	if unary, ok := expr.(*ast.UnaryExpr); ok && (unary.Op == token.ADD || unary.Op == token.SUB) {
+		expr, op = unwrapMotionExpr(unary.X), unary.Op
+	}
+	if literal, ok := expr.(*ast.BasicLit); ok && (literal.Kind == token.INT || literal.Kind == token.FLOAT) {
+		value := constant.MakeFromLiteral(literal.Value, literal.Kind, 0)
+		return constant.Int64Val(constant.ToInt(constant.UnaryOp(op, value, 0)))
+	}
+	return 0, false
+}
+
+func durationNanoseconds(kind string, value any) (int64, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return 0, ErrStudioNonLiteral
+	}
+	text := string(encoded)
+	approx, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsNaN(approx) || math.IsInf(approx, 0) {
+		return 0, ErrStudioNonLiteral
+	}
+	if approx == 0 {
+		mantissa := strings.SplitN(strings.ToLower(text), "e", 2)[0]
+		if !strings.ContainsAny(mantissa, "123456789") {
+			return 0, nil
+		}
+		return 0, ErrStudioNonLiteral
+	}
+	nanos, ok := new(big.Rat).SetString(text)
+	if ok {
+		nanos.Mul(nanos, new(big.Rat).SetInt64(studioDurationScale(kind)))
+		if nanos.IsInt() && nanos.Num().IsInt64() {
+			return nanos.Num().Int64(), nil
+		}
+	}
+	return 0, fmt.Errorf("%w: %s duration must fit in int64 nanoseconds", ErrStudioNonLiteral, kind)
 }
 
 func unwrapMotionExpr(expr ast.Expr) ast.Expr {
@@ -127,30 +173,27 @@ func setMotionValue(s *studiomotion.Source, expr ast.Expr, kind string, expected
 	}
 	switch kind {
 	case "milliseconds", "seconds":
-		coefficient, old, scale, ok := durationValue(s, expr, kind)
+		coefficient, old, unit, ok := durationValue(s, expr)
 		if !ok {
 			return nil, ErrStudioNonLiteral
 		}
-		if !motionEqual(old, expected) {
+		if !motionEqual(float64(old)/float64(studioDurationScale(kind)), expected) {
 			return nil, ErrStudioConflict
 		}
-		n, err := numberValue(want, false)
-		if err != nil || n == old {
+		nanos, err := durationNanoseconds(kind, want)
+		if err != nil || nanos == old {
 			return nil, err
 		}
-		if coefficient == nil && integralDuration(n*scale) {
+		if nanos%unit != 0 {
+			return motionToken(s, expr, strconv.FormatInt(nanos, 10))
+		}
+		text := strconv.FormatInt(nanos/unit, 10)
+		if coefficient == nil {
 			pos := s.Offset(expr.Pos())
-			return []studioPatch{{pos, pos, formatStudioFloat(math.Round(n*scale)) + " * "}}, nil
+			return []studioPatch{{start: pos, end: pos, text: text + " * "}}, nil
 		}
-		if coefficient != nil && integralDuration(n*scale) {
-			return motionToken(s, coefficient, formatStudioFloat(math.Round(n*scale)))
-		}
-		text, err := formatMotionValue(s, kind, want)
-		if err != nil {
-			return nil, err
-		}
-		return motionToken(s, expr, text)
-	case "frames":
+		return motionToken(s, unwrapMotionExpr(coefficient), text)
+	case "frames", "trackFrames":
 		frames, ok := studioJSON(want).([]any)
 		if !ok {
 			return nil, ErrStudioNonLiteral
@@ -159,9 +202,11 @@ func setMotionValue(s *studiomotion.Source, expr ast.Expr, kind string, expected
 		if lit == nil {
 			return nil, ErrStudioNonLiteral
 		}
-		return spliceMotionFrames(s, expr, StudioEdit{Expected: expected, Value: frames, DeleteCount: len(lit.Elts)})
-	case "ease":
-		return setMotionEase(s, expr, expected, want)
+		return spliceMotionFrames(s, expr, kind == "trackFrames", StudioEdit{Expected: expected, Value: frames, DeleteCount: len(lit.Elts)})
+	case "ease", "trackEase":
+		return setMotionEase(s, expr, kind, expected, want)
+	case "trackValue", "trackTangent":
+		return setTrackValue(s, expr, kind, expected, want)
 	case "labels", "durationLabels":
 		return setMotionLabels(s, expr, kind, expected, want)
 	case "scenes", "grid", "value", "inTangent", "outTangent":
@@ -191,10 +236,6 @@ func setMotionValue(s *studiomotion.Source, expr ast.Expr, kind string, expected
 		}
 	}
 	return motionToken(s, expr, text)
-}
-
-func integralDuration(n float64) bool {
-	return math.Abs(n) < math.Exp2(63) && math.Abs(n-math.Round(n)) <= 1e-7
 }
 
 func enumLiteral(s *studiomotion.Source, expr ast.Expr, enum studioEnum) int {
@@ -228,7 +269,7 @@ func setMotionEnum(s *studiomotion.Source, expr ast.Expr, enum studioEnum, expec
 	if s.MotionName(expr) != "" {
 		if sel, ok := expr.(*ast.SelectorExpr); ok {
 			start := s.Offset(sel.Sel.Pos())
-			return []studioPatch{{start, s.End(sel.Sel.End()), enum.names[next]}}, nil
+			return []studioPatch{{start: start, end: s.ExprEnd(sel.Sel), text: enum.names[next]}}, nil
 		}
 	}
 	text := strconv.Itoa(next)
@@ -242,6 +283,9 @@ func motionElements(s *studiomotion.Source, expr ast.Expr) []ast.Expr {
 	switch e := expr.(type) {
 	case *ast.CompositeLit:
 		if _, ok := e.Type.(*ast.ArrayType); ok {
+			if e.Elts == nil {
+				return []ast.Expr{}
+			}
 			return e.Elts
 		}
 		if sel, ok := e.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Vector3" && s.IsPackage(sel.X, "m31labs.dev/gosx/scene") {
@@ -330,9 +374,9 @@ func setMotionLabels(s *studiomotion.Source, expr ast.Expr, kind string, expecte
 	return patches, nil
 }
 
-func setMotionEase(s *studiomotion.Source, expr ast.Expr, expected, want any) ([]studioPatch, error) {
+func setMotionEase(s *studiomotion.Source, expr ast.Expr, kind string, expected, want any) ([]studioPatch, error) {
 	lit := studiomotion.Literal(expr)
-	old, err := readMotionValue(s, expr, "ease")
+	old, err := readMotionValue(s, expr, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +391,7 @@ func setMotionEase(s *studiomotion.Source, expr ast.Expr, expected, want any) ([
 	if !ok {
 		return nil, ErrStudioNonLiteral
 	}
-	if _, err := formatMotionValue(s, "ease", next); err != nil {
+	if _, err := formatMotionValue(s, kind, next); err != nil {
 		return nil, err
 	}
 	var patches []studioPatch
@@ -356,10 +400,15 @@ func setMotionEase(s *studiomotion.Source, expr ast.Expr, expected, want any) ([
 		if motionEqual(cur[name], next[name]) {
 			continue
 		}
-		if next[name] == nil {
-			return nil, ErrStudioNonLiteral
-		}
 		node := studiomotion.Key(lit, key)
+		if key == "Args" && next[name] == nil {
+			p, err := motionToken(s, node, "nil")
+			if err != nil {
+				return nil, err
+			}
+			patches = append(patches, p...)
+			continue
+		}
 		kind := "easeKind"
 		if key == "Args" {
 			kind = "args"
@@ -369,11 +418,11 @@ func setMotionEase(s *studiomotion.Source, expr ast.Expr, expected, want any) ([
 			var text string
 			text, err = formatMotionValue(s, kind, next[name])
 			if err == nil {
-				p, err = insertMotionField(s, lit, key, text)
+				p, err = insertMotionField(s, lit, studioFieldInsertion{key: key, value: text})
 			}
 		} else {
 			if kind == "args" {
-				p, err = setMotionElements(s, node, kind, cur[name], next[name])
+				p, err = setMotionEaseArgs(s, node, cur[name], next[name])
 			} else {
 				p, err = setMotionValue(s, node, kind, cur[name], next[name])
 			}
@@ -384,6 +433,29 @@ func setMotionEase(s *studiomotion.Source, expr ast.Expr, expected, want any) ([
 		patches = append(patches, p...)
 	}
 	return patches, nil
+}
+
+func setMotionEaseArgs(s *studiomotion.Source, expr ast.Expr, expected, want any) ([]studioPatch, error) {
+	expr = unwrapMotionExpr(expr)
+	old, _ := motionItems(expected)
+	next, _ := motionItems(want)
+	if len(old) == len(next) && !extractMotionNil(expr) {
+		return setMotionElements(s, expr, "args", expected, want)
+	}
+	if !extractMotionNil(expr) {
+		lit := studiomotion.Literal(expr)
+		if lit == nil {
+			return nil, ErrStudioNonLiteral
+		}
+		if typ, ok := lit.Type.(*ast.ArrayType); !ok || typ.Len != nil {
+			return nil, ErrStudioNonLiteral
+		}
+	}
+	text, err := formatMotionValue(s, "args", want)
+	if err != nil {
+		return nil, err
+	}
+	return motionToken(s, expr, text)
 }
 
 func readMotionValue(s *studiomotion.Source, expr ast.Expr, kind string) (any, error) {
@@ -408,7 +480,13 @@ func readMotionValue(s *studiomotion.Source, expr ast.Expr, kind string) (any, e
 		if str, ok := extractStringLiteral(expr); ok {
 			return str, nil
 		}
-	case "ease":
+	case "trackValue", "trackTangent":
+		_, parts, err := trackValueParts(s, expr)
+		if err != nil {
+			return nil, err
+		}
+		return readTrackValue(parts)
+	case "ease", "trackEase":
 		if lit := studiomotion.Literal(expr); lit != nil {
 			out := map[string]any{"kind": float64(0)}
 			if node := studiomotion.Key(lit, "Kind"); node != nil {
@@ -418,7 +496,7 @@ func readMotionValue(s *studiomotion.Source, expr ast.Expr, kind string) (any, e
 				}
 				out["kind"] = v
 			}
-			if node := studiomotion.Key(lit, "Args"); node != nil {
+			if node := studiomotion.Key(lit, "Args"); node != nil && !extractMotionNil(node) {
 				v, err := readMotionValue(s, node, "args")
 				if err != nil {
 					return nil, err
@@ -465,18 +543,13 @@ func formatMotionValue(s *studiomotion.Source, kind string, value any) (string, 
 			return strconv.Quote(str), nil
 		}
 	case "seconds", "milliseconds":
-		n, err := numberValue(value, false)
+		nanos, err := durationNanoseconds(kind, value)
 		if err != nil {
 			return "", err
 		}
-		scale := float64(1e9)
-		if kind == "milliseconds" {
-			scale = 1e6
-		}
-		if integralDuration(n * scale) {
-			return formatStudioFloat(math.Round(n * scale)), nil
-		}
-	case "ease":
+		return strconv.FormatInt(nanos, 10), nil
+	case "ease", "trackEase":
+		isTrackEase := kind == "trackEase"
 		data, ok := studioJSON(value).(map[string]any)
 		if !ok || len(data) > 2 {
 			return "", ErrStudioNonLiteral
@@ -485,7 +558,11 @@ func formatMotionValue(s *studiomotion.Source, kind string, value any) (string, 
 		if err != nil {
 			return "", err
 		}
-		text := "&" + s.Motion + ".MotionEase{Kind: " + kind
+		typeName := "MotionEase"
+		if isTrackEase {
+			typeName = "Ease"
+		}
+		text := "&" + s.Motion + "." + typeName + "{Kind: " + kind
 		if args, ok := data["args"]; ok {
 			items, err := formatMotionValue(s, "args", args)
 			if err != nil {
@@ -535,7 +612,7 @@ func formatMotionValue(s *studiomotion.Source, kind string, value any) (string, 
 		if !ok {
 			return "", ErrStudioNonLiteral
 		}
-		frames, err := formatMotionFrames(s, items)
+		frames, err := formatMotionFrames(s, items, false, 0)
 		if err != nil {
 			return "", err
 		}
@@ -544,7 +621,7 @@ func formatMotionValue(s *studiomotion.Source, kind string, value any) (string, 
 	return "", fmt.Errorf("%w: unsupported %s value", ErrStudioNonLiteral, kind)
 }
 
-func formatMotionFrames(s *studiomotion.Source, items []any) ([]string, error) {
+func formatMotionFrames(s *studiomotion.Source, items []any, track bool, arity int) ([]string, error) {
 	out := make([]string, len(items))
 	for i, item := range items {
 		data, ok := item.(map[string]any)
@@ -554,11 +631,26 @@ func formatMotionFrames(s *studiomotion.Source, items []any) ([]string, error) {
 		fields := make([]string, 0, len(data))
 		for _, name := range []string{"at", "value", "ease", "inTangent", "outTangent"} {
 			if value, ok := data[name]; ok {
-				text, err := formatMotionValue(s, fieldKind(name), value)
+				key, kind := frameFields[name], fieldKind(name)
+				var text string
+				var err error
+				switch {
+				case track && name == "value":
+					text, err = formatTrackValue(s, "trackValue", arity, value)
+				case track && (name == "inTangent" || name == "outTangent"):
+					text, err = formatTrackValue(s, "trackTangent", arity, value)
+				case track && name == "ease":
+					text, err = formatMotionValue(s, "trackEase", value)
+				default:
+					if track && name == "at" {
+						key = "T"
+					}
+					text, err = formatMotionValue(s, kind, value)
+				}
 				if err != nil {
 					return nil, err
 				}
-				fields = append(fields, frameFields[name]+": "+text)
+				fields = append(fields, key+": "+text)
 			}
 		}
 		if len(fields) != len(data) {
@@ -569,7 +661,12 @@ func formatMotionFrames(s *studiomotion.Source, items []any) ([]string, error) {
 	return out, nil
 }
 
-func readMotionFrames(s *studiomotion.Source, lit *ast.CompositeLit) ([]any, error) {
+func extractMotionNil(expr ast.Expr) bool {
+	id, ok := unwrapMotionExpr(expr).(*ast.Ident)
+	return ok && id.Obj == nil && id.Name == "nil"
+}
+
+func readMotionFrames(s *studiomotion.Source, lit *ast.CompositeLit, track bool) ([]any, error) {
 	out := make([]any, len(lit.Elts))
 	for i, elt := range lit.Elts {
 		frame := studiomotion.Literal(elt)
@@ -577,12 +674,15 @@ func readMotionFrames(s *studiomotion.Source, lit *ast.CompositeLit) ([]any, err
 			return nil, ErrStudioNonLiteral
 		}
 		data := make(map[string]any)
-		for name, key := range frameFields {
-			node := studiomotion.Key(frame, key)
-			if node == nil {
+		for name := range frameFields {
+			field, err := frameMotionField(frame, name, track)
+			if err != nil {
+				return nil, err
+			}
+			if field.expr == nil || field.nullable && extractMotionNil(field.expr) {
 				continue
 			}
-			v, err := readMotionValue(s, node, fieldKind(name))
+			v, err := readMotionValue(s, field.expr, field.kind)
 			if err != nil {
 				return nil, err
 			}
@@ -592,14 +692,17 @@ func readMotionFrames(s *studiomotion.Source, lit *ast.CompositeLit) ([]any, err
 			data["at"] = float64(0)
 		}
 		if data["value"] == nil {
-			return nil, ErrStudioNonLiteral
+			if !track {
+				return nil, ErrStudioNonLiteral
+			}
+			data["value"] = float64(0)
 		}
 		out[i] = data
 	}
 	return out, nil
 }
 
-func spliceMotionFrames(s *studiomotion.Source, expr ast.Expr, edit StudioEdit) ([]studioPatch, error) {
+func spliceMotionFrames(s *studiomotion.Source, expr ast.Expr, track bool, edit StudioEdit) ([]studioPatch, error) {
 	lit := studiomotion.Literal(expr)
 	if lit == nil {
 		return nil, ErrStudioNonLiteral
@@ -609,7 +712,7 @@ func spliceMotionFrames(s *studiomotion.Source, expr ast.Expr, edit StudioEdit) 
 	if index < 0 || index > size || count < 0 || count > size-index {
 		return nil, ErrStudioTargetNotFound
 	}
-	old, err := readMotionFrames(s, lit)
+	old, err := readMotionFrames(s, lit, track)
 	if err != nil {
 		return nil, err
 	}
@@ -623,7 +726,16 @@ func spliceMotionFrames(s *studiomotion.Source, expr ast.Expr, edit StudioEdit) 
 	if motionEqual(old[index:index+count], items) {
 		return nil, nil
 	}
-	frames, err := formatMotionFrames(s, items)
+	var arity int
+	if track {
+		if total := size - count + len(items); total < 2 || total > 4096 {
+			return nil, ErrStudioNonLiteral
+		}
+		if arity, err = trackFrameArity(s, expr); err != nil {
+			return nil, err
+		}
+	}
+	frames, err := formatMotionFrames(s, items, track, arity)
 	if err != nil {
 		return nil, err
 	}
@@ -637,10 +749,10 @@ func spliceMotionFrames(s *studiomotion.Source, expr ast.Expr, edit StudioEdit) 
 		if bytes.ContainsRune(s.Bytes[start:end], '\n') {
 			insert = sep + insert + ","
 		}
-		return []studioPatch{{start, start, insert}}, nil
+		return []studioPatch{{start: start, end: start, text: insert}}, nil
 	}
 	frameStart := func(i int) int { return s.Offset(lit.Elts[i].Pos()) }
-	frameEnd := func(i int) int { return s.End(lit.Elts[i].End()) }
+	frameEnd := func(i int) int { return s.ExprEnd(lit.Elts[i]) }
 	if index+count < size {
 		previous := start
 		if index > 0 {
@@ -695,5 +807,5 @@ func spliceMotionFrames(s *studiomotion.Source, expr ast.Expr, edit StudioEdit) 
 	if motionComments(s, start, end) {
 		return nil, fmt.Errorf("%w: ambiguous frame comments", ErrStudioNonLiteral)
 	}
-	return []studioPatch{{start, end, insert}}, nil
+	return []studioPatch{{start: start, end: end, text: insert}}, nil
 }
