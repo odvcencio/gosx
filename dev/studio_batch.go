@@ -82,6 +82,10 @@ func studioSHA(src []byte) string {
 // ApplyStudioBatch preflights all source edits before committing any file.
 // If a write fails, the returned results acknowledge the earlier commits.
 func ApplyStudioBatch(rootDir string, edits []StudioEdit) ([]StudioEditResult, error) {
+	return applyStudioBatch(rootDir, edits, nil)
+}
+
+func applyStudioBatch(rootDir string, edits []StudioEdit, revisions map[string]string) ([]StudioEditResult, error) {
 	start := time.Now()
 	if len(edits) == 0 {
 		return nil, errors.New("dev studio: at least one edit is required")
@@ -128,6 +132,9 @@ func ApplyStudioBatch(rootDir string, edits []StudioEdit) ([]StudioEditResult, e
 			if err := writeFileAtomic(file.path, file.updated, file.mode); err != nil {
 				return committed, fmt.Errorf("dev studio: write %s: %w", file.rel, err)
 			}
+		}
+		if revisions != nil {
+			revisions[file.rel] = studioSHA(file.updated)
 		}
 		for _, i := range file.indices {
 			results[i].DurationMS = float64(time.Since(start).Microseconds()) / 1000

@@ -147,7 +147,12 @@ func (s *Server) ServeStudioCommit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	if isBatch {
-		results, err := ApplyStudioBatch(s.Dir, batch.Edits)
+		revisions := make(map[string]string)
+		results, err := applyStudioBatch(s.Dir, batch.Edits, revisions)
+		if len(revisions) > 0 {
+			data, _ := json.Marshal(revisions)
+			w.Header().Set("X-GoSX-Studio-Revisions", string(data))
+		}
 		for _, res := range results {
 			if res.Changed {
 				s.broadcast("studio-commit", res)
