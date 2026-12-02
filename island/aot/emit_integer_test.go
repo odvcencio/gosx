@@ -304,3 +304,24 @@ func TestEmitExpressionBytesDeterministic(t *testing.T) {
 		t.Fatalf("nondeterministic expressions: %v", err)
 	}
 }
+
+func TestEmitIntegerDivModZeroParity(t *testing.T) {
+	for _, op := range []program.OpCode{program.OpDiv, program.OpMod} {
+		u, root := integerUnit(t, op, 42, 0)
+		got := executeScalars(t, []Unit{u}, []program.ExprID{root}, 2)[0]
+		ref := vm.NewVM(u.Program, nil).Eval(root)
+		if got.Status != 0 || got.Low != 0 || ref.Int64() != 0 {
+			t.Fatalf("op=%v div/mod by zero mismatch: wasm=%+v vm=%v", op, got, ref.Int64())
+		}
+	}
+	uDiv, rootDiv := integerUnit(t, program.OpDiv, -42, 5)
+	gotDiv := executeScalars(t, []Unit{uDiv}, []program.ExprID{rootDiv}, 2)[0]
+	if gotDiv.Status != 0 || int32(gotDiv.Low) != -8 {
+		t.Fatalf("integer div (-42/5) got %+v", gotDiv)
+	}
+	uMod, rootMod := integerUnit(t, program.OpMod, -42, 5)
+	gotMod := executeScalars(t, []Unit{uMod}, []program.ExprID{rootMod}, 2)[0]
+	if gotMod.Status != 0 || int32(gotMod.Low) != -2 {
+		t.Fatalf("integer mod (-42%%5) got %+v", gotMod)
+	}
+}

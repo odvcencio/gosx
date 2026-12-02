@@ -168,3 +168,94 @@ component Page(props: PageProps) {
 		t.Fatalf("unexpected strict layout+page output:\n%s", body)
 	}
 }
+
+type explicitZeroPageProps struct {
+	SiteName string
+	Count    int
+	Enabled  bool
+	Subtitle string
+	explicit map[string]bool
+}
+
+func (p explicitZeroPageProps) ExplicitFields() map[string]bool {
+	return p.explicit
+}
+
+func TestLayoutLoadExplicitZeroWinsAndLeafPropsDoNotLeakToOuterLayout(t *testing.T) {
+	root := t.TempDir()
+	layoutFile := filepath.Join(root, "layout.gsx")
+	pageFile := filepath.Join(root, "sub", "page.gsx")
+	if err := os.MkdirAll(filepath.Dir(pageFile), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(layoutFile, []byte(`package app
+func Layout() Node {
+	return <div data-outer-site={data.SiteName} data-outer-count={data.Count} data-outer-enabled={data.Enabled} data-outer-leak={data.LeafOnly}><Slot /></div>
+}
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pageFile, []byte(`package sub
+func Page() Node {
+	return <section data-page-site={data.SiteName} data-page-count={data.Count} data-page-enabled={data.Enabled} data-page-subtitle={data.Subtitle} data-leaf-only={data.LeafOnly} />
+}
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := NewFileModuleRegistry()
+	if err := reg.Register(FileModuleFor(layoutFile, FileModuleOptions{
+		Load: func(ctx *RouteContext, _ FilePage) (any, error) {
+			return map[string]any{"SiteName": "GoSX", "Count": 42, "Enabled": true, "Subtitle": "DefaultSub"}, nil
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(FileModuleFor(pageFile, FileModuleOptions{
+		Load: func(ctx *RouteContext, _ FilePage) (any, error) {
+			return map[string]any{"Count": 0, "Enabled": false, "Subtitle": "", "LeafOnly": "secret"}, nil
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	router := NewRouter()
+	if err := router.AddDir(root, FileRoutesOptions{Modules: reg}); err != nil {
+		t.Fatalf("AddDir: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/sub", nil)
+	rec := httptest.NewRecorder()
+	router.Build().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	// Outer layout must keep Count=42, Enabled=true, and empty LeafOnly (no leaf leak backward).
+	for _, want := range []string{
+		`data-outer-site="GoSX"`,
+		`data-outer-count="42"`,
+		`data-outer-enabled="true"`,
+		`data-page-site="GoSX"`,
+		`data-page-count="0"`,
+		`data-page-enabled="false"`,
+		`data-page-subtitle=""`,
+		`data-leaf-only="secret"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in body:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `data-outer-leak="secret"`) {
+		t.Fatalf("leaf page props leaked backward into outer layout:\n%s", body)
+	}
+
+	// Verify struct-level explicit zero preservation via ExplicitFields.
+	merged := forwardStrictStructProps(
+		map[string]any{"SiteName": "GoSX", "Count": 42, "Enabled": true, "Subtitle": "DefaultSub"},
+		explicitZeroPageProps{Count: 0, Enabled: false, Subtitle: "", explicit: map[string]bool{"Count": true, "Enabled": true, "Subtitle": true}},
+	).(explicitZeroPageProps)
+	if merged.SiteName != "GoSX" || merged.Count != 0 || merged.Enabled || merged.Subtitle != "" {
+		t.Fatalf("explicit zero struct fields lost during forwarding: %+v", merged)
+	}
+}

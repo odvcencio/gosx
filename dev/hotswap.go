@@ -167,13 +167,19 @@ func (s *Server) emitCSS(paths []string) {
 		}
 		relPaths = append(relPaths, rel)
 	}
-	s.markBuilt()
+	s.mu.RLock()
+	hasErr := s.lastError != ""
+	s.mu.RUnlock()
+	if !hasErr {
+		s.markBuilt()
+	}
 	now := time.Now()
 	s.logf("css changed (%s), hot-swapping stylesheets", strings.Join(relPaths, ", "))
 	s.broadcast("css", map[string]any{
-		"paths": relPaths,
-		"ts":    now.UnixMilli(),
-		"time":  now.Format(time.RFC3339Nano),
+		"paths":         relPaths,
+		"ts":            now.UnixMilli(),
+		"preserveError": hasErr,
+		"time":          now.Format(time.RFC3339Nano),
 	})
 }
 

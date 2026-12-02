@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/andybalholm/brotli"
+	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/island/program"
 )
 
@@ -170,6 +171,7 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	b.WriteString("function _idx(c,i){if(c==null)return undefined;if(Array.isArray(c)||typeof c==='string')return c[i|0];return c[i];}\n")
 	b.WriteString("function _rng(a,b){const r=[];for(let i=a|0;i<(b|0);i++)r.push(i);return r;}\n")
 	b.WriteString("function _fmt(f,...a){let i=0;return String(f).replace(/%[sdvfv]/g,()=>i<a.length?String(a[i++]):'');}\n")
+	b.WriteString("function _url(v){const raw=String(v);const n=raw.replace(/[\\u0000-\\u001f\\u007f]/g,'').trim();const c=n.indexOf(':');if(c>=0&&!/[/?#]/.test(n.slice(0,c))){const p=n.slice(0,c).toLowerCase();if(p!=='http'&&p!=='https'&&p!=='mailto'&&p!=='tel')return'#';}return raw;}\n")
 	b.WriteString("function _ev(e,k){if(!e)return '';const t=e.target;switch(k){case 'value':return t&&'value'in t?String(t.value):'';case 'checked':return !!(t&&t.checked);case 'key':return e.key||'';default:return t&&k in t?t[k]:'';}}\n")
 
 	b.WriteString("export function mount(root,props={},opts={}){\n")
@@ -357,7 +359,8 @@ func emitESMNodeCase(b *strings.Builder, p *program.Program, n program.Node) {
 			attrName := jsJSON(a.Name)
 			switch a.Kind {
 			case program.AttrStatic:
-				fmt.Fprintf(b, "el.setAttribute(%s,%s);\n", attrName, jsJSON(a.Value))
+				val := htmlattr.FilterURL(a.Name, a.Value)
+				fmt.Fprintf(b, "el.setAttribute(%s,%s);\n", attrName, jsJSON(val))
 			case program.AttrBool:
 				fmt.Fprintf(b, "el.setAttribute(%s,'');\n", attrName)
 			case program.AttrExpr:
@@ -366,6 +369,8 @@ func emitESMNodeCase(b *strings.Builder, p *program.Program, n program.Node) {
 					b.WriteString("const sv=av==null?'':String(av);el.value=sv;el.setAttribute('value',sv);")
 				} else if isBooleanHTMLAttr(a.Name) {
 					fmt.Fprintf(b, "if(av)el.setAttribute(%s,'');else el.removeAttribute(%s);", attrName, attrName)
+				} else if htmlattr.IsURLAttr(a.Name) {
+					fmt.Fprintf(b, "if(av===false||av==null)el.removeAttribute(%s);else el.setAttribute(%s,_url(av));", attrName, attrName)
 				} else {
 					fmt.Fprintf(b, "if(av===false||av==null)el.removeAttribute(%s);else el.setAttribute(%s,String(av));", attrName, attrName)
 				}

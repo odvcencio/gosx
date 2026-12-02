@@ -26,11 +26,17 @@ type oracleCacheEntry struct {
 	sourceHash [32]byte
 	dirStamp   string
 	session    *typeoracle.Session
+	failed     bool
 }
 
 var (
-	oracleCacheMu sync.Mutex
-	oracleCache   = make(map[string]oracleCacheEntry)
+	oracleCacheMu    sync.Mutex
+	oracleCache      = make(map[string]oracleCacheEntry)
+	stdlibFailUntil  = make(map[string]time.Time)
+	stdlibImportWait = 400 * time.Millisecond
+	stdlibImportFn   = func(path string) (*types.Package, error) {
+		return importer.Default().Import(path)
+	}
 )
 
 func loadOracleSession(path string, source []byte) *typeoracle.Session {
@@ -58,6 +64,9 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 	oracleCacheMu.Lock()
 	if cached, ok := oracleCache[abs]; ok && cached.sourceHash == sum && cached.dirStamp == stamp {
 		oracleCacheMu.Unlock()
+		if cached.failed {
+			return nil
+		}
 		return cached.session
 	}
 	oracleCacheMu.Unlock()
@@ -66,6 +75,9 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 	defer cancel()
 	sess, err := typeoracle.LoadFileWithOptions(ctx, abs, typeoracle.Options{GOWORK: "off"})
 	if err != nil {
+		oracleCacheMu.Lock()
+		oracleCache[abs] = oracleCacheEntry{sourceHash: sum, dirStamp: stamp, failed: true}
+		oracleCacheMu.Unlock()
 		return nil
 	}
 	// Only cache if buffer matches disk so subsequent saves re-load cleanly.
@@ -263,20 +275,59 @@ func findImportedPackage(sess *typeoracle.Session, importPath string) *types.Pac
 		}
 	}
 	if !strings.Contains(strings.Split(importPath, "/")[0], ".") {
+		now := time.Now()
 		oracleCacheMu.Lock()
 		cached, ok := stdlibPkgCache[importPath]
+		failUntil := stdlibFailUntil[importPath]
 		oracleCacheMu.Unlock()
 		if ok {
 			return cached
 		}
-		if pkg, err := importer.Default().Import(importPath); err == nil && pkg != nil {
-			oracleCacheMu.Lock()
-			stdlibPkgCache[importPath] = pkg
-			oracleCacheMu.Unlock()
+		if now.Before(failUntil) {
+			return nil
+		}
+		if pkg := importStdlibBounded(importPath); pkg != nil {
 			return pkg
 		}
 	}
 	return nil
+}
+
+func importStdlibBounded(importPath string) *types.Package {
+	type res struct {
+		pkg *types.Package
+		err error
+	}
+	oracleCacheMu.Lock()
+	fn := stdlibImportFn
+	wait := stdlibImportWait
+	oracleCacheMu.Unlock()
+	ch := make(chan res, 1)
+	go func() {
+		p, err := fn(importPath)
+		ch <- res{pkg: p, err: err}
+	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case out := <-ch:
+		if out.err == nil && out.pkg != nil {
+			oracleCacheMu.Lock()
+			stdlibPkgCache[importPath] = out.pkg
+			delete(stdlibFailUntil, importPath)
+			oracleCacheMu.Unlock()
+			return out.pkg
+		}
+		oracleCacheMu.Lock()
+		stdlibFailUntil[importPath] = time.Now().Add(30 * time.Second)
+		oracleCacheMu.Unlock()
+		return nil
+	case <-timer.C:
+		oracleCacheMu.Lock()
+		stdlibFailUntil[importPath] = time.Now().Add(30 * time.Second)
+		oracleCacheMu.Unlock()
+		return nil
+	}
 }
 
 func findDeclLineCol(source, name string) (int, int) {

@@ -243,3 +243,36 @@ func Counter() gosx.Node {
 		t.Fatalf("server markup change restarts = %d, want 1", restarts)
 	}
 }
+
+func TestCSSSaveWhileBuildErroredPreservesOverlayAndLastError(t *testing.T) {
+	dir := t.TempDir()
+	buildDir := t.TempDir()
+	cssPath := filepath.Join(dir, "public", "app.css")
+	if err := os.MkdirAll(filepath.Dir(cssPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cssPath, []byte("body{color:#111;}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Server{Dir: dir, BuildDir: buildDir}
+	s.ReportBuildError("build", os.ErrInvalid)
+
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	conn := dialDevTestWS(t, ts)
+	_ = readWSFrameWithEvent(t, conn, "connected")
+
+	s.emitChange([]string{cssPath})
+	cssFrame := readWSFrameWithEvent(t, conn, "css")
+	cssData, _ := cssFrame["data"].(map[string]any)
+	if preserve, _ := cssData["preserveError"].(bool); !preserve {
+		t.Fatalf("expected preserveError=true on css event while build errored, got %+v", cssData)
+	}
+	s.mu.RLock()
+	stillErrored := s.lastError != "" && len(s.lastDiagnostics) > 0
+	s.mu.RUnlock()
+	if !stillErrored {
+		t.Fatal("CSS-only save cleared pending build/startup error while server was still errored")
+	}
+}

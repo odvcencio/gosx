@@ -32,7 +32,9 @@ function createHydrationEnv(elementsById, opts = {}) {
   const hydrates = [];
   const ioObservers = [];
   const idleCallbacks = [];
+  const cancelledIdles = [];
   const timers = [];
+  const cancelledTimers = [];
   const nodesList = Object.values(elementsById);
 
   const features = Object.create(null);
@@ -68,6 +70,7 @@ function createHydrationEnv(elementsById, opts = {}) {
     },
     fetch: async (url) => {
       fetches.push(String(url));
+      if (opts.onFetch) opts.onFetch(String(url));
       if (String(url).endsWith(".wasm")) {
         return {
           ok: true,
@@ -128,10 +131,13 @@ function createHydrationEnv(elementsById, opts = {}) {
     Uint8Array,
     ArrayBuffer,
     setTimeout(fn, ms) {
-      timers.push({ fn, ms });
+      timers.push({ fn, ms, cleared: false });
       return timers.length;
     },
-    clearTimeout() {},
+    clearTimeout(id) {
+      cancelledTimers.push(id);
+      if (timers[id - 1]) timers[id - 1].cleared = true;
+    },
   };
 
   if (opts.hasIntersectionObserver !== false) {
@@ -161,7 +167,11 @@ function createHydrationEnv(elementsById, opts = {}) {
       idleCallbacks.push(cb);
       return idleCallbacks.length;
     };
+    sandbox.cancelIdleCallback = (id) => {
+      cancelledIdles.push(id);
+    };
     win.requestIdleCallback = sandbox.requestIdleCallback;
+    win.cancelIdleCallback = sandbox.cancelIdleCallback;
   }
 
   sandbox.globalThis = sandbox;
@@ -183,12 +193,15 @@ function createHydrationEnv(elementsById, opts = {}) {
   });
   return {
     hydration: win.__gosx.host.hydration,
+    islands: win.__gosx.host.islands,
     win,
     fetches,
     hydrates,
     ioObservers,
     idleCallbacks,
+    cancelledIdles,
     timers,
+    cancelledTimers,
   };
 }
 
@@ -304,4 +317,57 @@ test("visible falls back immediately when IntersectionObserver is unavailable, i
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(env.hydrates.length, 2);
   assert.equal(env.hydrates[1].id, "idle-fb");
+});
+
+test("disposeIsland cancels pending IntersectionObserver, requestIdleCallback, and setTimeout, and disconnected roots abort async hydration", async () => {
+  const visEl = makeElement("vis-cancel");
+  const idleEl = makeElement("idle-cancel");
+  const detachedEl = makeElement("detached-wasm");
+  detachedEl.isConnected = true;
+
+  const env1 = createHydrationEnv({ "vis-cancel": visEl, "idle-cancel": idleEl, "detached-wasm": detachedEl });
+  await env1.hydration.hydrateAll({
+    islands: [
+      { id: "vis-cancel", component: "VisCancel", programRef: "/gosx/islands/v.gxi", programFormat: "bin", hydrate: "visible" },
+      { id: "idle-cancel", component: "IdleCancel", programRef: "/gosx/islands/i.gxi", programFormat: "bin", hydrate: "idle" },
+    ],
+  });
+  assert.equal(env1.ioObservers.length, 1);
+  assert.equal(env1.idleCallbacks.length, 1);
+
+  env1.islands.dispose("vis-cancel");
+  env1.islands.dispose("idle-cancel");
+  assert.equal(env1.ioObservers[0].disconnected, true);
+  assert.equal(env1.cancelledIdles.length, 1);
+
+  // Even if an already-scheduled callback runs afterward, disposed/disconnected targets must not hydrate.
+  visEl.isConnected = false;
+  env1.ioObservers[0].trigger(true);
+  env1.idleCallbacks[0]();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(env1.hydrates.length, 0);
+
+  // Detached root check after async fetch resolves.
+  const detachEnv = createHydrationEnv({ "detached-wasm": detachedEl }, {
+    onFetch: () => { detachedEl.isConnected = false; },
+  });
+  await detachEnv.hydration.hydrateAll({
+    islands: [
+      { id: "detached-wasm", component: "Detached", programRef: "/gosx/islands/d.gxi", programFormat: "bin" },
+    ],
+  });
+  assert.equal(detachEnv.fetches.length, 1);
+  assert.equal(detachEnv.hydrates.length, 0);
+  // Detach synchronously if needed during load; verify timer fallback cancel too:
+  const timerEl = makeElement("timer-cancel");
+  const env2 = createHydrationEnv({ "timer-cancel": timerEl }, { hasIntersectionObserver: false, hasRequestIdleCallback: false });
+  await env2.hydration.hydrateAll({
+    islands: [{ id: "timer-cancel", component: "TimerCancel", programRef: "/gosx/islands/t.gxi", programFormat: "bin", hydrate: "idle" }],
+  });
+  assert.equal(env2.timers.length, 1);
+  env2.islands.dispose("timer-cancel");
+  assert.equal(env2.cancelledTimers.length, 1);
+  env2.timers[0].fn();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(env2.hydrates.length, 0);
 });

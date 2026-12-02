@@ -256,8 +256,12 @@ func renderFileLayout(file string, ctx *RouteContext, content gosx.Node, page Fi
 	}
 	var layoutOwn any
 	var preloaded bool
+	var parentProps any
 	if ctx != nil && ctx.layoutData != nil {
 		layoutOwn, preloaded = ctx.layoutData[file]
+	}
+	if ctx != nil && ctx.layoutParentProps != nil {
+		parentProps = ctx.layoutParentProps[file]
 	}
 	if !preloaded && module.Load != nil {
 		loaded, err := module.Load(ctx, page)
@@ -270,24 +274,21 @@ func renderFileLayout(file string, ctx *RouteContext, content gosx.Node, page Fi
 				ctx.layoutData = make(map[string]any)
 			}
 			ctx.layoutData[file] = loaded
-			ctx.Data = mergeRouteLoadData(ctx.Data, loaded)
 		}
 	}
-	var parentProps any
-	if ctx != nil {
-		if ctx.entryProps != nil {
-			parentProps = ctx.entryProps
-		} else if len(ctx.parentData) > 0 {
-			parentProps = ctx.parentData
-		} else {
-			parentProps = ctx.Data
-		}
+	layoutCtx := ctx
+	if ctx != nil && (ctx.layoutParentProps != nil || preloaded) {
+		clone := *ctx
+		clone.parentData = routeDataToMap(parentProps)
+		clone.Data = mergeRouteLoadData(parentProps, layoutOwn)
+		clone.entryProps = nil
+		layoutCtx = &clone
 	}
 	entryProps := forwardStrictStructProps(parentProps, layoutOwn)
 	return renderFileNode(file, fileRenderOptions{
 		ComponentReplacements: slotComponentReplacements(slotHTML, opts),
 		HTMLPlaceholders:      htmlSlotPlaceholders(opts),
-		EvalEnv:               filePageRenderEnv(ctx, page, module),
+		EvalEnv:               filePageRenderEnv(layoutCtx, page, module),
 		EntryProps:            entryProps,
 		EntryChildren:         content,
 		RequireReplacement:    true,

@@ -135,6 +135,8 @@ type transpiler struct {
 	// to resolve a same-file <Each of> or spread source's element/struct
 	// type by walking structFieldTypes from the right root.
 	currentPropsType  string
+	funcReturnTypes   map[string]string
+	localVarTypes     map[string]string
 	islandSliceTypes  map[string]map[string]string
 	currentSliceTypes map[string]string
 	// verbatimTextDepth counts nesting inside a <pre> or <textarea> element.
@@ -186,6 +188,12 @@ func (t *transpiler) emit(n *gotreesitter.Node) string {
 		return t.emitImportDeclaration(n)
 	case "gosx_component_declaration":
 		return t.emitStrictComponent(n)
+	case "function_declaration", "method_declaration":
+		prevLocals := t.localVarTypes
+		t.localVarTypes = t.collectFuncScopeTypes(n)
+		out := t.emitDefault(n)
+		t.localVarTypes = prevLocals
+		return out
 	case "jsx_element":
 		return t.emitGSXElement(n)
 	case "jsx_raw_text_element":
@@ -207,6 +215,7 @@ func (t *transpiler) emitSourceFile(n *gotreesitter.Node) string {
 	t.collectImports(n)
 	t.collectStructFields(n)
 	t.collectComponentProps(n)
+	t.collectFunctionReturns(n)
 	t.resolveGoSXQualifier()
 	if t.strictProjection {
 		return t.emitStrictSourceFile(n)
@@ -907,13 +916,16 @@ func (t *transpiler) emitStrictComponent(n *gotreesitter.Node) string {
 
 	prevPropsType := t.currentPropsType
 	prevSliceTypes := t.currentSliceTypes
+	prevLocals := t.localVarTypes
 	t.currentPropsType = t.propsTypes[t.text(nameNode)]
 	t.currentSliceTypes = t.islandSliceTypes[t.text(nameNode)]
+	t.localVarTypes = t.collectStrictComponentScopeTypes(n, bodyNode)
 	t.strict++
 	body := t.emitDefault(bodyNode)
 	t.strict--
 	t.currentPropsType = prevPropsType
 	t.currentSliceTypes = prevSliceTypes
+	t.localVarTypes = prevLocals
 	return "func " + t.text(nameNode) + "(" + params + ") " + t.gosxRef("Node") + " " + body
 }
 
@@ -1006,6 +1018,11 @@ func (t *transpiler) emitDefault(n *gotreesitter.Node) string {
 			b.WriteString(t.emitTernaryContainer(child))
 		} else if cond, rhs, ok := t.jsxShortCircuitParts(child); ok {
 			b.WriteString(t.emitShortCircuitNode(cond, rhs))
+		} else if childType == "function_declaration" || childType == "method_declaration" {
+			prevLocals := t.localVarTypes
+			t.localVarTypes = t.collectFuncScopeTypes(child)
+			b.WriteString(t.emitDefault(child))
+			t.localVarTypes = prevLocals
 		} else {
 			b.WriteString(t.emitDefault(child))
 		}
@@ -1559,15 +1576,270 @@ func (t *transpiler) inferTernaryBranchGoType(n *gotreesitter.Node) string {
 		return "int"
 	case "float_literal":
 		return "float64"
-	case "gsx_ternary_expression":
-		ct := t.inferTernaryBranchGoType(t.childByField(n, "consequence"))
-		at := t.inferTernaryBranchGoType(t.childByField(n, "alternative"))
-		if ct != "" && ct == at {
-			return ct
+	case "rune_literal":
+		return "rune"
+	case "identifier":
+		name := strings.TrimSpace(t.text(n))
+		if t.localVarTypes != nil && t.localVarTypes[name] != "" {
+			return t.localVarTypes[name]
 		}
-		return "any"
+		if name == "props" && t.currentPropsType != "" {
+			return t.currentPropsType
+		}
+	case "selector_expression":
+		opNode := t.childByField(n, "operand")
+		fieldNode := t.childByField(n, "field")
+		if opNode != nil && fieldNode != nil {
+			opType := strings.TrimPrefix(strings.TrimSpace(t.inferTernaryBranchGoType(opNode)), "*")
+			fieldName := strings.TrimSpace(t.text(fieldNode))
+			if opType != "" && t.structFieldTypes != nil {
+				if fields := t.structFieldTypes[opType]; fields != nil && fields[fieldName] != "" {
+					return fields[fieldName]
+				}
+			}
+		}
+	case "index_expression":
+		opNode := t.childByField(n, "operand")
+		if opNode != nil {
+			if elem := elementTypeOfGoType(t.inferTernaryBranchGoType(opNode)); elem != "" {
+				return elem
+			}
+		}
+	case "call_expression":
+		fnNode := t.childByField(n, "function")
+		if fnNode != nil {
+			if ret := t.inferCallReturnType(strings.TrimSpace(t.text(fnNode))); ret != "" {
+				return ret
+			}
+		}
+	case "unary_expression":
+		op := t.childByField(n, "operator")
+		operand := t.childByField(n, "operand")
+		if op != nil && strings.TrimSpace(t.text(op)) == "!" {
+			return "bool"
+		}
+		return t.inferTernaryBranchGoType(operand)
+	case "binary_expression":
+		opNode := t.childByField(n, "operator")
+		if opNode != nil {
+			switch strings.TrimSpace(t.text(opNode)) {
+			case "==", "!=", "<", "<=", ">", ">=", "&&", "||":
+				return "bool"
+			case "+", "-", "*", "/", "%":
+				return t.unifyTernaryGoTypes(t.childByField(n, "left"), t.childByField(n, "right"))
+			}
+		}
+	case "gsx_ternary_expression":
+		return t.unifyTernaryGoTypes(t.childByField(n, "consequence"), t.childByField(n, "alternative"))
 	}
 	return ""
+}
+
+func (t *transpiler) unifyTernaryGoTypes(cons, alt *gotreesitter.Node) string {
+	ct := t.inferTernaryBranchGoType(cons)
+	at := t.inferTernaryBranchGoType(alt)
+	if ct != "" && ct == at {
+		return ct
+	}
+	cu := t.unwrapParens(cons)
+	au := t.unwrapParens(alt)
+	if cu != nil && isUntypedTernaryLiteralType(t.nodeType(cu)) && at != "" && literalCompatibleWithGoType(t.nodeType(cu), at) {
+		return at
+	}
+	if au != nil && isUntypedTernaryLiteralType(t.nodeType(au)) && ct != "" && literalCompatibleWithGoType(t.nodeType(au), ct) {
+		return ct
+	}
+	return "any"
+}
+
+func isUntypedTernaryLiteralType(nodeType string) bool {
+	switch nodeType {
+	case "int_literal", "float_literal", "interpreted_string_literal", "raw_string_literal", "true", "false", "rune_literal":
+		return true
+	}
+	return false
+}
+
+func literalCompatibleWithGoType(litType, goType string) bool {
+	goType = strings.TrimSpace(goType)
+	switch litType {
+	case "interpreted_string_literal", "raw_string_literal":
+		return goType == "string"
+	case "true", "false":
+		return goType == "bool"
+	case "int_literal":
+		switch goType {
+		case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte", "rune", "float32", "float64":
+			return true
+		}
+	case "float_literal":
+		return goType == "float64" || goType == "float32"
+	case "rune_literal":
+		return goType == "rune" || goType == "int32" || goType == "int"
+	}
+	return false
+}
+
+func elementTypeOfGoType(goType string) string {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(goType), "*"))
+	if strings.HasPrefix(s, "[]") {
+		return strings.TrimSpace(s[2:])
+	}
+	if strings.HasPrefix(s, "[") {
+		if idx := strings.IndexByte(s, ']'); idx >= 0 {
+			return strings.TrimSpace(s[idx+1:])
+		}
+	}
+	if strings.HasPrefix(s, "map[") {
+		depth := 0
+		for i := 3; i < len(s); i++ {
+			switch s[i] {
+			case '[':
+				depth++
+			case ']':
+				depth--
+				if depth == 0 {
+					return strings.TrimSpace(s[i+1:])
+				}
+			}
+		}
+	}
+	if s == "string" {
+		return "byte"
+	}
+	return ""
+}
+
+func (t *transpiler) inferCallReturnType(fnName string) string {
+	switch fnName {
+	case "len", "cap", "int":
+		return "int"
+	case "int64":
+		return "int64"
+	case "float64":
+		return "float64"
+	case "bool":
+		return "bool"
+	case "string", "fmt.Sprintf", "fmt.Sprint", "strconv.Itoa", "strconv.FormatInt", "strconv.FormatFloat", "strconv.FormatBool",
+		"strings.TrimSpace", "strings.ToUpper", "strings.ToLower", "strings.Join", "strings.ReplaceAll":
+		return "string"
+	}
+	if t.funcReturnTypes != nil {
+		if ret := t.funcReturnTypes[fnName]; ret != "" {
+			return ret
+		}
+	}
+	return ""
+}
+
+func (t *transpiler) collectFunctionReturns(n *gotreesitter.Node) {
+	if t.funcReturnTypes == nil {
+		t.funcReturnTypes = make(map[string]string)
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		decl := n.NamedChild(i)
+		if t.nodeType(decl) != "function_declaration" {
+			continue
+		}
+		nameNode := t.childByField(decl, "name")
+		resNode := t.childByField(decl, "result")
+		if nameNode == nil || resNode == nil {
+			continue
+		}
+		ret := strings.TrimSpace(t.text(resNode))
+		if ret != "" && !strings.HasPrefix(ret, "(") {
+			t.funcReturnTypes[strings.TrimSpace(t.text(nameNode))] = ret
+		}
+	}
+}
+
+func (t *transpiler) collectStrictComponentScopeTypes(compNode, bodyNode *gotreesitter.Node) map[string]string {
+	out := make(map[string]string)
+	if paramsNode := t.childByField(compNode, "parameters"); paramsNode != nil {
+		for i := 0; i < int(paramsNode.NamedChildCount()); i++ {
+			param := paramsNode.NamedChild(i)
+			if t.nodeType(param) != "gosx_component_parameter" {
+				continue
+			}
+			pName := t.childByField(param, "name")
+			pType := t.childByField(param, "type")
+			if pName != nil && pType != nil {
+				out[strings.TrimSpace(t.text(pName))] = strings.TrimSpace(t.text(pType))
+			}
+		}
+	}
+	t.collectBlockVarTypes(bodyNode, out)
+	return out
+}
+
+func (t *transpiler) collectFuncScopeTypes(fnNode *gotreesitter.Node) map[string]string {
+	out := make(map[string]string)
+	if paramsNode := t.childByField(fnNode, "parameters"); paramsNode != nil {
+		for i := 0; i < int(paramsNode.NamedChildCount()); i++ {
+			param := paramsNode.NamedChild(i)
+			if t.nodeType(param) != "parameter_declaration" {
+				continue
+			}
+			typeNode := t.childByField(param, "type")
+			if typeNode == nil {
+				continue
+			}
+			typeText := strings.TrimSpace(t.text(typeNode))
+			for j := 0; j < int(param.NamedChildCount()); j++ {
+				ch := param.NamedChild(j)
+				if ch != typeNode && t.nodeType(ch) == "identifier" {
+					out[strings.TrimSpace(t.text(ch))] = typeText
+				}
+			}
+		}
+	}
+	if bodyNode := t.childByField(fnNode, "body"); bodyNode != nil {
+		t.collectBlockVarTypes(bodyNode, out)
+	}
+	return out
+}
+
+func (t *transpiler) collectBlockVarTypes(root *gotreesitter.Node, out map[string]string) {
+	if root == nil {
+		return
+	}
+	prev := t.localVarTypes
+	t.localVarTypes = out
+	defer func() { t.localVarTypes = prev }()
+	var walk func(*gotreesitter.Node)
+	walk = func(n *gotreesitter.Node) {
+		if n == nil {
+			return
+		}
+		switch t.nodeType(n) {
+		case "var_spec":
+			nameNode := t.childByField(n, "name")
+			typeNode := t.childByField(n, "type")
+			if nameNode != nil && typeNode != nil {
+				out[strings.TrimSpace(t.text(nameNode))] = strings.TrimSpace(t.text(typeNode))
+			}
+		case "short_var_declaration":
+			left := t.childByField(n, "left")
+			right := t.childByField(n, "right")
+			if left != nil && right != nil && left.NamedChildCount() == 1 && right.NamedChildCount() == 1 {
+				lhs := left.NamedChild(0)
+				rhs := t.unwrapParens(right.NamedChild(0))
+				if t.nodeType(lhs) == "identifier" && rhs != nil {
+					if t.nodeType(rhs) == "composite_literal" {
+						if typNode := t.childByField(rhs, "type"); typNode != nil {
+							out[strings.TrimSpace(t.text(lhs))] = strings.TrimSpace(t.text(typNode))
+						}
+					} else if typ := t.inferTernaryBranchGoType(rhs); typ != "" && typ != "any" {
+						out[strings.TrimSpace(t.text(lhs))] = typ
+					}
+				}
+			}
+		}
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(root)
 }
 
 func (t *transpiler) emitTernaryValue(n *gotreesitter.Node) string {
@@ -1578,12 +1850,7 @@ func (t *transpiler) emitTernaryValue(n *gotreesitter.Node) string {
 		return fmt.Sprintf("func() %s { if %s { return %s }; return %s }()",
 			t.gosxRef("Node"), t.emitGoExpr(cond), t.emitNodeBranch(cons), t.emitNodeBranch(alt))
 	}
-	retType := "any"
-	ct := t.inferTernaryBranchGoType(cons)
-	at := t.inferTernaryBranchGoType(alt)
-	if ct != "" && ct == at {
-		retType = ct
-	}
+	retType := t.unifyTernaryGoTypes(cons, alt)
 	return fmt.Sprintf("func() %s { if %s { return %s }; return %s }()",
 		retType, t.emitGoExpr(cond), t.emitGoExpr(cons), t.emitGoExpr(alt))
 }
@@ -1667,6 +1934,8 @@ func (t *transpiler) emitReparsedAttrExpr(inner string) string {
 		strictNames:       t.strictNames,
 		slotNames:         t.slotNames,
 		currentPropsType:  t.currentPropsType,
+		funcReturnTypes:   t.funcReturnTypes,
+		localVarTypes:     t.localVarTypes,
 		islandSliceTypes:  t.islandSliceTypes,
 		currentSliceTypes: t.currentSliceTypes,
 		gosxAlias:         t.gosxAlias,

@@ -2,11 +2,13 @@ package lsp
 
 import (
 	"context"
+	"go/types"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/internal/typeoracle"
 )
@@ -232,5 +234,46 @@ func RenderHeader(props CardProps, rec HelperRecord) Node {
 	counterHover := HoverAt(counterPath, counterRaw, counterPos)
 	if counterHover == nil || !strings.Contains(counterHover.Contents.Value, "int") {
 		t.Fatalf("expected int hover on Counter props.Initial, got %+v", counterHover)
+	}
+}
+
+func TestImportStdlibBoundedDoesNotStallSerialLSP(t *testing.T) {
+	origWait := stdlibImportWait
+	origFn := stdlibImportFn
+	block := make(chan struct{})
+	done := make(chan struct{})
+	oracleCacheMu.Lock()
+	stdlibImportWait = 25 * time.Millisecond
+	stdlibImportFn = func(path string) (*types.Package, error) {
+		defer close(done)
+		<-block
+		return nil, context.DeadlineExceeded
+	}
+	oracleCacheMu.Unlock()
+	t.Cleanup(func() {
+		close(block)
+		<-done
+		oracleCacheMu.Lock()
+		stdlibImportWait = origWait
+		stdlibImportFn = origFn
+		delete(stdlibPkgCache, "slow/testpkg")
+		delete(stdlibFailUntil, "slow/testpkg")
+		oracleCacheMu.Unlock()
+	})
+
+	start := time.Now()
+	if pkg := findImportedPackage(nil, "slow/testpkg"); pkg != nil {
+		t.Fatalf("expected nil on timed-out import, got %v", pkg)
+	}
+	if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
+		t.Fatalf("findImportedPackage blocked for %v; expected bounded <300ms timeout", elapsed)
+	}
+	// Second call within cooldown must return immediately from negative cache without re-waiting.
+	start2 := time.Now()
+	if pkg := findImportedPackage(nil, "slow/testpkg"); pkg != nil {
+		t.Fatalf("expected cached nil, got %v", pkg)
+	}
+	if elapsed := time.Since(start2); elapsed > 10*time.Millisecond {
+		t.Fatalf("negative-cached import waited %v", elapsed)
 	}
 }

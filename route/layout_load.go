@@ -124,8 +124,15 @@ func forwardStrictStructProps(base, target any) any {
 		wasPtr = true
 		rv = rv.Elem()
 	}
+	if rv.Kind() == reflect.Map {
+		return mergeRouteLoadData(base, target)
+	}
 	if rv.Kind() != reflect.Struct {
 		return target
+	}
+	var explicit map[string]bool
+	if ep, ok := target.(interface{ ExplicitFields() map[string]bool }); ok {
+		explicit = ep.ExplicitFields()
 	}
 	cp := reflect.New(rv.Type()).Elem()
 	cp.Set(rv)
@@ -133,6 +140,9 @@ func forwardStrictStructProps(base, target any) any {
 	for i := 0; i < rt.NumField(); i++ {
 		f := rt.Field(i)
 		if f.PkgPath != "" {
+			continue
+		}
+		if explicit[f.Name] {
 			continue
 		}
 		fv := cp.Field(i)
@@ -144,6 +154,19 @@ func forwardStrictStructProps(base, target any) any {
 			continue
 		}
 		val := reflect.ValueOf(raw)
+		if f.Type.Kind() == reflect.Ptr && val.Type().Kind() != reflect.Ptr {
+			elem := f.Type.Elem()
+			if val.Type().AssignableTo(elem) {
+				ptr := reflect.New(elem)
+				ptr.Elem().Set(val)
+				fv.Set(ptr)
+			} else if val.Type().ConvertibleTo(elem) {
+				ptr := reflect.New(elem)
+				ptr.Elem().Set(val.Convert(elem))
+				fv.Set(ptr)
+			}
+			continue
+		}
 		if val.Type().AssignableTo(f.Type) {
 			fv.Set(val)
 		} else if val.Type().ConvertibleTo(f.Type) {

@@ -18,14 +18,14 @@ import (
 
 // FilePage describes a discovered file-based page route.
 type FilePage struct {
-	Root      string
-	FilePath  string
-	Source    string
-	Dir       string
-	RoutePath string
-	Pattern   string
-	Params    []string
-	Layouts   []string
+	Root          string
+	FilePath      string
+	Source        string
+	Dir           string
+	RoutePath     string
+	Pattern       string
+	Params        []string
+	Layouts       []string
 	Config        FileRouteConfig
 	ErrorPage     *FilePage
 	cssAssets     *fileCSSAssets
@@ -566,14 +566,21 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 		return err
 	}
 	var forwarded any = ctx.Data
+	var forwardedProps any = ctx.Data
 	for _, lm := range page.layoutModules {
+		if ctx != nil {
+			if ctx.layoutParentProps == nil {
+				ctx.layoutParentProps = make(map[string]any)
+			}
+			ctx.layoutParentProps[lm.page.FilePath] = forwardedProps
+			if forwarded != nil {
+				if pd := routeDataToMap(forwarded); pd != nil {
+					ctx.parentData = pd
+				}
+			}
+		}
 		if lm.module.Load == nil {
 			continue
-		}
-		if ctx != nil && forwarded != nil {
-			if pd := routeDataToMap(forwarded); pd != nil {
-				ctx.parentData = pd
-			}
 		}
 		loaded, err := lm.module.Load(ctx, lm.page)
 		if err != nil {
@@ -587,6 +594,7 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 		}
 		if loaded != nil {
 			forwarded = mergeRouteLoadData(forwarded, loaded)
+			forwardedProps = forwardStrictStructProps(forwardedProps, loaded)
 			if ctx != nil {
 				if pd := routeDataToMap(forwarded); pd != nil {
 					ctx.parentData = pd
@@ -601,9 +609,9 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 			return err
 		}
 		ctx.Data = mergeRouteLoadData(forwarded, data)
-		ctx.entryProps = forwardStrictStructProps(forwarded, data)
-	} else if forwarded != nil {
-		ctx.entryProps = forwarded
+		ctx.entryProps = forwardStrictStructProps(forwardedProps, data)
+	} else if forwardedProps != nil {
+		ctx.entryProps = forwardedProps
 	}
 	return nil
 }
