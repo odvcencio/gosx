@@ -2,6 +2,7 @@ package worklet
 
 import (
 	"math"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -271,7 +272,8 @@ func TestSPSCRingWrapAroundAndConcurrency(t *testing.T) {
 				r[i] = -val
 			}
 			for !sring.PushQuantum(&l, &r) {
-				// Spin until consumer drains a slot.
+				// Yield so cooperative single-threaded GOOS=js GOARCH=wasm drains a slot.
+				runtime.Gosched()
 			}
 		}
 	}()
@@ -280,7 +282,8 @@ func TestSPSCRingWrapAroundAndConcurrency(t *testing.T) {
 		var l, r [QuantumFrames]float32
 		for qIdx := 0; qIdx < totalQuanta; qIdx++ {
 			for !sring.PopQuantum(&l, &r) {
-				// Spin until producer writes a slot.
+				// Yield so cooperative single-threaded GOOS=js GOARCH=wasm writes a slot.
+				runtime.Gosched()
 			}
 			for i := 0; i < QuantumFrames; i++ {
 				want := float32(qIdx*QuantumFrames + i)
