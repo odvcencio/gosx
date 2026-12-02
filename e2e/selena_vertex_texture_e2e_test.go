@@ -107,9 +107,9 @@ func TestSelenaVertexTextureDisplacesRenderedPixels(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				pages[fmt.Sprintf("/%d", value)] = []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#vertex-texture-root{width:320px;height:240px}</style></head><body><div id="vertex-texture-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js"></script></body></html>`, manifest))
+				pages[fmt.Sprintf("/%d", value)] = []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#vertex-texture-root{width:320px;height:240px}</style></head><body><div id="vertex-texture-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, manifest))
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 				if data, ok := textures[r.URL.Path]; ok {
 					w.Header().Set("Content-Type", "image/png")
 					_, _ = w.Write(data)

@@ -16,6 +16,7 @@ import (
 
 const sceneTimelineHTML = `<!doctype html><html><body style="margin:0">
 <div id="scene" style="width:400px;height:300px"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d"
  data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js"
@@ -56,7 +57,7 @@ func TestScene3DTimelineLazyPlaybackInBrowser(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(sceneTimelineHTML))
 	})
-	app := httptest.NewServer(mux)
+	app := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
 	defer app.Close()
 	page := newBrowserPage(t, chrome, map[string]any{
 		"use-gl": "angle", "use-angle": "swiftshader", "enable-unsafe-swiftshader": true, "enable-webgl": true,

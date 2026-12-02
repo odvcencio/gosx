@@ -116,18 +116,19 @@ func TestSelenaSceneLightingReachesShaders(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#selena-lighting-root{width:320px;height:240px}</style></head><body><div id="selena-lighting-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js"></script></body></html>`, manifest))
+			page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#selena-lighting-root{width:320px;height:240px}</style></head><body><div id="selena-lighting-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, manifest))
 			if renderer != backend {
 				payload, err := json.Marshal(props)
 				if err != nil {
 					t.Fatal(err)
 				}
 				page = []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#selena-lighting-root{width:320px;height:240px}</style></head><body><div id="selena-lighting-root"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-selena-lighting-url="/gosx/bootstrap-feature-scene3d-selena-lighting.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('selena-lighting-root'),emit(){},props:%s}).catch(error=>{window.mountError=String(error);});</script></body></html>`, payload))
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/":
 					w.Header().Set("Content-Type", "text/html")

@@ -178,7 +178,7 @@ func runTextAtlasScene(t *testing.T, chrome string, bootstrap []byte, root, back
 	if !bytes.Contains(manifest, []byte(numbers.Texture())) {
 		t.Fatal("the manifest does not carry the number atlas texture URL")
 	}
-	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#atlas-root{width:%dpx;height:%dpx}</style></head><body><div id="atlas-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js"></script></body></html>`, textAtlasWidth, textAtlasHeight, manifest))
+	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#atlas-root{width:%dpx;height:%dpx}</style></head><body><div id="atlas-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, textAtlasWidth, textAtlasHeight, manifest))
 	if chunked {
 		// The island runtime inflates the scene's shared shader library
 		// (scene.shaderLib) when it loads a manifest; this page mounts the
@@ -188,13 +188,14 @@ func runTextAtlasScene(t *testing.T, chrome string, bootstrap []byte, root, back
 			t.Fatal(err)
 		}
 		page = []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#atlas-root{width:%dpx;height:%dpx}</style></head><body><div id="atlas-root"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-webgpu-url="/gosx/bootstrap-feature-scene3d-webgpu.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js" data-gosx-scene3d-text-atlas-url="/gosx/bootstrap-feature-scene3d-text-atlas.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>const props=%s, scene=props.scene, lib=scene&&scene.shaderLib;
 if (lib) { for (const c of ["objects","models","instancedGLBMeshes","points","materials"]) for (const n of scene[c]||[]) for (const k of Object.keys(n)) if (k.endsWith("Ref") && typeof lib[n[k]]==="string") { n[k.slice(0,-3)]=lib[n[k]]; delete n[k]; } delete scene.shaderLib; }
 window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('atlas-root'),emit(){},props}).catch(error=>{window.mountError=String(error);});</script></body></html>`, textAtlasWidth, textAtlasHeight, propsJSON))
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")

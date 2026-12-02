@@ -45,6 +45,7 @@ const animPage = `<!doctype html>
 </head><body>
 <div id="anim-root"></div>
 <script id="gosx-manifest" type="application/json">%s</script>
+<script src="/host-compat.js"></script>
 <script data-gosx-script="bootstrap" src="/bootstrap.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js"></script>
 <script src="/gosx/bootstrap-feature-scene3d-animation-graph.js"></script>
 </body></html>`
@@ -157,7 +158,7 @@ func TestAnimationGraphCharacterOnTheGPU(t *testing.T) {
 				t.Fatal(err)
 			}
 			assets := map[string][]byte{"/hero.glb": hero, "/twin.glb": twin, "/mixamo-clips.glb": clipSource}
-			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewUnstartedServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 				if data, ok := assets[r.URL.Path]; ok {
 					w.Header().Set("Content-Type", "model/gltf-binary")
 					_, _ = w.Write(data)

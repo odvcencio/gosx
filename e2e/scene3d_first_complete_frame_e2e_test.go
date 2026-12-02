@@ -66,7 +66,7 @@ func readinessServer(t *testing.T, root string, page []byte) string {
 		t.Fatal(err)
 	}
 	bundles := renderUpgradeBundles(root)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")

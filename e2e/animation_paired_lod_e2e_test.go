@@ -197,7 +197,7 @@ func TestAnimationPairedLODMascotOnTheGPU(t *testing.T) {
 // animOpenPage serves the scene and its assets and opens it in Chrome.
 func animOpenPage(t *testing.T, chrome, root, backend string, manifest []byte, assets map[string][]byte) context.Context {
 	t.Helper()
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		if data, ok := assets[r.URL.Path]; ok {
 			w.Header().Set("Content-Type", "model/gltf-binary")
 			_, _ = w.Write(data)

@@ -51,6 +51,7 @@ const scene3DPostfxPointsHTML = `<!doctype html>
 <html><head><meta charset="utf-8"></head>
 <body style="margin:0;background:#000">
 <canvas id="c" width="256" height="256"></canvas>
+<script src="/host-compat.js"></script>
 <script src="/bootstrap.js"></script>
 <script>
 // A customPost pass whose fragment sampling offsets are FIXED small
@@ -193,7 +194,7 @@ func TestWebGLPostFXDoesNotCorruptPointSize(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(scene3DPostfxPointsHTML))
 	})
-	server := httptest.NewServer(mux)
+	server := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
 	defer server.Close()
 
 	// Force ANGLE/SwiftShader so headless Chrome exercises the REAL WebGL2

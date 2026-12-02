@@ -48,6 +48,7 @@ const selenaOverdrawPageTemplate = `<!doctype html>
 </head><body>
 <div id="selena-overdraw-root"></div>
 <script id="gosx-manifest" type="application/json">%s</script>
+<script src="/host-compat.js"></script>
 <script src="/bootstrap.js"></script>
 </body></html>`
 
@@ -170,7 +171,7 @@ func TestSelenaMaterialOwnsItsPixelsBesideALinesMesh(t *testing.T) {
 		t.Fatalf("read bootstrap bundle: %v", err)
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/bootstrap.js" {
 			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 			_, _ = w.Write(bootstrap)

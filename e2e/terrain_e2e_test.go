@@ -188,6 +188,7 @@ func TestTerrainOnTheGPU(t *testing.T) {
 				}
 				tint := map[bool]string{true: "window.__gosx_scene3d_terrain_lod_tint=true;", false: ""}[variant == "lod"]
 				markup := fmt.Sprintf(`<!doctype html><html><body style="margin:0;background:#000"><div id="scene" style="width:%dpx;height:%dpx"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d"%s src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>%swindow.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, width, height, scene3DChunkAttrs(t, payload), tint, payload)
@@ -201,7 +202,7 @@ func TestTerrainOnTheGPU(t *testing.T) {
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					_, _ = w.Write([]byte(markup))
 				})
-				app := httptest.NewServer(mux)
+				app := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
 				defer app.Close()
 				url := app.URL
 				if e2eWindowsRelay() {

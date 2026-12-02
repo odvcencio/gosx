@@ -149,10 +149,11 @@ func shadowStagePage(t *testing.T, props scene.Props) *browserPage {
 		t.Fatal(err)
 	}
 	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#stage{width:%dpx;height:%dpx}</style></head><body><div id="stage"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('stage'),emit(){},props:%s}).then(handle=>{window.stageHandle=handle;}).catch(error=>{window.mountError=String(error);});</script></body></html>`, int(props.Width), int(props.Height), payload))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")

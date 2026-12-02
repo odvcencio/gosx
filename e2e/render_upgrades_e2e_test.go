@@ -68,7 +68,7 @@ func renderUpgradeServer(t *testing.T, root string, page []byte) string {
 func renderUpgradeServerWithAssets(t *testing.T, root string, page []byte, assets map[string][]byte) string {
 	bundles := renderUpgradeBundles(root)
 	public := filepath.Join(root, "examples", "gosx-docs", "public")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
@@ -97,7 +97,7 @@ func renderUpgradePage(t *testing.T, mountID string, width, height int, props an
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#%s{width:%dpx;height:%dpx}</style></head><body><div id="%s"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js" data-gosx-script="bootstrap"%s></script></body></html>`, mountID, width, height, mountID, manifest, renderUpgradeChunkAttrs(t)))
+	return []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#%s{width:%dpx;height:%dpx}</style></head><body><div id="%s"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js" data-gosx-script="bootstrap"%s></script></body></html>`, mountID, width, height, mountID, manifest, renderUpgradeChunkAttrs(t)))
 }
 
 // renderUpgradeChunkAttrs advertises every Scene3D feature chunk on the

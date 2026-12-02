@@ -76,7 +76,7 @@ func postFXChunkPage(t *testing.T, props scene.Props) ([]byte, map[string]bool) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#postfx-root{width:320px;height:240px}</style></head><body><div id="postfx-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js" data-gosx-script="bootstrap"%s></script></body></html>`, manifest, attrs.String())
+	page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#postfx-root{width:320px;height:240px}</style></head><body><div id="postfx-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js" data-gosx-script="bootstrap"%s></script></body></html>`, manifest, attrs.String())
 	return []byte(page), kinds
 }
 

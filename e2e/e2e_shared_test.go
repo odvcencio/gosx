@@ -93,6 +93,20 @@ func e2eRepoRoot(t *testing.T) string {
 	return root
 }
 
+// withHostCompat serves the host script for standalone pages using either bootstrap URL layout.
+func withHostCompat(root string, next http.HandlerFunc) http.HandlerFunc {
+	path := filepath.Join(root, "client", "runtime", "host", "host-compat.js")
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/host-compat.js", "/gosx/host-compat.js":
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			http.ServeFile(w, r, path)
+		default:
+			next(w, r)
+		}
+	}
+}
+
 // docsApp is a running `gosx dev ./examples/gosx-docs` process.
 type docsApp struct {
 	baseURL string

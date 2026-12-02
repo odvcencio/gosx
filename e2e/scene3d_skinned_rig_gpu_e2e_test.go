@@ -200,8 +200,8 @@ func TestSkinnedRigBeyond64JointsOnTheGPU(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#rig-root{width:480px;height:320px}</style></head><body><div id="rig-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js"></script></body></html>`, manifest)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#rig-root{width:480px;height:320px}</style></head><body><div id="rig-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, manifest)
+			server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/rig.glb":
 					w.Header().Set("Content-Type", "model/gltf-binary")
