@@ -101,6 +101,80 @@ interface FloatingOriginController {
   computeLocalShadowCascadeMatrix: (opts: ShadowCascadeMatrixInput, out?: Float32Array) => Float32Array;
 }
 
+interface FloatingOriginRebaseObjectInput {
+  id?: string;
+  worldPosition?: readonly [number, number, number];
+  cellRelative?: CellRelativePosition;
+  rotation?: readonly [number, number, number];
+  scale?: readonly [number, number, number];
+  modelMatrix?: Float32Array;
+  cameraRelativeMatrix?: Float32Array;
+  matrix?: Float32Array;
+  boundingRadius?: number;
+}
+
+interface FloatingOriginRebaseCascadeInput {
+  lightDir: readonly [number, number, number];
+  cameraPosition?: readonly [number, number, number];
+  cameraRotation?: readonly [number, number, number];
+  fov?: number;
+  aspect?: number;
+  cascadeNear: number;
+  cascadeFar: number;
+  shadowSize?: number;
+  sceneCenterWorld?: readonly [number, number, number];
+  sceneRadius?: number;
+  webgpuDepth?: boolean;
+}
+
+interface FloatingOriginRebaseFrameContext {
+  owner?: object;
+  controller?: FloatingOriginController;
+  originConfig?: FloatingOriginConfigInput;
+  cameraPosition?: readonly [number, number, number] | { x?: number; y?: number; z?: number };
+  camera?: { position?: readonly [number, number, number] | { x?: number; y?: number; z?: number }; rotation?: readonly [number, number, number]; forward?: readonly [number, number, number]; x?: number; y?: number; z?: number };
+  cameraRotation?: readonly [number, number, number];
+  cameraForward?: readonly [number, number, number];
+  objects?: FloatingOriginRebaseObjectInput[];
+  instances?: FloatingOriginRebaseObjectInput[];
+  cellOffsetRecords?: CellOffsetPackInput[];
+  shadowCascades?: FloatingOriginRebaseCascadeInput[];
+  worldStream?: any;
+  manifest?: any;
+  worldStreamOptions?: Record<string, any>;
+  impostorGrid?: any;
+  impostorObjects?: Array<{ id?: string; worldPosition: readonly [number, number, number]; boundingRadius?: number }>;
+  dispose?: boolean;
+}
+
+interface FloatingOriginRebasedObjectResult {
+  id: string;
+  localPosition: [number, number, number];
+  cameraRelativePosition: [number, number, number];
+  modelMatrix: Float32Array;
+  cameraRelativeMatrix: Float32Array;
+}
+
+interface FloatingOriginRebaseFrameResult {
+  active: boolean;
+  shifted: boolean;
+  delta: [number, number, number];
+  origin: [number, number, number];
+  originCell: [number, number, number];
+  originOffset: [number, number, number];
+  cameraWorld: [number, number, number];
+  cameraLocal: [number, number, number];
+  shiftCount: number;
+  localViewMatrix: Float32Array;
+  cameraRelativeViewMatrix: Float32Array;
+  rebasedObjects: FloatingOriginRebasedObjectResult[];
+  rebasedInstances: FloatingOriginRebasedObjectResult[];
+  packedCellOffsets: ArrayBuffer | null;
+  shadowMatrices: Float32Array[];
+  worldStream: any;
+  controller: FloatingOriginController | null;
+}
+
 (function () {
   const DEFAULT_CELL_SIZE = 512.0;
   const DEFAULT_SHIFT_THRESHOLD = 1024.0;
@@ -701,6 +775,157 @@ interface FloatingOriginController {
     };
   }
 
+  const ownerControllers = new WeakMap<object, FloatingOriginController>();
+  let defaultOwnerController: FloatingOriginController | null = null;
+
+  function resolveVec3(v: unknown, fallback: readonly [number, number, number]): [number, number, number] {
+    if (Array.isArray(v)) {
+      return [finiteNum(v[0], fallback[0]), finiteNum(v[1], fallback[1]), finiteNum(v[2], fallback[2])];
+    }
+    if (v && typeof v === "object") {
+      const o = v as { x?: unknown; y?: unknown; z?: unknown };
+      return [finiteNum(o.x, fallback[0]), finiteNum(o.y, fallback[1]), finiteNum(o.z, fallback[2])];
+    }
+    return [fallback[0], fallback[1], fallback[2]];
+  }
+
+  function rebaseObjectList(
+    ctrl: FloatingOriginController,
+    camWorld: readonly [number, number, number],
+    cellSize: number,
+    list?: FloatingOriginRebaseObjectInput[]
+  ): FloatingOriginRebasedObjectResult[] {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    const out: FloatingOriginRebasedObjectResult[] = new Array(list.length);
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i] || {};
+      const worldPos: [number, number, number] = item.cellRelative
+        ? unpackCellRelative(item.cellRelative, cellSize)
+        : resolveVec3(item.worldPosition, [0, 0, 0]);
+      const localPos = ctrl.rebasePoint64(worldPos);
+      const camRelPos: [number, number, number] = [
+        Math.fround(worldPos[0] - camWorld[0]),
+        Math.fround(worldPos[1] - camWorld[1]),
+        Math.fround(worldPos[2] - camWorld[2]),
+      ];
+      const modelMatrix = ctrl.computeLocalModelMatrix(worldPos, item.rotation, item.scale, item.modelMatrix);
+      const cameraRelativeMatrix = ctrl.computeCameraRelativeModelMatrix(
+        worldPos,
+        item.rotation,
+        item.scale,
+        item.cameraRelativeMatrix || item.matrix
+      );
+      out[i] = {
+        id: String(item.id || i),
+        localPosition: [Math.fround(localPos[0]), Math.fround(localPos[1]), Math.fround(localPos[2])],
+        cameraRelativePosition: camRelPos,
+        modelMatrix,
+        cameraRelativeMatrix,
+      };
+    }
+    return out;
+  }
+
+  function rebaseFrame(ctx: FloatingOriginRebaseFrameContext = {}): FloatingOriginRebaseFrameResult {
+    const wsApi = (window as any).__gosx_scene3d_world_stream_api;
+    if (ctx.dispose === true) {
+      if (ctx.owner) ownerControllers.delete(ctx.owner);
+      else defaultOwnerController = null;
+      if (wsApi && typeof wsApi.disposeOwner === "function") {
+        wsApi.disposeOwner(ctx.owner);
+      }
+      return {
+        active: false,
+        shifted: false,
+        delta: [0, 0, 0],
+        origin: [0, 0, 0],
+        originCell: [0, 0, 0],
+        originOffset: [0, 0, 0],
+        cameraWorld: [0, 0, 0],
+        cameraLocal: [0, 0, 0],
+        shiftCount: 0,
+        localViewMatrix: new Float32Array(16),
+        cameraRelativeViewMatrix: new Float32Array(16),
+        rebasedObjects: [],
+        rebasedInstances: [],
+        packedCellOffsets: null,
+        shadowMatrices: [],
+        worldStream: null,
+        controller: null,
+      };
+    }
+
+    let ctrl = ctx.controller || null;
+    if (!ctrl) {
+      if (ctx.owner) {
+        ctrl = ownerControllers.get(ctx.owner) || null;
+        if (!ctrl) {
+          ctrl = createFloatingOriginState(ctx.originConfig);
+          ownerControllers.set(ctx.owner, ctrl);
+        }
+      } else {
+        if (!defaultOwnerController || ctx.originConfig) {
+          defaultOwnerController = createFloatingOriginState(ctx.originConfig);
+        }
+        ctrl = defaultOwnerController;
+      }
+    }
+
+    const rawCamPos = ctx.cameraPosition ?? ctx.camera?.position ?? ctx.camera;
+    const camWorld = resolveVec3(rawCamPos, [0, 0, 0]);
+    const camRot = resolveVec3(ctx.cameraRotation ?? ctx.camera?.rotation, [0, 0, 0]);
+    const camFwd = resolveVec3(ctx.cameraForward ?? ctx.camera?.forward, [0, 0, -1]);
+
+    const shiftRes = ctrl.update(camWorld);
+    const snap = ctrl.getState();
+    const localViewMatrix = ctrl.computeLocalViewMatrix({ position: camWorld, rotation: camRot });
+    const cameraRelativeViewMatrix = ctrl.computeCameraRelativeViewMatrix(camRot);
+
+    const rebasedObjects = rebaseObjectList(ctrl, camWorld, snap.config.cellSize, ctx.objects);
+    const rebasedInstances = rebaseObjectList(ctrl, camWorld, snap.config.cellSize, ctx.instances);
+    const packedCellOffsets = Array.isArray(ctx.cellOffsetRecords) && ctx.cellOffsetRecords.length > 0
+      ? packCellOffsetBuffer(ctx.cellOffsetRecords, snap.config.cellSize)
+      : null;
+
+    const shadowMatrices: Float32Array[] = [];
+    if (Array.isArray(ctx.shadowCascades)) {
+      for (let i = 0; i < ctx.shadowCascades.length; i++) {
+        const sc = ctx.shadowCascades[i];
+        shadowMatrices.push(
+          ctrl.computeLocalShadowCascadeMatrix({
+            ...sc,
+            cameraPosition: sc.cameraPosition || camWorld,
+            cameraRotation: sc.cameraRotation || camRot,
+          })
+        );
+      }
+    }
+
+    const worldStream = wsApi && typeof wsApi.stepFrame === "function"
+      ? wsApi.stepFrame(ctx, ctrl, camWorld, camFwd)
+      : null;
+
+    return {
+      active: true,
+      shifted: shiftRes.shifted,
+      delta: shiftRes.delta,
+      origin: shiftRes.origin,
+      originCell: shiftRes.originCell,
+      originOffset: shiftRes.originOffset,
+      cameraWorld: camWorld,
+      cameraLocal: shiftRes.cameraLocal,
+      shiftCount: shiftRes.shiftCount,
+      localViewMatrix,
+      cameraRelativeViewMatrix,
+      rebasedObjects,
+      rebasedInstances,
+      packedCellOffsets,
+      shadowMatrices,
+      worldStream,
+      controller: ctrl,
+    };
+  }
+
   (window as any).__gosx_scene3d_floating_origin_api = {
     DEFAULT_CELL_SIZE,
     DEFAULT_SHIFT_THRESHOLD,
@@ -713,5 +938,6 @@ interface FloatingOriginController {
     packCellOffsetBuffer,
     unpackCellOffsetBuffer,
     createFloatingOriginState,
+    rebaseFrame,
   };
 })();

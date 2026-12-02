@@ -62,6 +62,7 @@ interface ElioSynthRunOptions {
   encoder?: any;
   host?: ElioSynthHost;
   inlineTiming?: boolean;
+  generateMipmaps?: boolean;
   timestampWrites?: Record<string, unknown>;
 }
 
@@ -70,6 +71,7 @@ interface ElioSynthTextureSet {
   name: string;
   width: number;
   height: number;
+  mipLevelCount: number;
   albedo: any;
   normal: any;
   orm: any;
@@ -82,12 +84,16 @@ interface ElioSynthTextureSet {
   };
   recipeBytes: number;
   estimatedRawBytes: number;
+  lastUsedTick?: number;
   cached: boolean;
 }
 
 interface ElioSynthStats {
   synthesizedCount: number;
   cacheHits: number;
+  evictions: number;
+  cacheEntries: number;
+  cacheEstimatedBytes: number;
   passesEncoded: number;
   totalRecipeBytes: number;
   totalEstimatedRawBytes: number;
@@ -98,8 +104,37 @@ interface ElioSynthStats {
 interface ElioSynthesizer {
   synthesize: (recipeOrBinary: ElioSynthRecipe | Uint8Array, opts?: ElioSynthRunOptions) => ElioSynthTextureSet;
   getCached: (key: string) => ElioSynthTextureSet | null;
+  evict: (key: string) => boolean;
+  prune: (maxEntries?: number, maxBytes?: number) => number;
   stats: () => ElioSynthStats;
   dispose: () => void;
+}
+
+interface ElioSynthMaterialsContext {
+  device: any;
+  encoder?: any;
+  owner?: object;
+  materials?: any[];
+  recipes?: Array<ElioSynthRecipe | Uint8Array | { key?: string; recipe: ElioSynthRecipe | Uint8Array }>;
+  bundle?: any;
+  environment?: any;
+  host?: ElioSynthHost;
+  inlineTiming?: boolean;
+  generateMipmaps?: boolean;
+  maxCacheEntries?: number;
+  maxCacheBytes?: number;
+  timestampWrites?: Record<string, unknown>;
+  dispose?: boolean;
+}
+
+interface ElioSynthMaterialsResult {
+  active: boolean;
+  synthesized: number;
+  cacheHits: number;
+  evicted: number;
+  texturesByKey: Record<string, ElioSynthTextureSet>;
+  stats: ElioSynthStats | null;
+  synthesizer: ElioSynthesizer | null;
 }
 
 (function () {
@@ -281,6 +316,29 @@ interface ElioSynthesizer {
     "}",
   ].join("\n");
 
+  const WGSL_DOWNSAMPLE_MIP = [
+    "struct MipUniforms { dimsAndMode: vec4u };", // x=dstW, y=dstH, z=isNormal, w=pad
+    "@group(0) @binding(0) var<uniform> m: MipUniforms;",
+    "@group(0) @binding(1) var srcMip: texture_2d<f32>;",
+    "@group(0) @binding(2) var dstMip: texture_storage_2d<rgba8unorm, write>;",
+    "@compute @workgroup_size(8, 8, 1)",
+    "fn main(@builtin(global_invocation_id) gid: vec3u) {",
+    "    if (gid.x >= m.dimsAndMode.x || gid.y >= m.dimsAndMode.y) { return; }",
+    "    let base = vec2i(gid.xy) * 2;",
+    "    let srcMax = vec2i(textureDimensions(srcMip, 0)) - vec2i(1);",
+    "    let c00 = textureLoad(srcMip, clamp(base, vec2i(0), srcMax), 0);",
+    "    let c10 = textureLoad(srcMip, clamp(base + vec2i(1, 0), vec2i(0), srcMax), 0);",
+    "    let c01 = textureLoad(srcMip, clamp(base + vec2i(0, 1), vec2i(0), srcMax), 0);",
+    "    let c11 = textureLoad(srcMip, clamp(base + vec2i(1, 1), vec2i(0), srcMax), 0);",
+    "    var avg = (c00 + c10 + c01 + c11) * 0.25;",
+    "    if (m.dimsAndMode.z != 0u) {",
+    "        let n = normalize((avg.xyz * 2.0 - 1.0) + vec3f(0.0, 0.0, 1e-4));",
+    "        avg = vec4f(n * 0.5 + 0.5, 1.0);",
+    "    }",
+    "    textureStore(dstMip, vec2i(gid.xy), clamp(avg, vec4f(0.0), vec4f(1.0)));",
+    "}",
+  ].join("\n");
+
   function decodeBinaryRecipe(data: Uint8Array): ElioSynthRecipe {
     if (!(data instanceof Uint8Array) || data.byteLength < 8) {
       throw new Error("elio-synth: invalid binary recipe payload");
@@ -451,17 +509,24 @@ interface ElioSynthesizer {
     return buf;
   }
 
-  function createSynthesizer(device: any, defaultOpts: { labelPrefix?: string; host?: ElioSynthHost } = {}): ElioSynthesizer {
+  function createSynthesizer(
+    device: any,
+    defaultOpts: { labelPrefix?: string; host?: ElioSynthHost; generateMipmaps?: boolean; maxCacheEntries?: number; maxCacheBytes?: number } = {}
+  ): ElioSynthesizer {
     if (!device) throw new Error("elio-synth: WebGPU device is required");
     const prefix = defaultOpts.labelPrefix || "gosx-elio-synth-";
     const cache = new Map<string, ElioSynthTextureSet>();
-    const owned: any[] = [];
+    const owned = new Set<any>();
     let disposed = false;
     let synthesizedCount = 0;
     let cacheHits = 0;
+    let evictions = 0;
     let passesEncoded = 0;
     let totalRecipeBytes = 0;
     let totalEstimatedRawBytes = 0;
+    let useTick = 0;
+    const defaultMaxEntries = typeof defaultOpts.maxCacheEntries === "number" && defaultOpts.maxCacheEntries > 0 ? Math.floor(defaultOpts.maxCacheEntries) : 64;
+    const defaultMaxBytes = typeof defaultOpts.maxCacheBytes === "number" && defaultOpts.maxCacheBytes > 0 ? Math.floor(defaultOpts.maxCacheBytes) : 256 * 1024 * 1024;
 
     const pHeightAlbedo = device.createComputePipeline({
       label: prefix + "height-albedo",
@@ -479,22 +544,112 @@ interface ElioSynthesizer {
         entryPoint: "main",
       },
     });
+    let pDownsampleMip: any = null;
+    let mipUniformBuf: any = null;
 
     const uniformBuf = device.createBuffer({ label: prefix + "uniforms", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const opStorageBuf = device.createBuffer({ label: prefix + "ops", size: MAX_NODES * 112, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    owned.push(uniformBuf, opStorageBuf);
+    owned.add(uniformBuf);
+    owned.add(opStorageBuf);
+
+    function destroyTex(tex: any): void {
+      if (!tex) return;
+      owned.delete(tex);
+      if (typeof tex.destroy === "function") tex.destroy();
+    }
+
+    function evict(key: string): boolean {
+      const entry = cache.get(key);
+      if (!entry) return false;
+      cache.delete(key);
+      destroyTex(entry.albedo);
+      destroyTex(entry.normal);
+      destroyTex(entry.orm);
+      destroyTex(entry.heightTex);
+      evictions++;
+      return true;
+    }
+
+    function prune(maxEntries = defaultMaxEntries, maxBytes = defaultMaxBytes): number {
+      const eCap = Math.max(0, Math.floor(maxEntries));
+      const bCap = Math.max(0, Math.floor(maxBytes));
+      let totalBytes = 0;
+      for (const entry of cache.values()) totalBytes += entry.estimatedRawBytes;
+      if (cache.size <= eCap && totalBytes <= bCap) return 0;
+      const ordered = Array.from(cache.values()).sort((a, b) => (a.lastUsedTick || 0) - (b.lastUsedTick || 0));
+      let count = 0;
+      for (let i = 0; i < ordered.length; i++) {
+        if (cache.size <= eCap && totalBytes <= bCap) break;
+        const victim = ordered[i]!;
+        if (evict(victim.key)) {
+          totalBytes -= victim.estimatedRawBytes;
+          count++;
+        }
+      }
+      return count;
+    }
+
+    function encodeMipChain(encoder: any, tex: any, width: number, height: number, mipCount: number, isNormal: boolean, tag: string): void {
+      if (mipCount <= 1) return;
+      if (!pDownsampleMip) {
+        pDownsampleMip = device.createComputePipeline({
+          label: prefix + "downsample-mip",
+          layout: "auto",
+          compute: {
+            module: device.createShaderModule({ label: prefix + "downsample-mip-mod", code: WGSL_DOWNSAMPLE_MIP }),
+            entryPoint: "main",
+          },
+        });
+      }
+      if (!mipUniformBuf) {
+        mipUniformBuf = device.createBuffer({ label: prefix + "mip-uniforms", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        owned.add(mipUniformBuf);
+      }
+      let mw = width;
+      let mh = height;
+      const uData = new Uint32Array(4);
+      for (let level = 1; level < mipCount; level++) {
+        mw = Math.max(1, mw >> 1);
+        mh = Math.max(1, mh >> 1);
+        uData[0] = mw >>> 0;
+        uData[1] = mh >>> 0;
+        uData[2] = isNormal ? 1 : 0;
+        uData[3] = 0;
+        device.queue.writeBuffer(mipUniformBuf, 0, uData);
+        const srcView = tex.createView({ dimension: "2d", baseMipLevel: level - 1, mipLevelCount: 1 });
+        const dstView = tex.createView({ dimension: "2d", baseMipLevel: level, mipLevelCount: 1 });
+        const bgMip = device.createBindGroup({
+          label: prefix + "bg-mip-" + tag + "-" + level,
+          layout: pDownsampleMip.getBindGroupLayout ? pDownsampleMip.getBindGroupLayout(0) : undefined,
+          entries: [
+            { binding: 0, resource: { buffer: mipUniformBuf } },
+            { binding: 1, resource: srcView },
+            { binding: 2, resource: dstView },
+          ],
+        });
+        const cp = encoder.beginComputePass({ label: prefix + "mip-" + tag + "-" + level });
+        cp.setPipeline(pDownsampleMip);
+        cp.setBindGroup(0, bgMip);
+        cp.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
+        cp.end();
+        passesEncoded++;
+      }
+    }
 
     function synthesize(recipeOrBinary: ElioSynthRecipe | Uint8Array, opts: ElioSynthRunOptions = {}): ElioSynthTextureSet {
       if (disposed) throw new Error("elio-synth: synthesizer is disposed");
       const compiled = compileRecipe(recipeOrBinary);
       const existing = cache.get(compiled.key);
       if (existing) {
+        existing.lastUsedTick = ++useTick;
         cacheHits++;
         return Object.assign({}, existing, { cached: true });
       }
 
       const r = compiled.recipe;
       const [width, height] = r.resolution;
+      const wantMips = Boolean(opts.generateMipmaps ?? defaultOpts.generateMipmaps);
+      const mipLevelCount = wantMips ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
       device.queue.writeBuffer(opStorageBuf, 0, compiled.opBuffer);
 
       const uArr = new ArrayBuffer(48);
@@ -516,16 +671,26 @@ interface ElioSynthesizer {
 
       const STORAGE_TEX = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const heightTex = device.createTexture({ label: prefix + compiled.key + "-height", size: [width, height, 1], format: "rgba16float", usage: STORAGE_TEX });
-      const albedo = device.createTexture({ label: prefix + compiled.key + "-albedo", size: [width, height, 1], format: "rgba8unorm", usage: STORAGE_TEX | GPUTextureUsage.RENDER_ATTACHMENT });
-      const normal = device.createTexture({ label: prefix + compiled.key + "-normal", size: [width, height, 1], format: "rgba8unorm", usage: STORAGE_TEX });
-      const orm = device.createTexture({ label: prefix + compiled.key + "-orm", size: [width, height, 1], format: "rgba8unorm", usage: STORAGE_TEX });
-      owned.push(heightTex, albedo, normal, orm);
+      const albedo = device.createTexture({ label: prefix + compiled.key + "-albedo", size: [width, height, 1], mipLevelCount, format: "rgba8unorm", usage: STORAGE_TEX | GPUTextureUsage.RENDER_ATTACHMENT });
+      const normal = device.createTexture({ label: prefix + compiled.key + "-normal", size: [width, height, 1], mipLevelCount, format: "rgba8unorm", usage: STORAGE_TEX });
+      const orm = device.createTexture({ label: prefix + compiled.key + "-orm", size: [width, height, 1], mipLevelCount, format: "rgba8unorm", usage: STORAGE_TEX });
+      owned.add(heightTex);
+      owned.add(albedo);
+      owned.add(normal);
+      owned.add(orm);
 
+      const mip0ViewDesc = mipLevelCount > 1 ? { dimension: "2d", baseMipLevel: 0, mipLevelCount: 1 } : { dimension: "2d" };
+      const fullViewDesc = mipLevelCount > 1 ? { dimension: "2d", baseMipLevel: 0, mipLevelCount } : { dimension: "2d" };
       const views = {
         height: heightTex.createView({ dimension: "2d" }),
-        albedo: albedo.createView({ dimension: "2d" }),
-        normal: normal.createView({ dimension: "2d" }),
-        orm: orm.createView({ dimension: "2d" }),
+        albedo: albedo.createView(fullViewDesc),
+        normal: normal.createView(fullViewDesc),
+        orm: orm.createView(fullViewDesc),
+      };
+      const storageViews = {
+        albedo: mipLevelCount > 1 ? albedo.createView(mip0ViewDesc) : views.albedo,
+        normal: mipLevelCount > 1 ? normal.createView(mip0ViewDesc) : views.normal,
+        orm: mipLevelCount > 1 ? orm.createView(mip0ViewDesc) : views.orm,
       };
 
       const bg0 = device.createBindGroup({
@@ -535,7 +700,7 @@ interface ElioSynthesizer {
           { binding: 0, resource: { buffer: uniformBuf } },
           { binding: 1, resource: { buffer: opStorageBuf } },
           { binding: 2, resource: views.height },
-          { binding: 3, resource: views.albedo },
+          { binding: 3, resource: storageViews.albedo },
         ],
       });
       const bg1 = device.createBindGroup({
@@ -544,8 +709,8 @@ interface ElioSynthesizer {
         entries: [
           { binding: 0, resource: { buffer: uniformBuf } },
           { binding: 1, resource: views.height },
-          { binding: 2, resource: views.normal },
-          { binding: 3, resource: views.orm },
+          { binding: 2, resource: storageViews.normal },
+          { binding: 3, resource: storageViews.orm },
         ],
       });
 
@@ -573,6 +738,13 @@ interface ElioSynthesizer {
       cp2.setBindGroup(0, bg1);
       cp2.dispatchWorkgroups(gx, gy, 1);
       cp2.end();
+      passesEncoded += 2;
+
+      if (mipLevelCount > 1) {
+        encodeMipChain(encoder, albedo, width, height, mipLevelCount, false, compiled.key + "-albedo");
+        encodeMipChain(encoder, normal, width, height, mipLevelCount, true, compiled.key + "-normal");
+        encodeMipChain(encoder, orm, width, height, mipLevelCount, false, compiled.key + "-orm");
+      }
 
       if (ownEncoder) {
         device.queue.submit([encoder.finish()]);
@@ -580,7 +752,6 @@ interface ElioSynthesizer {
 
       const estimatedRawBytes = width * height * 12; // albedo(4) + normal(4) + orm(4)
       synthesizedCount++;
-      passesEncoded += 2;
       totalRecipeBytes += compiled.recipeBytes;
       totalEstimatedRawBytes += estimatedRawBytes;
 
@@ -589,6 +760,7 @@ interface ElioSynthesizer {
         name: r.name,
         width,
         height,
+        mipLevelCount,
         albedo,
         normal,
         orm,
@@ -596,20 +768,29 @@ interface ElioSynthesizer {
         views,
         recipeBytes: compiled.recipeBytes,
         estimatedRawBytes,
+        lastUsedTick: ++useTick,
         cached: false,
       };
       cache.set(compiled.key, result);
+      prune(defaultMaxEntries, defaultMaxBytes);
       return result;
     }
 
     function getCached(key: string): ElioSynthTextureSet | null {
-      return cache.get(key) || null;
+      const found = cache.get(key) || null;
+      if (found) found.lastUsedTick = ++useTick;
+      return found;
     }
 
     function stats(): ElioSynthStats {
+      let cacheEstimatedBytes = 0;
+      for (const entry of cache.values()) cacheEstimatedBytes += entry.estimatedRawBytes;
       return {
         synthesizedCount,
         cacheHits,
+        evictions,
+        cacheEntries: cache.size,
+        cacheEstimatedBytes,
         passesEncoded,
         totalRecipeBytes,
         totalEstimatedRawBytes,
@@ -622,18 +803,130 @@ interface ElioSynthesizer {
       if (disposed) return;
       disposed = true;
       cache.clear();
-      while (owned.length > 0) {
-        const res = owned.pop();
+      for (const res of Array.from(owned)) {
         if (res && typeof res.destroy === "function") res.destroy();
+      }
+      owned.clear();
+    }
+
+    return { synthesize, getCached, evict, prune, stats, dispose };
+  }
+
+  const deviceSynthesizers = new WeakMap<object, ElioSynthesizer>();
+
+  function ensureSynthesizedMaterials(ctx: ElioSynthMaterialsContext): ElioSynthMaterialsResult {
+    const empty: ElioSynthMaterialsResult = {
+      active: false,
+      synthesized: 0,
+      cacheHits: 0,
+      evicted: 0,
+      texturesByKey: Object.create(null),
+      stats: null,
+      synthesizer: null,
+    };
+    if (!ctx || !ctx.device) return empty;
+    const ownerKey: object = ctx.owner || ctx.device;
+    if (ctx.dispose === true) {
+      const prev = deviceSynthesizers.get(ownerKey);
+      if (prev) {
+        prev.dispose();
+        deviceSynthesizers.delete(ownerKey);
+      }
+      return empty;
+    }
+
+    const recipes: Array<{ payload: ElioSynthRecipe | Uint8Array; mat?: any }> = [];
+    if (Array.isArray(ctx.recipes)) {
+      for (let i = 0; i < ctx.recipes.length; i++) {
+        const item = ctx.recipes[i];
+        if (!item) continue;
+        if (item instanceof Uint8Array || ("nodes" in item && "outputs" in item)) {
+          recipes.push({ payload: item as ElioSynthRecipe | Uint8Array });
+        } else if ((item as { recipe?: ElioSynthRecipe | Uint8Array }).recipe) {
+          recipes.push({ payload: (item as { recipe: ElioSynthRecipe | Uint8Array }).recipe });
+        }
+      }
+    }
+    const mats = Array.isArray(ctx.materials)
+      ? ctx.materials
+      : (ctx.bundle && Array.isArray(ctx.bundle.materials) ? ctx.bundle.materials : []);
+    for (let i = 0; i < mats.length; i++) {
+      const mat = mats[i];
+      if (!mat) continue;
+      const payload = mat.elioBinary || mat.elioRecipe || mat.synthRecipe || mat.elioGraph;
+      if (payload) recipes.push({ payload, mat });
+    }
+    const envRecipes = ctx.environment && ctx.environment.elioSynth && Array.isArray(ctx.environment.elioSynth.recipes)
+      ? ctx.environment.elioSynth.recipes
+      : [];
+    for (let i = 0; i < envRecipes.length; i++) {
+      if (envRecipes[i]) recipes.push({ payload: envRecipes[i] });
+    }
+
+    if (recipes.length === 0) return empty;
+
+    let synth = deviceSynthesizers.get(ownerKey);
+    if (!synth || synth.stats().disposed) {
+      synth = createSynthesizer(ctx.device, {
+        host: ctx.host,
+        generateMipmaps: ctx.generateMipmaps !== false,
+        maxCacheEntries: ctx.maxCacheEntries,
+        maxCacheBytes: ctx.maxCacheBytes,
+      });
+      deviceSynthesizers.set(ownerKey, synth);
+    }
+
+    const texturesByKey: Record<string, ElioSynthTextureSet> = Object.create(null);
+    let synthesized = 0;
+    let cacheHits = 0;
+    for (let i = 0; i < recipes.length; i++) {
+      const entry = recipes[i]!;
+      const texSet = synth.synthesize(entry.payload, {
+        encoder: ctx.encoder,
+        host: ctx.host,
+        inlineTiming: ctx.inlineTiming,
+        generateMipmaps: ctx.generateMipmaps !== false,
+        timestampWrites: ctx.timestampWrites,
+      });
+      texturesByKey[texSet.key] = texSet;
+      if (texSet.cached) cacheHits++;
+      else synthesized++;
+      if (entry.mat) {
+        entry.mat._elioSynthTextures = texSet;
       }
     }
 
-    return { synthesize, getCached, stats, dispose };
+    let evicted = 0;
+    if (ctx.maxCacheEntries !== undefined || ctx.maxCacheBytes !== undefined) {
+      evicted = synth.prune(ctx.maxCacheEntries, ctx.maxCacheBytes);
+    }
+
+    return {
+      active: true,
+      synthesized,
+      cacheHits,
+      evicted,
+      texturesByKey,
+      stats: synth.stats(),
+      synthesizer: synth,
+    };
+  }
+
+  function disposeDevice(ownerOrDevice: object): void {
+    if (!ownerOrDevice) return;
+    const synth = deviceSynthesizers.get(ownerOrDevice);
+    if (synth) {
+      synth.dispose();
+      deviceSynthesizers.delete(ownerOrDevice);
+    }
   }
 
   window.__gosx_scene3d_elio_synth_api = {
+    WGSL_DOWNSAMPLE_MIP,
     decodeBinaryRecipe,
     compileRecipe,
     createSynthesizer,
+    ensureSynthesizedMaterials,
+    disposeDevice,
   };
 })();

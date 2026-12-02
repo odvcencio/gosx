@@ -92,6 +92,42 @@ interface PipelineWarmRenderOptions {
   wgslSources?: { vertex?: string; fragment?: string };
 }
 
+interface PipelineWarmupManifestEntry {
+  kind: PipelineCacheEntryKind;
+  label: string;
+  wgsl: string;
+  wgslSources?: { vertex?: string; fragment?: string; compute?: string };
+  descriptor: unknown;
+  adapterTag?: string;
+}
+
+interface PipelineManifestCallOptions {
+  async?: boolean;
+  adapterTag?: string;
+  cache?: PipelineIDBCache;
+  indexedDBFactory?: IDBFactory | null;
+}
+
+interface PipelineRecordManifestResult {
+  key: string;
+  manifestKey: string;
+  recorded: number;
+  persisted: boolean;
+  backend: "indexeddb" | "memory" | "noop";
+  entryKeys: string[];
+}
+
+interface PipelineWarmFromCacheResult {
+  key: string;
+  found: boolean;
+  cacheHit: boolean;
+  warmed: number;
+  pipelines: unknown[];
+  modules: unknown[];
+  backend: "indexeddb" | "memory" | "noop";
+  errors: string[];
+}
+
 interface PipelineIDBCache {
   readonly schemaVersion: number;
   backend: () => Promise<"indexeddb" | "memory">;
@@ -104,6 +140,8 @@ interface PipelineIDBCache {
   stats: () => Promise<PipelineCacheStats>;
   warmShaderModule: (device: any, desc: PipelineShaderModuleDesc, adapterTag?: string) => Promise<PipelineWarmShaderResult>;
   warmRenderPipeline: (device: any, desc: any, opts?: PipelineWarmRenderOptions) => Promise<PipelineWarmRenderResult>;
+  recordPipelines: (key: string, descriptors: any[], opts?: PipelineManifestCallOptions) => Promise<PipelineRecordManifestResult>;
+  warmFromCache: (device: any, key: string, opts?: PipelineManifestCallOptions) => Promise<PipelineWarmFromCacheResult>;
   close: () => void;
 }
 
@@ -842,6 +880,178 @@ interface PipelineIDBCache {
       return { key, cacheHit: Boolean(cachedMeta), pipeline };
     }
 
+    function extractWGSLForStage(stage: any, explicit?: string): string {
+      if (typeof explicit === "string" && explicit) return explicit;
+      if (!stage || typeof stage !== "object") return "";
+      if (typeof stage.code === "string" && stage.code) return stage.code;
+      if (stage.module && typeof stage.module === "object") {
+        const meta = moduleSourceMeta.get(stage.module);
+        if (meta && meta.code) return meta.code;
+        if (typeof stage.module.code === "string") return stage.module.code;
+      }
+      return "";
+    }
+
+    function normalizeManifestEntry(raw: any, defaultAdapterTag?: string): PipelineWarmupManifestEntry {
+      const item = raw && typeof raw === "object" ? raw : {};
+      const inner = item.descriptor && typeof item.descriptor === "object" ? item.descriptor : item;
+      const isCompute = item.kind === "compute-pipeline" || Boolean(inner.compute && !inner.vertex);
+      const isShader = item.kind === "shader-module" || item.kind === "wgsl" || (!inner.vertex && !inner.compute && typeof inner.code === "string");
+      const kind: PipelineCacheEntryKind = item.kind || (isCompute ? "compute-pipeline" : isShader ? "shader-module" : "render-pipeline");
+      const vCode = extractWGSLForStage(inner.vertex, item.wgslSources?.vertex);
+      const fCode = extractWGSLForStage(inner.fragment, item.wgslSources?.fragment);
+      const cCode = extractWGSLForStage(inner.compute, item.wgslSources?.compute);
+      const directCode = typeof item.wgsl === "string" ? item.wgsl : (typeof inner.code === "string" ? inner.code : "");
+      const wgslSources = (vCode || fCode || cCode) ? { vertex: vCode || undefined, fragment: fCode || undefined, compute: cCode || undefined } : undefined;
+      const wgsl = directCode || [vCode, fCode, cCode].filter(Boolean).join("\n// --- stage ---\n");
+      const label = typeof item.label === "string" ? item.label : (typeof inner.label === "string" ? inner.label : "");
+      const cleanDesc = JSON.parse(canonicalizeDescriptor(inner));
+      return {
+        kind,
+        label,
+        wgsl,
+        wgslSources,
+        descriptor: cleanDesc,
+        adapterTag: typeof item.adapterTag === "string" ? item.adapterTag : defaultAdapterTag,
+      };
+    }
+
+    async function recordPipelines(
+      key: string,
+      descriptors: any[],
+      manifestOpts?: PipelineManifestCallOptions
+    ): Promise<PipelineRecordManifestResult> {
+      const normalizedKey = typeof key === "string" ? key.trim() : "";
+      const manifestKey = "manifest:" + normalizedKey;
+      const backendName = (await ensureDB()) ? "indexeddb" : "memory";
+      if (!normalizedKey || !Array.isArray(descriptors) || descriptors.length === 0) {
+        return { key: normalizedKey, manifestKey, recorded: 0, persisted: false, backend: backendName, entryKeys: [] };
+      }
+      const entriesList: PipelineWarmupManifestEntry[] = [];
+      const entryKeys: string[] = [];
+      for (let i = 0; i < descriptors.length; i++) {
+        if (!descriptors[i]) continue;
+        const entry = normalizeManifestEntry(descriptors[i], manifestOpts?.adapterTag);
+        entriesList.push(entry);
+        const saved = await set({
+          kind: entry.kind,
+          label: entry.label,
+          wgsl: entry.wgsl,
+          descriptor: entry.descriptor,
+          adapterTag: entry.adapterTag,
+        });
+        entryKeys.push(saved.key);
+      }
+      await set({
+        key: manifestKey,
+        kind: "wgsl",
+        label: normalizedKey,
+        wgsl: "",
+        descriptor: { kind: "warmup-manifest", key: normalizedKey, entries: entriesList },
+        adapterTag: manifestOpts?.adapterTag || "",
+      });
+      return {
+        key: normalizedKey,
+        manifestKey,
+        recorded: entriesList.length,
+        persisted: true,
+        backend: backendName,
+        entryKeys,
+      };
+    }
+
+    async function warmFromCache(
+      device: any,
+      key: string,
+      manifestOpts?: PipelineManifestCallOptions
+    ): Promise<PipelineWarmFromCacheResult> {
+      const normalizedKey = typeof key === "string" ? key.trim() : "";
+      const backendName = (await ensureDB()) ? "indexeddb" : "memory";
+      if (!device || !normalizedKey) {
+        return { key: normalizedKey, found: false, cacheHit: false, warmed: 0, pipelines: [], modules: [], backend: backendName, errors: [] };
+      }
+      const manifestRec = await get("manifest:" + normalizedKey);
+      if (!manifestRec) {
+        return { key: normalizedKey, found: false, cacheHit: false, warmed: 0, pipelines: [], modules: [], backend: backendName, errors: [] };
+      }
+      let parsed: { entries?: PipelineWarmupManifestEntry[] } | null = null;
+      try {
+        parsed = JSON.parse(manifestRec.descriptorJson);
+      } catch (_err) {
+        parsed = null;
+      }
+      const entriesList = parsed && Array.isArray(parsed.entries) ? parsed.entries : [];
+      const pipelines: unknown[] = [];
+      const modules: unknown[] = [];
+      const errors: string[] = [];
+      const useAsync = manifestOpts?.async !== false;
+
+      for (let i = 0; i < entriesList.length; i++) {
+        const entry = entriesList[i]!;
+        try {
+          if (entry.kind === "shader-module" || entry.kind === "wgsl") {
+            const res = await warmShaderModule(device, { label: entry.label, code: entry.wgsl }, entry.adapterTag);
+            modules.push(res.module);
+            continue;
+          }
+          const descClone: any = entry.descriptor && typeof entry.descriptor === "object"
+            ? Object.assign({}, entry.descriptor)
+            : {};
+          if (entry.kind === "compute-pipeline") {
+            const cCode = entry.wgslSources?.compute || entry.wgsl;
+            if (cCode) {
+              const modRes = await warmShaderModule(device, { label: (entry.label || "compute") + "-mod", code: cCode }, entry.adapterTag);
+              modules.push(modRes.module);
+              descClone.compute = Object.assign({}, descClone.compute || { entryPoint: "main" }, { module: modRes.module });
+            }
+            if (!descClone.layout) descClone.layout = "auto";
+            const pipeKey = await computePipelineKey({ kind: "compute-pipeline", wgsl: cCode, descriptor: entry.descriptor, adapterTag: entry.adapterTag, schemaVersion });
+            let pipe = livePipelines.get(pipeKey);
+            if (!pipe) {
+              pipe = useAsync && typeof device.createComputePipelineAsync === "function"
+                ? await device.createComputePipelineAsync(descClone)
+                : device.createComputePipeline(descClone);
+              if (pipe && typeof pipe === "object") livePipelines.set(pipeKey, pipe);
+            }
+            pipelines.push(pipe);
+          } else {
+            const vCode = entry.wgslSources?.vertex || "";
+            const fCode = entry.wgslSources?.fragment || "";
+            if (vCode) {
+              const vMod = await warmShaderModule(device, { label: (entry.label || "vs") + "-vs", code: vCode }, entry.adapterTag);
+              modules.push(vMod.module);
+              descClone.vertex = Object.assign({}, descClone.vertex || { entryPoint: "vs_main" }, { module: vMod.module });
+            }
+            if (fCode) {
+              const fMod = await warmShaderModule(device, { label: (entry.label || "fs") + "-fs", code: fCode }, entry.adapterTag);
+              modules.push(fMod.module);
+              descClone.fragment = Object.assign({}, descClone.fragment || { entryPoint: "fs_main" }, { module: fMod.module });
+            }
+            if (!descClone.layout) descClone.layout = "auto";
+            const res = await warmRenderPipeline(device, descClone, {
+              async: useAsync,
+              adapterTag: entry.adapterTag,
+              wgslSources: { vertex: vCode || undefined, fragment: fCode || undefined },
+            });
+            pipelines.push(res.pipeline);
+          }
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+
+      return {
+        key: normalizedKey,
+        found: true,
+        cacheHit: true,
+        warmed: pipelines.length + modules.length,
+        pipelines,
+        modules,
+        backend: backendName,
+        errors,
+      };
+    }
+
     function close(): void {
       closed = true;
       liveModules.clear();
@@ -866,6 +1076,8 @@ interface PipelineIDBCache {
       stats,
       warmShaderModule,
       warmRenderPipeline,
+      recordPipelines,
+      warmFromCache,
       close,
     };
   }
@@ -878,6 +1090,54 @@ interface PipelineIDBCache {
     return defaultCache;
   }
 
+  function hasIndexedDBSupport(opts?: PipelineManifestCallOptions): boolean {
+    if (opts && opts.cache) return true;
+    if (opts && opts.indexedDBFactory && typeof opts.indexedDBFactory.open === "function") return true;
+    return typeof indexedDB !== "undefined" && Boolean(indexedDB) && typeof indexedDB.open === "function";
+  }
+
+  async function recordPipelines(
+    key: string,
+    descriptors: any[],
+    opts?: PipelineManifestCallOptions
+  ): Promise<PipelineRecordManifestResult> {
+    const normalizedKey = typeof key === "string" ? key.trim() : "";
+    if (!hasIndexedDBSupport(opts)) {
+      return {
+        key: normalizedKey,
+        manifestKey: "manifest:" + normalizedKey,
+        recorded: 0,
+        persisted: false,
+        backend: "noop",
+        entryKeys: [],
+      };
+    }
+    const cache = opts?.cache || (opts?.indexedDBFactory ? createCache({ indexedDBFactory: opts.indexedDBFactory }) : getDefaultCache());
+    return cache.recordPipelines(normalizedKey, descriptors, opts);
+  }
+
+  async function warmFromCache(
+    device: any,
+    key: string,
+    opts?: PipelineManifestCallOptions
+  ): Promise<PipelineWarmFromCacheResult> {
+    const normalizedKey = typeof key === "string" ? key.trim() : "";
+    if (!hasIndexedDBSupport(opts) || !device) {
+      return {
+        key: normalizedKey,
+        found: false,
+        cacheHit: false,
+        warmed: 0,
+        pipelines: [],
+        modules: [],
+        backend: "noop",
+        errors: [],
+      };
+    }
+    const cache = opts?.cache || (opts?.indexedDBFactory ? createCache({ indexedDBFactory: opts.indexedDBFactory }) : getDefaultCache());
+    return cache.warmFromCache(device, normalizedKey, opts);
+  }
+
   (window as any).__gosx_scene3d_pipeline_idb_cache_api = {
     schemaVersion: PIPELINE_IDB_SCHEMA_VERSION,
     DEFAULT_DB_NAME,
@@ -887,5 +1147,7 @@ interface PipelineIDBCache {
     computePipelineKey,
     createCache,
     getDefaultCache,
+    recordPipelines,
+    warmFromCache,
   };
 })();

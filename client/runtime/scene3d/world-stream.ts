@@ -104,8 +104,19 @@ interface WorldStreamControllerOptions {
   floatingOrigin?: any;
 }
 
+interface WorldStreamSyncStepReport {
+  evicted: string[];
+  tierChanged: string[];
+  plan: WorldStreamPlanEntry[];
+  fullCells: string[];
+  hlodCells: string[];
+  impostorCells: string[];
+  culledCells: string[];
+}
+
 interface WorldStreamController {
   plan: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => WorldStreamPlanEntry[];
+  evictOutOfRange: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => WorldStreamSyncStepReport;
   update: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => Promise<WorldStreamUpdateReport>;
   getResidentCells: () => ResidentWorldCell[];
   getCellState: (key: string) => { state: "unloaded" | "loading" | "resident"; tier: WorldStreamLODTier | null; entry: ResidentWorldCell | null };
@@ -904,6 +915,53 @@ interface ImpostorSelectionResult {
       };
     }
 
+    function evictOutOfRange(
+      cameraWorld: readonly [number, number, number],
+      cameraForward?: readonly [number, number, number]
+    ): WorldStreamSyncStepReport {
+      if (disposed) {
+        return { evicted: [], tierChanged: [], plan: [], fullCells: [], hlodCells: [], impostorCells: [], culledCells: [] };
+      }
+      const entries = plan(cameraWorld, cameraForward);
+      const entryByKey = new Map<string, WorldStreamPlanEntry>();
+      const fullCells: string[] = [];
+      const hlodCells: string[] = [];
+      const impostorCells: string[] = [];
+      const culledCells: string[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        const p = entries[i];
+        entryByKey.set(p.key, p);
+        if (p.tier === "full") fullCells.push(p.key);
+        else if (p.tier === "hlod") hlodCells.push(p.key);
+        else if (p.tier === "impostor") impostorCells.push(p.key);
+        else culledCells.push(p.key);
+      }
+
+      const evicted: string[] = [];
+      const tierChanged: string[] = [];
+      for (const [key, inflight] of loading.entries()) {
+        const p = entryByKey.get(key);
+        if (!p || p.distance > unloadRadius) {
+          inflight.cancelled = true;
+          loading.delete(key);
+        }
+      }
+      for (const [key, entry] of Array.from(resident.entries())) {
+        const p = entryByKey.get(key);
+        if (!p || p.distance > unloadRadius) {
+          if (evictEntry(key)) evicted.push(key);
+          continue;
+        }
+        entry.distance = p.distance;
+        entry.priorityScore = p.score;
+        if (entry.tier !== p.tier && p.tier !== "culled") {
+          entry.tier = p.tier;
+          tierChanged.push(key);
+        }
+      }
+      return { evicted, tierChanged, plan: entries, fullCells, hlodCells, impostorCells, culledCells };
+    }
+
     function dispose(): void {
       if (disposed) return;
       disposed = true;
@@ -918,12 +976,139 @@ interface ImpostorSelectionResult {
 
     return {
       plan,
+      evictOutOfRange,
       update,
       getResidentCells,
       getCellState,
       stats,
       dispose,
       isDisposed: () => disposed,
+    };
+  }
+
+  const ownerStreamControllers = new WeakMap<object, WorldStreamController>();
+  let defaultStreamController: WorldStreamController | null = null;
+
+  function disposeOwner(owner?: object): void {
+    if (owner) {
+      const ctrl = ownerStreamControllers.get(owner);
+      if (ctrl) {
+        ctrl.dispose();
+        ownerStreamControllers.delete(owner);
+      }
+      return;
+    }
+    if (defaultStreamController) {
+      defaultStreamController.dispose();
+      defaultStreamController = null;
+    }
+  }
+
+  function stepFrame(
+    ctx: any,
+    floatingOriginCtrl: any,
+    camWorld: readonly [number, number, number],
+    camFwd: readonly [number, number, number]
+  ): any {
+    if (!ctx) return null;
+    let ctrl: WorldStreamController | null = ctx.worldStream || null;
+    if (!ctrl) {
+      if (ctx.owner) {
+        const cachedCtrl = ownerStreamControllers.get(ctx.owner) || null;
+        if (cachedCtrl && !cachedCtrl.isDisposed()) {
+          ctrl = cachedCtrl;
+        } else if (ctx.manifest) {
+          ctrl = createWorldStreamController({
+            ...(ctx.worldStreamOptions || {}),
+            manifest: ctx.manifest,
+            floatingOrigin: floatingOriginCtrl,
+          });
+          ownerStreamControllers.set(ctx.owner, ctrl);
+        }
+      } else if (ctx.manifest) {
+        if (!defaultStreamController || defaultStreamController.isDisposed() || ctx.worldStreamOptions) {
+          if (defaultStreamController && !defaultStreamController.isDisposed()) {
+            defaultStreamController.dispose();
+          }
+          defaultStreamController = createWorldStreamController({
+            ...(ctx.worldStreamOptions || {}),
+            manifest: ctx.manifest,
+            floatingOrigin: floatingOriginCtrl,
+          });
+        }
+        ctrl = defaultStreamController;
+      } else if (defaultStreamController && !defaultStreamController.isDisposed()) {
+        ctrl = defaultStreamController;
+      }
+    }
+
+    const impostorSelections: Array<{ id: string; selection: ImpostorSelectionResult }> = [];
+    const grid: OctahedralGridData | null = ctx.impostorGrid || null;
+    if (grid && Array.isArray(ctx.impostorObjects)) {
+      for (let i = 0; i < ctx.impostorObjects.length; i++) {
+        const imp = ctx.impostorObjects[i];
+        if (!imp || !imp.worldPosition) continue;
+        impostorSelections.push({
+          id: String(imp.id || i),
+          selection: selectImpostorViews(grid, imp.worldPosition, camWorld),
+        });
+      }
+    }
+
+    if (!ctrl) {
+      return impostorSelections.length > 0 ? { impostorSelections, controller: null } : null;
+    }
+
+    const syncReport = ctrl.evictOutOfRange(camWorld, camFwd);
+    const streamPromise = ctrl.update(camWorld, camFwd);
+
+    if (grid) {
+      const cells = ctrl.getResidentCells();
+      for (let i = 0; i < cells.length; i++) {
+        const entry = cells[i];
+        if (entry.tier === "impostor") {
+          impostorSelections.push({
+            id: entry.key,
+            selection: selectImpostorViews(grid, entry.cell.center, camWorld),
+          });
+        }
+      }
+    }
+
+    return {
+      controller: ctrl,
+      plan: syncReport.plan,
+      fullCells: syncReport.fullCells,
+      hlodCells: syncReport.hlodCells,
+      impostorCells: syncReport.impostorCells,
+      culledCells: syncReport.culledCells,
+      evicted: syncReport.evicted,
+      tierChanged: syncReport.tierChanged,
+      impostorSelections,
+      streamPromise,
+      stats: ctrl.stats(),
+    };
+  }
+
+  function rebaseFrame(ctx: any = {}): any {
+    const foApi = (window as any).__gosx_scene3d_floating_origin_api;
+    if (foApi && typeof foApi.rebaseFrame === "function") {
+      return foApi.rebaseFrame(ctx);
+    }
+    if (ctx && ctx.dispose === true) {
+      disposeOwner(ctx.owner);
+      return { active: false, worldStream: null };
+    }
+    const rawCam = ctx?.cameraPosition ?? ctx?.camera?.position ?? ctx?.camera ?? [0, 0, 0];
+    const camWorld: [number, number, number] = Array.isArray(rawCam)
+      ? [finiteNum(rawCam[0], 0), finiteNum(rawCam[1], 0), finiteNum(rawCam[2], 0)]
+      : [finiteNum(rawCam.x, 0), finiteNum(rawCam.y, 0), finiteNum(rawCam.z, 0)];
+    const rawFwd = ctx?.cameraForward ?? ctx?.camera?.forward ?? [0, 0, -1];
+    const camFwd: [number, number, number] = [finiteNum(rawFwd[0], 0), finiteNum(rawFwd[1], 0), finiteNum(rawFwd[2], -1)];
+    return {
+      active: true,
+      cameraWorld: camWorld,
+      worldStream: stepFrame(ctx, null, camWorld, camFwd),
     };
   }
 
@@ -939,5 +1124,8 @@ interface ImpostorSelectionResult {
     createOctahedralGrid,
     selectImpostorViews,
     createWorldStreamController,
+    stepFrame,
+    disposeOwner,
+    rebaseFrame,
   };
 })();

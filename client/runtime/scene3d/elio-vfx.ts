@@ -23,8 +23,12 @@ interface ElioVFXCreateOptions {
   clothVertices?: number;
   clothConstraints?: number;
   clothSubsteps?: number;
+  fluidGridSize?: [number, number, number];
+  fluidAdvect?: boolean;
   workgroupSize?: number;
   maxPassesPerCB?: number;
+  targetFormat?: string;
+  sampleCount?: number;
   labelPrefix?: string;
   host?: ElioVFXHost;
   depthView?: any;
@@ -41,13 +45,22 @@ interface ElioVFXFrameInput {
   friction?: number;
   viewProj?: Float32Array | number[];
   invViewProj?: Float32Array | number[];
+  cameraPos?: [number, number, number];
   emitterPos?: [number, number, number];
   emitterRadius?: number;
+  fluidAdvect?: boolean;
+  fluidBuoyancy?: number;
+  fluidDissipation?: number;
   inlineTiming?: boolean;
   host?: ElioVFXHost;
   depthView?: any;
   sdfTextureView?: any;
   velocityFieldView?: any;
+  renderPass?: any;
+  colorView?: any;
+  depthAttachmentView?: any;
+  targetFormat?: string;
+  sampleCount?: number;
   timestampWrites?: Record<string, unknown>;
 }
 
@@ -56,8 +69,11 @@ interface ElioVFXStats {
   ribbonSegments: number;
   clothVertices: number;
   clothSubsteps: number;
+  fluidGridSize: [number, number, number];
   pingPongParity: number;
   indirectDispatches: number;
+  fluidAdvectPasses: number;
+  renderDrawCalls: number;
   lastPassesEncoded: number;
   chunkCount: number;
   submittedCommandBuffers: number;
@@ -67,6 +83,7 @@ interface ElioVFXStats {
 
 interface ElioVFXSystem {
   step: (encoder: any, frame?: ElioVFXFrameInput) => boolean;
+  render: (passOrEncoder: any, frame?: ElioVFXFrameInput) => boolean;
   buffers: () => {
     particles: any;
     aliveA: any;
@@ -79,9 +96,41 @@ interface ElioVFXSystem {
     ribbonIndirectDraw: any;
     clothPositions: any;
     clothConstraints: any;
+    fluidDensityA: any;
+    fluidDensityB: any;
+    fluidVelocityA: any;
+    fluidVelocityB: any;
   };
   stats: () => ElioVFXStats;
   dispose: () => void;
+}
+
+interface ElioVFXLiveContext extends ElioVFXFrameInput {
+  device?: any;
+  encoder?: any;
+  owner?: object;
+  environment?: any;
+  camera?: { x?: number; y?: number; z?: number } | [number, number, number];
+  maxParticles?: number;
+  ribbonSegments?: number;
+  clothVertices?: number;
+  clothConstraints?: number;
+  clothSubsteps?: number;
+  fluidGridSize?: [number, number, number];
+  enabled?: boolean;
+  dispose?: boolean;
+}
+
+interface ElioVFXLiveStepResult {
+  active: boolean;
+  stepped: boolean;
+  rendered: boolean;
+  fluidAdvected: boolean;
+  clothSimulated: boolean;
+  ribbonRendered: boolean;
+  indirectDraws: number;
+  stats: ElioVFXStats | null;
+  system: ElioVFXSystem | null;
 }
 
 (function () {
@@ -96,6 +145,8 @@ interface ElioVFXSystem {
     "    counts: vec4u,",                // x=maxParticles, y=ribbonSegments, z=clothVertices, w=clothConstraints
     "    viewProj: mat4x4f,",
     "    invViewProj: mat4x4f,",
+    "    cameraPos: vec4f,",             // xyz=cameraPos, w=fluidDissipation
+    "    fluidParams: vec4f,",           // xyz=fluidBoundsScale, w=fluidBuoyancy
     "};",
     "struct Particle {",
     "    posAge: vec4f,",
@@ -120,6 +171,10 @@ interface ElioVFXSystem {
     "    instanceCount: u32,",
     "    firstVertex: u32,",
     "    firstInstance: u32,",
+    "};",
+    "struct RibbonVertex {",
+    "    posWidth: vec4f,",
+    "    tangentAge: vec4f,",
     "};",
   ].join("\n");
 
@@ -187,6 +242,7 @@ interface ElioVFXSystem {
     "@group(0) @binding(5) var<storage, read_write> counters: Counters;",
     "@group(0) @binding(6) var sdfField: texture_3d<f32>;",
     "@group(0) @binding(7) var depthTex: texture_2d<f32>;",
+    "@group(0) @binding(8) var velocityField: texture_3d<f32>;",
     "@compute @workgroup_size(64, 1, 1)",
     "fn main(@builtin(global_invocation_id) gid: vec3u) {",
     "    let aliveN = atomicLoad(&counters.aliveCount);",
@@ -201,7 +257,10 @@ interface ElioVFXSystem {
     "        if (deadSlot < u.counts.x) { deadList[deadSlot] = pid; }",
     "        return;",
     "    }",
-    "    var vel = p.velLife.xyz + u.gravityFriction.xyz * dt;",
+    "    let velDims = vec3f(textureDimensions(velocityField, 0));",
+    "    let velUvw = clamp((p.posAge.xyz - u.emitterPosRadius.xyz) * u.fluidParams.xyz + vec3f(0.5), vec3f(0.0), vec3f(0.999));",
+    "    let gridVel = textureLoad(velocityField, vec3i(velUvw * velDims), 0).xyz;",
+    "    var vel = p.velLife.xyz + (u.gravityFriction.xyz + gridVel) * dt;",
     "    var pos = p.posAge.xyz + vel * dt;",
     "    // 3D SDF voxel field collision + floor plane fallback.",
     "    let sdfDims = vec3f(textureDimensions(sdfField, 0));",
@@ -251,7 +310,6 @@ interface ElioVFXSystem {
 
   const WGSL_RIBBON_TRAIL = [
     WGSL_COMMON_STRUCTS,
-    "struct RibbonVertex { posWidth: vec4f, tangentAge: vec4f };",
     "@group(0) @binding(0) var<uniform> u: SimUniforms;",
     "@group(0) @binding(1) var<storage, read> particles: array<Particle>;",
     "@group(0) @binding(2) var<storage, read> aliveOut: array<u32>;",
@@ -316,6 +374,120 @@ interface ElioVFXSystem {
     "}",
   ].join("\n");
 
+  const WGSL_FLUID_ADVECT = [
+    WGSL_COMMON_STRUCTS,
+    "@group(0) @binding(0) var<uniform> u: SimUniforms;",
+    "@group(0) @binding(1) var srcDensity: texture_3d<f32>;",
+    "@group(0) @binding(2) var srcVelocity: texture_3d<f32>;",
+    "@group(0) @binding(3) var dstDensity: texture_storage_3d<rgba16float, write>;",
+    "@group(0) @binding(4) var dstVelocity: texture_storage_3d<rgba16float, write>;",
+    "fn sampleGrid3D(tex: texture_3d<f32>, pos: vec3f, dims: vec3i) -> vec4f {",
+    "    let p = clamp(pos, vec3f(0.0), vec3f(dims) - vec3f(1.001));",
+    "    let i0 = vec3i(floor(p));",
+    "    let i1 = min(i0 + vec3i(1), dims - vec3i(1));",
+    "    let f = fract(p);",
+    "    let c000 = textureLoad(tex, i0, 0);",
+    "    let c100 = textureLoad(tex, vec3i(i1.x, i0.y, i0.z), 0);",
+    "    let c010 = textureLoad(tex, vec3i(i0.x, i1.y, i0.z), 0);",
+    "    let c110 = textureLoad(tex, vec3i(i1.x, i1.y, i0.z), 0);",
+    "    let c001 = textureLoad(tex, vec3i(i0.x, i0.y, i1.z), 0);",
+    "    let c101 = textureLoad(tex, vec3i(i1.x, i0.y, i1.z), 0);",
+    "    let c011 = textureLoad(tex, vec3i(i0.x, i1.y, i1.z), 0);",
+    "    let c111 = textureLoad(tex, i1, 0);",
+    "    let x00 = mix(c000, c100, f.x); let x10 = mix(c010, c110, f.x);",
+    "    let x01 = mix(c001, c101, f.x); let x11 = mix(c011, c111, f.x);",
+    "    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);",
+    "}",
+    "@compute @workgroup_size(4, 4, 4)",
+    "fn main(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let dims = vec3i(textureDimensions(srcDensity, 0));",
+    "    let coord = vec3i(gid.xyz);",
+    "    if (any(coord >= dims)) { return; }",
+    "    let dt = max(u.dtTimeEmitRestitution.x, 1e-4);",
+    "    let vel = textureLoad(srcVelocity, coord, 0).xyz;",
+    "    let backPos = vec3f(coord) - vel * dt * vec3f(dims) * u.fluidParams.xyz;",
+    "    let diss = clamp(u.cameraPos.w, 0.85, 0.999);",
+    "    var dens = sampleGrid3D(srcDensity, backPos, dims) * diss;",
+    "    var advVel = sampleGrid3D(srcVelocity, backPos, dims).xyz * diss;",
+    "    let uvw = (vec3f(coord) + 0.5) / vec3f(dims);",
+    "    let dist = length(uvw - vec3f(0.5, 0.25, 0.5));",
+    "    if (dist < 0.2 && u.dtTimeEmitRestitution.z > 0.0) {",
+    "        let inject = (1.0 - dist / 0.2) * clamp(u.dtTimeEmitRestitution.z * 0.02, 0.05, 1.0);",
+    "        dens.x = min(dens.x + inject, 4.0);",
+    "        advVel.y += u.fluidParams.w * dt;",
+    "    }",
+    "    advVel.y += dens.x * u.fluidParams.w * dt * 0.25;",
+    "    textureStore(dstDensity, coord, dens);",
+    "    textureStore(dstVelocity, coord, vec4f(advVel, 0.0));",
+    "}",
+  ].join("\n");
+
+  const WGSL_BILLBOARD_RENDER = [
+    WGSL_COMMON_STRUCTS,
+    "@group(0) @binding(0) var<uniform> u: SimUniforms;",
+    "@group(0) @binding(1) var<storage, read> particles: array<Particle>;",
+    "@group(0) @binding(2) var<storage, read> aliveOut: array<u32>;",
+    "struct BillboardVSOut {",
+    "    @builtin(position) clipPos: vec4f,",
+    "    @location(0) uv: vec2f,",
+    "    @location(1) color: vec4f,",
+    "};",
+    "@vertex",
+    "fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> BillboardVSOut {",
+    "    var corners = array<vec2f, 6>(",
+    "        vec2f(-0.5, -0.5), vec2f(0.5, -0.5), vec2f(0.5, 0.5),",
+    "        vec2f(-0.5, -0.5), vec2f(0.5, 0.5), vec2f(-0.5, 0.5)",
+    "    );",
+    "    let pid = aliveOut[iid];",
+    "    let p = particles[pid];",
+    "    let c = corners[vid % 6u];",
+    "    let right = normalize(vec3f(u.viewProj[0][0], u.viewProj[1][0], u.viewProj[2][0]) + vec3f(1e-5, 0.0, 0.0));",
+    "    let up = normalize(vec3f(u.viewProj[0][1], u.viewProj[1][1], u.viewProj[2][1]) + vec3f(0.0, 1e-5, 0.0));",
+    "    let size = max(p.sizeSeedFlags.x, 0.01);",
+    "    let worldPos = p.posAge.xyz + (right * c.x + up * c.y) * size;",
+    "    let ageFrac = clamp(p.posAge.w / max(p.velLife.w, 1e-3), 0.0, 1.0);",
+    "    var out: BillboardVSOut;",
+    "    out.clipPos = u.viewProj * vec4f(worldPos, 1.0);",
+    "    out.uv = c + 0.5;",
+    "    out.color = vec4f(p.color.rgb, p.color.a * (1.0 - ageFrac));",
+    "    return out;",
+    "}",
+    "@fragment",
+    "fn fs_main(in: BillboardVSOut) -> @location(0) vec4f {",
+    "    let d = length(in.uv - vec2f(0.5)) * 2.0;",
+    "    let soft = clamp(1.0 - d * d, 0.0, 1.0);",
+    "    return vec4f(in.color.rgb * soft, in.color.a * soft);",
+    "}",
+  ].join("\n");
+
+  const WGSL_RIBBON_RENDER = [
+    WGSL_COMMON_STRUCTS,
+    "@group(0) @binding(0) var<uniform> u: SimUniforms;",
+    "@group(0) @binding(1) var<storage, read> ribbonVerts: array<RibbonVertex>;",
+    "struct RibbonVSOut {",
+    "    @builtin(position) clipPos: vec4f,",
+    "    @location(0) alpha: f32,",
+    "};",
+    "@vertex",
+    "fn vs_main(@builtin(vertex_index) vid: u32) -> RibbonVSOut {",
+    "    let seg = vid / 2u;",
+    "    let side = select(-1.0, 1.0, (vid & 1u) != 0u);",
+    "    let rv = ribbonVerts[seg];",
+    "    let toCam = normalize(u.cameraPos.xyz - rv.posWidth.xyz + vec3f(0.0, 0.0, 1e-4));",
+    "    let tangent = normalize(rv.tangentAge.xyz + vec3f(1e-5, 0.0, 0.0));",
+    "    let perp = normalize(cross(toCam, tangent) + vec3f(1e-5, 0.0, 0.0));",
+    "    let worldPos = rv.posWidth.xyz + perp * (side * rv.posWidth.w);",
+    "    var out: RibbonVSOut;",
+    "    out.clipPos = u.viewProj * vec4f(worldPos, 1.0);",
+    "    out.alpha = clamp(1.0 - rv.tangentAge.w * 0.25, 0.0, 1.0);",
+    "    return out;",
+    "}",
+    "@fragment",
+    "fn fs_main(in: RibbonVSOut) -> @location(0) vec4f {",
+    "    return vec4f(0.95, 0.72, 0.35, in.alpha);",
+    "}",
+  ].join("\n");
+
   function clampInt(val: number | undefined, def: number, min: number, max: number): number {
     const n = Number(val);
     if (!Number.isFinite(n)) return def;
@@ -343,6 +515,33 @@ interface ElioVFXSystem {
     return entry.ready === true ? (entry.pipeline || handle) : null;
   }
 
+  function createRenderPipeline(device: any, host: ElioVFXHost | undefined, label: string, wgsl: string, format: string, sampleCount: number, topology: string): any {
+    if (!device || typeof device.createRenderPipeline !== "function") return null;
+    const module = device.createShaderModule({ label: label + "-mod", code: wgsl });
+    const desc = {
+      label,
+      layout: "auto",
+      vertex: { module, entryPoint: "vs_main" },
+      fragment: {
+        module,
+        entryPoint: "fs_main",
+        targets: [{
+          format,
+          blend: {
+            color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+          },
+        }],
+      },
+      primitive: { topology, cullMode: "none" },
+      multisample: sampleCount > 1 ? { count: sampleCount } : undefined,
+    };
+    if (host && typeof host.create === "function") {
+      return host.create(device, "render", desc);
+    }
+    return device.createRenderPipeline(desc);
+  }
+
   function createSystem(device: any, opts: ElioVFXCreateOptions = {}): ElioVFXSystem {
     if (!device) throw new Error("elio-vfx: WebGPU device is required");
     const prefix = opts.labelPrefix || "gosx-elio-vfx-";
@@ -353,6 +552,15 @@ interface ElioVFXSystem {
     const clothSubsteps = clampInt(opts.clothSubsteps, 4, 1, 256);
     const wgSize = clampInt(opts.workgroupSize, DEFAULT_WORKGROUP_SIZE, 1, 256);
     const maxPassesPerCB = clampInt(opts.maxPassesPerCB, METAL_MAX_COMPUTE_PASSES_PER_CB, 1, 63);
+    const fluidEnabled = Boolean(opts.fluidAdvect || opts.fluidGridSize);
+    const rawFluid = opts.fluidGridSize || (fluidEnabled ? [16, 16, 16] : [0, 0, 0]);
+    const fluidGridSize: [number, number, number] = [
+      fluidEnabled ? clampInt(rawFluid[0], 16, 4, 128) : 0,
+      fluidEnabled ? clampInt(rawFluid[1], 16, 4, 128) : 0,
+      fluidEnabled ? clampInt(rawFluid[2], 16, 4, 128) : 0,
+    ];
+    const targetFormat = opts.targetFormat || "bgra8unorm";
+    const sampleCount = clampInt(opts.sampleCount, 1, 1, 8);
     const host = opts.host;
     const owned: any[] = [];
 
@@ -367,10 +575,10 @@ interface ElioVFXSystem {
     const counters = device.createBuffer({ label: prefix + "counters", size: 16, usage: STORAGE_RW });
     const indirectDispatch = device.createBuffer({ label: prefix + "indirect-dispatch", size: 16, usage: INDIRECT_RW });
     const indirectDraw = device.createBuffer({ label: prefix + "indirect-draw", size: 16, usage: INDIRECT_RW });
-    const uniforms = device.createBuffer({ label: prefix + "uniforms", size: 192, usage: UNIFORM_USAGE });
+    const uniforms = device.createBuffer({ label: prefix + "uniforms", size: 224, usage: UNIFORM_USAGE });
     owned.push(particles, aliveA, aliveB, deadList, counters, indirectDispatch, indirectDraw, uniforms);
 
-    // Fallback 1x1x1 SDF and 1x1 depth textures when caller supplies none.
+    // Fallback 1x1x1 SDF, 1x1x1 velocity, and 1x1 depth textures when caller supplies none.
     const fallbackSDF = device.createTexture({
       label: prefix + "fallback-sdf",
       dimension: "3d",
@@ -385,9 +593,34 @@ interface ElioVFXSystem {
       format: "r32float",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
-    owned.push(fallbackSDF, fallbackDepth);
+    const fallbackVel = device.createTexture({
+      label: prefix + "fallback-velocity",
+      dimension: "3d",
+      size: [1, 1, 1],
+      format: "rgba16float",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    owned.push(fallbackSDF, fallbackDepth, fallbackVel);
     const fallbackSDFView = fallbackSDF.createView({ dimension: "3d" });
     const fallbackDepthView = fallbackDepth.createView({ dimension: "2d" });
+    const fallbackVelView = fallbackVel.createView({ dimension: "3d" });
+
+    let fluidDensityA: any = null;
+    let fluidDensityB: any = null;
+    let fluidVelocityA: any = null;
+    let fluidVelocityB: any = null;
+    let fluidDensityViews: [any, any] = [null, null];
+    let fluidVelocityViews: [any, any] = [null, null];
+    if (fluidGridSize[0] > 0 && fluidGridSize[1] > 0 && fluidGridSize[2] > 0) {
+      const GRID_3D_USAGE = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST;
+      fluidDensityA = device.createTexture({ label: prefix + "fluid-density-a", dimension: "3d", size: fluidGridSize, format: "rgba16float", usage: GRID_3D_USAGE });
+      fluidDensityB = device.createTexture({ label: prefix + "fluid-density-b", dimension: "3d", size: fluidGridSize, format: "rgba16float", usage: GRID_3D_USAGE });
+      fluidVelocityA = device.createTexture({ label: prefix + "fluid-vel-a", dimension: "3d", size: fluidGridSize, format: "rgba16float", usage: GRID_3D_USAGE });
+      fluidVelocityB = device.createTexture({ label: prefix + "fluid-vel-b", dimension: "3d", size: fluidGridSize, format: "rgba16float", usage: GRID_3D_USAGE });
+      owned.push(fluidDensityA, fluidDensityB, fluidVelocityA, fluidVelocityB);
+      fluidDensityViews = [fluidDensityA.createView({ dimension: "3d" }), fluidDensityB.createView({ dimension: "3d" })];
+      fluidVelocityViews = [fluidVelocityA.createView({ dimension: "3d" }), fluidVelocityB.createView({ dimension: "3d" })];
+    }
 
     let ribbonBuf: any = null;
     let ribbonIndirectDraw: any = null;
@@ -413,11 +646,17 @@ interface ElioVFXSystem {
     const pSpawn = createComputePipeline(device, host, prefix + "spawn", WGSL_SPAWN, "main");
     const pSim = createComputePipeline(device, host, prefix + "sim-compact", WGSL_SIM_COMPACT, "main");
     const pFinalize = createComputePipeline(device, host, prefix + "finalize-args", WGSL_FINALIZE_ARGS, "main");
+    const pFluid = fluidDensityA ? createComputePipeline(device, host, prefix + "fluid-advect", WGSL_FLUID_ADVECT, "main") : null;
     const pRibbon = ribbonSegments > 0 ? createComputePipeline(device, host, prefix + "ribbon", WGSL_RIBBON_TRAIL, "main") : null;
     const pClothPredict = clothVertices > 0 ? createComputePipeline(device, host, prefix + "cloth-predict", WGSL_XPBD_CLOTH, "predict") : null;
     const pClothSolve = clothVertices > 0 ? createComputePipeline(device, host, prefix + "cloth-solve", WGSL_XPBD_CLOTH, "solve") : null;
 
-    const uniformBytes = new ArrayBuffer(192);
+    let pBillboardRender: any = null;
+    let pRibbonRender: any = null;
+    let renderFormat = targetFormat;
+    let renderSamples = sampleCount;
+
+    const uniformBytes = new ArrayBuffer(224);
     const uniformF32 = new Float32Array(uniformBytes);
     const uniformU32 = new Uint32Array(uniformBytes);
     // Identity viewProj & invViewProj defaults.
@@ -425,11 +664,18 @@ interface ElioVFXSystem {
       uniformF32[16 + i * 5] = 1;
       uniformF32[32 + i * 5] = 1;
     }
+    uniformF32[51] = 0.985;
+    uniformF32[52] = 0.05;
+    uniformF32[53] = 0.05;
+    uniformF32[54] = 0.05;
+    uniformF32[55] = 1.5;
 
     let initialized = false;
     let disposed = false;
     let parity = 0;
     let indirectDispatches = 0;
+    let fluidAdvectPasses = 0;
+    let renderDrawCalls = 0;
     let lastPassesEncoded = 0;
     let chunkCount = 0;
     let submittedCommandBuffers = 0;
@@ -494,12 +740,24 @@ interface ElioVFXSystem {
       if (frame.invViewProj && frame.invViewProj.length >= 16) {
         for (let i = 0; i < 16; i++) uniformF32[32 + i] = Number(frame.invViewProj[i]) || 0;
       }
+      const camPos = frame.cameraPos || [0, 0, 10];
+      uniformF32[48] = Number(camPos[0]) || 0;
+      uniformF32[49] = Number(camPos[1]) || 0;
+      uniformF32[50] = Number(camPos[2]) || 0;
+      uniformF32[51] = Number.isFinite(frame.fluidDissipation) ? Number(frame.fluidDissipation) : 0.985;
+      uniformF32[52] = 0.05;
+      uniformF32[53] = 0.05;
+      uniformF32[54] = 0.05;
+      uniformF32[55] = Number.isFinite(frame.fluidBuoyancy) ? Number(frame.fluidBuoyancy) : 1.5;
       device.queue.writeBuffer(uniforms, 0, uniformBytes);
 
       const aliveIn = parity % 2 === 0 ? aliveA : aliveB;
       const aliveOut = parity % 2 === 0 ? aliveB : aliveA;
       const sdfView = frame.sdfTextureView || opts.sdfTextureView || fallbackSDFView;
       const depthView = frame.depthView || opts.depthView || fallbackDepthView;
+      const velSrcIdx = parity % 2;
+      const velDstIdx = (parity + 1) % 2;
+      const velView = frame.velocityFieldView || opts.velocityFieldView || (fluidVelocityViews[velSrcIdx] || fallbackVelView);
 
       const ops: Array<(targetEncoder: any, allowTS: boolean) => void> = [];
 
@@ -521,6 +779,31 @@ interface ElioVFXSystem {
         initialized = true;
       }
 
+      if (pFluid && fluidDensityA && fluidVelocityA && frame.fluidAdvect !== false) {
+        const pipeFluid = resolvePipeline(host, pFluid);
+        if (pipeFluid) {
+          const bgFluid = cachedBindGroup("fluid-" + velSrcIdx, pipeFluid, [
+            { binding: 0, resource: { buffer: uniforms } },
+            { binding: 1, resource: fluidDensityViews[velSrcIdx] },
+            { binding: 2, resource: fluidVelocityViews[velSrcIdx] },
+            { binding: 3, resource: fluidDensityViews[velDstIdx] },
+            { binding: 4, resource: fluidVelocityViews[velDstIdx] },
+          ]);
+          ops.push((enc, allowTS) => {
+            const cp = enc.beginComputePass(makePassDesc(prefix + "fluid-advect", !allowTS, frame.timestampWrites));
+            cp.setPipeline(pipeFluid);
+            cp.setBindGroup(0, bgFluid);
+            cp.dispatchWorkgroups(
+              Math.ceil(fluidGridSize[0] / 4),
+              Math.ceil(fluidGridSize[1] / 4),
+              Math.ceil(fluidGridSize[2] / 4)
+            );
+            fluidAdvectPasses++;
+            cp.end();
+          });
+        }
+      }
+
       if (emitCount > 0) {
         const bgSpawn = cachedBindGroup("spawn-" + (parity % 2), pipeSpawn, [
           { binding: 0, resource: { buffer: uniforms } },
@@ -539,7 +822,7 @@ interface ElioVFXSystem {
         });
       }
 
-      const simKey = "sim-" + (parity % 2) + (frame.sdfTextureView ? "-customsdf" : "") + (frame.depthView ? "-customdepth" : "");
+      const simKey = "sim-" + (parity % 2) + (frame.sdfTextureView ? "-customsdf" : "") + (frame.depthView ? "-customdepth" : "") + (frame.velocityFieldView ? "-customvel" : "");
       const bgSim = cachedBindGroup(simKey, pipeSim, [
         { binding: 0, resource: { buffer: uniforms } },
         { binding: 1, resource: { buffer: particles } },
@@ -549,6 +832,7 @@ interface ElioVFXSystem {
         { binding: 5, resource: { buffer: counters } },
         { binding: 6, resource: sdfView },
         { binding: 7, resource: depthView },
+        { binding: 8, resource: velView },
       ]);
       ops.push((enc, allowTS) => {
         const cp = enc.beginComputePass(makePassDesc(prefix + "sim-compact", !allowTS, frame.timestampWrites));
@@ -660,6 +944,79 @@ interface ElioVFXSystem {
       return true;
     }
 
+    function ensureRenderPipelines(fmt: string, samples: number): void {
+      if (pBillboardRender && renderFormat === fmt && renderSamples === samples) return;
+      renderFormat = fmt;
+      renderSamples = samples;
+      pBillboardRender = createRenderPipeline(device, host, prefix + "billboard-render", WGSL_BILLBOARD_RENDER, fmt, samples, "triangle-list");
+      if (ribbonSegments > 0 && ribbonBuf) {
+        pRibbonRender = createRenderPipeline(device, host, prefix + "ribbon-render", WGSL_RIBBON_RENDER, fmt, samples, "triangle-strip");
+      }
+    }
+
+    function render(passOrEncoder: any, frame: ElioVFXFrameInput = {}): boolean {
+      if (disposed || !passOrEncoder) return false;
+      const fmt = frame.targetFormat || renderFormat;
+      const samples = clampInt(frame.sampleCount, renderSamples, 1, 8);
+      ensureRenderPipelines(fmt, samples);
+      const pipeBill = resolvePipeline(host, pBillboardRender);
+      if (!pipeBill) return false;
+
+      let pass = frame.renderPass || (typeof passOrEncoder.draw === "function" ? passOrEncoder : null);
+      let ownPass = false;
+      if (!pass && typeof passOrEncoder.beginRenderPass === "function" && frame.colorView) {
+        const rpDesc: Record<string, unknown> = {
+          label: prefix + "render-pass",
+          colorAttachments: [{ view: frame.colorView, loadOp: "load", storeOp: "store" }],
+        };
+        if (frame.depthAttachmentView) {
+          rpDesc.depthStencilAttachment = { view: frame.depthAttachmentView, depthLoadOp: "load", depthStoreOp: "store" };
+        }
+        pass = passOrEncoder.beginRenderPass(rpDesc);
+        ownPass = true;
+      }
+      if (!pass) return false;
+
+      const lastParity = parity > 0 ? (parity - 1) % 2 : 0;
+      const aliveRender = lastParity === 0 ? aliveB : aliveA;
+      const bgBill = cachedBindGroup("billboard-render-" + lastParity, pipeBill, [
+        { binding: 0, resource: { buffer: uniforms } },
+        { binding: 1, resource: { buffer: particles } },
+        { binding: 2, resource: { buffer: aliveRender } },
+      ]);
+      pass.setPipeline(pipeBill);
+      pass.setBindGroup(0, bgBill);
+      if (typeof pass.drawIndirect === "function") {
+        pass.drawIndirect(indirectDraw, 0);
+      } else {
+        pass.draw(6, maxParticles, 0, 0);
+      }
+      renderDrawCalls++;
+
+      if (pRibbonRender && ribbonBuf && ribbonIndirectDraw && ribbonSegments > 0) {
+        const pipeRibR = resolvePipeline(host, pRibbonRender);
+        if (pipeRibR) {
+          const bgRibR = cachedBindGroup("ribbon-render", pipeRibR, [
+            { binding: 0, resource: { buffer: uniforms } },
+            { binding: 1, resource: { buffer: ribbonBuf } },
+          ]);
+          pass.setPipeline(pipeRibR);
+          pass.setBindGroup(0, bgRibR);
+          if (typeof pass.drawIndirect === "function") {
+            pass.drawIndirect(ribbonIndirectDraw, 0);
+          } else {
+            pass.draw(ribbonSegments * 2, 1, 0, 0);
+          }
+          renderDrawCalls++;
+        }
+      }
+
+      if (ownPass && typeof pass.end === "function") {
+        pass.end();
+      }
+      return true;
+    }
+
     function dispose(): void {
       if (disposed) return;
       disposed = true;
@@ -672,6 +1029,7 @@ interface ElioVFXSystem {
 
     return {
       step,
+      render,
       buffers: () => ({
         particles,
         aliveA,
@@ -684,14 +1042,21 @@ interface ElioVFXSystem {
         ribbonIndirectDraw,
         clothPositions: clothPos,
         clothConstraints: clothConstraintBuf,
+        fluidDensityA,
+        fluidDensityB,
+        fluidVelocityA,
+        fluidVelocityB,
       }),
       stats: (): ElioVFXStats => ({
         maxParticles,
         ribbonSegments,
         clothVertices,
         clothSubsteps,
+        fluidGridSize,
         pingPongParity: parity,
         indirectDispatches,
+        fluidAdvectPasses,
+        renderDrawCalls,
         lastPassesEncoded,
         chunkCount,
         submittedCommandBuffers,
@@ -702,8 +1067,126 @@ interface ElioVFXSystem {
     };
   }
 
+  const deviceSystems = new WeakMap<object, ElioVFXSystem>();
+
+  function resolveCamPos(cam: ElioVFXLiveContext["camera"], fallback?: [number, number, number]): [number, number, number] {
+    if (fallback) return fallback;
+    if (Array.isArray(cam)) return [Number(cam[0]) || 0, Number(cam[1]) || 0, Number(cam[2]) || 0];
+    if (cam && typeof cam === "object") return [Number(cam.x) || 0, Number(cam.y) || 0, Number(cam.z) || 0];
+    return [0, 0, 10];
+  }
+
+  function stepAndRenderVFX(ctx: ElioVFXLiveContext): ElioVFXLiveStepResult {
+    const empty: ElioVFXLiveStepResult = {
+      active: false,
+      stepped: false,
+      rendered: false,
+      fluidAdvected: false,
+      clothSimulated: false,
+      ribbonRendered: false,
+      indirectDraws: 0,
+      stats: null,
+      system: null,
+    };
+    if (!ctx || !ctx.device) return empty;
+    const ownerKey: object = ctx.owner || ctx.device;
+    if (ctx.dispose === true) {
+      const prev = deviceSystems.get(ownerKey);
+      if (prev) {
+        prev.dispose();
+        deviceSystems.delete(ownerKey);
+      }
+      return empty;
+    }
+
+    const envCfg = ctx.environment && (ctx.environment.elioVFX || ctx.environment.vfx);
+    if (ctx.enabled === false || (!envCfg && ctx.enabled !== true && !(Number(ctx.emitCount) > 0))) {
+      return empty;
+    }
+
+    let sys = deviceSystems.get(ownerKey);
+    if (!sys || sys.stats().disposed) {
+      const cfg = typeof envCfg === "object" && envCfg ? envCfg : {};
+      sys = createSystem(ctx.device, {
+        maxParticles: ctx.maxParticles ?? cfg.maxParticles ?? 4096,
+        ribbonSegments: ctx.ribbonSegments ?? cfg.ribbonSegments ?? 256,
+        clothVertices: ctx.clothVertices ?? cfg.clothVertices ?? 64,
+        clothConstraints: ctx.clothConstraints ?? cfg.clothConstraints ?? 128,
+        clothSubsteps: ctx.clothSubsteps ?? cfg.clothSubsteps ?? 4,
+        fluidAdvect: ctx.fluidAdvect ?? cfg.fluidAdvect ?? true,
+        fluidGridSize: ctx.fluidGridSize ?? cfg.fluidGridSize ?? [16, 16, 16],
+        targetFormat: ctx.targetFormat ?? "bgra8unorm",
+        sampleCount: ctx.sampleCount ?? 1,
+        host: ctx.host,
+        depthView: ctx.depthView,
+        sdfTextureView: ctx.sdfTextureView,
+        velocityFieldView: ctx.velocityFieldView,
+      });
+      deviceSystems.set(ownerKey, sys);
+    }
+
+    const camPos = resolveCamPos(ctx.camera, ctx.cameraPos);
+    const frameInput: ElioVFXFrameInput = {
+      dt: ctx.dt,
+      time: ctx.time,
+      emitCount: ctx.emitCount ?? (typeof envCfg === "object" && envCfg ? envCfg.emitCount : undefined) ?? 64,
+      gravity: ctx.gravity,
+      restitution: ctx.restitution,
+      friction: ctx.friction,
+      viewProj: ctx.viewProj,
+      invViewProj: ctx.invViewProj,
+      cameraPos: camPos,
+      emitterPos: ctx.emitterPos,
+      emitterRadius: ctx.emitterRadius,
+      fluidAdvect: ctx.fluidAdvect ?? true,
+      fluidBuoyancy: ctx.fluidBuoyancy,
+      fluidDissipation: ctx.fluidDissipation,
+      inlineTiming: ctx.inlineTiming,
+      host: ctx.host,
+      depthView: ctx.depthView,
+      sdfTextureView: ctx.sdfTextureView,
+      velocityFieldView: ctx.velocityFieldView,
+      renderPass: ctx.renderPass,
+      colorView: ctx.colorView,
+      depthAttachmentView: ctx.depthAttachmentView,
+      targetFormat: ctx.targetFormat,
+      sampleCount: ctx.sampleCount,
+      timestampWrites: ctx.timestampWrites,
+    };
+
+    const stepped = Boolean(ctx.encoder && sys.step(ctx.encoder, frameInput));
+    const canRender = Boolean(ctx.renderPass || (ctx.encoder && ctx.colorView));
+    const rendered = canRender ? sys.render(ctx.renderPass || ctx.encoder, frameInput) : false;
+    const st = sys.stats();
+    return {
+      active: true,
+      stepped,
+      rendered,
+      fluidAdvected: stepped && st.fluidAdvectPasses > 0,
+      clothSimulated: stepped && st.clothVertices > 0,
+      ribbonRendered: rendered && st.ribbonSegments > 0,
+      indirectDraws: st.renderDrawCalls,
+      stats: st,
+      system: sys,
+    };
+  }
+
+  function disposeDevice(ownerOrDevice: object): void {
+    if (!ownerOrDevice) return;
+    const sys = deviceSystems.get(ownerOrDevice);
+    if (sys) {
+      sys.dispose();
+      deviceSystems.delete(ownerOrDevice);
+    }
+  }
+
   window.__gosx_scene3d_elio_vfx_api = {
     METAL_MAX_COMPUTE_PASSES_PER_CB,
+    WGSL_FLUID_ADVECT,
+    WGSL_BILLBOARD_RENDER,
+    WGSL_RIBBON_RENDER,
     createSystem,
+    stepAndRenderVFX,
+    disposeDevice,
   };
 })();
