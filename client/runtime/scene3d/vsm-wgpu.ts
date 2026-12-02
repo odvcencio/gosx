@@ -397,13 +397,27 @@ interface VSMController {
     "    pageEntry: u32,",
     "};",
     "",
-    "fn vsmTranslateAddress(pageTable: ptr<storage, array<u32>, read>, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> VSMTranslation {",
+    "fn vsmComputePageIndex(vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> u32 {",
+    "    if (lightIdx >= vsm.dims.x) { return 0xffffffffu; }",
+    "    let light = vsm.lights[lightIdx];",
+    "    let clip = light.viewProj * vec4f(worldPos, 1.0);",
+    "    if (clip.w <= 1e-5) { return 0xffffffffu; }",
+    "    let ndc = clip.xyz / clip.w;",
+    "    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
+    "    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return 0xffffffffu; }",
+    "    let vPages = vsm.dims.y;",
+    "    let fPage = uv * f32(vPages);",
+    "    let vCoord = min(vec2u(u32(fPage.x), u32(fPage.y)), vec2u(vPages - 1u));",
+    "    return lightIdx * vPages * vPages + vCoord.y * vPages + vCoord.x;",
+    "}",
+    "",
+    "fn vsmTranslateAddress(entry: u32, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> VSMTranslation {",
     "    var out: VSMTranslation;",
     "    out.valid = false;",
     "    out.poolUV = vec2f(0.0);",
     "    out.receiverDepth = 1.0;",
-    "    out.pageEntry = 0u;",
-    "    if (lightIdx >= vsm.dims.x) { return out; }",
+    "    out.pageEntry = entry;",
+    "    if (lightIdx >= vsm.dims.x || (entry & VSM_VALID_BIT) == 0u) { return out; }",
     "    let light = vsm.lights[lightIdx];",
     "    let clip = light.viewProj * vec4f(worldPos, 1.0);",
     "    if (clip.w <= 1e-5) { return out; }",
@@ -412,12 +426,7 @@ interface VSMController {
     "    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return out; }",
     "    let vPages = vsm.dims.y;",
     "    let fPage = uv * f32(vPages);",
-    "    let vCoord = min(vec2u(u32(fPage.x), u32(fPage.y)), vec2u(vPages - 1u));",
     "    let localUV = fract(fPage);",
-    "    let tableIdx = lightIdx * vPages * vPages + vCoord.y * vPages + vCoord.x;",
-    "    let entry = (*pageTable)[tableIdx];",
-    "    out.pageEntry = entry;",
-    "    if ((entry & VSM_VALID_BIT) == 0u) { return out; }",
     "    let physX = entry & 0xfffu;",
     "    let physY = (entry >> 12u) & 0xfffu;",
     "    let poolPages = f32(max(vsm.dims.z, 1u));",
@@ -427,8 +436,8 @@ interface VSMController {
     "    return out;",
     "}",
     "",
-    "fn vsmSampleShadow(pageTable: ptr<storage, array<u32>, read>, poolTex: texture_depth_2d, samp: sampler_comparison, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> f32 {",
-    "    let tr = vsmTranslateAddress(pageTable, vsm, lightIdx, worldPos);",
+    "fn vsmSampleShadow(pageEntry: u32, poolTex: texture_depth_2d, samp: sampler_comparison, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> f32 {",
+    "    let tr = vsmTranslateAddress(pageEntry, vsm, lightIdx, worldPos);",
     "    if (!tr.valid) { return 1.0; }",
     "    let poolTexel = 1.0 / f32(max(vsm.dims.z * vsm.dims.w, 1u));",
     "    let r = max(1.0, 1.0 + vsm.lights[lightIdx].params.y * 2.5);",
@@ -493,12 +502,27 @@ interface VSMController {
     "}",
   ].join("\n");
 
-  const activeVSMByDevice = new WeakMap<object, { controller: VSMController; staticHash: string; lightHashes: Map<number, string>; frameSeq: number }>();
+  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; staticHash: string; lightHashes: Map<number, string>; frameSeq: number }>();
   const allVSMControllers = new Set<VSMController>();
+
+  function resolveVSMOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
+    if (ownerOrCtx && typeof ownerOrCtx === "object") {
+      if (ownerOrCtx.owner && typeof ownerOrCtx.owner === "object") return ownerOrCtx.owner;
+      if (ownerOrCtx.resources && typeof ownerOrCtx.resources === "object") {
+        return ownerOrCtx.resources.owner || ownerOrCtx.resources.device || ownerOrCtx.resources;
+      }
+      if (!deviceHint) return ownerOrCtx;
+    }
+    return (deviceHint && typeof deviceHint === "object") ? deviceHint : null;
+  }
 
   function createVSMController(resources: any, opts?: VSMCreateOptions): VSMController {
     const resolveDevice = (): any =>
       typeof resources === "function" ? resources().device : (resources && resources.device) || resources;
+    const resolveOwner = (): any => {
+      const r = typeof resources === "function" ? resources() : resources;
+      return resolveVSMOwnerKey(r, resolveDevice()) || resolveDevice();
+    };
     const labelPrefix = (opts && opts.labelPrefix) || "gosx-vsm-";
     const poolSize = normalizePoolSize(opts && opts.physicalPoolSize);
     const virtualPagesPerAxis = Math.max(4, (opts && opts.virtualPagesPerAxis) || VSM_VIRTUAL_PAGES_PER_AXIS);
@@ -830,10 +854,10 @@ interface VSMController {
         markLayout = markPipeline = rasterLayout = rasterPipeline = null;
         alloc.clear();
         allVSMControllers.delete(ctrl);
-        const dev = resolveDevice();
-        if (dev && typeof dev === "object") {
-          const entry = activeVSMByDevice.get(dev);
-          if (entry && entry.controller === ctrl) activeVSMByDevice.delete(dev);
+        const owner = resolveOwner();
+        if (owner && typeof owner === "object") {
+          const entry = activeVSMByOwner.get(owner);
+          if (entry && entry.controller === ctrl) activeVSMByOwner.delete(owner);
         }
       },
       isDisposed: () => disposed,
@@ -961,24 +985,27 @@ interface VSMController {
     return "static-default";
   }
 
-  function getVSMState(device: any, opts?: VSMCreateOptions) {
-    if (!device || typeof device !== "object") return null;
-    let state = activeVSMByDevice.get(device);
+  function getVSMState(ownerOrDevice: any, opts?: VSMCreateOptions, deviceHint?: any) {
+    const ownerKey = resolveVSMOwnerKey(ownerOrDevice, deviceHint) || (ownerOrDevice && typeof ownerOrDevice === "object" ? ownerOrDevice : null);
+    const device = deviceHint || (ownerOrDevice && (ownerOrDevice.device || (ownerOrDevice.resources && ownerOrDevice.resources.device) || ownerOrDevice));
+    if (!ownerKey || !device || typeof device !== "object") return null;
+    let state = activeVSMByOwner.get(ownerKey);
     if (!state || state.controller.isDisposed()) {
       state = {
-        controller: createVSMController({ device }, opts),
+        controller: createVSMController({ device, owner: ownerKey }, opts),
         staticHash: "",
         lightHashes: new Map<number, string>(),
         frameSeq: 0,
       };
-      activeVSMByDevice.set(device, state);
+      activeVSMByOwner.set(ownerKey, state);
     }
     return state;
   }
 
-  function getBindings(device?: any): VSMBindings | null {
-    if (device && typeof device === "object") {
-      const state = activeVSMByDevice.get(device);
+  function getBindings(ownerOrDevice?: any): VSMBindings | null {
+    const ownerKey = resolveVSMOwnerKey(ownerOrDevice);
+    if (ownerKey) {
+      const state = activeVSMByOwner.get(ownerKey);
       if (state && !state.controller.isDisposed()) return state.controller.getBindings();
     }
     for (const c of allVSMControllers) {
@@ -987,12 +1014,13 @@ interface VSMController {
     return null;
   }
 
-  function disposeVSM(device?: any): void {
-    if (device && typeof device === "object") {
-      const state = activeVSMByDevice.get(device);
+  function disposeVSM(ownerOrDevice?: any): void {
+    const ownerKey = resolveVSMOwnerKey(ownerOrDevice);
+    if (ownerKey) {
+      const state = activeVSMByOwner.get(ownerKey);
       if (state) {
         state.controller.dispose();
-        activeVSMByDevice.delete(device);
+        activeVSMByOwner.delete(ownerKey);
       }
       return;
     }
@@ -1009,7 +1037,8 @@ interface VSMController {
     const encoder = ctx.encoder;
     if (!encoder) return { ok: false, reason: "missing-encoder", dirtyPagesRendered: 0, skippedCachedRender: false };
 
-    const state = getVSMState(device, ctx.options);
+    const ownerKey = resolveVSMOwnerKey(ctx, device) || device;
+    const state = getVSMState(ownerKey, ctx.options, device);
     if (!state) return { ok: false, reason: "missing-controller", dirtyPagesRendered: 0, skippedCachedRender: false };
     const ctrl = state.controller;
     ctrl.prepare();

@@ -168,6 +168,7 @@ type ElioSynthConfig struct {
 	GenerateMips bool   `json:"generateMips,omitempty"`
 	NormalMap    bool   `json:"normalMap,omitempty"`
 	ORMMap       bool   `json:"ormMap,omitempty"`
+	Recipes      []any  `json:"recipes,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into Elio procedural synthesis.

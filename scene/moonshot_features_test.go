@@ -406,7 +406,12 @@ func TestMoonshotTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *test
 			HairSSS:          &HairSSSConfig{Enabled: true, HairMarschner: true, Subsurface: true, LTCAreaLights: true, ScatterRadius: 1.2},
 			GPUBVH:           &GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
 			ElioVFX:          &ElioVFXConfig{Enabled: true, MaxParticles: 32768, RibbonTrails: true, XPBDCloth: true},
-			ElioSynth:        &ElioSynthConfig{Enabled: true, Resolution: 1024, GenerateMips: true, NormalMap: true, ORMMap: true},
+			ElioSynth: &ElioSynthConfig{
+				Enabled: true, Resolution: 1024, GenerateMips: true, NormalMap: true, ORMMap: true,
+				Recipes: []any{
+					map[string]any{"name": "basalt", "resolution": []int{256, 256}, "seed": 7},
+				},
+			},
 			FloatingOrigin:   &FloatingOriginConfig{Enabled: true, CellSize: 512, ShiftThreshold: 1024, Hysteresis: 128, SnapToCell: true},
 			WorldStream:      &WorldStreamConfig{Enabled: true, ManifestURI: "/world/cells.gws", CellSize: 512, LoadRadius: 2048},
 			PipelineIDBCache: &PipelineIDBCacheConfig{Enabled: true, DBName: "gosx-pipelines", MaxEntries: 128},
@@ -459,6 +464,9 @@ func TestMoonshotTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *test
 	}
 	if len(decodedIR.Environment.AreaLights) != 2 || decodedIR.Environment.AreaLights[1].Shape != AreaLightShapeTube || decodedIR.Environment.AreaLights[1].Radius != 0.08 {
 		t.Fatalf("SceneIR round-trip lost AreaLights: %+v", decodedIR.Environment.AreaLights)
+	}
+	if len(decodedIR.Environment.ElioSynth.Recipes) != 1 {
+		t.Fatalf("SceneIR round-trip lost ElioSynth.Recipes: %+v", decodedIR.Environment.ElioSynth)
 	}
 
 	rawProps := enabledProps.RawPropsJSON()
