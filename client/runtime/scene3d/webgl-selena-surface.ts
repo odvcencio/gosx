@@ -338,8 +338,9 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
   sceneWebGLSelenaSurfaceTextures(material);
   const stats = sceneWebGLSelenaSurfaceCacheStatsRecord(cache);
   const slot = skinned === "instanced" ? "_gosxGLSurfaceInstanced" : skinned ? "_gosxGLSurfaceSkinned" : "_gosxGLSurfaceStatic";
-  const memo = material[slot], ov = material.shaderLayout.surface.overrides, oc = material.overrideConstants;
-  let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === material.shaderLayout.surface && memo.ov === ov && memo.oc === oc && memo.cache === cache ? memo.record : null;
+  const memo = material[slot], surface = material.shaderLayout.surface;
+  const constants = JSON.stringify([surface.overrides, surface.stageConstants, material.overrideConstants]);
+  let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === surface && memo.constants === constants && memo.cache === cache ? memo.record : null;
   if (record) {
     stats.hits++;
   } else {
@@ -355,7 +356,7 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
       record = info ? { program: info } : { failed: true };
       cache.set(key, record);
     }
-    material[slot] = { hook: material.customFragment, vertexHook: material.customVertex, surface: material.shaderLayout.surface, ov, oc, cache: cache, record: record };
+    material[slot] = { hook: material.customFragment, vertexHook: material.customVertex, surface, constants, cache, record };
   }
   if (record.failed || scenePBRProgramFailed(record.program.program)) return null;
   return scenePBRProgramReady(gl, record.program.program) ? record.program : false;

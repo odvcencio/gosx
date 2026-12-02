@@ -407,7 +407,7 @@ interface GIController {
       "@group(0) @binding(0) var<uniform> giParams: GIParams;",
       "@group(0) @binding(1) var<storage, read> ddgiRayResults: array<vec4f>;",
       "@group(0) @binding(2) var prevDistAtlas: texture_2d<f32>;",
-      "@group(0) @binding(3) var outDistAtlas: texture_storage_2d<rg16float, write>;",
+      "@group(0) @binding(3) var outDistAtlas: texture_storage_2d<rgba16float, write>;",
       "@compute @workgroup_size(8, 8, 1) fn updateDistance(@builtin(global_invocation_id) gid: vec3u) {",
       "    let probeSize = giParams.atlasParams.y;",
       "    let tileSize = probeSize + 2u;",
@@ -986,8 +986,8 @@ interface GIController {
 
     let irrA = makeAtlasTex("ddgi-irr-a", irrW, irrH, "rgba16float");
     let irrB = makeAtlasTex("ddgi-irr-b", irrW, irrH, "rgba16float");
-    let distA = makeAtlasTex("ddgi-dist-a", distW, distH, "rg16float");
-    let distB = makeAtlasTex("ddgi-dist-b", distW, distH, "rg16float");
+    let distA = makeAtlasTex("ddgi-dist-a", distW, distH, "rgba16float");
+    let distB = makeAtlasTex("ddgi-dist-b", distW, distH, "rgba16float");
 
     let rcCascadesA: { tex: any; view: any }[] = [];
     let rcCascadesB: { tex: any; view: any }[] = [];

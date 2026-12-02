@@ -153,7 +153,7 @@ let np = clamp(px + bo, vec2i(0), vec2i(dm) - vec2i(1)); let vd = vec2i(textureD
 if (abs(mv0.z) <= 1e-5 && bd < 0.99999) { let uv = (vec2f(np) + vec2f(0.5)) * params.renderSize.zw; let wp = params.invViewProj * vec4f(uv.x * 2.0 - 1.0 - params.jitter.x, 1.0 - uv.y * 2.0 - params.jitter.y, bd, 1.0); let pc = params.prevViewProj * (wp / max(abs(wp.w), 1e-5)); if (pc.w > 1e-5) { let pn = pc.xy / pc.w; mv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5) - uv; } }
 textureStore(outV, px, vec4f(mv, bd, mv0.a)); }`;
   const WGSL_TAAU_ACCUMULATE_CS = `${WGSL_TAAU_PARAMS}
-@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var colorTex: texture_2d<f32>; @group(0) @binding(2) var hTex: texture_2d<f32>; @group(0) @binding(3) var dVelTex: texture_2d<f32>; @group(0) @binding(4) var rTex: texture_2d<f32>; @group(0) @binding(5) var smp: sampler; @group(0) @binding(6) var outH: texture_storage_2d<rgba16float, write>; @group(0) @binding(7) var outL: texture_storage_2d<rg16float, write>;
+@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var colorTex: texture_2d<f32>; @group(0) @binding(2) var hTex: texture_2d<f32>; @group(0) @binding(3) var dVelTex: texture_2d<f32>; @group(0) @binding(4) var rTex: texture_2d<f32>; @group(0) @binding(5) var smp: sampler; @group(0) @binding(6) var outH: texture_storage_2d<rgba16float, write>; @group(0) @binding(7) var outL: texture_storage_2d<rgba16float, write>;
 var<workgroup> tileYCoCg: array<vec4f, 100>;
 fn toYCoCg(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), c.r * 0.5 - c.b * 0.5, -c.r * 0.25 + c.g * 0.5 - c.b * 0.25); }
 fn fromYCoCg(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
@@ -330,7 +330,7 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
       };
       if (!reactiveLayout) [reactiveLayout, reactivePipeline] = mkComp("reactive", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} }], WGSL_TAAU_REACTIVE_MASK_CS, "buildReactiveMask");
       if (!dilateLayout) [dilateLayout, dilatePipeline] = mkComp("dilate", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "depth" } }, { texture: { sampleType: "float" } }, { storageTexture: { access: "write-only", format: "rgba16float" } }], WGSL_TAAU_DILATE_VELOCITY_CS, "dilateVelocity");
-      if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { sampler: {} }, { storageTexture: { access: "write-only", format: "rgba16float" } }, { storageTexture: { access: "write-only", format: "rg16float" } }], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
+      if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { sampler: {} }, { storageTexture: { access: "write-only", format: "rgba16float" } }, { storageTexture: { access: "write-only", format: "rgba16float" } }], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
       if (!rcasLayout) [rcasLayout, rcasPipeline] = mkComp("rcas", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }, { storageTexture: { access: "write-only", format: "rgba16float" } }], WGSL_TAAU_RCAS_CS, "sharpenRCAS");
 
       if (renderW !== nrw || renderH !== nrh || outputW !== now || outputH !== noh) {
@@ -349,7 +349,7 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
         [dilatedVelTex, dilatedVelViewObj] = mkTex("dilated-vel", nrw, nrh, "rgba16float");
         for (let i = 0; i < 2; i++) {
           const [ht, hv] = mkTex("history-" + i, now, noh, "rgba16float"); historyTexs.push(ht); historyViews.push(hv);
-          const [lt, lv] = mkTex("luma-" + i, now, noh, "rg16float"); lumaTexs.push(lt); lumaViews.push(lv);
+          const [lt, lv] = mkTex("luma-" + i, now, noh, "rgba16float"); lumaTexs.push(lt); lumaViews.push(lv);
         }
         [rcasTex, rcasViewObj] = mkTex("rcas-out", now, noh, "rgba16float");
       }

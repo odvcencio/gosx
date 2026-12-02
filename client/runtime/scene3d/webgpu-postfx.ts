@@ -92,7 +92,9 @@ function wgpuPostfxTemporalAA(resources: () => any) {
       if ((taauActive || cfg) && taauApi()) {
         if (!frame.velocityView) legacy.resolve(encoder, [{ kind: "motionBlur" }], frame);
         var vel = frame.velocityView || legacy.velocityView();
-        if (taau.resolve(encoder, Object.assign({}, frame, { config: cfg || undefined, velocityView: vel }))) {
+        var depthView = frame.resolvedDepthView || frame.depthView;
+        var samples = frame.resolvedDepthView ? 1 : frame.samples;
+        if (taau.resolve(encoder, { ...frame, depthView, samples, config: cfg || undefined, velocityView: vel })) {
           return Array.isArray(effects) ? effects.filter(function(e: any) { return !e || (e.kind !== "taa" && e.kind !== "taau"); }) : effects;
         }
       }
@@ -117,7 +119,7 @@ function wgpuPostfxSSR(resources: () => any) {
   return wgpuPostfxModule("ssr", { prepare: function() {}, apply: function() { return false; }, dispose: function() {} }, resources);
 }
 function wgpuPostfxWBOIT(resources: () => any) {
-  return wgpuPostfxModule("wboit", { prepare: function() {}, pipelineTargets: function(): any[] { return []; }, beginAccumulationPass: function(): any { return null; }, resolve: function() { return false; }, views: function() { return { accumView: null as any, revealView: null as any }; }, dispose: function() {} }, resources);
+  return wgpuPostfxModule("wboit", { prepare: function() {}, pipelineTargets: function(): any[] { return []; }, beginAccumulationPass: function(): any { return null; }, ensureCompositeView: function(): any { return null; }, resolve: function() { return false; }, views: function() { return { accumView: null as any, revealView: null as any }; }, dispose: function() {} }, resources);
 }
 
 function wgpuIsVolumetricEffect(effect: any, _env?: any): boolean {

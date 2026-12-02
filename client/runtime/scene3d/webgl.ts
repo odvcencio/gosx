@@ -6910,10 +6910,8 @@
       ? sceneWebGLCreatePBRLobeResources()
       : { atlases: new Map(), bake: null, placeholder: null, programs: new Map() };
   }
-  function sceneWebGLSafeUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, lobeReady: any): void {
-    if (typeof sceneWebGLUploadPBRLobeUniforms === "function") {
-      sceneWebGLUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
-    }
+  function sceneWebGLSafeUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, lobeReady: any): number {
+    return typeof sceneWebGLUploadPBRLobeUniforms === "function" ? sceneWebGLUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady) : 0;
   }
 
   function createScenePBRRenderer(gl, canvas) {
@@ -7789,7 +7787,7 @@
     var instancedGeometryCache: any = {};
 
     // Local texture cache for this renderer instance.
-    const textureCache = Object.assign(new Map(), { _gosxPBRLobeAtlasRes: lobeResources, _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
+    const textureCache: any = Object.assign(new Map(), { _gosxPBRLobeAtlasRes: lobeResources, _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
       disposed: false,
       onResourceReady: function() {
         textureCache._sceneTextureEpoch++;
@@ -7889,7 +7887,12 @@
       }
     }
 
-    function uploadMaterial(gl: any, uniforms: any, material: any, textureCache: any) {
+    function uploadPBRMaterial(program: any, uniforms: any, material: any, materialIndex: number) {
+      uploadMaterial(uniforms, material);
+      sceneWebGLSafeSyncMaterialUBO(gl, program, material, materialIndex, textureCache, uniforms._uboLobeMapMask);
+    }
+
+    function uploadMaterial(uniforms: any, material: any) {
 
       const mat = material || {};
       const textureEpoch = textureCache && textureCache._sceneTextureEpoch || 0;
@@ -7972,7 +7975,7 @@
       }
       uniforms._uboLoadedMask = loadedMask; if (textureCache) textureCache._gosxLoadedMask = loadedMask;
       const lobeReady = { ready: true };
-      sceneWebGLSafeUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
+      uniforms._uboLobeMapMask = sceneWebGLSafeUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
       if (!lobeReady.ready) uniforms._lastMaterialTexturesReady = false;
       uploadCustomUniforms(gl, uniforms, mat.customUniforms);
     }
@@ -8371,7 +8374,7 @@
       applyDepthMode(gl, "opaque");
       drawPBRObjectList(gl, drawList.opaque, bundle, materials, frameMeta?.frameRequest);
       } // end if (hasPBRData)
-      const extraCfg = { environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix, viewMatrix), height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(gl, u, m, textureCache); } };
+      const extraCfg = { environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix, viewMatrix), height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
       const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list = []) => drawPBRObjectList(gl, list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
@@ -9139,7 +9142,7 @@
       const obj = batch.objects[0];
       gl.useProgram(ip.program);
       uploadFrameUniforms(ip.uniforms); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
-      uploadMaterial(gl, ip.uniforms, mat, textureCache);
+      uploadPBRMaterial(ip.program, ip.uniforms, mat, obj.materialIndex);
       if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
       gl.uniform1i(ip.uniforms.receiveShadow, obj.receiveShadow ? 1 : 0);
       gl.uniform1i(ip.uniforms.hasInstanceColor, 0); sceneWebGLWindUpload(gl, ip, null);
@@ -9338,7 +9341,7 @@
 
         // Upload material uniforms only when the material changes.
         if (matIndex !== lastMaterialIndex) {
-          uploadMaterial(gl, currentUniforms, mat, textureCache); sceneWebGLSafeSyncMaterialUBO(gl, currentProgram, mat, matIndex, textureCache);
+          uploadPBRMaterial(currentProgram, currentUniforms, mat, matIndex);
           lastMaterialIndex = matIndex;
         }
 
@@ -9379,7 +9382,7 @@
         const uv1Ext = window.__gosx_scene3d_asset_ext.uv1, uv1Want = Boolean(uv1Ext?.wanted?.(obj, mat));
         const uv1Loc = uv1Want ? (currentAttribs.uv1 >= 0 ? currentAttribs.uv1 : (currentAttribs.uv1 = gl.getAttribLocation(currentProgram, "a_uv1"))) : -1;
         const cachedDirect = directVertices ? directMeshAttributeCache.get(obj.vertices) : null;
-        let boundDirectVAO = Boolean(directVertices && obj.retainedGeometry && cachedDirect?.retained && (!uv1Want || uv1Loc < 0 || cachedDirect.attributes?.uvs1)) && sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
+        let boundDirectVAO = Boolean(cachedDirect?.retained && obj.retainedGeometry === true && cachedDirect.revision === obj.geometryRevision && (!uv1Want || uv1Loc < 0 || cachedDirect.attributes?.uvs1)) && sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
         let directIndexCount = 0;
         const setUV1Flags = () => {
           const set1i = (n: string, v: number) => { const l = gl.getUniformLocation(currentProgram, n); if (l) gl.uniform1i(l, v); };
@@ -9406,7 +9409,7 @@
           boundDirectVAO = sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
         } else {
           if (uv1Want) setUV1Flags();
-          directIndexCount = obj.vertices.indices ? obj.vertices.indices.length : 0;
+          directIndexCount = (cachedDirect.attributes.indices?.byteLength || 0) / Uint32Array.BYTES_PER_ELEMENT;
         }
         var reflectedDirect = sceneWebGLObjectReflected(obj, directVertices);
         sceneWebGLBeginReflectedFrontFace(gl, reflectedDirect);
@@ -9842,7 +9845,7 @@
         if (!ip) continue;
         gl.useProgram(ip.program); uploadInstancedFrame(ip); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
         gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
-        uploadMaterial(gl, ip.uniforms, mat, textureCache); sceneWebGLWindUpload(gl, ip, mesh.wind);
+        uploadPBRMaterial(ip.program, ip.uniforms, mat, mesh.materialIndex); sceneWebGLWindUpload(gl, ip, mesh.wind);
         sceneWebGLUploadSelenaSurface(gl, surfaceIP, mat, selenaUniformValue);
         if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
 
@@ -10249,9 +10252,9 @@
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
     if (typeof sceneWebGLSyncLightsUBO === "function") sceneWebGLSyncLightsUBO(gl, program, lights, environment);
   }
-  function sceneWebGLSafeSyncMaterialUBO(gl: WebGL2RenderingContext, program: WebGLProgram, mat: any, matIndex: number, textureCache: any): void {
+  function sceneWebGLSafeSyncMaterialUBO(gl: WebGL2RenderingContext, program: WebGLProgram, mat: any, matIndex: number, textureCache: any, lobeMapMask: number): void {
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
-    if (typeof sceneWebGLSyncMaterialUBO === "function") sceneWebGLSyncMaterialUBO(gl, program, mat, matIndex, textureCache);
+    if (typeof sceneWebGLSyncMaterialUBO === "function") sceneWebGLSyncMaterialUBO(gl, program, mat, matIndex, textureCache, lobeMapMask);
   }
   function sceneWebGLSafeBindProgramUBOs(gl: WebGL2RenderingContext, program: WebGLProgram): void {
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.

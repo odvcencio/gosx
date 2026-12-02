@@ -30,7 +30,7 @@ function findNagaBin() {
   ].filter(Boolean);
   for (const bin of candidates) {
     try {
-      execFileSync(bin, ["--version"], { stdio: "pipe", encoding: "utf8" });
+      execFileSync(bin, ["--version"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
       return bin;
     } catch (_) {
       // keep searching
@@ -549,7 +549,55 @@ function collectGovernedWebGPUBackendShaders(collected) {
       vm.runInContext(expr.replace(/\(device/g, "(__mockDev"), ctx);
     } catch (_) {}
   }
-  void windowObj;
+  return { ctx, windowObj, device };
+}
+
+function collectBatch1ShaderVariants(collected, backend) {
+  const { ctx, windowObj, device } = backend;
+  const load = (file) => vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, file), "utf8"), file), ctx);
+  for (const file of ["asset-ext.ts", "terrain-wgsl.ts", "gi-wgpu.ts", "taau-wgpu.ts"]) load(file);
+
+  const pbr = ctx.WGSL_PBR_FRAGMENT;
+  assert.ok(pbr, "the full PBR source loaded");
+  const lean = ctx.wgpuLeanPBRFragmentWGSL(pbr);
+  const unshadowed = ctx.wgpuUnshadowedPBRFragment(pbr);
+  assert.doesNotMatch(lean, /\btransmission(Scene|Sampler|Capture)\b/);
+  assert.match(unshadowed, /let atlasAtten: f32 = 1.0;/);
+  assert.doesNotMatch(unshadowed, /atlasAtten = gosxSampleShadowAtlas/);
+
+  const uv1 = windowObj.__gosx_scene3d_asset_ext.uv1;
+  const { WGSL_TAAU_ACCUMULATE_CS, WGSL_TAAU_REACTIVE_MASK_CS, WGSL_TAAU_DILATE_VELOCITY_CS, WGSL_TAAU_RCAS_CS } = windowObj.__gosx_scene3d_taau_wgpu_api;
+  const gi = windowObj.__gosx_scene3d_gi_wgpu_api;
+  const terrain = ctx.sceneTerrainFragmentWGSL(ctx.wgpuPBRWithoutScreenTransmission(pbr));
+  assert.match(terrain, /terrainS = terrainSurfaceAt/);
+  assert.match(terrain, /var envMapTex:/);
+  assert.match(WGSL_TAAU_ACCUMULATE_CS, /outL: texture_storage_2d<rgba16float, write>/);
+  const ddgiDistance = gi.buildDDGIUpdateDistanceWGSL();
+  assert.match(ddgiDistance, /outDistAtlas: texture_storage_2d<rgba16float, write>/);
+  const owner = {};
+  const leanUV1 = uv1.gpuModules(device, ctx.WGSL_PBR_VERTEX, lean, "oe", owner);
+  const fullUV1 = uv1.gpuModules(device, ctx.WGSL_PBR_VERTEX, pbr, "oe", owner);
+  assert.notEqual(leanUV1.fragment, fullUV1.fragment, "changing layout must change the UV1 shader module");
+  const uv1Modules = collected.filter(({ label }) => label.includes("uv1oe"));
+  assert.equal(uv1Modules.length, 4);
+  assert.ok(uv1Modules.every(({ code }) => code.includes("@location(6) uv1: vec2f")));
+
+  for (const [label, code] of Object.entries({
+    "lean-pbr": lean,
+    "unshadowed-pbr": unshadowed,
+    "lean-unshadowed-pbr": ctx.wgpuUnshadowedPBRFragment(lean),
+    "terrain-vertex": ctx.sceneTerrainVertexWGSL(ctx.WGSL_FRAME_STRUCTS),
+    "terrain-pbr": terrain,
+    "taau-dilate": WGSL_TAAU_DILATE_VELOCITY_CS,
+    "taau-reactive": WGSL_TAAU_REACTIVE_MASK_CS,
+    "taau-accumulate": WGSL_TAAU_ACCUMULATE_CS,
+    "taau-rcas": WGSL_TAAU_RCAS_CS,
+    "ddgi-distance": ddgiDistance,
+    "ddgi-irradiance": gi.buildDDGIUpdateIrradianceWGSL(),
+  })) {
+    assert.match(code, /@(vertex|fragment|compute)\b/, label);
+    collected.push({ origin: "batch1", label, code });
+  }
 }
 
 test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
@@ -565,7 +613,8 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
 
   const collected = [];
   const scannedFiles = collectStandaloneAndModuleShaders(collected);
-  collectGovernedWebGPUBackendShaders(collected);
+  const backend = collectGovernedWebGPUBackendShaders(collected);
+  collectBatch1ShaderVariants(collected, backend);
 
   assert.ok(scannedFiles.length >= 15, `expected at least 15 WGSL source files, got ${scannedFiles.length}`);
   assert.ok(collected.length >= 30, `expected at least 30 WGSL shaders collected, got ${collected.length}`);
@@ -585,7 +634,7 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
       const wgslPath = path.join(tmpDir, safeName + ".wgsl");
       fs.writeFileSync(wgslPath, code, "utf8");
       try {
-        execFileSync(nagaBin, [wgslPath], { stdio: "pipe", encoding: "utf8" });
+        execFileSync(nagaBin, [wgslPath], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
       } catch (err) {
         failures.push({
           origin: meta.origin,
@@ -605,4 +654,160 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
       .join("\n\n");
     assert.fail(`${failures.length} of ${unique.size} WGSL shaders failed Naga validation:\n\n${summary}`);
   }
+});
+
+test("Batch 1 WebGPU descriptors keep terrain within 16 textures and forward specialization values", () => {
+  const { ctx, device } = collectGovernedWebGPUBackendShaders([]);
+  for (const file of ["terrain.ts", "terrain-wgsl.ts"]) {
+    vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, file), "utf8"), file), ctx);
+  }
+  device.createBindGroupLayout = (desc) => desc;
+  device.createPipelineLayout = (desc) => desc;
+  device.createBindGroup = (desc) => {
+    assert.deepEqual(Array.from(desc.entries, e => e.binding).sort((a, b) => a - b),
+      Array.from(desc.layout.entries, e => e.binding).sort((a, b) => a - b));
+    return desc;
+  };
+  device.createRenderPipelineAsync = undefined;
+  device.createRenderPipeline = (desc) => desc;
+  const frameBindGroupLayout = ctx.wgpuCreateFrameBindGroupLayout(device);
+  const terrainFrameLayout = ctx.wgpuCreateFrameBindGroupLayout(device, "gosx-frame-terrain");
+  const materialBindGroupLayout = ctx.wgpuCreateMaterialBindGroupLayout(device, true);
+  const inputs = { frameLayout: terrainFrameLayout, materialLayout: materialBindGroupLayout };
+  const resources = {};
+  ctx.sceneTerrainGPUStatic(resources, device);
+  const terrain = ctx.sceneTerrainGPUPipeline(resources, {
+    ...inputs, device, samples: 1, format: "rgba16float",
+    frameStructs: ctx.WGSL_FRAME_STRUCTS, fragment: ctx.wgpuPBRWithoutScreenTransmission(ctx.WGSL_PBR_FRAGMENT),
+  });
+  const sampledTextures = terrain.layout.bindGroupLayouts.flatMap(layout => layout.entries)
+    .filter(entry => entry.texture && (entry.visibility & ctx.GPUShaderStage.FRAGMENT));
+  assert.equal(sampledTextures.length, 16);
+  assert.ok(terrainFrameLayout.entries.some(e => e.binding === 13));
+  assert.ok(!terrainFrameLayout.entries.some(e => e.binding === 15));
+  const fullBG = {};
+  const us = { _frameBindGroupCache: { bindGroup: fullBG, deps: Array(6).fill({}) }, transmissionResources: { uniform: {} } };
+  const gpuRes = { frameBindGroupLayout, terrainFrameLayout };
+  const terrainBG = ctx.wgpuReducedFrameGroup(us, gpuRes, device, terrainFrameLayout, "_tfc");
+  assert.equal(terrainBG.layout, terrain.layout.bindGroupLayouts[0]);
+  assert.equal(ctx.wgpuReducedFrameGroup(us, gpuRes, device, terrainFrameLayout, "_tfc"), terrainBG);
+
+  const modules = { vertex: {}, fragment: {}, instancedVertex: {}, instancedCullVertex: {} };
+  const variant = { ...modules, key: "authored", pipelineLayout: {}, constants: { vertex: { bend: 2 }, fragment: { tint: 3 } } };
+  const state = { pipelineCache: {}, targetFormat: "rgba16float", activeSampleCount: 4 };
+  const pipelines = [
+    ctx.getPBRPipeline(state, device, "opaque", true, "ccw", variant),
+    ctx.getPBRInstancedPipeline(state, device, "opaque", true, variant),
+    ctx.getPBRInstancedCullPipeline(state, device, "opaque", true, variant),
+  ];
+  for (const [i, pipeline] of pipelines.entries()) {
+    assert.equal(pipeline.vertex.module, Object.values(modules)[[0, 2, 3][i]]);
+    assert.equal(pipeline.vertex.constants.bend, 2);
+    assert.equal(pipeline.fragment.constants.tint, 3);
+  }
+  const materialFrame = { groups: [], signatures: ["material"], resources: new Map(), uniformState: { pbrExtra: {} } };
+  ctx.wgpuPackPBRMaterialExtra = () => {};
+  const leanGroup = {}, fullGroup = {};
+  for (let frame = 0; frame < 2; frame++) {
+    materialFrame.groups = [];
+    assert.equal(ctx.webGPUFrameMaterialGroup(materialFrame, 0, {}, false, true, () => leanGroup), leanGroup);
+    assert.equal(ctx.webGPUFrameMaterialGroup(materialFrame, 0, {}, false, false, () => fullGroup), fullGroup);
+  }
+  assert.equal(materialFrame.resources.size, 2);
+});
+
+test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps MSAA depth for native history", () => {
+  const { ctx, windowObj } = collectGovernedWebGPUBackendShaders([]);
+  ctx.wgpuRenderNormalRoughnessPass = () => {};
+  ctx.wgpuMoonshotPostFrame = () => null;
+  ctx.wgpuDeferredCanvasView = () => ({});
+  ctx.endGPUPassTimingFrame = () => {};
+  const events = [];
+  const rawDepth = {}, resolvedDepth = {}, opaque = {}, composite = {}, upscaled = {};
+  const s = {
+    postProcessor: {
+      resolveSceneDepth(_encoder, source, _effects, samples, force) {
+        assert.equal(source, rawDepth);
+        assert.equal(samples, 4);
+        assert.equal(force, true, "LTC forces a single-sample resolve");
+        return resolvedDepth;
+      },
+      wboitPass: {
+        ensureCompositeView(w, h) {
+          assert.deepEqual([w, h], [320, 180]);
+          return composite;
+        },
+        resolve(_encoder, source, output, _effect, w, h) {
+          events.push("wboit");
+          assert.equal(source, opaque);
+          assert.equal(output, composite);
+          assert.deepEqual([w, h], [320, 180]);
+          return true;
+        },
+      },
+      apply(_encoder, effects, _rw, _rh, _w, _h, _final, _camera, frame) {
+        events.push("post");
+        assert.deepEqual(Array.from(effects, e => e.kind), ["toneMapping"]);
+        assert.equal(frame.reconstructedColor, upscaled);
+        assert.equal(frame.depthView, resolvedDepth);
+        return {};
+      },
+    },
+    temporalAA: {
+      resolve(_encoder, effects, frame) {
+        events.push("temporal");
+        assert.equal(frame.samples, 4);
+        assert.equal(frame.depthView, rawDepth);
+        assert.equal(frame.resolvedDepthView, resolvedDepth);
+        assert.equal(frame.colorView, events.includes("wboit") ? composite : opaque);
+        return effects;
+      },
+      reconstructedView: () => upscaled, velocityView: () => null, stats: () => ({}),
+    },
+    autoExposure: { apply: () => false, stats: () => ({}) },
+    telemetryState: { frameStats: {} }, uniformState: {},
+  };
+  const environment = { areaLights: [{}], toneMapping: "reinhard", exposure: 1.5 };
+  const effects = ctx.wgpuMoonshotOutputEffects([{ kind: "wboit" }], environment);
+  assert.equal(effects[1].mode, "reinhard");
+  assert.equal(effects[1].exposure, 1.5);
+  assert.equal(ctx.wgpuMoonshotOutputEffects(effects, environment), effects);
+  const frame = {
+    bundle: { environment }, postEffects: effects, postTarget: { colorView: opaque },
+    depthView: rawDepth, samples: 4, scaledW: 320, scaledH: 180, width: 640, height: 360,
+  };
+  ctx.encodeWebGPUPostAndFrameEnd(s, {}, true, { ...frame, wboitAccumulated: true });
+  assert.deepEqual(events.splice(0), ["wboit", "temporal", "post"]);
+  ctx.encodeWebGPUPostAndFrameEnd(s, {}, true, frame);
+  assert.deepEqual(events, ["temporal", "post"], "empty alpha does not reuse the previous frame");
+
+  const velocity = {};
+  windowObj.__gosx_scene3d_postfx_webgpu_api = {
+    temporalAA: () => ({
+      beginFrame: () => true,
+      velocityView: () => velocity,
+      resolve(_encoder, chain, inputs) {
+        assert.equal(chain[0].kind, "motionBlur");
+        assert.equal(inputs.samples, 4, "the legacy particle mask uses multisampled depth");
+        assert.equal(inputs.depthView, rawDepth);
+      },
+    }),
+  };
+  windowObj.__gosx_scene3d_taau_wgpu_api = {
+    createTAAUController: () => ({
+      beginFrame: () => ({ jitterPhases: 8 }),
+      resolve(_encoder, inputs) {
+        assert.equal(inputs.samples, 1);
+        assert.equal(inputs.depthView, resolvedDepth);
+        assert.equal(inputs.velocityView, velocity);
+        return true;
+      },
+    }),
+  };
+  const taa = ctx.wgpuPostfxTemporalAA(() => ({}));
+  const taauEffects = [{ kind: "taau", renderScale: 0.5 }];
+  taa.beginFrame(taauEffects, { postProcessing: true, perspective: true, width: 640, height: 360 });
+  assert.equal(taa.resolve({}, taauEffects, {
+    samples: 4, depthView: rawDepth, resolvedDepthView: resolvedDepth, colorView: composite,
+  }).length, 0);
 });

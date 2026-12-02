@@ -109,7 +109,7 @@ interface VolumetricsController {
     "@group(0) @binding(0) var<uniform> params: FroxelParams; @group(0) @binding(1) var sceneColorTex: texture_2d<f32>; @group(0) @binding(2) var depthTex: texture_depth_2d; @group(0) @binding(3) var integratedTex: texture_3d<f32>; @group(0) @binding(4) var linearSamp: sampler;",
     "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {",
     "let dm = vec2i(textureDimensions(depthTex)); let sc = textureSampleLevel(sceneColorTex, linearSamp, uv, 0.0);",
-    "let d = textureLoad(depthTex, clamp(vec2i(pos.xy), vec2i(0), dm - vec2i(1)), 0); let wpos = params.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);",
+    "let d = textureLoad(depthTex, clamp(vec2i(uv * vec2f(dm)), vec2i(0), dm - vec2i(1)), 0); let wpos = params.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);",
     "let wp3 = wpos.xyz / select(max(abs(wpos.w), 1e-5), -max(abs(wpos.w), 1e-5), wpos.w < 0.0);",
     "let vz = select(params.depthParams.x, length(wp3 - params.cameraPos.xyz), d < 0.99999);",
     "let w = clamp(froxelSliceFromViewZ(vz, params.gridParams.z, params.gridParams.w, params.depthParams.x, params.depthParams.y) / max(params.gridParams.z, 1.0), 0.0, 1.0);",

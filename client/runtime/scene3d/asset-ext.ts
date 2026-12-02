@@ -136,28 +136,25 @@
     return g;
   }
 
+  function wgslUV1Varying(src: string): string {
+    return src.replace(/(struct VertexOutput\s*\{[^}]*)(\};)/, "$1 @location(6) uv1: vec2f, $2");
+  }
+
   function wgslVertex(src: string): string {
-    return src
-      .replace("    @location(3) tangent: vec4f,\n};", "    @location(3) tangent: vec4f,\n    @location(9) uv1: vec2f,\n};")
-      .replace("    @location(5) @interpolate(flat) instanceColor: vec4f,\n};", "    @location(5) @interpolate(flat) instanceColor: vec4f,\n    @location(6) uv1: vec2f,\n};")
-      .replace("    out.uv = in.uv;\n", "    out.uv = in.uv;\n    out.uv1 = in.uv1;\n");
+    return wgslUV1Varying(src)
+      .replace(/(struct VertexInput\s*\{[^}]*)(\};)/, "$1 @location(9) uv1: vec2f, $2")
+      .replace("out.uv = in.uv;", "out.uv = in.uv;\n    out.uv1 = in.uv1;");
   }
 
   function wgslFragment(src: string, code: string): string {
-    var out = src.replace("    @location(5) @interpolate(flat) instanceColor: vec4f,\n};", "    @location(5) @interpolate(flat) instanceColor: vec4f,\n    @location(6) uv1: vec2f,\n};");
+    var out = wgslUV1Varying(src);
     if (code.indexOf("o") >= 0) out = out.split("textureSample(occlusionTex, occlusionSamp, in.uv)").join("textureSample(occlusionTex, occlusionSamp, in.uv1)");
     if (code.indexOf("e") >= 0) out = out.split("textureSample(emissiveTex, emissiveSamp, in.uv)").join("textureSample(emissiveTex, emissiveSamp, in.uv1)");
     return out;
   }
 
   function wgslSkinnedVertex(src: string): string {
-    var out = wgslVertex(src);
-    if (out.indexOf("uv1:") < 0) {
-      out = out
-        .replace("    @location(5) weights: vec4f,\n};", "    @location(5) weights: vec4f,\n    @location(9) uv1: vec2f,\n};")
-        .replace("    out.uv = in.uv;", "    out.uv = in.uv;\n    out.uv1 = in.uv1;");
-    }
-    return out;
+    return wgslVertex(src);
   }
 
   var gpuSkinnedLayout: any[] = gpuLayout.slice(0, 4).concat([
@@ -202,10 +199,11 @@
 
   uv1.gpuModules = function (device: any, vertexSource: string, fragmentSource: string, code: string, owner?: any): any {
     var g = gpuState(device, owner);
-    if (!g.modules[code]) {
+    var entry = g.modules[code];
+    if (!entry || entry.vertexSource !== vertexSource || entry.fragmentSource !== fragmentSource) {
       var vertex = device.createShaderModule({ label: "pbr-vert-uv1" + code, code: wgslVertex(vertexSource) });
       vertex.gosxVertexLayout = gpuLayout;
-      g.modules[code] = { vertex: vertex, fragment: device.createShaderModule({ label: "pbr-frag-uv1" + code, code: wgslFragment(fragmentSource, code) }) };
+      g.modules[code] = { vertexSource, fragmentSource, vertex, fragment: device.createShaderModule({ label: "pbr-frag-uv1" + code, code: wgslFragment(fragmentSource, code) }) };
     }
     return g.modules[code];
   };

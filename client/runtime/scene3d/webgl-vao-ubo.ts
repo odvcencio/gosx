@@ -447,7 +447,7 @@ function sceneWebGLMaterialTextureMask(mat: any): number {
   return mask >>> 0;
 }
 
-function sceneWebGLPackStd140MaterialUBO(scratch: SceneWebGLStd140Scratch, material: any, materialIndex = 0, textureMask?: number): SceneWebGLStd140Scratch {
+function sceneWebGLPackStd140MaterialUBO(scratch: SceneWebGLStd140Scratch, material: any, materialIndex = 0, textureMask?: number, lobeMapMask = 0): SceneWebGLStd140Scratch {
   const f = scratch.f32, u = scratch.u32, m = material || {}, n = sceneWebGLTurboNum, c = (v: unknown) => Math.max(0, Math.min(1, n(v, 0))), s = sceneWebGLTurboSRGBToLinear;
   const a = sceneWebGLTurboColorRGBA(m.color, [0.8, 0.8, 0.8, 1]), sf = typeof scenePBRSpecularFactors === "function" ? scenePBRSpecularFactors(m) : { f0: [0.04, 0.04, 0.04], f90: 1 };
   const sl = typeof scenePBRSpecularColorLogs === "function" ? scenePBRSpecularColorLogs(m) : [-4.643856, -4.643856, -4.643856];
@@ -458,7 +458,7 @@ function sceneWebGLPackStd140MaterialUBO(scratch: SceneWebGLStd140Scratch, mater
     n(m.iridescenceThicknessMax, 400), Math.max(-1, Math.min(1, n(m.anisotropy, 0))), n(m.anisotropyRotation, 0), n(m.normalScale, 1), uv ? n(uv[0], 1) : 1, uv ? n(uv[1], 1) : 1, c(aa.variance), c(aa.threshold),
     c(m.occlusionStrength ?? 1), Math.max(0, n(m.rimStrength, 0)), c(m.opacity ?? 1), sceneWebGLResolveMaterialAlphaCutoff(m)].forEach((v, i) => f[i] = n(v, 0));
   const hasE = typeof scenePBRHasEmissiveColor === "function" ? scenePBRHasEmissiveColor(m) : Boolean(m.emissiveColor), tm = typeof textureMask === "number" ? textureMask : sceneWebGLMaterialTextureMask(m);
-  u[44] = ((m.unlit ? 1 : 0) | (hasE ? 2 : 0) | ((tm & 255) << 3)) >>> 0; u[45] = n(m.lobeMapMask, 0) >>> 0; u[46] = Math.max(0, Math.floor(n(materialIndex, 0))) >>> 0; u[47] = 0;
+  u[44] = ((m.unlit ? 1 : 0) | (hasE ? 2 : 0) | ((tm & 255) << 3)) >>> 0; u[45] = lobeMapMask >>> 0; u[46] = Math.max(0, Math.floor(n(materialIndex, 0))) >>> 0; u[47] = 0;
   return scratch;
 }
 
@@ -553,8 +553,8 @@ function sceneWebGLSyncFrameUBO(gl: any, program: object | null, viewMatrix: Flo
 function sceneWebGLSyncLightsUBO(gl: any, program: object | null, lights: any, environment: any): boolean {
   return sceneWebGLSyncUBO(gl, program, "SceneLightsUBO", 2, st => sceneWebGLPackStd140LightsUBO(st.lightsScratch, lights, environment).f32, 656, "uboLights");
 }
-function sceneWebGLSyncMaterialUBO(gl: any, program: object | null, material: any, materialIndex: number, textureCache: any): boolean {
-  return sceneWebGLSyncUBO(gl, program, "SceneMaterialUBO", 1, st => sceneWebGLPackStd140MaterialUBO(st.materialScratch, material, materialIndex, ((textureCache?._gosxLoadedMask ?? sceneWebGLMaterialTextureMask(material || {})) & 255) | ((+(textureCache?._sceneTextureEpoch || 0) & 255) << 24)).f32, 192);
+function sceneWebGLSyncMaterialUBO(gl: any, program: object | null, material: any, materialIndex: number, textureCache: any, lobeMapMask: number): boolean {
+  return sceneWebGLSyncUBO(gl, program, "SceneMaterialUBO", 1, st => sceneWebGLPackStd140MaterialUBO(st.materialScratch, material, materialIndex, ((textureCache?._gosxLoadedMask ?? sceneWebGLMaterialTextureMask(material || {})) & 255) | ((+(textureCache?._sceneTextureEpoch || 0) & 255) << 24), lobeMapMask).f32, 192);
 }
 
 function sceneWebGLProgramHasUBO(gl: any, program: object | null, blockName: string): boolean {

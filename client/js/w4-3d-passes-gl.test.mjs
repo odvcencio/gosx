@@ -11,6 +11,7 @@ const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
+const { createWebGLRendererForPost, makeWebGLBundleWithCustomPost } = require("./runtime-test-harness.js");
 const ts = createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
 
 const scene3DDir = path.resolve(__dirname, "..", "runtime", "scene3d");
@@ -26,6 +27,84 @@ function transpileTS(source, fileName) {
     },
   }).outputText;
 }
+
+test("retained WebGL2 VAOs use the uploaded index count and rebuild on a revision change", () => {
+  const { env, renderer, canvas } = createWebGLRendererForPost({ fresh: true });
+  const F32 = vm.runInContext("Float32Array", env.context);
+  const U32 = vm.runInContext("Uint32Array", env.context);
+  const gl = canvas.getContext("webgl2");
+  const bundle = makeWebGLBundleWithCustomPost();
+  bundle.postEffects = [];
+  bundle.points = [];
+  bundle.materials = [{ kind: "standard", color: "#808080" }];
+  const vertices = {
+    positions: new F32([0, 1, 0, -1, -1, 0, 1, -1, 0]),
+    normals: new F32([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    uvs: new F32([0, 1, 0, 0, 1, 0]),
+    indices: new U32([0, 1, 2]), count: 3, immutable: true,
+  };
+  const mesh = {
+    id: "retained", kind: "mesh", materialIndex: 0, directVertices: true, retainedGeometry: true,
+    geometryRevision: 1, resourceOwner: {}, vertices, vertexOffset: 0, vertexCount: 3,
+    modelMatrix: new F32([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+    bounds: { minX: -1, minY: -1, minZ: -1, maxX: 1, maxY: 1, maxZ: 1 },
+  };
+  bundle.meshObjects = [mesh];
+  const render = () => {
+    const start = gl.ops.length;
+    renderer.render(bundle, { width: canvas.width, height: canvas.height });
+    return gl.ops.slice(start);
+  };
+  const indexCounts = (ops) => ops.filter(([name]) => name === "drawElements").map(op => op[2]);
+  assert.deepEqual(indexCounts(render()), [3]);
+  vertices.indices = new U32([0, 1, 2, 2, 1, 0]);
+  assert.deepEqual(indexCounts(render()), [3], "the retained VAO still has three uploaded indices");
+  mesh.geometryRevision++;
+  const updated = render();
+  assert.ok(updated.some(([name, target, , count]) => name === "bufferData" && target === gl.ELEMENT_ARRAY_BUFFER && count === 6));
+  assert.deepEqual(indexCounts(updated), [6]);
+  renderer.dispose();
+});
+
+test("WebGL2 UBO materials bind the baked lobe atlas and Selena recompiles changed specialization values", () => {
+  const baked = { texture: {}, mask: 17 };
+  const binds = [];
+  const ctx = vm.createContext({
+    window: {}, sceneBackendRegistry: { register() {} }, sceneNumber: (n, d) => n ?? d,
+    clamp01: (n) => Math.min(1, Math.max(0, n)),
+  });
+  vm.runInContext(transpileTS(readSceneRendererBackendSrc("webgl"), "webgl-backend.ts"), ctx);
+  ctx.sceneWebGLPreparePBRLobeAtlas = () => baked;
+  ctx.scenePBRBindTexture = (_gl, unit, texture, target) => binds.push([unit, texture, target]);
+  const gl = { TEXTURE_2D_ARRAY: 0x8c1a, uniform1i: (uniform, value) => binds.push([uniform, value]) };
+  const mask = ctx.sceneWebGLUploadPBRLobeUniforms(gl, { pbrLobeMaps: "atlas" }, {}, {}, { ready: true });
+  const bytes = new ArrayBuffer(192);
+  const ubo = { f32: new Float32Array(bytes), u32: new Uint32Array(bytes) };
+  ctx.sceneWebGLPackStd140MaterialUBO(ubo, { lobeMapMask: 99 }, 0, 0, mask);
+  assert.equal(ubo.u32[45], baked.mask);
+  assert.deepEqual(binds, [[15, baked.texture, gl.TEXTURE_2D_ARRAY], ["atlas", 15]]);
+
+  ctx.sceneWebGLCreateSelenaSurfaceProgram = (_gl, material) => ({
+    program: { source: ctx.sceneWebGLSelenaEmitOverrides(material, "fragment", "") },
+  });
+  ctx.scenePBRProgramFailed = () => false;
+  ctx.scenePBRProgramReady = () => true;
+  const material = {
+    shaderBackend: "selena", customFragment: "SelenaSurface selenaSurface() {}",
+    shaderLayout: { kind: "surface", surface: { abi: "selena.surface.v3", overrides: [{ name: "TINT", type: "float", default: 1 }] } },
+    overrideConstants: { TINT: 2 },
+  };
+  const cache = new Map();
+  const lookup = () => ctx.sceneWebGLSelenaSurfaceProgram(gl, cache, material, false);
+  const first = lookup();
+  assert.match(first.program.source, /#define TINT 2\.0/);
+  material.overrideConstants.TINT = 3;
+  const second = lookup();
+  assert.match(second.program.source, /#define TINT 3\.0/);
+  assert.equal(lookup(), second);
+  material.overrideConstants.TINT = 2;
+  assert.equal(lookup(), first);
+});
 
 function makeMockDevice() {
   const destroyedBuffers = [];

@@ -332,6 +332,7 @@ interface Window {
 // Transmission shader/resource fragments precede their backend in each chunk.
 declare const GLSL_TRANSMISSION: string;
 declare const WGSL_TRANSMISSION: string;
+declare function wgpuPBRWithoutScreenTransmission(src: string): string;
 declare function sceneCreateTransmissionWebGL(gl: any): any;
 declare function wgpuCreateTransmissionResources(device: any): any;
 declare function sceneTransmissionPresent(bundle: any): boolean;
