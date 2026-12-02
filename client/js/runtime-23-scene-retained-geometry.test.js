@@ -971,7 +971,7 @@ test(`Scene3D WebGPU ${fixture.label} retained meshes share materials independen
   assert.equal(secondWrites.some(call => call.buffer === firstMaterialBuffer), false,
     "steady frames reuse packed material fields");
   const arena = harness.fake.state.bindGroups.flatMap(group => group.desc.entries || [])
-    .find(entry => entry.binding === 19 && entry.resource && entry.resource.buffer)?.resource.buffer;
+    .find(entry => entry.binding === 19 && entry.resource && entry.resource.buffer && entry.resource.size > 0)?.resource.buffer;
   assert.ok(arena && secondWrites.some(call => call.buffer === arena), "model transforms upload through the frame arena");
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-retained-mesh-objects"), "1");
 

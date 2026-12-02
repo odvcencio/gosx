@@ -134,7 +134,7 @@ test("the model slot is bound to both stages and holds the planes", async () => 
   const harness = await setup();
   await draw(harness, bundleOf(harness.api, [meshObject(harness.api, "ship/hull", 0, { cutaway: new F32(CUT) })], true));
   const layouts = harness.fake.state.renderPipelines.map((p) => p.desc.layout && p.desc.layout.desc && p.desc.layout.desc.bindGroupLayouts).filter(Boolean);
-  const entries = layouts.flatMap((l) => l.flatMap((g) => (g.desc && g.desc.entries) || [])).filter((e) => e.binding === 19 && e.buffer);
+  const entries = layouts.flatMap((l) => l.flatMap((g) => (g.desc && g.desc.entries) || [])).filter((e) => e.binding === 19 && e.buffer && e.buffer.hasDynamicOffset);
   assert.ok(entries.length > 0, "a pipeline layout carries the model slot");
   for (const entry of entries) {
     assert.ok(entry.visibility & 2, "visible to the fragment stage");

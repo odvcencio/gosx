@@ -437,9 +437,7 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
     atlasView: function() { return view; },
     atlasSize: function() { return allocatedSize; },
     uniformBuffer: function() {
-      if (!uniformBuffer) {
-        uniformBuffer = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      }
+      if (!uniformBuffer) uniformBuffer = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       return uniformBuffer;
     },
     uploadPlan: function(plan: any) {
@@ -450,15 +448,12 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
       if (!encoder || !plan || !Array.isArray(plan.tiles) || plan.tiles.length === 0) return 0;
       const atlas = ensureAtlas(plan.atlasSize);
       // Clear the whole atlas once before encoding individual tile passes with loadOp: "load".
-      const clearPass = encoder.beginRenderPass({
+      encoder.beginRenderPass({
         label: "gosx-shadow-atlas-clear",
         colorAttachments: [],
         depthStencilAttachment: { view: atlas.renderView, depthLoadOp: "clear", depthClearValue: 1.0, depthStoreOp: "store" },
-      });
-      clearPass.end();
-      for (let i = 0; i < plan.tiles.length; i++) {
-        renderTileFn(plan.tiles[i], atlas.renderView, i);
-      }
+      }).end();
+      for (let i = 0; i < plan.tiles.length; i++) renderTileFn(plan.tiles[i], atlas.renderView, i);
       this.uploadPlan(plan);
       return plan.tiles.length;
     },
