@@ -3302,6 +3302,14 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		CullBackend:     im.CullBackend,
 		ParentNode:      strings.TrimSpace(im.ParentNode),
 	}
+	switch g := im.Geometry.(type) {
+	case BufferGeometry:
+		record.Vertices = bufferGeometryVertices(g)
+	case *BufferGeometry:
+		if g != nil {
+			record.Vertices = bufferGeometryVertices(*g)
+		}
+	}
 	// Apply geometry dimensions.
 	if geometryProps != nil {
 		record.Size = mapFloat64(geometryProps["size"])

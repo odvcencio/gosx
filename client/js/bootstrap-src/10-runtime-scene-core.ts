@@ -775,6 +775,27 @@
   // arrays must be normalized again even when their containing object is
   // reused. A revision bump forces a fresh normalize.
   const sceneMeshVertexDataCache = new WeakMap();
+  const sceneInstancedVertexDataCache = new WeakMap();
+
+  function sceneNormalizeInstancedVertexDataCached(value) {
+    if (!value || typeof value !== "object") return null;
+    const rawNorm = value.normals;
+    const rawTan = value.tangents;
+    const hasNorm = !!(rawNorm && typeof rawNorm.length === "number" && rawNorm.length >= 3);
+    const hasTan = !!(rawTan && typeof rawTan.length === "number" && rawTan.length >= 4);
+    const normalized = sceneNormalizeMeshVertexDataCached(value);
+    if (!normalized || (hasNorm && hasTan)) return normalized;
+    const reusable = normalized.immutable === true && normalized.dynamic !== true && normalized.revision !== null;
+    const cached = reusable ? sceneInstancedVertexDataCache.get(value) : null;
+    if (cached && cached.revision === normalized.revision) return cached.normalized;
+    const out = {
+      ...normalized,
+      normals: hasNorm ? normalized.normals : new Float32Array(0),
+      tangents: hasTan ? normalized.tangents : new Float32Array(0),
+    };
+    if (reusable) sceneInstancedVertexDataCache.set(value, { revision: normalized.revision, normalized: out });
+    return out;
+  }
 
   function sceneNormalizeMeshVertexDataCached(value) {
     if (!value || typeof value !== "object" || value.dynamic === true ||
@@ -2247,6 +2268,10 @@
     const attributes = Object.prototype.hasOwnProperty.call(item, "attributes")
       ? sceneCloneData(item.attributes)
       : (Object.prototype.hasOwnProperty.call(current, "attributes") ? current.attributes : undefined);
+    const hasVertices = Object.prototype.hasOwnProperty.call(item, "vertices");
+    const vertices = hasVertices
+      ? (item.vertices == null ? null : sceneNormalizeInstancedVertexDataCached(item.vertices))
+      : (current.vertices || null);
     const kind = normalizeSceneKind(item.kind || current.kind);
     const size = Math.max(0.0001, sceneFallbackNumber(item, current, "size", 1.2));
     const radius = Math.max(0.0001, sceneNumber(item.radius, sceneNumber(current.radius, kind === "torus" ? 0.7 : (size * 0.5))));
@@ -2282,6 +2307,7 @@
       id: item.id || current.id || ("scene-instanced-" + index),
       count: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "count", 0))),
       kind,
+      vertices,
       material: Object.prototype.hasOwnProperty.call(item, "material")
         ? sceneCloneData(item.material)
         : (Object.prototype.hasOwnProperty.call(current, "material") ? current.material : undefined),

@@ -664,6 +664,16 @@
   }
 
   function sceneInstancedPickRadius(mesh) {
+    if (mesh && mesh.vertices && mesh.vertices.positions && mesh.vertices.count > 0) {
+      var vb = sceneMeshLocalBounds(mesh.vertices, mesh.vertices.revision);
+      if (vb) {
+        var vhx = Math.max(Math.abs(vb.minX), Math.abs(vb.maxX));
+        var vhy = Math.max(Math.abs(vb.minY), Math.abs(vb.maxY));
+        var vhz = Math.max(Math.abs(vb.minZ), Math.abs(vb.maxZ));
+        var vr = Math.hypot(vhx, vhy, vhz);
+        if (vr > 0) return vr;
+      }
+    }
     var kind = normalizeSceneKind(mesh && mesh.kind);
     if (kind === "sphere") return Math.max(0.0001, sceneNumber(mesh.radius, sceneNumber(mesh.size, 1) * 0.5));
     if (kind === "torus") return Math.max(0.0001, sceneNumber(mesh.radius, 0.7) + sceneNumber(mesh.tube, 0.3));

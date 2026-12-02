@@ -2181,7 +2181,7 @@
 
       // Get geometry vertex count for the drawArgs reset.
       var geom = getInstancedGeometry(drawState, device, mesh);
-      var vertexCount = (geom && geom.vertexCount > 0) ? geom.vertexCount : 1;
+      var vertexCount = wgpuInstancedCullVertexCount(geom);
 
       sys.update(device, encoder, planes, vertexCount, records, instanceCount, {
         transformFingerprint: fingerprint,
@@ -2593,7 +2593,7 @@
   }
 
   function getInstancedGeometry(drawState: any, device: any, mesh: any) {
-    if (typeof generateInstancedGeometry !== "function") return null;
+    if (typeof generateInstancedGeometry !== "function") return null; var custom = wgpuResolveInstancedBufferGeometry(drawState, device, mesh, generateInstancedGeometry); if (custom) return custom;
     var kind = typeof normalizeInstancedGeometryKind === "function"
       ? normalizeInstancedGeometryKind(mesh && mesh.kind)
       : (typeof mesh.kind === "string" ? mesh.kind.toLowerCase() : "box");
@@ -2687,7 +2687,7 @@
         return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material));
       },
       instancedMeshColorData: function(mesh: any, count: any) { return instancedMeshColorData(drawState, device, mesh, count); },
-      getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); },
+      getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); }, unindexInstancedGeometry: function(geom: any) { return unindexInstancedGeometry(geom); },
       ensureInstancedGeometryGPUBuffer: function(geom: any, slot: any, data: any) { return ensureInstancedGeometryGPUBuffer(drawState, device, geom, slot, data); },
       instancedCullRadius: webGPUInstancedCullRadius,
       drawInstancedMeshes: function(pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) { return drawInstancedMeshes(drawState, device, pass, meshList, materials, blendMode, depthWrite); },
@@ -2771,11 +2771,11 @@
         // GPU-culled path: slot 4 = outputBuf (80B InstanceRecord, cull layout).
         // Use the cull pipeline (loc 8 = pickData vec4u) instead of the
         // standard pipeline (loc 8 = instanceColor vec4f).
-        pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant, true) : getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
-        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
-        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
-        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
-        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
+        var cullGeom = geom.indices ? unindexInstancedGeometry(geom) : geom; pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant, true) : getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
+        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedPositionBuffer", cullGeom.positions));
+        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedNormalBuffer", cullGeom.normals));
+        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedUVBuffer", cullGeom.uvs));
+        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedTangentBuffer", cullGeom.tangents));
         pass.setVertexBuffer(4, cullSys.outputBuf);
         pass.drawIndirect(cullSys.drawArgsBuf, 0);
       } else {
@@ -2787,7 +2787,7 @@
         pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
         pass.setVertexBuffer(4, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
         pass.setVertexBuffer(5, ensureInstancedColorGPUBuffer(drawState, device, mesh, instancedMeshColorData(drawState, device, mesh, instanceCount)));
-        pass.draw(geom.vertexCount, instanceCount);
+        wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
       }
     }
   }
@@ -2824,7 +2824,7 @@
       }
       pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions));
       pass.setVertexBuffer(1, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
-      pass.draw(geom.vertexCount, instanceCount);
+      wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
     }
   }
 
@@ -4542,4 +4542,115 @@
     if (!s.postFXForceDisabled || s.pipelineGuard.disabled.has("post")) return false;
     s.postFXForceDisabled = false;
     return true;
+  }
+  function wgpuInstancedTypedArrayEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function wgpuInstancedVertsMatch(a: any, b: any): boolean {
+    return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) &&
+      wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) &&
+      wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
+  }
+  var WGPU_INSTANCED_BUFFER_SLOTS = [
+    "_gosxWGPUInstancedPositionBuffer",
+    "_gosxWGPUInstancedNormalBuffer",
+    "_gosxWGPUInstancedUVBuffer",
+    "_gosxWGPUInstancedTangentBuffer",
+    "_gosxWGPUInstancedShadowPositionBuffer",
+    "_gosxWGPUInstancedIndexBuffer",
+  ];
+  function wgpuCollectRetiredInstancedBuffers(target: any, tracked: any, retired: any[]): void {
+    if (!target) return;
+    for (var i = 0; i < WGPU_INSTANCED_BUFFER_SLOTS.length; i++) {
+      var slot = WGPU_INSTANCED_BUFFER_SLOTS[i];
+      var buf = target[slot];
+      if (!buf) continue;
+      target[slot] = null;
+      if (tracked && typeof tracked.delete === "function") tracked.delete(buf);
+      retired.push(buf);
+    }
+  }
+  function wgpuRetireInstancedBufferGeometry(drawState: any, device: any, prevGeom: any): void {
+    if (!prevGeom) return;
+    var tracked = drawState && drawState.meshState && drawState.meshState.pointsEntryGPUBuffers;
+    var retired: any[] = [];
+    wgpuCollectRetiredInstancedBuffers(prevGeom, tracked, retired);
+    if (prevGeom._unindexed) wgpuCollectRetiredInstancedBuffers(prevGeom._unindexed, tracked, retired);
+    if (retired.length === 0) return;
+    var destroyRetired = function() {
+      for (var i = 0; i < retired.length; i++) {
+        if (retired[i] && typeof retired[i].destroy === "function") retired[i].destroy();
+      }
+    };
+    var queue = device && device.queue;
+    if (queue && typeof queue.onSubmittedWorkDone === "function") {
+      try {
+        Promise.resolve(queue.onSubmittedWorkDone()).then(destroyRetired, destroyRetired);
+        return;
+      } catch (_e) {}
+    }
+    destroyRetired();
+  }
+  function wgpuResolveInstancedBufferGeometry(drawState: any, device: any, mesh: any, gen: any): any {
+    if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
+    var v = mesh.vertices, bufCache = drawState.instancedGeometryCache._buffers || (drawState.instancedGeometryCache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
+    var byId = mesh.id ? (drawState.instancedGeometryCache._byId || (drawState.instancedGeometryCache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
+    if (prev && wgpuInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
+    if (prev && prev.geom) wgpuRetireInstancedBufferGeometry(drawState, device, prev.geom);
+    var bufGeom = gen("gltf-mesh", { vertices: v });
+    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    bufCache.set(v, rec);
+    if (byId) byId.set(mesh.id, rec);
+    return bufGeom;
+  }
+  function wgpuReadOrDefault(arr: any, idx: number, def: number): number {
+    if (!arr || idx < 0 || idx >= arr.length) return def;
+    var n = Number(arr[idx]);
+    return Number.isFinite(n) ? n : def;
+  }
+  function unindexInstancedGeometry(geom: any): any {
+    if (!geom || !geom.indices || !(geom.indexCount > 0)) return geom;
+    if (geom._unindexed) return geom._unindexed;
+    var maxVert = geom.positions ? Math.floor(geom.positions.length / 3) : 0;
+    if (!(maxVert > 0)) {
+      return (geom._unindexed = { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), tangents: new Float32Array(0), indices: null, vertexCount: 0, indexCount: 0, bounds: null });
+    }
+    var indices = geom.indices, count = Math.min(geom.indexCount, indices.length);
+    var pos = new Float32Array(count * 3), norm = new Float32Array(count * 3), uv = new Float32Array(count * 2), tan = new Float32Array(count * 4);
+    for (var i = 0; i < count; i++) {
+      var rawIdx = Number(indices[i]);
+      var idx = (Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < maxVert) ? rawIdx : 0;
+      var p3 = idx * 3, d3 = i * 3, u2 = idx * 2, d2 = i * 2, t4 = idx * 4, d4 = i * 4;
+      pos[d3] = wgpuReadOrDefault(geom.positions, p3, 0); pos[d3 + 1] = wgpuReadOrDefault(geom.positions, p3 + 1, 0); pos[d3 + 2] = wgpuReadOrDefault(geom.positions, p3 + 2, 0);
+      norm[d3] = wgpuReadOrDefault(geom.normals, p3, 0); norm[d3 + 1] = wgpuReadOrDefault(geom.normals, p3 + 1, i === 0 ? 1 : 0); norm[d3 + 2] = wgpuReadOrDefault(geom.normals, p3 + 2, 0);
+      uv[d2] = wgpuReadOrDefault(geom.uvs, u2, 0); uv[d2 + 1] = wgpuReadOrDefault(geom.uvs, u2 + 1, 0);
+      tan[d4] = wgpuReadOrDefault(geom.tangents, t4, 1); tan[d4 + 1] = wgpuReadOrDefault(geom.tangents, t4 + 1, 0); tan[d4 + 2] = wgpuReadOrDefault(geom.tangents, t4 + 2, 0); tan[d4 + 3] = wgpuReadOrDefault(geom.tangents, t4 + 3, 1);
+    }
+    return (geom._unindexed = { positions: pos, normals: norm, uvs: uv, tangents: tan, indices: null, vertexCount: count, indexCount: 0, bounds: geom.bounds || null });
+  }
+  function wgpuInstancedCullVertexCount(geom: any): number {
+    var cg = geom && geom.indices ? unindexInstancedGeometry(geom) : geom;
+    return (cg && cg.vertexCount > 0) ? cg.vertexCount : 1;
+  }
+  function wgpuInstancedIndicesValid(indices: any, count: number, vertexCount: number): boolean {
+    if (!indices || !(count > 0) || !(vertexCount > 0) || indices.length < count) return false;
+    for (var i = 0; i < count; i++) {
+      var idx = indices[i];
+      if (!Number.isInteger(idx) || idx < 0 || idx >= vertexCount) return false;
+    }
+    return true;
+  }
+  function wgpuDrawInstancedGeometry(drawState: any, device: any, pass: any, geom: any, instanceCount: number): void {
+    if (!geom || !(geom.vertexCount > 0) || !(instanceCount > 0)) return;
+    if (geom.indices && geom.indexCount > 0) {
+      if (!wgpuInstancedIndicesValid(geom.indices, geom.indexCount, geom.vertexCount)) return;
+      pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedIndexBuffer", geom.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32");
+      pass.drawIndexed(geom.indexCount, instanceCount);
+      return;
+    }
+    pass.draw(geom.vertexCount, instanceCount);
   }

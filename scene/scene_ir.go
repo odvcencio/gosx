@@ -715,6 +715,7 @@ type InstancedMeshIR struct {
 	Segments                int                        `json:"segments,omitempty"`
 	RadialSegments          int                        `json:"radialSegments,omitempty"`
 	TubularSegments         int                        `json:"tubularSegments,omitempty"`
+	Vertices                *MeshVertices              `json:"vertices,omitempty"`
 	MaterialKind            string                     `json:"materialKind,omitempty"`
 	Color                   string                     `json:"color,omitempty"`
 	Texture                 string                     `json:"texture,omitempty"`
@@ -2144,6 +2145,42 @@ func legacyObjects(items []ObjectIR) []map[string]any {
 	return out
 }
 
+func legacyMeshVertices(v *MeshVertices) map[string]any {
+	if v == nil || len(v.Positions) == 0 {
+		return nil
+	}
+	vert := map[string]any{
+		"positions": append([]float64(nil), v.Positions...),
+		"count":     v.Count,
+	}
+	if len(v.Normals) > 0 {
+		vert["normals"] = append([]float64(nil), v.Normals...)
+	}
+	if len(v.UVs) > 0 {
+		vert["uvs"] = append([]float64(nil), v.UVs...)
+	}
+	if len(v.Tangents) > 0 {
+		vert["tangents"] = append([]float64(nil), v.Tangents...)
+	}
+	// Indexed BufferGeometry keeps UNIQUE vertices in the streams above, so
+	// the index list must travel with them. Dropping it made the browser
+	// draw only the first count/3 triangles of the unique-vertex stream
+	// (a two-triangle quad lost one triangle).
+	if len(v.Indices) > 0 {
+		vert["indices"] = append([]uint32(nil), v.Indices...)
+	}
+	if v.Immutable {
+		vert["immutable"] = true
+	}
+	if v.Revision != nil {
+		vert["revision"] = *v.Revision
+	}
+	if v.Dynamic {
+		vert["dynamic"] = true
+	}
+	return vert
+}
+
 func (item ObjectIR) legacyProps() map[string]any {
 	record := map[string]any{
 		"id":   item.ID,
@@ -2164,27 +2201,7 @@ func (item ObjectIR) legacyProps() map[string]any {
 	if segments := legacyLineSegments(item.LineSegments); len(segments) > 0 {
 		record["lineSegments"] = segments
 	}
-	if v := item.Vertices; v != nil && len(v.Positions) > 0 {
-		vert := map[string]any{
-			"positions": append([]float64(nil), v.Positions...),
-			"count":     v.Count,
-		}
-		if len(v.Normals) > 0 {
-			vert["normals"] = append([]float64(nil), v.Normals...)
-		}
-		if len(v.UVs) > 0 {
-			vert["uvs"] = append([]float64(nil), v.UVs...)
-		}
-		if len(v.Tangents) > 0 {
-			vert["tangents"] = append([]float64(nil), v.Tangents...)
-		}
-		// Indexed BufferGeometry keeps UNIQUE vertices in the streams above, so
-		// the index list must travel with them. Dropping it made the browser
-		// draw only the first count/3 triangles of the unique-vertex stream
-		// (a two-triangle quad lost one triangle).
-		if len(v.Indices) > 0 {
-			vert["indices"] = append([]uint32(nil), v.Indices...)
-		}
+	if vert := legacyMeshVertices(item.Vertices); vert != nil {
 		record["vertices"] = vert
 	}
 	setNumeric(record, "lineWidth", item.LineWidth)
@@ -2640,6 +2657,9 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setInt(record, "segments", item.Segments)
 	setInt(record, "radialSegments", item.RadialSegments)
 	setInt(record, "tubularSegments", item.TubularSegments)
+	if vert := legacyMeshVertices(item.Vertices); vert != nil {
+		record["vertices"] = vert
+	}
 	setString(record, "materialKind", item.MaterialKind)
 	setString(record, "color", item.Color)
 	setString(record, "texture", item.Texture)

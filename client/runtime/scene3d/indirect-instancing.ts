@@ -847,7 +847,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
         if (instances + count > limit) continue;
         var material = hooks.instancedMeshMaterial(mesh, materials);
         if (material && material.detail) continue;
-        var geom = hooks.getInstancedGeometry(mesh);
+        var rawGeom = hooks.getInstancedGeometry(mesh);
+        var geom = rawGeom && rawGeom.indices && typeof hooks.unindexInstancedGeometry === "function" ? hooks.unindexInstancedGeometry(rawGeom) : rawGeom;
         if (!geom || !(geom.vertexCount > 0)) continue;
         var surface = hooks.surfaceVariant(material);
         var instanceGroup = surface && surface.groupLayout ? 3 : 2;

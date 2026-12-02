@@ -13,7 +13,7 @@
   // Hot-path rules: typed arrays only, no closures or Map lookups per channel,
   // nothing allocated per frame once a model is bound.
 
-  const AG_MAX_LAYERS = 8, AG_MAX_SAMPLES = 16, AG_MAX_IK = 8, AG_MAX_LOOK = 4;
+  const AG_MAX_LAYERS = 16, AG_MAX_SAMPLES = 16, AG_MAX_IK = 8, AG_MAX_LOOK = 4;
   const AG_FEEDBACK_FLOATS = 3 + 9 * AG_MAX_IK + 6 * AG_MAX_LOOK + 4;
   // Joint-detail fades (level of detail) last this long, in seconds.
   const AG_DETAIL_FADE = 0.25;
