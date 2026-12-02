@@ -85,7 +85,7 @@ func TestWaterSimWebGPURunsTheSameFiveStages(t *testing.T) {
 	if !Matrix[FeatureWaterSim][BackendWebGPU] {
 		t.Fatal("Matrix says WebGPU cannot simulate water; corroborate the new false cell instead")
 	}
-	webgpu := readRenderer(t, webgpuRendererPath)
+	webgpu := readRenderer(t, webgpuWaterChunkPath)
 	for _, symbol := range []string{
 		"function dispatchWaterComputeStage(encoder, system, entry, stage, fallbackPipeline, sharedPass, waterState: any, device: any) {",
 		`encoder.beginComputePass({ label: "gosx-water-sim-normal-pass" })`,
@@ -94,7 +94,7 @@ func TestWaterSimWebGPURunsTheSameFiveStages(t *testing.T) {
 	} {
 		if !strings.Contains(webgpu, symbol) {
 			t.Errorf("Matrix[water-simulation][webgpu] is true but %q is missing from %s; "+
-				"flip the cell back or finish the implementation", symbol, webgpuRendererPath)
+				"flip the cell back or finish the implementation", symbol, webgpuWaterChunkPath)
 		}
 	}
 	// The other three stages run on author events. Naming them keeps a silent
@@ -102,7 +102,7 @@ func TestWaterSimWebGPURunsTheSameFiveStages(t *testing.T) {
 	for _, stage := range []string{"seedCompute", "dropCompute", "displacementCompute"} {
 		if !strings.Contains(webgpu, stage) {
 			t.Errorf("the WebGPU water sim must keep the %q stage; %s no longer mentions it",
-				stage, webgpuRendererPath)
+				stage, webgpuWaterChunkPath)
 		}
 	}
 }
