@@ -45,14 +45,21 @@ var (
 // .gsx source file. Only literal Vector3, float, string, and bool values are
 // mutated; binary scene files and dynamic expressions are always rejected.
 type StudioEdit struct {
-	File     string `json:"file"`
-	NodeID   string `json:"nodeId,omitempty"`
-	NodeType string `json:"nodeType,omitempty"`
-	Field    string `json:"field"`
-	Kind     string `json:"kind,omitempty"` // "vector3" | "float" | "string" | "bool"
-	Value    any    `json:"value"`
-	Expected any    `json:"expected,omitempty"`
-	Line     int    `json:"line,omitempty"`
+	File        string              `json:"file"`
+	NodeID      string              `json:"nodeId,omitempty"`
+	NodeType    string              `json:"nodeType,omitempty"`
+	Field       string              `json:"field"`
+	Kind        string              `json:"kind,omitempty"` // "vector3" | "float" | "string" | "bool"
+	Value       any                 `json:"value"`
+	Expected    any                 `json:"expected,omitempty"`
+	Line        int                 `json:"line,omitempty"`
+	Column      int                 `json:"column,omitempty"`
+	BaseSHA256  string              `json:"baseSha256,omitempty"`
+	Motion      *StudioMotionTarget `json:"motion,omitempty"`
+	Op          string              `json:"op,omitempty"`
+	Index       int                 `json:"index,omitempty"`
+	DeleteCount int                 `json:"deleteCount,omitempty"`
+	Missing     bool                `json:"missing,omitempty"`
 }
 
 // StudioEditResult describes the exact byte-offset edit performed by
@@ -140,14 +147,15 @@ func (s *Server) ServeStudioCommit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	if isBatch {
-		results := make([]StudioEditResult, 0, len(batch.Edits))
-		for _, edit := range batch.Edits {
-			res, err := s.ApplyStudioEdit(edit)
-			if err != nil {
-				writeStudioHTTPError(w, err)
-				return
+		results, err := ApplyStudioBatch(s.Dir, batch.Edits)
+		for _, res := range results {
+			if res.Changed {
+				s.broadcast("studio-commit", res)
 			}
-			results = append(results, res)
+		}
+		if err != nil {
+			writeStudioHTTPError(w, err, results...)
+			return
 		}
 		resp := studioBatchResponse{
 			OK:         true,
@@ -171,7 +179,7 @@ func (s *Server) ServeStudioCommit(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(res)
 }
 
-func writeStudioHTTPError(w http.ResponseWriter, err error) {
+func writeStudioHTTPError(w http.ResponseWriter, err error, results ...StudioEditResult) {
 	status := http.StatusBadRequest
 	switch {
 	case errors.Is(err, ErrStudioTargetNotFound):
@@ -180,13 +188,19 @@ func writeStudioHTTPError(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case errors.Is(err, ErrStudioNonLiteral):
 		status = http.StatusUnprocessableEntity
+	default:
+		var underlying *os.PathError
+		if len(results) > 0 || errors.As(err, &underlying) {
+			status = http.StatusInternalServerError
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":    false,
-		"error": err.Error(),
-	})
+	response := map[string]any{"ok": false, "error": err.Error()}
+	if len(results) > 0 {
+		response["results"] = results
+	}
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 // ApplyStudioEdit applies a literal source edit to a .go or .gsx file inside
@@ -206,38 +220,11 @@ func (s *Server) ApplyStudioEdit(edit StudioEdit) (StudioEditResult, error) {
 // rootDir, performs an exact byte-offset AST/CST literal mutation, validates the
 // resulting syntax, and writes atomically via temp file + rename.
 func ApplyStudioEdit(rootDir string, edit StudioEdit) (StudioEditResult, error) {
-	start := time.Now()
-	absPath, relPath, ext, err := resolveStudioSourcePath(rootDir, edit.File)
+	results, err := ApplyStudioBatch(rootDir, []StudioEdit{edit})
 	if err != nil {
 		return StudioEditResult{}, err
 	}
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return StudioEditResult{}, fmt.Errorf("dev studio: stat %s: %w", relPath, err)
-	}
-	if !info.Mode().IsRegular() {
-		return StudioEditResult{}, fmt.Errorf("dev studio: %s is not a regular file", relPath)
-	}
-
-	orig, err := os.ReadFile(absPath)
-	if err != nil {
-		return StudioEditResult{}, fmt.Errorf("dev studio: read %s: %w", relPath, err)
-	}
-
-	updated, res, err := ApplySourceEdit(orig, ext, edit)
-	if err != nil {
-		return StudioEditResult{}, err
-	}
-	res.File = relPath
-
-	if res.Changed {
-		if err := writeFileAtomic(absPath, updated, info.Mode().Perm()); err != nil {
-			return StudioEditResult{}, fmt.Errorf("dev studio: write %s: %w", relPath, err)
-		}
-	}
-
-	res.DurationMS = float64(time.Since(start).Microseconds()) / 1000.0
-	return res, nil
+	return results[0], nil
 }
 
 // ApplySourceEdit mutates a single literal Vector3/float/string/bool value in
@@ -248,6 +235,9 @@ func ApplySourceEdit(src []byte, ext string, edit StudioEdit) ([]byte, StudioEdi
 	ext = strings.ToLower(strings.TrimSpace(ext))
 	if ext != ".go" && ext != ".gsx" {
 		return nil, StudioEditResult{}, fmt.Errorf("dev studio: unsupported source extension %q (only .go and .gsx are editable; binary scene files are disallowed)", ext)
+	}
+	if edit.Motion != nil {
+		return applyMotionSourceEdit(src, ext, edit)
 	}
 	if strings.TrimSpace(edit.Field) == "" {
 		return nil, StudioEditResult{}, errors.New("dev studio: field name is required")

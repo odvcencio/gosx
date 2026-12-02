@@ -69,7 +69,9 @@ func (p *Program) SampleTrack(id string, input SignalRef, track Track) (SignalRe
 	if err := validateTrackSignal(spec); err != nil {
 		return "", err
 	}
-	return p.add(spec), nil
+	ref := p.add(spec)
+	recordStudioTrack(p, string(ref), track)
+	return ref, nil
 }
 
 func wireTrackValue(value Value) any {

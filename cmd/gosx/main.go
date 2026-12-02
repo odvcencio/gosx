@@ -580,7 +580,7 @@ func cmdCompile() {
 		fatal("read %s: %v", file, err)
 	}
 
-	output, err := transpile.Transpile(source, transpile.Options{SourceFile: file})
+	output, err := transpile.Transpile(source, transpile.Options{SourceFile: file, StudioOrigins: os.Getenv("GOSX_STUDIO_ORIGINS") == "1"})
 	if err != nil {
 		fatal("compile: %s:%v", file, err)
 	}

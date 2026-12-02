@@ -155,7 +155,9 @@ type SpringOptions struct {
 
 // NewProgram starts a browser motion program with stable JSON versioning.
 func NewProgram(id string) *Program {
-	return &Program{Version: 1, ID: strings.TrimSpace(id)}
+	p := &Program{Version: 1, ID: strings.TrimSpace(id)}
+	recordStudioProgram(p)
+	return p
 }
 
 // Time adds a continuously updated seconds signal.
@@ -487,6 +489,7 @@ func (p *Program) add(signal SignalSpec) SignalRef {
 	}
 	signal.ID = strings.TrimSpace(signal.ID)
 	p.Signals = append(p.Signals, signal)
+	recordStudioSignal(p, signal.ID)
 	return SignalRef(signal.ID)
 }
 
