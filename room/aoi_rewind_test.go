@@ -78,7 +78,7 @@ func (s *spatialSim) Restore(b []byte) {
 		s.tick = binary.LittleEndian.Uint64(b)
 	}
 }
-func (s *spatialSim) State() []byte              { return s.Snapshot() }
+func (s *spatialSim) State() []byte                { return s.Snapshot() }
 func (s *spatialSim) SpatialEntities() []AOIEntity { return s.entities }
 func (s *spatialSim) ObserverPosition(seat int) ([3]float64, bool) {
 	p, ok := s.obs[seat]

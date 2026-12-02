@@ -424,10 +424,10 @@ func (c SmootherConfig) normalized() SmootherConfig {
 // ErrorSmoother tracks and exponentially decays visual reconciliation error
 // offsets so mispredictions blend out smoothly instead of snapping.
 type ErrorSmoother struct {
-	cfg     SmootherConfig
-	posErr  [3]float32
-	rotErr  [4]float32
-	yawErr  float32
+	cfg    SmootherConfig
+	posErr [3]float32
+	rotErr [4]float32
+	yawErr float32
 }
 
 // NewErrorSmoother constructs an ErrorSmoother with cfg.

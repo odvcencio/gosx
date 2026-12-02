@@ -398,14 +398,14 @@ func TestMoonshotTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *test
 	// 2. Populated Environment + AreaLights round-trips cleanly through SceneIR JSON & LegacyProps.
 	enabledProps := Props{
 		Environment: Environment{
-			VisBuffer:        &VisBufferConfig{Enabled: true, HiZOcclusion: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124},
-			VSM:              &VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128, PhysicalPages: 512, StaticPageCache: true},
-			GI:               &GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4, ProbeSpacing: 2.0, RaysPerProbe: 64},
-			PathTracer:       &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true},
-			TAAU:             &TAAUConfig{Enabled: true, RenderScale: 0.67, ReactiveMask: true, Sharpness: 0.3},
-			HairSSS:          &HairSSSConfig{Enabled: true, HairMarschner: true, Subsurface: true, LTCAreaLights: true, ScatterRadius: 1.2},
-			GPUBVH:           &GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
-			ElioVFX:          &ElioVFXConfig{Enabled: true, MaxParticles: 32768, RibbonTrails: true, XPBDCloth: true},
+			VisBuffer:  &VisBufferConfig{Enabled: true, HiZOcclusion: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124},
+			VSM:        &VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128, PhysicalPages: 512, StaticPageCache: true},
+			GI:         &GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4, ProbeSpacing: 2.0, RaysPerProbe: 64},
+			PathTracer: &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true},
+			TAAU:       &TAAUConfig{Enabled: true, RenderScale: 0.67, ReactiveMask: true, Sharpness: 0.3},
+			HairSSS:    &HairSSSConfig{Enabled: true, HairMarschner: true, Subsurface: true, LTCAreaLights: true, ScatterRadius: 1.2},
+			GPUBVH:     &GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
+			ElioVFX:    &ElioVFXConfig{Enabled: true, MaxParticles: 32768, RibbonTrails: true, XPBDCloth: true},
 			ElioSynth: &ElioSynthConfig{
 				Enabled: true, Resolution: 1024, GenerateMips: true, NormalMap: true, ORMMap: true,
 				Recipes: []any{

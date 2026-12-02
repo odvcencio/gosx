@@ -370,14 +370,14 @@ type Server struct {
 	quicOn   bool
 	errCh    chan error
 
-	mu       sync.Mutex
-	udpConn  net.PacketConn
-	quicLn   *quic.EarlyListener
-	tcpLn    net.Listener
-	ctx      context.Context
-	cancel   context.CancelFunc
-	closed   bool
-	wg       sync.WaitGroup
+	mu      sync.Mutex
+	udpConn net.PacketConn
+	quicLn  *quic.EarlyListener
+	tcpLn   net.Listener
+	ctx     context.Context
+	cancel  context.CancelFunc
+	closed  bool
+	wg      sync.WaitGroup
 }
 
 func hasTLSCertificate(tlsCfg *tls.Config) bool {

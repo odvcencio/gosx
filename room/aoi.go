@@ -66,10 +66,10 @@ type aoiCell struct {
 }
 
 type aoiCandidate struct {
-	idx         int
-	accum       float64
-	byteSize    int
-	always      bool
+	idx      int
+	accum    float64
+	byteSize int
+	always   bool
 }
 
 // SpatialAOI maintains a uniform spatial hash grid over entities and a
