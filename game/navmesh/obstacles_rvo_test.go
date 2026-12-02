@@ -272,3 +272,183 @@ func TestDynamicNavMeshAndCrowdRaceSafe(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDynamicNavMeshTileLocalInPlaceUpdateAndSlotReuse(t *testing.T) {
+	// 16x16 = 256 base polygons ([0..80] x [0..80]).
+	base := buildGridNavMesh(16, 16, 5.0)
+	base.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind:          navmesh.OffMeshPortal,
+		Start:         navmesh.Vec3{X: 2.5, Y: 0, Z: 2.5},
+		End:           navmesh.Vec3{X: 77.5, Y: 0, Z: 77.5},
+		Cost:          10.0,
+		Bidirectional: true,
+	})
+	dyn := navmesh.NewDynamicNavMesh(base)
+	activePtr := dyn.Mesh()
+	initPolys := len(activePtr.Polys)
+	initVerts := len(activePtr.Verts)
+
+	// Add an obstacle in the center of the grid; must update active mesh in-place without cloning.
+	id := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 40, Y: 0.5, Z: 40},
+		HalfExtents: navmesh.Vec3{X: 2.0, Y: 1.0, Z: 2.0},
+	})
+	if dyn.Mesh() != activePtr {
+		t.Fatal("expected in-place update on d.active without full-mesh cloning")
+	}
+	stats := dyn.Stats()
+	if stats.DirtyBasePolys == 0 || stats.DirtyBasePolys > 9 {
+		t.Fatalf("expected small local dirty region (1..9 of 256), got %d", stats.DirtyBasePolys)
+	}
+
+	// Path across the carved center must succeed (routing around obstacle, and portal still bound).
+	f := navmesh.DefaultFilter()
+	res, ok := dyn.Mesh().FindPath(navmesh.Vec3{X: 32, Y: 0, Z: 40}, navmesh.Vec3{X: 48, Y: 0, Z: 40}, f)
+	if !ok || res.Partial {
+		t.Fatalf("expected complete detour path across carved tile, got ok=%v partial=%v", ok, res.Partial)
+	}
+	portalRes, ok := dyn.Mesh().FindPath(navmesh.Vec3{X: 2.5, Y: 0, Z: 2.5}, navmesh.Vec3{X: 77.5, Y: 0, Z: 77.5}, f)
+	if !ok || portalRes.Partial || len(portalRes.Links) != 1 {
+		t.Fatalf("expected OffMeshLink preserved after in-place carve, got ok=%v partial=%v links=%+v", ok, portalRes.Partial, portalRes.Links)
+	}
+
+	if !dyn.RemoveObstacle(id) {
+		t.Fatal("RemoveObstacle failed")
+	}
+
+	// Repeated add/remove cycles must recycle poly & vertex slots without unbounded growth.
+	for cycle := 0; cycle < 20; cycle++ {
+		oid := dyn.AddObstacle(navmesh.Obstacle{
+			Kind:   navmesh.ObstacleCylinder,
+			Center: navmesh.Vec3{X: 22.5 + float64(cycle%3)*0.5, Y: 0.5, Z: 22.5},
+			Radius: 1.5,
+			Height: 2.0,
+		})
+		if dyn.Mesh() != activePtr {
+			t.Fatal("expected in-place active mesh pointer across cycles")
+		}
+		if !dyn.RemoveObstacle(oid) {
+			t.Fatalf("cycle %d RemoveObstacle failed", cycle)
+		}
+	}
+	if len(activePtr.Polys) > initPolys+32 {
+		t.Fatalf("poly slots grew unexpectedly after recycling: init=%d now=%d", initPolys, len(activePtr.Polys))
+	}
+	if len(activePtr.Verts) > initVerts+64 {
+		t.Fatalf("vert slots grew unexpectedly after recycling: init=%d now=%d", initVerts, len(activePtr.Verts))
+	}
+}
+
+func TestRVO3DHeightAwareAcrossFloors(t *testing.T) {
+	// 1. Two agents at Y=0 and Y=3.0 (Height=1.8 -> no vertical overlap) moving head-on in XZ
+	// must NOT avoid each other across floors.
+	crowd := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0})
+	idLow := crowd.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 0, Y: 0, Z: 0},
+		PreferredVelocity: navmesh.Vec3{X: 2.0, Z: 0},
+		Radius:            0.5,
+		Height:            1.8,
+		MaxSpeed:          2.5,
+		NeighborDist:      6.0,
+	})
+	idHigh := crowd.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 6, Y: 3.0, Z: 0},
+		PreferredVelocity: navmesh.Vec3{X: -2.0, Z: 0},
+		Radius:            0.5,
+		Height:            1.8,
+		MaxSpeed:          2.5,
+		NeighborDist:      6.0,
+	})
+	// Static obstacle segment on ground floor (Y=0) crossing X=3 must block idLow? Wait: test obstacle at X=10 so
+	// we first verify agent-agent cross-floor independence, then static obstacle height awareness separately.
+	dt := 1.0 / 30.0
+	for step := 0; step < 90; step++ {
+		crowd.Step(dt)
+		aLow, _ := crowd.Agent(idLow)
+		aHigh, _ := crowd.Agent(idHigh)
+		if math.Abs(aLow.Position.Z) > 1e-6 || math.Abs(aHigh.Position.Z) > 1e-6 {
+			t.Fatalf("step %d: cross-floor agents unexpectedly deflected in Z: low=%+v high=%+v", step, aLow.Position, aHigh.Position)
+		}
+	}
+	aLow, _ := crowd.Agent(idLow)
+	aHigh, _ := crowd.Agent(idHigh)
+	if aLow.Position.X < 5.5 || aHigh.Position.X > 0.5 {
+		t.Fatalf("cross-floor agents should pass unobstructed: low=%+v high=%+v", aLow.Position, aHigh.Position)
+	}
+
+	// 2. Vertically overlapping agents (Y=0 with Height=3.5 vs Y=3.0 with Height=1.8) MUST avoid each other!
+	crowdOverlap := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0})
+	idTall := crowdOverlap.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 0, Y: 0, Z: 0},
+		PreferredVelocity: navmesh.Vec3{X: 2.0, Z: 0},
+		Radius:            0.5,
+		Height:            3.5,
+		MaxSpeed:          2.5,
+		NeighborDist:      6.0,
+	})
+	idUpper := crowdOverlap.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 4, Y: 3.0, Z: 0},
+		PreferredVelocity: navmesh.Vec3{X: -2.0, Z: 0},
+		Radius:            0.5,
+		Height:            1.8,
+		MaxSpeed:          2.5,
+		NeighborDist:      6.0,
+	})
+	for step := 0; step < 60; step++ {
+		crowdOverlap.Step(dt)
+		tAg, _ := crowdOverlap.Agent(idTall)
+		uAg, _ := crowdOverlap.Agent(idUpper)
+		if d := tAg.Position.DistanceXZ(uAg.Position); d < tAg.Radius+uAg.Radius-0.12 {
+			t.Fatalf("step %d: overlapping 3D agents collided: dist=%.4f", step, d)
+		}
+	}
+
+	// 3. Static obstacle segment on ground floor (Y=0) is avoided by ground agent (Y=0)
+	// and ignored by overpass agent (Y=3.0).
+	crowdObst := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0})
+	crowdObst.SetObstacleSegments([][2]navmesh.Vec3{
+		{{X: 3, Y: 0, Z: -2}, {X: 3, Y: 0, Z: 2}},
+	})
+	gID := crowdObst.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 0, Y: 0, Z: 0},
+		PreferredVelocity: navmesh.Vec3{X: 2.0, Z: 0},
+		Radius:            0.4,
+		Height:            1.8,
+		MaxSpeed:          2.0,
+	})
+	oID := crowdObst.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 0, Y: 3.0, Z: 0},
+		PreferredVelocity: navmesh.Vec3{X: 2.0, Z: 0},
+		Radius:            0.4,
+		Height:            1.8,
+		MaxSpeed:          2.0,
+	})
+	for step := 0; step < 60; step++ {
+		crowdObst.Step(dt)
+	}
+	gAg, _ := crowdObst.Agent(gID)
+	oAg, _ := crowdObst.Agent(oID)
+	if gAg.Position.X >= 3.0 {
+		t.Fatalf("ground agent should be stopped/deflected by ground wall at X=3, got %+v", gAg.Position)
+	}
+	if oAg.Position.X < 3.5 || math.Abs(oAg.Position.Z) > 1e-6 {
+		t.Fatalf("overpass agent at Y=3 should ignore ground wall at Y=0, got %+v", oAg.Position)
+	}
+}
+
+func BenchmarkDynamicNavMeshAddRemove(b *testing.B) {
+	base := buildGridNavMesh(20, 20, 4.0) // 400 base polys
+	dyn := navmesh.NewDynamicNavMesh(base)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		x := 10.0 + float64(i%10)*6.0
+		z := 10.0 + float64((i/10)%10)*6.0
+		id := dyn.AddObstacle(navmesh.Obstacle{
+			Kind:        navmesh.ObstacleBox,
+			Center:      navmesh.Vec3{X: x, Y: 0.5, Z: z},
+			HalfExtents: navmesh.Vec3{X: 1.5, Y: 1.0, Z: 1.5},
+		})
+		dyn.RemoveObstacle(id)
+	}
+}
