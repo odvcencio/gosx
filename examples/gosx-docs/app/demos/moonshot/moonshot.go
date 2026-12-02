@@ -12,10 +12,12 @@ import (
 	"m31labs.dev/gosx/game"
 	"m31labs.dev/gosx/game/audio"
 	"m31labs.dev/gosx/game/audio/worklet"
+	"m31labs.dev/gosx/game/navmesh"
 	"m31labs.dev/gosx/island/aot"
 	"m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/lsp"
 	"m31labs.dev/gosx/netplay"
+	"m31labs.dev/gosx/physics"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/scene/shadergraph"
 	"m31labs.dev/gosx/telemetry"
@@ -50,6 +52,8 @@ type ArchipelagoProof struct {
 	OcclusionCutoff  float64
 	LeftRMS          float64
 	RightRMS         float64
+	NavCarvedPolys   int
+	CrowdAgents      int
 	EnabledChunks    []string
 	Scene            scene.Props
 	MoonshotProps    map[string]any
@@ -88,44 +92,47 @@ type ArenaSeat struct {
 // ArenaProof holds verified N-player deterministic rollback and 128-tick replay
 // state for the 16-player arena proof.
 type ArenaProof struct {
-	PlayerCount    int
-	ActiveMaskHex  string
-	Ticks          int
-	RollbackAtTick int
-	RollbackDepth  int
-	FinalHashHex   string
-	IdentityHex    string
-	ReplayBytes    int
-	ReplayChecks   int
-	ZeroDivergence bool
-	Seats          []ArenaSeat
-	EnabledChunks  []string
-	Scene          scene.Props
-	MoonshotProps  map[string]any
+	PlayerCount           int
+	ActiveMaskHex         string
+	Ticks                 int
+	RollbackAtTick        int
+	RollbackDepth         int
+	FinalHashHex          string
+	IdentityHex           string
+	ReplayBytes           int
+	ReplayChecks          int
+	ZeroDivergence        bool
+	SpringSuspensionCount int
+	CCDBounces            int
+	Seats                 []ArenaSeat
+	EnabledChunks         []string
+	Scene                 scene.Props
+	MoonshotProps         map[string]any
 }
 
 // StudioProof holds verified Lantern two-way writeback, W3C traceparent, Selena
 // ABI v3 override composition, and cross-language LSP symbol analysis.
 type StudioProof struct {
-	CommitEndpoint string
-	Traceparent    string
-	TraceID        string
-	ParentID       string
-	TraceMetaHTML  string
-	EditFile       string
-	EditNodeID     string
-	EditField      string
-	EditOldText    string
-	EditNewText    string
-	EditByteRange  string
-	SelenaABI      string
-	LSPMaterials   int
-	LSPBindings    int
-	LSPKernels     int
-	LSPDiagnostics int
-	EnabledChunks  []string
-	Scene          scene.Props
-	MoonshotProps  map[string]any
+	CommitEndpoint   string
+	Traceparent      string
+	TraceID          string
+	ParentID         string
+	TraceMetaHTML    string
+	EditFile         string
+	EditNodeID       string
+	EditField        string
+	EditOldText      string
+	EditNewText      string
+	EditByteRange    string
+	SelenaABI        string
+	LSPMaterials     int
+	LSPBindings      int
+	LSPKernels       int
+	LSPDiagnostics   int
+	HotSwapValidated bool
+	EnabledChunks    []string
+	Scene            scene.Props
+	MoonshotProps    map[string]any
 }
 
 // HubData backs the /demos/moonshot hub route with mode tabs and the active proof.
@@ -332,6 +339,118 @@ func BuildArchipelagoProof() ArchipelagoProof {
 	reefLocal := fo.RebasePoint(islandAnchors[1].worldPos)
 	spireLocal := fo.RebasePoint(islandAnchors[2].worldPos)
 
+	// Build a coastal navmesh around the caldera and carve the beacon spire dynamically,
+	// then run a 4-agent RVO2 crowd patrol along the shoreline.
+	archMesh := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.35,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			{X: float64(calderaLocal[0]) - 14, Y: 0.2, Z: float64(calderaLocal[2]) - 14},
+			{X: float64(calderaLocal[0]) + 14, Y: 0.2, Z: float64(calderaLocal[2]) - 14},
+			{X: float64(calderaLocal[0]) + 14, Y: 0.2, Z: float64(calderaLocal[2]) + 14},
+			{X: float64(calderaLocal[0]) - 14, Y: 0.2, Z: float64(calderaLocal[2]) + 14},
+		},
+		Polys: []navmesh.Poly{{
+			Verts:              []int32{0, 1, 2, 3},
+			Area:               1,
+			Flags:              1,
+			MinClearanceHeight: 4.0,
+		}},
+	}
+	archMesh.RecomputeBoundsAndAdjacency()
+	dynArchNav := navmesh.NewDynamicNavMesh(archMesh)
+	dynArchNav.AddObstacle(navmesh.Obstacle{
+		Kind:   navmesh.ObstacleCylinder,
+		Center: navmesh.Vec3{X: float64(spireLocal[0]), Y: 0.2, Z: float64(spireLocal[2])},
+		Radius: 1.2,
+		Height: 6.0,
+	})
+	archCrowd := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0})
+	archCrowd.SyncObstaclesFromDynamicNavMesh(dynArchNav)
+	patrolNodes := make([]scene.Node, 0, 4)
+	for i := 0; i < 4; i++ {
+		ang := float64(i) * (math.Pi * 0.5)
+		px := float64(reefLocal[0]) + 3.2*math.Cos(ang)
+		pz := float64(reefLocal[2]) + 3.2*math.Sin(ang)
+		archCrowd.AddAgent(navmesh.CrowdAgent{
+			Position:          navmesh.Vec3{X: px, Y: 0.3, Z: pz},
+			PreferredVelocity: navmesh.Vec3{X: -math.Sin(ang) * 1.4, Z: math.Cos(ang) * 1.4},
+			Radius:            0.35,
+			MaxSpeed:          2.0,
+		})
+	}
+	archCrowd.Step(1.0 / 30.0)
+	for idx, ag := range archCrowd.Agents() {
+		patrolNodes = append(patrolNodes, scene.Mesh{
+			ID:       fmt.Sprintf("archipelago-scout-%d", idx),
+			Geometry: scene.SphereGeometry{Radius: 0.22, Segments: 10},
+			Position: scene.Vec3(ag.Position.X, 0.55, ag.Position.Z),
+			Material: scene.StandardMaterial{Color: "#38bdf8", Roughness: 0.25, Metalness: 0.45},
+		})
+	}
+
+	graphNodes := []scene.Node{
+		scene.DirectionalLight{
+			ID:             "archipelago-sun",
+			Color:          "#fff0d2",
+			Intensity:      2.1,
+			Direction:      scene.Vec3(-0.55, -0.82, -0.35),
+			CastShadow:     true,
+			ShadowBias:     -0.001,
+			ShadowSize:     2048,
+			ShadowCascades: 3,
+			ShadowDistance: 96,
+		},
+		scene.PointLight{
+			ID:        "beacon-lantern",
+			Color:     "#ffb347",
+			Intensity: 8.5,
+			Range:     28,
+			Position:  scene.Vec3(float64(spireLocal[0]), 6.2, float64(spireLocal[2])),
+		},
+		scene.Mesh{
+			ID:            "sea-plane",
+			Geometry:      scene.BoxGeometry{Width: 96, Height: 0.3, Depth: 96},
+			Position:      scene.Vec3(float64(calderaLocal[0]), -0.4, float64(calderaLocal[2])),
+			Material:      scene.StandardMaterial{Color: "#0f3448", Roughness: 0.14, Metalness: 0.12, Clearcoat: 0.7},
+			ReceiveShadow: true,
+		},
+		scene.Mesh{
+			ID:            "caldera-peak",
+			Geometry:      scene.CylinderGeometry{RadiusTop: 0.6, RadiusBottom: 6.5, Height: 4.8, Segments: 24},
+			Position:      scene.Vec3(float64(calderaLocal[0]), 2.1, float64(calderaLocal[2])),
+			Material:      scene.StandardMaterial{Color: "#3b424c", Roughness: 0.84, Metalness: 0.08},
+			CastShadow:    true,
+			ReceiveShadow: true,
+		},
+		scene.Mesh{
+			ID:            "atoll-reef",
+			Geometry:      scene.CylinderGeometry{RadiusTop: 4.2, RadiusBottom: 5.0, Height: 1.2, Segments: 28},
+			Position:      scene.Vec3(float64(reefLocal[0]), 0.3, float64(reefLocal[2])),
+			Material:      scene.StandardMaterial{Color: "#c8b08a", Roughness: 0.78, Metalness: 0.02},
+			CastShadow:    true,
+			ReceiveShadow: true,
+		},
+		scene.Mesh{
+			ID:            "beacon-spire",
+			Geometry:      scene.CylinderGeometry{RadiusTop: 0.45, RadiusBottom: 0.85, Height: 6.0, Segments: 16},
+			Position:      scene.Vec3(float64(spireLocal[0]), 2.8, float64(spireLocal[2])),
+			Material:      scene.StandardMaterial{Color: "#8f6144", Roughness: 0.62, Metalness: 0.18},
+			CastShadow:    true,
+			ReceiveShadow: true,
+		},
+		scene.Mesh{
+			ID:            "harbor-dock",
+			Geometry:      scene.BoxGeometry{Width: 3.6, Height: 0.25, Depth: 1.4},
+			Position:      scene.Vec3(float64(reefLocal[0])-4.5, 0.22, float64(reefLocal[2])),
+			Material:      scene.StandardMaterial{Color: "#78573c", Roughness: 0.72, Metalness: 0.05},
+			CastShadow:    true,
+			ReceiveShadow: true,
+		},
+	}
+	graphNodes = append(graphNodes, patrolNodes...)
+
 	sceneProps := scene.Props{
 		Width:        1080,
 		Height:       620,
@@ -356,50 +475,7 @@ func BuildArchipelagoProof() ArchipelagoProof {
 			AmbientIntensity: 0.26,
 			Sky:              &scene.Sky{Mode: "gradient", TopColor: "#0a1724", HorizonColor: "#3e6985", BottomColor: "#142736"},
 		},
-		Graph: scene.NewGraph(
-			scene.DirectionalLight{
-				ID:             "archipelago-sun",
-				Color:          "#fff0d2",
-				Intensity:      2.1,
-				Direction:      scene.Vec3(-0.55, -0.82, -0.35),
-				CastShadow:     true,
-				ShadowBias:     -0.001,
-				ShadowSize:     2048,
-				ShadowCascades: 3,
-				ShadowDistance: 96,
-			},
-			scene.Mesh{
-				ID:            "sea-plane",
-				Geometry:      scene.BoxGeometry{Width: 96, Height: 0.3, Depth: 96},
-				Position:      scene.Vec3(float64(calderaLocal[0]), -0.4, float64(calderaLocal[2])),
-				Material:      scene.StandardMaterial{Color: "#0f3448", Roughness: 0.14, Metalness: 0.12, Clearcoat: 0.7},
-				ReceiveShadow: true,
-			},
-			scene.Mesh{
-				ID:            "caldera-peak",
-				Geometry:      scene.CylinderGeometry{RadiusTop: 0.6, RadiusBottom: 6.5, Height: 4.8, Segments: 24},
-				Position:      scene.Vec3(float64(calderaLocal[0]), 2.1, float64(calderaLocal[2])),
-				Material:      scene.StandardMaterial{Color: "#3b424c", Roughness: 0.84, Metalness: 0.08},
-				CastShadow:    true,
-				ReceiveShadow: true,
-			},
-			scene.Mesh{
-				ID:            "atoll-reef",
-				Geometry:      scene.CylinderGeometry{RadiusTop: 4.2, RadiusBottom: 5.0, Height: 1.2, Segments: 28},
-				Position:      scene.Vec3(float64(reefLocal[0]), 0.3, float64(reefLocal[2])),
-				Material:      scene.StandardMaterial{Color: "#c8b08a", Roughness: 0.78, Metalness: 0.02},
-				CastShadow:    true,
-				ReceiveShadow: true,
-			},
-			scene.Mesh{
-				ID:            "beacon-spire",
-				Geometry:      scene.CylinderGeometry{RadiusTop: 0.45, RadiusBottom: 0.85, Height: 6.0, Segments: 16},
-				Position:      scene.Vec3(float64(spireLocal[0]), 2.8, float64(spireLocal[2])),
-				Material:      scene.StandardMaterial{Color: "#8f6144", Roughness: 0.62, Metalness: 0.18},
-				CastShadow:    true,
-				ReceiveShadow: true,
-			},
-		),
+		Graph: scene.NewGraph(graphNodes...),
 	}
 
 	moonshotProps := map[string]any{
@@ -447,6 +523,8 @@ func BuildArchipelagoProof() ArchipelagoProof {
 		OcclusionCutoff:  occRes.CutoffHz,
 		LeftRMS:          leftRMS,
 		RightRMS:         rightRMS,
+		NavCarvedPolys:   len(dynArchNav.Mesh().Polys),
+		CrowdAgents:      len(archCrowd.Agents()),
 		EnabledChunks:    []string{scene.MoonshotFeatureVSM, scene.MoonshotFeatureGI, scene.MoonshotFeatureElioSynth},
 		Scene:            sceneProps,
 		MoonshotProps:    moonshotProps,
@@ -601,6 +679,13 @@ func BuildConfiguratorProof(variant string, pathTracer bool) ConfiguratorProof {
 				Direction:  scene.Vec3(-0.4, -0.8, -0.5),
 				CastShadow: true,
 			},
+			scene.PointLight{
+				ID:        "studio-rim",
+				Color:     "#7dd3fc",
+				Intensity: 4.5,
+				Range:     12,
+				Position:  scene.Vec3(-2.6, 2.4, -2.0),
+			},
 			scene.Mesh{
 				ID:       "configurator-specimen",
 				Geometry: scene.TorusKnotGeometry{Radius: 0.85, Tube: 0.24, TubularSegments: 96, RadialSegments: 20},
@@ -614,6 +699,13 @@ func BuildConfiguratorProof(variant string, pathTracer bool) ConfiguratorProof {
 					ClearcoatRoughness: 0.08,
 				},
 				CastShadow: true,
+			},
+			scene.Mesh{
+				ID:            "configurator-collar",
+				Geometry:      scene.CylinderGeometry{RadiusTop: 1.15, RadiusBottom: 1.25, Height: 0.12, Segments: 36},
+				Position:      scene.Vec3(0, 0.18, 0.35),
+				Material:      scene.StandardMaterial{Color: "#263241", Roughness: 0.25, Metalness: 0.82},
+				ReceiveShadow: true,
 			},
 			scene.Mesh{
 				ID:            "configurator-plinth",
@@ -750,8 +842,35 @@ func BuildArenaProof(ticks int) ArenaProof {
 		zeroDivergence = false
 	}
 
+	// Deterministic arena physics: spring-suspended arena pods + fast CCD projectile check.
+	arenaWorld := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{Y: -9.81}, FixedTimestep: 1.0 / 60.0, SolverIterations: 8})
+	arenaWorld.SetDynamicCCD(true)
+	arenaAnchor := arenaWorld.AddBody(physics.BodyConfig{Mass: 0, Position: physics.Vec3{Y: 2}})
+	springCount := 0
+	for i := 0; i < 4; i++ {
+		ang := float64(i) * (math.Pi * 0.5)
+		pod := arenaWorld.AddBody(physics.BodyConfig{Mass: 1, Position: physics.Vec3{X: 3.0 * math.Cos(ang), Y: 0.5, Z: 3.0 * math.Sin(ang)}})
+		pod.AddCollider(physics.ColliderConfig{Shape: physics.ShapeSphere, Radius: 0.25})
+		arenaWorld.AddConstraint(&physics.SpringConstraint{
+			BodyA: arenaAnchor, BodyB: pod, RestLength: 3.2, Stiffness: 120, Damping: 14,
+		})
+		springCount++
+	}
+	wall := arenaWorld.AddBody(physics.BodyConfig{Mass: 0, Position: physics.Vec3{X: 0, Y: 0.5, Z: 0}, Restitution: 0.9})
+	wall.AddCollider(physics.ColliderConfig{Shape: physics.ShapeBox, Width: 0.04, Height: 2, Depth: 2})
+	shot := arenaWorld.AddBody(physics.BodyConfig{Mass: 1, Position: physics.Vec3{X: -2.0, Y: 0.5, Z: 0}, Velocity: physics.Vec3{X: 160}, Restitution: 0.9})
+	shot.AddCollider(physics.ColliderConfig{Shape: physics.ShapeSphere, Radius: 0.15})
+	ccdBounces := 0
+	for i := 0; i < 4; i++ {
+		prevVX := shot.Velocity.X
+		arenaWorld.StepFixed()
+		if prevVX > 0 && shot.Velocity.X < 0 {
+			ccdBounces++
+		}
+	}
+
 	seats := make([]ArenaSeat, 0, playerCount)
-	nodes := make([]scene.Node, 0, playerCount+2)
+	nodes := make([]scene.Node, 0, playerCount+6)
 	nodes = append(nodes,
 		scene.DirectionalLight{
 			ID:        "arena-key",
@@ -759,11 +878,24 @@ func BuildArenaProof(ticks int) ArenaProof {
 			Intensity: 1.5,
 			Direction: scene.Vec3(-0.3, -1.0, -0.4),
 		},
+		scene.PointLight{
+			ID:        "arena-core-glow",
+			Color:     "#38bdf8",
+			Intensity: 6.0,
+			Range:     18,
+			Position:  scene.Vec3(0, 2.6, 0),
+		},
 		scene.Mesh{
 			ID:       "arena-ring",
 			Geometry: scene.CylinderGeometry{RadiusTop: 9.5, RadiusBottom: 9.8, Height: 0.25, Segments: 48},
 			Position: scene.Vec3(0, -0.25, 0),
 			Material: scene.StandardMaterial{Color: "#141d26", Roughness: 0.48, Metalness: 0.2},
+		},
+		scene.Mesh{
+			ID:       "arena-core-pylon",
+			Geometry: scene.CylinderGeometry{RadiusTop: 0.65, RadiusBottom: 1.0, Height: 2.2, Segments: 16},
+			Position: scene.Vec3(0, 1.0, 0),
+			Material: scene.StandardMaterial{Color: "#1e293b", Roughness: 0.35, Metalness: 0.65},
 		},
 	)
 	for p := 0; p < playerCount; p++ {
@@ -815,18 +947,20 @@ func BuildArenaProof(ticks int) ArenaProof {
 	}
 
 	return ArenaProof{
-		PlayerCount:    playerCount,
-		ActiveMaskHex:  "0xffff",
-		Ticks:          ticks,
-		RollbackAtTick: rollbackTick,
-		RollbackDepth:  rollbackDepth,
-		FinalHashHex:   fmt.Sprintf("%016x", checksumArenaPositions(finalRollback)),
-		IdentityHex:    fmt.Sprintf("%x", identity[:8]),
-		ReplayBytes:    len(wireReplay),
-		ReplayChecks:   len(checksRollback),
-		ZeroDivergence: zeroDivergence,
-		Seats:          seats,
-		Scene:          sceneProps,
+		PlayerCount:           playerCount,
+		ActiveMaskHex:         "0xffff",
+		Ticks:                 ticks,
+		RollbackAtTick:        rollbackTick,
+		RollbackDepth:         rollbackDepth,
+		FinalHashHex:          fmt.Sprintf("%016x", checksumArenaPositions(finalRollback)),
+		IdentityHex:           fmt.Sprintf("%x", identity[:8]),
+		ReplayBytes:           len(wireReplay),
+		ReplayChecks:          len(checksRollback),
+		ZeroDivergence:        zeroDivergence,
+		SpringSuspensionCount: springCount,
+		CCDBounces:            ccdBounces,
+		Seats:                 seats,
+		Scene:                 sceneProps,
 	}
 }
 
@@ -881,6 +1015,13 @@ func StudioRig() scene.Node {
 	if err := shadergraph.ValidateOverrideSpecs(overrideSpec); err != nil {
 		abiLabel = err.Error()
 	}
+	hotSwapValid := dev.ValidateSelenaBatch([]dev.SelenaUpdate{{
+		Source: "studio.sel",
+		Materials: []map[string]any{{
+			"material":       "StudioGlass",
+			"customFragment": "void main() { gl_FragColor = vec4(0.4, 0.7, 0.9, 1.0); }",
+		}},
+	}}) == nil
 
 	sceneProps := scene.Props{
 		Width:        1080,
@@ -910,12 +1051,25 @@ func StudioRig() scene.Node {
 				Intensity: 1.6,
 				Direction: scene.Vec3(-0.4, -0.9, -0.5),
 			},
+			scene.PointLight{
+				ID:        "studio-beacon-light",
+				Color:     "#64b5f6",
+				Intensity: 5.0,
+				Range:     14,
+				Position:  scene.Vec3(2.5, 3.4, -1.25),
+			},
 			scene.Mesh{
 				ID:       "beacon-core",
 				Geometry: scene.BoxGeometry{Width: 1.4, Height: 1.4, Depth: 1.4},
 				Position: scene.Vec3(2.5, 1.8, -1.25),
 				Spin:     scene.Rotate(0, 0.004, 0),
 				Material: scene.StandardMaterial{Color: "#64b5f6", Roughness: 0.25, Metalness: 0.72},
+			},
+			scene.Mesh{
+				ID:       "studio-pedestal",
+				Geometry: scene.CylinderGeometry{RadiusTop: 1.05, RadiusBottom: 1.25, Height: 0.35, Segments: 32},
+				Position: scene.Vec3(2.5, 0.05, -1.25),
+				Material: scene.StandardMaterial{Color: "#263140", Roughness: 0.38, Metalness: 0.55},
 			},
 			scene.Mesh{
 				ID:       "studio-grid-floor",
@@ -927,23 +1081,24 @@ func StudioRig() scene.Node {
 	}
 
 	return StudioProof{
-		CommitEndpoint: dev.StudioCommitPath,
-		Traceparent:    tc.Traceparent(),
-		TraceID:        tc.TraceID.String(),
-		ParentID:       tc.ParentID.String(),
-		TraceMetaHTML:  telemetry.HTMLTraceMetaTags(tc),
-		EditFile:       "studio_rig.go",
-		EditNodeID:     "beacon-core",
-		EditField:      editRes.Field,
-		EditOldText:    editRes.OldText,
-		EditNewText:    editRes.NewText,
-		EditByteRange:  fmt.Sprintf("%d..%d (line %d)", editRes.ByteStart, editRes.ByteEnd, editRes.Line),
-		SelenaABI:      abiLabel,
-		LSPMaterials:   len(idx.Materials),
-		LSPBindings:    len(idx.Bindings),
-		LSPKernels:     len(idx.Kernels),
-		LSPDiagnostics: len(diags),
-		Scene:          sceneProps,
+		CommitEndpoint:   dev.StudioCommitPath,
+		Traceparent:      tc.Traceparent(),
+		TraceID:          tc.TraceID.String(),
+		ParentID:         tc.ParentID.String(),
+		TraceMetaHTML:    telemetry.HTMLTraceMetaTags(tc),
+		EditFile:         "studio_rig.go",
+		EditNodeID:       "beacon-core",
+		EditField:        editRes.Field,
+		EditOldText:      editRes.OldText,
+		EditNewText:      editRes.NewText,
+		EditByteRange:    fmt.Sprintf("%d..%d (line %d)", editRes.ByteStart, editRes.ByteEnd, editRes.Line),
+		SelenaABI:        abiLabel,
+		LSPMaterials:     len(idx.Materials),
+		LSPBindings:      len(idx.Bindings),
+		LSPKernels:       len(idx.Kernels),
+		LSPDiagnostics:   len(diags),
+		HotSwapValidated: hotSwapValid,
+		Scene:            sceneProps,
 	}
 }
 

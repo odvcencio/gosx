@@ -331,6 +331,11 @@ type PointConstraint struct {
 	accumImpulse Vec3
 }
 
+// BallSocketConstraint is an alias for PointConstraint, providing an explicit
+// ball-and-socket joint name alongside HingeConstraint, DistanceConstraint, and
+// SpringConstraint.
+type BallSocketConstraint = PointConstraint
+
 func (c *PointConstraint) Prepare(dt float64) {
 	if c == nil || c.BodyA == nil || c.BodyB == nil {
 		return
@@ -1569,6 +1574,228 @@ func (c *ConeTwistConstraint) resetWarmStart() {
 	c.accumSwing = 0
 	c.accumTwist = 0
 	c.refReady = false
+}
+
+// SpringConstraint is an implicit damped spring-damper joint connecting two
+// body-local attach points, suited for suspensions, soft tethers, and elastic
+// chains.
+//
+// Configure either (Stiffness, Damping) in N/m and N*s/m, or harmonic
+// parameters (FrequencyHz > 0, DampingRatio) computed from the joint's
+// effective mass. Leave RestLength < 0 to capture the initial distance on first
+// Prepare. Set StretchOnly to model an elastic rope/bungee that pulls without
+// pushing, and LimitEnabled with [MinLength, MaxLength] for hard travel stops.
+type SpringConstraint struct {
+	BodyA, BodyB *RigidBody
+	AttachA      Vec3
+	AttachB      Vec3
+
+	RestLength   float64 // < 0 captures initial distance on first Prepare
+	Stiffness    float64 // N/m (used when FrequencyHz <= 0)
+	Damping      float64 // N*s/m (used when FrequencyHz <= 0)
+	FrequencyHz  float64 // > 0 overrides Stiffness/Damping via effective mass
+	DampingRatio float64 // dimensionless damping ratio when FrequencyHz > 0
+	MaxForce     float64 // newtons; <= 0 means unlimited
+	StretchOnly  bool    // true: pulls only when distance > RestLength
+
+	LimitEnabled bool
+	MinLength    float64
+	MaxLength    float64
+
+	anchor      jointAnchor
+	axis        Vec3
+	distance    float64
+	restReady   bool
+	dt          float64
+	springMass  float64
+	gamma       float64
+	springBias  float64
+	springOn    bool
+	limitMass   float64
+	limitBias   float64
+	limitSign   float64
+	accumSpring float64
+	accumLimit  float64
+}
+
+func (c *SpringConstraint) ensureRest(dist float64) {
+	if c.restReady {
+		return
+	}
+	if c.RestLength < 0 {
+		c.RestLength = dist
+	}
+	c.restReady = true
+}
+
+func (c *SpringConstraint) Prepare(dt float64) {
+	if c == nil || c.BodyA == nil || c.BodyB == nil || dt <= 0 {
+		return
+	}
+	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	c.dt = dt
+	if (c.anchor.invMA + c.anchor.invMB) <= 0 {
+		c.springOn = false
+		c.limitSign = 0
+		return
+	}
+
+	delta := c.anchor.worldB.Sub(c.anchor.worldA)
+	c.distance = delta.Len()
+	if c.distance > epsilon {
+		c.axis = delta.Div(c.distance)
+	} else {
+		c.axis = Vec3{Y: 1}
+	}
+	c.ensureRest(c.distance)
+
+	kInv := effectiveMassAlong(c.axis, c.anchor.invMA, c.anchor.invMB,
+		c.anchor.invIA, c.anchor.invIB, c.anchor.rA, c.anchor.rB)
+	if kInv <= epsilon {
+		c.springOn = false
+		c.limitSign = 0
+		return
+	}
+
+	mEff := 1.0 / kInv
+	kVal := maxFloat(0, c.Stiffness)
+	dVal := maxFloat(0, c.Damping)
+	if c.FrequencyHz > 0 {
+		omega := float64(2.0 * math.Pi * c.FrequencyHz)
+		zeta := maxFloat(0, c.DampingRatio)
+		twoM := float64(2.0 * mEff)
+		dVal = float64(float64(twoM*zeta) * omega)
+		kVal = float64(mEff * float64(omega*omega))
+	}
+
+	c.springOn = false
+	c.accumSpring = 0
+	c.gamma = 0
+	c.springMass = 0
+	c.springBias = 0
+	if kVal > 0 || dVal > 0 {
+		err := c.distance - c.RestLength
+		if !c.StretchOnly || err > 0 {
+			denom := dVal + float64(dt*kVal)
+			if denom > epsilon {
+				c.gamma = 1.0 / float64(dt*denom)
+				c.springMass = 1.0 / (kInv + c.gamma)
+				c.springBias = float64((kVal / denom) * err)
+				c.springOn = true
+			}
+		}
+	}
+
+	c.limitSign = 0
+	c.limitBias = 0
+	c.limitMass = mEff
+	if c.LimitEnabled && c.MaxLength >= c.MinLength {
+		switch {
+		case c.distance < c.MinLength:
+			c.limitSign = 1
+			c.limitBias = biasFromError(c.MinLength-c.distance, dt)
+		case c.distance > c.MaxLength:
+			c.limitSign = -1
+			c.limitBias = biasFromError(c.distance-c.MaxLength, dt)
+		}
+	}
+	if c.limitSign == 0 {
+		c.accumLimit = 0
+	} else if c.accumLimit != 0 {
+		applyJointImpulse(c.BodyA, c.BodyB, c.axis.Mul(c.accumLimit), c.anchor.rA, c.anchor.rB)
+	}
+}
+
+func (c *SpringConstraint) SolveVelocity() {
+	if c == nil {
+		return
+	}
+	if c.springOn && c.springMass > 0 {
+		vRel := relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB).Dot(c.axis)
+		lambda := float64(-(vRel + c.springBias + float64(c.gamma*c.accumSpring)) * c.springMass)
+		old := c.accumSpring
+		next := old + lambda
+		if c.StretchOnly && next > 0 {
+			next = 0
+		}
+		if c.MaxForce > 0 && c.dt > 0 {
+			maxImp := float64(c.MaxForce * c.dt)
+			next = clampFloat(next, -maxImp, maxImp)
+		}
+		delta := next - old
+		c.accumSpring = next
+		if delta != 0 {
+			applyJointImpulse(c.BodyA, c.BodyB, c.axis.Mul(delta), c.anchor.rA, c.anchor.rB)
+		}
+	}
+
+	if c.limitSign != 0 && c.limitMass > 0 {
+		vRel := float64(relativeVelocityAt(c.BodyA, c.BodyB, c.anchor.rA, c.anchor.rB).Dot(c.axis) * c.limitSign)
+		lambda := float64(-(vRel - c.limitBias) * c.limitMass)
+		old := float64(c.accumLimit * c.limitSign)
+		next := old + lambda
+		if next < 0 {
+			next = 0
+		}
+		if delta := next - old; delta != 0 {
+			applyJointImpulse(c.BodyA, c.BodyB, c.axis.Mul(float64(delta*c.limitSign)), c.anchor.rA, c.anchor.rB)
+		}
+		c.accumLimit = float64(next * c.limitSign)
+	}
+}
+
+func (c *SpringConstraint) SolvePosition() {
+	if c == nil || c.BodyA == nil || c.BodyB == nil || !c.LimitEnabled || c.MaxLength < c.MinLength {
+		return
+	}
+	anchor := prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	if (anchor.invMA + anchor.invMB) <= 0 {
+		return
+	}
+	delta := anchor.worldB.Sub(anchor.worldA)
+	dist := delta.Len()
+	var corr float64
+	if dist < c.MinLength-constraintSlop {
+		corr = maxFloat(dist-c.MinLength+constraintSlop, -constraintMaxLinearCorr)
+	} else if dist > c.MaxLength+constraintSlop {
+		corr = minFloat(dist-c.MaxLength-constraintSlop, constraintMaxLinearCorr)
+	} else {
+		return
+	}
+	axis := Vec3{Y: 1}
+	if dist > epsilon {
+		axis = delta.Div(dist)
+	}
+	k := effectiveMassAlong(axis, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
+	if k <= epsilon {
+		return
+	}
+	applyJointPositionImpulse(c.BodyA, c.BodyB, axis.Mul(-corr/k), anchor.rA, anchor.rB)
+}
+
+func (c *SpringConstraint) captureState() ConstraintState {
+	return ConstraintState{
+		Kind:      "spring",
+		Scalar:    c.accumSpring,
+		Limit:     c.accumLimit,
+		PoseReady: c.restReady,
+		Motor:     c.RestLength,
+	}
+}
+
+func (c *SpringConstraint) restoreState(s ConstraintState) {
+	c.accumSpring = s.Scalar
+	c.accumLimit = s.Limit
+	c.restReady = s.PoseReady
+	if s.PoseReady {
+		c.RestLength = s.Motor
+	}
+}
+
+func (c *SpringConstraint) resetWarmStart() {
+	c.accumSpring = 0
+	c.accumLimit = 0
+	c.restReady = false
 }
 
 // AddConstraint registers a constraint with the world. The constraint will

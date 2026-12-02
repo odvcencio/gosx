@@ -259,6 +259,7 @@ func (s *Server) markBuilt() {
 	s.mu.Lock()
 	s.lastBuild = time.Now()
 	s.lastError = ""
+	s.lastDiagnostics = nil
 	s.mu.Unlock()
 }
 

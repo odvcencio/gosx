@@ -106,7 +106,11 @@ func linkStandaloneUnit(unit Unit, options Options) (Artifact, error) {
 	if e.computed != nil {
 		e.module.Exports = append(e.module.Exports, wasmgen.Export{Name: "initialize", Function: e.computed.initialize})
 	}
-	return materializeArtifact(e.module, []Unit{unit}, options, true)
+	optimized, _, err := optimizeModule(e.module)
+	if err != nil {
+		return Artifact{}, fmt.Errorf("optimize AOT module: %w", err)
+	}
+	return materializeArtifact(optimized, []Unit{unit}, options, true)
 }
 
 func linkMultiUnits(ordered []Unit, options Options) (Artifact, error) {
@@ -142,7 +146,11 @@ func linkMultiUnits(ordered []Unit, options Options) (Artifact, error) {
 		wasmgen.Export{Name: "committed", Function: committedIdx},
 		wasmgen.Export{Name: "status", Function: statusIdx},
 	)
-	return materializeArtifact(c.module, ordered, options, false)
+	optimized, _, err := optimizeModule(c.module)
+	if err != nil {
+		return Artifact{}, fmt.Errorf("optimize linked AOT module: %w", err)
+	}
+	return materializeArtifact(optimized, ordered, options, false)
 }
 
 func buildStandaloneMetadata(e *expressionEmitter) RuntimeMetadata {

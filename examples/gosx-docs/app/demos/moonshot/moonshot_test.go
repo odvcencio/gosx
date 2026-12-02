@@ -199,6 +199,9 @@ func TestMoonshotProofContractsAndMetrics(t *testing.T) {
 	if arch.Scene.Stats == nil || *arch.Scene.Stats {
 		t.Fatal("archipelago Scene3D must disable stats overlay")
 	}
+	if arch.NavCarvedPolys < 2 || arch.CrowdAgents != 4 {
+		t.Fatalf("expected archipelago dynamic navmesh carve + 4 crowd agents, got carved=%d crowd=%d", arch.NavCarvedPolys, arch.CrowdAgents)
+	}
 
 	cfgDefault := moonshot.BuildConfiguratorProof("obsidian", false)
 	if !cfgDefault.AOTUnder5KB || cfgDefault.AOTBrotliBytes == 0 || cfgDefault.AOTBrotliBytes >= 5*1024 {
@@ -229,9 +232,12 @@ func TestMoonshotProofContractsAndMetrics(t *testing.T) {
 	if arena.ReplayBytes == 0 || arena.ReplayChecks < 4 || len(arena.Seats) != 16 {
 		t.Fatalf("expected valid 128-tick replay and 16 seats, got bytes=%d checks=%d seats=%d", arena.ReplayBytes, arena.ReplayChecks, len(arena.Seats))
 	}
+	if arena.SpringSuspensionCount != 4 || arena.CCDBounces < 1 {
+		t.Fatalf("expected 4 spring suspensions and >=1 CCD bounce in arena physics proof, got springs=%d bounces=%d", arena.SpringSuspensionCount, arena.CCDBounces)
+	}
 
 	studio := moonshot.BuildStudioProof("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
-	if studio.CommitEndpoint != "/gosx/dev/studio" || studio.SelenaABI != "selena.surface.v3" {
+	if studio.CommitEndpoint != "/gosx/dev/studio" || studio.SelenaABI != "selena.surface.v3" || !studio.HotSwapValidated {
 		t.Fatalf("unexpected studio proof contract: %+v", studio)
 	}
 	if !strings.Contains(studio.EditNewText, "2.5") || studio.LSPMaterials != 1 || studio.LSPDiagnostics != 0 {

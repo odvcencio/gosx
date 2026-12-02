@@ -35,6 +35,7 @@ const (
 	binConstraintFixed
 	binConstraintPrismatic
 	binConstraintConeTwist
+	binConstraintSpring
 )
 
 func constraintBinaryKind(c Constraint) uint8 {
@@ -51,6 +52,8 @@ func constraintBinaryKind(c Constraint) uint8 {
 		return binConstraintPrismatic
 	case *ConeTwistConstraint:
 		return binConstraintConeTwist
+	case *SpringConstraint:
+		return binConstraintSpring
 	default:
 		return binConstraintNone
 	}

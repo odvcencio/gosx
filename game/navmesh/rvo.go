@@ -1,0 +1,654 @@
+//gosx:deterministic
+
+package navmesh
+
+import (
+	"math"
+	"sort"
+)
+
+const (
+	rvoEpsilon = 1e-6
+)
+
+// CrowdAgent holds the state and steering parameters of one RVO2 agent.
+type CrowdAgent struct {
+	ID                int
+	Position          Vec3
+	Velocity          Vec3
+	PreferredVelocity Vec3
+	Radius            float64
+	MaxSpeed          float64
+	NeighborDist      float64
+	TimeHorizon       float64
+	TimeHorizonObst   float64
+	MaxNeighbors      int
+	Active            bool
+}
+
+// CrowdConfig configures a deterministic RVO2 crowd simulation.
+type CrowdConfig struct {
+	CellSize float64
+	Mesh     *NavMesh
+	Filter   QueryFilter
+}
+
+// ObstacleSegment is a static 2D/3D wall segment (A -> B in XZ) avoided by
+// crowd agents.
+type ObstacleSegment struct {
+	A Vec3
+	B Vec3
+}
+
+type vec2 struct {
+	x float64
+	z float64
+}
+
+func (v vec2) add(o vec2) vec2    { return vec2{x: v.x + o.x, z: v.z + o.z} }
+func (v vec2) sub(o vec2) vec2    { return vec2{x: v.x - o.x, z: v.z - o.z} }
+func (v vec2) mul(s float64) vec2 { return vec2{x: float64(v.x * s), z: float64(v.z * s)} }
+func (v vec2) dot(o vec2) float64 { return float64(v.x*o.x) + float64(v.z*o.z) }
+func (v vec2) det(o vec2) float64 { return float64(v.x*o.z) - float64(v.z*o.x) }
+func (v vec2) len2() float64      { return float64(v.x*v.x) + float64(v.z*v.z) }
+func (v vec2) len() float64       { return math.Sqrt(v.len2()) }
+
+type orcaLine struct {
+	point     vec2
+	direction vec2
+}
+
+type agentNeighbor struct {
+	idx    int
+	id     int
+	distSq float64
+}
+
+// Crowd simulates collision-free multi-agent velocity selection using
+// reciprocal velocity obstacles (ORCA/RVO2) backed by a deterministic spatial
+// hash grid.
+type Crowd struct {
+	cellSize  float64
+	mesh      *NavMesh
+	filter    QueryFilter
+	agents    []CrowdAgent
+	obstacles []ObstacleSegment
+	nextID    int
+
+	// Deterministic flat-array spatial hash (no Go map iteration).
+	cellHeads    []int
+	nextInCell   []int
+	visitedStamp []int
+	stampGen     int
+	newVels      []vec2
+	orcaScratch  []orcaLine
+	nbrScratch   []agentNeighbor
+}
+
+// NewCrowd creates an RVO2 crowd steering simulator.
+func NewCrowd(cfg CrowdConfig) *Crowd {
+	cellSize := cfg.CellSize
+	if cellSize <= 0 {
+		cellSize = 4.0
+	}
+	filter := cfg.Filter
+	if filter.IncludeFlags == 0 && filter.ExcludeFlags == 0 {
+		filter = DefaultFilter()
+	}
+	return &Crowd{
+		cellSize: cellSize,
+		mesh:     cfg.Mesh,
+		filter:   filter,
+		nextID:   1,
+	}
+}
+
+// SetMesh updates the optional navmesh used to clamp stepped agent positions.
+func (c *Crowd) SetMesh(m *NavMesh) {
+	if c != nil {
+		c.mesh = m
+	}
+}
+
+// SetObstacleSegments replaces static boundary segments avoided by the crowd.
+func (c *Crowd) SetObstacleSegments(segs [][2]Vec3) {
+	if c == nil {
+		return
+	}
+	c.obstacles = c.obstacles[:0]
+	for _, s := range segs {
+		c.obstacles = append(c.obstacles, ObstacleSegment{A: s[0], B: s[1]})
+	}
+}
+
+// SyncObstaclesFromDynamicNavMesh updates the crowd's navmesh pointer and
+// static boundary segments from a DynamicNavMesh.
+func (c *Crowd) SyncObstaclesFromDynamicNavMesh(d *DynamicNavMesh) {
+	if c == nil || d == nil {
+		return
+	}
+	c.mesh = d.Mesh()
+	c.SetObstacleSegments(d.BoundarySegments(c.filter))
+}
+
+// AddAgent registers a new crowd agent with sensible defaults and returns its ID.
+func (c *Crowd) AddAgent(a CrowdAgent) int {
+	if c == nil {
+		return 0
+	}
+	if a.ID <= 0 {
+		a.ID = c.nextID
+		c.nextID++
+	} else if a.ID >= c.nextID {
+		c.nextID = a.ID + 1
+	}
+	if a.Radius <= 0 {
+		a.Radius = 0.4
+	}
+	if a.MaxSpeed <= 0 {
+		a.MaxSpeed = 3.5
+	}
+	if a.NeighborDist <= 0 {
+		a.NeighborDist = 6.0
+	}
+	if a.TimeHorizon <= 0 {
+		a.TimeHorizon = 2.0
+	}
+	if a.TimeHorizonObst <= 0 {
+		a.TimeHorizonObst = 1.0
+	}
+	if a.MaxNeighbors <= 0 {
+		a.MaxNeighbors = 10
+	}
+	a.Active = true
+	c.agents = append(c.agents, a)
+	return a.ID
+}
+
+// RemoveAgent deactivates and removes an agent by ID.
+func (c *Crowd) RemoveAgent(id int) bool {
+	if c == nil {
+		return false
+	}
+	for i := range c.agents {
+		if c.agents[i].ID == id {
+			c.agents = append(c.agents[:i], c.agents[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// SetPreferredVelocity updates the desired steering velocity for agent id.
+func (c *Crowd) SetPreferredVelocity(id int, pref Vec3) bool {
+	if c == nil {
+		return false
+	}
+	for i := range c.agents {
+		if c.agents[i].ID == id {
+			c.agents[i].PreferredVelocity = pref
+			return true
+		}
+	}
+	return false
+}
+
+// Agent returns a copy of the agent state for id.
+func (c *Crowd) Agent(id int) (CrowdAgent, bool) {
+	if c == nil {
+		return CrowdAgent{}, false
+	}
+	for i := range c.agents {
+		if c.agents[i].ID == id {
+			return c.agents[i], true
+		}
+	}
+	return CrowdAgent{}, false
+}
+
+// Agents returns a defensive copy of all registered agents.
+func (c *Crowd) Agents() []CrowdAgent {
+	if c == nil || len(c.agents) == 0 {
+		return nil
+	}
+	out := make([]CrowdAgent, len(c.agents))
+	copy(out, c.agents)
+	return out
+}
+
+// SpatialHashBucketCount returns the current spatial hash bucket table size.
+func (c *Crowd) SpatialHashBucketCount() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.cellHeads)
+}
+
+// Step advances the crowd simulation by dt seconds using spatial hashing and
+// RVO2 ORCA half-plane linear programming.
+func (c *Crowd) Step(dt float64) {
+	if c == nil || dt <= 0 || len(c.agents) == 0 {
+		return
+	}
+	c.rebuildSpatialHash()
+
+	n := len(c.agents)
+	if cap(c.newVels) < n {
+		c.newVels = make([]vec2, n)
+	} else {
+		c.newVels = c.newVels[:n]
+	}
+
+	for i := 0; i < n; i++ {
+		ag := &c.agents[i]
+		if !ag.Active {
+			c.newVels[i] = vec2{}
+			continue
+		}
+		c.newVels[i] = c.computeAgentVelocity(i, dt)
+	}
+
+	for i := 0; i < n; i++ {
+		ag := &c.agents[i]
+		if !ag.Active {
+			continue
+		}
+		nv := c.newVels[i]
+		ag.Velocity.X = nv.x
+		ag.Velocity.Z = nv.z
+		nextPos := Vec3{
+			X: ag.Position.X + float64(nv.x*dt),
+			Y: ag.Position.Y + float64(ag.Velocity.Y*dt),
+			Z: ag.Position.Z + float64(nv.z*dt),
+		}
+		if c.mesh != nil {
+			if clamped, _, ok := c.mesh.ClampPoint(nextPos, Vec3{X: 2, Y: 4, Z: 2}, c.filter); ok {
+				nextPos = clamped
+			}
+		}
+		ag.Position = nextPos
+	}
+}
+
+func (c *Crowd) rebuildSpatialHash() {
+	n := len(c.agents)
+	tableSize := 64
+	for tableSize < n*2 {
+		tableSize <<= 1
+	}
+	if cap(c.cellHeads) < tableSize {
+		c.cellHeads = make([]int, tableSize)
+	} else {
+		c.cellHeads = c.cellHeads[:tableSize]
+	}
+	for i := range c.cellHeads {
+		c.cellHeads[i] = -1
+	}
+	if cap(c.nextInCell) < n {
+		c.nextInCell = make([]int, n)
+	} else {
+		c.nextInCell = c.nextInCell[:n]
+	}
+	if cap(c.visitedStamp) < n {
+		c.visitedStamp = make([]int, n)
+	} else {
+		c.visitedStamp = c.visitedStamp[:n]
+	}
+
+	for i := 0; i < n; i++ {
+		if !c.agents[i].Active {
+			c.nextInCell[i] = -1
+			continue
+		}
+		gx, gz := c.cellCoords(c.agents[i].Position)
+		bucket := cellBucket(gx, gz, len(c.cellHeads))
+		c.nextInCell[i] = c.cellHeads[bucket]
+		c.cellHeads[bucket] = i
+	}
+}
+
+func (c *Crowd) cellCoords(p Vec3) (int, int) {
+	return int(math.Floor(p.X / c.cellSize)), int(math.Floor(p.Z / c.cellSize))
+}
+
+func cellBucket(gx, gz, tableSize int) int {
+	h := uint64(int64(gx)*73856093) ^ uint64(int64(gz)*19349663)
+	return int(h & uint64(tableSize-1))
+}
+
+func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
+	ag := &c.agents[agentIdx]
+	rangeSq := float64(ag.NeighborDist * ag.NeighborDist)
+	minGX, minGZ := c.cellCoords(Vec3{X: ag.Position.X - ag.NeighborDist, Z: ag.Position.Z - ag.NeighborDist})
+	maxGX, maxGZ := c.cellCoords(Vec3{X: ag.Position.X + ag.NeighborDist, Z: ag.Position.Z + ag.NeighborDist})
+
+	c.stampGen++
+	if c.stampGen == 0 {
+		for i := range c.visitedStamp {
+			c.visitedStamp[i] = 0
+		}
+		c.stampGen = 1
+	}
+	stamp := c.stampGen
+	c.visitedStamp[agentIdx] = stamp
+
+	c.nbrScratch = c.nbrScratch[:0]
+	posI := vec2{x: ag.Position.X, z: ag.Position.Z}
+	mask := len(c.cellHeads)
+
+	for gz := minGZ; gz <= maxGZ; gz++ {
+		for gx := minGX; gx <= maxGX; gx++ {
+			bucket := cellBucket(gx, gz, mask)
+			for idx := c.cellHeads[bucket]; idx >= 0; idx = c.nextInCell[idx] {
+				if c.visitedStamp[idx] == stamp {
+					continue
+				}
+				c.visitedStamp[idx] = stamp
+				other := &c.agents[idx]
+				if !other.Active {
+					continue
+				}
+				dSq := vec2{x: other.Position.X, z: other.Position.Z}.sub(posI).len2()
+				if dSq <= rangeSq {
+					c.nbrScratch = append(c.nbrScratch, agentNeighbor{
+						idx:    idx,
+						id:     other.ID,
+						distSq: dSq,
+					})
+				}
+			}
+		}
+	}
+
+	sort.Slice(c.nbrScratch, func(i, j int) bool {
+		if math.Abs(c.nbrScratch[i].distSq-c.nbrScratch[j].distSq) > 1e-12 {
+			return c.nbrScratch[i].distSq < c.nbrScratch[j].distSq
+		}
+		return c.nbrScratch[i].id < c.nbrScratch[j].id
+	})
+	if ag.MaxNeighbors > 0 && len(c.nbrScratch) > ag.MaxNeighbors {
+		c.nbrScratch = c.nbrScratch[:ag.MaxNeighbors]
+	}
+	return c.nbrScratch
+}
+
+func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
+	ag := &c.agents[agentIdx]
+	posA := vec2{x: ag.Position.X, z: ag.Position.Z}
+	velA := vec2{x: ag.Velocity.X, z: ag.Velocity.Z}
+	pref := vec2{x: ag.PreferredVelocity.X, z: ag.PreferredVelocity.Z}
+	if l := pref.len(); l > ag.MaxSpeed && l > rvoEpsilon {
+		pref = pref.mul(ag.MaxSpeed / l)
+	}
+
+	c.orcaScratch = c.orcaScratch[:0]
+
+	// 1. Static obstacle segment ORCA lines (full avoidance weight 1.0).
+	invTimeHorizonObst := 1.0 / ag.TimeHorizonObst
+	obstRange := float64(ag.TimeHorizonObst*ag.MaxSpeed) + ag.Radius
+	for _, seg := range c.obstacles {
+		a := vec2{x: seg.A.X, z: seg.A.Z}
+		b := vec2{x: seg.B.X, z: seg.B.Z}
+		if line, ok := obstacleSegmentORCALine(posA, velA, ag.Radius, invTimeHorizonObst, dt, obstRange, a, b); ok {
+			c.orcaScratch = append(c.orcaScratch, line)
+		}
+	}
+	numObstLines := len(c.orcaScratch)
+
+	// 2. Reciprocal agent ORCA lines (50/50 split).
+	invTimeHorizon := 1.0 / ag.TimeHorizon
+	invTimeStep := 1.0 / dt
+	neighbors := c.queryNeighbors(agentIdx)
+	for _, nb := range neighbors {
+		other := &c.agents[nb.idx]
+		posB := vec2{x: other.Position.X, z: other.Position.Z}
+		velB := vec2{x: other.Velocity.X, z: other.Velocity.Z}
+
+		relPos := posB.sub(posA)
+		relVel := velA.sub(velB)
+		distSq := relPos.len2()
+		combinedRadius := ag.Radius + other.Radius
+		combinedRadiusSq := float64(combinedRadius * combinedRadius)
+
+		var line orcaLine
+		var u vec2
+
+		if distSq > combinedRadiusSq {
+			w := relVel.sub(relPos.mul(invTimeHorizon))
+			wLenSq := w.len2()
+			dotProduct1 := w.dot(relPos)
+
+			if dotProduct1 < 0 && float64(dotProduct1*dotProduct1) > float64(combinedRadiusSq*wLenSq) {
+				wLen := math.Sqrt(wLenSq)
+				var unitW vec2
+				if wLen > rvoEpsilon {
+					unitW = w.mul(1.0 / wLen)
+				} else {
+					unitW = vec2{x: 1, z: 0}
+				}
+				// Break exact collinear head-on symmetry deterministically so
+				// symmetric antipodal agents pass shoulder-to-shoulder.
+				if math.Abs(relPos.det(unitW)) <= 1e-9 {
+					unitW = vec2{x: unitW.x - float64(0.02*unitW.z), z: unitW.z + float64(0.02*unitW.x)}
+					ul := unitW.len()
+					if ul > rvoEpsilon {
+						unitW = unitW.mul(1.0 / ul)
+					}
+				}
+				line.direction = vec2{x: unitW.z, z: -unitW.x}
+				u = unitW.mul(float64(combinedRadius*invTimeHorizon) - wLen)
+			} else {
+				leg := math.Sqrt(math.Max(0, distSq-combinedRadiusSq))
+				if relPos.det(w) > 0 {
+					line.direction = vec2{
+						x: float64(relPos.x*leg) - float64(relPos.z*combinedRadius),
+						z: float64(relPos.x*combinedRadius) + float64(relPos.z*leg),
+					}.mul(1.0 / distSq)
+				} else {
+					line.direction = vec2{
+						x: float64(relPos.x*leg) + float64(relPos.z*combinedRadius),
+						z: -float64(relPos.x*combinedRadius) + float64(relPos.z*leg),
+					}.mul(-1.0 / distSq)
+				}
+				dotProduct2 := relVel.dot(line.direction)
+				u = line.direction.mul(dotProduct2).sub(relVel)
+			}
+		} else {
+			w := relVel.sub(relPos.mul(invTimeStep))
+			wLen := w.len()
+			var unitW vec2
+			if wLen > rvoEpsilon {
+				unitW = w.mul(1.0 / wLen)
+			} else if distSq > rvoEpsilon*rvoEpsilon {
+				unitW = relPos.mul(-1.0 / math.Sqrt(distSq))
+			} else {
+				// Deterministic symmetry break when centers coincide exactly.
+				if ag.ID < other.ID {
+					unitW = vec2{x: -1, z: 0}
+				} else {
+					unitW = vec2{x: 1, z: 0}
+				}
+			}
+			line.direction = vec2{x: unitW.z, z: -unitW.x}
+			u = unitW.mul(float64(combinedRadius*invTimeStep) - wLen)
+		}
+
+		line.point = velA.add(u.mul(0.5))
+		c.orcaScratch = append(c.orcaScratch, line)
+	}
+
+	result := pref
+	lineFail := linearProgram2(c.orcaScratch, ag.MaxSpeed, pref, false, &result)
+	if lineFail < len(c.orcaScratch) {
+		linearProgram3(c.orcaScratch, numObstLines, lineFail, ag.MaxSpeed, &result)
+	}
+	return result
+}
+
+func obstacleSegmentORCALine(pos, vel vec2, radius, invTau, dt, obstRange float64, segA, segB vec2) (orcaLine, bool) {
+	ab := segB.sub(segA)
+	abLen2 := ab.len2()
+	if abLen2 <= rvoEpsilon*rvoEpsilon {
+		return orcaLine{}, false
+	}
+	t := pos.sub(segA).dot(ab) / abLen2
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	closest := segA.add(ab.mul(t))
+	relPos := closest.sub(pos)
+	distSq := relPos.len2()
+	if distSq > obstRange*obstRange {
+		return orcaLine{}, false
+	}
+
+	if distSq <= radius*radius {
+		dist := math.Sqrt(distSq)
+		var away vec2
+		if dist > rvoEpsilon {
+			away = relPos.mul(-1.0 / dist)
+		} else {
+			// Perpendicular to segment.
+			abLen := math.Sqrt(abLen2)
+			away = vec2{x: -ab.z / abLen, z: ab.x / abLen}
+		}
+		invDt := 1.0 / dt
+		return orcaLine{
+			point:     away.mul(float64((radius - dist) * invDt)),
+			direction: vec2{x: -away.z, z: away.x},
+		}, true
+	}
+
+	// Half-plane boundary parallel to segment / closest-point normal keeping agent outside.
+	dist := math.Sqrt(distSq)
+	toward := relPos.mul(1.0 / dist)
+	// Feasible velocities must satisfy: vel . (-toward) >= - (dist - radius) * invTau
+	// i.e. left of direction = (toward.z, -toward.x) through point = toward * (dist - radius) * invTau.
+	dir := vec2{x: toward.z, z: -toward.x}
+	pt := toward.mul(float64((dist - radius) * invTau))
+	_ = vel
+	return orcaLine{point: pt, direction: dir}, true
+}
+
+func linearProgram1(lines []orcaLine, lineNo int, radius float64, optVelocity vec2, directionOpt bool, result *vec2) bool {
+	dotProduct := lines[lineNo].point.dot(lines[lineNo].direction)
+	discriminant := float64(dotProduct*dotProduct) + float64(radius*radius) - lines[lineNo].point.len2()
+	if discriminant < 0 {
+		return false
+	}
+
+	sqrtDisc := math.Sqrt(discriminant)
+	tLeft := -dotProduct - sqrtDisc
+	tRight := -dotProduct + sqrtDisc
+
+	for i := 0; i < lineNo; i++ {
+		denominator := lines[lineNo].direction.det(lines[i].direction)
+		numerator := lines[i].direction.det(lines[lineNo].point.sub(lines[i].point))
+
+		if math.Abs(denominator) <= rvoEpsilon {
+			if numerator < 0 {
+				return false
+			}
+			continue
+		}
+
+		t := numerator / denominator
+		if denominator >= 0 {
+			if t < tRight {
+				tRight = t
+			}
+		} else {
+			if t > tLeft {
+				tLeft = t
+			}
+		}
+		if tLeft > tRight {
+			return false
+		}
+	}
+
+	if directionOpt {
+		if optVelocity.dot(lines[lineNo].direction) > 0 {
+			*result = lines[lineNo].point.add(lines[lineNo].direction.mul(tRight))
+		} else {
+			*result = lines[lineNo].point.add(lines[lineNo].direction.mul(tLeft))
+		}
+	} else {
+		t := lines[lineNo].direction.dot(optVelocity.sub(lines[lineNo].point))
+		if t < tLeft {
+			*result = lines[lineNo].point.add(lines[lineNo].direction.mul(tLeft))
+		} else if t > tRight {
+			*result = lines[lineNo].point.add(lines[lineNo].direction.mul(tRight))
+		} else {
+			*result = lines[lineNo].point.add(lines[lineNo].direction.mul(t))
+		}
+	}
+	return true
+}
+
+func linearProgram2(lines []orcaLine, radius float64, optVelocity vec2, directionOpt bool, result *vec2) int {
+	if directionOpt {
+		*result = optVelocity.mul(radius)
+	} else if optVelocity.len2() > radius*radius {
+		l := optVelocity.len()
+		if l > rvoEpsilon {
+			*result = optVelocity.mul(radius / l)
+		} else {
+			*result = vec2{}
+		}
+	} else {
+		*result = optVelocity
+	}
+
+	for i := 0; i < len(lines); i++ {
+		if lines[i].direction.det(lines[i].point.sub(*result)) > 0 {
+			tempResult := *result
+			if !linearProgram1(lines, i, radius, optVelocity, directionOpt, result) {
+				*result = tempResult
+				return i
+			}
+		}
+	}
+	return len(lines)
+}
+
+func linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
+	distance := 0.0
+	projLines := make([]orcaLine, 0, len(lines))
+	for i := beginLine; i < len(lines); i++ {
+		if lines[i].direction.det(lines[i].point.sub(*result)) > distance {
+			projLines = projLines[:0]
+			projLines = append(projLines, lines[:numObstLines]...)
+			for j := numObstLines; j < i; j++ {
+				var line orcaLine
+				determinant := lines[i].direction.det(lines[j].direction)
+				if math.Abs(determinant) <= rvoEpsilon {
+					if lines[i].direction.dot(lines[j].direction) > 0 {
+						continue
+					}
+					line.point = lines[i].point.add(lines[j].point).mul(0.5)
+				} else {
+					num := lines[j].direction.det(lines[i].point.sub(lines[j].point))
+					line.point = lines[i].point.add(lines[i].direction.mul(num / determinant))
+				}
+				d := lines[j].direction.sub(lines[i].direction)
+				dl := d.len()
+				if dl > rvoEpsilon {
+					line.direction = d.mul(1.0 / dl)
+				} else {
+					line.direction = vec2{x: 1, z: 0}
+				}
+				projLines = append(projLines, line)
+			}
+
+			tempResult := *result
+			optDir := vec2{x: -lines[i].direction.z, z: lines[i].direction.x}
+			if linearProgram2(projLines, radius, optDir, true, result) < len(projLines) {
+				*result = tempResult
+			}
+			distance = lines[i].direction.det(lines[i].point.sub(*result))
+		}
+	}
+}

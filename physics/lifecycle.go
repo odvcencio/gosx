@@ -128,6 +128,8 @@ func constraintTouchesBody(constraint Constraint, body *RigidBody) bool {
 		return c.BodyA == body || c.BodyB == body
 	case *ConeTwistConstraint:
 		return c.BodyA == body || c.BodyB == body
+	case *SpringConstraint:
+		return c.BodyA == body || c.BodyB == body
 	}
 	return false
 }

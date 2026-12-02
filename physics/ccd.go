@@ -189,6 +189,18 @@ func sweepColliderAgainstTarget(moving *Collider, displacement, direction Vec3, 
 			return sweepSphereSphere(origin, radius, direction, maxDistance, target)
 		case ShapeBox:
 			return sweepSphereBox(origin, radius, direction, maxDistance, target)
+		case ShapeCapsule:
+			return sweepSphereCapsule(origin, radius, direction, maxDistance, target)
+		}
+	}
+	if moving.Shape == ShapeCapsule {
+		capA, capB := moving.CapsuleAxisEndpoints()
+		radius := math.Abs(moving.Radius)
+		switch target.Shape {
+		case ShapePlane:
+			return sweepCapsulePlane(capA, capB, radius, direction, maxDistance, target)
+		case ShapeSphere:
+			return sweepCapsuleSphere(capA, capB, radius, direction, maxDistance, target)
 		}
 	}
 	switch target.Shape {
@@ -216,7 +228,9 @@ func sweepSphereLikeCollider(origin Vec3, radius float64, direction Vec3, maxDis
 		return sweepSphereSphere(origin, radius, direction, maxDistance, target)
 	case ShapeBox:
 		return sweepSphereBox(origin, radius, direction, maxDistance, target)
-	case ShapeCapsule, ShapeCylinder, ShapeCone, ShapeConvexHull:
+	case ShapeCapsule:
+		return sweepSphereCapsule(origin, radius, direction, maxDistance, target)
+	case ShapeCylinder, ShapeCone, ShapeConvexHull:
 		probe := Collider{Shape: ShapeSphere, Offset: origin, Radius: radius, Rotation: IdentityQuat()}
 		return sweepConvexTarget(&probe, direction.Mul(maxDistance), direction, maxDistance, target)
 	case ShapeTriangleMesh:
@@ -534,6 +548,139 @@ func sweepSphereBox(origin Vec3, radius float64, direction Vec3, maxDistance flo
 		normal = direction.Neg()
 	}
 	return ccdHit{Collider: target, Normal: normal, Distance: tMin}, true
+}
+
+func raySphereEntryDistance(origin, dir Vec3, maxDistance float64, center Vec3, radius float64) (float64, Vec3, bool) {
+	m := origin.Sub(center)
+	b := m.Dot(dir)
+	c := m.Dot(m) - float64(radius*radius)
+	if c <= 0 {
+		return 0, Vec3{}, false
+	}
+	if b > 0 {
+		return 0, Vec3{}, false
+	}
+	disc := float64(b*b) - c
+	if disc < 0 {
+		return 0, Vec3{}, false
+	}
+	t := -b - math.Sqrt(disc)
+	if t <= 0 || t > maxDistance {
+		return 0, Vec3{}, false
+	}
+	hitPt := origin.Add(dir.Mul(t))
+	normal := hitPt.Sub(center).Normalize()
+	if normal.Len2() <= epsilon {
+		normal = dir.Neg()
+	}
+	return t, normal, true
+}
+
+// rayVsCapsule finds the earliest entry distance in (0, maxDistance] and outward
+// unit normal for a ray hitting a capsule defined by segment (capA, capB) and radius.
+// Returns false when origin already touches or lies inside the capsule.
+func rayVsCapsule(origin, dir Vec3, maxDistance float64, capA, capB Vec3, radius float64) (float64, Vec3, bool) {
+	if radius <= 0 || maxDistance <= 0 {
+		return 0, Vec3{}, false
+	}
+	// If already overlapping or touching at t=0, defer to discrete contact solver.
+	closest, _ := closestPointOnSegment(origin, capA, capB)
+	if origin.Sub(closest).Len2() <= float64(radius*radius) {
+		return 0, Vec3{}, false
+	}
+
+	d := capB.Sub(capA)
+	dd := d.Len2()
+	if dd <= epsilon {
+		return raySphereEntryDistance(origin, dir, maxDistance, capA.Add(capB).Mul(0.5), radius)
+	}
+
+	bestT := math.Inf(1)
+	var bestNormal Vec3
+	found := false
+
+	// Check finite cylinder body.
+	m := origin.Sub(capA)
+	md := m.Dot(d)
+	nd := dir.Dot(d)
+	a := float64(dd*dir.Len2()) - float64(nd*nd)
+	b := float64(dd*m.Dot(dir)) - float64(nd*md)
+	r2 := float64(radius * radius)
+	c := float64(dd*m.Len2()) - float64(md*md) - float64(r2*dd)
+	if a > epsilon {
+		disc := float64(b*b) - float64(a*c)
+		if disc >= 0 {
+			t := (-b - math.Sqrt(disc)) / a
+			if t > 0 && t <= maxDistance {
+				s := md + float64(t*nd)
+				if s >= 0 && s <= dd {
+					hitPt := origin.Add(dir.Mul(t))
+					axisPt := capA.Add(d.Mul(s / dd))
+					n := hitPt.Sub(axisPt).Normalize()
+					if n.Len2() <= epsilon {
+						n = dir.Neg()
+					}
+					bestT = t
+					bestNormal = n
+					found = true
+				}
+			}
+		}
+	}
+
+	// Check both hemispherical end caps.
+	for _, end := range [2]Vec3{capA, capB} {
+		if t, n, ok := raySphereEntryDistance(origin, dir, maxDistance, end, radius); ok {
+			if !found || t < bestT {
+				bestT = t
+				bestNormal = n
+				found = true
+			}
+		}
+	}
+
+	return bestT, bestNormal, found
+}
+
+func sweepSphereCapsule(origin Vec3, radius float64, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
+	capA, capB := target.CapsuleAxisEndpoints()
+	combined := math.Abs(radius) + math.Abs(target.Radius)
+	dist, normal, ok := rayVsCapsule(origin, direction, maxDistance, capA, capB, combined)
+	if !ok {
+		return ccdHit{}, false
+	}
+	return ccdHit{Collider: target, Normal: normal, Distance: dist}, true
+}
+
+func sweepCapsulePlane(capA, capB Vec3, radius float64, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
+	normal, planeDistance := target.Plane()
+	sA := normal.Dot(capA) - planeDistance
+	sB := normal.Dot(capB) - planeDistance
+	deepest := minFloat(sA, sB)
+	if deepest <= radius {
+		return ccdHit{}, false
+	}
+	denom := normal.Dot(direction)
+	if denom >= -epsilon {
+		return ccdHit{}, false
+	}
+	dist := (radius - deepest) / denom
+	if dist <= 0 || dist > maxDistance {
+		return ccdHit{}, false
+	}
+	return ccdHit{Collider: target, Normal: normal, Distance: dist}, true
+}
+
+func sweepCapsuleSphere(capA, capB Vec3, radius float64, direction Vec3, maxDistance float64, target *Collider) (ccdHit, bool) {
+	sphereCenter := target.WorldCenter()
+	combined := math.Abs(radius) + math.Abs(target.Radius)
+	// Relative to the moving capsule, the stationary sphere center travels by -direction.
+	dist, normalOnCapsule, ok := rayVsCapsule(sphereCenter, direction.Neg(), maxDistance, capA, capB, combined)
+	if !ok {
+		return ccdHit{}, false
+	}
+	// Normal must point from target (sphere) toward moving capsule.
+	return ccdHit{Collider: target, Normal: normalOnCapsule.Neg(), Distance: dist}, true
 }
 
 func resolveCCDVelocity(body *RigidBody, hit ccdHit) {
@@ -1227,4 +1374,123 @@ func (w *World) integrateVelocitiesWithDynamicCCD(dt float64) {
 	if rem > 1e-6 {
 		w.integrateVelocities(float64(dt * rem))
 	}
+}
+
+// SweepSphereTOI computes the exact time of impact in [0, 1] for a sphere at
+// origin with radius sweeping by disp against target.
+func SweepSphereTOI(origin Vec3, radius float64, disp Vec3, target *Collider) (TOIResult, bool) {
+	if target == nil || target.invalid != nil || disp.Len2() <= epsilon {
+		return TOIResult{}, false
+	}
+	dist := disp.Len()
+	dir := disp.Div(dist)
+	hit, ok := sweepSphereLikeCollider(origin, math.Abs(radius), dir, dist, target)
+	if !ok || hit.Distance < 0 || hit.Distance > dist {
+		return TOIResult{}, false
+	}
+	toi := hit.Distance / dist
+	normal := hit.Normal.Normalize()
+	if normal.Len2() <= epsilon {
+		normal = dir.Neg()
+	}
+	centerAtHit := origin.Add(disp.Mul(toi))
+	pt := centerAtHit.Sub(normal.Mul(math.Abs(radius)))
+	return TOIResult{
+		Hit:       true,
+		TOI:       toi,
+		PointA:    pt,
+		PointB:    pt,
+		Normal:    normal,
+		ColliderB: target,
+		BodyB:     target.Body,
+	}, true
+}
+
+// SweepCapsuleTOI computes the time of impact in [0, 1] for a capsule defined
+// by hemisphere-center endpoints (capA, capB) and radius sweeping by disp
+// against target.
+func SweepCapsuleTOI(capA, capB Vec3, radius float64, disp Vec3, target *Collider) (TOIResult, bool) {
+	if target == nil || target.invalid != nil || disp.Len2() <= epsilon {
+		return TOIResult{}, false
+	}
+	axis := capB.Sub(capA)
+	height := axis.Len()
+	center := capA.Add(capB).Mul(0.5)
+	rot := IdentityQuat()
+	if height > epsilon {
+		rot = quatFromTo(Vec3{Y: 1}, axis.Div(height))
+	}
+	probe := Collider{
+		Shape:    ShapeCapsule,
+		Offset:   center,
+		Rotation: rot,
+		Radius:   math.Abs(radius),
+		Height:   height,
+	}
+	dist := disp.Len()
+	dir := disp.Div(dist)
+	sweepBox := sweptColliderBounds(&probe, disp)
+	var tris [meshCandidateBuffer]int
+	buf := tris[:0]
+	hit, ok := sweepColliderAgainstTarget(&probe, disp, dir, dist, sweepBox, target, &buf)
+	if !ok || hit.Distance < 0 || hit.Distance > dist {
+		return TOIResult{}, false
+	}
+	toi := hit.Distance / dist
+	normal := hit.Normal.Normalize()
+	if normal.Len2() <= epsilon {
+		normal = dir.Neg()
+	}
+	aHit := capA.Add(disp.Mul(toi))
+	bHit := capB.Add(disp.Mul(toi))
+	supportDir := normal.Neg()
+	corePt := aHit
+	if bHit.Dot(supportDir) > aHit.Dot(supportDir) {
+		corePt = bHit
+	}
+	pt := corePt.Sub(normal.Mul(math.Abs(radius)))
+	return TOIResult{
+		Hit:       true,
+		TOI:       toi,
+		PointA:    pt,
+		PointB:    pt,
+		Normal:    normal,
+		ColliderB: target,
+		BodyB:     target.Body,
+	}, true
+}
+
+// SweepColliderTOI sweeps moving by disp against all other interacting
+// colliders in the world (static, kinematic, and dynamic) and returns the
+// earliest deterministic time of impact in [0, 1].
+func (w *World) SweepColliderTOI(moving *Collider, disp Vec3) (TOIResult, bool) {
+	if w == nil || moving == nil || moving.invalid != nil || disp.Len2() <= epsilon {
+		return TOIResult{}, false
+	}
+	var best TOIResult
+	found := false
+	sweepBox := sweptColliderBounds(moving, disp)
+	for _, target := range w.colliders {
+		if target == nil || target == moving || target.invalid != nil || target.IsTrigger {
+			continue
+		}
+		if moving.Body != nil && target.Body == moving.Body {
+			continue
+		}
+		if !collidersInteract(moving, target) {
+			continue
+		}
+		if !sweepBox.Overlaps(target.AABB()) {
+			continue
+		}
+		hit, ok := SweepCollidersLinear(moving, target, disp, Vec3{})
+		if !ok {
+			continue
+		}
+		if !found || closerDynamicTOI(hit, best) {
+			best = hit
+			found = true
+		}
+	}
+	return best, found
 }
