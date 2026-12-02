@@ -1,3 +1,13 @@
+function createSceneOverlayDom(host: any) {
+  const {
+    applyTextLayoutPresentation, clamp01, clearChildren, gosxTextLayoutRevision,
+    layoutBrowserText, normalizeSceneHTMLMode, normalizeSceneHTMLPointerEvents,
+    normalizeSceneLabelAlign, normalizeSceneLabelCollision, normalizeSceneLabelWhiteSpace,
+    normalizeSceneSpriteFit, normalizeTextLayoutOverflow, sceneLabelLayoutCacheLimit,
+    sceneNumber, sceneObjectDepthCenter, scenePointInPolygon, sceneProjectedObjectHull,
+    sceneProjectedObjectSegments, sceneProjectedSegmentsBounds, sceneStateHTML, setAttrValue,
+    setStyleValue,
+  } = host;
 // overlay-dom.ts — the Scene3D DOM overlay: labels, sprites, HTML elements and HTML textures.
 // @ts-check
 //
@@ -1608,3 +1618,12 @@
     const h = equations.map(function(row) { return row[8]; });
     return "matrix3d(" + [h[0], h[3], 0, h[6], h[1], h[4], 0, h[7], 0, 0, 1, 0, h[2], h[5], 0, 1].join(",") + ")";
   }
+  return { renderSceneLabels, renderSceneSprites, renderSceneHTML, createSceneHTMLTextureState, disposeSceneHTMLTextureState, settleSceneHTMLTextureUpload, dispatchSceneHTMLTexturePointer, applySceneHTMLTextureRecordsToState, publishSceneHTMLTextureAPI };
+}
+
+if (typeof window !== "undefined") {
+  const overlayAPI = { initialize(host: any) {
+    Object.assign(overlayAPI, createSceneOverlayDom(host));
+  } };
+  (window as any).__gosx_scene3d_overlay_dom_api = overlayAPI;
+}

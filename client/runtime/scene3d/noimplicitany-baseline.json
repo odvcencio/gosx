@@ -1,18 +1,18 @@
 {
   "scene3d/animation.ts": 74,
-  "scene3d/command-bridge.ts": 8,
-  "scene3d/command-runtime.ts": 45,
+  "scene3d/command-bridge.ts": 7,
+  "scene3d/command-runtime.ts": 8,
   "scene3d/compute.ts": 68,
-  "scene3d/gltf.ts": 311,
+  "scene3d/gltf.ts": 298,
   "scene3d/mount-backend.ts": 111,
   "scene3d/mount-controls.ts": 113,
   "scene3d/mount-quality.ts": 61,
-  "scene3d/mount-webgl.ts": 535,
+  "scene3d/mount-webgl.ts": 421,
   "scene3d/mount.ts": 332,
   "scene3d/overlay-dom.ts": 133,
-  "scene3d/webgl.ts": 978,
+  "scene3d/webgl.ts": 921,
   "scene3d/webgpu-helpers.ts": 183,
-  "scene3d/webgpu-passes.ts": 174,
-  "scene3d/webgpu-water.ts": 362,
-  "scene3d/webgpu.ts": 465
+  "scene3d/webgpu-passes.ts": 166,
+  "scene3d/webgpu-water.ts": 360,
+  "scene3d/webgpu.ts": 420
 }

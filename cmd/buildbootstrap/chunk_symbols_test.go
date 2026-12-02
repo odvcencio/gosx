@@ -28,24 +28,6 @@ import (
 // see a large regression as a budget breach, but they cannot say which symbol
 // moved. The tests below name the symbol and the chunk.
 
-// declaredNames collects every name a chunk declares, at any scope depth. The
-// parser builds real scopes, so a name inside a comment or a string never
-// appears here.
-type declaredNames struct {
-	names map[string]bool
-}
-
-func (d *declaredNames) Enter(n js.INode) js.IVisitor {
-	if block, ok := n.(*js.BlockStmt); ok {
-		for _, v := range block.Scope.Declared {
-			d.names[string(v.Name())] = true
-		}
-	}
-	return d
-}
-
-func (d *declaredNames) Exit(js.INode) {}
-
 // chunkDeclaredNames parses one chunk and returns every name it declares.
 func chunkDeclaredNames(t *testing.T, dir string, entry output) map[string]bool {
 	t.Helper()

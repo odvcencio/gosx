@@ -4466,8 +4466,8 @@ function readBootstrapSrc(...names) {
 // old single 20-scene-mount.js was 10_127 lines and 43 percent of the base
 // Scene3D chunk; its mount path plus lazy initial-hydrate boundary is split into
 // governed sources. A source assertion about that path must read them all.
-function readSceneMountSrc() {
-  return readBootstrapSrc(
+function readSceneMountSrc(options = {}) {
+  const core = [
     "../runtime/scene3d/mount-backend.ts",
     "../runtime/scene3d/mount-webgl.ts",
     "../runtime/scene3d/mount-quality.ts",
@@ -4479,7 +4479,9 @@ function readSceneMountSrc() {
     "../runtime/scene3d/hydrate-input.ts",
     "../runtime/scene3d/mount-lifecycle.ts",
     "../runtime/scene3d/mount.ts",
-  );
+  ];
+  const sources = options.leaves ? require("./scene3d-renderer-source-set.js").orderedSceneSources(core, options.leaves) : core;
+  return readBootstrapSrc(...sources);
 }
 
 // readBootstrapTailSrc joins every 30x-tail-*.js file in build order. The old

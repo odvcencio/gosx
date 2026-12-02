@@ -604,15 +604,10 @@
     }
 
     notifySceneRendererLifecycle("initial", true, false);
-    const labelLayoutCache = new Map();
-    const labelElements = new Map();
-    const spriteElements = new Map();
-    const htmlElements = new Map();
-    const htmlTextureState = createSceneHTMLTextureState();
-    htmlTextureState.requestRender = scheduleRender;
+    const overlay = sceneMountOverlay(labelLayer, scheduleRender);
     const releaseTextureLoadListener = typeof onSceneTextureLoaded === "function"
       ? onSceneTextureLoaded(function(src, loaded) {
-        settleSceneHTMLTextureUpload(htmlTextureState, src, loaded);
+        overlay.settleUpload(src, loaded);
         scheduleRender(loaded === false ? "texture-failed" : "texture-loaded");
       })
       : null;
@@ -665,10 +660,8 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      renderSceneLabels(labelLayer, bundle, labelLayoutCache, labelElements, viewport.cssWidth, viewport.cssHeight);
-      renderSceneSprites(labelLayer, bundle, spriteElements, viewport.cssWidth, viewport.cssHeight);
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
-      renderSceneHTML(labelLayer, bundle, htmlElements, viewport.cssWidth, viewport.cssHeight, htmlTextureState);
+      overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
 
     const releaseTextLayoutListener = onTextLayoutInvalidated(function() {
@@ -2092,9 +2085,7 @@
       scheduleRender(reason);
     }
 
-    const domRegionTracker = typeof createSceneCustomPostDOMRegionTracker === "function"
-      ? createSceneCustomPostDOMRegionTracker(ctx.mount, function() { return canvas; }, sceneState, scheduleRender)
-      : null;
+    const domRegionTracker = sceneLazyDOMRegionTracker(ctx.mount, () => canvas, sceneState, scheduleRender, props.scene || props);
 
     function markSceneCSSInvalidated(reason) {
       const revision = Number(mount && mount.__gosxScene3DCSSRevision);
@@ -2305,7 +2296,7 @@
 	        return latestBundle;
 	      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ }, function(detail) {
 	        latestScenePickDetail = detail ? sceneDebugClone(detail, 4) : null;
-	        dispatchSceneHTMLTexturePointer(latestBundle, htmlElements, detail);
+	        overlay.pointer(latestBundle, detail);
 	        ctx.emit("scene-interaction", detail);
 	        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (mount && typeof mount.dispatchEvent === "function") {
 	          const inputDetail = { kind: "pick", input: detail ? sceneDebugClone(detail, 4) : null };
@@ -3186,7 +3177,7 @@
       const activeCamera = sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera);
       // @ts-ignore TS7005 -- scroll, vessel and motion-controller motion run outside scheduleRender
       if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) return renderMountedFrame(Object.assign(latestBundle, { timeSeconds, simAlpha: frameOwner.alpha }), now, frameStart, true);
-      applySceneHTMLTextureRecordsToState(sceneState, htmlTextureState);
+      overlay.applyTextures(sceneState);
       const pointQualityGroups = sceneQualityLadderAdmittedGroups(adaptiveQuality);
       const pointBudgetScale = sceneQualityLadderPointBudgetScale(adaptiveQuality);
       const budgetedPoints = sceneApplyPointBudgetScale(
@@ -3667,6 +3658,10 @@
             applyScenePostFXState(mount, sceneState);
           }
         }
+        const config = partial.scene || partial;
+        if ("scene3dBindings" in config || "scene3dRules" in config) {
+          domRegionTracker.configureBindings(config.scene3dBindings || config.scene3dRules || []);
+        }
         if (Object.prototype.hasOwnProperty.call(partial, "postEffects") && domRegionTracker) {
           domRegionTracker.configure(sceneState.postEffects);
         }
@@ -3769,7 +3764,7 @@
       if (typeof mount.removeEventListener === "function") mount.removeEventListener("gosx:scene3d:program-ready", onSceneProgramsReady);
       renderer.dispose();
       retireSceneModelTextureVariantScopes(sceneState);
-      disposeSceneHTMLTextureState(htmlTextureState);
+      overlay.dispose();
       if (typeof releaseTextureLoadListener === "function") releaseTextureLoadListener();
       if (wasmMotionState === 1 && typeof window !== "undefined"
           && typeof window.__gosx_motion_unload === "function") {

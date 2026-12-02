@@ -104,6 +104,52 @@ func (t *typeofGuarded) Enter(n js.INode) js.IVisitor {
 
 func (t *typeofGuarded) Exit(js.INode) {}
 
+// declaredNames collects every name a chunk declares, at any scope depth. The
+// parser builds real scopes, so a name inside a comment or a string never
+// appears here.
+type declaredNames struct {
+	names map[string]bool
+}
+
+func (d *declaredNames) Enter(n js.INode) js.IVisitor {
+	if block, ok := n.(*js.BlockStmt); ok {
+		for _, v := range block.Scope.Declared {
+			d.names[string(v.Name())] = true
+		}
+	}
+	return d
+}
+
+func (d *declaredNames) Exit(js.INode) {}
+
+// Each implementation is private to its lazy output and the standalone monolith.
+var scene3DOwners = map[string]string{
+	"SCENE_WATER_COMPUTE_SOURCE":         "webgpu-water",
+	"sceneWaterObjectMeshFragmentSource": "webgpu-water",
+	"SCENE_WEBGPU_CROWD_CULL_WGSL":       "webgpu-crowd",
+	"sceneStageModelHydration":           "model-hydration",
+	"parseSceneModelAsset":               "model-hydration",
+	"sceneManagedFluidObjectStepPhysics": "control-forms",
+	"prepareSceneLabelEntries":           "overlay-dom",
+	"sceneDOMRegionMeasure":              "dom-regions",
+}
+
+func checkScene3DOwners(name string, ast *js.AST) error {
+	collector := &declaredNames{names: map[string]bool{}}
+	js.Walk(collector, ast)
+	for _, v := range ast.BlockStmt.Scope.Declared {
+		collector.names[string(v.Name())] = true
+	}
+	for symbol, leaf := range scene3DOwners {
+		owner := "bootstrap-feature-scene3d-" + leaf + ".js"
+		want := name == owner || name == "bootstrap.js"
+		if collector.names[symbol] != want {
+			return fmt.Errorf("%s: %s must be declared only in %s and bootstrap.js", name, symbol, owner)
+		}
+	}
+	return nil
+}
+
 // chunkFreeIdentifiers parses one chunk and returns the names it reads but
 // never declares, minus the browser globals and the typeof-guarded names.
 func chunkFreeIdentifiers(dir string, entry output) ([]string, error) {
@@ -124,6 +170,9 @@ func chunkFreeIdentifiers(dir string, entry output) ([]string, error) {
 		return nil, fmt.Errorf("parse %s: %w", entry.name, err)
 	}
 
+	if err := checkScene3DOwners(entry.name, ast); err != nil {
+		return nil, err
+	}
 	guarded := &typeofGuarded{names: map[string]bool{}}
 	js.Walk(guarded, ast)
 

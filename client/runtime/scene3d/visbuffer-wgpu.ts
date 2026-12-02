@@ -1125,7 +1125,7 @@ function visBufferFallbackResult(ok: boolean, mode: string, reason: string, fall
 }
 
 function visBufferRenderFrame(ctx: any): Record<string, unknown> {
-  const emptyFallback = { alpha: [], additive: [], selena: [], nonIndexed: [], all: [], hasFallback: false, opaqueVisCount: 0 };
+  const emptyFallback = { alpha: [] as any[], additive: [] as any[], selena: [] as any[], nonIndexed: [] as any[], all: [] as any[], hasFallback: false, opaqueVisCount: 0 };
   if (!ctx) return visBufferFallbackResult(false, "forward-fallback", "missing-context", emptyFallback);
   const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
   const gpuSceneApi = typeof window !== "undefined" ? (window as any).__gosx_scene3d_gpu_scene_wgpu_api : null;

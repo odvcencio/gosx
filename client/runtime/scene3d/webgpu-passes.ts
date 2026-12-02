@@ -1227,57 +1227,6 @@
     return cam;
   }
 
-  function uploadWaterReflectionFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, width: any, height: any, toneMap: any) {
-    if (camera && camera.mode === "ortho2d") {
-      return uploadFrameUniforms(uniformState, gpuRes, device, camera, width, height, toneMap);
-    }
-    var cam = sceneRenderCamera(camera);
-    var aspect = Math.max(0.0001, width / Math.max(1, height));
-    var position = sceneWaterCameraWorldPosition(cam);
-    var direction = sceneWaterCameraWorldDirection(cam);
-    var target = {
-      x: position.x + direction.x,
-      y: position.y + direction.y,
-      z: position.z + direction.z,
-    };
-    var eye = sceneWaterMirrorWaterPoint(position);
-    var reflectedTarget = sceneWaterMirrorWaterPoint(target);
-    var reflectedUp = sceneWaterReflectionCameraUp(camera);
-    sceneWaterLookAtViewMatrix(eye, reflectedTarget, reflectedUp, uniformState.scratchViewMatrix);
-    if (typeof scenePBRProjectionMatrixForCamera === "function") {
-      scenePBRProjectionMatrixForCamera(cam, aspect, uniformState.scratchProjMatrix);
-    } else {
-      scenePBRProjectionMatrix(cam.fov, aspect, cam.near, cam.far, uniformState.scratchProjMatrix);
-    }
-
-    uniformState.scratchProjMatrix[2]  = 0.5 * (uniformState.scratchProjMatrix[2]  + uniformState.scratchProjMatrix[3]);
-    uniformState.scratchProjMatrix[6]  = 0.5 * (uniformState.scratchProjMatrix[6]  + uniformState.scratchProjMatrix[7]);
-    uniformState.scratchProjMatrix[10] = 0.5 * (uniformState.scratchProjMatrix[10] + uniformState.scratchProjMatrix[11]);
-    uniformState.scratchProjMatrix[14] = 0.5 * (uniformState.scratchProjMatrix[14] + uniformState.scratchProjMatrix[15]);
-    sceneMat4MultiplyInto(uniformState.scratchSelenaViewProjection, uniformState.scratchProjMatrix, uniformState.scratchViewMatrix);
-
-    var f = uniformState._frameUniformF;
-    var u = uniformState._frameUniformU;
-    f.set(uniformState.scratchViewMatrix, 0);
-    f.set(uniformState.scratchProjMatrix, 16);
-    f[32] = eye.x;
-    f[33] = eye.y;
-    f[34] = eye.z;
-    f[36] = width;
-    f[37] = height;
-    u[38] = toneMap ? 1 : 0;
-    u[39] = 0;
-    device.queue.writeBuffer(gpuRes.frameUniformBuffer, 0, f);
-    return {
-      kind: cam.kind,
-      x: eye.x,
-      y: eye.y,
-      z: eye.z,
-      fov: cam.fov,
-      near: cam.near,
-      far: cam.far,
-    };
-  }
 
   // ensureLightCapacity grows the light storage buffer to hold capacity
   // lights. The frame bind group picks up the new buffer on this frame.
@@ -1915,18 +1864,6 @@
     return getSelenaPipeline(material, blend, depth, options);
   }
 
-  function getWaterObjectMeshPipeline(pipeState: any, device: any, texturePassMode: any, blendMode: any, depthWrite: any) {
-    var normalizedMode = texturePassMode === 2 ? 2 : 1;
-    var normalizedBlend = blendMode === "alpha" || blendMode === "additive" ? blendMode : "alpha";
-    var normalizedDepthWrite = depthWrite !== false;
-    var key = wgpuPipelineKey("water-object-mesh-" + normalizedMode, normalizedBlend, normalizedDepthWrite, WATER_OBJECT_TEXTURE_FORMAT, "depth24plus", 1);
-    if (pipeState.waterObjectMeshPipelineCache[key]) return pipeState.waterObjectMeshPipelineCache[key];
-    var fragmentModule = normalizedMode === 2 ? pipeState.waterObjectMeshClippedFragmentModule : pipeState.waterObjectMeshRefractionFragmentModule;
-    if (!fragmentModule) return null;
-    var pipeline = wgpuCreatePBRPipeline(device, pipeState.pbrPipelineLayout, pipeState.pbrVertexModule, fragmentModule, normalizedBlend, normalizedDepthWrite, WATER_OBJECT_TEXTURE_FORMAT, 1);
-    pipeState.waterObjectMeshPipelineCache[key] = pipeline;
-    return pipeline;
-  }
 
   // updateInstancedCullSystems dispatches GPU frustum-cull compute passes for
   // all InstancedMeshes that carry a cullKernelWGSL + the gpu-cull capability.
@@ -2513,10 +2450,29 @@
 
   // webGPUCrowdHost returns this renderer's crowd host. The
   // hooks bind a batch record's retained geometry and its material group.
+  function webGPUPrepareCrowd(drawState: any, device: any, method: string, atlas?: any) {
+    const prepare = () => webGPUCrowdHost(drawState, device)[method](atlas);
+    return (window as any).__gosx_scene3d_webgpu_crowd_api ? prepare()
+      : window.__gosx_scene3d_api.ensureMoonshotChunkLoaded("webgpu-crowd").then(prepare);
+  }
+  const sceneIdleWebGPUCrowd = {
+    present: () => false, beginFrame() {}, lightView() {}, drawShadow() {}, prepareMainPass() {},
+    drawColor: () => 0, splitMainPass: (_encoder: any, pass: any) => pass, resumeMainPass() {},
+    finishEncoding() {}, endFrame: () => SCENE_WEBGPU_CROWD_IDLE_STATS, dispose() {},
+  };
+  const SCENE_WEBGPU_CROWD_IDLE_STATS = Object.freeze({});
   function webGPUCrowdHost(drawState: any, device: any) {
     var host = drawState.gpuDrivenHosts.get("crowd");
     if (host) return host;
-    host = createSceneWebGPUCrowd(device, {
+    const api = (window as any).__gosx_scene3d_webgpu_crowd_api;
+    if (!api) return sceneIdleWebGPUCrowd;
+    host = api.createSceneWebGPUCrowd(device, {
+    SCENE_WEBGPU_CUTAWAY_CROWD_WGSL, WGPU_PBR_VERTEX_LAYOUT, WGPU_SHADOW_VERTEX_LAYOUT,
+    WGSL_AFFINE_NORMAL, WGSL_FRAME_STRUCTS, WGSL_PBR_FRAGMENT, WGSL_SHADOW_FRAGMENT,
+    sceneWebGPUColorFragment, sceneWebGPUColorTarget, webGPUCutawayCrowdParams, wgpuBlendState,
+    wgpuCreateFrameBindGroupLayout, wgpuCreateMaterialBindGroupLayout,
+    wgpuCreateShadowBindGroupLayout, wgpuCreateValidatedPipeline, wgpuPipelineValidation,
+    wgpuRequirePipeline,
       bindAttribute: function(pass: any, slot: number, obj: any, key: string, components: number) { return webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, slot, obj, key, components); },
       bindIndex: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj); },
       materialGroup: function(record, materials) {
@@ -3901,7 +3857,7 @@
       for (var object of objects) prepareBundleMeshPipeline(s, device, object, materials[object.materialIndex], blend, depth, shadows);
     }
     for (var mesh of bundle.instancedMeshes || []) prepareBundleInstancedPipeline(s, device, mesh, materials, shadows);
-    if (bundle.waterSystems && bundle.waterSystems.length) ensureWaterPipelines(s.waterState, s.pipeState, device);
+    if (bundle.waterSystems && bundle.waterSystems.length) sceneWebGPUWaterAPI()?.ensureWaterPipelines(s.waterState, s.pipeState, device);
     if (post) {
       if (!s.postProcessor) s.postProcessor = wgpuCreatePostProcessor(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
         return sceneSelenaUniformData(material, owner, context, s.selenaState.frame);

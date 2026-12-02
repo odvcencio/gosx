@@ -226,6 +226,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
+			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
 			sourceFile("../runtime/scene3d/webgpu-moonshot-dispatch.ts"),
@@ -255,6 +256,8 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),
 			sourceFile("../runtime/scene3d/animation.ts"),
+			sourceFile("../runtime/scene3d/model-hydration.ts"),
+			sourceFile("bootstrap-src/scene3d-control-forms.ts"),
 			sourceFile("bootstrap-src/19b-scene-control-forms.ts"),
 			// 16d publishes the base symbols the lazy WebGL chunk reads through
 			// window.__gosx_scene3d_api. The monolith does not need the bridge,
@@ -272,6 +275,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/mount-scene-focus.ts"),
 			sourceFile("../runtime/scene3d/frame-owner.ts"),
 			sourceFile("../runtime/scene3d/optional-chunks.ts"),
+			sourceFile("bootstrap-src/scene3d-navigation-reuse.ts"),
 			sourceFile("../runtime/scene3d/pipeline-warmup.ts"),
 			sourceFile("../runtime/scene3d/text-atlas.ts"),
 			sourceFile("../runtime/scene3d/mount-telemetry.ts"),
@@ -530,7 +534,6 @@ var outputs = []output{
 			// 16b-scene-hdr.ts moved there too: sceneParseRadianceHDR has one
 			// caller in the tree, and it is 16-scene-webgl.js.
 			sourceFile("bootstrap-src/15a-scene-postfx-shared.ts"),
-			sourceFile("../runtime/scene3d/dom-regions.ts"),
 			// 16b-scene-compute.js is NOT here any more — it moved to
 			// bootstrap-feature-scene3d-compute.js. A scene with one cube and one
 			// directional light runs no particle simulation, no CPU particle
@@ -587,13 +590,13 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/mount-quality.ts"),
 			sourceFile("../runtime/scene3d/overlays.ts"),
 			sourceFile("../runtime/scene3d/mount-viewport.ts"),
-			sourceFile("../runtime/scene3d/overlay-dom.ts"),
 			sourceFile("../runtime/scene3d/mount-controls.ts"),
 			sourceFile("../runtime/scene3d/mount-scene-focus.ts"),
 			sourceFile("../runtime/scene3d/frame-owner.ts"),
 			// Shader warm-up and text atlases load from their own opt-in
 			// chunks; the base keeps only these shims.
 			sourceFile("../runtime/scene3d/optional-chunks.ts"),
+			sourceFile("bootstrap-src/scene3d-navigation-reuse.ts"),
 			sourceFile("../runtime/scene3d/mount-telemetry.ts"),
 			sourceFile("../runtime/scene3d/mount-input.ts"),
 			sourceFile("../runtime/scene3d/geometry-assets.ts"),
@@ -700,7 +703,6 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
-			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
 			sourceFile("../runtime/scene3d/webgpu-moonshot-dispatch.ts"),
 			sourceFile("../runtime/scene3d/webgpu.ts"),
@@ -714,7 +716,6 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-points.ts"),
 			sourceFile("../runtime/scene3d/webgpu-soft-particles.ts"),
 			sourceFile("../runtime/scene3d/webgpu-postfx.ts"),
-			sourceFile("../runtime/scene3d/webgpu-crowd.ts"),
 			sourceFile("bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts"),
 		},
 	},
@@ -899,6 +900,30 @@ var outputs = []output{
 	{
 		name:    "bootstrap-feature-audio-worklet.js",
 		sources: []source{sourceFile("../runtime/host/audio-worklet-bridge.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-webgpu-water.js",
+		sources: []source{sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"), sourceFile("../runtime/scene3d/webgpu-water.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-webgpu-crowd.js",
+		sources: []source{sourceFile("../runtime/scene3d/webgpu-crowd.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-model-hydration.js",
+		sources: []source{sourceFile("../runtime/scene3d/model-hydration.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-control-forms.js",
+		sources: []source{sourceFile("bootstrap-src/scene3d-control-forms.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-overlay-dom.js",
+		sources: []source{sourceFile("../runtime/scene3d/overlay-dom.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-dom-regions.js",
+		sources: []source{sourceFile("../runtime/scene3d/dom-regions.ts")},
 	},
 	{
 		name:    "bootstrap-feature-scene3d-pipeline-idb-cache.js",
@@ -1604,7 +1629,7 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 	code := built.code
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 		code = packBuiltinGLSL(code)
-	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" {
+	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" {
 		code = packBuiltinWGSL(code)
 	}
 	input := code + "\n//# sourceMappingURL=" + dataURL

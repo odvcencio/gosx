@@ -242,25 +242,12 @@ declare var setStyleValue: any;
 declare var setupSceneDragInteractions: any;
 declare var setupSceneGizmoDragInteractions: any;
 declare var setupScenePickInteractions: any;
-declare var setupSceneNodeFocusProxies: any;
-declare var createSceneFrameOwner: any;
-declare var sceneFrameOwnerRun: any;
-declare var sceneFrameOwnerSet: any;
-declare var sceneFrameOwnerDispose: any;
-declare var sceneFrameOwnerCanReuse: any;
-declare var sceneFrameOwnerRetain: any;
-declare var sceneFrameOwnerTelemetry: any;
 declare function sceneFrameMeterRecord(owner: unknown, frameMS: number, startMS: number, endMS: number, quality: unknown): void;
 declare function sceneFrameMeterStats(owner: unknown, backend: unknown, quality: unknown, viewport: unknown): unknown;
 declare function sceneReadinessReset(owner: unknown, nowMS: number): void;
 declare function sceneReadinessRecord(owner: unknown, nowMS: number, readings: unknown, announce: unknown, usable?: unknown): void;
 declare function sceneResourceReadings(renderer: unknown, state: unknown): { pending: number; failed: number; refinements?: number };
 declare function sceneReadinessAnnounce(mount: unknown, detail: unknown, usable?: boolean): void;
-declare var syncSceneNodeFocusProxies: any;
-declare var dispatchSceneNodeFocusPointer: any;
-declare var disposeSceneNodeFocusProxies: any;
-declare var sceneFocusEnabled: any;
-declare var sceneFocusPointerHandler: any;
 declare var webGPUObjectModelMatrix: any;
 
 declare var sceneSkyUniformData: any;
@@ -330,8 +317,6 @@ interface Window {
   __gosx_scene3d_vessel_navigation: any;
 }
 // Transmission shader/resource fragments precede their backend in each chunk.
-declare const GLSL_TRANSMISSION: string;
-declare const WGSL_TRANSMISSION: string;
 declare function wgpuPBRWithoutScreenTransmission(src: string): string;
 declare function sceneCreateTransmissionWebGL(gl: any): any;
 declare function wgpuCreateTransmissionResources(device: any): any;
@@ -356,3 +341,20 @@ declare var scenePrepareCrowdColors: any;
 declare var sceneCommitCrowdPoseUpdates: any;
 declare var sceneCrowdBatchTouch: any;
 declare var sceneWorldObjectRenderPass: any;
+
+declare function sceneOceanReflections(raw: any): any;
+declare function sceneSkyClouds(raw: any): any;
+declare function sceneCloudUniformData(opts: any, out?: Float32Array): Float32Array;
+declare function sceneAtmospherePostKey(effect: any): string;
+declare function sceneAtmospherePostUniforms(effect: any, ctx: any, webgpu: boolean, out: Float32Array): any;
+declare function sceneAgXSource(kind: string): string;
+declare const SCENE_TEXTURE_UNIT_FIRST_SHARED: number;
+interface HTMLElement { __gosxScene3DHandle?: any }
+interface GPUBindGroupLayoutDescriptor { entries: Iterable<object> }
+interface GPUPipelineLayoutDescriptor { bindGroupLayouts: Iterable<GPUBindGroupLayout | null> }
+interface GPUBindGroupLayout {}
+interface GPUPipelineLayout {}
+interface GPUDevice {
+  createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout;
+  createPipelineLayout(desc: GPUPipelineLayoutDescriptor): GPUPipelineLayout;
+}

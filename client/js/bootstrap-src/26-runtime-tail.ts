@@ -475,7 +475,7 @@
       if (String(outgoingEntry.component || "") !== String(incomingEntry.component || "")) continue;
       if (String(outgoingEntry.mountId || outgoingEntry.id || "") !== String(incomingEntry.mountId || incomingEntry.id || "")) continue;
       if (String(outgoingEntry.component || "") === "GoSXScene3D") {
-        if (!await sceneNavigationTryReuse(
+        if (!await runtimeSceneNavigationTryReuse(
           record,
           normalizeRuntimePayload(outgoingEntry),
           normalizeRuntimePayload(incomingEntry),

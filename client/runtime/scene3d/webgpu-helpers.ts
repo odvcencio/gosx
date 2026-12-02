@@ -1629,7 +1629,7 @@
 
   function sceneWaterMainSelenaContext(selenaState: any, material) {
     var water = sceneSelenaWaterSystem(selenaState, sceneSelenaResourceRef(material, { name: "causticTexture" }));
-    return water ? sceneWaterObjectTextureSelenaContext(water.system, 0, "scene") : undefined;
+    return water ? sceneWebGPUWaterAPI()?.sceneWaterObjectTextureSelenaContext(water.system, 0, "scene") : undefined;
   }
 
   function createSelenaBindGroup(meshState: any, selenaState: any, device: any, material, resource, cacheOwner, renderContext = sceneWaterMainSelenaContext(selenaState, material)) {

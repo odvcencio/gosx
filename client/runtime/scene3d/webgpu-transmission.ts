@@ -68,8 +68,8 @@ function wgpuPBRWithoutScreenTransmission(src: string): string {
 function wgpuCreateTransmissionResources(device: any) {
     var sampler = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear" });
     var uniform = device.createBuffer({ label: "gosx-transmission-capture", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    var texture = null, view = null, views = [], bindings = [], copyBinding = null, sourceView = null;
-    var width = 0, height = 0, levels = 0, format = "", pipeline = null;
+    var texture: any = null, view: any = null, views: any[] = [], bindings: any[] = [], copyBinding: any = null, sourceView: any = null;
+    var width = 0, height = 0, levels = 0, format = "", pipeline: any = null;
     var module = device.createShaderModule({ label: "gosx-transmission-copy", code: WGSL_POST_VERTEX + "\n" + WGSL_POST_BLIT_FRAGMENT });
     var layout = device.createBindGroupLayout({ entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
@@ -85,7 +85,7 @@ function wgpuCreateTransmissionResources(device: any) {
     return {
         sampler: sampler, uniform: uniform,
         /** @param {*} w @param {*} h @param {*} fmt @param {*} settings */
-        prepare: function(w, h, fmt, settings) {
+        prepare: function(w: any, h: any, fmt: any, settings: any) {
             var count = Math.min(settings.levels, 1 + Math.floor(Math.log2(Math.max(w, h))));
             if (!settings.screen) { release(); return null; }
             if (!texture || w !== width || h !== height || fmt !== format || count !== levels) {

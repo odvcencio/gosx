@@ -2727,6 +2727,7 @@ const routeBudgets = [
       "bootstrap-feature-scene3d.js",
       "bootstrap-feature-scene3d-webgpu.js",
       "bootstrap-feature-textlayout.js",
+      "bootstrap-feature-scene3d-overlay-dom.js",
     ],
     // Measured before the 16b dedup 1_361_263 / 359_975 / 301_450; after
     // 1_333_156 / 352_523 / 296_171.
@@ -3048,6 +3049,7 @@ const routeBudgets = [
       "bootstrap-feature-scene3d.js",
       "bootstrap-feature-scene3d-webgl.js",
       "bootstrap-feature-textlayout.js",
+      "bootstrap-feature-scene3d-overlay-dom.js",
     ],
     // Measured before the text-layout split 992_013 / 272_640 / 228_644; after
     // 991_657 / 272_824 / 229_285. Raw fell and the compressed figures rose by
@@ -3401,6 +3403,7 @@ const routeBudgets = [
       "bootstrap-feature-scene3d-webgpu.js",
       "bootstrap-feature-scene3d-webgl.js",
       "bootstrap-feature-textlayout.js",
+      "bootstrap-feature-scene3d-overlay-dom.js",
     ],
     //
     // Bumped raw 1_345_000 -> 1_360_000, gzip 356_000 -> 360_000, brotli

@@ -72,28 +72,28 @@ function sceneOceanReflectGLSL() { return [
   "}"
 ].join("\n"); }
 
-function sceneReflectWebGLBegin(resources, gl, opts) {
+function sceneReflectWebGLBegin(resources: any, gl: any, opts: any) {
   const config = sceneOceanReflections(opts.environment && opts.environment.ocean && opts.environment.ocean.reflections);
   const active = config && sceneAtmosphereQuality(opts.meta).reflections;
   if (!active) { sceneReflectDispose(resources); return opts.target; }
   if (!resources.reflection) resources.reflection = createSceneReflectWebGL(gl);
   return resources.reflection.begin(opts);
 }
-function createSceneReflectWebGL(gl) {
-  let scene = null, opaque = null, planar = null;
-  function target(previous, w, h, depth) {
+function createSceneReflectWebGL(gl: any) {
+  let scene: any = null, opaque: any = null, planar: any = null;
+  function target(previous: any, w: any, h: any, depth: any) {
     if (previous && previous.width === w && previous.height === h) return previous;
     if (previous) disposeScenePostFBO(gl, previous);
     return createScenePostFBO(gl, w, h, depth);
   }
   return {
-    begin: function(opts) {
+    begin: function(opts: any) {
       if (opts.target.framebuffer) return opts.target;
       scene = target(scene, opts.width, opts.height, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
       return Object.assign({}, opts.target, { framebuffer: scene.fbo });
     },
-    capture: function(opts, config, quality) {
+    capture: function(opts: any, config: any, quality: any) {
       const main = gl.getParameter(gl.FRAMEBUFFER_BINDING);
       const w = Math.max(1, Math.round(opts.width*config.resolution));
       const h = Math.max(1, Math.round(opts.height*config.resolution));
@@ -113,7 +113,7 @@ function createSceneReflectWebGL(gl) {
       return { matrices, color: opaque.colorTex, depth: opaque.depthTex, planar: doPlanar && planar ? planar.colorTex : opaque.colorTex,
         settings: [config.strength, config.mode.includes("ssr") ? quality.reflectionSteps : 0, doPlanar ? 1 : 0, opts.linear ? 1 : 0] };
     },
-    end: function(w,h) {
+    end: function(w: any,h: any) {
       if (!scene || gl.getParameter(gl.FRAMEBUFFER_BINDING) !== scene.fbo) return;
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,scene.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);
       gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
@@ -122,17 +122,17 @@ function createSceneReflectWebGL(gl) {
     dispose: function() { [scene,opaque,planar].forEach(t => { if (t) disposeScenePostFBO(gl,t); }); scene = opaque = planar = null; },
   };
 }
-function sceneReflectWebGL(resources, gl, opts) {
+function sceneReflectWebGL(resources: any, gl: any, opts: any) {
   const config = sceneOceanReflections(opts.environment && opts.environment.ocean && opts.environment.ocean.reflections);
   const quality = sceneAtmosphereQuality(opts.meta);
   if (!config || !quality.reflections) return null;
   if (!resources.reflection) resources.reflection = createSceneReflectWebGL(gl);
   return resources.reflection.capture(opts, config, quality);
 }
-function sceneReflectWebGLEnd(resources, width, height) {
+function sceneReflectWebGLEnd(resources: any, width: number, height: number) {
   if (resources.reflection) resources.reflection.end(width,height);
 }
-function sceneReflectWebGLBind(gl, program, record) {
+function sceneReflectWebGLBind(gl: any, program: any, record: any) {
   const s = record ? record.settings : [0,0,0,1];
   gl.uniform4fv(gl.getUniformLocation(program,"u_reflect"),s);
   if (!record) return;
@@ -145,7 +145,7 @@ function sceneReflectWebGLBind(gl, program, record) {
     gl.uniform1i(gl.getUniformLocation(program,["u_opaqueColor","u_opaqueDepth","u_planarColor"][i]),i+1);
   });
 }
-function sceneReflectWebGLDrawOpaque(gl, ctx, view, proj) {
+function sceneReflectWebGLDrawOpaque(gl: any, ctx: any, view: any, proj: any) {
   const cull = gl.isEnabled(gl.CULL_FACE), level = ctx.bundle.environment.ocean.level || 0;
   const originalView = new Float32Array(ctx.view), originalProj = new Float32Array(ctx.proj), cameraY = ctx.camera.y;
   // Frame uploads in skinned/rigid programs read these retained arrays. Use

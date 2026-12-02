@@ -693,37 +693,6 @@
     }
   }
 
-  function resolveSceneModelAssetURL(baseSrc, value) {
-    const raw = typeof value === "string" ? value.trim() : "";
-    if (!raw) {
-      return "";
-    }
-    try {
-      const baseURL = new URL(baseSrc || "", window.location.href).toString();
-      return new URL(raw, baseURL).toString();
-    } catch (_error) {
-      return raw;
-    }
-  }
-
-  function resolveSceneModelObjectURLs(baseSrc, rawObject) {
-    if (!rawObject || typeof rawObject !== "object") {
-      return rawObject;
-    }
-    const resolved = Object.assign({}, rawObject);
-    if (typeof resolved.texture === "string" && resolved.texture.trim()) {
-      resolved.texture = resolveSceneModelAssetURL(baseSrc, resolved.texture);
-    }
-    if (resolved.material && typeof resolved.material === "object") {
-      const material = Object.assign({}, resolved.material);
-      if (typeof material.texture === "string" && material.texture.trim()) {
-        material.texture = resolveSceneModelAssetURL(baseSrc, material.texture);
-      }
-      resolved.material = material;
-    }
-    return resolved;
-  }
-
   function sceneModelTransform(point, model, mode) {
     const local = point && typeof point === "object" ? point : { x: 0, y: 0, z: 0 };
     const matrix = sceneModelTransformMatrix(model);
@@ -781,19 +750,6 @@
       return;
     }
     object._modelHidden = sceneModelEffectivelyHidden(model, object);
-  }
-
-  function sceneModelRotateDirection(point, model) {
-    const rotated = sceneRotatePoint(
-      point && typeof point === "object" ? point : { x: 0, y: 0, z: 0 },
-      sceneNumber(model && model.rotationX, 0),
-      sceneNumber(model && model.rotationY, 0),
-      sceneNumber(model && model.rotationZ, 0),
-    );
-    const parent = model && model.parentMatrix;
-    return !parent ? rotated : sceneNormalizeDirection(
-      sceneMatrixTransformInto({}, parent, rotated.x, rotated.y, rotated.z, 4, false),
-    );
   }
 
   function sceneModelTransformMatrix(model) {
@@ -868,46 +824,6 @@
     fitted._fitBounds = bounds;
     fitted._fitAlign = align;
     return fitted;
-  }
-
-  function sceneModelIdentityBindMatrices(jointCount) {
-    const matrices = new Float32Array(Math.max(0, jointCount) * 16);
-    for (let index = 0; index < jointCount; index += 1) {
-      matrices[index * 16] = 1;
-      matrices[index * 16 + 5] = 1;
-      matrices[index * 16 + 10] = 1;
-      matrices[index * 16 + 15] = 1;
-    }
-    return matrices;
-  }
-
-  function sceneCloneModelSkin(skin) {
-    if (!skin || typeof skin !== "object") {
-      return null;
-    }
-    const joints = Array.isArray(skin.joints) ? skin.joints.slice() : [];
-    if (!joints.length || joints.length > 256) {
-      return null;
-    }
-    let inverseBindMatrices = skin.inverseBindMatrices instanceof Float32Array
-      ? new Float32Array(skin.inverseBindMatrices)
-      : sceneTypedFloatArray(skin.inverseBindMatrices);
-    if (inverseBindMatrices.length < joints.length * 16) {
-      inverseBindMatrices = sceneModelIdentityBindMatrices(joints.length);
-    } else if (inverseBindMatrices.length !== joints.length * 16) {
-      inverseBindMatrices = inverseBindMatrices.slice(0, joints.length * 16);
-    }
-    return {
-      index: typeof skin.index === "number" ? skin.index : null,
-      name: typeof skin.name === "string" ? skin.name : "",
-      joints,
-      inverseBindMatrices,
-      skeleton: skin.skeleton != null ? skin.skeleton : null,
-    };
-  }
-
-  function sceneCloneModelSkins(skins) {
-    return Array.isArray(skins) ? skins.map(sceneCloneModelSkin) : [];
   }
 
   function sceneCloneModelAnimations(animations) {
@@ -1062,251 +978,6 @@
     return next;
   }
 
-  function sceneApplyModelLOD(instanced, model) {
-    if (!instanced || !model || !model.lodGroup) {
-      return;
-    }
-    instanced.lodGroup = model.lodGroup;
-    instanced.lodLevel = model.lodLevel;
-    instanced.lodMinDistance = model.lodMinDistance;
-    instanced.lodMaxDistance = model.lodMaxDistance;
-  }
-
-  function sceneApplyModelRenderFlags(instanced, model) {
-    if (!instanced || !model) return;
-    if (model.parentNode) instanced.parentNode = model.parentNode;
-    if (typeof model.castShadow === "boolean") instanced.castShadow = model.castShadow;
-    if (typeof model.receiveShadow === "boolean") instanced.receiveShadow = model.receiveShadow;
-    if (typeof model.planarReflection === "boolean") instanced.planarReflection = model.planarReflection;
-  }
-
-  function sceneApplyModelMaterialName(instanced, model) {
-    if (!instanced || !model || typeof model.material !== "string" || !model.material.trim()) {
-      return;
-    }
-    instanced.material = model.material.trim();
-  }
-
-  function sceneModelPrimitiveObject(object, model, prefix) {
-    const instanced = Object.assign({}, object, {
-      id: prefix + "/" + (object.id || "object"),
-      x: 0,
-      y: 0,
-      z: 0,
-      rotationX: sceneNumber(object.rotationX, 0) + sceneNumber(model && model.rotationX, 0),
-      rotationY: sceneNumber(object.rotationY, 0) + sceneNumber(model && model.rotationY, 0),
-      rotationZ: sceneNumber(object.rotationZ, 0) + sceneNumber(model && model.rotationZ, 0),
-    });
-    const positioned = sceneModelTransform({ x: object.x, y: object.y, z: object.z }, model, 0);
-    instanced.x = positioned.x;
-    instanced.y = positioned.y;
-    instanced.z = positioned.z;
-    const scaleX = Math.abs(sceneNumber(model && model.scaleX, 1));
-    const scaleY = Math.abs(sceneNumber(model && model.scaleY, 1));
-    const scaleZ = Math.abs(sceneNumber(model && model.scaleZ, 1));
-    switch (object.kind) {
-      case "cube":
-        if (Math.abs(scaleX - scaleY) > 0.0001 || Math.abs(scaleX - scaleZ) > 0.0001) {
-          instanced.kind = "box";
-          instanced.width = sceneNumber(object.size, 1.2) * scaleX;
-          instanced.height = sceneNumber(object.size, 1.2) * scaleY;
-          instanced.depth = sceneNumber(object.size, 1.2) * scaleZ;
-        } else {
-          instanced.size = sceneNumber(object.size, 1.2) * scaleX;
-        }
-        break;
-      case "sphere":
-        instanced.radius = sceneNumber(object.radius, sceneNumber(object.size, 1.2) / 2) * Math.max(scaleX, scaleY, scaleZ);
-        break;
-      default:
-        instanced.width = sceneNumber(object.width, sceneNumber(object.size, 1.2)) * scaleX;
-        instanced.height = sceneNumber(object.height, sceneNumber(object.size, 1.2)) * scaleY;
-        instanced.depth = sceneNumber(object.depth, sceneNumber(object.size, 1.2)) * scaleZ;
-        break;
-    }
-    if (model && model.static !== null) {
-      instanced.static = Boolean(model.static);
-    }
-    if (model && typeof model.pickable === "boolean") {
-      instanced.pickable = model.pickable;
-    }
-    sceneApplyModelObjectHiddenState(instanced, model);
-    sceneApplyModelMaterialName(instanced, model);
-    sceneApplyModelRenderFlags(instanced, model);
-    sceneApplyModelLOD(instanced, model);
-    return normalizeSceneObject(instanced, prefix);
-  }
-
-  function sceneModelLineObject(object, model, prefix, nodeAnimSource) {
-    const instanced = Object.assign({}, object, {
-      id: prefix + "/" + (object.id || "object"),
-      points: object.points,
-      lineSegments: sceneCloneModelLineSegments(object.lineSegments),
-      parentMatrix: sceneModelTransformMatrix(model),
-    });
-    if (model && model.static !== null) {
-      instanced.static = Boolean(model.static);
-    }
-    if (nodeAnimSource) {
-      // Rigid node TRS playback changes geometry every pose tick; a static
-      // bake would freeze the first frame even when model.static was true.
-      instanced.static = false;
-    }
-    if (model && typeof model.pickable === "boolean") {
-      instanced.pickable = model.pickable;
-    }
-    sceneApplyModelObjectHiddenState(instanced, model);
-    sceneApplyModelMaterialName(instanced, model);
-    sceneApplyModelRenderFlags(instanced, model);
-    sceneApplyModelLOD(instanced, model);
-    const normalized = normalizeSceneObject(instanced, prefix);
-    if (nodeAnimSource && nodeAnimSource.basePositions) {
-      normalized._nodeAnimLive = {
-        kind: "lines",
-        nodeIndex: nodeAnimSource.nodeIndex,
-        instanceMatrix: nodeAnimSource.instanceMatrix || null,
-        nodeMatrix: nodeAnimSource.nodeMatrix || null,
-        basePositions: nodeAnimSource.basePositions,
-        object: normalized,
-        modelBase: {
-          x: object.x,
-          y: object.y,
-          z: object.z,
-          rotationX: object.rotationX,
-          rotationY: object.rotationY,
-          rotationZ: object.rotationZ,
-        },
-        modelMatrix: null,
-        model: null,
-        lastNodeMatrix: null,
-        lastModelMatrix: null,
-      };
-    }
-    return normalized;
-  }
-
-  function sceneCloneModelLineSegments(segments) {
-    return Array.isArray(segments) ? segments.map(function(pair) {
-      return Array.isArray(pair) ? pair.slice(0, 2) : pair;
-    }) : [];
-  }
-
-  function sceneApplyModelPointOverride(point, model) {
-    const override = Object.assign({}, point);
-    if (!model || typeof model !== "object") {
-      return override;
-    }
-    if (typeof model.material === "string" && model.material.trim()) {
-      override.material = model.material.trim();
-    }
-    if (typeof model.color === "string" && model.color) {
-      override.color = model.color;
-    }
-    if (typeof model.style === "string" && model.style) {
-      override.style = model.style;
-    }
-    if (model.size != null) {
-      override.size = model.size;
-    }
-    if (model.opacity != null) {
-      override.opacity = model.opacity;
-    }
-    if (typeof model.blendMode === "string" && model.blendMode) {
-      override.blendMode = model.blendMode;
-    }
-    if (model.depthWrite != null) {
-      override.depthWrite = model.depthWrite;
-    }
-    if (model.attenuation != null) {
-      override.attenuation = model.attenuation;
-    }
-    return override;
-  }
-
-  function sceneInstantiateModelPointsEntry(rawPoint, model, prefix, index) {
-    const source = sceneApplyModelPointOverride(rawPoint, model);
-    const nodeAnimSource = rawPoint && rawPoint._nodeAnim ? rawPoint._nodeAnim : null;
-    const normalized = normalizeScenePointsEntry(source, index, null);
-    const positions = normalized._cachedPos || normalized.positions;
-    const instanced = Object.assign({}, normalized, {
-      id: prefix + "/" + normalized.id,
-      positions,
-      parentMatrix: sceneModelTransformMatrix(model),
-    });
-    if (positions instanceof Float32Array) {
-      instanced._cachedPos = positions;
-    }
-    if (normalized._cachedSizes) {
-      instanced._cachedSizes = normalized._cachedSizes;
-    }
-    if (normalized._cachedColors) {
-      instanced._cachedColors = normalized._cachedColors;
-    }
-    const result = normalizeScenePointsEntry(instanced, instanced.id, normalized);
-    if (nodeAnimSource && nodeAnimSource.basePositions) {
-      result._nodeAnimLive = {
-        kind: "points",
-        nodeIndex: nodeAnimSource.nodeIndex,
-        instanceMatrix: nodeAnimSource.instanceMatrix || null,
-        nodeMatrix: nodeAnimSource.nodeMatrix || null,
-        basePositions: nodeAnimSource.basePositions,
-        object: result,
-        modelBase: {
-          x: normalized.x,
-          y: normalized.y,
-          z: normalized.z,
-          rotationX: normalized.rotationX,
-          rotationY: normalized.rotationY,
-          rotationZ: normalized.rotationZ,
-        },
-        modelMatrix: null,
-        model: null,
-        lastNodeMatrix: null,
-        lastModelMatrix: null,
-      };
-    }
-    return result;
-  }
-
-  function sceneInstantiateModelObject(rawObject, model, prefix, index, skinInstances) {
-    // Read morph metadata off the pristine asset object BEFORE any override
-    // copy or normalization: the normalizer whitelist drops unknown fields.
-    const morphSource = rawObject && rawObject._morphAnim ? rawObject._morphAnim : null;
-    const morphNodeMatrix = morphSource && rawObject.transform && rawObject.transform.length === 16
-      ? rawObject.transform
-      : null;
-    const nodeAnimSource = rawObject && rawObject._nodeAnim ? rawObject._nodeAnim : null;
-    let source = sceneApplyMaterialOverride(rawObject, model);
-    if (skinInstances && source && source.skinIndex != null && skinInstances[source.skinIndex]) {
-      source.skin = skinInstances[source.skinIndex];
-    }
-    const canShare = model && model._shareRigidGeometry && !morphSource && !nodeAnimSource &&
-      !(source && source.skin) && rawObject && rawObject.vertices;
-    const sharedGeometry = canShare ? sceneRigidPrimitiveGeometry.get(rawObject.vertices) : null;
-    // The shared primitive was already normalized and validated on first
-    // hydration. Normalize only instance metadata; cloning its normal/UV/
-    // tangent arrays again is proportional to the whole incoming swarm.
-    const normalized = sharedGeometry
-      ? normalizeSceneObject(Object.assign({}, source, {vertices: null}), index, {vertices: sharedGeometry})
-      : normalizeSceneObject(source, index);
-    if (normalized.vertices && normalized.vertices.positions && normalized.vertices.count > 0) {
-      // Normalization creates a new vertices wrapper. The cache belongs to
-      // the decoded asset's original primitive, not that temporary wrapper.
-      // Looking up the latter rebakes every new actor before throwing its
-      // geometry away in favor of the shared stream during staging.
-      const object = sceneModelMeshObject(normalized, model, prefix, morphSource, morphNodeMatrix, nodeAnimSource, sharedGeometry);
-      if (canShare && !sharedGeometry) {
-        object.vertices._rigidPool = true;
-        sceneRigidPrimitiveGeometry.set(rawObject.vertices, object.vertices);
-      }
-      return object;
-    }
-    if (normalized.kind === "lines") {
-      return sceneModelLineObject(normalized, model, prefix, nodeAnimSource);
-    }
-    return sceneModelPrimitiveObject(normalized, model, prefix);
-  }
-
   function sceneModelTransformMeshFloats(values, tupleSize, mapper) {
     const source = values instanceof Float32Array ? values : sceneTypedFloatArray(values);
     const typed = new Float32Array(source.length);
@@ -1355,286 +1026,9 @@
     return out;
   }
 
-  function sceneModelMeshObject(object, model, prefix, morphSource, morphNodeMatrix, nodeAnimSource, sharedGeometry) {
-    const vertices = object && object.vertices && typeof object.vertices === "object" ? object.vertices : null;
-    if (!vertices || !vertices.positions || !vertices.count) {
-      return null;
-    }
-    const morphMeta = morphSource || null;
-    const instanced = Object.assign({}, object, {
-      id: prefix + "/" + (object.id || "object"),
-      x: 0,
-      y: 0,
-      z: 0,
-      rotationX: 0,
-      rotationY: 0,
-      rotationZ: 0,
-      spinX: 0,
-      spinY: 0,
-      spinZ: 0,
-      shiftX: 0,
-      shiftY: 0,
-      shiftZ: 0,
-      driftSpeed: 0,
-      driftPhase: 0,
-    });
-    const hasSkin = instanced.skin && typeof instanced.skin === "object";
-    const vertexCount = Math.max(0, Math.floor(sceneNumber(vertices.count, 0)));
-    // Model TRS and its inverse-transpose are constant across this snapshot.
-    // Rebuilding them inside the attribute mapper paid trigonometry and a
-    // matrix inversion for every corner of every imported triangle.
-    const modelMatrix = sceneModelTransformMatrix(model);
-    const normalMatrix = sceneAffineNormalMatrix(modelMatrix);
-    const modelOrientation = sceneAffineDeterminant(modelMatrix, 0) < 0 ? -1 : 1;
-    // The caller resolves sharing against the pristine decoded primitive.
-    if (sharedGeometry) {
-      instanced.vertices = sharedGeometry;
-    } else if (hasSkin) {
-      instanced.vertices = {
-        count: vertexCount,
-        positions: vertices.positions instanceof Float32Array ? new Float32Array(vertices.positions) : sceneTypedFloatArray(vertices.positions),
-        normals: vertices.normals instanceof Float32Array ? new Float32Array(vertices.normals) : sceneTypedFloatArray(vertices.normals),
-        uvs: vertices.uvs instanceof Float32Array ? new Float32Array(vertices.uvs) : sceneTypedFloatArray(vertices.uvs), uvs1: vertices.uvs1 instanceof Float32Array ? new Float32Array(vertices.uvs1) : null,
-        tangents: vertices.tangents instanceof Float32Array ? new Float32Array(vertices.tangents) : sceneTypedFloatArray(vertices.tangents),
-        joints: vertices.joints instanceof Float32Array ? new Float32Array(vertices.joints) : sceneTypedFloatArray(vertices.joints),
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ weights: vertices.weights instanceof Float32Array ? new Float32Array(vertices.weights) : sceneTypedFloatArray(vertices.weights),
-        indices: sceneCloneModelMeshIndices(vertices.indices),
-      };
-    } else {
-      const transformedNormals = sceneModelTransformMeshFloats(vertices.normals, 3, function(x, y, z) {
-        return sceneNormalizeDirection(sceneMatrixTransformInto({}, normalMatrix, x, y, z, 3, false));
-      });
-      instanced.vertices = {
-        count: vertexCount,
-        positions: sceneModelTransformMeshFloats(vertices.positions, 3, function(x, y, z) {
-          return sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, true);
-        }),
-        normals: transformedNormals,
-        uvs: vertices.uvs instanceof Float32Array ? new Float32Array(vertices.uvs) : sceneTypedFloatArray(vertices.uvs), uvs1: vertices.uvs1 instanceof Float32Array ? new Float32Array(vertices.uvs1) : null,
-        tangents: sceneModelTransformTangents(vertices.tangents, transformedNormals, model, modelOrientation),
-        joints: vertices.joints instanceof Float32Array ? new Float32Array(vertices.joints) : sceneTypedFloatArray(vertices.joints),
-        weights: vertices.weights instanceof Float32Array ? new Float32Array(vertices.weights) : sceneTypedFloatArray(vertices.weights),
-        indices: sceneCloneModelMeshIndices(vertices.indices, modelOrientation < 0, vertexCount),
-      };
-    }
-    if (model && model.static !== null) {
-      instanced.static = Boolean(model.static);
-    }
-    if (model && Array.isArray(model._live) && model._live.length > 0) {
-      instanced.static = false;
-    }
-    if (hasSkin && model && model.animation) {
-      instanced.static = false;
-    }
-    if (morphMeta) {
-      // Animated morph geometry changes on every pose tick; a static bake
-      // would freeze the first folded frame into the render bundle.
-      instanced.static = false;
-    }
-    if (nodeAnimSource) {
-      // Rigid node TRS playback: same reasoning — never bake a static frame,
-      // even when model.static was authored true.
-      instanced.static = false;
-    }
-    if (model && typeof model.pickable === "boolean") {
-      instanced.pickable = model.pickable;
-    }
-    sceneApplyModelObjectHiddenState(instanced, model);
-    sceneApplyModelMaterialName(instanced, model);
-    sceneApplyModelRenderFlags(instanced, model);
-    sceneApplyModelLOD(instanced, model);
-    if (sharedGeometry) instanced.vertices = null;
-    const normalized = normalizeSceneObject(instanced, prefix, sharedGeometry ? {vertices: sharedGeometry} : null);
-    sceneApplyModelMaterialName(normalized, model);
-    if (!nodeAnimSource && normalized && normalized.vertices && (!morphMeta || hasSkin)) {
-      // Imported rigid and skeletal bind streams own immutable snapshots.
-      // Joint playback changes matrices; rigid morph and node streams stay
-      // mutable. Retain attributes rather than rebuilding and hashing every
-      // triangle. Live rigid transforms advance the revision when geometry is
-      // rebaked. A skinned morph stream changes only when the morph fold
-      // writes new weights (gltfApplyAnimatedMorphPose), and that fold
-      // advances the revision, so the planner hashes it once per fold and not
-      // once per frame.
-      normalized.vertices.immutable = true;
-      normalized.vertices.revision = 0;
-    }
-    if (sharedGeometry && normalized) {
-      normalized._modelLocalVertices = sharedGeometry;
-    } else if (!hasSkin && normalized && normalized.vertices) {
-      normalized._modelLocalVertices = {
-        positions: vertices.positions instanceof Float32Array ? new Float32Array(vertices.positions) : sceneTypedFloatArray(vertices.positions),
-        normals: vertices.normals instanceof Float32Array ? new Float32Array(vertices.normals) : sceneTypedFloatArray(vertices.normals),
-        uvs: vertices.uvs instanceof Float32Array ? new Float32Array(vertices.uvs) : sceneTypedFloatArray(vertices.uvs),
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ tangents: vertices.tangents instanceof Float32Array ? new Float32Array(vertices.tangents) : sceneTypedFloatArray(vertices.tangents),
-        indices: sceneCloneModelMeshIndices(vertices.indices),
-        count: Math.max(0, Math.floor(sceneNumber(vertices.count, 0))),
-      };
-    }
-    if (morphMeta && normalized && normalized.vertices) {
-      // Re-attached AFTER normalization (the whitelist drops it otherwise).
-      // meta is the shared immutable source; matrices, lastWeights, the
-      // cached fold and the snapshot fields are per-instance output state.
-      normalized._morphAnim = {
-        meta: morphMeta,
-        vertices: normalized.vertices,
-        skinned: hasSkin === true,
-        nodeMatrix: morphNodeMatrix || null,
-        modelMatrix: hasSkin ? null : sceneModelTransformMatrix(model),
-        modelLocalVertices: normalized._modelLocalVertices || null,
-        lastWeights: morphMeta.defaults.slice(),
-        lastFolded: null,
-        lastNodeMatrix: null,
-        lastModelMatrix: null,
-      };
-    }
-    if (nodeAnimSource && normalized && normalized.vertices) {
-      // Re-attached AFTER normalization (the whitelist drops it otherwise).
-      // meta is the shared immutable pristine-local source; matrices and the
-      // last-applied snapshots are per-instance output state.
-      normalized._nodeAnimLive = {
-        kind: "mesh",
-        meta: nodeAnimSource,
-        nodeIndex: nodeAnimSource.nodeIndex,
-        instanceMatrix: nodeAnimSource.instanceMatrix || null,
-        nodeMatrix: nodeAnimSource.nodeMatrix || null,
-        vertices: normalized.vertices,
-        modelLocalVertices: normalized._modelLocalVertices || null,
-        modelMatrix: null,
-        model: null,
-        lastNodeMatrix: null,
-        lastModelMatrix: null,
-      };
-    }
-    // Material inputs change only through scenePatchModelUniforms, which advances this.
-    if (normalized && hasSkin) normalized._matRev = 0;
-    return normalized;
-  }
-
-  function sceneInstantiateModelLabel(rawLabel, model, prefix, index) {
-    const normalized = normalizeSceneLabel(rawLabel, index);
-    const position = sceneModelTransform({ x: normalized.x, y: normalized.y, z: normalized.z }, model, 0);
-    return Object.assign({}, normalized, {
-      id: prefix + "/" + normalized.id,
-      x: position.x,
-      y: position.y,
-      z: position.z,
-    });
-  }
-
-  function sceneInstantiateModelLight(rawLight, model, prefix, index) {
-    const normalized = normalizeSceneLight(rawLight, index, null);
-    if (!normalized) {
-      return null;
-    }
-    const next = Object.assign({}, normalized, {
-      id: prefix + "/" + normalized.id,
-    });
-    if (next.kind === "directional") {
-      const rotated = sceneModelRotateDirection({
-        x: next.directionX,
-        y: next.directionY,
-        z: next.directionZ,
-      }, model);
-      next.directionX = rotated.x;
-      next.directionY = rotated.y;
-      next.directionZ = rotated.z;
-      // Re-stamp the light sub-hash since directionX/Y/Z were just mutated
-      // in place after normalizeSceneLight's original stamp. Without this
-      // scenePBRLightsHash would read a stale _lightHash and miss content
-      // changes for model-rotated directional lights.
-      if (typeof hashLightContent === "function") {
-        next._lightHash = hashLightContent(next);
-      }
-      return next;
-    }
-    const position = sceneModelTransform({ x: next.x, y: next.y, z: next.z }, model, 0);
-    next.x = position.x;
-    next.y = position.y;
-    next.z = position.z;
-    if (next.kind === "point") {
-      next.range = sceneNumber(next.range, 0) * Math.max(
-        Math.abs(sceneNumber(model && model.scaleX, 1)),
-        Math.abs(sceneNumber(model && model.scaleY, 1)),
-        Math.abs(sceneNumber(model && model.scaleZ, 1)),
-      );
-    }
-    // Re-stamp after the above in-place x/y/z (and range for points)
-    // writes — see the directional branch comment above.
-    if (typeof hashLightContent === "function") {
-      next._lightHash = hashLightContent(next);
-    }
-    return next;
-  }
-
-  function sceneInstantiateModelSprite(rawSprite, model, prefix, index) {
-    const normalized = normalizeSceneSprite(rawSprite, index);
-    if (!normalized || !normalized.src) {
-      return null;
-    }
-    const position = sceneModelTransform({ x: normalized.x, y: normalized.y, z: normalized.z }, model, 0);
-    const shift = sceneModelTransform({ x: normalized.shiftX, y: normalized.shiftY, z: normalized.shiftZ }, model, 1);
-    const modelScale = sceneModelMaxScale(model);
-    return Object.assign({}, normalized, {
-      id: prefix + "/" + normalized.id,
-      x: position.x,
-      y: position.y,
-      z: position.z,
-      shiftX: shift.x,
-      shiftY: shift.y,
-      shiftZ: shift.z,
-      width: normalized.width * modelScale,
-      height: normalized.height * modelScale,
-    });
-  }
-
-  function sceneInstantiateModelHTML(rawHTML, model, prefix, index) {
-    const normalized = normalizeSceneHTML(rawHTML, index);
-    if (!normalized || !normalized.html.trim()) {
-      return null;
-    }
-    const position = sceneModelTransform({ x: normalized.x, y: normalized.y, z: normalized.z }, model, 0);
-    const shift = sceneModelTransform({ x: normalized.shiftX, y: normalized.shiftY, z: normalized.shiftZ }, model, 1);
-    const modelScale = sceneModelMaxScale(model);
-    return Object.assign({}, normalized, {
-      id: prefix + "/" + normalized.id,
-      x: position.x,
-      y: position.y,
-      z: position.z,
-      shiftX: shift.x,
-      shiftY: shift.y,
-      shiftZ: shift.z,
-      width: normalized.width * modelScale,
-      height: normalized.height * modelScale,
-    });
-  }
-
   function sceneModelBoundsNumber(value) {
     const number = typeof value === "number" ? value : Number(value);
     return Number.isFinite(number) ? number : null;
-  }
-
-  function sceneModelExpandBounds(bounds, x, y, z) {
-    const px = sceneModelBoundsNumber(x);
-    const py = sceneModelBoundsNumber(y);
-    const pz = sceneModelBoundsNumber(z);
-    if (px == null || py == null || pz == null) {
-      return bounds;
-    }
-    const next = bounds || {
-      minX: Infinity,
-      minY: Infinity,
-      minZ: Infinity,
-      maxX: -Infinity,
-      maxY: -Infinity,
-      maxZ: -Infinity,
-    };
-    if (px < next.minX) next.minX = px;
-    if (py < next.minY) next.minY = py;
-    if (pz < next.minZ) next.minZ = pz;
-    if (px > next.maxX) next.maxX = px;
-    if (py > next.maxY) next.maxY = py;
-    if (pz > next.maxZ) next.maxZ = pz;
-    return next;
   }
 
   function sceneModelFinalizeBounds(bounds) {
@@ -1675,137 +1069,6 @@
 
   function sceneModelNormalizeAssetBounds(value) {
     return value && typeof value === "object" ? sceneModelFinalizeBounds(value) : null;
-  }
-
-  function sceneModelExpandPositionArray(bounds, positions, offset) {
-    if (!positions || typeof positions.length !== "number") {
-      return bounds;
-    }
-    const source = positions instanceof Float32Array ? positions : sceneTypedFloatArray(positions);
-    const ox = sceneNumber(offset && offset.x, 0);
-    const oy = sceneNumber(offset && offset.y, 0);
-    const oz = sceneNumber(offset && offset.z, 0);
-    for (let index = 0; index + 2 < source.length; index += 3) {
-      bounds = sceneModelExpandBounds(bounds, source[index] + ox, source[index + 1] + oy, source[index + 2] + oz);
-    }
-    return bounds;
-  }
-
-  function sceneModelExpandPointList(bounds, points, offset) {
-    if (!Array.isArray(points)) {
-      return bounds;
-    }
-    const ox = sceneNumber(offset && offset.x, 0);
-    const oy = sceneNumber(offset && offset.y, 0);
-    const oz = sceneNumber(offset && offset.z, 0);
-    for (let index = 0; index < points.length; index += 1) {
-      const point = points[index] || {};
-      bounds = sceneModelExpandBounds(bounds, sceneNumber(point.x, 0) + ox, sceneNumber(point.y, 0) + oy, sceneNumber(point.z, 0) + oz);
-    }
-    return bounds;
-  }
-
-  function sceneModelExpandPrimitiveBounds(bounds, object) {
-    const kind = String(object && object.kind || "").trim().toLowerCase();
-    const x = sceneNumber(object && object.x, 0);
-    const y = sceneNumber(object && object.y, 0);
-    const z = sceneNumber(object && object.z, 0);
-    if (kind === "sphere") {
-      const radius = Math.max(0, sceneNumber(object.radius, sceneNumber(object.size, 1.2) * 0.5));
-      bounds = sceneModelExpandBounds(bounds, x - radius, y - radius, z - radius);
-      return sceneModelExpandBounds(bounds, x + radius, y + radius, z + radius);
-    }
-    if (kind === "box" || kind === "cube") {
-      const size = sceneNumber(object.size, 1.2);
-      const halfX = Math.max(0, sceneNumber(object.width, size)) * 0.5;
-      const halfY = Math.max(0, sceneNumber(object.height, size)) * 0.5;
-      const halfZ = Math.max(0, sceneNumber(object.depth, size)) * 0.5;
-      bounds = sceneModelExpandBounds(bounds, x - halfX, y - halfY, z - halfZ);
-      return sceneModelExpandBounds(bounds, x + halfX, y + halfY, z + halfZ);
-    }
-    return bounds;
-  }
-
-  function sceneModelAssetBounds(record, objects, points) {
-    const authored = sceneModelNormalizeAssetBounds(record && record.bounds);
-    if (authored && authored.maxDimension > 0) {
-      return authored;
-    }
-    let bounds = null;
-    const objectEntries = Array.isArray(objects) ? objects : [];
-    for (let index = 0; index < objectEntries.length; index += 1) {
-      const object = objectEntries[index] || {};
-      if (object.vertices && object.vertices.positions) {
-        bounds = sceneModelExpandPositionArray(bounds, object.vertices.positions, object);
-      } else if (Array.isArray(object.points)) {
-        bounds = sceneModelExpandPointList(bounds, object.points, object);
-      } else {
-        bounds = sceneModelExpandPrimitiveBounds(bounds, object);
-      }
-    }
-    const pointEntries = Array.isArray(points) ? points : [];
-    for (let index = 0; index < pointEntries.length; index += 1) {
-      const pointEntry = pointEntries[index] || {};
-      bounds = sceneModelExpandPositionArray(bounds, pointEntry._cachedPos || pointEntry.positions, pointEntry);
-    }
-    return sceneModelFinalizeBounds(bounds);
-  }
-
-  function parseSceneModelAsset(raw, src) {
-    let payload = raw;
-    if (payload && typeof payload === "object" && payload.scene && typeof payload.scene === "object") {
-      payload = payload.scene;
-    }
-    if (Array.isArray(payload)) {
-      payload = { objects: payload };
-    }
-    const record = payload && typeof payload === "object" ? payload : {};
-    const objects = Array.isArray(record.objects) ? record.objects.map(function(object) {
-      return resolveSceneModelObjectURLs(src, object);
-    }) : [];
-    const points = Array.isArray(record.points) ? record.points : [];
-    const sprites = Array.isArray(record.sprites) ? record.sprites.map(function(sprite) {
-      if (!sprite || typeof sprite !== "object") {
-        return sprite;
-      }
-      const resolved = Object.assign({}, sprite);
-      resolved.src = resolveSceneModelAssetURL(src, sprite.src);
-      return resolved;
-    }) : [];
-    return {
-      src,
-      bounds: sceneModelAssetBounds(record, objects, points),
-      objects,
-      points,
-      labels: Array.isArray(record.labels) ? record.labels : [],
-      sprites,
-      html: Array.isArray(record.html) ? record.html : (Array.isArray(record.htmlOverlays) ? record.htmlOverlays : []),
-      lights: Array.isArray(record.lights) ? record.lights : [],
-      animations: Array.isArray(record.animations) ? record.animations : [],
-      skins: Array.isArray(record.skins) ? record.skins : [],
-      nodes: Array.isArray(record.nodes) ? record.nodes : [],
-    };
-  }
-
-  function sceneModelAssetFormat(src) {
-    const raw = typeof src === "string" ? src.trim() : "";
-    if (!raw) {
-      return "";
-    }
-    let pathname = raw;
-    try {
-      pathname = new URL(raw, window.location.href).pathname;
-    } catch (_error) {
-      pathname = raw.split(/[?#]/, 1)[0];
-    }
-    const normalized = pathname.toLowerCase();
-    if (normalized.endsWith(".glb")) {
-      return "glb";
-    }
-    if (normalized.endsWith(".gltf")) {
-      return "gltf";
-    }
-    return "json";
   }
 
   // resolveSceneSubFeatureURL reads a hashed sub-feature URL that the
@@ -1857,6 +1120,7 @@
         return false;
       }
       await ensureWebGPUFeatureLoaded();
+      if ((props.scene || props).waterSystems?.length) await sceneEnsureMoonshotChunkLoaded("webgpu-water");
       return sceneWebGPUAvailable();
     } catch (error) {
       console.warn("[gosx] failed to prepare Scene3D WebGPU backend:", error && error.message ? error.message : error);
@@ -2599,109 +1863,6 @@
     return lifecycle;
   }
 
-  async function loadSceneModelAsset(src, mount, hydrationMeta) {
-    const key = String(src || "").trim();
-    if (!key) {
-      return parseSceneModelAsset({}, key);
-    }
-    const format = sceneModelAssetFormat(key);
-    const variantScope = hydrationMeta && hydrationMeta.variantScope
-      ? hydrationMeta.variantScope
-      : (hydrationMeta && hydrationMeta.state ? hydrationMeta.state._modelTextureVariantScope : null);
-    // A model with its own morph weights needs the morph targets kept after
-    // load (each instance folds its weights at run time), so it loads a copy
-    // of its own, shared by every such model of the same Src.
-    const retainMorphs = (format === "glb" || format === "gltf") && Boolean(hydrationMeta && hydrationMeta.morphWeights);
-    const assetKey = retainMorphs ? key + "\u0000morph" : key;
-    const cacheKey = (format === "glb" || format === "gltf") && variantScope && variantScope.key
-      ? String(variantScope.key) + "\u0000" + assetKey
-      : assetKey;
-    if (variantScope && variantScope.retired) throw new Error("Scene3D model texture scope retired");
-    if ((format === "glb" || format === "gltf") && variantScope && variantScope.modelCacheKeys)
-      variantScope.modelCacheKeys.add(cacheKey);
-    const statusMeta = hydrationMeta
-      ? Object.assign({}, hydrationMeta, { variantScope })
-      : { variantScope };
-    const cached = sceneModelAssetCache.has(cacheKey);
-    if (sceneModelAssetReady.has(cacheKey)) {
-      const readyResult = await sceneModelAssetCache.get(cacheKey);
-      if (sceneModelHydrationIsCurrent(hydrationMeta)) {
-        publishSceneModelAssetStatus(mount, "cached", key, true, "", statusMeta);
-      }
-      return readyResult.asset;
-    }
-    if (sceneModelHydrationIsCurrent(hydrationMeta)) {
-      publishSceneModelAssetStatus(mount, "loading", key, cached, "", statusMeta);
-    }
-    if (!cached) {
-      const loadPromise = (async function() {
-        try {
-          if (format === "glb" || format === "gltf") {
-            // GLTF parsing lives in a sub-feature chunk that's fetched
-            // on demand — the first .glb/.gltf request on a page pays
-            // the download + parse cost, subsequent ones reuse the
-            // cached module. Pages that never load models never fetch
-            // the chunk at all.
-            var gltfApi = await ensureGLTFFeatureLoaded();
-            const variantContext = variantScope ? variantScope.ready : null;
-            const asset = parseSceneModelAsset(gltfApi.gltfSceneToModelAsset(
-              await gltfApi.sceneLoadGLTFModel(key, variantContext, retainMorphs),
-              key
-            ), key);
-            // Explicit WebGL scene prewarms include palette/bounds work before
-            // the decoded asset is marked ready; all actor waiters share this promise.
-            if (hydrationMeta && hydrationMeta.crowd && hydrationMeta.state && hydrationMeta.state._crowdWebGLRequested &&
-                asset.objects.length && asset.objects.every(o => o.skin && !o._morphAnim && !o._nodeAnim)) {
-              try {
-                const animationAPI = await ensureAnimationFeatureLoaded();
-                const skins = new Set(asset.objects.map(o => o.skinIndex));
-                for (const skin of skins) animationAPI.buildCrowdAtlas(asset, skin);
-              } catch (error) {
-                /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ // Unsupported ordinary Model assets retain their existing playback.
-                asset._crowdUnsupported = String(error && error.message || error);
-              }
-            }
-            if (!variantScope || !variantScope.retired) sceneModelAssetReady.add(cacheKey);
-            return { asset, error: null };
-          }
-          const response = await fetch(key, { credentials: "same-origin" });
-          if (!response || !response.ok) {
-            throw new Error("HTTP " + String(response && response.status || 0));
-          }
-          const asset = parseSceneModelAsset(await response.json(), key);
-          if (!variantScope || !variantScope.retired) sceneModelAssetReady.add(cacheKey);
-          return { asset, error: null };
-        } catch (error) {
-          console.warn("[gosx] failed to load Scene3D model asset:", key, error && error.message ? error.message : error);
-          gosxSceneEmit("warn", "model-asset-load-failed", {
-            asset: String(key || ""),
-            error: error && error.message ? String(error.message) : String(error),
-          });
-          return { asset: parseSceneModelAsset({}, key), error };
-        }
-      })();
-      sceneModelAssetCache.set(cacheKey, loadPromise);
-      // Failed entries must not poison the page for its lifetime. Keep the
-      // in-flight Promise long enough to deduplicate current waiters, then
-      // evict it before a subsequent request so a transient failure can retry.
-      loadPromise.then(function(result) {
-        if ((result && result.error || variantScope && variantScope.retired) && sceneModelAssetCache.get(cacheKey) === loadPromise) {
-          sceneModelAssetCache.delete(cacheKey);
-          sceneModelAssetReady.delete(cacheKey);
-        }
-      });
-    }
-    const result = await sceneModelAssetCache.get(cacheKey);
-    if (sceneModelHydrationIsCurrent(hydrationMeta)) {
-      if (result.error) {
-        publishSceneModelAssetStatus(mount, "error", key, cached,
-          result.error && result.error.message ? result.error.message : "model asset failed to load", statusMeta);
-      } else {
-        publishSceneModelAssetStatus(mount, cached ? "cached" : "loaded", key, cached, "", statusMeta);
-      }
-    }
-    return result.asset;
-  }
 
   // Public prewarm hook for progressive single-engine upgrades (e.g. a boot
   // script that swaps a preview mount from a small preview GLB to the full
@@ -2736,7 +1897,38 @@
       return window.__gosx_scene3d_perf === true;
     };
   }
-
+  let modelHydration: any;
+  function sceneModelHydrationAPI() {
+    return modelHydration ||= window.__gosx_scene3d_model_hydration_api.create({
+      ensureAnimationFeatureLoaded, ensureGLTFFeatureLoaded, gosxSceneEmit, get hashLightContent() { return typeof hashLightContent !== "undefined" ? hashLightContent : undefined; },
+      normalizeSceneHTML, normalizeSceneLabel, normalizeSceneLight, normalizeSceneObject,
+      normalizeScenePointsEntry, normalizeSceneSprite, publishSceneModelAssetStatus,
+      publishSceneModelHydrationStatus, sceneAffineDeterminant, sceneAffineNormalMatrix,
+      sceneApplyMaterialOverride, sceneApplyModelObjectHiddenState, sceneApplyModelSkinPose,
+      sceneClearHydratedModelRecords, sceneCloneModelMeshIndices,
+      sceneCrowdPrimitiveMaterialEligible, sceneDestroyModelWasmMixers,
+      sceneDestroyStagedModelHydrations, sceneInstancedGLBBatchIDs,
+      sceneInstancedGLBBatchParents, sceneInstancedGLBTints, sceneInstantiateModelAttachments,
+      sceneMatrixTransformInto, sceneModelAssetCache, sceneModelAssetReady,
+      sceneModelBoundsNumber, sceneModelFinalizeBounds, sceneModelHasNodeAnimations,
+      sceneModelHasOwnMorphs, sceneModelHasSkins, sceneModelHasWeightAnimations,
+      sceneModelHydrationIsCurrent, sceneModelHydrationOutcome, sceneModelMaxScale,
+      sceneModelNormalizeAssetBounds, sceneModelTransform, sceneModelTransformMatrix,
+      sceneModelTransformMeshFloats, sceneModelTransformTangents, sceneModelWithAssetFit,
+      sceneNormalizeDirection, sceneNumber, scenePrepareModelSkinPlayback,
+      sceneRegisterStaticModelLiveRecord, sceneReusableRigidInstance,
+      sceneReusableStaticModelHydration, sceneRigidInstanceHydrationKey,
+      sceneRigidMembershipDescriptor, sceneRigidPrimitiveGeometry, sceneRotatePoint,
+      sceneStaticModelHydrationKey, sceneTypedFloatArray,
+    });
+  }
+  async function sceneLoadModelHydration() {
+    if (!window.__gosx_scene3d_model_hydration_api) await sceneEnsureMoonshotChunkLoaded("model-hydration");
+    return sceneModelHydrationAPI();
+  }
+  async function loadSceneModelAsset(src: string, mount: any, meta: any) {
+    return (await sceneLoadModelHydration()).loadSceneModelAsset(src, mount, meta);
+  }
   function sceneModelHasSkins(skins) {
     return Array.isArray(skins) && skins.some(function(skin) {
       return Boolean(skin && Array.isArray(skin.joints) && skin.joints.length > 0 && skin.inverseBindMatrices);
@@ -3638,7 +2830,7 @@
   const sceneRigidPreparationModel = { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0,
     scaleX: 1, scaleY: 1, scaleZ: 1, _shareRigidGeometry: true };
   window.__gosx_scene3d_api.modelGeometry = { skin: sceneModelHasSkins, weights: sceneModelHasWeightAnimations, nodes: sceneModelHasNodeAnimations, prepare: function(raw: any) {
-    return sceneRigidPrimitiveGeometry.get(raw.vertices) || sceneInstantiateModelObject(raw, sceneRigidPreparationModel, "", 0, null)?.vertices;
+    return sceneRigidPrimitiveGeometry.get(raw.vertices) || sceneModelHydrationAPI().instantiateObject(raw, sceneRigidPreparationModel, "", 0, null)?.vertices;
   } };
 
   function sceneCrowdPrimitiveMaterialEligible(raw, model) {
@@ -3659,188 +2851,6 @@
     if (blend && blend !== "opaque" && blend !== "normal") return false;
     const pass = sceneObjectMaterialValue(source, "renderPass");
     return (!pass || pass === "opaque") && source.wireframe !== true;
-  }
-
-  async function sceneStageModelHydration(state, model, modelIndex, generation) {
-    const staged = {
-      model,
-      modelIndex,
-      objects: [],
-      points: [],
-      labels: [],
-      sprites: [],
-      html: [],
-      lights: [],
-      modelAnimations: [],
-      modelSkins: [],
-      rigidInstanceModel: null,
-    };
-    const stageState = {
-      _modelAnimations: staged.modelAnimations,
-      _modelSkins: staged.modelSkins,
-      _clipFrameLayers: state && (state._clipFrameLayers || (state._clipFrameLayers = new Map())),
-    };
-    let stage = "load";
-    try {
-      const asset = await loadSceneModelAsset(model.src, state && state._modelStatusMount, {
-        state,
-        generation,
-        crowd: model._instancedGLB === true,
-        modelID: model.id || "",
-        modelIndex,
-        morphWeights: model.morphWeights || null,
-        stage: "load",
-        variantScope: state && state._modelTextureVariantScope,
-      });
-      // A newer command or factory owner already owns the scene. Avoid
-      // needless instantiation and mixer creation; the terminal currency
-      // check still fences the whole batch if supersession happens later.
-      if (!sceneModelHydrationIsCurrent({ state, generation })) {
-        return { ok: true, staged };
-      }
-      stage = "fit";
-      const instanceModel = sceneModelWithAssetFit(model, asset);
-      const prefix = model.id || ("scene-model-" + modelIndex);
-      let crowdCandidate = !asset._crowdUnsupported && model._instancedGLB === true && model._crowdPose && model._crowdPose.animation &&
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ state._crowdWebGLRequested && state._crowdRenderer && state._crowdRenderer.prepareCrowdAtlas &&
-        Boolean(sceneRigidInstanceHydrationKey(state, model)) && !sceneModelHasWeightAnimations(asset) &&
-        !asset.points.length && !asset.labels.length && !asset.sprites.length && !asset.html.length && !asset.lights.length &&
-        (!model.materialKind || model.materialKind === "standard") &&
-        asset.objects.length > 0 && asset.objects.every(function(object) {
-          return object.skin && object.vertices && object.vertices.joints && object.vertices.weights &&
-            !object._morphAnim && !object._nodeAnim && object.renderPass !== "alpha" &&
-            sceneCrowdPrimitiveMaterialEligible(object, model);
-        });
-      let crowdAPI = null;
-      if (crowdCandidate) {
-        try {
-          crowdAPI = await ensureAnimationFeatureLoaded();
-          for (const skin of new Set(asset.objects.map(o => o.skinIndex))) {
-            state._crowdRenderer.prepareCrowdAtlas(crowdAPI.buildCrowdAtlas(asset, skin));
-          }
-        } catch (error) {
-          // Preserve the explicit clock through ordinary skin/morph playback.
-          // Never silently submit bind geometry to a missing palette shader.
-          crowdCandidate = false;
-          if (!state._crowdFallbackReason) console.warn("[gosx] crowd skin fallback:", error && error.message || error);
-          state._crowdFallbackReason = String(error && error.message || error);
-        }
-      }
-      if (crowdCandidate) {
-        stage = "crowd-palette";
-        const api = crowdAPI;
-        const geometryModel = Object.assign({}, instanceModel, { x: 0, y: 0, z: 0,
-          rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1,
-          parentMatrix: null, _shareRigidGeometry: true });
-        for (let i = 0; i < asset.objects.length; i++) {
-          const raw = asset.objects[i];
-          const atlas = api.buildCrowdAtlas(asset, raw.skinIndex);
-          const primitive = atlas.primitives.get(raw.vertices);
-          sceneRigidPrimitiveGeometry.set(primitive.vertices, primitive.vertices);
-          const source = Object.assign({}, raw, { skin: null, skinIndex: null, vertices: primitive.vertices });
-          const object = sceneInstantiateModelObject(source, geometryModel, prefix, i, null);
-          object.vertices = primitive.vertices;
-          object._modelLocalVertices = primitive.vertices;
-          object.parentMatrix = new Float32Array(sceneModelTransformMatrix(instanceModel));
-          object._crowdSkin = { atlas, bounds: primitive.bounds, rows: api.crowdPoseRows(atlas, model._crowdPose), poseRows: api.crowdPoseRows, batchID: sceneInstancedGLBBatchIDs.get(model) || "", parent: sceneInstancedGLBBatchParents.get(model) || "", tint: sceneInstancedGLBTints.get(model) || null, rev: 0, group: null };
-          object.static = false;
-          staged.objects.push(object);
-        }
-        staged.rigidInstanceModel = instanceModel;
-        return { ok: true, staged };
-      }
-      const rigidInstance = (model.static !== true || model._instancedGLB === true) &&
-        !sceneModelHasSkins(asset.skins) && !sceneModelHasWeightAnimations(asset) && !sceneModelHasNodeAnimations(asset) &&
-        !asset.points.length && !asset.labels.length && !asset.sprites.length && !asset.html.length && !asset.lights.length &&
-        asset.objects.length > 0 && asset.objects.every(function(object) {
-          /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ return object.vertices && object.vertices.count > 0 && !object._morphAnim && !object._nodeAnim;
-        }) && Boolean(sceneRigidInstanceHydrationKey(state, model));
-      // glTF node transforms are already folded into the asset vertices. Keep
-      // those vertices in model-local space and apply the instance TRS once
-      // in the GPU (or through the existing canvas fallback transform).
-      const geometryModel = rigidInstance ? Object.assign({}, instanceModel, {
-        x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0,
-        scaleX: 1, scaleY: 1, scaleZ: 1, parentMatrix: null,
-        _shareRigidGeometry: true,
-      }) : instanceModel;
-      if (rigidInstance) staged.rigidInstanceModel = instanceModel;
-      stage = "skin-clone";
-      const skinInstances = sceneCloneModelSkins(asset.skins);
-      const objectIDs = [];
-      stage = "object";
-      for (let i = 0; i < asset.objects.length; i += 1) {
-        const object = sceneInstantiateModelObject(asset.objects[i], geometryModel, prefix, i, skinInstances);
-        if (!object) {
-          continue;
-        }
-        if (rigidInstance) {
-          const shared = sceneRigidPrimitiveGeometry.get(asset.objects[i].vertices);
-          object.vertices = shared;
-          object._modelLocalVertices = shared;
-          object._rigidSharedAppearance = model._instancedGLBSharedAppearance === true;
-          object.parentMatrix = new Float32Array(sceneModelTransformMatrix(instanceModel));
-          object.static = false;
-        }
-        staged.objects.push(object);
-        objectIDs.push(object.id);
-      }
-      stage = "attachments";
-      if (Array.isArray(instanceModel.attachments)) await sceneInstantiateModelAttachments(state, generation, instanceModel, asset, skinInstances, prefix, staged, objectIDs);
-      stage = "points";
-      for (let i = 0; i < asset.points.length; i += 1) {
-        const point = sceneInstantiateModelPointsEntry(asset.points[i], instanceModel, prefix, i);
-        if (point && point.count > 0) {
-          staged.points.push(point);
-        }
-      }
-      stage = "label";
-      for (let i = 0; i < asset.labels.length; i += 1) {
-        const label = sceneInstantiateModelLabel(asset.labels[i], instanceModel, prefix, i);
-        if (label && label.text.trim()) {
-          staged.labels.push(label);
-        }
-      }
-      stage = "sprite";
-      for (let i = 0; i < asset.sprites.length; i += 1) {
-        const sprite = sceneInstantiateModelSprite(asset.sprites[i], instanceModel, prefix, i);
-        if (sprite) {
-          staged.sprites.push(sprite);
-        }
-      }
-      stage = "html";
-      for (let i = 0; i < asset.html.length; i += 1) {
-        const entry = sceneInstantiateModelHTML(asset.html[i], instanceModel, prefix, i);
-        if (entry) {
-          staged.html.push(entry);
-        }
-      }
-      stage = "light";
-      for (let i = 0; i < asset.lights.length; i += 1) {
-        const light = sceneInstantiateModelLight(asset.lights[i], instanceModel, prefix, i);
-        if (light) {
-          staged.lights.push(light);
-        }
-      }
-      stage = "skin";
-      if (sceneModelHasSkins(skinInstances) || sceneModelHasWeightAnimations(asset) || sceneModelHasNodeAnimations(asset) || sceneModelHasOwnMorphs(asset, instanceModel)) {
-        // ONE record per model: the playback record is the live record, the
-        // same way skinned models already receive live patches. Registering
-        // an additional static/live record under the same model ID would let
-        // two records diverge in pose state.
-        await scenePrepareModelSkinPlayback(stageState, asset, instanceModel, skinInstances, objectIDs, staged.objects, staged.points);
-        // Explicit instanced playback owns bounded per-instance deformation
-        // streams. Cache that owner by the same template/identity as GPU skins.
-        if (model._instancedGLB === true && sceneRigidInstanceHydrationKey(state, model, null) &&
-            staged.modelSkins.length === 1 && staged.modelSkins[0].explicitClips) {
-          staged.rigidInstanceModel = instanceModel;
-        }
-      } else {
-        sceneRegisterStaticModelLiveRecord(stageState, instanceModel, objectIDs);
-      }
-      return { ok: true, staged };
-    } catch (error) {
-      return { ok: false, staged, stage, error };
-    }
   }
 
   function sceneDestroyStagedModelHydrations(results) {
@@ -4248,7 +3258,7 @@
     const generation = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0)));
     const additions = plan.entries.filter(function(entry) { return entry.kind === "add"; });
     const results = await Promise.all(additions.map(function(entry) {
-      return sceneStageModelHydration(state, entry.model, entry.modelIndex, generation);
+      return sceneModelHydrationAPI().stage(state, entry.model, entry.modelIndex, generation);
     }));
     if (!sceneModelHydrationIsCurrent({ state, generation }) || state._hydratedModelRecords !== plan.records ||
         sceneRigidMembershipScopeKey(state) !== plan.scope) {
@@ -4427,181 +3437,11 @@
       return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
     }
 
-    const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
-    const rigidKeys = models.map(function(model) { return sceneRigidInstanceHydrationKey(state, model); });
-    const staticKeys = models.map(function(model, modelIndex) {
-      return sceneStaticModelHydrationKey(state, model, modelIndex);
-    });
-    const results = await Promise.all(models.map(function(model, modelIndex) {
-      const key = staticKeys[modelIndex];
-      const cached = key && previousStaticModels && previousStaticModels.get(key);
-      if (cached && sceneReusableStaticModelHydration(cached, state)) {
-        return { ok: true, staged: cached };
-      }
-      const rigid = rigidKeys[modelIndex] && previousRigidInstances && previousRigidInstances.get(rigidKeys[modelIndex]);
-      if (sceneReusableRigidInstance(rigid, state)) {
-        const matrix = new Float32Array(sceneModelTransformMatrix(model));
-        // Keep the live wrappers and their material/cache identities when
-        // another actor spawns or dies. Defer pose mutation until the entire
-        // generation is ready and current, preserving transaction isolation.
-        return { ok: true, staged: Object.assign({}, rigid, { model, modelIndex,
-          rigidInstanceModel: model,
-          _pendingRigidMatrix: matrix,
-          _pendingRigidSource: rigid,
-          _pendingRigidPoseRevision: rigid._poseRevision || 0,
-        }) };
-      }
-      return sceneStageModelHydration(state, model, modelIndex, generation);
-    }));
-
-    if (!sceneModelHydrationIsCurrent({ state, generation })) {
-      sceneDestroyStagedModelHydrations(results);
-      gosxSceneEmit("info", "model-hydration-stale", {
-        generation,
-        currentGeneration: state._modelHydrationGeneration,
-        committed: false,
-        stale: true,
-      });
+    const api = await sceneLoadModelHydration();
+    if (!sceneModelHydrationIsCurrent({state, generation})) {
       return sceneModelHydrationOutcome(counts, generation, "stale", false, true, "");
     }
-
-    const failure = results.find(function(result) { return !result || result.ok !== true; });
-    if (failure) {
-      sceneDestroyStagedModelHydrations(results); state._modelHydrationFailed = true;
-      const failedStage = failure && failure.stage ? failure.stage : "unknown";
-      const failedError = failure && failure.error;
-      const failedStaged = failure && failure.staged;
-      publishSceneModelHydrationStatus(state._modelStatusMount, "failed", {
-        generation,
-        currentGeneration: generation,
-        committed: false,
-        stage: failedStage,
-        modelID: failedStaged && failedStaged.model ? failedStaged.model.id : "",
-        modelIndex: failedStaged ? failedStaged.modelIndex : 0,
-        asset: failedStaged && failedStaged.model ? failedStaged.model.src : "",
-        error: failedError && failedError.message ? failedError.message : failedError,
-        counts,
-      });
-      console.warn("[gosx] Scene3D model hydration failed during " + failedStage + ":",
-        failedError && failedError.message ? failedError.message : failedError);
-      gosxSceneEmit("warn", "model-hydration-failed", {
-        generation,
-        committed: false,
-        stale: false,
-        stage: failedStage,
-        modelID: failedStaged && failedStaged.model ? String(failedStaged.model.id || "") : "",
-        asset: failedStaged && failedStaged.model ? String(failedStaged.model.src || "") : "",
-        error: failedError && failedError.message ? String(failedError.message) : String(failedError || ""),
-      });
-      return sceneModelHydrationOutcome(counts, generation, "failed", false, false, failedStage);
-    }
-
-    // Reused wrappers may have received independent binary poses while this
-    // generation loaded. Refresh only those exact cached identities; new or
-    // replaced templates retain this generation's transaction snapshot.
-    for (const result of results) {
-      const staged = result.staged;
-      const source = staged._pendingRigidSource;
-      if (source && staged._pendingRigidPoseRevision !== (source._poseRevision || 0)) {
-        staged.model = source.rigidInstanceModel;
-        staged.rigidInstanceModel = source.rigidInstanceModel;
-        staged._pendingRigidMatrix = new Float32Array(sceneModelTransformMatrix(source.rigidInstanceModel));
-        staged._poseRevision = source._poseRevision;
-      }
-      delete staged._pendingRigidSource;
-      delete staged._pendingRigidPoseRevision;
-    }
-
-    // The entire generation is ready and still current. Replace the previous
-    // model-derived records in one synchronous turn, preserving declaration
-    // order regardless of network completion order.
-    sceneDestroyModelWasmMixers(state._modelSkins);
-    sceneClearHydratedModelRecords(state);
-    state._modelAnimations = [];
-    state._modelSkins = [];
-    // Keep only this committed generation. Moving transforms and removed
-    // models cannot accumulate a history of cached geometry.
-    const hydrated = { modelCount: results.length, objects: [], points: [], labels: [], sprites: [], html: [], lights: [], staticModels: new Map(), rigidInstances: new Map(), rigidInstancesByID: new Map() };
-    for (let modelIndex = 0; modelIndex < results.length; modelIndex += 1) {
-      const staged = results[modelIndex].staged;
-      if (staged._pendingRigidMatrix) {
-        if (staged.modelSkins.length) {
-          const record = staged.modelSkins[0];
-          record.model = staged.model;
-          record.rootTransform = staged._pendingRigidMatrix;
-          sceneApplyModelSkinPose(record, 0, false);
-        }
-        for (const object of staged.objects) {
-          if (!staged.modelSkins.length) object.parentMatrix = staged._pendingRigidMatrix;
-          if (object._crowdSkin) { object._crowdSkin.poseRows(object._crowdSkin.atlas, staged.model._crowdPose, object._crowdSkin.rows); object._crowdSkin.rev += 1; }
-        }
-        delete staged._pendingRigidMatrix;
-      }
-      if (staticKeys[modelIndex] && sceneReusableStaticModelHydration(staged, null)) {
-        hydrated.staticModels.set(staticKeys[modelIndex], staged);
-      }
-      if (rigidKeys[modelIndex] && sceneReusableRigidInstance(staged, null)) {
-        for (const object of staged.objects) {
-          if (object._rigidMaterialProfileStable !== false) object._rigidMaterialProfileStable = true;
-        }
-        hydrated.rigidInstances.set(rigidKeys[modelIndex], staged);
-        const membership = sceneRigidMembershipDescriptor(state, rigidKeys[modelIndex], staged);
-        if (membership) hydrated.rigidInstancesByID.set(membership.id, membership);
-      }
-      for (let index = 0; index < staged.objects.length; index += 1) {
-        const object = staged.objects[index];
-        state.objects.set(object.id, object);
-        hydrated.objects.push(object.id);
-      }
-      for (let index = 0; index < staged.points.length; index += 1) {
-        const point = staged.points[index];
-        state.points.push(point);
-        hydrated.points.push(point.id);
-      }
-      for (let index = 0; index < staged.labels.length; index += 1) {
-        const label = staged.labels[index];
-        state.labels.set(label.id, label);
-        hydrated.labels.push(label.id);
-      }
-      for (let index = 0; index < staged.sprites.length; index += 1) {
-        const sprite = staged.sprites[index];
-        state.sprites.set(sprite.id, sprite);
-        hydrated.sprites.push(sprite.id);
-      }
-      for (let index = 0; index < staged.html.length; index += 1) {
-        const entry = staged.html[index];
-        state.html.set(entry.id, entry);
-        hydrated.html.push(entry.id);
-      }
-      for (let index = 0; index < staged.lights.length; index += 1) {
-        const light = staged.lights[index];
-        state.lights.set(light.id, light);
-        hydrated.lights.push(light.id);
-      }
-      Array.prototype.push.apply(state._modelAnimations, staged.modelAnimations);
-      Array.prototype.push.apply(state._modelSkins, staged.modelSkins);
-    }
-    state._hydratedModelRecords = hydrated;
-    state._modelHydrationUncommitted = false;
-    counts.objects = hydrated.objects.length;
-    counts.points = hydrated.points.length;
-    counts.labels = hydrated.labels.length;
-    counts.sprites = hydrated.sprites.length;
-    counts.html = hydrated.html.length;
-    counts.lights = hydrated.lights.length;
-    publishSceneModelHydrationStatus(state._modelStatusMount, "committed", {
-      generation,
-      currentGeneration: generation,
-      committed: true,
-      counts,
-    });
-    gosxSceneEmit("info", "model-hydration-committed", Object.assign({
-      generation,
-      committed: true,
-      stale: false,
-    }, counts));
-    return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
+    return api.hydrateGeneration(state, generation, models, counts);
   }
 
   function normalizeSceneCapabilityTier(value) {

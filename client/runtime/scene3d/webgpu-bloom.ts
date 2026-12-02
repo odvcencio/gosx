@@ -1,7 +1,7 @@
 // Opt-in HDR mip bloom. Each upsample writes a distinct scratch texture.
-function createSceneWebGPUMipBloom(host) {
+function createSceneWebGPUMipBloom(host: any) {
   var device = host.device;
-  var levels = [];
+  var levels: any[] = [];
   var chains = new Map();
   var textureHeader = "@group(0) @binding(0) var inputTex: texture_2d<f32>;\n@group(0) @binding(1) var inputSamp: sampler;\n";
   var paramsHeader = "struct MipParams { value: f32, _pad0: f32, _pad1: f32, _pad2: f32 };\n";
@@ -46,7 +46,7 @@ function createSceneWebGPUMipBloom(host) {
     "}",
   ].join("\n");
 
-  function number(value, fallback) {
+  function number(value: any, fallback: any) {
     return typeof value === "number" && isFinite(value) ? value : fallback;
   }
 
@@ -63,13 +63,13 @@ function createSceneWebGPUMipBloom(host) {
     chains.clear();
   }
 
-  function target(w, h, label) {
+  function target(w: any, h: any, label: string) {
     var texture = device.createTexture({ label: label, size: [w, h, 1], format: host.format,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     return { texture: texture, view: texture.createView(), width: w, height: h };
   }
 
-  function ensureLevels(w, h, index) {
+  function ensureLevels(w: any, h: any, index: number) {
     levels = chains.get(index) || [];
     if (levels.length && levels[0].base.width === w && levels[0].base.height === h) return;
     disposeLevels();
@@ -83,7 +83,7 @@ function createSceneWebGPUMipBloom(host) {
     }
   }
 
-  function pass(args) {
+  function pass(args: any) {
     var dual = !!args.bloom;
     var layout = dual ? host.compositeLayout() : host.paramsLayout();
     var pipeline = host.getPipeline(args.name, args.source, layout);
@@ -105,7 +105,7 @@ function createSceneWebGPUMipBloom(host) {
       host.getPipeline("bloomComposite", host.compositeSource, host.compositeLayout());
     },
     dispose: dispose,
-    apply: function(args) {
+    apply: function(args: any) {
       var effect = args.effect;
       var scale = effect.scale > 0 && effect.scale <= 1 ? effect.scale : 0.5;
       ensureLevels(Math.max(1, Math.floor(args.width * scale)), Math.max(1, Math.floor(args.height * scale)), args.index);

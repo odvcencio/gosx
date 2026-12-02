@@ -886,7 +886,7 @@ interface ImpostorSelectionResult {
       return Array.from(resident.values()).sort((a, b) => b.priorityScore - a.priorityScore);
     }
 
-    function getCellState(key: string) {
+    function getCellState(key: string): ReturnType<WorldStreamController["getCellState"]> {
       const r = resident.get(key) || null;
       if (r) return { state: "resident" as const, tier: r.tier, entry: r };
       const l = loading.get(key);

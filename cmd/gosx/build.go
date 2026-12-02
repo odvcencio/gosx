@@ -91,6 +91,12 @@ var runtimeFeatureChunks = []struct{ name, role string }{
 	// /gosx/bootstrap-feature-scene3d-smaa.js when a scene's chain lists one.
 	{"scene3d-smaa", "scene3d"},
 	{"scene3d-html-surface", "scene3d"},
+	{"scene3d-webgpu-water", "scene3d"},
+	{"scene3d-webgpu-crowd", "scene3d"},
+	{"scene3d-model-hydration", "scene3d"},
+	{"scene3d-control-forms", "scene3d"},
+	{"scene3d-overlay-dom", "scene3d"},
+	{"scene3d-dom-regions", "scene3d"},
 	{"scene3d-visbuffer", "scene3d"},
 	{"scene3d-vsm", "scene3d"},
 	{"scene3d-taau", "scene3d"},

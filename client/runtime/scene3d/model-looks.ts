@@ -146,7 +146,7 @@
       for (let i = 0; i < objects.length; i += 1) {
         const raw = objects[i];
         if (!raw || !raw.vertices || raw.skin || (attach.mesh && String(raw.id || "").indexOf(attach.mesh + "-prim-") !== 0)) continue;
-        const object = sceneInstantiateModelObject(sceneAttachmentBound(raw, bind), owner, prefix + "/" + attach.name, i, skinInstances);
+        const object = sceneModelHydrationAPI().instantiateObject(sceneAttachmentBound(raw, bind), owner, prefix + "/" + attach.name, i, skinInstances);
         if (!object) continue;
         if (merging && !attach.material) {
           const pieces = host._gearPieces || (host._gearPieces = {});

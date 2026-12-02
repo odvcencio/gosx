@@ -2486,7 +2486,12 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
-		{"dom-regions", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dDOMRegionsPath, "scene3d-dom-regions"), r.scene3DNeedsDOMRegionsChunk()},
+		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), true},
+		{"webgpu-crowd", r.requiredFeaturePath("scene3d-webgpu-crowd"), true},
+		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), true},
+		{"control-forms", r.requiredFeaturePath("scene3d-control-forms"), true},
+		{"overlay-dom", r.requiredFeaturePath("scene3d-overlay-dom"), true},
+		{"dom-regions", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dDOMRegionsPath, "scene3d-dom-regions"), true},
 		{"compute", r.bootstrapFeatureScene3dComputePath, needsCompute},
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
 	} {

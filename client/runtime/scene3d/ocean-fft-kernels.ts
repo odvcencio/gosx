@@ -11,7 +11,7 @@
  */
 (function () {
   "use strict";
-  function deepFreeze(o) {
+  function deepFreeze(o: any) {
     if (o && typeof o === "object") {
       for (const key of Object.keys(o)) deepFreeze(o[key]);
       Object.freeze(o);

@@ -1,36 +1,15 @@
-// Crowd batches on the Scene3D WebGPU renderer.
-//
-// A crowd batch record (_crowdBatch, built by sceneAppendCrowdBatchRecords)
-// stands for every agent of a batch: palette-skinned agents in "pose" mode, or
-// GPU-motion agents in "motion" mode. The WebGL renderer draws it from
-// instance-rate attributes. This renderer pulls each agent's record from a
-// storage buffer instead, so culling can hand the draw a list of survivor
-// indices without touching the records:
-//
-//   vertex input   location 4 = survivor slot (u32, instance step),
-//                  locations 5 and 6 = joints and weights (per vertex)
-//   group 2 (color) or group 1 (shadow)
-//     0 uniform  CrowdParams (parent matrix, clock, bounds sphere, clip table)
-//     1 texture  joint-pose atlas (rgba32float, one texel per matrix column)
-//     2 storage  pose mode: 16 floats per agent (transform);
-//                motion mode: 24 floats per agent (the GSP3 motion record)
-//     3 storage  pose mode: 3 floats per agent (atlas rows a, b, blend)
-//     4 storage  4 floats per agent: tint (linear RGBA), read by the color pass
-//                only when CrowdParams.timing.z is 1
-//
-// The shaders mirror the WebGL renderer's SCENE_CROWD_SKIN_GLSL and
-// SCENE_CROWD_SKIN_MOTION_GLSL line for line; scene3d-webgpu-crowd.test.js pins
-// the constants.
-//
-// Culling (bundle.gpuDriven, the same opt-in as GPU-driven instancing): one
-// compute dispatch per batch and view tests each agent's bounds sphere against
-// the view frustum. With gpuDriven.occlusion the main pass runs in two phases,
-// like indirect-instancing.ts: the early pass draws the agents that were
-// visible last frame, a Hi-Z pyramid is built from that pass's depth (decks and
-// walls drawn before it included), and the late pass draws the agents that the
-// pyramid shows to be newly visible. The pyramid is built from the current
-// frame, so a moving camera or ship cannot reproject stale depth.
-
+function createSceneCrowdImplementation(host: any) {
+  const {
+    SCENE_WEBGPU_CUTAWAY_CROWD_WGSL, WGPU_PBR_VERTEX_LAYOUT, WGPU_SHADOW_VERTEX_LAYOUT,
+    WGSL_AFFINE_NORMAL, WGSL_FRAME_STRUCTS, WGSL_PBR_FRAGMENT, WGSL_SHADOW_FRAGMENT,
+    sceneWebGPUColorFragment, sceneWebGPUColorTarget, webGPUCutawayCrowdParams, wgpuBlendState,
+    wgpuCreateFrameBindGroupLayout, wgpuCreateMaterialBindGroupLayout,
+    wgpuCreateShadowBindGroupLayout, wgpuCreateValidatedPipeline, wgpuPipelineValidation,
+    wgpuRequirePipeline,
+  } = host;
+// Instanced crowd batches store agent transforms or GPU motion records, pose
+// atlas coordinates and linear tint in group 2 (group 1 for shadows). The
+// main pass draws early survivors, builds Hi-Z and draws late survivors.
 const SCENE_WEBGPU_CROWD_RECORD_FLOATS = 24;
 const SCENE_WEBGPU_CROWD_MAX_CLIPS = 32;
 const SCENE_WEBGPU_CROWD_EXTRAPOLATION_SECONDS = 0.25;
@@ -1232,3 +1211,7 @@ function wgpuCrowdGatherRecords(bundle: any, serial: number, limits: any): any[]
   }
   return records;
 }
+  return { createSceneWebGPUCrowd };
+}
+
+if (typeof window !== "undefined") (window as any).__gosx_scene3d_webgpu_crowd_api = { createSceneWebGPUCrowd(device: any, hooks: any) { return createSceneCrowdImplementation(hooks).createSceneWebGPUCrowd(device, hooks); } };

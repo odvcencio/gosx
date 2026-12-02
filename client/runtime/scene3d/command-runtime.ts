@@ -155,7 +155,7 @@
     if (ok(target)) return { handle: target, mount: null };
     if (target && ok(target.__gosxScene3DHandle)) return { handle: target.__gosxScene3DHandle, mount: target };
     var id = key(target, options || {});
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var mount = id && document && isFn(document.getElementById) ? document.getElementById(id) : null;
+    var mount = id && document && isFn(document.getElementById) ? document.getElementById(id) : null;
     if (mount && ok(mount.__gosxScene3DHandle)) return { handle: mount.__gosxScene3DHandle, mount: mount };
     var engine = id && isFn(window.__gosx?.engines?.get) ? window.__gosx.engines.get(id) : null;
     return engine && ok(engine.handle) ? { handle: engine.handle, mount: engine.mount || mount || null } : null;

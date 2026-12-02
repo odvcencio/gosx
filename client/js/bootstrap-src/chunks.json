@@ -87,6 +87,7 @@
         "../runtime/scene3d/webgpu-shadows.ts",
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
+        "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
         "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
@@ -112,6 +113,8 @@
         "../runtime/scene3d/asset-ext.ts",
         "../runtime/scene3d/asset-meshopt.ts",
         "../runtime/scene3d/animation.ts",
+        "../runtime/scene3d/model-hydration.ts",
+        "bootstrap-src/scene3d-control-forms.ts",
         "bootstrap-src/19b-scene-control-forms.ts",
         "bootstrap-src/16d-scene-webgl-bridge.ts",
         "../runtime/scene3d/mount-backend.ts",
@@ -126,6 +129,7 @@
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
         "../runtime/scene3d/optional-chunks.ts",
+        "bootstrap-src/scene3d-navigation-reuse.ts",
         "../runtime/scene3d/pipeline-warmup.ts",
         "../runtime/scene3d/text-atlas.ts",
         "../runtime/scene3d/mount-telemetry.ts",
@@ -335,7 +339,6 @@
         "bootstrap-src/15b-scene-planner.ts",
         "bootstrap-src/15c-scene-backend-registry.ts",
         "bootstrap-src/15a-scene-postfx-shared.ts",
-        "../runtime/scene3d/dom-regions.ts",
         "../runtime/scene3d/ocean-waves.ts",
         "bootstrap-src/16c-scene-shared-pbr.ts",
         "bootstrap-src/16c1-scene-detail.ts",
@@ -352,11 +355,11 @@
         "../runtime/scene3d/mount-quality.ts",
         "../runtime/scene3d/overlays.ts",
         "../runtime/scene3d/mount-viewport.ts",
-        "../runtime/scene3d/overlay-dom.ts",
         "../runtime/scene3d/mount-controls.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
         "../runtime/scene3d/optional-chunks.ts",
+        "bootstrap-src/scene3d-navigation-reuse.ts",
         "../runtime/scene3d/mount-telemetry.ts",
         "../runtime/scene3d/mount-input.ts",
         "../runtime/scene3d/geometry-assets.ts",
@@ -437,7 +440,6 @@
         "../runtime/scene3d/webgpu-shadows.ts",
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
-        "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
         "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
         "../runtime/scene3d/webgpu.ts",
@@ -451,7 +453,6 @@
         "../runtime/scene3d/webgpu-points.ts",
         "../runtime/scene3d/webgpu-soft-particles.ts",
         "../runtime/scene3d/webgpu-postfx.ts",
-        "../runtime/scene3d/webgpu-crowd.ts",
         "bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts"
       ]
     },
@@ -647,6 +648,43 @@
       "name": "bootstrap-feature-audio-worklet.js",
       "sources": [
         "../runtime/host/audio-worklet-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-water.js",
+      "sources": [
+        "bootstrap-src/scene3d-webgpu-water-shaders.ts",
+        "../runtime/scene3d/webgpu-water.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-crowd.js",
+      "sources": [
+        "../runtime/scene3d/webgpu-crowd.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-model-hydration.js",
+      "sources": [
+        "../runtime/scene3d/model-hydration.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-control-forms.js",
+      "sources": [
+        "bootstrap-src/scene3d-control-forms.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-overlay-dom.js",
+      "sources": [
+        "../runtime/scene3d/overlay-dom.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-dom-regions.js",
+      "sources": [
+        "../runtime/scene3d/dom-regions.ts"
       ]
     },
     {

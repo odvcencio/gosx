@@ -103,7 +103,17 @@ function rendererBackendSources(backend, options = {}) {
   }
 
   const available = options.availableSources || discoverRendererSources(backend, options.root || clientJS);
-  const unregistered = available.filter((source) => isRendererSource(backend, source) && !chunkSources.includes(source));
+  const leaves = new Set();
+  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {})) {
+    if (!key.startsWith(backend + "-")) continue;
+    const matches = sourceManifest.chunks.filter(chunk => chunk.name === leaf.chunk);
+    if (matches.length !== 1 || !sameList(matches[0].sources, leaf.sources)) {
+      throw new Error(leaf.chunk + " source roster mismatch");
+    }
+    validateGovernedSourceFiles(leaf.sources, options.root || clientJS, options);
+    for (const source of leaf.sources) leaves.add(source);
+  }
+  const unregistered = available.filter((source) => isRendererSource(backend, source) && !chunkSources.includes(source) && !leaves.has(source));
   if (unregistered.length) {
     throw new Error(`${backend} renderer sources are not registered in ${entry.chunk}: ${unregistered.sort().join(", ")}`);
   }
@@ -248,10 +258,21 @@ function isRendererOwnedChunkSource(backend, source) {
   }
   return false;
 }
+function orderedSceneSources(core, leaves) {
+  const selected = new Set(core);
+  for (const key of leaves) {
+    const chunk = manifest.chunks.find(entry => entry.name === "bootstrap-feature-scene3d-" + key + ".js");
+    for (const source of chunk.sources) selected.add(source);
+  }
+  return manifest.chunks.find(chunk => chunk.name === "bootstrap.js").sources.filter(path => selected.has(path));
+}
+
 function readSceneRendererBackendSrc(backend, options = {}) {
   const root = options.root || clientJS;
   const readSource = options.readSource || ((source) => fs.readFileSync(path.join(root, source), "utf8"));
-  const source = rendererBackendSources(backend, options).map(readSource).join("\n");
+  const governed = rendererBackendSources(backend, options);
+  const sources = options.leaves?.length ? orderedSceneSources(governed, options.leaves) : governed;
+  const source = sources.map(readSource).join("\n");
   // Source-inspection tests also execute this joined text in a JavaScript VM.
   // Erase TypeScript annotations while retaining offsets, comments, and lines.
   const ts = require("../runtime/node_modules/typescript");
@@ -457,6 +478,7 @@ function directRendererReferenceRegistryFindings(root = repoRoot, options = {}) 
 }
 
 module.exports = {
+  orderedSceneSources,
   architecture,
   directRendererReadFindings,
   directRendererReferenceRegistryFindings,

@@ -61,11 +61,11 @@
       publish();schedule('vessel-command');
     }
     mount.addEventListener(commandEvent,command);
-    const unsubscribe=config.commandSignal&&signals?.subscribe?signals.subscribe(config.commandSignal,value=>{
+    const unsubscribe=config.commandSignal&&signals?.subscribe?signals.subscribe(config.commandSignal,(value: any)=>{
       if(!value||typeof value!=='object')return;
       command({detail:{nodeId:config.nodeId,action:value.Action,bearing:value.Bearing,bearingInput:value.BearingInput,trim:value.Trim}});
     }):()=>{};
-    const unsubscribeDestination=config.destinationSignal&&signals?.subscribe?signals.subscribe(config.destinationSignal,value=>{if(typeof value==='string'&&value&&routes.select(value)){publish();schedule('vessel-route');}else if(value===''){routes.clear();}}):()=>{};
+    const unsubscribeDestination=config.destinationSignal&&signals?.subscribe?signals.subscribe(config.destinationSignal,(value: any)=>{if(typeof value==='string'&&value&&routes.select(value)){publish();schedule('vessel-route');}else if(value===''){routes.clear();}}):()=>{};
     return {
       publish,
       // @ts-ignore TS7006 -- frame time stays live when the animation clock is frozen.
