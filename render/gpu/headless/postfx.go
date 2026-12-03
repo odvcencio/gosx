@@ -191,15 +191,19 @@ func postBindTexture(bg *BindGroup, binding int) *Texture {
 // one binding index, read as four floats. A missing or short buffer reads as
 // four zeros, which every pass below treats as "the author set nothing".
 func postBindVec4(bg *BindGroup, binding int) [4]float32 {
+	return postBindVec4At(bg, binding, 0)
+}
+
+func postBindVec4At(bg *BindGroup, binding, offset int) [4]float32 {
 	for _, entry := range bg.desc.Entries {
 		if entry.Binding != binding {
 			continue
 		}
 		buf, ok := entry.Buffer.(*Buffer)
-		if !ok || buf == nil || len(buf.data) < 16 {
+		if !ok || buf == nil || len(buf.data) < offset+16 {
 			return [4]float32{}
 		}
-		return readVec4At(buf.data, 0)
+		return readVec4At(buf.data, offset)
 	}
 	return [4]float32{}
 }
@@ -348,9 +352,8 @@ func maxF(a, b float32) float32 {
 // range target, add the blurred bloom target scaled by the authored intensity,
 // then tone map.
 //
-// Binding numbers come from the shader: 0 is the colour source, 2 is the bloom
-// target, 4 carries the bloom parameters, and 5 carries the tone-map mode and
-// the exposure.
+// Selena binds color at 0, bloom at 5, and the packed uniform block at 4.
+// Its first vec4 is bloom, the second is tone-map mode/exposure.
 func newComposePresentFragment(bg *BindGroup, dst postTarget) postFragment {
 	source := postBindTexture(bg, 0)
 	if source == nil {
@@ -358,10 +361,10 @@ func newComposePresentFragment(bg *BindGroup, dst postTarget) postFragment {
 	}
 	src := newPostSampler(source, dst)
 	// The bloom target is half resolution, so it always takes the filtered path.
-	glowTex := postBindTexture(bg, 2)
+	glowTex := postBindTexture(bg, 5)
 	glow := newPostSampler(glowTex, dst)
 	bloom := postBindVec4(bg, 4)
-	present := postBindVec4(bg, 5)
+	present := postBindVec4At(bg, 4, 16)
 	intensity := bloom[1]
 	mode, exposure := present[0], present[1]
 	return func(uv [2]float32) [3]float32 {
@@ -427,8 +430,8 @@ func newColorGradeFragment(bg *BindGroup, dst postTarget) postFragment {
 // The threshold is a soft knee: subtract the authored threshold from the
 // luminance, then scale the colour by t/(t+1). The browser WebGPU copy cut hard
 // until 2026-07-27 and now carries the same knee, so all three copies agree.
-// TestBrightPassMatchesJSWebGPU in render/bundle pins the two shader copies, and
-// this CPU copy must follow whichever way they move.
+// Both GPU renderers embed the same generated Selena pass; this CPU path
+// follows it and is checked by the bloom pixel tests.
 func newBrightPassFragment(bg *BindGroup, dst postTarget) postFragment {
 	source := postBindTexture(bg, 0)
 	if source == nil {
@@ -437,7 +440,7 @@ func newBrightPassFragment(bg *BindGroup, dst postTarget) postFragment {
 	// The source is full resolution and the target is half, so this pass takes
 	// the filtered path and the filtering is the downsample.
 	src := newPostSampler(source, dst)
-	threshold := postBindVec4(bg, 2)[0]
+	threshold := postBindVec4(bg, 4)[0]
 	return func(uv [2]float32) [3]float32 {
 		c := src.at(uv)
 		lum := maxF(rec709Luma(c)-threshold, 0)

@@ -8,6 +8,12 @@ This release lands the v0.62 Scene3D stack (lazy WebGPU feature chunks, instance
 
 ### Changed
 
+- Generate Scene3D tone-map composition and bloom extraction from shared Selena
+  post sources for browser and native rendering. Replace the shader drift guard
+  with byte-equality checks while preserving each renderer’s display contract.
+  Browser tone mapping presents the generated shader directly and caches steady
+  post uniforms. NVIDIA comparison records nine one-level channel differences
+  out of 3,780, all reproduced by the former shader without its rounding wrapper.
 - Scene3D lazy chunk metadata and build sources now share one Go registry.
   The generated browser copy is checked by `cmd/buildbootstrap --check`;
   existing chunk URLs and exported APIs remain compatible.

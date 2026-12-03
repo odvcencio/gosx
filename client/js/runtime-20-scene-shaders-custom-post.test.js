@@ -2761,9 +2761,9 @@ test("post effect params WebGPU: a patch reaches the GPU and builds nothing, ove
   assert.equal(state.postEffects[0].focusDistance, 5 + 119 * 0.1);
   assert.equal(state.postEffectPatches, 240);
   assert.equal(state.postEffectPatchMisses, 0);
-  // DOFParams starts with focusDistance, aperture, maxBlur; the tone map's with exposure.
+  // DOF starts with focus/aperture/blur; Selena compose packs bloom before mode/exposure.
   assert.equal(sawRow(from, [5 + 119 * 0.1, 0.02, 10]), true, "the last patched depth of field must reach the GPU");
-  assert.equal(sawRow(from, [1.131]), true, "the patched exposure must reach the GPU");
+  assert.equal(sawRow(from, [0, 0, 0, 0, 1, 1.131]), true, "the patched exposure must reach the GPU");
 });
 
 test("post effect params WebGL2: a patch reaches the uniforms and builds nothing, over 120 frames", () => {

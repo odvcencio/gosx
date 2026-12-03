@@ -1,0 +1,10 @@
+// The soft knee keeps a highlight continuous as it crosses the threshold.
+material BloomBright kind post {
+    param bloomParams : vec4
+
+    surface(post) -> color {
+        let color = sceneColor(post.uv).rgb
+        let excess = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)) - bloomParams.x, 0.0)
+        return vec4f(color * (excess / (excess + 1.0)), 1.0)
+    }
+}

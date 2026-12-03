@@ -74,11 +74,11 @@ func (r *Renderer) buildPresentPipeline() error {
 	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
 			Module:     shader,
-			EntryPoint: "vs_main",
+			EntryPoint: "vertexMain",
 		},
 		Fragment: gpu.FragmentStageDesc{
 			Module:     shader,
-			EntryPoint: "fs_main",
+			EntryPoint: "fragmentMain",
 			Targets: []gpu.ColorTargetState{
 				{Format: postFXFormat, WriteMask: gpu.ColorWriteAll},
 			},

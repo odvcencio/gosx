@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	_ "embed"
 	"fmt"
 	"strings"
 
@@ -15,73 +16,10 @@ const (
 	defaultBloomScale     = 0.5
 )
 
-// brightPassWGSL selects the part of the HDR image that blooms and writes it to
-// a half-res target that feeds the blur chain. One bilinear sample per output
-// texel does the downsample, because the target is half the size of the source.
+// Generated from the same Selena post sources as the browser shaders.
 //
-// The threshold is a soft knee, not a cut. The shader subtracts the authored
-// threshold from the luminance and scales the colour by t/(t+1). Keep it.
-//
-// WHY THE KNEE. A hard cut is not continuous at the dial: a pixel one part in a
-// thousand under the threshold contributes nothing, and the same pixel one part
-// over contributes its full colour. A slow camera move then makes a highlight
-// snap on. The knee crosses zero smoothly, so the same move fades it in.
-//
-// The browser copy, WGSL_POST_BLOOM_BRIGHT_FRAGMENT in
-// client/js/bootstrap-src/16a-scene-webgpu.js, used the hard cut and adopted the
-// knee on 2026-07-27. Both copies now scale by excess/(excess + 1.0), so the
-// term is an agreement rather than a difference.
-//
-// The bright-pass-soft-knee row of brightSharedTerms in
-// render/bundle/postfx_drift_test.go pins both copies. Either side reverting to
-// a cut fails there.
-const brightPassWGSL = `
-struct VSOut {
-  @builtin(position) pos : vec4<f32>,
-  @location(0) uv : vec2<f32>,
-};
-
-@group(0) @binding(0) var srcTexture : texture_2d<f32>;
-@group(0) @binding(1) var srcSampler : sampler;
-
-struct BloomUniforms {
-  params : vec4<f32>, // x = threshold, y = intensity, z = scale
-};
-@group(0) @binding(2) var<uniform> bloom : BloomUniforms;
-
-@vertex
-fn vs_main(@builtin(vertex_index) vid : u32) -> VSOut {
-  var p = array<vec2<f32>, 3>(
-    vec2<f32>(-1.0, -1.0),
-    vec2<f32>( 3.0, -1.0),
-    vec2<f32>(-1.0,  3.0),
-  );
-  var uv = array<vec2<f32>, 3>(
-    vec2<f32>(0.0, 1.0),
-    vec2<f32>(2.0, 1.0),
-    vec2<f32>(0.0, -1.0),
-  );
-  var out : VSOut;
-  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
-  out.uv  = uv[vid];
-  return out;
-}
-
-fn luminance(c : vec3<f32>) -> f32 {
-  return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-}
-
-@fragment
-fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
-  let c = textureSample(srcTexture, srcSampler, in.uv).rgb;
-  // Soft-knee threshold — anything above bleeds. Keeps bloom tied to scene
-  // intensity while letting the bundle carry the artist dial.
-  let thresholdedLum = max(luminance(c) - bloom.params.x, 0.0);
-  let soft = thresholdedLum / (thresholdedLum + 1.0);
-  let bloomColor = c * soft;
-  return vec4<f32>(bloomColor, 1.0);
-}
-`
+//go:embed bloom-bright.wgsl
+var brightPassWGSL string
 
 // blurWGSL is a 1D 9-tap Gaussian used for both the horizontal and vertical
 // blur passes. A uniform tells the shader which axis to sample along — the
@@ -140,109 +78,8 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
 }
 `
 
-// composePresentWGSL samples the HDR target and the blurred bloom target, adds
-// them, and runs the authored tone-map operator into an LDR intermediate.
-// Anti-aliasing is intentionally not folded into this shader; the following
-// FXAA pass evaluates final display luminance.
-//
-// This shader is the specification for the CPU path. newComposePresentFragment in
-// render/gpu/headless/postfx.go evaluates the same terms per pixel, so a
-// headless capture and a poster frame carry the authored curve.
-const composePresentWGSL = `
-struct VSOut {
-  @builtin(position) pos : vec4<f32>,
-  @location(0) uv : vec2<f32>,
-};
-
-@group(0) @binding(0) var hdrTexture   : texture_2d<f32>;
-@group(0) @binding(1) var hdrSampler   : sampler;
-@group(0) @binding(2) var bloomTexture : texture_2d<f32>;
-@group(0) @binding(3) var bloomSampler : sampler;
-
-struct BloomUniforms {
-  params : vec4<f32>, // x = threshold, y = intensity, z = scale
-};
-@group(0) @binding(4) var<uniform> bloom : BloomUniforms;
-
-struct PresentUniforms {
-  params : vec4<f32>, // x = tone-map mode, y = exposure
-};
-@group(0) @binding(5) var<uniform> present : PresentUniforms;
-
-@vertex
-fn vs_main(@builtin(vertex_index) vid : u32) -> VSOut {
-  var p = array<vec2<f32>, 3>(
-    vec2<f32>(-1.0, -1.0),
-    vec2<f32>( 3.0, -1.0),
-    vec2<f32>(-1.0,  3.0),
-  );
-  var uv = array<vec2<f32>, 3>(
-    vec2<f32>(0.0, 1.0),
-    vec2<f32>(2.0, 1.0),
-    vec2<f32>(0.0, -1.0),
-  );
-  var out : VSOut;
-  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
-  out.uv  = uv[vid];
-  return out;
-}
-
-fn acesFilmic(x : vec3<f32>) -> vec3<f32> {
-  let a = 2.51;
-  let b = 0.03;
-  let c = 2.43;
-  let d = 0.59;
-  let e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e),
-               vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
-fn reinhardToneMap(x : vec3<f32>) -> vec3<f32> {
-  return x / (vec3<f32>(1.0) + x);
-}
-
-fn filmicToneMap(x : vec3<f32>) -> vec3<f32> {
-  let c = max(vec3<f32>(0.0), x - vec3<f32>(0.004));
-  return clamp((c * (6.2 * c + 0.5)) / (c * (6.2 * c + 1.7) + 0.06),
-               vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
-// applyToneMap selects one operator by the mode lane of the present uniform.
-// The mode numbers are the browser numbers, so an authored string reaches the
-// same operator on both backends. Read toneMapModeCode below for the table.
-//
-// Mode 0 is the clamp. It exists because an author who writes
-// Environment.ToneMapping = "none" asks for no curve. This shader used to fold
-// every unknown mode to ACES, so "none" applied a full filmic curve natively
-// and a clamp in the browser. The same scene then read darker on the server.
-//
-// The two max() calls guard a negative exposure and a negative input. Neither
-// can occur today, because configureToneMap forces the exposure above zero and
-// the lit pass writes no negative colour.
-fn applyToneMap(x : vec3<f32>) -> vec3<f32> {
-  let exposed = max(x * max(present.params.y, 0.0), vec3<f32>(0.0));
-  let mode = i32(present.params.x);
-  if (mode == 0) {
-    return clamp(exposed, vec3<f32>(0.0), vec3<f32>(1.0));
-  } else if (mode == 2) {
-    return reinhardToneMap(exposed);
-  } else if (mode == 3) {
-    return filmicToneMap(exposed);
-  }
-  return acesFilmic(exposed);
-}
-
-fn toneMapAt(uv : vec2<f32>) -> vec3<f32> {
-  let hdr   = textureSample(hdrTexture, hdrSampler, uv).rgb;
-  let glow = textureSample(bloomTexture, bloomSampler, uv).rgb;
-  return applyToneMap(hdr + glow * bloom.params.y);
-}
-
-@fragment
-fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
-  return vec4<f32>(toneMapAt(in.uv), 1.0);
-}
-`
+//go:embed compose-present.wgsl
+var composePresentWGSL string
 
 // bloomResources holds the state for the bloom chain — two ping-pong
 // half-res render targets, their views, per-pass bind groups, and the tiny
@@ -265,7 +102,8 @@ type bloomResources struct {
 	// Last value written to each uniform above. The caches live here so a
 	// rebuilt bloom chain starts with them invalid.
 	paramsCache  vec4Cache
-	presentCache vec4Cache
+	presentCache [12]float32
+	presentValid bool
 	blurHCache   vec4Cache
 	blurVCache   vec4Cache
 }
@@ -305,8 +143,8 @@ func (r *Renderer) buildBrightPassPipeline() error {
 		return fmt.Errorf("bundle.buildBrightPassPipeline: %w", err)
 	}
 	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
-		Vertex: gpu.VertexStageDesc{Module: shader, EntryPoint: "vs_main"},
-		Fragment: gpu.FragmentStageDesc{Module: shader, EntryPoint: "fs_main",
+		Vertex: gpu.VertexStageDesc{Module: shader, EntryPoint: "vertexMain"},
+		Fragment: gpu.FragmentStageDesc{Module: shader, EntryPoint: "fragmentMain",
 			Targets: []gpu.ColorTargetState{
 				{Format: r.hdrFormat, WriteMask: gpu.ColorWriteAll},
 			}},
@@ -386,7 +224,7 @@ func (r *Renderer) ensureBloom(surfaceWidth, surfaceHeight int, cfg bloomConfig)
 		return fmt.Errorf("bundle.ensureBloom: %w", err)
 	}
 	presentUniform, err := r.device.CreateBuffer(gpu.BufferDesc{
-		Size: 16, Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst,
+		Size: 48, Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst,
 		Label: "bundle.present.tonemap.uniform",
 	})
 	if err != nil {
@@ -439,7 +277,7 @@ func (r *Renderer) ensureBloom(surfaceWidth, surfaceHeight int, cfg bloomConfig)
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, TextureView: r.hdrView},
 			{Binding: 1, Sampler: r.presentSampler},
-			{Binding: 2, Buffer: paramsUniform, Size: 16},
+			{Binding: 4, Buffer: paramsUniform, Size: 16},
 		},
 		Label: "bundle.bloom.bright.bg",
 	})
@@ -483,10 +321,9 @@ func (r *Renderer) ensureBloom(surfaceWidth, surfaceHeight int, cfg bloomConfig)
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, TextureView: r.hdrView},
 			{Binding: 1, Sampler: r.presentSampler},
-			{Binding: 2, TextureView: viewA},
-			{Binding: 3, Sampler: r.presentSampler},
-			{Binding: 4, Buffer: paramsUniform, Size: 16},
-			{Binding: 5, Buffer: presentUniform, Size: 16},
+			{Binding: 4, Buffer: presentUniform, Size: 48},
+			{Binding: 5, TextureView: viewA},
+			{Binding: 6, Sampler: r.presentSampler},
 		},
 		Label: "bundle.present.compose.bg",
 	})
@@ -521,7 +358,7 @@ func (r *Renderer) ensureBloomSourceBindGroups(source gpu.TextureView, sourceKey
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, TextureView: source},
 			{Binding: 1, Sampler: r.presentSampler},
-			{Binding: 2, Buffer: r.bloom.paramsUniform, Size: 16},
+			{Binding: 4, Buffer: r.bloom.paramsUniform, Size: 16},
 		},
 		Label: "bundle.bloom.bright.bg",
 	})
@@ -533,10 +370,9 @@ func (r *Renderer) ensureBloomSourceBindGroups(source gpu.TextureView, sourceKey
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, TextureView: source},
 			{Binding: 1, Sampler: r.presentSampler},
-			{Binding: 2, TextureView: r.bloom.viewA},
-			{Binding: 3, Sampler: r.presentSampler},
-			{Binding: 4, Buffer: r.bloom.paramsUniform, Size: 16},
-			{Binding: 5, Buffer: r.bloom.presentUniform, Size: 16},
+			{Binding: 4, Buffer: r.bloom.presentUniform, Size: 48},
+			{Binding: 5, TextureView: r.bloom.viewA},
+			{Binding: 6, Sampler: r.presentSampler},
 		},
 		Label: "bundle.present.compose.bg",
 	})
@@ -635,40 +471,6 @@ func resolveToneMapConfig(b engine.RenderBundle) toneMapConfig {
 	return cfg
 }
 
-// toneMapModeCode turns an authored tone-map name into the mode lane of the
-// present uniform.
-//
-// The numbers are the browser numbers. Three browser functions use exactly this
-// table, so one authored string reaches one operator on every backend:
-//
-//   - 0 — "linear" or "none": clamp only, no curve.
-//   - 1 — anything else, including the empty string: ACES filmic.
-//   - 2 — "reinhard".
-//   - 3 — "filmic".
-//
-// The three are sceneWebGPUToneMapMode in 16a-scene-webgpu.js, and both
-// scenePostToneMapMode and sceneToneMapMode in 16-scene-webgl.js. The last of
-// the three joined the table on 2026-07-27; before that it mapped neither
-// "none" nor "filmic" and it skipped the trim, so a WebGL2 page without a post
-// chain answered differently from the same page with one.
-//
-// This function used to return 0 for every unknown name, and 0 used to mean
-// ACES. "none" therefore applied a full ACES curve natively while the browser
-// only clamped. TestToneMapModeTablesAgreeAcrossAllFourCopies pins all four
-// copies, and TestBrowserToneMapTablesNormalizeTheAuthoredName pins the trim.
-func toneMapModeCode(mode string) float32 {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "linear", "none":
-		return 0
-	case "reinhard":
-		return 2
-	case "filmic":
-		return 3
-	default:
-		return 1
-	}
-}
-
 func (r *Renderer) configureBloom(cfg bloomConfig) {
 	if r.bloom == nil {
 		return
@@ -698,8 +500,15 @@ func (r *Renderer) configureToneMap(cfg toneMapConfig) {
 	if exposure <= 0 {
 		exposure = 1
 	}
-	r.writeVec4IfChanged(&r.bloom.presentCache, r.bloom.presentUniform,
-		toneMapModeCode(cfg.mode), float32(exposure), 0, 0)
+	bloom := r.bloom.paramsCache.value
+	next := [12]float32{bloom[0], bloom[1], bloom[2], bloom[3],
+		toneMapModeCode(cfg.mode), float32(exposure), 0, 0,
+		0, 1, 1, 0} // linear output, clamp negative inputs, opaque alpha
+	if r.bloom.presentValid && r.bloom.presentCache == next {
+		return
+	}
+	r.bloom.presentCache, r.bloom.presentValid = next, true
+	r.device.Queue().WriteBuffer(r.bloom.presentUniform, 0, float32sToBytes(next[:]))
 }
 
 // recordBloomPasses runs the three bloom passes between the main HDR pass
