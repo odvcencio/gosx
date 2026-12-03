@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Add shared Selena post sources and binding-layout checks for Scene3D tone-map
+  composition and bloom extraction, preparing both renderers to use generated shaders.
 - Scene3D lazy chunk metadata and build sources now share one Go registry.
   The generated browser copy is checked by `cmd/buildbootstrap --check`;
   existing chunk URLs and exported APIs remain compatible.
