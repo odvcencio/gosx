@@ -4,8 +4,12 @@
 
 ### Changed
 
-- Add shared Selena post sources and binding-layout checks for Scene3D tone-map
-  composition and bloom extraction, preparing both renderers to use generated shaders.
+- Generate Scene3D tone-map composition and bloom extraction from shared Selena
+  post sources for browser and native rendering. Replace the shader drift guard
+  with byte-equality checks while preserving each renderer’s display contract.
+  Browser tone mapping now uses the HDR intermediate and present sampler; the
+  NVIDIA comparison records 15 one-level channel differences out of 3,780, all
+  reproduced by the former shader through that same presentation path.
 - Scene3D lazy chunk metadata and build sources now share one Go registry.
   The generated browser copy is checked by `cmd/buildbootstrap --check`;
   existing chunk URLs and exported APIs remain compatible.

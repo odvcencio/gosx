@@ -624,9 +624,7 @@ var shadowCullGuardMutations = []shadowCullMutation{
 // problem that names the affected site. No file changes.
 //
 // The native side cannot be mutated as text, because its guard reads a pipeline
-// descriptor rather than source. It mutates the descriptor instead, which is the
-// same shape TestToneMapModeGuardDetectsMutation uses for the parsed browser
-// table.
+// descriptor rather than source. It mutates the descriptor instead.
 func TestShadowCullGuardsDetectMutation(t *testing.T) {
 	webgpu, webgl := readJSWebGPURenderer(t), readJSWebGLRenderer(t)
 	if problems := checkBrowserShadowCullSites(browserShadowCullSites, webgpu, jsFunctionBody(t, jsWebGLRendererFile, webgl, webglShadowPassFunc)); len(problems) != 0 {

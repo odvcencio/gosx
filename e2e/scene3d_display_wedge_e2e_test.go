@@ -252,30 +252,60 @@ func TestScene3DDisplayWedge(t *testing.T) {
 	}
 }
 
-// GOSX_RENDER_OUT retains real presentation samples; GOSX_POSTFX_BASELINE
-// compares them byte for byte with an earlier build on the same adapter.
+// GOSX_RENDER_OUT retains real presentation samples. Baseline comparison is
+// exact unless GOSX_POSTFX_BASELINE_TOLERANCE=1 explicitly permits one 8-bit
+// rounding step; the log still reports every changed channel and maximum delta.
 func retainPostPixels(t *testing.T, name string, samples [][3]int) {
 	t.Helper()
 	data, err := json.Marshal(samples)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if baseline := os.Getenv("GOSX_POSTFX_BASELINE"); baseline != "" {
-		before, err := os.ReadFile(filepath.Join(baseline, name+".json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(before, data) {
-			t.Fatalf("presentation samples differ from baseline for %s: before %s, after %s", name, before, data)
-		}
-		t.Logf("%s: %d RGB channels compared, zero differences", name, len(samples)*3)
-	}
+	// Retain failed comparisons too, so the evidence survives an assertion.
 	if out := os.Getenv("GOSX_RENDER_OUT"); out != "" {
 		if err := os.MkdirAll(out, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(out, name+".json"), data, 0o644); err != nil {
 			t.Fatal(err)
+		}
+	}
+	if baseline := os.Getenv("GOSX_POSTFX_BASELINE"); baseline != "" {
+		before, err := os.ReadFile(filepath.Join(baseline, name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var previous [][3]int
+		if err := json.Unmarshal(before, &previous); err != nil {
+			t.Fatal(err)
+		}
+		if len(previous) != len(samples) {
+			t.Fatalf("%s: baseline has %d samples, got %d", name, len(previous), len(samples))
+		}
+		tolerance := 0
+		switch os.Getenv("GOSX_POSTFX_BASELINE_TOLERANCE") {
+		case "", "0":
+		case "1":
+			tolerance = 1
+		default:
+			t.Fatal("GOSX_POSTFX_BASELINE_TOLERANCE must be 0 or 1")
+		}
+		changed, maximum := 0, 0
+		for i, pixel := range samples {
+			for channel, value := range pixel {
+				delta := value - previous[i][channel]
+				if delta < 0 {
+					delta = -delta
+				}
+				if delta != 0 {
+					changed++
+				}
+				maximum = max(maximum, delta)
+			}
+		}
+		t.Logf("%s: %d RGB channels compared, %d differences, maximum delta %d/255 (tolerance %d)", name, len(samples)*3, changed, maximum, tolerance)
+		if maximum > tolerance {
+			t.Fatalf("presentation samples differ from baseline for %s: before %s, after %s", name, before, data)
 		}
 	}
 }

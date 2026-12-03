@@ -43,12 +43,12 @@ async function setup({ zeroFrameStamps = false, post = false, timing = false, op
   return { ...h, bundle, frame, resolves, writes, setNow(time) { now = time; } };
 }
 
-test("WebGPU bloom and tone mapping present in seven render passes", async () => {
+test("WebGPU bloom and tone mapping present through the shared shader and sampler", async () => {
   const h = await setup({ post: true });
   try {
     const before = deviceCallSnapshot(h.fake);
     await h.frame(192);
-    assert.equal(deviceCallSnapshot(h.fake).renderPasses - before.renderPasses, 7);
+    assert.equal(deviceCallSnapshot(h.fake).renderPasses - before.renderPasses, 8);
     const final = h.fake.state.renderPasses.at(-1);
     assert.equal(final.descriptor.colorAttachments[0].view.__kind, "canvasTextureView");
     assert.equal(final.draws[0].pipeline.desc.fragment.targets[0].format, h.configureCalls.at(-1).format);
@@ -131,9 +131,9 @@ test("WebGPU scaled and unknown trailing effects retain the present blit", async
       const before = h.fake.state.renderPasses.length;
       await h.frame(512);
       const passes = h.fake.state.renderPasses.slice(before);
-      assert.equal(passes.length, scale === 1 ? 7 : 8);
+      assert.equal(passes.length, 8);
       assert.equal(passes.at(-1).draws[0].pipeline.desc.fragment.module.label,
-        scale === 1 ? "post-toneMapping" : "post-present");
+        "post-present");
     }
     h.bundle.postEffects.push({ kind: "unknown" });
     await h.frame(768);

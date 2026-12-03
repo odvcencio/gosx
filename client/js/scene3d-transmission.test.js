@@ -37,8 +37,8 @@ test("opaque glass routes after opaque objects; mip capture excludes glass and r
   assert.ok(mips.every(p => p.draws.length === 1 && p.draws[0].vertexCount === 4 && p.draws[0].pipeline.desc.primitive.topology === "triangle-strip"), "capture uses the shared fullscreen quad");
   const first=passes.indexOf(mips[0]),last=passes.indexOf(mips.at(-1));
   assert.ok(first>0 && last<passes.length-1,"opaque and glass draws must bracket the capture");
-  const opaque = passes.slice(0, first).flatMap(p => p.draws).filter(d => d.vertexCount === 3);
-  const glass = passes.slice(last + 1).flatMap(p => p.draws).filter(d => d.vertexCount === 3);
+  const opaque = passes.slice(0, first).flatMap(p => p.draws).filter(d => d.vertexCount === 3 && d.pipeline?.desc?.depthStencil);
+  const glass = passes.slice(last + 1).flatMap(p => p.draws).filter(d => d.vertexCount === 3 && d.pipeline?.desc?.depthStencil);
   assert.equal(opaque.length, 1, "the opaque triangle draws before capture");
   assert.equal(glass.length, 1, "the glass triangle draws after capture");
   assert.equal(glass[0].pipeline.desc.depthStencil.depthWriteEnabled, true, "opaque glass writes depth");
@@ -78,7 +78,7 @@ test("WebGPU glass draw pipelines honor explicit depthWrite and partial opacity"
     h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier:"full"}});
     const passes = h.fake.state.renderPasses.slice(start);
     const capture = passes.findLastIndex(p => String(p.descriptor.label||"").startsWith("gosx-transmission-mip-"));
-    const glass = passes.slice(capture+1).flatMap(p => p.draws).filter(d => d.vertexCount === 3);
+    const glass = passes.slice(capture+1).flatMap(p => p.draws).filter(d => d.vertexCount === 3 && d.pipeline?.desc?.depthStencil);
     assert.equal(glass.length, 1, "the glass triangle actually draws after capture");
     assert.equal(glass[0].pipeline.desc.depthStencil.depthWriteEnabled, expected);
   }
@@ -198,7 +198,7 @@ for (const backend of ["WebGL", "WebGPU"]) {
     const bundle = api.createSceneRenderBundle(64,64,"transparent",{x:0,y:0,z:5,fov:60,near:0.1,far:100},
       [triangle({id:"glass",materialKind:"standard",transmission:1,opacity:0.35})],[],[],[],[],{},0,[],[],[],[],[],0,false);
     h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier:"full"}});
-    let shader, clearAlpha;
+    let shader, clearAlpha, sharedAlpha, displayFlags;
     if (backend === "WebGL") {
       const gl = h.canvas.getContext("webgl2");
       clearAlpha = gl.ops.findLast(op => op[0] === "clearColor")[4];
@@ -210,14 +210,22 @@ for (const backend of ["WebGL", "WebGPU"]) {
       shader = h.fake.state.renderPasses.flatMap(p => p.draws).find(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping").pipeline.desc.fragment.module.code;
       const output = h.fake.state.renderPasses.at(-1);
       assert.equal(output.descriptor.colorAttachments[0].view.__kind, "canvasTextureView");
-      assert.equal(output.draws[0].pipeline.desc.fragment.module.label, "post-toneMapping", "the final effect presents the tone-mapped RGBA directly");
-      assert.match(shader, /return _r\(_p\(uv\)\)|let a = _r\(_p\(start\)\)/, "direct presentation preserves HDR rounding");
+      assert.equal(output.draws[0].pipeline.desc.fragment.module.label, "post-present", "the sampler presents the shared tone-map output");
+      const alpha = shader.match(/select\((\w+)\.a, 1\.0, \(u\.displayParams\.z > 0\.0\)\)/);
+      assert.ok(alpha, "Selena selects input alpha unless opaque output is requested");
+      const tonePass = h.fake.state.renderPasses.findLast(p => p.draws.some(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping"));
+      const buffer = tonePass.bindGroups.at(-1).group.desc.entries.find(e => e.binding === 4).resource.buffer;
+      const upload = h.fake.state.writeBufferCalls.findLast(w => w.buffer === buffer).data;
+      assert.equal(upload.length, 12, "the compose pass receives the complete Selena uniform block");
+      displayFlags = Array.from(upload.slice(8));
+      assert.deepEqual(displayFlags, [1,0,0,0], "browser output encodes sRGB and preserves sampled alpha");
+      sharedAlpha = new Function(alpha[1], "u", "select", `return ${alpha[0]};`);
     }
     assert.equal(clearAlpha, 0, "the scene target clears uncovered pixels to transparent");
     // Evaluate the alpha expression from the shader actually used by the output draw.
-    const expression = shader.match(/(?:fragColor = vec4|return vec4f)\(color, ([^;]+)\);/)[1];
+    const expression = sharedAlpha ? null : shader.match(/(?:fragColor = vec4|return vec4f)\(color, ([^;]+)\);/)[1];
     const sample = shader.match(/(?:vec4|let) (\w+) = (?:texture|textureSample(?:Level)?)\(/)?.[1];
-    const outputAlpha = new Function(sample || "sample", `return ${expression};`);
+    const outputAlpha = sharedAlpha ? color => sharedAlpha(color, {displayParams:{z:displayFlags[2]}}, (a,b,c) => c ? b : a) : new Function(sample || "sample", `return ${expression};`);
     for (const alpha of [clearAlpha, 0.35, 1]) {
       const actual = outputAlpha({a:alpha});
       assert.equal(actual, alpha, "the post pass preserves input alpha");

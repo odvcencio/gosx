@@ -205,7 +205,7 @@ func TestBloomChainReachesThePresentPass(t *testing.T) {
 }
 
 // TestBrightPassKneeIsContinuousAtTheThreshold is the numeric case for the soft
-// knee that brightDivergentTerms in render/bundle/postfx_drift_test.go records.
+// knee authored in the shared Selena bloom pass.
 //
 // The bright pass fragment stage is a pure function of one texel, so this test
 // drives it directly. A hard cut would step from zero to the whole colour as the
@@ -274,6 +274,6 @@ func brightPassProbeBindGroup(t *testing.T, threshold, grey float32) *BindGroup 
 
 	return &BindGroup{desc: gpu.BindGroupDesc{Entries: []gpu.BindGroupEntry{
 		{Binding: 0, TextureView: tex.CreateView()},
-		{Binding: 2, Buffer: uniform, Size: 16},
+		{Binding: 4, Buffer: uniform, Size: 16},
 	}}}
 }

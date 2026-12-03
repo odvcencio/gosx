@@ -234,6 +234,10 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
 			sourceFile("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts"),
+			sourceFile("../runtime/scene3d/webgpu-selena-post.ts"),
+			sourceFile("../runtime/scene3d/webgpu-post-shaders.ts"),
+			sourceFile("../runtime/scene3d/webgpu-compose-present-shader.ts"),
+			sourceFile("../runtime/scene3d/webgpu-bloom-bright-shader.ts"),
 			sourceFile("../runtime/scene3d/webgpu.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
@@ -1502,6 +1506,10 @@ func run() error {
 		return err
 	}
 	if err := generateElioKernels(dir, *check); err != nil {
+		return err
+	}
+
+	if err := generateSelenaPostShaders(dir, *check); err != nil {
 		return err
 	}
 

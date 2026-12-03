@@ -119,13 +119,16 @@ test("the stages where half precision bites are still f32", () => {
   // three may carry the f16 aliases.
   // DOF ships in the on-demand WebGPU post-effects chunk (dof-wgpu.ts).
   const dofSource = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "runtime", "scene3d", "dof-wgpu.ts"), "utf8");
-  for (const [name, source] of [["WGSL_POST_TONEMAPPING_FRAGMENT", webgpuSource], ["WGSL_POST_SSAO_FRAGMENT", webgpuSource], ["WGSL_POST_DOF_FRAGMENT", dofSource]]) {
+  for (const [name, source] of [["WGSL_POST_SSAO_FRAGMENT", webgpuSource], ["WGSL_POST_DOF_FRAGMENT", dofSource]]) {
     const start = source.indexOf("var " + name + " = [");
     assert.notEqual(start, -1, `${name} must still exist`);
     const body = source.slice(start, source.indexOf("].join(\"\\n\");", start));
     assert.ok(!body.includes("pf3("), `${name} must stay f32`);
     assert.ok(!body.includes("enable f16"), `${name} must stay f32`);
   }
+  const toneMap = loadBuiltinPostShaders().WGSL_POST_TONEMAPPING_FRAGMENT;
+  assert.ok(toneMap.includes("f32"), "generated tone mapping uses f32");
+  assert.ok(!toneMap.includes("enable f16"), "generated tone mapping must stay f32");
   // And the PBR fragment, where a GGX alpha squared at low roughness underflows
   // the smallest normal f16.
   assert.ok(!webgpuSource.includes("enable f16;\",\n    \"alias"), "the PBR shader must not enable f16");
@@ -232,7 +235,7 @@ function loadBuiltinPostShaders() {
     if (!ts.isVariableStatement(node)) continue;
     for (const declaration of node.declarationList.declarations) {
       const name = declaration.name.getText(tree);
-      if (!name.startsWith("WGSL_POST_") && name !== "WGSL_ENCODE_SRGB") continue;
+      if (!name.startsWith("WGSL_POST_") && name !== "WGSL_ENCODE_SRGB" && !name.startsWith("SCENE_SELENA_")) continue;
       statements.push(`var ${name} = ${declaration.initializer.getText(tree)};`);
       if (name.startsWith("WGSL_POST_") && !name.endsWith("_BODY")) names.push(name);
     }

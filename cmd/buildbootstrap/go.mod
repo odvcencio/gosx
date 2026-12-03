@@ -12,7 +12,7 @@ require (
 	github.com/tdewolff/parse/v2 v2.8.12
 	m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de
 	m31labs.dev/gosx v0.25.2
-	m31labs.dev/selena v0.6.1
+	m31labs.dev/selena v0.6.2-0.20261203172605-7d80b8470a9a
 )
 
 require (
