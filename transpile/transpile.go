@@ -31,6 +31,9 @@ type Options struct {
 	SourceFile string
 	Debug      bool
 
+	// StudioOrigins emits exact source spans for a temporary Lantern dev overlay.
+	StudioOrigins bool
+
 	// strictProjection is used by the package checker to emit only declarations
 	// that the strict renderer can execute. It intentionally remains internal:
 	// ordinary callers should transpile the complete source file.
@@ -99,6 +102,9 @@ func Transpile(source []byte, opts Options) (string, error) {
 		return "", fmt.Errorf("transpile produced invalid Go (%w); this is a GoSX bug or malformed GSX in %s", err, opts.SourceFile)
 	}
 
+	if opts.StudioOrigins && opts.SourceFile != "" {
+		result = studioMotionPositions(source, opts.SourceFile, result)
+	}
 	return result, nil
 }
 
