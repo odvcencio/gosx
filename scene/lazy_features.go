@@ -4,44 +4,31 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"m31labs.dev/gosx/internal/scenechunks"
 )
 
-// Canonical content-gated v0.70 Lazy Scene3D feature keys.
-// These keys map 1:1 to island.LazyChunkSpec entries and
-// bootstrap-feature-scene3d-<key>.js lazy runtime chunks.
+// Content-gated Scene3D feature keys from the shared registry.
 const (
-	LazyFeatureVisBuffer        = "visbuffer"
-	LazyFeatureVSM              = "vsm"
-	LazyFeatureTAAU             = "taau"
-	LazyFeatureHairSSS          = "hair-sss"
-	LazyFeatureGPUBVH           = "gpu-bvh"
-	LazyFeatureGI               = "gi"
-	LazyFeaturePathTracer       = "pathtracer"
-	LazyFeatureElioVFX          = "elio-vfx"
-	LazyFeatureElioSynth        = "elio-synth"
-	LazyFeatureWorldStream      = "world-stream"
-	LazyFeaturePipelineIDBCache = "pipeline-idb-cache"
+	LazyFeatureVisBuffer        = scenechunks.VisBuffer
+	LazyFeatureVSM              = scenechunks.VSM
+	LazyFeatureTAAU             = scenechunks.TAAU
+	LazyFeatureHairSSS          = scenechunks.HairSSS
+	LazyFeatureGPUBVH           = scenechunks.GPUBVH
+	LazyFeatureGI               = scenechunks.GI
+	LazyFeaturePathTracer       = scenechunks.PathTracer
+	LazyFeatureElioVFX          = scenechunks.ElioVFX
+	LazyFeatureElioSynth        = scenechunks.ElioSynth
+	LazyFeatureWorldStream      = scenechunks.WorldStream
+	LazyFeaturePipelineIDBCache = scenechunks.PipelineIDBCache
 )
 
-var lazyFeatureOrder = [...]string{
-	LazyFeatureVisBuffer,
-	LazyFeatureVSM,
-	LazyFeatureTAAU,
-	LazyFeatureHairSSS,
-	LazyFeatureGPUBVH,
-	LazyFeatureGI,
-	LazyFeaturePathTracer,
-	LazyFeatureElioVFX,
-	LazyFeatureElioSynth,
-	LazyFeatureWorldStream,
-	LazyFeaturePipelineIDBCache,
-}
-
-// AllLazyFeatureKeys returns the canonical ordered list of v0.70
-// content-gated Scene3D feature keys.
+// AllLazyFeatureKeys returns the canonical ordered content-gated feature keys.
 func AllLazyFeatureKeys() []string {
-	out := make([]string, len(lazyFeatureOrder))
-	copy(out, lazyFeatureOrder[:])
+	var out []string
+	for _, spec := range scenechunks.Legacy() {
+		out = append(out, spec.Key)
+	}
 	return out
 }
 
@@ -333,7 +320,7 @@ func (f LazyFeatureFlags) EnabledKeys() []string {
 		return nil
 	}
 	var keys []string
-	for _, key := range lazyFeatureOrder {
+	for _, key := range AllLazyFeatureKeys() {
 		if f.Has(key) {
 			keys = append(keys, key)
 		}

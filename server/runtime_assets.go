@@ -12,6 +12,7 @@ import (
 
 	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/mediatype"
+	"m31labs.dev/gosx/internal/scenechunks"
 
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
@@ -545,6 +546,13 @@ func (a *App) runtimeCompatBuiltPath(root, name string) (string, bool) {
 		return runtimeManifestAssetPath(assetsDir, "runtime", manifest.Runtime.StripeBridge.File)
 	case "relay.js":
 		return runtimeManifestAssetPath(assetsDir, "runtime", manifest.Runtime.Relay.File)
+	}
+
+	// Registered Scene3D feature assets use the canonical manifest key.
+	if spec, ok := scenechunks.Lookup(name); ok && spec.ChunkFile == name && spec.FeatureAsset {
+		if asset, found := manifest.Runtime.Features[spec.FeatureName]; found {
+			return runtimeManifestAssetPath(assetsDir, "runtime", asset.File)
+		}
 	}
 
 	// Opt-in feature chunks are listed by name in build.json runtime.features.

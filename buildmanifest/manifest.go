@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"m31labs.dev/gosx/internal/scenechunks"
 )
 
 // DevRuntimeManifestFile records digests for the stable assets staged by gosx dev.
@@ -358,6 +360,10 @@ var featureNamePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // a valid lowercase dash-separated feature name, so callers can use it to
 // resolve any chunk generically without opening a path-traversal door.
 func FeatureChunkName(file string) (string, bool) {
+	if spec, ok := scenechunks.Lookup(file); ok && spec.ChunkFile == file {
+		return spec.FeatureName, true
+	}
+
 	name, ok := strings.CutPrefix(file, "bootstrap-feature-")
 	if !ok {
 		return "", false

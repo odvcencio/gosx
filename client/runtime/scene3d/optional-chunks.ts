@@ -31,35 +31,6 @@ interface SceneLazyLoadOptions {
   resolveChunk?: (spec: SceneLazyChunkSpec) => { url?: string; integrity?: string } | string | null | undefined;
 }
 
-function sceneChunkSpec(key: string, api = key.replace(/-/g, "_"), altApiKey?: string): SceneLazyChunkSpec {
-  const dataset = "gosxScene3d" + key.replace(/(?:^|-)([a-z])/g, (_, ch: string) => ch.toUpperCase());
-  const attr = "data-gosx-scene3d-" + key;
-  return { key, datasetKey: dataset + "Url", integrityKey: dataset + "Integrity",
-    urlAttr: attr + "-url", integrityAttr: attr + "-integrity", apiKey: "__gosx_scene3d_" + api + "_api",
-    ...(altApiKey ? { altApiKey } : {}) };
-}
-
-const SCENE_LAZY_CHUNK_SPECS: readonly SceneLazyChunkSpec[] = [
-  sceneChunkSpec("webgpu-water"),
-  sceneChunkSpec("webgpu-crowd"),
-  sceneChunkSpec("model-hydration"),
-  sceneChunkSpec("control-forms"),
-  sceneChunkSpec("overlay-dom"),
-  sceneChunkSpec("dom-regions"),
-  sceneChunkSpec("visbuffer", "visbuffer_wgpu"),
-  sceneChunkSpec("vsm", "vsm_wgpu"),
-  sceneChunkSpec("taau", "taau_wgpu"),
-  sceneChunkSpec("hair-sss", "hair_sss_wgpu"),
-  sceneChunkSpec("gpu-bvh", "bvh_wgpu"),
-  sceneChunkSpec("gi", "gi_wgpu"),
-  sceneChunkSpec("pathtracer", "pathtracer_wgpu"),
-  sceneChunkSpec("elio-vfx"),
-  sceneChunkSpec("elio-synth"),
-  sceneChunkSpec("world-stream", "world_stream", "__gosx_scene3d_floating_origin_api"),
-  sceneChunkSpec("pipeline-idb-cache"),
-  sceneChunkSpec("postfx-webgpu"),
-];
-
 const sceneLazyInFlight: Record<string, Promise<any>> = Object.create(null);
 const sceneLazyReported: Record<string, boolean> = Object.create(null);
 const sceneLazyTelemetryEntries: Record<string, SceneLazyTelemetryEntry> = Object.create(null);

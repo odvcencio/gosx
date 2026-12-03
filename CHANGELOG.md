@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- Scene3D lazy chunk metadata and build sources now share one Go registry.
+  The generated browser copy is checked by `cmd/buildbootstrap --check`;
+  existing chunk URLs and exported APIs remain compatible.
+
+
 ### Breaking
 
 - Replace the former internal names in application code and build configuration:

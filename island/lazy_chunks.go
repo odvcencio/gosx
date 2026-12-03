@@ -5,23 +5,24 @@ import (
 	"encoding/json"
 	"html"
 	"strings"
+
+	"m31labs.dev/gosx/internal/scenechunks"
 )
 
-// Canonical v0.70 content-gated Lazy Scene3D feature keys.
-// These match scene.LazyFeature* without importing package scene into
-// package island's production dependency graph.
+// Content-gated Scene3D feature keys from the shared registry.
+// Package island does not depend on package scene.
 const (
-	LazyChunkVisBuffer        = "visbuffer"
-	LazyChunkVSM              = "vsm"
-	LazyChunkTAAU             = "taau"
-	LazyChunkHairSSS          = "hair-sss"
-	LazyChunkGPUBVH           = "gpu-bvh"
-	LazyChunkGI               = "gi"
-	LazyChunkPathTracer       = "pathtracer"
-	LazyChunkElioVFX          = "elio-vfx"
-	LazyChunkElioSynth        = "elio-synth"
-	LazyChunkWorldStream      = "world-stream"
-	LazyChunkPipelineIDBCache = "pipeline-idb-cache"
+	LazyChunkVisBuffer        = scenechunks.VisBuffer
+	LazyChunkVSM              = scenechunks.VSM
+	LazyChunkTAAU             = scenechunks.TAAU
+	LazyChunkHairSSS          = scenechunks.HairSSS
+	LazyChunkGPUBVH           = scenechunks.GPUBVH
+	LazyChunkGI               = scenechunks.GI
+	LazyChunkPathTracer       = scenechunks.PathTracer
+	LazyChunkElioVFX          = scenechunks.ElioVFX
+	LazyChunkElioSynth        = scenechunks.ElioSynth
+	LazyChunkWorldStream      = scenechunks.WorldStream
+	LazyChunkPipelineIDBCache = scenechunks.PipelineIDBCache
 )
 
 // LazyChunkSpec describes one content-gated v0.70 Scene3D lazy feature chunk.
@@ -34,52 +35,23 @@ type LazyChunkSpec struct {
 	IntegrityAttr string // HTML data attribute for SRI digest, e.g. "data-gosx-scene3d-visbuffer-integrity"
 }
 
-func makeLazyChunkSpec(key string) LazyChunkSpec {
-	featureName := "scene3d-" + key
-	chunkFile := "bootstrap-feature-" + featureName + ".js"
-	return LazyChunkSpec{
-		Key:           key,
-		FeatureName:   featureName,
-		ChunkFile:     chunkFile,
-		DefaultPath:   "/gosx/" + chunkFile,
-		DataAttr:      "data-gosx-" + featureName + "-url",
-		IntegrityAttr: "data-gosx-" + featureName + "-integrity",
-	}
-}
-
-var lazyChunkRegistry = [...]LazyChunkSpec{
-	makeLazyChunkSpec(LazyChunkVisBuffer),
-	makeLazyChunkSpec(LazyChunkVSM),
-	makeLazyChunkSpec(LazyChunkTAAU),
-	makeLazyChunkSpec(LazyChunkHairSSS),
-	makeLazyChunkSpec(LazyChunkGPUBVH),
-	makeLazyChunkSpec(LazyChunkGI),
-	makeLazyChunkSpec(LazyChunkPathTracer),
-	makeLazyChunkSpec(LazyChunkElioVFX),
-	makeLazyChunkSpec(LazyChunkElioSynth),
-	makeLazyChunkSpec(LazyChunkWorldStream),
-	makeLazyChunkSpec(LazyChunkPipelineIDBCache),
-}
-
-// LazyChunkSpecs returns the canonical ordered table of content-gated
-// v0.70 Lazy Scene3D lazy chunks.
+// LazyChunkSpecs returns the canonical ordered content-gated chunk metadata.
+// The public shape and eleven-feature ordering remain compatible.
 func LazyChunkSpecs() []LazyChunkSpec {
-	out := make([]LazyChunkSpec, len(lazyChunkRegistry))
-	copy(out, lazyChunkRegistry[:])
+	var out []LazyChunkSpec
+	for _, spec := range scenechunks.Legacy() {
+		out = append(out, LazyChunkSpec{spec.Key, spec.FeatureName, spec.ChunkFile, spec.DefaultPath, spec.DataAttr, spec.IntegrityAttr})
+	}
 	return out
 }
 
-// LookupLazyChunkSpec looks up a LazyChunkSpec by its feature key
-// (for example, "visbuffer" or "hair-sss") or manifest feature name
-// (for example, "scene3d-visbuffer").
+// LookupLazyChunkSpec accepts a feature key or manifest feature name.
 func LookupLazyChunkSpec(key string) (LazyChunkSpec, bool) {
-	normalized := strings.TrimSpace(strings.ToLower(key))
-	for _, spec := range lazyChunkRegistry {
-		if spec.Key == normalized || spec.FeatureName == normalized {
-			return spec, true
-		}
+	spec, ok := scenechunks.Lookup(key)
+	if !ok || spec.LegacyOrder == 0 {
+		return LazyChunkSpec{}, false
 	}
-	return LazyChunkSpec{}, false
+	return LazyChunkSpec{spec.Key, spec.FeatureName, spec.ChunkFile, spec.DefaultPath, spec.DataAttr, spec.IntegrityAttr}, true
 }
 
 // ResolvedLazyChunk pairs a LazyChunkSpec with its resolved public URL
@@ -96,7 +68,7 @@ func HasAnyLazyChunkFlag(flags map[string]bool) bool {
 	if len(flags) == 0 {
 		return false
 	}
-	for _, spec := range lazyChunkRegistry {
+	for _, spec := range LazyChunkSpecs() {
 		if flags[spec.Key] || flags[spec.FeatureName] {
 			return true
 		}
@@ -116,7 +88,7 @@ func ResolveLazyChunkURLs(flags map[string]bool, resolver func(LazyChunkSpec) st
 		return nil
 	}
 	var resolved []ResolvedLazyChunk
-	for _, spec := range lazyChunkRegistry {
+	for _, spec := range LazyChunkSpecs() {
 		if !flags[spec.Key] && !flags[spec.FeatureName] {
 			continue
 		}
@@ -146,7 +118,7 @@ func ResolveLazyChunkURLsWithIntegrity(flags map[string]bool, resolver func(Lazy
 		return nil
 	}
 	var resolved []ResolvedLazyChunk
-	for _, spec := range lazyChunkRegistry {
+	for _, spec := range LazyChunkSpecs() {
 		if !flags[spec.Key] && !flags[spec.FeatureName] {
 			continue
 		}
@@ -257,7 +229,7 @@ func (r *Renderer) Scene3DLazyChunkFlags() map[string]bool {
 		if merged == nil {
 			merged = map[string]bool{}
 		}
-		for _, spec := range lazyChunkRegistry {
+		for _, spec := range LazyChunkSpecs() {
 			if detected[spec.Key] {
 				merged[spec.Key] = true
 			}
