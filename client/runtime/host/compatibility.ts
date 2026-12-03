@@ -81,7 +81,11 @@
             resolve(value);
           } catch (error) { fail(error); }
         };
-        script.onerror = function(error) { fail(options.failure ? options.failure(error) : error); };
+        script.onerror = function(error) {
+          const value = options.failure ? options.failure(error) : error;
+          if (options.resolveOnError) { cleanup(); resolve(value); }
+          else fail(value);
+        };
         if (options.timeoutMS) timeout = setTimeout(function() { fail(options.timeoutError()); }, options.timeoutMS);
         try {
           if (!options.existing) ("parent" in options ? options.parent : document.head || document.documentElement).appendChild(script);

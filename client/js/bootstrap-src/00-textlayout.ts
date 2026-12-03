@@ -1105,11 +1105,13 @@
         if (nonce) { script.nonce = nonce; script.setAttribute("nonce", nonce); }
       },
       ready() { return textLayoutEngineImpl !== null; },
-    }).catch(function() {
-      // Text layout is a progressive enhancement: let the browser wrap text.
-      console.warn("[gosx] failed to load the text layout engine chunk: " + src);
-      textLayoutEngineLoad = null;
-      return false;
+      resolveOnError: true,
+      failure() {
+        // Keep progressive-enhancement failure and retry on the error event.
+        console.warn("[gosx] failed to load the text layout engine chunk: " + src);
+        textLayoutEngineLoad = null;
+        return false;
+      },
     });
     return textLayoutEngineLoad;
   }

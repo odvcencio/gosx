@@ -141,10 +141,14 @@
       nonce: typeof gosxApplyCurrentScriptNonce === "function" ? gosxApplyCurrentScriptNonce : undefined,
       ready() {
         var fn = window.__gosx_scene3d_instance_stream_apply;
-        if (typeof fn !== "function") throw new Error("instance-stream chunk loaded but did not publish its apply function");
+        if (typeof fn !== "function") {
+          loadPromise = null;
+          throw new Error("instance-stream chunk loaded but did not publish its apply function");
+        }
         return fn;
       },
-    }).catch(function(error: any) { loadPromise = null; throw error; });
+      failure(error: any) { loadPromise = null; return error; },
+    });
     return loadPromise;
   }
 
