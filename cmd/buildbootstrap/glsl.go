@@ -371,6 +371,13 @@ func packBuiltinShaders(code string, wgsl bool) string {
 				selected := strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "GLSL") || text == "SCENE_SKY_FRAGMENT")
 				if wgsl {
 					selected = strings.HasPrefix(text, "WGSL_") || strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "WGSL"))
+					// Generated Elio shaders share their bytes with native embeds.
+					for _, kernel := range elioKernels {
+						if text == kernel.exportName {
+							selected = false
+							break
+						}
+					}
 				}
 				if selected && !textPatchedShaders[text] {
 					if !strings.Contains(value.Text(bytes), ".replace(") {

@@ -18,7 +18,7 @@ func TestGeneratedKernelsMatchBrowser(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, literal, found := strings.Cut(string(source), "var "+kernel.name+" = ")
+			_, literal, found := strings.Cut(string(source), "const "+kernel.name+" = ")
 			if !found {
 				t.Fatal("missing generated WGSL export")
 			}

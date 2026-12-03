@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestElioShaderPackingPreservesSharedBytes(t *testing.T) {
+	for _, kernel := range elioKernels {
+		// Unpacked locals make this fail if the bundler ever rewrites the
+		// shared payload, even when today's generated shader is already packed.
+		source := "const " + kernel.exportName + " = `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) invocation: vec3<u32>) { let recordIndex = invocation.x; }`;\n"
+		if packed := packBuiltinWGSL(source); packed != source {
+			t.Errorf("%s was rewritten by the browser shader packer", kernel.name)
+		}
+	}
+}
+
 func TestElioKernelSourceCoverage(t *testing.T) {
 	dir := shippedClientJS(t)
 	sources, err := filepath.Glob(filepath.Join(dir, "../runtime/scene3d/kernels/*.elio"))

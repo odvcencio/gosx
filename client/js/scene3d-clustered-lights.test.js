@@ -68,9 +68,9 @@ test("the cluster kernel module exports the native generated WGSL", () => {
   const root = path.join(__dirname, "..", "runtime", "scene3d");
   const source = fs.readFileSync(path.join(root, "clustered-lights-kernel.ts"), "utf8");
   const ts = require("../runtime/node_modules/typescript");
-  const module = {};
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, module);
-  assert.equal(module.SCENE_ELIO_CLUSTER_GRID_WGSL,
+  const module = vm.createContext({});
+  vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, module);
+  assert.equal(vm.runInContext("SCENE_ELIO_CLUSTER_GRID_WGSL", module),
     fs.readFileSync(path.join(__dirname, "../../render/bundle/cluster-grid.wgsl"), "utf8"));
 });
 
