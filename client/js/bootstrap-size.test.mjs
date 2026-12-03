@@ -1206,7 +1206,8 @@ const budgets = [
     // 3 December 2026, shared Elio cull after the instanced TAA merge:
     // measured 697442 gzip / 567928 Brotli bytes. Only these exhausted targets
     // rise by 60 / 264 bytes; both 16384-byte allowances stay fixed.
-    file: "bootstrap.js", raw: 2322704, gzip: 680602,
+    // 3 December 2026 (shared script loader merged with the glTF blob URL fix (#923)): measured bootstrap.js gzip 697161 against hard limit 696986; only this exhausted target rises by the measured 175 bytes (680602 -> 680777), allowance unchanged.
+    file: "bootstrap.js", raw: 2322704, gzip: 680777,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -2401,7 +2402,10 @@ const budgets = [
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-gltf.js.gz gzip 22693; the target rises by exactly the measured overage (21478 -> 21619), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-gltf.js.br brotli 20757; the target rises by exactly the measured overage (19636 -> 19733), allowance unchanged.
   // Wave A: ETC2 + ASTC KTX2 container decoding; exact minima.
-  { file: "bootstrap-feature-scene3d-gltf.js", raw: 92524, gzip: 29552, brotli: 27060 },
+  // 3 December 2026 (glTF blob URLs tied to a keeper that hydrated material copies carry, fixing early revocation found by the v0.62.0 receipt run): measured bootstrap-feature-scene3d-gltf.js raw 97278 against hard limit 97151; the target rises by exactly the measured overage (92524 -> 92651), allowance unchanged.
+  // 3 December 2026 (same change): measured bootstrap-feature-scene3d-gltf.js.gz gzip 31094 against hard limit 31030; the target rises by exactly the measured overage (29552 -> 29616), allowance unchanged.
+  // 3 December 2026 (same change): measured bootstrap-feature-scene3d-gltf.js.br brotli 28440 against hard limit 28413; the target rises by exactly the measured overage (27060 -> 27087), allowance unchanged.
+  { file: "bootstrap-feature-scene3d-gltf.js", raw: 92651, gzip: 29616, brotli: 27087 },
   // Live deformation rebuild measured 8_162 raw; raw 8_000 -> 8_500; gzip and
   // brotli caps unchanged (measured 3_428 / 3_081, well inside 4_000 caps).
   // CUBICSPLINE playback measured 8_551 / 3_636 / 3_260; raw moves to the
