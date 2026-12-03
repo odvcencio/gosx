@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.62.0
+
+This release lands the v0.62 Scene3D stack (lazy WebGPU feature chunks, instanced-mesh TAA motion vectors, one shared cull shader for both renderers), replaces two internal codenames with descriptive names, and adds release gates for package tiers, consumer use and evidence. Read **Breaking** before upgrading: exported names changed, and `host-compat.js` must load before `bootstrap.js` on pages that load the runtime by hand.
+
 ### Changed
 
 - Generate Scene3D tone-map composition and bloom extraction from shared Selena
