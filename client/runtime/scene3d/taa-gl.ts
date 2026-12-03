@@ -54,11 +54,11 @@ function createSceneTemporalHistory(gl: any, quad: any) {
         // An invalid frame uses unjittered FXAA while resolve seeds fresh history.
         jitter[0] = 0; jitter[1] = 0;
         if (valid) sceneTemporalJitter(projection, width, height, index, jitter);
-        currentProjection = projection; currentView = view; motion.begin();
+        currentProjection = projection; currentView = view; motion.begin(effect.trackInstances === true);
         return valid;
     }
     // drawMotion runs after the scene draws: water regions, mover records, and the velocity pass on frames with history.
-    function drawMotion(bundle: any, helpers: any) { motion.update(bundle, valid ? helpers : null, currentProjection, currentView, previousProjection, previousView, [width, height]); }
+    function drawMotion(bundle: any, helpers: any, sceneTarget?: any) { motion.update(bundle, valid ? helpers : null, sceneTarget && sceneTarget.depthTex || null, [currentProjection, currentView, previousProjection, previousView], [width, height]); }
     function resolve(input: any, source: any, effect: any, frame: any) {
         if (!targets || !program || !frame) return input;
         var output = targets[index % 2], history = targets[(index + 1) % 2];
