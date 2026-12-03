@@ -273,6 +273,8 @@ func (t *Touches) Active() int { return len(t.fingers) }
 
 // ReleaseAll cancels every touch: call it when the window loses the focus or
 // the page is hidden. A finger still on the glass must touch again to act.
+// It also cancels a hold that AttachTouch would have carried onto a new
+// element after a rewrite; a consumer does not need it around a rewrite.
 func (t *Touches) ReleaseAll() {
 	t.drop = t.drop[:0]
 	for pointer := range t.fingers {
