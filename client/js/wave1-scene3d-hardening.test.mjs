@@ -522,7 +522,16 @@ test("wave1 1A-h: glTF FinalizationRegistry revokes embedded blob URLs on releas
   assert.equal(asset.materials[0].texture, "blob:test-0");
   assert.equal(revokedURLs.length, 0, "blob URLs stay valid while asset/scene is alive");
   assert.equal(registrations.length, 1, "embedded blob URLs must be registered on FinalizationRegistry");
-  assert.equal(registrations[0].target, asset.materials, "materials array anchors both scene and asset lifetime");
+  // Hydration drops the extraction result and keeps Object.assign copies of
+  // each object's material, so the registry target must travel with copies.
+  const keeper = registrations[0].target;
+  assert.notEqual(keeper, asset.materials, "the dropped materials array must not anchor URL lifetime");
+  const hydratedCopy = Object.assign({}, extracted.objects[0].material);
+  const keys = Object.getOwnPropertySymbols(hydratedCopy);
+  assert.equal(keys.length, 1, "an Object.assign copy carries the blob URL keeper");
+  assert.equal(hydratedCopy[keys[0]], keeper, "the copy holds the registered keeper, keeping its URLs alive");
+  assert.ok(!JSON.stringify(hydratedCopy).includes("Keeper") && !Object.keys(hydratedCopy).some((k) => /keeper/i.test(k)),
+    "the keeper is invisible to JSON and Object.keys, so material hashes do not change");
 
   registrations[0].cb(registrations[0].held);
   assert.deepEqual(revokedURLs, ["blob:test-0"], "finalizer must revoke every created blob URL");
