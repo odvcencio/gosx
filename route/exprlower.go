@@ -3,6 +3,8 @@ package route
 import (
 	"go/ast"
 	"go/token"
+	"m31labs.dev/gosx/internal/exprsem"
+	"m31labs.dev/gosx/internal/exprvalue"
 )
 
 // Ahead-of-time lowering of `.gsx` `{expr}` holes.
@@ -137,69 +139,22 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 }
 
 func applyFileBinaryOp(op token.Token, left, right any) any {
-	if op == token.ADD && (isStringLike(left) || isStringLike(right)) {
-		return stringifyValue(left) + stringifyValue(right)
-	}
-	switch op {
-	case token.ADD, token.SUB, token.MUL, token.QUO, token.REM:
-		if result, ok := fileIntegerBinary(op, left, right); ok {
-			return result
-		}
-	}
-	switch op {
-	case token.ADD:
-		return numericValue(left) + numericValue(right)
-	case token.SUB:
-		return numericValue(left) - numericValue(right)
-	case token.MUL:
-		return numericValue(left) * numericValue(right)
-	case token.QUO:
-		divisor := numericValue(right)
-		if divisor == 0 {
-			return 0
-		}
-		return numericValue(left) / divisor
-	case token.REM:
-		divisor := int64(numericValue(right))
-		if divisor == 0 {
-			return 0
-		}
-		return int64(numericValue(left)) % divisor
-	case token.LAND:
-		return truthy(left) && truthy(right)
-	case token.LOR:
-		return truthy(left) || truthy(right)
-	case token.EQL:
+	if op == token.EQL {
 		return equalValues(left, right)
-	case token.NEQ:
+	}
+	if op == token.NEQ {
 		return !equalValues(left, right)
-	case token.GTR:
-		return compareValues(left, right) > 0
-	case token.GEQ:
-		return compareValues(left, right) >= 0
-	case token.LSS:
-		return compareValues(left, right) < 0
-	case token.LEQ:
-		return compareValues(left, right) <= 0
-	default:
-		return nil
 	}
+	a, b := exprvalue.Scalar(left), exprvalue.Scalar(right)
+	// Nodes and Stringers are server boundary values with a text representation.
+	if isStringLike(left) {
+		a = exprsem.Scalar{Kind: exprsem.String, S: stringifyValue(left)}
+	}
+	if isStringLike(right) {
+		b = exprsem.Scalar{Kind: exprsem.String, S: stringifyValue(right)}
+	}
+	return exprsem.Binary(op.String(), a, b).Native()
 }
-
 func applyFileUnaryOp(op token.Token, value any) any {
-	if op == token.ADD || op == token.SUB {
-		if result, ok := fileIntegerUnary(op, value); ok {
-			return result
-		}
-	}
-	switch op {
-	case token.NOT:
-		return !truthy(value)
-	case token.SUB:
-		return -numericValue(value)
-	case token.ADD:
-		return numericValue(value)
-	default:
-		return nil
-	}
+	return exprsem.Unary(op.String(), exprvalue.Scalar(value)).Native()
 }

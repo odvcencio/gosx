@@ -24,6 +24,7 @@ import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/internal/strictcomponent"
+	"m31labs.dev/gosx/ir/exprcheck"
 )
 
 // Options controls transpiler behavior.
@@ -1874,6 +1875,56 @@ func (t *transpiler) emitGoExpr(n *gotreesitter.Node) string {
 	if cond, rhs, ok := t.jsxShortCircuitParts(n); ok {
 		return t.emitShortCircuitNode(cond, rhs)
 	}
+	// Keep native Go type inference, but delegate scalar operations to the
+	// same kernel that route and the browser VM use.
+	// A strict projection is a Go type-checking artifact. Keep its original
+	// operators so the checker validates author syntax rather than helpers.
+	if !t.strictProjection {
+		switch t.nodeType(n) {
+		case "binary_expression":
+			op := strings.TrimSpace(t.text(t.childByField(n, "operator")))
+			left, right := t.childByField(n, "left"), t.childByField(n, "right")
+			t.checkExpression(n, op, left, right)
+			// Constants remain Go constants so their contextual type and precision
+			// are preserved (including float constants and narrow integer contexts).
+			if !t.expressionConstant(n) {
+				helper := ""
+				switch op {
+				case "+", "-", "*", "/", "%":
+					helper = "ExprArithmetic"
+				case "==", "!=", "<", ">", "<=", ">=":
+					lt, rt := t.inferTernaryBranchGoType(left), t.inferTernaryBranchGoType(right)
+					if scalarExpressionType(lt) && scalarExpressionType(rt) {
+						helper = "ExprCompare"
+					}
+				case "&&", "||":
+					return fmt.Sprintf("%s(%q, %s, func() bool { return %s })", t.gosxRef("ExprLogical"), op, t.emitGoExpr(left), t.emitGoExpr(right))
+				}
+				if helper != "" {
+					return fmt.Sprintf("%s(%q, %s, %s)", t.gosxRef(helper), op, t.emitGoExpr(left), t.emitGoExpr(right))
+				}
+			}
+		case "unary_expression":
+			op := strings.TrimSpace(t.text(t.childByField(n, "operator")))
+			operand := t.childByField(n, "operand")
+			if op == "!" || op == "+" || op == "-" {
+				t.checkExpression(n, op, operand)
+			}
+			if !t.expressionConstant(n) {
+				if op == "!" {
+					return fmt.Sprintf("%s(%s)", t.gosxRef("ExprNot"), t.emitGoExpr(operand))
+				}
+				if op == "+" || op == "-" {
+					return fmt.Sprintf("%s(%q, %s)", t.gosxRef("ExprUnary"), op, t.emitGoExpr(operand))
+				}
+			}
+		case "index_expression":
+			operand, index := t.childByField(n, "operand"), t.childByField(n, "index")
+			if strings.HasPrefix(t.inferTernaryBranchGoType(operand), "[]") {
+				return fmt.Sprintf("%s(%s, %s)", t.gosxRef("ExprIndex"), t.emitGoExpr(operand), t.emitGoExpr(index))
+			}
+		}
+	}
 	if n.NamedChildCount() == 0 {
 		return t.text(n)
 	}
@@ -2608,4 +2659,43 @@ func stripGSXAttributeExpressionText(text string) string {
 		return text[1 : len(text)-1]
 	}
 	return text
+}
+
+// expressionConstant leaves compile-time Go arithmetic to the Go compiler.
+func (t *transpiler) expressionConstant(n *gotreesitter.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch t.nodeType(n) {
+	case "int_literal", "float_literal", "rune_literal", "interpreted_string_literal", "raw_string_literal", "true", "false":
+		return true
+	case "parenthesized_expression":
+		return n.NamedChildCount() == 1 && t.expressionConstant(n.NamedChild(0))
+	case "unary_expression":
+		return t.expressionConstant(t.childByField(n, "operand"))
+	case "binary_expression":
+		return t.expressionConstant(t.childByField(n, "left")) && t.expressionConstant(t.childByField(n, "right"))
+	}
+	return false
+}
+func scalarExpressionType(typ string) bool {
+	switch typ {
+	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64", "string", "bool", "byte", "rune":
+		return true
+	}
+	return false
+}
+
+func (t *transpiler) checkExpression(n *gotreesitter.Node, op string, operands ...*gotreesitter.Node) {
+	check := exprcheck.Operation{File: t.sourceFile, Span: exprcheck.Span{Start: int(n.StartByte()), End: int(n.EndByte())}, Operator: op}
+	for _, operand := range operands {
+		typ := t.inferTernaryBranchGoType(operand)
+		if strings.TrimSpace(t.text(operand)) == "nil" {
+			typ = "nil"
+		}
+		check.Operands = append(check.Operands, exprcheck.Operand{Type: typ, Literal: t.expressionConstant(operand)})
+	}
+	if diagnostic := exprcheck.Check(exprcheck.Transpile, check); diagnostic != nil {
+		t.errs = append(t.errs, diagnostic.Error())
+	}
 }

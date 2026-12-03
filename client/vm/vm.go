@@ -1622,25 +1622,7 @@ func (vm *VM) appendConditional(tree *ResolvedTree, out []int, source int, node 
 	return append(out, vm.resolveConditionalFallback(tree, source, node.Attrs)...)
 }
 
-func valueTruthy(value Value) bool {
-	if value.isList() {
-		return len(value.list()) > 0
-	}
-	if value.isMap() {
-		return len(value.dict()) > 0
-	}
-	switch value.Type {
-	case program.TypeBool:
-		return value.truth()
-	case program.TypeString:
-		text := value.text()
-		return text != "" && text != "0" && text != "false"
-	case program.TypeInt, program.TypeFloat:
-		return value.number() != 0
-	default:
-		return value.truth() || value.number() != 0 || value.text() != ""
-	}
-}
+func valueTruthy(value Value) bool { return value.Truth() }
 
 func valueEachEntries(value Value) []eachEntry {
 	if value.isList() {

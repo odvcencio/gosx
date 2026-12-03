@@ -128,6 +128,11 @@ func TestPublicSurfaceHasNoCodenames(t *testing.T) {
 			}
 			return nil
 		}
+		// Skip symlinks and other non-regular entries: WalkDir does not follow
+		// them, and a lane's node_modules link would otherwise be read as a file.
+		if !d.Type().IsRegular() {
+			return nil
+		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err

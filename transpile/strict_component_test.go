@@ -127,10 +127,10 @@ component Page() {
 	}
 }
 
-// TestTranspileStrictConcatAndCondEmitVerbatimGo covers the v0.42 extensions:
+// TestTranspileStrictConcatUsesKernelAndCondKeepsGo covers the v0.42 extensions:
 // a concat hole appears verbatim inside gosx.Attr/gosx.Expr, and a strict
 // <If cond={...}> emits gosx.If(cond, gosx.Fragment(children...)).
-func TestTranspileStrictConcatAndCondEmitVerbatimGo(t *testing.T) {
+func TestTranspileStrictConcatUsesKernelAndCondKeepsGo(t *testing.T) {
 	source := []byte(`package app
 
 type CardProps struct {
@@ -148,7 +148,7 @@ component Card(props: CardProps) {
 	}
 	for _, want := range []string{
 		`gosx.Attr("class", "tone-" + props.Tone)`,
-		`gosx.Expr("Rank " + props.Tone)`,
+		`gosx.Expr(gosx.ExprArithmetic("+", "Rank ", props.Tone))`,
 		`gosx.If(props.Ready, gosx.Fragment(gosx.Text("ready")))`,
 		`gosx.If(props.Ready == false, gosx.Fragment(gosx.Text("not ready")))`,
 	} {

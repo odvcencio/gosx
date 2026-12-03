@@ -18,9 +18,9 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 
 | Backend | Agrees | Diverges | Unsupported | Total |
 |---|---|---|---|---|
-| transpile | 65 | 0 | 16 | 81 |
-| route | 80 | 1 | 0 | 81 |
-| client-vm | 79 | 2 | 0 | 81 |
+| transpile | 69 | 0 | 17 | 86 |
+| route | 86 | 0 | 0 | 86 |
+| client-vm | 86 | 0 | 0 | 86 |
 
 ## numeric
 
@@ -51,11 +51,14 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 | `numeric_precision_min_div` | `props.A / props.B` | agrees: `-9223372036854775808` | agrees: `-9223372036854775808` | agrees: `-9223372036854775808` |
 | `equality_large_integers` | `props.A == props.B` | agrees: `false` | agrees: `false` | agrees: `false` |
 | `equality_number_nonnumeric_string` | `props.A == props.S` | unsupported | agrees: `false` | agrees: `false` |
-| `equality_number_exact_string` | `props.A == props.S` | unsupported | agrees: `true` | diverges: `false` |
-| `equality_fractional_float_string` | `props.F == props.S` | unsupported | agrees: `true` | diverges: `false` |
+| `equality_number_exact_string` | `props.A == props.S` | unsupported | agrees: `true` | agrees: `true` |
+| `equality_fractional_float_string` | `props.F == props.S` | unsupported | agrees: `true` | agrees: `true` |
 | `equality_bounded_hexadecimal_string` | `props.A == props.S` | unsupported | agrees: `false` | agrees: `false` |
 | `numeric_unary_neg_props` | `-props.A` | agrees: `-5` | agrees: `-5` | agrees: `-5` |
 | `numeric_negative_literal_div` | `-7 / 2` | agrees: `-3` | agrees: `-3` | agrees: `-3` |
+| `equality_reversed_exact_string` | `props.S == props.A` | unsupported | agrees: `true` | agrees: `true` |
+| `equality_fractional_integer_string` | `props.A == props.S` | unsupported | agrees: `false` | agrees: `false` |
+| `numeric_zero_divisor` | `props.A / props.B` | agrees: `0` | agrees: `0` | agrees: `0` |
 
 Notes:
 
@@ -88,14 +91,17 @@ Notes:
   - transpile unsupported: Go rejects equality between int and string
 - `equality_number_exact_string`: route accepts a fully parsed numeric string without losing integer precision
   - transpile unsupported: Go rejects equality between int64 and string
-  - client-vm diverges: the VM does not coerce strings in equality comparisons
 - `equality_fractional_float_string`: route converts a complete fractional numeric string at the float's precision
   - transpile unsupported: Go rejects equality between float64 and string
-  - client-vm diverges: the VM does not coerce strings in equality comparisons
 - `equality_bounded_hexadecimal_string`: route rejects hexadecimal exponents outside the request-data parsing limit
   - transpile unsupported: Go rejects equality between int and string
 - `numeric_unary_neg_props`: unary minus on a direct int prop read (not a nested sub-expression) agrees everywhere
 - `numeric_negative_literal_div`: Integer negation keeps its integer kind, so chained integer division truncates toward zero on every backend.
+- `equality_reversed_exact_string`: numeric string equality is symmetric
+  - transpile unsupported: generated Go requires compatible operand types
+- `equality_fractional_integer_string`: integer/string equality does not round a fractional string into an integer
+  - transpile unsupported: generated Go requires compatible operand types
+- `numeric_zero_divisor`: a runtime zero divisor returns zero in every evaluator
 
 ## string
 
@@ -173,7 +179,7 @@ Notes:
 |---|---|---|---|---|
 | `index_slice_inbounds` | `props.Items[1]` | agrees: `20` | agrees: `20` | agrees: `20` |
 | `index_map_present` | `props.M["k"]` | agrees: `42` | agrees: `42` | agrees: `42` |
-| `index_slice_out_of_range` | `props.Items[9]` | unsupported | diverges: `(empty)` | agrees: `0` |
+| `index_slice_out_of_range` | `props.Items[9]` | agrees: `0` | agrees: `0` | agrees: `0` |
 | `index_map_missing_key` | `props.M["missing"]` | agrees: `0` | agrees: `0` | agrees: `0` |
 | `index_bool_map_missing_key` | `props.M["missing"]` | agrees: `false` | agrees: `false` | agrees: `false` |
 | `index_bool_map_nil` | `props.M["missing"]` | agrees: `false` | agrees: `false` | agrees: `false` |
@@ -182,14 +188,14 @@ Notes:
 | `index_string_map_nil` | `props.M[props.Key]` | agrees: `(empty)` | agrees: `(empty)` | agrees: `(empty)` |
 | `index_bool_map_dynamic_present_false` | `props.M[props.Key]` | agrees: `false` | agrees: `false` | agrees: `false` |
 | `index_nested_struct_field` | `props.Nested.X` | agrees: `5` | agrees: `5` | agrees: `5` |
+| `index_slice_negative` | `props.Items[props.I]` | agrees: `0` | agrees: `0` | agrees: `0` |
+| `index_slice_wide` | `props.Items[props.I]` | agrees: `0` | agrees: `0` | agrees: `0` |
 
 Notes:
 
 - `index_slice_inbounds`: slice indexing in bounds
 - `index_map_present`: map indexing, present key
-- `index_slice_out_of_range`: out-of-range slice index: real Go panics at runtime (recovered by the harness — see caseCallLine); route fails soft to "", VM fails soft to the element type's zero value. Documented, not fixed: ir/lower.go's strict-renderer validator already refuses index expressions for exactly this reason ("out-of-range behavior differs from Go")
-  - transpile unsupported: real Go panics at runtime: "index out of range [9] with length 3"
-  - route diverges: route/fileeval.go's indexSequentialValue returns the zero any (nil) past the slice bound instead of erroring, which renders as empty text rather than a zero-valued element
+- `index_slice_out_of_range`: out-of-range slice indexing yields the element zero through the shared kernel on every supported backend
 - `index_map_missing_key`: missing integer map key returns the element type's zero value across the compiled Go, route, and VM backends. File routes preserve other element zero types; dynamically nil values render as empty text and compare equal to nil
 - `index_bool_map_missing_key`: a missing boolean map key has the Go zero value false
 - `index_bool_map_nil`: a nil boolean map also returns false for a missing key
@@ -198,6 +204,8 @@ Notes:
 - `index_string_map_nil`: a nil string map returns the empty string
 - `index_bool_map_dynamic_present_false`: a dynamic key preserves a present false map value
 - `index_nested_struct_field`: field access on a nested named-struct props field
+- `index_slice_negative`: a negative slice index returns the element zero
+- `index_slice_wide`: an index wider than the browser int width cannot wrap into a valid element
 
 ## bool-coercion
 

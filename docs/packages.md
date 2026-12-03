@@ -89,6 +89,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `field` | experimental | yes | Provides a 3D vector field type with trilinear sampling, standard operators (advection, curl, divergence, gradient, blur, resample), per-component scalar quantization with delta encoding, and hub streaming. |
 | `format` | stable | yes | Provides a canonical formatter for GoSX source files. |
 | `ir` | experimental | yes | Defines the intermediate representation for GoSX components. |
+| `ir/exprcheck` | experimental | yes | Defines target support for scalar expression operations. |
 | `ir/golower` | experimental | yes | Lowers Go function bodies in .gsx files to the island program. |
 | `render/boardgpu` | experimental | yes | Turns a Canvas2D board RenderBundle into GPU-drawable form: rect/line/sprite quads in the bundle's World* vertex streams (+ per-object RenderObjects in painter z-order) and the BoardFill Selena material on the flat fills. |
 | `render/bundle` | experimental | yes | GoSX's high-level renderer. |

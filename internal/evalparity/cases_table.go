@@ -235,9 +235,7 @@ var cases = []Case{
 		Expr: "props.A == props.S", PropsFields: "A int64\nS string",
 		PropsLiteral: `A: 9007199254740993, S: "9007199254740993"`,
 		PropsValue:   map[string]any{"A": int64(9007199254740993), "S": "9007199254740993"}, Want: "true",
-		Unsupported:    map[Backend]string{Transpile: "Go rejects equality between int64 and string"},
-		Diverges:       map[Backend]string{VM: "false"},
-		DivergesReason: map[Backend]string{VM: "the VM does not coerce strings in equality comparisons"},
+		Unsupported: map[Backend]string{Transpile: "Go rejects equality between int64 and string"},
 	},
 
 	{
@@ -246,9 +244,7 @@ var cases = []Case{
 		Expr: "props.F == props.S", PropsFields: "F float64\nS string",
 		PropsLiteral: `F: 19.99, S: "19.99"`,
 		PropsValue:   map[string]any{"F": 19.99, "S": "19.99"}, Want: "true",
-		Unsupported:    map[Backend]string{Transpile: "Go rejects equality between float64 and string"},
-		Diverges:       map[Backend]string{VM: "false"},
-		DivergesReason: map[Backend]string{VM: "the VM does not coerce strings in equality comparisons"},
+		Unsupported: map[Backend]string{Transpile: "Go rejects equality between float64 and string"},
 	},
 	{
 		ID: "equality_bounded_hexadecimal_string", Category: "numeric",
@@ -475,21 +471,12 @@ var cases = []Case{
 	{
 		ID:           "index_slice_out_of_range",
 		Category:     "indexing",
-		Note:         "out-of-range slice index: real Go panics at runtime (recovered by the harness — see caseCallLine); route fails soft to \"\", VM fails soft to the element type's zero value. Documented, not fixed: ir/lower.go's strict-renderer validator already refuses index expressions for exactly this reason (\"out-of-range behavior differs from Go\")",
+		Note:         "out-of-range slice indexing yields the element zero through the shared kernel on every supported backend",
 		Expr:         "props.Items[9]",
 		PropsFields:  "Items []int",
 		PropsLiteral: "Items: []int{10, 20, 30}",
 		PropsValue:   map[string]any{"Items": []int{10, 20, 30}},
 		Want:         "0",
-		Unsupported: map[Backend]string{
-			Transpile: "real Go panics at runtime: \"index out of range [9] with length 3\"",
-		},
-		Diverges: map[Backend]string{
-			Route: "",
-		},
-		DivergesReason: map[Backend]string{
-			Route: "route/fileeval.go's indexSequentialValue returns the zero any (nil) past the slice bound instead of erroring, which renders as empty text rather than a zero-valued element",
-		},
 	},
 	{
 		ID:           "index_map_missing_key",
@@ -813,4 +800,9 @@ var cases = []Case{
 		Expr:     "7.0 != 8.0",
 		Want:     "true",
 	},
+	Case{ID: "equality_reversed_exact_string", Category: "numeric", Note: "numeric string equality is symmetric", Expr: "props.S == props.A", PropsFields: "A int64\nS string", PropsLiteral: `A: 9007199254740993, S: "9007199254740993"`, PropsValue: map[string]any{"A": int64(9007199254740993), "S": "9007199254740993"}, Want: "true", Unsupported: map[Backend]string{Transpile: "generated Go requires compatible operand types"}},
+	Case{ID: "equality_fractional_integer_string", Category: "numeric", Note: "integer/string equality does not round a fractional string into an integer", Expr: "props.A == props.S", PropsFields: "A int64\nS string", PropsLiteral: `A: 1, S: "1.00000000000000001"`, PropsValue: map[string]any{"A": int64(1), "S": "1.00000000000000001"}, Want: "false", Unsupported: map[Backend]string{Transpile: "generated Go requires compatible operand types"}},
+	Case{ID: "index_slice_negative", Category: "indexing", Note: "a negative slice index returns the element zero", Expr: "props.Items[props.I]", PropsFields: "Items []int\nI int", PropsLiteral: "Items: []int{10,20}, I:-1", PropsValue: map[string]any{"Items": []int{10, 20}, "I": -1}, Want: "0"},
+	Case{ID: "index_slice_wide", Category: "indexing", Note: "an index wider than the browser int width cannot wrap into a valid element", Expr: "props.Items[props.I]", PropsFields: "Items []int\nI int64", PropsLiteral: "Items: []int{10,20}, I:4294967296", PropsValue: map[string]any{"Items": []int{10, 20}, "I": int64(4294967296)}, Want: "0"},
+	Case{ID: "numeric_zero_divisor", Category: "numeric", Note: "a runtime zero divisor returns zero in every evaluator", Expr: "props.A / props.B", PropsFields: "A int\nB int", PropsLiteral: "A:7,B:0", PropsValue: map[string]any{"A": 7, "B": 0}, Want: "0"},
 }
