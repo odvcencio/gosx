@@ -322,7 +322,7 @@ func TestFrameRunsBloomOnlyWhenPostEffectPresent(t *testing.T) {
 	// Mode 2 is Reinhard in the browser table that toneMapModeCode now follows.
 	// The lane used to carry 1 for Reinhard, because the Go table had no entry
 	// for "linear" or "none" and started its numbering at ACES.
-	if got := latestWriteBytes(d.queue, "bundle.present.tonemap.uniform"); string(got) != string(float32sToBytes([]float32{2, 1.2, 0, 0})) {
+	if got := latestWriteBytes(d.queue, "bundle.present.tonemap.uniform"); string(got) != string(float32sToBytes([]float32{1.25, 0.75, 0.25, 0, 2, 1.2, 0, 0, 0, 1, 1, 0})) {
 		t.Fatalf("unexpected tone-map uniform bytes: %v", got)
 	}
 	if got := latestWriteBytes(d.queue, "bundle.bloom.blurH.uniform"); string(got) != string(float32sToBytes([]float32{0.02, 0, 0, 0})) {

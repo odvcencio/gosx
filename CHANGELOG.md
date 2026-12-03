@@ -2,16 +2,24 @@
 
 ## Unreleased
 
+### Changed
+
+- Generate Scene3D tone-map composition and bloom extraction from shared Selena
+  post sources for browser and native rendering. Replace the shader drift guard
+  with byte-equality checks while preserving each renderer’s display contract.
+  Browser tone mapping presents the generated shader directly and caches steady
+  post uniforms. NVIDIA comparison records nine one-level channel differences
+  out of 3,780, all reproduced by the former shader without its rounding wrapper.
+- Framework chunks share the script loader in the earliest host bundle, preserving
+  CSP nonces, integrity, ordered loading, retries and error reports.
+- Page manifests and prerendered build routes list their Scene3D lazy chunks.
+  The wire gate counts manifest-only chunks against each route’s lazy budget.
+
 ## v0.62.0
 
 This release lands the v0.62 Scene3D stack (lazy WebGPU feature chunks, instanced-mesh TAA motion vectors, one shared cull shader for both renderers), replaces two internal codenames with descriptive names, and adds release gates for package tiers, consumer use and evidence. Read **Breaking** before upgrading: exported names changed, and `host-compat.js` must load before `bootstrap.js` on pages that load the runtime by hand.
 
 ### Changed
-
-- Framework chunks share the script loader in the earliest host bundle, preserving
-  CSP nonces, integrity, ordered loading, retries and error reports.
-- Page manifests and prerendered build routes list their Scene3D lazy chunks.
-  The wire gate counts manifest-only chunks against each route’s lazy budget.
 
 - Scene3D lazy chunk metadata and build sources now share one Go registry.
   The generated browser copy is checked by `cmd/buildbootstrap --check`;

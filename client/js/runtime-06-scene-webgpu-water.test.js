@@ -1475,16 +1475,20 @@ test("Scene3D postfx tonemap modes are honored by WebGL and WebGPU", () => {
   assert.match(webgl, /u_toneMapMode == 3[\s\S]*filmic\(color\)/);
   assert.match(webgl, /scenePostToneMapMode\(effect\.mode\)/);
 
-  assert.match(webgpu, /toneMapMode: f32/);
-  assert.match(webgpu, /mode == 2[\s\S]*reinhard\(color\)/);
-  assert.match(webgpu, /mode == 3[\s\S]*filmic\(color\)/);
+  assert.match(webgpu, /presentParams : vec4<f32>/);
+  const mapper = webgpu.match(/function sceneWebGPUToneMapMode[\s\S]*?\n}/);
+  assert.ok(mapper, "generated browser mode lookup is present");
+  const modeCode = new Function(mapper[0] + "; return sceneWebGPUToneMapMode;")();
+  for (const [name, code] of [["none",0], ["aces",1], [" ReInHaRd ",2], ["filmic",3], ["gt",5], ["unknown",1]]) {
+    assert.equal(modeCode(name), code, name);
+  }
   assert.match(webgpu, /sceneWebGPUToneMapMode\(effect\.mode\)/);
 });
 
 test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact sRGB encode and a one-code dither on both backends", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
   const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
-  for (const [source, mapper] of [[webgl, "scenePostToneMapMode"], [webgpu, "sceneWebGPUToneMapMode"]]) {
+  for (const [source, mapper] of [[webgl, "scenePostToneMapMode"]]) {
     assert.match(source, new RegExp(`function ${mapper}[\\s\\S]*?normalized === "gt"\\) return 5;`));
     assert.match(source, /float l0 = 0\.78 \* 0\.4 \/ a|let l0 = 0\.78 \* 0\.4 \/ a/, "P 1, middle from .22 for .4 of the range");
     assert.match(source, /pow\((?:max\(x, vec3f?\(0\.0\)\)|cx) \/ 0\.22, vec3f?\(1\.33\)\)/, "toe power 1.33");
@@ -1493,7 +1497,15 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
     assert.match(source, /- 0\.5\) \/ 255\.0/, "zero-mean dither of one code");
   }
   assert.match(webgl, /"u_toneContrast"\), sceneNumber\(effect\.contrast, 1\.0\)/);
-  assert.match(webgpu, /sceneWebGPUToneMapMode\(effect\.mode\), sceneNumber\(effect\.contrast, 1\.0\), 0\]/);
+  // The browser and native WGSL now come from this one authored curve.
+  const post = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "post", "compose-present.sel"), "utf8");
+  assert.match(post, /let l0 = 0\.78 \* 0\.4 \/ a/);
+  assert.match(post, /pow\(cx \/ 0\.22, splat3\(1\.33\)\)/);
+  assert.match(post, /1\.055 \* pow\(c, splat3\(1\.0 \/ 2\.4\)\) - 0\.055/);
+  assert.match(post, /let low = c \* 12\.92/);
+  assert.match(post, /encodeSRGB\(mapped\)/);
+  assert.match(post, /- 0\.5\) \/ 255\.0/);
+  assert.match(webgpu, /sceneWebGPUToneMapMode\(effect\.mode\), sceneNumber\(effect\.exposure, 1\.0\), sceneNumber\(effect\.contrast, 1\.0\), 0/);
   // Uchimura's curve (P 1, m .22, l .4, c 1.33, b 0) at contrast 1.1, the
   // values the shaders compute: continuous at both joins and below white.
   const gt = (x, a) => {

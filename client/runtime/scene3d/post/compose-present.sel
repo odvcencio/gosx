@@ -1,0 +1,75 @@
+// Both renderers compile this complete post pass. The browser's bloom chain
+// supplies an already composed input; native supplies the separate bloom image.
+// Display flags preserve the destination contract: native writes display-linear
+// RGB for FXAA; browser post passes encode sRGB and preserve the input alpha.
+material ComposePresent kind post {
+    param bloom : texture2d
+    param bloomParams : vec4       // threshold, intensity, scale, reserved
+    param presentParams : vec4     // mode, exposure, contrast, reserved
+    param displayParams : vec4     // encode sRGB, clamp negative input, force alpha one, reserved
+
+    surface(post) -> color {
+        let inputColor = sceneColor(post.uv)
+        // With bloom off the browser binds the scene itself as the bloom image
+        // at intensity 0. Select a zero sample instead of multiplying the scene
+        // by 0: an overflowed +Inf texel times 0 is NaN, which tone maps to
+        // black. Keep the multiply-add below unchanged so its rounding matches.
+        let glow = bloomParams.y != 0.0 ? sample(bloom, post.uv).rgb : splat3(0.0)
+        let exposed = (inputColor.rgb + glow * bloomParams.y) * presentParams.y
+        let color = displayParams.y > 0.0 ? max(exposed, splat3(0.0)) : exposed
+        let mode = int(presentParams.x)
+        let mapped = toneMap(color, mode, presentParams.z, displayParams.x)
+        let encoded = displayParams.x > 0.0 && mode != toneMapCode_filmic() ? encodeSRGB(mapped) : mapped
+        let px = floor(post.uv * sceneSize())
+        let dither = (fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0
+        let noise = displayParams.x > 0.0 && mode == toneMapCode_gt() ? dither : 0.0
+        let alpha = displayParams.z > 0.0 ? 1.0 : inputColor.a
+        return vec4f(encoded + splat3(noise), alpha)
+    }
+}
+
+// This table also generates the native and browser name-to-mode lookups.
+fn toneMapCode_linear() -> int { return 0i }
+fn toneMapCode_none() -> int { return toneMapCode_linear() }
+fn toneMapCode_aces() -> int { return 1i }
+fn toneMapCode_reinhard() -> int { return 2i }
+fn toneMapCode_filmic() -> int { return 3i }
+fn toneMapCode_gt() -> int { return 5i }
+
+fn toneMap(color: vec3, mode: int, contrast: float, encode: float) -> vec3 {
+    let y = max(splat3(0.0), color - splat3(0.004))
+    let filmic = clamp((y * (6.2 * y + splat3(0.5))) / (y * (6.2 * y + splat3(1.7)) + splat3(0.06)), splat3(0.0), splat3(1.0))
+    let aces = clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), splat3(0.0), splat3(1.0))
+    let gt = gtCurve(color, max(contrast, 0.01))
+    return mode == toneMapCode_linear() ? clamp(color, splat3(0.0), splat3(1.0)) :
+           mode == toneMapCode_reinhard() ? color / (color + splat3(1.0)) :
+           mode == toneMapCode_filmic() ? filmic :
+           mode == toneMapCode_gt() && encode > 0.0 ? gt : aces
+}
+
+fn encodeSRGB(radiance: vec3) -> vec3 {
+    let c = max(radiance, splat3(0.0))
+    // Per-channel selects preserve the piecewise transfer at its exact knee.
+    let high = 1.055 * pow(c, splat3(1.0 / 2.4)) - 0.055
+    let low = c * 12.92
+    return vec3f(c.r <= 0.0031308 ? low.r : high.r,
+                 c.g <= 0.0031308 ? low.g : high.g,
+                 c.b <= 0.0031308 ? low.b : high.b)
+}
+
+fn gtCurve(x: vec3, a: float) -> vec3 {
+    // Sanitize channels individually, as WGSL select(vec3(0), x, x == x).
+    let finite = vec3f(x.r == x.r ? x.r : 0.0, x.g == x.g ? x.g : 0.0, x.b == x.b ? x.b : 0.0)
+    let cx = clamp(finite, splat3(0.0), splat3(1024.0))
+    let l0 = 0.78 * 0.4 / a
+    let s0 = 0.22 + l0
+    let s1 = 0.22 + a * l0
+    let w0 = splat3(1.0) - smoothstep(splat3(0.0), splat3(0.22), cx)
+    let w2 = step(splat3(s0), cx)
+    let w1 = splat3(1.0) - w0 - w2
+    let toe = 0.22 * pow(cx / 0.22, splat3(1.33))
+    let shoulder = splat3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (cx - splat3(s0)))
+    return clamp(toe * w0 + (splat3(0.22) + a * (cx - splat3(0.22))) * w1 + shoulder * w2, splat3(0.0), splat3(1.0))
+}
+
+fn splat3(value: float) -> vec3 { return vec3f(value, value, value) }
