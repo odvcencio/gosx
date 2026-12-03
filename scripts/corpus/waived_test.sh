@@ -1,7 +1,7 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Self-test for waived.sh. Run: scripts/corpus/waived_test.sh
-set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set -u
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
 fails=0
 expect() { # want name consumer check log

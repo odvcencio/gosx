@@ -19,6 +19,8 @@ A maintainer runs this before each release, from a GoSX checkout:
 - `-R HOST` runs every check on a remote build host instead of the local machine (no local heavy lock needed; the host's slots cap the load). The runner copies the GoSX checkout into the consumer copy so the host can see it. Set `CORPUS_REMOTE_RUN` to a command that takes `--host HOST DIR COMMAND...` and runs the command there. Pick a host with enough disk for consumers that carry large art packs. A step may wait for a free slot first; `CORPUS_SLOT_WAIT` (default 30) minutes are added to each step timeout for that.
 - `-a` keeps the existing matrix for this GoSX sha and replaces only the `-c` consumers (use it to rerun one consumer).
 - `-c a,b` limits the consumers. `-k` keeps the consumer copies. `-B SEC` sets the run-time budget.
+- `-s games|libraries|all` selects a consumer set (default `games`, preserving
+  the existing six-consumer release gate). Combine it with `-c` to narrow a set.
 - Exit status is 1 when a check regressed (with `-b`) or failed (without it), except checks listed in `known.tsv` (known consumer-side breaks, with the reason). A row may name the failing tests in a fourth column (`package:TestName,...`, the package as `go test` prints it). Then only those tests may fail: another failing test, a build failure, a panic or a timeout still fails the run. A row without that column waives the whole check. `waived.sh` makes the decision; `waived_test.sh` is its self-test.
 
 ## What it does
@@ -48,7 +50,40 @@ Without `-R`, the runner holds `flock` on a lock file (`CORPUS_LOCK` sets its pa
 - `matrix.tsv`: consumer, check, status, baseline, seconds, first error, log path.
 - `matrix.md`: the matrix, the consumer commits and pinned GoSX versions, and the first error of every failing check.
 - `consumers.tsv`, `logs/`.
+- `consumed/<consumer>.txt`: sorted GoSX dependencies from successful native and
+  WASM resolution, including transitive dependencies. Failed resolves leave no list.
+- `gosx-commit`: the GoSX revision used for the run (`-dirty` marks local edits).
+
+Refresh the checked-in dependency snapshot after a complete release run:
+
+    scripts/corpus/consumed.sh "$CORPUS_ROOT/<gosx-sha>"
+
+This merges the lists into `scripts/corpus/consumed.tsv` (package, sorted
+comma-separated consumers, GoSX commit). Only consumers present in that output
+are included; a partial run is not a complete release snapshot. The initial
+snapshot uses scratch copies of local consumers and their manifest targets.
+`scripts/pkgmap` rejects linked `internal-use` packages unless
+`internal_use_exceptions.txt` records a reason. Transitive implementation
+dependencies remain internal-use with explicit exceptions; `client/browser`
+is a public experimental utility API for consumer-authored browser code.
 
 ## Changing the manifest
 
-Columns: name, url, ref, moddir, build, vet, test, test_timeout, wasm, public. Add a consumer by adding a row. Keep test packages to the ones that exercise GoSX.
+Columns: name, url, ref, moddir, build, vet, test, test_timeout, wasm, public,
+and optional set (`games` or `libraries`; omitted means `games`). `-` disables
+vet, test or WASM checks. Add a consumer by adding a row. Keep package patterns
+to the ones that exercise GoSX.
+
+The libraries set contains hyphae, kiln, sirena, gosx-studio and elio-adapter.
+These start with resolve and build only, so older pins can be assessed without
+changing the game release gate:
+
+    scripts/corpus/run.sh -g . -s libraries -b -R <host>
+
+Hyphae and kiln target the packages found importing GoSX in their local
+checkouts. GoSX imports span gosx-studio's root and UI packages, so it builds
+the whole module. Sirena currently requires GoSX but has no Go source import;
+its whole-module build checks that dependency graph without claiming linked
+GoSX code. Elio's adapter uses its nested `adapter/gosx` module and builds
+`./...`, including its integration packages.
+Origins come from each local checkout's `origin` remote.

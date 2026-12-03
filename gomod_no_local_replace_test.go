@@ -1,7 +1,9 @@
 package gosx_test
 
 import (
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,11 +26,11 @@ import (
 // Version replacements (`=> module v1.2.3`) are untouched by this test. Only
 // filesystem paths are rejected.
 func TestGoModHasNoLocalReplace(t *testing.T) {
-	for _, name := range []string{
-		"go.mod",
-		filepath.Join("cmd", "buildbootstrap", "go.mod"),
-		filepath.Join("netplay", "webrtc", "go.mod"),
-	} {
+	names, err := trackedGoMods(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -59,6 +61,60 @@ func TestGoModHasNoLocalReplace(t *testing.T) {
 					name, i+1, target)
 			}
 		}
+	}
+}
+
+func trackedGoMods(root string) ([]string, error) {
+	cmd := exec.Command("git", "ls-files", "-z", "--", "go.mod", "**/go.mod")
+	cmd.Dir = root
+	if out, err := cmd.Output(); err == nil && len(out) != 0 {
+		return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+	}
+	// Source archives have no Git metadata. Still check nested modules there.
+	return walkGoMods(root)
+}
+
+func walkGoMods(root string) ([]string, error) {
+	var names []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "testdata", "vendor", ".worktrees", ".canopy":
+				return fs.SkipDir
+			}
+		} else if d.Name() == "go.mod" {
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			names = append(names, rel)
+		}
+		return nil
+	})
+	return names, err
+}
+
+func TestGoModDiscoveryIncludesNestedModulesInSourceArchives(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"go.mod", "new/adapter/go.mod", "node_modules/fixture/go.mod", "testdata/fixture/go.mod", "vendor/fixture/go.mod"} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("module example.com/fixture\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names, err := walkGoMods(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{"go.mod", filepath.Join("new", "adapter", "go.mod")}, "\n")
+	if strings.Join(names, "\n") != want {
+		t.Fatalf("modules = %v, want %s", names, want)
 	}
 }
 

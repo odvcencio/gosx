@@ -1,0 +1,14 @@
+# Consumer-linked internal-use packages awaiting a public API decision.
+# Format: package<TAB>reason. Use the full m31labs.dev/gosx import path.
+# Public APIs belong in layers.txt; keep implementation packages internal-use.
+m31labs.dev/gosx/buildmanifest	Linked by island and server for runtime asset manifests; implementation API stays internal-use.
+m31labs.dev/gosx/client/jsutil	Linked by engine/wasm, netplay/client and game/audio for JS interop; consumers should use client/browser.
+m31labs.dev/gosx/client/runtime/host	Linked by island and server to embed and hash navigation assets; not a consumer authoring API.
+m31labs.dev/gosx/client/runtime/wasm	Linked by island to embed the prebuilt WASM runtime; not a consumer authoring API.
+m31labs.dev/gosx/client/vm	Linked by island for island program evaluation; consumers author islands through the public API.
+m31labs.dev/gosx/command	Linked by island, hydrate and server for runtime command dispatch; not a consumer authoring API.
+m31labs.dev/gosx/controller	Linked by island, hydrate and server for runtime controller dispatch; not a consumer authoring API.
+m31labs.dev/gosx/hydrate	Linked by island and server to emit hydration manifests; consumers use public island and server APIs.
+m31labs.dev/gosx/query	Linked by route/query for query-string binding; consumers use the public route API.
+m31labs.dev/gosx/ratelimit	Linked by room/server to enforce connection limits; consumers configure the public room API.
+m31labs.dev/gosx/transpile	Linked by cicada's compiler dependencies; transpilation internals are not a public authoring API.

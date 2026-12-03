@@ -291,7 +291,7 @@ func validateGoTestsTimeout(node *yaml.Node) error {
 	if !ok {
 		return fmt.Errorf("%s: missing field %q", label, "timeout-minutes")
 	}
-	return exactInt(timeout, label+".timeout-minutes", "20")
+	return exactInt(timeout, label+".timeout-minutes", "25")
 }
 
 func decode(source []byte) (*yaml.Node, error) {

@@ -1,0 +1,12 @@
+# Exported entry points present on origin/main e5bb5362e7 (v0.61.0).
+# Format: package.Symbol<TAB>entered-release<TAB>reason.
+# This is a record, with no automatic expiry (owner decision 2, 2026-12-03).
+# entered-release is the first containing root-module tag, not the ledger date.
+gameboy.Player	v0.57.16	Used by the docs example only; no corpus consumer runs the embedded player.
+field.New	v0.18.31	Fluid demo only; no corpus consumer links the field system.
+game/netsync.NewInterpolator	v0.60.0	Used by examples/rooms; no shipped consumer prediction path recorded.
+game/replay.NewRecorder	v0.60.0	End-to-end tests only; primalrage retains its own replay system.
+game/actions.NewTicks	v0.60.0	Game kit input path has no corpus consumer migration recorded.
+game/kitui.Styles	v0.60.0	Game kit menus have no corpus consumer migration recorded.
+game/teamai.Compile	v0.60.0	No corpus consumer of the team decision system recorded.
+game/teamai/arbiterrules.Load	v0.60.0	Nested Arbiter adapter has no corpus consumer recorded.
