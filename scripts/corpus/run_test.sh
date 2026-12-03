@@ -2,18 +2,27 @@
 # Exercise runner plumbing without fetching consumers or compiling games.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REAL_GIT=$(command -v git)
+export REAL_GIT
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT HUP INT TERM
 mkdir -p "$D/bin" "$D/gosx/internal/version"
 printf 'const Current = "v0.61.0"\n' >"$D/gosx/internal/version/version.go"
 printf 'module m31labs.dev/gosx\n' >"$D/gosx/go.mod"
+mkdir -p "$D/gosx/island/aot"
+printf 'package aot\n' >"$D/gosx/island/aot/profile.go"
+printf 'fixture artifact\n' >"$D/gosx/profile.secret"
+printf 'profile.secret\n' >"$D/gosx/.gitignore"
+"$REAL_GIT" -C "$D/gosx" init -q
+"$REAL_GIT" -C "$D/gosx" add .
 printf 'fixture\tunused\tmain\t.\t./...\t./...\t./...\t1m\t./client\tno\n' >"$D/manifest.tsv"
 cat >"$D/bin/git" <<'GIT'
 #!/bin/sh
-[ "$1" != -C ] || shift 2
+if [ "$1" = -C ]; then cd "$2"; shift 2; fi
 case "$1" in
-  rev-parse) echo abc123;;
-  checkout) printf 'module example.com/fixture\n' >go.mod; : >go.sum;;
+  rev-parse) if [ "$2" = --show-toplevel ]; then pwd -P; else echo abc123; fi;;
+  init|add|ls-files) "$REAL_GIT" "$@";;
+  checkout) printf 'profile.*\n' >.gitignore; printf 'module example.com/fixture\n' >go.mod; : >go.sum;;
 esac
 GIT
 cat >"$D/bin/go" <<'GO'
@@ -41,6 +50,9 @@ cd "$1"
 shift
 # Unprefixed runner diagnostics must never become consumed records.
 echo m31labs.dev/gosx/not-a-dependency
+# The consumer ignores profile.*, but transport must see tracked GoSX source.
+"$REAL_GIT" ls-files --error-unmatch _corpus-gosx/island/aot/profile.go >/dev/null || exit 1
+[ -z "$("$REAL_GIT" ls-files -- _corpus-gosx/profile.secret)" ] || exit 1
 exec "$@"
 REMOTE
 chmod +x "$D/bin/"*
@@ -55,4 +67,21 @@ for mode in local remote; do
   fi
   [ ! -f "$D/$mode/abc123/consumed/fixture.txt" ]
 done
-echo 'ok: local/remote dependency capture includes WASM and drops failed/stale lists'
+printf 'library\tunused\tmain\t.\t./adapter/gosx\t-\t-\t8m\t-\tno\tlibraries\n' >>"$D/manifest.tsv"
+for selection in default games libraries all; do
+  if [ "$selection" = default ]; then set --; else set -- -s "$selection"; fi
+  bash "$HERE/run.sh" -g "$D/gosx" -m "$D/manifest.tsv" -o "$D/$selection" "$@" >"$D/$selection.log" 2>&1
+  matrix="$D/$selection/abc123/matrix.tsv"
+  case "$selection" in
+    default|games) grep '^fixture' "$matrix" >/dev/null; ! grep '^library' "$matrix" >/dev/null;;
+    libraries) grep '^library' "$matrix" >/dev/null; ! grep '^fixture' "$matrix" >/dev/null;;
+    all) grep '^fixture' "$matrix" >/dev/null; grep '^library' "$matrix" >/dev/null;;
+  esac
+  if [ "$selection" = libraries ] || [ "$selection" = all ]; then
+    awk -F '\t' '$1=="library" && ($2=="vet" || $2=="test" || $2=="wasm") { if ($3!="N/A") exit 1; n++ } END { if (n!=3) exit 1 }' "$matrix"
+  fi
+done
+if bash "$HERE/run.sh" -s unknown >"$D/invalid.log" 2>&1; then
+  echo 'FAIL: invalid selection accepted' >&2; exit 1
+fi
+echo 'ok: dependency capture, failed/stale lists, and games/libraries/all selection'

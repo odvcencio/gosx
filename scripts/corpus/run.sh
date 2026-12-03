@@ -7,16 +7,17 @@ REPO="$(cd "$HERE/../.." && pwd)"
 MANIFEST="$HERE/manifest.tsv"
 ROOT="${CORPUS_ROOT:-${TMPDIR:-/tmp}/gosx-corpus}"
 LOCK="${CORPUS_LOCK:-${TMPDIR:-/tmp}/gosx-heavy.lock}"
-REMOTE=""; GOSX="$REPO"; GOSX_REF=""; ONLY=""; BASELINE=0; KEEP=0; APPEND=0
+REMOTE=""; GOSX="$REPO"; GOSX_REF=""; ONLY=""; BASELINE=0; KEEP=0; APPEND=0; SELECTION=games
 BUDGET="${CORPUS_BUDGET:-3600}"      # seconds of check run time; lock waits excluded
 STEP_TMO="${CORPUS_STEP_TIMEOUT:-10m}" # build, vet, resolve, wasm
 
 usage() {
   cat <<U
-usage: run.sh [-g GOSX_DIR] [-r GIT_REF] [-c name,name] [-o OUT_ROOT] [-b] [-k] [-B SECONDS] [-m MANIFEST]
+usage: run.sh [-g GOSX_DIR] [-r GIT_REF] [-c name,name] [-o OUT_ROOT] [-b] [-k] [-B SECONDS] [-m MANIFEST] [-s games|libraries|all]
   -g DIR   GoSX checkout to test (default: the repo holding this script)
   -r REF   instead export REF of that repo into a clean dir (e.g. origin/main)
   -c LIST  only these consumers (comma separated)
+  -s SET   games (default), libraries, or all
   -b       rerun each failed check against the consumer's own pinned GoSX ("baseline")
   -a       append: keep the existing matrix and replace only the -c consumers
   -k       keep the consumer copies under \$CORPUS_ROOT/work
@@ -25,12 +26,14 @@ usage: run.sh [-g GOSX_DIR] [-r GIT_REF] [-c name,name] [-o OUT_ROOT] [-b] [-k] 
 U
   exit 2
 }
-while getopts "g:r:c:o:bkaB:m:R:h" o; do
+while getopts "g:r:c:o:bkaB:m:R:s:h" o; do
   case $o in
     g) GOSX="$OPTARG";; r) GOSX_REF="$OPTARG";; c) ONLY="$OPTARG";; o) ROOT="$OPTARG";;
-    b) BASELINE=1;; a) APPEND=1;; k) KEEP=1;; B) BUDGET="$OPTARG";; R) REMOTE="$OPTARG";; m) MANIFEST="$OPTARG";; *) usage;;
+    b) BASELINE=1;; a) APPEND=1;; k) KEEP=1;; B) BUDGET="$OPTARG";; R) REMOTE="$OPTARG";; s) SELECTION="$OPTARG";; m) MANIFEST="$OPTARG";; *) usage;;
   esac
 done
+
+case "$SELECTION" in games|libraries|all) ;; *) usage;; esac
 
 [ -d "$(dirname "$LOCK")" ] || LOCK="$ROOT/.lock"  # hosted CI has no shared heavy lock
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -108,8 +111,11 @@ record() { # consumer check status baseline secs log
 ACTIVE=0 # seconds spent running checks; lock waits are not counted
 over_budget() { [ "$ACTIVE" -ge "$BUDGET" ]; }
 
-while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC; do
+while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC CONSUMER_SET; do
   case "$NAME" in ''|\#*) continue;; esac
+  CONSUMER_SET=${CONSUMER_SET:-games}
+  case "$CONSUMER_SET" in games|libraries) ;; *) echo "unknown consumer set for $NAME: $CONSUMER_SET" >&2; exit 2;; esac
+  if [ "$SELECTION" != all ] && [ "$SELECTION" != "$CONSUMER_SET" ]; then continue; fi
   if [ -n "$ONLY" ] && ! printf ',%s,' "$ONLY" | grep -q ",$NAME,"; then continue; fi
   rm -f "$OUT/consumed/$NAME.txt"
   echo "== $NAME" >&2
@@ -129,6 +135,18 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
   GOSXDIR="$GOSX"
   if [ -n "$REMOTE" ]; then # the host cannot see our paths: ship GoSX inside the copy
     mkdir -p "$WD/_corpus-gosx"; cp -a "$GOSX/." "$WD/_corpus-gosx/"; rm -rf "$WD/_corpus-gosx/.git"
+    # Remote transports discover changed files with git. A consumer's ignore
+    # rules (for example profile.*) must not hide copied GoSX source files.
+    # Use GoSX's own file list so ignored local artifacts are not force-added.
+    if [ "$(git -C "$GOSX" rev-parse --show-toplevel 2>/dev/null)" = "$GOSX" ]; then
+      git -C "$GOSX" ls-files -z --cached --others --exclude-standard |
+        while IFS= read -r -d '' path; do
+          [ -f "$GOSX/$path" ] || [ -L "$GOSX/$path" ] || continue
+          printf '_corpus-gosx/%s\0' "$path"
+        done | git -C "$WD" add -N -f --pathspec-from-file=- --pathspec-file-nul || exit 1
+    else # -r produces an archive containing only committed files.
+      git -C "$WD" add -N -f -- _corpus-gosx || exit 1
+    fi
     GOSXDIR="$(realpath --relative-to="$MD" "$WD/_corpus-gosx")"; case "$GOSXDIR" in ./*|../*) ;; *) GOSXDIR="./$GOSXDIR";; esac
   fi
   if ! ( cd "$MD" && set -e && prepare_replace && go mod edit -json | jq -e '[.Replace[]? | select(.Old.Path=="m31labs.dev/gosx")] | length == 1' >/dev/null ) >>"$OUT/logs/$NAME-fetch.log" 2>&1; then
@@ -145,8 +163,10 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
     CHECKS[0]+=" && env GOOS=js GOARCH=wasm go list -mod=mod -deps -f '{{.ImportPath}}' $WASM | awk '/^m31labs[.]dev\\/gosx(\\/|$)/ {print \"GOSX_CONSUMED \" \$0}'"
   fi
   CHECKS+=("build|$STEP_TMO||go build -mod=mod $BUILD")
-  CHECKS+=("vet|$STEP_TMO||go vet -mod=mod $VET")
-  CHECKS+=("test|$TTMO|CGO_ENABLED=0|go test -mod=mod -short -count=1 -timeout $TTMO $TEST")
+  if [ "$VET" = "-" ]; then CHECKS+=("vet|0||")
+  else CHECKS+=("vet|$STEP_TMO||go vet -mod=mod $VET"); fi
+  if [ "$TEST" = "-" ]; then CHECKS+=("test|0||")
+  else CHECKS+=("test|$TTMO|CGO_ENABLED=0|go test -mod=mod -short -count=1 -timeout $TTMO $TEST"); fi
   if [ "$WASM" = "-" ]; then CHECKS+=("wasm|0||")
   else CHECKS+=("wasm|$STEP_TMO|GOOS=js GOARCH=wasm|go build -mod=mod -o /dev/null $WASM"); fi
 

@@ -19,6 +19,8 @@ A maintainer runs this before each release, from a GoSX checkout:
 - `-R HOST` runs every check on a remote build host instead of the local machine (no local heavy lock needed; the host's slots cap the load). The runner copies the GoSX checkout into the consumer copy so the host can see it. Set `CORPUS_REMOTE_RUN` to a command that takes `--host HOST DIR COMMAND...` and runs the command there. Pick a host with enough disk for consumers that carry large art packs. A step may wait for a free slot first; `CORPUS_SLOT_WAIT` (default 30) minutes are added to each step timeout for that.
 - `-a` keeps the existing matrix for this GoSX sha and replaces only the `-c` consumers (use it to rerun one consumer).
 - `-c a,b` limits the consumers. `-k` keeps the consumer copies. `-B SEC` sets the run-time budget.
+- `-s games|libraries|all` selects a consumer set (default `games`, preserving
+  the existing six-consumer release gate). Combine it with `-c` to narrow a set.
 - Exit status is 1 when a check regressed (with `-b`) or failed (without it), except checks listed in `known.tsv` (known consumer-side breaks, with the reason). A row may name the failing tests in a fourth column (`package:TestName,...`, the package as `go test` prints it). Then only those tests may fail: another failing test, a build failure, a panic or a timeout still fails the run. A row without that column waives the whole check. `waived.sh` makes the decision; `waived_test.sh` is its self-test.
 
 ## What it does
@@ -67,4 +69,21 @@ is a public experimental utility API for consumer-authored browser code.
 
 ## Changing the manifest
 
-Columns: name, url, ref, moddir, build, vet, test, test_timeout, wasm, public. Add a consumer by adding a row. Keep test packages to the ones that exercise GoSX.
+Columns: name, url, ref, moddir, build, vet, test, test_timeout, wasm, public,
+and optional set (`games` or `libraries`; omitted means `games`). `-` disables
+vet, test or WASM checks. Add a consumer by adding a row. Keep package patterns
+to the ones that exercise GoSX.
+
+The libraries set contains hyphae, kiln, sirena, gosx-studio and elio-adapter.
+These start with resolve and build only, so older pins can be assessed without
+changing the game release gate:
+
+    scripts/corpus/run.sh -g . -s libraries -b -R <host>
+
+Hyphae and kiln target the packages found importing GoSX in their local
+checkouts. GoSX imports span gosx-studio's root and UI packages, so it builds
+the whole module. Sirena currently requires GoSX but has no Go source import;
+its whole-module build checks that dependency graph without claiming linked
+GoSX code. Elio's adapter currently belongs to the root module: its row uses
+moddir `.` and build pattern `./adapter/gosx` until it gets a nested module.
+Origins come from each local checkout's `origin` remote.
