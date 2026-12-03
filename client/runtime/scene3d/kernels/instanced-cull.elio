@@ -1,0 +1,39 @@
+// One invocation per live instance. Keep the host ABI at 112 uniform bytes,
+// 80 bytes per instance, and four indirect-draw words (count in word 1).
+struct CullUniforms {
+  planes: [6]vec4;
+  vertexCount: u32;
+  radius: f32;
+  instanceCount: u32;
+  _pad1: u32;
+}
+
+struct InstanceRecord {
+  model: mat4;
+  pickData: vec4u;
+}
+
+@group(0) @binding(0) uniform cull: CullUniforms;
+@group(0) @binding(1) storage read input: []InstanceRecord;
+@group(0) @binding(2) storage read_write output: []InstanceRecord;
+@group(0) @binding(3) storage read_write drawArgs: [4]atomic_u32;
+
+@workgroup(64) kernel main(gid: global_invocation_id) {
+  let i = gid.x;
+  // Capacity includes spare zero-filled records, which must never survive.
+  if i >= min(cull.instanceCount, arrayLength(&input)) { return; }
+  let record = input[i];
+  let m = record.model;
+  let center = m[3].xyz;
+  // The Frobenius bound is conservative under shear as well as scaling.
+  let scale = sqrt(dot(m[0].xyz, m[0].xyz) + dot(m[1].xyz, m[1].xyz) + dot(m[2].xyz, m[2].xyz));
+  var radius = cull.radius;
+  if scale > 0.0 { radius = radius * scale; }
+  for (var p: i32 = 0; p < 6; p = p + 1) {
+    let plane = cull.planes[p];
+    let d = dot(plane.xyz, center) + plane.w;
+    if d < -radius { return; }
+  }
+  let slot = atomicAdd(&drawArgs[1], 1u);
+  output[slot] = record;
+}

@@ -9,6 +9,7 @@ import (
 // webgpuRendererPath and webglRendererPath come from lights_test.go, and
 // readRenderer with them.
 const webgpuComputePath = "../../client/runtime/scene3d/compute.ts"
+const instancedCullKernelPath = "../../client/runtime/scene3d/kernels/instanced-cull.elio"
 
 // TestGPUCullRendererEvidence ties the gpu-cull Matrix cell to the shipped
 // renderer source, the way TestGPUPickingRendererEvidence does for picking. The
@@ -35,8 +36,10 @@ func TestGPUCullRendererEvidence(t *testing.T) {
 		needs(webgpuComputePath, compute,
 			"function createSceneInstancedCullSystem(",
 			"GPUBufferUsage.INDIRECT",
-			"atomicAdd(&drawArgs[1], 1u)",
 			"beginComputePass(",
+		).
+		needs(instancedCullKernelPath, readRenderer(t, instancedCullKernelPath),
+			"atomicAdd(&drawArgs[1], 1u)",
 		).
 		needs(webgpuRendererPath, renderer,
 			"pass.drawIndirect(cullSys.drawArgsBuf, 0)",
@@ -46,32 +49,13 @@ func TestGPUCullRendererEvidence(t *testing.T) {
 			"an INDIRECT argument buffer, and a draw that reads the compacted count")
 }
 
-// TestGPUCullScalesRadiusPerInstance pins the correctness property that makes
-// the gpu-cull cell honest rather than merely present.
-//
-// A cull that tests one constant radius against the frustum drops an instance
-// whose transform scales it up, so the instance disappears while it is plainly on
-// screen. The desktop renderer had the identical defect and fixed it in cullWGSL
-// (render/bundle/cull.go) and instanceCullRadius (render/bundle/primitive.go).
-// The browser kernel must carry the same Frobenius bound over all three
-// columns. Unlike max-column length, that bound remains conservative when the
-// instance matrix contains shear.
-//
-// Removing any of the three squared-column terms fails this test.
+// TestGPUCullScalesRadiusPerInstance locates the shared authored kernel and
+// the browser CPU oracle. The Elio interpreter tests execute scaling, shear,
+// zero scale and live-count cases; the GPU e2e checks the emitted shader.
 func TestGPUCullScalesRadiusPerInstance(t *testing.T) {
 	compute := readRenderer(t, webgpuComputePath)
-
-	for _, term := range []string{
-		"dot(m[0].xyz, m[0].xyz)",
-		"dot(m[1].xyz, m[1].xyz)",
-		"dot(m[2].xyz, m[2].xyz)",
-		"let scale = sqrt(",
-		"radius = radius * scale",
-		"if (d < -radius) { return; }",
-	} {
-		if !strings.Contains(compute, term) {
-			t.Errorf("the built-in cull kernel must contain %q; without the full conservative affine bound a scaled or sheared instance can vanish", term)
-		}
+	if !strings.Contains(compute, "SCENE_INSTANCED_CULL_BUILTIN_WGSL") {
+		t.Error("the browser cull system must use the generated shared kernel")
 	}
 
 	// The CPU oracle must exist too, so a test or a headless path can predict

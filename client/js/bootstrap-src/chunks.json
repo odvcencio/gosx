@@ -103,6 +103,7 @@
         "../runtime/scene3d/webgpu-soft-particles.ts",
         "../runtime/scene3d/webgpu-postfx.ts",
         "../runtime/scene3d/webgpu-crowd.ts",
+        "../runtime/scene3d/instanced-cull-kernel.ts",
         "../runtime/scene3d/compute.ts",
         "../runtime/scene3d/indirect-instancing.ts",
         "bootstrap-src/17-scene-input.ts",
@@ -521,6 +522,7 @@
       "name": "bootstrap-feature-scene3d-compute.js",
       "sources": [
         "bootstrap-src/26k-feature-scene3d-compute-prefix.ts",
+        "../runtime/scene3d/instanced-cull-kernel.ts",
         "../runtime/scene3d/compute.ts",
         "../runtime/scene3d/indirect-instancing.ts",
         "bootstrap-src/26k-feature-scene3d-compute-suffix.ts"

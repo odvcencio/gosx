@@ -121,6 +121,7 @@ func specs() []Spec {
 				"bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts"),
 			chunk("compute", "__gosx_scene3d_compute_api", "", "computeParticles, instancedMeshes or particleBursts", 0, 0, false,
 				"bootstrap-src/26k-feature-scene3d-compute-prefix.ts",
+				"../runtime/scene3d/instanced-cull-kernel.ts",
 				"../runtime/scene3d/compute.ts",
 				"../runtime/scene3d/indirect-instancing.ts",
 				"bootstrap-src/26k-feature-scene3d-compute-suffix.ts"),

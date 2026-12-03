@@ -471,6 +471,14 @@ jobs:
         with:
           node-version: '22.23.4'
 
+      - name: Set up Go for typed scene fixtures
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Warm typed scene fixture before parallel Node tests
+        run: GOWORK=off go run ./client/js/testdata/alpha-mask-typed-fixture > /dev/null
+
       - name: Install CPU rasterizer for TAA shader regression
         run: |
           sudo apt-get update
