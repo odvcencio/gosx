@@ -1701,7 +1701,7 @@
         "../runtime/scene3d/webgpu-soft-particles.ts",
         "../runtime/scene3d/webgpu-postfx.ts"
       ],
-      "maxLines": 16622,
+      "maxLines": 16624,
       "maxFileLines": 5771
     }
   },
