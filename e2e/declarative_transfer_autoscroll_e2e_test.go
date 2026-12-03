@@ -236,7 +236,7 @@ func transferAutoScrollFixtureHTML(mode string) string {
     </div>
   </div>
 </section>
-<script src="/navigation-runtime.min.js"></script>
+<script src="/navigation-runtime.min.js" data-gosx-navigation-transfer-url="/navigation-transfer.js"></script>
 <script src="/navigation-transfer.js"></script>`
 	}
 
@@ -264,6 +264,6 @@ func transferAutoScrollFixtureHTML(mode string) string {
       data-gosx-transfer-eligible-for="player-7" type="button">Quarterback</button>
   </div>
 </section>
-<script src="/navigation-runtime.min.js"></script>
+<script src="/navigation-runtime.min.js" data-gosx-navigation-transfer-url="/navigation-transfer.js"></script>
 <script src="/navigation-transfer.js"></script>`
 }
