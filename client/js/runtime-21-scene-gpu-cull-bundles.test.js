@@ -665,23 +665,17 @@ test("gpu-cull T2b2: the built-in kernel scales the radius per instance", async 
   const wgsl = harness.api.SCENE_INSTANCED_CULL_BUILTIN_WGSL;
   void device;
   assert.equal(typeof wgsl, "string");
-  assert.match(
-    wgsl,
-    /let scale = sqrt\(dot\(m\[0\]\.xyz, m\[0\]\.xyz\) \+ dot\(m\[1\]\.xyz, m\[1\]\.xyz\) \+ dot\(m\[2\]\.xyz, m\[2\]\.xyz\)\);/,
-    "the kernel must use the shear-safe Frobenius bound",
-  );
-  assert.match(wgsl, /if \(scale > 0\.0\) \{ radius = radius \* scale; \}/,
+  // Packing may rename locals; follow the result into the radius and guard.
+  const bound = /let (\w+) = sqrt\(dot\(m\[0\]\.xyz, m\[0\]\.xyz\) \+ dot\(m\[1\]\.xyz, m\[1\]\.xyz\) \+ dot\(m\[2\]\.xyz, m\[2\]\.xyz\)\);/.exec(wgsl);
+  assert.ok(bound, "the kernel must use the shear-safe Frobenius bound");
+  assert.match(wgsl, new RegExp(`if \\(${bound[1]} > 0\\.0\\) \\{ radius = radius \\* ${bound[1]}; \\}`),
     "the radius must be scaled, and a degenerate transform must keep the base radius");
   assert.match(wgsl, /if \(d < -radius\) \{ return; \}/,
     "the plane test must use the scaled radius");
-  // The input buffer's capacity runs past the live instance count and WebGPU
-  // zero-initializes a buffer, so a thread past the count would compact a
-  // zero-matrix record. It draws nothing, but it inflates the survivor count.
-  assert.match(
-    wgsl,
-    /if \(index >= min\(cull\.instanceCount, arrayLength\(&src\)\)\) \{ return; \}/,
-    "the thread guard must bound on the live instance count, not on the capacity",
-  );
+  const invocation = /let (\w+) = gid\.x;/.exec(wgsl);
+  assert.ok(invocation, "the guard must use this invocation's index");
+  assert.match(wgsl, new RegExp(`if \\(${invocation[1]} >= min\\(cull\\.instanceCount, arrayLength\\(&src\\)\\)\\) \\{ return; \\}`),
+    "the thread guard must bound on the live instance count, not on the capacity");
 });
 
 test("gpu-cull T2b2b: the uniform carries the live instance count", async () => {
