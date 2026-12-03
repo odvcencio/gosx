@@ -48,7 +48,7 @@ function loader(key) {
 test("water and crowd remove failed scripts and share bounded retries through timeout", async () => {
   for (const key of ["webgpu-water", "webgpu-crowd"]) {
     const h = loader(key);
-    const load = () => h.api.ensureMoonshotChunkLoaded(key);
+    const load = () => h.api.ensureLazyChunkLoaded(key);
     const promise = load();
     for (let i = 0; i < 3; ++i) {
       assert.equal(h.attached.size, 1);
@@ -66,7 +66,7 @@ test("water and crowd remove failed scripts and share bounded retries through ti
       }
     }
     await assert.rejects(promise, /failed to load/);
-    assert.equal(h.api.getMoonshotChunkTelemetry().entries[key].status, "failed");
+    assert.equal(h.api.getLazyChunkTelemetry().entries[key].status, "failed");
   }
 });
 
@@ -160,7 +160,7 @@ test("a failed renderer leaf wakes the mount once, exposes fallback, and keeps i
   assert.equal(h.renderer.getFrameProgress().waterDPRCap, 1);
   let wake = 0, requests = 0, reject;
   h.mount.addEventListener("gosx:scene3d:program-ready", () => wake++);
-  h.env.context.__gosx_scene3d_api.ensureMoonshotChunkLoaded = () => {
+  h.env.context.__gosx_scene3d_api.ensureLazyChunkLoaded = () => {
     requests++;
     return new Promise((_, fail) => { reject = fail; });
   };
@@ -198,7 +198,7 @@ test("an unavailable initial water leaf excludes WebGPU on a mount with a workin
   } } });
   for (let i = 0; i < 8; i++) { await flushAsyncWork(); raf.flush(i * 16); }
   const handle = await pending;
-  assert.equal(c.__gosx_scene3d_api.getMoonshotChunkTelemetry().entries["webgpu-water"].status, "missing-url");
+  assert.equal(c.__gosx_scene3d_api.getLazyChunkTelemetry().entries["webgpu-water"].status, "missing-url");
   assert.equal(gpuAttempts, 0);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "unsupported");
   handle.dispose();
@@ -208,7 +208,7 @@ test("crowd atlas settlement checks both renderer ownership and disposal before 
   const h = await createBoardWebGPUHarness({ fresh: true, rendererLeaves: [] });
   const c = h.env.context;
   let release, hosts = 0;
-  c.__gosx_scene3d_api.ensureMoonshotChunkLoaded = () => new Promise(resolve => { release = resolve; });
+  c.__gosx_scene3d_api.ensureLazyChunkLoaded = () => new Promise(resolve => { release = resolve; });
   assert.throws(() => h.renderer.prepareCrowdMotionShaders(), /shaders unavailable/);
   const api = { createSceneWebGPUCrowd() { hosts++; throw new Error("unexpected allocation"); } };
   let owned = true;

@@ -65,7 +65,7 @@
         });
         binding = sceneManagedLeafProfiles[name](form, mount, state, apply, options);
       } catch (error) {
-        reportMoonshotChunkIssue("control-forms-" + name, "", error);
+        reportLazyChunkIssue("control-forms-" + name, "", error);
       }
     }
     const unsubscribe = sceneOnChunkReady("control-forms", bind);

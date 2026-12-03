@@ -16,7 +16,7 @@ type StudioStaggerOrigin struct {
 	SignalID string `json:"signalId,omitempty"`
 }
 
-// StudioOriginSet is Lantern's out-of-band source metadata for a motion scope.
+// StudioOriginSet is Inspector's out-of-band source metadata for a motion scope.
 type StudioOriginSet struct {
 	Schema    int                     `json:"schema"`
 	ProgramID string                  `json:"programId"`

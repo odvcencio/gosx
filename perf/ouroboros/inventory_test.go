@@ -526,8 +526,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_clustered_lights_api", "__gosx_scene3d_environment_probes_api",
 		// The WASM loader's readiness timeout, which now also bounds the runtime's wait for the Scene3D chunk.
 		"__gosx_runtime_ready_timeout_ms",
-		// Dev-only interactive Scene3D Lantern inspector overlay global and two-way Studio writeback endpoint (server/devtools_lantern.js).
-		"__gosx_lantern", "__gosx_lantern_studio_endpoint",
+		// Dev-only interactive Scene3D dev inspector overlay global and two-way Studio writeback endpoint (server/devtools_inspector.js).
+		"__gosx_inspector", "__gosx_inspector_studio_endpoint",
 		// Opt-in Elio procedural material synthesis and GPU VFX particle/cloth simulation APIs in their lazy Scene3D chunks (client/runtime/scene3d/elio-synth.ts, elio-vfx.ts).
 		"__gosx_scene3d_elio_synth_api", "__gosx_scene3d_elio_vfx_api",
 		// Scene3D DOM-region overlay host API (client/runtime/scene3d/dom-regions.ts) and lazy model hydration API (client/runtime/scene3d/model-hydration.ts).

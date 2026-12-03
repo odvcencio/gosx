@@ -151,7 +151,7 @@ func checkBeachApproach(t *testing.T, path []scene.Vector3) {
 func TestBeachBeaconConstructionAndTerrain(t *testing.T) {
 	ground := beachgen.TerrainHeight(beaconX, beaconZ, beachgen.Seed)
 	heights := map[string]float64{"beacon-tower": beaconTower / 2, "beacon-band": beaconTower * .55,
-		"beacon-gallery": beaconTower + .1, "beacon-lantern": beaconTower + .8, "beacon-roof": beaconTower + 1.8,
+		"beacon-gallery": beaconTower + .1, "beacon-inspector": beaconTower + .8, "beacon-roof": beaconTower + 1.8,
 		"beacon-beam": beaconTower + .8, "beacon-beam-halo": beaconTower + .8}
 	for _, period := range beachgen.Periods {
 		t.Run(period, func(t *testing.T) {

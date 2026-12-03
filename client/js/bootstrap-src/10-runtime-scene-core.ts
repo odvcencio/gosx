@@ -3308,11 +3308,11 @@
     return typeof source[key] === "string" ? source[key] : "";
   }
 
-  const MOONSHOT_ENV_KEYS = "visBuffer,vsm,gi,pathTracer,taau,hairSSS,gpuBVH,elioVFX,elioSynth,floatingOrigin,worldStream,pipelineIDBCache,areaLights,wboit".split(",");
+  const LAZY_ENV_KEYS = "visBuffer,vsm,gi,pathTracer,taau,hairSSS,gpuBVH,elioVFX,elioSynth,floatingOrigin,worldStream,pipelineIDBCache,areaLights,wboit".split(",");
   function sceneStampEnvHash(env) {
     if (typeof hashEnvironmentContent !== "function") return;
     let h = hashEnvironmentContent(env);
-    for (let s = JSON.stringify(MOONSHOT_ENV_KEYS.map(k => env[k])), j = 0; j < s.length; j++) h = Math.imul(h ^ s.charCodeAt(j), 16777619) >>> 0;
+    for (let s = JSON.stringify(LAZY_ENV_KEYS.map(k => env[k])), j = 0; j < s.length; j++) h = Math.imul(h ^ s.charCodeAt(j), 16777619) >>> 0;
     env._envHash = h;
   }
 
@@ -3339,7 +3339,7 @@
       crowds: sceneEnvironmentCrowds(pick("crowds")), ...sceneNormalizeLifecycle(src, base), specified: false,
     };
     let hm = 0;
-    for (const k of MOONSHOT_ENV_KEYS) {
+    for (const k of LAZY_ENV_KEYS) {
       const v = pick(k);
       if (v !== undefined) { env[k] = v; if (v === true || (Array.isArray(v) ? v.length : v && v.enabled !== false)) hm = 1; }
     }

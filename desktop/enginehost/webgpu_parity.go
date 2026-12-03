@@ -32,10 +32,10 @@ const (
 type WebGPUParityProfile string
 
 const (
-	ParityProfileTier1        WebGPUParityProfile = "tier1"
-	ParityProfileVisBuffer    WebGPUParityProfile = "visbuffer"
-	ParityProfileVSM          WebGPUParityProfile = "vsm"
-	ParityProfileMoonshotFull WebGPUParityProfile = "moonshot-full"
+	ParityProfileTier1           WebGPUParityProfile = "tier1"
+	ParityProfileVisBuffer       WebGPUParityProfile = "visbuffer"
+	ParityProfileVSM             WebGPUParityProfile = "vsm"
+	ParityProfileAllLazyFeatures WebGPUParityProfile = "all-lazy-features"
 )
 
 // WebGPUAdapterLimits mirrors the WebGPU GPUSupportedLimits fields that
@@ -318,9 +318,9 @@ func DefaultDesktopCapabilities(goos string) (WebGPUDeviceCapabilities, error) {
 }
 
 // ValidateWebGPUParity validates reported adapter capabilities against spec
-// for the requested parity profile (defaulting to ParityProfileMoonshotFull).
+// for the requested parity profile (defaulting to ParityProfileAllLazyFeatures).
 func ValidateWebGPUParity(spec WebGPUParitySpec, caps WebGPUDeviceCapabilities, profile ...WebGPUParityProfile) WebGPUParityReport {
-	activeProfile := ParityProfileMoonshotFull
+	activeProfile := ParityProfileAllLazyFeatures
 	if len(profile) > 0 && profile[0] != "" {
 		activeProfile = profile[0]
 	}
@@ -443,7 +443,7 @@ func ValidateWebGPUParity(spec WebGPUParitySpec, caps WebGPUDeviceCapabilities, 
 		report.VisBufferMode = "visbuffer"
 	} else {
 		sev := "warn"
-		if activeProfile == ParityProfileVisBuffer || activeProfile == ParityProfileMoonshotFull {
+		if activeProfile == ParityProfileVisBuffer || activeProfile == ParityProfileAllLazyFeatures {
 			sev = "error"
 		}
 		reason := strings.Join(visReasons, ",")
@@ -471,7 +471,7 @@ func ValidateWebGPUParity(spec WebGPUParitySpec, caps WebGPUDeviceCapabilities, 
 		report.VSMSupported = true
 	} else {
 		sev := "warn"
-		if activeProfile == ParityProfileVSM || activeProfile == ParityProfileMoonshotFull {
+		if activeProfile == ParityProfileVSM || activeProfile == ParityProfileAllLazyFeatures {
 			sev = "error"
 		}
 		addFinding("vsm-unsupported", sev, "vsm", "Virtual Shadow Maps capability parity check failed", "vsm-ready", strings.Join(vsmMissing, ","))

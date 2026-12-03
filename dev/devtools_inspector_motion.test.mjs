@@ -1,0 +1,772 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {webcrypto} from "node:crypto";
+import vm from "node:vm";
+import {FakeDocument, FakeElement, FakeListenerTarget} from "../client/js/runtime-test-harness.js";
+
+const read = name => readFileSync(new URL(name,import.meta.url),"utf8");
+const core = read("../client/js/bootstrap-src/06-motion-core.ts");
+const transport = read("../client/runtime/motion/transport.ts"), track = read("../client/runtime/motion/track.ts");
+const studio = read("./devtools_inspector_motion.js"), inspector = read("../server/devtools_inspector.js");
+const controller = read("../client/js/bootstrap-controller-input.js");
+const copy = v => JSON.parse(JSON.stringify(v));
+const sha = "a".repeat(64), nextSHA = "b".repeat(64);
+const ok = (body, status=200, headers={}) => new Response(JSON.stringify(body),{status,headers});
+const frame = () => new Promise(resolve=>setImmediate(resolve));
+
+class Style {
+  priority = new Map();
+  getPropertyValue(n) {return this[n] || "";}
+  getPropertyPriority(n) {return this.priority.get(n) || "";}
+  setProperty(n,v,p="") {this[n]=String(v); this.priority.set(n,p);}
+  removeProperty(n) {delete this[n]; this.priority.delete(n);}
+}
+class Element extends FakeElement {
+  constructor(tag,doc) { super(tag,doc); this.style=new Style(); }
+  dispatchEvent(e) {e.target ||= this;return super.dispatchEvent(e);}
+  append(...items) { for (const el of items) this.appendChild(el); }
+  replaceChildren(...items) {this.innerHTML=""; this.append(...items);}
+  get classList() {return {toggle:(cls,on)=>{const s=new Set(this.className.split(" ")); if(on)s.add(cls);else s.delete(cls);this.className=[...s].join(" ");}};}
+  get className() {return this.getAttribute("class") || "";}
+  set className(v) {this.setAttribute("class",v);}
+  get isConnected() {return this.ownerDocument.documentElement.contains(this);}
+  get valueAsNumber() {return Number(this.value);}
+  setAttribute(name,value) {
+    super.setAttribute(name,value);
+    if (name === "style") for (const d of value.split(";")) {
+      const i=d.indexOf(":"); if(i<0) continue;
+      const prop=d.slice(0,i).trim().toLowerCase(), raw=d.slice(i+1).trim(), priority=/!\s*important$/i;
+      if (!priority.test(raw) && this.style.getPropertyPriority(prop)) continue;
+      this.style.setProperty(prop,raw.replace(priority,"").trimEnd(),priority.test(raw)?"important":"");
+    }
+  }
+}
+class Point { constructor(x=0,y=0,z=0,w=1) {Object.assign(this,{x,y,z,w});} }
+// Minimal column-major DOMMatrix fixture, including homogeneous coordinates.
+// Browser projection/view matrices below come directly from the renderer.
+class Matrix {
+  constructor(a) {
+    if (typeof a === "string") {
+      const m = a.match(/^matrix3d\((.*)\)$/);
+      assert.ok(m,"unexpected computed transform "+a); a=m[1].split(",").map(Number);
+    }
+    this.m=a || [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+  }
+  set m34(v) {this.m[11]=v;}
+  transformPoint(p) {
+    const v=[p.x,p.y,p.z,p.w];
+    return new Point(...[0,1,2,3].map(i=>v.reduce((sum,n,j)=>sum+n*this.m[j*4+i],0)));
+  }
+  multiply(other) {
+    return new Matrix(Array.from({length:16},(_,i)=>[0,1,2,3].reduce((v,k)=>v+this.m[k*4+i%4]*other.m[i-i%4+k],0)));
+  }
+  translate(x=0,y=0,z=0) {const t=new Matrix();t.m.splice(12,3,x,y,z);return this.multiply(t);}
+  inverse() {
+    const rows=[0,1,2,3].map(i=>[...this.m.filter((_,k)=>k%4===i),...[0,1,2,3].map(k=>Number(i===k))]);
+    for (let i=0;i<4;i++) {
+      const j=rows.findIndex((r,k)=>k>=i && Math.abs(r[i])>1e-12);
+      assert.notEqual(j,-1); [rows[i],rows[j]]=[rows[j],rows[i]];
+      rows[i]=rows[i].map(v=>v/rows[i][i]);
+      for (let k=0;k<4;k++) if(k!==i) rows[k]=rows[k].map((v,j)=>v-rows[k][i]*rows[i][j]);
+    }
+    return new Matrix(this.m.map((_,i)=>rows[i%4][4+(i>>2)]));
+  }
+}
+function fixture(opts={}) {
+  const document = new FakeDocument(), window = new FakeListenerTarget(), timers=new Set(), observers=[], requests=[];
+  document.createElement=tag=>new Element(tag,document);
+  document.head.append=(el)=>{
+    document.head.appendChild(el);
+    if(el.tagName==="SCRIPT" && opts.lazy){
+      requests.push({url:el.src});
+      queueMicrotask(()=>{run(transport);el.onload();});
+    }
+  };
+  document.body.append=(el)=>document.body.appendChild(el);
+  document.styleSheets=[];
+  document.currentScript={dataset:{gosxMotionProject:"test"}};
+  document.disableCanvas2D=true;
+  const store=opts.store || new Map();
+  const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+  const location=new URL("http://dev.test/");
+  const ctx=vm.createContext({window,document,console,performance,DOMMatrix:Matrix,DOMPoint:Point,
+    URL,URLSearchParams,setTimeout,clearTimeout,queueMicrotask,location,crypto:webcrypto,
+    setInterval:fn=>{timers.add(fn);return fn;},clearInterval:fn=>timers.delete(fn),
+    CustomEvent:class {constructor(type,{detail}){this.type=type;this.detail=detail;}},
+    MutationObserver:class {constructor(fn){this.fn=fn;observers.push(this);} observe(el,opts){this.el=el;this.opts=opts;} disconnect(){this.el=null;}},
+    CSS:{supports:()=>!!opts.compiled},
+    getComputedStyle:el=>({transform:el.matrix || "none",transformOrigin:"0px 0px 0px",perspective:"none",perspectiveOrigin:"0px 0px",...el.computed}),
+    fetch:async(url,init)=>{
+      requests.push({url:String(url),init});
+      if (!init && new URL(url).searchParams.get("field")==="pose") return ok({value:{Position:[0,0,0],Rotation:[0,0,0],Scale:[1,1,1]},revision:sha});
+      if (!init && new URL(url).searchParams.has("node")) return opts.literal ? ok({value:opts.literal,revision:sha}) : ok({},404);
+      if (!init) return ok(sites.filter(s=>s.file === new URL(url).searchParams.get("file")));
+      return r.respond(JSON.parse(init.body));
+    }});
+  Object.assign(window,{location,localStorage:storage,console:{info(){},error:console.error},__gosx:{host:{controllers:{}}},document,
+    requestAnimationFrame:fn=>setTimeout(()=>fn(performance.now()),1),cancelAnimationFrame:clearTimeout,
+    matchMedia:()=>({matches:!!opts.reduced,addEventListener(){}})});
+  const run=src=>vm.runInContext(src,ctx);
+  const program=opts.program || {version:1,id:"studio",transport:{durationMs:1000},signals:[
+    {id:"play",kind:"playhead"},{id:"gain",kind:"tween",from:0,to:1,duration:1},
+    {id:"scroll",kind:"scroll",source:{kind:"scroll",axis:"y"}},
+    {id:"keys",kind:"track",input:"play",arity:2,frames:[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]}],
+    bindings:[{signal:"gain",target:"style",selector:"#target",property:"opacity"},
+      {signal:"scroll",target:"cssVar",selector:"#target",property:"--progress"},
+      {signal:"keys",target:"sceneNode",selector:"#scene",node:"mesh",property:"position"}],
+    cssCompiled:opts.compiled?[1]:[]};
+  const root=document.createElement("section"), target=document.createElement("div"), mount=document.createElement("div");
+  const canvas=document.createElement("canvas"); canvas.getBoundingClientRect=()=>({left:100,top:50,width:400,height:200});
+  mount.append(canvas); mount.setAttribute("data-gosx-scene3d-backend","webgl");mount.id="scene";
+  target.id="target";root.append(target);if(!opts.domOnly && !opts.late) root.append(mount);document.body.append(root);
+  const origin={file:"a.go",line:5,column:1,sha256:sha,editable:true};
+  const origins={schema:1,programId:program.id,program:origin,signals:{}}, sites=[];
+  for (const [index,s] of program.signals.entries()) {
+    const file=opts.twoFiles && index===1 ? "b.go" : "a.go";
+    const o=origins.signals[s.id]={file,line:10+index,column:3,sha256:sha,editable:true};
+    const fields=Object.fromEntries(["from","to","duration","mass","stiffness","damping","velocity","min","max","frames"]
+      .filter(field=>s[field]!==undefined).map(field=>[field,copy(s[field])]));
+    sites.push({...o,signalId:s.id,fields:{...fields,axis:s.source?.axis,selector:s.source?.selector ?? "",ease:s.ease || {missing:true}}});
+  }
+  if(opts.stagger) {
+    origins.stagger=[{...origins.signals.keys,line:20,signalId:"keys",trackIds:[5,3,1]}];
+    sites.push({...origins.stagger[0],recipe:true,fields:{"stagger.delay":.25,"stagger.from":0,"stagger.fromIdx":{missing:true},"stagger.grid":{missing:true}},trackIndex:1});
+  }
+  opts.source?.(origins,sites);
+  root.setAttribute("data-gosx-motion-program",JSON.stringify(program));
+  root.setAttribute("data-gosx-motion-origins",JSON.stringify(origins));
+  if(opts.compiled) root.setAttribute("data-gosx-motion-scope","studio");
+  let clock={timeSeconds:.4,paused:false,pending:false}, writes=[];
+  mount.__gosxScene3DHandle={getAnimationClock:()=>clock,setAnimationClock:v=>{clock={paused:true,pending:false,...v};},
+    getCamera:()=>({kind:"perspective",fov:90,x:0,y:0,z:10,near:.1,far:100,rotationX:0,rotationY:0,rotationZ:0,...opts.camera})};
+  const obj={id:"mesh",sourceFile:"a.go",parentMatrix:[2,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],x:0,y:0,z:0};
+  mount.__gosxScene3DState={objects:new Map([["mesh",obj]])};
+  run(core);
+  const m=window.__gosx.motion;
+  m.attachScene(mount,{write:(_binding,v)=>{writes.push(copy(v));},invalidate(){}});
+  run(track);if(!opts.lazy) run(transport);
+  if(opts.extensionFirst) {run(studio);run(inspector);timers.forEach(fn=>fn());} else {run(inspector);run(studio);}
+  const api=window.__gosx_inspector.motion;
+  const notify=(el,change)=>observers.filter(o=>o.el===el).forEach(o=>o.fn([change]));
+  const event=(el,type,fields={})=>{const e={type,target:el,currentTarget:el,button:0,preventDefault(){this.prevented=true;},...fields};el.dispatchEvent(e);return e;};
+  const r={window,root,target,mount,canvas,document,api,run,ctx,m,obj,event,store,requests,writes,clock:()=>clock,
+    respond:body=>ok({ok:true,results:body.edits.map(e=>({file:e.file,field:e.field,ok:true}))},200,{"X-GoSX-Studio-Revisions":JSON.stringify(Object.fromEntries(body.edits.map(e=>[e.file,nextSHA])))}),
+    storageKey:()=>[...store.keys()].find(k=>JSON.parse(store.get(k)).identity===JSON.stringify([program.id,origin.file,origin.line,origin.column])),
+    draft:()=>JSON.parse(store.get(r.storageKey())),
+    async open(){
+      window.__gosx_inspector.open(); const panel=window.__gosx_inspector.state.panel;
+      notify(document.body,{type:"childList",target:document.body,addedNodes:[panel],removedNodes:[]});
+      await this.button("Motion"); await api.select(root); await frame();
+    },
+    body:()=>document.querySelector(".ln-motion-controls"),
+    async button(text){const b=document.querySelectorAll("button").find(b=>b.textContent===text);
+      assert.ok(b,"missing button "+text); event(b,"click");await frame();},
+    control(label){const l=this.body().querySelectorAll("label").find(l=>l.firstChild.textContent===label);
+      assert.ok(l,"missing control "+label+" in "+this.body().textContent);return l.children.at(-1);},
+    async change(label,value,type="change"){const el=this.control(label);el.value=String(value);event(el,type);await frame();},
+    async late(){root.append(mount);notify(root,{type:"childList",target:root,addedNodes:[mount],removedNodes:[]});await frame();},
+    close(){window.__gosx_inspector.close();document.dispatchEvent({type:"gosx:navigate"});api.dispose();m.disposePrograms(root);},
+    pick:async(el,x,y)=>{await r.button("Pick target");document.elementFromPoint=()=>el;event(document,"pointerdown",{target:el,clientX:x,clientY:y});await frame();}
+  };
+  return r;
+}
+async function waitFor(check) {
+  const limit=performance.now()+2000;
+  while (!check()) {if(performance.now()>limit) assert.fail("condition timed out");await new Promise(r=>setTimeout(r,2));}
+}
+
+for (const [name,opts] of Object.entries({standard:{},compiled:{compiled:true},late:{late:true},reduced:{reduced:true},DOM:{domOnly:true,extensionFirst:true}})) {
+  test("one pose, ownership and release · "+name,async t=>{
+    const r=fixture(opts); t.after(()=>r.close());
+    const old=r.m.transport(r.root).state(), clock=r.clock();
+    assert.equal(r.api.listPrograms()[0].root,r.root);
+    await r.open();
+    if(opts.late) await r.late();
+    await r.change("Signal","scroll");
+    await r.change("Source progress (0…1)",.4,"input");
+    const snapshots=[];
+    for(const ms of [0,750,250,750]){
+      await r.api.seek(ms);
+      if(ms===750)snapshots.push([Number(r.target.style.opacity),r.writes.at(-1),r.clock().timeSeconds]);
+    }
+    assert.deepEqual(snapshots[0],snapshots[1]);
+    assert.equal(snapshots[0][0],opts.reduced?1:.75);
+    if(!opts.domOnly) {assert.deepEqual(snapshots[0][1],opts.reduced?[2,1,0]:[1.5,.75,0]);assert.equal(snapshots[0][2],opts.reduced?0:.75);}
+    assert.equal(r.target.style["--progress"],"0.4");assert.equal(r.root.hasAttribute("data-gosx-motion-scope"),false);
+    assert.equal(r.api.listPrograms().length,1);
+    r.api.dispose();
+    assert.equal(r.root.hasAttribute("data-gosx-motion-scope"),!!opts.compiled);
+    assert.deepEqual(r.m.transport(r.root).state(),old);
+    assert.deepEqual(r.clock(),clock);
+  });
+}
+
+test("three persisted slots, keyboard batch, conflicts, retry and edits during save",async t=>{
+  const store=new Map();
+  let r=fixture({store});t.after(()=>r.close());
+  await r.open();await r.api.seek(750);
+  await r.change("Signal","gain");
+  for (const [i,s] of ["v1","v2","v3"].entries()) {
+    await r.api.useSlot(s);await r.change("End",i+2);await r.change("End",i+3);
+    assert.equal(r.draft().slots[s].edits[0].expected,1);
+  }
+  r.close(); r=fixture({store});await r.open();
+  const reads=r.requests.length;
+  for (const [i,s] of ["v1","v2","v3"].entries()) {
+    await r.api.useSlot(s);assert.equal(Number(r.target.style.opacity),.75*(i+3));
+    assert.equal(r.draft().playheadMs,750);
+  }
+  assert.equal(r.requests.length,reads);
+  const expected={file:"a.go",line:11,column:3,baseSha256:sha,motion:{programId:"studio",signalId:"gain"},field:"to",op:"set",expected:1,value:5};
+  const success=r.respond;
+  r.respond=()=>ok({ok:false,error:"changed"},409);
+  const key=r.event(r.document,"keydown",{key:"s",metaKey:true});
+  assert.ok(key.prevented);await waitFor(()=>r.requests.at(-1).init);await frame();
+  assert.deepEqual(JSON.parse(r.requests.at(-1).init.body).edits,[expected]);
+  r.respond=()=>{throw new Error("offline");};await assert.rejects(r.api.commit(),/offline/);
+  assert.deepEqual(r.draft().slots.v3.edits,[expected]);
+  let release;
+  r.respond=body=>new Promise(resolve=>release=()=>resolve(success(body)));
+  const save=r.api.commit();await waitFor(()=>release);
+  await r.change("Signal","gain");await r.change("End",8);release();await save;
+  assert.deepEqual(r.draft().slots.v3.edits,[{...expected,baseSha256:nextSHA,expected:5,value:8}]);
+  assert.deepEqual(r.draft().slots.v2.edits,[{...expected,baseSha256:nextSHA,expected:5,value:4}]);
+  r.respond=success; await r.api.commit();
+  assert.equal(r.draft().slots.v3.edits.length,0);
+  assert.equal(r.draft().slots.v1.edits.length,1);
+});
+test("partial rename acknowledgement clears only files on disk",async t=>{
+  const r=fixture({twoFiles:true});t.after(()=>r.close());await r.open();
+  await r.change("Signal","gain");await r.change("End",4);
+  await r.change("Signal","scroll");await r.change("Axis","x");
+  let lost;const success=r.respond;
+  r.respond=body=>{
+    if(!lost){lost=copy(body);throw Error("dropped partial response");}
+    assert.deepEqual(body,lost);
+    return ok({ok:false,error:"rename failed",results:[{ok:true,file:"a.go",field:"axis"}]},500,{"X-GoSX-Studio-Revisions":JSON.stringify({"a.go":nextSHA})});
+  };
+  await assert.rejects(r.api.commit(),/dropped partial response/);
+  await assert.rejects(r.api.commit(),/rename failed/);
+  assert.deepEqual(r.draft().slots.v1.edits.map(e=>e.file),["b.go"]);
+  r.respond=body=>{assert.notEqual(body.idempotencyKey,lost.idempotencyKey);return success(body);};
+  await r.api.commit();assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+test("spring replay at 240 Hz, retarget history, Bézier overshoot, recipe shifts and isolated scroll",async t=>{
+  const program={version:1,id:"studio",signals:[
+    {kind:"scroll",id:"input",source:{axis:"y"}},{kind:"spring",id:"spring",input:"input",from:0,mass:1,damping:6,stiffness:120,velocity:.1},
+    {kind:"playhead",id:"clock"},{kind:"track",input:"clock",id:"keys",frames:[{at:.25,value:0},{at:1.25,value:1}]},
+    {kind:"tween",id:"ease",from:0,to:1,duration:1}],bindings:[
+    {target:"cssVar",signal:"spring",selector:"#target",property:"--spring"},
+    {target:"cssVar",signal:"keys",selector:"#target",property:"--track"},
+    {target:"cssVar",signal:"ease",selector:"#target",property:"--ease"}]};
+  const r=fixture({program,stagger:true});t.after(()=>r.close());await r.open();
+  r.window.scrollTo=()=>assert.fail("Studio scrolled document");
+  await r.api.seek(250);await r.change("Source progress (0…1)",1,"input");
+  await r.api.seek(750);const v=Number(r.target.style["--spring"]);
+  let x=0,vel=.1;
+  for(let i=1;i<=180;i++){vel+=(120*((i>=60?1:0)-x)-6*vel)/240;x+=vel/240;}
+  assert.ok(Math.abs(x-v)<1e-12);
+  await r.api.seek(0);await r.api.seek(750);assert.equal(Number(r.target.style["--spring"]),v);
+  await r.change("Signal","ease");await r.change("Ease [x1, y1, x2, y2]","[-1,2,4,2]");
+  assert.deepEqual(r.draft().slots.v1.edits[0].value,{kind:4,args:[0,2,1,2]});
+  await r.api.seek(500);assert.ok(Number(r.target.style["--ease"])>1);
+  await r.change("Signal","keys");await r.change("Delay (s)",.5);
+  const e=r.draft().slots.v1.edits.at(-1);assert.equal(e.line,20);assert.equal(e.expected,.25);
+  await r.api.seek(750);assert.equal(Number(r.target.style["--track"]),.25);
+});
+
+function cameraMath() {
+  const math = read("../client/js/bootstrap-src/11-scene-math.ts");
+  const pbr = read("../client/js/bootstrap-src/16c-scene-shared-pbr.ts");
+  const core = read("../client/js/bootstrap-src/10-runtime-scene-core.ts");
+  const section=(s,a,b)=>s.slice(s.indexOf("  function "+a+"("),s.indexOf("  function "+b+"("));
+  return [
+    "const sceneRenderCamera = c=>c, sceneNumber=(n,d)=>Number.isFinite(n)?n:d;",
+    section(core,"sceneOrthographicBounds","sceneCameraEquivalent"),
+    section(pbr,"scenePBRViewMatrix","sceneSpotShadowLightSpaceMatrix"),
+    "const sceneRotatePoint = p=>p;", // Fixture cameras have identity orientation.
+    section(math,"sceneScreenToRay","sceneRayIntersectYPlane"),
+    "window.__gosx_scene3d_api={scenePBRViewMatrix,scenePBRProjectionMatrixForCamera};"
+  ].join("\n");
+}
+function sceneInput(r) {
+  r.run(cameraMath());
+  r.run(controller);
+  const requests=[],commands=[];
+  r.mount.addEventListener("gosx:scene3d:pick-request",e=>{
+    requests.push(copy(e.detail));
+    r.mount.dispatchEvent({type:"gosx:scene3d:input",detail:{kind:"ray",input:{requestId:"unrelated",hit:null}}});
+    r.window.__gosx.host.controllers.pickScene(r.mount,e.detail,r.canvas,()=>({}),()=>({camera:r.mount.__gosxScene3DHandle.getCamera()}),
+      pointer=>({pointer:{x:pointer.clientX-100,y:pointer.clientY-50},metrics:{width:400,height:200},target:{object:r.obj}}),r.run("sceneScreenToRay"));
+  });
+  r.window.__gosx.scene3d={dispatchCommands:async(handle,batch)=>{
+    assert.equal(handle,r.mount.__gosxScene3DHandle);commands.push(copy(batch));
+    if(r.rejectCommand){r.rejectCommand=false;return {applied:false};}
+    Object.assign(r.obj,batch[0].data);return {applied:true};
+  }};
+  return {requests,commands};
+}
+function handle(r,axis) {
+  const b=r.document.querySelector(".ln-motion-gizmo")?.querySelectorAll("button").find(b=>b.dataset.axis===axis);
+  assert.ok(b,"missing "+axis+" handle: "+r.document.querySelector(".ln-motion-status")?.textContent);
+  return b;
+}
+async function drag(r,h,dx,dy,end="pointerup"){
+  const x=parseFloat(h.style.left), y=parseFloat(h.style.top);
+  const send=(type,delta)=>r.event(h,type,{pointerId:7,clientX:x+dx*delta,clientY:y+dy*delta});
+  send("pointerdown",0);send("pointermove",.5);send("pointermove",1);
+  await new Promise(resolve=>setTimeout(resolve,8));
+  if(!end) return;
+  if(end==="Escape") r.event(r.document,"keydown",{key:"Escape"});
+  else send(end,1);
+  await new Promise(resolve=>setTimeout(resolve,8));
+}
+for (const kind of ["perspective","orthographic"]) {
+  test("ray pick, projected handles, local transform, key insertion and cancel · "+kind,async t=>{
+    const r=fixture({camera:{kind,zoom:1,left:-20,right:20,top:10,bottom:-10}});
+    const {requests,commands}=sceneInput(r);t.after(()=>r.close());await r.open();
+    await r.pick(r.canvas,300,150);
+    const h=handle(r,"x");
+    assert.equal(parseFloat(h.style.left),345);assert.equal(parseFloat(h.style.top),150);
+    await drag(r,h,20,0);
+    const node=r.draft().slots.v1.edits[0];
+    assert.equal(node.field,"Position");assert.deepEqual(node.expected,[0,0,0]);assert.equal(node.file,"a.go");
+    assert.ok(Math.abs(node.value[0]-1)<1e-7,"inverse 2× parent scale");
+    assert.ok(commands.every(b=>b.length===1 && b[0].kind===2 && b[0].objectId==="mesh"));
+    assert.ok(new Set(requests.map(req=>req.requestId)).size===requests.length);
+    await drag(r,h,10,0,"Escape");assert.ok(Math.abs(r.obj.x-1)<1e-7);
+    assert.deepEqual(r.draft().slots.v1.edits,[node]);
+    r.rejectCommand=true;
+    await drag(r,h,30,0);assert.deepEqual(r.draft().slots.v1.edits,[node]);
+    assert.ok(Math.abs(r.obj.x-1)<1e-7);
+    await r.change("Destination","Keyframe");await r.api.seek(750);
+    await drag(r,h,10,0);
+    const edit=r.draft().slots.v1.edits.at(-1);
+    assert.equal(edit.field,"frames");assert.equal(edit.op,"splice");assert.equal(edit.index,1);assert.equal(edit.deleteCount,0);
+    assert.equal(edit.value[0].at,.75);assert.equal(edit.value[0].value.length,3);
+    await r.api.seek(750);assert.deepEqual(r.writes.at(-1),edit.value[0].value);
+    await r.api.useSlot("v2");assert.equal(r.obj.x,0);
+  });
+}
+test("CSS matrices preserve transform functions and priority, cancel and unmapped preview",async t=>{
+  const r=fixture();t.after(()=>r.close());await r.open();
+  const el=r.target;
+  el.style.setProperty("transform","rotateZ(90deg) skewX(3deg)","important");
+  el.matrix="matrix3d(0,1,0,0,-1,0,0,0,0,0,1,0,0,0,0,1)";
+  el.width=el.offsetWidth=100;el.height=el.offsetHeight=40;
+  r.root.matrix="matrix3d(2,0,0,0,0,2,0,0,0,0,1,0,0,0,0,1)";
+  r.root.computed={perspective:"800px",perspectiveOrigin:"20px 40px"};
+  el.computed={transformOrigin:"50px 20px 0px"};
+  const original=el.style.transform;
+  await r.pick(el,30,30);
+  const h=handle(r,"x");await drag(r,h,0,20,"pointercancel");
+  assert.equal(el.style.transform,original);assert.equal(el.style.getPropertyPriority("transform"),"important");
+  assert.equal(r.draft().slots.v1.edits.length,0);
+  await drag(r,h,0,20);
+  assert.match(el.style.transform,/^rotateZ\(90deg\) skewX\(3deg\) translateX\(10(?:\.0+)?px\)$/);
+  assert.match(r.document.querySelector(".ln-motion-status").textContent,/Preview only/);
+  assert.equal(r.draft().slots.v1.edits.length,0);
+  r.api.dispose();assert.equal(el.style.transform,original);
+});
+test("storage exceptions preserve live editing and stale builds retain all slots",async t=>{
+  const store=new Map();
+  const r=fixture({store});t.after(()=>r.close());await r.open();await r.change("Signal","gain");await r.change("End",2);
+  const saved=r.draft();saved.base["a.go"]="c".repeat(64);store.set(r.storageKey(),JSON.stringify(saved));
+  const stale=fixture({store});t.after(()=>stale.close());await stale.open();
+  await assert.rejects(stale.api.commit(),/Stale/);
+  const broken=fixture();t.after(()=>broken.close());
+  Object.defineProperty(broken.window,"localStorage",{get(){throw new DOMException("Unavailable","SecurityError");}});
+  await broken.open();await broken.change("Signal","gain");await broken.change("End",2);await broken.api.seek(750);
+  assert.equal(Number(broken.target.style.opacity),1.5);
+});
+
+test("dev transport loads on demand, coalesces seeks and releases the remounted scope",async t=>{
+  const r=fixture({lazy:true,domOnly:true,program:{version:1,id:"studio",signals:[{kind:"tween",id:"gain",from:0,to:1,duration:1}],
+    bindings:[{signal:"gain",target:"style",selector:"#target",property:"opacity"}]}});
+  t.after(()=>r.close());
+  assert.equal(r.requests.length,0);await r.open();
+  assert.equal(r.requests.filter(x=>x.url.endsWith("/gosx/assets/runtime/bootstrap-feature-motion-transport.js")).length,1);
+  const m=r.m, old=m.createTransport;let seeks=0;
+  m.createTransport=opts=>{const tr=old(opts),seek=tr.seek;tr.seek=at=>{seeks++;seek(at);};return tr;};
+  r.api.dispose();await r.api.select(r.root);const before=seeks;
+  await Promise.all([r.api.seek(30),r.api.seek(500),r.api.seek(200)]);
+  assert.equal(seeks-before,1);assert.equal(Number(r.target.style.opacity),.2);
+  r.window.__gosx_inspector.close();r.document.dispatchEvent({type:"gosx:navigate"});
+  m.disposePrograms(r.root);assert.equal(r.api.listPrograms().length,0);
+  m.mountPrograms(r.root);assert.equal(r.api.listPrograms().length,1);
+});
+
+test("CSS variable rotate and nonuniform scale gestures stage scalar keys in input units",async t=>{
+  const program={version:1,id:"studio",signals:[{kind:"scroll",id:"progress",source:{axis:"y"}},
+    {kind:"track",id:"angle",input:"progress",frames:[{at:0,value:0},{at:1,value:0}]},
+    {kind:"track",id:"size",input:"progress",frames:[{at:0,value:1},{at:1,value:1}]}],
+    bindings:[{signal:"angle",selector:"#target",target:"cssVar",property:"--angle",unit:"deg"},
+      {signal:"size",selector:"#target",target:"cssVar",property:"--size"}]};
+  const r=fixture({program,domOnly:true});t.after(()=>r.close());
+  r.target.style.setProperty("transform","rotateZ(var(--angle)) scale3d(var(--size), 1, 2)","important");
+  r.target.width=r.target.offsetWidth=100;r.target.height=r.target.offsetHeight=100;
+  await r.open();await r.api.seek(750);await r.change("Source progress (0…1)",.3,"input");
+  await r.change("Gizmo","Rotation");await r.pick(r.target,0,0);
+  await drag(r,handle(r,"z"),-45,45);
+  let e=r.draft().slots.v1.edits[0];assert.equal(e.motion.signalId,"angle");
+  assert.equal(e.value[0].at,.3);assert.ok(Math.abs(e.value[0].value-90)<1e-6);
+  await r.change("Gizmo","Scale");await drag(r,handle(r,"x"),20,0);
+  e=r.draft().slots.v1.edits[1];assert.equal(e.motion.signalId,"size");assert.ok(e.value[0].value>1);
+  assert.equal(r.target.style.getPropertyPriority("transform"),"important");
+  assert.equal(r.target.style.transform,"rotateZ(var(--angle)) scale3d(var(--size), 1, 2)");
+});
+test("authored CSS literal uses original source text and preserves unrelated declarations",async t=>{
+  const literal="color: red; transform: rotateY(20deg) !important; margin: 2px";
+  const r=fixture({literal});t.after(()=>r.close());
+  r.target.setAttribute("data-gosx-source-file","page.gsx");r.target.setAttribute("style",literal);
+  await r.open();await r.pick(r.target,0,0);await drag(r,handle(r,"x"),10,0);
+  const [edit]=r.draft().slots.v1.edits;
+  assert.equal(edit.expected,literal);assert.equal(edit.field,"style");assert.equal(edit.baseSha256,sha);
+  assert.equal(edit.value,"color: red; transform: rotateY(20deg) translateX(10px) !important; margin: 2px");
+  await r.api.useSlot("v2");assert.equal(r.target.style.transform,"rotateY(20deg)");
+  await r.api.useSlot("v1");assert.equal(r.target.style.transform,"rotateY(20deg) translateX(10px)");
+});
+
+test("rotation keyframes stage unit quaternions and cancellation stages nothing",async t=>{
+  const program={version:1,id:"studio",transport:{durationMs:1000},signals:[{kind:"playhead",id:"clock"},
+    {kind:"track",id:"turn",arity:4,interp:3,input:"clock",frames:[{at:0,value:[0,0,0,1]},{at:1,value:[0,0,0,1]}]}],
+    bindings:[{signal:"turn",target:"sceneNode",node:"mesh",selector:"#scene",property:"rotation"}]};
+  const r=fixture({program});sceneInput(r);t.after(()=>r.close());await r.open();
+  await r.api.seek(1000);await r.change("Gizmo","Rotation");await r.change("Destination","Keyframe");
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"z"),-45,45,"pointercancel");
+  assert.equal(r.draft().slots.v1.edits.length,0);
+  await drag(r,handle(r,"z"),-45,45);
+  const [edit]=r.draft().slots.v1.edits;
+  assert.equal(edit.field,"frames[1].value");assert.equal(edit.value.length,4);assert.ok(Math.abs(Math.hypot(...edit.value)-1)<1e-12);
+  assert.ok(Math.abs(edit.value[2])>.5);
+});
+
+test("duplicate program IDs keep drafts at their authored declarations",async t=>{
+  let locations;
+  const r=fixture({source(_o,sites){
+    locations=sites;
+    sites.push(...sites.map(s=>({...s,line:s.line+100})));
+  }});t.after(()=>r.close());await r.open();
+  await r.change("Signal","gain");await r.change("End",4);
+  const first=r.draft();
+  const other=r.document.createElement("section");
+  other.setAttribute("data-gosx-motion-program",r.root.getAttribute("data-gosx-motion-program"));
+  const origins=JSON.parse(r.root.getAttribute("data-gosx-motion-origins"));
+  origins.program.line+=100;
+  for(const site of Object.values(origins.signals)) site.line+=100;
+  other.setAttribute("data-gosx-motion-origins",JSON.stringify(origins));
+  r.document.body.append(other);r.m.mountPrograms(other);t.after(()=>r.m.disposePrograms(other));
+  await r.api.select(other);await r.api.commit();
+  assert.equal(r.requests.filter(q=>q.init).length,0);
+  assert.equal(r.draft().slots.v1.edits[0].line,11);
+  const otherKey=[...r.store.keys()].find(k=>k!==r.storageKey());
+  assert.ok(otherKey);
+  // A copied storage record must also fail the identity check when loaded.
+  r.store.set(otherKey,JSON.stringify(first));
+  const restored=fixture({store:r.store,source(o,sites){
+    o.program.line+=100;
+    for(const site of [...Object.values(o.signals),...sites]) site.line+=100;
+  }});
+  t.after(()=>restored.close());await restored.open();await restored.api.commit();
+  assert.equal(restored.requests.filter(q=>q.init).length,0);
+  await restored.change("Signal","gain");await restored.change("End",7);
+  assert.equal(restored.draft().slots.v1.edits[0].line,111);
+  await r.api.select(r.root);
+  assert.equal(Number(r.control("End").value),4);
+  await r.api.useSlot("v2");await r.change("End",8);
+  const success=r.respond;
+  r.respond=body=>{
+    assert.equal(body.edits[0].line,11);
+    for(const site of locations) site.line+=2;
+    return success(body);
+  };
+  await r.api.commit();
+  const [remaining]=r.draft().slots.v1.edits;
+  assert.equal(remaining.line,13);assert.equal(remaining.expected,8);
+});
+
+for(const metadata of ["origins endpoint","embedded signal"]) test("SampleTrack rebases an insertion after an indexed save · "+metadata,async t=>{
+  const base=[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}];
+  const program={version:1,id:"studio",signals:[{kind:"playhead",id:"play"},
+    {id:"keys",kind:"track",input:"play",arity:2,frames:base.map(f=>({...f,ease:{kind:0}}))}],
+    bindings:[{signal:"keys",target:"sceneNode",selector:"#scene",node:"mesh",property:"position"}]};
+  let source;
+  const r=fixture({program,source(o,sites){
+    source=sites.find(s=>s.signalId==="keys");
+    const fields={frames:copy(base),"frames[0].at":{missing:true},"frames[0].ease":{missing:true}};
+    source.fields=metadata==="origins endpoint"?fields:{};
+    if(metadata==="embedded signal") o.signals.keys.fields=fields;
+  }});
+  t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.api.useSlot("v3");
+  await r.change("Key time (input units)",.1);
+  assert.deepEqual(r.draft().slots.v3.edits[0].expected,{missing:true});
+  await r.api.useSlot("v1");await r.change("Key value","[3,2,1]");
+  const success=r.respond;
+  let release;
+  r.respond=body=>new Promise(resolve=>release=()=>{
+    const [e]=body.edits;
+    assert.equal(e.field,"frames[0].value");assert.deepEqual(e.expected,base[0].value);
+    source.fields.frames=copy(base);source.fields.frames[0].value=e.value;
+    resolve(success(body));
+  });
+  const saving=r.api.commit();await waitFor(()=>release);
+  await r.api.seek(500);await r.change("Destination","Keyframe");
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  const [pending]=r.draft().slots.v1.edits;
+  assert.deepEqual(pending.expected,base);
+  const desired=copy(base);desired.splice(pending.index,pending.deleteCount,...pending.value);
+  assert.deepEqual(desired[0],{at:0,value:[3,2,1]});
+  assert.equal(desired[1].at,.5);assert.deepEqual(desired[2],base[1]);
+  release();await saving;
+  r.respond=body=>{
+    const [e]=body.edits;assert.deepEqual(e.expected,source.fields.frames);
+    assert.equal(e.baseSha256,nextSHA);
+    assert.equal(e.index,1);assert.equal(e.deleteCount,0);
+    source.fields.frames.splice(e.index,e.deleteCount,...e.value);
+    assert.deepEqual(source.fields.frames,desired);
+    return success(body);
+  };
+  await r.api.commit();assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+test("unmapped Track.Keys edits and insertions stay in the preview slot",async t=>{
+  const r=fixture({source(_o,sites){sites.find(s=>s.signalId==="keys").fields={frames:{missing:true}};}});
+  t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.change("Key value","[3,2,1]");
+  await r.api.seek(500);await r.change("Destination","Keyframe");await r.pick(r.canvas,300,150);
+  await drag(r,handle(r,"x"),20,0);await r.api.seek(500);
+  const inserted=r.writes.at(-1);
+  assert.equal(r.control("Key").children.length,3);await r.api.commit();
+  assert.equal(r.requests.filter(q=>q.init).length,0);
+  await r.api.useSlot("v2");assert.equal(r.control("Key").children.length,2);
+  await r.api.useSlot("v1");assert.deepEqual(r.writes.at(-1),inserted);
+});
+
+test("pending scene commands and disposal belong to the original handle",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const old=r.mount.__gosxScene3DHandle, replacement={...old};
+  const other={...r.obj,x:10};
+  const calls=[];let deliver;
+  r.window.__gosx.scene3d.dispatchCommands=async(target,batch)=>{
+    calls.push(target);
+    if(calls.length===1) await new Promise(resolve=>deliver=resolve);
+    Object.assign(target===old?r.obj:other,batch[0].data);return {applied:true};
+  };
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0,null);
+  await waitFor(()=>deliver);
+  r.mount.__gosxScene3DHandle=replacement;r.mount.__gosxScene3DState.objects.set("mesh",other);
+  const closed=r.api.dispose();deliver();await closed;
+  assert.deepEqual(calls,[old]);assert.equal(other.x,10);assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+test("scene slot replay and acknowledgement target the picked mount with a shared node ID",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);
+  const other=r.document.createElement("div"), canvas=r.document.createElement("canvas"), obj={...r.obj,x:10};
+  other.id="second";other.setAttribute("data-gosx-scene3d-backend","webgl");
+  canvas.getBoundingClientRect=r.canvas.getBoundingClientRect;other.append(canvas);r.root.append(other);
+  other.__gosxScene3DHandle={...r.mount.__gosxScene3DHandle};
+  other.__gosxScene3DState={objects:new Map([["mesh",obj]])};
+  other.addEventListener("gosx:scene3d:pick-request",e=>r.window.__gosx.host.controllers.pickScene(other,e.detail,canvas,
+    ()=>({}),()=>({camera:other.__gosxScene3DHandle.getCamera()}),
+    p=>({pointer:{x:p.clientX-100,y:p.clientY-50},metrics:{width:400,height:200},target:{object:obj}}),r.run("sceneScreenToRay")));
+  r.window.__gosx.scene3d.dispatchCommands=async(target,batch)=>{
+    assert.ok([r.mount.__gosxScene3DHandle,other.__gosxScene3DHandle].includes(target));
+    Object.assign(target===other.__gosxScene3DHandle?obj:r.obj,batch[0].data);
+    return {applied:true};
+  };
+  await r.open();await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),10,0);
+  const [first]=r.draft().slots.v1.edits;
+  await r.api.useSlot("v2");await r.pick(canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  const [second]=r.draft().slots.v2.edits;
+  assert.notEqual(first.mountId,second.mountId);
+  await r.api.useSlot("v1");assert.equal(r.obj.x,first.value[0]);assert.equal(obj.x,10);
+  await r.api.useSlot("v2");assert.equal(obj.x,second.value[0]);assert.equal(r.obj.x,0);
+  await r.api.commit();await r.api.useSlot("v3");
+  assert.equal(obj.x,second.value[0]);assert.equal(r.obj.x,0);
+  assert.deepEqual(r.draft().slots.v1.edits[0].expected,first.expected);
+});
+
+test("standalone spring targets and implicit timeline duration follow active edits",async t=>{
+  const program={version:1,id:"studio",signals:[{id:"s",kind:"spring",from:0,to:1},
+    {id:"t",kind:"tween",from:0,to:1,duration:1}],bindings:[
+    {signal:"s",target:"cssVar",selector:"#target",property:"--spring"},
+    {signal:"t",target:"style",selector:"#target",property:"opacity"}]};
+  const r=fixture({program});t.after(()=>r.close());await r.open();
+  await r.api.seek(750);const before=Number(r.target.style["--spring"]);assert.ok(before>0);
+  await r.change("Target",9);await r.api.seek(0);await r.api.seek(750);
+  assert.ok(Math.abs(Number(r.target.style["--spring"])-9*before)<1e-10);
+  await r.change("Signal","t");await r.change("Duration (s)",5);
+  await r.api.seek(4000);assert.equal(r.draft().playheadMs,4000);assert.equal(Number(r.target.style.opacity),.8);
+  await r.api.useSlot("v2");assert.equal(Number(r.control("Timeline").max),3000);assert.equal(r.draft().playheadMs,3000);
+  await r.api.seek(750);assert.equal(Number(r.target.style["--spring"]),before);
+});
+
+test("the last edited track key sets the implicit timeline range in its slot",async t=>{
+  const program={version:1,id:"studio",signals:[{kind:"playhead",id:"play"},
+    {kind:"track",id:"keys",input:"play",frames:[{at:0,value:0},{at:1,value:1}]}],
+    bindings:[{signal:"keys",target:"style",selector:"#target",property:"opacity"}]};
+  const r=fixture({program});t.after(()=>r.close());await r.open();
+  assert.equal(Number(r.control("Timeline").max),1000);
+  await r.change("Signal","keys");await r.change("Key",1);await r.change("Key time (input units)",5);
+  await r.api.seek(4000);assert.equal(Number(r.control("Timeline").max),5000);
+  assert.equal(Number(r.target.style.opacity),.8);
+  await r.api.useSlot("v2");assert.equal(r.draft().playheadMs,1000);
+});
+
+test("dispose restores case-sensitive compiled properties and cancels an active drag synchronously",async t=>{
+  const literal="transform: rotateY(20deg) !important";
+  const program={version:1,id:"studio",signals:[{id:"s",kind:"scroll",source:{axis:"y"}}],
+    bindings:[{signal:"s",target:"cssVar",selector:"#target",property:"--Mixed"}],cssCompiled:[0]};
+  const r=fixture({program,compiled:true,literal});t.after(()=>r.close());
+  r.target.setAttribute("data-gosx-source-file","page.gsx");r.target.setAttribute("style",literal);
+  r.target.style.setProperty("--Mixed","original","important");
+  await r.open();await r.change("Source progress (0…1)",.4,"input");await r.api.seek(50);
+  assert.equal(r.target.style["--Mixed"],"0.4");
+  await r.pick(r.target,0,0);const h=handle(r,"x");await drag(r,h,10,0);
+  await drag(r,h,20,0,null);assert.match(r.target.style.transform,/translateX\(20px\)/);
+  const closed=r.api.dispose();
+  for(const after of [false,true]){
+    if(after){await closed;await frame();}
+    assert.equal(r.target.style.transform,"rotateY(20deg)");
+    assert.equal(r.target.style.getPropertyPriority("transform"),"important");
+    assert.equal(r.target.style["--Mixed"],"original");
+    assert.equal(r.target.style.getPropertyPriority("--Mixed"),"important");
+  }
+});
+
+for(const [name,literal,winning] of [
+  ["last","color: red; transform: none; TRANSFORM : rotateY(20deg)  ; margin: 0","rotateY(20deg)"],
+  ["important","color: red; transform: rotateY(20deg) !IMPORTANT; transform: scale(2); margin: 0","rotateY(20deg)"],
+  ["last important","transform: scale(2) !important; transform: rotateY(20deg) !important; transform:none","rotateY(20deg)"],
+]) test("CSS save patches the "+name+" declaration and advances the slot baseline",async t=>{
+  const r=fixture({literal});t.after(()=>r.close());
+  r.target.setAttribute("data-gosx-source-file","page.gsx");r.target.setAttribute("style",literal);
+  await r.open();await r.pick(r.target,0,0);const h=handle(r,"x");
+  await drag(r,h,10,0);const committed=winning+" translateX(10px)";
+  assert.equal(r.draft().slots.v1.edits[0].value,literal.replace(winning,committed));
+  const success=r.respond;let release;r.respond=body=>new Promise(resolve=>release=()=>resolve(success(body)));
+  const saving=r.api.commit();await waitFor(()=>release);
+  await drag(r,h,20,0);const desired=committed+" translateX(20px)";
+  if(name==="important"){await r.api.dispose();await r.api.select(r.root);}
+  release();await saving;
+  assert.equal(r.target.style.transform,desired);
+  assert.equal(r.draft().slots.v1.edits[0].expected,literal.replace(winning,committed));
+  await r.api.useSlot("v2");assert.equal(r.target.style.transform,committed);
+  assert.equal(r.target.style.getPropertyPriority("transform"),name==="last"?"":"important");
+  await r.api.useSlot("v1");assert.equal(r.target.style.transform,desired);
+  await r.api.dispose();assert.equal(r.target.style.transform,committed);
+});
+
+test("lost save responses retry identical bytes and changed batches get fresh keys",async t=>{
+  const store=new Map(), keys=new Set();let r=fixture({store});await r.open();
+  await r.change("Signal","gain");await r.change("End",4);
+  const posted=()=>r.requests.filter(q=>q.init).at(-1).init.body;
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);
+  const initial=posted();const key=JSON.parse(initial).idempotencyKey;assert.ok(key);keys.add(key);
+  const program=JSON.parse(r.root.getAttribute("data-gosx-motion-program"));
+  program.signals.find(s=>s.id==="gain").to=4;
+  r.close();r=fixture({store,program,source(o){
+    for(const site of [o.program,...Object.values(o.signals)]) site.sha256=nextSHA;
+  }});t.after(()=>r.close());await r.open();
+  const success=r.respond;
+  r.respond=body=>{assert.equal(posted(),initial);return success(body);};
+  await r.api.commit();assert.deepEqual(r.draft().slots.v1.edits,[]);
+  r.respond=()=>{throw Error("offline");};
+  await r.change("Signal","gain");
+  for(const value of [5,6,5]){
+    await r.change("End",value);await assert.rejects(r.api.commit(),/offline/);
+    const next=JSON.parse(posted()).idempotencyKey;assert.ok(next && !keys.has(next));keys.add(next);
+    const retry=posted();await assert.rejects(r.api.commit(),/offline/);assert.equal(posted(),retry);
+  }
+});
+
+// The same entry point exercises native hit testing, DOMMatrix and pointer capture
+// when run by the repository's Chrome runner.
+if (process.env.GOSX_E2E_CHROME || process.env.GPU_CHROME_ENDPOINT) test("Chrome · pointer gestures on an offset scene and transformed DOM",async t=>{
+  const {chromium}=await import(process.env.GOSX_PLAYWRIGHT_CORE || "playwright-core");
+  const browser=process.env.GPU_CHROME_ENDPOINT ? await chromium.connectOverCDP(process.env.GPU_CHROME_ENDPOINT) :
+    await chromium.launch({executablePath:process.env.GOSX_E2E_CHROME,headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1200,height:800}});
+  const errors=[];page.on("pageerror",e=>errors.push(e.message));
+  const literal="--note: '; transform: scale(9)'; transform: rotateZ(90deg) /* keep */ ! important; transform: scale(2)";
+  let savedStyle;
+  await page.route("http://studio.test/**",route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname==="/gosx/dev/studio/origins"){
+      if(!url.searchParams.has("node")) return route.fulfill({json:[]});
+      return route.fulfill({json:{revision:sha,value:url.searchParams.get("field")==="style"?literal:{Position:[0,0,0]}}});
+    }
+    if(url.pathname==="/gosx/dev/studio"){
+      const {idempotencyKey,edits}=route.request().postDataJSON();
+      assert.ok(idempotencyKey);savedStyle=edits.find(e=>e.field==="style").value;
+      return route.fulfill({json:{ok:true,results:edits.map(e=>({ok:true,file:e.file,field:e.field}))},
+        headers:{"X-GoSX-Studio-Revisions":JSON.stringify({"a.go":nextSHA,"page.gsx":nextSHA})}});
+    }
+    return route.fulfill({contentType:"text/html",body:'<!doctype html><style>#root{margin:50px;width:520px} #scene canvas{width:400px;height:200px;background:#203245} #target{width:80px;height:40px;margin:60px;background:teal}</style><main id="root"><div id="scene" data-gosx-scene3d-backend="webgl"><canvas></canvas></div><div id="target" data-gosx-source-file="page.gsx" style="'+literal+'"></div></main>'});
+  });
+  await page.goto("http://studio.test/");
+  await page.evaluate(()=>{
+    document.querySelector("#root").setAttribute("data-gosx-motion-program",JSON.stringify({version:1,id:"studio",
+      signals:[{id:"play",kind:"playhead"},{id:"gain",kind:"tween",from:0,to:1,duration:1}],
+      bindings:[{target:"style",signal:"gain",selector:"#target",property:"opacity"}]}));
+    window.__gosx={host:{controllers:{}}};
+  });
+  for(const content of [core,transport,controller,cameraMath(),inspector,studio]) await page.addScriptTag({content});
+  await page.evaluate(()=>{
+    const mount=document.querySelector("#scene"), canvas=mount.querySelector("canvas");
+    const obj={id:"mesh",sourceFile:"a.go",x:0,y:0,z:0,parentMatrix:[2,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]};
+    let clock={timeSeconds:0,paused:false,pending:false};
+    mount.__gosxScene3DState={objects:new Map([["mesh",obj]])};
+    const camera={kind:"perspective",x:0,y:0,z:10,rotationX:0,rotationY:0,rotationZ:0,fov:90,near:.1,far:100};
+    mount.__gosxScene3DHandle={getCamera:()=>camera,getAnimationClock:()=>clock,setAnimationClock:c=>{clock={paused:true,pending:false,...c};}};
+    mount.addEventListener("gosx:scene3d:pick-request",e=>window.__gosx.host.controllers.pickScene(mount,e.detail,canvas,()=>({}),()=>({camera}),p=>{
+      const b=canvas.getBoundingClientRect();return {pointer:{x:p.clientX-b.left,y:p.clientY-b.top},metrics:b,target:{object:obj}};
+    },sceneScreenToRay));
+    window.__gosx.scene3d={dispatchCommands:async(_mount,batch)=>{
+      if(batch[0].kind!==2)throw Error("unexpected command");
+      Object.assign(obj,batch[0].data);return {applied:true};
+    }};
+    window.__gosx_inspector.open();
+  });
+  await page.getByRole("tab",{name:"Motion",exact:true}).click();
+  const seek=ms=>page.evaluate(ms=>window.__gosx_inspector.motion.seek(ms),ms);
+  const samples=[];
+  await page.getByRole("button",{name:"Pick target"}).waitFor();
+  for(const ms of [0,750,250,750]){
+    await seek(ms);
+    if(ms===750) samples.push(await page.locator("#target").evaluate(el=>[Number(el.style.opacity),document.querySelector("#scene").__gosxScene3DHandle.getAnimationClock().timeSeconds]));
+  }
+  assert.deepEqual(samples,[[.75,.75],[.75,.75]]);
+  async function pick(selector){
+    await page.getByRole("button",{name:"Pick target"}).click();
+    await page.locator(selector).click();
+  }
+  async function pointer(dx,dy,cancel){
+    const b=await page.getByRole("button",{name:"Position X",exact:true}).boundingBox();
+    assert.ok(b);const x=b.x+b.width/2,y=b.y+b.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+dx,y+dy,{steps:3});
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    if(cancel)await page.keyboard.press("Escape");
+    await page.mouse.up();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(r)));
+  }
+  await pick("#scene canvas");await pointer(20,0,false);
+  const position=()=>page.locator("#scene").evaluate(el=>el.__gosxScene3DState.objects.get("mesh").x);
+  assert.ok(Math.abs(await position()-1)<.01);
+  await pointer(20,0,true);assert.ok(Math.abs(await position()-1)<.01);
+  await pick("#target");await pointer(0,20,true);
+  assert.deepEqual(await page.locator("#target").evaluate(el=>[el.style.transform,el.style.getPropertyPriority("transform")]),["rotateZ(90deg)","important"]);
+  await pointer(0,20,false);
+  const dragged=await page.locator("#target").evaluate(el=>el.style.transform);
+  assert.match(dragged,/rotateZ\(90deg\).*translateX\(/);
+  await page.evaluate(()=>window.__gosx_inspector.motion.commit());
+  assert.equal(savedStyle.replace(/rotateZ\(90deg\) translateX\([^)]*\)/,"rotateZ(90deg)"),literal);
+  assert.equal(await page.evaluate(style=>{
+    const el=document.createElement("div");el.setAttribute("style",style);return el.style.transform;
+  },savedStyle),dragged);
+  await page.evaluate(()=>window.__gosx_inspector.motion.useSlot("v2"));
+  assert.deepEqual(await page.locator("#target").evaluate(el=>[el.style.transform,el.style.getPropertyPriority("transform")]),[dragged,"important"]);
+  assert.deepEqual(errors,[]);
+});
