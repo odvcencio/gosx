@@ -3,8 +3,8 @@ package route
 import (
 	"go/ast"
 	"go/token"
-	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/exprsem"
+	"m31labs.dev/gosx/internal/exprvalue"
 )
 
 // Ahead-of-time lowering of `.gsx` `{expr}` holes.

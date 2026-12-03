@@ -3,8 +3,8 @@ package gosx
 import (
 	"reflect"
 
-	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/exprsem"
+	"m31labs.dev/gosx/internal/exprvalue"
 )
 
 // expressionScalar is the set of scalar Go types whose arithmetic can be
