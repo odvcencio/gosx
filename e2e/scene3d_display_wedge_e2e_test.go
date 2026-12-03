@@ -315,7 +315,9 @@ func retainPostPixels(t *testing.T, name string, samples [][3]int) {
 func TestScene3DBloomPixels(t *testing.T) {
 	root := e2eRepoRoot(t)
 	width, height := len(displayWedgeLevels)*displayWedgeTile, len(displayWedgeColors)*displayWedgeTile
-	browser := newBrowserPage(t, e2eChromePath(t), map[string]any{"enable-unsafe-webgpu": true}, width+80, height+80,
+	browser := newBrowserPage(t, e2eChromePath(t), map[string]any{
+		"enable-unsafe-webgpu": true, "enable-unsafe-swiftshader": true, "use-webgpu-adapter": "swiftshader",
+	}, width+80, height+80,
 		`window.__gosx_scene3d_render_truth = true;`+displayWedgeWebGPUTarget, 2*time.Minute)
 	var baseline [][3]int
 	for _, intensity := range []float64{0, .5, 1} {
