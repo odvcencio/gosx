@@ -400,7 +400,7 @@ for (const effect of ["toneMapping", "colorGrade"]) test(`WebGPU canvas post pip
   await frames(h);
   const diagnostic = h.renderer.diagnostics();
   assert.equal(h.renderer.getFailureReason(), "");
-  assert.deepEqual(Array.from(diagnostic.disabledPipelinePasses), effect === "toneMapping" ? [] : ["directOutput"]);
+  assert.deepEqual(Array.from(diagnostic.disabledPipelinePasses), ["directOutput"]);
   assert.equal(h.mount.__gosxScene3DWebGPUStats.postEffects, 2);
   assert.equal(h.fake.state.renderPasses.at(-1).draws[0].pipeline.desc.label, "gosx-post-present");
   assert.ok(h.fake.state.renderPasses.some(pass => pass.draws.some(draw => draw.pipeline?.desc.label === "gosx-post-" + effect)));

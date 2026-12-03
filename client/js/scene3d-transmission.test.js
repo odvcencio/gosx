@@ -210,7 +210,7 @@ for (const backend of ["WebGL", "WebGPU"]) {
       shader = h.fake.state.renderPasses.flatMap(p => p.draws).find(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping").pipeline.desc.fragment.module.code;
       const output = h.fake.state.renderPasses.at(-1);
       assert.equal(output.descriptor.colorAttachments[0].view.__kind, "canvasTextureView");
-      assert.equal(output.draws[0].pipeline.desc.fragment.module.label, "post-present", "the sampler presents the shared tone-map output");
+      assert.equal(output.draws[0].pipeline.desc.fragment.module.label, "post-toneMapping", "the unchanged shared tone-map shader presents directly");
       const alpha = shader.match(/select\((\w+)\.a, 1\.0, \(u\.displayParams\.z > 0\.0\)\)/);
       assert.ok(alpha, "Selena selects input alpha unless opaque output is requested");
       const tonePass = h.fake.state.renderPasses.findLast(p => p.draws.some(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping"));

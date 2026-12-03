@@ -2,6 +2,7 @@
 // The unused scene-depth slots stay reserved by Selena's binding contract.
 function wgpuCreateBuiltinSelenaPost(host: any) {
   const layouts: any[] = [];
+  const uploads = new Map<string, { buffer: any; values: number[] }>();
   function layout(compose: boolean) {
     const index = compose ? 1 : 0;
     return layouts[index] || (layouts[index] = host.device.createBindGroupLayout({
@@ -16,15 +17,19 @@ function wgpuCreateBuiltinSelenaPost(host: any) {
       ],
     }));
   }
-  function run(encoder: any, name: string, src: string, data: number[], inV: any, outV: any) {
+  function run(encoder: any, name: string, src: string, data: number[], inV: any, outV: any, format?: string) {
     const compose = name === "toneMapping", bgl = layout(compose);
     const buf = host.getParamBuffer(name, data.length * 4);
-    host.device.queue.writeBuffer(buf, 0, new Float32Array(data));
+    const previous = uploads.get(name);
+    if (!previous || previous.buffer !== buf || data.some((value, i) => !Object.is(value, previous.values[i]))) {
+      host.device.queue.writeBuffer(buf, 0, new Float32Array(data));
+      uploads.set(name, { buffer: buf, values: data });
+    }
     const entries: any[] = [{ binding: 0, resource: inV }, { binding: 1, resource: host.sampler }, { binding: 4, resource: { buffer: buf } }];
     // Browser bloom is already composed. Bind a valid sampled input to
     // Selena's bloom slots with intensity zero; no dummy texture needed.
     if (compose) entries.push({ binding: 5, resource: inV }, { binding: 6, resource: host.sampler });
-    host.fullscreenPass(encoder, host.getPipeline(name, src, bgl), host.device.createBindGroup({ layout: bgl, entries }), outV, { vertexCount: 3 });
+    host.fullscreenPass(encoder, host.getPipeline(name, src, bgl, format), host.device.createBindGroup({ layout: bgl, entries }), outV, { vertexCount: 3 });
   }
   return { layout, run };
 }

@@ -1999,9 +1999,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     if (disabled || !last) return false;
     if (width !== canvasWidth || height !== canvasHeight) return false;
     if (format !== "rgba8unorm" && format !== "bgra8unorm" && format !== "rgba16float") return false;
-    // Shared Selena tone mapping writes the HDR intermediate unchanged; the
-    // present sampler supplies the same half-float rounding and filtering.
-    if (kind === SCENE_POST_COLOR_GRADE || kind === "smaa") return true; // SMAA's passes address whole pixels
+    if (kind === SCENE_POST_TONE_MAPPING || kind === SCENE_POST_COLOR_GRADE || kind === "smaa") return true; // SMAA's passes address whole pixels
     // Edge/UV-dependent effects require exactly representable pixel centres.
     return (kind === SCENE_POST_FXAA || kind === "taa" || kind === SCENE_POST_VIGNETTE) &&
       (width & (width - 1)) === 0 && (height & (height - 1)) === 0;
@@ -2020,10 +2018,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   function wgpuPostPipelineName(name: string, canvasVariant: boolean) { return canvasVariant && name !== "present" ? "canvas-" + name : name; }
 
   function wgpuWarmPostOutputs(name: string, source: string, layout: any, canvasVariant: boolean, presentation: string, target: string, getPipeline: any) {
-    if (wgpuIsBuiltinSelenaPost(name)) return;
     // Create both variants and the blit together so resize reuses ready paths.
     if (name !== "present") getPipeline("present", WGSL_POST_BLIT_FRAGMENT, layout);
-    if (["colorGrade", "fxaa", "vignette"].includes(name) && presentation !== target) {
+    if (["toneMapping", "colorGrade", "fxaa", "vignette"].includes(name) && presentation !== target) {
       getPipeline(name, source, layout, canvasVariant ? target : presentation);
     }
   }
@@ -2573,7 +2570,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
               if (volumetricsPost.apply(encoder, currentTexView, depthTexView, outputView, effect, camera, atmosphereContext, outputFormat)) currentTexView = outputView;
               break;
             case SCENE_POST_TONE_MAPPING:
-              builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, [0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], currentTexView, outputView);
+              builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, [0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], currentTexView, outputView, outputFormat);
               currentTexView = outputView;
               break;
             case SCENE_POST_BLOOM: {
