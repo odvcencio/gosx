@@ -280,7 +280,12 @@ func renderFileLayout(file string, ctx *RouteContext, content gosx.Node, page Fi
 	if ctx != nil && (ctx.layoutParentProps != nil || preloaded) {
 		clone := *ctx
 		clone.parentData = routeDataToMap(parentProps)
-		clone.Data = mergeRouteLoadData(parentProps, layoutOwn)
+		// Layouts without a loader historically read the rendered page's data.
+		// Only a layout with its own loader introduces an isolated data scope;
+		// strict component props still flow forward through entryProps below.
+		if module.Load != nil {
+			clone.Data = mergeRouteLoadData(parentProps, layoutOwn)
+		}
 		clone.entryProps = nil
 		layoutCtx = &clone
 	}

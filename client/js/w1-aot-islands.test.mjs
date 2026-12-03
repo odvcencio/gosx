@@ -288,12 +288,6 @@ test("compiled Counter AOT module is < 5 KiB brotli and streams via bootstrap wi
 
   const manifest = {
     version: 1,
-    runtime: {
-      path: "/gosx/core.wasm",
-      hash: "0000000000000000",
-      format: "wasm",
-      bridge: "go",
-    },
     islands: [
       {
         id: "counter-main",

@@ -8598,7 +8598,7 @@
 
     function bindMeshStream(buffer, location, size, data) {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, data instanceof Float32Array ? data : new Float32Array(data), gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(location);
       gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
     }
@@ -8654,10 +8654,10 @@
       var joints = vertices && vertices.joints;
       var weights = vertices && vertices.weights;
       if (skinAttrs.joints >= 0 && joints) {
-        bindMeshStream(jointsBuffer, skinAttrs.joints, 4, joints instanceof Float32Array ? joints : new Float32Array(joints));
+        bindMeshStream(jointsBuffer, skinAttrs.joints, 4, joints);
       }
       if (skinAttrs.weights >= 0 && weights) {
-        bindMeshStream(weightsBuffer, skinAttrs.weights, 4, weights instanceof Float32Array ? weights : new Float32Array(weights));
+        bindMeshStream(weightsBuffer, skinAttrs.weights, 4, weights);
       }
     }
 
@@ -9218,11 +9218,12 @@
       if (isSkinned && a.joints >= 0 && a.weights >= 0) {
         for (const [k, loc, buf] of [["joints", a.joints, jointsBuffer], ["weights", a.weights, weightsBuffer]] as const) {
           const d = directVertices ? scenePBRDirectAttribute(obj.vertices, k, count, 4) : null;
-          if (!bindScenePBRDirectAttribute(obj, k, loc, 4, d)) { const arr = obj.vertices[k]; bindMeshStream(buf, loc, 4, arr instanceof Float32Array ? arr : new Float32Array(arr)); }
+          if (!bindScenePBRDirectAttribute(obj, k, loc, 4, d)) { bindMeshStream(buf, loc, 4, obj.vertices[k]); }
         }
         return;
       }
-      if (a.joints < 0) return;
+      // The base shader omits skin attributes; undefined is not a GL location.
+      if (!(a.joints >= 0)) return;
       gl.disableVertexAttribArray(a.joints); gl.vertexAttrib4f(a.joints, 0, 0, 0, 0);
       if (a.weights >= 0) { gl.disableVertexAttribArray(a.weights); gl.vertexAttrib4f(a.weights, 0, 0, 0, 0); }
     }

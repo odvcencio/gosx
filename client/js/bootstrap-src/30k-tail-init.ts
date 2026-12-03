@@ -68,7 +68,7 @@
 
   function manifestNeedsRuntimeBridge(manifest) {
     return (manifest?.preview && gosxHost.relay?.isPreview?.())
-      || manifestHasEntries(manifest, "islands")
+      || (manifestHasEntries(manifest, "islands") && !gosxRuntime.loader.isAOTOnlyManifest(manifest))
       || manifestHasEntries(manifest, "computeIslands")
       || manifestHasEntries(manifest, "hubs")
       || Boolean(manifest && manifest.clientIdentity)
