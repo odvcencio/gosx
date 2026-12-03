@@ -20,3 +20,22 @@ func TestPrerenderRecordsPageLazyChunks(t *testing.T) {
 		t.Fatal("malformed manifest accepted")
 	}
 }
+
+func TestDropBuildOnlyManifestFieldsRemovesLazyChunks(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"middle", `{"a":1,"lazyChunks":{"x":"/gosx/x.js"},"b":2}`, `{"a":1,"b":2}`},
+		{"last", `{"a":1,"lazyChunks":{"x":"/gosx/x.js"}}`, `{"a":1}`},
+		{"first", `{"lazyChunks":{"x":"/gosx/x.js"},"b":2}`, `{"b":2}`},
+		{"only", `{"lazyChunks":{"x":"/gosx/x.js"}}`, `{}`},
+		{"absent", `{"a":1,"b":{"lazyChunks":3}}`, `{"a":1,"b":{"lazyChunks":3}}`},
+		{"not an object", `[1,2]`, `[1,2]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const open, close = `<p>x</p><script id="gosx-manifest" type="application/json">`, `</script><p>y</p>`
+			got := dropBuildOnlyManifestFields(open + tc.in + close)
+			if got != open+tc.want+close {
+				t.Fatalf("got %s, want %s", got, open+tc.want+close)
+			}
+		})
+	}
+}

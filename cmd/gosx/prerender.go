@@ -236,6 +236,8 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 		}
 		pageHTML = dropDormantRuntime(pageHTML, entry.Capabilities)
 		addExportRuntimeAssetRefs(assetRefs, pageHTML)
+		// Stage first: the lazy chunk URLs count as runtime asset references.
+		pageHTML = dropBuildOnlyManifestFields(pageHTML)
 		pageHTML, err = rewriteStaticExportHTMLWith(entry.Path, pageHTML, rewriteOpts)
 		if err != nil {
 			return exportManifest{}, fmt.Errorf("rewrite %s: %w", entry.Path, err)
@@ -743,6 +745,60 @@ func dropDormantRuntime(page string, caps routeCapabilities) string {
 		return page
 	}
 	return page[:start] + dropDormantRuntimeBundles(page[start:start+end]) + page[start+end:]
+}
+
+// dropBuildOnlyManifestFields removes manifest fields that only the build
+// reads. lazyChunks feeds build.json routeLazyChunks; the browser never reads
+// it, so shipping it would add bytes to every Scene3D page.
+func dropBuildOnlyManifestFields(page string) string {
+	const open = `<script id="gosx-manifest" type="application/json">`
+	i := strings.Index(page, open)
+	if i < 0 {
+		return page
+	}
+	start := i + len(open)
+	end := strings.Index(page[start:], "</script>")
+	if end < 0 {
+		return page
+	}
+	return page[:start] + dropManifestKey(page[start:start+end], "lazyChunks") + page[start+end:]
+}
+
+// dropManifestKey removes one top-level key and its value from a JSON object,
+// leaving every other byte as it was. It returns the input unchanged when the
+// key is absent or the text is not a JSON object.
+func dropManifestKey(manifestJSON, name string) string {
+	dec := json.NewDecoder(strings.NewReader(manifestJSON))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return manifestJSON
+	}
+	first := true
+	for dec.More() {
+		// Before the key: just after "{" for the first key, otherwise just after
+		// the previous value, so the span below includes the separating comma.
+		before := int(dec.InputOffset())
+		keyTok, err := dec.Token()
+		if err != nil {
+			return manifestJSON
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return manifestJSON
+		}
+		end := int(dec.InputOffset())
+		if key, _ := keyTok.(string); key == name {
+			if first {
+				rest := manifestJSON[end:]
+				trimmed := strings.TrimLeft(rest, " \t\r\n")
+				if strings.HasPrefix(trimmed, ",") {
+					end += len(rest) - len(trimmed) + 1
+				}
+			}
+			return manifestJSON[:before] + manifestJSON[end:]
+		}
+		first = false
+	}
+	return manifestJSON
 }
 
 func looksLikeExportURLValue(attrs []html.Attribute, value string) bool {

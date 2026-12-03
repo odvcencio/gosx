@@ -1333,7 +1333,13 @@ func (r *Renderer) clientManifest() *hydrate.Manifest {
 	}
 	manifest := *r.manifest
 	manifest.Features = r.explicitFeatures()
-	manifest.LazyChunks = r.scene3DLazyChunks()
+	// The browser never reads lazyChunks. `gosx build` runs the app with
+	// GOSX_STATIC_EXPORT=1, reads the field from each exported page into
+	// build.json routeLazyChunks for the wire gate, and then removes it from the
+	// page. Pages served at request time therefore do not carry it.
+	if os.Getenv("GOSX_STATIC_EXPORT") == "1" {
+		manifest.LazyChunks = r.scene3DLazyChunks()
+	}
 	manifest.Preview = r.clientRuntimePlan().Mode == "preview"
 	if len(r.manifest.Bundles) > 0 {
 		manifest.Bundles = make(map[string]hydrate.BundleRef, len(r.manifest.Bundles))

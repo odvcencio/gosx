@@ -11,6 +11,7 @@ import (
 )
 
 func TestSceneLazyManifestUsesContentGatesAndRegistry(t *testing.T) {
+	t.Setenv("GOSX_STATIC_EXPORT", "1")
 	r := NewRenderer("main")
 	r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface,
 		Props: json.RawMessage(`{"scene":{"computeParticles":[{"id":"p"}],"environment":{"terrain":{"enabled":true}}}}`)}, gosx.Text(""))
@@ -62,5 +63,25 @@ func TestNonScenePageHasNoSceneLazyManifest(t *testing.T) {
 	r := NewRenderer("main")
 	if chunks := r.clientManifest().LazyChunks; len(chunks) != 0 {
 		t.Fatal(chunks)
+	}
+}
+
+// Only `gosx build` reads lazyChunks, so a page served at request time must
+// not carry it: the browser never reads it.
+func TestSceneLazyManifestOmittedOutsideStaticExport(t *testing.T) {
+	t.Setenv("GOSX_STATIC_EXPORT", "")
+	r := NewRenderer("main")
+	r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface,
+		Props: json.RawMessage(`{"scene":{"computeParticles":[{"id":"p"}],"environment":{"terrain":{"enabled":true}}}}`)}, gosx.Text(""))
+	raw, err := r.ManifestJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest hydrate.Manifest
+	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.LazyChunks) != 0 {
+		t.Fatalf("request-time manifest carries build-only lazyChunks: %v", manifest.LazyChunks)
 	}
 }
