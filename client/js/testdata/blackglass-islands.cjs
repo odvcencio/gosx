@@ -3,7 +3,7 @@
 // teleport to certify a voyage. Browser QA separately checks the real controls.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=process.argv[2],context={window:{},atob};
-for(const name of ['vessel-navigation','vessel-physics','walk-surfaces'])vm.runInNewContext(fs.readFileSync(root+'/client/runtime/scene3d/'+name+'.ts','utf8'),context);
+vm.runInNewContext(fs.readFileSync(root+'/client/js/bootstrap-feature-scene3d-vessel.js','utf8'),context);
 vm.runInNewContext(fs.readFileSync(root+'/client/js/bootstrap-feature-scene3d-walk.js','utf8'),context);
 const {vessel,walk,ocean,finds,harborExit,places}=JSON.parse(fs.readFileSync(0,'utf8'));
 const physics=context.window.__gosx_scene3d_vessel_physics,nav=context.window.__gosx_scene3d_vessel_navigation,walker=context.window.__gosx_scene3d_walk_api;

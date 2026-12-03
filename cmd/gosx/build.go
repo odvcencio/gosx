@@ -288,12 +288,21 @@ func writeIslandManifestAssetsWithAOT(dir, islandDir string, dev bool, islandPro
 			if err != nil {
 				return nil, fmt.Errorf("write AOT island %s: %w", prog.Name, err)
 			}
+			serverBytes, err := program.EncodeBinary(prog.Program)
+			if err != nil {
+				return nil, fmt.Errorf("encode AOT server program %s: %w", prog.Name, err)
+			}
+			serverAsset, err := writeHashedWithOptions(islandDir, prog.Name+".ssr", ".gxi", serverBytes, hashedWriteOptions{})
+			if err != nil {
+				return nil, fmt.Errorf("write AOT server program %s: %w", prog.Name, err)
+			}
 			islands = append(islands, IslandAsset{
-				Name:        prog.Name,
-				Format:      "aot",
-				HashedAsset: asset,
-				SourceFile:  sourceFile,
-				SourceHash:  prog.SourceHash,
+				Name:          prog.Name,
+				ServerProgram: &serverAsset,
+				Format:        "aot",
+				HashedAsset:   asset,
+				SourceFile:    sourceFile,
+				SourceHash:    prog.SourceHash,
 			})
 			fmt.Printf("    %s → %s (%d bytes, %d bytes br, AOT)\n", prog.Name, asset.File, asset.Size, asset.BrotliSize)
 			continue

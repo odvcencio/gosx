@@ -277,7 +277,7 @@ window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('atlas
 				t.Errorf("blank plate %d drew: %.2f of its pixels are lit", i, plate.lit)
 			}
 		} else if plate.fill < 0.5 || plate.text < 0.03 {
-			t.Errorf("plate %d: fill %.2f, text %.2f", i, plate.fill, plate.text)
+			t.Errorf("plate %d: fill %.2f, text %.2f, lit %.2f, mean RGB %v", i, plate.fill, plate.text, plate.lit, plate.mean)
 		}
 	}
 	// Identify each jersey's number: compare the glyph alpha recovered from
@@ -410,7 +410,10 @@ func textAtlasMatchDistance(n textAtlasNumber, ref []float64) float64 {
 	return best
 }
 
-type textAtlasPlate struct{ fill, text, lit float64 }
+type textAtlasPlate struct {
+	fill, text, lit float64
+	mean            [3]float64
+}
 
 type textAtlasReport struct {
 	shirt, ink []float64
@@ -488,9 +491,13 @@ func inspectTextAtlasShot(img image.Image) textAtlasReport {
 		// the jersey center, which is 0.65 units below the jersey's top.
 		px0, py0, px1, py1 := box(0.1/1.8, (0.65+0.925)/1.3, 1.7/1.8, (0.65+1.175)/1.3)
 		var fill, dark, lit, plateArea int
+		var rgb [3]float64
 		for y := py0; y < min(py1, img.Bounds().Max.Y); y++ {
 			for x := px0; x < px1; x++ {
 				p := pixel8(img, x, y)
+				for c := range rgb {
+					rgb[c] += float64(p[c])
+				}
 				plateArea++
 				// Bright yellow is fill; anything darker inside the
 				// plate is text or its anti-aliased edge.
@@ -505,7 +512,10 @@ func inspectTextAtlasShot(img image.Image) textAtlasReport {
 			}
 		}
 		plateN := float64(max(plateArea, 1))
-		r.plates[i] = textAtlasPlate{fill: float64(fill) / plateN, text: float64(dark) / plateN, lit: float64(lit) / plateN}
+		for c := range rgb {
+			rgb[c] /= plateN
+		}
+		r.plates[i] = textAtlasPlate{mean: rgb, fill: float64(fill) / plateN, text: float64(dark) / plateN, lit: float64(lit) / plateN}
 	}
 	return r
 }

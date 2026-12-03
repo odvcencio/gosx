@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 )
 
 // TestDeclarativeTransferAutoScrollTouchWithSmoothScroll exercises both
@@ -39,6 +40,15 @@ func TestDeclarativeTransferAutoScrollTouchWithSmoothScroll(t *testing.T) {
 		case "/navigation-runtime.min.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = w.Write(runtime)
+		case "/navigation-transfer.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			for _, asset := range runtimehost.NavigationCompanionAssets() {
+				if asset.Name == "navigation-transfer" {
+					_, _ = w.Write(asset.Source)
+					return
+				}
+			}
+			http.NotFound(w, r)
 		case "/transfer":
 			if r.Method != http.MethodPost {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -226,7 +236,8 @@ func transferAutoScrollFixtureHTML(mode string) string {
     </div>
   </div>
 </section>
-<script src="/navigation-runtime.min.js"></script>`
+<script src="/navigation-runtime.min.js"></script>
+<script src="/navigation-transfer.js"></script>`
 	}
 
 	return `<!doctype html>
@@ -253,5 +264,6 @@ func transferAutoScrollFixtureHTML(mode string) string {
       data-gosx-transfer-eligible-for="player-7" type="button">Quarterback</button>
   </div>
 </section>
-<script src="/navigation-runtime.min.js"></script>`
+<script src="/navigation-runtime.min.js"></script>
+<script src="/navigation-transfer.js"></script>`
 }

@@ -241,54 +241,9 @@
   // window.__gosx_runtime_ready() once it has finished initializing its
   // exported functions (__gosx_hydrate, __gosx_action, etc.).
   async function loadRuntime(runtimeRef) {
-    // O4's typed loader owns the direct ABI handshake and binary mailbox
-    // surface. Keep this function as the compatibility entry point until O6
-    // removes the authored runtime shim entirely.
-    const typedLoader = window.__gosx && window.__gosx.runtime && window.__gosx.runtime.loader;
-    if (typedLoader && typeof typedLoader.load === "function") {
-      return typedLoader.load(runtimeRef);
-    }
-    if (typeof Go === "undefined") {
-      console.error("[gosx] wasm_exec.js must be loaded before bootstrap.js");
-      if (window.__gosx && typeof window.__gosx.reportIssue === "function") {
-        window.__gosx.reportIssue({
-          scope: "bootstrap",
-          type: "runtime",
-          source: runtimeRef && runtimeRef.path,
-          ref: runtimeRef && runtimeRef.path,
-          message: "wasm_exec.js must be loaded before bootstrap.js",
-          fallback: "server",
-        });
-      }
-      return;
-    }
-
-    const go = new Go();
-
-    try {
-      const response = await fetchRuntimeResponse(runtimeRef);
-      const result = await instantiateRuntimeModule(response, go.importObject);
-      // go.run is intentionally not awaited — it resolves when the Go main()
-      // exits, but the runtime stays alive via syscall/js callbacks.
-      go.run(result.instance);
-      // The engine context takes signal batches through the runtime's exports when they are here
-      // (see publishBatchExports in client/runtime/wasm/loader.ts).
-      const batch = window.__gosx_set_input_batch;
-      if (typeof batch === "function" && result.instance && result.instance.exports) batch.exports = result.instance.exports;
-    } catch (e) {
-      console.error("[gosx] failed to load WASM runtime:", e);
-      if (window.__gosx && typeof window.__gosx.reportIssue === "function") {
-        window.__gosx.reportIssue({
-          scope: "bootstrap",
-          type: "runtime",
-          source: runtimeRef && runtimeRef.path,
-          ref: runtimeRef && runtimeRef.path,
-          message: "failed to load wasm runtime",
-          error: e,
-          fallback: "server",
-        });
-      }
-    }
+    // Both bootstrap entry points include the typed loader before this file.
+    // Keep all loads on its verified ABI path rather than duplicating startup.
+    return gosxRuntime.loader.load(runtimeRef);
   }
 
   async function fetchRuntimeResponse(runtimeRef) {

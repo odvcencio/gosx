@@ -264,9 +264,10 @@ func runPairedLODScript(t *testing.T, ctx context.Context, backend string, playe
 	sched := &animgraph.LODScheduler{}
 	rigs := fmt.Sprintf(`[[%d, %q], [%d, %q]]`, playerProg.RigHash(), playerProg.RigJSON(), mascotProg.RigHash(), mascotProg.RigJSON())
 	enc := new(animgraph.FrameEncoder)
+	feedbackByInstance := map[*animgraph.Instance]*animgraph.Feedback{attacker: {}, defender: {}, mascot: {}}
 	feedback := func(in *animgraph.Instance, vals []float64) {
 		if len(vals) > 0 {
-			in.Feedback().DecodeFeedback(vals)
+			feedbackByInstance[in].DecodeFeedback(vals)
 		}
 	}
 	type result struct {
@@ -309,12 +310,12 @@ func runPairedLODScript(t *testing.T, ctx context.Context, backend string, playe
 	var last result
 	for time.Now().Before(deadline) {
 		last = dispatch(all)
-		if last.Ready && last.Result["applied"] == true && last.Result["pending"] != true && attacker.Feedback().Valid && mascot.Feedback().RigHash == mascotProg.RigHash() {
+		if last.Ready && last.Result["applied"] == true && last.Result["pending"] != true && feedbackByInstance[attacker].Valid && feedbackByInstance[mascot].RigHash == mascotProg.RigHash() {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	if !attacker.Feedback().Valid || !mascot.Feedback().Valid {
+	if !feedbackByInstance[attacker].Valid || !feedbackByInstance[mascot].Valid {
 		t.Fatalf("models never posed: %+v", last)
 	}
 	if last.Backend != backend {
@@ -328,7 +329,7 @@ func runPairedLODScript(t *testing.T, ctx context.Context, backend string, playe
 		dispatch(all)
 	}
 
-	checkPalmAim(t, defender, playerProg, func(models []*animgraph.Instance) { dispatch(models) })
+	checkPalmAim(t, defender, playerProg, feedbackByInstance[defender], func(models []*animgraph.Instance) { dispatch(models) })
 
 	move, err := animgraph.StartPaired(pair, attacker, defender, animgraph.PairStart{
 		Poses: [2]animgraph.Pose{{X: pairX - 1.3, Z: -1, Yaw: math.Pi / 2}, {X: pairX + 0.4, Z: -1, Yaw: -math.Pi / 2}},
@@ -363,7 +364,7 @@ func runPairedLODScript(t *testing.T, ctx context.Context, backend string, playe
 			t.Fatalf("frame %d rejected: %+v", frames, r.Result)
 		}
 		frames++
-		af := attacker.Feedback()
+		af := feedbackByInstance[attacker]
 		if attacker.IKWeight(leftHand) >= 1 && af.Valid {
 			reach := math.Sqrt(sq(af.Solved[leftHand][0]-af.Target[leftHand][0]) + sq(af.Solved[leftHand][1]-af.Target[leftHand][1]) + sq(af.Solved[leftHand][2]-af.Target[leftHand][2]))
 			worstReach = math.Max(worstReach, reach)
@@ -372,7 +373,7 @@ func runPairedLODScript(t *testing.T, ctx context.Context, backend string, playe
 				midShot = animScreenshot(t, ctx)
 			}
 		}
-		if mf := mascot.Feedback(); mf.Valid && mf.Chains > 0 {
+		if mf := feedbackByInstance[mascot]; mf.Valid && mf.Chains > 0 {
 			mascotMinFoot = math.Min(mascotMinFoot, mf.Animated[0][1])
 		}
 	}
@@ -459,11 +460,11 @@ func sq(v float64) float64 { return v * v }
 // faced, and checks from the page's reported positions that the wrist stayed
 // on the target and the palm axis (thumb side to little-finger side) now
 // points along the normal, within 3 degrees.
-func checkPalmAim(t *testing.T, in *animgraph.Instance, prog *animgraph.Program, dispatch func([]*animgraph.Instance)) {
+func checkPalmAim(t *testing.T, in *animgraph.Instance, prog *animgraph.Program, feedback *animgraph.Feedback, dispatch func([]*animgraph.Instance)) {
 	t.Helper()
 	hand, thumb, little := prog.IKID("rightHand"), prog.IKID("probeThumb"), prog.IKID("probeLittle")
 	palm := func() [3]float64 {
-		f := in.Feedback()
+		f := feedback
 		return [3]float64{f.Solved[thumb][0] - f.Solved[little][0], f.Solved[thumb][1] - f.Solved[little][1], f.Solved[thumb][2] - f.Solved[little][2]}
 	}
 	settle := func() {
@@ -473,7 +474,7 @@ func checkPalmAim(t *testing.T, in *animgraph.Instance, prog *animgraph.Program,
 		}
 	}
 	settle()
-	animated, ok := in.Feedback().AnimatedEnd(hand)
+	animated, ok := feedback.AnimatedEnd(hand)
 	if !ok {
 		t.Fatal("no feedback for the defender's right hand")
 	}
@@ -481,7 +482,7 @@ func checkPalmAim(t *testing.T, in *animgraph.Instance, prog *animgraph.Program,
 	in.SetIKWeight(hand, 1)
 	in.SetIKTarget(hand, target)
 	settle()
-	reachWrist, reachPalm := in.Feedback().Solved[hand], palm()
+	reachWrist, reachPalm := feedback.Solved[hand], palm()
 	if d := dist3(reachWrist, target); d > 0.01 {
 		t.Fatalf("the reach alone missed its target by %.4f m", d)
 	}
@@ -490,7 +491,7 @@ func checkPalmAim(t *testing.T, in *animgraph.Instance, prog *animgraph.Program,
 	n := rotateAbout(axis, 0.6, unit3(reachPalm))
 	in.SetIKEndNormal(hand, n, 1)
 	settle()
-	aimedWrist, aimedPalm := in.Feedback().Solved[hand], palm()
+	aimedWrist, aimedPalm := feedback.Solved[hand], palm()
 	before := angleDeg(reachPalm, n)
 	after := angleDeg(aimedPalm, n)
 	t.Logf("palm aim: %.1f degrees off the normal before, %.2f after; the wrist moved %.5f m", before, after, dist3(aimedWrist, reachWrist))
