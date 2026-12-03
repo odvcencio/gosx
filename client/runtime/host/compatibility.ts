@@ -64,7 +64,7 @@
         const script = options.existing || gosxHost.scripts.create(options);
         let timeout;
         function cleanup() {
-          clearTimeout(timeout);
+          if (timeout !== undefined) clearTimeout(timeout);
           script.onload = script.onerror = null;
         }
         function fail(error) {
