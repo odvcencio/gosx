@@ -393,15 +393,15 @@ test("disposing before validation settles leaves the retired renderer silent", a
 });
 
 
-test("WebGPU canvas post pipeline rejection keeps HDR effects and disables only direct output", async t => {
-  const h = await failureHarness(/^gosx-post-canvas-toneMapping$/);
+for (const effect of ["toneMapping", "colorGrade"]) test(`WebGPU canvas post pipeline rejection preserves HDR effects (${effect})`, async t => {
+  const h = await failureHarness(new RegExp("^gosx-post-canvas-" + effect + "$"));
   t.after(() => h.renderer.dispose());
-  h.scene.postEffects = [{ kind: "bloom" }, { kind: "toneMapping" }];
+  h.scene.postEffects = [{ kind: "bloom" }, { kind: effect }];
   await frames(h);
   const diagnostic = h.renderer.diagnostics();
   assert.equal(h.renderer.getFailureReason(), "");
-  assert.deepEqual(Array.from(diagnostic.disabledPipelinePasses), ["directOutput"]);
+  assert.deepEqual(Array.from(diagnostic.disabledPipelinePasses), effect === "toneMapping" ? [] : ["directOutput"]);
   assert.equal(h.mount.__gosxScene3DWebGPUStats.postEffects, 2);
   assert.equal(h.fake.state.renderPasses.at(-1).draws[0].pipeline.desc.label, "gosx-post-present");
-  assert.ok(h.fake.state.renderPasses.some(pass => pass.draws.some(draw => draw.pipeline?.desc.label === "gosx-post-toneMapping")));
+  assert.ok(h.fake.state.renderPasses.some(pass => pass.draws.some(draw => draw.pipeline?.desc.label === "gosx-post-" + effect)));
 });
