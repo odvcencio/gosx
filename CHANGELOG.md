@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- Scene3D lazy chunk metadata and build sources now share one Go registry.
+  The generated browser copy is checked by `cmd/buildbootstrap --check`;
+  existing chunk URLs and exported APIs remain compatible.
+
+
 ### Breaking
 
 - Replace the former internal names in application code and build configuration:
@@ -108,6 +115,9 @@ These packages are tested in-repo, but nothing in the default runtime calls them
 
 ### Behaviour changes
 
+- Expression arithmetic, scalar comparison, numeric string equality, truthiness and scalar text formatting now share one internal kernel across route rendering, generated Go and the browser VM. The VM now accepts complete numeric strings in equality comparisons, preserving integer identifiers above 2^53 and rounding fractional strings at the compared float's precision. Invalid or unbounded numeric strings never equal a number.
+- Out-of-range slice reads in file routes and generated Go now return the element's zero value: an integer slice renders `0` where a file route previously rendered empty text and generated Go panicked. The VM keeps its zero fallback. Runtime division by zero in generated Go now also returns zero, matching route and the VM.
+- Scalar nil expression text in generated Go is empty. Named string values use the same truthiness rules as ordinary strings: `""`, `"0"` and `"false"` are false.
 - **Breaking: `host-compat.js` must load before `bootstrap.js`.** The bootstrap now reads browser compatibility from a separate script, `host-compat.js`. Pages rendered by GoSX (`island.Renderer` and `server`) emit it automatically at `runtimehost.HostCompatibilityAsset.Path`. A page or static build that loads `bootstrap.js` by hand must also serve `host-compat.js` and load it first; without it the bootstrap stops before starting the runtime. Known consumer to migrate: bon-voyage's static browser build copies only `bootstrap.js` and `patch.js`.
 - **`game.Runtime` snapshots are binary by default when a `physics.World` is attached** (a `GSXP` payload). Set `Config.JSONSnapshots` or use `game.JSONSnapshotCodec()` to keep JSON. Restoring a snapshot accepts both formats.
 - `physics.HingeConstraint` now limits its motor by `MaxMotorTorque × dt` per step. Before, it clamped the accumulated impulse to `MaxMotorTorque` itself, so a motor's strength depended on the step rate. Hinge motors with a torque limit now move differently; `physics/testdata/parity/constraint_chain.json` was regenerated for this.

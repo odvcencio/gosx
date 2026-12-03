@@ -12,6 +12,7 @@
     "target": "ES2022"
   },
   "files": [
+    "generated/scene-chunks.ts",
     "scene3d/bootstrap-bridge.d.ts",
     "scene3d/instanced-data.ts",
     "scene3d/instanced-cull-kernel.ts",

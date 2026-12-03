@@ -1,12 +1,12 @@
 package vm
 
 import (
-	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"unsafe"
 
+	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/island/program"
 )
 
@@ -212,24 +212,45 @@ func (v *Value) dict() map[string]Value {
 // "false" into false, so a GSX author's `{props.flag && <span/>}` agrees
 // with server-rendered hydration even when flag arrives as the string
 // "false" rather than a bool. See TestValueTruthNonBoolKinds.
-func (v *Value) truth() bool {
-	switch v.tag & tagKindMask {
-	case uint8(kindString):
-		text := v.text()
-		return text != "" && text != "0" && text != "false"
-	case uint8(kindArray):
-		return v.n != 0
-	case uint8(kindMap):
-		return len(v.dict()) != 0
-	case uint8(kindClosure), uint8(kindWideInt):
-		return true
+func (v *Value) truth() bool { return exprsem.Truth(v.ExprScalar()) }
+
+// ExprScalar adapts the compact VM union without changing its layout.
+func (v Value) ExprScalar() exprsem.Scalar {
+	if v.isList() {
+		return exprsem.Scalar{Kind: exprsem.Collection, Length: v.n}
+	}
+	if v.isMap() {
+		return exprsem.Scalar{Kind: exprsem.Collection, Length: len(v.dict())}
+	}
+	if v.kind() == kindClosure {
+		return exprsem.Scalar{Kind: exprsem.Opaque, B: true}
 	}
 	switch v.Type {
-	case program.TypeInt, program.TypeFloat:
-		return v.num != 0
-	default:
-		return v.tag&tagTruthBit != 0
+	case program.TypeString:
+		return exprsem.Scalar{Kind: exprsem.String, S: v.text()}
+	case program.TypeInt:
+		return exprsem.Scalar{Kind: exprsem.Int, I: v.integer()}
+	case program.TypeFloat:
+		return exprsem.Scalar{Kind: exprsem.Float, F: v.number(), Precision: 64}
+	case program.TypeBool:
+		return exprsem.Scalar{Kind: exprsem.Bool, B: v.tag&tagTruthBit != 0}
 	}
+	return exprsem.Scalar{}
+}
+func semanticValue(s exprsem.Scalar) Value {
+	switch s.Kind {
+	case exprsem.Int:
+		return Int64Val(s.I)
+	case exprsem.Uint:
+		return Int64Val(int64(s.U))
+	case exprsem.Float:
+		return FloatVal(s.F)
+	case exprsem.Bool:
+		return BoolVal(s.B)
+	case exprsem.String:
+		return StringVal(s.S)
+	}
+	return ZeroValue(program.TypeAny)
 }
 
 // control returns the unwind sentinel v carries.
@@ -486,80 +507,23 @@ func ZeroValue(typ program.ExprType) Value {
 	return Value{Type: typ}
 }
 
-// isInt reports whether both v and b are integer-typed.
-func isInt(a, b Value) bool {
-	return a.Type == program.TypeInt && b.Type == program.TypeInt
-}
-
-// resultType returns TypeInt if both operands are int, otherwise TypeFloat.
-func resultType(a, b Value) program.ExprType {
-	if isInt(a, b) {
-		return program.TypeInt
-	}
-	return program.TypeFloat
-}
-
-// Add returns a + b. Uses integer semantics when both operands are TypeInt.
+// Scalar operations share the same rules as the server evaluators.
 func (v Value) Add(b Value) Value {
-	if v.Type == program.TypeString || b.Type == program.TypeString {
-		return StringVal(v.String() + b.String())
-	}
-	if isInt(v, b) {
-		return Int64Val(v.integer() + b.integer())
-	}
-	return Value{Type: program.TypeFloat, num: v.number() + b.number()}
+	return semanticValue(exprsem.Binary("+", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Sub returns a - b.
 func (v Value) Sub(b Value) Value {
-	if isInt(v, b) {
-		return Int64Val(v.integer() - b.integer())
-	}
-	return Value{Type: program.TypeFloat, num: v.number() - b.number()}
+	return semanticValue(exprsem.Binary("-", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Mul returns a * b.
 func (v Value) Mul(b Value) Value {
-	if isInt(v, b) {
-		return Int64Val(v.integer() * b.integer())
-	}
-	return Value{Type: program.TypeFloat, num: v.number() * b.number()}
+	return semanticValue(exprsem.Binary("*", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Div returns a / b. Division by zero returns 0.
 func (v Value) Div(b Value) Value {
-	if isInt(v, b) {
-		if b.integer() == 0 {
-			return Value{Type: program.TypeInt, num: 0}
-		}
-		return Int64Val(v.integer() / b.integer())
-	}
-	if b.number() == 0 {
-		return Value{Type: resultType(v, b), num: 0}
-	}
-	return Value{Type: program.TypeFloat, num: v.number() / b.number()}
+	return semanticValue(exprsem.Binary("/", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Mod returns a % b.
 func (v Value) Mod(b Value) Value {
-	if isInt(v, b) {
-		if b.integer() == 0 {
-			return Value{Type: program.TypeInt, num: 0}
-		}
-		return Int64Val(v.integer() % b.integer())
-	}
-	return Value{Type: program.TypeFloat, num: math.Mod(v.number(), b.number())}
+	return semanticValue(exprsem.Binary("%", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Neg returns -v. The result keeps v's static type and drops any pointer
-// payload, which matches the pre-union behaviour of building a fresh
-// struct with only Type and Num set.
-func (v Value) Neg() Value {
-	if v.Type == program.TypeInt {
-		return Int64Val(-v.integer())
-	}
-	return Value{Type: v.Type, num: -v.num}
-}
+func (v Value) Neg() Value { return semanticValue(exprsem.Unary("-", v.ExprScalar())) }
 
 // --- Comparisons --- all return BoolVal
 
@@ -619,16 +583,8 @@ func eqAtDepth(v, b Value, depth int) Value {
 		}
 		return BoolVal(true)
 	}
-	if v.Type == program.TypeString || b.Type == program.TypeString {
-		return BoolVal(v.text() == b.text())
-	}
-	if v.Type == program.TypeBool || b.Type == program.TypeBool {
-		return BoolVal(v.truth() == b.truth())
-	}
-	if isInt(v, b) {
-		return BoolVal(v.integer() == b.integer())
-	}
-	return BoolVal(v.number() == b.number())
+	eq, _ := exprsem.Equal(v.ExprScalar(), b.ExprScalar())
+	return BoolVal(eq)
 }
 
 // Neq returns whether v != b.
@@ -637,79 +593,41 @@ func (v Value) Neq(b Value) Value {
 	return BoolVal(!r.truth())
 }
 
-// Lt returns whether v < b.
-//
-// A plain v.num < b.num compares the STRING kind's num field too, which
-// Lt never writes (StringVal leaves it at its zero value) — so two
-// strings always compared 0 < 0 (false), regardless of their actual
-// text. `"apple" < "banana"` evaluated false. Eq already carries the
-// Type == TypeString branch this mirrors (see above); Lt/Gt/Lte/Gte
-// never picked it up.
 func (v Value) Lt(b Value) Value {
-	if v.Type == program.TypeString || b.Type == program.TypeString {
-		return BoolVal(v.text() < b.text())
-	}
-	if isInt(v, b) {
-		return BoolVal(v.integer() < b.integer())
-	}
-	return BoolVal(v.number() < b.number())
+	return semanticValue(exprsem.Binary("<", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Gt returns whether v > b. See Lt's doc comment for the string case.
 func (v Value) Gt(b Value) Value {
-	if v.Type == program.TypeString || b.Type == program.TypeString {
-		return BoolVal(v.text() > b.text())
-	}
-	if isInt(v, b) {
-		return BoolVal(v.integer() > b.integer())
-	}
-	return BoolVal(v.number() > b.number())
+	return semanticValue(exprsem.Binary(">", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Lte returns whether v <= b. See Lt's doc comment for the string case.
 func (v Value) Lte(b Value) Value {
-	if v.Type == program.TypeString || b.Type == program.TypeString {
-		return BoolVal(v.text() <= b.text())
-	}
-	if isInt(v, b) {
-		return BoolVal(v.integer() <= b.integer())
-	}
-	return BoolVal(v.number() <= b.number())
+	return semanticValue(exprsem.Binary("<=", v.ExprScalar(), b.ExprScalar()))
 }
-
-// Gte returns whether v >= b. See Lt's doc comment for the string case.
 func (v Value) Gte(b Value) Value {
-	if v.Type == program.TypeString || b.Type == program.TypeString {
-		return BoolVal(v.text() >= b.text())
-	}
-	if isInt(v, b) {
-		return BoolVal(v.integer() >= b.integer())
-	}
-	return BoolVal(v.number() >= b.number())
+	return semanticValue(exprsem.Binary(">=", v.ExprScalar(), b.ExprScalar()))
 }
 
 // --- Boolean ops ---
 
 // And returns v && b.
 func (v Value) And(b Value) Value {
-	return BoolVal(v.truth() && b.truth())
+	return semanticValue(exprsem.Binary("&&", v.ExprScalar(), b.ExprScalar()))
 }
 
 // Or returns v || b.
 func (v Value) Or(b Value) Value {
-	return BoolVal(v.truth() || b.truth())
+	return semanticValue(exprsem.Binary("||", v.ExprScalar(), b.ExprScalar()))
 }
 
 // Not returns !v.
 func (v Value) Not() Value {
-	return BoolVal(!v.truth())
+	return semanticValue(exprsem.Unary("!", v.ExprScalar()))
 }
 
 // --- String ops ---
 
 // Concat returns the string concatenation of v and b.
 func (v Value) Concat(b Value) Value {
-	return StringVal(v.text() + b.text())
+	return semanticValue(exprsem.Binary("+", exprsem.Scalar{Kind: exprsem.String, S: v.text()}, exprsem.Scalar{Kind: exprsem.String, S: b.text()}))
 }
 
 // Len returns the length of a string, array, or object Value as an int.
@@ -753,21 +671,11 @@ func (v Value) stringAtDepth(depth int) string {
 	if v.isMap() {
 		return v.objectStringAtDepth(depth)
 	}
-	switch v.Type {
-	case program.TypeString:
-		return v.text()
-	case program.TypeInt:
-		return strconv.FormatInt(v.integer(), 10)
-	case program.TypeFloat:
-		return strconv.FormatFloat(v.num, 'g', -1, 64)
-	case program.TypeBool:
-		if v.truth() {
-			return "true"
-		}
-		return "false"
-	default:
-		return strconv.FormatFloat(v.num, 'g', -1, 64)
+	// TypeAny is also the VM's legacy untyped numeric-zero sentinel.
+	if v.Type == program.TypeAny {
+		return exprsem.Format(exprsem.Scalar{Kind: exprsem.Float, F: v.num})
 	}
+	return exprsem.Format(v.ExprScalar())
 }
 
 // arrayStringAtDepth renders an array payload as "[a, b, c]".
@@ -809,8 +717,8 @@ func (v Value) objectStringAtDepth(depth int) string {
 func (v Value) IndexVal(index Value) Value {
 	if v.isList() {
 		items := v.list()
-		idx := index.integer()
-		if idx < 0 || idx >= int64(len(items)) {
+		idx, ok := exprsem.Index(index.ExprScalar(), len(items))
+		if !ok {
 			return ZeroValue(program.TypeAny)
 		}
 		return items[idx]
@@ -823,8 +731,8 @@ func (v Value) IndexVal(index Value) Value {
 	}
 	if v.Type == program.TypeString {
 		text := v.text()
-		idx := index.integer()
-		if idx < 0 || idx >= int64(len(text)) {
+		idx, ok := exprsem.Index(index.ExprScalar(), len(text))
+		if !ok {
 			return ZeroValue(program.TypeString)
 		}
 		return StringVal(text[idx : idx+1])

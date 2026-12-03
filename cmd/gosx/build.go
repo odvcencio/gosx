@@ -21,6 +21,7 @@ import (
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	runtimewasm "m31labs.dev/gosx/client/runtime/wasm"
 	"m31labs.dev/gosx/internal/bundlepolicy"
+	"m31labs.dev/gosx/internal/scenechunks"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/island/aot"
 	"m31labs.dev/gosx/island/program"
@@ -64,53 +65,23 @@ type BuildOptions struct {
 // runtimeFeatureChunks lists opt-in feature chunks that ship as
 // client/js/bootstrap-feature-<name>.js and load by name at runtime
 // (hydrate.Manifest.Features). Each row's role is a runtimeExcludableAssetRoles
-// key. The change that adds a chunk file appends its row here.
-var runtimeFeatureChunks = []struct{ name, role string }{
-	{"browser-services", "engines"},
-	{"video", "video"},
-	{"workbench", "workbench"},
-	{"hub-document", "hubs"},
-	{"netplay", "hubs"},
-	{"arcade-audio", "hubs"},
-	{"engine-worker", "engines"},
-	{"deferred-engines", "engines"},
-	{"motion-transport", "motion"},
-	{"motion-svg", "motion"},
-	{"motion-scene", "motion"},
-	{"motion-track", "motion"},
-	{"scene3d-animation-graph", "scene3d"},
-	// Environment.Terrain and Environment.Wind (scene/terrain.go, scene/wind.go).
-	// The Scene3D mount fetches /gosx/bootstrap-feature-scene3d-terrain.js
-	// itself when a scene declares either.
-	{"scene3d-terrain", "scene3d"},
-	// Environment.Crowds (scene/crowd.go). The Scene3D mount fetches
-	// /gosx/bootstrap-feature-scene3d-crowd.js itself when a scene declares one.
-	{"scene3d-crowd", "scene3d"},
-	{"scene3d-environment-probes", "scene3d"},
-	{"scene3d-clustered-lights", "scene3d"},
-	// The SMAA post effect (scene/postfx.go). The Scene3D renderers fetch
-	// /gosx/bootstrap-feature-scene3d-smaa.js when a scene's chain lists one.
-	{"scene3d-smaa", "scene3d"},
-	{"scene3d-html-surface", "scene3d"},
-	{"scene3d-webgpu-water", "scene3d"},
-	{"scene3d-webgpu-crowd", "scene3d"},
-	{"scene3d-model-hydration", "scene3d"},
-	{"scene3d-control-forms", "scene3d"},
-	{"scene3d-overlay-dom", "scene3d"},
-	{"scene3d-dom-regions", "scene3d"},
-	{"scene3d-visbuffer", "scene3d"},
-	{"scene3d-vsm", "scene3d"},
-	{"scene3d-taau", "scene3d"},
-	{"scene3d-hair-sss", "scene3d"},
-	{"scene3d-gpu-bvh", "scene3d"},
-	{"scene3d-gi", "scene3d"},
-	{"scene3d-pathtracer", "scene3d"},
-	{"scene3d-elio-vfx", "scene3d"},
-	{"scene3d-elio-synth", "scene3d"},
-	{"scene3d-world-stream", "scene3d"},
-	{"audio-worklet", "hubs"},
-	{"scene3d-pipeline-idb-cache", "scene3d"},
-}
+// key. New Scene3D chunks are registered in internal/scenechunks.
+// Scene3D entries come from the engine registry; the other host roles stay here.
+var runtimeFeatureChunks = func() []struct{ name, role string } {
+	chunks := []struct{ name, role string }{
+		{"browser-services", "engines"}, {"video", "video"}, {"workbench", "workbench"},
+		{"hub-document", "hubs"}, {"netplay", "hubs"}, {"arcade-audio", "hubs"},
+		{"engine-worker", "engines"}, {"deferred-engines", "engines"},
+		{"motion-transport", "motion"}, {"motion-svg", "motion"},
+		{"motion-scene", "motion"}, {"motion-track", "motion"}, {"audio-worklet", "hubs"},
+	}
+	for _, spec := range scenechunks.All() {
+		if spec.FeatureAsset {
+			chunks = append(chunks, struct{ name, role string }{spec.FeatureName, "scene3d"})
+		}
+	}
+	return chunks
+}()
 
 type wasmCompiler string
 
