@@ -1,12 +1,106 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestConsumersDoNotLinkInternalUsePackages(t *testing.T) {
+	rules, _, err := readRules("layers.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exceptions, err := os.ReadFile("internal_use_exceptions.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]string{}
+	for i, line := range strings.Split(string(exceptions), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 2 || strings.TrimSpace(fields[1]) == "" || allowed[fields[0]] != "" {
+			t.Fatalf("internal_use_exceptions.txt:%d: expected unique package<TAB>reason", i+1)
+		}
+		allowed[fields[0]] = fields[1]
+	}
+	data, err := os.ReadFile(filepath.Join("..", "corpus", "consumed.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for i, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if i == 0 {
+			if line != "package\tconsumers\tgosx_commit" {
+				t.Fatal("consumed.tsv must start with package, consumers, gosx_commit columns")
+			}
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 || fields[1] == "" || fields[2] == "" || seen[fields[0]] {
+			t.Fatalf("consumed.tsv:%d: expected unique package, consumers and GoSX commit", i+1)
+		}
+		seen[fields[0]] = true
+		if err := consumerTierError(rules, fields[0], allowed); err != nil {
+			t.Errorf("%s (consumers: %s)", err, fields[1])
+		}
+	}
+	for pkg := range allowed {
+		if !seen[pkg] {
+			t.Errorf("remove unused internal-use exception for %s", pkg)
+		}
+	}
+}
+
+func consumerTierError(rules []rule, pkg string, exceptions map[string]string) error {
+	rel := strings.TrimPrefix(pkg, "m31labs.dev/gosx/")
+	if pkg == "m31labs.dev/gosx" {
+		rel = "."
+	} else if rel == pkg {
+		return fmt.Errorf("%s is not a GoSX package", pkg)
+	}
+	if skip(rel) {
+		return nil
+	}
+	r, ok := match(rules, rel)
+	if !ok {
+		return fmt.Errorf("consumed package %s has no layer rule", pkg)
+	}
+	if r.tier == "internal-use" && strings.TrimSpace(exceptions[pkg]) == "" {
+		return fmt.Errorf("consumer links internal-use package %s; expose its API in layers.txt or document an internal_use_exceptions.txt reason", pkg)
+	}
+	return nil
+}
+
+func TestConsumerTierGuard(t *testing.T) {
+	rules := []rule{
+		{prefix: "client", tree: true, tier: "internal-use"},
+		{prefix: "client/browser", tier: "experimental"},
+	}
+	for _, tc := range []struct {
+		name, pkg, reason string
+		wantError         bool
+	}{
+		{"internal dependency", "client/vm", "", true},
+		{"empty exception", "client/vm", " ", true},
+		{"explained exception", "client/vm", "linked by generated islands", false},
+		{"public browser API", "client/browser", "", false},
+		{"unknown package", "unknown", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pkg := "m31labs.dev/gosx/" + tc.pkg
+			err := consumerTierError(rules, pkg, map[string]string{pkg: tc.reason})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("consumerTierError = %v, want error %v", err, tc.wantError)
+			}
+		})
+	}
+}
 
 // Existing exceptions can be removed freely. New edges need a reason immediately
 // above the entry so a relaxed boundary has an explanation in the reviewed diff.

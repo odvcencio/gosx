@@ -61,6 +61,8 @@ else
   printf 'consumer\tcheck\tstatus\tbaseline\tseconds\tfirst_error\tlog\n' >"$OUT/matrix.tsv"
   printf 'consumer\tref\tcommit\tpinned_gosx\tpublic\n' >"$OUT/consumers.tsv"
 fi
+mkdir -p "$OUT/consumed"
+printf '%s\n' "$SHA" >"$OUT/gosx-commit"
 TSV="$OUT/matrix.tsv"
 
 first_error() { # logfile -> one line
@@ -109,6 +111,7 @@ over_budget() { [ "$ACTIVE" -ge "$BUDGET" ]; }
 while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC; do
   case "$NAME" in ''|\#*) continue;; esac
   if [ -n "$ONLY" ] && ! printf ',%s,' "$ONLY" | grep -q ",$NAME,"; then continue; fi
+  rm -f "$OUT/consumed/$NAME.txt"
   echo "== $NAME" >&2
   WD="$ROOT/work/$NAME"
   rm -rf "$WD"; mkdir -p "$WD"
@@ -135,7 +138,12 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
 
   # check name | timeout | env | command
   declare -a CHECKS=()
-  CHECKS+=("resolve|$STEP_TMO||go list -mod=mod -m m31labs.dev/gosx | grep '=>' && go list -mod=mod -deps -f '' $BUILD")
+  CHECKS+=("resolve|$STEP_TMO||go list -mod=mod -m m31labs.dev/gosx | grep '=>' && go list -mod=mod -deps -f '{{.ImportPath}}' $BUILD")
+  # Prefix only dependency records; remote runner diagnostics share the log.
+  CHECKS[0]+=" | awk '/^m31labs[.]dev\\/gosx(\\/|$)/ {print \"GOSX_CONSUMED \" \$0}'"
+  if [ "$WASM" != "-" ]; then
+    CHECKS[0]+=" && env GOOS=js GOARCH=wasm go list -mod=mod -deps -f '{{.ImportPath}}' $WASM | awk '/^m31labs[.]dev\\/gosx(\\/|$)/ {print \"GOSX_CONSUMED \" \$0}'"
+  fi
   CHECKS+=("build|$STEP_TMO||go build -mod=mod $BUILD")
   CHECKS+=("vet|$STEP_TMO||go vet -mod=mod $VET")
   CHECKS+=("test|$TTMO|CGO_ENABLED=0|go test -mod=mod -short -count=1 -timeout $TTMO $TEST")
@@ -158,7 +166,10 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
     if [ "$RESOLVE_OK" = 0 ]; then record "$NAME" "$CK" SKIP - 0 "$LOG" "resolve failed"; continue; fi
     if over_budget; then record "$NAME" "$CK" SKIP - 0 "$LOG" "time budget ${BUDGET}s spent"; continue; fi
     STATUS=; SECS=0
-    run_step "$OUT/logs/$LOG" "$TMO" "${WRAP[@]}" "cd '$RUNDIR' && env $ENVX $ENVV $CMD" </dev/null
+    run_step "$OUT/logs/$LOG" "$TMO" "${WRAP[@]}" "set -o pipefail; cd '$RUNDIR' && env $ENVX $ENVV $CMD" </dev/null
+    if [ "$CK" = resolve ] && [ "$STATUS" = PASS ]; then
+      sed -n 's/^GOSX_CONSUMED //p' "$OUT/logs/$LOG" | LC_ALL=C sort -u >"$OUT/consumed/$NAME.txt"
+    fi
     BASE=-
     if [ "$STATUS" != PASS ] && [ "$BASELINE" = 1 ] && ! over_budget; then
       cp "$MD/go.mod" "$MD/go.mod.corpus-new"; cp "$MD/go.sum" "$MD/go.sum.corpus-new" 2>/dev/null

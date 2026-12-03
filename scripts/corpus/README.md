@@ -48,6 +48,22 @@ Without `-R`, the runner holds `flock` on a lock file (`CORPUS_LOCK` sets its pa
 - `matrix.tsv`: consumer, check, status, baseline, seconds, first error, log path.
 - `matrix.md`: the matrix, the consumer commits and pinned GoSX versions, and the first error of every failing check.
 - `consumers.tsv`, `logs/`.
+- `consumed/<consumer>.txt`: sorted GoSX dependencies from successful native and
+  WASM resolution, including transitive dependencies. Failed resolves leave no list.
+- `gosx-commit`: the GoSX revision used for the run (`-dirty` marks local edits).
+
+Refresh the checked-in dependency snapshot after a complete release run:
+
+    scripts/corpus/consumed.sh "$CORPUS_ROOT/<gosx-sha>"
+
+This merges the lists into `scripts/corpus/consumed.tsv` (package, sorted
+comma-separated consumers, GoSX commit). Only consumers present in that output
+are included; a partial run is not a complete release snapshot. The initial
+snapshot uses scratch copies of local consumers and their manifest targets.
+`scripts/pkgmap` rejects linked `internal-use` packages unless
+`internal_use_exceptions.txt` records a reason. Transitive implementation
+dependencies remain internal-use with explicit exceptions; `client/browser`
+is a public experimental utility API for consumer-authored browser code.
 
 ## Changing the manifest
 
