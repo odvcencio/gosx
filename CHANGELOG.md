@@ -24,8 +24,21 @@ These packages are tested in-repo, but nothing in the default runtime calls them
 - `netplay`: N-player rollback sessions with a 128-tick replay window (`NewNPlayerSession`).
 - `game/audio`: an AudioWorklet binaural renderer using a spherical-head model with raycast occlusion.
 
+### Bundles and loading
+
+- The browser runtime is split further into lazy chunks: six Scene3D chunks (including the WebGPU water renderer), the navigation companions and video load only when a page uses them. Across the docs routes, eager JavaScript budgets fell about 17% and lazy JavaScript budgets rose about 27%; the wire gate records the new limits.
+- Every Scene3D runtime source is now listed in the Scene3D type check (strict mode is still off).
+- Islands can use the AOT or automatic backend with lazy hydration, and pages that only use AOT islands no longer load the shared VM runtime.
+
+### Networking and game
+
+- `hub/webtransport` (its own module) serves hub sessions over WebTransport on QUIC and HTTP/3.
+- `room` gains area-of-interest filtering and server rewind; `game/netsync` interpolates remote state.
+
 ### Behaviour changes
 
+- **Breaking: `host-compat.js` must load before `bootstrap.js`.** The bootstrap now reads browser compatibility from a separate script, `host-compat.js`. Pages rendered by GoSX (`island.Renderer` and `server`) emit it automatically at `runtimehost.HostCompatibilityAsset.Path`. A page or static build that loads `bootstrap.js` by hand must also serve `host-compat.js` and load it first; without it the bootstrap stops before starting the runtime. Known consumer to migrate: bon-voyage's static browser build copies only `bootstrap.js` and `patch.js`.
+- **`game.Runtime` snapshots are binary by default when a `physics.World` is attached** (a `GSXP` payload). Set `Config.JSONSnapshots` or use `game.JSONSnapshotCodec()` to keep JSON. Restoring a snapshot accepts both formats.
 - `physics.HingeConstraint` now limits its motor by `MaxMotorTorque × dt` per step. Before, it clamped the accumulated impulse to `MaxMotorTorque` itself, so a motor's strength depended on the step rate. Hinge motors with a torque limit now move differently; `physics/testdata/parity/constraint_chain.json` was regenerated for this.
 
 ### Game kit
