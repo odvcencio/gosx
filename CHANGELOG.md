@@ -2,16 +2,75 @@
 
 ## Unreleased
 
-### Behaviour changes
+### Breaking
 
-- Expression arithmetic, scalar comparison, numeric string equality, truthiness and scalar text formatting now share one internal kernel across route rendering, generated Go and the browser VM. The VM now accepts complete numeric strings in equality comparisons, preserving integer identifiers above 2^53 and rounding fractional strings at the compared float's precision. Invalid or unbounded numeric strings never equal a number.
-- Out-of-range slice reads in file routes and generated Go now return the element's zero value: an integer slice renders `0` where a file route previously rendered empty text and generated Go panicked. The VM keeps its zero fallback. Runtime division by zero in generated Go now also returns zero, matching route and the VM.
-- Scalar nil expression text in generated Go is empty. Named string values use the same truthiness rules as ordinary strings: `""`, `"0"` and `"false"` are false.
+- Replace the former internal names in application code and build configuration:
+  - replace `AllMoonshotFeatureKeys` with `AllLazyFeatureKeys`.
+  - replace `AppendMoonshotChunkDataAttrs` with `AppendLazyChunkDataAttrs`.
+  - replace `DetectMoonshotChunkFlags` with `DetectLazyChunkFlags`.
+  - replace `DetectMoonshotFeatures` with `DetectLazyFeatures`.
+  - replace `DevtoolsLanternPath` with `DevtoolsInspectorPath`.
+  - replace `DevtoolsLanternScriptTag` with `DevtoolsInspectorScriptTag`.
+  - replace `DisableLantern` with `DisableInspector`.
+  - replace `FormatMoonshotChunkDataAttrs` with `FormatLazyChunkDataAttrs`.
+  - replace `HasAnyMoonshotChunkFlag` with `HasAnyLazyChunkFlag`.
+  - replace `LookupMoonshotChunkSpec` with `LookupLazyChunkSpec`.
+  - replace `MoonshotChunkElioSynth` with `LazyChunkElioSynth`.
+  - replace `MoonshotChunkElioVFX` with `LazyChunkElioVFX`.
+  - replace `MoonshotChunkGI` with `LazyChunkGI`.
+  - replace `MoonshotChunkGPUBVH` with `LazyChunkGPUBVH`.
+  - replace `MoonshotChunkHairSSS` with `LazyChunkHairSSS`.
+  - replace `MoonshotChunkPathTracer` with `LazyChunkPathTracer`.
+  - replace `MoonshotChunkPipelineIDBCache` with `LazyChunkPipelineIDBCache`.
+  - replace `MoonshotChunkSpec` with `LazyChunkSpec`.
+  - replace `MoonshotChunkSpecs` with `LazyChunkSpecs`.
+  - replace `MoonshotChunkTAAU` with `LazyChunkTAAU`.
+  - replace `MoonshotChunkVSM` with `LazyChunkVSM`.
+  - replace `MoonshotChunkVisBuffer` with `LazyChunkVisBuffer`.
+  - replace `MoonshotChunkWorldStream` with `LazyChunkWorldStream`.
+  - replace `MoonshotFeatureElioSynth` with `LazyFeatureElioSynth`.
+  - replace `MoonshotFeatureElioVFX` with `LazyFeatureElioVFX`.
+  - replace `MoonshotFeatureFlags` with `LazyFeatureFlags`.
+  - replace `MoonshotFeatureGI` with `LazyFeatureGI`.
+  - replace `MoonshotFeatureGPUBVH` with `LazyFeatureGPUBVH`.
+  - replace `MoonshotFeatureHairSSS` with `LazyFeatureHairSSS`.
+  - replace `MoonshotFeaturePathTracer` with `LazyFeaturePathTracer`.
+  - replace `MoonshotFeaturePipelineIDBCache` with `LazyFeaturePipelineIDBCache`.
+  - replace `MoonshotFeatureTAAU` with `LazyFeatureTAAU`.
+  - replace `MoonshotFeatureVSM` with `LazyFeatureVSM`.
+  - replace `MoonshotFeatureVisBuffer` with `LazyFeatureVisBuffer`.
+  - replace `MoonshotFeatureWorldStream` with `LazyFeatureWorldStream`.
+  - replace `MoonshotFeatures` with `LazyFeatures`.
+  - replace `MoonshotProps` with `LazyFeatureProps`.
+  - replace `ParityProfileMoonshotFull` with `ParityProfileAllLazyFeatures`.
+  - replace `ParseMoonshotFeatures` with `ParseLazyFeatures`.
+  - replace `ResolveMoonshotChunkURLs` with `ResolveLazyChunkURLs`.
+  - replace `ResolveMoonshotChunkURLsWithIntegrity` with `ResolveLazyChunkURLsWithIntegrity`.
+  - replace `ResolveMoonshotChunks` with `ResolveLazyChunks`.
+  - replace `ResolvedMoonshotChunk` with `ResolvedLazyChunk`.
+  - replace `Scene3DMoonshotChunkFlags` with `Scene3DLazyChunkFlags`.
+  - replace `ServeDevtoolsLantern` with `ServeDevtoolsInspector`.
+  - replace `GOSX_NO_LANTERN` with `GOSX_NO_INSPECTOR` to disable the inspector.
+  - replace `GOSX_DEV_LANTERN` with `GOSX_DEV_INSPECTOR` for the dev inspector toggle.
+  - replace `gosx_lantern` with `gosx_devinspector` in build tags.
+  - replace `/gosx/devtools-lantern.js` with `/gosx/devtools-inspector.js` when serving the inspector manually.
+  - replace `/gosx/dev/devtools-lantern-motion.js` with `/gosx/dev/devtools-inspector-motion.js` for motion studio scripts.
+  - replace `data-gosx-dev-lantern` with `data-gosx-dev-inspector` for inspector script markers.
+  - replace `__gosx_lantern` with `__gosx_inspector` for inspector integrations.
+  - replace `moonshot-full` with `all-lazy-features` for the desktop parity profile.
+  - replace `/demos/moonshot` with `/demos/showcase` in links and route integrations.
+  - replace `/demos/moonshot/archipelago` with `/demos/showcase/archipelago` in links and route integrations.
+  - replace `/demos/moonshot/arena` with `/demos/showcase/arena` in links and route integrations.
+  - replace `/demos/moonshot/configurator` with `/demos/showcase/configurator` in links and route integrations.
+  - replace `/demos/moonshot/studio` with `/demos/showcase/studio` in links and route integrations.
+  - replace `m31labs.dev/gosx/examples/gosx-docs/app/demos/moonshot` with `m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase` in imports. The package is now named `showcase`.
+  - replace `docs/moonshot-guide.md` with `docs/lazy-scene3d-features.md` in documentation links.
 
-- Add opt-in `scene.TAA.TrackInstances` motion vectors and reactive masks for moving instanced meshes on WebGPU and WebGL2.
+The renamed developer options are `cmd/gosx.DevOptions.DisableInspector` and `dev.Server.DisableInspector`. These are clean pre-v1 API breaks; update callers before upgrading.
 
 ### Scene3D (WebGPU)
 
+- Add opt-in `scene.TAA.TrackInstances` motion vectors and reactive masks for moving instanced meshes on WebGPU and WebGL2.
 - Optional WebGPU feature chunks load only when a scene asks for them: a ReSTIR path tracer with an SVGF denoiser, radiance-cascade and DDGI global illumination, a visibility buffer, virtual shadow maps, temporal upscaling (TAAU), and hair and subsurface shading. The renderer calls them through one dispatch; a scene that names none of them downloads none of them.
 - `InstancedMesh` accepts custom buffer geometry, and animation graphs can hold 16 layers (was 8).
 - Shadow atlas reuses the first shadow map's texture and sampler, so a lit WebGPU material stays within 16 fragment textures.
@@ -21,7 +80,8 @@
 
 - AOT WebAssembly islands can be emitted and hydrated directly. The default island backend is still `vm`.
 - Server-side rendering can stream: the page shell is flushed before slow content (`server/stream.go`). Builds can also write edge SSR bundles.
-- Lantern Studio writes edits back to source, OpenTelemetry `traceparent` is propagated, and the LSP understands Selena and Elio files.
+- The motion studio previews animation timelines, easings, springs and staggered motion, and writes edits back to source with revision checks and undo/redo. Motion instrumentation and the studio overlay are excluded from production builds unless built with `-tags gosx_devinspector`.
+- OpenTelemetry `traceparent` is propagated, and the LSP understands Selena and Elio files.
 
 ### Engine systems (new, not yet on a default path)
 
@@ -34,6 +94,8 @@ These packages are tested in-repo, but nothing in the default runtime calls them
 
 ### Bundles and loading
 
+- If `bootstrap.js` runs before `host-compat.js`, it warns that the runtime did not start and tells you to load `host-compat.js` first. Evaluation remains safe.
+
 - The browser runtime is split further into lazy chunks: six Scene3D chunks (including the WebGPU water renderer), the navigation companions and video load only when a page uses them. Across the docs routes, eager JavaScript budgets fell about 17% and lazy JavaScript budgets rose about 27%; the wire gate records the new limits.
 - Every Scene3D runtime source is now listed in the Scene3D type check (strict mode is still off).
 - Islands can use the AOT or automatic backend with lazy hydration, and pages that only use AOT islands no longer load the shared VM runtime.
@@ -45,6 +107,9 @@ These packages are tested in-repo, but nothing in the default runtime calls them
 
 ### Behaviour changes
 
+- Expression arithmetic, scalar comparison, numeric string equality, truthiness and scalar text formatting now share one internal kernel across route rendering, generated Go and the browser VM. The VM now accepts complete numeric strings in equality comparisons, preserving integer identifiers above 2^53 and rounding fractional strings at the compared float's precision. Invalid or unbounded numeric strings never equal a number.
+- Out-of-range slice reads in file routes and generated Go now return the element's zero value: an integer slice renders `0` where a file route previously rendered empty text and generated Go panicked. The VM keeps its zero fallback. Runtime division by zero in generated Go now also returns zero, matching route and the VM.
+- Scalar nil expression text in generated Go is empty. Named string values use the same truthiness rules as ordinary strings: `""`, `"0"` and `"false"` are false.
 - **Breaking: `host-compat.js` must load before `bootstrap.js`.** The bootstrap now reads browser compatibility from a separate script, `host-compat.js`. Pages rendered by GoSX (`island.Renderer` and `server`) emit it automatically at `runtimehost.HostCompatibilityAsset.Path`. A page or static build that loads `bootstrap.js` by hand must also serve `host-compat.js` and load it first; without it the bootstrap stops before starting the runtime. Known consumer to migrate: bon-voyage's static browser build copies only `bootstrap.js` and `patch.js`.
 - **`game.Runtime` snapshots are binary by default when a `physics.World` is attached** (a `GSXP` payload). Set `Config.JSONSnapshots` or use `game.JSONSnapshotCodec()` to keep JSON. Restoring a snapshot accepts both formats.
 - `physics.HingeConstraint` now limits its motor by `MaxMotorTorque × dt` per step. Before, it clamped the accumulated impulse to `MaxMotorTorque` itself, so a motor's strength depended on the step rate. Hinge motors with a torque limit now move differently; `physics/testdata/parity/constraint_chain.json` was regenerated for this.

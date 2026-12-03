@@ -30,7 +30,7 @@ func TestWebGPUParityMatrixAcrossOS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DefaultDesktopCapabilities(%s): %v", osName, err)
 		}
-		report := ValidateWebGPUParity(spec, caps, ParityProfileMoonshotFull)
+		report := ValidateWebGPUParity(spec, caps, ParityProfileAllLazyFeatures)
 		if !report.OK || !report.Tier1Supported || !report.VisBufferSupported || !report.VSMSupported {
 			t.Fatalf("%s full parity failed: %+v", osName, report)
 		}
@@ -62,7 +62,7 @@ func TestWebGPUParityRejectsInsufficientLimitsAndFormats(t *testing.T) {
 	caps.Limits.MaxComputeWorkgroupSizeX = 64   // below 256
 	caps.Formats = []string{"rgba8unorm"}       // missing required formats
 
-	report := ValidateWebGPUParity(spec, caps, ParityProfileMoonshotFull)
+	report := ValidateWebGPUParity(spec, caps, ParityProfileAllLazyFeatures)
 	if report.OK || report.Tier1Supported || report.VisBufferSupported || report.VSMSupported {
 		t.Fatalf("expected failure report, got %+v", report)
 	}
@@ -132,7 +132,7 @@ func TestWebGPUParityBridgeHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := p.request(MethodWebGPUParity, map[string]any{
-		"profile":      ParityProfileMoonshotFull,
+		"profile":      ParityProfileAllLazyFeatures,
 		"capabilities": caps,
 	})
 	if env.Op != bridge.OpResponse {

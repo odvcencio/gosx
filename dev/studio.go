@@ -24,7 +24,7 @@ import (
 
 const (
 	// StudioCommitPath is the HTTP endpoint served by Server.StudioHandler
-	// for live Lantern two-way source commits.
+	// for live Inspector two-way source commits.
 	StudioCommitPath = "/gosx/dev/studio"
 
 	studioMaxRequestBytes = 1 << 20
@@ -42,7 +42,7 @@ var (
 	ErrStudioConflict = errors.New("dev studio: source value conflict")
 )
 
-// StudioEdit describes one two-way Lantern Studio mutation against a .go or
+// StudioEdit describes one two-way motion studio mutation against a .go or
 // .gsx source file. Only literal Vector3, float, string, and bool values are
 // mutated; binary scene files and dynamic expressions are always rejected.
 // For a node ID, optional line and column identify the start of its source
@@ -112,7 +112,7 @@ type studioByteMatch struct {
 }
 
 // StudioHandler returns an http.Handler exposing both the standard dev proxy
-// routes and the two-way Lantern Studio commit endpoint (POST /gosx/dev/studio).
+// routes and the two-way motion studio commit endpoint (POST /gosx/dev/studio).
 func (s *Server) StudioHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+StudioCommitPath, s.ServeStudioCommit)
@@ -326,7 +326,7 @@ func resolveStudioSourcePath(rootDir, file string) (absPath, relPath, ext string
 }
 
 func stageStudioFile(path string, data []byte, perm os.FileMode) (string, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".lantern-studio-*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".inspector-studio-*.tmp")
 	if err != nil {
 		return "", err
 	}

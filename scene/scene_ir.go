@@ -1261,7 +1261,7 @@ type EnvironmentIR struct {
 func (p Props) SceneIR() SceneIR {
 	ir := p.Graph.SceneIR()
 	ir.Environment = p.Environment.sceneIR()
-	applyPropsMoonshotConfigs(&ir.Environment, p)
+	applyPropsLazyConfigs(&ir.Environment, p)
 	ir.PostEffects = p.PostFX.sceneIR()
 	if synthesized := migrateEnvironmentTonemap(p.Environment, ir.PostEffects); synthesized != nil {
 		// Prepend so user-declared effects still run after the synthesized

@@ -13,21 +13,21 @@ import (
 	"testing"
 )
 
-func TestDevLanternTags(t *testing.T) {
+func TestDevInspectorTags(t *testing.T) {
 	for _, tc := range []struct {
 		flags string
 		on    bool
 		want  []string
 	}{
-		{"", true, []string{"-tags=gosx_lantern"}},
+		{"", true, []string{"-tags=gosx_devinspector"}},
 		{"", false, nil},
-		{"-mod=readonly -tags=a,b -tags=b,c", true, []string{"-tags=a,b,c,gosx_lantern"}},
-		{`"-tags=foo bar" -trimpath`, true, []string{"-tags=foo,bar,gosx_lantern"}},
-		{"-tags=gosx_lantern,other", false, []string{"-tags=other"}},
-		{"-tags=gosx_lantern", false, []string{"-tags="}},
+		{"-mod=readonly -tags=a,b -tags=b,c", true, []string{"-tags=a,b,c,gosx_devinspector"}},
+		{`"-tags=foo bar" -trimpath`, true, []string{"-tags=foo,bar,gosx_devinspector"}},
+		{"-tags=gosx_devinspector,other", false, []string{"-tags=other"}},
+		{"-tags=gosx_devinspector", false, []string{"-tags="}},
 	} {
 		if got := devAppTagArgs(tc.flags, tc.on); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("flags=%q Lantern=%v, got %v want %v", tc.flags, tc.on, got, tc.want)
+			t.Errorf("flags=%q Inspector=%v, got %v want %v", tc.flags, tc.on, got, tc.want)
 		}
 	}
 }

@@ -5,31 +5,31 @@ import (
 	"net/http"
 )
 
-// DevtoolsLanternPath is the runtime asset path that serves the Lantern
-// Scene3D inspector overlay. Apps opt in by including a script tag for this
+// DevtoolsInspectorPath is the runtime asset path that serves the dev
+// inspector overlay. Apps opt in by including a script tag for this
 // path — for example only when devtools are enabled or a debug query param
 // is present. The script is read-only: it consumes the Scene3D debug
 // registry that already ships in the runtime bundle.
-const DevtoolsLanternPath = "/gosx/devtools-lantern.js"
+const DevtoolsInspectorPath = "/gosx/devtools-inspector.js"
 
-//go:embed devtools_lantern.js
-var devtoolsLanternJS []byte
+//go:embed devtools_inspector.js
+var devtoolsInspectorJS []byte
 
-// DevtoolsLanternScriptTag returns the HTML script tag that loads the
-// Lantern inspector. Include it before the Scene3D feature chunk so the
+// DevtoolsInspectorScriptTag returns the HTML script tag that loads the
+// dev inspector. Include it before the Scene3D feature chunk so the
 // inspector's cull readback gate exists before the scene mounts.
-func DevtoolsLanternScriptTag() string {
-	return `<script defer src="` + DevtoolsLanternPath + `"></script>`
+func DevtoolsInspectorScriptTag() string {
+	return `<script defer src="` + DevtoolsInspectorPath + `"></script>`
 }
 
-// ServeDevtoolsLantern writes the embedded Lantern Scene3D inspector script.
-func ServeDevtoolsLantern(w http.ResponseWriter, r *http.Request) {
-	serveDevtoolsLantern(w, r)
+// ServeDevtoolsInspector writes the embedded Inspector Scene3D inspector script.
+func ServeDevtoolsInspector(w http.ResponseWriter, r *http.Request) {
+	serveDevtoolsInspector(w, r)
 }
 
-func serveDevtoolsLantern(w http.ResponseWriter, r *http.Request) {
+func serveDevtoolsInspector(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	MarkObservedRequest(r, "runtime", DevtoolsLanternPath)
-	w.Write(devtoolsLanternJS)
+	MarkObservedRequest(r, "runtime", DevtoolsInspectorPath)
+	w.Write(devtoolsInspectorJS)
 }

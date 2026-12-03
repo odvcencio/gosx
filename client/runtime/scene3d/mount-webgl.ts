@@ -1120,7 +1120,7 @@
         return false;
       }
       await ensureWebGPUFeatureLoaded();
-      if (capability && (props.scene || props).waterSystems?.length) await sceneEnsureMoonshotChunkLoaded("webgpu-water");
+      if (capability && (props.scene || props).waterSystems?.length) await sceneEnsureLazyChunkLoaded("webgpu-water");
       return sceneWebGPUAvailable();
     } catch (error) {
       console.warn("[gosx] failed to prepare Scene3D WebGPU backend:", error && error.message ? error.message : error);
@@ -1923,7 +1923,7 @@
     });
   }
   async function sceneLoadModelHydration() {
-    if (!window.__gosx_scene3d_model_hydration_api) await sceneEnsureMoonshotChunkLoaded("model-hydration");
+    if (!window.__gosx_scene3d_model_hydration_api) await sceneEnsureLazyChunkLoaded("model-hydration");
     return sceneModelHydrationAPI();
   }
   async function loadSceneModelAsset(src: string, mount: any, meta: any) {

@@ -57,15 +57,15 @@ func TestCSSOnlyChangeHotSwapsWithoutReloadOrRestart(t *testing.T) {
 	}
 }
 
-func TestProxyAutoInjectsLanternUnlessOptedOut(t *testing.T) {
+func TestProxyAutoInjectsInspectorUnlessOptedOut(t *testing.T) {
 	page := "<!doctype html><html><head></head><body>ok</body></html>"
-	withLantern := (&Server{}).injectDevScripts(page)
-	if !strings.Contains(withLantern, server.DevtoolsLanternPath) {
-		t.Fatalf("expected Lantern script tag auto-injected by default, got %q", withLantern)
+	withInspector := (&Server{}).injectDevScripts(page)
+	if !strings.Contains(withInspector, server.DevtoolsInspectorPath) {
+		t.Fatalf("expected Inspector script tag auto-injected by default, got %q", withInspector)
 	}
-	withoutLantern := (&Server{DisableLantern: true}).injectDevScripts(page)
-	if strings.Contains(withoutLantern, server.DevtoolsLanternPath) {
-		t.Fatalf("expected DisableLantern to opt out of Lantern auto-injection, got %q", withoutLantern)
+	withoutInspector := (&Server{DisableInspector: true}).injectDevScripts(page)
+	if strings.Contains(withoutInspector, server.DevtoolsInspectorPath) {
+		t.Fatalf("expected DisableInspector to opt out of Inspector auto-injection, got %q", withoutInspector)
 	}
 }
 

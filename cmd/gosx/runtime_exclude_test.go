@@ -128,7 +128,7 @@ func TestLoadProjectConfigRuntimeSourceMapsExplicitFalseAndExclude(t *testing.T)
 // TestRunBuildRuntimeExcludeDropsAssetsFilesAndManifestKeys is GC-3's
 // framework-lane acceptance test for build.runtime.exclude and
 // build.runtime.sourceMaps: excluding scene3d/video/payments/relay/
-// textlayout — the exact set docs/MODULES.md's server-rendered-app example
+// textlayout — the exact set MODULES.md's server-rendered-app example
 // names — removes those files from dist/assets/runtime, removes their keys
 // from dist/build.json, and (with sourceMaps: false) removes every .map
 // sidecar; the untouched core loader chain and the other feature chunks

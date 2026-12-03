@@ -189,7 +189,7 @@ for(const backend of ['webgl','webgpu']) {
   native.env.document.head.appendChild(tag);
   const preloadDecoded = win.__gosx_scene3d_preload_model;
   win.__gosx_scene3d_preload_model = async (...args) => {
-    const [asset] = await Promise.all([preloadDecoded(...args), win.__gosx_scene3d_api.ensureMoonshotChunkLoaded('model-hydration')]);
+    const [asset] = await Promise.all([preloadDecoded(...args), win.__gosx_scene3d_api.ensureLazyChunkLoaded('model-hydration')]);
     return asset;
   };
   const prepareRigid=win.__gosx_scene3d_api.modelGeometry.prepare;

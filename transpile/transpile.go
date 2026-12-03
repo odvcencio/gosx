@@ -32,7 +32,7 @@ type Options struct {
 	SourceFile string
 	Debug      bool
 
-	// StudioOrigins emits exact source spans for a temporary Lantern dev overlay.
+	// StudioOrigins emits exact source spans for a temporary Inspector dev overlay.
 	StudioOrigins bool
 
 	// strictProjection is used by the package checker to emit only declarations
