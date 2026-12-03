@@ -4,6 +4,8 @@
 
 ### Scene3D (WebGPU)
 
+- Native and browser instanced frustum culling now compile the same Elio kernel. The asset generator checks both shader copies and the clustered-light kernel for stale output.
+
 - Optional WebGPU feature chunks load only when a scene asks for them: a ReSTIR path tracer with an SVGF denoiser, radiance-cascade and DDGI global illumination, a visibility buffer, virtual shadow maps, temporal upscaling (TAAU), and hair and subsurface shading. The renderer calls them through one dispatch; a scene that names none of them downloads none of them.
 - `InstancedMesh` accepts custom buffer geometry, and animation graphs can hold 16 layers (was 8).
 - Shadow atlas reuses the first shadow map's texture and sampler, so a lit WebGPU material stays within 16 fragment textures.

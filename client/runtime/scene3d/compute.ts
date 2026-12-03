@@ -1302,67 +1302,11 @@
   //   @group(0) @binding(3) — drawArgs [u32; 4] (storage+indirect)
 
   var INSTANCED_CULL_RECORD_STRIDE = 80; // mat4(64) + pickData uint32x4(16)
-  var INSTANCED_CULL_UNIFORM_SIZE  = 112; // 6 vec4 planes(96) + vertexCount u32 + radius f32 + 8B pad
+  var INSTANCED_CULL_UNIFORM_SIZE  = 112; // planes(96) + vertexCount(4) + radius(4) + instanceCount(4) + pad(4)
 
-  // SCENE_INSTANCED_CULL_BUILTIN_WGSL is the renderer's own frustum-cull
-  // kernel. It mirrors cullWGSL in render/bundle/cull.go term for term, and it
-  // scales the bounding radius PER INSTANCE by the Frobenius norm of the
-  // upper-left 3x3 instance transform.
-  //
-  // The scale term is a correctness requirement, not a tuning knob. A constant
-  // radius drops an instance that its transform scales up, so the instance
-  // disappears while it is plainly on screen. The Frobenius norm never
-  // under-estimates the largest singular value, including under shear.
-  //
-  // Cost: nine multiplies, eight additions, and one square root per thread.
-  //
-  // The thread guard bounds on the LIVE instance count, not on arrayLength. The
-  // input buffer's capacity runs 25% past the instance count, and WebGPU
-  // zero-initializes a buffer, so a thread past the live count would read an
-  // all-zero matrix. Its centre is the origin and its scale is zero, so it
-  // passes the frustum test and compacts a degenerate instance into the output.
-  // That instance rasterizes nothing, but it inflates the survivor count the
-  // telemetry reports and it costs vertex shading.
-  //
-  // The live count rides in the uniform lane the native layout leaves as
-  // padding. render/bundle/cull.go keeps that lane as padding, so this is a
-  // documented divergence: an authored kernel that declares the field as
-  // padding and ignores it is unaffected, and the binding size stays 112 bytes.
-  var SCENE_INSTANCED_CULL_BUILTIN_WGSL = [
-    "struct InstanceRecord {",
-    "  model: mat4x4<f32>,",
-    "  pick: vec4<u32>,",
-    "};",
-    "struct CullUniforms {",
-    "  planes: array<vec4<f32>, 6>,",
-    "  vertexCount: u32,",
-    "  radius: f32,",
-    "  instanceCount: u32,",
-    "  _pad1: u32,",
-    "};",
-    "@group(0) @binding(0) var<uniform> cull: CullUniforms;",
-    "@group(0) @binding(1) var<storage, read> src: array<InstanceRecord>;",
-    "@group(0) @binding(2) var<storage, read_write> dst: array<InstanceRecord>;",
-    "@group(0) @binding(3) var<storage, read_write> drawArgs: array<atomic<u32>, 4>;",
-    "",
-    "@compute @workgroup_size(64)",
-    "fn main(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  let index = gid.x;",
-    "  if (index >= min(cull.instanceCount, arrayLength(&src))) { return; }",
-    "  let m = src[index].model;",
-    "  let centre = m[3].xyz;",
-    "  let scale = sqrt(dot(m[0].xyz, m[0].xyz) + dot(m[1].xyz, m[1].xyz) + dot(m[2].xyz, m[2].xyz));",
-    "  var radius = cull.radius;",
-    "  if (scale > 0.0) { radius = radius * scale; }",
-    "  for (var p = 0u; p < 6u; p = p + 1u) {",
-    "    let plane = cull.planes[p];",
-    "    let d = dot(plane.xyz, centre) + plane.w;",
-    "    if (d < -radius) { return; }",
-    "  }",
-    "  let slot = atomicAdd(&drawArgs[1], 1u);",
-    "  dst[slot] = src[index];",
-    "}",
-  ].join("\n");
+  // Generated from kernels/instanced-cull.elio for both renderers. The live
+  // count guard excludes spare buffer capacity; the Frobenius radius bound
+  // keeps scaled and sheared instances visible at the frustum boundary.
 
   // Kept under its public name for compatibility; now returns the Frobenius
   // bound required for non-orthogonal (sheared) columns.
@@ -1710,9 +1654,9 @@
         }
         uu[24] = vertexCount;      // offset 96 = index 24 in u32 view
         uf[25] = effectiveRadius;  // offset 100 = index 25 in f32 view
-        // Offset 104 is padding in the native layout. The built-in kernel reads
-        // the live instance count from it so a thread past the count cannot
-        // compact a zero-filled record. An authored kernel ignores it.
+        // Offset 104 carries the live count on both renderers. The built-in
+        // kernel excludes zero-filled capacity beyond it. Older authored
+        // kernels may treat the lane as padding.
         uu[26] = Math.max(0, Math.floor(instanceCount));
         uu[27] = 0;
         device.queue.writeBuffer(cullUniformBuf, 0, _cullUniformBytes);

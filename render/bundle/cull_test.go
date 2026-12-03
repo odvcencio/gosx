@@ -3,7 +3,6 @@ package bundle
 import (
 	"encoding/binary"
 	"math"
-	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/engine"
@@ -56,20 +55,37 @@ func TestInstanceCullRadiusFollowsTransformScale(t *testing.T) {
 	}
 }
 
-// TestCullShaderScalesRadiusPerInstance keeps the WGSL text and the CPU oracle
-// in step. No GPU is available here, so the guard is that the shader reads the
-// matrix columns and multiplies the uniform radius by their largest length.
-func TestCullShaderScalesRadiusPerInstance(t *testing.T) {
-	for _, want := range []string{
-		"dot(m[0].xyz, m[0].xyz)",
-		"dot(m[1].xyz, m[1].xyz)",
-		"dot(m[2].xyz, m[2].xyz)",
-		"radius = radius * scale",
-		"d < -radius",
-	} {
-		if !strings.Contains(cullWGSL, want) {
-			t.Errorf("cullWGSL is missing %q; per-instance scale culling regressed", want)
-		}
+// TestCullUniformCarriesLiveInstanceCount checks the 112-byte host layout,
+// including the live-count lane and the optional argument's sentinel.
+func TestCullUniformCarriesLiveInstanceCount(t *testing.T) {
+	r := &Renderer{}
+	planes := [6][4]float32{}
+	for p := range planes {
+		planes[p] = [4]float32{float32(p), 0, 0, 1}
+	}
+
+	supplied := append([]byte(nil), r.cullUniformBytes(planes, 36, 2.5, 7)...)
+	if len(supplied) != cullUniformSize {
+		t.Fatalf("cullUniformBytes returned %d bytes, want %d; the shader binds a fixed size", len(supplied), cullUniformSize)
+	}
+	if got := binary.LittleEndian.Uint32(supplied[96:100]); got != 36 {
+		t.Errorf("vertexCount lane = %d, want 36", got)
+	}
+	if got := math.Float32frombits(binary.LittleEndian.Uint32(supplied[100:104])); got != 2.5 {
+		t.Errorf("radius lane = %v, want 2.5", got)
+	}
+	if got := binary.LittleEndian.Uint32(supplied[cullUniformInstanceCountOffset : cullUniformInstanceCountOffset+4]); got != 7 {
+		t.Errorf("instanceCount lane = %d, want 7; the shader would then cull every instance past that count", got)
+	}
+	if got := binary.LittleEndian.Uint32(supplied[108:112]); got != 0 {
+		t.Errorf("the trailing pad lane = %d, want 0", got)
+	}
+
+	omitted := r.cullUniformBytes(planes, 36, 2.5)
+	if got := binary.LittleEndian.Uint32(omitted[cullUniformInstanceCountOffset : cullUniformInstanceCountOffset+4]); got != cullUnboundedInstanceCount {
+		t.Errorf("a call that omits the count wrote %d in the count lane, want the sentinel %d.\n"+
+			"Any smaller value culls live instances, because the shader takes min(instanceCount, arrayLength).",
+			got, cullUnboundedInstanceCount)
 	}
 }
 

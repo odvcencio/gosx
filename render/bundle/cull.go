@@ -8,98 +8,11 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
-// cullWGSL is the frustum-culling compute shader. One thread per instance
-// tests the instance's bounding sphere against the six frustum planes. The
-// sphere centre comes from the transform's translation column; the radius is
-// the primitive's unscaled radius multiplied by a conservative Frobenius
-// bound on the transform's largest singular value. Visible instances are appended to a compacted output
-// buffer; the indirect-draw args buffer's instanceCount field is atomically
-// bumped, so the draw pass picks up only the visible count.
-//
-// Scaling the radius per thread costs three lengths and two comparisons and
-// fixes a correctness bug: with a constant radius an instance scaled up 10x
-// vanished while still on screen. instanceCullRadius in primitive.go is the
-// CPU oracle for the same calculation — keep the two in step.
-//
-// This is intentionally per-instance O(N). A compute shader running 100k
-// threads on any WebGPU-capable GPU finishes in well under a millisecond.
-//
-// A cluster hierarchy is not the next scaling step, and BenchmarkFrameNull in
-// bench_frame_test.go says why. Hold the total instance count at 20000 and move
-// it between meshes: one mesh costs about 86 microseconds of renderer CPU and a
-// thousand meshes cost about 287. One extra mesh costs as much as fifty extra
-// instances. The renderer spends nothing per instance on culling — the GPU does
-// that — and about 4 nanoseconds per instance on the change-detection hash that
-// lets a static mesh skip its upload.
-//
-// A cluster hierarchy would add a CPU-side build, a second dispatch, and a
-// rebuild whenever an instance moves. It would attack the cheap axis and make
-// the expensive one worse. Per-mesh work is the axis to attack. The first cut
-// was the material fingerprint memo in material.go, worth about 19 percent of a
-// thousand-mesh frame. Re-run BenchmarkFrameNull1000Mesh1InstanceEach with a
-// profile before adding anything here.
-//
-// The thread guard bounds on the live instance count, not on the buffer length.
-// The input buffer's capacity runs 25 percent past the instance count and the
-// dispatch rounds the thread count up to a multiple of 64, so threads run past
-// the live records. WebGPU zero-initializes a buffer, so such a thread reads an
-// all-zero matrix. Its centre is the origin and its scale is zero, so it keeps
-// the base radius, passes the frustum test, and compacts a degenerate record
-// into the output. That record rasterizes nothing, but it inflates the survivor
-// count the telemetry reports and it costs vertex shading.
-//
-// The live count rides in the uniform lane this struct used to leave as
-// padding. SCENE_INSTANCED_CULL_BUILTIN_WGSL in
-// client/js/bootstrap-src/16b-scene-compute.js declared the field first and
-// recorded the difference in prose. TestCullWGSLMatchesJSCompute now
-// pins the agreement instead.
-const cullWGSL = `
-struct CullUniforms {
-  planes    : array<vec4<f32>, 6>,
-  vertexCount : u32,
-  radius    : f32,
-  instanceCount : u32,
-  _pad1     : u32,
-};
-
-struct InstanceRecord {
-  model    : mat4x4<f32>,
-  pickData : vec4<u32>,
-};
-
-@group(0) @binding(0) var<uniform> cull      : CullUniforms;
-@group(0) @binding(1) var<storage, read>         input : array<InstanceRecord>;
-@group(0) @binding(2) var<storage, read_write>   output : array<InstanceRecord>;
-@group(0) @binding(3) var<storage, read_write>   drawArgs : array<atomic<u32>, 4>;
-
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
-  let i = gid.x;
-  if (i >= min(cull.instanceCount, arrayLength(&input))) { return; }
-  let record = input[i];
-  let m = record.model;
-  // Translation column of a column-major mat4 lives at m[3].xyz.
-  let center = m[3].xyz;
-  let scale = sqrt(dot(m[0].xyz, m[0].xyz) + dot(m[1].xyz, m[1].xyz) + dot(m[2].xyz, m[2].xyz));
-  var radius = cull.radius;
-  if (scale > 0.0) {
-    radius = radius * scale;
-  }
-  var inside = true;
-  for (var p : i32 = 0; p < 6; p = p + 1) {
-    let plane = cull.planes[p];
-    let d = dot(plane.xyz, center) + plane.w;
-    if (d < -radius) {
-      inside = false;
-      break;
-    }
-  }
-  if (inside) {
-    let slot = atomicAdd(&drawArgs[1], 1u);
-    output[slot] = record;
-  }
-}
-`
+// Frustum culling runs one invocation per live instance. The shared Elio
+// source in client/runtime/scene3d/kernels/instanced-cull.elio supplies cullWGSL
+// (embedded in kernels.go). It uses a shear-safe Frobenius radius bound,
+// compacts complete instance records and increments indirect-draw word 1.
+// instanceCullRadius in primitive.go is the CPU oracle for the radius bound.
 
 const instanceRecordStride = 80
 
@@ -380,12 +293,8 @@ const cullUnboundedInstanceCount = uint32(0xffffffff)
 // count stops the dispatch from compacting the zero-matrix records that sit
 // past the live data in an over-allocated input buffer.
 //
-// The parameter is optional only because recordCullPass in renderer.go still
-// calls the three-argument form, and that file belongs to another change in
-// flight. A call that omits the count writes cullUnboundedInstanceCount, which
-// reproduces the old behaviour exactly. The one-line caller change is:
-//
-//	r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius, uint32(st.instanceCount))
+// Omitting the count preserves the legacy sentinel, which makes the kernel
+// bound on the input length. Renderer dispatches supply the live count.
 //
 // TestCullUniformCarriesLiveInstanceCount pins both forms.
 func (r *Renderer) cullUniformBytes(planes [6][4]float32, vertexCount uint32, radius float32, instanceCount ...uint32) []byte {

@@ -5,7 +5,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { execFileSync } = require("node:child_process");
 const { makeFakeGPUDevice } = require("./runtime-test-harness.js");
 
 const context = { window: {}, performance, GPUShaderStage: { COMPUTE: 4 },
@@ -65,11 +64,14 @@ test("Elio reuses the layout uploads and rebuilds on view, light or buffer chang
   }
 });
 
-test("the checked-in cluster kernels match Elio's WGSL emission", { skip: !process.env.ELIO_COMPILER }, () => {
+test("the cluster kernel module exports the native generated WGSL", () => {
   const root = path.join(__dirname, "..", "runtime", "scene3d");
-  const emitted = execFileSync(process.env.ELIO_COMPILER, ["emit", "wgsl", path.join(root, "kernels", "cluster-grid.elio")], { encoding: "utf8" });
-  const embedded = fs.readFileSync(path.join(root, "clustered-lights-kernel.ts"), "utf8");
-  assert.equal(embedded.split("`")[1], emitted);
+  const source = fs.readFileSync(path.join(root, "clustered-lights-kernel.ts"), "utf8");
+  const ts = require("../runtime/node_modules/typescript");
+  const module = {};
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, module);
+  assert.equal(module.SCENE_ELIO_CLUSTER_GRID_WGSL,
+    fs.readFileSync(path.join(__dirname, "../../render/bundle/cluster-grid.wgsl"), "utf8"));
 });
 
 function pack(lights) {
