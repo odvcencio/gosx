@@ -14,6 +14,9 @@ type architectureContract struct {
 	SourceSets map[string]struct {
 		Sources []string `json:"sources"`
 	} `json:"sourceSets"`
+	RendererLeaves map[string]struct {
+		Sources []string `json:"sources"`
+	} `json:"rendererLeaves"`
 	ExtraProtectedSources []string `json:"extraProtectedSources"`
 }
 
@@ -33,6 +36,21 @@ func ReadBackend(t testing.TB, backend string) string {
 	entry, ok := contract.SourceSets[backend]
 	if !ok || len(entry.Sources) == 0 {
 		t.Fatalf("Scene3D renderer source set %q is not registered", backend)
+	}
+	parts := make([]string, 0, len(entry.Sources))
+	for _, source := range entry.Sources {
+		parts = append(parts, readContractSource(t, root, source))
+	}
+	return strings.Join(parts, "\n")
+}
+
+// ReadLeaf follows the architecture contract after an optional renderer split.
+func ReadLeaf(t testing.TB, name string) string {
+	t.Helper()
+	root := repoRoot(t)
+	entry, ok := loadContract(t, root).RendererLeaves[name]
+	if !ok || len(entry.Sources) == 0 {
+		t.Fatalf("Scene3D renderer leaf %q is not registered", name)
 	}
 	parts := make([]string, 0, len(entry.Sources))
 	for _, source := range entry.Sources {

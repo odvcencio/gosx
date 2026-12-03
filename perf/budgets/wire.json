@@ -130,15 +130,15 @@
       "/demos/water": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 900352,
+          "frameworkJsWireBytes": 258891,
           "htmlWireBytes": 56904,
           "imageWireBytes": 193942,
           "inlineScriptBytes": 256,
           "jsWireBytes": 258988,
           "lazyJsWireBytes": 351279,
-          "requests": 15,
-          "totalWireBytes": 1204485,
-          "wasmWireBytes": 646384
+          "requests": 14,
+          "totalWireBytes": 531431,
+          "wasmWireBytes": 256
         },
         "require": [
           "html-compressed",
@@ -191,14 +191,14 @@
       "/docs/islands/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 68890,
-          "htmlWireBytes": 15326,
+          "frameworkJsWireBytes": 90962,
+          "htmlWireBytes": 15716,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 68887,
+          "jsWireBytes": 90962,
           "lazyJsWireBytes": 9276,
-          "requests": 7,
-          "totalWireBytes": 143208,
+          "requests": 9,
+          "totalWireBytes": 165792,
           "wasmWireBytes": 256
         },
         "require": [
@@ -217,7 +217,7 @@
           "totalWireBytes": "2026-11-02: hosted wire-gates on PR #785 head 9dadded6 (run 41377996530) measured totalWireBytes=384102 B, 165 B above the prior cap. Cause: one shared TextDecoder in the patch mailbox and load-time attribute checks in the island VM; the core framework WASM grew by 442 B and the runtime bootstrap by 17 B. Set to that measurement with no extra headroom. Under 1 KB for the route. 2026-11-02: the integrated compiler/runtime and upstream island optimization at 62c132a, hosted wire run 41381738121, measured totalWireBytes=384120 B (+18 B over the prior cap). Set to that exact measurement with no extra headroom; the route increase is below 1 KB. 2026-11-18 reviewed train. The combined disclosure loader, navigation recovery and Scene3D runtime change the shipped assets. CI-pinned production build measured 384326 B (+206 B over the previous limit). Allow 32 B for compressed HTML hash variation. 2026-11-24, branch claude/solmara-substrate (112 commits): make wire-gate on the final tree (Go 1.26.11, TinyGo 0.41.1, wasm-opt version_108 on arm64) measured totalWireBytes=384524 B for this route, 166 B over the previous limit 384,358 B. The route's JavaScript (93,418 B) and its HTML (14,918 B) are each within their own limits, so the growth is in the rest of the page's resources (this route loads the runtime wasm, whose size was not isolated here). Set only this metric to the measured value, with no headroom; request counts, required policies and every other limit are unchanged. 2026-12-01 (PR #905 run 46630188365 job 142582357316, GOSX_TINYGO_GOROOT=go1.25.5): hosted wire-gates measured totalWireBytes=385582 B (+1058 B over 384524; 94337 B JS + 218259 B core WASM). Set to 385614 B (measured + 32 B HTML allowance). 2026-12-01 (v0.62+): eager runtime, streaming SSR, GSXR, and AOT WASM hydration updates grow from 385614 B to 389818 B (+4,204 B); set to exact measured value.",
           "wasmWireBytes": "2026-10-21: coherent derived reads and settled shared actions, including reentrant observer reads, add 1676 B Brotli (0.76%) to the qualified 219141 B core. The source-bound eb933795e163 production probe measured 220817 B (656537 raw). Set the limit to measured bytes plus 256 B. The same core growth is included in affected aggregate metrics; JavaScript, requests, other resources, hard ceilings and policy requirements remain unchanged. Final-head hosted and independent full-route qualification are required. 2026-11-02: the integrated compiler/runtime and upstream island optimization at 62c132a, hosted wire run 41381738121, measured wasmWireBytes=221095 B (+22 B over the prior cap). Set to that exact measurement with no extra headroom; the route increase is below 1 KB."
         },
-        "raiseReason": "2026-10-13 interim relief: tolerance 5%, limits regenerated with 2.5% headroom (minimum 256 B); see decision.gosx.perf-defaults-and-size-budgets.2026-10-13, item 7."
+        "raiseReason": "2026-10-13 interim relief: tolerance 5%, limits regenerated with 2.5% headroom (minimum 256 B); see decision.gosx.perf-defaults-and-size-budgets.2026-10-13, item 7. 2026-12-03: Working standalone AOT island hydration requires bootstrap-runtime (52160 B br), bootstrap-feature-islands (7349 B br), patch-managed (3987 B br), and host-compat (895 B br), alongside navigation-managed (24353 B br). Refresh the measured required script graph and SSR manifest markup after merging the AOT default from #909; no shared VM WASM or wasm_exec is requested. The previous limits predate this working hydration path. All compression, hashing, caching, cookie and inline-runtime policies remain enforced."
       },
       "/performance/": {
         "limits": {
@@ -275,14 +275,14 @@
       "/counter/": {
         "limits": {
           "cssWireBytes": 1367,
-          "frameworkJsWireBytes": 25882,
-          "htmlWireBytes": 1117,
+          "frameworkJsWireBytes": 90962,
+          "htmlWireBytes": 1544,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 25879,
+          "jsWireBytes": 90962,
           "lazyJsWireBytes": 9276,
-          "requests": 4,
-          "totalWireBytes": 27903,
+          "requests": 7,
+          "totalWireBytes": 93421,
           "wasmWireBytes": 256
         },
         "require": [
@@ -300,7 +300,7 @@
           "totalWireBytes": "2026-10-21: include the same core-WASM growth for coherent derived reads and settled shared actions. Hosted wire run 39694477164 measured totalWireBytes=312735 B; the source-bound eb933795e163 probe adds 115 B for reentrant observer correctness. Set this metric to that measurement plus 115 B and 256 B headroom. JavaScript remains 89499 B and requests remain 9. No independent JS, request or policy increase. Final-head full-route qualification is required. 2026-10-23: namespace-aware element creation (SVG and MathML) and transparent implicit table bodies in the patch runtime add 658 B of framework JavaScript to island pages; the islands docs page adds an \"Islands in other files\" section (+240 B HTML). Hosted wire run on PR #743 measured these values, set with no extra headroom. 2026-10-31: the same bootstrap JavaScript growth reaches the counter page. Hosted wire run 41236852240 on PR #772 measured totalWireBytes=313832 B, 69 B above the prior cap. Set this metric to that measurement with no extra headroom. It is under 1 KB for the route, so decision.gosx.perf-defaults-and-size-budgets.2026-10-13 item 5 needs no review. 2026-11-02: hosted wire-gates on PR #785 head 9dadded6 (run 41377996530) measured totalWireBytes=314273 B, 441 B above the prior cap. Cause: one shared TextDecoder in the patch mailbox and load-time attribute checks in the island VM; the core framework WASM grew by 442 B and the runtime bootstrap by 17 B. Set to that measurement with no extra headroom. Under 1 KB for the route. 2026-11-02: the integrated compiler/runtime and upstream island optimization at 62c132a, hosted wire run 41381738121, measured totalWireBytes=314343 B (+70 B over the prior cap). Set to that exact measurement with no extra headroom; the route increase is below 1 KB. 2026-12-01 (PR #905 run 46630188365 job 142582357316, GOSX_TINYGO_GOROOT=go1.25.5): hosted wire-gates measured totalWireBytes=314969 B (+626 B over 314343; 94337 B JS + 218259 B core WASM). Set to exact measurement with no extra headroom. 2026-12-01 (v0.62+): eager runtime + AOT hydration loader grow from 314969 B to 319225 B (+4,256 B); set to exact measured value.",
           "wasmWireBytes": "2026-10-21: coherent derived reads and settled shared actions, including reentrant observer reads, add 1676 B Brotli (0.76%) to the qualified 219141 B core. The source-bound eb933795e163 production probe measured 220817 B (656537 raw). Set the limit to measured bytes plus 256 B. The same core growth is included in affected aggregate metrics; JavaScript, requests, other resources, hard ceilings and policy requirements remain unchanged. Final-head hosted and independent full-route qualification are required. 2026-11-02: the integrated compiler/runtime and upstream island optimization at 62c132a, hosted wire run 41381738121, measured wasmWireBytes=221095 B (+22 B over the prior cap). Set to that exact measurement with no extra headroom; the route increase is below 1 KB."
         },
-        "raiseReason": "2026-10-13 interim relief: tolerance 5%, limits regenerated with 2.5% headroom (minimum 256 B); see decision.gosx.perf-defaults-and-size-budgets.2026-10-13, item 7."
+        "raiseReason": "2026-10-13 interim relief: tolerance 5%, limits regenerated with 2.5% headroom (minimum 256 B); see decision.gosx.perf-defaults-and-size-budgets.2026-10-13, item 7. 2026-12-03: Working standalone AOT island hydration requires bootstrap-runtime (52160 B br), bootstrap-feature-islands (7349 B br), patch-managed (3987 B br), and host-compat (895 B br), alongside navigation-managed (24353 B br). Refresh the measured required script graph and SSR manifest markup after merging the AOT default from #909; no shared VM WASM or wasm_exec is requested. The previous limits predate this working hydration path. All compression, hashing, caching, cookie and inline-runtime policies remain enforced."
       },
       "/stack/": {
         "limits": {

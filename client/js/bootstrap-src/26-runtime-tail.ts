@@ -351,6 +351,7 @@
   }
 
   function manifestNeedsWASMRuntime(manifest) {
+    if (gosxRuntime.loader.isAOTOnlyManifest(manifest)) return false;
     return (manifest?.preview && gosxHost.relay?.isPreview?.())
       || manifestNeedsIslandsFeature(manifest)
       || manifest?.engines?.some(entry => entry && (entry.runtime === "shared" || entry.runtime === "kernel"));

@@ -271,7 +271,7 @@ function htmlFor(mount, engine, webgpu, affine, textured) {
     '<script type="application/json" id="gosx-manifest">' +
     (textured ? texturedManifestFor(mount, engine, webgpu) :
       affine ? affineManifestFor(mount, engine, webgpu) : manifestFor(mount, engine, webgpu)) + '</script>' +
-    '<script src="/bootstrap.js"></script></body></html>';
+    '<script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>';
 }
 
 // Exact HTTP contract for this proof. A request is allowed only when method,
@@ -279,6 +279,7 @@ function htmlFor(mount, engine, webgpu, affine, textured) {
 // runtime event transport is intentionally acknowledged with 204; every
 // other request is a fatal proof failure rather than a permissive 404.
 const STATIC_ROUTES = new Map([
+  ['/host-compat.js', path.join(REPO, 'client', 'runtime', 'host', 'host-compat.js')],
   ['/bootstrap.js', path.join(REPO, 'client', 'js', 'bootstrap.js')],
   ['/gosx/bootstrap-feature-scene3d-webgl.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgl.js')],
   ['/gosx/bootstrap-feature-scene3d-webgpu.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgpu.js')],

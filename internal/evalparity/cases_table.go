@@ -412,41 +412,32 @@ var cases = []Case{
 	{
 		ID:           "ternary_plain_value",
 		Category:     "ternary",
-		Note:         "GSX-only ternary (Go has none) on a plain (non-JSX) value; route/exprternary.go now recognizes the syntax go/parser rejects, so route/client-vm agree",
+		Note:         "GSX-only ternary (Go has none) on a plain (non-JSX) value; route/exprternary.go now recognizes the syntax go/parser rejects, so all three backends agree",
 		Expr:         `props.Flag ? "yes" : "no"`,
 		PropsFields:  "Flag bool",
 		PropsLiteral: "Flag: true",
 		PropsValue:   map[string]any{"Flag": true},
 		Want:         "yes",
-		Unsupported: map[Backend]string{
-			Transpile: `GSX ternary "?:" is not valid Go syntax; transpile.go has no lowering for gsx_ternary_expression, so Transpile fails with "illegal character U+003F '?'"`,
-		},
 	},
 	{
 		ID:           "ternary_jsx_both_branches",
 		Category:     "ternary",
-		Note:         "ternary with a JSX element on both branches lowers to two <If> subtrees (ir/lower.go's lowerConditionalExprContainer); route/VM agree",
+		Note:         "ternary with a JSX element on both branches lowers to two <If> subtrees (ir/lower.go's lowerConditionalExprContainer); all three backends agree",
 		Expr:         `props.Flag ? <span>yes</span> : <b>no</b>`,
 		PropsFields:  "Flag bool",
 		PropsLiteral: "Flag: true",
 		PropsValue:   map[string]any{"Flag": true},
 		Want:         "<span>yes</span>",
-		Unsupported: map[Backend]string{
-			Transpile: `GSX ternary "?:" is not valid Go syntax and transpile.go has no JSX-conditional lowering either; author <If cond={...}>...</If> instead for a transpile-safe conditional`,
-		},
 	},
 	{
 		ID:           "and_jsx_conditional_true",
 		Category:     "ternary",
-		Note:         "GSX's `cond && <jsx>` sugar (not real Go's &&) mounts the element when true; route/VM agree",
+		Note:         "GSX's `cond && <jsx>` sugar (not real Go's &&) mounts the element when true; all three backends agree",
 		Expr:         "props.Flag && <span>yes</span>",
 		PropsFields:  "Flag bool",
 		PropsLiteral: "Flag: true",
 		PropsValue:   map[string]any{"Flag": true},
 		Want:         "<span>yes</span>",
-		Unsupported: map[Backend]string{
-			Transpile: `transpile.go has no lowering for the "cond && <jsx>" structural sugar; it emits the JSX element's "<" byte-for-byte into a Go expression position, which fails to parse ("expected operand, found '<'")`,
-		},
 	},
 	{
 		ID:           "and_jsx_conditional_false",
@@ -457,9 +448,6 @@ var cases = []Case{
 		PropsLiteral: "Flag: false",
 		PropsValue:   map[string]any{"Flag": false},
 		Want:         "",
-		Unsupported: map[Backend]string{
-			Transpile: `same as and_jsx_conditional_true: transpile has no lowering for this sugar`,
-		},
 	},
 
 	// --- indexing --------------------------------------------------------

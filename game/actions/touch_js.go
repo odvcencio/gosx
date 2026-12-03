@@ -4,6 +4,7 @@ package actions
 
 import (
 	"strconv"
+	"strings"
 	"syscall/js"
 )
 
@@ -64,6 +65,12 @@ type TouchConfig struct {
 // a canceled button release reads State.Canceled. A button with the disabled
 // attribute or aria-disabled="true" is not taken.
 //
+// A button's hold is kept by its name and its finger, not by its element: when
+// the element is replaced by one with the same name (a panel rewritten while
+// the button is held) the hold goes on there, with one press and one release;
+// if none is in the document at the end of that frame it is cancelled. A stick
+// is cancelled when its element goes.
+//
 // While a control is held its element carries data-gosx-touch="on". A held
 // stick also carries four custom properties for a stylesheet to draw it
 // with: --stick-cx and --stick-cy, its centre in pixels from the element's
@@ -91,6 +98,8 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 	type grip struct {
 		el    js.Value
 		stick bool
+		// name is the control's name, the identity of a button's hold.
+		name string
 	}
 	held := map[int]grip{}
 	// centre is where each held stick's centre was last drawn.
@@ -122,6 +131,76 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 		style.Call("setProperty", "--stick-x", unit(st.X))
 		style.Call("setProperty", "--stick-y", unit(st.Y))
 	}
+	var detached bool
+	scheduled := map[int]bool{}
+	resume := func(pointer int, name string) {
+		delete(scheduled, pointer)
+		g, ok := held[pointer]
+		if detached || !ok || g.stick || g.name != name {
+			return
+		}
+		if g.el.Get("isConnected").Truthy() {
+			// The element is in the document: only its capture was lost. Take
+			// it again, which is all the hold needs.
+			capture(g.el, pointer)
+			return
+		}
+		if next := holdElement(doc, name); next.Truthy() {
+			g.el.Call("removeAttribute", AttrTouch)
+			held[pointer] = grip{next, false, name}
+			next.Call("setAttribute", AttrTouch, "on")
+			capture(next, pointer)
+			return
+		}
+		t.Cancel(pointer)
+	}
+	decide := func(pointer int, name string) {
+		if scheduled[pointer] {
+			return
+		}
+		scheduled[pointer] = true
+		afterFrame(global, func() { resume(pointer, name) })
+	}
+	// A browser may report a lost capture late (Chrome does it with the next
+	// pointer event), so the hold also watches the document, while a button is
+	// held, for its element leaving it.
+	var observer js.Value
+	var observed js.Func
+	watch := func() {
+		if observer.Truthy() || global.Get("MutationObserver").Type() != js.TypeFunction {
+			return
+		}
+		observed = js.FuncOf(func(js.Value, []js.Value) any {
+			for pointer, g := range held {
+				if !g.stick && !g.el.Get("isConnected").Truthy() {
+					decide(pointer, g.name)
+				}
+			}
+			return nil
+		})
+		observer = global.Get("MutationObserver").New(observed)
+		observer.Call("observe", doc, map[string]any{"childList": true, "subtree": true})
+	}
+	unwatch := func() {
+		if !observer.Truthy() {
+			return
+		}
+		observer.Call("disconnect")
+		observed.Release()
+		observer = js.Undefined()
+	}
+	lost := func(ev js.Value) {
+		pointer := ev.Get("pointerId").Int()
+		g, ok := held[pointer]
+		if !ok {
+			return
+		}
+		if g.stick {
+			t.Cancel(pointer)
+			return
+		}
+		decide(pointer, g.name)
+	}
 	// Whatever ends a touch (a lift, a cancel, Drop, ReleaseAll), the mark
 	// and the custom properties come off its element.
 	t.OnEnd = func(pointer int, name string, stick, canceled bool) {
@@ -134,6 +213,14 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 		}
 		delete(held, pointer)
 		delete(centre, pointer)
+		delete(scheduled, pointer)
+		buttons := false
+		for _, other := range held {
+			buttons = buttons || !other.stick
+		}
+		if !buttons {
+			unwatch()
+		}
 		g.el.Call("removeAttribute", AttrTouch)
 		if g.stick {
 			style := g.el.Get("style")
@@ -185,7 +272,7 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 			if !ok {
 				return
 			}
-			held[pointer] = grip{el, true}
+			held[pointer] = grip{el, true, name.String()}
 			centre[pointer] = [2]float64{st.CenterX, st.CenterY}
 			el.Call("setAttribute", AttrTouch, "on")
 			draw(el, st, left, top, true)
@@ -208,9 +295,10 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 		if !t.ButtonDown(pointer, name.String()) {
 			return
 		}
-		held[pointer] = grip{el, false}
+		held[pointer] = grip{el, false, name.String()}
 		el.Call("setAttribute", AttrTouch, "on")
 		capture(el, pointer)
+		watch()
 	})
 	add(root, "pointermove", func(ev js.Value) {
 		pointer := ev.Get("pointerId").Int()
@@ -245,8 +333,24 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 	add(root, "pointerup", end(false))
 	add(root, "pointercancel", end(true))
 	// The capture is lost after every pointerup too; by then the finger is
-	// already gone from the tracker and this does nothing.
-	add(root, "lostpointercapture", end(true))
+	// already gone from the tracker and this does nothing. It is also lost when
+	// the captured element leaves the document, which is what writing new
+	// markup into a panel does. A stick is cancelled then. A button's hold
+	// belongs to its name and its finger, not to the element: at the end of
+	// the frame, if an element with the same name is in the document (and not
+	// disabled) the hold goes on there, with no new press and no release;
+	// if none is, the hold is cancelled. A hold that goes on is reported
+	// pressed once and released once, with the whole time it was held.
+	add(root, "lostpointercapture", lost)
+	// A page that listens on an element below the document hears none of
+	// that when the captured element is removed: the browser reports the lost
+	// capture, and the finger's lift while no element holds it, at the
+	// document.
+	if !root.Equal(doc) {
+		add(doc, "pointerup", end(false))
+		add(doc, "pointercancel", end(true))
+		add(doc, "lostpointercapture", lost)
+	}
 	add(global, "blur", func(js.Value) { t.ReleaseAll() })
 	add(doc, "visibilitychange", func(js.Value) {
 		if doc.Get("hidden").Truthy() {
@@ -254,7 +358,9 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 		}
 	})
 	return t, func() {
+		detached = true
 		t.ReleaseAll()
+		unwatch()
 		for _, r := range regs {
 			r.on.Call("removeEventListener", r.name, r.fn)
 			r.fn.Release()
@@ -268,4 +374,37 @@ func AttachTouch(sink Sink, cfg TouchConfig) (*Touches, func()) {
 func capture(el js.Value, pointer int) {
 	defer func() { _ = recover() }()
 	el.Call("setPointerCapture", pointer)
+}
+
+// holdElement returns the first element in the document that is a button
+// called name and is not disabled, or undefined.
+func holdElement(doc js.Value, name string) js.Value {
+	quoted := strings.NewReplacer("\\", "\\\\", `"`, "\\\"").Replace(name)
+	list := doc.Call("querySelectorAll", "["+AttrHold+"=\""+quoted+"\"]")
+	for i := 0; i < list.Length(); i++ {
+		el := list.Index(i)
+		if el.Get("disabled").Truthy() || el.Call("getAttribute", "aria-disabled").String() == "true" {
+			continue
+		}
+		return el
+	}
+	return js.Undefined()
+}
+
+// afterFrame runs fn once, at the next animation frame: a rewrite of a panel
+// removes the old element and adds the new one in one task, and the browser
+// reports the lost capture before or after it, so only the end of the frame
+// sees both. A page with no animation frames runs fn at once.
+func afterFrame(global js.Value, fn func()) {
+	if global.Get("requestAnimationFrame").Type() != js.TypeFunction {
+		fn()
+		return
+	}
+	var f js.Func
+	f = js.FuncOf(func(js.Value, []js.Value) any {
+		f.Release()
+		fn()
+		return nil
+	})
+	global.Call("requestAnimationFrame", f)
 }

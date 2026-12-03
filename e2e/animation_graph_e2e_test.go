@@ -250,6 +250,7 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 	enc := new(animgraph.FrameEncoder)
 	feet := []int{heroProg.IKID("leftFoot"), heroProg.IKID("rightFoot")}
 	head := heroProg.LookAtID("head")
+	feedback := map[*animgraph.Instance]*animgraph.Feedback{heroIn: {}, twinIn: {}}
 	dispatch := func() animFrameResult {
 		data, err := enc.Encode(heroIn, twinIn)
 		if err != nil {
@@ -276,8 +277,8 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 			t.Fatalf("%s: %v", raw, err)
 		}
 		if r.Ready {
-			heroIn.Feedback().DecodeFeedback(r.Feedback["hero"])
-			twinIn.Feedback().DecodeFeedback(r.Feedback["twin"])
+			feedback[heroIn].DecodeFeedback(r.Feedback["hero"])
+			feedback[twinIn].DecodeFeedback(r.Feedback["twin"])
 		}
 		return r
 	}
@@ -289,13 +290,13 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 		heroIn.Step(0)
 		twinIn.Step(0)
 		last = dispatch()
-		hf, tf := heroIn.Feedback(), twinIn.Feedback()
+		hf, tf := feedback[heroIn], feedback[twinIn]
 		if last.Ready && last.Result["applied"] == true && last.Result["pending"] != true && hf.Valid && tf.Valid && hf.RigHash == heroProg.RigHash() && tf.RigHash == twinProg.RigHash() {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	if !heroIn.Feedback().Valid || !twinIn.Feedback().Valid {
+	if !feedback[heroIn].Valid || !feedback[twinIn].Valid {
 		t.Fatalf("models never posed: %+v", last)
 	}
 	if backend == "webgpu" && last.Backend != "webgpu" || backend == "webgl" && last.Backend != "webgl" {
@@ -308,13 +309,13 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 		heroIn.Step(frameStep)
 		twinIn.Step(frameStep)
 		dispatch()
-		matched = sameLocalPose(heroIn.Feedback(), twinIn.Feedback(), 0.01)
+		matched = sameLocalPose(feedback[heroIn], feedback[twinIn], 0.01)
 		if !matched {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
 	if !matched {
-		t.Fatalf("twin never matched the hero pose: hero %+v twin %+v", heroIn.Feedback(), twinIn.Feedback())
+		t.Fatalf("twin never matched the hero pose: hero %+v twin %+v", feedback[heroIn], feedback[twinIn])
 	}
 
 	var evalHero, evalTwin []float64
@@ -332,7 +333,7 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 		// Raycast below last frame's animated feet, as a game would.
 		for _, in := range []*animgraph.Instance{heroIn, twinIn} {
 			for _, chain := range feet {
-				if pos, ok := in.Feedback().AnimatedEnd(chain); ok {
+				if pos, ok := feedback[in].AnimatedEnd(chain); ok {
 					in.SetGround(chain, groundAt(pos[0]), [3]float64{0, 1, 0})
 				}
 			}
@@ -341,8 +342,8 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 		if r.Result["applied"] != true {
 			t.Fatalf("%s frame rejected: %+v", phase, r.Result)
 		}
-		evalHero = append(evalHero, heroIn.Feedback().EvalMicros)
-		evalTwin = append(evalTwin, twinIn.Feedback().EvalMicros)
+		evalHero = append(evalHero, feedback[heroIn].EvalMicros)
+		evalTwin = append(evalTwin, feedback[twinIn].EvalMicros)
 	}
 
 	// Phase 1: idle with foot IK on and a look-at target to the front right.
@@ -355,7 +356,7 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 	for i := 0; i < 45; i++ {
 		step("idle")
 	}
-	hf := heroIn.Feedback()
+	hf := feedback[heroIn]
 	left, right := hf.Solved[feet[0]], hf.Solved[feet[1]]
 	leftAnim, rightAnim := hf.Animated[feet[0]], hf.Animated[feet[1]]
 	t.Logf("idle hero left foot animated %.3f solved %.3f; right animated %.3f solved %.3f", leftAnim[1], left[1], rightAnim[1], right[1])
@@ -365,7 +366,7 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 	if math.Abs(right[1]-rightAnim[1]) > 0.01 {
 		t.Fatalf("right foot off the step moved: %.3f -> %.3f", rightAnim[1], right[1])
 	}
-	tf := twinIn.Feedback()
+	tf := feedback[twinIn]
 	if math.Abs(tf.Solved[feet[0]][1]-tf.Animated[feet[0]][1]) > 0.01 {
 		t.Fatalf("twin has no step but its left foot moved: %+v", tf)
 	}
@@ -390,9 +391,9 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 	maxDiff := 0.0
 	for i := 0; i < 120; i++ {
 		step("walk")
-		walkLeft = append(walkLeft, sample{heroIn.Feedback().Animated[feet[0]][2], heroIn.Feedback().Animated[feet[0]][1]})
+		walkLeft = append(walkLeft, sample{feedback[heroIn].Animated[feet[0]][2], feedback[heroIn].Animated[feet[0]][1]})
 		if i > 20 {
-			if d := poseDiff(heroIn.Feedback(), twinIn.Feedback()); d > maxDiff {
+			if d := poseDiff(feedback[heroIn], feedback[twinIn]); d > maxDiff {
 				maxDiff = d
 			}
 		}
@@ -404,7 +405,7 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 	}
 	for i := 0; i < 120; i++ {
 		step("run")
-		if d := poseDiff(heroIn.Feedback(), twinIn.Feedback()); d > maxDiff {
+		if d := poseDiff(feedback[heroIn], feedback[twinIn]); d > maxDiff {
 			maxDiff = d
 		}
 	}

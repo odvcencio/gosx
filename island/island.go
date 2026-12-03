@@ -1341,6 +1341,7 @@ func (r *Renderer) clientManifest() *hydrate.Manifest {
 	}
 	if !r.needsSharedRuntime() {
 		manifest.Runtime = hydrate.RuntimeRef{}
+		delete(manifest.Bundles, r.bundleID)
 	} else {
 		manifest.Runtime = r.selectedRuntimeRef()
 		if manifest.Bundles != nil && r.bundleID != "" && manifest.Runtime.Path != "" {
@@ -2654,6 +2655,10 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 		return clientRuntimePlan{Mode: "none"}
 	}
 	islands := len(r.manifest.Islands)
+	vmIslands := slices.ContainsFunc(r.manifest.Islands, func(entry hydrate.IslandEntry) bool {
+		format := strings.ToLower(entry.ProgramFormat)
+		return !entry.Static && format != "aot" && format != "wasm" && !(format == "" && strings.HasSuffix(entry.ProgramRef, ".wasm"))
+	})
 	computeIslands := len(r.manifest.ComputeIslands)
 	engines := len(r.manifest.Engines)
 	hubs := len(r.manifest.Hubs)
@@ -2692,8 +2697,8 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 		Mode:               mode,
 		Manifest:           bootstrap && mode != "lite",
 		Selective:          selective,
-		SharedRuntime:      previewNeedsRuntime || islands > 0 || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
-		WASMExec:           previewNeedsRuntime || islands > 0 || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
+		SharedRuntime:      previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
+		WASMExec:           previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		StandardGoWASMExec: r.hasGoWASMEngines(),
 		Patch:              islands > 0,
 		PreviewRelay:       previewRelay,

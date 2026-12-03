@@ -204,6 +204,7 @@ const PROGRAM_B = program('AdapterWinnerB', [
 ]);
 
 const ASSETS = new Map([
+  ['/host-compat.js', path.join(REPO, 'client', 'runtime', 'host', 'host-compat.js')],
   ['/bootstrap.js', path.join(REPO, 'client', 'js', 'bootstrap.js')],
   ['/gosx/bootstrap-feature-scene3d-webgl.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgl.js')],
   ['/gosx/bootstrap-feature-scene3d-webgpu.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgpu.js')],
@@ -493,6 +494,11 @@ window.__gosx_runtime_ready = function () { window.__adapterRuntimeReadyCalls +=
       return realDispose.apply(this, arguments);
     };
     window.__adapterRuntimeReady = true;
+    await new Promise(function(resolve, reject) {
+      var provider = document.createElement('script');
+      provider.src = '/host-compat.js'; provider.onload = resolve; provider.onerror = reject;
+      document.body.appendChild(provider);
+    });
     var script = document.createElement('script');
     script.src = '/bootstrap.js';
     script.onerror = function () { window.__adapterBootErrors.push('bootstrap.js failed to load'); };

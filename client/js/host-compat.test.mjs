@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import {
-  bootstrapFeatureEnginesSource, bootstrapRuntimeSource, buildNavigatedDocument,
+  bootstrapFeatureEnginesSource, bootstrapRuntimeSource, bootstrapSource, buildNavigatedDocument,
   createContext, flushAsyncWork, hostCompatibilityBundle, navigationRuntimeMinifiedSource, runScript,
 } from "./runtime-test-harness.js";
 
@@ -80,3 +80,17 @@ test("soft navigation evaluates the provider before a managed patch", async () =
   assert.deepEqual(order, ["host-compat", "patch"]);
   assert.equal(env.context.__gosx_apply_patches, env.context.__gosx.host.patch.applyJSON);
 });
+
+for (const namespace of [undefined, {}]) {
+  test("bootstrap waits safely for its host provider: " + String(namespace), async () => {
+    const env = createContext({ hostCompatibility: false });
+    env.context.__gosx = namespace;
+    runScript(bootstrapSource, env.context, "bootstrap.js");
+    runScript(hostCompatibilityBundle, env.context, "host-compat.js");
+    runScript(bootstrapSource, env.context, "bootstrap.js");
+    await flushAsyncWork();
+    assert.equal(env.context.__gosx.ready, true);
+    assert.equal(typeof env.context.__gosx.host.lifecycle.bootstrapPage, "function");
+    assert.equal(typeof env.context.__gosx.runtime.loader.load, "function");
+  });
+}

@@ -130,7 +130,10 @@ type RuntimeVariantAsset struct {
 
 type IslandAsset struct {
 	Name   string `json:"name"`
-	Format string `json:"format"` // "json" or "bin"
+	Format string `json:"format"` // "json", "bin", or "aot"
+	// ServerProgram is verified VM IR for server rendering of an AOT island.
+	// The browser still receives only the compiled WASM artifact.
+	ServerProgram *HashedAsset `json:"serverProgram,omitempty"`
 	HashedAsset
 
 	// SourceFile is the project-relative, slash-separated path to the .gsx

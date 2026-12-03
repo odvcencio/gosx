@@ -1642,7 +1642,7 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 	code := built.code
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 		code = packBuiltinGLSL(code)
-	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" {
+	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" {
 		code = packBuiltinWGSL(code)
 	}
 	input := code + "\n//# sourceMappingURL=" + dataURL
@@ -1735,7 +1735,7 @@ func normalizeGeneratedCode(code, mapName string, debugSourcemaps bool) string {
 func compactSceneRelease(name string) bool {
 	switch name {
 	case "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
-		"bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-postfx-webgpu.js":
+		"bootstrap-feature-scene3d-postfx-webgpu.js":
 		return true
 	}
 	return false

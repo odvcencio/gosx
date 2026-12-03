@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/buildmanifest"
+	"m31labs.dev/gosx/internal/islandartifact"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/island/aot"
 )
@@ -293,6 +296,31 @@ func LiveCounter() Node {
 	}
 	if int64(len(brBytes)) != aotAsset.BrotliSize || len(brBytes) >= 5*1024 {
 		t.Fatalf("unexpected .wasm.br size: disk=%d manifest=%d", len(brBytes), aotAsset.BrotliSize)
+	}
+
+	// Production renders AOT islands from verified IR, without compiler tools.
+	if aotAsset.ServerProgram == nil {
+		t.Fatal("AOT asset lost its server program")
+	}
+	manifest := buildmanifest.Manifest{Islands: assets}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "build.json"), manifestBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOSX_DEV", "")
+	t.Setenv("GOSX_ENV", "production")
+	rendered, found, err := islandartifact.Load(counterSource.SourceFile, "Counter")
+	if err != nil || !found || rendered == nil || rendered.Name != "Counter" {
+		t.Fatalf("AOT server program: found=%v program=%v err=%v", found, rendered, err)
+	}
+	if err := os.WriteFile(filepath.Join(islandDir, aotAsset.ServerProgram.File), []byte("tampered"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := islandartifact.Load(counterSource.SourceFile, "Counter"); !found || err == nil || !strings.Contains(err.Error(), "hash check") {
+		t.Fatalf("tampered AOT server program: found=%v err=%v", found, err)
 	}
 
 	vmAsset := assets[1]

@@ -280,8 +280,12 @@ func TestWaterDemoControlsContract(t *testing.T) {
 	}
 	page := string(pageBytes)
 	css := string(cssBytes)
-	runtimeSource := string(runtimeBytes)
-	webgpuSource := scene3drenderersource.ReadBackend(t, "webgpu")
+	controls, err := os.ReadFile(filepath.Join(dir, "../../../../../client/js/bootstrap-src/scene3d-control-forms.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeSource := string(runtimeBytes) + "\n" + string(controls)
+	webgpuSource := scene3drenderersource.ReadBackend(t, "webgpu") + "\n" + scene3drenderersource.ReadLeaf(t, "webgpu-water")
 	program := string(programBytes)
 	if got := strings.Count(page, `y={10}`); got != 2 {
 		t.Fatalf("water page hidden object y count = %d, want 2 eagerly authored inactive meshes", got)
@@ -853,7 +857,7 @@ func readWaterWebGPURuntimeSource(t *testing.T) string {
 	}
 	dir := filepath.Dir(file)
 	_ = dir
-	return scene3drenderersource.ReadBackend(t, "webgpu")
+	return scene3drenderersource.ReadBackend(t, "webgpu") + "\n" + scene3drenderersource.ReadLeaf(t, "webgpu-water")
 }
 
 // TestWaterAtRestGatingEmitsStatsAttr is the M5 (water-parity-campaign)
@@ -881,8 +885,8 @@ func TestWaterAtRestGatingEmitsStatsAttr(t *testing.T) {
 		// folded into waterStateDirty) must wake the system instantly.
 		"if (waterStateDirty) {\n          system.waterRestEnergy = 1.0;\n          system.waterLastDisturbanceMS = currentNowMS;\n          system.waterAtRest = false;\n        }",
 		// The DOM/stats surface diag overlays and e2e tests observe.
-		`queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-at-rest-systems", String(published.waterAtRestSystems || 0));`,
-		`queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-rest-substeps-skipped", String(published.waterRestSubstepsSkipped || 0));`,
+		`data-gosx-scene3d-webgpu-water-at-rest-systems`,
+		`data-gosx-scene3d-webgpu-water-rest-substeps-skipped`,
 	} {
 		if !strings.Contains(webgpuSource, want) {
 			t.Fatalf("Scene3D WebGPU water runtime missing at-rest gating source %q", want)
@@ -912,8 +916,8 @@ func TestWaterUniformUploadDedupSkipsUnchangedFrames(t *testing.T) {
 		"device.queue.writeBuffer(system.uniformBuffer, 0, commitUniformData);",
 		"stats.waterUniformUploads += 1;",
 		"stats.waterUniformUploadsSkipped += 1;",
-		`queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-uniform-uploads", String(published.waterUniformUploads || 0));`,
-		`queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-uniform-uploads-skipped", String(published.waterUniformUploadsSkipped || 0));`,
+		`data-gosx-scene3d-webgpu-water-uniform-uploads`,
+		`data-gosx-scene3d-webgpu-water-uniform-uploads-skipped`,
 		// (b): the swapchain-reconfigure dirty check this audit verified
 		// (rather than needing to add).
 		"function configureWebGPUCanvas(telemetryState: any, device: any, canvas) {\n    var target = canvas || (telemetryState.gpuCtx && telemetryState.gpuCtx.canvas) || null;\n    var key = sceneWebGPUSurfaceKey(telemetryState, device, target);\n    if (key === telemetryState.configuredSurfaceKey) return false;",
