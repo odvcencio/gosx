@@ -6,10 +6,11 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/ice/v4 v4.4.8
 	github.com/pion/webrtc/v4 v4.2.25
-	m31labs.dev/gosx v0.60.0
+	m31labs.dev/gosx v0.62.0
 )
 
 require (
+	github.com/andybalholm/brotli v1.2.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/odvcencio/gotreesitter v0.59.0 // indirect
 	github.com/pion/datachannel v1.6.3 // indirect
