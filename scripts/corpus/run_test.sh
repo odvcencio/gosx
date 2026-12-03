@@ -22,7 +22,14 @@ if [ "$1" = -C ]; then cd "$2"; shift 2; fi
 case "$1" in
   rev-parse) if [ "$2" = --show-toplevel ]; then pwd -P; else echo abc123; fi;;
   init|add|ls-files) "$REAL_GIT" "$@";;
-  checkout) printf 'profile.*\n' >.gitignore; printf 'module example.com/fixture\n' >go.mod; : >go.sum;;
+  checkout)
+    printf 'profile.*\n' >.gitignore
+    case "$PWD" in
+      */library) mkdir -p adapter/gosx; moddir=adapter/gosx;;
+      *) moddir=.;;
+    esac
+    printf 'module example.com/fixture\n' >"$moddir/go.mod"
+    : >"$moddir/go.sum";;
 esac
 GIT
 cat >"$D/bin/go" <<'GO'
@@ -67,7 +74,7 @@ for mode in local remote; do
   fi
   [ ! -f "$D/$mode/abc123/consumed/fixture.txt" ]
 done
-printf 'library\tunused\tmain\t.\t./adapter/gosx\t-\t-\t8m\t-\tno\tlibraries\n' >>"$D/manifest.tsv"
+printf 'library\tunused\tmain\tadapter/gosx\t./...\t-\t-\t8m\t-\tno\tlibraries\n' >>"$D/manifest.tsv"
 for selection in default games libraries all; do
   if [ "$selection" = default ]; then set --; else set -- -s "$selection"; fi
   bash "$HERE/run.sh" -g "$D/gosx" -m "$D/manifest.tsv" -o "$D/$selection" "$@" >"$D/$selection.log" 2>&1

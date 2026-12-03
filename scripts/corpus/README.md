@@ -84,6 +84,6 @@ Hyphae and kiln target the packages found importing GoSX in their local
 checkouts. GoSX imports span gosx-studio's root and UI packages, so it builds
 the whole module. Sirena currently requires GoSX but has no Go source import;
 its whole-module build checks that dependency graph without claiming linked
-GoSX code. Elio's adapter currently belongs to the root module: its row uses
-moddir `.` and build pattern `./adapter/gosx` until it gets a nested module.
+GoSX code. Elio's adapter uses its nested `adapter/gosx` module and builds
+`./...`, including its integration packages.
 Origins come from each local checkout's `origin` remote.

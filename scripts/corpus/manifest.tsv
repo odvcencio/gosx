@@ -11,4 +11,4 @@ hyphae	git@github.com:M31-Labs/hyphae.git	main	.	./cmd/hypha-viz/... ./internal/
 kiln	git@github.com:odvcencio/kiln.git	main	kiln	./app ./authwire ./billing ./cmd/kiln ./collab ./engine ./internal/buildislands ./limits ./server	-	-	8m	-	no	libraries
 sirena	git@github.com:M31-Labs/sirena.git	main	.	./...	-	-	8m	-	no	libraries
 gosx-studio	git@github.com:M31-Labs/gosx-studio.git	main	.	./...	-	-	8m	-	no	libraries
-elio-adapter	git@github.com:M31-Labs/elio.git	main	.	./adapter/gosx	-	-	8m	-	no	libraries
+elio-adapter	git@github.com:M31-Labs/elio.git	main	adapter/gosx	./...	-	-	8m	-	no	libraries
