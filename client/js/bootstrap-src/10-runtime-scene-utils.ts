@@ -348,27 +348,10 @@
     if (loadedScriptTags.has(src)) {
       return loadedScriptTags.get(src);
     }
-    const promise = new Promise(function(resolve, reject) {
-      const script = document.createElement("script");
-      script.src = src;
-      script.setAttribute("src", src);
-      script.type = "text/javascript";
-      script.setAttribute("type", "text/javascript");
-      script.setAttribute("crossorigin", "anonymous");
-      script.setAttribute("referrerpolicy", "no-referrer");
-      script.setAttribute("data-gosx-script", role || "managed-runtime");
-      if (integrity) script.setAttribute("integrity", integrity);
-      gosxApplyCurrentScriptNonce(script);
-      function fail() {
-        script.parentNode?.removeChild(script);
-        reject(new Error("failed to load script: " + src));
-      }
-      script.onload = function() {
-        if (registered && !registered()) fail();
-        else resolve();
-      };
-      script.onerror = fail;
-      (document.head || document.documentElement).appendChild(script);
+    const promise = window.__gosx.host.scripts.load({
+      src, role: role || "managed-runtime", integrity, nonce: gosxApplyCurrentScriptNonce,
+      ready() { if (registered && !registered()) throw new Error("failed to load script: " + src); },
+      failure() { return new Error("failed to load script: " + src); },
     });
     loadedScriptTags.set(src, promise);
     promise.catch(function() {

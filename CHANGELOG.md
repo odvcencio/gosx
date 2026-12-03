@@ -4,6 +4,11 @@
 
 ### Changed
 
+- Framework chunks share the script loader in the earliest host bundle, preserving
+  CSP nonces, integrity, ordered loading, retries and error reports.
+- Page manifests and prerendered build routes list their Scene3D lazy chunks.
+  The wire gate counts manifest-only chunks against each route’s lazy budget.
+
 - Scene3D lazy chunk metadata and build sources now share one Go registry.
   The generated browser copy is checked by `cmd/buildbootstrap --check`;
   existing chunk URLs and exported APIs remain compatible.

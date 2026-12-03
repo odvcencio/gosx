@@ -217,7 +217,7 @@
   // Clone the server-authored script attributes, including nonce, integrity and
   // versioned backend URLs. Scripts inside the template remain inert until open.
   function cloneDeferredSceneScript(source) {
-    const script = document.createElement("script");
+    const script = window.__gosx.host.scripts.create({ policy: false });
     for (const attr of Array.from(source.attributes)) script.setAttribute(attr.name, attr.value);
     // A fetched page nonce cannot authorize scripts in the current document.
     script.nonce = "";

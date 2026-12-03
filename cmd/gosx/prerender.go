@@ -38,6 +38,7 @@ type exportRoute struct {
 	RevalidateSeconds int64             `json:"revalidateSeconds,omitempty"`
 	Tags              []string          `json:"tags,omitempty"`
 	Capabilities      routeCapabilities `json:"capabilities"`
+	LazyChunks        map[string]string `json:"lazyChunks,omitempty"`
 }
 
 type routeCapabilities struct {
@@ -221,6 +222,10 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 		}
 		if headers.Get("X-GoSX-Prerender") == "load" && entry.RevalidateSeconds == 0 {
 			fmt.Fprintln(os.Stderr, prerenderLoadWarning(entry.Path))
+		}
+		entry.LazyChunks, err = routeLazyChunksFromHTML(pageHTML)
+		if err != nil {
+			return exportManifest{}, fmt.Errorf("export lazy chunks: %w", err)
 		}
 		entry.Capabilities, err = routeCapabilitiesFromHTML(pageHTML)
 		if err != nil {
@@ -840,4 +845,42 @@ func relativeStaticExportPath(routePath, targetPath string) string {
 		return "./"
 	}
 	return rel
+}
+
+func routeLazyChunksFromHTML(input string) (map[string]string, error) {
+	root, err := html.Parse(strings.NewReader(input))
+	if err != nil {
+		return nil, err
+	}
+	var chunks map[string]string
+	var walk func(*html.Node) error
+	walk = func(n *html.Node) error {
+		if n.Type == html.ElementNode && n.Data == "script" {
+			for _, a := range n.Attr {
+				if a.Key == "id" && a.Val == "gosx-manifest" {
+					var text strings.Builder
+					for c := n.FirstChild; c != nil; c = c.NextSibling {
+						if c.Type == html.TextNode {
+							text.WriteString(c.Data)
+						}
+					}
+					var manifest struct {
+						LazyChunks map[string]string `json:"lazyChunks"`
+					}
+					if err := json.Unmarshal([]byte(text.String()), &manifest); err != nil {
+						return err
+					}
+					chunks = manifest.LazyChunks
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if err := walk(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err = walk(root)
+	return chunks, err
 }

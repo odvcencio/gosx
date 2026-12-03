@@ -199,37 +199,20 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
 
   const startMs = Date.now();
   function attempt(): Promise<any> {
-    return new Promise((resolve, reject) => {
-      if (typeof document === "undefined" || !document.head) {
-        reject(new Error("document unavailable for loading scene3d-" + spec!.key));
-        return;
-      }
-      const script = document.createElement("script");
-      script.async = false;
-      script.type = "text/javascript";
-      script.setAttribute("type", "text/javascript");
-      script.setAttribute("crossorigin", "anonymous");
-      script.setAttribute("referrerpolicy", "no-referrer");
-      script.setAttribute("data-gosx-script", "feature-scene3d-" + key);
-      if (meta.integrity) script.setAttribute("integrity", meta.integrity);
-      script.src = meta.url;
-      script.setAttribute("src", meta.url);
-      if (typeof gosxApplyCurrentScriptNonce === "function") gosxApplyCurrentScriptNonce(script);
-      function finish(error?: Error) {
-        clearTimeout(timeout);
-        script.onload = script.onerror = null;
-        if (error) {
-          script.parentNode?.removeChild(script);
-          reject(error);
-        } else {
-          recordLazyTelemetry({ key, status: "loaded", ...meta, durationMs: Date.now() - startMs, dedupHits: 0 });
-          resolve({ key, api: publishedLazyChunkAPI(spec!), ...meta, status: "loaded" });
-        }
-      }
-      const timeout = setTimeout(() => finish(new Error("timed out loading scene3d-" + key)), 15000);
-      script.onerror = () => finish(new Error("failed to load scene3d-" + key + " chunk"));
-      script.onload = () => finish(publishedLazyChunkAPI(spec!) ? undefined : new Error("scene3d-" + key + " did not publish " + spec!.apiKey));
-      try { document.head.appendChild(script); } catch (error) { finish(error as Error); }
+    if (typeof document === "undefined" || !document.head) {
+      return Promise.reject(new Error("document unavailable for loading scene3d-" + spec!.key));
+    }
+    return window.__gosx.host.scripts.load({
+      src: meta.url, role: "feature-scene3d-" + key, async: false, integrity: meta.integrity, parent: document.head,
+      nonce: typeof gosxApplyCurrentScriptNonce === "function" ? gosxApplyCurrentScriptNonce : undefined,
+      timeoutMS: 15000,
+      timeoutError() { return new Error("timed out loading scene3d-" + key); },
+      failure() { return new Error("failed to load scene3d-" + key + " chunk"); },
+      ready() {
+        if (!publishedLazyChunkAPI(spec!)) throw new Error("scene3d-" + key + " did not publish " + spec!.apiKey);
+        recordLazyTelemetry({ key, status: "loaded", ...meta, durationMs: Date.now() - startMs, dedupHits: 0 });
+        return { key, api: publishedLazyChunkAPI(spec!), ...meta, status: "loaded" };
+      },
     });
   }
 

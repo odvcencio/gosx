@@ -8,6 +8,7 @@ import (
 
 func TestManifestBasePathCopiesURLsAndKeepsProps(t *testing.T) {
 	m := NewManifest()
+	m.LazyChunks = map[string]string{"scene3d-command": "/gosx/command.js"}
 	m.Runtime = RuntimeRef{Path: "/gosx/runtime.wasm"}
 	m.Bundles["main"] = BundleRef{Path: "/gosx/runtime.wasm"}
 	m.Islands = []IslandEntry{{ProgramRef: "/gosx/islands/counter.gxi", Props: json.RawMessage(`{"text":"/unchanged"}`)}}
@@ -20,6 +21,9 @@ func TestManifestBasePathCopiesURLsAndKeepsProps(t *testing.T) {
 	out := m.WithBasePath("/.proxy/game")
 	if out.Runtime.Path != "/.proxy/game/gosx/runtime.wasm" || out.Islands[0].ProgramRef != "/.proxy/game/gosx/islands/counter.gxi" || out.ComputeIslands[0].ProgramRef != "/.proxy/game/gosx/compute.gxi" || out.Engines[0].ProgramRef != "/.proxy/game/gosx/engine.wasm" || out.Hubs[0].Path != "/.proxy/game/ws" || out.Controllers[0].Config.Resources[0].URL != "/.proxy/game/api/state" || out.Hubs[0].Input.CPUEndpoint != "/.proxy/game/api/start" || out.TextureVariants["/texture.png"][0].URI != "/.proxy/game/texture.ktx2" {
 		t.Fatalf("URLs: %+v", out)
+	}
+	if out.LazyChunks["scene3d-command"] != "/.proxy/game/gosx/command.js" {
+		t.Fatal(out.LazyChunks)
 	}
 	if out.Engines[1].ProgramRef != m.Engines[1].ProgramRef || out.Hubs[1].Path != m.Hubs[1].Path || string(out.Islands[0].Props) != string(m.Islands[0].Props) {
 		t.Fatal("external URLs or props changed")

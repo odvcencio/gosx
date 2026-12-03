@@ -1333,6 +1333,7 @@ func (r *Renderer) clientManifest() *hydrate.Manifest {
 	}
 	manifest := *r.manifest
 	manifest.Features = r.explicitFeatures()
+	manifest.LazyChunks = r.scene3DLazyChunks()
 	manifest.Preview = r.clientRuntimePlan().Mode == "preview"
 	if len(r.manifest.Bundles) > 0 {
 		manifest.Bundles = make(map[string]hydrate.BundleRef, len(r.manifest.Bundles))
@@ -2473,7 +2474,15 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 }
 
 // writeScene3DChunkURLs advertises the same lazy URLs for split and embedded scenes.
-func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
+type scene3DChunkRef struct {
+	spec            scenechunks.Spec
+	path, integrity string
+}
+
+// scene3DChunkRefs shares the content gates between DOM advertisement and the
+// per-page manifest. Names, attributes and fallback paths belong to scenechunks.
+func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
+	var refs []scene3DChunkRef
 	needsCompute, needsDecompress := r.scene3DChunkNeeds()
 	// Command, streaming and animation are demand-loaded by public calls.
 	// Content-gated chunks receive a URL only when a scene opts into them.
@@ -2525,21 +2534,45 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 			if !ok {
 				continue
 			}
-			b.WriteString(" " + spec.DataAttr + `="`)
-			b.WriteString(html.EscapeString(chunk.path))
-			b.WriteByte('"')
+
 			integrity := r.compatRuntimeIntegrity(chunk.path)
 			if integrity == "" {
 				integrity = sriIntegrity(r.compatRuntimeHash(chunk.path))
 			}
-			if integrity != "" {
-				b.WriteString(" " + spec.IntegrityAttr + `="`)
-				b.WriteString(html.EscapeString(integrity))
-				b.WriteByte('"')
-			}
+			refs = append(refs, scene3DChunkRef{spec: spec, path: chunk.path, integrity: integrity})
+		}
+	}
+	return refs
+}
+
+func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
+	for _, ref := range r.scene3DChunkRefs() {
+		b.WriteString(" " + ref.spec.DataAttr + `="` + html.EscapeString(ref.path) + `"`)
+		if ref.integrity != "" {
+			b.WriteString(" " + ref.spec.IntegrityAttr + `="` + html.EscapeString(ref.integrity) + `"`)
 		}
 	}
 	r.writeLazyChunkURLs(b, r.Scene3DLazyChunkFlags())
+}
+
+func (r *Renderer) scene3DLazyChunks() map[string]string {
+	if !r.hasSceneEngines() {
+		return nil
+	}
+	chunks := make(map[string]string)
+	for _, ref := range r.scene3DChunkRefs() {
+		chunks[ref.spec.FeatureName] = ref.path
+	}
+	for _, ref := range r.ResolveLazyChunks(r.Scene3DLazyChunkFlags()) {
+		chunks[ref.Spec.FeatureName] = ref.URL
+	}
+	if r.allSceneEnginesDeferred() {
+		chunks["scene3d"] = r.bootstrapFeatureScene3dPath
+	}
+	if r.scene3DNeedsHydrateChunk() {
+		chunks["scene3d-hydrate"] = r.bootstrapFeatureScene3dHydratePath
+	}
+	return chunks
 }
 
 func (r *Renderer) scene3DNeedsWBOITChunk() bool {

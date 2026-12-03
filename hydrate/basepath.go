@@ -56,6 +56,12 @@ func (m *Manifest) WithBasePath(prefix string) *Manifest {
 		}
 	}
 	out.Features = append([]string(nil), m.Features...)
+	if m.LazyChunks != nil {
+		out.LazyChunks = make(map[string]string, len(m.LazyChunks))
+		for name, value := range m.LazyChunks {
+			out.LazyChunks[name] = urlpath.URL(prefix, value)
+		}
+	}
 	out.Controllers = append([]ControllerEntry(nil), m.Controllers...)
 	for i := range out.Controllers {
 		out.Controllers[i].Config.Resources = append([]controller.FetchResource(nil), m.Controllers[i].Config.Resources...)

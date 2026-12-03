@@ -922,6 +922,13 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 		if err != nil {
 			return fmt.Errorf("prerender static bundle: %w", err)
 		}
+		manifest.RouteLazyChunks = make(map[string]map[string]string)
+		for _, page := range exportManifest.Routes {
+			manifest.RouteLazyChunks[page.Path] = page.LazyChunks
+		}
+		if _, err := writeBuildManifest(distDir, &manifest); err != nil {
+			return err
+		}
 		staticPages = len(exportManifest.Pages)
 		if err := writeExportManifest(filepath.Join(distDir, "export.json"), exportManifest); err != nil {
 			return err
