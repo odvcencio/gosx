@@ -119,7 +119,7 @@ type output struct {
 const hostCompatOutput = "../runtime/host/host-compat.js"
 const navigationManagedOutput = "../runtime/host/navigation-managed.js"
 
-var outputs = []output{
+var outputs = append([]output{
 	{
 		name:     "bootstrap.js",
 		requires: []string{hostCompatOutput},
@@ -278,6 +278,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/mount-controls.ts"),
 			sourceFile("../runtime/scene3d/mount-scene-focus.ts"),
 			sourceFile("../runtime/scene3d/frame-owner.ts"),
+			sourceFile(sceneChunksFile),
 			sourceFile("../runtime/scene3d/optional-chunks.ts"),
 			sourceFile("bootstrap-src/scene3d-navigation-reuse.ts"),
 			sourceFile("../runtime/scene3d/pipeline-warmup.ts"),
@@ -598,6 +599,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/frame-owner.ts"),
 			// Shader warm-up and text atlases load from their own opt-in
 			// chunks; the base keeps only these shims.
+			sourceFile(sceneChunksFile),
 			sourceFile("../runtime/scene3d/optional-chunks.ts"),
 			sourceFile("bootstrap-src/scene3d-navigation-reuse.ts"),
 			sourceFile("../runtime/scene3d/mount-telemetry.ts"),
@@ -609,332 +611,8 @@ var outputs = []output{
 		},
 	},
 	{
-		// WebGL2 renderer chunk. A WebGPU-capable browser never fetches it.
-		// 20-scene-mount.js loads it when backendSelectionOrder puts WebGL
-		// first, and when the WebGPU fallback ladder steps down to WebGL after
-		// a device loss. See 26j-feature-scene3d-webgl-prefix.js for the
-		// bridged symbols.
-		name: "bootstrap-feature-scene3d-webgl.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26j-feature-scene3d-webgl-prefix.ts"),
-			// 15a1 and 16b-scene-hdr.ts follow the renderer that reads them.
-			// 16-scene-webgl.js is the only caller of sceneAllocateTextureUnits,
-			// sceneResolveIBLRenderTargetMode and sceneParseRadianceHDR, so a
-			// WebGPU page stops paying for a WebGL2 sampler table, an IBL budget
-			// solver and a Radiance HDR decoder it can never reach.
-			sourceFile("bootstrap-src/15a1-scene-texture-budget.ts"),
-			sourceFile("bootstrap-src/16b-scene-hdr.ts"),
-			sourceFile("bootstrap-src/16c3-scene-data-texture-shims.ts"),
-			// 16e is the legacy vertex-colour renderer. It left
-			// 10-runtime-scene-core.js, where every Scene3D page paid for it,
-			// and joined the renderer it backs up. createSceneWebGLResult in
-			// 20b calls it only after the PBR factory declines, and that
-			// factory ships in this same chunk, so a WebGPU page can never
-			// reach either one.
-			sourceFile("bootstrap-src/16e-scene-webgl-legacy.ts"),
-			sourceFile("../runtime/scene3d/webgl-brdf.ts"),
-			sourceFile("../runtime/scene3d/webgl-transmission.ts"),
-			sourceFile("../runtime/scene3d/webgl-detail.ts"),
-			sourceFile("../runtime/scene3d/webgl-selena-surface.ts"),
-			sourceFile("../runtime/scene3d/webgl-points.ts"),
-			sourceFile("../runtime/scene3d/webgl-vao-ubo.ts"),
-			sourceFile("../runtime/scene3d/webgl.ts"),
-			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
-			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
-			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
-			sourceFile("../runtime/scene3d/webgl-specular-bloom.ts"),
-			sourceFile("../runtime/scene3d/webgl-bloom.ts"),
-			sourceFile("../runtime/scene3d/webgl-depth-post.ts"),
-			sourceFile("../runtime/scene3d/webgl-contact-shadows.ts"),
-			sourceFile("../runtime/scene3d/webgl-soft-particles.ts"),
-			sourceFile("../runtime/scene3d/webgl-postfx.ts"),
-			sourceFile("bootstrap-src/26j-feature-scene3d-webgl-suffix.ts"),
-		},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-experience.js",
-		sources: []source{sourceFile("../runtime/scene3d/mount-presentation.ts")},
-	},
-	{
-		name: "bootstrap-feature-scene3d-command.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/pose-interp.ts"),
-			sourceFile("../runtime/scene3d/command-runtime.ts"),
-		},
-	},
-	{
-		// Opt-in binary instance-transform fast path. A page fetches this only
-		// when a caller's first handle.applyInstanceStream(bytes) call makes
-		// instance-stream-bridge.ts (in the base scene3d bundle) lazy-load it;
-		// every other Scene3D page's base bundle stays byte-identical. See
-		// client/runtime/scene3d/instance-stream.ts,
-		// client/runtime/scene3d/instance-stream-bridge.ts and
-		// scene/instance_stream.go.
-		name: "bootstrap-feature-scene3d-instance-stream.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/instance-stream.ts"),
-		},
-	},
-	{
-		// Strict initial-hydrate decoding is fetched only by a shared-runtime
-		// Scene3D mount with a program reference. Static scenes never pay for it.
-		name: "bootstrap-feature-scene3d-hydrate.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/hydrate-input.ts"),
-		},
-	},
-	{
-		name: "bootstrap-feature-scene3d-webgpu.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26e-feature-scene3d-webgpu-prefix.ts"),
-			// 16b-scene-compute.js is NOT here any more. It used to ship in
-			// this chunk AND in bootstrap-feature-scene3d.js, so a Chromium
-			// Scene3D page downloaded the same 27_651 minified bytes twice.
-			// It now ships once, in the base scene3d chunk, and this bridge
-			// hands 16a the two symbols it reads lexically.
-			sourceFile("bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts"),
-			sourceFile("bootstrap-src/16c3-scene-data-texture-shims.ts"),
-			sourceFile("../runtime/scene3d/webgpu-brdf.ts"),
-			sourceFile("../runtime/scene3d/webgpu-probes.ts"),
-			sourceFile("../runtime/scene3d/webgpu-clustered-lights.ts"),
-			sourceFile("../runtime/scene3d/webgpu-transmission.ts"),
-			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
-			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
-			sourceFile("../runtime/scene3d/pipeline-recovery.ts"),
-			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
-			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
-			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
-			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
-			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
-			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
-			sourceFile("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts"),
-			sourceFile("../runtime/scene3d/webgpu.ts"),
-			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
-			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
-			sourceFile("../runtime/scene3d/webgpu-reflect.ts"),
-			sourceFile("../runtime/scene3d/webgpu-atmosphere.ts"),
-			sourceFile("../runtime/scene3d/webgpu-specular-bloom.ts"),
-			sourceFile("../runtime/scene3d/webgpu-bloom.ts"),
-			sourceFile("../runtime/scene3d/webgpu-contact-shadows.ts"),
-			sourceFile("../runtime/scene3d/webgpu-points.ts"),
-			sourceFile("../runtime/scene3d/webgpu-soft-particles.ts"),
-			sourceFile("../runtime/scene3d/webgpu-postfx.ts"),
-			sourceFile("bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts"),
-		},
-	},
-	{
-		// Compute chunk: the GPU particle simulation, the CPU particle
-		// fallback, the particle force registry and the GPU instanced-cull
-		// system. Both renderers read it, and neither can carry it, so it is
-		// its own chunk rather than a passenger on one backend.
-		name: "bootstrap-feature-scene3d-compute.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26k-feature-scene3d-compute-prefix.ts"),
-			sourceFile("../runtime/scene3d/compute.ts"),
-			sourceFile("../runtime/scene3d/indirect-instancing.ts"),
-			sourceFile("bootstrap-src/26k-feature-scene3d-compute-suffix.ts"),
-		},
-	},
-	{
-		// CPU surface query is optional and independently reusable.
-		name:    "bootstrap-feature-scene3d-ocean-query.js",
-		sources: []source{sourceFile("../runtime/scene3d/ocean-query.ts")},
-	},
-	{
-		// Spectral (FFT) ocean: the Elio-generated kernels, the WebGPU compute
-		// scheduler and the WebGL2 gather scheduler, and the surface shader patches. Fetched only when
-		// environment.ocean.spectrum is set; scenes without it never pay for it.
-		name: "bootstrap-feature-scene3d-ocean-fft.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/ocean-fft-kernels.ts"),
-			sourceFile("../runtime/scene3d/elio-graph.ts"),
-			sourceFile("../runtime/scene3d/elio-graph-gather.ts"),
-			sourceFile("../runtime/scene3d/elio-graph-compute.ts"),
-			sourceFile("../runtime/scene3d/ocean-fft-surface.ts"),
-			sourceFile("../runtime/scene3d/ocean-fft-surface-gl.ts"),
-			sourceFile("../runtime/scene3d/ocean-fft.ts"),
-		},
-	},
-	{
-		name: "bootstrap-feature-scene3d-vessel.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/vessel-instruments.ts"),
-			sourceFile("../runtime/scene3d/vessel-navigation.ts"),
-			sourceFile("../runtime/scene3d/vessel-physics.ts"),
-			sourceFile("../runtime/scene3d/vessel-input.ts"),
-			sourceFile("../runtime/scene3d/vessel-model.ts"),
-			sourceFile("../runtime/scene3d/vessel-wake.ts"),
-			sourceFile("../runtime/scene3d/vessel-external.ts"),
-			sourceFile("../runtime/scene3d/vessel-decks.ts"),
-			sourceFile("../runtime/scene3d/vessel-cutaway.ts"),
-			sourceFile("../runtime/scene3d/mount-vessel.ts"),
-		},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-hierarchy.js",
-		sources: []source{sourceFile("../runtime/scene3d/hierarchy.ts")},
-	},
-	{
-		name: "bootstrap-feature-scene3d-selena-lighting.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26n-feature-scene3d-selena-lighting-prefix.ts"),
-			sourceFile("bootstrap-src/16c2-scene-selena-lighting.ts"),
-			sourceFile("bootstrap-src/26n-feature-scene3d-selena-lighting-suffix.ts"),
-		},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-data-texture.js",
-		sources: []source{sourceFile("../runtime/scene3d/data-texture.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-warmup.js",
-		sources: []source{sourceFile("../runtime/scene3d/pipeline-warmup.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-text-atlas.js",
-		sources: []source{sourceFile("../runtime/scene3d/text-atlas.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-particle-burst.js",
-		sources: []source{sourceFile("../runtime/scene3d/particle-burst.ts")},
-	},
-	{
-		// Post effects only some scenes declare: temporal anti-aliasing (with the
-		// motion vectors motion blur also reads), depth of field and auto
-		// exposure, one chunk per backend. The mount fetches a backend's
-		// chunk with its renderer chunk when the page advertises it; the
-		// renderers call it through window.__gosx_scene3d_postfx_<backend>_api.
-		name: "bootstrap-feature-scene3d-postfx-webgpu.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26o-feature-scene3d-postfx-webgpu-prefix.ts"),
-			sourceFile("../runtime/scene3d/taa-wgpu.ts"),
-			sourceFile("../runtime/scene3d/dof-wgpu.ts"),
-			sourceFile("../runtime/scene3d/exposure-wgpu.ts"),
-			sourceFile("../runtime/scene3d/gtao-wgpu.ts"),
-			sourceFile("../runtime/scene3d/ssr-wgpu.ts"),
-			sourceFile("../runtime/scene3d/wboit-wgpu.ts"),
-			sourceFile("../runtime/scene3d/rendergraph-wgpu.ts"),
-			sourceFile("../runtime/scene3d/volumetrics-wgpu.ts"),
-			sourceFile("bootstrap-src/26o-feature-scene3d-postfx-webgpu-api.ts"),
-		},
-	},
-	{
-		name: "bootstrap-feature-scene3d-postfx-webgl.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26o-feature-scene3d-postfx-webgl-prefix.ts"),
-			sourceFile("../runtime/scene3d/taa-motion-gl.ts"),
-			sourceFile("../runtime/scene3d/taa-gl.ts"),
-			sourceFile("../runtime/scene3d/dof-gl.ts"),
-			sourceFile("../runtime/scene3d/exposure-gl.ts"),
-			sourceFile("bootstrap-src/26o-feature-scene3d-postfx-webgl-api.ts"),
-		},
-	},
-	{
-		// Depth-driven post passes (projected decals, motion blur). Loaded only
-		// for scenes that declare one of those effects.
-		name: "bootstrap-feature-scene3d-depthfx.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/depthfx.ts"),
-			sourceFile("../runtime/scene3d/decal-data.ts"),
-			sourceFile("../runtime/scene3d/decal-wgpu.ts"),
-			sourceFile("../runtime/scene3d/decal-gl.ts"),
-			sourceFile("../runtime/scene3d/motion-blur.ts"),
-			sourceFile("../runtime/scene3d/motion-blur-wgpu.ts"),
-			sourceFile("../runtime/scene3d/motion-blur-gl.ts"),
-		},
-	},
-	{
-		// The SMAA post effect (scene.SMAA), both backends. Loaded only for
-		// scenes whose post chain lists "smaa"; the renderers reach it through
-		// the depth-effect hook and window.__gosx_scene3d_smaa_api.
-		name: "bootstrap-feature-scene3d-smaa.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/smaa.ts"),
-			sourceFile("../runtime/scene3d/smaa-wgpu.ts"),
-			sourceFile("../runtime/scene3d/smaa-gl.ts"),
-		},
-	},
-	{
-		name: "bootstrap-feature-scene3d-visbuffer.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/gpu-scene-wgpu.ts"),
-			sourceFile("../runtime/scene3d/visbuffer-wgpu.ts"),
-		},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-vsm.js",
-		sources: []source{sourceFile("../runtime/scene3d/vsm-wgpu.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-taau.js",
-		sources: []source{sourceFile("../runtime/scene3d/taau-wgpu.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-hair-sss.js",
-		sources: []source{sourceFile("../runtime/scene3d/hair-sss-wgpu.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-gpu-bvh.js",
-		sources: []source{sourceFile("../runtime/scene3d/gpu-bvh-wgpu.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-gi.js",
-		sources: []source{sourceFile("../runtime/scene3d/gi-wgpu.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-pathtracer.js",
-		sources: []source{sourceFile("../runtime/scene3d/pathtracer-wgpu.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-elio-vfx.js",
-		sources: []source{sourceFile("../runtime/scene3d/elio-vfx.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-elio-synth.js",
-		sources: []source{sourceFile("../runtime/scene3d/elio-synth.ts")},
-	},
-	{
-		name: "bootstrap-feature-scene3d-world-stream.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/floating-origin.ts"),
-			sourceFile("../runtime/scene3d/world-stream.ts"),
-		},
-	},
-	{
 		name:    "bootstrap-feature-audio-worklet.js",
 		sources: []source{sourceFile("../runtime/host/audio-worklet-bridge.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-webgpu-water.js",
-		sources: []source{sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"), sourceFile("../runtime/scene3d/webgpu-water.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-webgpu-crowd.js",
-		sources: []source{sourceFile("../runtime/scene3d/webgpu-crowd.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-model-hydration.js",
-		sources: []source{sourceFile("../runtime/scene3d/model-hydration.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-control-forms.js",
-		sources: []source{sourceFile("bootstrap-src/scene3d-control-forms.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-overlay-dom.js",
-		sources: []source{sourceFile("../runtime/scene3d/overlay-dom.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-dom-regions.js",
-		sources: []source{sourceFile("../runtime/scene3d/dom-regions.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-pipeline-idb-cache.js",
-		sources: []source{sourceFile("../runtime/scene3d/pipeline-idb-cache.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-model-preparation.js",
-		sources: []source{sourceFile("../runtime/scene3d/model-preparation.ts")},
 	},
 	{
 		name:    "bootstrap-feature-motion-transport.js",
@@ -951,112 +629,6 @@ var outputs = []output{
 	{
 		name:    "bootstrap-feature-motion-svg.js",
 		sources: []source{sourceFile("../runtime/motion/easing.ts"), sourceFile("../runtime/motion/svg.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-timeline.js",
-		sources: []source{sourceFile("../runtime/scene3d/timeline.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-environment-probes.js",
-		sources: []source{sourceFile("../runtime/scene3d/environment-probes.ts")},
-	},
-	{
-		name: "bootstrap-feature-scene3d-clustered-lights.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/clustered-lights.ts"),
-			sourceFile("../runtime/scene3d/clustered-lights-kernel.ts"),
-			sourceFile("../runtime/scene3d/clustered-lights-elio.ts"),
-		},
-	},
-	{
-		// Environment.Crowds: seat layout, the fan rig and both backend
-		// passes. Fetched only when a scene declares environment.crowds; the
-		// renderers call it through window.__gosx_scene3d_crowd_api.
-		name: "bootstrap-feature-scene3d-crowd.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/crowd-layout.ts"),
-			sourceFile("../runtime/scene3d/crowd-rig.ts"),
-			sourceFile("../runtime/scene3d/crowd-state.ts"),
-			sourceFile("../runtime/scene3d/crowd-glsl.ts"),
-			sourceFile("../runtime/scene3d/crowd-wgsl.ts"),
-			sourceFile("../runtime/scene3d/crowd.ts"),
-		},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-zoom.js",
-		sources: []source{sourceFile("../runtime/scene3d/mount-pan.ts"), sourceFile("../runtime/scene3d/mount-zoom.ts")},
-	},
-	{
-		name:    "bootstrap-feature-scene3d-html-surface.js",
-		sources: []source{sourceFile("../runtime/scene3d/html-surface.ts")},
-	},
-	{
-		// Environment.Terrain: the CDLOD selection and both backend passes.
-		// Fetched only when a scene declares environment.terrain; the
-		// renderers call it through window.__gosx_scene3d_terrain_api.
-		name: "bootstrap-feature-scene3d-terrain.js",
-		sources: []source{
-			sourceFile("../runtime/scene3d/terrain.ts"),
-			sourceFile("../runtime/scene3d/terrain-wgsl.ts"),
-			sourceFile("../runtime/scene3d/terrain-glsl.ts"),
-		},
-	},
-	{
-		// Grounded controls ship only for scenes with an authored Walk contract.
-		name:    "bootstrap-feature-scene3d-walk.js",
-		sources: []source{sourceFile("../runtime/scene3d/walk-surfaces.ts"), sourceFile("../runtime/scene3d/walk-input.ts"), sourceFile("../runtime/scene3d/mount-walk.ts")},
-	},
-	{
-		// Decompress chunk: the quantized-array decoder, the progressive and
-		// level-of-detail ladders, and the procedural point generators. The two
-		// files call each other, so they share one chunk.
-		name: "bootstrap-feature-scene3d-decompress.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26l-feature-scene3d-decompress-prefix.ts"),
-			sourceFile("bootstrap-src/11a-scene-decompress.ts"),
-			sourceFile("bootstrap-src/11b-scene-points-generate.ts"),
-			sourceFile("bootstrap-src/26l-feature-scene3d-decompress-suffix.ts"),
-		},
-	},
-	{
-		name: "bootstrap-feature-scene3d-gltf.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26f-feature-scene3d-gltf-prefix.ts"),
-			// 19a holds the KTX2 reader and the block uploader. It must load
-			// before 19-scene-gltf.js, which reads sceneKTX2UploadPathReady
-			// before it swaps an image URI for a block variant. It ships in
-			// this chunk only: the base scene3d chunk has no lexical reader of
-			// it, and a second copy would be a second download.
-			sourceFile("bootstrap-src/19a-scene-ktx2.ts"),
-			sourceFile("../runtime/scene3d/gltf-decode-worker.ts"),
-			sourceFile("../runtime/scene3d/gltf.ts"),
-			sourceFile("../runtime/scene3d/asset-ext.ts"),
-			sourceFile("../runtime/scene3d/asset-meshopt.ts"),
-			sourceFile("bootstrap-src/26f-feature-scene3d-gltf-suffix.ts"),
-		},
-	},
-	{
-		name: "bootstrap-feature-scene3d-animation.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26g-feature-scene3d-animation-prefix.ts"),
-			sourceFile("../runtime/scene3d/animation.ts"),
-			sourceFile("bootstrap-src/26g-feature-scene3d-animation-suffix.ts"),
-		},
-	},
-	{
-		// Animation graph evaluation for models driven by motion/animgraph:
-		// layered clip sampling with bone masks and additive layers, humanoid
-		// rig mapping and retargeting, and IK. A page loads it by requiring the
-		// "scene3d-animation-graph" feature; it wraps the animation chunk's
-		// sampled-clip hooks at run time, so no renderer chunk grows.
-		name: "bootstrap-feature-scene3d-animation-graph.js",
-		sources: []source{
-			sourceFile("bootstrap-src/26n-feature-scene3d-animation-graph-prefix.ts"),
-			sourceFile("../runtime/scene3d/animation-rig.ts"),
-			sourceFile("../runtime/scene3d/ik.ts"),
-			sourceFile("../runtime/scene3d/animation-graph.ts"),
-			sourceFile("bootstrap-src/26n-feature-scene3d-animation-graph-suffix.ts"),
-		},
 	},
 	{
 		// Standalone host authorities are part of the build graph now, but their
@@ -1082,7 +654,7 @@ var outputs = []output{
 			sourceFile("../runtime/host/stripe-bridge.ts"),
 		},
 	},
-}
+}, sceneChunkOutputs()...)
 
 // inlineAssets are embedded in the server and exported by content hash.
 var navigationSources = []source{
@@ -1920,6 +1492,9 @@ func run() error {
 		return err
 	}
 	if err := generateRuntimeContract(dir, *check); err != nil {
+		return err
+	}
+	if err := generateSceneChunks(dir, *check); err != nil {
 		return err
 	}
 	if err := generateCloudLibrary(dir, *check); err != nil {

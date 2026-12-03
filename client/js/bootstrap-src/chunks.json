@@ -128,6 +128,7 @@
         "../runtime/scene3d/mount-controls.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
+        "../runtime/generated/scene-chunks.ts",
         "../runtime/scene3d/optional-chunks.ts",
         "bootstrap-src/scene3d-navigation-reuse.ts",
         "../runtime/scene3d/pipeline-warmup.ts",
@@ -364,6 +365,7 @@
         "../runtime/scene3d/mount-controls.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
+        "../runtime/generated/scene-chunks.ts",
         "../runtime/scene3d/optional-chunks.ts",
         "bootstrap-src/scene3d-navigation-reuse.ts",
         "../runtime/scene3d/mount-telemetry.ts",
@@ -372,6 +374,59 @@
         "../runtime/scene3d/mount-lifecycle.ts",
         "../runtime/scene3d/mount.ts",
         "bootstrap-src/26d-feature-scene3d-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-audio-worklet.js",
+      "sources": [
+        "../runtime/host/audio-worklet-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-motion-transport.js",
+      "sources": [
+        "../runtime/motion/transport.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-motion-track.js",
+      "sources": [
+        "../runtime/motion/track.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-motion-scene.js",
+      "sources": [
+        "../runtime/motion/easing.ts",
+        "../runtime/motion/scene.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-motion-svg.js",
+      "sources": [
+        "../runtime/motion/easing.ts",
+        "../runtime/motion/svg.ts"
+      ]
+    },
+    {
+      "name": "patch.js",
+      "sources": [
+        "../runtime/host/compatibility.ts",
+        "../runtime/host/patch.ts"
+      ]
+    },
+    {
+      "name": "relay.js",
+      "sources": [
+        "../runtime/host/compatibility.ts",
+        "../runtime/host/relay.ts"
+      ]
+    },
+    {
+      "name": "stripe-bridge.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": [
+        "../runtime/host/stripe-bridge.ts"
       ]
     },
     {
@@ -652,12 +707,6 @@
       ]
     },
     {
-      "name": "bootstrap-feature-audio-worklet.js",
-      "sources": [
-        "../runtime/host/audio-worklet-bridge.ts"
-      ]
-    },
-    {
       "name": "bootstrap-feature-scene3d-webgpu-water.js",
       "sources": [
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
@@ -704,32 +753,6 @@
       "name": "bootstrap-feature-scene3d-model-preparation.js",
       "sources": [
         "../runtime/scene3d/model-preparation.ts"
-      ]
-    },
-    {
-      "name": "bootstrap-feature-motion-transport.js",
-      "sources": [
-        "../runtime/motion/transport.ts"
-      ]
-    },
-    {
-      "name": "bootstrap-feature-motion-track.js",
-      "sources": [
-        "../runtime/motion/track.ts"
-      ]
-    },
-    {
-      "name": "bootstrap-feature-motion-scene.js",
-      "sources": [
-        "../runtime/motion/easing.ts",
-        "../runtime/motion/scene.ts"
-      ]
-    },
-    {
-      "name": "bootstrap-feature-motion-svg.js",
-      "sources": [
-        "../runtime/motion/easing.ts",
-        "../runtime/motion/svg.ts"
       ]
     },
     {
@@ -829,27 +852,6 @@
         "../runtime/scene3d/ik.ts",
         "../runtime/scene3d/animation-graph.ts",
         "bootstrap-src/26n-feature-scene3d-animation-graph-suffix.ts"
-      ]
-    },
-    {
-      "name": "patch.js",
-      "sources": [
-        "../runtime/host/compatibility.ts",
-        "../runtime/host/patch.ts"
-      ]
-    },
-    {
-      "name": "relay.js",
-      "sources": [
-        "../runtime/host/compatibility.ts",
-        "../runtime/host/relay.ts"
-      ]
-    },
-    {
-      "name": "stripe-bridge.js",
-      "requires": ["../runtime/host/host-compat.js"],
-      "sources": [
-        "../runtime/host/stripe-bridge.ts"
       ]
     }
   ],

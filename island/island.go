@@ -28,6 +28,7 @@ import (
 
 	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/htmlattr"
+	"m31labs.dev/gosx/internal/scenechunks"
 	"m31labs.dev/gosx/internal/sceneprobe"
 
 	"m31labs.dev/gosx"
@@ -1423,6 +1424,9 @@ func (r *Renderer) requiredFeaturePath(name string) string {
 	if path := r.featureChunkPaths[name]; path != "" {
 		return path
 	}
+	if spec, ok := scenechunks.Lookup(name); ok && spec.FeatureName == name {
+		return spec.DefaultPath
+	}
 	return "/gosx/bootstrap-feature-" + name + ".js"
 }
 
@@ -2517,7 +2521,11 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
 	} {
 		if chunk.enabled && chunk.path != "" {
-			b.WriteString(` data-gosx-scene3d-` + chunk.name + `-url="`)
+			spec, ok := scenechunks.Lookup(chunk.name)
+			if !ok {
+				continue
+			}
+			b.WriteString(" " + spec.DataAttr + `="`)
 			b.WriteString(html.EscapeString(chunk.path))
 			b.WriteByte('"')
 			integrity := r.compatRuntimeIntegrity(chunk.path)
@@ -2525,7 +2533,7 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 				integrity = sriIntegrity(r.compatRuntimeHash(chunk.path))
 			}
 			if integrity != "" {
-				b.WriteString(` data-gosx-scene3d-` + chunk.name + `-integrity="`)
+				b.WriteString(" " + spec.IntegrityAttr + `="`)
 				b.WriteString(html.EscapeString(integrity))
 				b.WriteByte('"')
 			}
