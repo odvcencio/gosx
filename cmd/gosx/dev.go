@@ -93,7 +93,8 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 	}
 	internalBaseURL := fmt.Sprintf("http://127.0.0.1:%s", internalPort)
 
-	runner := &devRunner{dir: absDir}
+	lanternDisabled := devLanternDisabled(options)
+	runner := &devRunner{dir: absDir, lantern: !lanternDisabled}
 	var startupErr error
 	if err := runner.start(internalPort); err != nil {
 		startupErr = err
@@ -120,7 +121,7 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 		WatchGoFiles:   discovery.WatchGoFiles,
 		ProxyTarget:    internalBaseURL,
 		SceneInspector: options.SceneInspector,
-		DisableLantern: devLanternDisabled(options),
+		DisableLantern: lanternDisabled,
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, "gosx dev: "+format+"\n", args...)
 		},
@@ -583,7 +584,8 @@ func copyFile(dst, src string) error {
 }
 
 type devRunner struct {
-	dir string
+	dir     string
+	lantern bool
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
@@ -629,7 +631,21 @@ func (r *devRunner) start(port string) error {
 	}
 
 	stderrTail := &devStderrTail{}
-	cmd := exec.Command("go", "run", ".")
+	goFlags := devGoFlags(r.dir)
+	flags := devAppTagArgs(goFlags, r.lantern)
+	var studio devStudioBuild
+	if r.lantern {
+		var err error
+		studio, err = prepareDevStudioBuild(r.dir, goFlags, flags)
+		if err != nil {
+			r.mu.Unlock()
+			return fmt.Errorf("motion studio source index: %w", err)
+		}
+		if studio.overlay != "" {
+			flags = append(flags, "-overlay="+studio.overlay)
+		}
+	}
+	cmd := exec.Command("go", append(append([]string{"run"}, flags...), ".")...)
 	cmd.Dir = r.dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = io.MultiWriter(os.Stderr, stderrTail)
@@ -638,11 +654,13 @@ func (r *devRunner) start(port string) error {
 	cmd.Env = append(os.Environ(),
 		"GOSX_DEV=1",
 		"GOSX_APP_ROOT="+r.dir,
+		"GOSX_STUDIO_INPUTS="+studio.inputs,
 		"PORT="+port,
 		"GOSX_LISTEN_ADDR="+net.JoinHostPort("127.0.0.1", port),
 	)
 	done := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
+		studio.cleanup()
 		r.mu.Unlock()
 		return err
 	}
@@ -655,6 +673,7 @@ func (r *devRunner) start(port string) error {
 
 	go func() {
 		err := cmd.Wait()
+		studio.cleanup()
 
 		r.mu.Lock()
 		expected := r.stopping

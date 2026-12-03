@@ -115,6 +115,22 @@ func TestV1CorpusContractRejectsFalseClaims(t *testing.T) {
 		edit func(*v1CorpusManifest, *string)
 	}{
 		{
+			name: "Node evidence cannot enforce frame times",
+			want: "gltf-cubic-trs-morph requires browser-e2e or hardware evidence",
+			edit: func(manifest *v1CorpusManifest, _ *string) {
+				findV1Case(manifest, "gltf-cubic-trs-morph").Requirement = "Record p95 and p99 frame times."
+			},
+		},
+		{
+			name: "Go evidence cannot enforce end-to-end behavior",
+			want: "gltf-cubic-trs-morph requires browser-e2e or hardware evidence",
+			edit: func(manifest *v1CorpusManifest, _ *string) {
+				entry := findV1Case(manifest, "gltf-cubic-trs-morph")
+				entry.Requirement = "One end-to-end proof of the route."
+				entry.Evidence[0].Kind = "go-test"
+			},
+		},
+		{
 			name: "false native backend claim",
 			want: `gltf-cubic-trs-morph does not cover target backend "native-preview"`,
 			edit: func(manifest *v1CorpusManifest, _ *string) {
@@ -302,6 +318,9 @@ func validateV1Corpus(manifest v1CorpusManifest, repoRoot, docs, workflow string
 			add("%s is enforced without CI owners and evidence", entry.ID)
 			continue
 		}
+		if err := validateV1EvidenceClass(entry); err != "" {
+			add("%s %s", entry.ID, err)
+		}
 
 		owners := make(map[string]v1CIOwner, len(entry.CIOwners))
 		usedLabels := make(map[string]bool)
@@ -377,10 +396,52 @@ func validateV1Corpus(manifest v1CorpusManifest, repoRoot, docs, workflow string
 	return errs
 }
 
+var measuredV1Requirement = regexp.MustCompile(`(?i)\b(frame[ -]+times?|p95|p99|end-to-end)\b`)
+
+func validateV1EvidenceClass(entry v1CorpusCase) string {
+	if entry.State != "enforced" || !measuredV1Requirement.MatchString(entry.Requirement) {
+		return ""
+	}
+	for _, evidence := range entry.Evidence {
+		if evidence.Kind == "browser-e2e" || evidence.Kind == "hardware" {
+			return ""
+		}
+	}
+	return "requires browser-e2e or hardware evidence for frame-time or end-to-end claims"
+}
+
+func TestV1EvidenceClasses(t *testing.T) {
+	for _, requirement := range []string{"Frame times under budget", "frame-time budget", "p95 budget", "P99 evidence", "end-to-end proof"} {
+		for _, kind := range []string{"go-test", "node-test", "browser-test", "browser-e2e", "hardware"} {
+			t.Run(requirement+"/"+kind, func(t *testing.T) {
+				entry := v1CorpusCase{State: "enforced", Requirement: requirement, Evidence: []v1CorpusEvidence{{Kind: "go-test"}, {Kind: kind}}}
+				wantError := kind != "browser-e2e" && kind != "hardware"
+				if got := validateV1EvidenceClass(entry); (got != "") != wantError {
+					t.Fatalf("validation = %q, want error %v", got, wantError)
+				}
+			})
+		}
+	}
+	if got := validateV1EvidenceClass(v1CorpusCase{State: "blocked", Requirement: "p95"}); got != "" {
+		t.Fatalf("blocked row needs no evidence: %s", got)
+	}
+	if got := validateV1EvidenceClass(v1CorpusCase{State: "enforced", Requirement: "Interpolate cubic splines"}); got != "" {
+		t.Fatalf("ordinary contract needs no measured evidence: %s", got)
+	}
+	for _, evidence := range []v1CorpusEvidence{
+		{Kind: "browser-e2e", Path: "client/js/testdata/scene3d-cubic-spline-browser.cjs"},
+		{Kind: "hardware", Path: "perf/testdata/frame-times.json"},
+	} {
+		if got := validateEvidencePath(evidence); got != "" {
+			t.Fatalf("measured evidence kind rejected: %s", got)
+		}
+	}
+}
+
 func validateEvidencePath(evidence v1CorpusEvidence) string {
 	clean := filepath.ToSlash(filepath.Clean(evidence.Path))
 	if evidence.Path == "" || filepath.IsAbs(evidence.Path) || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "path must be a repository-relative test"
+		return "path must be repository-relative evidence"
 	}
 	switch evidence.Kind {
 	case "go-test":
@@ -391,10 +452,13 @@ func validateEvidencePath(evidence v1CorpusEvidence) string {
 		if !strings.HasSuffix(clean, ".test.js") && !strings.HasSuffix(clean, ".test.mjs") {
 			return "is not a Node test path"
 		}
-	case "browser-test":
+	case "browser-test", "browser-e2e":
 		if !strings.Contains(clean, "/testdata/") || !strings.HasSuffix(clean, "-browser.cjs") {
 			return "is not a bounded browser test path"
 		}
+	case "hardware":
+		// Hardware records still need a real file, marker and exact CI owner;
+		// validateV1Corpus checks those alongside backend coverage.
 	default:
 		return fmt.Sprintf("has unknown test kind %q", evidence.Kind)
 	}

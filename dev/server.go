@@ -4,6 +4,7 @@ package dev
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	xhtml "golang.org/x/net/html"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/server"
 )
@@ -30,6 +32,11 @@ const (
 	defaultWatchDebounce = 75 * time.Millisecond
 	defaultListenAddr    = ":3000"
 )
+
+const lanternMotionPath = "/gosx/dev/devtools-lantern-motion.js"
+
+//go:embed devtools_lantern_motion.js
+var lanternMotionJS []byte
 
 type snapshotEntry struct {
 	ModTime        time.Time
@@ -161,6 +168,12 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 
+	mux.HandleFunc("GET "+lanternMotionPath, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(lanternMotionJS)
+	})
+	mux.HandleFunc("GET /gosx/dev/studio/origins", s.serveMotionOrigins)
 	mux.HandleFunc("GET "+server.DevtoolsLanternPath, server.ServeDevtoolsLantern)
 	mux.Handle("GET /gosx/islands/", http.StripPrefix("/gosx/islands/", s.buildDirFileServer("islands")))
 	mux.Handle("GET /gosx/css/", http.StripPrefix("/gosx/css/", s.buildDirFileServer("css")))
@@ -377,6 +390,15 @@ func (s *Server) serveAssetFile(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, path)
 		return
 	}
+	// A dev page may not declare the optional feature the inspector needs.
+	// The dev build also stages these chunks under their compatibility names.
+	switch rel {
+	case "runtime/bootstrap-feature-motion-transport.js", "runtime/bootstrap-feature-motion-track.js", "runtime/bootstrap-controller-input.js":
+		if info, err := os.Stat(filepath.Join(s.BuildDir, filepath.Base(rel))); err == nil && info.Mode().IsRegular() {
+			s.serveBuildFile(w, r, filepath.Base(rel), "application/javascript")
+			return
+		}
+	}
 	// Framework assets embedded in the app have no staged file in dev builds.
 	s.serveProxy(w, r)
 }
@@ -546,14 +568,54 @@ func (s *Server) injectDevScripts(body string) string {
 	if s.ElioChange != nil && !strings.Contains(body, "data-gosx-dev-elio") {
 		body = injectDevScriptSnippet(body, elioSwapScript)
 	}
-	if !s.DisableLantern && !strings.Contains(body, server.DevtoolsLanternPath) && !strings.Contains(body, "data-gosx-dev-lantern") {
-		body = injectDevScriptSnippet(body, `<script defer data-gosx-dev-lantern="true" src="`+server.DevtoolsLanternPath+`"></script>`)
+	if !s.DisableLantern {
+		body = s.injectLantern(body)
 	}
 	if !s.SceneInspector || strings.Contains(body, "data-gosx-dev-scene-inspector") {
 		return body
 	}
 	snippet := `<script data-gosx-dev-scene-inspector="true">window.__gosx_scene3d_inspector=true;</script>`
 	return injectDevScriptSnippet(body, snippet)
+}
+
+// Respect a Lantern script supplied by the app, including one in the body.
+func (s *Server) injectLantern(body string) string {
+	dir, _ := filepath.Abs(s.Dir)
+	project := sha256.Sum256([]byte(dir))
+	motion := fmt.Sprintf(`<script defer src="%s" data-gosx-motion-project="%x"></script>`, lanternMotionPath, project[:12])
+	after := 0
+	if strings.Contains(body, server.DevtoolsLanternPath) || strings.Contains(body, "data-gosx-dev-lantern") {
+		z := xhtml.NewTokenizer(strings.NewReader(body))
+		pos, lantern := 0, false
+		for {
+			kind := z.Next()
+			pos += len(z.Raw())
+			if kind == xhtml.ErrorToken {
+				break
+			}
+			if kind == xhtml.StartTagToken {
+				tag := z.Token()
+				if tag.Data != "script" {
+					continue
+				}
+				for _, attr := range tag.Attr {
+					if attr.Key == "src" && attr.Val == lanternMotionPath {
+						return body
+					}
+					if attr.Key == "data-gosx-dev-lantern" || attr.Key == "src" && attr.Val == server.DevtoolsLanternPath {
+						lantern = true
+					}
+				}
+			}
+			if kind == xhtml.EndTagToken && lantern && z.Token().Data == "script" {
+				after, lantern = pos, false
+			}
+		}
+	}
+	if after > 0 {
+		return body[:after] + motion + body[after:]
+	}
+	return injectDevScriptSnippet(body, `<script defer data-gosx-dev-lantern="true" src="`+server.DevtoolsLanternPath+`"></script>`+motion)
 }
 
 func injectDevScriptSnippet(body, snippet string) string {

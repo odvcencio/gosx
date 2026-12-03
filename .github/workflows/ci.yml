@@ -72,15 +72,20 @@ jobs:
   # parallel, so this lane needs neither TinyGo nor Node. A main-path run
   # measured 14m10s (run 33836750032, job 100910735401), and a PR run reached
   # its final test gate at 14m59 before the 15-minute ceiling cancelled teardown
-  # (run 33853282910, job 100960713148). A 20-minute fail-safe stays bounded
-  # while allowing normal runner variance and post-step cleanup.
+  # (run 33853282910, job 100960713148). With full history and the expanded
+  # suite, run 47089136873 passed unit/editor/fuzz tests but hit 20 minutes
+  # linking the Windows CLI test binary. Keep a bounded 25-minute fail-safe
+  # for that final cross-compile gate and post-step cleanup.
   go-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # pkgmap compares layer exceptions with origin/main's merge base.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
