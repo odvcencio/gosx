@@ -30,6 +30,13 @@ const MountFrameCancelEvent = "gosx:scene3d:frame-cancel"
 // device and again when a rebuilt renderer draws. The page does not reload.
 const MountGraphicsResetEvent = "gosx:scene3d:graphics-reset"
 
+// MountFirstCompleteFrameEvent is emitted once on a mount when a frame is
+// submitted with nothing pending (see FrameStats.PendingResources): the first
+// settled frame since the mount started, and again after a context loss or a
+// renderer swap restarted the count. A page that shows a still until its scene
+// is ready listens for it.
+const MountFirstCompleteFrameEvent = "gosx:scene3d:first-complete-frame"
+
 // GraphicsReset phases.
 const (
 	GraphicsResetLost     = "lost"

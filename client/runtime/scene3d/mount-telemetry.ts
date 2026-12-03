@@ -25,7 +25,7 @@
   // Typed attribute failures and telemetry producer failures stay contained,
   // but are visible as structured diagnostics instead of being swallowed.
   // ---------------------------------------------------------------------------
-  window.__gosx_scene3d_telemetry = function sceneTelemSnapshot(mountOrOptions) {
+  window.__gosx_scene3d_telemetry = function sceneTelemSnapshot(mountOrOptions: any) {
     var options = mountOrOptions
       && typeof mountOrOptions === "object"
       && typeof mountOrOptions.getAttribute !== "function"
@@ -36,11 +36,11 @@
     var scope = options ? String(options.scope || "mount").trim().toLowerCase() : "mount";
 
     function liveMountRecords() {
-      var out = [];
+      var out: any[] = [];
       var registry = typeof window !== "undefined" ? window.__gosx_scene3d_debug_registry : null;
       if (registry && typeof registry.forEach === "function") {
-        registry.forEach(function(record) {
-          if (!record || !record.mount || out.some(function(entry) { return entry.mount === record.mount; })) return;
+        registry.forEach(function(record: any) {
+          if (!record || !record.mount || out.some(function(entry: any) { return entry.mount === record.mount; })) return;
           out.push({ mount: record.mount, record: record });
         });
         return out;
@@ -48,24 +48,24 @@
       if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return out;
       var mounts = document.querySelectorAll("[data-gosx-scene3d-mounted]");
       for (var i = 0; i < mounts.length; i += 1) {
-        if (mounts[i] && !out.some(function(entry) { return entry.mount === mounts[i]; })) {
+        if (mounts[i] && !out.some(function(entry: any) { return entry.mount === mounts[i]; })) {
           out.push({ mount: mounts[i], record: null });
         }
       }
       return out;
     }
 
-    function recordForMount(mount) {
+    function recordForMount(mount: any) {
       var registry = typeof window !== "undefined" ? window.__gosx_scene3d_debug_registry : null;
-      var found = null;
+      var found: any = null;
       if (!registry || typeof registry.forEach !== "function") return null;
-      registry.forEach(function(record) {
+      registry.forEach(function(record: any) {
         if (!found && record && record.mount === mount) found = record;
       });
       return found;
     }
 
-    function producerFailureEntry(producer, err) {
+    function producerFailureEntry(producer: any, err: any) {
       return {
         severity: "warn",
         code: "scene.telemetry.snapshot_failed",
@@ -77,8 +77,8 @@
       };
     }
 
-    function readPageCapabilities(reportFailure) {
-      var webgpu = null;
+    function readPageCapabilities(reportFailure: any) {
+      var webgpu: any = null;
       if (typeof window !== "undefined" && typeof window.__gosx_scene3d_webgpu_diagnostics === "function") {
         try {
           var d = window.__gosx_scene3d_webgpu_diagnostics();
@@ -99,17 +99,17 @@
       return { webgpu: webgpu };
     }
 
-    function mountSnapshot(mount, record, pageCapabilities) {
+    function mountSnapshot(mount: any, record: any, pageCapabilities: any) {
       if (!mount || typeof mount.getAttribute !== "function") return null;
-      var parseDiagnostics = [];
+      var parseDiagnostics: any[] = [];
 
-      function attributeName(name) { return "data-gosx-scene3d-" + name; }
-      function attr(name) {
+      function attributeName(name: any) { return "data-gosx-scene3d-" + name; }
+      function attr(name: any) {
         var value = mount.getAttribute(attributeName(name));
         return value == null ? null : String(value);
       }
-      function invalidAttr(name, value, expected, reason, error) {
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var data = { attribute: attributeName(name), value: value, expected: expected, reason: reason };
+      function invalidAttr(name: any, value: any, expected: any, reason: any, error?: any) {
+        var data: Record<string, any> = { attribute: attributeName(name), value: value, expected: expected, reason: reason };
         if (error) data.error = error;
         parseDiagnostics.push({
           severity: "warn",
@@ -118,46 +118,46 @@
           data: data,
         });
       }
-      function numAttr(name) {
+      function numAttr(name: any) {
         var value = attr(name);
         if (value === null) return null;
         var trimmed = value.trim();
         var parsed = trimmed === "" ? NaN : Number(trimmed);
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (!Number.isFinite(parsed)) {
+        if (!Number.isFinite(parsed)) {
           invalidAttr(name, value, "finite-number", "invalid-value");
           return null;
         }
         return parsed;
       }
-      function boolAttr(name) {
+      function boolAttr(name: any) {
         var value = attr(name);
         if (value === null) return null;
         if (value === "true") return true;
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (value === "false") return false;
+        if (value === "false") return false;
         invalidAttr(name, value, "true-or-false", "invalid-value");
         return null;
       }
-      function objectJSONAttr(name) {
+      function objectJSONAttr(name: any) {
         var value = attr(name);
         if (value === null) return null;
         try {
           var parsed = JSON.parse(value);
-          /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
             invalidAttr(name, value, "json-object", "invalid-value");
             return null;
           }
           return parsed;
-        } catch (err) {
+        } catch (err: any) {
           invalidAttr(name, value, "json-object", "parse-error",
             err && err.message ? String(err.message) : String(err || ""));
           return null;
         }
       }
-      function producerFailure(producer, err) {
+      function producerFailure(producer: any, err: any) {
         parseDiagnostics.push(producerFailureEntry(producer, err));
       }
 
-      var debugSnapshot = null;
+      var debugSnapshot: any = null;
       record = record || recordForMount(mount);
       if (record && typeof record.snapshot === "function") {
         try { debugSnapshot = record.snapshot("full"); } catch (err) { producerFailure("debug-surface", err); }
@@ -169,12 +169,12 @@
       }
 
       if (!pageCapabilities) {
-        pageCapabilities = readPageCapabilities(function(failure) {
+        pageCapabilities = readPageCapabilities(function(failure: any) {
           parseDiagnostics.push(failure);
         });
       }
 
-      var liveTelemetry = null;
+      var liveTelemetry: any = null;
       var liveHandle = mount.__gosxScene3DHandle;
       if (liveHandle && typeof liveHandle.getTelemetry === "function") {
         try { liveTelemetry = liveHandle.getTelemetry(); } catch (err) { producerFailure("mount-handle", err); }
@@ -232,12 +232,12 @@
     }
 
     if (scope === "page") {
-      var pageDiagnostics = [];
-      var pageCapabilities = readPageCapabilities(function(failure) {
+      var pageDiagnostics: any[] = [];
+      var pageCapabilities = readPageCapabilities(function(failure: any) {
         pageDiagnostics.push(failure);
       });
       var entries = liveMountRecords();
-      var mounts = [];
+      var mounts: any[] = [];
       var diagnostics = pageDiagnostics.slice();
       for (var i = 0; i < entries.length; i += 1) {
         var snapshot = mountSnapshot(entries[i].mount, entries[i].record, pageCapabilities);

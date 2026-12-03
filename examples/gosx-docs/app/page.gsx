@@ -71,18 +71,19 @@ func Page() Node {
 					data-gosx-motion-trigger="view"
 					data-gosx-motion-preset="slide-up"
 				>
-					<p class="kicker">Scene3D + Selena</p>
+					<p class="kicker">Scene3D + Selena + Elio</p>
 					<h2 id="gpu-story-title">
-						One scene graph. One shader source. Two GPU backends.
+						One scene graph. RenderGraph DAG. Two GPU backends.
 					</h2>
 					<p>
-						Scene3D lowers typed Go scenes into shared SceneIR. Selena compiles each authored
+						Scene3D lowers typed Go scenes into a declarative RenderGraph DAG with aliased render targets. Elio ComputeGraph executes GPU simulation and culling passes, while Selena Surface v2 compiles each
 						<code>.sel</code>
-						shader to WGSL for WebGPU and GLES for WebGL2. GoSX selects and drives the backend; the demo does not carry a second hand-written WebGL implementation.
+						shader to WGSL for WebGPU and GLES for WebGL2&mdash;giving every study WebGPU/WebGL2 parity without a second hand-written backend.
 					</p>
 					<div class="gpu-story__actions">
 						<a href="/demos/water" data-gosx-link="true" class="showcase__link">Run the water system</a>
 						<a href="/docs/scene3d" data-gosx-link="true" class="showcase__link">Read the Scene3D model</a>
+						<a href="/capabilities" data-gosx-link="true" class="showcase__link">Inspect backend parity</a>
 					</div>
 				</div>
 				<div
@@ -93,25 +94,63 @@ func Page() Node {
 					data-gosx-motion-preset="slide-up"
 				>
 					<div class="pipeline__source">
-						<span class="pipeline__label">Author once</span>
-						<strong>Go scene + Selena shader</strong>
+						<span class="pipeline__label">Author once in Go</span>
+						<strong>SceneIR + Elio ComputeGraph + Selena</strong>
+					</div>
+					<div class="pipeline__spine" aria-hidden="true"></div>
+					<div class="pipeline__graph">
+						<span class="pipeline__label">Unified frame schedule</span>
+						<strong>RenderGraph DAG &middot; Zero-copy command ring</strong>
 					</div>
 					<div class="pipeline__spine" aria-hidden="true"></div>
 					<div class="pipeline__outputs">
-						<div>
+						<div class="pipeline__output pipeline__output--webgpu">
 							<span class="pipeline__label">Preferred</span>
 							<strong>WebGPU</strong>
-							<small>WGSL render + compute</small>
+							<small>WGSL compute &middot; GTAO/SSR &middot; Volumetrics</small>
 						</div>
-						<div>
-							<span class="pipeline__label">Compatible</span>
+						<div class="pipeline__output">
+							<span class="pipeline__label">Parity</span>
 							<strong>WebGL2</strong>
-							<small>GLES render + ping-pong</small>
+							<small>GLES RenderGraph &middot; VAO/UBO turbo</small>
 						</div>
 					</div>
 					<footer class="pipeline__footer">
-						Shared bindings &middot; native harness evidence &middot; no demo JavaScript
+						Shared bindings &middot; WebGPU / WebGL2 parity &middot; zero demo JavaScript
 					</footer>
+				</div>
+			</div>
+			<div
+				class="flagship-strip section-shell"
+				aria-labelledby="flagship-strip-title"
+				data-gosx-motion
+				data-gosx-motion-trigger="view"
+				data-gosx-motion-preset="slide-up"
+			>
+				<div class="flagship-strip__head">
+					<div>
+						<p class="kicker">Live GPU showcase</p>
+						<h3 id="flagship-strip-title">Open a flagship study directly.</h3>
+					</div>
+					<a href="/demos" data-gosx-link="true" class="showcase__link">Browse all 14 demos</a>
+				</div>
+				<div class="flagship-strip__grid">
+					<Each of={data.flagshipDemos} as="demo">
+						<a class="flagship-card" href={demo.href} data-gosx-native={demo.native} data-gosx-link="true">
+							<div class="flagship-card__media">
+								<img src={demo.poster} alt="" width="960" height="600" loading="lazy" decoding="async" />
+								<span class="flagship-card__badge">WebGPU &middot; WebGL2</span>
+							</div>
+							<div class="flagship-card__body">
+								<span class="flagship-card__stack">{demo.stack}</span>
+								<div class="flagship-card__title-row">
+									<h4>{demo.title}</h4>
+									<span class="flagship-card__arrow" aria-hidden="true">&rarr;</span>
+								</div>
+								<p>{demo.summary}</p>
+							</div>
+						</a>
+					</Each>
 				</div>
 			</div>
 		</section>

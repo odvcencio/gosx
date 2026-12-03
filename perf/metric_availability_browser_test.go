@@ -112,4 +112,58 @@ func TestInstrumentationFlushesPendingSceneMeasures(t *testing.T) {
 	if !captured {
 		t.Fatal("pending scene measure was lost before the observer callback ran")
 	}
+	if err := d.Evaluate(`(() => {
+		performance.clearMeasures('scene3d-render');
+		performance.measure('scene3d-render', {start: performance.now()});
+	})()`, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := CollectPageReport(d, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Scene == nil || p.Scene.CPURenderSubmit == nil || p.Scene.CPURenderSubmit.Stats.Count != 2 {
+		t.Fatalf("CPU submit must include both the cleared and the live measure once: %+v", p.Scene)
+	}
+}
+
+func TestCollectPageReportCapturesFirstCompleteSceneFrame(t *testing.T) {
+	d := requireDriver(t, 10*time.Second)
+	if err := InjectDriver(d); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><div id="scene" data-gosx-scene3d-mounted="true"></div><script>
+const mount = document.getElementById('scene');
+function announce(firstCompleteFrameMs, failedResources) {
+  mount.dispatchEvent(new CustomEvent('gosx:scene3d:first-complete-frame', {
+    detail: {firstCompleteFrameMs, failedResources}
+  }));
+}
+performance.measure('scene3d-render', {start: performance.now()});
+window.readyEventAt = performance.now();
+announce(12.5, 1);
+announce(3, 0);
+</script>`)
+	}))
+	defer srv.Close()
+	if err := d.Navigate(srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	var eventAt float64
+	if err := d.Evaluate(`window.readyEventAt`, &eventAt); err != nil {
+		t.Fatal(err)
+	}
+	p, err := CollectPageReport(d, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Scene == nil || len(p.Scene.Mounts) != 1 {
+		t.Fatalf("expected one observed scene mount: %+v", p.Scene)
+	}
+	ready := p.Scene.Mounts[0].FirstCompleteFrame
+	if ready == nil || ready.AfterNavigationMs < eventAt || ready.RendererElapsedMs != 12.5 || ready.FailedResources != 1 {
+		t.Fatalf("first complete frame was lost or overwritten: %+v (event at %.2f ms)", ready, eventAt)
+	}
 }

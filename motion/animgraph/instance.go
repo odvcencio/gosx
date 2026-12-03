@@ -109,6 +109,11 @@ type layerState struct {
 	sampled bool
 }
 
+type morphState struct {
+	weights []float64
+	has     bool
+}
+
 // Instance is one character's animation state. It is not safe for
 // concurrent use. Step does not allocate once the event buffer has grown to
 // its peak size.
@@ -121,6 +126,10 @@ type Instance struct {
 	curves    []float64
 	curveAcc  []float64
 	curveHas  []bool
+	morphs    []morphState
+	morphAcc  []float64
+	morphHas  []bool
+	morphTmp  []float64
 	ik        []IKInput
 	look      []LookInput
 	dt        float64
@@ -134,8 +143,9 @@ type Instance struct {
 	// LOD skips.
 	sinceEncode float64
 	// root is the model placement sent with each frame while hasRoot is set.
-	root    Pose
-	hasRoot bool
+	root      Pose
+	hasRoot   bool
+	rootDelta [4]float32
 }
 
 // New creates an Instance for the Scene3D model with the given ID. The model
@@ -153,6 +163,28 @@ func (p *Program) New(modelID string) *Instance {
 		ik:       make([]IKInput, len(p.ik)),
 		look:     make([]LookInput, len(p.look)),
 		actions:  make([]actionState, len(p.layers)),
+	}
+	if len(p.morphNodes) > 0 {
+		totalTargets := 0
+		maxTargets := 0
+		for i := range p.morphNodes {
+			c := p.morphNodes[i].targetCount
+			totalTargets += c
+			if c > maxTargets {
+				maxTargets = c
+			}
+		}
+		in.morphs = make([]morphState, len(p.morphNodes))
+		backing := make([]float64, totalTargets)
+		off := 0
+		for i := range p.morphNodes {
+			c := p.morphNodes[i].targetCount
+			in.morphs[i].weights = backing[off : off+c : off+c]
+			off += c
+		}
+		in.morphAcc = make([]float64, totalTargets)
+		in.morphHas = make([]bool, len(p.morphNodes))
+		in.morphTmp = make([]float64, maxTargets)
 	}
 	in.lod = newLODState(len(p.layers))
 	points := p.maxPoints
@@ -201,7 +233,9 @@ func (in *Instance) Reset() {
 		in.buildSamples(li)
 	}
 	in.events = in.events[:0]
+	in.rootDelta = [4]float32{}
 	in.updateCurves()
+	in.updateMorphs()
 }
 
 // SetFloat sets a parameter by name. Unknown names are ignored.
@@ -298,6 +332,7 @@ func (in *Instance) SetLayerSamples(layer int, samples ...Sample) bool {
 	in.actions[layer] = actionState{}
 	ls.weight = in.sampledWeight(layer)
 	in.updateCurves()
+	in.updateMorphs()
 	return true
 }
 
@@ -311,6 +346,7 @@ func (in *Instance) ReleaseLayerSamples(layer int) {
 	in.layers[layer].sampled = false
 	in.buildSamples(layer)
 	in.updateCurves()
+	in.updateMorphs()
 }
 
 // LayerSampled reports whether SetLayerSamples owns a layer.
@@ -358,6 +394,13 @@ func (in *Instance) ClearRoot() { in.hasRoot = false }
 // Root returns the placement SetRoot stored, and whether one is set.
 func (in *Instance) Root() (Pose, bool) { return in.root, in.hasRoot }
 
+// RootMotionDelta returns the blended model-space root motion delta (dx, dy,
+// dz, dyaw) extracted during the most recent Step, handling clip loop
+// wraparound cleanly.
+func (in *Instance) RootMotionDelta() (dx, dy, dz, dyaw float32) {
+	return in.rootDelta[0], in.rootDelta[1], in.rootDelta[2], in.rootDelta[3]
+}
+
 // Step advances every layer by dt seconds: crossfades, clip times, events,
 // then at most one transition per layer. Negative or non-finite dt counts as
 // zero.
@@ -369,10 +412,27 @@ func (in *Instance) Step(dt float64) {
 	in.sinceEncode += dt
 	in.steps++
 	in.events = in.events[:0]
+	var rootAcc [4]float64
 	for li := range in.layers {
-		in.stepLayer(li, dt)
+		delta, hasDelta := in.stepLayer(li, dt)
+		if hasDelta {
+			lw := clamp01(in.layerScale(li))
+			if in.prog.layers[li].additive {
+				rootAcc[0] += float64(delta[0] * lw)
+				rootAcc[1] += float64(delta[1] * lw)
+				rootAcc[2] += float64(delta[2] * lw)
+				rootAcc[3] += float64(delta[3] * lw)
+			} else {
+				rootAcc[0] += float64((delta[0] - rootAcc[0]) * lw)
+				rootAcc[1] += float64((delta[1] - rootAcc[1]) * lw)
+				rootAcc[2] += float64((delta[2] - rootAcc[2]) * lw)
+				rootAcc[3] += float64((delta[3] - rootAcc[3]) * lw)
+			}
+		}
 	}
+	in.rootDelta = [4]float32{float32(rootAcc[0]), float32(rootAcc[1]), float32(rootAcc[2]), float32(rootAcc[3])}
 	in.updateCurves()
+	in.updateMorphs()
 	in.advanceLOD(dt)
 }
 
@@ -405,6 +465,70 @@ func (in *Instance) Curve(name string) float64 {
 		return in.curves[index]
 	}
 	return 0
+}
+
+// MorphNodeCount returns the number of morphed nodes declared across the
+// program's clips.
+func (in *Instance) MorphNodeCount() int { return len(in.morphs) }
+
+// MorphWeights returns a newly allocated slice of the blended morph target
+// weights for node after the last Step (or nil if node has no morph tracks).
+// An empty node name returns the first morphed node when present.
+func (in *Instance) MorphWeights(node string) []float64 {
+	return in.MorphWeightsInto(node, nil)
+}
+
+// MorphWeightsInto writes the blended morph target weights for node into dst
+// (reusing dst's backing array when large enough) and returns the slice.
+func (in *Instance) MorphWeightsInto(node string, dst []float64) []float64 {
+	idx := in.morphNodeSlot(node)
+	if idx < 0 {
+		return nil
+	}
+	src := in.morphs[idx].weights
+	if cap(dst) < len(src) {
+		dst = make([]float64, len(src))
+	} else {
+		dst = dst[:len(src)]
+	}
+	copy(dst, src)
+	return dst
+}
+
+// MorphWeight returns the blended morph weight for node at target index, or 0.
+func (in *Instance) MorphWeight(node string, target int) float64 {
+	idx := in.morphNodeSlot(node)
+	if idx < 0 || target < 0 || target >= len(in.morphs[idx].weights) {
+		return 0
+	}
+	return in.morphs[idx].weights[target]
+}
+
+// MorphWeightByName returns the blended morph weight for a named morph target,
+// or 0 if not declared.
+func (in *Instance) MorphWeightByName(name string) float64 {
+	ref, ok := in.prog.morphTargetName[name]
+	if !ok || ref.nodeIndex < 0 || ref.nodeIndex >= len(in.morphs) {
+		return 0
+	}
+	w := in.morphs[ref.nodeIndex].weights
+	if ref.targetIndex < 0 || ref.targetIndex >= len(w) {
+		return 0
+	}
+	return w[ref.targetIndex]
+}
+
+func (in *Instance) morphNodeSlot(node string) int {
+	if len(in.morphs) == 0 {
+		return -1
+	}
+	if idx, ok := in.prog.morphNodeIndex[node]; ok {
+		return idx
+	}
+	if node == "" {
+		return 0
+	}
+	return -1
 }
 
 // Samples returns the clips the renderer will sample for a layer. The slice
@@ -490,7 +614,7 @@ func (in *Instance) SetIKEndNormal(chain int, n [3]float64, w float64) {
 	if chain < 0 || chain >= len(in.ik) || !in.prog.ik[chain].palm || !finite3(n) || !finite(w) {
 		return
 	}
-	length := math.Sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2])
+	length := math.Sqrt(float64(n[0]*n[0]) + float64(n[1]*n[1]) + float64(n[2]*n[2]))
 	if length < 1e-6 {
 		return
 	}
@@ -512,7 +636,7 @@ func (in *Instance) SetGround(chain int, height float64, normal [3]float64) {
 	if chain < 0 || chain >= len(in.ik) || !finite(height) || !finite3(normal) {
 		return
 	}
-	length := math.Sqrt(normal[0]*normal[0] + normal[1]*normal[1] + normal[2]*normal[2])
+	length := math.Sqrt(float64(normal[0]*normal[0]) + float64(normal[1]*normal[1]) + float64(normal[2]*normal[2]))
 	if length < 1e-9 {
 		normal, length = [3]float64{0, 1, 0}, 1
 	}
@@ -542,9 +666,9 @@ func (in *Instance) IKWeight(chain int) float64 {
 	if chain < 0 || chain >= len(in.ik) {
 		return 0
 	}
-	w := in.ik[chain].Weight * in.lod.ik
+	w := float64(in.ik[chain].Weight * in.lod.ik)
 	if curve := in.prog.ik[chain].weightCurve; curve >= 0 {
-		w *= clamp01(in.curves[curve])
+		w = float64(w * clamp01(in.curves[curve]))
 	}
 	return w
 }
@@ -557,12 +681,12 @@ func (in *Instance) SetLookAt(chain int, target [3]float64, weight float64) {
 	in.look[chain] = LookInput{Weight: clamp01(weight), Target: target}
 }
 
-func (in *Instance) stepLayer(li int, dt float64) {
+func (in *Instance) stepLayer(li int, dt float64) ([4]float64, bool) {
 	ls := &in.layers[li]
 	if ls.sampled {
 		// The caller owns the samples; only the layer weight follows Step.
 		ls.weight = in.sampledWeight(li)
-		return
+		return [4]float64{}, false
 	}
 	machine := &in.prog.layers[li].machine
 	if ls.fading {
@@ -577,13 +701,14 @@ func (in *Instance) stepLayer(li int, dt float64) {
 		in.motionWeights(sd, si)
 		si.prev = si.phase
 		if d := in.effectiveDuration(sd, si); d > 0 {
-			si.phase += dt * in.stateSpeed(sd, si) / d
+			si.phase += float64(dt*in.stateSpeed(sd, si)) / d
 		}
 	}
 	if leader := in.prog.layers[li].syncLayer; leader >= 0 {
 		in.syncToLayer(li, leader)
 	}
 	in.updateStackWeights(ls)
+	machineDelta, hasMachineRoot := in.layerMachineRootDelta(li)
 	in.fireEvents(li)
 	for k := 0; k < ls.n; k++ {
 		ls.stack[k].fresh = false
@@ -593,8 +718,17 @@ func (in *Instance) stepLayer(li int, dt float64) {
 		in.updateStackWeights(ls)
 	}
 	in.buildSamples(li)
-	in.advanceAction(li, dt)
+	actDelta, actWeight, hasActRoot := in.advanceAction(li, dt)
 	in.mergeAction(li)
+	if !hasMachineRoot && !hasActRoot {
+		return [4]float64{}, false
+	}
+	var out [4]float64
+	invAct := 1.0 - actWeight
+	for k := 0; k < 4; k++ {
+		out[k] = float64(machineDelta[k]*invAct) + float64(actDelta[k]*actWeight)
+	}
+	return out, true
 }
 
 // syncToLayer gives this layer's playing states the normalized time of the
@@ -629,7 +763,7 @@ func (in *Instance) syncToLayer(li, leader int) {
 func (in *Instance) layerScale(li int) float64 {
 	w := in.layers[li].runtimeWeight
 	if param := in.prog.layers[li].weightParam; param >= 0 {
-		w *= clamp01(in.params[param])
+		w = float64(w * clamp01(in.params[param]))
 	}
 	return w
 }
@@ -680,7 +814,7 @@ func (in *Instance) updateStackWeights(ls *layerState) {
 	a := clamp01(ls.fadeElapsed / ls.fadeDuration)
 	ls.stack[ls.n-1].weight = a
 	for k := 0; k < ls.n-1; k++ {
-		ls.stack[k].weight = ls.stack[k].from * (1 - a)
+		ls.stack[k].weight = float64(ls.stack[k].from * (1 - a))
 	}
 }
 
@@ -737,7 +871,7 @@ func gradientBand(px, py []float64, x, y float64, out []float64) {
 				continue
 			}
 			bx, by := px[j]-px[i], py[j]-py[i]
-			v := 1 - (ax*bx+ay*by)/(bx*bx+by*by)
+			v := 1 - (float64(ax*bx)+float64(ay*by))/(float64(bx*bx)+float64(by*by))
 			if v < h {
 				h = v
 			}
@@ -752,7 +886,7 @@ func gradientBand(px, py []float64, x, y float64, out []float64) {
 		best, bestDist := 0, math.Inf(1)
 		for i := 0; i < n; i++ {
 			out[i] = 0
-			if d := (x-px[i])*(x-px[i]) + (y-py[i])*(y-py[i]); d < bestDist {
+			if d := float64((x-px[i])*(x-px[i])) + float64((y-py[i])*(y-py[i])); d < bestDist {
 				best, bestDist = i, d
 			}
 		}
@@ -773,15 +907,15 @@ func (in *Instance) effectiveDuration(sd *stateDef, si *stateInst) float64 {
 	}
 	d := 0.0
 	for j, clip := range sd.clips {
-		d += si.w[j] * in.prog.clips[clip].duration
+		d += float64(si.w[j] * in.prog.clips[clip].duration)
 	}
 	return d
 }
 
 func (in *Instance) stateSpeed(sd *stateDef, si *stateInst) float64 {
-	speed := sd.speed * si.speedScale
+	speed := float64(sd.speed * si.speedScale)
 	if sd.speedParam >= 0 {
-		speed *= in.params[sd.speedParam]
+		speed = float64(speed * in.params[sd.speedParam])
 	}
 	if !(speed > 0) {
 		return 0
@@ -909,7 +1043,7 @@ func (in *Instance) fireEvents(li int) {
 			si := &ls.stack[k]
 			sd := &machine.states[si.state]
 			for j, clip := range sd.clips {
-				w := si.weight * si.w[j]
+				w := float64(si.weight * si.w[j])
 				if w > 0 && w >= in.prog.eventMin {
 					in.clipEvents(li, si, sd, clip, w)
 				}
@@ -938,7 +1072,7 @@ func (in *Instance) fireEvents(li int) {
 			clipSlot = j
 		}
 	}
-	if w := si.weight * si.w[clipSlot]; w > 0 && w >= in.prog.eventMin {
+	if w := float64(si.weight * si.w[clipSlot]); w > 0 && w >= in.prog.eventMin {
 		in.clipEvents(li, si, sd, sd.clips[clipSlot], w)
 	}
 }
@@ -989,7 +1123,7 @@ func (in *Instance) buildSamples(li int) {
 		}
 		playing += si.weight
 		for j, clip := range sd.clips {
-			w := si.weight * si.w[j]
+			w := float64(si.weight * si.w[j])
 			if w < minSampleWeight {
 				continue
 			}
@@ -1011,14 +1145,14 @@ func (in *Instance) buildSamples(li int) {
 		}
 	}
 	ls.playing = playing
-	ls.weight = clamp01(in.layerScale(li) * playing)
+	ls.weight = clamp01(float64(in.layerScale(li) * playing))
 }
 
 func clipTime(phase, duration float64, loop bool) float64 {
 	if loop {
-		return (phase - math.Floor(phase)) * duration
+		return float64((phase - math.Floor(phase)) * duration)
 	}
-	return clamp01(phase) * duration
+	return float64(clamp01(phase) * duration)
 }
 
 func (in *Instance) updateCurves() {
@@ -1041,7 +1175,7 @@ func (in *Instance) updateCurves() {
 			s := &ls.samples[i]
 			total += s.Weight
 			for _, cd := range in.prog.clips[s.Clip].curves {
-				in.curveAcc[cd.curve] += s.Weight * evalCurve(cd.keys, s.Time)
+				in.curveAcc[cd.curve] += float64(s.Weight * evalCurve(cd.keys, s.Time))
 				in.curveHas[cd.curve] = true
 			}
 		}
@@ -1052,9 +1186,9 @@ func (in *Instance) updateCurves() {
 			}
 			v := in.curveAcc[c] / total
 			if additive {
-				in.curves[c] += v * ls.weight
+				in.curves[c] += float64(v * ls.weight)
 			} else {
-				in.curves[c] += (v - in.curves[c]) * ls.weight
+				in.curves[c] += float64((v - in.curves[c]) * ls.weight)
 			}
 		}
 	}
@@ -1081,7 +1215,322 @@ func evalCurve(keys []CurveKey, t float64) float64 {
 	if span <= 0 {
 		return keys[hi].V
 	}
-	return keys[lo].V + (keys[hi].V-keys[lo].V)*(t-keys[lo].T)/span
+	return keys[lo].V + float64((keys[hi].V-keys[lo].V)*(t-keys[lo].T))/span
+}
+
+func (in *Instance) updateMorphs() {
+	if len(in.morphs) == 0 {
+		return
+	}
+	for i := range in.morphs {
+		in.morphs[i].has = false
+		w := in.morphs[i].weights
+		for k := range w {
+			w[k] = 0
+		}
+	}
+	for li := range in.layers {
+		ls := &in.layers[li]
+		if ls.weight <= 0 || ls.sampleCount == 0 {
+			continue
+		}
+		for i := range in.morphHas {
+			in.morphHas[i] = false
+		}
+		for i := range in.morphAcc {
+			in.morphAcc[i] = 0
+		}
+		total := 0.0
+		layerDef := &in.prog.layers[li]
+		additive := layerDef.additive
+		for i := 0; i < ls.sampleCount; i++ {
+			s := &ls.samples[i]
+			total += s.Weight
+			clip := &in.prog.clips[s.Clip]
+			for mi := range clip.morphs {
+				mt := &clip.morphs[mi]
+				nIdx := mt.morphNode
+				evalMorphTrack(mt, s.Time, in.morphTmp[:mt.targetCount])
+				if additive {
+					in.subtractMorphRef(layerDef, mt, in.morphTmp[:mt.targetCount])
+				}
+				off := in.morphNodeOffset(nIdx)
+				for k := 0; k < mt.targetCount; k++ {
+					in.morphAcc[off+k] += float64(s.Weight * in.morphTmp[k])
+				}
+				in.morphHas[nIdx] = true
+			}
+		}
+		if total <= 0 {
+			continue
+		}
+		off := 0
+		for nIdx := range in.morphs {
+			c := len(in.morphs[nIdx].weights)
+			if in.morphHas[nIdx] {
+				dst := in.morphs[nIdx].weights
+				in.morphs[nIdx].has = true
+				for k := 0; k < c; k++ {
+					v := in.morphAcc[off+k] / total
+					if additive {
+						dst[k] += float64(v * ls.weight)
+					} else {
+						dst[k] += float64((v - dst[k]) * ls.weight)
+					}
+				}
+			}
+			off += c
+		}
+	}
+}
+
+func (in *Instance) morphNodeOffset(nodeIdx int) int {
+	off := 0
+	for i := 0; i < nodeIdx; i++ {
+		off += len(in.morphs[i].weights)
+	}
+	return off
+}
+
+func (in *Instance) subtractMorphRef(layer *layerDef, mt *morphClipDef, vals []float64) {
+	if layer.refClip >= 0 {
+		refClip := &in.prog.clips[layer.refClip]
+		for i := range refClip.morphs {
+			rmt := &refClip.morphs[i]
+			if rmt.morphNode == mt.morphNode {
+				t := clipTime(layer.refTime/refClip.duration, refClip.duration, false)
+				// Evaluate into tail or stack buffer; copy only overlapping targets.
+				n := mt.targetCount
+				if rmt.targetCount < n {
+					n = rmt.targetCount
+				}
+				for k := 0; k < n; k++ {
+					vals[k] -= evalMorphComponent(rmt, t, k)
+				}
+				return
+			}
+		}
+		return
+	}
+	// Default additive reference is the clip's own first frame.
+	off := 0
+	if mt.interp == morphCubicSpline {
+		off = mt.targetCount
+	}
+	for k := 0; k < len(vals); k++ {
+		vals[k] -= mt.values[off+k]
+	}
+}
+
+func evalMorphTrack(mt *morphClipDef, t float64, out []float64) {
+	times := mt.times
+	values := mt.values
+	width := mt.targetCount
+	cubic := mt.interp == morphCubicSpline
+	stride, off := width, 0
+	if cubic {
+		stride, off = width*3, width
+	}
+	last := len(times) - 1
+	if last < 1 || t <= times[0] {
+		copy(out, values[off:off+width])
+		return
+	}
+	if t >= times[last] {
+		start := last*stride + off
+		copy(out, values[start:start+width])
+		return
+	}
+	lo, hi := 0, last
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		if times[mid] <= t {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	if mt.interp == morphStep {
+		start := lo*stride + off
+		copy(out, values[start:start+width])
+		return
+	}
+	dt := times[hi] - times[lo]
+	u := 0.0
+	if dt > 0 {
+		u = (t - times[lo]) / dt
+	}
+	s0 := lo*stride + off
+	s1 := hi*stride + off
+	if cubic {
+		u2 := float64(u * u)
+		u3 := float64(u2 * u)
+		h00 := float64(2*u3) - float64(3*u2) + 1
+		h10 := u3 - float64(2*u2) + u
+		h01 := float64(-2*u3) + float64(3*u2)
+		h11 := u3 - u2
+		m0 := lo*stride + 2*width
+		m1 := hi * stride
+		for k := 0; k < width; k++ {
+			t0 := float64(values[m0+k] * dt)
+			t1 := float64(values[m1+k] * dt)
+			out[k] = float64(h00*values[s0+k]) + float64(h10*t0) + float64(h01*values[s1+k]) + float64(h11*t1)
+		}
+		return
+	}
+	for k := 0; k < width; k++ {
+		out[k] = values[s0+k] + float64((values[s1+k]-values[s0+k])*u)
+	}
+}
+
+func evalMorphComponent(mt *morphClipDef, t float64, k int) float64 {
+	times := mt.times
+	values := mt.values
+	width := mt.targetCount
+	cubic := mt.interp == morphCubicSpline
+	stride, off := width, 0
+	if cubic {
+		stride, off = width*3, width
+	}
+	last := len(times) - 1
+	if last < 1 || t <= times[0] {
+		return values[off+k]
+	}
+	if t >= times[last] {
+		return values[last*stride+off+k]
+	}
+	lo, hi := 0, last
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		if times[mid] <= t {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	s0 := lo*stride + off
+	if mt.interp == morphStep {
+		return values[s0+k]
+	}
+	dt := times[hi] - times[lo]
+	u := 0.0
+	if dt > 0 {
+		u = (t - times[lo]) / dt
+	}
+	s1 := hi*stride + off
+	if cubic {
+		u2 := float64(u * u)
+		u3 := float64(u2 * u)
+		h00 := float64(2*u3) - float64(3*u2) + 1
+		h10 := u3 - float64(2*u2) + u
+		h01 := float64(-2*u3) + float64(3*u2)
+		h11 := u3 - u2
+		m0 := lo*stride + 2*width
+		m1 := hi * stride
+		t0 := float64(values[m0+k] * dt)
+		t1 := float64(values[m1+k] * dt)
+		return float64(h00*values[s0+k]) + float64(h10*t0) + float64(h01*values[s1+k]) + float64(h11*t1)
+	}
+	return values[s0+k] + float64((values[s1+k]-values[s0+k])*u)
+}
+
+func (in *Instance) layerMachineRootDelta(li int) ([4]float64, bool) {
+	ls := &in.layers[li]
+	machine := &in.prog.layers[li].machine
+	var acc [4]float64
+	has := false
+	for k := 0; k < ls.n; k++ {
+		si := &ls.stack[k]
+		sd := &machine.states[si.state]
+		if sd.kind == motionNone || si.weight <= 0 {
+			continue
+		}
+		for j, clipIdx := range sd.clips {
+			w := float64(si.weight * si.w[j])
+			if w <= 0 {
+				continue
+			}
+			cdef := &in.prog.clips[clipIdx]
+			if len(cdef.rootMotion) == 0 {
+				continue
+			}
+			dx, dy, dz, dyaw := clipRootDelta(cdef.rootMotion, cdef.duration, si.prev, si.phase, sd.loop)
+			acc[0] += float64(w * dx)
+			acc[1] += float64(w * dy)
+			acc[2] += float64(w * dz)
+			acc[3] += float64(w * dyaw)
+			has = true
+		}
+	}
+	return acc, has
+}
+
+func clipRootDelta(keys []RootMotionKey, duration, prevPhase, phase float64, loop bool) (dx, dy, dz, dyaw float64) {
+	if len(keys) == 0 || duration <= 0 || phase <= prevPhase {
+		return 0, 0, 0, 0
+	}
+	if !loop {
+		t0 := float64(clamp01(prevPhase) * duration)
+		t1 := float64(clamp01(phase) * duration)
+		if t1 <= t0 {
+			return 0, 0, 0, 0
+		}
+		k0 := evalRootMotion(keys, t0)
+		k1 := evalRootMotion(keys, t1)
+		return k1.X - k0.X, k1.Y - k0.Y, k1.Z - k0.Z, k1.Yaw - k0.Yaw
+	}
+	f0 := math.Floor(prevPhase)
+	f1 := math.Floor(phase)
+	wraps := int(f1 - f0)
+	t0 := float64((prevPhase - f0) * duration)
+	t1 := float64((phase - f1) * duration)
+	if wraps <= 0 {
+		k0 := evalRootMotion(keys, t0)
+		k1 := evalRootMotion(keys, t1)
+		return k1.X - k0.X, k1.Y - k0.Y, k1.Z - k0.Z, k1.Yaw - k0.Yaw
+	}
+	kStart := evalRootMotion(keys, 0)
+	kEnd := evalRootMotion(keys, duration)
+	k0 := evalRootMotion(keys, t0)
+	k1 := evalRootMotion(keys, t1)
+	cycles := float64(wraps - 1)
+	dx = (kEnd.X - k0.X) + float64(cycles*(kEnd.X-kStart.X)) + (k1.X - kStart.X)
+	dy = (kEnd.Y - k0.Y) + float64(cycles*(kEnd.Y-kStart.Y)) + (k1.Y - kStart.Y)
+	dz = (kEnd.Z - k0.Z) + float64(cycles*(kEnd.Z-kStart.Z)) + (k1.Z - kStart.Z)
+	dyaw = (kEnd.Yaw - k0.Yaw) + float64(cycles*(kEnd.Yaw-kStart.Yaw)) + (k1.Yaw - kStart.Yaw)
+	return dx, dy, dz, dyaw
+}
+
+func evalRootMotion(keys []RootMotionKey, t float64) RootMotionKey {
+	if t <= keys[0].T {
+		return keys[0]
+	}
+	last := len(keys) - 1
+	if t >= keys[last].T {
+		return keys[last]
+	}
+	lo, hi := 0, last
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		if keys[mid].T <= t {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	span := keys[hi].T - keys[lo].T
+	if span <= 0 {
+		return keys[hi]
+	}
+	f := (t - keys[lo].T) / span
+	a, b := keys[lo], keys[hi]
+	return RootMotionKey{
+		T:   t,
+		X:   a.X + float64((b.X-a.X)*f),
+		Y:   a.Y + float64((b.Y-a.Y)*f),
+		Z:   a.Z + float64((b.Z-a.Z)*f),
+		Yaw: a.Yaw + float64((b.Yaw-a.Yaw)*f),
+	}
 }
 
 func clamp01(v float64) float64 {

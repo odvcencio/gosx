@@ -44,14 +44,15 @@ func cmdInit() {
 }
 
 func initUsage(w io.Writer) {
-	fmt.Fprintf(w, `gosx init - Scaffold a GoSX application or docs site
+	fmt.Fprintf(w, `gosx init - Scaffold a GoSX application, docs site, or Scene3D starter
 
 Usage:
-  gosx init [dir] [--module <module>] [--template docs]
+  gosx init [dir] [--module <module>] [--template docs|scene3d]
 
 Examples:
   gosx init my-app
   gosx init my-docs --template docs
+  gosx init my-scene --template scene3d
 
 `)
 }
@@ -116,9 +117,14 @@ Ship it when you are ready:
 func readmeTemplate(template string) string {
 	title := "My GoSX app"
 	about := "A server-first GoSX app: file-routed ~.gsx~ pages, session-backed form actions, and a JSON API."
+	runHint := "Open http://localhost:8080. Edit files under ~app/~, and add ~page.server.go~\nbeside a page when it needs ~Load~, ~Metadata~, or ~Actions~."
 	if template == initTemplateDocs {
 		title = "My GoSX docs site"
 		about = "A GoSX documentation site: file-routed ~.gsx~ pages, nested layouts, forms, and auth."
+	} else if template == initTemplateScene3D {
+		title = "My GoSX Scene3D app"
+		about = "A GoSX Scene3D starter with WebGPU/WebGL2 PBR rendering, a live-swappable Selena shader (~app/materials/showcase.sel~), and the Lantern 3D inspector."
+		runHint = "Run ~gosx dev .~ and open http://localhost:3000. Press ~Shift+D~ to open the Lantern 3D inspector, and edit ~app/materials/showcase.sel~ for live shader hot-swap."
 	}
 	body := fmt.Sprintf(`# %s
 
@@ -128,8 +134,7 @@ func readmeTemplate(template string) string {
 
     go run .
 
-Open http://localhost:8080. Edit files under ~app/~, and add ~page.server.go~
-beside a page when it needs ~Load~, ~Metadata~, or ~Actions~.
+%s
 
 ## Ship it
 
@@ -143,7 +148,7 @@ beside a page when it needs ~Load~, ~Metadata~, or ~Actions~.
 3. Upload the whole ~dist/~ folder and start it with ~PORT=8080 ./run.sh~. The
    deployment guide covers a container image and each host setting:
    %s
-`, title, about, initDeployDocsURL)
+`, title, about, runHint, initDeployDocsURL)
 	return strings.ReplaceAll(body, "~", "`")
 }
 

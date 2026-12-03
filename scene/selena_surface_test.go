@@ -90,6 +90,28 @@ func TestSelenaSurfaceMaterialTextureBindings(t *testing.T) {
 	}
 }
 
+func TestSelenaSurfaceMipStreamBinding(t *testing.T) {
+	stream := SelenaMipStream{
+		Fallback: SelenaTexture{URL: "/source.ktx2"}, PreviewURL: "/tail.ktx2", RefinementURL: "/head.ktx2",
+	}
+	opts := SelenaMaterialOptions{Uniforms: map[string]any{"albedo": stream}}
+	material, _, err := CompileSelenaMaterial(surfaceRockSource(t), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := material.ShaderLayout["surfaceTextures"].([]map[string]any)[0]
+	if binding["uri"] != "/source.ktx2" || binding["colorSpace"] != "linear" ||
+		binding["previewURI"] != "/tail.ktx2" || binding["refinementURI"] != "/head.ktx2" ||
+		material.Uniforms["albedo"] != "/source.ktx2" {
+		t.Fatalf("wrong streamed binding: %#v", binding)
+	}
+	stream.RefinementURL = stream.PreviewURL
+	opts.Uniforms["albedo"] = stream
+	if _, _, err := CompileSelenaMaterial(surfaceRockSource(t), opts); err == nil {
+		t.Fatal("duplicate mip stream URLs accepted")
+	}
+}
+
 // The artifact path gives the same surface material as run-time compilation.
 func TestSelenaSurfaceArtifactMatchesCompiler(t *testing.T) {
 	source := surfaceRockSource(t)

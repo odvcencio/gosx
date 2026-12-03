@@ -96,7 +96,7 @@ func (r *Recorder) Record(inputs map[string]simcore.Input) {
 func (r *Recorder) closeCurrent() {
 	r.closed = append(r.closed, r.cur)
 	r.bytes += r.cur.bytes()
-	for r.bytes+r.cur.bytes() > r.cfg.MaxBytes && len(r.closed) > 1 {
+	for r.bytes > r.cfg.MaxBytes && len(r.closed) > 1 {
 		old := r.closed[0]
 		r.closed[0] = nil
 		r.closed = r.closed[1:]

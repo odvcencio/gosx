@@ -27,6 +27,8 @@ var capabilityBackendOrder = []capability.Backend{
 var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureSkinning:                  "Skinning",
 	capability.FeatureIBL:                       "Image-based lighting",
+	capability.FeatureEnvironmentProbes:         "Local environment probes",
+	capability.FeatureClusteredLighting:         "Clustered lighting",
 	capability.FeatureEnvironmentMap:            "Environment map",
 	capability.FeatureGPUPicking:                "GPU picking",
 	capability.FeatureLineDashed:                "Dashed lines",
@@ -43,6 +45,9 @@ var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureSkyPhysical:               "Physical sky",
 	capability.FeatureOcean:                     "Ocean surface",
 	capability.FeatureTransmission:              "Volume transmission",
+	capability.FeatureManyLights:                "Clustered many-lights",
+	capability.FeatureTemporalUpscale:           "Temporal upscaling",
+	capability.FeatureMipStreaming:              "BC7 mip streaming",
 }
 
 // These reasons summarize the implementation recorded in capability.Matrix
@@ -57,6 +62,16 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGPU:   "The renderer binds irradiance, radiance, and BRDF lookup textures.",
 		capability.BackendWebGL:    "The renderer samples the IBL products within its core texture budget.",
 		capability.BackendCanvas2D: "Canvas2D draws no lit mesh surfaces to receive image-based lighting.",
+	},
+	capability.FeatureEnvironmentProbes: {
+		capability.BackendWebGPU:   "Lit materials blend box-local irradiance and parallax-corrected radiance from cubemap arrays.",
+		capability.BackendWebGL:    "Lit materials keep the scene-wide environment or ambient fill.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces to receive local environment lighting.",
+	},
+	capability.FeatureClusteredLighting: {
+		capability.BackendWebGPU:   "The renderer builds per-view light lists for screen tiles and depth slices.",
+		capability.BackendWebGL:    "The renderer evaluates the scene's lights in its forward pass.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces.",
 	},
 	capability.FeatureEnvironmentMap: {
 		capability.BackendWebGPU:   "The shader samples the authored equirectangular map when IBL is inactive.",
@@ -137,6 +152,21 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGPU:   "The shader refracts a mipmapped opaque scene with volume absorption and Fresnel reflection; low tiers sample the environment.",
 		capability.BackendWebGL:    "WebGL2 refracts a mipmapped opaque scene with volume absorption and Fresnel reflection; low tiers sample the environment.",
 		capability.BackendCanvas2D: "Canvas2D does not shade transmissive meshes.",
+	},
+	capability.FeatureManyLights: {
+		capability.BackendWebGPU:   "Evaluates a storage buffer of lights via clustered bins without a fixed uniform cap.",
+		capability.BackendWebGL:    "WebGL2 caps forward lights at 8 uniform lights.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces.",
+	},
+	capability.FeatureTemporalUpscale: {
+		capability.BackendWebGPU:   "WebGPU TAA renders scaled history and confidence targets and resolves to full output resolution when upscale is enabled.",
+		capability.BackendWebGL:    "WebGL2 TAA operates only at native target resolution and ignores upscale.",
+		capability.BackendCanvas2D: "Canvas2D has no temporal post-processing pass.",
+	},
+	capability.FeatureMipStreaming: {
+		capability.BackendWebGPU:   "WebGPU loads preview BC7 coarse tails and refines asynchronously using GoSXMipChain.",
+		capability.BackendWebGL:    "WebGL2 has no preview/refinement BC7 mip streamer and uses the fallback URI.",
+		capability.BackendCanvas2D: "Canvas2D does not stream PBR GPU texture mip chains.",
 	},
 }
 

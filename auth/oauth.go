@@ -116,7 +116,7 @@ func NewOAuth(manager *Manager, opts OAuthOptions) *OAuth {
 		opts.FlashKey = "auth.oauth"
 	}
 	if opts.HTTPClient == nil {
-		opts.HTTPClient = http.DefaultClient
+		opts.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now

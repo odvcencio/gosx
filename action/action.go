@@ -88,7 +88,10 @@ func (e *ResultError) Error() string {
 }
 
 func (e *ResultError) StatusCode() int {
-	if e == nil || e.Status == 0 {
+	if e == nil {
+		return http.StatusBadRequest
+	}
+	if e.Status == 0 {
 		if len(e.Result.FieldErrors) > 0 {
 			return http.StatusUnprocessableEntity
 		}
@@ -102,7 +105,9 @@ func (e *ResultError) ActionResult() Result {
 		return Result{OK: false}
 	}
 	res := e.Result
-	res.OK = false
+	if !(res.OK && res.Redirect != "") {
+		res.OK = false
+	}
 	return res
 }
 
@@ -640,7 +645,11 @@ func serveHandler(w http.ResponseWriter, req *http.Request, handler Handler, max
 		}
 
 		returnTarget = extractReturnTarget(req)
-		for k, v := range req.Form {
+		formValues := req.PostForm
+		if req.MultipartForm != nil && len(req.MultipartForm.Value) > 0 {
+			formValues = req.MultipartForm.Value
+		}
+		for k, v := range formValues {
 			if len(v) > 0 {
 				ctx.FormData[k] = v[0]
 			}

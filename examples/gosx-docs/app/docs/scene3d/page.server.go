@@ -5,7 +5,7 @@ import (
 	"m31labs.dev/gosx/route"
 )
 
-const scene3dDescription = "Go-declared 3D: 28 node types, 11 geometries, 9 materials, 7 lights, 8 post effects, and a server-computed backend verdict."
+const scene3dDescription = "Go-declared 3D: 30 node types, 15 geometries, 9 materials, 7 lights, 19 post effects, RenderGraph DAG, froxel volumetrics, and a server-computed backend verdict."
 
 func init() {
 	docsapp.RegisterStaticDocsPage(
@@ -69,20 +69,21 @@ func init() {
 					"title":       "3D Engine",
 					"description": scene3dDescription,
 					"tags": []string{
-						"3d", "webgpu", "webgl", "pbr", "scene-graph",
-						"raycasting", "post-processing", "selena",
+						"3d", "webgpu", "webgl", "pbr", "render-graph", "volumetrics", "scene-graph",
+						"raycasting", "post-processing", "selena", "elio", "command-ring",
 					},
 					"toc": []map[string]string{
 						{"href": "#scene-graph", "label": "Scene Graph"},
-						{"href": "#no-hierarchical-scale", "label": "No Hierarchical Scale"},
+						{"href": "#no-hierarchical-scale", "label": "Hierarchical & Leaf Scale"},
 						{"href": "#backends", "label": "Backends & Verdicts"},
 						{"href": "#camera-controls", "label": "Camera & Controls"},
 						{"href": "#experiences", "label": "Interactive Experiences"},
 						{"href": "#geometry", "label": "Geometry"},
 						{"href": "#materials", "label": "Materials"},
-						{"href": "#selena", "label": "Selena Shaders"},
+						{"href": "#selena", "label": "Selena v2 & Elio"},
 						{"href": "#lights", "label": "Lights"},
 						{"href": "#shadows", "label": "Shadows"},
+						{"href": "#render-graph", "label": "RenderGraph & Volumetrics"},
 						{"href": "#post-processing", "label": "Post-processing"},
 						{"href": "#animation", "label": "Animation"},
 						{"href": "#transitions", "label": "Transitions"},
@@ -97,7 +98,7 @@ func init() {
 						{"href": "#helpers", "label": "Helpers & Editors"},
 						{"href": "#physics-audio", "label": "Physics & Audio"},
 						{"href": "#quality", "label": "Adaptive Quality"},
-						{"href": "#streaming", "label": "Streaming Mutations"},
+						{"href": "#streaming", "label": "Streaming & CommandRing"},
 						{"href": "#native-preview", "label": "Native Preview"},
 						{"href": "#assets", "label": "Asset Planning"},
 						{"href": "#full-stack-3d", "label": "Full-Stack 3D"},

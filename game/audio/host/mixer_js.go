@@ -47,6 +47,74 @@ func (b *mixerBusJS) Duck(key string, amount, seconds float64) {
 func (b *mixerBusJS) Unduck(key string, seconds float64) {
 	b.host.mixer.Call("unduck", b.id, key, seconds)
 }
+func (b *mixerBusJS) SetFilter(cfg BiquadFilterConfig) (err error) {
+	defer recoverAudio("set bus filter", &err)
+	if b.host.closed {
+		return ErrClosed
+	}
+	if err := ValidateFilterConfig(cfg); err != nil {
+		return err
+	}
+	if b.host.mixer.Get("setBusFilter").Type() != js.TypeFunction {
+		return ErrUnsupported
+	}
+	q := cfg.Q
+	if q == 0 {
+		q = 1
+	}
+	b.host.mixer.Call("setBusFilter", b.id, map[string]any{
+		"type":      string(cfg.Type),
+		"frequency": cfg.Frequency,
+		"Q":         q,
+		"gain":      cfg.Gain,
+	})
+	return nil
+}
+func (b *mixerBusJS) ClearFilter() (err error) {
+	defer recoverAudio("clear bus filter", &err)
+	if b.host.closed {
+		return ErrClosed
+	}
+	if b.host.mixer.Get("clearBusFilter").Type() != js.TypeFunction {
+		return ErrUnsupported
+	}
+	b.host.mixer.Call("clearBusFilter", b.id)
+	return nil
+}
+func (b *mixerBusJS) SetReverbSend(amount float64) (err error) {
+	defer recoverAudio("set bus reverb send", &err)
+	if b.host.closed {
+		return ErrClosed
+	}
+	if math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 || amount > 1 {
+		return errors.New("audio: invalid reverb send amount")
+	}
+	if b.host.mixer.Get("setBusReverbSend").Type() != js.TypeFunction {
+		return ErrUnsupported
+	}
+	b.host.mixer.Call("setBusReverbSend", b.id, amount)
+	return nil
+}
+
+// ConfigureReverb implements ReverbMixer on HostJS.
+func (h *HostJS) ConfigureReverb(cfg ReverbConfig) (err error) {
+	defer recoverAudio("configure reverb", &err)
+	if h.closed {
+		return ErrClosed
+	}
+	if !h.shared || h.mixer.Get("configureReverb").Type() != js.TypeFunction {
+		return ErrUnsupported
+	}
+	if !nonnegative(cfg.Duration, cfg.Decay, cfg.Wet) || cfg.Wet > 1 {
+		return errors.New("audio: invalid reverb config")
+	}
+	h.mixer.Call("configureReverb", map[string]any{
+		"duration": cfg.Duration,
+		"decay":    cfg.Decay,
+		"wet":      cfg.Wet,
+	})
+	return nil
+}
 
 // MixerBus implements SharedMixer. It reports false for a host that owns a
 // private context.
@@ -163,6 +231,39 @@ func (n *pannerNodeJS3D) Configure(distanceModel string, refDistance, maxDistanc
 		n.value.Set("maxDistance", maxDistance)
 	}
 	n.value.Set("rolloffFactor", rolloff)
+	return nil
+}
+
+func (n *pannerNodeJS3D) SetOrientation(x, y, z float64) (err error) {
+	defer recoverAudio("panner orientation", &err)
+	if n.host.closed {
+		return ErrClosed
+	}
+	if !finite(x, y, z) {
+		return errors.New("audio: invalid panner orientation")
+	}
+	if n.value.Get("orientationX").Type() == js.TypeObject {
+		now := n.host.CurrentTime()
+		setParamAt(n.value.Get("orientationX"), x, now)
+		setParamAt(n.value.Get("orientationY"), y, now)
+		setParamAt(n.value.Get("orientationZ"), z, now)
+		return nil
+	}
+	n.value.Call("setOrientation", x, y, z)
+	return nil
+}
+
+func (n *pannerNodeJS3D) SetCone(innerAngle, outerAngle, outerGain float64) (err error) {
+	defer recoverAudio("panner cone", &err)
+	if n.host.closed {
+		return ErrClosed
+	}
+	if err := ValidateSoundCone(innerAngle, outerAngle, outerGain); err != nil {
+		return err
+	}
+	n.value.Set("coneInnerAngle", innerAngle)
+	n.value.Set("coneOuterAngle", outerAngle)
+	n.value.Set("coneOuterGain", outerGain)
 	return nil
 }
 

@@ -164,7 +164,7 @@ func TestBuildSceneMetricPrefersPerFrameGPUEvents(t *testing.T) {
 				"source": "gpu-timestamp", "scope": "frame", "gpuMS": float64(i + 1), "frameSeq": float64(i + 1),
 			}},
 			SceneTelemetryEvent{Type: "gosx:scene3d:perf", StartTime: at, Detail: map[string]interface{}{
-				"source": "gpu-timestamp", "scope": "passes", "mainMS": float64(i + 1), "shadowMS": 1.0, "sceneMS": float64(i + 2),
+				"source": "gpu-timestamp", "scope": "passes", "mainMS": float64(i + 1), "shadowMS": 1.0, "sceneMS": float64(i + 2), "clusterMS": .05,
 			}})
 	}
 	got := BuildSceneMetric(nil, snapshot, 60)
@@ -174,7 +174,7 @@ func TestBuildSceneMetricPrefersPerFrameGPUEvents(t *testing.T) {
 	if got.GPU.Total.Source != "event:gosx:scene3d:perf:gpu-timestamp" || got.GPU.Total.Warm.Count == 0 || got.GPU.Total.Cold.Count == 0 {
 		t.Fatalf("GPU event source/phases lost: %+v", got.GPU.Total)
 	}
-	for _, name := range []string{"main", "shadow", "scene"} {
+	for _, name := range []string{"main", "shadow", "scene", "cluster-grid"} {
 		if got.GPU.Passes[name].Stats.Count != 60 {
 			t.Fatalf("pass %s samples lost: %+v", name, got.GPU.Passes[name])
 		}

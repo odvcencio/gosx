@@ -91,6 +91,44 @@ func (h *HostJS) CreateCompressor() CompressorNode {
 	return &compressorNodeJS{value: h.ctx.Call("createDynamicsCompressor")}
 }
 
+func (h *HostJS) CreateBiquadFilter() BiquadFilterNode {
+	return &biquadFilterNodeJS{value: h.ctx.Call("createBiquadFilter"), host: h}
+}
+
+func (h *HostJS) CreateConvolver() ConvolverNode {
+	return &convolverNodeJS{value: h.ctx.Call("createConvolver"), host: h}
+}
+
+func (h *HostJS) CreateImpulseBuffer(duration, decay float64) (buf Buffer, err error) {
+	defer recoverAudio("create impulse buffer", &err)
+	if h.closed {
+		return nil, ErrClosed
+	}
+	if duration <= 0 {
+		duration = 1.8
+	}
+	if decay <= 0 {
+		decay = 2.5
+	}
+	rate := h.SampleRate()
+	if rate <= 0 {
+		rate = 44100
+	}
+	channels, err := GenerateImpulseResponse(2, int(rate), duration, decay)
+	if err != nil {
+		return nil, err
+	}
+	length := len(channels[0])
+	audioBuf := h.ctx.Call("createBuffer", len(channels), length, rate)
+	for ch, samples := range channels {
+		dst := audioBuf.Call("getChannelData", ch)
+		for i, v := range samples {
+			dst.SetIndex(i, v)
+		}
+	}
+	return audioBuf, nil
+}
+
 func (h *HostJS) CreateSource(buffer Buffer) SourceNode {
 	node := h.ctx.Call("createBufferSource")
 	if jsBuffer, ok := buffer.(js.Value); ok {
@@ -147,6 +185,10 @@ func jsValueOf(n Node) js.Value {
 	case *pannerNodeJS:
 		return v.value
 	case *delayNodeJS:
+		return v.value
+	case *biquadFilterNodeJS:
+		return v.value
+	case *convolverNodeJS:
 		return v.value
 	default:
 		return js.Undefined()
@@ -216,4 +258,102 @@ func (n *sourceNodeJS) clearEnded() {
 		n.ended.Release()
 		n.hasEnded = false
 	}
+}
+
+type biquadFilterNodeJS struct {
+	value js.Value
+	host  *HostJS
+}
+
+func (n *biquadFilterNodeJS) Connect(dst Node) { n.value.Call("connect", jsValueOf(dst)) }
+func (n *biquadFilterNodeJS) Disconnect()      { n.value.Call("disconnect") }
+
+func (n *biquadFilterNodeJS) SetType(t FilterType) (err error) {
+	defer recoverAudio("biquad type", &err)
+	if n.host.closed {
+		return ErrClosed
+	}
+	switch t {
+	case FilterLowpass, FilterHighpass, FilterBandpass, FilterPeaking:
+		n.value.Set("type", string(t))
+		return nil
+	default:
+		return errors.New("audio: invalid biquad filter type")
+	}
+}
+
+func (n *biquadFilterNodeJS) SetFrequency(hz float64) (err error) {
+	defer recoverAudio("biquad frequency", &err)
+	if n.host.closed {
+		return ErrClosed
+	}
+	if !nonnegative(hz) || hz == 0 {
+		return errors.New("audio: invalid biquad filter frequency")
+	}
+	n.value.Get("frequency").Set("value", hz)
+	return nil
+}
+
+func (n *biquadFilterNodeJS) SetQ(q float64) (err error) {
+	defer recoverAudio("biquad Q", &err)
+	if n.host.closed {
+		return ErrClosed
+	}
+	if !nonnegative(q) {
+		return errors.New("audio: invalid biquad filter Q")
+	}
+	n.value.Get("Q").Set("value", q)
+	return nil
+}
+
+func (n *biquadFilterNodeJS) SetGain(db float64) (err error) {
+	defer recoverAudio("biquad gain", &err)
+	if n.host.closed {
+		return ErrClosed
+	}
+	if !finite(db) {
+		return errors.New("audio: invalid biquad filter gain")
+	}
+	n.value.Get("gain").Set("value", db)
+	return nil
+}
+
+func (n *biquadFilterNodeJS) Configure(cfg BiquadFilterConfig) error {
+	if err := ValidateFilterConfig(cfg); err != nil {
+		return err
+	}
+	if err := n.SetType(cfg.Type); err != nil {
+		return err
+	}
+	if err := n.SetFrequency(cfg.Frequency); err != nil {
+		return err
+	}
+	if cfg.Q > 0 {
+		if err := n.SetQ(cfg.Q); err != nil {
+			return err
+		}
+	}
+	return n.SetGain(cfg.Gain)
+}
+
+type convolverNodeJS struct {
+	value js.Value
+	host  *HostJS
+}
+
+func (n *convolverNodeJS) Connect(dst Node) { n.value.Call("connect", jsValueOf(dst)) }
+func (n *convolverNodeJS) Disconnect()      { n.value.Call("disconnect") }
+func (n *convolverNodeJS) SetNormalize(normalize bool) {
+	n.value.Set("normalize", normalize)
+}
+func (n *convolverNodeJS) SetBuffer(buffer Buffer) (err error) {
+	defer recoverAudio("convolver buffer", &err)
+	if n.host.closed {
+		return ErrClosed
+	}
+	if jsBuf, ok := buffer.(js.Value); ok {
+		n.value.Set("buffer", jsBuf)
+		return nil
+	}
+	return errors.New("audio: invalid convolver impulse buffer")
 }

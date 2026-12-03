@@ -13,6 +13,7 @@ import (
 
 const (
 	textDocumentSyncFull = 1
+	maxLSPMessageBytes   = 32 << 20
 )
 
 type request struct {
@@ -38,10 +39,11 @@ type server struct {
 	docs map[string]string
 	// selena serves .sel documents: Selena compiler diagnostics, hover,
 	// completion and definition (m31labs.dev/selena/lsp).
-	selena   *sellsp.Session
-	reader   *bufio.Reader
-	writer   io.Writer
-	shutdown bool
+	selena            *sellsp.Session
+	reader            *bufio.Reader
+	writer            io.Writer
+	shutdownRequested bool
+	exited            bool
 }
 
 type textDocumentItem struct {
@@ -129,13 +131,16 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 		if err := s.handle(req); err != nil {
 			return err
 		}
-		if s.shutdown {
+		if s.exited {
 			return nil
 		}
 	}
 }
 
 func (s *server) handle(req request) error {
+	if s.shutdownRequested && req.Method != "exit" {
+		return s.respondError(req.ID, -32600, "server is shutting down")
+	}
 	switch req.Method {
 	case "initialize":
 		return s.respond(req.ID, map[string]any{
@@ -162,8 +167,8 @@ func (s *server) handle(req request) error {
 				"documentSymbolProvider":     true,
 				"hoverProvider":              true,
 				"definitionProvider":         true,
-				// Completion answers for .sel documents only.
-				"completionProvider": map[string]any{"triggerCharacters": []string{".", ":"}},
+				// Completion answers for .sel and .gsx documents.
+				"completionProvider": map[string]any{"triggerCharacters": []string{".", ":", "<", "-", " "}},
 			},
 			"serverInfo": map[string]any{
 				"name":    "gosx-lsp",
@@ -173,10 +178,10 @@ func (s *server) handle(req request) error {
 	case "initialized", "$/setTrace", "workspace/didChangeConfiguration":
 		return nil
 	case "shutdown":
-		s.shutdown = true
+		s.shutdownRequested = true
 		return s.respond(req.ID, nil)
 	case "exit":
-		s.shutdown = true
+		s.exited = true
 		return nil
 	case "textDocument/didOpen":
 		var params didOpenParams
@@ -287,12 +292,13 @@ func (s *server) handle(req request) error {
 		if sellsp.IsSelena(params.TextDocument.URI) {
 			return s.respond(req.ID, s.selena.Completion(params.TextDocument.URI, sellsp.Position(params.Position)))
 		}
-		return s.respond(req.ID, []any{})
-	default:
-		if len(req.ID) == 0 {
-			return nil
+		source, ok := s.docs[params.TextDocument.URI]
+		if !ok {
+			return s.respond(req.ID, []CompletionItem{})
 		}
-		return s.respond(req.ID, nil)
+		return s.respond(req.ID, CompleteAt(URIToPath(params.TextDocument.URI), []byte(source), params.Position))
+	default:
+		return s.respondError(req.ID, -32601, "method not found: "+req.Method)
 	}
 }
 
@@ -389,6 +395,9 @@ func readMessage(r *bufio.Reader) ([]byte, error) {
 
 	if contentLength < 0 {
 		return nil, io.ErrUnexpectedEOF
+	}
+	if contentLength > maxLSPMessageBytes {
+		return nil, fmt.Errorf("lsp: Content-Length %d exceeds max %d", contentLength, maxLSPMessageBytes)
 	}
 
 	payload := make([]byte, contentLength)

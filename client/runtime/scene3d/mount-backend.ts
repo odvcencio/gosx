@@ -819,12 +819,12 @@
     const caps = capability && typeof capability === "object" ? capability : {};
     const requestedSamples = Math.max(0, Math.floor(sceneNumber(props && props.msaaSamples, 0)));
     const tierAllowsMSAA = caps.tier === "full" && !caps.lowPower && !caps.reducedData;
-    const antialias = requestedSamples > 1
-      ? true
-      : sceneBool(props && props.antialias, tierAllowsMSAA);
+    const antialias = requestedSamples === 0
+      ? sceneBool(props && props.antialias, tierAllowsMSAA)
+      : requestedSamples > 1;
     return {
       antialias,
-      msaaSamples: requestedSamples > 1 ? 4 : (antialias ? 4 : 1),
+      msaaSamples: antialias ? 4 : 1,
       powerPreference: sceneWebGPUPowerPreference(props && (props.webgpuPowerPreference || props.webGPUPowerPreference || props.webgpuAdapterPowerPreference || props.webGPUAdapterPowerPreference)),
       presentation: sceneWebGPUPresentationOptions(props),
     };

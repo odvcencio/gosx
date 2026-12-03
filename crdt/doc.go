@@ -258,7 +258,9 @@ func (d *Doc) Put(obj ObjID, prop Prop, val Value) error {
 		return err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return nil
 }
 
@@ -271,7 +273,9 @@ func (d *Doc) Delete(obj ObjID, prop Prop) error {
 		return err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return nil
 }
 
@@ -284,7 +288,9 @@ func (d *Doc) Increment(obj ObjID, prop Prop, n int64) error {
 		return err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return nil
 }
 
@@ -418,7 +424,9 @@ func (d *Doc) MakeMap(obj ObjID, prop Prop) (ObjID, error) {
 		return "", err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return child, nil
 }
 
@@ -432,7 +440,9 @@ func (d *Doc) MakeList(obj ObjID, prop Prop) (ObjID, error) {
 		return "", err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return child, nil
 }
 
@@ -446,7 +456,9 @@ func (d *Doc) MakeText(obj ObjID, prop Prop) (ObjID, error) {
 		return "", err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return child, nil
 }
 
@@ -471,7 +483,9 @@ func (d *Doc) InsertAt(list ObjID, index uint64, val Value) error {
 		return err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return nil
 }
 
@@ -495,7 +509,9 @@ func (d *Doc) DeleteAt(list ObjID, index uint64) error {
 		return err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return nil
 }
 
@@ -577,7 +593,9 @@ func (d *Doc) SpliceText(text ObjID, index, deleteCount uint64, insert string) (
 		return nil, nil, err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	for i := range insertRunes {
 		inserted = append(inserted, OpID{Counter: op.ID.Counter + uint64(i), Actor: op.ID.Actor})
 	}
@@ -605,7 +623,9 @@ func (d *Doc) setElementVisibilityLocked(list ObjID, elemID OpID, deleted bool) 
 		return err
 	}
 	d.pending = append(d.pending, op)
-	d.pendingPatches = append(d.pendingPatches, patch)
+	if patch.Action != "" {
+		d.pendingPatches = append(d.pendingPatches, patch)
+	}
 	return nil
 }
 
@@ -879,7 +899,9 @@ func (d *Doc) applyRemoteChangeLocked(change Change) ([]Patch, error) {
 		if err != nil {
 			return nil, err
 		}
-		patches = append(patches, patch)
+		if patch.Action != "" {
+			patches = append(patches, patch)
+		}
 		maxCounter := op.ID.Counter
 		if op.Action == "splice" {
 			if runLength := uint64(len([]rune(op.Run))); runLength > 1 {
@@ -1036,13 +1058,23 @@ func (d *Doc) applyOpLocked(op Op) (Patch, error) {
 	}
 }
 
+const maxDeleteRunExpansion uint64 = 1 << 20
+
 func (d *Doc) applySpliceLocked(target *object, op Op) (Patch, error) {
 	if target.Kind != objectKindText {
 		return Patch{}, fmt.Errorf("splice is only supported on text objects")
 	}
-	for _, id := range expandOpIDRuns(op.DeleteRuns) {
-		if _, ok := target.seq.setVisibility(id, true, op.ID); !ok {
-			return Patch{}, fmt.Errorf("splice element %s not found", id.String())
+	var totalDeletes uint64
+	for _, run := range op.DeleteRuns {
+		if run.Count > maxDeleteRunExpansion-totalDeletes || run.Start > ^uint64(0)-run.Count {
+			return Patch{}, fmt.Errorf("splice delete run exceeds limit (%d)", maxDeleteRunExpansion)
+		}
+		totalDeletes += run.Count
+		for i := uint64(0); i < run.Count; i++ {
+			id := OpID{Counter: run.Start + i, Actor: run.Actor}
+			if _, ok := target.seq.setVisibility(id, true, op.ID); !ok {
+				return Patch{}, fmt.Errorf("splice element %s not found", id.String())
+			}
 		}
 	}
 	afterID, hasAfter, err := parseOpIDRef(op.After)
@@ -1077,8 +1109,9 @@ func (d *Doc) applyPutLocked(target *object, op Op) (Patch, error) {
 		current := target.Map[string(op.Prop)]
 		if current.ID.Actor == "" || op.ID.Greater(current.ID) {
 			target.Map[string(op.Prop)] = mapEntry{Value: op.Value.Clone(), ID: op.ID}
+			return Patch{Obj: op.Obj, Prop: op.Prop, Action: "put", Value: op.Value.Clone()}, nil
 		}
-		return Patch{Obj: op.Obj, Prop: op.Prop, Action: "put", Value: op.Value.Clone()}, nil
+		return Patch{}, nil
 	default:
 		return Patch{}, fmt.Errorf("put is only supported on map objects")
 	}
@@ -1090,8 +1123,9 @@ func (d *Doc) applyDeleteLocked(target *object, op Op) (Patch, error) {
 		current := target.Map[string(op.Prop)]
 		if current.ID.Actor == "" || op.ID.Greater(current.ID) {
 			target.Map[string(op.Prop)] = mapEntry{ID: op.ID, Deleted: true}
+			return Patch{Obj: op.Obj, Prop: op.Prop, Action: "delete"}, nil
 		}
-		return Patch{Obj: op.Obj, Prop: op.Prop, Action: "delete"}, nil
+		return Patch{}, nil
 	case objectKindList, objectKindText:
 		if elemID, ok, err := parseOpIDProp(op.Prop); err == nil && ok {
 			target.seq.setVisibility(elemID, true, op.ID)
@@ -1122,7 +1156,9 @@ func (d *Doc) applyIncrementLocked(target *object, op Op) (Patch, error) {
 	case objectKindMap:
 		current := target.Map[string(op.Prop)]
 		next := current
-		next.ID = op.ID
+		if current.ID.Actor == "" || op.ID.Greater(current.ID) {
+			next.ID = op.ID
+		}
 		if current.Value.Kind == ValueKindCounter {
 			next.Value = CounterValue(current.Value.Counter + op.Value.Counter)
 		} else if current.Value.Kind == ValueKindInt {

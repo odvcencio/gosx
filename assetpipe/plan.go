@@ -17,42 +17,37 @@
 //
 // # Codec scope
 //
-// Execute materializes six actions today. Four register in execute.go:
+// Execute materializes seven actions directly in execute.go:
 //
 //   - prefilter-ibl-ggx builds the GGX-prefiltered specular cubemap, the
 //     diffuse irradiance cubemap, and a spherical-harmonic sidecar.
 //   - generate-split-sum-lut bakes the scene-independent BRDF table.
 //   - build-lod-stack simplifies meshes with the quadric error metric.
 //   - optimize-mesh reorders indices and vertices for the GPU caches.
-//
-// Two more register from execute_texture.go, which appends to the same table
-// from init:
-//
+//   - meshopt-compress packs mesh buffer views with EXT_meshopt_compression.
 //   - texture-transcode-ktx2 writes one KTX2 container per tier, block
-//     compressed where an encoder exists.
+//     compressed where an encoder exists (BC1/BC3/BC4/BC5/BC7 and ETC2,
+//     plus optional mip-stream pairs).
 //   - generate-mips writes the mip chain in linear light.
 //
-// Two actions stay plans on purpose:
+// One action stays a plan on purpose:
 //
-//   - meshopt-compress needs an EXT_meshopt_compression encoder. The codec
-//     is tractable in Go, but the browser also needs a decoder, and that
-//     decoder does not fit the current bootstrap byte budget.
 //   - draco-compress needs the Draco codec. The reference decoder alone is
 //     about 200 KB of WebAssembly plus glue, which is far outside the
 //     framework's byte budget.
 //
 // The block encoders shipped after this paragraph was first written. BC1, BC3,
-// BC4, BC5 and BC7 encode in pure Go under assetpipe/texture. ASTC, ETC2 and
+// BC4, BC5, BC7 and ETC2 encode in pure Go under assetpipe/texture. ASTC and
 // BC6H have no encoder, and RefusedTextureFormats in execute_texture.go names
 // each one with the reason. An earlier version of this paragraph said the whole
 // texture action was still a plan, which told a reader to write an encoder that
 // already existed.
 //
-//	gosx:claim count=4 assetpipe/execute.go `\{action: "`
-//	gosx:claim count=2 assetpipe/execute_texture.go `executor\{action: "`
+//	gosx:claim count=7 assetpipe/execute.go `\{action: "`
 //	gosx:claim lacks assetpipe/execute.go `draco-compress`
 //	gosx:claim has assetpipe/texture/bc7/api.go `func Encode\(src Source, opts Options\)`
 //	gosx:claim has assetpipe/texture/bcn/bc1.go `func EncodeBC1\(`
+//	gosx:claim has assetpipe/texture/etc2/etc2.go `func Encode\(src Source, opts Options\)`
 //	gosx:claim has assetpipe/execute_texture.go `"astc": "needs an ASTC block encoder`
 package assetpipe
 
@@ -98,11 +93,13 @@ type SkinInfo struct {
 	MorphTargets bool `json:"morphTargets,omitempty"`
 }
 
-// skinInfoFromGLTF maps a probed GLTFInfo to SkinInfo. MorphTargets is always
-// false because the current gltfProbe does not inspect mesh.primitives[].targets;
-// the field is reserved for a future probe pass.
+// skinInfoFromGLTF maps a probed GLTFInfo to SkinInfo, reporting both skinning
+// and morph target presence discovered from mesh.primitives[].targets.
 func skinInfoFromGLTF(info GLTFInfo) SkinInfo {
-	return SkinInfo{Skinned: info.Skins > 0}
+	return SkinInfo{
+		Skinned:      info.Skins > 0,
+		MorphTargets: info.MorphTargets > 0,
+	}
 }
 
 // Report is the JSON-serializable contract emitted by `gosx assets plan` and
@@ -231,6 +228,7 @@ type GLTFInfo struct {
 	Textures           int      `json:"textures,omitempty"`
 	Animations         int      `json:"animations,omitempty"`
 	Skins              int      `json:"skins,omitempty"`
+	MorphTargets       int      `json:"morphTargets,omitempty"`
 	Nodes              int      `json:"nodes,omitempty"`
 }
 
@@ -355,13 +353,13 @@ func Plan(roots []string, opts Options) (Report, error) {
 	report.Totals.FirstFrameUploadBytes = report.Budget.FirstFrameUploadBytes
 	report.Diagnostics = reportDiagnostics(report.Warnings, report.Assets)
 	sort.Strings(report.Roots)
-	// Populate SkinManifest from probed GLB/glTF assets that have skins.
+	// Populate SkinManifest from probed GLB/glTF assets that have skins or morph targets.
 	for _, asset := range report.Assets {
 		if asset.GLTF == nil {
 			continue
 		}
 		si := skinInfoFromGLTF(*asset.GLTF)
-		if !si.Skinned {
+		if !si.Skinned && !si.MorphTargets {
 			continue
 		}
 		if report.SkinManifest == nil {
@@ -1028,6 +1026,7 @@ type gltfProbe struct {
 type gltfMeshProbe struct {
 	Primitives []struct {
 		Extensions map[string]json.RawMessage `json:"extensions"`
+		Targets    []json.RawMessage          `json:"targets"`
 	} `json:"primitives"`
 }
 
@@ -1049,9 +1048,11 @@ func inspectGLTF(data []byte) (GLTFInfo, []string) {
 		}
 	}
 	primitives := 0
+	morphTargets := 0
 	for _, mesh := range doc.Meshes {
 		primitives += len(mesh.Primitives)
 		for _, prim := range mesh.Primitives {
+			morphTargets += len(prim.Targets)
 			for ext := range prim.Extensions {
 				extensions.add(ext)
 			}
@@ -1067,6 +1068,7 @@ func inspectGLTF(data []byte) (GLTFInfo, []string) {
 		Textures:           len(doc.Textures),
 		Animations:         len(doc.Animations),
 		Skins:              len(doc.Skins),
+		MorphTargets:       morphTargets,
 		Nodes:              len(doc.Nodes),
 	}
 	var warnings []string

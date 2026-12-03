@@ -587,9 +587,10 @@ test("bootstrap GLB loader extracts skin attributes and evaluates animation join
   assert.equal(object.skin, scene.skins[0]);
   assert.equal(object.skinIndex, 0);
   assert.equal(object.vertices.count, 3);
-  assert.equal(object.vertices.positions[0], 0);
-  assert.equal(object.vertices.positions[1], 1);
-  assert.deepEqual(Array.from(object.vertices.weights.slice(0, 8)), [1, 0, 0, 0, 0.75, 0.25, 0, 0]);
+  assert.deepEqual(Array.from(object.vertices.indices || []), [2, 0, 1]);
+  // Indexed vertex 0 is [0,0,0] (weights [0.75,0.25,0,0]) and vertex 2 is [0,1,0] (weights [1,0,0,0]).
+  assert.deepEqual(Array.from(object.vertices.positions.slice(0, 9)), [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  assert.deepEqual(Array.from(object.vertices.weights.slice(0, 12)), [0.75, 0.25, 0, 0, 0.5, 0.5, 0, 0, 1, 0, 0, 0]);
   assert.deepEqual(Array.from(object.vertices.joints.slice(0, 4)), [0, 1, 0, 0]);
   assert.equal(scene.animations[0].channels[0].targetID, 2);
 
@@ -1178,7 +1179,7 @@ test("bootstrap renders a skinned GLB through the Selena material (default flip 
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform1i" && entry[1] === "u_hasSkin" && entry[2] === 1));
   assert.ok(gl.ops.some((entry) => entry[0] === "uniformMatrix4fv" && entry[1] === "u_modelMatrix" && entry[3] === 16));
   assert.ok(gl.ops.some((entry) => entry[0] === "uniformMatrix4fv" && entry[1] === "u_jointMatrices[0]" && entry[3] === 32));
-  assert.ok(gl.ops.some((entry) => entry[0] === "drawArrays"));
+  assert.ok(gl.ops.some((entry) => entry[0] === "drawElements" || entry[0] === "drawArrays"));
 
   // No fallback warning: the material compiled+augmented cleanly, so the
   // object drew with Selena rather than silently reverting to built-in PBR.

@@ -190,19 +190,18 @@
   function sceneSelenaUniformData(material, owner, renderContext, frame) {
     var layout = sceneSelenaMaterialLayout(material);
     if (!layout) return null;
-    var size = Math.max(16, Math.floor(sceneNumber(layout.uniformBlock.size, 16)));
-    var f32 = new Float32Array(Math.ceil(size / 4));
+    var size = Math.max(16, Math.floor(sceneNumber(layout.uniformBlock.size, 16))), floatLen = Math.ceil(size / 4);
+    var holder = (owner && typeof owner === "object") ? owner : (material && typeof material === "object" ? material : null);
+    var canCache = holder && (!Object.isExtensible || Object.isExtensible(holder));
+    var f32 = (canCache && holder._gosxSelenaUniformBuf && holder._gosxSelenaUniformBuf.length === floatLen) ? (holder._gosxSelenaUniformBuf.fill(0), holder._gosxSelenaUniformBuf) : new Float32Array(floatLen);
+    if (canCache && holder._gosxSelenaUniformBuf !== f32) holder._gosxSelenaUniformBuf = f32;
     var fields = layout.uniformBlock.fields;
     for (var i = 0; i < fields.length; i++) {
       var field = fields[i];
       if (!field || typeof field.name !== "string") continue;
-      sceneSelenaWriteUniformField(
-        f32,
-        Math.floor(sceneNumber(field.offset, 0) / 4),
-        String(field.type || "float"),
-        sceneSelenaUniformValue(material, layout, field, owner, renderContext, frame),
-        field
-      );
+      sceneSelenaWriteUniformField(f32, Math.floor(sceneNumber(field.offset, 0) / 4), String(field.type || "float"), sceneSelenaUniformValue(material, layout, field, owner, renderContext, frame), field);
     }
     return f32;
   }
+  function wgpuSyncSelenaFrameState(selenaState: any, autoExposure: any, bundle: any, target: any, reflection: any, transmissionView: any) { var f = selenaState && selenaState.frame; if (!f) return; if (autoExposure) { var ae = autoExposure.stats(); f.exposure = ae.autoExposure > 0 ? ae.autoExposure : sceneNumber(bundle && bundle.environment && bundle.environment.exposure, 1); f._gosxEngineTextures = { planarReflection: null, opaqueColor: null, opaqueDepth: null }; return; }
+    var eng = f._gosxEngineTextures; if (!eng) return; if (target && target.depthView) eng.opaqueDepth = target.depthView; if (reflection) Object.assign(eng, { planarReflection: reflection.planar || null, opaqueColor: reflection.color || eng.opaqueColor, opaqueDepth: reflection.depth || eng.opaqueDepth }); if (transmissionView) eng.opaqueColor = transmissionView; }

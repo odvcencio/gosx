@@ -260,17 +260,17 @@ test("WebGPU consumes the same split-sum contract and keeps color/data texture f
   const source = readSceneRendererBackendSrc("webgpu");
 
   assert.match(source, new RegExp(BRDF_MODEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  assert.match(source, /textureSampleLevel\(iblRadiance, iblSampler, Rr, roughness \* maxLod\)/);
+  assert.match(source, /textureSampleLevel\(iblRadiance, iblSampler, Rr, 0, roughness \* maxLod\)/);
   // Explicit LOD: the image light can follow a per-pixel early return.
   assert.match(source, /textureSampleLevel\(iblBRDFLUT, iblSampler, vec2f\(NoV, roughness\), 0\.0\)\.rg/);
   assert.match(source, /let FssEss = F0 \* dfg\.x \+ vec3f\(F90\) \* dfg\.y;/);
   assert.match(source, /irradiance \* albedo \* kD \* \(1\.0 - transmission\)/);
-  assert.match(source, /ambient = ambient \* ambientOcclusion/);
+  assert.match(source, /ambient \*= ambientOcclusion/);
   const imageTexture = source.slice(source.indexOf("function wgpuCreateImageTexture"), source.indexOf("function wgpuLoadTexture"));
   assert.match(imageTexture, /colorSpace === "srgb" \? "rgba8unorm-srgb" : "rgba8unorm"/);
   assert.match(source, /wgpuCreateImageTexture\(device, w, h, descriptor\.colorSpace\)/);
-  assert.match(source, /@group\(0\) @binding\(9\) var iblIrradiance: texture_cube<f32>/);
-  assert.match(source, /@group\(0\) @binding\(10\) var iblRadiance: texture_cube<f32>/);
+  assert.match(source, /@group\(0\) @binding\(9\) var iblIrradiance: texture_cube_array<f32>/);
+  assert.match(source, /@group\(0\) @binding\(10\) var iblRadiance: texture_cube_array<f32>/);
   assert.match(source, /@group\(0\) @binding\(11\) var iblBRDFLUT: texture_2d<f32>/);
   assert.match(source, /@group\(1\) @binding\(11\) var occlusionTex: texture_2d<f32>/);
   assert.match(source, /out\.ibl = Object\.assign\(\{\}, uniformState\.iblResources\.diagnostics\)/);

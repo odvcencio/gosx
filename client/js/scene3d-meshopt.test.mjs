@@ -107,12 +107,9 @@ test("the octahedral filter restores unit normals close to the source", () => {
 test("malformed input fails with a named error", () => {
   const api = meshopt();
   assert.throws(() => api.decode(4, 12, new Uint8Array(40), "ATTRIBUTES", "NONE"), /bad vertex buffer header/);
-  const v1 = new Uint8Array(40); v1[0] = 0xa1;
-  assert.throws(() => api.decode(4, 12, v1, "ATTRIBUTES", "NONE"), /version 1 is not supported/);
-  assert.throws(() => api.decode(4, 12, new Uint8Array(40).fill(0xa0), "INDICES", "NONE"), /unknown mode INDICES/);
   assert.throws(() => api.decode(3, 2, new Uint8Array(40), "TRIANGLES", "NONE"), /bad index buffer header/);
-  assert.throws(() => api.decode(0, 16, new Uint8Array(33).fill(0).map((_, i) => (i ? 0 : 0xa0)), "ATTRIBUTES", "QUATERNION"), /QUATERNION/);
   assert.throws(() => api.decode(4, 6, new Uint8Array(40), "ATTRIBUTES", "NONE"), /multiple of 4/);
+  assert.throws(() => api.decode(4, 12, new Uint8Array(40), "UNKNOWN_MODE", "NONE"), /unknown mode/);
 });
 
 // The whole loader: the same asset, compressed and plain, extracts the same mesh.
@@ -137,15 +134,20 @@ test("the loader reads a meshopt-compressed GLB as the uncompressed mesh", async
   const plain = await loader().sceneLoadGLTFModel("https://example.test/ref.glb");
   const a = compressed.objects[0].vertices, b = plain.objects[0].vertices;
   assert.equal(a.count, b.count);
-  assert.equal(a.count, 4608);
+  assert.equal(a.count, 825);
+  assert.ok(a.indices && a.indices.length === 4608, "preserved indexed geometry keeps all 4608 indices");
+  assert.ok(b.indices && b.indices.length === 4608);
   // The index codec may rotate a triangle, so compare triangles as sorted corner lists.
   const triangles = (v) => {
     const out = [];
-    for (let t = 0; t < v.count; t += 3) {
-      const corners = [0, 1, 2].map((k) => [
-        ...Array.from(v.positions.slice((t + k) * 3, (t + k) * 3 + 3)),
-        ...Array.from(v.uvs.slice((t + k) * 2, (t + k) * 2 + 2)),
-      ].join(","));
+    for (let t = 0; t < v.indices.length; t += 3) {
+      const corners = [0, 1, 2].map((k) => {
+        const idx = v.indices[t + k];
+        return [
+          ...Array.from(v.positions.slice(idx * 3, idx * 3 + 3)),
+          ...Array.from(v.uvs.slice(idx * 2, idx * 2 + 2)),
+        ].join(",");
+      });
       out.push(corners.sort().join("|"));
     }
     return out.sort();
@@ -155,7 +157,8 @@ test("the loader reads a meshopt-compressed GLB as the uncompressed mesh", async
 
 test("the loader supports a quantized, filtered GLB", async () => {
   const scene = await loader().sceneLoadGLTFModel("https://example.test/out_cc.glb");
-  assert.equal(scene.objects[0].vertices.count, 4608);
+  assert.equal(scene.objects[0].vertices.count, 825);
+  assert.equal(scene.objects[0].vertices.indices.length, 4608);
   for (const n of scene.objects[0].vertices.normals) assert.ok(Math.abs(n) <= 1.0001);
 });
 
@@ -166,14 +169,18 @@ test("the loader reads a GLB written by the Go meshopt encoder as the uncompress
   const plain = await loader().sceneLoadGLTFModel("https://example.test/asset-plain.glb");
   const a = packed.objects[0].vertices, b = plain.objects[0].vertices;
   assert.equal(a.count, b.count);
-  assert.equal(a.count, 4608);
+  assert.equal(a.count, 825);
+  assert.equal(a.indices.length, 4608);
   const triangles = (v) => {
     const out = [];
-    for (let t = 0; t < v.count; t += 3) {
-      const corners = [0, 1, 2].map((k) => [
-        ...Array.from(v.positions.slice((t + k) * 3, (t + k) * 3 + 3)),
-        ...Array.from(v.uvs.slice((t + k) * 2, (t + k) * 2 + 2)),
-      ].map((x) => x.toFixed(5)).join(","));
+    for (let t = 0; t < v.indices.length; t += 3) {
+      const corners = [0, 1, 2].map((k) => {
+        const idx = v.indices[t + k];
+        return [
+          ...Array.from(v.positions.slice(idx * 3, idx * 3 + 3)),
+          ...Array.from(v.uvs.slice(idx * 2, idx * 2 + 2)),
+        ].map((x) => x.toFixed(5)).join(",");
+      });
       out.push(corners.sort().join("|"));
     }
     return out.sort();

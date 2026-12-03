@@ -172,8 +172,8 @@ func TestIBLTruthMatchesRuntimeConsumers(t *testing.T) {
 		}
 	}
 	for _, marker := range []string{
-		"iblIrradiance: texture_cube<f32>",
-		"iblRadiance: texture_cube<f32>",
+		"iblIrradiance: texture_cube_array<f32>",
+		"iblRadiance: texture_cube_array<f32>",
 		"iblBRDFLUT: texture_2d<f32>",
 		"textureSampleLevel(iblRadiance",
 		"let FssEss = F0 * dfg.x + vec3f(F90) * dfg.y;",

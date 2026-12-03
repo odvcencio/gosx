@@ -593,8 +593,9 @@ function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string,
     if (mount && mount.removeAttribute) mount.removeAttribute("data-gosx-scene3d-specular-bloom");
     return effects;
   }
-  let reason = unsupported ? "unsupported-draw-path" : "";
+  let reason = unsupported || (backend === "webgpu" && Array.isArray(bundle.computeParticles) && bundle.computeParticles.some((p: any) => p && (p.renderFragmentWGSL || p.renderShaderBackend === "selena"))) ? "unsupported-draw-path" : "";
   for (const material of bundle.materials || []) {
+    if (typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(material)) continue;
     const custom = material.customFragment || material.customFragmentWGSL || material.customVertex || material.customVertexWGSL;
     const variant = backend === "webgl" ? material.specularFragmentGLSL : material.specularFragmentWGSL;
     if (custom && !variant) { reason = "missing-custom-specular-output"; break; }

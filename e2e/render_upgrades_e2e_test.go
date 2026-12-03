@@ -62,6 +62,10 @@ func renderUpgradeBundles(root string) string {
 // renderUpgradeServer serves one page, the bootstrap bundles, and the docs
 // site's public assets (models, environment maps) at their site URLs.
 func renderUpgradeServer(t *testing.T, root string, page []byte) string {
+	return renderUpgradeServerWithAssets(t, root, page, nil)
+}
+
+func renderUpgradeServerWithAssets(t *testing.T, root string, page []byte, assets map[string][]byte) string {
 	bundles := renderUpgradeBundles(root)
 	public := filepath.Join(root, "examples", "gosx-docs", "public")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +76,9 @@ func renderUpgradeServer(t *testing.T, root string, page []byte) string {
 		case r.URL.Path == "/bootstrap.js" || strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-feature-") && strings.HasSuffix(r.URL.Path, ".js"):
 			w.Header().Set("Content-Type", "application/javascript")
 			http.ServeFile(w, r, filepath.Join(bundles, filepath.Base(r.URL.Path)))
+		case assets[r.URL.Path] != nil:
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(assets[r.URL.Path])
 		default:
 			http.ServeFile(w, r, filepath.Join(public, filepath.FromSlash(strings.TrimPrefix(r.URL.Path, "/"))))
 		}

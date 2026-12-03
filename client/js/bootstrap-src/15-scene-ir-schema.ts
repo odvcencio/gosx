@@ -345,6 +345,7 @@
     validateSceneIRArray(bundle, "points", errors);
     validateSceneIRArray(bundle, "instancedMeshes", errors);
     validateSceneIRArray(bundle, "computeParticles", errors);
+    validateSceneIRArray(bundle, "computeGraphs", errors);
     validateSceneIRArray(bundle, "waterSystems", errors);
     validateSceneIRArray(bundle, "labels", errors);
     validateSceneIRArray(bundle, "sprites", errors);
@@ -352,7 +353,7 @@
     (Array.isArray(bundle.html) ? bundle.html : []).forEach(function(entry, index) {
       validateSceneIRHTML(entry, "html[" + index + "]", errors);
     });
-    if (!bundle.objects && !bundle.meshObjects && !bundle.points && !bundle.instancedMeshes && !bundle.computeParticles && !bundle.waterSystems && !bundle.labels && !bundle.sprites && !bundle.html) {
+    if (!bundle.objects && !bundle.meshObjects && !bundle.points && !bundle.instancedMeshes && !bundle.computeParticles && !bundle.computeGraphs && !bundle.waterSystems && !bundle.labels && !bundle.sprites && !bundle.html) {
       errors.push("scene IR must include nodes or render-bundle arrays");
     }
   }

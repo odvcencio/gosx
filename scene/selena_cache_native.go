@@ -16,10 +16,11 @@ import (
 )
 
 type selenaCacheKey struct {
-	source            [32]byte
-	material, targets string
-	modules           string
-	mrt               bool
+	source                [32]byte
+	material, targets     string
+	modules               string
+	mrt                   bool
+	firstInstanceLocation int
 }
 
 type selenaCacheEntry struct {
@@ -28,34 +29,118 @@ type selenaCacheEntry struct {
 	bytes  int
 }
 
+// SelenaCacheStats reports Selena compile cache telemetry.
+type SelenaCacheStats struct {
+	Hits      int64
+	Misses    int64
+	Warmups   int64
+	Evictions int64
+	Entries   int
+	Bytes     int
+}
+
+// SelenaWarmupSpec describes one shader variant to pre-warm in the compile cache.
+type SelenaWarmupSpec struct {
+	Source  []byte
+	Options SelenaMaterialOptions
+}
+
 var compiledSelena = struct {
 	sync.Mutex
-	entries map[selenaCacheKey]*list.Element
-	order   list.List
-	bytes   int
+	entries   map[selenaCacheKey]*list.Element
+	order     list.List
+	bytes     int
+	hits      int64
+	misses    int64
+	warmups   int64
+	evictions int64
 }{entries: make(map[selenaCacheKey]*list.Element)}
 
+// SelenaCompileCacheStats returns a consistent snapshot of the native Selena
+// shader compile cache counters and current occupancy.
+func SelenaCompileCacheStats() SelenaCacheStats {
+	compiledSelena.Lock()
+	defer compiledSelena.Unlock()
+	return SelenaCacheStats{
+		Hits:      compiledSelena.hits,
+		Misses:    compiledSelena.misses,
+		Warmups:   compiledSelena.warmups,
+		Evictions: compiledSelena.evictions,
+		Entries:   compiledSelena.order.Len(),
+		Bytes:     compiledSelena.bytes,
+	}
+}
+
+// ResetSelenaCompileCache clears all cached compiled Selena results and resets
+// the cache telemetry counters.
+func ResetSelenaCompileCache() {
+	compiledSelena.Lock()
+	defer compiledSelena.Unlock()
+	clear(compiledSelena.entries)
+	compiledSelena.order.Init()
+	compiledSelena.bytes = 0
+	compiledSelena.hits = 0
+	compiledSelena.misses = 0
+	compiledSelena.warmups = 0
+	compiledSelena.evictions = 0
+}
+
+// WarmupSelenaMaterial pre-compiles and caches one Selena material if it is not
+// already present in the compile cache. It returns true when the entry was
+// already warm (a cache hit) and false when a new warmup compile occurred.
+func WarmupSelenaMaterial(source []byte, opts SelenaMaterialOptions) (bool, error) {
+	_, hit, err := compileSelenaCachedWithMode(source, selena.CompileOptions{
+		Material:              opts.Material,
+		SpecularMRT:           opts.SpecularMRT,
+		Targets:               selenaMaterialTargets(opts),
+		FirstInstanceLocation: opts.FirstInstanceLocation,
+	}, opts.Modules, true)
+	return hit, err
+}
+
+// WarmupSelenaCache pre-warms a batch of Selena materials into the compile cache
+// and returns the resulting cache telemetry snapshot.
+func WarmupSelenaCache(specs ...SelenaWarmupSpec) (SelenaCacheStats, error) {
+	for _, spec := range specs {
+		if _, err := WarmupSelenaMaterial(spec.Source, spec.Options); err != nil {
+			return SelenaCompileCacheStats(), err
+		}
+	}
+	return SelenaCompileCacheStats(), nil
+}
+
 func compileSelenaCached(source []byte, opts selena.CompileOptions, modules []string) (selena.Result, error) {
+	res, _, err := compileSelenaCachedWithMode(source, opts, modules, false)
+	return res, err
+}
+
+func compileSelenaCachedWithMode(source []byte, opts selena.CompileOptions, modules []string, warmup bool) (selena.Result, bool, error) {
 	var targets strings.Builder
 	for _, target := range opts.Targets {
 		targets.WriteString(string(target))
 		targets.WriteByte(0)
 	}
-	key := selenaCacheKey{sha256.Sum256(source), opts.Material, targets.String(), strings.Join(modules, "\x00"), opts.SpecularMRT}
+	key := selenaCacheKey{sha256.Sum256(source), opts.Material, targets.String(), strings.Join(modules, "\x00"), opts.SpecularMRT, opts.FirstInstanceLocation}
 	compiledSelena.Lock()
 	entry := compiledSelena.entries[key]
 	if entry != nil {
 		compiledSelena.order.MoveToFront(entry)
+		compiledSelena.hits++
 	}
 	compiledSelena.Unlock()
 	if entry != nil {
 		result := entry.Value.(selenaCacheEntry).result
 		result.Layout = cloneSelenaLayout(result.Layout)
-		return result, nil
+		return result, true, nil
 	}
 	result, err := selenaCompile(source, opts, modules)
 	if err != nil {
-		return result, err
+		if !warmup {
+			compiledSelena.Lock()
+			compiledSelena.misses++
+			compiledSelena.Unlock()
+		}
+		return result, false, err
 	}
 	// Retain the binding contract and shader strings; release parser and IR data.
 	result = selena.Result{Material: hir.Material{Name: strings.Clone(result.Material.Name)}, Layout: result.Layout, Artifacts: result.Artifacts}
@@ -67,14 +152,20 @@ func compileSelenaCached(source []byte, opts selena.CompileOptions, modules []st
 			size += 2 * (len(a.SpecularMRT.Source) + len(a.SpecularMRT.Fragment))
 		}
 	}
+	compiledSelena.Lock()
+	if warmup {
+		compiledSelena.warmups++
+	} else {
+		compiledSelena.misses++
+	}
 	if size <= 8<<20 {
-		compiledSelena.Lock()
 		if compiledSelena.entries[key] == nil {
 			for compiledSelena.order.Len() >= 64 || compiledSelena.bytes+size > 8<<20 {
 				old := compiledSelena.order.Back()
 				value := old.Value.(selenaCacheEntry)
 				delete(compiledSelena.entries, value.key)
 				compiledSelena.bytes -= value.bytes
+				compiledSelena.evictions++
 				compiledSelena.order.Remove(old)
 			}
 			key.material = strings.Clone(key.material)
@@ -82,10 +173,10 @@ func compileSelenaCached(source []byte, opts selena.CompileOptions, modules []st
 			compiledSelena.entries[key] = compiledSelena.order.PushFront(selenaCacheEntry{key, result, size})
 			compiledSelena.bytes += size
 		}
-		compiledSelena.Unlock()
 	}
+	compiledSelena.Unlock()
 	result.Layout = cloneSelenaLayout(result.Layout)
-	return result, nil
+	return result, false, nil
 }
 
 func cloneSelenaLayout(layout bindings.Layout) bindings.Layout {
@@ -98,7 +189,9 @@ func cloneSelenaLayout(layout bindings.Layout) bindings.Layout {
 	layout.Textures = slices.Clone(layout.Textures)
 	layout.States = slices.Clone(layout.States)
 	layout.Context = slices.Clone(layout.Context)
+	layout.InstanceAttributes = slices.Clone(layout.InstanceAttributes)
 	layout.Requires.GLExtensions = slices.Clone(layout.Requires.GLExtensions)
+	layout.Requires.GLTexSizeUniforms = slices.Clone(layout.Requires.GLTexSizeUniforms)
 	if layout.SpecularOutput != nil {
 		copy := *layout.SpecularOutput
 		copy.GLExtensions = slices.Clone(copy.GLExtensions)
@@ -107,6 +200,15 @@ func cloneSelenaLayout(layout bindings.Layout) bindings.Layout {
 	if layout.Grid != nil {
 		copy := *layout.Grid
 		layout.Grid = &copy
+	}
+	if layout.Surface != nil {
+		copy := *layout.Surface
+		copy.TextureNames = slices.Clone(copy.TextureNames)
+		layout.Surface = &copy
+	}
+	if layout.Pipeline != nil {
+		copy := *layout.Pipeline
+		layout.Pipeline = &copy
 	}
 	return layout
 }

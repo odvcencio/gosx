@@ -14,6 +14,7 @@ import (
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"m31labs.dev/gosx/browsertest"
 )
 
 // Driver wraps a chromedp allocator and session context.
@@ -74,7 +75,7 @@ func New(opts ...Option) (*Driver, error) {
 	d := &Driver{
 		headless:  true,
 		timeout:   30 * time.Second,
-		noSandbox: envFlag("GOSX_CHROME_NO_SANDBOX"),
+		noSandbox: browsertest.NoSandboxRequested(),
 	}
 	for _, o := range opts {
 		o(d)
@@ -86,61 +87,47 @@ func New(opts ...Option) (*Driver, error) {
 	}
 	d.allocator = selection
 
-	var allocCtx context.Context
+	var ctx context.Context
+	var origCtxCancel context.CancelFunc
 	var allocCancel context.CancelFunc
-	if selection.Mode == AllocatorModeRemote {
-		allocCtx, allocCancel = chromedp.NewRemoteAllocator(context.Background(), selection.RemoteWebSocketURL)
-	} else {
-		allocOpts := append(chromedp.DefaultExecAllocatorOptions[:],
+	switch {
+	case selection.Mode == AllocatorModeRemote:
+		allocCtx, cancel := chromedp.NewRemoteAllocator(context.Background(), selection.RemoteWebSocketURL)
+		allocCancel = cancel
+		ctx, origCtxCancel = chromedp.NewContext(allocCtx)
+	case d.headless:
+		flags := browsertest.HardwareOrSwiftShaderGPUFlags()
+		if d.noSandbox {
+			flags = append(flags, "--no-sandbox")
+		}
+		browser, err := browsertest.Start(context.Background(), selection.ChromePath, flags...)
+		if err != nil {
+			return nil, err
+		}
+		ctx = browser.Context
+		origCtxCancel = func() {}
+		allocCancel = browser.Close
+	default:
+		allocOpts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
+		allocOpts = append(allocOpts,
 			chromedp.ExecPath(selection.ChromePath),
-			chromedp.Flag("headless", d.headless),
-			// WebGPU/GPU enablement for headless. Without these, navigator.gpu
-			// exists but requestAdapter() returns null, so scene3d falls back
-			// to WebGL2 even when the site explicitly probes WebGPU. Kept
-			// conservative: only enable-unsafe-webgpu, no ANGLE or Vulkan
-			// overrides that would fail on systems without those drivers
-			// (WSL, headless CI, etc.). A real GPU + driver is still required
-			// for requestAdapter() to succeed — these flags just remove the
-			// hard disable so the browser can try.
-			chromedp.Flag("enable-unsafe-webgpu", true),
-			// Chromium 139+ no longer falls back to the Swiftshader software
-			// rasterizer automatically in headless mode — it must be opted in
-			// explicitly, or requestAdapter()/requestDevice() (and WebGL2) both
-			// fail outright on any host without a real GPU (no /dev/dri, common
-			// in headless CI / sandboxed dev containers), and Scene3D silently
-			// degrades all the way to the canvas2d fallback renderer, which never
-			// emits "scene3d-render" performance measures — so scene_frame_count/
-			// scene_p95/scene_p99/scene_frame_max all report "metric not found"
-			// even though the page itself renders fine. See chromedp's own
-			// DisableGPU doc comment (allocate.go) and
-			// https://chromestatus.com/feature/5166674414927872. This only adds
-			// the opt-in fallback flag (not --disable-gpu), so a host with a real
-			// GPU still uses hardware acceleration first.
-			chromedp.Flag("enable-unsafe-swiftshader", true),
-			// enable-unsafe-swiftshader alone is not sufficient on this box: Chrome
-			// still needs an explicit ANGLE backend selection and the GPU blocklist
-			// overridden, or it never actually routes to the Swiftshader/SwANGLE
-			// software path (requestDevice() keeps failing). Matches the flag set
-			// m31labs.dev's scripts/galaxy-visual-smoke.go already uses successfully
-			// against this same class of GPU-less sandbox.
-			chromedp.Flag("use-gl", "angle"),
-			chromedp.Flag("use-angle", "gl-egl"),
-			chromedp.Flag("ignore-gpu-blocklist", true),
+			chromedp.Flag("headless", false),
 		)
+		allocOpts = append(allocOpts, execAllocatorFlags(browsertest.HardwareOrSwiftShaderGPUFlags())...)
 		if d.noSandbox {
 			allocOpts = append(allocOpts, chromedp.Flag("no-sandbox", true))
 		}
-		allocCtx, allocCancel = chromedp.NewExecAllocator(context.Background(), allocOpts...)
+		allocCtx, cancel := chromedp.NewExecAllocator(context.Background(), allocOpts...)
+		allocCancel = cancel
+		ctx, origCtxCancel = chromedp.NewContext(allocCtx)
 	}
 
-	ctx, ctxCancel := chromedp.NewContext(allocCtx)
 	timeoutCancel := func() {}
 	if d.timeout > 0 {
 		ctx, timeoutCancel = context.WithTimeout(ctx, d.timeout)
 	}
 
 	// Wrap both cancels so Close handles them together.
-	origCtxCancel := ctxCancel
 	d.allocCancel = allocCancel
 	d.ctxCancel = func() {
 		timeoutCancel()
@@ -325,14 +312,22 @@ func (d *Driver) Evaluate(expr string, dst interface{}) error {
 
 // WaitReady waits for the page body to be present in the DOM.
 func (d *Driver) WaitReady() error {
-	return chromedp.Run(d.ctx, chromedp.WaitReady("body", chromedp.ByQuery))
+	return d.waitForSelector("body")
 }
 
-func envFlag(name string) bool {
-	switch strings.ToLower(os.Getenv(name)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
+func (d *Driver) waitForSelector(selector string) error {
+	return chromedp.Run(d.ctx, chromedp.WaitReady(selector, chromedp.ByQuery))
+}
+
+func execAllocatorFlags(flags []string) []chromedp.ExecAllocatorOption {
+	opts := make([]chromedp.ExecAllocatorOption, 0, len(flags))
+	for _, flag := range flags {
+		trimmed := strings.TrimPrefix(flag, "--")
+		if name, value, ok := strings.Cut(trimmed, "="); ok {
+			opts = append(opts, chromedp.Flag(name, value))
+			continue
+		}
+		opts = append(opts, chromedp.Flag(trimmed, true))
 	}
+	return opts
 }

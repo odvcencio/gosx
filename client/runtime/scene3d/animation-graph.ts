@@ -90,19 +90,22 @@
   // ---------------------------------------------------------------------------
 
   // A bound channel: node index, property code (0 translation, 1 rotation,
-  // 2 scale), interpolation code (0 linear, 1 step, 2 cubic spline), key
-  // arrays, a search hint, and the channel value at time zero for additive
-  // layers.
+  // 2 scale, 3 morph weights), interpolation code (0 linear, 1 step, 2 cubic
+  // spline), key arrays, a search hint, and the channel value at time zero
+  // for additive layers.
   function agBindChannel(channel: any, nodeCount: number) {
     const node = channel.targetID != null ? channel.targetID : channel.targetNode;
-    const code = channel.property === "translation" ? 0 : channel.property === "rotation" ? 1 : channel.property === "scale" ? 2 : -1;
+    const code = channel.property === "translation" ? 0 : channel.property === "rotation" ? 1 : channel.property === "scale" ? 2 : channel.property === "weights" ? 3 : -1;
     if (code < 0 || !Number.isInteger(node) || node < 0 || node >= nodeCount || !channel.times || !channel.values || channel.times.length === 0) return null;
     const interp = channel.interpolation === "STEP" ? 1 : channel.interpolation === "CUBICSPLINE" ? 2 : 0;
-    const width = code === 1 ? 4 : 3;
+    const width = code === 1 ? 4 : code === 3
+      ? (Number.isInteger(channel.componentCount) && channel.componentCount > 0 ? channel.componentCount : Math.max(1, Math.floor(channel.values.length / (channel.times.length * (interp === 2 ? 3 : 1)))))
+      : 3;
     const keyStride = interp === 2 ? width * 3 : width;
     if (channel.values.length < channel.times.length * keyStride) return null;
-    const bound = { node, code, interp, width, times: channel.times, values: channel.values, hint: 0, ref: new Float64Array(4) };
-    agEvalChannel(bound, channel.times[0], bound.ref);
+    const ref = new Float64Array(code === 3 ? width : 4);
+    const bound = { node, code, interp, width, times: channel.times, values: channel.values, hint: 0, ref };
+    agEvalChannel(bound, channel.times[0], ref);
     return bound;
   }
 
@@ -287,7 +290,7 @@
     function model(i: number) {
       let m = frame.models[i];
       if (!m) {
-        m = { id: "", rigHash: 0, dt: 0, detail: 0, hasRoot: false, hold: false, root: new Float64Array(4), layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[] };
+        m = { id: "", rigHash: 0, dt: 0, detail: 0, hasRoot: false, hold: false, root: new Float64Array(4), layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[] };
         for (let l = 0; l < AG_MAX_LAYERS; l++) {
           const layer = { weight: 0, count: 0, samples: [] as any[] };
           for (let s = 0; s < AG_MAX_SAMPLES; s++) layer.samples.push({ name: "", time: 0, weight: 0, loop: false });
@@ -322,16 +325,20 @@
         m.dt = f();
         if (m.dt < 0) throw new RangeError("negative animation graph frame dt");
         const modelFlags = u8();
-        if (modelFlags > 15) throw new RangeError("invalid animation graph model flags");
+        // Bits 0-1: joint detail; bit 2: root placement; bit 3: placement only;
+        // bit 5 (32): morph weights follow. Bit 4 (16) and bits 6-7 are invalid.
+        if ((modelFlags & ~47) !== 0) throw new RangeError("invalid animation graph model flags");
         m.detail = modelFlags & 3;
         // Bit 2: a root placement (x, y, z, yaw) follows. Bit 3: the entry
         // ends after it, and the model keeps its last pose.
         m.hasRoot = (modelFlags & 4) !== 0;
         m.hold = (modelFlags & 8) !== 0;
+        const hasMorphs = (modelFlags & 32) !== 0;
         if (m.hasRoot) { m.root[0] = f(); m.root[1] = f(); m.root[2] = f(); m.root[3] = f(); }
         if (m.hold) {
           if (!m.hasRoot) throw new RangeError("placement-only animation graph model has no root");
-          m.layerCount = 0; m.ikCount = 0; m.lookCount = 0;
+          if (hasMorphs) throw new RangeError("invalid animation graph model flags");
+          m.layerCount = 0; m.ikCount = 0; m.lookCount = 0; m.morphCount = 0;
           continue;
         }
         m.layerCount = u8();
@@ -380,6 +387,26 @@
           look.target[0] = f(); look.target[1] = f(); look.target[2] = f();
           if (look.chain >= AG_MAX_LOOK || look.weight < 0) throw new RangeError("invalid animation graph look-at entry");
         }
+        if (hasMorphs) {
+          m.morphCount = u16();
+          for (let k = 0; k < m.morphCount; k++) {
+            let entry = m.morphs[k];
+            if (!entry) entry = m.morphs[k] = { nodeName: "", count: 0, weights: new Float32Array(0) };
+            const nodeRef = u16();
+            if (nodeRef === 0xffff) {
+              entry.nodeName = "";
+            } else {
+              if (nodeRef >= nameCount) throw new RangeError("unknown animation graph morph node name");
+              entry.nodeName = names[nodeRef];
+            }
+            const wCount = u16();
+            if (entry.weights.length < wCount) entry.weights = new Float32Array(wCount);
+            entry.count = wCount;
+            for (let w = 0; w < wCount; w++) entry.weights[w] = f();
+          }
+        } else {
+          m.morphCount = 0;
+        }
       }
       if (at !== bytes.length) throw new RangeError("trailing animation graph frame data");
       for (let i = 0; i < count; i++) {
@@ -408,7 +435,7 @@
   // frame, when given, resolves bone targets' model indexes to model IDs.
   function agCopyModel(dst: any, src: any, frame?: any) {
     if (!dst) {
-      dst = { rigHash: 0, dt: 0, detail: 0, layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[] };
+      dst = { rigHash: 0, dt: 0, detail: 0, layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[] };
       for (let l = 0; l < AG_MAX_LAYERS; l++) {
         const layer = { weight: 0, count: 0, samples: [] as any[] };
         for (let s = 0; s < AG_MAX_SAMPLES; s++) layer.samples.push({ name: "", time: 0, weight: 0, loop: false, clip: -1 });
@@ -442,6 +469,16 @@
     for (let k = 0; k < src.lookCount; k++) {
       const a = src.look[k], b = dst.look[k];
       b.chain = a.chain; b.weight = a.weight; b.target.set(a.target);
+    }
+    dst.morphCount = src.morphCount || 0;
+    for (let k = 0; k < dst.morphCount; k++) {
+      const a = src.morphs[k];
+      let b = dst.morphs[k];
+      if (!b) b = dst.morphs[k] = { nodeName: "", count: 0, weights: new Float32Array(a.count) };
+      b.nodeName = a.nodeName;
+      b.count = a.count;
+      if (b.weights.length < a.count) b.weights = new Float32Array(a.count);
+      b.weights.set(a.weights.subarray(0, a.count));
     }
     return dst;
   }
@@ -489,6 +526,17 @@
       ends[at] = order.length;
     }
     for (let r = 0; r < roots.length; r++) walk(roots[r]);
+    const nodeByName = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const name = nodes[i] && typeof nodes[i].name === "string" ? nodes[i].name : "";
+      if (name && !nodeByName.has(name)) nodeByName.set(name, i);
+    }
+    const morphTargetNodes: number[] = [];
+    const mtEntries: any[] = Array.isArray(record.morphTargets) ? record.morphTargets : [];
+    for (let i = 0; i < mtEntries.length; i++) {
+      const ni = mtEntries[i] && mtEntries[i].meta && Number.isInteger(mtEntries[i].meta.nodeIndex) ? mtEntries[i].meta.nodeIndex : -1;
+      if (ni >= 0 && ni < n && morphTargetNodes.indexOf(ni) < 0) morphTargetNodes.push(ni);
+    }
     const m: any = {
       record, nodes, n,
       order: Int32Array.from(order), end: Int32Array.from(ends), pos, parent, reached,
@@ -498,6 +546,16 @@
       lt: new Float64Array(n * 3), lr: new Float64Array(n * 4), ls: new Float64Array(n * 3), lflags: new Uint8Array(n), lw: new Float64Array(n * 3),
       world: new Float32Array(n * 16), localScratch: new Float32Array(16), root: null as any,
       v: new Float64Array(4), q: new Float64Array(4),
+      nodeByName,
+      morphTargetNodes,
+      morphOut: new Array(n).fill(null),
+      morphScratch: new Array(n).fill(null),
+      morphLayerW: new Float64Array(n),
+      morphLayerHas: new Uint8Array(n),
+      morphTouched: new Uint8Array(n),
+      morphMap: new Map<number, any>(),
+      morphEntries: new Array(n).fill(null),
+      hadMorphAnim: false,
       clips: agBindClips(clips || [], n, { list: [] as any[], byName: new Map<string, number>() }),
       rootSet: null as any,
       skins: [] as any[],
@@ -505,6 +563,7 @@
       entries: [] as any[],
       evalMicros: 0,
       nodeClass: new Uint8Array(n), detailW: Float64Array.of(1, 1, 1), detailSerial: -1, rootInv: new Float32Array(16),
+      springSerial: -1,
       posed: false, posedSerial: -1, posedRig: -1,
     };
     for (let i = 0; i < n; i++) {
@@ -557,11 +616,52 @@
     }
   }
 
+  function agEnsureMorphSlot(bufs: any[], node: number, width: number) {
+    let arr = bufs[node];
+    if (!arr || arr.length < width) {
+      arr = new Float64Array(width);
+      bufs[node] = arr;
+    }
+    return arr;
+  }
+
+  function agSetMorphWeights(m: any, node: number, weights: ArrayLike<number>, count: number) {
+    if (node < 0 || node >= m.n || count <= 0) return;
+    const out = agEnsureMorphSlot(m.morphOut, node, count);
+    for (let k = 0; k < count; k++) out[k] = weights[k];
+    m.morphTouched[node] = 1;
+    let entry = m.morphEntries[node];
+    if (!entry) entry = m.morphEntries[node] = { weights: out };
+    else entry.weights = out;
+    if (out.length !== count) entry.weights = out.subarray(0, count);
+    m.morphMap.set(node, entry);
+  }
+
   // Blend one sampled channel value (m.v) into the layer scratch with the
   // sample weight w, by running weight: the first sample copies, later
   // samples move toward their value by w / (accumulated + w).
   function agLayerAccumulate(m: any, ch: any, w: number, additive: boolean, refPose: any) {
-    const node = ch.node, code = ch.code, bit = 1 << code, wi = node * 3 + code;
+    const node = ch.node, code = ch.code;
+    if (code === 3) {
+      const width = ch.width;
+      const v = m.v;
+      const dst = agEnsureMorphSlot(m.morphScratch, node, width);
+      const ref = additive ? (refPose && refPose.weights && refPose.weights[node] ? refPose.weights[node] : ch.ref) : null;
+      if (!m.morphLayerHas[node]) {
+        m.morphLayerHas[node] = 1;
+        m.morphLayerW[node] = w;
+        for (let k = 0; k < width; k++) dst[k] = additive && k < ref.length ? v[k] - ref[k] : v[k];
+        return;
+      }
+      const tw = w / (m.morphLayerW[node] + w);
+      m.morphLayerW[node] += w;
+      for (let k = 0; k < width; k++) {
+        const val = additive && k < ref.length ? v[k] - ref[k] : v[k];
+        dst[k] += (val - dst[k]) * tw;
+      }
+      return;
+    }
+    const bit = 1 << code, wi = node * 3 + code;
     const v = m.v;
     if (additive) {
       // Convert to an offset from the reference pose before blending.
@@ -665,11 +765,14 @@
     const n = m.n;
     m.t.set(m.authT); m.r.set(m.authR); m.s.set(m.authS);
     m.flags.fill(0);
+    m.morphTouched.fill(0);
+    m.morphMap.clear();
     const rig = agBindRig(m, data.rigHash);
     agResolveSamples(m, data);
     agDetailWeights(m, holder, data);
     const classOf = m.nodeClass, classW = m.detailW;
     const layers = Math.min(data.layerCount, AG_MAX_LAYERS);
+    const goMorphs = (data.morphCount || 0) > 0;
     for (let l = 0; l < layers; l++) {
       const layer = data.layers[l];
       if (!(layer.weight > 0) || layer.count === 0) continue;
@@ -677,6 +780,7 @@
       const additive = Boolean(cfg && cfg.additive);
       const refPose = additive && cfg.refClip >= 0 ? agRefPose(m, cfg) : null;
       m.lflags.fill(0);
+      m.morphLayerHas.fill(0);
       for (let s = 0; s < layer.count; s++) {
         const sample = layer.samples[s];
         if (sample.clip < 0 || !(sample.weight > 0)) continue;
@@ -684,13 +788,61 @@
         const time = agSampleTime(sample.time, clip.duration, sample.loop);
         const channels = clip.channels;
         for (let c = 0; c < channels.length; c++) {
+          const ch = channels[c];
+          if (ch.code === 3) {
+            if (goMorphs) continue;
+            if (m.v.length < ch.width) m.v = new Float64Array(ch.width);
+            agEvalChannel(ch, time, m.v);
+            agLayerAccumulate(m, ch, sample.weight, additive, refPose);
+            continue;
+          }
           // Joints a level of detail has faded out are not sampled at all.
-          if (!(classW[classOf[channels[c].node]] > 0)) continue;
-          agEvalChannel(channels[c], time, m.v);
-          agLayerAccumulate(m, channels[c], sample.weight, additive, refPose);
+          if (!(classW[classOf[ch.node]] > 0)) continue;
+          agEvalChannel(ch, time, m.v);
+          agLayerAccumulate(m, ch, sample.weight, additive, refPose);
         }
       }
-      agLayerApply(m, Math.min(1, layer.weight), cfg ? cfg.mask : null, additive);
+      const lw = Math.min(1, layer.weight);
+      agLayerApply(m, lw, cfg ? cfg.mask : null, additive);
+      if (!goMorphs) {
+        const mask = cfg ? cfg.mask : null;
+        for (let node = 0; node < n; node++) {
+          if (!m.morphLayerHas[node]) continue;
+          const w = mask ? lw * mask[node] : lw;
+          if (!(w > 0)) continue;
+          const src = m.morphScratch[node];
+          const dst = agEnsureMorphSlot(m.morphOut, node, src.length);
+          if (!m.morphTouched[node]) {
+            m.morphTouched[node] = 1;
+            for (let k = 0; k < src.length; k++) dst[k] = src[k] * w;
+          } else if (additive) {
+            for (let k = 0; k < src.length; k++) dst[k] += src[k] * w;
+          } else {
+            for (let k = 0; k < src.length; k++) dst[k] += (src[k] - dst[k]) * w;
+          }
+          let entry = m.morphEntries[node];
+          const view = dst.length === src.length ? dst : dst.subarray(0, src.length);
+          if (!entry) entry = m.morphEntries[node] = { weights: view };
+          else entry.weights = view;
+          m.morphMap.set(node, entry);
+        }
+      }
+    }
+    if (goMorphs) {
+      for (let k = 0; k < data.morphCount; k++) {
+        const gm = data.morphs[k];
+        if (!gm || gm.count <= 0) continue;
+        if (gm.nodeName) {
+          const target = m.nodeByName.get(gm.nodeName);
+          if (target !== undefined) agSetMorphWeights(m, target, gm.weights, gm.count);
+        } else if (m.morphTargetNodes.length > 0) {
+          for (let ti = 0; ti < m.morphTargetNodes.length; ti++) {
+            agSetMorphWeights(m, m.morphTargetNodes[ti], gm.weights, gm.count);
+          }
+        } else if (n > 0) {
+          agSetMorphWeights(m, 0, gm.weights, gm.count);
+        }
+      }
     }
     if (classW[1] < 1 || classW[2] < 1) agBlendDetail(m);
     if (!(m.record.model && m.record.model.rootMotion === true)) {
@@ -720,6 +872,7 @@
     m.posedScales = own;
     agWorldRange(m, 0, m.order.length, root);
     agSolveIK(m, holder, rig);
+    agSolveSprings(m, holder, rig);
     agSkin(m, root);
     m.posed = true;
     m.posedSerial = holder.serial;
@@ -811,14 +964,20 @@
   // reference clip: that clip sampled at refTime, authored pose elsewhere.
   function agRefPose(m: any, cfg: any) {
     if (cfg.refPose && cfg.refPoseClips === m.clips.list) return cfg.refPose;
-    const ref = { t: Float64Array.from(m.authT), r: Float64Array.from(m.authR), s: Float64Array.from(m.authS) };
+    const ref: any = { t: Float64Array.from(m.authT), r: Float64Array.from(m.authR), s: Float64Array.from(m.authS), weights: null };
     const index = m.clips.byName.get(cfg.refClipName);
     if (index !== undefined) {
       const clip = m.clips.list[index];
-      const out = new Float64Array(4);
+      let out = new Float64Array(4);
       for (let c = 0; c < clip.channels.length; c++) {
         const ch = clip.channels[c];
+        if (out.length < ch.width) out = new Float64Array(ch.width);
         agEvalChannel(ch, agSampleTime(cfg.refTime, clip.duration, false), out);
+        if (ch.code === 3) {
+          if (!ref.weights) ref.weights = {};
+          ref.weights[ch.node] = Float64Array.from(out.subarray(0, ch.width));
+          continue;
+        }
         const dst = ch.code === 0 ? ref.t : ch.code === 1 ? ref.r : ref.s;
         dst.set(out.subarray(0, ch.width), ch.node * ch.width);
       }
@@ -826,6 +985,124 @@
     cfg.refPose = ref;
     cfg.refPoseClips = m.clips.list;
     return ref;
+  }
+
+  const agSpringParentRot = new Float64Array(4);
+  const agSpringAnimRot = new Float64Array(4);
+  const agSpringRestDir = new Float64Array(3);
+  const agSpringScratch = new Float64Array(3);
+  const agSpringDelta = new Float64Array(4);
+  const agSpringSolvedRot = new Float64Array(4);
+  const agSpringLocalRot = new Float64Array(4);
+
+  function agConstrainSpringLength(rx: number, ry: number, rz: number, tx: number, ty: number, tz: number, len: number, fx: number, fy: number, fz: number, out: Float64Array) {
+    const dx = tx - rx, dy = ty - ry, dz = tz - rz;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < 1e-9) {
+      out[0] = rx + fx * len; out[1] = ry + fy * len; out[2] = rz + fz * len;
+      return;
+    }
+    const inv = len / dist;
+    out[0] = rx + dx * inv; out[1] = ry + dy * inv; out[2] = rz + dz * inv;
+  }
+
+  // Deterministic Verlet spring-bone solver mirroring motion/animgraph/spring.go.
+  function agSolveSprings(m: any, holder: any, rig: any) {
+    const fresh = m.springSerial !== holder.serial;
+    m.springSerial = holder.serial;
+    if (!rig || !Array.isArray(rig.springs) || rig.springs.length === 0) return;
+    const dt = Math.max(0, Number(holder.data && holder.data.dt) || 0);
+    const w = m.world;
+    const parent = m.parent;
+    const rootMat = m.root;
+    const colliders = rig.springColliders || [];
+    for (let ci = 0; ci < rig.springs.length; ci++) {
+      const ch = rig.springs[ci];
+      const damping = ch.drag < 1 && dt > 0 ? Math.pow(1 - ch.drag, dt * 60) : 0;
+      const joints = ch.joints;
+      for (let ji = 0; ji < joints.length; ji++) {
+        const j = joints[ji];
+        const b = j.bone;
+        const bo = b * 16;
+        const wx = w[bo + 12], wy = w[bo + 13], wz = w[bo + 14];
+        const p = parent[b];
+        if (p >= 0 && m.reached[p]) {
+          ikWorldRot(w, p * 16, agSpringParentRot, 0);
+        } else if (rootMat) {
+          ikWorldRot(rootMat, 0, agSpringParentRot, 0);
+        } else {
+          agSpringParentRot[0] = 0; agSpringParentRot[1] = 0; agSpringParentRot[2] = 0; agSpringParentRot[3] = 1;
+        }
+        agQuatMul(agSpringAnimRot, 0, agSpringParentRot, 0, m.r, b * 4);
+        agNormalizeQuat(agSpringAnimRot, 0);
+        ikRotateVec(agSpringRestDir, agSpringAnimRot[0], agSpringAnimRot[1], agSpringAnimRot[2], agSpringAnimRot[3], j.tailAxis[0], j.tailAxis[1], j.tailAxis[2]);
+        const rLen = Math.sqrt(agSpringRestDir[0] * agSpringRestDir[0] + agSpringRestDir[1] * agSpringRestDir[1] + agSpringRestDir[2] * agSpringRestDir[2]);
+        if (rLen > 1e-12) {
+          agSpringRestDir[0] /= rLen; agSpringRestDir[1] /= rLen; agSpringRestDir[2] /= rLen;
+        } else {
+          agSpringRestDir[0] = 0; agSpringRestDir[1] = -1; agSpringRestDir[2] = 0;
+        }
+        const rx = agSpringRestDir[0], ry = agSpringRestDir[1], rz = agSpringRestDir[2];
+        if (!j.initialized) {
+          j.currTail[0] = wx + rx * j.boneLen;
+          j.currTail[1] = wy + ry * j.boneLen;
+          j.currTail[2] = wz + rz * j.boneLen;
+          j.prevTail.set(j.currTail);
+          j.initialized = true;
+        } else if (fresh && dt > 0) {
+          const stiffStep = ch.stiffness * j.boneLen * dt;
+          const gravStep = ch.gravityPower * dt;
+          let nx = j.currTail[0] + (j.currTail[0] - j.prevTail[0]) * damping + rx * stiffStep + ch.gravityDir[0] * gravStep;
+          let ny = j.currTail[1] + (j.currTail[1] - j.prevTail[1]) * damping + ry * stiffStep + ch.gravityDir[1] * gravStep;
+          let nz = j.currTail[2] + (j.currTail[2] - j.prevTail[2]) * damping + rz * stiffStep + ch.gravityDir[2] * gravStep;
+          agConstrainSpringLength(wx, wy, wz, nx, ny, nz, j.boneLen, rx, ry, rz, agSpringScratch);
+          nx = agSpringScratch[0]; ny = agSpringScratch[1]; nz = agSpringScratch[2];
+          for (let iter = 0; iter < 3 && ch.colliders.length > 0; iter++) {
+            let hit = false;
+            for (let k = 0; k < ch.colliders.length; k++) {
+              const col = colliders[ch.colliders[k]];
+              if (!col || !col.valid) continue;
+              const co = col.bone * 16;
+              const ox = col.offset[0], oy = col.offset[1], oz = col.offset[2];
+              const cx = w[co] * ox + w[co + 4] * oy + w[co + 8] * oz + w[co + 12];
+              const cy = w[co + 1] * ox + w[co + 5] * oy + w[co + 9] * oz + w[co + 13];
+              const cz = w[co + 2] * ox + w[co + 6] * oy + w[co + 10] * oz + w[co + 14];
+              const dx = nx - cx, dy = ny - cy, dz = nz - cz;
+              const minDist = ch.hitRadius + col.radius;
+              const distSq = dx * dx + dy * dy + dz * dz;
+              if (distSq < minDist * minDist) {
+                hit = true;
+                const dist = Math.sqrt(distSq);
+                if (dist > 1e-9) {
+                  const inv = minDist / dist;
+                  nx = cx + dx * inv; ny = cy + dy * inv; nz = cz + dz * inv;
+                } else {
+                  nx = cx; ny = cy + minDist; nz = cz;
+                }
+                agConstrainSpringLength(wx, wy, wz, nx, ny, nz, j.boneLen, rx, ry, rz, agSpringScratch);
+                nx = agSpringScratch[0]; ny = agSpringScratch[1]; nz = agSpringScratch[2];
+              }
+            }
+            if (!hit) break;
+          }
+          j.prevTail.set(j.currTail);
+          j.currTail[0] = nx; j.currTail[1] = ny; j.currTail[2] = nz;
+        }
+        let sx = j.currTail[0] - wx, sy = j.currTail[1] - wy, sz = j.currTail[2] - wz;
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        if (sl > 1e-12) { sx /= sl; sy /= sl; sz /= sl; }
+        else { sx = rx; sy = ry; sz = rz; }
+        ikFromTo(agSpringDelta, 0, rx, ry, rz, sx, sy, sz, 1);
+        agQuatMul(agSpringSolvedRot, 0, agSpringDelta, 0, agSpringAnimRot, 0);
+        agNormalizeQuat(agSpringSolvedRot, 0);
+        agQuatDelta(agSpringLocalRot, 0, agSpringParentRot, 0, agSpringSolvedRot, 0);
+        agNormalizeQuat(agSpringLocalRot, 0);
+        m.r[b * 4] = agSpringLocalRot[0]; m.r[b * 4 + 1] = agSpringLocalRot[1]; m.r[b * 4 + 2] = agSpringLocalRot[2]; m.r[b * 4 + 3] = agSpringLocalRot[3];
+        m.flags[b] |= 2;
+        const from = m.pos[b], to = m.end[from];
+        agWorldRange(m, from, to, rootMat);
+      }
+    }
   }
 
   function agWriteFeedback(m: any, holder: any, rig: any) {
@@ -867,8 +1144,8 @@
       const m = agModelFor(graph, rec);
       if (!m || !holder.data) return fallback ? fallback.pose(rec) : false;
       if (rec.nodeAnimTargets && rec.nodeAnimTargets.length > 0) return false;
-      if (rec.morphTargets && rec.morphTargets.length > 0 && !agFoldSkinnedMorphs(rec)) return false;
       agEvaluate(m, holder);
+      if (rec.morphTargets && rec.morphTargets.length > 0 && !agFoldSkinnedMorphs(rec, m)) return false;
       return true;
     };
     graph.sample = function(layers: any, count: number, output: Map<any, any>) {
@@ -878,13 +1155,22 @@
       const entries = m.entries;
       for (let node = 0; node < m.n; node++) {
         const f = m.flags[node];
-        if (!f) continue;
+        const mw = m.morphTouched[node];
+        if (!f && !mw) continue;
         let entry = entries[node];
-        if (!entry) entry = entries[node] = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
-        // The general walk applies the model's own joint scales itself.
-        const own = record.jointScales ? record.jointScales[node] : 1;
-        for (let k = 0; k < 3; k++) { entry.translation[k] = m.t[node * 3 + k]; entry.scale[k] = m.s[node * 3 + k] / own; }
-        for (let k = 0; k < 4; k++) entry.rotation[k] = m.r[node * 4 + k];
+        if (!entry) entry = entries[node] = { translation: undefined, rotation: undefined, scale: undefined, weights: undefined, _t: [0, 0, 0], _r: [0, 0, 0, 1], _s: [1, 1, 1] };
+        if (f) {
+          // The general walk applies the model's own joint scales itself.
+          const own = record.jointScales ? record.jointScales[node] : 1;
+          for (let k = 0; k < 3; k++) { entry._t[k] = m.t[node * 3 + k]; entry._s[k] = m.s[node * 3 + k] / own; }
+          for (let k = 0; k < 4; k++) entry._r[k] = m.r[node * 4 + k];
+          entry.translation = entry._t;
+          entry.rotation = entry._r;
+          entry.scale = entry._s;
+        } else {
+          entry.translation = entry.rotation = entry.scale = undefined;
+        }
+        entry.weights = mw ? m.morphEntries[node].weights : undefined;
         output.set(node, entry);
       }
       return output;
@@ -893,17 +1179,22 @@
     return graph;
   }
 
-  // A graph model's skinned morph targets carry only the model's own weights
-  // (Model.MorphWeights): a clip never animates them, and they fold in
-  // primitive-local space before skinning, so the allocation-free pose path
-  // keeps them. Returns false when an entry is rigid and needs the general
-  // path's node transforms.
-  function agFoldSkinnedMorphs(rec: any) {
+  // A graph model's skinned morph targets fold in primitive-local space before
+  // skinning, so the allocation-free pose path keeps them — both static
+  // Model.MorphWeights overrides and animated morph weights from GSA2 or clip
+  // "weights" channels. Returns false when an entry is rigid and needs the
+  // general path's node transforms.
+  function agFoldSkinnedMorphs(rec: any, m?: any) {
     const entries = rec.morphTargets;
     for (let i = 0; i < entries.length; i++) if (!entries[i] || !entries[i].skinned) return false;
     const api = window.__gosx_scene3d_gltf_api || rec.morphApi;
     if (!api || typeof api.applyMorphPose !== "function") return false;
-    api.applyMorphPose(entries, null, null, rec.model && rec.model.morphWeights);
+    let animatedWeights: any = null;
+    if (m && (m.morphMap.size > 0 || m.hadMorphAnim)) {
+      animatedWeights = m.morphMap;
+      m.hadMorphAnim = m.morphMap.size > 0;
+    }
+    api.applyMorphPose(entries, animatedWeights, null, rec.model && rec.model.morphWeights);
     return true;
   }
 

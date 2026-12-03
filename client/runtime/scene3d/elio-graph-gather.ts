@@ -105,7 +105,7 @@
         let res: any;
         if (r.kind === "buffer") {
           const h = Math.ceil(r.count / r.width);
-          res = { name: r.name, id: ++seq, kind: "buffer", version: 0, w: r.width, h: h, levels: 1, tex: texture(r.width, h, gl.RGBA32F, 1, false) };
+          res = { name: r.name, id: ++seq, kind: "buffer", version: 0, w: r.width, h: h, count: r.count || (r.width * h), levels: 1, tex: texture(r.width, h, gl.RGBA32F, 1, false) };
         } else {
           const levels = r.mipLevels || 1, internal = FORMATS[r.format];
           if (!internal) throw new Error("elio-graph: unsupported format " + r.format);
@@ -142,7 +142,7 @@
       else {
         const f = state.split ? null : framebuffer(list);
         if (f && f.complete) out = [f];
-        else { state.split = true; out = list.map(single); }
+        else { if (f) { gl.deleteFramebuffer(f.fbo); if (fbos[fbos.length - 1] === f.fbo) fbos.pop(); } state.split = true; out = list.map(single); }
       }
       fboCache.set(key + (state.split ? "s" : ""), out);
       return out;
@@ -182,10 +182,10 @@
       const blocks = (pass.uniforms || []).map(function (u: any) {
         const index = layout.uniforms.findIndex(function (x: any) { return x.name === u.name; });
         if (index < 0) throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + u.name);
-        const lay = uniformLayout(p.kernel, u.name), buf = gl.createBuffer(), size = Math.max(16, Math.ceil(lay.size / 16) * 16);
+        const lay = uniformLayout(p.kernel, u.name), buf = gl.createBuffer(), size = Math.max(16, Math.ceil(lay.size / 16) * 16), raw = new ArrayBuffer(size);
         buffers.push(buf);
         gl.bindBuffer(gl.UNIFORM_BUFFER, buf); gl.bufferData(gl.UNIFORM_BUFFER, size, gl.DYNAMIC_DRAW);
-        const block: any = { index: index, layout: lay, values: u.values, buffer: buf, size: size, written: false, constant: ctx.isStatic(u.values) };
+        const block: any = { index: index, layout: lay, values: u.values, buffer: buf, size: size, written: false, constant: ctx.isStatic(u.values), scratch: { buf: raw, u8: new Uint8Array(raw), view: new DataView(raw) } };
         return block;
       });
       return { pass: pass, p: p, inputs: inputs, outputs: outputs, blocks: blocks };
@@ -221,10 +221,12 @@
     function feed(params: any): void {
       for (const r of graph.resources) {
         if (!r.feed) continue;
-        const res = resources[r.name], data = new Float32Array(res.w * res.h * 4);
+        const res = resources[r.name], data = res.feedScratch || (res.feedScratch = new Float32Array(res.w * res.h * 4));
+        data.fill(0);
         data.set(params[r.feed].subarray(0, data.length));
         gl.activeTexture(gl.TEXTURE0 + firstUnit); gl.bindTexture(gl.TEXTURE_2D, res.tex);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, res.w, res.h, gl.RGBA, gl.FLOAT, data);
+        res.version++;
       }
     }
     function draw(plan: any, params: any): void {
@@ -239,13 +241,14 @@
       gl.uniform1ui(p.width, t.elioWidth);
       ins.forEach(function (r: any, i: number) {
         gl.activeTexture(gl.TEXTURE0 + firstUnit + i); gl.bindTexture(gl.TEXTURE_2D, r.tex);
-        if (p.lens[i]) gl.uniform1ui(p.lens[i], r.w * r.h);
+        if (p.lens[i]) gl.uniform1ui(p.lens[i], r.count || (r.w * r.h));
         if (p.widths[i]) gl.uniform1ui(p.widths[i], r.w); // a read buffer is read at its own width
       });
       for (const b of plan.blocks) {
         if (!b.constant || !b.written) {
           gl.bindBuffer(gl.UNIFORM_BUFFER, b.buffer);
-          gl.bufferSubData(gl.UNIFORM_BUFFER, 0, new Uint8Array(ctx.pack(b.layout, b.values, params, pass.name)));
+          ctx.pack(b.layout, b.values, params, pass.name, b.scratch);
+          gl.bufferSubData(gl.UNIFORM_BUFFER, 0, b.scratch.u8);
           b.written = true;
         }
         gl.bindBufferRange(gl.UNIFORM_BUFFER, b.index, b.buffer, 0, b.size);

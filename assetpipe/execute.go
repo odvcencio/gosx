@@ -1,13 +1,17 @@
 package assetpipe
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"m31labs.dev/gosx/assetpipe/gltfedit"
 )
 
 // Action status values. Plan only ever emits the first four. Execute writes
@@ -60,6 +64,13 @@ type ExecuteOptions struct {
 	LOD LODOptions
 	// Optimize controls the mesh optimization stage.
 	Optimize OptimizeOptions
+	// Texture controls the raster texture and KTX2 transcoding stage.
+	Texture TextureOptions
+	// CacheDir stores content+options SHA-256 build artifacts across runs.
+	// Empty uses the user cache directory (os.UserCacheDir) unless NoCache is set.
+	CacheDir string
+	// NoCache disables reading and writing the incremental build cache.
+	NoCache bool
 }
 
 // ExecutionReport records what the build step did. It never claims a file the
@@ -76,6 +87,7 @@ type ExecutionReport struct {
 // ExecuteTotals summarizes an execution run.
 type ExecuteTotals struct {
 	Executed      int   `json:"executed"`
+	Cached        int   `json:"cached,omitempty"`
 	Skipped       int   `json:"skipped"`
 	Failed        int   `json:"failed"`
 	OutputFiles   int   `json:"outputFiles"`
@@ -125,6 +137,9 @@ type executeContext struct {
 	brdfLUTPath   string
 	sourceBytes   int64
 	peakReadBytes int64
+	cache         *buildCache
+	sourceCache   map[string][]byte
+	written       map[string][]byte
 }
 
 var errSourceTooLarge = errors.New("asset exceeds the execution read bound")
@@ -160,7 +175,14 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 		maxBytes = DefaultMaxExecuteBytes
 	}
 
-	ctx := &executeContext{root: absRoot, outputDir: absOutput, maxBytes: maxBytes, opts: opts}
+	ctx := &executeContext{
+		root:        absRoot,
+		outputDir:   absOutput,
+		maxBytes:    maxBytes,
+		opts:        opts,
+		cache:       openBuildCache(opts.CacheDir, opts.NoCache),
+		sourceCache: map[string][]byte{},
+	}
 	allowed := map[string]bool{}
 	for _, name := range opts.Only {
 		allowed[strings.TrimSpace(name)] = true
@@ -192,7 +214,7 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 				continue
 			}
 			actionStart := time.Now()
-			outcome, err := exec.run(ctx, updated)
+			outcome, err, cacheHit := runCachedAction(ctx, updated, exec)
 			elapsed := time.Since(actionStart)
 			result := ActionResult{
 				Path:       updated.Path,
@@ -218,6 +240,9 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 				executedActions[action.Name] = true
 				built = append(built, outcome.outputs...)
 				execReport.Totals.Executed++
+				if cacheHit {
+					execReport.Totals.Cached++
+				}
 				for _, output := range outcome.outputs {
 					result.OutputBytes += output.Bytes
 					execReport.Totals.OutputBytes += output.Bytes
@@ -291,6 +316,9 @@ var executors = []executor{
 	{action: "generate-split-sum-lut", kinds: []string{"environment"}, run: runSplitSumLUT},
 	{action: "build-lod-stack", kinds: []string{"glb", "gltf"}, run: runBuildLODStack},
 	{action: "optimize-mesh", kinds: []string{"glb", "gltf"}, run: runOptimizeMesh},
+	{action: "meshopt-compress", kinds: []string{"glb", "gltf"}, run: runMeshoptCompress},
+	{action: "texture-transcode-ktx2", kinds: []string{"texture"}, run: runTextureKTX2},
+	{action: "generate-mips", kinds: []string{"texture"}, run: runGenerateMips},
 }
 
 // SupportedActions lists the action names Execute can materialize.
@@ -305,6 +333,9 @@ func SupportedActions() []string {
 
 // readSource reads one asset with the execution bound applied.
 func (c *executeContext) readSource(relPath string) ([]byte, error) {
+	if cached, ok := c.sourceCache[relPath]; ok {
+		return cached, nil
+	}
 	path := filepath.Join(c.root, filepath.FromSlash(relPath))
 	info, err := os.Stat(path)
 	if err != nil {
@@ -321,6 +352,7 @@ func (c *executeContext) readSource(relPath string) ([]byte, error) {
 	if int64(len(data)) > c.peakReadBytes {
 		c.peakReadBytes = int64(len(data))
 	}
+	c.sourceCache[relPath] = data
 	return data, nil
 }
 
@@ -334,7 +366,195 @@ func (c *executeContext) writeOutput(relURI string, data []byte) (int64, error) 
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return 0, fmt.Errorf("write %s: %w", relURI, err)
 	}
+	if c.written != nil {
+		c.written[relURI] = data
+	}
 	return int64(len(data)), nil
+}
+
+func runCachedAction(ctx *executeContext, asset Asset, exec executor) (actionOutcome, error, bool) {
+	if ctx.cache == nil || exec.action == "generate-mips" {
+		outcome, err := exec.run(ctx, asset)
+		return outcome, err, false
+	}
+	key, err := computeActionCacheKey(ctx, asset, exec.action)
+	if err != nil {
+		return actionOutcome{}, err, false
+	}
+	if key != "" {
+		if outcome, warnings, hit := ctx.cache.loadAction(key, ctx.outputDir); hit {
+			for _, w := range warnings {
+				ctx.warnings = append(ctx.warnings, w)
+			}
+			return outcome, nil, true
+		}
+	}
+	warnStart := len(ctx.warnings)
+	ctx.written = map[string][]byte{}
+	outcome, err := exec.run(ctx, asset)
+	written := ctx.written
+	ctx.written = nil
+	if err != nil {
+		return actionOutcome{}, err, false
+	}
+	if outcome.skipReason == "" && key != "" && len(written) > 0 {
+		newWarnings := append([]string(nil), ctx.warnings[warnStart:]...)
+		_ = ctx.cache.storeAction(key, exec.action, outcome, written, newWarnings)
+		if outcome.metrics == nil {
+			outcome.metrics = map[string]string{}
+		}
+		outcome.metrics["cache"] = "miss"
+	}
+	return outcome, nil, false
+}
+
+func computeActionCacheKey(ctx *executeContext, asset Asset, action string) (string, error) {
+	if action == "generate-split-sum-lut" {
+		uri := strings.TrimSpace(ctx.opts.IBL.BRDFLUTPath)
+		if uri == "" {
+			uri = plannedVariantURI(asset, "generate-split-sum-lut", ".brdf-lut", ".ktx2")
+		}
+		return hashJSONKey(action, struct {
+			URI           string `json:"uri"`
+			Size          int    `json:"size"`
+			Samples       int    `json:"samples"`
+			Supercompress bool   `json:"supercompress"`
+		}{
+			URI:           uri,
+			Size:          ctx.opts.IBL.BRDFLUTSize,
+			Samples:       ctx.opts.IBL.BRDFSamples,
+			Supercompress: false,
+		})
+	}
+	src, err := ctx.readSource(asset.Path)
+	if err != nil {
+		return "", err
+	}
+	var optsPayload any
+	var extra [][]byte
+	extra = append(extra, src)
+	switch action {
+	case "texture-transcode-ktx2":
+		optsPayload = struct {
+			Path string         `json:"path"`
+			Opts TextureOptions `json:"opts"`
+		}{Path: asset.Path, Opts: effectiveTextureOptions(ctx.opts.Texture)}
+	case "prefilter-ibl-ggx":
+		optsPayload = struct {
+			Path    string     `json:"path"`
+			SpecURI string     `json:"specUri"`
+			LutURI  string     `json:"lutUri"`
+			IBL     IBLOptions `json:"ibl"`
+		}{
+			Path:    asset.Path,
+			SpecURI: plannedVariantURI(asset, "prefilter-ibl-ggx", ".ibl", ".ktx2"),
+			LutURI:  plannedVariantURI(asset, "generate-split-sum-lut", ".brdf-lut", ".ktx2"),
+			IBL:     ctx.opts.IBL,
+		}
+	case "build-lod-stack":
+		optsPayload = struct {
+			Path string     `json:"path"`
+			Opts LODOptions `json:"opts"`
+		}{Path: asset.Path, Opts: ctx.opts.LOD}
+		extra = append(extra, gltfExternalDigest(ctx, asset, src)...)
+	case "optimize-mesh":
+		optsPayload = struct {
+			Path string          `json:"path"`
+			URI  string          `json:"uri"`
+			Opts OptimizeOptions `json:"opts"`
+		}{Path: asset.Path, URI: plannedVariantURI(asset, "optimize-mesh", ".opt", ".glb"), Opts: ctx.opts.Optimize}
+		extra = append(extra, gltfExternalDigest(ctx, asset, src)...)
+	case "meshopt-compress":
+		optsPayload = struct {
+			Path string `json:"path"`
+			URI  string `json:"uri"`
+		}{Path: asset.Path, URI: plannedVariantURI(asset, "meshopt-compress", ".meshopt", ".glb")}
+		extra = append(extra, gltfExternalDigest(ctx, asset, src)...)
+	default:
+		return "", nil
+	}
+	return hashJSONKey(action, optsPayload, extra...)
+}
+
+func gltfExternalDigest(ctx *executeContext, asset Asset, src []byte) [][]byte {
+	if asset.Kind != "gltf" {
+		return nil
+	}
+	var doc struct {
+		Buffers []struct {
+			URI string `json:"uri"`
+		} `json:"buffers"`
+	}
+	if json.Unmarshal(src, &doc) != nil {
+		return nil
+	}
+	sourceDir := filepath.Dir(filepath.Join(ctx.root, filepath.FromSlash(asset.Path)))
+	var parts [][]byte
+	for _, b := range doc.Buffers {
+		if b.URI == "" || strings.HasPrefix(b.URI, "data:") || strings.Contains(b.URI, "..") {
+			continue
+		}
+		if payload, err := os.ReadFile(filepath.Join(sourceDir, filepath.FromSlash(b.URI))); err == nil {
+			parts = append(parts, []byte(b.URI), payload)
+		}
+	}
+	return parts
+}
+
+func runMeshoptCompress(ctx *executeContext, asset Asset) (actionOutcome, error) {
+	if asset.GLTF != nil && hasAnyExtension(*asset.GLTF, MeshoptExtension) {
+		return actionOutcome{skipReason: "already EXT_meshopt_compression compressed"}, nil
+	}
+	data, err := ctx.readSource(asset.Path)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	glb := data
+	if asset.Kind == "gltf" {
+		document, err := gltfedit.Parse(data, gltfBufferResolver(ctx, asset.Path))
+		if err != nil {
+			return actionOutcome{}, fmt.Errorf("parse %s: %w", asset.Path, err)
+		}
+		glb, err = document.WriteGLB()
+		if err != nil {
+			return actionOutcome{}, err
+		}
+	}
+	compressed, stats, err := compressMeshopt(glb)
+	if err != nil {
+		return actionOutcome{skipReason: fmt.Sprintf("meshopt skipped: %v", err)}, nil
+	}
+	if stats.Views == 0 {
+		return actionOutcome{skipReason: "no compressible mesh buffer views"}, nil
+	}
+	uri := plannedVariantURI(asset, "meshopt-compress", ".meshopt", ".glb")
+	size, err := ctx.writeOutput(uri, compressed)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	metrics := map[string]string{
+		"bytesBefore":     strconv.Itoa(stats.BytesBefore),
+		"bytesAfter":      strconv.Itoa(stats.BytesAfter),
+		"views":           strconv.Itoa(stats.Views),
+		"skipped":         strconv.Itoa(stats.Skipped),
+		"viewBytesBefore": strconv.Itoa(stats.ViewBytesBefore),
+		"viewBytesAfter":  strconv.Itoa(stats.ViewBytesAfter),
+	}
+	if stats.BytesBefore > 0 {
+		metrics["ratio"] = strconv.FormatFloat(float64(stats.BytesAfter)/float64(stats.BytesBefore), 'f', 4, 64)
+	}
+	return actionOutcome{
+		outputs: []Variant{{
+			URI:                  uri,
+			Kind:                 "model",
+			Compression:          "meshopt",
+			SourceAction:         "meshopt-compress",
+			State:                VariantBuilt,
+			Bytes:                size,
+			RequiredCapabilities: []string{"meshopt"},
+		}},
+		metrics: metrics,
+	}, nil
 }
 
 func (c *executeContext) warn(format string, args ...any) {

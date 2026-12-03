@@ -9,7 +9,7 @@ require (
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/odvcencio/gotreesitter v0.56.0 // indirect
+	github.com/odvcencio/gotreesitter v0.59.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
 

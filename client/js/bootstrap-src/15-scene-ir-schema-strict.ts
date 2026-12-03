@@ -49,6 +49,7 @@
       var html = sceneStrictTopLevelArray(diagnostics, ir, "html");
       var lights = sceneStrictTopLevelArray(diagnostics, ir, "lights");
       var postEffects = sceneStrictTopLevelArray(diagnostics, ir, "postEffects");
+      var computeGraphs = sceneStrictTopLevelArray(diagnostics, ir, "computeGraphs");
 
       var groupIDs=new Set(groups.map(group=>group && group.id));
       groups.forEach(function(group,index) {
@@ -140,6 +141,11 @@
       postEffects.forEach(function(effect, index) {
         validateSceneStrictPostEffect(diagnostics, effect || {}, "postEffects[" + index + "]");
       });
+      computeGraphs.forEach(function(graph, index) {
+        validateSceneStrictComputeGraph(diagnostics, seenIDs, knownIDs, graph || {}, "computeGraphs[" + index + "]");
+      });
+      validateSceneStrictGPUDriven(diagnostics, ir.gpuDriven, instancedMeshes.length + instancedGLBMeshes.length);
+      validateSceneStrictEnvironment(diagnostics, ir.environment);
       htmlTargets.forEach(function(target) {
         if (target.id && !knownIDs[target.id]) {
           pushSceneStrictDiagnostic(diagnostics, "warn", "scene.html.target_missing", "HTML target does not match a known SceneIR record ID", target.path, target.ownerID, { target: target.id });
@@ -507,10 +513,94 @@
         pushSceneStrictDiagnostic(diagnostics, "warn", "scene.postfx.type_mismatch", "Post effect kind and type disagree", path + ".type", "", { kind: kind, type: type });
       }
       validateSceneStrictFiniteScalars(diagnostics, effect, path, ["intensity", "threshold", "radius", "scale", "exposure", "contrast", "saturation", "bias", "focusDistance", "aperture", "maxBlur", "distance", "thickness", "historyWeight", "clampGamma", "depthThreshold"], "scene.postfx.non_finite", "Post effect scalar must be finite", "");
+      if (effect.upscale != null && typeof effect.upscale !== "boolean") {
+        pushSceneStrictDiagnostic(diagnostics, "error", "scene.postfx.invalid_upscale", "Post effect upscale flag must be a boolean", path + ".upscale");
+      }
       if (effect.params != null && typeof effect.params === "object") {
         Object.keys(effect.params).forEach(function(key) {
           if (!sceneStrictIsFiniteNumber(effect.params[key])) {
             pushSceneStrictDiagnostic(diagnostics, "error", "scene.postfx.non_finite", "Post effect param must be finite", path + ".params." + key);
+          }
+        });
+      }
+    }
+
+    function validateSceneStrictComputeGraph(diagnostics, seenIDs, knownIDs, graph, path) {
+      checkSceneStrictID(diagnostics, seenIDs, knownIDs, graph.id, path + ".id", true);
+      if (graph.tween != null && !sceneStrictIsFiniteNumber(graph.tween)) {
+        pushSceneStrictDiagnostic(diagnostics, "error", "scene.compute_graph.non_finite", "ComputeGraph tween must be finite", path + ".tween", graph.id);
+      }
+      if (graph.enabled === false) {
+        return;
+      }
+      var mod = graph.module;
+      if (!mod || typeof mod !== "object" || Array.isArray(mod)) {
+        pushSceneStrictDiagnostic(diagnostics, "error", "scene.compute_graph.module_missing", "ComputeGraph requires a precompiled module object", path + ".module", graph.id);
+        return;
+      }
+      var kernels = mod.kernels;
+      var graphs = mod.graphs;
+      if (!kernels || typeof kernels !== "object" || Object.keys(kernels).length === 0 || !graphs || typeof graphs !== "object" || Object.keys(graphs).length === 0) {
+        pushSceneStrictDiagnostic(diagnostics, "error", "scene.compute_graph.invalid_module", "ComputeGraph module requires non-empty kernels and graphs", path + ".module", graph.id);
+      }
+    }
+
+    function validateSceneStrictGPUDriven(diagnostics, gpuDriven, instancedCount) {
+      if (gpuDriven == null) {
+        return;
+      }
+      if (typeof gpuDriven !== "object" || Array.isArray(gpuDriven)) {
+        pushSceneStrictDiagnostic(diagnostics, "error", "scene.gpu_driven.invalid", "gpuDriven must be an object", "gpuDriven");
+        return;
+      }
+      Object.keys(gpuDriven).forEach(function(key) {
+        if (key === "occlusion" || key === "shadowCulling") {
+          if (typeof gpuDriven[key] !== "boolean") {
+            pushSceneStrictDiagnostic(diagnostics, "error", "scene.gpu_driven.invalid_flag", "gpuDriven." + key + " must be a boolean", "gpuDriven." + key);
+          }
+        } else {
+          pushSceneStrictDiagnostic(diagnostics, "warn", "scene.gpu_driven.unknown_field", "gpuDriven field is not recognized", "gpuDriven." + key, "", { field: key });
+        }
+      });
+      if (instancedCount === 0) {
+        pushSceneStrictDiagnostic(diagnostics, "warn", "scene.gpu_driven.no_instanced_meshes", "gpuDriven has no effect: the scene declares no instancedMeshes", "gpuDriven");
+      }
+    }
+
+    function validateSceneStrictEnvironment(diagnostics, env) {
+      if (env == null) {
+        return;
+      }
+      if (typeof env !== "object" || Array.isArray(env)) {
+        pushSceneStrictDiagnostic(diagnostics, "error", "scene.environment.invalid", "environment must be an object", "environment");
+        return;
+      }
+      if (env.clusteredLighting != null && typeof env.clusteredLighting !== "boolean") {
+        pushSceneStrictDiagnostic(diagnostics, "error", "scene.environment.invalid_clustered_lighting", "environment.clusteredLighting must be a boolean", "environment.clusteredLighting");
+      }
+      if (env.probes != null) {
+        if (!Array.isArray(env.probes)) {
+          pushSceneStrictDiagnostic(diagnostics, "error", "scene.environment.invalid_probes", "environment.probes must be an array", "environment.probes");
+          return;
+        }
+        if (env.probes.length > 8) {
+          pushSceneStrictDiagnostic(diagnostics, "error", "scene.environment.too_many_probes", "environment.probes supports at most 8 probes", "environment.probes");
+        }
+        var seenProbeIDs = Object.create(null);
+        env.probes.forEach(function(probe, index) {
+          var probePath = "environment.probes[" + index + "]";
+          if (!probe || typeof probe !== "object") {
+            pushSceneStrictDiagnostic(diagnostics, "error", "scene.environment.probe_invalid", "Environment probe must be an object", probePath);
+            return;
+          }
+          var probeID = sceneStrictString(probe.id);
+          if (!probeID || seenProbeIDs[probeID]) {
+            pushSceneStrictDiagnostic(diagnostics, "error", "scene.environment.probe_invalid", "Environment probe id must be nonempty and unique", probePath + ".id", probeID);
+          } else {
+            seenProbeIDs[probeID] = true;
+          }
+          if (probe.blendDistance != null && (!sceneStrictIsFiniteNumber(probe.blendDistance) || probe.blendDistance < 0)) {
+            pushSceneStrictDiagnostic(diagnostics, "error", "scene.environment.probe_invalid", "Environment probe blendDistance must be finite and nonnegative", probePath + ".blendDistance", probeID);
           }
         });
       }

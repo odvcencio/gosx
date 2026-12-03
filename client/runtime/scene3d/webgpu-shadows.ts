@@ -337,3 +337,50 @@ function wgpuPackShadowUniforms(f: Float32Array, i32: Int32Array, slots: any[], 
   span[1] = stop;
   return span;
 }
+
+const WGSL_SHADOW_ALPHA_CUTOUT_VERTEX = [
+  "struct ShadowFrameUniforms { lightViewProjection: mat4x4f };",
+  "@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;",
+  "struct ShadowAlphaVertexOut { @builtin(position) clipPos: vec4f, @location(0) uv: vec2f };",
+  "@vertex fn vertexMain(@location(0) position: vec3f, @location(1) uv: vec2f) -> ShadowAlphaVertexOut {",
+  "    var out: ShadowAlphaVertexOut;",
+  "    out.clipPos = shadowFrame.lightViewProjection * vec4f(position, 1.0);",
+  "    out.uv = uv;",
+  "    return out;",
+  "}",
+].join("\n");
+
+const WGSL_SHADOW_ALPHA_CUTOUT_FRAGMENT = [
+  "@group(1) @binding(0) var albedoTex: texture_2d<f32>;",
+  "@group(1) @binding(1) var albedoSamp: sampler;",
+  "@group(1) @binding(2) var<uniform> alphaParams: vec4f;",
+  "@fragment fn fragmentMain(@location(0) uv: vec2f) {",
+  "    let a = textureSample(albedoTex, albedoSamp, uv).a * alphaParams.y;",
+  "    if (a < alphaParams.x) { discard; }",
+  "}",
+].join("\n");
+
+function wgpuShadowCasterIncludesPoint(light: any): boolean {
+  var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
+  return Boolean(light && light.castShadow) && (kind === "directional" || kind === "spot" || kind === "point");
+}
+
+function wgpuShadowMaterialAlphaCutoff(mat: any): number {
+  if (!mat || typeof sceneNormalizeMaterialAlphaCutoff !== "function") return 0;
+  var cutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
+  return (typeof cutoff === "number" && Number.isFinite(cutoff) && cutoff > 0 && cutoff <= 1) ? cutoff : 0;
+}
+
+function wgpuShadowNeedsAtlas(lights: any[]): boolean {
+  if (!Array.isArray(lights)) return false;
+  var count = 0;
+  for (var i = 0; i < lights.length; i++) {
+    var l = lights[i];
+    if (!wgpuShadowCasterIncludesPoint(l)) continue;
+    var kind = typeof l.kind === "string" ? l.kind.toLowerCase() : "";
+    if (kind === "point") return true;
+    count++;
+    if (count > 2) return true;
+  }
+  return false;
+}

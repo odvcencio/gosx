@@ -11,14 +11,15 @@
 .orbital-study__scene canvas { display: block; touch-action: none; }
 .orbital-study__intro {
   position: absolute;
-  left: var(--space-xl);
-  bottom: var(--space-xl);
-  width: min(29rem, calc(100% - 2 * var(--space-xl)));
+  left: var(--space-lg);
+  bottom: var(--space-lg);
+  width: min(23.5rem, calc(100% - 2 * var(--space-lg)));
   box-sizing: border-box;
-  padding: var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
   border: 1px solid rgba(245, 238, 227, 0.16);
+  border-left: 2px solid #f6ba77;
   border-radius: var(--radius-md);
-  background: rgba(12, 23, 32, 0.89);
+  background: rgba(12, 23, 32, 0.9);
   box-shadow: var(--elevation-panel);
   pointer-events: none;
 }

@@ -67,6 +67,14 @@ type SceneCanvasSnapshot struct {
 	CSSHeight float64 `json:"cssHeight"`
 }
 
+// SceneFirstCompleteFrame records the first submitted frame with no pending
+// resources. Failed resources may still be represented by placeholders.
+type SceneFirstCompleteFrame struct {
+	AfterNavigationMs float64 `json:"afterNavigationMs"`
+	RendererElapsedMs float64 `json:"rendererElapsedMs"`
+	FailedResources   int     `json:"failedResources"`
+}
+
 // SceneMountSnapshot contains the latest stable Scene3D diagnostic attributes
 // for one mount.
 type SceneMountSnapshot struct {
@@ -74,6 +82,8 @@ type SceneMountSnapshot struct {
 	ID         string               `json:"id"`
 	Attributes map[string]string    `json:"attributes"`
 	Canvas     *SceneCanvasSnapshot `json:"canvas,omitempty"`
+
+	FirstCompleteFrame *SceneFirstCompleteFrame `json:"firstCompleteFrame,omitempty"`
 }
 
 // SceneTelemetryEvent preserves an optional structured renderer event.
@@ -100,15 +110,23 @@ type SceneTelemetrySnapshot struct {
 	Mounts                  []SceneMountSnapshot   `json:"mounts"`
 }
 
-// QueryPerformanceMeasures returns all performance.measure entries whose name
-// starts with prefix.
+// QueryPerformanceMeasures returns measures whose name starts with prefix.
+// The injected observer retains render measures that the page has cleared.
 func QueryPerformanceMeasures(d *Driver, prefix string) ([]PerfEntry, error) {
 	var entries []PerfEntry
-	err := d.Evaluate(`
-		performance.getEntriesByType("measure")
-			.filter(e => e.name.startsWith(`+jsString(prefix)+`))
-			.map(e => ({name: e.name, startTime: e.startTime, duration: e.duration}))
-	`, &entries)
+	err := d.Evaluate(`(() => {
+		const prefix = `+jsString(prefix)+`;
+		const perf = window.__gosx_perf;
+		let renders = [];
+		if (perf && "scene3d-render".startsWith(prefix)) {
+			perf.flushObservers?.();
+			renders = perf.sceneRenderMeasures || [];
+		}
+		const live = performance.getEntriesByType("measure")
+			.filter(e => e.name.startsWith(prefix) && (renders.length === 0 || e.name !== "scene3d-render"))
+			.map(e => ({name: e.name, startTime: e.startTime, duration: e.duration}));
+		return renders.length ? live.concat(renders).sort((a, b) => a.startTime - b.startTime) : live;
+	})()`, &entries)
 	if err != nil {
 		return nil, err
 	}

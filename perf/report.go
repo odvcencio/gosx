@@ -117,6 +117,12 @@ func FormatTable(r *Report) string {
 			if mount.Fallback != "" {
 				b.WriteString(fmt.Sprintf("      fallback %s\n", mount.Fallback))
 			}
+			if ready := mount.FirstCompleteFrame; ready != nil {
+				b.WriteString(fmt.Sprintf("      first complete frame %.1fms after navigation (%.1fms renderer elapsed, %d failed resources)\n",
+					ready.AfterNavigationMs, ready.RendererElapsedMs, ready.FailedResources))
+			} else {
+				b.WriteString("      first complete frame unavailable\n")
+			}
 			if mount.Canvas != nil {
 				b.WriteString(fmt.Sprintf("      target %.0fx%.0f  css %.0fx%.0f  device dpr %.2f\n",
 					mount.Canvas.Width, mount.Canvas.Height,

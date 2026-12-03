@@ -501,8 +501,120 @@
 	    }
 	  }
 
+	  function wireGallery() {
+	    var panel = document.getElementById("bench3d-gallery");
+	    if (!panel) return;
+	    var stage = document.querySelector(".scene3d-bench__scene");
+	    var button = document.getElementById("bench3d-gallery-play");
+	    var status = document.getElementById("bench3d-gallery-status");
+	    var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+	    var handle, playback;
+	    var search = new URLSearchParams(location.search);
+	    var reference = search.get("taa-reference");
+	    var sampled = ["stress", "4x", "16x"].includes(reference);
+	    var wirePan = search.get("taa-pan") === "on";
+
+	    function sampleExhibits(time) {
+	      if (!sampled) return;
+	      var models = [{id: "reference-wing", layers: [{index: 0, time: time, weight: 1, loop: true}]}];
+	      for (var i = 0; i < 5; i++) {
+	        models.push({id: "reference-frond-" + i, layers: [{index: 0, time: time + i * .19, weight: 1, loop: true}]});
+	      }
+	      return handle.applyClipFrame(models);
+	    }
+
+	    function state(name, message, label) {
+	      panel.dataset.state = name;
+	      status.textContent = message;
+	      if (label) button.textContent = label;
+	      button.disabled = !["ready", "playing", "paused", "complete"].includes(name);
+	    }
+
+	    async function play() {
+	      state("starting", "Starting the camera…");
+	      try {
+	        playback = await window.__gosx.scene3d.playTimeline(handle, JSON.parse(panel.dataset.timeline));
+	        if (sampled) {
+	          var active = playback;
+	          var panMarked = false;
+	          var tickExhibits = function() {
+	            if (playback !== active) return;
+	            if (!active.paused) {
+	              if (wirePan && !panMarked && active.timeSeconds >= 18) {
+	                performance.mark("gosx:gallery:pan");
+	                panMarked = true;
+	              }
+	              sampleExhibits(active.timeSeconds);
+	            }
+	            requestAnimationFrame(tickExhibits);
+	          };
+	          tickExhibits();
+	        }
+	        performance.mark("gosx:gallery:start");
+	        state("playing", "Desert to museum", "Pause camera");
+	        var result = await playback.finished;
+	        playback = null;
+	        if (!result.finished) {
+	          state("ready", "Camera move interrupted", "Play camera move");
+	          return;
+	        }
+	        // Give the last camera update a draw opportunity before collection.
+	        state("finishing", "Showing the final view…");
+	        await new Promise(function(resolve) { requestAnimationFrame(function() { requestAnimationFrame(resolve); }); });
+	        performance.mark("gosx:gallery:complete");
+	        state("complete", "Camera move complete", "Replay camera move");
+	      } catch (error) {
+	        playback = null;
+	        state("ready", "Camera move failed. Try again.", "Play camera move");
+	        console.error("Scene3D gallery playback failed", error);
+	      }
+	    }
+	    button.addEventListener("click", function() {
+	      if (!playback) {
+	        void play();
+	      } else if (playback.paused) {
+	        playback.resume();
+	        state("playing", "Desert to museum", "Pause camera");
+	      } else {
+	        playback.pause();
+	        state("paused", "Camera paused", "Resume camera");
+	      }
+	    });
+
+	    function reportUnavailable() {
+	      if (stage.querySelector('[data-gosx-engine-unsupported], [data-gosx-scene3d-renderer="unsupported"]')) {
+	        availability.disconnect();
+	        state("error", stage.dataset.galleryResolution === "1080p" ? "Renderer unavailable. Try the responsive view." : "The museum needs WebGPU or WebGL2.");
+	      }
+	    }
+	    var availability = new MutationObserver(reportUnavailable);
+	    availability.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-gosx-scene3d-renderer"] });
+	    reportUnavailable();
+
+	    function mountReady(mount) {
+	      if (!mount || panel.dataset.state !== "loading") return;
+	      var next = mount.__gosxScene3DHandle;
+	      var stats = next && next.getFrameStats();
+      if (!(stats && (stats.firstUsableFrameMs > 0 || stats.completeFrames > 0))) return;
+	      availability.disconnect();
+	      if (stats.failedResources > 0 || mount.dataset.gosxScene3dRenderGpu === "false") {
+	        state("error", stats.failedResources > 0 ? "Some gallery resources failed to load" : "The gallery needs WebGPU or WebGL2");
+	        return;
+	      }
+	      handle = next;
+	      if (sampled) panel.sampleExhibits = sampleExhibits;
+	      stage.dataset.galleryReady = "true";
+	      state("ready", "Museum ready", reduceMotion.matches ? "Show interior" : "Play camera move");
+	      if (!reduceMotion.matches) void play();
+	    }
+    stage.addEventListener("gosx:scene3d:first-usable-frame", function(event) { mountReady(event.target); }, true);
+    stage.addEventListener("gosx:scene3d:first-complete-frame", function(event) { mountReady(event.target); }, true);
+	    mountReady(stage.querySelector("[data-gosx-scene3d-mounted]"));
+	  }
+
 	  function boot() {
 	    mountOverlay();
+	    wireGallery();
 	    installObserver();
 	    detectGPU();
 	    markActiveWorkload();

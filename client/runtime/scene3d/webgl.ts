@@ -8,13 +8,13 @@
   // @ts-ignore TS7006 -- raw-source renderer tests use JavaScript signatures.
   function createSceneWebGLFrameTimer(gl) {
     const clock = () => performance.now();
-    let extension = null;
+    let extension: any = null;
     let status = "unavailable";
     let frameSeq = 0;
-    let latest = null;
-    let pendingSample = null;
-    let active = null;
-    const slots = [];
+    let latest: any = null;
+    let pendingSample: any = null;
+    let active: any = null;
+    const slots: any[] = [];
     function clear() {
       for (const slot of slots) if (slot.query) gl.deleteQuery(slot.query);
       slots.length = 0;
@@ -77,7 +77,7 @@
           return slot;
         } catch (_) { fail(); return null; }
       },
-      end(slot) {
+      end(slot: any) {
         if (!slot || active !== slot || !extension) return;
         try {
           gl.endQuery(extension.TIME_ELAPSED_EXT);
@@ -166,31 +166,37 @@
     "void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) {}",
     "",
     "void main() {",
-    "    vec3 gosxPosition = a_position;",
-    "    vec3 gosxNormal = a_normal;",
-    "    vec2 gosxUV = a_uv;",
-    "    gosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);",
-    "    vec4 gosxWorldPosition = u_modelMatrix * vec4(gosxPosition, 1.0);",
+    "vec3 gosxPosition = a_position;",
+    "vec3 gosxNormal = a_normal;",
+    "vec2 gosxUV = a_uv;",
+    "gosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);",
+    "vec4 gosxWorldPosition = u_modelMatrix * vec4(gosxPosition, 1.0);",
     "mat3 m=mat3(u_modelMatrix);vec4 q=gosxAffineNormal(m,gosxNormal);",
-    "    v_worldPosition = gosxWorldPosition.xyz;",
+    "v_worldPosition = gosxWorldPosition.xyz;",
     "v_normal=q.xyz;",
-    "    v_uv = gosxUV;",
+    "v_uv = gosxUV;",
     "",
     "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "vec3 B=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_bitangent = B;",
-    "    v_instanceColor = vec4(1.0);",
+    "v_tangent = T;",
+    "v_bitangent = B;",
+    "v_instanceColor = vec4(1.0);",
     "",
-    "    gl_Position = u_projectionMatrix * u_viewMatrix * gosxWorldPosition;",
+    "gl_Position = u_projectionMatrix * u_viewMatrix * gosxWorldPosition;",
     "}",
   ].join("\n");
 
+  const SCENE_GLSL_ENCODE_SRGB = `vec3 gosxEncodeSRGB(vec3 radiance) {
+    vec3 c = max(radiance, vec3(0.0));
+    return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+  }`;
   const SCENE_PBR_FRAGMENT_SOURCE = [
     "#version 300 es",
     "precision highp float;",
     "precision highp int;",
     "#define GOSX_HDR_IBL 1",
+    "#define GOSX_PBR_LOBE_MAPS 0",
+    SCENE_GLSL_ENCODE_SRGB,
     "",
     "in vec3 v_worldPosition;",
     "in vec3 v_normal;",
@@ -212,6 +218,15 @@
     "uniform float u_transmission;",
     "uniform float u_iridescence;",
     "uniform float u_anisotropy;",
+    "uniform float u_clearcoatRoughness;",
+    "uniform float u_clearcoatNormalScale;",
+    "uniform vec3 u_sheenColor;",
+    "uniform float u_sheenRoughness;",
+    "uniform float u_iridescenceIOR;",
+    "uniform float u_iridescenceThicknessMin;",
+    "uniform float u_iridescenceThicknessMax;",
+    "uniform float u_anisotropyRotation;",
+    "uniform mat4 u_modelMatrix;",
     "uniform vec3 u_specularF0;",
     "uniform float u_specularF90;",
     "uniform vec3 u_specularColorLog;",
@@ -251,6 +266,7 @@
     "uniform bool u_hasEmissiveMap;",
     "uniform bool u_hasSpecularIntensityMap;",
     "uniform bool u_hasSpecularColorMap;",
+    "uniform int u_pbrLobeMapMask;",
     "",
     // Lights (max 8)
     "uniform int u_lightCount;",
@@ -469,6 +485,13 @@
     "    float kernel = min(2.0 * aa.x * (dot(dx, dx) + dot(dy, dy)), aa.y);",
     "    return kernel > 0.0 ? sqrt(sqrt(min(r*r*r*r + kernel, 1.0))) : r;",
     "}",
+    "vec4 gosxLobeMap(int layer, vec2 uv) {",
+    "#if defined(GOSX_PBR_LOBE_MAPS) && GOSX_PBR_LOBE_MAPS",
+    "    return texture(u_pbrLobeMaps, vec3(uv, float(layer)));",
+    "#else",
+    "    return vec4(0.0);",
+    "#endif",
+    "}",
     GLSL_BRDF,
     GLSL_TRANSMISSION,
     "void main() {",
@@ -490,9 +513,8 @@
     "        roughness *= texture(u_roughnessMap, v_uv).g;",
     "    }",
     "    roughness = clamp(roughness, 0.04, 1.0);",
-    "    roughness = clamp(roughness * (1.0 - abs(u_anisotropy) * 0.28), 0.04, 1.0);",
     "    roughness = gsxSpecularRoughness(normalize(v_normal), roughness, u_specularAA);",
-    "    float volumePathLength = volumeThickness(v_uv);",
+    "    float volumePathLength = volumeThickness(v_uv) * volumeThicknessScale(u_modelMatrix);",
     "",
     "    float metalness = u_metalness;",
     "    if (u_hasMetalnessMap) {",
@@ -556,6 +578,9 @@
     "",
     // Resolve per-pixel normal via TBN matrix.
     "    vec3 N = normalize(v_normal);",
+    "    if (!gl_FrontFacing) {",
+    "        N = -N;",
+    "    }",
     "    if (u_hasNormalMap) {",
     "        vec3 T = normalize(v_tangent);",
     "        vec3 B = normalize(v_bitangent);",
@@ -564,7 +589,7 @@
     "        mapNormal.xy *= u_normalScale;",
     "        N = normalize(TBN * mapNormal);",
     "    }",
-    "    float surfaceClearcoat = u_clearcoat, surfaceClearcoatRoughness = 0.04, surfaceSheen = u_sheen, surfaceTransmission = u_transmission;",
+    "    float surfaceClearcoat = u_clearcoat, surfaceClearcoatRoughness = u_clearcoatRoughness, surfaceSheen = u_sheen, surfaceTransmission = u_transmission;",
     "    vec3 V = normalize(u_cameraPosition - v_worldPosition);",
     "    float NoV = max(dot(N, V), 0.0);",
     "",
@@ -614,7 +639,14 @@
     "    }",
     "",
     // Accumulate direct lighting.
-    "    float transmission = clamp(surfaceTransmission, 0.0, 1.0) * (1.0 - metalness);",
+    "    vec3 geoN = gl_FrontFacing ? normalize(v_normal) : -normalize(v_normal);",
+    "    vec3 baseT = normalize(v_tangent);",
+    "    vec3 baseB = normalize(v_bitangent);",
+    "    vec3 gosxLobeResult = gosxSetupLobes(geoN, N, baseT, baseB, v_uv, surfaceClearcoatRoughness, u_clearcoatNormalScale, u_sheenRoughness, u_sheenColor, surfaceSheen, u_iridescenceThicknessMin, u_iridescenceThicknessMax, u_anisotropy, u_anisotropyRotation, surfaceTransmission, u_pbrLobeMapMask);",
+    "    surfaceClearcoatRoughness = gosxLobeResult.x;",
+    "    float transmission = gosxLobeResult.y * (1.0 - metalness);",
+    "    float iridescence = clamp(u_iridescence, 0.0, 1.0);",
+    "    if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), u_iridescenceIOR, gosxLobeResult.z, F0, NoV), iridescence); }",
     "    GosxLayer gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);",
     "    vec3 Lo = vec3(0.0); vec3 indirectLight = vec3(0.0);",
     "    vec3 specularRadiance = vec3(0.0);",
@@ -707,12 +739,14 @@
     "#endif",
     "    if (u_hasEnvMap) {",
     "        vec3 Nr = rotateEnvY(N, u_envRotation);",
-    "        vec3 Rr = rotateEnvY(reflect(-V, N), u_envRotation);",
+    "        vec3 Rbent = reflect(-V, gosxAnisoBentNormal(N, V, gosxAnisoB, roughness, gosxAnisoStrength));",
+    "        vec3 Rr = rotateEnvY(Rbent, u_envRotation);",
     // Diffuse irradiance stand-in: the loader mipmaps this equirect on
     // upload, so the heaviest mip already averages the whole sphere into a
     // few texels — a cheap substitute for a proper convolved irradiance map,
     // instead of resampling the sharp, unblurred radiance at the normal.
-    "        vec3 envDiffuse = textureLod(u_envMap, envEquirectUV(Nr), u_envMapMaxLod).rgb * albedo;",
+    "        vec3 envIrrad = textureLod(u_envMap, envEquirectUV(Nr), u_envMapMaxLod).rgb;",
+    "        vec3 envDiffuse = envIrrad * albedo;",
     // Specular reflection: walk the mip chain by roughness so rough
     // surfaces blur into the environment instead of mirror-sampling it.
     "        vec3 envSpecular = textureLod(u_envMap, envEquirectUV(Rr), roughness * u_envMapMaxLod).rgb;",
@@ -720,13 +754,33 @@
     "        vec3 FdielEnv = fresnelSchlickRoughness(max(dot(N, V), 0.0), specF0, specF90, roughness);",
     "        float kDenv = (1.0 - max(FdielEnv.x, max(FdielEnv.y, FdielEnv.z))) * (1.0 - metalness);",
     "        specularEnvironment = envSpecular * Fenv * (1.0 - roughness * 0.65) * u_envIntensity;",
-    "        ambient = gosxCoatOver(kDenv * envDiffuse * (1.0 - transmission) * u_envIntensity + specularEnvironment, textureLod(u_envMap, envEquirectUV(Rr), gosxLayer.coatRoughness * u_envMapMaxLod).rgb * u_envIntensity, NoV, gosxLayer, specularEnvironment);",
+    "        vec3 envBase = kDenv * envDiffuse * (1.0 - transmission) * u_envIntensity + specularEnvironment;",
+    "        float envSheenPeak = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z));",
+    "        if (envSheenPeak > 0.0001) {",
+    "            float envSheenE = gosxSheenAlbedo(NoV, gosxSheenRoughness);",
+    "            float envSheenScale = 1.0 - envSheenPeak * envSheenE;",
+    "            vec3 envSheenIBL = gosxSheenColor * envSheenE * envIrrad * u_envIntensity;",
+    "            envBase = envBase * envSheenScale + envSheenIBL;",
+    "            specularEnvironment = specularEnvironment * envSheenScale + envSheenIBL;",
+    "        }",
+    "        vec3 Rc = rotateEnvY(reflect(-V, gosxCoatNormal), u_envRotation);",
+    "        float NcDotV = max(dot(gosxCoatNormal, V), 0.0);",
+    "        ambient = gosxCoatOver(envBase, textureLod(u_envMap, envEquirectUV(Rc), gosxLayer.coatRoughness * u_envMapMaxLod).rgb * u_envIntensity, NcDotV, gosxLayer, specularEnvironment);",
     "    } else {",
     "        float hemi = N.y * 0.5 + 0.5;",
     "        vec3 envDiffuse = u_ambientColor * u_ambientIntensity",
     "                        + u_skyColor * u_skyIntensity * hemi",
     "                        + u_groundColor * u_groundIntensity * (1.0 - hemi);",
-    "        ambient = gosxCoatOver(envDiffuse * albedo * (1.0 - transmission) * (u_lightModel == 1 ? 1.0 - metalness : 1.0), envDiffuse, NoV, gosxLayer, specularEnvironment);",
+    "        vec3 hemiBase = envDiffuse * albedo * (1.0 - transmission) * (u_lightModel == 1 ? 1.0 - metalness : 1.0);",
+    "        float hemiSheenPeak = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z));",
+    "        if (hemiSheenPeak > 0.0001) {",
+    "            float hemiSheenE = gosxSheenAlbedo(NoV, gosxSheenRoughness);",
+    "            float hemiSheenScale = 1.0 - hemiSheenPeak * hemiSheenE;",
+    "            vec3 hemiSheenIBL = gosxSheenColor * hemiSheenE * envDiffuse;",
+    "            hemiBase = hemiBase * hemiSheenScale + hemiSheenIBL;",
+    "            specularEnvironment = specularEnvironment * hemiSheenScale + hemiSheenIBL;",
+    "        }",
+    "        ambient = gosxCoatOver(hemiBase, envDiffuse, max(dot(gosxCoatNormal, V), 0.0), gosxLayer, specularEnvironment);",
     "    }",
     "    if (!u_hasEnvMap) {",
     "#if GOSX_HDR_IBL",
@@ -760,18 +814,6 @@
     "        color += u_rimColor * rim;",
     "    }",
     "",
-    "    float sheen = clamp(surfaceSheen, 0.0, 1.0);",
-    "    if (sheen > 0.0001) {",
-    "        float velvet = pow(1.0 - NoV, 3.0) * sheen;",
-    "        color += albedo * velvet * 0.55;",
-    "    }",
-    "",
-    "    float iridescence = clamp(u_iridescence, 0.0, 1.0);",
-    "    if (iridescence > 0.0001) {",
-    "        vec3 iri = 0.5 + 0.5 * cos(vec3(0.0, 2.1, 4.2) + NoV * 8.0);",
-    "        color = mix(color, color * (0.65 + iri * 0.7), iridescence * pow(1.0 - NoV, 2.0));",
-    "    }",
-    "",
     "    if (transmission > 0.0001) {",
     "        vec3 Ft = fresnelSchlickRoughness(NoV, specF0, specF90, roughness);",
     "        color += transmission * ( vec3(1.0) - Ft) * volumeTransmission(v_worldPosition, N, V, roughness, volumePathLength);",
@@ -798,15 +840,7 @@
     "        color *= u_exposure;",
     "    }",
     "",
-    // Tone mapping, then the display encode.
-    //
-    // Mode 3 is the Hejl-Burgess-Dawson filmic curve, and it is the one branch
-    // that skips the encode below. That curve already returns display-referred
-    // values, so raising it to 1/2.2 a second time washes the whole image out.
-    // The other three branches return linear light and need the encode.
-    //
-    // Mode 3 arrives here only from sceneToneMapMode, which learned the name
-    // "filmic" on 2026-07-27. Before that the name fell through to ACES.
+    // The Hejl-Burgess-Dawson filmic curve already returns display values.
     "    if (u_outputLinear == 0 && u_toneMapMode == 3) {",
     "        vec3 hejl = max(vec3(0.0), color - vec3(0.004));",
     "        color = clamp((hejl * (6.2 * hejl + 0.5)) / (hejl * (6.2 * hejl + 1.7) + 0.06), 0.0, 1.0);",
@@ -821,7 +855,7 @@
     // else: mode 0, no curve. The draw target is 8-bit, so it clamps on write;
     // an explicit clamp here would also clamp the post chain, which forces mode
     // 0 and needs values above one to feed the bloom bright pass.
-    "        color = pow(color, vec3(1.0 / 2.2));",
+    "        color = gosxEncodeSRGB(color);",
     "    }",
     "",
     "    float opacity = u_opacity;",
@@ -844,7 +878,7 @@
     // pass must apply the caster's own transform. Soup casters pass identity.
     "uniform mat4 u_modelMatrix;",
     "void main() {",
-    "    gl_Position = u_lightViewProjection * (u_modelMatrix * vec4(a_position, 1.0));",
+    "gl_Position = u_lightViewProjection * (u_modelMatrix * vec4(a_position, 1.0));",
     "}",
   ].join("\n");
 
@@ -892,15 +926,15 @@
     SCENE_GLSL_AFFINE_NORMAL,
     "",
     "void main() {",
-    "    vec4 worldPos = a_instanceMatrix * vec4(a_position, 1.0); worldPos.xyz += gosxWindOffset(a_instanceMatrix, a_position);",
-    "    v_worldPosition = worldPos.xyz;",
+    "vec4 worldPos = a_instanceMatrix * vec4(a_position, 1.0); worldPos.xyz += gosxWindOffset(a_instanceMatrix, a_position);",
+    "v_worldPosition = worldPos.xyz;",
     "mat3 m=mat3(a_instanceMatrix);vec4 q=gosxAffineNormal(m,a_normal);v_normal=q.xyz;",
-    "    v_uv = a_uv;",
+    "v_uv = a_uv;",
     "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "v_bitangent=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
-    "    gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
+    "v_tangent = T;",
+    "v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
+    "gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
     "}",
   ].join("\n");
 
@@ -1012,17 +1046,17 @@
     SCENE_CROWD_SKIN_MOTION_GLSL,
     "",
     "void main() {",
-    "    mat4 crowdModel = u_crowdParent * gosxMotionModel() * gosxCrowdSkinFromPose(gosxCrowdMotionPoseRows());",
-    "    if(gosxCrowdCulled(crowdModel)){gl_Position=vec4(2.0,2.0,2.0,1.0);return;}",
-    "    vec4 worldPos = crowdModel * vec4(a_position, 1.0);",
-    "    v_worldPosition = worldPos.xyz;",
+    "mat4 crowdModel = u_crowdParent * gosxMotionModel() * gosxCrowdSkinFromPose(gosxCrowdMotionPoseRows());",
+    "if(gosxCrowdCulled(crowdModel)){gl_Position=vec4(2.0,2.0,2.0,1.0);return;}",
+    "vec4 worldPos = crowdModel * vec4(a_position, 1.0);",
+    "v_worldPosition = worldPos.xyz;",
     "mat3 m=mat3(crowdModel);vec4 q=gosxAffineNormal(m,a_normal);v_normal=q.xyz;",
-    "    v_uv = a_uv;",
+    "v_uv = a_uv;",
     "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "v_bitangent=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
-    "    gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
+    "v_tangent = T;",
+    "v_instanceColor = u_hasInstanceColor ? a_instanceColor : vec4(1.0);",
+    "gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
     "}",
   ].join("\n");
 
@@ -1061,30 +1095,30 @@
     SCENE_GLSL_AFFINE_NORMAL,
     "",
     "void main() {",
-    "    mat4 skinMatrix = mat4(1.0);",
+    "mat4 skinMatrix = mat4(1.0);",
     "",
-    "    if (u_hasSkin) {",
-    "        skinMatrix =",
-    "            a_weights.x * gosxJointMatrix(int(a_joints.x)) +",
-    "            a_weights.y * gosxJointMatrix(int(a_joints.y)) +",
-    "            a_weights.z * gosxJointMatrix(int(a_joints.z)) +",
-    "            a_weights.w * gosxJointMatrix(int(a_joints.w));",
+    "if (u_hasSkin) {",
+    "skinMatrix =",
+    "a_weights.x * gosxJointMatrix(int(a_joints.x)) +",
+    "a_weights.y * gosxJointMatrix(int(a_joints.y)) +",
+    "a_weights.z * gosxJointMatrix(int(a_joints.z)) +",
+    "a_weights.w * gosxJointMatrix(int(a_joints.w));",
     "",
-    "    }",
+    "}",
     "",
 	    "mat4 model=u_modelMatrix*skinMatrix;vec4 worldPos=model*vec4(a_position,1.0);",
 	    "mat3 m=mat3(model);vec4 q=gosxAffineNormal(m,a_normal);",
-	    "    v_worldPosition = worldPos.xyz;",
+	    "v_worldPosition = worldPos.xyz;",
 	    "v_normal=q.xyz;",
-	    "    v_uv = a_uv;",
+	    "v_uv = a_uv;",
 	    "",
 	    "vec3 t=m*a_tangent.xyz;vec3 N=v_normal;vec3 tangentFrame=t-N*dot(N,t);vec3 tangentAxis=abs(N.x)<0.8?vec3(1,0,0):vec3(0,1,0);vec3 T=normalize(dot(tangentFrame,tangentFrame)>1e-12?tangentFrame:tangentAxis-N*dot(N,tangentAxis));",
     "vec3 B=cross(N,T)*a_tangent.w*q.w;",
-    "    v_tangent = T;",
-    "    v_bitangent = B;",
-    "    v_instanceColor = vec4(1.0);",
+    "v_tangent = T;",
+    "v_bitangent = B;",
+    "v_instanceColor = vec4(1.0);",
     "",
-	    "    gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
+	    "gl_Position = u_projectionMatrix * u_viewMatrix * worldPos;",
     "}",
   ].join("\n");
 
@@ -1092,7 +1126,7 @@
 
   // Each light owns one depth array. A framebuffer selects one cascade layer.
   // Eight cascades therefore need two samplers, not eight.
-  function createSceneShadowSlot(gl, size, numCascades) {
+  function createSceneShadowSlot(gl: any, size: any, numCascades: any) {
     var n = Math.max(1, Math.min(4, numCascades | 0));
     var texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
@@ -1110,13 +1144,13 @@
       gl.drawBuffers([gl.NONE]);
       gl.readBuffer(gl.NONE);
       cascades.push({ framebuffer: framebuffer, depthTexture: texture, size: size,
-        cascadeIndex: i, splitNear: 0, splitFar: 0, lightMatrix: null, _lastPassHash: null });
+        cascadeIndex: i, splitNear: 0, splitFar: 0, lightMatrix: null as any, _lastPassHash: null as any });
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { size: size, numCascades: n, depthTexture: texture, cascades: cascades };
   }
 
-  function disposeShadowSlot(gl, slot) {
+  function disposeShadowSlot(gl: any, slot: any) {
     if (!slot) return;
     for (var i = 0; i < slot.cascades.length; i++) {
       gl.deleteFramebuffer(slot.cascades[i].framebuffer);
@@ -1126,7 +1160,7 @@
 
   // Inactive sampler arrays still need a distinct, complete texture target.
   // The renderer's texture cache owns and disposes this one-pixel placeholder.
-  function scenePBRPlaceholderShadow(gl, textureCache) {
+  function scenePBRPlaceholderShadow(gl: any, textureCache: any) {
     var key = "\u0000gosx-shadow-placeholder-array";
     var record = textureCache.get(key);
     if (record) return record.texture;
@@ -1144,7 +1178,7 @@
   // for the given shadow slot. A one-map directional light keeps the legacy
   // full-scene orthographic fit; a one-map spot light receives the shared
   // perspective matrix selected by sceneShadowLightSpaceMatrix.
-  function computeShadowSlotCascadeMatrices(light, slot, sceneBounds, viewMatrix, fovDeg, aspect, camNear, camFar) {
+  function computeShadowSlotCascadeMatrices(light: any, slot: any, sceneBounds: any, viewMatrix: any, fovDeg: any, aspect: any, camNear: any, camFar: any) {
     var n = slot.numCascades;
     if (n <= 1) {
       var m = sceneShadowLightSpaceMatrix(light, sceneBounds);
@@ -1199,7 +1233,7 @@
   // lambda=0 → uniform splits (more coverage far away, less near-detail).
   // lambda=1 → logarithmic splits (more near-detail, less far coverage).
   // lambda=0.5 is the practical default that works well for most scenes.
-  function sceneShadowComputeCascadeSplits(near, far, numCascades, lambda) {
+  function sceneShadowComputeCascadeSplits(near: any, far: any, numCascades: any, lambda: any) {
     var n = Math.max(0.0001, near || 0.1);
     var f = Math.max(n + 0.0001, far || 100);
     var count = Math.max(1, Math.min(4, numCascades | 0));
@@ -1221,7 +1255,7 @@
   // view matrix is column-major (same convention as scenePBRViewMatrix).
   //
   // Returns a flat Float32Array of 24 floats (8 corners × 3 components).
-  function sceneShadowFrustumSubCorners(viewMatrix, fovDeg, aspect, splitNear, splitFar) {
+  function sceneShadowFrustumSubCorners(viewMatrix: any, fovDeg: any, aspect: any, splitNear: any, splitFar: any) {
     var fovY = (fovDeg * Math.PI) / 180;
     var tanY = Math.tan(fovY * 0.5);
     var tanX = tanY * (aspect || 1);
@@ -1264,7 +1298,7 @@
 
   // Invert an orthonormal view matrix (columns 0,1,2 are unit, orthogonal).
   // Handles the view matrices scenePBRViewMatrix produces.
-  function sceneInvertOrthonormalView(view) {
+  function sceneInvertOrthonormalView(view: any) {
     var out = new Float32Array(16);
     // R^T: transpose the 3x3 rotation block.
     out[0]  = view[0];  out[1]  = view[4];  out[2]  = view[8];   out[3]  = 0;
@@ -1286,7 +1320,7 @@
   //
   // sceneBoundsRadius extends the far plane so shadow casters outside the
   // frustum (but between the light and the frustum) still contribute.
-  function sceneShadowFitLightSpaceOrtho(lightDir, worldCorners, sceneBoundsRadius, shadowMapSize) {
+  function sceneShadowFitLightSpaceOrtho(lightDir: any, worldCorners: any, sceneBoundsRadius: any, shadowMapSize: any) {
     var dx = lightDir[0], dy = lightDir[1], dz = lightDir[2];
     var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (len < 0.0001) { dx = 0; dy = -1; dz = 0; len = 1; }
@@ -1423,7 +1457,7 @@
     if (!instanced) return h;
     for (var im = 0; im < instanced.length; im++) {
       var ic = instanced[im];
-      if (!ic || !ic.castShadow || ic.viewCulled) continue;
+      if (!ic || !ic.castShadow || (ic.shadowCulled !== undefined ? ic.shadowCulled : ic.viewCulled)) continue;
       var icount = sceneNumber(ic.instanceCount, sceneNumber(ic.count, 0));
       var itf = ic._cachedTransforms || ic.transforms;
       h += icount * 19.0 + im * 23.0;
@@ -1457,7 +1491,7 @@
   //     any transform but misses pure topology edits that keep the AABB
   //     constant (rare, and visually imperceptible because the shadow
   //     silhouette is unchanged).
-  function sceneShadowPassHash(lightMatrix, meshObjects, options) {
+  function sceneShadowPassHash(lightMatrix: any, meshObjects: any, options?: any) {
     var opts = options || {};
     var h = 0;
     if (lightMatrix) {
@@ -1470,7 +1504,7 @@
     var casterCount = 0;
     for (var j = 0; j < meshObjects.length; j++) {
       var o = meshObjects[j];
-      if (!o || !o.castShadow || o.viewCulled) continue;
+      if (!o || !o.castShadow || (o.shadowCulled !== undefined ? o.shadowCulled : o.viewCulled)) continue;
       h += (o.vertexOffset || 0) + (o.vertexCount || 0)
          + (o.depthNear || 0) + (o.depthFar || 0);
       if (o.retainedGeometry && o.modelMatrix) {
@@ -1515,7 +1549,7 @@
   // caller-supplied bind hook.
   var SHADOW_IDENTITY_MODEL_MATRIX = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
-  function renderSceneShadowPass(gl, shadowProgram, shadowResources, lightMatrix, bundle, shadowState, bindDirectCaster, drawInstancedCaster) {
+  function renderSceneShadowPass(gl: any, shadowProgram: any, shadowResources: any, lightMatrix: any, bundle: any, shadowState: any, bindDirectCaster: any, drawInstancedCaster: any) {
     if (!scenePBRPassReady(gl, shadowProgram)) return;
     var meshObjectsForHash = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
     var passHash = sceneShadowPassHash(lightMatrix, meshObjectsForHash, {
@@ -1570,7 +1604,7 @@
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || obj.viewCulled) continue;
+      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled)) continue;
       if (!obj.castShadow) continue;
       if (objectIsSkinned(obj) && drawSceneSkinnedShadowCaster(gl, shadowState, obj, lightMatrix, shadowProgram)) continue;
       if (typeof drawInstancedCaster === "function" && drawInstancedCaster(obj, lightMatrix)) continue;
@@ -1740,15 +1774,15 @@
     "in vec2 a_uv;",
     "out vec2 v_uv;",
     "void main() {",
-    "    v_uv = a_uv;",
-    "    gl_Position = vec4(a_position, 0.0, 1.0);",
+    "v_uv = a_uv;",
+    "gl_Position = vec4(a_position, 0.0, 1.0);",
     "}",
   ].join("\n");
 
-  // ACES filmic tone mapping pass.
   const SCENE_POST_TONEMAPPING_SOURCE = [
     "#version 300 es",
     "precision highp float;",
+    SCENE_GLSL_ENCODE_SRGB,
     "in vec2 v_uv;",
     "uniform sampler2D u_texture;",
     "uniform float u_exposure;",
@@ -1758,54 +1792,54 @@
     "out vec4 fragColor;",
     "",
     "vec3 aces(vec3 x) {",
-    "    float a = 2.51;",
-    "    float b = 0.03;",
-    "    float c = 2.43;",
-    "    float d = 0.59;",
-    "    float e = 0.14;",
-    "    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);",
+    "float a = 2.51;",
+    "float b = 0.03;",
+    "float c = 2.43;",
+    "float d = 0.59;",
+    "float e = 0.14;",
+    "return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);",
     "}",
     "",
     "vec3 reinhard(vec3 x) {",
-    "    return x / (x + vec3(1.0));",
+    "return x / (x + vec3(1.0));",
     "}",
     "",
     "vec3 filmic(vec3 x) {",
-    "    x = max(vec3(0.0), x - vec3(0.004));",
-    "    return clamp((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06), 0.0, 1.0);",
+    "x = max(vec3(0.0), x - vec3(0.004));",
+    "return clamp((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06), 0.0, 1.0);",
     "}",
     "",
     // Uchimura's tone curve, as in the WebGPU pass (webgpu.ts gtCurve).
     "vec3 gtCurve(vec3 x, float a) {",
-    "    float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
-    "    vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, x); vec3 w2 = step(vec3(s0), x); vec3 w1 = vec3(1.0) - w0 - w2;",
-    "    vec3 toe = 0.22 * pow(max(x, vec3(0.0)) / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (x - vec3(s0)));",
-    "    return clamp(toe * w0 + (vec3(0.22) + a * (x - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
+    "float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
+    "vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, x); vec3 w2 = step(vec3(s0), x); vec3 w1 = vec3(1.0) - w0 - w2;",
+    "vec3 toe = 0.22 * pow(max(x, vec3(0.0)) / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (x - vec3(s0)));",
+    "return clamp(toe * w0 + (vec3(0.22) + a * (x - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
     "}",
     "",
     "void main() {",
-    "    vec4 texColor = texture(u_texture, v_uv);",
-    "    if (u_background.a >= 0.0 && texColor.a == 0.0) { fragColor = u_background; return; }",
-    "    vec3 color = texColor.rgb;",
-    "    color *= u_exposure;",
-    "    if (u_toneMapMode == 0) {",
-    "        color = clamp(color, 0.0, 1.0);",
-    "    } else if (u_toneMapMode == 2) {",
-    "        color = reinhard(color);",
-    "    } else if (u_toneMapMode == 3) {",
-    "        color = filmic(color);",
-    "    } else if (u_toneMapMode == 5) {",
-    "        color = gtCurve(color, max(u_toneContrast, 0.01));",
-    "        color = mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, vec3(lessThanEqual(color, vec3(0.0031308))));",
-    "        fragColor = vec4(color + vec3(fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, texColor.a);",
-    "        return;",
-    "    } else {",
-    "        color = aces(color);",
-    "    }",
-    "    if (u_toneMapMode != 3) {",
-    "        color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));",
-    "    }",
-    "    fragColor = vec4(color, texColor.a);",
+    "vec4 texColor = texture(u_texture, v_uv);",
+    "if (u_background.a >= 0.0 && texColor.a == 0.0) { fragColor = u_background; return; }",
+    "vec3 color = texColor.rgb;",
+    "color *= u_exposure;",
+    "if (u_toneMapMode == 0) {",
+    "color = clamp(color, 0.0, 1.0);",
+    "} else if (u_toneMapMode == 2) {",
+    "color = reinhard(color);",
+    "} else if (u_toneMapMode == 3) {",
+    "color = filmic(color);",
+    "} else if (u_toneMapMode == 5) {",
+    "color = gtCurve(color, max(u_toneContrast, 0.01));",
+    "color = gosxEncodeSRGB(color);",
+    "fragColor = vec4(color + vec3(fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, texColor.a);",
+    "return;",
+    "} else {",
+    "color = aces(color);",
+    "}",
+    "if (u_toneMapMode != 3) {",
+    "color = gosxEncodeSRGB(color);",
+    "}",
+    "fragColor = vec4(color, texColor.a);",
     "}",
   ].join("\n");
 
@@ -1819,9 +1853,9 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 color = texture(u_texture, v_uv).rgb;",
-    "    float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));",
-    "    fragColor = vec4(brightness > u_threshold ? color : vec3(0.0), 1.0);",
+    "vec3 color = texture(u_texture, v_uv).rgb;",
+    "float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));",
+    "fragColor = vec4(brightness > u_threshold ? color : vec3(0.0), 1.0);",
     "}",
   ].join("\n");
 
@@ -1836,18 +1870,18 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
-    "    vec3 result = texture(u_texture, v_uv).rgb * 0.227027;",
+    "vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
+    "vec3 result = texture(u_texture, v_uv).rgb * 0.227027;",
     "",
-    "    float offsets[4] = float[](1.0, 2.0, 3.0, 4.0);",
-    "    float weights[4] = float[](0.1945946, 0.1216216, 0.054054, 0.016216);",
+    "float offsets[4] = float[](1.0, 2.0, 3.0, 4.0);",
+    "float weights[4] = float[](0.1945946, 0.1216216, 0.054054, 0.016216);",
     "",
-    "    for (int i = 0; i < 4; i++) {",
-    "        vec2 offset = u_direction * texelSize * offsets[i] * u_radius;",
-    "        result += texture(u_texture, v_uv + offset).rgb * weights[i];",
-    "        result += texture(u_texture, v_uv - offset).rgb * weights[i];",
-    "    }",
-    "    fragColor = vec4(result, 1.0);",
+    "for (int i = 0; i < 4; i++) {",
+    "vec2 offset = u_direction * texelSize * offsets[i] * u_radius;",
+    "result += texture(u_texture, v_uv + offset).rgb * weights[i];",
+    "result += texture(u_texture, v_uv - offset).rgb * weights[i];",
+    "}",
+    "fragColor = vec4(result, 1.0);",
     "}",
   ].join("\n");
 
@@ -1862,9 +1896,9 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 scene = texture(u_texture, v_uv).rgb;",
-    "    vec3 bloom = texture(u_bloomTexture, v_uv).rgb;",
-    "    fragColor = vec4(scene + bloom * u_intensity, 1.0);",
+    "vec3 scene = texture(u_texture, v_uv).rgb;",
+    "vec3 bloom = texture(u_bloomTexture, v_uv).rgb;",
+    "fragColor = vec4(scene + bloom * u_intensity, 1.0);",
     "}",
   ].join("\n");
 
@@ -1878,11 +1912,11 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 color = texture(u_texture, v_uv).rgb;",
-    "    vec2 center = v_uv - 0.5;",
-    "    float dist = length(center);",
-    "    float vignette = 1.0 - smoothstep(0.3, 0.7, dist * u_intensity);",
-    "    fragColor = vec4(color * vignette, 1.0);",
+    "vec3 color = texture(u_texture, v_uv).rgb;",
+    "vec2 center = v_uv - 0.5;",
+    "float dist = length(center);",
+    "float vignette = 1.0 - smoothstep(0.3, 0.7, dist * u_intensity);",
+    "fragColor = vec4(color * vignette, 1.0);",
     "}",
   ].join("\n");
 
@@ -1898,12 +1932,12 @@
     "out vec4 fragColor;",
     "",
     "void main() {",
-    "    vec3 color = texture(u_texture, v_uv).rgb;",
-    "    color *= u_exposure;",
-    "    color = mix(vec3(0.5), color, u_contrast);",
-    "    float gray = dot(color, vec3(0.2126, 0.7152, 0.0722));",
-    "    color = mix(vec3(gray), color, u_saturation);",
-    "    fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);",
+    "vec3 color = texture(u_texture, v_uv).rgb;",
+    "color *= u_exposure;",
+    "color = mix(vec3(0.5), color, u_contrast);",
+    "float gray = dot(color, vec3(0.2126, 0.7152, 0.0722));",
+    "color = mix(vec3(gray), color, u_saturation);",
+    "fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);",
     "}",
   ].join("\n");
 
@@ -1925,42 +1959,42 @@
     "float greenLuma(vec3 c) { return c.g; }",
     "",
     "void main() {",
-    "    vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
-    "    vec3 rgbNW = texture(u_texture, v_uv + vec2(-1.0, -1.0) * texelSize).rgb;",
-    "    vec3 rgbNE = texture(u_texture, v_uv + vec2( 1.0, -1.0) * texelSize).rgb;",
-    "    vec3 rgbSW = texture(u_texture, v_uv + vec2(-1.0,  1.0) * texelSize).rgb;",
-    "    vec3 rgbSE = texture(u_texture, v_uv + vec2( 1.0,  1.0) * texelSize).rgb;",
-    "    vec3 rgbM  = texture(u_texture, v_uv).rgb;",
+    "vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
+    "vec3 rgbNW = texture(u_texture, v_uv + vec2(-1.0, -1.0) * texelSize).rgb;",
+    "vec3 rgbNE = texture(u_texture, v_uv + vec2( 1.0, -1.0) * texelSize).rgb;",
+    "vec3 rgbSW = texture(u_texture, v_uv + vec2(-1.0,  1.0) * texelSize).rgb;",
+    "vec3 rgbSE = texture(u_texture, v_uv + vec2( 1.0,  1.0) * texelSize).rgb;",
+    "vec3 rgbM  = texture(u_texture, v_uv).rgb;",
     "",
-    "    float lumaNW = greenLuma(rgbNW);",
-    "    float lumaNE = greenLuma(rgbNE);",
-    "    float lumaSW = greenLuma(rgbSW);",
-    "    float lumaSE = greenLuma(rgbSE);",
-    "    float lumaM  = greenLuma(rgbM);",
+    "float lumaNW = greenLuma(rgbNW);",
+    "float lumaNE = greenLuma(rgbNE);",
+    "float lumaSW = greenLuma(rgbSW);",
+    "float lumaSE = greenLuma(rgbSE);",
+    "float lumaM  = greenLuma(rgbM);",
     "",
-    "    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));",
-    "    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));",
+    "float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));",
+    "float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));",
     "",
-    "    vec2 dir;",
-    "    dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));",
-    "    dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));",
+    "vec2 dir;",
+    "dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));",
+    "dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));",
     "",
-    "    float reduceMul = 1.0 / 8.0;",
-    "    float reduceMin = 1.0 / 128.0;",
-    "    float spanMax = 8.0;",
-    "    float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 * reduceMul), reduceMin);",
-    "    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);",
-    "    dir = clamp(dir * rcpDirMin, vec2(-spanMax), vec2(spanMax)) * texelSize;",
+    "float reduceMul = 1.0 / 8.0;",
+    "float reduceMin = 1.0 / 128.0;",
+    "float spanMax = 8.0;",
+    "float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 * reduceMul), reduceMin);",
+    "float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);",
+    "dir = clamp(dir * rcpDirMin, vec2(-spanMax), vec2(spanMax)) * texelSize;",
     "",
-    "    vec4 rgbaA = 0.5 * (",
-    "        texture(u_texture, v_uv + dir * (1.0 / 3.0 - 0.5)) +",
-    "        texture(u_texture, v_uv + dir * (2.0 / 3.0 - 0.5)));",
-    "    vec4 rgbaB = rgbaA * 0.5 + 0.25 * (",
-    "        texture(u_texture, v_uv + dir * -0.5) +",
-    "        texture(u_texture, v_uv + dir *  0.5));",
+    "vec4 rgbaA = 0.5 * (",
+    "texture(u_texture, v_uv + dir * (1.0 / 3.0 - 0.5)) +",
+    "texture(u_texture, v_uv + dir * (2.0 / 3.0 - 0.5)));",
+    "vec4 rgbaB = rgbaA * 0.5 + 0.25 * (",
+    "texture(u_texture, v_uv + dir * -0.5) +",
+    "texture(u_texture, v_uv + dir *  0.5));",
     "",
-    "    float lumaB = greenLuma(rgbaB.rgb);",
-    "    fragColor = (lumaB < lumaMin || lumaB > lumaMax) ? rgbaA : rgbaB;",
+    "float lumaB = greenLuma(rgbaB.rgb);",
+    "fragColor = (lumaB < lumaMin || lumaB > lumaMax) ? rgbaA : rgbaB;",
     "}",
   ].join("\n");
 
@@ -2017,7 +2051,7 @@
     resources.stateCache.depthMode = "";
   }
 
-  function createScenePostFBO(gl, width, height, depthTexture) {
+  function createScenePostFBO(gl: any, width: any, height: any, depthTexture?: any) {
     var hdrSupported = Boolean(gl.getExtension("EXT_color_buffer_float"));
     var internalFormat = hdrSupported ? gl.RGBA16F : gl.RGBA8;
     var dataType = hdrSupported ? gl.FLOAT : gl.UNSIGNED_BYTE;
@@ -2028,8 +2062,8 @@
     gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA, dataType, null);
     scenePBRTextureParameters(gl, gl.LINEAR);
 
-    var depthRB = null;
-    var depthTex = null;
+    var depthRB: any = null;
+    var depthTex: any = null;
     if (depthTexture) {
       depthTex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, depthTex);
@@ -2057,15 +2091,15 @@
   }
 
   // Create a ping-pong FBO pair for multi-pass effect processing.
-  function createScenePostPingPong(gl, width, height) {
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ return {
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ a: createScenePostFBO(gl, width, height),
+  function createScenePostPingPong(gl: any, width: any, height: any) {
+    return {
+      a: createScenePostFBO(gl, width, height),
       b: createScenePostFBO(gl, width, height),
     };
   }
 
   // Fullscreen quad geometry — two-triangle strip with position + UV.
-  function createSceneFullscreenQuad(gl) {
+  function createSceneFullscreenQuad(gl: any) {
     var vao = gl.createVertexArray();
     var vbo = gl.createBuffer();
     gl.bindVertexArray(vao);
@@ -2086,7 +2120,7 @@
   }
 
   // Draw a fullscreen quad using the bound shader program.
-  function drawSceneFullscreenQuad(gl, quadVAO) {
+  function drawSceneFullscreenQuad(gl: any, quadVAO: any) {
     gl.bindVertexArray(quadVAO);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
@@ -2094,7 +2128,7 @@
 
   // Compile and link a post-processing shader program from the shared
   // vertex shader and a specific fragment shader source.
-  function createScenePostProgram(gl, fragmentSource) {
+  function createScenePostProgram(gl: any, fragmentSource: any) {
     return scenePBRCreateProgramInfo(gl, SCENE_POST_VERTEX_SOURCE, fragmentSource, "Post-process shader", function() { return {}; });
   }
 
@@ -2118,14 +2152,14 @@
 
   // createSceneCustomPostProgram: links a Selena post program using the
   // caller-supplied vertex source (Selena emits its own vertex GLSL).
-  function createSceneCustomPostProgram(gl, vertexSource, fragmentSource) {
+  function createSceneCustomPostProgram(gl: any, vertexSource: any, fragmentSource: any) {
     vertexSource = sceneWebGLNormalizeCustomShaderSource(vertexSource);
     fragmentSource = sceneWebGLNormalizeCustomShaderSource(fragmentSource);
     return scenePBRCreateProgramInfo(gl, vertexSource, fragmentSource, "Custom post shader", function() { return {}; });
   }
 
   // Dispose an FBO and its attachments.
-  function disposeScenePostFBO(gl, fboObj) {
+  function disposeScenePostFBO(gl: any, fboObj: any) {
     if (!fboObj) return;
     if (fboObj.specularTex) gl.deleteTexture(fboObj.specularTex);
     if (fboObj.colorTex) gl.deleteTexture(fboObj.colorTex);
@@ -4446,10 +4480,10 @@
       var api = postProcessorRenderTruth();
       if (!effect) return api.PIPELINE_MISSING;
       if (effect.kind === SCENE_POST_CUSTOM_POST) {
-        var name = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
-        if (customPostFailed[name]) return api.PIPELINE_FAILED;
         var vertSrc = (typeof effect.vertexGLSL === "string") ? effect.vertexGLSL.trim() : "";
         var fragSrc = (typeof effect.fragmentGLSL === "string") ? effect.fragmentGLSL.trim() : "";
+        // Absent GLSL is missing; supplied GLSL that did not draw failed compile/link.
+        // Keeping exact line count preserves downstream Canopy function anchors.
         if (!vertSrc || !fragSrc) return api.PIPELINE_MISSING;
         return api.PIPELINE_FAILED;
       }
@@ -4467,10 +4501,10 @@
 	    }
 
 	    function beginPostPass(prog, inputTex, targetFBO, w, h) {
-	      if (targetFBO) {
-	        clearPostTextureBindings();
-	      }
-	      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO);
+	      if (targetFBO && "fbo" in targetFBO) targetFBO = targetFBO.fbo;
+	      if (targetFBO) clearPostTextureBindings();
+	      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO || null);
+	      // Bind wrapper FBO, raw WebGLFramebuffer, or default framebuffer.
           gl.drawBuffers(targetFBO ? [gl.COLOR_ATTACHMENT0] : [gl.BACK]);
 	      gl.viewport(0, 0, w, h);
 	      gl.useProgram(prog.program);
@@ -4483,7 +4517,7 @@
     // (or null when rendering to screen).
     function postPass(prog, inputTex, targetFBO, w, h) {
       if (!scenePBRPassReady(gl, prog)) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       drawSceneFullscreenQuad(gl, quad.vao);
       return targetFBO ? targetFBO.colorTex : null;
     }
@@ -4511,26 +4545,19 @@
       scenePBRReportCustomPostFailure(name, customPostFailed, postProcessorRenderTruth());
     }
 
-    function applyCustomPost(inputTex, depthTex, effect, targetFBO, w, h, bounds) {
+    function applyCustomPost(inputTex: any, depthTex: any, effect: any, targetFBO: any, w: any, h: any, bounds?: any) {
       var name = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
-      if (customPostFailed[name]) return inputTex; // already failed → skip
-
-      var vertSrc = (typeof effect.vertexGLSL === "string") ? effect.vertexGLSL.trim() : "";
-      var fragSrc = (typeof effect.fragmentGLSL === "string") ? effect.fragmentGLSL.trim() : "";
-      if (!vertSrc || !fragSrc) return inputTex; // no GLSL → identity
-
-      if (!customPostPrograms.hasOwnProperty(name)) {
+      var vertSrc = (typeof effect.vertexGLSL === "string") ? effect.vertexGLSL.trim() : "", fragSrc = (typeof effect.fragmentGLSL === "string") ? effect.fragmentGLSL.trim() : "";
+      if (!vertSrc || !fragSrc) return inputTex;
+      var cacheKey = name + "\x00" + vertSrc + "\x00" + fragSrc;
+      if (customPostFailed[cacheKey]) return inputTex;
+      if (!(cacheKey in customPostPrograms)) {
         var prog = createSceneCustomPostProgram(gl, vertSrc, fragSrc);
-        if (!prog) {
-          customPostCompileFailed(name);
-          customPostPrograms[name] = null;
-          return inputTex;
-        }
-        customPostPrograms[name] = prog;
+        if (!prog) { customPostCompileFailed(cacheKey); customPostPrograms[cacheKey] = null; return inputTex; }
+        customPostPrograms[cacheKey] = prog;
       }
-
-      var p = customPostPrograms[name];
-      if (!scenePBRCustomPostPassReady(gl, p, name, customPostCompileFailed)) return inputTex;
+      var p = customPostPrograms[cacheKey];
+      if (!scenePBRCustomPostPassReady(gl, p, cacheKey, customPostCompileFailed)) return inputTex;
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO ? targetFBO.fbo : null);
       gl.viewport(0, 0, w, h);
@@ -4583,7 +4610,7 @@
     function applyToneMapping(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("toneMapping", SCENE_POST_TONEMAPPING_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_exposure"), sceneNumber(effect.exposure, 1.0));
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_toneMapMode"), scenePostToneMapMode(effect.mode));
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_toneContrast"), sceneNumber(effect.contrast, 1.0));
@@ -4645,7 +4672,7 @@
 
       // 4. Composite: scene + bloom -> targetFBO (or screen on last pass).
       // Uses passW/passH which are scaled for intermediate, canvas for final.
-      beginPostPass(compositeProg, inputTex, targetFBO ? targetFBO.fbo : null, passW, passH);
+      beginPostPass(compositeProg, inputTex, targetFBO, passW, passH);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, pingPong.a.colorTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, compositeProg.program, "u_bloomTexture"), 1);
@@ -4659,7 +4686,7 @@
     function applyVignette(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("vignette", SCENE_POST_VIGNETTE_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_intensity"), sceneNumber(effect.intensity, 1.0));
       drawSceneFullscreenQuad(gl, quad.vao);
       return targetFBO ? targetFBO.colorTex : null;
@@ -4669,7 +4696,7 @@
     function applyColorGrade(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("colorGrade", SCENE_POST_COLORGRADE_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_exposure"), sceneNumber(effect.exposure, 1.0));
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_contrast"), sceneNumber(effect.contrast, 1.0));
       gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_saturation"), sceneNumber(effect.saturation, 1.0));
@@ -4682,7 +4709,7 @@
     function applyFXAA(inputTex, effect, targetFBO, w, h) {
       var prog = getProgram("fxaa", SCENE_POST_FXAA_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       drawSceneFullscreenQuad(gl, quad.vao);
       return targetFBO ? targetFBO.colorTex : null;
     }
@@ -4691,7 +4718,7 @@
       if (!sceneFBO || !sceneFBO.depthTex) return inputTex;
       var prog = getProgram("ssao", SCENE_POST_SSAO_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
@@ -4707,7 +4734,7 @@
       if (!sceneFBO || !sceneFBO.depthTex || !frame) return inputTex;
       var prog = getProgram("contactShadows", SCENE_POST_CONTACT_SHADOWS_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
       gl.uniformMatrix4fv(sceneWaterUniformLocation(gl, prog.program, "u_projection"), false, frame.projection);
@@ -4723,7 +4750,7 @@
       if (!sceneFBO || !sceneFBO.depthTex) return inputTex;
       var prog = getProgram("dof", sceneWebGLPostfxDOFSource());
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO ? targetFBO.fbo : null, w, h);
+      beginPostPass(prog, inputTex, targetFBO, w, h);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
       gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
@@ -4844,7 +4871,7 @@
 
         // Multi-effect chains need an auxiliary full-res FBO for intermediate
         // results. Allocated at SCALED dims, not canvas dims.
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (effects.length > 1 && !auxFBO) {
+        if (effects.length > 1 && !auxFBO) {
           auxFBO = createScenePostFBO(gl, scaledW, scaledH);
         }
 
@@ -4857,7 +4884,7 @@
             targetFBO = (currentTexture === sceneFBO.colorTex) ? auxFBO : sceneFBO;
             if (sceneWebGLPostReadsDepth(effect.kind)) {
               if (currentTexture === auxFBO.colorTex && (!scratchFBO || scratchFBO.width !== scaledW || scratchFBO.height !== scaledH)) {
-                /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (scratchFBO) disposeScenePostFBO(gl, scratchFBO);
+                if (scratchFBO) disposeScenePostFBO(gl, scratchFBO);
                 scratchFBO = createScenePostFBO(gl, scaledW, scaledH);
               }
               targetFBO = currentTexture === auxFBO.colorTex ? scratchFBO : auxFBO;
@@ -4904,6 +4931,9 @@
             case SCENE_POST_FXAA:
               currentTexture = applyFXAA(currentTexture, effect, targetFBO, passW, passH);
               break;
+            case "sharpen":
+              currentTexture = sceneWebGLApplySharpen(gl, { vao: quad.vao, prog: getProgram("sharpen", sceneWebGLPostfxRCASSource()), begin: beginPostPass }, currentTexture, effect, targetFBO, passW, passH);
+              break;
             case SCENE_POST_CUSTOM_POST: {
               // Selena post contract (WebGL2): use provided GLSL pair.
               // On failure the pass is skipped (identity passthrough).
@@ -4943,7 +4973,7 @@
                 currentTexture = applyCustomPost(currentTexture, depthTex, effect, targetFBO, passW, passH, roi.bounds);
                 stats.postDOMRegionBoundedPasses += 1;
                 stats.postDOMRegionBoundedPixels += roi.bounds.width * roi.bounds.height;
-              /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ } else {
+              } else {
                 currentTexture = applyCustomPost(currentTexture, depthTex, effect, targetFBO, passW, passH);
               }
               break;
@@ -5488,7 +5518,7 @@
   // PBR programs. Returns a uniforms object with per-light arrays populated.
   function scenePBRCacheBaseUniforms(gl, program) {
 
-    var uniforms = Object.assign(scenePBRUniformLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat sheen transmission volume attenuationColor transmissionScene transmissionCapture iridescence anisotropy emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation shadowMap0 lightSpaceMatrices0 shadowCascadeSplits0 shadowCascades0 hasShadow0 shadowBias0 shadowSoftness0 shadowLightIndex0 shadowMap1 lightSpaceMatrices1 shadowCascadeSplits1 shadowCascades1 hasShadow1 shadowBias1 shadowSoftness1 shadowLightIndex1 receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor"), {
+    var uniforms = Object.assign(scenePBRUniformLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation shadowMap0 lightSpaceMatrices0 shadowCascadeSplits0 shadowCascades0 hasShadow0 shadowBias0 shadowSoftness0 shadowLightIndex0 shadowMap1 lightSpaceMatrices1 shadowCascadeSplits1 shadowCascades1 hasShadow1 shadowBias1 shadowSoftness1 shadowLightIndex1 receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor"), {
       alphaCutoff: gl.getUniformLocation(program, "u_alphaCutoff"),
       cut: gl.getUniformLocation(program, "u_cut"),
       specularF0: gl.getUniformLocation(program, "u_specularF0"),
@@ -5731,23 +5761,29 @@
     return maxUnits >= scenePBRHDRIBLTextureMinimum(detail);
   }
 
+  function scenePBRHDRIBLTextureMinimumWithLobes(detail: any = false, lobeMaps: any = false) {
+    return scenePBRHDRIBLTextureMinimum(detail) + (lobeMaps ? 1 : 0);
+  }
+
   function scenePBRFragmentSourceForContext(gl, source) {
-    return String(source || SCENE_PBR_FRAGMENT_SOURCE).replace(
-      "#define GOSX_HDR_IBL 1",
-      "#define GOSX_HDR_IBL " + (scenePBRHDRIBLAvailable(gl, String(source || "").includes("u_detailAtlas")) ? "1" : "0"),
-    );
+    const raw = String(source || SCENE_PBR_FRAGMENT_SOURCE);
+    const hasDetail = raw.includes("u_detailAtlas");
+    const hasLobes = raw.includes("#define GOSX_PBR_LOBE_MAPS 1");
+    const hdrOK = scenePBRHDRIBLAvailable(gl, hasDetail) && (!hasLobes || scenePBRMaxTextureUnits(gl) >= scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, true));
+    return raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0"));
   }
 
   // Compile PBR vertex + fragment shaders and return a program object with
   // cached uniform locations. Returns null on compile/link failure so the
   // caller can fall back to the legacy renderer.
-  function createScenePBRProgram(gl, detail = false, variant: any = null) {
-    const warmed = detail || variant ? null : scenePBRTakeInitialProgram(gl, "base");
+  function createScenePBRProgram(gl, detail = false, variant: any = null, lobeMaps = false) {
+    const warmed = detail || variant || lobeMaps ? null : scenePBRTakeInitialProgram(gl, "base");
     if (warmed === false) return null;
     if (warmed) {
       return scenePBRFinalizeBaseProgram(gl, warmed);
     }
-    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE), "PBR shader");
+    const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE;
+    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(fragSrc, lobeMaps) : fragSrc), "PBR shader");
     if (!compiled) return null;
     const { program, vertexShader, fragmentShader } = compiled;
 
@@ -6150,13 +6186,14 @@
 
   // Compile the instanced PBR vertex shader with the shared PBR fragment shader.
   // Returns a program object with cached attribute/uniform locations, or null.
-  function createScenePBRInstancedProgram(gl, crowd = false, detail = false) {
-    var warmed = crowd && !detail ? scenePBRTakeInitialProgram(gl, "crowd") : null;
+  function createScenePBRInstancedProgram(gl, crowd = false, detail = false, lobeMaps = false) {
+    var warmed = crowd && !detail && !lobeMaps ? scenePBRTakeInitialProgram(gl, "crowd") : null;
     if (warmed === false) return null;
     if (warmed) {
       return scenePBRFinalizeInstancedProgram(gl, warmed, true);
     }
-    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
+    const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
+    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(fragSrc, lobeMaps) : fragSrc), "Instanced PBR shader", function(program: any, vertexShader: any, fragmentShader: any) {
       return scenePBRFinalizeInstancedProgram(gl, {
         program: program,
         vertexShader: vertexShader,
@@ -6192,8 +6229,9 @@
 
   // Crowd-motion shaders join the shared parallel queue on first use.
   // @ts-ignore TS7006 -- this file is also parsed as JavaScript by the raw-source Scene3D tests.
-  function createScenePBRCrowdMotionProgram(gl, detail = false) {
-    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE), "Crowd motion PBR shader", function(program: any) {
+  function createScenePBRCrowdMotionProgram(gl, detail = false, lobeMaps = false) {
+    const fragSrc = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
+    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(fragSrc, lobeMaps) : fragSrc), "Crowd motion PBR shader", function(program: any) {
 
       var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights motionPrevPos motionPrevRot motionPrevScale tPrev motionNextPos motionNextRot motionNextScale tNext animState instanceColor");
       var uniforms = scenePBRCacheBaseUniforms(gl, program);
@@ -6659,13 +6697,11 @@
     const materialsToPrepare = bundle.materials || [];
     for (const obj of bundle.meshObjects || []) {
       if (!obj) continue;
-      const material = materialsToPrepare[obj.materialIndex] || null;
-      const skinned = objectIsSkinned(obj);
+      const material = materialsToPrepare[obj.materialIndex] || null, skinned = objectIsSkinned(obj);
       const selena = hooks.ensureSelenaProgram(material, skinned);
-      if (!selena && skinned) hooks.ensureSkinnedProgram();
-      if (!selena && !skinned) hooks.ensureCustomProgram(material);
+      if (!selena) { hooks.ensureSelenaSurface?.(material, skinned); if (skinned) hooks.ensureSkinnedProgram(); else hooks.ensureCustomProgram(material); }
     }
-    if ((bundle.instancedMeshes || []).length) hooks.ensureInstancedProgram();
+    if ((bundle.instancedMeshes || []).length) { hooks.ensureInstancedProgram(); if (hooks.ensureSelenaSurface) for (const inst of bundle.instancedMeshes) if (inst && materialsToPrepare[inst.materialIndex]) hooks.ensureSelenaSurface(materialsToPrepare[inst.materialIndex], "instanced"); }
     for (const [i, entry] of (bundle.points || []).entries()) {
       const authored = hooks.ensurePointsAuthoredGLProgram(entry, entry.id || "points-" + i);
       if (!authored) hooks.ensurePointsProgram();
@@ -6717,15 +6753,16 @@
         case SCENE_POST_VIGNETTE: scenePBRGetPostProgram(gl, programs, "vignette", SCENE_POST_VIGNETTE_SOURCE); break;
         case SCENE_POST_COLOR_GRADE: scenePBRGetPostProgram(gl, programs, "colorGrade", SCENE_POST_COLORGRADE_SOURCE); break;
         case SCENE_POST_SSAO: scenePBRGetPostProgram(gl, programs, "ssao", SCENE_POST_SSAO_SOURCE); break;
+        case "sharpen": scenePBRGetPostProgram(gl, programs, "sharpen", sceneWebGLPostfxRCASSource()); break;
         case SCENE_POST_DOF: scenePBRGetPostProgram(gl, programs, "dof", sceneWebGLPostfxDOFSource()); break;
         case SCENE_POST_FXAA: scenePBRGetPostProgram(gl, programs, "fxaa", SCENE_POST_FXAA_SOURCE); break;
         case SCENE_POST_CUSTOM_POST: {
           const name = effect.name || "custom";
           const vertex = typeof effect.vertexGLSL === "string" ? effect.vertexGLSL.trim() : "";
           const fragment = typeof effect.fragmentGLSL === "string" ? effect.fragmentGLSL.trim() : "";
-          if (!Object.prototype.hasOwnProperty.call(customPostPrograms, name) && vertex && fragment) {
-            customPostPrograms[name] = createSceneCustomPostProgram(gl, vertex, fragment);
-            if (!customPostPrograms[name]) reportFailure(name);
+          const cacheKey = name + "\x00" + vertex + "\x00" + fragment;
+          if (!(cacheKey in customPostPrograms) && vertex && fragment) {
+            if (!(customPostPrograms[cacheKey] = createSceneCustomPostProgram(gl, vertex, fragment))) reportFailure(cacheKey);
           }
           break;
         }
@@ -7516,30 +7553,30 @@
     "vec3 gosxNightSky(vec3 ray, vec4 moon, vec4 star, vec4 ph, float px) {",
     " vec3 c = vec3(0.); float ct = dot(ray, moon.xyz), edge = 0.;",
     " if (ph.z > 0. && ct > 0.) {",
-    "  float sinR = sqrt(max(1. - moon.w * moon.w, 1e-8));",
-    "  vec3 right = normalize(cross(moon.xyz, vec3(0., 1., 0.)) + vec3(1e-6, 0., 0.));",
-    "  vec2 d = vec2(dot(ray, right), dot(ray, cross(right, moon.xyz))) / sinR;",
-    "  float r = length(d), aa = max(px / sinR, 1e-4);",
-    "  edge = 1. - smoothstep(1. - aa, 1. + aa, r);",
-    "  float lit = smoothstep(-0.03, 0.06, dot(vec3(d, sqrt(max(1. - r * r, 0.))), vec3(ph.x, 0., -ph.y)));",
-    "  c += edge * ph.z * 1.5 * vec3(1., 0.97, 0.9) * (0.82 + 0.18 * sin(d.x * 5.3 + d.y * 2.1) * sin(d.y * 4.7 - d.x * 1.3)) * (0.006 + 0.994 * lit);",
+    "float sinR = sqrt(max(1. - moon.w * moon.w, 1e-8));",
+    "vec3 right = normalize(cross(moon.xyz, vec3(0., 1., 0.)) + vec3(1e-6, 0., 0.));",
+    "vec2 d = vec2(dot(ray, right), dot(ray, cross(right, moon.xyz))) / sinR;",
+    "float r = length(d), aa = max(px / sinR, 1e-4);",
+    "edge = 1. - smoothstep(1. - aa, 1. + aa, r);",
+    "float lit = smoothstep(-0.03, 0.06, dot(vec3(d, sqrt(max(1. - r * r, 0.))), vec3(ph.x, 0., -ph.y)));",
+    "c += edge * ph.z * 1.5 * vec3(1., 0.97, 0.9) * (0.82 + 0.18 * sin(d.x * 5.3 + d.y * 2.1) * sin(d.y * 4.7 - d.x * 1.3)) * (0.006 + 0.994 * lit);",
     " }",
     " float ang = sqrt(max(2. * (1. - ct), 0.));",
     " c += ph.w * vec3(0.5, 0.65, 1.) * (0.5 * exp(-ang * 18.) + 0.05 * exp(-ang * 4.));",
     " if (star.x > 0.) {",
-    "  vec3 a = abs(ray); vec2 uv; float fid;",
-    "  if (a.x >= a.y && a.x >= a.z) { uv = ray.yz / a.x; fid = ray.x > 0. ? 0. : 1.; }",
-    "  else if (a.y >= a.z) { uv = ray.xz / a.y; fid = ray.y > 0. ? 2. : 3.; }",
-    "  else { uv = ray.xy / a.z; fid = ray.z > 0. ? 4. : 5.; }",
-    "  vec2 g = (uv * 0.5 + 0.5) * 64., cell = clamp(floor(g), vec2(0.), vec2(63.)), f = g - cell, cc = (cell + 0.5) / 32. - 1.;",
-    "  float k = 1. + dot(cc, cc);",
-    "  uint key = uint(cell.x) + 64u * uint(cell.y) + 4096u * uint(fid) + 24576u * uint(star.z);",
-    "  if (gosxNightRand(key) < star.y / (k * sqrt(k))) {",
-    "   vec2 pos = 0.2 + 0.6 * vec2(gosxNightRand(key ^ 0x68bc21ebu), gosxNightRand(key ^ 0x02e5be93u));",
-    "   float mag = gosxNightRand(key ^ 0x9e3779b9u); mag *= mag; mag *= mag;",
-    "   float dist = length(f - pos) / (32. * k), rad = px * (1.1 + 0.8 * mag);",
-    "   c += star.x * (1. - edge) * smoothstep(0., 0.1, ray.y) * exp(-1.5 * dist * dist / (rad * rad)) * (0.12 + 0.88 * mag) * mix(vec3(1., 0.82, 0.66), vec3(0.7, 0.82, 1.), gosxNightRand(key ^ 0x85ebca6bu));",
-    "  }",
+    "vec3 a = abs(ray); vec2 uv; float fid;",
+    "if (a.x >= a.y && a.x >= a.z) { uv = ray.yz / a.x; fid = ray.x > 0. ? 0. : 1.; }",
+    "else if (a.y >= a.z) { uv = ray.xz / a.y; fid = ray.y > 0. ? 2. : 3.; }",
+    "else { uv = ray.xy / a.z; fid = ray.z > 0. ? 4. : 5.; }",
+    "vec2 g = (uv * 0.5 + 0.5) * 64., cell = clamp(floor(g), vec2(0.), vec2(63.)), f = g - cell, cc = (cell + 0.5) / 32. - 1.;",
+    "float k = 1. + dot(cc, cc);",
+    "uint key = uint(cell.x) + 64u * uint(cell.y) + 4096u * uint(fid) + 24576u * uint(star.z);",
+    "if (gosxNightRand(key) < star.y / (k * sqrt(k))) {",
+    "vec2 pos = 0.2 + 0.6 * vec2(gosxNightRand(key ^ 0x68bc21ebu), gosxNightRand(key ^ 0x02e5be93u));",
+    "float mag = gosxNightRand(key ^ 0x9e3779b9u); mag *= mag; mag *= mag;",
+    "float dist = length(f - pos) / (32. * k), rad = px * (1.1 + 0.8 * mag);",
+    "c += star.x * (1. - edge) * smoothstep(0., 0.1, ray.y) * exp(-1.5 * dist * dist / (rad * rad)) * (0.12 + 0.88 * mag) * mix(vec3(1., 0.82, 0.66), vec3(0.7, 0.82, 1.), gosxNightRand(key ^ 0x85ebca6bu));",
+    "}",
     " }",
     " return c + star.w * vec3(0.004, 0.007, 0.014) * (1.2 - 0.6 * clamp(ray.y, 0., 1.));",
     "}",
@@ -7552,21 +7589,21 @@
     "uniform vec4 u_sky[14]; uniform sampler2D u_skyImage; uniform samplerCube u_skyCube;",
     "//GOSX_SKY_PHYSICAL",
     "void main() {",
-    "  gosxSpecularOutput = vec4(0);",
-    "  vec2 ndc = v_uv*2.-1.;",
-    "  vec3 ray = normalize(u_sky[2].xyz + u_sky[0].xyz*ndc.x*u_sky[0].w + u_sky[1].xyz*ndc.y*u_sky[1].w); float px = length(dFdx(ray));",
-    "  vec3 color = mix(u_sky[4].xyz, ray.y >= 0. ? u_sky[3].xyz : u_sky[5].xyz, abs(ray.y));",
-    "  float c = cos(u_sky[2].w), s = sin(u_sky[2].w);",
-    "  vec3 d = vec3(ray.x*c+ray.z*s, ray.y, -ray.x*s+ray.z*c);",
-    "  if (u_sky[5].w == 1.) {",
-    "    vec2 uv = vec2(atan(d.z,d.x)/6.28318530718+.5, asin(clamp(d.y,-1.,1.))/3.14159265359+.5);",
-    "    color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
-    "  } else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
-    "  } else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",
-    "  } else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
-    "  color = max(color*u_sky[3].w,vec3(0));",
-    "  if (u_sky[6].x == 0.) { color = mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308))); }",
-    "  fragColor = vec4(color,1);",
+    "gosxSpecularOutput = vec4(0);",
+    "vec2 ndc = v_uv*2.-1.;",
+    "vec3 ray = normalize(u_sky[2].xyz + u_sky[0].xyz*ndc.x*u_sky[0].w + u_sky[1].xyz*ndc.y*u_sky[1].w); float px = length(dFdx(ray));",
+    "vec3 color = mix(u_sky[4].xyz, ray.y >= 0. ? u_sky[3].xyz : u_sky[5].xyz, abs(ray.y));",
+    "float c = cos(u_sky[2].w), s = sin(u_sky[2].w);",
+    "vec3 d = vec3(ray.x*c+ray.z*s, ray.y, -ray.x*s+ray.z*c);",
+    "if (u_sky[5].w == 1.) {",
+    "vec2 uv = vec2(atan(d.z,d.x)/6.28318530718+.5, asin(clamp(d.y,-1.,1.))/3.14159265359+.5);",
+    "color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
+    "} else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
+    "} else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",
+    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
+    "color = max(color*u_sky[3].w,vec3(0));",
+    "if (u_sky[6].x == 0.) { color = mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308))); }",
+    "fragColor = vec4(color,1);",
     "}",
   ].join("\n");
 
@@ -7626,21 +7663,27 @@
     };
   }
 
-  function sceneWebGLBindSelenaTextures(gl, info, material, textureCache, selenaPlaceholderTexture) {
+  function sceneWebGLBindSelenaTextures(gl: any, info: any, material: any, textureCache: any, selenaPlaceholderTexture: any) {
     var textures = sceneSelenaTextureDescriptors(info && info.layout);
     // Selena descriptors own their texture units. A subsequent PBR draw
     // must rebind its maps even if that material was already uploaded.
     if (textures.length) textureCache._sceneTextureEpoch++;
+    var texLocs = info._selenaTexLocs || (info._selenaTexLocs = Object.create(null));
+    var engineTextures = textureCache && textureCache._gosxSelenaEngineTextures;
     for (var i = 0; i < textures.length; i++) {
       var tex = textures[i] || {};
       var glBinding = tex.gl || {};
-      var loc = gl.getUniformLocation(info.program, glBinding.uniform || tex.name);
+      var texKey = glBinding.uniform || tex.name;
+      var loc = texKey in texLocs ? texLocs[texKey] : (texLocs[texKey] = gl.getUniformLocation(info.program, texKey));
       if (!loc) continue;
       var unit = Math.max(0, Math.floor(sceneNumber(glBinding.unit, i)));
       // Shadow maps bind the slot's depth array, or a lit placeholder array.
       const shadowSlot = sceneSelenaShadowMapSlot(textureCache._gosxSelenaLighting, tex);
       if (shadowSlot !== undefined) { scenePBRBindTexture(gl, unit, shadowSlot ? shadowSlot.depthTexture : scenePBRPlaceholderShadow(gl, textureCache), gl.TEXTURE_2D_ARRAY); gl.uniform1i(loc, unit); continue; }
-      if (sceneDataTextureBind(gl, info, unit, loc, material, tex, selenaPlaceholderTexture)) continue;
+      if (tex.engine === "planarReflection" || tex.engine === "opaqueColor" || tex.engine === "opaqueDepth") {
+        scenePBRBindTexture(gl, unit, (engineTextures && engineTextures[tex.engine]) || selenaPlaceholderTexture, gl.TEXTURE_2D); gl.uniform1i(loc, unit); continue;
+      }
+      if (sceneWebGLBindElioTexture(gl, unit, loc, material, tex, textureCache, selenaPlaceholderTexture) || sceneDataTextureBind(gl, info, unit, loc, material, tex, selenaPlaceholderTexture)) continue;
       const environmentSlot = sceneWebGLSelenaEnvironmentSlot(material, tex);
       if (environmentSlot) {
         const environment = textureCache._gosxSelenaEnvironment;
@@ -7676,6 +7719,17 @@
     return scratch.subarray(0, length);
   }
 
+  function sceneWebGLSafeCreatePBRLobeResources(): any {
+    return typeof sceneWebGLCreatePBRLobeResources === "function"
+      ? sceneWebGLCreatePBRLobeResources()
+      : { atlases: new Map(), bake: null, placeholder: null, programs: new Map() };
+  }
+  function sceneWebGLSafeUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, lobeReady: any): void {
+    if (typeof sceneWebGLUploadPBRLobeUniforms === "function") {
+      sceneWebGLUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
+    }
+  }
+
   function createScenePBRRenderer(gl, canvas) {
     let selectiveBloom = false, lastPostEffects: any[] | null = null;
 
@@ -7696,7 +7750,7 @@
 	    // Skinned PBR program — compiled lazily on first skinned object.
 	    var skinnedProgram = null;
 	    var skinnedProgramFailed = false;
-    var detailResources = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null };
+    var detailResources = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null }, lobeResources = sceneWebGLSafeCreatePBRLobeResources();
     var detailEnabled = true;
     var customProgramCache = new Map(), selenaSurfacePrograms = new Map();
     var selenaProgramCache = new Map();
@@ -7714,8 +7768,8 @@
     var skyResources = { renderer: null }, oceanResources: any = { renderer: null, failed: false }, terrainResources: any = {};
     var transmissionResources = sceneCreateTransmissionWebGL(gl);
     var frameLinear = false;
-    const programPreparation: ScenePBRPreparationHooks = { ensureSelenaProgram, ensureSkinnedProgram, ensureCustomProgram,
-      ensureInstancedProgram, ensurePointsAuthoredGLProgram, ensurePointsProgram, skyResources,
+    const programPreparation: ScenePBRPreparationHooks = { ensureSelenaProgram, ensureSelenaSurface: (m: any, s: any) => sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, m, s),
+      ensureSkinnedProgram, ensureCustomProgram, ensureInstancedProgram, ensurePointsAuthoredGLProgram, ensurePointsProgram, skyResources,
       textureCache: null, placeholder: null, resolveUniform: selenaUniformValue, postProcessor: null };
 
     // Per-frame shadow state, shared between render() and drawPBRObjectList().
@@ -8569,7 +8623,7 @@
     var instancedGeometryCache = {};
 
     // Local texture cache for this renderer instance.
-    const textureCache = Object.assign(new Map(), { _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
+    const textureCache = Object.assign(new Map(), { _gosxPBRLobeAtlasRes: lobeResources, _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
       disposed: false,
       onResourceReady: function() {
         textureCache._sceneTextureEpoch++;
@@ -8581,6 +8635,17 @@
         }
       },
     } });
+    function pbrDetailLobeProgram(mat: any, kind: string, builder: () => any) {
+      const hasLobes = sceneWebGLMaterialHasPBRLobeMaps(mat);
+      if (!hasLobes && !(mat && mat.detail)) return null;
+      if (!hasLobes) return sceneWebGLDetailProgram(gl, detailResources, kind);
+      const prog = sceneWebGLPBRLobeProgram(gl, lobeResources, (mat && mat.detail ? "detail:" : "") + kind, builder);
+      if (prog && mat && mat.detail && !prog._detailUniformsBound) {
+        prog._detailUniformsBound = true;
+        Object.assign(prog.uniforms, { detail: gl.getUniformLocation(prog.program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(prog.program, "u_detailAtlas") });
+      }
+      return prog;
+    }
 
     // Persistent shadow pass state — reuses one GL buffer and one scratch
     // Float32Array across all objects and lights, grown as needed.
@@ -8600,9 +8665,7 @@
 	    // names fall through to the material's values; `time` is resolved first.
 	    var sceneSelenaFrameContext = null;
 
-	    function sceneSelenaFrameContextUpdate(cam, bundle, view) {
-	      sceneSelenaFrameContext = sceneSelenaFrameLighting(textureCache, cam, view, bundle, shadowSlots, shadowLightIndices, null, "gl");
-	    }
+    function sceneSelenaFrameContextUpdate(cam, bundle, view) { sceneWebGLSyncFrameMeta(textureCache, sceneSelenaFrameTime, bundle); sceneSelenaFrameContext = sceneSelenaFrameLighting(textureCache, cam, view, bundle, shadowSlots, shadowLightIndices, null, "gl"); }
     var identityModelMatrix = new Float32Array([
       1, 0, 0, 0,
       0, 1, 0, 0,
@@ -8770,6 +8833,7 @@
         var url = descriptor && typeof descriptor.uri === "string" && descriptor.uri.trim()
           ? descriptor.uri.trim()
           : mat[tm.prop];
+        if (sceneWebGLBindDataTextureSlot(gl, mat, tm, descriptor, url, uniforms, selenaPlaceholderTexture, textureCache)) continue;
         var record = url ? scenePBRLoadTexture(gl, url, textureCache, descriptor, tm.role, tm.colorSpace) : null;
         var loaded = Boolean(record && record.texture && record.loaded);
         if (record && !record.loaded && !record.failed) {
@@ -8781,6 +8845,9 @@
           gl.uniform1i(uniforms[tm.sampler], tm.unit);
         }
       }
+      const lobeReady = { ready: true };
+      sceneWebGLSafeUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
+      if (!lobeReady.ready) uniforms._lastMaterialTexturesReady = false;
       uploadCustomUniforms(gl, uniforms, mat.customUniforms);
     }
 
@@ -9096,7 +9163,7 @@
         postProcessor.resetTemporal();
       }
 
-      renderTarget = sceneReflectWebGLBegin(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, target: renderTarget, width: renderW, height: renderH });
+      sceneWebGLSyncElioGraphs(gl, oceanResources, bundle, cam, textureCache, sceneSelenaFrameTime, false); sceneWebGLInitEngineTextures(textureCache); renderTarget = sceneReflectWebGLBegin(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, target: renderTarget, width: renderW, height: renderH });
       transmissionSettings.screen = transmissionResources.prepare(renderW, renderH, Boolean(renderTarget.hdrSupported), transmissionSettings);
       gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer);
       // Resize viewport to the render target (scaled when postfx caps are active).
@@ -9173,7 +9240,7 @@
       scenePBRUploadEnvironmentMap(gl, uniforms, bundle.environment, textureCache, shadowSlots, shadowLightIndices);
 
       // Upload shadow map uniforms through the shared Scene3D texture-unit allocator.
-      scenePBRUploadShadowUniforms(gl, uniforms, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache);
+      scenePBRUploadShadowUniforms(gl, uniforms, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache); sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear);
 
       // Draw opaque pass.
       applyBlendMode(gl, "opaque");
@@ -9182,6 +9249,7 @@
       } // end if (hasPBRData)
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, { environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix, viewMatrix), height: renderH, textureCache: textureCache, time: sceneSelenaFrameTime, load: scenePBRLoadTexture, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program: program, mount: canvas.parentNode, prepare: (u, m) => { gl.uniformMatrix4fv(u.viewMatrix, false, viewMatrix); gl.uniformMatrix4fv(u.projectionMatrix, false, projMatrix); gl.uniform3f(u.cameraPosition, cam.x, cam.y, cam.z); scenePBRUploadExposure(gl, u, bundle.environment, frameLinear); scenePBRUploadLights(gl, u, bundle.lights, bundle.environment, _frameLightsHash); scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices); scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache); uploadMaterial(gl, u, m, textureCache); } });
       const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list = []) => drawPBRObjectList(gl, list, bundle, materials) }, v, p) });
+      sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLDraw(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
         meta: frameMeta, aspect, linear: frameLinear, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
       // Shared water must be present in the opaque capture sampled by glass.
@@ -9191,7 +9259,7 @@
       gl.useProgram(program); window.__gosx_scene3d_crowd_api?.webgl(gl, { environment: bundle.environment, camera: cam, proj: projMatrix, viewProj: sceneMat4Multiply(projMatrix, viewMatrix), height: renderH, time: bundle.timeSeconds, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program: program, mount: canvas.parentNode, textureCache: textureCache, prepare: (u: any, m: any) => { gl.uniformMatrix4fv(u.viewMatrix, false, viewMatrix); gl.uniformMatrix4fv(u.projectionMatrix, false, projMatrix); gl.uniform3f(u.cameraPosition, cam.x, cam.y, cam.z); scenePBRUploadExposure(gl, u, bundle.environment, frameLinear); scenePBRUploadLights(gl, u, bundle.lights, bundle.environment, _frameLightsHash); scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices); scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache); uploadMaterial(gl, u, m, textureCache); } }); // Environment.Crowds (crowd-glsl.ts)
       if (bundle.environment && bundle.environment.ocean || scenePBRHasComposite(frameMeta)) textureCache._sceneTextureEpoch++;
 
-      if (transmissionSettings.screen) transmissionResources.capture(renderTarget);
+      if (transmissionSettings.screen) { transmissionResources.capture(renderTarget); sceneWebGLSyncEngineTextures(textureCache, null, transmissionResources); }
       sceneTransmissionPublish(canvas.parentNode, hasTransmission ? transmissionSettings.screen ? "screen" : "environment" : "none");
 
       // Draw alpha pass.
@@ -9407,7 +9475,7 @@
     function bindSelenaMeshAttribute(gl, info, name, obj, bundle, offset, count, directVertices) {
       var attr = info && info.attributes && info.attributes[name];
       if (!attr || attr.loc < 0) return;
-      var directKey = name === "position" ? "positions" : name === "normal" ? "normals" : name === "uv" ? "uvs" : "";
+      var directKey = sceneWebGLDirectAttrKey(name);
       var direct = directVertices ? scenePBRDirectAttribute(obj.vertices, directKey, count, attr.size) : null;
       if (bindScenePBRDirectAttribute(obj, directKey, attr.loc, attr.size, direct)) {
         return;
@@ -9427,9 +9495,9 @@
         bindMeshStream(uvBuffer, attr.loc, 2, uvs);
         return;
       }
+      if (sceneWebGLBindTangents(name, bundle, directVertices, function() { bindMeshStream(tangentBuffer, attr.loc, 4, sliceToFloat32(bundle.worldMeshTangents, offset, count, 4, "tangents")); })) return;
       gl.disableVertexAttribArray(attr.loc);
-      if (name === "uv") gl.vertexAttrib2f(attr.loc, 0, 0);
-      else gl.vertexAttrib3f(attr.loc, 0, 0, name === "normal" ? 1 : 0);
+      sceneWebGLSetDefaultSelenaAttr(gl, attr.loc, name);
     }
 
     // Upload the per-draw skin uniforms (u_hasSkin/u_modelMatrix/
@@ -9512,7 +9580,7 @@
       var record = entry && entry.attributes && entry.attributes[key];
       if (!record) return;
       if (record.buffer) {
-        gl.deleteBuffer(record.buffer);
+        sceneWebGLSafeInvalidateVAOBuffer(gl, record.buffer); gl.deleteBuffer(record.buffer);
         pointsEntryBuffers.delete(record.buffer);
       }
       if (entry.retained) {
@@ -9572,7 +9640,7 @@
           retainedMeshBufferStats.liveBytes += data.byteLength;
         }
         gl.bindBuffer(target, record.buffer);
-        gl.bufferData(target, data, retained ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW);
+        gl.bufferData(target, data, retained ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW); sceneWebGLSafeInvalidateVAOBuffer(gl, record.buffer, data.byteLength);
         if (retained) {
           retainedMeshBufferStats.uploadCalls += 1;
           retainedMeshBufferStats.uploadBytes += data.byteLength;
@@ -9580,7 +9648,7 @@
       } else {
         gl.bindBuffer(target, record.buffer);
         if (retained) retainedMeshBufferStats.hits += 1;
-        else if (target === gl.ARRAY_BUFFER) gl.bufferData(target, data, gl.DYNAMIC_DRAW);
+        else if (target === gl.ARRAY_BUFFER) { gl.bufferData(target, data, gl.DYNAMIC_DRAW); sceneWebGLSafeInvalidateVAOBuffer(gl, record.buffer, data.byteLength); }
       }
     }
 
@@ -9861,8 +9929,8 @@
     function drawRigidBatchGeometry(batch) {
       const obj = batch.objects[0];
       const indices = bindScenePBRDirectIndexBuffer(obj);
-      if (indices > 0) gl.drawElementsInstanced(gl.TRIANGLES, indices, gl.UNSIGNED_INT, 0, batch.count);
-      else gl.drawArraysInstanced(gl.TRIANGLES, 0, obj.vertexCount, batch.count);
+      sceneWebGLSafeDrawInstancedBatch(gl, indices, obj.vertexCount, batch.count);
+      // Delegated to webgl-vao-ubo indexed/multi-draw helper when loaded.
     }
 
     function drawRigidShadowBatch(obj, lightMatrix) {
@@ -9909,7 +9977,7 @@
       let complete = true, bound = false;
       for (let i = 0; i < meshes.length; i++) {
         const mesh = meshes[i];
-        if (!mesh || !mesh.castShadow || mesh.viewCulled || !mesh.transforms || rigidShadowProgramFailed) continue;
+        if (!mesh || !mesh.castShadow || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) || !mesh.transforms || rigidShadowProgramFailed) continue;
         let instanceCount = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0));
         if (instanceCount <= 0) continue;
         const geom = getInstancedGeometry(mesh);
@@ -9944,9 +10012,9 @@
 
     function drawRigidPBRBatch(batch, bundle, mat, uploadFrameUniforms, frameRequest) {
       if (batch.motion) prepareCrowdMotionShaders();
-      const ip = mat && mat.detail
-        ? sceneWebGLDetailProgram(gl, detailResources, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced")
-        : batch.motion ? crowdMotionProgram : batch.atlas ? crowdProgram : ensureInstancedProgram();
+      const ip = pbrDetailLobeProgram(mat, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced", function() {
+        return batch.motion ? createScenePBRCrowdMotionProgram(gl, Boolean(mat && mat.detail), true) : createScenePBRInstancedProgram(gl, Boolean(batch.atlas), Boolean(mat && mat.detail), true);
+      }) || (batch.motion ? crowdMotionProgram : batch.atlas ? crowdProgram : ensureInstancedProgram());
       if (!scenePBRPassReady(gl, ip) || !batch.motion && ip.attributes.instanceMatrix < 0) return false;
       const obj = batch.objects[0];
       gl.useProgram(ip.program);
@@ -10004,6 +10072,17 @@
         bindScenePBRDirectAttribute(obj, "custom:" + custom[i], custom[i + 1], custom[i + 2], entry.data);
       }
       return true;
+    }
+
+    function selectDetailLobeProgram(mat: any, isSkinned: any) {
+      return pbrDetailLobeProgram(mat, isSkinned ? "skinned" : "base", function() {
+        return isSkinned
+          ? createScenePBRSkinnedProgram(gl, false, {
+              vertex: function(v: any) { return v; },
+              fragment: function(f: any) { return sceneWebGLPBRLobeFragment(mat.detail ? sceneWebGLDetailFragment(f, true) : f, true); },
+            })
+          : createScenePBRProgram(gl, Boolean(mat.detail), null, true);
+      });
     }
 
     function drawPBRObjectList(gl, objectList, bundle, materials, frameRequest = null) {
@@ -10087,6 +10166,7 @@
           bindSelenaMeshAttribute(gl, selenaProgram, "position", obj, bundle, selenaOffset, selenaCount, selenaDirectVertices);
           bindSelenaMeshAttribute(gl, selenaProgram, "normal", obj, bundle, selenaOffset, selenaCount, selenaDirectVertices);
           bindSelenaMeshAttribute(gl, selenaProgram, "uv", obj, bundle, selenaOffset, selenaCount, selenaDirectVertices);
+          bindSelenaMeshAttribute(gl, selenaProgram, "tangent", obj, bundle, selenaOffset, selenaCount, selenaDirectVertices);
           if (selenaProgram.skinned && obj.skin) {
             bindSelenaSkinAttributes(gl, selenaProgram, obj);
           }
@@ -10101,14 +10181,7 @@
             continue;
           }
           const selenaIndexCount = bindScenePBRDirectIndexBuffer(selenaDirectVertices ? obj : null);
-          var selenaReflected = sceneWebGLObjectReflected(obj, selenaDirectVertices);
-          sceneWebGLBeginReflectedFrontFace(gl, selenaReflected);
-          if (selenaIndexCount > 0) {
-            gl.drawElements(gl.TRIANGLES, selenaIndexCount, gl.UNSIGNED_INT, 0);
-          } else {
-            gl.drawArrays(gl.TRIANGLES, 0, selenaCount);
-          }
-          sceneWebGLEndReflectedFrontFace(gl, selenaReflected);
+          sceneWebGLDrawSelenaTriangles(gl, mat, sceneWebGLObjectReflected(obj, selenaDirectVertices), selenaIndexCount, selenaCount);
           webglRenderTruthStats.meshDrawn += 1;
           if (frameRequest) frameRequest.record(obj.id);
 
@@ -10139,8 +10212,8 @@
             uploadFrameUniformsForProgram(currentUniforms);
             lastMaterialIndex = -1;
           }
-        } else if (mat && mat.detail) {
-          var dp = sceneWebGLDetailProgram(gl, detailResources, isSkinned ? "skinned" : "base");
+        } else if (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) {
+          var dp = selectDetailLobeProgram(mat, isSkinned);
           if (!dp || !scenePBRProgramReady(gl, dp.program)) continue;
           if (currentProgram !== dp.program) {
             gl.useProgram(dp.program); currentProgram = dp.program;
@@ -10170,7 +10243,7 @@
 
         // Upload material uniforms only when the material changes.
         if (matIndex !== lastMaterialIndex) {
-          uploadMaterial(gl, currentUniforms, mat, textureCache);
+          uploadMaterial(gl, currentUniforms, mat, textureCache); sceneWebGLSafeSyncMaterialUBO(gl, currentProgram, mat, matIndex, textureCache);
           lastMaterialIndex = matIndex;
         }
 
@@ -10347,45 +10420,30 @@
       return null;
     }
 
-    function ensurePointsAuthoredGLProgram(entry, layerID) {
+    function ensurePointsAuthoredGLProgram(entry: any, layerID: any) {
       var vertSrc = typeof entry.customVertex === "string" ? entry.customVertex.trim() : "";
       var fragSrc = typeof entry.customFragment === "string" ? entry.customFragment.trim() : "";
-      if (!vertSrc || !fragSrc) return null;
-      var cached = pointsAuthoredGLPrograms.get(layerID);
+      if (!vertSrc || !fragSrc) return null; var cacheKey = layerID + "\x00" + vertSrc + "\x00" + fragSrc, cached = pointsAuthoredGLPrograms.get(cacheKey);
       if (cached) return cached.failed ? null : scenePBRUsableProgramInfo(cached);
       var vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, sceneWebGLNormalizeCustomShaderSource(vertSrc));
-      if (!vs) return failPointsAuthoredGLProgram(layerID, "vertex shader");
+      if (!vs) return failPointsAuthoredGLProgram(cacheKey, "vertex shader");
       var fs = scenePBRCompileShader(gl, gl.FRAGMENT_SHADER, sceneWebGLNormalizeCustomShaderSource(fragSrc));
-      if (!fs) {
-        gl.deleteShader(vs);
-        return failPointsAuthoredGLProgram(layerID, "fragment shader");
-      }
+      if (!fs) { gl.deleteShader(vs); return failPointsAuthoredGLProgram(cacheKey, "fragment shader"); }
       var prog = scenePBRLinkProgram(gl, vs, fs, "Points authored '" + layerID + "'");
-      if (!prog) return failPointsAuthoredGLProgram(layerID, "program link");
-      // Cache attribute and uniform locations — same contract as builtin.
-      var deferred = scenePBRDeferredProgramInfo(gl, prog, function() {
-        return scenePointsProgramInfo(gl, prog, vs, fs);
-      }, { vertexShader: vs, fragmentShader: fs });
-      pointsAuthoredGLPrograms.set(layerID, deferred);
+      if (!prog) return failPointsAuthoredGLProgram(cacheKey, "program link");
+      var deferred = scenePBRDeferredProgramInfo(gl, prog, () => scenePointsProgramInfo(gl, prog, vs, fs), { vertexShader: vs, fragmentShader: fs });
+      pointsAuthoredGLPrograms.set(cacheKey, deferred);
       return deferred;
     }
 
     // applyPointsAuthoredCustomUniforms: uploads entry.customUniforms to the
     // authored program. Uses the shaderLayout fields to determine byte count;
-    // simple name → value binding via getUniformLocation.
-    //
-    // `time` is a reserved auto-uniform, exactly as in the WGSL/selena packer
-    // (sceneSelenaUniformData): it always resolves from the per-frame clock,
-    // never from the authored value. The wire ships `time: 0` as a
-    // declaration placeholder; uploading it verbatim froze every shader-clock
-    // effect (twinkle, depth wrap, impulses) on WebGL while the same material
-    // animated on WebGPU — the content-route starfields were the canonical
-    // casualty.
+    // caches uniform locations on the program info object.
     function applyPointsAuthoredCustomUniforms(prog, uniforms, frameTimeSeconds) {
       if (uniforms && typeof uniforms === "object") {
         for (const name of Object.keys(uniforms)) {
           if (name === "time") continue;
-          const value = uniforms[name], loc = gl.getUniformLocation(prog.program, name);
+          const value = uniforms[name], loc = sceneWebGLCachedUniformLocation(gl, prog, name);
           if (loc == null) continue;
           if (typeof value === "number") sceneSelenaUploadUniform(gl, loc, "float", value);
           else if (Array.isArray(value) || (value && value.buffer instanceof ArrayBuffer)) {
@@ -10401,7 +10459,7 @@
         }
       }
       // Reserved clock values override authored placeholders on every draw.
-      const timeLoc = gl.getUniformLocation(prog.program, "time");
+      const timeLoc = sceneWebGLCachedUniformLocation(gl, prog, "time");
       if (timeLoc != null && typeof frameTimeSeconds === "number") gl.uniform1f(timeLoc, frameTimeSeconds);
     }
 
@@ -10841,7 +10899,7 @@
         if (scenePBRObjectRenderPass(mesh, mat) !== renderPass) continue;
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
-        ip = surfaceIP || (mat && mat.detail ? sceneWebGLDetailProgram(gl, detailResources, "instanced") : ensureInstancedProgram());
+        ip = surfaceIP || selectInstancedDetailLobeProgram(mat);
         if (!ip) continue;
         gl.useProgram(ip.program); uploadInstancedFrame(ip);
         gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
@@ -10955,11 +11013,15 @@
       gl.useProgram(program);
       if (renderPass === "additive") retireInstancedStreams();
     }
+    function selectInstancedDetailLobeProgram(mat: any) {
+      return (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) ? scenePBRUsableProgramInfo(pbrDetailLobeProgram(mat, "instanced", function() { return createScenePBRInstancedProgram(gl, false, Boolean(mat.detail), true); })) : ensureInstancedProgram();
+    }
 
     function dispose() {
       sceneWebGLDisposeDetail(gl, detailResources);
+      sceneWebGLDisposePBRLobeResources(gl, lobeResources);
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
-      if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources);
+      if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
       transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl);
       softParticles.dispose(); exposureGL.dispose();
@@ -10995,7 +11057,7 @@
       }
       pointsEntryBuffers.clear();
       instancedStreamRecords.clear();
-      rigidBatchRecords.clear();
+      rigidBatchRecords.clear(); sceneWebGLSafeDisposeTurbo(gl);
       disposeCrowdResources();
       sceneDisposeJointPalette(gl); window.__gosx_scene3d_asset_ext.uv1.dispose?.(gl);
       meshColorVisibility.clear();
@@ -11181,7 +11243,7 @@
       drawnPostEffects: function() { return lastPostEffects; },
       renderSurfaces: renderSurfaces,
       dispose: function() { frameTimer.dispose(); dispose(); },
-      diagnostics: diagnostics, iblStatus: function() { return uniforms._gosxIBLDiagnostics || null; }, shaderPrograms: function() { const q = scenePBRCompileContext(gl); return { total: q.total, pending: q.pending.size, failed: q.failed }; },
+      textureReadiness: function() { var pending = 0, failed = 0; textureCache.forEach(function(record: any) { if (record && typeof record === "object") { if (record.failed) failed++; else if (record.loaded === false) pending++; } }); return { pending: pending, failed: failed }; }, diagnostics: diagnostics, iblStatus: function() { return uniforms._gosxIBLDiagnostics || null; }, shaderPrograms: function() { const q = scenePBRCompileContext(gl); return { total: q.total, pending: q.pending.size, failed: q.failed }; },
       type: "webgl-pbr",
       textureVariantContext: textureVariantContext,
     };
@@ -11345,4 +11407,38 @@
     if (name === "time") return time;
     if (name === "cameraProximity") return proximity;
     return undefined;
+  }
+  function sceneWebGLSyncFrameMeta(tc, t, b) { tc.time = t; tc.exposure = sceneNumber(b && b.environment && b.environment.exposure, 1); }
+  function sceneWebGLInitEngineTextures(tc) { if (tc) tc._gosxSelenaEngineTextures = { planarReflection: null, opaqueColor: null, opaqueDepth: null }; }
+  function sceneWebGLSyncEngineTextures(tc, ref, tr) { var e = tc && tc._gosxSelenaEngineTextures; if (!e) return; if (ref) Object.assign(e, { planarReflection: ref.planar || null, opaqueColor: ref.color || null, opaqueDepth: ref.depth || null }); var tt = tr && tr.texture && tr.texture(); if (tt) e.opaqueColor = tt; }
+  function sceneWebGLBindDataTextureSlot(gl, mat, tm, desc, url, uniforms, ph, tc) { if (!url || typeof url !== "string") return false; if (url.indexOf("gosx:data:") === 0) { gl.uniform1i(uniforms[tm.has], typeof sceneDataTextureBind === "function" && sceneDataTextureBind(gl, null, tm.unit, uniforms[tm.sampler], mat, Object.assign({ name: tm.descriptor }, desc), ph) ? 1 : 0); return true; } return sceneWebGLBindElioUrl(gl, tm.unit, uniforms[tm.sampler], uniforms[tm.has], url, tc, ph); }
+  function sceneWebGLDirectAttrKey(n) { return n === "position" ? "positions" : n === "normal" ? "normals" : n === "uv" ? "uvs" : n === "tangent" ? "tangents" : ""; }
+  function sceneWebGLBindTangents(n, b, dv, run) { if (n !== "tangent" || !b.worldMeshTangents || dv) return false; run(); return true; }
+  function sceneWebGLSetDefaultSelenaAttr(gl, loc, n) { if (n === "uv") gl.vertexAttrib2f(loc, 0, 0); else if (n === "tangent") gl.vertexAttrib4f(loc, 1, 0, 0, 1); else gl.vertexAttrib3f(loc, 0, 0, n === "normal" ? 1 : 0); }
+  function sceneWebGLDrawSelenaTriangles(gl, mat, ref, idx, cnt) { var rc = Boolean(mat && mat.doubleSided && gl.isEnabled(gl.CULL_FACE)); if (rc) gl.disable(gl.CULL_FACE); sceneWebGLBeginReflectedFrontFace(gl, ref); if (idx > 0) gl.drawElements(gl.TRIANGLES, idx, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, cnt); sceneWebGLEndReflectedFrontFace(gl, ref); if (rc) gl.enable(gl.CULL_FACE); }
+  function sceneWebGLCachedUniformLocation(gl, p, n) { var l = p._customUniformLocs || (p._customUniformLocs = Object.create(null)); return n in l ? l[n] : (l[n] = gl.getUniformLocation(p.program, n)); }
+  function sceneWebGLSyncElioGraphs(gl, owner, bundle, cam, tc, time, disposeOnly) { var bag = tc ? (tc._gosxElioExports = Object.create(null)) : null, api = window.__gosx_elio_graph; if (disposeOnly || !api?.syncSceneGraphs) { if (owner) owner._gosxElioLastTime = null; api?.syncSceneGraphs?.(owner, null, "webgl2", null, null, true); return; } var prev = owner && owner._gosxElioLastTime, clock = typeof prev === "number" ? Math.max(0, time - prev) : 0, dt = Math.min(0.25, clock); if (owner) owner._gosxElioLastTime = time; var nodePose = function(id: any) { var reg = window.__gosx_scene3d_node_poses; return reg && reg[id] ? reg[id] : null; }; if (bag) Object.assign(bag, api.syncSceneGraphs(owner, bundle?.computeGraphs, "webgl2", { gl: gl, caps: typeof sceneWaterGLFloatCaps !== "undefined" ? sceneWaterGLFloatCaps : null, textureCache: tc, nodePose: nodePose }, { time: time, dt: dt, accumulateDt: clock, cameraX: cam ? Number(cam.x) || 0 : 0, cameraY: cam ? Number(cam.y) || 0 : 0, cameraZ: cam ? Number(cam.z) || 0 : 0, nodePose: nodePose }) || {}, owner?.fft?.exports?.() ? { ocean: owner.fft.exports() } : {}); }
+  function sceneWebGLBindElioUrl(gl, unit, samplerLoc, hasLoc, url, tc, ph) { var trimmed = typeof url === "string" ? url.trim() : "", parts = trimmed.startsWith("gosx:elio:") ? trimmed.slice(10).split(":") : trimmed.startsWith("elio:") ? trimmed.slice(5).split(":") : null; if (!parts || parts.length < 2) return false; var exp = tc?._gosxElioExports?.[parts[0]]?.[parts.slice(1).join(":")]; if (hasLoc != null) gl.uniform1i(hasLoc, exp && exp.tex ? 1 : 0); scenePBRBindTexture(gl, unit, (exp && exp.tex) || ph, gl.TEXTURE_2D); if (samplerLoc != null) gl.uniform1i(samplerLoc, unit); return true; }
+  function sceneWebGLBindElioTexture(gl, unit, loc, mat, tex, tc, ph) { var n = tex && tex.name, val = typeof sceneSelenaMaterialValue === "function" ? sceneSelenaMaterialValue(mat, n) : (mat?.customUniforms?.[n] ?? mat?.[n]), raw = typeof val === "string" ? val : val && (val.resource || val.ref || val.sceneResource); return sceneWebGLBindElioUrl(gl, unit, loc, null, raw, tc, ph); }
+  function sceneWebGLSafeInvalidateVAOBuffer(gl: WebGL2RenderingContext, buffer: WebGLBuffer | null, byteLength?: number): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLInvalidateContextVAOBuffer === "function") sceneWebGLInvalidateContextVAOBuffer(gl, buffer, byteLength);
+  }
+  function sceneWebGLSafeSyncFrameUBO(gl: WebGL2RenderingContext, program: WebGLProgram, view: Float32Array, proj: Float32Array, cam: any, bundle: any, linear: boolean): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLSyncFrameUBO === "function") sceneWebGLSyncFrameUBO(gl, program, view, proj, cam, bundle, linear);
+  }
+  function sceneWebGLSafeSyncMaterialUBO(gl: WebGL2RenderingContext, program: WebGLProgram, mat: any, matIndex: number, textureCache: any): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLSyncMaterialUBO === "function") sceneWebGLSyncMaterialUBO(gl, program, mat, matIndex, textureCache);
+  }
+  function sceneWebGLSafeDrawInstancedBatch(gl: WebGL2RenderingContext, indexCount: number, vertexCount: number, instanceCount: number): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLDrawInstancedBatch === "function") { sceneWebGLDrawInstancedBatch(gl, indexCount, vertexCount, instanceCount); return; }
+    if (indexCount > 0) gl.drawElementsInstanced(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0, instanceCount);
+    else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
+  }
+  function sceneWebGLSafeDisposeTurbo(gl: WebGL2RenderingContext): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLDisposeTurboState === "function") sceneWebGLDisposeTurboState(gl);
   }

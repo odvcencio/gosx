@@ -83,20 +83,27 @@ func (fn MagicLinkResolverFunc) ResolveMagicLink(ctx context.Context, email stri
 	return fn(ctx, email)
 }
 
-// MemoryMagicLinkStore keeps tokens in memory.
+const defaultMagicLinkStoreCapacity = 10000
+
+// MemoryMagicLinkStore keeps tokens in memory with bounded capacity.
 type MemoryMagicLinkStore struct {
-	mu     sync.Mutex
-	tokens map[string]MagicLinkToken
+	mu        sync.Mutex
+	tokens    map[string]MagicLinkToken
+	maxTokens int
+	now       func() time.Time
 }
 
 // NewMemoryMagicLinkStore creates an in-memory magic-link token store.
 func NewMemoryMagicLinkStore() *MemoryMagicLinkStore {
 	return &MemoryMagicLinkStore{
-		tokens: make(map[string]MagicLinkToken),
+		tokens:    make(map[string]MagicLinkToken),
+		maxTokens: defaultMagicLinkStoreCapacity,
+		now:       time.Now,
 	}
 }
 
-// Save stores or replaces a token.
+// Save stores or replaces a token, evicting expired or oldest-expiring tokens
+// when the store reaches capacity.
 func (s *MemoryMagicLinkStore) Save(token MagicLinkToken) error {
 	if s == nil {
 		return fmt.Errorf("magic link store is nil")
@@ -105,6 +112,40 @@ func (s *MemoryMagicLinkStore) Save(token MagicLinkToken) error {
 	defer s.mu.Unlock()
 	if s.tokens == nil {
 		s.tokens = make(map[string]MagicLinkToken)
+	}
+	if _, exists := s.tokens[token.Token]; !exists {
+		limit := s.maxTokens
+		if limit <= 0 {
+			limit = defaultMagicLinkStoreCapacity
+		}
+		if len(s.tokens) >= limit {
+			nowFn := s.now
+			if nowFn == nil {
+				nowFn = time.Now
+			}
+			now := nowFn()
+			for k, entry := range s.tokens {
+				if !entry.ExpiresAt.IsZero() && now.After(entry.ExpiresAt) {
+					delete(s.tokens, k)
+				}
+			}
+		}
+		for len(s.tokens) >= limit {
+			var victimKey string
+			var victimExp time.Time
+			first := true
+			for k, entry := range s.tokens {
+				if first || entry.ExpiresAt.Before(victimExp) {
+					victimKey = k
+					victimExp = entry.ExpiresAt
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(s.tokens, victimKey)
+		}
 	}
 	s.tokens[token.Token] = token
 	return nil
@@ -293,6 +334,9 @@ func (m *MagicLinks) Send(r *http.Request, email string, next string) (MagicLink
 		return MagicLinkDelivery{}, err
 	}
 	if err := m.sender.SendMagicLink(r.Context(), delivery); err != nil {
+		if m.store != nil {
+			_, _ = m.store.Consume(delivery.Token, m.now())
+		}
 		return MagicLinkDelivery{}, err
 	}
 	return delivery, nil

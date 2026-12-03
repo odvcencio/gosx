@@ -271,3 +271,26 @@ func TestScopeIDResistsCollisions(t *testing.T) {
 		seen[id] = name
 	}
 }
+
+func TestScopeCSSHandlesUnclosedGlobalAndCommentBrackets(t *testing.T) {
+	for _, input := range []string{
+		`:global( { color: red; }`,
+		`:global(.foo { color: red; }`,
+		`.wrap :global(.unclosed, .other { color: blue; }`,
+	} {
+		// Must not panic on unclosed brackets.
+		out := ScopeCSS(input, "s123")
+		if out == "" {
+			t.Fatalf("empty output for %q", input)
+		}
+	}
+
+	commented := `:global(.foo /* ) */ .bar) { display: block; }`
+	scoped := ScopeCSS(commented, "s123")
+	if !strings.Contains(scoped, `.foo /* ) */ .bar`) {
+		t.Fatalf("comment closing paren broke :global(...) unwrap: %q", scoped)
+	}
+	if strings.Contains(scoped, `[data-gosx-s="s123"]`) {
+		t.Fatalf("valid :global(...) with comment must stay global: %q", scoped)
+	}
+}

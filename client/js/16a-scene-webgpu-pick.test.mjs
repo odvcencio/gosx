@@ -22,8 +22,10 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import rendererSourceSet from "./scene3d-renderer-source-set.js";
+import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 
 const { readSceneRendererBackendSrc } = rendererSourceSet;
+const webgpuScript = ts.transpileModule(readSceneRendererBackendSrc("webgpu"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
@@ -289,7 +291,7 @@ function createContext() {
   vm.runInContext(prelude, context, { filename: "prelude.js" });
   vm.runInContext(readSource("11-scene-math.ts"), context, { filename: "11-scene-math.ts" });
   vm.runInContext(readSource("17-scene-input.ts"), context, { filename: "17-scene-input.ts" });
-  vm.runInContext(readSceneRendererBackendSrc("webgpu"), context, { filename: "webgpu.ts" });
+  vm.runInContext(webgpuScript, context, { filename: "webgpu.ts" });
   return { context, sandbox };
 }
 

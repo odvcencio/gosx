@@ -5,7 +5,7 @@ go 1.26
 require (
 	github.com/evanw/esbuild v0.28.1
 	github.com/gorilla/websocket v1.5.3
-	github.com/odvcencio/gotreesitter v0.56.0
+	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/rivo/uniseg v0.4.7
 	golang.org/x/image v0.38.0
 	golang.org/x/net v0.52.0
@@ -30,7 +30,7 @@ require (
 require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/stretchr/testify v1.11.1 // indirect
-	golang.org/x/mod v0.33.0 // indirect
+	golang.org/x/mod v0.33.0
 	golang.org/x/sync v0.20.0 // indirect
 	m31labs.dev/prism v0.1.3 // indirect
 )

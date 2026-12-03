@@ -36,7 +36,7 @@ async function materialHarness(selena = false, count = 50, renderBundles = true,
   return { ...harness, api, state, bundle, render };
 }
 
-const materialWrites = h => h.fake.state.writeBufferCalls.filter(call => call.buffer.size === 288).length;
+const materialWrites = h => h.fake.state.writeBufferCalls.filter(call => call.buffer.size === 336).length;
 
 for (const selena of [false, true]) test(`persistent ${selena ? "Selena" : "named"} materials plateau after frame 2`, async t => {
   const h = await materialHarness(selena);
@@ -71,7 +71,7 @@ test("replacing a retained resource owner reuses the shared material uniform", a
   for (let i = 0; i < 3; i++) await h.render();
   const b = h.bundle();
   const materialBuffer = h.fake.state.bindGroups.flatMap(g => g.desc.entries || [])
-    .map(e => e.resource && e.resource.buffer).find(b => b && b.size === 288);
+    .map(e => e.resource && e.resource.buffer).find(b => b && b.size === 336);
   assert.ok(materialBuffer);
   const bufferCount = h.fake.state.buffers.length;
   const materialUploadCount = materialWrites(h);
@@ -126,9 +126,9 @@ for (const mode of ["shadow casters", "shared vertices"]) test(`patched named ${
     };
     return buffer;
   };
-  for (const buffer of h.fake.state.buffers) if (buffer.size === 288) observe(buffer);
+  for (const buffer of h.fake.state.buffers) if (buffer.size === 336) observe(buffer);
   const create = h.fake.device.createBuffer.bind(h.fake.device);
-  h.fake.device.createBuffer = desc => { const b = create(desc); return b.size === 288 ? observe(b) : b; };
+  h.fake.device.createBuffer = desc => { const b = create(desc); return b.size === 336 ? observe(b) : b; };
   for (let i = 0; i < 20; i++) {
     h.api.applySceneCommands(h.state, [{ kind: 2, objectId: "box-0", data: { x: -4 + i * 0.01 } }]);
     beforeSubmit = h.fake.state.submitCount;
@@ -166,7 +166,7 @@ test("a named PBR field edit refreshes both objects sharing that material", asyn
   const start = h.fake.state.writeBufferCalls.length;
   h.state.materials[0].roughness = 0.75;
   await h.render();
-  const writes = h.fake.state.writeBufferCalls.slice(start).filter(w => w.buffer.size === 288);
+  const writes = h.fake.state.writeBufferCalls.slice(start).filter(w => w.buffer.size === 336);
   assert.ok(writes.length >= 1);
   for (const write of writes) assert.equal(new Float32Array(write.data.buffer)[3], 0.75);
   const bindings = h.fake.state.renderPasses.at(-1).bindGroups.filter(binding => binding.slot === 1);
@@ -267,7 +267,7 @@ test("material revisions refresh packed fields once and retire the replaced bloc
   const b = h.bundle(); b.materials[0].revision = 1; b.materials[0].roughness = 0.625;
   const materialUploadCount = materialWrites(h);
   await h.render(b);
-  const updated = h.fake.state.writeBufferCalls.filter(c => c.data?.byteLength === 288).at(-1);
+  const updated = h.fake.state.writeBufferCalls.filter(c => c.data?.byteLength === 336).at(-1);
   assert.equal(updated.data[3], 0.625);
   assert.equal(old.destroyed, true);
   assert.equal(materialWrites(h), materialUploadCount + 1, "material revision uploads once");
@@ -283,7 +283,7 @@ for (const [fresh, bundles] of [[true, false], [false, false], [true, true]]) te
   const b = h.bundle();
   for (let i = 0; i < 4; i++) await h.render(b);
   const group = h.fake.state.bindGroups.findLast(g =>
-    g.desc.entries.some(e => e.binding === 0 && e.resource.buffer?.size === 288) &&
+    g.desc.entries.some(e => e.binding === 0 && e.resource.buffer?.size === 336) &&
     g.desc.entries.some(e => e.binding === 19));
   const arena = group.desc.entries.find(e => e.binding === 19).resource.buffer;
   const writes = () => h.fake.state.writeBufferCalls.filter(c => c.buffer === arena);

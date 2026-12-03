@@ -50,6 +50,17 @@ function between(source, start, end) {
   return source.slice(a, b);
 }
 
+test("WebGPU diagnostics count unsupported custom hooks and accept Selena surfaces", () => {
+  const c = rendererContext("webgpu");
+  const surface = surfaceMaterial();
+  const unsupported = { ...surface, shaderBackend: "custom" };
+  const read = (material) => c.webGPUCustomMaterialStats([material]);
+  for (const key of ["customMaterialFallbacks", "customWGSLFallbacks", "customUniformFallbacks"]) {
+    assert.equal(read(surface)[key], 0, key);
+    assert.equal(read(unsupported)[key], 1, key);
+  }
+});
+
 test("WebGPU splices the surface hook into the standard PBR fragment", (t) => {
   const c = rendererContext("webgpu");
   const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
@@ -224,13 +235,15 @@ test("WebGL picks the surface program, waits for it, and uploads prefixed params
   c.sceneWebGLUploadSelenaSurface(upload, { uniforms: {} }, material, () => { throw new Error("a non-surface program uploads nothing"); });
 });
 
-test("WebGPU packs surface params once per frame into one @group(2) buffer", () => {
+test("WebGPU retains one @group(2) buffer and uploads changed surface parameters", () => {
   const c = rendererContext("webgpu");
   c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
   const writes = [];
   const device = {
-    queue: { writeBuffer: (buffer, offset, data) => writes.push([buffer, offset, Array.from(data)]) },
+    queue: { writeBuffer(buffer, offset, data, start = 0, size = data.length) {
+      writes.push([buffer, offset, Array.from(data.subarray(start, start + size))]);
+    } },
     createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
     createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
     createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
@@ -253,8 +266,13 @@ test("WebGPU packs surface params once per frame into one @group(2) buffer", () 
   assert.deepEqual(data.slice(fields.tint, fields.tint + 3).map((v) => Math.round(v * 100) / 100), [0.9, 0.85, 0.8]);
   c.sceneWebGPUSelenaSurfaceFrame(resources);
   c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame);
-  assert.equal(writes.length, 2);
+  assert.equal(writes.length, 1, "unchanged parameters stay on the GPU");
   const buffer = writes[0][0];
+  material.customUniforms.roughness = 0.25;
+  c.sceneWebGPUSelenaSurfaceFrame(resources);
+  assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], [buffer, fields.roughness * 4, [0.25]]);
   c.sceneWebGPUDisposeSelenaSurfaces(resources);
   assert.equal(buffer.destroyed, true);
 });

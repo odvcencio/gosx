@@ -44,6 +44,7 @@ var accessorSafeExtensions = map[string]bool{
 	"KHR_mesh_quantization":           true,
 	"KHR_materials_variants":          true,
 	"KHR_texture_basisu":              true,
+	"GOSX_texture_variants":           true,
 	// EXT_mesh_gpu_instancing names accessors, never a buffer view of its own,
 	// and the writer keeps the view of every accessor.
 	"EXT_mesh_gpu_instancing": true,

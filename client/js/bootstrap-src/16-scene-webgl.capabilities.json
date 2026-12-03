@@ -1,6 +1,8 @@
 {
   "skinning": true,
   "ibl": true,
+  "environment-probes": false,
+  "clustered-lighting": false,
   "environment-map": true,
   "gpu-picking": true,
   "line-dashed": false,
@@ -16,5 +18,8 @@
   "sky-gradient": true,
   "sky-physical": true,
   "ocean": true,
-  "transmission": true
+  "transmission": true,
+  "many-lights": false,
+  "temporal-upscale": false,
+  "mip-streaming": false
 }

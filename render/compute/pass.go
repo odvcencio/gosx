@@ -35,6 +35,10 @@ type PassContext struct {
 	Encoder gpu.CommandEncoder
 	Frame   uint64
 	Publish func(GPUResource)
+	// Resolve looks up a bus resource published earlier in the same frame so
+	// chained external passes (or post-scene compute) can consume upstream
+	// buffers and textures by name.
+	Resolve func(name string) (GPUResource, bool)
 }
 
 // ExternalComputePass is a render-coupled compute pass contributed from outside

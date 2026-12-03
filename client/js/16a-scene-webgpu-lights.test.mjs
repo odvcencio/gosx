@@ -25,6 +25,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import rendererSourceSet from "./scene3d-renderer-source-set.js";
+import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 
 const { readSceneRendererBackendSrc } = rendererSourceSet;
 
@@ -36,6 +37,7 @@ function readSource(name) {
 }
 
 const webgpuSource = readSceneRendererBackendSrc("webgpu");
+const webgpuScript = ts.transpileModule(webgpuSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const webglSource = readSceneRendererBackendSrc("webgl");
 
 // --- Bundle-shaped VM context ----------------------------------------------
@@ -95,7 +97,7 @@ function createContext() {
   vm.runInContext(prelude, context, { filename: "prelude.js" });
   vm.runInContext(readSource("11-scene-math.ts"), context, { filename: "11-scene-math.ts" });
   vm.runInContext(readSource("17-scene-input.ts"), context, { filename: "17-scene-input.ts" });
-  vm.runInContext(webgpuSource, context, { filename: "16a-scene-webgpu.js" });
+  vm.runInContext(webgpuScript, context, { filename: "16a-scene-webgpu.js" });
   return { context, sandbox };
 }
 
@@ -402,12 +404,13 @@ test("the light capacity grows by doubling and stops at the hard cap", () => {
   assert.equal(capacityFor(5000), scene.SCENE_WEBGPU_LIGHT_CAPACITY_MAX);
 });
 
-test("the shader bounds the light loop with arrayLength, not a fixed cap", () => {
+test("the forward shader bounds the light loop by the authored count and storage capacity", () => {
   assert.match(
     webgpuSource,
-    /let lightCount = min\(frame\.lightCount, arrayLength\(&lights\)\);/,
+    /if \(frame\.clusteredLighting == 0u\) \{ return vec2u\(0u, min\(frame\.lightCount, arrayLength\(&lights\)\)\); \}/,
     "the loop must bound itself against the storage buffer the frame sized",
   );
+  assert.match(webgpuSource, /ordinal < span\.y; ordinal\+\+/);
   assert.ok(
     !/MAX_LIGHTS/.test(webgpuSource),
     "no compile-time light cap may remain in the WGSL",
@@ -422,7 +425,7 @@ test("uploadLights grows the storage buffer before it writes", () => {
   const body = webgpuSource.slice(start, end);
   const grow = body.indexOf("ensureLightCapacity(uniformState, gpuRes, device, sceneWebGPULightCapacityFor(lightArray.length))");
   const pack = body.indexOf("sceneWebGPUPackLights(");
-  const write = body.indexOf("writeBuffer(\n        gpuRes.lightStorageBuffer");
+  const write = body.indexOf("wgpuWriteChangedFloats(device, gpuRes.lightStorageBuffer");
   assert.ok(grow !== -1, "uploadLights must resize before it counts");
   assert.ok(pack > grow, "packing must follow the resize");
   assert.ok(write > pack, "the upload must follow the packing");
@@ -605,6 +608,25 @@ test("uploadLights uploads exactly the used prefix of the light buffer", () => {
   assert.equal((upload.size * 4) % 4, 0);
 });
 
+test("uploadLights retains uploaded records and writes the changed words", () => {
+  const { harness, writes, scene } = loadUploadLights();
+  const lights = [{ kind: "point", x: 1 }, { kind: "point", x: 2 }];
+  harness.uploadLights(lights);
+  writes.length = 0;
+  harness.uploadLights(lights.map((light) => ({ ...light })));
+  harness.uploadLights(lights.slice(0, 1));
+  harness.uploadLights(lights);
+  assert.deepEqual(writes.map((write) => [write.label, ...write.words]), [
+    ["gosx-frame", 2], ["gosx-frame", 1], ["gosx-frame", 2],
+  ]);
+  writes.length = 0;
+  lights[1].x = 3;
+  harness.uploadLights(lights);
+  const upload = writes.find((write) => write.label === "gosx-lights");
+  const word = scene.SCENE_WEBGPU_LIGHT_FLOATS;
+  assert.deepEqual([upload.bufferOffset, upload.dataOffset, upload.size, upload.floats[word]], [word * 4, word, 1, 3]);
+});
+
 test("uploadLights skips the storage write when a scene has no lights", () => {
   const { harness, writes } = loadUploadLights();
   const census = harness.uploadLights([]);
@@ -626,6 +648,8 @@ test("uploadLights keeps the ninth light by growing the storage buffer", () => {
   const { harness, writes, created, scene } = loadUploadLights();
   const lights = [];
   for (let i = 0; i < 9; i += 1) lights.push({ kind: "point", x: i });
+  harness.uploadLights(lights.slice(0, 8));
+  writes.length = 0;
   const census = harness.uploadLights(lights);
 
   assert.equal(census.count, 9, "all nine lights must reach the shader");
@@ -636,6 +660,7 @@ test("uploadLights keeps the ninth light by growing the storage buffer", () => {
   assert.equal(harness.buffer(), grown, "later frames must bind the grown buffer");
 
   const upload = writes.find((w) => w.label === "gosx-lights");
+  assert.equal(upload.bufferOffset, 0, "a new buffer must receive even the records that were unchanged");
   assert.equal(upload.size, 9 * scene.SCENE_WEBGPU_LIGHT_FLOATS);
   // Light 8 is the one the old cap dropped. Its position must be in the data.
   assert.equal(harness.data()[8 * scene.SCENE_WEBGPU_LIGHT_FLOATS], 8);
@@ -695,7 +720,7 @@ test("uploadLights does not grow when the light count falls back", () => {
 // --- WGSL shading paths -----------------------------------------------------
 
 test("the fragment shader carries a branch for every light type it declares", () => {
-  const anchor = webgpuSource.indexOf('"    let lightCount = min(frame.lightCount, arrayLength(&lights));",');
+  const anchor = webgpuSource.indexOf('"    let span = gosxLightSpan(in.clipPos.xy, in.worldPos);",');
   assert.notEqual(anchor, -1);
   const body = webgpuSource.slice(anchor, webgpuSource.indexOf('"    // Environment hemisphere lighting.",', anchor));
   assert.match(body, /lightType == 0u/, "ambient and probe");
@@ -793,7 +818,7 @@ test("the physical light model decodes light colours from sRGB to linear", () =>
 test("the physical light model lights ambient and hemisphere terms as indirect diffuse on both backends", () => {
   assert.match(webgpuSource, /lightModel: u32,/, "EnvUniforms carries the light model");
   assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ indirectLight = indirectLight \+ lightColor \* intensity; \}/);
-  assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ ambient = ambient \+ indirectLight \* albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \} ambient = ambient \* ambientOcclusion;"/,
+  assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ ambient \+= indirectLight \* albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}[^\n]*ambient \*= ambientOcclusion;"/,
     "indirect light joins the ambient term before ambient occlusion");
   assert.match(webgpuSource, /words\[18\] = physical \? 1 : 0;/, "the environment upload sets the flag");
   assert.match(webglSource, /uniform int u_lightModel;/, "the WebGL shader declares the light model");

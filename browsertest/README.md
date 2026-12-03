@@ -39,8 +39,8 @@ and drain before removing the fresh profile. On Linux, cancellation kills the
 owned process group, including launcher/Chrome descendants. Other platforms use
 the standard process kill and a bounded pipe-drain close; descendant-group cleanup
 is Linux-specific. The flags preserve chromedp v0.15.1's defaults and each caller's
-rendering/codec settings. Product, visual, and performance launchers do not use
-this test helper.
+rendering/codec settings. Visual and headless performance launchers share `Start`
+and the GPU flag helpers here; product launchers do not depend on `browsertest`.
 
 The remote allocator opens a new test tab beside Chrome's initial blank tab.
 Chrome can publish DevTools before its headless window accepts new tabs. Startup

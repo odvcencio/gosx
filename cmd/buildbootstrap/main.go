@@ -188,6 +188,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgl-detail.ts"),
 			sourceFile("../runtime/scene3d/webgl-selena-surface.ts"),
 			sourceFile("../runtime/scene3d/webgl-points.ts"),
+			sourceFile("../runtime/scene3d/webgl-vao-ubo.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
@@ -213,6 +214,8 @@ var outputs = []output{
 			// closure, so the packer cannot live inside that closure. It ships
 			// right after 16a because that placement compresses best.
 			sourceFile("../runtime/scene3d/webgpu-brdf.ts"),
+			sourceFile("../runtime/scene3d/webgpu-probes.ts"),
+			sourceFile("../runtime/scene3d/webgpu-clustered-lights.ts"),
 			sourceFile("../runtime/scene3d/webgpu-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
@@ -220,6 +223,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
+			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
@@ -244,6 +248,7 @@ var outputs = []output{
 			// sceneKTX2UploadPathReady before it swaps an image URI for a block
 			// variant.
 			sourceFile("bootstrap-src/19a-scene-ktx2.ts"),
+			sourceFile("../runtime/scene3d/gltf-decode-worker.ts"),
 			sourceFile("../runtime/scene3d/gltf.ts"),
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),
@@ -622,6 +627,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgl-detail.ts"),
 			sourceFile("../runtime/scene3d/webgl-selena-surface.ts"),
 			sourceFile("../runtime/scene3d/webgl-points.ts"),
+			sourceFile("../runtime/scene3d/webgl-vao-ubo.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
@@ -679,6 +685,8 @@ var outputs = []output{
 			sourceFile("bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts"),
 			sourceFile("bootstrap-src/16c3-scene-data-texture-shims.ts"),
 			sourceFile("../runtime/scene3d/webgpu-brdf.ts"),
+			sourceFile("../runtime/scene3d/webgpu-probes.ts"),
+			sourceFile("../runtime/scene3d/webgpu-clustered-lights.ts"),
 			sourceFile("../runtime/scene3d/webgpu-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
@@ -686,6 +694,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
+			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
@@ -792,6 +801,11 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/taa-wgpu.ts"),
 			sourceFile("../runtime/scene3d/dof-wgpu.ts"),
 			sourceFile("../runtime/scene3d/exposure-wgpu.ts"),
+			sourceFile("../runtime/scene3d/gtao-wgpu.ts"),
+			sourceFile("../runtime/scene3d/ssr-wgpu.ts"),
+			sourceFile("../runtime/scene3d/wboit-wgpu.ts"),
+			sourceFile("../runtime/scene3d/rendergraph-wgpu.ts"),
+			sourceFile("../runtime/scene3d/volumetrics-wgpu.ts"),
 			sourceFile("bootstrap-src/26o-feature-scene3d-postfx-webgpu-api.ts"),
 		},
 	},
@@ -856,6 +870,18 @@ var outputs = []output{
 		sources: []source{sourceFile("../runtime/scene3d/timeline.ts")},
 	},
 	{
+		name:    "bootstrap-feature-scene3d-environment-probes.js",
+		sources: []source{sourceFile("../runtime/scene3d/environment-probes.ts")},
+	},
+	{
+		name: "bootstrap-feature-scene3d-clustered-lights.js",
+		sources: []source{
+			sourceFile("../runtime/scene3d/clustered-lights.ts"),
+			sourceFile("../runtime/scene3d/clustered-lights-kernel.ts"),
+			sourceFile("../runtime/scene3d/clustered-lights-elio.ts"),
+		},
+	},
+	{
 		// Environment.Crowds: seat layout, the fan rig and both backend
 		// passes. Fetched only when a scene declares environment.crowds; the
 		// renderers call it through window.__gosx_scene3d_crowd_api.
@@ -911,6 +937,7 @@ var outputs = []output{
 			// this chunk only: the base scene3d chunk has no lexical reader of
 			// it, and a second copy would be a second download.
 			sourceFile("bootstrap-src/19a-scene-ktx2.ts"),
+			sourceFile("../runtime/scene3d/gltf-decode-worker.ts"),
 			sourceFile("../runtime/scene3d/gltf.ts"),
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),

@@ -31,6 +31,8 @@ type corroborationEntry struct {
 var corroborationIndex = map[Feature]corroborationEntry{
 	FeatureSkinning:                  {"skinning_test.go", "FeatureSkinning"},
 	FeatureIBL:                       {"ibl_test.go", "FeatureIBL"},
+	FeatureEnvironmentProbes:         {"ibl_test.go", "FeatureEnvironmentProbes"},
+	FeatureClusteredLighting:         {"lights_test.go", "FeatureClusteredLighting"},
 	FeatureEnvironmentMap:            {"environmentmap_test.go", "FeatureEnvironmentMap"},
 	FeatureGPUPicking:                {"gpupicking_test.go", "FeatureGPUPicking"},
 	FeatureLineDashed:                {"linedashed_test.go", "FeatureLineDashed"},
@@ -47,4 +49,7 @@ var corroborationIndex = map[Feature]corroborationEntry{
 	FeatureSkyEnvironment:            {"sky_test.go", "FeatureSkyEnvironment"},
 	FeatureTransmission:              {"transmission_test.go", "FeatureTransmission"},
 	FeatureOcean:                     {"ocean_test.go", "FeatureOcean"},
+	FeatureManyLights:                {"lights_test.go", "FeatureManyLights"},
+	FeatureTemporalUpscale:           {"temporal_upscale_test.go", "FeatureTemporalUpscale"},
+	FeatureMipStreaming:              {"mipstreaming_test.go", "FeatureMipStreaming"},
 }

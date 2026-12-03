@@ -44,6 +44,12 @@ type SFXRequest struct {
 	// screen, and Play drops it with ErrVoiceLate. A zero MaxLate never drops.
 	Asked   time.Time
 	MaxLate time.Duration
+	// Orientation points a directional voice in world space (optional).
+	Orientation *game.Vec3
+	// Cone configures directional attenuation angles and outer gain (optional).
+	Cone *SoundCone
+	// Occlusion sets initial acoustic low-pass occlusion in [0, 1].
+	Occlusion float64
 }
 
 // SFXVoice is one playing one-shot.
@@ -55,14 +61,22 @@ type SFXVoice struct {
 	source   SourceNode
 	chain    *sfxChain
 	follow   func() (game.Vec3, bool)
+	starting bool
 	done     bool
+}
+
+type sfxCleanup struct {
+	src   SourceNode
+	chain *sfxChain
 }
 
 // sfxChain is the per-voice gain (and optional panner) the pool reuses.
 type sfxChain struct {
-	gain   GainNode
-	panner PannerNode
-	dest   Node
+	gain         GainNode
+	filter       BiquadFilterNode
+	filterActive bool
+	panner       PannerNode
+	dest         Node
 }
 
 // SFX is a pooled one-shot player with voice limits, priorities and optional
@@ -125,25 +139,7 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 		return nil, err
 	}
 
-	s.mu.Lock()
-	if !s.admitLocked(pb.Clip, req.Priority) {
-		s.dropped++
-		s.mu.Unlock()
-		return nil, ErrVoiceDropped
-	}
-	s.seq++
-	v := &SFXVoice{sfx: s, clip: pb.Clip, priority: req.Priority, seq: s.seq}
-	chain := s.takeChainLocked(pb.Position != nil, spatial)
-	v.chain = chain
-	s.voices = append(s.voices, v)
-	s.mu.Unlock()
-
 	host := s.mixer.host
-	source := host.CreateSource(buffer)
-	source.SetPlaybackRate(firstNonZero(pb.Rate, clip.Rate, 1))
-	source.SetLoop(false)
-	chain.gain.SetGain(firstNonZero(pb.Volume, clip.Volume, 1))
-
 	busID := firstNonEmpty(pb.Bus, clip.Bus, s.cfg.Bus)
 	dest := s.mixer.Bus(busID)
 	if dest == nil {
@@ -153,24 +149,80 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 		dest = s.mixer.Bus(MasterBus)
 	}
 	out := dest.Input()
+
+	s.mu.Lock()
+	cleanups, ok := s.admitLocked(pb.Clip, req.Priority)
+	if !ok {
+		s.dropped++
+		s.mu.Unlock()
+		s.finalizeCleanups(cleanups)
+		return nil, ErrVoiceDropped
+	}
+	s.seq++
+	chain := s.takeChainLocked(pb.Position != nil, spatial)
+	source := host.CreateSource(buffer)
+	v := &SFXVoice{
+		sfx:      s,
+		clip:     pb.Clip,
+		priority: req.Priority,
+		seq:      s.seq,
+		source:   source,
+		chain:    chain,
+		starting: true,
+	}
+	s.voices = append(s.voices, v)
+	s.mu.Unlock()
+
+	s.finalizeCleanups(cleanups)
+
+	source.SetPlaybackRate(firstNonZero(pb.Rate, clip.Rate, 1))
+	source.SetLoop(false)
+	chain.gain.SetGain(firstNonZero(pb.Volume, clip.Volume, 1))
 	if chain.panner != nil {
 		_ = chain.panner.Configure("", pb.RefDistance, pb.MaxDistance, pb.RolloffFactor)
 		_ = chain.panner.SetPosition(pb.Position.X, pb.Position.Y, pb.Position.Z)
+		if dp, ok := chain.panner.(DirectionalPannerNode); ok {
+			if req.Orientation != nil {
+				_ = dp.SetOrientation(req.Orientation.X, req.Orientation.Y, req.Orientation.Z)
+			} else {
+				_ = dp.SetOrientation(1, 0, 0)
+			}
+			if req.Cone != nil {
+				_ = dp.SetCone(req.Cone.InnerAngle, req.Cone.OuterAngle, req.Cone.OuterGain)
+			} else {
+				_ = dp.SetCone(360, 360, 0)
+			}
+		}
 		chain.panner.Connect(out)
 	} else {
 		chain.gain.Connect(out)
 	}
 	chain.dest = out
-	v.source = source
+	if req.Occlusion > 0 {
+		_ = v.SetOcclusion(req.Occlusion)
+	}
 	source.Connect(chain.gain)
 	source.OnEnded(func() { v.finish() })
 	source.Start(host.CurrentTime())
+
+	s.mu.Lock()
+	v.starting = false
+	var postCleanup []sfxCleanup
+	if v.done && (v.source != nil || v.chain != nil) {
+		postCleanup = append(postCleanup, sfxCleanup{src: v.source, chain: v.chain})
+		v.source, v.chain = nil, nil
+	}
+	s.mu.Unlock()
+	if len(postCleanup) > 0 {
+		s.finalizeCleanups(postCleanup)
+	}
 	return v, nil
 }
 
 // admitLocked makes room for one more voice of clip at priority, stealing the
 // least important voice if needed. It reports false if nothing may be stolen.
-func (s *SFX) admitLocked(clip game.AssetID, priority int) bool {
+func (s *SFX) admitLocked(clip game.AssetID, priority int) ([]sfxCleanup, bool) {
+	var cleanups []sfxCleanup
 	// Per-clip limit first, so a flood of one clip cannot evict others.
 	count := 0
 	for _, v := range s.voices {
@@ -181,18 +233,22 @@ func (s *SFX) admitLocked(clip game.AssetID, priority int) bool {
 	if count >= s.cfg.MaxPerClip {
 		victim := s.pickVictimLocked(func(v *SFXVoice) bool { return v.clip == clip }, priority)
 		if victim == nil {
-			return false
+			return nil, false
 		}
-		s.stealLocked(victim)
+		if c := s.stealLocked(victim); c.src != nil || c.chain != nil {
+			cleanups = append(cleanups, c)
+		}
 	}
 	if len(s.voices) >= s.cfg.MaxVoices {
 		victim := s.pickVictimLocked(func(*SFXVoice) bool { return true }, priority)
 		if victim == nil {
-			return false
+			return cleanups, false
 		}
-		s.stealLocked(victim)
+		if c := s.stealLocked(victim); c.src != nil || c.chain != nil {
+			cleanups = append(cleanups, c)
+		}
 	}
-	return true
+	return cleanups, true
 }
 
 // pickVictimLocked returns the lowest priority, then oldest, voice that match
@@ -210,21 +266,61 @@ func (s *SFX) pickVictimLocked(match func(*SFXVoice) bool, priority int) *SFXVoi
 	return victim
 }
 
-// stealLocked releases v now. The caller holds s.mu.
-func (s *SFX) stealLocked(v *SFXVoice) {
+// stealLocked releases v from the active voice list without dropping s.mu.
+// The caller must execute the returned sfxCleanup outside s.mu.
+func (s *SFX) stealLocked(v *SFXVoice) sfxCleanup {
 	s.stolen++
 	s.removeLocked(v)
 	v.done = true
+	if v.starting {
+		return sfxCleanup{}
+	}
 	src, chain := v.source, v.chain
 	v.source, v.chain = nil, nil
-	s.mu.Unlock()
-	if src != nil {
-		src.OnEnded(nil)
-		src.Stop(s.mixer.host.CurrentTime())
-		src.Disconnect()
+	return sfxCleanup{src: src, chain: chain}
+}
+
+func (s *SFX) finalizeCleanups(cleanups []sfxCleanup) {
+	for _, c := range cleanups {
+		if c.src != nil {
+			c.src.OnEnded(nil)
+			c.src.Stop(s.mixer.host.CurrentTime())
+			c.src.Disconnect()
+		}
+		if c.chain != nil {
+			if c.chain.panner != nil {
+				c.chain.panner.Disconnect()
+			} else {
+				c.chain.gain.Disconnect()
+			}
+			if c.chain.filterActive {
+				c.chain.gain.Disconnect()
+				if c.chain.filter != nil {
+					c.chain.filter.Disconnect()
+				}
+				if c.chain.panner != nil {
+					c.chain.gain.Connect(c.chain.panner)
+				}
+				c.chain.filterActive = false
+			}
+			c.chain.dest = nil
+		}
+	}
+	var hasChain bool
+	for _, c := range cleanups {
+		if c.chain != nil {
+			hasChain = true
+			break
+		}
+	}
+	if !hasChain {
+		return
 	}
 	s.mu.Lock()
-	s.releaseChainLocked(chain)
+	for _, c := range cleanups {
+		s.recycleChainLocked(c.chain)
+	}
+	s.mu.Unlock()
 }
 
 func (s *SFX) removeLocked(v *SFXVoice) {
@@ -258,16 +354,14 @@ func (s *SFX) takeChainLocked(positional bool, spatial SpatialHost) *sfxChain {
 	return &sfxChain{gain: s.mixer.host.CreateGain()}
 }
 
-func (s *SFX) releaseChainLocked(c *sfxChain) {
+func (s *SFX) recycleChainLocked(c *sfxChain) {
 	if c == nil {
 		return
 	}
 	if c.panner != nil {
-		c.panner.Disconnect()
 		s.freePan = append(s.freePan, c)
 		return
 	}
-	c.gain.Disconnect()
 	s.freeGain = append(s.freeGain, c)
 }
 
@@ -275,18 +369,33 @@ func (s *SFX) releaseChainLocked(c *sfxChain) {
 func (v *SFXVoice) finish() {
 	s := v.sfx
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if v.done {
+		s.mu.Unlock()
 		return
 	}
 	v.done = true
 	s.removeLocked(v)
+	if v.starting {
+		s.mu.Unlock()
+		return
+	}
 	src, chain := v.source, v.chain
 	v.source, v.chain = nil, nil
+	s.mu.Unlock()
+
 	if src != nil {
 		src.Disconnect()
 	}
-	s.releaseChainLocked(chain)
+	if chain != nil {
+		if chain.panner != nil {
+			chain.panner.Disconnect()
+		} else {
+			chain.gain.Disconnect()
+		}
+		s.mu.Lock()
+		s.recycleChainLocked(chain)
+		s.mu.Unlock()
+	}
 }
 
 // Stop ends the voice now. Stopping a finished voice is a no-op.
@@ -300,9 +409,12 @@ func (v *SFXVoice) Stop() {
 		s.mu.Unlock()
 		return
 	}
-	s.stealLocked(v)
+	cleanup := s.stealLocked(v)
 	s.stolen--
 	s.mu.Unlock()
+	if cleanup.src != nil || cleanup.chain != nil {
+		s.finalizeCleanups([]sfxCleanup{cleanup})
+	}
 }
 
 // Active reports whether the voice is still playing.
@@ -335,6 +447,88 @@ func (v *SFXVoice) SetPosition(p game.Vec3) error {
 		return ErrUnsupported
 	}
 	return chain.panner.SetPosition(p.X, p.Y, p.Z)
+}
+
+// SetOrientation points a directional 3D voice along dir.
+func (v *SFXVoice) SetOrientation(dir game.Vec3) error {
+	v.sfx.mu.Lock()
+	chain := v.chain
+	v.sfx.mu.Unlock()
+	if chain == nil {
+		return nil
+	}
+	if chain.panner == nil {
+		return ErrUnsupported
+	}
+	dp, ok := chain.panner.(DirectionalPannerNode)
+	if !ok {
+		return ErrUnsupported
+	}
+	return dp.SetOrientation(dir.X, dir.Y, dir.Z)
+}
+
+// SetCone sets directional cone attenuation angles (in degrees) and outer gain.
+func (v *SFXVoice) SetCone(cone SoundCone) error {
+	v.sfx.mu.Lock()
+	chain := v.chain
+	v.sfx.mu.Unlock()
+	if chain == nil {
+		return nil
+	}
+	if chain.panner == nil {
+		return ErrUnsupported
+	}
+	dp, ok := chain.panner.(DirectionalPannerNode)
+	if !ok {
+		return ErrUnsupported
+	}
+	return dp.SetCone(cone.InnerAngle, cone.OuterAngle, cone.OuterGain)
+}
+
+// SetOcclusion applies an acoustic low-pass occlusion factor in [0, 1] on the
+// voice (0 = 20 kHz open, 1 = 300 Hz muffled).
+func (v *SFXVoice) SetOcclusion(occlusion float64) error {
+	v.sfx.mu.Lock()
+	defer v.sfx.mu.Unlock()
+	chain := v.chain
+	if chain == nil {
+		return nil
+	}
+	if !chain.filterActive && (occlusion <= 0 || math.IsNaN(occlusion)) {
+		return nil
+	}
+	if chain.filter == nil {
+		dsp, ok := v.sfx.mixer.host.(DSPHost)
+		if !ok {
+			return ErrUnsupported
+		}
+		f := dsp.CreateBiquadFilter()
+		if f == nil {
+			return ErrUnsupported
+		}
+		chain.filter = f
+	}
+	cfg := BiquadFilterConfig{
+		Type:      FilterLowpass,
+		Frequency: OcclusionCutoffHz(occlusion),
+		Q:         0.707,
+	}
+	if err := chain.filter.Configure(cfg); err != nil {
+		return err
+	}
+	if !chain.filterActive {
+		var next Node = chain.dest
+		if chain.panner != nil {
+			next = chain.panner
+		}
+		if next != nil {
+			chain.gain.Disconnect()
+			chain.gain.Connect(chain.filter)
+			chain.filter.Connect(next)
+			chain.filterActive = true
+		}
+	}
+	return nil
 }
 
 // Follow makes the voice track a moving source. SFX.Update calls fn each

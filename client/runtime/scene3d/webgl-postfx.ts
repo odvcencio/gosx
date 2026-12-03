@@ -39,3 +39,144 @@ function sceneWebGLPostfxDOFSource(): string {
   var api = (window as any).__gosx_scene3d_postfx_webgl_api;
   return api && api.dofSource || SCENE_POST_DOF_PASSTHROUGH;
 }
+
+// AMD FidelityFX RCAS contrast-adaptive sharpening for WebGL2 postfx.
+var SCENE_POST_RCAS_SOURCE = [
+  "#version 300 es",
+  "precision highp float;",
+  "in vec2 v_uv;",
+  "uniform sampler2D u_texture;",
+  "uniform float u_strength;",
+  "uniform float u_clamp;",
+  "out vec4 fragColor;",
+  "vec3 rcasCompress(vec3 c) {",
+  "    float l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);",
+  "    return c / (1.0 + max(0.0, l - 1.0));",
+  "}",
+  "void main() {",
+  "    ivec2 dims = textureSize(u_texture, 0);",
+  "    ivec2 px = clamp(ivec2(v_uv * vec2(dims)), ivec2(0), dims - ivec2(1));",
+  "    vec4 cRaw = texelFetch(u_texture, px, 0);",
+  "    vec3 c = clamp(rcasCompress(cRaw.rgb), 0.0, 1.0);",
+  "    vec3 n = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(0, -1), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
+  "    vec3 s = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(0,  1), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
+  "    vec3 w = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(-1, 0), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
+  "    vec3 e = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2( 1, 0), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
+  "    vec3 min4 = min(min(n, s), min(w, e));",
+  "    vec3 max4 = max(max(n, s), max(w, e));",
+  "    vec3 hitMin = min(min4, c) / max(4.0 * max4, vec3(1e-4));",
+  "    vec3 hitMax = (vec3(1.0) - max(max4, c)) / max(4.0 * (vec3(1.0) - min4), vec3(1e-4));",
+  "    vec3 lobe3 = min(hitMin, hitMax);",
+  "    float limit = clamp(0.25 - 0.18 * clamp(u_clamp, 0.0, 1.0), 0.04, 0.25);",
+  "    float lobe = max(-limit, -min(lobe3.r, min(lobe3.g, lobe3.b)));",
+  "    float weight = clamp(lobe * clamp(u_strength, 0.0, 1.0), -0.24, 0.0);",
+  "    vec3 sharpened = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);",
+  "    float scale = max(dot(cRaw.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0);",
+  "    float restore = 1.0 + max(0.0, scale - 1.0);",
+  "    fragColor = vec4(max(sharpened * restore, vec3(0.0)), cRaw.a);",
+  "}",
+].join("\n");
+
+function sceneWebGLPostfxRCASSource(): string {
+  return SCENE_POST_RCAS_SOURCE;
+}
+
+function sceneWebGLApplySharpen(gl: any, pass: any, inputTex: any, effect: any, targetFBO: any, w: number, h: number) {
+  if (!pass || !pass.prog) return inputTex;
+  pass.begin(pass.prog, inputTex, targetFBO, w, h);
+  gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_strength"), Math.max(0, Math.min(1, sceneNumber(effect && effect.strength, 0.5))));
+  gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_clamp"), Math.max(0, Math.min(1, sceneNumber(effect && effect.clamp, 0.25))));
+  drawSceneFullscreenQuad(gl, pass.vao);
+  return targetFBO ? targetFBO.colorTex : null;
+}
+
+// MSAA renderbufferStorageMultisample + blitFramebuffer resolve helper for WebGL2 postfx.
+function createSceneWebGLMSAAResolveHelper(gl: any) {
+  var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null;
+  var curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false;
+
+  function dispose() {
+    if (fbo) { gl.deleteFramebuffer(fbo); fbo = null; }
+    if (colorRB) { gl.deleteRenderbuffer(colorRB); colorRB = null; }
+    if (specularRB) { gl.deleteRenderbuffer(specularRB); specularRB = null; }
+    if (depthRB) { gl.deleteRenderbuffer(depthRB); depthRB = null; }
+    curW = curH = curSamples = 0;
+  }
+
+  function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean) {
+    var maxSamples = Math.max(1, Math.floor(sceneNumber(gl.getParameter(gl.MAX_SAMPLES), 1)));
+    var samples = Math.max(1, Math.min(maxSamples, Math.floor(sceneNumber(requestedSamples, 4))));
+    if (samples <= 1) {
+      dispose();
+      return null;
+    }
+    var w = Math.max(1, Math.floor(width));
+    var h = Math.max(1, Math.floor(height));
+    if (fbo && curW === w && curH === h && curSamples === samples && curHDR === hdrSupported && curSelective === selective) {
+      return { framebuffer: fbo, width: curW, height: curH, samples: curSamples };
+    }
+    dispose();
+    var colorFormat = hdrSupported ? gl.RGBA16F : gl.RGBA8;
+    fbo = gl.createFramebuffer();
+    colorRB = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, colorRB);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, colorFormat, w, h);
+
+    if (selective && hdrSupported) {
+      specularRB = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, specularRB);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, colorFormat, w, h);
+    }
+
+    depthRB = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depthRB);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colorRB);
+    if (specularRB) {
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.RENDERBUFFER, specularRB);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    } else {
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    }
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthRB);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    curW = w; curH = h; curSamples = samples; curHDR = hdrSupported; curSelective = selective;
+    return { framebuffer: fbo, width: curW, height: curH, samples: curSamples };
+  }
+
+  function resolve(targetFBO: any, resolveDepth: boolean = true) {
+    if (!fbo || !targetFBO || !targetFBO.fbo) return false;
+    var w = Math.min(curW, Math.max(1, Math.floor(targetFBO.width || curW)));
+    var h = Math.min(curH, Math.max(1, Math.floor(targetFBO.height || curH)));
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targetFBO.fbo);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    if (specularRB && targetFBO.specularTex) {
+      gl.readBuffer(gl.COLOR_ATTACHMENT1);
+      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, targetFBO.specularTex, 0);
+      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
+      gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    }
+    if (resolveDepth && targetFBO.depthTex) {
+      gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    return true;
+  }
+
+  return {
+    ensure: ensure,
+    resolve: resolve,
+    samples: function() { return curSamples; },
+    dispose: dispose,
+  };
+}

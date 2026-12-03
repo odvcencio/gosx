@@ -12,11 +12,11 @@ const SCENE_CLOUD_SHADER_WGSL = [
  "struct Out { @builtin(position) position: vec4f, @location(0) ndc: vec2f };",
  "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> Out {",
  " let p=vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0; var o: Out; o.position=vec4f(p,1,1);o.ndc=p;return o; }",
- "//SKY", "//CLOUD",
+ WGSL_ENCODE_SRGB, "//SKY", "//CLOUD",
  "@fragment fn fragmentMain(in: Out) -> @location(0) vec4f {",
  " let ray=normalize(cloud.p[2].xyz+cloud.p[0].xyz*in.ndc.x*cloud.p[0].w+cloud.p[1].xyz*in.ndc.y*cloud.p[1].w);",
  " var c=gosxClouds(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz);",
- " if(cloud.p[6].x==0.0) {let rgb=c.rgb/max(c.a,1e-5);c=vec4f(select(1.055*pow(rgb,vec3f(1.0/2.4))-0.055,rgb*12.92,rgb<=vec3f(0.0031308))*c.a,c.a);} return c; }",
+ " if(cloud.p[6].x==0.0) {c=vec4f(gosxEncodeSRGB(c.rgb/max(c.a,1e-5))*c.a,c.a);} return c; }",
 ].join("\n");
 function createSceneCloudWebGPU(device) {
  const data=new Float32Array(64),buffer=device.createBuffer({label:"gosx-clouds",size:256,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -108,12 +108,12 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
    "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSampler: sampler;",
    depth,!rayOnly && effect.rays?"@group(0) @binding(4) var shaftsTex: texture_2d<f32>;":"",
    SCENE_ATMOSPHERE_WGSL_COMMON,
-   effect.haze?sceneSkyPhysicalSource("wgsl"):"",effect.agx?sceneAgXSource("wgsl"):"",
+   effect.haze?sceneSkyPhysicalSource("wgsl"):"",effect.agx?sceneAgXSource("wgsl")+"\n"+WGSL_ENCODE_SRGB:"",
    "@fragment fn fragmentMain(@location(0) uv: vec2f,@builtin(position) position: vec4f) -> @location(0) vec4f {",
    rayOnly?"var color=vec3f(0.0);":"var color=textureSampleLevel(inputTex,inputSampler,uv,0.0).rgb;",
    !rayOnly && effect.haze?SCENE_ATMOSPHERE_WGSL_HAZE:"",
    rayOnly?SCENE_ATMOSPHERE_WGSL_RAYS:effect.rays?"color+=textureSampleLevel(shaftsTex,inputSampler,uv,0.0).rgb;":"",
-   effect.agx?"color=gosxAgX(color*atmo.p[12].x);color=select(1.055*pow(color,vec3f(1.0/2.4))-0.055,color*12.92,color<=vec3f(0.0031308));":"",
+   effect.agx?"color=gosxEncodeSRGB(gosxAgX(color*atmo.p[12].x));":"",
    effect.grain?SCENE_ATMOSPHERE_WGSL_GRAIN:"",
    effect.agx || effect.grain?"color+=vec3f(atmosphereHash(position.xy)-0.5)/255.0;":"",
    "return vec4f(max(color,vec3f(0.0)),1.0);}",

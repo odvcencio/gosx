@@ -46,6 +46,7 @@
   var MAGIC0 = 0x47, MAGIC1 = 0x53, MAGIC2 = 0x58, MAGIC3 = 0x49; // "GSXI"
   var HEADER_BYTES = 24;
   var STRIDE_BY_KIND = { 0: 16, 1: 20, 2: 18 };
+  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
 
   function align4(n) {
     var rem = n % 4;
@@ -63,8 +64,8 @@
   }
 
   function decodeID(view, start, end) {
-    if (typeof TextDecoder !== "undefined") {
-      return new TextDecoder("utf-8").decode(view.subarray(start, end));
+    if (utf8Decoder) {
+      return utf8Decoder.decode(view.subarray(start, end));
     }
     var out = "";
     for (var i = start; i < end; i++) out += String.fromCharCode(view[i]);

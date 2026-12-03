@@ -335,6 +335,14 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 			return !sceneRecordJSONEqual(previous.PointQualityGroups, next.PointQualityGroups)
 		},
 	},
+	"ComputeGraphs": {
+		policy: sceneIRRemount,
+		reason: "Custom Elio compute graphs require loading the gated graph runner chunk at mount " +
+			"and compiling GPU pipelines; no incremental client command kind replaces them.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.ComputeGraphs, next.ComputeGraphs)
+		},
+	},
 	"BackendCaps": {
 		policy: sceneIRRemount,
 		reason: "The honesty-gate verdict: which backends can render this scene faithfully. The " +

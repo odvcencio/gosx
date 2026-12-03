@@ -2462,6 +2462,8 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
+		{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes)},
+		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"compute", r.bootstrapFeatureScene3dComputePath, needsCompute},
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
@@ -3348,7 +3350,7 @@ func (r *Renderer) scene3DNeedsVesselChunk() bool {
 func (r *Renderer) scene3DNeedsOceanFFTChunk() bool {
 	for i := range r.manifest.Engines {
 		entry := &r.manifest.Engines[i]
-		if strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") && sceneProbe(entry).NeedsOceanFFT() {
+		if strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") && sceneProbe(entry).NeedsElioGraphs() {
 			return true
 		}
 	}

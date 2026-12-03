@@ -106,7 +106,7 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 		}
 		ibl := s.Environment.IBL
 		if r.usesSelectiveRuntimeBootstrap() {
-			if len(s.Models) > 0 || len(s.InstancedGLBMeshes) > 0 || (ibl.Radiance.URI != "" && ibl.Irradiance.URI != "" && ibl.BRDFLUT.URI != "") {
+			if len(s.Models) > 0 || len(s.InstancedGLBMeshes) > 0 || (ibl.Radiance.URI != "" && ibl.Irradiance.URI != "" && ibl.BRDFLUT.URI != "") || gpu && len(s.Environment.Probes) > 0 {
 				add(r.bootstrapFeatureScene3dGLTFPath, "script")
 			}
 			animated := len(s.Animations) > 0
@@ -172,6 +172,21 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 		if ibl.Radiance.URI != "" && ibl.Irradiance.URI != "" && ibl.BRDFLUT.URI != "" {
 			for _, src := range []string{ibl.Radiance.URI, ibl.Irradiance.URI, ibl.BRDFLUT.URI} {
 				add(src, "fetch")
+			}
+		}
+		// A required WebGPU mount consumes the local lighting products before
+		// its first complete frame. A backend-neutral mount picks at runtime.
+		if gpu && !gl {
+			if r.usesSelectiveRuntimeBootstrap() && s.Environment.ClusteredLighting {
+				add(r.requiredFeaturePath("scene3d-clustered-lights"), "script")
+			}
+			if r.usesSelectiveRuntimeBootstrap() && len(s.Environment.Probes) > 0 {
+				add(r.requiredFeaturePath("scene3d-environment-probes"), "script")
+			}
+			for _, probe := range s.Environment.Probes {
+				add(probe.IBL.Radiance.URI, "fetch")
+				add(probe.IBL.Irradiance.URI, "fetch")
+				add(probe.IBL.BRDFLUT.URI, "fetch")
 			}
 		}
 		if len(s.WaterSystems) > 0 {

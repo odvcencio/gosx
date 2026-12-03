@@ -1,7 +1,7 @@
 {
   "name": "box_manifold_tower",
   "why": "box against box clip, four-point manifold reduction, deep penetration position pass",
-  "generatedBy": "go1.26.4 linux/amd64",
+  "generatedBy": "go1.26.0 linux/amd64",
   "fmaContraction": false,
   "steps": 540,
   "sampleEvery": 54,

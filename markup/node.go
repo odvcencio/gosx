@@ -3,6 +3,7 @@ package markup
 import (
 	"fmt"
 	"html"
+	"slices"
 	"strings"
 
 	"m31labs.dev/gosx/internal/htmlattr"
@@ -154,11 +155,19 @@ func BoolAttr(name string) Attribute {
 
 // Spread merges attributes from a map.
 func Spread(attrs map[string]any) AttrList {
-	var list AttrList
-	for k, v := range attrs {
+	if len(attrs) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
 		if htmlattr.SafeSpreadName(k) {
-			list = append(list, Attribute{name: k, value: v})
+			keys = append(keys, k)
 		}
+	}
+	slices.Sort(keys)
+	list := make(AttrList, 0, len(keys))
+	for _, k := range keys {
+		list = append(list, Attribute{name: k, value: attrs[k]})
 	}
 	return list
 }
@@ -413,7 +422,7 @@ func (n Node) IsZero() bool {
 }
 
 func isVoidElement(tag string) bool {
-	switch tag {
+	switch strings.ToLower(tag) {
 	case "area", "base", "br", "col", "embed", "hr", "img", "input",
 		"link", "meta", "param", "source", "track", "wbr":
 		return true

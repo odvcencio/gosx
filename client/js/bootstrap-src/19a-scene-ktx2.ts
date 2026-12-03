@@ -53,8 +53,8 @@
   // WebGPU has no opaque BC1 format and an opaque payload decodes the same under
   // either. WebGL2 keeps the two apart, so those rows differ in column 1.
   //
-  // ASTC and ETC2 have no row. No GoSX build step writes those payloads, so a
-  // row for them would describe a file that never exists.
+  // ETC2 (RGB8/RGBA8 + sRGB) and ASTC 4x4 (UNORM/sRGB) serve mobile WebGPU
+  // and WebGL2 (WEBGL_compressed_texture_etc / WEBGL_compressed_texture_astc).
   var SCENE_KTX2_FORMATS = {
     // Portable assetpipe/texture variants. WebGPU cannot upload RGB8; its
     // selector must choose RGBA8 (and the uploader also rejects RGB8 below).
@@ -78,6 +78,12 @@
     141: ["bc5-rg-unorm", 0x8DBD, 4, 4, 16, "EXT_texture_compression_rgtc", true, 0, 0],
     145: ["bc7-rgba-unorm", 0x8E8C, 4, 4, 16, "EXT_texture_compression_bptc", true, 0, 0],
     146: ["bc7-rgba-unorm-srgb", 0x8E8D, 4, 4, 16, "EXT_texture_compression_bptc", true, 0, 0],
+    147: ["etc2-rgb8unorm", 0x9274, 4, 4, 8, "WEBGL_compressed_texture_etc", true, 0, 0],
+    148: ["etc2-rgb8unorm-srgb", 0x9275, 4, 4, 8, "WEBGL_compressed_texture_etc", true, 0, 0],
+    151: ["etc2-rgba8unorm", 0x9278, 4, 4, 16, "WEBGL_compressed_texture_etc", true, 0, 0],
+    152: ["etc2-rgba8unorm-srgb", 0x9279, 4, 4, 16, "WEBGL_compressed_texture_etc", true, 0, 0],
+    157: ["astc-4x4-unorm", 0x93B0, 4, 4, 16, "WEBGL_compressed_texture_astc", true, 0, 0],
+    158: ["astc-4x4-unorm-srgb", 0x93D0, 4, 4, 16, "WEBGL_compressed_texture_astc", true, 0, 0],
   };
 
   // sceneKTX2Error names the failure, so a caller branches on a code instead of
@@ -326,9 +332,9 @@
       dimension: "2d",
       format: layout.webgpuFormat,
       mipLevelCount: image.levels.length,
-      // TEXTURE_BINDING | COPY_DST. The bit values are stable WebGPU spec
+      // TEXTURE_BINDING | COPY_DST, with COPY_SRC for probe arrays. The bits are WebGPU spec
       // numbers, which encodeTextureUsage in render/gpu/jsgpu also writes out.
-      usage: 0x04 | 0x02,
+      usage: 0x04 | 0x02 | (opts.copySrc ? 0x01 : 0),
     });
     for (var i = 0; i < image.levels.length; i++) {
       var level = image.levels[i];

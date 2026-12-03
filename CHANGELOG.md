@@ -3,6 +3,24 @@
 ## Unreleased
 
 - `actions.AttachTouch`: a held on-screen button survives its element being replaced. The hold belongs to the control's name (`data-gosx-hold`) and the finger: when a page rewrites the panel the button sits in, the hold goes on at the new element of the same name, with one press and one release and the whole held time, and it is cancelled only if no such element is in the document at the end of that frame. Before, the lost pointer capture cancelled the hold. A stick still cancels. See "A hold through a re-render" in the game kit guide.
+
+## v0.61.0
+
+### Scene3D, WebGPU, WebGL2 & Engine Runtime
+- **WebGPU render graph & volumetrics (`scene`, `webgpu`):** Added a declarative render-graph DAG and 3D froxel volumetric lighting/fog pass, alongside clustered many-lights (`FeatureManyLights`), GTAO ambient occlusion, SSR reflections, shadow atlas tiling, RCAS sharpening, temporal upscaling (`FeatureTemporalUpscale`), and Weighted Blended OIT (`WBOIT`).
+- **Physical PBR lobes & glTF extensions (`scene`, `gltf`):** Added extended PBR lobes (dispersion, anisotropy, iridescence, clearcoat, sheen, specular, emissive strength, volume scale), indexed glTF decoding with `EXT_meshopt_compression` and worker decode, double-sided normals, culling, and HDR pipeline upgrades.
+- **WebGL2 VAO/UBO turbo & feature parity (`scene3d/webgl`):** Added a WebGL2 VAO cache, `std140` uniform buffer objects, and multi-draw batching, plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, and WBOIT.
+- **Zero-copy binary command ring & worker offload (`engine`, `scene`, `runtime/host`):** Added zero-copy `SharedArrayBuffer` / binary command ring buffers (`engine.Ring`, `scene.CommandRing`, engine worker dispatch) and Three.js parity benchmark suite (`perf/scene3d_bench`).
+
+### Selena, Elio & Asset Pipeline
+- **Selena Surface v2 & displacement (`scene`, `scene3d`, `selena`):** Added first-class Selena Surface v2 PBR interop, Wave B material lobes, shader cache warmup, and `selenaDisplace` wiring on WebGPU and WebGL2.
+- **Elio ComputeGraph & live resource bus (`scene3d`, `elio`, `render`):** Wired generic `ComputeGraph` execution and `gosx:elio` live resource bus integration.
+- **Asset pipeline (`assetpipe`, `cli`, `game`):** Unified `ExecuteOptions.Texture`, added ETC2 block texture support, `GoSXMipChain` BC7 mip streaming (`FeatureMipStreaming`), IBL probe baking, GLB image stripping, `audiobake.BakeDir`, cache tiers, mobile ETC2/ASTC & Safari tiering, 3D audio DSP & streaming, and `gosx assets execute`.
+
+### Animation, Physics, Tooling & Core Security
+- **Motion & Physics (`motion/animgraph`, `physics`):** Added morph tracks, root-motion delta extraction, spring bones, Go FK evaluation, and T/A-pose retargeting; hardened physics DBVH, extended CCD, NGS/ragdoll joints, binary snapshots, and terrain `SetHeight`.
+- **Developer experience (`dev`, `lsp`, `lantern`):** Sped up the `gosx dev` loop with an interactive Lantern inspector, restricted GSX LSP prop dot completion to current-file components, and extended Chrome/CLI ergonomics.
+- **Server, docs & security (`server`, `examples/gosx-docs`, `game`):** Exported `server.WithISRBypass` / `server.HasISRBypass` for trusted middleware ISR bypass while rejecting untrusted `X-GoSX-ISR-Revalidate` HTTP headers, hardened CRDT sync, sanitizer, CSS scoper, dev SSE, rollback physics, game audio/replay, and updated `/capabilities` and `docs/scene3d` documentation.
 - Link the rooms demo card and its "See it live" pairing to the rooms guide at `/docs/guides/rooms`. The game performance guide now summarizes what to expect from the stress scene instead of listing every run.
 
 ### Breaking changes and migration
@@ -12,6 +30,7 @@
 
 ### Scene3D and Selena
 
+- `scene.Surface.FrameStats` gains `PendingResources`, `FailedResources`, `CompleteFrames` and `FirstCompleteFrameMs`, and `scene.Surface.OnFirstCompleteFrame` calls a handler on the first frame submitted with nothing pending (once per start of the count: after mount, a context loss or a renderer swap). A page can hold a still image until its 3D scene is ready instead of guessing. Pending counts textures still loading, models still hydrating, shader programs and pipelines still compiling (shader warmup included) and an image-based light still being built; a resource that failed for good counts in `FailedResources` and is not pending, so a missing file never holds the page. The mount handle's `getFrameStats()` returns the same fields and the mount dispatches `gosx:scene3d:first-complete-frame`. See `docs/scene3d-readiness.md`.
 - A texture a Selena shader loads by URL is now sampled with 8x anisotropic filtering on WebGPU, as a standard material's texture already was and as WebGL already did on its shared texture upload. Before, a generated ground or cloth texture blurred at a grazing angle on WebGPU only. This changes WebGPU pixels for existing pages that use a Selena material with a vertex stage or a custom fragment: far texture detail is sharper at grazing angles; colour is unchanged.
 - `scene.SetPostEffectParamsCommand` (command 17) changes a built-in post effect's numbers in a running scene without replacing the chain: depth of field's `focusDistance`, `aperture` and `maxBlur`, and the tone mapper's `exposure`. It rides the diff protocol beside `SetPostUniformsCommand` and batches with other commands. A patch builds no pipeline, shader module or render target (Node tests count them over 120 patched frames on the fake GPU and fake GL). A parameter that would change shader text, an unknown parameter or a value that is not above zero fails by kind and name at the Go call; a patch for a kind the chain does not hold counts in `data-gosx-scene3d-post-effect-patch-misses` and warns once. See `docs/scene3d-post-effect-params.md`.
 - When adaptive quality suppresses post effects, a chain with `smaa` and tone mapping now keeps an FXAA pass in its place, as a chain with `taa` already did. Before, SMAA's edges came back raw exactly when the GPU was struggling. A chain that already has `fxaa` gets no second one.

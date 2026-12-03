@@ -1,0 +1,503 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { createRequire } from "node:module";
+
+import crypto from "node:crypto";
+const require = createRequire(import.meta.url);
+const ts = require("../runtime/node_modules/typescript");
+const { createContext } = require("./runtime-test-harness.js");
+const { architecture, readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const TURBO_TS_PATH = path.join(REPO_ROOT, "client/runtime/scene3d/webgl-vao-ubo.ts");
+
+function transpileTS(source) {
+  return ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+}
+
+function createTurboContext(extraGlobals = {}) {
+  const ctx = vm.createContext({
+    Math, Number, Array, Object, String, Boolean, JSON, Map, Set, WeakMap,
+    Float32Array, Uint32Array, Int32Array, Uint8Array, ArrayBuffer,
+    ...extraGlobals,
+  });
+  const source = fs.readFileSync(TURBO_TS_PATH, "utf8");
+  vm.runInContext(transpileTS(source), ctx, { filename: "webgl-vao-ubo.js" });
+  return ctx;
+}
+
+function createMockWebGL2(options = {}) {
+  let seq = 0;
+  let contextLost = false;
+  const ops = [];
+  const vaos = new Set();
+  const buffers = new Set();
+  const storage = new Map();
+  const blockIndices = new Map(Object.entries(options.blockIndices || { SceneFrameUBO: 0, SceneMaterialUBO: 1 }));
+  const multiDrawCalls = [];
+  const multiDrawExt = options.withMultiDraw ? {
+    multiDrawElementsInstancedWEBGL(mode, counts, countsOffset, type, offsets, offsetsOffset, instanceCounts, instanceOffset, drawCount) {
+      ops.push(["multiDrawElementsInstancedWEBGL", mode, drawCount]);
+      multiDrawCalls.push({
+        kind: "instanced",
+        mode,
+        type,
+        drawCount,
+        counts: Array.from(counts.slice(countsOffset, countsOffset + drawCount)),
+        offsets: Array.from(offsets.slice(offsetsOffset, offsetsOffset + drawCount)),
+        instanceCounts: Array.from(instanceCounts.slice(instanceOffset, instanceOffset + drawCount)),
+      });
+    },
+    multiDrawElementsWEBGL(mode, counts, countsOffset, type, offsets, offsetsOffset, drawCount) {
+      ops.push(["multiDrawElementsWEBGL", mode, drawCount]);
+      multiDrawCalls.push({
+        kind: "elements",
+        mode,
+        type,
+        drawCount,
+        counts: Array.from(counts.slice(countsOffset, countsOffset + drawCount)),
+        offsets: Array.from(offsets.slice(offsetsOffset, offsetsOffset + drawCount)),
+      });
+    },
+  } : null;
+
+  let boundArrayBuffer = null;
+  let boundElementBuffer = null;
+  let boundUniformBuffer = null;
+  let boundVAO = null;
+
+  const gl = {
+    TRIANGLES: 0x0004,
+    FLOAT: 0x1406,
+    UNSIGNED_INT: 0x1405,
+    ARRAY_BUFFER: 0x8892,
+    ELEMENT_ARRAY_BUFFER: 0x8893,
+    UNIFORM_BUFFER: 0x8a11,
+    DYNAMIC_DRAW: 0x88e8,
+    STATIC_DRAW: 0x88e4,
+    ops,
+    vaos,
+    buffers,
+    storage,
+    multiDrawCalls,
+    setContextLost(lost) {
+      contextLost = Boolean(lost);
+      if (contextLost) {
+        vaos.clear();
+        buffers.clear();
+        storage.clear();
+        boundVAO = null;
+      }
+    },
+    isContextLost() { return contextLost; },
+    getExtension(name) {
+      ops.push(["getExtension", name]);
+      if (name === "WEBGL_multi_draw") return multiDrawExt;
+      return null;
+    },
+    createVertexArray() {
+      const vao = { id: ++seq, kind: "vao" };
+      vaos.add(vao);
+      ops.push(["createVertexArray", vao.id]);
+      return vao;
+    },
+    deleteVertexArray(vao) {
+      vaos.delete(vao);
+      if (boundVAO === vao) boundVAO = null;
+      ops.push(["deleteVertexArray", vao && vao.id]);
+    },
+    bindVertexArray(vao) {
+      boundVAO = vao;
+      ops.push(["bindVertexArray", vao ? vao.id : null]);
+    },
+    createBuffer() {
+      const buf = { id: ++seq, kind: "buffer" };
+      buffers.add(buf);
+      ops.push(["createBuffer", buf.id]);
+      return buf;
+    },
+    deleteBuffer(buf) {
+      buffers.delete(buf);
+      storage.delete(buf);
+      ops.push(["deleteBuffer", buf && buf.id]);
+    },
+    bindBuffer(target, buf) {
+      if (target === gl.ARRAY_BUFFER) boundArrayBuffer = buf;
+      else if (target === gl.ELEMENT_ARRAY_BUFFER) boundElementBuffer = buf;
+      else if (target === gl.UNIFORM_BUFFER) boundUniformBuffer = buf;
+      ops.push(["bindBuffer", target, buf ? buf.id : null]);
+    },
+    bufferData(target, dataOrSize) {
+      const targetBuf = target === gl.ARRAY_BUFFER ? boundArrayBuffer : target === gl.ELEMENT_ARRAY_BUFFER ? boundElementBuffer : boundUniformBuffer;
+      const bytes = typeof dataOrSize === "number"
+        ? new Uint8Array(dataOrSize)
+        : new Uint8Array(dataOrSize.buffer, dataOrSize.byteOffset, dataOrSize.byteLength).slice();
+      storage.set(targetBuf, bytes);
+      ops.push(["bufferData", target, targetBuf && targetBuf.id, bytes.length]);
+    },
+    bufferSubData(target, offset, data) {
+      const targetBuf = target === gl.UNIFORM_BUFFER ? boundUniformBuffer : boundArrayBuffer;
+      const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      const dst = storage.get(targetBuf);
+      if (dst) dst.set(bytes, offset);
+      ops.push(["bufferSubData", target, targetBuf && targetBuf.id, offset, bytes.length]);
+    },
+    bindBufferRange(target, index, buffer, offset, size) {
+      ops.push(["bindBufferRange", target, index, buffer && buffer.id, offset, size]);
+    },
+    getUniformBlockIndex(program, name) {
+      ops.push(["getUniformBlockIndex", program && program.id, name]);
+      return blockIndices.has(name) ? blockIndices.get(name) : 0xffffffff;
+    },
+    uniformBlockBinding(program, blockIndex, bindingPoint) {
+      ops.push(["uniformBlockBinding", program && program.id, blockIndex, bindingPoint]);
+    },
+    enableVertexAttribArray(loc) { ops.push(["enableVertexAttribArray", loc]); },
+    vertexAttribPointer(loc, size, type, normalized, stride, offset) {
+      ops.push(["vertexAttribPointer", loc, size, type, normalized, stride, offset]);
+    },
+    vertexAttribIPointer(loc, size, type, stride, offset) {
+      ops.push(["vertexAttribIPointer", loc, size, type, stride, offset]);
+    },
+    vertexAttribDivisor(loc, divisor) { ops.push(["vertexAttribDivisor", loc, divisor]); },
+    drawElements(mode, count, type, offset) {
+      ops.push(["drawElements", mode, count, type, offset]);
+    },
+    drawElementsInstanced(mode, count, type, offset, instanceCount) {
+      ops.push(["drawElementsInstanced", mode, count, type, offset, instanceCount]);
+    },
+    drawArrays(mode, first, count) {
+      ops.push(["drawArrays", mode, first, count]);
+    },
+    drawArraysInstanced(mode, first, count, instanceCount) {
+      ops.push(["drawArraysInstanced", mode, first, count, instanceCount]);
+    },
+  };
+  return gl;
+}
+
+test("VAO cache hits on identical geometry/layout/divisor, misses on divisor/layout changes, and auto-invalidates on resize, replace, context loss, and disposal", () => {
+  const ctx = createTurboContext();
+  const gl = createMockWebGL2();
+  const cache = ctx.sceneWebGLCreateVAOCache(2);
+  const posBuf = gl.createBuffer();
+  const normBuf = gl.createBuffer();
+  const instBuf = gl.createBuffer();
+  const idxBuf = gl.createBuffer();
+
+  const layoutA = [
+    { location: 0, buffer: posBuf, size: 3, stride: 0, offset: 0, divisor: 0, byteLength: 36 },
+    { location: 1, buffer: normBuf, size: 3, stride: 0, offset: 0, divisor: 0, byteLength: 36 },
+    { location: 4, buffer: instBuf, size: 4, stride: 64, offset: 0, divisor: 1, byteLength: 256 },
+  ];
+
+  // First acquisition: miss + configure VAO
+  const first = ctx.sceneWebGLAcquireVAO(gl, cache, layoutA, idxBuf, 24);
+  assert.equal(first.hit, false);
+  assert.equal(gl.vaos.size, 1);
+  assert.equal(gl.ops.filter((op) => op[0] === "vertexAttribPointer").length, 3);
+  assert.equal(gl.ops.filter((op) => op[0] === "vertexAttribDivisor" && op[2] === 1).length, 1);
+
+  // Second acquisition with re-ordered attribute array but identical layout/divisor: HIT, zero attrib setup!
+  const mark = gl.ops.length;
+  const second = ctx.sceneWebGLAcquireVAO(gl, cache, [layoutA[2], layoutA[0], layoutA[1]], idxBuf, 24);
+  assert.equal(second.hit, true);
+  assert.equal(second.vao, first.vao);
+  assert.equal(gl.ops.slice(mark).filter((op) => op[0] === "createVertexArray" || op[0] === "vertexAttribPointer").length, 0);
+
+  // Changing divisor creates a distinct VAO
+  const layoutB = [
+    { location: 0, buffer: posBuf, size: 3, stride: 0, offset: 0, divisor: 0, byteLength: 36 },
+    { location: 4, buffer: instBuf, size: 4, stride: 64, offset: 0, divisor: 2, byteLength: 256 },
+  ];
+  const third = ctx.sceneWebGLAcquireVAO(gl, cache, layoutB, idxBuf, 24);
+  assert.equal(third.hit, false);
+  assert.notEqual(third.vao, first.vao);
+  assert.equal(gl.vaos.size, 2);
+
+  // LRU eviction when maxEntries=2 is exceeded
+  const posBuf2 = gl.createBuffer();
+  const fourth = ctx.sceneWebGLAcquireVAO(gl, cache, [
+    { location: 0, buffer: posBuf2, size: 3, byteLength: 48 },
+  ], null);
+  assert.equal(fourth.hit, false);
+  assert.equal(gl.vaos.size, 2);
+  assert.equal(cache.stats.evictions, 1);
+
+  // Automatic invalidation on buffer resize (same instBuf handle, new byteLength 512 != 256)
+  const resized = ctx.sceneWebGLAcquireVAO(gl, cache, [
+    { location: 0, buffer: posBuf, size: 3, stride: 0, offset: 0, divisor: 0, byteLength: 36 },
+    { location: 4, buffer: instBuf, size: 4, stride: 64, offset: 0, divisor: 2, byteLength: 512 },
+  ], idxBuf, 24);
+  assert.equal(resized.hit, false);
+  assert.notEqual(resized.vao, third.vao);
+  assert.ok(cache.stats.invalidations >= 1);
+
+  // Explicit buffer replacement invalidation
+  const removedCount = ctx.sceneWebGLInvalidateVAOBuffer(gl, cache, posBuf2);
+  assert.equal(removedCount, 1);
+  assert.equal(gl.vaos.size, 1);
+
+  // Context loss clears entries cleanly and returns null
+  gl.setContextLost(true);
+  assert.equal(ctx.sceneWebGLAcquireVAO(gl, cache, layoutA, idxBuf, 24), null);
+  assert.equal(cache.contextEpoch, 2);
+  assert.equal(cache.entries.size, 0);
+  gl.setContextLost(false);
+
+  // Re-acquire after context recovery, then dispose
+  const recovered = ctx.sceneWebGLAcquireVAO(gl, cache, layoutA, idxBuf, 24);
+  assert.ok(recovered && recovered.vao);
+  ctx.sceneWebGLDisposeVAOCache(gl, cache);
+  assert.equal(gl.vaos.size, 0);
+  assert.equal(cache.disposed, true);
+  assert.equal(ctx.sceneWebGLAcquireVAO(gl, cache, layoutA, idxBuf, 24), null);
+});
+
+test("std140 layout engine enforces exact GLSL std140 byte alignments and scalar packing", () => {
+  const ctx = createTurboContext();
+  const layout = ctx.sceneWebGLComputeStd140Layout([
+    { name: "aFloat", type: "float" },
+    { name: "aVec2", type: "vec2" },
+    { name: "aVec3", type: "vec3" },
+    { name: "packedScalar", type: "float" },
+    { name: "aBool", type: "bool" },
+    { name: "aMat3", type: "mat3" },
+    { name: "scalarArray", type: "float", count: 3 },
+  ]);
+
+  // float(0..4) -> align 8: vec2(8..16) -> align 16: vec3(16..28) -> packed float(28..32)
+  // bool(32..36) -> align 16: mat3(48..96) -> scalarArray[3] stride 16(96..144) -> total 144
+  assert.equal(layout.offsets.aFloat.offset, 0);
+  assert.equal(layout.offsets.aVec2.offset, 8);
+  assert.equal(layout.offsets.aVec3.offset, 16);
+  assert.equal(layout.offsets.packedScalar.offset, 28);
+  assert.equal(layout.offsets.aBool.offset, 32);
+  assert.equal(layout.offsets.aMat3.offset, 48);
+  assert.equal(layout.offsets.scalarArray.offset, 96);
+  assert.equal(layout.offsets.scalarArray.stride, 16);
+  assert.equal(layout.byteLength, 144);
+
+  const scratch = ctx.sceneWebGLPackStd140Block(layout, {
+    aFloat: 2.5,
+    aVec2: [3, 4],
+    aVec3: [5, 6, 7],
+    packedScalar: 8.25,
+    aBool: true,
+    aMat3: [1, 0, 0, 0, 2, 0, 0, 0, 3],
+    scalarArray: [11, 22, 33],
+  });
+  assert.equal(scratch.f32[0], 2.5);
+  assert.deepEqual(Array.from(scratch.f32.slice(2, 4)), [3, 4]);
+  assert.deepEqual(Array.from(scratch.f32.slice(4, 8)), [5, 6, 7, 8.25]);
+  assert.equal(scratch.u32[8], 1);
+  assert.equal(scratch.f32[12], 1);
+  assert.equal(scratch.f32[17], 2);
+  assert.equal(scratch.f32[22], 3);
+  assert.equal(scratch.f32[24], 11);
+  assert.equal(scratch.f32[28], 22);
+  assert.equal(scratch.f32[32], 33);
+});
+
+test("std140 Frame & Material UBOs pack exact byte layouts and skip redundant uploads via dirty hash & bindBufferRange cache", () => {
+  const ctx = createTurboContext();
+  const gl = createMockWebGL2();
+  const pool = ctx.sceneWebGLCreateUBOPool();
+  const prog = { id: 42 };
+
+  const frameScratch = ctx.sceneWebGLCreateStd140Scratch(320);
+  const view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1]);
+  const proj = new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, -1, -1, 0, 0, -0.2, 0]);
+  ctx.sceneWebGLPackStd140FrameUBO(frameScratch, {
+    viewMatrix: view,
+    projectionMatrix: proj,
+    cameraPosition: { x: 1, y: 2, z: 3 },
+    environment: { exposure: 1.5, fogDensity: 0.05, lightModel: "physical", toneMapping: "aces" },
+    linear: true,
+    lightCount: 3,
+    hasEnvMap: true,
+    hasIBL: false,
+  });
+  assert.equal(frameScratch.buffer.byteLength, 320);
+  assert.deepEqual(Array.from(frameScratch.f32.slice(48, 52)), [1, 2, 3, 1.5]);
+  assert.equal(frameScratch.u32[72], 3);
+  assert.equal(frameScratch.u32[73], 1);
+  assert.equal(frameScratch.u32[74], 1);
+  assert.equal(frameScratch.u32[75], 1);
+  assert.equal(frameScratch.u32[76], 1);
+  assert.equal(frameScratch.u32[77], 1);
+  assert.equal(frameScratch.u32[78], 0);
+
+  // First upload uploads bytes + binds range + binds program block
+  const u1 = ctx.sceneWebGLUploadUBO(gl, pool, "SceneFrameUBO", 0, frameScratch.f32, 320);
+  assert.equal(u1.uploaded, true);
+  assert.equal(ctx.sceneWebGLBindProgramUBO(gl, pool, prog, "SceneFrameUBO", 0), true);
+  assert.equal(ctx.sceneWebGLBindProgramUBO(gl, pool, prog, "MissingBlock", 2), false);
+
+  // Steady frames with identical data: 0 bufferSubData, 0 bindBufferRange, 0 uniformBlockBinding!
+  const mark = gl.ops.length;
+  for (let f = 0; f < 10; f++) {
+    const uSteady = ctx.sceneWebGLUploadUBO(gl, pool, "SceneFrameUBO", 0, frameScratch.f32, 320);
+    assert.equal(uSteady.uploaded, false);
+    ctx.sceneWebGLBindProgramUBO(gl, pool, prog, "SceneFrameUBO", 0);
+  }
+  assert.equal(gl.ops.slice(mark).filter((op) => op[0] === "bufferSubData").length, 0);
+  assert.equal(gl.ops.slice(mark).filter((op) => op[0] === "bindBufferRange").length, 0);
+  assert.equal(gl.ops.slice(mark).filter((op) => op[0] === "uniformBlockBinding").length, 0);
+  assert.equal(pool.stats.skippedUploads, 10);
+  assert.equal(pool.stats.skippedBindRanges, 10);
+
+  // Material UBO: bit-level dirty check catches signed zero / uint flag mutation
+  const matScratch = ctx.sceneWebGLCreateStd140Scratch(192);
+  ctx.sceneWebGLPackStd140MaterialUBO(matScratch, {
+    color: [1, 0.5, 0.25, 1],
+    roughness: 0.35,
+    metalness: 0.8,
+    alphaCutoff: 0.5,
+    unlit: true,
+    texture: "/albedo.png",
+  }, 7);
+  assert.equal(matScratch.buffer.byteLength, 192);
+  assert.equal(matScratch.f32[3], Math.fround(0.35));
+  assert.equal(matScratch.f32[7], Math.fround(0.8));
+  assert.equal(matScratch.f32[43], 0.5);
+  assert.equal(matScratch.u32[46], 7);
+  assert.ok((matScratch.u32[44] & 1) === 1); // unlit bit
+
+  const m1 = ctx.sceneWebGLUploadUBO(gl, pool, "SceneMaterialUBO", 1, matScratch.f32, 192);
+  assert.equal(m1.uploaded, true);
+  // Signed zero flip on roughness/anisotropy triggers dirty upload
+  matScratch.f32[33] = -0.0;
+  const m2 = ctx.sceneWebGLUploadUBO(gl, pool, "SceneMaterialUBO", 1, matScratch.f32, 192);
+  assert.equal(m2.uploaded, true);
+
+  ctx.sceneWebGLDisposeUBOPool(gl, pool);
+  assert.equal(gl.buffers.size, 0);
+});
+
+test("Indexed and WEBGL_multi_draw batching uses multiDraw when available and transparently falls back when absent", () => {
+  const ctx = createTurboContext();
+  const items = [
+    { count: 36, offsetBytes: 0, instanceCount: 4 },
+    { count: 72, offsetBytes: 144, instanceCount: 12 },
+    { count: 0, offsetBytes: 0, instanceCount: 5 }, // skipped
+    { count: 24, offsetBytes: 432, instanceCount: 2 },
+  ];
+
+  // 1. With WEBGL_multi_draw extension
+  const glMulti = createMockWebGL2({ withMultiDraw: true });
+  const rInst = ctx.sceneWebGLMultiDrawElements(glMulti, items, { instanced: true });
+  assert.deepEqual({ ...rInst }, { usedMultiDraw: true, drawCalls: 1, items: 3 });
+  assert.equal(glMulti.multiDrawCalls.length, 1);
+  assert.equal(glMulti.multiDrawCalls[0].kind, "instanced");
+  assert.deepEqual(glMulti.multiDrawCalls[0].counts, [36, 72, 24]);
+  assert.deepEqual(glMulti.multiDrawCalls[0].offsets, [0, 144, 432]);
+  assert.deepEqual(glMulti.multiDrawCalls[0].instanceCounts, [4, 12, 2]);
+
+  // Non-instanced multi-draw
+  const rNonInst = ctx.sceneWebGLMultiDrawElements(glMulti, [
+    { count: 12, offsetBytes: 0 },
+    { count: 18, offsetBytes: 48 },
+  ]);
+  assert.deepEqual({ ...rNonInst }, { usedMultiDraw: true, drawCalls: 1, items: 2 });
+  assert.equal(glMulti.multiDrawCalls[1].kind, "elements");
+
+  // 2. Without WEBGL_multi_draw extension -> transparent fallback
+  const glFallback = createMockWebGL2({ withMultiDraw: false });
+  const rFallbackInst = ctx.sceneWebGLMultiDrawElements(glFallback, items, { instanced: true });
+  assert.deepEqual({ ...rFallbackInst }, { usedMultiDraw: false, drawCalls: 3, items: 3 });
+  assert.deepEqual(
+    glFallback.ops.filter((op) => op[0] === "drawElementsInstanced"),
+    [
+      ["drawElementsInstanced", glFallback.TRIANGLES, 36, glFallback.UNSIGNED_INT, 0, 4],
+      ["drawElementsInstanced", glFallback.TRIANGLES, 72, glFallback.UNSIGNED_INT, 144, 12],
+      ["drawElementsInstanced", glFallback.TRIANGLES, 24, glFallback.UNSIGNED_INT, 432, 2],
+    ],
+  );
+
+  const glFallbackSingle = createMockWebGL2({ withMultiDraw: false });
+  const rFallbackSingle = ctx.sceneWebGLMultiDrawElements(glFallbackSingle, [
+    { count: 12, offsetBytes: 0 },
+    { count: 18, offsetBytes: 48 },
+  ]);
+  assert.deepEqual({ ...rFallbackSingle }, { usedMultiDraw: false, drawCalls: 2, items: 2 });
+  assert.deepEqual(
+    glFallbackSingle.ops.filter((op) => op[0] === "drawElements"),
+    [
+      ["drawElements", glFallbackSingle.TRIANGLES, 12, glFallbackSingle.UNSIGNED_INT, 0],
+      ["drawElements", glFallbackSingle.TRIANGLES, 18, glFallbackSingle.UNSIGNED_INT, 48],
+    ],
+  );
+
+  // Single-batch draw helper covers indexed + non-indexed instanced fallback
+  ctx.sceneWebGLDrawInstancedBatch(glFallbackSingle, 30, 10, 3);
+  ctx.sceneWebGLDrawInstancedBatch(glFallbackSingle, 0, 10, 3);
+  assert.ok(glFallbackSingle.ops.some((op) => op[0] === "drawElementsInstanced" && op[2] === 30 && op[5] === 3));
+  assert.ok(glFallbackSingle.ops.some((op) => op[0] === "drawArraysInstanced" && op[3] === 10 && op[4] === 3));
+});
+
+test("WebGL backend module-level typeof-guarded safe hooks never throw ReferenceError when sliced alone, preserve SCENE_PBR_FRAGMENT_SOURCE hash, and integrate cleanly with webgl-vao-ubo.ts", () => {
+  const webglSource = readSceneRendererBackendSrc("webgl", {
+    availableSources: architecture.sourceSets.webgl.sources,
+  });
+
+  // Verify SCENE_PBR_FRAGMENT_SOURCE base hash is untouched
+  const env = createContext({});
+  for (const file of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "13-scene-material.ts", "16c1-scene-detail.ts"]) {
+    vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, "client/js/bootstrap-src", file), "utf8"), env.context);
+  }
+  const core = fs.readFileSync(path.join(REPO_ROOT, "client/js/bootstrap-src/10-runtime-scene-core.ts"), "utf8");
+  vm.runInContext(core.slice(0, core.indexOf("// Scene3D shared API")), env.context);
+  vm.runInContext(transpileTS(webglSource), env.context);
+  assert.equal(
+    crypto.createHash("sha256").update(vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context)).digest("hex"),
+    "1c317f026024edc0b74f575f7bc861ed4c5700134a587348614be931107bd96f"
+  );
+
+  const safeSliceStart = webglSource.indexOf("function sceneWebGLSafeInvalidateVAOBuffer");
+  const disposeStart = webglSource.indexOf("function sceneWebGLSafeDisposeTurbo", safeSliceStart);
+  const safeSliceEnd = webglSource.indexOf("}", disposeStart) + 1;
+  assert.ok(safeSliceStart >= 0 && disposeStart > safeSliceStart && safeSliceEnd > disposeStart, "module-level safe turbo wrappers exist in WebGL backend");
+  const safeSlice = transpileTS(webglSource.slice(safeSliceStart, safeSliceEnd));
+
+  // 1. Sliced alone WITHOUT webgl-vao-ubo.ts: zero ReferenceErrors, fallback draw works
+  const isolatedCtx = vm.createContext({ Float32Array, Uint32Array });
+  vm.runInContext(safeSlice, isolatedCtx, { filename: "webgl-safe-slice.js" });
+  const glAlone = createMockWebGL2();
+  const fakeBuf = { id: 99 };
+  isolatedCtx.sceneWebGLSafeInvalidateVAOBuffer(glAlone, fakeBuf, 64);
+  isolatedCtx.sceneWebGLSafeSyncFrameUBO(glAlone, { id: 1 }, new Float32Array(16), new Float32Array(16), { x: 0, y: 0, z: 0 }, {}, false);
+  isolatedCtx.sceneWebGLSafeSyncMaterialUBO(glAlone, { id: 1 }, { color: [1, 1, 1, 1] }, 0, {});
+  isolatedCtx.sceneWebGLSafeDrawInstancedBatch(glAlone, 24, 8, 5);
+  isolatedCtx.sceneWebGLSafeDrawInstancedBatch(glAlone, 0, 8, 5);
+  isolatedCtx.sceneWebGLSafeDisposeTurbo(glAlone);
+  assert.deepEqual(
+    glAlone.ops.filter((op) => op[0] === "drawElementsInstanced" || op[0] === "drawArraysInstanced"),
+    [
+      ["drawElementsInstanced", glAlone.TRIANGLES, 24, glAlone.UNSIGNED_INT, 0, 5],
+      ["drawArraysInstanced", glAlone.TRIANGLES, 0, 8, 5],
+    ],
+  );
+
+  // 2. Loaded WITH webgl-vao-ubo.ts: safe wrappers drive UBO uploads + VAO invalidation + cleanup
+  const joinedCtx = createTurboContext();
+  vm.runInContext(safeSlice, joinedCtx, { filename: "webgl-safe-joined.js" });
+  const glJoined = createMockWebGL2();
+  const prog = { id: 7 };
+  const view = new Float32Array(16);
+  const proj = new Float32Array(16);
+  joinedCtx.sceneWebGLSafeSyncFrameUBO(glJoined, prog, view, proj, { x: 0, y: 1, z: 2 }, { lights: [], environment: {} }, false);
+  joinedCtx.sceneWebGLSafeSyncFrameUBO(glJoined, prog, view, proj, { x: 0, y: 1, z: 2 }, { lights: [], environment: {} }, false);
+  const state = joinedCtx.sceneWebGLGetTurboState(glJoined);
+  assert.equal(state.uboPool.stats.uploads, 1);
+  assert.equal(state.uboPool.stats.skippedUploads, 1);
+  joinedCtx.sceneWebGLSafeSyncMaterialUBO(glJoined, prog, { roughness: 0.4 }, 0, { _sceneTextureEpoch: 1 });
+  assert.equal(state.uboPool.stats.uploads, 2);
+  joinedCtx.sceneWebGLSafeDisposeTurbo(glJoined);
+  assert.equal(glJoined.buffers.size, 0);
+});

@@ -206,6 +206,61 @@ test("history resets on a camera cut, a resize and a long gap", () => {
   assert.equal(temporal.stats().taaResets, 3);
 });
 
+test("color and confidence history rotate together with the previous depth", () => {
+  const device = stubDevice(), depths = [], confidence = [], slots = [];
+  const makeTexture = device.createTexture, makeGroup = device.createBindGroup;
+  device.createTexture = (desc) => {
+    const texture = makeTexture(desc);
+    if (desc.label === "gosx-taa-depth-history") depths.push(texture);
+    if (desc.label === "gosx-taa-confidence") confidence.push(texture);
+    return texture;
+  };
+  let bindings;
+  device.createBindGroup = (desc) => {
+    if (desc.layout.desc.label === "gosx-taa-resolve") bindings = desc.entries;
+    return makeGroup(desc);
+  };
+  const temporal = api.wgpuCreateTemporalAA(() => ({ device, linearSampler: {}, materialGroup: () => ({}), previousSkin: () => null, skinRecord: () => null, bindPositions: () => true, bindIndices: () => 0 }));
+  const effects = [{ kind: "taa" }], main = {}, msaa = {};
+  const step = (index, base, samples = 1) => {
+    temporal.beginFrame(effects, frame(identity(), { now: index * 16, samples }));
+    const depthView = temporal.selectDepthView(base);
+    const encoder = stubEncoder([]), begin = encoder.beginRenderPass;
+    let targets;
+    encoder.beginRenderPass = (desc) => {
+      if (desc.label === "gosx-taa-resolve") targets = desc.colorAttachments;
+      return begin(desc);
+    };
+    temporal.resolve(encoder, effects, { colorView: {}, colorFormat: "rgba16float", depthView, samples, objects: [], particles: [], frameGroup: {}, bundle: {} });
+    assert.equal(targets.length, 2);
+    slots.push({ color: targets[0].view, confidence: targets[1].view, previousConfidence: bindings.find((entry) => entry.binding === 7).resource });
+    assert.strictEqual(bindings.find((entry) => entry.binding === 2).resource, depthView);
+    return { depthView, previous: bindings.find((entry) => entry.binding === 6).resource };
+  };
+  assert.deepEqual(step(0, main), { depthView: main, previous: main });
+  const second = step(1, main);
+  assert.notStrictEqual(second.depthView, main);
+  assert.strictEqual(second.previous, main);
+  assert.deepEqual(step(2, main), { depthView: main, previous: second.depthView });
+  assert.deepEqual(step(3, main), second);
+  assert.equal(depths.length, 1);
+  assert.deepEqual(confidence.map((texture) => texture.desc.format), ["r8unorm", "r8unorm"]);
+  assert.notStrictEqual(slots[0].confidence, slots[1].confidence);
+  for (let i = 1; i < slots.length; i++) {
+    assert.strictEqual(slots[i].previousConfidence, slots[i - 1].confidence);
+    assert.notStrictEqual(slots[i].confidence, slots[i].previousConfidence);
+  }
+  assert.deepEqual(slots[2], slots[0]);
+  assert.deepEqual(step(4, msaa, 4), { depthView: msaa, previous: msaa });
+  assert.equal(depths[0].destroyed, true);
+  assert.notStrictEqual(step(5, msaa, 4).depthView, msaa);
+  assert.equal(depths[1].desc.sampleCount, 4);
+  temporal.beginFrame([{ kind: "motionBlur" }], frame(identity(), { now: 96, samples: 4 }));
+  assert.equal(depths[1].destroyed, true);
+  assert.ok(confidence.every((texture) => texture.destroyed), "motion blur alone releases confidence history");
+  assert.strictEqual(temporal.selectDepthView(msaa), msaa);
+});
+
 test("WebGPU renders the temporal resolve once history exists and falls back to FXAA before", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
   try {

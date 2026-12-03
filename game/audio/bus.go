@@ -1,19 +1,30 @@
 package audio
 
-import "m31labs.dev/gosx/game"
+import (
+	"errors"
+	"math"
+
+	"m31labs.dev/gosx/game"
+	audiohost "m31labs.dev/gosx/game/audio/host"
+)
 
 // Bus is one named mixer bus. Its audible gain is volume * duck, or 0 while
 // muted, so SetVolume, SetMuted and Duck can be called independently without
 // one clobbering another. On a host with a shared mixer the bus is the page
 // mixer's bus, and its state lives there.
 type Bus struct {
-	id     string
-	host   Host
-	gain   GainNode // local buses only
-	shared MixerBus // set when the page mixer owns the bus
-	volume float64
-	muted  bool
-	ducks  map[string]float64
+	id           string
+	host         Host
+	gain         GainNode // local buses only
+	parent       Node     // local buses only
+	graph        *BusGraph
+	shared       MixerBus // set when the page mixer owns the bus
+	filter       BiquadFilterNode
+	filterActive bool
+	reverbSend   GainNode
+	volume       float64
+	muted        bool
+	ducks        map[string]float64
 }
 
 // ID returns the bus's manifest ID.
@@ -152,16 +163,128 @@ func clamp01(v float64) float64 {
 	return v
 }
 
+func (b *Bus) rewireLocal() {
+	if b == nil || b.gain == nil || b.parent == nil {
+		return
+	}
+	b.gain.Disconnect()
+	if b.filter != nil {
+		b.filter.Disconnect()
+	}
+	if b.filterActive && b.filter != nil {
+		b.gain.Connect(b.filter)
+		b.filter.Connect(b.parent)
+	} else {
+		b.gain.Connect(b.parent)
+	}
+	if b.reverbSend != nil {
+		b.gain.Connect(b.reverbSend)
+	}
+}
+
+// SetFilter inserts or updates a biquad filter in series on this bus.
+func (b *Bus) SetFilter(cfg BiquadFilterConfig) error {
+	if b == nil {
+		return errors.New("audio: nil bus")
+	}
+	if err := audiohost.ValidateFilterConfig(cfg); err != nil {
+		return err
+	}
+	if b.shared != nil {
+		fb, ok := b.shared.(FilterableMixerBus)
+		if !ok {
+			return errors.New("audio: shared bus does not support filters")
+		}
+		return fb.SetFilter(cfg)
+	}
+	dsp, ok := b.host.(DSPHost)
+	if !ok {
+		return errors.New("audio: host does not support DSP filters")
+	}
+	if b.filter == nil {
+		f := dsp.CreateBiquadFilter()
+		if f == nil {
+			return errors.New("audio: host failed to create biquad filter")
+		}
+		b.filter = f
+	}
+	if err := b.filter.Configure(cfg); err != nil {
+		return err
+	}
+	if !b.filterActive {
+		b.filterActive = true
+		b.rewireLocal()
+	}
+	return nil
+}
+
+// ClearFilter bypasses and removes any active biquad filter on this bus.
+func (b *Bus) ClearFilter() error {
+	if b == nil {
+		return nil
+	}
+	if b.shared != nil {
+		if fb, ok := b.shared.(FilterableMixerBus); ok {
+			return fb.ClearFilter()
+		}
+		return nil
+	}
+	if b.filterActive {
+		b.filterActive = false
+		b.rewireLocal()
+	}
+	return nil
+}
+
+// SetReverbSend sets this bus's post-fader send level in [0, 1] to the mixer's
+// shared procedural reverb bus. Master cannot send to reverb to prevent a loop.
+func (b *Bus) SetReverbSend(amount float64) error {
+	if b == nil {
+		return errors.New("audio: nil bus")
+	}
+	if math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return errors.New("audio: invalid reverb send amount")
+	}
+	if b.id == MasterBus {
+		return errors.New("audio: master bus cannot send to reverb")
+	}
+	amount = clamp01(amount)
+	if b.shared != nil {
+		rb, ok := b.shared.(ReverbMixerBus)
+		if !ok {
+			return errors.New("audio: shared bus does not support reverb sends")
+		}
+		return rb.SetReverbSend(amount)
+	}
+	if b.graph == nil {
+		return errors.New("audio: bus has no graph")
+	}
+	convolver, err := b.graph.ensureReverb()
+	if err != nil {
+		return err
+	}
+	if b.reverbSend == nil {
+		b.reverbSend = b.host.CreateGain()
+		b.reverbSend.Connect(convolver)
+		b.rewireLocal()
+	}
+	b.reverbSend.SetGain(amount)
+	return nil
+}
+
 // BusGraph is a game's WebAudio bus tree: one master bus feeding a
 // compressor feeding the host's destination, with named child buses from a
 // game.AudioManifest connected either to master or to another named bus, per
 // game.AudioBus.Parent. On a host that implements SharedMixer the graph is the
 // page mixer's buses instead, and the manifest's volumes seed them.
 type BusGraph struct {
-	host       Host
-	master     GainNode
-	compressor CompressorNode
-	buses      map[string]*Bus
+	host            Host
+	master          GainNode
+	compressor      CompressorNode
+	buses           map[string]*Bus
+	reverbConvolver ConvolverNode
+	reverbReturn    GainNode
+	reverbReady     bool
 }
 
 // NewBusGraph builds the graph described by manifest against host. The master
@@ -184,14 +307,14 @@ func NewBusGraph(host Host, manifest game.AudioManifest) *BusGraph {
 	g.compressor.Configure(-12, 3, 0.008, 0.2)
 	g.master.Connect(g.compressor)
 	g.compressor.Connect(host.Destination())
-	g.buses[MasterBus] = &Bus{id: MasterBus, host: host, gain: g.master, volume: orOne(manifest.MasterVolume)}
+	g.buses[MasterBus] = &Bus{id: MasterBus, host: host, gain: g.master, parent: g.compressor, graph: g, volume: orOne(manifest.MasterVolume)}
 
 	for _, spec := range manifest.Buses {
 		if spec.ID == "" || spec.ID == MasterBus {
 			continue
 		}
 		gain := host.CreateGain()
-		bus := &Bus{id: spec.ID, host: host, gain: gain, volume: orOne(spec.Volume), muted: spec.Muted}
+		bus := &Bus{id: spec.ID, host: host, gain: gain, graph: g, volume: orOne(spec.Volume), muted: spec.Muted}
 		bus.apply(0)
 		g.buses[spec.ID] = bus
 	}
@@ -206,9 +329,81 @@ func NewBusGraph(host Host, manifest game.AudioManifest) *BusGraph {
 				parent = p.gain
 			}
 		}
+		bus.parent = parent
 		bus.gain.Connect(parent)
 	}
 	return g
+}
+
+func (g *BusGraph) ensureReverb() (ConvolverNode, error) {
+	if g == nil {
+		return nil, errors.New("audio: nil bus graph")
+	}
+	if g.reverbReady && g.reverbConvolver != nil {
+		return g.reverbConvolver, nil
+	}
+	dsp, ok := g.host.(DSPHost)
+	if !ok {
+		return nil, errors.New("audio: host does not support DSP reverb")
+	}
+	conv := dsp.CreateConvolver()
+	if conv == nil {
+		return nil, errors.New("audio: host failed to create convolver")
+	}
+	buf, err := dsp.CreateImpulseBuffer(1.8, 2.5)
+	if err != nil {
+		return nil, err
+	}
+	if err := conv.SetBuffer(buf); err != nil {
+		return nil, err
+	}
+	ret := g.host.CreateGain()
+	ret.SetGain(0.35)
+	conv.Connect(ret)
+	ret.Connect(g.master)
+	g.reverbConvolver = conv
+	g.reverbReturn = ret
+	g.reverbReady = true
+	return conv, nil
+}
+
+// ConfigureReverb updates the procedural ConvolverNode impulse response and
+// wet return gain across the mixer's shared reverb aux bus.
+func (g *BusGraph) ConfigureReverb(cfg ReverbConfig) error {
+	if g == nil {
+		return errors.New("audio: nil bus graph")
+	}
+	if rm, ok := g.host.(ReverbMixer); ok && g.master == nil {
+		return rm.ConfigureReverb(cfg)
+	}
+	dur := cfg.Duration
+	if dur == 0 {
+		dur = 1.8
+	}
+	decay := cfg.Decay
+	if decay == 0 {
+		decay = 2.5
+	}
+	if math.IsNaN(dur) || math.IsInf(dur, 0) || dur <= 0 || math.IsNaN(decay) || math.IsInf(decay, 0) || decay <= 0 {
+		return errors.New("audio: invalid reverb parameters")
+	}
+	if math.IsNaN(cfg.Wet) || math.IsInf(cfg.Wet, 0) {
+		return errors.New("audio: invalid reverb wet gain")
+	}
+	conv, err := g.ensureReverb()
+	if err != nil {
+		return err
+	}
+	dsp := g.host.(DSPHost)
+	buf, err := dsp.CreateImpulseBuffer(dur, decay)
+	if err != nil {
+		return err
+	}
+	if err := conv.SetBuffer(buf); err != nil {
+		return err
+	}
+	g.reverbReturn.SetGain(clamp01(cfg.Wet))
+	return nil
 }
 
 // buildShared wires the graph to the page mixer. It reports false when the
@@ -218,7 +413,7 @@ func (g *BusGraph) buildShared(shared SharedMixer, manifest game.AudioManifest) 
 	if !ok {
 		return false
 	}
-	g.buses[MasterBus] = &Bus{id: MasterBus, host: g.host, shared: master}
+	g.buses[MasterBus] = &Bus{id: MasterBus, host: g.host, shared: master, graph: g}
 	if manifest.MasterVolume != 0 {
 		master.SetVolume(manifest.MasterVolume)
 	}
@@ -236,7 +431,7 @@ func (g *BusGraph) buildShared(shared SharedMixer, manifest game.AudioManifest) 
 		if spec.Muted {
 			mb.SetMuted(true)
 		}
-		g.buses[spec.ID] = &Bus{id: spec.ID, host: g.host, shared: mb}
+		g.buses[spec.ID] = &Bus{id: spec.ID, host: g.host, shared: mb, graph: g}
 	}
 	return true
 }

@@ -1,7 +1,7 @@
 {
   "name": "convex_hull_pile",
   "why": "GJK simplex search and EPA polytope expansion for hull against hull and hull against box",
-  "generatedBy": "go1.26.4 linux/amd64",
+  "generatedBy": "go1.26.0 linux/amd64",
   "fmaContraction": false,
   "steps": 480,
   "sampleEvery": 48,

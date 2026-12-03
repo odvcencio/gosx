@@ -48,6 +48,8 @@ type Feature string
 const (
 	FeatureSkinning                  Feature = "skinning"
 	FeatureIBL                       Feature = "ibl"
+	FeatureEnvironmentProbes         Feature = "environment-probes"
+	FeatureClusteredLighting         Feature = "clustered-lighting"
 	FeatureEnvironmentMap            Feature = "environment-map"
 	FeatureGPUPicking                Feature = "gpu-picking"
 	FeatureLineDashed                Feature = "line-dashed"
@@ -61,11 +63,14 @@ const (
 	FeatureRectAreaSpecular          Feature = "rect-area-specular"
 	FeatureLightProbeSH              Feature = "light-probe-sh"
 	// Sky features cover GPU backgrounds. Canvas2D retains the flat clear color.
-	FeatureSkyEnvironment Feature = "sky-environment"
-	FeatureSkyGradient    Feature = "sky-gradient"
-	FeatureSkyPhysical    Feature = "sky-physical"
-	FeatureOcean          Feature = "ocean"
-	FeatureTransmission   Feature = "transmission"
+	FeatureSkyEnvironment  Feature = "sky-environment"
+	FeatureSkyGradient     Feature = "sky-gradient"
+	FeatureSkyPhysical     Feature = "sky-physical"
+	FeatureOcean           Feature = "ocean"
+	FeatureTransmission    Feature = "transmission"
+	FeatureManyLights      Feature = "many-lights"
+	FeatureTemporalUpscale Feature = "temporal-upscale"
+	FeatureMipStreaming    Feature = "mip-streaming"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
@@ -154,6 +159,10 @@ var Matrix = map[Feature]map[Backend]bool{
 	// The ad hoc (1.0 - roughness * 0.65) legacy equirect-tap response —
 	// unrelated to this row — lives under FeatureEnvironmentMap below.
 	FeatureIBL: {BackendWebGPU: true, BackendWebGL: true},
+	// Local PBR lighting uses WebGPU cubemap arrays. WebGL2 keeps its scene environment.
+	FeatureEnvironmentProbes: {BackendWebGPU: true, BackendWebGL: false},
+	// WebGPU uses per-view storage lists. WebGL2 evaluates its forward lights.
+	FeatureClusteredLighting: {BackendWebGPU: true, BackendWebGL: false},
 	// environment-map: does the backend READ Environment.EnvMap at all.
 	//
 	// This row exists because the ibl row above reads as parity and is not.
@@ -290,10 +299,13 @@ var Matrix = map[Feature]map[Backend]bool{
 	// so the cell stays false until one exists.
 	FeatureLightProbeSH: {BackendWebGPU: false, BackendWebGL: false},
 	// Both GPU backends draw gradient and environment skies. Canvas2D degrades.
-	FeatureSkyEnvironment: {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyGradient:    {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyPhysical:    {BackendWebGPU: true, BackendWebGL: true},
-	FeatureOcean:          {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyEnvironment:  {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyGradient:     {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyPhysical:     {BackendWebGPU: true, BackendWebGL: true},
+	FeatureOcean:           {BackendWebGPU: true, BackendWebGL: true},
+	FeatureManyLights:      {BackendWebGPU: true, BackendWebGL: false},
+	FeatureTemporalUpscale: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureMipStreaming:    {BackendWebGPU: true, BackendWebGL: false},
 }
 
 func supports(b Backend, f Feature) bool {

@@ -16,20 +16,7 @@
   // ---------------------------------------------------------------------------
 
   function sceneDecodeUTF8Bytes(bytes) {
-    if (typeof TextDecoder === "function") {
-      return new TextDecoder().decode(bytes);
-    }
-    var chunkSize = 0x8000;
-    var decoded = "";
-    for (var index = 0; index < bytes.length; index += chunkSize) {
-      var chunk = bytes.subarray(index, Math.min(index + chunkSize, bytes.length));
-      decoded += String.fromCharCode.apply(null, Array.prototype.slice.call(chunk));
-    }
-    try {
-      return decodeURIComponent(escape(decoded));
-    } catch (_error) {
-      return decoded;
-    }
+    return new TextDecoder().decode(bytes);
   }
 
   function sceneParseGLB(arrayBuffer) {
@@ -476,15 +463,17 @@
   // Tangent computation (simplified MikkTSpace)
   // ---------------------------------------------------------------------------
 
-  function gltfComputeTangents(positions, normals, uvs) {
+  function gltfComputeTangents(positions: any, normals: any, uvs: any, indices?: any) {
     var vertexCount = positions.length / 3;
     var tangents = new Float32Array(vertexCount * 4);
     var tan1 = new Float32Array(vertexCount * 3);
     var tan2 = new Float32Array(vertexCount * 3);
 
-    var triCount = vertexCount / 3;
+    var triCount = indices && indices.length ? Math.floor(indices.length / 3) : Math.floor(vertexCount / 3);
     for (var t = 0; t < triCount; t++) {
-      var i0 = t * 3, i1 = t * 3 + 1, i2 = t * 3 + 2;
+      var i0 = indices ? indices[t * 3] : t * 3;
+      var i1 = indices ? indices[t * 3 + 1] : t * 3 + 1;
+      var i2 = indices ? indices[t * 3 + 2] : t * 3 + 2;
 
       var p0x = positions[i0 * 3],     p0y = positions[i0 * 3 + 1], p0z = positions[i0 * 3 + 2];
       var p1x = positions[i1 * 3],     p1y = positions[i1 * 3 + 1], p1z = positions[i1 * 3 + 2];
@@ -511,8 +500,9 @@
       var ty = (du1 * e2y - du2 * e1y) * r;
       var tz = (du1 * e2z - du2 * e1z) * r;
 
+      var corners = [i0, i1, i2];
       for (var vi = 0; vi < 3; vi++) {
-        var idx = (t * 3 + vi) * 3;
+        var idx = corners[vi] * 3;
         tan1[idx] += sx; tan1[idx + 1] += sy; tan1[idx + 2] += sz;
         tan2[idx] += tx; tan2[idx + 1] += ty; tan2[idx + 2] += tz;
       }
@@ -571,7 +561,7 @@
     return out;
   }
 
-  function gltfExpandIndexed(positions, normals, uvs, tangents, joints, weights, indices) {
+  function gltfExpandIndexed(positions: any, normals: any, uvs: any, tangents: any, joints: any, weights: any, indices: any, colors?: any) {
     var count = indices.length;
     var outPos = new Float32Array(count * 3);
     var outNrm = new Float32Array(count * 3);
@@ -597,7 +587,29 @@
       tangents: gltfExpandIndexedWidth4(tangents, indices, count),
       joints: gltfExpandIndexedWidth4(joints, indices, count),
       weights: gltfExpandIndexedWidth4(weights, indices, count),
+      colors: gltfExpandIndexedWidth4(colors, indices, count),
     };
+  }
+
+  function gltfNormalizeColorAttribute(attr: any): Float32Array | null {
+    if (!attr || !attr.values || !attr.accessor) return null;
+    var vals = attr.values;
+    var acc = attr.accessor;
+    var comp = acc.type === "VEC3" ? 3 : acc.type === "VEC4" ? 4 : 0;
+    if (!comp) return null;
+    var count = Math.floor(vals.length / comp);
+    if (count <= 0) return null;
+    var out = new Float32Array(count * 4);
+    var scale = 1.0;
+    if (acc.componentType === 5121 && !acc.normalized) scale = 1 / 255;
+    else if (acc.componentType === 5123 && !acc.normalized) scale = 1 / 65535;
+    for (var i = 0; i < count; i++) {
+      out[i * 4] = vals[i * comp] * scale;
+      out[i * 4 + 1] = vals[i * comp + 1] * scale;
+      out[i * 4 + 2] = vals[i * comp + 2] * scale;
+      out[i * 4 + 3] = comp === 4 ? vals[i * 4 + 3] * scale : 1.0;
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -1002,7 +1014,8 @@
       basePositions: new Float32Array(positions),
       baseNormals: normals ? new Float32Array(normals) : null,
       baseTangents: tangents ? new Float32Array(tangents) : null,
-      baseUVs: null,
+      baseUVs: null as Float32Array | null,
+      indices: null as Uint32Array | null,
       targetPositions: [],
       targetNormals: [],
       targetTangents: [],
@@ -1156,25 +1169,30 @@
     var joints = gltfToFloat32Array(attrValues("JOINTS_0"));
 
     var weights = gltfToFloat32Array(attrValues("WEIGHTS_0"));
+    var colors = gltfNormalizeColorAttribute(gltfReadPrimitiveAttribute(gltf, primitive, ["COLOR_0"], binaryBuffer));
 
-    var indices = primitive.indices != null
+    var rawIndices = primitive.indices != null
       ? gltfReadAccessor(gltf, primitive.indices, binaryBuffer)
       : null;
 
-    // TRIANGLE_STRIP (5) / TRIANGLE_FAN (6) feed the same flat-triangle
-    // pipeline as TRIANGLES: rewrite the topology into a triangle-corner
-    // index list up front so every downstream channel and morph delta
-    // expands through the identical corner-to-original-vertex map. Mode 4
-    // keeps its existing fastpath (authored indices untouched, unindexed
-    // stays sequential).
     var primitiveMode = primitive.mode != null ? primitive.mode : 4;
+    var hasAuthoredNormals = !!normals;
+    var preservedIndices: Uint32Array | null = null;
+    var expandIndices: any = rawIndices;
     if (primitiveMode === 5 || primitiveMode === 6) {
-      indices = gltfTriangleListIndices(
-        primitiveMode, indices, positions ? Math.floor(positions.length / 3) : 0);
+      expandIndices = gltfTriangleListIndices(
+        primitiveMode, rawIndices, positions ? Math.floor(positions.length / 3) : 0);
+    } else if (rawIndices && hasAuthoredNormals) {
+      // Preserve indexed geometry (Uint32Array) when NORMAL is present instead
+      // of unrolling into triangle soups. Only synthesize flat-normal splits
+      // via gltfExpandIndexed when NORMAL is absent.
+      preservedIndices = rawIndices instanceof Uint32Array ? rawIndices : new Uint32Array(rawIndices);
+      expandIndices = null;
     }
 
-    // Expand indexed geometry to flat triangle arrays.
-    if (indices) {
+    // Expand indexed geometry only when normals must be synthesized flat per face
+    // or when strip/fan topology must expand corners.
+    if (expandIndices) {
       var expanded = gltfExpandIndexed(
         positions,
         normals || positions, // placeholder; fallback normals come after folding
@@ -1182,7 +1200,8 @@
         tangentsRaw,
         joints,
         weights,
-        indices
+        expandIndices,
+        colors
       );
       positions = expanded.positions;
       if (normals) {
@@ -1190,46 +1209,29 @@
       }
       uvs = expanded.uvs;
       if (uvs1) {
-        var expanded1 = new Float32Array(indices.length * 2);
-        for (var ci = 0; ci < indices.length; ci++) {
-          expanded1[ci * 2] = uvs1[indices[ci] * 2];
-          expanded1[ci * 2 + 1] = uvs1[indices[ci] * 2 + 1];
+        var expanded1 = new Float32Array(expandIndices.length * 2);
+        for (var ci = 0; ci < expandIndices.length; ci++) {
+          expanded1[ci * 2] = uvs1[expandIndices[ci] * 2];
+          expanded1[ci * 2 + 1] = uvs1[expandIndices[ci] * 2 + 1];
         }
         uvs1 = expanded1;
       }
       tangentsRaw = expanded.tangents;
       joints = expanded.joints;
       weights = expanded.weights;
+      colors = expanded.colors;
     } else if (!uvs) {
-      // Unindexed geometry pairs vertex v directly. The base streams stay as
-      // the accessor handed them — the fold copies each channel lazily, only
-      // when a morph weight actually writes it — and the fallback streams are
-      // fresh either way.
       uvs = gltfGenerateDefaultUVs(positions.length / 3);
     }
 
-    // Animated morphs retain their primitive-local inputs (base streams and
-    // index-expanded target deltas) so the per-frame apply can re-fold from a
-    // pristine base. Snapshot BEFORE the static fold: the fold's lazy copies
-    // would otherwise become the "base" and double-apply on every frame.
     var morphMeta = animatedMorph && primitive.targets && primitive.targets.length && positions
       ? gltfBuildAnimatedMorphMetadata(
-          gltf, primitive, binaryBuffer, indices,
+          gltf, primitive, binaryBuffer, expandIndices,
           positions, normals, tangentsRaw, morphWeights, nodeIndex, node)
       : null;
 
-    // Fold static morph-target deltas right here, once at load time: deltas
-    // land in PRIMITIVE-LOCAL space before any node/world transform or
-    // skinning (Khronos glTF 2.0), and folding before UV baking and
-    // fallback-tangent generation keeps computed tangents on the morphed
-    // surface. The fold copies a stream only when a weight actually writes
-    // it, so a no-op morph hands the input views straight back and allocates
-    // nothing.
-    // With no authored NORMAL the fold sees null normals, so NORMAL deltas
-    // are skipped here rather than perturbing normals that no longer
-    // describe the folded surface.
     var morphedStreams = gltfFoldMorphTargets(
-      gltf, primitive, binaryBuffer, indices,
+      gltf, primitive, binaryBuffer, expandIndices,
       positions, normals, tangentsRaw, morphWeights);
     if (morphedStreams) {
       positions = morphedStreams[0];
@@ -1237,32 +1239,19 @@
       tangentsRaw = morphedStreams[2] || tangentsRaw;
     }
 
-    // Fallback flat normals are generated here — AFTER the fold — from the
-    // final primitive-local positions: generating them before the fold left
-    // POSITION-only morph targets deforming the triangle under normals that
-    // described the old surface and feeding that stale basis into tangent
-    // generation. Generated exactly once, only when NORMAL is absent, so
-    // assets with authored normals and static assets with no effective morph
-    // pay nothing extra.
     if (!normals) {
       normals = gltfGenerateFlatNormals(positions);
     }
 
-    // Bake KHR_texture_transform into the UVs before tangents are computed, so
-    // the tangent basis matches the UVs the shader samples with. Copy first: a
-    // tightly packed accessor hands back a view over the shared GLB buffer, and
-    // two primitives can read the same accessor.
     if (uvTransform) {
       uvs = gltfApplyTextureTransform(new Float32Array(uvs), uvTransform);
     }
 
-    // Compute tangents if not provided by the asset.
-    var tangents = tangentsRaw || gltfComputeTangents(positions, normals, uvs);
+    var tangents = tangentsRaw || gltfComputeTangents(positions, normals, uvs, preservedIndices);
 
     if (morphMeta) {
-      // Pose changes reorder reflected triangles as complete vertex tuples,
-      // so retain the exact post-texture-transform UV stream too.
       morphMeta.baseUVs = new Float32Array(uvs);
+      if (preservedIndices) morphMeta.indices = preservedIndices;
     }
 
     return {
@@ -1273,6 +1262,8 @@
       tangents: tangents,
       joints: joints,
       weights: weights,
+      colors: colors,
+      indices: preservedIndices,
       count: positions.length / 3,
       morphMeta: morphMeta,
     };
@@ -1383,9 +1374,9 @@
       normals = gltfGenerateFlatNormals(positions);
     }
     if (!tangents) {
-      tangents = gltfComputeTangents(positions, normals, meta.baseUVs || gltfGenerateDefaultUVs(meta.vertexCount));
+      tangents = gltfComputeTangents(positions, normals, meta.baseUVs || gltfGenerateDefaultUVs(meta.vertexCount), meta.indices);
     }
-    return { positions: positions, normals: normals, tangents: tangents };
+    return { positions: positions, normals: normals, tangents: tangents, indices: meta.indices || null };
   }
 
   // Transform folded primitive-local streams by one matrix, mirroring the
@@ -1396,12 +1387,14 @@
   // Reflections reverse every expanded triangle and tangent handedness. Uses
   // only this chunk's glTF matrix helpers — no
   // sceneModelTransform*/sceneNormalizeDirection cross-chunk calls.
-  function gltfTransformMorphedStreams(streams, worldTransform) {
+  function gltfTransformMorphedStreams(streams: any, worldTransform: any) {
     var outPositions = new Float32Array(streams.positions.length);
     var orientation = sceneAffineDeterminant(worldTransform, 0) < 0 ? -1 : 1;
+    var indexed = !!(streams.indices && streams.indices.length);
+    var flipCorners = !indexed && orientation < 0;
     var vertexCount = Math.floor(streams.positions.length / 3);
     for (var vertex = 0; vertex < vertexCount; vertex++) {
-      var sourceVertex = orientation < 0 && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
+      var sourceVertex = flipCorners && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
       var p = sourceVertex * 3;
       var outP = vertex * 3;
       var point = gltfTransformPoint(worldTransform, streams.positions[p], streams.positions[p + 1], streams.positions[p + 2]);
@@ -1412,7 +1405,7 @@
     var normalMatrix = sceneAffineNormalMatrix(worldTransform);
     var outNormals = new Float32Array(streams.normals.length);
     for (vertex = 0; vertex < vertexCount; vertex++) {
-      sourceVertex = orientation < 0 && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
+      sourceVertex = flipCorners && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
       var n = sourceVertex * 3;
       var outN = vertex * 3;
       var normal = gltfTransformNormal(normalMatrix, streams.normals[n], streams.normals[n + 1], streams.normals[n + 2]);
@@ -1422,19 +1415,27 @@
     }
     var outUVs = streams.uvs ? new Float32Array(streams.uvs.length) : null;
     if (outUVs) for (vertex = 0; vertex < vertexCount; vertex++) {
-      sourceVertex = orientation < 0 && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
+      sourceVertex = flipCorners && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
       outUVs[vertex * 2] = streams.uvs[sourceVertex * 2];
       outUVs[vertex * 2 + 1] = streams.uvs[sourceVertex * 2 + 1];
     }
     var outUVs1 = streams.uvs1 ? new Float32Array(streams.uvs1.length) : null;
     if (outUVs1) for (vertex = 0; vertex < vertexCount; vertex++) {
-      sourceVertex = orientation < 0 && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
+      sourceVertex = flipCorners && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
       outUVs1[vertex * 2] = streams.uvs1[sourceVertex * 2];
       outUVs1[vertex * 2 + 1] = streams.uvs1[sourceVertex * 2 + 1];
     }
+    var outColors = streams.colors ? new Float32Array(streams.colors.length) : null;
+    if (outColors) for (vertex = 0; vertex < vertexCount; vertex++) {
+      sourceVertex = flipCorners && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
+      outColors[vertex * 4] = streams.colors[sourceVertex * 4];
+      outColors[vertex * 4 + 1] = streams.colors[sourceVertex * 4 + 1];
+      outColors[vertex * 4 + 2] = streams.colors[sourceVertex * 4 + 2];
+      outColors[vertex * 4 + 3] = streams.colors[sourceVertex * 4 + 3];
+    }
     var outTangents = new Float32Array(streams.tangents.length);
     for (vertex = 0; vertex < vertexCount; vertex++) {
-      sourceVertex = orientation < 0 && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
+      sourceVertex = flipCorners && vertex % 3 ? vertex + (vertex % 3 === 1 ? 1 : -1) : vertex;
       var t = sourceVertex * 4;
       var outT = vertex * 4;
       var tangent = gltfTransformDirection(worldTransform, streams.tangents[t], streams.tangents[t + 1], streams.tangents[t + 2]);
@@ -1454,7 +1455,18 @@
       var w = streams.tangents[t + 3];
       outTangents[outT + 3] = (typeof w === "number" && isFinite(w) ? w : 1) * orientation;
     }
-    return { positions: outPositions, normals: outNormals, uvs: outUVs, uvs1: outUVs1, tangents: outTangents };
+    var outIndices: Uint32Array | null = null;
+    if (indexed) {
+      outIndices = new Uint32Array(streams.indices);
+      if (orientation < 0) {
+        for (var tri = 0; tri + 2 < outIndices.length; tri += 3) {
+          var tmpIdx = outIndices[tri + 1];
+          outIndices[tri + 1] = outIndices[tri + 2];
+          outIndices[tri + 2] = tmpIdx;
+        }
+      }
+    }
+    return { positions: outPositions, normals: outNormals, uvs: outUVs, uvs1: outUVs1, colors: outColors, tangents: outTangents, indices: outIndices };
   }
 
   // Cache keys the bounds/snapshot layers attach to vertices objects.
@@ -1468,7 +1480,7 @@
   function gltfMergeGear(entry, pieces) {
     var v = entry.vertices;
     if (!entry.body) {
-      entry.body = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, uvs1: v.uvs1, tangents: v.tangents, joints: v.joints, weights: v.weights, indices: v.indices };
+      entry.body = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, uvs1: v.uvs1, colors: v.colors, tangents: v.tangents, joints: v.joints, weights: v.weights, indices: v.indices };
     }
     entry.tail = pieces || [];
     gltfRebuildMerged(entry);
@@ -1501,6 +1513,21 @@
           at1 += n1;
         }
         v.uvs1 = uv1;
+      }
+    }
+    var hasColors = !!body.colors;
+    for (p = 0; p < parts.length; p++) if (parts[p].colors) hasColors = true;
+    if (hasColors) {
+      if (parts.length === 1) v.colors = body.colors;
+      else {
+        var col = new Float32Array(total * 4), atc = 0;
+        for (p = 0; p < parts.length; p++) {
+          var nc = parts[p].count * 4;
+          if (parts[p].colors && parts[p].colors.length >= nc) col.set(parts[p].colors.subarray(0, nc), atc);
+          else for (var ci = 0; ci < nc; ci++) col[atc + ci] = 1;
+          atc += nc;
+        }
+        v.colors = col;
       }
     }
     var indexed = false;
@@ -1595,24 +1622,24 @@
           normals: meta.baseNormals,
           uvs: meta.baseUVs,
           tangents: meta.baseTangents,
+          indices: meta.baseIndices || null,
+          colors: meta.baseColors || null,
         };
-        // gltfTransformMorphedStreams: positions through the full transform,
-        // normals through the inverse-transpose 3x3 (correct under
-        // non-uniform scale), tangent xyz through the linear 3x3 with
-        // renormalization and tangent w preserved. Skinned and
-        // morph-animated primitives never register here, so their outputs
-        // are never rigid-transformed a second time.
         var local = nodeMatrix ? gltfTransformMorphedStreams(base, nodeMatrix) : base;
         var finalStreams = model ? gltfTransformMorphedStreams(local, model) : local;
         entry.vertices.positions = finalStreams.positions;
         entry.vertices.normals = finalStreams.normals;
         entry.vertices.tangents = finalStreams.tangents;
         entry.vertices.uvs = finalStreams.uvs;
+        if (finalStreams.indices) entry.vertices.indices = finalStreams.indices;
+        if (finalStreams.colors) entry.vertices.colors = finalStreams.colors;
         if (entry.modelLocalVertices && entry.modelLocalVertices.positions) {
           entry.modelLocalVertices.positions = local.positions;
           entry.modelLocalVertices.normals = local.normals;
           entry.modelLocalVertices.tangents = local.tangents;
           entry.modelLocalVertices.uvs = local.uvs;
+          if (local.indices) entry.modelLocalVertices.indices = local.indices;
+          if (local.colors) entry.modelLocalVertices.colors = local.colors;
           entry.modelLocalVertices.count = meta.vertexCount;
         }
         gltfDropVertexCaches(entry.vertices);
@@ -1622,26 +1649,14 @@
         var source = entry.basePositions || null;
         var target = entry.object;
         if (source && source.length >= 3 && nodeMatrix) {
-          var count3 = Math.floor(source.length / 3) * 3;
+          var outPositions = gltfTransformPositions(source, nodeMatrix);
           if (entry.kind === "points") {
-            var outPositions = new Float32Array(count3);
-            for (var v = 0; v < count3; v += 3) {
-              var pt = gltfTransformPoint(nodeMatrix, source[v], source[v + 1], source[v + 2]);
-              outPositions[v] = pt.x;
-              outPositions[v + 1] = pt.y;
-              outPositions[v + 2] = pt.z;
-            }
             // Fresh array identity every rebuilt frame: the static point VBO
             // cache keys on the typed array, so this forces a real upload.
             target.positions = outPositions;
             target._cachedPos = outPositions;
           } else {
-            var linePoints = new Array(count3 / 3);
-            for (var lv = 0; lv < count3; lv += 3) {
-              var lp = gltfTransformPoint(nodeMatrix, source[lv], source[lv + 1], source[lv + 2]);
-              linePoints[lv / 3] = { x: lp.x, y: lp.y, z: lp.z };
-            }
-            target.points = linePoints;
+            target.points = gltfPositionsToLinePoints(outPositions);
           }
         }
         // Keep the exact model affine outside the animated node-local stream.
@@ -1964,6 +1979,11 @@
   // extraction resets the map, so re-parsing mutable input cannot retain old
   // image bytes. Weak document ownership does not retain parsed GLBs.
   var gltfEmbeddedImageURLs = new WeakMap();
+  var gltfEmbeddedBlobRegistry = typeof FinalizationRegistry === "function"
+    ? new FinalizationRegistry(function (urls: any) {
+        if (typeof URL !== "undefined" && URL.revokeObjectURL) urls.forEach(function (u: any) { URL.revokeObjectURL(u); });
+      })
+    : null;
 
   function gltfCreateBlobURLFromBufferView(gltf, image, binaryBuffer) {
     var urls = gltfEmbeddedImageURLs.get(gltf);
@@ -2035,6 +2055,12 @@
   function gltfMaterialTextureInfos(mat: any) {
     var pbr = mat.pbrMetallicRoughness || {};
     var specular = gltfExtension(mat, "KHR_materials_specular") || {};
+    var clearcoat = gltfExtension(mat, "KHR_materials_clearcoat") || {};
+    var sheen = gltfExtension(mat, "KHR_materials_sheen") || {};
+    var transmission = gltfExtension(mat, "KHR_materials_transmission") || {};
+    var volume = gltfExtension(mat, "KHR_materials_volume") || {};
+    var iridescence = gltfExtension(mat, "KHR_materials_iridescence") || {};
+    var anisotropy = gltfExtension(mat, "KHR_materials_anisotropy") || {};
     var infos: any = {
       baseColor: pbr.baseColorTexture,
       metallicRoughness: pbr.metallicRoughnessTexture,
@@ -2043,8 +2069,37 @@
       emissive: mat.emissiveTexture,
       specular: specular.specularTexture,
       specularColor: specular.specularColorTexture,
+      clearcoat: clearcoat.clearcoatTexture,
+      clearcoatRoughness: clearcoat.clearcoatRoughnessTexture,
+      clearcoatNormal: clearcoat.clearcoatNormalTexture,
+      sheenColor: sheen.sheenColorTexture,
+      sheenRoughness: sheen.sheenRoughnessTexture,
+      transmission: transmission.transmissionTexture,
+      thickness: volume.thicknessTexture,
+      iridescence: iridescence.iridescenceTexture,
+      iridescenceThickness: iridescence.iridescenceThicknessTexture,
+      anisotropy: anisotropy.anisotropyTexture,
     };
     return infos;
+  }
+
+  function gltfTextureTransformData(textureInfo: any): any {
+    var tf = gltfExtension(textureInfo, "KHR_texture_transform");
+    if (!tf) return null;
+    var offset = Array.isArray(tf.offset) ? [Number(tf.offset[0]) || 0, Number(tf.offset[1]) || 0] : [0, 0];
+    var scale = Array.isArray(tf.scale) ? [
+      isFinite(Number(tf.scale[0])) ? Number(tf.scale[0]) : 1,
+      isFinite(Number(tf.scale[1])) ? Number(tf.scale[1]) : 1,
+    ] : [1, 1];
+    var rotation = Number(tf.rotation) || 0;
+    var matrix = gltfTextureTransformMatrix(textureInfo);
+    return {
+      offset: offset,
+      scale: scale,
+      rotation: rotation,
+      texCoord: tf.texCoord != null ? tf.texCoord : null,
+      matrix: matrix,
+    };
   }
 
   // Per-map texCoord (glTF: textureInfo.texCoord, default 0; with
@@ -2116,6 +2171,20 @@
     var volume = gltfExtension(mat, "KHR_materials_volume");
     var thicknessURL = volume ? gltfResolveTexture(gltf, volume.thicknessTexture, binaryBuffer) : "";
     var specularColorURL = specular ? gltfResolveTexture(gltf, specular.specularColorTexture, binaryBuffer) : "";
+    var clearcoatExt = gltfExtension(mat, "KHR_materials_clearcoat");
+    var clearcoatURL = clearcoatExt ? gltfResolveTexture(gltf, clearcoatExt.clearcoatTexture, binaryBuffer) : "";
+    var clearcoatRoughnessURL = clearcoatExt ? gltfResolveTexture(gltf, clearcoatExt.clearcoatRoughnessTexture, binaryBuffer) : "";
+    var clearcoatNormalURL = clearcoatExt ? gltfResolveTexture(gltf, clearcoatExt.clearcoatNormalTexture, binaryBuffer) : "";
+    var sheenExt = gltfExtension(mat, "KHR_materials_sheen");
+    var sheenColorURL = sheenExt ? gltfResolveTexture(gltf, sheenExt.sheenColorTexture, binaryBuffer) : "";
+    var sheenRoughnessURL = sheenExt ? gltfResolveTexture(gltf, sheenExt.sheenRoughnessTexture, binaryBuffer) : "";
+    var transmissionExt = gltfExtension(mat, "KHR_materials_transmission");
+    var transmissionURL = transmissionExt ? gltfResolveTexture(gltf, transmissionExt.transmissionTexture, binaryBuffer) : "";
+    var iridescenceExt = gltfExtension(mat, "KHR_materials_iridescence");
+    var iridescenceURL = iridescenceExt ? gltfResolveTexture(gltf, iridescenceExt.iridescenceTexture, binaryBuffer) : "";
+    var iridescenceThicknessURL = iridescenceExt ? gltfResolveTexture(gltf, iridescenceExt.iridescenceThicknessTexture, binaryBuffer) : "";
+    var anisotropyExt = gltfExtension(mat, "KHR_materials_anisotropy");
+    var anisotropyURL = anisotropyExt ? gltfResolveTexture(gltf, anisotropyExt.anisotropyTexture, binaryBuffer) : "";
 
     // emissiveFactor is a linear RGB colour, not a scalar — a red-only
     // emissive on a blue albedo must glow red, never albedo-blue. Keep it as
@@ -2166,6 +2235,15 @@
       specularColorURL
     );
     if (thicknessURL) Reflect.set(textureDescriptors, "thickness", gltfTextureDescriptor(thicknessURL, "data", "linear", "g"));
+    if (clearcoatURL) Reflect.set(textureDescriptors, "clearcoat", gltfTextureDescriptor(clearcoatURL, "data", "linear", "r"));
+    if (clearcoatRoughnessURL) Reflect.set(textureDescriptors, "clearcoatRoughness", gltfTextureDescriptor(clearcoatRoughnessURL, "data", "linear", "g"));
+    if (clearcoatNormalURL) Reflect.set(textureDescriptors, "clearcoatNormal", gltfTextureDescriptor(clearcoatNormalURL, "normal", "linear", "rgb"));
+    if (sheenColorURL) Reflect.set(textureDescriptors, "sheenColor", gltfTextureDescriptor(sheenColorURL, "albedo", "srgb", "rgb"));
+    if (sheenRoughnessURL) Reflect.set(textureDescriptors, "sheenRoughness", gltfTextureDescriptor(sheenRoughnessURL, "data", "linear", "a"));
+    if (transmissionURL) Reflect.set(textureDescriptors, "transmission", gltfTextureDescriptor(transmissionURL, "data", "linear", "r"));
+    if (iridescenceURL) Reflect.set(textureDescriptors, "iridescence", gltfTextureDescriptor(iridescenceURL, "data", "linear", "r"));
+    if (iridescenceThicknessURL) Reflect.set(textureDescriptors, "iridescenceThickness", gltfTextureDescriptor(iridescenceThicknessURL, "data", "linear", "g"));
+    if (anisotropyURL) Reflect.set(textureDescriptors, "anisotropy", gltfTextureDescriptor(anisotropyURL, "data", "linear", "rg"));
     // glTF samplers default to REPEAT on both axes, including transformed UVs.
     var textureInfos = {
       thickness: volume && volume.thicknessTexture,
@@ -2174,7 +2252,17 @@
       occlusion: mat.occlusionTexture, emissive: mat.emissiveTexture,
       specularIntensity: specular && specular.specularTexture,
       specularColor: specular && specular.specularColorTexture,
+      clearcoat: clearcoatExt && clearcoatExt.clearcoatTexture,
+      clearcoatRoughness: clearcoatExt && clearcoatExt.clearcoatRoughnessTexture,
+      clearcoatNormal: clearcoatExt && clearcoatExt.clearcoatNormalTexture,
+      sheenColor: sheenExt && sheenExt.sheenColorTexture,
+      sheenRoughness: sheenExt && sheenExt.sheenRoughnessTexture,
+      transmission: transmissionExt && transmissionExt.transmissionTexture,
+      iridescence: iridescenceExt && iridescenceExt.iridescenceTexture,
+      iridescenceThickness: iridescenceExt && iridescenceExt.iridescenceThicknessTexture,
+      anisotropy: anisotropyExt && anisotropyExt.anisotropyTexture,
     };
+    var perMapTransforms: any = {};
     for (var textureSlot of Object.keys(textureDescriptors)) {
       var textureInfo = Reflect.get(textureInfos, textureSlot);
       var texture = textureInfo && gltf.textures && gltf.textures[textureInfo.index];
@@ -2182,6 +2270,11 @@
       var descriptor = Reflect.get(textureDescriptors, textureSlot);
       descriptor.wrapS = [33071, 33648, 10497].indexOf(sampler.wrapS) >= 0 ? sampler.wrapS : 10497;
       descriptor.wrapT = [33071, 33648, 10497].indexOf(sampler.wrapT) >= 0 ? sampler.wrapT : 10497;
+      var slotTF = gltfTextureTransformData(textureInfo);
+      if (slotTF) {
+        descriptor.uvTransform = slotTF;
+        perMapTransforms[textureSlot] = slotTF;
+      }
     }
     var record = {
       kind: "standard",
@@ -2213,15 +2306,23 @@
       record.textureDescriptors = textureDescriptors;
     }
 
-    // KHR_materials_clearcoat -> StandardMaterial.Clearcoat, range 0 to 1.
+    // KHR_materials_clearcoat -> clearcoat factor, roughness, and textures.
     var clearcoat = gltfExtension(mat, "KHR_materials_clearcoat");
     /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (clearcoat) {
       record.clearcoat = gltfExtensionFactor(clearcoat, "clearcoatFactor", 0, 0, 1);
+      var recCC: any = record;
+      recCC.clearcoatRoughness = gltfExtensionFactor(clearcoat, "clearcoatRoughnessFactor", 0, 0, 1);
+      if (clearcoatURL) recCC.clearcoatMap = clearcoatURL;
+      if (clearcoatRoughnessURL) recCC.clearcoatRoughnessMap = clearcoatRoughnessURL;
+      if (clearcoatNormalURL) recCC.clearcoatNormalMap = clearcoatNormalURL;
+      if (clearcoatExt && clearcoatExt.clearcoatNormalTexture && typeof clearcoatExt.clearcoatNormalTexture.scale === "number" && isFinite(clearcoatExt.clearcoatNormalTexture.scale)) {
+        recCC.clearcoatNormalScale = clearcoatExt.clearcoatNormalTexture.scale;
+      } else if (clearcoatNormalURL) {
+        recCC.clearcoatNormalScale = 1.0;
+      }
     }
 
-    // KHR_materials_sheen carries a colour and a roughness. StandardMaterial
-    // carries one scalar sheen strength, so take the colour peak. The sheen
-    // roughness and the colour hue are dropped.
+    // KHR_materials_sheen: preserve peak scalar `sheen` plus full color/roughness/maps.
     var sheen = gltfExtension(mat, "KHR_materials_sheen");
     if (sheen) {
       /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var sheenColor = sheen.sheenColorFactor;
@@ -2231,12 +2332,18 @@
             Number(sheenColor[1]) || 0,
             Number(sheenColor[2]) || 0)))
         : 0;
+      var recSh: any = record;
+      recSh.sheenColor = gltfColor3Property(sheenColor, [0, 0, 0]);
+      recSh.sheenRoughness = gltfExtensionFactor(sheen, "sheenRoughnessFactor", 0, 0, 1);
+      if (sheenColorURL) recSh.sheenColorMap = sheenColorURL;
+      if (sheenRoughnessURL) recSh.sheenRoughnessMap = sheenRoughnessURL;
     }
 
-    // KHR_materials_transmission -> StandardMaterial.Transmission, 0 to 1.
+    // KHR_materials_transmission -> factor + transmissionMap.
     var transmission = gltfExtension(mat, "KHR_materials_transmission");
     /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (transmission) {
       record.transmission = gltfExtensionFactor(transmission, "transmissionFactor", 0, 0, 1);
+      if (transmissionURL) (record as any).transmissionMap = transmissionURL;
     }
 
     // KHR_materials_volume: thicknessFactor times linear texture green.
@@ -2249,24 +2356,36 @@
       });
     }
 
-    // KHR_materials_iridescence -> StandardMaterial.Iridescence, 0 to 1.
+    // KHR_materials_iridescence -> factor, IOR, thickness range, and maps.
     var iridescence = gltfExtension(mat, "KHR_materials_iridescence");
     /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (iridescence) {
       record.iridescence = gltfExtensionFactor(iridescence, "iridescenceFactor", 0, 0, 1);
+      var recIr: any = record;
+      var irAny: any = iridescence;
+      recIr.iridescenceIOR = typeof irAny.iridescenceIor === "number" && isFinite(irAny.iridescenceIor) && irAny.iridescenceIor > 0 ? irAny.iridescenceIor : 1.3;
+      recIr.iridescenceThicknessMin = typeof irAny.iridescenceThicknessMinimum === "number" && isFinite(irAny.iridescenceThicknessMinimum) && irAny.iridescenceThicknessMinimum >= 0 ? irAny.iridescenceThicknessMinimum : 100;
+      recIr.iridescenceThicknessMax = typeof irAny.iridescenceThicknessMaximum === "number" && isFinite(irAny.iridescenceThicknessMaximum) && irAny.iridescenceThicknessMaximum >= 0 ? irAny.iridescenceThicknessMaximum : 400;
+      if (iridescenceURL) recIr.iridescenceMap = iridescenceURL;
+      if (iridescenceThicknessURL) recIr.iridescenceThicknessMap = iridescenceThicknessURL;
     }
 
-    // KHR_materials_anisotropy carries an unsigned strength and a rotation in
-    // radians. StandardMaterial.Anisotropy is one signed scalar from -1 to 1,
-    // where the sign selects the tangent or the bitangent direction. Project
-    // the rotation onto that axis pair with cos(2 * rotation): a rotation of 0
-    // gives +strength along the tangent and a rotation of pi/2 gives -strength
-    // along the bitangent. Rotations between the two axes lose their exact
-    // angle.
+    // KHR_materials_anisotropy: keep projected signed `anisotropy` plus strength, rotation, and map.
     var anisotropy = gltfExtension(mat, "KHR_materials_anisotropy");
     if (anisotropy) {
       var strength = gltfExtensionFactor(anisotropy, "anisotropyStrength", 0, 0, 1);
       /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var rotation = Number(anisotropy.anisotropyRotation) || 0;
       record.anisotropy = Math.max(-1, Math.min(1, strength * Math.cos(2 * rotation)));
+      var recAn: any = record;
+      recAn.anisotropyStrength = strength;
+      recAn.anisotropyRotation = rotation;
+      if (anisotropyURL) recAn.anisotropyMap = anisotropyURL;
+    }
+
+    // KHR_materials_dispersion -> dispersion scalar (>= 0).
+    var dispersionExt: any = gltfExtension(mat, "KHR_materials_dispersion");
+    if (dispersionExt) {
+      var dispVal = typeof dispersionExt.dispersion === "number" && isFinite(dispersionExt.dispersion) && dispersionExt.dispersion >= 0 ? dispersionExt.dispersion : 0;
+      (record as any).dispersion = dispVal;
     }
 
     // KHR_materials_specular -> StandardMaterial.specularIntensity and
@@ -2328,6 +2447,9 @@
     var recordUV: any = record;
     recordUV.uvSet = uvInfo.uvSet;
     recordUV.texCoords = uvInfo.sets;
+    if (Object.keys(perMapTransforms).length) {
+      recordUV.textureTransforms = perMapTransforms;
+    }
     if (uvInfo.secondary >= 0) {
       recordUV.uvSet1 = uvInfo.secondary;
       recordUV.occlusionTexCoord = uvInfo.sets.occlusion === uvInfo.secondary ? 1 : 0;
@@ -2419,7 +2541,7 @@
     return { positions: transformed, count: Math.floor(transformed.length / 3) };
   }
 
-  function gltfExtractMeshNode(gltf, meshIndex, binaryBuffer, worldTransform, result, skinIndex, node, idSuffix, nodeIndex, instanceMatrix, animateTRSFlag) {
+  function gltfExtractMeshNode(gltf, meshIndex, binaryBuffer, worldTransform, result, skinIndex, node, idSuffix, nodeIndex, instanceMatrix, animateTRSFlag, instanceBatch?: any) {
     var mesh = gltf.meshes[meshIndex];
     if (!mesh) {
       return;
@@ -2568,6 +2690,8 @@
         objectTangents = transformed.tangents;
         geometry.uvs = transformed.uvs;
         geometry.uvs1 = transformed.uvs1;
+        geometry.colors = transformed.colors;
+        if (transformed.indices) geometry.indices = transformed.indices;
       }
 
       // Determine render pass from material alpha mode.
@@ -2575,7 +2699,7 @@
 
       var objectID = gltfPrimitiveID(mesh, meshIndex, "prim", p, suffix);
 
-      var vertices = {
+      var vertices: any = {
         positions: objectPositions,
         normals: objectNormals,
         uvs: geometry.uvs,
@@ -2583,10 +2707,16 @@
         count: vertCount,
       };
       if (geometry.uvs1) {
-        (vertices as any).uvs1 = geometry.uvs1;
+        vertices.uvs1 = geometry.uvs1;
+      }
+      if (geometry.colors) {
+        vertices.colors = geometry.colors;
+      }
+      if (geometry.indices) {
+        vertices.indices = geometry.indices;
       }
 
-      var object = {
+      var object: any = {
         id: objectID,
         kind: "gltf-mesh",
         // glTF triangle primitives are solid even without a base-color map.
@@ -2600,35 +2730,47 @@
         renderPass: renderPass, blendMode: renderPass, depthWrite: renderPass === "opaque",
         doubleSided: material.doubleSided,
       };
+      if (instanceBatch) {
+        object.instanced = true;
+        object.isInstanced = true;
+        object.instanceCount = instanceBatch.count;
+        object.transforms = instanceBatch.matrices;
+        object.instanceMatrices = instanceBatch.matrices;
+        if (instanceBatch.colors) object.instanceColors = instanceBatch.colors;
+        if (Array.isArray(result.instancedMeshes)) {
+          result.instancedMeshes.push({
+            id: objectID,
+            meshIndex: meshIndex,
+            primitiveIndex: p,
+            nodeIndex: nodeIndex,
+            nodeName: node && node.name ? node.name : "",
+            instanceCount: instanceBatch.count,
+            transforms: instanceBatch.matrices,
+            instanceMatrices: instanceBatch.matrices,
+            instanceColors: instanceBatch.colors || null,
+            vertices: vertices,
+            material: material,
+            renderPass: renderPass,
+            doubleSided: material.doubleSided,
+          });
+        }
+      }
 
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (primitiveSkinned) {
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ vertices.joints = geometry.joints;
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ vertices.weights = geometry.weights;
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ object.skinIndex = skinIndex;
+      if (primitiveSkinned) {
+        vertices.joints = geometry.joints;
+        vertices.weights = geometry.weights;
+        object.skinIndex = skinIndex;
         object.skin = skin;
       }
 
       if (geometry.morphMeta) {
         geometry.morphMeta.targetNames = gltfMorphTargetNames(mesh, primitive);
-        // Private internal morph metadata (never a public morphTargets /
-        // morphWeights field): the mount layer reads it at instantiation.
-        // Immutable and shared by every clone; the GLB binary and glTF graph
-        // are not retained — only copied streams and validated defaults.
         geometry.morphMeta.instanced = suffix.indexOf("-inst-") === 0;
         if (geometry.morphMeta.instanced && instanceMatrix) {
-          // Authored instance-local matrix for morph time: composed after
-          // the animated node-world matrix. The baked node matrix already
-          /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ // contains it, so it is never applied twice.
-          geometry.morphMeta.instanceMatrix = gltfCopyMat4(instanceMatrix);
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ }
+          (geometry.morphMeta as any).instanceMatrix = gltfCopyMat4(instanceMatrix);
+        }
         object._morphAnim = geometry.morphMeta;
       } else if (!primitiveSkinned && animateTRS) {
-        // Rigid TRS playback: retain pristine primitive-local streams (post
-        // static morph fold, pre world transform) plus node bookkeeping.
-        // Skinned primitives are skipped — their node transforms fold in at
-        // skin time through the joint matrices — and morph-animated
-        // primitives are skipped — the morph apply already composes animated
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ // node matrices so rigid transforms are never applied twice.
         object._nodeAnim = {
           nodeIndex: nodeIndex,
           instanced: suffix.indexOf("-inst-") === 0,
@@ -2639,6 +2781,8 @@
           baseNormals: new Float32Array(geometry.normals),
           baseTangents: new Float32Array(geometry.tangents),
           baseUVs: new Float32Array(geometry.uvs),
+          baseIndices: geometry.indices ? new Uint32Array(geometry.indices) : null,
+          baseColors: geometry.colors ? new Float32Array(geometry.colors) : null,
         };
       }
 
@@ -2657,37 +2801,42 @@
   // node. Return one 4x4 matrix per instance, in the node's own space. A loader
   // that ignores the extension draws one instance instead of every instance, so
   // reading it is a correctness fix, not an optimization.
-  function gltfInstanceTransforms(gltf, node, binaryBuffer) {
+  function gltfInstanceData(gltf: any, node: any, binaryBuffer: any) {
     var instancing = gltfExtension(node, "EXT_mesh_gpu_instancing");
     var attributes = instancing && instancing.attributes;
-    if (!attributes) {
-      return null;
+    if (!attributes) return null;
+    function stream(name: string) {
+      return attributes[name] != null ? gltfReadAccessor(gltf, attributes[name], binaryBuffer) : null;
     }
-    function stream(name) {
-      return attributes[name] != null
-        ? gltfReadAccessor(gltf, attributes[name], binaryBuffer)
-        : null;
-    }
-    var t = stream("TRANSLATION");
-    var r = stream("ROTATION");
-    var s = stream("SCALE");
-    var count = Math.max(
-      t ? Math.floor(t.length / 3) : 0,
-      r ? Math.floor(r.length / 4) : 0,
-      s ? Math.floor(s.length / 3) : 0
-    );
-    if (!count) {
-      return null;
-    }
-    var out = [];
+    var t = stream("TRANSLATION"), r = stream("ROTATION"), s = stream("SCALE");
+    var count = Math.max(t ? Math.floor(t.length / 3) : 0, r ? Math.floor(r.length / 4) : 0, s ? Math.floor(s.length / 3) : 0);
+    if (!count) return null;
+    var matrices = [];
     for (var i = 0; i < count; i++) {
-      out.push(sceneTRSToMat4(
+      matrices.push(sceneTRSToMat4(
         t ? [t[i * 3], t[i * 3 + 1], t[i * 3 + 2]] : [0, 0, 0],
         r ? [r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]] : [0, 0, 0, 1],
         s ? [s[i * 3], s[i * 3 + 1], s[i * 3 + 2]] : [1, 1, 1]
       ));
     }
-    return out;
+    var colAttrName = attributes._COLOR_0 != null ? "_COLOR_0" : attributes.COLOR_0 != null ? "COLOR_0" : null;
+    var colors = colAttrName ? gltfNormalizeColorAttribute({ accessor: gltf.accessors[attributes[colAttrName]], values: stream(colAttrName) }) : null;
+    return { matrices: matrices, colors: colors, count: count };
+  }
+
+  function gltfMeshPrimitivesAllTriangles(gltf: any, meshIndex: number): boolean {
+    var mesh = gltf.meshes && gltf.meshes[meshIndex];
+    if (!mesh || !Array.isArray(mesh.primitives) || !mesh.primitives.length) return false;
+    for (var p = 0; p < mesh.primitives.length; p++) {
+      var mode = mesh.primitives[p].mode != null ? mesh.primitives[p].mode : 4;
+      if (mode !== 4 && mode !== 5 && mode !== 6) return false;
+    }
+    return true;
+  }
+
+  function gltfInstanceTransforms(gltf, node, binaryBuffer) {
+    var data = gltfInstanceData(gltf, node, binaryBuffer);
+    return data ? data.matrices : null;
   }
 
   // KHR_lights_punctual: the document declares lights under
@@ -2782,22 +2931,44 @@
     if (node.mesh != null) {
       var skin = node.skin != null ? node.skin : null;
       var nodeSuffix = gltfNodeSuffix(sharedMeshes && sharedMeshes[node.mesh], nodeIndex);
-      var instances = gltfInstanceTransforms(gltf, node, binaryBuffer);
-      if (instances) {
-        for (var n = 0; n < instances.length; n++) {
+      var instData = gltfInstanceData(gltf, node, binaryBuffer);
+      if (instData) {
+        var animateMorphNode = gltfRetainMorphs || gltfNodeHasWeightAnimation(gltf, nodeIndex);
+        if (skin == null && !animated && !animateMorphNode && gltfMeshPrimitivesAllTriangles(gltf, node.mesh)) {
+          var packed = new Float32Array(instData.count * 16);
+          for (var n = 0; n < instData.count; n++) {
+            packed.set(sceneMat4Multiply(worldTransform, instData.matrices[n]), n * 16);
+          }
           gltfExtractMeshNode(
             gltf,
             node.mesh,
             binaryBuffer,
-            sceneMat4Multiply(worldTransform, instances[n]),
+            new Float32Array(SCENE_IDENTITY_MAT4),
             result,
-            skin,
+            null,
             node,
-            "-inst-" + n + nodeSuffix,
+            nodeSuffix,
             nodeIndex,
-            instances[n],
-            animated
+            null,
+            false,
+            { matrices: packed, colors: instData.colors, count: instData.count }
           );
+        } else {
+          for (var n = 0; n < instData.matrices.length; n++) {
+            gltfExtractMeshNode(
+              gltf,
+              node.mesh,
+              binaryBuffer,
+              sceneMat4Multiply(worldTransform, instData.matrices[n]),
+              result,
+              skin,
+              node,
+              "-inst-" + n + nodeSuffix,
+              nodeIndex,
+              instData.matrices[n],
+              animated
+            );
+          }
         }
       } else {
         gltfExtractMeshNode(gltf, node.mesh, binaryBuffer, worldTransform, result, skin, node, nodeSuffix, nodeIndex, null, animated);
@@ -2925,6 +3096,7 @@
     "KHR_materials_transmission",
     "KHR_materials_iridescence",
     "KHR_materials_anisotropy",
+    "KHR_materials_dispersion",
     "KHR_materials_unlit",
     "KHR_materials_specular",
     "KHR_texture_transform",
@@ -2985,10 +3157,12 @@
   }
 
   function gltfExtractSceneOnce(gltf: any, binaryBuffer: any) {
-    gltfEmbeddedImageURLs.set(gltf, new Map());
+    var embedded = new Map();
+    gltfEmbeddedImageURLs.set(gltf, embedded);
     gltfCheckExtensions(gltf);
     var result = {
       objects: [],
+      instancedMeshes: [],
       points: [],
       materials: [],
       lights: [],
@@ -3022,7 +3196,7 @@
 
     // Extract animations.
     result.animations = gltfExtractAnimations(gltf, binaryBuffer);
-
+    if (embedded.size && gltfEmbeddedBlobRegistry) gltfEmbeddedBlobRegistry.register(result.materials, embedded);
     return result;
   }
 
@@ -3594,7 +3768,17 @@
     if (isGLB) {
       response = await gltfFetchModelResource(url, "GLB");
       var arrayBuffer = await response.arrayBuffer();
-      var parsed = sceneParseGLB(arrayBuffer);
+      var workerAPI = typeof window !== "undefined" ? (window as any).__gosx_scene3d_gltf_worker : null;
+      var parsed: any = workerAPI && typeof workerAPI.decodeGLB === "function"
+        ? await workerAPI.decodeGLB(arrayBuffer, { keepInput: true })
+        : sceneParseGLB(arrayBuffer);
+      if (parsed && Array.isArray(parsed.meshoptDecoded) && parsed.json && Array.isArray(parsed.json.bufferViews)) {
+        for (var mi = 0; mi < parsed.meshoptDecoded.length && mi < parsed.json.bufferViews.length; mi++) {
+          if (parsed.meshoptDecoded[mi] && parsed.json.bufferViews[mi]) {
+            gltfMeshoptViews.set(parsed.json.bufferViews[mi], parsed.meshoptDecoded[mi]);
+          }
+        }
+      }
       var parsedBufferPromise = gltfFetchExternalBuffers(parsed.json, assetURL, parsed.binaryBuffer);
       parsedBufferPromise.catch(function() {});
       var baseSrc = gltfPointOverlayBaseSrc(parsed.json);
@@ -3656,7 +3840,7 @@
     // Collection names share their model-asset spellings, so one sweep copies
     // every present list and substitutes an empty one where absent.
     var collections = [
-      "objects", "points", "labels", "sprites", "lights",
+      "objects", "instancedMeshes", "points", "labels", "sprites", "lights",
       "materials", "animations", "skins", "nodes",
     ];
     var asset = { src: src || "" };

@@ -27,6 +27,36 @@ type projectBuildConfig struct {
 	Prerender projectBuildPrerender `json:"prerender"`
 	// Selena configures the build-time Selena artifact step (gosx selena).
 	Selena selenabuild.Options `json:"selena"`
+	// Assets configures build-time assetpipe.Execute execution during `gosx build`.
+	Assets projectBuildAssets `json:"assets"`
+}
+
+type projectBuildAssets struct {
+	Enabled                 bool     `json:"enabled"`
+	Roots                   []string `json:"roots"`
+	Out                     string   `json:"out"`
+	Only                    []string `json:"only"`
+	VariantManifest         *bool    `json:"variantManifest"`
+	MipStream               bool     `json:"mipStream"`
+	MipStreamSplit          int      `json:"mipStreamSplit"`
+	DisableBlockCompression bool     `json:"disableBlockCompression"`
+	BlockQuality            string   `json:"blockQuality"`
+}
+
+func (a projectBuildAssets) variantManifestEnabled() bool {
+	return a.VariantManifest == nil || *a.VariantManifest
+}
+
+func validateAssetsConfig(a projectBuildAssets) error {
+	if a.MipStreamSplit < 0 {
+		return fmt.Errorf("build.assets.mipStreamSplit must not be negative")
+	}
+	switch strings.ToLower(strings.TrimSpace(a.BlockQuality)) {
+	case "", "fast", "balanced", "best":
+	default:
+		return fmt.Errorf("build.assets.blockQuality %q must be fast, balanced, or best", a.BlockQuality)
+	}
+	return nil
 }
 
 type projectBuildServer struct {
@@ -149,6 +179,9 @@ func loadProjectConfig(dir string) (projectConfig, error) {
 	}
 	if err := validateIslandsBackend(cfg.Build.Islands.Backend); err != nil {
 		return projectConfig{}, err
+	}
+	if err := validateAssetsConfig(cfg.Build.Assets); err != nil {
+		return projectConfig{}, fmt.Errorf("decode %s: %w", path, err)
 	}
 	return cfg, nil
 }

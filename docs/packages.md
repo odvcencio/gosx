@@ -61,6 +61,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `assetpipe/texture` | experimental | yes | Builds GPU-ready raster texture variants in pure Go. |
 | `assetpipe/texture/bc7` | experimental | yes | Encodes and decodes BC7 texture blocks in pure Go. |
 | `assetpipe/texture/bcn` | experimental | yes | Encodes 4x4 block-compressed textures: BC1, BC3, BC4 and BC5. |
+| `assetpipe/texture/etc2` | experimental | yes | Encodes and decodes 4x4 ETC2 RGB8 and ETC2 RGBA8 (EAC alpha) texture blocks in pure Go. |
 | `assetpipe/variantsel` | experimental | yes | The capability vocabulary that asset variants and the server's fidelity verdict share. |
 | `engine` | stable | yes | Provides the runtime for GoSX engine components. |
 | `engine/host` | stable | yes | The transport-neutral half of an engine host: the part of an engine that publishes views to a page and answers its calls, with no knowledge of how the page is reached. |
@@ -230,10 +231,12 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 | `perf/budget` | internal-use | yes | Loads the versioned inputs for performance allocations. |
 | `perf/ouroboros` | internal-use | yes | Browser and build-size evidence tooling for performance gates. |
 | `perf/perftest` | internal-use | yes | Provides testing.T-integrated browser profiling helpers for use in .dmj test blocks and Go test functions. |
+| `perf/scene3d_bench` | internal-use | yes | Provides a head-to-head benchmark harness comparing GoSX Scene3D against a Three.js reference harness across five canonical 3D workloads: |
 | `perf/wire` | internal-use | yes | Measures what a page costs over the network before any script runs: the document, every resource the HTML asks the browser to load, and every runtime asset the GoSX manifest tells the bootstrap to fetch. |
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
 | `scripts` | internal-use | yes | Verifies the generated client bundle artifacts promised by client/js/bootstrap-src/chunks.json. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |
+| `scripts/scene3d-temporal-reference` | internal-use | yes | Records matched, fixed-step WebGPU frames from the Scene3D benchmark museum. |
 | `test/desktop/installer-smoke` | internal-use | yes | Smoke test program for the desktop installer. |
 | `test/desktop/update-check-fixture` | internal-use | yes | Update-feed fixture server for desktop update tests. |
 | `test/desktop/update-check-smoke` | internal-use | yes | Smoke test program for the desktop update check. |

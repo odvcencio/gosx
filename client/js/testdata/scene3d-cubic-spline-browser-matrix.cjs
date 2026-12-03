@@ -516,7 +516,7 @@ function checkAffine(failures, value, webgpu) {
           name + '.affine.wgDraw.modelOffset');
         exact(failures, affine.wgDraw.frontFace, 'cw',
           name + '.affine.wgDraw.frontFace');
-        exact(failures, affine.wgDraw.cullMode, 'none',
+        exact(failures, affine.wgDraw.cullMode, 'back',
           name + '.affine.wgDraw.cullMode');
         check(failures, affine.wgDraw.bundle > 0 &&
           Array.isArray(affine.executedBundles) &&

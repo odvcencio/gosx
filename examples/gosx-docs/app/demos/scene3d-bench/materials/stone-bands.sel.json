@@ -1,0 +1,152 @@
+{
+  "schema": "selena.artifact.v1",
+  "compiler": "v0.6.1-0.20261118153911-ea402fd4ab7d",
+  "languageVersion": "selena.lang.v1",
+  "source": {
+    "path": "stone-bands.sel",
+    "sha256": "61dfc3354aef70990958a6fbdeeace3a538560130e522749a4cd61ec1300e18e"
+  },
+  "options": {
+    "targets": [
+      "wgsl",
+      "gles"
+    ]
+  },
+  "default": "StoneBands",
+  "materials": [
+    {
+      "name": "StoneBands",
+      "layout": {
+        "schemaVersion": "selena.descriptor.v1",
+        "languageVersion": "selena.lang.v1",
+        "material": "StoneBands",
+        "kind": "surface",
+        "entryPoints": {
+          "vertex": "",
+          "fragment": "selenaSurface"
+        },
+        "uniformBlock": {
+          "size": 48,
+          "fields": [
+            {
+              "name": "lightLayer",
+              "type": "vec3",
+              "offset": 0,
+              "size": 12
+            },
+            {
+              "name": "darkLayer",
+              "type": "vec3",
+              "offset": 16,
+              "size": 12
+            },
+            {
+              "name": "frequency",
+              "type": "float",
+              "offset": 28,
+              "size": 4
+            },
+            {
+              "name": "detailScale",
+              "type": "float",
+              "offset": 32,
+              "size": 4
+            },
+            {
+              "name": "detailStrength",
+              "type": "float",
+              "offset": 36,
+              "size": 4
+            }
+          ],
+          "defaults": [
+            {
+              "name": "lightLayer",
+              "type": "vec3",
+              "values": [
+                0.5,
+                0.36,
+                0.245
+              ]
+            },
+            {
+              "name": "darkLayer",
+              "type": "vec3",
+              "values": [
+                0.29,
+                0.18,
+                0.115
+              ]
+            },
+            {
+              "name": "frequency",
+              "type": "float",
+              "values": [
+                3
+              ]
+            },
+            {
+              "name": "detailScale",
+              "type": "float",
+              "values": [
+                0.72
+              ]
+            },
+            {
+              "name": "detailStrength",
+              "type": "float",
+              "values": [
+                0.42
+              ]
+            }
+          ]
+        },
+        "attributes": [],
+        "textures": [
+          {
+            "name": "terrainDetail",
+            "dimension": "2d",
+            "wgsl": {
+              "group": 0,
+              "textureBinding": 0,
+              "samplerBinding": 0
+            },
+            "gl": {
+              "uniform": "terrainDetail",
+              "unit": 0
+            },
+            "metal": {
+              "texture": 0,
+              "sampler": 0
+            }
+          }
+        ],
+        "wgsl": {
+          "group": 2,
+          "binding": 0
+        },
+        "metal": {
+          "buffer": 0
+        },
+        "surface": {
+          "abi": "selena.surface.v1",
+          "function": "selenaSurface",
+          "textureNames": [
+            "selenaSurfaceTex0"
+          ],
+          "glUniformPrefix": "selena_"
+        }
+      },
+      "shaders": [
+        {
+          "target": "wgsl",
+          "source": "struct SelenaSurfaceGeo {\n  worldPos : vec3<f32>,\n  worldNormal : vec3<f32>,\n  uv : vec2<f32>,\n  tangent : vec3<f32>,\n  bitangent : vec3<f32>,\n  viewDir : vec3<f32>,\n  color : vec4<f32>,\n};\nstruct SelenaSurface {\n  baseColor : vec3<f32>,\n  alpha : f32,\n  normal : vec3<f32>,\n  roughness : f32,\n  metallic : f32,\n  occlusion : f32,\n  emissive : vec3<f32>,\n  clearcoat : f32,\n  clearcoatRoughness : f32,\n  sheen : f32,\n  transmission : f32,\n};\nstruct SelenaSurfaceParams {\n  lightLayer : vec3<f32>,\n  darkLayer : vec3<f32>,\n  frequency : f32,\n  detailScale : f32,\n  detailStrength : f32,\n};\n@group(2) @binding(0) var<uniform> selenaParams : SelenaSurfaceParams;\nfn selenaSurface(selenaGeo : SelenaSurfaceGeo) -> SelenaSurface {\n  let p = selenaGeo.worldPos;\n  let n = normalize(selenaGeo.worldNormal);\n  let w2 = (n * n);\n  let w4 = (w2 * w2);\n  let weights = (w4 / ((w4.x + w4.y) + w4.z));\n  let xField = textureSample(selenaSurfaceTex0, selenaSurfaceTex0Sampler, (p.zy * selenaParams.detailScale));\n  let yField = textureSample(selenaSurfaceTex0, selenaSurfaceTex0Sampler, (p.xz * selenaParams.detailScale));\n  let zField = textureSample(selenaSurfaceTex0, selenaSurfaceTex0Sampler, (p.xy * selenaParams.detailScale));\n  let zeroSlope = vec2<f32>(128.0, 128.0);\n  let xSlope = (((xField.rg * 255.0) - zeroSlope) / 127.0);\n  let ySlope = (((yField.rg * 255.0) - zeroSlope) / 127.0);\n  let zSlope = (((zField.rg * 255.0) - zeroSlope) / 127.0);\n  let gradient = (((weights.x * vec3<f32>(0.0, xSlope.y, xSlope.x)) + (weights.y * vec3<f32>(ySlope.x, 0.0, ySlope.y))) + (weights.z * vec3<f32>(zSlope.x, zSlope.y, 0.0)));\n  let variance = vec3<f32>(max(((2.0 * xField.a) - dot(xSlope, xSlope)), 0.0), max(((2.0 * yField.a) - dot(ySlope, ySlope)), 0.0), max(((2.0 * zField.a) - dot(zSlope, zSlope)), 0.0));\n  let height = dot(weights, vec3<f32>(xField.b, yField.b, zField.b));\n  let bed = (((p.y + (0.18 * sin((p.x * 0.8)))) + (0.1 * sin((p.z * 1.3)))) + (0.22 * (height - 0.5)));\n  let layer = (0.5 + (0.5 * sin((bed * selenaParams.frequency))));\n  let strength = (selenaParams.detailStrength * mix(0.65, 1.0, layer));\n  let normal = normalize((n - (strength * (gradient - (n * dot(n, gradient))))));\n  let color = (mix(selenaParams.darkLayer, selenaParams.lightLayer, layer) * (0.86 + (0.26 * height)));\n  let roughness = mix(0.86, 0.66, layer);\n  let alpha = (roughness * roughness);\n  let filtered = sqrt(sqrt(min(1.0, ((alpha * alpha) + ((strength * strength) * dot(weights, variance))))));\n  let selenaOut_baseColor = color;\n  let selenaOut_alpha = 1.0;\n  let selenaOut_normal = normal;\n  let selenaOut_roughness = filtered;\n  let selenaOut_metallic = 0.0;\n  let selenaOut_occlusion = 1.0;\n  let selenaOut_emissive = vec3<f32>(0.0, 0.0, 0.0);\n  let selenaOut_clearcoat = 0.0;\n  let selenaOut_clearcoatRoughness = 0.03;\n  let selenaOut_sheen = 0.0;\n  let selenaOut_transmission = 0.0;\n  return SelenaSurface(selenaOut_baseColor, selenaOut_alpha, selenaOut_normal, selenaOut_roughness, selenaOut_metallic, selenaOut_occlusion, selenaOut_emissive, selenaOut_clearcoat, selenaOut_clearcoatRoughness, selenaOut_sheen, selenaOut_transmission);\n}\n"
+        },
+        {
+          "target": "gles",
+          "fragment": "struct SelenaSurfaceGeo {\n  vec3 worldPos;\n  vec3 worldNormal;\n  vec2 uv;\n  vec3 tangent;\n  vec3 bitangent;\n  vec3 viewDir;\n  vec4 color;\n};\nstruct SelenaSurface {\n  vec3 baseColor;\n  float alpha;\n  vec3 normal;\n  float roughness;\n  float metallic;\n  float occlusion;\n  vec3 emissive;\n  float clearcoat;\n  float clearcoatRoughness;\n  float sheen;\n  float transmission;\n};\nuniform vec3 selena_lightLayer;\nuniform vec3 selena_darkLayer;\nuniform float selena_frequency;\nuniform float selena_detailScale;\nuniform float selena_detailStrength;\nSelenaSurface selenaSurface(SelenaSurfaceGeo selenaGeo) {\n  vec3 p = selenaGeo.worldPos;\n  vec3 n = normalize(selenaGeo.worldNormal);\n  vec3 w2 = (n * n);\n  vec3 w4 = (w2 * w2);\n  vec3 weights = (w4 / ((w4.x + w4.y) + w4.z));\n  vec4 xField = texture(selenaSurfaceTex0, (p.zy * selena_detailScale));\n  vec4 yField = texture(selenaSurfaceTex0, (p.xz * selena_detailScale));\n  vec4 zField = texture(selenaSurfaceTex0, (p.xy * selena_detailScale));\n  vec2 zeroSlope = vec2(128.0, 128.0);\n  vec2 xSlope = (((xField.rg * 255.0) - zeroSlope) / 127.0);\n  vec2 ySlope = (((yField.rg * 255.0) - zeroSlope) / 127.0);\n  vec2 zSlope = (((zField.rg * 255.0) - zeroSlope) / 127.0);\n  vec3 gradient = (((weights.x * vec3(0.0, xSlope.y, xSlope.x)) + (weights.y * vec3(ySlope.x, 0.0, ySlope.y))) + (weights.z * vec3(zSlope.x, zSlope.y, 0.0)));\n  vec3 variance = vec3(max(((2.0 * xField.a) - dot(xSlope, xSlope)), 0.0), max(((2.0 * yField.a) - dot(ySlope, ySlope)), 0.0), max(((2.0 * zField.a) - dot(zSlope, zSlope)), 0.0));\n  float height = dot(weights, vec3(xField.b, yField.b, zField.b));\n  float bed = (((p.y + (0.18 * sin((p.x * 0.8)))) + (0.1 * sin((p.z * 1.3)))) + (0.22 * (height - 0.5)));\n  float layer = (0.5 + (0.5 * sin((bed * selena_frequency))));\n  float strength = (selena_detailStrength * mix(0.65, 1.0, layer));\n  vec3 normal = normalize((n - (strength * (gradient - (n * dot(n, gradient))))));\n  vec3 color = (mix(selena_darkLayer, selena_lightLayer, layer) * (0.86 + (0.26 * height)));\n  float roughness = mix(0.86, 0.66, layer);\n  float alpha = (roughness * roughness);\n  float filtered = sqrt(sqrt(min(1.0, ((alpha * alpha) + ((strength * strength) * dot(weights, variance))))));\n  vec3 selenaOut_baseColor = color;\n  float selenaOut_alpha = 1.0;\n  vec3 selenaOut_normal = normal;\n  float selenaOut_roughness = filtered;\n  float selenaOut_metallic = 0.0;\n  float selenaOut_occlusion = 1.0;\n  vec3 selenaOut_emissive = vec3(0.0, 0.0, 0.0);\n  float selenaOut_clearcoat = 0.0;\n  float selenaOut_clearcoatRoughness = 0.03;\n  float selenaOut_sheen = 0.0;\n  float selenaOut_transmission = 0.0;\n  return SelenaSurface(selenaOut_baseColor, selenaOut_alpha, selenaOut_normal, selenaOut_roughness, selenaOut_metallic, selenaOut_occlusion, selenaOut_emissive, selenaOut_clearcoat, selenaOut_clearcoatRoughness, selenaOut_sheen, selenaOut_transmission);\n}\n"
+        }
+      ]
+    }
+  ]
+}

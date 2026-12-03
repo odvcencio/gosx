@@ -61,10 +61,22 @@ test("the swap reports how many objects it patched and ignores unknown materials
   assert.equal(h.window.__gosx_dev_selena_swap(update), 2);
 });
 
-test("a material used by a post effect or points reloads the page", () => {
+test("post effects and points patch in place; unswappable computeParticles reloads the page", () => {
   const post = harness([], { postEffects: [{ kind: "customPost", shaderLayout: { material: "Lava" } }] });
-  assert.equal(post.window.__gosx_dev_selena_swap(update), 0);
-  assert.equal(post.reloads(), 1, "post effects have no in-place patch");
+  assert.equal(post.window.__gosx_dev_selena_swap(update), 1);
+  assert.equal(post.reloads(), 0, "post effects patch in place via kind 7");
+  assert.equal(post.dispatched[0].commands[0].kind, 7);
+  assert.equal(post.dispatched[0].commands[0].data.postEffects[0].fragmentWGSL, "wf2");
+
+  const pts = harness([], { points: [{ shaderLayout: { material: "Lava" } }] });
+  assert.equal(pts.window.__gosx_dev_selena_swap(update), 1);
+  assert.equal(pts.reloads(), 0, "points patch in place via kind 6");
+  assert.equal(pts.dispatched[0].commands[0].kind, 6);
+
+  const cp = harness([], { computeParticles: [{ renderShaderLayout: { material: "Lava" } }] });
+  assert.equal(cp.window.__gosx_dev_selena_swap(update), 0);
+  assert.equal(cp.reloads(), 1, "computeParticles have no in-place patch");
+
   const unrelated = harness([], { points: [{ shaderLayout: { material: "Sparks" } }] });
   unrelated.window.__gosx_dev_selena_swap(update);
   assert.equal(unrelated.reloads(), 0, "a page that does not use the material keeps running");

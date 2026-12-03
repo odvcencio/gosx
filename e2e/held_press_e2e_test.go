@@ -178,4 +178,3 @@ func TestHeldPressIsCancelledWhenTheControlGoes(t *testing.T) {
 		t.Fatalf("want one press then one cancelled release, got %+v", ev)
 	}
 }
-

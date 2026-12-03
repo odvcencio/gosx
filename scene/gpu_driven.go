@@ -8,13 +8,16 @@ package scene
 // instance records from a storage buffer, so per-instance colors survive the
 // cull.
 //
-// The mode changes no pixels. Every cull is conservative: an instance that
-// covers a pixel is always drawn. WebGL, Canvas and headless rendering ignore
-// the field, and so does a WebGPU device that cannot run it.
+// Culling uses conservative bounds to keep instances that can affect the
+// image. WebGL, Canvas and headless rendering ignore the field, as does a
+// WebGPU device that cannot run it.
 //
-// An InstancedMesh is eligible when it draws in the opaque pass, has at least
-// one instance, and has no authored CullKernelWGSL. Every other mesh keeps the
-// renderer's existing path.
+// An InstancedMesh is eligible when it writes depth in the opaque pass, has
+// at least one instance, and has no authored CullKernelWGSL or material
+// detail graph.
+// Standard and Selena surface materials use the same shading as a classic
+// instanced draw. A batch whose indirect pipeline is unavailable uses its
+// classic pipeline.
 //
 // Crowd batches (InstancedGLBMesh agents that share one primitive) take part
 // too. The WebGPU renderer culls each batch with one compute dispatch per view,
@@ -25,9 +28,9 @@ type GPUDriven struct {
 	// Occlusion turns on two-phase hierarchical-Z occlusion culling for the
 	// camera. The main pass first draws what was visible last frame, builds a
 	// depth pyramid from that depth, then culls again and draws only the
-	// instances that just became visible. It costs one compute pass and one
-	// extra render pass per frame. It pays off when large occluders hide many
-	// instances.
+	// instances that just became visible. For ordinary instanced meshes, the
+	// renderer builds up to four depth levels in each compute dispatch. The
+	// extra work pays off when large occluders hide many instances.
 	Occlusion bool
 	// ShadowCulling culls shadow casters against each shadow light's frustum
 	// before the shadow pass draws them. Nil means true.

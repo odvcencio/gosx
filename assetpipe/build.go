@@ -87,6 +87,10 @@ type BuildOptions struct {
 	// EXT_meshopt_compression. The GLB then requires the extension, which the
 	// scene loader decodes in its glTF chunk.
 	Meshopt bool
+	// StripEmbeddedTextures removes embedded PNG/JPEG buffer views from emitted
+	// GLBs when KTX2 variants were generated, rewriting image URIs to the
+	// external high-tier KTX2 file and declaring KHR_texture_basisu.
+	StripEmbeddedTextures bool
 	// Optimize tunes the optimization stage.
 	Optimize OptimizeOptions
 	// LOD tunes simplification.
@@ -99,6 +103,11 @@ type BuildOptions struct {
 	LODDistanceScale float64
 	// Budget applies to every model without its own budget.
 	Budget Budget
+	// CacheDir stores content+options SHA-256 build artifacts across runs.
+	// Empty uses the user cache directory (os.UserCacheDir) unless NoCache is set.
+	CacheDir string
+	// NoCache disables reading and writing the incremental build cache.
+	NoCache bool
 }
 
 // BuildModels turns glTF and GLB exports into optimized GLBs, an LOD chain,
@@ -118,6 +127,7 @@ func BuildModels(opts BuildOptions) (manifest.Manifest, error) {
 		return manifest.Manifest{}, err
 	}
 	result := manifest.Manifest{SchemaVersion: manifest.SchemaVersion, Models: []manifest.Model{}}
+	cache := openBuildCache(opts.CacheDir, opts.NoCache)
 	seen := map[string]string{}
 	for _, input := range inputs {
 		if prior, dup := seen[input.Name]; dup {
@@ -128,7 +138,7 @@ func BuildModels(opts BuildOptions) (manifest.Manifest, error) {
 		if input.Budget != nil {
 			budget = *input.Budget
 		}
-		model, warnings, err := buildModel(opts, input, outDir)
+		model, warnings, err := buildModel(opts, input, outDir, cache)
 		if err != nil {
 			return result, fmt.Errorf("assetpipe: build %s: %w", input.Path, err)
 		}
@@ -203,7 +213,7 @@ func collectBuildInputs(opts BuildOptions, outDir string) ([]BuildInput, error) 
 	return out, nil
 }
 
-func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Model, []string, error) {
+func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *buildCache) (manifest.Model, []string, error) {
 	var warnings []string
 	source, err := os.ReadFile(input.Path)
 	if err != nil {
@@ -215,6 +225,20 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Mo
 			return nil, fmt.Errorf("URI %q leaves the asset directory", uri)
 		}
 		return os.ReadFile(filepath.Join(sourceDir, filepath.FromSlash(uri)))
+	}
+
+	modelKey := computeModelCacheKey(opts, input, source, resolve)
+	if cachedModel, cachedWarnings, hit := cache.loadModel(modelKey, outDir); hit {
+		return cachedModel, cachedWarnings, nil
+	}
+	writtenFiles := map[string][]byte{}
+	writeModelFile := func(rel string, data []byte) error {
+		if err := writeFileUnder(outDir, rel, data); err != nil {
+			return err
+		}
+		clean := path.Clean(filepath.ToSlash(rel))
+		writtenFiles[clean] = data
+		return nil
 	}
 	load := func() (*gltfedit.Document, error) { return gltfedit.Parse(source, resolve) }
 
@@ -264,7 +288,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Mo
 			warnings = append(warnings, fmt.Sprintf("%s: external image %q was not copied: %v", input.Name, image.external, err))
 			continue
 		}
-		if err := writeFileUnder(outDir, path.Join(path.Dir(input.Name), image.external), data); err != nil {
+		if err := writeModelFile(path.Join(path.Dir(input.Name), image.external), data); err != nil {
 			return manifest.Model{}, nil, err
 		}
 	}
@@ -378,7 +402,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Mo
 			}
 			entry := manifest.Texture{Image: label, Role: string(image.role), Width: image.width, Height: image.height}
 			for i, plan := range result.Variants {
-				if err := writeFileUnder(outDir, variants[i].URI, plan.Data); err != nil {
+				if err := writeModelFile(variants[i].URI, plan.Data); err != nil {
 					return manifest.Model{}, nil, err
 				}
 				entry.Variants = append(entry.Variants, manifest.TextureVariant{
@@ -392,6 +416,14 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Mo
 	dir := path.Dir(input.Name)
 	for _, glb := range glbs {
 		data := glb.data
+		if opts.StripEmbeddedTextures && len(builtVariants) > 0 {
+			stripped, err := stripReplacedEmbeddedImages(data, resolve, builtVariants, dir)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %s kept embedded images: %v", input.Name, glb.uri, err))
+			} else {
+				data = stripped
+			}
+		}
 		if len(builtVariants) > 0 {
 			patched, err := injectImageVariants(data, builtVariants, dir)
 			if err != nil {
@@ -400,7 +432,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Mo
 				data = patched
 			}
 		}
-		if err := writeFileUnder(outDir, glb.uri, data); err != nil {
+		if err := writeModelFile(glb.uri, data); err != nil {
 			return manifest.Model{}, nil, err
 		}
 		model.LODs[glb.lod].Bytes = int64(len(data))
@@ -408,7 +440,87 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string) (manifest.Mo
 			model.Bytes = int64(len(data))
 		}
 	}
+	_ = cache.storeModel(modelKey, model, warnings, writtenFiles)
 	return model, warnings, nil
+}
+
+func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, resolve func(string) ([]byte, error)) string {
+	textureOpts := DefaultTextureOptions()
+	if opts.Texture != nil {
+		textureOpts = *opts.Texture
+	}
+	ratios := input.LODRatios
+	if ratios == nil {
+		ratios = opts.LODRatios
+	}
+	if ratios == nil {
+		ratios = DefaultLODRatios
+	}
+	payload := struct {
+		Name                  string          `json:"name"`
+		Source                string          `json:"source"`
+		LODRatios             []float64       `json:"lodRatios"`
+		NoLOD                 bool            `json:"noLod"`
+		NoTextures            bool            `json:"noTextures"`
+		NoOptimize            bool            `json:"noOptimize"`
+		Meshopt               bool            `json:"meshopt"`
+		StripEmbeddedTextures bool            `json:"stripEmbeddedTextures"`
+		Optimize              OptimizeOptions `json:"optimize"`
+		LOD                   LODOptions      `json:"lod"`
+		Texture               TextureOptions  `json:"texture"`
+		LODDistanceScale      float64         `json:"lodDistanceScale"`
+	}{
+		Name:                  input.Name,
+		Source:                filepath.ToSlash(input.Path),
+		LODRatios:             ratios,
+		NoLOD:                 opts.NoLOD,
+		NoTextures:            opts.NoTextures,
+		NoOptimize:            opts.NoOptimize,
+		Meshopt:               opts.Meshopt,
+		StripEmbeddedTextures: opts.StripEmbeddedTextures,
+		Optimize:              opts.Optimize,
+		LOD:                   opts.LOD,
+		Texture:               textureOpts,
+		LODDistanceScale:      opts.LODDistanceScale,
+	}
+	extra := [][]byte{source}
+	jsonData := source
+	if len(source) >= 20 && string(source[:4]) == "glTF" {
+		if j, _, err := splitGLBChunks(source); err == nil {
+			jsonData = j
+		}
+	}
+	var refs struct {
+		Buffers []struct {
+			URI string `json:"uri"`
+		} `json:"buffers"`
+		Images []struct {
+			URI string `json:"uri"`
+		} `json:"images"`
+	}
+	if json.Unmarshal(jsonData, &refs) == nil {
+		for _, b := range refs.Buffers {
+			if b.URI == "" || strings.HasPrefix(b.URI, "data:") {
+				continue
+			}
+			if data, err := resolve(b.URI); err == nil {
+				extra = append(extra, []byte(b.URI), data)
+			}
+		}
+		for _, img := range refs.Images {
+			if img.URI == "" || strings.HasPrefix(img.URI, "data:") {
+				continue
+			}
+			if data, err := resolve(img.URI); err == nil {
+				extra = append(extra, []byte(img.URI), data)
+			}
+		}
+	}
+	key, err := hashJSONKey("build-model", payload, extra...)
+	if err != nil {
+		return ""
+	}
+	return key
 }
 
 // lodDistance returns the camera distance at which a level that keeps the
@@ -881,4 +993,34 @@ func injectImageVariants(glb []byte, variants map[int][]Variant, dir string) ([]
 		out = append(out, bin...)
 	}
 	return out, nil
+}
+
+func stripReplacedEmbeddedImages(glb []byte, resolve func(string) ([]byte, error), variants map[int][]Variant, dir string) ([]byte, error) {
+	doc, err := gltfedit.Parse(glb, resolve)
+	if err != nil {
+		return nil, err
+	}
+	prefix := ""
+	if dir != "." && dir != "" {
+		prefix = dir + "/"
+	}
+	stripped, err := doc.StripEmbeddedImages(func(index int, _, _ string) (string, string, bool) {
+		list := variants[index]
+		if len(list) == 0 {
+			return "", "", false
+		}
+		chosen := list[0].URI
+		for _, v := range list {
+			if strings.HasSuffix(v.URI, ".ktx2") && !strings.Contains(v.Compression, "bc") {
+				chosen = v.URI
+				break
+			}
+		}
+		return strings.TrimPrefix(chosen, prefix), "image/ktx2", true
+	})
+	if err != nil || stripped == 0 {
+		return glb, err
+	}
+	doc.DeclareExtension("KHR_texture_basisu")
+	return doc.WriteGLB()
 }

@@ -1,6 +1,10 @@
 package animgraph
 
-import "math"
+import (
+	"math"
+
+	"m31labs.dev/gosx/det"
+)
 
 // EndAimLimits bounds how far AimEnd may turn an end bone from its rest pose
 // and how much twist it may hand to the mid bone. All three are radians; zero
@@ -39,7 +43,7 @@ type EndAimLimits struct {
 func AimEnd(endWorld, parentWorld, restLocal [4]float64, palmLocal, twistAxis, normal [3]float64, weight float64, limits EndAimLimits) (local [4]float64, midTwist float64) {
 	parentInv := quatConj(parentWorld)
 	local = quatMul(parentInv, endWorld)
-	nl := math.Sqrt(normal[0]*normal[0] + normal[1]*normal[1] + normal[2]*normal[2])
+	nl := math.Sqrt(float64(normal[0]*normal[0]) + float64(normal[1]*normal[1]) + float64(normal[2]*normal[2]))
 	if !(weight > 0) || !(nl >= 1e-6) {
 		return local, 0
 	}
@@ -64,7 +68,7 @@ func AimEnd(endWorld, parentWorld, restLocal [4]float64, palmLocal, twistAxis, n
 	// The weight blends from the animated rotation to the aimed, clamped one,
 	// so weight 0 is the animated pose even when it lies outside the limits.
 	local = quatSlerpKeys(local, aimed, weight)
-	midTwist *= weight
+	midTwist = float64(midTwist * weight)
 	return local, midTwist
 }
 
@@ -72,17 +76,17 @@ var quatIdentity = [4]float64{0, 0, 0, 1}
 
 func quatMul(a, b [4]float64) [4]float64 {
 	return [4]float64{
-		a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1],
-		a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
-		a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[3],
-		a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2],
+		float64(a[3]*b[0]) + float64(a[0]*b[3]) + float64(a[1]*b[2]) - float64(a[2]*b[1]),
+		float64(a[3]*b[1]) - float64(a[0]*b[2]) + float64(a[1]*b[3]) + float64(a[2]*b[0]),
+		float64(a[3]*b[2]) + float64(a[0]*b[1]) - float64(a[1]*b[0]) + float64(a[2]*b[3]),
+		float64(a[3]*b[3]) - float64(a[0]*b[0]) - float64(a[1]*b[1]) - float64(a[2]*b[2]),
 	}
 }
 
 func quatConj(q [4]float64) [4]float64 { return [4]float64{-q[0], -q[1], -q[2], q[3]} }
 
 func quatNormalize(q [4]float64) [4]float64 {
-	n := math.Sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3])
+	n := math.Sqrt(float64(q[0]*q[0]) + float64(q[1]*q[1]) + float64(q[2]*q[2]) + float64(q[3]*q[3]))
 	if n < 1e-12 {
 		return quatIdentity
 	}
@@ -90,27 +94,27 @@ func quatNormalize(q [4]float64) [4]float64 {
 }
 
 func quatRotate(q [4]float64, v [3]float64) [3]float64 {
-	tx, ty, tz := 2*(q[1]*v[2]-q[2]*v[1]), 2*(q[2]*v[0]-q[0]*v[2]), 2*(q[0]*v[1]-q[1]*v[0])
+	tx, ty, tz := 2*(float64(q[1]*v[2])-float64(q[2]*v[1])), 2*(float64(q[2]*v[0])-float64(q[0]*v[2])), 2*(float64(q[0]*v[1])-float64(q[1]*v[0]))
 	return [3]float64{
-		v[0] + q[3]*tx + (q[1]*tz - q[2]*ty),
-		v[1] + q[3]*ty + (q[2]*tx - q[0]*tz),
-		v[2] + q[3]*tz + (q[0]*ty - q[1]*tx),
+		v[0] + float64(q[3]*tx) + (float64(q[1]*tz) - float64(q[2]*ty)),
+		v[1] + float64(q[3]*ty) + (float64(q[2]*tx) - float64(q[0]*tz)),
+		v[2] + float64(q[3]*tz) + (float64(q[0]*ty) - float64(q[1]*tx)),
 	}
 }
 
 func quatAxisAngle(axis [3]float64, angle float64) [4]float64 {
-	s, c := math.Sincos(angle / 2)
-	return [4]float64{axis[0] * s, axis[1] * s, axis[2] * s, c}
+	s, c := det.Sincos(angle / 2)
+	return [4]float64{float64(axis[0] * s), float64(axis[1] * s), float64(axis[2] * s), c}
 }
 
 // quatAngle is the rotation angle of q in [0, pi].
 func quatAngle(q [4]float64) float64 {
-	return 2 * math.Atan2(math.Sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]), math.Abs(q[3]))
+	return 2 * det.Atan2(math.Sqrt(float64(q[0]*q[0])+float64(q[1]*q[1])+float64(q[2]*q[2])), math.Abs(q[3]))
 }
 
 // quatScaleAngle keeps q's axis and sets its angle to angle (at most pi).
 func quatScaleAngle(q [4]float64, angle float64) [4]float64 {
-	n := math.Sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2])
+	n := math.Sqrt(float64(q[0]*q[0]) + float64(q[1]*q[1]) + float64(q[2]*q[2]))
 	if n < 1e-12 {
 		return quatIdentity
 	}
@@ -118,13 +122,13 @@ func quatScaleAngle(q [4]float64, angle float64) [4]float64 {
 	if q[3] < 0 {
 		sign = -1
 	}
-	s, c := math.Sincos(angle / 2)
+	s, c := det.Sincos(angle / 2)
 	k := sign * s / n
-	return [4]float64{q[0] * k, q[1] * k, q[2] * k, c}
+	return [4]float64{float64(q[0] * k), float64(q[1] * k), float64(q[2] * k), c}
 }
 
 func vecUnit(v [3]float64) [3]float64 {
-	n := math.Sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
+	n := math.Sqrt(float64(v[0]*v[0]) + float64(v[1]*v[1]) + float64(v[2]*v[2]))
 	if n < 1e-12 {
 		return [3]float64{}
 	}
@@ -134,16 +138,16 @@ func vecUnit(v [3]float64) [3]float64 {
 // quatFromTo is the rotation that takes direction a toward direction b by
 // weight times the angle between them (exact, not a blend).
 func quatFromTo(a, b [3]float64, weight float64) [4]float64 {
-	la := math.Sqrt(a[0]*a[0] + a[1]*a[1] + a[2]*a[2])
-	lb := math.Sqrt(b[0]*b[0] + b[1]*b[1] + b[2]*b[2])
+	la := math.Sqrt(float64(a[0]*a[0]) + float64(a[1]*a[1]) + float64(a[2]*a[2]))
+	lb := math.Sqrt(float64(b[0]*b[0]) + float64(b[1]*b[1]) + float64(b[2]*b[2]))
 	if la < 1e-6 || lb < 1e-6 || !(weight > 0) {
 		return quatIdentity
 	}
 	ax, ay, az := a[0]/la, a[1]/la, a[2]/la
 	bx, by, bz := b[0]/lb, b[1]/lb, b[2]/lb
-	x, y, z := ay*bz-az*by, az*bx-ax*bz, ax*by-ay*bx
-	d := ax*bx + ay*by + az*bz
-	cross := math.Sqrt(x*x + y*y + z*z)
+	x, y, z := float64(ay*bz)-float64(az*by), float64(az*bx)-float64(ax*bz), float64(ax*by)-float64(ay*bx)
+	d := float64(ax*bx) + float64(ay*by) + float64(az*bz)
+	cross := math.Sqrt(float64(x*x) + float64(y*y) + float64(z*z))
 	s := cross
 	if s < 1e-9 {
 		if d > 0 {
@@ -151,14 +155,14 @@ func quatFromTo(a, b [3]float64, weight float64) [4]float64 {
 		}
 		// Opposite directions: any axis perpendicular to a.
 		x, y, z = 0, -az, ay
-		if math.Sqrt(y*y+z*z) < 1e-6 {
+		if math.Sqrt(float64(y*y)+float64(z*z)) < 1e-6 {
 			x, y, z = az, 0, -ax
 		}
-		s = math.Sqrt(x*x + y*y + z*z)
+		s = math.Sqrt(float64(x*x) + float64(y*y) + float64(z*z))
 	}
-	half := 0.5 * weight * math.Atan2(cross, d)
-	k := math.Sin(half) / s
-	return [4]float64{x * k, y * k, z * k, math.Cos(half)}
+	half := float64(0.5 * weight * det.Atan2(cross, d))
+	k := det.Sin(half) / s
+	return [4]float64{float64(x * k), float64(y * k), float64(z * k), det.Cos(half)}
 }
 
 // splitSwingTwist writes q as twist * swing, where twist turns about the unit
@@ -169,8 +173,8 @@ func splitSwingTwist(q [4]float64, axis [3]float64) (swing [4]float64, twist flo
 	if q[3] < 0 {
 		q = [4]float64{-q[0], -q[1], -q[2], -q[3]}
 	}
-	s := q[0]*axis[0] + q[1]*axis[1] + q[2]*axis[2]
-	twist = 2 * math.Atan2(s, q[3])
+	s := float64(q[0]*axis[0]) + float64(q[1]*axis[1]) + float64(q[2]*axis[2])
+	twist = 2 * det.Atan2(s, q[3])
 	tq := quatAxisAngle(axis, twist)
 	swing = quatMul(quatConj(tq), q)
 	if swing[3] < 0 {
@@ -189,17 +193,17 @@ func swingTwistAngles(q [4]float64, axis [3]float64) (swing, twist float64) {
 // quatSlerpKeys blends a toward b by t the way the browser does: normalized
 // lerp when the two are within about 36 degrees, slerp for wider gaps.
 func quatSlerpKeys(a, b [4]float64, t float64) [4]float64 {
-	dot := a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3]
+	dot := float64(a[0]*b[0]) + float64(a[1]*b[1]) + float64(a[2]*b[2]) + float64(a[3]*b[3])
 	if dot < 0 {
 		dot = -dot
 		b = [4]float64{-b[0], -b[1], -b[2], -b[3]}
 	}
 	w0, w1 := 1-t, t
 	if dot < 0.95 {
-		theta := math.Acos(dot)
-		sin := math.Sin(theta)
-		w0, w1 = math.Sin((1-t)*theta)/sin, math.Sin(t*theta)/sin
-		return [4]float64{a[0]*w0 + b[0]*w1, a[1]*w0 + b[1]*w1, a[2]*w0 + b[2]*w1, a[3]*w0 + b[3]*w1}
+		theta := det.Acos(dot)
+		sin := det.Sin(theta)
+		w0, w1 = det.Sin(float64((1-t)*theta))/sin, det.Sin(float64(t*theta))/sin
+		return [4]float64{float64(a[0]*w0) + float64(b[0]*w1), float64(a[1]*w0) + float64(b[1]*w1), float64(a[2]*w0) + float64(b[2]*w1), float64(a[3]*w0) + float64(b[3]*w1)}
 	}
-	return quatNormalize([4]float64{a[0]*w0 + b[0]*w1, a[1]*w0 + b[1]*w1, a[2]*w0 + b[2]*w1, a[3]*w0 + b[3]*w1})
+	return quatNormalize([4]float64{float64(a[0]*w0) + float64(b[0]*w1), float64(a[1]*w0) + float64(b[1]*w1), float64(a[2]*w0) + float64(b[2]*w1), float64(a[3]*w0) + float64(b[3]*w1)})
 }

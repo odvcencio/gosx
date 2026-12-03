@@ -74,7 +74,8 @@ function sceneReflectOpaqueList(list, materials) {
   // to false; where it stands decides nothing.
   return (list || []).filter(obj => {
     const mat = materials[sceneNumber(obj.materialIndex,0)];
-    return obj.planarReflection !== false && !(mat && (mat.shaderBackend === "selena" || mat.customVertex || mat.customFragment));
+    const surfaceHook = typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(mat);
+    return obj.planarReflection !== false && (surfaceHook || !(mat && (mat.shaderBackend === "selena" || mat.customVertex || mat.customFragment)));
   });
 }
 

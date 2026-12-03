@@ -13,8 +13,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
+
+// BakeResult summarizes a directory bake run.
+type BakeResult struct {
+	Encoded int
+	Skipped int
+	Bytes   int64
+	Files   []string
+}
 
 // Opus says how EncodeOpus encodes.
 type Opus struct {
@@ -86,6 +95,70 @@ func Fresh(stamp, sum string, outputs ...string) bool {
 
 // WriteStamp records sum in the stamp file, followed by a newline.
 func WriteStamp(stamp, sum string) error { return os.WriteFile(stamp, []byte(sum+"\n"), 0o644) }
+
+// BakeDir recursively encodes every .wav file under srcDir into .ogg under
+// dstDir using EncodeOpus, skipping inputs whose content+options SHA-256 stamp
+// already matches an existing output.
+func BakeDir(srcDir, dstDir string, opts Opus) (BakeResult, error) {
+	var wavFiles []string
+	if _, err := os.Stat(srcDir); err != nil {
+		return BakeResult{}, err
+	}
+	if err := filepath.WalkDir(srcDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if strings.EqualFold(filepath.Ext(p), ".wav") {
+			wavFiles = append(wavFiles, p)
+		}
+		return nil
+	}); err != nil {
+		return BakeResult{}, err
+	}
+	sort.Strings(wavFiles)
+
+	var res BakeResult
+	optTag := []byte("\x00" + opts.Bitrate + "\x00" + opts.Filter + "\x00" + opts.Application)
+	for _, srcPath := range wavFiles {
+		rel, err := filepath.Rel(srcDir, srcPath)
+		if err != nil {
+			return res, err
+		}
+		relSlash := filepath.ToSlash(rel)
+		relOut := strings.TrimSuffix(relSlash, filepath.Ext(relSlash)) + ".ogg"
+		outPath := filepath.Join(dstDir, filepath.FromSlash(relOut))
+		stampPath := outPath + ".sha256"
+
+		raw, err := os.ReadFile(srcPath)
+		if err != nil {
+			return res, err
+		}
+		sum := Sum(raw, optTag)
+		if Fresh(stampPath, sum, outPath) {
+			info, err := os.Stat(outPath)
+			if err == nil {
+				res.Skipped++
+				res.Bytes += info.Size()
+				res.Files = append(res.Files, relOut)
+				continue
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			return res, err
+		}
+		n, err := EncodeOpus(srcPath, outPath, opts)
+		if err != nil {
+			return res, err
+		}
+		if err := WriteStamp(stampPath, sum); err != nil {
+			return res, err
+		}
+		res.Encoded++
+		res.Bytes += n
+		res.Files = append(res.Files, relOut)
+	}
+	return res, nil
+}
 
 // CopyTree copies every file under src whose name ends in ext into dst,
 // keeping the folders between. keep, when not nil, chooses by the path

@@ -15,14 +15,23 @@
   var SCENE_SELENA_LIGHT_CAPACITY = 8;
   var SCENE_SELENA_CASCADE_CAPACITY = 4;
   var SCENE_SELENA_FAR_SPLIT = 3.0e38;
-  var SCENE_SELENA_LIGHTING_NAMES = { cameraPos: 1, cameraForward: 1, sunDir: 1, sunColor: 1, ambient: 1, fog: 1, lightCount: 1,
-    lights: 1, shadow0: 1, shadow1: 1, shadowSplits0: 1, shadowSplits1: 1, shadowMatrices0: 1, shadowMatrices1: 1 };
+  var SCENE_SELENA_LIGHTING_NAMES = {
+    cameraPos: 1, cameraForward: 1, sunDir: 1, sunColor: 1, ambient: 1, fog: 1,
+    exposure: 1, skyBetaR: 1, skyBetaM: 1, skySun: 1, skyG: 1, wind: 1, windGust: 1,
+    lightCount: 1, lights: 1, shadow0: 1, shadow1: 1, shadowSplits0: 1, shadowSplits1: 1, shadowMatrices0: 1, shadowMatrices1: 1
+  };
 
   function sceneSelenaLightingRecord() {
+    var skyScratch = new Float32Array(16);
     return {
       cameraPos: new Float32Array(3), cameraForward: new Float32Array([0, 0, -1]),
       sunDir: new Float32Array([0, 1, 0]), sunColor: new Float32Array([1, 1, 1]),
-      ambient: new Float32Array(3), fog: new Float32Array(4), lightCount: 0,
+      ambient: new Float32Array(3), fog: new Float32Array(4), exposure: 1,
+      skyScratch: skyScratch,
+      skyBetaR: skyScratch.subarray(0, 4), skyBetaM: skyScratch.subarray(4, 8),
+      skySun: skyScratch.subarray(8, 12), skyG: 0.8,
+      wind: new Float32Array(4), windGust: new Float32Array([0, 1, 0, 0]),
+      lightCount: 0,
       lights: new Float32Array(SCENE_SELENA_LIGHT_CAPACITY * 16),
       shadow0: new Float32Array([0, 0, 0, -1]), shadow1: new Float32Array([0, 0, 0, -1]),
       shadowSplits0: new Float32Array(4), shadowSplits1: new Float32Array(4),
@@ -49,20 +58,21 @@
     }
   }
 
-  function sceneSelenaPackLight(out, p, light, kind) {
+  function sceneSelenaPackLight(out, p, light, kind, physical) {
     var base = p * 16;
     var intensity = sceneNumber(light.intensity, 1);
     var color = sceneColorRGBA(light.color, [1, 1, 1, 1]);
+    var ch = function(c) { return !physical ? c : c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
     out[base] = sceneNumber(light.x, 0); out[base + 1] = sceneNumber(light.y, 0); out[base + 2] = sceneNumber(light.z, 0); out[base + 3] = kind;
     out[base + 4] = sceneNumber(light.directionX, 0); out[base + 5] = sceneNumber(light.directionY, -1); out[base + 6] = sceneNumber(light.directionZ, 0);
     out[base + 7] = Math.max(0, sceneNumber(light.range, 0));
-    out[base + 8] = color[0] * intensity; out[base + 9] = color[1] * intensity; out[base + 10] = color[2] * intensity;
+    out[base + 8] = ch(color[0]) * intensity; out[base + 9] = ch(color[1]) * intensity; out[base + 10] = ch(color[2]) * intensity;
     out[base + 11] = sceneNumber(light.decay, 2);
     var angle = sceneNumber(light.angle, 0);
     var ground = kind === 4 ? sceneColorRGBA(light.groundColor, [0, 0, 0, 1]) : null;
-    out[base + 12] = ground ? ground[0] * intensity : Math.cos(angle);
-    out[base + 13] = ground ? ground[1] * intensity : Math.cos(angle * (1 - Math.max(0, Math.min(1, sceneNumber(light.penumbra, 0)))));
-    out[base + 14] = ground ? ground[2] * intensity : 0;
+    out[base + 12] = ground ? ch(ground[0]) * intensity : Math.cos(angle);
+    out[base + 13] = ground ? ch(ground[1]) * intensity : Math.cos(angle * (1 - Math.max(0, Math.min(1, sceneNumber(light.penumbra, 0)))));
+    out[base + 14] = ground ? ch(ground[2]) * intensity : 0;
     out[base + 15] = -1;
   }
 
@@ -128,14 +138,39 @@
   function sceneSelenaFillLighting(out, frame) {
     out = out || sceneSelenaLightingRecord();
     var cam = frame.cam || {}, view = frame.view, env = frame.environment || {};
+    var physical = String(env.lightModel || "").trim().toLowerCase() === "physical";
+    var ch = function(c) { return !physical ? c : c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
     out.cameraPos[0] = sceneNumber(cam.x, 0); out.cameraPos[1] = sceneNumber(cam.y, 0); out.cameraPos[2] = sceneNumber(cam.z, 0);
     if (view && view.length >= 16) {
       out.cameraForward[0] = -view[2]; out.cameraForward[1] = -view[6]; out.cameraForward[2] = -view[10];
     }
     var ambient = sceneColorRGBA(env.ambientColor, [1, 1, 1, 1]), ambientIntensity = sceneNumber(env.ambientIntensity, 0);
-    out.ambient[0] = ambient[0] * ambientIntensity; out.ambient[1] = ambient[1] * ambientIntensity; out.ambient[2] = ambient[2] * ambientIntensity;
+    out.ambient[0] = ch(ambient[0]) * ambientIntensity; out.ambient[1] = ch(ambient[1]) * ambientIntensity; out.ambient[2] = ch(ambient[2]) * ambientIntensity;
     var fog = sceneColorRGBA(env.fogColor, [0.5, 0.5, 0.5, 1]);
-    out.fog[0] = fog[0]; out.fog[1] = fog[1]; out.fog[2] = fog[2]; out.fog[3] = Math.max(0, sceneNumber(env.fogDensity, 0));
+    out.fog[0] = ch(fog[0]); out.fog[1] = ch(fog[1]); out.fog[2] = ch(fog[2]);
+    out.fog[3] = Math.max(0, sceneNumber(env.fogDensity, 0));
+    out.exposure = sceneNumber(frame.exposure, sceneNumber(env.exposure, 1));
+    if (typeof sceneSkyPhysicalParams === "function") {
+      sceneSkyPhysicalParams(env.sky || {}, out.skyScratch, 0);
+      out.skyG = out.skyScratch[12];
+    } else {
+      out.skyScratch.fill(0);
+      out.skyG = 0.8;
+    }
+    var wind = env.wind;
+    if (!wind) {
+      out.wind.fill(0);
+      out.windGust[0] = 0; out.windGust[1] = 1; out.windGust[2] = 0; out.windGust[3] = 0;
+    } else {
+      var wx = sceneNumber(wind.directionX, 0), wz = sceneNumber(wind.directionZ, 1);
+      var wlen = Math.hypot(wx, wz) || 1;
+      var wspeed = sceneNumber(wind.speed, 4);
+      out.wind[0] = wx / wlen; out.wind[1] = wz / wlen; out.wind[2] = wspeed; out.wind[3] = sceneNumber(frame.time, 0);
+      out.windGust[0] = sceneNumber(wind.gust, 0.35);
+      out.windGust[1] = Math.max(1, sceneNumber(wind.gustScale, 24));
+      out.windGust[2] = sceneNumber(wind.gustSpeed, wspeed);
+      out.windGust[3] = sceneNumber(wind.frequency, 1.3);
+    }
     out.sunDir[0] = 0; out.sunDir[1] = 1; out.sunDir[2] = 0;
     out.sunColor[0] = 1; out.sunColor[1] = 1; out.sunColor[2] = 1;
     var lights = Array.isArray(frame.lights) ? frame.lights : [], sun = false, p = 0;
@@ -143,7 +178,7 @@
     for (var i = 0; i < lights.length && p < SCENE_SELENA_LIGHT_CAPACITY; i++) {
       var light = lights[i] || {}, kind = sceneSelenaLightKind(light.kind);
       if (kind < 0) continue;
-      sceneSelenaPackLight(out.lights, p, light, kind);
+      sceneSelenaPackLight(out.lights, p, light, kind, physical);
       out.sourceIndex[p] = i;
       if (kind === 1 && !sun) {
         sun = true;
@@ -188,6 +223,8 @@
     var input = holder._gosxSelenaLightingInput || (holder._gosxSelenaLightingInput = {});
     input.cam = cam; input.view = view; input.lights = bundle && bundle.lights; input.environment = bundle && bundle.environment;
     input.slots = slots; input.lightIndices = lightIndices; input.matrices = matrices; input.clip = clip;
+    input.time = sceneNumber(holder && holder.time, 0);
+    input.exposure = holder && holder.exposure;
     holder._gosxSelenaLighting = sceneSelenaFillLighting(holder._gosxSelenaLighting, input);
     return holder._gosxSelenaLighting;
   }

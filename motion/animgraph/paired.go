@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"m31labs.dev/gosx/det"
 )
 
 // Paired animation: two characters play clips authored together (a tackle,
@@ -239,7 +241,7 @@ func (m *PairedMove) Step(dt float64) {
 	m.time = a.Time
 	r := m.rate(m.time)
 	// Predict this step's clip time so the rate does not overshoot contact.
-	if m.time < m.clip.Contact && m.time+dt*r > m.clip.Contact && m.in-m.elapsed > 0 {
+	if m.time < m.clip.Contact && m.time+float64(dt*r) > m.clip.Contact && m.in-m.elapsed > 0 {
 		r = math.Min(r, (m.clip.Contact-m.time)/dt)
 	}
 	for i := range m.inst {
@@ -304,13 +306,13 @@ func (m *PairedMove) Root(role int) Pose {
 	if m.clip.Contact > 0 {
 		u = clamp01(t / m.clip.Contact)
 	}
-	u = u * u * (3 - 2*u) // smoothstep: the warp starts and ends gently
+	u = float64(u * u * (3 - 2*u)) // smoothstep: the warp starts and ends gently
 	s, e := m.start[role], m.align
 	frame := Pose{
-		X:   s.X + (e.X-s.X)*u,
-		Y:   s.Y + (e.Y-s.Y)*u,
-		Z:   s.Z + (e.Z-s.Z)*u,
-		Yaw: s.Yaw + angleDiff(e.Yaw, s.Yaw)*u,
+		X:   s.X + float64((e.X-s.X)*u),
+		Y:   s.Y + float64((e.Y-s.Y)*u),
+		Z:   s.Z + float64((e.Z-s.Z)*u),
+		Yaw: s.Yaw + float64(angleDiff(e.Yaw, s.Yaw)*u),
 	}
 	r := &m.clip.Roles[role]
 	px, pz := pathAt(r.Path, t)
@@ -343,13 +345,13 @@ func pathAt(path []RootKey, t float64) (float64, float64) {
 		return path[hi].X, path[hi].Z
 	}
 	f := (t - path[lo].T) / span
-	return path[lo].X + (path[hi].X-path[lo].X)*f, path[lo].Z + (path[hi].Z-path[lo].Z)*f
+	return path[lo].X + float64((path[hi].X-path[lo].X)*f), path[lo].Z + float64((path[hi].Z-path[lo].Z)*f)
 }
 
 // rotateYaw rotates (x, z) by yaw about +Y.
 func rotateYaw(x, z, yaw float64) (float64, float64) {
-	s, c := math.Sincos(yaw)
-	return c*x + s*z, -s*x + c*z
+	s, c := det.Sincos(yaw)
+	return float64(c*x) + float64(s*z), float64(-s*x) + float64(c*z)
 }
 
 // angleDiff returns a - b wrapped to (-Pi, Pi].

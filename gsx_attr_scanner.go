@@ -213,10 +213,13 @@ func (s *gsxScanner) scanRawText(lexer *gotreesitter.ExternalLexer) bool {
 		if ch == 0 {
 			return false
 		}
-		if ch == '<' && s.consumeRawTextCloseTag(lexer) {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(s.externalSymbol(s.idxRawText))
-			return true
+		if ch == '<' {
+			if s.consumeRawTextCloseTag(lexer) {
+				lexer.MarkEnd()
+				lexer.SetResultSymbol(s.externalSymbol(s.idxRawText))
+				return true
+			}
+			continue
 		}
 		lexer.Advance(false)
 	}

@@ -48,6 +48,9 @@ type Options struct {
 	// SpecularMRT adds the color/specular fragment variant to mesh materials,
 	// for scenes that use selective (specular) bloom.
 	SpecularMRT bool `json:"specularMRT,omitempty"`
+	// FirstInstanceLocation sets the vertex location of the first declared
+	// `instance` attribute (for example 4 when consuming Elio cull output).
+	FirstInstanceLocation int `json:"firstInstanceLocation,omitempty"`
 	// Disabled skips the Selena step in `gosx build`, for a project that
 	// commits its artifacts or keeps .sel sources it does not want built.
 	// `gosx selena build` and `gosx selena check` still run.
@@ -141,11 +144,40 @@ func Sources(root string) ([]string, error) {
 // file only when its bytes change, so an unchanged source keeps its artifact's
 // modification time and Go's build cache.
 func Build(root string, opts Options) (Report, error) {
-	targets, err := opts.targets()
+	sources, err := Sources(root)
 	if err != nil {
 		return Report{}, err
 	}
-	sources, err := Sources(root)
+	return buildSources(root, opts, sources)
+}
+
+// BuildFiles compiles only the named .sel sources (absolute or relative to root)
+// using the same artifact format and change-preservation behavior as Build.
+func BuildFiles(root string, opts Options, paths []string) (Report, error) {
+	relPaths := make([]string, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		rel := path
+		if filepath.IsAbs(path) {
+			r, err := filepath.Rel(root, path)
+			if err != nil {
+				return Report{}, err
+			}
+			rel = r
+		}
+		rel = filepath.ToSlash(filepath.Clean(rel))
+		if strings.HasPrefix(rel, "..") || !strings.HasSuffix(rel, ".sel") || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		relPaths = append(relPaths, rel)
+	}
+	slices.Sort(relPaths)
+	return buildSources(root, opts, relPaths)
+}
+
+func buildSources(root string, opts Options, sources []string) (Report, error) {
+	targets, err := opts.targets()
 	if err != nil {
 		return Report{}, err
 	}
@@ -156,10 +188,11 @@ func Build(root string, opts Options) (Report, error) {
 			return report, err
 		}
 		file, err := builder.Build(source, builder.Options{
-			Path:        rel,
-			Targets:     targets,
-			SpecularMRT: opts.SpecularMRT,
-			Modules:     opts.modules(),
+			Path:                  rel,
+			Targets:               targets,
+			SpecularMRT:           opts.SpecularMRT,
+			Modules:               opts.modules(),
+			FirstInstanceLocation: opts.FirstInstanceLocation,
 		})
 		if err != nil {
 			if isLibrary(err) {
@@ -216,7 +249,7 @@ func Check(root string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	want := artifact.Options{Targets: targets, SpecularMRT: opts.SpecularMRT, Modules: opts.Modules}
+	want := artifact.Options{Targets: targets, SpecularMRT: opts.SpecularMRT, Modules: opts.Modules, FirstInstanceLocation: opts.FirstInstanceLocation}
 	if len(want.Modules) == 0 {
 		want.Modules = nil
 	}
@@ -261,7 +294,7 @@ func Check(root string, opts Options) error {
 }
 
 func sameOptions(a, b artifact.Options) bool {
-	return slices.Equal(a.Targets, b.Targets) && a.SpecularMRT == b.SpecularMRT && slices.Equal(a.Modules, b.Modules)
+	return slices.Equal(a.Targets, b.Targets) && a.SpecularMRT == b.SpecularMRT && a.FirstInstanceLocation == b.FirstInstanceLocation && slices.Equal(a.Modules, b.Modules)
 }
 
 func describe(o artifact.Options) string {
@@ -275,6 +308,9 @@ func describe(o artifact.Options) string {
 	}
 	if o.SpecularMRT {
 		out += " specularMRT"
+	}
+	if o.FirstInstanceLocation != 0 {
+		out += fmt.Sprintf(" firstInstanceLocation=%d", o.FirstInstanceLocation)
 	}
 	return out
 }

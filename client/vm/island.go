@@ -54,6 +54,9 @@ type Island struct {
 	// reuseBuilt records that the analysis already ran, so a program that
 	// cannot benefit is analysed once instead of on every reconcile.
 	reuseBuilt bool
+	// programSwapped forces the first reconcile after a program swap to inspect
+	// all nodes instead of skipping static indices whose markup may have changed.
+	programSwapped bool
 	// reuseOff keeps ensureReuse from building island.reuse at all, so
 	// evalTreeInto never enters reuse.begin/reuse.end and never copies a
 	// prev.Nodes span into the tree under construction. recycleOff and
@@ -290,6 +293,7 @@ func (island *Island) InstallProgram(prog *program.Program) bool {
 	// evaluates every node.
 	island.reuse = nil
 	island.reuseBuilt = false
+	island.programSwapped = true
 	return true
 }
 
@@ -374,7 +378,12 @@ func (island *Island) Reconcile() []PatchOp {
 		island.diff = &diffWalk{}
 	}
 	island.diff.rowMark, island.diff.rowGen = island.verbatimRows()
-	ops := reconcileTreesInto(island.diff, island.prev, next, island.program.StaticMask, island.verbatimSpans())
+	staticMask := island.program.StaticMask
+	if island.programSwapped {
+		staticMask = nil
+		island.programSwapped = false
+	}
+	ops := reconcileTreesInto(island.diff, island.prev, next, staticMask, island.verbatimSpans())
 	island.diff.rowMark, island.diff.rowGen = nil, 0
 	// The tree that was current becomes the buffer the walk after next
 	// writes into. It stays readable until then, which is what

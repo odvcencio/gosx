@@ -9,7 +9,7 @@ func Page() Node {
 				Switch workloads and watch render time and frame cadence change.
 			</span>
 			<span class="scene3d-bench__shows">
-				What this shows: how much frame time each renderer feature costs on your machine, including the v0.60.0 terrain, stadium crowd, and image-quality chain.
+				What this shows: how much frame time each renderer feature costs on your machine, including the v0.61.0 physical PBR lobes, 3D froxel volumetrics, GTAO, shadow atlas, terrain, stadium crowd, and image-quality chain.
 				<a
 					href="https://github.com/odvcencio/gosx/blob/main/docs/performance-metrics.md"
 					target="_blank"
@@ -21,15 +21,16 @@ func Page() Node {
 			<div
 				class="scene3d-bench__scene gosx-scene3d-poster-stage"
 				data-gosx-scene3d-poster-stage
+				data-gallery-resolution={data.galleryResolution}
 				role="region"
 				aria-label="Live 3D workload"
 			>
 				<img
 					class="gosx-scene3d-poster"
-					src="/demos/posters/scene3d-bench.webp"
+					src={data.poster}
 					alt=""
-					width="761"
-					height="588"
+					width={data.posterWidth}
+					height={data.posterHeight}
 					decoding="async"
 					fetchpriority="high"
 				 />
@@ -38,9 +39,38 @@ func Page() Node {
 			<div class="scene3d-bench__overlay" id="bench3d-overlay" data-workload={data.workload}>
 				<h2 class="scene3d-bench__title">Live measurements</h2>
 				<p class="scene3d-bench__note" id="bench3d-render-status" role="status">Starting renderer…</p>
+				<If cond={data.workload == "daylight-interior"}>
+					<div
+						id="bench3d-gallery"
+						class="scene3d-bench__actions"
+						data-timeline={data.galleryTimeline}
+						data-state="loading"
+					>
+						<button type="button" id="bench3d-gallery-play" disabled>Play camera move</button>
+						<If cond={data.galleryResolution == "1080p"}>
+							<a data-gosx-native="true" href="?workload=daylight-interior">Responsive view</a>
+						</If>
+						<If cond={data.galleryResolution != "1080p"}>
+							<a data-gosx-native="true" href={"?workload=daylight-interior&resolution=1080p&backend=webgpu"}>Full HD WebGPU</a>
+						</If>
+						<If cond={data.galleryStress}>
+							<a
+								data-gosx-native="true"
+								href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress"}
+							>Clustered</a>
+							<a
+								data-gosx-native="true"
+								href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress&clustered=off"}
+							>Forward</a>
+						</If>
+						<span id="bench3d-gallery-status" class="scene3d-bench__action-status" role="status">Loading the gallery…</span>
+					</div>
+				</If>
 				<nav class="scene3d-bench__workloads" aria-label="Switch workload">
 					<a data-gosx-native="true" href="?workload=static">Static</a>
 					<a data-gosx-native="true" href="?workload=pbr-heavy">PBR heavy</a>
+					<a data-gosx-native="true" href="?workload=pbr-lobes">PBR lobes</a>
+					<a data-gosx-native="true" href="?workload=volumetrics">Volumetrics</a>
 					<a data-gosx-native="true" href="?workload=thick-lines">Thick lines</a>
 					<a data-gosx-native="true" href="?workload=particles">Particles</a>
 					<a data-gosx-native="true" href="?workload=mesh-swarm">Mesh swarm</a>
@@ -50,6 +80,11 @@ func Page() Node {
 					<a data-gosx-native="true" href="?workload=terrain">Terrain</a>
 					<a data-gosx-native="true" href="?workload=crowd">Stadium crowd</a>
 					<a data-gosx-native="true" href="?workload=image-quality">Image quality</a>
+					<a data-gosx-native="true" href="?workload=daylight-interior">Desert museum</a>
+					<a
+						data-gosx-native="true"
+						href={"?workload=daylight-interior&resolution=1080p&backend=webgpu&lights=stress"}
+					>Many-light museum</a>
 					<a data-gosx-native="true" href="?workload=mixed">Mixed</a>
 				</nav>
 				<div class="scene3d-bench__row">

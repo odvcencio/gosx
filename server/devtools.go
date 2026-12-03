@@ -22,6 +22,11 @@ func DevtoolsLanternScriptTag() string {
 	return `<script defer src="` + DevtoolsLanternPath + `"></script>`
 }
 
+// ServeDevtoolsLantern writes the embedded Lantern Scene3D inspector script.
+func ServeDevtoolsLantern(w http.ResponseWriter, r *http.Request) {
+	serveDevtoolsLantern(w, r)
+}
+
 func serveDevtoolsLantern(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")

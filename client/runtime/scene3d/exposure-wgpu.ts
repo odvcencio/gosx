@@ -1,17 +1,5 @@
-// WebGPU auto exposure (Environment.AutoExposure).
-//
-// Color contract: every renderer writes linear HDR light into the scene
-// target; exposure is a linear multiplier applied to that target before the
-// post chain, and tone mapping then applies the authored exposure and the
-// display transfer once. Auto exposure only supplies the adapted multiplier.
-//
-// One compute workgroup (256 threads, 16 samples each) averages log2
-// luminance over a 64 x 64 grid of the scene target, derives the exposure that
-// maps that average to the key, and moves the stored exposure toward it with
-// an exponential rate (speedUp when brightening, speedDown when darkening).
-// A fullscreen pass then multiplies the scene target by the stored exposure
-// with blending (dst * src), so no CPU readback sits on the frame path. A
-// small staging copy is read asynchronously every 30 frames for telemetry.
+// WebGPU auto exposure (Environment.AutoExposure): linear multiplier over 64x64 log2 luminance grid.
+// Compare adapted exposure against key; apply via blend or separate target before tone mapping.
 
 const WGSL_AUTO_EXPOSURE_MEASURE = `
 struct ExposureParams { dt: f32, minExposure: f32, maxExposure: f32, key: f32, speedUp: f32, speedDown: f32, compensation: f32, reset: f32 };
@@ -48,17 +36,20 @@ var<workgroup> sums: array<f32, 256>;
     }
 }`;
 
-const WGSL_AUTO_EXPOSURE_APPLY = `
+function wgpuExposureApplyWGSL(separate: boolean): string {
+  return `
 struct ExposureState { exposure: f32, averageLuminance: f32, valid: f32, pad: f32 };
 @group(0) @binding(0) var<storage, read> state: ExposureState;
+${separate ? "@group(0) @binding(1) var source: texture_2d<f32>;" : ""}
 @vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
     return vec4f(p[i], 0.0, 1.0);
 }
-@fragment fn fragmentMain() -> @location(0) vec4f {
+@fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let e = state.exposure;
-    return vec4f(e, e, e, 1.0);
+    ${separate ? "let color = textureLoad(source, vec2i(position.xy), 0); return vec4f(color.rgb * e, color.a);" : "return vec4f(e, e, e, 1.0);"}
 }`;
+}
 
 // wgpuAutoExposureSettings reads the environment record the scene state
 // already normalized (same defaults), or null when auto exposure is off.
@@ -72,11 +63,12 @@ function wgpuAutoExposureSettings(raw: any) {
 
 function wgpuCreateAutoExposure(resources: () => any) {
   var measurePipeline: any = null, applyPipeline: any = null, measureLayout: any = null, applyLayout: any = null;
-  var stateBuffer: any = null, paramBuffer: any = null, staging: any = null, stagingBusy = false;
+  var separatePipeline: any = null, separateLayout: any = null;
+  var stateBuffer: any = null, paramBuffer: any = null, staging: any = null, stagingBusy = false, disposed = false;
   var params = new Float32Array(8), lastAt = -1, frames = 0, last = { exposure: 0, averageLuminance: 0 };
   var previousEye: number[] | null = null, active = false;
   function ensure(r: any) {
-    if (measurePipeline) return;
+    if (disposed || measurePipeline) return;
     measureLayout = r.device.createBindGroupLayout({ label: "gosx-exposure-measure", entries: [
       { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
       { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
@@ -88,7 +80,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
     measurePipeline = wgpuCreateValidatedPipeline(r.device, "compute", { label: "gosx-exposure-measure",
       layout: r.device.createPipelineLayout({ bindGroupLayouts: [measureLayout] }),
       compute: { module: r.device.createShaderModule({ label: "exposure-measure", code: WGSL_AUTO_EXPOSURE_MEASURE }), entryPoint: "measure" } });
-    var applyModule = r.device.createShaderModule({ label: "exposure-apply", code: WGSL_AUTO_EXPOSURE_APPLY });
+    var applyModule = r.device.createShaderModule({ label: "exposure-apply", code: wgpuExposureApplyWGSL(false) });
     applyPipeline = wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-exposure-apply",
       layout: r.device.createPipelineLayout({ bindGroupLayouts: [applyLayout] }),
       vertex: { module: applyModule, entryPoint: "vertexMain" },
@@ -99,6 +91,18 @@ function wgpuCreateAutoExposure(resources: () => any) {
     paramBuffer = r.device.createBuffer({ label: "gosx-exposure-params", size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     staging = r.device.createBuffer({ label: "gosx-exposure-readback", size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   }
+  function ensureSeparate(r: any) {
+    if (separatePipeline) return;
+    separateLayout = r.device.createBindGroupLayout({ label: "gosx-exposure-apply-separate", entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
+    ] });
+    var module = r.device.createShaderModule({ label: "exposure-apply-separate", code: wgpuExposureApplyWGSL(true) });
+    separatePipeline = wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-exposure-apply-separate",
+      layout: r.device.createPipelineLayout({ bindGroupLayouts: [separateLayout] }),
+      vertex: { module, entryPoint: "vertexMain" }, fragment: { module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float" }] },
+      primitive: { topology: "triangle-list" } });
+  }
   // A camera jump of more than 2 units is a cut: adapt at once.
   function cut(camera: any): boolean {
     var eye = [sceneNumber(camera && camera.x, 0), sceneNumber(camera && camera.y, 0), sceneNumber(camera && camera.z, 0)];
@@ -108,16 +112,21 @@ function wgpuCreateAutoExposure(resources: () => any) {
   }
   return {
     // prepare creates the exposure pipelines with the frame's other pipelines.
-    prepare: function(environment: any, postProcessing: boolean) {
-      if (postProcessing && wgpuAutoExposureSettings(environment && environment.autoExposure)) ensure(resources());
+    prepare: function(environment: any, postProcessing: boolean, separate = false) {
+      if (postProcessing && wgpuAutoExposureSettings(environment && environment.autoExposure)) {
+        var r = resources(); ensure(r);
+        if (separate) ensureSeparate(r);
+      }
     },
     // apply measures and adapts on the GPU, then multiplies the scene target.
     // It returns false (and does nothing) unless the scene asked for it.
     apply: function(encoder: any, environment: any, target: any, camera: any, nowMS: number): boolean {
       var settings = wgpuAutoExposureSettings(environment && environment.autoExposure);
-      if (!settings || !target || !target.colorView) { active = false; lastAt = -1; return false; }
+      if (disposed || !settings || !target || !target.colorView) { active = false; lastAt = -1; return false; }
       var r = resources();
       ensure(r);
+    var separate = !!target.outputColorView;
+    if (separate) ensureSeparate(r);
       var dt = lastAt < 0 || nowMS - lastAt > 250 ? 0 : (nowMS - lastAt) / 1000;
       var reset = cut(camera) || !active;
       active = true; lastAt = nowMS;
@@ -131,27 +140,43 @@ function wgpuCreateAutoExposure(resources: () => any) {
       ] }));
       compute.dispatchWorkgroups(1);
       compute.end();
-      var pass = encoder.beginRenderPass({ label: "gosx-exposure-apply", colorAttachments: [{ view: target.colorView, loadOp: "load", storeOp: "store" }] });
-      pass.setPipeline(wgpuRequirePipeline(applyPipeline));
-      pass.setBindGroup(0, r.device.createBindGroup({ layout: applyLayout, entries: [{ binding: 0, resource: { buffer: stateBuffer } }] }));
+      var pass = encoder.beginRenderPass({ label: "gosx-exposure-apply", colorAttachments: [{
+        view: target.outputColorView || target.colorView, loadOp: separate ? "clear" : "load", storeOp: "store",
+      }] });
+      var entries = [{ binding: 0, resource: { buffer: stateBuffer } }];
+      if (separate) entries.push({ binding: 1, resource: target.colorView });
+      pass.setPipeline(wgpuRequirePipeline(separate ? separatePipeline : applyPipeline));
+      pass.setBindGroup(0, r.device.createBindGroup({ layout: separate ? separateLayout : applyLayout, entries }));
       pass.draw(3);
       pass.end();
       frames += 1;
-      if (!stagingBusy && frames % 30 === 1 && typeof staging.mapAsync === "function") {
-        encoder.copyBufferToBuffer(stateBuffer, 0, staging, 0, 16);
-        stagingBusy = true;
-        // Map only after this frame's submit: the copy must not race a pending map.
-        (r.device.queue.onSubmittedWorkDone ? r.device.queue.onSubmittedWorkDone() : Promise.resolve()).then(function() {
-          return staging.mapAsync(typeof GPUMapMode !== "undefined" ? GPUMapMode.READ : 1).then(function() {
-            var values = new Float32Array(staging.getMappedRange().slice(0));
-            staging.unmap();
-            last = { exposure: values[0], averageLuminance: values[1] };
-            stagingBusy = false;
-          });
-        }).catch(function() { stagingBusy = false; });
+      if (!disposed && !stagingBusy && frames % 30 === 1 && staging) {
+        stagingBusy = wgpuExposureScheduleReadback(r, stateBuffer, staging, encoder, function() { return disposed; }, function(e: number, l: number) { last = { exposure: e, averageLuminance: l }; }, function() { stagingBusy = false; });
       }
       return true;
     },
     stats: function() { return { autoExposure: active ? Math.round(last.exposure * 1000) / 1000 : 0, autoExposureLuminance: active ? last.averageLuminance : 0 }; },
+    dispose: function() {
+      disposed = true; active = false;
+      wgpuExposureDrop(stateBuffer); wgpuExposureDrop(paramBuffer); stateBuffer = paramBuffer = null;
+      if (!stagingBusy) wgpuExposureDrop(staging); staging = null;
+      measurePipeline = applyPipeline = measureLayout = applyLayout = separatePipeline = separateLayout = null;
+    },
   };
+}
+function wgpuExposureDrop(b: any) { if (b) try { b.destroy(); } catch (_err) {} }
+function wgpuExposureScheduleReadback(r: any, stateBuffer: any, copy: any, encoder: any, isDisposed: () => boolean, onValues: (e: number, l: number) => void, onDone: () => void): boolean {
+  if (typeof copy.mapAsync !== "function") return false;
+  encoder.copyBufferToBuffer(stateBuffer, 0, copy, 0, 16);
+  (r.device.queue.onSubmittedWorkDone ? r.device.queue.onSubmittedWorkDone() : Promise.resolve()).then(function() {
+    if (isDisposed()) { wgpuExposureDrop(copy); onDone(); return; }
+    return copy.mapAsync(typeof GPUMapMode !== "undefined" ? GPUMapMode.READ : 1).then(function() {
+      if (isDisposed()) { try { copy.unmap(); } catch (_err) {} wgpuExposureDrop(copy); onDone(); return; }
+      var values = new Float32Array(copy.getMappedRange().slice(0));
+      copy.unmap();
+      onValues(values[0], values[1]);
+      onDone();
+    });
+  }).catch(function() { if (isDisposed()) wgpuExposureDrop(copy); onDone(); });
+  return true;
 }

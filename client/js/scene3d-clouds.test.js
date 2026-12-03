@@ -14,6 +14,9 @@ test("WebGPU clouds draw before ocean, reflect on ocean, cache while walking, re
  const h=await createBoardWebGPUHarness({fresh:true}),b=bundle();h.canvas.width=h.canvas.height=64;h.renderer.render(b,{width:64,height:64});
  const draws=h.fake.state.renderPasses.flatMap(p=>p.draws),cloud=draws.findIndex(d=>d.pipeline?.desc.label==="gosx-clouds"),ocean=draws.findIndex(d=>d.pipeline?.desc.label==="gosx-ocean");assert.ok(cloud>=0&&cloud<ocean);
  const shader=h.fake.state.shaderModules.find(m=>m.label==="gosx-ocean");assert.match(shader.code,/fn gosxClouds/);
+ const cloudShader=h.fake.state.shaderModules.find(m=>m.label==="gosx-clouds");
+ assert.equal((shader.code.match(/\bfn\s+gosxEncodeSRGB\b/g)||[]).length,1);
+ assert.equal((cloudShader.code.match(/\bfn\s+gosxEncodeSRGB\b/g)||[]).length,1);
  const n=h.fake.state.shaderModules.length;b.camera.x++;h.renderer.render(b,{width:64,height:64});assert.equal(h.fake.state.shaderModules.length,n);
  h.renderer.render(b,{width:64,height:64},{qualityEnabled:true,qualityProfile:{tier:"balanced"}});
  const uploads=h.fake.state.writeBufferCalls.filter(x=>x.data.length===64);assert.equal(uploads.at(-1).data[51],3);

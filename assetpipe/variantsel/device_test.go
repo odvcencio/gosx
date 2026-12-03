@@ -12,7 +12,7 @@ func allBlockFormats() []Token {
 	return []Token{
 		FormatBC1, FormatBC1SRGB, FormatBC3, FormatBC3SRGB,
 		FormatBC4, FormatBC5, FormatBC7, FormatBC7Linear,
-		FormatETC2, FormatETC2RGB, FormatEACR11, FormatEACRG11,
+		FormatETC2, FormatETC2Linear, FormatETC2RGB, FormatETC2RGBLinear, FormatEACR11, FormatEACRG11,
 		FormatASTC4x4, FormatASTC4x4Linear, FormatASTC8x8,
 	}
 }
@@ -259,7 +259,9 @@ func TestBlockFormatSpellingsFollowWebGPU(t *testing.T) {
 		FormatBC7:           "bc7-rgba-unorm-srgb",
 		FormatBC7Linear:     "bc7-rgba-unorm",
 		FormatETC2:          "etc2-rgba8unorm-srgb",
+		FormatETC2Linear:    "etc2-rgba8unorm",
 		FormatETC2RGB:       "etc2-rgb8unorm-srgb",
+		FormatETC2RGBLinear: "etc2-rgb8unorm",
 		FormatEACR11:        "eac-r11unorm",
 		FormatEACRG11:       "eac-rg11unorm",
 		FormatASTC4x4:       "astc-4x4-unorm-srgb",

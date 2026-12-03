@@ -66,11 +66,21 @@ type ConstraintSpec struct {
 	MotorSpeed     float64
 	MaxMotorTorque float64
 
-	// LimitEnabled stops a hinge between LowerLimit and UpperLimit radians,
-	// measured from the pose the joint held when it first ran.
+	// LimitEnabled stops a hinge or prismatic joint between LowerLimit and
+	// UpperLimit, measured from the pose the joint held when it first ran.
 	LimitEnabled bool
 	LowerLimit   float64
 	UpperLimit   float64
+
+	// MaxMotorForce caps the linear motor force on a prismatic joint, in
+	// newtons. Zero means unlimited.
+	MaxMotorForce float64
+
+	// SwingLimit1, SwingLimit2 and TwistLimit configure a cone-twist ragdoll
+	// joint, in radians.
+	SwingLimit1 float64
+	SwingLimit2 float64
+	TwistLimit  float64
 }
 
 // BuildWorld constructs a fully-populated physics.World from a WorldSpec.
@@ -187,6 +197,46 @@ func addSpecConstraint(world *World, spec ConstraintSpec, byID map[string]*Rigid
 			BodyB:   bodyB,
 			AttachA: spec.AttachA,
 			AttachB: spec.AttachB,
+		})
+	case "prismatic", "slider":
+		axisA := spec.AxisA
+		if axisA.Len2() <= epsilon {
+			axisA = Vec3{Y: 1}
+		}
+		world.AddConstraint(&PrismaticConstraint{
+			BodyA:         bodyA,
+			BodyB:         bodyB,
+			AttachA:       spec.AttachA,
+			AttachB:       spec.AttachB,
+			AxisA:         axisA,
+			MotorEnabled:  spec.MotorEnabled,
+			MotorSpeed:    spec.MotorSpeed,
+			MaxMotorForce: spec.MaxMotorForce,
+			LimitEnabled:  spec.LimitEnabled,
+			LowerLimit:    spec.LowerLimit,
+			UpperLimit:    spec.UpperLimit,
+		})
+	case "conetwist", "cone-twist", "ragdoll":
+		axisA := spec.AxisA
+		if axisA.Len2() <= epsilon {
+			axisA = Vec3{Y: 1}
+		}
+		axisB := spec.AxisB
+		if axisB.Len2() <= epsilon {
+			axisB = axisA
+		}
+		world.AddConstraint(&ConeTwistConstraint{
+			BodyA:             bodyA,
+			BodyB:             bodyB,
+			AttachA:           spec.AttachA,
+			AttachB:           spec.AttachB,
+			AxisA:             axisA,
+			AxisB:             axisB,
+			SwingLimitEnabled: spec.LimitEnabled || spec.SwingLimit1 > 0 || spec.SwingLimit2 > 0,
+			SwingLimit1:       spec.SwingLimit1,
+			SwingLimit2:       spec.SwingLimit2,
+			TwistLimitEnabled: spec.LimitEnabled || spec.TwistLimit > 0,
+			TwistLimit:        spec.TwistLimit,
 		})
 	}
 }

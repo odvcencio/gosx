@@ -168,6 +168,7 @@
       "instancedMeshes",
       "instancedGLBMeshes",
       "computeParticles",
+      "computeGraphs",
       "waterSystems",
       "lines",
       "surfaces",
@@ -285,6 +286,14 @@
       return scene.waterSystems;
     }
     return props && Array.isArray(props.waterSystems) ? props.waterSystems : [];
+  }
+
+  function rawSceneComputeGraphs(props) {
+    const scene = sceneProps(props);
+    if (scene && Array.isArray(scene.computeGraphs)) {
+      return scene.computeGraphs;
+    }
+    return props && Array.isArray(props.computeGraphs) ? props.computeGraphs : [];
   }
 
   function rawSceneMaterials(props) {
@@ -843,15 +852,26 @@
 
   function sceneNormalizeMaterialLobes(item, current) {
     const out = {};
-    for (const key of ["clearcoat", "sheen", "transmission", "iridescence", "anisotropy"]) {
-      out[key] = sceneClampNumberOrCSSVar(sceneObjectMaterialValue(item, key), sceneNumber(current[key], 0), key === "anisotropy" ? -1 : 0, 1);
+    for (const key of ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "iridescence", "anisotropy"]) {
+      const val = sceneObjectMaterialValue(item, key);
+      if (key === "sheenRoughness" && val === undefined && current.sheenRoughness === undefined) continue;
+      const fallback = key === "sheenRoughness" ? 0.5 : 0;
+      out[key] = sceneClampNumberOrCSSVar(val, sceneNumber(current[key], fallback), key === "anisotropy" ? -1 : 0, 1);
     }
-    for (const key of ["thickness", "attenuationDistance"]) {
-      out[key] = Math.max(0, sceneNumber(sceneObjectMaterialValue(item, key), sceneNumber(current[key], 0)));
+    for (const key of ["thickness", "attenuationDistance", "dispersion", "iridescenceThicknessMin", "iridescenceThicknessMax"]) {
+      const def = key === "iridescenceThicknessMin" ? 100 : (key === "iridescenceThicknessMax" ? 400 : 0);
+      out[key] = Math.max(0, sceneNumber(sceneObjectMaterialValue(item, key), sceneNumber(current[key], def)));
     }
+    out.clearcoatNormalScale = sceneNumber(sceneObjectMaterialValue(item, "clearcoatNormalScale"), sceneNumber(current.clearcoatNormalScale, 1));
+    out.iridescenceIOR = Math.max(1, sceneNumber(sceneObjectMaterialValue(item, "iridescenceIOR"), sceneNumber(current.iridescenceIOR, 1.3)));
+    out.anisotropyRotation = sceneNumber(sceneObjectMaterialValue(item, "anisotropyRotation"), sceneNumber(current.anisotropyRotation, 0));
     const aa = sceneObjectMaterialValue(item, "specularAA");
     out.specularAA = sceneNormalizeSpecularAA(aa === undefined ? current.specularAA : aa);
-    out.thicknessMap = sceneMaterialString(item, current, "thicknessMap", true);
+    for (const mkey of ["thicknessMap", "clearcoatRoughnessMap", "clearcoatNormalMap", "sheenColorMap", "sheenRoughnessMap", "transmissionMap", "iridescenceThicknessMap", "anisotropyMap"]) {
+      out[mkey] = sceneMaterialString(item, current, mkey, true);
+    }
+    const sc = sceneObjectMaterialValue(item, "sheenColor");
+    if (sc !== undefined || current.sheenColor !== undefined) out.sheenColor = sceneCopyFiniteRGB(sc, current.sheenColor || [1, 1, 1]);
     out.attenuationColor = sceneCopyFiniteRGB(sceneObjectMaterialValue(item, "attenuationColor"), current.attenuationColor || [1, 1, 1]);
     return out;
   }
@@ -1564,7 +1584,7 @@
       override.alphaCutoff = sceneNormalizeMaterialAlphaCutoff(sceneObjectMaterialValue(current, "alphaCutoff"), null);
     }
     if (sceneObjectMaterialHasValue(current, "detail")) override.detail = sceneNormalizeDetail(sceneObjectMaterialValue(current, "detail"));
-    for (const key of ["clearcoat", "sheen", "transmission", "iridescence", "anisotropy", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor"]) {
+    for (const key of ["clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor"]) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -2779,6 +2799,7 @@
         maskOpaque,
       ),
       wireframe: sceneBool(Object.prototype.hasOwnProperty.call(item, "wireframe") ? item.wireframe : current.wireframe, false),
+      doubleSided: Object.prototype.hasOwnProperty.call(item, "doubleSided") ? sceneBool(item.doubleSided, false) : current.doubleSided,
       lineDash: sceneBool(Object.prototype.hasOwnProperty.call(item, "lineDash") ? item.lineDash : current.lineDash, false),
       dashSize: sceneFallbackNumber(item, current, "dashSize", 0),
       gapSize: sceneFallbackNumber(item, current, "gapSize", 0),
@@ -3286,6 +3307,8 @@
       groundIntensity: scalar("groundIntensity", 0, 4),
       envMap: text("envMap"),
       ibl: normalizeSceneEnvironmentIBL(source.ibl, base.ibl),
+      probes: has("probes") ? source.probes : base.probes,
+      clusteredLighting: (has("clusteredLighting") ? source.clusteredLighting : base.clusteredLighting) === true,
       sky: normalizeSceneSky(has("sky") ? source.sky : base.sky),
       ocean: has("ocean") ? normalizeSceneOcean(source.ocean) : (base.ocean || null), terrain: has("terrain") ? source.terrain || null : (base.terrain || null), wind: has("wind") ? source.wind || null : (base.wind || null),
       haze: sceneIsPlainObject(haze) ? sceneHaze(haze) : null,
@@ -3309,6 +3332,7 @@
       environment.groundIntensity !== 0 ||
       environment.envMap ||
       environment.ibl ||
+      (Array.isArray(environment.probes) && environment.probes.length > 0) ||
       environment.envIntensity !== 1 ||
       environment.envRotation !== 0 ||
       environment.fogColor ||
@@ -3337,6 +3361,8 @@
         groundIntensity: sceneClampNumberOrCSSVar(environment.groundIntensity, 0, 0, 4),
         envMap: sceneEnvironmentText(environment, "envMap"),
         ibl: normalizeSceneEnvironmentIBL(environment.ibl, null),
+        probes: environment.probes,
+        clusteredLighting: environment.clusteredLighting,
         sky: normalizeSceneSky(environment.sky),
         // Already normalized by normalizeSceneEnvironment; pass it through.
         ocean: environment.ocean || null, terrain: environment.terrain || null, wind: environment.wind || null,
@@ -3438,6 +3464,7 @@
       instancedGLBMeshes: sceneInstancedGLBMeshes(props),
       computeParticles: sceneComputeParticles(props),
       waterSystems: sceneWaterSystems(props),
+      computeGraphs: rawSceneComputeGraphs(props).map(sceneCloneData),
       animations: sceneAnimations(props),
       materials: sceneMaterials(props, capability),
       _materialSource: rawSceneMaterials(props).map(sceneCloneData),
@@ -3656,7 +3683,7 @@
       shaderSourceFiles: sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : object.shaderSourceFiles,
       variantKey: material.variantKey || object.variantKey,
     });
-    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat sheen transmission iridescence anisotropy thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe depthWrite lineDash dashSize gapSize".split(" ")) {
+    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ")) {
       if (material[key] != null) resolved[key] = material[key];
     }
     return resolved;
@@ -4542,6 +4569,9 @@
     });
     state._waterShaderSourceByID = waterShaderSourceByID;
     scenePublishWaterShaderSourceMap(state._waterShaderSourceByID);
+    if (Array.isArray(payload.computeGraphs)) {
+      state.computeGraphs = payload.computeGraphs.map(sceneCloneData);
+    }
   }
 
   function sceneInstancedMeshID(entry, index) {
@@ -5593,6 +5623,7 @@
       instancedMeshes: [],
       computeParticles: Array.isArray(computeParticles) ? computeParticles : [],
       waterSystems: Array.isArray(waterSystems) ? waterSystems : [],
+      computeGraphs: Array.isArray(hierarchyState && hierarchyState.computeGraphs) ? hierarchyState.computeGraphs : [],
       positions: [],
       colors: [],
       worldPositions: [],
@@ -7501,8 +7532,19 @@
     return typeof cutoff === "number" && Number.isFinite(cutoff);
   }
 
-  function sceneMaterialUsesAuthoredMeshShader(material) {
+  function sceneMaterialIsSelenaSurface(material) {
     if (!material || typeof material !== "object") {
+      return false;
+    }
+    if (String(material.shaderBackend || "").trim().toLowerCase() !== "selena") {
+      return false;
+    }
+    const layout = material.shaderLayout;
+    return Boolean(layout && layout.kind === "surface" && layout.surface && layout.surface.abi === "selena.surface.v1");
+  }
+
+  function sceneMaterialUsesAuthoredMeshShader(material) {
+    if (!material || typeof material !== "object" || sceneMaterialIsSelenaSurface(material)) {
       return false;
     }
     if (String(material.shaderBackend || "").trim().toLowerCase() === "selena") {
@@ -7787,6 +7829,7 @@
           depthFar: depth.far,
           depthCenter: depth.center,
           viewCulled: Boolean(object.viewCulled) || sceneBoundsViewCulled(bounds, camera, object),
+          shadowCulled: Boolean(object.viewCulled),
           doubleSided: Boolean(object.doubleSided),
           skin: null,
           vertices,
@@ -8021,6 +8064,7 @@
       depthFar: depth.far,
       depthCenter: depth.center,
       viewCulled: Boolean(object.viewCulled) || sceneBoundsViewCulled(bounds, camera, object),
+      shadowCulled: Boolean(object.viewCulled),
       doubleSided: Boolean(object.doubleSided),
       skin: object.skin,
       vertices: vertices,
@@ -8525,6 +8569,8 @@
   // namespace instead.
   window.__gosx_scene3d_api = {
     loadPresentation: ensureSceneGatedFeatureLoaded,
+    loadClusteredLights: loadSceneClusteredLights,
+    loadEnvironmentProbes: () => Promise.all([ensureGLTFFeatureLoaded(), ensureSceneGatedFeatureLoaded("environment-probes", "gosxScene3dEnvironmentProbesUrl", "/gosx/bootstrap-feature-scene3d-environment-probes.js", true)]),
     appendSceneObjectToBundle,
     appendSceneSurfaceToBundle,
     applySceneCommands,
@@ -8607,6 +8653,7 @@
     registerSceneParticleForce: typeof registerSceneParticleForce === "function" ? registerSceneParticleForce : undefined,
     registerSceneParticleForceKind: typeof registerSceneParticleForceKind === "function" ? registerSceneParticleForceKind : undefined,
     sceneComputeSystemSignature: typeof sceneComputeSystemSignature === "function" ? sceneComputeSystemSignature : undefined,
+    sceneMaterialIsSelenaSurface,
     sceneMaterialShaderData: typeof sceneMaterialShaderData === "function" ? sceneMaterialShaderData : undefined,
     unregisterSceneMaterialProfile: typeof unregisterSceneMaterialProfile === "function" ? unregisterSceneMaterialProfile : undefined,
     unregisterSceneParticleForce: typeof unregisterSceneParticleForce === "function" ? unregisterSceneParticleForce : undefined,

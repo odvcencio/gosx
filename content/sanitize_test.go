@@ -45,3 +45,44 @@ func TestSanitizedMarkdownRetainsFormattingAndSourcePositions(t *testing.T) {
 		t.Fatalf("Sanitize option did not reach the content renderer: %s", got)
 	}
 }
+
+func TestSanitizedMarkdownRejectsProtocolRelativeAndControlURLs(t *testing.T) {
+	blocked := []string{
+		`<a href="//evil.test/phish">p</a>`,
+		`<a href="\\evil.test/phish">b</a>`,
+		`<a href="/\evil.test/phish">sb</a>`,
+		`<a href="\/evil.test/phish">bs</a>`,
+		"<a href=\"https://example.test/\x00bad\">ctrl</a>",
+		"<a href=\"java\tscript:alert(1)\">tab</a>",
+		`<img src="mailto:user@example.test" alt="x">`,
+	}
+	for _, src := range blocked {
+		out, err := sanitizeMarkdownHTML([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), "href=") || strings.Contains(string(out), "src=") {
+			t.Fatalf("unsafe URL attribute survived in %q from %q", string(out), src)
+		}
+	}
+
+	allowed := []struct {
+		src  string
+		want string
+	}{
+		{`<a href="/docs/intro">d</a>`, `href="/docs/intro"`},
+		{`<a href="#section">s</a>`, `href="#section"`},
+		{`<a href="mailto:user@example.test">m</a>`, `href="mailto:user@example.test"`},
+		{`<img src="./img.png" alt="ok">`, `src="./img.png"`},
+		{`<a href="https://example.test/ok">ok</a>`, `href="https://example.test/ok"`},
+	}
+	for _, tc := range allowed {
+		out, err := sanitizeMarkdownHTML([]byte(tc.src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), tc.want) {
+			t.Fatalf("safe URL %q stripped: got %q", tc.want, string(out))
+		}
+	}
+}

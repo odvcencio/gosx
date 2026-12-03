@@ -2,6 +2,8 @@ package lsp
 
 import (
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/ir"
@@ -337,41 +339,38 @@ func comparePosition(a, b Position) int {
 }
 
 func positionOffset(source string, pos Position) int {
-	if pos.Line <= 0 && pos.Character <= 0 {
+	if pos.Line < 0 || (pos.Line == 0 && pos.Character <= 0) {
 		return 0
 	}
 	line := 0
 	lineStart := 0
-	for i := 0; i < len(source); i++ {
-		if line == pos.Line {
-			offset := lineStart + pos.Character
-			if offset > len(source) {
-				return len(source)
-			}
-			lineEnd := strings.IndexByte(source[lineStart:], '\n')
-			if lineEnd < 0 {
-				lineEnd = len(source)
-			} else {
-				lineEnd += lineStart
-			}
-			if offset > lineEnd {
-				return lineEnd
-			}
-			return offset
-		}
-		if source[i] == '\n' {
-			line++
-			lineStart = i + 1
-		}
-	}
-	if line == pos.Line {
-		offset := lineStart + pos.Character
-		if offset > len(source) {
+	for line < pos.Line && lineStart < len(source) {
+		nl := strings.IndexByte(source[lineStart:], '\n')
+		if nl < 0 {
 			return len(source)
 		}
-		return offset
+		lineStart += nl + 1
+		line++
 	}
-	return len(source)
+	if line < pos.Line || pos.Character <= 0 {
+		return lineStart
+	}
+	lineEnd := len(source)
+	if nl := strings.IndexByte(source[lineStart:], '\n'); nl >= 0 {
+		lineEnd = lineStart + nl
+	}
+	units := 0
+	i := lineStart
+	for i < lineEnd && units < pos.Character {
+		r, width := utf8.DecodeRuneInString(source[i:lineEnd])
+		u := utf16.RuneLen(r)
+		if u < 0 {
+			u = 1
+		}
+		units += u
+		i += width
+	}
+	return i
 }
 
 func positionForOffset(source string, offset int) Position {
@@ -389,8 +388,18 @@ func positionForOffset(source string, offset int) Position {
 			lineStart = i + 1
 		}
 	}
+	units := 0
+	for i := lineStart; i < offset; {
+		r, width := utf8.DecodeRuneInString(source[i:offset])
+		u := utf16.RuneLen(r)
+		if u < 0 {
+			u = 1
+		}
+		units += u
+		i += width
+	}
 	return Position{
 		Line:      line,
-		Character: offset - lineStart,
+		Character: units,
 	}
 }

@@ -196,6 +196,10 @@
     if (typeof declared === "number" && declared > 0) {
       return Math.floor(declared);
     }
+    if (channel && channel.property === "weights" && channel.times && channel.times.length > 0 && channel.values) {
+      var mult = channel.interpolation === "CUBICSPLINE" ? 3 : 1;
+      return Math.max(1, Math.floor(channel.values.length / (channel.times.length * mult)));
+    }
     return channel && channel.property === "rotation" ? 4 : 3;
   }
 
