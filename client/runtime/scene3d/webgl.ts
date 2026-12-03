@@ -9222,8 +9222,7 @@
         }
         return;
       }
-      // The base shader omits skin attributes; undefined is not a GL location.
-      if (!(a.joints >= 0)) return;
+      if (!(a.joints >= 0)) return; // The base shader omits skin attributes.
       gl.disableVertexAttribArray(a.joints); gl.vertexAttrib4f(a.joints, 0, 0, 0, 0);
       if (a.weights >= 0) { gl.disableVertexAttribArray(a.weights); gl.vertexAttrib4f(a.weights, 0, 0, 0, 0); }
     }
