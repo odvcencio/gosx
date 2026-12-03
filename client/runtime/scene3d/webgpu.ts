@@ -4390,7 +4390,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var hdrColor = wgpuCompositeFrameTransparency(pp, encoder, f.postTarget.colorView, f);
       screenView = wgpuDeferredCanvasView(s.pipelineGuard, s.gpuCtx);
       var effects = f.postEffects.filter(e => e.kind !== "wboit");
-      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix });
+      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix });
       var rec = ta.reconstructedView();
       // Upscaled TAA history stays in its own texture. Native TAA already
       // copied history into HDR, which exposure can multiply in place.
@@ -5183,7 +5183,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         // The owner's buffer, so the capture before this frame's dispatch sees last frame's skin.
         skinRecord: function(obj: any) { return webGPUObjectIsSkinned(obj) && webGPUObjectSkinOutputRecord(meshState, obj) || null; },
         bindPositions: function(pass: any, slot: number, obj: any) { return webGPUBindRetainedMeshAttribute(meshState, s.device, pass, slot, obj, "positions", 3); },
-        bindIndices: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(meshState, s.device, pass, obj); } };
+        bindIndices: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(meshState, s.device, pass, obj); }, canvas: function() { return s.canvas; }, instanced: { count: instancedMeshCount, data: function(mesh: any, count: any) { return instancedMeshTransformData(drawState, s.device, mesh, count); }, geometry: function(mesh: any) { return getInstancedGeometry(drawState, s.device, mesh); }, positions: function(geom: any) { return ensureInstancedGeometryGPUBuffer(drawState, s.device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions); } } };
     });
     s.autoExposure = wgpuPostfxAutoExposure(function() { return { device: s.device }; });
     s.softParticles = wgpuCreateSoftParticles(function() {
