@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -90,7 +91,7 @@ var postEffectRoundTripCases = map[string]postEffectRoundTripCase{
 		effect: MotionBlur{Quality: MotionBlurHigh, Strength: 0.75, MaxBlur: 48},
 		wantIR: MotionBlurIR{Quality: "high", Strength: 0.75, MaxBlur: 48, Samples: 16, TileSize: 16},
 	},
-	"TAA": {effect: TAA{HistoryWeight: 0.875, ClampGamma: 1.25, DepthThreshold: 0.015625, Upscale: true}, wantIR: TAAIR{HistoryWeight: 0.875, ClampGamma: 1.25, DepthThreshold: 0.015625, Upscale: true}},
+	"TAA": {effect: TAA{HistoryWeight: 0.875, ClampGamma: 1.25, DepthThreshold: 0.015625, Upscale: true, TrackInstances: true}, wantIR: TAAIR{HistoryWeight: 0.875, ClampGamma: 1.25, DepthThreshold: 0.015625, Upscale: true, TrackInstances: true}},
 	"ContactShadows": {
 		effect: ContactShadows{Distance: 1.5, Thickness: 0.125, Bias: 0.015625, Intensity: 0.5, Direction: Vec3(-1, -1, 0)},
 		wantIR: ContactShadowsIR{Distance: 1.5, Thickness: 0.125, Bias: 0.015625, Intensity: 0.5, Direction: &Vector3{X: -1, Y: -1}},
@@ -452,4 +453,45 @@ func fileMethodReceiverTypes(t *testing.T, file, method string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// TrackInstances off lowers to the bytes TAA always lowered to: the field is
+// left out of the wire form, so a scene that does not set it is unchanged.
+func TestTAATrackInstancesOffLeavesTheWireFormUnchanged(t *testing.T) {
+	off, err := json.Marshal(TAAIR{HistoryWeight: 0.9, ClampGamma: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"clampGamma":1,"depthThreshold":0,"historyWeight":0.9,"kind":"taa"}`
+	if string(off) != want {
+		t.Errorf("TAA without TrackInstances lowers to %s, want %s", off, want)
+	}
+	const loweredWant = `[{"clampGamma":1,"depthThreshold":0.01,"historyWeight":0.9,"kind":"taa"}]`
+	for _, effect := range []TAA{{}, {TrackInstances: false}} {
+		lowered, err := json.Marshal(PostFX{Effects: []PostEffect{effect}}.sceneIR())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(lowered) != loweredWant {
+			t.Errorf("unset scene lowers to %s, want %s", lowered, loweredWant)
+		}
+	}
+	on, err := json.Marshal(TAAIR{HistoryWeight: 0.9, ClampGamma: 1, TrackInstances: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(on), `"trackInstances":true`) {
+		t.Errorf("TAA with TrackInstances lowers to %s, which does not carry it", on)
+	}
+	back, err := DecodePostEffectIR(on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := back.(TAAIR); !ok || !got.TrackInstances || got.HistoryWeight != 0.9 {
+		t.Errorf("TAA with TrackInstances decodes to %#v", back)
+	}
+	lowered := PostFX{Effects: []PostEffect{TAA{TrackInstances: true}}}.sceneIR()
+	if len(lowered) != 1 || !lowered[0].(TAAIR).TrackInstances {
+		t.Errorf("lowering TAA{TrackInstances: true} gives %#v", lowered)
+	}
 }

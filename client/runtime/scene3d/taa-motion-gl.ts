@@ -58,9 +58,11 @@ void main() {
     if (clip.w <= 0.0) { fragColor = current; return; }
     vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
     bool mover = false;
+    float maskReactive = 0.0;
     if (u_motion.x > 0.5) {
         vec4 velocity = texture(u_velocity, v_uv);
-        if (velocity.a > 0.5 && abs(velocity.b + viewPosition.z) <= 0.02 * abs(viewPosition.z) + 0.02) { uv = v_uv + velocity.xy; mover = true; }
+        if (velocity.a > 0.5 && velocity.a < 1.5 && abs(velocity.b + viewPosition.z) <= 0.02 * abs(viewPosition.z) + 0.02) { uv = v_uv + velocity.xy; mover = true; }
+        if (velocity.a > 1.5) maskReactive = 1.0;
     }
     if (any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1)))) { fragColor = current; return; }
     if (!mover) {
@@ -88,7 +90,7 @@ void main() {
     vec3 history = fromYCoCg(bounded.rgb);
     float motion = length((historyUV - v_uv) / texel);
     float change = abs(toYCoCg(history).x - toYCoCg(current.rgb).x);
-    float reactive = waterAt(world.xyz) ? 0.75 : 0.0;
+    float reactive = max(maskReactive, waterAt(world.xyz) ? 0.75 : 0.0);
     float weight = u_temporalParams.x * exp(-motion * 0.05) / (coverageEdge ? 1.0 : 1.0 + change * 8.0) * (1.0 - reactive * 0.85);
     fragColor = vec4(mix(current.rgb, history, weight), mix(current.a, bounded.a, weight));
 }`; }
@@ -218,6 +220,129 @@ function sceneWebGLMotionCollect(st: any, objects: any[]) {
   return movers;
 }
 
+
+// An instanced mesh's velocity: its current and previous instance matrices come in as per-instance attributes (slots 1 to 4 and 5 to 8), so
+// the pass reads them from vertex streams. The mask program, for a blended mover, writes the reactive value (a = 2) only where the scene
+// depth lets the mover show: an occluded one discards.
+const SCENE_WEBGL_MOTION_INSTANCED_VERTEX_SOURCE = `
+layout(location=0) in vec3 a_position;
+layout(location=1) in vec4 a_c0;
+layout(location=2) in vec4 a_c1;
+layout(location=3) in vec4 a_c2;
+layout(location=4) in vec4 a_c3;
+layout(location=5) in vec4 a_p0;
+layout(location=6) in vec4 a_p1;
+layout(location=7) in vec4 a_p2;
+layout(location=8) in vec4 a_p3;
+uniform mat4 u_current;
+uniform mat4 u_previous;
+out vec4 v_current;
+out vec4 v_previous;
+void main() {
+    vec4 p = vec4(a_position, 1.0);
+    v_current = u_current * (mat4(a_c0, a_c1, a_c2, a_c3) * p);
+    v_previous = u_previous * (mat4(a_p0, a_p1, a_p2, a_p3) * p);
+    gl_Position = v_current;
+}`;
+const SCENE_WEBGL_MOTION_MASK_FRAGMENT_SOURCE = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec4 v_current;
+in vec4 v_previous;
+uniform sampler2D u_sceneDepth;
+out vec4 fragColor;
+void main() {
+    if (gl_FragCoord.z > texelFetch(u_sceneDepth, ivec2(gl_FragCoord.xy), 0).r) discard;
+    fragColor = vec4(0.0, 0.0, 0.0, 2.0);
+}`;
+
+// sceneWebGLMotionInstancedProgram compiles the instanced velocity program ("velocity") or the reactive mask program ("mask") once.
+function sceneWebGLMotionInstancedProgram(st: any, kind: string) {
+  var gl = st.gl, key = "instanced-" + kind;
+  if (st.programs[key] !== undefined) return st.programs[key];
+  var fragment = kind === "mask" ? SCENE_WEBGL_MOTION_MASK_FRAGMENT_SOURCE : SCENE_WEBGL_MOTION_FRAGMENT_SOURCE;
+  return st.programs[key] = scenePBRCreateProgramInfo(gl, "#version 300 es\n" + SCENE_WEBGL_MOTION_INSTANCED_VERTEX_SOURCE, fragment, "Instanced motion vector shader", function(p: any) {
+    return { uniforms: { current: gl.getUniformLocation(p, "u_current"), previous: gl.getUniformLocation(p, "u_previous"), sceneDepth: gl.getUniformLocation(p, "u_sceneDepth") } };
+  });
+}
+
+// sceneWebGLInstancedMotionInfo is what the velocity pass needs of one scene InstancedMesh: its instance count, current matrices and geometry,
+// whether it blends (it then marks the reactive mask instead of writing a vector), and the calls that bind its position stream and a matrix
+// stream as per-instance attributes. h is the renderer's instancing helpers. It is null while the mesh cannot draw.
+function sceneWebGLInstancedMotionInfo(h: any, gl: any, bundle: any, mesh: any, index: number) {
+  if (!mesh || !mesh.transforms || mesh.viewCulled) return null;
+  var count = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0)), geom = count > 0 ? h.geometry(mesh) : null;
+  if (!geom || geom.vertexCount <= 0) return null;
+  if (!mesh._cachedTransforms) mesh._cachedTransforms = h.prepare(h.owner(mesh, index), mesh.transforms);
+  var data = mesh._cachedTransforms;
+  count = data ? Math.min(count, h.capacity(data, 16)) : 0;
+  if (count <= 0) return null;
+  var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
+  var mat = materials[sceneNumber(mesh.materialIndex, 0)] || (mesh.color ? { color: mesh.color, roughness: sceneNumber(mesh.roughness, 0.5), metalness: sceneNumber(mesh.metalness, 0) } : null);
+  return { count: count, matrices: data, vertexCount: geom.vertexCount, blended: h.renderPass(mesh, mat) !== "opaque",
+    bindPositions: function(location: number) { return h.bindPositions(location, geom.positions, 3, [0, 0, 0]); },
+    bindMatrices: function(slot: string, base: number, array: Float32Array) { gl.bindBuffer(gl.ARRAY_BUFFER, h.upload(mesh, index, slot, array)); h.bindMatrices(base); },
+    finish: function(base: number) { h.finish({ instanceMatrix: base }); } };
+}
+
+// sceneWebGLMotionCollectInstanced returns the instanced meshes whose matrices changed since last frame, each with last frame's matrices
+// (a slot a count change added is its own previous), and counts the movers it leaves untracked when tracking is off.
+function sceneWebGLMotionCollectInstanced(st: any, bundle: any, helpers: any, track: boolean) {
+  var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [], out: any[] = [], seen = new Set();
+  st.untracked = 0;
+  for (var i = 0; i < meshes.length; i++) {
+    var info = helpers && helpers.instanced ? sceneWebGLInstancedMotionInfo(helpers.instanced, st.gl, bundle, meshes[i], i) : null, id = meshes[i] && meshes[i].id || "index:" + i;
+    if (!info) continue;
+    seen.add(id);
+    var record = st.instanced.get(id), count = info.count, current = info.matrices;
+    if (!record) { st.instanced.set(id, { data: new Float32Array(current.subarray(0, count * 16)), count: count }); continue; }
+    var changed = record.count !== count;
+    for (var k = 0, n = Math.min(record.count, count) * 16; !changed && k < n; k++) changed = record.data[k] !== current[k];
+    if (!changed) continue;
+    if (track) {
+      var previous = new Float32Array(count * 16);
+      previous.set(current.subarray(0, count * 16));
+      previous.set(record.data.subarray(0, Math.min(record.count, count) * 16));
+      out.push({ mesh: meshes[i], info: info, previous: previous, id: id });
+    } else st.untracked += 1;
+    record.data = new Float32Array(current.subarray(0, count * 16)); record.count = count;
+  }
+  st.instanced.forEach(function(_value: any, id: any) { if (!seen.has(id)) st.instanced.delete(id); });
+  return out;
+}
+
+// sceneWebGLMotionDrawInstanced draws the instanced movers: opaque ones into the velocity target with their vectors, blended ones into the
+// reactive mask where the scene depth shows them. It returns the draws made.
+function sceneWebGLMotionDrawInstanced(st: any, movers: any[], depthTexture: any) {
+  var gl = st.gl, drawn = 0, velocity = sceneWebGLMotionInstancedProgram(st, "velocity"), mask = sceneWebGLMotionInstancedProgram(st, "mask");
+  st.instancedVelocityDraws = 0; st.instancedMaskDraws = 0; st.maskDrawn = false;
+  for (var pass = 0; pass < 2; pass++) {
+    var info = pass === 0 ? velocity : mask;
+    if (!info || !scenePBRProgramReady(gl, info.program)) continue;
+    if (pass === 1) {
+      st.maskDrawn = true;
+      gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND);
+      gl.blendEquationSeparate(gl.FUNC_ADD, gl.MAX); gl.blendFuncSeparate(gl.ZERO, gl.ONE, gl.ONE, gl.ONE);
+      gl.activeTexture(gl.TEXTURE0 + 5); gl.bindTexture(gl.TEXTURE_2D, depthTexture);
+    }
+    gl.useProgram(info.program);
+    gl.uniformMatrix4fv(info.uniforms.current, false, st.currentVP); gl.uniformMatrix4fv(info.uniforms.previous, false, st.previousVP);
+    if (pass === 1) gl.uniform1i(info.uniforms.sceneDepth, 5);
+    for (var m = 0; m < movers.length; m++) {
+      var item = movers[m], blended = item.info.blended === true;
+      if (blended !== (pass === 1) || (pass === 1 && !depthTexture)) continue;
+      if (item.info.bindPositions(0) <= 0) continue;
+      item.info.bindMatrices("transforms", 1, item.info.matrices);
+      if (pass === 0) item.info.bindMatrices("previousTransforms", 5, item.previous);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, item.info.vertexCount, item.info.count);
+      item.info.finish(1); if (pass === 0) item.info.finish(5);
+      if (pass === 0) st.instancedVelocityDraws += 1; else st.instancedMaskDraws += 1;
+      drawn += 1;
+    }
+  }
+  return drawn;
+}
+
 // sceneWebGLMotionDrawOne draws one mover with its current and previous
 // transforms (and joint palettes). It returns false when the mover cannot draw.
 function sceneWebGLMotionDrawOne(st: any, item: any, helpers: any) {
@@ -235,21 +360,50 @@ function sceneWebGLMotionDrawOne(st: any, item: any, helpers: any) {
   return true;
 }
 
+// sceneWebGLMotionReadback is a test-only switch, live only while the render-truth switch (window.__gosx_scene3d_render_truth) is on: a page that sets
+// window.__gosx_scene3d_webgl_taa_readback = true gets the frame's velocity target as mount.__gosxScene3DWebGLTAAReadback, read as floats, or
+// as half floats when the float read is refused (the result says which). The velocity framebuffer is bound.
+function sceneWebGLMotionReadback(st: any, w: number, h: number) {
+  var page: any = typeof window !== "undefined" ? window : null, gl = st.gl;
+  if (!page || page.__gosx_scene3d_webgl_taa_readback !== true || page.__gosx_scene3d_render_truth !== true || !gl.canvas || !gl.canvas.parentNode) return;
+  page.__gosx_scene3d_webgl_taa_readback = false;
+  var data = new Float32Array(w * h * 4), read = "float read";
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, data);
+  if (gl.getError() !== gl.NO_ERROR) {
+    var half = new Uint16Array(w * h * 4), unhalf = function(v: number) {
+      var e = (v >> 10) & 31, m = v & 1023, sign = v & 32768 ? -1 : 1;
+      return e === 0 ? sign * m * 5.960464477539063e-8 : e === 31 ? (m ? NaN : sign * Infinity) : sign * Math.pow(2, e - 15) * (1 + m / 1024);
+    };
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.HALF_FLOAT, half);
+    read = gl.getError() === gl.NO_ERROR ? "half-float fallback" : "failed";
+    for (var i = 0; i < half.length; i++) data[i] = unhalf(half[i]);
+  }
+  // WebGL reads from the bottom row up; the result is top row first, as the WebGPU one is.
+  var flipped = new Float32Array(w * h * 4);
+  for (var y = 0; y < h; y++) flipped.set(data.subarray(y * w * 4, (y + 1) * w * 4), (h - 1 - y) * w * 4);
+  gl.canvas.parentNode.__gosxScene3DWebGLTAAReadback = { frame: st.frame, width: w, height: h, format: "rgba16float", rowsTopFirst: true, read: read, jitterPx: st.jitterPx, data: flipped,
+    channels: { r: "uv x offset, previous frame minus this frame (x grows rightward)", g: "uv y offset, previous frame minus this frame (y grows upward, as the texture is addressed)", b: "clip w of the moving surface", a: "1 a mover's vector, 2 the reactive mask, 0 nothing drawn" } };
+}
+
 // sceneWebGLMotionDraw renders the movers into the velocity target and puts
 // back the blend, cull and depth-test switches it changed.
-function sceneWebGLMotionDraw(st: any, movers: any[], helpers: any, w: number, h: number): number {
+function sceneWebGLMotionDraw(st: any, movers: any[], helpers: any, w: number, h: number, instanced: any[], sceneDepth: any): number {
   var gl = st.gl, t = sceneWebGLMotionTarget(st, w, h), drawn = 0;
   var blend = gl.isEnabled(gl.BLEND), cull = gl.isEnabled(gl.CULL_FACE), depthTest = gl.isEnabled(gl.DEPTH_TEST);
+  var blendState = instanced.some((item: any) => item.info.blended) ? [gl.BLEND_EQUATION_RGB, gl.BLEND_EQUATION_ALPHA, gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map((key: number) => gl.getParameter(key)) : null;
   gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.viewport(0, 0, w, h);
   gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
   gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (!st.vao) st.vao = gl.createVertexArray();
   gl.bindVertexArray(st.vao);
   for (var m = 0; m < movers.length; m++) if (sceneWebGLMotionDrawOne(st, movers[m], helpers)) drawn += 1;
+  if (instanced.length) drawn += sceneWebGLMotionDrawInstanced(st, instanced, sceneDepth);
+  sceneWebGLMotionReadback(st, w, h);
   gl.bindVertexArray(null);
-  if (blend) gl.enable(gl.BLEND);
+  if (blend) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
+  if (st.maskDrawn && blendState) { gl.blendEquationSeparate(blendState[0], blendState[1]); gl.blendFuncSeparate(blendState[2], blendState[3], blendState[4], blendState[5]); gl.depthMask(true); gl.activeTexture(gl.TEXTURE0 + 5); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); }
   if (cull) gl.enable(gl.CULL_FACE);
-  if (!depthTest) gl.disable(gl.DEPTH_TEST);
+  if (depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
   return drawn;
 }
 
@@ -257,14 +411,25 @@ function sceneWebGLMotionDraw(st: any, movers: any[], helpers: any, w: number, h
 // packs the water regions, updates the mover records, and, when helpers is
 // set (the frame has history), draws the velocity pass. Projections are the
 // jittered ones the resolve reprojects with.
-function sceneWebGLMotionUpdate(st: any, bundle: any, helpers: any, projection: Float32Array, view: Float32Array, previousProjection: Float32Array, previousView: Float32Array, size: number[]) {
+function sceneWebGLMotionUpdate(st: any, bundle: any, helpers: any, sceneDepth: any, matrices: Float32Array[], size: number[]) {
+  var projection = matrices[0], view = matrices[1], previousProjection = matrices[2], previousView = matrices[3];
   sceneWebGLTAAWaterRegions(bundle, st.water);
   var movers = sceneWebGLMotionCollect(st, (bundle && bundle.meshObjects) || []);
+  // Instanced meshes are collected on every frame, so their records stay current, and drawn only when there is history to reproject.
+  var instanced = sceneWebGLMotionCollectInstanced(st, bundle, helpers || st.lastHelpers, st.track);
+  if (helpers) st.lastHelpers = helpers;
   sceneMat4MultiplyInto(st.currentVP, projection, view); sceneMat4MultiplyInto(st.previousVP, previousProjection, previousView);
-  var drawn = movers.length && helpers ? sceneWebGLMotionDraw(st, movers, helpers, size[0], size[1]) : 0;
+  st.jitterPx = [(previousProjection[8] - projection[8]) / projection[11] * size[0] / 2, (previousProjection[9] - projection[9]) / projection[11] * size[1] / 2];
+  var wanted = typeof window !== "undefined" && window.__gosx_scene3d_webgl_taa_readback === true && scenePBRRenderTruth().enabled();
+  var drawn = (movers.length || instanced.length || wanted) && helpers ? sceneWebGLMotionDraw(st, movers, helpers, size[0], size[1], instanced, sceneDepth) : 0;
   st.active = drawn > 0;
   var gl = st.gl;
-  if (scenePBRRenderTruth().enabled() && gl.canvas && gl.canvas.parentNode) gl.canvas.parentNode.setAttribute("data-gosx-scene3d-render-taa-movers", String(drawn));
+  if (scenePBRRenderTruth().enabled() && gl.canvas && gl.canvas.parentNode) {
+    gl.canvas.parentNode.setAttribute("data-gosx-scene3d-render-taa-movers", String(drawn));
+    gl.canvas.parentNode.setAttribute("data-gosx-scene3d-render-taa-instanced-velocity-draws", String(st.instancedVelocityDraws));
+    gl.canvas.parentNode.setAttribute("data-gosx-scene3d-render-taa-untracked-movers", String(st.untracked));
+    gl.canvas.parentNode.setAttribute("data-gosx-scene3d-render-taa-instanced-mask-draws", String(st.instancedMaskDraws));
+  }
 }
 
 // sceneWebGLMotionBindResolve binds the velocity target to texture unit 4 and
@@ -286,16 +451,15 @@ const SCENE_WEBGL_MOTION_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0,
 // direct streams and authored indices.
 function createSceneWebGLMotionVectors(gl: any) {
   var water = new Float32Array(20);
-  var st: any = { gl: gl, records: new Map(), programs: {}, target: null, vao: null, width: 0, height: 0, frame: 0, active: false,
+  var st: any = { gl: gl, records: new Map(), instanced: new Map(), maskDrawn: false, track: false, untracked: 0, instancedVelocityDraws: 0, instancedMaskDraws: 0, lastHelpers: null, programs: {}, target: null, vao: null, width: 0, height: 0, frame: 0, active: false,
     current: new Float32Array(16), previous: new Float32Array(16), currentVP: new Float32Array(16), previousVP: new Float32Array(16),
     water: water, ocean: water.subarray(0, 4), pools: water.subarray(4, 20) };
   return {
-    begin: function() { st.active = false; },
-    update: function(bundle: any, helpers: any, projection: Float32Array, view: Float32Array, previousProjection: Float32Array, previousView: Float32Array, size: number[]) {
-      sceneWebGLMotionUpdate(st, bundle, helpers, projection, view, previousProjection, previousView, size);
-    },
+    begin: function(track: boolean) { st.active = false; st.track = track === true; st.instancedVelocityDraws = st.instancedMaskDraws = 0; st.maskDrawn = false; },
+    update: function(bundle: any, helpers: any, sceneDepth: any, matrices: Float32Array[], size: number[]) { sceneWebGLMotionUpdate(st, bundle, helpers, sceneDepth, matrices, size); },
+    stats: function() { return { taaInstancedVelocityDraws: st.instancedVelocityDraws, taaInstancedMaskDraws: st.instancedMaskDraws, taaUntrackedMovers: st.untracked }; },
     bindResolve: function(program: any) { sceneWebGLMotionBindResolve(st, program); },
-    reset: function() { st.records.clear(); st.active = false; },
-    dispose: function() { sceneWebGLMotionRelease(st); st.records.clear(); if (st.vao) gl.deleteVertexArray(st.vao); st.vao = null; st.programs = {}; },
+    reset: function() { st.records.clear(); st.instanced.clear(); st.active = false; },
+    dispose: function() { sceneWebGLMotionRelease(st); st.records.clear(); st.instanced.clear(); if (st.vao) gl.deleteVertexArray(st.vao); st.vao = null; st.programs = {}; },
   };
 }

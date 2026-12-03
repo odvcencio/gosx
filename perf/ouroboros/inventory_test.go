@@ -489,6 +489,7 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_hierarchy_api",         // Opt-in shared parent-transform evaluation for animated groups.
 		"__gosx_scene3d_model_preparation_api", // Opt-in mounted model/material preparation authority.
 		"__gosx_scene3d_webgpu_pass_timing",    // Opt-in per-pass GPU timestamp diagnostics.
+		"__gosx_scene3d_webgl_taa_readback",    // Test-only velocity readback, gated by render truth.
 		"__gosx_scene3d_ocean_query", "__gosx_scene3d_ocean_query_api", "__gosx_scene3d_ocean_waves",
 		"__gosx_scene3d_vessel_api", "__gosx_scene3d_vessel_input", "__gosx_scene3d_vessel_model", "__gosx_scene3d_vessel_navigation",
 		"__gosx_scene3d_vessel_physics", "__gosx_scene3d_vessel_wake", "__gosx_scene3d_walk_input", "__gosx_scene3d_walk_surfaces",

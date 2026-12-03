@@ -57,7 +57,7 @@ verify-danmuji:
 		if [ -f "$$f" ]; then sha256sum "$$f"; else echo "MISSING  $$f"; fi; \
 	done | sort > "$$before"; \
 	echo "$(DANMUJI) build ."; \
-	$(DANMUJI) build .; \
+	$(DANMUJI) build . || exit $$?; \
 	echo "$(PERL) -0pi -e 's{//line \\Q$(CURDIR)/\\E}{//line }g' $(DMJGOFILES)"; \
 	$(PERL) -0pi -e 's{//line \Q$(CURDIR)/\E}{//line }g' $(DMJGOFILES); \
 	echo "$(GOFMT) -w $(DMJGOFILES)"; \
@@ -493,7 +493,7 @@ build-det-parity-darwin-arm64:
 # it opts in, and to the paths and the go test line of
 # .github/workflows/determinism-arm64.yml, which runs the goldens on arm64. The
 # analyzer type-checks each package, so list packages instead of using ./... .
-DET_LINT_PKGS ?= ./det/... ./oceanspec ./physics ./vessel ./motion ./scene/geom ./scene/harness ./scene/imagediff ./scene/preview ./internal/sceneaffine ./render/gpu/headless ./scene ./game/teamai
+DET_LINT_PKGS ?= ./det/... ./oceanspec ./physics ./vessel ./motion ./motion/animgraph ./scene/geom ./scene/harness ./scene/imagediff ./scene/preview ./internal/sceneaffine ./render/gpu/headless ./scene ./game/teamai
 lint-deterministic:
 	$(GO) run ./cmd/gosx-detlint $(DET_LINT_PKGS)
 

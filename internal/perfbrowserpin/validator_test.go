@@ -29,8 +29,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "go-tests timeout regression",
 			mutate: replace(
+				"  go-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 25",
 				"  go-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 20",
-				"  go-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15",
 			),
 			want: "go-tests job.timeout-minutes",
 		},
