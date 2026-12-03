@@ -251,7 +251,9 @@ test("decoder rejects malformed frames", () => {
   assert.throws(() => decode(encodeFrame([{ id: "a", detail: 16, ...base([]) }])), /invalid animation graph model flags/);
   assert.throws(() => decode(encodeFrame([{ id: "a", hold: true }])), /placement-only animation graph model has no root/);
   assert.throws(() => decode(encodeFrame([{ id: "a", root: [0, 0, Infinity, 0], ...base([]) }])), /non-finite/);
-  assert.throws(() => decode(encodeFrame([{ id: "a", layers: Array.from({ length: 9 }, () => ({ weight: 1, samples: [] })) }])), /too many animation graph layers/);
+  const sixteen = decode(encodeFrame([{ id: "a", layers: Array.from({ length: 16 }, () => ({ weight: 0.5, samples: [{ name: "Bob", time: 0.25, weight: 1, loop: false }] })) }]));
+  assert.equal(sixteen.models[0].layerCount, 16);
+  assert.throws(() => decode(encodeFrame([{ id: "a", layers: Array.from({ length: 17 }, () => ({ weight: 1, samples: [] })) }])), /too many animation graph layers/);
   assert.throws(() => decode(encodeFrame([{ id: "a", ...base([{ name: "Bob", time: -1, weight: 1 }]) }])), /invalid animation graph sample/);
   // IK flags use bits 0 to 4 (4 is the palm aim); bit 5 is not defined.
   const aimed = decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, target: [0, 1, 0], aim: { normal: [0, 1, 0], weight: 0.5 } }] }) }]));

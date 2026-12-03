@@ -25,6 +25,7 @@ window.__gosx_scene3d_cull_telemetry = true;
   var STYLE_ID = "lantern-style";
   var HUD_ID = "lantern-stats-hud";
   var POLL_MS = 650;
+  var MAX_REPLAY_TICKS = 128;
 
   var state = {
     panel: null,
@@ -42,6 +43,8 @@ window.__gosx_scene3d_cull_telemetry = true;
     fps: {}, // surfaceID -> { seq, at, value, mode }
     raf: { id: 0, lastAt: 0, samples: [], fps: null },
     interacting: false,
+    replay: { paused: false, cursor: -1, buffers: {} }, // surfaceID -> [{ tick, ... }]
+    studio: { file: "", pending: {}, status: "", statusKind: "", committing: false },
   };
 
   // ---- runtime accessors (all defensive: the page may have no scene) ------
@@ -300,7 +303,24 @@ window.__gosx_scene3d_cull_telemetry = true;
       "#" + PANEL_ID + " .ln-diag-err{color:#ff9f8e;border-left:2px solid #f97316;}",
       "#" + PANEL_ID + " .ln-cnt{color:#ffcf8d;font-weight:600;}",
       "#" + PANEL_ID + " .ln-warn{color:#ff9f6e;}",
+      "#" + PANEL_ID + " .ln-ok{color:#86efac;}",
       "#" + PANEL_ID + " .ln-empty{color:#8a7558;padding:12px;text-align:center;}",
+      "#" + PANEL_ID + " .ln-replay-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;color:#a08a6c;font-size:10px;}",
+      "#" + PANEL_ID + " .ln-replay-range{width:100%;accent-color:#ffb86c;margin:6px 0 2px;}",
+      "#" + PANEL_ID + " .ln-wf{display:flex;flex-direction:column;gap:4px;}",
+      "#" + PANEL_ID + " .ln-wf-row{display:grid;grid-template-columns:76px 1fr 52px;gap:6px;align-items:center;}",
+      "#" + PANEL_ID + " .ln-wf-name{color:#d8c3a5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;}",
+      "#" + PANEL_ID + " .ln-wf-track{position:relative;height:10px;background:rgba(255,255,255,0.06);border-radius:3px;overflow:hidden;}",
+      "#" + PANEL_ID + " .ln-wf-bar{position:absolute;top:1px;bottom:1px;min-width:2px;border-radius:2px;background:#ffb86c;}",
+      "#" + PANEL_ID + " .ln-wf-bar.is-compute{background:#67e8f9;}",
+      "#" + PANEL_ID + " .ln-wf-bar.is-shadow{background:#f59e0b;}",
+      "#" + PANEL_ID + " .ln-wf-bar.is-post{background:#c084fc;}",
+      "#" + PANEL_ID + " .ln-wf-ms{color:#f5e6d0;text-align:right;font-size:10px;}",
+      "#" + PANEL_ID + " .ln-vec3{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;grid-column:1 / -1;}",
+      "#" + PANEL_ID + " .ln-vec3 input{width:100%;box-sizing:border-box;background:rgba(0,0,0,0.45);color:#f5e6d0;border:1px solid rgba(255,184,108,0.25);border-radius:4px;padding:2px 4px;font:inherit;}",
+      "#" + PANEL_ID + " .ln-studio-file{width:100%;box-sizing:border-box;background:rgba(0,0,0,0.45);color:#f5e6d0;border:1px solid rgba(255,184,108,0.28);border-radius:4px;padding:3px 6px;font:inherit;margin-bottom:6px;}",
+      "#" + PANEL_ID + " .ln-studio-list{display:flex;flex-direction:column;gap:2px;margin:4px 0 6px;font-size:10px;color:#ffcf8d;}",
+      "#" + PANEL_ID + " .ln-studio-status{margin-top:4px;font-size:10px;color:#a08a6c;}",
       "#" + HUD_ID + "{position:fixed;top:12px;left:12px;z-index:2147482999;background:rgba(14,9,3,0.92);",
       "  color:#f5e6d0;border:1px solid rgba(255,184,108,0.28);border-radius:8px;padding:7px 10px;",
       "  font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;white-space:pre;}",
@@ -341,29 +361,34 @@ window.__gosx_scene3d_cull_telemetry = true;
   function toggleNodeVisibility(mount, surfaceID, item) {
     var sceneState = mount && mount.__gosxScene3DState;
     if (!sceneState) return;
+    var nextVisible = item.visible === false;
     if (item.type === "mesh") {
+      item.raw.visible = nextVisible;
+      recordStudioEdit(surfaceID, item, "visible", "bool", nextVisible);
       dispatchCommands(mount, [{
         kind: 3,
         objectId: item.id,
-        data: { visible: item.visible === false },
+        data: { visible: nextVisible },
       }]);
     } else if (item.type === "model") {
+      item.raw.visible = nextVisible;
+      recordStudioEdit(surfaceID, item, "visible", "bool", nextVisible);
       dispatchCommands(mount, [{
         kind: 16,
-        data: { models: [{ id: item.id, visible: item.visible === false }] },
+        data: { models: [{ id: item.id, visible: nextVisible }] },
       }]);
     } else if (item.type === "instanced" && Array.isArray(sceneState.instancedMeshes)) {
       var nextInst = sceneState.instancedMeshes.map(function (m, idx) {
         var mid = (m && m.id) || ("scene-instanced-" + idx);
         if (mid !== item.id) return m;
-        return Object.assign({}, m, { visible: item.visible === false });
+        return Object.assign({}, m, { visible: nextVisible });
       });
       dispatchCommands(mount, [{ kind: 8, data: { instancedMeshes: nextInst } }]);
     } else if (item.type === "points" && Array.isArray(sceneState.points)) {
       var nextPts = sceneState.points.map(function (p, idx) {
         var pid = (p && p.id) || ("scene-points-" + idx);
         if (pid !== item.id) return p;
-        return Object.assign({}, p, { visible: item.visible === false });
+        return Object.assign({}, p, { visible: nextVisible });
       });
       dispatchCommands(mount, [{
         kind: 6,
@@ -378,9 +403,13 @@ window.__gosx_scene3d_cull_telemetry = true;
       var cur = item.raw && typeof item.raw.intensity === "number" ? item.raw.intensity : 1;
       if (cur > 0) {
         state.savedLightIntensity[key] = cur;
+        item.raw.intensity = 0;
+        recordStudioEdit(surfaceID, item, "intensity", "float", 0);
         dispatchCommands(mount, [{ kind: 4, objectId: item.id, data: { intensity: 0 } }]);
       } else {
         var restored = state.savedLightIntensity[key] || 1;
+        item.raw.intensity = restored;
+        recordStudioEdit(surfaceID, item, "intensity", "float", restored);
         dispatchCommands(mount, [{ kind: 4, objectId: item.id, data: { intensity: restored } }]);
       }
     }
@@ -573,27 +602,509 @@ window.__gosx_scene3d_cull_telemetry = true;
     ]);
   }
 
-  function buildMaterialControls(mount, node) {
+  function vector3Value(raw) {
+    if (!raw || typeof raw !== "object") return [0, 0, 0];
+    if (Array.isArray(raw.position) && raw.position.length >= 3) {
+      return [Number(raw.position[0]) || 0, Number(raw.position[1]) || 0, Number(raw.position[2]) || 0];
+    }
+    if (raw.position && typeof raw.position === "object") {
+      return [Number(raw.position.x) || 0, Number(raw.position.y) || 0, Number(raw.position.z) || 0];
+    }
+    return [Number(raw.x) || 0, Number(raw.y) || 0, Number(raw.z) || 0];
+  }
+
+  function vector3Row(label, vec, onChange) {
+    var cur = [Number(vec[0]) || 0, Number(vec[1]) || 0, Number(vec[2]) || 0];
+    var valSpan = el("span", { class: "ln-v", text: num(cur[0], 2) + ", " + num(cur[1], 2) + ", " + num(cur[2], 2) });
+    function makeAxis(idx, axisName) {
+      return el("input", {
+        type: "number",
+        step: "0.1",
+        value: String(cur[idx]),
+        title: label + "." + axisName,
+        "data-lantern-vec3": label + "." + axisName,
+        oninput: function (e) {
+          var parsed = parseFloat(e.target.value);
+          if (!isFinite(parsed)) return;
+          cur[idx] = parsed;
+          valSpan.textContent = num(cur[0], 2) + ", " + num(cur[1], 2) + ", " + num(cur[2], 2);
+          onChange(cur.slice());
+        },
+      });
+    }
+    return el("div", { class: "ln-ctrl" }, [
+      el("span", { class: "ln-k", text: label }),
+      valSpan,
+      el("div", { class: "ln-vec3" }, [makeAxis(0, "x"), makeAxis(1, "y"), makeAxis(2, "z")]),
+    ]);
+  }
+
+  // ---- Two-way Studio edit staging & HTTP commit ---------------------------
+
+  function recordStudioEdit(surfaceID, node, field, kind, value) {
+    if (!node || !node.id || !field) return;
+    var key = node.id + "::" + field;
+    state.studio.pending[key] = {
+      surfaceId: surfaceID || "",
+      nodeId: node.id,
+      nodeType: node.type || "",
+      field: field,
+      kind: kind,
+      value: value,
+    };
+    if (node.raw && typeof node.raw.sourceFile === "string" && node.raw.sourceFile && !state.studio.file) {
+      state.studio.file = node.raw.sourceFile;
+    }
+  }
+
+  function pendingStudioEdits(fileOverride) {
+    var keys = Object.keys(state.studio.pending);
+    var out = [];
+    var file = (fileOverride || state.studio.file || "").trim();
+    for (var i = 0; i < keys.length; i++) {
+      var item = state.studio.pending[keys[i]];
+      out.push({
+        file: file,
+        nodeId: item.nodeId,
+        nodeType: item.nodeType,
+        field: item.field,
+        kind: item.kind,
+        value: item.value,
+      });
+    }
+    return out;
+  }
+
+  function studioEndpoint() {
+    if (typeof window.__gosx_lantern_studio_endpoint === "string" && window.__gosx_lantern_studio_endpoint) {
+      return window.__gosx_lantern_studio_endpoint;
+    }
+    return "/gosx/dev/studio";
+  }
+
+  function commitStudioEdits(fileOverride) {
+    var edits = pendingStudioEdits(fileOverride);
+    if (!edits.length) {
+      state.studio.status = "no pending edits";
+      state.studio.statusKind = "";
+      render();
+      return Promise.resolve({ ok: true, results: [] });
+    }
+    if (!edits[0].file) {
+      state.studio.status = "specify target .go or .gsx file path";
+      state.studio.statusKind = "warn";
+      render();
+      return Promise.resolve({ ok: false, error: "missing file" });
+    }
+    if (typeof fetch !== "function") {
+      state.studio.status = "fetch unavailable in this environment";
+      state.studio.statusKind = "warn";
+      render();
+      return Promise.resolve({ ok: false, error: "fetch unavailable" });
+    }
+    state.studio.committing = true;
+    state.studio.status = "committing " + edits.length + " edit(s)…";
+    state.studio.statusKind = "";
+    render();
+
+    var payload = edits.length === 1 ? edits[0] : { edits: edits };
+    return fetch(studioEndpoint(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        state.studio.committing = false;
+        if (!resp.ok || data.ok === false) {
+          state.studio.status = "commit failed: " + (data.error || ("HTTP " + resp.status));
+          state.studio.statusKind = "warn";
+          render();
+          return data;
+        }
+        state.studio.pending = {};
+        var ms = data.durationMs != null ? num(data.durationMs, 2) + " ms" : "ok";
+        state.studio.status = "committed " + edits.length + " edit(s) (" + ms + ")";
+        state.studio.statusKind = "ok";
+        render();
+        return data;
+      });
+    }).catch(function (err) {
+      state.studio.committing = false;
+      state.studio.status = "commit error: " + (err && err.message ? err.message : String(err));
+      state.studio.statusKind = "warn";
+      render();
+      return { ok: false, error: String(err) };
+    });
+  }
+
+  function discardStudioEdits() {
+    state.studio.pending = {};
+    state.studio.status = "discarded staged edits";
+    state.studio.statusKind = "";
+    render();
+  }
+
+  // ---- 128-tick replay ring buffer -----------------------------------------
+
+  function getReplayBuffer(surfaceID) {
+    var key = surfaceID || "_default";
+    if (!state.replay.buffers[key]) state.replay.buffers[key] = [];
+    return state.replay.buffers[key];
+  }
+
+  function captureReplayNodes(mount) {
+    var nodes = collectSceneNodes(mount);
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      var r = n.raw || {};
+      out.push({
+        type: n.type,
+        id: n.id,
+        visible: n.visible,
+        roughness: r.roughness,
+        metalness: r.metalness,
+        opacity: r.opacity,
+        emissive: r.emissive,
+        color: r.color,
+        intensity: r.intensity,
+        x: r.x,
+        y: r.y,
+        z: r.z,
+      });
+    }
+    return out;
+  }
+
+  function extractGpuPasses(snap, activeTick) {
+    if (activeTick && Array.isArray(activeTick.passes) && activeTick.passes.length) {
+      return activeTick.passes;
+    }
+    var ft = snap && snap.frameTiming;
+    if (!ft || typeof ft !== "object") return [];
+    if (Array.isArray(ft.passes) && ft.passes.length) {
+      var norm = [];
+      var cursor = 0;
+      for (var i = 0; i < ft.passes.length; i++) {
+        var p = ft.passes[i] || {};
+        var dur = typeof p.durationMS === "number" ? p.durationMS : (typeof p.gpuMS === "number" ? p.gpuMS : 0);
+        if (dur < 0) dur = 0;
+        var start = typeof p.startMS === "number" ? p.startMS : cursor;
+        norm.push({
+          name: String(p.name || p.label || ("pass-" + i)),
+          kind: String(p.kind || "render"),
+          startMS: start,
+          durationMS: dur,
+        });
+        cursor = Math.max(cursor, start + dur);
+      }
+      return norm;
+    }
+    var specs = [
+      ["skin", "compute", ft.skinMS],
+      ["cluster", "compute", ft.clusterMS],
+      ["shadow", "shadow", ft.shadowMS],
+      ["main", "render", ft.mainMS],
+      ["post/tail", "post", ft.tailMS],
+    ];
+    var passes = [];
+    var offset = 0;
+    for (var si = 0; si < specs.length; si++) {
+      var d = specs[si][2];
+      if (typeof d === "number" && isFinite(d) && d > 0) {
+        passes.push({ name: specs[si][0], kind: specs[si][1], startMS: offset, durationMS: d });
+        offset += d;
+      }
+    }
+    if (!passes.length && typeof ft.gpuMS === "number" && isFinite(ft.gpuMS) && ft.gpuMS > 0) {
+      passes.push({ name: "frame", kind: "render", startMS: 0, durationMS: ft.gpuMS });
+    }
+    return passes;
+  }
+
+  function recordReplayTick(surfaceID, mount, snap, fps, explicitTick) {
+    if (state.replay.paused && !explicitTick) return;
+    var buf = getReplayBuffer(surfaceID);
+    var ft = (snap && snap.frameTiming) || {};
+    var counts = (snap && snap.counts) || {};
+    var stats = mount && mount.__gosxScene3DWebGPUStats;
+    var tickSeq = explicitTick && explicitTick.tick != null
+      ? explicitTick.tick
+      : (ft.frameSeq != null ? ft.frameSeq : (stats && stats.frameSeq != null ? stats.frameSeq : (buf.length ? buf[buf.length - 1].tick + 1 : 1)));
+
+    if (!explicitTick && buf.length && (ft.frameSeq != null || (stats && stats.frameSeq != null))) {
+      if (buf[buf.length - 1].tick === tickSeq) return;
+    }
+
+    var entry = {
+      tick: tickSeq,
+      timeMS: typeof performance !== "undefined" && performance && typeof performance.now === "function" ? performance.now() : Date.now(),
+      fps: fps && fps.value != null ? fps.value : null,
+      gpuMS: (explicitTick && explicitTick.gpuMS != null) ? explicitTick.gpuMS : (ft.gpuMS != null ? ft.gpuMS : null),
+      cpuSubmitMS: (explicitTick && explicitTick.cpuSubmitMS != null) ? explicitTick.cpuSubmitMS : (ft.cpuSubmitMS != null ? ft.cpuSubmitMS : null),
+      drawCalls: (explicitTick && explicitTick.drawCalls != null) ? explicitTick.drawCalls : (counts.drawCalls != null ? counts.drawCalls : null),
+      passes: (explicitTick && Array.isArray(explicitTick.passes)) ? explicitTick.passes : extractGpuPasses(snap, null),
+      camera: (explicitTick && explicitTick.camera) || (snap && snap.camera ? Object.assign({}, snap.camera) : null),
+      nodes: (explicitTick && explicitTick.nodes) || captureReplayNodes(mount),
+    };
+    buf.push(entry);
+    while (buf.length > MAX_REPLAY_TICKS) buf.shift();
+    if (!state.replay.paused) {
+      state.replay.cursor = buf.length - 1;
+    }
+    return entry;
+  }
+
+  function applyReplayEntry(mount, entry) {
+    if (!mount || !entry) return;
+    var h = mount.__gosxScene3DHandle;
+    if (h && typeof h.seekTick === "function") {
+      try { h.seekTick(entry.tick); } catch (_e) {}
+    }
+    var cmds = [];
+    if (Array.isArray(entry.nodes)) {
+      for (var i = 0; i < entry.nodes.length; i++) {
+        var n = entry.nodes[i];
+        if (n.type === "mesh") {
+          var data = { visible: n.visible };
+          if (n.roughness != null) data.roughness = n.roughness;
+          if (n.metalness != null) data.metalness = n.metalness;
+          if (n.x != null) data.x = n.x;
+          if (n.y != null) data.y = n.y;
+          if (n.z != null) data.z = n.z;
+          cmds.push({ kind: 3, objectId: n.id, data: data });
+        } else if (n.type === "light" && n.intensity != null) {
+          cmds.push({ kind: 4, objectId: n.id, data: { intensity: n.intensity } });
+        }
+      }
+    }
+    if (cmds.length) dispatchCommands(mount, cmds);
+  }
+
+  function seekReplayTick(surfaceID, mount, index) {
+    var buf = getReplayBuffer(surfaceID);
+    if (!buf.length) return;
+    var idx = Math.max(0, Math.min(buf.length - 1, Number(index) || 0));
+    state.replay.paused = true;
+    state.replay.cursor = idx;
+    applyReplayEntry(mount, buf[idx]);
+    render();
+  }
+
+  function stepReplay(surfaceID, mount, delta) {
+    var buf = getReplayBuffer(surfaceID);
+    if (!buf.length) return;
+    var cur = state.replay.cursor >= 0 && state.replay.cursor < buf.length ? state.replay.cursor : buf.length - 1;
+    seekReplayTick(surfaceID, mount, cur + delta);
+  }
+
+  function buildReplaySection(surfaceID, mount) {
+    var buf = getReplayBuffer(surfaceID);
+    var total = buf.length;
+    var cursor = state.replay.cursor >= 0 && state.replay.cursor < total ? state.replay.cursor : Math.max(0, total - 1);
+    var active = total ? buf[cursor] : null;
+    var maxIdx = Math.max(0, total - 1);
+
+    var toolbar = el("div", { class: "ln-toolbar" }, [
+      el("button", {
+        type: "button",
+        class: "ln-btn" + (state.replay.paused ? " is-active" : ""),
+        "data-lantern-replay-toggle": "true",
+        text: state.replay.paused ? "Resume" : "Pause",
+        onclick: function () {
+          state.replay.paused = !state.replay.paused;
+          if (!state.replay.paused && total) state.replay.cursor = total - 1;
+          render();
+        },
+      }),
+      el("button", {
+        type: "button",
+        class: "ln-btn",
+        "data-lantern-replay-step": "prev",
+        text: "◀ -1",
+        onclick: function () { stepReplay(surfaceID, mount, -1); },
+      }),
+      el("button", {
+        type: "button",
+        class: "ln-btn",
+        "data-lantern-replay-step": "next",
+        text: "+1 ▶",
+        onclick: function () { stepReplay(surfaceID, mount, 1); },
+      }),
+      el("button", {
+        type: "button",
+        class: "ln-btn",
+        "data-lantern-replay-live": "true",
+        text: "Live",
+        onclick: function () {
+          state.replay.paused = false;
+          state.replay.cursor = Math.max(0, buf.length - 1);
+          render();
+        },
+      }),
+    ]);
+
+    var scrubber = el("input", {
+      type: "range",
+      class: "ln-replay-range",
+      min: "0",
+      max: String(maxIdx),
+      step: "1",
+      value: String(cursor),
+      "data-lantern-replay-scrubber": "true",
+      oninput: function (e) {
+        seekReplayTick(surfaceID, mount, parseInt(e.target.value, 10));
+      },
+    });
+
+    var metaText = active
+      ? "tick #" + active.tick + " (" + (cursor + 1) + "/" + total + " · max " + MAX_REPLAY_TICKS + ")"
+      : "0/" + MAX_REPLAY_TICKS + " ticks";
+    var stateText = state.replay.paused ? "PAUSED" : "LIVE";
+    var wrap = el("div", { "data-lantern-replay": "true" }, [
+      toolbar,
+      scrubber,
+      el("div", { class: "ln-replay-meta" }, [
+        el("span", { text: metaText }),
+        el("span", { class: state.replay.paused ? "ln-warn" : "ln-ok", text: stateText }),
+      ]),
+    ]);
+    return section("replay · 128-tick", [wrap]);
+  }
+
+  function buildWaterfallSection(snap, activeTick) {
+    var passes = extractGpuPasses(snap, activeTick);
+    if (!passes.length) return null;
+    var maxEnd = 0;
+    for (var i = 0; i < passes.length; i++) {
+      var end = (passes[i].startMS || 0) + (passes[i].durationMS || 0);
+      if (end > maxEnd) maxEnd = end;
+    }
+    var scaleMS = Math.max(maxEnd, 0.01);
+    var rows = [];
+    for (var pi = 0; pi < passes.length; pi++) {
+      var p = passes[pi];
+      var leftPct = Math.max(0, Math.min(100, ((p.startMS || 0) / scaleMS) * 100));
+      var widthPct = Math.max(2, Math.min(100 - leftPct, ((p.durationMS || 0) / scaleMS) * 100));
+      var kindCls = p.kind === "compute" ? " is-compute" : (p.kind === "shadow" ? " is-shadow" : (p.kind === "post" ? " is-post" : ""));
+      var bar = el("div", { class: "ln-wf-bar" + kindCls });
+      bar.style.left = leftPct.toFixed(1) + "%";
+      bar.style.width = widthPct.toFixed(1) + "%";
+      rows.push(el("div", { class: "ln-wf-row", "data-lantern-pass": p.name }, [
+        el("span", { class: "ln-wf-name", text: p.name }),
+        el("div", { class: "ln-wf-track" }, [bar]),
+        el("span", { class: "ln-wf-ms", text: num(p.durationMS, 2) + " ms" }),
+      ]));
+    }
+    var wfBox = el("div", { class: "ln-wf", "data-lantern-waterfall": "true" }, rows);
+    return section("gpu pass waterfall · " + num(maxEnd, 2) + " ms", [wfBox]);
+  }
+
+  function buildStudioCommitSection(mount, snap, activeNode) {
+    var defaultFile = state.studio.file
+      || (activeNode && activeNode.raw && activeNode.raw.sourceFile)
+      || (snap && snap.sourceFile)
+      || (mount && typeof mount.getAttribute === "function" && mount.getAttribute("data-gosx-source-file"))
+      || "";
+    if (defaultFile && !state.studio.file) state.studio.file = defaultFile;
+
+    var fileInput = el("input", {
+      type: "text",
+      class: "ln-studio-file",
+      placeholder: "target .go / .gsx path (e.g. app/scene.gsx)",
+      value: state.studio.file,
+      "data-lantern-studio-file": "true",
+      oninput: function (e) {
+        state.studio.file = e.target.value;
+      },
+    });
+
+    var keys = Object.keys(state.studio.pending);
+    var pendingList = [];
+    for (var i = 0; i < keys.length; i++) {
+      var item = state.studio.pending[keys[i]];
+      var valText = Array.isArray(item.value)
+        ? "(" + item.value.map(function (v) { return num(v, 2); }).join(", ") + ")"
+        : String(item.value);
+      pendingList.push(el("div", { text: item.nodeId + "." + item.field + " = " + valText }));
+    }
+    var pendingEl = el("div", {
+      class: "ln-studio-list",
+      "data-lantern-studio-pending": "true",
+    }, pendingList.length ? pendingList : [el("span", { class: "ln-k", text: "no staged edits — adjust a slider, color, or vec3" })]);
+
+    var toolbar = el("div", { class: "ln-toolbar" }, [
+      el("button", {
+        type: "button",
+        class: "ln-btn" + (keys.length ? " is-active" : ""),
+        "data-lantern-studio-commit": "true",
+        text: state.studio.committing ? "Committing…" : ("Commit to Source (" + keys.length + ")"),
+        onclick: function () { commitStudioEdits(fileInput.value); },
+      }),
+      el("button", {
+        type: "button",
+        class: "ln-btn",
+        "data-lantern-studio-discard": "true",
+        text: "Discard",
+        onclick: function () { discardStudioEdits(); },
+      }),
+    ]);
+
+    var statusEl = state.studio.status
+      ? el("div", {
+          class: "ln-studio-status" + (state.studio.statusKind === "warn" ? " ln-warn" : (state.studio.statusKind === "ok" ? " ln-ok" : "")),
+          "data-lantern-studio-status": "true",
+          text: state.studio.status,
+        })
+      : null;
+
+    var wrap = el("div", { "data-lantern-studio": "true" }, [
+      fileInput,
+      pendingEl,
+      toolbar,
+      statusEl,
+    ]);
+    return section("commit to source", [wrap]);
+  }
+
+  function buildMaterialControls(mount, node, surfaceID) {
     if (!mount || !node || !node.raw) return null;
     var raw = node.raw;
     var controls = [];
 
     if (node.type === "mesh") {
       controls.push(sliderRow("roughness", raw.roughness != null ? raw.roughness : 0.5, 0, 1, 0.01, function (v) {
+        raw.roughness = v;
+        recordStudioEdit(surfaceID, node, "roughness", "float", v);
         dispatchCommands(mount, [{ kind: 3, objectId: node.id, data: { roughness: v } }]);
       }));
       controls.push(sliderRow("metalness", raw.metalness != null ? raw.metalness : 0, 0, 1, 0.01, function (v) {
+        raw.metalness = v;
+        recordStudioEdit(surfaceID, node, "metalness", "float", v);
         dispatchCommands(mount, [{ kind: 3, objectId: node.id, data: { metalness: v } }]);
       }));
       controls.push(sliderRow("opacity", raw.opacity != null ? raw.opacity : 1, 0, 1, 0.01, function (v) {
+        raw.opacity = v;
+        recordStudioEdit(surfaceID, node, "opacity", "float", v);
         dispatchCommands(mount, [{ kind: 3, objectId: node.id, data: { opacity: v } }]);
       }));
       controls.push(sliderRow("emissive", raw.emissive != null ? raw.emissive : 0, 0, 5, 0.05, function (v) {
+        raw.emissive = v;
+        recordStudioEdit(surfaceID, node, "emissive", "float", v);
         dispatchCommands(mount, [{ kind: 3, objectId: node.id, data: { emissive: v } }]);
       }));
       if (typeof raw.color === "string") {
         controls.push(colorRow("color", raw.color, function (v) {
+          raw.color = v;
+          recordStudioEdit(surfaceID, node, "color", "string", v);
           dispatchCommands(mount, [{ kind: 3, objectId: node.id, data: { color: v } }]);
+        }));
+      }
+      if (raw.position != null || raw.x != null || raw.y != null || raw.z != null) {
+        controls.push(vector3Row("position", vector3Value(raw), function (vec) {
+          raw.x = vec[0]; raw.y = vec[1]; raw.z = vec[2];
+          recordStudioEdit(surfaceID, node, "position", "vector3", vec);
+          dispatchCommands(mount, [{ kind: 3, objectId: node.id, data: { x: vec[0], y: vec[1], z: vec[2] } }]);
         }));
       }
       var uniforms = raw.customUniforms;
@@ -606,6 +1117,7 @@ window.__gosx_scene3d_cull_telemetry = true;
               var next = Object.assign({}, raw.customUniforms);
               next[uName] = v;
               raw.customUniforms = next;
+              recordStudioEdit(surfaceID, node, uName, "float", v);
               dispatchCommands(mount, [{ kind: 3, objectId: node.id, data: { customUniforms: next } }]);
             }));
           }
@@ -613,11 +1125,22 @@ window.__gosx_scene3d_cull_telemetry = true;
       }
     } else if (node.type === "light") {
       controls.push(sliderRow("intensity", raw.intensity != null ? raw.intensity : 1, 0, 10, 0.05, function (v) {
+        raw.intensity = v;
+        recordStudioEdit(surfaceID, node, "intensity", "float", v);
         dispatchCommands(mount, [{ kind: 4, objectId: node.id, data: { intensity: v } }]);
       }));
       if (typeof raw.color === "string") {
         controls.push(colorRow("color", raw.color, function (v) {
+          raw.color = v;
+          recordStudioEdit(surfaceID, node, "color", "string", v);
           dispatchCommands(mount, [{ kind: 4, objectId: node.id, data: { color: v } }]);
+        }));
+      }
+      if (raw.position != null || raw.x != null || raw.y != null || raw.z != null) {
+        controls.push(vector3Row("position", vector3Value(raw), function (vec) {
+          raw.x = vec[0]; raw.y = vec[1]; raw.z = vec[2];
+          recordStudioEdit(surfaceID, node, "position", "vector3", vec);
+          dispatchCommands(mount, [{ kind: 4, objectId: node.id, data: { x: vec[0], y: vec[1], z: vec[2] } }]);
         }));
       }
     } else if (node.type === "model") {
@@ -630,6 +1153,7 @@ window.__gosx_scene3d_cull_telemetry = true;
             controls.push(sliderRow("uniform · " + uName, uVal, -maxVal, maxVal, 0.01, function (v) {
               var patch = {};
               patch[uName] = v;
+              recordStudioEdit(surfaceID, node, uName, "float", v);
               dispatchCommands(mount, [{ kind: 16, data: { models: [{ id: node.id, uniforms: patch }] } }]);
             }));
           }
@@ -638,10 +1162,14 @@ window.__gosx_scene3d_cull_telemetry = true;
     } else if (node.type === "postfx") {
       if (raw.kind === "toneMapping") {
         controls.push(sliderRow("exposure", raw.exposure != null ? raw.exposure : 1, 0.1, 4, 0.05, function (v) {
+          raw.exposure = v;
+          recordStudioEdit(surfaceID, node, "exposure", "float", v);
           dispatchCommands(mount, [{ kind: 17, data: { effects: [{ kind: "toneMapping", params: { exposure: v } }] } }]);
         }));
       } else if (raw.kind === "dof") {
         controls.push(sliderRow("focusDistance", raw.focusDistance != null ? raw.focusDistance : 5, 0.1, 50, 0.1, function (v) {
+          raw.focusDistance = v;
+          recordStudioEdit(surfaceID, node, "focusDistance", "float", v);
           dispatchCommands(mount, [{ kind: 17, data: { effects: [{ kind: "dof", params: { focusDistance: v } }] } }]);
         }));
       }
@@ -653,6 +1181,7 @@ window.__gosx_scene3d_cull_telemetry = true;
             controls.push(sliderRow("uniform · " + uName, uVal, -maxVal, maxVal, 0.01, function (v) {
               var patch = {};
               patch[uName] = v;
+              recordStudioEdit(surfaceID, node, uName, "float", v);
               dispatchCommands(mount, [{ kind: 15, data: { effects: [{ name: raw.name, uniforms: patch }] } }]);
             }));
           }
@@ -719,10 +1248,16 @@ window.__gosx_scene3d_cull_telemetry = true;
     var mount = mountForSnapshot(snap);
     var tel = telemetry(mount);
     var fps = computeFps(id, mount, snap);
+    recordReplayTick(id, mount, snap, fps);
     updateStatsHud(mount, snap, fps, tel);
 
     // Keep live sliders undisturbed while the user is actively dragging/editing.
     if (activeInputInPanel()) return;
+
+    var replayBuf = getReplayBuffer(id);
+    var activeTick = state.replay.paused && replayBuf.length
+      ? replayBuf[Math.max(0, Math.min(replayBuf.length - 1, state.replay.cursor))]
+      : null;
 
     var frag = document.createDocumentFragment();
 
@@ -746,6 +1281,9 @@ window.__gosx_scene3d_cull_telemetry = true;
       ]),
     ]));
 
+    // --- 128-tick Replay Scrubber ---
+    frag.appendChild(buildReplaySection(id, mount));
+
     // --- Perf strip ---
     var perfRows = [];
     var fpsTxt = fps.value != null
@@ -754,8 +1292,10 @@ window.__gosx_scene3d_cull_telemetry = true;
     perfRows.push(row("fps", fpsTxt, fps.value != null && fps.value < 45 ? "ln-warn" : ""));
     if (snap && snap.frameTiming) {
       var ft = snap.frameTiming;
-      perfRows.push(row("gpu-ms", ft.gpuMS != null ? num(ft.gpuMS, 2) + " ms" : String(ft.status || "unavailable")));
-      if (ft.cpuSubmitMS != null) perfRows.push(row("cpu-submit", num(ft.cpuSubmitMS, 2) + " ms"));
+      var gpuVal = activeTick && activeTick.gpuMS != null ? activeTick.gpuMS : ft.gpuMS;
+      var cpuVal = activeTick && activeTick.cpuSubmitMS != null ? activeTick.cpuSubmitMS : ft.cpuSubmitMS;
+      perfRows.push(row("gpu-ms", gpuVal != null ? num(gpuVal, 2) + " ms" : String(ft.status || "unavailable")));
+      if (cpuVal != null) perfRows.push(row("cpu-submit", num(cpuVal, 2) + " ms"));
     }
     if (tel) {
       perfRows.push(row("backend", String(tel.backend || "?")));
@@ -780,6 +1320,10 @@ window.__gosx_scene3d_cull_telemetry = true;
       }
     }
     frag.appendChild(section("performance", perfRows));
+
+    // --- GPU Pass Timestamp Waterfall ---
+    var wfSec = buildWaterfallSection(snap, activeTick);
+    if (wfSec) frag.appendChild(wfSec);
 
     // --- Scene Graph Tree ---
     var liveNodes = collectSceneNodes(mount);
@@ -832,22 +1376,23 @@ window.__gosx_scene3d_cull_telemetry = true;
     if (!nodeKids.length) nodeKids.push(el("div", { class: "ln-empty", text: "empty scene graph" }));
     frag.appendChild(section("scene graph" + (id ? " · " + id : ""), nodeKids));
 
-    // --- Live PBR / Selena Uniform Controls ---
+    // --- Live PBR / Selena Uniform Controls & Studio Commit ---
+    var selectedActiveNode = null;
     if (liveNodes.length && state.selectedNode) {
-      var activeNode = null;
       for (var si = 0; si < liveNodes.length; si++) {
         if (liveNodes[si].type === state.selectedNode.type && liveNodes[si].id === state.selectedNode.id) {
-          activeNode = liveNodes[si];
+          selectedActiveNode = liveNodes[si];
           break;
         }
       }
-      if (activeNode) {
-        var ctrlRows = buildMaterialControls(mount, activeNode);
+      if (selectedActiveNode) {
+        var ctrlRows = buildMaterialControls(mount, selectedActiveNode, id);
         if (ctrlRows) {
-          frag.appendChild(section("inspector · " + activeNode.id, ctrlRows));
+          frag.appendChild(section("inspector · " + selectedActiveNode.id, ctrlRows));
         }
       }
     }
+    frag.appendChild(buildStudioCommitSection(mount, snap, selectedActiveNode));
 
     // --- GPU Resources & Render detail ---
     if (snap) {
@@ -951,7 +1496,27 @@ window.__gosx_scene3d_cull_telemetry = true;
     document.removeEventListener("keydown", onKeyDown, true);
   }, { once: true });
 
-  window.__gosx_lantern = { open: open, close: close, toggle: toggle, render: render };
+  window.__gosx_lantern = {
+    open: open,
+    close: close,
+    toggle: toggle,
+    render: render,
+    state: state,
+    commitEdits: commitStudioEdits,
+    discardEdits: discardStudioEdits,
+    recordTick: function (surfaceID, tickObj) {
+      var sid = surfaceID || state.selectedSurface || "_default";
+      var snap = inspect(sid);
+      var mount = mountForSnapshot(snap);
+      return recordReplayTick(sid, mount, snap, state.fps[sid], tickObj);
+    },
+    seekTick: function (index) {
+      var sid = state.selectedSurface || "_default";
+      var snap = inspect(sid);
+      var mount = mountForSnapshot(snap);
+      seekReplayTick(sid, mount, index);
+    },
+  };
 
   try {
     if (window.console && typeof console.info === "function") {

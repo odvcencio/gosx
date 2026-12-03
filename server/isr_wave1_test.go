@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/action"
 )
 
 func TestISRExternalBypassHeaderIgnored(t *testing.T) {
@@ -133,4 +134,106 @@ func TestISRColdStartWaiterWakesAndHonorsCancel(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("cold-start waiter timed out waiting for completion notification")
 	}
+}
+
+func TestISRActionCommitAutomaticallyInvalidatesRouteTags(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "static", "posts"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "static", "posts", "index.html"), []byte("stale-v1"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	writeISRManifest(t, root, isrManifest{
+		Routes: []isrRoute{{
+			Path:              "/posts",
+			File:              "posts/index.html",
+			RevalidateSeconds: 3600,
+			Tags:              []string{"posts", "feed"},
+		}},
+	})
+
+	app := New()
+	app.SetRuntimeRoot(root)
+	app.EnableISR()
+
+	var version atomic.Int32
+	version.Store(1)
+	app.Page("GET /posts", func(ctx *Context) gosx.Node {
+		if version.Load() >= 2 {
+			return gosx.Text("fresh-v2")
+		}
+		return gosx.Text("stale-v1")
+	})
+
+	type postInput struct {
+		Title string `json:"title"`
+	}
+	type postOutput struct {
+		Saved bool `json:"saved"`
+	}
+	savePost := action.NewTyped[postInput, postOutput](
+		"save-post",
+		func(ctx *action.Context, in postInput) (postOutput, error) {
+			version.Store(2)
+			return postOutput{Saved: true}, nil
+		},
+		action.WithTypedTags[postInput, postOutput]("posts"),
+	)
+	MountTypedAction(app, "/gosx/action/save-post", savePost)
+
+	handler := app.Build()
+
+	// Seed fresh ISR state so /posts/ is a HIT initially.
+	if !app.isr.load(root) {
+		t.Fatal("failed to load isr manifest")
+	}
+	art, ok := app.isr.artifact("/posts")
+	if !ok {
+		t.Fatal("missing /posts isr artifact")
+	}
+	app.isr.updateState(art, time.Now().UTC(), app.Revalidator())
+
+	req1 := httptest.NewRequest(http.MethodGet, "/posts/", nil)
+	req1.Header.Set("Accept", "text/html")
+	w1 := httptest.NewRecorder()
+	handler.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusOK || w1.Header().Get("X-GoSX-ISR") != "HIT" {
+		t.Fatalf("expected initial HIT, got code=%d isr=%q body=%q", w1.Code, w1.Header().Get("X-GoSX-ISR"), w1.Body.String())
+	}
+
+	// Commit typed action carrying tag "posts".
+	actReq := httptest.NewRequest(http.MethodPost, "/gosx/action/save-post", strings.NewReader(`{"title":"hello"}`))
+	actReq.Header.Set("Content-Type", "application/json")
+	actReq.Header.Set("Accept", "application/json")
+	wAct := httptest.NewRecorder()
+	handler.ServeHTTP(wAct, actReq)
+	if wAct.Code != http.StatusOK {
+		t.Fatalf("action commit failed: code=%d body=%s", wAct.Code, wAct.Body.String())
+	}
+	if wAct.Header().Get(action.InvalidateTagsHeader) != "posts" {
+		t.Fatalf("expected %s=posts, got %q", action.InvalidateTagsHeader, wAct.Header().Get(action.InvalidateTagsHeader))
+	}
+
+	// Next request to /posts/ must observe STALE (serving cached snapshot while refreshing) and eventually serve fresh-v2.
+	req2 := httptest.NewRequest(http.MethodGet, "/posts/", nil)
+	req2.Header.Set("Accept", "text/html")
+	w2 := httptest.NewRecorder()
+	handler.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK || w2.Header().Get("X-GoSX-ISR") != "STALE" {
+		t.Fatalf("expected STALE after action commit, got code=%d isr=%q", w2.Code, w2.Header().Get("X-GoSX-ISR"))
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		req3 := httptest.NewRequest(http.MethodGet, "/posts/", nil)
+		req3.Header.Set("Accept", "text/html")
+		w3 := httptest.NewRecorder()
+		handler.ServeHTTP(w3, req3)
+		if strings.Contains(w3.Body.String(), "fresh-v2") {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("ISR background refresh did not publish fresh-v2 after action tag invalidation")
 }

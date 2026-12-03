@@ -1,0 +1,997 @@
+//gosx:deterministic
+
+package animgraph
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"math"
+
+	"m31labs.dev/gosx/det"
+)
+
+const (
+	motionDBMagic   = "GSMM"
+	motionDBVersion = uint32(1)
+)
+
+// MotionClipMeta describes one animation clip stored in a MotionDatabase.
+type MotionClipMeta struct {
+	Name       string
+	Duration   float64
+	StartFrame int
+	FrameCount int
+	Loop       bool
+}
+
+// MotionDBFrame holds one sampled pose and its extracted motion-matching
+// trajectory + bone velocity features.
+type MotionDBFrame struct {
+	ClipIndex    int
+	Time         float64
+	RootDeltaPos [3]float64
+	RootDeltaYaw float64
+	TrajPos      [][2]float64
+	TrajDir      [][2]float64
+	BonePos      [][3]float64
+	BoneVel      [][3]float64
+	LocalT       [][3]float64
+	LocalR       [][4]float64
+}
+
+// MotionDatabase stores baked animation frames and normalized feature vectors
+// for deterministic motion matching at runtime.
+type MotionDatabase struct {
+	SampleRate         float64
+	BoneNames          []string
+	FeatureBones       []string
+	TrajectoryHorizons []float64
+	Clips              []MotionClipMeta
+	Frames             []MotionDBFrame
+	FeatureDim         int
+	FeatureMean        []float64
+	FeatureInvStd      []float64
+	Features           []float64 // Flat normalized feature matrix: len(Frames) * FeatureDim
+}
+
+// MotionMatchWeights controls the relative contribution of trajectory and pose
+// features when scoring candidate frames.
+type MotionMatchWeights struct {
+	TrajectoryPos   float64
+	TrajectoryDir   float64
+	BonePos         float64
+	BoneVel         float64
+	ContinuityBonus float64
+}
+
+// DefaultMotionMatchWeights returns balanced weights for locomotion matching.
+func DefaultMotionMatchWeights() MotionMatchWeights {
+	return MotionMatchWeights{
+		TrajectoryPos:   1.5,
+		TrajectoryDir:   1.0,
+		BonePos:         1.0,
+		BoneVel:         0.75,
+		ContinuityBonus: 0.05,
+	}
+}
+
+// MotionQuery describes the desired future trajectory and current pose state.
+type MotionQuery struct {
+	TrajPos      [][2]float64
+	TrajDir      [][2]float64
+	BonePos      [][3]float64
+	BoneVel      [][3]float64
+	CurrentFrame int
+}
+
+// MotionMatchResult reports the winning frame and its cost breakdown.
+type MotionMatchResult struct {
+	FrameIndex     int
+	ClipIndex      int
+	ClipName       string
+	Time           float64
+	TotalCost      float64
+	TrajectoryCost float64
+	PoseCost       float64
+	Switched       bool
+}
+
+// BuildDesiredTrajectory integrates a desired local ground velocity (vx, vz),
+// current local facing direction (fx, fz), and angular yaw rate over horizons
+// deterministically using det.Sincos.
+func BuildDesiredTrajectory(horizons []float64, localVel [2]float64, yawRate float64) (pos [][2]float64, dir [][2]float64) {
+	pos = make([][2]float64, len(horizons))
+	dir = make([][2]float64, len(horizons))
+	for i, h := range horizons {
+		if h <= 0 {
+			dir[i] = [2]float64{0, 1}
+			continue
+		}
+		if math.Abs(yawRate) < 1e-6 {
+			pos[i] = [2]float64{float64(localVel[0] * h), float64(localVel[1] * h)}
+			dir[i] = [2]float64{0, 1}
+			continue
+		}
+		theta := float64(yawRate * h)
+		s, c := det.Sincos(theta)
+		// Integrate constant body-frame velocity turned at constant yawRate.
+		px := (float64(localVel[0]*s) + float64(localVel[1]*(1-c))) / yawRate
+		pz := (float64(localVel[1]*s) - float64(localVel[0]*(1-c))) / yawRate
+		pos[i] = [2]float64{px, pz}
+		dir[i] = [2]float64{s, c}
+	}
+	return pos, dir
+}
+
+// ComputeFeatureStats computes FeatureMean, FeatureInvStd, and the normalized
+// flat Features matrix in-place from db.Frames.
+func (db *MotionDatabase) ComputeFeatureStats() error {
+	if db == nil {
+		return errors.New("animgraph: nil MotionDatabase")
+	}
+	nFrames := len(db.Frames)
+	nHoriz := len(db.TrajectoryHorizons)
+	nFeatBones := len(db.FeatureBones)
+	// Per horizon: trajPos(2) + trajDir(2) = 4. Per feature bone: pos(3) + vel(3) = 6.
+	dim := nHoriz*4 + nFeatBones*6
+	db.FeatureDim = dim
+	if dim == 0 || nFrames == 0 {
+		db.FeatureMean = nil
+		db.FeatureInvStd = nil
+		db.Features = nil
+		return nil
+	}
+
+	raw := make([]float64, nFrames*dim)
+	mean := make([]float64, dim)
+	for fi := range db.Frames {
+		fr := &db.Frames[fi]
+		if len(fr.TrajPos) != nHoriz || len(fr.TrajDir) != nHoriz || len(fr.BonePos) != nFeatBones || len(fr.BoneVel) != nFeatBones {
+			return fmt.Errorf("animgraph: frame %d feature slice lengths do not match database schema", fi)
+		}
+		base := fi * dim
+		off := 0
+		for h := 0; h < nHoriz; h++ {
+			raw[base+off] = fr.TrajPos[h][0]
+			raw[base+off+1] = fr.TrajPos[h][1]
+			raw[base+off+2] = fr.TrajDir[h][0]
+			raw[base+off+3] = fr.TrajDir[h][1]
+			off += 4
+		}
+		for b := 0; b < nFeatBones; b++ {
+			raw[base+off] = fr.BonePos[b][0]
+			raw[base+off+1] = fr.BonePos[b][1]
+			raw[base+off+2] = fr.BonePos[b][2]
+			raw[base+off+3] = fr.BoneVel[b][0]
+			raw[base+off+4] = fr.BoneVel[b][1]
+			raw[base+off+5] = fr.BoneVel[b][2]
+			off += 6
+		}
+		for d := 0; d < dim; d++ {
+			mean[d] += raw[base+d]
+		}
+	}
+	invN := 1.0 / float64(nFrames)
+	for d := 0; d < dim; d++ {
+		mean[d] = float64(mean[d] * invN)
+	}
+
+	variance := make([]float64, dim)
+	for fi := 0; fi < nFrames; fi++ {
+		base := fi * dim
+		for d := 0; d < dim; d++ {
+			diff := raw[base+d] - mean[d]
+			variance[d] += float64(diff * diff)
+		}
+	}
+	invStd := make([]float64, dim)
+	for d := 0; d < dim; d++ {
+		std := math.Sqrt(float64(variance[d] * invN))
+		if std < 1e-4 {
+			invStd[d] = 1
+		} else {
+			invStd[d] = 1 / std
+		}
+	}
+
+	norm := make([]float64, nFrames*dim)
+	for fi := 0; fi < nFrames; fi++ {
+		base := fi * dim
+		for d := 0; d < dim; d++ {
+			norm[base+d] = float64((raw[base+d] - mean[d]) * invStd[d])
+		}
+	}
+
+	db.FeatureMean = mean
+	db.FeatureInvStd = invStd
+	db.Features = norm
+	return nil
+}
+
+// Digest returns a deterministic FNV-1a 64-bit hash of the serialized database.
+func (db *MotionDatabase) Digest() uint64 {
+	data, err := db.MarshalBinary()
+	if err != nil {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write(data)
+	return h.Sum64()
+}
+
+// MarshalBinary encodes the MotionDatabase into a compact little-endian binary format.
+func (db *MotionDatabase) MarshalBinary() ([]byte, error) {
+	if db == nil {
+		return nil, errors.New("animgraph: nil MotionDatabase")
+	}
+	buf := make([]byte, 0, 1024)
+	buf = append(buf, motionDBMagic...)
+	buf = binary.LittleEndian.AppendUint32(buf, motionDBVersion)
+	buf = appendF64LE(buf, db.SampleRate)
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.BoneNames)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.FeatureBones)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.TrajectoryHorizons)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.Clips)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.Frames)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(db.FeatureDim))
+
+	for _, s := range db.BoneNames {
+		buf = appendLenString(buf, s)
+	}
+	for _, s := range db.FeatureBones {
+		buf = appendLenString(buf, s)
+	}
+	for _, h := range db.TrajectoryHorizons {
+		buf = appendF64LE(buf, h)
+	}
+	for _, cl := range db.Clips {
+		buf = appendLenString(buf, cl.Name)
+		buf = appendF64LE(buf, cl.Duration)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(cl.StartFrame))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(cl.FrameCount))
+		if cl.Loop {
+			buf = append(buf, 1)
+		} else {
+			buf = append(buf, 0)
+		}
+	}
+	for _, v := range db.FeatureMean {
+		buf = appendF64LE(buf, v)
+	}
+	for _, v := range db.FeatureInvStd {
+		buf = appendF64LE(buf, v)
+	}
+	for _, v := range db.Features {
+		buf = appendF64LE(buf, v)
+	}
+	nBones := len(db.BoneNames)
+	for fi := range db.Frames {
+		fr := &db.Frames[fi]
+		if len(fr.LocalT) != nBones || len(fr.LocalR) != nBones {
+			return nil, fmt.Errorf("animgraph: frame %d bone count mismatch", fi)
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(fr.ClipIndex))
+		buf = appendF64LE(buf, fr.Time)
+		for k := 0; k < 3; k++ {
+			buf = appendF64LE(buf, fr.RootDeltaPos[k])
+		}
+		buf = appendF64LE(buf, fr.RootDeltaYaw)
+		for _, p := range fr.TrajPos {
+			buf = appendF64LE(buf, p[0])
+			buf = appendF64LE(buf, p[1])
+		}
+		for _, d := range fr.TrajDir {
+			buf = appendF64LE(buf, d[0])
+			buf = appendF64LE(buf, d[1])
+		}
+		for _, p := range fr.BonePos {
+			buf = appendF64LE(buf, p[0])
+			buf = appendF64LE(buf, p[1])
+			buf = appendF64LE(buf, p[2])
+		}
+		for _, v := range fr.BoneVel {
+			buf = appendF64LE(buf, v[0])
+			buf = appendF64LE(buf, v[1])
+			buf = appendF64LE(buf, v[2])
+		}
+		for _, t := range fr.LocalT {
+			buf = appendF64LE(buf, t[0])
+			buf = appendF64LE(buf, t[1])
+			buf = appendF64LE(buf, t[2])
+		}
+		for _, r := range fr.LocalR {
+			buf = appendF64LE(buf, r[0])
+			buf = appendF64LE(buf, r[1])
+			buf = appendF64LE(buf, r[2])
+			buf = appendF64LE(buf, r[3])
+		}
+	}
+	return buf, nil
+}
+
+// UnmarshalMotionDatabase decodes a binary pose database created by MarshalBinary.
+func UnmarshalMotionDatabase(data []byte) (*MotionDatabase, error) {
+	if len(data) < 40 || string(data[:4]) != motionDBMagic {
+		return nil, errors.New("animgraph: invalid motion database header")
+	}
+	if binary.LittleEndian.Uint32(data[4:8]) != motionDBVersion {
+		return nil, errors.New("animgraph: unsupported motion database version")
+	}
+	off := 8
+	readU32 := func() (uint32, error) {
+		if off+4 > len(data) {
+			return 0, errors.New("animgraph: truncated motion database")
+		}
+		v := binary.LittleEndian.Uint32(data[off : off+4])
+		off += 4
+		return v, nil
+	}
+	readF64 := func() (float64, error) {
+		if off+8 > len(data) {
+			return 0, errors.New("animgraph: truncated motion database")
+		}
+		v := math.Float64frombits(binary.LittleEndian.Uint64(data[off : off+8]))
+		off += 8
+		return v, nil
+	}
+	readStr := func() (string, error) {
+		n, err := readU32()
+		if err != nil {
+			return "", err
+		}
+		if off+int(n) > len(data) {
+			return "", errors.New("animgraph: truncated string in motion database")
+		}
+		s := string(data[off : off+int(n)])
+		off += int(n)
+		return s, nil
+	}
+
+	sampleRate, err := readF64()
+	if err != nil {
+		return nil, err
+	}
+	nBonesU, err := readU32()
+	if err != nil {
+		return nil, err
+	}
+	nFeatBonesU, err := readU32()
+	if err != nil {
+		return nil, err
+	}
+	nHorizU, err := readU32()
+	if err != nil {
+		return nil, err
+	}
+	nClipsU, err := readU32()
+	if err != nil {
+		return nil, err
+	}
+	nFramesU, err := readU32()
+	if err != nil {
+		return nil, err
+	}
+	dimU, err := readU32()
+	if err != nil {
+		return nil, err
+	}
+
+	nBones := int(nBonesU)
+	nFeatBones := int(nFeatBonesU)
+	nHoriz := int(nHorizU)
+	nClips := int(nClipsU)
+	nFrames := int(nFramesU)
+	dim := int(dimU)
+
+	db := &MotionDatabase{
+		SampleRate:         sampleRate,
+		BoneNames:          make([]string, nBones),
+		FeatureBones:       make([]string, nFeatBones),
+		TrajectoryHorizons: make([]float64, nHoriz),
+		Clips:              make([]MotionClipMeta, nClips),
+		Frames:             make([]MotionDBFrame, nFrames),
+		FeatureDim:         dim,
+	}
+	for i := 0; i < nBones; i++ {
+		if db.BoneNames[i], err = readStr(); err != nil {
+			return nil, err
+		}
+	}
+	for i := 0; i < nFeatBones; i++ {
+		if db.FeatureBones[i], err = readStr(); err != nil {
+			return nil, err
+		}
+	}
+	for i := 0; i < nHoriz; i++ {
+		if db.TrajectoryHorizons[i], err = readF64(); err != nil {
+			return nil, err
+		}
+	}
+	for i := 0; i < nClips; i++ {
+		name, err := readStr()
+		if err != nil {
+			return nil, err
+		}
+		dur, err := readF64()
+		if err != nil {
+			return nil, err
+		}
+		sf, err := readU32()
+		if err != nil {
+			return nil, err
+		}
+		fc, err := readU32()
+		if err != nil {
+			return nil, err
+		}
+		if off >= len(data) {
+			return nil, errors.New("animgraph: truncated clip flag")
+		}
+		loop := data[off] != 0
+		off++
+		db.Clips[i] = MotionClipMeta{
+			Name:       name,
+			Duration:   dur,
+			StartFrame: int(sf),
+			FrameCount: int(fc),
+			Loop:       loop,
+		}
+	}
+	if dim > 0 && nFrames > 0 {
+		db.FeatureMean = make([]float64, dim)
+		db.FeatureInvStd = make([]float64, dim)
+		db.Features = make([]float64, nFrames*dim)
+		for i := 0; i < dim; i++ {
+			if db.FeatureMean[i], err = readF64(); err != nil {
+				return nil, err
+			}
+		}
+		for i := 0; i < dim; i++ {
+			if db.FeatureInvStd[i], err = readF64(); err != nil {
+				return nil, err
+			}
+		}
+		for i := 0; i < nFrames*dim; i++ {
+			if db.Features[i], err = readF64(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for fi := 0; fi < nFrames; fi++ {
+		ci, err := readU32()
+		if err != nil {
+			return nil, err
+		}
+		tm, err := readF64()
+		if err != nil {
+			return nil, err
+		}
+		var rdp [3]float64
+		for k := 0; k < 3; k++ {
+			if rdp[k], err = readF64(); err != nil {
+				return nil, err
+			}
+		}
+		rdy, err := readF64()
+		if err != nil {
+			return nil, err
+		}
+		fr := MotionDBFrame{
+			ClipIndex:    int(ci),
+			Time:         tm,
+			RootDeltaPos: rdp,
+			RootDeltaYaw: rdy,
+			TrajPos:      make([][2]float64, nHoriz),
+			TrajDir:      make([][2]float64, nHoriz),
+			BonePos:      make([][3]float64, nFeatBones),
+			BoneVel:      make([][3]float64, nFeatBones),
+			LocalT:       make([][3]float64, nBones),
+			LocalR:       make([][4]float64, nBones),
+		}
+		for h := 0; h < nHoriz; h++ {
+			if fr.TrajPos[h][0], err = readF64(); err != nil {
+				return nil, err
+			}
+			if fr.TrajPos[h][1], err = readF64(); err != nil {
+				return nil, err
+			}
+		}
+		for h := 0; h < nHoriz; h++ {
+			if fr.TrajDir[h][0], err = readF64(); err != nil {
+				return nil, err
+			}
+			if fr.TrajDir[h][1], err = readF64(); err != nil {
+				return nil, err
+			}
+		}
+		for b := 0; b < nFeatBones; b++ {
+			for k := 0; k < 3; k++ {
+				if fr.BonePos[b][k], err = readF64(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for b := 0; b < nFeatBones; b++ {
+			for k := 0; k < 3; k++ {
+				if fr.BoneVel[b][k], err = readF64(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for b := 0; b < nBones; b++ {
+			for k := 0; k < 3; k++ {
+				if fr.LocalT[b][k], err = readF64(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for b := 0; b < nBones; b++ {
+			for k := 0; k < 4; k++ {
+				if fr.LocalR[b][k], err = readF64(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		db.Frames[fi] = fr
+	}
+	if off != len(data) {
+		return nil, fmt.Errorf("animgraph: unexpected %d trailing bytes in motion database", len(data)-off)
+	}
+	return db, nil
+}
+
+// InertializeScalar evaluates a deterministic C2 quintic inertialization decay
+// from initial offset x0 and initial velocity v0 at elapsed time t over blend
+// duration T, returning 0 for t >= duration.
+func InertializeScalar(x0, v0, t, duration float64) float64 {
+	if duration <= 0 || t >= duration {
+		return 0
+	}
+	if t <= 0 {
+		return x0
+	}
+	u := t / duration
+	s := 1 - u
+	s3 := float64(float64(s*s) * s)
+	u2 := float64(u * u)
+	vT := float64(v0 * duration)
+	c1 := float64(3*x0) + vT
+	c2 := float64(6*x0) + float64(3*vT)
+	poly := x0 + float64(c1*u) + float64(c2*u2)
+	return float64(s3 * poly)
+}
+
+// Inertializer smoothly removes pose and velocity discontinuities across
+// sudden motion-matching transitions using quintic polynomial decay.
+type Inertializer struct {
+	boneCount int
+	elapsed   float64
+	duration  float64
+	active    bool
+
+	posOff [][3]float64
+	posVel [][3]float64
+	rotAx  [][3]float64
+	rotAng []float64
+	rotVel []float64
+}
+
+// NewInertializer allocates an inertializer for boneCount bones.
+func NewInertializer(boneCount int) *Inertializer {
+	return &Inertializer{
+		boneCount: boneCount,
+		posOff:    make([][3]float64, boneCount),
+		posVel:    make([][3]float64, boneCount),
+		rotAx:     make([][3]float64, boneCount),
+		rotAng:    make([]float64, boneCount),
+		rotVel:    make([]float64, boneCount),
+	}
+}
+
+// TriggerTransition computes the C1 discontinuities between the outgoing pose
+// (currT/currR and prevT/prevR separated by prevDt) and the incoming pose
+// (targetT/targetR and nextT/nextR separated by nextDt), starting a decay over
+// blendDuration seconds.
+func (in *Inertializer) TriggerTransition(
+	prevT, currT, targetT, nextT [][3]float64,
+	prevR, currR, targetR, nextR [][4]float64,
+	prevDt, nextDt, blendDuration float64,
+) {
+	if in == nil || blendDuration <= 0 {
+		return
+	}
+	n := in.boneCount
+	if len(currT) < n || len(targetT) < n || len(currR) < n || len(targetR) < n {
+		return
+	}
+	in.elapsed = 0
+	in.duration = blendDuration
+	in.active = true
+
+	for b := 0; b < n; b++ {
+		for k := 0; k < 3; k++ {
+			off := currT[b][k] - targetT[b][k]
+			var vCurr, vTarget float64
+			if prevDt > 1e-6 && len(prevT) == n {
+				vCurr = (currT[b][k] - prevT[b][k]) / prevDt
+			}
+			if nextDt > 1e-6 && len(nextT) == n {
+				vTarget = (nextT[b][k] - targetT[b][k]) / nextDt
+			}
+			in.posOff[b][k] = off
+			in.posVel[b][k] = vCurr - vTarget
+		}
+
+		// Rotation offset: qOff = curr * conj(target), shortest arc.
+		qOff := quatNormalize(quatMul(currR[b], quatConj(targetR[b])))
+		if qOff[3] < 0 {
+			qOff = [4]float64{-qOff[0], -qOff[1], -qOff[2], -qOff[3]}
+		}
+		sinH := math.Sqrt(float64(qOff[0]*qOff[0]) + float64(qOff[1]*qOff[1]) + float64(qOff[2]*qOff[2]))
+		var ax [3]float64
+		var ang float64
+		if sinH > 1e-9 {
+			ax = [3]float64{qOff[0] / sinH, qOff[1] / sinH, qOff[2] / sinH}
+			ang = 2 * det.Atan2(sinH, qOff[3])
+		} else {
+			ax = [3]float64{0, 1, 0}
+			ang = 0
+		}
+		in.rotAx[b] = ax
+		in.rotAng[b] = ang
+
+		// Angular velocity discontinuity projected onto offset axis.
+		var wCurr, wTarget float64
+		if prevDt > 1e-6 && len(prevR) == n {
+			wCurr = projectedAngularSpeed(prevR[b], currR[b], ax, prevDt)
+		}
+		if nextDt > 1e-6 && len(nextR) == n {
+			wTarget = projectedAngularSpeed(targetR[b], nextR[b], ax, nextDt)
+		}
+		in.rotVel[b] = wCurr - wTarget
+	}
+}
+
+func projectedAngularSpeed(q0, q1 [4]float64, axis [3]float64, dt float64) float64 {
+	dq := quatNormalize(quatMul(q1, quatConj(q0)))
+	if dq[3] < 0 {
+		dq = [4]float64{-dq[0], -dq[1], -dq[2], -dq[3]}
+	}
+	sinH := math.Sqrt(float64(dq[0]*dq[0]) + float64(dq[1]*dq[1]) + float64(dq[2]*dq[2]))
+	if sinH <= 1e-9 {
+		return 0
+	}
+	ang := 2 * det.Atan2(sinH, dq[3])
+	dot := float64(dq[0]*axis[0]) + float64(dq[1]*axis[1]) + float64(dq[2]*axis[2])
+	proj := float64((dot / sinH) * ang)
+	return proj / dt
+}
+
+// Apply advances the inertializer by dt and writes the blended target pose into dst.
+func (in *Inertializer) Apply(dst *WorldPose, targetT [][3]float64, targetR [][4]float64, dt float64) {
+	if dst == nil || dst.skel == nil {
+		return
+	}
+	n := len(dst.localT)
+	if len(targetT) < n || len(targetR) < n {
+		return
+	}
+	if in == nil || !in.active || in.duration <= 0 {
+		copy(dst.localT, targetT[:n])
+		copy(dst.localR, targetR[:n])
+		dst.RecomputeWorld()
+		return
+	}
+	in.elapsed += dt
+	if in.elapsed >= in.duration {
+		in.active = false
+		copy(dst.localT, targetT[:n])
+		copy(dst.localR, targetR[:n])
+		dst.RecomputeWorld()
+		return
+	}
+	for b := 0; b < n && b < in.boneCount; b++ {
+		for k := 0; k < 3; k++ {
+			off := InertializeScalar(in.posOff[b][k], in.posVel[b][k], in.elapsed, in.duration)
+			dst.localT[b][k] = targetT[b][k] + off
+		}
+		ang := InertializeScalar(in.rotAng[b], in.rotVel[b], in.elapsed, in.duration)
+		if math.Abs(ang) > 1e-9 {
+			dq := quatAxisAngle(in.rotAx[b], ang)
+			dst.localR[b] = quatNormalize(quatMul(dq, targetR[b]))
+		} else {
+			dst.localR[b] = targetR[b]
+		}
+	}
+	dst.RecomputeWorld()
+}
+
+// Active reports whether an inertialization blend is currently decaying.
+func (in *Inertializer) Active() bool {
+	return in != nil && in.active
+}
+
+// MotionMatcher selects optimal animation frames from a MotionDatabase based on
+// future trajectory and current pose features, blending switches smoothly via
+// inertialization.
+type MotionMatcher struct {
+	DB             *MotionDatabase
+	Skel           *Skeleton
+	Weights        MotionMatchWeights
+	SearchInterval float64
+	BlendDuration  float64
+
+	CurrentFrame int
+	RootPos      [3]float64
+	RootYaw      float64
+
+	searchTimer float64
+	inertial    *Inertializer
+	prevT       [][3]float64
+	prevR       [][4]float64
+	currT       [][3]float64
+	currR       [][4]float64
+	hasPrev     bool
+	prevDt      float64
+	queryVec    []float64
+}
+
+// NewMotionMatcher constructs a deterministic MotionMatcher for db and skel.
+func NewMotionMatcher(db *MotionDatabase, skel *Skeleton) (*MotionMatcher, error) {
+	if db == nil || len(db.Frames) == 0 {
+		return nil, errors.New("animgraph: MotionMatcher requires a non-empty MotionDatabase")
+	}
+	if skel == nil {
+		return nil, errors.New("animgraph: MotionMatcher requires a non-nil Skeleton")
+	}
+	if len(db.Features) != len(db.Frames)*db.FeatureDim {
+		if err := db.ComputeFeatureStats(); err != nil {
+			return nil, err
+		}
+	}
+	n := skel.Len()
+	if n != len(db.BoneNames) {
+		return nil, fmt.Errorf("animgraph: skeleton bone count %d != database %d", n, len(db.BoneNames))
+	}
+	m := &MotionMatcher{
+		DB:             db,
+		Skel:           skel,
+		Weights:        DefaultMotionMatchWeights(),
+		SearchInterval: 0.1,
+		BlendDuration:  0.2,
+		CurrentFrame:   0,
+		inertial:       NewInertializer(n),
+		prevT:          make([][3]float64, n),
+		prevR:          make([][4]float64, n),
+		currT:          make([][3]float64, n),
+		currR:          make([][4]float64, n),
+		queryVec:       make([]float64, db.FeatureDim),
+	}
+	copy(m.currT, db.Frames[0].LocalT)
+	copy(m.currR, db.Frames[0].LocalR)
+	return m, nil
+}
+
+// Search performs a deterministic nearest-neighbor search over db.Frames,
+// breaking ties by lowest frame index.
+func (m *MotionMatcher) Search(q MotionQuery) MotionMatchResult {
+	db := m.DB
+	dim := db.FeatureDim
+	nHoriz := len(db.TrajectoryHorizons)
+	nFeatBones := len(db.FeatureBones)
+
+	// Encode and normalize query vector into m.queryVec.
+	off := 0
+	for h := 0; h < nHoriz; h++ {
+		var px, pz, dx, dz float64
+		if h < len(q.TrajPos) {
+			px, pz = q.TrajPos[h][0], q.TrajPos[h][1]
+		}
+		if h < len(q.TrajDir) {
+			dx, dz = q.TrajDir[h][0], q.TrajDir[h][1]
+		}
+		m.queryVec[off] = float64((px - db.FeatureMean[off]) * db.FeatureInvStd[off])
+		m.queryVec[off+1] = float64((pz - db.FeatureMean[off+1]) * db.FeatureInvStd[off+1])
+		m.queryVec[off+2] = float64((dx - db.FeatureMean[off+2]) * db.FeatureInvStd[off+2])
+		m.queryVec[off+3] = float64((dz - db.FeatureMean[off+3]) * db.FeatureInvStd[off+3])
+		off += 4
+	}
+	for b := 0; b < nFeatBones; b++ {
+		var bp, bv [3]float64
+		if b < len(q.BonePos) {
+			bp = q.BonePos[b]
+		}
+		if b < len(q.BoneVel) {
+			bv = q.BoneVel[b]
+		}
+		for k := 0; k < 3; k++ {
+			m.queryVec[off+k] = float64((bp[k] - db.FeatureMean[off+k]) * db.FeatureInvStd[off+k])
+			m.queryVec[off+3+k] = float64((bv[k] - db.FeatureMean[off+3+k]) * db.FeatureInvStd[off+3+k])
+		}
+		off += 6
+	}
+
+	bestIdx := 0
+	bestCost := math.Inf(1)
+	bestTraj := 0.0
+	bestPose := 0.0
+	wTrajP := m.Weights.TrajectoryPos
+	wTrajD := m.Weights.TrajectoryDir
+	wBoneP := m.Weights.BonePos
+	wBoneV := m.Weights.BoneVel
+	trajEnd := nHoriz * 4
+
+	for fi := range db.Frames {
+		base := fi * dim
+		trajCost := 0.0
+		for h := 0; h < nHoriz; h++ {
+			hb := base + h*4
+			qb := h * 4
+			dx0 := m.queryVec[qb] - db.Features[hb]
+			dx1 := m.queryVec[qb+1] - db.Features[hb+1]
+			dd0 := m.queryVec[qb+2] - db.Features[hb+2]
+			dd1 := m.queryVec[qb+3] - db.Features[hb+3]
+			trajCost += float64(wTrajP*(float64(dx0*dx0)+float64(dx1*dx1))) +
+				float64(wTrajD*(float64(dd0*dd0)+float64(dd1*dd1)))
+		}
+		poseCost := 0.0
+		for b := 0; b < nFeatBones; b++ {
+			pb := base + trajEnd + b*6
+			qb := trajEnd + b*6
+			var pSum, vSum float64
+			for k := 0; k < 3; k++ {
+				dp := m.queryVec[qb+k] - db.Features[pb+k]
+				dv := m.queryVec[qb+3+k] - db.Features[pb+3+k]
+				pSum += float64(dp * dp)
+				vSum += float64(dv * dv)
+			}
+			poseCost += float64(wBoneP*pSum) + float64(wBoneV*vSum)
+		}
+		total := trajCost + poseCost
+		if q.CurrentFrame >= 0 && (fi == q.CurrentFrame || fi == q.CurrentFrame+1) {
+			total -= m.Weights.ContinuityBonus
+		}
+		if total < bestCost {
+			bestCost = total
+			bestIdx = fi
+			bestTraj = trajCost
+			bestPose = poseCost
+		}
+	}
+
+	fr := &db.Frames[bestIdx]
+	clipName := ""
+	if fr.ClipIndex >= 0 && fr.ClipIndex < len(db.Clips) {
+		clipName = db.Clips[fr.ClipIndex].Name
+	}
+	return MotionMatchResult{
+		FrameIndex:     bestIdx,
+		ClipIndex:      fr.ClipIndex,
+		ClipName:       clipName,
+		Time:           fr.Time,
+		TotalCost:      bestCost,
+		TrajectoryCost: bestTraj,
+		PoseCost:       bestPose,
+		Switched:       q.CurrentFrame >= 0 && bestIdx != q.CurrentFrame && bestIdx != q.CurrentFrame+1,
+	}
+}
+
+// Step advances the motion matcher by dt, searches the database when the search
+// timer expires, triggers inertialization on non-adjacent frame switches, and
+// writes the resulting pose into dst.
+func (m *MotionMatcher) Step(dt float64, desiredTrajPos, desiredTrajDir [][2]float64, dst *WorldPose) MotionMatchResult {
+	if m == nil || m.DB == nil || len(m.DB.Frames) == 0 {
+		return MotionMatchResult{}
+	}
+	if dt <= 0 {
+		dt = 1.0 / maxFloat64(m.DB.SampleRate, 30)
+	}
+	db := m.DB
+	n := len(m.currT)
+
+	// Advance along current clip by one sample step.
+	nextFrame := m.advanceFrame(m.CurrentFrame)
+	curFr := &db.Frames[m.CurrentFrame]
+
+	m.searchTimer += dt
+	var res MotionMatchResult
+	if m.searchTimer >= m.SearchInterval || !m.hasPrev {
+		m.searchTimer = 0
+		q := MotionQuery{
+			TrajPos:      desiredTrajPos,
+			TrajDir:      desiredTrajDir,
+			BonePos:      curFr.BonePos,
+			BoneVel:      curFr.BoneVel,
+			CurrentFrame: m.CurrentFrame,
+		}
+		res = m.Search(q)
+		if res.FrameIndex != m.CurrentFrame && res.FrameIndex != nextFrame {
+			targetFr := &db.Frames[res.FrameIndex]
+			afterIdx := m.advanceFrame(res.FrameIndex)
+			afterFr := &db.Frames[afterIdx]
+			sampleDt := 1.0 / maxFloat64(db.SampleRate, 30)
+			if m.hasPrev {
+				m.inertial.TriggerTransition(
+					m.prevT, m.currT, targetFr.LocalT, afterFr.LocalT,
+					m.prevR, m.currR, targetFr.LocalR, afterFr.LocalR,
+					m.prevDt, sampleDt, m.BlendDuration,
+				)
+			}
+			nextFrame = res.FrameIndex
+			res.Switched = true
+		}
+	} else {
+		clName := ""
+		if curFr.ClipIndex >= 0 && curFr.ClipIndex < len(db.Clips) {
+			clName = db.Clips[curFr.ClipIndex].Name
+		}
+		res = MotionMatchResult{
+			FrameIndex: nextFrame,
+			ClipIndex:  db.Frames[nextFrame].ClipIndex,
+			ClipName:   clName,
+			Time:       db.Frames[nextFrame].Time,
+		}
+	}
+
+	copy(m.prevT, m.currT)
+	copy(m.prevR, m.currR)
+	m.hasPrev = true
+	m.prevDt = dt
+
+	m.CurrentFrame = nextFrame
+	chosen := &db.Frames[nextFrame]
+	copy(m.currT[:n], chosen.LocalT[:n])
+	copy(m.currR[:n], chosen.LocalR[:n])
+
+	// Integrate root trajectory in world space.
+	s, c := det.Sincos(m.RootYaw)
+	dx := float64(chosen.RootDeltaPos[0]*c) + float64(chosen.RootDeltaPos[2]*s)
+	dz := float64(chosen.RootDeltaPos[2]*c) - float64(chosen.RootDeltaPos[0]*s)
+	m.RootPos[0] += dx
+	m.RootPos[1] += chosen.RootDeltaPos[1]
+	m.RootPos[2] += dz
+	m.RootYaw += chosen.RootDeltaYaw
+
+	if dst != nil {
+		dst.hasRoot = true
+		dst.rootMat = poseToMat4(Pose{X: m.RootPos[0], Y: m.RootPos[1], Z: m.RootPos[2], Yaw: m.RootYaw})
+		dst.rootQuat = quatAxisAngle([3]float64{0, 1, 0}, m.RootYaw)
+		m.inertial.Apply(dst, chosen.LocalT, chosen.LocalR, dt)
+	}
+	return res
+}
+
+func (m *MotionMatcher) advanceFrame(frameIdx int) int {
+	db := m.DB
+	if frameIdx < 0 || frameIdx >= len(db.Frames) {
+		return 0
+	}
+	fr := &db.Frames[frameIdx]
+	cl := db.Clips[fr.ClipIndex]
+	rel := frameIdx - cl.StartFrame
+	if rel+1 < cl.FrameCount {
+		return frameIdx + 1
+	}
+	if cl.Loop && cl.FrameCount > 0 {
+		return cl.StartFrame
+	}
+	return frameIdx
+}
+
+func appendF64LE(dst []byte, v float64) []byte {
+	return binary.LittleEndian.AppendUint64(dst, math.Float64bits(v))
+}
+
+func appendLenString(dst []byte, s string) []byte {
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(len(s)))
+	return append(dst, s...)
+}
+
+func maxFloat64(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}

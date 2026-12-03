@@ -105,3 +105,73 @@ func TestBuildVolumetricRenderGraphAliasesTransient3DVolumes(t *testing.T) {
 		t.Fatalf("expected froxel-raw and froxel-integrated to alias and save 3D texture memory, got saved=%d", compiled.MemorySavedBytes)
 	}
 }
+
+func TestEnvironmentVolumetricFogLoweringAndClamping(t *testing.T) {
+	t.Parallel()
+
+	// nil or disabled VolumetricFog omits from IR/legacyProps cleanly.
+	if got := (Environment{}).sceneIR(); got.VolumetricFog != nil || !got.IsZero() {
+		t.Fatalf("expected empty Environment to have nil VolumetricFog and IsZero=true, got %+v", got)
+	}
+	disabled := Environment{VolumetricFog: &VolumetricFogConfig{Enabled: false, BaseDensity: 0.05}}.sceneIR()
+	if disabled.VolumetricFog != nil || !disabled.IsZero() {
+		t.Fatalf("expected disabled VolumetricFog to lower to nil, got %+v", disabled.VolumetricFog)
+	}
+
+	// Enabled VolumetricFog with non-finite values lowers cleanly and clamps finite >= 0.
+	env := Environment{
+		VolumetricFog: &VolumetricFogConfig{
+			Enabled:       true,
+			BaseDensity:   math.NaN(),
+			HeightFalloff: math.Inf(-1),
+			Anisotropy:    math.Inf(1),
+			Near:          math.NaN(),
+			Far:           math.Inf(1),
+			SunDirection:  [3]float64{math.NaN(), 0, 0},
+			Albedo:        [3]float64{math.NaN(), 0.9, 1.5},
+			Lights: []VolumetricLight{
+				{
+					Kind:      VolumetricLightSpot,
+					Position:  [3]float64{math.NaN(), math.Inf(1), -5},
+					Direction: [3]float64{0, 0, 0},
+					Color:     [3]float64{math.Inf(1), 0.5, -1},
+					Intensity: math.NaN(),
+				},
+			},
+		},
+	}
+	envIR := env.sceneIR()
+	if envIR.VolumetricFog == nil || envIR.IsZero() {
+		t.Fatalf("expected enabled VolumetricFog in EnvironmentIR, got %+v", envIR)
+	}
+	if err := envIR.VolumetricFog.Validate(); err != nil {
+		t.Fatalf("normalized lowered VolumetricFog failed Validate: %v", err)
+	}
+	for _, f := range []float64{
+		envIR.VolumetricFog.BaseDensity,
+		envIR.VolumetricFog.HeightFalloff,
+		envIR.VolumetricFog.Anisotropy,
+		envIR.VolumetricFog.Near,
+		envIR.VolumetricFog.Far,
+		envIR.VolumetricFog.SunDirection[0],
+		envIR.VolumetricFog.Albedo[0],
+		envIR.VolumetricFog.Lights[0].Position[0],
+		envIR.VolumetricFog.Lights[0].Position[1],
+		envIR.VolumetricFog.Lights[0].Intensity,
+	} {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			t.Fatalf("expected finite normalized field, got %v", f)
+		}
+	}
+	if envIR.VolumetricFog.Lights[0].Intensity < 0 || envIR.VolumetricFog.Albedo[0] < 0 {
+		t.Fatalf("expected non-negative clamped light/albedo values, got %+v", envIR.VolumetricFog)
+	}
+	legacy := envIR.legacyProps()
+	if _, ok := legacy["volumetricFog"]; !ok {
+		t.Fatalf("expected legacyProps to preserve volumetricFog")
+	}
+	ir := environmentToIR("", envIR)
+	if ir.VolumetricFog == nil || !ir.VolumetricFog.Enabled {
+		t.Fatalf("expected IREnvironment to preserve VolumetricFog, got %+v", ir.VolumetricFog)
+	}
+}

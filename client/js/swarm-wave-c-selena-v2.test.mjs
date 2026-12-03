@@ -185,7 +185,7 @@ test("WebGPU Surface v2 exposes all 9 Wave B lobes while keeping base WGSL_PBR_F
   assert.doesNotMatch(shader, /max\(material\.dispersion/);
 
   const color = shader.slice(shader.indexOf("fn gosxPBRColor(in: VertexOutput)"), shader.indexOf("@fragment fn fragmentMain"));
-  assert.match(color, /let surfaceClearcoatRoughness = gosxS\.clearcoatRoughness;/);
+  assert.match(color, /var surfaceClearcoatRoughness = gosxS\.clearcoatRoughness;/);
   assert.match(color, /let surfaceSheenColor = gosxS\.sheenColor;/);
   assert.match(color, /let surfaceSheenRoughness = clamp\(gosxS\.sheenRoughness, 0\.07, 1\.0\);/);
   assert.match(color, /let surfaceIridescenceThickness = max\(gosxS\.iridescenceThickness, 0\.0\);/);

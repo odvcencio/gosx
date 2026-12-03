@@ -352,3 +352,68 @@ test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated 
   assert.equal(plan.aliasedSlots.length, 2);
   assert.ok(plan.memorySavedBytes > 0);
 });
+
+test("5. Volumetrics clamps NaN/Inf/zero-vector/w=0 inputs on CPU and WGSL shaders", () => {
+  const { ctx, device } = loadWaveCContext();
+  const volApi = ctx.window.__gosx_scene3d_volumetrics_wgpu_api;
+  assert.ok(!/sign\((farClip|nearClip|wp)\.w\)/.test(volApi.WGSL_FROXEL_INJECT_COMPUTE));
+  assert.ok(!/sign\((farClip|nearClip|wp)\.w\)/.test(volApi.WGSL_FROXEL_COMPOSITE_FRAGMENT));
+  assert.match(volApi.WGSL_FROXEL_INJECT_COMPUTE, /inScatter == inScatter/);
+  assert.match(volApi.WGSL_FROXEL_TEMPORAL_COMPUTE, /currRaw == currRaw/);
+  assert.match(volApi.WGSL_FROXEL_RAYMARCH_COMPUTE, /sampleVal\.rgb == sampleVal\.rgb/);
+  assert.match(volApi.WGSL_FROXEL_COMPOSITE_FRAGMENT, /fog\.rgb == fog\.rgb/);
+
+  const writes = [];
+  const origWrite = device.queue.writeBuffer.bind(device.queue);
+  device.queue.writeBuffer = (buf, off, data) => {
+    writes.push(Array.from(new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4)));
+    return origWrite(buf, off, data);
+  };
+
+  const vol = volApi.createVolumetrics(() => ({ device }), {
+    config: {
+      gridWidth: 32,
+      gridHeight: 16,
+      gridDepth: 16,
+      baseDensity: Number.NaN,
+      heightFalloff: Number.POSITIVE_INFINITY,
+      anisotropy: Number.NEGATIVE_INFINITY,
+      albedo: [Number.NaN, -1, Number.POSITIVE_INFINITY],
+      ambientColor: [-5, Number.NaN, 200],
+      ambientIntensity: Number.NaN,
+      sunColor: [Number.POSITIVE_INFINITY, -0.5, Number.NaN],
+      sunDirection: [0, 0, 0],
+      sunIntensity: Number.POSITIVE_INFINITY,
+      lights: [{
+        kind: "spot",
+        position: [Number.NaN, Number.POSITIVE_INFINITY, -20],
+        direction: [Number.NaN, 0, 0],
+        color: [-2, Number.NaN, Number.POSITIVE_INFINITY],
+        intensity: Number.NaN,
+        range: Number.NEGATIVE_INFINITY,
+        spotAngle: Number.NaN,
+      }],
+    },
+  });
+  const enc = device.createCommandEncoder({ label: "clamp-frame" });
+  const badMat = new Float32Array(16).fill(Number.NaN);
+  badMat[15] = Number.POSITIVE_INFINITY;
+  const ok = vol.update(enc, {
+    invViewProj: badMat,
+    prevViewProj: badMat,
+    cameraPos: [Number.NaN, Number.NEGATIVE_INFINITY, 5],
+  });
+  assert.equal(ok, true);
+  assert.equal(writes.length, 2);
+  for (const arr of writes) {
+    assert.ok(arr.every(Number.isFinite), "all volumetric uniform & light floats must be finite");
+  }
+  const params = writes[0];
+  assert.ok(Math.hypot(params[36], params[37], params[38]) > 0.99, "sun direction falls back to unit vector");
+  assert.ok(params[40] >= 0 && params[41] >= 0 && params[42] >= 0, "sunColor non-negative");
+  assert.ok(params[60] >= 0 && params[61] >= 0 && params[62] >= 0, "albedo non-negative");
+  const lights = writes[1];
+  assert.ok(lights[4] >= 0 && lights[5] >= 0 && lights[6] >= 0 && lights[7] >= 0, "light color & intensity non-negative");
+  assert.ok(Math.hypot(lights[8], lights[9], lights[10]) > 0.99, "light direction falls back to unit vector");
+  vol.dispose();
+});

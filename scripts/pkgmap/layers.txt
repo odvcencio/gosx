@@ -25,9 +25,10 @@ crdt/...                       foundations  experimental
 motion/...                     kernels      experimental
 physics/...                    kernels      experimental
 vessel/...                     kernels      experimental
-field/...                      kernels      experimental
+field/...                      scene        experimental
 engine/...                     kernels      stable
 assetpipe/...                  kernels      experimental
+assetpipe/navbake              game         experimental
 island/program/...             kernels      stable
 scene/...                      scene        stable
 render/...                     scene        experimental

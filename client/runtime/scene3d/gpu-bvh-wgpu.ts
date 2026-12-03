@@ -1,0 +1,1862 @@
+// Shared GPU BVH storage buffer uploader and WGSL stackless/indexed traversal library.
+// Exposed via window.__gosx_scene3d_bvh_wgpu_api.
+
+interface GPUBVHMaterialInput {
+  baseColor?: number[];
+  opacity?: number;
+  roughness?: number;
+  metalness?: number;
+  ior?: number;
+  transmission?: number;
+  emissiveColor?: number[];
+  emissive?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  sheen?: number;
+  sheenColor?: number[];
+  sheenRoughness?: number;
+  anisotropy?: number;
+  iridescence?: number;
+  iridescenceIOR?: number;
+  iridescenceThicknessMax?: number;
+  specularIntensity?: number;
+}
+
+interface GPUBVHTriangleBuildInput {
+  v0: number[];
+  v1: number[];
+  v2: number[];
+  n0?: number[];
+  n1?: number[];
+  n2?: number[];
+  uv0?: number[];
+  uv1?: number[];
+  uv2?: number[];
+  materialIndex?: number;
+  objectIndex?: number;
+  flags?: number;
+}
+
+interface GPUBVHPackData {
+  flags: number;
+  nodeCount: number;
+  triIndexCount: number;
+  triCount: number;
+  materialCount: number;
+  worldMin: [number, number, number];
+  worldMax: [number, number, number];
+  digestHex: string;
+  nodes: Float32Array;
+  triIndices: Uint32Array;
+  triangles: Float32Array;
+  shading: Float32Array;
+  materials: Float32Array;
+}
+
+interface GPUBVHUploadOptions {
+  labelPrefix?: string;
+  extraUsage?: number;
+}
+
+interface GPUBVHBufferSet {
+  header: any;
+  nodes: any;
+  triIndices: any;
+  triangles: any;
+  shading: any;
+  materials: any;
+}
+
+interface GPUBVHStats {
+  nodeCount: number;
+  triIndexCount: number;
+  triCount: number;
+  materialCount: number;
+  totalBytes: number;
+  digestHex: string;
+  worldMin: [number, number, number];
+  worldMax: [number, number, number];
+}
+
+interface GPUBVHResourceHandle {
+  update: (packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array) => void;
+  getBuffers: () => GPUBVHBufferSet;
+  getBindGroupLayout: (device?: any, visibility?: number) => any;
+  createBindGroup: (device?: any, layout?: any) => any;
+  getPack: () => GPUBVHPackData;
+  stats: () => GPUBVHStats;
+  dispose: () => void;
+  isDisposed: () => boolean;
+}
+
+(function () {
+  const MAGIC = 0x48564247; // "GBVH"
+  const VERSION = 1;
+  const HEADER_BYTES = 64;
+  const NODE_STRIDE_BYTES = 32;
+  const TRI_STRIDE_BYTES = 48;
+  const SHADING_STRIDE_BYTES = 64;
+  const MATERIAL_STRIDE_BYTES = 96;
+  const SAH_BINS = 12;
+
+  const FLAG_SAH = 1 << 0;
+  const FLAG_STACKLESS = 1 << 1;
+
+  const WGSL_BVH_STRUCTS = [
+    "struct BVHHeader {",
+    "    nodeCount: u32,",
+    "    triCount: u32,",
+    "    materialCount: u32,",
+    "    rootIndex: u32,",
+    "    worldMin: vec4f,",
+    "    worldMax: vec4f,",
+    "};",
+    "struct BVHNode {",
+    "    minX: f32,",
+    "    minY: f32,",
+    "    minZ: f32,",
+    "    meta0: u32,", // leaf: firstTri | interior: missNext
+    "    maxX: f32,",
+    "    maxY: f32,",
+    "    maxZ: f32,",
+    "    meta1: u32,", // leaf: triCount (>0) | interior: 0
+    "};",
+    "struct BVHTriangle {",
+    "    v0: vec3f,",
+    "    materialIndex: u32,",
+    "    e1: vec3f,",
+    "    objectIndex: u32,",
+    "    e2: vec3f,",
+    "    flags: u32,",
+    "};",
+    "struct BVHTriangleShading {",
+    "    n0: vec3f,",
+    "    u0: f32,",
+    "    n1: vec3f,",
+    "    v0: f32,",
+    "    n2: vec3f,",
+    "    u1: f32,",
+    "    v1: f32,",
+    "    u2: f32,",
+    "    v2: f32,",
+    "    area: f32,",
+    "};",
+    "struct BVHMaterial {",
+    "    baseColorOpacity: vec4f,",      // linear rgb, opacity
+    "    pbrParams: vec4f,",             // roughness, metalness, ior, transmission
+    "    emissiveColorStrength: vec4f,", // emissive rgb, strength
+    "    coatSheen: vec4f,",             // clearcoat, clearcoatRoughness, sheen, sheenRoughness
+    "    sheenColorAniso: vec4f,",       // sheenColor rgb, anisotropy
+    "    extraLobes: vec4f,",            // iridescence, iridescenceIOR, iridescenceThicknessMax, specularIntensity
+    "};",
+    "struct BVHHit {",
+    "    t: f32,",
+    "    u: f32,",
+    "    v: f32,",
+    "    triIndex: u32,",
+    "    materialIndex: u32,",
+    "    objectIndex: u32,",
+    "    hit: u32,",
+    "    _pad: u32,",
+    "};",
+    "struct BVHSurfaceSample {",
+    "    normal: vec3f,",
+    "    geoNormal: vec3f,",
+    "    tangent: vec3f,",
+    "    bitangent: vec3f,",
+    "    uv: vec2f,",
+    "    materialIndex: u32,",
+    "    frontFace: u32,",
+    "};",
+  ].join("\n");
+
+  const WGSL_BVH_INTERSECT_COMMON = [
+    "fn bvhSafeInvDir(dir: vec3f) -> vec3f {",
+    "    let eps = vec3f(1e-20);",
+    "    let s = select(dir, eps, abs(dir) < eps);",
+    "    return 1.0 / s;",
+    "}",
+    "fn bvhIntersectAABB(origin: vec3f, invDir: vec3f, bmin: vec3f, bmax: vec3f, tMin: f32, tMax: f32) -> f32 {",
+    "    let t0 = (bmin - origin) * invDir;",
+    "    let t1 = (bmax - origin) * invDir;",
+    "    let tsmall = min(t0, t1);",
+    "    let tbig = max(t0, t1);",
+    "    let near = max(tMin, max(tsmall.x, max(tsmall.y, tsmall.z)));",
+    "    let far = min(tMax, min(tbig.x, min(tbig.y, tbig.z)));",
+    "    return select(1e30, near, near <= far);",
+    "}",
+    "fn bvhIntersectTriangle(origin: vec3f, dir: vec3f, tri: BVHTriangle, tMin: f32, tMax: f32) -> vec4f {",
+    "    let pvec = cross(dir, tri.e2);",
+    "    let det = dot(tri.e1, pvec);",
+    "    if (abs(det) < 1e-10) { return vec4f(1e30, 0.0, 0.0, 0.0); }",
+    "    let invDet = 1.0 / det;",
+    "    let tvec = origin - tri.v0;",
+    "    let u = dot(tvec, pvec) * invDet;",
+    "    if (u < -1e-6 || u > 1.0 + 1e-6) { return vec4f(1e30, 0.0, 0.0, 0.0); }",
+    "    let qvec = cross(tvec, tri.e1);",
+    "    let v = dot(dir, qvec) * invDet;",
+    "    if (v < -1e-6 || u + v > 1.0 + 1e-6) { return vec4f(1e30, 0.0, 0.0, 0.0); }",
+    "    let t = dot(tri.e2, qvec) * invDet;",
+    "    if (t < tMin || t > tMax) { return vec4f(1e30, 0.0, 0.0, 0.0); }",
+    "    return vec4f(t, clamp(u, 0.0, 1.0), clamp(v, 0.0, 1.0), 1.0);",
+    "}",
+    "fn bvhSampleSurface(hit: BVHHit, rayDir: vec3f) -> BVHSurfaceSample {",
+    "    let tri = bvhTriangles[hit.triIndex];",
+    "    let sh = bvhShading[hit.triIndex];",
+    "    let w = max(1.0 - hit.u - hit.v, 0.0);",
+    "    let rawGeoN = cross(tri.e1, tri.e2);",
+    "    let geoLen = length(rawGeoN);",
+    "    var geoN = select(vec3f(0.0, 1.0, 0.0), rawGeoN / max(geoLen, 1e-12), geoLen > 1e-12);",
+    "    var n = sh.n0 * w + sh.n1 * hit.u + sh.n2 * hit.v;",
+    "    let nLen = length(n);",
+    "    n = select(geoN, n / max(nLen, 1e-12), nLen > 1e-12);",
+    "    let frontFace = select(0u, 1u, dot(rayDir, geoN) < 0.0);",
+    "    if (frontFace == 0u) { geoN = -geoN; n = -n; }",
+    "    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) < 0.99);",
+    "    let tangent = normalize(cross(up, n));",
+    "    let bitangent = cross(n, tangent);",
+    "    let uv = vec2f(sh.u0, sh.v0) * w + vec2f(sh.u1, sh.v1) * hit.u + vec2f(sh.u2, sh.v2) * hit.v;",
+    "    return BVHSurfaceSample(n, geoN, tangent, bitangent, uv, tri.materialIndex, frontFace);",
+    "}",
+  ].join("\n");
+
+  const WGSL_BVH_TRAVERSAL_INDEXED = [
+    "fn bvhTraceIndexedClosest(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> BVHHit {",
+    "    var best = BVHHit(tMax, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u);",
+    "    if (bvhHeader.nodeCount == 0u || bvhHeader.triCount == 0u) { return best; }",
+    "    let invDir = bvhSafeInvDir(dir);",
+    "    var stack: array<u32, 64>;",
+    "    var sp: u32 = 1u;",
+    "    stack[0] = bvhHeader.rootIndex;",
+    "    while (sp > 0u) {",
+    "        sp -= 1u;",
+    "        let idx = stack[sp];",
+    "        let node = bvhNodes[idx];",
+    "        let boxT = bvhIntersectAABB(origin, invDir, vec3f(node.minX, node.minY, node.minZ), vec3f(node.maxX, node.maxY, node.maxZ), tMin, best.t);",
+    "        if (boxT >= 1e29) { continue; }",
+    "        if (node.meta1 > 0u) {",
+    "            let endIdx = node.meta0 + node.meta1;",
+    "            for (var k = node.meta0; k < endIdx; k += 1u) {",
+    "                let triIdx = bvhTriIndices[k];",
+    "                let tri = bvhTriangles[triIdx];",
+    "                let res = bvhIntersectTriangle(origin, dir, tri, tMin, best.t);",
+    "                if (res.w > 0.5 && res.x < best.t) {",
+    "                    best = BVHHit(res.x, res.y, res.z, triIdx, tri.materialIndex, tri.objectIndex, 1u, 0u);",
+    "                }",
+    "            }",
+    "            continue;",
+    "        }",
+    "        let leftIdx = idx + 1u;",
+    "        let leftNode = bvhNodes[leftIdx];",
+    "        let rightIdx = select(leftNode.meta0, leftIdx + 1u, leftNode.meta1 > 0u);",
+    "        let rightNode = bvhNodes[rightIdx];",
+    "        let tLeft = bvhIntersectAABB(origin, invDir, vec3f(leftNode.minX, leftNode.minY, leftNode.minZ), vec3f(leftNode.maxX, leftNode.maxY, leftNode.maxZ), tMin, best.t);",
+    "        let tRight = bvhIntersectAABB(origin, invDir, vec3f(rightNode.minX, rightNode.minY, rightNode.minZ), vec3f(rightNode.maxX, rightNode.maxY, rightNode.maxZ), tMin, best.t);",
+    "        if (tLeft < 1e29 && tRight < 1e29) {",
+    "            if (tLeft <= tRight) {",
+    "                if (sp < 63u) { stack[sp] = rightIdx; stack[sp + 1u] = leftIdx; sp += 2u; }",
+    "            } else {",
+    "                if (sp < 63u) { stack[sp] = leftIdx; stack[sp + 1u] = rightIdx; sp += 2u; }",
+    "            }",
+    "        } else if (tLeft < 1e29) {",
+    "            if (sp < 64u) { stack[sp] = leftIdx; sp += 1u; }",
+    "        } else if (tRight < 1e29) {",
+    "            if (sp < 64u) { stack[sp] = rightIdx; sp += 1u; }",
+    "        }",
+    "    }",
+    "    return best;",
+    "}",
+  ].join("\n");
+
+  const WGSL_BVH_TRAVERSAL_STACKLESS = [
+    "fn bvhTraceStacklessClosest(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> BVHHit {",
+    "    var best = BVHHit(tMax, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u);",
+    "    let nodeCount = bvhHeader.nodeCount;",
+    "    if (nodeCount == 0u || bvhHeader.triCount == 0u) { return best; }",
+    "    let invDir = bvhSafeInvDir(dir);",
+    "    var idx: u32 = bvhHeader.rootIndex;",
+    "    while (idx < nodeCount) {",
+    "        let node = bvhNodes[idx];",
+    "        let boxT = bvhIntersectAABB(origin, invDir, vec3f(node.minX, node.minY, node.minZ), vec3f(node.maxX, node.maxY, node.maxZ), tMin, best.t);",
+    "        if (boxT >= 1e29) {",
+    "            idx = select(node.meta0, idx + 1u, node.meta1 > 0u);",
+    "            continue;",
+    "        }",
+    "        if (node.meta1 > 0u) {",
+    "            let endIdx = node.meta0 + node.meta1;",
+    "            for (var k = node.meta0; k < endIdx; k += 1u) {",
+    "                let triIdx = bvhTriIndices[k];",
+    "                let tri = bvhTriangles[triIdx];",
+    "                let res = bvhIntersectTriangle(origin, dir, tri, tMin, best.t);",
+    "                if (res.w > 0.5 && res.x < best.t) {",
+    "                    best = BVHHit(res.x, res.y, res.z, triIdx, tri.materialIndex, tri.objectIndex, 1u, 0u);",
+    "                }",
+    "            }",
+    "        }",
+    "        idx += 1u;",
+    "    }",
+    "    return best;",
+    "}",
+    "fn bvhTraceAnyHit(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> bool {",
+    "    let nodeCount = bvhHeader.nodeCount;",
+    "    if (nodeCount == 0u || bvhHeader.triCount == 0u) { return false; }",
+    "    let invDir = bvhSafeInvDir(dir);",
+    "    var idx: u32 = bvhHeader.rootIndex;",
+    "    while (idx < nodeCount) {",
+    "        let node = bvhNodes[idx];",
+    "        let boxT = bvhIntersectAABB(origin, invDir, vec3f(node.minX, node.minY, node.minZ), vec3f(node.maxX, node.maxY, node.maxZ), tMin, tMax);",
+    "        if (boxT >= 1e29) {",
+    "            idx = select(node.meta0, idx + 1u, node.meta1 > 0u);",
+    "            continue;",
+    "        }",
+    "        if (node.meta1 > 0u) {",
+    "            let endIdx = node.meta0 + node.meta1;",
+    "            for (var k = node.meta0; k < endIdx; k += 1u) {",
+    "                let triIdx = bvhTriIndices[k];",
+    "                let res = bvhIntersectTriangle(origin, dir, bvhTriangles[triIdx], tMin, tMax);",
+    "                if (res.w > 0.5) { return true; }",
+    "            }",
+    "        }",
+    "        idx += 1u;",
+    "    }",
+    "    return false;",
+    "}",
+  ].join("\n");
+
+  const WGSL_BVH_LIBRARY = [
+    WGSL_BVH_STRUCTS,
+    WGSL_BVH_INTERSECT_COMMON,
+    WGSL_BVH_TRAVERSAL_INDEXED,
+    WGSL_BVH_TRAVERSAL_STACKLESS,
+  ].join("\n");
+
+  function buildTraversalWGSL(opts?: { group?: number; baseBinding?: number; mode?: "both" | "indexed" | "stackless" }): string {
+    const group = opts && typeof opts.group === "number" ? opts.group | 0 : 0;
+    const base = opts && typeof opts.baseBinding === "number" ? opts.baseBinding | 0 : 0;
+    const mode = (opts && opts.mode) || "both";
+    const bindings = [
+      `@group(${group}) @binding(${base + 0}) var<uniform> bvhHeader: BVHHeader;`,
+      `@group(${group}) @binding(${base + 1}) var<storage, read> bvhNodes: array<BVHNode>;`,
+      `@group(${group}) @binding(${base + 2}) var<storage, read> bvhTriIndices: array<u32>;`,
+      `@group(${group}) @binding(${base + 3}) var<storage, read> bvhTriangles: array<BVHTriangle>;`,
+      `@group(${group}) @binding(${base + 4}) var<storage, read> bvhShading: array<BVHTriangleShading>;`,
+      `@group(${group}) @binding(${base + 5}) var<storage, read> bvhMaterials: array<BVHMaterial>;`,
+    ].join("\n");
+    const parts = [WGSL_BVH_STRUCTS, bindings, WGSL_BVH_INTERSECT_COMMON];
+    if (mode === "indexed" || mode === "both") parts.push(WGSL_BVH_TRAVERSAL_INDEXED);
+    if (mode === "stackless" || mode === "both") parts.push(WGSL_BVH_TRAVERSAL_STACKLESS);
+    return parts.join("\n");
+  }
+
+  function align16(n: number): number {
+    return (n + 15) & ~15;
+  }
+
+  function fnv1a64Hex(bytes: Uint8Array): string {
+    let h = 14695981039346656037n;
+    const prime = 1099511628211n;
+    const mask = 0xffffffffffffffffn;
+    for (let i = 0; i < bytes.length; i++) {
+      h = ((h ^ BigInt(bytes[i]!)) * prime) & mask;
+    }
+    return h.toString(16).padStart(16, "0");
+  }
+
+  function fnv1a64BigInt(bytes: Uint8Array): bigint {
+    let h = 14695981039346656037n;
+    const prime = 1099511628211n;
+    const mask = 0xffffffffffffffffn;
+    for (let i = 0; i < bytes.length; i++) {
+      h = ((h ^ BigInt(bytes[i]!)) * prime) & mask;
+    }
+    return h;
+  }
+
+  function toUint8View(input: ArrayBuffer | Uint8Array): Uint8Array {
+    if (input instanceof Uint8Array) return input;
+    return new Uint8Array(input);
+  }
+
+  function decodePack(input: ArrayBuffer | Uint8Array): GPUBVHPackData {
+    const bytes = toUint8View(input);
+    if (bytes.byteLength < HEADER_BYTES) {
+      throw new Error("GPUBVHPack binary truncated");
+    }
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const magic = dv.getUint32(0, true);
+    if (magic !== MAGIC) {
+      throw new Error("Invalid GPUBVHPack magic");
+    }
+    const version = dv.getUint32(4, true);
+    if (version !== VERSION) {
+      throw new Error(`Unsupported GPUBVHPack version: ${version}`);
+    }
+    const flags = dv.getUint32(8, true);
+    const nodeCount = dv.getUint32(12, true);
+    const triIndexCount = dv.getUint32(16, true);
+    const triCount = dv.getUint32(20, true);
+    const materialCount = dv.getUint32(24, true);
+    const digestLo = BigInt(dv.getUint32(32, true));
+    const digestHi = BigInt(dv.getUint32(36, true));
+    const digest = digestLo | (digestHi << 32n);
+
+    const nodeBytes = nodeCount * NODE_STRIDE_BYTES;
+    const idxBytes = align16(triIndexCount * 4);
+    const triBytes = triCount * TRI_STRIDE_BYTES;
+    const shadeBytes = triCount * SHADING_STRIDE_BYTES;
+    const matBytes = materialCount * MATERIAL_STRIDE_BYTES;
+    const expected = HEADER_BYTES + nodeBytes + idxBytes + triBytes + shadeBytes + matBytes;
+    if (bytes.byteLength !== expected) {
+      throw new Error(`GPUBVHPack byte length mismatch: expected ${expected}, got ${bytes.byteLength}`);
+    }
+    const actualDigest = fnv1a64BigInt(bytes.subarray(HEADER_BYTES));
+    if (actualDigest !== digest) {
+      throw new Error("GPUBVHPack digest mismatch");
+    }
+
+    const worldMin: [number, number, number] = [dv.getFloat32(40, true), dv.getFloat32(44, true), dv.getFloat32(48, true)];
+    const worldMax: [number, number, number] = [dv.getFloat32(52, true), dv.getFloat32(56, true), dv.getFloat32(60, true)];
+
+    const copyFloats = (off: number, count: number): Float32Array => {
+      const out = new Float32Array(count);
+      for (let i = 0; i < count; i++) out[i] = dv.getFloat32(off + i * 4, true);
+      return out;
+    };
+    const copyNodes = (off: number, count: number): Float32Array => {
+      const words = count * 8;
+      const out = new Float32Array(words);
+      const u32 = new Uint32Array(out.buffer);
+      for (let i = 0; i < count; i++) {
+        const bo = off + i * NODE_STRIDE_BYTES;
+        const wo = i * 8;
+        out[wo + 0] = dv.getFloat32(bo + 0, true);
+        out[wo + 1] = dv.getFloat32(bo + 4, true);
+        out[wo + 2] = dv.getFloat32(bo + 8, true);
+        u32[wo + 3] = dv.getUint32(bo + 12, true);
+        out[wo + 4] = dv.getFloat32(bo + 16, true);
+        out[wo + 5] = dv.getFloat32(bo + 20, true);
+        out[wo + 6] = dv.getFloat32(bo + 24, true);
+        u32[wo + 7] = dv.getUint32(bo + 28, true);
+      }
+      return out;
+    };
+    const copyTriangles = (off: number, count: number): Float32Array => {
+      const out = new Float32Array(count * 12);
+      const u32 = new Uint32Array(out.buffer);
+      for (let i = 0; i < count; i++) {
+        const bo = off + i * TRI_STRIDE_BYTES;
+        const wo = i * 12;
+        out[wo + 0] = dv.getFloat32(bo + 0, true);
+        out[wo + 1] = dv.getFloat32(bo + 4, true);
+        out[wo + 2] = dv.getFloat32(bo + 8, true);
+        u32[wo + 3] = dv.getUint32(bo + 12, true);
+        out[wo + 4] = dv.getFloat32(bo + 16, true);
+        out[wo + 5] = dv.getFloat32(bo + 20, true);
+        out[wo + 6] = dv.getFloat32(bo + 24, true);
+        u32[wo + 7] = dv.getUint32(bo + 28, true);
+        out[wo + 8] = dv.getFloat32(bo + 32, true);
+        out[wo + 9] = dv.getFloat32(bo + 36, true);
+        out[wo + 10] = dv.getFloat32(bo + 40, true);
+        u32[wo + 11] = dv.getUint32(bo + 44, true);
+      }
+      return out;
+    };
+
+    let off = HEADER_BYTES;
+    const nodes = copyNodes(off, nodeCount);
+    off += nodeBytes;
+    const triIndices = new Uint32Array(triIndexCount);
+    for (let i = 0; i < triIndexCount; i++) triIndices[i] = dv.getUint32(off + i * 4, true);
+    off += idxBytes;
+    const triangles = copyTriangles(off, triCount);
+    off += triBytes;
+    const shading = copyFloats(off, triCount * 16);
+    off += shadeBytes;
+    const materials = copyFloats(off, materialCount * 24);
+
+    return {
+      flags,
+      nodeCount,
+      triIndexCount,
+      triCount,
+      materialCount,
+      worldMin,
+      worldMax,
+      digestHex: digest.toString(16).padStart(16, "0"),
+      nodes,
+      triIndices,
+      triangles,
+      shading,
+      materials,
+    };
+  }
+
+  function encodePack(pack: GPUBVHPackData): Uint8Array {
+    const nodeBytes = pack.nodeCount * NODE_STRIDE_BYTES;
+    const idxBytes = align16(pack.triIndexCount * 4);
+    const triBytes = pack.triCount * TRI_STRIDE_BYTES;
+    const shadeBytes = pack.triCount * SHADING_STRIDE_BYTES;
+    const matBytes = pack.materialCount * MATERIAL_STRIDE_BYTES;
+    const out = new Uint8Array(HEADER_BYTES + nodeBytes + idxBytes + triBytes + shadeBytes + matBytes);
+    const dv = new DataView(out.buffer);
+
+    dv.setUint32(0, MAGIC, true);
+    dv.setUint32(4, VERSION, true);
+    dv.setUint32(8, pack.flags >>> 0, true);
+    dv.setUint32(12, pack.nodeCount >>> 0, true);
+    dv.setUint32(16, pack.triIndexCount >>> 0, true);
+    dv.setUint32(20, pack.triCount >>> 0, true);
+    dv.setUint32(24, pack.materialCount >>> 0, true);
+    dv.setUint32(28, 0, true);
+    dv.setFloat32(40, pack.worldMin[0], true);
+    dv.setFloat32(44, pack.worldMin[1], true);
+    dv.setFloat32(48, pack.worldMin[2], true);
+    dv.setFloat32(52, pack.worldMax[0], true);
+    dv.setFloat32(56, pack.worldMax[1], true);
+    dv.setFloat32(60, pack.worldMax[2], true);
+
+    let off = HEADER_BYTES;
+    out.set(new Uint8Array(pack.nodes.buffer, pack.nodes.byteOffset, Math.min(nodeBytes, pack.nodes.byteLength)), off);
+    off += nodeBytes;
+    out.set(new Uint8Array(pack.triIndices.buffer, pack.triIndices.byteOffset, Math.min(pack.triIndexCount * 4, pack.triIndices.byteLength)), off);
+    off += idxBytes;
+    out.set(new Uint8Array(pack.triangles.buffer, pack.triangles.byteOffset, Math.min(triBytes, pack.triangles.byteLength)), off);
+    off += triBytes;
+    out.set(new Uint8Array(pack.shading.buffer, pack.shading.byteOffset, Math.min(shadeBytes, pack.shading.byteLength)), off);
+    off += shadeBytes;
+    out.set(new Uint8Array(pack.materials.buffer, pack.materials.byteOffset, Math.min(matBytes, pack.materials.byteLength)), off);
+
+    const digest = fnv1a64BigInt(out.subarray(HEADER_BYTES));
+    dv.setUint32(32, Number(digest & 0xffffffffn), true);
+    dv.setUint32(36, Number((digest >> 32n) & 0xffffffffn), true);
+    return out;
+  }
+
+  function clamp01Local(v: number): number {
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+
+  function packMaterialArray(materials?: GPUBVHMaterialInput[]): { data: Float32Array; count: number } {
+    const list: GPUBVHMaterialInput[] = materials && materials.length > 0 ? materials : [{}];
+    const data = new Float32Array(list.length * 24);
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i] || {};
+      const o = i * 24;
+      const bc = m.baseColor || [0.8, 0.8, 0.8];
+      data[o + 0] = bc[0] ?? 0.8;
+      data[o + 1] = bc[1] ?? 0.8;
+      data[o + 2] = bc[2] ?? 0.8;
+      data[o + 3] = m.opacity != null ? clamp01Local(m.opacity) : 1.0;
+
+      data[o + 4] = m.roughness != null ? Math.max(0.04, Math.min(1.0, m.roughness)) : 0.5;
+      data[o + 5] = m.metalness != null ? clamp01Local(m.metalness) : 0.0;
+      data[o + 6] = m.ior != null ? Math.max(1.0, m.ior) : 1.5;
+      data[o + 7] = m.transmission != null ? clamp01Local(m.transmission) : 0.0;
+
+      const ec = m.emissiveColor || [0, 0, 0];
+      data[o + 8] = ec[0] ?? 0;
+      data[o + 9] = ec[1] ?? 0;
+      data[o + 10] = ec[2] ?? 0;
+      data[o + 11] = m.emissive != null ? Math.max(0, m.emissive) : 0;
+
+      data[o + 12] = m.clearcoat != null ? clamp01Local(m.clearcoat) : 0.0;
+      data[o + 13] = m.clearcoatRoughness != null ? Math.max(0.04, Math.min(1.0, m.clearcoatRoughness)) : 0.04;
+      data[o + 14] = m.sheen != null ? clamp01Local(m.sheen) : 0.0;
+      data[o + 15] = m.sheenRoughness != null ? Math.max(0.07, Math.min(1.0, m.sheenRoughness)) : 0.5;
+
+      const sc = m.sheenColor || [0, 0, 0];
+      data[o + 16] = sc[0] ?? 0;
+      data[o + 17] = sc[1] ?? 0;
+      data[o + 18] = sc[2] ?? 0;
+      data[o + 19] = m.anisotropy != null ? Math.max(-1, Math.min(1, m.anisotropy)) : 0;
+
+      data[o + 20] = m.iridescence != null ? clamp01Local(m.iridescence) : 0;
+      data[o + 21] = m.iridescenceIOR != null ? Math.max(1.0, m.iridescenceIOR) : 1.3;
+      data[o + 22] = m.iridescenceThicknessMax != null ? Math.max(0, m.iridescenceThicknessMax) : 400;
+      data[o + 23] = m.specularIntensity != null ? Math.max(0, Math.min(2, m.specularIntensity)) : 1.0;
+    }
+    return { data, count: list.length };
+  }
+
+  function buildFromTriangles(
+    inputs: GPUBVHTriangleBuildInput[],
+    materials?: GPUBVHMaterialInput[],
+    opts?: { maxLeafSize?: number }
+  ): GPUBVHPackData {
+    const maxLeaf = Math.max(1, (opts && opts.maxLeafSize) || 4);
+    const matPacked = packMaterialArray(materials);
+    const n = inputs.length;
+    const triangles = new Float32Array(n * 12);
+    const triU32 = new Uint32Array(triangles.buffer);
+    const shading = new Float32Array(n * 16);
+
+    if (n === 0) {
+      return {
+        flags: FLAG_SAH | FLAG_STACKLESS,
+        nodeCount: 0,
+        triIndexCount: 0,
+        triCount: 0,
+        materialCount: matPacked.count,
+        worldMin: [0, 0, 0],
+        worldMax: [0, 0, 0],
+        digestHex: fnv1a64Hex(new Uint8Array(matPacked.data.buffer)),
+        nodes: new Float32Array(0),
+        triIndices: new Uint32Array(0),
+        triangles,
+        shading,
+        materials: matPacked.data,
+      };
+    }
+
+    const boxMin = new Float32Array(n * 3);
+    const boxMax = new Float32Array(n * 3);
+    const centroids = new Float32Array(n * 3);
+    const triIndices = new Uint32Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const tri = inputs[i]!;
+      const v0 = tri.v0, v1 = tri.v1, v2 = tri.v2;
+      const e1x = v1[0]! - v0[0]!, e1y = v1[1]! - v0[1]!, e1z = v1[2]! - v0[2]!;
+      const e2x = v2[0]! - v0[0]!, e2y = v2[1]! - v0[1]!, e2z = v2[2]! - v0[2]!;
+      const nx = e1y * e2z - e1z * e2y;
+      const ny = e1z * e2x - e1x * e2z;
+      const nz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(nx, ny, nz);
+      const area = len * 0.5;
+      const gx = len > 0 ? nx / len : 0;
+      const gy = len > 0 ? ny / len : 1;
+      const gz = len > 0 ? nz / len : 0;
+
+      const to = i * 12;
+      triangles[to + 0] = v0[0]!; triangles[to + 1] = v0[1]!; triangles[to + 2] = v0[2]!;
+      triU32[to + 3] = Math.min(tri.materialIndex || 0, matPacked.count - 1) >>> 0;
+      triangles[to + 4] = e1x; triangles[to + 5] = e1y; triangles[to + 6] = e1z;
+      triU32[to + 7] = (tri.objectIndex || 0) >>> 0;
+      triangles[to + 8] = e2x; triangles[to + 9] = e2y; triangles[to + 10] = e2z;
+      triU32[to + 11] = (tri.flags || 0) >>> 0;
+
+      const n0 = tri.n0 || [gx, gy, gz];
+      const n1 = tri.n1 || [gx, gy, gz];
+      const n2 = tri.n2 || [gx, gy, gz];
+      const uv0 = tri.uv0 || [0, 0];
+      const uv1 = tri.uv1 || [0, 0];
+      const uv2 = tri.uv2 || [0, 0];
+      const so = i * 16;
+      shading[so + 0] = n0[0]!; shading[so + 1] = n0[1]!; shading[so + 2] = n0[2]!; shading[so + 3] = uv0[0]!;
+      shading[so + 4] = n1[0]!; shading[so + 5] = n1[1]!; shading[so + 6] = n1[2]!; shading[so + 7] = uv0[1]!;
+      shading[so + 8] = n2[0]!; shading[so + 9] = n2[1]!; shading[so + 10] = n2[2]!; shading[so + 11] = uv1[0]!;
+      shading[so + 12] = uv1[1]!; shading[so + 13] = uv2[0]!; shading[so + 14] = uv2[1]!; shading[so + 15] = area;
+
+      const minX = Math.min(v0[0]!, v1[0]!, v2[0]!);
+      const minY = Math.min(v0[1]!, v1[1]!, v2[1]!);
+      const minZ = Math.min(v0[2]!, v1[2]!, v2[2]!);
+      const maxX = Math.max(v0[0]!, v1[0]!, v2[0]!);
+      const maxY = Math.max(v0[1]!, v1[1]!, v2[1]!);
+      const maxZ = Math.max(v0[2]!, v1[2]!, v2[2]!);
+      const bo = i * 3;
+      boxMin[bo + 0] = minX; boxMin[bo + 1] = minY; boxMin[bo + 2] = minZ;
+      boxMax[bo + 0] = maxX; boxMax[bo + 1] = maxY; boxMax[bo + 2] = maxZ;
+      centroids[bo + 0] = (minX + maxX) * 0.5;
+      centroids[bo + 1] = (minY + maxY) * 0.5;
+      centroids[bo + 2] = (minZ + maxZ) * 0.5;
+      triIndices[i] = i;
+    }
+
+    const rawNodes: { min: [number, number, number]; max: [number, number, number]; meta0: number; meta1: number }[] = [];
+
+    const boxArea = (minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): number => {
+      const dx = Math.max(0, maxX - minX);
+      const dy = Math.max(0, maxY - minY);
+      const dz = Math.max(0, maxZ - minZ);
+      return 2 * (dx * dy + dy * dz + dz * dx);
+    };
+
+    const binMin = new Float32Array(SAH_BINS * 3);
+    const binMax = new Float32Array(SAH_BINS * 3);
+    const binCount = new Uint32Array(SAH_BINS);
+    const leftArea = new Float64Array(SAH_BINS - 1);
+    const leftCnt = new Uint32Array(SAH_BINS - 1);
+
+    const buildNode = (first: number, count: number): number => {
+      const self = rawNodes.length;
+      rawNodes.push({ min: [0, 0, 0], max: [0, 0, 0], meta0: 0, meta1: 0 });
+
+      let bMinX = Infinity, bMinY = Infinity, bMinZ = Infinity;
+      let bMaxX = -Infinity, bMaxY = -Infinity, bMaxZ = -Infinity;
+      let cMinX = Infinity, cMinY = Infinity, cMinZ = Infinity;
+      let cMaxX = -Infinity, cMaxY = -Infinity, cMaxZ = -Infinity;
+
+      for (let k = first; k < first + count; k++) {
+        const idx = triIndices[k]!;
+        const bo = idx * 3;
+        if (boxMin[bo]! < bMinX) bMinX = boxMin[bo]!;
+        if (boxMin[bo + 1]! < bMinY) bMinY = boxMin[bo + 1]!;
+        if (boxMin[bo + 2]! < bMinZ) bMinZ = boxMin[bo + 2]!;
+        if (boxMax[bo]! > bMaxX) bMaxX = boxMax[bo]!;
+        if (boxMax[bo + 1]! > bMaxY) bMaxY = boxMax[bo + 1]!;
+        if (boxMax[bo + 2]! > bMaxZ) bMaxZ = boxMax[bo + 2]!;
+        const cx = centroids[bo]!, cy = centroids[bo + 1]!, cz = centroids[bo + 2]!;
+        if (cx < cMinX) cMinX = cx; if (cx > cMaxX) cMaxX = cx;
+        if (cy < cMinY) cMinY = cy; if (cy > cMaxY) cMaxY = cy;
+        if (cz < cMinZ) cMinZ = cz; if (cz > cMaxZ) cMaxZ = cz;
+      }
+
+      const bMin: [number, number, number] = [bMinX, bMinY, bMinZ];
+      const bMax: [number, number, number] = [bMaxX, bMaxY, bMaxZ];
+
+      if (count <= maxLeaf) {
+        rawNodes[self] = { min: bMin, max: bMax, meta0: first, meta1: count };
+        return rawNodes.length;
+      }
+
+      const parentArea = boxArea(bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ);
+      const cMin = [cMinX, cMinY, cMinZ];
+      const cMax = [cMaxX, cMaxY, cMaxZ];
+      let bestCost = Infinity;
+      let bestAxis = -1;
+      let bestBin = -1;
+
+      if (parentArea > 0) {
+        for (let axis = 0; axis < 3; axis++) {
+          const extent = cMax[axis]! - cMin[axis]!;
+          if (extent <= 1e-12) continue;
+          const scale = SAH_BINS / extent;
+          for (let b = 0; b < SAH_BINS; b++) {
+            binCount[b] = 0;
+            binMin[b * 3] = Infinity; binMin[b * 3 + 1] = Infinity; binMin[b * 3 + 2] = Infinity;
+            binMax[b * 3] = -Infinity; binMax[b * 3 + 1] = -Infinity; binMax[b * 3 + 2] = -Infinity;
+          }
+          for (let k = first; k < first + count; k++) {
+            const idx = triIndices[k]!;
+            const bo = idx * 3;
+            let binIdx = Math.floor((centroids[bo + axis]! - cMin[axis]!) * scale);
+            if (binIdx < 0) binIdx = 0;
+            else if (binIdx >= SAH_BINS) binIdx = SAH_BINS - 1;
+            binCount[binIdx] = (binCount[binIdx] || 0) + 1;
+            const bm = binIdx * 3;
+            if (boxMin[bo]! < binMin[bm]!) binMin[bm] = boxMin[bo]!;
+            if (boxMin[bo + 1]! < binMin[bm + 1]!) binMin[bm + 1] = boxMin[bo + 1]!;
+            if (boxMin[bo + 2]! < binMin[bm + 2]!) binMin[bm + 2] = boxMin[bo + 2]!;
+            if (boxMax[bo]! > binMax[bm]!) binMax[bm] = boxMax[bo]!;
+            if (boxMax[bo + 1]! > binMax[bm + 1]!) binMax[bm + 1] = boxMax[bo + 1]!;
+            if (boxMax[bo + 2]! > binMax[bm + 2]!) binMax[bm + 2] = boxMax[bo + 2]!;
+          }
+
+          let lMinX = Infinity, lMinY = Infinity, lMinZ = Infinity;
+          let lMaxX = -Infinity, lMaxY = -Infinity, lMaxZ = -Infinity;
+          let lCnt = 0;
+          for (let b = 0; b < SAH_BINS - 1; b++) {
+            if (binCount[b]! > 0) {
+              const bm = b * 3;
+              lMinX = Math.min(lMinX, binMin[bm]!); lMinY = Math.min(lMinY, binMin[bm + 1]!); lMinZ = Math.min(lMinZ, binMin[bm + 2]!);
+              lMaxX = Math.max(lMaxX, binMax[bm]!); lMaxY = Math.max(lMaxY, binMax[bm + 1]!); lMaxZ = Math.max(lMaxZ, binMax[bm + 2]!);
+              lCnt += binCount[b]!;
+            }
+            leftArea[b] = lCnt > 0 ? boxArea(lMinX, lMinY, lMinZ, lMaxX, lMaxY, lMaxZ) : 0;
+            leftCnt[b] = lCnt;
+          }
+
+          let rMinX = Infinity, rMinY = Infinity, rMinZ = Infinity;
+          let rMaxX = -Infinity, rMaxY = -Infinity, rMaxZ = -Infinity;
+          let rCnt = 0;
+          for (let b = SAH_BINS - 1; b >= 1; b--) {
+            if (binCount[b]! > 0) {
+              const bm = b * 3;
+              rMinX = Math.min(rMinX, binMin[bm]!); rMinY = Math.min(rMinY, binMin[bm + 1]!); rMinZ = Math.min(rMinZ, binMin[bm + 2]!);
+              rMaxX = Math.max(rMaxX, binMax[bm]!); rMaxY = Math.max(rMaxY, binMax[bm + 1]!); rMaxZ = Math.max(rMaxZ, binMax[bm + 2]!);
+              rCnt += binCount[b]!;
+            }
+            const lc = leftCnt[b - 1]!;
+            if (lc === 0 || rCnt === 0) continue;
+            const rArea = boxArea(rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ);
+            const cost = 0.125 + (leftArea[b - 1]! * lc + rArea * rCnt) / parentArea;
+            if (cost < bestCost) {
+              bestCost = cost;
+              bestAxis = axis;
+              bestBin = b;
+            }
+          }
+        }
+      }
+
+      let mid = 0;
+      if (bestAxis >= 0 && bestCost < count) {
+        const scale = SAH_BINS / (cMax[bestAxis]! - cMin[bestAxis]!);
+        let i = first;
+        let j = first + count - 1;
+        while (i <= j) {
+          while (i <= j) {
+            let binIdx = Math.floor((centroids[triIndices[i]! * 3 + bestAxis]! - cMin[bestAxis]!) * scale);
+            if (binIdx < 0) binIdx = 0; else if (binIdx >= SAH_BINS) binIdx = SAH_BINS - 1;
+            if (binIdx >= bestBin) break;
+            i++;
+          }
+          while (i <= j) {
+            let binIdx = Math.floor((centroids[triIndices[j]! * 3 + bestAxis]! - cMin[bestAxis]!) * scale);
+            if (binIdx < 0) binIdx = 0; else if (binIdx >= SAH_BINS) binIdx = SAH_BINS - 1;
+            if (binIdx < bestBin) break;
+            j--;
+          }
+          if (i < j) {
+            const tmp = triIndices[i]!;
+            triIndices[i] = triIndices[j]!;
+            triIndices[j] = tmp;
+            i++;
+            j--;
+          }
+        }
+        mid = i - first;
+      }
+
+      if (mid <= 0 || mid >= count) {
+        let wideAxis = 0;
+        let wideSpan = cMaxX - cMinX;
+        if (cMaxY - cMinY > wideSpan) { wideSpan = cMaxY - cMinY; wideAxis = 1; }
+        if (cMaxZ - cMinZ > wideSpan) { wideSpan = cMaxZ - cMinZ; wideAxis = 2; }
+        if (wideSpan <= 0) {
+          rawNodes[self] = { min: bMin, max: bMax, meta0: first, meta1: count };
+          return rawNodes.length;
+        }
+        const slice = Array.from(triIndices.subarray(first, first + count));
+        slice.sort((a, b) => {
+          const da = centroids[a * 3 + wideAxis]!;
+          const db = centroids[b * 3 + wideAxis]!;
+          return da !== db ? da - db : a - b;
+        });
+        for (let k = 0; k < slice.length; k++) triIndices[first + k] = slice[k]!;
+        mid = (count >> 1);
+        if (mid === 0) {
+          rawNodes[self] = { min: bMin, max: bMax, meta0: first, meta1: count };
+          return rawNodes.length;
+        }
+      }
+
+      buildNode(first, mid);
+      const subtreeEnd = buildNode(first + mid, count - mid);
+      rawNodes[self] = { min: bMin, max: bMax, meta0: subtreeEnd, meta1: 0 };
+      return subtreeEnd;
+    };
+
+    buildNode(0, n);
+
+    const nodes = new Float32Array(rawNodes.length * 8);
+    const nodeU32 = new Uint32Array(nodes.buffer);
+    for (let i = 0; i < rawNodes.length; i++) {
+      const rn = rawNodes[i]!;
+      const wo = i * 8;
+      nodes[wo + 0] = rn.min[0]; nodes[wo + 1] = rn.min[1]; nodes[wo + 2] = rn.min[2];
+      nodeU32[wo + 3] = rn.meta0 >>> 0;
+      nodes[wo + 4] = rn.max[0]; nodes[wo + 5] = rn.max[1]; nodes[wo + 6] = rn.max[2];
+      nodeU32[wo + 7] = rn.meta1 >>> 0;
+    }
+
+    const root = rawNodes[0]!;
+    const pack: GPUBVHPackData = {
+      flags: FLAG_SAH | FLAG_STACKLESS,
+      nodeCount: rawNodes.length,
+      triIndexCount: n,
+      triCount: n,
+      materialCount: matPacked.count,
+      worldMin: root.min,
+      worldMax: root.max,
+      digestHex: "",
+      nodes,
+      triIndices,
+      triangles,
+      shading,
+      materials: matPacked.data,
+    };
+    const encoded = encodePack(pack);
+    const dv = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+    const digest = BigInt(dv.getUint32(32, true)) | (BigInt(dv.getUint32(36, true)) << 32n);
+    pack.digestHex = digest.toString(16).padStart(16, "0");
+    return pack;
+  }
+
+  function normalizePackInput(packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array): GPUBVHPackData {
+    if (packOrBytes instanceof ArrayBuffer || packOrBytes instanceof Uint8Array) {
+      return decodePack(packOrBytes);
+    }
+    return packOrBytes;
+  }
+
+  function upload(device: any, packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array, opts?: GPUBVHUploadOptions): GPUBVHResourceHandle {
+    if (!device) {
+      throw new Error("gpu-bvh-wgpu: WebGPU device is required");
+    }
+    const prefix = (opts && opts.labelPrefix) || "gosx-bvh-";
+    const extraUsage = (opts && opts.extraUsage) || 0;
+    const storageUsage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | extraUsage;
+    const uniformUsage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | extraUsage;
+
+    let currentPack = normalizePackInput(packOrBytes);
+    let disposed = false;
+    let cachedLayout: any = null;
+    let cachedBindGroup: any = null;
+
+    const allocBuffer = (label: string, byteSize: number, usage: number): any => {
+      const size = Math.max(16, align16(byteSize));
+      return device.createBuffer({ label: prefix + label, size, usage });
+    };
+
+    const writeHeader = (buf: any, pack: GPUBVHPackData): void => {
+      const hdr = new ArrayBuffer(32);
+      const u32 = new Uint32Array(hdr);
+      const f32 = new Float32Array(hdr);
+      u32[0] = pack.nodeCount >>> 0;
+      u32[1] = pack.triCount >>> 0;
+      u32[2] = pack.materialCount >>> 0;
+      u32[3] = 0;
+      f32[4] = pack.worldMin[0]; f32[5] = pack.worldMin[1]; f32[6] = pack.worldMin[2]; f32[7] = 0;
+      device.queue.writeBuffer(buf, 0, hdr);
+    };
+
+    const writeHeaderFull = (buf: any, pack: GPUBVHPackData): void => {
+      const hdr = new ArrayBuffer(48);
+      const u32 = new Uint32Array(hdr);
+      const f32 = new Float32Array(hdr);
+      u32[0] = pack.nodeCount >>> 0;
+      u32[1] = pack.triCount >>> 0;
+      u32[2] = pack.materialCount >>> 0;
+      u32[3] = 0;
+      f32[4] = pack.worldMin[0]; f32[5] = pack.worldMin[1]; f32[6] = pack.worldMin[2]; f32[7] = 0;
+      f32[8] = pack.worldMax[0]; f32[9] = pack.worldMax[1]; f32[10] = pack.worldMax[2]; f32[11] = 0;
+      device.queue.writeBuffer(buf, 0, hdr);
+    };
+    void writeHeader;
+
+    const buffers: GPUBVHBufferSet = {
+      header: allocBuffer("header", 48, uniformUsage),
+      nodes: allocBuffer("nodes", Math.max(NODE_STRIDE_BYTES, currentPack.nodes.byteLength), storageUsage),
+      triIndices: allocBuffer("tri-indices", Math.max(16, currentPack.triIndices.byteLength), storageUsage),
+      triangles: allocBuffer("triangles", Math.max(TRI_STRIDE_BYTES, currentPack.triangles.byteLength), storageUsage),
+      shading: allocBuffer("shading", Math.max(SHADING_STRIDE_BYTES, currentPack.shading.byteLength), storageUsage),
+      materials: allocBuffer("materials", Math.max(MATERIAL_STRIDE_BYTES, currentPack.materials.byteLength), storageUsage),
+    };
+
+    const writeTyped = (buf: any, arr: ArrayBufferView): void => {
+      if (arr.byteLength === 0) return;
+      const alignedLen = align16(arr.byteLength);
+      if (alignedLen === arr.byteLength) {
+        device.queue.writeBuffer(buf, 0, arr.buffer, arr.byteOffset, arr.byteLength);
+        return;
+      }
+      const padded = new Uint8Array(alignedLen);
+      padded.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
+      device.queue.writeBuffer(buf, 0, padded.buffer, 0, alignedLen);
+    };
+
+    const uploadAll = (pack: GPUBVHPackData): void => {
+      const ensure = (key: keyof GPUBVHBufferSet, minBytes: number, neededBytes: number, label: string): boolean => {
+        const cur = buffers[key];
+        const target = Math.max(minBytes, align16(neededBytes));
+        if (cur && cur.size >= target) return false;
+        if (cur && typeof cur.destroy === "function") cur.destroy();
+        buffers[key] = allocBuffer(label, target, key === "header" ? uniformUsage : storageUsage);
+        return true;
+      };
+
+      const resized =
+        ensure("nodes", NODE_STRIDE_BYTES, pack.nodes.byteLength, "nodes") ||
+        ensure("triIndices", 16, pack.triIndices.byteLength, "tri-indices") ||
+        ensure("triangles", TRI_STRIDE_BYTES, pack.triangles.byteLength, "triangles") ||
+        ensure("shading", SHADING_STRIDE_BYTES, pack.shading.byteLength, "shading") ||
+        ensure("materials", MATERIAL_STRIDE_BYTES, pack.materials.byteLength, "materials");
+      if (resized) cachedBindGroup = null;
+
+      writeHeaderFull(buffers.header, pack);
+      writeTyped(buffers.nodes, pack.nodes);
+      writeTyped(buffers.triIndices, pack.triIndices);
+      writeTyped(buffers.triangles, pack.triangles);
+      writeTyped(buffers.shading, pack.shading);
+      writeTyped(buffers.materials, pack.materials);
+    };
+
+    uploadAll(currentPack);
+
+    const getBindGroupLayout = (dev?: any, visibility?: number): any => {
+      const targetDev = dev || device;
+      if (cachedLayout && targetDev === device && visibility == null) return cachedLayout;
+      const vis = visibility != null ? visibility : GPUShaderStage.COMPUTE | GPUShaderStage.FRAGMENT;
+      const layout = targetDev.createBindGroupLayout({
+        label: prefix + "bgl",
+        entries: [
+          { binding: 0, visibility: vis, buffer: { type: "uniform" } },
+          { binding: 1, visibility: vis, buffer: { type: "read-only-storage" } },
+          { binding: 2, visibility: vis, buffer: { type: "read-only-storage" } },
+          { binding: 3, visibility: vis, buffer: { type: "read-only-storage" } },
+          { binding: 4, visibility: vis, buffer: { type: "read-only-storage" } },
+          { binding: 5, visibility: vis, buffer: { type: "read-only-storage" } },
+        ],
+      });
+      if (targetDev === device && visibility == null) cachedLayout = layout;
+      return layout;
+    };
+
+    const createBindGroup = (dev?: any, layout?: any): any => {
+      const targetDev = dev || device;
+      const targetLayout = layout || getBindGroupLayout(targetDev);
+      if (cachedBindGroup && targetDev === device && !layout) return cachedBindGroup;
+      const bg = targetDev.createBindGroup({
+        label: prefix + "bg",
+        layout: targetLayout,
+        entries: [
+          { binding: 0, resource: { buffer: buffers.header } },
+          { binding: 1, resource: { buffer: buffers.nodes } },
+          { binding: 2, resource: { buffer: buffers.triIndices } },
+          { binding: 3, resource: { buffer: buffers.triangles } },
+          { binding: 4, resource: { buffer: buffers.shading } },
+          { binding: 5, resource: { buffer: buffers.materials } },
+        ],
+      });
+      if (targetDev === device && !layout) cachedBindGroup = bg;
+      return bg;
+    };
+
+    return {
+      update: (next: GPUBVHPackData | ArrayBuffer | Uint8Array) => {
+        if (disposed) return;
+        currentPack = normalizePackInput(next);
+        uploadAll(currentPack);
+      },
+      getBuffers: () => buffers,
+      getBindGroupLayout,
+      createBindGroup,
+      getPack: () => currentPack,
+      stats: () => ({
+        nodeCount: currentPack.nodeCount,
+        triIndexCount: currentPack.triIndexCount,
+        triCount: currentPack.triCount,
+        materialCount: currentPack.materialCount,
+        totalBytes:
+          (buffers.header.size || 0) +
+          (buffers.nodes.size || 0) +
+          (buffers.triIndices.size || 0) +
+          (buffers.triangles.size || 0) +
+          (buffers.shading.size || 0) +
+          (buffers.materials.size || 0),
+        digestHex: currentPack.digestHex,
+        worldMin: currentPack.worldMin,
+        worldMax: currentPack.worldMax,
+      }),
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        for (const buf of Object.values(buffers)) {
+          if (buf && typeof buf.destroy === "function") buf.destroy();
+        }
+        cachedBindGroup = null;
+        cachedLayout = null;
+      },
+      isDisposed: () => disposed,
+    };
+  }
+
+  (window as any).__gosx_scene3d_bvh_wgpu_api = {
+    MAGIC,
+    VERSION,
+    HEADER_BYTES,
+    NODE_STRIDE_BYTES,
+    TRI_STRIDE_BYTES,
+    SHADING_STRIDE_BYTES,
+    MATERIAL_STRIDE_BYTES,
+    WGSL_BVH_STRUCTS,
+    WGSL_BVH_INTERSECT_COMMON,
+    WGSL_BVH_TRAVERSAL_INDEXED,
+    WGSL_BVH_TRAVERSAL_STACKLESS,
+    WGSL_BVH_LIBRARY,
+    buildTraversalWGSL,
+    decodePack,
+    encodePack,
+    buildFromTriangles,
+    upload,
+  };
+})();
+
+interface GPUBVHMeshInput {
+  id?: string;
+  key?: string;
+  geometryHash?: string | number;
+  version?: number;
+  positions?: ArrayLike<number>;
+  normals?: ArrayLike<number>;
+  uvs?: ArrayLike<number>;
+  indices?: ArrayLike<number>;
+  triangles?: GPUBVHTriangleBuildInput[];
+  materialIndex?: number;
+}
+
+interface GPUBVHInstanceInput {
+  id?: string;
+  objectIndex?: number;
+  meshId?: string;
+  mesh?: GPUBVHMeshInput;
+  modelMatrix?: ArrayLike<number>;
+  matrix?: ArrayLike<number>;
+  transform?: ArrayLike<number>;
+  materialIndex?: number;
+  material?: GPUBVHMaterialInput;
+  visible?: boolean;
+  flags?: number;
+  dirty?: boolean;
+}
+
+interface GPUBVHSceneInput {
+  meshes?: GPUBVHMeshInput[] | Record<string, GPUBVHMeshInput>;
+  meshObjects?: any[];
+  instancedMeshes?: any[];
+  instances?: GPUBVHInstanceInput[];
+  triangles?: GPUBVHTriangleBuildInput[];
+  materials?: GPUBVHMaterialInput[];
+  forceRebuild?: boolean;
+}
+
+interface GPUBVHSceneSyncResult {
+  updated: boolean;
+  dirty: boolean;
+  dirtyInstances: number;
+  blasRebuilt: number;
+  tlasRebuilt: number;
+  incrementalSkips: number;
+  geometryHash: string;
+  instanceCount: number;
+  triCount: number;
+  blasCount: number;
+  tlasNodeCount: number;
+  handle: GPUBVHResourceHandle;
+}
+
+interface GPUBVHSceneSync {
+  sync: (sceneInput: GPUBVHSceneInput) => GPUBVHSceneSyncResult;
+  getHandle: () => GPUBVHResourceHandle;
+  getTLASBuffers: () => { nodes: any; instances: any; nodeCount: number; instanceCount: number };
+  stats: () => Record<string, unknown>;
+  dispose: () => void;
+  isDisposed: () => boolean;
+}
+
+interface GPUBVHBLASRecord {
+  id: string;
+  hash: string;
+  triangles: GPUBVHTriangleBuildInput[];
+  pack: GPUBVHPackData;
+}
+
+const GPU_BVH_FLAG_SAH = 1 << 0;
+const GPU_BVH_FLAG_STACKLESS = 1 << 1;
+const GPU_BVH_FLAG_LBVH = 1 << 2;
+
+const WGSL_BVH_TLAS_TRAVERSAL = [
+  "struct BVHTLASInstance {",
+  "    modelMatrix: mat4x4f,",
+  "    invModelMatrix: mat4x4f,",
+  "    blasNodeOffset: u32,",
+  "    blasTriOffset: u32,",
+  "    materialOverride: u32,",
+  "    objectIndex: u32,",
+  "};",
+  "fn bvhTransformRay(invM: mat4x4f, origin: vec3f, dir: vec3f) -> array<vec3f, 2> {",
+  "    let o = (invM * vec4f(origin, 1.0)).xyz;",
+  "    let d = (invM * vec4f(dir, 0.0)).xyz;",
+  "    return array<vec3f, 2>(o, d);",
+  "}",
+].join("\n");
+
+function gpuBvhAlign16(n: number): number {
+  return (n + 15) & ~15;
+}
+
+function gpuBvhFnv1a64Hex(bytes: Uint8Array): string {
+  let h = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= BigInt(bytes[i]!);
+    h = (h * prime) & mask;
+  }
+  return h.toString(16).padStart(16, "0");
+}
+
+function gpuBvhExpandBits10(v: number): number {
+  let x = v & 0x3ff;
+  x = (x * 0x00010001) & 0xff0000ff;
+  x = (x * 0x00000101) & 0x0f00f00f;
+  x = (x * 0x00000011) & 0xc30c30c3;
+  x = (x * 0x00000005) & 0x49249249;
+  return x >>> 0;
+}
+
+function gpuBvhMorton3D(x: number, y: number, z: number): number {
+  const nx = Math.max(0, Math.min(1023, Math.floor(x * 1023.0)));
+  const ny = Math.max(0, Math.min(1023, Math.floor(y * 1023.0)));
+  const nz = Math.max(0, Math.min(1023, Math.floor(z * 1023.0)));
+  return ((gpuBvhExpandBits10(nx) << 2) | (gpuBvhExpandBits10(ny) << 1) | gpuBvhExpandBits10(nz)) >>> 0;
+}
+
+function gpuBvhFindMortonSplit(sortedCodes: Uint32Array, first: number, n: number, bit: number): number {
+  const midFallback = first + (n >> 1);
+  if (bit < 0) return midFallback;
+  const cFirst = sortedCodes[first]!;
+  const cLast = sortedCodes[first + n - 1]!;
+  if (cFirst === cLast) return midFallback;
+  let b = bit;
+  while (b >= 0 && ((cFirst & (1 << b)) === (cLast & (1 << b)))) b--;
+  if (b < 0) return midFallback;
+  const mask = 1 << b;
+  let lo = first;
+  let hi = first + n - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((sortedCodes[mid]! & mask) === 0) lo = mid;
+    else hi = mid;
+  }
+  return (sortedCodes[lo]! & mask) === 0 ? lo + 1 : midFallback;
+}
+
+function gpuBvhBuildLBVHSort(centroids: Float32Array, count: number): { sortedCodes: Uint32Array; indices: Uint32Array } {
+  let cMinX = Infinity, cMinY = Infinity, cMinZ = Infinity;
+  let cMaxX = -Infinity, cMaxY = -Infinity, cMaxZ = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const bo = i * 3;
+    const cx = centroids[bo]!, cy = centroids[bo + 1]!, cz = centroids[bo + 2]!;
+    if (cx < cMinX) cMinX = cx; if (cx > cMaxX) cMaxX = cx;
+    if (cy < cMinY) cMinY = cy; if (cy > cMaxY) cMaxY = cy;
+    if (cz < cMinZ) cMinZ = cz; if (cz > cMaxZ) cMaxZ = cz;
+  }
+  const invX = cMaxX > cMinX ? 1 / (cMaxX - cMinX) : 0;
+  const invY = cMaxY > cMinY ? 1 / (cMaxY - cMinY) : 0;
+  const invZ = cMaxZ > cMinZ ? 1 / (cMaxZ - cMinZ) : 0;
+  const codes = new Uint32Array(count);
+  const order = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    const bo = i * 3;
+    codes[i] = gpuBvhMorton3D((centroids[bo]! - cMinX) * invX, (centroids[bo + 1]! - cMinY) * invY, (centroids[bo + 2]! - cMinZ) * invZ);
+    order[i] = i;
+  }
+  order.sort((a, b) => (codes[a]! !== codes[b]! ? codes[a]! - codes[b]! : a - b));
+  const sortedCodes = new Uint32Array(count);
+  const indices = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    indices[i] = order[i]!;
+    sortedCodes[i] = codes[order[i]!]!;
+  }
+  return { sortedCodes, indices };
+}
+
+function gpuBvhRangeBounds(
+  boxMin: Float32Array,
+  boxMax: Float32Array,
+  indices: Uint32Array,
+  first: number,
+  n: number
+): { min: [number, number, number]; max: [number, number, number] } {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let k = first; k < first + n; k++) {
+    const bo = indices[k]! * 3;
+    if (boxMin[bo]! < minX) minX = boxMin[bo]!;
+    if (boxMin[bo + 1]! < minY) minY = boxMin[bo + 1]!;
+    if (boxMin[bo + 2]! < minZ) minZ = boxMin[bo + 2]!;
+    if (boxMax[bo]! > maxX) maxX = boxMax[bo]!;
+    if (boxMax[bo + 1]! > maxY) maxY = boxMax[bo + 1]!;
+    if (boxMax[bo + 2]! > maxZ) maxZ = boxMax[bo + 2]!;
+  }
+  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+}
+
+function gpuBvhBuildLBVHFromAABBList(
+  boxMin: Float32Array,
+  boxMax: Float32Array,
+  centroids: Float32Array,
+  count: number,
+  maxLeafSize: number
+): { nodes: Float32Array; indices: Uint32Array; nodeCount: number; worldMin: [number, number, number]; worldMax: [number, number, number] } {
+  if (count <= 0) {
+    return { nodes: new Float32Array(0), indices: new Uint32Array(0), nodeCount: 0, worldMin: [0, 0, 0], worldMax: [0, 0, 0] };
+  }
+  const { sortedCodes, indices } = gpuBvhBuildLBVHSort(centroids, count);
+  const maxLeaf = Math.max(1, maxLeafSize | 0);
+  const rawNodes: { min: [number, number, number]; max: [number, number, number]; meta0: number; meta1: number }[] = [];
+
+  const emitNode = (first: number, n: number, bit: number): number => {
+    const self = rawNodes.length;
+    rawNodes.push({ min: [0, 0, 0], max: [0, 0, 0], meta0: 0, meta1: 0 });
+    const bounds = gpuBvhRangeBounds(boxMin, boxMax, indices, first, n);
+    if (n <= maxLeaf) {
+      rawNodes[self] = { min: bounds.min, max: bounds.max, meta0: first, meta1: n };
+      return rawNodes.length;
+    }
+    let split = gpuBvhFindMortonSplit(sortedCodes, first, n, bit);
+    if (split <= first || split >= first + n) split = first + (n >> 1);
+    emitNode(first, split - first, bit - 1);
+    const subtreeEnd = emitNode(split, first + n - split, bit - 1);
+    rawNodes[self] = { min: bounds.min, max: bounds.max, meta0: subtreeEnd, meta1: 0 };
+    return subtreeEnd;
+  };
+  emitNode(0, count, 29);
+
+  const nodes = new Float32Array(rawNodes.length * 8);
+  const nodeU32 = new Uint32Array(nodes.buffer);
+  for (let i = 0; i < rawNodes.length; i++) {
+    const rn = rawNodes[i]!;
+    const wo = i * 8;
+    nodes[wo + 0] = rn.min[0]; nodes[wo + 1] = rn.min[1]; nodes[wo + 2] = rn.min[2]; nodeU32[wo + 3] = rn.meta0 >>> 0;
+    nodes[wo + 4] = rn.max[0]; nodes[wo + 5] = rn.max[1]; nodes[wo + 6] = rn.max[2]; nodeU32[wo + 7] = rn.meta1 >>> 0;
+  }
+  const root = rawNodes[0]!;
+  return { nodes, indices, nodeCount: rawNodes.length, worldMin: root.min, worldMax: root.max };
+}
+
+function gpuBvhBuildLBVH(
+  inputs: GPUBVHTriangleBuildInput[],
+  materials?: GPUBVHMaterialInput[],
+  opts?: { maxLeafSize?: number }
+): GPUBVHPackData {
+  const api = (window as any).__gosx_scene3d_bvh_wgpu_api;
+  const emptyPack: GPUBVHPackData = api.buildFromTriangles([], materials);
+  const n = inputs.length;
+  if (n === 0) {
+    return { ...emptyPack, flags: GPU_BVH_FLAG_LBVH | GPU_BVH_FLAG_STACKLESS };
+  }
+  const triangles = new Float32Array(n * 12);
+  const triU32 = new Uint32Array(triangles.buffer);
+  const shading = new Float32Array(n * 16);
+  const boxMin = new Float32Array(n * 3);
+  const boxMax = new Float32Array(n * 3);
+  const centroids = new Float32Array(n * 3);
+  const matCap = Math.max(0, emptyPack.materialCount - 1);
+
+  const triWriteDst = { triangles, triU32, shading, boxMin, boxMax, centroids };
+  for (let i = 0; i < n; i++) {
+    gpuBvhWriteTriangleItem(inputs[i]!, i, matCap, triWriteDst);
+  }
+  const lbvh = gpuBvhBuildLBVHFromAABBList(boxMin, boxMax, centroids, n, (opts && opts.maxLeafSize) || 4);
+  const pack: GPUBVHPackData = {
+    flags: GPU_BVH_FLAG_LBVH | GPU_BVH_FLAG_STACKLESS,
+    nodeCount: lbvh.nodeCount,
+    triIndexCount: n,
+    triCount: n,
+    materialCount: emptyPack.materialCount,
+    worldMin: lbvh.worldMin,
+    worldMax: lbvh.worldMax,
+    digestHex: "",
+    nodes: lbvh.nodes,
+    triIndices: lbvh.indices,
+    triangles,
+    shading,
+    materials: emptyPack.materials,
+  };
+  const encoded: Uint8Array = api.encodePack(pack);
+  const dv = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  const digest = BigInt(dv.getUint32(32, true)) | (BigInt(dv.getUint32(36, true)) << 32n);
+  pack.digestHex = digest.toString(16).padStart(16, "0");
+  return pack;
+}
+
+function gpuBvhWriteTriangleItem(
+  tri: GPUBVHTriangleBuildInput,
+  i: number,
+  matCap: number,
+  dst: { triangles: Float32Array; triU32: Uint32Array; shading: Float32Array; boxMin: Float32Array; boxMax: Float32Array; centroids: Float32Array }
+): void {
+  const { triangles, triU32, shading, boxMin, boxMax, centroids } = dst;
+  const v0 = tri.v0, v1 = tri.v1, v2 = tri.v2;
+  const e1x = v1[0]! - v0[0]!, e1y = v1[1]! - v0[1]!, e1z = v1[2]! - v0[2]!;
+  const e2x = v2[0]! - v0[0]!, e2y = v2[1]! - v0[1]!, e2z = v2[2]! - v0[2]!;
+  const nx = e1y * e2z - e1z * e2y;
+  const ny = e1z * e2x - e1x * e2z;
+  const nz = e1x * e2y - e1y * e2x;
+  const len = Math.hypot(nx, ny, nz);
+  const gN: [number, number, number] = len > 0 ? [nx / len, ny / len, nz / len] : [0, 1, 0];
+
+  const to = i * 12;
+  triangles[to + 0] = v0[0]!; triangles[to + 1] = v0[1]!; triangles[to + 2] = v0[2]!;
+  triU32[to + 3] = Math.min(tri.materialIndex || 0, matCap) >>> 0;
+  triangles[to + 4] = e1x; triangles[to + 5] = e1y; triangles[to + 6] = e1z;
+  triU32[to + 7] = (tri.objectIndex || 0) >>> 0;
+  triangles[to + 8] = e2x; triangles[to + 9] = e2y; triangles[to + 10] = e2z;
+  triU32[to + 11] = (tri.flags || 0) >>> 0;
+
+  const n0 = tri.n0 || gN, n1 = tri.n1 || gN, n2 = tri.n2 || gN;
+  const uv0 = tri.uv0 || [0, 0], uv1 = tri.uv1 || [0, 0], uv2 = tri.uv2 || [0, 0];
+  const so = i * 16;
+  shading[so + 0] = n0[0]!; shading[so + 1] = n0[1]!; shading[so + 2] = n0[2]!; shading[so + 3] = uv0[0]!;
+  shading[so + 4] = n1[0]!; shading[so + 5] = n1[1]!; shading[so + 6] = n1[2]!; shading[so + 7] = uv0[1]!;
+  shading[so + 8] = n2[0]!; shading[so + 9] = n2[1]!; shading[so + 10] = n2[2]!; shading[so + 11] = uv1[0]!;
+  shading[so + 12] = uv1[1]!; shading[so + 13] = uv2[0]!; shading[so + 14] = uv2[1]!; shading[so + 15] = len * 0.5;
+
+  const minX = Math.min(v0[0]!, v1[0]!, v2[0]!), maxX = Math.max(v0[0]!, v1[0]!, v2[0]!);
+  const minY = Math.min(v0[1]!, v1[1]!, v2[1]!), maxY = Math.max(v0[1]!, v1[1]!, v2[1]!);
+  const minZ = Math.min(v0[2]!, v1[2]!, v2[2]!), maxZ = Math.max(v0[2]!, v1[2]!, v2[2]!);
+  const bo = i * 3;
+  boxMin[bo] = minX; boxMin[bo + 1] = minY; boxMin[bo + 2] = minZ;
+  boxMax[bo] = maxX; boxMax[bo + 1] = maxY; boxMax[bo + 2] = maxZ;
+  centroids[bo] = (minX + maxX) * 0.5; centroids[bo + 1] = (minY + maxY) * 0.5; centroids[bo + 2] = (minZ + maxZ) * 0.5;
+}
+
+function gpuBvhIdentityMat4(): Float32Array {
+  return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+}
+
+function gpuBvhInvertMat4(m: ArrayLike<number>): Float32Array {
+  const out = new Float32Array(16);
+  const a00 = m[0] || 0, a01 = m[1] || 0, a02 = m[2] || 0, a03 = m[3] || 0;
+  const a10 = m[4] || 0, a11 = m[5] || 0, a12 = m[6] || 0, a13 = m[7] || 0;
+  const a20 = m[8] || 0, a21 = m[9] || 0, a22 = m[10] || 0, a23 = m[11] || 0;
+  const a30 = m[12] || 0, a31 = m[13] || 0, a32 = m[14] || 0, a33 = m[15] || 0;
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-12) return gpuBvhIdentityMat4();
+  det = 1.0 / det;
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det; out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det; out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det; out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det; out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det; out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det; out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det; out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det; out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+function gpuBvhTransformPoint(m: ArrayLike<number>, x: number, y: number, z: number): [number, number, number] {
+  return [
+    (m[0] || 0) * x + (m[4] || 0) * y + (m[8] || 0) * z + (m[12] || 0),
+    (m[1] || 0) * x + (m[5] || 0) * y + (m[9] || 0) * z + (m[13] || 0),
+    (m[2] || 0) * x + (m[6] || 0) * y + (m[10] || 0) * z + (m[14] || 0),
+  ];
+}
+
+function gpuBvhTransformNormal(m: ArrayLike<number>, nx: number, ny: number, nz: number): [number, number, number] {
+  const x = (m[0] || 0) * nx + (m[4] || 0) * ny + (m[8] || 0) * nz;
+  const y = (m[1] || 0) * nx + (m[5] || 0) * ny + (m[9] || 0) * nz;
+  const z = (m[2] || 0) * nx + (m[6] || 0) * ny + (m[10] || 0) * nz;
+  const len = Math.hypot(x, y, z) || 1;
+  return [x / len, y / len, z / len];
+}
+
+function gpuBvhTransformAABB(
+  m: ArrayLike<number>,
+  bmin: [number, number, number],
+  bmax: [number, number, number]
+): { min: [number, number, number]; max: [number, number, number] } {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    const tp = gpuBvhTransformPoint(m, (i & 1) ? bmax[0] : bmin[0], (i & 2) ? bmax[1] : bmin[1], (i & 4) ? bmax[2] : bmin[2]);
+    if (tp[0] < minX) minX = tp[0]; if (tp[0] > maxX) maxX = tp[0];
+    if (tp[1] < minY) minY = tp[1]; if (tp[1] > maxY) maxY = tp[1];
+    if (tp[2] < minZ) minZ = tp[2]; if (tp[2] > maxZ) maxZ = tp[2];
+  }
+  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+}
+
+function gpuBvhNormalizeColor(c: any, def: [number, number, number]): [number, number, number] {
+  if (Array.isArray(c) || ArrayBuffer.isView(c)) {
+    const a = c as ArrayLike<number>;
+    return [Number(a[0] ?? def[0]), Number(a[1] ?? def[1]), Number(a[2] ?? def[2])];
+  }
+  if (typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)) {
+    const n = parseInt(c.slice(1), 16);
+    return [Math.pow(((n >> 16) & 255) / 255, 2.2), Math.pow(((n >> 8) & 255) / 255, 2.2), Math.pow((n & 255) / 255, 2.2)];
+  }
+  return def;
+}
+
+function gpuBvhNormalizeMaterial(m: any): GPUBVHMaterialInput {
+  if (!m || typeof m !== "object") return {};
+  return {
+    baseColor: gpuBvhNormalizeColor(m.baseColor || m.color || m.albedo, [0.8, 0.8, 0.8]),
+    opacity: m.opacity != null ? Number(m.opacity) : 1.0,
+    roughness: m.roughness != null ? Number(m.roughness) : 0.5,
+    metalness: m.metalness != null ? Number(m.metalness) : (m.metallic != null ? Number(m.metallic) : 0.0),
+    ior: m.ior != null ? Number(m.ior) : 1.5,
+    transmission: m.transmission != null ? Number(m.transmission) : 0.0,
+    emissiveColor: gpuBvhNormalizeColor(m.emissiveColor, [1, 1, 1]),
+    emissive: m.emissive != null ? Number(m.emissive) : (m.emissiveIntensity != null ? Number(m.emissiveIntensity) : 0.0),
+  };
+}
+
+function gpuBvhMeshToTriangles(mesh: GPUBVHMeshInput, defaultMatIdx = 0): GPUBVHTriangleBuildInput[] {
+  if (Array.isArray(mesh.triangles)) {
+    return mesh.triangles.map((t) => ({ ...t, materialIndex: t.materialIndex ?? mesh.materialIndex ?? defaultMatIdx }));
+  }
+  const pos = mesh.positions;
+  if (!pos || pos.length < 9) return [];
+  const nrm = mesh.normals, uvs = mesh.uvs, idx = mesh.indices;
+  const matIdx = mesh.materialIndex ?? defaultMatIdx;
+  const triCount = idx && idx.length >= 3 ? Math.floor(idx.length / 3) : Math.floor(pos.length / 9);
+  const out: GPUBVHTriangleBuildInput[] = [];
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx ? Number(idx[t * 3 + 0]!) : t * 3 + 0;
+    const i1 = idx ? Number(idx[t * 3 + 1]!) : t * 3 + 1;
+    const i2 = idx ? Number(idx[t * 3 + 2]!) : t * 3 + 2;
+    const tri: GPUBVHTriangleBuildInput = {
+      v0: [Number(pos[i0 * 3] || 0), Number(pos[i0 * 3 + 1] || 0), Number(pos[i0 * 3 + 2] || 0)],
+      v1: [Number(pos[i1 * 3] || 0), Number(pos[i1 * 3 + 1] || 0), Number(pos[i1 * 3 + 2] || 0)],
+      v2: [Number(pos[i2 * 3] || 0), Number(pos[i2 * 3 + 1] || 0), Number(pos[i2 * 3 + 2] || 0)],
+      materialIndex: matIdx,
+      objectIndex: 0,
+    };
+    const maxI = Math.max(i0, i1, i2);
+    if (nrm && nrm.length >= (maxI + 1) * 3) {
+      tri.n0 = [Number(nrm[i0 * 3] || 0), Number(nrm[i0 * 3 + 1] || 1), Number(nrm[i0 * 3 + 2] || 0)];
+      tri.n1 = [Number(nrm[i1 * 3] || 0), Number(nrm[i1 * 3 + 1] || 1), Number(nrm[i1 * 3 + 2] || 0)];
+      tri.n2 = [Number(nrm[i2 * 3] || 0), Number(nrm[i2 * 3 + 1] || 1), Number(nrm[i2 * 3 + 2] || 0)];
+    }
+    if (uvs && uvs.length >= (maxI + 1) * 2) {
+      tri.uv0 = [Number(uvs[i0 * 2] || 0), Number(uvs[i0 * 2 + 1] || 0)];
+      tri.uv1 = [Number(uvs[i1 * 2] || 0), Number(uvs[i1 * 2 + 1] || 0)];
+      tri.uv2 = [Number(uvs[i2 * 2] || 0), Number(uvs[i2 * 2 + 1] || 0)];
+    }
+    out.push(tri);
+  }
+  return out;
+}
+
+function gpuBvhHashMesh(mesh: GPUBVHMeshInput, tris: GPUBVHTriangleBuildInput[]): string {
+  if (mesh.geometryHash != null || mesh.version != null) {
+    return `${mesh.id || mesh.key || "mesh"}:${mesh.geometryHash ?? ""}:${mesh.version ?? ""}:${tris.length}`;
+  }
+  const buf = new Float32Array(tris.length * 9 + 1);
+  buf[0] = tris.length;
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i]!, o = 1 + i * 9;
+    buf[o + 0] = t.v0[0]!; buf[o + 1] = t.v0[1]!; buf[o + 2] = t.v0[2]!;
+    buf[o + 3] = t.v1[0]!; buf[o + 4] = t.v1[1]!; buf[o + 5] = t.v1[2]!;
+    buf[o + 6] = t.v2[0]!; buf[o + 7] = t.v2[1]!; buf[o + 8] = t.v2[2]!;
+  }
+  return gpuBvhFnv1a64Hex(new Uint8Array(buf.buffer));
+}
+
+function gpuBvhBuildBLAS(meshInput: GPUBVHMeshInput, materials?: GPUBVHMaterialInput[], opts?: { fastLBVH?: boolean }): GPUBVHBLASRecord {
+  const api = (window as any).__gosx_scene3d_bvh_wgpu_api;
+  const triangles = gpuBvhMeshToTriangles(meshInput);
+  const hash = gpuBvhHashMesh(meshInput, triangles);
+  const pack = opts && opts.fastLBVH ? gpuBvhBuildLBVH(triangles, materials) : api.buildFromTriangles(triangles, materials);
+  return { id: String(meshInput.id || meshInput.key || hash), hash, triangles, pack };
+}
+
+function gpuBvhBuildTLAS(
+  instances: Array<{ id: string; objectIndex: number; materialIndex: number; blas: { hash: string; pack: GPUBVHPackData }; modelMatrix: ArrayLike<number> }>
+): { nodeCount: number; instanceCount: number; nodes: Float32Array; instancesData: Float32Array; worldMin: [number, number, number]; worldMax: [number, number, number] } {
+  const count = instances.length;
+  if (count === 0) {
+    return { nodeCount: 0, instanceCount: 0, nodes: new Float32Array(0), instancesData: new Float32Array(0), worldMin: [0, 0, 0], worldMax: [0, 0, 0] };
+  }
+  const boxMin = new Float32Array(count * 3);
+  const boxMax = new Float32Array(count * 3);
+  const centroids = new Float32Array(count * 3);
+  const instancesData = new Float32Array(count * 36);
+  const instU32 = new Uint32Array(instancesData.buffer);
+
+  for (let i = 0; i < count; i++) {
+    const inst = instances[i]!;
+    const mm = inst.modelMatrix && inst.modelMatrix.length >= 16 ? inst.modelMatrix : gpuBvhIdentityMat4();
+    const inv = gpuBvhInvertMat4(mm);
+    const aabb = gpuBvhTransformAABB(mm, inst.blas.pack.worldMin, inst.blas.pack.worldMax);
+    const bo = i * 3, io = i * 36;
+    boxMin[bo] = aabb.min[0]; boxMin[bo + 1] = aabb.min[1]; boxMin[bo + 2] = aabb.min[2];
+    boxMax[bo] = aabb.max[0]; boxMax[bo + 1] = aabb.max[1]; boxMax[bo + 2] = aabb.max[2];
+    centroids[bo] = (aabb.min[0] + aabb.max[0]) * 0.5;
+    centroids[bo + 1] = (aabb.min[1] + aabb.max[1]) * 0.5;
+    centroids[bo + 2] = (aabb.min[2] + aabb.max[2]) * 0.5;
+    for (let k = 0; k < 16; k++) {
+      instancesData[io + k] = Number(mm[k] ?? (k % 5 === 0 ? 1 : 0));
+      instancesData[io + 16 + k] = inv[k]!;
+    }
+    instU32[io + 32] = 0; instU32[io + 33] = 0;
+    instU32[io + 34] = inst.materialIndex >>> 0; instU32[io + 35] = inst.objectIndex >>> 0;
+  }
+  const tlas = gpuBvhBuildLBVHFromAABBList(boxMin, boxMax, centroids, count, 1);
+  return { nodeCount: tlas.nodeCount, instanceCount: count, nodes: tlas.nodes, instancesData, worldMin: tlas.worldMin, worldMax: tlas.worldMax };
+}
+
+function gpuBvhResolveInlineMat(materials: GPUBVHMaterialInput[], mat: any, fallbackIdx: number): number {
+  if (typeof mat === "number") return Math.max(0, mat | 0);
+  if (mat && typeof mat === "object") {
+    const idx = materials.length;
+    materials.push(gpuBvhNormalizeMaterial(mat));
+    return idx;
+  }
+  return fallbackIdx;
+}
+
+function gpuBvhExtractMeshesAndInstances(
+  sceneInput: GPUBVHSceneInput,
+  meshes: Map<string, GPUBVHMeshInput>,
+  instances: GPUBVHInstanceInput[],
+  materials: GPUBVHMaterialInput[]
+): void {
+  if (Array.isArray(sceneInput.meshes)) {
+    for (let i = 0; i < sceneInput.meshes.length; i++) {
+      const m = sceneInput.meshes[i]!;
+      const id = String(m.id || m.key || `mesh-${i}`);
+      meshes.set(id, { ...m, id });
+    }
+  } else if (sceneInput.meshes) {
+    for (const [k, m] of Object.entries(sceneInput.meshes)) meshes.set(k, { ...m, id: String(m.id || k) });
+  }
+  if (!Array.isArray(sceneInput.instances)) return;
+  for (let i = 0; i < sceneInput.instances.length; i++) {
+    const inst = sceneInput.instances[i]!;
+    if (inst.visible === false) continue;
+    let meshId = inst.meshId ? String(inst.meshId) : "";
+    if (!meshId && inst.mesh) {
+      meshId = String(inst.mesh.id || inst.mesh.key || `inst-mesh-${i}`);
+      if (!meshes.has(meshId)) meshes.set(meshId, { ...inst.mesh, id: meshId });
+    }
+    if (!meshId) continue;
+    instances.push({
+      ...inst,
+      id: String(inst.id || `inst-${i}`),
+      meshId,
+      objectIndex: inst.objectIndex ?? i,
+      materialIndex: gpuBvhResolveInlineMat(materials, inst.material, inst.materialIndex ?? 0),
+      modelMatrix: inst.modelMatrix || inst.matrix || inst.transform || gpuBvhIdentityMat4(),
+    });
+  }
+}
+
+function gpuBvhExtractMeshObjects(
+  sceneInput: GPUBVHSceneInput,
+  meshes: Map<string, GPUBVHMeshInput>,
+  instances: GPUBVHInstanceInput[],
+  materials: GPUBVHMaterialInput[]
+): void {
+  if (!Array.isArray(sceneInput.meshObjects)) return;
+  for (let i = 0; i < sceneInput.meshObjects.length; i++) {
+    const obj = sceneInput.meshObjects[i];
+    if (!obj || obj.visible === false) continue;
+    const meshId = String(obj.meshId || obj.geometryId || obj.id || `meshObj-${i}`);
+    if (!meshes.has(meshId)) {
+      meshes.set(meshId, {
+        id: meshId,
+        geometryHash: obj.geometryHash ?? obj.meshHash ?? obj.version,
+        positions: obj.positions || obj.vertices,
+        normals: obj.normals,
+        uvs: obj.uvs,
+        indices: obj.indices,
+        triangles: obj.triangles,
+        materialIndex: typeof obj.materialIndex === "number" ? obj.materialIndex : 0,
+      });
+    }
+    const baseMat = typeof obj.materialIndex === "number" ? obj.materialIndex : 0;
+    instances.push({
+      id: String(obj.id || `meshObj-${i}`),
+      meshId,
+      objectIndex: obj.objectIndex ?? i,
+      materialIndex: gpuBvhResolveInlineMat(materials, obj.material, baseMat),
+      modelMatrix: obj.modelMatrix || obj.matrix || obj.transform || gpuBvhIdentityMat4(),
+      dirty: Boolean(obj.dirty),
+    });
+  }
+}
+
+function gpuBvhExtractInstancedBatches(
+  sceneInput: GPUBVHSceneInput,
+  meshes: Map<string, GPUBVHMeshInput>,
+  instances: GPUBVHInstanceInput[],
+  materials: GPUBVHMaterialInput[]
+): void {
+  if (!Array.isArray(sceneInput.instancedMeshes)) return;
+  for (let b = 0; b < sceneInput.instancedMeshes.length; b++) {
+    const batch = sceneInput.instancedMeshes[b];
+    if (!batch || batch.visible === false) continue;
+    const meshId = String(batch.meshId || batch.geometryId || batch.id || `batch-mesh-${b}`);
+    if (!meshes.has(meshId)) {
+      meshes.set(meshId, {
+        id: meshId, geometryHash: batch.geometryHash ?? batch.version,
+        positions: batch.positions || batch.vertices, normals: batch.normals, uvs: batch.uvs,
+        indices: batch.indices, triangles: batch.triangles,
+        materialIndex: typeof batch.materialIndex === "number" ? batch.materialIndex : 0,
+      });
+    }
+    const batchMat = gpuBvhResolveInlineMat(materials, batch.material, typeof batch.materialIndex === "number" ? batch.materialIndex : 0);
+    gpuBvhPushBatchMatrices(batch, meshId, batchMat, instances);
+  }
+}
+
+function gpuBvhPushBatchMatrices(batch: any, meshId: string, batchMat: number, instances: GPUBVHInstanceInput[]): void {
+  const mats = batch.matrices || batch.transforms || batch.instances || [];
+  if (Array.isArray(mats)) {
+    for (let j = 0; j < mats.length; j++) {
+      const entry = mats[j];
+      const mm = Array.isArray(entry) || ArrayBuffer.isView(entry) ? entry : (entry && (entry.modelMatrix || entry.matrix || entry.transform));
+      if (!mm) continue;
+      instances.push({
+        id: `${meshId}#${j}`, meshId,
+        objectIndex: batch.baseObjectIndex != null ? (batch.baseObjectIndex + j) : instances.length,
+        materialIndex: entry && typeof entry.materialIndex === "number" ? entry.materialIndex : batchMat,
+        modelMatrix: mm,
+      });
+    }
+  } else if (ArrayBuffer.isView(mats) && (mats as Float32Array).length >= 16) {
+    const f = mats as Float32Array;
+    const nInst = Math.floor(f.length / 16);
+    for (let j = 0; j < nInst; j++) {
+      instances.push({ id: `${meshId}#${j}`, meshId, objectIndex: instances.length, materialIndex: batchMat, modelMatrix: f.subarray(j * 16, j * 16 + 16) });
+    }
+  }
+}
+
+function gpuBvhExtractSceneGeometry(sceneInput: GPUBVHSceneInput): {
+  meshes: Map<string, GPUBVHMeshInput>;
+  instances: GPUBVHInstanceInput[];
+  materials: GPUBVHMaterialInput[];
+} {
+  const meshes = new Map<string, GPUBVHMeshInput>();
+  const instances: GPUBVHInstanceInput[] = [];
+  const materials: GPUBVHMaterialInput[] = Array.isArray(sceneInput.materials) ? sceneInput.materials.map(gpuBvhNormalizeMaterial) : [];
+  gpuBvhExtractMeshesAndInstances(sceneInput, meshes, instances, materials);
+  gpuBvhExtractMeshObjects(sceneInput, meshes, instances, materials);
+  gpuBvhExtractInstancedBatches(sceneInput, meshes, instances, materials);
+  if (Array.isArray(sceneInput.triangles) && sceneInput.triangles.length > 0) {
+    const rawId = "__raw_scene_triangles__";
+    meshes.set(rawId, { id: rawId, triangles: sceneInput.triangles });
+    instances.push({ id: rawId, meshId: rawId, objectIndex: 0, materialIndex: 0, modelMatrix: gpuBvhIdentityMat4() });
+  }
+  return { meshes, instances, materials };
+}
+
+function gpuBvhBuildWorldTriangles(
+  resolvedInstances: Array<{ id: string; objectIndex: number; materialIndex: number; blas: GPUBVHBLASRecord; modelMatrix: ArrayLike<number> }>
+): GPUBVHTriangleBuildInput[] {
+  const worldTriangles: GPUBVHTriangleBuildInput[] = [];
+  for (let i = 0; i < resolvedInstances.length; i++) {
+    const inst = resolvedInstances[i]!, mm = inst.modelMatrix, srcTris = inst.blas.triangles;
+    for (let k = 0; k < srcTris.length; k++) {
+      const t = srcTris[k]!;
+      const wt: GPUBVHTriangleBuildInput = {
+        v0: gpuBvhTransformPoint(mm, t.v0[0]!, t.v0[1]!, t.v0[2]!),
+        v1: gpuBvhTransformPoint(mm, t.v1[0]!, t.v1[1]!, t.v1[2]!),
+        v2: gpuBvhTransformPoint(mm, t.v2[0]!, t.v2[1]!, t.v2[2]!),
+        uv0: t.uv0, uv1: t.uv1, uv2: t.uv2,
+        materialIndex: inst.materialIndex > 0 ? inst.materialIndex : (t.materialIndex ?? 0),
+        objectIndex: inst.objectIndex,
+        flags: t.flags,
+      };
+      if (t.n0) wt.n0 = gpuBvhTransformNormal(mm, t.n0[0]!, t.n0[1]!, t.n0[2]!);
+      if (t.n1) wt.n1 = gpuBvhTransformNormal(mm, t.n1[0]!, t.n1[1]!, t.n1[2]!);
+      if (t.n2) wt.n2 = gpuBvhTransformNormal(mm, t.n2[0]!, t.n2[1]!, t.n2[2]!);
+      worldTriangles.push(wt);
+    }
+  }
+  return worldTriangles;
+}
+
+function gpuBvhHashInstance(instId: string, blasHash: string, mm: ArrayLike<number>, matIdx: number, objIdx: number): string {
+  const f = new Float32Array(18);
+  for (let i = 0; i < 16; i++) f[i] = Number(mm[i] ?? (i % 5 === 0 ? 1 : 0));
+  f[16] = matIdx; f[17] = objIdx;
+  return `${instId}|${blasHash}|${gpuBvhFnv1a64Hex(new Uint8Array(f.buffer))}`;
+}
+
+function gpuBvhSyncBLAS(
+  extracted: { meshes: Map<string, GPUBVHMeshInput>; materials: GPUBVHMaterialInput[] },
+  blasCache: Map<string, GPUBVHBLASRecord>,
+  forceRebuild: boolean
+): { activeBlas: Map<string, GPUBVHBLASRecord>; blasRebuilt: number } {
+  let blasRebuilt = 0;
+  const activeBlas = new Map<string, GPUBVHBLASRecord>();
+  for (const [meshId, mesh] of extracted.meshes.entries()) {
+    const tris = gpuBvhMeshToTriangles(mesh);
+    const h = gpuBvhHashMesh(mesh, tris);
+    const cached = blasCache.get(meshId);
+    if (!cached || cached.hash !== h || forceRebuild) {
+      const built = { id: meshId, hash: h, triangles: tris, pack: gpuBvhBuildLBVH(tris, extracted.materials) };
+      blasCache.set(meshId, built);
+      activeBlas.set(meshId, built);
+      blasRebuilt++;
+    } else {
+      activeBlas.set(meshId, cached);
+    }
+  }
+  return { activeBlas, blasRebuilt };
+}
+
+function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHSceneSync {
+  if (!device) throw new Error("gpu-bvh-wgpu: WebGPU device is required for createSceneSync");
+  const api = (window as any).__gosx_scene3d_bvh_wgpu_api;
+  const prefix = (opts && opts.labelPrefix) || "gosx-bvh-sync-";
+  const storageUsage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | ((opts && opts.extraUsage) || 0);
+  const blasCache = new Map<string, GPUBVHBLASRecord>();
+  const prevInstanceHashes = new Map<string, string>();
+  const st = { prevGeometryHash: "", prevMatHash: "", incrementalSkips: 0, totalSyncs: 0, lastBlasRebuilt: 0, lastTlasRebuilt: 0, lastDirtyInstances: 0, lastTlasNodeCount: 0, lastInstanceCount: 0, disposed: false };
+  const handle: GPUBVHResourceHandle = api.upload(device, api.buildFromTriangles([]), { labelPrefix: prefix, extraUsage: opts?.extraUsage });
+  let tlasNodeBuffer = device.createBuffer({ label: prefix + "tlas-nodes", size: 32, usage: storageUsage });
+  let tlasInstBuffer = device.createBuffer({ label: prefix + "tlas-instances", size: 144, usage: storageUsage });
+
+  const cleanResult = (updated: boolean, dirty: boolean, dirtyInstances: number, blasRebuilt: number, tlasRebuilt: number, instCount: number, triCount: number): GPUBVHSceneSyncResult => ({
+    updated, dirty, dirtyInstances, blasRebuilt, tlasRebuilt, incrementalSkips: st.incrementalSkips,
+    geometryHash: st.prevGeometryHash, instanceCount: instCount, triCount, blasCount: blasCache.size, tlasNodeCount: st.lastTlasNodeCount, handle,
+  });
+
+  const sync = (sceneInput: GPUBVHSceneInput): GPUBVHSceneSyncResult => {
+    if (st.disposed) return cleanResult(false, false, 0, 0, 0, st.lastInstanceCount, handle.getPack().triCount);
+    st.totalSyncs++;
+    const extracted = gpuBvhExtractSceneGeometry(sceneInput || {});
+    const matHash = api.buildFromTriangles([], extracted.materials).digestHex as string;
+    const matDirty = matHash !== st.prevMatHash;
+    const { activeBlas, blasRebuilt } = gpuBvhSyncBLAS(extracted, blasCache, Boolean(sceneInput?.forceRebuild));
+
+    const nextInstanceHashes = new Map<string, string>();
+    const resolved: Array<{ id: string; objectIndex: number; materialIndex: number; blas: GPUBVHBLASRecord; modelMatrix: ArrayLike<number> }> = [];
+    let dirtyInstances = 0;
+    for (let i = 0; i < extracted.instances.length; i++) {
+      const inst = extracted.instances[i]!, blas = activeBlas.get(inst.meshId!);
+      if (!blas || blas.triangles.length === 0) continue;
+      const mm = inst.modelMatrix && inst.modelMatrix.length >= 16 ? inst.modelMatrix : gpuBvhIdentityMat4();
+      const instId = inst.id || `inst-${i}`, matIdx = inst.materialIndex ?? 0, objIdx = inst.objectIndex ?? i;
+      const ih = gpuBvhHashInstance(instId, blas.hash, mm, matIdx, objIdx);
+      nextInstanceHashes.set(instId, ih);
+      if (inst.dirty || prevInstanceHashes.get(instId) !== ih) dirtyInstances++;
+      resolved.push({ id: instId, objectIndex: objIdx, materialIndex: matIdx, blas, modelMatrix: mm });
+    }
+    dirtyInstances += Math.abs(prevInstanceHashes.size - nextInstanceHashes.size);
+    const dirty = Boolean(sceneInput?.forceRebuild) || blasRebuilt > 0 || dirtyInstances > 0 || matDirty || st.totalSyncs === 1;
+    if (!dirty) {
+      st.incrementalSkips++; st.lastBlasRebuilt = 0; st.lastTlasRebuilt = 0; st.lastDirtyInstances = 0;
+      return cleanResult(false, false, 0, 0, 0, resolved.length, handle.getPack().triCount);
+    }
+
+    const tlas = gpuBvhBuildTLAS(resolved);
+    if (tlas.nodes.byteLength > tlasNodeBuffer.size) { tlasNodeBuffer.destroy?.(); tlasNodeBuffer = device.createBuffer({ label: prefix + "tlas-nodes", size: gpuBvhAlign16(tlas.nodes.byteLength), usage: storageUsage }); }
+    if (tlas.instancesData.byteLength > tlasInstBuffer.size) { tlasInstBuffer.destroy?.(); tlasInstBuffer = device.createBuffer({ label: prefix + "tlas-instances", size: gpuBvhAlign16(tlas.instancesData.byteLength), usage: storageUsage }); }
+    if (tlas.nodes.byteLength > 0) device.queue.writeBuffer(tlasNodeBuffer, 0, tlas.nodes);
+    if (tlas.instancesData.byteLength > 0) device.queue.writeBuffer(tlasInstBuffer, 0, tlas.instancesData);
+
+    const worldPack = gpuBvhBuildLBVH(gpuBvhBuildWorldTriangles(resolved), extracted.materials);
+    handle.update(worldPack);
+    prevInstanceHashes.clear();
+    for (const [k, v] of nextInstanceHashes.entries()) prevInstanceHashes.set(k, v);
+    st.prevMatHash = matHash; st.prevGeometryHash = worldPack.digestHex; st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 1;
+    st.lastDirtyInstances = dirtyInstances; st.lastTlasNodeCount = tlas.nodeCount; st.lastInstanceCount = resolved.length;
+    return cleanResult(true, true, dirtyInstances, blasRebuilt, 1, resolved.length, worldPack.triCount);
+  };
+
+  return {
+    sync,
+    getHandle: () => handle,
+    getTLASBuffers: () => ({ nodes: tlasNodeBuffer, instances: tlasInstBuffer, nodeCount: st.lastTlasNodeCount, instanceCount: st.lastInstanceCount }),
+    stats: () => ({ ...st, blasCount: blasCache.size, bvh: handle.stats() }),
+    dispose: () => { if (st.disposed) return; st.disposed = true; handle.dispose(); tlasNodeBuffer?.destroy?.(); tlasInstBuffer?.destroy?.(); blasCache.clear(); prevInstanceHashes.clear(); },
+    isDisposed: () => st.disposed,
+  };
+}
+
+Object.assign((window as any).__gosx_scene3d_bvh_wgpu_api, {
+  FLAG_SAH: GPU_BVH_FLAG_SAH,
+  FLAG_STACKLESS: GPU_BVH_FLAG_STACKLESS,
+  FLAG_LBVH: GPU_BVH_FLAG_LBVH,
+  WGSL_BVH_TLAS_TRAVERSAL,
+  morton3D: gpuBvhMorton3D,
+  buildLBVH: gpuBvhBuildLBVH,
+  buildBLAS: gpuBvhBuildBLAS,
+  buildTLAS: gpuBvhBuildTLAS,
+  extractSceneGeometry: gpuBvhExtractSceneGeometry,
+  createSceneSync: gpuBvhCreateSceneSync,
+});

@@ -1693,14 +1693,16 @@
     return matBG;
   }
 
-  function createFrameBindGroup(uniformState: any, gpuRes: any, device: any, shadowView0: any, shadowView1: any) {
+  function createFrameBindGroup(uniformState: any, gpuRes: any, device: any, shadowView0: any, shadowView1: any, shadowAtlas?: any) {
     var view0 = shadowView0 || gpuRes.dummyShadowArrayView;
-    var view1 = shadowView1 || gpuRes.dummyShadowArrayView;
     var ibl = uniformState.iblResources, probes = uniformState.localProbes;
     var iblIrradianceView = probes?.irradianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.irradiance, gpuRes.placeholderCubeArrayView);
     var iblRadianceView = probes?.radianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.radiance, gpuRes.placeholderCubeArrayView);
     var iblBRDFView = (ibl.active && ibl.brdfLUT?.view) || probes?.brdfView || gpuRes.placeholderView;
     var envMapView = uniformState.envMapResources.active && uniformState.envMapResources.record ? uniformState.envMapResources.record.view : gpuRes.placeholderView;
+    var atlasView = (uniformState && uniformState.shadowAtlasView) || (shadowAtlas && typeof shadowAtlas.atlasView === "function" ? shadowAtlas.atlasView() : null);
+    var view1 = atlasView || shadowView1 || gpuRes.dummyShadowArrayView;
+    var atlasUniforms = (uniformState && uniformState.shadowAtlasUniformBuffer) || (shadowAtlas && typeof shadowAtlas.uniformBuffer === "function" ? shadowAtlas.uniformBuffer() : null) || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer;
     var cache = uniformState._frameBindGroupCache;
     if (
       cache &&
@@ -1719,11 +1721,13 @@
       cache.iblBRDF === iblBRDFView &&
       cache.iblSampler === gpuRes.linearSampler &&
       cache.envMap === envMapView &&
-      cache.envMapSampler === gpuRes.envMapSampler && cache.transmission === uniformState.transmissionView
+      cache.envMapSampler === gpuRes.envMapSampler && cache.transmission === uniformState.transmissionView &&
+      cache.shadowAtlasView === atlasView &&
+      cache.shadowAtlasUniforms === atlasUniforms
     ) {
       return cache.bindGroup;
     }
-    var bindGroup = _createFrameBindGroupUncached(uniformState, gpuRes, device, [view0, view1, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView]);
+    var bindGroup = _createFrameBindGroupUncached(uniformState, gpuRes, device, [view0, view1, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms]);
     uniformState._frameBindGroupCache = {
       device: device,
       layout: gpuRes.frameBindGroupLayout,
@@ -1742,13 +1746,15 @@
       envMap: envMapView,
       envMapSampler: gpuRes.envMapSampler,
       transmission: uniformState.transmissionView,
+      shadowAtlasView: atlasView,
+      shadowAtlasUniforms: atlasUniforms,
       bindGroup: bindGroup,
     };
     return bindGroup;
   }
 
-  function _createFrameBindGroupUncached(uniformState: any, gpuRes: any, device: any, views: any[], reflectionFrame = false) { var shadowView0 = views[0], shadowView1 = views[1], iblIrradianceView = views[2], iblRadianceView = views[3], iblBRDFView = views[4], envMapView = views[5];
-    if (views.length === 2) { const current = uniformState._frameBindGroupCache; iblIrradianceView = current.iblIrradiance; iblRadianceView = current.iblRadiance; iblBRDFView = current.iblBRDF; envMapView = current.envMap; }
+  function _createFrameBindGroupUncached(uniformState: any, gpuRes: any, device: any, views: any[], reflectionFrame = false) { var shadowView0 = views[0], shadowView1 = views[1], iblIrradianceView = views[2], iblRadianceView = views[3], iblBRDFView = views[4], envMapView = views[5], atlasView = views[6], atlasUniforms = views[7];
+    if (views.length === 2) { const current = uniformState._frameBindGroupCache; iblIrradianceView = current.iblIrradiance; iblRadianceView = current.iblRadiance; iblBRDFView = current.iblBRDF; envMapView = current.envMap; atlasView = current.shadowAtlasView; atlasUniforms = current.shadowAtlasUniforms; }
     return device.createBindGroup({
       layout: gpuRes.frameBindGroupLayout,
       entries: [
@@ -1758,7 +1764,7 @@
         { binding: 3, resource: { buffer: gpuRes.envUniformBuffer } },
         { binding: 4, resource: shadowView0 || gpuRes.dummyShadowArrayView },
         { binding: 5, resource: gpuRes.comparisonSampler },
-        { binding: 6, resource: shadowView1 || gpuRes.dummyShadowArrayView },
+        { binding: 6, resource: atlasView || shadowView1 || gpuRes.dummyShadowArrayView },
         { binding: 7, resource: gpuRes.comparisonSampler },
         { binding: 8, resource: { buffer: gpuRes.shadowUniformBuffer } },
         { binding: 9, resource: iblIrradianceView || gpuRes.placeholderCubeArrayView },
@@ -1770,6 +1776,11 @@
         { binding: 15, resource: uniformState.transmissionView || gpuRes.placeholderView },
         { binding: 16, resource: uniformState.transmissionResources.sampler },
         { binding: 17, resource: { buffer: uniformState.transmissionResources.uniform } }, { binding: 18, resource: { buffer: gpuRes.lightGridState?.buffer || gpuRes.lightStorageBuffer } },
+        // Bindings 20/21 removed: shadow atlas texture/sampler reuse binding 6/7 (shadowMap1/shadowSampler1)
+        // so total fragment sampled textures stay <= 16 (7 in group 0 + 9 in group 1).
+        // ShadowAtlasUniforms occupies binding 19 as a read-only uniform buffer.
+        // Slot 1 CSM is capped to 1 when the atlas is active so binding 6 never competes.
+        { binding: 19, resource: { buffer: atlasUniforms || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer } },
       ],
     });
   }
@@ -1920,11 +1931,23 @@
   function pbrFragment(pipeState: any, device: any, detail: boolean) {
     if (detail) return pipeState.detailResources.fragment;
     if (pipeState.pbrShadowsActive) return pipeState.pbrFragmentModule;
-    if (!pipeState.pbrUnshadowedFragmentModule) pipeState.pbrUnshadowedFragmentModule = device.createShaderModule({ label: "pbr-frag-unshadowed", code: wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT) });
+    if (!pipeState.pbrUnshadowedFragmentModule) {
+      var unshadowed = wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT).split("\n").filter(function(line: string) {
+        return line.indexOf("= gosxSampleShadowAtlas(") < 0;
+      }).join("\n");
+      pipeState.pbrUnshadowedFragmentModule = device.createShaderModule({ label: "pbr-frag-unshadowed", code: unshadowed });
+    }
     return pipeState.pbrUnshadowedFragmentModule;
   }
 
-  function pbrKeyPrefix(pipeState: any, detail: boolean) { return (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|"); }
+  function pbrKeyPrefix(pipeState: any, detail: boolean) { return (pipeState.wboitActive ? "wboit|" : "") + (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|"); }
+
+  function wgpuActivePBRTarget(pipeState: any, doubleSided: boolean) {
+    if (pipeState.wboitActive && Array.isArray(pipeState.wboitTargets) && pipeState.wboitTargets.length === 2) {
+      return { wboit: true, targets: pipeState.wboitTargets, doubleSided: doubleSided };
+    }
+    return wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided);
+  }
 
   // Get or create a PBR pipeline for the given blend mode.
   // PBR variant: true for detail, a Selena surface variant, else false.
@@ -1936,9 +1959,14 @@
 
   function getPBRPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, frontFace: any, detail: any = false, uv1: any = "", doubleSided: boolean = false) {
     var reflected = frontFace === "cw", variant = detail === true ? pipeState.detailResources : detail || null, kind = sceneWebGPUPipelineKind(reflected, "pbr");
-    var key = pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var variantId = (detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : "");
+    var samples = pipeState.wboitActive ? 1 : pipeState.activeSampleCount;
+    var key = pipeState.wboitActive
+      ? pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey(variantId, blendMode, false, pipeState.targetFormat, "depth24plus", samples)
+      : pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null; var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount);
+    var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null;
+    var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, pipeState.wboitActive ? false : depthWrite, wgpuActivePBRTarget(pipeState, doubleSided), pipeState.wboitActive ? (reflected ? -1 : 1) : (reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount));
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -1946,17 +1974,22 @@
   // detail: true for the detail variant, a Selena surface variant object, or false.
   function getPBRInstancedPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false, doubleSided: boolean = false) {
     var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); });
-    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var effectiveSamples = pipeState.wboitActive ? 1 : pipeState.activeSampleCount;
+    var effectiveDepthWrite = pipeState.wboitActive ? false : depthWrite;
+    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, effectiveDepthWrite, pipeState.targetFormat, "depth24plus", effectiveSamples);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedVertexModule, parts.fragment, blendMode, effectiveDepthWrite, wgpuActivePBRTarget(pipeState, doubleSided), effectiveSamples);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
 
   function getPBRInstancedCullPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any = false, doubleSided: boolean = false) {
-    var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull"), key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
+    var parts = wgpuInstancedPipelineParts(detail, pipeState.pbrPipelineLayout, pipeState.detailResources, function(d: any) { return pbrFragment(pipeState, device, d); }, "pbr-instanced-cull");
+    var effectiveSamples = pipeState.wboitActive ? 1 : pipeState.activeSampleCount;
+    var effectiveDepthWrite = pipeState.wboitActive ? false : depthWrite;
+    var key = pbrKeyPrefix(pipeState, !!detail) + wgpuPipelineKey(parts.name + (doubleSided ? ":ds" : ""), blendMode, effectiveDepthWrite, pipeState.targetFormat, "depth24plus", effectiveSamples);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
-    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, depthWrite, wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided), pipeState.activeSampleCount);
+    var pipeline = wgpuCreatePBRInstancedCullPipeline(device, parts.layout, parts.vertex || pipeState.pbrInstancedCullVertexModule, parts.fragment, blendMode, effectiveDepthWrite, wgpuActivePBRTarget(pipeState, doubleSided), effectiveSamples);
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -2148,7 +2181,7 @@
 
       // Get geometry vertex count for the drawArgs reset.
       var geom = getInstancedGeometry(drawState, device, mesh);
-      var vertexCount = (geom && geom.vertexCount > 0) ? geom.vertexCount : 1;
+      var vertexCount = wgpuInstancedCullVertexCount(geom);
 
       sys.update(device, encoder, planes, vertexCount, records, instanceCount, {
         transformFingerprint: fingerprint,
@@ -2406,7 +2439,7 @@
       if (obj._crowdBatch === true || obj._crowdSkin) continue;
       var matIndex = sceneNumber(obj.materialIndex, 0);
       var mat = materials[matIndex] || null;
-      objectDepthWrite = sceneTransmissionDepthWrite(obj, mat, depthWrite);
+      objectDepthWrite = drawState.pipeState.wboitActive ? false : sceneTransmissionDepthWrite(obj, mat, depthWrite);
       var receiveShadow = !!obj.receiveShadow;
       var offset = Math.max(0, Math.floor(obj.vertexOffset));
       var count = obj.vertexCount;
@@ -2452,7 +2485,7 @@
       // three settings. See client/js/12-scene-geometry-winding.test.mjs for
       // the winding numbers.
       var reflectedDirect = sceneWebGPUObjectReflected(obj);
-      var selenaResource = getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, depthWrite);
+      var selenaResource = drawState.pipeState.wboitActive ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, depthWrite);
       if (selenaResource) {
         worldBuffersBound = false;
         var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(obj, reflectedDirect);
@@ -2560,7 +2593,7 @@
   }
 
   function getInstancedGeometry(drawState: any, device: any, mesh: any) {
-    if (typeof generateInstancedGeometry !== "function") return null;
+    if (typeof generateInstancedGeometry !== "function") return null; var custom = wgpuResolveInstancedBufferGeometry(drawState, device, mesh, generateInstancedGeometry); if (custom) return custom;
     var kind = typeof normalizeInstancedGeometryKind === "function"
       ? normalizeInstancedGeometryKind(mesh && mesh.kind)
       : (typeof mesh.kind === "string" ? mesh.kind.toLowerCase() : "box");
@@ -2654,7 +2687,7 @@
         return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material));
       },
       instancedMeshColorData: function(mesh: any, count: any) { return instancedMeshColorData(drawState, device, mesh, count); },
-      getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); },
+      getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); }, unindexInstancedGeometry: function(geom: any) { return unindexInstancedGeometry(geom); },
       ensureInstancedGeometryGPUBuffer: function(geom: any, slot: any, data: any) { return ensureInstancedGeometryGPUBuffer(drawState, device, geom, slot, data); },
       instancedCullRadius: webGPUInstancedCullRadius,
       drawInstancedMeshes: function(pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) { return drawInstancedMeshes(drawState, device, pass, meshList, materials, blendMode, depthWrite); },
@@ -2738,11 +2771,11 @@
         // GPU-culled path: slot 4 = outputBuf (80B InstanceRecord, cull layout).
         // Use the cull pipeline (loc 8 = pickData vec4u) instead of the
         // standard pipeline (loc 8 = instanceColor vec4f).
-        pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant, true) : getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
-        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
-        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
-        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
-        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
+        var cullGeom = geom.indices ? unindexInstancedGeometry(geom) : geom; pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant, true) : getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
+        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedPositionBuffer", cullGeom.positions));
+        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedNormalBuffer", cullGeom.normals));
+        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedUVBuffer", cullGeom.uvs));
+        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedTangentBuffer", cullGeom.tangents));
         pass.setVertexBuffer(4, cullSys.outputBuf);
         pass.drawIndirect(cullSys.drawArgsBuf, 0);
       } else {
@@ -2754,7 +2787,7 @@
         pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
         pass.setVertexBuffer(4, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
         pass.setVertexBuffer(5, ensureInstancedColorGPUBuffer(drawState, device, mesh, instancedMeshColorData(drawState, device, mesh, instanceCount)));
-        pass.draw(geom.vertexCount, instanceCount);
+        wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
       }
     }
   }
@@ -2791,7 +2824,7 @@
       }
       pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions));
       pass.setVertexBuffer(1, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
-      pass.draw(geom.vertexCount, instanceCount);
+      wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
     }
   }
 
@@ -4509,4 +4542,115 @@
     if (!s.postFXForceDisabled || s.pipelineGuard.disabled.has("post")) return false;
     s.postFXForceDisabled = false;
     return true;
+  }
+  function wgpuInstancedTypedArrayEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function wgpuInstancedVertsMatch(a: any, b: any): boolean {
+    return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) &&
+      wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) &&
+      wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
+  }
+  var WGPU_INSTANCED_BUFFER_SLOTS = [
+    "_gosxWGPUInstancedPositionBuffer",
+    "_gosxWGPUInstancedNormalBuffer",
+    "_gosxWGPUInstancedUVBuffer",
+    "_gosxWGPUInstancedTangentBuffer",
+    "_gosxWGPUInstancedShadowPositionBuffer",
+    "_gosxWGPUInstancedIndexBuffer",
+  ];
+  function wgpuCollectRetiredInstancedBuffers(target: any, tracked: any, retired: any[]): void {
+    if (!target) return;
+    for (var i = 0; i < WGPU_INSTANCED_BUFFER_SLOTS.length; i++) {
+      var slot = WGPU_INSTANCED_BUFFER_SLOTS[i];
+      var buf = target[slot];
+      if (!buf) continue;
+      target[slot] = null;
+      if (tracked && typeof tracked.delete === "function") tracked.delete(buf);
+      retired.push(buf);
+    }
+  }
+  function wgpuRetireInstancedBufferGeometry(drawState: any, device: any, prevGeom: any): void {
+    if (!prevGeom) return;
+    var tracked = drawState && drawState.meshState && drawState.meshState.pointsEntryGPUBuffers;
+    var retired: any[] = [];
+    wgpuCollectRetiredInstancedBuffers(prevGeom, tracked, retired);
+    if (prevGeom._unindexed) wgpuCollectRetiredInstancedBuffers(prevGeom._unindexed, tracked, retired);
+    if (retired.length === 0) return;
+    var destroyRetired = function() {
+      for (var i = 0; i < retired.length; i++) {
+        if (retired[i] && typeof retired[i].destroy === "function") retired[i].destroy();
+      }
+    };
+    var queue = device && device.queue;
+    if (queue && typeof queue.onSubmittedWorkDone === "function") {
+      try {
+        Promise.resolve(queue.onSubmittedWorkDone()).then(destroyRetired, destroyRetired);
+        return;
+      } catch (_e) {}
+    }
+    destroyRetired();
+  }
+  function wgpuResolveInstancedBufferGeometry(drawState: any, device: any, mesh: any, gen: any): any {
+    if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
+    var v = mesh.vertices, bufCache = drawState.instancedGeometryCache._buffers || (drawState.instancedGeometryCache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
+    var byId = mesh.id ? (drawState.instancedGeometryCache._byId || (drawState.instancedGeometryCache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
+    if (prev && wgpuInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
+    if (prev && prev.geom) wgpuRetireInstancedBufferGeometry(drawState, device, prev.geom);
+    var bufGeom = gen("gltf-mesh", { vertices: v });
+    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    bufCache.set(v, rec);
+    if (byId) byId.set(mesh.id, rec);
+    return bufGeom;
+  }
+  function wgpuReadOrDefault(arr: any, idx: number, def: number): number {
+    if (!arr || idx < 0 || idx >= arr.length) return def;
+    var n = Number(arr[idx]);
+    return Number.isFinite(n) ? n : def;
+  }
+  function unindexInstancedGeometry(geom: any): any {
+    if (!geom || !geom.indices || !(geom.indexCount > 0)) return geom;
+    if (geom._unindexed) return geom._unindexed;
+    var maxVert = geom.positions ? Math.floor(geom.positions.length / 3) : 0;
+    if (!(maxVert > 0)) {
+      return (geom._unindexed = { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), tangents: new Float32Array(0), indices: null, vertexCount: 0, indexCount: 0, bounds: null });
+    }
+    var indices = geom.indices, count = Math.min(geom.indexCount, indices.length);
+    var pos = new Float32Array(count * 3), norm = new Float32Array(count * 3), uv = new Float32Array(count * 2), tan = new Float32Array(count * 4);
+    for (var i = 0; i < count; i++) {
+      var rawIdx = Number(indices[i]);
+      var idx = (Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < maxVert) ? rawIdx : 0;
+      var p3 = idx * 3, d3 = i * 3, u2 = idx * 2, d2 = i * 2, t4 = idx * 4, d4 = i * 4;
+      pos[d3] = wgpuReadOrDefault(geom.positions, p3, 0); pos[d3 + 1] = wgpuReadOrDefault(geom.positions, p3 + 1, 0); pos[d3 + 2] = wgpuReadOrDefault(geom.positions, p3 + 2, 0);
+      norm[d3] = wgpuReadOrDefault(geom.normals, p3, 0); norm[d3 + 1] = wgpuReadOrDefault(geom.normals, p3 + 1, i === 0 ? 1 : 0); norm[d3 + 2] = wgpuReadOrDefault(geom.normals, p3 + 2, 0);
+      uv[d2] = wgpuReadOrDefault(geom.uvs, u2, 0); uv[d2 + 1] = wgpuReadOrDefault(geom.uvs, u2 + 1, 0);
+      tan[d4] = wgpuReadOrDefault(geom.tangents, t4, 1); tan[d4 + 1] = wgpuReadOrDefault(geom.tangents, t4 + 1, 0); tan[d4 + 2] = wgpuReadOrDefault(geom.tangents, t4 + 2, 0); tan[d4 + 3] = wgpuReadOrDefault(geom.tangents, t4 + 3, 1);
+    }
+    return (geom._unindexed = { positions: pos, normals: norm, uvs: uv, tangents: tan, indices: null, vertexCount: count, indexCount: 0, bounds: geom.bounds || null });
+  }
+  function wgpuInstancedCullVertexCount(geom: any): number {
+    var cg = geom && geom.indices ? unindexInstancedGeometry(geom) : geom;
+    return (cg && cg.vertexCount > 0) ? cg.vertexCount : 1;
+  }
+  function wgpuInstancedIndicesValid(indices: any, count: number, vertexCount: number): boolean {
+    if (!indices || !(count > 0) || !(vertexCount > 0) || indices.length < count) return false;
+    for (var i = 0; i < count; i++) {
+      var idx = indices[i];
+      if (!Number.isInteger(idx) || idx < 0 || idx >= vertexCount) return false;
+    }
+    return true;
+  }
+  function wgpuDrawInstancedGeometry(drawState: any, device: any, pass: any, geom: any, instanceCount: number): void {
+    if (!geom || !(geom.vertexCount > 0) || !(instanceCount > 0)) return;
+    if (geom.indices && geom.indexCount > 0) {
+      if (!wgpuInstancedIndicesValid(geom.indices, geom.indexCount, geom.vertexCount)) return;
+      pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedIndexBuffer", geom.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32");
+      pass.drawIndexed(geom.indexCount, instanceCount);
+      return;
+    }
+    pass.draw(geom.vertexCount, instanceCount);
   }

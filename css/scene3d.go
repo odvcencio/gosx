@@ -1,9 +1,44 @@
 package css
 
 import (
+	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 	"unicode"
 )
+
+const (
+	// Scene3DUniformCamera targets WebGPU camera uniforms (position, rotation, fov, near, far, target).
+	Scene3DUniformCamera = "camera"
+	// Scene3DUniformLighting targets WebGPU environment and light uniforms.
+	Scene3DUniformLighting = "lighting"
+	// Scene3DUniformShader targets custom Selena/WGSL shader uniforms.
+	Scene3DUniformShader = "shader"
+	// Scene3DUniformPostFX targets post-processing uniforms and scene-filter passes.
+	Scene3DUniformPostFX = "postfx"
+	// Scene3DUniformObject targets per-object material and transform properties.
+	Scene3DUniformObject = "object"
+)
+
+// Scene3DUniformBinding is a compiled WebGPU uniform binding derived from a
+// @scene3d rule or mirrored CSS custom property.
+type Scene3DUniformBinding struct {
+	Selector     string    `json:"selector"`
+	BaseSelector string    `json:"baseSelector,omitempty"`
+	Media        string    `json:"media,omitempty"`
+	States       []string  `json:"states,omitempty"`
+	Hover        bool      `json:"hover,omitempty"`
+	Scroll       bool      `json:"scroll,omitempty"`
+	Property     string    `json:"property"`
+	CSSVar       string    `json:"cssVar,omitempty"`
+	Target       string    `json:"target"`
+	Uniform      string    `json:"uniform"`
+	Value        string    `json:"value"`
+	Numeric      float64   `json:"numeric,omitempty"`
+	HasNumeric   bool      `json:"hasNumeric,omitempty"`
+	Vector       []float64 `json:"vector,omitempty"`
+}
 
 // Scene3DStylesheet is the compiler-owned CSS subset extracted from @scene3d.
 // Browser CSS never sees these rules; route lowering applies them to Scene3D
@@ -23,9 +58,40 @@ func (s Scene3DStylesheet) Merge(next Scene3DStylesheet) Scene3DStylesheet {
 	return out
 }
 
+// UniformBindings returns the compiled WebGPU camera, lighting, and custom
+// shader uniform bindings declared across all @scene3d rules.
+func (s Scene3DStylesheet) UniformBindings() []Scene3DUniformBinding {
+	if len(s.Rules) == 0 {
+		return nil
+	}
+	bindings := make([]Scene3DUniformBinding, 0, len(s.Rules)*2)
+	for _, rule := range s.Rules {
+		baseSelector, states, hover := parseScene3DSelectorStates(rule.Selector)
+		for _, decl := range rule.Declarations {
+			if binding, ok := compileScene3DUniformBinding(rule, baseSelector, states, hover, decl); ok {
+				bindings = append(bindings, binding)
+			}
+		}
+	}
+	return bindings
+}
+
+// MarshalBindingsJSON encodes the compiled uniform bindings as JSON for
+// embedding into Scene3D runtime props.
+func (s Scene3DStylesheet) MarshalBindingsJSON() (json.RawMessage, error) {
+	bindings := s.UniformBindings()
+	if len(bindings) == 0 {
+		return json.RawMessage("[]"), nil
+	}
+	return json.Marshal(bindings)
+}
+
 // Scene3DStyleRule is one selector/declaration block inside @scene3d.
 type Scene3DStyleRule struct {
 	Selector     string
+	BaseSelector string
+	Media        string
+	States       []string
 	Declarations []Scene3DDeclaration
 }
 
@@ -38,7 +104,7 @@ type Scene3DDeclaration struct {
 // ExtractScene3DStyles removes @scene3d blocks from browser CSS and returns the
 // parsed Scene3D stylesheet. The parser intentionally accepts a small CSS-like
 // subset: selector blocks with declarations, plus nested grouping at-rules whose
-// children are flattened for the compiler.
+// children are flattened for the compiler while preserving @media conditions.
 func ExtractScene3DStyles(source string) (string, Scene3DStylesheet) {
 	var out strings.Builder
 	var sheet Scene3DStylesheet
@@ -60,10 +126,39 @@ func ExtractScene3DStyles(source string) (string, Scene3DStylesheet) {
 			break
 		}
 		out.WriteString(source[pos:idx])
-		sheet.Rules = append(sheet.Rules, parseScene3DRules(source[brace+1:end])...)
+		sheet.Rules = append(sheet.Rules, parseScene3DRulesWithMedia(source[brace+1:end], "")...)
 		pos = end + 1
 	}
 	return MirrorScene3DNativeProperties(out.String()), sheet
+}
+
+// ExtractScene3DUniformBindings removes @scene3d blocks, mirrors native v2
+// properties for browser CSS, and returns both the stylesheet and its compiled
+// WebGPU uniform bindings.
+func ExtractScene3DUniformBindings(source string) (string, Scene3DStylesheet, []Scene3DUniformBinding) {
+	cssText, sheet := ExtractScene3DStyles(source)
+	return cssText, sheet, sheet.UniformBindings()
+}
+
+var mirroredScene3DProperties = []string{
+	"scene-filter",
+	"scene-cam-x",
+	"scene-cam-y",
+	"scene-cam-z",
+	"scene-cam-fov",
+	"scene-cam-near",
+	"scene-cam-far",
+	"scene-cam-rot-x",
+	"scene-cam-rot-y",
+	"scene-cam-rot-z",
+	"scene-exposure",
+	"scene-ambient-color",
+	"scene-ambient-intensity",
+	"scene-fog-color",
+	"scene-fog-density",
+	"scene-sun-color",
+	"scene-sun-intensity",
+	"scene-scroll",
 }
 
 // MirrorScene3DNativeProperties keeps author-facing Scene3D CSS property names
@@ -85,9 +180,17 @@ func MirrorScene3DNativeProperties(source string) string {
 			pos = end
 			continue
 		}
-		if scene3DPropertyAt(source, pos, "scene-filter") {
-			out.WriteString("--scene-filter")
-			pos += len("scene-filter")
+		matched := ""
+		for _, name := range mirroredScene3DProperties {
+			if scene3DPropertyAt(source, pos, name) {
+				matched = name
+				break
+			}
+		}
+		if matched != "" {
+			out.WriteString("--")
+			out.WriteString(strings.ToLower(matched))
+			pos += len(matched)
 			continue
 		}
 		out.WriteByte(source[pos])
@@ -141,6 +244,10 @@ func findScene3DAtRule(source string, start int) int {
 }
 
 func parseScene3DRules(body string) []Scene3DStyleRule {
+	return parseScene3DRulesWithMedia(body, "")
+}
+
+func parseScene3DRulesWithMedia(body, media string) []Scene3DStyleRule {
 	rules := []Scene3DStyleRule{}
 	for pos := 0; pos < len(body); {
 		pos = skipScene3DTrivia(body, pos)
@@ -162,16 +269,283 @@ func parseScene3DRules(body string) []Scene3DStyleRule {
 		selector := strings.TrimSpace(body[pos:boundary])
 		block := body[boundary+1 : end]
 		if strings.HasPrefix(strings.TrimSpace(selector), "@") {
-			rules = append(rules, parseScene3DRules(block)...)
+			nestedMedia := extractScene3DMediaQuery(selector)
+			combinedMedia := joinScene3DMediaQueries(media, nestedMedia)
+			rules = append(rules, parseScene3DRulesWithMedia(block, combinedMedia)...)
 		} else if declarations := parseScene3DDeclarations(block); selector != "" && len(declarations) > 0 {
+			baseSelector, states, _ := parseScene3DSelectorStates(selector)
 			rules = append(rules, Scene3DStyleRule{
 				Selector:     selector,
+				BaseSelector: baseSelector,
+				Media:        media,
+				States:       states,
 				Declarations: declarations,
 			})
 		}
 		pos = end + 1
 	}
 	return rules
+}
+
+func extractScene3DMediaQuery(atRuleHeader string) string {
+	trimmed := strings.TrimSpace(atRuleHeader)
+	if len(trimmed) < len("@media") || !strings.EqualFold(trimmed[:len("@media")], "@media") {
+		return ""
+	}
+	return strings.TrimSpace(trimmed[len("@media"):])
+}
+
+func joinScene3DMediaQueries(outer, inner string) string {
+	switch {
+	case outer == "":
+		return inner
+	case inner == "":
+		return outer
+	default:
+		return outer + " and " + inner
+	}
+}
+
+func parseScene3DSelectorStates(selector string) (base string, states []string, hover bool) {
+	trimmed := strings.TrimSpace(selector)
+	base = trimmed
+	for _, state := range []string{"hover", "focus-within", "focus-visible", "focus", "active"} {
+		token := ":" + state
+		if strings.Contains(trimmed, token) {
+			states = append(states, state)
+			if state == "hover" {
+				hover = true
+			}
+			base = strings.ReplaceAll(base, token, "")
+		}
+	}
+	base = strings.TrimSpace(base)
+	return base, states, hover
+}
+
+func compileScene3DUniformBinding(rule Scene3DStyleRule, baseSelector string, states []string, hover bool, decl Scene3DDeclaration) (Scene3DUniformBinding, bool) {
+	target, uniform, cssVar := classifyScene3DDeclaration(decl.Name)
+	if target == "" || uniform == "" {
+		return Scene3DUniformBinding{}, false
+	}
+	scroll := strings.Contains(strings.ToLower(decl.Value), "scroll(") ||
+		strings.Contains(strings.ToLower(decl.Value), "--scene-scroll") ||
+		decl.Name == "scene-scroll" || decl.Name == "--scene-scroll"
+	bindingStates := append([]string(nil), states...)
+	if scroll {
+		bindingStates = append(bindingStates, "scroll")
+	}
+	num, hasNum, vec := parseScene3DBindingValue(decl.Value)
+	return Scene3DUniformBinding{
+		Selector:     rule.Selector,
+		BaseSelector: baseSelector,
+		Media:        rule.Media,
+		States:       bindingStates,
+		Hover:        hover,
+		Scroll:       scroll,
+		Property:     decl.Name,
+		CSSVar:       cssVar,
+		Target:       target,
+		Uniform:      uniform,
+		Value:        decl.Value,
+		Numeric:      num,
+		HasNumeric:   hasNum,
+		Vector:       vec,
+	}, true
+}
+
+func classifyScene3DDeclaration(name string) (target, uniform, cssVar string) {
+	prop := strings.ToLower(strings.TrimSpace(name))
+	if prop == "" {
+		return "", "", ""
+	}
+	if strings.HasPrefix(prop, "--") {
+		cssVar = prop
+	}
+	switch prop {
+	case "camera-x", "--scene-cam-x", "--scene-camera-x":
+		return Scene3DUniformCamera, "x", firstNonEmptyString(cssVar, "--scene-cam-x")
+	case "camera-y", "--scene-cam-y", "--scene-camera-y":
+		return Scene3DUniformCamera, "y", firstNonEmptyString(cssVar, "--scene-cam-y")
+	case "camera-z", "--scene-cam-z", "--scene-camera-z":
+		return Scene3DUniformCamera, "z", firstNonEmptyString(cssVar, "--scene-cam-z")
+	case "camera-fov", "--scene-cam-fov", "--scene-camera-fov":
+		return Scene3DUniformCamera, "fov", firstNonEmptyString(cssVar, "--scene-cam-fov")
+	case "camera-near", "--scene-cam-near", "--scene-camera-near":
+		return Scene3DUniformCamera, "near", firstNonEmptyString(cssVar, "--scene-cam-near")
+	case "camera-far", "--scene-cam-far", "--scene-camera-far":
+		return Scene3DUniformCamera, "far", firstNonEmptyString(cssVar, "--scene-cam-far")
+	case "camera-rot-x", "camera-rotation-x", "--scene-cam-rot-x":
+		return Scene3DUniformCamera, "rotationX", firstNonEmptyString(cssVar, "--scene-cam-rot-x")
+	case "camera-rot-y", "camera-rotation-y", "--scene-cam-rot-y":
+		return Scene3DUniformCamera, "rotationY", firstNonEmptyString(cssVar, "--scene-cam-rot-y")
+	case "camera-rot-z", "camera-rotation-z", "--scene-cam-rot-z":
+		return Scene3DUniformCamera, "rotationZ", firstNonEmptyString(cssVar, "--scene-cam-rot-z")
+	case "camera-target-x", "--scene-cam-target-x":
+		return Scene3DUniformCamera, "targetX", firstNonEmptyString(cssVar, "--scene-cam-target-x")
+	case "camera-target-y", "--scene-cam-target-y":
+		return Scene3DUniformCamera, "targetY", firstNonEmptyString(cssVar, "--scene-cam-target-y")
+	case "camera-target-z", "--scene-cam-target-z":
+		return Scene3DUniformCamera, "targetZ", firstNonEmptyString(cssVar, "--scene-cam-target-z")
+	case "environment-ambient-color", "scene-ambient-color", "--scene-ambient-color":
+		return Scene3DUniformLighting, "ambientColor", firstNonEmptyString(cssVar, "--scene-ambient-color")
+	case "environment-ambient-intensity", "scene-ambient-intensity", "--scene-ambient-intensity":
+		return Scene3DUniformLighting, "ambientIntensity", firstNonEmptyString(cssVar, "--scene-ambient-intensity")
+	case "environment-sky-color", "--scene-sky-color":
+		return Scene3DUniformLighting, "skyColor", firstNonEmptyString(cssVar, "--scene-sky-color")
+	case "environment-sky-intensity", "--scene-sky-intensity":
+		return Scene3DUniformLighting, "skyIntensity", firstNonEmptyString(cssVar, "--scene-sky-intensity")
+	case "environment-ground-color", "--scene-ground-color":
+		return Scene3DUniformLighting, "groundColor", firstNonEmptyString(cssVar, "--scene-ground-color")
+	case "environment-ground-intensity", "--scene-ground-intensity":
+		return Scene3DUniformLighting, "groundIntensity", firstNonEmptyString(cssVar, "--scene-ground-intensity")
+	case "environment-fog-color", "scene-fog-color", "--scene-fog-color":
+		return Scene3DUniformLighting, "fogColor", firstNonEmptyString(cssVar, "--scene-fog-color")
+	case "environment-fog-density", "scene-fog-density", "--scene-fog-density":
+		return Scene3DUniformLighting, "fogDensity", firstNonEmptyString(cssVar, "--scene-fog-density")
+	case "environment-exposure", "scene-exposure", "--scene-exposure":
+		return Scene3DUniformLighting, "exposure", firstNonEmptyString(cssVar, "--scene-exposure")
+	case "sun-color", "scene-sun-color", "--sun-color", "--scene-sun-color":
+		return Scene3DUniformLighting, "sunColor", firstNonEmptyString(cssVar, "--scene-sun-color")
+	case "sun-intensity", "scene-sun-intensity", "--sun-intensity", "--scene-sun-intensity":
+		return Scene3DUniformLighting, "sunIntensity", firstNonEmptyString(cssVar, "--scene-sun-intensity")
+	case "sun-dir", "sun-direction", "--scene-sun-dir":
+		return Scene3DUniformLighting, "sunDirection", firstNonEmptyString(cssVar, "--scene-sun-dir")
+	case "light-color", "--light-color", "--scene-light-color":
+		return Scene3DUniformLighting, "lightColor", firstNonEmptyString(cssVar, "--scene-light-color")
+	case "light-intensity", "--light-intensity", "--scene-light-intensity":
+		return Scene3DUniformLighting, "lightIntensity", firstNonEmptyString(cssVar, "--scene-light-intensity")
+	case "scene-filter", "--scene-filter":
+		return Scene3DUniformPostFX, "sceneFilter", "--scene-filter"
+	case "scene-scroll", "--scene-scroll":
+		return Scene3DUniformShader, "scroll", "--scene-scroll"
+	}
+	if strings.HasPrefix(prop, "postfx-") {
+		return Scene3DUniformPostFX, kebabToCamel(prop), ""
+	}
+	for _, prefix := range []string{"shader-uniform-", "uniform-", "--scene-uniform-", "--scene-shader-"} {
+		if strings.HasPrefix(prop, prefix) {
+			rawName := strings.TrimPrefix(prop, prefix)
+			if rawName == "" {
+				return "", "", ""
+			}
+			varName := cssVar
+			if varName == "" {
+				varName = "--scene-uniform-" + rawName
+			}
+			return Scene3DUniformShader, kebabToCamel(rawName), varName
+		}
+	}
+	if strings.HasPrefix(prop, "--") {
+		return Scene3DUniformShader, kebabToCamel(strings.TrimPrefix(prop, "--")), prop
+	}
+	return Scene3DUniformObject, kebabToCamel(prop), ""
+}
+
+func firstNonEmptyString(primary, fallback string) string {
+	if primary != "" {
+		return primary
+	}
+	return fallback
+}
+
+func kebabToCamel(raw string) string {
+	parts := strings.Split(strings.Trim(raw, "-"), "-")
+	var b strings.Builder
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString(strings.ToLower(part))
+			continue
+		}
+		runes := []rune(strings.ToLower(part))
+		runes[0] = unicode.ToUpper(runes[0])
+		b.WriteString(string(runes))
+		_ = i
+	}
+	return b.String()
+}
+
+func parseScene3DBindingValue(raw string) (float64, bool, []float64) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, false, nil
+	}
+	if vec, ok := parseScene3DHexColor(trimmed); ok {
+		return 0, false, vec
+	}
+	if num, ok := parseScene3DNumberLiteral(trimmed); ok {
+		return num, true, nil
+	}
+	cleaned := strings.NewReplacer(",", " ", "(", " ", ")", " ").Replace(trimmed)
+	fields := strings.Fields(cleaned)
+	if len(fields) >= 2 && len(fields) <= 4 {
+		vec := make([]float64, 0, len(fields))
+		for _, field := range fields {
+			num, ok := parseScene3DNumberLiteral(field)
+			if !ok {
+				return 0, false, nil
+			}
+			vec = append(vec, num)
+		}
+		return 0, false, vec
+	}
+	return 0, false, nil
+}
+
+func parseScene3DNumberLiteral(raw string) (float64, bool) {
+	trimmed := strings.TrimSpace(strings.ToLower(raw))
+	scale := 1.0
+	switch {
+	case strings.HasSuffix(trimmed, "deg"):
+		trimmed = strings.TrimSuffix(trimmed, "deg")
+	case strings.HasSuffix(trimmed, "rad"):
+		trimmed = strings.TrimSuffix(trimmed, "rad")
+	case strings.HasSuffix(trimmed, "px"):
+		trimmed = strings.TrimSuffix(trimmed, "px")
+	case strings.HasSuffix(trimmed, "%"):
+		trimmed = strings.TrimSuffix(trimmed, "%")
+		scale = 0.01
+	}
+	num, err := strconv.ParseFloat(strings.TrimSpace(trimmed), 64)
+	if err != nil || math.IsNaN(num) || math.IsInf(num, 0) {
+		return 0, false
+	}
+	return num * scale, true
+}
+
+func parseScene3DHexColor(raw string) ([]float64, bool) {
+	if !strings.HasPrefix(raw, "#") {
+		return nil, false
+	}
+	hex := raw[1:]
+	switch len(hex) {
+	case 3:
+		r, err1 := strconv.ParseUint(strings.Repeat(hex[0:1], 2), 16, 8)
+		g, err2 := strconv.ParseUint(strings.Repeat(hex[1:2], 2), 16, 8)
+		b, err3 := strconv.ParseUint(strings.Repeat(hex[2:3], 2), 16, 8)
+		if err1 == nil && err2 == nil && err3 == nil {
+			return []float64{float64(r) / 255.0, float64(g) / 255.0, float64(b) / 255.0}, true
+		}
+	case 6:
+		r, err1 := strconv.ParseUint(hex[0:2], 16, 8)
+		g, err2 := strconv.ParseUint(hex[2:4], 16, 8)
+		b, err3 := strconv.ParseUint(hex[4:6], 16, 8)
+		if err1 == nil && err2 == nil && err3 == nil {
+			return []float64{float64(r) / 255.0, float64(g) / 255.0, float64(b) / 255.0}, true
+		}
+	case 8:
+		r, err1 := strconv.ParseUint(hex[0:2], 16, 8)
+		g, err2 := strconv.ParseUint(hex[2:4], 16, 8)
+		b, err3 := strconv.ParseUint(hex[4:6], 16, 8)
+		a, err4 := strconv.ParseUint(hex[6:8], 16, 8)
+		if err1 == nil && err2 == nil && err3 == nil && err4 == nil {
+			return []float64{float64(r) / 255.0, float64(g) / 255.0, float64(b) / 255.0, float64(a) / 255.0}, true
+		}
+	}
+	return nil, false
 }
 
 func parseScene3DDeclarations(block string) []Scene3DDeclaration {

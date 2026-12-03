@@ -235,3 +235,21 @@ test("palette preparation scales with active instances and follows the last-colo
   palette.length = 1;
   assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, source, 3)), [0,1,0,1, 0,1,0,1, 0,1,0,1]);
 });
+
+test("hex string instance colors decode sRGB to linear while alpha remains linear", () => {
+  const { api } = preparation(), owner = {};
+  const srgbToLinear = (c8) => {
+    const c = c8 / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const out = api.scenePrepareInstancedColors(owner, ["#804020", "rgba(128, 64, 32, 0.5)"], 2);
+  const eps = 1e-6;
+  assert.ok(Math.abs(out[0] - srgbToLinear(0x80)) < eps, `red mismatch: ${out[0]}`);
+  assert.ok(Math.abs(out[1] - srgbToLinear(0x40)) < eps, `green mismatch: ${out[1]}`);
+  assert.ok(Math.abs(out[2] - srgbToLinear(0x20)) < eps, `blue mismatch: ${out[2]}`);
+  assert.equal(out[3], 1);
+  assert.ok(Math.abs(out[4] - srgbToLinear(128)) < eps);
+  assert.ok(Math.abs(out[5] - srgbToLinear(64)) < eps);
+  assert.ok(Math.abs(out[6] - srgbToLinear(32)) < eps);
+  assert.equal(out[7], 0.5);
+});

@@ -45,8 +45,13 @@ fn fresnelSchlick(cosTheta: f32, F0: vec3f, F90: f32) -> vec3f {
 fn fresnelSchlickRoughness(cosTheta: f32, F0: vec3f, F90: f32, roughness: f32) -> vec3f {
     return F0 + (max(vec3f(1.0 - roughness) * F90, F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
+fn gosxHalfVector(N: vec3f, V: vec3f, L: vec3f) -> vec3f {
+    let vl = V + L;
+    let vlLen = length(vl);
+    return select(N, vl / max(vlLen, 1e-5), vlLen > 1e-5);
+}
 fn gosxAnisotropicGGX(N: vec3f, V: vec3f, L: vec3f, T: vec3f, B: vec3f, roughness: f32, anisotropyStrength: f32) -> f32 {
-    let H = normalize(V + L);
+    let H = gosxHalfVector(N, V, L);
     let a = roughness * roughness;
     let s = clamp(anisotropyStrength, 0.0, 1.0);
     let at = max(mix(a, 1.0, s * s), 0.001);
@@ -92,7 +97,7 @@ fn gosxSheenLobe(N: vec3f, V: vec3f, L: vec3f, sheenColor: vec3f, sheenRoughness
     let r = clamp(sheenRoughness, 0.07, 1.0);
     let alphaG = r * r;
     let invR = 1.0 / alphaG;
-    let H = normalize(V + L);
+    let H = gosxHalfVector(N, V, L);
     let NdotH = clamp(dot(N, H), 0.0, 1.0);
     let NdotV = max(dot(N, V), 0.0001);
     let NdotL = max(dot(N, L), 0.0001);
@@ -246,13 +251,13 @@ fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec
     let L = toRep / max(repDist, 0.0001);
     let NdotL = max(dot(N, L), 0.0);
     if (NdotL > 0.0) {
-        let H = normalize(V + L);
+        let H = gosxHalfVector(N, V, L);
         let specTerm = select(
             distributionGGX(N, H, roughness) * geometrySmith(N, V, L, roughness) / (4.0 * NoV * NdotL + 0.0001),
             gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength),
             gosxAnisoStrength > 0.0001
         );
-        let F = fresnelSchlick(max(dot(H, V), 0.0), F0, F90);
+        let F = fresnelSchlick(clamp(dot(H, V), 0.0, 1.0), F0, F90);
         let brdf = specTerm * F;
         out = out + radiance * brdf * formFactor;
         gosxSpecularRadiance += radiance * brdf * formFactor;
@@ -329,10 +334,10 @@ fn gosxMultiscatter(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
     return Ems * FssEss * Favg / (vec3f(1.0) - Ems * Favg);
 }
 fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, roughness: f32, F0: vec3f, F90: f32, specF0: vec3f, specF90: f32, transmission: f32, layer: GosxLayer) -> GosxLit {
-    let H = normalize(V + L);
+    let H = gosxHalfVector(N, V, L);
     let NdotV = max(dot(N, V), 0.0);
     let NdotL = max(dot(N, L), 0.0);
-    let VdotH = max(dot(H, V), 0.0);
+    let VdotH = clamp(dot(H, V), 0.0, 1.0);
     let denominator = 4.0 * NdotV * NdotL + 0.0001;
     let ndfVis = select(
         distributionGGX(N, H, roughness) * geometrySmith(N, V, L, roughness) / denominator,
@@ -357,8 +362,9 @@ fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, r
     let NcDotL = max(dot(Nc, L), 0.0);
     let coatDenom = 4.0 * NcDotV * NcDotL + 0.0001;
     let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;
-    let coatWeight = select(0.0, NcDotL / max(NdotL, 0.0001), NdotL > 0.0001);
-    let coat = vec3f(distributionGGX(Nc, H, layer.coatRoughness) * geometrySmith(Nc, V, L, layer.coatRoughness) * Fc / coatDenom * coatWeight);
+    let coatWeight = min(select(0.0, NcDotL / max(NdotL, 0.01), NdotL > 0.0001), 4.0);
+    let coatR = max(layer.coatRoughness, 0.06);
+    let coat = min(vec3f(distributionGGX(Nc, H, coatR) * geometrySmith(Nc, V, L, coatR) * Fc / coatDenom * coatWeight), vec3f(64.0));
     return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);
 }
 fn gosxCoatOver(base: GosxLit, coatRadiance: vec3f, NoV: f32, layer: GosxLayer) -> GosxLit {

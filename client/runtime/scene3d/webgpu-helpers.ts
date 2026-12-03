@@ -902,6 +902,25 @@
   }
 
   function instancedLocalBounds(mesh) {
+    if (mesh && mesh.vertices && mesh.vertices.positions && mesh.vertices.positions.length >= 3) {
+      var v = mesh.vertices;
+      if (v._instancedBounds && v._instancedBoundsPositions === v.positions) return v._instancedBounds;
+      var pos = v.positions;
+      var cnt = Math.min(Math.floor(pos.length / 3), Math.max(0, Math.floor(sceneNumber(v.count, Math.floor(pos.length / 3)))));
+      if (cnt > 0) {
+        var bMinX = sceneNumber(pos[0], 0), bMinY = sceneNumber(pos[1], 0), bMinZ = sceneNumber(pos[2], 0);
+        var bMaxX = bMinX, bMaxY = bMinY, bMaxZ = bMinZ;
+        for (var bi = 3; bi < cnt * 3; bi += 3) {
+          var bx = sceneNumber(pos[bi], 0), by = sceneNumber(pos[bi + 1], 0), bz = sceneNumber(pos[bi + 2], 0);
+          if (bx < bMinX) bMinX = bx; if (by < bMinY) bMinY = by; if (bz < bMinZ) bMinZ = bz;
+          if (bx > bMaxX) bMaxX = bx; if (by > bMaxY) bMaxY = by; if (bz > bMaxZ) bMaxZ = bz;
+        }
+        var vb = { minX: bMinX, minY: bMinY, minZ: bMinZ, maxX: bMaxX, maxY: bMaxY, maxZ: bMaxZ };
+        v._instancedBounds = vb;
+        v._instancedBoundsPositions = pos;
+        return vb;
+      }
+    }
     var kind = typeof normalizeInstancedGeometryKind === "function"
       ? normalizeInstancedGeometryKind(mesh && mesh.kind)
       : (typeof mesh.kind === "string" ? mesh.kind.toLowerCase() : "box");

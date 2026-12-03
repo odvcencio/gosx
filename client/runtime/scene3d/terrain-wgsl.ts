@@ -16,9 +16,16 @@
 // 2 holds the terrain uniform block and the height texture.
 
 const SCENE_TERRAIN_WGSL_BLOCK = "struct TerrainBlock { p: array<vec4f, 36> };\n@group(2) @binding(0) var<uniform> terrain: TerrainBlock;\n";
+const SCENE_TERRAIN_V3_MARKERS = {
+  fragOverrides: "/* @selena:frag:overrides */",
+  fragDecls: "/* @selena:frag:decls */",
+  fragDerivatives: "/* @selena:frag:derivatives */",
+  fragSurfaceOverride: "/* @selena:frag:surface-override */",
+};
 
 function sceneTerrainVertexWGSL(frameStructs: string): string {
   return frameStructs + "\n" + SCENE_TERRAIN_WGSL_BLOCK + `
+override TERRAIN_LOD_TINT_FORCE: u32 = 0u;
 @group(2) @binding(1) var terrainHeights: texture_2d<f32>;
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 struct TerrainIn { @builtin(vertex_index) vid: u32, @location(0) tile: vec4f };
@@ -80,22 +87,32 @@ fn terrainTint(level: u32) -> vec4f {
   let T = normalize(vec3f(1.0, 0.0, 0.0) - N * N.x);
   out.tangent = T;
   out.bitangent = cross(N, T);
-  out.instanceColor = select(vec4f(1.0), terrainTint(level), terrain.p[3].w > 0.5);
+  out.instanceColor = select(vec4f(1.0), terrainTint(level), TERRAIN_LOD_TINT_FORCE != 0u || terrain.p[3].w > 0.5);
   out.clipPos = frame.projMatrix * frame.viewMatrix * vec4f(out.worldPos, 1.0);
   return out;
 }
 `;
 }
 
-// sceneTerrainFragmentWGSL patches the renderer's PBR fragment: the terrain
-// functions go in front of the entry point, derivatives are taken at the top
-// of gosxPBRColor (uniform control flow), and albedo, normal and roughness are
-// replaced just before the view vector is formed. A missing anchor throws, and
-// the pass reports "failed" instead of drawing an unlit surface.
+function sceneTerrainInsertHook(source: string, marker: string, snippet: string, fallbackAnchor: string, position: "before" | "after"): string {
+  const mIdx = source.indexOf(marker);
+  if (mIdx >= 0) {
+    return source.slice(0, mIdx) + snippet + source.slice(mIdx + marker.length);
+  }
+  const aIdx = source.indexOf(fallbackAnchor);
+  if (aIdx < 0) throw new Error("terrain: PBR fragment anchor missing: " + fallbackAnchor.trim());
+  const at = position === "after" ? aIdx + fallbackAnchor.length : aIdx;
+  return source.slice(0, at) + snippet + source.slice(at);
+}
+
+// sceneTerrainFragmentWGSL composes the renderer's PBR fragment with terrain
+// splat declarations, uniform-control-flow derivatives, and surface replacement
+// via ABI v3 structured markers or legacy anchor fallback.
 function sceneTerrainFragmentWGSL(pbr: string): string {
-  const anchors = ["@fragment fn fragmentMain(in: VertexOutput)", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", "    let V = normalize(frame.cameraPos - in.worldPos);"];
-  for (const anchor of anchors) if (pbr.indexOf(anchor) < 0) throw new Error("terrain: PBR fragment anchor missing: " + anchor.trim());
-  return pbr.replace("@fragment fn fragmentMain(in: VertexOutput)", SCENE_TERRAIN_WGSL_BLOCK + `
+  const overrides = `override TERRAIN_LAYER_LIMIT: u32 = 4u;
+override TERRAIN_TRIPLANAR_ENABLED: u32 = 1u;
+`;
+  const decls = SCENE_TERRAIN_WGSL_BLOCK + `
 @group(2) @binding(2) var terrainNormal3: texture_2d<f32>;
 @group(2) @binding(3) var terrainNormal3Samp: sampler;
 struct TerrainSurface { albedo: vec3f, normal: vec3f, roughness: f32 };
@@ -119,7 +136,7 @@ fn terrainNormalTap(layer: u32, uv: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
 }
 fn terrainPerturb(N: vec3f, tY: vec3f, tX: vec3f, tZ: vec3f, w: vec3f, tri: f32) -> vec3f {
   let nY = normalize(vec3f(tY.x + N.x, N.y * tY.z, tY.y + N.z));
-  if (tri <= 0.001) { return nY; }
+  if (TERRAIN_TRIPLANAR_ENABLED == 0u || tri <= 0.001) { return nY; }
   let nX = normalize(vec3f(N.x * tX.z, tX.y + N.y, tX.x + N.z));
   let nZ = normalize(vec3f(tZ.x + N.x, tZ.y + N.y, N.z * tZ.z));
   return normalize(mix(nY, normalize(nX * w.x + nY * w.y + nZ * w.z), tri));
@@ -130,7 +147,7 @@ fn terrainLayer(layer: u32, p: vec3f, dx: vec3f, dy: vec3f, w: vec3f, tri: f32) 
   if (b.y < 0.5) { return a.rgb; }
   let s = 1.0 / b.x;
   var c = terrainTap(layer, p.xz * s, dx.xz * s, dy.xz * s);
-  if (tri > 0.001) {
+  if (TERRAIN_TRIPLANAR_ENABLED != 0u && tri > 0.001) {
     let cx = terrainTap(layer, p.zy * s, dx.zy * s, dy.zy * s);
     let cz = terrainTap(layer, p.xy * s, dx.xy * s, dy.xy * s);
     c = mix(c, cx * w.x + c * w.y + cz * w.z, tri);
@@ -144,7 +161,7 @@ fn terrainLayerNormal(layer: u32, N: vec3f, p: vec3f, dx: vec3f, dy: vec3f, w: v
   let tY = terrainNormalTap(layer, p.xz * s, dx.xz * s, dy.xz * s);
   var tX = vec3f(0.0, 0.0, 1.0);
   var tZ = vec3f(0.0, 0.0, 1.0);
-  if (tri > 0.001) {
+  if (TERRAIN_TRIPLANAR_ENABLED != 0u && tri > 0.001) {
     tX = terrainNormalTap(layer, p.zy * s, dx.zy * s, dy.zy * s);
     tZ = terrainNormalTap(layer, p.xy * s, dx.xy * s, dy.xy * s);
   }
@@ -155,7 +172,7 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
   let slope = degrees(acos(clamp(N.y, -1.0, 1.0)));
   let p = in.worldPos;
   let edge = terrain.p[2].w;
-  let tri = select(0.0, smoothstep(edge - 5.0, edge + 5.0, slope), edge < 89.5);
+  let tri = select(0.0, smoothstep(edge - 5.0, edge + 5.0, slope), TERRAIN_TRIPLANAR_ENABLED != 0u && edge < 89.5);
   var w = pow(abs(N), vec3f(4.0));
   w = w / max(w.x + w.y + w.z, 1e-5);
   let dim = max(terrain.p[3].yz, vec2f(1.0));
@@ -164,8 +181,8 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
   var albedo = terrainLayer(0u, p, dx, dy, w, tri);
   var rough = terrain.p[16].w;
   var normalSum = terrainLayerNormal(0u, N, p, dx, dy, w, tri);
-  let count = u32(terrain.p[2].z);
-  for (var i = 1u; i < 4u; i++) {
+  let count = min(u32(terrain.p[2].z), TERRAIN_LAYER_LIMIT);
+  for (var i = 1u; i < TERRAIN_LAYER_LIMIT; i++) {
     if (i >= count) { break; }
     let hb = terrain.p[18u + i * 4u];
     let sb = terrain.p[19u + i * 4u];
@@ -179,13 +196,32 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
   }
   return TerrainSurface(albedo * in.instanceColor.rgb, normalSum, clamp(rough, 0.04, 1.0));
 }
-@fragment fn fragmentMain(in: VertexOutput)`)
-    .replace("fn gosxPBRColor(in: VertexOutput) -> vec4f {", `fn gosxPBRColor(in: VertexOutput) -> vec4f {
-    let terrainDx = dpdx(in.worldPos); let terrainDy = dpdy(in.worldPos);
-    let terrainUx = dpdx(in.uv); let terrainUy = dpdy(in.uv);`)
-    .replace("    let V = normalize(frame.cameraPos - in.worldPos);", `    let terrainS = terrainSurfaceAt(in, terrainDx, terrainDy, terrainUx, terrainUy);
+`;
+  const derivatives = `\n    let terrainDx = dpdx(in.worldPos); let terrainDy = dpdy(in.worldPos);\n    let terrainUx = dpdx(in.uv); let terrainUy = dpdy(in.uv);`;
+  const surfaceOverride = `    let terrainS = terrainSurfaceAt(in, terrainDx, terrainDy, terrainUx, terrainUy);
     albedo = terrainS.albedo; N = terrainS.normal; roughness = terrainS.roughness;
-    let V = normalize(frame.cameraPos - in.worldPos);`);
+`;
+  let out = pbr;
+  out = sceneTerrainInsertHook(out, SCENE_TERRAIN_V3_MARKERS.fragOverrides, overrides, "@fragment fn fragmentMain(in: VertexOutput)", "before");
+  out = sceneTerrainInsertHook(out, SCENE_TERRAIN_V3_MARKERS.fragDecls, decls, "@fragment fn fragmentMain(in: VertexOutput)", "before");
+  out = sceneTerrainInsertHook(out, SCENE_TERRAIN_V3_MARKERS.fragDerivatives, derivatives, "fn gosxPBRColor(in: VertexOutput) -> vec4f {", "after");
+  out = sceneTerrainInsertHook(out, SCENE_TERRAIN_V3_MARKERS.fragSurfaceOverride, surfaceOverride, "    let V = normalize(frame.cameraPos - in.worldPos);", "before");
+  return out;
+}
+
+function sceneTerrainStageConstants(o: any): { vertex: Record<string, number>; fragment: Record<string, number> } {
+  const ir = o && o.environment && o.environment.terrain ? o.environment.terrain : null;
+  const layerCount = ir && Array.isArray(ir.layers) ? Math.max(1, Math.min(4, ir.layers.length)) : 4;
+  const triSlope = ir && typeof ir.triplanarSlope === "number" ? ir.triplanarSlope : 0;
+  const triplanar = !ir || triSlope < 89.5 ? 1 : 0;
+  const lodTint = o && o.lodTint ? 1 : 0;
+  const vertex: Record<string, number> = { TERRAIN_LOD_TINT_FORCE: lodTint };
+  const fragment: Record<string, number> = { TERRAIN_LAYER_LIMIT: layerCount, TERRAIN_TRIPLANAR_ENABLED: triplanar };
+  if (o && o.constants && typeof o.constants === "object") {
+    if (o.constants.vertex && typeof o.constants.vertex === "object") Object.assign(vertex, o.constants.vertex);
+    if (o.constants.fragment && typeof o.constants.fragment === "object") Object.assign(fragment, o.constants.fragment);
+  }
+  return { vertex, fragment };
 }
 
 function sceneTerrainGPUTexture(device: any, width: number, height: number, format: string, mips: any[], bytesPerTexel: number, label: string): any {
@@ -289,7 +325,8 @@ function sceneTerrainGPUGroups(res: any, o: any): void {
 }
 
 function sceneTerrainGPUPipeline(res: any, o: any): any {
-  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0);
+  const stageConsts = sceneTerrainStageConstants(o);
+  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + JSON.stringify(stageConsts);
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
@@ -305,8 +342,8 @@ function sceneTerrainGPUPipeline(res: any, o: any): any {
   const descriptor = {
     label: "gosx-terrain",
     layout: device.createPipelineLayout({ bindGroupLayouts: [o.frameLayout, o.materialLayout, res.layout] }),
-    vertex: { module: res.vertexModule, entryPoint: "vertexMain", buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }] },
-    fragment: { module: res.fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", targets },
+    vertex: { module: res.vertexModule, entryPoint: "vertexMain", constants: stageConsts.vertex, buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }] },
+    fragment: { module: res.fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", constants: stageConsts.fragment, targets },
     primitive: { topology: "triangle-list", cullMode: "none" },
     multisample: { count: Math.max(1, o.samples | 0) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },

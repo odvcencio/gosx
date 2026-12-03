@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"m31labs.dev/gosx/scene/shadergraph"
 	"m31labs.dev/selena"
 	"m31labs.dev/selena/bindings"
 	"m31labs.dev/selena/materiallib"
@@ -56,6 +57,120 @@ func CompileSelenaSurfaceV2(source []byte, opts SelenaSurfaceV2Options) (CustomM
 		return CustomMaterial{}, bindings.Layout{}, err
 	}
 	return upgraded, layout, nil
+}
+
+// SelenaSurfaceV3Options configures compilation and ABI v3 upgrade of a
+// surface-kind Selena material with structured composition hooks and WGSL
+// override constant specialization metadata.
+type SelenaSurfaceV3Options struct {
+	SelenaSurfaceV2Options
+	Overrides      []shadergraph.OverrideSpec
+	OverrideValues map[string]any
+	Hooks          map[string]string
+}
+
+// CompileSelenaSurfaceV3 compiles a surface-kind Selena .sel source and upgrades
+// it to ABI v3 (`selena.surface.v3`) with structured composition hook markers
+// and WGSL `override` constant specialization metadata (`GPUProgrammableStage.constants`).
+func CompileSelenaSurfaceV3(source []byte, opts SelenaSurfaceV3Options) (CustomMaterial, bindings.Layout, error) {
+	material, layout, err := CompileSelenaSurfaceV2(source, opts.SelenaSurfaceV2Options)
+	if err != nil {
+		return CustomMaterial{}, bindings.Layout{}, err
+	}
+	upgraded, err := ApplySelenaSurfaceV3(material, opts)
+	if err != nil {
+		return CustomMaterial{}, bindings.Layout{}, err
+	}
+	if layout.Surface != nil {
+		surfaceCopy := *layout.Surface
+		surfaceCopy.ABI = shadergraph.SurfaceABIv3
+		layout.Surface = &surfaceCopy
+	}
+	return upgraded, layout, nil
+}
+
+// ApplySelenaSurfaceV3 upgrades a surface-kind Selena CustomMaterial to ABI v3,
+// emitting WGSL `override` declarations and populating structured composition
+// hook + `GPUProgrammableStage.constants` specialization metadata.
+func ApplySelenaSurfaceV3(mat CustomMaterial, opts SelenaSurfaceV3Options) (CustomMaterial, error) {
+	if mat.ShaderBackend != "selena" || mat.ShaderLayout == nil || mat.ShaderLayout["kind"] != string(bindings.SurfaceKindSurface) {
+		return CustomMaterial{}, fmt.Errorf("ApplySelenaSurfaceV3 requires a surface-kind Selena CustomMaterial")
+	}
+	surfaceRaw, ok := mat.ShaderLayout["surface"].(map[string]any)
+	if !ok || surfaceRaw == nil {
+		return CustomMaterial{}, fmt.Errorf("ApplySelenaSurfaceV3: missing shaderLayout.surface metadata")
+	}
+	if err := shadergraph.ValidateOverrideSpecs(opts.Overrides); err != nil {
+		return CustomMaterial{}, err
+	}
+
+	fragDecls, err := shadergraph.EmitWGSLOverrides(opts.Overrides, shadergraph.StageFragment)
+	if err != nil {
+		return CustomMaterial{}, err
+	}
+	vertDecls, err := shadergraph.EmitWGSLOverrides(opts.Overrides, shadergraph.StageVertex)
+	if err != nil {
+		return CustomMaterial{}, err
+	}
+	if fragDecls != "" {
+		mat.FragmentWGSL = fragDecls + mat.FragmentWGSL
+	}
+	if vertDecls != "" && strings.TrimSpace(mat.VertexWGSL) != "" {
+		mat.VertexWGSL = vertDecls + mat.VertexWGSL
+	}
+
+	stageConstants := make(map[string]map[string]float64)
+	if fc, err := shadergraph.StageConstants(opts.Overrides, shadergraph.StageFragment, opts.OverrideValues); err != nil {
+		return CustomMaterial{}, err
+	} else if len(fc) > 0 {
+		stageConstants[string(shadergraph.StageFragment)] = fc
+	}
+	if vc, err := shadergraph.StageConstants(opts.Overrides, shadergraph.StageVertex, opts.OverrideValues); err != nil {
+		return CustomMaterial{}, err
+	} else if len(vc) > 0 {
+		stageConstants[string(shadergraph.StageVertex)] = vc
+	}
+
+	var outputs []string
+	switch rawOutputs := surfaceRaw["outputs"].(type) {
+	case []string:
+		outputs = rawOutputs
+	case []any:
+		for _, item := range rawOutputs {
+			if name, ok := item.(string); ok && name != "" {
+				outputs = append(outputs, name)
+			}
+		}
+	}
+	displace, _ := surfaceRaw["displace"].(bool)
+	hooks := map[string]string{
+		"fragOverrides":       shadergraph.MarkerFragOverrides,
+		"fragDecls":           shadergraph.MarkerFragDecls,
+		"fragDerivatives":     shadergraph.MarkerFragDerivatives,
+		"fragMaterialBegin":   shadergraph.MarkerFragMaterialBegin,
+		"fragMaterialEnd":     shadergraph.MarkerFragMaterialEnd,
+		"fragNormalBegin":     shadergraph.MarkerFragNormalBegin,
+		"fragNormalEnd":       shadergraph.MarkerFragNormalEnd,
+		"fragSurfaceOverride": shadergraph.MarkerFragSurfaceOverride,
+		"vertOverrides":       shadergraph.MarkerVertOverrides,
+		"vertDecls":           shadergraph.MarkerVertDecls,
+		"vertDisplace":        shadergraph.MarkerVertDisplace,
+	}
+	//gosx:allow map-range keys are copied cleanly into hooks; SurfaceHookMetadata sorts keys deterministically
+	for k, v := range opts.Hooks {
+		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+			hooks[k] = v
+		}
+	}
+
+	layoutCopy := make(map[string]any, len(mat.ShaderLayout))
+	//gosx:allow map-range shallow-copies top-level layout keys; surface sub-map is replaced below.
+	for k, v := range mat.ShaderLayout {
+		layoutCopy[k] = v
+	}
+	layoutCopy["surface"] = shadergraph.SurfaceHookMetadata(surfaceRaw, outputs, displace, opts.Overrides, stageConstants, hooks)
+	mat.ShaderLayout = layoutCopy
+	return mat, nil
 }
 
 // CompileSelenaBundle compiles one .sel source into an ordered set of Scene3D

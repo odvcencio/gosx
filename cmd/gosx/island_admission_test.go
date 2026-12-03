@@ -1,12 +1,12 @@
 package main
 
 import (
-	"m31labs.dev/gosx"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/island/aot"
 )
@@ -107,4 +107,158 @@ func TestBuildIslandBackendConfig(t *testing.T) {
 			t.Fatal(cfg, err)
 		}
 	}
+}
+
+func TestAutoBackendEmitsCompactAOTWASMAndBrotliWithVMFallback(t *testing.T) {
+	const counterGSX = `package app
+
+import "m31labs.dev/gosx/signal"
+
+type CounterProps struct {
+	Initial int
+}
+
+//gosx:island
+component Counter(props: CounterProps) {
+	count := signal.New(props.Initial)
+	increment := func() { count.Set(count.Get() + 1) }
+	return <button type="button" onClick={increment}>Count: {count.Get()}</button>
+}
+`
+	counterAST, err := gosx.Compile([]byte(counterGSX))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counterDir := t.TempDir()
+	counterFile := filepath.Join(counterDir, "counter.gsx")
+	if err := os.WriteFile(counterFile, []byte(counterGSX), 0600); err != nil {
+		t.Fatal(err)
+	}
+	counterAST.Dir, counterAST.PackagePath = counterDir, "example.test/app"
+	counterIdx := -1
+	for i, component := range counterAST.Components {
+		if component.IsIsland {
+			counterIdx = i
+			break
+		}
+	}
+	if counterIdx < 0 {
+		t.Fatal("missing Counter island")
+	}
+	counterProg, err := ir.LowerIsland(counterAST, counterIdx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Docs islands/page.gsx LiveCounter omits type="button", so aot.Classify
+	// rejects it with submit_ambiguous — proving graceful VM fallback even when
+	// ir.LowerIslandAOT succeeds.
+	ineligibleFile := filepath.Join("..", "..", "examples", "gosx-docs", "app", "docs", "islands", "page.gsx")
+	ineligibleSrc, err := os.ReadFile(ineligibleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ineligibleAST, err := gosx.Compile(ineligibleSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ineligibleAST.Dir, ineligibleAST.PackagePath = filepath.Dir(ineligibleFile), "example.test/docs/islands"
+	ineligibleIdx := -1
+	for i, component := range ineligibleAST.Components {
+		if component.IsIsland {
+			ineligibleIdx = i
+			break
+		}
+	}
+	if ineligibleIdx < 0 {
+		t.Fatal("missing LiveCounter island")
+	}
+	fallbackProg, err := ir.LowerIsland(ineligibleAST, ineligibleIdx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	counterSource := &IslandProgramSource{
+		Program:        counterProg,
+		SourceFile:     counterFile,
+		SourceHash:     contentHash([]byte(counterGSX)),
+		Candidate:      counterAST,
+		ComponentIndex: counterIdx,
+	}
+	fallbackSource := &IslandProgramSource{
+		Program:        fallbackProg,
+		SourceFile:     ineligibleFile,
+		SourceHash:     contentHash(ineligibleSrc),
+		Candidate:      ineligibleAST,
+		ComponentIndex: ineligibleIdx,
+	}
+
+	// Default ("vm") backend must not emit AOT artifacts.
+	vmArtifacts, err := admitAndLinkBuildIslands([]*IslandProgramSource{counterSource, fallbackSource}, "vm", ir.LowerIslandAOT, aot.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vmArtifacts) != 0 {
+		t.Fatalf("vm backend unexpectedly emitted AOT artifacts: %d", len(vmArtifacts))
+	}
+
+	aotArtifacts, err := admitAndLinkBuildIslands([]*IslandProgramSource{counterSource, fallbackSource}, "auto", ir.LowerIslandAOT, aot.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aotArtifacts) != 1 {
+		t.Fatalf("want 1 AOT artifact, got %d", len(aotArtifacts))
+	}
+	if _, ok := aotArtifacts[counterSource]; !ok {
+		t.Fatal("counter island was not compiled to AOT")
+	}
+	if _, ok := aotArtifacts[fallbackSource]; ok {
+		t.Fatal("ineligible island should stay on VM fallback")
+	}
+
+	distDir := filepath.Join(counterDir, "dist")
+	islandDir := filepath.Join(distDir, "assets", "islands")
+	if err := os.MkdirAll(islandDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := writeIslandManifestAssetsWithAOT(counterDir, islandDir, false, []*IslandProgramSource{counterSource, fallbackSource}, aotArtifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assets) != 2 {
+		t.Fatalf("want 2 island assets, got %d", len(assets))
+	}
+	aotAsset := assets[0]
+	if aotAsset.Name != "Counter" || aotAsset.Format != "aot" || !strings.HasSuffix(aotAsset.File, ".wasm") {
+		t.Fatalf("unexpected AOT asset metadata: %+v", aotAsset)
+	}
+	if aotAsset.BrotliSize <= 0 || aotAsset.BrotliSize >= 5*1024 {
+		t.Fatalf("want AOT .wasm.br under 5 KiB, got %d bytes", aotAsset.BrotliSize)
+	}
+	wasmPath := filepath.Join(islandDir, aotAsset.File)
+	wasmBytes, err := os.ReadFile(wasmPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWASMFraming(wasmBytes); err != nil {
+		t.Fatalf("emitted AOT wasm failed framing validation: %v", err)
+	}
+	brBytes, err := os.ReadFile(wasmPath + ".br")
+	if err != nil {
+		t.Fatalf("missing .wasm.br sidecar: %v", err)
+	}
+	if int64(len(brBytes)) != aotAsset.BrotliSize || len(brBytes) >= 5*1024 {
+		t.Fatalf("unexpected .wasm.br size: disk=%d manifest=%d", len(brBytes), aotAsset.BrotliSize)
+	}
+
+	vmAsset := assets[1]
+	if vmAsset.Name != "LiveCounter" || vmAsset.Format != "bin" || !strings.HasSuffix(vmAsset.File, ".gxi") {
+		t.Fatalf("unexpected VM fallback asset metadata: %+v", vmAsset)
+	}
+
+	resolved, ok := manifestRuntimeRefSourcePath(distDir, &BuildManifest{Islands: assets}, "/gosx/islands/Counter.wasm")
+	if !ok || resolved != wasmPath {
+		t.Fatalf("manifestRuntimeRefSourcePath(/gosx/islands/Counter.wasm) = %q, %v; want %q", resolved, ok, wasmPath)
+	}
+	t.Logf("Counter AOT emission: wasm=%d bytes, wasm.br=%d bytes", aotAsset.Size, aotAsset.BrotliSize)
 }

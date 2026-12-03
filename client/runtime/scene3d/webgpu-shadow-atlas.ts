@@ -38,7 +38,7 @@ const WGSL_SHADOW_ATLAS_STRUCTS = [
 const WGSL_SHADOW_ATLAS_FNS = [
   "const kAtlasHard4 = array<vec2f, 4>(vec2f(0.85, 0.35), vec2f(-0.85, -0.35), vec2f(-0.35, 0.85), vec2f(0.35, -0.85));",
   "",
-  "fn shadowAtlasSampleTile(atlas: texture_depth_2d, samp: sampler_comparison, tile: ShadowAtlasTile, worldPos: vec3f, atlasTexel: f32) -> f32 {",
+  "fn shadowAtlasSampleTile(atlas: texture_depth_2d_array, samp: sampler_comparison, tile: ShadowAtlasTile, worldPos: vec3f, atlasTexel: f32) -> f32 {",
   "    let p = tile.matrix * vec4f(worldPos, 1.0);",
   "    if (p.w <= 0.0) { return 1.0; }",
   "    let ndc = p.xyz / p.w;",
@@ -52,7 +52,7 @@ const WGSL_SHADOW_ATLAS_FNS = [
   "    var lit = 0.0;",
   "    for (var i = 0u; i < 4u; i = i + 1u) {",
   "        let suv = clamp(baseUV + kAtlasHard4[i] * atlasTexel * radius, uvMin, uvMax);",
-  "        lit = lit + textureSampleCompareLevel(atlas, samp, suv, receiver);",
+  "        lit = lit + textureSampleCompareLevel(atlas, samp, suv, 0, receiver);",
   "    }",
   "    return lit * 0.25;",
   "}",
@@ -64,7 +64,7 @@ const WGSL_SHADOW_ATLAS_FNS = [
   "    return select(5u, 4u, d.z >= 0.0);",
   "}",
   "",
-  "fn shadowAtlasParaboloid(atlas: texture_depth_2d, samp: sampler_comparison, light: ShadowAtlasLight, tileBase: u32, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, atlasTexel: f32) -> f32 {",
+  "fn shadowAtlasParaboloid(atlas: texture_depth_2d_array, samp: sampler_comparison, light: ShadowAtlasLight, tileBase: u32, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, atlasTexel: f32) -> f32 {",
   "    let rel = worldPos - light.posRange.xyz;",
   "    let dist = length(rel);",
   "    let range = max(light.posRange.w, 0.001);",
@@ -81,12 +81,12 @@ const WGSL_SHADOW_ATLAS_FNS = [
   "    var lit = 0.0;",
   "    for (var i = 0u; i < 4u; i = i + 1u) {",
   "        let suv = clamp(baseUV + kAtlasHard4[i] * atlasTexel, uvMin, uvMax);",
-  "        lit = lit + textureSampleCompareLevel(atlas, samp, suv, receiver);",
+  "        lit = lit + textureSampleCompareLevel(atlas, samp, suv, 0, receiver);",
   "    }",
   "    return lit * 0.25;",
   "}",
   "",
-  "fn shadowAtlasFactor(atlas: texture_depth_2d, samp: sampler_comparison, light: ShadowAtlasLight, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, viewDepth: f32, atlasTexel: f32) -> f32 {",
+  "fn shadowAtlasFactor(atlas: texture_depth_2d_array, samp: sampler_comparison, light: ShadowAtlasLight, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, viewDepth: f32, atlasTexel: f32) -> f32 {",
   "    if (light.tileCount == 0u) { return 1.0; }",
   "    if (light.kind == 2u) {",
   "        let face = min(shadowAtlasPointCubeFace(worldPos - light.posRange.xyz), light.tileCount - 1u);",
@@ -409,6 +409,7 @@ function wgpuPackShadowAtlasUniforms(plan: any, buffer?: ArrayBuffer): ArrayBuff
 function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBGPU_SHADOW_ATLAS_DEFAULT_SIZE) {
   let texture: any = null;
   let view: any = null;
+  let attachView: any = null;
   let allocatedSize = 0;
   let uniformBuffer: any = null;
   const scratchUniforms = new ArrayBuffer(6672);
@@ -416,7 +417,7 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
   function ensureAtlas(size: number) {
     const limit = device && device.limits && device.limits.maxTextureDimension2D ? device.limits.maxTextureDimension2D : 8192;
     const want = wgpuNormalizeShadowAtlasSize(Math.min(limit, maxSize, size));
-    if (texture && allocatedSize === want) return { texture, view, size: want };
+    if (texture && allocatedSize === want) return { texture, view, renderView: attachView, size: want };
     if (texture) texture.destroy();
     texture = device.createTexture({
       label: "gosx-shadow-atlas",
@@ -424,17 +425,19 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
       format: "depth24plus",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
-    view = texture.createView();
+    attachView = texture.createView({ dimension: "2d", baseArrayLayer: 0, arrayLayerCount: 1 });
+    view = texture.createView({ dimension: "2d-array" });
     allocatedSize = want;
-    return { texture, view, size: want };
+    return { texture, view, renderView: attachView, size: want };
   }
 
   return {
     ensureAtlas,
+    renderView: function() { return attachView; },
+    atlasView: function() { return view; },
+    atlasSize: function() { return allocatedSize; },
     uniformBuffer: function() {
-      if (!uniformBuffer) {
-        uniformBuffer = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      }
+      if (!uniformBuffer) uniformBuffer = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       return uniformBuffer;
     },
     uploadPlan: function(plan: any) {
@@ -445,20 +448,17 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
       if (!encoder || !plan || !Array.isArray(plan.tiles) || plan.tiles.length === 0) return 0;
       const atlas = ensureAtlas(plan.atlasSize);
       // Clear the whole atlas once before encoding individual tile passes with loadOp: "load".
-      const clearPass = encoder.beginRenderPass({
+      encoder.beginRenderPass({
         label: "gosx-shadow-atlas-clear",
         colorAttachments: [],
-        depthStencilAttachment: { view: atlas.view, depthLoadOp: "clear", depthClearValue: 1.0, depthStoreOp: "store" },
-      });
-      clearPass.end();
-      for (let i = 0; i < plan.tiles.length; i++) {
-        renderTileFn(plan.tiles[i], atlas.view, i);
-      }
+        depthStencilAttachment: { view: atlas.renderView, depthLoadOp: "clear", depthClearValue: 1.0, depthStoreOp: "store" },
+      }).end();
+      for (let i = 0; i < plan.tiles.length; i++) renderTileFn(plan.tiles[i], atlas.renderView, i);
       this.uploadPlan(plan);
       return plan.tiles.length;
     },
     dispose: function() {
-      if (texture) { texture.destroy(); texture = null; view = null; }
+      if (texture) { texture.destroy(); texture = null; view = null; attachView = null; }
       if (uniformBuffer) { uniformBuffer.destroy(); uniformBuffer = null; }
       allocatedSize = 0;
     },

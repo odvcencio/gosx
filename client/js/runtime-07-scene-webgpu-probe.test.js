@@ -375,8 +375,9 @@ test("Scene3D WebGPU probe keeps optional features opt-in for headless devices",
 });
 
 for (const { name, supported, required, expected } of [
-  { name: "capable adapter requests the rich-material minimum", supported: 48, expected: 17 },
-  { name: "stricter manifest texture requirement survives", supported: 48, required: 24, expected: 24 },
+  { name: "capable adapter requests up to 32 sampled textures", supported: 48, expected: 32 },
+  { name: "narrow rich adapter caps at its supported texture limit", supported: 20, expected: 20 },
+  { name: "stricter manifest texture requirement survives", supported: 48, required: 36, expected: 36 },
   { name: "baseline adapter keeps its default texture limit", supported: 16, expected: undefined },
 ]) {
   test("Scene3D WebGPU " + name, async () => {

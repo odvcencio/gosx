@@ -100,6 +100,251 @@
     notifySharedSignalFallback(name, valueJSON);
   }
 
+  function readSignal(name) {
+    if (!name) return { found: false, value: undefined };
+    var shared = window.__gosx && window.__gosx.sharedSignals;
+    if (shared && shared.values && typeof shared.values.has === "function" && shared.values.has(name)) {
+      return { found: true, value: shared.values.get(name) };
+    }
+    var getter = window.__gosx_get_shared_signal;
+    if (typeof getter === "function") {
+      try {
+        var raw = getter(name);
+        if (typeof raw === "string" && raw !== "" && raw.indexOf("error:") !== 0) {
+          return { found: true, value: JSON.parse(raw) };
+        }
+      } catch (_) {}
+    }
+    return { found: false, value: undefined };
+  }
+
+  function parseOptimisticValue(raw) {
+    if (raw == null) return undefined;
+    var trimmed = String(raw).trim();
+    if (trimmed === "") return "";
+    if (trimmed === "true") return true;
+    if (trimmed === "false") return false;
+    if (trimmed === "null") return null;
+    if (/^-?[0-9]+(\.[0-9]+)?$/.test(trimmed)) {
+      var n = Number(trimmed);
+      if (isFinite(n)) return n;
+    }
+    var first = trimmed.charAt(0);
+    if (first === "{" || first === "[" || first === "\"") {
+      try { return JSON.parse(trimmed); } catch (_) {}
+    }
+    return raw;
+  }
+
+  var optimisticSeq = 0;
+  var activeSignalTokens = new Map();
+  var activeTargetTokens = new Map();
+
+  function parseOptimisticAttrs(spec) {
+    var pairs = [];
+    String(spec || "").split(";").forEach(function (item) {
+      var idx = item.indexOf(":");
+      if (idx < 1) return;
+      var name = item.slice(0, idx).trim();
+      var val = item.slice(idx + 1).trim();
+      if (!name || !bindingTargetAllowed(name, val)) return;
+      pairs.push({ name: name, value: val });
+    });
+    return pairs;
+  }
+
+  function collectOptimisticSpec(el, actionEl) {
+    var src = actionEl || el;
+    if (!src || typeof src.getAttribute !== "function") return null;
+    var signals = null;
+    var rawSignals = src.getAttribute("data-gosx-optimistic-signals");
+    if (rawSignals) {
+      try {
+        var parsed = JSON.parse(rawSignals);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          signals = parsed;
+        }
+      } catch (_) {}
+    }
+    var singleSignal = src.getAttribute("data-gosx-optimistic-signal") || "";
+    var hasSingleValue = typeof src.hasAttribute === "function"
+      ? src.hasAttribute("data-gosx-optimistic-value")
+      : src.getAttribute("data-gosx-optimistic-value") != null;
+    if (hasSingleValue) {
+      if (!singleSignal) singleSignal = src.getAttribute("data-gosx-action-signal") || "";
+      if (singleSignal) {
+        signals = signals || {};
+        signals[singleSignal] = parseOptimisticValue(src.getAttribute("data-gosx-optimistic-value"));
+      }
+    }
+
+    var targetSel = src.getAttribute("data-gosx-optimistic-target") || "";
+    var hasText = typeof src.hasAttribute === "function"
+      ? src.hasAttribute("data-gosx-optimistic-text")
+      : src.getAttribute("data-gosx-optimistic-text") != null;
+    var hasHTML = typeof src.hasAttribute === "function"
+      ? src.hasAttribute("data-gosx-optimistic-html")
+      : src.getAttribute("data-gosx-optimistic-html") != null;
+    var optClass = src.getAttribute("data-gosx-optimistic-class") || "";
+    var optAttr = src.getAttribute("data-gosx-optimistic-attr") || "";
+    if (!targetSel && (hasText || hasHTML || optClass || optAttr)) {
+      targetSel = src.getAttribute("data-gosx-action-target") || "";
+    }
+    var targets = [];
+    if (targetSel && (hasText || hasHTML || optClass || optAttr)) {
+      var targetEl = targetFor(targetSel);
+      if (targetEl) {
+        var mutation = { target: targetEl };
+        if (hasText) mutation.text = src.getAttribute("data-gosx-optimistic-text") || "";
+        if (hasHTML) mutation.html = src.getAttribute("data-gosx-optimistic-html") || "";
+        if (optClass) mutation.addClass = optClass;
+        if (optAttr) mutation.attrs = parseOptimisticAttrs(optAttr);
+        targets.push(mutation);
+      }
+    }
+    if (!signals && targets.length === 0) return null;
+    return { signals: signals, targets: targets };
+  }
+
+  function applyTargetClass(target, classSpec, add) {
+    if (!target || !classSpec) return;
+    var classes = String(classSpec).trim().split(/\s+/).filter(Boolean);
+    if (!classes.length) return;
+    if (target.classList && typeof target.classList.add === "function" && typeof target.classList.remove === "function") {
+      classes.forEach(function (cls) {
+        if (add) target.classList.add(cls);
+        else target.classList.remove(cls);
+      });
+      return;
+    }
+    var existing = String(target.className || "").trim().split(/\s+/).filter(Boolean);
+    if (add) {
+      classes.forEach(function (cls) { if (existing.indexOf(cls) < 0) existing.push(cls); });
+    } else {
+      existing = existing.filter(function (cls) { return classes.indexOf(cls) < 0; });
+    }
+    target.className = existing.join(" ");
+  }
+
+  function beginOptimistic(spec) {
+    if (!spec) return null;
+    var token = ++optimisticSeq;
+    var signalSnapshots = [];
+    var domSnapshots = [];
+
+    if (spec.signals && typeof spec.signals === "object") {
+      Object.keys(spec.signals).forEach(function (name) {
+        if (!name) return;
+        var prev = readSignal(name);
+        signalSnapshots.push({ name: name, found: prev.found, value: prev.value });
+        activeSignalTokens.set(name, token);
+        setSignal(name, spec.signals[name]);
+      });
+    }
+
+    if (Array.isArray(spec.targets)) {
+      spec.targets.forEach(function (entry) {
+        if (!entry || !entry.target) return;
+        var target = entry.target;
+        var snap = {
+          target: target,
+          hasText: Object.prototype.hasOwnProperty.call(entry, "text"),
+          prevText: target.textContent,
+          hasHTML: Object.prototype.hasOwnProperty.call(entry, "html"),
+          prevHTML: target.innerHTML,
+          hasClass: !!entry.addClass,
+          prevHasClassAttr: typeof target.hasAttribute === "function" ? target.hasAttribute("class") : false,
+          prevClassAttr: typeof target.getAttribute === "function" ? target.getAttribute("class") : null,
+          prevClassName: target.className,
+          attrs: [],
+        };
+        if (Array.isArray(entry.attrs) && entry.attrs.length) {
+          entry.attrs.forEach(function (pair) {
+            var existed = typeof target.hasAttribute === "function"
+              ? target.hasAttribute(pair.name)
+              : (typeof target.getAttribute === "function" && target.getAttribute(pair.name) !== null);
+            var prevVal = typeof target.getAttribute === "function" ? target.getAttribute(pair.name) : null;
+            snap.attrs.push({ name: pair.name, existed: existed, value: prevVal });
+          });
+        }
+        domSnapshots.push(snap);
+        activeTargetTokens.set(target, token);
+        if (snap.hasText) target.textContent = entry.text;
+        if (snap.hasHTML) target.innerHTML = entry.html;
+        if (snap.hasClass) applyTargetClass(target, entry.addClass, true);
+        if (Array.isArray(entry.attrs)) {
+          entry.attrs.forEach(function (pair) {
+            if (typeof target.setAttribute === "function") target.setAttribute(pair.name, pair.value);
+          });
+        }
+      });
+    }
+
+    if (signalSnapshots.length === 0 && domSnapshots.length === 0) return null;
+
+    var tx = {
+      token: token,
+      signalSnapshots: signalSnapshots,
+      domSnapshots: domSnapshots,
+      settled: false,
+      commit: function () {
+        if (tx.settled) return false;
+        tx.settled = true;
+        signalSnapshots.forEach(function (s) {
+          if (activeSignalTokens.get(s.name) === token) activeSignalTokens.delete(s.name);
+        });
+        domSnapshots.forEach(function (d) {
+          if (activeTargetTokens.get(d.target) === token) activeTargetTokens.delete(d.target);
+        });
+        return true;
+      },
+      rollback: function () {
+        if (tx.settled) return false;
+        tx.settled = true;
+        signalSnapshots.forEach(function (s) {
+          if (activeSignalTokens.get(s.name) !== token) return;
+          activeSignalTokens.delete(s.name);
+          if (s.found) {
+            setSignal(s.name, s.value);
+          } else {
+            var shared = window.__gosx && window.__gosx.sharedSignals;
+            if (shared && shared.values && typeof shared.values.delete === "function") {
+              shared.values.delete(s.name);
+            }
+            setSignal(s.name, null);
+            if (shared && shared.values && typeof shared.values.delete === "function") {
+              shared.values.delete(s.name);
+            }
+          }
+        });
+        domSnapshots.forEach(function (d) {
+          if (activeTargetTokens.get(d.target) !== token) return;
+          activeTargetTokens.delete(d.target);
+          var target = d.target;
+          if (d.hasText) target.textContent = d.prevText;
+          if (d.hasHTML) target.innerHTML = d.prevHTML;
+          if (d.hasClass) {
+            if (d.prevHasClassAttr && d.prevClassAttr != null && typeof target.setAttribute === "function") {
+              target.setAttribute("class", d.prevClassAttr);
+            } else if (!d.prevHasClassAttr && d.prevClassName == null && typeof target.removeAttribute === "function") {
+              target.removeAttribute("class");
+            }
+            if (d.prevClassName !== undefined) target.className = d.prevClassName;
+          }
+          d.attrs.forEach(function (a) {
+            if (a.existed && a.value != null && typeof target.setAttribute === "function") {
+              target.setAttribute(a.name, a.value);
+            } else if (typeof target.removeAttribute === "function") {
+              target.removeAttribute(a.name);
+            }
+          });
+        });
+        return true;
+      },
+    };
+    return tx;
+  }
+
   function gosxActionRequest(url, opts) {
     if (window.__gosx && typeof window.__gosx.request === "function") {
       return window.__gosx.request(url, opts);
@@ -112,14 +357,14 @@
     formMethod: "formmethod",
   };
 
-  function actionFetch(el, method, url, body, contractEl) {
+  function actionFetch(el, method, url, body, contractEl, optimisticSpec) {
     var queue = window.__gosx.editQueue;
     var queued = contractEl || el;
-    var run = function () { return actionFetchNow(el, method, url, body, contractEl); };
+    var run = function () { return actionFetchNow(el, method, url, body, contractEl, optimisticSpec); };
     return queue && queued && queued.hasAttribute("data-gosx-queue") ? queue.run(run) : run();
   }
 
-  function actionFetchNow(el, method, url, body, contractEl) {
+  function actionFetchNow(el, method, url, body, contractEl, optimisticSpec) {
     var actionEl = contractEl || el;
     var opts = { method: method, headers: { Accept: "application/json" } };
     if (body !== undefined) {
@@ -137,6 +382,18 @@
         opts.headers["Content-Type"] = "application/x-www-form-urlencoded";
         opts.body = body;
       }
+    }
+    var optSpec = optimisticSpec || collectOptimisticSpec(el, actionEl);
+    var tx = optSpec ? beginOptimistic(optSpec) : null;
+    if (tx) {
+      dispatchActionEvent("gosx:action:optimistic", {
+        element: el,
+        actionElement: actionEl,
+        method: method,
+        url: url,
+        token: tx.token,
+        signals: optSpec.signals || null,
+      });
     }
     if (el && "disabled" in el) el.disabled = true;
     return gosxActionRequest(url, opts)
@@ -156,6 +413,14 @@
         return responsePayload(r).then(function (result) {
           // The body is ready; enable before projection restores focus.
           if (el && "disabled" in el) el.disabled = false;
+          var committed = !!r.ok && !(result && result.ok === false);
+          if (tx) {
+            if (committed) {
+              tx.commit();
+            } else {
+              tx.rollback();
+            }
+          }
           applyActionResult(actionEl, result, el);
           var detail = {
             element: el,
@@ -167,6 +432,12 @@
             response: r,
             result: result,
           };
+          if (tx) {
+            dispatchActionEvent(committed ? "gosx:action:commit" : "gosx:action:rollback", Object.assign({ token: tx.token }, detail));
+          }
+          if (committed && result && Array.isArray(result.invalidateTags) && result.invalidateTags.length > 0) {
+            dispatchActionEvent("gosx:action:invalidate", Object.assign({ tags: result.invalidateTags }, detail));
+          }
           dispatchActionEvent("gosx:action:result", detail);
           if (actionEl && typeof actionEl.getAttribute === "function") {
             var eventName = actionEl.getAttribute("data-gosx-action-event");
@@ -183,6 +454,18 @@
       })
       .catch(function (err) {
         if (el && "disabled" in el) el.disabled = false;
+        if (tx && tx.rollback()) {
+          dispatchActionEvent("gosx:action:rollback", {
+            element: el,
+            actionElement: actionEl,
+            method: method,
+            url: url,
+            ok: false,
+            status: 0,
+            token: tx.token,
+            error: err,
+          });
+        }
         console.warn("[gosx] action error", method, url, err);
         dispatchActionEvent("gosx:action:error", {
           element: el,
@@ -622,6 +905,10 @@
     applyResult: applyActionResult,
     dispatch: dispatchActionEvent,
     refreshBindings: refreshBindings,
+    optimistic: {
+      begin: beginOptimistic,
+      fromElement: collectOptimisticSpec,
+    },
   };
   window.__gosx.actions = Object.assign(window.__gosx.actions || {}, actionsAPI);
   gosxHost.actions = window.__gosx.actions;

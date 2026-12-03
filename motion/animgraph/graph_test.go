@@ -730,6 +730,46 @@ func TestFeedbackDecoding(t *testing.T) {
 	}
 }
 
+func TestMaxLayersSixteen(t *testing.T) {
+	if MaxLayers != 16 {
+		t.Fatalf("MaxLayers = %d, want 16", MaxLayers)
+	}
+	for _, count := range []int{10, 12, 16} {
+		g := Graph{
+			Clips: []Clip{{Name: "Idle", Duration: 1, Loop: true}},
+		}
+		for i := 0; i < count; i++ {
+			g.Layers = append(g.Layers, Layer{
+				Name: fmt.Sprintf("layer-%d", i),
+				Machine: StateMachine{
+					Entry:  "Idle",
+					States: []State{{Name: "Idle", Clip: "Idle"}},
+				},
+			})
+		}
+		p := mustProgram(t, g)
+		in := p.New("actor")
+		in.Step(frameDT)
+		frame, err := EncodeFrame(in)
+		if err != nil {
+			t.Fatalf("%d layers EncodeFrame failed: %v", count, err)
+		}
+		if len(frame) == 0 {
+			t.Fatalf("%d layers EncodeFrame returned empty frame", count)
+		}
+	}
+	tooMany := Graph{Clips: []Clip{{Name: "Idle", Duration: 1, Loop: true}}}
+	for i := 0; i < MaxLayers+1; i++ {
+		tooMany.Layers = append(tooMany.Layers, Layer{
+			Name:    fmt.Sprintf("layer-%d", i),
+			Machine: StateMachine{Entry: "Idle", States: []State{{Name: "Idle", Clip: "Idle"}}},
+		})
+	}
+	if _, err := tooMany.Compile(); err == nil {
+		t.Fatalf("expected error compiling %d layers (limit %d)", MaxLayers+1, MaxLayers)
+	}
+}
+
 func BenchmarkStep(b *testing.B) {
 	g := locomotion()
 	ik, look := Humanoid(false)

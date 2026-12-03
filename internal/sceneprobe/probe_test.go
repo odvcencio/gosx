@@ -215,19 +215,24 @@ func TestNeedsTerrainAndCrowdsReadBothShapes(t *testing.T) {
 func TestProbeNeedsPostFX(t *testing.T) {
 	// want: NeedsPostFX (both backends' chunks), NeedsWebGPUPostFX.
 	cases := map[string][2]bool{
-		`{}`:                                                          {false, false},
-		`{"postEffects":[{"kind":"bloom"}]}`:                          {false, false},
-		`{"postEffects":[{"kind":"decals"}]}`:                         {false, false},
-		`{"postEffects":[{"kind":"taa"}]}`:                            {true, true},
-		`{"postFX":[{"kind":"dof"}]}`:                                 {true, true},
-		`{"postEffects":[{"kind":"motionBlur"}]}`:                     {false, true},
-		`{"scene":{"postFX":[{"kind":"motionBlur"}]}}`:                {false, true},
-		`{"environment":{"autoExposure":{}}}`:                         {true, true},
-		`{"environment":{"autoExposure":null}}`:                       {false, false},
-		`{"scene":{"environment":{"autoExposure":{"key":0.2}}}}`:      {true, true},
-		`{"scene":{"postEffects":[{"kind":"bloom"},{"kind":"taa"}]}}`: {true, true},
-		`{"postFX":{"effects":[{"kind":"taa"}]}}`:                     {false, false},
-		`{"postEffects":[null,7,{"kind":3}]}`:                         {false, false},
+		`{}`:                                                                              {false, false},
+		`{"postEffects":[{"kind":"bloom"}]}`:                                              {false, false},
+		`{"postEffects":[{"kind":"decals"}]}`:                                             {false, false},
+		`{"postEffects":[{"kind":"taa"}]}`:                                                {true, true},
+		`{"postFX":[{"kind":"dof"}]}`:                                                     {true, true},
+		`{"postEffects":[{"kind":"motionBlur"}]}`:                                         {false, true},
+		`{"scene":{"postFX":[{"kind":"motionBlur"}]}}`:                                    {false, true},
+		`{"environment":{"autoExposure":{}}}`:                                             {true, true},
+		`{"environment":{"autoExposure":null}}`:                                           {false, false},
+		`{"scene":{"environment":{"autoExposure":{"key":0.2}}}}`:                          {true, true},
+		`{"environment":{"volumetricFog":{"enabled":true}}}`:                              {false, true},
+		`{"environment":{"volumetricFog":{"enabled":false}}}`:                             {false, false},
+		`{"environment":{"volumetricFog":null}}`:                                          {false, false},
+		`{"scene":{"environment":{"volumetricFog":{"enabled":true,"baseDensity":0.02}}}}`: {false, true},
+		`{"postEffects":[{"kind":"volumetricFog"}]}`:                                      {false, true},
+		`{"scene":{"postEffects":[{"kind":"bloom"},{"kind":"taa"}]}}`:                     {true, true},
+		`{"postFX":{"effects":[{"kind":"taa"}]}}`:                                         {false, false},
+		`{"postEffects":[null,7,{"kind":3}]}`:                                             {false, false},
 	}
 	for raw, want := range cases {
 		p := Decode(json.RawMessage(raw))

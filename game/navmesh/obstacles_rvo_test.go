@@ -1,0 +1,274 @@
+package navmesh_test
+
+import (
+	"math"
+	"sync"
+	"testing"
+
+	"m31labs.dev/gosx/game/navmesh"
+)
+
+func buildGridNavMesh(cols, rows int, cellSize float64) *navmesh.NavMesh {
+	m := &navmesh.NavMesh{
+		Version:     1,
+		CellSize:    0.5,
+		CellHeight:  0.2,
+		AgentRadius: 0.25,
+		AgentHeight: 1.8,
+	}
+	for r := 0; r <= rows; r++ {
+		for c := 0; c <= cols; c++ {
+			m.Verts = append(m.Verts, navmesh.Vec3{
+				X: float64(c) * cellSize,
+				Y: 0,
+				Z: float64(r) * cellSize,
+			})
+		}
+	}
+	stride := cols + 1
+	for r := 0; r < rows; r++ {
+		for c := 0; c < cols; c++ {
+			v0 := int32(r*stride + c)
+			v1 := v0 + 1
+			v2 := v1 + int32(stride)
+			v3 := v0 + int32(stride)
+			m.Polys = append(m.Polys, navmesh.Poly{
+				Verts:              []int32{v0, v1, v2, v3},
+				Area:               1,
+				Flags:              1,
+				MinClearanceHeight: 3.0,
+			})
+		}
+	}
+	m.RecomputeBoundsAndAdjacency()
+	return m
+}
+
+func TestDynamicObstacleCarvingIncrementalAndPathAround(t *testing.T) {
+	// 4x4 grid of 5m cells ([0..20] x [0..20]) -> 16 base polygons.
+	base := buildGridNavMesh(4, 4, 5.0)
+	dyn := navmesh.NewDynamicNavMesh(base)
+
+	start := navmesh.Vec3{X: 2.5, Y: 0, Z: 10.0}
+	goal := navmesh.Vec3{X: 17.5, Y: 0, Z: 10.0}
+	filter := navmesh.DefaultFilter()
+
+	// Unobstructed path goes straight across Z=10.
+	before, ok := dyn.Mesh().FindPath(start, goal, filter)
+	if !ok || before.Partial {
+		t.Fatalf("expected unobstructed path, got ok=%v partial=%v", ok, before.Partial)
+	}
+	if len(before.Waypoints) != 2 {
+		t.Fatalf("expected straight 2-waypoint path, got %d waypoints", len(before.Waypoints))
+	}
+
+	// Carve a box obstacle directly in the middle at (10, 0, 10) blocking Z in [7, 13].
+	boxID := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 10, Y: 0.5, Z: 10},
+		HalfExtents: navmesh.Vec3{X: 1.5, Y: 1.0, Z: 3.0},
+		Yaw:         0.2,
+	})
+	stats := dyn.Stats()
+	if stats.DirtyBasePolys == 0 || stats.DirtyBasePolys >= len(base.Polys) {
+		t.Fatalf("expected incremental carve of affected polygons only, got dirty=%d of %d", stats.DirtyBasePolys, len(base.Polys))
+	}
+
+	carvedMesh := dyn.Mesh()
+	// Center of obstacle must no longer lie on any walkable polygon.
+	if _, inside := carvedMesh.PointInPolyXZ(navmesh.Vec3{X: 10, Z: 10}, 0); inside {
+		t.Fatal("obstacle center should not be inside poly 0")
+	}
+	nearest, pt, okN := carvedMesh.FindNearestPoly(navmesh.Vec3{X: 10, Z: 10}, navmesh.Vec3{X: 10, Y: 2, Z: 10}, filter)
+	if !okN || nearest < 0 || pt.DistanceXZ(navmesh.Vec3{X: 10, Z: 10}) < 1.0 {
+		t.Fatalf("expected nearest walkable point outside carved box, got poly=%d pt=%+v", nearest, pt)
+	}
+
+	around, ok := carvedMesh.FindPath(start, goal, filter)
+	if !ok || around.Partial {
+		t.Fatalf("expected detour path around carved box, got ok=%v partial=%v", ok, around.Partial)
+	}
+	if len(around.Waypoints) < 3 {
+		t.Fatalf("expected path to bend around carved box, got %+v", around.Waypoints)
+	}
+	if around.TotalCost <= before.TotalCost {
+		t.Fatalf("detour cost %v should exceed unobstructed cost %v", around.TotalCost, before.TotalCost)
+	}
+
+	// Add a cylinder obstacle on another cell and move it, then remove both.
+	cylID := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:   navmesh.ObstacleCylinder,
+		Center: navmesh.Vec3{X: 12, Y: 0.5, Z: 6},
+		Radius: 1.4,
+		Height: 2.0,
+	})
+	if !dyn.UpdateObstacle(cylID, navmesh.Obstacle{
+		Kind:   navmesh.ObstacleCylinder,
+		Center: navmesh.Vec3{X: 10, Y: 0.5, Z: 14},
+		Radius: 1.4,
+		Height: 2.0,
+	}) {
+		t.Fatal("UpdateObstacle failed")
+	}
+	if !dyn.RemoveObstacle(boxID) || !dyn.RemoveObstacle(cylID) {
+		t.Fatal("RemoveObstacle failed")
+	}
+	restored, ok := dyn.Mesh().FindPath(start, goal, filter)
+	if !ok || restored.Partial || len(restored.Waypoints) != 2 {
+		t.Fatalf("expected straight path restored after removing obstacles, got %+v", restored)
+	}
+}
+
+func TestRVOCrowdAntipodalSwapCollisionFreeAndDeterministic(t *testing.T) {
+	runSim := func() []navmesh.Vec3 {
+		mesh := buildGridNavMesh(4, 4, 5.0)
+		crowd := navmesh.NewCrowd(navmesh.CrowdConfig{
+			CellSize: 2.5,
+			Mesh:     mesh,
+			Filter:   navmesh.DefaultFilter(),
+		})
+		const numAgents = 8
+		center := navmesh.Vec3{X: 10, Y: 0, Z: 10}
+		ringR := 5.5
+		goals := make([]navmesh.Vec3, numAgents)
+		ids := make([]int, numAgents)
+
+		for i := 0; i < numAgents; i++ {
+			ang := (2.0 * math.Pi * float64(i)) / float64(numAgents)
+			pos := navmesh.Vec3{
+				X: center.X + ringR*math.Cos(ang),
+				Y: 0,
+				Z: center.Z + ringR*math.Sin(ang),
+			}
+			goals[i] = navmesh.Vec3{
+				X: center.X - ringR*math.Cos(ang),
+				Y: 0,
+				Z: center.Z - ringR*math.Sin(ang),
+			}
+			ids[i] = crowd.AddAgent(navmesh.CrowdAgent{
+				Position:        pos,
+				Radius:          0.45,
+				MaxSpeed:        2.5,
+				NeighborDist:    5.0,
+				TimeHorizon:     2.0,
+				TimeHorizonObst: 1.0,
+				MaxNeighbors:    8,
+			})
+		}
+
+		dt := 1.0 / 30.0
+		for step := 0; step < 260; step++ {
+			for i, id := range ids {
+				ag, _ := crowd.Agent(id)
+				toGoal := goals[i].Sub(ag.Position)
+				toGoal.Y = 0
+				dist := toGoal.Len()
+				var pref navmesh.Vec3
+				if dist > 0.1 {
+					spd := math.Min(ag.MaxSpeed, dist/dt)
+					pref = toGoal.Mul(spd / dist)
+				}
+				crowd.SetPreferredVelocity(id, pref)
+			}
+			crowd.Step(dt)
+
+			// Verify no pair penetrates past combined radii tolerance.
+			ags := crowd.Agents()
+			for i := 0; i < len(ags); i++ {
+				for j := i + 1; j < len(ags); j++ {
+					d := ags[i].Position.DistanceXZ(ags[j].Position)
+					minSep := ags[i].Radius + ags[j].Radius - 0.12
+					if d < minSep {
+						t.Fatalf("step %d: agents %d & %d collided: dist=%.4f < %.4f", step, ags[i].ID, ags[j].ID, d, minSep)
+					}
+				}
+			}
+		}
+
+		out := make([]navmesh.Vec3, numAgents)
+		for i, id := range ids {
+			ag, _ := crowd.Agent(id)
+			out[i] = ag.Position
+			if d := ag.Position.DistanceXZ(goals[i]); d > 0.5 {
+				t.Fatalf("agent %d did not reach goal: dist=%.3f", id, d)
+			}
+		}
+		return out
+	}
+
+	first := runSim()
+	second := runSim()
+	for i := range first {
+		if first[i] != second[i] {
+			t.Fatalf("non-deterministic RVO2 position at agent %d: %+v vs %+v", i, first[i], second[i])
+		}
+	}
+}
+
+func TestRVOCrowdAvoidsCarvedObstacleBoundary(t *testing.T) {
+	base := buildGridNavMesh(2, 2, 10.0)
+	dyn := navmesh.NewDynamicNavMesh(base)
+	dyn.AddObstacle(navmesh.Obstacle{
+		Kind:     navmesh.ObstacleCylinder,
+		Center:   navmesh.Vec3{X: 10, Y: 0.5, Z: 10},
+		Radius:   1.5,
+		Height:   2.0,
+		Margin:   0.3,
+		Segments: 8,
+	})
+
+	crowd := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0, Filter: navmesh.DefaultFilter()})
+	crowd.SyncObstaclesFromDynamicNavMesh(dyn)
+
+	id := crowd.AddAgent(navmesh.CrowdAgent{
+		Position:        navmesh.Vec3{X: 4, Y: 0, Z: 10.2},
+		Radius:          0.4,
+		MaxSpeed:        3.0,
+		NeighborDist:    4.0,
+		TimeHorizon:     1.5,
+		TimeHorizonObst: 1.2,
+	})
+
+	for step := 0; step < 80; step++ {
+		ag, _ := crowd.Agent(id)
+		goal := navmesh.Vec3{X: 16, Y: 0, Z: 10.2}
+		dir := goal.Sub(ag.Position)
+		if d := dir.Len(); d > 0.05 {
+			crowd.SetPreferredVelocity(id, dir.Mul(math.Min(ag.MaxSpeed, d*5)/d))
+		}
+		crowd.Step(1.0 / 30.0)
+	}
+	ag, _ := crowd.Agent(id)
+	if ag.Position.DistanceXZ(navmesh.Vec3{X: 10, Z: 10}) < 1.3 {
+		t.Fatalf("agent walked inside carved obstacle: pos=%+v", ag.Position)
+	}
+}
+
+func TestDynamicNavMeshAndCrowdRaceSafe(t *testing.T) {
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			base := buildGridNavMesh(3, 3, 5.0)
+			dyn := navmesh.NewDynamicNavMesh(base)
+			dyn.AddObstacle(navmesh.Obstacle{
+				Kind:        navmesh.ObstacleBox,
+				Center:      navmesh.Vec3{X: 7.5 + float64(id)*0.2, Z: 7.5},
+				HalfExtents: navmesh.Vec3{X: 1, Y: 1, Z: 1},
+			})
+			crowd := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 3.0})
+			crowd.SyncObstaclesFromDynamicNavMesh(dyn)
+			for k := 0; k < 4; k++ {
+				crowd.AddAgent(navmesh.CrowdAgent{
+					Position:          navmesh.Vec3{X: 2 + float64(k), Z: 2},
+					PreferredVelocity: navmesh.Vec3{X: 1.5, Z: 1.5},
+				})
+			}
+			for step := 0; step < 20; step++ {
+				crowd.Step(1.0 / 30.0)
+			}
+		}(g)
+	}
+	wg.Wait()
+}

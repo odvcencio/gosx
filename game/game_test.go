@@ -879,3 +879,54 @@ func TestGameProfilesDefaultToVsyncDivisorPacing(t *testing.T) {
 		t.Fatalf("authored framePacing = %v, want fixed", props["framePacing"])
 	}
 }
+
+func TestRuntimeFixedStepInputEdgesNoDropOrDoubleFire(t *testing.T) {
+	var fixedPresses, fixedReleases int
+	var updatePresses int
+	rt := New(Config{
+		FixedStep: time.Second / 60,
+		Systems: []System{
+			Func("update", PhaseUpdate, func(ctx *Context) error {
+				if ctx.Input.Pressed("jump") {
+					updatePresses++
+				}
+				return nil
+			}),
+			Func("fixed", PhaseFixedUpdate, func(ctx *Context) error {
+				if ctx.Input.Pressed("jump") {
+					fixedPresses++
+				}
+				if ctx.Input.Released("jump") {
+					fixedReleases++
+				}
+				return nil
+			}),
+		},
+	})
+	// 0-step render frame: press happens during half-frame delta, must not be lost before fixed step runs.
+	rt.Input().Apply(InputEvent{Kind: EventActionDown, Action: "jump"})
+	f0, err := rt.Step(time.Second / 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f0.FixedSteps != 0 || updatePresses != 1 || fixedPresses != 0 {
+		t.Fatalf("step0 got fixedSteps=%d updatePresses=%d fixedPresses=%d", f0.FixedSteps, updatePresses, fixedPresses)
+	}
+	// Next frame completes the fixed step: PhaseFixedUpdate must receive the latched press once, PhaseUpdate must not double-see it.
+	f1, err := rt.Step(time.Second / 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f1.FixedSteps != 1 || updatePresses != 1 || fixedPresses != 1 {
+		t.Fatalf("step1 got fixedSteps=%d updatePresses=%d fixedPresses=%d", f1.FixedSteps, updatePresses, fixedPresses)
+	}
+	// 2-step catch-up frame: release edge must fire exactly once across both fixed steps.
+	rt.Input().Apply(InputEvent{Kind: EventActionUp, Action: "jump"})
+	f2, err := rt.Step(2 * (time.Second / 60))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f2.FixedSteps != 2 || fixedReleases != 1 {
+		t.Fatalf("step2 got fixedSteps=%d fixedReleases=%d, want 2 and 1", f2.FixedSteps, fixedReleases)
+	}
+}

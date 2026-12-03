@@ -48,6 +48,7 @@
         "bootstrap-src/15c-scene-backend-registry.ts",
         "bootstrap-src/15a-scene-postfx-shared.ts",
         "../runtime/scene3d/dom-regions.ts",
+        "../runtime/scene3d/html-surface.ts",
         "bootstrap-src/15a1-scene-texture-budget.ts",
         "bootstrap-src/16b-scene-hdr.ts",
         "../runtime/scene3d/ocean-waves.ts",
@@ -88,6 +89,7 @@
         "../runtime/scene3d/webgpu-helpers.ts",
         "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
+        "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
@@ -139,6 +141,7 @@
         "../runtime/host/deferred-engines.ts",
         "bootstrap-src/30b-tail-engine-mounting.ts",
         "../runtime/host/hubs.ts",
+        "../runtime/host/gsxr.ts",
         "bootstrap-src/30c1-tail-hub-fight-input.ts",
         "bootstrap-src/30c2-tail-arcade-audio.ts",
         "../runtime/host/disposal.ts",
@@ -243,6 +246,7 @@
         "../runtime/host/hubs.ts",
         "bootstrap-src/30c1-tail-hub-fight-input.ts",
         "bootstrap-src/30c2-tail-arcade-audio.ts",
+        "../runtime/host/gsxr.ts",
         "../runtime/host/hub-disposal.ts",
         "bootstrap-src/26c-feature-hubs-suffix.ts"
       ]
@@ -435,6 +439,7 @@
         "../runtime/scene3d/webgpu-helpers.ts",
         "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
+        "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
@@ -577,6 +582,80 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-visbuffer.js",
+      "sources": [
+        "../runtime/scene3d/gpu-scene-wgpu.ts",
+        "../runtime/scene3d/visbuffer-wgpu.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-vsm.js",
+      "sources": [
+        "../runtime/scene3d/vsm-wgpu.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-taau.js",
+      "sources": [
+        "../runtime/scene3d/taau-wgpu.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-hair-sss.js",
+      "sources": [
+        "../runtime/scene3d/hair-sss-wgpu.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-gpu-bvh.js",
+      "sources": [
+        "../runtime/scene3d/gpu-bvh-wgpu.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-gi.js",
+      "sources": [
+        "../runtime/scene3d/gi-wgpu.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-pathtracer.js",
+      "sources": [
+        "../runtime/scene3d/pathtracer-wgpu.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-elio-vfx.js",
+      "sources": [
+        "../runtime/scene3d/elio-vfx.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-elio-synth.js",
+      "sources": [
+        "../runtime/scene3d/elio-synth.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-world-stream.js",
+      "sources": [
+        "../runtime/scene3d/floating-origin.ts",
+        "../runtime/scene3d/world-stream.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-audio-worklet.js",
+      "sources": [
+        "../runtime/host/audio-worklet-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-pipeline-idb-cache.js",
+      "sources": [
+        "../runtime/scene3d/pipeline-idb-cache.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-model-preparation.js",
       "sources": [
         "../runtime/scene3d/model-preparation.ts"
@@ -644,6 +723,12 @@
       "sources": [
         "../runtime/scene3d/mount-pan.ts",
         "../runtime/scene3d/mount-zoom.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-html-surface.js",
+      "sources": [
+        "../runtime/scene3d/html-surface.ts"
       ]
     },
     {

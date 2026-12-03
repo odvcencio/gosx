@@ -97,8 +97,9 @@ type Environment struct {
 	// keeps the flat Props.Background clear color. See sky.go.
 	Sky *Sky
 	// Ocean describes the open-ocean surface. See ocean.go.
-	Haze  *Haze
-	Ocean *Ocean
+	Haze          *Haze
+	VolumetricFog *VolumetricFogConfig
+	Ocean         *Ocean
 	// Terrain is the heightmap ground surface. See terrain.go.
 	Terrain *Terrain
 	// Wind is the shared wind field vegetation sways under. See wind.go.
@@ -119,11 +120,25 @@ type Environment struct {
 	FogDensity float64 // for exponential fog (0 = no fog)
 	// Crowds are stadium, arena and concert audiences. See crowd.go and
 	// docs/scene3d-crowd.md.
-	Crowds     []Crowd
-	Transition Transition
-	InState    *EnvironmentProps
-	OutState   *EnvironmentProps
-	Live       []string
+	Crowds []Crowd
+	// Content-gated Moonshot WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
+	VisBuffer        *VisBufferConfig        `json:"visBuffer,omitempty"`
+	VSM              *VSMConfig              `json:"vsm,omitempty"`
+	GI               *GIConfig               `json:"gi,omitempty"`
+	PathTracer       *PathTracerConfig       `json:"pathTracer,omitempty"`
+	TAAU             *TAAUConfig             `json:"taau,omitempty"`
+	HairSSS          *HairSSSConfig          `json:"hairSSS,omitempty"`
+	GPUBVH           *GPUBVHConfig           `json:"gpuBVH,omitempty"`
+	ElioVFX          *ElioVFXConfig          `json:"elioVFX,omitempty"`
+	ElioSynth        *ElioSynthConfig        `json:"elioSynth,omitempty"`
+	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
+	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
+	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
+	Transition       Transition
+	InState          *EnvironmentProps
+	OutState         *EnvironmentProps
+	Live             []string
 }
 
 // Props is the typed Go-side Scene3D surface. It lowers into the current
@@ -346,6 +361,20 @@ type Props struct {
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).
 	GPUDriven *GPUDriven
+	// Content-gated Moonshot WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
+	VisBuffer        *VisBufferConfig        `json:"visBuffer,omitempty"`
+	VSM              *VSMConfig              `json:"vsm,omitempty"`
+	GI               *GIConfig               `json:"gi,omitempty"`
+	PathTracer       *PathTracerConfig       `json:"pathTracer,omitempty"`
+	TAAU             *TAAUConfig             `json:"taau,omitempty"`
+	HairSSS          *HairSSSConfig          `json:"hairSSS,omitempty"`
+	GPUBVH           *GPUBVHConfig           `json:"gpuBVH,omitempty"`
+	ElioVFX          *ElioVFXConfig          `json:"elioVFX,omitempty"`
+	ElioSynth        *ElioSynthConfig        `json:"elioSynth,omitempty"`
+	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
+	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
+	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 }
 
 // Compression configures scalar quantization for Scene3D vertex data.
@@ -1263,6 +1292,11 @@ type HTMLSurface struct {
 	AnchorY          float64
 	Occlude          bool
 	PointerEvents    string
+	Interactive      bool
+	WheelScroll      bool
+	DoubleSided      bool
+	RenderMode       string
+	TextQuad         *HTMLTextQuad
 	Transition       Transition
 	Live             []string
 }
@@ -2701,37 +2735,7 @@ func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
 }
 
 func htmlSurfaceFallback(surface HTMLSurface) HTML {
-	textureWidth, textureHeight := htmlSurfaceTextureSize(surface)
-	surfaceWidth, surfaceHeight := htmlSurfaceWorldSize(surface, textureWidth, textureHeight)
-	return HTML{
-		ID:               surface.ID,
-		Target:           surface.Target,
-		Mode:             HTMLTexture,
-		Markup:           surface.Markup,
-		ClassName:        surface.ClassName,
-		Fallback:         htmlSurfaceFallbackValue(surface),
-		FallbackReason:   htmlSurfaceFallbackReason(surface),
-		TextureKey:       strings.TrimSpace(surface.TextureKey),
-		TextureWidth:     textureWidth,
-		TextureHeight:    textureHeight,
-		MaxTexturePixels: surface.MaxTexturePixels,
-		SurfaceWidth:     surfaceWidth,
-		SurfaceHeight:    surfaceHeight,
-		Position:         surface.Position,
-		Rotation:         surface.Rotation,
-		Spin:             surface.Spin,
-		Priority:         surface.Priority,
-		Width:            surfaceWidth,
-		Height:           surfaceHeight,
-		Scale:            surface.Scale,
-		Opacity:          surface.Opacity,
-		AnchorX:          surface.AnchorX,
-		AnchorY:          surface.AnchorY,
-		Occlude:          surface.Occlude,
-		PointerEvents:    surface.PointerEvents,
-		Transition:       surface.Transition,
-		Live:             surface.Live,
-	}
+	return lowerHTMLSurface(surface)
 }
 
 func htmlSurfaceFallbackValue(surface HTMLSurface) string {
@@ -3325,6 +3329,14 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		CullRadius:      im.CullRadius,
 		CullBackend:     im.CullBackend,
 		ParentNode:      strings.TrimSpace(im.ParentNode),
+	}
+	switch g := im.Geometry.(type) {
+	case BufferGeometry:
+		record.Vertices = bufferGeometryVertices(g)
+	case *BufferGeometry:
+		if g != nil {
+			record.Vertices = bufferGeometryVertices(*g)
+		}
 	}
 	// Apply geometry dimensions.
 	if geometryProps != nil {

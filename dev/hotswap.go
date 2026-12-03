@@ -55,6 +55,10 @@ func (s *Server) emitChange(paths []string) {
 		s.emitSelena(paths)
 		return
 	}
+	if s.ElioChange != nil && isElioChange(paths) && !s.isQuarantined() {
+		s.emitElio(paths)
+		return
+	}
 	if isCSSChange(paths) && !s.isQuarantined() {
 		s.emitCSS(paths)
 		return
@@ -255,6 +259,7 @@ func (s *Server) markBuilt() {
 	s.mu.Lock()
 	s.lastBuild = time.Now()
 	s.lastError = ""
+	s.lastDiagnostics = nil
 	s.mu.Unlock()
 }
 

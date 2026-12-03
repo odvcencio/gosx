@@ -739,8 +739,9 @@
     _webgpuRequestedFeatures = sceneWebGPUMergeFeatureLists(sceneWebGPURequestedFeatureList(adapter), _webgpuRequiredFeatures);
     _webgpuRequiredLimits = sceneWebGPURequiredLimitsFromManifest();
     _webgpuAdapterLimits = sceneWebGPULimitsSnapshot(adapter.limits);
-    if (Number(_webgpuAdapterLimits.maxSampledTexturesPerShaderStage) >= SCENE_WEBGPU_RICH_MATERIAL_TEXTURES) {
-      _webgpuRequiredLimits.maxSampledTexturesPerShaderStage = Math.max(SCENE_WEBGPU_RICH_MATERIAL_TEXTURES, Number(_webgpuRequiredLimits.maxSampledTexturesPerShaderStage) || 0);
+    var adapterTextures = Number(_webgpuAdapterLimits.maxSampledTexturesPerShaderStage) || 0;
+    if (adapterTextures >= SCENE_WEBGPU_RICH_MATERIAL_TEXTURES) {
+      _webgpuRequiredLimits.maxSampledTexturesPerShaderStage = Math.max(Math.min(adapterTextures, 32), Number(_webgpuRequiredLimits.maxSampledTexturesPerShaderStage) || 0);
     }
     _webgpuAdapterInfo = sceneWebGPUAdapterInfoSnapshot(adapter);
   }

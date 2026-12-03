@@ -689,15 +689,10 @@ interface RenderGraphExecutor {
     const texDim = desc.dimension === "3d" ? "3d" : "2d";
     const viewDim = desc.dimension === "3d" ? "3d" : (desc.dimension === "2d-array" ? "2d-array" : "2d");
     const size = desc.dimension === "2d" ? [desc.width, desc.height, 1] : [desc.width, desc.height, desc.depthOrArrayLayers];
-    const texture = device.createTexture({
-      label,
-      dimension: texDim,
-      size,
-      format: desc.format,
-      sampleCount: desc.sampleCount,
-      mipLevelCount: desc.mipLevelCount,
-      usage: rgUsageMask(desc.usage),
-    });
+    const texture = device.createTexture(Object.assign(
+      { label, dimension: texDim, size, format: desc.format, mipLevelCount: desc.mipLevelCount, usage: rgUsageMask(desc.usage) },
+      ({ 2: { sampleCount: 2 }, 4: { sampleCount: 4 }, 8: { sampleCount: 8 } } as Record<number, any>)[desc.sampleCount],
+    ));
     const view = texture.createView({ dimension: viewDim });
     return { texture, view };
   }

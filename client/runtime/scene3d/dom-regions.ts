@@ -14,6 +14,36 @@
 
   var SCENE_DOM_REGION_MAX = 16;
   var SCENE_DOM_REGION_DEFAULT_MAX = 8;
+  var SCENE3D_DEFAULT_CAMERA_PROPS: Array<[string, string]> = [
+    ["--scene-cam-x", "x"],
+    ["--scene-cam-y", "y"],
+    ["--scene-cam-z", "z"],
+    ["--scene-cam-fov", "fov"],
+    ["--scene-cam-near", "near"],
+    ["--scene-cam-far", "far"],
+    ["--scene-cam-rot-x", "rotationX"],
+    ["--scene-cam-rot-y", "rotationY"],
+    ["--scene-cam-rot-z", "rotationZ"],
+    ["--scene-cam-target-x", "targetX"],
+    ["--scene-cam-target-y", "targetY"],
+    ["--scene-cam-target-z", "targetZ"],
+  ];
+  var SCENE3D_DEFAULT_LIGHTING_PROPS: Array<[string, string]> = [
+    ["--scene-ambient-color", "ambientColor"],
+    ["--scene-ambient-intensity", "ambientIntensity"],
+    ["--scene-sky-color", "skyColor"],
+    ["--scene-sky-intensity", "skyIntensity"],
+    ["--scene-ground-color", "groundColor"],
+    ["--scene-ground-intensity", "groundIntensity"],
+    ["--scene-fog-color", "fogColor"],
+    ["--scene-fog-density", "fogDensity"],
+    ["--scene-exposure", "exposure"],
+    ["--scene-sun-color", "sunColor"],
+    ["--scene-sun-intensity", "sunIntensity"],
+    ["--scene-sun-dir", "sunDirection"],
+    ["--scene-light-color", "lightColor"],
+    ["--scene-light-intensity", "lightIntensity"],
+  ];
 
   function sceneDOMRegionNumber(value: any, fallback: any) {
     var n = Number(value);
@@ -442,27 +472,517 @@
       scheduleMeasure();
     }
 
+    var uniformSync = createScene3DUniformSync(mount, currentCanvas, state, scheduledRender);
+
     configure(state && state.postEffects);
+    if (state && (Array.isArray(state.scene3dBindings) && state.scene3dBindings.length > 0 || Array.isArray(state.scene3dRules) && state.scene3dRules.length > 0)) {
+      uniformSync.configure(state.scene3dBindings || state.scene3dRules);
+    }
 
     return {
       configure: configure,
-      schedule: scheduleMeasure,
+      configureBindings: function(bindings: any) {
+        return uniformSync.configure(bindings);
+      },
+      schedule: function() {
+        scheduleMeasure();
+        uniformSync.schedule();
+      },
       dispose: function() {
         disposed = true;
         disableGeometryTracking();
+        uniformSync.dispose();
       },
       _measureNow: measureNow,
+      _syncUniformsNow: function() {
+        return uniformSync._syncNow();
+      },
     };
   }
 
-  if (typeof window !== "undefined") {
-    window.__gosx_scene3d_dom_regions = {
-      config: sceneCustomPostDOMRegionsConfig,
-      measure: sceneDOMRegionMeasure,
-      createTracker: createSceneCustomPostDOMRegionTracker,
+  function scene3DClamp01(n: number): number {
+    if (!Number.isFinite(n) || n < 0) return 0;
+    if (n > 1) return 1;
+    return n;
+  }
+
+  function parseScene3DHexColor(text: string): number[] | null {
+    if (!text || text.charAt(0) !== "#") return null;
+    var hex = text.slice(1);
+    if (/^[0-9a-fA-F]{3}$/.test(hex)) {
+      return [
+        parseInt(hex.charAt(0) + hex.charAt(0), 16) / 255,
+        parseInt(hex.charAt(1) + hex.charAt(1), 16) / 255,
+        parseInt(hex.charAt(2) + hex.charAt(2), 16) / 255,
+      ];
+    }
+    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+      return [
+        parseInt(hex.slice(0, 2), 16) / 255,
+        parseInt(hex.slice(2, 4), 16) / 255,
+        parseInt(hex.slice(4, 6), 16) / 255,
+      ];
+    }
+    if (/^[0-9a-fA-F]{8}$/.test(hex)) {
+      return [
+        parseInt(hex.slice(0, 2), 16) / 255,
+        parseInt(hex.slice(2, 4), 16) / 255,
+        parseInt(hex.slice(4, 6), 16) / 255,
+        parseInt(hex.slice(6, 8), 16) / 255,
+      ];
+    }
+    return null;
+  }
+
+  function parseScene3DNumber(raw: any): number | null {
+    if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+    if (typeof raw !== "string") return null;
+    var s = raw.trim().toLowerCase();
+    if (!s) return null;
+    var scale = 1;
+    if (s.endsWith("deg")) s = s.slice(0, -3).trim();
+    else if (s.endsWith("rad")) s = s.slice(0, -3).trim();
+    else if (s.endsWith("px")) s = s.slice(0, -2).trim();
+    else if (s.endsWith("%")) {
+      s = s.slice(0, -1).trim();
+      scale = 0.01;
+    }
+    if (!/^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/.test(s)) return null;
+    var n = Number(s);
+    return Number.isFinite(n) ? n * scale : null;
+  }
+
+  function parseScene3DUniformValue(rawValue: any, scrollProgress?: number): any {
+    if (typeof rawValue === "number") return Number.isFinite(rawValue) ? rawValue : 0;
+    if (Array.isArray(rawValue)) return rawValue.slice();
+    if (typeof rawValue !== "string") return rawValue;
+    var trimmed = rawValue.trim();
+    if (!trimmed) return "";
+
+    var scrollMatch = /^scroll\(\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s*\)$/i.exec(trimmed);
+    if (scrollMatch) {
+      var from = Number(scrollMatch[1]);
+      var to = Number(scrollMatch[2]);
+      var t = scene3DClamp01(Number(scrollProgress || 0));
+      return from + (to - from) * t;
+    }
+
+    var hex = parseScene3DHexColor(trimmed);
+    if (hex) return hex;
+
+    var rgbMatch = /^rgba?\(([^)]+)\)$/i.exec(trimmed);
+    if (rgbMatch) {
+      var channels = rgbMatch[1].split(/[\s,/]+/).filter(Boolean);
+      if (channels.length >= 3) {
+        var outRgb: number[] = [];
+        for (var i = 0; i < Math.min(4, channels.length); i += 1) {
+          var ch = parseScene3DNumber(channels[i]);
+          if (ch == null) return trimmed;
+          outRgb.push(i < 3 && ch > 1 ? ch / 255 : ch);
+        }
+        return outRgb;
+      }
+    }
+
+    var num = parseScene3DNumber(trimmed);
+    if (num != null) return num;
+
+    var parts = trimmed.replace(/[(),]/g, " ").split(/\s+/).filter(Boolean);
+    if (parts.length >= 2 && parts.length <= 4) {
+      var vec: number[] = [];
+      for (var j = 0; j < parts.length; j += 1) {
+        var v = parseScene3DNumber(parts[j]);
+        if (v == null) return trimmed;
+        vec.push(v);
+      }
+      return vec;
+    }
+    return trimmed;
+  }
+
+  function evaluateScene3DMediaMatch(media: any): boolean {
+    var query = typeof media === "string" ? media.trim() : "";
+    if (!query) return true;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    try {
+      return Boolean(window.matchMedia(query).matches);
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function measureScene3DScrollProgress(mount: any): { scrollX: number; scrollY: number; progress: number; elementProgress: number } {
+    var scrollX = typeof window !== "undefined" ? sceneDOMRegionNumber(window.scrollX != null ? window.scrollX : window.pageXOffset, 0) : 0;
+    var scrollY = typeof window !== "undefined" ? sceneDOMRegionNumber(window.scrollY != null ? window.scrollY : window.pageYOffset, 0) : 0;
+    var docEl = typeof document !== "undefined" ? document.documentElement : null;
+    var docHeight = docEl ? sceneDOMRegionNumber(docEl.scrollHeight, 0) : 0;
+    var viewHeight = typeof window !== "undefined" ? sceneDOMRegionNumber(window.innerHeight, docEl ? sceneDOMRegionNumber(docEl.clientHeight, 0) : 0) : 0;
+    var maxScroll = Math.max(1, docHeight - viewHeight);
+    var progress = docHeight > viewHeight ? scene3DClamp01(scrollY / maxScroll) : 0;
+    var elementProgress = progress;
+    if (mount && typeof mount.getBoundingClientRect === "function" && viewHeight > 0) {
+      var rect = sceneDOMRegionRect(mount);
+      var denom = Math.max(1, viewHeight + rect.height);
+      elementProgress = scene3DClamp01((viewHeight - rect.top) / denom);
+    }
+    return {
+      scrollX: scrollX,
+      scrollY: scrollY,
+      progress: progress,
+      elementProgress: elementProgress,
     };
+  }
+
+  function scene3DCamelFromCustomProp(prop: string): string {
+    var clean = prop.replace(/^--scene-(?:uniform-|shader-)?/, "");
+    return clean.replace(/-([a-z0-9])/g, function(_m: string, c: string) {
+      return c.toUpperCase();
+    });
+  }
+
+  function collectScene3DWebGPUUniforms(mount: any, bindings: any[], runtimeCtx?: any): Record<string, any> {
+    var ctx = runtimeCtx || {};
+    var scroll = ctx.scroll || measureScene3DScrollProgress(mount);
+    var hovered = Boolean(ctx.hovered);
+    var style = sceneDOMRegionStyle(mount);
+    var camera: Record<string, any> = {};
+    var lighting: Record<string, any> = {};
+    var shaderUniforms: Record<string, any> = {};
+    var activeMedia: string[] = [];
+
+    // 1. Read mirrored / authored CSS custom properties on mount.
+    for (var i = 0; i < SCENE3D_DEFAULT_CAMERA_PROPS.length; i += 1) {
+      var camVar = SCENE3D_DEFAULT_CAMERA_PROPS[i][0];
+      var camField = SCENE3D_DEFAULT_CAMERA_PROPS[i][1];
+      var camRaw = sceneDOMRegionStyleValue(style, camVar);
+      if (camRaw) {
+        var camParsed = parseScene3DUniformValue(camRaw, scroll.progress);
+        if (typeof camParsed === "number") camera[camField] = camParsed;
+      }
+    }
+
+    for (var j = 0; j < SCENE3D_DEFAULT_LIGHTING_PROPS.length; j += 1) {
+      var lightVar = SCENE3D_DEFAULT_LIGHTING_PROPS[j][0];
+      var lightField = SCENE3D_DEFAULT_LIGHTING_PROPS[j][1];
+      var lightRaw = sceneDOMRegionStyleValue(style, lightVar);
+      if (lightRaw) {
+        lighting[lightField] = lightField.indexOf("Color") >= 0
+          ? String(lightRaw).trim()
+          : parseScene3DUniformValue(lightRaw, scroll.progress);
+      }
+    }
+
+    if (style && typeof style.length === "number" && typeof style.item === "function") {
+      for (var idx = 0; idx < style.length; idx += 1) {
+        var propName = style.item(idx);
+        if (typeof propName === "string" && (propName.indexOf("--scene-uniform-") === 0 || propName.indexOf("--scene-shader-") === 0)) {
+          var rawVal = sceneDOMRegionStyleValue(style, propName);
+          if (rawVal) {
+            shaderUniforms[scene3DCamelFromCustomProp(propName)] = parseScene3DUniformValue(rawVal, scroll.progress);
+          }
+        }
+      }
+    } else if (style && typeof style === "object") {
+      var keys = Object.keys(style);
+      for (var kIdx = 0; kIdx < keys.length; kIdx += 1) {
+        var kName = keys[kIdx];
+        if (kName.indexOf("--scene-uniform-") === 0 || kName.indexOf("--scene-shader-") === 0) {
+          var val = sceneDOMRegionStyleValue(style, kName);
+          if (val) {
+            shaderUniforms[scene3DCamelFromCustomProp(kName)] = parseScene3DUniformValue(val, scroll.progress);
+          }
+        }
+      }
+    }
+
+    // 2. Apply compiled @scene3d v2 rule bindings gated by @media, :hover, and scroll.
+    var list = Array.isArray(bindings) ? bindings : [];
+    for (var bIdx = 0; bIdx < list.length; bIdx += 1) {
+      var binding = list[bIdx];
+      if (!binding || typeof binding !== "object") continue;
+      var media = typeof binding.media === "string" ? binding.media.trim() : "";
+      if (media) {
+        if (!evaluateScene3DMediaMatch(media)) continue;
+        if (activeMedia.indexOf(media) < 0) activeMedia.push(media);
+      }
+      if (binding.hover && !hovered) continue;
+
+      var targetEl = mount;
+      var baseSelector = typeof binding.baseSelector === "string" ? binding.baseSelector.trim() : "";
+      if (baseSelector && !/^Scene3D\b/i.test(baseSelector) && typeof document !== "undefined" && typeof document.querySelector === "function") {
+        try {
+          var matchedEl = document.querySelector(baseSelector);
+          if (matchedEl) targetEl = matchedEl;
+        } catch (_err) {}
+      }
+      var targetStyle = targetEl === mount ? style : sceneDOMRegionStyle(targetEl);
+      var cssVarName = typeof binding.cssVar === "string" ? binding.cssVar.trim() : "";
+      var cssVarVal = cssVarName ? sceneDOMRegionStyleValue(targetStyle, cssVarName) : "";
+      var effectiveRaw = cssVarVal || binding.value;
+      var resolved = binding.hasNumeric && !cssVarVal && !binding.scroll
+        ? binding.numeric
+        : (Array.isArray(binding.vector) && binding.vector.length > 0 && !cssVarVal && !binding.scroll
+          ? binding.vector.slice()
+          : parseScene3DUniformValue(effectiveRaw, scroll.progress));
+
+      var uniformName = String(binding.uniform || "").trim();
+      if (!uniformName) continue;
+      if (binding.target === "camera") {
+        if (typeof resolved === "number") camera[uniformName] = resolved;
+      } else if (binding.target === "lighting") {
+        lighting[uniformName] = uniformName.indexOf("Color") >= 0 && typeof binding.value === "string" && !cssVarVal && !Array.isArray(resolved)
+          ? binding.value
+          : resolved;
+      } else if (binding.target === "shader") {
+        if (uniformName === "scroll" && !cssVarVal && !/^scroll\(/i.test(String(binding.value || ""))) {
+          resolved = scroll.progress;
+        }
+        shaderUniforms[uniformName] = resolved;
+      }
+    }
+
+    var scrollVar = sceneDOMRegionStyleValue(style, "--scene-scroll");
+    if (scrollVar) {
+      shaderUniforms.scroll = parseScene3DUniformValue(scrollVar, scroll.progress);
+    } else if (ctx.trackScroll || Object.prototype.hasOwnProperty.call(shaderUniforms, "scroll")) {
+      shaderUniforms.scroll = scroll.progress;
+    }
+    if (ctx.trackHover) {
+      shaderUniforms.hover = hovered ? 1 : 0;
+    }
+
+    return {
+      camera: camera,
+      lighting: lighting,
+      shaderUniforms: shaderUniforms,
+      meta: {
+        scrollProgress: scroll.progress,
+        elementScrollProgress: scroll.elementProgress,
+        hovered: hovered,
+        activeMedia: activeMedia,
+      },
+    };
+  }
+
+  function applyScene3DUniformPatchToState(state: any, patch: any): void {
+    if (!state || typeof state !== "object" || !patch) return;
+    if (patch.camera && Object.keys(patch.camera).length > 0) {
+      state.camera = Object.assign({}, state.camera || {}, patch.camera);
+    }
+    if (patch.lighting && Object.keys(patch.lighting).length > 0) {
+      state.environment = Object.assign({}, state.environment || {}, patch.lighting);
+      if (Array.isArray(state.lights)) {
+        for (var i = 0; i < state.lights.length; i += 1) {
+          var light = state.lights[i];
+          if (!light || typeof light !== "object") continue;
+          var isDir = String(light.kind || "").toLowerCase() === "directional";
+          if (isDir && patch.lighting.sunColor != null) light.color = patch.lighting.sunColor;
+          else if (patch.lighting.lightColor != null) light.color = patch.lighting.lightColor;
+          if (isDir && patch.lighting.sunIntensity != null) light.intensity = patch.lighting.sunIntensity;
+          else if (patch.lighting.lightIntensity != null) light.intensity = patch.lighting.lightIntensity;
+        }
+      }
+    }
+    if (patch.shaderUniforms && Object.keys(patch.shaderUniforms).length > 0) {
+      state.shaderUniforms = Object.assign({}, state.shaderUniforms || {}, patch.shaderUniforms);
+      if (Array.isArray(state.materials)) {
+        for (var m = 0; m < state.materials.length; m += 1) {
+          var mat = state.materials[m];
+          if (mat && typeof mat === "object" && (mat.customFragmentWGSL || mat.customVertexWGSL || mat.shaderBackend === "selena")) {
+            mat.customUniforms = Object.assign({}, mat.customUniforms || {}, patch.shaderUniforms);
+          }
+        }
+      }
+      if (Array.isArray(state.postEffects)) {
+        for (var p = 0; p < state.postEffects.length; p += 1) {
+          var fx = state.postEffects[p];
+          if (fx && typeof fx === "object" && fx.kind === "customPost") {
+            fx.uniforms = Object.assign({}, fx.uniforms || {}, patch.shaderUniforms);
+          }
+        }
+      }
+    }
+    if (typeof state.onWebGPUUniforms === "function") {
+      state.onWebGPUUniforms(patch);
+    }
+  }
+
+  function createScene3DUniformSync(mount: any, _canvas: any, state: any, scheduleRender: any): any {
+    var disposed = false;
+    var raf: any = 0;
+    var bindings: any[] = [];
+    var trackScroll = false;
+    var trackHover = false;
+    var hovered = false;
+    var mediaQueries: Array<{ mql: any; handler: () => void }> = [];
+    var listenersActive = false;
+    var lastKey = "";
+    var renderFn = typeof scheduleRender === "function" ? scheduleRender : function() {};
+
+    function cancelSync(): void {
+      if (raf === 0) return;
+      var motionScheduler = typeof window !== "undefined" && window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;
+      if (motionScheduler && typeof motionScheduler.cancel === "function") motionScheduler.cancel(raf);
+      else if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(raf);
+      else clearTimeout(raf);
+      raf = 0;
+    }
+
+    function detachListeners(): void {
+      cancelSync();
+      if (listenersActive && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("scroll", onSyncTrigger, true);
+        window.removeEventListener("resize", onSyncTrigger);
+      }
+      if (listenersActive && mount && typeof mount.removeEventListener === "function") {
+        mount.removeEventListener("pointerenter", onPointerEnter);
+        mount.removeEventListener("pointerleave", onPointerLeave);
+      }
+      for (var i = 0; i < mediaQueries.length; i += 1) {
+        var entry = mediaQueries[i];
+        if (entry.mql && typeof entry.mql.removeEventListener === "function") {
+          entry.mql.removeEventListener("change", entry.handler);
+        } else if (entry.mql && typeof entry.mql.removeListener === "function") {
+          entry.mql.removeListener(entry.handler);
+        }
+      }
+      mediaQueries = [];
+      listenersActive = false;
+    }
+
+    function onPointerEnter(): void {
+      if (hovered) return;
+      hovered = true;
+      scheduleSync();
+    }
+
+    function onPointerLeave(): void {
+      if (!hovered) return;
+      hovered = false;
+      scheduleSync();
+    }
+
+    function onSyncTrigger(): void {
+      scheduleSync();
+    }
+
+    function syncNow(): any {
+      raf = 0;
+      if (disposed || bindings.length === 0) return null;
+      var patch = collectScene3DWebGPUUniforms(mount, bindings, {
+        hovered: hovered,
+        trackScroll: trackScroll,
+        trackHover: trackHover,
+      });
+      var key = JSON.stringify(patch);
+      if (key === lastKey) return patch;
+      lastKey = key;
+      applyScene3DUniformPatchToState(state, patch);
+      if (typeof (globalThis as any).applySceneShaderUniforms === "function") {
+        (globalThis as any).applySceneShaderUniforms(state, patch);
+      }
+      renderFn("scene3d-css-uniforms");
+      return patch;
+    }
+
+    function scheduleSync(): void {
+      if (disposed || bindings.length === 0 || raf !== 0) return;
+      var motionScheduler = typeof window !== "undefined" && window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;
+      raf = motionScheduler && typeof motionScheduler.request === "function"
+        ? motionScheduler.request(syncNow)
+        : (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+          ? window.requestAnimationFrame(syncNow)
+          : setTimeout(function() { syncNow(); }, 0));
+    }
+
+    function attachListeners(): void {
+      if (listenersActive || disposed || bindings.length === 0) return;
+      listenersActive = true;
+      if (trackScroll && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("scroll", onSyncTrigger, { capture: true, passive: true } as any);
+        window.addEventListener("resize", onSyncTrigger, { passive: true } as any);
+      }
+      if (trackHover && mount && typeof mount.addEventListener === "function") {
+        mount.addEventListener("pointerenter", onPointerEnter);
+        mount.addEventListener("pointerleave", onPointerLeave);
+      }
+      if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        var seenMedia: Record<string, boolean> = {};
+        for (var i = 0; i < bindings.length; i += 1) {
+          var media = bindings[i] && typeof bindings[i].media === "string" ? bindings[i].media.trim() : "";
+          if (!media || seenMedia[media]) continue;
+          seenMedia[media] = true;
+          try {
+            var mql = window.matchMedia(media);
+            if (mql) {
+              if (typeof mql.addEventListener === "function") {
+                mql.addEventListener("change", onSyncTrigger);
+              } else if (typeof mql.addListener === "function") {
+                mql.addListener(onSyncTrigger);
+              }
+              mediaQueries.push({ mql: mql, handler: onSyncTrigger });
+            }
+          } catch (_err) {}
+        }
+      }
+    }
+
+    function configure(nextBindings: any): void {
+      detachListeners();
+      bindings = Array.isArray(nextBindings) ? nextBindings.slice() : [];
+      lastKey = "";
+      trackScroll = false;
+      trackHover = false;
+      for (var i = 0; i < bindings.length; i += 1) {
+        var b = bindings[i];
+        if (!b || typeof b !== "object") continue;
+        if (b.scroll || b.cssVar === "--scene-scroll" || b.property === "scene-scroll") trackScroll = true;
+        if (b.hover) trackHover = true;
+      }
+      if (bindings.length === 0) return;
+      attachListeners();
+      scheduleSync();
+    }
+
+    return {
+      configure: configure,
+      schedule: scheduleSync,
+      dispose: function() {
+        disposed = true;
+        detachListeners();
+        bindings = [];
+      },
+      _syncNow: syncNow,
+    };
+  }
+
+  function loadScene3DOptionalChunk(kind: string, datasetKey: string, fallback: string): Promise<any> {
+    if (typeof (globalThis as any).ensureSceneGatedFeatureLoaded === "function") {
+      return (globalThis as any).ensureSceneGatedFeatureLoaded(kind, datasetKey, fallback, false);
+    }
+    var globalKey = "__gosx_scene3d_" + String(kind || "").replace(/-/g, "_") + "_api";
+    if (typeof window !== "undefined" && (window as any)[globalKey]) {
+      return Promise.resolve((window as any)[globalKey]);
+    }
+    return Promise.reject(new Error("scene3d-" + kind + " optional chunk is not advertised"));
+  }
+
+  var domRegionsAPI = {
+    config: sceneCustomPostDOMRegionsConfig,
+    measure: sceneDOMRegionMeasure,
+    createTracker: createSceneCustomPostDOMRegionTracker,
+    createUniformSync: createScene3DUniformSync,
+    collectUniforms: collectScene3DWebGPUUniforms,
+    parseUniformValue: parseScene3DUniformValue,
+    loadOptionalChunk: loadScene3DOptionalChunk,
+  };
+
+  if (typeof window !== "undefined") {
+    window.__gosx_scene3d_dom_regions = domRegionsAPI;
+    window.__gosx_scene3d_dom_regions_api = domRegionsAPI;
   }
   if (typeof globalThis !== "undefined") {
     globalThis.createSceneCustomPostDOMRegionTracker = createSceneCustomPostDOMRegionTracker;
+    (globalThis as any).createScene3DUniformSync = createScene3DUniformSync;
   }
 })();

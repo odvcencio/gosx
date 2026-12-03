@@ -327,8 +327,11 @@ func packBuiltinShaders(code string, wgsl bool) string {
 		if kind == "call_expression" {
 			callee := node.ChildByFieldName("function", grammar)
 			arguments := node.ChildByFieldName("arguments", grammar)
-			if callee != nil && arguments != nil && strings.HasSuffix(callee.Text(bytes), ".replace") {
-				pinReplacement(arguments)
+			if callee != nil && arguments != nil {
+				calleeText := callee.Text(bytes)
+				if strings.HasSuffix(calleeText, ".replace") || strings.Contains(calleeText, "SelenaReplace") || strings.Contains(calleeText, "SelenaInsert") {
+					pinReplacement(arguments)
+				}
 			}
 		}
 		if kind == "variable_declarator" && !node.HasError() {
@@ -336,6 +339,9 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			value := node.ChildByFieldName("value", grammar)
 			if name != nil && value != nil {
 				text := name.Text(bytes)
+				if text == "materialBlock" || text == "normalBlock" {
+					pinReplacement(value)
+				}
 				selected := strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "GLSL") || text == "SCENE_SKY_FRAGMENT")
 				if wgsl {
 					selected = strings.HasPrefix(text, "WGSL_") || strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "WGSL"))

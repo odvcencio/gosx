@@ -782,6 +782,9 @@
   // kind. Returns { positions, normals, uvs, tangents, vertexCount } where each
   // array is a Float32Array ready for GPU upload.
   function generateInstancedGeometry(kind, dims) {
+    if (dims && dims.vertices && dims.vertices.positions && dims.vertices.positions.length >= 3) {
+      return generateInstancedBufferGeometry(dims.vertices);
+    }
     kind = normalizeInstancedGeometryKind(kind);
     var w = sceneNumber(dims && dims.width, 1);
     var h = sceneNumber(dims && dims.height, 1);
@@ -832,6 +835,104 @@
 
     // Default: box geometry.
     return generateInstancedBoxGeometry(w, h, d);
+  }
+
+  function generateInstancedBufferGeometry(vertices) {
+    var rawPos = vertices && vertices.positions;
+    var count = rawPos && typeof rawPos.length === "number"
+      ? Math.min(Math.floor(rawPos.length / 3), Math.max(0, Math.floor(sceneNumber(vertices.count, Math.floor(rawPos.length / 3)))))
+      : 0;
+    if (count <= 0) {
+      return { positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0), tangents: new Float32Array(0), indices: null, vertexCount: 0, indexCount: 0, bounds: null };
+    }
+    var positions = rawPos instanceof Float32Array && rawPos.length === count * 3
+      ? rawPos
+      : new Float32Array(count * 3);
+    if (positions !== rawPos) {
+      for (var pi = 0; pi < count * 3; pi++) positions[pi] = sceneNumber(rawPos[pi], 0);
+    }
+    var rawIdx = vertices.indices;
+    var indices = null;
+    if (rawIdx && typeof rawIdx.length === "number" && rawIdx.length >= 3 && rawIdx.length % 3 === 0) {
+      var validIdx = true;
+      var idxBuf = rawIdx instanceof Uint32Array ? rawIdx : new Uint32Array(rawIdx.length);
+      for (var ii = 0; ii < rawIdx.length; ii++) {
+        var idxVal = Number(rawIdx[ii]);
+        if (!Number.isInteger(idxVal) || idxVal < 0 || idxVal >= count) { validIdx = false; break; }
+        if (idxBuf !== rawIdx) idxBuf[ii] = idxVal;
+      }
+      if (validIdx) indices = idxBuf;
+    }
+    var rawNorm = vertices.normals;
+    var normals = null;
+    if (rawNorm && typeof rawNorm.length === "number" && rawNorm.length >= count * 3) {
+      normals = rawNorm instanceof Float32Array && rawNorm.length === count * 3 ? rawNorm : new Float32Array(count * 3);
+      if (normals !== rawNorm) {
+        for (var ni = 0; ni < count * 3; ni++) normals[ni] = sceneNumber(rawNorm[ni], 0);
+      }
+    } else {
+      normals = new Float32Array(count * 3);
+      var triCount = indices ? indices.length : Math.floor(count / 3) * 3;
+      for (var ti = 0; ti + 2 < triCount; ti += 3) {
+        var i0 = indices ? indices[ti] : ti;
+        var i1 = indices ? indices[ti + 1] : ti + 1;
+        var i2 = indices ? indices[ti + 2] : ti + 2;
+        var p0x = positions[i0 * 3], p0y = positions[i0 * 3 + 1], p0z = positions[i0 * 3 + 2];
+        var e1x = positions[i1 * 3] - p0x, e1y = positions[i1 * 3 + 1] - p0y, e1z = positions[i1 * 3 + 2] - p0z;
+        var e2x = positions[i2 * 3] - p0x, e2y = positions[i2 * 3 + 1] - p0y, e2z = positions[i2 * 3 + 2] - p0z;
+        var nx = e1y * e2z - e1z * e2y;
+        var ny = e1z * e2x - e1x * e2z;
+        var nz = e1x * e2y - e1y * e2x;
+        normals[i0 * 3] += nx; normals[i0 * 3 + 1] += ny; normals[i0 * 3 + 2] += nz;
+        normals[i1 * 3] += nx; normals[i1 * 3 + 1] += ny; normals[i1 * 3 + 2] += nz;
+        normals[i2 * 3] += nx; normals[i2 * 3 + 1] += ny; normals[i2 * 3 + 2] += nz;
+      }
+      for (var vi = 0; vi < count; vi++) {
+        var vn = instancedNormalize3(normals[vi * 3], normals[vi * 3 + 1], normals[vi * 3 + 2]);
+        if (vn[0] === 0 && vn[1] === 0 && vn[2] === 0) vn = [0, 1, 0];
+        normals[vi * 3] = vn[0]; normals[vi * 3 + 1] = vn[1]; normals[vi * 3 + 2] = vn[2];
+      }
+    }
+    var rawUV = vertices.uvs;
+    var uvs = new Float32Array(count * 2);
+    if (rawUV && typeof rawUV.length === "number" && rawUV.length >= count * 2) {
+      if (rawUV instanceof Float32Array && rawUV.length === count * 2) uvs = rawUV;
+      else for (var ui = 0; ui < count * 2; ui++) uvs[ui] = sceneNumber(rawUV[ui], 0);
+    }
+    var rawTan = vertices.tangents;
+    var tangents = null;
+    if (rawTan && typeof rawTan.length === "number" && rawTan.length >= count * 4) {
+      tangents = rawTan instanceof Float32Array && rawTan.length === count * 4 ? rawTan : new Float32Array(count * 4);
+      if (tangents !== rawTan) {
+        for (var gi = 0; gi < count * 4; gi++) tangents[gi] = sceneNumber(rawTan[gi], gi % 4 === 3 ? 1 : 0);
+      }
+    } else {
+      tangents = new Float32Array(count * 4);
+      for (var ti2 = 0; ti2 < count; ti2++) {
+        var bnx = normals[ti2 * 3], bny = normals[ti2 * 3 + 1], bnz = normals[ti2 * 3 + 2];
+        var ax = Math.abs(bnx) < 0.8 ? 1 : 0, ay = Math.abs(bnx) < 0.8 ? 0 : 1;
+        var tx = ay * bnz, ty = -ax * bnz, tz = ax * bny - ay * bnx;
+        var tn = instancedNormalize3(tx, ty, tz);
+        tangents[ti2 * 4] = tn[0]; tangents[ti2 * 4 + 1] = tn[1]; tangents[ti2 * 4 + 2] = tn[2]; tangents[ti2 * 4 + 3] = 1;
+      }
+    }
+    var minX = positions[0], minY = positions[1], minZ = positions[2];
+    var maxX = minX, maxY = minY, maxZ = minZ;
+    for (var bi = 3; bi < count * 3; bi += 3) {
+      var bx = positions[bi], by = positions[bi + 1], bz = positions[bi + 2];
+      if (bx < minX) minX = bx; if (by < minY) minY = by; if (bz < minZ) minZ = bz;
+      if (bx > maxX) maxX = bx; if (by > maxY) maxY = by; if (bz > maxZ) maxZ = bz;
+    }
+    return {
+      positions: positions,
+      normals: normals,
+      uvs: uvs,
+      tangents: tangents,
+      indices: indices,
+      vertexCount: count,
+      indexCount: indices ? indices.length : 0,
+      bounds: { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ },
+    };
   }
 
   function normalizeInstancedGeometryKind(kind) {

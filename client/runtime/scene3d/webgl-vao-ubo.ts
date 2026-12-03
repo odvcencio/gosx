@@ -4,8 +4,10 @@
 const SCENE_WEBGL_INVALID_BLOCK_INDEX = 0xffffffff;
 const SCENE_WEBGL_FRAME_UBO_BINDING = 0;
 const SCENE_WEBGL_MATERIAL_UBO_BINDING = 1;
+const SCENE_WEBGL_LIGHTS_UBO_BINDING = 2;
 const SCENE_WEBGL_FRAME_UBO_BYTES = 320;
 const SCENE_WEBGL_MATERIAL_UBO_BYTES = 192;
+const SCENE_WEBGL_LIGHTS_UBO_BYTES = 656;
 const SCENE_WEBGL_DEFAULT_VAO_LIMIT = 1024;
 const SCENE_WEBGL_IDENTITY_MAT4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -38,10 +40,12 @@ interface SceneWebGLVAORecord {
 interface SceneWebGLVAOCache {
   maxEntries: number;
   nextBufferId: number;
+  nextProgramId: number;
   disposed: boolean;
   contextEpoch: number;
   boundVAO: object | null;
   bufferMeta: WeakMap<object, SceneWebGLVAOBufferMeta>;
+  programIds: WeakMap<object, number>;
   bufferToKeys: Map<object, Set<string>>;
   entries: Map<string, SceneWebGLVAORecord>;
   stats: {
@@ -68,6 +72,9 @@ interface SceneWebGLUBOPool {
   boundRanges: Map<number, { buffer: object; offset: number; size: number }>;
   programBlockCache: WeakMap<object, Record<string, number>>;
   programBindings: WeakMap<object, Record<string, number>>;
+  uboFrame?: SceneWebGLUBOSlot | null;
+  uboMaterial?: SceneWebGLUBOSlot | null;
+  uboLights?: SceneWebGLUBOSlot | null;
   stats: {
     uploads: number;
     skippedUploads: number;
@@ -95,11 +102,13 @@ interface SceneWebGLTurboState {
   gl: any;
   vaoCache: SceneWebGLVAOCache;
   uboPool: SceneWebGLUBOPool;
+  activeProgram: object | null;
   multiDrawChecked: boolean;
   multiDrawExt: any;
   multiDrawScratch: SceneWebGLMultiDrawScratch;
   frameScratch: SceneWebGLStd140Scratch;
   materialScratch: SceneWebGLStd140Scratch;
+  lightsScratch: SceneWebGLStd140Scratch;
   viewProjScratch: Float32Array;
   stats: {
     multiDrawCalls: number;
@@ -155,6 +164,7 @@ function sceneWebGLCreateTurboState(gl: any): SceneWebGLTurboState {
     gl,
     vaoCache: sceneWebGLCreateVAOCache(SCENE_WEBGL_DEFAULT_VAO_LIMIT),
     uboPool: sceneWebGLCreateUBOPool(),
+    activeProgram: null,
     multiDrawChecked: false,
     multiDrawExt: null,
     multiDrawScratch: {
@@ -165,6 +175,7 @@ function sceneWebGLCreateTurboState(gl: any): SceneWebGLTurboState {
     },
     frameScratch: sceneWebGLCreateStd140Scratch(SCENE_WEBGL_FRAME_UBO_BYTES),
     materialScratch: sceneWebGLCreateStd140Scratch(SCENE_WEBGL_MATERIAL_UBO_BYTES),
+    lightsScratch: sceneWebGLCreateStd140Scratch(SCENE_WEBGL_LIGHTS_UBO_BYTES),
     viewProjScratch: new Float32Array(16),
     stats: {
       multiDrawCalls: 0,
@@ -201,10 +212,12 @@ function sceneWebGLCreateVAOCache(maxEntries = SCENE_WEBGL_DEFAULT_VAO_LIMIT): S
   return {
     maxEntries: Math.max(1, Math.floor(maxEntries)),
     nextBufferId: 1,
+    nextProgramId: 1,
     disposed: false,
     contextEpoch: 1,
     boundVAO: null,
     bufferMeta: new WeakMap(),
+    programIds: new WeakMap(),
     bufferToKeys: new Map(),
     entries: new Map(),
     stats: {
@@ -215,6 +228,16 @@ function sceneWebGLCreateVAOCache(maxEntries = SCENE_WEBGL_DEFAULT_VAO_LIMIT): S
       disposals: 0,
     },
   };
+}
+
+function sceneWebGLVAOProgramId(cache: SceneWebGLVAOCache, program: object | null | undefined): number {
+  if (!program || typeof program !== "object") return 0;
+  let id = cache.programIds.get(program);
+  if (!id) {
+    id = cache.nextProgramId++;
+    cache.programIds.set(program, id);
+  }
+  return id;
 }
 
 function sceneWebGLVAOBufferMeta(
@@ -252,11 +275,15 @@ function sceneWebGLBuildVAOKey(
   cache: SceneWebGLVAOCache,
   sortedAttrs: SceneWebGLVAOAttributeSpec[],
   indexBuffer: object | null,
-  indexByteLength?: number
+  indexByteLength?: number,
+  program?: object | null
 ): { key: string; buffers: object[]; generations: number[] } {
   const parts: string[] = [];
   const buffers: object[] = [];
   const generations: number[] = [];
+  if (program) {
+    parts.push("P:" + sceneWebGLVAOProgramId(cache, program));
+  }
   for (let i = 0; i < sortedAttrs.length; i++) {
     const attr = sortedAttrs[i];
     const buf = attr.buffer as object;
@@ -363,7 +390,8 @@ function sceneWebGLAcquireVAO(
   attributes: SceneWebGLVAOAttributeSpec[],
   indexBuffer: object | null = null,
   indexByteLength?: number,
-  forceBind = false
+  forceBind = false,
+  program: object | null = null
 ): { vao: object; key: string; hit: boolean } | null {
   if (!gl || !cache || cache.disposed || typeof gl.createVertexArray !== "function") return null;
   if (typeof gl.isContextLost === "function" && gl.isContextLost()) {
@@ -372,7 +400,7 @@ function sceneWebGLAcquireVAO(
   }
   const sorted = sceneWebGLSortAttributes(attributes || []);
   sceneWebGLCheckBufferResizes(gl, cache, sorted, indexBuffer, indexByteLength);
-  const built = sceneWebGLBuildVAOKey(cache, sorted, indexBuffer, indexByteLength);
+  const built = sceneWebGLBuildVAOKey(cache, sorted, indexBuffer, indexByteLength, program);
   const existing = cache.entries.get(built.key);
   if (existing) {
     cache.entries.delete(built.key);
@@ -837,6 +865,9 @@ function sceneWebGLCreateUBOPool(): SceneWebGLUBOPool {
     boundRanges: new Map(),
     programBlockCache: new WeakMap(),
     programBindings: new WeakMap(),
+    uboFrame: null,
+    uboMaterial: null,
+    uboLights: null,
     stats: {
       uploads: 0,
       skippedUploads: 0,
@@ -960,6 +991,9 @@ function sceneWebGLUploadUBO(
     uploaded = true;
   }
   sceneWebGLBindUBORange(gl, pool, bindingPoint, slot.buffer, 0, totalBytes);
+  if (name === "SceneFrameUBO" || name === "uboFrame") pool.uboFrame = slot;
+  else if (name === "SceneMaterialUBO") pool.uboMaterial = slot;
+  else if (name === "SceneLightsUBO" || name === "uboLights") pool.uboLights = slot;
   return { buffer: slot.buffer, uploaded, bindingPoint };
 }
 
@@ -972,6 +1006,92 @@ function sceneWebGLDisposeUBOPool(gl: any, pool: SceneWebGLUBOPool): void {
   }
   pool.slots.clear();
   pool.boundRanges.clear();
+  pool.uboFrame = null;
+  pool.uboMaterial = null;
+  pool.uboLights = null;
+}
+
+function sceneWebGLLightTypeCode(kind: unknown): number {
+  const k = typeof kind === "string" ? kind.toLowerCase() : "";
+  if (k === "ambient" || k === "light-probe") return 0;
+  if (k === "directional") return 1;
+  if (k === "spot") return 3;
+  if (k === "hemisphere") return 4;
+  return 2;
+}
+
+function sceneWebGLPackSingleLight(
+  f32: Float32Array,
+  idx: number,
+  light: any,
+  physical: boolean
+): void {
+  const posWord = 4 + idx * 4;
+  const dirWord = 36 + idx * 4;
+  const colWord = 68 + idx * 4;
+  const decWord = 100 + idx * 4;
+  const gndWord = 132 + idx * 4;
+  if (!light) {
+    f32[posWord] = 0; f32[posWord + 1] = 0; f32[posWord + 2] = 0; f32[posWord + 3] = 0;
+    f32[dirWord] = 0; f32[dirWord + 1] = -1; f32[dirWord + 2] = 0; f32[dirWord + 3] = 0;
+    f32[colWord] = 0; f32[colWord + 1] = 0; f32[colWord + 2] = 0; f32[colWord + 3] = 0;
+    f32[decWord] = 2; f32[decWord + 1] = 0; f32[decWord + 2] = 0; f32[decWord + 3] = 0;
+    f32[gndWord] = 0; f32[gndWord + 1] = 0; f32[gndWord + 2] = 0; f32[gndWord + 3] = 0;
+    return;
+  }
+  const c = sceneWebGLTurboColorRGBA(light.color, [1, 1, 1, 1]);
+  const g = sceneWebGLTurboColorRGBA(light.groundColor, [0, 0, 0, 1]);
+  f32[posWord] = sceneWebGLTurboNum(light.x, 0);
+  f32[posWord + 1] = sceneWebGLTurboNum(light.y, 0);
+  f32[posWord + 2] = sceneWebGLTurboNum(light.z, 0);
+  f32[posWord + 3] = sceneWebGLLightTypeCode(light.kind);
+  f32[dirWord] = sceneWebGLTurboNum(light.directionX, 0);
+  f32[dirWord + 1] = sceneWebGLTurboNum(light.directionY, -1);
+  f32[dirWord + 2] = sceneWebGLTurboNum(light.directionZ, 0);
+  f32[dirWord + 3] = sceneWebGLTurboNum(light.range, 0);
+  f32[colWord] = physical ? sceneWebGLTurboSRGBToLinear(c[0]) : c[0];
+  f32[colWord + 1] = physical ? sceneWebGLTurboSRGBToLinear(c[1]) : c[1];
+  f32[colWord + 2] = physical ? sceneWebGLTurboSRGBToLinear(c[2]) : c[2];
+  f32[colWord + 3] = sceneWebGLTurboNum(light.intensity, 1);
+  f32[decWord] = sceneWebGLTurboNum(light.decay, 2);
+  f32[decWord + 1] = sceneWebGLTurboNum(light.angle, 0);
+  f32[decWord + 2] = sceneWebGLTurboNum(light.penumbra, 0);
+  f32[decWord + 3] = 0;
+  f32[gndWord] = physical ? sceneWebGLTurboSRGBToLinear(g[0]) : g[0];
+  f32[gndWord + 1] = physical ? sceneWebGLTurboSRGBToLinear(g[1]) : g[1];
+  f32[gndWord + 2] = physical ? sceneWebGLTurboSRGBToLinear(g[2]) : g[2];
+  f32[gndWord + 3] = 0;
+}
+
+function sceneWebGLPackStd140LightsUBO(
+  scratch: SceneWebGLStd140Scratch,
+  lights: any,
+  environment: any
+): SceneWebGLStd140Scratch {
+  const arr = Array.isArray(lights) ? lights : [];
+  const count = Math.min(arr.length, 8);
+  const env = environment || {};
+  const physical = String(env.lightModel || "").trim().toLowerCase() === "physical";
+  scratch.u32[0] = count >>> 0;
+  scratch.u32[1] = physical ? 1 : 0;
+  scratch.u32[2] = 0;
+  scratch.u32[3] = 0;
+  for (let i = 0; i < 8; i++) {
+    sceneWebGLPackSingleLight(scratch.f32, i, i < count ? arr[i] : null, physical);
+  }
+  return scratch;
+}
+
+function sceneWebGLBindAliasUBO(
+  gl: any,
+  pool: SceneWebGLUBOPool,
+  program: object | null,
+  primary: string,
+  alias: string,
+  bindingPoint: number
+): boolean {
+  if (sceneWebGLBindProgramUBO(gl, pool, program, primary, bindingPoint)) return true;
+  return sceneWebGLBindProgramUBO(gl, pool, program, alias, bindingPoint);
 }
 
 function sceneWebGLSyncFrameUBO(
@@ -985,6 +1105,7 @@ function sceneWebGLSyncFrameUBO(
 ): boolean {
   const state = sceneWebGLGetTurboState(gl);
   if (!state || typeof gl.createBuffer !== "function" || typeof gl.bindBufferRange !== "function") return false;
+  if (program) state.activeProgram = program;
   const env = bundle && bundle.environment ? bundle.environment : null;
   const lights = bundle && Array.isArray(bundle.lights) ? bundle.lights : [];
   sceneWebGLPackStd140FrameUBO(state.frameScratch, {
@@ -1006,7 +1127,30 @@ function sceneWebGLSyncFrameUBO(
     SCENE_WEBGL_FRAME_UBO_BYTES
   );
   if (!res) return false;
-  sceneWebGLBindProgramUBO(gl, state.uboPool, program, "SceneFrameUBO", SCENE_WEBGL_FRAME_UBO_BINDING);
+  sceneWebGLBindAliasUBO(gl, state.uboPool, program, "SceneFrameUBO", "uboFrame", SCENE_WEBGL_FRAME_UBO_BINDING);
+  return true;
+}
+
+function sceneWebGLSyncLightsUBO(
+  gl: any,
+  program: object | null,
+  lights: any,
+  environment: any
+): boolean {
+  const state = sceneWebGLGetTurboState(gl);
+  if (!state || typeof gl.createBuffer !== "function" || typeof gl.bindBufferRange !== "function") return false;
+  if (program) state.activeProgram = program;
+  sceneWebGLPackStd140LightsUBO(state.lightsScratch, lights, environment);
+  const res = sceneWebGLUploadUBO(
+    gl,
+    state.uboPool,
+    "SceneLightsUBO",
+    SCENE_WEBGL_LIGHTS_UBO_BINDING,
+    state.lightsScratch.f32,
+    SCENE_WEBGL_LIGHTS_UBO_BYTES
+  );
+  if (!res) return false;
+  sceneWebGLBindAliasUBO(gl, state.uboPool, program, "SceneLightsUBO", "uboLights", SCENE_WEBGL_LIGHTS_UBO_BINDING);
   return true;
 }
 
@@ -1019,6 +1163,7 @@ function sceneWebGLSyncMaterialUBO(
 ): boolean {
   const state = sceneWebGLGetTurboState(gl);
   if (!state || typeof gl.createBuffer !== "function" || typeof gl.bindBufferRange !== "function") return false;
+  if (program) state.activeProgram = program;
   const texEpoch = textureCache && typeof textureCache._sceneTextureEpoch === "number" ? textureCache._sceneTextureEpoch : 0;
   const mask = sceneWebGLMaterialTextureMask(material || {}) | ((texEpoch & 0xff) << 24);
   sceneWebGLPackStd140MaterialUBO(state.materialScratch, material, materialIndex, mask);
@@ -1033,6 +1178,70 @@ function sceneWebGLSyncMaterialUBO(
   if (!res) return false;
   sceneWebGLBindProgramUBO(gl, state.uboPool, program, "SceneMaterialUBO", SCENE_WEBGL_MATERIAL_UBO_BINDING);
   return true;
+}
+
+function sceneWebGLBindProgramUBOs(gl: any, program: object | null): void {
+  const state = sceneWebGLGetTurboState(gl);
+  if (!state || !program) return;
+  state.activeProgram = program;
+  if (state.uboPool.uboFrame) {
+    sceneWebGLBindAliasUBO(gl, state.uboPool, program, "SceneFrameUBO", "uboFrame", SCENE_WEBGL_FRAME_UBO_BINDING);
+  }
+  if (state.uboPool.uboMaterial) {
+    sceneWebGLBindProgramUBO(gl, state.uboPool, program, "SceneMaterialUBO", SCENE_WEBGL_MATERIAL_UBO_BINDING);
+  }
+  if (state.uboPool.uboLights) {
+    sceneWebGLBindAliasUBO(gl, state.uboPool, program, "SceneLightsUBO", "uboLights", SCENE_WEBGL_LIGHTS_UBO_BINDING);
+  }
+}
+
+function sceneWebGLBindDirectVAO(
+  gl: any,
+  program: object | null,
+  obj: any,
+  attribs: any,
+  directMeshCache: WeakMap<object, any> | null
+): boolean {
+  const state = sceneWebGLGetTurboState(gl);
+  if (!state || !obj || !obj.vertices || !directMeshCache || !attribs) return false;
+  if (program) state.activeProgram = program;
+  const entry = directMeshCache.get(obj.vertices);
+  const map = entry && entry.attributes ? entry.attributes : null;
+  if (!map) return false;
+  const attrs: SceneWebGLVAOAttributeSpec[] = [];
+  const pairs: Array<[string, number, number]> = [
+    ["positions", attribs.position, 3],
+    ["normals", attribs.normal, 3],
+    ["uvs", attribs.uv, 2],
+    ["tangents", attribs.tangent, 4],
+    ["joints", attribs.joints, 4],
+    ["weights", attribs.weights, 4],
+  ];
+  for (let i = 0; i < pairs.length; i++) {
+    const rec = map[pairs[i][0]];
+    const loc = pairs[i][1];
+    if (rec && rec.buffer && Number.isFinite(loc) && loc >= 0) {
+      attrs.push({ location: loc, buffer: rec.buffer, size: pairs[i][2], byteLength: rec.byteLength });
+    }
+  }
+  if (attrs.length === 0) return false;
+  const idxRec = map.indices;
+  const acquired = sceneWebGLAcquireVAO(
+    gl,
+    state.vaoCache,
+    attrs,
+    idxRec ? idxRec.buffer : null,
+    idxRec ? idxRec.byteLength : undefined,
+    false,
+    program || state.activeProgram
+  );
+  return Boolean(acquired);
+}
+
+function sceneWebGLResetVAO(gl: any): void {
+  const state = sceneWebGLGetTurboState(gl);
+  if (!state) return;
+  sceneWebGLResetVAOBinding(gl, state.vaoCache);
 }
 
 // --- Indexed & Multi-Draw Batching ---
@@ -1065,9 +1274,20 @@ function sceneWebGLEnsureMultiDrawScratch(scratch: SceneWebGLMultiDrawScratch, d
   scratch.capacity = nextCap;
 }
 
-function sceneWebGLDrawInstancedBatch(gl: any, indexCount: number, vertexCount: number, instanceCount: number): void {
+function sceneWebGLDrawInstancedBatch(
+  gl: any,
+  indexCount: number,
+  vertexCount: number,
+  instanceCount: number,
+  batch?: any
+): void {
   if (!gl || instanceCount <= 0) return;
   const state = sceneWebGLGetTurboState(gl);
+  const multiItems = batch && Array.isArray(batch.multiDrawItems) ? batch.multiDrawItems : null;
+  if (indexCount > 0 && multiItems && multiItems.length > 0) {
+    sceneWebGLMultiDrawElements(gl, multiItems, { instanced: instanceCount > 1 });
+    return;
+  }
   if (indexCount > 0) {
     gl.drawElementsInstanced(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0, instanceCount);
     if (state) {
@@ -1078,6 +1298,56 @@ function sceneWebGLDrawInstancedBatch(gl: any, indexCount: number, vertexCount: 
     gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
     if (state) state.stats.instancedDraws += 1;
   }
+}
+
+function sceneWebGLValidInstancedIndices(indices: any, count: number, vertexCount: number): boolean {
+  if (!indices || !(count > 0) || !(vertexCount > 0) || indices.length < count) return false;
+  for (let i = 0; i < count; i++) {
+    const idx = indices[i];
+    if (!Number.isInteger(idx) || idx < 0 || idx >= vertexCount) return false;
+  }
+  return true;
+}
+
+function sceneWebGLTurboDrawInstancedMesh(
+  gl: any,
+  cacheOwner: WeakMap<object, any>,
+  ownedBuffers: Set<any>,
+  geom: any,
+  vertexCount: number,
+  instanceCount: number,
+  cachedBufferFn: any
+): boolean {
+  if (!gl || !(vertexCount > 0) || !(instanceCount > 0)) return false;
+  const state = sceneWebGLGetTurboState(gl);
+  if (!state) return false;
+  const multiItems = geom && Array.isArray(geom.multiDrawItems) && geom.multiDrawItems.length > 0 ? geom.multiDrawItems : null;
+  if (geom && geom.indices && geom.indexCount > 0) {
+    if (vertexCount < geom.vertexCount || !sceneWebGLValidInstancedIndices(geom.indices, geom.indexCount, vertexCount)) {
+      return true;
+    }
+    const ownerObj: any = cacheOwner;
+    const elemCache = ownerObj._elem || (ownerObj._elem = new WeakMap());
+    const elemBuf = cachedBufferFn(
+      elemCache,
+      geom.indices,
+      function() { const buf = gl.createBuffer(); ownedBuffers.add(buf); return buf; },
+      function(buf: any, data: Uint32Array) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW); }
+    );
+    const vaoAttrs = Array.isArray(geom._vaoAttributes) ? geom._vaoAttributes : null;
+    const acquired = vaoAttrs ? sceneWebGLAcquireVAO(gl, state.vaoCache, vaoAttrs, elemBuf, geom.indices.byteLength, false, state.activeProgram) : null;
+    if (!acquired) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elemBuf);
+    if (multiItems) {
+      sceneWebGLMultiDrawElements(gl, multiItems, { instanced: instanceCount > 1 });
+    } else {
+      sceneWebGLDrawInstancedBatch(gl, geom.indexCount, vertexCount, instanceCount);
+    }
+    if (acquired) sceneWebGLResetVAOBinding(gl, state.vaoCache);
+    else gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    return true;
+  }
+  sceneWebGLDrawInstancedBatch(gl, 0, vertexCount, instanceCount);
+  return true;
 }
 
 function sceneWebGLDrawIndexedBatch(

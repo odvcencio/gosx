@@ -59,6 +59,7 @@ type World struct {
 	nextColliderIndex int
 
 	continuousCollision bool
+	dynamicCCD          bool
 	warmStart           bool
 	// contactCache holds one *cachedManifold per live contact pair, keyed by
 	// collider index. The map itself persists across steps; only a pair that
@@ -274,6 +275,20 @@ func (w *World) StepFixed() {
 	w.stepFixed(w.fixedTimestep)
 }
 
+// SetDynamicCCD enables or disables dynamic-vs-dynamic swept TOI resolution
+// during Step and StepFixed.
+func (w *World) SetDynamicCCD(enabled bool) {
+	if w != nil {
+		w.dynamicCCD = enabled
+	}
+}
+
+// DynamicCCD reports whether dynamic-vs-dynamic swept TOI resolution is
+// enabled during Step and StepFixed.
+func (w *World) DynamicCCD() bool {
+	return w != nil && w.dynamicCCD
+}
+
 func (w *World) stepFixed(dt float64) {
 	w.steps++
 	w.refreshInertia()
@@ -289,7 +304,11 @@ func (w *World) stepFixed(dt float64) {
 	if w.warmStart {
 		w.cacheContactImpulses()
 	}
-	w.integrateVelocities(dt)
+	if w.dynamicCCD {
+		w.integrateVelocitiesWithDynamicCCD(dt)
+	} else {
+		w.integrateVelocities(dt)
+	}
 	w.updateSleep(dt)
 	w.updateTriggers()
 }
