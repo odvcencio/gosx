@@ -10,8 +10,11 @@ material ComposePresent kind post {
 
     surface(post) -> color {
         let inputColor = sceneColor(post.uv)
-        let glow = sample(bloom, post.uv).rgb
-        let exposed = (inputColor.rgb + glow * bloomParams.y) * presentParams.y
+        // With bloom off the browser binds the scene itself as the bloom image
+        // at intensity 0. Select the zero instead of multiplying by it: an
+        // overflowed +Inf texel times 0 is NaN, which tone maps to black.
+        let glow = bloomParams.y != 0.0 ? sample(bloom, post.uv).rgb * bloomParams.y : splat3(0.0)
+        let exposed = (inputColor.rgb + glow) * presentParams.y
         let color = displayParams.y > 0.0 ? max(exposed, splat3(0.0)) : exposed
         let mode = int(presentParams.x)
         let mapped = toneMap(color, mode, presentParams.z, displayParams.x)

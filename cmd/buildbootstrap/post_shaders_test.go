@@ -125,3 +125,27 @@ func TestToneMapModesRejectInvalidConstants(t *testing.T) {
 		}
 	}
 }
+
+// The generators skip a shader whose browser file no chunk requests, so that
+// fixture tests can install a narrow outputs table. This test keeps the real
+// table from dropping one: a dropped entry would also drop its --check.
+func TestRealOutputsRequestEveryGeneratedShader(t *testing.T) {
+	requested := map[string]bool{}
+	for _, entry := range outputs {
+		for _, source := range entry.sources {
+			requested[source.rel] = true
+		}
+	}
+	var files []string
+	for _, post := range selenaPostShaders {
+		files = append(files, post.browserFile)
+	}
+	for _, kernel := range elioKernels {
+		files = append(files, kernel.browserFile)
+	}
+	for _, file := range files {
+		if !requested["../runtime/scene3d/"+file] {
+			t.Errorf("no output chunk lists ../runtime/scene3d/%s, so buildbootstrap neither generates nor checks it", file)
+		}
+	}
+}
