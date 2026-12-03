@@ -280,8 +280,10 @@ const budgets = [
   // 54,162 raw / 14,783 gzip / 13,741 Brotli bytes with WebGPU temporal upscaling and coverage locks.
   // WebGL2 remains at 20,795 raw / 7,169 gzip / 6,703 Brotli bytes.
   // v0.62+ capabilities exact minima (RenderGraph + Volumetrics postfx + hardening).
-  { file: "bootstrap-feature-scene3d-postfx-webgpu.js", raw: 109679, gzip: 30949, brotli: 28071 },
-  { file: "bootstrap-feature-scene3d-postfx-webgl.js", raw: 20_800, gzip: 7_200, brotli: 6_800 },
+  // 2026-12-03 TrackInstances: raw measured 124167 bytes; target 109679 -> 118254 (overage 9004); gzip measured 34634 bytes; target 30949 -> 32984 (overage 2137); brotli measured 31381 bytes; target 28071 -> 29886 (overage 1906). Allowances unchanged.
+  { file: "bootstrap-feature-scene3d-postfx-webgpu.js", raw: 118254, gzip: 32984, brotli: 29886 },
+  // 2026-12-03 TrackInstances: measured 27625 raw / 9339 gzip / 8694 Brotli bytes; targets rise by 4777 / 1115 / 870 bytes to the minimum passing values. Allowances unchanged.
+  { file: "bootstrap-feature-scene3d-postfx-webgl.js", raw: 25577, gzip: 8315, brotli: 7670 },
   // Ocean-driven heel, cloth normals, rig sway, impact spray and reduced-motion
   // deck bob remain lazy. Dormant-wake guards avoid unnecessary ocean queries.
   // Navigation adds bounded commands and five-Hz instruments in this lazy chunk.
@@ -1697,7 +1699,8 @@ const budgets = [
     // Shared exact sRGB encoder measures 318815 raw and 82428 Brotli bytes.
     // Wave A: double-sided normals, Elio scene graph sync, shadowCulling; exact minima.
     // v0.62+ capabilities + Tier 1 hardening exact minima.
-    file: "bootstrap-feature-scene3d-webgl.js", raw: 345397, gzip: 107119, brotli: 92953 },
+  // 2026-12-03 TrackInstances: raw measured 362680 bytes; target 345397 -> 345409 (overage 13); gzip measured 112590 bytes; target 107119 -> 107228 (overage 115); brotli measured 97760 bytes; target 92953 -> 93104 (overage 159). Allowances unchanged.
+    file: "bootstrap-feature-scene3d-webgl.js", raw: 345409, gzip: 107228, brotli: 93104 },
   // Bumped raw 723_000 -> 730_000, gzip 198_000 -> 201_000, brotli 163_000 ->
   // 166_000 for procedural point clouds (11b-scene-points-generate.ts) — the
   // same canonical math kernel and box-scatter expander added to bootstrap.js
@@ -2191,6 +2194,7 @@ const budgets = [
   // 31 October 2026 (spectral ocean renderer, supersedes #737): measured raw 492,098 / gzip 130,214 / brotli 110,507 bytes; only the exhausted targets move, to their exact minima under the unchanged allowance. The spectral ocean renderer's plumbing in this shared chunk (see bootstrap-feature-scene3d-ocean-fft.js for the lazy renderer).
     // 9 November 2026 (Environment.Crowds): the crowd chunk loader and environment pass-through in the Scene3D base chunk, one draw and one dispose statement per renderer chunk, and the crowd frame dispatch in the bridge: measured raw 496079, gzip 131752, brotli 111768; only these exhausted targets move to their exact minima (472107 -> 472456, 125366 -> 125478, 106166 -> 106445), allowance unchanged.
     // 9 November 2026 (lazy post-effect chunks: TAA with the WebGL2 motion vectors, depth of field and auto exposure leave the renderer chunks and the monolith for the per-backend postfx chunks): measured raw 517885 / gzip 139959 / brotli 118204; lock in the saving, targets drop to their exact minima (raw 518040 -> 493223, gzip 139517 -> 133294, brotli 117797 -> 112575), allowances unchanged.
+  // 2026-12-03 TrackInstances: raw measured 464557 bytes; target 442168 -> 442435 (overage 280); gzip measured 139118 bytes; target 132402 -> 132493 (overage 95). Allowances unchanged.
     file: "bootstrap-feature-scene3d-webgpu.js",
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 461857.
     // Merged WebGPU sources measure 118,032 gzip bytes; raise only this target by 1,411 B under the unchanged 5% allowance.
@@ -2288,7 +2292,7 @@ const budgets = [
     // Scene readiness report (FrameStats pending and failed resources, complete frames, the first-complete-frame event, and each renderer's texture readiness count), measured overage: measured bootstrap-feature-scene3d-webgpu.js raw 545363; the target rises by exactly the measured overage (519236 -> 519401), allowance unchanged.
     // Scene readiness report (FrameStats pending and failed resources, complete frames, the first-complete-frame event, and each renderer's texture readiness count), measured overage: measured bootstrap-feature-scene3d-webgpu.js.gz gzip 146110; the target rises by exactly the measured overage (139082 -> 139155), allowance unchanged.
     // v0.62+ capabilities + Tier 1 hardening exact minima.
-    raw: 442168, gzip: 132402,
+    raw: 442435, gzip: 132493,
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 97961.
     // 2026-11-09 Selena scene lighting: the WebGPU chunk gains the on-demand lighting loader and the shadow-map texture binding; brotli measures 111475 bytes; only this exhausted target moves (106069 -> 106166), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap-feature-scene3d-webgpu.js brotli 120625; only the exhausted targets move, to their exact minima under the unchanged allowance.
@@ -3045,6 +3049,7 @@ const routeBudgets = [
   // Raise only exceeded targets in 100-byte steps; governed allowances stay fixed.
   // 31 October 2026 (spectral ocean renderer, supersedes #737): measured raw 1,327,117 / gzip 379,893 / brotli 330,231 bytes; only the exhausted targets move, to their exact minima under the unchanged allowance. This is the spectral ocean renderer's plumbing in the shared Scene3D chunks, not the lazy ocean chunk: the scene normalizer, the lazy-chunk hooks, the graph hand-offs in the ocean passes and the vessel sampler.
   // 9 November 2026 (lazy post-effect chunks: TAA with the WebGL2 motion vectors, depth of field and auto exposure leave the renderer chunks and the monolith for the per-backend postfx chunks): measured raw 1361575 / gzip 391823 / brotli 339866; lock in the saving, targets drop to their exact minima (raw 1313888 -> 1296738, gzip 380741 -> 375439, brotli 328071 -> 323681), allowances unchanged.
+  // 2026-12-03 TrackInstances: brotli measured 343068 bytes; target 326670 -> 326731 (overage 64). Allowances unchanged.
   name: "Scene3D Safari and Firefox route (WebGL, with labels)",
     files: [
       "bootstrap-runtime.js",
@@ -3371,7 +3376,7 @@ const routeBudgets = [
     // Scene readiness report (FrameStats pending and failed resources, complete frames, the first-complete-frame event, and each renderer's texture readiness count), measured overage: measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 346472; the target rises by exactly the measured overage (329690 -> 330088), allowance unchanged.
     // Exact Scene3D sRGB transfers bring the route's Brotli total to 346479 bytes.
     // Wave C: Safari/Firefox WebGL route exact minimum.
-    brotli: 326670, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    brotli: 326731, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
   // Volume transmission adds 12965 raw / 4142 gzip / 2712 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1657700 -> 1670800 (measured 1736261); gzip 461900 -> 465500 (measured 481796); brotli 385400 -> 388000 (measured 404295). Existing allowances stay fixed.
@@ -3398,6 +3403,7 @@ const routeBudgets = [
   // Raise only exceeded targets in 100-byte steps; governed allowances stay fixed.
   // 31 October 2026 (spectral ocean renderer, supersedes #737): measured raw 1,819,215 / gzip 510,107 / brotli 440,738 bytes; only the exhausted targets move, to their exact minima under the unchanged allowance. This is the spectral ocean renderer's plumbing in the shared Scene3D chunks, not the lazy ocean chunk: the scene normalizer, the lazy-chunk hooks, the graph hand-offs in the ocean passes and the vessel sampler.
   // 9 November 2026 (lazy post-effect chunks: TAA with the WebGL2 motion vectors, depth of field and auto exposure leave the renderer chunks and the monolith for the per-backend postfx chunks): measured raw 1879460 / gzip 531782 / brotli 458070; lock in the saving, targets drop to their exact minima (raw 1857830 -> 1813924, gzip 527234 -> 515398, brotli 451758 -> 441686), allowances unchanged.
+  // 2026-12-03 TrackInstances: gzip measured 534813 bytes; target 518392 -> 518429 (overage 37); brotli measured 461665 bytes; target 445222 -> 445281 (overage 59). Allowances unchanged.
   name: "Scene3D Chromium route after a WebGPU device loss (both backends, with labels)",
     files: [
       "bootstrap-runtime.js",
@@ -3670,7 +3676,7 @@ const routeBudgets = [
     // Scene readiness report (FrameStats pending and failed resources, complete frames, the first-complete-frame event, and each renderer's texture readiness count), measured overage: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 545972; the target rises by exactly the measured overage (528934 -> 529588), allowance unchanged.
     // Wave A: Chromium dual-backend route exact minimum.
     // Wave C: Chromium device-loss route exact minimum (+1 B after 2026-11-30 ocean+clouds WGSL fix; measured 583463, allowance unchanged).
-    gzip: 518392, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    gzip: 518429, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // The PBR binding also changes the dual-backend Brotli sum: 401,686 bytes.
     // Merged dual-backend sources measure 417,218 Brotli bytes; raise only this target by 1,330 B under the unchanged allowance.
     // The combined renderer route measures 418623 Brotli bytes; allowance unchanged.
@@ -3723,7 +3729,7 @@ const routeBudgets = [
     // Exact Scene3D sRGB transfers bring the route's Brotli total to 469688 bytes.
     // Wave A: Chromium dual-backend route exact minimum.
     // Wave C: Chromium device-loss route exact minimum.
-    brotli: 445222, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    brotli: 445281, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
   // Volume transmission adds 8052 raw / 2713 gzip / 1689 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1220200 -> 1227800 (measured 1289171); gzip 335300 -> 337500 (measured 353851); brotli 279200 -> 280800 (measured 294775). Existing allowances stay fixed.
@@ -4043,11 +4049,12 @@ const routeBudgets = [
   },
 
   {
+  // 2026-12-03 TrackInstances: brotli measured 308766 bytes; target 294001 -> 294062 (overage 64). Allowances unchanged.
     name: "Scene3D minimal route (WebGL, no islands, no hub, no labels)",
     files: ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js"],
     raw: 1151057,
     gzip: 341865,
-    brotli: 294001,
+    brotli: 294062,
   },
 ];
 

@@ -389,6 +389,9 @@ type TAA struct {
 	ClampGamma     float32 // neighborhood variance bound, 0.5..3 (default 1)
 	DepthThreshold float32 // relative depth rejection tolerance (default 0.01)
 	Upscale        bool    // reconstruct to canvas resolution on supported WebGPU post chains
+	// TrackInstances retains instance transforms for motion vectors. Blended
+	// movers mark a reactive mask to reduce history. The default is false.
+	TrackInstances bool
 }
 
 func (TAA) isPostEffect() {}

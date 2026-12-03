@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in `scene.TAA.TrackInstances` motion vectors and reactive masks for moving instanced meshes on WebGPU and WebGL2.
+
 ### Scene3D (WebGPU)
 
 - Native and browser instanced frustum culling now compile the same Elio kernel. The asset generator checks both shader copies and the clustered-light kernel for stale output.

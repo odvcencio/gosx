@@ -574,12 +574,16 @@ type TAAIR struct {
 	ClampGamma     float64 `json:"clampGamma"`
 	DepthThreshold float64 `json:"depthThreshold"`
 	Upscale        bool    `json:"upscale,omitempty"`
+	TrackInstances bool    `json:"trackInstances,omitempty"`
 }
 
 func (ir TAAIR) legacyProps() map[string]any {
 	props := map[string]any{"kind": PostEffectKindTAA, "historyWeight": ir.HistoryWeight, "clampGamma": ir.ClampGamma, "depthThreshold": ir.DepthThreshold}
 	if ir.Upscale {
 		props["upscale"] = true
+	}
+	if ir.TrackInstances {
+		props["trackInstances"] = true
 	}
 	return props
 }
@@ -818,7 +822,7 @@ func (pfx PostFX) sceneIR() []PostEffectIR {
 		case Grain:
 			out = append(out, GrainIR{Intensity: clampAtmosphereParam(float64(ev.Intensity), 0, 0.1)})
 		case TAA:
-			ir := TAAIR{HistoryWeight: float64(ev.HistoryWeight), ClampGamma: float64(ev.ClampGamma), DepthThreshold: float64(ev.DepthThreshold), Upscale: ev.Upscale}
+			ir := TAAIR{HistoryWeight: float64(ev.HistoryWeight), ClampGamma: float64(ev.ClampGamma), DepthThreshold: float64(ev.DepthThreshold), Upscale: ev.Upscale, TrackInstances: ev.TrackInstances}
 			if ir.HistoryWeight <= 0 {
 				ir.HistoryWeight = 0.9
 			}
