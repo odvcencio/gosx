@@ -324,7 +324,11 @@ JS_NODE_RUNTIME_TESTS := $(wildcard client/js/runtime-[0-9]*.test.js)
 JS_NODE_SCENE3D_ALL_TESTS := $(wildcard client/js/scene3d-*.test.js) $(wildcard client/js/scene3d-*.test.mjs)
 JS_NODE_SCENE3D_TESTS := $(wildcard client/js/scene3d-[a-o]*.test.js) $(wildcard client/js/scene3d-[a-o]*.test.mjs)
 JS_NODE_SCENE3D_B_TESTS := $(filter-out $(JS_NODE_SCENE3D_TESTS),$(JS_NODE_SCENE3D_ALL_TESTS))
-JS_NODE_OTHER_TESTS := $(filter-out $(JS_NODE_RUNTIME_TESTS) $(JS_NODE_SCENE3D_ALL_TESTS),$(JS_NODE_TESTS))
+# This file measures elapsed frame tails across async waits. Run it alone so
+# unrelated Node files and their Go subprocesses cannot consume its CPU budget.
+JS_NODE_TIMING_TESTS := client/js/w1-gpu-wireup.test.mjs
+JS_NODE_PARALLEL_TESTS := $(filter-out $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
+JS_NODE_OTHER_TESTS := $(filter-out $(JS_NODE_RUNTIME_TESTS) $(JS_NODE_SCENE3D_ALL_TESTS) $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
 NODE_TEST_GROUP ?=
 #
 # JS_TEST_NODE_OPTIONS caps the heap of the test runner and of every test file
@@ -338,7 +342,8 @@ JS_TEST_NODE_OPTIONS ?= --max-old-space-size=2048 --heapsnapshot-near-heap-limit
 JS_TEST_NODE = NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
 test-js-node:
 ifeq ($(NODE_TEST_GROUP),)
-	$(JS_TEST_NODE) --test $(JS_NODE_TESTS)
+	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
+	$(JS_TEST_NODE) --test $(JS_NODE_PARALLEL_TESTS)
 else ifeq ($(NODE_TEST_GROUP),runtime)
 	$(JS_TEST_NODE) --test $(JS_NODE_RUNTIME_TESTS)
 else ifeq ($(NODE_TEST_GROUP),scene3d)
@@ -346,6 +351,7 @@ else ifeq ($(NODE_TEST_GROUP),scene3d)
 else ifeq ($(NODE_TEST_GROUP),scene3d-b)
 	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_B_TESTS)
 else ifeq ($(NODE_TEST_GROUP),other)
+	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
 	$(JS_TEST_NODE) --test $(JS_NODE_OTHER_TESTS)
 else
 	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b or other; got $(NODE_TEST_GROUP))
