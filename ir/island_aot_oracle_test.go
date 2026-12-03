@@ -379,6 +379,28 @@ func Fragment(v ...Node) Node { return Node{} }
 	if err != nil {
 		return nil, err
 	}
+	if path == "m31labs.dev/gosx" {
+		// Generated expressions use the production helper signatures. Read their
+		// declarations so this API-only importer cannot drift as helpers evolve;
+		// replace bodies with panic stubs; real evalparity Go builds execute them.
+		helpers, err := parser.ParseFile(fset, filepath.Join("..", "expression.go"), nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, declaration := range helpers.Decls {
+			switch declaration := declaration.(type) {
+			case *ast.FuncDecl:
+				declaration.Body = &ast.BlockStmt{List: []ast.Stmt{&ast.ExprStmt{X: &ast.CallExpr{
+					Fun: ast.NewIdent("panic"), Args: []ast.Expr{&ast.BasicLit{Kind: token.STRING, Value: `"type-only stub"`}},
+				}}}}
+				file.Decls = append(file.Decls, declaration)
+			case *ast.GenDecl:
+				if declaration.Tok == token.TYPE {
+					file.Decls = append(file.Decls, declaration)
+				}
+			}
+		}
+	}
 	p, err := (&types.Config{Importer: i}).Check(path, fset, []*ast.File{file}, nil)
 	if err == nil {
 		i.packages[path] = p
