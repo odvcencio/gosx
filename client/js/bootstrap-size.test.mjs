@@ -1235,7 +1235,8 @@ const budgets = [
     // Wave A: measured bootstrap.js brotli 514227; only exhausted target moves (495600 -> 497843), allowance unchanged.
     // 2026-11-30: WebGPU ocean+clouds WGSL deduplication shifts compressed brotli to 543172; raise only exhausted target by +368 (526420 -> 526788), allowance unchanged.
     // v0.62+ capabilities + Tier 1 hardening exact minimum.
-    brotli: 551173 },
+    // 2026-12-03: AOT VM-startup guards and correct float stream uploads measure 567664 B; raise only the exhausted target by 107 B, allowance unchanged.
+    brotli: 551280 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
