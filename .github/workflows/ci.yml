@@ -370,9 +370,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Node also runs the pinned TypeScript compiler: strict mode for the
-      # generated ABI contract, plus tsconfig.scene3d.json, which type-checks
-      # every client/runtime/scene3d/*.ts source with a noImplicitAny ratchet.
+      # Node also runs the pinned TypeScript compiler over every runtime
+      # source: strict mode for the generated ABI contract, Scene3D with a
+      # noImplicitAny ratchet, and host/, motion/ and wasm/ with a strict ratchet.
       # make test-js performs the reproducible npm ci.
       - name: Set up Node.js
         uses: actions/setup-node@v4
