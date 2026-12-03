@@ -21,7 +21,11 @@ test("BRDF, gtCurve, and DOF shaders guard NaN/+Inf/opposite-vector singularitie
   assert.match(wgslAll, /let coatWeight = min\(select\(0\.0, NcDotL \/ max\(NdotL, 0\.01\), NdotL > 0\.0001\), 4\.0\);/);
   assert.match(wgslAll, /let coatR = max\(layer\.coatRoughness, 0\.06\);/);
   assert.match(wgslAll, /vec3f\(64\.0\)/);
-  assert.match(wgslAll, /let cx = clamp\(select\(vec3f\(0\.0\), x, x == x\), vec3f\(0\.0\), vec3f\(1024\.0\)\);/);
+  // Selena emits the NaN guard per channel before clamping to its GT limit.
+  for (const channel of ["r", "g", "b"]) {
+    assert.match(wgslAll, new RegExp(`select\\(0\\.0, (\\w+)\\.${channel}, \\(\\1\\.${channel} == \\1\\.${channel}\\)\\)`));
+  }
+  assert.match(wgslAll, /let \w+ = 1024\.0;/);
 
   assert.match(glslAll, /vec3 gosxHalfVector\(vec3 N, vec3 V, vec3 L\)/);
   assert.match(glslAll, /float VdotH = clamp\(dot\(H, V\), 0\.0, 1\.0\);/);

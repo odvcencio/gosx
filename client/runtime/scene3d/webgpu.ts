@@ -1011,34 +1011,9 @@ const positions = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.
 const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 0.0));
 @vertex fn vertexMain(@builtin(vertex_index) vi: u32) -> VertexOutput { return VertexOutput(vec4f(positions[vi], 0.0, 1.0), uvs[vi]); }`;
   var WGSL_POST_BLIT_FRAGMENT = "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler;\n@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return textureSample(inputTex, inputSamp, uv); }";
-  var WGSL_POST_TONEMAPPING_FRAGMENT = [
-    WGSL_ENCODE_SRGB,
-    "struct ToneMappingParams { exposure: f32, toneMapMode: f32, contrast: f32, _pad2: f32, };",
-    "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: ToneMappingParams;",
-    "fn aces(x: vec3f) -> vec3f { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0)); }",
-    "fn reinhard(x: vec3f) -> vec3f { return x / (x + vec3f(1.0)); }",
-    "fn filmic(x: vec3f) -> vec3f { let y = max(vec3f(0.0), x - vec3f(0.004)); return clamp((y * (6.2 * y + vec3f(0.5))) / (y * (6.2 * y + vec3f(1.7)) + vec3f(0.06)), vec3f(0.0), vec3f(1.0)); }",
-    "fn gtCurve(x: vec3f, a: f32) -> vec3f {",
-    "let cx = clamp(select(vec3f(0.0), x, x == x), vec3f(0.0), vec3f(1024.0)); let l0 = 0.78 * 0.4 / a; let s0 = 0.22 + l0; let s1 = 0.22 + a * l0;",
-    "let w0 = vec3f(1.0) - smoothstep(vec3f(0.0), vec3f(0.22), cx); let w2 = step(vec3f(s0), cx); let w1 = vec3f(1.0) - w0 - w2;",
-    "let toe = 0.22 * pow(cx / 0.22, vec3f(1.33)); let shoulder = vec3f(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (cx - vec3f(s0)));",
-    "return clamp(toe * w0 + (vec3f(0.22) + a * (cx - vec3f(0.22))) * w1 + shoulder * w2, vec3f(0.0), vec3f(1.0)); }",
-    "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
-    "let inputColor = textureSample(inputTex, inputSamp, uv); var color = inputColor.rgb * params.exposure; let mode = i32(params.toneMapMode);",
-    "if (mode == 0) { color = clamp(color, vec3f(0.0), vec3f(1.0)); } else if (mode == 2) { color = reinhard(color); } else if (mode == 3) { color = filmic(color); } else if (mode == 5) { color = gtCurve(color, max(params.contrast, 0.01)); color = gosxEncodeSRGB(color); let px = floor(uv * vec2f(textureDimensions(inputTex))); return vec4f(color + vec3f(fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0, inputColor.a); } else { color = aces(color); }",
-    "if (mode != 3) { color = gosxEncodeSRGB(color); } return vec4f(color, inputColor.a); }",
-  ].join("\n");
-  function sceneWebGPUToneMapMode(mode) {
-    if (typeof mode === "string") {
-      var normalized = mode.trim().toLowerCase();
-      if (normalized === "linear" || normalized === "none") return 0;
-      if (normalized === "reinhard") return 2;
-      if (normalized === "filmic") return 3;
-      if (normalized === "gt") return 5;
-    }
-    return 1;
-  }
-  var WGSL_POST_BLOOM_BRIGHT_FRAGMENT = "struct BloomBrightParams { threshold: f32, _pad0: f32, _pad1: f32, _pad2: f32, };\n@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: BloomBrightParams;\n@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let color = textureSample(inputTex, inputSamp, uv).rgb; let excess = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)) - params.threshold, 0.0); return vec4f(color * (excess / (excess + 1.0)), 1.0); }";
+  // Complete Selena emissions, shared byte for byte with the native embeds.
+  var WGSL_POST_TONEMAPPING_FRAGMENT = SCENE_SELENA_COMPOSE_PRESENT_WGSL;
+  var WGSL_POST_BLOOM_BRIGHT_FRAGMENT = SCENE_SELENA_BLOOM_BRIGHT_WGSL;
   // -----------------------------------------------------------------------
   // shader-f16 in the post chain
   // -----------------------------------------------------------------------
@@ -1889,8 +1864,8 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     return wgpuRenderPipe(device, "gosx-points-vertex-" + blendMode, pipelineLayout, wgpuVertexStage(vertexModule, WGPU_POINTS_INSTANCE_VERTEX_LAYOUT), wgpuSimpleFragment(fragmentModule, targetFormat, blendMode), { topology: "triangle-list" }, depthWrite, sampleCount || 1);
   }
 
-  function wgpuCreatePostPipeline(device, layout, fragmentModule, targetFormat, name) {
-    var vertModule = device.createShaderModule({ label: "post-vert", code: WGSL_POST_VERTEX });
+  function wgpuCreatePostPipeline(device, layout, fragmentModule, targetFormat, name, selena = false) {
+    var vertModule = selena ? fragmentModule : device.createShaderModule({ label: "post-vert", code: WGSL_POST_VERTEX });
     return wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-post" + (name ? "-" + name : ""),
       layout: layout,
@@ -1904,7 +1879,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         entryPoint: "fragmentMain",
         targets: [{ format: targetFormat }],
       },
-      primitive: { topology: "triangle-strip", stripIndexFormat: "uint32" },
+      primitive: selena ? { topology: "triangle-list" } : { topology: "triangle-strip", stripIndexFormat: "uint32" },
     });
   }
 
@@ -1987,8 +1962,10 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   // never reached the uniform upload on the frame after its pipeline resolved.
   function sceneWebGPUPostFrameContext(frame) { return Array.isArray(frame) ? { lights: frame } : frame || {}; }
   // Preserve the HDR attachment rounding and the removed present sampler.
+  function wgpuIsBuiltinSelenaPost(name: string): boolean { return name === "toneMapping" || name === "bloomBright"; }
+
   function wgpuCanvasPostShader(name: string, fragmentSource: string, outputFormat: string, targetFormat: string) {
-    if (name === "present" || outputFormat === targetFormat) return fragmentSource;
+    if (wgpuIsBuiltinSelenaPost(name) || name === "present" || outputFormat === targetFormat) return fragmentSource;
     fragmentSource = fragmentSource.replace(
       "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f",
       "fn _p(uv: vec2f) -> vec4f");
@@ -1996,7 +1973,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       " let bits = bitcast<vec4u>(clamp(color, vec4f(0.0), vec4f(1.0)));" +
       " let rounded = bits + vec4u(0xfffu) + ((bits >> vec4u(13u)) & vec4u(1u));" +
       " return bitcast<vec4f>(rounded & vec4u(0xffffe000u)); }";
-    if (name === "toneMapping" || name === "colorGrade") {
+    if (name === "colorGrade") {
       // A pointwise effect can reproduce the removed present sampler's
       // fractional texel blend. Mip zero is the only level on post targets;
       // explicit LOD lets aligned texels skip neighbour work safely.
@@ -2124,6 +2101,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     var depthTex = null, depthTexView: any = null, depthResolvePipeline: any = null, depthResolveLayout: any = null;
     var currentWidth = 0, currentHeight = 0, depthFx: any = { device: device }; // decals and motion blur: see depthfx.ts
     var linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    var builtinSelenaPost = wgpuCreateBuiltinSelenaPost({ device, sampler: linearSampler, getPipeline, getParamBuffer, fullscreenPass });
     var atmospherePost = createSceneAtmospherePostWebGPU({ device, format: targetFormat, sampler: linearSampler, getPipeline, getParamBuffer, fullscreenPass });
     var mipBloom = createSceneWebGPUMipBloom({ device: device, format: targetFormat, sampler: linearSampler, getPipeline: getPipeline, getParamBuffer: getParamBuffer, paramsLayout: getPostParamsLayout, compositeLayout: getBloomCompositeLayout, fullscreenPass: fullscreenPass, compositeSource: WGSL_POST_BLOOM_COMPOSITE_FRAGMENT }), extPost = wgpuCreateExtendedPostHandlers(device);
     var gtaoPost = extPost.gtaoPost, ssrPost = extPost.ssrPost, wboitPass = extPost.wboitPass;
@@ -2314,7 +2292,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       var fragModule = device.createShaderModule({ label: "post-" + name, code: shader });
       var pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
       var canvasVariant = outputFormat !== targetFormat;
-      var pipeline = wgpuCreatePostPipeline(device, pipelineLayout, fragModule, outputFormat, wgpuPostPipelineName(name, canvasVariant));
+      var pipeline = wgpuCreatePostPipeline(device, pipelineLayout, fragModule, outputFormat, wgpuPostPipelineName(name, canvasVariant), wgpuIsBuiltinSelenaPost(name));
       pipelines[cacheKey] = pipeline;
       wgpuWarmPostOutputs(name, fragmentSource, layout, canvasVariant, presentationFormat, targetFormat, getPipeline);
       return pipeline;
@@ -2439,7 +2417,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       }
       pass.setPipeline(wgpuRequirePipeline(pipeline));
       pass.setBindGroup(0, bindGroup);
-      pass.draw(4);
+      pass.draw(opts.vertexCount || 4);
       pass.end();
       // Render truth: this is a real, encoded, submitted draw -- the only
       // point in the post chain where "the pixels were written" becomes true.
@@ -2490,11 +2468,11 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat);
         if (effect.kind === SCENE_POST_BLOOM) {
           if (effect.mode === "mip") mipBloom.preparePipelines();
-          else { getPipeline("bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, pp); getPipeline("blur", postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT, pp); getPipeline("bloomComposite", WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, getBloomCompositeLayout()); }
+          else { getPipeline("bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, builtinSelenaPost.layout(false)); getPipeline("blur", postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT, pp); getPipeline("bloomComposite", WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, getBloomCompositeLayout()); }
         } else if (effect.kind === SCENE_POST_CUSTOM_POST) buildCustomPostPipelineAsync(effect);
         else {
           var hit = ([
-            [SCENE_POST_TONE_MAPPING, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, pp], ["contactShadows", "contactShadows", WGSL_POST_CONTACT_SHADOWS_FRAGMENT, sl],
+            [SCENE_POST_TONE_MAPPING, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, builtinSelenaPost.layout(true)], ["contactShadows", "contactShadows", WGSL_POST_CONTACT_SHADOWS_FRAGMENT, sl],
             [SCENE_POST_SSAO, "ssao", WGSL_POST_SSAO_FRAGMENT, sl], [SCENE_POST_DOF, "dof", wgpuPostfxDOFFragment(), sl],
             ["taa", "fxaa", postUsesF16 ? WGSL_POST_FXAA_FRAGMENT_F16 : WGSL_POST_FXAA_FRAGMENT, pb], [SCENE_POST_FXAA, "fxaa", postUsesF16 ? WGSL_POST_FXAA_FRAGMENT_F16 : WGSL_POST_FXAA_FRAGMENT, pb],
             [SCENE_POST_VIGNETTE, "vignette", WGSL_POST_VIGNETTE_FRAGMENT, pp], [SCENE_POST_COLOR_GRADE, "colorGrade", WGSL_POST_COLORGRADE_FRAGMENT, pp],
@@ -2559,8 +2537,8 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         };
         activePostChain = postChain;
 
-        const runPostParamPass = (name: string, src: string, data: any, inV: any, outV: any, outF?: any, key?: string) => {
-          var buf = getParamBuffer(key || name, 16);
+        const runPostParamPass = (name: string, src: string, data: any, inV: any, outV: any, outF?: any, key = name) => {
+          var buf = getParamBuffer(key, 16);
           device.queue.writeBuffer(buf, 0, data instanceof Float32Array ? data : new Float32Array(data));
           fullscreenPass(encoder, getPipeline(name, src, getPostParamsLayout(), outF), device.createBindGroup({
             layout: getPostParamsLayout(),
@@ -2592,7 +2570,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
               if (volumetricsPost.apply(encoder, currentTexView, depthTexView, outputView, effect, camera, atmosphereContext, outputFormat)) currentTexView = outputView;
               break;
             case SCENE_POST_TONE_MAPPING:
-              runPostParamPass("toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, [sceneNumber(effect.exposure, 1.0), sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.contrast, 1.0), 0], currentTexView, outputView, outputFormat);
+              builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, [0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], currentTexView, outputView, outputFormat);
               currentTexView = outputView;
               break;
             case SCENE_POST_BLOOM: {
@@ -2606,7 +2584,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
               var bloomA = rgBloom ? rgBloom.aView : pingPongAView, bloomB = rgBloom ? rgBloom.bView : pingPongBView;
               var threshold = sceneNumber(effect.threshold, 0.8), radius = sceneNumber(effect.radius, 5.0), intensity = sceneNumber(effect.intensity, 0.5);
               var blurSrc = postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT;
-              runPostParamPass("bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, [threshold, 0, 0, 0], bloomSource, bloomA);
+              builtinSelenaPost.run(encoder, "bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, [threshold, 0, 0, 0], bloomSource, bloomA);
               runPostParamPass("blur", blurSrc, [1.0, 0.0, radius, 0], bloomA, bloomB, undefined, "bloomBlurH");
               runPostParamPass("blur", blurSrc, [0.0, 1.0, radius, 0], bloomB, bloomA, undefined, "bloomBlurV");
               var compBuf = getParamBuffer("bloomComposite", 16);

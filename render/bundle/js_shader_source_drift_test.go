@@ -243,3 +243,31 @@ func jsSnippet(s string) string {
 	}
 	return s
 }
+
+func jsFunctionBody(t *testing.T, where, file, name string) string {
+	t.Helper()
+	needle := "function " + name + "("
+	start := strings.Index(file, needle)
+	if start < 0 {
+		t.Fatalf("function %s not found in %s. Was it renamed? Update this guard together with the rename.", name, where)
+	}
+	open := strings.IndexByte(file[start:], '{')
+	if open < 0 {
+		t.Fatalf("function %s in %s has no body", name, where)
+	}
+	open += start
+	depth := 0
+	for i := open; i < len(file); i++ {
+		switch file[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return file[open+1 : i]
+			}
+		}
+	}
+	t.Fatalf("function %s in %s has no closing brace", name, where)
+	return ""
+}

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -230,6 +232,7 @@ func TestScene3DDisplayWedge(t *testing.T) {
 						if len(samples) != columns*rows {
 							t.Fatalf("sampled %d patches, want %d", len(samples), columns*rows)
 						}
+						retainPostPixels(t, backend+"-"+mode+"-"+path, samples)
 						for row, color := range displayWedgeColors {
 							for col, level := range displayWedgeLevels {
 								for channel, factor := range color {
@@ -244,6 +247,114 @@ func TestScene3DDisplayWedge(t *testing.T) {
 						}
 					})
 				}
+			}
+		})
+	}
+}
+
+// GOSX_RENDER_OUT retains real presentation samples. Baseline comparison is
+// exact unless GOSX_POSTFX_BASELINE_TOLERANCE=1 explicitly permits one 8-bit
+// rounding step; the log still reports every changed channel and maximum delta.
+func retainPostPixels(t *testing.T, name string, samples [][3]int) {
+	t.Helper()
+	data, err := json.Marshal(samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Retain failed comparisons too, so the evidence survives an assertion.
+	if out := os.Getenv("GOSX_RENDER_OUT"); out != "" {
+		if err := os.MkdirAll(out, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, name+".json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if baseline := os.Getenv("GOSX_POSTFX_BASELINE"); baseline != "" {
+		before, err := os.ReadFile(filepath.Join(baseline, name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var previous [][3]int
+		if err := json.Unmarshal(before, &previous); err != nil {
+			t.Fatal(err)
+		}
+		if len(previous) != len(samples) {
+			t.Fatalf("%s: baseline has %d samples, got %d", name, len(previous), len(samples))
+		}
+		tolerance := 0
+		switch os.Getenv("GOSX_POSTFX_BASELINE_TOLERANCE") {
+		case "", "0":
+		case "1":
+			tolerance = 1
+		default:
+			t.Fatal("GOSX_POSTFX_BASELINE_TOLERANCE must be 0 or 1")
+		}
+		changed, maximum := 0, 0
+		for i, pixel := range samples {
+			for channel, value := range pixel {
+				delta := value - previous[i][channel]
+				if delta < 0 {
+					delta = -delta
+				}
+				if delta != 0 {
+					changed++
+				}
+				maximum = max(maximum, delta)
+			}
+		}
+		t.Logf("%s: %d RGB channels compared, %d differences, maximum delta %d/255 (tolerance %d)", name, len(samples)*3, changed, maximum, tolerance)
+		if maximum > tolerance {
+			t.Fatalf("presentation samples differ from baseline for %s: before %s, after %s", name, before, data)
+		}
+	}
+}
+
+// Run the renderer's bloom bright/blur/compose chain on known HDR patches.
+// Samples are retained alongside the tone-map wedge for before/after checks.
+func TestScene3DBloomPixels(t *testing.T) {
+	root := e2eRepoRoot(t)
+	width, height := len(displayWedgeLevels)*displayWedgeTile, len(displayWedgeColors)*displayWedgeTile
+	browser := newBrowserPage(t, e2eChromePath(t), map[string]any{
+		"enable-unsafe-webgpu": true, "enable-unsafe-swiftshader": true, "use-webgpu-adapter": "swiftshader",
+	}, width+80, height+80,
+		`window.__gosx_scene3d_render_truth = true;`+displayWedgeWebGPUTarget, 2*time.Minute)
+	var baseline [][3]int
+	for _, intensity := range []float64{0, .5, 1} {
+		t.Run(fmt.Sprintf("intensity=%g", intensity), func(t *testing.T) {
+			props := displayWedge(t, "webgpu", "aces", true)
+			retained := props["scene"].(map[string]any)
+			effects := retained["postEffects"].([]any)
+			retained["postEffects"] = append([]any{map[string]any{
+				"kind": "bloom", "threshold": .8, "intensity": intensity, "radius": 5, "scale": .5,
+			}}, effects...)
+			url := renderUpgradeServer(t, root, renderUpgradePage(t, "wedge", width, height, props))
+			browser.navigate(t, url+"/")
+			browser.waitFor(t, `(() => {
+  const mount = document.getElementById('wedge');
+  const stats = mount.__gosxScene3DHandle?.getFrameStats();
+  return mount.dataset.gosxScene3dBackend === 'webgpu' && stats?.completeFrames > 0 && stats.failedResources === 0
+    && Number(mount.dataset.gosxScene3dRenderPostDispatched || 0) === 2;
+})()`, 20*time.Second, "complete bloom and tone-map frame")
+			var samples [][3]int
+			browser.eval(t, fmt.Sprintf("window.sampleDisplayWedge(%d)", displayWedgeTile), &samples)
+			if len(samples) != len(displayWedgeLevels)*len(displayWedgeColors) {
+				t.Fatalf("sampled %d patches", len(samples))
+			}
+			retainPostPixels(t, fmt.Sprintf("webgpu-bloom-%g", intensity), samples)
+			if intensity == 0 {
+				baseline = samples
+			} else {
+				changed := 0
+				for i := range samples {
+					if samples[i] != baseline[i] {
+						changed++
+					}
+				}
+				if changed == 0 {
+					t.Fatal("bloom changed no presentation patches")
+				}
+				t.Logf("bloom intensity %g changed %d of %d presentation patches", intensity, changed, len(samples))
 			}
 		})
 	}
