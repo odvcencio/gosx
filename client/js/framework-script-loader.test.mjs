@@ -87,3 +87,21 @@ test('timeout removes a failed attempt and releases handlers before a retry', as
   attached[0].onload();
   assert.equal(await retry, 'API');
 });
+
+test('a load without a timeout still releases its handlers once it settles', async () => {
+  const { loader, attached } = page();
+  const pending = loader.load({ src: '/chunk.js', ready: () => 'API' });
+  const script = attached[0];
+  script.onload();
+  assert.equal(await pending, 'API');
+  assert.equal(script.onload, null);
+  assert.equal(script.onerror, null);
+});
+
+test('a timeout without timeoutError rejects with a default error instead of hanging', async () => {
+  const { loader, attached, timers } = page();
+  const pending = loader.load({ src: '/chunk.js', timeoutMS: 15000 });
+  [...timers.keys()][0]();
+  await assert.rejects(pending, /timed out loading \/chunk\.js/);
+  assert.equal(attached.length, 0);
+});

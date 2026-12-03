@@ -64,10 +64,8 @@
         const script = options.existing || gosxHost.scripts.create(options);
         let timeout;
         function cleanup() {
-          if (timeout !== undefined) {
-            clearTimeout(timeout);
-            script.onload = script.onerror = null;
-          }
+          clearTimeout(timeout);
+          script.onload = script.onerror = null;
         }
         function fail(error) {
           cleanup();
@@ -86,7 +84,7 @@
           if (options.resolveOnError) { cleanup(); resolve(value); }
           else fail(value);
         };
-        if (options.timeoutMS) timeout = setTimeout(function() { fail(options.timeoutError()); }, options.timeoutMS);
+        if (options.timeoutMS) timeout = setTimeout(function() { fail(options.timeoutError ? options.timeoutError() : new Error("timed out loading " + script.src)); }, options.timeoutMS);
         try {
           if (!options.existing) ("parent" in options ? options.parent : document.head || document.documentElement).appendChild(script);
         } catch (error) { fail(error); }
