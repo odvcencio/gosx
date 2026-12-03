@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
@@ -139,5 +140,144 @@ assert.deepEqual(calls, ["/gosx/assets/runtime/navigation.wrong.js"]);
 	writeTempFile(t, dir, "check.mjs", script)
 	if output, err := exec.Command(node, filepath.Join(dir, "check.mjs")).CombinedOutput(); err != nil {
 		t.Fatalf("generated edge worker navigation fallback: %v\n%s", err, output)
+	}
+}
+
+func TestEdgeBuildEdgeSSRBundleProvidersAndExecution(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to execute generated edge adapters")
+	}
+
+	manifest := exportManifest{
+		BasePath: "/app",
+		Pages:    []string{"/", "/arena"},
+		Routes: []exportRoute{
+			{Path: "/arena", File: "arena/index.html", RevalidateSeconds: 120, Tags: []string{"arena", "live"}},
+			{Path: "/", File: "index.html"},
+		},
+		AssetRefs: []string{"/gosx/assets/runtime/bootstrap.abc.js"},
+	}
+
+	for _, tc := range []struct {
+		provider     string
+		wantEntry    string
+		wantConfig   string
+		configNeedle string
+	}{
+		{EdgeProviderCloudflare, "edge/worker.js", "platform/wrangler.toml", "compatibility_date"},
+		{EdgeProviderFastly, "edge/fastly-compute.js", "platform/fastly.toml", "manifest_version = 3"},
+		{EdgeProviderDeno, "edge/deno-deploy.js", "platform/deno.json", "deno run"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			distDir := t.TempDir()
+			res, err := BuildEdgeSSRBundle(EdgeSSRBundleOptions{
+				Provider:      tc.provider,
+				DistDir:       distDir,
+				Manifest:      manifest,
+				BuiltServer:   true,
+				PrewarmRoutes: []string{"/docs"},
+				IslandChunks:  []string{"/gosx/assets/runtime/aot-counter.wasm"},
+			})
+			if err != nil {
+				t.Fatalf("BuildEdgeSSRBundle(%s): %v", tc.provider, err)
+			}
+			if res.Provider != tc.provider || res.EntryFile != tc.wantEntry || res.ConfigFile != tc.wantConfig {
+				t.Fatalf("unexpected bundle metadata: %+v", res)
+			}
+			if res.PrewarmManifest.ManifestHash == "" {
+				t.Fatal("expected deterministic manifestHash")
+			}
+			if len(res.PrewarmManifest.Routes) != 3 {
+				t.Fatalf("prewarm routes = %d, want 3", len(res.PrewarmManifest.Routes))
+			}
+			if !strings.Contains(res.AdapterConfig, tc.configNeedle) {
+				t.Fatalf("adapter config missing %q:\n%s", tc.configNeedle, res.AdapterConfig)
+			}
+
+			// Verify determinism across repeated calls.
+			res2, err := BuildEdgeSSRBundle(EdgeSSRBundleOptions{
+				Provider:      tc.provider,
+				Manifest:      manifest,
+				BuiltServer:   true,
+				PrewarmRoutes: []string{"/docs"},
+				IslandChunks:  []string{"/gosx/assets/runtime/aot-counter.wasm"},
+			})
+			if err != nil {
+				t.Fatalf("repeat BuildEdgeSSRBundle(%s): %v", tc.provider, err)
+			}
+			if res.PrewarmManifest.ManifestHash != res2.PrewarmManifest.ManifestHash {
+				t.Fatalf("non-deterministic manifestHash: %s vs %s", res.PrewarmManifest.ManifestHash, res2.PrewarmManifest.ManifestHash)
+			}
+
+			// Execute the generated adapter module under Node with runtime shims.
+			checkScript := `import assert from "node:assert/strict";
+const NativeRequest = globalThis.Request;
+globalThis.Request = class extends NativeRequest {
+  constructor(input, init) {
+    if (init?.body instanceof ReadableStream) init = { ...init, duplex: "half" };
+    super(input, init);
+  }
+};
+let denoServed = false;
+globalThis.Deno = {
+  env: { get(k) { return k === "GOSX_ORIGIN" ? "http://origin.example" : ""; } },
+  serve(fn) { denoServed = typeof fn === "function"; },
+};
+let fetchListener = null;
+globalThis.addEventListener = (type, fn) => { if (type === "fetch") fetchListener = fn; };
+globalThis.fastly = { env: { GOSX_ORIGIN: "http://origin.example" } };
+
+const mod = await import("./` + tc.wantEntry + `");
+assert.equal(mod.GOSX_EDGE_PREWARM_MANIFEST.provider, "` + tc.provider + `");
+assert.equal(mod.GOSX_EDGE_PREWARM_MANIFEST.routes.length, 3);
+
+const env = {
+  GOSX_ORIGIN: "http://origin.example",
+  ASSETS: {
+    fetch: async (req) => new Response("prewarmed:" + new URL(req.url).pathname, {
+      headers: { "Content-Type": "text/html", "Vary": "Accept-Encoding" },
+    }),
+  },
+};
+globalThis.fetch = async (req) => new Response("origin:" + new URL(req.url).pathname, {
+  headers: { "Cache-Control": "private, no-store" },
+});
+
+const r1 = await mod.default.fetch(new Request("https://edge.test/arena"), env);
+assert.equal(r1.status, 200);
+assert.equal(await r1.text(), "prewarmed:/arena/index.html");
+assert.equal(r1.headers.get("Cache-Control"), "public, max-age=0, stale-while-revalidate=120");
+
+const r2 = await mod.default.fetch(new Request("https://edge.test/arena", { headers: { Cookie: "s=1" } }), env);
+assert.equal(await r2.text(), "origin:/arena");
+
+if ("` + tc.provider + `" === "fastly") {
+  assert.equal(typeof fetchListener, "function");
+}
+if ("` + tc.provider + `" === "deno") {
+  assert.equal(denoServed, true);
+}
+`
+			checkPath := filepath.Join(distDir, "check-adapter.mjs")
+			if err := os.WriteFile(checkPath, []byte(checkScript), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if output, err := exec.Command(node, checkPath).CombinedOutput(); err != nil {
+				t.Fatalf("node adapter check (%s): %v\n%s", tc.provider, err, output)
+			}
+		})
+	}
+}
+
+func TestEdgeBuildEdgeSSRBundleValidation(t *testing.T) {
+	if _, err := BuildEdgeSSRBundle(EdgeSSRBundleOptions{Provider: "unknown-cdn"}); err == nil {
+		t.Fatal("expected error for unsupported edge provider")
+	}
+	if _, err := BuildEdgeSSRBundle(EdgeSSRBundleOptions{
+		Provider: EdgeProviderCloudflare,
+		Manifest: exportManifest{Routes: []exportRoute{{Path: "/", File: "../secret.html"}}},
+	}); err == nil {
+		t.Fatal("expected error for traversal route file")
 	}
 }

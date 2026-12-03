@@ -168,6 +168,7 @@ var outputs = []output{
 			sourceFile("bootstrap-src/15c-scene-backend-registry.ts"),
 			sourceFile("bootstrap-src/15a-scene-postfx-shared.ts"),
 			sourceFile("../runtime/scene3d/dom-regions.ts"),
+			sourceFile("../runtime/scene3d/html-surface.ts"),
 			sourceFile("bootstrap-src/15a1-scene-texture-budget.ts"),
 			sourceFile("bootstrap-src/16b-scene-hdr.ts"),
 			// 16c holds the backend-agnostic PBR helpers 16-scene-webgl.js used
@@ -227,6 +228,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
+			sourceFile("../runtime/scene3d/webgpu-moonshot-dispatch.ts"),
 			sourceFile("../runtime/scene3d/webgpu.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
@@ -290,6 +292,7 @@ var outputs = []output{
 			sourceFile("../runtime/host/deferred-engines.ts"),
 			sourceFile(tailEngineMountingFile),
 			sourceFile(tailHubConnectionsFile),
+			sourceFile("../runtime/host/gsxr.ts"),
 			sourceFile(tailHubFightInputFile),
 			sourceFile(tailArcadeAudioFile),
 			sourceFile(tailIslandDisposeFile),
@@ -413,6 +416,7 @@ var outputs = []output{
 			// one path when that typed Go API retires.
 			sourceFile(tailHubFightInputFile),
 			sourceFile(tailArcadeAudioFile),
+			sourceFile("../runtime/host/gsxr.ts"),
 			sourceFile(tailHubDisconnectFile),
 			sourceFile("bootstrap-src/26c-feature-hubs-suffix.ts"),
 		},
@@ -698,6 +702,7 @@ var outputs = []output{
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
+			sourceFile("../runtime/scene3d/webgpu-moonshot-dispatch.ts"),
 			sourceFile("../runtime/scene3d/webgpu.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
@@ -846,6 +851,60 @@ var outputs = []output{
 		},
 	},
 	{
+		name: "bootstrap-feature-scene3d-visbuffer.js",
+		sources: []source{
+			sourceFile("../runtime/scene3d/gpu-scene-wgpu.ts"),
+			sourceFile("../runtime/scene3d/visbuffer-wgpu.ts"),
+		},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-vsm.js",
+		sources: []source{sourceFile("../runtime/scene3d/vsm-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-taau.js",
+		sources: []source{sourceFile("../runtime/scene3d/taau-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-hair-sss.js",
+		sources: []source{sourceFile("../runtime/scene3d/hair-sss-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-gpu-bvh.js",
+		sources: []source{sourceFile("../runtime/scene3d/gpu-bvh-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-gi.js",
+		sources: []source{sourceFile("../runtime/scene3d/gi-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-pathtracer.js",
+		sources: []source{sourceFile("../runtime/scene3d/pathtracer-wgpu.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-elio-vfx.js",
+		sources: []source{sourceFile("../runtime/scene3d/elio-vfx.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-elio-synth.js",
+		sources: []source{sourceFile("../runtime/scene3d/elio-synth.ts")},
+	},
+	{
+		name: "bootstrap-feature-scene3d-world-stream.js",
+		sources: []source{
+			sourceFile("../runtime/scene3d/floating-origin.ts"),
+			sourceFile("../runtime/scene3d/world-stream.ts"),
+		},
+	},
+	{
+		name:    "bootstrap-feature-audio-worklet.js",
+		sources: []source{sourceFile("../runtime/host/audio-worklet-bridge.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-pipeline-idb-cache.js",
+		sources: []source{sourceFile("../runtime/scene3d/pipeline-idb-cache.ts")},
+	},
+	{
 		name:    "bootstrap-feature-scene3d-model-preparation.js",
 		sources: []source{sourceFile("../runtime/scene3d/model-preparation.ts")},
 	},
@@ -898,6 +957,10 @@ var outputs = []output{
 	{
 		name:    "bootstrap-feature-scene3d-zoom.js",
 		sources: []source{sourceFile("../runtime/scene3d/mount-pan.ts"), sourceFile("../runtime/scene3d/mount-zoom.ts")},
+	},
+	{
+		name:    "bootstrap-feature-scene3d-html-surface.js",
+		sources: []source{sourceFile("../runtime/scene3d/html-surface.ts")},
 	},
 	{
 		// Environment.Terrain: the CDLOD selection and both backend passes.

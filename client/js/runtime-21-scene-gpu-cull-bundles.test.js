@@ -1015,12 +1015,14 @@ test("gpu-cull T4a: no cullKernelWGSL → draw-all (direct pass.draw, not drawIn
   // and proven at runtime by T2e (compute dispatch) + T5-drawIndirect (fake records).
   const webgpu = readSceneRendererBackendSrc("webgpu");
 
-  // drawInstancedMeshes must contain a branch with pass.draw for draw-all.
-  assert.match(webgpu, /pass\.draw\(geom\.vertexCount,\s*instanceCount\)/,
-    "drawInstancedMeshes must have draw-all branch: pass.draw(geom.vertexCount, instanceCount)");
+  // drawInstancedMeshes must contain a branch with wgpuDrawInstancedGeometry / pass.draw for draw-all.
+  assert.match(webgpu, /wgpuDrawInstancedGeometry\(drawState,\s*device,\s*pass,\s*geom,\s*instanceCount\)/,
+    "drawInstancedMeshes must have draw-all branch: wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount)");
+  assert.match(webgpu, /function wgpuDrawInstancedGeometry\([^)]*\)\s*\{[\s\S]*?pass\.drawIndexed\(geom\.indexCount,\s*instanceCount\)[\s\S]*?pass\.draw\(geom\.vertexCount,\s*instanceCount\)/,
+    "wgpuDrawInstancedGeometry must support both drawIndexed and pass.draw");
 
-  // The else branch must emit pass.draw (not drawIndirect) when no cull system.
-  assert.match(webgpu, /else\s*\{[^}]*pass\.draw\(geom\.vertexCount/s,
+  // The else branch must emit wgpuDrawInstancedGeometry (not drawIndirect) when no cull system.
+  assert.match(webgpu, /else\s*\{[^}]*wgpuDrawInstancedGeometry\(drawState,\s*device,\s*pass,\s*geom,\s*instanceCount\)/s,
     "draw-all must be in the else branch of the cull ready check");
 
   // The draw-indirect call must be in the if-branch (ready cull path).
@@ -1052,9 +1054,9 @@ test("gpu-cull T4b: cullKernelWGSL present but system not-ready → draw-all fal
   assert.ok(fnMatch, "drawInstancedMeshes function must be present");
   const body = fnMatch[1];
 
-  // The else branch has pass.draw, not a return/skip.
-  assert.ok(body.includes("pass.draw(geom.vertexCount"),
-    "D3: drawInstancedMeshes must call pass.draw in else-branch (draw-all, not skip)");
+  // The else branch has wgpuDrawInstancedGeometry / pass.draw, not a return/skip.
+  assert.ok(body.includes("wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount)") || body.includes("pass.draw(geom.vertexCount"),
+    "D3: drawInstancedMeshes must call wgpuDrawInstancedGeometry/pass.draw in else-branch (draw-all, not skip)");
   // The if-branch has pass.drawIndirect.
   assert.ok(body.includes("pass.drawIndirect(cullSys.drawArgsBuf"),
     "ready cull path must call pass.drawIndirect");
@@ -1291,9 +1293,11 @@ test("cpu-cull S3-T4: 16-scene-webgl.js contains CPU cull path with correct stru
   assert.match(webgl, /gl\.bufferData\(gl\.ARRAY_BUFFER.*DYNAMIC_DRAW/,
     "must upload compacted data via bufferData with DYNAMIC_DRAW");
 
-  // The draw call must use validated vertex and instance counts.
-  assert.match(webgl, /gl\.drawArraysInstanced\(gl\.TRIANGLES,\s*0,\s*drawVertexCount,\s*instanceCount\)/,
+  // The draw call must use validated vertex and instance counts via sceneWebGLDrawInstancedMeshGeometry.
+  assert.match(webgl, /sceneWebGLDrawInstancedMeshGeometry\(gl,\s*staticMeshArrayVBOs,\s*pointsEntryBuffers,\s*geom,\s*drawVertexCount,\s*instanceCount,\s*sceneCachedBuffer\)/,
     "drawArraysInstanced must use validated vertex and instance counts");
+  assert.match(webgl, /function sceneWebGLDrawInstancedMeshGeometry\([^)]*\)\s*\{[\s\S]*?gl\.drawElementsInstanced\([\s\S]*?gl\.drawArraysInstanced\(gl\.TRIANGLES,\s*0,\s*vertexCount,\s*instanceCount\)/,
+    "sceneWebGLDrawInstancedMeshGeometry must dispatch gl.drawElementsInstanced / gl.drawArraysInstanced");
 
   // No-cull-config path: must still draw all instances (no early return before draw).
   assert.match(webgl, /var hasCullConfig.*\n.*var instanceColorData/s,

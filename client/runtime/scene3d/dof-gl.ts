@@ -30,7 +30,8 @@ void main() {
     float maxBlur = clamp(u_maxBlur, 0.0, 64.0);
     float centerDepth = linearDepth(texture(u_depthTexture, v_uv).r);
     float centerCoC = cocOf(centerDepth, maxBlur);
-    vec3 color = texture(u_texture, v_uv).rgb;
+    vec3 rawCenter = texture(u_texture, v_uv).rgb;
+    vec3 color = clamp(mix(rawCenter, vec3(0.0), isnan(rawCenter)), vec3(0.0), vec3(64.0));
     float total = 1.0;
     // Squared radius grows by 2 * stride per tap, so DOF_TAPS taps reach maxBlur.
     float stride = maxBlur * maxBlur / float(2 * DOF_TAPS);
@@ -38,7 +39,8 @@ void main() {
     for (int i = 0; i < DOF_TAPS; i++) {
         if (radius >= maxBlur || maxBlur < 0.5) break;
         vec2 uv = v_uv + vec2(cos(angle), sin(angle)) * texel * radius;
-        vec3 sampleColor = texture(u_texture, uv).rgb;
+        vec3 rawSample = texture(u_texture, uv).rgb;
+        vec3 sampleColor = clamp(mix(rawSample, vec3(0.0), isnan(rawSample)), vec3(0.0), vec3(64.0));
         float sampleDepth = linearDepth(texture(u_depthTexture, uv).r);
         float sampleCoC = cocOf(sampleDepth, maxBlur);
         if (sampleDepth > centerDepth) sampleCoC = min(sampleCoC, centerCoC * 2.0);

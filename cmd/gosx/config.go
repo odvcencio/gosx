@@ -78,6 +78,13 @@ type projectBuildIslands struct {
 	Backend string `json:"backend"`
 }
 
+func (i projectBuildIslands) resolvedBackend() string {
+	if strings.TrimSpace(i.Backend) == "" {
+		return "vm"
+	}
+	return strings.TrimSpace(i.Backend)
+}
+
 type projectBuildHooks struct {
 	Pre  []string `json:"pre"`
 	Post []string `json:"post"`

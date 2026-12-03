@@ -31,11 +31,16 @@ function isRendererSource(backend, source) {
   return backend === "webgpu" && /^bootstrap-src\/16a\d+-scene-webgpu-[a-z0-9-]+\.ts$/.test(source);
 }
 
+function isGovernedModuleSource(source) {
+  const mods = architecture && architecture.governedModules ? Object.values(architecture.governedModules) : [];
+  return mods.some((mod) => mod && Array.isArray(mod.sources) && mod.sources.includes(source));
+}
+
 function isPotentialRendererExtractionSource(backend, source) {
   if (!/\.ts$/.test(source)) return false;
   const name = path.posix.basename(source);
   if (isRendererSource(backend, source)) return true;
-  if (name.startsWith("mount-")) return false;
+  if (name.startsWith("mount-") || isGovernedModuleSource(source)) return false;
   if (source.startsWith("../runtime/scene3d/")) {
     return name.includes(backend) || name.includes("renderer") || (backend === "webgpu" && /\bgpu\b|^gpu-|gpu-/.test(name));
   }

@@ -1,0 +1,424 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const scene3dDir = path.join(__dirname, "..", "runtime", "scene3d");
+
+function readScene3dFile(name) {
+  return fs.readFileSync(path.join(scene3dDir, name), "utf8");
+}
+
+function createMockWebGPUDevice(limitsOverride = {}) {
+  const createdBuffers = [];
+  const createdTextures = [];
+  const createdSamplers = [];
+  const createdShaderModules = [];
+  const createdComputePipelines = [];
+  const recordedPasses = [];
+  const writes = [];
+  let idSeq = 1;
+
+  const device = {
+    limits: {
+      maxStorageBuffersPerShaderStage: 8,
+      maxComputeInvocationsPerWorkgroup: 256,
+      ...limitsOverride,
+    },
+    queue: {
+      writeBuffer(buffer, offset, data, dataOffset, size) {
+        writes.push({ buffer, offset, byteLength: data?.byteLength ?? 0, dataOffset, size });
+      },
+      submit() {},
+    },
+    createBuffer(desc) {
+      const buf = {
+        _id: idSeq++,
+        label: desc.label || "",
+        size: desc.size,
+        usage: desc.usage,
+        destroyed: false,
+        destroy() { this.destroyed = true; },
+      };
+      createdBuffers.push(buf);
+      return buf;
+    },
+    createTexture(desc) {
+      const sizeArr = Array.isArray(desc.size) ? desc.size : [desc.size.width, desc.size.height, desc.size.depthOrArrayLayers || 1];
+      const tex = {
+        _id: idSeq++,
+        label: desc.label || "",
+        width: sizeArr[0],
+        height: sizeArr[1],
+        depthOrArrayLayers: sizeArr[2] || 1,
+        format: desc.format,
+        usage: desc.usage,
+        destroyed: false,
+        createView(viewDesc) {
+          return { _texId: tex._id, label: tex.label, viewDesc: viewDesc || null };
+        },
+        destroy() { this.destroyed = true; },
+      };
+      createdTextures.push(tex);
+      return tex;
+    },
+    createSampler(desc) {
+      const s = { _id: idSeq++, label: desc?.label || "" };
+      createdSamplers.push(s);
+      return s;
+    },
+    createShaderModule(desc) {
+      const m = { _id: idSeq++, label: desc.label || "", code: desc.code || "" };
+      createdShaderModules.push(m);
+      return m;
+    },
+    createBindGroupLayout(desc) {
+      return { _id: idSeq++, label: desc.label || "", entries: desc.entries || [] };
+    },
+    createBindGroup(desc) {
+      return { _id: idSeq++, label: desc.label || "", layout: desc.layout, entries: desc.entries || [] };
+    },
+    createComputePipeline(desc) {
+      const pipe = {
+        _id: idSeq++,
+        label: desc.label || "",
+        compute: desc.compute,
+        getBindGroupLayout(groupIdx) {
+          return { _pipeId: pipe._id, groupIdx };
+        },
+      };
+      createdComputePipelines.push(pipe);
+      return pipe;
+    },
+    createCommandEncoder(desc) {
+      return {
+        label: desc?.label || "",
+        beginComputePass(passDesc) {
+          const rec = {
+            label: passDesc?.label || "",
+            hasTimestampWrites: Boolean(passDesc && "timestampWrites" in passDesc && passDesc.timestampWrites != null),
+            pipeline: null,
+            bindGroups: [],
+            dispatches: [],
+            indirectDispatches: [],
+            ended: false,
+          };
+          recordedPasses.push(rec);
+          return {
+            setPipeline(p) { rec.pipeline = p; },
+            setBindGroup(idx, bg) { rec.bindGroups[idx] = bg; },
+            dispatchWorkgroups(x, y = 1, z = 1) { rec.dispatches.push([x, y, z]); },
+            dispatchWorkgroupsIndirect(buf, off) { rec.indirectDispatches.push({ buf, off }); },
+            end() { rec.ended = true; },
+          };
+        },
+        finish() { return { _encoder: true }; },
+      };
+    },
+  };
+
+  return {
+    device,
+    createdBuffers,
+    createdTextures,
+    createdSamplers,
+    createdShaderModules,
+    createdComputePipelines,
+    recordedPasses,
+    writes,
+  };
+}
+
+function loadWave2Context() {
+  const sandbox = {
+    console,
+    Math,
+    JSON,
+    Number,
+    Object,
+    Array,
+    String,
+    Boolean,
+    BigInt,
+    Float32Array,
+    Float64Array,
+    Uint32Array,
+    Uint8Array,
+    Int32Array,
+    ArrayBuffer,
+    DataView,
+    Promise,
+    Error,
+    Map,
+    Set,
+    GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4, VERTEX: 8, STORAGE: 16, COPY_SRC: 32, INDIRECT: 64 },
+    GPUTextureUsage: { RENDER_ATTACHMENT: 1, COPY_SRC: 2, TEXTURE_BINDING: 4, COPY_DST: 8, STORAGE_BINDING: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+    GPUMapMode: { READ: 1, WRITE: 2 },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  for (const file of ["gpu-bvh-wgpu.ts", "gi-wgpu.ts", "pathtracer-wgpu.ts"]) {
+    const src = readScene3dFile(file);
+    const js = ts.transpileModule(src, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    }).outputText;
+    vm.runInContext(js, ctx, { filename: file });
+  }
+  return sandbox;
+}
+
+test("new TypeScript modules compile with strict + noImplicitAny and zero diagnostics", () => {
+  const files = [
+    path.join(scene3dDir, "bootstrap-bridge.d.ts"),
+    path.join(scene3dDir, "gpu-bvh-wgpu.ts"),
+    path.join(scene3dDir, "gi-wgpu.ts"),
+    path.join(scene3dDir, "pathtracer-wgpu.ts"),
+  ];
+  const program = ts.createProgram(files, {
+    allowJs: false,
+    lib: ["lib.dom.d.ts", "lib.es2022.d.ts"],
+    module: ts.ModuleKind.None,
+    noEmit: true,
+    noImplicitAny: true,
+    strict: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ES2022,
+  });
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  assert.equal(
+    diagnostics.length,
+    0,
+    diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n")
+  );
+});
+
+test("gpu-bvh-wgpu builds SAH BVH, round-trips binary pack, uploads storage buffers, and emits WGSL", () => {
+  const win = loadWave2Context();
+  const bvhApi = win.__gosx_scene3d_bvh_wgpu_api;
+  assert.ok(bvhApi, "expected window.__gosx_scene3d_bvh_wgpu_api");
+  assert.equal(bvhApi.MAGIC, 0x48564247);
+  assert.equal(bvhApi.HEADER_BYTES, 64);
+  assert.equal(bvhApi.NODE_STRIDE_BYTES, 32);
+  assert.equal(bvhApi.TRI_STRIDE_BYTES, 48);
+  assert.equal(bvhApi.SHADING_STRIDE_BYTES, 64);
+  assert.equal(bvhApi.MATERIAL_STRIDE_BYTES, 96);
+
+  const tris = [];
+  for (let i = 0; i < 16; i++) {
+    const x = (i - 8) * 1.5;
+    tris.push({
+      v0: [x, 0, 0],
+      v1: [x + 1, 0, 0],
+      v2: [x, 1, 0],
+      materialIndex: i % 2,
+      objectIndex: i,
+    });
+  }
+  const mats = [
+    { baseColor: [0.8, 0.2, 0.2], roughness: 0.3, metalness: 0.1 },
+    { baseColor: [0.2, 0.8, 0.9], roughness: 0.1, transmission: 0.8, ior: 1.5, clearcoat: 0.6 },
+  ];
+
+  const packA = bvhApi.buildFromTriangles(tris, mats);
+  const packB = bvhApi.buildFromTriangles(tris, mats);
+  assert.equal(packA.triCount, 16);
+  assert.equal(packA.materialCount, 2);
+  assert.ok(packA.nodeCount >= 3);
+  assert.equal(packA.digestHex, packB.digestHex);
+
+  const encoded = bvhApi.encodePack(packA);
+  assert.equal(encoded.byteLength % 16, 0);
+  const decoded = bvhApi.decodePack(encoded);
+  assert.equal(decoded.digestHex, packA.digestHex);
+  assert.equal(decoded.nodeCount, packA.nodeCount);
+  assert.equal(decoded.triCount, packA.triCount);
+
+  const corrupt = new Uint8Array(encoded);
+  corrupt[corrupt.length - 1] ^= 0xff;
+  assert.throws(() => bvhApi.decodePack(corrupt), /digest mismatch/i);
+
+  const wgsl = bvhApi.buildTraversalWGSL({ group: 0, baseBinding: 0, mode: "both" });
+  assert.match(wgsl, /fn bvhTraceIndexedClosest\(/);
+  assert.match(wgsl, /fn bvhTraceStacklessClosest\(/);
+  assert.match(wgsl, /fn bvhTraceAnyHit\(/);
+  assert.match(wgsl, /fn bvhSampleSurface\(/);
+
+  const mock = createMockWebGPUDevice();
+  const handle = bvhApi.upload(mock.device, encoded, { labelPrefix: "test-bvh-" });
+  const stats = handle.stats();
+  assert.equal(stats.triCount, 16);
+  assert.ok(stats.totalBytes >= 64);
+
+  const bg = handle.createBindGroup();
+  assert.equal(bg.entries.length, 6);
+
+  // Small update reuses existing buffers; large update reallocates
+  handle.update(packB);
+  const countAfterReuse = mock.createdBuffers.length;
+  assert.equal(countAfterReuse, 6);
+
+  const bigger = bvhApi.buildFromTriangles([...tris, ...tris, ...tris], mats);
+  handle.update(bigger);
+  assert.ok(mock.createdBuffers.length > countAfterReuse);
+
+  handle.dispose();
+  assert.equal(handle.isDisposed(), true);
+});
+
+test("gi-wgpu executes DDGI + Radiance Cascades with octahedral round-trip and inlineTiming guard", () => {
+  const win = loadWave2Context();
+  const giApi = win.__gosx_scene3d_gi_wgpu_api;
+  const bvhApi = win.__gosx_scene3d_bvh_wgpu_api;
+  assert.ok(giApi, "expected window.__gosx_scene3d_gi_wgpu_api");
+
+  // Octahedral encode/decode accuracy across all octants
+  const dirs = [
+    [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+    [0.57735, 0.57735, 0.57735], [-0.57735, -0.57735, 0.57735],
+    [0.3, -0.8, 0.5196], [-0.4, 0.7, -0.5916],
+  ];
+  for (const [x, y, z] of dirs) {
+    const len = Math.hypot(x, y, z);
+    const nx = x / len, ny = y / len, nz = z / len;
+    const [u, v] = giApi.octahedralEncode(nx, ny, nz);
+    const [dx, dy, dz] = giApi.octahedralDecode(u, v);
+    const dot = nx * dx + ny * dy + nz * dz;
+    assert.ok(dot > 0.9999, `octahedral round-trip dot=${dot}`);
+  }
+
+  const mock = createMockWebGPUDevice();
+  const bvh = bvhApi.upload(mock.device, bvhApi.buildFromTriangles([
+    { v0: [-5, 0, -5], v1: [5, 0, -5], v2: [0, 0, 5] },
+  ]));
+
+  const gi = giApi.createController(mock.device, {
+    bvh,
+    host: { inlineTiming: true },
+    config: {
+      width: 320,
+      height: 180,
+      cascades: { cascadeCount: 4, baseProbeSpacing: 2, baseRaysPerProbe: 4 },
+      ddgi: { gridDims: [4, 2, 4], raysPerProbe: 64 },
+    },
+  });
+
+  const enc = mock.device.createCommandEncoder({ label: "gi-frame" });
+  const tsWrites = {
+    "ddgi-trace": { querySet: {}, beginningOfPassWriteIndex: 0 },
+    "rc-trace-0": { querySet: {}, beginningOfPassWriteIndex: 2 },
+    "gi-combine": { querySet: {}, beginningOfPassWriteIndex: 4 },
+  };
+  assert.equal(gi.update(enc, { timestampWrites: tsWrites }), true);
+  assert.equal(gi.resolve(enc, { timestampWrites: tsWrites }), true);
+
+  // Verify DDGI (3) + RC trace (4) + RC merge (3) + RC resolve (1) + GI combine (1) = 12 passes
+  assert.equal(mock.recordedPasses.length, 12);
+  for (const pass of mock.recordedPasses) {
+    assert.equal(pass.ended, true);
+    assert.equal(pass.hasTimestampWrites, false, `inlineTiming must suppress timestampWrites on ${pass.label}`);
+    assert.ok(pass.dispatches.length > 0);
+  }
+  assert.ok(gi.outputView());
+  assert.ok(gi.irradianceAtlasView());
+  assert.ok(gi.distanceAtlasView());
+
+  const beforeTexCount = mock.createdTextures.length;
+  gi.resize(640, 360);
+  assert.ok(mock.createdTextures.length > beforeTexCount);
+  assert.equal(gi.getStats().width, 640);
+
+  gi.dispose();
+  bvh.dispose();
+  assert.equal(gi.isDisposed(), true);
+});
+
+test("pathtracer-wgpu is opt-in desktop, runs wavefront + ReSTIR DI/GI + SVGF + progressive accumulation", () => {
+  const win = loadWave2Context();
+  const ptApi = win.__gosx_scene3d_pathtracer_wgpu_api;
+  const bvhApi = win.__gosx_scene3d_bvh_wgpu_api;
+  assert.ok(ptApi, "expected window.__gosx_scene3d_pathtracer_wgpu_api");
+
+  const lowSpecMock = createMockWebGPUDevice({ maxStorageBuffersPerShaderStage: 4 });
+  assert.equal(ptApi.isSupported(lowSpecMock.device), false);
+
+  const mock = createMockWebGPUDevice();
+  assert.equal(ptApi.isSupported(mock.device), true);
+  assert.equal(ptApi.defaultConfig().enabled, false);
+
+  const bvh = bvhApi.upload(mock.device, bvhApi.buildFromTriangles([
+    { v0: [-4, 0, -4], v1: [4, 0, -4], v2: [0, 0, 4], materialIndex: 0 },
+    { v0: [-1, 1, -1], v1: [1, 1, -1], v2: [0, 3, -1], materialIndex: 1 },
+  ], [
+    { baseColor: [0.8, 0.8, 0.8], roughness: 0.4 },
+    { baseColor: [0.95, 0.98, 1.0], roughness: 0.05, transmission: 0.9, ior: 1.5, clearcoat: 0.8, sheen: 0.3 },
+  ]));
+
+  // Opt-out by default
+  const disabledPT = ptApi.createController(mock.device, { bvh });
+  assert.equal(disabledPT.render(mock.device.createCommandEncoder()), false);
+  disabledPT.dispose();
+
+  // Opt-in desktop path tracer
+  const pt = ptApi.createController(mock.device, {
+    bvh,
+    host: { inlineTiming: true },
+    lights: [
+      { kind: "directional", direction: [0.3, -0.9, 0.2], color: [1, 0.95, 0.9], intensity: 4.0 },
+      { kind: "point", position: [0, 3, 2], color: [0.5, 0.7, 1.0], intensity: 12.0, range: 20.0 },
+    ],
+    config: {
+      enabled: true,
+      width: 320,
+      height: 180,
+      maxBounces: 3,
+      svgfIterations: 3,
+      progressive: true,
+    },
+  });
+
+  const enc = mock.device.createCommandEncoder({ label: "pt-frame-0" });
+  const ok = pt.render(enc, {
+    timestampWrites: {
+      "pt-raygen": { querySet: {}, beginningOfPassWriteIndex: 0 },
+      "pt-di-init": { querySet: {}, beginningOfPassWriteIndex: 2 },
+    },
+  });
+  assert.equal(ok, true);
+  assert.equal(pt.getStats().sampleCount, 1);
+  assert.equal(pt.getStats().lightCount, 2);
+
+  // Expected passes:
+  // 1 raygen + 3 ReSTIR DI + 3*(prepIndirect + extend) + 2 ReSTIR GI + (1 svgfTemporal + 3 svgfAtrous) + 1 accumulate = 17
+  assert.equal(mock.recordedPasses.length, 17);
+  const indirectDispatches = mock.recordedPasses.filter((p) => p.indirectDispatches.length > 0);
+  assert.equal(indirectDispatches.length, 3);
+  for (const pass of mock.recordedPasses) {
+    assert.equal(pass.ended, true);
+    assert.equal(pass.hasTimestampWrites, false);
+  }
+
+  // Progressive accumulation advances on static frame and resets when cameraDirty=true
+  pt.render(mock.device.createCommandEncoder());
+  assert.equal(pt.getStats().sampleCount, 2);
+  pt.render(mock.device.createCommandEncoder(), { cameraDirty: true });
+  assert.equal(pt.getStats().sampleCount, 1);
+
+  assert.match(ptApi.WGSL_PT_BSDF, /ptSheenLobe/);
+  assert.match(ptApi.WGSL_PT_BSDF, /refract\(/);
+  assert.match(ptApi.WGSL_PT_BSDF, /coatRough/);
+
+  assert.ok(pt.outputView());
+  assert.ok(pt.directView());
+  assert.ok(pt.indirectView());
+
+  pt.dispose();
+  bvh.dispose();
+  assert.equal(pt.isDisposed(), true);
+});

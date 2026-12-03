@@ -38,8 +38,13 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0, float F90) {
 vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float F90, float roughness) {
     return F0 + (max(vec3(1.0 - roughness) * F90, F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
+vec3 gosxHalfVector(vec3 N, vec3 V, vec3 L) {
+    vec3 vl = V + L;
+    float vlLen = length(vl);
+    return vlLen > 1e-5 ? vl / vlLen : N;
+}
 float gosxAnisotropicGGX(vec3 N, vec3 V, vec3 L, vec3 T, vec3 B, float roughness, float anisotropyStrength) {
-    vec3 H = normalize(V + L);
+    vec3 H = gosxHalfVector(N, V, L);
     float a = roughness * roughness;
     float s = clamp(anisotropyStrength, 0.0, 1.0);
     float at = max(mix(a, 1.0, s * s), 0.001);
@@ -85,7 +90,7 @@ vec3 gosxSheenLobe(vec3 N, vec3 V, vec3 L, vec3 sheenColor, float sheenRoughness
     float r = clamp(sheenRoughness, 0.07, 1.0);
     float alphaG = r * r;
     float invR = 1.0 / alphaG;
-    vec3 H = normalize(V + L);
+    vec3 H = gosxHalfVector(N, V, L);
     float NdotH = clamp(dot(N, H), 0.0, 1.0);
     float NdotV = max(dot(N, V), 0.0001);
     float NdotL = max(dot(N, L), 0.0001);
@@ -233,10 +238,10 @@ vec3 gosxMultiscatter(vec3 FssEss, vec3 F0, vec2 dfg) {
     return Ems * FssEss * Favg / (1.0 - Ems * Favg);
 }
 vec3 gosxDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedo, float metalness, float roughness, vec3 F0, float F90, vec3 specF0, float specF90, float transmission, GosxLayer layer, out vec3 specular) {
-    vec3 H = normalize(V + L);
+    vec3 H = gosxHalfVector(N, V, L);
     float NdotV = max(dot(N, V), 0.0);
     float NdotL = max(dot(N, L), 0.0);
-    float VdotH = max(dot(H, V), 0.0);
+    float VdotH = clamp(dot(H, V), 0.0, 1.0);
     float denominator = 4.0 * NdotV * NdotL + 0.0001;
     float ndfVis = gosxAnisoStrength > 0.0001
         ? gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength)
@@ -258,8 +263,9 @@ vec3 gosxDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedo, float metalness, float 
     float NcDotL = max(dot(Nc, L), 0.0);
     float coatDenom = 4.0 * NcDotV * NcDotL + 0.0001;
     float Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;
-    float coatWeight = NdotL > 0.0001 ? NcDotL / max(NdotL, 0.0001) : 0.0;
-    vec3 coat = vec3(distributionGGX(Nc, H, layer.coatRoughness) * geometrySmith(Nc, V, L, layer.coatRoughness) * Fc / coatDenom * coatWeight);
+    float coatWeight = NdotL > 0.0001 ? min(NcDotL / max(NdotL, 0.01), 4.0) : 0.0;
+    float coatR = max(layer.coatRoughness, 0.06);
+    vec3 coat = min(vec3(distributionGGX(Nc, H, coatR) * geometrySmith(Nc, V, L, coatR) * Fc / coatDenom * coatWeight), vec3(64.0));
     specular = specular * (1.0 - Fc) + coat;
     return base * (1.0 - Fc) + coat;
 }

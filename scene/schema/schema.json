@@ -1168,6 +1168,7 @@
             "sky": { "type": ["object", "null"], "additionalProperties": true },
             "ocean": { "type": ["object", "null"], "additionalProperties": true },
             "haze": { "type": ["object", "null"], "additionalProperties": true },
+            "volumetricFog": { "type": ["object", "null"], "additionalProperties": true },
             "autoExposure": { "type": ["object", "null"], "additionalProperties": true },
             "terrain": { "type": ["object", "null"], "additionalProperties": true },
             "wind": { "type": ["object", "null"], "additionalProperties": true },

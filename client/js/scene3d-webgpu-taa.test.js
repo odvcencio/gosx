@@ -283,5 +283,8 @@ test("WebGPU renders the temporal resolve once history exists and falls back to 
     assert.match(module.code, /toYCoCg/);
     assert.match(module.code, /reactive \* 0\.85/);
     assert.ok(h.fake.state.writeBufferCalls.some((call) => call.offset === 64 && call.data && call.data.length >= 16), "the jittered projection is re-uploaded");
+    const maskPipeline = h.fake.state.renderPipelines.find((p) => p.desc && p.desc.label === "gosx-taa-particle-mask");
+    assert.ok(maskPipeline, "particle mask pipeline is created");
+    assert.equal(maskPipeline.desc.layout.desc.bindGroupLayouts[1].desc.entries.length, 0, "particle mask uses an empty group(1) layout without material textures");
   } finally { h.renderer.dispose(); }
 });

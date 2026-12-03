@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"m31labs.dev/gosx/action"
 	"m31labs.dev/gosx/buildmanifest"
 	"m31labs.dev/gosx/internal/basepath"
 	"m31labs.dev/gosx/session"
@@ -52,10 +54,11 @@ type isrConfig struct {
 	staticDir string
 	pages     map[string]isrRoute
 
-	mu        sync.Mutex
-	store     ISRStore
-	waitersMu sync.Mutex
-	waiters   map[string]chan struct{}
+	mu                        sync.Mutex
+	store                     ISRStore
+	actionMiddlewareInstalled bool
+	waitersMu                 sync.Mutex
+	waiters                   map[string]chan struct{}
 }
 
 type isrManifest struct {
@@ -82,18 +85,178 @@ type isrArtifact struct {
 
 // EnableISR serves prerendered HTML from static export output and refreshes it
 // in the background when a revalidation window or explicit invalidation marks a
-// page stale.
+// page stale. It also installs automatic action-commit tag invalidation so any
+// committed action emitting X-GoSX-Invalidate-Tags invalidates matching ISR
+// route tags.
 func (a *App) EnableISR() {
 	if a == nil {
 		return
 	}
 	if a.isr == nil {
 		a.isr = &isrConfig{store: a.ISRStore()}
-		return
-	}
-	if a.isr.store == nil {
+	} else if a.isr.store == nil {
 		a.isr.store = a.ISRStore()
 	}
+	a.isr.mu.Lock()
+	installMW := !a.isr.actionMiddlewareInstalled
+	if installMW {
+		a.isr.actionMiddlewareInstalled = true
+	}
+	a.isr.mu.Unlock()
+	if installMW {
+		a.Use(a.isrActionTagMiddleware())
+	}
+}
+
+// InvalidateISRTags invalidates every ISR tag in tags on the app's Revalidator
+// and returns the sorted list of loaded ISR route paths whose isrRoute.Tags
+// reference any invalidated tag.
+func (a *App) InvalidateISRTags(tags ...string) []string {
+	if a == nil {
+		return nil
+	}
+	cleaned := compactStrings(tags)
+	if len(cleaned) == 0 {
+		return nil
+	}
+	tagSet := make(map[string]struct{}, len(cleaned))
+	for _, tag := range cleaned {
+		tagSet[tag] = struct{}{}
+		a.RevalidateTag(tag)
+	}
+	if a.isr == nil {
+		return nil
+	}
+	_ = a.isr.load(a.effectiveRuntimeRoot())
+	a.isr.mu.Lock()
+	var matched []string
+	for _, route := range a.isr.pages {
+		for _, rTag := range route.Tags {
+			if _, ok := tagSet[rTag]; ok {
+				matched = append(matched, route.Path)
+				break
+			}
+		}
+	}
+	a.isr.mu.Unlock()
+	sort.Strings(matched)
+	for _, routePath := range matched {
+		a.observeOperation(OperationEvent{
+			Component: "isr",
+			Operation: "invalidate-tag",
+			Target:    routePath,
+			Status:    "ok",
+		})
+	}
+	return matched
+}
+
+// MountActionRegistry wires reg's TagInvalidator to a and mounts it at pattern
+// (defaulting to "/gosx/action/").
+func (a *App) MountActionRegistry(pattern string, reg *action.Registry) {
+	if a == nil || reg == nil {
+		return
+	}
+	reg.SetInvalidator(a)
+	mountActionHTTPHandler(a, pattern, "/gosx/action/", reg)
+}
+
+// MountTypedAction wires a typed action's TagInvalidator to a and mounts it at
+// pattern (defaulting to "/gosx/action/<name>").
+func MountTypedAction[In, Out any](a *App, pattern string, act *action.Typed[In, Out]) {
+	if a == nil || act == nil {
+		return
+	}
+	act.SetInvalidator(a)
+	mountActionHTTPHandler(a, pattern, "/gosx/action/"+act.Name(), act)
+}
+
+func mountActionHTTPHandler(a *App, pattern, fallback string, handler http.Handler) {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		pattern = fallback
+	}
+	cleanPath := strings.TrimPrefix(pattern, "POST ")
+	cleanPath = strings.TrimSpace(cleanPath)
+	// App.buildDispatcher sends POST /gosx/action/* to mux first where GET /gosx/
+	// returns 405; intercept exact/prefix /gosx/action/ routes via App middleware
+	// while using a.Mount for all other paths.
+	if strings.HasPrefix(cleanPath, "/gosx/action/") {
+		isPrefix := strings.HasSuffix(cleanPath, "/")
+		a.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r != nil && r.Method == http.MethodPost {
+					if (isPrefix && strings.HasPrefix(r.URL.Path, cleanPath)) || (!isPrefix && r.URL.Path == cleanPath) {
+						MarkObservedRequest(r, "action", cleanPath)
+						handler.ServeHTTP(w, r)
+						return
+					}
+				}
+				if next != nil {
+					next.ServeHTTP(w, r)
+				}
+			})
+		})
+		return
+	}
+	a.Mount(pattern, handler)
+}
+
+func (a *App) isrActionTagMiddleware() Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if next == nil {
+				return
+			}
+			if r == nil || (r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch && r.Method != http.MethodDelete) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			iw := &isrTagInterceptWriter{ResponseWriter: w}
+			next.ServeHTTP(iw, r)
+			status := iw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			if status >= 200 && status < 400 {
+				if raw := w.Header().Get(action.InvalidateTagsHeader); raw != "" {
+					a.InvalidateISRTags(strings.Split(raw, ",")...)
+				}
+			}
+		})
+	}
+}
+
+type isrTagInterceptWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *isrTagInterceptWriter) WriteHeader(statusCode int) {
+	if !w.wroteHeader {
+		w.status = statusCode
+		w.wroteHeader = true
+	}
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *isrTagInterceptWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *isrTagInterceptWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *isrTagInterceptWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (a *App) maybeServeISR(w http.ResponseWriter, r *http.Request, dispatch func(http.ResponseWriter, *http.Request, bool)) bool {

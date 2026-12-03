@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Scene3D (WebGPU)
+
+- Optional WebGPU feature chunks load only when a scene asks for them: a ReSTIR path tracer with an SVGF denoiser, radiance-cascade and DDGI global illumination, a visibility buffer, virtual shadow maps, temporal upscaling (TAAU), and hair and subsurface shading. The renderer calls them through one dispatch; a scene that names none of them downloads none of them.
+- `InstancedMesh` accepts custom buffer geometry, and animation graphs can hold 16 layers (was 8).
+- Shadow atlas reuses the first shadow map's texture and sampler, so a lit WebGPU material stays within 16 fragment textures.
+- 64-bit floating-origin rebasing and world streaming with HLOD and octahedral impostors (`scene/world_stream.go`).
+
+### Islands, server and tooling
+
+- AOT WebAssembly islands can be emitted and hydrated directly. The default island backend is still `vm`.
+- Server-side rendering can stream: the page shell is flushed before slow content (`server/stream.go`). Builds can also write edge SSR bundles.
+- Lantern Studio writes edits back to source, OpenTelemetry `traceparent` is propagated, and the LSP understands Selena and Elio files.
+
+### Engine systems (new, not yet on a default path)
+
+These packages are tested in-repo, but nothing in the default runtime calls them yet; a game opts in by calling them directly.
+
+- `physics`: conservative-advancement continuous collision (`StepDynamicCCD`; `World.Step` still uses the existing sweep) and active ragdolls.
+- `motion`: motion matching and full-body IK; a 3D navmesh with RVO2 avoidance.
+- `netplay`: N-player rollback sessions with a 128-tick replay window (`NewNPlayerSession`).
+- `game/audio`: an AudioWorklet binaural renderer using a spherical-head model with raycast occlusion.
+
+### Behaviour changes
+
+- `physics.HingeConstraint` now limits its motor by `MaxMotorTorque × dt` per step. Before, it clamped the accumulated impulse to `MaxMotorTorque` itself, so a motor's strength depended on the step rate. Hinge motors with a torque limit now move differently; `physics/testdata/parity/constraint_chain.json` was regenerated for this.
+
+### Game kit
+
 - `actions.AttachTouch`: a held on-screen button survives its element being replaced. The hold belongs to the control's name (`data-gosx-hold`) and the finger: when a page rewrites the panel the button sits in, the hold goes on at the new element of the same name, with one press and one release and the whole held time, and it is cancelled only if no such element is in the document at the end of that frame. Before, the lost pointer capture cancelled the hold. A stick still cancels. See "A hold through a re-render" in the game kit guide.
 
 ## v0.61.0

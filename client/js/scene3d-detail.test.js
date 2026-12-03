@@ -72,7 +72,8 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // sampler; no sampler is added (scene3d-shadow-parity.test.js; e2e TestShadowParityOnTheGPU checks the pixels).
   // Use the exact sRGB transfer for the final display color.
   // Double-sided back-face normals flip N via gl_FrontFacing before normal mapping and lighting.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "1c317f026024edc0b74f575f7bc861ed4c5700134a587348614be931107bd96f");
+  // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "c6504de1a1f03949a3ae7adb1ace5047430b6bfe4a10780a64bfb5f02f57d04f");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -118,7 +119,10 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed shadow-comparison base: the no-softness path takes the four centred taps of kShadowHard4, the same
   // taps the WebGL renderer takes (scene3d-shadow-parity.test.js).
   // The base shader includes exact sRGB output, local probes ordered before physical indirect light, clustered light lists, and double-sided back-face normal flipping.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "fab69ee0bc55e81e8f71979090eda8bdba617d097a4482857432e876a3a3e161");
+  // Reviewed shadow-atlas + WBOIT + Selena v3 base: WBOIT fragment entry points, shadowAtlasTex sampling, and Selena v3 region markers leave the detail splice points unchanged.
+  // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
+  // Shadow atlas reuse: shadowAtlas uniforms at @binding(19); sampling reuses @binding(6)/@binding(7) (shadowMap1/shadowSampler1) as texture_depth_2d_array layer 0 to stay <= 16 fragment sampled textures.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "c1490e8dbf9fd374a9cd9c224f129f1d1cbfd5e401ad79e4ec8803f991ac2be1");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

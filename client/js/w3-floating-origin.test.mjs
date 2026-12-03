@@ -1,0 +1,430 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const scene3dDir = path.join(__dirname, "..", "runtime", "scene3d");
+
+function readScene3dFile(name) {
+  return fs.readFileSync(path.join(scene3dDir, name), "utf8");
+}
+
+function loadWave3WorldContext() {
+  const sandbox = {
+    console,
+    Math,
+    JSON,
+    Number,
+    Object,
+    Array,
+    String,
+    Boolean,
+    BigInt,
+    Float32Array,
+    Float64Array,
+    Uint32Array,
+    Uint8Array,
+    Int32Array,
+    ArrayBuffer,
+    DataView,
+    TextDecoder,
+    TextEncoder,
+    Promise,
+    Error,
+    Map,
+    Set,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  for (const file of ["floating-origin.ts", "world-stream.ts"]) {
+    const src = readScene3dFile(file);
+    const js = ts.transpileModule(src, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    }).outputText;
+    vm.runInContext(js, ctx, { filename: file });
+  }
+  return sandbox;
+}
+
+function mulMat4Vec4(m, v) {
+  return [
+    m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12] * v[3],
+    m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13] * v[3],
+    m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14] * v[3],
+    m[3] * v[0] + m[7] * v[1] + m[11] * v[2] + m[15] * v[3],
+  ];
+}
+
+function encodeSyntheticBinaryManifest(manifest) {
+  const chunks = [];
+  const pushU32 = (v) => {
+    const b = new ArrayBuffer(4);
+    new DataView(b).setUint32(0, v >>> 0, true);
+    chunks.push(new Uint8Array(b));
+  };
+  const pushI32 = (v) => {
+    const b = new ArrayBuffer(4);
+    new DataView(b).setInt32(0, v | 0, true);
+    chunks.push(new Uint8Array(b));
+  };
+  const pushI64 = (v) => {
+    const b = new ArrayBuffer(8);
+    new DataView(b).setBigInt64(0, BigInt(Math.trunc(v)), true);
+    chunks.push(new Uint8Array(b));
+  };
+  const pushF32 = (v) => {
+    const b = new ArrayBuffer(4);
+    new DataView(b).setFloat32(0, v, true);
+    chunks.push(new Uint8Array(b));
+  };
+  const pushF64 = (v) => {
+    const b = new ArrayBuffer(8);
+    new DataView(b).setFloat64(0, v, true);
+    chunks.push(new Uint8Array(b));
+  };
+  const enc = new TextEncoder();
+  const pushStr = (s) => {
+    const bytes = enc.encode(s || "");
+    pushU32(bytes.length);
+    chunks.push(bytes);
+  };
+
+  pushU32(0x31535747); // GWS1
+  pushU32(1);
+  pushU32(manifest.partition3d ? 1 : 0);
+  pushU32(manifest.cells.length);
+  pushF64(manifest.cellSize);
+  pushF64(manifest.loadRadius);
+  pushF64(manifest.unloadRadius);
+  pushF64(manifest.hlodDistance);
+  pushF64(manifest.impostorDistance);
+  for (let i = 0; i < 3; i++) pushF64(manifest.worldMin[i]);
+  for (let i = 0; i < 3; i++) pushF64(manifest.worldMax[i]);
+  pushU32(manifest.totalObjects);
+  pushU32(manifest.totalTriangles);
+  pushI64(manifest.totalBytes);
+  pushStr(manifest.digestHex);
+
+  for (const c of manifest.cells) {
+    pushStr(c.key);
+    pushI32(c.coord.x);
+    pushI32(c.coord.y);
+    pushI32(c.coord.z);
+    for (let i = 0; i < 3; i++) pushF64(c.origin[i]);
+    for (let i = 0; i < 3; i++) pushF64(c.center[i]);
+    for (let i = 0; i < 3; i++) pushF64(c.boundsMin[i]);
+    for (let i = 0; i < 3; i++) pushF64(c.boundsMax[i]);
+    pushF64(c.radius);
+    pushStr(c.hlodMeshUri || "");
+    pushF64(c.hlodError || 0);
+    pushStr(c.impostorAtlasUri || "");
+    pushU32(c.totalTriangles);
+    pushI64(c.totalBytes);
+    pushF64(c.priority);
+    pushU32(c.objects.length);
+    for (const o of c.objects) {
+      pushStr(o.id);
+      pushStr(o.assetUri);
+      for (let i = 0; i < 3; i++) pushF32(o.cellOffset[i]);
+      pushF32(o.radius);
+      pushF64(o.importance);
+      pushU32(o.triangleCount);
+      pushI64(o.byteSize);
+      pushI32(o.hlodLevel);
+      pushStr(o.impostorAtlasUri || "");
+      pushU32((o.tags || []).length);
+      for (const tag of o.tags || []) pushStr(tag);
+    }
+  }
+
+  let payloadLen = 0;
+  for (const ch of chunks) payloadLen += ch.length;
+  const out = new Uint8Array(payloadLen + 8);
+  let off = 0;
+  for (const ch of chunks) {
+    out.set(ch, off);
+    off += ch.length;
+  }
+
+  let h = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (let i = 0; i < payloadLen; i++) {
+    h ^= BigInt(out[i]);
+    h = (h * prime) & mask;
+  }
+  new DataView(out.buffer).setBigUint64(payloadLen, h, true);
+  return out;
+}
+
+test("floating-origin.ts and world-stream.ts compile with strict + noImplicitAny", () => {
+  const files = [
+    path.join(scene3dDir, "bootstrap-bridge.d.ts"),
+    path.join(scene3dDir, "floating-origin.ts"),
+    path.join(scene3dDir, "world-stream.ts"),
+  ];
+  const program = ts.createProgram(files, {
+    allowJs: false,
+    lib: ["lib.dom.d.ts", "lib.es2022.d.ts"],
+    module: ts.ModuleKind.None,
+    noEmit: true,
+    noImplicitAny: true,
+    strict: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ES2022,
+  });
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  assert.equal(
+    diagnostics.length,
+    0,
+    diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n")
+  );
+});
+
+test("floating-origin API provides sub-millimeter precision, hysteresis, and shadow stability at 16km", () => {
+  const win = loadWave3WorldContext();
+  const api = win.__gosx_scene3d_floating_origin_api;
+  assert.ok(api, "expected window.__gosx_scene3d_floating_origin_api");
+  assert.match(api.WGSL_FLOATING_ORIGIN_HELPERS, /fn rebaseCellOffset\(/);
+
+  // 1. Sub-millimeter precision at 16 km.
+  const fo = api.createFloatingOriginState({ cellSize: 512, shiftThreshold: 512, hysteresis: 64, snapToCell: true });
+  const camWorld = [15987.654321, 12.345678, -15432.109876];
+  const shift = fo.update(camWorld);
+  assert.equal(shift.shifted, true);
+
+  const objWorld = [camWorld[0] + 3.2502, camWorld[1] - 1.1254, camWorld[2] + 4.5008];
+  const modelMat = fo.computeLocalModelMatrix(objWorld, [0, 0, 0], [1, 1, 1]);
+  const viewMat = fo.computeLocalViewMatrix({ position: camWorld, rotation: [0, 0, 0] });
+  assert.ok(modelMat instanceof Float32Array);
+  assert.ok(viewMat instanceof Float32Array);
+
+  assert.ok(Math.abs(modelMat[12] + viewMat[12] - 3.2502) < 1e-4);
+  assert.ok(Math.abs(modelMat[13] + viewMat[13] - -1.1254) < 1e-4);
+  assert.ok(Math.abs(modelMat[14] + viewMat[14] - 4.5008) < 1e-4);
+
+  const camRelMat = fo.computeCameraRelativeModelMatrix(objWorld);
+  assert.ok(Math.abs(camRelMat[12] - 3.2502) < 1e-6);
+
+  // 2. Shadow cascade stability across sub-mm move and origin rebase at 16 km.
+  const casterWorld = [15991.5, 1.0, -15425.25];
+  const matA = fo.computeLocalShadowCascadeMatrix({
+    lightDir: [0.35, -0.85, 0.38],
+    cameraPosition: camWorld,
+    cameraRotation: [-0.2, 0.4, 0],
+    fov: 60,
+    aspect: 16 / 9,
+    cascadeNear: 0.1,
+    cascadeFar: 64,
+    shadowSize: 1024,
+    sceneCenterWorld: [16000, 0, -15400],
+    sceneRadius: 500,
+  });
+  const localA = fo.rebasePoint(casterWorld);
+  const clipA = mulMat4Vec4(matA, [localA[0], localA[1], localA[2], 1]);
+
+  const matB = fo.computeLocalShadowCascadeMatrix({
+    lightDir: [0.35, -0.85, 0.38],
+    cameraPosition: [camWorld[0] + 0.0005, camWorld[1], camWorld[2] - 0.0003],
+    cameraRotation: [-0.2, 0.4, 0],
+    fov: 60,
+    aspect: 16 / 9,
+    cascadeNear: 0.1,
+    cascadeFar: 64,
+    shadowSize: 1024,
+    sceneCenterWorld: [16000, 0, -15400],
+    sceneRadius: 500,
+  });
+  const clipB = mulMat4Vec4(matB, [localA[0], localA[1], localA[2], 1]);
+  assert.ok(Math.abs(clipA[0] - clipB[0]) < 1e-4 && Math.abs(clipA[1] - clipB[1]) < 1e-4);
+
+  // Force origin shift and confirm shadow projection of static caster stays locked.
+  const prevOrigin = fo.getState().origin;
+  fo.setOrigin([prevOrigin[0] + 512, prevOrigin[1], prevOrigin[2] - 512]);
+  const matC = fo.computeLocalShadowCascadeMatrix({
+    lightDir: [0.35, -0.85, 0.38],
+    cameraPosition: camWorld,
+    cameraRotation: [-0.2, 0.4, 0],
+    fov: 60,
+    aspect: 16 / 9,
+    cascadeNear: 0.1,
+    cascadeFar: 64,
+    shadowSize: 1024,
+    sceneCenterWorld: [16000, 0, -15400],
+    sceneRadius: 500,
+  });
+  const localC = fo.rebasePoint(casterWorld);
+  const clipC = mulMat4Vec4(matC, [localC[0], localC[1], localC[2], 1]);
+  assert.ok(Math.abs(clipA[0] - clipC[0]) < 1e-4 && Math.abs(clipA[1] - clipC[1]) < 1e-4);
+
+  // 3. Hysteresis prevents thrashing around boundary.
+  const hState = api.createFloatingOriginState({ cellSize: 512, shiftThreshold: 512, hysteresis: 64, snapToCell: true });
+  hState.update([0, 0, 0]);
+  const baseCount = hState.getState().shiftCount;
+  assert.equal(hState.update([576, 0, 0]).shifted, false);
+  const crossed = hState.update([577, 0, 0]);
+  assert.equal(crossed.shifted, true);
+  assert.equal(crossed.origin[0], 512);
+  for (let i = 0; i < 16; i++) {
+    assert.equal(hState.update([i % 2 === 0 ? 575 : 580, 0, 0]).shifted, false);
+  }
+  assert.equal(hState.getState().shiftCount, baseCount + 1);
+
+  // 4. Cell-relative offset packing & 32B buffer round-trip.
+  const buf = api.packCellOffsetBuffer([
+    { position: [16123.4567, -12.5, -15890.25], flags: 0x1234, radius: 9.5 },
+  ], 512);
+  assert.equal(buf.byteLength, 32);
+  const unpacked = api.unpackCellOffsetBuffer(buf);
+  assert.equal(unpacked.length, 1);
+  assert.equal(unpacked[0].flags, 0x1234);
+  const worldRecon = api.unpackCellRelative({ cell: unpacked[0].cell, offset: unpacked[0].offset }, 512);
+  assert.ok(Math.abs(worldRecon[0] - 16123.4567) < 1e-4);
+  assert.ok(Math.abs(worldRecon[2] - -15890.25) < 1e-4);
+});
+
+test("world-stream API decodes binary manifests, streams/evicts cells lazily, and selects octahedral impostors", async () => {
+  const win = loadWave3WorldContext();
+  const foApi = win.__gosx_scene3d_floating_origin_api;
+  const wsApi = win.__gosx_scene3d_world_stream_api;
+  assert.ok(wsApi, "expected window.__gosx_scene3d_world_stream_api");
+
+  // 1. Octahedral impostor encode/decode & selection.
+  for (const mode of ["hemisphere", "full-sphere"]) {
+    const dirs = mode === "hemisphere"
+      ? [[0, 1, 0], [1, 0.3, 0], [-0.4, 0.8, 0.44], [0.2, 0.5, -0.84]]
+      : [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-0.5, -0.7, 0.5], [0.3, -0.8, -0.52]];
+    for (const [x, y, z] of dirs) {
+      const len = Math.hypot(x, y, z);
+      const nx = x / len, ny = y / len, nz = z / len;
+      const uv = wsApi.octahedralEncode(nx, ny, nz, mode);
+      const dec = wsApi.octahedralDecode(uv[0], uv[1], mode);
+      const dot = nx * dec[0] + ny * dec[1] + nz * dec[2];
+      assert.ok(dot > 0.9999, `mode=${mode} round-trip dot=${dot}`);
+    }
+  }
+
+  const grid = wsApi.createOctahedralGrid({ mode: "hemisphere", gridSize: 8, atlasSize: 1024, paddingTexels: 2, boundingRadius: 10 });
+  assert.equal(grid.views.length, 64);
+  const sel = wsApi.selectImpostorViews(grid, [15000, 0, 15000], [15080, 35, 14940]);
+  const wSum = sel.blendWeights.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(wSum - 1.0) < 1e-5);
+  assert.equal(sel.tileIndices.length, 4);
+  assert.equal(sel.tileUvRects.length, 4);
+
+  // 2. Binary manifest decode & checksum rejection.
+  const syntheticManifest = {
+    schemaVersion: 1,
+    cellSize: 512,
+    partition3d: false,
+    loadRadius: 1000,
+    unloadRadius: 1400,
+    hlodDistance: 400,
+    impostorDistance: 800,
+    worldMin: [0, 0, 0],
+    worldMax: [4096, 100, 512],
+    totalObjects: 3,
+    totalTriangles: 1500,
+    totalBytes: 30720,
+    digestHex: "deadbeef00000001",
+    cells: [
+      {
+        key: "0,0,0",
+        coord: { x: 0, y: 0, z: 0 },
+        origin: [0, 0, 0],
+        center: [256, 10, 256],
+        boundsMin: [0, 0, 0],
+        boundsMax: [512, 20, 512],
+        radius: 362,
+        totalTriangles: 500,
+        totalBytes: 10240,
+        priority: 10,
+        objects: [{ id: "o0", assetUri: "a.glb", cellOffset: [10, 0, 10], radius: 5, importance: 2, triangleCount: 500, byteSize: 10240, hlodLevel: 0, tags: ["near"] }],
+      },
+      {
+        key: "1,0,0",
+        coord: { x: 1, y: 0, z: 0 },
+        origin: [512, 0, 0],
+        center: [768, 10, 256],
+        boundsMin: [512, 0, 0],
+        boundsMax: [1024, 20, 512],
+        radius: 362,
+        totalTriangles: 500,
+        totalBytes: 10240,
+        priority: 5,
+        objects: [{ id: "o1", assetUri: "b.glb", cellOffset: [20, 0, 20], radius: 5, importance: 1, triangleCount: 500, byteSize: 10240, hlodLevel: 1, tags: [] }],
+      },
+      {
+        key: "6,0,0",
+        coord: { x: 6, y: 0, z: 0 },
+        origin: [3072, 0, 0],
+        center: [3328, 10, 256],
+        boundsMin: [3072, 0, 0],
+        boundsMax: [3584, 20, 512],
+        radius: 362,
+        totalTriangles: 500,
+        totalBytes: 10240,
+        priority: 1,
+        objects: [{ id: "o2", assetUri: "c.glb", cellOffset: [30, 0, 30], radius: 5, importance: 1, triangleCount: 500, byteSize: 10240, hlodLevel: 2, tags: ["far"] }],
+      },
+    ],
+  };
+
+  const bin = encodeSyntheticBinaryManifest(syntheticManifest);
+  const decoded = wsApi.decodeBinaryManifest(bin);
+  assert.equal(decoded.cells.length, 3);
+  assert.equal(decoded.digestHex, "deadbeef00000001");
+
+  const corrupt = new Uint8Array(bin);
+  corrupt[corrupt.length - 1] ^= 0xff;
+  assert.throws(() => wsApi.decodeBinaryManifest(corrupt), /checksum mismatch/i);
+
+  // 3. Lazy streaming load, tier transitions, hysteresis eviction, and maxLoadsPerUpdate cap.
+  const fo = foApi.createFloatingOriginState({ cellSize: 512, shiftThreshold: 512, hysteresis: 64 });
+  const loadedKeys = [];
+  const evictedKeys = [];
+  const ctrl = wsApi.createWorldStreamController({
+    manifest: bin,
+    floatingOrigin: fo,
+    maxResidentCells: 2,
+    maxLoadsPerUpdate: 1,
+    loadCell: async (cell, tier) => {
+      loadedKeys.push(`${cell.key}:${tier}`);
+      return { key: cell.key, tier };
+    },
+    evictCell: (key) => {
+      evictedKeys.push(key);
+    },
+  });
+
+  // Update near cell 0,0,0 -> loads 1 cell per tick due to maxLoadsPerUpdate: 1.
+  const r1 = await ctrl.update([100, 10, 100], [1, 0, 0]);
+  assert.equal(r1.loaded.length, 1);
+  assert.equal(r1.loaded[0], "0,0,0");
+  assert.equal(r1.pending, 1); // 1,0,0 is within loadRadius and queued
+
+  const r2 = await ctrl.update([100, 10, 100], [1, 0, 0]);
+  assert.equal(r2.loaded.length, 1);
+  assert.equal(r2.loaded[0], "1,0,0");
+  assert.equal(ctrl.stats().residentCount, 2);
+  assert.equal(ctrl.getCellState("0,0,0").tier, "full");
+  assert.equal(ctrl.getCellState("1,0,0").tier, "hlod");
+
+  // Move to 3200,10,100 -> origin shifts, far cells (0,0,0 and 1,0,0) exceed unloadRadius -> evicted, 6,0,0 loads!
+  const r3 = await ctrl.update([3200, 10, 100], [1, 0, 0]);
+  assert.equal(r3.originShifted, true);
+  assert.deepEqual(Array.from(r3.evicted).sort(), ["0,0,0", "1,0,0"]);
+  assert.deepEqual(Array.from(r3.loaded), ["6,0,0"]);
+  assert.equal(ctrl.stats().residentCount, 1);
+
+  ctrl.dispose();
+  assert.equal(ctrl.isDisposed(), true);
+  assert.equal(ctrl.stats().residentCount, 0);
+  assert.ok(evictedKeys.includes("6,0,0"));
+});

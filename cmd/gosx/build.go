@@ -22,6 +22,7 @@ import (
 	runtimewasm "m31labs.dev/gosx/client/runtime/wasm"
 	"m31labs.dev/gosx/internal/bundlepolicy"
 	"m31labs.dev/gosx/ir"
+	"m31labs.dev/gosx/island/aot"
 	"m31labs.dev/gosx/island/program"
 	sceneinspect "m31labs.dev/gosx/scene/inspect"
 	"m31labs.dev/gosx/strictcheck"
@@ -89,6 +90,19 @@ var runtimeFeatureChunks = []struct{ name, role string }{
 	// The SMAA post effect (scene/postfx.go). The Scene3D renderers fetch
 	// /gosx/bootstrap-feature-scene3d-smaa.js when a scene's chain lists one.
 	{"scene3d-smaa", "scene3d"},
+	{"scene3d-html-surface", "scene3d"},
+	{"scene3d-visbuffer", "scene3d"},
+	{"scene3d-vsm", "scene3d"},
+	{"scene3d-taau", "scene3d"},
+	{"scene3d-hair-sss", "scene3d"},
+	{"scene3d-gpu-bvh", "scene3d"},
+	{"scene3d-gi", "scene3d"},
+	{"scene3d-pathtracer", "scene3d"},
+	{"scene3d-elio-vfx", "scene3d"},
+	{"scene3d-elio-synth", "scene3d"},
+	{"scene3d-world-stream", "scene3d"},
+	{"audio-worklet", "hubs"},
+	{"scene3d-pipeline-idb-cache", "scene3d"},
 }
 
 type wasmCompiler string
@@ -242,6 +256,10 @@ func removeFileIfExists(path string) error {
 // RunBuildWithOptions also performs — see
 // TestWarnStaleIslandsEndToEndAfterRealBuildPipeline.
 func writeIslandManifestAssets(dir, islandDir string, dev bool, islandProgs []*IslandProgramSource) ([]IslandAsset, error) {
+	return writeIslandManifestAssetsWithAOT(dir, islandDir, dev, islandProgs, nil)
+}
+
+func writeIslandManifestAssetsWithAOT(dir, islandDir string, dev bool, islandProgs []*IslandProgramSource, aotArtifacts map[*IslandProgramSource]aot.Artifact) ([]IslandAsset, error) {
 	if err := validateUniqueIslandProgramNames(islandProgs); err != nil {
 		return nil, err
 	}
@@ -253,6 +271,27 @@ func writeIslandManifestAssets(dir, islandDir string, dev bool, islandProgs []*I
 
 	islands := make([]IslandAsset, 0, len(islandProgs))
 	for _, prog := range islandProgs {
+		sourceFile := ""
+		if rel, relErr := filepath.Rel(dir, prog.SourceFile); relErr == nil {
+			sourceFile = filepath.ToSlash(rel)
+		}
+
+		if artifact, ok := aotArtifacts[prog]; ok {
+			asset, err := writeHashed(islandDir, prog.Name, ".wasm", artifact.Bytes)
+			if err != nil {
+				return nil, fmt.Errorf("write AOT island %s: %w", prog.Name, err)
+			}
+			islands = append(islands, IslandAsset{
+				Name:        prog.Name,
+				Format:      "aot",
+				HashedAsset: asset,
+				SourceFile:  sourceFile,
+				SourceHash:  prog.SourceHash,
+			})
+			fmt.Printf("    %s → %s (%d bytes, %d bytes br, AOT)\n", prog.Name, asset.File, asset.Size, asset.BrotliSize)
+			continue
+		}
+
 		var data []byte
 		var err error
 		format := "bin"
@@ -269,11 +308,6 @@ func writeIslandManifestAssets(dir, islandDir string, dev bool, islandProgs []*I
 		asset, err := writeHashed(islandDir, prog.Name, islandExt, data)
 		if err != nil {
 			return nil, fmt.Errorf("write island %s: %w", prog.Name, err)
-		}
-
-		sourceFile := ""
-		if rel, relErr := filepath.Rel(dir, prog.SourceFile); relErr == nil {
-			sourceFile = filepath.ToSlash(rel)
 		}
 
 		islands = append(islands, IslandAsset{
@@ -380,9 +414,10 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 	islandProgs, gsxFiles := discovery.Programs, discovery.GSXFiles
 	backend := opts.IslandsBackend
 	if backend == "" {
-		backend = cfg.Build.Islands.Backend
+		backend = cfg.Build.Islands.resolvedBackend()
 	}
-	if err := admitBuildIslands(islandProgs, backend, ir.LowerIslandAOT); err != nil {
+	aotArtifacts, err := admitAndLinkBuildIslands(islandProgs, backend, ir.LowerIslandAOT, aot.Link)
+	if err != nil {
 		return err
 	}
 	printBundlePolicyWarnings(cfg.Build.Bundle)
@@ -469,7 +504,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	// ── Tier 3: Island programs (content-hashed) ────────────────────────
 
-	islandAssets, err := writeIslandManifestAssets(dir, islandDir, opts.Dev, islandProgs)
+	islandAssets, err := writeIslandManifestAssetsWithAOT(dir, islandDir, opts.Dev, islandProgs, aotArtifacts)
 	if err != nil {
 		return err
 	}
@@ -1666,6 +1701,8 @@ func manifestRuntimeRefSourcePath(distDir string, manifest *BuildManifest, ref s
 			ext := ".gxi"
 			if asset.Format == "json" {
 				ext = ".json"
+			} else if asset.Format == "aot" {
+				ext = ".wasm"
 			}
 			if asset.Name+ext == name {
 				return filepath.Join(distDir, "assets", "islands", asset.File), true

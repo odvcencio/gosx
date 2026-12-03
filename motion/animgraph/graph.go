@@ -409,7 +409,7 @@ type ClipSource struct {
 
 // Limits on the wire format and the per-layer crossfade stack.
 const (
-	MaxLayers        = 8
+	MaxLayers        = 16
 	MaxLayerSamples  = 16
 	MaxIK            = 8
 	MaxLookAt        = 4

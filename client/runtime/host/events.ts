@@ -368,27 +368,75 @@
     };
   }
 
-  function dispatchIslandAction(islandID, handlerName, eventData, event, handlerElement) {
-    const actionFn = window.__gosx_action;
-    if (typeof actionFn !== "function") return;
-
+  function runWithCurrentEvent(event, handlerElement, fn) {
     const previousEvent = gosxHostCompatibility.read("__gosx_current_event");
     const previousHandler = gosxHostCompatibility.read("__gosx_current_handler");
     gosxHostCompatibility.install("__gosx_current_event", event);
     gosxHostCompatibility.install("__gosx_current_handler", handlerElement);
     try {
-      const result = actionFn(islandID, handlerName, JSON.stringify(eventData));
-      if (typeof result === "string" && result !== "") {
-        console.error(`[gosx] action error (${islandID}/${handlerName}):`, result);
-      }
-    } catch (err) {
-      console.error(`[gosx] action error (${islandID}/${handlerName}):`, err);
+      return fn();
     } finally {
       if (previousEvent === undefined) gosxHostCompatibility.clear("__gosx_current_event");
       else gosxHostCompatibility.install("__gosx_current_event", previousEvent);
       if (previousHandler === undefined) gosxHostCompatibility.clear("__gosx_current_handler");
       else gosxHostCompatibility.install("__gosx_current_handler", previousHandler);
     }
+  }
+
+  function lookupIslandRecord(islandID) {
+    const islands = window.__gosx && window.__gosx.islands;
+    if (islands && typeof islands.get === "function") {
+      return islands.get(islandID) || null;
+    }
+    return null;
+  }
+
+  function dispatchIslandAction(islandID, handlerName, eventData, event, handlerElement) {
+    const record = lookupIslandRecord(islandID);
+    if (record && typeof record.dispatch === "function") {
+      return runWithCurrentEvent(event, handlerElement, function() {
+        try {
+          const result = record.dispatch(handlerName, eventData, event, handlerElement);
+          if (typeof result === "string" && result !== "") {
+            console.error(`[gosx] action error (${islandID}/${handlerName}):`, result);
+          }
+        } catch (err) {
+          console.error(`[gosx] action error (${islandID}/${handlerName}):`, err);
+        }
+      });
+    }
+    if (record && typeof record.resume === "function") {
+      return Promise.resolve(record.resume()).then(function(resumed) {
+        const nextRecord = resumed || lookupIslandRecord(islandID);
+        if (!nextRecord || typeof nextRecord.dispatch !== "function") return;
+        return runWithCurrentEvent(event, handlerElement, function() {
+          try {
+            const result = nextRecord.dispatch(handlerName, eventData, event, handlerElement);
+            if (typeof result === "string" && result !== "") {
+              console.error(`[gosx] action error (${islandID}/${handlerName}):`, result);
+            }
+          } catch (err) {
+            console.error(`[gosx] action error (${islandID}/${handlerName}):`, err);
+          }
+        });
+      }).catch(function(err) {
+        console.error(`[gosx] resume error (${islandID}/${handlerName}):`, err);
+      });
+    }
+
+    const actionFn = window.__gosx_action;
+    if (typeof actionFn !== "function") return;
+
+    runWithCurrentEvent(event, handlerElement, function() {
+      try {
+        const result = actionFn(islandID, handlerName, JSON.stringify(eventData));
+        if (typeof result === "string" && result !== "") {
+          console.error(`[gosx] action error (${islandID}/${handlerName}):`, result);
+        }
+      } catch (err) {
+        console.error(`[gosx] action error (${islandID}/${handlerName}):`, err);
+      }
+    });
   }
 
   gosxHost.events = Object.assign(gosxHost.events || {}, {

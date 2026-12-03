@@ -52,23 +52,28 @@ func TestSelenaOnlyChangeHotSwapsWithoutReloadOrRestart(t *testing.T) {
 		t.Fatalf("selena payload = %+v", payload)
 	}
 
-	// The app still embeds the old artifact: the next page load rebuilds it
-	// first, and only once.
+	// Hot-swapping .sel files must not mark appStale = true, so a subsequent
+	// page load does not incur a rebuild/restart cliff.
 	req := httptest.NewRequest("GET", "/", nil)
 	req.Header.Set("Sec-Fetch-Dest", "document")
 	s.refreshStaleApp(req)
-	s.refreshStaleApp(req)
-	if restarts != 1 {
-		t.Fatalf("page load after a hot swap restarted %d times, want 1", restarts)
+	if restarts != 0 {
+		t.Fatalf("page load after a hot swap restarted %d times, want 0", restarts)
 	}
-	asset := httptest.NewRequest("GET", "/gosx/bootstrap.js", nil)
-	asset.Header.Set("Sec-Fetch-Dest", "script")
+	// Explicit appStale still triggers refresh on document requests only.
 	s.mu.Lock()
 	s.appStale = true
 	s.mu.Unlock()
+	asset := httptest.NewRequest("GET", "/gosx/bootstrap.js", nil)
+	asset.Header.Set("Sec-Fetch-Dest", "script")
 	s.refreshStaleApp(asset)
-	if restarts != 1 {
+	if restarts != 0 {
 		t.Fatal("a script request must not rebuild the app")
+	}
+	s.refreshStaleApp(req)
+	s.refreshStaleApp(req)
+	if restarts != 1 {
+		t.Fatalf("explicit stale document request restarted %d times, want 1", restarts)
 	}
 }
 

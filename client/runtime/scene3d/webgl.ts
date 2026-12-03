@@ -1811,10 +1811,10 @@
     "",
     // Uchimura's tone curve, as in the WebGPU pass (webgpu.ts gtCurve).
     "vec3 gtCurve(vec3 x, float a) {",
-    "float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
-    "vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, x); vec3 w2 = step(vec3(s0), x); vec3 w1 = vec3(1.0) - w0 - w2;",
-    "vec3 toe = 0.22 * pow(max(x, vec3(0.0)) / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (x - vec3(s0)));",
-    "return clamp(toe * w0 + (vec3(0.22) + a * (x - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
+    "vec3 cx = clamp(mix(x, vec3(0.0), isnan(x)), vec3(0.0), vec3(1024.0)); float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
+    "vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, cx); vec3 w2 = step(vec3(s0), cx); vec3 w1 = vec3(1.0) - w0 - w2;",
+    "vec3 toe = 0.22 * pow(cx / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (cx - vec3(s0)));",
+    "return clamp(toe * w0 + (vec3(0.22) + a * (cx - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
     "}",
     "",
     "void main() {",
@@ -8620,7 +8620,7 @@
 	    var instancedProgramFailed = false;
 
     // Geometry cache: maps "kind:w:h:d:r:s" to generated geometry data.
-    var instancedGeometryCache = {};
+    var instancedGeometryCache: any = {};
 
     // Local texture cache for this renderer instance.
     const textureCache = Object.assign(new Map(), { _gosxPBRLobeAtlasRes: lobeResources, _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
@@ -9240,7 +9240,7 @@
       scenePBRUploadEnvironmentMap(gl, uniforms, bundle.environment, textureCache, shadowSlots, shadowLightIndices);
 
       // Upload shadow map uniforms through the shared Scene3D texture-unit allocator.
-      scenePBRUploadShadowUniforms(gl, uniforms, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache); sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear);
+      scenePBRUploadShadowUniforms(gl, uniforms, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache); sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear); sceneWebGLSafeSyncLightsUBO(gl, program, bundle.lights, bundle.environment);
 
       // Draw opaque pass.
       applyBlendMode(gl, "opaque");
@@ -9929,7 +9929,7 @@
     function drawRigidBatchGeometry(batch) {
       const obj = batch.objects[0];
       const indices = bindScenePBRDirectIndexBuffer(obj);
-      sceneWebGLSafeDrawInstancedBatch(gl, indices, obj.vertexCount, batch.count);
+      sceneWebGLSafeDrawInstancedBatch(gl, indices, obj.vertexCount, batch.count, batch);
       // Delegated to webgl-vao-ubo indexed/multi-draw helper when loaded.
     }
 
@@ -10003,7 +10003,7 @@
         sceneDisableUnownedVertexAttribArrays(allowed);
         gl.bindBuffer(gl.ARRAY_BUFFER, uploadInstancedStream(mesh, i, "transforms", transformData));
         bindInstanceMatrixAttributes(ip.attributes.instanceMatrix);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, Math.min(geom.vertexCount, positionCapacity), instanceCount);
+        sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, Math.min(geom.vertexCount, positionCapacity), instanceCount, sceneCachedBuffer);
         finishRigidBatchMatrices(ip.attributes);
       }
       if (bound) gl.useProgram(shadowProgram.program);
@@ -10018,7 +10018,7 @@
       if (!scenePBRPassReady(gl, ip) || !batch.motion && ip.attributes.instanceMatrix < 0) return false;
       const obj = batch.objects[0];
       gl.useProgram(ip.program);
-      uploadFrameUniforms(ip.uniforms);
+      uploadFrameUniforms(ip.uniforms); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
       uploadMaterial(gl, ip.uniforms, mat, textureCache);
       if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
       gl.uniform1i(ip.uniforms.receiveShadow, obj.receiveShadow ? 1 : 0);
@@ -10209,7 +10209,7 @@
             currentProgram = customProgram.program;
             currentAttribs = customProgram.attributes;
             currentUniforms = customProgram.uniforms;
-            uploadFrameUniformsForProgram(currentUniforms);
+            uploadFrameUniformsForProgram(currentUniforms); sceneWebGLSafeBindProgramUBOs(gl, currentProgram);
             lastMaterialIndex = -1;
           }
         } else if (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) {
@@ -10218,7 +10218,7 @@
           if (currentProgram !== dp.program) {
             gl.useProgram(dp.program); currentProgram = dp.program;
             currentAttribs = dp.attributes; currentUniforms = dp.uniforms;
-            uploadFrameUniformsForProgram(currentUniforms); lastMaterialIndex = -1;
+            uploadFrameUniformsForProgram(currentUniforms); sceneWebGLSafeBindProgramUBOs(gl, currentProgram); lastMaterialIndex = -1;
           }
         } else if (isSkinned) {
           var sp = ensureSkinnedProgram();
@@ -10227,7 +10227,7 @@
             currentProgram = sp.program;
             currentAttribs = sp.attributes;
             currentUniforms = sp.uniforms;
-            uploadFrameUniformsForProgram(currentUniforms);
+            uploadFrameUniformsForProgram(currentUniforms); sceneWebGLSafeBindProgramUBOs(gl, currentProgram);
             lastMaterialIndex = -1;
           }
           // Fall back to static if skinned program failed to compile.
@@ -10343,13 +10343,13 @@
 
         const directIndexCount = bindScenePBRDirectIndexBuffer(directVertices ? obj : null);
         var reflectedDirect = sceneWebGLObjectReflected(obj, directVertices);
-        sceneWebGLBeginReflectedFrontFace(gl, reflectedDirect);
+        sceneWebGLBeginReflectedFrontFace(gl, reflectedDirect); sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
         if (directIndexCount > 0) {
           gl.drawElements(gl.TRIANGLES, directIndexCount, gl.UNSIGNED_INT, 0);
         } else {
           gl.drawArrays(gl.TRIANGLES, 0, count);
         }
-        sceneWebGLEndReflectedFrontFace(gl, reflectedDirect);
+        sceneWebGLEndReflectedFrontFace(gl, reflectedDirect); sceneWebGLSafeResetVAO(gl);
         webglRenderTruthStats.meshDrawn += 1;
           if (frameRequest) frameRequest.record(obj.id);
 
@@ -10798,7 +10798,7 @@
 	    }
 
     // Look up or generate geometry for an instanced mesh entry.
-    function getInstancedGeometry(mesh) {
+    function getInstancedGeometry(mesh) { var custom = sceneWebGLResolveInstancedBufferGeometry(instancedGeometryCache, mesh, generateInstancedGeometry, gl, staticMeshArrayVBOs, pointsEntryBuffers); if (custom) return custom;
       var kind = normalizeInstancedGeometryKind(mesh && mesh.kind);
       var size = sceneNumber(mesh && mesh.size, 0);
       var w = sceneNumber(mesh.width, 1);
@@ -10867,7 +10867,7 @@
       scenePBRUploadShadowUniforms(gl, ip.uniforms, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache);
 
       }
-      uploadInstancedFrame(ip);
+      uploadInstancedFrame(ip); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
       var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
 
       for (var i = 0; i < meshes.length; i++) {
@@ -10901,7 +10901,7 @@
         if (surfaceIP === false) continue;
         ip = surfaceIP || selectInstancedDetailLobeProgram(mat);
         if (!ip) continue;
-        gl.useProgram(ip.program); uploadInstancedFrame(ip);
+        gl.useProgram(ip.program); uploadInstancedFrame(ip); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
         gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
         uploadMaterial(gl, ip.uniforms, mat, textureCache); sceneWebGLWindUpload(gl, ip, mesh.wind);
         sceneWebGLUploadSelenaSurface(gl, surfaceIP, mat, selenaUniformValue);
@@ -11003,7 +11003,7 @@
         if (hasInstanceColor) bindInstanceColors(ip, uploadInstancedStream(mesh, i, "colors", instanceColorData));
 
         // Draw instanced.
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, drawVertexCount, instanceCount);
+        sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, drawVertexCount, instanceCount, sceneCachedBuffer);
 
         if (hasInstanceColor) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
@@ -11428,17 +11428,90 @@
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
     if (typeof sceneWebGLSyncFrameUBO === "function") sceneWebGLSyncFrameUBO(gl, program, view, proj, cam, bundle, linear);
   }
+  function sceneWebGLSafeSyncLightsUBO(gl: WebGL2RenderingContext, program: WebGLProgram, lights: any, environment: any): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLSyncLightsUBO === "function") sceneWebGLSyncLightsUBO(gl, program, lights, environment);
+  }
   function sceneWebGLSafeSyncMaterialUBO(gl: WebGL2RenderingContext, program: WebGLProgram, mat: any, matIndex: number, textureCache: any): void {
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
     if (typeof sceneWebGLSyncMaterialUBO === "function") sceneWebGLSyncMaterialUBO(gl, program, mat, matIndex, textureCache);
   }
-  function sceneWebGLSafeDrawInstancedBatch(gl: WebGL2RenderingContext, indexCount: number, vertexCount: number, instanceCount: number): void {
+  function sceneWebGLSafeBindProgramUBOs(gl: WebGL2RenderingContext, program: WebGLProgram): void {
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
-    if (typeof sceneWebGLDrawInstancedBatch === "function") { sceneWebGLDrawInstancedBatch(gl, indexCount, vertexCount, instanceCount); return; }
+    if (typeof sceneWebGLBindProgramUBOs === "function") sceneWebGLBindProgramUBOs(gl, program);
+  }
+  function sceneWebGLSafeBindDirectVAO(gl: WebGL2RenderingContext, program: WebGLProgram, obj: any, attribs: any, directMeshCache: WeakMap<object, any>): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLBindDirectVAO === "function") sceneWebGLBindDirectVAO(gl, program, obj, attribs, directMeshCache);
+  }
+  function sceneWebGLSafeResetVAO(gl: WebGL2RenderingContext): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLResetVAO === "function") sceneWebGLResetVAO(gl);
+  }
+  function sceneWebGLSafeDrawInstancedBatch(gl: WebGL2RenderingContext, indexCount: number, vertexCount: number, instanceCount: number, batch?: any): void {
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLDrawInstancedBatch === "function") { sceneWebGLDrawInstancedBatch(gl, indexCount, vertexCount, instanceCount, batch); return; }
     if (indexCount > 0) gl.drawElementsInstanced(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0, instanceCount);
     else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
   }
   function sceneWebGLSafeDisposeTurbo(gl: WebGL2RenderingContext): void {
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
     if (typeof sceneWebGLDisposeTurboState === "function") sceneWebGLDisposeTurboState(gl);
+  }
+  function sceneWebGLInstancedTypedArrayEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function sceneWebGLInstancedVertsMatch(a: any, b: any): boolean {
+    return a.count === b.count && sceneWebGLInstancedTypedArrayEqual(a.positions, b.positions) &&
+      sceneWebGLInstancedTypedArrayEqual(a.normals, b.normals) && sceneWebGLInstancedTypedArrayEqual(a.uvs, b.uvs) &&
+      sceneWebGLInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneWebGLInstancedTypedArrayEqual(a.indices, b.indices);
+  }
+  function sceneWebGLRetireInstancedElemBuffer(gl: WebGL2RenderingContext | undefined, cacheOwner: any, ownedBuffers: Set<any> | undefined, geom: any): void {
+    if (!geom || !geom.indices || !cacheOwner) return;
+    var elemCache = cacheOwner._elem;
+    if (!elemCache || typeof elemCache.get !== "function") return;
+    var oldBuf = elemCache.get(geom.indices);
+    if (!oldBuf) return;
+    if (typeof elemCache.delete === "function") elemCache.delete(geom.indices);
+    if (ownedBuffers && typeof ownedBuffers.delete === "function") ownedBuffers.delete(oldBuf);
+    if (gl && typeof gl.deleteBuffer === "function") gl.deleteBuffer(oldBuf);
+  }
+  function sceneWebGLResolveInstancedBufferGeometry(cache: any, mesh: any, gen: any, gl?: WebGL2RenderingContext, cacheOwner?: any, ownedBuffers?: Set<any>): any {
+    if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
+    var v = mesh.vertices, bufCache = cache._buffers || (cache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
+    var byId = mesh.id ? (cache._byId || (cache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
+    if (prev && sceneWebGLInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
+    if (prev) sceneWebGLRetireInstancedElemBuffer(gl, cacheOwner, ownedBuffers, prev.geom);
+    var bufGeom = gen("gltf-mesh", { vertices: v });
+    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    bufCache.set(v, rec);
+    if (byId) byId.set(mesh.id, rec);
+    return bufGeom;
+  }
+  function sceneWebGLInstancedIndicesValid(indices: any, count: number, vertexCount: number): boolean {
+    if (!indices || !(count > 0) || !(vertexCount > 0) || indices.length < count) return false;
+    for (var i = 0; i < count; i++) {
+      var idx = indices[i];
+      if (!Number.isInteger(idx) || idx < 0 || idx >= vertexCount) return false;
+    }
+    return true;
+  }
+  function sceneWebGLDrawInstancedMeshGeometry(gl: WebGL2RenderingContext, cacheOwner: WeakMap<object, any>, ownedBuffers: Set<any>, geom: any, vertexCount: number, instanceCount: number, cachedBufferFn: any): void {
+    if (!(vertexCount > 0) || !(instanceCount > 0)) return;
+    // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
+    if (typeof sceneWebGLTurboDrawInstancedMesh === "function" && sceneWebGLTurboDrawInstancedMesh(gl, cacheOwner, ownedBuffers, geom, vertexCount, instanceCount, cachedBufferFn)) return;
+    if (geom && geom.indices && geom.indexCount > 0) {
+      if (vertexCount < geom.vertexCount || !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount)) return;
+      var elemCache = (cacheOwner as any)._elem || ((cacheOwner as any)._elem = new WeakMap());
+      var elemBuf = cachedBufferFn(elemCache, geom.indices, function() { var buf = gl.createBuffer(); ownedBuffers.add(buf); return buf; }, function(buf: any, data: Uint32Array) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW); });
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elemBuf);
+      gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+      return;
+    }
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
   }

@@ -55,6 +55,18 @@ func isBodyTooLarge(err error) bool {
 	return errors.As(err, &maxErr)
 }
 
+// InvalidateTagsHeader carries comma-separated cache/ISR tags invalidated by a
+// committed action response so upstream ISR middleware and clients can react
+// without coupling action handlers to server types.
+const InvalidateTagsHeader = "X-GoSX-Invalidate-Tags"
+
+// TagInvalidator is satisfied by *server.App and *server.Revalidator (or any
+// store/cache implementing RevalidateTag) so action commits can invalidate
+// matching ISR route tags without creating a package import cycle.
+type TagInvalidator interface {
+	RevalidateTag(tag string) uint64
+}
+
 // Handler is a server-side action handler.
 type Handler func(ctx *Context) error
 
@@ -69,6 +81,8 @@ type Result struct {
 	// values that do not satisfy that contract are deterministically replaced
 	// with "/" before a native Location header or managed JSON is written.
 	Redirect string `json:"redirect,omitempty"`
+	// InvalidateTags lists cache/ISR tags invalidated by this committed action.
+	InvalidateTags []string `json:"invalidateTags,omitempty"`
 }
 
 // ResultError is a structured action error with an explicit HTTP status code.
@@ -196,8 +210,28 @@ type Context struct {
 	// Payload is the JSON request body (for client-invoked actions).
 	Payload json.RawMessage
 
-	status int
-	result *Result
+	status         int
+	result         *Result
+	invalidateTags []string
+}
+
+// InvalidateTags records cache/ISR tags to invalidate when this action commits
+// successfully.
+func (c *Context) InvalidateTags(tags ...string) {
+	if c == nil || len(tags) == 0 {
+		return
+	}
+	c.invalidateTags = compactActionTags(append(c.invalidateTags, tags...))
+}
+
+// InvalidatedTags returns the tags queued for invalidation on this Context.
+func (c *Context) InvalidatedTags() []string {
+	if c == nil || len(c.invalidateTags) == 0 {
+		return nil
+	}
+	out := make([]string, len(c.invalidateTags))
+	copy(out, c.invalidateTags)
+	return out
 }
 
 // Files returns the uploaded file headers submitted under the given
@@ -374,21 +408,48 @@ func (c *Context) ValidationFailure(message string, fieldErrors map[string]strin
 
 // Registry maps action names to handlers.
 type Registry struct {
-	mu       sync.RWMutex
-	handlers map[string]Handler
+	mu          sync.RWMutex
+	handlers    map[string]Handler
+	tags        map[string][]string
+	invalidator TagInvalidator
 }
 
 // NewRegistry creates an empty action registry.
 func NewRegistry() *Registry {
 	return &Registry{
 		handlers: make(map[string]Handler),
+		tags:     make(map[string][]string),
 	}
+}
+
+// SetInvalidator configures the TagInvalidator notified whenever a registered
+// action commits with tags.
+func (r *Registry) SetInvalidator(inv TagInvalidator) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.invalidator = inv
+	r.mu.Unlock()
 }
 
 // Register adds a named action handler.
 func (r *Registry) Register(name string, handler Handler) {
 	r.mu.Lock()
 	r.handlers[name] = handler
+	r.mu.Unlock()
+}
+
+// RegisterWithTags adds a named action handler with automatic tag invalidation
+// upon commit.
+func (r *Registry) RegisterWithTags(name string, handler Handler, tags ...string) {
+	r.mu.Lock()
+	r.handlers[name] = handler
+	if len(tags) > 0 {
+		r.tags[name] = compactActionTags(tags)
+	} else {
+		delete(r.tags, name)
+	}
 	r.mu.Unlock()
 }
 
@@ -448,13 +509,18 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	r.mu.RLock()
 	handler, ok := r.handlers[name]
+	tags := append([]string(nil), r.tags[name]...)
+	inv := r.invalidator
 	r.mu.RUnlock()
 	if !ok {
 		http.Error(w, fmt.Sprintf("action %q not found", name), http.StatusNotFound)
 		return
 	}
 
-	ServeHandler(w, req, handler)
+	ServeHandlerWithOptions(w, req, handler, ServeHandlerOptions{
+		Invalidator:    inv,
+		InvalidateTags: tags,
+	})
 }
 
 // ServeHandlerOptions configures [ServeHandlerWithOptions].
@@ -465,6 +531,15 @@ type ServeHandlerOptions struct {
 	// truncated. Zero or a negative value falls back to the package default
 	// of 1 MiB (the same default [ServeHandler] uses).
 	MaxBodyBytes int64
+
+	// Invalidator receives committed tags when the action succeeds.
+	Invalidator TagInvalidator
+
+	// InvalidateTags specifies tags automatically invalidated on commit.
+	InvalidateTags []string
+
+	// OnCommit is invoked after a successful action commit with the finalized result.
+	OnCommit func(ctx *Context, result Result)
 }
 
 // ServeHandler handles a single action handler over HTTP using the same form,
@@ -472,7 +547,7 @@ type ServeHandlerOptions struct {
 // body is capped at 1 MiB; call [ServeHandlerWithOptions] to raise that cap,
 // for example for an action that accepts file uploads.
 func ServeHandler(w http.ResponseWriter, req *http.Request, handler Handler) {
-	serveHandler(w, req, handler, maxActionBodyBytes)
+	serveHandler(w, req, handler, maxActionBodyBytes, ServeHandlerOptions{})
 }
 
 // ServeHandlerWithOptions is [ServeHandler] with a configurable request-body
@@ -484,7 +559,7 @@ func ServeHandlerWithOptions(w http.ResponseWriter, req *http.Request, handler H
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = maxActionBodyBytes
 	}
-	serveHandler(w, req, handler, maxBodyBytes)
+	serveHandler(w, req, handler, maxBodyBytes, opts)
 }
 
 func requestWithReturnTarget(req *http.Request, target string) *http.Request {
@@ -599,7 +674,7 @@ func extractReturnTarget(req *http.Request) string {
 	return normalizedReturnTarget(raw)
 }
 
-func serveHandler(w http.ResponseWriter, req *http.Request, handler Handler, maxBodyBytes int64) {
+func serveHandler(w http.ResponseWriter, req *http.Request, handler Handler, maxBodyBytes int64, opts ServeHandlerOptions) {
 	if handler == nil {
 		http.Error(w, "action handler required", http.StatusNotFound)
 		return
@@ -662,12 +737,72 @@ func serveHandler(w http.ResponseWriter, req *http.Request, handler Handler, max
 
 	if err := handler(ctx); err != nil {
 		result, status := resultFromError(err)
+		if result.OK {
+			result = applyCommitTags(w, ctx, result, opts)
+		}
 		writeResponse(w, req, status, result)
 		return
 	}
 
 	result, status := resultFromContext(ctx)
+	if result.OK {
+		result = applyCommitTags(w, ctx, result, opts)
+	}
 	writeResponse(w, req, status, result)
+}
+
+func applyCommitTags(w http.ResponseWriter, ctx *Context, result Result, opts ServeHandlerOptions) Result {
+	merged := mergeActionTags(opts.InvalidateTags, ctx.invalidateTags, result.InvalidateTags)
+	if len(merged) > 0 {
+		result.InvalidateTags = merged
+		if opts.Invalidator != nil {
+			for _, tag := range merged {
+				opts.Invalidator.RevalidateTag(tag)
+			}
+		}
+		if w != nil {
+			w.Header().Set(InvalidateTagsHeader, strings.Join(merged, ","))
+		}
+	}
+	if opts.OnCommit != nil {
+		opts.OnCommit(ctx, result)
+	}
+	return result
+}
+
+func mergeActionTags(groups ...[]string) []string {
+	total := 0
+	for _, g := range groups {
+		total += len(g)
+	}
+	if total == 0 {
+		return nil
+	}
+	combined := make([]string, 0, total)
+	for _, g := range groups {
+		combined = append(combined, g...)
+	}
+	return compactActionTags(combined)
+}
+
+func compactActionTags(tags []string) []string {
+	if len(tags) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(tags))
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		if _, exists := seen[tag]; exists {
+			continue
+		}
+		seen[tag] = struct{}{}
+		out = append(out, tag)
+	}
+	return out
 }
 
 // FormValues extracts typed form values from a request.

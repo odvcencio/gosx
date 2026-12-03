@@ -1998,6 +1998,9 @@
     hash = scenePlannerHashNumber(hash, sceneNumber(entry && entry.count, 0));
     hash = scenePlannerHashNumber(hash, sceneNumber(entry && entry.materialIndex, 0));
     hash = scenePlannerHashString(hash, entry && entry.blendMode || "");
+    if (entry && entry.vertices) {
+      hash = scenePlannerHashMeshVertices(hash, entry.vertices);
+    }
     return scenePlannerHashNumber(hash, entry && entry.depthWrite === false ? 0 : 1);
   }
 

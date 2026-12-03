@@ -136,6 +136,7 @@
   var sceneAtmosphereBundle = sceneApi.sceneAtmosphereBundle;
   var sceneAtmosphereEffects = sceneApi.sceneAtmosphereEffects;
   var sceneAtmospherePostUniforms = sceneApi.sceneAtmospherePostUniforms;
+  var sceneAtmosphereInverse = sceneApi.sceneAtmosphereInverse;
   var sceneAgXSource = sceneApi.sceneAgXSource;
   var sceneAtmospherePostKey = sceneApi.sceneAtmospherePostKey;
   var sceneOceanUniformData = sceneApi.sceneOceanUniformData;

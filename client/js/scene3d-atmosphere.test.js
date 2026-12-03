@@ -40,3 +40,34 @@ test("WebGPU depth sampling uses the actual MSAA target; legacy scenes allocate 
  const h=await createBoardWebGPUHarness({fresh:true});h.canvas.width=h.canvas.height=64;const old=makePointsBundle(null);old.points=[];old.environment.sky={mode:"physical"};h.renderer.render(old,{width:64,height:64});assert.equal(h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:")).length,0);assert.equal(h.fake.state.buffers.filter(b=>b.size===240).length,0);
  const b=bundle();b.msaaSamples=4;h.renderer.render(b,{width:64,height:64});const source=h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:")&&m.label.endsWith(":4"));assert.equal(source.length,2);assert.ok(source.every(m=>m.code.includes("texture_depth_multisampled_2d")&&m.code.includes("i<4")));h.renderer.dispose();assert.ok(h.fake.state.buffers.filter(b=>b.size===240).every(b=>b.destroyed));
 });
+
+test("Environment.VolumetricFog lowers cleanly, works with empty postEffects, inverts viewProj, decodes hex lights, and no-ops safely on WebGL2",async()=>{
+ const h=await createBoardWebGPUHarness({fresh:true}),a=h.env.context.__gosx_scene3d_api;
+ assert.equal(typeof a.sceneAtmosphereInverse,"function");
+ const state=a.createSceneState({scene:{environment:{volumetricFog:{enabled:true,baseDensity:0.025,anisotropy:0.7,gridDepth:64}}}});
+ assert.equal(state.environment.volumetricFog.enabled,true);
+ assert.equal(state.environment.specified,true);
+ const fx=a.sceneAtmosphereBundle({environment:state.environment,postEffects:[{kind:"bloom"},{kind:"toneMapping",mode:"gt"}]},{});
+ assert.deepEqual(Array.from(fx.postEffects,e=>e.kind),["volumetricFog","bloom","toneMapping"]);
+ const emptyFx=a.sceneAtmosphereBundle({environment:state.environment,postEffects:[]},{});
+ assert.deepEqual(Array.from(emptyFx.postEffects,e=>e.kind),["volumetricFog"]);
+
+ // Empty postEffects: Environment.VolumetricFog alone must still trigger volumetrics end-to-end.
+ const soloBundle=makePointsBundle(null);soloBundle.points=[];soloBundle.environment.sky={mode:"physical",sunDirection:{x:0,y:0.4,z:-1}};soloBundle.environment.volumetricFog={enabled:true,baseDensity:0.025,anisotropy:0.7,gridDepth:64};soloBundle.lights=[{kind:"spot",x:1,y:8,z:-2,directionX:0,directionY:-1,directionZ:0,color:"#ff8844",intensity:3,range:30,angle:0.6}];soloBundle.camera={x:0,y:4,z:12,target:{x:0,y:1,z:0}};soloBundle.postEffects=[];
+ h.canvas.width=h.canvas.height=64;h.renderer.render(soloBundle,{width:64,height:64});
+ const fParams=h.fake.state.writeBufferCalls.find(w=>w.data&&w.data.length===64);
+ const fLights=h.fake.state.writeBufferCalls.find(w=>w.data&&w.data.length===64*12);
+ assert.ok(fParams&&fLights,"real WebGPU bundle with empty postEffects dispatches volumetrics when Environment.VolumetricFog is enabled");
+ assert.ok(Array.from(fParams.data).every(Number.isFinite)&&Array.from(fLights.data).every(Number.isFinite));
+ assert.ok(Math.abs(fParams.data[0]-1)>1e-3||Math.abs(fParams.data[14])>1e-3,"invViewProj must be real inverse of camera viewProj, not identity");
+ assert.ok(fLights.data[4]>0.99&&fLights.data[5]<0.3&&fLights.data[5]>0.2&&fLights.data[6]<0.07,"hex spot light #ff8844 decodes to linear RGB");
+
+ const offState=a.createSceneState({scene:{environment:{volumetricFog:{enabled:false,baseDensity:0.025}}}});
+ assert.equal(offState.environment.volumetricFog,null);
+ const offFx=a.sceneAtmosphereBundle({environment:offState.environment,postEffects:[{kind:"bloom"}]},{});
+ assert.deepEqual(Array.from(offFx.postEffects,e=>e.kind),["bloom"]);
+ const glH=createWebGLRendererForPost({fresh:true}),gl=glH.canvas.getContext("webgl2");support(gl);
+ const glBundle=makePointsBundle(null);glBundle.points=[];glBundle.environment.volumetricFog={enabled:true,baseDensity:0.02};glBundle.postEffects=[];
+ assert.doesNotThrow(()=>glH.renderer.render(glBundle,{width:64,height:64}));
+ glH.renderer.dispose();h.renderer.dispose();
+});

@@ -1161,13 +1161,13 @@ function wgpuCrowdRetire(device: any, state: any, resource: any): void {
   }
   resource.destroy();
 }
-function wgpuCrowdReleaseState(state: any, fn: (r: any) => void): void { fn(state.params); fn(state.agents); fn(state.poses); fn(state.tints); fn(state.identity); fn(state.visible); fn(state.visibility); }
+function wgpuCrowdReleaseState(state: any, fn: (r: any) => void, keepParams?: boolean): void { if (!keepParams) fn(state.params); fn(state.agents); fn(state.poses); fn(state.tints); fn(state.identity); fn(state.visible); fn(state.visibility); }
 function wgpuCrowdEnsureBatchBuffers(device: any, state: any, record: any, buffer: (l: string, s: number, u: number) => any, retire: (r: any) => void): void {
   const motion = record.crowdMotion === true, stride = motion ? SCENE_WEBGPU_CROWD_RECORD_FLOATS : 16, count = record.instanceCount;
   const maxCap = wgpuCrowdMaxBatchInstances(device.limits, motion); let grew = false;
   if (!state.params) { state.params = buffer("params", SCENE_WEBGPU_CROWD_PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST); grew = true; }
   if (!state.agents || state.capacity < Math.min(count, maxCap) || state.motion !== motion) {
-    wgpuCrowdReleaseState(state, retire);
+    wgpuCrowdReleaseState(state, retire, true);
     state.capacity = Math.min(maxCap, Math.max(8, Math.ceil(count * 1.25))); state.motion = motion; state.colorGen = -1;
     state.agents = buffer("agents", state.capacity * stride * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     state.poses = buffer("poses", motion ? 16 : state.capacity * 12, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);

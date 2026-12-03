@@ -234,6 +234,11 @@ func (c VolumetricFogConfig) Normalized() VolumetricFogConfig {
 				kind = VolumetricLightPoint
 			}
 			l.Kind = kind
+			l.Position = [3]float64{
+				clampVolFloat(l.Position[0], -1e6, 1e6, 0),
+				clampVolFloat(l.Position[1], -1e6, 1e6, 0),
+				clampVolFloat(l.Position[2], -1e6, 1e6, 0),
+			}
 			l.Direction = normalizeVolVec3(l.Direction, [3]float64{0, -1, 0})
 			l.Color = clampVolColor(l.Color, [3]float64{1, 1, 1}, 100.0)
 			l.Intensity = clampVolFloat(l.Intensity, 0, 1000.0, 1.0)
@@ -251,6 +256,14 @@ func (c VolumetricFogConfig) Normalized() VolumetricFogConfig {
 		}
 	}
 	return out
+}
+
+func normalizeEnvironmentVolumetricFog(v *VolumetricFogConfig) *VolumetricFogConfig {
+	if v == nil || !v.Enabled {
+		return nil
+	}
+	norm := v.Normalized()
+	return &norm
 }
 
 // Validate checks explicit VolumetricFogConfig bounds.

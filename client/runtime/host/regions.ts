@@ -83,6 +83,7 @@
 
   var regionBindings = new Map();
   var readyListenerInstalled = false;
+  var invalidateListenerInstalled = false;
 
   // Periodic region polling (data-gosx-region-interval, gosx#217): a region
   // can already refresh() on a signal change or a hub event — both discrete,
@@ -516,6 +517,7 @@
     if (!url) return null;
     var signalName = el.getAttribute("data-gosx-region-signal");
     var onEvents = splitEvents(el.getAttribute("data-gosx-region-on"));
+    var regionTags = splitEvents(el.getAttribute("data-gosx-region-tags"));
     var field = el.getAttribute("data-gosx-region-field") || "";
     // allow-empty: still fetch when {value} is empty, substituting "" (e.g. a
     // tree fragment ?selected= with no selection). Without it, an empty {value}
@@ -556,6 +558,7 @@
       field: field,
       signalName: signalName,
       onEvents: onEvents,
+      regionTags: regionTags,
       mode: mode,
       keyAttr: keyAttr,
       cursorAttr: cursorAttr,
@@ -659,13 +662,48 @@
     // already be mounted. gosx:ready is the reliable follow-up pass; both are
     // safe because scene commands are create-or-replace by objectId.
     applySceneCommandScripts(host === document ? document : host);
-    if (!readyListenerInstalled) {
+    if (!readyListenerInstalled && typeof document.addEventListener === "function") {
       readyListenerInstalled = true;
       document.addEventListener("gosx:ready", function () {
         applySceneCommandScripts(document);
       });
     }
+    if (!invalidateListenerInstalled && typeof document.addEventListener === "function") {
+      invalidateListenerInstalled = true;
+      document.addEventListener("gosx:action:invalidate", function (event) {
+        var tags = event && event.detail && Array.isArray(event.detail.tags) ? event.detail.tags : [];
+        if (!tags.length) return;
+        invalidateByTags(tags);
+      });
+    }
     return regionBindings;
+  }
+
+  function invalidateByTags(tags) {
+    var wanted = {};
+    var hasAny = false;
+    for (var i = 0; i < tags.length; i++) {
+      var tag = String(tags[i] || "").trim();
+      if (tag) {
+        wanted[tag] = true;
+        hasAny = true;
+      }
+    }
+    if (!hasAny) return 0;
+    var refreshed = 0;
+    for (var entry of Array.from(regionBindings.entries())) {
+      var record = entry[1];
+      if (!record || record.disposed || !record.regionTags || !record.regionTags.length) continue;
+      for (var j = 0; j < record.regionTags.length; j++) {
+        if (wanted[record.regionTags[j]]) {
+          record.etag = "";
+          record.refresh();
+          refreshed += 1;
+          break;
+        }
+      }
+    }
+    return refreshed;
   }
 
   function refresh(element) {
@@ -678,6 +716,7 @@
     mount: scan,
     dispose: dispose,
     refresh: refresh,
+    invalidateTags: invalidateByTags,
     applySceneCommands: applySceneCommandScripts,
     bindings: regionBindings,
   };

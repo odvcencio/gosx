@@ -456,7 +456,7 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   vm.runInContext(transpileTS(webglSource), env.context);
   assert.equal(
     crypto.createHash("sha256").update(vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context)).digest("hex"),
-    "1c317f026024edc0b74f575f7bc861ed4c5700134a587348614be931107bd96f"
+    "c6504de1a1f03949a3ae7adb1ace5047430b6bfe4a10780a64bfb5f02f57d04f"
   );
 
   const safeSliceStart = webglSource.indexOf("function sceneWebGLSafeInvalidateVAOBuffer");
@@ -500,4 +500,104 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   assert.equal(state.uboPool.stats.uploads, 2);
   joinedCtx.sceneWebGLSafeDisposeTurbo(glJoined);
   assert.equal(glJoined.buffers.size, 0);
+});
+
+test("WebGL2 live turbo wires uboFrame/uboLights, per-(geometry,program) VAO pooling, and WEBGL_multi_draw instanced batching", () => {
+  const webglSource = readSceneRendererBackendSrc("webgl", {
+    availableSources: architecture.sourceSets.webgl.sources,
+  });
+  const safeSliceStart = webglSource.indexOf("function sceneWebGLSafeInvalidateVAOBuffer");
+  const disposeStart = webglSource.indexOf("function sceneWebGLSafeDisposeTurbo", safeSliceStart);
+  const safeSliceEnd = webglSource.indexOf("}", disposeStart) + 1;
+  const safeSlice = transpileTS(webglSource.slice(safeSliceStart, safeSliceEnd));
+
+  const instStart = webglSource.indexOf("function sceneWebGLDrawInstancedMeshGeometry");
+  const instEnd = webglSource.indexOf("\n  function ", instStart + 10);
+  const instSlice = transpileTS(webglSource.slice(instStart, instEnd > instStart ? instEnd : webglSource.length));
+
+  // 1. Isolated slice without webgl-vao-ubo.ts never throws
+  const isolated = vm.createContext({ Float32Array, Uint32Array, WeakMap, Set, Map });
+  vm.runInContext(safeSlice + "\n" + instSlice, isolated);
+  const glIso = createMockWebGL2();
+  isolated.sceneWebGLSafeSyncLightsUBO(glIso, { id: 1 }, [], {});
+  isolated.sceneWebGLSafeBindProgramUBOs(glIso, { id: 1 });
+  isolated.sceneWebGLSafeBindDirectVAO(glIso, { id: 1 }, {}, { position: 0 }, new WeakMap());
+  isolated.sceneWebGLSafeResetVAO(glIso);
+
+  // 2. Joined with webgl-vao-ubo.ts
+  const ctx = createTurboContext();
+  vm.runInContext(safeSlice + "\n" + instSlice, ctx);
+  const gl = createMockWebGL2({
+    withMultiDraw: true,
+    blockIndices: { uboFrame: 0, SceneMaterialUBO: 1, uboLights: 2 },
+  });
+  const progA = { id: 101 };
+  const progB = { id: 102 };
+  const view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -4, 1]);
+  const proj = new Float32Array([1.5, 0, 0, 0, 0, 1.5, 0, 0, 0, 0, -1, -1, 0, 0, -0.2, 0]);
+  const lights = [{ kind: "directional", directionX: 0.2, directionY: -0.9, directionZ: 0.3, color: [1, 0.95, 0.9], intensity: 2.5 }];
+
+  ctx.sceneWebGLSafeSyncFrameUBO(gl, progA, view, proj, { x: 0, y: 2, z: 4 }, { lights, environment: { exposure: 1.2 } }, true);
+  ctx.sceneWebGLSafeSyncLightsUBO(gl, progA, lights, { lightModel: "physical" });
+  const turbo = ctx.sceneWebGLGetTurboState(gl);
+  assert.ok(turbo.uboPool.uboFrame, "uboFrame slot tracked");
+  assert.ok(turbo.uboPool.uboLights, "uboLights slot tracked");
+  assert.equal(turbo.uboPool.stats.uploads, 2);
+
+  // Repeat identical lights -> skipped upload
+  ctx.sceneWebGLSafeSyncLightsUBO(gl, progA, lights, { lightModel: "physical" });
+  assert.equal(turbo.uboPool.stats.skippedUploads, 1);
+
+  // Program switch binds uboFrame and uboLights onto progB
+  ctx.sceneWebGLSafeBindProgramUBOs(gl, progB);
+  assert.ok(gl.ops.some((op) => op[0] === "uniformBlockBinding" && op[1] === 102 && op[3] === 0));
+  assert.ok(gl.ops.some((op) => op[0] === "uniformBlockBinding" && op[1] === 102 && op[3] === 2));
+
+  // Per-(geometry, program) VAO pooling
+  const verts = { positions: new Float32Array(9) };
+  const posBuf = gl.createBuffer();
+  const idxBuf = gl.createBuffer();
+  const directCache = new WeakMap();
+  directCache.set(verts, { attributes: { positions: { buffer: posBuf, byteLength: 36 }, indices: { buffer: idxBuf, byteLength: 12 } } });
+  const attribs = { position: 0, normal: -1, uv: -1, tangent: -1, joints: -1, weights: -1 };
+
+  ctx.sceneWebGLSafeBindDirectVAO(gl, progA, { vertices: verts }, attribs, directCache);
+  assert.equal(turbo.vaoCache.stats.misses, 1);
+  ctx.sceneWebGLSafeResetVAO(gl);
+  ctx.sceneWebGLSafeBindDirectVAO(gl, progA, { vertices: verts }, attribs, directCache);
+  assert.equal(turbo.vaoCache.stats.hits, 1);
+  ctx.sceneWebGLSafeBindDirectVAO(gl, progB, { vertices: verts }, attribs, directCache);
+  assert.equal(turbo.vaoCache.stats.misses, 2, "different program produces distinct pooled VAO");
+
+  // WEBGL_multi_draw via sceneWebGLSafeDrawInstancedBatch and sceneWebGLDrawInstancedMeshGeometry
+  ctx.sceneWebGLSafeDrawInstancedBatch(gl, 36, 12, 4, {
+    multiDrawItems: [{ count: 18, offsetBytes: 0, instanceCount: 4 }, { count: 18, offsetBytes: 72, instanceCount: 4 }],
+  });
+  assert.equal(gl.multiDrawCalls.length, 1);
+  assert.equal(gl.multiDrawCalls[0].kind, "instanced");
+
+  const geom = {
+    vertexCount: 4,
+    indexCount: 6,
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    _vaoAttributes: [{ location: 0, buffer: posBuf, size: 3, byteLength: 36 }],
+    multiDrawItems: [{ count: 3, offsetBytes: 0, instanceCount: 5 }, { count: 3, offsetBytes: 12, instanceCount: 5 }],
+  };
+  const owner = new WeakMap();
+  const ownedBufs = new Set();
+  const cachedFn = (cache, key, createFn, uploadFn) => {
+    let b = cache.get(key);
+    if (!b) { b = createFn(); uploadFn(b, key); cache.set(key, b); }
+    return b;
+  };
+  ctx.sceneWebGLDrawInstancedMeshGeometry(gl, owner, ownedBufs, geom, 4, 5, cachedFn);
+  assert.equal(gl.multiDrawCalls.length, 2);
+  assert.equal(turbo.vaoCache.stats.misses, 3);
+  ctx.sceneWebGLDrawInstancedMeshGeometry(gl, owner, ownedBufs, geom, 4, 5, cachedFn);
+  assert.equal(turbo.vaoCache.stats.hits, 2);
+
+  const uboBufs = [turbo.uboPool.uboFrame.buffer, turbo.uboPool.uboLights.buffer];
+  ctx.sceneWebGLSafeDisposeTurbo(gl);
+  for (const ub of uboBufs) assert.equal(gl.buffers.has(ub), false, "turbo UBO buffers must be deleted on dispose");
+  assert.equal(gl.vaos.size, 0);
 });

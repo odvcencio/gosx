@@ -715,6 +715,7 @@ type InstancedMeshIR struct {
 	Segments                int                        `json:"segments,omitempty"`
 	RadialSegments          int                        `json:"radialSegments,omitempty"`
 	TubularSegments         int                        `json:"tubularSegments,omitempty"`
+	Vertices                *MeshVertices              `json:"vertices,omitempty"`
 	MaterialKind            string                     `json:"materialKind,omitempty"`
 	Color                   string                     `json:"color,omitempty"`
 	Texture                 string                     `json:"texture,omitempty"`
@@ -1210,40 +1211,55 @@ type AnimationChannelIR struct {
 
 // EnvironmentIR is the typed compatibility record for scene-wide lighting.
 type EnvironmentIR struct {
-	AmbientColor      string             `json:"ambientColor,omitempty"`
-	AmbientIntensity  float64            `json:"ambientIntensity,omitempty"`
-	SkyColor          string             `json:"skyColor,omitempty"`
-	SkyIntensity      float64            `json:"skyIntensity,omitempty"`
-	GroundColor       string             `json:"groundColor,omitempty"`
-	GroundIntensity   float64            `json:"groundIntensity,omitempty"`
-	EnvMap            string             `json:"envMap,omitempty"`
-	IBL               EnvironmentIBL     `json:"ibl,omitzero"`
-	Probes            []EnvironmentProbe `json:"probes,omitempty"`
-	ClusteredLighting bool               `json:"clusteredLighting,omitempty"`
-	Sky               *Sky               `json:"sky,omitempty"`
-	Ocean             *Ocean             `json:"ocean,omitempty"`
-	Haze              *Haze              `json:"haze,omitempty"`
-	AutoExposure      *AutoExposure      `json:"autoExposure,omitempty"`
-	Terrain           *TerrainIR         `json:"terrain,omitempty"`
-	Wind              *WindIR            `json:"wind,omitempty"`
-	EnvIntensity      float64            `json:"envIntensity,omitempty"`
-	EnvRotation       float64            `json:"envRotation,omitempty"`
-	Exposure          float64            `json:"exposure,omitempty"`
-	ToneMapping       string             `json:"toneMapping,omitempty"`
-	LightModel        string             `json:"lightModel,omitempty"`
-	FogColor          string             `json:"fogColor,omitempty"`
-	FogDensity        float64            `json:"fogDensity,omitempty"`
-	Crowds            []CrowdIR          `json:"crowds,omitempty"`
-	Transition        TransitionIR       `json:"transition,omitzero"`
-	InState           map[string]any     `json:"inState,omitempty"`
-	OutState          map[string]any     `json:"outState,omitempty"`
-	Live              []string           `json:"live,omitempty"`
+	AmbientColor      string                  `json:"ambientColor,omitempty"`
+	AmbientIntensity  float64                 `json:"ambientIntensity,omitempty"`
+	SkyColor          string                  `json:"skyColor,omitempty"`
+	SkyIntensity      float64                 `json:"skyIntensity,omitempty"`
+	GroundColor       string                  `json:"groundColor,omitempty"`
+	GroundIntensity   float64                 `json:"groundIntensity,omitempty"`
+	EnvMap            string                  `json:"envMap,omitempty"`
+	IBL               EnvironmentIBL          `json:"ibl,omitzero"`
+	Probes            []EnvironmentProbe      `json:"probes,omitempty"`
+	ClusteredLighting bool                    `json:"clusteredLighting,omitempty"`
+	Sky               *Sky                    `json:"sky,omitempty"`
+	Ocean             *Ocean                  `json:"ocean,omitempty"`
+	Haze              *Haze                   `json:"haze,omitempty"`
+	VolumetricFog     *VolumetricFogConfig    `json:"volumetricFog,omitempty"`
+	AutoExposure      *AutoExposure           `json:"autoExposure,omitempty"`
+	Terrain           *TerrainIR              `json:"terrain,omitempty"`
+	Wind              *WindIR                 `json:"wind,omitempty"`
+	EnvIntensity      float64                 `json:"envIntensity,omitempty"`
+	EnvRotation       float64                 `json:"envRotation,omitempty"`
+	Exposure          float64                 `json:"exposure,omitempty"`
+	ToneMapping       string                  `json:"toneMapping,omitempty"`
+	LightModel        string                  `json:"lightModel,omitempty"`
+	FogColor          string                  `json:"fogColor,omitempty"`
+	FogDensity        float64                 `json:"fogDensity,omitempty"`
+	Crowds            []CrowdIR               `json:"crowds,omitempty"`
+	VisBuffer         *VisBufferConfig        `json:"visBuffer,omitempty"`
+	VSM               *VSMConfig              `json:"vsm,omitempty"`
+	GI                *GIConfig               `json:"gi,omitempty"`
+	PathTracer        *PathTracerConfig       `json:"pathTracer,omitempty"`
+	TAAU              *TAAUConfig             `json:"taau,omitempty"`
+	HairSSS           *HairSSSConfig          `json:"hairSSS,omitempty"`
+	GPUBVH            *GPUBVHConfig           `json:"gpuBVH,omitempty"`
+	ElioVFX           *ElioVFXConfig          `json:"elioVFX,omitempty"`
+	ElioSynth         *ElioSynthConfig        `json:"elioSynth,omitempty"`
+	FloatingOrigin    *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
+	WorldStream       *WorldStreamConfig      `json:"worldStream,omitempty"`
+	PipelineIDBCache  *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	AreaLights        []AreaLight             `json:"areaLights,omitempty"`
+	Transition        TransitionIR            `json:"transition,omitzero"`
+	InState           map[string]any          `json:"inState,omitempty"`
+	OutState          map[string]any          `json:"outState,omitempty"`
+	Live              []string                `json:"live,omitempty"`
 }
 
 // SceneIR lowers typed scene props into a typed intermediate representation.
 func (p Props) SceneIR() SceneIR {
 	ir := p.Graph.SceneIR()
 	ir.Environment = p.Environment.sceneIR()
+	applyPropsMoonshotConfigs(&ir.Environment, p)
 	ir.PostEffects = p.PostFX.sceneIR()
 	if synthesized := migrateEnvironmentTonemap(p.Environment, ir.PostEffects); synthesized != nil {
 		// Prepend so user-declared effects still run after the synthesized
@@ -2143,6 +2159,42 @@ func legacyObjects(items []ObjectIR) []map[string]any {
 	return out
 }
 
+func legacyMeshVertices(v *MeshVertices) map[string]any {
+	if v == nil || len(v.Positions) == 0 {
+		return nil
+	}
+	vert := map[string]any{
+		"positions": append([]float64(nil), v.Positions...),
+		"count":     v.Count,
+	}
+	if len(v.Normals) > 0 {
+		vert["normals"] = append([]float64(nil), v.Normals...)
+	}
+	if len(v.UVs) > 0 {
+		vert["uvs"] = append([]float64(nil), v.UVs...)
+	}
+	if len(v.Tangents) > 0 {
+		vert["tangents"] = append([]float64(nil), v.Tangents...)
+	}
+	// Indexed BufferGeometry keeps UNIQUE vertices in the streams above, so
+	// the index list must travel with them. Dropping it made the browser
+	// draw only the first count/3 triangles of the unique-vertex stream
+	// (a two-triangle quad lost one triangle).
+	if len(v.Indices) > 0 {
+		vert["indices"] = append([]uint32(nil), v.Indices...)
+	}
+	if v.Immutable {
+		vert["immutable"] = true
+	}
+	if v.Revision != nil {
+		vert["revision"] = *v.Revision
+	}
+	if v.Dynamic {
+		vert["dynamic"] = true
+	}
+	return vert
+}
+
 func (item ObjectIR) legacyProps() map[string]any {
 	record := map[string]any{
 		"id":   item.ID,
@@ -2163,27 +2215,7 @@ func (item ObjectIR) legacyProps() map[string]any {
 	if segments := legacyLineSegments(item.LineSegments); len(segments) > 0 {
 		record["lineSegments"] = segments
 	}
-	if v := item.Vertices; v != nil && len(v.Positions) > 0 {
-		vert := map[string]any{
-			"positions": append([]float64(nil), v.Positions...),
-			"count":     v.Count,
-		}
-		if len(v.Normals) > 0 {
-			vert["normals"] = append([]float64(nil), v.Normals...)
-		}
-		if len(v.UVs) > 0 {
-			vert["uvs"] = append([]float64(nil), v.UVs...)
-		}
-		if len(v.Tangents) > 0 {
-			vert["tangents"] = append([]float64(nil), v.Tangents...)
-		}
-		// Indexed BufferGeometry keeps UNIQUE vertices in the streams above, so
-		// the index list must travel with them. Dropping it made the browser
-		// draw only the first count/3 triangles of the unique-vertex stream
-		// (a two-triangle quad lost one triangle).
-		if len(v.Indices) > 0 {
-			vert["indices"] = append([]uint32(nil), v.Indices...)
-		}
+	if vert := legacyMeshVertices(item.Vertices); vert != nil {
 		record["vertices"] = vert
 	}
 	setNumeric(record, "lineWidth", item.LineWidth)
@@ -2639,6 +2671,9 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setInt(record, "segments", item.Segments)
 	setInt(record, "radialSegments", item.RadialSegments)
 	setInt(record, "tubularSegments", item.TubularSegments)
+	if vert := legacyMeshVertices(item.Vertices); vert != nil {
+		record["vertices"] = vert
+	}
 	setString(record, "materialKind", item.MaterialKind)
 	setString(record, "color", item.Color)
 	setString(record, "texture", item.Texture)
@@ -3505,7 +3540,7 @@ func (item EnvironmentIR) IsZero() bool {
 		item.IBL.IsZero() &&
 		len(item.Probes) == 0 &&
 		!item.ClusteredLighting &&
-		item.Sky == nil && item.Haze == nil && item.AutoExposure == nil &&
+		item.Sky == nil && item.Haze == nil && item.VolumetricFog == nil && item.AutoExposure == nil &&
 		item.Ocean == nil &&
 		item.Terrain == nil &&
 		item.Wind == nil &&
@@ -3517,6 +3552,19 @@ func (item EnvironmentIR) IsZero() bool {
 		item.FogColor == "" &&
 		item.FogDensity == 0 &&
 		len(item.Crowds) == 0 &&
+		item.VisBuffer == nil &&
+		item.VSM == nil &&
+		item.GI == nil &&
+		item.PathTracer == nil &&
+		item.TAAU == nil &&
+		item.HairSSS == nil &&
+		item.GPUBVH == nil &&
+		item.ElioVFX == nil &&
+		item.ElioSynth == nil &&
+		item.FloatingOrigin == nil &&
+		item.WorldStream == nil &&
+		item.PipelineIDBCache == nil &&
+		len(item.AreaLights) == 0 &&
 		item.Transition.IsZero() &&
 		len(item.InState) == 0 &&
 		len(item.OutState) == 0 &&
@@ -3550,6 +3598,9 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 	if item.Haze != nil {
 		record["haze"] = item.Haze
 	}
+	if item.VolumetricFog != nil {
+		record["volumetricFog"] = item.VolumetricFog
+	}
 	if item.AutoExposure != nil {
 		record["autoExposure"] = item.AutoExposure
 	}
@@ -3572,6 +3623,45 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 	if len(item.Crowds) > 0 {
 		record["crowds"] = item.Crowds
 	}
+	if item.VisBuffer != nil {
+		record["visBuffer"] = item.VisBuffer
+	}
+	if item.VSM != nil {
+		record["vsm"] = item.VSM
+	}
+	if item.GI != nil {
+		record["gi"] = item.GI
+	}
+	if item.PathTracer != nil {
+		record["pathTracer"] = item.PathTracer
+	}
+	if item.TAAU != nil {
+		record["taau"] = item.TAAU
+	}
+	if item.HairSSS != nil {
+		record["hairSSS"] = item.HairSSS
+	}
+	if item.GPUBVH != nil {
+		record["gpuBVH"] = item.GPUBVH
+	}
+	if item.ElioVFX != nil {
+		record["elioVFX"] = item.ElioVFX
+	}
+	if item.ElioSynth != nil {
+		record["elioSynth"] = item.ElioSynth
+	}
+	if item.FloatingOrigin != nil {
+		record["floatingOrigin"] = item.FloatingOrigin
+	}
+	if item.WorldStream != nil {
+		record["worldStream"] = item.WorldStream
+	}
+	if item.PipelineIDBCache != nil {
+		record["pipelineIDBCache"] = item.PipelineIDBCache
+	}
+	if len(item.AreaLights) > 0 {
+		record["areaLights"] = item.AreaLights
+	}
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	return record
 }
@@ -3591,6 +3681,7 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		Sky:               normalizeSky(environment.Sky),
 		Ocean:             shorelineOcean(normalizeOcean(environment.Ocean), environment.Terrain),
 		Haze:              normalizeHaze(environment.Haze),
+		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog),
 		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
 		Terrain:           environment.Terrain.SceneIR(),
 		Wind:              environment.Wind.SceneIR(),
@@ -3602,6 +3693,19 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		FogColor:          strings.TrimSpace(environment.FogColor),
 		FogDensity:        environment.FogDensity,
 		Crowds:            normalizeCrowds(environment.Crowds),
+		VisBuffer:         cloneEnabledConfig(environment.VisBuffer, (*VisBufferConfig).IsEnabled),
+		VSM:               cloneEnabledConfig(environment.VSM, (*VSMConfig).IsEnabled),
+		GI:                cloneEnabledConfig(environment.GI, (*GIConfig).IsEnabled),
+		PathTracer:        cloneEnabledConfig(environment.PathTracer, (*PathTracerConfig).IsEnabled),
+		TAAU:              cloneEnabledConfig(environment.TAAU, (*TAAUConfig).IsEnabled),
+		HairSSS:           cloneEnabledConfig(environment.HairSSS, (*HairSSSConfig).IsEnabled),
+		GPUBVH:            cloneEnabledConfig(environment.GPUBVH, (*GPUBVHConfig).IsEnabled),
+		ElioVFX:           cloneEnabledConfig(environment.ElioVFX, (*ElioVFXConfig).IsEnabled),
+		ElioSynth:         cloneEnabledConfig(environment.ElioSynth, (*ElioSynthConfig).IsEnabled),
+		FloatingOrigin:    normalizeFloatingOriginConfig(environment.FloatingOrigin),
+		WorldStream:       normalizeWorldStreamConfig(environment.WorldStream),
+		PipelineIDBCache:  cloneEnabledConfig(environment.PipelineIDBCache, (*PipelineIDBCacheConfig).IsEnabled),
+		AreaLights:        normalizeAreaLights(environment.AreaLights),
 		Transition:        lowerTransition(environment.Transition),
 		InState:           environment.InState.legacyProps(),
 		OutState:          environment.OutState.legacyProps(),

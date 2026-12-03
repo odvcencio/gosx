@@ -111,28 +111,29 @@ type IRCamera struct {
 
 // IREnvironment describes scene-wide lighting, atmosphere, and exposure.
 type IREnvironment struct {
-	AmbientColor      string             `json:"ambientColor,omitempty"`
-	AmbientIntensity  float64            `json:"ambientIntensity,omitempty"`
-	SkyColor          string             `json:"skyColor,omitempty"`
-	SkyIntensity      float64            `json:"skyIntensity,omitempty"`
-	GroundColor       string             `json:"groundColor,omitempty"`
-	GroundIntensity   float64            `json:"groundIntensity,omitempty"`
-	EnvMap            string             `json:"envMap,omitempty"`
-	IBL               EnvironmentIBL     `json:"ibl,omitzero"`
-	Probes            []EnvironmentProbe `json:"probes,omitempty"`
-	ClusteredLighting bool               `json:"clusteredLighting,omitempty"`
-	Sky               *Sky               `json:"sky,omitempty"`
-	Ocean             *Ocean             `json:"ocean,omitempty"`
-	Haze              *Haze              `json:"haze,omitempty"`
-	AutoExposure      *AutoExposure      `json:"autoExposure,omitempty"`
-	EnvIntensity      float64            `json:"envIntensity,omitempty"`
-	EnvRotation       float64            `json:"envRotation,omitempty"`
-	Background        string             `json:"background,omitempty"`
-	Exposure          float64            `json:"exposure,omitempty"`
-	ToneMapping       string             `json:"toneMapping,omitempty"`
-	LightModel        string             `json:"lightModel,omitempty"`
-	FogColor          string             `json:"fogColor,omitempty"`
-	FogDensity        float64            `json:"fogDensity,omitempty"`
+	AmbientColor      string               `json:"ambientColor,omitempty"`
+	AmbientIntensity  float64              `json:"ambientIntensity,omitempty"`
+	SkyColor          string               `json:"skyColor,omitempty"`
+	SkyIntensity      float64              `json:"skyIntensity,omitempty"`
+	GroundColor       string               `json:"groundColor,omitempty"`
+	GroundIntensity   float64              `json:"groundIntensity,omitempty"`
+	EnvMap            string               `json:"envMap,omitempty"`
+	IBL               EnvironmentIBL       `json:"ibl,omitzero"`
+	Probes            []EnvironmentProbe   `json:"probes,omitempty"`
+	ClusteredLighting bool                 `json:"clusteredLighting,omitempty"`
+	Sky               *Sky                 `json:"sky,omitempty"`
+	Ocean             *Ocean               `json:"ocean,omitempty"`
+	Haze              *Haze                `json:"haze,omitempty"`
+	VolumetricFog     *VolumetricFogConfig `json:"volumetricFog,omitempty"`
+	AutoExposure      *AutoExposure        `json:"autoExposure,omitempty"`
+	EnvIntensity      float64              `json:"envIntensity,omitempty"`
+	EnvRotation       float64              `json:"envRotation,omitempty"`
+	Background        string               `json:"background,omitempty"`
+	Exposure          float64              `json:"exposure,omitempty"`
+	ToneMapping       string               `json:"toneMapping,omitempty"`
+	LightModel        string               `json:"lightModel,omitempty"`
+	FogColor          string               `json:"fogColor,omitempty"`
+	FogDensity        float64              `json:"fogDensity,omitempty"`
 }
 
 // IRMaterial is a reusable material profile referenced by node materialIndex.
@@ -1090,6 +1091,7 @@ func environmentToIR(background string, environment EnvironmentIR) IREnvironment
 		Sky:               normalizeSky(environment.Sky),
 		Ocean:             normalizeOcean(environment.Ocean),
 		Haze:              normalizeHaze(environment.Haze),
+		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog),
 		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
 		EnvIntensity:      environment.EnvIntensity,
 		EnvRotation:       environment.EnvRotation,
