@@ -53,8 +53,8 @@ func TestRunInitCreatesScene3DTemplate(t *testing.T) {
 	}
 
 	mainGo := readFile(t, filepath.Join(dir, "main.go"))
-	if !strings.Contains(mainGo, `server.DevtoolsLanternScriptTag()`) {
-		t.Fatalf("expected main.go to wire Lantern dev inspector script tag")
+	if !strings.Contains(mainGo, `server.DevtoolsInspectorScriptTag()`) {
+		t.Fatalf("expected main.go to wire Inspector dev inspector script tag")
 	}
 
 	serverGo := readFile(t, filepath.Join(dir, "app", "page.server.go"))

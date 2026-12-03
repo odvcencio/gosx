@@ -43,8 +43,8 @@ func TestCounterAndConfiguratorCompileViaAOTWithoutWASMVM(t *testing.T) {
 		},
 		{
 			name:      "SlotControl",
-			relPath:   filepath.Join("examples", "gosx-docs", "app", "demos", "moonshot", "configurator", "page.gsx"),
-			pkgPath:   "m31labs.dev/gosx/examples/gosx-docs/app/demos/moonshot/configurator",
+			relPath:   filepath.Join("examples", "gosx-docs", "app", "demos", "showcase", "configurator", "page.gsx"),
+			pkgPath:   "m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase/configurator",
 			component: "SlotControl",
 			propsJSON: `{"InitialSlot":1}`,
 		},

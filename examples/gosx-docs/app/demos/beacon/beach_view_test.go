@@ -22,7 +22,7 @@ func TestBlackglassLightingUpdatesPreserveVesselAndCollectedModels(t *testing.T)
 				case scene.CommandSetEnvironment, scene.CommandSetPostEffects:
 				case scene.CommandRemoveObject, scene.CommandCreateObject:
 					switch command.ObjectID {
-					case "sun", "beacon-lantern", "beacon-beam", "beacon-beam-halo", "sun-grotto-patch":
+					case "sun", "beacon-inspector", "beacon-beam", "beacon-beam-halo", "sun-grotto-patch":
 					default:
 						t.Errorf("%s to %s replaces persistent node %q", from, to, command.ObjectID)
 					}

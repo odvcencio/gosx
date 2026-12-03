@@ -30,8 +30,8 @@ import (
 const defaultDevListenAddr = ":3000"
 
 type DevOptions struct {
-	SceneInspector bool
-	DisableLantern bool
+	SceneInspector   bool
+	DisableInspector bool
 }
 
 // RunDev stages local runtime assets, runs the target app on an internal port,
@@ -93,8 +93,8 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 	}
 	internalBaseURL := fmt.Sprintf("http://127.0.0.1:%s", internalPort)
 
-	lanternDisabled := devLanternDisabled(options)
-	runner := &devRunner{dir: absDir, lantern: !lanternDisabled}
+	inspectorDisabled := devInspectorDisabled(options)
+	runner := &devRunner{dir: absDir, inspector: !inspectorDisabled}
 	var startupErr error
 	if err := runner.start(internalPort); err != nil {
 		startupErr = err
@@ -114,14 +114,14 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 	buildDir := filepath.Join(absDir, "build")
 	var devServer *dev.Server
 	devServer = &dev.Server{
-		Dir:            absDir,
-		BuildDir:       buildDir,
-		WatchDirs:      discovery.WatchDirs,
-		WatchFiles:     discovery.WatchFiles,
-		WatchGoFiles:   discovery.WatchGoFiles,
-		ProxyTarget:    internalBaseURL,
-		SceneInspector: options.SceneInspector,
-		DisableLantern: lanternDisabled,
+		Dir:              absDir,
+		BuildDir:         buildDir,
+		WatchDirs:        discovery.WatchDirs,
+		WatchFiles:       discovery.WatchFiles,
+		WatchGoFiles:     discovery.WatchGoFiles,
+		ProxyTarget:      internalBaseURL,
+		SceneInspector:   options.SceneInspector,
+		DisableInspector: inspectorDisabled,
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, "gosx dev: "+format+"\n", args...)
 		},
@@ -324,14 +324,14 @@ func prepareDevAssetsWithPrograms(dir string, islands []*IslandProgramSource) er
 	return writeDevRuntimeManifest(buildDir, runtimeAssets)
 }
 
-func devLanternDisabled(options DevOptions) bool {
-	if options.DisableLantern {
+func devInspectorDisabled(options DevOptions) bool {
+	if options.DisableInspector {
 		return true
 	}
-	if strings.TrimSpace(os.Getenv("GOSX_NO_LANTERN")) == "1" {
+	if strings.TrimSpace(os.Getenv("GOSX_NO_INSPECTOR")) == "1" {
 		return true
 	}
-	if strings.TrimSpace(os.Getenv("GOSX_DEV_LANTERN")) == "0" {
+	if strings.TrimSpace(os.Getenv("GOSX_DEV_INSPECTOR")) == "0" {
 		return true
 	}
 	return false
@@ -584,8 +584,8 @@ func copyFile(dst, src string) error {
 }
 
 type devRunner struct {
-	dir     string
-	lantern bool
+	dir       string
+	inspector bool
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
@@ -632,9 +632,9 @@ func (r *devRunner) start(port string) error {
 
 	stderrTail := &devStderrTail{}
 	goFlags := devGoFlags(r.dir)
-	flags := devAppTagArgs(goFlags, r.lantern)
+	flags := devAppTagArgs(goFlags, r.inspector)
 	var studio devStudioBuild
-	if r.lantern {
+	if r.inspector {
 		var err error
 		studio, err = prepareDevStudioBuild(r.dir, goFlags, flags)
 		if err != nil {

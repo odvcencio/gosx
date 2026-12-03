@@ -388,7 +388,7 @@ function collectStandaloneAndModuleShaders(collected) {
       tryCall(`sceneTerrainFragmentWGSL(${JSON.stringify(frame)})`, "terrain-fragment");
     }
 
-    // Drive window-published Moonshot/feature controllers and exported WGSL strings with mock device
+    // Drive window-published Lazy/feature controllers and exported WGSL strings with mock device
     for (const apiName of [
       "__gosx_scene3d_pathtracer_wgpu_api",
       "__gosx_scene3d_hair_sss_wgpu_api",
@@ -736,7 +736,7 @@ test("Batch 1 WebGPU descriptors keep terrain within 16 textures and forward spe
 test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps MSAA depth for native history", () => {
   const { ctx, windowObj } = collectGovernedWebGPUBackendShaders([]);
   ctx.wgpuRenderNormalRoughnessPass = () => {};
-  ctx.wgpuMoonshotPostFrame = () => null;
+  ctx.wgpuLazyPostFrame = () => null;
   ctx.wgpuDeferredCanvasView = () => ({});
   ctx.endGPUPassTimingFrame = () => {};
   const events = [];
@@ -785,10 +785,10 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
     telemetryState: { frameStats: {} }, uniformState: {},
   };
   const environment = { areaLights: [{}], toneMapping: "reinhard", exposure: 1.5 };
-  const effects = ctx.wgpuMoonshotOutputEffects([{ kind: "wboit" }], environment);
+  const effects = ctx.wgpuLazyOutputEffects([{ kind: "wboit" }], environment);
   assert.equal(effects[1].mode, "reinhard");
   assert.equal(effects[1].exposure, 1.5);
-  assert.equal(ctx.wgpuMoonshotOutputEffects(effects, environment), effects);
+  assert.equal(ctx.wgpuLazyOutputEffects(effects, environment), effects);
   const frame = {
     bundle: { environment }, postEffects: effects, postTarget: { colorView: opaque },
     depthView: rawDepth, samples: 4, scaledW: 320, scaledH: 180, width: 640, height: 360,

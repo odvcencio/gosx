@@ -236,7 +236,7 @@ func main() {
 		})
 		doc := ctx.Document(appName, body)
 		if developmentMode() {
-			doc.Head = gosx.Fragment(doc.Head, gosx.RawHTML(server.DevtoolsLanternScriptTag()))
+			doc.Head = gosx.Fragment(doc.Head, gosx.RawHTML(server.DevtoolsInspectorScriptTag()))
 		}
 		return server.HTMLDocument(doc)
 	})
@@ -360,7 +360,7 @@ func init() {
 			}
 			return server.Metadata{
 				Title:       server.Title{Default: title},
-				Description: "GoSX Scene3D starter with WebGPU/WebGL2 PBR lighting, Selena shader hot-swap, and Lantern 3D inspector.",
+				Description: "GoSX Scene3D starter with WebGPU/WebGL2 PBR lighting, Selena shader hot-swap, and Inspector 3D inspector.",
 			}, nil
 		},
 	}); err != nil {
@@ -479,7 +479,7 @@ func Page() Node {
 			</div>
 			<div class="scene-meta">
 				<span>Renderer: <output data-gosx-scene3d-status="renderer">starting…</output></span>
-				<span>Press <strong>Shift+D</strong> for Lantern 3D Inspector</span>
+				<span>Press <strong>Shift+D</strong> for Inspector 3D Inspector</span>
 			</div>
 		</header>
 		<section class="scene-stage" aria-label="Interactive Scene3D viewport">

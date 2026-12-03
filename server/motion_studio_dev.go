@@ -1,4 +1,4 @@
-//go:build gosx_lantern
+//go:build gosx_devinspector
 
 package server
 

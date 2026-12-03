@@ -17,7 +17,10 @@
   const gosxRuntime = gosxNamespace.runtime;
   // Managed pages load host-compat first. A standalone script must be safe
   // to evaluate before that provider is available.
-  if (!gosxHostCompatibility) return;
+  if (!gosxHostCompatibility) {
+    console.warn("[gosx] bootstrap.js ran before host-compat.js; the runtime did not start. Load host-compat.js first.");
+    return;
+  }
 
   const GOSX_VERSION = "0.11.0";
 

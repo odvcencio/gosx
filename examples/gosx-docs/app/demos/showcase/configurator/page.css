@@ -1,0 +1,190 @@
+.showcase-subpage {
+  display: grid;
+  gap: var(--space-lg);
+  width: min(100%, 88rem);
+  margin-inline: auto;
+  padding: var(--space-xl) var(--space-lg) var(--space-3xl);
+  color: var(--color-text);
+}
+
+.showcase-subpage__header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-md);
+}
+
+.showcase-subpage__eyebrow {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: var(--type-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.showcase-subpage__header h1 {
+  margin: 0 0 var(--space-xs);
+  font-family: var(--font-display);
+  font-size: var(--type-2xl);
+}
+
+.showcase-subpage__subtitle {
+  margin: 0;
+  max-width: 48rem;
+  color: var(--color-text-secondary);
+  font-size: var(--type-sm);
+  line-height: 1.55;
+}
+
+.showcase-subpage__back {
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: var(--type-xs);
+  text-decoration: none;
+}
+
+.showcase-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.showcase-subnav__link {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--type-xs);
+  text-decoration: none;
+}
+
+.showcase-subnav__link[aria-current="page"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-wash);
+  color: var(--color-text);
+}
+
+.showcase-subpage__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(19rem, 1fr);
+  gap: var(--space-lg);
+  align-items: start;
+}
+
+.showcase-subpage__canvas {
+  position: relative;
+  min-height: 32rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+.showcase-subpage__canvas > div {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.showcase-subpage__panel {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.showcase-subpage__panel h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--type-lg);
+}
+
+.showcase-subpage__metrics {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+.showcase-subpage__metrics > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-bottom: var(--space-2xs);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--type-xs);
+}
+
+.showcase-subpage__metrics dt {
+  color: var(--color-text-muted);
+}
+
+.showcase-subpage__metrics dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  text-align: right;
+  word-break: break-all;
+}
+
+.showcase-aot-island {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-wash);
+  font-size: var(--type-xs);
+}
+
+.showcase-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.showcase-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-wash);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--type-xs);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.showcase-btn--ghost {
+  border-color: var(--color-border-strong);
+  background: transparent;
+}
+
+@scene3d {
+  Scene3D.showcase-configurator {
+    camera-z: 4.35;
+    environment-ambient-intensity: 0.37;
+    environment-exposure: 1.08;
+    sun-color: #fff5e6;
+    shader-uniform-pulse: 0.5;
+  }
+  Scene3D.showcase-configurator:hover {
+    camera-z: 3.9;
+    shader-uniform-pulse: 0.9;
+  }
+}
+
+@media (max-width: 900px) {
+  .showcase-subpage__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

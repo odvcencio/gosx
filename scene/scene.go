@@ -121,7 +121,7 @@ type Environment struct {
 	// Crowds are stadium, arena and concert audiences. See crowd.go and
 	// docs/scene3d-crowd.md.
 	Crowds []Crowd
-	// Content-gated Moonshot WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
+	// Content-gated Lazy WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
 	VisBuffer        *VisBufferConfig        `json:"visBuffer,omitempty"`
 	VSM              *VSMConfig              `json:"vsm,omitempty"`
 	GI               *GIConfig               `json:"gi,omitempty"`
@@ -361,7 +361,7 @@ type Props struct {
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).
 	GPUDriven *GPUDriven
-	// Content-gated Moonshot WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
+	// Content-gated Lazy WebGPU/world-streaming features (nil/empty/disabled = 0 wire bytes).
 	VisBuffer        *VisBufferConfig        `json:"visBuffer,omitempty"`
 	VSM              *VSMConfig              `json:"vsm,omitempty"`
 	GI               *GIConfig               `json:"gi,omitempty"`

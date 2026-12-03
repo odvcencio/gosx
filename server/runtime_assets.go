@@ -120,8 +120,8 @@ func (a *App) serveRuntimeAsset(w http.ResponseWriter, r *http.Request) {
 		a.serveEmbeddedRuntimeAsset(w, r, asset)
 		return
 	}
-	if name == "devtools-lantern.js" {
-		serveDevtoolsLantern(w, r)
+	if name == "devtools-inspector.js" {
+		serveDevtoolsInspector(w, r)
 		return
 	}
 	if name == "youtube-audio.js" {

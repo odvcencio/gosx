@@ -2,12 +2,76 @@
 
 ## Unreleased
 
-- Add opt-in `scene.TAA.TrackInstances` motion vectors and reactive masks for moving instanced meshes on WebGPU and WebGL2.
+### Breaking
+
+- Replace the former internal names in application code and build configuration:
+  - replace `AllMoonshotFeatureKeys` with `AllLazyFeatureKeys`.
+  - replace `AppendMoonshotChunkDataAttrs` with `AppendLazyChunkDataAttrs`.
+  - replace `DetectMoonshotChunkFlags` with `DetectLazyChunkFlags`.
+  - replace `DetectMoonshotFeatures` with `DetectLazyFeatures`.
+  - replace `DevtoolsLanternPath` with `DevtoolsInspectorPath`.
+  - replace `DevtoolsLanternScriptTag` with `DevtoolsInspectorScriptTag`.
+  - replace `DisableLantern` with `DisableInspector`.
+  - replace `FormatMoonshotChunkDataAttrs` with `FormatLazyChunkDataAttrs`.
+  - replace `HasAnyMoonshotChunkFlag` with `HasAnyLazyChunkFlag`.
+  - replace `LookupMoonshotChunkSpec` with `LookupLazyChunkSpec`.
+  - replace `MoonshotChunkElioSynth` with `LazyChunkElioSynth`.
+  - replace `MoonshotChunkElioVFX` with `LazyChunkElioVFX`.
+  - replace `MoonshotChunkGI` with `LazyChunkGI`.
+  - replace `MoonshotChunkGPUBVH` with `LazyChunkGPUBVH`.
+  - replace `MoonshotChunkHairSSS` with `LazyChunkHairSSS`.
+  - replace `MoonshotChunkPathTracer` with `LazyChunkPathTracer`.
+  - replace `MoonshotChunkPipelineIDBCache` with `LazyChunkPipelineIDBCache`.
+  - replace `MoonshotChunkSpec` with `LazyChunkSpec`.
+  - replace `MoonshotChunkSpecs` with `LazyChunkSpecs`.
+  - replace `MoonshotChunkTAAU` with `LazyChunkTAAU`.
+  - replace `MoonshotChunkVSM` with `LazyChunkVSM`.
+  - replace `MoonshotChunkVisBuffer` with `LazyChunkVisBuffer`.
+  - replace `MoonshotChunkWorldStream` with `LazyChunkWorldStream`.
+  - replace `MoonshotFeatureElioSynth` with `LazyFeatureElioSynth`.
+  - replace `MoonshotFeatureElioVFX` with `LazyFeatureElioVFX`.
+  - replace `MoonshotFeatureFlags` with `LazyFeatureFlags`.
+  - replace `MoonshotFeatureGI` with `LazyFeatureGI`.
+  - replace `MoonshotFeatureGPUBVH` with `LazyFeatureGPUBVH`.
+  - replace `MoonshotFeatureHairSSS` with `LazyFeatureHairSSS`.
+  - replace `MoonshotFeaturePathTracer` with `LazyFeaturePathTracer`.
+  - replace `MoonshotFeaturePipelineIDBCache` with `LazyFeaturePipelineIDBCache`.
+  - replace `MoonshotFeatureTAAU` with `LazyFeatureTAAU`.
+  - replace `MoonshotFeatureVSM` with `LazyFeatureVSM`.
+  - replace `MoonshotFeatureVisBuffer` with `LazyFeatureVisBuffer`.
+  - replace `MoonshotFeatureWorldStream` with `LazyFeatureWorldStream`.
+  - replace `MoonshotFeatures` with `LazyFeatures`.
+  - replace `MoonshotProps` with `LazyFeatureProps`.
+  - replace `ParityProfileMoonshotFull` with `ParityProfileAllLazyFeatures`.
+  - replace `ParseMoonshotFeatures` with `ParseLazyFeatures`.
+  - replace `ResolveMoonshotChunkURLs` with `ResolveLazyChunkURLs`.
+  - replace `ResolveMoonshotChunkURLsWithIntegrity` with `ResolveLazyChunkURLsWithIntegrity`.
+  - replace `ResolveMoonshotChunks` with `ResolveLazyChunks`.
+  - replace `ResolvedMoonshotChunk` with `ResolvedLazyChunk`.
+  - replace `Scene3DMoonshotChunkFlags` with `Scene3DLazyChunkFlags`.
+  - replace `ServeDevtoolsLantern` with `ServeDevtoolsInspector`.
+  - replace `GOSX_NO_LANTERN` with `GOSX_NO_INSPECTOR` to disable the inspector.
+  - replace `GOSX_DEV_LANTERN` with `GOSX_DEV_INSPECTOR` for the dev inspector toggle.
+  - replace `gosx_lantern` with `gosx_devinspector` in build tags.
+  - replace `/gosx/devtools-lantern.js` with `/gosx/devtools-inspector.js` when serving the inspector manually.
+  - replace `/gosx/dev/devtools-lantern-motion.js` with `/gosx/dev/devtools-inspector-motion.js` for motion studio scripts.
+  - replace `data-gosx-dev-lantern` with `data-gosx-dev-inspector` for inspector script markers.
+  - replace `__gosx_lantern` with `__gosx_inspector` for inspector integrations.
+  - replace `moonshot-full` with `all-lazy-features` for the desktop parity profile.
+  - replace `/demos/moonshot` with `/demos/showcase` in links and route integrations.
+  - replace `/demos/moonshot/archipelago` with `/demos/showcase/archipelago` in links and route integrations.
+  - replace `/demos/moonshot/arena` with `/demos/showcase/arena` in links and route integrations.
+  - replace `/demos/moonshot/configurator` with `/demos/showcase/configurator` in links and route integrations.
+  - replace `/demos/moonshot/studio` with `/demos/showcase/studio` in links and route integrations.
+  - replace `m31labs.dev/gosx/examples/gosx-docs/app/demos/moonshot` with `m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase` in imports. The package is now named `showcase`.
+  - replace `docs/moonshot-guide.md` with `docs/lazy-scene3d-features.md` in documentation links.
+
+The renamed developer options are `cmd/gosx.DevOptions.DisableInspector` and `dev.Server.DisableInspector`. These are clean pre-v1 API breaks; update callers before upgrading.
 
 ### Scene3D (WebGPU)
 
 - Native and browser instanced frustum culling now compile the same Elio kernel. The asset generator checks both shader copies and the clustered-light kernel for stale output.
-
+- Add opt-in `scene.TAA.TrackInstances` motion vectors and reactive masks for moving instanced meshes on WebGPU and WebGL2.
 - Optional WebGPU feature chunks load only when a scene asks for them: a ReSTIR path tracer with an SVGF denoiser, radiance-cascade and DDGI global illumination, a visibility buffer, virtual shadow maps, temporal upscaling (TAAU), and hair and subsurface shading. The renderer calls them through one dispatch; a scene that names none of them downloads none of them.
 - `InstancedMesh` accepts custom buffer geometry, and animation graphs can hold 16 layers (was 8).
 - Shadow atlas reuses the first shadow map's texture and sampler, so a lit WebGPU material stays within 16 fragment textures.
@@ -17,7 +81,8 @@
 
 - AOT WebAssembly islands can be emitted and hydrated directly. The default island backend is still `vm`.
 - Server-side rendering can stream: the page shell is flushed before slow content (`server/stream.go`). Builds can also write edge SSR bundles.
-- Lantern Studio writes edits back to source, OpenTelemetry `traceparent` is propagated, and the LSP understands Selena and Elio files.
+- The motion studio previews animation timelines, easings, springs and staggered motion, and writes edits back to source with revision checks and undo/redo. Motion instrumentation and the studio overlay are excluded from production builds unless built with `-tags gosx_devinspector`.
+- OpenTelemetry `traceparent` is propagated, and the LSP understands Selena and Elio files.
 
 ### Engine systems (new, not yet on a default path)
 
@@ -29,6 +94,8 @@ These packages are tested in-repo, but nothing in the default runtime calls them
 - `game/audio`: an AudioWorklet binaural renderer using a spherical-head model with raycast occlusion.
 
 ### Bundles and loading
+
+- If `bootstrap.js` runs before `host-compat.js`, it warns that the runtime did not start and tells you to load `host-compat.js` first. Evaluation remains safe.
 
 - The browser runtime is split further into lazy chunks: six Scene3D chunks (including the WebGPU water renderer), the navigation companions and video load only when a page uses them. Across the docs routes, eager JavaScript budgets fell about 17% and lazy JavaScript budgets rose about 27%; the wire gate records the new limits.
 - Every Scene3D runtime source is now listed in the Scene3D type check (strict mode is still off).

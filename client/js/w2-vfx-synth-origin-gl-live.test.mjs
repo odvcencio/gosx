@@ -416,7 +416,7 @@ test("Live Pipeline IDB Cache: recordPipelines and warmFromCache persist/restore
   vm.runInContext(transpile("client/runtime/scene3d/pipeline-idb-cache.ts"), idbCtx, { filename: "pipeline-idb-cache.ts" });
   const idbApi = idbCtx.window.__gosx_scene3d_pipeline_idb_cache_api;
 
-  const recRes = await idbApi.recordPipelines("moonshot-main", [
+  const recRes = await idbApi.recordPipelines("lazy-main", [
     {
       kind: "render-pipeline",
       label: "pbr-mesh",
@@ -440,7 +440,7 @@ test("Live Pipeline IDB Cache: recordPipelines and warmFromCache persist/restore
   // Fresh cache instance on a fresh WebGPU device restores pipelines from IDB manifest
   const freshCache = idbApi.createCache({ indexedDBFactory: fakeIDB });
   const { device: dev2, state: devState2 } = makeMockWebGPU();
-  const warmRes = await idbApi.warmFromCache(dev2, "moonshot-main", { cache: freshCache });
+  const warmRes = await idbApi.warmFromCache(dev2, "lazy-main", { cache: freshCache });
   assert.equal(warmRes.found, true);
   assert.equal(warmRes.cacheHit, true);
   assert.equal(warmRes.pipelines.length, 2);

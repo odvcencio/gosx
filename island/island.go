@@ -2531,7 +2531,7 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 			}
 		}
 	}
-	r.writeMoonshotChunkURLs(b, r.Scene3DMoonshotChunkFlags())
+	r.writeLazyChunkURLs(b, r.Scene3DLazyChunkFlags())
 }
 
 func (r *Renderer) scene3DNeedsWBOITChunk() bool {
@@ -2543,14 +2543,14 @@ func (r *Renderer) scene3DNeedsWBOITChunk() bool {
 		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
 			continue
 		}
-		var env rawMoonshotChunkEnvelope
+		var env rawLazyChunkEnvelope
 		if json.Unmarshal(entry.Props, &env) != nil {
 			continue
 		}
-		if hasMoonshotPostEffect(env.PostEffects, "wboit") || hasMoonshotPostEffect(env.PostFX, "wboit") {
+		if hasLazyPostEffect(env.PostEffects, "wboit") || hasLazyPostEffect(env.PostFX, "wboit") {
 			return true
 		}
-		if env.Scene != nil && (hasMoonshotPostEffect(env.Scene.PostEffects, "wboit") || hasMoonshotPostEffect(env.Scene.PostFX, "wboit")) {
+		if env.Scene != nil && (hasLazyPostEffect(env.Scene.PostEffects, "wboit") || hasLazyPostEffect(env.Scene.PostFX, "wboit")) {
 			return true
 		}
 	}

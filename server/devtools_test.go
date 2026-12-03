@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-func TestAppServesDevtoolsLantern(t *testing.T) {
+func TestAppServesDevtoolsInspector(t *testing.T) {
 	app := New()
 	handler := app.Build()
 
-	req := httptest.NewRequest(http.MethodGet, DevtoolsLanternPath, nil)
+	req := httptest.NewRequest(http.MethodGet, DevtoolsInspectorPath, nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -22,7 +22,7 @@ func TestAppServesDevtoolsLantern(t *testing.T) {
 	}
 
 	body := w.Body.String()
-	// Lantern is read-only: it reflects the Scene3D debug registry the
+	// Inspector is read-only: it reflects the Scene3D debug registry the
 	// runtime bundle already exposes. Pin the accessors it depends on.
 	for _, want := range []string{
 		"__gosx_scene3d_debug",
@@ -31,19 +31,19 @@ func TestAppServesDevtoolsLantern(t *testing.T) {
 		"__gosxScene3DWebGPUStats",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("lantern asset missing %q", want)
+			t.Errorf("inspector asset missing %q", want)
 		}
 	}
 }
 
-func TestDevtoolsLanternServesWithoutRuntimeRoot(t *testing.T) {
+func TestDevtoolsInspectorServesWithoutRuntimeRoot(t *testing.T) {
 	// The asset is embedded, so it must resolve even when no runtime root
 	// or build manifest exists (bare `go run` development).
 	app := New()
 	app.SetRuntimeRoot("")
 	handler := app.Build()
 
-	req := httptest.NewRequest(http.MethodGet, DevtoolsLanternPath, nil)
+	req := httptest.NewRequest(http.MethodGet, DevtoolsInspectorPath, nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -51,9 +51,9 @@ func TestDevtoolsLanternServesWithoutRuntimeRoot(t *testing.T) {
 	}
 }
 
-func TestDevtoolsLanternScriptTag(t *testing.T) {
-	tag := DevtoolsLanternScriptTag()
-	if !strings.Contains(tag, DevtoolsLanternPath) || !strings.Contains(tag, "defer") {
+func TestDevtoolsInspectorScriptTag(t *testing.T) {
+	tag := DevtoolsInspectorScriptTag()
+	if !strings.Contains(tag, DevtoolsInspectorPath) || !strings.Contains(tag, "defer") {
 		t.Fatalf("unexpected script tag %q", tag)
 	}
 }

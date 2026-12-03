@@ -16,7 +16,7 @@ import (
 	"m31labs.dev/gosx/transpile"
 )
 
-const devLanternTag = "gosx_lantern"
+const devInspectorTag = "gosx_devinspector"
 
 func devGoFlags(dir string) string {
 	if value, ok := os.LookupEnv("GOFLAGS"); ok {
@@ -29,13 +29,13 @@ func devGoFlags(dir string) string {
 }
 
 // GOFLAGS accepts quoted whole arguments. An explicit -tags overrides the
-// environment flag, so pass the union of its tags and Lantern's tag.
-func devAppTagArgs(goFlags string, lantern bool) []string {
+// environment flag, so pass the union of its tags and Inspector's tag.
+func devAppTagArgs(goFlags string, inspector bool) []string {
 	var tags []string
 	seen := map[string]bool{}
 	add := func(input string) {
 		for _, tag := range strings.FieldsFunc(input, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-			if !seen[tag] && (lantern || tag != devLanternTag) {
+			if !seen[tag] && (inspector || tag != devInspectorTag) {
 				seen[tag] = true
 				tags = append(tags, tag)
 			}
@@ -49,10 +49,10 @@ func devAppTagArgs(goFlags string, lantern bool) []string {
 			add(value)
 		}
 	}
-	if lantern {
-		add(devLanternTag)
+	if inspector {
+		add(devInspectorTag)
 	}
-	if override || lantern {
+	if override || inspector {
 		return []string{"-tags=" + strings.Join(tags, ",")}
 	}
 	return nil
