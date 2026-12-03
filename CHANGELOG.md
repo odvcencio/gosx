@@ -50,6 +50,8 @@
   - replace `ResolvedMoonshotChunk` with `ResolvedLazyChunk`.
   - replace `Scene3DMoonshotChunkFlags` with `Scene3DLazyChunkFlags`.
   - replace `ServeDevtoolsLantern` with `ServeDevtoolsInspector`.
+  - replace `GOSX_NO_LANTERN` with `GOSX_NO_INSPECTOR` to disable the inspector.
+  - replace `GOSX_DEV_LANTERN` with `GOSX_DEV_INSPECTOR` for the dev inspector toggle.
   - replace `gosx_lantern` with `gosx_devinspector` in build tags.
   - replace `/gosx/devtools-lantern.js` with `/gosx/devtools-inspector.js` when serving the inspector manually.
   - replace `/gosx/dev/devtools-lantern-motion.js` with `/gosx/dev/devtools-inspector-motion.js` for motion studio scripts.

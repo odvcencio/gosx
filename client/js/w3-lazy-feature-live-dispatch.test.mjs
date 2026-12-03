@@ -34,7 +34,7 @@ function loadDispatcherContext(globals = {}) {
     Object,
   };
   vm.createContext(ctx);
-  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-dispatch.ts"), ctx);
+  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts"), ctx);
   return ctx;
 }
 
@@ -64,7 +64,7 @@ test("default scenes fast-exit wgpuLazyPreFrame and wgpuLazyPostFrame with zero 
   }
   const ctx = { window: win, Array, Boolean, Promise, Object };
   vm.createContext(ctx);
-  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-dispatch.ts"), ctx);
+  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts"), ctx);
 
   const state = { device: { id: "dev" } };
   const encoder = { id: "enc" };

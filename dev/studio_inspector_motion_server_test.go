@@ -40,7 +40,7 @@ func TestInspectorMotionIsolation(t *testing.T) {
 	}
 	rr = httptest.NewRecorder()
 	server.ServeDevtoolsInspector(rr, httptest.NewRequest("GET", server.DevtoolsInspectorPath, nil))
-	if rr.Body.Len() != 76572 || fmt.Sprintf("%x", sha256.Sum256(rr.Body.Bytes())) != "613c2e58301475a817cb3b30ae5b864ef0eeb0b82a958fbd2d87eb9cfac19122" ||
+	if rr.Body.Len() != 76648 || fmt.Sprintf("%x", sha256.Sum256(rr.Body.Bytes())) != "e9bf51262bcf1a7f4d1f046f4cfa2c8ac478a7ebd8e3b42936d374d157b5c112" ||
 		strings.Contains(rr.Body.String(), inspectorMotionPath) || strings.Contains(server.DevtoolsInspectorScriptTag(), "inspector-motion") {
 		t.Fatalf("ordinary Inspector changed: %d bytes, %x", rr.Body.Len(), sha256.Sum256(rr.Body.Bytes()))
 	}
