@@ -246,6 +246,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-soft-particles.ts"),
 			sourceFile("../runtime/scene3d/webgpu-postfx.ts"),
 			sourceFile("../runtime/scene3d/webgpu-crowd.ts"),
+			sourceFile("../runtime/scene3d/instanced-cull-kernel.ts"),
 			sourceFile("../runtime/scene3d/compute.ts"),
 			sourceFile("../runtime/scene3d/indirect-instancing.ts"),
 			sourceFile("bootstrap-src/17-scene-input.ts"),
@@ -1498,6 +1499,9 @@ func run() error {
 		return err
 	}
 	if err := generateCloudLibrary(dir, *check); err != nil {
+		return err
+	}
+	if err := generateElioKernels(dir, *check); err != nil {
 		return err
 	}
 

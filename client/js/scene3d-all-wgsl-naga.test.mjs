@@ -270,6 +270,9 @@ function collectStandaloneAndModuleShaders(collected) {
     if (file === "ocean-fft.ts") {
       try { vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, "ocean-fft-kernels.ts"), "utf8"), "ocean-fft-kernels.ts"), ctx); } catch (_) {}
     }
+    if (file === "compute.ts") {
+      vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, "instanced-cull-kernel.ts"), "utf8"), "instanced-cull-kernel.ts"), ctx);
+    }
     if (file === "clustered-lights-elio.ts") {
       try { vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, "clustered-lights-kernel.ts"), "utf8"), "clustered-lights-kernel.ts"), ctx); } catch (_) {}
     }
@@ -620,6 +623,15 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
   const scannedFiles = collectStandaloneAndModuleShaders(collected);
   const backend = collectGovernedWebGPUBackendShaders(collected);
   collectBatch1ShaderVariants(collected, backend);
+  // Validate every native artifact too, including kernels not collected by a
+  // browser shader builder. These are the same bytes embedded by Go.
+  const nativeDir = path.resolve(clientJSDir, "../../render/bundle");
+  const nativeKernels = fs.readdirSync(nativeDir).filter(file => file.endsWith(".wgsl"));
+  assert.ok(nativeKernels.includes("instanced-cull.wgsl"));
+  assert.ok(nativeKernels.includes("cluster-grid.wgsl"));
+  for (const file of nativeKernels) {
+    collected.push({ origin: "render/bundle", label: file, code: fs.readFileSync(path.join(nativeDir, file), "utf8") });
+  }
 
   assert.ok(scannedFiles.length >= 15, `expected at least 15 WGSL source files, got ${scannedFiles.length}`);
   assert.ok(collected.length >= 30, `expected at least 30 WGSL shaders collected, got ${collected.length}`);

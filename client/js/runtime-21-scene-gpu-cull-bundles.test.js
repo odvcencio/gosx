@@ -655,27 +655,13 @@ test("gpu-cull T2b: absent cullKernelWGSL → built-in kernel system", async () 
   assert.equal(authored.usesBuiltinKernel, false, "an authored kernel must win");
 });
 
-// The defect this pins: a constant radius drops an instance that its transform
-// scales up, so the instance vanishes while it is plainly on screen. The built-in
-// kernel must scale the radius per thread, exactly as cullWGSL does in
-// render/bundle/cull.go. Removing any column term fails this.
-test("gpu-cull T2b2: the built-in kernel scales the radius per instance", async () => {
+// Kernel semantics run in the Elio interpreter tests and on the GPU. Here,
+// verify that the shipped browser cull system uses the native artifact exactly.
+test("gpu-cull T2b2: the built-in kernel is the shared generated WGSL", async () => {
   const { device } = makeFakeGPUDevice();
   const harness = await createCullSystemHarness(device);
-  const wgsl = harness.api.SCENE_INSTANCED_CULL_BUILTIN_WGSL;
-  void device;
-  assert.equal(typeof wgsl, "string");
-  // Packing may rename locals; follow the result into the radius and guard.
-  const bound = /let (\w+) = sqrt\(dot\(m\[0\]\.xyz, m\[0\]\.xyz\) \+ dot\(m\[1\]\.xyz, m\[1\]\.xyz\) \+ dot\(m\[2\]\.xyz, m\[2\]\.xyz\)\);/.exec(wgsl);
-  assert.ok(bound, "the kernel must use the shear-safe Frobenius bound");
-  assert.match(wgsl, new RegExp(`if \\(${bound[1]} > 0\\.0\\) \\{ radius = radius \\* ${bound[1]}; \\}`),
-    "the radius must be scaled, and a degenerate transform must keep the base radius");
-  assert.match(wgsl, /if \(d < -radius\) \{ return; \}/,
-    "the plane test must use the scaled radius");
-  const invocation = /let (\w+) = gid\.x;/.exec(wgsl);
-  assert.ok(invocation, "the guard must use this invocation's index");
-  assert.match(wgsl, new RegExp(`if \\(${invocation[1]} >= min\\(cull\\.instanceCount, arrayLength\\(&src\\)\\)\\) \\{ return; \\}`),
-    "the thread guard must bound on the live instance count, not on the capacity");
+  assert.equal(harness.api.SCENE_INSTANCED_CULL_BUILTIN_WGSL,
+    fs.readFileSync(path.join(__dirname, "../../render/bundle/instanced-cull.wgsl"), "utf8"));
 });
 
 test("gpu-cull T2b2b: the uniform carries the live instance count", async () => {
