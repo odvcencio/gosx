@@ -11,7 +11,7 @@
         "limits": {
           "cssWireBytes": 256,
           "frameworkJsWireBytes": 276958,
-          "htmlWireBytes": 15211,
+          "htmlWireBytes": 15141,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
           "jsWireBytes": 276955,
@@ -162,7 +162,7 @@
         "limits": {
           "cssWireBytes": 256,
           "frameworkJsWireBytes": 68890,
-          "htmlWireBytes": 14121,
+          "htmlWireBytes": 14055,
           "imageWireBytes": 48647,
           "inlineScriptBytes": 256,
           "jsWireBytes": 68887,
@@ -252,13 +252,13 @@
         "limits": {
           "cssWireBytes": 1367,
           "frameworkJsWireBytes": 25882,
-          "htmlWireBytes": 1750,
+          "htmlWireBytes": 1733,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
           "jsWireBytes": 25879,
           "lazyJsWireBytes": 9276,
           "requests": 4,
-          "totalWireBytes": 28549,
+          "totalWireBytes": 28534,
           "wasmWireBytes": 256
         },
         "require": [
