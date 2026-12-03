@@ -3,7 +3,7 @@ package exprvalue
 
 import (
 	"fmt"
-	"m31labs.dev/gosx/ir/exprsem"
+	"m31labs.dev/gosx/internal/exprsem"
 	"reflect"
 )
 

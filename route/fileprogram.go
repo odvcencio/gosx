@@ -25,7 +25,7 @@ import (
 	"m31labs.dev/gosx/internal/islandartifact"
 	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
-	"m31labs.dev/gosx/ir/exprsem"
+	"m31labs.dev/gosx/internal/exprsem"
 	islandprogram "m31labs.dev/gosx/island/program"
 	gosxscene "m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/scene/capability"

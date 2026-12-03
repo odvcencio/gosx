@@ -4,7 +4,7 @@ import (
 	"reflect"
 
 	"m31labs.dev/gosx/internal/exprvalue"
-	"m31labs.dev/gosx/ir/exprsem"
+	"m31labs.dev/gosx/internal/exprsem"
 )
 
 // expressionScalar is the set of scalar Go types whose arithmetic can be

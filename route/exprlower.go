@@ -4,7 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"m31labs.dev/gosx/internal/exprvalue"
-	"m31labs.dev/gosx/ir/exprsem"
+	"m31labs.dev/gosx/internal/exprsem"
 )
 
 // Ahead-of-time lowering of `.gsx` `{expr}` holes.

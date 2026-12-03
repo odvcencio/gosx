@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"m31labs.dev/gosx/ir/exprsem"
+	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/island/program"
 )
 

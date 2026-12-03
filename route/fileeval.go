@@ -16,7 +16,7 @@ import (
 	"m31labs.dev/gosx/auth"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/internal/exprvalue"
-	"m31labs.dev/gosx/ir/exprsem"
+	"m31labs.dev/gosx/internal/exprsem"
 	islandprogram "m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
