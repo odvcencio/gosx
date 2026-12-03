@@ -50,7 +50,7 @@ func Page(u *User, show bool, dark bool) Node {
 		`func() string { if show { return "online" }; return "offline" }()`,
 		`func() any { if show { return "page" }; return nil }()`,
 		`func() gosx.Node { if show { return gosx.El("strong"`,
-		`func() gosx.Node { if u != nil && u.Active { return gosx.El("div"`,
+		`func() gosx.Node { if gosx.ExprLogical("&&", u != nil, func() bool { return u.Active }) { return gosx.El("div"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing expected Go lowering %q in:\n%s", want, out)
@@ -95,6 +95,11 @@ func makeStubGosxPackage() *types.Package {
 	scope.Insert(types.NewFunc(token.NoPos, pkg, "Expr", types.NewSignatureType(nil, nil, nil,
 		types.NewTuple(types.NewVar(token.NoPos, pkg, "v", anyType)), retNode, false)))
 	scope.Insert(types.NewFunc(token.NoPos, pkg, "Fragment", types.NewSignatureType(nil, nil, nil, varNode, retNode, true)))
+	// This fixture indexes []string with an integer constant. Real generic
+	// helper instantiation is also exercised by the evalparity Go builds.
+	scope.Insert(types.NewFunc(token.NoPos, pkg, "ExprIndex", types.NewSignatureType(nil, nil, nil,
+		types.NewTuple(types.NewVar(token.NoPos, pkg, "values", types.NewSlice(strType)), types.NewVar(token.NoPos, pkg, "index", types.Typ[types.Int])),
+		types.NewTuple(types.NewVar(token.NoPos, pkg, "", strType)), false)))
 	pkg.MarkComplete()
 	return pkg
 }
@@ -140,7 +145,7 @@ func Card(props ThemeProps, flag bool) gosx.Node {
 	}
 	for _, want := range []string{
 		`func() string { if flag { return props.Primary }; return props.Secondary }()`,
-		`func() string { if flag { return items[0] }; return items[1] }()`,
+		`func() string { if flag { return gosx.ExprIndex(items, 0) }; return gosx.ExprIndex(items, 1) }()`,
 		`func() int64 { if flag { return props.Total }; return 0 }()`,
 		`func() string { if flag { return formatLabel(props.Primary, props.Total) }; return "fallback" }()`,
 		`func() int64 { if flag { return 10 }; return props.Total }()`,

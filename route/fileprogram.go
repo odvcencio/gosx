@@ -20,10 +20,12 @@ import (
 	"m31labs.dev/gosx"
 	gosxcss "m31labs.dev/gosx/css"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/internal/islandartifact"
 	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
+	"m31labs.dev/gosx/ir/exprsem"
 	islandprogram "m31labs.dev/gosx/island/program"
 	gosxscene "m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/scene/capability"
@@ -1868,29 +1870,13 @@ func renderFileSpreadAttrs(b *strings.Builder, value any, excludeKey string) {
 	}
 }
 
-// fileScalarText formats a scalar without fmt. It reports false for values that
-// still need the reflect-based fmt path.
-//
-// WHY: fmt.Sprint boxes the value and runs the printer, which cost two
-// allocations per hole. The float64 case matters most — evalFileExpr returns
-// float64 for every arithmetic result, and fmt.Sprint held 11.1% of the
-// remaining allocated objects on a 100-item page. `%v` on a float64 equals
-// strconv.FormatFloat(v, 'g', -1, 64), including +Inf, -Inf and NaN.
+// fileScalarText formats scalar values through the shared expression kernel.
 func fileScalarText(value any) (string, bool) {
-	switch v := value.(type) {
-	case string:
-		return v, true
-	case int:
-		return strconv.Itoa(v), true
-	case int64:
-		return strconv.FormatInt(v, 10), true
-	case float64:
-		return strconv.FormatFloat(v, 'g', -1, 64), true
-	case bool:
-		return strconv.FormatBool(v), true
-	default:
-		return "", false
+	scalar := exprvalue.Scalar(value)
+	if scalar.Kind <= exprsem.String {
+		return exprsem.Format(scalar), true
 	}
+	return "", false
 }
 
 func renderFileEvaluatedExpr(value any) string {
@@ -1918,7 +1904,7 @@ func renderFileEvaluatedExpr(value any) string {
 	if text, ok := fileScalarText(value); ok {
 		return html.EscapeString(text)
 	}
-	return html.EscapeString(fmt.Sprint(value))
+	return html.EscapeString(exprvalue.Format(value))
 }
 
 func plainTextFileEvaluatedExpr(value any) string {
@@ -1943,7 +1929,7 @@ func plainTextFileEvaluatedExpr(value any) string {
 	case fmt.Stringer:
 		return v.String()
 	default:
-		return fmt.Sprint(v)
+		return exprvalue.Format(v)
 	}
 }
 
@@ -1970,7 +1956,7 @@ func renderFileEvaluatedAttr(b *strings.Builder, name string, value any) {
 			writeFileAttrPair(b, safeName, html.EscapeString(htmlattr.FilterURL(name, text)))
 			return
 		}
-		writeFileAttrPair(b, safeName, html.EscapeString(htmlattr.FilterURL(name, fmt.Sprint(v))))
+		writeFileAttrPair(b, safeName, html.EscapeString(htmlattr.FilterURL(name, exprvalue.Format(v))))
 	}
 }
 
@@ -2015,7 +2001,7 @@ func stringValue(value any) string {
 	case fmt.Stringer:
 		return v.String()
 	default:
-		return fmt.Sprint(v)
+		return exprvalue.Format(v)
 	}
 }
 

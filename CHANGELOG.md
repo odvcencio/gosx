@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Behaviour changes
+
+- Expression arithmetic, scalar comparison, numeric string equality, truthiness and scalar text formatting now share `ir/exprsem` across route rendering, generated Go and the browser VM. The VM now accepts complete numeric strings in equality comparisons, preserving integer identifiers above 2^53 and rounding fractional strings at the compared float's precision. Invalid or unbounded numeric strings never equal a number.
+- Out-of-range slice reads in file routes and generated Go now return the element's zero value: an integer slice renders `0` where a file route previously rendered empty text and generated Go panicked. The VM keeps its zero fallback. Runtime division by zero in generated Go now also returns zero, matching route and the VM.
+- Scalar nil expression text in generated Go is empty. Named string values use the same truthiness rules as ordinary strings: `""`, `"0"` and `"false"` are false.
+
 - Add opt-in `scene.TAA.TrackInstances` motion vectors and reactive masks for moving instanced meshes on WebGPU and WebGL2.
 
 ### Scene3D (WebGPU)

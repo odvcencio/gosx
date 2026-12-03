@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/htmlattr"
 )
 
@@ -93,7 +94,7 @@ func Expr(v any) Node {
 	case []Node:
 		return Fragment(t...)
 	}
-	return Node{kind: kindExpr, text: fmt.Sprint(v)}
+	return Node{kind: kindExpr, text: exprvalue.Format(v)}
 }
 
 // Fragment creates a fragment node containing children.

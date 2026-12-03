@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
-	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -16,6 +15,8 @@ import (
 	"m31labs.dev/gosx/action"
 	"m31labs.dev/gosx/auth"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/exprvalue"
+	"m31labs.dev/gosx/ir/exprsem"
 	islandprogram "m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
@@ -560,9 +561,12 @@ func mapIndexKey(index any, target reflect.Type) (reflect.Value, bool) {
 }
 
 func indexSequentialValue(rv reflect.Value, index any) any {
-	i := int(numericValue(index))
-	if i < 0 || i >= rv.Len() {
-		return nil
+	i, ok := exprsem.Index(exprvalue.Scalar(index), rv.Len())
+	if !ok {
+		if rv.Kind() == reflect.String {
+			return uint8(0)
+		}
+		return reflect.Zero(rv.Type().Elem()).Interface()
 	}
 	value := rv.Index(i)
 	if !value.IsValid() || !value.CanInterface() {
@@ -908,102 +912,12 @@ func lookupTemplatePropValue(props map[string]any, name string) (any, bool) {
 }
 
 func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != "" && v != "0" && v != "false"
-	case gosx.Node:
-		return !v.IsZero()
+	if node, ok := value.(gosx.Node); ok {
+		return !node.IsZero()
 	}
-
-	rv := reflect.ValueOf(value)
-	rv, ok := indirectReflectValue(rv)
-	if !ok {
-		return false
-	}
-	switch rv.Kind() {
-	case reflect.Bool:
-		return rv.Bool()
-	case reflect.String:
-		return rv.Len() > 0
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return rv.Int() != 0
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return rv.Uint() != 0
-	case reflect.Float32, reflect.Float64:
-		return rv.Float() != 0
-	case reflect.Slice, reflect.Array, reflect.Map:
-		return rv.Len() > 0
-	case reflect.Struct:
-		return true
-	default:
-		return !rv.IsZero()
-	}
+	return exprsem.Truth(exprvalue.Scalar(value))
 }
-
-func numericValue(value any) float64 {
-	switch v := value.(type) {
-	case nil:
-		return 0
-	case int:
-		return float64(v)
-	case int8:
-		return float64(v)
-	case int16:
-		return float64(v)
-	case int32:
-		return float64(v)
-	case int64:
-		return float64(v)
-	case uint:
-		return float64(v)
-	case uint8:
-		return float64(v)
-	case uint16:
-		return float64(v)
-	case uint32:
-		return float64(v)
-	case uint64:
-		return float64(v)
-	case uintptr:
-		return float64(v)
-	case float32:
-		return float64(v)
-	case float64:
-		return v
-	case bool:
-		if v {
-			return 1
-		}
-		return 0
-	case string:
-		if n, ok := parseFloatOK(strings.TrimSpace(v)); ok {
-			return n
-		}
-		return 0
-	}
-
-	rv, ok := indirectValueOf(value)
-	if !ok {
-		return 0
-	}
-	switch rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return float64(rv.Int())
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return float64(rv.Uint())
-	case reflect.Float32, reflect.Float64:
-		return rv.Float()
-	case reflect.Bool:
-		if rv.Bool() {
-			return 1
-		}
-	}
-	return 0
-}
+func numericValue(value any) float64 { return exprsem.Number(exprvalue.Scalar(value)) }
 
 func stringifyValue(value any) string {
 	if isNilFileValue(value) {
@@ -1017,7 +931,7 @@ func stringifyValue(value any) string {
 	case gosx.Node:
 		return gosx.RenderHTML(v)
 	default:
-		return fmt.Sprint(v)
+		return exprvalue.Format(v)
 	}
 }
 
@@ -1046,176 +960,10 @@ func isStringLike(value any) bool {
 	return ok && rv.Kind() == reflect.String
 }
 
-func equalValues(left, right any) bool {
-	if left == nil && right == nil {
-		return true
-	}
-	// Treat nil as "" when compared with a string — an unbound template
-	// variable like flash.contact should equal "" rather than being a
-	// distinct nil that differs from every string.
-	if left == nil && isStringLike(right) {
-		return stringifyValue(right) == ""
-	}
-	if right == nil && isStringLike(left) {
-		return stringifyValue(left) == ""
-	}
-	if left == nil || right == nil {
-		return isNilFileValue(left) && isNilFileValue(right)
-	}
-	if isNumeric(left) || isNumeric(right) {
-		if lnegative, lmagnitude, lok := equalityInteger(left); lok {
-			if rnegative, rmagnitude, rok := equalityInteger(right); rok {
-				return lnegative == rnegative && lmagnitude == rmagnitude
-			}
-		}
-		if equal, handled := equalityFloatString(left, right); handled {
-			return equal
-		}
-		if equal, handled := equalityFloatString(right, left); handled {
-			return equal
-		}
-		// Reject failed string conversions and preserve mixed numeric precision.
-		ln, lok := equalityNumber(left)
-		rn, rok := equalityNumber(right)
-		return lok && rok && ln.Cmp(rn) == 0
-	}
-	return reflect.DeepEqual(left, right)
-}
-
-// Float/string comparisons use the float's precision, so fractional request
-// values compare like a complete conversion to the corresponding Go float.
-// Integer/string comparisons continue through equalityNumber without rounding.
-func equalityFloatString(number, text any) (equal, handled bool) {
-	n, ok := indirectValueOf(number)
-	if !ok || (n.Kind() != reflect.Float32 && n.Kind() != reflect.Float64) {
-		return false, false
-	}
-	s, ok := indirectValueOf(text)
-	if !ok || s.Kind() != reflect.String {
-		return false, false
-	}
-	_, parsed, ok := parseEqualityNumericString(s.String(), n.Type().Bits())
-	return ok && n.Float() == parsed, true
-}
-
-// equalityInteger uses the sign and magnitude so signed and unsigned IDs
-// can compare without overflow, rounding, or allocating a big number.
-func equalityInteger(value any) (negative bool, magnitude uint64, ok bool) {
-	n, ok := integerOperand(value)
-	if !ok {
-		return false, 0, false
-	}
-	if !n.unsigned && int64(n.bits) < 0 {
-		return true, -n.bits, true
-	}
-	return false, n.bits, true
-}
-
-// equalityNumber preserves the exact value rather than rounding identifiers
-// through float64. Numeric strings must parse completely; invalid strings,
-// booleans and non-finite floats never compare equal to a number.
-func equalityNumber(value any) (*big.Rat, bool) {
-	rv, ok := indirectValueOf(value)
-	if !ok {
-		return nil, false
-	}
-	n := new(big.Rat)
-	switch rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return n.SetInt64(rv.Int()), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return n.SetInt(new(big.Int).SetUint64(rv.Uint())), true
-	case reflect.Float32, reflect.Float64:
-		n = n.SetFloat64(rv.Float())
-		return n, n != nil
-	case reflect.String:
-		text, _, ok := parseEqualityNumericString(rv.String(), 64)
-		if !ok {
-			return nil, false
-		}
-		return n.SetString(text)
-	default:
-		return nil, false
-	}
-}
-
-// Bound request-data parsing before either floating-point conversion or
-// rational exponent expansion. Hexadecimal mantissas can contain e/E digits;
-// their exponent marker is p/P rather than the decimal e/E marker.
-func parseEqualityNumericString(value string, bitSize int) (text string, number float64, ok bool) {
-	text = strings.TrimSpace(value)
-	if len(text) == 0 || len(text) > 128 {
-		return "", 0, false
-	}
-	markers := "eE"
-	unsigned := strings.TrimLeft(text, "+-")
-	if strings.HasPrefix(unsigned, "0x") || strings.HasPrefix(unsigned, "0X") {
-		markers = "pP"
-	}
-	if i := strings.IndexAny(text, markers); i >= 0 {
-		exponent, err := strconv.ParseInt(text[i+1:], 10, 32)
-		if err != nil || exponent < -4096 || exponent > 4096 {
-			return "", 0, false
-		}
-	}
-	number, err := strconv.ParseFloat(text, bitSize)
-	if err != nil || math.IsInf(number, 0) || math.IsNaN(number) {
-		return "", 0, false
-	}
-	return text, number, true
-}
-
+func equalValues(left, right any) bool          { return exprvalue.Equal(left, right) }
+func equalityNumber(value any) (*big.Rat, bool) { return exprsem.ExactNumber(exprvalue.Scalar(value)) }
 func compareValues(left, right any) int {
-	ln, lm, lok := equalityInteger(left)
-	rn, rm, rok := equalityInteger(right)
-	if lok && rok {
-		if ln != rn {
-			if ln {
-				return -1
-			}
-			return 1
-		}
-		result := 0
-		if lm < rm {
-			result = -1
-		} else if lm > rm {
-			result = 1
-		}
-		if ln {
-			return -result
-		}
-		return result
-	}
-	if isStringLike(left) || isStringLike(right) {
-		return strings.Compare(stringifyValue(left), stringifyValue(right))
-	}
-	lf := numericValue(left)
-	rf := numericValue(right)
-	switch {
-	case lf < rf:
-		return -1
-	case lf > rf:
-		return 1
-	default:
-		return 0
-	}
-}
-
-func isNumeric(value any) bool {
-	switch value.(type) {
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, uintptr, float32, float64:
-		return true
-	}
-	rv, ok := indirectValueOf(value)
-	if !ok {
-		return false
-	}
-	switch rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr, reflect.Float32, reflect.Float64:
-		return true
-	default:
-		return false
-	}
+	return exprsem.Compare(exprvalue.Scalar(left), exprvalue.Scalar(right))
 }
 
 // flattenQueryValues returns nil for an empty query. A nil map reads like an
