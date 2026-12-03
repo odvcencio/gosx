@@ -14,6 +14,8 @@ Every importable package carries one of three tiers:
 
 Each package matches a row in [`scripts/pkgmap/layers.txt`](../scripts/pkgmap/layers.txt); a row can cover a subtree and the longest match wins. Edit the row, then run `go run ./scripts/pkgmap` to regenerate [`docs/packages.md`](packages.md). Any package without a matching row fails `go test ./scripts/pkgmap`.
 
+> **Scope of `scene`:** `scene` is marked `stable` in [`scripts/pkgmap/layers.txt`](../scripts/pkgmap/layers.txt) for the enforced rows in the [Scene3D v1 contract](scene3d-v1-support.md) (`scene/harness/testdata/v1-corpus.json`). Experimental rendering features outside those rows still require explicit opt-in capabilities.
+
 ## Versioned binary ABI contracts
 
 GoSX uses little-endian, magic-prefixed binary wire formats at hot engine, physics, animation, and signal boundaries so steady-state frame loops avoid JSON marshaling and heap allocations. Unknown versions, trailing bytes, or truncated headers fail closed.
