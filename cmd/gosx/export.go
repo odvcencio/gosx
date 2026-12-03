@@ -257,6 +257,8 @@ func exportRuntimeBuildPath(buildDir, ref string) (string, bool) {
 		return filepath.Join(buildDir, "bootstrap-runtime.js"), true
 	case "/gosx/bootstrap-feature-islands.js":
 		return filepath.Join(buildDir, "bootstrap-feature-islands.js"), true
+	case "/gosx/bootstrap-feature-video.js":
+		return filepath.Join(buildDir, "bootstrap-feature-video.js"), true
 	case "/gosx/bootstrap-feature-engines.js":
 		return filepath.Join(buildDir, "bootstrap-feature-engines.js"), true
 	case "/gosx/bootstrap-feature-hubs.js":

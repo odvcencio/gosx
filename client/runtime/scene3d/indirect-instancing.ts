@@ -332,7 +332,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // an exact string or a RegExp. The bundle build strips the indentation of the
   // renderer's WGSL and renames its locals, so the anchors that start a line or
   // name a local are RegExps that ignore indentation and capture the name.
-  function sceneGPUDrivenReplace(source, anchor, replacement, label) {
+  function sceneGPUDrivenReplace(source: any, anchor: any, replacement: any, label: string) {
     var found = typeof source === "string" && (typeof anchor === "string" ? source.indexOf(anchor) >= 0 : anchor.test(source));
     if (!found) throw new Error("gpu-driven: vertex shader anchor missing: " + label);
     return source.replace(anchor, replacement);
@@ -340,7 +340,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
   // sceneGPUDrivenInstanceInputs matches the renderer's instance-matrix (and,
   // for the color pass, instance-color) vertex inputs, at any indentation.
-  function sceneGPUDrivenInstanceInputs(withColor) {
+  function sceneGPUDrivenInstanceInputs(withColor: any) {
     return new RegExp("[ \\t]*@location\\(4\\) instanceMatrix0: vec4f,\\s*@location\\(5\\) instanceMatrix1: vec4f,\\s*@location\\(6\\) instanceMatrix2: vec4f,\\s*@location\\(7\\) instanceMatrix3: vec4f," +
       (withColor ? "\\s*@location\\(8\\) instanceColor: vec4f," : ""));
   }
@@ -350,31 +350,31 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // per-instance matrix columns remain part of this renderer contract.
   var SCENE_GPU_DRIVEN_MODEL_ANCHOR = /[ \t]*\blet\s+([A-Za-z_][A-Za-z_0-9]*)\s*=\s*mat4x4f\(\s*in\.instanceMatrix0\s*,\s*in\.instanceMatrix1\s*,\s*in\.instanceMatrix2\s*,\s*in\.instanceMatrix3\s*\)\s*;/;
 
-  function sceneGPUDrivenPBRVertexWGSL(base, instanceGroup = 2) {
+  function sceneGPUDrivenPBRVertexWGSL(base: any, instanceGroup = 2) {
     var s = sceneGPUDrivenReplace(base, sceneGPUDrivenInstanceInputs(true), "    @location(4) gdSlot: u32,", "pbr inputs");
     s = sceneGPUDrivenReplace(s, "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
       "@group(0) @binding(0) var<uniform> frame: FrameUniforms;\n" + SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL +
       "\n@group(" + instanceGroup + ") @binding(0) var<storage, read> gdInstances: array<GDInstance>;", "pbr binding");
     s = sceneGPUDrivenReplace(s, SCENE_GPU_DRIVEN_MODEL_ANCHOR,
-      function(_match, name) { return "    let gdInstance = gdInstances[in.gdSlot];\n    let " + name + " = gdInstance.model;"; }, "pbr model");
+      function(_match: any, name: any) { return "    let gdInstance = gdInstances[in.gdSlot];\n    let " + name + " = gdInstance.model;"; }, "pbr model");
     s = sceneGPUDrivenReplace(s, /[ \t]*out\.instanceColor = in\.instanceColor;/,
       "    out.instanceColor = gdInstance.color;", "pbr color");
     return s;
   }
 
-  function sceneGPUDrivenShadowVertexWGSL(base) {
+  function sceneGPUDrivenShadowVertexWGSL(base: any) {
     var s = sceneGPUDrivenReplace(base, sceneGPUDrivenInstanceInputs(false), "    @location(4) gdSlot: u32,", "shadow inputs");
     s = sceneGPUDrivenReplace(s, "@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;",
       "@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;\n" + SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL +
       "\n@group(1) @binding(0) var<storage, read> gdInstances: array<GDInstance>;", "shadow binding");
     s = sceneGPUDrivenReplace(s, SCENE_GPU_DRIVEN_MODEL_ANCHOR,
-      function(_match, name) { return "    let " + name + " = gdInstances[in.gdSlot].model;"; }, "shadow model");
+      function(_match: any, name: any) { return "    let " + name + " = gdInstances[in.gdSlot].model;"; }, "shadow model");
     return s;
   }
 
   // sceneGPUDrivenConfig normalizes bundle.gpuDriven. Null means the scene
   // did not opt in.
-  function sceneGPUDrivenConfig(raw) {
+  function sceneGPUDrivenConfig(raw: any) {
     if (!raw || typeof raw !== "object") return null;
     return { occlusion: raw.occlusion === true, shadowCulling: raw.shadowCulling !== false };
   }
@@ -383,7 +383,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // the renderer's opaque instanced list. A mesh with an authored cull kernel
   // keeps it. The id keys every per-mesh record, because the render bundle
   // hands the renderer a fresh copy of each mesh every frame.
-  function sceneGPUDrivenMeshEligible(mesh, count) {
+  function sceneGPUDrivenMeshEligible(mesh: any, count: number) {
     if (!mesh || typeof mesh.id !== "string" || mesh.id === "") return false;
     // The late pass changes draw order. Keep batches without depth writes
     // in the classic pass, where their original order is preserved.
@@ -398,7 +398,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // width x height: level 0 is the target reduced 2x2, each next level halves
   // again (rounding up) until 1x1 or 16 levels. Levels pack into one float
   // buffer, level k starting at levels[k].offset.
-  function sceneGPUDrivenHiZLevels(width, height) {
+  function sceneGPUDrivenHiZLevels(width: number, height: number) {
     var levels = [];
     var w = Math.max(1, Math.ceil(Math.max(1, width) / 2));
     var h = Math.max(1, Math.ceil(Math.max(1, height) / 2));
@@ -415,7 +415,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
   // One uniform record per dispatch. The first reads the depth attachment.
   // Later records read the last level written by the previous dispatch.
-  function sceneGPUDrivenPackHiZ(width, height, levels) {
+  function sceneGPUDrivenPackHiZ(width: number, height: number, levels: any) {
     var batchSize = SCENE_GPU_DRIVEN_HIZ_LEVELS_PER_DISPATCH;
     var stride = SCENE_GPU_DRIVEN_HIZ_STRIDE / 4;
     var table = new Uint32Array(Math.ceil(levels.length / batchSize) * stride);
@@ -436,9 +436,9 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // out[offset .. offset+23]: left, right, bottom, top, near, far. A point p
   // is inside a plane when dot(n, p) + d >= 0. Same rows as
   // extractFrustumPlanesJS in 11-scene-math.ts.
-  function sceneGPUDrivenFrustumPlanes(m, out, offset) {
+  function sceneGPUDrivenFrustumPlanes(m: any, out: any, offset: number) {
     var base = offset || 0;
-    function put(p, x, y, z, w) {
+    function put(p: any, x: number, y: number, z: number, w: any) {
       var len = Math.sqrt(x * x + y * y + z * z);
       var inv = len > 0 ? 1 / len : 1;
       out[base + p * 4] = x * inv;
@@ -459,7 +459,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // index base of f32 and u32, two views of one ArrayBuffer. view carries
   // viewProj, passAll, width, height, eye {x,y,z}, maxDistance, minPixel,
   // total, slot, phase and levels (null, or the Hi-Z level list to enable).
-  function sceneGPUDrivenPackView(f32, u32, base, view) {
+  function sceneGPUDrivenPackView(f32: any, u32: any, base: any, view: any) {
     var vp = view.viewProj;
     for (var k = 0; k < 16; k++) f32[base + k] = vp[k];
     if (view.passAll) {
@@ -506,7 +506,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
     "fn cull(@builtin(workgroup_id) wgid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>, @builtin(num_workgroups) nwg : vec3<u32>) {\n  let i = (wgid.y * nwg.x + wgid.x) * 64u + lid.x;"
   );
 
-  function sceneGPUDrivenSplitState(descriptor) {
+  function sceneGPUDrivenSplitState(descriptor: any) {
     if (!descriptor || typeof descriptor !== "object") return null;
     if (!descriptor._gosxSplit) {
       Object.defineProperty(descriptor, "_gosxSplit", {
@@ -521,7 +521,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // sceneGPUDrivenMaxInstances is the most instances one frame may own: one
   // dispatch covers 65535 workgroups of 64, and the instance buffer must fit
   // one storage binding and maxBufferSize. A missing limit means the WebGPU default.
-  function sceneGPUDrivenMaxInstances(limits) {
+  function sceneGPUDrivenMaxInstances(limits: any) {
     var binding = limits && typeof limits.maxStorageBufferBindingSize === "number"
       ? limits.maxStorageBufferBindingSize
       : 134217728;
@@ -534,7 +534,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
   // sceneGPUDrivenInstanceCapacity keeps buffer growth within the admission
   // limit used by selectOwned, so the full instance buffer remains bindable.
-  function sceneGPUDrivenInstanceCapacity(instances, limits) {
+  function sceneGPUDrivenInstanceCapacity(instances: any, limits: any) {
     return Math.min(sceneGPUDrivenMaxInstances(limits), Math.max(64, Math.ceil(instances * 1.25)));
   }
 
@@ -543,47 +543,47 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // the host builds pipelines that match the renderer's without reading its
   // private state. Every method returns false (or its input) when the host is
   // inactive this frame, and the renderer then takes its classic path.
-  function createSceneGPUDrivenHost(device, hooks) {
+  function createSceneGPUDrivenHost(device: any, hooks: any) {
     var disposed = false;
-    var layouts = null;
-    var compute = { cull: null, cull2D: null, downsample: null, seed: null, seedMS: null };
-    var computeStarted = { cull: false, cull2D: false, downsample: false, seed: false, seedMS: false };
+    var layouts: any = null;
+    var compute: Record<string, any> = { cull: null as any, cull2D: null as any, downsample: null as any, seed: null as any, seedMS: null as any };
+    var computeStarted: Record<string, any> = { cull: false, cull2D: false, downsample: false, seed: false, seedMS: false };
     var pendingRetire = 0;
     var failed = "";
     var renderPipelines = new Map();
-    var shaderModules = { pbrVertex: null, pbrSurfaceVertex: null, pbrFragment: null, shadowVertex: null, shadowFragment: null };
-    var buffers = { instances: null, meshes: null, args: null, visible: null, visibility: null, views: null, hzb: null, hzbLevels: null, readback: null };
+    var shaderModules: Record<string, any> = { pbrVertex: null as any, pbrSurfaceVertex: null as any, pbrFragment: null as any, shadowVertex: null as any, shadowFragment: null as any };
+    var buffers: Record<string, any> = { instances: null as any, meshes: null as any, args: null as any, visible: null as any, visibility: null as any, views: null as any, hzb: null as any, hzbLevels: null as any, readback: null as any };
     var capacityInstances = 0;
     var capacityMeshes = 0;
     var capacityHzbFloats = 0;
-    var instanceStaging = null;
+    var instanceStaging: any = null;
     var instanceF32 = null;
     var instanceU32 = null;
-    var meshStaging = null;
+    var meshStaging: any = null;
     var meshF32 = null;
-    var meshU32 = null;
-    var argsTemplate = null;
+    var meshU32: any = null;
+    var argsTemplate: any = null;
     var viewStaging = new ArrayBuffer(4 * SCENE_GPU_DRIVEN_VIEW_STRIDE);
     var viewF32 = new Float32Array(viewStaging);
     var viewU32 = new Uint32Array(viewStaging);
-    var cullGroups = [null, null, null, null];
-    var instancesGroup = null;
-    var levelGroups = [];
-    var seedGroup = null;
-    var seedGroupView = null;
+    var cullGroups: any[] = [null, null, null, null];
+    var instancesGroup: any = null;
+    var levelGroups: any[] = [];
+    var seedGroup: any = null;
+    var seedGroupView: any = null;
     var records = new Map();
-    var owned = [];
+    var owned: any[] = [];
     var layoutKey = "";
     var total = 0;
     var frameSerial = 0;
     var active = false;
     var reason = "idle";
-    var config = null;
+    var config: any = null;
     var cameraSlot = 0;
     var target = { width: 1, height: 1, sampleCount: 1, format: "", specular: false };
     var lightDispatched = [0, 0];
-    var hiz = { width: 0, height: 0, levels: [], total: 0 };
-    var occlusion = { thisFrame: false, lastFrame: false, prepared: false, split: false, resolveTargets: [], timestamps: null };
+    var hiz = { width: 0, height: 0, levels: [] as any[], total: 0 };
+    var occlusion = { thisFrame: false, lastFrame: false, prepared: false, split: false, resolveTargets: [] as any[], timestamps: null as any };
     var readback = { busy: false, pending: false, meshes: 0, camera: 0, late: 0, shadow: 0 };
     var counters = { dispatches: 0, uploads: 0, uploadedBytes: 0, draws: 0, shadowDraws: 0 };
     var published = "";
@@ -591,10 +591,10 @@ fn gdDepthAt(p: vec2u) -> f32 {
     function ensureLayouts() {
       if (layouts) return layouts;
       var C = GPUShaderStage.COMPUTE;
-      function entry(binding, type) {
+      function entry(binding: number, type: any) {
         return { binding: binding, visibility: C, buffer: { type: type } };
       }
-      function seedLayout(label, multisampled) {
+      function seedLayout(label: string, multisampled: any) {
         return device.createBindGroupLayout({ label: label, entries: [
           entry(0, "uniform"), entry(1, "storage"),
           { binding: 2, visibility: C, texture: { sampleType: "depth", viewDimension: "2d", multisampled: multisampled } },
@@ -624,7 +624,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       return layouts;
     }
 
-    function fail(name, detail, isolated = false) {
+    function fail(name: any, detail: any, isolated = false) {
       if (disposed) return;
       if (!isolated) failed = name;
       console.warn("[gosx] gpu-driven: " + name + " pipeline rejected:", detail);
@@ -634,8 +634,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
     // settle waits for a pipeline promise, then for the module's compile
     // messages, and stores the pipeline only when both are clean.
-    function settle(name, promise, modules, store, reject = fail) {
-      promise.then(function(pipeline) {
+    function settle(name: any, promise: any, modules: any, store: any, reject = fail) {
+      promise.then(function(pipeline: any) {
         var check = typeof sceneShaderModuleError === "function" ? sceneShaderModuleError(modules) : Promise.resolve(null);
         return check.then(function(error) {
           if (disposed) return;
@@ -647,23 +647,23 @@ fn gdDepthAt(p: vec2u) -> f32 {
             if (typeof hooks.onResourceReady === "function") hooks.onResourceReady();
           }
         });
-      }).catch(function(error) {
+      }).catch(function(error: any) {
         reject(name, error && error.message ? error.message : error);
       });
     }
 
-    function scopedSyncPipeline(method, descriptor) {
+    function scopedSyncPipeline(method: any, descriptor: any) {
       device.pushErrorScope("validation");
-      var pipeline, failure = null;
+      var pipeline: any, failure: any = null;
       try { pipeline = device[method](descriptor); }
       catch (error) { failure = error; }
-      return device.popErrorScope().then(function(error) {
+      return device.popErrorScope().then(function(error: any) {
         if (failure || error) throw failure || error;
         return pipeline;
       });
     }
 
-    function startCompute(name, label, code, entryPoint, layout) {
+    function startCompute(name: any, label: string, code: any, entryPoint: any, layout: any) {
       if (computeStarted[name]) return;
       computeStarted[name] = true;
       var module = device.createShaderModule({ label: label, code: code });
@@ -675,15 +675,15 @@ fn gdDepthAt(p: vec2u) -> f32 {
       var promise = typeof device.createComputePipelineAsync === "function"
         ? device.createComputePipelineAsync(descriptor)
         : Promise.resolve().then(function() { return scopedSyncPipeline("createComputePipeline", descriptor); });
-      settle(name, promise, [module], function(pipeline) { compute[name] = pipeline; });
+      settle(name, promise, [module], function(pipeline: any) { compute[name] = pipeline; });
     }
 
-    function startRender(key, descriptor, modules, isolated = false) {
+    function startRender(key: any, descriptor: any, modules: any, isolated = false) {
       renderPipelines.set(key, null);
       var promise = typeof device.createRenderPipelineAsync === "function"
         ? device.createRenderPipelineAsync(descriptor)
         : Promise.resolve().then(function() { return scopedSyncPipeline("createRenderPipeline", descriptor); });
-      settle(key, promise, modules, function(pipeline) { renderPipelines.set(key, pipeline); },
+      settle(key, promise, modules, function(pipeline: any) { renderPipelines.set(key, pipeline); },
         isolated ? function(name, detail) {
           if (disposed) return;
           renderPipelines.set(key, false);
@@ -691,14 +691,14 @@ fn gdDepthAt(p: vec2u) -> f32 {
         } : fail);
     }
 
-    function pbrKey(surface) {
+    function pbrKey(surface: any) {
       return "pbr|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) +
         (surface ? "|" + surface.key : "");
     }
 
     // ensurePBRPipeline starts the vertex-pulling PBR pipeline for the current
     // target and surface variant. Selena's optional params own group 2.
-    function ensurePBRPipeline(surface) {
+    function ensurePBRPipeline(surface: any) {
       var key = pbrKey(surface);
       if (renderPipelines.has(key)) return renderPipelines.get(key);
       var l = ensureLayouts();
@@ -740,7 +740,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       return false;
     }
 
-    function retireBuffer(prev) {
+    function retireBuffer(prev: any) {
       if (!prev) return;
       if (device.queue && typeof device.queue.onSubmittedWorkDone === "function" && pendingRetire < 64) {
         pendingRetire += 1;
@@ -757,7 +757,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       try { prev.destroy(); } catch (_e) {}
     }
 
-    function replaceBuffer(name, size, usage) {
+    function replaceBuffer(name: any, size: number, usage: any) {
       retireBuffer(buffers[name]);
       var limits = device.limits || {};
       var maxBuf = typeof limits.maxBufferSize === "number" ? limits.maxBufferSize : 0;
@@ -767,7 +767,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
     // ensureCapacity grows the shared buffers. Capacities never shrink. A
     // grown buffer drops every bind group that referenced the old one.
-    function ensureCapacity(instances, meshes) {
+    function ensureCapacity(instances: any, meshes: any) {
       var U = GPUBufferUsage;
       var grew = false;
       if (instances > capacityInstances) {
@@ -834,7 +834,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
     // selectOwned picks this frame's owned meshes from the renderer's opaque
     // instanced list, in list order, and builds the layout key.
-    function selectOwned(opaque, materials, limit) {
+    function selectOwned(opaque: any, materials: any, limit: any) {
       var list = [];
       var seen = new Set();
       var instances = 0;
@@ -901,7 +901,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
     // packInstances writes one mesh's records into the staging copy and
     // uploads that range. transforms may be a Float32Array or a plain Array.
-    function packInstances(entry) {
+    function packInstances(entry: any) {
       var mesh = entry.mesh;
       var transforms = mesh.transforms;
       var colors = hooks.instancedMeshColorData(mesh, entry.count);
@@ -932,12 +932,12 @@ fn gdDepthAt(p: vec2u) -> f32 {
       device.queue.writeBuffer(buffers.visibility, 0, new Uint32Array(total).fill(1));
     }
 
-    function writeView(v, view) {
+    function writeView(v: any, view: any) {
       sceneGPUDrivenPackView(viewF32, viewU32, v * (SCENE_GPU_DRIVEN_VIEW_STRIDE / 4), view);
       device.queue.writeBuffer(buffers.views, v * SCENE_GPU_DRIVEN_VIEW_STRIDE, viewStaging, v * SCENE_GPU_DRIVEN_VIEW_STRIDE, SCENE_GPU_DRIVEN_VIEW_BYTES);
     }
 
-    function dispatchCull(encoder, v) {
+    function dispatchCull(encoder: any, v: any) {
       var limits = device.limits || {};
       var maxDim = typeof limits.maxComputeWorkgroupsPerDimension === "number" && limits.maxComputeWorkgroupsPerDimension > 0
         ? limits.maxComputeWorkgroupsPerDimension
@@ -997,7 +997,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       device.queue.writeBuffer(buffers.hzbLevels, 0, sceneGPUDrivenPackHiZ(target.width, target.height, hiz.levels));
     }
 
-    function buildHiZ(encoder, depthView) {
+    function buildHiZ(encoder: any, depthView: any) {
       var l = ensureLayouts();
       var multisampled = target.sampleCount > 1;
       if (!seedGroup || seedGroupView !== depthView) {
@@ -1029,7 +1029,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       counters.dispatches += batch;
     }
 
-    function deactivate(why) {
+    function deactivate(why: any) {
       active = false;
       reason = why;
       owned = [];
@@ -1038,13 +1038,13 @@ fn gdDepthAt(p: vec2u) -> f32 {
       return false;
     }
 
-    function ownedEntry(mesh) {
+    function ownedEntry(mesh: any) {
       if (!active || !mesh || typeof mesh.id !== "string") return null;
       var entry = records.get(mesh.id);
       return entry && entry.serial === frameSerial ? entry : null;
     }
 
-    function publish(mount) {
+    function publish(mount: any) {
       if (!mount || typeof mount.setAttribute !== "function") return;
       var values = [
         ["active", active ? "true" : "false"],
@@ -1071,7 +1071,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       // records, resets the indirect args and culls the camera view. frame:
       // { viewProjection, camera, width, height, sampleCount, targetFormat,
       // materials, opaque } where opaque is the renderer's opaque instanced list.
-      beginFrame: function(bundle, encoder, frame) {
+      beginFrame: function(bundle: any, encoder: any, frame: any) {
         frameSerial += 1;
         counters.dispatches = 0;
         counters.uploads = 0;
@@ -1166,13 +1166,13 @@ fn gdDepthAt(p: vec2u) -> f32 {
         return true;
       },
 
-      owns: function(mesh) {
+      owns: function(mesh: any) {
         return !!ownedEntry(mesh);
       },
 
       // drawMesh draws one owned mesh's current camera list. The caller has
       // bound the frame, material and any Selena parameters.
-      drawMesh: function(pass, mesh, depthWrite) {
+      drawMesh: function(pass: any, mesh: any, depthWrite: any) {
         var entry = ownedEntry(mesh);
         if (!entry || depthWrite === false) return false;
         var geom = entry.geom;
@@ -1191,7 +1191,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       // lightView culls every shadow caster for one shadow light. Call it
       // before the light's shadow pass. With shadow culling off the planes
       // accept everything, so casters still draw from one list.
-      lightView: function(encoder, lightMatrix, lightSlot) {
+      lightView: function(encoder: any, lightMatrix: any, lightSlot: any) {
         if (!active || !lightMatrix) return false;
         var light = lightSlot === 1 ? 1 : 0;
         var v = 2 + light;
@@ -1212,7 +1212,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // drawShadowMesh draws one owned mesh's casters for a shadow light. The
       // caller has bound group 0 (the shadow uniform at its dynamic offset).
-      drawShadowMesh: function(pass, mesh, lightSlot) {
+      drawShadowMesh: function(pass: any, mesh: any, lightSlot: any) {
         var entry = ownedEntry(mesh);
         var light = lightSlot === 1 ? 1 : 0;
         if (!entry || lightDispatched[light] !== frameSerial) return false;
@@ -1238,7 +1238,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       // prepareMainPass moves the resolve target and the end timestamp off the
       // main pass descriptor. The late pass puts them back, so a split frame
       // resolves once and times the whole main pass.
-      prepareMainPass: function(descriptor) {
+      prepareMainPass: function(descriptor: any) {
         if (!active || !occlusion.thisFrame || !descriptor) return false;
         var splitState = sceneGPUDrivenSplitState(descriptor);
         if (splitState) {
@@ -1265,7 +1265,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       // that loads color and depth. It draws the owned meshes' late lists
       // through hooks.drawInstancedMeshes and returns the pass the renderer
       // keeps drawing into. Without a split it returns pass unchanged.
-      splitMainPass: function(encoder, pass, descriptor, frameBindGroup, materials, opaque) {
+      splitMainPass: function(encoder: any, pass: any, descriptor: any, frameBindGroup: any, materials: any, opaque: any) {
         if (!occlusion.prepared || occlusion.split) return pass;
         occlusion.split = true;
         var splitState = sceneGPUDrivenSplitState(descriptor);
@@ -1290,7 +1290,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
             colorAttachments: colorAttachments,
             depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" },
           };
-          if (occlusion.timestamps) late.timestampWrites = occlusion.timestamps;
+          if (occlusion.timestamps) Object.assign(late, {timestampWrites: occlusion.timestamps});
           latePass = encoder.beginRenderPass(late);
           if (splitState) {
             splitState.hizDone = true;
@@ -1319,7 +1319,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // A later color capture (for transmission) can open a third pass. Restore
       // every MSAA resolve removed from its descriptor by prepareMainPass.
-      resumeMainPass: function(descriptor) {
+      resumeMainPass: function(descriptor: any) {
         if (!occlusion.prepared) return;
         descriptor.colorAttachments.forEach((color: any, index: number) => {
           if (occlusion.resolveTargets[index] !== undefined) color.resolveTarget = occlusion.resolveTargets[index];
@@ -1328,7 +1328,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // finishEncoding copies the indirect args to the readback buffer once
       // per frame when no earlier copy is still mapping (telemetry only).
-      finishEncoding: function(encoder) {
+      finishEncoding: function(encoder: any) {
         if (!active || readback.busy || typeof encoder.copyBufferToBuffer !== "function") return false;
         if (!buffers.readback) {
           buffers.readback = device.createBuffer({ label: "gosx.gpu-driven.readback", size: capacityMeshes * 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
@@ -1342,7 +1342,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // endFrame runs after submit. It maps the readback copy, if one was
       // made, and publishes data-gosx-scene3d-webgpu-gpu-driven-* on mount.
-      endFrame: function(mount) {
+      endFrame: function(mount: any) {
         if (readback.pending && !readback.busy) {
           readback.pending = false;
           readback.busy = true;

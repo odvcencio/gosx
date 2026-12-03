@@ -89,5 +89,6 @@ func ExpandStagger(template Track, targetIDs []int, spec StaggerSpec) []Track {
 		out[i] = tr
 	}
 
+	recordStudioStagger(out, targetIDs)
 	return out
 }

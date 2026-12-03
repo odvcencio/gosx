@@ -1,10 +1,11 @@
 // Screen-space volume transmission. The opaque frame is copied into a distinct
 // texture before glass draws, so it never samples its own render attachment.
-const WGSL_TRANSMISSION = `
-@group(0) @binding(15) var transmissionScene: texture_2d<f32>;
+const WGSL_TRANSMISSION_SCREEN_BINDINGS = `@group(0) @binding(15) var transmissionScene: texture_2d<f32>;
 @group(0) @binding(16) var transmissionSampler: sampler;
 @group(0) @binding(17) var<uniform> transmissionCapture: vec4f;
-fn transmissionEnvironment(ray: vec3f, roughness: f32) -> vec3f {
+`;
+const WGSL_TRANSMISSION = `
+${WGSL_TRANSMISSION_SCREEN_BINDINGS}fn transmissionEnvironment(ray: vec3f, roughness: f32) -> vec3f {
     let d = rotateEnvY(ray, env.envRotation);
     if (env.hasIBL != 0u) {
         return textureSampleLevel(iblRadiance, iblSampler, d, 0, roughness * f32(max(env.radianceMipLevels, 1u) - 1u)).rgb * env.envIntensity;
@@ -29,14 +30,14 @@ fn volumeThicknessScale(m: mat4x4f) -> f32 {
 }
 fn volumeSampleRefracted(P: vec3f, ray: vec3f, roughness: f32, pathLength: f32) -> vec3f {
     if (dot(ray, ray) < 0.0001) { return vec3f(0.0); }
-    var light = transmissionEnvironment(ray, roughness);
+    let light = transmissionEnvironment(ray, roughness);
     if (transmissionCapture.y > 0.5) {
         let exit = frame.projMatrix * frame.viewMatrix * vec4f(P + ray * pathLength, 1.0);
         if (exit.w > 0.0 && exit.z >= 0.0) {
             let uv = exit.xy / exit.w * vec2f(0.5, -0.5) + vec2f(0.5);
             let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
             let scene = textureSampleLevel(transmissionScene, transmissionSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), roughness * transmissionCapture.x).rgb;
-            light = mix(light, scene, smoothstep(0.0, 0.025, edge));
+            return mix(light, scene, smoothstep(0.0, 0.025, edge));
         }
     }
     return light;
@@ -60,21 +61,21 @@ fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: 
     return light;
 }
 `;
-// Exact black stays black for a finite optical path; zero path is neutral.
-
-/** @param {*} device @returns {*} */
-function wgpuCreateTransmissionResources(device) {
+const WGSL_TRANSMISSION_NO_SCREEN_FALLBACK = "fn volumeSampleRefracted(P: vec3f, ray: vec3f, roughness: f32, pathLength: f32) -> vec3f {\n    if (dot(ray, ray) < 0.0001) { return vec3f(0.0); }\n    return transmissionEnvironment(ray, roughness);\n}";
+function wgpuPBRWithoutScreenTransmission(src: string): string {
+    return src.replace(WGSL_TRANSMISSION_SCREEN_BINDINGS, "").replace(/fn volumeSampleRefracted\([\s\S]*?(?=\nfn volumeTransmission\()/, WGSL_TRANSMISSION_NO_SCREEN_FALLBACK);
+}
+function wgpuCreateTransmissionResources(device: any) {
     var sampler = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear" });
     var uniform = device.createBuffer({ label: "gosx-transmission-capture", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    var texture = null, view = null, views = [], bindings = [], copyBinding = null, sourceView = null;
-    var width = 0, height = 0, levels = 0, format = "", pipeline = null;
+    var texture: any = null, view: any = null, views: any[] = [], bindings: any[] = [], copyBinding: any = null, sourceView: any = null;
+    var width = 0, height = 0, levels = 0, format = "", pipeline: any = null;
     var module = device.createShaderModule({ label: "gosx-transmission-copy", code: WGSL_POST_VERTEX + "\n" + WGSL_POST_BLIT_FRAGMENT });
     var layout = device.createBindGroupLayout({ entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     ] });
-    /** @param {*} input */
-    function bind(input) {
+    function bind(input: any) {
         return device.createBindGroup({ layout: layout, entries: [{ binding: 0, resource: input }, { binding: 1, resource: sampler }] });
     }
     function release() {
@@ -84,7 +85,7 @@ function wgpuCreateTransmissionResources(device) {
     return {
         sampler: sampler, uniform: uniform,
         /** @param {*} w @param {*} h @param {*} fmt @param {*} settings */
-        prepare: function(w, h, fmt, settings) {
+        prepare: function(w: any, h: any, fmt: any, settings: any) {
             var count = Math.min(settings.levels, 1 + Math.floor(Math.log2(Math.max(w, h))));
             if (!settings.screen) { release(); return null; }
             if (!texture || w !== width || h !== height || fmt !== format || count !== levels) {
@@ -105,8 +106,7 @@ function wgpuCreateTransmissionResources(device) {
             device.queue.writeBuffer(uniform, 0, new Float32Array([levels - 1, 1, 0, 0]));
             return view;
         },
-        /** @param {*} encoder @param {*} input */
-        capture: function(encoder, input) {
+        capture: function(encoder: any, input: any) {
             if (!texture || !input) return;
             if (sourceView !== input) { sourceView = input; copyBinding = bind(input); }
             for (var i = 0; i < levels; i++) {

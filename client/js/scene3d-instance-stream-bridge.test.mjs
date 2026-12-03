@@ -6,22 +6,12 @@
 // uses for instance-stream.ts itself), driving the fake <script> element's
 // onload/onerror callbacks by hand instead of a real network fetch.
 
+import { transpileScene3DSource } from "./scene3d-test-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ts = createRequire(import.meta.url)("../runtime/node_modules/typescript");
-const sharedLoaderSource = ts.transpileModule(fs.readFileSync(
-  path.join(__dirname, "..", "runtime", "scene3d", "script-loader.ts"), "utf8",
-), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-const source = fs.readFileSync(
-  path.join(__dirname, "..", "runtime", "scene3d", "instance-stream-bridge.ts"),
-  "utf8",
-);
+const sharedLoaderSource = transpileScene3DSource("../runtime/scene3d/script-loader.ts");
+const source = transpileScene3DSource("../runtime/scene3d/instance-stream-bridge.ts");
 
 // makeFakeScriptElement returns a plain object standing in for the
 // <script> element document.createElement("script") would return. Property

@@ -16,7 +16,8 @@
 // launches a visible persistent context with ANGLE on D3D11 instead of headless
 // SwiftShader, prints the WebGPU adapter info, and accepts playwright-core in
 // SCENE3D_TOOLS_DIR. SCENE3D_JS_DIR names a directory that holds copies of the
-// bundles when the repository is not readable from the browser host.
+// bundles when the repository is not readable from the browser host. Include
+// the matching host-compat.js beside the bundles or in ../runtime/host.
 // The WebGPU backend also loads bootstrap-feature-scene3d-webgpu.js.
 //
 // The page loads client/js/bootstrap.js, the animation chunk and the vessel
@@ -76,7 +77,8 @@ page.on('console', message => { if (message.type() === 'warning' || message.type
 await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html',
   body: '<!doctype html><html><body style="margin:0"><canvas id="c" width="320" height="240"></canvas></body></html>' }));
 await page.goto('http://localhost/');
-for (const file of ['bootstrap.js', 'bootstrap-feature-scene3d-animation.js', 'bootstrap-feature-scene3d-vessel.js', ...(backendName === 'webgpu' ? ['bootstrap-feature-scene3d-webgpu.js'] : [])]) {
+const compatibility = fs.existsSync(path.join(root, 'host-compat.js')) ? 'host-compat.js' : '../runtime/host/host-compat.js';
+for (const file of [compatibility, 'bootstrap.js', 'bootstrap-feature-scene3d-animation.js', 'bootstrap-feature-scene3d-vessel.js', ...(backendName === 'webgpu' ? ['bootstrap-feature-scene3d-webgpu.js'] : [])]) {
   await page.addScriptTag({ path: path.join(root, file) });
 }
 await page.waitForFunction(() => window.__gosx_scene3d_api && window.__gosx_scene3d_animation_api && window.__gosx_scene3d_vessel_cutaway_api, null, { timeout: 10000 });

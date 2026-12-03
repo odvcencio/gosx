@@ -69,7 +69,10 @@ func CompleteAt(path string, source []byte, pos Position) []CompletionItem {
 	idx, _ := indexSource(path, source)
 	comps, structs := collectWorkspaceSymbols(path, text, idx)
 
-	// 1. Expression dot completion (e.g. `{props.` inside component body).
+	// 1. Typeoracle-powered dot completion (`props.`, `props.User.`, `count.`, `signal.`, etc.).
+	if items, ok := oracleDotCompletions(path, source, offset, idx, comps, structs); ok {
+		return items
+	}
 	if ident, prefix, ok := detectExprDotContext(text, offset); ok {
 		return completePropFields(ident, prefix, offset, text, comps, structs)
 	}
@@ -82,6 +85,11 @@ func CompleteAt(path string, source []byte, pos Position) []CompletionItem {
 	// 3. Attribute completion inside an open tag (`<Scene3D ...`, `<Card ...`, `<a data-gosx-`).
 	if tagName, attrPrefix, ok := detectAttributeContext(text, offset); ok {
 		return completeAttributes(tagName, attrPrefix, comps, structs)
+	}
+
+	// 4. Expression-hole identifier completion (signals, props, imports, package Go symbols).
+	if items, ok := oracleHoleIdentifierCompletions(path, source, offset, idx); ok {
+		return items
 	}
 
 	return []CompletionItem{}

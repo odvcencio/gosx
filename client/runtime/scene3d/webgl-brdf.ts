@@ -457,8 +457,8 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
   return { texture: atlas.texture, mask };
 }
 
-function sceneWebGLUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, readyOut: { ready: boolean }): void {
-  if (!uniforms) return;
+function sceneWebGLUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, readyOut: { ready: boolean }): number {
+  if (!uniforms) return 0;
   if (uniforms.clearcoatRoughness) gl.uniform1f(uniforms.clearcoatRoughness, clamp01(sceneNumber(mat.clearcoatRoughness, 0)));
   if (uniforms.clearcoatNormalScale) gl.uniform1f(uniforms.clearcoatNormalScale, sceneNumber(mat.clearcoatNormalScale, 1));
   const sheenScalar = clamp01(sceneNumber(mat.sheen, 0));
@@ -480,16 +480,16 @@ function sceneWebGLUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textu
   if (uniforms.iridescenceThicknessMax) gl.uniform1f(uniforms.iridescenceThicknessMax, mat.iridescenceThicknessMax != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMax, 400)) : 400);
   if (uniforms.anisotropyRotation) gl.uniform1f(uniforms.anisotropyRotation, sceneNumber(mat.anisotropyRotation, 0));
   if (uniforms.dispersion) gl.uniform1f(uniforms.dispersion, Math.max(0, sceneNumber(mat.dispersion, 0)));
-  if (uniforms.pbrLobeMaps && uniforms.pbrLobeMapMask) {
+  if (uniforms.pbrLobeMaps) {
     const res = textureCache ? (textureCache._gosxPBRLobeAtlasRes || (textureCache._gosxPBRLobeAtlasRes = { atlases: new Map(), bake: null })) : null;
     const baked = res ? sceneWebGLPreparePBRLobeAtlas(gl, res, mat, textureCache, readyOut) : { texture: null, mask: 0 };
-    gl.uniform1i(uniforms.pbrLobeMapMask, baked.mask);
+    if (uniforms.pbrLobeMapMask) gl.uniform1i(uniforms.pbrLobeMapMask, baked.mask);
     if (baked.texture) {
       const unit = uniforms.detail ? (scenePBRMaxTextureUnits(gl) >= 17 ? 16 : 11) : 15;
       scenePBRBindTexture(gl, unit, baked.texture, gl.TEXTURE_2D_ARRAY);
       gl.uniform1i(uniforms.pbrLobeMaps, unit);
     }
-  } else if (uniforms.pbrLobeMapMask) {
-    gl.uniform1i(uniforms.pbrLobeMapMask, 0);
-  }
+    return baked.mask;
+  } else if (uniforms.pbrLobeMapMask) gl.uniform1i(uniforms.pbrLobeMapMask, 0);
+  return 0;
 }

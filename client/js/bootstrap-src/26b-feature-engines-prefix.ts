@@ -1,8 +1,12 @@
   registerFeature("engines", function(api) {
+    const gosxHost = window.__gosx.host;
+    const gosxHostCompatibility = gosxHost.compatibility;
+    const gosxRuntime = window.__gosx.runtime;
     const engineFactories = api.engineFactories;
     const fetchProgram = api.fetchProgram;
     const inferProgramFormat = api.inferProgramFormat;
     const loadScriptTag = api.loadScriptTag;
+    const gosxBasePathURL = api.gosxBasePathURL;
     const ensureBootstrapFeature = api.ensureBootstrapFeature;
     const engineFrame = api.engineFrame || function(callback) {
       const scheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;

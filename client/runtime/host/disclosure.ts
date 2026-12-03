@@ -6,6 +6,7 @@
 // ownership boundary: whichever path evaluates first installs the one set of
 // delegated listeners; every later evaluation reuses that exact authority.
 (function () {
+  const gosxHost = window.__gosx.host;
   var installed = window.__gosx.disclosure;
   if (installed && installed.__installed === true) {
     gosxHost.disclosure = installed;

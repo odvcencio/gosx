@@ -57,29 +57,21 @@ func Load(sourceFile, name string) (*program.Program, bool, error) {
 			if err != nil || buildmanifest.ContentHash(body) != asset.SourceHash {
 				return nil, true, fmt.Errorf("island %s source differs from its build; rebuild the application", name)
 			}
-			if asset.File == "" || filepath.Base(asset.File) != asset.File || strings.ContainsAny(asset.File, `/\\`) {
-				return nil, true, fmt.Errorf("island %s has an invalid artifact path", name)
-			}
-			path := filepath.Join(root, "assets", "islands", asset.File)
-			resolvedRoot, rootErr := filepath.EvalSymlinks(root)
-			resolvedPath, pathErr := filepath.EvalSymlinks(path)
-			if rootErr != nil || pathErr != nil {
-				return nil, true, fmt.Errorf("island %s artifact cannot be resolved", name)
-			}
-			relPath, relErr := filepath.Rel(resolvedRoot, resolvedPath)
-			if relErr != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) || filepath.IsAbs(relPath) {
-				return nil, true, fmt.Errorf("island %s artifact escapes the build directory", name)
-			}
-			info, err := os.Lstat(path)
-			if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
-				return nil, true, fmt.Errorf("island %s artifact is missing or not a regular file", name)
-			}
-			data, err := os.ReadFile(path)
-			if err != nil || asset.Hash == "" || buildmanifest.ContentHash(data) != asset.Hash || asset.Size > 0 && int64(len(data)) != asset.Size || asset.Integrity != "" && buildmanifest.ContentIntegrity(data) != asset.Integrity {
-				return nil, true, fmt.Errorf("island %s artifact failed its build hash check", name)
+			data, err := readVerifiedArtifact(root, name, asset.HashedAsset)
+			if err != nil {
+				return nil, true, err
 			}
 			var result *program.Program
 			switch asset.Format {
+			case "aot":
+				if asset.ServerProgram == nil {
+					return nil, true, fmt.Errorf("island %s has no server rendering program; rebuild the application", name)
+				}
+				serverBytes, readErr := readVerifiedArtifact(root, name, *asset.ServerProgram)
+				if readErr != nil {
+					return nil, true, readErr
+				}
+				result, err = program.DecodeBinary(serverBytes)
 			case "bin":
 				result, err = program.DecodeBinary(data)
 			case "json":
@@ -98,4 +90,31 @@ func Load(sourceFile, name string) (*program.Program, bool, error) {
 		}
 	}
 	return nil, false, nil
+}
+
+// Both the browser artifact and the server program stay inside the build and
+// must match their manifest evidence before either can be used.
+func readVerifiedArtifact(root, name string, asset buildmanifest.HashedAsset) ([]byte, error) {
+	if asset.File == "" || filepath.Base(asset.File) != asset.File || strings.ContainsAny(asset.File, `/\\`) {
+		return nil, fmt.Errorf("island %s has an invalid artifact path", name)
+	}
+	path := filepath.Join(root, "assets", "islands", asset.File)
+	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
+	resolvedPath, pathErr := filepath.EvalSymlinks(path)
+	if rootErr != nil || pathErr != nil {
+		return nil, fmt.Errorf("island %s artifact cannot be resolved", name)
+	}
+	relPath, relErr := filepath.Rel(resolvedRoot, resolvedPath)
+	if relErr != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) || filepath.IsAbs(relPath) {
+		return nil, fmt.Errorf("island %s artifact escapes the build directory", name)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
+		return nil, fmt.Errorf("island %s artifact is missing or not a regular file", name)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || asset.Hash == "" || buildmanifest.ContentHash(data) != asset.Hash || asset.Size > 0 && int64(len(data)) != asset.Size || asset.Integrity != "" && buildmanifest.ContentIntegrity(data) != asset.Integrity {
+		return nil, fmt.Errorf("island %s artifact failed its build hash check", name)
+	}
+	return data, nil
 }

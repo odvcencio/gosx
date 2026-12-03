@@ -56,6 +56,7 @@ func nightSkyShotAt(t *testing.T, name string, width, height int, night *scene.S
 		t.Fatal(err)
 	}
 	markup := fmt.Sprintf(`<!doctype html><html><body style="margin:0;background:#000"><div id="scene" style="width:%dpx;height:%dpx"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, width, height, payload)
@@ -65,7 +66,7 @@ func nightSkyShotAt(t *testing.T, name string, width, height int, night *scene.S
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(markup))
 	})
-	app := httptest.NewUnstartedServer(mux)
+	app := httptest.NewUnstartedServer(withHostCompat(root, mux.ServeHTTP))
 	url := ""
 	if host := os.Getenv("GOSX_NIGHT_SKY_HOST"); host != "" {
 		// Windows Chrome cannot reach a WSL loopback server: listen on every address and use the WSL address.

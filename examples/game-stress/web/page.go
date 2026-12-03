@@ -4,6 +4,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -13,8 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"m31labs.dev/gosx"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/examples/game-stress/stage"
 	"m31labs.dev/gosx/examples/game-stress/stress"
@@ -126,6 +129,12 @@ func Handler(opts Options) (http.Handler, error) {
 	})
 	mux.HandleFunc("/gosx/", func(w http.ResponseWriter, r *http.Request) {
 		name := filepath.Base(r.URL.Path)
+		if asset, ok := runtimehost.LookupRuntimeAsset(r.URL.Path); ok {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(asset.Source))
+			return
+		}
 		if name == "standard-go-wasm_exec.js" {
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(wrapped)

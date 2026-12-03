@@ -144,7 +144,7 @@ const WGSL_SCENE_OCEAN = [
 ].join("\n");
 // wgpuCreateOceanRenderer builds the pass lazily; pipelines are cached per
 // target format and sample count, like the sky pass.
-function wgpuCreateOceanRenderer(device, textureCache, reflections, clouds, fft) {
+function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: any, clouds: any, fft: any) {
   // A deep-sea placeholder (R = 0) until the bathymetry map loads.
   const placeholder = device.createTexture({ label: "gosx-ocean-bathymetry-placeholder", size: [1, 1, 1], format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -173,9 +173,9 @@ function wgpuCreateOceanRenderer(device, textureCache, reflections, clouds, fft)
     .replace("//GOSX_SUN_PATH", reflections ? "spec = mix(spec, oceanSunPath(N,H,L,V,rough,sunCol), 0.35);" : "") + "\n" + sceneSkyPhysicalSource("wgsl") });
   const pipelines = new Map();
   const blend = { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" };
-  let group = null, groupView = null;
+  let group: any = null, groupView: any = null;
   return {
-    draw: function(pass, opts) {
+    draw: function(pass: any, opts: any) {
       const env = opts.environment, ocean = env.ocean;
       sceneOceanUniformData(ocean, env, opts.camera, opts.timeSeconds, opts.linear, opts.quality, data.subarray(16));
       data.set(opts.viewProj, 0);
@@ -217,14 +217,14 @@ function wgpuCreateOceanRenderer(device, textureCache, reflections, clouds, fft)
 }
 
 // A spectral shader that cannot be built reports through the pass guard (the ocean then falls back to Gerstner waves).
-function wgpuOceanCreate(resources, opts, featureKey) {
+function wgpuOceanCreate(resources: any, opts: any, featureKey: any) {
   try { return wgpuCreateOceanRenderer(opts.device, opts.textureCache, Boolean(featureKey & 1), Boolean(featureKey & 2), featureKey & 4 ? resources.fft : null); }
   catch (error) { if (!(featureKey & 4)) throw error; resources.fft.fail(error); return null; }
 }
 
 // wgpuOceanDraw is the one call the WebGPU renderer makes per frame; it
 // returns true when it drew so the renderer can skip its fallback call.
-function wgpuOceanDraw(resources, pass, opts) {
+function wgpuOceanDraw(resources: any, pass: any, opts: any) {
   const env = opts.environment;
   let state = "none";
   if (env && env.ocean) {

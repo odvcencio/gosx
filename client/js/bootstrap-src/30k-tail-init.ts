@@ -6,6 +6,10 @@
   // Main initialization
   // --------------------------------------------------------------------------
 
+  // The monolith resolves its lazy video player through the shared script
+  // loader. The selective engines factory receives a feature loader instead.
+  const ensureBootstrapFeature = null;
+
   // pendingEngineReuseIDs stashes the current bootstrapPage() call's reuse
   // set for window.__gosx_runtime_ready to read — mirrors the pendingManifest
   // pattern above (window.__gosx_runtime_ready is invoked by the Go-WASM
@@ -64,7 +68,7 @@
 
   function manifestNeedsRuntimeBridge(manifest) {
     return (manifest?.preview && gosxHost.relay?.isPreview?.())
-      || manifestHasEntries(manifest, "islands")
+      || (manifestHasEntries(manifest, "islands") && !gosxRuntime.loader.isAOTOnlyManifest(manifest))
       || manifestHasEntries(manifest, "computeIslands")
       || manifestHasEntries(manifest, "hubs")
       || Boolean(manifest && manifest.clientIdentity)
@@ -137,13 +141,6 @@
       hashEnvironmentContent: hashEnvironmentContent,
       scenePBRUploadLights: scenePBRUploadLights,
       scenePBRUploadExposure: scenePBRUploadExposure,
-      parseVideoVTT: parseVideoVTT,
-      videoActiveCues: videoActiveCues,
-      videoNormalizeTrackInfo: videoNormalizeTrackInfo,
-      videoSubtitleOptions: videoSubtitleOptions,
-      videoAudioSourceOptions: videoAudioSourceOptions,
-      videoStableTrackIdentity: videoStableTrackIdentity,
-      videoSubtitleRefreshPayload: videoSubtitleRefreshPayload,
     };
   }
 

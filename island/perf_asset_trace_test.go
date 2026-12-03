@@ -10,6 +10,7 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/buildmanifest"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/controller"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/scene"
@@ -233,6 +234,11 @@ func assertPerfTraceClosure(t *testing.T, baseline, got *buildmanifest.PerfAsset
 		a.Phase = earlier(a.Phase, fetch.Phase)
 		if !strings.HasPrefix(a.ID, "framework/runtime/") {
 			continue
+		}
+		if _, path, ok := strings.Cut(a.URL, "/gosx/assets/runtime/"); ok {
+			if _, embedded := runtimehost.LookupRuntimeAsset("/gosx/assets/runtime/" + path); embedded {
+				continue
+			}
 		}
 		deps := []string{bootstrap}
 		if strings.HasPrefix(a.ID, "framework/runtime/bootstrap-feature-scene3d-") {

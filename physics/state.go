@@ -50,19 +50,26 @@ type ConstraintState struct {
 	RelativeRotation Quat       `json:"relativeRotation,omitempty"`
 }
 
+// BodyPairState identifies a pair of rigid bodies by deterministic body index.
+type BodyPairState struct {
+	A int `json:"a"`
+	B int `json:"b"`
+}
+
 // WorldState is the compact authoritative state a transport layer broadcasts.
 //
 // Characters holds every character controller's state. Triggers lists the
 // trigger pairs that touched in the last step, which is what decides whether
 // the next step reports a pair as entering or staying.
 type WorldState struct {
-	Bodies      []BodyState         `json:"bodies,omitempty"`
-	Characters  []CharacterState    `json:"characters,omitempty"`
-	Triggers    []TriggerPairState  `json:"triggers,omitempty"`
-	Steps       uint64              `json:"steps,omitempty"`
-	Accumulator float64             `json:"accumulator,omitempty"`
-	Contacts    []ContactCacheState `json:"contacts,omitempty"`
-	Constraints []ConstraintState   `json:"constraints,omitempty"`
+	Bodies       []BodyState         `json:"bodies,omitempty"`
+	Characters   []CharacterState    `json:"characters,omitempty"`
+	Triggers     []TriggerPairState  `json:"triggers,omitempty"`
+	Steps        uint64              `json:"steps,omitempty"`
+	Accumulator  float64             `json:"accumulator,omitempty"`
+	Contacts     []ContactCacheState `json:"contacts,omitempty"`
+	Constraints  []ConstraintState   `json:"constraints,omitempty"`
+	IgnoredPairs []BodyPairState     `json:"ignoredPairs,omitempty"`
 }
 
 // Snapshot returns a restorable physics checkpoint for rollback or replay.
@@ -70,9 +77,14 @@ func (w *World) Snapshot() []byte {
 	return w.State()
 }
 
-// Restore applies a previously captured Snapshot or State payload.
+// Restore applies a previously captured Snapshot or State payload (either GSXP
+// binary or JSON).
 func (w *World) Restore(snapshot []byte) {
 	if w == nil || len(snapshot) == 0 {
+		return
+	}
+	if len(snapshot) >= len(binarySnapshotMagic) && string(snapshot[:len(binarySnapshotMagic)]) == binarySnapshotMagic {
+		_ = w.UnmarshalBinary(snapshot)
 		return
 	}
 	var state WorldState
@@ -83,18 +95,6 @@ func (w *World) Restore(snapshot []byte) {
 }
 
 // State returns the current authoritative state as JSON for broadcast.
-//
-// It returns nil for a nil world and nil when the snapshot will not marshal.
-// Because the result is usually written straight to a transport, a nil here
-// becomes an empty frame rather than an error, and a peer that receives nothing
-// cannot tell a marshalling failure from a world that was never stepped. Check
-// for nil before broadcasting when a missed frame matters.
-//
-// The bytes describe the state at the moment of the call. World carries no
-// mutex — the package has none — so this is not safe to call while another
-// goroutine steps the world. Reading a body's position while the step writes it
-// is a data race, not merely a stale frame. Serialize the call with the step,
-// or snapshot from the same goroutine that advances the simulation.
 func (w *World) State() []byte {
 	if w == nil {
 		return nil
@@ -166,6 +166,23 @@ func (w *World) StateSnapshot() WorldState {
 			}
 		}
 	}
+	if len(w.ignoredPairs) > 0 {
+		keys := make([]bodyPairKey, 0, len(w.ignoredPairs))
+		//gosx:allow map-range snapshot serializes ignored body pairs deterministically
+		for k := range w.ignoredPairs {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if keys[i].a != keys[j].a {
+				return keys[i].a < keys[j].a
+			}
+			return keys[i].b < keys[j].b
+		})
+		state.IgnoredPairs = make([]BodyPairState, len(keys))
+		for i, k := range keys {
+			state.IgnoredPairs[i] = BodyPairState{A: k.a, B: k.b}
+		}
+	}
 	for _, body := range w.bodies {
 		if body == nil {
 			continue
@@ -202,6 +219,7 @@ func (w *World) ApplyState(state WorldState) {
 	w.queryBuilt = 0
 	w.restoreContactCache(state.Contacts)
 	w.restoreConstraints(state.Constraints)
+	w.restoreIgnoredPairs(state.IgnoredPairs)
 	byIndex := make(map[int]*RigidBody, len(w.bodies))
 	byID := make(map[string]*RigidBody, len(w.bodies))
 	for _, body := range w.bodies {
@@ -276,6 +294,19 @@ func (w *World) restoreContactCache(contacts []ContactCacheState) {
 		}
 		cm.touchedStep = w.steps
 		w.contactCache[contactCacheKey{a: a, b: b}] = cm
+	}
+}
+
+func (w *World) restoreIgnoredPairs(pairs []BodyPairState) {
+	clear(w.ignoredPairs)
+	if len(pairs) == 0 {
+		return
+	}
+	if w.ignoredPairs == nil {
+		w.ignoredPairs = make(map[bodyPairKey]struct{}, len(pairs))
+	}
+	for _, pair := range pairs {
+		w.ignoredPairs[orderedBodyPairKey(pair.A, pair.B)] = struct{}{}
 	}
 }
 

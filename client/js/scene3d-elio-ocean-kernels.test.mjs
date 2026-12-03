@@ -1,3 +1,4 @@
+import { transpileScene3DSource } from "./scene3d-test-source.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -46,7 +47,7 @@ test("generated Elio ocean kernels match their embedded SHA-256 header", () => {
 test("generated Elio ocean kernels assign one frozen global", () => {
   assert.ok(!/^export /m.test(source), "classic script must not use ES exports");
   const window = {};
-  vm.runInNewContext(source, { window });
+  vm.runInNewContext(transpileScene3DSource(file, source), { window });
   const set = window.__gosx_scene3d_elio_ocean;
   assert.ok(set && Object.isFrozen(set) && Object.isFrozen(set.kernels));
   assert.equal(set.sha256, /^\/\/ sha256: ([0-9a-f]{64}) /m.exec(source)[1]);

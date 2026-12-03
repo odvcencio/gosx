@@ -621,7 +621,7 @@ test("the WGSL crowd pass composes with the renderer's frame structs and PBR fra
       const frag = path.join(dir, "crowd-fragment-" + name + ".wgsl");
       const patched = c.sceneCrowdFragmentWGSL(source);
       assert.match(patched, /@location\(6\) @interpolate\(flat\) crowdGlow: vec4f/);
-      assert.equal(patched.split("crowdGlowed(in, gosxPBRColor(in))").length - 1, 2, name + ": both entry points add the glow");
+      assert.equal(patched.split("crowdGlowed(in, gosxPBRColor(in))").length - 1, 3, name + ": color, specular and normal/SSS entry points add the glow");
       fs.writeFileSync(frag, patched);
       execFileSync("naga", [frag], { stdio: "pipe" });
     }
@@ -655,14 +655,14 @@ test("the GLSL crowd pass compiles against the renderer's PBR fragment", { skip:
 });
 
 test("renderer hooks stay single statements on existing lines", () => {
-  const gl = readSceneRendererBackendSrc("webgl"), gpu = readSceneRendererBackendSrc("webgpu");
-  assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.webgl\(gl, \{/g).length, 1);
+  const gl = readSceneRendererBackendSrc("webgl"), gpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
+  assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.webgl\(gl, Object\.assign\(\{/g).length, 1);
   assert.equal(gpu.match(/window\.__gosx_scene3d_crowd_api\?\.webgpu\(mainPass, \{/g).length, 1);
   assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(gl\)/g).length, 1);
   assert.equal(gpu.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(s\.device\)/g).length, 1);
   // The anchors the fragment patches need.
   assert.ok(gl.includes("void gosxApplyCustomFragment(inout vec3 color, inout float opacity, vec3 normal, vec3 worldPosition, vec2 uv) {}"));
-  assert.equal(gpu.match(/gosxPBRColor\(in\)/g).length, 2, "two fragment entry points call gosxPBRColor(in)");
+  assert.equal(gpu.match(/gosxPBRColor\(in\)/g).length, 3, "each fragment entry point calls gosxPBRColor(in)");
 });
 
 // A crowd's full level of detail is drawn only when the camera nears the
@@ -749,7 +749,7 @@ for (const parallel of [true, false]) {
 }
 
 test("wgpuCrowdEnsureBatchBuffers keeps state.params alive across initial alloc and capacity growth", async () => {
-  const webgpuSrc = readSceneRendererBackendSrc("webgpu");
+  const webgpuSrc = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
   const sliceStart = webgpuSrc.indexOf("function wgpuCrowdMaxBatchInstances(");
   const sliceEnd = webgpuSrc.indexOf("function wgpuCrowdDispatchWorkgroups(");
   assert.ok(sliceStart >= 0 && sliceEnd > sliceStart, "crowd buffer helpers found in webgpu source set");

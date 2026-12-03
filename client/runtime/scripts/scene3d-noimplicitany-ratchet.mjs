@@ -21,45 +21,29 @@
 // real implicit-any diagnostics:
 //   node scripts/scene3d-noimplicitany-ratchet.mjs --write-baseline
 
-import { execFileSync } from "node:child_process";
+import ts from "typescript";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, "..");
-const tscBin = path.join(runtimeRoot, "node_modules", ".bin", "tsc");
 const baselinePath = path.join(runtimeRoot, "scene3d", "noimplicitany-baseline.json");
 const writeBaseline = process.argv.includes("--write-baseline");
 
-function runTSC() {
-  try {
-    execFileSync(tscBin, ["--project", "tsconfig.scene3d.ratchet.json"], {
-      cwd: runtimeRoot,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return "";
-  } catch (err) {
-    // tsc exits non-zero when it reports diagnostics; that is the expected,
-    // normal path here (the whole point is to count them).
-    return (err.stdout || "") + (err.stderr || "");
-  }
+const config = ts.getParsedCommandLineOfConfigFile(
+  path.join(runtimeRoot, "tsconfig.scene3d.ratchet.json"), {},
+  { ...ts.sys, onUnRecoverableConfigFileDiagnostic(diagnostic) {
+    throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+  } },
+);
+const program = ts.createProgram(config.fileNames, config.options);
+const actual = new Map();
+for (const diagnostic of [...config.errors, ...ts.getPreEmitDiagnostics(program)]) {
+  if (!diagnostic.file) throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+  const file = path.relative(runtimeRoot, diagnostic.file.fileName).split(path.sep).join("/");
+  actual.set(file, (actual.get(file) || 0) + 1);
 }
-
-function countPerFile(output) {
-  const counts = new Map();
-  const linePattern = /^([^\r\n(]+)\(\d+,\d+\): error TS\d+:/gm;
-  let match;
-  while ((match = linePattern.exec(output)) !== null) {
-    const file = match[1].split(path.sep).join("/");
-    counts.set(file, (counts.get(file) || 0) + 1);
-  }
-  return counts;
-}
-
-const output = runTSC();
-const actual = countPerFile(output);
 
 if (writeBaseline) {
   const sorted = Object.fromEntries(

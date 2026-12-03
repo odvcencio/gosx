@@ -208,9 +208,9 @@ test(
       for (const [name, code] of Object.entries(variants)) {
         const file = path.join(dir, name + ".wgsl");
         fs.writeFileSync(file, code);
-        execFileSync("naga", [file], { stdio: "pipe" });
-        execFileSync("naga", [file, path.join(dir, name + ".spv")], { stdio: "pipe" });
-        execFileSync("naga", [file, path.join(dir, name + ".metal")], { stdio: "pipe" });
+        execFileSync("naga", [file], { stdio: ["ignore", "pipe", "pipe"] });
+        execFileSync("naga", [file, path.join(dir, name + ".spv")], { stdio: ["ignore", "pipe", "pipe"] });
+        execFileSync("naga", [file, path.join(dir, name + ".metal")], { stdio: ["ignore", "pipe", "pipe"] });
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -253,7 +253,7 @@ test("all built-in post shaders lower to HLSL without duplicate constructors", {
       const input = path.join(directory, name + ".wgsl");
       const output = path.join(directory, name + ".hlsl");
       fs.writeFileSync(input, code);
-      execFileSync("naga", [input, output], { stdio: "pipe" });
+      execFileSync("naga", [input, output], { stdio: ["ignore", "pipe", "pipe"] });
       const hlsl = fs.readFileSync(output, "utf8");
       const constructors = [...hlsl.matchAll(/^\s*[\w<>]+(?:\s*\[[^\]]+\])?\s+(Construct\w+)\s*\([^;{}]*\)\s*\{/gm)]
         .map(match => match[1]);

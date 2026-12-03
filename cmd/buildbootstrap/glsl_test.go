@@ -101,6 +101,15 @@ func TestBuiltinShaderPackingPreservesIndentedReplacementTargets(t *testing.T) {
 	}
 }
 
+func TestBuiltinShaderPackingSkipsWGSLBodyInterpolation(t *testing.T) {
+	const unsafe = "const WGSL_TEST = `  fn f(longValue: f32) -> f32 { return ${expr}; }`;"
+	const safe = "const WGSL_OTHER = `${header}\n  fn g(longValue: f32) -> f32 { return longValue; }`;"
+	packed := packBuiltinWGSL(unsafe + "\n" + safe)
+	if !strings.HasPrefix(packed, unsafe+"\n") || strings.Contains(packed, "g(longValue") || !strings.Contains(packed, "${header}") {
+		t.Fatalf("expected only the shader with module-level interpolation to be packed: %s", packed)
+	}
+}
+
 func TestWGSLPackingKeepsInterfacesHooksAndJavaScript(t *testing.T) {
 	source := "const userShader = `fn shade(userValue: f32) -> f32 { return userValue; }`;\n" +
 		"const WGSL_PBR_FRAGMENT = [\"struct Input { position: vec4f, };\", \"@fragment fn main(vertexInput: Input) -> @location(0) vec4f {\", \"    let _a = 1.0;\", \"    let scaledPosition = vertexInput.position * _a;\", \"    let protectedValue = scaledPosition;\", \"    return protectedValue;\", \"}\"].join(\"\\n\");\n" +

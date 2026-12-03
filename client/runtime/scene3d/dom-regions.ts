@@ -290,7 +290,7 @@
     return patch;
   }
 
-  function createSceneCustomPostDOMRegionTracker(mount: any, canvas: any, state: any, scheduleRender: any) {
+  function createSceneCustomPostDOMRegionTracker(mount: any, canvas: any, state: any, scheduleRender: any, applyUniforms = (window as any).__gosx_scene3d_api?.applyScenePostUniformsCommand) {
     var disposed = false;
     var raf: any = 0;
     var configs: any[] = [];
@@ -378,8 +378,8 @@
       var patchKey = JSON.stringify(entries);
       if (patchKey === lastPatchKey) return;
       lastPatchKey = patchKey;
-      if (typeof applyScenePostUniformsCommand === "function") {
-        applyScenePostUniformsCommand(state, { effects: entries });
+      if (typeof applyUniforms === "function") {
+        applyUniforms(state, { effects: entries });
       }
       scheduledRender("custom-post-dom-regions");
       if (mount && typeof mount.setAttribute === "function") {

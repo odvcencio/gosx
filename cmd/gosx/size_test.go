@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/assetmeasure"
-	"testing"
 )
 
 func TestSizeReportCountsColdStartRuntimeAssets(t *testing.T) {
@@ -50,11 +50,12 @@ func TestSizeReportCountsColdStartRuntimeAssets(t *testing.T) {
 	if report.ColdStartBytes != int64(len("wasm")+len("exec")+len("runtime")) {
 		t.Fatalf("unexpected cold start bytes: %#v", report)
 	}
-	if report.TotalBytes != int64(len("wasm")+len("islands")+len("exec")+len("standard-exec")+len("runtime")+len("feature-islands")+len("feature-engines")+len("scene")+len(runtimehost.NavigationRuntime)) {
+	hostBytes := checkSizeReportManagedHostAssets(t, report.Assets)
+	if report.TotalBytes != int64(len("wasm")+len("islands")+len("exec")+len("standard-exec")+len("runtime")+len("feature-islands")+len("feature-engines")+len("scene")+len(runtimehost.NavigationRuntime))+hostBytes {
 		t.Fatalf("unexpected total bytes: %#v", report)
 	}
-	if len(report.Assets) != 9 {
-		t.Fatalf("expected nine assets, got %#v", report.Assets)
+	if len(report.Assets) != 17 {
+		t.Fatalf("expected 17 assets, got %d", len(report.Assets))
 	}
 	profiles := map[string]sizeProfile{}
 	for _, profile := range report.Profiles {
@@ -69,6 +70,27 @@ func TestSizeReportCountsColdStartRuntimeAssets(t *testing.T) {
 	if profiles["go-wasm-engine"].Bytes != int64(len("standard-exec")+len("runtime")+len("feature-engines")) {
 		t.Fatalf("unexpected go-wasm-engine profile: %#v", profiles["go-wasm-engine"])
 	}
+}
+
+func checkSizeReportManagedHostAssets(t *testing.T, entries []sizeReportFile) int64 {
+	t.Helper()
+	byName := make(map[string]sizeReportFile, len(entries))
+	for _, entry := range entries {
+		byName[entry.Name] = entry
+	}
+	var total int64
+	for _, asset := range runtimehost.ManagedRuntimeAssets() {
+		entry, ok := byName[asset.Name+".js"]
+		if !ok || entry.File != filepath.Base(asset.Path) || entry.Bytes != int64(len(asset.Source)) {
+			t.Fatalf("missing or incorrect managed host entry for %s: %+v", asset.Name, entry)
+		}
+		if entry.BrotliWireBytes == nil || *entry.BrotliWireBytes != int64(len(asset.Brotli)) ||
+			entry.GzipWireBytes == nil || *entry.GzipWireBytes != int64(len(asset.Gzip)) {
+			t.Fatalf("incorrect managed host wire sizes for %s", asset.Name)
+		}
+		total += entry.Bytes
+	}
+	return total
 }
 
 // Test binaries omit dependency build metadata. Test the reporting boundary
@@ -166,8 +188,9 @@ func TestSizeAllCapabilityVariants(t *testing.T) {
 			t.Fatal("missing runtime asset", name)
 		}
 	}
-	// Four distinct WASM files and two JS files, plus navigation; full is an alias.
-	if report.TotalBytes != total || total != 24+int64(len(runtimehost.NavigationRuntime)) {
+	// Four distinct WASM files and two JS files, plus standalone and managed host scripts.
+	hostBytes := checkSizeReportManagedHostAssets(t, report.Assets)
+	if report.TotalBytes != total || total != 24+int64(len(runtimehost.NavigationRuntime))+hostBytes {
 		t.Fatal("capability aliases counted twice", report.TotalBytes, total)
 	}
 	profiles := map[string]bool{}

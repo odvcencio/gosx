@@ -14,78 +14,35 @@
 (function() {
   if (typeof window === "undefined" || window.__gosxScene3DBridge) return;
   window.__gosxScene3DBridge = true;
-  var api = (window.__gosx = window.__gosx || {}).scene3d = window.__gosx.scene3d || {};
-  var recoveryKey = "gosx:scene3d:force-webgl-next";
-
-  function loadCommandBridge() {
-    return ensureSceneGatedFeatureLoaded("command", "gosxScene3dCommandUrl", "/gosx/bootstrap-feature-scene3d-command.js");
-  }
-
-  window.__gosx_scene3d_apply_command_scripts = function(root) {
-    return loadCommandBridge().then(function(bridge) { return bridge && bridge.applyCommandScripts(root); });
-  };
-
-  // All public command and presentation calls share one demand-loaded bridge.
-  ["dispatchCommands", "live", "dispatchPoseFrame", "dispatchMotionFrame", "dispatchClipFrame", "playTimeline", "burstParticles", "setCamera", "setOrbit", "whenReady", "setAnimationClock"].forEach(function(method) {
-    api[method] = function() {
-      const args = arguments;
-      return loadCommandBridge().then(function(bridge) { return bridge[method](...args); });
-    };
+  var r = (window.__gosx = window.__gosx || {}).scene3d = window.__gosx.scene3d || {},
+    k = "gosx:scene3d:force-webgl-next",
+    L = () => ensureSceneGatedFeatureLoaded("command", "gosxScene3dCommandUrl", "/gosx/bootstrap-feature-scene3d-command.js"),
+    C = () => window.__gosx_scene3d_command_bridge;
+  window.__gosx_scene3d_apply_command_scripts = (e) => L().then((t) => t?.applyCommandScripts(e));
+  "getCamera oceanWater dispatchClipFrame decodeCommandRing applyCommandRing dispatchCommands live dispatchPoseFrame dispatchMotionFrame playTimeline burstParticles setCamera setOrbit whenReady setAnimationClock".split(" ").map((m, j, b) => {
+    r[m] = (...e) => (j < 5 ? C()?.[m](...e) : null) ?? (j < 2 ? null : j === 2 || j > 4 ? L().then((n) => n[m](...e)) : (L(), j === 4 && (b = e[2]?.fallbackCommands || !e[1]?.byteLength && e[1]) ? r.dispatchCommands(e[0], b, e[2]) : -1));
   });
-  // Clip frames arrive every simulation frame. Once the bridge is loaded, call it
-  // directly instead of chaining a load promise and a spread per frame.
-  const stagedClipFrame = api.dispatchClipFrame;
-  api.dispatchClipFrame = function() {
-    const bridge = window.__gosx_scene3d_command_bridge;
-    return bridge ? bridge.dispatchClipFrame.apply(bridge, arguments) : stagedClipFrame.apply(api, arguments);
-  };
-  // Crowd frames (scene.DispatchCrowdFrame, GSC1) go to the crowd chunk, which
-  // keeps a frame that arrives before its crowd draws and applies it then.
-  // Plain JavaScript (the test harnesses load this file untranspiled): the
-  // target and frame are read through arguments.
-  api.dispatchCrowdFrame = function() {
-    const args = arguments;
-    return ensureSceneGatedFeatureLoaded("crowd", "gosxScene3dCrowdUrl", "", true).then(() => window.__gosx_scene3d_crowd_api.apply(args[0], args[1]));
-  };
-  api.getCamera = function(target) {
-    return window.__gosx_scene3d_command_bridge?.getCamera(target) || null;
-  };
-  api.oceanWater = function(target, sink, stop) {
-    return window.__gosx_scene3d_command_bridge?.oceanWater(target, sink, stop) || null;
-  };
-  function forceWebGLRequested() {
+  r.dispatchCrowdFrame = (e, t) => ensureSceneGatedFeatureLoaded("crowd", "gosxScene3dCrowdUrl", "", true).then(() => window.__gosx_scene3d_crowd_api.apply(e, t));
+  function f() {
     if (window.__gosx_scene3d_force_webgl === true) return true;
-    try {
-      if (!window.sessionStorage || window.sessionStorage.getItem(recoveryKey) !== "1") return false;
-      window.sessionStorage.removeItem(recoveryKey);
-      window.__gosx_scene3d_force_webgl = true;
-      return true;
-    } catch (_e) {
-      return false;
-    }
+    try { var s = window.sessionStorage; return s?.getItem(k) !== "1" ? false : (s.removeItem(k), window.__gosx_scene3d_force_webgl = true); } catch { return false; }
   }
-  function requestWebGLRecovery(options) {
-    var reload = options && options.reload === true;
+  function q(e) {
     window.__gosx_scene3d_force_webgl = true;
-    try {
-      if (window.sessionStorage) window.sessionStorage.setItem(recoveryKey, "1");
-    } catch (_e) {}
-    if (reload && window.location && typeof window.location.reload === "function") window.location.reload();
-    return { forceWebGL: true, reload: reload };
+    try { window.sessionStorage?.setItem(k, "1"); } catch {}
+    return (e = e?.reload === true) && window.location?.reload?.(), { forceWebGL: true, reload: e };
   }
-  function clearWebGLRecovery() {
+  function z() {
     window.__gosx_scene3d_force_webgl = false;
-    try {
-      if (window.sessionStorage) window.sessionStorage.removeItem(recoveryKey);
-    } catch (_e) {}
+    try { window.sessionStorage?.removeItem(k); } catch {}
     return { forceWebGL: false };
   }
-  api.forceWebGLRequested = api.isWebGLRecoveryActive = forceWebGLRequested;
-  api.requestWebGLRecovery = requestWebGLRecovery;
-  api.clearWebGLRecovery = clearWebGLRecovery;
-  window.__gosx_scene3d_force_webgl_requested = window.__gosx_scene3d_is_webgl_recovery_active = forceWebGLRequested;
-  window.__gosx_scene3d_request_webgl_recovery = requestWebGLRecovery;
-  window.__gosx_scene3d_clear_webgl_recovery = clearWebGLRecovery;
-  window.__gosx_scene3d = api;
-  window.__gosx_scene3d_force_webgl_requested();
+  r.forceWebGLRequested = r.isWebGLRecoveryActive = f;
+  r.requestWebGLRecovery = q;
+  r.clearWebGLRecovery = z;
+  window.__gosx_scene3d_force_webgl_requested = window.__gosx_scene3d_is_webgl_recovery_active = f;
+  window.__gosx_scene3d_request_webgl_recovery = q;
+  window.__gosx_scene3d_clear_webgl_recovery = z;
+  window.__gosx_scene3d = r;
+  f();
 })();

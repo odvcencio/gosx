@@ -272,8 +272,10 @@ test('a pose arriving before first hydration stays deferred without a rejection'
 
 test('CPU stages enter the identity cache and membership retires only removed playback owners', async () => {
   const {c,run}=fixture();
-  const stageStart=source.indexOf('  async function sceneStageModelHydration(');
-  vm.runInContext(source.slice(stageStart,source.indexOf('  function sceneDestroyStagedModelHydrations(',stageStart)),c);
+  const leaf = fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-hydration.ts'), 'utf8');
+  const stage = leaf.slice(leaf.indexOf('  async function sceneStageModelHydration('), leaf.indexOf('  async function hydrateGeneration('));
+  vm.runInContext(ts.transpileModule(stage, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText, c);
+  c.sceneModelHydrationAPI = () => ({ stage: c.sceneStageModelHydration });
   c.sceneModelHydrationIsCurrent=()=>true;
   c.loadSceneModelAsset=async()=>({objects:[{skin:{},vertices:{count:3}}],skins:[{}],nodes:[{}],points:[],labels:[],sprites:[],html:[],lights:[]});
   c.sceneModelWithAssetFit=m=>m;
@@ -295,7 +297,7 @@ test('CPU stages enter the identity cache and membership retires only removed pl
     state._modelSkins=cpuStage.modelSkins;
     state._hydratedModelRecords={modelCount:1,objects:cpuStage.objects.map(o=>o.id),staticModels:new Map(),rigidInstances:new Map([[key,cpuStage]]),rigidInstancesByID:new Map([[model.id,sceneRigidMembershipDescriptor(state,key,cpuStage)]])};`);
   const commitEnd=source.indexOf('  function sceneReconcileRigidInstanceMembership(');
-  vm.runInContext(source.slice(source.indexOf('  function sceneRigidMembershipSnapshotModel('),commitEnd),c);
+  vm.runInContext(ts.transpileModule(source.slice(source.indexOf('  function sceneRigidMembershipSnapshotModel('),commitEnd), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
   Object.assign(c,{sceneNumber:(v,f)=>Number.isFinite(v)?v:f,sceneModelHydrationCounts:()=>({}),publishSceneModelHydrationStatus(){},gosxSceneEmit(){},sceneModelHydrationOutcome:()=>({committed:true}),sceneDestroyStagedModelHydrations(){},hydrateSceneStateModels(){throw Error('full hydration called')}});
   const survivor=run('cpuStage.modelSkins[0]');
   for(let cycle=0;cycle<20;cycle++) {

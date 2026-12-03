@@ -284,6 +284,7 @@ interface GIController {
       "struct BVHTriangleShading { n0: vec3f, u0: f32, n1: vec3f, v0: f32, n2: vec3f, u1: f32, v1: f32, u2: f32, v2: f32, area: f32 };",
       "struct BVHMaterial { baseColorOpacity: vec4f, pbrParams: vec4f, emissiveColorStrength: vec4f, coatSheen: vec4f, sheenColorAniso: vec4f, extraLobes: vec4f };",
       "struct BVHHit { t: f32, u: f32, v: f32, triIndex: u32, materialIndex: u32, objectIndex: u32, hit: u32, _pad: u32 };",
+      "struct BVHSurfaceSample { normal: vec3f, geoNormal: vec3f, tangent: vec3f, bitangent: vec3f, uv: vec2f, materialIndex: u32, frontFace: u32 };",
       "@group(0) @binding(0) var<uniform> bvhHeader: BVHHeader;",
       "@group(0) @binding(1) var<storage, read> bvhNodes: array<BVHNode>;",
       "@group(0) @binding(2) var<storage, read> bvhTriIndices: array<u32>;",
@@ -292,6 +293,7 @@ interface GIController {
       "@group(0) @binding(5) var<storage, read> bvhMaterials: array<BVHMaterial>;",
       "fn bvhTraceStacklessClosest(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> BVHHit { return BVHHit(tMax, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u); }",
       "fn bvhTraceAnyHit(origin: vec3f, dir: vec3f, tMin: f32, tMax: f32) -> bool { return false; }",
+      "fn bvhSampleSurface(hit: BVHHit, rayDir: vec3f) -> BVHSurfaceSample { return BVHSurfaceSample(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec2f(0.0), hit.materialIndex, 1u); }",
     ].join("\n");
   }
 
@@ -405,7 +407,7 @@ interface GIController {
       "@group(0) @binding(0) var<uniform> giParams: GIParams;",
       "@group(0) @binding(1) var<storage, read> ddgiRayResults: array<vec4f>;",
       "@group(0) @binding(2) var prevDistAtlas: texture_2d<f32>;",
-      "@group(0) @binding(3) var outDistAtlas: texture_storage_2d<rg16float, write>;",
+      "@group(0) @binding(3) var outDistAtlas: texture_storage_2d<rgba16float, write>;",
       "@compute @workgroup_size(8, 8, 1) fn updateDistance(@builtin(global_invocation_id) gid: vec3u) {",
       "    let probeSize = giParams.atlasParams.y;",
       "    let tileSize = probeSize + 2u;",
@@ -984,8 +986,8 @@ interface GIController {
 
     let irrA = makeAtlasTex("ddgi-irr-a", irrW, irrH, "rgba16float");
     let irrB = makeAtlasTex("ddgi-irr-b", irrW, irrH, "rgba16float");
-    let distA = makeAtlasTex("ddgi-dist-a", distW, distH, "rg16float");
-    let distB = makeAtlasTex("ddgi-dist-b", distW, distH, "rg16float");
+    let distA = makeAtlasTex("ddgi-dist-a", distW, distH, "rgba16float");
+    let distB = makeAtlasTex("ddgi-dist-b", distW, distH, "rgba16float");
 
     let rcCascadesA: { tex: any; view: any }[] = [];
     let rcCascadesB: { tex: any; view: any }[] = [];
@@ -1660,13 +1662,25 @@ interface GIController {
     configKey: string;
   }>();
 
-  function disposeGIResources(device?: any): void {
-    if (!device || typeof device !== "object") return;
-    const entry = deviceGIState.get(device);
+  function resolveGIOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
+    if (ownerOrCtx && typeof ownerOrCtx === "object") {
+      if (ownerOrCtx.owner && typeof ownerOrCtx.owner === "object") return ownerOrCtx.owner;
+      if (ownerOrCtx.resources && typeof ownerOrCtx.resources === "object") {
+        return ownerOrCtx.resources.owner || ownerOrCtx.resources.device || ownerOrCtx.resources;
+      }
+      if (!deviceHint) return ownerOrCtx;
+    }
+    return (deviceHint && typeof deviceHint === "object") ? deviceHint : null;
+  }
+
+  function disposeGIResources(ownerOrDevice?: any): void {
+    const key = resolveGIOwnerKey(ownerOrDevice);
+    if (!key) return;
+    const entry = deviceGIState.get(key);
     if (!entry) return;
     entry.controller?.dispose();
     entry.bvhSync?.dispose?.();
-    deviceGIState.delete(device);
+    deviceGIState.delete(key);
   }
 
   function renderGIFrame(ctx: any): Record<string, any> {
@@ -1698,10 +1712,11 @@ interface GIController {
       normCfg.ddgi.raysPerProbe,
     ].join("|");
 
-    let state = deviceGIState.get(device);
+    const ownerKey = resolveGIOwnerKey(ctx, device) || device;
+    let state = deviceGIState.get(ownerKey);
     if (!state) {
       state = { controller: null, bvhSync: null, configKey: "" };
-      deviceGIState.set(device, state);
+      deviceGIState.set(ownerKey, state);
     }
 
     const bvhApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_bvh_wgpu_api) || null;

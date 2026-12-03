@@ -95,6 +95,7 @@ func MotionScopeWithOptions(program *motion.Program, options MotionScopeOptions,
 		Layer:    "bootstrap",
 		Fallback: "html",
 	})...)
+	attrs = appendMotionStudioOrigins(attrs, program)
 	remaining := program
 	cssText := ""
 	compile := options.CompileCSS == nil || *options.CompileCSS

@@ -89,6 +89,52 @@ func shaderAlias(i int) string {
 	i -= 26
 	return string([]rune{rune('a' + i/26), rune('a' + i%26)})
 }
+
+type shaderFunction struct{ start, body, end, name int }
+
+func shaderFunctions(tokens []shaderToken, wgsl bool) []shaderFunction {
+	var functions []shaderFunction
+	for i := 0; i+3 < len(tokens); i++ {
+		if !(wgsl && tokens[i].text == "fn" || !wgsl && shaderType(tokens[i].text)) || !tokens[i+1].identifier || tokens[i+2].text != "(" {
+			continue
+		}
+		close := shaderPair(tokens, i+2, "(", ")")
+		if wgsl && close >= 0 {
+			// WGSL return types and attributes sit between ')' and the body.
+			for close+1 < len(tokens) && tokens[close+1].text != "{" {
+				close++
+			}
+		}
+		if close < 0 || close+1 >= len(tokens) || tokens[close+1].text != "{" {
+			continue
+		}
+		end := shaderPair(tokens, close+1, "{", "}")
+		if end < 0 {
+			continue
+		}
+		functions = append(functions, shaderFunction{i, close + 1, end, i + 1})
+		i = end
+	}
+	return functions
+}
+
+// A substitution can expand to the name of a parameter or local. Its value
+// is opaque to the packer, so preserve the entire shader in that case.
+func interpolatesWGSLBody(source string, substitutions []int) bool {
+	if len(substitutions) == 0 {
+		return false
+	}
+	tokens := shaderTokens(source)
+	for _, fn := range shaderFunctions(tokens, true) {
+		for _, offset := range substitutions {
+			if offset >= tokens[fn.body].end && offset < tokens[fn.end].start {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func shaderLocalEdits(code string, pinned map[string]bool) []shaderEdit {
 	return shaderLocalEditsLanguage(code, pinned, false)
 }
@@ -114,32 +160,12 @@ func shaderLocalEditsLanguage(code string, pinned map[string]bool, wgsl bool) []
 			i = end
 		}
 	}
-	type function struct{ start, end, name int }
-	var functions []function
+	functions := shaderFunctions(tokens, wgsl)
 	covered := make([]bool, len(tokens))
-	for i := 0; i+3 < len(tokens); i++ {
-		if !(wgsl && tokens[i].text == "fn" || !wgsl && shaderType(tokens[i].text)) || !tokens[i+1].identifier || tokens[i+2].text != "(" {
-			continue
-		}
-		close := shaderPair(tokens, i+2, "(", ")")
-		if wgsl && close >= 0 {
-			// WGSL return types and attributes sit between ')' and the body.
-			for close+1 < len(tokens) && tokens[close+1].text != "{" {
-				close++
-			}
-		}
-		if close < 0 || close+1 >= len(tokens) || tokens[close+1].text != "{" {
-			continue
-		}
-		end := shaderPair(tokens, close+1, "{", "}")
-		if end < 0 {
-			continue
-		}
-		functions = append(functions, function{i, end, i + 1})
-		for j := i; j <= end; j++ {
+	for _, fn := range functions {
+		for j := fn.start; j <= fn.end; j++ {
 			covered[j] = true
 		}
-		i = end
 	}
 	globals := map[string]bool{}
 	for i, token := range tokens {
@@ -362,11 +388,20 @@ func packBuiltinShaders(code string, wgsl bool) string {
 	for _, constant := range constants {
 		var pieces []shaderPiece
 		var joined strings.Builder
+		var substitutions []int
 		var gather func(*gotreesitter.Node)
 		gather = func(node *gotreesitter.Node) {
 			kind := node.Type(grammar)
 			if kind == "string" || kind == "template_string" {
 				start, end, value := shaderLiteral(bytes, node, grammar)
+				if wgsl && kind == "template_string" {
+					for i := 0; i < int(node.ChildCount()); i++ {
+						child := node.Child(i)
+						if child.Type(grammar) == "template_substitution" {
+							substitutions = append(substitutions, joined.Len()+int(child.StartByte())-start)
+						}
+					}
+				}
 				pieces = append(pieces, shaderPiece{start, end, joined.Len()})
 				joined.WriteString(value)
 				joined.WriteByte('\n')
@@ -377,6 +412,9 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			}
 		}
 		gather(constant)
+		if interpolatesWGSLBody(joined.String(), substitutions) {
+			continue
+		}
 		for _, piece := range pieces {
 			var protected []shaderPiece
 			literal := string(bytes[piece.start:piece.end])

@@ -3,6 +3,7 @@
   "chunks": [
     {
       "name": "bootstrap.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
         "bootstrap-src/00-textlayout.ts",
         "bootstrap-src/01a-textlayout-inline-prefix.ts",
@@ -12,7 +13,6 @@
         "bootstrap-src/05-document-env.ts",
         "bootstrap-src/05a-audio-mixer.ts",
         "bootstrap-src/06-motion-core.ts",
-        "../runtime/host/compatibility.ts",
         "../runtime/host/document-lifecycle.ts",
         "../runtime/generated/runtime-abi.ts",
         "../runtime/wasm/abi.ts",
@@ -87,6 +87,7 @@
         "../runtime/scene3d/webgpu-shadows.ts",
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
+        "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
         "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
@@ -112,6 +113,8 @@
         "../runtime/scene3d/asset-ext.ts",
         "../runtime/scene3d/asset-meshopt.ts",
         "../runtime/scene3d/animation.ts",
+        "../runtime/scene3d/model-hydration.ts",
+        "bootstrap-src/scene3d-control-forms.ts",
         "bootstrap-src/19b-scene-control-forms.ts",
         "bootstrap-src/16d-scene-webgl-bridge.ts",
         "../runtime/scene3d/mount-backend.ts",
@@ -126,6 +129,7 @@
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
         "../runtime/scene3d/optional-chunks.ts",
+        "bootstrap-src/scene3d-navigation-reuse.ts",
         "../runtime/scene3d/pipeline-warmup.ts",
         "../runtime/scene3d/text-atlas.ts",
         "../runtime/scene3d/mount-telemetry.ts",
@@ -135,7 +139,6 @@
         "../runtime/scene3d/mount-lifecycle.ts",
         "../runtime/scene3d/mount-presentation.ts",
         "../runtime/scene3d/mount.ts",
-        "bootstrap-src/28-video-sync-fallback.ts",
         "../runtime/host/events.ts",
         "../runtime/host/modules.ts",
         "../runtime/host/deferred-engines.ts",
@@ -156,13 +159,13 @@
     },
     {
       "name": "bootstrap-lite.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
         "bootstrap-src/00-textlayout.ts",
         "bootstrap-src/04-telemetry.ts",
         "bootstrap-src/05-document-env.ts",
         "bootstrap-src/05a-audio-mixer.ts",
         "bootstrap-src/06-motion-core.ts",
-        "../runtime/host/compatibility.ts",
         "../runtime/host/document-lifecycle.ts",
         "../runtime/host/disclosure.ts",
         "../runtime/host/request.ts",
@@ -177,13 +180,13 @@
     },
     {
       "name": "bootstrap-runtime.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
         "bootstrap-src/00-textlayout.ts",
         "bootstrap-src/04-telemetry.ts",
         "bootstrap-src/05-document-env.ts",
         "bootstrap-src/05a-audio-mixer.ts",
         "bootstrap-src/06-motion-core.ts",
-        "../runtime/host/compatibility.ts",
         "../runtime/host/document-lifecycle.ts",
         "../runtime/generated/runtime-abi.ts",
         "../runtime/wasm/abi.ts",
@@ -212,9 +215,9 @@
     },
     {
       "name": "bootstrap-feature-islands.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
         "bootstrap-src/26a-feature-islands-prefix.ts",
-        "../runtime/host/compatibility.ts",
         "../runtime/host/events.ts",
         "../runtime/host/disposal.ts",
         "bootstrap-src/30h-tail-capability-probe.ts",
@@ -224,13 +227,12 @@
     },
     {
       "name": "bootstrap-feature-engines.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
         "bootstrap-src/feature-registration-prefix.ts",
         "bootstrap-src/26b-feature-engines-prefix.ts",
-        "../runtime/host/compatibility.ts",
         "bootstrap-src/26b1-canvas2d-painter.ts",
         "bootstrap-src/26b2-canvas-board-labels.ts",
-        "bootstrap-src/28-video-sync-fallback.ts",
         "bootstrap-src/30h-tail-capability-probe.ts",
         "../runtime/host/modules.ts",
         "bootstrap-src/30b-tail-engine-mounting.ts",
@@ -239,10 +241,18 @@
       ]
     },
     {
+      "name": "bootstrap-feature-video.js",
+      "sources": [
+        "bootstrap-src/feature-registration-prefix.ts",
+        "bootstrap-src/28-video-sync-fallback.ts",
+        "bootstrap-src/video-player.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-hubs.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
         "bootstrap-src/26c-feature-hubs-prefix.ts",
-        "../runtime/host/compatibility.ts",
         "../runtime/host/hubs.ts",
         "bootstrap-src/30c1-tail-hub-fight-input.ts",
         "bootstrap-src/30c2-tail-arcade-audio.ts",
@@ -261,9 +271,9 @@
     },
     {
       "name": "bootstrap-feature-controllers.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
         "bootstrap-src/26h-feature-controllers-prefix.ts",
-        "../runtime/host/compatibility.ts",
         "../runtime/host/controllers.ts",
         "bootstrap-src/26h-feature-controllers-suffix.ts"
       ]
@@ -335,7 +345,6 @@
         "bootstrap-src/15b-scene-planner.ts",
         "bootstrap-src/15c-scene-backend-registry.ts",
         "bootstrap-src/15a-scene-postfx-shared.ts",
-        "../runtime/scene3d/dom-regions.ts",
         "../runtime/scene3d/ocean-waves.ts",
         "bootstrap-src/16c-scene-shared-pbr.ts",
         "bootstrap-src/16c1-scene-detail.ts",
@@ -352,11 +361,11 @@
         "../runtime/scene3d/mount-quality.ts",
         "../runtime/scene3d/overlays.ts",
         "../runtime/scene3d/mount-viewport.ts",
-        "../runtime/scene3d/overlay-dom.ts",
         "../runtime/scene3d/mount-controls.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
         "../runtime/scene3d/optional-chunks.ts",
+        "bootstrap-src/scene3d-navigation-reuse.ts",
         "../runtime/scene3d/mount-telemetry.ts",
         "../runtime/scene3d/mount-input.ts",
         "../runtime/scene3d/geometry-assets.ts",
@@ -437,7 +446,6 @@
         "../runtime/scene3d/webgpu-shadows.ts",
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
-        "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-passes.ts",
         "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
         "../runtime/scene3d/webgpu.ts",
@@ -451,7 +459,6 @@
         "../runtime/scene3d/webgpu-points.ts",
         "../runtime/scene3d/webgpu-soft-particles.ts",
         "../runtime/scene3d/webgpu-postfx.ts",
-        "../runtime/scene3d/webgpu-crowd.ts",
         "bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts"
       ]
     },
@@ -537,6 +544,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-postfx-webgpu.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26o-feature-scene3d-postfx-webgpu-prefix.ts",
         "../runtime/scene3d/taa-wgpu.ts",
@@ -647,6 +655,43 @@
       "name": "bootstrap-feature-audio-worklet.js",
       "sources": [
         "../runtime/host/audio-worklet-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-water.js",
+      "sources": [
+        "bootstrap-src/scene3d-webgpu-water-shaders.ts",
+        "../runtime/scene3d/webgpu-water.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-crowd.js",
+      "sources": [
+        "../runtime/scene3d/webgpu-crowd.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-model-hydration.js",
+      "sources": [
+        "../runtime/scene3d/model-hydration.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-control-forms.js",
+      "sources": [
+        "bootstrap-src/scene3d-control-forms.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-overlay-dom.js",
+      "sources": [
+        "../runtime/scene3d/overlay-dom.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-dom-regions.js",
+      "sources": [
+        "../runtime/scene3d/dom-regions.ts"
       ]
     },
     {
@@ -802,10 +847,55 @@
     },
     {
       "name": "stripe-bridge.js",
+      "requires": ["../runtime/host/host-compat.js"],
       "sources": [
-        "../runtime/host/compatibility.ts",
         "../runtime/host/stripe-bridge.ts"
       ]
+    }
+  ],
+  "embedded": [
+    {
+      "name": "../runtime/host/host-compat.js",
+      "sources": ["../runtime/host/compatibility.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-managed.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": ["../runtime/host/disclosure.ts", "../runtime/host/navigation.ts", "../runtime/host/navigation-page-services.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-runtime.min.js",
+      "sources": ["../runtime/host/compatibility.ts", "../runtime/host/disclosure.ts", "../runtime/host/navigation.ts", "../runtime/host/navigation-page-services.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-reorder.js",
+      "requires": ["../runtime/host/navigation-managed.js"],
+      "sources": ["../runtime/host/navigation-reorder.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-transfer.js",
+      "requires": ["../runtime/host/navigation-managed.js"],
+      "sources": ["../runtime/host/navigation-transfer.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-countdown.js",
+      "requires": ["../runtime/host/navigation-managed.js"],
+      "sources": ["../runtime/host/navigation-countdown.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-cues.js",
+      "requires": ["../runtime/host/navigation-managed.js"],
+      "sources": ["../runtime/host/navigation-cues.ts"]
+    },
+    {
+      "name": "../runtime/host/patch-managed.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": ["../runtime/host/patch.ts"]
+    },
+    {
+      "name": "../runtime/host/relay-managed.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": ["../runtime/host/relay.ts"]
     }
   ]
 }

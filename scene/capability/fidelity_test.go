@@ -291,38 +291,39 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 		full(glSrc.path, gl, "u_dispersion").
 		assertAgrees("Chromatic RGB dispersion split uses u_dispersion in volumeTransmission.")
 
-	// Diffuse transmission and subsurface: no scene input and no
-	// shader symbol on either backend. Each lowercase stem would appear in a
+	// Diffuse transmission and WebGL subsurface: no scene input and no
+	// shader symbol on those backends. Each lowercase stem would appear in a
 	// uniform, a struct field or a function name once a path existed.
+	// WebGPU now carries the material "subsurface" mask for separable SSS
+	// diffusion via the hair-sss post pass (direct lighting remains opaque).
 	for _, c := range []struct {
-		lobe  Lobe
-		stems []string
+		lobe    Lobe
+		backend Backend
+		src     src
+		stems   []string
 	}{
-		{LobeDiffuseTransmit, []string{"diffuseTransmission", "DiffuseTransmission"}},
-		{LobeSubsurface, []string{"subsurface", "Subsurface"}},
+		{LobeDiffuseTransmit, BackendWebGPU, gpuSrc, []string{"diffuseTransmission", "DiffuseTransmission"}},
+		{LobeDiffuseTransmit, BackendWebGL, glSrc, []string{"diffuseTransmission", "DiffuseTransmission"}},
+		{LobeSubsurface, BackendWebGL, glSrc, []string{"subsurface", "Subsurface"}},
 	} {
-		for _, b := range []struct {
-			backend Backend
-			src     src
-		}{{BackendWebGPU, gpuSrc}, {BackendWebGL, glSrc}} {
-			// core is the stem that a working path must carry; a missing stem
-			// reads as unsupported, a present stem raises the reading.
-			present := ""
-			for _, stem := range c.stems {
-				if strings.Contains(b.src.text, stem) {
-					present = stem
-					break
-				}
+		present := ""
+		for _, stem := range c.stems {
+			if strings.Contains(c.src.text, stem) {
+				present = stem
+				break
 			}
-			symbol := c.stems[0]
-			if present != "" {
-				symbol = present
-			}
-			lobeEvidenceFor(t, c.lobe, b.backend).
-				core(b.src.path, b.src.text, symbol).
-				assertAgrees(fmt.Sprintf("The renderer carries no %q symbol, so no path draws the lobe.", c.stems[0]))
 		}
+		symbol := c.stems[0]
+		if present != "" {
+			symbol = present
+		}
+		lobeEvidenceFor(t, c.lobe, c.backend).
+			core(c.src.path, c.src.text, symbol).
+			assertAgrees(fmt.Sprintf("The renderer carries no %q symbol, so no path draws the lobe.", c.stems[0]))
 	}
+	lobeEvidenceFor(t, LobeSubsurface, BackendWebGPU).
+		core(gpuSrc.path, gpuSrc.text, "subsurface").
+		assertAgrees("Material subsurface mask drives opt-in screen-space separable SSS diffusion; direct lighting stays opaque without hairSSS.")
 
 	// Object motion blur. WebGPU adds a velocity for each retained or skinned
 	// mesh that moved, but not for instanced batches or crowds. WebGL2 has no

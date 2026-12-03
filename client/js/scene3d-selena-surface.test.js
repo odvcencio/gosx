@@ -41,7 +41,7 @@ function validate(t, tool, args, source, ext) {
   try { execFileSync(tool, ["--version"], { stdio: "ignore" }); } catch (_error) { t.skip(tool + " not on PATH"); return; }
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gosx-surface-")), "shader" + ext);
   fs.writeFileSync(file, source);
-  execFileSync(tool, [...args, file], { stdio: "pipe" });
+  execFileSync(tool, [...args, file], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 function between(source, start, end) {
@@ -148,29 +148,28 @@ test("WebGL builds an instanced surface program from the instanced vertex stage"
 });
 
 test("WebGPU instanced pipelines take a surface variant's layout and fragment", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
-  const start = source.indexOf("function getPBRInstancedPipeline("), end = source.indexOf("function getPBRInstancedCullPipeline(", start);
-  assert.ok(start >= 0 && end > start);
   const created = [];
-  const c = createContext({}).context;
-  c.pipeState = { pipelineCache: {}, targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: true, pbrPipelineLayout: "pbr-layout", detailResources: { pipelineLayout: "detail-layout" }, pbrInstancedVertexModule: "instanced-vertex" };
-  c.device = {};
-  c.pbrKeyPrefix = () => ""; c.pbrFragment = (_ps, _dev, detail) => detail ? "detail-frag" : "pbr-frag";
-  c.wgpuActivePBRTarget = (ps, ds) => c.wgpuPBRTarget(c.sceneWebGPUColorTarget(ps.targetFormat, ps.selectiveBloom), ds);
-  c.wgpuPipelineKey = (...parts) => parts.join("|"); c.sceneWebGPUColorTarget = (format) => format;
-  c.wgpuCreatePBRInstancedPipeline = (...args) => (created.push(args), { n: created.length });
-  // The variant choice lives in top-level helpers outside the renderer closure.
-  const helpers = source.slice(source.indexOf("function wgpuInstancedSurface("), source.indexOf("function createSceneWebGPURenderer("));
-  vm.runInContext(ts.transpileModule(helpers + source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, c);
+  const c = rendererContext("webgpu");
+  const state = {
+    pipelineCache: {}, targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: true,
+    pbrPipelineLayout: "pbr-layout", pbrFragmentModule: "pbr-frag", pbrInstancedVertexModule: "instanced-vertex",
+    detailResources: { pipelineLayout: "detail-layout", fragment: "detail-frag" },
+  };
+  const device = {
+    pushErrorScope() {},
+    popErrorScope: async () => null,
+    createRenderPipeline(desc) { created.push(desc); return desc; },
+  };
   const surface = { key: "surface0", pipelineLayout: "surface-layout", fragment: "surface-frag" };
-  const plain = c.getPBRInstancedPipeline(c.pipeState, c.device, "alpha", false, false), detail = c.getPBRInstancedPipeline(c.pipeState, c.device, "alpha", false, true), hooked = c.getPBRInstancedPipeline(c.pipeState, c.device, "alpha", false, surface);
-  assert.deepEqual(created.map((args) => [args[1], args[3]]), [["pbr-layout", "pbr-frag"], ["detail-layout", "detail-frag"], ["surface-layout", "surface-frag"]]);
-  assert.ok(created.every((args) => args[2] === "instanced-vertex"), "every variant uses the instanced vertex stage");
-  assert.equal(created[2][4], "alpha", "the blend mode reaches the pipeline");
-  assert.equal(c.getPBRInstancedPipeline(c.pipeState, c.device, "alpha", false, surface), hooked, "one pipeline per variant");
+  const create = (variant) => c.getPBRInstancedPipeline(state, device, "alpha", false, variant);
+  const plain = create(false), detail = create(true), hooked = create(surface);
+  assert.deepEqual(created.map(desc => [desc.layout, desc.fragment.module]), [["pbr-layout", "pbr-frag"], ["detail-layout", "detail-frag"], ["surface-layout", "surface-frag"]]);
+  assert.ok(created.every(desc => desc.vertex.module === "instanced-vertex"), "every variant uses the instanced vertex stage");
+  assert.equal(created[2].fragment.targets[0].blend.color.srcFactor, "src-alpha");
+  assert.equal(create(surface), hooked, "one pipeline per variant");
   assert.equal(new Set([plain, detail, hooked]).size, 3);
   // The surface fragment reads these vertex outputs; the instanced vertex stage must declare them.
-  const c2 = rendererContext("webgpu"), vertex = vm.runInContext("WGSL_PBR_INSTANCED_VERTEX", c2);
+  const vertex = vm.runInContext("WGSL_PBR_INSTANCED_VERTEX", c);
   const output = between(vertex, "struct VertexOutput {", "};");
   for (const field of ["worldPos", "normal", "uv", "tangent", "bitangent", "instanceColor"]) assert.ok(output.includes(field + ":"), "VertexOutput has " + field);
 });
@@ -288,7 +287,7 @@ test("WebGPU retains one @group(2) buffer and uploads changed surface parameters
 // material block in the shipped text, and the names it declares must survive.
 test("the surface splice matches the packed shaders in the shipped chunks", () => {
   for (const [backend, chunk, start, albedoRead, end, splice, names] of [
-    ["webgpu", "bootstrap-feature-scene3d-webgpu.js", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", /"[ \t]*var albedo = material\.albedo;"/, /"@fragment fn fragmentMain/, "sceneWebGPUSelenaSurfaceFragment",
+    ["webgpu", "bootstrap-feature-scene3d-webgpu.js", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", /"[ \t]*var albedo = material\.albedo;/, /"@fragment fn fragmentMain/, "sceneWebGPUSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "alphaEnabled", "coverage", "cutoff", "blendOpacity", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
     ["webgl", "bootstrap-feature-scene3d-webgl.js", "void main() {", /"[ \t]*vec3 albedo ?= ?u_albedo;"/, /"[ \t]*gosxSpecularOutput ?= ?vec4\(max\(/, "sceneWebGLSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "masked", "blendTexAlpha", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],

@@ -18,6 +18,7 @@ package wire
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"time"
 )
 
@@ -51,13 +52,14 @@ const (
 type Kind byte
 
 const (
-	KindInput    Kind = 'i'
-	KindPing     Kind = 'p'
-	KindPong     Kind = 'o'
-	KindWelcome  Kind = 'w'
-	KindRoom     Kind = 'r'
-	KindKeyframe Kind = 'k'
-	KindDelta    Kind = 'd'
+	KindInput       Kind = 'i'
+	KindPing        Kind = 'p'
+	KindPong        Kind = 'o'
+	KindWelcome     Kind = 'w'
+	KindRoom        Kind = 'r'
+	KindKeyframe    Kind = 'k'
+	KindDelta       Kind = 'd'
+	KindAOISnapshot Kind = 'a'
 )
 
 // KindOf returns the kind of frame, or false when frame is not a wire frame.
@@ -66,7 +68,7 @@ func KindOf(frame []byte) (Kind, bool) {
 		return 0, false
 	}
 	switch k := Kind(frame[1]); k {
-	case KindInput, KindPing, KindPong, KindWelcome, KindRoom, KindKeyframe, KindDelta:
+	case KindInput, KindPing, KindPong, KindWelcome, KindRoom, KindKeyframe, KindDelta, KindAOISnapshot:
 		return k, true
 	}
 	return 0, false
@@ -597,3 +599,73 @@ func (r *reader) blob(limit int) []byte {
 }
 
 func (r *reader) done() bool { return !r.bad && r.off == len(r.b) }
+
+// AOIEntity describes one replicable spatial entity on the wire or in AOI
+// filtering.
+type AOIEntity struct {
+	ID             uint32
+	Pos            [3]float64
+	Radius         float64
+	Priority       float64
+	ByteSize       int
+	AlwaysRelevant bool
+	Payload        []byte
+}
+
+// AppendAOISnapshot encodes a filtered AOI entity slice into a binary room
+// frame starting with Prefix and KindAOISnapshot.
+func AppendAOISnapshot(dst []byte, tick uint64, entities []AOIEntity) []byte {
+	dst = append(dst, Prefix, byte(KindAOISnapshot))
+	dst = binary.AppendUvarint(dst, tick)
+	dst = binary.AppendUvarint(dst, uint64(len(entities)))
+	for _, e := range entities {
+		dst = binary.LittleEndian.AppendUint32(dst, e.ID)
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(float32(e.Pos[0])))
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(float32(e.Pos[1])))
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(float32(e.Pos[2])))
+		dst = binary.AppendUvarint(dst, uint64(len(e.Payload)))
+		dst = append(dst, e.Payload...)
+	}
+	return dst
+}
+
+// DecodeAOISnapshot decodes a frame encoded by AppendAOISnapshot.
+func DecodeAOISnapshot(frame []byte) (uint64, []AOIEntity, error) {
+	if len(frame) < 2 || frame[0] != Prefix || Kind(frame[1]) != KindAOISnapshot {
+		return 0, nil, ErrMalformed
+	}
+	r := reader{b: frame, off: 2}
+	tick := r.uvarint()
+	count := r.uvarint()
+	if r.bad || count > 65536 {
+		return 0, nil, ErrMalformed
+	}
+	entities := make([]AOIEntity, 0, count)
+	for i := uint64(0); i < count; i++ {
+		if r.off+16 > len(frame) {
+			return 0, nil, ErrMalformed
+		}
+		id := binary.LittleEndian.Uint32(frame[r.off:])
+		x := float64(math.Float32frombits(binary.LittleEndian.Uint32(frame[r.off+4:])))
+		y := float64(math.Float32frombits(binary.LittleEndian.Uint32(frame[r.off+8:])))
+		z := float64(math.Float32frombits(binary.LittleEndian.Uint32(frame[r.off+12:])))
+		r.off += 16
+		payload := r.blob(MaxStateSize)
+		if r.bad {
+			return 0, nil, ErrMalformed
+		}
+		var payloadCopy []byte
+		if len(payload) > 0 {
+			payloadCopy = append([]byte(nil), payload...)
+		}
+		entities = append(entities, AOIEntity{
+			ID:      id,
+			Pos:     [3]float64{x, y, z},
+			Payload: payloadCopy,
+		})
+	}
+	if !r.done() {
+		return 0, nil, ErrMalformed
+	}
+	return tick, entities, nil
+}

@@ -1,3 +1,95 @@
+function createSceneWebGPUWater(host: any) {
+  const {
+    sceneMat4MultiplyInto, scenePBRProjectionMatrix, scenePBRProjectionMatrixForCamera,
+    wgpuCreatePBRPipeline, wgpuPipelineKey,
+    WGPU_PBR_VERTEX_LAYOUT, WGSL_COMMON_CONSTANTS, WGSL_FRAME_STRUCTS, WGSL_MATERIAL_STRUCT,
+    WGSL_PBR_VOUT, createMaterialBindGroup, createSelenaBindGroup,
+    createSelenaComputeBindGroup, createSelenaPostBindGroup, getSelenaComputePipeline,
+    getSelenaPipeline, getSelenaPostPipeline, sceneBool,
+    sceneColorRGBA, sceneEmptyRenderWaterObjectSceneTexturePassesStats,
+    sceneEmptyUpdateWaterSystemsStats, sceneNumber, scenePBRObjectRenderPass,
+    sceneRenderCamera, sceneSelenaResourceRef, sceneWebGPUIsSelenaMaterial,
+    uploadFrameUniforms, uploadLights,
+    webGPUBindComputedMorphBuffer, webGPUBindElioSelenaAttribute, webGPUBindElioSkinnedBuffers,
+    webGPUBindRetainedMeshAttribute, webGPUBindSceneMeshVertexBuffer,
+    webGPUObjectComputedMorphDrawRecord, webGPUObjectIsSkinned, wgpuBlendState,
+    wgpuBundlePhysicalLights, wgpuCreateTrackedBuffer, wgpuCreateValidatedPipeline,
+    wgpuLoadCubeTexture, wgpuLoadTexture, wgpuRequirePipeline,
+    wgpuSceneSelenaTextureDescriptors, wgpuSceneSelenaTextureURL,
+  } = host;
+  function uploadWaterReflectionFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, width: any, height: any, toneMap: any) {
+    if (camera && camera.mode === "ortho2d") {
+      return uploadFrameUniforms(uniformState, gpuRes, device, camera, width, height, toneMap);
+    }
+    var cam = sceneRenderCamera(camera);
+    var aspect = Math.max(0.0001, width / Math.max(1, height));
+    var position = sceneWaterCameraWorldPosition(cam);
+    var direction = sceneWaterCameraWorldDirection(cam);
+    var target = {
+      x: position.x + direction.x,
+      y: position.y + direction.y,
+      z: position.z + direction.z,
+    };
+    var eye = sceneWaterMirrorWaterPoint(position);
+    var reflectedTarget = sceneWaterMirrorWaterPoint(target);
+    var reflectedUp = sceneWaterReflectionCameraUp(camera);
+    sceneWaterLookAtViewMatrix(eye, reflectedTarget, reflectedUp, uniformState.scratchViewMatrix);
+    if (typeof scenePBRProjectionMatrixForCamera === "function") {
+      scenePBRProjectionMatrixForCamera(cam, aspect, uniformState.scratchProjMatrix);
+    } else {
+      scenePBRProjectionMatrix(cam.fov, aspect, cam.near, cam.far, uniformState.scratchProjMatrix);
+    }
+
+    uniformState.scratchProjMatrix[2]  = 0.5 * (uniformState.scratchProjMatrix[2]  + uniformState.scratchProjMatrix[3]);
+    uniformState.scratchProjMatrix[6]  = 0.5 * (uniformState.scratchProjMatrix[6]  + uniformState.scratchProjMatrix[7]);
+    uniformState.scratchProjMatrix[10] = 0.5 * (uniformState.scratchProjMatrix[10] + uniformState.scratchProjMatrix[11]);
+    uniformState.scratchProjMatrix[14] = 0.5 * (uniformState.scratchProjMatrix[14] + uniformState.scratchProjMatrix[15]);
+    sceneMat4MultiplyInto(uniformState.scratchSelenaViewProjection, uniformState.scratchProjMatrix, uniformState.scratchViewMatrix);
+
+    var f = uniformState._frameUniformF;
+    var u = uniformState._frameUniformU;
+    f.set(uniformState.scratchViewMatrix, 0);
+    f.set(uniformState.scratchProjMatrix, 16);
+    f[32] = eye.x;
+    f[33] = eye.y;
+    f[34] = eye.z;
+    f[36] = width;
+    f[37] = height;
+    u[38] = toneMap ? 1 : 0;
+    u[39] = 0;
+    device.queue.writeBuffer(gpuRes.frameUniformBuffer, 0, f);
+    return {
+      kind: cam.kind,
+      x: eye.x,
+      y: eye.y,
+      z: eye.z,
+      fov: cam.fov,
+      near: cam.near,
+      far: cam.far,
+    };
+  }
+  function getWaterObjectMeshPipeline(pipeState: any, device: any, texturePassMode: any, blendMode: any, depthWrite: any) {
+    var normalizedMode = texturePassMode === 2 ? 2 : 1;
+    var normalizedBlend = blendMode === "alpha" || blendMode === "additive" ? blendMode : "alpha";
+    var normalizedDepthWrite = depthWrite !== false;
+    var key = wgpuPipelineKey("water-object-mesh-" + normalizedMode, normalizedBlend, normalizedDepthWrite, WATER_OBJECT_TEXTURE_FORMAT, "depth24plus", 1);
+    if (pipeState.waterObjectMeshPipelineCache[key]) return pipeState.waterObjectMeshPipelineCache[key];
+    var fragmentModule = normalizedMode === 2 ? pipeState.waterObjectMeshClippedFragmentModule : pipeState.waterObjectMeshRefractionFragmentModule;
+    if (!fragmentModule) return null;
+    var pipeline = wgpuCreatePBRPipeline(device, pipeState.pbrPipelineLayout, pipeState.pbrVertexModule, fragmentModule, normalizedBlend, normalizedDepthWrite, WATER_OBJECT_TEXTURE_FORMAT, 1);
+    pipeState.waterObjectMeshPipelineCache[key] = pipeline;
+    return pipeline;
+  }
+
+  const {
+    SCENE_WATER_COMPUTE_SOURCE, SCENE_WATER_RENDER_VERTEX_SOURCE,
+    SCENE_WATER_RENDER_FRAGMENT_SOURCE, SCENE_WATER_RENDER_BELOW_FRAGMENT_SOURCE,
+    SCENE_WATER_POOL_VERTEX_SOURCE, SCENE_WATER_POOL_FRAGMENT_SOURCE,
+    SCENE_WATER_CAUSTICS_VERTEX_SOURCE, SCENE_WATER_CAUSTICS_FRAGMENT_SOURCE,
+    SCENE_WATER_OBJECT_TEXTURE_VERTEX_SOURCE, SCENE_WATER_OBJECT_TEXTURE_FRAGMENT_SOURCE,
+    SCENE_WATER_OBJECT_SHADOW_FRAGMENT_SOURCE, SCENE_WATER_OBJECT_MESH_SHADOW_VERTEX_SOURCE,
+    SCENE_WATER_OBJECT_MESH_SHADOW_FRAGMENT_SOURCE, sceneWaterObjectMeshFragmentSource,
+  } = sceneWebGPUWaterShaders(host);
   var WATER_MAX_DISPLACEMENT_SPHERES = 32;
   var WATER_CAUSTICS_TEXTURE_FORMAT = "rgba8unorm";
   var WATER_CAUSTICS_TEXTURE_SIZE = 1024;
@@ -33,14 +125,6 @@
   // deltaTime/timeSeconds and are excluded from the "did anything
   // meaningful change" comparison.
   var WATER_UNIFORM_VOLATILE_WORDS = 6;
-  function sceneWebGPUWaterDebugSkipsUpdate(mode) {
-    return mode === "no-water" || mode === "no-update";
-  }
-
-  function sceneWebGPUWaterDebugSkipsDraw(mode) {
-    return mode === "compute-only" || mode === "no-draw" || sceneWebGPUWaterDebugSkipsUpdate(mode);
-  }
-
   function sceneWaterResolution(value) {
     var raw = Math.floor(sceneNumber(value, 256));
     if (!Number.isFinite(raw) || raw <= 0) raw = 256;
@@ -1810,7 +1894,7 @@
     var cubeLoaded = Boolean(cubeRecord && cubeRecord.loaded && cubeRecord.view);
     var cubePending = Boolean(cubeRecord && cubeRecord.pending && !cubeRecord.loaded && !cubeRecord.failed);
     var cubeFailed = Boolean(cubeRecord && cubeRecord.failed);
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
+    var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
     var tileRecord = tileURL ? wgpuLoadTexture(device, tileURL, waterState.gpuRes.textureCache) : null;
     var tileLoaded = Boolean(tileRecord && tileRecord.loaded && tileRecord.view);
     var tilePending = Boolean(tileRecord && tileRecord.pending && !tileRecord.loaded && !tileRecord.failed);
@@ -1854,7 +1938,7 @@
     var entry = system && system.entry || {};
     if (!entry.cubeMap) return system.renderBindGroups[system.activeIndex];
     var cubeRecord = wgpuLoadCubeTexture(device, entry.cubeMap, waterState.gpuRes.textureCache);
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
+    var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
     var tileRecord = tileURL ? wgpuLoadTexture(device, tileURL, waterState.gpuRes.textureCache) : null;
     var cubeView = (cubeRecord && cubeRecord.view) || null;
     var tileView = (tileRecord && tileRecord.view) || null;
@@ -1875,7 +1959,7 @@
   function getWaterPoolBindGroupCached(system, waterState: any, device: any) {
     if (!system) return null;
     var entry = system.entry || {};
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
+    var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
     var tileRecord = tileURL ? wgpuLoadTexture(device, tileURL, waterState.gpuRes.textureCache) : null;
     var tileView = (tileRecord && tileRecord.view) || null;
     var cache = system._poolBindGroups;
@@ -1904,7 +1988,7 @@
     if (!system) return null;
     var activeBuffer = buffer || (system.activeIndex === 0 ? system.bufferA : system.bufferB);
     var entry = system.entry || {};
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
+    var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
     var tileRecord = tileURL ? wgpuLoadTexture(device, tileURL, waterState.gpuRes.textureCache) : null;
     var tileLoaded = Boolean(tileRecord && tileRecord.loaded && tileRecord.view);
     var tilePending = Boolean(tileRecord && tileRecord.pending && !tileRecord.loaded && !tileRecord.failed);
@@ -2466,7 +2550,7 @@
     // Mirror createWaterPoolBindGroup's tile-texture bookkeeping so
     // diagnostics (waterPoolTileTexture* stats) stay accurate regardless of
     // which pool path rendered this frame. wgpuLoadTexture is memoized by
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ // URL in textureCache, so this is not a duplicate fetch.
+    // URL in textureCache, so this is not a duplicate fetch.
     var tileRecord = tileURL ? wgpuLoadTexture(device, tileURL, waterState.gpuRes.textureCache) : null;
     system.waterPoolTileRequested = !!tileURL;
     system.waterPoolTileLoaded = Boolean(tileRecord && tileRecord.loaded && tileRecord.view);
@@ -2514,7 +2598,7 @@
       objectReflectionTex: sceneWaterSelenaResourceRef(system, "reflection"),
       objectClippedReflectionTex: sceneWaterSelenaResourceRef(system, "clippedReflection"),
       height: sceneWaterSelenaResourceRef(system, "state"),
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ };
+    };
     var tileRecord = tileURL ? wgpuLoadTexture(device, tileURL, waterState.gpuRes.textureCache) : null;
     var cubeRecord = cubeURL ? wgpuLoadCubeTexture(device, cubeURL, waterState.gpuRes.textureCache) : null;
     system.waterSurfaceTileRequested = !!tileURL;
@@ -3591,23 +3675,7 @@
   }
 
   function renderWaterObjectSceneTexturePasses(records, encoder, bundle, materials, frameBindGroup, pbrBuffers, width, height, toneMap, waterState: any, device: any) {
-    var stats = {
-      waterObjectTexturePasses: 0,
-      waterObjectTextureTargets: 0,
-      waterObjectTexturePixels: 0,
-      waterObjectTextureWidth: 0,
-      waterObjectTextureHeight: 0,
-      waterObjectTexturePixelBudget: 0,
-      waterObjectTextureMeshPasses: 0,
-      waterObjectTextureMeshDrawCalls: 0,
-      waterObjectTextureSelenaDrawCalls: 0,
-      waterObjectTextureFallbackPasses: 0,
-      waterObjectTextureCandidateObjects: 0,
-      waterObjectTextureSelectedObjects: 0,
-      waterObjectTextureFallbackMissingObjects: 0,
-      waterObjectTextureFallbackMissingResources: 0,
-      waterObjectTextureCandidateProfile: "",
-    };
+    var stats = sceneEmptyRenderWaterObjectSceneTexturePassesStats();
     if (!encoder || !Array.isArray(records) || records.length === 0) return stats;
     var restoredFrame = false;
     for (var i = 0; i < records.length; i++) {
@@ -3766,142 +3834,7 @@
     var currentTime = currentNowMS / 1000;
     var waterLifecycleActive = lifecycleActive !== false;
     var records = syncWaterSystems(entries, width, height, waterState, waterState.meshState, waterState.timingState, device);
-    var stats = {
-      records: records,
-      waterSystems: records.length,
-      waterCells: 0,
-      waterVertices: 0,
-      waterComputeDispatches: 0,
-      waterSimulationTicks: 0,
-      waterSolverSubsteps: 0,
-      waterDroppedTicks: 0,
-      waterDroppedTicksThisFrame: 0,
-      waterSimulationCatchUpCap: 1,
-      waterSimulationTickSeq: 0,
-      waterSolverSubstepSeq: 0,
-      waterNormalDispatches: 0,
-      waterNormalDispatchSeq: 0,
-      waterSampledStateCopies: 0,
-      waterSampledStateSyncSeq: 0,
-      // M5 at-rest gating (water-parity-campaign) -- see
-      // WATER_REST_ENERGY_EPSILON's comment above for the mechanism.
-      // waterAtRestSystems: how many systems are parked (skipping sim
-      // substeps/normal/state-copy/caustics THIS frame) right now.
-      // waterRestSubstepsSkipped: cumulative solver substeps NOT dispatched
-      // because their system was at rest -- the direct measure of the win.
-      waterAtRestSystems: 0,
-      waterRestSubstepsSkipped: 0,
-      // M6 per-frame churn audit -- see waterUniformSnapshotChanged's
-      // comment (near sceneWaterUniformData). Direct measure of the
-      // uniform-upload dedup: how many "commit" writeBuffer calls actually
-      // hit the GPU (waterUniformUploads) vs were skipped because nothing
-      // but the volatile time/frameIndex header changed (waterUniformUploadsSkipped).
-      waterUniformUploads: 0,
-      waterUniformUploadsSkipped: 0,
-      waterQualityTier: "full",
-      waterQualityRevision: 0,
-      waterSurfaceResolution: 0,
-      waterActiveCausticsResolution: 0,
-      waterActiveObjectShadowResolution: 0,
-      waterActiveObjectTextureWidth: 0,
-      waterActiveObjectTextureHeight: 0,
-      waterActiveObjectTexturePixelBudget: 0,
-      waterQualityAllocationPending: 0,
-      waterQualityAllocationFailures: 0,
-      waterQualityAllocationRetryFrame: 0,
-      waterQualityDPRCap: Infinity,
-      waterExpensivePassCadence: 1,
-      waterAuthoredComputeSystems: 0,
-      waterAuthoredComputeDispatches: 0,
-      waterAuthoredComputeFallbacks: 0,
-      // Compute kernels routed through the generic descriptor-driven Selena
-      // feedback-compute path (getSelenaComputePipeline/
-      // createSelenaComputeBindGroup, dispatchWaterComputeStage above).
-      // waterSelenaComputeSystems counts a system once if ANY of its 5
-      // kernels have Selena WGSL+descriptor configured (mirrors
-      // waterAuthoredComputeSystems' "was authored, not necessarily
-      // dispatched-this-frame" semantics); waterSelenaComputeDispatches/
-      // waterSelenaComputeFallbacks aggregate across all 5 kernels and every
-      // dispatch call site (continuous + one-shot events), mirroring the
-      // render passes' waterSelenaXxxPasses/waterSelenaXxxFallbacks pattern.
-      waterSelenaComputeSystems: 0,
-      waterSelenaComputeDispatches: 0,
-      waterSelenaComputeFallbacks: 0,
-      waterDropDispatches: 0,
-      waterDropDispatchTotal: 0,
-      waterLastDropEventID: 0,
-      waterObjectSystems: 0,
-      waterObjectDispatches: 0,
-      waterObjectEventDispatches: 0,
-      waterLastObjectDisplacementEventID: 0,
-      waterObjectSpheres: 0,
-      waterRoundedSystems: 0,
-      waterCornerRadius: 0,
-      waterLightDirX: 0,
-      waterLightDirY: 0,
-      waterLightDirZ: 0,
-      waterCausticSystems: 0,
-      waterCausticPasses: 0,
-      waterCausticTexturePixels: 0,
-      waterAuthoredCausticSystems: 0,
-      waterAuthoredCausticPasses: 0,
-      waterAuthoredCausticFallbacks: 0,
-      waterAuthoredCausticFallbackReason: "",
-      waterAuthoredCausticSourceBytes: 0,
-      waterEntryCausticSourceBytes: 0,
-      waterResolvedCausticSourceBytes: 0,
-      waterAuthoredSurfaceSourceBytes: 0,
-      waterEntrySurfaceSourceBytes: 0,
-      waterResolvedSurfaceSourceBytes: 0,
-      waterManifestShaderSystems: 0,
-      waterManifestShaderFields: 0,
-      waterManifestCausticSourceBytes: 0,
-      waterManifestSurfaceSourceBytes: 0,
-      waterBundleShaderSystems: waterState.activeWaterShaderSourcesByID ? waterState.activeWaterShaderSourcesByID.size : 0,
-      waterBundleCausticSourceBytes: 0,
-      waterBundleSurfaceSourceBytes: 0,
-      waterObjectTexturePasses: 0,
-      waterObjectTextureTargets: 0,
-      waterObjectTexturePixels: 0,
-      waterObjectTextureWidth: 0,
-      waterObjectTextureHeight: 0,
-      waterObjectTexturePixelBudget: 0,
-      waterObjectTextureMeshPasses: 0,
-      waterObjectTextureMeshDrawCalls: 0,
-      waterObjectTextureSelenaDrawCalls: 0,
-      waterObjectTextureFallbackPasses: 0,
-      waterObjectTextureCandidateObjects: 0,
-      waterObjectTextureSelectedObjects: 0,
-      waterObjectTextureFallbackMissingObjects: 0,
-      waterObjectTextureFallbackMissingResources: 0,
-      waterObjectTextureCandidateProfile: "",
-      waterObjectShadowPasses: 0,
-      waterObjectShadowTexturePixels: 0,
-      waterObjectShadowMeshPasses: 0,
-      waterObjectShadowMeshDrawCalls: 0,
-      waterAuthoredObjectShadowPasses: 0,
-      waterAuthoredObjectShadowFallbacks: 0,
-      waterAuthoredObjectMeshShadowPasses: 0,
-      waterAuthoredObjectMeshShadowFallbacks: 0,
-      waterObjectShadowFallbackPasses: 0,
-      waterObjectShadowFallbackMissingObjects: 0,
-      waterObjectShadowFallbackMissingResources: 0,
-      waterReflectionSystems: 0,
-      waterRefractionSystems: 0,
-      waterObjectOpticsSystems: 0,
-      // Caustics/object-shadow/compound-shadow/object-mesh-shadow passes
-      // routed through the generic descriptor-driven Selena WebGPU render
-      // path. See sceneWaterCausticsUsesSelena/getWaterCausticsSelenaDraw,
-      // getWaterObjectShadowSelenaDraw, getWaterObjectMeshShadowSelenaDraw
-      // above (the surface/surface-below/pool equivalents are aggregated by
-      // drawWaterSystemEntries/drawWaterPoolEntries instead).
-      waterSelenaCausticPasses: 0,
-      waterSelenaCausticFallbacks: 0,
-      waterSelenaObjectShadowPasses: 0,
-      waterSelenaObjectShadowFallbacks: 0,
-      waterSelenaObjectMeshShadowPasses: 0,
-      waterSelenaObjectMeshShadowFallbacks: 0,
-    };
+    var stats = sceneEmptyUpdateWaterSystemsStats(records, waterState);
     var manifestShaderStats = sceneWaterManifestShaderSourceStats(waterState, waterState.canvas);
     stats.waterManifestShaderSystems = manifestShaderStats.systems;
     stats.waterManifestShaderFields = manifestShaderStats.fields;
@@ -4362,3 +4295,7 @@
       waterState.waterClockAPI.sceneWaterResetClock(system.waterClock, nowMS, active, paused || sceneBool(system.entry && system.entry.paused, false));
     }
   }
+  return { sceneWaterObjectTextureSelenaContext, updateWaterSystems, renderWaterObjectSceneTexturePasses, drawWaterPoolEntries, drawWaterSystemEntries, setLifecycle, disposeWaterSystems, ensureWaterPipelines, sceneWaterShaderSourcesFromEntries, sceneHydrateWaterEntriesFromSources };
+}
+
+if (typeof window !== "undefined") (window as any).__gosx_scene3d_webgpu_water_api = { create: createSceneWebGPUWater };

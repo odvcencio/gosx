@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -59,6 +60,11 @@ func TestDocsIndexRendersLoadedCatalogThroughNestedLayout(t *testing.T) {
 		t.Fatalf("GET /docs status = %d", response.Code)
 	}
 	body := response.Body.String()
+	for _, pattern := range []string{`<h1\b[^>]*>\s*Documentation\s*</h1>`, `<nav\b[^>]*class="docs-guide-navigation"`, `<form\b[^>]*action="/docs"`} {
+		if !regexp.MustCompile(pattern).MatchString(body) {
+			t.Fatalf("rendered /docs missing %s in %s", pattern, body)
+		}
+	}
 	for _, want := range []string{"Documentation", "Start &amp; foundations", "Typed component proof", `value="strict typed props"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rendered /docs missing %q in %s", want, body)

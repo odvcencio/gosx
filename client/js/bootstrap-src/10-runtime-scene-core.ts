@@ -873,7 +873,7 @@
 
   function sceneNormalizeMaterialLobes(item, current) {
     const out = {};
-    for (const key of ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "iridescence", "anisotropy"]) {
+    for (const key of ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "iridescence", "anisotropy", "subsurface"]) {
       const val = sceneObjectMaterialValue(item, key);
       if (key === "sheenRoughness" && val === undefined && current.sheenRoughness === undefined) continue;
       const fallback = key === "sheenRoughness" ? 0.5 : 0;
@@ -1605,7 +1605,7 @@
       override.alphaCutoff = sceneNormalizeMaterialAlphaCutoff(sceneObjectMaterialValue(current, "alphaCutoff"), null);
     }
     if (sceneObjectMaterialHasValue(current, "detail")) override.detail = sceneNormalizeDetail(sceneObjectMaterialValue(current, "detail"));
-    for (const key of ["clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor"]) {
+    for (const key of ["clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "subsurface"]) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -3158,19 +3158,16 @@
     if (!source || typeof source.uri !== "string" || !source.uri.trim()) {
       return null;
     }
+    const low = (k, d) => typeof source[k] === "string" ? source[k].trim().toLowerCase() : (d || "");
+    const u32 = k => Math.max(0, Math.floor(sceneNumber(source[k], 0)));
+    const wrap = k => [33071, 33648, 10497].indexOf(source[k]) >= 0 ? source[k] : 0;
     return {
       uri: source.uri.trim(),
-      role: typeof source.role === "string" ? source.role.trim().toLowerCase() : "",
-      colorSpace: typeof source.colorSpace === "string" ? source.colorSpace.trim().toLowerCase() : "",
-      channels: typeof source.channels === "string" ? source.channels.trim().toLowerCase() : "",
-      view: typeof source.view === "string" ? source.view.trim().toLowerCase() : "2d",
-      format: typeof source.format === "string" ? source.format.trim().toLowerCase() : "",
-      mipLevels: Math.max(0, Math.floor(sceneNumber(source.mipLevels, 0))),
-      width: Math.max(0, Math.floor(sceneNumber(source.width, 0))),
-      height: Math.max(0, Math.floor(sceneNumber(source.height, 0))),
-      faces: Math.max(0, Math.floor(sceneNumber(source.faces, 0))),
-      wrapS: [33071, 33648, 10497].indexOf(source.wrapS) >= 0 ? source.wrapS : 0,
-      wrapT: [33071, 33648, 10497].indexOf(source.wrapT) >= 0 ? source.wrapT : 0,
+      role: low("role"), colorSpace: low("colorSpace"), channels: low("channels"),
+      view: low("view", "2d"), format: low("format"),
+      mipLevels: u32("mipLevels"), width: u32("width"), height: u32("height"), faces: u32("faces"),
+      wrapS: wrap("wrapS"),
+      wrapT: wrap("wrapT"),
     };
   }
 
@@ -3205,7 +3202,7 @@
       brdfLUT: normalizeSceneTextureDescriptor(source.brdfLUT, null),
       brdfModel: typeof source.brdfModel === "string" ? source.brdfModel.trim() : "",
       roughnessPerLevel: Array.isArray(source.roughnessPerLevel)
-        ? source.roughnessPerLevel.map(function(value) { return sceneNumber(value, 0); })
+        ? source.roughnessPerLevel.map(v => sceneNumber(v, 0))
         : [],
       sphericalHarmonics: Array.isArray(source.sphericalHarmonics)
         ? sceneCloneData(source.sphericalHarmonics)
@@ -3227,19 +3224,19 @@
     if (raw.clouds && mode === "physical") sky.clouds = sceneSkyClouds(raw.clouds);
     if (mode !== "physical") return sky;
     // Physical-sky parameters keep "zero means the default"; see scene/sky.go.
-    const sun = sceneIsPlainObject(raw.sunDirection) ? raw.sunDirection : {};
+    const vec3 = o => { const g = sceneIsPlainObject(o) ? o : {}; return { x: sceneNumber(g.x, 0), y: sceneNumber(g.y, 0), z: sceneNumber(g.z, 0) }; };
     const clamp = (key, lo, hi) => { const v = sceneNumber(raw[key], 0); return v === 0 ? 0 : Math.max(lo, Math.min(hi, v)); };
     Object.assign(sky, {
-      sunDirection: { x: sceneNumber(sun.x, 0), y: sceneNumber(sun.y, 0), z: sceneNumber(sun.z, 0) },
+      sunDirection: vec3(raw.sunDirection),
       turbidity: clamp("turbidity", 1, 20), rayleigh: clamp("rayleigh", 0, 8),
       mieCoefficient: clamp("mieCoefficient", 0, 0.1), mieDirectionalG: clamp("mieDirectionalG", 0, 0.999),
       sunDiskRadius: Math.min(5, sceneNumber(raw.sunDiskRadius, 0)),
     });
     if (sceneIsPlainObject(raw.night)) { // Night layer (scene.SkyNight); zero keeps its documented default.
-      const n = raw.night, moon = sceneIsPlainObject(n.moonDirection) ? n.moonDirection : {}, num = key => sceneNumber(n[key], 0);
+      const n = raw.night, num = key => sceneNumber(n[key], 0);
       sky.night = { starDensity: Math.min(1, num("starDensity")), starBrightness: Math.min(4, num("starBrightness")),
         starSeed: Math.max(0, Math.floor(num("starSeed"))) % 4294967296,
-        moonDirection: { x: sceneNumber(moon.x, 0), y: sceneNumber(moon.y, 0), z: sceneNumber(moon.z, 0) },
+        moonDirection: vec3(n.moonDirection),
         moonPhase: num("moonPhase") - Math.floor(num("moonPhase")), moonRadius: Math.min(5, num("moonRadius")),
         moonIntensity: Math.min(4, num("moonIntensity")) };
     }
@@ -3258,9 +3255,7 @@
     let bathymetry = null;
     if (source) {
       const src = typeof source.src === "string" ? source.src.trim() : "";
-      const minX = sceneNumber(source.minX, 0), minZ = sceneNumber(source.minZ, 0);
-      const maxX = sceneNumber(source.maxX, 0), maxZ = sceneNumber(source.maxZ, 0);
-      const minHeight = sceneNumber(source.minHeight, 0), maxHeight = sceneNumber(source.maxHeight, 0);
+      const [minX, minZ, maxX, maxZ, minHeight, maxHeight] = ["minX", "minZ", "maxX", "maxZ", "minHeight", "maxHeight"].map(k => sceneNumber(source[k], 0));
       if (src && maxX > minX && maxZ > minZ && maxHeight > minHeight) {
         const encoding = typeof source.encoding === "string" && source.encoding.trim().toLowerCase() === "signed-sqrt" ? "signed-sqrt" : "linear";
         bathymetry = { src, minX, minZ, maxX, maxZ, minHeight, maxHeight, encoding };
@@ -3289,7 +3284,7 @@
     // Spectral ocean: Go normalizes the spectrum and computes the read-only swellWaves (scene.OceanSwellWaves).
     if (sceneIsPlainObject(raw.spectrum)) { out.spectrum = sceneCloneData(raw.spectrum); out.swellWaves = sceneCloneData(raw.swellWaves || []); }
     // The Elio ocean graph's value parameters and tween seconds, computed in Go (scene/ocean_graph.go); passed through unchanged.
-    if (out.spectrum && sceneIsPlainObject(raw.graphParams)) { out.graphParams = {}; for (const key of Object.keys(raw.graphParams)) if (Number.isFinite(raw.graphParams[key])) out.graphParams[key] = raw.graphParams[key]; if (Number.isFinite(raw.graphTween)) out.graphTween = raw.graphTween; if (sceneIsPlainObject(raw.graphNodes)) { out.graphNodes = {}; for (const key of Object.keys(raw.graphNodes)) if (typeof raw.graphNodes[key] === "string" && raw.graphNodes[key]) out.graphNodes[key] = raw.graphNodes[key]; } }
+    if (out.spectrum && sceneIsPlainObject(raw.graphParams)) { const gp = raw.graphParams, gn = raw.graphNodes; out.graphParams = {}; for (const key of Object.keys(gp)) if (Number.isFinite(gp[key])) out.graphParams[key] = gp[key]; if (Number.isFinite(raw.graphTween)) out.graphTween = raw.graphTween; if (sceneIsPlainObject(gn)) { out.graphNodes = {}; for (const key of Object.keys(gn)) if (typeof gn[key] === "string" && gn[key]) out.graphNodes[key] = gn[key]; } }
     if (sceneIsPlainObject(raw.wake)) out.wake = { nodeId: typeof raw.wake.nodeId === "string" ? raw.wake.nodeId : "", enabled: raw.wake.enabled === true, length: sceneNumber(raw.wake.length, 0), beam: sceneNumber(raw.wake.beam, 0), debug: raw.wake.debug === true };
     if (Array.isArray(raw.masks)) out.masks = raw.masks.filter(id => id && typeof id === "string");
     // Presentation (scene.OceanPresentation): the water's clock scale, drift in m/s and sea-state transition time.
@@ -3313,119 +3308,58 @@
     return typeof source[key] === "string" ? source[key] : "";
   }
 
+  const MOONSHOT_ENV_KEYS = "visBuffer,vsm,gi,pathTracer,taau,hairSSS,gpuBVH,elioVFX,elioSynth,floatingOrigin,worldStream,pipelineIDBCache,areaLights,wboit".split(",");
+  function sceneStampEnvHash(env) {
+    if (typeof hashEnvironmentContent !== "function") return;
+    let h = hashEnvironmentContent(env);
+    for (let s = JSON.stringify(MOONSHOT_ENV_KEYS.map(k => env[k])), j = 0; j < s.length; j++) h = Math.imul(h ^ s.charCodeAt(j), 16777619) >>> 0;
+    env._envHash = h;
+  }
+
   function normalizeSceneEnvironment(raw, fallback) {
-    const base = sceneIsPlainObject(fallback) ? fallback : {};
-    const source = sceneIsPlainObject(raw) ? raw : {};
-    const lifecycle = sceneNormalizeLifecycle(source, base);
-    const has = key => Object.prototype.hasOwnProperty.call(source, key);
-    const text = key => sceneEnvironmentText(source, key) || sceneEnvironmentText(base, key);
-    const scalar = (key, minimum, maximum) => sceneClampNumberOrCSSVar(source[key], sceneNumber(base[key], 0), minimum, maximum);
-    const haze = Object.prototype.hasOwnProperty.call(source, "haze") ? source.haze : base.haze;
-    // Auto exposure stays the authored object; the renderers' post-effect
-    // chunks fill its defaults where they use it.
-    const autoExposure = has("autoExposure") ? source.autoExposure : base.autoExposure;
-    const volumetricFog = has("volumetricFog") ? source.volumetricFog : base.volumetricFog;
-    const environment = {
-      ambientColor: text("ambientColor"),
-      ambientIntensity: scalar("ambientIntensity", 0, 4),
-      skyColor: text("skyColor"),
-      skyIntensity: scalar("skyIntensity", 0, 4),
-      groundColor: text("groundColor"),
-      groundIntensity: scalar("groundIntensity", 0, 4),
-      envMap: text("envMap"),
-      ibl: normalizeSceneEnvironmentIBL(source.ibl, base.ibl),
-      probes: has("probes") ? source.probes : base.probes,
-      clusteredLighting: (has("clusteredLighting") ? source.clusteredLighting : base.clusteredLighting) === true,
-      sky: normalizeSceneSky(has("sky") ? source.sky : base.sky),
-      ocean: has("ocean") ? normalizeSceneOcean(source.ocean) : (base.ocean || null), terrain: has("terrain") ? source.terrain || null : (base.terrain || null), wind: has("wind") ? source.wind || null : (base.wind || null),
-      haze: sceneIsPlainObject(haze) ? sceneHaze(haze) : null,
-      volumetricFog: volumetricFog && typeof volumetricFog === "object" && volumetricFog.enabled !== false ? volumetricFog : null,
-      envIntensity: sceneClampNumberOrCSSVar(has("envIntensity") ? source.envIntensity : undefined, sceneNumber(base.envIntensity, 1) || 1, 0, 8),
-      envRotation: scalar("envRotation", Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
-      exposure: sceneClampNumberOrCSSVar(has("exposure") ? source.exposure : undefined, sceneNumber(base.exposure, 1) || 1, 0.05, 4),
-      autoExposure: autoExposure && typeof autoExposure === "object" ? autoExposure : null,
-      toneMapping: text("toneMapping"), lightModel: text("lightModel"),
-      fogColor: text("fogColor"),
-      fogDensity: scalar("fogDensity", 0, Number.POSITIVE_INFINITY),
-      crowds: sceneEnvironmentCrowds(has("crowds") ? source.crowds : base.crowds),
-      ...lifecycle,
-      specified: false,
+    const base = sceneIsPlainObject(fallback) ? fallback : {}, src = sceneIsPlainObject(raw) ? raw : {};
+    const has = k => Object.prototype.hasOwnProperty.call(src, k), pick = k => has(k) ? src[k] : base[k];
+    const text = k => sceneEnvironmentText(src, k) || sceneEnvironmentText(base, k);
+    const scalar = (k, mn, mx) => sceneClampNumberOrCSSVar(src[k], sceneNumber(base[k], 0), mn, mx);
+    const hz = pick("haze"), ae = pick("autoExposure"), vf = pick("volumetricFog");
+    const env = {
+      ambientColor: text("ambientColor"), ambientIntensity: scalar("ambientIntensity", 0, 4),
+      skyColor: text("skyColor"), skyIntensity: scalar("skyIntensity", 0, 4),
+      groundColor: text("groundColor"), groundIntensity: scalar("groundIntensity", 0, 4),
+      envMap: text("envMap"), ibl: normalizeSceneEnvironmentIBL(src.ibl, base.ibl),
+      probes: pick("probes"), clusteredLighting: pick("clusteredLighting") === true,
+      sky: normalizeSceneSky(pick("sky")), ocean: has("ocean") ? normalizeSceneOcean(src.ocean) : (base.ocean || null),
+      terrain: pick("terrain") || null, wind: pick("wind") || null,
+      haze: sceneIsPlainObject(hz) ? sceneHaze(hz) : null, volumetricFog: vf && typeof vf === "object" && vf.enabled !== false ? vf : null,
+      envIntensity: sceneClampNumberOrCSSVar(src.envIntensity, sceneNumber(base.envIntensity, 1) || 1, 0, 8),
+      envRotation: scalar("envRotation", -Infinity, Infinity),
+      exposure: sceneClampNumberOrCSSVar(src.exposure, sceneNumber(base.exposure, 1) || 1, 0.05, 4),
+      autoExposure: ae && typeof ae === "object" ? ae : null, toneMapping: text("toneMapping"), lightModel: text("lightModel"),
+      fogColor: text("fogColor"), fogDensity: scalar("fogDensity", 0, Infinity),
+      crowds: sceneEnvironmentCrowds(pick("crowds")), ...sceneNormalizeLifecycle(src, base), specified: false,
     };
-    environment.specified = Boolean(raw || base.specified) && (
-      environment.ambientColor ||
-      environment.ambientIntensity !== 0 ||
-      environment.skyColor ||
-      environment.skyIntensity !== 0 ||
-      environment.groundColor ||
-      environment.groundIntensity !== 0 ||
-      environment.envMap ||
-      environment.ibl ||
-      (Array.isArray(environment.probes) && environment.probes.length > 0) ||
-      Boolean(environment.volumetricFog) ||
-      environment.envIntensity !== 1 ||
-      environment.envRotation !== 0 ||
-      environment.fogColor ||
-      environment.fogDensity !== 0 ||
-      environment.toneMapping ||
-      has("exposure")
-    );
-    // Cache env content hash for scenePBRLightsHash dirty-tracking.
-    // Same rationale as _lightHash above — avoids re-walking fields on
-    // every frame. sceneResolveLightingEnvironment rebuilds a new env
-    // object per frame and must also stamp _envHash.
-    if (typeof hashEnvironmentContent === "function") {
-      environment._envHash = hashEnvironmentContent(environment);
+    let hm = 0;
+    for (const k of MOONSHOT_ENV_KEYS) {
+      const v = pick(k);
+      if (v !== undefined) { env[k] = v; if (v === true || (Array.isArray(v) ? v.length : v && v.enabled !== false)) hm = 1; }
     }
-    return environment;
+    env.specified = Boolean((raw || base.specified) && (env.ambientColor || env.ambientIntensity || env.skyColor || env.skyIntensity ||
+      env.groundColor || env.groundIntensity || env.envMap || env.ibl || (Array.isArray(env.probes) && env.probes.length) ||
+      env.volumetricFog || hm || env.envIntensity !== 1 || env.envRotation || env.fogColor || env.fogDensity || env.toneMapping || has("exposure")));
+    sceneStampEnvHash(env);
+    return env;
   }
 
   function sceneResolveLightingEnvironment(environment, hasLights) {
-    const base = environment && typeof environment === "object" && Object.prototype.hasOwnProperty.call(environment, "specified")
-      ? {
-        ambientColor: sceneEnvironmentText(environment, "ambientColor"),
-        ambientIntensity: sceneClampNumberOrCSSVar(environment.ambientIntensity, 0, 0, 4),
-        skyColor: sceneEnvironmentText(environment, "skyColor"),
-        skyIntensity: sceneClampNumberOrCSSVar(environment.skyIntensity, 0, 0, 4),
-        groundColor: sceneEnvironmentText(environment, "groundColor"),
-        groundIntensity: sceneClampNumberOrCSSVar(environment.groundIntensity, 0, 0, 4),
-        envMap: sceneEnvironmentText(environment, "envMap"),
-        ibl: normalizeSceneEnvironmentIBL(environment.ibl, null),
-        probes: environment.probes,
-        clusteredLighting: environment.clusteredLighting,
-        sky: normalizeSceneSky(environment.sky),
-        // Already normalized by normalizeSceneEnvironment; pass it through.
-        ocean: environment.ocean || null, terrain: environment.terrain || null, wind: environment.wind || null,
-        haze: environment.haze || null,
-        volumetricFog: environment.volumetricFog || null,
-        envIntensity: sceneClampNumberOrCSSVar(environment.envIntensity, 1, 0, 8),
-        envRotation: sceneClampNumberOrCSSVar(environment.envRotation, 0, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
-        exposure: sceneClampNumberOrCSSVar(environment.exposure, 1, 0.05, 4),
-        autoExposure: environment.autoExposure || null,
-        toneMapping: sceneEnvironmentText(environment, "toneMapping"), lightModel: sceneEnvironmentText(environment, "lightModel"),
-        fogColor: sceneEnvironmentText(environment, "fogColor"),
-        fogDensity: sceneClampNumberOrCSSVar(environment.fogDensity, 0, 0, Number.POSITIVE_INFINITY),
-        crowds: environment.crowds || null,
-        specified: Boolean(environment.specified),
-      }
-      : normalizeSceneEnvironment(environment, null);
-    // Stamp _envHash for the manually-copied branch (normalizeSceneEnvironment
-    // handles the other branch). sceneResolveLightingEnvironment runs per
-    // bundle build, so the cost amortizes across the whole frame, not per
-    // scenePBRUploadLights call.
-    if (typeof base._envHash !== "number" && typeof hashEnvironmentContent === "function") {
-      base._envHash = hashEnvironmentContent(base);
+    const e = environment, base = normalizeSceneEnvironment(e, null);
+    if (e && Object.prototype.hasOwnProperty.call(e, "specified")) {
+      for (const k of "ocean,haze,volumetricFog,autoExposure,crowds".split(",")) base[k] = e[k] || null;
+      base.clusteredLighting = e.clusteredLighting; base.specified = Boolean(e.specified || base.specified);
     }
-    if (base.specified || !hasLights) {
-      return base;
-    }
+    if (base.specified || !hasLights) return base;
     return normalizeSceneEnvironment({
-      ambientColor: "#f5fbff",
-      ambientIntensity: 0.18,
-      skyColor: "#d5ebff",
-      skyIntensity: 0.12,
-      groundColor: "#102030",
-      groundIntensity: 0.04,
-      exposure: base.exposure,
+      ambientColor: "#f5fbff", ambientIntensity: 0.18, skyColor: "#d5ebff", skyIntensity: 0.12,
+      groundColor: "#102030", groundIntensity: 0.04, exposure: base.exposure,
     }, base);
   }
 
@@ -3713,7 +3647,7 @@
       shaderSourceFiles: sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : object.shaderSourceFiles,
       variantKey: material.variantKey || object.variantKey,
     });
-    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ")) {
+    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ")) {
       if (material[key] != null) resolved[key] = material[key];
     }
     return resolved;
@@ -4098,8 +4032,8 @@
     if (typeof target._lightHash === "number" && typeof hashLightContent === "function") {
       target._lightHash = hashLightContent(target);
     }
-    if (typeof target._envHash === "number" && typeof hashEnvironmentContent === "function") {
-      target._envHash = hashEnvironmentContent(target);
+    if (typeof target._envHash === "number") {
+      sceneStampEnvHash(target);
     }
   }
 

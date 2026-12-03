@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -61,7 +62,7 @@ func jsShaderSourceAt(t *testing.T, file, name string, depth int) string {
 	if depth > 8 {
 		t.Fatalf("shader constant %s in %s nests more than 8 levels; suspect a reference cycle", name, jsWebGPURendererFile)
 	}
-	if source, ok := jsQuotedShaderSource(t, file, name); ok {
+	if source, ok := jsQuotedShaderSource(t, file, name, depth); ok {
 		return source
 	}
 	body := jsArrayBody(t, file, name)
@@ -79,7 +80,7 @@ func jsShaderSourceAt(t *testing.T, file, name string, depth int) string {
 // jsQuotedShaderSource resolves quoted strings and plain template literals.
 // It returns false for other declarations so the array reader can try
 // the normal representation.
-func jsQuotedShaderSource(t *testing.T, file, name string) (string, bool) {
+func jsQuotedShaderSource(t *testing.T, file, name string, depth int) (string, bool) {
 	t.Helper()
 	for _, keyword := range []string{"var ", "const ", "let "} {
 		needle := keyword + name + " = "
@@ -100,14 +101,21 @@ func jsQuotedShaderSource(t *testing.T, file, name string) (string, bool) {
 				i++
 				continue
 			}
-			if quote == '`' && strings.HasPrefix(file[i:], "${") {
-				t.Fatalf("template shader constant %s contains interpolation; extend this reader", name)
-			}
+
 			if file[i] != quote {
 				continue
 			}
 			if quote == '`' {
-				return file[start+1 : i], true
+				body := file[start+1 : i]
+				// Shader templates interpolate shared constants, never executable JS.
+				refs := regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+				body = refs.ReplaceAllStringFunc(body, func(ref string) string {
+					return jsShaderSourceAt(t, file, ref[2:len(ref)-1], depth+1)
+				})
+				if strings.Contains(body, "${") {
+					t.Fatalf("template shader constant %s contains an unsupported interpolation", name)
+				}
+				return body, true
 			}
 			value, err := strconv.Unquote(file[start : i+1])
 			if err != nil {

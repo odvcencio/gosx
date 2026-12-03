@@ -14,19 +14,16 @@
 // sceneState/mount pair standing in for mount.ts's closure state, the same
 // style client/js/07-declarative-regions.test.mjs uses for regions.ts.
 
+import { transpileScene3DSource } from "./scene3d-test-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..", "..");
-const source = fs.readFileSync(
-  path.join(__dirname, "..", "runtime", "scene3d", "instance-stream.ts"),
-  "utf8",
-);
+const source = transpileScene3DSource("../runtime/scene3d/instance-stream.ts");
 
 // loadInstanceStream evaluates instance-stream.ts's IIFE against a fresh fake
 // window/document pair and returns the globals it publishes. A fresh

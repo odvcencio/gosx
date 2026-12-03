@@ -70,8 +70,14 @@ func pageWithRuntime(t *testing.T) (ctx js.Value, parses func() int) {
 	t.Cleanup(parse.Release)
 	countingJSON.Set("parse", parse)
 
+	hostCompatBytes, err := os.ReadFile("../runtime/host/host-compat.js")
+	if err != nil {
+		t.Fatalf("read host-compat.js: %v", err)
+	}
+	js.Global().Get("Function").New("window", string(hostCompatBytes)).Invoke(js.Global())
+
 	factory := js.Global().Get("Function").New("window", "document", "console", "JSON", "pendingEngineOwned", "goWASMEnginePageGeneration",
-		"const GOSX_VERSION = 'test';\n"+store+"\n"+engine+"\nreturn createEngineContext;")
+		"const GOSX_VERSION = 'test'; const gosxNamespace = window.__gosx; const gosxHost = gosxNamespace.host; const gosxHostCompatibility = gosxHost.compatibility; const gosxRuntime = gosxNamespace.runtime;\n"+store+"\n"+engine+"\nreturn createEngineContext;")
 	owned := js.FuncOf(func(js.Value, []js.Value) any { return true })
 	t.Cleanup(owned.Release)
 	create := factory.Invoke(js.Global(), js.Global().Get("Object").New(), js.Global().Get("console"), countingJSON, owned, 1)

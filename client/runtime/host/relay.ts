@@ -27,6 +27,9 @@
 (function() {
   "use strict";
 
+  const gosxHost = window.__gosx.host;
+  const gosxHostCompatibility = gosxHost.compatibility;
+
   if (typeof window === "undefined") {
     return;
   }

@@ -32,8 +32,9 @@ func TestScene3DTextRendersAndUpdatesThroughWorldTexture(t *testing.T) {
 		t.Fatal(err)
 	}
 	markup := fmt.Sprintf(`<!doctype html><html><body style="margin:0"><div id="scene" style="width:400px;height:300px"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
-<script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
+<script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js" data-gosx-scene3d-overlay-dom-url="/gosx/bootstrap-feature-scene3d-overlay-dom.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.update=%s;window.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, commands, payload)
 	mux := http.NewServeMux()
 	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
@@ -41,7 +42,7 @@ func TestScene3DTextRendersAndUpdatesThroughWorldTexture(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(markup))
 	})
-	app := httptest.NewServer(mux)
+	app := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
 	defer app.Close()
 	page := newBrowserPage(t, chrome, map[string]any{"use-gl": "angle", "use-angle": "swiftshader", "enable-unsafe-swiftshader": true, "enable-webgl": true}, 500, 400, "", 60*time.Second)
 	page.navigate(t, app.URL)

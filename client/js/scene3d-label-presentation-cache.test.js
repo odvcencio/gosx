@@ -1,5 +1,6 @@
 "use strict";
 
+const { sceneFactoryProbe } = require("./scene3d-test-source.js");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
@@ -18,9 +19,13 @@ test("moving labels retain text presentation while appearance and layout changes
   };
   const source = freshFeatureBundleSource("scene3d").replace(
     "window.__gosx_scene3d_available = true;",
-    "window.__labelPresentationTest = { render: renderSceneLabelElement, key: sceneLabelLayoutKey }; window.__gosx_scene3d_available = true;",
+    "window.__initOverlay = sceneOverlayAPI; window.__gosx_scene3d_available = true;",
   );
   runScript(source, env.context, "bootstrap-feature-scene3d.js");
+  const probe = sceneFactoryProbe("../runtime/scene3d/overlay-dom.ts", "createSceneOverlayDom",
+    "window.__labelPresentationTest = { render: renderSceneLabelElement, key: sceneLabelLayoutKey };", null);
+  runScript(probe, env.context, "overlay-dom.js");
+  env.context.__initOverlay();
   const api = env.context.__labelPresentationTest;
   const element = new FakeElement("div", null);
   const label = { id: "turn", text: "Your turn", font: "600 13px system-ui", maxWidth: 180, color: "#ffffff" };

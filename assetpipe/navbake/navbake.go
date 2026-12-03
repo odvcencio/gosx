@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"m31labs.dev/gosx/det"
@@ -32,6 +33,7 @@ type BakeConfig struct {
 	MaxVertsPerPoly  int     // max vertices per convex polygon [3..6] (default 6)
 	MaxEdgeError     float64 // contour simplification tolerance in meters (default 1.3*CellSize)
 	MinRegionArea    int     // minimum walkable cells per region (default 4)
+	TileSize         int     // optional tile width/depth in cells (<= 0 = single-mesh Bake; BakeTiled defaults to 64)
 }
 
 // BakeResult summarizes a file bake run.
@@ -70,10 +72,34 @@ var (
 	dirDZ = [4]int{0, 1, 0, -1}
 )
 
-// Bake builds a deterministic 3D NavMesh from triangle geometry.
-func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
+type bakeParams struct {
+	cs             float64
+	ch             float64
+	agentH         float64
+	agentR         float64
+	maxClimb       float64
+	maxSlope       float64
+	maxVerts       int
+	maxErr         float64
+	minRegion      int
+	walkableHeight int
+	walkableClimb  int
+	walkableRadius int
+	cosSlope       float64
+	bmin           [3]float64
+	bmax           [3]float64
+	width          int
+	depth          int
+}
+
+type rawPoly struct {
+	verts     []int32
+	clearance float64
+}
+
+func prepareBakeParams(cfg BakeConfig) (bakeParams, error) {
 	if len(cfg.Vertices) == 0 || len(cfg.Triangles) == 0 {
-		return nil, errors.New("navbake: vertices and triangles are required")
+		return bakeParams{}, errors.New("navbake: vertices and triangles are required")
 	}
 	cs := cfg.CellSize
 	if cs <= 0 {
@@ -123,7 +149,6 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 	walkableRadius := int(math.Ceil(agentR / cs))
 	cosSlope := det.Cos(maxSlope * det.Pi / 180.0)
 
-	// 1. Compute bounds.
 	bmin := cfg.Vertices[0]
 	bmax := cfg.Vertices[0]
 	for _, v := range cfg.Vertices[1:] {
@@ -145,12 +170,203 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 		depth = 1
 	}
 
-	// 2. Rasterize triangles into solid voxel heightfield columns.
-	cols := make([][]solidSpan, width*depth)
 	for _, tri := range cfg.Triangles {
-		if int(tri[0]) >= len(cfg.Vertices) || int(tri[1]) >= len(cfg.Vertices) || int(tri[2]) >= len(cfg.Vertices) {
-			return nil, fmt.Errorf("navbake: triangle vertex index out of bounds: %v", tri)
+		if tri[0] < 0 || tri[1] < 0 || tri[2] < 0 ||
+			int(tri[0]) >= len(cfg.Vertices) || int(tri[1]) >= len(cfg.Vertices) || int(tri[2]) >= len(cfg.Vertices) {
+			return bakeParams{}, fmt.Errorf("navbake: triangle vertex index out of bounds: %v", tri)
 		}
+	}
+
+	return bakeParams{
+		cs:             cs,
+		ch:             ch,
+		agentH:         agentH,
+		agentR:         agentR,
+		maxClimb:       maxClimb,
+		maxSlope:       maxSlope,
+		maxVerts:       maxVerts,
+		maxErr:         maxErr,
+		minRegion:      minRegion,
+		walkableHeight: walkableHeight,
+		walkableClimb:  walkableClimb,
+		walkableRadius: walkableRadius,
+		cosSlope:       cosSlope,
+		bmin:           bmin,
+		bmax:           bmax,
+		width:          width,
+		depth:          depth,
+	}, nil
+}
+
+// Bake builds a deterministic 3D NavMesh from triangle geometry. When
+// cfg.TileSize > 0, it delegates to BakeTiled.
+func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
+	if cfg.TileSize > 0 {
+		return BakeTiled(cfg)
+	}
+	p, err := prepareBakeParams(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	var outVerts []navmesh.Vec3
+	vertMap := make(map[[3]int64]int32)
+	allTris := make([]int, len(cfg.Triangles))
+	for i := range allTris {
+		allTris[i] = i
+	}
+
+	rawPolys := bakeGridRegion(cfg, p, 0, 0, p.width, p.depth, 0, p.width, 0, p.depth, allTris, &outVerts, vertMap)
+
+	mesh := &navmesh.NavMesh{
+		Version:       1,
+		CellSize:      p.cs,
+		CellHeight:    p.ch,
+		AgentRadius:   p.agentR,
+		AgentHeight:   p.agentH,
+		AgentMaxClimb: p.maxClimb,
+		BoundsMin:     navmesh.Vec3{X: p.bmin[0], Y: p.bmin[1], Z: p.bmin[2]},
+		BoundsMax:     navmesh.Vec3{X: p.bmax[0], Y: p.bmax[1], Z: p.bmax[2]},
+		Verts:         outVerts,
+		Polys:         make([]navmesh.Poly, len(rawPolys)),
+	}
+	for i, rp := range rawPolys {
+		mesh.Polys[i] = navmesh.Poly{
+			Verts:              rp.verts,
+			Area:               1,
+			Flags:              1,
+			MinClearanceHeight: rp.clearance,
+		}
+	}
+	mesh.RecomputeBoundsAndAdjacency()
+	return mesh, nil
+}
+
+// BakeTiled builds a deterministic 3D NavMesh using padded XZ tiles of size
+// cfg.TileSize (defaulting to 64 cells per side if <= 0), stitching tile
+// boundaries seamlessly across tiles.
+func BakeTiled(cfg BakeConfig) (*navmesh.NavMesh, error) {
+	p, err := prepareBakeParams(cfg)
+	if err != nil {
+		return nil, err
+	}
+	tileSize := cfg.TileSize
+	if tileSize <= 0 {
+		tileSize = 64
+	}
+	tilesX := (p.width + tileSize - 1) / tileSize
+	tilesZ := (p.depth + tileSize - 1) / tileSize
+	border := p.walkableRadius + 2
+	if border < 2 {
+		border = 2
+	}
+
+	// Bin triangles into overlapping tiles once in O(Triangles).
+	tileTris := make([][]int, tilesX*tilesZ)
+	for ti, tri := range cfg.Triangles {
+		v0 := cfg.Vertices[tri[0]]
+		v1 := cfg.Vertices[tri[1]]
+		v2 := cfg.Vertices[tri[2]]
+		tMinX := math.Min(v0[0], math.Min(v1[0], v2[0]))
+		tMaxX := math.Max(v0[0], math.Max(v1[0], v2[0]))
+		tMinZ := math.Min(v0[2], math.Min(v1[2], v2[2]))
+		tMaxZ := math.Max(v0[2], math.Max(v1[2], v2[2]))
+
+		gx0 := int(math.Floor((tMinX-p.bmin[0])/p.cs)) - border
+		gx1 := int(math.Floor((tMaxX-p.bmin[0])/p.cs)) + border
+		gz0 := int(math.Floor((tMinZ-p.bmin[2])/p.cs)) - border
+		gz1 := int(math.Floor((tMaxZ-p.bmin[2])/p.cs)) + border
+
+		tx0 := clampInt(floorDiv(gx0, tileSize), 0, tilesX-1)
+		tx1 := clampInt(floorDiv(gx1, tileSize), 0, tilesX-1)
+		tz0 := clampInt(floorDiv(gz0, tileSize), 0, tilesZ-1)
+		tz1 := clampInt(floorDiv(gz1, tileSize), 0, tilesZ-1)
+		for tz := tz0; tz <= tz1; tz++ {
+			for tx := tx0; tx <= tx1; tx++ {
+				tileTris[tz*tilesX+tx] = append(tileTris[tz*tilesX+tx], ti)
+			}
+		}
+	}
+
+	var outVerts []navmesh.Vec3
+	vertMap := make(map[[3]int64]int32)
+	var rawPolys []rawPoly
+
+	for tz := 0; tz < tilesZ; tz++ {
+		coreGZ0 := tz * tileSize
+		coreGZ1 := minInt(p.depth, coreGZ0+tileSize)
+		extGZ0 := maxInt(0, coreGZ0-border)
+		extGZ1 := minInt(p.depth, coreGZ1+border)
+		localDepth := extGZ1 - extGZ0
+
+		for tx := 0; tx < tilesX; tx++ {
+			tris := tileTris[tz*tilesX+tx]
+			if len(tris) == 0 {
+				continue
+			}
+			coreGX0 := tx * tileSize
+			coreGX1 := minInt(p.width, coreGX0+tileSize)
+			extGX0 := maxInt(0, coreGX0-border)
+			extGX1 := minInt(p.width, coreGX1+border)
+			localWidth := extGX1 - extGX0
+
+			tilePolys := bakeGridRegion(
+				cfg, p,
+				extGX0, extGZ0, localWidth, localDepth,
+				coreGX0-extGX0, coreGX1-extGX0,
+				coreGZ0-extGZ0, coreGZ1-extGZ0,
+				tris, &outVerts, vertMap,
+			)
+			rawPolys = append(rawPolys, tilePolys...)
+		}
+	}
+
+	mesh := &navmesh.NavMesh{
+		Version:       1,
+		CellSize:      p.cs,
+		CellHeight:    p.ch,
+		AgentRadius:   p.agentR,
+		AgentHeight:   p.agentH,
+		AgentMaxClimb: p.maxClimb,
+		BoundsMin:     navmesh.Vec3{X: p.bmin[0], Y: p.bmin[1], Z: p.bmin[2]},
+		BoundsMax:     navmesh.Vec3{X: p.bmax[0], Y: p.bmax[1], Z: p.bmax[2]},
+		Verts:         outVerts,
+		Polys:         make([]navmesh.Poly, len(rawPolys)),
+	}
+	for i, rp := range rawPolys {
+		mesh.Polys[i] = navmesh.Poly{
+			Verts:              rp.verts,
+			Area:               1,
+			Flags:              1,
+			MinClearanceHeight: rp.clearance,
+		}
+	}
+	mesh.RecomputeBoundsAndAdjacency()
+	splitTiledBoundaryTJunctions(mesh, p.cs)
+	mesh.RecomputeBoundsAndAdjacency()
+	return mesh, nil
+}
+
+func floorDiv(a, b int) int {
+	if a >= 0 {
+		return a / b
+	}
+	return -((-a + b - 1) / b)
+}
+
+func bakeGridRegion(
+	cfg BakeConfig,
+	p bakeParams,
+	originGX, originGZ, width, depth int,
+	coreX0, coreX1, coreZ0, coreZ1 int,
+	triIndices []int,
+	outVerts *[]navmesh.Vec3,
+	vertMap map[[3]int64]int32,
+) []rawPoly {
+	// 1. Rasterize triangles into local solid voxel heightfield columns.
+	cols := make([][]solidSpan, width*depth)
+	for _, ti := range triIndices {
+		tri := cfg.Triangles[ti]
 		v0 := cfg.Vertices[tri[0]]
 		v1 := cfg.Vertices[tri[1]]
 		v2 := cfg.Vertices[tri[2]]
@@ -164,7 +380,7 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 			continue
 		}
 		area := uint8(0)
-		if ny/nLen >= cosSlope {
+		if ny/nLen >= p.cosSlope {
 			area = 1
 		}
 
@@ -173,23 +389,23 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 		tMinZ := math.Min(v0[2], math.Min(v1[2], v2[2]))
 		tMaxZ := math.Max(v0[2], math.Max(v1[2], v2[2]))
 
-		gx0 := clampInt(int(math.Floor((tMinX-bmin[0])/cs)), 0, width-1)
-		gx1 := clampInt(int(math.Floor((tMaxX-bmin[0])/cs)), 0, width-1)
-		gz0 := clampInt(int(math.Floor((tMinZ-bmin[2])/cs)), 0, depth-1)
-		gz1 := clampInt(int(math.Floor((tMaxZ-bmin[2])/cs)), 0, depth-1)
+		gx0 := clampInt(int(math.Floor((tMinX-p.bmin[0])/p.cs))-originGX, 0, width-1)
+		gx1 := clampInt(int(math.Floor((tMaxX-p.bmin[0])/p.cs))-originGX, 0, width-1)
+		gz0 := clampInt(int(math.Floor((tMinZ-p.bmin[2])/p.cs))-originGZ, 0, depth-1)
+		gz1 := clampInt(int(math.Floor((tMaxZ-p.bmin[2])/p.cs))-originGZ, 0, depth-1)
 
 		for gz := gz0; gz <= gz1; gz++ {
-			cz0 := bmin[2] + float64(gz)*cs
-			cz1 := cz0 + cs
+			cz0 := p.bmin[2] + float64(originGZ+gz)*p.cs
+			cz1 := cz0 + p.cs
 			for gx := gx0; gx <= gx1; gx++ {
-				cx0 := bmin[0] + float64(gx)*cs
-				cx1 := cx0 + cs
+				cx0 := p.bmin[0] + float64(originGX+gx)*p.cs
+				cx1 := cx0 + p.cs
 				minY, maxY, hit := clipTriangleCellY(v0, v1, v2, cx0, cx1, cz0, cz1)
 				if !hit {
 					continue
 				}
-				sMin := int(math.Floor((minY - bmin[1]) / ch))
-				sMax := int(math.Ceil((maxY - bmin[1]) / ch))
+				sMin := int(math.Floor((minY - p.bmin[1]) / p.ch))
+				sMax := int(math.Ceil((maxY - p.bmin[1]) / p.ch))
 				if sMin < 0 {
 					sMin = 0
 				}
@@ -197,27 +413,30 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 					sMax = sMin + 1
 				}
 				idx := gz*width + gx
-				cols[idx] = addSolidSpan(cols[idx], solidSpan{minY: sMin, maxY: sMax, area: area}, walkableClimb)
+				cols[idx] = addSolidSpan(cols[idx], solidSpan{minY: sMin, maxY: sMax, area: area}, p.walkableClimb)
 			}
 		}
 	}
 
-	// 3. Filter low-hanging climbable obstacles and low-headroom ceilings.
+	// 2. Filter low-hanging climbable obstacles.
 	for i := range cols {
 		col := cols[i]
 		if len(col) < 2 {
 			continue
 		}
 		for s := 0; s+1 < len(col); s++ {
-			if col[s+1].area == 0 && col[s].area != 0 && col[s+1].maxY-col[s].maxY <= walkableClimb {
+			if col[s+1].area == 0 && col[s].area != 0 && col[s+1].maxY-col[s].maxY <= p.walkableClimb {
 				col[s+1].area = col[s].area
 			}
 		}
 	}
 
-	// 4. Build compact open spans with headroom clearance.
+	// 3. Build compact open spans and precompute spanGX / spanGZ / spanCol once.
 	cells := make([]gridCell, width*depth)
 	var spans []openSpan
+	var spanGX []int
+	var spanGZ []int
+	var spanCol []int
 	const skyHeight = 10000
 	for gz := 0; gz < depth; gz++ {
 		for gx := 0; gx < width; gx++ {
@@ -234,7 +453,7 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 					top = col[si+1].minY
 				}
 				clearance := top - bot
-				if clearance < walkableHeight {
+				if clearance < p.walkableHeight {
 					continue
 				}
 				spans = append(spans, openSpan{
@@ -245,22 +464,16 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 					dist:      255,
 					neighbors: [4]int{-1, -1, -1, -1},
 				})
+				spanGX = append(spanGX, gx)
+				spanGZ = append(spanGZ, gz)
+				spanCol = append(spanCol, ci)
 			}
 			cells[ci] = gridCell{start: start, count: len(spans) - start}
 		}
 	}
 
 	if len(spans) == 0 {
-		return &navmesh.NavMesh{
-			Version:       1,
-			CellSize:      cs,
-			CellHeight:    ch,
-			AgentRadius:   agentR,
-			AgentHeight:   agentH,
-			AgentMaxClimb: maxClimb,
-			BoundsMin:     navmesh.Vec3{X: bmin[0], Y: bmin[1], Z: bmin[2]},
-			BoundsMax:     navmesh.Vec3{X: bmax[0], Y: bmax[1], Z: bmax[2]},
-		}, nil
+		return nil
 	}
 
 	// Link 4-connected walkable neighbor spans.
@@ -279,7 +492,7 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 						nsp := &spans[nsi]
 						bot := maxInt(sp.y, nsp.y)
 						top := minInt(sp.top, nsp.top)
-						if top-bot >= walkableHeight && absInt(nsp.y-sp.y) <= walkableClimb {
+						if top-bot >= p.walkableHeight && absInt(nsp.y-sp.y) <= p.walkableClimb {
 							sp.neighbors[d] = nsi
 							break
 						}
@@ -289,53 +502,55 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 		}
 	}
 
-	// 5. Distance field & agent-radius erosion.
-	erodeWalkableArea(width, depth, cells, spans, walkableRadius)
+	// 4. Distance field & agent-radius erosion (computed on full padded region).
+	erodeWalkableArea(width, depth, cells, spans, p.walkableRadius)
 
-	// Unlink neighbors to eroded spans.
-	for i := range spans {
-		if spans[i].area == 0 {
-			spans[i].neighbors = [4]int{-1, -1, -1, -1}
-			continue
+	// Unlink neighbors to eroded spans before building regions across the full padded tile
+	// so walkable border fragments still merge with padded neighbors instead of failing minRegion.
+	unlinkZeroAreaNeighbors(spans)
+
+	// 5. O(Spans) deterministic 2.5D non-overlapping region flood fill on the padded tile.
+	regionCount := buildNonOverlappingRegions(width, depth, cells, spans, spanCol, p.minRegion)
+
+	isTiled := coreX0 > 0 || coreX1 < width || coreZ0 > 0 || coreZ1 < depth
+	var preMaskWalkable []bool
+	if isTiled {
+		preMaskWalkable = make([]bool, len(spans))
+		for i := range spans {
+			preMaskWalkable[i] = spans[i].area != 0
 		}
-		for d := 0; d < 4; d++ {
-			if nb := spans[i].neighbors[d]; nb >= 0 && spans[nb].area == 0 {
-				spans[i].neighbors[d] = -1
+		// Mask out tile border padding cells only after region labeling.
+		for i := range spans {
+			gx := spanGX[i]
+			gz := spanGZ[i]
+			if gx < coreX0 || gx >= coreX1 || gz < coreZ0 || gz >= coreZ1 {
+				spans[i].area = 0
+				spans[i].region = -1
 			}
 		}
+		unlinkZeroAreaNeighbors(spans)
 	}
 
-	// 6. Deterministic 2.5D non-overlapping region flood fill.
-	regionCount := buildNonOverlappingRegions(width, depth, cells, spans, minRegion)
-
-	// 7. Trace contours per region, handle holes, triangulate & merge convex polygons.
-	var outVerts []navmesh.Vec3
-	vertMap := make(map[[3]int64]int32)
+	// 6. Trace contours per region, handle holes, triangulate & O(P log P) convex poly merge.
 	internVert := func(gx, gz int, yWorld float64) int32 {
+		ggx := originGX + gx
+		ggz := originGZ + gz
 		qy := int64(math.Round(yWorld * 10000))
-		key := [3]int64{int64(gx), qy, int64(gz)}
+		key := [3]int64{int64(ggx), qy, int64(ggz)}
 		if idx, ok := vertMap[key]; ok {
 			return idx
 		}
-		idx := int32(len(outVerts))
-		outVerts = append(outVerts, navmesh.Vec3{
-			X: bmin[0] + float64(gx)*cs,
+		idx := int32(len(*outVerts))
+		*outVerts = append(*outVerts, navmesh.Vec3{
+			X: p.bmin[0] + float64(ggx)*p.cs,
 			Y: yWorld,
-			Z: bmin[2] + float64(gz)*cs,
+			Z: p.bmin[2] + float64(ggz)*p.cs,
 		})
 		vertMap[key] = idx
 		return idx
 	}
 
-	// Track visited boundary half-edges across all spans.
 	visitedEdges := make([]uint8, len(spans))
-	type rawPoly struct {
-		verts     []int32
-		clearance float64
-	}
-	var rawPolys []rawPoly
-
-	// Collect loops per region in deterministic scan order.
 	type contourLoop struct {
 		pts       []gridContourPt
 		area2     int64
@@ -343,8 +558,8 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 	}
 	regionLoops := make([][]contourLoop, regionCount+1)
 
-	for gz := 0; gz < depth; gz++ {
-		for gx := 0; gx < width; gx++ {
+	for gz := coreZ0; gz < coreZ1; gz++ {
+		for gx := coreX0; gx < coreX1; gx++ {
 			cell := cells[gz*width+gx]
 			for si := cell.start; si < cell.start+cell.count; si++ {
 				sp := &spans[si]
@@ -359,11 +574,42 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 					if nb >= 0 && spans[nb].region == sp.region {
 						continue
 					}
-					pts, minClr := walkRegionContour(gx, gz, si, d, width, cells, spans, visitedEdges, bmin[1], ch)
+					pts, minClr := walkRegionContour(si, d, width, depth, cells, spanGX, spanGZ, spans, visitedEdges, p.bmin[1], p.ch)
+					if isTiled {
+						// Match corner Y deterministically across adjacent tile borders on slopes.
+						for pi := range pts {
+							pt := &pts[pi]
+							if pt.x == coreX0 || pt.x == coreX1 || pt.z == coreZ0 || pt.z == coreZ1 {
+								baseY := int(math.Round((pt.y - p.bmin[1]) / p.ch))
+								bestY := baseY
+								for dz := -1; dz <= 0; dz++ {
+									cz := pt.z + dz
+									if cz < 0 || cz >= depth {
+										continue
+									}
+									for dx := -1; dx <= 0; dx++ {
+										cx := pt.x + dx
+										if cx < 0 || cx >= width {
+											continue
+										}
+										nc := cells[cz*width+cx]
+										for nsi := nc.start; nsi < nc.start+nc.count; nsi++ {
+											if preMaskWalkable[nsi] && absInt(spans[nsi].y-baseY) <= p.walkableClimb {
+												if spans[nsi].y > bestY {
+													bestY = spans[nsi].y
+												}
+											}
+										}
+									}
+								}
+								pt.y = p.bmin[1] + float64(bestY)*p.ch
+							}
+						}
+					}
 					if len(pts) < 3 {
 						continue
 					}
-					simp := simplifyGridContour(pts, maxErr/cs)
+					simp := simplifyGridContour(pts, p.maxErr/p.cs)
 					if len(simp) < 3 {
 						continue
 					}
@@ -381,12 +627,12 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 		}
 	}
 
+	var rawPolys []rawPoly
 	for rID := 1; rID <= regionCount; rID++ {
 		loops := regionLoops[rID]
 		if len(loops) == 0 {
 			continue
 		}
-		// Find outer loop (largest absolute signed area).
 		outerIdx := 0
 		for i := 1; i < len(loops); i++ {
 			if absInt64(loops[i].area2) > absInt64(loops[outerIdx].area2) {
@@ -411,7 +657,6 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 			continue
 		}
 
-		// Intern grid vertices and greedily merge into convex polygons <= maxVerts.
 		vIdx := make([]int32, len(merged))
 		for i, pt := range merged {
 			vIdx[i] = internVert(pt.x, pt.z, pt.y)
@@ -420,34 +665,126 @@ func Bake(cfg BakeConfig) (*navmesh.NavMesh, error) {
 		for _, t := range tris {
 			polyVerts = append(polyVerts, []int32{vIdx[t[0]], vIdx[t[1]], vIdx[t[2]]})
 		}
-		polyVerts = mergeConvexPolys(polyVerts, outVerts, maxVerts)
+		polyVerts = mergeConvexPolys(polyVerts, *outVerts, p.maxVerts)
 		for _, pv := range polyVerts {
 			rawPolys = append(rawPolys, rawPoly{verts: pv, clearance: minClr})
 		}
 	}
+	return rawPolys
+}
 
-	mesh := &navmesh.NavMesh{
-		Version:       1,
-		CellSize:      cs,
-		CellHeight:    ch,
-		AgentRadius:   agentR,
-		AgentHeight:   agentH,
-		AgentMaxClimb: maxClimb,
-		BoundsMin:     navmesh.Vec3{X: bmin[0], Y: bmin[1], Z: bmin[2]},
-		BoundsMax:     navmesh.Vec3{X: bmax[0], Y: bmax[1], Z: bmax[2]},
-		Verts:         outVerts,
-		Polys:         make([]navmesh.Poly, len(rawPolys)),
+func splitTiledBoundaryTJunctions(m *navmesh.NavMesh, cs float64) {
+	if m == nil || len(m.Polys) == 0 || len(m.Verts) == 0 {
+		return
 	}
-	for i, rp := range rawPolys {
-		mesh.Polys[i] = navmesh.Poly{
-			Verts:              rp.verts,
-			Area:               1,
-			Flags:              1,
-			MinClearanceHeight: rp.clearance,
+	gridSize := cs * 8.0
+	if gridSize < 1.0 {
+		gridSize = 1.0
+	}
+	type cellKey struct {
+		x, z int32
+	}
+	vertHead := make(map[cellKey]int32, len(m.Verts))
+	vertNext := make([]int32, len(m.Verts))
+	for vi, v := range m.Verts {
+		k := cellKey{
+			x: int32(math.Floor(v.X / gridSize)),
+			z: int32(math.Floor(v.Z / gridSize)),
+		}
+		if h, ok := vertHead[k]; ok {
+			vertNext[vi] = h
+		} else {
+			vertNext[vi] = -1
+		}
+		vertHead[k] = int32(vi)
+	}
+
+	type insertion struct {
+		t    float64
+		vIdx int32
+	}
+	vertStamp := make([]int, len(m.Verts))
+	stampGen := 0
+
+	for pi := range m.Polys {
+		p := &m.Polys[pi]
+		nv := len(p.Verts)
+		if nv < 3 {
+			continue
+		}
+		var nextVerts []int32
+		for ei := 0; ei < nv; ei++ {
+			vaIdx := p.Verts[ei]
+			vbIdx := p.Verts[(ei+1)%nv]
+			nextVerts = append(nextVerts, vaIdx)
+			if ei < len(p.Neighbors) && p.Neighbors[ei] >= 0 {
+				continue
+			}
+			va := m.Verts[vaIdx]
+			vb := m.Verts[vbIdx]
+			ex := vb.X - va.X
+			ez := vb.Z - va.Z
+			edgeLen2 := ex*ex + ez*ez
+			if edgeLen2 <= 1e-10 {
+				continue
+			}
+			stampGen++
+			stamp := stampGen
+			vertStamp[vaIdx] = stamp
+			vertStamp[vbIdx] = stamp
+
+			minX := math.Min(va.X, vb.X) - 1e-2
+			maxX := math.Max(va.X, vb.X) + 1e-2
+			minZ := math.Min(va.Z, vb.Z) - 1e-2
+			maxZ := math.Max(va.Z, vb.Z) + 1e-2
+			gx0 := int32(math.Floor(minX / gridSize))
+			gx1 := int32(math.Floor(maxX / gridSize))
+			gz0 := int32(math.Floor(minZ / gridSize))
+			gz1 := int32(math.Floor(maxZ / gridSize))
+
+			var ins []insertion
+			for cz := gz0; cz <= gz1; cz++ {
+				for cx := gx0; cx <= gx1; cx++ {
+					vi, ok := vertHead[cellKey{x: cx, z: cz}]
+					if !ok {
+						continue
+					}
+					for vi >= 0 {
+						if vertStamp[vi] != stamp {
+							vertStamp[vi] = stamp
+							v := m.Verts[vi]
+							if math.Abs(v.Y-va.Y) <= 0.25 || math.Abs(v.Y-vb.Y) <= 0.25 {
+								t := ((v.X-va.X)*ex + (v.Z-va.Z)*ez) / edgeLen2
+								if t > 1e-5 && t < 1-1e-5 {
+									px := va.X + t*ex
+									pz := va.Z + t*ez
+									d2 := (v.X-px)*(v.X-px) + (v.Z-pz)*(v.Z-pz)
+									if d2 <= 1e-8 {
+										ins = append(ins, insertion{t: t, vIdx: vi})
+									}
+								}
+							}
+						}
+						vi = vertNext[vi]
+					}
+				}
+			}
+			if len(ins) > 0 {
+				sort.Slice(ins, func(i, j int) bool {
+					if ins[i].t != ins[j].t {
+						return ins[i].t < ins[j].t
+					}
+					return ins[i].vIdx < ins[j].vIdx
+				})
+				for _, item := range ins {
+					nextVerts = append(nextVerts, item.vIdx)
+				}
+			}
+		}
+		if len(nextVerts) != len(p.Verts) {
+			p.Verts = nextVerts
 		}
 	}
-	mesh.RecomputeBoundsAndAdjacency()
-	return mesh, nil
 }
 
 // BakeBinary bakes cfg and encodes the deterministic binary .gsnm payload.
@@ -604,6 +941,20 @@ func addSolidSpan(col []solidSpan, ns solidSpan, climb int) []solidSpan {
 	return out
 }
 
+func unlinkZeroAreaNeighbors(spans []openSpan) {
+	for i := range spans {
+		if spans[i].area == 0 {
+			spans[i].neighbors = [4]int{-1, -1, -1, -1}
+			continue
+		}
+		for d := 0; d < 4; d++ {
+			if nb := spans[i].neighbors[d]; nb >= 0 && spans[nb].area == 0 {
+				spans[i].neighbors[d] = -1
+			}
+		}
+	}
+}
+
 func erodeWalkableArea(width, depth int, cells []gridCell, spans []openSpan, walkableRadius int) {
 	for gz := 0; gz < depth; gz++ {
 		for gx := 0; gx < width; gx++ {
@@ -692,13 +1043,7 @@ func erodeWalkableArea(width, depth int, cells []gridCell, spans []openSpan, wal
 	}
 }
 
-func buildNonOverlappingRegions(width, depth int, cells []gridCell, spans []openSpan, minArea int) int {
-	spanCol := make([]int, len(spans))
-	for ci, c := range cells {
-		for si := c.start; si < c.start+c.count; si++ {
-			spanCol[si] = ci
-		}
-	}
+func buildNonOverlappingRegions(width, depth int, cells []gridCell, spans []openSpan, spanCol []int, minArea int) int {
 	colRegion := make([]int, width*depth)
 	regID := 0
 	queue := make([]int, 0, 256)
@@ -714,10 +1059,8 @@ func buildNonOverlappingRegions(width, depth int, cells []gridCell, spans []open
 				spans[si].region = regID
 				colRegion[spanCol[si]] = regID
 				queue = append(queue[:0], si)
-				var members []int
 				for head := 0; head < len(queue); head++ {
 					cur := queue[head]
-					members = append(members, cur)
 					for d := 0; d < 4; d++ {
 						nb := spans[cur].neighbors[d]
 						if nb < 0 || spans[nb].area == 0 || spans[nb].region != 0 {
@@ -733,10 +1076,10 @@ func buildNonOverlappingRegions(width, depth int, cells []gridCell, spans []open
 						queue = append(queue, nb)
 					}
 				}
-				if len(members) < minArea {
+				if len(queue) < minArea {
 					// Tiny isolated island: drop or merge into neighbor region.
 					mergedTo := 0
-					for _, m := range members {
+					for _, m := range queue {
 						for d := 0; d < 4; d++ {
 							nb := spans[m].neighbors[d]
 							if nb >= 0 && spans[nb].region > 0 && spans[nb].region != regID {
@@ -751,20 +1094,26 @@ func buildNonOverlappingRegions(width, depth int, cells []gridCell, spans []open
 					if mergedTo > 0 {
 						// Only merge if non-overlapping in XZ.
 						okOverlap := true
-						for _, m := range members {
-							if colRegion[spanCol[m]] == mergedTo {
-								okOverlap = false
+						for _, m := range queue {
+							col := cells[spanCol[m]]
+							for s := col.start; s < col.start+col.count; s++ {
+								if spans[s].region == mergedTo {
+									okOverlap = false
+									break
+								}
+							}
+							if !okOverlap {
 								break
 							}
 						}
 						if okOverlap {
-							for _, m := range members {
+							for _, m := range queue {
 								spans[m].region = mergedTo
 							}
 							continue
 						}
 					}
-					for _, m := range members {
+					for _, m := range queue {
 						spans[m].region = -1
 					}
 				}
@@ -781,19 +1130,7 @@ type gridContourPt struct {
 	portal int // adjacent region ID across outgoing edge, or 0 for solid wall
 }
 
-func walkRegionContour(gx, gz, startSpan, startDir, width int, cells []gridCell, spans []openSpan, visited []uint8, bminY, ch float64) ([]gridContourPt, float64) {
-	spanGX := make([]int, len(spans))
-	spanGZ := make([]int, len(spans))
-	for z := 0; z < len(cells)/width; z++ {
-		for x := 0; x < width; x++ {
-			c := cells[z*width+x]
-			for s := c.start; s < c.start+c.count; s++ {
-				spanGX[s] = x
-				spanGZ[s] = z
-			}
-		}
-	}
-
+func walkRegionContour(startSpan, startDir, width, depth int, cells []gridCell, spanGX, spanGZ []int, spans []openSpan, visited []uint8, bminY, ch float64) ([]gridContourPt, float64) {
 	curSpan := startSpan
 	curDir := startDir
 	reg := spans[startSpan].region
@@ -1129,55 +1466,198 @@ func pointInTri2D(px, pz, ax, az, bx, bz, cx, cz float64) bool {
 	return c1 >= -1e-9 && c2 >= -1e-9 && c3 >= -1e-9
 }
 
-func mergeConvexPolys(polys [][]int32, verts []navmesh.Vec3, maxVerts int) [][]int32 {
-	for {
-		bestI, bestJ, bestEI, bestEJ := -1, -1, -1, -1
-		bestEdgeLen2 := -1.0
-		var bestMerged []int32
+type mergePolyState struct {
+	verts []int32
+	gen   int
+}
 
-		for i := 0; i < len(polys); i++ {
-			pi := polys[i]
-			if len(pi) == 0 {
-				continue
-			}
-			for j := i + 1; j < len(polys); j++ {
-				pj := polys[j]
-				if len(pj) == 0 || len(pi)+len(pj)-2 > maxVerts {
-					continue
-				}
-				for ei := 0; ei < len(pi); ei++ {
-					a := pi[ei]
-					b := pi[(ei+1)%len(pi)]
-					for ej := 0; ej < len(pj); ej++ {
-						if pj[ej] == b && pj[(ej+1)%len(pj)] == a {
-							cand := buildMergedPoly(pi, ei, pj, ej)
-							if isConvexXZ(cand, verts) {
-								va, vb := verts[a], verts[b]
-								l2 := (va.X-vb.X)*(va.X-vb.X) + (va.Z-vb.Z)*(va.Z-vb.Z)
-								if l2 > bestEdgeLen2 {
-									bestEdgeLen2 = l2
-									bestI, bestJ, bestEI, bestEJ = i, j, ei, ej
-									bestMerged = cand
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		if bestI < 0 {
+type dirEdgeKey struct {
+	a, b int32
+}
+
+type polyEdgeRef struct {
+	poly int32
+	edge int32
+}
+
+type mergeCandidate struct {
+	p1, p2   int
+	gen1     int
+	gen2     int
+	e1, e2   int
+	edgeLen2 float64
+	seq      int
+}
+
+type mergeMaxHeap []mergeCandidate
+
+func (h mergeMaxHeap) less(i, j int) bool {
+	a, b := h[i], h[j]
+	if a.edgeLen2 != b.edgeLen2 {
+		return a.edgeLen2 > b.edgeLen2
+	}
+	aLo, aHi := minInt(a.p1, a.p2), maxInt(a.p1, a.p2)
+	bLo, bHi := minInt(b.p1, b.p2), maxInt(b.p1, b.p2)
+	if aLo != bLo {
+		return aLo < bLo
+	}
+	if aHi != bHi {
+		return aHi < bHi
+	}
+	return a.seq < b.seq
+}
+
+func (h *mergeMaxHeap) push(c mergeCandidate) {
+	*h = append(*h, c)
+	i := len(*h) - 1
+	for i > 0 {
+		p := (i - 1) / 2
+		if !h.less(i, p) {
 			break
 		}
-		_ = bestEI
-		_ = bestEJ
-		polys[bestI] = bestMerged
-		polys[bestJ] = nil
+		(*h)[i], (*h)[p] = (*h)[p], (*h)[i]
+		i = p
+	}
+}
+
+func (h *mergeMaxHeap) pop() mergeCandidate {
+	top := (*h)[0]
+	last := len(*h) - 1
+	(*h)[0] = (*h)[last]
+	*h = (*h)[:last]
+	i := 0
+	for {
+		l := 2*i + 1
+		r := l + 1
+		best := i
+		if l < len(*h) && h.less(l, best) {
+			best = l
+		}
+		if r < len(*h) && h.less(r, best) {
+			best = r
+		}
+		if best == i {
+			break
+		}
+		(*h)[i], (*h)[best] = (*h)[best], (*h)[i]
+		i = best
+	}
+	return top
+}
+
+// mergeConvexPolys merges adjacent convex polygons greedily in O(P log P) using
+// a directed-edge adjacency index and a max-heap ordered by shared edge length.
+func mergeConvexPolys(polys [][]int32, verts []navmesh.Vec3, maxVerts int) [][]int32 {
+	if len(polys) <= 1 {
+		return polys
+	}
+	states := make([]mergePolyState, len(polys))
+	for i, p := range polys {
+		states[i] = mergePolyState{verts: p}
+	}
+	edgeMap := make(map[dirEdgeKey]polyEdgeRef, len(polys)*3)
+	registerEdges := func(pid int) {
+		pv := states[pid].verts
+		nv := len(pv)
+		for ei := 0; ei < nv; ei++ {
+			a, b := pv[ei], pv[(ei+1)%nv]
+			edgeMap[dirEdgeKey{a: a, b: b}] = polyEdgeRef{poly: int32(pid), edge: int32(ei)}
+		}
+	}
+	unregisterEdges := func(pid int) {
+		pv := states[pid].verts
+		nv := len(pv)
+		for ei := 0; ei < nv; ei++ {
+			de := dirEdgeKey{a: pv[ei], b: pv[(ei+1)%nv]}
+			if ref, ok := edgeMap[de]; ok && int(ref.poly) == pid {
+				delete(edgeMap, de)
+			}
+		}
+	}
+
+	for pid := range states {
+		if len(states[pid].verts) >= 3 {
+			registerEdges(pid)
+		}
+	}
+
+	var heap mergeMaxHeap
+	nextSeq := 0
+	tryPushNeighbors := func(pid int, onlyLower bool) {
+		p := &states[pid]
+		nv := len(p.verts)
+		for ei := 0; ei < nv; ei++ {
+			a := p.verts[ei]
+			b := p.verts[(ei+1)%nv]
+			ref, ok := edgeMap[dirEdgeKey{a: b, b: a}]
+			if !ok {
+				continue
+			}
+			nb := int(ref.poly)
+			if nb == pid || (onlyLower && nb > pid) {
+				continue
+			}
+			nbState := &states[nb]
+			if len(nbState.verts) < 3 || nv+len(nbState.verts)-2 > maxVerts {
+				continue
+			}
+			cand := buildMergedPoly(p.verts, ei, nbState.verts, int(ref.edge))
+			if !isConvexXZ(cand, verts) {
+				continue
+			}
+			va, vb := verts[a], verts[b]
+			l2 := (va.X-vb.X)*(va.X-vb.X) + (va.Z-vb.Z)*(va.Z-vb.Z)
+			heap.push(mergeCandidate{
+				p1:       pid,
+				p2:       nb,
+				gen1:     p.gen,
+				gen2:     nbState.gen,
+				e1:       ei,
+				e2:       int(ref.edge),
+				edgeLen2: l2,
+				seq:      nextSeq,
+			})
+			nextSeq++
+		}
+	}
+
+	for pid := range states {
+		if len(states[pid].verts) >= 3 {
+			tryPushNeighbors(pid, true)
+		}
+	}
+
+	for len(heap) > 0 {
+		c := heap.pop()
+		s1, s2 := &states[c.p1], &states[c.p2]
+		if len(s1.verts) < 3 || len(s2.verts) < 3 || s1.gen != c.gen1 || s2.gen != c.gen2 {
+			continue
+		}
+		keep, drop := c.p1, c.p2
+		eKeep, eDrop := c.e1, c.e2
+		if drop < keep {
+			keep, drop = drop, keep
+			eKeep, eDrop = eDrop, eKeep
+		}
+		merged := buildMergedPoly(states[keep].verts, eKeep, states[drop].verts, eDrop)
+		if len(merged) > maxVerts || !isConvexXZ(merged, verts) {
+			continue
+		}
+
+		unregisterEdges(keep)
+		unregisterEdges(drop)
+		states[keep].verts = merged
+		states[keep].gen++
+		states[drop].verts = nil
+		states[drop].gen++
+		registerEdges(keep)
+		tryPushNeighbors(keep, false)
 	}
 
 	var out [][]int32
-	for _, p := range polys {
-		if len(p) >= 3 {
-			out = append(out, p)
+	for _, s := range states {
+		if len(s.verts) >= 3 {
+			out = append(out, s.verts)
 		}
 	}
 	return out

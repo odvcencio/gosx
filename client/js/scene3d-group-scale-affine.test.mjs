@@ -64,6 +64,14 @@ function createCoreContext({ mount = false } = {}) {
   if (mount) {
     vm.runInContext(ts.transpileModule(readRuntime("model-pose-data.ts"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context, { filename: "model-pose-data.ts" });
     vm.runInContext(ts.transpileModule(readRuntime("mount-webgl.ts"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context, { filename: "mount-webgl.ts" });
+    context.gosxSceneEmit = () => {};
+    vm.runInContext(ts.transpileModule(readRuntime("model-looks.ts"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+    const hydration = readRuntime("model-hydration.ts").replace("  return { loadSceneModelAsset, instantiateObject:",
+      "  loadSceneModelAsset = (...args) => globalThis.loadSceneModelAsset(...args);\n" +
+      "  return { instantiatePoints: sceneInstantiateModelPointsEntry, loadSceneModelAsset, instantiateObject:");
+    vm.runInContext(ts.transpileModule(hydration, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+    vm.runInContext(`const sceneInstantiateModelPointsEntry = (...args) => sceneModelHydrationAPI().instantiatePoints(...args);
+      const sceneInstantiateModelObject = (...args) => sceneModelHydrationAPI().instantiateObject(...args);`, context);
   }
   return context;
 }
@@ -205,11 +213,12 @@ test("set-transform moves a hydrated Model root while retaining primitive materi
 test("Model root transform commands preserve fit and supersede pending hydration", async () => {
   const context = createCoreContext({ mount: true });
   const result = await vm.runInContext(`(async () => {
-    let loads = 0, release;
+    let loads = 0, release, started;
+    const firstLoad = new Promise(resolve => { started = resolve; });
     const pending = new Promise(resolve => { release=resolve; });
     gosxSceneEmit = function() {};
     loadSceneModelAsset = async function() {
-      if (++loads===1) await pending;
+      if (++loads===1) { started(); await pending; }
       return {objects:[{id:'mesh',kind:'mesh',vertices:{count:3,immutable:true,revision:0,
         positions:new Float32Array([0,0,0, 1,0,0, 0,1,0])}}],
         bounds:{minX:0,minY:0,minZ:0,maxX:1,maxY:1,maxZ:0},
@@ -217,6 +226,7 @@ test("Model root transform commands preserve fit and supersede pending hydration
     };
     const state=createSceneState({models:[{id:'model',src:'mesh.glb',fit:'contain',fitAlign:'none',bounds:2}]},null);
     const old=hydrateSceneStateModels(state,null);
+    await firstLoad;
     await applySceneCommands(state,[{kind:SCENE_CMD_SET_TRANSFORM,objectId:'model',data:{x:5,y:1.16,rotationY:Math.PI/2}}]);
     release();
     const stale=await old;
@@ -843,15 +853,20 @@ test("an exception from a superseded generation leaves the newer generation's ma
     let loads = 0;
     loadSceneModelAsset = async function() { await gates[loads++]; return ${ONE_TRIANGLE}; };
     const state = createSceneState({models:[{id:'model',src:'mesh.glb'}]}, null);
+    const destroy = sceneDestroyStagedModelHydrations;
+    let failCleanup = true;
+    sceneDestroyStagedModelHydrations = function(...args) {
+      if (failCleanup) throw new Error('unexpected cleanup failure');
+      return destroy(...args);
+    };
     const first = hydrateSceneStateModels(state, null);
+    await Promise.resolve();
     const second = hydrateSceneStateModels(state, null);
     // The first generation is superseded; clearing its staged models throws.
-    const destroy = sceneDestroyStagedModelHydrations;
-    sceneDestroyStagedModelHydrations = function() { throw new Error('unexpected cleanup failure'); };
     releases[0]();
     let error = '';
     try { await first; } catch (e) { error = e.message; }
-    sceneDestroyStagedModelHydrations = destroy;
+    failCleanup = false;
     const during = {failed:state._modelHydrationFailed, uncommitted:state._modelHydrationUncommitted};
     releases[1]();
     const outcome = await second;

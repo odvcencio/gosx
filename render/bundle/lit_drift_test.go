@@ -123,13 +123,13 @@ var litSharedTerms = []sharedTerm{
 		id:     "fully-metal-specular-branch",
 		effect: "A fully metallic surface picks up dielectric specular settings on one backend.",
 		goPat:  `if \(metalness >= 1\.0\) \{\nF0 = baseColor;\nF90 = 1\.0;\n\}`,
-		jsPat:  `if \(metalness >= 1\.0\) \{\nF0 = albedo;\nF90 = 1\.0;\n\}`,
+		jsPat:  `if \(metalness >= 1\.0\) \{ F0 = albedo; F90 = 1\.0; \}`,
 	},
 	{
 		id:     "roughness-floor",
 		effect: "A polished material turns into a pinpoint mirror on one backend only.",
 		goPat:  `clamp\(roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* [0-9.]+\), ([0-9.]+), 1\.0\)`,
-		jsPat:  `roughness = clamp\(roughness, ([0-9.]+), 1\.0\);`,
+		jsPat:  `roughness = gsxSpecularRoughness\(normalize\(in\.normal\), clamp\(roughness, ([0-9.]+), 1\.0\), vec2f\(material\.specularAAVariance, material\.volume\.w\)\);`,
 		want:   "0.04",
 	},
 	{
@@ -223,7 +223,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
 		goPat:  `let ambient = envDiffuse \* baseColor;`,
-		jsPat:  `var hemiColor = envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\);`,
+		jsPat:  `GosxLit\(envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\), vec3f\(0\.0\)\)`,
 	},
 	{
 		// The emissive map replaces the emissive colour. The native copy used to
@@ -261,7 +261,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "ambient-three-term-sum",
 		effect: "One intensity gates a colour it does not own, so the whole scene reads darker on one backend.",
 		goPat:  `let envDiffuse = scene\.ambientColor\.rgb \* scene\.ambientColor\.a\n\+ scene\.skyColor\.rgb \* hemi\n\+ scene\.groundColor\.rgb \* \(1\.0 - hemi\);`,
-		jsPat:  `let envDiffuse = env\.ambientColor \* env\.ambientIntensity\n\+ env\.skyColor \* env\.skyIntensity \* hemi\n\+ env\.groundColor \* env\.groundIntensity \* \(1\.0 - hemi\);`,
+		jsPat:  `let envDiffuse = env\.ambientColor \* env\.ambientIntensity \+ env\.skyColor \* env\.skyIntensity \* hemi \+ env\.groundColor \* env\.groundIntensity \* \(1\.0 - hemi\);`,
 	},
 
 	// The rows below arrived with the scene light array. The native copy read
@@ -339,7 +339,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "spot-attenuation-is-cone-times-distance",
 		effect: "A spot light loses its distance falloff, so it stays as bright far away as near.",
 		goPat:  `attenuation = pointLightAttenuation\(dist, range, decay\) \* cone;`,
-		jsPat:  `attenuation = pointLightAttenuation\(dist, range, decay\) \* cone;`,
+		jsPat:  `attenuation = pointLightAttenuation\(dist, range, decay\); if \(lightType == 3u\) \{ attenuation \*= spotConeAttenuation\(L, light\.direction\.xyz, light\.params\.w, light\.groundPenumbra\.a\); \}`,
 	},
 	{
 		id:     "radiance-includes-attenuation",
@@ -566,6 +566,47 @@ func TestLightKindCodesMatchTheBrowserPacker(t *testing.T) {
 //
 // A PASS DOES NOT PROVE: that a partially authored direction agrees. It does
 // not. TestLightDirectionOmitEmptyGapIsRecorded holds that gap.
+// browserPackedLightLanes follows the bulk out.set upload used by the browser.
+func browserPackedLightLanes(t *testing.T) []string {
+	t.Helper()
+	body := jsFunctionBody(t, jsWebGPURendererFile, readJSWebGPURenderer(t), "sceneWebGPUPackLights")
+	start := strings.Index(body, "out.set([")
+	if start < 0 {
+		t.Fatal("light packer lost its bulk upload")
+	}
+	body = body[start+len("out.set(["):]
+	end := strings.Index(body, "], b);")
+	if end < 0 {
+		t.Fatal("light packer lost its base offset")
+	}
+	body = body[:end]
+	var lanes []string
+	depth, start := 0, 0
+	for i, r := range body {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				lanes = append(lanes, strings.TrimSpace(body[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	if strings.TrimSpace(body[start:]) != "" {
+		lanes = append(lanes, strings.TrimSpace(body[start:]))
+	}
+	if len(lanes) != 20 {
+		t.Fatalf("light packer has %d common lanes, want 20", len(lanes))
+	}
+	if !strings.Contains(body, "sn(") || !strings.Contains(jsFunctionBody(t, jsWebGPURendererFile, readJSWebGPURenderer(t), "sceneWebGPUPackLights"), "sn = sceneNumber") {
+		t.Fatal("light numeric alias changed")
+	}
+	return lanes
+}
+
 func TestLightPackingDefaultsMatchTheBrowser(t *testing.T) {
 	packed, shadowIndex := resolveSceneLights(engine.RenderBundle{
 		Lights: []engine.RenderLight{{Kind: "point"}},
@@ -582,19 +623,19 @@ func TestLightPackingDefaultsMatchTheBrowser(t *testing.T) {
 		want  float32
 		js    string
 	}{
-		{"direction x", 4, 0, "out[base + 4] = sceneNumber(light.directionX, 0);"},
-		{"direction y", 5, -1, "out[base + 5] = sceneNumber(light.directionY, -1);"},
-		{"direction z", 6, 0, "out[base + 6] = sceneNumber(light.directionZ, 0);"},
-		{"intensity", 7, 1, "out[base + 7] = sceneNumber(light.intensity, 1);"},
-		{"decay", 12, 2, "out[base + 12] = sceneNumber(light.decay, 2);"},
-		{"shadow bias", 13, 0.005, "out[base + 13] = sceneNumber(light.shadowBias, 0.005);"},
-		{"cone angle", 15, 0, "out[base + 15] = sceneNumber(light.angle, 0);"},
-		{"penumbra", 19, 0, "out[base + 19] = clamp01(sceneNumber(light.penumbra, 0));"},
+		{"direction x", 4, 0, "sn(light.directionX, 0)"},
+		{"direction y", 5, -1, "sn(light.directionY, -1)"},
+		{"direction z", 6, 0, "sn(light.directionZ, 0)"},
+		{"intensity", 7, 1, "sn(light.intensity, 1)"},
+		{"decay", 12, 2, "sn(light.decay, 2)"},
+		{"shadow bias", 13, 0.005, "sn(light.shadowBias, 0.005)"},
+		{"cone angle", 15, 0, "sn(light.angle, 0)"},
+		{"penumbra", 19, 0, "clamp01(sn(light.penumbra, 0))"},
 	} {
 		if got := packed[0][row.index]; got != row.want {
 			t.Errorf("resolveSceneLights substitutes %s = %g for an unset field, want %g", row.name, got, row.want)
 		}
-		if js := readJSWebGPURenderer(t); !strings.Contains(js, row.js) {
+		if js := browserPackedLightLanes(t)[row.index]; js != row.js {
 			t.Errorf("%s no longer substitutes the same %s default:\n  %s\nengine.RenderBundle omits a zero field, so the two defaults have to match.",
 				jsWebGPURendererFile, row.name, row.js)
 		}
@@ -631,7 +672,7 @@ func TestLightDirectionOmitEmptyGapIsRecorded(t *testing.T) {
 	if packed[0][4] != 1 || packed[0][5] != 0 || packed[0][6] != 0 {
 		t.Errorf("resolveSceneLights packed direction %v for an authored (1, 0, 0); a change here changes the size of the recorded gap", packed[0][4:7])
 	}
-	if !strings.Contains(readJSWebGPURenderer(t), "out[base + 5] = sceneNumber(light.directionY, -1);") {
+	if browserPackedLightLanes(t)[5] != "sn(light.directionY, -1)" {
 		t.Errorf("%s no longer substitutes -1 for an absent directionY; re-measure the omitempty gap", jsWebGPURendererFile)
 	}
 }
@@ -741,7 +782,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "Browser glass refracts the captured opaque scene with Fresnel and spatial thickness absorption; native glass still mixes a surface tint.",
 		verdict: "Keep browser screen-space volume transmission. Native rendering has no opaque-scene capture or volume material carrier yet; it needs a separate implementation before this gap can close.",
 		goLine:  "color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);",
-		jsLine:  "color = color + transmission * ( vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
+		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 	},
 	{
 		// This row stayed open on purpose. The audit of 2026-07-26 moved the
@@ -1239,7 +1280,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser reverts volume transmission to a colour mix",
 		side:    "js",
-		from:    "color = color + transmission * ( vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
+		from:    "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 		to:      "color = mix(color, ambient + albedo * 0.1, transmission * 0.55);",
 		wantRow: "volume-transmission",
 	},

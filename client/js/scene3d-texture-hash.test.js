@@ -1,5 +1,6 @@
 "use strict";
 const test = require("node:test");
+const { sceneFactoryProbe, transpileScene3DSource } = require("./scene3d-test-source.js");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -34,7 +35,9 @@ test("HTML rerasterization never serializes its previous generated texture into 
       return `<div ${attrs}>${element.innerHTML}</div>`;
     }
   };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../runtime/scene3d/overlay-dom.ts'), 'utf8'), api);
+  vm.runInContext(sceneFactoryProbe("../runtime/scene3d/overlay-dom.ts", "createSceneOverlayDom",
+    "globalThis.sceneHTMLTextureSerializeContent = sceneHTMLTextureSerializeContent;",
+    "{ ...globalThis, sceneHTMLRevisions: { styles: {} } }"), api);
   const element = new Element({ class: 'relay', 'data-gosx-scope': 'terminal',
     'data-gosx-scene-html-texture-key': 'data:image/svg+xml,PREVIOUS_RASTER',
   }, '<strong>Charge 000</strong>');
@@ -464,13 +467,16 @@ test("default opaque instanced batch reaches crowd staging with its resolved mat
   const atlas = {primitives:new Map([[vertices,{vertices:shared,bounds:{}}]])};
   const asset = {objects:[{skin:{},skinIndex:0,vertices,material:{kind:'standard'}}],skins:[{}],animations:[],points:[],labels:[],sprites:[],html:[],lights:[]};
   let prepares=0;
-  api.loadSceneModelAsset=async()=>asset;
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/model-hydration.ts"), api);
+  api.asset = asset;
+  vm.runInContext("sceneModelAssetCache.set('/mite.glb', { asset }); sceneModelAssetReady.add('/mite.glb');", api);
+  api.gosxSceneEmit = () => {};
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/model-looks.ts"), api);
   api.sceneModelHydrationIsCurrent=()=>true;
   api.ensureAnimationFeatureLoaded=async()=>({buildCrowdAtlas:()=>atlas,crowdPoseRows:()=>new Float32Array([1,2,.3])});
-  api.sceneInstantiateModelObject=()=>({});
   const state={_crowdWebGLRequested:true,_crowdRenderer:{prepareCrowdAtlas:()=>prepares++}};
-  const result=await api.sceneStageModelHydration(state,model,0,1);
-  assert.equal(result.ok,true);
+  const result=await api.sceneModelHydrationAPI().stage(state,model,0,1);
+  assert.equal(result.ok,true, result.error);
   assert.equal(prepares,1);
   assert.equal(result.staged.objects[0]._crowdSkin.atlas,atlas);
   assert.equal(result.staged.objects[0].vertices,shared);

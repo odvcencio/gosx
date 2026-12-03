@@ -366,7 +366,7 @@ test("Task 6: hot-loop codecs hoist TextDecoder and command-runtime uses precomp
   });
   vm.runInContext(transpileTS(readSrc("runtime/scene3d/command-runtime.ts")), ctx);
   const afterBoot = decoderConstructions;
-  assert.equal(afterBoot, 1, "constructs hoisted utf8FatalDecoder once at module load");
+  assert.equal(afterBoot, 0, "does not construct a decoder before the first stream frame");
 
   // Build a valid GSP3 motion frame with 1 clip ("run"), 1 batch ("b"), 1 instance ("i").
   const parts = [];
@@ -389,7 +389,9 @@ test("Task 6: hot-loop codecs hoist TextDecoder and command-runtime uses precomp
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 
   const batches = win.__gosx_scene3d_command_bridge.decodeMotionFrame(ab);
-  assert.equal(decoderConstructions, afterBoot, "decoding frames constructs zero new TextDecoders");
+  assert.equal(decoderConstructions, 1, "the first frame constructs a single decoder");
+  win.__gosx_scene3d_command_bridge.decodeMotionFrame(ab);
+  assert.equal(decoderConstructions, 1, "decoded frames reuse the decoder");
   assert.equal(batches[0].instances[0].prevX, 1);
   assert.equal(batches[0].instances[0].prevScaleZ, 9);
   assert.equal(batches[0].instances[0].nextX, 2);

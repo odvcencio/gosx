@@ -34,6 +34,7 @@ const pageHTML = `<!doctype html>
 <style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
 <body>
 <canvas id="c" width="320" height="180"></canvas>
+<script src="/host-compat.js"></script>
 <script src="/bootstrap.js"></script>
 <script>
 window.__forcedRed = function() {
@@ -119,6 +120,10 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/host-compat.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		http.ServeFile(w, r, filepath.Join(root, "client", "runtime", "host", "host-compat.js"))
+	})
 	mux.HandleFunc("/bootstrap.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
 		http.ServeFile(w, r, bootstrap)

@@ -25,6 +25,11 @@ EXTRA_JS = ("vendor/hls.min.js",)
 TAG_PATTERN = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 SCHEMA = "gosx.browser-runtime.v1"
+SOURCE_ROOT = Path(__file__).resolve().parent.parent
+HOST_PREFIX = "../runtime/host/"
+JS_DIR = "client/js"
+HOST_DIR = "client/runtime/host"
+JS_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*\.js"
 
 
 def digest(data):
@@ -37,17 +42,36 @@ def read_regular(path):
     return path.read_bytes()
 
 
-def browser_files(source, wasm_dir):
-    chunks = json.loads(read_regular(source / "client/js/bootstrap-src/chunks.json"))
-    entries = chunks["chunks"]
-    names = [entry["name"] for entry in entries]
-    if not names or len(names) != len(set(names)):
+def browser_js_paths(source):
+    chunks = json.loads(read_regular(source / JS_DIR / "bootstrap-src/chunks.json"))
+    embedded = chunks.get("embedded", [])
+    entries = chunks["chunks"] + embedded
+    names = {entry["name"] for entry in entries}
+    if not chunks["chunks"] or len(entries) != len(names):
         raise ValueError("empty or duplicate browser chunk names")
-    if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.js", name) for name in names):
-        raise ValueError("unsafe browser chunk name")
-    for entry in entries:
-        if entry.get("sourceMap", "") not in ("", "debug-only"):
-            raise ValueError(f"unsupported sourceMap policy for chunk {entry['name']!r}")
+    paths = [f"{JS_DIR}/{name}" for name in EXTRA_JS]
+    for group, prefix, directory in ((chunks["chunks"], "", JS_DIR), (embedded, HOST_PREFIX, HOST_DIR)):
+        for entry in group:
+            name = entry["name"]
+            if not re.fullmatch(re.escape(prefix) + JS_NAME, name):
+                raise ValueError(f"unsafe browser chunk name: {name!r}")
+            if not names.issuperset(entry.get("requires", [])):
+                raise ValueError(f"unknown browser dependency for chunk {name!r}")
+            policy = entry.get("sourceMap", "")
+            if policy not in ("", "debug-only"):
+                raise ValueError(f"unsupported sourceMap policy for chunk {name!r}")
+            suffixes = ("", ".br", ".gz")
+            # Embedded scripts ship without maps. Release chunks with a
+            # debug-only map also omit it from the release output.
+            if not prefix and policy != "debug-only":
+                suffixes += (".map",)
+            for suffix in suffixes:
+                paths.append(f"{directory}/{name.removeprefix(prefix)}{suffix}")
+    return paths
+
+
+def browser_files(source, wasm_dir):
+    paths = browser_js_paths(source)
     files = {f"wasm/{name}": read_regular(wasm_dir / name) for name in WASM_FILES}
     # build-runtime writes these only when compression reduces transfer size.
     for name in WASM_FILES:
@@ -57,17 +81,7 @@ def browser_files(source, wasm_dir):
             sidecar = wasm_dir / (name + suffix)
             if sidecar.exists() or sidecar.is_symlink():
                 files[f"wasm/{name}{suffix}"] = read_regular(sidecar)
-    for entry in entries:
-        name = entry["name"]
-        # The generator omits debug-only maps from release output, and the
-        # repository manifest forbids tracking them as release artifacts.
-        suffixes = ("", ".br", ".gz")
-        if entry.get("sourceMap", "") != "debug-only":
-            suffixes += (".map",)
-        for suffix in suffixes:
-            files[f"client/js/{name}{suffix}"] = read_regular(source / "client/js" / (name + suffix))
-    for name in EXTRA_JS:
-        files[f"client/js/{name}"] = read_regular(source / "client/js" / name)
+    files.update((path, read_regular(source / path)) for path in paths)
     return files
 
 
@@ -108,7 +122,7 @@ def pack(args):
                 for name, data in sorted(files.items()):
                     tar_entry(tar, name, data)
                 tar_entry(tar, "manifest.json", manifest_data)
-        verify(argparse.Namespace(archive=str(output), tag=args.tag, commit=args.commit))
+        verify(argparse.Namespace(archive=str(output), tag=args.tag, commit=args.commit, source=source))
     except Exception:
         output.unlink(missing_ok=True)
         raise
@@ -130,8 +144,9 @@ def verify(args):
         expected = set(manifest.get("files", {})) | {"manifest.json"}
         if set(names) != expected or not set(f"wasm/{name}" for name in WASM_FILES) <= expected:
             raise ValueError("runtime bundle file set mismatch")
-        if not any(name.startswith("client/js/bootstrap-feature-scene3d") for name in expected):
-            raise ValueError("runtime bundle is missing Scene3D chunks")
+        missing = set(browser_js_paths(Path(args.source))) - expected
+        if missing:
+            raise ValueError("runtime bundle is missing browser assets: " + ", ".join(sorted(missing)))
         for name, entry in manifest["files"].items():
             data = tar.extractfile(name).read()
             if len(data) != entry["bytes"] or digest(data) != entry["sha256"]:
@@ -150,6 +165,7 @@ def main():
     p.add_argument("--output", required=True)
     v = sub.add_parser("verify")
     v.add_argument("--archive", required=True)
+    v.add_argument("--source", default=SOURCE_ROOT, help="release checkout containing the browser chunk manifest")
     v.add_argument("--tag", required=True)
     v.add_argument("--commit", required=True)
     args = parser.parse_args()

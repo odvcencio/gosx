@@ -170,7 +170,7 @@ test("the water frame is one reused object: publishing a frame allocates nothing
 
 test("the command bridge makes the record on the mount once, keeps each sink in a set, and has none for a handle without its mount", () => {
   const source = fs.readFileSync(path.join(scene3d, "command-runtime.ts"), "utf8");
-  const text = source.slice(source.indexOf("  function oceanWater("), source.indexOf("  function whenReady("));
+  const text = source.slice(source.indexOf("  var oceanWater ="), source.indexOf("  var whenReady ="));
   const mount = {}, records = new Map([["ship", { handle: {}, mount }], ["bare", { handle: {}, mount: null }]]);
   const context = vm.createContext({ Float64Array, Set, record: (target) => records.get(target) || null });
   vm.runInContext(ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nthis.oceanWater = oceanWater;", context);

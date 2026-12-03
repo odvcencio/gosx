@@ -28,7 +28,7 @@
   if (typeof window === "undefined" || window.__gosxScene3DInstanceStreamBridgeLoader) return;
   window.__gosxScene3DInstanceStreamBridgeLoader = true;
 
-  var loadPromise = null;
+  var loadPromise: any = null;
 
   // pendingFrames coalesces a frame that arrives while the chunk's one-time
   // load is still in flight, keyed by mount identity and then by the
@@ -50,7 +50,7 @@
 
   // View caller bytes once for both the header scan and the deferred copy.
   // An already-loaded codec still receives the original buffer directly.
-  function asUint8Array(bytes) {
+  function asUint8Array(bytes: any) {
     try {
       if (bytes instanceof Uint8Array) return bytes;
       if (bytes && bytes.buffer instanceof ArrayBuffer && typeof bytes.byteOffset === "number") {
@@ -74,7 +74,7 @@
   var GSXI_HEADER_BYTES = 24;
   var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
 
-  function decodeBatchIDBytes(view, start, end) {
+  function decodeBatchIDBytes(view: any, start: any, end: any) {
     if (utf8Decoder) return utf8Decoder.decode(view.subarray(start, end));
     var out = "";
     for (var i = start; i < end; i++) out += String.fromCharCode(view[i]);
@@ -84,7 +84,7 @@
   // Return the plain batch ID for coalescing and load-failure reports.
   // Null marks malformed bytes; an empty or literal "unparsed" batch ID
   // remains distinct once the caller adds the valid-ID namespace.
-  function pendingBatchID(view) {
+  function pendingBatchID(view: any) {
     if (view && view.byteLength >= GSXI_HEADER_BYTES &&
         view[0] === 0x47 && view[1] === 0x53 && view[2] === 0x58 && view[3] === 0x49) {
       try {
@@ -109,7 +109,7 @@
   // the mount, never a silent drop. Called once per still-pending (mount,
   // batch) when the load fails, never once per dropped/superseded frame —
   // see applyInstanceStreamFrame.
-  function reportChunkLoadFailure(mount, batchId) {
+  function reportChunkLoadFailure(mount: any, batchId: any) {
     var reason = "instance-stream chunk failed to load";
     try {
       console.error("[gosx] scene3d instance-stream: " + reason + (batchId ? " (batch " + batchId + ")" : ""));
@@ -206,7 +206,7 @@
   // resolves silently: a load failure reports through
   // reportChunkLoadFailure exactly once per still-pending batch, the same
   // way a decode or apply failure already does.
-  window.__gosx_scene3d_apply_instance_stream_frame = function(sceneState, bytes, scheduleRender, mount) {
+  window.__gosx_scene3d_apply_instance_stream_frame = function(sceneState: any, bytes: any, scheduleRender: any, mount: any) {
     var apply = window.__gosx_scene3d_instance_stream_apply;
     if (typeof apply === "function") return apply(sceneState, bytes, scheduleRender, mount);
 
@@ -220,7 +220,7 @@
     }
     bucket.set(key, { sceneState: sceneState, collection: sceneState.instancedMeshes, bytes: view ? view.slice() : bytes, scheduleRender: scheduleRender });
 
-    return loadInstanceStreamBridge().then(function(loadedApply) {
+    return loadInstanceStreamBridge().then(function(loadedApply: any) {
       var fn = loadedApply || window.__gosx_scene3d_instance_stream_apply;
       var current = bucket.get(key);
       if (!current) {
@@ -232,7 +232,7 @@
       // A declaration may have retired/recreated this ID while loading.
       if (current.collection !== current.sceneState.instancedMeshes) return { applied: false, reason: "instance declaration changed while loading" };
       return fn(current.sceneState, current.bytes, current.scheduleRender, mount);
-    }, function(_err) {
+    }, function(_err: any) {
       var current = bucket.get(key);
       if (!current) {
         return { applied: false, reason: "superseded by a newer frame for the same batch" };

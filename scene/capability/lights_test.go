@@ -269,15 +269,23 @@ func TestRectAreaLightWebGLIsFalse(t *testing.T) {
 
 	// And pin WHY it is false. The fold onto the point light is the mechanism,
 	// so a reader does not have to rediscover it.
-	anchor := strings.Index(source, `} else if (kind === "rect-area") {`)
+	anchor := strings.Index(source, `const scenePBRLegacyLightTypes = new Map(`)
 	if anchor < 0 {
 		t.Fatalf("the WebGL rect-area branch moved; re-check Matrix[rect-area-light][webgl]")
 	}
-	branch := source[anchor : anchor+120]
-	if !strings.Contains(branch, "lightType = 2;") {
+	tableEnd := strings.Index(source[anchor:], "\n")
+	if tableEnd < 0 {
+		tableEnd = len(source) - anchor
+	}
+	tableLine := source[anchor : anchor+tableEnd]
+	if strings.Contains(tableLine, `"rect-area"`) {
 		t.Errorf("the WebGL rect-area branch no longer maps to the point light: %q\n"+
 			"If WebGL2 gained a real rect-area shape, flip the cell, fix the manifest and "+
-			"rewrite this test to corroborate the new path.", branch)
+			"rewrite this test to corroborate the new path.", tableLine)
+	}
+	fnAnchor := strings.Index(source, `function scenePBRUploadLegacyLight(`)
+	if fnAnchor < 0 || !strings.Contains(source[fnAnchor:min(fnAnchor+300, len(source))], `scenePBRLegacyLightTypes.get(kind) ?? 2`) {
+		t.Errorf("the WebGL rect-area fallback no longer maps unmapped kinds to point light (code 2)")
 	}
 }
 
@@ -346,11 +354,15 @@ func TestLightProbeSHUnimplementedEverywhere(t *testing.T) {
 			webgpuRendererPath)
 	}
 	webgl := readRenderer(t, webglRendererPath)
-	anchor := strings.Index(webgl, `} else if (kind === "light-probe") {`)
-	if anchor < 0 {
+	probeAnchor := strings.Index(webgl, `const scenePBRLegacyLightTypes = new Map(`)
+	if probeAnchor < 0 {
 		t.Fatalf("the WebGL light-probe branch moved; re-check the probe fold")
 	}
-	if !strings.Contains(webgl[anchor:anchor+120], "lightType = 0;") {
+	probeLineEnd := strings.Index(webgl[probeAnchor:], "\n")
+	if probeLineEnd < 0 {
+		probeLineEnd = len(webgl) - probeAnchor
+	}
+	if !strings.Contains(webgl[probeAnchor:probeAnchor+probeLineEnd], `["light-probe", 0]`) {
 		t.Error("the WebGL probe no longer folds into ambient; the two backends have diverged")
 	}
 	if !strings.Contains(webgpu, `code: "light-probe-sh"`) {

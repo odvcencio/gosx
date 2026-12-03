@@ -292,6 +292,7 @@ type ObjectIR struct {
 	Transmission            float64              `json:"transmission,omitempty"`
 	TransmissionMap         string               `json:"transmissionMap,omitempty"`
 	Dispersion              float64              `json:"dispersion,omitempty"`
+	Subsurface              float64              `json:"subsurface,omitempty"`
 	Thickness               float64              `json:"thickness,omitempty"`
 	ThicknessMap            string               `json:"thicknessMap,omitempty"`
 	SpecularAA              *GeometricSpecularAA `json:"specularAA,omitempty"`
@@ -743,6 +744,7 @@ type InstancedMeshIR struct {
 	Transmission            float64                    `json:"transmission,omitempty"`
 	TransmissionMap         string                     `json:"transmissionMap,omitempty"`
 	Dispersion              float64                    `json:"dispersion,omitempty"`
+	Subsurface              float64                    `json:"subsurface,omitempty"`
 	Thickness               float64                    `json:"thickness,omitempty"`
 	ThicknessMap            string                     `json:"thicknessMap,omitempty"`
 	SpecularAA              *GeometricSpecularAA       `json:"specularAA,omitempty"`
@@ -2305,6 +2307,7 @@ func (item ObjectIR) legacyProps() map[string]any {
 	setNumeric(record, "transmission", item.Transmission)
 	setString(record, "transmissionMap", item.TransmissionMap)
 	setNumeric(record, "dispersion", item.Dispersion)
+	setNumeric(record, "subsurface", item.Subsurface)
 	setNumeric(record, "thickness", item.Thickness)
 	setString(record, "thicknessMap", item.ThicknessMap)
 	if item.SpecularAA != nil {
@@ -2441,6 +2444,7 @@ func (item ModelIR) legacyProps() map[string]any {
 	setNumeric(record, "transmission", item.Transmission)
 	setString(record, "transmissionMap", item.TransmissionMap)
 	setNumeric(record, "dispersion", item.Dispersion)
+	setNumeric(record, "subsurface", item.Subsurface)
 	setNumeric(record, "thickness", item.Thickness)
 	setString(record, "thicknessMap", item.ThicknessMap)
 	if item.SpecularAA != nil {
@@ -2701,6 +2705,7 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setNumeric(record, "transmission", item.Transmission)
 	setString(record, "transmissionMap", item.TransmissionMap)
 	setNumeric(record, "dispersion", item.Dispersion)
+	setNumeric(record, "subsurface", item.Subsurface)
 	setNumeric(record, "thickness", item.Thickness)
 	setString(record, "thicknessMap", item.ThicknessMap)
 	if item.SpecularAA != nil {

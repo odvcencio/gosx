@@ -194,18 +194,19 @@ func runWarmupHitch(t *testing.T, chrome string, bootstrap []byte, root, backend
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#warmup-root{width:480px;height:320px}</style></head><body><div id="warmup-root"></div><script id="hitch-steps" type="application/json">%s</script><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js"></script></body></html>`, stepJSON, manifest))
+	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#warmup-root{width:480px;height:320px}</style></head><body><div id="warmup-root"></div><script id="hitch-steps" type="application/json">%s</script><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, stepJSON, manifest))
 	if chunked {
 		propsJSON, err := json.Marshal(initial)
 		if err != nil {
 			t.Fatal(err)
 		}
 		page = []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#warmup-root{width:480px;height:320px}</style></head><body><div id="warmup-root"></div><script id="hitch-steps" type="application/json">%s</script>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-webgpu-url="/gosx/bootstrap-feature-scene3d-webgpu.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js" data-gosx-scene3d-selena-lighting-url="/gosx/bootstrap-feature-scene3d-selena-lighting.js" data-gosx-scene3d-warmup-url="/gosx/bootstrap-feature-scene3d-warmup.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('warmup-root'),emit(){},props:%s}).catch(error=>{window.mountError=String(error);});</script></body></html>`, stepJSON, propsJSON))
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")

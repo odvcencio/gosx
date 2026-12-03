@@ -67,6 +67,7 @@ type BuildOptions struct {
 // key. The change that adds a chunk file appends its row here.
 var runtimeFeatureChunks = []struct{ name, role string }{
 	{"browser-services", "engines"},
+	{"video", "video"},
 	{"workbench", "workbench"},
 	{"hub-document", "hubs"},
 	{"netplay", "hubs"},
@@ -91,6 +92,12 @@ var runtimeFeatureChunks = []struct{ name, role string }{
 	// /gosx/bootstrap-feature-scene3d-smaa.js when a scene's chain lists one.
 	{"scene3d-smaa", "scene3d"},
 	{"scene3d-html-surface", "scene3d"},
+	{"scene3d-webgpu-water", "scene3d"},
+	{"scene3d-webgpu-crowd", "scene3d"},
+	{"scene3d-model-hydration", "scene3d"},
+	{"scene3d-control-forms", "scene3d"},
+	{"scene3d-overlay-dom", "scene3d"},
+	{"scene3d-dom-regions", "scene3d"},
 	{"scene3d-visbuffer", "scene3d"},
 	{"scene3d-vsm", "scene3d"},
 	{"scene3d-taau", "scene3d"},
@@ -281,12 +288,21 @@ func writeIslandManifestAssetsWithAOT(dir, islandDir string, dev bool, islandPro
 			if err != nil {
 				return nil, fmt.Errorf("write AOT island %s: %w", prog.Name, err)
 			}
+			serverBytes, err := program.EncodeBinary(prog.Program)
+			if err != nil {
+				return nil, fmt.Errorf("encode AOT server program %s: %w", prog.Name, err)
+			}
+			serverAsset, err := writeHashedWithOptions(islandDir, prog.Name+".ssr", ".gxi", serverBytes, hashedWriteOptions{})
+			if err != nil {
+				return nil, fmt.Errorf("write AOT server program %s: %w", prog.Name, err)
+			}
 			islands = append(islands, IslandAsset{
-				Name:        prog.Name,
-				Format:      "aot",
-				HashedAsset: asset,
-				SourceFile:  sourceFile,
-				SourceHash:  prog.SourceHash,
+				Name:          prog.Name,
+				ServerProgram: &serverAsset,
+				Format:        "aot",
+				HashedAsset:   asset,
+				SourceFile:    sourceFile,
+				SourceHash:    prog.SourceHash,
 			})
 			fmt.Printf("    %s → %s (%d bytes, %d bytes br, AOT)\n", prog.Name, asset.File, asset.Size, asset.BrotliSize)
 			continue
@@ -661,7 +677,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	// Keep every capability-linked variant, but respect the caller's existing
 	// Go concurrency limit rather than launching five compilers unconditionally.
-	buildIslands := !tinyGoFullRuntimeEnabled()
+	buildIslands := !tinyGoFullRuntimeEnabled() && needsWASMIslandsRuntime(islandProgs, backend, aotArtifacts)
 	jobs := []struct {
 		result       *wasmResult
 		name, output string
@@ -1147,6 +1163,31 @@ func runtimeVariantBuildTags(variant runtimewasm.Variant) []string {
 	}
 }
 
+// needsWASMIslandsRuntime returns true when TinyGo's islands-only WASM VM
+// runtime is needed by at least one discovered island. When backend is "aot",
+// or under "auto" when every island has a linked AOT artifact, the unused WASM
+// island binary is skipped.
+func needsWASMIslandsRuntime(programs []*IslandProgramSource, backend string, aotArtifacts map[*IslandProgramSource]aot.Artifact) bool {
+	if len(programs) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "aot":
+		return false
+	case "vm", "wasm":
+		return true
+	}
+	for _, prog := range programs {
+		if prog == nil {
+			continue
+		}
+		if _, ok := aotArtifacts[prog]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
 func islandOnlyWASMTags(compiler wasmCompiler) []string {
 	if compiler == wasmCompilerTinyGo {
 		return []string{"gosx_tiny_islands_only"}
@@ -1584,7 +1625,7 @@ func manifestRuntimeRefSourcePath(distDir string, manifest *BuildManifest, ref s
 	ref = path.Clean("/" + strings.TrimLeft(strings.TrimSpace(ref), "/"))
 	// Prerender fetches the embedded navigation asset from the app binary;
 	// it has no source file in the manifest runtime directory.
-	if ref == runtimehost.NavigationRuntimePath {
+	if _, ok := runtimehost.LookupRuntimeAsset(ref); ok {
 		return "", false
 	}
 	if rel, ok := strings.CutPrefix(ref, "/gosx/assets/"); ok && rel != "" {

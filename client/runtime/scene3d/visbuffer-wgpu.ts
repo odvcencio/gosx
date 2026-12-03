@@ -26,6 +26,7 @@ interface VisBufferFrameInput {
   width: number;
   height: number;
   viewProj: ArrayLike<number>;
+  invViewProj?: ArrayLike<number>;
   prevViewProj?: ArrayLike<number>;
   eye: [number, number, number];
   maxDistance?: number;
@@ -161,7 +162,7 @@ interface VisBufferController {
       "@vertex fn vertexMain(@builtin(vertex_index) vid: u32, @builtin(instance_index) instSlot: u32) -> VisVertexOut {",
       "    let instId = instSlot >> 14u;",
       "    let instBase = view.offsets.x + instId * 8u;",
-      "    let model = readInstMat4(&instancesMaterials, instBase);",
+      "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
       "    let v = vertexPool[vid];",
       "    let worldPos = model * vec4f(v.posX, v.posY, v.posZ, 1.0);",
       "    var out: VisVertexOut;",
@@ -282,7 +283,7 @@ interface VisBufferController {
       "    let instId = vis.x >> 14u;",
       "    let localMeshlet = vis.x & 0x3fffu;",
       "    let instBase = view.offsets.x + instId * 8u;",
-      "    let model = readInstMat4(&instancesMaterials, instBase);",
+      "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
       "    let instMeta = instancesMaterials[instBase + 5u];",
       "    let m = meshlets[instMeta.x + localMeshlet];",
       "    let triId = min(vis.y, max(m.counts & 0xffffu, 1u) - 1u);",
@@ -397,12 +398,12 @@ interface VisBufferController {
       shadowMaskView: () => st.shadowMaskViewObj,
       gpuScene: () => st.gpuScene,
       stats: () => visBufferControllerStats(st, negotiate),
-      dispose: () => visBufferDisposeController(st, ctrl, resolveDevice()),
+      dispose: () => visBufferDisposeController(st, ctrl, visBufferResolveOwnerKey(st.resources, resolveDevice())),
       isDisposed: () => st.disposed,
     };
 
     st.ctrl = ctrl;
-    visBufferRegisterController(ctrl, resolveDevice());
+    visBufferRegisterController(ctrl, visBufferResolveOwnerKey(st.resources, resolveDevice()));
     return ctrl;
   }
 
@@ -416,12 +417,24 @@ interface VisBufferController {
   };
 })();
 
-const visActiveControllersByDevice = new WeakMap<object, VisBufferController>();
+const visActiveControllersByOwner = new WeakMap<object, VisBufferController>();
 const visAllControllers = new Set<VisBufferController>();
 
 function visBufferResolveDevice(st: any): any {
   const res = st.resources;
   return typeof res === "function" ? res().device : (res && res.device) || res;
+}
+
+function visBufferResolveOwnerKey(ownerOrCtx: any, deviceHint?: any): any {
+  const res = typeof ownerOrCtx === "function" ? ownerOrCtx() : ownerOrCtx;
+  if (res && typeof res === "object") {
+    if (res.owner && typeof res.owner === "object") return res.owner;
+    if (res.resources && typeof res.resources === "object") {
+      return res.resources.owner || res.resources.device || res.resources;
+    }
+    if (!deviceHint) return res;
+  }
+  return deviceHint || null;
 }
 
 function visBufferGetVSMAPI(): any {
@@ -449,9 +462,6 @@ function visBufferFallbackStructsWGSL(): string {
     "};",
     "struct GPUVertex { posX: f32, posY: f32, posZ: f32, octNormal: u32, uvHalf: u32, tangentSnorm: u32, colorRGBA: u32, materialId: u32 };",
     "struct GPUMeshletDesc { boundSphere: vec4f, conePacked: u32, vertexOffset: u32, indexOffset: u32, counts: u32, lodError: f32, parentError: f32, materialId: u32, level: u32 };",
-    "fn readInstMat4(buf: ptr<storage, array<vec4u>, read>, baseVec4: u32) -> mat4x4f {",
-    "    return mat4x4f(bitcast<vec4f>((*buf)[baseVec4]), bitcast<vec4f>((*buf)[baseVec4 + 1u]), bitcast<vec4f>((*buf)[baseVec4 + 2u]), bitcast<vec4f>((*buf)[baseVec4 + 3u]));",
-    "}",
   ].join("\n");
 }
 
@@ -533,7 +543,7 @@ function visBufferShadeMainWGSL(): string {
     "    let instId = vis.x >> 14u;",
     "    let localMeshlet = vis.x & 0x3fffu;",
     "    let instBase = view.offsets.x + instId * 8u;",
-    "    let model = readInstMat4(&instancesMaterials, instBase);",
+    "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
     "    let instMeta = instancesMaterials[instBase + 5u];",
     "    let m = meshlets[instMeta.x + localMeshlet];",
     "    let triCount = max(m.counts & 0xffffu, 1u);",
@@ -633,7 +643,9 @@ function visBufferVSMEvalCS(vsmTranslateSnippet: string): string {
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
     "    let wp4 = vsm.invViewProj * ndc;",
     "    let worldPos = wp4.xyz / max(abs(wp4.w), 1e-5);",
-    "    let shadow = vsmSampleShadow(&pageTable, poolTex, poolSamp, vsm, 0u, worldPos);",
+    "    let vsmPageIdx = vsmComputePageIndex(vsm, 0u, worldPos);",
+    "    let vsmEntry = select(0u, pageTable[vsmPageIdx], vsmPageIdx != 0xffffffffu);",
+    "    let shadow = vsmSampleShadow(vsmEntry, poolTex, poolSamp, vsm, 0u, worldPos);",
     "    textureStore(outShadowMask, px, vec4f(shadow, shadow, shadow, 1.0));",
     "}",
   ].join("\n");
@@ -887,6 +899,7 @@ function visBufferEncodeVSMPass(st: any, device: any, encoder: any, vsmBindings:
 function visBufferBuildCullArgs(frame: VisBufferFrameInput, hasVSM: boolean) {
   return {
     viewProj: frame.viewProj,
+    invViewProj: frame.invViewProj,
     prevViewProj: frame.prevViewProj,
     eye: frame.eye,
     maxDistance: frame.maxDistance,
@@ -1019,35 +1032,42 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   st.rasterLayout = st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.vsmEvalLayout = st.vsmEvalPipeline = null;
   if (st.gpuScene && typeof st.gpuScene.dispose === "function") st.gpuScene.dispose();
   visAllControllers.delete(ctrl);
-  if (dev && typeof dev === "object" && visActiveControllersByDevice.get(dev) === ctrl) {
-    visActiveControllersByDevice.delete(dev);
+  if (dev && typeof dev === "object" && visActiveControllersByOwner.get(dev) === ctrl) {
+    visActiveControllersByOwner.delete(dev);
   }
 }
 
-function visBufferRegisterController(ctrl: VisBufferController, dev: any): void {
+function visBufferRegisterController(ctrl: VisBufferController, ownerOrDev: any): void {
   visAllControllers.add(ctrl);
-  if (dev && typeof dev === "object" && !visActiveControllersByDevice.has(dev)) {
-    visActiveControllersByDevice.set(dev, ctrl);
+  if (ownerOrDev && typeof ownerOrDev === "object" && !visActiveControllersByOwner.has(ownerOrDev)) {
+    visActiveControllersByOwner.set(ownerOrDev, ctrl);
   }
 }
 
-function visBufferGetController(device: any, opts?: VisBufferCreateOptions): VisBufferController | null {
-  if (!device || typeof device !== "object") return null;
-  let ctrl = visActiveControllersByDevice.get(device);
+function visBufferGetController(ownerOrDevice: any, opts?: VisBufferCreateOptions, deviceHint?: any): VisBufferController | null {
+  const device = deviceHint || ownerOrDevice?.device || ownerOrDevice?.resources?.device || ownerOrDevice;
+  return visBufferControllerForOwner(visBufferResolveOwnerKey(ownerOrDevice) || device, device, opts);
+}
+
+function visBufferControllerForOwner(ownerKey: any, device: any, opts?: VisBufferCreateOptions): VisBufferController | null {
+  if (!ownerKey || !device || typeof device !== "object") return null;
+  let ctrl = visActiveControllersByOwner.get(ownerKey);
   const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
   if ((!ctrl || ctrl.isDisposed()) && api && typeof api.createVisBufferController === "function") {
-    ctrl = api.createVisBufferController({ device }, opts);
-    if (ctrl) visActiveControllersByDevice.set(device, ctrl);
+    ctrl = api.createVisBufferController({ device, owner: ownerKey }, opts);
+    if (ctrl) visActiveControllersByOwner.set(ownerKey, ctrl);
   }
   return ctrl || null;
 }
 
-function visBufferDisposeAll(device?: any): void {
-  if (device && typeof device === "object") {
-    const c = visActiveControllersByDevice.get(device);
+function visBufferDisposeAll(ownerOrDevice?: any): void {
+  const key = visActiveControllersByOwner.has(ownerOrDevice) ? ownerOrDevice : visBufferResolveOwnerKey(ownerOrDevice);
+  if (key && typeof key === "object") {
+    visForwardResources.delete(key);
+    const c = visActiveControllersByOwner.get(key);
     if (c) {
       c.dispose();
-      visActiveControllersByDevice.delete(device);
+      visActiveControllersByOwner.delete(key);
     }
     return;
   }
@@ -1105,7 +1125,7 @@ function visBufferFallbackResult(ok: boolean, mode: string, reason: string, fall
 }
 
 function visBufferRenderFrame(ctx: any): Record<string, unknown> {
-  const emptyFallback = { alpha: [], additive: [], selena: [], nonIndexed: [], all: [], hasFallback: false, opaqueVisCount: 0 };
+  const emptyFallback = { alpha: [] as any[], additive: [] as any[], selena: [] as any[], nonIndexed: [] as any[], all: [] as any[], hasFallback: false, opaqueVisCount: 0 };
   if (!ctx) return visBufferFallbackResult(false, "forward-fallback", "missing-context", emptyFallback);
   const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
   const gpuSceneApi = typeof window !== "undefined" ? (window as any).__gosx_scene3d_gpu_scene_wgpu_api : null;
@@ -1119,21 +1139,22 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   if (!extracted.uploadInput || extracted.fallbackDraws.opaqueVisCount === 0) {
     return visBufferFallbackResult(true, "visbuffer", "no-visbuffer-draws", extracted.fallbackDraws);
   }
-  const ctrl = ctx.controller || visBufferGetController(device, ctx.options);
+  const ownerKey = visBufferResolveOwnerKey(ctx, device) || device;
+  const ctrl = ctx.controller || visBufferControllerForOwner(ownerKey, device, ctx.options);
   if (!ctrl) return visBufferFallbackResult(false, "forward-fallback", "missing-controller", extracted.fallbackDraws);
 
   const syncStats = ctrl.syncScene(extracted.uploadInput);
   const width = Math.max(1, (ctx.width || ctx.scaledW || ctx.viewportWidth || 1280) | 0);
   const height = Math.max(1, (ctx.height || ctx.scaledH || ctx.viewportHeight || 720) | 0);
   const cam = ctx.camera || {};
-  const eye: [number, number, number] = ctx.eye || [Number(cam.x || 0), Number(cam.y || 0), Number(cam.z !== undefined ? cam.z : 5)];
+  const eye: [number, number, number] = ctx.eye || ctx.cameraPos || [Number(cam.x || 0), Number(cam.y || 0), Number(cam.z !== undefined ? cam.z : 5)];
   const viewProj = ctx.viewProj || ctx.viewProjection || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const lighting = visBufferExtractLighting(ctx);
   const vsmApi = visBufferGetVSMAPI();
-  const vsmBindings = ctx.vsm || (vsmApi && typeof vsmApi.getBindings === "function" ? vsmApi.getBindings(device) : null);
+  const vsmBindings = ctx.vsm === undefined ? vsmApi?.getBindings?.(ownerKey) : ctx.vsm;
 
   const rendered = ctrl.render(ctx.encoder, {
-    width, height, viewProj, prevViewProj: ctx.prevViewProj, eye,
+    width, height, viewProj, invViewProj: ctx.invViewProj, prevViewProj: ctx.prevViewProj, eye,
     maxDistance: ctx.maxDistance, lodErrorThreshold: ctx.lodErrorThreshold, minScreenExtentPx: ctx.minScreenExtentPx,
     sunDir: lighting.sunDir, sunColor: lighting.sunColor, ambientColor: lighting.ambientColor,
     skyColor: lighting.skyColor, groundColor: lighting.groundColor, iblStrength: ctx.iblStrength,
@@ -1157,9 +1178,63 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   };
 }
 
+function visBufferForwardOpaque(vis: any, opaque: any[]): any[] {
+  if (!vis?.fallbackDraws?.coveredDraws) return opaque;
+  const covered = new Set(vis.fallbackDraws.coveredDraws);
+  const fallback = new Set(vis.fallbackDraws.all);
+  return opaque.filter(draw => fallback.has(draw) || !covered.has(draw));
+}
+
+const visForwardResources = new WeakMap<object, any>();
+
+function visBufferSeedForwardPass(ctx: any): void {
+  const { owner, device, pass, vis, samples, specular } = ctx;
+  let cache = visForwardResources.get(owner);
+  if (!cache) {
+    cache = { pipelines: new Map(), layout: device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+    ] }) };
+    visForwardResources.set(owner, cache);
+  }
+  const key = samples + "|" + specular;
+  let pipeline = cache.pipelines.get(key);
+  if (!pipeline) {
+    const specularField = specular ? ", @location(1) specular: vec4f" : "";
+    const specularValue = specular ? ", vec4f(0)" : "";
+    const module = device.createShaderModule({ label: "gosx-visbuffer-seed", code: [
+      "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3))[i], 0, 1); }",
+      " @group(0) @binding(0) var color: texture_2d<f32>;",
+      " @group(0) @binding(1) var depth: texture_depth_2d;",
+      " struct VisSeed { @location(0) color: vec4f, @builtin(frag_depth) depth: f32" + specularField + " };",
+      " @fragment fn seed(@builtin(position) pos: vec4f) -> VisSeed {",
+      "   let px = vec2i(pos.xy); let z = textureLoad(depth, px, 0);",
+      "   if (z >= 1.0) { discard; }",
+      "   return VisSeed(textureLoad(color, px, 0), z" + specularValue + ");",
+      " }",
+    ].join("\n") });
+    pipeline = ctx.createPipeline(device, "render", { label: "gosx-visbuffer-seed",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [cache.layout] }),
+      vertex: { module, entryPoint: "vertexMain" },
+      fragment: { module, entryPoint: "seed", targets: specular ? [{ format: "rgba16float" }, { format: "rgba16float" }] : [{ format: "rgba16float" }] },
+      primitive: { topology: "triangle-list" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "always" },
+      multisample: { count: samples },
+    });
+    cache.pipelines.set(key, pipeline);
+  }
+  pass.setPipeline(ctx.requirePipeline(pipeline));
+  pass.setBindGroup(0, device.createBindGroup({ layout: cache.layout, entries: [
+    { binding: 0, resource: vis.outputView || vis.colorView }, { binding: 1, resource: vis.depthView },
+  ] }));
+  pass.draw(3);
+}
+
 Object.assign((window as any).__gosx_scene3d_visbuffer_wgpu_api, {
   wgpuVisBufferVSMEvalCS: visBufferVSMEvalCS,
   getController: visBufferGetController,
+  seedForwardPass: visBufferSeedForwardPass,
+  forwardOpaque: visBufferForwardOpaque,
   renderVisBufferFrame: visBufferRenderFrame,
   dispose: visBufferDisposeAll,
 });

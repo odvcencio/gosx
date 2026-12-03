@@ -13,6 +13,7 @@ type StubHost struct {
 	Dest        *StubNode
 	Filters     []*StubBiquadFilter
 	Convolvers  []*StubConvolver
+	Delays      []*StubDelay
 	Panners     []*StubPanner
 	Gains       []*StubGain
 	ListenerPos [3]float64
@@ -186,3 +187,27 @@ func (c *StubConvolver) SetBuffer(buf Buffer) error {
 	return nil
 }
 func (c *StubConvolver) SetNormalize(n bool) { c.Normalize = n }
+
+// StubDelay implements DelayNode on non-WASM builds.
+type StubDelay struct {
+	*StubNode
+	MaxDelay float64
+	Delay    float64
+}
+
+func (h *StubHost) CreateDelay(maximum float64) (DelayNode, error) {
+	if !nonnegative(maximum) || maximum == 0 {
+		return nil, errors.New("audio: invalid maximum delay")
+	}
+	d := &StubDelay{StubNode: &StubNode{Name: "delay"}, MaxDelay: maximum}
+	h.Delays = append(h.Delays, d)
+	return d, nil
+}
+
+func (d *StubDelay) SetDelay(seconds float64) error {
+	if !nonnegative(seconds) || seconds > d.MaxDelay {
+		return errors.New("audio: invalid delay time")
+	}
+	d.Delay = seconds
+	return nil
+}

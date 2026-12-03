@@ -1,6 +1,7 @@
 package game
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -928,5 +929,116 @@ func TestRuntimeFixedStepInputEdgesNoDropOrDoubleFire(t *testing.T) {
 	}
 	if f2.FixedSteps != 2 || fixedReleases != 1 {
 		t.Fatalf("step2 got fixedSteps=%d fixedReleases=%d, want 2 and 1", f2.FixedSteps, fixedReleases)
+	}
+}
+
+func TestInputPointerLockDeltaTrackingAndEndFrameReset(t *testing.T) {
+	in := NewInput()
+	in.Apply(InputEvent{Kind: EventPointerLock, PointerLocked: true})
+	if !in.PointerLocked() {
+		t.Fatal("expected PointerLocked() to be true after EventPointerLock")
+	}
+	in.Apply(InputEvent{Kind: EventPointerMove, X: 100, Y: 100, DX: 12.5, DY: -4.5})
+	in.Apply(InputEvent{Kind: EventPointerMove, X: 100, Y: 100, DX: -2.5, DY: 1.5})
+	dx, dy := in.PointerDelta()
+	if dx != 10 || dy != -3 {
+		t.Fatalf("PointerDelta() = (%v, %v), want (10, -3)", dx, dy)
+	}
+
+	// EndFrame clears deltas while keeping pointer lock active.
+	in.EndFrame()
+	dx, dy = in.PointerDelta()
+	if dx != 0 || dy != 0 {
+		t.Fatalf("after EndFrame, PointerDelta() = (%v, %v), want (0, 0)", dx, dy)
+	}
+	if !in.PointerLocked() {
+		t.Fatal("EndFrame must preserve PointerLocked()")
+	}
+
+	// Unlocked fallback computes delta from consecutive coordinates when DX/DY are omitted.
+	in.SetPointerLocked(false)
+	in.Apply(InputEvent{Kind: EventPointerMove, X: 10, Y: 20})
+	in.Apply(InputEvent{Kind: EventPointerMove, X: 25, Y: 14})
+	dx, dy = in.PointerDelta()
+	if dx != 15 || dy != -6 {
+		t.Fatalf("unlocked PointerDelta() = (%v, %v), want (15, -6)", dx, dy)
+	}
+	in.EndFrame()
+	if dx, dy = in.PointerDelta(); dx != 0 || dy != 0 {
+		t.Fatalf("after second EndFrame, PointerDelta() = (%v, %v), want (0, 0)", dx, dy)
+	}
+}
+
+func TestRuntimePhysicsSnapshotDefaultsToBinaryGSXPWithJSONOptIn(t *testing.T) {
+	phys := physics.NewWorld(physics.WorldConfig{FixedTimestep: 1.0 / 60.0, Gravity: physics.Vec3{}})
+	body := phys.AddBody(physics.BodyConfig{ID: "puck", Mass: 1, Velocity: physics.Vec3{X: 6}})
+	rt := New(Config{Physics: phys, FixedStep: time.Second / 60})
+
+	if _, err := rt.Step(time.Second / 60); err != nil {
+		t.Fatal(err)
+	}
+	snap := rt.Snapshot()
+	if !bytes.HasPrefix(snap, []byte("GSR1")) || !bytes.Contains(snap, []byte("GSXP")) {
+		t.Fatalf("expected default binary GSR1+GSXP snapshot, got %q", snap)
+	}
+	stateBytes := rt.State()
+	if !bytes.HasPrefix(stateBytes, []byte("GSR1")) || !bytes.Contains(stateBytes, []byte("GSXP")) {
+		t.Fatalf("expected default binary GSR1+GSXP state, got %q", stateBytes)
+	}
+
+	wantX := body.Position.X
+	if _, err := rt.Step(time.Second / 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RestoreSnapshot(snap); err != nil {
+		t.Fatalf("RestoreSnapshot(binary): %v", err)
+	}
+	if body.Position.X != wantX {
+		t.Fatalf("restored position = %v, want %v", body.Position.X, wantX)
+	}
+
+	// Corrupt binary snapshot must fail without mutating runtime or physics state.
+	if err := rt.RestoreSnapshot(snap[:12]); err == nil {
+		t.Fatal("expected error for truncated binary snapshot")
+	}
+	if body.Position.X != wantX {
+		t.Fatalf("corrupt snapshot mutated body position to %v", body.Position.X)
+	}
+
+	// Explicit JSON opt-in via Config.JSONSnapshots and JSONSnapshotCodec().
+	rtJSON := New(Config{Physics: phys, FixedStep: time.Second / 60, JSONSnapshots: true})
+	var decoded RuntimeState
+	if err := json.Unmarshal(rtJSON.Snapshot(), &decoded); err != nil {
+		t.Fatalf("JSONSnapshots=true did not emit valid JSON: %v", err)
+	}
+	if decoded.Physics == nil || len(decoded.Physics.Bodies) != 1 {
+		t.Fatalf("expected Physics field in JSON snapshot, got %+v", decoded.Physics)
+	}
+	rtCodec := New(Config{Physics: phys, FixedStep: time.Second / 60, Snapshot: JSONSnapshotCodec()})
+	if err := json.Unmarshal(rtCodec.State(), &decoded); err != nil {
+		t.Fatalf("JSONSnapshotCodec().State() did not emit valid JSON: %v", err)
+	}
+	// JSONSnapshotCodec() must also restore GSR1+GSXP and raw GSXP binary payloads.
+	if _, err := rt.Step(time.Second / 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := rtCodec.RestoreSnapshot(snap); err != nil {
+		t.Fatalf("JSONSnapshotCodec().RestoreSnapshot(GSR1+GSXP): %v", err)
+	}
+	if body.Position.X != wantX {
+		t.Fatalf("JSONSnapshotCodec() binary restore pos = %v, want %v", body.Position.X, wantX)
+	}
+	rawGSXP, err := phys.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Step(time.Second / 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := rtCodec.RestoreSnapshot(rawGSXP); err != nil {
+		t.Fatalf("JSONSnapshotCodec().RestoreSnapshot(GSXP): %v", err)
+	}
+	if body.Position.X != wantX {
+		t.Fatalf("JSONSnapshotCodec() GSXP restore pos = %v, want %v", body.Position.X, wantX)
 	}
 }

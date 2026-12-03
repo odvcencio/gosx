@@ -2,6 +2,7 @@
 // This file pins both halves: the seam exists in the source, and without the
 // hook the behavior is the behavior before the seam existed.
 import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -175,7 +176,7 @@ function runActions({ queue } = {}) {
   ctx.CustomEvent = class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } };
   vm.createContext(ctx);
   vm.runInContext([
-    read("..", "runtime", "host", "compatibility.ts"),
+    hostFragmentScope,
     read("..", "runtime", "host", "request.ts"),
     actionsSrc,
   ].join("\n"), ctx);

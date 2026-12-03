@@ -94,12 +94,15 @@ func IsNotFound(err error) bool {
 
 // RouteContext provides request context to handlers.
 type RouteContext struct {
-	Request    *http.Request
-	Params     map[string]string
-	Data       any
-	parentData map[string]any
-	handlerErr error
-	pattern    string
+	Request           *http.Request
+	Params            map[string]string
+	Data              any
+	parentData        map[string]any
+	layoutData        map[string]any
+	layoutParentProps map[string]any
+	entryProps        any
+	handlerErr        error
+	pattern           string
 	server.PageState
 }
 

@@ -290,7 +290,7 @@ function wgpuShadowCaster(light: any): boolean {
 // SwiftShader runs both sides of a branch, so the untaken shadow code still
 // cost every pixel: it doubled the renderer proof's textured-scene frame time.
 function wgpuUnshadowedPBRFragment(code: string): string {
-  return code.split("\n").filter(function(line) { return line.indexOf("= shadowSlotFactor(") < 0; }).join("\n");
+  return code.replace(/^.*= (?:shadowSlotFactor|gosxSampleShadowAtlas)\(.*\n/gm, "").replace("var atlasAtten", "let atlasAtten");
 }
 
 // wgpuPackShadowUniforms writes ShadowUniforms for both slots and returns the

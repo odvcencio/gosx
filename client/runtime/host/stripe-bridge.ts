@@ -5,6 +5,9 @@
 (function() {
   "use strict";
 
+  const gosxHost = window.__gosx.host;
+  const gosxHostCompatibility = gosxHost.compatibility;
+
   const DEFAULT_STRIPE_JS = "https://js.stripe.com/clover/stripe.js";
   const CONFIG_ID_ATTR = "data-gosx-stripe-config-id";
   const ELEMENT_ATTR = "data-gosx-stripe-element";

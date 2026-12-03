@@ -3,6 +3,7 @@ package audio
 import (
 	"errors"
 	"math"
+	"sync"
 
 	"m31labs.dev/gosx/game"
 	audiohost "m31labs.dev/gosx/game/audio/host"
@@ -22,6 +23,7 @@ type Bus struct {
 	filter       BiquadFilterNode
 	filterActive bool
 	reverbSend   GainNode
+	wetGain      GainNode
 	volume       float64
 	muted        bool
 	ducks        map[string]float64
@@ -144,6 +146,11 @@ func (b *Bus) effective() float64 {
 // click-free gain automation when it has any.
 func (b *Bus) apply(seconds float64) {
 	value := b.effective()
+	if b.wetGain != nil {
+		if seconds <= 0 || b.host == nil || SetGainTarget(b.wetGain, value, b.host.CurrentTime(), seconds/3) != nil {
+			b.wetGain.SetGain(value)
+		}
+	}
 	if seconds > 0 && b.host != nil {
 		// A time constant of seconds/3 reaches 95% of the target in seconds.
 		if err := SetGainTarget(b.gain, value, b.host.CurrentTime(), seconds/3); err == nil {
@@ -180,6 +187,12 @@ func (b *Bus) rewireLocal() {
 	if b.reverbSend != nil {
 		b.gain.Connect(b.reverbSend)
 	}
+	if b.wetGain != nil {
+		b.wetGain.Disconnect()
+		if b.reverbSend != nil {
+			b.wetGain.Connect(b.reverbSend)
+		}
+	}
 }
 
 // SetFilter inserts or updates a biquad filter in series on this bus.
@@ -196,6 +209,10 @@ func (b *Bus) SetFilter(cfg BiquadFilterConfig) error {
 			return errors.New("audio: shared bus does not support filters")
 		}
 		return fb.SetFilter(cfg)
+	}
+	if b.graph != nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
 	}
 	dsp, ok := b.host.(DSPHost)
 	if !ok {
@@ -229,11 +246,43 @@ func (b *Bus) ClearFilter() error {
 		}
 		return nil
 	}
+	if b.graph != nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
+	}
 	if b.filterActive {
 		b.filterActive = false
 		b.rewireLocal()
 	}
 	return nil
+}
+
+func (b *Bus) hasReverbSend() bool {
+	if b == nil {
+		return false
+	}
+	if b.shared != nil {
+		return false
+	}
+	if b.graph != nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
+	}
+	return b.reverbSend != nil
+}
+
+func (b *Bus) wetInput() Node {
+	if b == nil || b.shared != nil {
+		return nil
+	}
+	if b.graph != nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
+	}
+	if b.wetGain == nil {
+		return nil
+	}
+	return b.wetGain
 }
 
 // SetReverbSend sets this bus's post-fader send level in [0, 1] to the mixer's
@@ -259,13 +308,17 @@ func (b *Bus) SetReverbSend(amount float64) error {
 	if b.graph == nil {
 		return errors.New("audio: bus has no graph")
 	}
-	convolver, err := b.graph.ensureReverb()
+	b.graph.mu.Lock()
+	defer b.graph.mu.Unlock()
+	convolver, err := b.graph.ensureReverbLocked()
 	if err != nil {
 		return err
 	}
 	if b.reverbSend == nil {
 		b.reverbSend = b.host.CreateGain()
 		b.reverbSend.Connect(convolver)
+		b.wetGain = b.host.CreateGain()
+		b.wetGain.SetGain(b.effective())
 		b.rewireLocal()
 	}
 	b.reverbSend.SetGain(amount)
@@ -278,6 +331,7 @@ func (b *Bus) SetReverbSend(amount float64) error {
 // game.AudioBus.Parent. On a host that implements SharedMixer the graph is the
 // page mixer's buses instead, and the manifest's volumes seed them.
 type BusGraph struct {
+	mu              sync.Mutex
 	host            Host
 	master          GainNode
 	compressor      CompressorNode
@@ -285,6 +339,9 @@ type BusGraph struct {
 	reverbConvolver ConvolverNode
 	reverbReturn    GainNode
 	reverbReady     bool
+	reverbDur       float64
+	reverbDecay     float64
+	reverbWet       float64
 }
 
 // NewBusGraph builds the graph described by manifest against host. The master
@@ -335,7 +392,7 @@ func NewBusGraph(host Host, manifest game.AudioManifest) *BusGraph {
 	return g
 }
 
-func (g *BusGraph) ensureReverb() (ConvolverNode, error) {
+func (g *BusGraph) ensureReverbLocked() (ConvolverNode, error) {
 	if g == nil {
 		return nil, errors.New("audio: nil bus graph")
 	}
@@ -364,6 +421,9 @@ func (g *BusGraph) ensureReverb() (ConvolverNode, error) {
 	g.reverbConvolver = conv
 	g.reverbReturn = ret
 	g.reverbReady = true
+	g.reverbDur = 1.8
+	g.reverbDecay = 2.5
+	g.reverbWet = 0.35
 	return conv, nil
 }
 
@@ -372,9 +432,6 @@ func (g *BusGraph) ensureReverb() (ConvolverNode, error) {
 func (g *BusGraph) ConfigureReverb(cfg ReverbConfig) error {
 	if g == nil {
 		return errors.New("audio: nil bus graph")
-	}
-	if rm, ok := g.host.(ReverbMixer); ok && g.master == nil {
-		return rm.ConfigureReverb(cfg)
 	}
 	dur := cfg.Duration
 	if dur == 0 {
@@ -390,19 +447,58 @@ func (g *BusGraph) ConfigureReverb(cfg ReverbConfig) error {
 	if math.IsNaN(cfg.Wet) || math.IsInf(cfg.Wet, 0) {
 		return errors.New("audio: invalid reverb wet gain")
 	}
-	conv, err := g.ensureReverb()
+	wet := clamp01(cfg.Wet)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if rm, ok := g.host.(ReverbMixer); ok && g.master == nil {
+		g.reverbDur = dur
+		g.reverbDecay = decay
+		g.reverbWet = wet
+		return rm.ConfigureReverb(ReverbConfig{Duration: dur, Decay: decay, Wet: wet})
+	}
+	wasReady := g.reverbReady
+	conv, err := g.ensureReverbLocked()
 	if err != nil {
 		return err
 	}
-	dsp := g.host.(DSPHost)
-	buf, err := dsp.CreateImpulseBuffer(dur, decay)
-	if err != nil {
+	if !wasReady || g.reverbDur != dur || g.reverbDecay != decay {
+		dsp := g.host.(DSPHost)
+		buf, err := dsp.CreateImpulseBuffer(dur, decay)
+		if err != nil {
+			return err
+		}
+		if err := conv.SetBuffer(buf); err != nil {
+			return err
+		}
+		g.reverbDur = dur
+		g.reverbDecay = decay
+	}
+	g.reverbWet = wet
+	g.reverbReturn.SetGain(wet)
+	return nil
+}
+
+// SetReverbWet updates only the shared reverb aux return gain in [0, 1] without
+// regenerating the impulse response buffer when reverb parameters are unchanged.
+func (g *BusGraph) SetReverbWet(wet float64) error {
+	if g == nil {
+		return errors.New("audio: nil bus graph")
+	}
+	if math.IsNaN(wet) || math.IsInf(wet, 0) {
+		return errors.New("audio: invalid reverb wet gain")
+	}
+	wet = clamp01(wet)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if rm, ok := g.host.(ReverbMixer); ok && g.master == nil {
+		g.reverbWet = wet
+		return rm.ConfigureReverb(ReverbConfig{Duration: g.reverbDur, Decay: g.reverbDecay, Wet: wet})
+	}
+	if _, err := g.ensureReverbLocked(); err != nil {
 		return err
 	}
-	if err := conv.SetBuffer(buf); err != nil {
-		return err
-	}
-	g.reverbReturn.SetGain(clamp01(cfg.Wet))
+	g.reverbWet = wet
+	g.reverbReturn.SetGain(wet)
 	return nil
 }
 

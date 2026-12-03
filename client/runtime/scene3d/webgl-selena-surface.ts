@@ -13,22 +13,7 @@
 const SCENE_WEBGL_SELENA_SURFACE_ABI = "selena.surface.v1";
 const SCENE_WEBGL_SELENA_SURFACE_ABI_V2 = "selena.surface.v2";
 const SCENE_WEBGL_SELENA_SURFACE_ABI_V3 = "selena.surface.v3";
-const SCENE_WEBGL_SELENA_SURFACE_V2_LOBES = [
-  "clearcoatRoughness", "sheenColor", "sheenRoughness",
-  "iridescence", "iridescenceIOR", "iridescenceThickness",
-  "anisotropy", "anisotropyRotation", "dispersion",
-];
-const SCENE_WEBGL_SELENA_V3_MARKERS = {
-  fragDecls: "/* @selena:frag:decls */",
-  fragMaterialBegin: "/* @selena:frag:material:begin */",
-  fragMaterialEnd: "/* @selena:frag:material:end */",
-  fragNormalBegin: "/* @selena:frag:normal:begin */",
-  fragNormalEnd: "/* @selena:frag:normal:end */",
-  vertDecls: "/* @selena:vert:decls */",
-  vertDisplace: "/* @selena:vert:displace */",
-  vertDisplaceBegin: "/* @selena:vert:displace:begin */",
-  vertDisplaceEnd: "/* @selena:vert:displace:end */",
-};
+const SCENE_WEBGL_SELENA_SURFACE_V2_LOBES = "clearcoatRoughness sheenColor sheenRoughness iridescence iridescenceIOR iridescenceThickness anisotropy anisotropyRotation dispersion".split(" ");
 // Slot i: [descriptor name, sampler uniform]. Order matches the WebGPU twin.
 const SCENE_WEBGL_SELENA_SURFACE_SLOTS = [["baseColor", "u_albedoMap"], ["normal", "u_normalMap"], ["roughness", "u_roughnessMap"],
   ["metalness", "u_metalnessMap"], ["emissive", "u_emissiveMap"], ["occlusion", "u_occlusionMap"]];
@@ -75,10 +60,9 @@ function sceneWebGLSelenaSurfaceOutputs(material: any): Set<string> {
   return out;
 }
 
-function sceneWebGLSelenaMarker(material: any, key: keyof typeof SCENE_WEBGL_SELENA_V3_MARKERS): string {
-  const surface = sceneWebGLSelenaSurfaceMeta(material);
-  const custom = surface && surface.hooks && typeof surface.hooks[key] === "string" ? surface.hooks[key].trim() : "";
-  return custom || SCENE_WEBGL_SELENA_V3_MARKERS[key];
+function sceneWebGLSelenaMarker(material: any, key: string): string {
+  const surface = sceneWebGLSelenaSurfaceMeta(material), custom = surface?.hooks?.[key];
+  return typeof custom === "string" && custom.trim() ? custom.trim() : "/* @selena:" + key.replace(/[A-Z]/g, (c) => ":" + c.toLowerCase()) + " */";
 }
 
 function sceneWebGLSelenaReplaceMarkedRegion(source: string, beginMarker: string, endMarker: string, replacement: string): { source: string; replaced: boolean } {
@@ -165,14 +149,35 @@ function sceneWebGLSelenaSurfaceApplyV2Lobes(source: string, outputs: Set<string
   return { source: head + tail, decls: decls.join("\n") };
 }
 
+// sceneWebGLSelenaEmitOverrides emits `#ifndef`/`#define` GLSL overrides for v3 override constants.
+function sceneWebGLSelenaOverrideVal(sp: any, raw: any): any {
+  const t = (sp.type || "float").toLowerCase(), iv = Math.trunc(+raw || 0);
+  if (t === "bool") return !!raw;
+  if (t === "uint" || t === "u32") return Math.max(0, iv) + "u";
+  if (t === "int" || t === "i32") return iv;
+  const s = String(Number.isFinite(+raw) ? +raw : 0);
+  return /[eE.]/.test(s) ? s : s + ".0";
+}
+function sceneWebGLSelenaEmitOverrides(mat: any, stage: string, existing: string): string {
+  const s = sceneWebGLSelenaSurfaceMeta(mat), specs = s?.overrides;
+  if (!Array.isArray(specs) || !specs.length) return "";
+  const sc = s.stageConstants?.[stage], mc = mat?.overrideConstants;
+  let out = "";
+  for (const sp of specs) {
+    const n = sp?.name?.trim?.(), stg = (sp?.stage || "fragment").toLowerCase();
+    if (!n || (stg !== "both" && stg !== stage) || new RegExp("#\\s*define\\s+" + n + "\\b").test(existing)) continue;
+    const raw = mc && n in mc ? mc[n] : sc && n in sc ? sc[n] : sp.default;
+    out += "#ifndef " + n + "\n#define " + n + " " + sceneWebGLSelenaOverrideVal(sp, raw) + "\n#endif\n";
+  }
+  return out;
+}
 // sceneWebGLSelenaSurfaceFragment composes a Selena surface hook into the
 // standard PBR fragment via ABI v3 structured markers or bounded legacy anchors.
 function sceneWebGLSelenaSurfaceFragment(source: string, material: any): string {
   const names = (material.shaderLayout.surface.textureNames || []).slice(0, SCENE_WEBGL_SELENA_SURFACE_SLOTS.length);
-  const defines = names.map(function(name: string, i: number) { return "#define " + name + " " + SCENE_WEBGL_SELENA_SURFACE_SLOTS[i][1] + "\n"; }).join("");
-  const hook = defines + sceneWebGLSelenaSurfaceHook(material) + "\n";
-  const v2 = sceneWebGLSelenaSurfaceApplyV2Lobes(source, sceneWebGLSelenaSurfaceOutputs(material));
-  const lobeDecls = v2.decls ? v2.decls + "\n" : "";
+  const hook = names.map((name: string, i: number) => "#define " + name + " " + SCENE_WEBGL_SELENA_SURFACE_SLOTS[i][1] + "\n").join("") + sceneWebGLSelenaSurfaceHook(material) + "\n";
+  const ovr = sceneWebGLSelenaEmitOverrides(material, "fragment", hook);
+  const v2 = sceneWebGLSelenaSurfaceApplyV2Lobes(source, sceneWebGLSelenaSurfaceOutputs(material)), lobeDecls = v2.decls ? v2.decls + "\n" : "";
   const materialBlock = `    SelenaSurface gosxS = selenaSurface(SelenaSurfaceGeo(v_worldPosition, normalize(v_normal), v_uv, v_tangent, v_bitangent, normalize(u_cameraPosition - v_worldPosition), v_instanceColor));
     vec3 albedo = gosxS.baseColor${hook.indexOf("selenaGeo.color") < 0 ? " * v_instanceColor.rgb" : ""};
     float roughness = clamp(gosxS.roughness, 0.04, 1.0);
@@ -190,33 +195,11 @@ function sceneWebGLSelenaSurfaceFragment(source: string, material: any): string 
   const normalBlock = `    vec3 N = normalize(gosxS.normal);
     float surfaceClearcoat = gosxS.clearcoat, surfaceClearcoatRoughness = gosxS.clearcoatRoughness, surfaceSheen = gosxS.sheen, surfaceTransmission = gosxS.transmission;
 ` + lobeDecls;
-
-  let out = sceneWebGLSelenaInsertAtMarker(v2.source, sceneWebGLSelenaMarker(material, "fragDecls"), hook, "void main() {");
-  const matMarked = sceneWebGLSelenaReplaceMarkedRegion(
-    out,
-    sceneWebGLSelenaMarker(material, "fragMaterialBegin"),
-    sceneWebGLSelenaMarker(material, "fragMaterialEnd"),
-    materialBlock,
-  );
-  out = matMarked.replaced
-    ? matMarked.source
-    : sceneWebGLSelenaReplaceAnchorBounds(out, [["vec3 albedo", "u_albedo;"].join(" = "), ["vec3 albedo", "u_albedo;"].join("=")], ["if (u_unlit) {"], materialBlock).source;
-
-  const normMarked = sceneWebGLSelenaReplaceMarkedRegion(
-    out,
-    sceneWebGLSelenaMarker(material, "fragNormalBegin"),
-    sceneWebGLSelenaMarker(material, "fragNormalEnd"),
-    normalBlock,
-  );
-  out = normMarked.replaced
-    ? normMarked.source
-    : sceneWebGLSelenaReplaceAnchorBounds(
-      out,
-      ["vec3 N = normalize(v_normal);", "vec3 N=normalize(v_normal);"],
-      ["vec3 V = normalize(u_cameraPosition - v_worldPosition);", "vec3 V=normalize(u_cameraPosition - v_worldPosition);"],
-      normalBlock,
-    ).source;
-
+  let out = sceneWebGLSelenaInsertAtMarker(sceneWebGLSelenaInsertAtMarker(v2.source, sceneWebGLSelenaMarker(material, "fragDecls"), ovr + hook, "void main() {"), sceneWebGLSelenaMarker(material, "fragOverrides"), "", "");
+  const matMarked = sceneWebGLSelenaReplaceMarkedRegion(out, sceneWebGLSelenaMarker(material, "fragMaterialBegin"), sceneWebGLSelenaMarker(material, "fragMaterialEnd"), materialBlock);
+  out = matMarked.replaced ? matMarked.source : sceneWebGLSelenaReplaceAnchorBounds(out, [["vec3 albedo", "u_albedo;"].join(" = "), ["vec3 albedo", "u_albedo;"].join("=")], ["if (u_unlit) {"], materialBlock).source;
+  const normMarked = sceneWebGLSelenaReplaceMarkedRegion(out, sceneWebGLSelenaMarker(material, "fragNormalBegin"), sceneWebGLSelenaMarker(material, "fragNormalEnd"), normalBlock);
+  out = normMarked.replaced ? normMarked.source : sceneWebGLSelenaReplaceAnchorBounds(out, ["vec3 N = normalize(v_normal);", "vec3 N=normalize(v_normal);"], ["vec3 V = normalize(u_cameraPosition - v_worldPosition);", "vec3 V=normalize(u_cameraPosition - v_worldPosition);"], normalBlock).source;
   if (out.indexOf("SelenaSurface gosxS") < 0 || out.indexOf("vec3 N = normalize(gosxS.normal);") < 0) throw new Error("[gosx] PBR fragment lost a Selena surface anchor");
   return out;
 }
@@ -255,19 +238,17 @@ function sceneWebGLSelenaDisplaceCall(vHook: string): string {
   return "  selenaDisplace(position, normal, uv, u_time);";
 }
 
-// sceneWebGLSelenaSurfaceVertex composes an optional `selenaDisplace` hook into
-// static, skinned, or instanced PBR vertex shaders before model/skinning/instancing.
 function sceneWebGLSelenaSurfaceVertex(source: string, material: any): string {
-  const vHook = sceneWebGLSelenaSurfaceVertexHook(material);
-  if (!vHook) return source;
-  const header = sceneWebGLSelenaVertexUniforms(source, vHook, material) + vHook + "\n";
+  const vHook = sceneWebGLSelenaSurfaceVertexHook(material), ovr = sceneWebGLSelenaEmitOverrides(material, "vertex", vHook);
+  if (!vHook) return ovr ? sceneWebGLSelenaInsertAtMarker(source, sceneWebGLSelenaMarker(material, "vertOverrides"), ovr, "void main() {") : source;
+  const header = ovr + sceneWebGLSelenaVertexUniforms(source, vHook, material) + vHook + "\n";
   const applyFn = "void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) {\n" + sceneWebGLSelenaDisplaceCall(vHook) + "\n}";
   const displaceBegin = sceneWebGLSelenaMarker(material, "vertDisplaceBegin");
   const displaceEnd = sceneWebGLSelenaMarker(material, "vertDisplaceEnd");
   const displaceMarker = sceneWebGLSelenaMarker(material, "vertDisplace");
   const region = sceneWebGLSelenaReplaceMarkedRegion(source, displaceBegin, displaceEnd, header + applyFn);
   if (region.replaced) {
-    return sceneWebGLSelenaInsertAtMarker(region.source, sceneWebGLSelenaMarker(material, "vertDecls"), "", "void main() {");
+    return sceneWebGLSelenaInsertAtMarker(sceneWebGLSelenaInsertAtMarker(region.source, sceneWebGLSelenaMarker(material, "vertOverrides"), "", ""), sceneWebGLSelenaMarker(material, "vertDecls"), "", "void main() {");
   }
   if (source.indexOf(displaceMarker) >= 0) {
     return sceneWebGLSelenaInsertAtMarker(
@@ -346,7 +327,8 @@ function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, materi
 
 function sceneWebGLSelenaSurfaceProgramKey(material: any, skinned: boolean | "instanced", hook: string, vHook: string): string {
   const mode = skinned === "instanced" ? "instanced\n" : skinned ? "skinned\n" : "static\n";
-  return mode + JSON.stringify(material.shaderLayout.surface) + "\n" + hook + (vHook ? "\n#V\n" + vHook : "");
+  const mc = material && material.overrideConstants ? JSON.stringify(material.overrideConstants) : "";
+  return mode + JSON.stringify(material.shaderLayout.surface) + "\n" + mc + "\n" + hook + (vHook ? "\n#V\n" + vHook : "");
 }
 
 function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean | "instanced", warmup: boolean): any {
@@ -355,11 +337,10 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
   const vHook = sceneWebGLSelenaSurfaceVertexHook(material);
   sceneWebGLSelenaSurfaceTextures(material);
   const stats = sceneWebGLSelenaSurfaceCacheStatsRecord(cache);
-  // Per-draw lookups reuse the material's last answer instead of rebuilding
-  // the cache key, which would copy the hook source every frame.
   const slot = skinned === "instanced" ? "_gosxGLSurfaceInstanced" : skinned ? "_gosxGLSurfaceSkinned" : "_gosxGLSurfaceStatic";
-  const memo = material[slot];
-  let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === material.shaderLayout.surface && memo.cache === cache ? memo.record : null;
+  const memo = material[slot], surface = material.shaderLayout.surface;
+  const constants = JSON.stringify([surface.overrides, surface.stageConstants, material.overrideConstants]);
+  let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === surface && memo.constants === constants && memo.cache === cache ? memo.record : null;
   if (record) {
     stats.hits++;
   } else {
@@ -375,15 +356,12 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
       record = info ? { program: info } : { failed: true };
       cache.set(key, record);
     }
-    material[slot] = { hook: material.customFragment, vertexHook: material.customVertex, surface: material.shaderLayout.surface, cache: cache, record: record };
+    material[slot] = { hook: material.customFragment, vertexHook: material.customVertex, surface, constants, cache, record };
   }
   if (record.failed || scenePBRProgramFailed(record.program.program)) return null;
   return scenePBRProgramReady(gl, record.program.program) ? record.program : false;
 }
 
-// sceneWebGLSelenaSurfaceProgram returns the linked surface program for material,
-// false while it is still compiling, or null when material is not a surface
-// material or its program failed (the caller then draws the standard path).
 function sceneWebGLSelenaSurfaceProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean | "instanced"): any {
   return sceneWebGLSelenaSurfaceProgramLookup(gl, cache, material, skinned, false);
 }
@@ -398,18 +376,12 @@ function sceneWebGLWarmupSelenaSurfaces(gl: WebGL2RenderingContext, cache: Map<s
   return sceneWebGLSelenaSurfaceStats(cache);
 }
 
-// sceneWebGLAuthoredProgram picks the authored PBR program for a draw: the Selena surface
-// program (false while compiling), else the glTF second-UV variant when creators are given
-// (standard materials only), else the CustomMaterial hook program for a static mesh, else null.
 function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean, ensureCustom: (material: any) => any, obj: any = null, creators: any = null): any {
   const surface = sceneWebGLSelenaSurfaceProgram(gl, cache, material, skinned);
   if (surface !== null) return surface;
   return (creators && window.__gosx_scene3d_asset_ext.uv1.use?.(gl, obj, material, skinned, creators)) || (skinned ? null : ensureCustom(material));
 }
 
-// sceneWebGLUploadSelenaSurface writes a surface program's params for one
-// draw; resolve is the renderer's Selena uniform resolver (params, defaults,
-// engine inputs). Other programs are left alone.
 function sceneWebGLUploadSelenaSurface(gl: WebGL2RenderingContext, info: any, material: any, resolve: any): void {
   if (!info || !info.surface) return;
   const layout = material.shaderLayout;

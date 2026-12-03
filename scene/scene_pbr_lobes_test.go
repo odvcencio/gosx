@@ -25,6 +25,7 @@ func fullPBRLobeTestMaterial() StandardMaterial {
 		Transmission:            0.9,
 		TransmissionMap:         "/tex/transmission.png",
 		Dispersion:              0.45,
+		Subsurface:              0.6,
 		Thickness:               1.25,
 		ThicknessMap:            "/tex/thickness.png",
 		Iridescence:             0.8,
@@ -102,6 +103,7 @@ func TestPBRLobesLowerIntoObjectModelInstancedAndCanonicalIR(t *testing.T) {
 		t.Fatalf("object.TransmissionMap = %q", o.TransmissionMap)
 	}
 	assertNearF64(t, "object.Dispersion", o.Dispersion, 0.45)
+	assertNearF64(t, "object.Subsurface", o.Subsurface, 0.6)
 	assertPtrNearF64(t, "object.IridescenceIOR", o.IridescenceIOR, 1.48)
 	assertPtrNearF64(t, "object.IridescenceThicknessMin", o.IridescenceThicknessMin, 120)
 	assertPtrNearF64(t, "object.IridescenceThicknessMax", o.IridescenceThicknessMax, 560)
@@ -115,6 +117,7 @@ func TestPBRLobesLowerIntoObjectModelInstancedAndCanonicalIR(t *testing.T) {
 
 	m := sceneIR.Models[0]
 	assertNearF64(t, "model.Dispersion", m.Dispersion, 0.45)
+	assertNearF64(t, "model.Subsurface", m.Subsurface, 0.6)
 	if m.TransmissionMap != "/tex/transmission.png" || m.ClearcoatNormalMap != "/tex/coat-normal.png" {
 		t.Fatalf("model maps = %q, %q", m.TransmissionMap, m.ClearcoatNormalMap)
 	}
@@ -122,6 +125,7 @@ func TestPBRLobesLowerIntoObjectModelInstancedAndCanonicalIR(t *testing.T) {
 	inst := sceneIR.InstancedMeshes[0]
 	assertNearF64(t, "inst.ClearcoatRoughness", inst.ClearcoatRoughness, 0.18)
 	assertNearF64(t, "inst.Dispersion", inst.Dispersion, 0.45)
+	assertNearF64(t, "inst.Subsurface", inst.Subsurface, 0.6)
 	assertNearF64(t, "inst.AnisotropyRotation", inst.AnisotropyRotation, 1.047)
 	if inst.TransmissionMap != "/tex/transmission.png" || inst.AnisotropyMap != "/tex/aniso.png" {
 		t.Fatalf("inst maps = %q, %q", inst.TransmissionMap, inst.AnisotropyMap)
@@ -131,7 +135,7 @@ func TestPBRLobesLowerIntoObjectModelInstancedAndCanonicalIR(t *testing.T) {
 	for _, key := range []string{
 		"clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale",
 		"sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap",
-		"transmissionMap", "dispersion",
+		"transmissionMap", "dispersion", "subsurface",
 		"iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap",
 		"anisotropyRotation", "anisotropyMap",
 	} {
@@ -147,6 +151,7 @@ func TestPBRLobesLowerIntoObjectModelInstancedAndCanonicalIR(t *testing.T) {
 	cm := canonical.Materials[0]
 	assertNearF64(t, "IRMaterial.ClearcoatRoughness", cm.ClearcoatRoughness, 0.18)
 	assertNearF64(t, "IRMaterial.Dispersion", cm.Dispersion, 0.45)
+	assertNearF64(t, "IRMaterial.Subsurface", cm.Subsurface, 0.6)
 	assertPtrNearF64(t, "IRMaterial.ClearcoatNormalScale", cm.ClearcoatNormalScale, 0.65)
 	assertPtrNearF64(t, "IRMaterial.IridescenceIOR", cm.IridescenceIOR, 1.48)
 	if cm.TransmissionMap != "/tex/transmission.png" || cm.SheenColorMap != "/tex/sheen-color.png" {

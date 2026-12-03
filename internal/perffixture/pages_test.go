@@ -236,7 +236,7 @@ func TestPerfFixturePagesCoverActualRenderedTypes(t *testing.T) {
 				}
 				if script["data-gosx-script"] == "relay" {
 					relay++
-					if script["src"] != "/gosx/relay.js" || !page.hasDeferredScript(script["src"]) {
+					if script["src"] != runtimehost.ManagedRelayAsset.Path || !page.hasDeferredScript(script["src"]) {
 						t.Fatal("rendered preview relay lost its compatibility declaration")
 					}
 				}

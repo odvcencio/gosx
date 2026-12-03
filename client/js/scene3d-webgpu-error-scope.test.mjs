@@ -378,15 +378,15 @@ test("webgpu: resource scopes pop synchronously and authored async builds use pe
   assert.match(webgpuSource, /device\.pushErrorScope\("out-of-memory"\)/);
   assert.match(webgpuSource, /device\.pushErrorScope\("validation"\)/);
 
-  // No async pipeline build may reach for a scope again. The 5000-char
-  // window covers the longest builder (the authored-particle one, whose
-  // memoized cache key sits before the sceneShaderModuleError consult at
-  // ~4400 chars) and still ends before the nearest real pushErrorScope
-  // outside these functions (~6500 chars after buildCustomPostPipelineAsync).
-  for (const name of ["buildCustomPostPipelineAsync", "buildAuthoredPointsVertexPipelineAsync", "buildAuthoredParticleRenderPipelineAsync"]) {
+  // The point and particle entry points share the same per-object validator.
+  for (const [name, particle] of [["buildAuthoredPointsVertexPipelineAsync", false], ["buildAuthoredParticleRenderPipelineAsync", true]]) {
+    assert.match(webgpuSource, new RegExp("function " + name + "\\([^)]*\\)\\s*\\{\\s*return buildAuthoredParticleOrPointsPipelineAsync\\([^)]*, " + particle + "\\)"));
+  }
+  for (const [name, next] of [["buildCustomPostPipelineAsync", "ensureCustomPostUniformBuffer"], ["buildAuthoredParticleOrPointsPipelineAsync", "buildAuthoredPointsVertexPipelineAsync"]]) {
     const start = webgpuSource.indexOf("function " + name + "(");
-    assert.ok(start > 0, name + " must exist");
-    const body = webgpuSource.slice(start, start + 5000);
+    const end = webgpuSource.indexOf("function " + next + "(", start);
+    assert.ok(start >= 0 && end > start, name + " must exist");
+    const body = webgpuSource.slice(start, end);
     assert.ok(!body.includes("pushErrorScope"), name + " must validate per object, not through a device error scope");
     assert.ok(body.includes("sceneShaderModuleError"), name + " must consult getCompilationInfo for its own modules");
   }

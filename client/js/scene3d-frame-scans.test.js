@@ -1,4 +1,5 @@
 "use strict";
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 // Per-frame scans that grow with the scene (docs/game-performance.md, "Where
 // the render time goes"). Each test fails if a frame goes back to visiting the
 // whole page manifest, every scene object or every crowd agent when nothing
@@ -6,8 +7,6 @@
 // bootstrap (regenerate it with cmd/buildbootstrap after a source change).
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 const { bootstrapSource, createBoardWebGPUHarness, createContext, flushAsyncWork, runScript } = require("./runtime-test-harness.js");
 
@@ -105,7 +104,7 @@ function focusRuntime() {
   const host = new FakeElement("div");
   const context = vm.createContext({ document: { createElement: (tag) => new FakeElement(tag) },
     sceneStateObjects: (state) => Array.from(state.objects.values()) });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-scene-focus.ts"), "utf8"), context,
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/mount-scene-focus.ts"), context,
     { filename: "mount-scene-focus.ts" });
   const focus = context.setupSceneNodeFocusProxies(host);
   return {

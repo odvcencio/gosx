@@ -20,6 +20,8 @@ func TestSceneReleaseRemovesStaleMapsAndDebugRestoresComposedMaps(t *testing.T) 
 		chunk("bootstrap-feature-scene3d.js", src),
 		chunk("bootstrap-feature-scene3d-webgl.js", src),
 		chunk("bootstrap-feature-scene3d-webgpu.js", src),
+		chunk("bootstrap-feature-scene3d-compute.js", src),
+		chunk("bootstrap-feature-scene3d-postfx-webgpu.js", src),
 	}
 	useOutputs(t, entries...)
 	t.Setenv("GOSX_BUNDLE_DEBUG", "1")
@@ -46,6 +48,19 @@ func TestSceneReleaseRemovesStaleMapsAndDebugRestoresComposedMaps(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
+		if entry.name == "bootstrap-feature-scene3d-compute.js" {
+			var sourceMap struct {
+				Sources  []string `json:"sources"`
+				Mappings string   `json:"mappings"`
+			}
+			if err := json.Unmarshal(f.read(entry.name+".map"), &sourceMap); err != nil {
+				t.Fatal(err)
+			}
+			if len(sourceMap.Sources) != 1 || sourceMap.Sources[0] != src || sourceMap.Mappings == "" {
+				t.Fatalf("compute release lost its composed source map: %+v", sourceMap)
+			}
+			continue
+		}
 		if _, err := os.Stat(f.path(entry.name + ".map")); !os.IsNotExist(err) {
 			t.Fatalf("release left a stale map for %s: %v", entry.name, err)
 		}

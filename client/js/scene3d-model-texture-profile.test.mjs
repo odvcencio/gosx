@@ -3,38 +3,32 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { createRequire } from "node:module";
+import { transpileScene3DSource } from "./scene3d-test-source.js";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const require = createRequire(import.meta.url);
-const ts = require("../runtime/node_modules/typescript");
-const source = fs.readFileSync(path.join(here, "../runtime/scene3d/mount-webgl.ts"), "utf8");
+const mountFile = "../runtime/scene3d/mount-webgl.ts";
+const source = fs.readFileSync(path.join(here, mountFile), "utf8");
 const start = source.indexOf("  async function sceneApplyMountedTextureProfile(");
-const end = source.indexOf("  function resolveSceneModelAssetURL(", start);
+const end = source.indexOf("  function sceneModelTransform(", start);
 assert.ok(start > 0 && end > start);
-const fragment = ts.transpileModule(source.slice(start, end), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-}).outputText;
+const fragment = transpileScene3DSource(mountFile, source.slice(start, end));
 const scopeStart = source.indexOf("  const sceneModelAssetCache = new Map();");
 const scopeEnd = source.indexOf("  function publishSceneModelTextureVariantContext(", scopeStart);
 assert.ok(scopeStart > 0 && scopeEnd > scopeStart);
-const scopeFragment = ts.transpileModule(source.slice(scopeStart, scopeEnd), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const loaderStart = source.indexOf("  async function loadSceneModelAsset(src, mount, hydrationMeta) {");
-const loaderEnd = source.indexOf("  // Public prewarm hook for progressive single-engine upgrades", loaderStart);
+const scopeFragment = transpileScene3DSource(mountFile, source.slice(scopeStart, scopeEnd));
+const hydrationFile = "../runtime/scene3d/model-hydration.ts";
+const hydration = fs.readFileSync(path.join(here, hydrationFile), "utf8");
+const loaderStart = hydration.indexOf("  async function loadSceneModelAsset(");
+const loaderEnd = hydration.indexOf("  async function sceneStageModelHydration(", loaderStart);
 assert.ok(loaderStart > 0 && loaderEnd > loaderStart);
-const loaderFragment = ts.transpileModule(source.slice(loaderStart, loaderEnd), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const coreSource = fs.readFileSync(path.join(here, "bootstrap-src/10-runtime-scene-core.ts"), "utf8");
+const loaderFragment = transpileScene3DSource(hydrationFile, hydration.slice(loaderStart, loaderEnd));
+const coreFile = "bootstrap-src/10-runtime-scene-core.ts";
+const coreSource = fs.readFileSync(path.join(here, coreFile), "utf8");
 const coreStart = coreSource.indexOf("  function sceneTrackModelHydrationPromise(");
 const coreEnd = coreSource.indexOf("  function applySceneModelTransformCommand(", coreStart);
 assert.ok(coreStart > 0 && coreEnd > coreStart);
-const coreFragment = ts.transpileModule(coreSource.slice(coreStart, coreEnd), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-}).outputText;
+const coreFragment = transpileScene3DSource(coreFile, coreSource.slice(coreStart, coreEnd));
 
 function deferred() {
   let resolve, reject;

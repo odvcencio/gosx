@@ -200,6 +200,10 @@ func TestShippedJavaScriptDiscoverySkipsRetainedWorktrees(t *testing.T) {
 // do not justify treating any ordinary call's strings as URLs.
 var shippedReferenceAllowlist = map[string][]Reference{
 	"server/emoji_complete.ts": {{URL: "/_gosx/emoji-codes.json", Kind: KindOther}}, // fetch at server/emoji_complete.ts:17
+	// The dev-only motion studio posts edits back to the dev server
+	// (fetch at dev/devtools_lantern_motion.js:688). It is embedded only by
+	// package dev and served only under `gosx dev`.
+	"dev/devtools_lantern_motion.js": {{URL: "/gosx/dev/studio", Kind: KindOther}},
 	// The optional Game Boy core resolves its WASM beside the framework module
 	// at boytacean.js:2992, then fetches it at line 2997.
 	"gameboy/assets/vendor/boytacean-0.13.2/boytacean.js": {{URL: "boytacean_bg.wasm", Kind: KindWASM}},

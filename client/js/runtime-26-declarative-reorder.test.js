@@ -59,6 +59,7 @@ function buildListElements(itemCount, options) {
 function buildList(env, itemCount, options) {
   const built = buildListElements(itemCount, options);
   env.document.body.appendChild(built.container);
+  env.document.dispatchEvent({ type: "gosx:region:after" });
   return built;
 }
 
@@ -79,6 +80,10 @@ async function keydown(env, target, key) {
   env.document.dispatchEvent(event);
   await flushAsyncWork();
   return event;
+}
+
+function actionRequests(env) {
+  return env.fetchCalls.filter((call) => call.init.method === "POST");
 }
 
 function lastAnnouncement(env) {
@@ -267,10 +272,10 @@ test("keyboard: grab, move, drop announces each step and reorders the DOM", asyn
 
   await flushAsyncWork();
 
-  assert.equal(env.fetchCalls.length, 1);
-  assert.equal(env.fetchCalls[0].url, "http://localhost:3000/api/board/reorder");
-  assert.equal(env.fetchCalls[0].init.method, "POST");
-  const body = new URLSearchParams(env.fetchCalls[0].init.body.toString());
+  assert.equal(actionRequests(env).length, 1);
+  assert.equal(actionRequests(env)[0].url, "http://localhost:3000/api/board/reorder");
+  assert.equal(actionRequests(env)[0].init.method, "POST");
+  const body = new URLSearchParams(actionRequests(env)[0].init.body.toString());
   assert.equal(body.get("item_id"), "item-0");
   assert.equal(body.get("index"), "2");
   assert.equal(container.getAttribute("data-gosx-pending"), null);
@@ -300,7 +305,7 @@ test("keyboard: escape cancels and restores the original order with no submissio
   assert.equal(lastAnnouncement(env), "Reorder cancelled.");
   assert.equal(handle.getAttribute("aria-grabbed"), "false");
   assert.equal(container.getAttribute("class"), "");
-  assert.equal(env.fetchCalls.length, 0, "cancel never submits the managed action");
+  assert.equal(actionRequests(env).length, 0, "cancel never submits the managed action");
 });
 
 test("keyboard: a failed submission reverts the optimistic reorder and surfaces the error", async () => {
@@ -349,7 +354,7 @@ test("keyboard: custom field names post under the configured names", async () =>
   await keydown(env, handle, " ");
   await flushAsyncWork();
 
-  const body = new URLSearchParams(env.fetchCalls[0].init.body.toString());
+  const body = new URLSearchParams(actionRequests(env)[0].init.body.toString());
   assert.equal(body.get("playerId"), "item-1");
   assert.equal(body.get("slot"), "0");
   assert.equal(body.get("item_id"), null);
@@ -390,7 +395,7 @@ test("keyboard: a second grab is blocked while a submission is in flight", async
 
   resolveFetch();
   await flushAsyncWork();
-  assert.equal(env.fetchCalls.length, 1, "the blocked grab never issued a request");
+  assert.equal(actionRequests(env).length, 1, "the blocked grab never issued a request");
   assert.equal(container.getAttribute("data-gosx-pending"), null);
 
   // Now that the first submission has settled, a grab is accepted again.
@@ -408,7 +413,7 @@ test("missing data-gosx-reorder-action never throws and never submits", async ()
   await keydown(env, handle, " ");
   await flushAsyncWork();
 
-  assert.equal(env.fetchCalls.length, 0, "no URL to submit to, so no request is issued");
+  assert.equal(actionRequests(env).length, 0, "no URL to submit to, so no request is issued");
 });
 
 // --- revalidation pause ----------------------------------------------------
@@ -558,8 +563,8 @@ test("pointer: drag down past a sibling's midpoint reorders on drop and posts th
   assert.equal(items[0].style.transform, "", "inline transform cleared on drop");
 
   await flushAsyncWork();
-  assert.equal(env.fetchCalls.length, 1);
-  const body = new URLSearchParams(env.fetchCalls[0].init.body.toString());
+  assert.equal(actionRequests(env).length, 1);
+  const body = new URLSearchParams(actionRequests(env)[0].init.body.toString());
   assert.equal(body.get("item_id"), "item-0");
   assert.equal(body.get("index"), "2");
 });
@@ -598,7 +603,7 @@ test("pointer: pointercancel cancels an active drag and leaves the order untouch
 
   await flushAsyncWork();
   assert.equal(lastAnnouncement(env), "Reorder cancelled.");
-  assert.equal(env.fetchCalls.length, 0);
+  assert.equal(actionRequests(env).length, 0);
 });
 
 test("pointer: Escape cancels an active drag the same way pointercancel does (gosx#223)", async () => {
@@ -650,7 +655,7 @@ test("pointer: Escape cancels an active drag the same way pointercancel does (go
 
   await flushAsyncWork();
   assert.equal(lastAnnouncement(env), "Reorder cancelled.");
-  assert.equal(env.fetchCalls.length, 0, "Escape never submits the managed action");
+  assert.equal(actionRequests(env).length, 0, "Escape never submits the managed action");
 
   // A later pointerup for the same gesture (a real browser can still
   // deliver one after Escape already tore the drag down) must be a no-op —
@@ -658,7 +663,7 @@ test("pointer: Escape cancels an active drag the same way pointercancel does (go
   // early-return guard is what this proves.
   handle.dispatchEvent({ type: "pointerup", pointerId, clientY: 105 });
   await flushAsyncWork();
-  assert.equal(env.fetchCalls.length, 0, "a stale pointerup after Escape submits nothing");
+  assert.equal(actionRequests(env).length, 0, "a stale pointerup after Escape submits nothing");
 });
 
 test("pointer: Escape is ignored with no active pointer drag, so a keyboard grab elsewhere still starts normally", async () => {

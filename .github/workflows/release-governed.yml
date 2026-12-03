@@ -544,6 +544,7 @@ jobs:
           )
           python3 ../scripts/package-browser-runtime.py verify \
             --archive "gosx-browser-runtime-${RELEASE_TAG}.tar.gz" \
+            --source ../source \
             --tag "${RELEASE_TAG}" \
             --commit "${{ needs.prepare.outputs.commit }}"
           for artifact in "${expected[@]}"; do

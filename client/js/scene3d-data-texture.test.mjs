@@ -8,6 +8,7 @@
 // The uploaders run against stand-in devices and contexts that record calls.
 // Real-GPU readback is covered by the e2e check named in docs/scene3d-selena.md.
 
+import { transpileScene3DSource } from "./scene3d-test-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -23,8 +24,8 @@ const load = createRequire(import.meta.url);
 const { readSceneRendererBackendSrc } = load("./scene3d-renderer-source-set.js");
 const ts = load("../runtime/node_modules/typescript");
 const read = (...parts) => fs.readFileSync(path.join(__dirname, ...parts), "utf8");
-const chunkSource = read("..", "runtime", "scene3d", "data-texture.ts");
-const shimSource = read("bootstrap-src", "16c3-scene-data-texture-shims.ts");
+const chunkSource = transpileScene3DSource("../runtime/scene3d/data-texture.ts");
+const shimSource = transpileScene3DSource("bootstrap-src/16c3-scene-data-texture-shims.ts");
 const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
 
 // loadChunk evaluates the chunk against a fresh window and returns it, with the

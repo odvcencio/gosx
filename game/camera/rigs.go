@@ -269,3 +269,111 @@ func (p *Path) Update(dt float64) Pose {
 		Roll:     cr(p0.Roll, p1.Roll, p2.Roll, p3.Roll),
 	}
 }
+
+// SpringArm is a third-person orbit rig with ray or sphere-sweep obstacle
+// pull-in and smooth recovery. Set Sweep to query world geometry from the pivot
+// toward the desired camera position; when an obstacle is hit, the arm pulls in
+// (snapping or smoothing via PullInSmoothTime) and smoothly recovers toward
+// Distance (via RecoverySmoothTime) once the obstruction clears.
+type SpringArm struct {
+	// Yaw and Pitch (radians) orbit the camera around the pivot. See Direction.
+	Yaw, Pitch float64
+	// Distance is the desired unobstructed arm length. Zero defaults to 10.
+	Distance float64
+	// MinDistance is the closest the camera may pull in toward the pivot.
+	MinDistance float64
+	// Offset shifts the pivot relative to the target (e.g. head/shoulder height).
+	Offset Vec3
+	// ProbeRadius is the sphere-sweep radius passed to Sweep; zero uses a ray.
+	ProbeRadius float64
+	// CollisionMargin pulls the camera slightly inward from a surface hit.
+	CollisionMargin float64
+	// TargetSmoothTime smooths the pivot motion toward target + Offset.
+	TargetSmoothTime float64
+	// PullInSmoothTime smooths arm contraction when occluded (zero = instant).
+	PullInSmoothTime float64
+	// RecoverySmoothTime smooths arm extension back toward Distance when clear.
+	RecoverySmoothTime float64
+	FOV                float64
+
+	// Sweep probes along the unit direction from pivot up to maxDist with
+	// ProbeRadius. It returns (hitDistance, true) when geometry blocks the arm.
+	Sweep func(origin, dir Vec3, maxDist, radius float64) (hitDist float64, hit bool)
+
+	target   Vec3
+	pivot    Vec3
+	pivotVel Vec3
+	curDist  float64
+	distVel  float64
+	started  bool
+	snapNext bool
+}
+
+// SetTarget sets the subject position for the next Update.
+func (s *SpringArm) SetTarget(p Vec3) {
+	if p.finite() {
+		s.target = p
+	}
+}
+
+// Snap skips pivot and arm-length smoothing on the next Update.
+func (s *SpringArm) Snap() { s.snapNext = true }
+
+// CurrentDistance returns the arm's current resolved length after pull-in/recovery.
+func (s *SpringArm) CurrentDistance() float64 { return s.curDist }
+
+// Update advances the spring arm and returns the camera pose.
+func (s *SpringArm) Update(dt float64) Pose {
+	if !finite(dt) || dt < 0 {
+		dt = 0
+	}
+	desiredDist := s.Distance
+	if desiredDist <= 0 {
+		desiredDist = 10
+	}
+	minDist := math.Max(0, s.MinDistance)
+	if minDist > desiredDist {
+		minDist = desiredDist
+	}
+	wantPivot := s.target.Add(s.Offset)
+	if !s.started || s.snapNext {
+		s.pivot = wantPivot
+		s.pivotVel = Vec3{}
+	} else {
+		s.pivot, s.pivotVel = SmoothDamp3(s.pivot, wantPivot, s.pivotVel, s.TargetSmoothTime, dt)
+	}
+
+	armDir := Direction(s.Yaw, s.Pitch)
+	targetDist := desiredDist
+	if s.Sweep != nil {
+		if hitDist, hit := s.Sweep(s.pivot, armDir, desiredDist, math.Max(0, s.ProbeRadius)); hit && finite(hitDist) {
+			clamped := hitDist - math.Max(0, s.CollisionMargin)
+			if clamped < minDist {
+				clamped = minDist
+			}
+			if clamped < targetDist {
+				targetDist = clamped
+			}
+		}
+	}
+
+	if !s.started || s.snapNext {
+		s.curDist = targetDist
+		s.distVel = 0
+		s.started = true
+		s.snapNext = false
+	} else if targetDist < s.curDist {
+		s.curDist, s.distVel = SmoothDamp(s.curDist, targetDist, s.distVel, s.PullInSmoothTime, dt)
+	} else {
+		s.curDist, s.distVel = SmoothDamp(s.curDist, targetDist, s.distVel, s.RecoverySmoothTime, dt)
+	}
+	if s.curDist < minDist {
+		s.curDist = minDist
+	}
+
+	return Pose{
+		Position: s.pivot.Add(armDir.Scale(s.curDist)),
+		Target:   s.pivot,
+		FOV:      s.FOV,
+	}
+}

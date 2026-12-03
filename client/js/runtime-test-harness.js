@@ -32,6 +32,7 @@ const bootstrapLiteSource = fs.readFileSync(path.join(__dirname, "bootstrap-lite
 const bootstrapRuntimeSource = fs.readFileSync(path.join(__dirname, "bootstrap-runtime.js"), "utf8");
 const bootstrapFeatureTextLayoutSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-textlayout.js"), "utf8");
 const bootstrapFeatureIslandsSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-islands.js"), "utf8");
+const bootstrapFeatureVideoSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-video.js"), "utf8");
 const bootstrapFeatureEnginesSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-engines.js"), "utf8");
 const bootstrapFeatureHubsSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-hubs.js"), "utf8");
 const bootstrapFeatureScene3DSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d.js"), "utf8");
@@ -49,10 +50,6 @@ const bootstrapFeatureScene3DPostFXWebGLSource = fs.readFileSync(path.join(__dir
 const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu");
 const bootstrapScene3DInputSourceFile = fs.readFileSync(path.join(__dirname, "bootstrap-src", "17-scene-input.ts"), "utf8");
 const bootstrapScene3DMountSourceFile = readSceneMountSrc();
-const bootstrapScene3DDOMRegionsSourceFile = runtimeTypescript.transpileModule(
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "dom-regions.ts"), "utf8"),
-  { compilerOptions: { target: runtimeTypescript.ScriptTarget.ES2022, module: runtimeTypescript.ModuleKind.None } },
-).outputText;
 const runtimeContractSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "generated", "runtime-abi.ts"), "utf8");
 const runtimeManifestHashMatch = runtimeContractSource.match(/manifestHash:\s*"([a-f0-9]{64})"/);
 assert.ok(runtimeManifestHashMatch, "generated runtime ABI must publish a manifest hash");
@@ -66,22 +63,18 @@ const stripeBridgeSource = [
   hostCompatibilitySource,
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "stripe-bridge.ts"), "utf8"),
 ].join("\n");
-const navigationSource = [
-  hostCompatibilitySource,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "navigation.ts"), "utf8"),
-].join("\n");
-// navigationRuntimeMinifiedSource is the generated, committed artifact
-// client/runtime/host/navigation_asset.go go:embeds for app.EnableNavigation
-// serves as a standalone asset. Every behavioral test in this
-// suite exercises navigationSource above (the readable .ts source) — this
-// minified copy exists only so navigation-runtime-minified.test.js can prove
-// it parses and boots (its IIFE installs its globals) the same way
-// navigationSource does. cmd/buildbootstrap --check (make test-js) is the
-// gate that keeps it byte-current with navigationSource.
-const navigationRuntimeMinifiedSource = fs.readFileSync(
-  path.join(__dirname, "..", "runtime", "host", "navigation-runtime.min.js"),
-  "utf8",
-);
+const hostDir = path.join(__dirname, "..", "runtime", "host");
+const hostCompatibilityBundle = fs.readFileSync(path.join(hostDir, "host-compat.js"), "utf8");
+const navigationSource = ["compatibility.ts", "disclosure.ts", "navigation.ts", "navigation-page-services.ts"]
+  .map((name) => fs.readFileSync(path.join(hostDir, name), "utf8")).join("\n");
+const navigationManagedSource = fs.readFileSync(path.join(hostDir, "navigation-managed.js"), "utf8");
+const navigationRuntimeMinifiedSource = fs.readFileSync(path.join(hostDir, "navigation-runtime.min.js"), "utf8");
+const navigationCompanionSources = Object.fromEntries(["countdown", "cues", "reorder", "transfer"].map((name) => [
+  name, {
+    readable: fs.readFileSync(path.join(hostDir, "navigation-" + name + ".ts"), "utf8"),
+    emitted: fs.readFileSync(path.join(hostDir, "navigation-" + name + ".js"), "utf8"),
+  },
+]));
 
 function bootstrapSourceMapSource(mapName, sourceName) {
   const sourceMap = JSON.parse(fs.readFileSync(path.join(__dirname, mapName), "utf8"));
@@ -2223,6 +2216,16 @@ function createContext(options) {
   }
 
   const routes = new Map();
+  if (options.scene3DLazyChunks) {
+    const tag = document.createElement("script");
+    tag.setAttribute("data-gosx-script", "feature-scene3d");
+    for (const key of ["webgpu-water", "webgpu-crowd", "model-hydration", "control-forms", "overlay-dom", "dom-regions"]) {
+      const file = "bootstrap-feature-scene3d-" + key + ".js";
+      tag.setAttribute("data-gosx-scene3d-" + key + "-url", "/gosx/" + file);
+      routes.set("/gosx/" + file, { text: fs.readFileSync(path.join(__dirname, file), "utf8") });
+    }
+    document.head.appendChild(tag);
+  }
   // The text-layout engine now ships as a lazily fetched chunk instead of
   // riding in every bundle (see bootstrap-src/00-textlayout.ts). Serve it by
   // default: any page with a data-gosx-text-layout element, and any page whose
@@ -2594,31 +2597,36 @@ function createContext(options) {
   context.TextEncoder = TextEncoder;
   vm.createContext(context);
 
+  if (options.hostCompatibility !== false) {
+    vm.runInContext(hostCompatibilityBundle, context, { filename: "host-compat.js" });
+  }
+
   document.scriptLoader = function(src, scriptElement) {
     fetchCalls.push({ url: src, init: {} });
-    if (!routes.has(src)) {
-      setTimeout(() => {
-        if (typeof scriptElement.onerror === "function") {
-          scriptElement.onerror(new Error("script not found: " + src));
-        }
-      }, 0);
-      return;
-    }
+    const pathname = new URL(src, context.location.href).pathname;
+    const companionName = /\/navigation-(countdown|cues|reorder|transfer)(?:\.[0-9a-f]+)?\.js$/.exec(pathname)?.[1];
     const route = routes.get(src);
-    const source = route.text || "";
-    setTimeout(() => {
+    const companion = companionName && navigationCompanionSources[companionName];
+    const testSource = companion && companion[options.navigationCompanionMode || "readable"];
+    const source = route?.text ?? (pathname.endsWith("/bootstrap-feature-video.js") ? bootstrapFeatureVideoSource : testSource);
+    const deliver = function() {
       try {
-        vm.runInContext(source, context, { filename: src });
-      } catch (e) {
-        if (typeof scriptElement.onerror === "function") {
-          scriptElement.onerror(e);
+        if (route?.status >= 400 || source == null) {
+          scriptElement.onerror?.(new Error("script not found: " + src));
           return;
         }
+        runScript(source, context, src, scriptElement);
+      } catch (error) {
+        if (typeof scriptElement.onerror === "function") {
+          scriptElement.onerror(error);
+          return;
+        }
+        throw error;
       }
-      if (typeof scriptElement.onload === "function") {
-        scriptElement.onload({});
-      }
-    }, 0);
+      if (typeof scriptElement.onload === "function") scriptElement.onload({});
+    };
+    if (companion && !route) deliver();
+    else setTimeout(deliver, route?.delayMs || 0);
   };
 
   if (options.manifest) {
@@ -2890,8 +2898,15 @@ function createFakeAudioContextHarness(options) {
   return { AudioContext: FakeCueAudioContext, instances: instances };
 }
 
-function runScript(source, context, filename) {
-  vm.runInContext(source, context, { filename });
+function runScript(source, context, filename, scriptElement) {
+  if (!scriptElement) return vm.runInContext(source, context, { filename });
+  const previous = context.document.currentScript;
+  context.document.currentScript = scriptElement;
+  try {
+    return vm.runInContext(source, context, { filename });
+  } finally {
+    context.document.currentScript = previous;
+  }
 }
 
 async function flushAsyncWork() {
@@ -4201,6 +4216,7 @@ function makeFakeGPUDevice(options) {
           buffer,
           offset: offset == null ? 0 : offset,
           pipeline: pass.pipelines.length ? pass.pipelines[pass.pipelines.length - 1] : null,
+          materialBinding: pass.bindGroups.findLast(binding => binding.slot === 1),
         });
       },
       // dispatchWorkgroups: mirrors draw() recording for the compute path.
@@ -4466,8 +4482,8 @@ function readBootstrapSrc(...names) {
 // old single 20-scene-mount.js was 10_127 lines and 43 percent of the base
 // Scene3D chunk; its mount path plus lazy initial-hydrate boundary is split into
 // governed sources. A source assertion about that path must read them all.
-function readSceneMountSrc() {
-  return readBootstrapSrc(
+function readSceneMountSrc(options = {}) {
+  const core = [
     "../runtime/scene3d/mount-backend.ts",
     "../runtime/scene3d/mount-webgl.ts",
     "../runtime/scene3d/mount-quality.ts",
@@ -4479,7 +4495,9 @@ function readSceneMountSrc() {
     "../runtime/scene3d/hydrate-input.ts",
     "../runtime/scene3d/mount-lifecycle.ts",
     "../runtime/scene3d/mount.ts",
-  );
+  ];
+  const sources = options.leaves ? require("./scene3d-renderer-source-set.js").orderedSceneSources(core, options.leaves) : core;
+  return readBootstrapSrc(...sources);
 }
 
 // readBootstrapTailSrc joins every 30x-tail-*.js file in build order. The old
@@ -4601,6 +4619,12 @@ async function createBoardWebGPUHarness(options) {
 
   runScript(scene3DWebGPUSource, env.context, "bootstrap-feature-scene3d-webgpu.js");
   runScript(opts.fresh ? freshFeatureBundleSource("scene3d-postfx-webgpu") : bootstrapFeatureScene3DPostFXWebGPUSource, env.context, "bootstrap-feature-scene3d-postfx-webgpu.js");
+  // Renderer unit tests supply their leaves up front. Loader tests opt into an empty set.
+  for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd"]) {
+    const name = "scene3d-" + leaf;
+    const file = "bootstrap-feature-" + name + ".js";
+    runScript(opts.fresh ? freshFeatureBundleSource(name) : fs.readFileSync(path.join(__dirname, file), "utf8"), env.context, file);
+  }
   const api = env.context.__gosx_scene3d_webgpu_api;
   assert.ok(api && typeof api.createRenderer === "function", "webgpu chunk must publish createRenderer");
 
@@ -5574,7 +5598,7 @@ function makeBundleWithCustomPost(options) {
 function createWebGLRendererForPost(options) {
   const opts = options || {};
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true,
-    rejectShaderSources: opts.rejectShaderSources });
+    rejectShaderSources: opts.rejectShaderSources, fetchRoutes: opts.fetchRoutes });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
   if (opts.fresh) {
     runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
@@ -5906,10 +5930,12 @@ module.exports = {
   scene3DWebGPUBackendSource,
   bootstrapScene3DInputSourceFile,
   bootstrapScene3DMountSourceFile,
-  bootstrapScene3DDOMRegionsSourceFile,
   patchSource,
   stripeBridgeSource,
   navigationSource,
+  hostCompatibilityBundle,
+  navigationManagedSource,
+  navigationCompanionSources,
   navigationRuntimeMinifiedSource,
   bootstrapSourceMapSource,
   ELEMENT_NODE,

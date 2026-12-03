@@ -1,4 +1,5 @@
 import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const connections = [
-  fs.readFileSync(path.join(dirname, "..", "runtime", "host", "compatibility.ts"), "utf8"),
+  hostFragmentScope,
   fs.readFileSync(path.join(dirname, "..", "runtime", "host", "hubs.ts"), "utf8"),
 ].join("\n");
 const disconnect = fs.readFileSync(path.join(dirname, "..", "runtime", "host", "hub-disposal.ts"), "utf8");

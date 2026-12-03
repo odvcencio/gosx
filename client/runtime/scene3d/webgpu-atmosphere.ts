@@ -18,13 +18,13 @@ const SCENE_CLOUD_SHADER_WGSL = [
  " var c=gosxClouds(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz);",
  " if(cloud.p[6].x==0.0) {c=vec4f(gosxEncodeSRGB(c.rgb/max(c.a,1e-5))*c.a,c.a);} return c; }",
 ].join("\n");
-function createSceneCloudWebGPU(device) {
+function createSceneCloudWebGPU(device: any) {
  const data=new Float32Array(64),buffer=device.createBuffer({label:"gosx-clouds",size:256,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
  const layout=device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]});
  const pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
  const module=device.createShaderModule({label:"gosx-clouds",code:SCENE_CLOUD_SHADER_WGSL.replace("//SKY",sceneSkyPhysicalSource("wgsl")).replace("//CLOUD",SCENE_CLOUD_WGSL)});
  const group=device.createBindGroup({layout,entries:[{binding:0,resource:{buffer}}]}),pipelines=new Map();
- return {draw:function(pass,opts){
+ return {draw:function(pass: any,opts: any){
    sceneCloudUniformData(opts,data);device.queue.writeBuffer(buffer,0,data);
    const key=opts.format+":"+opts.samples;let pipeline=pipelines.get(key);
    if(!pipeline){const blend={srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"};
@@ -34,7 +34,7 @@ function createSceneCloudWebGPU(device) {
    pass.setPipeline(wgpuRequirePipeline(pipeline));pass.setBindGroup(0,group);pass.draw(3);
  },dispose:function(){buffer.destroy();pipelines.clear();}};
 }
-function sceneCloudWebGPUDraw(resources,device,pass,opts) {
+function sceneCloudWebGPUDraw(resources: any,device: any,pass: any,opts: any) {
  const sky=opts.environment && opts.environment.sky,config=sky && sceneSkyClouds(sky.clouds);
  if(!config || sky.mode!=="physical" || config.coverage<=0 || !sceneAtmosphereQuality(opts.meta).clouds){
    if(resources.clouds)resources.clouds.dispose();resources.clouds=null;return;
@@ -96,7 +96,7 @@ const SCENE_ATMOSPHERE_WGSL_GRAIN = [
  "let grain=(atmosphereHash(position.xy)-0.5)*atmo.p[12].y;",
  " color=clamp(color+grain*(0.4+0.6*sqrt(max(dot(color,vec3f(0.2126,0.7152,0.0722)),0.0))),vec3f(0.0),vec3f(1.0));"
 ].join("\n");
-function sceneAtmospherePostWGSL(effect,samples,rayOnly) {
+function sceneAtmospherePostWGSL(effect: any,samples: number,rayOnly: any) {
  const needsDepth=rayOnly || effect.haze;
  const depth=needsDepth?`@group(0) @binding(3) var sceneDepth: ${samples>1?"texture_depth_multisampled_2d":"texture_depth_2d"};
 fn atmosphereDepth(uv: vec2f) -> f32 {
@@ -119,30 +119,30 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
    "return vec4f(max(color,vec3f(0.0)),1.0);}",
  ].join("\n");
 }
-function createSceneAtmospherePostWebGPU(host) {
- const device=host.device,data=new Float32Array(60),layouts=new Map();let rays=null;
+function createSceneAtmospherePostWebGPU(host: any) {
+ const device=host.device,data=new Float32Array(60),layouts=new Map();let rays: any=null;
  function release(){if(rays)rays.texture.destroy();rays=null;}
- function layout(key,depth,samples,composite) {
+ function layout(key: any,depth: any,samples: number,composite: any) {
    if(layouts.has(key))return layouts.get(key);
-   const entries=[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},
+   const entries: Array<{binding: number; visibility: number; texture?: {sampleType: string; multisampled?: boolean}; sampler?: {type: string}; buffer?: {type: string}}> = [{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},
      {binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
      {binding:2,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}];
    if(depth)entries.push({binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",multisampled:samples>1}});
    if(composite)entries.push({binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}});
    const result=device.createBindGroupLayout({entries});layouts.set(key,result);return result;
  }
- function pass(args,effect,target,rayOnly) {
+ function pass(args: any,effect: any,target: any,rayOnly: any) {
    const depth=rayOnly || effect.haze,key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+(depth?args.context.samples:1);
    const bgl=layout(key,depth,args.context.samples,!rayOnly && effect.rays);
    const pipeline=host.getPipeline(key,sceneAtmospherePostWGSL(effect,args.context.samples,rayOnly),bgl);
    const buffer=host.getParamBuffer(key,240);device.queue.writeBuffer(buffer,0,data);
-   const entries=[{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
+   const entries = [{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
    if(depth)entries.push({binding:3,resource:args.context.depthView});
    if(!rayOnly && effect.rays)entries.push({binding:4,resource:rays.view});
    host.fullscreenPass(args.encoder,pipeline,device.createBindGroup({layout:bgl,entries}),target);
  }
- return {begin:function(effects){if(!effects.some(e=>e.rays))release();},
-   apply:function(args){
+ return {begin:function(effects: any){if(!effects.some((e: any)=>e.rays))release();},
+   apply:function(args: any){
      sceneAtmospherePostUniforms(args.effect,args.context,true,data);
      if(args.effect.rays){
        const scale=sceneAtmosphereQuality(args.context.meta).raySamples<=12?0.25:0.5;

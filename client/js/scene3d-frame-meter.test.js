@@ -1,13 +1,12 @@
 "use strict";
 // The frame meter (frame-owner.ts): the mount's last 120 drawn frames, read by
 // handle.getFrameStats and Go's scene.Surface.FrameStats for a readout a
-// player can turn on. These tests run the source as plain JavaScript; the
+// player can turn on. These tests run the transpiled source; the
 // last one runs the built bootstrap (regenerate it with cmd/buildbootstrap
 // after a source change).
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 const vm = require("node:vm");
 const {
   bootstrapSource,
@@ -27,7 +26,7 @@ const FIELDS = ["backend", "adapter", "fallbackReason", "tier", "governed", "fra
 
 function meter() {
   const context = vm.createContext({});
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "frame-owner.ts"), "utf8"), context,
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/frame-owner.ts"), context,
     { filename: "frame-owner.ts" });
   return { context, owner: context.createSceneFrameOwner() };
 }

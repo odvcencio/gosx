@@ -44,6 +44,7 @@ type basePolyState struct {
 	verts       []Vec3
 	carvedVerts [][]Vec3
 	activeIDs   []int
+	touching    []int
 	minY, maxY  float64
 	normal      Vec3
 	planeD      float64
@@ -57,8 +58,24 @@ type obstacleEntry struct {
 	bmax      Vec3
 }
 
+type activeEdgeSlot struct {
+	poly int32
+	edge int32
+}
+
+type activeEdgePair struct {
+	a activeEdgeSlot
+	b activeEdgeSlot
+}
+
+type xzCellKey struct {
+	x int32
+	z int32
+}
+
 // DynamicNavMesh wraps an immutable base NavMesh and incrementally carves only
-// the regions/polygons affected by runtime box or cylinder obstacles.
+// the regions/polygons affected by runtime box or cylinder obstacles, updating
+// only affected base polygon tiles/slices in-place on the active NavMesh.
 type DynamicNavMesh struct {
 	base       *NavMesh
 	active     *NavMesh
@@ -66,11 +83,32 @@ type DynamicNavMesh struct {
 	obstacles  []obstacleEntry
 	nextID     uint64
 	stats      CarveStats
+
+	// In-place active mesh bookkeeping (zero full-mesh cloning on updates).
+	vertIdx       map[quantizedVert]int32
+	vertRefs      []int32
+	freeVertSlots []int32
+	freePolySlots []int
+	edgePairs     map[edgeKey]activeEdgePair
+	affectedStamp []int
+	affectedGen   int
+	gridCellSize  float64
+	vertGridHead  map[xzCellKey]int32
+	vertGridNext  []int32
+	vertGridCell  []xzCellKey
+	vertStamp     []int
+	vertStampGen  int
 }
 
 // NewDynamicNavMesh constructs an incremental carving navmesh around base.
 func NewDynamicNavMesh(base *NavMesh) *DynamicNavMesh {
-	d := &DynamicNavMesh{nextID: 1}
+	d := &DynamicNavMesh{
+		nextID:       1,
+		vertIdx:      make(map[quantizedVert]int32),
+		edgePairs:    make(map[edgeKey]activeEdgePair),
+		vertGridHead: make(map[xzCellKey]int32),
+		gridCellSize: 4.0,
+	}
 	if base == nil {
 		d.base = &NavMesh{}
 		d.active = &NavMesh{}
@@ -80,7 +118,25 @@ func NewDynamicNavMesh(base *NavMesh) *DynamicNavMesh {
 	if len(d.base.Polys) > 0 {
 		d.base.RecomputeBoundsAndAdjacency()
 	}
+	d.active = &NavMesh{
+		Version:       d.base.Version,
+		CellSize:      d.base.CellSize,
+		CellHeight:    d.base.CellHeight,
+		AgentRadius:   d.base.AgentRadius,
+		AgentHeight:   d.base.AgentHeight,
+		AgentMaxClimb: d.base.AgentMaxClimb,
+		BoundsMin:     d.base.BoundsMin,
+		BoundsMax:     d.base.BoundsMax,
+		OffMeshLinks:  append([]OffMeshLink(nil), d.base.OffMeshLinks...),
+	}
+	for i := range d.active.OffMeshLinks {
+		d.active.OffMeshLinks[i].Bound = false
+	}
+
 	d.baseStates = make([]basePolyState, len(d.base.Polys))
+	d.affectedStamp = make([]int, len(d.base.Polys))
+	sumSpan := 0.0
+	spanCount := 0
 	for i := range d.base.Polys {
 		p := d.base.Polys[i]
 		vs := make([]Vec3, len(p.Verts))
@@ -97,12 +153,36 @@ func NewDynamicNavMesh(base *NavMesh) *DynamicNavMesh {
 			planeD:   pd,
 			hasPlane: ok,
 		}
+		if len(vs) >= 3 {
+			sumSpan += math.Max(p.BoundsMax.X-p.BoundsMin.X, p.BoundsMax.Z-p.BoundsMin.Z)
+			spanCount++
+		}
 	}
-	dirty := make([]bool, len(d.baseStates))
-	for i := range dirty {
-		dirty[i] = true
+	if spanCount > 0 {
+		avg := sumSpan / float64(spanCount)
+		if avg < 1.0 {
+			avg = 1.0
+		} else if avg > 8.0 {
+			avg = 8.0
+		}
+		d.gridCellSize = avg
 	}
-	d.rebuildDirty(dirty)
+
+	// Precompute touching 1-ring base polygons in O(P log P) via base BVH.
+	if len(d.base.bvhNodes) > 0 {
+		for i := range d.baseStates {
+			bs := &d.baseStates[i]
+			qmin := Vec3{X: bs.poly.BoundsMin.X - 1e-2, Y: bs.minY - 0.3, Z: bs.poly.BoundsMin.Z - 1e-2}
+			qmax := Vec3{X: bs.poly.BoundsMax.X + 1e-2, Y: bs.maxY + 0.3, Z: bs.poly.BoundsMax.Z + 1e-2}
+			bs.touching = d.queryBaseBVH(qmin, qmax, i)
+		}
+	}
+
+	allDirty := make([]int, len(d.baseStates))
+	for i := range allDirty {
+		allDirty[i] = i
+	}
+	d.rebuildDirtyIDs(allDirty)
 	return d
 }
 
@@ -139,8 +219,8 @@ func (d *DynamicNavMesh) AddObstacle(obs Obstacle) uint64 {
 	sort.Slice(d.obstacles, func(i, j int) bool {
 		return d.obstacles[i].obs.ID < d.obstacles[j].obs.ID
 	})
-	dirty := d.markOverlapping(entry.bmin, entry.bmax, nil)
-	d.rebuildDirty(dirty)
+	dirty := d.collectOverlappingBaseIDs(entry.bmin, entry.bmax, nil)
+	d.rebuildDirtyIDs(dirty)
 	return obs.ID
 }
 
@@ -164,9 +244,9 @@ func (d *DynamicNavMesh) UpdateObstacle(id uint64, obs Obstacle) bool {
 	obs.ID = id
 	entry := d.buildObstacleEntry(obs)
 	d.obstacles[idx] = entry
-	dirty := d.markOverlapping(oldMin, oldMax, nil)
-	dirty = d.markOverlapping(entry.bmin, entry.bmax, dirty)
-	d.rebuildDirty(dirty)
+	dirty := d.collectOverlappingBaseIDs(oldMin, oldMax, nil)
+	dirty = d.collectOverlappingBaseIDs(entry.bmin, entry.bmax, dirty)
+	d.rebuildDirtyIDs(dirty)
 	return true
 }
 
@@ -188,8 +268,8 @@ func (d *DynamicNavMesh) RemoveObstacle(id uint64) bool {
 	}
 	oldMin, oldMax := d.obstacles[idx].bmin, d.obstacles[idx].bmax
 	d.obstacles = append(d.obstacles[:idx], d.obstacles[idx+1:]...)
-	dirty := d.markOverlapping(oldMin, oldMax, nil)
-	d.rebuildDirty(dirty)
+	dirty := d.collectOverlappingBaseIDs(oldMin, oldMax, nil)
+	d.rebuildDirtyIDs(dirty)
 	return true
 }
 
@@ -298,126 +378,599 @@ func (d *DynamicNavMesh) buildObstacleEntry(obs Obstacle) obstacleEntry {
 	return obstacleEntry{obs: obs, footprint: fp, bmin: bmin, bmax: bmax}
 }
 
-func (d *DynamicNavMesh) markOverlapping(bmin, bmax Vec3, dirty []bool) []bool {
-	if dirty == nil {
-		dirty = make([]bool, len(d.baseStates))
+func (d *DynamicNavMesh) queryBaseBVH(qmin, qmax Vec3, exclude int) []int {
+	if d.base == nil || len(d.base.bvhNodes) == 0 {
+		return nil
+	}
+	var out []int
+	var stackBuf [64]int32
+	stack := stackBuf[:1]
+	stack[0] = 0
+	for len(stack) > 0 {
+		ni := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		node := &d.base.bvhNodes[ni]
+		if !aabbOverlap(node.bmin, node.bmax, qmin, qmax) {
+			continue
+		}
+		if node.count > 0 {
+			end := node.start + node.count
+			for k := node.start; k < end; k++ {
+				pi := int(d.base.bvhPolys[k])
+				if pi == exclude {
+					continue
+				}
+				p := &d.base.Polys[pi]
+				if aabbOverlap(p.BoundsMin, p.BoundsMax, qmin, qmax) {
+					out = append(out, pi)
+				}
+			}
+			continue
+		}
+		stack = append(stack, node.left, node.right)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func (d *DynamicNavMesh) collectOverlappingBaseIDs(bmin, bmax Vec3, existing []int) []int {
+	if len(d.baseStates) == 0 {
+		return existing
 	}
 	agentH := 0.0
 	if d.base != nil {
 		agentH = d.base.AgentHeight
 	}
-	for i := range d.baseStates {
-		bs := &d.baseStates[i]
-		if bs.poly.BoundsMax.X < bmin.X || bs.poly.BoundsMin.X > bmax.X ||
-			bs.poly.BoundsMax.Z < bmin.Z || bs.poly.BoundsMin.Z > bmax.Z {
-			continue
+	qmin := Vec3{X: bmin.X, Y: bmin.Y - agentH, Z: bmin.Z}
+	qmax := bmax
+
+	var hits []int
+	if d.base != nil && len(d.base.bvhNodes) > 0 {
+		hits = d.queryBaseBVH(qmin, qmax, -1)
+	} else {
+		for i := range d.baseStates {
+			bs := &d.baseStates[i]
+			if bs.poly.BoundsMax.X < bmin.X || bs.poly.BoundsMin.X > bmax.X ||
+				bs.poly.BoundsMax.Z < bmin.Z || bs.poly.BoundsMin.Z > bmax.Z {
+				continue
+			}
+			if bmax.Y < bs.minY || bmin.Y > bs.maxY+agentH {
+				continue
+			}
+			hits = append(hits, i)
 		}
-		if bmax.Y < bs.minY || bmin.Y > bs.maxY+agentH {
-			continue
-		}
-		dirty[i] = true
 	}
-	return dirty
+
+	if len(existing) == 0 {
+		return hits
+	}
+	// Merge sorted slices deterministically without duplicates.
+	merged := make([]int, 0, len(existing)+len(hits))
+	i, j := 0, 0
+	for i < len(existing) && j < len(hits) {
+		if existing[i] < hits[j] {
+			merged = append(merged, existing[i])
+			i++
+		} else if hits[j] < existing[i] {
+			merged = append(merged, hits[j])
+			j++
+		} else {
+			merged = append(merged, existing[i])
+			i++
+			j++
+		}
+	}
+	merged = append(merged, existing[i:]...)
+	merged = append(merged, hits[j:]...)
+	return merged
 }
 
-func (d *DynamicNavMesh) rebuildDirty(dirty []bool) {
-	dirtyCount := 0
-	rebuiltCount := 0
-	for _, flag := range dirty {
-		if flag {
-			dirtyCount++
-		}
-	}
+func (d *DynamicNavMesh) rebuildDirtyIDs(dirtyIDs []int) {
+	dirtyCount := len(dirtyIDs)
 	if dirtyCount == 0 {
+		d.refreshActiveOffMeshLinks()
 		d.stats.DirtyBasePolys = 0
 		d.stats.RebuiltPolys = 0
 		d.stats.ActiveObstacles = len(d.obstacles)
 		return
 	}
 
-	// Preserve carved polygons for unaffected base polygons, and re-carve only dirty ones.
-	type polyRecord struct {
-		baseIdx int
-		verts   []Vec3
-		proto   Poly
+	// Re-carve only dirty base polygons, and collect the local affected set
+	// (dirty + touching 1-ring base polygons) to update in-place on d.active.
+	d.affectedGen++
+	if d.affectedGen == 0 {
+		for i := range d.affectedStamp {
+			d.affectedStamp[i] = 0
+		}
+		d.affectedGen = 1
 	}
-	var records []polyRecord
-	for bi := range d.baseStates {
+	gen := d.affectedGen
+	affectedIDs := make([]int, 0, dirtyCount*4)
+	rebuiltCount := 0
+
+	for _, bi := range dirtyIDs {
 		bs := &d.baseStates[bi]
-		if !dirty[bi] && d.active != nil && len(bs.carvedVerts) > 0 {
-			for _, vs := range bs.carvedVerts {
-				records = append(records, polyRecord{baseIdx: bi, verts: append([]Vec3(nil), vs...), proto: bs.poly})
-			}
-			continue
-		}
-
 		carved := d.carveBasePoly(bs)
-		bs.carvedVerts = make([][]Vec3, len(carved))
-		for ci, vs := range carved {
-			bs.carvedVerts[ci] = append([]Vec3(nil), vs...)
-		}
+		bs.carvedVerts = carved
 		rebuiltCount += len(carved)
-		for _, vs := range carved {
-			records = append(records, polyRecord{baseIdx: bi, verts: vs, proto: bs.poly})
+		if d.affectedStamp[bi] != gen {
+			d.affectedStamp[bi] = gen
+			affectedIDs = append(affectedIDs, bi)
+		}
+		for _, nb := range bs.touching {
+			if d.affectedStamp[nb] != gen {
+				d.affectedStamp[nb] = gen
+				affectedIDs = append(affectedIDs, nb)
+			}
+		}
+	}
+	sort.Ints(affectedIDs)
+
+	// 1. Retire existing active polygons owned by affectedIDs in-place.
+	for _, bi := range affectedIDs {
+		bs := &d.baseStates[bi]
+		for _, pIdx := range bs.activeIDs {
+			d.retireActivePoly(pIdx)
+		}
+		bs.activeIDs = bs.activeIDs[:0]
+	}
+
+	// Keep freePolySlots deterministic (pop smallest slot indices first).
+	if len(d.freePolySlots) > 1 {
+		sort.Slice(d.freePolySlots, func(i, j int) bool {
+			return d.freePolySlots[i] > d.freePolySlots[j]
+		})
+	}
+	if len(d.freeVertSlots) > 1 {
+		sort.Slice(d.freeVertSlots, func(i, j int) bool {
+			return d.freeVertSlots[i] > d.freeVertSlots[j]
+		})
+	}
+
+	// 2. Insert carved polygons for affectedIDs into recycled/new slots on d.active.
+	for _, bi := range affectedIDs {
+		bs := &d.baseStates[bi]
+		for _, vs := range bs.carvedVerts {
+			if len(vs) < 3 {
+				continue
+			}
+			vids := make([]int32, len(vs))
+			for k, v := range vs {
+				vids[k] = d.internActiveVert(v)
+			}
+			pIdx := d.allocPolySlot()
+			p := &d.active.Polys[pIdx]
+			p.Verts = vids
+			p.Area = bs.poly.Area
+			p.Flags = bs.poly.Flags
+			p.MinClearanceHeight = bs.poly.MinClearanceHeight
+			d.computePolyBounds(p)
+			d.registerPolyEdges(pIdx)
+			bs.activeIDs = append(bs.activeIDs, pIdx)
 		}
 	}
 
-	// Build vertex table deterministically and split T-junction edges on adjacent
-	// polygons so shared portal edges match vertex-for-vertex for A* & funnel.
-	mesh := &NavMesh{
-		Version:       d.base.Version,
-		CellSize:      d.base.CellSize,
-		CellHeight:    d.base.CellHeight,
-		AgentRadius:   d.base.AgentRadius,
-		AgentHeight:   d.base.AgentHeight,
-		AgentMaxClimb: d.base.AgentMaxClimb,
-		BoundsMin:     d.base.BoundsMin,
-		BoundsMax:     d.base.BoundsMax,
-	}
-	vertIdx := make(map[quantizedVert]int32, len(records)*4)
-	internVert := func(v Vec3) int32 {
-		q := quantizeVert(v)
-		if idx, ok := vertIdx[q]; ok {
-			return idx
-		}
-		idx := int32(len(mesh.Verts))
-		vertIdx[q] = idx
-		mesh.Verts = append(mesh.Verts, v)
-		return idx
-	}
+	// 3. Split any T-junctions locally across affectedIDs using the O(1) XZ vertex grid.
+	d.splitLocalTJunctions(affectedIDs)
 
-	for bi := range d.baseStates {
-		d.baseStates[bi].activeIDs = d.baseStates[bi].activeIDs[:0]
-	}
+	// 4. Rebuild BVH & rebind OffMeshLinks on d.active.
+	d.active.BuildBVH()
+	d.refreshActiveOffMeshLinks()
 
-	for ri := range records {
-		rec := &records[ri]
-		if len(rec.verts) < 3 {
-			continue
-		}
-		vids := make([]int32, len(rec.verts))
-		for k, v := range rec.verts {
-			vids[k] = internVert(v)
-		}
-		p := Poly{
-			Verts:              vids,
-			Area:               rec.proto.Area,
-			Flags:              rec.proto.Flags,
-			MinClearanceHeight: rec.proto.MinClearanceHeight,
-		}
-		activeIdx := len(mesh.Polys)
-		mesh.Polys = append(mesh.Polys, p)
-		d.baseStates[rec.baseIdx].activeIDs = append(d.baseStates[rec.baseIdx].activeIDs, activeIdx)
-	}
-
-	mesh.RecomputeBoundsAndAdjacency()
-	splitTJunctionsAndRelink(mesh)
-
-	d.active = mesh
 	d.stats.DirtyBasePolys = dirtyCount
 	d.stats.RebuiltPolys = rebuiltCount
 	d.stats.TotalCarves++
 	d.stats.ActiveObstacles = len(d.obstacles)
+}
+
+func (d *DynamicNavMesh) refreshActiveOffMeshLinks() {
+	if d == nil || d.active == nil || len(d.active.OffMeshLinks) == 0 {
+		return
+	}
+	d.active.BindOffMeshLinks()
+	if len(d.obstacles) == 0 {
+		return
+	}
+	for i := range d.active.OffMeshLinks {
+		l := &d.active.OffMeshLinks[i]
+		if d.pointBlockedByObstacle(l.Start) {
+			l.StartPoly = -1
+		}
+		if d.pointBlockedByObstacle(l.End) {
+			l.EndPoly = -1
+		}
+	}
+}
+
+func (d *DynamicNavMesh) pointBlockedByObstacle(pt Vec3) bool {
+	agentH := 0.0
+	if d.base != nil {
+		agentH = d.base.AgentHeight
+	}
+	for i := range d.obstacles {
+		entry := &d.obstacles[i]
+		if pt.X < entry.bmin.X-1e-6 || pt.X > entry.bmax.X+1e-6 ||
+			pt.Z < entry.bmin.Z-1e-6 || pt.Z > entry.bmax.Z+1e-6 {
+			continue
+		}
+		if entry.bmax.Y < pt.Y-1e-4 || entry.bmin.Y > pt.Y+agentH+1e-4 {
+			continue
+		}
+		if pointInConvexXZ(pt, entry.footprint) {
+			return true
+		}
+	}
+	return false
+}
+
+func pointInConvexXZ(pt Vec3, poly []Vec3) bool {
+	if len(poly) < 3 {
+		return false
+	}
+	for i := range poly {
+		a := poly[i]
+		b := poly[(i+1)%len(poly)]
+		cross := float64((b.X-a.X)*(pt.Z-a.Z)) - float64((b.Z-a.Z)*(pt.X-a.X))
+		if cross < -1e-6 {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *DynamicNavMesh) allocPolySlot() int {
+	if n := len(d.freePolySlots); n > 0 {
+		idx := d.freePolySlots[n-1]
+		d.freePolySlots = d.freePolySlots[:n-1]
+		return idx
+	}
+	idx := len(d.active.Polys)
+	d.active.Polys = append(d.active.Polys, Poly{})
+	return idx
+}
+
+func (d *DynamicNavMesh) retireActivePoly(pIdx int) {
+	if pIdx < 0 || pIdx >= len(d.active.Polys) {
+		return
+	}
+	p := &d.active.Polys[pIdx]
+	if len(p.Verts) == 0 {
+		return
+	}
+	d.unregisterPolyEdges(pIdx)
+	for _, vi := range p.Verts {
+		d.releaseActiveVert(vi)
+	}
+	*p = Poly{}
+	d.freePolySlots = append(d.freePolySlots, pIdx)
+}
+
+func (d *DynamicNavMesh) vertCell(v Vec3) xzCellKey {
+	return xzCellKey{
+		x: int32(math.Floor(v.X / d.gridCellSize)),
+		z: int32(math.Floor(v.Z / d.gridCellSize)),
+	}
+}
+
+func (d *DynamicNavMesh) internActiveVert(v Vec3) int32 {
+	q := quantizeVert(v)
+	if idx, ok := d.vertIdx[q]; ok {
+		d.vertRefs[idx]++
+		return idx
+	}
+	var idx int32
+	if n := len(d.freeVertSlots); n > 0 {
+		idx = d.freeVertSlots[n-1]
+		d.freeVertSlots = d.freeVertSlots[:n-1]
+		d.active.Verts[idx] = v
+		d.vertRefs[idx] = 1
+	} else {
+		idx = int32(len(d.active.Verts))
+		d.active.Verts = append(d.active.Verts, v)
+		d.vertRefs = append(d.vertRefs, 1)
+		d.vertGridNext = append(d.vertGridNext, -1)
+		d.vertGridCell = append(d.vertGridCell, xzCellKey{})
+		d.vertStamp = append(d.vertStamp, 0)
+	}
+	d.vertIdx[q] = idx
+	cell := d.vertCell(v)
+	d.vertGridCell[idx] = cell
+	head, ok := d.vertGridHead[cell]
+	if !ok {
+		head = -1
+	}
+	d.vertGridNext[idx] = head
+	d.vertGridHead[cell] = idx
+	return idx
+}
+
+func (d *DynamicNavMesh) releaseActiveVert(vi int32) {
+	if vi < 0 || int(vi) >= len(d.vertRefs) {
+		return
+	}
+	d.vertRefs[vi]--
+	if d.vertRefs[vi] > 0 {
+		return
+	}
+	d.vertRefs[vi] = 0
+	q := quantizeVert(d.active.Verts[vi])
+	delete(d.vertIdx, q)
+
+	cell := d.vertGridCell[vi]
+	if head, ok := d.vertGridHead[cell]; ok {
+		prev := int32(-1)
+		cur := head
+		for cur >= 0 {
+			if cur == vi {
+				nxt := d.vertGridNext[cur]
+				if prev < 0 {
+					if nxt < 0 {
+						delete(d.vertGridHead, cell)
+					} else {
+						d.vertGridHead[cell] = nxt
+					}
+				} else {
+					d.vertGridNext[prev] = nxt
+				}
+				break
+			}
+			prev = cur
+			cur = d.vertGridNext[cur]
+		}
+	}
+	d.vertGridNext[vi] = -1
+	d.freeVertSlots = append(d.freeVertSlots, vi)
+}
+
+func (d *DynamicNavMesh) computePolyBounds(p *Poly) {
+	nv := len(p.Verts)
+	if nv == 0 {
+		return
+	}
+	if len(p.Neighbors) != nv {
+		p.Neighbors = make([]int32, nv)
+	}
+	for i := range p.Neighbors {
+		p.Neighbors[i] = -1
+	}
+	v0 := d.active.Verts[p.Verts[0]]
+	bmin, bmax := v0, v0
+	sum := Vec3{}
+	for _, vi := range p.Verts {
+		v := d.active.Verts[vi]
+		sum = sum.Add(v)
+		if v.X < bmin.X {
+			bmin.X = v.X
+		}
+		if v.Y < bmin.Y {
+			bmin.Y = v.Y
+		}
+		if v.Z < bmin.Z {
+			bmin.Z = v.Z
+		}
+		if v.X > bmax.X {
+			bmax.X = v.X
+		}
+		if v.Y > bmax.Y {
+			bmax.Y = v.Y
+		}
+		if v.Z > bmax.Z {
+			bmax.Z = v.Z
+		}
+	}
+	p.BoundsMin = bmin
+	p.BoundsMax = bmax
+	p.Center = sum.Mul(1.0 / float64(nv))
+}
+
+func makeUndirectedEdgeKey(a, b int32) edgeKey {
+	if a > b {
+		return edgeKey{a: b, b: a}
+	}
+	return edgeKey{a: a, b: b}
+}
+
+func (d *DynamicNavMesh) registerPolyEdges(pIdx int) {
+	p := &d.active.Polys[pIdx]
+	nv := len(p.Verts)
+	if len(p.Neighbors) != nv {
+		p.Neighbors = make([]int32, nv)
+	}
+	for ei := 0; ei < nv; ei++ {
+		p.Neighbors[ei] = -1
+		va := p.Verts[ei]
+		vb := p.Verts[(ei+1)%nv]
+		if va == vb {
+			continue
+		}
+		key := makeUndirectedEdgeKey(va, vb)
+		pair, exists := d.edgePairs[key]
+		if !exists {
+			pair = activeEdgePair{
+				a: activeEdgeSlot{poly: int32(pIdx), edge: int32(ei)},
+				b: activeEdgeSlot{poly: -1, edge: -1},
+			}
+			d.edgePairs[key] = pair
+			continue
+		}
+		if pair.a.poly < 0 {
+			pair.a = activeEdgeSlot{poly: int32(pIdx), edge: int32(ei)}
+			if pair.b.poly >= 0 && int(pair.b.poly) != pIdx {
+				p.Neighbors[ei] = pair.b.poly
+				d.active.Polys[pair.b.poly].Neighbors[pair.b.edge] = int32(pIdx)
+			}
+			d.edgePairs[key] = pair
+		} else if pair.b.poly < 0 && int(pair.a.poly) != pIdx {
+			pair.b = activeEdgeSlot{poly: int32(pIdx), edge: int32(ei)}
+			p.Neighbors[ei] = pair.a.poly
+			d.active.Polys[pair.a.poly].Neighbors[pair.a.edge] = int32(pIdx)
+			d.edgePairs[key] = pair
+		}
+	}
+}
+
+func (d *DynamicNavMesh) unregisterPolyEdges(pIdx int) {
+	p := &d.active.Polys[pIdx]
+	nv := len(p.Verts)
+	for ei := 0; ei < nv; ei++ {
+		va := p.Verts[ei]
+		vb := p.Verts[(ei+1)%nv]
+		if va == vb {
+			continue
+		}
+		key := makeUndirectedEdgeKey(va, vb)
+		pair, exists := d.edgePairs[key]
+		if !exists {
+			continue
+		}
+		if pair.a.poly == int32(pIdx) && pair.a.edge == int32(ei) {
+			pair.a = activeEdgeSlot{poly: -1, edge: -1}
+			if pair.b.poly >= 0 {
+				d.active.Polys[pair.b.poly].Neighbors[pair.b.edge] = -1
+			}
+		} else if pair.b.poly == int32(pIdx) && pair.b.edge == int32(ei) {
+			pair.b = activeEdgeSlot{poly: -1, edge: -1}
+			if pair.a.poly >= 0 {
+				d.active.Polys[pair.a.poly].Neighbors[pair.a.edge] = -1
+			}
+		}
+		if pair.a.poly < 0 && pair.b.poly < 0 {
+			delete(d.edgePairs, key)
+		} else {
+			d.edgePairs[key] = pair
+		}
+	}
+}
+
+func (d *DynamicNavMesh) splitLocalTJunctions(affectedIDs []int) {
+	type insertion struct {
+		t    float64
+		vIdx int32
+	}
+	for _, bi := range affectedIDs {
+		for _, pIdx := range d.baseStates[bi].activeIDs {
+			p := &d.active.Polys[pIdx]
+			nv := len(p.Verts)
+			if nv < 3 {
+				continue
+			}
+			var nextVerts []int32
+			changed := false
+			for ei := 0; ei < nv; ei++ {
+				vaIdx := p.Verts[ei]
+				vbIdx := p.Verts[(ei+1)%nv]
+				nextVerts = append(nextVerts, vaIdx)
+				if ei < len(p.Neighbors) && p.Neighbors[ei] >= 0 {
+					continue
+				}
+				va := d.active.Verts[vaIdx]
+				vb := d.active.Verts[vbIdx]
+				edge := vb.Sub(va)
+				edgeLen2 := float64(edge.X*edge.X) + float64(edge.Z*edge.Z)
+				if edgeLen2 <= 1e-10 {
+					continue
+				}
+
+				d.vertStampGen++
+				if d.vertStampGen == 0 {
+					for i := range d.vertStamp {
+						d.vertStamp[i] = 0
+					}
+					d.vertStampGen = 1
+				}
+				stamp := d.vertStampGen
+				d.vertStamp[vaIdx] = stamp
+				d.vertStamp[vbIdx] = stamp
+
+				var ins []insertion
+				testCell := func(cx, cz int32) {
+					head, ok := d.vertGridHead[xzCellKey{x: cx, z: cz}]
+					if !ok {
+						return
+					}
+					for vi := head; vi >= 0; vi = d.vertGridNext[vi] {
+						if d.vertStamp[vi] == stamp {
+							continue
+						}
+						d.vertStamp[vi] = stamp
+						v := d.active.Verts[vi]
+						if math.Abs(v.Y-va.Y) > 0.25 && math.Abs(v.Y-vb.Y) > 0.25 {
+							continue
+						}
+						dx := v.X - va.X
+						dz := v.Z - va.Z
+						t := (float64(dx*edge.X) + float64(dz*edge.Z)) / edgeLen2
+						if t <= 1e-5 || t >= 1-1e-5 {
+							continue
+						}
+						projX := va.X + float64(t*edge.X)
+						projZ := va.Z + float64(t*edge.Z)
+						dist2 := float64((v.X-projX)*(v.X-projX)) + float64((v.Z-projZ)*(v.Z-projZ))
+						if dist2 <= 1e-8 {
+							ins = append(ins, insertion{t: t, vIdx: vi})
+						}
+					}
+				}
+
+				minX := math.Min(va.X, vb.X) - 1e-2
+				maxX := math.Max(va.X, vb.X) + 1e-2
+				minZ := math.Min(va.Z, vb.Z) - 1e-2
+				maxZ := math.Max(va.Z, vb.Z) + 1e-2
+				gx0 := int32(math.Floor(minX / d.gridCellSize))
+				gx1 := int32(math.Floor(maxX / d.gridCellSize))
+				gz0 := int32(math.Floor(minZ / d.gridCellSize))
+				gz1 := int32(math.Floor(maxZ / d.gridCellSize))
+				if int64(gx1-gx0+1)*int64(gz1-gz0+1) <= 64 {
+					for cz := gz0; cz <= gz1; cz++ {
+						for cx := gx0; cx <= gx1; cx++ {
+							testCell(cx, cz)
+						}
+					}
+				} else {
+					edgeLen := math.Sqrt(edgeLen2)
+					steps := int(math.Ceil(edgeLen/(d.gridCellSize*0.5))) + 1
+					for s := 0; s <= steps; s++ {
+						t := float64(s) / float64(steps)
+						px := va.X + float64(t*edge.X)
+						pz := va.Z + float64(t*edge.Z)
+						cx := int32(math.Floor(px / d.gridCellSize))
+						cz := int32(math.Floor(pz / d.gridCellSize))
+						for dz := int32(-1); dz <= 1; dz++ {
+							for dx := int32(-1); dx <= 1; dx++ {
+								testCell(cx+dx, cz+dz)
+							}
+						}
+					}
+				}
+
+				if len(ins) > 0 {
+					sort.Slice(ins, func(i, j int) bool {
+						if ins[i].t != ins[j].t {
+							return ins[i].t < ins[j].t
+						}
+						return ins[i].vIdx < ins[j].vIdx
+					})
+					for _, item := range ins {
+						nextVerts = append(nextVerts, item.vIdx)
+					}
+					changed = true
+				}
+			}
+			if changed {
+				d.unregisterPolyEdges(pIdx)
+				// Increment refcount on newly inserted vertices.
+				for _, vi := range nextVerts {
+					d.vertRefs[vi]++
+				}
+				for _, vi := range p.Verts {
+					d.vertRefs[vi]--
+				}
+				p.Verts = nextVerts
+				d.computePolyBounds(p)
+				d.registerPolyEdges(pIdx)
+			}
+		}
+	}
 }
 
 func (d *DynamicNavMesh) carveBasePoly(bs *basePolyState) [][]Vec3 {
@@ -587,90 +1140,6 @@ func (bs *basePolyState) evalY(p Vec3) float64 {
 	return p.Y
 }
 
-type quantizedVert struct {
-	x, y, z int64
-}
-
-func quantizeVert(v Vec3) quantizedVert {
-	return quantizedVert{
-		x: int64(math.Round(float64(v.X * 1e5))),
-		y: int64(math.Round(float64(v.Y * 1e5))),
-		z: int64(math.Round(float64(v.Z * 1e5))),
-	}
-}
-
-// splitTJunctionsAndRelink inserts boundary vertices lying strictly inside
-// another polygon's boundary edge so T-junctions become proper shared portals.
-func splitTJunctionsAndRelink(m *NavMesh) {
-	if m == nil || len(m.Polys) == 0 {
-		return
-	}
-	type insertion struct {
-		t    float64
-		vIdx int32
-	}
-	changed := false
-	for pi := range m.Polys {
-		p := &m.Polys[pi]
-		nv := len(p.Verts)
-		var nextVerts []int32
-		for ei := 0; ei < nv; ei++ {
-			vaIdx := p.Verts[ei]
-			vbIdx := p.Verts[(ei+1)%nv]
-			nextVerts = append(nextVerts, vaIdx)
-			if ei < len(p.Neighbors) && p.Neighbors[ei] >= 0 {
-				continue
-			}
-			va := m.Verts[vaIdx]
-			vb := m.Verts[vbIdx]
-			edge := vb.Sub(va)
-			edgeLen2 := float64(edge.X*edge.X) + float64(edge.Z*edge.Z)
-			if edgeLen2 <= 1e-10 {
-				continue
-			}
-			var ins []insertion
-			for vi, v := range m.Verts {
-				if int32(vi) == vaIdx || int32(vi) == vbIdx {
-					continue
-				}
-				if math.Abs(v.Y-va.Y) > 0.25 && math.Abs(v.Y-vb.Y) > 0.25 {
-					continue
-				}
-				dx := v.X - va.X
-				dz := v.Z - va.Z
-				t := (float64(dx*edge.X) + float64(dz*edge.Z)) / edgeLen2
-				if t <= 1e-5 || t >= 1-1e-5 {
-					continue
-				}
-				projX := va.X + float64(t*edge.X)
-				projZ := va.Z + float64(t*edge.Z)
-				dist2 := float64((v.X-projX)*(v.X-projX)) + float64((v.Z-projZ)*(v.Z-projZ))
-				if dist2 <= 1e-8 {
-					ins = append(ins, insertion{t: t, vIdx: int32(vi)})
-				}
-			}
-			if len(ins) > 0 {
-				sort.Slice(ins, func(i, j int) bool {
-					if ins[i].t != ins[j].t {
-						return ins[i].t < ins[j].t
-					}
-					return ins[i].vIdx < ins[j].vIdx
-				})
-				for _, item := range ins {
-					nextVerts = append(nextVerts, item.vIdx)
-				}
-				changed = true
-			}
-		}
-		if len(nextVerts) != len(p.Verts) {
-			p.Verts = nextVerts
-		}
-	}
-	if changed {
-		m.RecomputeBoundsAndAdjacency()
-	}
-}
-
 func cloneNavMesh(m *NavMesh) *NavMesh {
 	out := *m
 	out.Verts = append([]Vec3(nil), m.Verts...)
@@ -681,5 +1150,9 @@ func cloneNavMesh(m *NavMesh) *NavMesh {
 		cp.Neighbors = append([]int32(nil), p.Neighbors...)
 		out.Polys[i] = cp
 	}
+	out.OffMeshLinks = append([]OffMeshLink(nil), m.OffMeshLinks...)
+	out.bvhNodes = nil
+	out.bvhPolys = nil
+	out.bvhPolyCount = 0
 	return &out
 }

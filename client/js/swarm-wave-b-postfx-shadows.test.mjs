@@ -275,9 +275,18 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
 
   const atlasRenderer = ctx.wgpuCreateShadowAtlasRenderer(device, 2048);
   const encoder = device.createCommandEncoder({ label: "atlas" });
-  const renderedCount = atlasRenderer.renderTiles(encoder, plan, () => {});
+  const renderedCount = atlasRenderer.renderTiles(encoder, plan, () => {}, { staticHash: "s1", dynamicHash: "d0", hasDynamicCasters: false });
   assert.equal(renderedCount, 16);
   assert.equal(calls.renderPasses[0].label, "gosx-shadow-atlas-clear");
+  // Static cache hit on identical signature -> 0 tiles rendered.
+  assert.equal(atlasRenderer.renderTiles(encoder, plan, () => {}, { staticHash: "s1", dynamicHash: "d0", hasDynamicCasters: false }), 0);
+  assert.equal(atlasRenderer.stats().cachedTiles, 16);
+  // Dirty/dynamic tile -> viewport+scissor tile clear & draw only dirty tile.
+  plan.tiles[3].dynamic = true;
+  const drew = [];
+  assert.equal(atlasRenderer.renderTiles(encoder, plan, (_t, _v, idx) => drew.push(idx), { staticHash: "s1", dynamicHash: "d2", hasDynamicCasters: false }), 1);
+  assert.deepEqual(drew, [3]);
+  assert.ok(calls.renderPasses.some((p) => p.label === "gosx-shadow-atlas-tile-clear"));
   atlasRenderer.dispose();
 
   // Alpha-cutout WGSL & helpers.

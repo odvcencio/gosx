@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { hostFragmentScope } from "./host-test-source.js";
 import vm from "node:vm";
 
 // These tests run the page's real shared-signal store (00-textlayout.ts) and the
@@ -56,7 +57,8 @@ function page(options = {}) {
   sandbox.pendingEngineOwned = () => true;
   sandbox.goWASMEnginePageGeneration = 1;
   vm.createContext(sandbox);
-  vm.runInContext(`const GOSX_VERSION = "test";\n${storeSource}\n${contextSource}`, sandbox);
+  vm.runInContext(`${hostFragmentScope}
+const GOSX_VERSION = "test";\n${storeSource}\n${contextSource}`, sandbox);
   const state = runtime(sandbox, options);
   const ctx = sandbox.createEngineContext({ id: "view" }, {}, {}, { required: [] }, { generation: 1, closed: false });
   return { window: sandbox, ctx, state, parses: () => sandbox.parses, store: () => sandbox.__gosx.sharedSignals };

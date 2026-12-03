@@ -188,3 +188,270 @@ func TestNavMeshFunnelPullsTautCornerAndRaycast(t *testing.T) {
 		t.Fatalf("raycast hit = %+v (t=%v), want x=4 t=0.6", hp, ht)
 	}
 }
+
+func TestBVHFindNearestPolyEquivalenceAndTieBreak(t *testing.T) {
+	// Build a 12x12 grid plus two coincident polygons (indices 144 and 145)
+	// to verify both BVH accuracy vs linear scan and exact lowest-index tie-breaking.
+	m := &navmesh.NavMesh{Version: 1, AgentRadius: 0.25, AgentHeight: 1.8}
+	const cols, rows = 12, 12
+	const cell = 2.0
+	for r := 0; r <= rows; r++ {
+		for c := 0; c <= cols; c++ {
+			m.Verts = append(m.Verts, navmesh.Vec3{X: float64(c) * cell, Y: 0, Z: float64(r) * cell})
+		}
+	}
+	stride := cols + 1
+	for r := 0; r < rows; r++ {
+		for c := 0; c < cols; c++ {
+			v0 := int32(r*stride + c)
+			m.Polys = append(m.Polys, navmesh.Poly{
+				Verts: []int32{v0, v0 + 1, v0 + 1 + int32(stride), v0 + int32(stride)},
+				Area:  1, Flags: 1, MinClearanceHeight: 3.0,
+			})
+		}
+	}
+	// Add two identical isolated polygons at [30..32] x [30..32] to test tie-break by lowest index.
+	baseV := int32(len(m.Verts))
+	m.Verts = append(m.Verts,
+		navmesh.Vec3{X: 30, Y: 0, Z: 30},
+		navmesh.Vec3{X: 32, Y: 0, Z: 30},
+		navmesh.Vec3{X: 32, Y: 0, Z: 32},
+		navmesh.Vec3{X: 30, Y: 0, Z: 32},
+	)
+	m.Polys = append(m.Polys,
+		navmesh.Poly{Verts: []int32{baseV, baseV + 1, baseV + 2, baseV + 3}, Area: 1, Flags: 1},
+		navmesh.Poly{Verts: []int32{baseV, baseV + 1, baseV + 2, baseV + 3}, Area: 1, Flags: 1},
+	)
+	m.RecomputeBoundsAndAdjacency()
+
+	f := navmesh.DefaultFilter()
+	queries := []struct {
+		pos navmesh.Vec3
+		ext navmesh.Vec3
+	}{
+		{navmesh.Vec3{X: 1.3, Y: 0.2, Z: 5.7}, navmesh.Vec3{X: 2, Y: 2, Z: 2}},
+		{navmesh.Vec3{X: 23.9, Y: 0, Z: 23.9}, navmesh.Vec3{X: 3, Y: 2, Z: 3}},
+		{navmesh.Vec3{X: -3.0, Y: 0, Z: 10.0}, navmesh.Vec3{X: 4, Y: 2, Z: 4}},
+		{navmesh.Vec3{X: -3.0, Y: 0, Z: 10.0}, navmesh.Vec3{X: 1, Y: 1, Z: 1}}, // out of range
+		{navmesh.Vec3{X: 15.0, Y: 1.5, Z: 15.0}, navmesh.Vec3{}},               // unbounded
+		{navmesh.Vec3{X: 31.0, Y: 0, Z: 31.0}, navmesh.Vec3{X: 2, Y: 2, Z: 2}},
+	}
+
+	for qi, q := range queries {
+		gotIdx, gotPt, gotOK := m.FindNearestPoly(q.pos, q.ext, f)
+
+		// Exhaustive linear reference check.
+		qmin, qmax := q.pos.Sub(q.ext), q.pos.Add(q.ext)
+		useBounds := q.ext.X > 0 || q.ext.Y > 0 || q.ext.Z > 0
+		wantIdx := -1
+		wantPt := navmesh.Vec3{}
+		wantDist2 := math.Inf(1)
+		for i := range m.Polys {
+			p := &m.Polys[i]
+			if useBounds && (p.BoundsMax.X < qmin.X || p.BoundsMin.X > qmax.X ||
+				p.BoundsMax.Y < qmin.Y || p.BoundsMin.Y > qmax.Y ||
+				p.BoundsMax.Z < qmin.Z || p.BoundsMin.Z > qmax.Z) {
+				continue
+			}
+			cp, inside := m.ClosestPointOnPoly(q.pos, i)
+			d := cp.Sub(q.pos)
+			d2 := d.Len2()
+			if inside {
+				d2 *= 0.9999
+			}
+			if d2 < wantDist2 {
+				wantDist2 = d2
+				wantIdx = i
+				wantPt = cp
+			}
+		}
+		if gotOK != (wantIdx >= 0) || gotIdx != wantIdx || gotPt.Distance(wantPt) > 1e-9 {
+			t.Fatalf("query %d (%+v, ext=%+v): BVH=(%d, %+v, %v), linear=(%d, %+v, %v)",
+				qi, q.pos, q.ext, gotIdx, gotPt, gotOK, wantIdx, wantPt, wantIdx >= 0)
+		}
+	}
+
+	// Tie-break must pick index 144 (lowest) over 145.
+	tieIdx, _, ok := m.FindNearestPoly(navmesh.Vec3{X: 31, Y: 0, Z: 31}, navmesh.Vec3{X: 2, Y: 2, Z: 2}, f)
+	if !ok || tieIdx != len(m.Polys)-2 {
+		t.Fatalf("tie-break expected lowest poly index %d, got %d (ok=%v)", len(m.Polys)-2, tieIdx, ok)
+	}
+
+	// Lazy BVH build without explicit RecomputeBoundsAndAdjacency.
+	lazy := &navmesh.NavMesh{
+		Verts: []navmesh.Vec3{{0, 0, 0}, {4, 0, 0}, {4, 0, 4}, {0, 0, 4}},
+		Polys: []navmesh.Poly{{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1}},
+	}
+	idx, pt, ok := lazy.FindNearestPoly(navmesh.Vec3{X: 2, Y: 0, Z: 2}, navmesh.Vec3{X: 1, Y: 1, Z: 1}, f)
+	if !ok || idx != 0 || pt.Distance(navmesh.Vec3{X: 2, Y: 0, Z: 2}) > 1e-6 {
+		t.Fatalf("lazy BVH failed: idx=%d pt=%+v ok=%v", idx, pt, ok)
+	}
+}
+
+func TestOffMeshLinkOneWayBidirectionalFilterAndBinary(t *testing.T) {
+	// Two disconnected platforms separated by an open chasm:
+	//   Poly 0: [0..4] x [0..4] at Y=0
+	//   Poly 1: [7..11] x [0..4] at Y=2
+	m := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.3,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			{0, 0, 0}, {4, 0, 0}, {4, 0, 4}, {0, 0, 4},
+			{7, 2, 0}, {11, 2, 0}, {11, 2, 4}, {7, 2, 4},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1, MinClearanceHeight: 3.0},
+			{Verts: []int32{4, 5, 6, 7}, Area: 1, Flags: 1, MinClearanceHeight: 3.0},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+
+	// 1. Add a one-way jump link from (3.5, 0, 2) to (7.5, 2, 2).
+	jumpIdx := m.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind:          navmesh.OffMeshJump,
+		Start:         navmesh.Vec3{X: 3.5, Y: 0, Z: 2.0},
+		End:           navmesh.Vec3{X: 7.5, Y: 2, Z: 2.0},
+		Cost:          4.5,
+		Bidirectional: false,
+		Area:          2,
+		Flags:         4,
+	})
+	if jumpIdx != 0 {
+		t.Fatalf("expected link index 0, got %d", jumpIdx)
+	}
+	if m.OffMeshLinks[0].StartPoly != 0 || m.OffMeshLinks[0].EndPoly != 1 {
+		t.Fatalf("expected link bound 0->1, got %d->%d", m.OffMeshLinks[0].StartPoly, m.OffMeshLinks[0].EndPoly)
+	}
+
+	f := navmesh.DefaultFilter()
+	start := navmesh.Vec3{X: 0.5, Y: 0, Z: 1.0}
+	end := navmesh.Vec3{X: 10.5, Y: 2, Z: 3.0}
+
+	fwd, ok := m.FindPath(start, end, f)
+	if !ok || fwd.Partial {
+		t.Fatalf("forward path across one-way OffMeshLink failed: ok=%v partial=%v", ok, fwd.Partial)
+	}
+	if len(fwd.Links) != 1 || fwd.Links[0].Kind != navmesh.OffMeshJump || fwd.Links[0].LinkIndex != 0 {
+		t.Fatalf("expected 1 OffMeshJump step in PathResult.Links, got %+v", fwd.Links)
+	}
+	lp := fwd.Links[0]
+	if fwd.Waypoints[lp.WaypointIndex].Distance(lp.From) > 1e-5 ||
+		fwd.Waypoints[lp.WaypointIndex+1].Distance(lp.To) > 1e-5 {
+		t.Fatalf("PathResult.Links waypoint index mismatch: link=%+v wps=%+v", lp, fwd.Waypoints)
+	}
+
+	// Reverse path must NOT cross the one-way link.
+	rev, ok := m.FindPath(end, start, f)
+	if !ok || !rev.Partial || len(rev.Links) != 0 {
+		t.Fatalf("reverse path should be partial without using one-way link, got ok=%v partial=%v links=%+v", ok, rev.Partial, rev.Links)
+	}
+
+	// Filter exclusion must block the link.
+	fNoJump := navmesh.DefaultFilter()
+	fNoJump.ExcludeFlags = 4
+	blocked, ok := m.FindPath(start, end, fNoJump)
+	if !ok || !blocked.Partial || len(blocked.Links) != 0 {
+		t.Fatalf("excluded OffMeshLink should block path, got ok=%v partial=%v links=%+v", ok, blocked.Partial, blocked.Links)
+	}
+
+	// 2. Add a bidirectional ladder link and verify binary v2 round-trip.
+	m.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind:          navmesh.OffMeshLadder,
+		Start:         navmesh.Vec3{X: 3.5, Y: 0, Z: 3.5},
+		End:           navmesh.Vec3{X: 7.5, Y: 2, Z: 3.5},
+		Cost:          6.0,
+		Bidirectional: true,
+		Area:          3,
+		Flags:         8,
+	})
+	bin, err := m.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary: %v", err)
+	}
+	decoded, err := navmesh.UnmarshalBinary(bin)
+	if err != nil {
+		t.Fatalf("UnmarshalBinary: %v", err)
+	}
+	if decoded.Digest() != m.Digest() || len(decoded.OffMeshLinks) != 2 {
+		t.Fatalf("binary round-trip mismatch: digest %x!=%x links=%d", decoded.Digest(), m.Digest(), len(decoded.OffMeshLinks))
+	}
+
+	revBi, ok := decoded.FindPath(end, start, f)
+	if !ok || revBi.Partial || len(revBi.Links) != 1 || revBi.Links[0].Kind != navmesh.OffMeshLadder {
+		t.Fatalf("reverse path over bidirectional ladder failed: ok=%v partial=%v links=%+v", ok, revBi.Partial, revBi.Links)
+	}
+}
+
+func BenchmarkFindNearestPolyBVH(b *testing.B) {
+	m := buildGridNavMesh(100, 100, 2.0) // 10,000 polygons
+	f := navmesh.DefaultFilter()
+	ext := navmesh.Vec3{X: 4, Y: 4, Z: 4}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		px := float64((i*37)%198) + 1.0
+		pz := float64((i*73)%198) + 1.0
+		if _, _, ok := m.FindNearestPoly(navmesh.Vec3{X: px, Y: 0, Z: pz}, ext, f); !ok {
+			b.Fatal("expected hit")
+		}
+	}
+}
+
+func BenchmarkRecomputeBoundsAndAdjacency(b *testing.B) {
+	m := buildGridNavMesh(50, 50, 2.0) // 2,500 polygons
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.RecomputeBoundsAndAdjacency()
+	}
+}
+
+func TestAStarAdmissibleHeuristicFindsOptimalShortcutPortal(t *testing.T) {
+	// Start at X=0 -> choice between:
+	//   - Direct polygon path to X=20 along a long detour via X=-100..20 or high-cost edge (cost 30)
+	//   - Portal shortcut located slightly backwards at X=1 -> X=19 (link cost 1.0, total cost ~3.0)
+	// With inadmissible Euclidean heuristic, A* stays on direct expensive route instead of detouring to portal.
+	m := &navmesh.NavMesh{
+		CellSize:    0.5,
+		CellHeight:  0.2,
+		AgentRadius: 0.3,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			// Poly 0: [0..4] x [0..4]
+			{X: 0, Z: 0}, {X: 0, Z: 4}, {X: 4, Z: 4}, {X: 4, Z: 0},
+			// Poly 1: [4..16] x [0..4] expensive bridge (Area 2, cost 10x -> 120)
+			{X: 16, Z: 4}, {X: 16, Z: 0},
+			// Poly 2: [16..22] x [0..4] goal island
+			{X: 22, Z: 4}, {X: 22, Z: 0},
+			// Poly 3: [-6..0] x [0..4] slightly behind start, holds portal entrance at X=-2!
+			{X: -6, Z: 0}, {X: -6, Z: 4},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1},
+			{Verts: []int32{3, 2, 4, 5}, Area: 2, Flags: 1},
+			{Verts: []int32{5, 4, 6, 7}, Area: 1, Flags: 1},
+			{Verts: []int32{8, 9, 1, 0}, Area: 1, Flags: 1},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	m.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind:  navmesh.OffMeshPortal,
+		Start: navmesh.Vec3{X: -2, Y: 0, Z: 2},
+		End:   navmesh.Vec3{X: 18, Y: 0, Z: 2},
+		Cost:  1.0,
+		Area:  1,
+		Flags: 1,
+	})
+
+	f := navmesh.DefaultFilter()
+	f.AreaCost[2] = 10.0
+	res, ok := m.FindPath(navmesh.Vec3{X: 2, Y: 0, Z: 2}, navmesh.Vec3{X: 20, Y: 0, Z: 2}, f)
+	if !ok || res.Partial {
+		t.Fatalf("FindPath failed: ok=%v partial=%v", ok, res.Partial)
+	}
+	if len(res.Links) != 1 {
+		t.Fatalf("expected optimal path to backtrack to shortcut OffMeshPortal, got polys=%v links=%+v cost=%.2f", res.Polys, res.Links, res.TotalCost)
+	}
+	if res.TotalCost > 15.0 {
+		t.Fatalf("expected shortcut total cost <= 15, got %.2f", res.TotalCost)
+	}
+}

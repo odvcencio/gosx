@@ -263,26 +263,35 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 		return exportManifest{}, staticOnlyPagesError(unexportable)
 	}
 	manifest := exportManifest{BasePath: mount.prefix, Pages: pages, Routes: exportedRoutes, AssetRefs: sortedExportRuntimeAssetRefs(assetRefs)}
-	for _, ref := range manifest.AssetRefs {
-		if ref != runtimehost.NavigationRuntimePath {
+	if err := stageEmbeddedRuntimeAssets(contentDir, manifest.AssetRefs, func(ref string) (string, error) {
+		return fetchExportPage(client, baseURL+mount.upstreamURL(mount.publicPath(ref)))
+	}); err != nil {
+		return exportManifest{}, err
+	}
+	return completeStaticExport(opts, outputDir, manifest)
+}
+
+func stageEmbeddedRuntimeAssets(contentDir string, refs []string, fetch func(string) (string, error)) error {
+	for _, ref := range refs {
+		if _, ok := runtimehost.LookupRuntimeAsset(ref); !ok {
 			continue
 		}
-		data, err := fetchExportPage(client, baseURL+mount.upstreamURL(mount.publicPath(ref)))
+		data, err := fetch(ref)
 		if err != nil {
-			return exportManifest{}, fmt.Errorf("export navigation runtime: %w", err)
+			return fmt.Errorf("export embedded runtime: %w", err)
 		}
 		dst, ok := exportRuntimeOutputPath(contentDir, ref)
 		if !ok {
-			return exportManifest{}, fmt.Errorf("invalid navigation runtime path %q", ref)
+			return fmt.Errorf("invalid embedded runtime path %q", ref)
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-			return exportManifest{}, err
+			return err
 		}
 		if err := os.WriteFile(dst, []byte(data), 0644); err != nil {
-			return exportManifest{}, err
+			return err
 		}
 	}
-	return completeStaticExport(opts, outputDir, manifest)
+	return nil
 }
 
 func prepareStaticExportDirectory(opts staticExportOptions, appRoot, outputDir, prefix string) error {

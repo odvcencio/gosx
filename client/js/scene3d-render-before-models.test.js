@@ -45,6 +45,7 @@ async function mountPendingModel(renderBeforeModels, options = {}) {
   const modelSrc = props.scene.models[0].src;
   if (renderBeforeModels !== undefined) props.renderBeforeModels = renderBeforeModels;
   const env = createContext({
+    scene3DLazyChunks: true,
     elements: [mount],
     enableWebGL2: true,
     disableCanvas2D: true,

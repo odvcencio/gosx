@@ -178,7 +178,7 @@ func runTextAtlasScene(t *testing.T, chrome string, bootstrap []byte, root, back
 	if !bytes.Contains(manifest, []byte(numbers.Texture())) {
 		t.Fatal("the manifest does not carry the number atlas texture URL")
 	}
-	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#atlas-root{width:%dpx;height:%dpx}</style></head><body><div id="atlas-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/bootstrap.js"></script></body></html>`, textAtlasWidth, textAtlasHeight, manifest))
+	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#atlas-root{width:%dpx;height:%dpx}</style></head><body><div id="atlas-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, textAtlasWidth, textAtlasHeight, manifest))
 	if chunked {
 		// The island runtime inflates the scene's shared shader library
 		// (scene.shaderLib) when it loads a manifest; this page mounts the
@@ -188,13 +188,14 @@ func runTextAtlasScene(t *testing.T, chrome string, bootstrap []byte, root, back
 			t.Fatal(err)
 		}
 		page = []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#atlas-root{width:%dpx;height:%dpx}</style></head><body><div id="atlas-root"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-webgpu-url="/gosx/bootstrap-feature-scene3d-webgpu.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js" data-gosx-scene3d-text-atlas-url="/gosx/bootstrap-feature-scene3d-text-atlas.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>const props=%s, scene=props.scene, lib=scene&&scene.shaderLib;
 if (lib) { for (const c of ["objects","models","instancedGLBMeshes","points","materials"]) for (const n of scene[c]||[]) for (const k of Object.keys(n)) if (k.endsWith("Ref") && typeof lib[n[k]]==="string") { n[k.slice(0,-3)]=lib[n[k]]; delete n[k]; } delete scene.shaderLib; }
 window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('atlas-root'),emit(){},props}).catch(error=>{window.mountError=String(error);});</script></body></html>`, textAtlasWidth, textAtlasHeight, propsJSON))
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
@@ -276,7 +277,7 @@ window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('atlas
 				t.Errorf("blank plate %d drew: %.2f of its pixels are lit", i, plate.lit)
 			}
 		} else if plate.fill < 0.5 || plate.text < 0.03 {
-			t.Errorf("plate %d: fill %.2f, text %.2f", i, plate.fill, plate.text)
+			t.Errorf("plate %d: fill %.2f, text %.2f, lit %.2f, mean RGB %v", i, plate.fill, plate.text, plate.lit, plate.mean)
 		}
 	}
 	// Identify each jersey's number: compare the glyph alpha recovered from
@@ -409,7 +410,10 @@ func textAtlasMatchDistance(n textAtlasNumber, ref []float64) float64 {
 	return best
 }
 
-type textAtlasPlate struct{ fill, text, lit float64 }
+type textAtlasPlate struct {
+	fill, text, lit float64
+	mean            [3]float64
+}
 
 type textAtlasReport struct {
 	shirt, ink []float64
@@ -419,11 +423,19 @@ type textAtlasReport struct {
 }
 
 func (r textAtlasReport) complete() bool {
+	if r.found != textAtlasPlayers {
+		return false
+	}
 	for i := 0; i < textAtlasPlayers; i++ {
-		if r.ink[i] < 0.03 {
+		if r.ink[i] < 0.03 || r.shirt[i] < 0.3 {
 			return false
 		}
-		if p := r.plates[i]; !textAtlasBlankPlate(i) && p.text < 0.03 {
+		p := r.plates[i]
+		if textAtlasBlankPlate(i) {
+			if p.lit > 0.02 {
+				return false
+			}
+		} else if p.fill < 0.5 || p.text < 0.03 {
 			return false
 		}
 	}
@@ -487,9 +499,13 @@ func inspectTextAtlasShot(img image.Image) textAtlasReport {
 		// the jersey center, which is 0.65 units below the jersey's top.
 		px0, py0, px1, py1 := box(0.1/1.8, (0.65+0.925)/1.3, 1.7/1.8, (0.65+1.175)/1.3)
 		var fill, dark, lit, plateArea int
+		var rgb [3]float64
 		for y := py0; y < min(py1, img.Bounds().Max.Y); y++ {
 			for x := px0; x < px1; x++ {
 				p := pixel8(img, x, y)
+				for c := range rgb {
+					rgb[c] += float64(p[c])
+				}
 				plateArea++
 				// Bright yellow is fill; anything darker inside the
 				// plate is text or its anti-aliased edge.
@@ -504,7 +520,10 @@ func inspectTextAtlasShot(img image.Image) textAtlasReport {
 			}
 		}
 		plateN := float64(max(plateArea, 1))
-		r.plates[i] = textAtlasPlate{fill: float64(fill) / plateN, text: float64(dark) / plateN, lit: float64(lit) / plateN}
+		for c := range rgb {
+			rgb[c] /= plateN
+		}
+		r.plates[i] = textAtlasPlate{mean: rgb, fill: float64(fill) / plateN, text: float64(dark) / plateN, lit: float64(lit) / plateN}
 	}
 	return r
 }
@@ -575,4 +594,23 @@ func textAtlasJerseyBoxes(img image.Image) []image.Rectangle {
 		sort.Slice(line, func(i, j int) bool { xi, _ := center(line[i]); xj, _ := center(line[j]); return xi < xj })
 	}
 	return boxes
+}
+
+// A black plate has no background and is counted as all "text" by the pixel
+// classifier. It must not end the wait while the separate PBR texture loads.
+func TestTextAtlasReadinessWaitsForPlateTexture(t *testing.T) {
+	r := textAtlasReport{found: textAtlasPlayers, ink: make([]float64, textAtlasPlayers), shirt: make([]float64, textAtlasPlayers), plates: make([]textAtlasPlate, textAtlasPlayers)}
+	for i := 0; i < textAtlasPlayers; i++ {
+		r.ink[i], r.shirt[i] = 0.1, 1
+		if !textAtlasBlankPlate(i) {
+			r.plates[i] = textAtlasPlate{fill: 0.8, text: 0.2, lit: 1}
+		}
+	}
+	if !r.complete() {
+		t.Fatal("fully drawn atlases must be ready")
+	}
+	r.plates[0] = textAtlasPlate{text: 1}
+	if r.complete() {
+		t.Fatal("an unloaded black plate must not count as a ready text atlas")
+	}
 }

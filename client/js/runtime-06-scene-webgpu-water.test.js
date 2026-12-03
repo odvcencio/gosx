@@ -1,6 +1,6 @@
 "use strict";
 
-const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
+const { orderedSceneSources, readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
 // WebGPU buffer packing, point rendering, post-effect passes, custom Selena
 // materials and the WebGPU / WebGL2 water renderers.
 //
@@ -23,11 +23,15 @@ const {
   flushAsyncWork,
   loadSceneWaterClockAPI,
   createAdaptiveQualityHarness,
-  readSceneMountSrc,
+  readSceneMountSrc: readCoreMount,
 } = require("./runtime-test-harness.js");
 
+function readSceneMountSrc() {
+  return readCoreMount({ leaves: ["model-hydration"] });
+}
+
 test("bootstrap keeps WebGPU Scene3D points on per-entry cached GPU buffers", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(source, /function ensurePointsUniformGPUBuffer\(meshState\s*, device\s*, owner, uniformData\)/);
   assert.match(source, /function ensurePointsParticleVertexGPUBuffer\(meshState\s*, device\s*, entry, particleData\)/);
@@ -41,7 +45,7 @@ test("bootstrap keeps WebGPU Scene3D points on per-entry cached GPU buffers", ()
 });
 
 test("bootstrap keeps WebGPU Scene3D PBR mesh attributes on packed scene GPU buffers", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const sceneBuffers = source.slice(source.indexOf("function ensurePBRSceneAttributeBuffers"), source.indexOf("function wgpuSameItems"));
   const bindSceneBuffer = source.slice(source.indexOf("function webGPUBindSceneMeshVertexBuffer"), source.indexOf("function buildDrawList"));
   const shadowPass = source.slice(source.indexOf("function drawStaticShadowCaster"), source.indexOf("// -----------------------------------------------------------------------\n    // PBR object drawing"));
@@ -90,7 +94,7 @@ test("bootstrap keeps WebGPU Scene3D PBR mesh attributes on packed scene GPU buf
 });
 
 test("bootstrap renders WebGPU Scene3D static points from instanced vertex buffers", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(source, /var WGSL_POINTS_INSTANCED_VERTEX = \[/);
   assert.match(source, /var WGPU_POINTS_INSTANCE_VERTEX_LAYOUT = \[/);
@@ -104,7 +108,7 @@ test("bootstrap renders WebGPU Scene3D static points from instanced vertex buffe
 });
 
 test("bootstrap renders WebGPU Scene3D glow points with radial alpha", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(source, /points\.flags\.w == 2u/);
   assert.match(source, /let radial = length\(centered\) \* 2\.0/);
@@ -116,7 +120,7 @@ test("bootstrap renders WebGPU Scene3D glow points with radial alpha", () => {
 });
 
 test("bootstrap keeps WebGPU Scene3D point uniforms vec4-aligned", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(source, /defaultColorAndSize: vec4f/);
   assert.match(source, /flags: vec4u/);
@@ -137,7 +141,7 @@ test("bootstrap keeps WebGPU Scene3D point uniforms vec4-aligned", () => {
 
 test("bootstrap keeps WebGL and WebGPU Scene3D point size clamps in parity", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgl, /uniform float u_minPixelSize;/);
   assert.match(webgl, /uniform float u_maxPixelSize;/);
@@ -212,7 +216,7 @@ test("bootstrap preserves Scene3D point maxPixelSize from GLB extras", () => {
 });
 
 test("bootstrap exposes WebGPU Scene3D planned draw stats on the mount", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(source, /function publishWebGPUFrameStats\(telemetryState\s*, stats\s*\)/);
   assert.match(source, /gpuTimingFrameSeq: 0, webGPUFrameSeq: 0/);
@@ -248,7 +252,7 @@ test("bootstrap exposes WebGPU Scene3D planned draw stats on the mount", () => {
 });
 
 test("Scene3D WebGPU ignores popErrorScope lifecycle drops", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(source, /function isWebGPUErrorScopeLifecycleMessage\(message\)/);
   assert.match(source, /function wgpuPopScopedErrorScope\(scopedDevice\)/);
@@ -259,7 +263,7 @@ test("Scene3D WebGPU ignores popErrorScope lifecycle drops", () => {
 });
 
 test("Scene3D WebGPU skinning is driven by Elio compute output buffers", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(source, /SCENE_ELIO_SKIN_LBS_SOURCE/);
   assert.match(source, /elioSkinningKernel: "m31labs\.dev\/elio\/stdlib\.Skin"/);
@@ -275,7 +279,7 @@ test("Scene3D WebGPU skinning is driven by Elio compute output buffers", () => {
 });
 
 test("Scene3D WebGPU water supports compound sphere object displacement", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const core = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
 
   // The hand-written data-prop-authored compute pipeline tier
@@ -392,7 +396,7 @@ test("Scene3D WebGPU water supports compound sphere object displacement", () => 
 });
 
 test("Scene3D WebGPU water clips rounded box surfaces with a shader SDF", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /cornerRadius: f32/);
   assert.match(webgpu, /poolShape: f32/);
@@ -411,7 +415,7 @@ test("Scene3D WebGPU water clips rounded box surfaces with a shader SDF", () => 
 });
 
 test("Scene3D WebGPU water renders upstream-style above and below surface passes", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /SCENE_WATER_RENDER_FRAGMENT_SOURCE/);
   assert.match(webgpu, /SCENE_WATER_RENDER_BELOW_FRAGMENT_SOURCE/);
@@ -524,12 +528,12 @@ test("Scene3D WebGPU water renders upstream-style above and below surface passes
 });
 
 test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and tile texture", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /SCENE_WATER_POOL_VERTEX_SOURCE/);
   assert.match(webgpu, /SCENE_WATER_POOL_FRAGMENT_SOURCE/);
   assert.match(webgpu, /label: "gosx-water-pool"/);
-  assert.match(webgpu, /waterPoolPipelineLayout = s\.device\.createPipelineLayout/);
+  assert.match(webgpu, /waterPoolPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
   assert.match(webgpu, /waterPoolVertexModule = device\.createShaderModule/);
   assert.match(webgpu, /function getWaterPoolPipeline\(system, forceBuiltin, waterState\s*, device\s*\)/);
   assert.match(webgpu, /function createWaterPoolBindGroup\(system, buffer, waterState\s*, device\s*\)/);
@@ -574,7 +578,7 @@ test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and
 
 test("Scene3D managed control forms replace the route water-controls bridge", () => {
   const build = fs.readFileSync(path.join(__dirname, "..", "..", "cmd", "buildbootstrap", "main.go"), "utf8");
-  const controls = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
+  const controls = orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map(file => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n");
   const strictSchema = fs.readFileSync(path.join(__dirname, "bootstrap-src", "15-scene-ir-schema-strict.ts"), "utf8");
   const mount = readSceneMountSrc();
   const waterDir = path.join(__dirname, "..", "..", "examples", "gosx-docs", "app", "demos", "water");
@@ -653,7 +657,7 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.match(controls, /Math\.exp\(sceneNumber\(event && event\.deltaY, 0\) \* 0\.001\)/);
   assert.match(controls, /function sceneManagedFluidObjectStopCameraInertia/);
   assert.match(controls, /sceneManagedFluidObjectStopCameraInertia\(options\)/);
-  assert.match(controls, /const touchPointers = new Map\(\)/);
+  assert.match(controls, /const touchPointers: SceneControlTouchPoints = new Map\(\)/);
   assert.match(controls, /let pinchDistance = null/);
   assert.match(controls, /pinching = true/);
   assert.match(controls, /sceneManagedFluidObjectZoomCameraByScale\(sceneState, options, pinchDistance \/ nextDistance, profile\)/);
@@ -821,7 +825,8 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.match(bootstrapFeatureScene3DSource, /registerSceneManagedControlProfile/);
   assert.match(bootstrapFeatureScene3DSource, /__gosx_scene3d_register_control_profile/);
   assert.match(bootstrapFeatureScene3DSource, /stopCameraInertia:function\(/);
-  assert.match(bootstrapFeatureScene3DSource, /stopCameraInertia\(\)/);
+  const controlFormsChunk = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-control-forms.js"), "utf8");
+  assert.match(controlFormsChunk, /stopCameraInertia\(\)/);
   assert.match(bootstrapFeatureScene3DSource, /sceneManagedControlProfiles/);
   assert.match(bootstrapFeatureScene3DSource, /data-gosx-scene3d-control-profiles/);
   assert.match(waterPage, /data-gosx-scene3d-control-form="fluid-object"/);
@@ -953,7 +958,7 @@ test("Scene3D orbit controls expose focused keyboard exploration and authored re
 });
 
 test("Scene3D WebGPU water consumes caustic reflection refraction optics flags", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /opticsFlags: vec4f/);
   assert.match(webgpu, /function sceneWaterOpticsFlags/);
@@ -976,7 +981,7 @@ test("Scene3D WebGPU water consumes caustic reflection refraction optics flags",
 });
 
 test("Scene3D WebGPU water renders dynamic caustics to a sampled texture", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const core = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
   const mount = readSceneMountSrc();
 
@@ -985,7 +990,7 @@ test("Scene3D WebGPU water renders dynamic caustics to a sampled texture", () =>
   assert.match(webgpu, /WATER_CAUSTICS_TEXTURE_FORMAT = "rgba8unorm"/);
   assert.match(webgpu, /WATER_CAUSTICS_TEXTURE_SIZE = 1024/);
   assert.match(webgpu, /waterCausticsBindGroupLayout = s\.device\.createBindGroupLayout/);
-  assert.match(webgpu, /waterCausticsPipelineLayout = s\.device\.createPipelineLayout/);
+  assert.match(webgpu, /waterCausticsPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
   assert.match(webgpu, /waterCausticsPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /label: "gosx-water-caustics-pass"/);
   assert.match(webgpu, /format: WATER_CAUSTICS_TEXTURE_FORMAT/);
@@ -1066,7 +1071,7 @@ test("Scene3D WebGPU water renders dynamic caustics to a sampled texture", () =>
 });
 
 test("Scene3D WebGPU water renders upstream-style object texture targets", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const core = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
   const mount = readSceneMountSrc();
   const geometry = fs.readFileSync(path.join(__dirname, "bootstrap-src", "12-scene-geometry.ts"), "utf8");
@@ -1092,8 +1097,8 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(webgpu, /WATER_OBJECT_SHADOW_TEXTURE_SIZE = 256/);
   assert.match(webgpu, /waterObjectTextureBindGroupLayout = s\.device\.createBindGroupLayout/);
   assert.match(webgpu, /waterObjectMeshShadowBindGroupLayout = s\.device\.createBindGroupLayout/);
-  assert.match(webgpu, /waterObjectTexturePipelineLayout = s\.device\.createPipelineLayout/);
-  assert.match(webgpu, /waterObjectMeshShadowPipelineLayout = s\.device\.createPipelineLayout/);
+  assert.match(webgpu, /waterObjectTexturePipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
+  assert.match(webgpu, /waterObjectMeshShadowPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
   assert.match(webgpu, /waterObjectTexturePipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /waterObjectShadowPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /waterObjectMeshShadowPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
@@ -1463,7 +1468,7 @@ test("bootstrap bridges clamp01 into the WebGPU Scene3D sub-feature", () => {
 
 test("Scene3D postfx tonemap modes are honored by WebGL and WebGPU", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgl, /uniform int u_toneMapMode/);
   assert.match(webgl, /u_toneMapMode == 2[\s\S]*reinhard\(color\)/);
@@ -1478,7 +1483,7 @@ test("Scene3D postfx tonemap modes are honored by WebGL and WebGPU", () => {
 
 test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact sRGB encode and a one-code dither on both backends", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   for (const [source, mapper] of [[webgl, "scenePostToneMapMode"], [webgpu, "sceneWebGPUToneMapMode"]]) {
     assert.match(source, new RegExp(`function ${mapper}[\\s\\S]*?normalized === "gt"\\) return 5;`));
     assert.match(source, /float l0 = 0\.78 \* 0\.4 \/ a|let l0 = 0\.78 \* 0\.4 \/ a/, "P 1, middle from .22 for .4 of the range");
@@ -1503,7 +1508,7 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
 });
 
 test("Scene3D WebGPU bloom blur avoids sparse radius tap grids", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /let radiusStep = clamp\(params\.radius \* 0\.35, 1\.0, 4\.0\)/);
   assert.match(webgpu, /f32\(i \+ 1u\) \* radiusStep/);
@@ -1511,7 +1516,7 @@ test("Scene3D WebGPU bloom blur avoids sparse radius tap grids", () => {
 });
 
 test("Scene3D WebGPU SSAO uses a depth-backed post pass", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /var WGSL_POST_SSAO_FRAGMENT = \[/);
   // DOF ships in the on-demand WebGPU post-effects chunk.
@@ -1531,7 +1536,7 @@ test("Scene3D WebGPU SSAO uses a depth-backed post pass", () => {
 test("Scene3D FXAA is wired as the chain-end postfx pass in WebGL and WebGPU", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
   const shared = fs.readFileSync(path.join(__dirname, "bootstrap-src", "16c-scene-shared-pbr.ts"), "utf8");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   // WebGL: GLSL fullscreen pass, dedicated program, wired into the effect switch.
   // The SCENE_POST_* kind constants live in 16c because 10-runtime-scene-core.js
@@ -1557,7 +1562,7 @@ test("Scene3D FXAA is wired as the chain-end postfx pass in WebGL and WebGPU", (
 });
 
 test("Scene3D WebGPU material uniforms cover physical PBR fields", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   for (const field of ["clearcoat", "sheen", "transmission", "iridescence", "anisotropy"]) {
     assert.match(webgpu, new RegExp(`${field}: f32`));
@@ -1585,7 +1590,7 @@ test("Scene3D WebGPU material uniforms cover physical PBR fields", () => {
 });
 
 test("Scene3D WebGPU reports custom material fallback diagnostics", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /function webGPUCustomMaterialStats\(materials\s*(?::\s*any\s*)?\)/);
   assert.match(webgpu, /material\.customVertexWGSL/);
@@ -1598,7 +1603,7 @@ test("Scene3D WebGPU reports custom material fallback diagnostics", () => {
 
 test("Scene3D executes Selena custom shader materials in WebGL and WebGPU", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgl, /function createSceneSelenaProgram\(gl, material, skinned, selective = false\)/);
   assert.match(webgl, /ensureSelenaProgram\(mat, isSkinned\)/);
@@ -1626,7 +1631,7 @@ test("Scene3D executes Selena custom shader materials in WebGL and WebGPU", () =
 
 test("Scene3D selena time auto-uniform: both backends declare the clock var and assign it before draws", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   // WebGL keeps the per-frame clock in its renderer closure. WebGPU keeps the
   // same value on selenaFrame, the object it hands to the module-scope uniform
@@ -1648,7 +1653,7 @@ test("Scene3D selena time auto-uniform: both backends declare the clock var and 
 
 test("Scene3D selena camera proximity auto-uniform is renderer-owned on both backends", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgl, /var sceneSelenaFrameTime = 0, sceneSelenaFrameProximity = 0;/);
   assert.match(webgpu, /cameraProximity: 0/);
@@ -1670,7 +1675,7 @@ test("Scene3D selena camera proximity auto-uniform is renderer-owned on both bac
 
 test("Scene3D selena time auto-uniform: time is forced before customUniforms (reserved name)", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   // The time branch must appear BEFORE the customUniforms early-return in both
   // resolvers (mirrors mvp/normalMatrix), so a compiled `param time` default
@@ -1720,7 +1725,7 @@ test("Scene3D WebGL2 water renderer wires the compound-object shadow pass", () =
 
 test("Scene3D water renderers use one scheduler and bounded balanced-quality work", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   // The mount owns animation. A backend-private rAF doubles WebGL work when
   // the mount also animates a WaterSystem and bypasses pause/offscreen policy.
@@ -1804,7 +1809,7 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
 
 test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event IDs while paused", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const mount = readSceneMountSrc();
 
   assert.match(webgl, /var pendingDropEvents = new Map\(\)/);
@@ -1860,7 +1865,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
 });
 
 test("Scene3D WebGPU timing initialization failure unlocks CPU-rAF fallback", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const timingInit = webgpu.match(/function ensureGPUTiming\(timingState\s*, device\s*\) \{[\s\S]*?\n  \}/);
   assert.ok(timingInit, "WebGPU timing initialization seam should exist");
   assert.match(timingInit[0], /catch \(error\) \{[\s\S]*candidateQuerySet\.destroy\(\)[\s\S]*candidateBuffer\.destroy\(\)[\s\S]*timingState\.gpuTiming = false;\s*timingState\.gpuTimingFailed = true;/);
@@ -1877,7 +1882,7 @@ test("Scene3D WebGPU timing initialization failure unlocks CPU-rAF fallback", ()
 });
 
 test("Scene3D WebGPU quality allocation retries with bounded backoff and publishes telemetry", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const applyQuality = webgpu.match(/function applySceneWaterQualityProfile\([\s\S]*?\n  \}\n\n  function retireWaterSystem/);
   assert.ok(applyQuality, "WebGPU quality allocation seam should exist");
   assert.match(applyQuality[0], /system\.qualityAllocationPending && timingState\.webGPUFrameSeq < system\.qualityAllocationNextFrame/);
@@ -2008,7 +2013,7 @@ test("Scene3D WebGL2 water pool pass wires the rounded-corner pool geometry (mir
 });
 
 test("Scene3D WebGPU Selena materials can bind live water resources", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
   assert.match(webgpu, /function sceneSelenaResourceRef\(material, descriptor\)/);
   assert.match(webgpu, /trimmed\.indexOf\("gosx:"\) === 0/);
@@ -2028,7 +2033,7 @@ test("Scene3D WebGPU Selena materials can bind live water resources", () => {
 });
 
 test("Scene3D WebGPU Selena materials expose object matrices as auto-uniforms", () => {
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   const resolver = webgpu.match(/function sceneSelenaUniformValue[\s\S]{0,900}/)[0];
 
   // mvp and viewProjectionMatrix read the live matrix off selenaFrame, which

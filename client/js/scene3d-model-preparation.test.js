@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('../runtime/node_modules/typescript');
-const { createWebGLRendererForPost, createBoardWebGPUHarness } = require('./runtime-test-harness.js');
+const { createWebGLRendererForPost, createBoardWebGPUHarness, freshFeatureBundleSource } = require('./runtime-test-harness.js');
 const source = fs.readFileSync(path.join(__dirname, '../runtime/scene3d/model-preparation.ts'), 'utf8');
 const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -177,10 +177,21 @@ test('preparation is separately gated and has a fixed new-chunk size bound', () 
 
 for(const backend of ['webgl','webgpu']) {
  test('opt-in rigid preparation uses '+backend+' scope without submitting nodes or draws',async()=>{
-  const native=backend==='webgl'?createWebGLRendererForPost({fresh:true}):await createBoardWebGPUHarness({fresh:true});
+  const hydrationURL = '/gosx/bootstrap-feature-scene3d-model-hydration.js';
+  const opts = { fresh: true, fetchRoutes: { [hydrationURL]: { text: freshFeatureBundleSource('scene3d-model-hydration') } } };
+  const native=backend==='webgl'?createWebGLRendererForPost(opts):await createBoardWebGPUHarness(opts);
   const h=boundary(native),win=native.env.context.window||native.env.context,geometry=[];
   let draws=0;const render=h.renderer.render.bind(h.renderer);
   h.renderer.render=(...args)=>{draws++;return render(...args);};
+  const tag = native.env.document.createElement('script');
+  tag.setAttribute('data-gosx-script', 'feature-scene3d');
+  tag.setAttribute('data-gosx-scene3d-model-hydration-url', hydrationURL);
+  native.env.document.head.appendChild(tag);
+  const preloadDecoded = win.__gosx_scene3d_preload_model;
+  win.__gosx_scene3d_preload_model = async (...args) => {
+    const [asset] = await Promise.all([preloadDecoded(...args), win.__gosx_scene3d_api.ensureMoonshotChunkLoaded('model-hydration')]);
+    return asset;
+  };
   const prepareRigid=win.__gosx_scene3d_api.modelGeometry.prepare;
   win.__gosx_scene3d_api.modelGeometry.prepare=raw=>{geometry.push(raw);return prepareRigid(raw);};
   const asset={objects:[{kind:'mesh',vertices:{count:3,positions:[0,0,0,1,0,0,0,1,0],normals:[0,0,1,0,0,1,0,0,1],uvs:[0,0,1,0,0,1]}}],skins:[],animations:[],points:[],labels:[],sprites:[],html:[],lights:[]},selection=[{id:'prop',src:'/prop.glb',rigidGeometry:true}];
@@ -189,6 +200,7 @@ for(const backend of ['webgl','webgpu']) {
   h.pending.get('/prop.glb').resolve(asset);
   assert.deepEqual({...await wait},{models:1,textures:0});
   assert.equal(geometry.length,1);assert.equal(geometry[0],asset.objects[0]);assert.equal(draws,0);
+  assert.equal(native.env.fetchCalls.filter(call => call.url === hydrationURL).length, 1);
   assert.equal(h.mount.__gosxScene3DState.objects,undefined,'no scene member map is created');
   for(const [name,change] of Object.entries({skin:{objects:[{...asset.objects[0],skin:{joints:[0],inverseBindMatrices:new Float32Array(16)}}]},morph:{objects:[{...asset.objects[0],_morphAnim:{}}]},node:{objects:[{...asset.objects[0],_nodeAnim:{}}]},aux:{points:[{}]},invalid:{objects:[{vertices:{count:3,positions:[]}}]}})) {
    const rejected=assert.rejects(h.prepare([{id:name,src:'/'+name+'.glb',rigidGeometry:true}]),new RegExp('Not rigid: '+name));

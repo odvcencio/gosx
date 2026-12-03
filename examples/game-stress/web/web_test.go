@@ -4,9 +4,15 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 )
 
 // glbJSON returns the JSON chunk of a binary glTF.
@@ -65,5 +71,34 @@ func TestPageDeclaresSceneAndEngine(t *testing.T) {
 	}
 	if ParseRun(url.Values{}).Crowd != 40000 {
 		t.Fatal("the default crowd is not 40000")
+	}
+}
+
+func TestHandlerServesTheHostCompatibilityScriptAdvertisedByThePage(t *testing.T) {
+	root := t.TempDir()
+	wasmExec := filepath.Join(root, "wasm_exec.js")
+	if err := os.WriteFile(wasmExec, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := Handler(Options{Root: root, WASMExec: wasmExec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		result := httptest.NewRecorder()
+		handler.ServeHTTP(result, httptest.NewRequest(http.MethodGet, path, nil))
+		if result.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, result.Code)
+		}
+		return result
+	}
+	asset := runtimehost.HostCompatibilityAsset
+	head := get("/").Body.String()
+	if compat, bootstrap := strings.Index(head, asset.Path), strings.Index(head, `src="/gosx/bootstrap-`); compat < 0 || bootstrap < compat {
+		t.Fatal("expected the embedded compatibility script before bootstrap")
+	}
+	if got := get(asset.Path); !bytes.Equal(got.Body.Bytes(), asset.Source) {
+		t.Fatal("host compatibility script differs from embedded bytes")
 	}
 }
