@@ -1,4 +1,4 @@
-//go:build !gosx_lantern
+//go:build !gosx_devinspector
 
 package motion
 
@@ -7,5 +7,5 @@ func recordStudioSignal(*Program, string)       {}
 func recordStudioStagger([]Track, []int)        {}
 func recordStudioTrack(*Program, string, Track) {}
 
-// StudioOrigins returns the empty set when Lantern instrumentation is disabled.
+// StudioOrigins returns the empty set when Inspector instrumentation is disabled.
 func StudioOrigins(*Program) StudioOriginSet { return StudioOriginSet{} }

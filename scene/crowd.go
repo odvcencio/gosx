@@ -198,7 +198,7 @@ type CrowdColor struct {
 // hold none. Props take the fan's accent colour, and show while the section's
 // props are raised (CrowdDirector.RaiseProps; raised by default).
 type CrowdPropMix struct {
-	// Lights are handheld lights (phones, lanterns) that glow.
+	// Lights are handheld lights (phones, inspectors) that glow.
 	Lights float64
 	// Scarves are held overhead in both hands.
 	Scarves float64

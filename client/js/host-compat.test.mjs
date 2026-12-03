@@ -86,9 +86,12 @@ for (const namespace of [undefined, {}]) {
     const env = createContext({ hostCompatibility: false });
     env.context.__gosx = namespace;
     runScript(bootstrapSource, env.context, "bootstrap.js");
+    assert.deepEqual(env.consoleLogs.warn, ["[gosx] bootstrap.js ran before host-compat.js; the runtime did not start. Load host-compat.js first."]);
+    assert.equal(env.context.__gosx?.ready, undefined);
     runScript(hostCompatibilityBundle, env.context, "host-compat.js");
     runScript(bootstrapSource, env.context, "bootstrap.js");
     await flushAsyncWork();
+    assert.equal(env.consoleLogs.warn.length, 1, "managed startup adds no warning");
     assert.equal(env.context.__gosx.ready, true);
     assert.equal(typeof env.context.__gosx.host.lifecycle.bootstrapPage, "function");
     assert.equal(typeof env.context.__gosx.runtime.loader.load, "function");

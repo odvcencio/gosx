@@ -33,10 +33,10 @@ const (
 	defaultListenAddr    = ":3000"
 )
 
-const lanternMotionPath = "/gosx/dev/devtools-lantern-motion.js"
+const inspectorMotionPath = "/gosx/dev/devtools-inspector-motion.js"
 
-//go:embed devtools_lantern_motion.js
-var lanternMotionJS []byte
+//go:embed devtools_inspector_motion.js
+var inspectorMotionJS []byte
 
 type snapshotEntry struct {
 	ModTime        time.Time
@@ -115,10 +115,10 @@ type Server struct {
 	ElioChange     func([]string) ([]ElioUpdate, error)
 	PollInterval   time.Duration
 	SceneInspector bool
-	// DisableLantern opts out of auto-injecting the Lantern Scene3D inspector
+	// DisableInspector opts out of auto-injecting the dev inspector
 	// overlay script into dev HTML responses.
-	DisableLantern bool
-	Logf           func(format string, args ...any)
+	DisableInspector bool
+	Logf             func(format string, args ...any)
 
 	mu                  sync.RWMutex
 	clients             map[chan sseEvent]struct{}
@@ -168,13 +168,13 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 
-	mux.HandleFunc("GET "+lanternMotionPath, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+inspectorMotionPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Write(lanternMotionJS)
+		w.Write(inspectorMotionJS)
 	})
 	mux.HandleFunc("GET /gosx/dev/studio/origins", s.serveMotionOrigins)
-	mux.HandleFunc("GET "+server.DevtoolsLanternPath, server.ServeDevtoolsLantern)
+	mux.HandleFunc("GET "+server.DevtoolsInspectorPath, server.ServeDevtoolsInspector)
 	mux.Handle("GET /gosx/islands/", http.StripPrefix("/gosx/islands/", s.buildDirFileServer("islands")))
 	mux.Handle("GET /gosx/css/", http.StripPrefix("/gosx/css/", s.buildDirFileServer("css")))
 	mux.HandleFunc("GET /gosx/assets/", s.serveAssetFile)
@@ -568,8 +568,8 @@ func (s *Server) injectDevScripts(body string) string {
 	if s.ElioChange != nil && !strings.Contains(body, "data-gosx-dev-elio") {
 		body = injectDevScriptSnippet(body, elioSwapScript)
 	}
-	if !s.DisableLantern {
-		body = s.injectLantern(body)
+	if !s.DisableInspector {
+		body = s.injectInspector(body)
 	}
 	if !s.SceneInspector || strings.Contains(body, "data-gosx-dev-scene-inspector") {
 		return body
@@ -578,15 +578,15 @@ func (s *Server) injectDevScripts(body string) string {
 	return injectDevScriptSnippet(body, snippet)
 }
 
-// Respect a Lantern script supplied by the app, including one in the body.
-func (s *Server) injectLantern(body string) string {
+// Respect a dev inspector script supplied by the app, including one in the body.
+func (s *Server) injectInspector(body string) string {
 	dir, _ := filepath.Abs(s.Dir)
 	project := sha256.Sum256([]byte(dir))
-	motion := fmt.Sprintf(`<script defer src="%s" data-gosx-motion-project="%x"></script>`, lanternMotionPath, project[:12])
+	motion := fmt.Sprintf(`<script defer src="%s" data-gosx-motion-project="%x"></script>`, inspectorMotionPath, project[:12])
 	after := 0
-	if strings.Contains(body, server.DevtoolsLanternPath) || strings.Contains(body, "data-gosx-dev-lantern") {
+	if strings.Contains(body, server.DevtoolsInspectorPath) || strings.Contains(body, "data-gosx-dev-inspector") {
 		z := xhtml.NewTokenizer(strings.NewReader(body))
-		pos, lantern := 0, false
+		pos, inspector := 0, false
 		for {
 			kind := z.Next()
 			pos += len(z.Raw())
@@ -599,23 +599,23 @@ func (s *Server) injectLantern(body string) string {
 					continue
 				}
 				for _, attr := range tag.Attr {
-					if attr.Key == "src" && attr.Val == lanternMotionPath {
+					if attr.Key == "src" && attr.Val == inspectorMotionPath {
 						return body
 					}
-					if attr.Key == "data-gosx-dev-lantern" || attr.Key == "src" && attr.Val == server.DevtoolsLanternPath {
-						lantern = true
+					if attr.Key == "data-gosx-dev-inspector" || attr.Key == "src" && attr.Val == server.DevtoolsInspectorPath {
+						inspector = true
 					}
 				}
 			}
-			if kind == xhtml.EndTagToken && lantern && z.Token().Data == "script" {
-				after, lantern = pos, false
+			if kind == xhtml.EndTagToken && inspector && z.Token().Data == "script" {
+				after, inspector = pos, false
 			}
 		}
 	}
 	if after > 0 {
 		return body[:after] + motion + body[after:]
 	}
-	return injectDevScriptSnippet(body, `<script defer data-gosx-dev-lantern="true" src="`+server.DevtoolsLanternPath+`"></script>`+motion)
+	return injectDevScriptSnippet(body, `<script defer data-gosx-dev-inspector="true" src="`+server.DevtoolsInspectorPath+`"></script>`+motion)
 }
 
 func injectDevScriptSnippet(body, snippet string) string {

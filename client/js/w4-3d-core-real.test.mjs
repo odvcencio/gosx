@@ -61,7 +61,7 @@ function makeMockDevice() {
   return { device, calls };
 }
 
-test("1. EnvironmentIR preserves all 14 Moonshot keys across normalize + resolve + _envHash", () => {
+test("1. EnvironmentIR preserves all 14 Lazy keys across normalize + resolve + _envHash", () => {
   const coreSrc = transpile("client/js/bootstrap-src/10-runtime-scene-core.ts");
   const keys = [
     "visBuffer", "vsm", "gi", "pathTracer", "taau", "hairSSS",
@@ -74,7 +74,7 @@ test("1. EnvironmentIR preserves all 14 Moonshot keys across normalize + resolve
     elioVFX: { enabled: true }, elioSynth: { enabled: true }, floatingOrigin: { enabled: true },
     worldStream: { enabled: true }, pipelineIDBCache: { enabled: true }, areaLights: [{ kind: "rect" }], wboit: true,
   };
-  const start = coreSrc.indexOf("const MOONSHOT_ENV_KEYS");
+  const start = coreSrc.indexOf("const LAZY_ENV_KEYS");
   const end = coreSrc.indexOf("function sceneNormalizeGroups");
   assert.ok(start >= 0 && end > start, "EnvironmentIR block present in 10-runtime-scene-core.ts");
   const envSlice = coreSrc.slice(start, end);
@@ -105,7 +105,7 @@ test("1. EnvironmentIR preserves all 14 Moonshot keys across normalize + resolve
   assert.equal(resolved._envHash, h1);
 
   const changed = testCtx.normalizeSceneEnvironment({ ...raw, gi: { enabled: false } }, null);
-  assert.notEqual(changed._envHash, h1, "_envHash updates when Moonshot key changes");
+  assert.notEqual(changed._envHash, h1, "_envHash updates when Lazy key changes");
 });
 
 test("2. Volumetrics binds directional shadow map, stores prevCameraPos, reuses bind groups, and accepts sky LUTs", () => {

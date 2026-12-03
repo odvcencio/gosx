@@ -68,7 +68,7 @@
     "webgpu-crowd.ts",
     "webgpu-cutaway.ts",
     "webgpu-helpers.ts",
-    "webgpu-moonshot-dispatch.ts",
+    "webgpu-lazy-feature-dispatch.ts",
     "webgpu-water.ts",
     "webgpu-passes.ts",
     "webgpu-detail.ts",
@@ -1008,22 +1008,22 @@
     },
     {
       "file": "client/js/bootstrap-src/chunks.json",
-      "source": "webgpu-moonshot-dispatch.ts",
+      "source": "webgpu-lazy-feature-dispatch.ts",
       "count": 2
     },
     {
       "file": "cmd/buildbootstrap/main.go",
-      "source": "webgpu-moonshot-dispatch.ts",
+      "source": "webgpu-lazy-feature-dispatch.ts",
       "count": 2
     },
     {
       "file": "client/runtime/tsconfig.scene3d.json",
-      "source": "webgpu-moonshot-dispatch.ts",
+      "source": "webgpu-lazy-feature-dispatch.ts",
       "count": 1
     },
     {
-      "file": "client/js/w3-moonshot-live-dispatch.test.mjs",
-      "source": "webgpu-moonshot-dispatch.ts",
+      "file": "client/js/w3-lazy-feature-live-dispatch.test.mjs",
+      "source": "webgpu-lazy-feature-dispatch.ts",
       "count": 2
     },
     {
@@ -1283,7 +1283,7 @@
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
         "../runtime/scene3d/webgpu-passes.ts",
-        "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
+        "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
@@ -1316,7 +1316,7 @@
         "../runtime/scene3d/webgpu-cutaway.ts": "governed-renderer",
         "../runtime/scene3d/webgpu-helpers.ts": "governed-renderer",
         "../runtime/scene3d/webgpu-passes.ts": "governed-renderer",
-        "../runtime/scene3d/webgpu-moonshot-dispatch.ts": "governed-renderer",
+        "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": "governed-renderer",
         "../runtime/scene3d/webgpu-points.ts": "governed-renderer",
         "../runtime/scene3d/webgpu-soft-particles.ts": "governed-renderer",
         "../runtime/scene3d/webgpu-shadows.ts": "governed-renderer",
@@ -1342,7 +1342,7 @@
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
         "../runtime/scene3d/webgpu-passes.ts",
-        "../runtime/scene3d/webgpu-moonshot-dispatch.ts",
+        "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
@@ -1413,7 +1413,7 @@
     "../runtime/scene3d/webgpu-helpers.ts": 2075,
     "../runtime/scene3d/webgpu-water.ts": 4301,
     "../runtime/scene3d/webgpu-passes.ts": 4052,
-    "../runtime/scene3d/webgpu-moonshot-dispatch.ts": 155,
+    "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": 155,
     "../runtime/scene3d/webgl-points.ts": 161,
     "../runtime/scene3d/dof-gl.ts": 53,
     "../runtime/scene3d/taa-motion-gl.ts": 301,

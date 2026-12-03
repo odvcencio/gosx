@@ -123,8 +123,8 @@ func readmeTemplate(template string) string {
 		about = "A GoSX documentation site: file-routed ~.gsx~ pages, nested layouts, forms, and auth."
 	} else if template == initTemplateScene3D {
 		title = "My GoSX Scene3D app"
-		about = "A GoSX Scene3D starter with WebGPU/WebGL2 PBR rendering, a live-swappable Selena shader (~app/materials/showcase.sel~), and the Lantern 3D inspector."
-		runHint = "Run ~gosx dev .~ and open http://localhost:3000. Press ~Shift+D~ to open the Lantern 3D inspector, and edit ~app/materials/showcase.sel~ for live shader hot-swap."
+		about = "A GoSX Scene3D starter with WebGPU/WebGL2 PBR rendering, a live-swappable Selena shader (~app/materials/showcase.sel~), and the Inspector 3D inspector."
+		runHint = "Run ~gosx dev .~ and open http://localhost:3000. Press ~Shift+D~ to open the Inspector 3D inspector, and edit ~app/materials/showcase.sel~ for live shader hot-swap."
 	}
 	body := fmt.Sprintf(`# %s
 

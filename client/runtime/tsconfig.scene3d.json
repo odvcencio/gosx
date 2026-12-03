@@ -37,7 +37,7 @@
     "scene3d/webgpu-helpers.ts",
     "scene3d/webgpu-water.ts",
     "scene3d/webgpu-passes.ts",
-    "scene3d/webgpu-moonshot-dispatch.ts",
+    "scene3d/webgpu-lazy-feature-dispatch.ts",
     "scene3d/webgpu.ts",
     "scene3d/pipeline-recovery.ts",
     "scene3d/model-pose-data.ts",

@@ -562,7 +562,7 @@ test("gpu-bvh and gpu-scene extract >0 triangles from GoSX bundles and key cache
   const sceneData = sceneApi.extractSceneForVisBuffer({ bundle });
   assert.ok(sceneData && sceneData.uploadInput && sceneData.uploadInput.indexPool.length >= 3 && sceneData.uploadInput.meshlets.length >= 1, "gpu-scene must extract >0 triangles from GoSX bundle");
 
-  // Owner isolation check across all 9 Moonshot modules
+  // Owner isolation check across all 9 Lazy modules
   const { windowObj: wAll } = loadScene3DModules([
     "pipeline-idb-cache.ts",
     "gpu-bvh-wgpu.ts",

@@ -25,7 +25,7 @@ func blackglassBeachMoments(periodID string) []scene.Node {
 
 func blackglassBeachBeacon(periodID string) []scene.Node {
 	ground := beachgen.TerrainHeight(beaconX, beaconZ, beachgen.Seed)
-	lantern := ground + beaconTower + 0.8
+	inspector := ground + beaconTower + 0.8
 	glow, beamCore, beamHalo := 1.5, 0.0, 0.0
 	if periodID == beachgen.PeriodBlue {
 		glow, beamCore, beamHalo = 9, 0.001, 0.0002
@@ -39,7 +39,7 @@ func blackglassBeachBeacon(periodID string) []scene.Node {
 		return scene.Mesh{ID: id, Geometry: blackglassBeamGeometry(length, radius, 12),
 			Material: scene.StandardMaterial{Color: "#ffe9c4", EmissiveColor: &warm, Emissive: .7, Opacity: scene.Float(opacity),
 				BlendMode: scene.BlendAdditive},
-			Position: scene.Vec3(beaconX, lantern, beaconZ), Spin: scene.Euler{Y: 0.45},
+			Position: scene.Vec3(beaconX, inspector, beaconZ), Spin: scene.Euler{Y: 0.45},
 			DepthWrite: scene.Bool(false), CastShadow: false, ReceiveShadow: false}
 	}
 	y := func(h float64) scene.Vector3 { return scene.Vec3(beaconX, ground+h, beaconZ) }
@@ -50,7 +50,7 @@ func blackglassBeachBeacon(periodID string) []scene.Node {
 			Material: red, Position: y(beaconTower * 0.55), CastShadow: true, ReceiveShadow: true},
 		scene.Mesh{ID: "beacon-gallery", Geometry: scene.CylinderGeometry{RadiusTop: 1.5, RadiusBottom: 1.5, Height: 0.25, Segments: 24},
 			Material: dark, Position: y(beaconTower + 0.1), CastShadow: true, ReceiveShadow: true},
-		scene.Mesh{ID: "beacon-lantern", Geometry: scene.CylinderGeometry{RadiusTop: 0.8, RadiusBottom: 0.8, Height: 1.1, Segments: 16},
+		scene.Mesh{ID: "beacon-inspector", Geometry: scene.CylinderGeometry{RadiusTop: 0.8, RadiusBottom: 0.8, Height: 1.1, Segments: 16},
 			Material: light, Position: y(beaconTower + 0.8)},
 		scene.Mesh{ID: "beacon-roof", Geometry: scene.CylinderGeometry{RadiusTop: 0.05, RadiusBottom: 1.1, Height: 0.9, Segments: 16},
 			Material: red, Position: y(beaconTower + 1.8), CastShadow: true},
@@ -61,7 +61,7 @@ func blackglassBeachBeacon(periodID string) []scene.Node {
 
 // blackglassBeamGeometry builds two opposed open, double-sided cones with their
 // apex at the origin, pointing along +X and -X, so a Y spin sweeps them around
-// the lantern.
+// the inspector.
 func blackglassBeamGeometry(length, radius float64, segments int) scene.BufferGeometry {
 	var positions, normals []float64
 	var indices []int

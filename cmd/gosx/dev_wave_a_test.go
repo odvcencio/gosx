@@ -65,21 +65,21 @@ func TestEnsureCachedDevRuntimeWASMSkipsRecompileOnCacheHit(t *testing.T) {
 	}
 }
 
-func TestDevLanternDisabledEnvAndOptions(t *testing.T) {
-	if devLanternDisabled(DevOptions{}) {
-		t.Fatal("Lantern should be enabled by default")
+func TestDevInspectorDisabledEnvAndOptions(t *testing.T) {
+	if devInspectorDisabled(DevOptions{}) {
+		t.Fatal("Inspector should be enabled by default")
 	}
-	if !devLanternDisabled(DevOptions{DisableLantern: true}) {
-		t.Fatal("DisableLantern option should opt out")
+	if !devInspectorDisabled(DevOptions{DisableInspector: true}) {
+		t.Fatal("DisableInspector option should opt out")
 	}
-	t.Setenv("GOSX_NO_LANTERN", "1")
-	if !devLanternDisabled(DevOptions{}) {
-		t.Fatal("GOSX_NO_LANTERN=1 should opt out")
+	t.Setenv("GOSX_NO_INSPECTOR", "1")
+	if !devInspectorDisabled(DevOptions{}) {
+		t.Fatal("GOSX_NO_INSPECTOR=1 should opt out")
 	}
-	t.Setenv("GOSX_NO_LANTERN", "")
-	t.Setenv("GOSX_DEV_LANTERN", "0")
-	if !devLanternDisabled(DevOptions{}) {
-		t.Fatal("GOSX_DEV_LANTERN=0 should opt out")
+	t.Setenv("GOSX_NO_INSPECTOR", "")
+	t.Setenv("GOSX_DEV_INSPECTOR", "0")
+	if !devInspectorDisabled(DevOptions{}) {
+		t.Fatal("GOSX_DEV_INSPECTOR=0 should opt out")
 	}
 }
 

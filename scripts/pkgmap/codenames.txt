@@ -1,0 +1,3 @@
+# Owner decision, 3 December 2026: internal project names stay out of public surfaces.
+moonshot
+lantern
