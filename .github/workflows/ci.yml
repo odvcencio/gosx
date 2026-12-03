@@ -81,6 +81,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # pkgmap compares layer exceptions with origin/main's merge base.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -94,7 +97,7 @@ jobs:
         run: |
           set -eu
           attempt=1
-          until go install m31labs.dev/danmuji/cmd/danmuji@v0.6.0; do
+          until go install github.com/odvcencio/danmuji/cmd/danmuji@v0.3.2; do
             echo "danmuji install attempt ${attempt}/3 failed" >&2
             if [ "$attempt" -ge 3 ]; then
               exit 1

@@ -50,14 +50,14 @@ fmt-check:
 verify-fmt: fmt-check
 
 verify-danmuji:
-	@command -v $(DANMUJI) >/dev/null 2>&1 || { echo "danmuji not found; install with: go install m31labs.dev/danmuji/cmd/danmuji@v0.6.0"; exit 1; }
+	@command -v $(DANMUJI) >/dev/null 2>&1 || { echo "danmuji not found; install with: go install github.com/odvcencio/danmuji/cmd/danmuji@v0.3.2"; exit 1; }
 	@before="$$(mktemp)"; after="$$(mktemp)"; \
 	trap 'rm -f "$$before" "$$after"' EXIT; \
 	for f in $(DMJGOFILES); do \
 		if [ -f "$$f" ]; then sha256sum "$$f"; else echo "MISSING  $$f"; fi; \
 	done | sort > "$$before"; \
 	echo "$(DANMUJI) build ."; \
-	$(DANMUJI) build .; \
+	$(DANMUJI) build . || exit $$?; \
 	echo "$(PERL) -0pi -e 's{//line \\Q$(CURDIR)/\\E}{//line }g' $(DMJGOFILES)"; \
 	$(PERL) -0pi -e 's{//line \Q$(CURDIR)/\E}{//line }g' $(DMJGOFILES); \
 	echo "$(GOFMT) -w $(DMJGOFILES)"; \
