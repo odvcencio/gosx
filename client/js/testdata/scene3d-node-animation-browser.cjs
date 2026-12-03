@@ -31,12 +31,16 @@ const manifest = JSON.stringify({ engines: [{ id: 'gosx-engine-trs-browser', com
 const html = '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
   '<div id="scene-trs-browser" width="320" height="180"></div>' +
   '<script type="application/json" id="gosx-manifest">' + manifest + '</script>' +
-  '<script src="/bootstrap.js"></script></body></html>';
+  '<script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>';
 
 const server = http.createServer((req, res) => {
   if (req.url === '/models/trs.glb') {
     res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': glb.length });
     res.end(glb);
+  } else if (req.url === '/host-compat.js') {
+    const js = fs.readFileSync(path.join(REPO, 'client', 'runtime', 'host', 'host-compat.js'));
+    res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
+    res.end(js);
   } else if (req.url === '/bootstrap.js' || req.url === '/client/js/bootstrap.js') {
     const js = fs.readFileSync(path.join(REPO, 'client', 'js', 'bootstrap.js'));
     res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });

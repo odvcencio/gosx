@@ -1591,7 +1591,7 @@ function htmlFor(c) {
     'canvas{display:block;}</style></head><body>' +
     '<div id="' + MOUNT + '" width="' + W + '" height="' + H + '"></div>' +
     '<script type="application/json" id="gosx-manifest">' + manifest + '</script>' +
-    '<script src="/bootstrap.js"></script></body></html>';
+    '<script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>';
 }
 
 let server = http.createServer((req, res) => {
@@ -1625,6 +1625,10 @@ let server = http.createServer((req, res) => {
   } else if (req.url === '/models/quad-spec-ior242.glb') {
     res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': glbSpecIor242.length });
     res.end(glbSpecIor242);
+  } else if (req.url === '/host-compat.js') {
+    const js = fs.readFileSync(path.join(REPO, 'client', 'runtime', 'host', 'host-compat.js'));
+    res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
+    res.end(js);
   } else if (req.url === '/bootstrap.js' || req.url === '/client/js/bootstrap.js') {
     const js = fs.readFileSync(BOOTSTRAP);
     res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
