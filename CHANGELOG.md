@@ -28,6 +28,10 @@ These packages are tested in-repo, but nothing in the default runtime calls them
 
 - `physics.HingeConstraint` now limits its motor by `MaxMotorTorque × dt` per step. Before, it clamped the accumulated impulse to `MaxMotorTorque` itself, so a motor's strength depended on the step rate. Hinge motors with a torque limit now move differently; `physics/testdata/parity/constraint_chain.json` was regenerated for this.
 
+### Game kit
+
+- `actions.AttachTouch`: a held on-screen button survives its element being replaced. The hold belongs to the control's name (`data-gosx-hold`) and the finger: when a page rewrites the panel the button sits in, the hold goes on at the new element of the same name, with one press and one release and the whole held time, and it is cancelled only if no such element is in the document at the end of that frame. Before, the lost pointer capture cancelled the hold. A stick still cancels. See "A hold through a re-render" in the game kit guide.
+
 ## v0.61.0
 
 ### Scene3D, WebGPU, WebGL2 & Engine Runtime
