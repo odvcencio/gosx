@@ -2208,6 +2208,7 @@ test("bootstrap keeps authored zero-opacity model meshes in mesh bundle", async 
     count: 3,
   };
   const env = createContext({
+    scene3DLazyChunks: true,
     fetchRoutes: {
       "/models/triangle.gosx3d.json": {
         text: JSON.stringify({
@@ -2633,6 +2634,7 @@ test("Scene3D disposal fences a deferred SetModels hydration before late commit 
   mount.addEventListener("gosx:scene3d:model-status", (event) => assetStatuses.push(event.detail));
   mount.addEventListener("gosx:scene3d:model-hydration-status", (event) => hydrationStatuses.push(event.detail));
   const env = createContext({
+    scene3DLazyChunks: true,
     elements: [mount],
     fetchRoutes: {
       "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },

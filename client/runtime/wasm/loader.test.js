@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const compatibilitySource = fs.readFileSync(path.join(__dirname, "../host/compatibility.ts"), "utf8");
+const { hostFragmentScope } = require("../../js/host-test-source.js");
 const generatedSource = fs.readFileSync(path.join(__dirname, "../generated/runtime-abi.ts"), "utf8");
 const abiSource = fs.readFileSync(path.join(__dirname, "abi.ts"), "utf8");
 const loaderSource = fs.readFileSync(path.join(__dirname, "loader.ts"), "utf8");
@@ -66,7 +66,7 @@ function makeEnvironment(options) {
     setTimeout: setTimeout,
   };
   vm.createContext(context);
-  vm.runInContext(compatibilitySource, context);
+  vm.runInContext(hostFragmentScope, context);
   vm.runInContext(generatedSource, context);
   vm.runInContext(abiSource, context);
   vm.runInContext(loaderSource, context);

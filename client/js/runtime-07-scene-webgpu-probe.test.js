@@ -57,7 +57,7 @@ test("Scene3D instanced meshes are WebGPU-native", () => {
   assert.match(webgpu, /var WGSL_SHADOW_INSTANCED_VERTEX = \[/);
   assert.match(webgpu, /stepMode: "instance"[\s\S]*shaderLocation: 4[\s\S]*shaderLocation: 7/);
   assert.match(webgpu, /shaderLocation: 8/);
-  assert.match(webgpu, /function wgpuCreatePBRInstancedPipeline/);
+  assert.match(webgpu, /function getPBRInstancedPipeline\([^)]*\)\s*\{\s*return getInstancedPBRShared\([^)]*, false\)/);
   assert.match(webgpu, /function drawInstancedMeshes\(drawState\s*, device\s*, pass\s*, meshList\s*, materials/);
   assert.match(webgpu, /pass\.draw\(geom\.vertexCount,\s*instanceCount\)/);
   assert.match(webgpu, /function getShadowInstancedPipeline/);
@@ -72,12 +72,12 @@ test("Scene3D WebGPU PBR meshes cull opaque backfaces while keeping doubleSided 
   assert.match(webgpu, /function wgpuPBRCullMode/);
   assert.match(webgpu, /blendMode === "opaque" && !ds \? "back" : "none"/);
   assert.match(webgpu, /function wgpuCreatePBRPipeline/);
-  assert.match(webgpu, /label: "gosx-pbr-" \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: cullMode, frontFace: signedSampleCount < 0 \? "cw" : "ccw" \}/);
+  assert.match(webgpu, /label: "gosx-pbr-" \+ \(instance \? instance \+ "-" : ""\) \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: cullMode, frontFace: signedSampleCount < 0 \? "cw" : "ccw" \}/);
   assert.match(webgpu, /multisample: \{ count: Math\.max\(1, Math\.floor\(Math\.abs\(signedSampleCount\) \|\| 1\)\) \}/);
-  assert.match(webgpu, /function wgpuCreatePBRInstancedPipeline/);
-  assert.match(webgpu, /label: "gosx-pbr-instanced-" \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: cullMode \}/);
+  assert.match(webgpu, /function getPBRInstancedPipeline\([^)]*\)\s*\{\s*return getInstancedPBRShared\([^)]*, false\)/);
+  assert.match(webgpu, /target\.instance = isCull \? "instanced-cull" : "instanced";/);
   assert.match(webgpu, /bindPBRPipeline\(reflectedDirect, mat(?:, obj)?\)/);
-  assert.match(webgpu, /wgpuCreatePBRPipeline\([^\n]+reflected \? -pipeState\.activeSampleCount : pipeState\.activeSampleCount\)/);
+  assert.match(webgpu, /wgpuCreatePBRPipeline\([^\n]+reflected \? -samples : samples\)/);
   assert.match(webgpu, /ds \? getPBRPipeline\(drawState\.pipeState, device, blendMode, objectDepthWrite, reflected \? "cw" : "ccw", variant, uv1, true\)/);
 });
 

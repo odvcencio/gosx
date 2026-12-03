@@ -81,9 +81,10 @@ type LODScheduler struct {
 	// means 0.25.
 	FadeSeconds float64
 
-	due   []*Instance
-	order []int
-	seen  uint64
+	due    []*Instance
+	order  []int
+	pixels []float64
+	seen   uint64
 }
 
 type lodState struct {
@@ -113,7 +114,11 @@ func newLODState(layers int) lodState {
 
 // LOD reports an instance's current level index and its projected height in
 // pixels from the last scheduler update (level 0 and 0 when unscheduled).
-func (in *Instance) LOD() (level int, pixels float64) { return in.lod.level, in.lod.pixels }
+func (in *Instance) LOD() (level int, pixels float64) {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	return in.lod.level, in.lod.pixels
+}
 
 // advanceLOD moves the IK and layer fades toward the level's targets.
 func (in *Instance) advanceLOD(dt float64) {
@@ -177,21 +182,28 @@ func (s *LODScheduler) Update(dt float64, cam LODCamera, chars []LODTarget) []*I
 		fade = 0.25
 	}
 	s.order = s.order[:0]
+	s.pixels = s.pixels[:0]
 	for i, c := range chars {
 		if c.Inst == nil {
+			s.pixels = append(s.pixels, 0)
 			continue
 		}
-		c.Inst.lod.pixels = projectedPixels(cam, c.Position, c.Height)
+		px := projectedPixels(cam, c.Position, c.Height)
+		c.Inst.mu.Lock()
+		c.Inst.lod.pixels = px
+		c.Inst.mu.Unlock()
+		s.pixels = append(s.pixels, px)
 		s.order = append(s.order, i)
 	}
 	// Largest first, so the full-detail budget goes to the biggest
 	// characters on screen.
 	sort.SliceStable(s.order, func(a, b int) bool {
-		return chars[s.order[a]].Inst.lod.pixels > chars[s.order[b]].Inst.lod.pixels
+		return s.pixels[s.order[a]] > s.pixels[s.order[b]]
 	})
 	full := 0
 	for _, i := range s.order {
 		in := chars[i].Inst
+		in.mu.Lock()
 		st := &in.lod
 		st.fade = fade
 		want := levelFor(levels, st.pixels)
@@ -237,6 +249,7 @@ func (s *LODScheduler) Update(dt float64, cam LODCamera, chars []LODTarget) []*I
 		} else {
 			st.period = 0
 		}
+		in.mu.Unlock()
 	}
 	s.due = s.due[:0]
 	for _, c := range chars {
@@ -244,9 +257,11 @@ func (s *LODScheduler) Update(dt float64, cam LODCamera, chars []LODTarget) []*I
 		if in == nil {
 			continue
 		}
+		in.mu.Lock()
 		st := &in.lod
 		st.hold = false
 		if st.period <= 0 {
+			in.mu.Unlock()
 			s.due = append(s.due, in)
 			continue
 		}
@@ -255,10 +270,12 @@ func (s *LODScheduler) Update(dt float64, cam LODCamera, chars []LODTarget) []*I
 		st.accum += dt / st.period
 		if st.accum >= 1 {
 			st.accum -= math.Floor(st.accum)
+			in.mu.Unlock()
 			s.due = append(s.due, in)
 			continue
 		}
 		st.hold = true
+		in.mu.Unlock()
 	}
 	return s.due
 }

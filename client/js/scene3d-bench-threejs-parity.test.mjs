@@ -369,7 +369,7 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
 });
 
 test("pin source-level Metal >= 10k crowd limits and fixed guards across renderer files", () => {
-  const webgpuBundleSrc = readSceneRendererBackendSrc("webgpu");
+  const webgpuBundleSrc = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
   const crowdIdx = webgpuBundleSrc.indexOf("function createSceneWebGPUCrowd");
   assert.ok(crowdIdx !== -1, "createSceneWebGPUCrowd present in canonical WebGPU renderer source");
   const crowdTS = webgpuBundleSrc.slice(crowdIdx);

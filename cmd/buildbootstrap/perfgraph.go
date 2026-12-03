@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/buildmanifest"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/assetmeasure"
 )
 
@@ -46,7 +45,7 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 		}
 		return body, nil
 	}
-	add := func(name, file, url string) error {
+	add := func(name, file, url string, requires []string) error {
 		raw, err := read(file)
 		if err != nil {
 			return perfGraphError("asset-unavailable")
@@ -61,6 +60,9 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 			}
 		}
 		hash := sha256.Sum256(raw)
+		if url == "" {
+			url = "/gosx/assets/runtime/" + strings.TrimSuffix(name, ".js") + "." + hex.EncodeToString(hash[:]) + ".js"
+		}
 		condition := "always"
 		deps := []string{}
 		switch name {
@@ -71,30 +73,25 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 		case "hls.min.js":
 			condition = "hls-required"
 		}
+		for _, dependency := range requires {
+			deps = append(deps, "framework/runtime/"+filepath.Base(dependency))
+		}
 		graph.Assets = append(graph.Assets, buildmanifest.PerfAssetUse{ID: "framework/runtime/" + name, SHA256: hex.EncodeToString(hash[:]), URL: url,
 			Owner: "framework", Kind: "js", Phase: "dormant", Condition: condition, Dependencies: deps})
 		return nil
 	}
 	for _, output := range outputs {
-		if err := add(output.name, filepath.Base(dir)+"/"+output.name, "/gosx/"+output.name); err != nil {
+		if err := add(output.name, filepath.Base(dir)+"/"+output.name, "/gosx/"+output.name, output.requires); err != nil {
 			return nil, err
 		}
 	}
 	for _, output := range inlineAssets {
-		if filepath.Base(output.name) != "navigation-runtime.min.js" {
-			return nil, perfGraphError("invalid-input")
+		name := filepath.Base(output.name)
+		if name == "navigation-runtime.min.js" {
+			name = "navigation.js"
 		}
 		file := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Base(dir), output.name)))
-		raw, err := read(file)
-		if err != nil {
-			return nil, perfGraphError("asset-unavailable")
-		}
-		hash := sha256.Sum256(raw)
-		url := "/gosx/assets/runtime/navigation." + hex.EncodeToString(hash[:]) + ".js"
-		if expected, ok := runtimehost.NavigationRuntimeAssetHash(url); !ok || expected != hex.EncodeToString(hash[:]) {
-			return nil, perfGraphError("invalid-input")
-		}
-		if err := add("navigation.js", file, url); err != nil {
+		if err := add(name, file, "", output.requires); err != nil {
 			return nil, err
 		}
 	}

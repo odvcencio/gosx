@@ -9,6 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.j
 // factory lives in ./runtime-test-harness.js.
 
 const test = require("node:test");
+const { sceneControlFormsProbe } = require("./scene3d-test-source.js");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -16,7 +17,6 @@ const vm = require("node:vm");
 
 const {
   bootstrapSource,
-  scene3DWebGPUBackendSource,
   FakeElement,
   buildSkinnedGLBBytes,
   createContext,
@@ -376,6 +376,7 @@ test("P4-M3 motion mixer: grow-and-retick passes dt=0 to avoid double clock adva
 });
 
 test("Scene3D WebGPU water retires replaced systems after submitted work drains", () => {
+  const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   assert.match(
     scene3DWebGPUBackendSource,
     /function retireWaterSystem\(system, waterState\s*, timingState\s*, device\s*\) \{/,
@@ -399,7 +400,6 @@ test("Scene3D WebGPU water retires replaced systems after submitted work drains"
 });
 
 test("Scene3D managed fluid controls clamp rounded pool radius like upstream", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
   const document = {
     documentElement: { setAttribute() {} },
     querySelector() { return null; },
@@ -418,9 +418,9 @@ test("Scene3D managed fluid controls clamp rounded pool radius like upstream", (
     window: { document },
   });
   vm.runInContext(
-    controlsSource + "\nwindow.__managedFluidObjectTest = { read: sceneManagedFluidObjectReadControls, effective: sceneManagedFluidObjectEffectivePoolControls, reflect: sceneManagedFluidObjectReflectForm, maxCornerRadius: sceneManagedFluidObjectMaxCornerRadius };",
+    sceneControlFormsProbe("window.__managedFluidObjectTest = { read: sceneManagedFluidObjectReadControls, effective: sceneManagedFluidObjectEffectivePoolControls, reflect: sceneManagedFluidObjectReflectForm, maxCornerRadius: sceneManagedFluidObjectMaxCornerRadius };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
 
   const api = context.window.__managedFluidObjectTest;
@@ -472,7 +472,6 @@ test("Scene3D managed fluid controls clamp rounded pool radius like upstream", (
 
 
 test("Scene3D managed fluid controls sync previous position on pool resize like upstream", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
   const document = {
     documentElement: { setAttribute() {} },
     getElementById() { return null; },
@@ -496,9 +495,9 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
     window: { document },
   });
   vm.runInContext(
-    controlsSource + "\nwindow.__managedFluidPoolResizeTest = { apply: sceneManagedFluidObjectApply };",
+    sceneControlFormsProbe("window.__managedFluidPoolResizeTest = { apply: sceneManagedFluidObjectApply };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
 
   const profile = {
@@ -588,12 +587,12 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
 
 
 test("Scene3D managed fluid dragging threads the pre-drag position into the water displacement payload", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
 
   // Source-shape guard: the drag handler must hand its pre-drag snapshot to the
   // next objectStep() via the pendingPrevious mechanism. The old code wrote it
   // to objectState.previousPosition — a dead field nothing reads — so 0% of a
   // drag's delta ever reached the displacement kernel (no splash on drag).
+  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "scene3d-control-forms.ts"), "utf8");
   const dragBodyStart = controlsSource.indexOf("function sceneManagedFluidObjectDragObject");
   assert.ok(dragBodyStart > 0, "drag handler must exist");
   const dragBody = controlsSource.slice(dragBodyStart, controlsSource.indexOf("\n  function ", dragBodyStart + 1));
@@ -626,9 +625,9 @@ test("Scene3D managed fluid dragging threads the pre-drag position into the wate
     window: { document },
   });
   vm.runInContext(
-    controlsSource + "\nwindow.__managedFluidDragTest = { apply: sceneManagedFluidObjectApply, objectState: sceneManagedFluidObjectObjectState };",
+    sceneControlFormsProbe("window.__managedFluidDragTest = { apply: sceneManagedFluidObjectApply, objectState: sceneManagedFluidObjectObjectState };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
 
   const duck = {
@@ -718,7 +717,6 @@ test("Scene3D managed fluid dragging threads the pre-drag position into the wate
 
 
 test("Scene3D managed fluid controls queue every drop event in a fast pointer burst (water-parity/p6 Fix 1)", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
 
   // Source-shape guard: the queue must be a bounded ARRAY push (mirroring
   // the existing objectDisplacementEvents 12-entry pattern at
@@ -726,6 +724,7 @@ test("Scene3D managed fluid controls queue every drop event in a fast pointer bu
   // single-slot scalar overwrite -- a fast pointer stroke fires one
   // pointermove DOM event per intermediate position, and a scalar slot
   // would silently discard all but the last one.
+  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "scene3d-control-forms.ts"), "utf8");
   assert.match(controlsSource, /controlState\.dropEvents\.push\(/);
   assert.match(controlsSource, /controlState\.dropEvents = controlState\.dropEvents\.slice\(controlState\.dropEvents\.length - 16\)/);
   assert.match(controlsSource, /next\.dropEvents = dropEvents\.map\(sceneManagedFluidObjectClone\)/);
@@ -752,9 +751,9 @@ test("Scene3D managed fluid controls queue every drop event in a fast pointer bu
     window: { document },
   });
   vm.runInContext(
-    controlsSource + "\nwindow.__managedFluidDropBurstTest = { queueDrop: sceneManagedFluidObjectQueueDrop };",
+    sceneControlFormsProbe("window.__managedFluidDropBurstTest = { queueDrop: sceneManagedFluidObjectQueueDrop };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
 
   const canvas = {
@@ -816,7 +815,6 @@ test("Scene3D managed fluid controls queue every drop event in a fast pointer bu
 
 
 test("Scene3D managed fluid controls queue outgoing object displacement when selection becomes None", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
   const document = {
     documentElement: { setAttribute() {} },
     getElementById() { return null; },
@@ -839,9 +837,9 @@ test("Scene3D managed fluid controls queue outgoing object displacement when sel
     window: { document },
   });
   vm.runInContext(
-    controlsSource + "\nwindow.__managedFluidObjectExitTest = { apply: sceneManagedFluidObjectApply };",
+    sceneControlFormsProbe("window.__managedFluidObjectExitTest = { apply: sceneManagedFluidObjectApply };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
 
   const profile = {
@@ -926,7 +924,6 @@ test("Scene3D managed fluid controls queue outgoing object displacement when sel
 
 
 test("Scene3D managed fluid object hit policy matches upstream water objects", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
   const document = {
     documentElement: { setAttribute() {} },
     querySelector() { return null; },
@@ -968,9 +965,9 @@ test("Scene3D managed fluid object hit policy matches upstream water objects", (
     window: { document },
   });
   vm.runInContext(
-    controlsSource + "\nwindow.__managedFluidHitTest = { active: sceneManagedFluidObjectActiveObjectHit, mode: sceneManagedFluidObjectHitTestMode };",
+    sceneControlFormsProbe("window.__managedFluidHitTest = { active: sceneManagedFluidObjectActiveObjectHit, mode: sceneManagedFluidObjectHitTestMode };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
   const api = context.window.__managedFluidHitTest;
   const profile = {
@@ -1048,7 +1045,6 @@ test("Scene3D managed fluid object hit policy matches upstream water objects", (
 
 
 test("Scene3D managed fluid interactions stop camera inertia before consuming water events", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
   const document = {
     documentElement: { setAttribute() {} },
     querySelector() { return null; },
@@ -1073,9 +1069,9 @@ test("Scene3D managed fluid interactions stop camera inertia before consuming wa
     window: { document },
   });
   vm.runInContext(
-    controlsSource + "\nwindow.__managedFluidStartTest = { start: sceneManagedFluidObjectStartInteraction };",
+    sceneControlFormsProbe("window.__managedFluidStartTest = { start: sceneManagedFluidObjectStartInteraction };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
   const api = context.window.__managedFluidStartTest;
   const profile = { interaction: { profile: "water-object-drop-orbit", pointerDrops: true }, objects: {} };
@@ -1116,7 +1112,6 @@ test("Scene3D managed fluid interactions stop camera inertia before consuming wa
 });
 
 function loadWaterTapAPI(overrides) {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
   const document = { documentElement: { setAttribute() {} }, querySelector() { return null; } };
   const context = vm.createContext(Object.assign({
     Date,
@@ -1136,9 +1131,9 @@ function loadWaterTapAPI(overrides) {
     window: { document },
   }, overrides || {}));
   vm.runInContext(
-    controlsSource + "\nwindow.__waterTapTest = { dropCenter: sceneManagedPoolTapDropCenter, bind: sceneManagedPoolTapBind };",
+    sceneControlFormsProbe("window.__waterTapTest = { dropCenter: sceneManagedPoolTapDropCenter, bind: sceneManagedPoolTapBind };"),
     context,
-    { filename: "19b-scene-control-forms.ts" },
+    { filename: "scene3d-control-forms.ts" },
   );
   return context.window.__waterTapTest;
 }
@@ -1236,7 +1231,6 @@ test("water-tap: a pointer hit outside the pool dispatches nothing and leaves th
 });
 
 test("Scene3D managed fluid L key light direction points toward camera like upstream", () => {
-  const controlsSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19b-scene-control-forms.ts"), "utf8");
   const document = { documentElement: { setAttribute() {} }, querySelector() { return null; } };
   const context = vm.createContext({
     Date,
@@ -1271,7 +1265,7 @@ test("Scene3D managed fluid L key light direction points toward camera like upst
     },
     window: { document },
   });
-  vm.runInContext(controlsSource + "\nwindow.__managedFluidLightTest = { light: sceneManagedFluidObjectCameraLightDirection, key: sceneManagedFluidObjectCameraLightKey, changed: sceneManagedFluidObjectLightCameraChanged, dragNormal: sceneManagedFluidObjectCameraDragNormal, zoom: sceneManagedFluidObjectZoomCameraByScale, wheel: sceneManagedFluidObjectZoomCameraByWheel };", context, { filename: "19b-scene-control-forms.ts" });
+  vm.runInContext(sceneControlFormsProbe("window.__managedFluidLightTest = { light: sceneManagedFluidObjectCameraLightDirection, key: sceneManagedFluidObjectCameraLightKey, changed: sceneManagedFluidObjectLightCameraChanged, dragNormal: sceneManagedFluidObjectCameraDragNormal, zoom: sceneManagedFluidObjectZoomCameraByScale, wheel: sceneManagedFluidObjectZoomCameraByWheel };"), context, { filename: "scene3d-control-forms.ts" });
   const api = context.window.__managedFluidLightTest;
   const pitched = api.light({ rotationX: Math.PI / 6, rotationY: 0, rotationZ: 0 });
   assert.ok(Math.abs(pitched.x - 0) < 0.000001, "pitched x=" + pitched.x);
@@ -1299,10 +1293,9 @@ test("Scene3D managed fluid L key light direction points toward camera like upst
   assert.ok(Math.abs(normal.x - 1) < 0.000001, "drag normal x=" + normal.x);
   assert.ok(Math.abs(normal.y - 0) < 0.000001, "drag normal y=" + normal.y);
   assert.ok(Math.abs(normal.z - 0) < 0.000001, "drag normal z=" + normal.z);
-  const fallbackNormal = vm.runInContext(
-    "(function(){ const saved = sceneRotatePoint; sceneRotatePoint = null; try { return window.__managedFluidLightTest.dragNormal({ x: 0, y: 0, z: 4, rotationX: 0, rotationY: 0, rotationZ: 0 }, { x: 0, y: 0, z: 0 }); } finally { sceneRotatePoint = saved; } })()",
-    context,
-  );
+  const fallbackContext = vm.createContext({ sceneNumber: context.sceneNumber, window: {} });
+  vm.runInContext(sceneControlFormsProbe("globalThis.dragNormal = sceneManagedFluidObjectCameraDragNormal;"), fallbackContext);
+  const fallbackNormal = fallbackContext.dragNormal({ x: 0, y: 0, z: 4 }, { x: 0, y: 0, z: 0 });
   assert.ok(Math.abs(fallbackNormal.z + 1) < 0.000001, "fallback drag normal z=" + fallbackNormal.z);
   let nextCamera = null;
   const zoomed = api.zoom({ camera: { x: 0, y: -0.5, z: 4, rotationX: 0, rotationY: 0, rotationZ: 0, fov: 45 } }, {

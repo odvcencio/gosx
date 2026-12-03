@@ -45,10 +45,10 @@
 
   var MAGIC0 = 0x47, MAGIC1 = 0x53, MAGIC2 = 0x58, MAGIC3 = 0x49; // "GSXI"
   var HEADER_BYTES = 24;
-  var STRIDE_BY_KIND = { 0: 16, 1: 20, 2: 18 };
+  var STRIDE_BY_KIND: Record<string, any> = { 0: 16, 1: 20, 2: 18 };
   var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
 
-  function align4(n) {
+  function align4(n: any) {
     var rem = n % 4;
     return rem === 0 ? n : n + (4 - rem);
   }
@@ -57,13 +57,13 @@
   // DataView.getBigUint64, so this codec runs unchanged on an engine without
   // BigInt-typed DataView accessors. A per-frame revision counter never
   // approaches Number.MAX_SAFE_INTEGER (2^53), so the combination is exact.
-  function readUint64LE(dv, offset) {
+  function readUint64LE(dv: any, offset: number) {
     var lo = dv.getUint32(offset, true);
     var hi = dv.getUint32(offset + 4, true);
     return hi * 4294967296 + lo;
   }
 
-  function decodeID(view, start, end) {
+  function decodeID(view: any, start: any, end: any) {
     if (utf8Decoder) {
       return utf8Decoder.decode(view.subarray(start, end));
     }
@@ -79,7 +79,7 @@
   // malformed or truncated frame (a dropped WebSocket chunk, a caller bug)
   // reaches applyInstanceStreamFrame's named-failure path instead of
   // crashing the render loop.
-  function decodeInstanceStreamFrame(bytes) {
+  function decodeInstanceStreamFrame(bytes: any) {
     if (!bytes) return null;
     var view;
     if (bytes instanceof Uint8Array) {
@@ -126,7 +126,7 @@
 
   // --- apply (called through mount.ts's handle.applyInstanceStream) ---
 
-  function reportFailure(mount, reason, batchId) {
+  function reportFailure(mount: any, reason: string, batchId: any) {
     console.error("[gosx] scene3d instance-stream: " + reason + (batchId ? " (batch " + batchId + ")" : ""));
     if (mount && typeof mount.dispatchEvent === "function") {
       var detail = { reason: reason, batchId: batchId || "" };
@@ -140,7 +140,7 @@
 
   // targetCollection names which sceneState collection a wire Kind updates.
   // Skinned poses retain their single owner on the GSP2 channel.
-  function targetCollection(sceneState, kind) {
+  function targetCollection(sceneState: any, kind: any) {
     return kind === 0 || kind === 1 ? sceneState.instancedMeshes || [] : null;
   }
 
@@ -159,7 +159,7 @@
   // now lives on sceneState itself, so it is scoped to the one mount that
   // owns it, exactly like every other piece of per-mount state this
   // function reads and writes.
-  function applyInstanceStreamFrame(sceneState, bytes, scheduleRender, mount) {
+  function applyInstanceStreamFrame(sceneState: any, bytes: any, scheduleRender: any, mount: any) {
     var frame = decodeInstanceStreamFrame(bytes);
     if (!frame) return reportFailure(mount, "malformed or unrecognized instance-stream frame", "");
     var collection = targetCollection(sceneState, frame.kind);
@@ -194,7 +194,7 @@
     return { applied: true, revision: frame.revision };
   }
 
-  function applyTransformColors(entry, frame, revisions, scheduleRender, mount) {
+  function applyTransformColors(entry: any, frame: any, revisions: any, scheduleRender: any, mount: any) {
     // Validate the complete payload before touching retained storage. The
     // producer owns frame.data and may overwrite it as soon as apply returns.
     for (var i = 0; i < frame.data.length; i++) {
@@ -231,18 +231,18 @@
 
   // --- dispatch convenience (mirrors command-runtime.ts's record/key/ready) ---
 
-  function key(target, options) {
+  function key(target: any, options: any) {
     if (options && typeof options.engineID === "string" && options.engineID.trim()) return options.engineID.trim();
     if (typeof target === "string" && target.trim()) return target.trim();
     if (target && typeof target.id === "string" && target.id.trim()) return target.id.trim();
     return "";
   }
 
-  function ready(handle) {
+  function ready(handle: any) {
     return Boolean(handle && handle.__gosxScene3DCommandReady === true && typeof handle.applyInstanceStream === "function");
   }
 
-  function record(target, options) {
+  function record(target: any, options: any) {
     if (ready(target)) return target;
     if (target && ready(target.__gosxScene3DHandle)) return target.__gosxScene3DHandle;
     var id = key(target, options || {});
@@ -258,11 +258,11 @@
   // mount is ready, so a hot per-frame caller that keeps its own ready-handle
   // reference (resolve once, reuse across frames) can also call
   // applyInstanceStream directly and skip this helper's polling entirely.
-  function dispatchInstanceStream(target, bytes, options) {
+  function dispatchInstanceStream(target: any, bytes: any, options: any) {
     var opts = options || {};
     var id = key(target, opts);
     var deadline = Date.now() + Math.max(0, Math.floor(Number(opts.timeoutMS) || 10000));
-    function poll(resolve, reject) {
+    function poll(resolve: any, reject: any) {
       var handle = record(target, opts);
       if (handle) return resolve(handle.applyInstanceStream(bytes));
       if (!id) return reject(new Error("Scene3D instance-stream target is not ready and has no stable id"));

@@ -1,5 +1,6 @@
 // Contract tests for the core keyed HTML stream reconciler.
 import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const moduleSrc = fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8") + "\n" + fs.readFileSync(
+const moduleSrc = hostFragmentScope + "\n" + fs.readFileSync(
   path.join(__dirname, "bootstrap-src", "26-runtime-blocks.ts"),
   "utf8"
 );

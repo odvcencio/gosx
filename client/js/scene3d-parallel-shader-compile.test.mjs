@@ -985,3 +985,33 @@ test("GLSL ES 3.00 normalization keeps version first and matches integer precisi
   assert.match(normalize("#version 300 es"), /^#version 300 es\nprecision highp int;/);
   assert.match(normalize("precision mediump float;\nvoid main() {}"), /precision highp float;\nprecision highp int;/);
 });
+
+for (const compiled of [false, true]) {
+  test(`${compiled ? "release bundle" : "fresh source"} streamed PBR keeps the position attribute enabled`, () => {
+    const h = parallelRendererHarness(false, compiled);
+    const bundle = synchronousPBRBundle("custom", vm.runInContext("Float32Array", h.env.context));
+    bundle.materials = [{ kind: "standard", color: "#ffffff", unlit: true }];
+    const mesh = bundle.meshObjects[0];
+    mesh.directVertices = false;
+    mesh.retainedGeometry = false;
+    delete mesh.vertices;
+    const enabled = new Set();
+    const enable = h.gl.enableVertexAttribArray.bind(h.gl);
+    const disable = h.gl.disableVertexAttribArray.bind(h.gl);
+    // WebIDL converts an absent attribute location to GLuint(0).
+    h.gl.enableVertexAttribArray = loc => { enabled.add(Number(loc) >>> 0); enable(loc); };
+    h.gl.disableVertexAttribArray = loc => { enabled.delete(Number(loc) >>> 0); disable(loc); };
+    let draws = 0;
+    const draw = h.gl.drawArrays.bind(h.gl);
+    h.gl.drawArrays = (mode, first, count) => {
+      if (mode === h.gl.TRIANGLES && count === 3) {
+        draws++;
+        assert.equal(enabled.has(0), true, "the position stream must reach the draw; missing skin attributes must not disable it");
+      }
+      draw(mode, first, count);
+    };
+    h.renderer.render(bundle, { width: 320, height: 180 });
+    assert.ok(draws > 0, "the streamed mesh must draw");
+    h.renderer.dispose();
+  });
+}

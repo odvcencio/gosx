@@ -18,6 +18,8 @@
   }
 
   registerFeature("hubs", function(api) {
+    const gosxHost = window.__gosx.host;
+    const gosxHostCompatibility = gosxHost.compatibility;
     const setSharedSignalJSON = api.setSharedSignalJSON;
     const gosxNotifySharedSignal = api.gosxNotifySharedSignal;
     const gosxSubscribeSharedSignal = api.gosxSubscribeSharedSignal;

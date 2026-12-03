@@ -18,6 +18,7 @@ func main() {
 		Base, Head, Body string
 		Runtime          server.PageRuntimeSummary
 		Navigation       bool
+		FeaturePaths     map[string]string
 	}
 	if err := json.NewDecoder(os.Stdin).Decode(&inputs); err != nil {
 		panic(err)
@@ -29,7 +30,7 @@ func main() {
 			state := server.NewPageStateForRequest(r)
 			state.AddHead(gosx.RawHTML(input.Head))
 			doc := server.DocumentContext{Request: r, Pattern: "GET /", Path: input.Base + "/", Status: 200, Title: "Loader fixture",
-				Bootstrap: input.Runtime.Bootstrap, RuntimeActive: input.Runtime.Manifest, Runtime: input.Runtime, Navigation: input.Navigation,
+				Bootstrap: input.Runtime.Bootstrap, RuntimeActive: input.Runtime.Manifest, Runtime: input.Runtime, Navigation: input.Navigation, FeaturePaths: input.FeaturePaths,
 				Head: state.Head(), Body: gosx.RawHTML(input.Body)}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(basepath.HTML(input.Base, gosx.RenderHTML(server.HTMLDocument(&doc)))))

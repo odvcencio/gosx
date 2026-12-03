@@ -73,6 +73,7 @@ type RigidBody struct {
 	// sleepSlow and sleepBlocked are per-step scratch of the sleep pass.
 	sleepSlow    bool
 	sleepBlocked bool
+	islandPos    int
 
 	// pseudoVelocity and pseudoAngular carry the position pass. They exist only
 	// between the solver and the integrator, and they never leak into the

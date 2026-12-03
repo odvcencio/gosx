@@ -153,6 +153,14 @@ func (m *Mixer) ConfigureReverb(cfg ReverbConfig) error {
 	return m.graph.ConfigureReverb(cfg)
 }
 
+// SetReverbWet sets the shared procedural reverb wet return level in [0, 1].
+func (m *Mixer) SetReverbWet(wet float64) error {
+	if m == nil || m.graph == nil {
+		return errors.New("audio: nil mixer")
+	}
+	return m.graph.SetReverbWet(wet)
+}
+
 // SetBusReverbSend sets bus id's send level in [0, 1] to the procedural reverb bus.
 func (m *Mixer) SetBusReverbSend(id string, amount float64) error {
 	b := m.graph.Bus(id)

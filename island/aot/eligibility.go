@@ -39,10 +39,13 @@ func reject(reason, table string, index int) *rejection { return &rejection{reas
 func Classify(u Unit, profile Profile) Eligibility {
 	r := Eligibility{Profile: profile, UnitDigest: u.Digest, ProgramSHA: u.ProgramSHA, ContractSHA: u.ContractSHA, Index: -1}
 	var failure *rejection
-	if profile != ScalarDOMV1 {
-		failure = reject("profile_unsupported", "", -1)
-	} else {
+	switch profile {
+	case ScalarDOMV1:
 		failure = classify(u)
+	case ESModuleV1:
+		failure = classifyESModule(u)
+	default:
+		failure = reject("profile_unsupported", "", -1)
 	}
 	if failure != nil {
 		r.Reason, r.Table, r.Index = failure.reason, failure.table, failure.index
@@ -196,6 +199,7 @@ func classify(u Unit) *rejection {
 			return reject("string_limit", "nodes", i)
 		}
 		attrs := map[string]bool{}
+		hasTypeAttr := false
 		buttonType := ""
 		for _, a := range n.Attrs {
 			if a.Kind > program.AttrEvent {
@@ -228,12 +232,17 @@ func classify(u Unit) *rejection {
 			} else if htmlattr.FilterURL(a.Name, a.Value) != a.Value || a.Kind == program.AttrBool && !htmlattr.IsBoolean(a.Name) {
 				return reject("attribute_unsupported", "nodes", i)
 			}
-			if a.Kind == program.AttrStatic && name == "type" {
-				buttonType = a.Value
+			if name == "type" {
+				hasTypeAttr = true
+				if a.Kind == program.AttrStatic {
+					buttonType = a.Value
+				}
 			}
 		}
-		if n.Tag == "button" && buttonType != "button" {
-			return reject("submit_ambiguous", "nodes", i)
+		if n.Tag == "button" && hasTypeAttr && buttonType != "button" {
+			if buttonType != "submit" || !nodeHasAncestorTag(p, program.NodeID(i), "form") {
+				return reject("submit_ambiguous", "nodes", i)
+			}
 		}
 	}
 	bindings, err := ContractBindings(p)
@@ -379,7 +388,9 @@ func expressionGraph(p *program.Program, states map[string]program.ExprID, mutab
 		e := p.Exprs[id]
 		edges := append([]program.ExprID{}, e.Operands...)
 		if e.Op == program.OpSignalGet && !mutable[e.Value] {
-			edges = append(edges, states[e.Value])
+			if target, ok := states[e.Value]; ok {
+				edges = append(edges, target)
+			}
 		}
 		height := 1
 		for _, child := range edges {
@@ -430,13 +441,13 @@ func staticAnalysis(p *program.Program) *rejection {
 }
 
 func fixedTag(tag string) bool {
-	return strings.Contains(" div span button input textarea select option optgroup label ul ol li h1 h2 h3 h4 h5 h6 p section article header footer main nav aside strong em small b i u s br hr img a dl dt dd figure figcaption pre code blockquote ", " "+tag+" ") && htmlattr.ValidTag(tag)
+	return strings.Contains(" div span button form input textarea select option optgroup label ul ol li h1 h2 h3 h4 h5 h6 p section article header footer main nav aside strong em small b i u s br hr img a dl dt dd figure figcaption pre code blockquote ", " "+tag+" ") && htmlattr.ValidTag(tag)
 }
 
 func fixedEvent(name string) bool {
 	switch name {
-	case "click", "input", "change", "keydown", "keyup", "focus", "blur",
-		"onClick", "onInput", "onChange", "onKeyDown", "onKeyUp", "onFocus", "onBlur":
+	case "click", "input", "change", "submit", "keydown", "keyup", "focus", "blur",
+		"onClick", "onInput", "onChange", "onSubmit", "onKeyDown", "onKeyUp", "onFocus", "onBlur":
 		return true
 	default:
 		return false
@@ -562,9 +573,248 @@ func initialText(p *program.Program, c ScalarContract, id program.ExprID, depth 
 	}
 	if int(id) < len(c.Expressions) {
 		switch c.Expressions[id].Kind {
-		case Int, Int32, Bool:
+		case Int, Int32, Bool, Float:
 			return "0"
 		}
 	}
 	return ""
+}
+
+func nodeHasAncestorTag(p *program.Program, target program.NodeID, tag string) bool {
+	if p == nil || int(target) >= len(p.Nodes) || int(p.Root) >= len(p.Nodes) {
+		return false
+	}
+	parent := make([]int, len(p.Nodes))
+	for i := range parent {
+		parent[i] = -1
+	}
+	for id, n := range p.Nodes {
+		for _, child := range n.Children {
+			if int(child) < len(parent) {
+				parent[child] = id
+			}
+		}
+	}
+	cur := parent[target]
+	for steps := 0; cur >= 0 && cur < len(p.Nodes) && steps < len(p.Nodes); steps++ {
+		if p.Nodes[cur].Kind == program.NodeElement && strings.EqualFold(p.Nodes[cur].Tag, tag) {
+			return true
+		}
+		cur = parent[cur]
+	}
+	return false
+}
+
+func validESModuleType(t program.ExprType) bool {
+	return t == program.TypeString || t == program.TypeInt || t == program.TypeFloat || t == program.TypeBool || t == program.TypeAny
+}
+
+func validESModuleKind(k ScalarKind) bool {
+	return k == Int || k == Int32 || k == Float || k == Bool || k == String || k == Slice
+}
+
+func validESModuleNodeKind(k program.NodeKind) bool {
+	return k == program.NodeElement || k == program.NodeText || k == program.NodeExpr ||
+		k == program.NodeFragment || k == program.NodeForEach || k == program.NodeConditional
+}
+
+func classifyESModule(u Unit) *rejection {
+	p, c := u.Program, u.Contract
+	if p == nil {
+		return reject("program_missing", "", -1)
+	}
+	if p.Version != "" || p.Surface != program.SurfaceDOM || len(p.Funcs) != 0 || len(p.EngineNodes) != 0 || p.MaxCallDepth != 0 {
+		return reject("envelope_unsupported", "", -1)
+	}
+	limits := ProfileLimits()
+	for _, bound := range []struct {
+		table string
+		count int
+		max   uint32
+	}{
+		{"nodes", len(p.Nodes), limits.Nodes}, {"expressions", len(p.Exprs), limits.Expressions},
+		{"handlers", len(p.Handlers), limits.Handlers}, {"computeds", len(p.Computeds), limits.Computeds},
+		{"signals", len(p.Signals), limits.Signals}, {"inputs", len(c.Inputs), limits.Inputs},
+	} {
+		if uint64(bound.count) > uint64(bound.max) {
+			return reject("limit", bound.table, -1)
+		}
+	}
+	if c.Version != 1 || c.Component != u.Component || c.Expressions == nil || c.Inputs == nil || c.Signals == nil || c.Computeds == nil || c.Bindings == nil {
+		return reject("contract_missing", "contract", -1)
+	}
+	if len(c.Expressions) != len(p.Exprs) || len(c.Signals) != len(p.Signals) || len(c.Computeds) != len(p.Computeds) {
+		return reject("contract_count", "contract", -1)
+	}
+	if len(p.Nodes) == 0 || int(p.Root) >= len(p.Nodes) {
+		return reject("reference", "root", int(p.Root))
+	}
+	if len(p.StaticMask) != len(p.Nodes) {
+		return reject("static_mask", "nodes", -1)
+	}
+	if err := validateWireRanges(p); err != nil {
+		return reject("wire_range", "program", -1)
+	}
+	props := map[string]bool{}
+	for i, prop := range p.Props {
+		if !validESModuleType(prop.Type) {
+			return reject("type_unsupported", "props", i)
+		}
+		if prop.Name == "" || props[prop.Name] {
+			return reject("duplicate_name", "props", i)
+		}
+		props[prop.Name] = true
+	}
+	states := map[string]program.ExprID{}
+	mutable := map[string]bool{}
+	for i, s := range p.Signals {
+		if !validESModuleType(s.Type) || !validESModuleKind(c.Signals[i].Kind) {
+			return reject("type_unsupported", "signals", i)
+		}
+		if s.Name == "" || states[s.Name] != 0 || (i > 0 && p.Signals[0].Name == s.Name) {
+			if _, exists := states[s.Name]; exists || s.Name == "" {
+				return reject("duplicate_name", "signals", i)
+			}
+		}
+		if int(s.Init) >= len(p.Exprs) {
+			return reject("reference", "signals", i)
+		}
+		if c.Signals[i].Slot != uint32(i) || c.Signals[i].Name != s.Name {
+			return reject("contract_state", "signals", i)
+		}
+		states[s.Name], mutable[s.Name] = s.Init, true
+	}
+	for i, s := range p.Computeds {
+		if !validESModuleType(s.Type) || !validESModuleKind(c.Computeds[i].Kind) {
+			return reject("type_unsupported", "computeds", i)
+		}
+		if s.Name == "" {
+			return reject("duplicate_name", "computeds", i)
+		}
+		if _, exists := states[s.Name]; exists {
+			return reject("duplicate_name", "computeds", i)
+		}
+		if int(s.Expr) >= len(p.Exprs) {
+			return reject("reference", "computeds", i)
+		}
+		if c.Computeds[i].Slot != uint32(i) || c.Computeds[i].Name != s.Name {
+			return reject("contract_state", "computeds", i)
+		}
+		states[s.Name] = s.Expr
+	}
+	handlers := map[string]bool{}
+	for i, h := range p.Handlers {
+		if h.Name == "" || handlers[h.Name] {
+			return reject("duplicate_name", "handlers", i)
+		}
+		handlers[h.Name] = true
+		if len(h.Body) > 64 {
+			return reject("limit", "handlers", i)
+		}
+		for _, id := range h.Body {
+			if int(id) >= len(p.Exprs) {
+				return reject("reference", "handlers", i)
+			}
+		}
+	}
+	for i, e := range p.Exprs {
+		if e.Op > program.OpClosure {
+			return reject("opcode_unknown", "expressions", i)
+		}
+		if !validESModuleType(e.Type) {
+			return reject("type_unsupported", "expressions", i)
+		}
+		if c.Expressions[i].Expr != program.ExprID(i) || !(validESModuleKind(c.Expressions[i].Kind) || c.Expressions[i].Kind == AnyZero || c.Expressions[i].Kind == SelectorPath) {
+			return reject("contract_expression", "expressions", i)
+		}
+		minArity, maxArity, ok := esmOpcodeArity(e.Op)
+		if !ok {
+			return reject("opcode_unsupported", "expressions", i)
+		}
+		if len(e.Operands) < minArity || len(e.Operands) > maxArity {
+			return reject("arity", "expressions", i)
+		}
+		for _, id := range e.Operands {
+			if int(id) >= len(p.Exprs) {
+				return reject("reference", "expressions", i)
+			}
+		}
+		if e.Op == program.OpSignalGet || e.Op == program.OpSignalSet {
+			if _, exists := states[e.Value]; !exists {
+				// Shared signals ($name) may be declared locally or referenced across islands.
+				if !strings.HasPrefix(e.Value, "$") {
+					return reject("state_undeclared", "expressions", i)
+				}
+			} else if e.Op == program.OpSignalSet && !mutable[e.Value] {
+				return reject("state_undeclared", "expressions", i)
+			}
+		}
+	}
+	if failure := expressionGraph(p, states, mutable); failure != nil {
+		return failure
+	}
+	for i, n := range p.Nodes {
+		if !validESModuleNodeKind(n.Kind) {
+			return reject("node_unsupported", "nodes", i)
+		}
+		if (n.Kind == program.NodeExpr || n.Kind == program.NodeForEach || n.Kind == program.NodeConditional) && int(n.Expr) >= len(p.Exprs) {
+			return reject("reference", "nodes", i)
+		}
+		if n.Kind == program.NodeElement && !fixedTag(n.Tag) {
+			return reject("topology_unsupported", "nodes", i)
+		}
+		if len(n.Text) > int(limits.StringBytes) {
+			return reject("string_limit", "nodes", i)
+		}
+		attrs := map[string]bool{}
+		hasTypeAttr := false
+		buttonType := ""
+		for _, a := range n.Attrs {
+			if a.Kind > program.AttrEvent {
+				return reject("attribute_unknown", "nodes", i)
+			}
+			name := strings.ToLower(a.Name)
+			if attrs[name] {
+				return reject("duplicate_attribute", "nodes", i)
+			}
+			attrs[name] = true
+			if a.Kind == program.AttrEvent {
+				if !handlers[a.Event] {
+					return reject("handler_undeclared", "nodes", i)
+				}
+				if !fixedEvent(a.Name) || n.Tag == "a" {
+					return reject("event_unsupported", "nodes", i)
+				}
+				continue
+			}
+			if n.Kind == program.NodeForEach || n.Kind == program.NodeConditional {
+				if a.Kind == program.AttrExpr && int(a.Expr) >= len(p.Exprs) {
+					return reject("reference", "nodes", i)
+				}
+				continue
+			}
+			if !htmlattr.ValidName(a.Name) || strings.HasPrefix(name, "on") || strings.HasPrefix(name, "data-gosx-") || strings.HasPrefix(name, "data-on-") || name == "data-action" || name == "key" {
+				return reject("attribute_unsupported", "nodes", i)
+			}
+			if a.Kind == program.AttrExpr {
+				if int(a.Expr) >= len(p.Exprs) {
+					return reject("reference", "nodes", i)
+				}
+			} else if htmlattr.FilterURL(a.Name, a.Value) != a.Value || a.Kind == program.AttrBool && !htmlattr.IsBoolean(a.Name) {
+				return reject("attribute_unsupported", "nodes", i)
+			}
+			if name == "type" {
+				hasTypeAttr = true
+				if a.Kind == program.AttrStatic {
+					buttonType = a.Value
+				}
+			}
+		}
+		if n.Tag == "button" && hasTypeAttr && buttonType != "button" {
+			if buttonType != "submit" || !nodeHasAncestorTag(p, program.NodeID(i), "form") {
+				return reject("submit_ambiguous", "nodes", i)
+			}
+		}
+	}
+	return constantLimits(p)
 }

@@ -31,10 +31,17 @@ class BundleTests(unittest.TestCase):
         js = self.source / "client/js"
         (js / "bootstrap-src").mkdir(parents=True)
         (js / "vendor").mkdir()
-        (js / "bootstrap-src/chunks.json").write_text(json.dumps({"chunks": [
-            {"name": "bootstrap-runtime.js"},
-            {"name": "bootstrap-feature-scene3d.js"},
-        ]}))
+        host = self.source / "client/runtime/host"
+        host.mkdir(parents=True)
+        (js / "bootstrap-src/chunks.json").write_text(json.dumps({
+            "chunks": [
+                {"name": "bootstrap-runtime.js", "requires": ["../runtime/host/host-compat.js"]},
+                {"name": "bootstrap-feature-scene3d.js"},
+            ],
+            "embedded": [{"name": "../runtime/host/host-compat.js"}],
+        }))
+        for suffix in ("", ".br", ".gz"):
+            (host / ("host-compat.js" + suffix)).write_text("// compatibility\n")
         for name in ("bootstrap-runtime.js", "bootstrap-feature-scene3d.js"):
             for suffix in ("", ".br", ".gz", ".map"):
                 (js / (name + suffix)).write_text(f"// {name}{suffix}\n")
@@ -52,6 +59,9 @@ class BundleTests(unittest.TestCase):
     def pack(self):
         package.pack(type("Args", (), {"source": str(self.source), "wasm_dir": str(self.wasm), "tag": "v1.2.3", "commit": self.commit, "output": str(self.archive)})())
 
+    def verify(self, archive):
+        package.verify(type("Args", (), {"source": self.source, "archive": archive, "tag": "v1.2.3", "commit": self.commit})())
+
     def set_scene3d_map_policy(self, policy):
         manifest = self.source / "client/js/bootstrap-src/chunks.json"
         chunks = json.loads(manifest.read_text())
@@ -60,10 +70,11 @@ class BundleTests(unittest.TestCase):
 
     def test_complete_bundle_round_trip(self):
         self.pack()
-        package.verify(type("Args", (), {"archive": str(self.archive), "tag": "v1.2.3", "commit": self.commit})())
+        self.verify(self.archive)
         with tarfile.open(self.archive, "r:gz") as tar:
             names = {member.name for member in tar.getmembers()}
         expected = {"manifest.json", "client/js/vendor/hls.min.js"}
+        expected |= {f"client/runtime/host/host-compat.js{suffix}" for suffix in ("", ".br", ".gz")}
         expected |= {f"client/js/{name}{suffix}" for name in ("bootstrap-runtime.js", "bootstrap-feature-scene3d.js") for suffix in ("", ".br", ".gz", ".map")}
         expected |= {f"wasm/{name}" for name in package.WASM_FILES}
         expected |= {f"wasm/{name}{suffix}" for name in package.WASM_FILES if name.endswith(".wasm") for suffix in (".br", ".gz")}
@@ -75,6 +86,29 @@ class BundleTests(unittest.TestCase):
             self.pack()
         self.assertFalse(self.archive.exists())
 
+    def test_reject_missing_embedded_dependency(self):
+        (self.source / "client/runtime/host/host-compat.js").unlink()
+        with self.assertRaisesRegex(ValueError, "missing or nonregular runtime asset.*host-compat"):
+            self.pack()
+        self.assertFalse(self.archive.exists())
+
+    def test_verify_rejects_dependency_omitted_from_archive_and_inventory(self):
+        self.pack()
+        altered = self.root / "incomplete.tar.gz"
+        missing = "client/runtime/host/host-compat.js"
+        with tarfile.open(self.archive, "r:gz") as original, tarfile.open(altered, "w:gz") as rewritten:
+            for member in original.getmembers():
+                if member.name == missing:
+                    continue
+                data = original.extractfile(member).read()
+                if member.name == "manifest.json":
+                    manifest = json.loads(data)
+                    del manifest["files"][missing]
+                    data = json.dumps(manifest).encode()
+                package.tar_entry(rewritten, member.name, data)
+        with self.assertRaisesRegex(ValueError, "missing browser assets.*host-compat"):
+            self.verify(altered)
+
     def test_debug_only_map_excluded_whether_present_or_absent(self):
         self.set_scene3d_map_policy("debug-only")
         source_map = self.source / "client/js/bootstrap-feature-scene3d.js.map"
@@ -83,7 +117,7 @@ class BundleTests(unittest.TestCase):
                 if not present:
                     source_map.unlink()
                 self.pack()
-                package.verify(type("Args", (), {"archive": str(self.archive), "tag": "v1.2.3", "commit": self.commit})())
+                self.verify(self.archive)
                 with tarfile.open(self.archive, "r:gz") as tar:
                     self.assertNotIn("client/js/bootstrap-feature-scene3d.js.map", tar.getnames())
                     self.assertIn("client/js/bootstrap-runtime.js.map", tar.getnames())
@@ -110,13 +144,17 @@ class BundleTests(unittest.TestCase):
 
     def test_committed_chunk_manifest_matches_release_assets(self):
         source = MODULE_PATH.parent.parent
-        chunks = json.loads((source / "client/js/bootstrap-src/chunks.json").read_text())["chunks"]
+        chunks = json.loads((source / "client/js/bootstrap-src/chunks.json").read_text())
         files = package.browser_files(source, self.wasm)
-        for entry in chunks:
+        for entry in chunks["chunks"]:
             name = entry["name"]
             for suffix in ("", ".br", ".gz"):
                 self.assertIn(f"client/js/{name}{suffix}", files)
             self.assertEqual(f"client/js/{name}.map" in files, entry.get("sourceMap", "") != "debug-only")
+        for entry in chunks["embedded"]:
+            name = Path(entry["name"]).name
+            for suffix in ("", ".br", ".gz"):
+                self.assertIn(f"client/runtime/host/{name}{suffix}", files)
 
     def test_reject_wrong_commit(self):
         with self.assertRaisesRegex(ValueError, "does not match release commit"):
@@ -133,7 +171,7 @@ class BundleTests(unittest.TestCase):
                 member.size = len(data)
                 rewritten.addfile(member, io.BytesIO(data))
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-            package.verify(type("Args", (), {"archive": str(altered), "tag": "v1.2.3", "commit": self.commit})())
+            self.verify(altered)
 
 
 if __name__ == "__main__":

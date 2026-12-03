@@ -15,6 +15,7 @@ import (
 	"m31labs.dev/gosx/controller"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/hydrate"
+	"m31labs.dev/gosx/internal/urlpath"
 )
 
 var updateStartupHints = flag.Bool("update-startup-hints", false, "record exact startup asset hint violations; the base ratchet still forbids additions")
@@ -32,10 +33,17 @@ type startupHintAllowlist struct {
 // These are discovery edges, not load durations. A startup asset that waits
 // for a JavaScript loader needs its own preload/modulepreload in the head.
 // Use stable asset IDs and dependency IDs so bundle hashes cannot hide a new
-// waterfall. Direct head scripts are deliberately not substituted for hints.
+// waterfall. Ordered, parser-discovered host scripts have an execution
+// dependency on the provider without a discovery waterfall.
 func startupHintViolations(uses *buildmanifest.PerfAssetUses, refs []PerfHeadRef) []string {
 	hinted := map[string]bool{}
-	for _, ref := range refs {
+	scriptOrder := map[string]int{}
+	for i, ref := range refs {
+		if ref.Tag == "script" {
+			if _, exists := scriptOrder[ref.URL]; !exists {
+				scriptOrder[ref.URL] = i
+			}
+		}
 		if ref.Tag != "link" {
 			continue
 		}
@@ -55,6 +63,13 @@ func startupHintViolations(uses *buildmanifest.PerfAssetUses, refs []PerfHeadRef
 			continue
 		}
 		for _, dependency := range asset.Dependencies {
+			if dependency == "framework/runtime/host-compat.js" {
+				provider, hasProvider := scriptOrder[byID[dependency].URL]
+				consumer, hasConsumer := scriptOrder[asset.URL]
+				if hasProvider && hasConsumer && provider < consumer {
+					continue
+				}
+			}
 			if byID[dependency].Kind == "js" {
 				found[asset.ID+" <- "+dependency] = true
 			}
@@ -189,6 +204,12 @@ func collectStartupHintViolations(t *testing.T, r *Renderer, opts PerfAssetOptio
 	refs, err := DefaultPerfHeadScanner(gosx.RenderHTML(gosx.Fragment(r.PreloadHints(), r.PageHead())))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// PageState applies the mount prefix to script tags when writing HTML.
+	for i := range refs {
+		if refs[i].Tag == "script" {
+			refs[i].URL = urlpath.URL(r.basePath, refs[i].URL)
+		}
 	}
 	return startupHintViolations(uses, refs)
 }

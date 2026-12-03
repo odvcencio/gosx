@@ -94,22 +94,25 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 	internalBaseURL := fmt.Sprintf("http://127.0.0.1:%s", internalPort)
 
 	runner := &devRunner{dir: absDir}
+	var startupErr error
 	if err := runner.start(internalPort); err != nil {
-		return err
+		startupErr = err
+	} else {
+		stage.done("started the app with go run (compiles it on a cold cache)")
+		if err := waitForAppReadyWithExit(internalBaseURL, 20*time.Second, runner.exitChan(), runner.stderrTail); err != nil {
+			_ = runner.stop()
+			startupErr = fmt.Errorf("wait for app ready: %w", err)
+		} else {
+			stage.done("app answered readiness")
+		}
 	}
 	defer runner.stop()
-	stage.done("started the app with go run (compiles it on a cold cache)")
-
-	if err := waitForAppReady(internalBaseURL, 20*time.Second); err != nil {
-		_ = runner.stop()
-		return fmt.Errorf("wait for app ready: %w", err)
-	}
-	stage.done("app answered readiness")
 
 	publicAddr := publicListenAddr()
 	publicURL := displayListenURL(publicAddr)
 	buildDir := filepath.Join(absDir, "build")
-	devServer := &dev.Server{
+	var devServer *dev.Server
+	devServer = &dev.Server{
 		Dir:            absDir,
 		BuildDir:       buildDir,
 		WatchDirs:      discovery.WatchDirs,
@@ -126,12 +129,22 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 		},
 		OnChange: func() error {
 			fmt.Fprintln(os.Stderr, "gosx dev: change detected, rebuilding assets and restarting app")
-			return rebuildChangedDevApp(context.Background(), absDir, runner, internalPort, internalBaseURL)
+			if err := rebuildChangedDevApp(context.Background(), absDir, runner, internalPort, internalBaseURL); err != nil {
+				return err
+			}
+			devServer.ClearBuildError()
+			devServer.RecordBaselineGSX()
+			return nil
 		},
 		RefreshWatchTargets: func() ([]string, []string, []string, error) {
 			return collectProjectIslandWatchTargets(absDir)
 		},
 		SelenaChange: devSelenaChange(absDir),
+	}
+	devServer.RecordBaselineGSX()
+	if startupErr != nil {
+		devServer.ReportBuildError("build", startupErr)
+		fmt.Fprintf(os.Stderr, "gosx dev: initial app start failed (keeping dev server alive for overlay & recovery): %v\n", startupErr)
 	}
 
 	serverErr := make(chan error, 1)
@@ -222,7 +235,7 @@ func rebuildChangedDevApp(ctx context.Context, dir string, runner *devRunner, in
 	if err := runner.restart(internalPort); err != nil {
 		return fmt.Errorf("restart app: %w", err)
 	}
-	if err := waitForAppReady(internalBaseURL, 20*time.Second); err != nil {
+	if err := waitForAppReadyWithExit(internalBaseURL, 20*time.Second, runner.exitChan(), runner.stderrTail); err != nil {
 		return fmt.Errorf("wait for app ready: %w", err)
 	}
 	return nil
@@ -576,6 +589,36 @@ type devRunner struct {
 	cmd      *exec.Cmd
 	done     chan error
 	stopping bool
+	stderr   *devStderrTail
+}
+
+type devStderrTail struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (t *devStderrTail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	const maxBytes = 64 * 1024
+	if t.buf.Len()+len(p) > maxBytes {
+		excess := t.buf.Len() + len(p) - maxBytes
+		if excess >= t.buf.Len() {
+			t.buf.Reset()
+		} else {
+			t.buf.Next(excess)
+		}
+	}
+	return t.buf.Write(p)
+}
+
+func (t *devStderrTail) String() string {
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(t.buf.String())
 }
 
 func (r *devRunner) start(port string) error {
@@ -585,10 +628,11 @@ func (r *devRunner) start(port string) error {
 		return fmt.Errorf("app already running")
 	}
 
+	stderrTail := &devStderrTail{}
 	cmd := exec.Command("go", "run", ".")
 	cmd.Dir = r.dir
 	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = io.MultiWriter(os.Stderr, stderrTail)
 	cmd.Stdin = os.Stdin
 	cmd.SysProcAttr = childProcessAttributes()
 	cmd.Env = append(os.Environ(),
@@ -606,6 +650,7 @@ func (r *devRunner) start(port string) error {
 	r.cmd = cmd
 	r.done = done
 	r.stopping = false
+	r.stderr = stderrTail
 	r.mu.Unlock()
 
 	go func() {
@@ -678,12 +723,39 @@ func pickFreePort() (string, error) {
 	return fmt.Sprintf("%d", addr.Port), nil
 }
 
+func (r *devRunner) exitChan() <-chan error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.done
+}
+
+func (r *devRunner) stderrTail() string {
+	r.mu.Lock()
+	tail := r.stderr
+	r.mu.Unlock()
+	return tail.String()
+}
+
 func waitForAppReady(baseURL string, timeout time.Duration) error {
+	return waitForAppReadyWithExit(baseURL, timeout, nil, nil)
+}
+
+func waitForAppReadyWithExit(baseURL string, timeout time.Duration, done <-chan error, stderrFn func() string) error {
 	client := &http.Client{Timeout: time.Second}
 	deadline := time.Now().Add(timeout)
 	paths := []string{"/readyz", "/healthz", "/"}
 
 	for time.Now().Before(deadline) {
+		if done != nil {
+			select {
+			case err, ok := <-done:
+				if !ok {
+					err = nil
+				}
+				return formatEarlyAppExitError(err, stderrFn)
+			default:
+			}
+		}
 		for _, path := range paths {
 			resp, err := client.Get(baseURL + path)
 			if err != nil {
@@ -695,9 +767,39 @@ func waitForAppReady(baseURL string, timeout time.Duration) error {
 				return nil
 			}
 		}
-		time.Sleep(200 * time.Millisecond)
+		if done != nil {
+			timer := time.NewTimer(200 * time.Millisecond)
+			select {
+			case err, ok := <-done:
+				timer.Stop()
+				if !ok {
+					err = nil
+				}
+				return formatEarlyAppExitError(err, stderrFn)
+			case <-timer.C:
+			}
+		} else {
+			time.Sleep(200 * time.Millisecond)
+		}
 	}
 	return fmt.Errorf("timed out waiting for %s", baseURL)
+}
+
+func formatEarlyAppExitError(err error, stderrFn func() string) error {
+	var detail string
+	if stderrFn != nil {
+		detail = stderrFn()
+	}
+	if detail != "" {
+		if err != nil {
+			return fmt.Errorf("app exited before ready (%v):\n%s", err, detail)
+		}
+		return fmt.Errorf("app exited before ready:\n%s", detail)
+	}
+	if err != nil {
+		return fmt.Errorf("app exited before ready: %w", err)
+	}
+	return fmt.Errorf("app exited before ready")
 }
 
 func publicListenAddr() string {

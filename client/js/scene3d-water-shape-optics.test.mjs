@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readSceneRendererBackendSrc } from "./scene3d-renderer-source-set.js";
 
-const source = readSceneRendererBackendSrc("webgpu");
+const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 function rendererFunction(name, globals = {}) {
   const start = source.indexOf(`function ${name}(`);
   assert.ok(start >= 0, `missing renderer function ${name}`);
@@ -57,6 +57,7 @@ function materialPackingHarness() {
     sceneWaterLightVector: () => ({ x: 1, y: 1, z: 1 }),
     sceneSelenaLightingValue: () => undefined,
   };
+  g.sceneWebGPUWaterAPI = () => g;
   for (const name of [
     "sceneSelenaMaterialLayout", "sceneSelenaFloatCount", "sceneSelenaUniformDefault",
     "sceneSelenaRenderContextUniformValue", "sceneSelenaMaterialValue",
@@ -147,6 +148,7 @@ function textureHarness(failedPasses = 0, targetPass) {
     uploadFrameUniforms: () => {}, uploadWaterReflectionFrameUniforms: () => {}, uploadLights: () => {}, wgpuBundlePhysicalLights: () => false,
     WATER_OBJECT_TEXTURE_SIZE: 128,
   };
+  globals.sceneEmptyRenderWaterObjectSceneTexturePassesStats = rendererFunction("sceneEmptyRenderWaterObjectSceneTexturePassesStats");
   const render = rendererFunction("renderWaterObjectSceneTexturePasses", globals);
   const surface = rendererFunction("sceneWaterSurfaceSelenaRenderContext", {
     sceneNumber, waterSystemHasObjectTextureSubject, sceneWaterObjectTextureTargetSlots,
@@ -218,7 +220,7 @@ test("water projected targets wait for deferred model texture decode and GPU upl
     wgpuKTX2API: () => null,
     wgpuTextureRecordDisposed: () => false,
   };
-  for (const name of ["wgpuTextureDescriptor", "wgpuTextureCacheKey", "wgpuIsKTX2URL", "wgpuNotifyTextureSettled", "wgpuStartTextureLoad", "wgpuLoadTexture",
+  for (const name of ["wgpuTextureDescriptor", "wgpuTextureCacheKey", "wgpuIsKTX2URL", "wgpuNotifyTextureSettled", "wgpuApplyUploadedTex", "wgpuStartTextureLoad", "wgpuLoadTexture",
     "sceneSelenaMaterialValue", "sceneSelenaParseResourceRef", "sceneSelenaResourceRef", "wgpuSceneSelenaTextureURL", "wgpuSceneSelenaTextureDescriptors"]) {
     g[name] = rendererFunction(name, g);
   }

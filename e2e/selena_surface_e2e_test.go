@@ -141,12 +141,12 @@ func renderScene3DStable(t *testing.T, backend string, props scene.Props, files 
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := `<script src="/gosx/bootstrap-runtime.js"></script>
+	runtime := `<script src="/gosx/host-compat.js"></script><script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" src="/gosx/bootstrap-feature-scene3d.js"></script>`
 	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#scene{width:%dpx;height:%dpx}</style></head><body><div id="scene"></div>
 %s
 <script>window.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, int(props.Width), int(props.Height), runtime, payload))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")

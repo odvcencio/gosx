@@ -57,6 +57,7 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
 page.on('pageerror', error => console.error('[pageerror]', error.message));
 await page.setContent('<!doctype html><html><body style="margin:0"><canvas id="legacy" width="320" height="180"></canvas><canvas id="batch" width="320" height="180"></canvas></body></html>');
+await page.addScriptTag({ path: path.join(root, '../runtime/host/host-compat.js') });
 await page.addScriptTag({ path: path.join(root, 'bootstrap.js') });
 await page.addScriptTag({ path: path.join(root, 'bootstrap-feature-scene3d-animation.js') });
 await page.waitForFunction(() => window.__gosx_scene3d_api && window.__gosx_scene3d_animation_api, null, { timeout: 10000 });

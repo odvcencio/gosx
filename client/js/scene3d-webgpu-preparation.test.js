@@ -9,8 +9,10 @@ function loadSection(start, end, globals = {}) {
   const source = readSceneRendererBackendSrc("webgpu");
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first);
-  const code = ts.transpileModule(source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const context = vm.createContext(globals);
+  const layouts = source.slice(source.indexOf("  function wgpuBundleNeedsFullLayouts("), source.indexOf("  function wgpuBGL("));
+  const sidedness = source.slice(source.indexOf("  function wgpuObjectIsDoubleSided("), source.indexOf("  function wgpuPBRUsesLean("));
+  const code = ts.transpileModule(layouts + sidedness + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = vm.createContext({ window: { __gosx_scene3d_asset_ext: { uv1: { gpuWanted: () => "" } } }, ...globals });
   vm.runInContext(code, context);
   return context;
 }
@@ -109,7 +111,7 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
     alpha: [{ materialIndex: 0, negative: true, directVertices: true }], additive: [],
   } };
   api.prepareBundlePipelines(s, device, bundle, prepared, [], false);
-  assert.deepEqual(calls.filter(c => c[0] === "pbr"), [["pbr", "opaque", true, "ccw", false], ["pbr", "alpha", false, "cw", false]]);
+  assert.deepEqual(calls.filter(c => c[0] === "pbr"), [["pbr", "opaque", true, "ccw", false, "", false], ["pbr", "alpha", false, "cw", false, "", false]]);
   assert.ok(calls.some(c => c[0] === "skin")); assert.ok(calls.some(c => c[0] === "morph"));
   assert.ok(calls.some(c => c[0] === "cull" && c[2] === true));
   const first = calls.length;

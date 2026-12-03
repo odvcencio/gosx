@@ -116,8 +116,8 @@ func (a *App) serveRuntimeAsset(w http.ResponseWriter, r *http.Request) {
 
 	// Embedded runtime assets resolve before (and independently of) the
 	// runtime asset root.
-	if _, ok := runtimehost.NavigationRuntimeAssetHash("/gosx/" + name); ok {
-		a.serveNavigationRuntime(w, r)
+	if asset, ok := runtimehost.LookupRuntimeAsset("/gosx/" + name); ok {
+		a.serveEmbeddedRuntimeAsset(w, r, asset)
 		return
 	}
 	if name == "devtools-lantern.js" {

@@ -32,6 +32,7 @@ type BiquadFilterNode = audiohost.BiquadFilterNode
 type ConvolverNode = audiohost.ConvolverNode
 type ReverbConfig = audiohost.ReverbConfig
 type DSPHost = audiohost.DSPHost
+type DelayHost = audiohost.DelayHost
 type SoundCone = audiohost.SoundCone
 type DirectionalPannerNode = audiohost.DirectionalPannerNode
 type FilterableMixerBus = audiohost.FilterableMixerBus

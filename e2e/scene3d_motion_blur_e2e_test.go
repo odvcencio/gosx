@@ -74,6 +74,7 @@ func motionBlurSceneQuality(t *testing.T, blur bool, orbiter bool, quality scene
 
 const motionBlurPage = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}#s{width:%dpx;height:%dpx}</style></head><body>
 <div id="s"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d"
  data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js"
@@ -120,7 +121,7 @@ func motionBlurServerSized(t *testing.T, blur, orbiter bool, quality scene.Motio
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(mux)
+	server := httptest.NewUnstartedServer(withHostCompat(root, mux.ServeHTTP))
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

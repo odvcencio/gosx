@@ -3,18 +3,17 @@
 // what failed for good (FailedResources) and the first frame drawn with nothing
 // pending (CompleteFrames, FirstCompleteFrameMs, and the one-shot
 // "gosx:scene3d:first-complete-frame" event). The logic lives in frame-owner.ts
-// (run here as plain JavaScript); the renderers report their textures through
+// (transpiled for the VM); the renderers report their textures through
 // textureReadiness() on a fake GPU and a fake GL context.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 const vm = require("node:vm");
 const { createBoardWebGPUHarness, createWebGLRendererForPost, flushAsyncWork, FakeElement, createContext, runScript, bootstrapSource, installManualRAF, flushSceneInitialFrameBoundary } = require("./runtime-test-harness.js");
 
 function owner() {
   const context = vm.createContext({});
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "frame-owner.ts"), "utf8"), context, { filename: "frame-owner.ts" });
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/frame-owner.ts"), context, { filename: "frame-owner.ts" });
   const o = context.createSceneFrameOwner();
   context.sceneReadinessReset(o, 100);
   const events = [];

@@ -13,6 +13,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	_ "m31labs.dev/gosx/examples/dashboard/modules"
 	"m31labs.dev/gosx/highlight"
 	"m31labs.dev/gosx/hydrate"
@@ -167,6 +169,7 @@ func main() {
 	mux.HandleFunc("GET /gosx/wasm_exec.js", noCacheFile("", filepath.Join(buildDir, "wasm_exec.js")))
 	mux.HandleFunc("GET /gosx/bootstrap.js", noCacheFile("", filepath.Join(moduleDir, "client", "js", "bootstrap.js")))
 	mux.HandleFunc("GET /gosx/patch.js", noCacheFile("", filepath.Join(moduleDir, "client", "js", "patch.js")))
+	mux.HandleFunc("GET /gosx/assets/runtime/", serveEmbeddedRuntime)
 	// Serve compiled island programs — all no-cache for reliable iteration
 	noCacheJSON := func(data []byte) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +198,17 @@ func main() {
 	addr := ":3000"
 	fmt.Printf("GoSX dashboard at http://localhost%s\n", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+func serveEmbeddedRuntime(w http.ResponseWriter, r *http.Request) {
+	asset, ok := runtimehost.LookupRuntimeAsset(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	http.ServeContent(w, r, asset.Name+".js", time.Time{}, bytes.NewReader(asset.Source))
 }
 
 // chromeLayout wraps content with layout.gsx's Layout component: the

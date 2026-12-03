@@ -149,8 +149,8 @@ func crowdServe(t *testing.T, root string, bootstrap []byte, props scene.Props) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#crowd-root{width:1280px;height:720px}</style></head><body><div id="crowd-root"></div><script id="gosx-manifest" type="application/json">%s</script><script data-gosx-script="bootstrap"%s src="/bootstrap.js"></script></body></html>`, manifest, scene3DChunkAttrs(t, propsJSON))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#crowd-root{width:1280px;height:720px}</style></head><body><div id="crowd-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script data-gosx-script="bootstrap"%s src="/bootstrap.js"></script></body></html>`, manifest, scene3DChunkAttrs(t, propsJSON))
+	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/bootstrap.js":
 			w.Header().Set("Content-Type", "application/javascript")

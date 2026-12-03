@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { hostFragmentScope } = require("./host-test-source.js");
 
 const {
   FakeElement,
@@ -12,7 +13,7 @@ const {
 } = require("./runtime-test-harness.js");
 
 const source = [
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8"),
+  hostFragmentScope,
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "events.ts"), "utf8"),
   "window.__gosx_test_setup_event_delegation = setupEventDelegation;",
 ].join("\n");

@@ -290,6 +290,7 @@ test("bootstrap Scene3D WebGL and WebGPU consume shared PBR view matrix", () => 
 test("bootstrap Scene3D PBR cameraPos uniforms use world eye position", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
   const webgpu = readSceneRendererBackendSrc("webgpu");
+  const water = freshFeatureBundleSource("scene3d-webgpu-water");
 
   assert.match(webgl, /vec3 V = normalize\(u_cameraPosition - v_worldPosition\);/);
   assert.match(webgl, /gl\.uniform3f\(uniforms\.cameraPosition, cam\.x, cam\.y, cam\.z\)/);
@@ -301,10 +302,10 @@ test("bootstrap Scene3D PBR cameraPos uniforms use world eye position", () => {
   assert.match(webgpu, /let V = normalize\(frame\.cameraPos - in\.worldPos\);/);
   assert.match(webgpu, /camPosZ = cam\.z; \/\/ cameraPos\.z is the world-space eye position\./);
   assert.match(webgpu, /f\[34\] = camPosZ;\s*\/\/ cameraPos\.z \(3D: world eye; ortho2d: 0/);
-  assert.match(webgpu, /f\[34\] = eye\.z;/);
-  assert.match(webgpu, /z: cam\.mode === "ortho2d" \? 0 : sceneNumber\(cam\.z, 0\)/);
+  assert.match(water, /f\[34\] = eye\.z;/);
+  assert.match(water, /z: cam\.mode === "ortho2d" \? 0 : sceneNumber\(cam\.z, 0\)/);
   assert.doesNotMatch(webgpu, /camPosZ = -cam\.z/);
-  assert.doesNotMatch(webgpu, /f\[34\] = -eye\.z/);
+  assert.doesNotMatch(water, /f\[34\] = -eye\.z/);
 });
 
 test("bootstrap resolves Scene3D CSS custom properties in the planner", async () => {

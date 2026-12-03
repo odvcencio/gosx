@@ -9,9 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
-  bootstrapFeatureScene3DSource,
   bootstrapScene3DMountSourceFile,
-  bootstrapScene3DDOMRegionsSourceFile,
   freshFeatureBundleSource,
   FakeElement,
   createContext,
@@ -56,7 +54,7 @@ function createDOMRegionTrackerHarness(options = {}) {
   const raf = installManualRAF(env.context);
   const patches = [];
   const renders = [];
-  env.context.applyScenePostUniformsCommand = function(state, data) {
+  function applyUniforms(state, data) {
     patches.push(JSON.parse(JSON.stringify(data)));
     const entries = Array.isArray(data && data.effects) ? data.effects : [];
     for (const entry of entries) {
@@ -69,8 +67,8 @@ function createDOMRegionTrackerHarness(options = {}) {
         }
       }
     }
-  };
-  runScript(bootstrapScene3DDOMRegionsSourceFile, env.context, "15d-scene-dom-regions.js");
+  }
+  runScript(freshFeatureBundleSource("scene3d-dom-regions"), env.context, "dom-regions.js");
   const defaultPostEffects = [{
       kind: "customPost",
       name: "Glass",
@@ -91,6 +89,7 @@ function createDOMRegionTrackerHarness(options = {}) {
     () => activeCanvas,
     state,
     (reason) => renders.push(reason),
+    applyUniforms,
   );
   return {
     env,
@@ -298,9 +297,7 @@ test("CustomPost DOMRegions resolves current canvas after replacement", async ()
 });
 
 test("CustomPost DOMRegions tracker is wired into Scene3D mount lifecycle", () => {
-  assert.match(bootstrapFeatureScene3DSource, /__gosx_scene3d_dom_regions/);
-  assert.match(bootstrapFeatureScene3DSource, /createSceneCustomPostDOMRegionTracker/);
-  assert.match(bootstrapScene3DMountSourceFile, /createSceneCustomPostDOMRegionTracker\(ctx\.mount,\s*function\(\) \{ return canvas; \},\s*sceneState,\s*scheduleRender\)/);
+  assert.match(bootstrapScene3DMountSourceFile, /sceneLazyDOMRegionTracker\(ctx\.mount, \(\) => canvas, sceneState, scheduleRender, props\)/);
   assert.match(
     bootstrapScene3DMountSourceFile,
     /function commitSceneCanvasReplacement\([\s\S]*?canvas = nextCanvas;[\s\S]*?domRegionTracker\.schedule\(\);[\s\S]*?return true;/,

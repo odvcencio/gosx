@@ -180,7 +180,7 @@ func DocumentSymbols(path string, source []byte) []DocumentSymbol {
 func HoverAt(path string, source []byte, pos Position) *Hover {
 	idx, _ := indexSource(path, source)
 	if idx.program == nil {
-		return nil
+		return oracleHoverAt(path, source, idx, pos)
 	}
 	for _, sym := range idx.components {
 		if positionInRange(pos, sym.selectionRange) {
@@ -193,20 +193,20 @@ func HoverAt(path string, source []byte, pos Position) *Hover {
 		}
 		sym, ok := idx.components[ref.tag]
 		if !ok {
-			return nil
+			break
 		}
 		hover := componentHover(sym)
 		hover.Range = ref.selectionRange
 		return hover
 	}
-	return nil
+	return oracleHoverAt(path, source, idx, pos)
 }
 
-// DefinitionAt resolves a local component reference to its component definition.
+// DefinitionAt resolves a local component reference or Go/typeoracle symbol to its definition.
 func DefinitionAt(uri, path string, source []byte, pos Position) *Location {
 	idx, _ := indexSource(path, source)
 	if idx.program == nil {
-		return nil
+		return oracleDefinitionAt(uri, path, source, idx, pos)
 	}
 	for _, ref := range idx.refs {
 		if !positionInRange(pos, ref.selectionRange) {
@@ -214,14 +214,14 @@ func DefinitionAt(uri, path string, source []byte, pos Position) *Location {
 		}
 		sym, ok := idx.components[ref.tag]
 		if !ok {
-			return nil
+			break
 		}
 		return &Location{
 			URI:   uri,
 			Range: sym.selectionRange,
 		}
 	}
-	return nil
+	return oracleDefinitionAt(uri, path, source, idx, pos)
 }
 
 func componentHover(sym componentSymbol) *Hover {

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const hostDir = path.join(__dirname, "..", "runtime", "host");
 
-const compatSrc = fs.readFileSync(path.join(hostDir, "compatibility.ts"), "utf8");
+const compatSrc = hostFragmentScope;
 const requestSrc = fs.readFileSync(path.join(hostDir, "request.ts"), "utf8");
 const actionsSrc = fs.readFileSync(path.join(hostDir, "actions.ts"), "utf8");
 const streamSrc = fs.readFileSync(path.join(hostDir, "stream.ts"), "utf8");
@@ -125,7 +126,7 @@ function createActionEnv(fetchImpl) {
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
-  vm.runInContext([textLayoutSrc, compatSrc, requestSrc, actionsSrc].join("\n"), ctx);
+  vm.runInContext([compatSrc, textLayoutSrc, requestSrc, actionsSrc].join("\n"), ctx);
   return { ctx, listeners, events, targets, document };
 }
 

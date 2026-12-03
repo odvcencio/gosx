@@ -16,11 +16,11 @@ const SCENE_CLOUD_FRAGMENT_GLSL = [
  " if(u_cloud[6].x==0.) { vec3 rgb=c.rgb/max(c.a,1e-5); c.rgb=mix(1.055*pow(rgb,vec3(1./2.4))-.055,rgb*12.92,lessThanEqual(rgb,vec3(.0031308)))*c.a; }",
  " fragColor=c; }",
 ].join("\n");
-function createSceneCloudWebGL(gl) {
+function createSceneCloudWebGL(gl: any) {
  const program=createScenePostProgram(gl,SCENE_CLOUD_FRAGMENT_GLSL.replace("//SKY",sceneSkyPhysicalSource("glsl")).replace("//CLOUD",SCENE_CLOUD_GLSL));
  if(!program) return null;
  const data=new Float32Array(64),loc=gl.getUniformLocation(program.program,"u_cloud[0]"),quad=createSceneFullscreenQuad(gl);
- return {draw:function(opts) {
+ return {draw:function(opts: any) {
    sceneCloudUniformData(opts,data);const cull=gl.isEnabled(gl.CULL_FACE);
    gl.useProgram(program.program);gl.uniform4fv(loc,data);
    gl.disable(gl.CULL_FACE);gl.disable(gl.DEPTH_TEST);gl.depthMask(false);
@@ -29,7 +29,7 @@ function createSceneCloudWebGL(gl) {
    gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);if(cull)gl.enable(gl.CULL_FACE);
  },dispose:function(){gl.deleteProgram(program.program);gl.deleteShader(program.vertexShader);gl.deleteShader(program.fragmentShader);gl.deleteVertexArray(quad.vao);gl.deleteBuffer(quad.vbo);}};
 }
-function sceneCloudWebGLDraw(resources,gl,opts) {
+function sceneCloudWebGLDraw(resources: any,gl: any,opts: any) {
  const sky=opts.environment && opts.environment.sky,config=sky && sceneSkyClouds(sky.clouds);
  if(!config || sky.mode!=="physical" || config.coverage<=0 || !sceneAtmosphereQuality(opts.meta).clouds) {
    if(resources.clouds)resources.clouds.dispose();resources.clouds=null;return;
@@ -39,7 +39,7 @@ function sceneCloudWebGLDraw(resources,gl,opts) {
 }
 
 function sceneOceanCloudGLSL() { return "uniform vec4 u_cloud[16];\n"+SCENE_CLOUD_GLSL; }
-function sceneOceanCloudWebGL(gl,program,opts,data) {
+function sceneOceanCloudWebGL(gl: any,program: any,opts: any,data: any) {
   sceneCloudUniformData(Object.assign({},opts,{aspect:opts.aspect||1}),data);
   if(!sceneAtmosphereQuality(opts.meta).clouds)data[44]=0;
   gl.uniform4fv(gl.getUniformLocation(program,"u_cloud[0]"),data);
@@ -96,7 +96,7 @@ const SCENE_ATMOSPHERE_GLSL_GRAIN = [
  "float grain=(atmosphereHash(gl_FragCoord.xy)-0.5)*u_atmo[12].y;",
  " color=clamp(color+grain*(0.4+0.6*sqrt(max(dot(color,vec3(0.2126,0.7152,0.0722)),0.))),0.,1.);"
 ].join("\n");
-function sceneAtmospherePostGLSL(effect,rayOnly) {
+function sceneAtmospherePostGLSL(effect: any,rayOnly: any) {
  const needsDepth=rayOnly || effect.haze;
  return ["#version 300 es","precision highp float; precision highp sampler2D;",
    "in vec2 v_uv; out vec4 fragColor; uniform sampler2D u_texture; uniform vec4 u_atmo[15];",
@@ -113,10 +113,10 @@ function sceneAtmospherePostGLSL(effect,rayOnly) {
    "fragColor=vec4(max(color,vec3(0.)),1.);}",
  ].join("\n");
 }
-function createSceneAtmospherePostWebGL(host) {
- const gl=host.gl,data=new Float32Array(60);let rays=null;
+function createSceneAtmospherePostWebGL(host: any) {
+ const gl=host.gl,data=new Float32Array(60);let rays: any=null;
  function release(){if(rays)disposeScenePostFBO(gl,rays);rays=null;}
- function pass(args,effect,target,w,h,rayOnly) {
+ function pass(args: any,effect: any,target: any,w: any,h: any,rayOnly: any) {
    const key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect));
    const program=host.getProgram(key,sceneAtmospherePostGLSL(effect,rayOnly));
    if(!program)return args.input;
@@ -127,8 +127,8 @@ function createSceneAtmospherePostWebGL(host) {
    drawSceneFullscreenQuad(gl,host.quad.vao);return target?target.colorTex:null;
  }
  return {
-   begin:function(effects){if(!effects.some(e=>e.rays))release();},
-   apply:function(args){
+   begin:function(effects: any){if(!effects.some((e: any)=>e.rays))release();},
+   apply:function(args: any){
      sceneAtmospherePostUniforms(args.effect,args.context,false,data);
      if(args.effect.rays){
        const scale=sceneAtmosphereQuality(args.context.meta).raySamples<=12?0.25:0.5;

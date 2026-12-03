@@ -75,7 +75,7 @@ func (w *World) sweepBody(body *RigidBody, displacement Vec3) (ccdHit, bool) {
 		sweepBox := sweptColliderBounds(moving, displacement)
 		w.sweepTargets = w.broadphase.QueryStaticAABB(sweepBox, w.sweepTargets[:0])
 		for _, target := range w.sweepTargets {
-			if target == moving || target.Body == body || target.invalid != nil || !collidersInteract(moving, target) {
+			if target == moving || target.Body == body || target.invalid != nil || !collidersInteract(moving, target) || pairIgnored(moving, target) {
 				continue
 			}
 			hit, ok := sweepColliderAgainstTarget(moving, displacement, direction, distance, sweepBox, target, &w.queryTris)
@@ -856,8 +856,8 @@ func ConservativeAdvancementTOI(a, b *Collider, motionA, motionB SweptTransform,
 		return TOIResult{}, false
 	}
 
-	rMaxA := a.BoundingRadius()
-	rMaxB := b.BoundingRadius()
+	rMaxA := colliderArmRadius(a)
+	rMaxB := colliderArmRadius(b)
 	angSpeedA := motionA.AngularVel.Len()
 	angSpeedB := motionB.AngularVel.Len()
 	angBound := float64(angSpeedA*rMaxA) + float64(angSpeedB*rMaxB)
@@ -878,6 +878,15 @@ func ConservativeAdvancementTOI(a, b *Collider, motionA, motionB SweptTransform,
 				closing0 := relLin.Dot(normal) + angBound
 				if closing0 <= epsilon {
 					return TOIResult{}, false
+				}
+				if !overlap && angBound > 0 {
+					rA := pA.Sub(motionA.Position)
+					rB := pB.Sub(motionB.Position)
+					velA0 := motionA.LinearVel.Add(motionA.AngularVel.Cross(rA))
+					velB0 := motionB.LinearVel.Add(motionB.AngularVel.Cross(rB))
+					if velB0.Sub(velA0).Dot(normal) <= epsilon {
+						return TOIResult{}, false
+					}
 				}
 				return TOIResult{
 					Hit:          true,
@@ -1112,10 +1121,15 @@ func SweepDynamicBodies(bodyA, bodyB *RigidBody, dt float64) (TOIResult, bool) {
 	if bodyA == nil || bodyB == nil || bodyA == bodyB || dt <= 0 {
 		return TOIResult{}, false
 	}
+	if bodyA.world != nil && bodyA.world == bodyB.world && bodyA.world.IsPairIgnored(bodyA, bodyB) {
+		return TOIResult{}, false
+	}
 	motA := bodyMotion(bodyA)
 	motB := bodyMotion(bodyB)
 	dispA := bodyA.Velocity.Mul(dt)
 	dispB := bodyB.Velocity.Mul(dt)
+	angSpeedA := bodyA.AngularVelocity.Len()
+	angSpeedB := bodyB.AngularVelocity.Len()
 	hasRotation := bodyA.AngularVelocity.Len2() > epsilon || bodyB.AngularVelocity.Len2() > epsilon
 
 	var best TOIResult
@@ -1124,18 +1138,12 @@ func SweepDynamicBodies(bodyA, bodyB *RigidBody, dt float64) (TOIResult, bool) {
 		if ca == nil || ca.IsTrigger || ca.invalid != nil {
 			continue
 		}
-		boxA := sweptColliderBounds(ca, dispA)
-		if hasRotation {
-			boxA = boxA.Expand(float64(bodyA.AngularVelocity.Len() * dt * ca.BoundingRadius()))
-		}
+		boxA := sweptColliderBoundsWithRotation(ca, dispA, angSpeedA, dt)
 		for _, cb := range bodyB.colliders {
-			if cb == nil || cb.IsTrigger || cb.invalid != nil || !collidersInteract(ca, cb) {
+			if cb == nil || cb.IsTrigger || cb.invalid != nil || !collidersInteract(ca, cb) || pairIgnored(ca, cb) {
 				continue
 			}
-			boxB := sweptColliderBounds(cb, dispB)
-			if hasRotation {
-				boxB = boxB.Expand(float64(bodyB.AngularVelocity.Len() * dt * cb.BoundingRadius()))
-			}
+			boxB := sweptColliderBoundsWithRotation(cb, dispB, angSpeedB, dt)
 			if !boxA.Overlaps(boxB) {
 				continue
 			}
@@ -1158,6 +1166,93 @@ func SweepDynamicBodies(bodyA, bodyB *RigidBody, dt float64) (TOIResult, bool) {
 	return best, found
 }
 
+func colliderArmRadius(c *Collider) float64 {
+	if c == nil {
+		return 0
+	}
+	return c.Offset.Len() + c.BoundingRadius()
+}
+
+func sweptColliderBoundsWithRotation(c *Collider, disp Vec3, angSpeed, dt float64) AABB {
+	box := sweptColliderBounds(c, disp)
+	if angSpeed > 0 && dt > 0 {
+		if margin := float64(angSpeed * dt * colliderArmRadius(c)); margin > 0 {
+			box = box.Expand(margin)
+		}
+	}
+	return box
+}
+
+func bodyAngularSweepMargin(body *RigidBody, dt float64) float64 {
+	if body == nil || dt <= 0 {
+		return 0
+	}
+	angSpeed := body.AngularVelocity.Len()
+	if angSpeed <= 0 {
+		return 0
+	}
+	maxArm := 0.0
+	for _, c := range body.colliders {
+		if c == nil || c.IsTrigger || c.invalid != nil {
+			continue
+		}
+		if arm := colliderArmRadius(c); arm > maxArm {
+			maxArm = arm
+		}
+	}
+	return float64(angSpeed * dt * maxArm)
+}
+
+func bodySweptBounds(body *RigidBody, dt float64) (AABB, bool) {
+	if body == nil {
+		return AABB{}, false
+	}
+	disp := body.Velocity.Mul(dt)
+	angSpeed := body.AngularVelocity.Len()
+	var box AABB
+	hasBox := false
+	for _, c := range body.colliders {
+		if c == nil || c.IsTrigger || c.invalid != nil {
+			continue
+		}
+		cb := sweptColliderBoundsWithRotation(c, disp, angSpeed, dt)
+		if !hasBox {
+			box = cb
+			hasBox = true
+		} else {
+			box = box.Union(cb)
+		}
+	}
+	return box, hasBox
+}
+
+func bodyNeedsSweepOverDT(body *RigidBody, disp Vec3, dt float64) bool {
+	if bodyNeedsSweep(body, disp) {
+		return true
+	}
+	if body == nil || dt <= 0 {
+		return false
+	}
+	angMargin := bodyAngularSweepMargin(body, dt)
+	if angMargin <= ccdSlop {
+		return false
+	}
+	largest := 0.0
+	for _, c := range body.colliders {
+		if c == nil || c.IsTrigger || c.invalid != nil {
+			continue
+		}
+		if r, ok := movingMinSweepRadius(c); ok && r > largest {
+			largest = r
+		}
+	}
+	if largest <= 0 {
+		return false
+	}
+	totalMotion := disp.Len() + angMargin
+	return totalMotion > ccdMotionRatio*largest
+}
+
 func closerDynamicTOI(a, b TOIResult) bool {
 	if a.TOI < b.TOI-epsilon {
 		return true
@@ -1173,38 +1268,66 @@ func closerDynamicTOI(a, b TOIResult) bool {
 }
 
 // SweepDynamicPairs returns all dynamic-vs-dynamic swept TOI hits in the world
-// over timestep dt, sorted deterministically by (TOI, BodyA, BodyB, Collider).
+// over timestep dt, queried via a swept-AABB broadphase (DBVH) with angular
+// sweep margins, sorted deterministically by (TOI, BodyA, BodyB, Collider).
 func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
 	if w == nil || dt <= 0 {
 		return nil
 	}
-	var dyn []*RigidBody
+	w.ccdBodies = w.ccdBodies[:0]
+	w.ccdBoxes = w.ccdBoxes[:0]
 	for _, b := range w.bodies {
-		if b != nil && b.IsDynamic() && !b.IsSleeping() && len(b.colliders) > 0 {
-			dyn = append(dyn, b)
+		if b == nil || !b.IsDynamic() || b.IsSleeping() || len(b.colliders) == 0 {
+			continue
 		}
+		box, ok := bodySweptBounds(b, dt)
+		if !ok {
+			continue
+		}
+		w.ccdBodies = append(w.ccdBodies, b)
+		w.ccdBoxes = append(w.ccdBoxes, box)
 	}
-	if len(dyn) < 2 {
+	n := len(w.ccdBodies)
+	if n < 2 {
 		return nil
 	}
-	var hits []TOIResult
-	for i := 0; i < len(dyn); i++ {
-		a := dyn[i]
+
+	w.ccdTree.init(n * 2)
+	for i := 0; i < n; i++ {
+		w.ccdTree.insert(nil, int32(i), w.ccdBoxes[i], 0)
+	}
+
+	w.ccdHits = w.ccdHits[:0]
+	for i := 0; i < n; i++ {
+		a := w.ccdBodies[i]
 		dispA := a.Velocity.Mul(dt)
-		needA := bodyNeedsSweep(a, dispA) || a.AngularVelocity.Len2() > epsilon
-		for j := i + 1; j < len(dyn); j++ {
-			b := dyn[j]
+		needA := bodyNeedsSweepOverDT(a, dispA, dt)
+		angA := bodyAngularSweepMargin(a, dt)
+		boxA := w.ccdBoxes[i]
+		w.ccdTree.queryAABB(boxA, func(node *dbvhNode) bool {
+			j := int(node.slot)
+			if j <= i {
+				return true
+			}
+			b := w.ccdBodies[j]
+			if w.IsPairIgnored(a, b) {
+				return true
+			}
 			dispB := b.Velocity.Mul(dt)
 			relDisp := dispA.Sub(dispB)
-			if !needA && !bodyNeedsSweep(b, dispB) && !bodyNeedsSweep(a, relDisp) && b.AngularVelocity.Len2() <= epsilon {
-				continue
+			if !needA && !bodyNeedsSweepOverDT(b, dispB, dt) && !bodyNeedsSweep(a, relDisp) && angA+bodyAngularSweepMargin(b, dt) <= ccdSlop {
+				return true
 			}
 			if hit, ok := SweepDynamicBodies(a, b, dt); ok {
-				hits = append(hits, hit)
+				w.ccdHits = append(w.ccdHits, hit)
 			}
-		}
+			return true
+		})
 	}
-	slices.SortFunc(hits, func(x, y TOIResult) int {
+	if len(w.ccdHits) == 0 {
+		return nil
+	}
+	slices.SortFunc(w.ccdHits, func(x, y TOIResult) int {
 		if x.TOI < y.TOI-epsilon {
 			return -1
 		}
@@ -1222,79 +1345,169 @@ func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
 		}
 		return colliderIndex(x.ColliderB) - colliderIndex(y.ColliderB)
 	})
+	hits := make([]TOIResult, len(w.ccdHits))
+	copy(hits, w.ccdHits)
 	return hits
 }
 
-// ResolveDynamicCCD detects and resolves dynamic-vs-dynamic swept collisions
-// over timestep dt deterministically: for each earliest impact it advances the
-// colliding pair to its TOI, exchanges the normal impulse with restitution, and
-// advances the pair through the remaining fraction (1 - TOI) * dt. Returns the
-// number of resolved impacts.
-func (w *World) ResolveDynamicCCD(dt float64) int {
-	hits := w.SweepDynamicPairs(dt)
-	if len(hits) == 0 {
-		return 0
-	}
-	resolved := 0
-	handled := make([]bool, len(w.bodies)+1)
+// pickEarliestDynamicTOI selects the earliest valid impact in hits, skipping
+// TOI == 0 pairs whose contact points are already separating so resting or
+// separating contacts cannot stall later impacts in the same timestep.
+func pickEarliestDynamicTOI(hits []TOIResult, dt float64) (TOIResult, bool) {
 	for _, hit := range hits {
 		a, b := hit.BodyA, hit.BodyB
 		if a == nil || b == nil {
-			continue
-		}
-		if a.index > 0 && a.index < len(handled) && handled[a.index] {
-			continue
-		}
-		if b.index > 0 && b.index < len(handled) && handled[b.index] {
 			continue
 		}
 		normal := hit.Normal.Normalize()
 		if normal.Len2() <= epsilon {
 			continue
 		}
-		posA, rotA := bodyMotion(a).PoseAt(hit.TOI, dt)
-		posB, rotB := bodyMotion(b).PoseAt(hit.TOI, dt)
-		a.Position = posA
-		a.Rotation = rotA
-		a.refreshWorldInertia()
-		b.Position = posB
-		b.Rotation = rotB
-		b.refreshWorldInertia()
-
+		if hit.TOI > epsilon {
+			return hit, true
+		}
+		posA, _ := bodyMotion(a).PoseAt(hit.TOI, dt)
+		posB, _ := bodyMotion(b).PoseAt(hit.TOI, dt)
 		contactPt := hit.PointA.Add(hit.PointB).Mul(0.5)
-		rA := contactPt.Sub(posA)
-		rB := contactPt.Sub(posB)
-
-		velA := a.Velocity.Add(a.AngularVelocity.Cross(rA))
-		velB := b.Velocity.Add(b.AngularVelocity.Cross(rB))
+		velA := a.Velocity.Add(a.AngularVelocity.Cross(contactPt.Sub(posA)))
+		velB := b.Velocity.Add(b.AngularVelocity.Cross(contactPt.Sub(posB)))
 		// Normal points from B toward A, so closing occurs when (velA - velB).Dot(normal) < 0.
-		vn := velA.Sub(velB).Dot(normal)
-		if vn < 0 {
-			effMass := effectiveMassAlong(normal, a.InvMass, b.InvMass, a.invInertiaWorld, b.invInertiaWorld, rA, rB)
-			if effMass > epsilon {
-				restitution := maxFloat(a.Restitution, b.Restitution)
-				jMag := float64(-(1+restitution)*vn) / effMass
-				if jMag > 0 {
-					impulse := normal.Mul(jMag)
-					a.ApplyImpulse(impulse, contactPt)
-					b.ApplyImpulse(impulse.Neg(), contactPt)
-					resolved++
+		if velA.Sub(velB).Dot(normal) < 0 {
+			return hit, true
+		}
+	}
+	return TOIResult{}, false
+}
+
+// applyDynamicCCDImpulse exchanges a restitution impulse between hit.BodyA and
+// hit.BodyB when their contact points have closing relative velocity.
+func applyDynamicCCDImpulse(hit TOIResult) bool {
+	a, b := hit.BodyA, hit.BodyB
+	if a == nil || b == nil {
+		return false
+	}
+	normal := hit.Normal.Normalize()
+	if normal.Len2() <= epsilon {
+		return false
+	}
+	contactPt := hit.PointA.Add(hit.PointB).Mul(0.5)
+	rA := contactPt.Sub(a.Position)
+	rB := contactPt.Sub(b.Position)
+	velA := a.Velocity.Add(a.AngularVelocity.Cross(rA))
+	velB := b.Velocity.Add(b.AngularVelocity.Cross(rB))
+	// Normal points from B toward A, so closing occurs when (velA - velB).Dot(normal) < 0.
+	vn := velA.Sub(velB).Dot(normal)
+	if vn >= 0 {
+		return false
+	}
+	effMass := effectiveMassAlong(normal, a.InvMass, b.InvMass, a.invInertiaWorld, b.invInertiaWorld, rA, rB)
+	if effMass <= epsilon {
+		return false
+	}
+	restitution := maxFloat(a.Restitution, b.Restitution)
+	jMag := float64(-(1+restitution)*vn) / effMass
+	if jMag <= 0 {
+		return false
+	}
+	impulse := normal.Mul(jMag)
+	a.ApplyImpulse(impulse, contactPt)
+	b.ApplyImpulse(impulse.Neg(), contactPt)
+	return true
+}
+
+// ResolveDynamicCCD detects and resolves dynamic-vs-dynamic swept collisions
+// over timestep dt deterministically across multi-body impacts: it advances
+// iteratively to each earliest TOI, exchanges the normal impulse with
+// restitution, and advances involved bodies through the remaining fraction of
+// dt. Returns the number of resolved impacts.
+func (w *World) ResolveDynamicCCD(dt float64) int {
+	if w == nil || dt <= 0 {
+		return 0
+	}
+	type savedPose struct {
+		pos Vec3
+		rot Quat
+	}
+	n := len(w.bodies)
+	if n == 0 {
+		return 0
+	}
+	initial := make([]savedPose, n)
+	involved := make([]bool, n)
+	for i, b := range w.bodies {
+		if b != nil {
+			b.islandPos = i
+			initial[i] = savedPose{pos: b.Position, rot: b.Rotation}
+		}
+	}
+
+	const maxDynamicTOIPasses = 16
+	resolved := 0
+	rem := 1.0
+	for pass := 0; pass < maxDynamicTOIPasses && rem > 1e-6; pass++ {
+		remDT := float64(dt * rem)
+		hits := w.SweepDynamicPairs(remDT)
+		if len(hits) == 0 {
+			break
+		}
+
+		earliest, ok := pickEarliestDynamicTOI(hits, remDT)
+		if !ok {
+			break
+		}
+
+		sub := clampFloat(earliest.TOI, 0, 1)
+		if sub > 0 {
+			for _, b := range w.bodies {
+				if b == nil || !b.IsDynamic() || b.IsSleeping() {
+					continue
 				}
+				b.Position, b.Rotation = bodyMotion(b).PoseAt(sub, remDT)
+				b.refreshWorldInertia()
 			}
 		}
 
-		rem := 1.0 - hit.TOI
-		if rem > 0 {
-			a.Position, a.Rotation = bodyMotion(a).PoseAt(rem, dt)
-			a.refreshWorldInertia()
-			b.Position, b.Rotation = bodyMotion(b).PoseAt(rem, dt)
+		a, b := earliest.BodyA, earliest.BodyB
+		involved[a.islandPos] = true
+		involved[b.islandPos] = true
+
+		applied := applyDynamicCCDImpulse(earliest)
+		if applied {
+			resolved++
+		}
+
+		rem = float64(rem * (1 - sub))
+		if sub <= epsilon && !applied {
+			break
+		}
+	}
+
+	if resolved == 0 {
+		for i, b := range w.bodies {
+			if b != nil && !involved[i] {
+				b.Position = initial[i].pos
+				b.Rotation = initial[i].rot
+				b.refreshWorldInertia()
+			}
+		}
+		return 0
+	}
+
+	if rem > 1e-6 {
+		remDT := float64(dt * rem)
+		for i, b := range w.bodies {
+			if b == nil || !b.IsDynamic() || b.IsSleeping() || !involved[i] {
+				continue
+			}
+			b.Position, b.Rotation = bodyMotion(b).PoseAt(1.0, remDT)
 			b.refreshWorldInertia()
 		}
-		if a.index > 0 && a.index < len(handled) {
-			handled[a.index] = true
-		}
-		if b.index > 0 && b.index < len(handled) {
-			handled[b.index] = true
+	}
+	for i, b := range w.bodies {
+		if b != nil && !involved[i] {
+			b.Position = initial[i].pos
+			b.Rotation = initial[i].rot
+			b.refreshWorldInertia()
 		}
 	}
 	return resolved
@@ -1328,7 +1541,7 @@ func (w *World) StepDynamicCCD() {
 }
 
 func (w *World) integrateVelocitiesWithDynamicCCD(dt float64) {
-	const maxDynamicTOIPasses = 4
+	const maxDynamicTOIPasses = 8
 	rem := 1.0
 	for pass := 0; pass < maxDynamicTOIPasses && rem > 1e-6; pass++ {
 		remDT := float64(dt * rem)
@@ -1336,38 +1549,18 @@ func (w *World) integrateVelocitiesWithDynamicCCD(dt float64) {
 		if len(hits) == 0 {
 			break
 		}
-		earliest := hits[0]
+		earliest, ok := pickEarliestDynamicTOI(hits, remDT)
+		if !ok {
+			break
+		}
 		sub := clampFloat(earliest.TOI, 0, 1)
 		subDT := float64(remDT * sub)
 		if subDT > 0 {
 			w.integrateVelocities(subDT)
 		}
-		a, b := earliest.BodyA, earliest.BodyB
-		if a != nil && b != nil {
-			normal := earliest.Normal.Normalize()
-			if normal.Len2() > epsilon {
-				contactPt := earliest.PointA.Add(earliest.PointB).Mul(0.5)
-				rA := contactPt.Sub(a.Position)
-				rB := contactPt.Sub(b.Position)
-				velA := a.Velocity.Add(a.AngularVelocity.Cross(rA))
-				velB := b.Velocity.Add(b.AngularVelocity.Cross(rB))
-				vn := velA.Sub(velB).Dot(normal)
-				if vn < 0 {
-					effMass := effectiveMassAlong(normal, a.InvMass, b.InvMass, a.invInertiaWorld, b.invInertiaWorld, rA, rB)
-					if effMass > epsilon {
-						restitution := maxFloat(a.Restitution, b.Restitution)
-						jMag := float64(-(1+restitution)*vn) / effMass
-						if jMag > 0 {
-							impulse := normal.Mul(jMag)
-							a.ApplyImpulse(impulse, contactPt)
-							b.ApplyImpulse(impulse.Neg(), contactPt)
-						}
-					}
-				}
-			}
-		}
+		applied := applyDynamicCCDImpulse(earliest)
 		rem = float64(rem * (1 - sub))
-		if sub == 0 {
+		if sub <= epsilon && !applied {
 			break
 		}
 	}
@@ -1477,7 +1670,7 @@ func (w *World) SweepColliderTOI(moving *Collider, disp Vec3) (TOIResult, bool) 
 		if moving.Body != nil && target.Body == moving.Body {
 			continue
 		}
-		if !collidersInteract(moving, target) {
+		if !collidersInteract(moving, target) || pairIgnored(moving, target) {
 			continue
 		}
 		if !sweepBox.Overlaps(target.AABB()) {

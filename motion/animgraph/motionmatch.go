@@ -702,7 +702,7 @@ func (in *Inertializer) Apply(dst *WorldPose, targetT [][3]float64, targetR [][4
 			dq := quatAxisAngle(in.rotAx[b], ang)
 			dst.localR[b] = quatNormalize(quatMul(dq, targetR[b]))
 		} else {
-			dst.localR[b] = targetR[b]
+			dst.localR[b] = quatNormalize(targetR[b])
 		}
 	}
 	dst.RecomputeWorld()

@@ -3,18 +3,12 @@
 // bundle and scene state. The focus layer is created only when the scene has an
 // interactive node, so scenes without one add no DOM.
 //
-// Functions read their arguments through arguments[n]: the legacy renderer
-// sources avoid implicit-any parameters this way (the Scene3D noImplicitAny
-// ratchet counts them), and the test harnesses load these sources as plain
-// JavaScript, so there are no type annotations here.
-function setupSceneNodeFocusProxies() {
-  const host = arguments[0];
+function setupSceneNodeFocusProxies(host: any) {
   if (!host) return null;
-  return { host: host, layer: null, elements: new Map(), hoverID: "", pressedID: "", disposed: false };
+  return { host: host, layer: null as any, elements: new Map(), hoverID: "", pressedID: "", disposed: false };
 }
 
-function sceneFocusEnsureLayer() {
-  const state = arguments[0];
+function sceneFocusEnsureLayer(state: any) {
   if (state.layer) return state.layer;
   const layer = document.createElement("div");
   layer.setAttribute("data-gosx-scene3d-focus-layer", "true");
@@ -32,8 +26,7 @@ function sceneFocusEnsureLayer() {
 
 // sceneFocusPools returns the node arrays to scan: the frame's render bundle and,
 // when given, the scene state (which carries interactive and label).
-function sceneFocusPools() {
-  const bundle = arguments[0], sceneStateArg = arguments[1];
+function sceneFocusPools(bundle: any, sceneStateArg: any) {
   const pools = [];
   if (bundle && typeof bundle === "object") pools.push(bundle.meshObjects, bundle.objects, bundle.models);
   if (sceneStateArg && typeof sceneStateArg === "object") pools.push(sceneFocusStateNodes(sceneStateArg), sceneStateArg.models);
@@ -45,8 +38,7 @@ function sceneFocusPools() {
 // the list is rebuilt only when the table's interactiveRevision moves; a table
 // without one (a plain Map or array) is read in full every time.
 const sceneFocusStateCache = new WeakMap();
-function sceneFocusStateNodes() {
-  const sceneStateArg = arguments[0];
+function sceneFocusStateNodes(sceneStateArg: any) {
   const table = sceneStateArg.objects;
   if (!table || typeof table !== "object" || typeof table.interactiveRevision !== "number") return sceneStateObjects(sceneStateArg);
   let cached = sceneFocusStateCache.get(table);
@@ -58,10 +50,10 @@ function sceneFocusStateNodes() {
   return cached.nodes;
 }
 
-function sceneFocusCandidates() {
+function sceneFocusCandidates(bundle: any, state: any) {
   const candidates = [];
   const seen = new Set();
-  for (const pool of sceneFocusPools.apply(null, arguments)) {
+  for (const pool of sceneFocusPools(bundle, state)) {
     if (!Array.isArray(pool)) continue;
     for (const node of pool) {
       if (!node || typeof node !== "object" || node.interactive !== true) continue;
@@ -80,21 +72,19 @@ function sceneFocusCandidates() {
 
 // sceneFocusEnabled reports whether the scene has an interactive node now; the
 // pick setup uses it to decide whether canvas picking is needed.
-function sceneFocusEnabled() {
-  return sceneFocusCandidates(null, arguments[0]).length > 0;
+function sceneFocusEnabled(state: any) {
+  return sceneFocusCandidates(null, state).length > 0;
 }
 
 // sceneFocusPointerHandler returns the callback the pick setup calls for each
 // pointer phase (type, targetID, clicked).
-function sceneFocusPointerHandler() {
-  const state = arguments[0];
+function sceneFocusPointerHandler(state: any) {
   return function() {
     dispatchSceneNodeFocusPointer(state, { type: arguments[0], targetID: arguments[1], clicked: arguments[2] });
   };
 }
 
-function sceneFocusDispatch() {
-  const element = arguments[0], type = arguments[1];
+function sceneFocusDispatch(element: any, type: any) {
   if (!element || typeof element.dispatchEvent !== "function") return;
   let event;
   if (typeof Event === "function") {
@@ -105,8 +95,7 @@ function sceneFocusDispatch() {
   element.dispatchEvent(event);
 }
 
-function sceneFocusSetHover() {
-  const state = arguments[0], id = arguments[1];
+function sceneFocusSetHover(state: any, id: any) {
   if (!state || state.hoverID === id) return;
   const previous = state.elements.get(state.hoverID);
   if (previous) {
@@ -121,10 +110,9 @@ function sceneFocusSetHover() {
   }
 }
 
-function syncSceneNodeFocusProxies() {
-  const state = arguments[0];
+function syncSceneNodeFocusProxies(state: any, bundle: any, sceneState: any) {
   if (!state || state.disposed) return;
-  const candidates = sceneFocusCandidates(arguments[1], arguments[2]);
+  const candidates = sceneFocusCandidates(bundle, sceneState);
   if (candidates.length === 0 && state.elements.size === 0) return;
   const nextIDs = new Set(candidates.map(function(item) { return item.id; }));
   for (const [id, element] of state.elements) {
@@ -155,7 +143,7 @@ function syncSceneNodeFocusProxies() {
       element.addEventListener("blur", function() {
         if (state.hoverID === item.id) sceneFocusSetHover(state, "");
       });
-      element.addEventListener("keydown", function(event) {
+      element.addEventListener("keydown", function(event: any) {
         if (event.key !== "Enter" && event.key !== " ") return;
         if (typeof event.preventDefault === "function") event.preventDefault();
         sceneFocusDispatch(element, "click");
@@ -170,8 +158,7 @@ function syncSceneNodeFocusProxies() {
   }
 }
 
-function dispatchSceneNodeFocusPointer() {
-  const state = arguments[0], detail = arguments[1];
+function dispatchSceneNodeFocusPointer(state: any, detail: any) {
   if (!state || state.disposed || !detail) return;
   const type = typeof detail.type === "string" ? detail.type : "";
   const targetID = typeof detail.targetID === "string" ? detail.targetID.trim() : "";
@@ -198,8 +185,7 @@ function dispatchSceneNodeFocusPointer() {
   }
 }
 
-function disposeSceneNodeFocusProxies() {
-  const state = arguments[0];
+function disposeSceneNodeFocusProxies(state: any) {
   if (!state || state.disposed) return;
   state.disposed = true;
   for (const element of state.elements.values()) {

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function loadBench() {
-  const src = fs.readFileSync(path.join(__dirname, "bootstrap.js"), "utf8");
+  const src = fs.readFileSync(path.join(__dirname, "bootstrap-feature-video.js"), "utf8");
   const listeners = [];
   const document = {
     readyState: "loading",
@@ -50,8 +50,10 @@ function loadBench() {
   context.globalThis = context;
   vm.createContext(context);
   vm.runInContext(src, context);
-  assert.equal(listeners.some((entry) => entry.type === "DOMContentLoaded"), true);
-  return context.window.__gosx_bench;
+  return context.window.__gosx_bootstrap_features.video({
+    sceneNumber: (value, fallback) => value == null || !Number.isFinite(Number(value)) ? fallback : Number(value),
+    sceneBool: (value, fallback) => typeof value === "boolean" ? value : fallback,
+  }).bench;
 }
 
 function cueTexts(cues) {

@@ -859,6 +859,7 @@ test("hair-sss-wgpu.renderHairSSSFrame evaluates LTC rect/disk/tube lights, Sepa
     hdrColorView: hdrTex.createView(),
     albedoView: albedoTex.createView(),
     normalView: normTex.createView(),
+    sssMaskView: albedoTex.createView(),
     depthView: depthTex.createView(),
     renderTargetView: outTex.createView(),
     depthTargetView: depthTex.createView(),

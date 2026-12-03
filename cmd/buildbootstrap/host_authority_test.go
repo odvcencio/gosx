@@ -134,7 +134,7 @@ func TestEveryRuntimeTypeScriptAuthorityIsInTheBuildGraph(t *testing.T) {
 	clientJS := shippedClientJS(t)
 	runtimeDir := filepath.Clean(filepath.Join(clientJS, "..", "runtime"))
 	reachable := make(map[string]bool)
-	for _, entry := range outputs {
+	for _, entry := range append(append([]output{}, outputs...), inlineAssets...) {
 		for _, src := range entry.sources {
 			absolute := filepath.Clean(filepath.Join(clientJS, filepath.FromSlash(src.rel)))
 			if strings.HasPrefix(absolute, runtimeDir+string(filepath.Separator)) {
@@ -145,7 +145,6 @@ func TestEveryRuntimeTypeScriptAuthorityIsInTheBuildGraph(t *testing.T) {
 	exempt := map[string]string{
 		filepath.Join(runtimeDir, "types.d.ts"):                       "strict-check ambient declarations",
 		filepath.Join(runtimeDir, "generated", "runtime-abi.ts"):      "consumed by wasm/abi.ts and checked by test-runtime-types",
-		filepath.Join(runtimeDir, "host", "navigation.ts"):            "embedded by host/navigation_asset.go and exercised by the runtime test harness",
 		filepath.Join(runtimeDir, "scene3d", "bootstrap-bridge.d.ts"): "ambient declarations for tsconfig.scene3d.json only; no bundle loads it",
 	}
 	err := filepath.WalkDir(runtimeDir, func(path string, entry os.DirEntry, err error) error {

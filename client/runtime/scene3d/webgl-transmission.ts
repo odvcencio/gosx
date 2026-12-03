@@ -62,8 +62,8 @@ vec3 volumeTransmission(vec3 P, vec3 N, vec3 V, float roughness, float pathLengt
 `;
 
 /** @param {*} gl @returns {*} */
-function sceneCreateTransmissionWebGL(gl) {
-    var texture = null, fbo = null, width = 0, height = 0, hdr = false, ready = false, maxLod = 0;
+function sceneCreateTransmissionWebGL(gl: any) {
+    var texture: any = null, fbo: any = null, width = 0, height = 0, hdr = false, ready = false, maxLod = 0;
     var unit = SCENE_TEXTURE_UNIT_FIRST_SHARED + 5;
     var data = new Float32Array(8);
     function release() {
@@ -73,7 +73,7 @@ function sceneCreateTransmissionWebGL(gl) {
     }
     return {
         /** @param {*} w @param {*} h @param {*} targetHDR @param {*} settings */
-        prepare: function(w, h, targetHDR, settings) {
+        prepare: function(w: any, h: any, targetHDR: any, settings: any) {
             ready = false;
             if (!settings.screen || scenePBRMaxTextureUnits(gl) <= unit) { release(); return false; }
             if (!texture || w !== width || h !== height || hdr !== targetHDR) {
@@ -93,7 +93,7 @@ function sceneCreateTransmissionWebGL(gl) {
             return true;
         },
         /** @param {*} target */
-        capture: function(target) {
+        capture: function(target: any) {
             if (!fbo) return;
             gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer);
             gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
@@ -103,7 +103,7 @@ function sceneCreateTransmissionWebGL(gl) {
             ready = true;
         },
         /** @param {*} uniforms @param {*} mat @param {*} view @param {*} proj @param {*} placeholder */
-        upload: function(uniforms, mat, view, proj, placeholder) {
+        upload: function(uniforms: any, mat: any, view: any, proj: any, placeholder: any) {
             data.set(sceneTransmissionVolume(mat));
             gl.uniform4fv(uniforms.volume, data.subarray(0, 4));
             gl.uniform3fv(uniforms.attenuationColor, data.subarray(4, 7));

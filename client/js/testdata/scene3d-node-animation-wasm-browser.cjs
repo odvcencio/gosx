@@ -159,6 +159,11 @@ window.__gosx_mixer_wrapped = false;
     window.__gosx_motion_wasm = true;
     window.__gosx_wasm_ready = true;
     // Exports exist before the production loader mounts: append bootstrap now.
+    await new Promise(function(resolve, reject) {
+      const provider = document.createElement('script');
+      provider.src = '/host-compat.js'; provider.onload = resolve; provider.onerror = reject;
+      document.body.appendChild(provider);
+    });
     const s = document.createElement('script');
     s.src = '/bootstrap.js';
     s.onerror = function () { window.__gosx_boot_errors.push('bootstrap.js failed to load'); };
@@ -180,6 +185,10 @@ const server = http.createServer((req, res) => {
   if (req.url === '/models/trs.glb') {
     res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': glb.length });
     res.end(glb);
+  } else if (req.url === '/host-compat.js') {
+    const js = fs.readFileSync(path.join(REPO, 'client', 'runtime', 'host', 'host-compat.js'));
+    res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
+    res.end(js);
   } else if (req.url === '/bootstrap.js' || req.url === '/client/js/bootstrap.js') {
     const js = fs.readFileSync(bootstrapPath);
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-length': js.length });

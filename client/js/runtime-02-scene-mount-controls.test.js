@@ -506,6 +506,7 @@ test("Scene3D label layout does not throw under the split runtime+scene3d featur
   mount.id = "scene-split-bundle-label-root";
 
   const env = createContext({
+    scene3DLazyChunks: true,
     elements: [mount],
     enableWebGL: true,
     disableCanvas2D: true,

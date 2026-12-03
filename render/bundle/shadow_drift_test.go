@@ -44,7 +44,7 @@ var shadowSharedTerms = []sharedTerm{
 		id:     "single-mat4-light-uniform",
 		effect: "The shadow pass reads the wrong uniform offset and draws the map from the wrong viewpoint.",
 		goPat:  `struct ShadowUniforms \{\nlightViewProj : mat4x4f,\n\};`,
-		jsPat:  `struct ShadowFrameUniforms \{\nlightViewProjection: mat4x4f,\n\};`,
+		jsPat:  `struct ShadowFrameUniforms \{ lightViewProjection: mat4x4f, \};`,
 	},
 	{
 		id:     "light-uniform-at-group0-binding0",
@@ -62,7 +62,7 @@ var shadowSharedTerms = []sharedTerm{
 		id:     "transform-order-light-then-model-then-position",
 		effect: "Shadow depth is computed in the wrong space, so shadows detach from their casters.",
 		goPat:  `out\.position = [A-Za-z0-9_.]+ \* model \* vec4f\([A-Za-z0-9_.]+, (1\.0)\);`,
-		jsPat:  `out\.clipPos = [A-Za-z0-9_.]+ \* model \* vec4f\([A-Za-z0-9_.]+, (1\.0)\);`,
+		jsPat:  `return VertexOutput\([A-Za-z0-9_.]+ \* model \* vec4f\([A-Za-z0-9_.]+, (1\.0)\), gosxAffineNormal\(model, vec3f\(0\.0,0\.0,1\.0\)\)\.w\);`,
 		want:   "1.0",
 	},
 	{
@@ -177,8 +177,8 @@ var shadowSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "browser drops the homogeneous w",
 		side:    "js",
-		from:    "* model * vec4f(in.position, 1.0);",
-		to:      "* model * vec4f(in.position, 0.0);",
+		from:    "* model * vec4f(in.position, 1.0),",
+		to:      "* model * vec4f(in.position, 0.0),",
 		wantRow: "transform-order-light-then-model-then-position",
 	},
 	{
@@ -352,7 +352,7 @@ var browserShadowCullSites = []shadowCullSite{
 		where:   "16a-scene-webgpu.js wgpuCreateShadowPipeline",
 		effect:  "Every WebGPU shadow under a non-instanced draw switches between the near and the far surface of its caster, so peter-panning appears or self-shadowing acne appears.",
 		source:  "webgpu",
-		pattern: `label: "gosx-shadow",[\s\S]{0,800}?cullMode: "([a-z]+)"`,
+		pattern: `wgpuRenderPipe\(device, "gosx-shadow",[\s\S]{0,800}?cullMode: "([a-z]+)"`,
 		want:    "front",
 	},
 	{
@@ -360,7 +360,7 @@ var browserShadowCullSites = []shadowCullSite{
 		where:   "16a-scene-webgpu.js wgpuCreateShadowInstancedPipeline",
 		effect:  "The instanced shadow draw stops agreeing with the plain one, so two copies of one authored mesh cast two different shadows.",
 		source:  "webgpu",
-		pattern: `label: "gosx-shadow-instanced",[\s\S]{0,800}?cullMode: "([a-z]+)"`,
+		pattern: `wgpuRenderPipe\(device, "gosx-shadow-instanced",[\s\S]{0,800}?cullMode: "([a-z]+)"`,
 		want:    "none",
 	},
 	{
@@ -424,9 +424,9 @@ func checkBrowserShadowCullSites(sites []shadowCullSite, webgpu, webglShadowPass
 // depth-only fragment because one batch may contain both determinant signs.
 func checkBrowserReflectionFrontFaceContract(webgpu, webgl string) []string {
 	requirements := []struct{ id, where, source, needle string }{
-		{"webgpu-static-front-face-option", jsWebGPURendererFile, webgpu, `primitive: { topology: "triangle-list", cullMode: "front", frontFace: frontFace || "ccw" }`},
+		{"webgpu-static-front-face-option", jsWebGPURendererFile, webgpu, `{ topology: "triangle-list", cullMode: "front", frontFace: frontFace || "ccw" }`},
 		{"webgpu-reflected-static-cw", jsWebGPURendererFile, webgpu, `pipeState.shadowReflectedPipeline = wgpuCreateShadowPipeline(device, pipeState.shadowBindGroupLayout, pipeState.shadowVertexModule, "cw")`},
-		{"webgpu-instanced-orientation", jsWebGPURendererFile, webgpu, `out.orientation = gosxAffineNormal(model, vec3f(0.0,0.0,1.0)).w;`},
+		{"webgpu-instanced-orientation", jsWebGPURendererFile, webgpu, `return VertexOutput(shadowFrame.lightViewProjection * model * vec4f(in.position, 1.0), gosxAffineNormal(model, vec3f(0.0,0.0,1.0)).w);`},
 		{"webgpu-instanced-fragment-classifier", jsWebGPURendererFile, webgpu, `if (frontFacing != (in.orientation > 0.0)) { discard; }`},
 		{"webgl-reflected-static-front-face", jsWebGLRendererFile, webgl, `gl.frontFace(obj.directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) < 0 ? gl.CW : gl.CCW);`},
 		{"webgl-front-face-restore", jsWebGLRendererFile, webgl, `gl.frontFace(gl.CCW);`},
@@ -583,15 +583,15 @@ var shadowCullGuardMutations = []shadowCullMutation{
 	{
 		name:    "browser WebGPU moves the plain shadow pipeline to back-face culling",
 		side:    "webgpu",
-		from:    "label: \"gosx-shadow\",\n      layout: device.createPipelineLayout({ bindGroupLayouts: [shadowLayout] }),",
-		to:      "label: \"gosx-shadow\",\n      layout: device.createPipelineLayout({ bindGroupLayouts: [shadowLayout] }),\n      primitive: { topology: \"triangle-list\", cullMode: \"back\" },",
+		from:    `{ topology: "triangle-list", cullMode: "front", frontFace: frontFace || "ccw" }`,
+		to:      `{ topology: "triangle-list", cullMode: "back", frontFace: frontFace || "ccw" }`,
 		wantRow: "webgpu-plain-shadow-pipeline-culls-front",
 	},
 	{
 		name:    "browser WebGPU reintroduces fixed culling on the mixed-sign instanced shadow pipeline",
 		side:    "webgpu",
-		from:    `primitive: { topology: "triangle-list", cullMode: "none", frontFace: "ccw" }`,
-		to:      `primitive: { topology: "triangle-list", cullMode: "front", frontFace: "ccw" }`,
+		from:    `{ topology: "triangle-list", cullMode: "none", frontFace: "ccw" }`,
+		to:      `{ topology: "triangle-list", cullMode: "front", frontFace: "ccw" }`,
 		wantRow: "webgpu-instanced-shadow-pipeline-classifies-orientation",
 	},
 	{

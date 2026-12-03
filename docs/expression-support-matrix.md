@@ -18,7 +18,7 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 
 | Backend | Agrees | Diverges | Unsupported | Total |
 |---|---|---|---|---|
-| transpile | 61 | 0 | 20 | 81 |
+| transpile | 65 | 0 | 16 | 81 |
 | route | 80 | 1 | 0 | 81 |
 | client-vm | 79 | 2 | 0 | 81 |
 
@@ -155,21 +155,17 @@ Notes:
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
-| `ternary_plain_value` | `props.Flag ? "yes" : "no"` | unsupported | agrees: `yes` | agrees: `yes` |
-| `ternary_jsx_both_branches` | `props.Flag ? <span>yes</span> : <b>no</b>` | unsupported | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` |
-| `and_jsx_conditional_true` | `props.Flag && <span>yes</span>` | unsupported | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` |
-| `and_jsx_conditional_false` | `props.Flag && <span>yes</span>` | unsupported | agrees: `(empty)` | agrees: `(empty)` |
+| `ternary_plain_value` | `props.Flag ? "yes" : "no"` | agrees: `yes` | agrees: `yes` | agrees: `yes` |
+| `ternary_jsx_both_branches` | `props.Flag ? <span>yes</span> : <b>no</b>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` |
+| `and_jsx_conditional_true` | `props.Flag && <span>yes</span>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` |
+| `and_jsx_conditional_false` | `props.Flag && <span>yes</span>` | agrees: `(empty)` | agrees: `(empty)` | agrees: `(empty)` |
 
 Notes:
 
-- `ternary_plain_value`: GSX-only ternary (Go has none) on a plain (non-JSX) value; route/exprternary.go now recognizes the syntax go/parser rejects, so route/client-vm agree
-  - transpile unsupported: GSX ternary "?:" is not valid Go syntax; transpile.go has no lowering for gsx_ternary_expression, so Transpile fails with "illegal character U+003F '?'"
-- `ternary_jsx_both_branches`: ternary with a JSX element on both branches lowers to two <If> subtrees (ir/lower.go's lowerConditionalExprContainer); route/VM agree
-  - transpile unsupported: GSX ternary "?:" is not valid Go syntax and transpile.go has no JSX-conditional lowering either; author <If cond={...}>...</If> instead for a transpile-safe conditional
-- `and_jsx_conditional_true`: GSX's `cond && <jsx>` sugar (not real Go's &&) mounts the element when true; route/VM agree
-  - transpile unsupported: transpile.go has no lowering for the "cond && <jsx>" structural sugar; it emits the JSX element's "<" byte-for-byte into a Go expression position, which fails to parse ("expected operand, found '<'")
+- `ternary_plain_value`: GSX-only ternary (Go has none) on a plain (non-JSX) value; route/exprternary.go now recognizes the syntax go/parser rejects, so all three backends agree
+- `ternary_jsx_both_branches`: ternary with a JSX element on both branches lowers to two <If> subtrees (ir/lower.go's lowerConditionalExprContainer); all three backends agree
+- `and_jsx_conditional_true`: GSX's `cond && <jsx>` sugar (not real Go's &&) mounts the element when true; all three backends agree
 - `and_jsx_conditional_false`: same sugar, false case renders nothing
-  - transpile unsupported: same as and_jsx_conditional_true: transpile has no lowering for this sugar
 
 ## indexing
 

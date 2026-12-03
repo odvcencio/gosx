@@ -38,7 +38,7 @@
   // --- failures: console.error once per cause, plus a window event ---
 
   var reported = Object.create(null);
-  function fail(key, reason, mount) {
+  function fail(key: any, reason: string, mount: any) {
     var id = key + "|" + reason;
     if (!reported[id]) {
       reported[id] = true;
@@ -54,7 +54,7 @@
   // --- decode ---
 
   // parse returns the frame, or a string naming why the bytes are not one.
-  function parse(bytes) {
+  function parse(bytes: any) {
     var u8 = bytes instanceof Uint8Array ? bytes : bytes && bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null;
     if (!u8 || u8.length < HEADER || u8[0] !== 0x47 || u8[1] !== 0x53 || u8[2] !== 0x58 || u8[3] !== 0x54) return "not a GSXT data texture frame";
     if (u8[4] !== 1) return "unsupported frame version " + u8[4];
@@ -82,7 +82,7 @@
 
   // --- store ---
 
-  function destroy(record) {
+  function destroy(record: any) {
     record.dead = true;
     for (var i = 0; i < record.live.length; i++) {
       try { record.live[i].destroy(); } catch (_e) {}
@@ -90,16 +90,16 @@
     record.live.length = 0;
   }
 
-  function create(frame) {
+  function create(frame: any) {
     var f = FORMATS[frame.format], buffer = new ArrayBuffer(frame.width * frame.height * f.bytes);
     return {
       key: frame.key, width: frame.width, height: frame.height, format: frame.format, bytes: f.bytes,
       buffer: buffer, u8: new Uint8Array(buffer), typed: new f.view(buffer),
-      seq: 0, floor: 0, log: [], targets: new WeakMap(), live: [], dead: false,
+      seq: 0, floor: 0, log: [] as any[], targets: new WeakMap(), live: [] as any[], dead: false,
     };
   }
 
-  function write(record, frame) {
+  function write(record: any, frame: any) {
     var rowBytes = frame.w * record.bytes, stride = record.width * record.bytes;
     if (frame.w === record.width) {
       record.u8.set(frame.texels, frame.y * stride);
@@ -113,7 +113,7 @@
 
   // dirty returns the rectangle a target at sequence `since` must upload, or
   // null if it is current. A target older than the trimmed log gets everything.
-  function dirty(record, since) {
+  function dirty(record: any, since: any) {
     if (since === record.seq) return null;
     if (since < record.floor) return { x: 0, y: 0, w: record.width, h: record.height };
     var x0 = record.width, y0 = record.height, x1 = 0, y1 = 0;
@@ -127,7 +127,7 @@
 
   // apply decodes one frame into the store. It returns {applied, ...} and never
   // throws; a bad frame fails visibly through fail().
-  function apply(bytes, scheduleRender, mount) {
+  function apply(bytes: any, scheduleRender: any, mount: any) {
     var frame = parse(bytes);
     if (typeof frame === "string") return fail("", frame, mount);
     var key = frame.key, last = revisions.get(key) || 0;
@@ -154,7 +154,7 @@
 
   // refKey returns the data texture key a material binds to a texture
   // descriptor, or null when the value is not a "gosx:data:" reference.
-  function refKey(material, tex) {
+  function refKey(material: any, tex: any) {
     var values = material && material.customUniforms, value = values && tex && tex.name ? values[tex.name] : undefined;
     if (value && typeof value === "object") value = value.resource || value.ref || value.sceneResource;
     value = typeof value === "string" ? value.trim() : "";
@@ -162,7 +162,7 @@
   }
 
   // A descriptor with no format means the host default, rgba8unorm.
-  function lookup(key, tex) {
+  function lookup(key: any, tex: any) {
     var record = textures.get(key);
     if (!record) return null;
     var want = tex.format || "rgba8unorm";
@@ -175,7 +175,7 @@
 
   // --- WebGPU ---
 
-  function webgpuView(device, material, tex) {
+  function webgpuView(device: any, material: any, tex: any) {
     var key = refKey(material, tex);
     var record = key === null ? null : lookup(key, tex);
     if (!record) return null;
@@ -199,7 +199,7 @@
 
   // --- WebGL2 ---
 
-  function glEntry(gl, record, key) {
+  function glEntry(gl: any, record: any, key: any) {
     var entry = record.targets.get(gl), f = FORMATS[record.format];
     if (entry && gl.isTexture && !gl.isTexture(entry.texture)) entry = null; // context was lost and restored
     if (!entry) {
@@ -242,7 +242,7 @@
   // textureSize); WebGL2's GLES 3.00 target reads the size off the texture and
   // has no such uniform. It returns false when the material does not name a
   // data texture here, so the caller binds the texture the ordinary way.
-  function webglBind(gl, info, unit, loc, material, tex, placeholder) {
+  function webglBind(gl: any, info: any, unit: number, loc: any, material: any, tex: any, placeholder: any) {
     var key = refKey(material, tex);
     if (key === null) return false;
     // Select the unit first: creating or updating the texture binds it, and that
@@ -265,7 +265,7 @@
     webgpuView: webgpuView,
     webglBind: webglBind,
     // info reports a stored texture, or null.
-    info: function(key) {
+    info: function(key: any) {
       var r = textures.get(key);
       return r ? { key: key, width: r.width, height: r.height, format: FORMATS[r.format].name, seq: r.seq } : null;
     },

@@ -113,7 +113,9 @@ interface ElioSynthesizer {
 interface ElioSynthMaterialsContext {
   device: any;
   encoder?: any;
-  owner?: object;
+  owner?: any;
+  resources?: any;
+  textureCache?: Map<string, any>;
   materials?: any[];
   recipes?: Array<ElioSynthRecipe | Uint8Array | { key?: string; recipe: ElioSynthRecipe | Uint8Array }>;
   bundle?: any;
@@ -545,12 +547,6 @@ interface ElioSynthMaterialsResult {
       },
     });
     let pDownsampleMip: any = null;
-    let mipUniformBuf: any = null;
-
-    const uniformBuf = device.createBuffer({ label: prefix + "uniforms", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const opStorageBuf = device.createBuffer({ label: prefix + "ops", size: MAX_NODES * 112, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    owned.add(uniformBuf);
-    owned.add(opStorageBuf);
 
     function destroyTex(tex: any): void {
       if (!tex) return;
@@ -601,10 +597,15 @@ interface ElioSynthMaterialsResult {
           },
         });
       }
-      if (!mipUniformBuf) {
-        mipUniformBuf = device.createBuffer({ label: prefix + "mip-uniforms", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-        owned.add(mipUniformBuf);
-      }
+      // Allocate 256-byte aligned per-mip uniform slots so queue.writeBuffer across levels/chains never clobbers prior dispatches.
+      const slotStride = 256;
+      const slotCount = mipCount - 1;
+      const chainUniformBuf = device.createBuffer({
+        label: prefix + "mip-uniforms-" + tag,
+        size: slotCount * slotStride,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+      owned.add(chainUniformBuf);
       let mw = width;
       let mh = height;
       const uData = new Uint32Array(4);
@@ -615,14 +616,15 @@ interface ElioSynthMaterialsResult {
         uData[1] = mh >>> 0;
         uData[2] = isNormal ? 1 : 0;
         uData[3] = 0;
-        device.queue.writeBuffer(mipUniformBuf, 0, uData);
+        const offset = (level - 1) * slotStride;
+        device.queue.writeBuffer(chainUniformBuf, offset, uData);
         const srcView = tex.createView({ dimension: "2d", baseMipLevel: level - 1, mipLevelCount: 1 });
         const dstView = tex.createView({ dimension: "2d", baseMipLevel: level, mipLevelCount: 1 });
         const bgMip = device.createBindGroup({
           label: prefix + "bg-mip-" + tag + "-" + level,
           layout: pDownsampleMip.getBindGroupLayout ? pDownsampleMip.getBindGroupLayout(0) : undefined,
           entries: [
-            { binding: 0, resource: { buffer: mipUniformBuf } },
+            { binding: 0, resource: { buffer: chainUniformBuf, offset, size: 16 } },
             { binding: 1, resource: srcView },
             { binding: 2, resource: dstView },
           ],
@@ -650,6 +652,10 @@ interface ElioSynthMaterialsResult {
       const [width, height] = r.resolution;
       const wantMips = Boolean(opts.generateMipmaps ?? defaultOpts.generateMipmaps);
       const mipLevelCount = wantMips ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
+      const uniformBuf = device.createBuffer({ label: prefix + compiled.key + "-uniforms", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const opStorageBuf = device.createBuffer({ label: prefix + compiled.key + "-ops", size: compiled.opBuffer.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      owned.add(uniformBuf);
+      owned.add(opStorageBuf);
       device.queue.writeBuffer(opStorageBuf, 0, compiled.opBuffer);
 
       const uArr = new ArrayBuffer(48);
@@ -813,6 +819,137 @@ interface ElioSynthMaterialsResult {
   }
 
   const deviceSynthesizers = new WeakMap<object, ElioSynthesizer>();
+  const ownerSynthTexCaches = new WeakMap<object, { cache: Map<string, any>; keys: Set<string> }>();
+
+  function resolveSynthOwnerKey(ownerOrCtx: any, device?: any): object | null {
+    if (ownerOrCtx && typeof ownerOrCtx === "object") {
+      if (ownerOrCtx.owner && typeof ownerOrCtx.owner === "object") return ownerOrCtx.owner;
+      if (ownerOrCtx.resources && typeof ownerOrCtx.resources === "object") {
+        return ownerOrCtx.resources.owner || ownerOrCtx.resources;
+      }
+      if (!device) return ownerOrCtx;
+    }
+    return (device && typeof device === "object") ? device : null;
+  }
+
+  function synthTextureCacheKey(descriptor: Record<string, any>): string {
+    return [
+      descriptor.uri,
+      descriptor.role,
+      descriptor.colorSpace,
+      descriptor.view,
+      descriptor.format,
+      descriptor.width,
+      descriptor.height,
+      descriptor.faces,
+      descriptor.mipLevels,
+      descriptor.previewURI,
+      descriptor.refinementURI,
+      descriptor.wrapS,
+      descriptor.wrapT,
+    ].join("\u0000");
+  }
+
+  function wireMaterialSynthTextures(mat: any, texSet: ElioSynthTextureSet, texCache?: Map<string, any>, ownerKey?: object): void {
+    if (!mat || typeof mat !== "object") return;
+    mat._elioSynthTextures = texSet;
+    const descriptors: Record<string, any> = Object.assign({}, mat.textureDescriptors || null);
+    const wrapMode = 10497;
+    const slots = [
+      { prop: "texture", descKey: "baseColor", role: "base-color", colorSpace: "srgb", texture: texSet.albedo, view: texSet.views.albedo },
+      { prop: "normalMap", descKey: "normal", role: "normal", colorSpace: "linear", texture: texSet.normal, view: texSet.views.normal },
+      { prop: "roughnessMap", descKey: "roughness", role: "roughness", colorSpace: "linear", texture: texSet.orm, view: texSet.views.orm },
+      { prop: "metalnessMap", descKey: "metalness", role: "metalness", colorSpace: "linear", texture: texSet.orm, view: texSet.views.orm },
+      { prop: "occlusionMap", descKey: "occlusion", role: "ambient-occlusion", colorSpace: "linear", texture: texSet.orm, view: texSet.views.orm },
+    ];
+    let inserted = false;
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i]!;
+      const uri = "elio-synth://" + texSet.key + "/" + slot.descKey;
+      if (!mat[slot.prop] || (typeof mat[slot.prop] === "string" && mat[slot.prop].startsWith("elio-synth://"))) {
+        mat[slot.prop] = uri;
+      }
+      const desc = {
+        uri,
+        role: slot.role,
+        colorSpace: slot.colorSpace,
+        view: "2d",
+        format: "rgba8unorm",
+        width: texSet.width,
+        height: texSet.height,
+        faces: 0,
+        mipLevels: texSet.mipLevelCount,
+        previewURI: "",
+        refinementURI: "",
+        wrapS: wrapMode,
+        wrapT: wrapMode,
+      };
+      if (!descriptors[slot.descKey] || (typeof descriptors[slot.descKey].uri === "string" && descriptors[slot.descKey].uri.startsWith("elio-synth://"))) {
+        descriptors[slot.descKey] = desc;
+      }
+      if (texCache && typeof texCache.set === "function") {
+        const cKey = synthTextureCacheKey(descriptors[slot.descKey]);
+        texCache.set(cKey, {
+          texture: slot.texture,
+          view: slot.view,
+          src: uri,
+          descriptor: descriptors[slot.descKey],
+          colorSpace: slot.colorSpace,
+          levels: texSet.mipLevelCount,
+          loaded: true,
+          pending: false,
+          failed: false,
+          generation: (texCache as any)._gosxGeneration || null,
+          disposed: false,
+          syntheticElio: true,
+        });
+        if (ownerKey) {
+          let tracked = ownerSynthTexCaches.get(ownerKey);
+          if (!tracked) {
+            tracked = { cache: texCache, keys: new Set<string>() };
+            ownerSynthTexCaches.set(ownerKey, tracked);
+          }
+          tracked.keys.add(cKey);
+        }
+        inserted = true;
+      }
+    }
+    mat.textureDescriptors = descriptors;
+    if (inserted && texCache && (texCache as any)._gosxGeneration && typeof (texCache as any)._gosxGeneration.onResourceReady === "function") {
+      (texCache as any)._gosxGeneration.onResourceReady();
+    }
+  }
+
+  function resolveMaterialTexture(mat: any, slot = "baseColor"): { texture: any; view: any; descriptor: any } | null {
+    const texSet: ElioSynthTextureSet | undefined = mat && mat._elioSynthTextures;
+    if (!texSet) return null;
+    const s = String(slot || "baseColor").toLowerCase();
+    if (s === "basecolor" || s === "albedo" || s === "texture") {
+      return { texture: texSet.albedo, view: texSet.views.albedo, descriptor: mat.textureDescriptors?.baseColor || null };
+    }
+    if (s === "normal" || s === "normalmap") {
+      return { texture: texSet.normal, view: texSet.views.normal, descriptor: mat.textureDescriptors?.normal || null };
+    }
+    if (s === "roughness" || s === "roughnessmap" || s === "metalness" || s === "metalnessmap" || s === "occlusion" || s === "occlusionmap" || s === "orm") {
+      return { texture: texSet.orm, view: texSet.views.orm, descriptor: mat.textureDescriptors?.[s.replace("map", "")] || mat.textureDescriptors?.roughness || null };
+    }
+    if (s === "height" || s === "heightmap") {
+      return { texture: texSet.heightTex, view: texSet.views.height, descriptor: null };
+    }
+    return null;
+  }
+
+  function resolveMaterialTextures(mat: any): Record<string, { texture: any; view: any; descriptor: any }> | null {
+    if (!mat || !mat._elioSynthTextures) return null;
+    return {
+      baseColor: resolveMaterialTexture(mat, "baseColor")!,
+      normal: resolveMaterialTexture(mat, "normal")!,
+      roughness: resolveMaterialTexture(mat, "roughness")!,
+      metalness: resolveMaterialTexture(mat, "metalness")!,
+      occlusion: resolveMaterialTexture(mat, "occlusion")!,
+      height: resolveMaterialTexture(mat, "height")!,
+    };
+  }
 
   function ensureSynthesizedMaterials(ctx: ElioSynthMaterialsContext): ElioSynthMaterialsResult {
     const empty: ElioSynthMaterialsResult = {
@@ -825,13 +962,9 @@ interface ElioSynthMaterialsResult {
       synthesizer: null,
     };
     if (!ctx || !ctx.device) return empty;
-    const ownerKey: object = ctx.owner || ctx.device;
+    const ownerKey: object = resolveSynthOwnerKey(ctx, ctx.device) || ctx.device;
     if (ctx.dispose === true) {
-      const prev = deviceSynthesizers.get(ownerKey);
-      if (prev) {
-        prev.dispose();
-        deviceSynthesizers.delete(ownerKey);
-      }
+      disposeDevice(ownerKey);
       return empty;
     }
 
@@ -853,7 +986,7 @@ interface ElioSynthMaterialsResult {
     for (let i = 0; i < mats.length; i++) {
       const mat = mats[i];
       if (!mat) continue;
-      const payload = mat.elioBinary || mat.elioRecipe || mat.synthRecipe || mat.elioGraph;
+      const payload = mat.elioBinary || mat.elioRecipe || mat.synthRecipe || mat.elioGraph || (mat.elioSynth && (mat.elioSynth.recipe || (mat.elioSynth.nodes ? mat.elioSynth : null)));
       if (payload) recipes.push({ payload, mat });
     }
     const envRecipes = ctx.environment && ctx.environment.elioSynth && Array.isArray(ctx.environment.elioSynth.recipes)
@@ -877,6 +1010,10 @@ interface ElioSynthMaterialsResult {
     }
 
     const texturesByKey: Record<string, ElioSynthTextureSet> = Object.create(null);
+    const texCache: Map<string, any> | undefined = ctx.textureCache
+      || (ctx.owner && ctx.owner.textureCache)
+      || (ctx.resources && ctx.resources.textureCache)
+      || undefined;
     let synthesized = 0;
     let cacheHits = 0;
     for (let i = 0; i < recipes.length; i++) {
@@ -892,7 +1029,7 @@ interface ElioSynthMaterialsResult {
       if (texSet.cached) cacheHits++;
       else synthesized++;
       if (entry.mat) {
-        entry.mat._elioSynthTextures = texSet;
+        wireMaterialSynthTextures(entry.mat, texSet, texCache, ownerKey);
       }
     }
 
@@ -912,12 +1049,22 @@ interface ElioSynthMaterialsResult {
     };
   }
 
-  function disposeDevice(ownerOrDevice: object): void {
-    if (!ownerOrDevice) return;
-    const synth = deviceSynthesizers.get(ownerOrDevice);
+  function disposeDevice(ownerOrDevice: any): void {
+    const key = resolveSynthOwnerKey(ownerOrDevice);
+    if (!key) return;
+    const trackedTex = ownerSynthTexCaches.get(key);
+    if (trackedTex) {
+      for (const ck of trackedTex.keys) {
+        const rec = trackedTex.cache.get(ck);
+        if (rec) rec.disposed = true;
+        trackedTex.cache.delete(ck);
+      }
+      ownerSynthTexCaches.delete(key);
+    }
+    const synth = deviceSynthesizers.get(key);
     if (synth) {
       synth.dispose();
-      deviceSynthesizers.delete(ownerOrDevice);
+      deviceSynthesizers.delete(key);
     }
   }
 
@@ -927,6 +1074,8 @@ interface ElioSynthMaterialsResult {
     compileRecipe,
     createSynthesizer,
     ensureSynthesizedMaterials,
+    resolveMaterialTexture,
+    resolveMaterialTextures,
     disposeDevice,
   };
 })();

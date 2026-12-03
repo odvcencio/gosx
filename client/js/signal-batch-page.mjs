@@ -40,7 +40,7 @@ export async function bootPage(options) {
   const storeEnd = layout.indexOf(storeEndMarker);
   if (storeStart < 0 || storeEnd < 0) throw new Error("shared signal store not found in " + options.tree);
   const storeApi = new Function("window", "document", "console",
-    "const GOSX_VERSION='bench';\n" + layout.slice(storeStart, storeEnd + storeEndMarker.length) +
+    "const GOSX_VERSION='bench'; const gosxNamespace = window.__gosx || (window.__gosx = {});\n" + layout.slice(storeStart, storeEnd + storeEndMarker.length) +
     "\nreturn {gosxReadSharedSignal, gosxNotifySharedSignal, gosxSubscribeSharedSignal, setSharedSignalValue};")(globalThis, globalThis.document, console);
   const mounting = fs.readFileSync(path.join(options.tree, "client/js/bootstrap-src/30b-tail-engine-mounting.ts"), "utf8");
   const contextSource = mounting.slice(mounting.indexOf("function createEngineContext("), mounting.indexOf("async function mountEngine("));

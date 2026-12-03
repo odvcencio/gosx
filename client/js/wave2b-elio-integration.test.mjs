@@ -310,7 +310,7 @@ test("WebGPU PR #13 Selena surface instanced culling & gosx:elio resource refs w
   const schemaSrc = fs.readFileSync(path.join(bootstrapDir, "15-scene-ir-schema.ts"), "utf8");
 
   assert.match(webgpuBundleSrc, /function wgpuInstancedCullReady\([^)]*\)\s*\{\s*return Boolean\(cullSys && cullSys\.isReady\(\)\)/);
-  assert.match(webgpuBundleSrc, /wgpuInstancedPipelineParts\(detail,\s*pipeState\.pbrPipelineLayout,\s*pipeState\.detailResources,[\s\S]*?"pbr-instanced-cull"\)/);
+  assert.match(webgpuBundleSrc, /wgpuInstancedPipelineParts\(detail,\s*lean \? pipeState\._lpL : pipeState\.pbrPipelineLayout,\s*pipeState\.detailResources,[\s\S]*?isCull \? "pbr-instanced-cull" : undefined\)/);
   assert.match(webgpuBundleSrc, /getPBRInstancedCullPipeline\([^)]*variant\)/);
   assert.match(webgpuBundleSrc, /function wgpuSyncElioSceneGraphs\(/);
   assert.match(webglBundleSrc, /function sceneWebGLSyncElioGraphs\(/);

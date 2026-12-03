@@ -191,7 +191,7 @@ test("initial document navigation state replays after parser-built links exist",
 test("bootstrap restores legacy page navigation into the preserved namespace", async () => {
   const env = createContext({ elements: [] });
   const navigation = { navigate() {}, revalidate() {} };
-  const namespace = { request() {}, relay: {} };
+  const namespace = { host: env.context.__gosx.host, runtime: env.context.__gosx.runtime, request() {}, relay: {} };
   env.context.__gosx = namespace;
   env.context.__gosx_page_nav = navigation;
 
@@ -333,7 +333,7 @@ test("navigation runtime swaps managed head/body and calls page lifecycle hooks"
   runScript(navigationSource, env.context, "navigation_runtime.js");
   assert.equal(env.context.__gosx.navigation, env.context.__gosx_page_nav);
   assert.equal(typeof env.context.__gosx.navigation.navigate, "function");
-  const clickListener = env.document.eventListeners.get("click")[0];
+  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
   let prevented = false;
   clickListener({
     type: "click",
@@ -725,7 +725,7 @@ test("managed links retain the current page on pre-apply failures and can retry"
     env.context.__gosx_bootstrap_page = async function() {};
     runScript(navigationSource, env.context, "navigation_runtime.js");
     draft.focus();
-    const click = () => env.document.eventListeners.get("click")[0]({
+    const click = () => env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({
       type: "click", button: 0, target: link, defaultPrevented: false,
       metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
       preventDefault() { this.defaultPrevented = true; },
@@ -761,7 +761,7 @@ test("hostless navigation errors replace older alerts and can be dismissed", asy
     return element;
   };
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const click = target => env.document.eventListeners.get("click")[0]({
+  const click = target => env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({
     type: "click", button: 0, target, defaultPrevented: false,
     metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
     preventDefault() { this.defaultPrevented = true; },
@@ -795,7 +795,7 @@ test("managed navigation failures use the page's alert toast host", async () => 
   host.setAttribute("data-gosx-toast-host", "");
   const env = createContext({elements: [link, host], fetchRoutes: {[url]: {ok: false, status: 503, text: "unavailable", url}}});
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("click")[0]({type: "click", button: 0, target: link,
+  env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({type: "click", button: 0, target: link,
     defaultPrevented: false, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
     preventDefault() { this.defaultPrevented = true; }});
   await flushAsyncWork();
@@ -816,7 +816,7 @@ test("managed links still hard-load when page application fails", async () => {
     parseHTML() { return buildNavigatedDocument({title: "Target", bodyNodes: [new FakeElement("main", null)]}); }});
   env.context.__gosx_dispose_page = async function() { throw new Error("dispose failed"); };
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("click")[0]({type: "click", button: 0, target: link,
+  env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({type: "click", button: 0, target: link,
     defaultPrevented: false, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
     preventDefault() { this.defaultPrevented = true; }});
   await flushAsyncWork();
@@ -1553,7 +1553,7 @@ test("navigation runtime sends typed beacons once per soft navigation path", asy
   });
   assert.match(payload.navigation_id, /^[0-9a-f-]{36}$/);
 
-  const clickListener = env.document.eventListeners.get("click")[0];
+  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
   clickListener({
     type: "click",
     button: 0,
@@ -3434,7 +3434,7 @@ test("navigation runtime prefetches marked links and reuses cached HTML", async 
   assert.equal(env.fetchCalls.length, 1);
   assert.equal(link.getAttribute("data-gosx-prefetch-state"), "ready");
 
-  const clickListener = env.document.eventListeners.get("click")[0];
+  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
   clickListener({
     type: "click",
     button: 0,
@@ -3662,7 +3662,7 @@ test("navigation runtime leaves non-interceptable links to native handling", asy
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const clickListener = env.document.eventListeners.get("click")[0];
+  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
   for (const [link, overrides] of [
     [hashLink, {}],
     [externalLink, {}],
@@ -3723,7 +3723,7 @@ test("navigation runtime consumes exact current-page link clicks without soft na
   await flushAsyncWork();
 
   let prevented = false;
-  const clickListener = env.document.eventListeners.get("click")[0];
+  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
   clickListener({
     type: "click",
     target: link,
@@ -4354,7 +4354,7 @@ test("action redirect fetch suppresses an older same-tab hub refresh echo", asyn
   runScript(navigationSource, env.context, "navigation_runtime.js");
   env.context.__gosx.hubs = new Map();
   runScript(
-    `(function(){${hubConnectionsSource}\nwindow.__test_applyHubBindings = applyHubBindings;})();`,
+    `(function(){const gosxHost = window.__gosx.host; const gosxHostCompatibility = gosxHost.compatibility;\n${hubConnectionsSource}\nwindow.__test_applyHubBindings = applyHubBindings;})();`,
     env.context,
     "30c-tail-hub-connections.js",
   );
@@ -4452,7 +4452,7 @@ test("Hub refresh waits for a real pending navigation before refreshing its sett
     env.context.__gosx.hubs = new Map();
     const timers = installManualTimers(env.context);
     runScript(
-      `(function(){${hubConnectionsSource}\nwindow.__test_applyHubBindings = applyHubBindings;})();`,
+      `(function(){const gosxHost = window.__gosx.host; const gosxHostCompatibility = gosxHost.compatibility;\n${hubConnectionsSource}\nwindow.__test_applyHubBindings = applyHubBindings;})();`,
       env.context,
       "30c-tail-hub-connections.js",
     );
@@ -5394,7 +5394,7 @@ test("managed redirect results become dismissible visible feedback in the destin
   assert.equal(env.document.dispatchedEvents.some((event) => event.type === "gosx:toast:show"), true);
 
   const dismiss = toast.querySelector("[data-gosx-toast-dismiss]");
-  env.document.eventListeners.get("click")[0]({
+  env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({
     type: "click",
     target: dismiss,
     preventDefault() {},
@@ -6421,7 +6421,7 @@ test("countdown then=\"revalidate\" is a no-op when the page has no revalidate r
   timers.runInterval(1000);
   await flushAsyncWork();
 
-  assert.equal(env.fetchCalls.length, 0, "with no revalidate root on the page, then=\"revalidate\" must no-op");
+  assert.equal(env.fetchCalls.filter((call) => !call.url.endsWith("navigation-countdown.js")).length, 0, "with no revalidate root on the page, then=\"revalidate\" must no-op");
 });
 
 test("countdown generation guard stops the shared timer on navigation, and its old elements never update again", async () => {
@@ -6542,7 +6542,7 @@ test("countdown boot survives a segment name that collides with an Object.protot
 
   assert.equal(typeof env.context.__gosx.navigation, "object", "the navigation runtime must still publish");
   assert.equal(typeof env.context.__gosx.navigation.navigate, "function");
-  assert.equal(env.context.document.eventListeners.get("click").length, 2, "the navigation click listener and the cue-toggle click listener must both still install");
+  assert.ok(env.context.document.eventListeners.get("click").some((listener) => listener.name === "onCueToggleClick"));
 });
 
 test("countdown boot survives a \"__proto__\" segment name", () => {

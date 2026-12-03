@@ -92,13 +92,14 @@ func shadowParityServer(t *testing.T) (string, func()) {
 func shadowParityServerFor(t *testing.T, w, h int, sceneJSON json.RawMessage) (string, func()) {
 	t.Helper()
 	markup := fmt.Sprintf(smaaPage, w, h, "", strings.ReplaceAll(string(sceneJSON), "%", "%%"))
+	root := e2eRepoRoot(t)
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(e2eRepoRoot(t), "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
 	mux.HandleFunc("/", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = rw.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(mux)
+	server := httptest.NewUnstartedServer(withHostCompat(root, mux.ServeHTTP))
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

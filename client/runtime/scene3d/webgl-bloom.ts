@@ -1,7 +1,7 @@
 // Opt-in HDR mip bloom. Scratch targets avoid framebuffer feedback on upsample.
-function createSceneWebGLMipBloom(host) {
+function createSceneWebGLMipBloom(host: any) {
   var gl = host.gl;
-  var levels = [];
+  var levels: any[] = [];
   var header = "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_texture;\nout vec4 fragColor;\n";
   var prefilterSource = header + [
     "uniform float u_threshold;",
@@ -40,7 +40,7 @@ function createSceneWebGLMipBloom(host) {
     "}",
   ].join("\n");
 
-  function number(value, fallback) {
+  function number(value: any, fallback: any) {
     return typeof value === "number" && isFinite(value) ? value : fallback;
   }
 
@@ -52,7 +52,7 @@ function createSceneWebGLMipBloom(host) {
     levels = [];
   }
 
-  function ensureLevels(w, h) {
+  function ensureLevels(w: any, h: any) {
     if (levels.length && levels[0].base.width === w && levels[0].base.height === h) return;
     dispose();
     for (var i = 0; i < 6; i++) {
@@ -64,11 +64,11 @@ function createSceneWebGLMipBloom(host) {
     }
   }
 
-  function draw(prog, input, target) {
+  function draw(prog: any, input: any, target: any) {
     host.beginPostPass(prog, input, target.fbo, target.width, target.height);
   }
 
-  function bloomTexture(prog, texture) {
+  function bloomTexture(prog: any, texture: any) {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.uniform1i(gl.getUniformLocation(prog.program, "u_bloomTexture"), 1);
@@ -76,7 +76,7 @@ function createSceneWebGLMipBloom(host) {
 
   return {
     dispose: dispose,
-    apply: function(args) {
+    apply: function(args: any) {
       var effect = args.effect;
       var prefilter = host.getProgram("bloomMipPrefilter", prefilterSource);
       var downsample = host.getProgram("bloomMipDownsample", downsampleSource);

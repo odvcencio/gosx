@@ -61,6 +61,7 @@ interface PathTracerFrameInput {
   invViewProj?: Float32Array | number[];
   viewProj?: Float32Array | number[];
   prevViewProj?: Float32Array | number[];
+  historyViewProj?: Float32Array | number[];
   cameraPos?: [number, number, number];
   cameraForward?: [number, number, number];
   cameraRight?: [number, number, number];
@@ -124,11 +125,27 @@ interface PathTracerController {
   const DI_RES_FLOATS = 8; // 32 bytes per reservoir
   const GI_RES_FLOATS = 16; // 64 bytes per reservoir
 
+  const PT_PIXEL_BYTES = Math.max(GBUFFER_FLOATS, PATH_STATE_FLOATS, DI_RES_FLOATS, GI_RES_FLOATS) * 4;
+
+  function pathTracerPixelLimit(limits: any): number {
+    return Math.floor(Math.min(limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
+      limits?.maxBufferSize ?? Infinity) / PT_PIXEL_BYTES);
+  }
+
+  function pathTracerResolution(device: any, width: number, height: number): [number, number] {
+    const limit = pathTracerPixelLimit(device.limits);
+    const maxSide = device.limits?.maxTextureDimension2D ?? 8192;
+    const scale = Math.min(1, Math.sqrt(limit / (width * height)), maxSide / width, maxSide / height);
+    const w = Math.max(1, Math.min(limit, Math.floor(width * scale)));
+    return [w, Math.max(1, Math.min(Math.floor(limit / w), Math.floor(height * scale)))];
+  }
+
   function isSupported(device: any, adapter?: any): boolean {
     if (!device || typeof device.createComputePipeline !== "function" || typeof device.createBuffer !== "function") {
       return false;
     }
     const limits = (device && device.limits) || (adapter && adapter.limits) || null;
+    if (pathTracerPixelLimit(limits) < 1) return false;
     if (limits) {
       if (typeof limits.maxStorageBuffersPerShaderStage === "number" && limits.maxStorageBuffersPerShaderStage < 6) {
         return false;
@@ -1116,6 +1133,7 @@ interface PathTracerController {
       throw new Error("pathtracer-wgpu: WebGPU device is required");
     }
     const cfg = normalizeConfig(opts && opts.config);
+    [cfg.width, cfg.height] = pathTracerResolution(device, cfg.width, cfg.height);
     const prefix = (opts && opts.labelPrefix) || "gosx-pt-";
     const defaultHost = opts && opts.host;
 
@@ -1126,6 +1144,7 @@ interface PathTracerController {
     let resets = 0;
     let resetReason = "";
     let lastViewProj: Float32Array | null = null;
+    let prevRayViewProj: Float32Array | undefined;
     let lastInvViewProj: Float32Array | null = null;
     let lastCameraPos: number[] | null = null;
     let lastGeometryHash = "";
@@ -1173,10 +1192,12 @@ interface PathTracerController {
     let gbufferBuffer: any = null;
     let pathQueueA: any = null;
     let pathQueueB: any = null;
-    let diResA: any = null;
-    let diResB: any = null;
-    let giResA: any = null;
-    let giResB: any = null;
+    let diResPrev: any = null;
+    let diResCurr: any = null;
+    let diResTemp: any = null;
+    let giResPrev: any = null;
+    let giResCurr: any = null;
+    let giResTemp: any = null;
 
     let directTex: { tex: any; view: any } | null = null;
     let indirectTex: { tex: any; view: any } | null = null;
@@ -1207,19 +1228,23 @@ interface PathTracerController {
       destroyBuf(gbufferBuffer);
       destroyBuf(pathQueueA);
       destroyBuf(pathQueueB);
-      destroyBuf(diResA);
-      destroyBuf(diResB);
-      destroyBuf(giResA);
-      destroyBuf(giResB);
+      destroyBuf(diResPrev);
+      destroyBuf(diResCurr);
+      destroyBuf(diResTemp);
+      destroyBuf(giResPrev);
+      destroyBuf(giResCurr);
+      destroyBuf(giResTemp);
 
       const stor = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
       gbufferBuffer = device.createBuffer({ label: prefix + "gbuffer", size: pxCount * GBUFFER_FLOATS * 4, usage: stor });
       pathQueueA = device.createBuffer({ label: prefix + "paths-a", size: pxCount * PATH_STATE_FLOATS * 4, usage: stor });
       pathQueueB = device.createBuffer({ label: prefix + "paths-b", size: pxCount * PATH_STATE_FLOATS * 4, usage: stor });
-      diResA = device.createBuffer({ label: prefix + "di-res-a", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
-      diResB = device.createBuffer({ label: prefix + "di-res-b", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
-      giResA = device.createBuffer({ label: prefix + "gi-res-a", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
-      giResB = device.createBuffer({ label: prefix + "gi-res-b", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
+      diResPrev = device.createBuffer({ label: prefix + "di-res-prev", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
+      diResCurr = device.createBuffer({ label: prefix + "di-res-curr", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
+      diResTemp = device.createBuffer({ label: prefix + "di-res-temp", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
+      giResPrev = device.createBuffer({ label: prefix + "gi-res-prev", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
+      giResCurr = device.createBuffer({ label: prefix + "gi-res-curr", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
+      giResTemp = device.createBuffer({ label: prefix + "gi-res-temp", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
 
       destroyTex(directTex); destroyTex(indirectTex);
       destroyTex(svgfHistA); destroyTex(svgfHistB);
@@ -1394,10 +1419,14 @@ interface PathTracerController {
 
       const geomHash = (frame && frame.geometryHash) || (activeBVH.getPack ? activeBVH.getPack().digestHex : "") || "";
       const lightHash = hashLightState(packedLights, cfg.skyColor, cfg.sunDirection, cfg.sunColor, cfg.sunIntensity);
+      // Temporal jitter changes the ray matrices every frame. Only stable
+      // camera motion should invalidate the accumulated samples.
+      const historyViewProj = frame?.historyViewProj || frame?.viewProj;
+      const historyInvViewProj = frame?.historyViewProj ? null : frame?.invViewProj;
       const camMoved =
         Boolean(frame && frame.cameraDirty) ||
-        mat4Changed(lastViewProj, frame && frame.viewProj) ||
-        mat4Changed(lastInvViewProj, frame && frame.invViewProj) ||
+        mat4Changed(lastViewProj, historyViewProj) ||
+        mat4Changed(lastInvViewProj, historyInvViewProj || undefined) ||
         vec3Changed(lastCameraPos, frame && frame.cameraPos);
       const lightsChanged = lastLightHash !== "" && lightHash !== lastLightHash;
       const geomChanged = lastGeometryHash !== "" && geomHash !== lastGeometryHash;
@@ -1413,13 +1442,17 @@ interface PathTracerController {
         resetReason = triggeredReason;
       }
 
-      if (frame && frame.viewProj && frame.viewProj.length >= 16) {
+      if (historyViewProj && historyViewProj.length >= 16) {
         if (!lastViewProj) lastViewProj = new Float32Array(16);
-        for (let i = 0; i < 16; i++) lastViewProj[i] = Number(frame.viewProj[i]) || 0;
+        for (let i = 0; i < 16; i++) lastViewProj[i] = Number(historyViewProj[i]) || 0;
       }
-      if (frame && frame.invViewProj && frame.invViewProj.length >= 16) {
+      if (historyInvViewProj && historyInvViewProj.length >= 16) {
         if (!lastInvViewProj) lastInvViewProj = new Float32Array(16);
-        for (let i = 0; i < 16; i++) lastInvViewProj[i] = Number(frame.invViewProj[i]) || 0;
+        for (let i = 0; i < 16; i++) lastInvViewProj[i] = Number(historyInvViewProj[i]) || 0;
+      } else lastInvViewProj = null;
+      if (frame?.viewProj && frame.viewProj.length >= 16) {
+        frame = { ...frame, prevViewProj: frame.prevViewProj || prevRayViewProj };
+        prevRayViewProj = new Float32Array(frame.viewProj!.slice(0, 16));
       }
       if (frame && frame.cameraPos && frame.cameraPos.length >= 3) {
         lastCameraPos = [frame.cameraPos[0] ?? 0, frame.cameraPos[1] ?? 0, frame.cameraPos[2] ?? 0];
@@ -1493,7 +1526,7 @@ interface PathTracerController {
               { binding: 0, resource: { buffer: mainUniformBuffer } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: lightBuffer } },
-              { binding: 3, resource: { buffer: diResA } },
+              { binding: 3, resource: { buffer: diResCurr } },
             ],
           }));
           pass.dispatchWorkgroups(wgX, wgY, 1);
@@ -1510,9 +1543,9 @@ interface PathTracerController {
               { binding: 0, resource: { buffer: mainUniformBuffer } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: lightBuffer } },
-              { binding: 3, resource: { buffer: diResA } },
-              { binding: 4, resource: { buffer: diResB } },
-              { binding: 5, resource: { buffer: diResA } },
+              { binding: 3, resource: { buffer: diResCurr } },
+              { binding: 4, resource: { buffer: diResPrev } },
+              { binding: 5, resource: { buffer: diResTemp } },
             ],
           }));
           pass.dispatchWorkgroups(wgX, wgY, 1);
@@ -1529,8 +1562,8 @@ interface PathTracerController {
               { binding: 0, resource: { buffer: mainUniformBuffer } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: lightBuffer } },
-              { binding: 3, resource: { buffer: diResA } },
-              { binding: 4, resource: { buffer: diResB } },
+              { binding: 3, resource: { buffer: diResTemp } },
+              { binding: 4, resource: { buffer: diResCurr } },
               { binding: 5, resource: directTex!.view },
             ],
           }));
@@ -1570,7 +1603,7 @@ interface PathTracerController {
               { binding: 2, resource: { buffer: qIn } },
               { binding: 3, resource: { buffer: qOut } },
               { binding: 4, resource: { buffer: countersBuffer } },
-              { binding: 5, resource: { buffer: giResA } },
+              { binding: 5, resource: { buffer: giResCurr } },
               { binding: 6, resource: indirectTex!.view },
             ],
           }));
@@ -1591,9 +1624,9 @@ interface PathTracerController {
             entries: [
               { binding: 0, resource: { buffer: mainUniformBuffer } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
-              { binding: 2, resource: { buffer: giResA } },
-              { binding: 3, resource: { buffer: giResB } },
-              { binding: 4, resource: { buffer: giResA } },
+              { binding: 2, resource: { buffer: giResCurr } },
+              { binding: 3, resource: { buffer: giResPrev } },
+              { binding: 4, resource: { buffer: giResTemp } },
             ],
           }));
           pass.dispatchWorkgroups(wgX, wgY, 1);
@@ -1609,8 +1642,8 @@ interface PathTracerController {
             entries: [
               { binding: 0, resource: { buffer: mainUniformBuffer } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
-              { binding: 2, resource: { buffer: giResA } },
-              { binding: 3, resource: { buffer: giResB } },
+              { binding: 2, resource: { buffer: giResTemp } },
+              { binding: 3, resource: { buffer: giResCurr } },
               { binding: 4, resource: indirectTex!.view },
             ],
           }));
@@ -1706,6 +1739,12 @@ interface PathTracerController {
         blitPass.end();
       }
 
+      if (cfg.restirDI) {
+        const tmpDI = diResPrev; diResPrev = diResCurr; diResCurr = tmpDI;
+      }
+      if (cfg.restirGI) {
+        const tmpGI = giResPrev; giResPrev = giResCurr; giResCurr = tmpGI;
+      }
       frameIndex++;
       return true;
     };
@@ -1743,8 +1782,7 @@ interface PathTracerController {
       render,
       resize: (width: number, height: number) => {
         if (disposed) return;
-        const w = Math.max(1, width | 0);
-        const h = Math.max(1, height | 0);
+        const [w, h] = pathTracerResolution(device, Math.max(1, width | 0), Math.max(1, height | 0));
         if (w === cfg.width && h === cfg.height) return;
         cfg.width = w;
         cfg.height = h;
@@ -1765,8 +1803,8 @@ interface PathTracerController {
         indirectBuffer.destroy?.();
         gbufferBuffer?.destroy?.();
         pathQueueA?.destroy?.(); pathQueueB?.destroy?.();
-        diResA?.destroy?.(); diResB?.destroy?.();
-        giResA?.destroy?.(); giResB?.destroy?.();
+        diResPrev?.destroy?.(); diResCurr?.destroy?.(); diResTemp?.destroy?.();
+        giResPrev?.destroy?.(); giResCurr?.destroy?.(); giResTemp?.destroy?.();
         directTex?.tex.destroy?.(); indirectTex?.tex.destroy?.();
         svgfHistA?.tex.destroy?.(); svgfHistB?.tex.destroy?.();
         svgfMomA?.tex.destroy?.(); svgfMomB?.tex.destroy?.();
@@ -1785,13 +1823,25 @@ interface PathTracerController {
     configKey: string;
   }>();
 
-  function disposePathTracerResources(device?: any): void {
-    if (!device || typeof device !== "object") return;
-    const entry = devicePTState.get(device);
+  function resolvePTOwnerKey(ownerOrCtx: any, device?: any): object | null {
+    if (ownerOrCtx && typeof ownerOrCtx === "object") {
+      if (ownerOrCtx.owner && typeof ownerOrCtx.owner === "object") return ownerOrCtx.owner;
+      if (ownerOrCtx.resources && typeof ownerOrCtx.resources === "object") {
+        return ownerOrCtx.resources.owner || ownerOrCtx.resources;
+      }
+      if (!device) return ownerOrCtx;
+    }
+    return (device && typeof device === "object") ? device : null;
+  }
+
+  function disposePathTracerResources(ownerOrDevice?: any): void {
+    const key = resolvePTOwnerKey(ownerOrDevice);
+    if (!key) return;
+    const entry = devicePTState.get(key);
     if (!entry) return;
     entry.controller?.dispose();
     entry.bvhSync?.dispose?.();
-    devicePTState.delete(device);
+    devicePTState.delete(key);
   }
 
   function mapBundleLights(rawLights: any): PathTracerLightInput[] | undefined {
@@ -1845,10 +1895,11 @@ interface PathTracerController {
       normCfg.progressive ? 1 : 0,
     ].join("|");
 
-    let state = devicePTState.get(device);
+    const ownerKey = resolvePTOwnerKey(ctx, device) || device;
+    let state = devicePTState.get(ownerKey);
     if (!state) {
       state = { controller: null, bvhSync: null, configKey: "" };
-      devicePTState.set(device, state);
+      devicePTState.set(ownerKey, state);
     }
 
     const bvhApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_bvh_wgpu_api) || null;
@@ -1896,6 +1947,7 @@ interface PathTracerController {
       invViewProj: ctx.invViewProj,
       viewProj: ctx.viewProj,
       prevViewProj: ctx.prevViewProj,
+      historyViewProj: ctx.historyViewProj,
       cameraPos: ctx.cameraPos || (cam.x != null ? [cam.x, cam.y ?? 1.5, cam.z ?? 4] : undefined),
       cameraForward: ctx.cameraForward,
       cameraRight: ctx.cameraRight,

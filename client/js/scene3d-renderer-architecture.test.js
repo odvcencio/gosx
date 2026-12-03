@@ -51,6 +51,15 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+test("the shipped WebGPU renderer destroys all startup allocations on disposal", async () => {
+  const { renderer, fake } = await createBoardWebGPUHarness();
+  const allocations = [...fake.state.buffers, ...fake.state.textures];
+  assert.equal(allocations.length, 10, "startup allocations");
+  assert.equal(allocations.filter(resource => !resource.destroyed).length, 10, "live before disposal");
+  renderer.dispose();
+  assert.equal(allocations.filter(resource => !resource.destroyed).length, 0, "live after disposal");
+});
+
 test("renderer source sets are manifest-ordered and reject missing, reordered, duplicate, or unregistered sources", () => {
   for (const backend of ["webgl", "webgpu"]) {
     assert.deepEqual(rendererBackendSources(backend), architecture.sourceSets[backend].sources);
@@ -261,9 +270,9 @@ test("repo-wide renderer references scan Git-tracked text without suffix escape 
       "probe.yml",
     ]);
     const generated = [...generatedBootstrapArtifactPaths()];
-    assert.equal(generated.length, 264); // includes Wave 1 (+4), Wave 2 (+36), Wave 3 (+8), Wave 4 (+4) lazy chunks
+    assert.equal(generated.length, 292); // includes Wave 1 (+4), Wave 2 (+36), Wave 3 (+8), Wave 4 (+4), Wave 5A (+24), Wave 5B (+4) lazy chunks
     assert.ok(["", ".map", ".gz", ".br"].every(suffix => generated.includes("client/js/bootstrap-feature-scene3d-model-preparation.js" + suffix)));
-    assert.ok(["bootstrap-controller-input", "bootstrap-feature-deferred-engines", "bootstrap-feature-browser-services", "bootstrap-feature-workbench", "bootstrap-feature-hub-document", "bootstrap-feature-netplay", "bootstrap-feature-arcade-audio", "bootstrap-feature-engine-worker", "bootstrap-feature-scene3d-experience", "bootstrap-feature-motion-transport", "bootstrap-feature-motion-svg", "bootstrap-feature-motion-scene", "bootstrap-feature-motion-track"].every((file) => ["", ".map", ".gz", ".br"].every((suffix) => generated.includes("client/js/" + file + ".js" + suffix))));
+    assert.ok(["bootstrap-controller-input", "bootstrap-feature-deferred-engines", "bootstrap-feature-browser-services", "bootstrap-feature-video", "bootstrap-feature-workbench", "bootstrap-feature-hub-document", "bootstrap-feature-netplay", "bootstrap-feature-arcade-audio", "bootstrap-feature-engine-worker", "bootstrap-feature-scene3d-experience", "bootstrap-feature-motion-transport", "bootstrap-feature-motion-svg", "bootstrap-feature-motion-scene", "bootstrap-feature-motion-track"].every((file) => ["", ".map", ".gz", ".br"].every((suffix) => generated.includes("client/js/" + file + ".js" + suffix))));
     assert.ok(generated.includes("client/js/bootstrap-feature-scene3d-hydrate.js"));
     assert.ok(generated.includes("client/js/bootstrap-feature-scene3d-hydrate.js.map"));
     assert.ok(generated.includes("client/js/bootstrap-feature-scene3d-hydrate.js.gz"));

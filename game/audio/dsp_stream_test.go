@@ -43,12 +43,13 @@ func (c *dspFakeCompressor) Configure(threshold, ratio, attack, release float64)
 
 type dspFakeSource struct {
 	*dspFakeNode
+	rate    float64
 	onEnded func()
 }
 
-func (s *dspFakeSource) SetLoop(bool)            {}
-func (s *dspFakeSource) SetPlaybackRate(float64) {}
-func (s *dspFakeSource) Start(float64)           {}
+func (s *dspFakeSource) SetLoop(bool)              {}
+func (s *dspFakeSource) SetPlaybackRate(r float64) { s.rate = r }
+func (s *dspFakeSource) Start(float64)             {}
 func (s *dspFakeSource) Stop(float64) {
 	if s.onEnded != nil {
 		fn := s.onEnded
@@ -134,7 +135,7 @@ func (h *dspFakeHost) CreateCompressor() CompressorNode {
 	return &dspFakeCompressor{dspFakeNode: &dspFakeNode{name: "comp"}}
 }
 func (h *dspFakeHost) CreateSource(b Buffer) SourceNode {
-	return &dspFakeSource{dspFakeNode: &dspFakeNode{name: "src"}}
+	return &dspFakeSource{dspFakeNode: &dspFakeNode{name: "src"}, rate: 1}
 }
 func (h *dspFakeHost) Destination() Node                      { return h.dest }
 func (h *dspFakeHost) DecodeAudioData([]byte) (Buffer, error) { return "buf", nil }

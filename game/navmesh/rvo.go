@@ -8,7 +8,8 @@ import (
 )
 
 const (
-	rvoEpsilon = 1e-6
+	rvoEpsilon         = 1e-6
+	defaultAgentHeight = 1.8
 )
 
 // CrowdAgent holds the state and steering parameters of one RVO2 agent.
@@ -18,6 +19,7 @@ type CrowdAgent struct {
 	Velocity          Vec3
 	PreferredVelocity Vec3
 	Radius            float64
+	Height            float64
 	MaxSpeed          float64
 	NeighborDist      float64
 	TimeHorizon       float64
@@ -144,6 +146,9 @@ func (c *Crowd) AddAgent(a CrowdAgent) int {
 	}
 	if a.Radius <= 0 {
 		a.Radius = 0.4
+	}
+	if a.Height <= 0 {
+		a.Height = defaultAgentHeight
 	}
 	if a.MaxSpeed <= 0 {
 		a.MaxSpeed = 3.5
@@ -316,8 +321,21 @@ func cellBucket(gx, gz, tableSize int) int {
 	return int(h & uint64(tableSize-1))
 }
 
+func agentHeight(a *CrowdAgent) float64 {
+	if a != nil && a.Height > 0 {
+		return a.Height
+	}
+	return defaultAgentHeight
+}
+
+func verticalRangesOverlap(minA, maxA, minB, maxB float64) bool {
+	return minA < maxB-rvoEpsilon && minB < maxA-rvoEpsilon
+}
+
 func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
 	ag := &c.agents[agentIdx]
+	agMinY := ag.Position.Y
+	agMaxY := agMinY + agentHeight(ag)
 	rangeSq := float64(ag.NeighborDist * ag.NeighborDist)
 	minGX, minGZ := c.cellCoords(Vec3{X: ag.Position.X - ag.NeighborDist, Z: ag.Position.Z - ag.NeighborDist})
 	maxGX, maxGZ := c.cellCoords(Vec3{X: ag.Position.X + ag.NeighborDist, Z: ag.Position.Z + ag.NeighborDist})
@@ -348,6 +366,11 @@ func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
 				if !other.Active {
 					continue
 				}
+				otherMinY := other.Position.Y
+				otherMaxY := otherMinY + agentHeight(other)
+				if !verticalRangesOverlap(agMinY, agMaxY, otherMinY, otherMaxY) {
+					continue
+				}
 				dSq := vec2{x: other.Position.X, z: other.Position.Z}.sub(posI).len2()
 				if dSq <= rangeSq {
 					c.nbrScratch = append(c.nbrScratch, agentNeighbor{
@@ -374,6 +397,13 @@ func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
 
 func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
 	ag := &c.agents[agentIdx]
+	agMinY := ag.Position.Y
+	agH := agentHeight(ag)
+	agMaxY := agMinY + agH
+	wallH := agH
+	if c.mesh != nil && c.mesh.AgentHeight > wallH {
+		wallH = c.mesh.AgentHeight
+	}
 	posA := vec2{x: ag.Position.X, z: ag.Position.Z}
 	velA := vec2{x: ag.Velocity.X, z: ag.Velocity.Z}
 	pref := vec2{x: ag.PreferredVelocity.X, z: ag.PreferredVelocity.Z}
@@ -383,12 +413,27 @@ func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
 
 	c.orcaScratch = c.orcaScratch[:0]
 
-	// 1. Static obstacle segment ORCA lines (full avoidance weight 1.0).
+	// 1. Static obstacle segment ORCA lines (full avoidance weight 1.0), filtered by vertical overlap.
 	invTimeHorizonObst := 1.0 / ag.TimeHorizonObst
 	obstRange := float64(ag.TimeHorizonObst*ag.MaxSpeed) + ag.Radius
 	for _, seg := range c.obstacles {
 		a := vec2{x: seg.A.X, z: seg.A.Z}
 		b := vec2{x: seg.B.X, z: seg.B.Z}
+		ab := b.sub(a)
+		abLen2 := ab.len2()
+		if abLen2 <= rvoEpsilon*rvoEpsilon {
+			continue
+		}
+		t := posA.sub(a).dot(ab) / abLen2
+		if t < 0 {
+			t = 0
+		} else if t > 1 {
+			t = 1
+		}
+		segY := seg.A.Y + float64((seg.B.Y-seg.A.Y)*t)
+		if !verticalRangesOverlap(agMinY, agMaxY, segY, segY+wallH) {
+			continue
+		}
 		if line, ok := obstacleSegmentORCALine(posA, velA, ag.Radius, invTimeHorizonObst, dt, obstRange, a, b); ok {
 			c.orcaScratch = append(c.orcaScratch, line)
 		}
@@ -517,16 +562,16 @@ func obstacleSegmentORCALine(pos, vel vec2, radius, invTau, dt, obstRange float6
 		invDt := 1.0 / dt
 		return orcaLine{
 			point:     away.mul(float64((radius - dist) * invDt)),
-			direction: vec2{x: -away.z, z: away.x},
+			direction: vec2{x: away.z, z: -away.x},
 		}, true
 	}
 
 	// Half-plane boundary parallel to segment / closest-point normal keeping agent outside.
 	dist := math.Sqrt(distSq)
 	toward := relPos.mul(1.0 / dist)
-	// Feasible velocities must satisfy: vel . (-toward) >= - (dist - radius) * invTau
-	// i.e. left of direction = (toward.z, -toward.x) through point = toward * (dist - radius) * invTau.
-	dir := vec2{x: toward.z, z: -toward.x}
+	// Feasible velocities must satisfy: (-toward) . (res - pt) >= 0, i.e., toward . res <= (dist - radius) * invTau.
+	// Left-hand normal of dir = (-toward.z, toward.x) is (-dir.z, dir.x) = -toward (away from wall).
+	dir := vec2{x: -toward.z, z: toward.x}
 	pt := toward.mul(float64((dist - radius) * invTau))
 	_ = vel
 	return orcaLine{point: pt, direction: dir}, true

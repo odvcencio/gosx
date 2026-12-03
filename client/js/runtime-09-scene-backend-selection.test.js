@@ -927,6 +927,7 @@ async function mountLostWaterWebGPU() {
           };
         `,
       },
+      "/gosx/bootstrap-feature-scene3d-webgpu-water.js": { text: freshFeatureBundleSource("scene3d-webgpu-water") },
       "/gosx/bootstrap-feature-scene3d-webgl.js": { text: unusableWaterWebGLChunkSource },
     },
     manifest: {
@@ -954,6 +955,10 @@ async function mountLostWaterWebGPU() {
       ],
     },
   });
+  const sceneTag = env.document.createElement("script");
+  sceneTag.setAttribute("data-gosx-script", "feature-scene3d");
+  sceneTag.setAttribute("data-gosx-scene3d-webgpu-water-url", "/gosx/bootstrap-feature-scene3d-webgpu-water.js");
+  env.document.head.appendChild(sceneTag);
   const timers = installManualTimers(env.context);
   const raf = installManualRAF(env.context);
   env.context.console.info = function() {};

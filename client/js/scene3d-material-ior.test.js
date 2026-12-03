@@ -372,7 +372,7 @@ test("mount model override plumbing applies ior to raw and inline material", () 
   const context = createSceneCoreContext();
   runFragment(context, sliceBetween(mountSource,
     "function sceneModelMaterialOverrideSource",
-    "function sceneApplyModelLOD"), "mount-override-extract.js");
+    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
 
   const applied = callIn(context,
     'sceneApplyMaterialOverride({ material: { ior: 1.33, color: "#ffffff" } }, { ior: 2.42 })');
@@ -397,7 +397,7 @@ test("instanced GLB -> override chain preserves the raw glTF authored ior", () =
   const context = createSceneCoreContext();
   runFragment(context, sliceBetween(mountSource,
     "function sceneModelMaterialOverrideSource",
-    "function sceneApplyModelLOD"), "mount-override-extract.js");
+    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
 
   // The chain runs the real instanced-GLB batch normalization (one default
   // instance merged into the raw entry) into the real batch-to-models
@@ -554,7 +554,10 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
     sliceBetween(source, "function scenePBRSRGBChannelToLinear", "const SCENE_PBR_VERTEX_SOURCE"),
     sliceBetween(source, "function scenePBRDielectricF0", "function scenePBRCacheBaseUniforms"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
+    sliceBetween(source, "function scenePBRUploadLegacyMaterial", "function sceneWebGLObjectReflected"),
+    "function uploadMaterial(gl, uniforms, material, textureCache) {",
     sliceBetween(source, "function uploadMaterial", "function applyBlendMode"),
+    "return uploadMaterial(uniforms, material); }",
     // Recording GL boundary: exactly the uniform setters uploadMaterial
     // issues, keyed by the slot's production uniform name.
     "function recordingGL() {" +
@@ -676,23 +679,23 @@ test("WebGPU material uniform packing carries the effective specular factors wit
   // extends to 256 bytes with the glTF material-parity fields (normalScale,
   // occlusionStrength, emissiveColor, rim term). Struct line matching
   // allows the production aligned whitespace.
-  const structStart = indexOfMatch(source, /"struct MaterialUniforms \{"/);
-  const matrixLine = indexOfMatch(source, /"\s+modelMatrix: mat4x4f,"/);
-  const signsLine = indexOfMatch(source, /"\s+modelScaleSigns: vec4f,"/);
-  const f0Line = indexOfMatch(source, /"\s+dielectricF0: f32,"/);
-  const structClose = source.indexOf('"};",', structStart);
+  const structStart = indexOfMatch(source, /struct MaterialUniforms \{/);
+  const matrixLine = indexOfMatch(source, /\bmodelMatrix: mat4x4f,/);
+  const signsLine = indexOfMatch(source, /\bmodelScaleSigns: vec4f,/);
+  const f0Line = indexOfMatch(source, /\bdielectricF0: f32,/);
+  const structClose = source.indexOf('};', structStart);
   assert.ok(structStart >= 0, "MaterialUniforms struct found");
   assert.ok(matrixLine > structStart && signsLine > matrixLine, "model transform slots preserved");
   assert.ok(f0Line > signsLine && f0Line < structClose, "dielectricF0 appended inside the struct");
-  const specF0Line = indexOfMatch(source, /"\s+specularF0: vec3f,"/);
-  const specF90Line = indexOfMatch(source, /"\s+specularF90: f32,"/);
+  const specF0Line = indexOfMatch(source, /\bspecularF0: vec3f,/);
+  const specF90Line = indexOfMatch(source, /\bspecularF90: f32,/);
   assert.ok(specF0Line > f0Line && specF90Line > specF0Line && specF90Line < structClose,
     "effective specular factors appended after dielectricF0");
-  const specIntensityFlagLine = indexOfMatch(source, /"\s+hasSpecularIntensityMap: u32,"/);
+  const specIntensityFlagLine = indexOfMatch(source, /\bhasSpecularIntensityMap: u32,/);
   assert.ok(specIntensityFlagLine > f0Line && specIntensityFlagLine < specF0Line,
     "hasSpecularIntensityMap declared after dielectricF0 and before specularF0");
   for (const flag of ["hasAlbedoMap", "hasNormalMap", "hasRoughnessMap", "hasMetalnessMap", "hasEmissiveMap", "receiveShadow", "hasOcclusionMap"]) {
-    const flagLine = indexOfMatch(source, new RegExp('"\\s+' + flag + ': u32,"'));
+    const flagLine = indexOfMatch(source, new RegExp('\\b' + flag + ': u32,'));
     assert.ok(flagLine > structStart && flagLine < matrixLine, flag + " texture-flag slot preserved");
   }
   assert.match(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(336\)/);

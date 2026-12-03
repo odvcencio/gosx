@@ -32,6 +32,7 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/buildmanifest"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	runtimewasm "m31labs.dev/gosx/client/runtime/wasm"
 	"m31labs.dev/gosx/client/vm"
 	"m31labs.dev/gosx/command"
@@ -159,6 +160,7 @@ type Summary struct {
 	// a scene label; without this URL the loader falls back to an unhashed
 	// /gosx/ URL.
 	BootstrapFeatureTextLayoutPath string
+	BootstrapFeatureVideoIntegrity string
 	HLSPath                        string
 	Islands                        int
 	ComputeIslands                 int
@@ -269,7 +271,7 @@ func newRendererTemplate(manifest *buildmanifest.Manifest) *Renderer {
 	}
 	renderer.wasmExecPath = renderer.versionCompatRuntimePath("/gosx/wasm_exec.js", strings.TrimSpace(runtimeAssets.WASMExec.Hash))
 	renderer.standardGoWASMExecPath = renderer.versionCompatRuntimePath("/gosx/standard-go-wasm_exec.js", strings.TrimSpace(runtimeAssets.StandardGoWASMExec.Hash))
-	renderer.patchPath = renderer.versionCompatRuntimePath("/gosx/patch.js", strings.TrimSpace(runtimeAssets.Patch.Hash))
+	renderer.patchPath = runtimehost.ManagedPatchAsset.Path
 	renderer.bootstrapPath = renderer.versionCompatRuntimePath("/gosx/bootstrap.js", strings.TrimSpace(runtimeAssets.Bootstrap.Hash))
 	renderer.bootstrapLitePath = renderer.versionCompatRuntimePath("/gosx/bootstrap-lite.js", strings.TrimSpace(runtimeAssets.BootstrapLite.Hash))
 	renderer.bootstrapRuntimeConfigured = true
@@ -308,9 +310,7 @@ func newRendererTemplate(manifest *buildmanifest.Manifest) *Renderer {
 	renderer.bootstrapFeatureScene3dOceanFFTPath = renderer.versionCompatRuntimePath("/gosx/bootstrap-feature-scene3d-ocean-fft.js", strings.TrimSpace(runtimeAssets.BootstrapFeatureScene3DOceanFFT.Hash))
 	renderer.bootstrapFeatureTextlayoutPath = renderer.versionCompatRuntimePath("/gosx/bootstrap-feature-textlayout.js", strings.TrimSpace(runtimeAssets.BootstrapFeatureTextlayout.Hash))
 	renderer.videoHLSPath = renderer.versionCompatRuntimePath("/gosx/hls.min.js", strings.TrimSpace(runtimeAssets.VideoHLS.Hash))
-	// Cross-frame relay script. Default unversioned; SetRelayPath can
-	// override with a hashed URL during a build-manifest apply.
-	renderer.relayPath = "/gosx/relay.js"
+	renderer.relayPath = runtimehost.ManagedRelayAsset.Path
 	if manifest != nil {
 		// Development metadata describes stable /gosx/* URLs, with full digests
 		// instead of content-addressed deployment filenames.
@@ -945,6 +945,9 @@ func (r *Renderer) compatRuntimeIntegrity(path string) string {
 // SRI metadata merely because it occupies the same renderer field.
 func (r *Renderer) runtimeScriptAsset(path string) (buildmanifest.HashedAsset, bool) {
 	target := compatRuntimePath(path)
+	if _, ok := runtimehost.LookupRuntimeAsset(target); ok {
+		return buildmanifest.HashedAsset{}, false
+	}
 	switch {
 	case runtimeScriptAssetPathMatches(target, "/gosx/wasm_exec.js", r.wasmExecPath, r.runtimeAssets.WASMExec):
 		return r.runtimeAssets.WASMExec, true
@@ -1187,7 +1190,7 @@ func (r *Renderer) ApplyBuildManifest(manifest *buildmanifest.Manifest, assetBas
 			r.featureChunkPaths[name] = url
 		}
 	}
-	r.SetClientAssetPaths(runtime.WASMExec, runtime.Patch, runtime.Bootstrap)
+	r.SetClientAssetPaths(runtime.WASMExec, "", runtime.Bootstrap)
 	r.SetStandardGoWASMExecPath(runtime.StandardGoWASMExec)
 	r.SetBootstrapLitePath(runtime.BootstrapLite)
 	r.SetBootstrapRuntimePath(runtime.BootstrapRuntime)
@@ -1338,6 +1341,7 @@ func (r *Renderer) clientManifest() *hydrate.Manifest {
 	}
 	if !r.needsSharedRuntime() {
 		manifest.Runtime = hydrate.RuntimeRef{}
+		delete(manifest.Bundles, r.bundleID)
 	} else {
 		manifest.Runtime = r.selectedRuntimeRef()
 		if manifest.Bundles != nil && r.bundleID != "" && manifest.Runtime.Path != "" {
@@ -1370,11 +1374,20 @@ func (r *Renderer) RequireFeature(name string) error {
 // when the page loads no chunk. It lives beside Summary, not in it, so Summary
 // stays comparable with ==.
 func (r *Renderer) FeaturePaths() map[string]string {
-	if r == nil || !r.clientRuntimePlan().Selective {
+	if r == nil {
 		return nil
 	}
-	summary := r.Summary()
 	paths := map[string]string{}
+	if r.hasVideoEngines() {
+		paths["video"] = r.requiredFeaturePath("video")
+	}
+	if !r.clientRuntimePlan().Selective {
+		if len(paths) == 0 {
+			return nil
+		}
+		return paths
+	}
+	summary := r.Summary()
 	for name, path := range map[string]string{
 		"islands":     summary.BootstrapFeatureIslandsPath,
 		"engines":     summary.BootstrapFeatureEnginesPath,
@@ -1540,11 +1553,19 @@ func (r *Renderer) BootstrapScript() gosx.Node {
 // BootstrapScriptWithNonce returns the script tags needed for island hydration,
 // attaching nonce to GoSX-owned script elements when nonce is non-empty.
 func (r *Renderer) BootstrapScriptWithNonce(nonce string) gosx.Node {
+	return r.bootstrapScriptWithHost(nonce, false)
+}
+
+func (r *Renderer) bootstrapScriptWithHost(nonce string, hostProvided bool) gosx.Node {
 	if !r.needsClientBootstrap() {
 		return gosx.Text("")
 	}
 
 	var b strings.Builder
+	if !hostProvided {
+		b.WriteString(runtimehost.HostCompatibilityScript(nonce))
+		b.WriteByte('\n')
+	}
 	plan := r.clientRuntimePlan()
 	// Preview-mode relay emits an additional script that wires
 	// window.__gosx_relay_* before the bootstrap runs. Emitted FIRST so
@@ -2486,7 +2507,12 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
-		{"dom-regions", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dDOMRegionsPath, "scene3d-dom-regions"), r.scene3DNeedsDOMRegionsChunk()},
+		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), true},
+		{"webgpu-crowd", r.requiredFeaturePath("scene3d-webgpu-crowd"), true},
+		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), true},
+		{"control-forms", r.requiredFeaturePath("scene3d-control-forms"), true},
+		{"overlay-dom", r.requiredFeaturePath("scene3d-overlay-dom"), true},
+		{"dom-regions", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dDOMRegionsPath, "scene3d-dom-regions"), true},
 		{"compute", r.bootstrapFeatureScene3dComputePath, needsCompute},
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
 	} {
@@ -2574,15 +2600,21 @@ func (r *Renderer) PageHead() gosx.Node {
 // PageHeadWithNonce returns all head elements needed for islands on this page,
 // attaching nonce to GoSX-owned script elements when nonce is non-empty.
 func (r *Renderer) PageHeadWithNonce(nonce string) gosx.Node {
+	return r.PageHeadWithHost(nonce, false)
+}
+
+// PageHeadWithHost allows the document head to supply the shared host script
+// when it already emits the navigation runtime.
+func (r *Renderer) PageHeadWithHost(nonce string, hostProvided bool) gosx.Node {
 	if !r.needsClientBootstrap() {
 		return gosx.Text("")
 	}
 	if r.needsLiteBootstrap() {
-		return r.BootstrapScriptWithNonce(nonce)
+		return r.bootstrapScriptWithHost(nonce, hostProvided)
 	}
 	return gosx.Fragment(
 		r.ManifestScriptWithNonce(nonce),
-		r.BootstrapScriptWithNonce(nonce),
+		r.bootstrapScriptWithHost(nonce, hostProvided),
 	)
 }
 
@@ -2623,6 +2655,10 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 		return clientRuntimePlan{Mode: "none"}
 	}
 	islands := len(r.manifest.Islands)
+	vmIslands := slices.ContainsFunc(r.manifest.Islands, func(entry hydrate.IslandEntry) bool {
+		format := strings.ToLower(entry.ProgramFormat)
+		return !entry.Static && format != "aot" && format != "wasm" && !(format == "" && strings.HasSuffix(entry.ProgramRef, ".wasm"))
+	})
 	computeIslands := len(r.manifest.ComputeIslands)
 	engines := len(r.manifest.Engines)
 	hubs := len(r.manifest.Hubs)
@@ -2661,8 +2697,8 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 		Mode:               mode,
 		Manifest:           bootstrap && mode != "lite",
 		Selective:          selective,
-		SharedRuntime:      previewNeedsRuntime || islands > 0 || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
-		WASMExec:           previewNeedsRuntime || islands > 0 || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
+		SharedRuntime:      previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
+		WASMExec:           previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		StandardGoWASMExec: r.hasGoWASMEngines(),
 		Patch:              islands > 0,
 		PreviewRelay:       previewRelay,
@@ -2694,6 +2730,9 @@ func (r *Renderer) Summary() Summary {
 	}
 	if r.hasVideoEngines() {
 		summary.HLSPath = r.videoHLSPath
+	}
+	if r.hasVideoEngines() || slices.Contains(r.manifest.Features, "video") {
+		summary.BootstrapFeatureVideoIntegrity = r.runtimeAssets.Features["video"].Integrity
 	}
 	if plan.Bootstrap && r.pageFeatures()["textlayout"] {
 		// A Scene3D label lays out through the text-layout chunk, and the

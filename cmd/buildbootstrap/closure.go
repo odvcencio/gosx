@@ -104,6 +104,52 @@ func (t *typeofGuarded) Enter(n js.INode) js.IVisitor {
 
 func (t *typeofGuarded) Exit(js.INode) {}
 
+// declaredNames collects every name a chunk declares, at any scope depth. The
+// parser builds real scopes, so a name inside a comment or a string never
+// appears here.
+type declaredNames struct {
+	names map[string]bool
+}
+
+func (d *declaredNames) Enter(n js.INode) js.IVisitor {
+	if block, ok := n.(*js.BlockStmt); ok {
+		for _, v := range block.Scope.Declared {
+			d.names[string(v.Name())] = true
+		}
+	}
+	return d
+}
+
+func (d *declaredNames) Exit(js.INode) {}
+
+// Each implementation is private to its lazy output and the standalone monolith.
+var scene3DOwners = map[string]string{
+	"SCENE_WATER_COMPUTE_SOURCE":         "webgpu-water",
+	"sceneWaterObjectMeshFragmentSource": "webgpu-water",
+	"SCENE_WEBGPU_CROWD_CULL_WGSL":       "webgpu-crowd",
+	"sceneStageModelHydration":           "model-hydration",
+	"parseSceneModelAsset":               "model-hydration",
+	"sceneManagedFluidObjectStepPhysics": "control-forms",
+	"prepareSceneLabelEntries":           "overlay-dom",
+	"sceneDOMRegionMeasure":              "dom-regions",
+}
+
+func checkScene3DOwners(name string, ast *js.AST) error {
+	collector := &declaredNames{names: map[string]bool{}}
+	js.Walk(collector, ast)
+	for _, v := range ast.BlockStmt.Scope.Declared {
+		collector.names[string(v.Name())] = true
+	}
+	for symbol, leaf := range scene3DOwners {
+		owner := "bootstrap-feature-scene3d-" + leaf + ".js"
+		want := name == owner || name == "bootstrap.js"
+		if collector.names[symbol] != want {
+			return fmt.Errorf("%s: %s must be declared only in %s and bootstrap.js", name, symbol, owner)
+		}
+	}
+	return nil
+}
+
 // chunkFreeIdentifiers parses one chunk and returns the names it reads but
 // never declares, minus the browser globals and the typeof-guarded names.
 func chunkFreeIdentifiers(dir string, entry output) ([]string, error) {
@@ -124,6 +170,9 @@ func chunkFreeIdentifiers(dir string, entry output) ([]string, error) {
 		return nil, fmt.Errorf("parse %s: %w", entry.name, err)
 	}
 
+	if err := checkScene3DOwners(entry.name, ast); err != nil {
+		return nil, err
+	}
 	guarded := &typeofGuarded{names: map[string]bool{}}
 	js.Walk(guarded, ast)
 
@@ -149,6 +198,9 @@ func verifyChunkClosure(dir string) error {
 	entries := make([]output, 0, len(outputs)+len(inlineAssets))
 	entries = append(entries, outputs...)
 	entries = append(entries, inlineAssets...)
+	if err := verifyOutputDependencies(entries); err != nil {
+		return err
+	}
 	for _, entry := range entries {
 		free, err := chunkFreeIdentifiers(dir, entry)
 		if err != nil {
@@ -163,6 +215,47 @@ func verifyChunkClosure(dir string) error {
 			"Move the declaration into the chunk, bridge it through a window.__gosx_* handoff, "+
 			"or guard the read with `typeof X === \"function\"`",
 			strings.Join(report, "\n  "))
+	}
+	return nil
+}
+
+// verifyOutputDependencies checks the execution dependencies independently
+// of lexical closure, which cannot tell whether a namespace provider ran.
+func verifyOutputDependencies(entries []output) error {
+	byName := make(map[string]output, len(entries))
+	for _, entry := range entries {
+		if _, exists := byName[entry.name]; exists {
+			return fmt.Errorf("duplicate output %q", entry.name)
+		}
+		byName[entry.name] = entry
+	}
+	done := make(map[string]bool, len(entries))
+	visiting := make(map[string]bool, len(entries))
+	var visit func(string) error
+	visit = func(name string) error {
+		if done[name] {
+			return nil
+		}
+		if visiting[name] {
+			return fmt.Errorf("cyclic output dependency at %q", name)
+		}
+		visiting[name] = true
+		for _, dep := range byName[name].requires {
+			if _, ok := byName[dep]; !ok {
+				return fmt.Errorf("%s requires missing output %q", name, dep)
+			}
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		delete(visiting, name)
+		done[name] = true
+		return nil
+	}
+	for _, entry := range entries {
+		if err := visit(entry.name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

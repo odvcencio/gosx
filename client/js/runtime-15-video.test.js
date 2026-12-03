@@ -22,7 +22,7 @@ const {
   theatreSyncHeartbeat,
   theatrePing,
   VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT,
-  readBootstrapTailSrc,
+  readBootstrapSrc,
 } = require("./runtime-test-harness.js");
 
 test("bootstrap mounts builtin video engines and bridges shared signals", async () => {
@@ -735,7 +735,7 @@ test("bootstrap video follow sync consumes binary heartbeats and answers pings",
 test("video sync binary decode parses a 0x04 pong frame into an echoedTimestamp", () => {
   // Extract the module-private decode helpers from the unminified source so we
   // can exercise the new 0x04 case directly without a full DOM/brain mount.
-  const videoSource = readBootstrapTailSrc();
+  const videoSource = readBootstrapSrc("video-player.ts");
   function extractFn(name) {
     const marker = "function " + name + "(";
     const start = videoSource.indexOf(marker);

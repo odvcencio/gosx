@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/buildmanifest"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/assetmeasure"
 )
 
@@ -58,7 +57,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 	defer root.Close()
 	uses := &buildmanifest.PerfAssetUses{Version: 1, Assets: []buildmanifest.PerfAssetUse{}}
 	seen := make(map[string]buildmanifest.PerfAssetUse)
-	add := func(id, file, url, owner, kind, condition string, raw []byte) error {
+	add := func(id, file, url, owner, kind, condition string, raw []byte, dependencies ...string) error {
 		index := strconv.Itoa(len(uses.Assets))
 		pointer := "/perfAssetUses/assets/" + index
 		if raw == nil {
@@ -68,7 +67,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 			}
 		}
 		use := buildmanifest.PerfAssetUse{ID: id, SHA256: perfBuildDigest(raw), URL: url,
-			Owner: owner, Kind: kind, Phase: "dormant", Condition: condition, Dependencies: []string{}}
+			Owner: owner, Kind: kind, Phase: "dormant", Condition: condition, Dependencies: append([]string{}, dependencies...)}
 		if file != "" && !strings.Contains(file, "."+buildmanifest.ContentHash(raw)+".") {
 			return perfBuildError("invalid-input", pointer+"/sha256")
 		}
@@ -132,7 +131,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 		file, url := "assets/runtime/"+asset.file, buildmanifest.AssetURL("/gosx/assets", "runtime", asset.file)
 		if asset.embedded != nil {
 			staged := file
-			file, url = "", runtimehost.NavigationRuntimePath
+			file = ""
 			for _, sidecar := range []struct {
 				data     []byte
 				encoding string
@@ -141,8 +140,7 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 					return perfBuildError("invalid-sidecar", "/perfAssetUses")
 				}
 			}
-			hash, ok := runtimehost.NavigationRuntimeAssetHash(url)
-			if !ok || hash != perfBuildDigest(asset.embedded) {
+			if !strings.HasSuffix(url, "."+perfBuildDigest(asset.embedded)+".js") {
 				return perfBuildError("invalid-input", "/perfAssetUses")
 			}
 			// Retain this revision's embedded body and representations so a
@@ -159,7 +157,11 @@ func stagePerfBuildAssets(dist string, manifest *BuildManifest, appID string) er
 				}
 			}
 		}
-		if err := add("framework/runtime/"+name, file, url, "framework", kind, condition, asset.embedded); err != nil {
+		dependencies := make([]string, 0, len(asset.dependencies))
+		for _, dependency := range asset.dependencies {
+			dependencies = append(dependencies, "framework/runtime/"+dependency+".js")
+		}
+		if err := add("framework/runtime/"+name, file, url, "framework", kind, condition, asset.embedded, dependencies...); err != nil {
 			return err
 		}
 	}

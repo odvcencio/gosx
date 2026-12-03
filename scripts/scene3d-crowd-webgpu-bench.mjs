@@ -60,6 +60,7 @@ async function runBackend(backendKind, runs) {
   await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html',
     body: '<!doctype html><html><body style="margin:0"><canvas id="c" width="640" height="360"></canvas></body></html>' }));
   await page.goto('http://localhost/');
+  await page.addScriptTag({ path: path.join(root, '../runtime/host/host-compat.js') });
   await page.addScriptTag({ path: path.join(root, 'bootstrap.js') });
   await page.addScriptTag({ path: path.join(root, 'bootstrap-feature-scene3d-animation.js') });
   await page.addScriptTag({ path: path.join(root, 'bootstrap-feature-scene3d-webgpu.js') });

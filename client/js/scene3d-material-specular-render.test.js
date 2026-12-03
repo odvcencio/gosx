@@ -104,7 +104,10 @@ function setupWebGLRenderer() {
     sliceBetween(source, "function scenePBRMaxTextureUnits", "function scenePBRTextureLayoutForFrame"),
     sliceBetween(source, "function scenePBRTextureLayoutForFrame", "// Upload both array samplers"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
+    sliceBetween(source, "function scenePBRUploadLegacyMaterial", "function sceneWebGLObjectReflected"),
+    "function uploadMaterial(gl, uniforms, material, textureCache) {",
     sliceBetween(source, "function uploadMaterial", "function applyBlendMode"),
+    "return uploadMaterial(uniforms, material); }",
     "var selenaPlaceholderTexture = null;",
     "function sceneWebGLBindDataTextureSlot() { return false; }",
     "function sceneWebGLSafeUploadPBRLobeUniforms() {}",
@@ -219,9 +222,9 @@ test("imported PBR factors reach single-skin and GPU palette crowd uniforms", ()
 
   assert.match(source, /if \(u_hasEmissiveColor\) \{/);
   assert.match(source, /vec3 emission = emissiveColor \* emissiveStrength;/);
-  assert.ok(source.includes("uploadMaterial(gl, currentUniforms, mat, textureCache);"),
+  assert.ok(source.includes("uploadPBRMaterial(currentProgram, currentUniforms, mat, matIndex);"),
     "single skinned meshes upload the resolved material profile");
-  assert.ok(source.includes("uploadMaterial(gl, ip.uniforms, mat, textureCache);"),
+  assert.ok(source.includes("uploadPBRMaterial(ip.program, ip.uniforms, mat, obj.materialIndex);"),
     "GPU palette crowd batches upload the same resolved material profile");
 
   for (const skinKind of ["single", "palette"]) {
@@ -967,7 +970,7 @@ test("WebGL PBR shader samples the specular-color map RGB-only before the metall
 // --- WebGPU ------------------------------------------------------------------
 
 function setupWebGPURenderer() {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd", "webgpu-water"] });
   const bufMatch = source.match(/_materialUniformBuf\s*=\s*new ArrayBuffer\(\d+\)/);
   const bufferDecls = "var " + bufMatch[0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf) };";
   const context = createSceneCoreContext();
@@ -1068,16 +1071,17 @@ test("WebGPU material scratch buffer resets and neighbor slots stay put", () => 
 test("WebGPU fragment shaders pin coverage discard and corrected alpha selects", () => {
   const { source } = setupWebGPURenderer();
   assert.match(source, /texAlpha = texAlbedo\.a;/);
-  assert.ok((source.match(/coverage < cutoff/g) || []).length >= 3,
+  assert.ok((source.match(/coverage < cutoff/g) || []).length === 2 && source.includes("if (ae && cov < cutoff) { discard; }"),
     "strictly-less discard in unlit, main, and water paths");
-  assert.doesNotMatch(source, /coverage <= cutoff/);
+  assert.doesNotMatch(source, /(?:coverage|cov) <= cutoff/);
   assert.strictEqual(
-    (source.match(/select\(blendOpacity, 1\.0, alphaEnabled\)/g) || []).length, 3,
-    "unlit, main and water cutout survivors emit full opacity");
+    (source.match(/select\(blendOpacity, 1\.0, alphaEnabled\)/g) || []).length, 2,
+    "unlit and main cutout survivors emit full opacity");
+  assert.match(source, /select\(select\(uo, cov, cutoff < -1\.5\), 1\.0, ae\)/);
   assert.match(source, /select\(blendOpacity, 1\.0, alphaEnabled\)/);
   assert.doesNotMatch(source, /select\(\w+, coverage, alphaEnabled\)/);
   assert.match(source, /select\(finalOpacity, coverage, cutoff < -1\.5\)/);
-  assert.match(source, /select\(unmaskedOpacity, coverage, cutoff < -1\.5\)/);
+  assert.match(source, /let cov = uo \* texAlpha;/);
 });
 
 test("WebGPU instanceColor varyings are flat (primitive-constant, no interpolation drift)", () => {
@@ -1087,10 +1091,16 @@ test("WebGPU instanceColor varyings are flat (primitive-constant, no interpolati
   // can round just below 1 and discard a fragment at cutoff equality.
   // @interpolate(flat) keeps the primitive-constant alpha exact.
   const { source } = setupWebGPURenderer();
-  assert.strictEqual(
-    (source.match(/@location\(5\) @interpolate\(flat\) instanceColor: vec4f,/g) || []).length,
-    5,
-    "ordinary/instanced/crowd vertex outputs + PBR/water fragment inputs all flat");
+  const flat = "@location(5) @interpolate(flat) instanceColor: vec4f,";
+  assert.ok(source.match(/var WGSL_PBR_VOUT = [^\n]+/)[0].includes(flat));
+  for (const shader of ["WGSL_PBR_VERTEX", "WGSL_PBR_INSTANCED_VERTEX", "WGSL_PBR_FRAGMENT"]) {
+    const start = source.indexOf("var " + shader + " = [");
+    assert.ok(start >= 0 && source.slice(start, source.indexOf("].join", start)).includes("WGSL_PBR_VOUT"), shader);
+  }
+  const water = source.slice(source.indexOf("function sceneWaterObjectMeshFragmentSource("));
+  assert.ok(water.slice(0, water.indexOf("@fragment")).includes("${WGSL_PBR_VOUT}"));
+  const crowd = source.slice(source.indexOf("function sceneWebGPUCrowdColorVertexWGSL("));
+  assert.ok(crowd.slice(0, crowd.indexOf("@vertex")).includes(flat));
   assert.match(source,
     /WGSL_PBR_INSTANCED_CULL_VERTEX = WGSL_PBR_INSTANCED_VERTEX[\s\S]*\.replace\("instanceColor: vec4f,", "pickData: vec4u,"\)/,
     "the cull vertex variant derives from the already-flat instanced source");
@@ -1199,9 +1209,9 @@ test("WebGPU materialUniformData packs finite effective specular factors", () =>
 });
 
 test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
-  assert.match(source, /"    specularF0: vec3f,",/);
-  assert.match(source, /"    specularF90: f32,",/);
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd", "webgpu-water"] });
+  assert.match(source, /\bspecularF0: vec3f,/);
+  assert.match(source, /\bspecularF90: f32,/);
   // Production uses a mutable var because the color-texture slice updates
   // specF0 before the metallic mix; the guards below cover the diffuse and
   // environment consumers and the before-mix assignment.
@@ -1226,13 +1236,13 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
   assert.match(source, /fn rectAreaLightRadiance\(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec3f, roughness: f32, metalness: f32, F0: vec3f, F90: f32, NoV: f32\)/);
   assert.match(source, /rectAreaLightRadiance\(light, in\.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV\)/);
   // Fully-metal branch keeps dielectric settings out of a metal.
-  assert.match(source, /"    if \(metalness >= 1\.0\) \{",\s*\n\s*"        F0 = albedo;",\s*\n\s*"        F90 = 1\.0;",/);
+  assert.match(source, /if \(metalness >= 1\.0\) \{\s*F0 = albedo;\s*F90 = 1\.0;\s*\}/);
   // Specular-intensity texture slice: group1 bindings 13/14 exist, the flag
   // reuses the alignment word, and the linear ALPHA channel multiplies BOTH
   // shared factors BEFORE the metallic mix.
-  assert.match(source, /"@group\(1\) @binding\(13\) var specularIntensityTex: texture_2d<f32>;"/);
-  assert.match(source, /"@group\(1\) @binding\(14\) var specularIntensitySamp: sampler;"/);
-  assert.match(source, /"    hasSpecularIntensityMap: u32,",/);
+  assert.match(source, /@group\(1\) @binding\(13\) var specularIntensityTex: texture_2d<f32>;/);
+  assert.match(source, /@group\(1\) @binding\(14\) var specularIntensitySamp: sampler;/);
+  assert.match(source, /\bhasSpecularIntensityMap: u32,/);
   assert.match(source, /var specF0 = material\.specularF0 \* specIntensity;/);
   assert.match(source, /let specF90 = material\.specularF90 \* specIntensity;/);
   const specSample = source.match(/specIntensity = textureSample\(specularIntensityTex[^;]*;/);
@@ -1242,9 +1252,9 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
   // Specular-color slice: bindings 15/16, RGB-only sampling, loaded-color
   // flag at u32 51, exact-white/zero/sentinel guards and the
   // clamp-to-0-before-exp2 reconstruction scaled by the combined F90.
-  assert.match(source, /"@group\(1\) @binding\(15\) var specularColorTex: texture_2d<f32>;"/);
-  assert.match(source, /"@group\(1\) @binding\(16\) var specularColorSamp: sampler;"/);
-  assert.match(source, /"    hasSpecularColorMap: u32,",/);
+  assert.match(source, /@group\(1\) @binding\(15\) var specularColorTex: texture_2d<f32>;/);
+  assert.match(source, /@group\(1\) @binding\(16\) var specularColorSamp: sampler;/);
+  assert.match(source, /\bhasSpecularColorMap: u32,/);
   assert.match(source, /\{ prop: "specularColorMap", descriptor: "specularColor", role: "specular-color", colorSpace: "srgb", index: 51 \}/);
   const colorSample = source.match(/textureSample\(specularColorTex[^;]*;/);
   assert.ok(colorSample && /\.rgb\s*;/.test(colorSample[0]) && !/\.a\s*;/.test(colorSample[0]),
@@ -1268,7 +1278,7 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
 // --- WebGPU recording-boundary material binding ------------------------------
 
 function setupWebGPUMaterialBinding() {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd", "webgpu-water"] });
   const context = createSceneCoreContext();
   const bufMatch = source.match(/_materialUniformBuf\s*=\s*new ArrayBuffer\(\d+\)/);
   const bufferDecls = "var " + bufMatch[0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf), materialFrame: { buffer: null } };";
@@ -1432,7 +1442,7 @@ test("WebGPU specular-intensity late load and new view invalidate the cached bin
 });
 
 test("WebGPU material bind group layout declares specular-intensity texture and sampler at 13/14", () => {
-  const source = readSceneRendererBackendSrc("webgpu");
+  const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd", "webgpu-water"] });
   const context = createSceneCoreContext();
   context.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   runFragment(context,
@@ -1774,7 +1784,7 @@ function setupTextureUploadHarness() {
   });
   let notifications = 0;
   context.canvas = { dispatchEvent() { notifications++; } };
-  runFragment(context, "var lobeResources = null;\n" + sliceBetween(source, "const textureCache = Object.assign(new Map()", "// Persistent shadow pass state"), "renderer-texture-generation.js");
+  runFragment(context, "var lobeResources = null;\n" + sliceBetween(source, "const textureCache ", "// Persistent shadow pass state"), "renderer-texture-generation.js");
   const cache = callIn(context, "textureCache");
   const uniforms = callIn(context, "uniformSlots()");
   const load = (url, descriptor) => context.scenePBRLoadTexture(gl, url, cache, descriptor, "base-color", "srgb");

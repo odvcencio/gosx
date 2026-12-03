@@ -1,20 +1,65 @@
-"use strict";
-
 // Focused coverage for navigation.ts's document reconciliation and automatic
 // safe-navigation defaults. The broad lifecycle suite stays in runtime-14;
 // these tests pin node identity, live form state, and native opt-out behavior.
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
 
-const {
+import {
+  bootstrapRuntimeSource,
   navigationSource,
   FakeElement,
   createContext,
   runScript,
   flushAsyncWork,
   buildNavigatedDocument,
-} = require("./runtime-test-harness.js");
+} from "./runtime-test-harness.js";
+
+test("first soft entry into preview evaluates relay before bootstrap probes it", async () => {
+  const base = "http://localhost:3000";
+  const relaySource = fs.readFileSync(new URL("../runtime/host/relay-managed.js", import.meta.url), "utf8");
+  const script = (role, src) => {
+    const node = new FakeElement("script", null);
+    node.setAttribute("data-gosx-script", role);
+    node.setAttribute("src", src);
+    return node;
+  };
+  const manifest = new FakeElement("script", null);
+  manifest.id = "gosx-manifest";
+  manifest.textContent = JSON.stringify({ preview: true });
+  const env = createContext({
+    fetchRoutes: { [base + "/preview"]: { text: "preview" } },
+    parseHTML: () => buildNavigatedDocument({
+      headNodes: [script("relay", "/relay.js"), script("bootstrap", "/bootstrap-runtime.js")],
+      bodyNodes: [manifest],
+    }),
+  });
+  const order = [];
+  env.context.parent = { postMessage() {} };
+  env.document.scriptLoader = (src, element) => {
+    if (src === base + "/relay.js") {
+      order.push("relay");
+      runScript(relaySource, env.context, src, element);
+      const relay = env.context.__gosx.host.relay;
+      const isPreview = relay.isPreview;
+      relay.isPreview = () => {
+        const preview = isPreview();
+        order.push(preview);
+        return preview;
+      };
+    } else {
+      assert.equal(src, base + "/bootstrap-runtime.js");
+      order.push("bootstrap");
+      runScript(bootstrapRuntimeSource, env.context, src, element);
+    }
+    element.onload();
+  };
+  runScript(navigationSource, env.context, "navigation.ts");
+  assert.equal(await env.context.__gosx.navigation.navigate("/preview"), true);
+  await flushAsyncWork();
+  assert.deepEqual(order.slice(0, 3), ["relay", "bootstrap", true]);
+});
 
 function navigationEvent(target, overrides = {}) {
   let prevented = false;
@@ -212,7 +257,7 @@ test("plain same-origin anchors are managed and data-gosx-native opts out", asyn
   assert.equal(managed.getAttribute("data-gosx-link-state"), "idle");
   assert.equal(native.hasAttribute("data-gosx-link-state"), false);
 
-  const click = env.document.eventListeners.get("click")[0];
+  const click = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
   const nativeClick = navigationEvent(native);
   click(nativeClick.event);
   await flushAsyncWork();

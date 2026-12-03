@@ -55,6 +55,11 @@ the production manifest. Only the branches that resolve production artifacts
 receive this classification. Public files without a version keep revalidation;
 applications must update the version when they change a versioned public file.
 
+If you embed `bootstrap.js` directly, serve `client/runtime/host/host-compat.js`
+from the same GoSX build and load it before bootstrap. `PageHead()` already
+emits the provider. Custom muxes can use `host.LookupRuntimeAsset` from
+`m31labs.dev/gosx/client/runtime/host` to serve the embedded runtime URLs.
+
 ## Private response boundaries
 
 The session writer checks the classification and final headers before committing

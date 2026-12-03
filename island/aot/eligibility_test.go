@@ -118,7 +118,7 @@ func TestClassifyLiteralDomainAndUnknownOperations(t *testing.T) {
 			t.Fatalf("literal %s: %+v", value, r)
 		}
 	}
-	for _, op := range []program.OpCode{program.OpDiv, program.OpMod, program.OpCall, program.OpToRunes, program.OpHostCall, program.OpClosure} {
+	for _, op := range []program.OpCode{program.OpCall, program.OpToRunes, program.OpHostCall, program.OpClosure} {
 		u := literalUnit(t)
 		u.Program.Exprs[0].Op = op
 		u = refreshUnit(t, u)
@@ -152,7 +152,7 @@ func TestClassifyLiteralDomainAndUnknownOperations(t *testing.T) {
 }
 
 func TestClassifyParserTopologyAndUnsafeAttributes(t *testing.T) {
-	for _, tag := range []string{"svg", "math", "script", "style", "table", "custom-element", "form"} {
+	for _, tag := range []string{"svg", "math", "script", "style", "table", "custom-element"} {
 		u := staticUnit(t)
 		u.Program.Nodes[0].Tag = tag
 		if r := Classify(u, ScalarDOMV1); r.Reason != "topology_unsupported" {
@@ -178,8 +178,28 @@ func TestClassifyParserTopologyAndUnsafeAttributes(t *testing.T) {
 	}
 	u := staticUnit(t)
 	u.Program.Nodes[0].Tag = "button"
+	u.Contract.Bindings, _ = ContractBindings(u.Program)
+	u = refreshUnit(t, u)
+	if r := Classify(u, ScalarDOMV1); !r.Eligible {
+		t.Fatalf("implicit button type=\"button\" should be eligible: %+v", r)
+	}
+	u.Program.Nodes[0].Attrs = []program.Attr{{Kind: program.AttrStatic, Name: "type", Value: "submit"}}
+	u.Contract.Bindings, _ = ContractBindings(u.Program)
+	u = refreshUnit(t, u)
 	if r := Classify(u, ScalarDOMV1); r.Reason != "submit_ambiguous" {
-		t.Fatalf("implicit submit: %+v", r)
+		t.Fatalf("submit outside form: %+v", r)
+	}
+	formUnit := staticUnit(t)
+	formUnit.Program.Nodes = []program.Node{
+		{Kind: program.NodeElement, Tag: "form", Children: []program.NodeID{1}, Attrs: []program.Attr{{Kind: program.AttrEvent, Name: "onSubmit", Event: "submitForm"}}},
+		{Kind: program.NodeElement, Tag: "button", Attrs: []program.Attr{{Kind: program.AttrStatic, Name: "type", Value: "submit"}}},
+	}
+	formUnit.Program.Handlers = []program.Handler{{Name: "submitForm", Body: []program.ExprID{}}}
+	formUnit.Program.StaticMask = []bool{false, true}
+	formUnit.Contract.Bindings, _ = ContractBindings(formUnit.Program)
+	formUnit = refreshUnit(t, formUnit)
+	if r := Classify(formUnit, ScalarDOMV1); !r.Eligible {
+		t.Fatalf("form with submit button should be eligible: %+v", r)
 	}
 }
 

@@ -494,15 +494,14 @@ function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, mate
   const stats = resources.stats || (resources.stats = { hits: 0, misses: 0, warmups: 0 });
   const fragConsts = sceneWebGPUSelenaStageConstants(material, "fragment");
   const vertConsts = sceneWebGPUSelenaStageConstants(material, "vertex");
-  const overrideBag = material.overrideConstants || material.shaderOverrides || null;
+  const constsKey = (fragConsts || vertConsts) ? "\n#C\n" + JSON.stringify({ fragment: fragConsts || null, vertex: vertConsts || null }) : "";
   // Per-draw lookups reuse the material's last answer instead of rebuilding
   // the cache key, which would copy the hook source every frame.
   const memo = material._gosxWGPUSurfaceVariant;
-  if (memo && memo.hook === material.customFragmentWGSL && memo.vertexHook === material.customVertexWGSL && memo.surface === material.shaderLayout.surface && memo.overrideBag === overrideBag && memo.resources === resources) {
+  if (memo && memo.hook === material.customFragmentWGSL && memo.vertexHook === material.customVertexWGSL && memo.surface === material.shaderLayout.surface && memo.constsKey === constsKey && memo.resources === resources) {
     stats.hits++;
     return memo.variant;
   }
-  const constsKey = (fragConsts || vertConsts) ? "\n#C\n" + JSON.stringify({ fragment: fragConsts || null, vertex: vertConsts || null }) : "";
   const key = JSON.stringify(material.shaderLayout.surface) + "\n" + hook + (vHook ? "\n#V\n" + vHook : "") + constsKey;
   let variant = resources.variants.get(key);
   if (variant) {
@@ -538,7 +537,7 @@ function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, mate
     };
     resources.variants.set(key, variant);
   }
-  material._gosxWGPUSurfaceVariant = { hook: material.customFragmentWGSL, vertexHook: material.customVertexWGSL, surface: material.shaderLayout.surface, overrideBag: overrideBag, resources: resources, variant: variant };
+  material._gosxWGPUSurfaceVariant = { hook: material.customFragmentWGSL, vertexHook: material.customVertexWGSL, surface: material.shaderLayout.surface, constsKey, resources, variant };
   return variant;
 }
 

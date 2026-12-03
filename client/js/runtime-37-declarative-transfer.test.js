@@ -18,6 +18,11 @@ const {
   installManualTimers,
 } = require("./runtime-test-harness.js");
 
+// Companion scripts are separate requests from the transfer action.
+function transferRequests(env) {
+  return env.fetchCalls.filter(call => new URL(call.url).pathname !== "/gosx/assets/runtime/navigation-transfer.js");
+}
+
 function response(message, ok = true, status = 200) {
   return {
     ok,
@@ -138,6 +143,7 @@ test("pointer touch transfer posts stable identities and leaves DOM order author
   const built = buildTransfer({ context: "team_id=team-1&week=1", csrf: "csrf-7" });
   const env = createContext({
     elements: [built.root],
+    navigationCompanionMode: "emitted",
     maxTouchPoints: 5,
     fetchRoutes: {
       "http://localhost:3000/team/actions/lineup-set": response({ message: "Assigned" }),
@@ -159,17 +165,18 @@ test("pointer touch transfer posts stable identities and leaves DOM order author
   pointer(env, "pointerup", handle, { clientX: 150, clientY: 20 });
   await flushAsyncWork();
 
-  assert.equal(env.fetchCalls.length, 1);
-  assert.equal(env.fetchCalls[0].url, "http://localhost:3000/team/actions/lineup-set");
-  assert.equal(env.fetchCalls[0].init.method, "POST");
-  assert.deepEqual(Object.fromEntries(bodyFields(env.fetchCalls[0])), {
+  assert.equal(env.fetchCalls.filter(call => new URL(call.url).pathname === "/gosx/assets/runtime/navigation-transfer.js").length, 1);
+  assert.equal(transferRequests(env).length, 1);
+  assert.equal(transferRequests(env)[0].url, "http://localhost:3000/team/actions/lineup-set");
+  assert.equal(transferRequests(env)[0].init.method, "POST");
+  assert.deepEqual(Object.fromEntries(bodyFields(transferRequests(env)[0])), {
     csrf_token: "csrf-7",
     team_id: "team-1",
     week: "1",
     player_id: "player-7",
     slot: "QB",
   });
-  assert.equal(env.fetchCalls[0].init.headers["X-CSRF-Token"], "csrf-7");
+  assert.equal(transferRequests(env)[0].init.headers["X-CSRF-Token"], "csrf-7");
   assert.equal(built.root.getAttribute("data-gosx-pending"), null);
   assert.equal(built.root.getAttribute("data-gosx-form-state"), "success");
   assert.equal(built.root.getAttribute("class"), "");
@@ -211,8 +218,8 @@ test("keyboard transfer cycles eligible targets with Tab direction and source-sp
   await keydown(env, source, "Enter");
   await flushAsyncWork();
 
-  assert.equal(env.fetchCalls.length, 1);
-  const fields = bodyFields(env.fetchCalls[0]);
+  assert.equal(transferRequests(env).length, 1);
+  const fields = bodyFields(transferRequests(env)[0]);
   assert.equal(fields.get("player_id"), "wr-7");
   assert.equal(fields.get("slot"), "FLEX");
   assert.deepEqual(built.root.children, [source, ...built.targets]);
@@ -228,7 +235,7 @@ test("disabled handles, locked targets, and opt-out roots never start a transfer
   await keydown(env, disabledHandle.sources[0].__handle, "Enter");
   assert.equal(disabledHandle.root.getAttribute("class"), null);
   pointer(env, "pointerdown", disabledHandle.sources[0].__handle);
-  assert.equal(env.fetchCalls.length, 0);
+  assert.equal(transferRequests(env).length, 0);
 
   const optOut = buildTransfer({ marker: "false" });
   const env2 = createContext({ elements: [optOut.root], fetchRoutes: {} });
@@ -236,7 +243,7 @@ test("disabled handles, locked targets, and opt-out roots never start a transfer
   const handle = optOut.sources[0].__handle;
   await keydown(env2, handle, " ");
   pointer(env2, "pointerdown", handle);
-  assert.equal(env2.fetchCalls.length, 0);
+  assert.equal(transferRequests(env2).length, 0);
   assert.equal(handle.getAttribute("data-gosx-transfer-handle-ready"), null);
 
   const blocked = buildTransfer({
@@ -255,7 +262,7 @@ test("disabled handles, locked targets, and opt-out roots never start a transfer
   pointer(env3, "pointermove", blocked.sources[0].__handle, { clientX: 5, clientY: 10 });
   assert.equal(blocked.targets[0].getAttribute("class"), null);
   pointer(env3, "pointerup", blocked.sources[0].__handle, { clientX: 5, clientY: 10 });
-  assert.equal(env3.fetchCalls.length, 0);
+  assert.equal(transferRequests(env3).length, 0);
 });
 
 test("failure clears transient state and distinguishes an unknown server outcome", async () => {
@@ -337,8 +344,8 @@ test("touch transfer edge-scrolls the nearest scrollable container on both axes 
   assert.deepEqual(built.root.children, [built.sources[0], built.targets[0]], "auto-scroll never relocates transfer nodes");
   pointer(env, "pointerup", handle, { clientX: 310, clientY: 190 });
   await flushAsyncWork();
-  assert.equal(env.fetchCalls.length, 1);
-  assert.equal(bodyFields(env.fetchCalls[0]).get("slot"), "QB");
+  assert.equal(transferRequests(env).length, 1);
+  assert.equal(bodyFields(transferRequests(env)[0]).get("slot"), "QB");
   assert.equal(timers.runInterval(16), 0, "pointerup clears the edge timer");
 });
 
@@ -384,8 +391,8 @@ test("touch transfer edge-scrolls the viewport fallback without another pointerm
   assert.equal(built.targets[0].getAttribute("class"), "gosx-transfer-target--over");
   pointer(env, "pointerup", handle, { clientX: 50, clientY: 190 });
   await flushAsyncWork();
-  assert.equal(env.fetchCalls.length, 1);
-  assert.equal(bodyFields(env.fetchCalls[0]).get("slot"), "RB");
+  assert.equal(transferRequests(env).length, 1);
+  assert.equal(bodyFields(transferRequests(env)[0]).get("slot"), "RB");
   assert.equal(timers.runInterval(16), 0);
 });
 
@@ -414,7 +421,7 @@ test("touch transfer clears edge scrolling on every cancel path and never submit
     }
     assert.equal(built.root.getAttribute("class"), "", terminal + " clears transfer classes");
     assert.equal(timers.runInterval(16), 0, terminal + " clears the edge timer");
-    assert.equal(env.fetchCalls.length, 0, terminal + " never submits without a valid target");
+    assert.equal(transferRequests(env).length, 0, terminal + " never submits without a valid target");
   }
 });
 
@@ -436,9 +443,9 @@ test("pending transfer blocks a second source and soft navigation/cancel cleans 
   await keydown(env, built.sources[0].__handle, " ");
   await keydown(env, built.sources[0].__handle, " ");
   assert.equal(built.root.getAttribute("data-gosx-pending"), "true");
-  assert.equal(env.fetchCalls.length, 1);
+  assert.equal(transferRequests(env).length, 1);
   await keydown(env, built.sources[1].__handle, " ");
-  assert.equal(env.fetchCalls.length, 1, "pending root refuses a second source");
+  assert.equal(transferRequests(env).length, 1, "pending root refuses a second source");
   resolveRequest(response({ message: "Done" }));
   await flushAsyncWork();
   assert.equal(built.root.getAttribute("data-gosx-pending"), null);
@@ -454,5 +461,5 @@ test("pending transfer blocks a second source and soft navigation/cancel cleans 
   assert.equal(cancel.root.getAttribute("class"), "");
   assert.equal(handle.getAttribute("aria-grabbed"), "false");
   pointer(env2, "pointerup", handle);
-  assert.equal(env2.fetchCalls.length, 0);
+  assert.equal(transferRequests(env2).length, 0);
 });

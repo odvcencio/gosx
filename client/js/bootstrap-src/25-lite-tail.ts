@@ -12,38 +12,14 @@
   }
 
   function disposeBootstrapOnlyPage() {
-    if (gosxHost.dom && typeof gosxHost.dom.dispose === "function") {
-      gosxHost.dom.dispose(document.body || document.documentElement);
-    } else {
-      if (gosxHost.regions && typeof gosxHost.regions.dispose === "function") {
-        gosxHost.regions.dispose(document.body || document.documentElement);
-      }
-      if (gosxHost.surfaces && typeof gosxHost.surfaces.dispose === "function") {
-        gosxHost.surfaces.dispose(document.body || document.documentElement);
-      }
-      disposeManagedMotion();
-      disposeManagedTextLayouts();
-    }
+    gosxHost.dom.dispose(document.body || document.documentElement);
   }
 
   function bootstrapLitePage() {
     refreshGosxEnvironmentState("bootstrap-lite");
     refreshGosxDocumentState("bootstrap-lite");
-    if (gosxHost.dom && typeof gosxHost.dom.mount === "function") {
-      gosxHost.dom.mount(document.body || document.documentElement);
-    } else {
-      mountManagedMotion(document.body || document.documentElement);
-      mountManagedTextLayouts(document.body || document.documentElement);
-      if (gosxHost.surfaces && typeof gosxHost.surfaces.mount === "function") {
-        gosxHost.surfaces.mount(document.body || document.documentElement);
-      }
-      if (gosxHost.stream && typeof gosxHost.stream.consume === "function") {
-        gosxHost.stream.consume(document.body || document.documentElement);
-      }
-      if (gosxHost.regions && typeof gosxHost.regions.mount === "function") {
-        gosxHost.regions.mount(document.body || document.documentElement);
-      }
-    }
+    // dom.ts is included before this entry point in the lite bundle.
+    gosxHost.dom.mount(document.body || document.documentElement);
     window.__gosx.ready = true;
     refreshGosxDocumentState("ready");
   }

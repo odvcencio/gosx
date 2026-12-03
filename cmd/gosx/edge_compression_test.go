@@ -19,7 +19,7 @@ func TestCompressionEdgeWorker(t *testing.T) {
 	}
 	workerPath := filepath.Join(t.TempDir(), "worker.mjs")
 	manifest := exportManifest{Routes: []exportRoute{{Path: "/", File: "index.html"}}}
-	if err := os.WriteFile(workerPath, []byte(edgeWorkerSource(manifest)), 0644); err != nil {
+	if err := os.WriteFile(workerPath, []byte(edgeWorkerSource(manifest, "")), 0644); err != nil {
 		t.Fatal(err)
 	}
 	workerURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(workerPath)}).String()

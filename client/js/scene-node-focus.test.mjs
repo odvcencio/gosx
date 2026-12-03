@@ -1,12 +1,10 @@
+import { transpileScene3DSource } from "./scene3d-test-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 import { createContext, baseBundle, quad } from "./17-scene-input-pick.test.mjs";
 
-const root = path.dirname(fileURLToPath(import.meta.url));
+const focusSource = transpileScene3DSource("../runtime/scene3d/mount-scene-focus.ts");
 
 class FakeElement {
   constructor(tagName) {
@@ -74,7 +72,7 @@ function loadFocusRuntime() {
     Boolean,
     Object,
   });
-  vm.runInContext(fs.readFileSync(path.join(root, "../runtime/scene3d/mount-scene-focus.ts"), "utf8"), context, {
+  vm.runInContext(focusSource, context, {
     filename: "mount-scene-focus.ts",
   });
   context.__host = host;
@@ -138,7 +136,7 @@ test("the existing canvas picker forwards pointer phases to the matching proxy",
   };
   context.sceneStateObjects = (state) => (state && state.objects) || [];
   context.__host = host;
-  vm.runInContext(fs.readFileSync(path.join(root, "../runtime/scene3d/mount-scene-focus.ts"), "utf8"), context);
+  vm.runInContext(focusSource, context);
   context.__focus = vm.runInContext("setupSceneNodeFocusProxies(__host)", context);
   const pickGeometry = quad(-1);
   context.__bundle = baseBundle(Object.assign({}, pickGeometry, {

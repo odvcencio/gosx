@@ -243,13 +243,13 @@ test("render truth: both renderers are wired to the shared publisher", () => {
   // Source-level guard: the value of a backend-neutral attribute surface is
   // that a probe never branches on which backend won. That only holds if BOTH
   // renderers actually call it.
-  assert.match(webglSource, /function publishWebGLRenderTruth\(bundle\)/);
+  assert.match(webglSource, /function publishWebGLRenderTruth\(bundle\s*\)/);
   assert.match(webglSource, /publishWebGLRenderTruth\(bundle\);/);
   assert.match(webglSource, /webglRenderTruthStats\.meshDrawn \+= 1;/);
   assert.match(webglSource, /webglRenderTruthStats\.meshViewCulled \+= 1;/);
   assert.match(webglSource, /webglRenderTruthStats\.meshUndrawable \+= 1;/);
   assert.match(webgpuSource, /truthApi\.publish\(telemetryState\.sink, \{/);
-  assert.match(webgpuSource, /frameStats\.meshUndrawable = webGPUCountUndrawableMeshObjects\(bundle\)/);
+  assert.match(webgpuSource, /meshUndrawable: webGPUCountUndrawableMeshObjects\(bundle\)/);
 });
 
 test("render truth: the WebGPU post chain is marked at the single dispatch funnel", () => {

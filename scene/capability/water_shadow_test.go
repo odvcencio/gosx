@@ -3,14 +3,18 @@ package capability
 import (
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/internal/scene3drenderersource"
 )
 
 // webglWaterShadowPath and webgpuWaterShadowPath name the two renderers that
 // own the water shadow passes. webglRendererPath and webgpuRendererPath come
-// from lights_test.go, and readRenderer reads either one.
+// from lights_test.go, and readRenderer reads either one or the extracted
+// webgpu-water runtime source.
 var (
 	webglWaterShadowPath  = webglRendererPath
 	webgpuWaterShadowPath = webgpuRendererPath
+	webgpuWaterChunkPath  = scene3drenderersource.ProtectedSourceLabel("../runtime/scene3d/webgpu-water")
 )
 
 // TestWaterObjectMeshShadowPassIsWebGPUOnly corroborates BOTH halves of the
@@ -36,7 +40,7 @@ var (
 // does only the second must not claim the first.
 func TestWaterObjectMeshShadowPassIsWebGPUOnly(t *testing.T) {
 	webgl := readRenderer(t, webglWaterShadowPath)
-	webgpu := readRenderer(t, webgpuWaterShadowPath)
+	webgpu := readRenderer(t, webgpuWaterShadowPath) + "\n" + readRenderer(t, webgpuWaterChunkPath)
 
 	// The TRUE half. WebGPU must rasterize real geometry.
 	if !Matrix[FeatureWaterObjectMeshShadowPass][BackendWebGPU] {
@@ -47,7 +51,7 @@ func TestWaterObjectMeshShadowPassIsWebGPUOnly(t *testing.T) {
 		"WGPU_PBR_VERTEX_LAYOUT",
 	} {
 		if !strings.Contains(webgpu, symbol) {
-			t.Errorf("16a-scene-webgpu.js must contain %q for the WebGPU mesh-shadow cell to be true", symbol)
+			t.Errorf("webgpu renderer sources must contain %q for the WebGPU mesh-shadow cell to be true", symbol)
 		}
 	}
 

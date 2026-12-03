@@ -23,7 +23,7 @@ import (
 // gosx-wasm-audio processor. It does what game/audio/kernel and
 // cicada/sdk/gosxhost do from Go, so the browser behaviour is checked without
 // a Go wasm build.
-const cicadaPageHTML = `<!doctype html><meta charset="utf-8"><script src="/bootstrap.js"></script>
+const cicadaPageHTML = `<!doctype html><meta charset="utf-8"><script src="/host-compat.js"></script><script src="/bootstrap.js"></script>
 <script>
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 window.runCicada = async function() {
@@ -188,7 +188,7 @@ func TestCicadaKernelAndMixerInRealBrowser(t *testing.T) {
 			_, _ = w.Write(data)
 		})
 	}
-	server := httptest.NewServer(mux)
+	server := httptest.NewServer(withHostCompat(e2eRepoRoot(t), mux.ServeHTTP))
 	defer server.Close()
 	url := server.URL
 	if e2eWindowsRelay() {

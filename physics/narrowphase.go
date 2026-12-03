@@ -10,8 +10,18 @@ const contactTolerance = 1e-6
 //
 // A pair whose collision layers do not interact (see SetCollisionFilter)
 // produces no manifold.
+func pairIgnored(a, b *Collider) bool {
+	if a == nil || b == nil || a.Body == nil || b.Body == nil {
+		return false
+	}
+	if a.Body.world == nil || a.Body.world != b.Body.world {
+		return false
+	}
+	return a.Body.world.IsPairIgnored(a.Body, b.Body)
+}
+
 func Collide(a, b *Collider) (ContactManifold, bool) {
-	if a == nil || b == nil || !collidersInteract(a, b) {
+	if a == nil || b == nil || !collidersInteract(a, b) || pairIgnored(a, b) {
 		return ContactManifold{}, false
 	}
 	if a.Shape == ShapeTriangleMesh || b.Shape == ShapeTriangleMesh || a.Shape == ShapeHeightfield || b.Shape == ShapeHeightfield {
@@ -31,7 +41,7 @@ func Collide(a, b *Collider) (ContactManifold, bool) {
 // or World.Diagnostics to find such a collider; it never collides with
 // anything. Neither does a pair whose collision layers do not interact.
 func CollideAll(a, b *Collider, out []ContactManifold) []ContactManifold {
-	if a == nil || b == nil || a.invalid != nil || b.invalid != nil || !collidersInteract(a, b) {
+	if a == nil || b == nil || a.invalid != nil || b.invalid != nil || !collidersInteract(a, b) || pairIgnored(a, b) {
 		return out
 	}
 	switch {

@@ -107,7 +107,11 @@ func Dispatch(target string, models ...*Instance) error {
 		for i := 0; i < n; i++ {
 			d.vals[i] = math.Float64frombits(binary.LittleEndian.Uint64(d.fbGo[i*8:]))
 		}
-		if in.feedback.DecodeFeedback(d.vals[:n]) && in.feedback.RigHash != in.prog.rigHash {
+		in.mu.Lock()
+		decoded := in.feedback.DecodeFeedback(d.vals[:n])
+		mismatch := decoded && in.feedback.RigHash != in.prog.rigHash
+		in.mu.Unlock()
+		if mismatch {
 			d.defined[rigKey{target: target, hash: in.prog.rigHash}] = false
 		}
 	}

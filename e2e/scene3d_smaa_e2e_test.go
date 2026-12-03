@@ -88,6 +88,7 @@ func smaaEdgeScene(t *testing.T, aa string, camX float64) json.RawMessage {
 
 const smaaPage = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}#s{width:%dpx;height:%dpx}</style></head><body>
 <div id="s"></div>
+<script src="/gosx/host-compat.js"></script>
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d"
  data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js"
@@ -121,7 +122,7 @@ func smaaServer(t *testing.T, aa string, msaa, w, h int, camX float64) (string, 
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = rw.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(mux)
+	server := httptest.NewUnstartedServer(withHostCompat(e2eRepoRoot(t), mux.ServeHTTP))
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

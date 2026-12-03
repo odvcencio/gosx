@@ -9,6 +9,7 @@
 // insertRegionFragment parses a fetched fragment through
 // document.createElement("template").
 import { createRequire } from 'node:module';
+import { hostFragmentScope } from "./host-test-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -21,7 +22,7 @@ const transpile = source => ts.transpileModule(source, { compilerOptions: { targ
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8"),
+  hostFragmentScope,
   fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "regions.ts"), "utf8"),
 ].join("\n");
 // regions.ts calls applySceneCommandScripts(el) unconditionally after every

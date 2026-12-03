@@ -159,6 +159,7 @@ type IRMaterial struct {
 	Transmission            float64                      `json:"transmission,omitempty"`
 	TransmissionMap         string                       `json:"transmissionMap,omitempty"`
 	Dispersion              float64                      `json:"dispersion,omitempty"`
+	Subsurface              float64                      `json:"subsurface,omitempty"`
 	Thickness               float64                      `json:"thickness,omitempty"`
 	ThicknessMap            string                       `json:"thicknessMap,omitempty"`
 	SpecularAA              *GeometricSpecularAA         `json:"specularAA,omitempty"`
@@ -228,6 +229,7 @@ type IRMaterialVariant struct {
 	Transmission            float64                    `json:"transmission,omitempty"`
 	TransmissionMap         string                     `json:"transmissionMap,omitempty"`
 	Dispersion              float64                    `json:"dispersion,omitempty"`
+	Subsurface              float64                    `json:"subsurface,omitempty"`
 	Thickness               float64                    `json:"thickness,omitempty"`
 	ThicknessMap            string                     `json:"thicknessMap,omitempty"`
 	SpecularAA              *GeometricSpecularAA       `json:"specularAA,omitempty"`
@@ -1189,6 +1191,7 @@ func materialFromObjectIR(object ObjectIR) IRMaterial {
 		Transmission:            object.Transmission,
 		TransmissionMap:         object.TransmissionMap,
 		Dispersion:              object.Dispersion,
+		Subsurface:              object.Subsurface,
 		Thickness:               object.Thickness,
 		ThicknessMap:            object.ThicknessMap,
 		SpecularAA:              copySpecularAA(object.SpecularAA),
@@ -1256,6 +1259,7 @@ func materialFromInstancedIR(mesh InstancedMeshIR) IRMaterial {
 		Transmission:            mesh.Transmission,
 		TransmissionMap:         mesh.TransmissionMap,
 		Dispersion:              mesh.Dispersion,
+		Subsurface:              mesh.Subsurface,
 		Thickness:               mesh.Thickness,
 		ThicknessMap:            mesh.ThicknessMap,
 		SpecularAA:              copySpecularAA(mesh.SpecularAA),

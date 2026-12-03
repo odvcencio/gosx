@@ -1,4 +1,5 @@
 "use strict";
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 
 // Plain InstancedMesh batches that ride a parent node: the wire field is kept
 // through normalization, and the render bundle composes the node's current
@@ -180,7 +181,7 @@ test("streamed count/color snapshots preserve parent-space picking and re-declar
   const fs = require("node:fs"), path = require("node:path"), { execFileSync } = require("node:child_process");
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js"); await flushAsyncWork();
-  runScript(fs.readFileSync(path.join(__dirname, '../runtime/scene3d/instance-stream.ts'), 'utf8'), env.context, 'instance-stream.ts');
+  runScript(transpileScene3DSource("../runtime/scene3d/instance-stream.ts"), env.context, 'instance-stream.ts');
   const api = env.context.__gosx_scene3d_api;
   const fixtures = JSON.parse(execFileSync(process.env.GOSX_GO || 'go', ['run', './client/js/testdata/instance-stream-go-writer-fixture'], {cwd:path.join(__dirname, '../..'),encoding:'utf8'}));
   const state = api.createSceneState({scene:{instancedMeshes:[{id:'tinted',count:0,kind:'box',size:.5,parentNode:'carrier',transforms:[],pickable:true}]}},{tier:'full'});

@@ -31,24 +31,58 @@ interface SceneMoonshotLoadOptions {
   resolveChunk?: (spec: SceneMoonshotChunkSpec) => { url?: string; integrity?: string } | string | null | undefined;
 }
 
+function sceneChunkSpec(key: string, api = key.replace(/-/g, "_"), altApiKey?: string): SceneMoonshotChunkSpec {
+  const dataset = "gosxScene3d" + key.replace(/(?:^|-)([a-z])/g, (_, ch: string) => ch.toUpperCase());
+  const attr = "data-gosx-scene3d-" + key;
+  return { key, datasetKey: dataset + "Url", integrityKey: dataset + "Integrity",
+    urlAttr: attr + "-url", integrityAttr: attr + "-integrity", apiKey: "__gosx_scene3d_" + api + "_api",
+    ...(altApiKey ? { altApiKey } : {}) };
+}
+
 const SCENE_MOONSHOT_CHUNK_SPECS: readonly SceneMoonshotChunkSpec[] = [
-  { key: "visbuffer", datasetKey: "gosxScene3dVisbufferUrl", integrityKey: "gosxScene3dVisbufferIntegrity", urlAttr: "data-gosx-scene3d-visbuffer-url", integrityAttr: "data-gosx-scene3d-visbuffer-integrity", apiKey: "__gosx_scene3d_visbuffer_wgpu_api" },
-  { key: "vsm", datasetKey: "gosxScene3dVsmUrl", integrityKey: "gosxScene3dVsmIntegrity", urlAttr: "data-gosx-scene3d-vsm-url", integrityAttr: "data-gosx-scene3d-vsm-integrity", apiKey: "__gosx_scene3d_vsm_wgpu_api" },
-  { key: "taau", datasetKey: "gosxScene3dTaauUrl", integrityKey: "gosxScene3dTaauIntegrity", urlAttr: "data-gosx-scene3d-taau-url", integrityAttr: "data-gosx-scene3d-taau-integrity", apiKey: "__gosx_scene3d_taau_wgpu_api" },
-  { key: "hair-sss", datasetKey: "gosxScene3dHairSssUrl", integrityKey: "gosxScene3dHairSssIntegrity", urlAttr: "data-gosx-scene3d-hair-sss-url", integrityAttr: "data-gosx-scene3d-hair-sss-integrity", apiKey: "__gosx_scene3d_hair_sss_wgpu_api" },
-  { key: "gpu-bvh", datasetKey: "gosxScene3dGpuBvhUrl", integrityKey: "gosxScene3dGpuBvhIntegrity", urlAttr: "data-gosx-scene3d-gpu-bvh-url", integrityAttr: "data-gosx-scene3d-gpu-bvh-integrity", apiKey: "__gosx_scene3d_bvh_wgpu_api" },
-  { key: "gi", datasetKey: "gosxScene3dGiUrl", integrityKey: "gosxScene3dGiIntegrity", urlAttr: "data-gosx-scene3d-gi-url", integrityAttr: "data-gosx-scene3d-gi-integrity", apiKey: "__gosx_scene3d_gi_wgpu_api" },
-  { key: "pathtracer", datasetKey: "gosxScene3dPathtracerUrl", integrityKey: "gosxScene3dPathtracerIntegrity", urlAttr: "data-gosx-scene3d-pathtracer-url", integrityAttr: "data-gosx-scene3d-pathtracer-integrity", apiKey: "__gosx_scene3d_pathtracer_wgpu_api" },
-  { key: "elio-vfx", datasetKey: "gosxScene3dElioVfxUrl", integrityKey: "gosxScene3dElioVfxIntegrity", urlAttr: "data-gosx-scene3d-elio-vfx-url", integrityAttr: "data-gosx-scene3d-elio-vfx-integrity", apiKey: "__gosx_scene3d_elio_vfx_api" },
-  { key: "elio-synth", datasetKey: "gosxScene3dElioSynthUrl", integrityKey: "gosxScene3dElioSynthIntegrity", urlAttr: "data-gosx-scene3d-elio-synth-url", integrityAttr: "data-gosx-scene3d-elio-synth-integrity", apiKey: "__gosx_scene3d_elio_synth_api" },
-  { key: "world-stream", datasetKey: "gosxScene3dWorldStreamUrl", integrityKey: "gosxScene3dWorldStreamIntegrity", urlAttr: "data-gosx-scene3d-world-stream-url", integrityAttr: "data-gosx-scene3d-world-stream-integrity", apiKey: "__gosx_scene3d_world_stream_api", altApiKey: "__gosx_scene3d_floating_origin_api" },
-  { key: "pipeline-idb-cache", datasetKey: "gosxScene3dPipelineIdbCacheUrl", integrityKey: "gosxScene3dPipelineIdbCacheIntegrity", urlAttr: "data-gosx-scene3d-pipeline-idb-cache-url", integrityAttr: "data-gosx-scene3d-pipeline-idb-cache-integrity", apiKey: "__gosx_scene3d_pipeline_idb_cache_api" },
-  { key: "postfx-webgpu", datasetKey: "gosxScene3dPostfxWebgpuUrl", integrityKey: "gosxScene3dPostfxWebgpuIntegrity", urlAttr: "data-gosx-scene3d-postfx-webgpu-url", integrityAttr: "data-gosx-scene3d-postfx-webgpu-integrity", apiKey: "__gosx_scene3d_postfx_webgpu_api" },
+  sceneChunkSpec("webgpu-water"),
+  sceneChunkSpec("webgpu-crowd"),
+  sceneChunkSpec("model-hydration"),
+  sceneChunkSpec("control-forms"),
+  sceneChunkSpec("overlay-dom"),
+  sceneChunkSpec("dom-regions"),
+  sceneChunkSpec("visbuffer", "visbuffer_wgpu"),
+  sceneChunkSpec("vsm", "vsm_wgpu"),
+  sceneChunkSpec("taau", "taau_wgpu"),
+  sceneChunkSpec("hair-sss", "hair_sss_wgpu"),
+  sceneChunkSpec("gpu-bvh", "bvh_wgpu"),
+  sceneChunkSpec("gi", "gi_wgpu"),
+  sceneChunkSpec("pathtracer", "pathtracer_wgpu"),
+  sceneChunkSpec("elio-vfx"),
+  sceneChunkSpec("elio-synth"),
+  sceneChunkSpec("world-stream", "world_stream", "__gosx_scene3d_floating_origin_api"),
+  sceneChunkSpec("pipeline-idb-cache"),
+  sceneChunkSpec("postfx-webgpu"),
 ];
 
 const sceneMoonshotInFlight: Record<string, Promise<any>> = Object.create(null);
 const sceneMoonshotReported: Record<string, boolean> = Object.create(null);
 const sceneMoonshotTelemetryEntries: Record<string, SceneMoonshotTelemetryEntry> = Object.create(null);
+const sceneMoonshotReady = new Map<string, Set<(api: any) => void>>();
+
+// A live binding can still be satisfied by a later mount after this load exhausts its retries.
+function sceneOnChunkReady(key: string, bind: (api: any) => void) {
+  const listeners = sceneMoonshotReady.get(key) || new Set<(api: any) => void>();
+  sceneMoonshotReady.set(key, listeners);
+  listeners.add(bind);
+  sceneEnsureMoonshotChunkLoaded(key).catch(() => {});
+  return () => {
+    listeners.delete(bind);
+    if (!listeners.size && sceneMoonshotReady.get(key) === listeners) sceneMoonshotReady.delete(key);
+  };
+}
+
+function sceneNotifyChunkReady(key: string, api: any) {
+  const listeners = sceneMoonshotReady.get(key);
+  sceneMoonshotReady.delete(key);
+  listeners?.forEach(bind => bind(api));
+}
+
 let sceneMoonshotDedupHits = 0;
 
 function sceneMoonshotEnabled(val: any): boolean {
@@ -170,8 +204,10 @@ function sceneEnsureMoonshotChunkLoaded(key: string, opts?: SceneMoonshotLoadOpt
   if (!spec) {
     return Promise.reject(new Error("unknown Moonshot chunk: " + String(key)));
   }
+  key = spec.key;
   const existing = publishedMoonshotChunkAPI(spec);
   if (existing) {
+    sceneNotifyChunkReady(key, existing);
     recordMoonshotTelemetry({ key: spec.key, status: "already-loaded", url: "", integrity: "", durationMs: 0, dedupHits: 0 });
     return Promise.resolve({ key: spec.key, api: existing, status: "already-loaded" });
   }
@@ -191,36 +227,57 @@ function sceneEnsureMoonshotChunkLoaded(key: string, opts?: SceneMoonshotLoadOpt
   }
 
   const startMs = Date.now();
-  const promise = new Promise<any>((resolve, reject) => {
-    if (typeof document === "undefined" || !document.createElement || !document.head) {
-      reject(new Error("document unavailable for loading scene3d-" + spec.key));
-      return;
-    }
-    const script = document.createElement("script");
-    script.async = false;
-    script.type = "text/javascript";
-    script.setAttribute("type", "text/javascript");
-    script.setAttribute("crossorigin", "anonymous");
-    script.setAttribute("referrerpolicy", "no-referrer");
-    script.setAttribute("data-gosx-script", "feature-scene3d-" + spec.key);
-    if (meta.integrity) script.setAttribute("integrity", meta.integrity);
-    script.src = meta.url;
-    script.setAttribute("src", meta.url);
-    if (typeof gosxApplyCurrentScriptNonce === "function") gosxApplyCurrentScriptNonce(script);
-    script.onload = () => {
-      const api = publishedMoonshotChunkAPI(spec);
-      if (api) {
-        const durationMs = Math.max(0, Date.now() - startMs);
-        recordMoonshotTelemetry({ key: spec.key, status: "loaded", url: meta.url, integrity: meta.integrity, durationMs, dedupHits: 0 });
-        resolve({ key: spec.key, api, url: meta.url, integrity: meta.integrity, status: "loaded" });
-      } else {
-        reject(new Error("scene3d-" + spec.key + " chunk loaded but did not publish " + spec.apiKey));
+  function attempt(): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (typeof document === "undefined" || !document.head) {
+        reject(new Error("document unavailable for loading scene3d-" + spec!.key));
+        return;
       }
-    };
-    script.onerror = (err: any) => {
-      reject(err && err.message ? err : new Error("failed to load scene3d-" + spec.key + " chunk"));
-    };
-    document.head.appendChild(script);
+      const script = document.createElement("script");
+      script.async = false;
+      script.type = "text/javascript";
+      script.setAttribute("type", "text/javascript");
+      script.setAttribute("crossorigin", "anonymous");
+      script.setAttribute("referrerpolicy", "no-referrer");
+      script.setAttribute("data-gosx-script", "feature-scene3d-" + key);
+      if (meta.integrity) script.setAttribute("integrity", meta.integrity);
+      script.src = meta.url;
+      script.setAttribute("src", meta.url);
+      if (typeof gosxApplyCurrentScriptNonce === "function") gosxApplyCurrentScriptNonce(script);
+      function finish(error?: Error) {
+        clearTimeout(timeout);
+        script.onload = script.onerror = null;
+        if (error) {
+          script.parentNode?.removeChild(script);
+          reject(error);
+        } else {
+          recordMoonshotTelemetry({ key, status: "loaded", ...meta, durationMs: Date.now() - startMs, dedupHits: 0 });
+          resolve({ key, api: publishedMoonshotChunkAPI(spec!), ...meta, status: "loaded" });
+        }
+      }
+      const timeout = setTimeout(() => finish(new Error("timed out loading scene3d-" + key)), 15000);
+      script.onerror = () => finish(new Error("failed to load scene3d-" + key + " chunk"));
+      script.onload = () => finish(publishedMoonshotChunkAPI(spec!) ? undefined : new Error("scene3d-" + key + " did not publish " + spec!.apiKey));
+      try { document.head.appendChild(script); } catch (error) { finish(error as Error); }
+    });
+  }
+
+  async function load() {
+    const retries = ["webgpu-water", "webgpu-crowd", "control-forms"].includes(key) ? 2 : 0;
+    for (let n = 0; ; n++) {
+      try { return await attempt(); }
+      catch (error) {
+        if (n >= retries) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250 * (n + 1)));
+        const api = publishedMoonshotChunkAPI(spec!);
+        if (api) return { key, api, status: "already-loaded" };
+      }
+    }
+  }
+  const promise = load().then(result => {
+    delete sceneMoonshotInFlight[key];
+    sceneNotifyChunkReady(key, result.api);
+    return result;
   }).catch((err: any) => {
     delete sceneMoonshotInFlight[spec.key];
     const msg = String(err && err.message || err);
@@ -311,3 +368,104 @@ sceneApiRef.loadMoonshotChunks = sceneLoadMoonshotChunks;
 sceneApiRef.ensureMoonshotChunkLoaded = sceneEnsureMoonshotChunkLoaded;
 sceneApiRef.getMoonshotChunkTelemetry = sceneGetMoonshotChunkTelemetry;
 sceneApiRef.moonshotChunkSpecs = SCENE_MOONSHOT_CHUNK_SPECS;
+
+// Keep revisions in the base so invalidation works before the first HTML surface.
+function sceneCreateHTMLTextureRevisions() {
+  const scoped = new Map<string, number>();
+  let global = 0;
+  const styles = { revision: 0, css: "", sheetCount: 0, blockedSheets: 0,
+    fontCSS: "", fontFaces: 0, fontBytes: 0, fontState: "idle", collected: false };
+  const api = {
+    schema: "gosx.scene3d.html.v1",
+    invalidate(surfaceID?: string) {
+      const key = typeof surfaceID === "string" ? surfaceID.trim() : "";
+      if (key) scoped.set(key, (scoped.get(key) || 0) + 1);
+      else global++;
+      return true;
+    },
+    invalidateStyles() { styles.collected = false; styles.revision++; return true; },
+    styleState() { return { revision: styles.revision, styleSheets: styles.sheetCount,
+      blockedSheets: styles.blockedSheets, fontFaces: styles.fontFaces, fontBytes: styles.fontBytes, fontState: styles.fontState }; },
+  };
+  Object.defineProperty(window, "__gosx_scene3d_html", { configurable: true, value: api });
+  return { styles, token: (id: string) => global + (scoped.get(id) || 0) };
+}
+const sceneHTMLRevisions = sceneApiRef.htmlTextureRevisions ||= sceneCreateHTMLTextureRevisions();
+
+function sceneOverlayAPI(): any {
+  const api = (window as any).__gosx_scene3d_overlay_dom_api;
+  if (api && !api.renderSceneLabels) api.initialize({
+    applyTextLayoutPresentation, clamp01, clearChildren, gosxTextLayoutRevision,
+    layoutBrowserText, normalizeSceneHTMLMode, normalizeSceneHTMLPointerEvents,
+    normalizeSceneLabelAlign, normalizeSceneLabelCollision, normalizeSceneLabelWhiteSpace,
+    normalizeSceneSpriteFit, normalizeTextLayoutOverflow, sceneLabelLayoutCacheLimit,
+    sceneNumber, sceneObjectDepthCenter, scenePointInPolygon, sceneProjectedObjectHull,
+    sceneProjectedObjectSegments, sceneProjectedSegmentsBounds, sceneStateHTML, setAttrValue,
+    setStyleValue, sceneHTMLRevisions,
+  });
+  return api;
+}
+
+function sceneMountOverlay(layer: any, requestRender: (reason: string) => void) {
+  const labels = new Map(), sprites = new Map(), html = new Map(), layout = new Map();
+  let textures: any, loading = false, disposed = false;
+  return {
+    render(bundle: any, width: number, height: number) {
+      if (!textures && !(bundle?.labels?.length || bundle?.sprites?.length || bundle?.html?.length)) return;
+      const api = sceneOverlayAPI();
+      if (!api) {
+        if (loading) return;
+        loading = true;
+        sceneEnsureMoonshotChunkLoaded("overlay-dom").then(() => {
+          loading = false;
+          if (!disposed) requestRender("overlay-dom");
+        }, () => { loading = false; });
+        return;
+      }
+      if (!textures) {
+        textures = api.createSceneHTMLTextureState();
+        textures.requestRender = requestRender;
+      }
+      api.renderSceneLabels(layer, bundle, layout, labels, width, height);
+      api.renderSceneSprites(layer, bundle, sprites, width, height);
+      api.renderSceneHTML(layer, bundle, html, width, height, textures);
+    },
+    settleUpload(src: any, loaded: any) { sceneOverlayAPI()?.settleSceneHTMLTextureUpload(textures, src, loaded); },
+    pointer(bundle: any, detail: any) { sceneOverlayAPI()?.dispatchSceneHTMLTexturePointer(bundle, html, detail); },
+    applyTextures(state: any) { sceneOverlayAPI()?.applySceneHTMLTextureRecordsToState(state, textures); },
+    dispose() {
+      disposed = true;
+      sceneOverlayAPI()?.disposeSceneHTMLTextureState(textures);
+    },
+  };
+}
+
+// The outer props override SceneIR. An explicit empty array clears inherited bindings.
+function sceneDOMRegionBindings(props: any) {
+  return props?.scene3dBindings ?? props?.scene3dRules ?? props?.scene?.scene3dBindings ?? props?.scene?.scene3dRules;
+}
+
+function sceneLazyDOMRegionTracker(mount: any, canvas: any, state: any, render: any, props: any) {
+  let tracker: any, loading = false, disposed = false;
+  let effects = state.postEffects, bindings = sceneDOMRegionBindings(props);
+  function activate() {
+    if (disposed || tracker || !(bindings?.length || effects?.some((fx: any) => fx?.domRegions))) return;
+    const api = (window as any).__gosx_scene3d_dom_regions_api;
+    if (api) {
+      tracker = api.createTracker(mount, canvas, state, render, applyScenePostUniformsCommand);
+      tracker.configure(effects);
+      tracker.configureBindings(bindings || []);
+    } else if (!loading) {
+      loading = true;
+      sceneEnsureMoonshotChunkLoaded("dom-regions").then(() => { loading = false; activate(); }, () => { loading = false; });
+    }
+  }
+  activate();
+  return {
+    configure(next: any) { effects = next; if (tracker) tracker.configure(next); else activate(); },
+    configureBindings(next: any) { bindings = next; if (tracker) tracker.configureBindings(next); else activate(); },
+    schedule() { if (tracker) tracker.schedule(); else activate(); },
+    dispose() { disposed = true; tracker?.dispose(); },
+  };
+}
+sceneApiRef.applyScenePostUniformsCommand = applyScenePostUniformsCommand;

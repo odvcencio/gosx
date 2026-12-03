@@ -52,6 +52,7 @@ type PageRuntimeSummary struct {
 	BootstrapControllerInputPath    string
 	BootstrapFeatureScene3DPath     string
 	BootstrapFeatureTextLayoutPath  string
+	BootstrapFeatureVideoIntegrity  string
 	HLSPath                         string
 	Islands                         int
 	ComputeIslands                  int
@@ -349,6 +350,10 @@ func (r *PageRuntime) Head() gosx.Node {
 // HeadWithNonce renders the preload, manifest, and bootstrap tags required by
 // the page runtime, attaching nonce to GoSX-owned script elements when set.
 func (r *PageRuntime) HeadWithNonce(nonce string) gosx.Node {
+	return r.headWithNonce(nonce, false)
+}
+
+func (r *PageRuntime) headWithNonce(nonce string, hostProvided bool) gosx.Node {
 	if r == nil {
 		return gosx.Text("")
 	}
@@ -356,7 +361,7 @@ func (r *PageRuntime) HeadWithNonce(nonce string) gosx.Node {
 	if r.active {
 		nodes = append(nodes,
 			r.renderer.PreloadHintsWithNonce(nonce),
-			r.renderer.PageHeadWithNonce(nonce),
+			r.renderer.PageHeadWithHost(nonce, hostProvided),
 		)
 	}
 	for _, entry := range r.head {
@@ -441,6 +446,7 @@ func (r *PageRuntime) Summary() PageRuntimeSummary {
 		BootstrapControllerInputPath:    summary.BootstrapControllerInputPath,
 		BootstrapFeatureScene3DPath:     summary.BootstrapFeatureScene3DPath,
 		BootstrapFeatureTextLayoutPath:  summary.BootstrapFeatureTextLayoutPath,
+		BootstrapFeatureVideoIntegrity:  summary.BootstrapFeatureVideoIntegrity,
 		HLSPath:                         summary.HLSPath,
 		Islands:                         summary.Islands,
 		ComputeIslands:                  summary.ComputeIslands,

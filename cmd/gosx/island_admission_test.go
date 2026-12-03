@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/buildmanifest"
+	"m31labs.dev/gosx/internal/islandartifact"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/island/aot"
 )
@@ -15,22 +18,56 @@ func TestBuildIslandAdmissionOptIn(t *testing.T) {
 	calls := 0
 	check := func(*ir.Program, int) (aot.Unit, error) { calls++; return aot.Unit{}, nil }
 	programs := []*IslandProgramSource{{Candidate: &ir.Program{}, ComponentIndex: 0}}
-	for _, backend := range []string{"", "vm"} {
+	for _, backend := range []string{"vm", "wasm"} {
 		if err := admitBuildIslands(programs, backend, check); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if calls != 0 {
-		t.Fatal("default VM build invoked admission")
+		t.Fatal("explicit vm/wasm backend invoked admission")
+	}
+	if err := admitBuildIslands(programs, "", check); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatal("default empty backend did not invoke auto admission")
 	}
 	if err := admitBuildIslands(programs, "auto", check); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 1 {
-		t.Fatal("auto build did not invoke admission once")
+	if calls != 2 {
+		t.Fatal("auto build did not invoke admission")
+	}
+	if err := admitBuildIslands(programs, "aot", check); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatal("aot build did not invoke admission")
 	}
 	if err := admitBuildIslands(programs, "unknown", check); err == nil {
 		t.Fatal("unknown backend accepted")
+	}
+	var defaultCfg projectBuildIslands
+	if got := defaultCfg.resolvedBackend(); got != "auto" {
+		t.Fatalf("resolvedBackend() default = %q, want auto", got)
+	}
+	if !needsWASMIslandsRuntime(programs, "vm", map[*IslandProgramSource]aot.Artifact{}) {
+		t.Fatal("vm backend should require WASM islands runtime")
+	}
+	if !needsWASMIslandsRuntime(programs, "wasm", map[*IslandProgramSource]aot.Artifact{}) {
+		t.Fatal("wasm backend should require WASM islands runtime")
+	}
+	if needsWASMIslandsRuntime(programs, "auto", map[*IslandProgramSource]aot.Artifact{programs[0]: {}}) {
+		t.Fatal("auto backend with all islands AOT should skip WASM islands runtime")
+	}
+	if !needsWASMIslandsRuntime(programs, "auto", map[*IslandProgramSource]aot.Artifact{}) {
+		t.Fatal("auto backend with fallback island should require WASM islands runtime")
+	}
+	if needsWASMIslandsRuntime(nil, "auto", nil) {
+		t.Fatal("empty program list should skip WASM islands runtime")
+	}
+	if needsWASMIslandsRuntime(programs, "aot", nil) {
+		t.Fatal("aot backend should skip WASM islands runtime")
 	}
 }
 
@@ -92,7 +129,7 @@ func TestDocsIslandAdmission(t *testing.T) {
 
 func TestBuildIslandBackendConfig(t *testing.T) {
 	dir := t.TempDir()
-	for _, backend := range []string{"vm", "auto", "unknown"} {
+	for _, backend := range []string{"vm", "wasm", "auto", "aot", "unknown"} {
 		if err := os.WriteFile(filepath.Join(dir, "gosx.config.json"), []byte(`{"build":{"islands":{"backend":"`+backend+`"}}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -150,19 +187,29 @@ component Counter(props: CounterProps) {
 		t.Fatal(err)
 	}
 
-	// Docs islands/page.gsx LiveCounter omits type="button", so aot.Classify
-	// rejects it with submit_ambiguous — proving graceful VM fallback even when
-	// ir.LowerIslandAOT succeeds.
-	ineligibleFile := filepath.Join("..", "..", "examples", "gosx-docs", "app", "docs", "islands", "page.gsx")
-	ineligibleSrc, err := os.ReadFile(ineligibleFile)
-	if err != nil {
+	// Shared signals require VM fallback under ScalarDOMV1, proving graceful
+	// fallback alongside AOT-compiled Counter.
+	const fallbackGSX = `package app
+
+import "m31labs.dev/gosx/signal"
+
+//gosx:island
+func LiveCounter() Node {
+	count := signal.NewShared("$liveCount", 0)
+	inc := func() { count.Set(count.Get() + 1) }
+	return <button onClick={inc}>Count: {count.Get()}</button>
+}
+`
+	ineligibleFile := filepath.Join(counterDir, "live_counter.gsx")
+	ineligibleSrc := []byte(fallbackGSX)
+	if err := os.WriteFile(ineligibleFile, ineligibleSrc, 0600); err != nil {
 		t.Fatal(err)
 	}
 	ineligibleAST, err := gosx.Compile(ineligibleSrc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ineligibleAST.Dir, ineligibleAST.PackagePath = filepath.Dir(ineligibleFile), "example.test/docs/islands"
+	ineligibleAST.Dir, ineligibleAST.PackagePath = counterDir, "example.test/app"
 	ineligibleIdx := -1
 	for i, component := range ineligibleAST.Components {
 		if component.IsIsland {
@@ -249,6 +296,31 @@ component Counter(props: CounterProps) {
 	}
 	if int64(len(brBytes)) != aotAsset.BrotliSize || len(brBytes) >= 5*1024 {
 		t.Fatalf("unexpected .wasm.br size: disk=%d manifest=%d", len(brBytes), aotAsset.BrotliSize)
+	}
+
+	// Production renders AOT islands from verified IR, without compiler tools.
+	if aotAsset.ServerProgram == nil {
+		t.Fatal("AOT asset lost its server program")
+	}
+	manifest := buildmanifest.Manifest{Islands: assets}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "build.json"), manifestBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOSX_DEV", "")
+	t.Setenv("GOSX_ENV", "production")
+	rendered, found, err := islandartifact.Load(counterSource.SourceFile, "Counter")
+	if err != nil || !found || rendered == nil || rendered.Name != "Counter" {
+		t.Fatalf("AOT server program: found=%v program=%v err=%v", found, rendered, err)
+	}
+	if err := os.WriteFile(filepath.Join(islandDir, aotAsset.ServerProgram.File), []byte("tampered"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := islandartifact.Load(counterSource.SourceFile, "Counter"); !found || err == nil || !strings.Contains(err.Error(), "hash check") {
+		t.Fatalf("tampered AOT server program: found=%v err=%v", found, err)
 	}
 
 	vmAsset := assets[1]

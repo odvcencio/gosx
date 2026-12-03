@@ -9,6 +9,7 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/buildmanifest"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/hydrate"
 	"m31labs.dev/gosx/island/program"
@@ -1121,7 +1122,7 @@ func TestRendererVersionsCompatRuntimeURLsFromBuildManifest(t *testing.T) {
 	for _, snippet := range []string{
 		`/gosx/runtime.wasm?v=aaaabbbb`,
 		`/gosx/assets/runtime/wasm_exec.bbbbcccc.js`,
-		`/gosx/assets/runtime/patch.eeeeffff.js`,
+		runtimehost.ManagedPatchAsset.Path,
 		`/gosx/assets/runtime/bootstrap-runtime.ddddeeee.js`,
 	} {
 		if !strings.Contains(headHTML, snippet) {

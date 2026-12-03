@@ -84,7 +84,8 @@ func TestProductionBuildRunsMixedTinyGoAndStandardGoWASM(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", fixture)
+	// Exercise both Go constructors even when the counter is eligible for AOT.
+	build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", "--islands-backend", "vm", fixture)
 	build.Dir = root
 	build.Env = append(os.Environ(), "GOWORK=off")
 	output, err := build.CombinedOutput()

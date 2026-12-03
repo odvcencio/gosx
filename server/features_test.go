@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/buildmanifest"
 	"m31labs.dev/gosx/engine"
 )
 
@@ -57,6 +58,35 @@ func TestDocumentFeaturePathsPublishFlatKeys(t *testing.T) {
 	}
 	if strings.Contains(scene, "bootstrapFeatureEngineBridgePath") {
 		t.Fatalf("a page that does not require the bridge must not advertise it: %s", scene)
+	}
+}
+
+func TestDocumentContractPublishesVideoURLAndIntegrity(t *testing.T) {
+	body := []byte("video player")
+	hash := buildmanifest.ContentHash(body)
+	video := buildmanifest.HashedAsset{
+		File: "bootstrap-feature-video." + hash + ".js", Hash: hash, Size: int64(len(body)),
+		Integrity: buildmanifest.ContentIntegrity(body),
+	}
+	app := New()
+	app.Page("GET /video", func(ctx *Context) gosx.Node {
+		runtime := ctx.Runtime()
+		manifest := &buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{
+			Features: map[string]buildmanifest.HashedAsset{"video": video},
+		}}
+		if err := runtime.renderer.ApplyBuildManifest(manifest, "/gosx/assets"); err != nil {
+			t.Fatal(err)
+		}
+		return runtime.Video(VideoProps{Src: "/video.mp4"})
+	})
+	contract := renderDocumentContract(t, app.Build(), "/video")
+	for _, field := range []string{
+		`"bootstrapFeatureVideoPath":"/gosx/assets/runtime/` + video.File + `"`,
+		`"bootstrapFeatureVideoIntegrity":"` + video.Integrity + `"`,
+	} {
+		if !strings.Contains(contract, field) {
+			t.Fatalf("video contract lacks %s: %s", field, contract)
+		}
 	}
 }
 

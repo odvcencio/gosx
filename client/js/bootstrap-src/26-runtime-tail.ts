@@ -36,6 +36,7 @@
       fetchProgram,
       inferProgramFormat,
       loadScriptTag,
+      gosxBasePathURL,
       engineFrame,
       cancelEngineFrame,
       capabilityList,
@@ -178,7 +179,9 @@
       if (!jsRef) {
         return null;
       }
-      await loadScriptTag(jsRef, "feature-" + name);
+      const video = name === "video";
+      await loadScriptTag(jsRef, "feature-" + name, video ? () => bootstrapFeatureFactories.video : null,
+        video ? runtimeFeatureAssets().bootstrapFeatureVideoIntegrity : "");
       factory = bootstrapFeatureFactories[name];
     }
 
@@ -348,6 +351,7 @@
   }
 
   function manifestNeedsWASMRuntime(manifest) {
+    if (gosxRuntime.loader.isAOTOnlyManifest(manifest)) return false;
     return (manifest?.preview && gosxHost.relay?.isPreview?.())
       || manifestNeedsIslandsFeature(manifest)
       || manifest?.engines?.some(entry => entry && (entry.runtime === "shared" || entry.runtime === "kernel"));
@@ -475,7 +479,7 @@
       if (String(outgoingEntry.component || "") !== String(incomingEntry.component || "")) continue;
       if (String(outgoingEntry.mountId || outgoingEntry.id || "") !== String(incomingEntry.mountId || incomingEntry.id || "")) continue;
       if (String(outgoingEntry.component || "") === "GoSXScene3D") {
-        if (!await sceneNavigationTryReuse(
+        if (!await runtimeSceneNavigationTryReuse(
           record,
           normalizeRuntimePayload(outgoingEntry),
           normalizeRuntimePayload(incomingEntry),

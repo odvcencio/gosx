@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,11 +70,19 @@ func TestInlineAssetBuildWritesCompressedSidecars(t *testing.T) {
 	if match, err := sidecarsMatch(f.path(entry.name), string(code)); err != nil || !match {
 		t.Fatalf("compressed sidecars do not match the runtime: match=%v err=%v", match, err)
 	}
-	// Embedded standalone assets have server-owned URLs, outside chunks.json.
-	if manifest, err := os.ReadFile(f.path(chunksManifestRel)); err == nil {
-		if strings.Contains(string(manifest), entry.name) {
-			t.Errorf("chunks.json names the inline asset %s; an inline asset must not join the fetched chunk manifest", entry.name)
+	var manifest struct {
+		Chunks, Embedded []struct{ Name string }
+	}
+	if err := json.Unmarshal(f.read(chunksManifestRel), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, chunk := range manifest.Chunks {
+		if chunk.Name == entry.name {
+			t.Fatalf("%s appears in the fetched chunk manifest", entry.name)
 		}
+	}
+	if len(manifest.Embedded) != 1 || manifest.Embedded[0].Name != entry.name {
+		t.Fatalf("embedded inventory = %+v", manifest.Embedded)
 	}
 }
 

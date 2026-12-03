@@ -40,11 +40,15 @@ window.__gosx_scene3d_cull_telemetry = true;
     savedLightIntensity: {}, // surfaceID:lightID -> number
     selectedSurface: null,
     selectedNode: null, // { type, id }
+    tab: null, // "scene3d" | "web"
+    tabManual: false,
+    tabButtons: {},
     fps: {}, // surfaceID -> { seq, at, value, mode }
     raf: { id: 0, lastAt: 0, samples: [], fps: null },
     interacting: false,
     replay: { paused: false, cursor: -1, buffers: {} }, // surfaceID -> [{ tick, ... }]
     studio: { file: "", pending: {}, status: "", statusKind: "", committing: false },
+    webActions: [], // [{ type, action, status, time }]
   };
 
   // ---- runtime accessors (all defensive: the page may have no scene) ------
@@ -272,6 +276,9 @@ window.__gosx_scene3d_cull_telemetry = true;
       "  border-bottom:1px solid rgba(255,184,108,0.18);}",
       "#" + PANEL_ID + " .ln-title{font-weight:700;color:#ffcf8d;letter-spacing:.04em;}",
       "#" + PANEL_ID + " .ln-hint{margin-left:auto;color:#a08a6c;font-size:10px;}",
+      "#" + PANEL_ID + " .ln-tabs{display:flex;gap:4px;padding:6px 12px;border-bottom:1px solid rgba(255,184,108,0.14);background:rgba(18,11,4,0.92);}",
+      "#" + PANEL_ID + " .ln-tab{flex:1;background:rgba(255,184,108,0.06);color:#c8b092;border:1px solid rgba(255,184,108,0.2);border-radius:5px;padding:3px 6px;font:inherit;font-size:10.5px;cursor:pointer;text-align:center;}",
+      "#" + PANEL_ID + " .ln-tab.is-active{background:rgba(255,184,108,0.24);color:#fff;border-color:#ffb86c;font-weight:600;}",
       "#" + PANEL_ID + " select{flex:1;min-width:0;background:rgba(0,0,0,0.45);color:#f5e6d0;",
       "  border:1px solid rgba(255,184,108,0.25);border-radius:5px;padding:2px 4px;font:inherit;}",
       "#" + PANEL_ID + " .ln-sec{padding:8px 12px;border-bottom:1px solid rgba(255,184,108,0.1);}",
@@ -330,6 +337,29 @@ window.__gosx_scene3d_cull_telemetry = true;
     (document.head || document.documentElement).appendChild(style);
   }
 
+  function setActiveTab(nextTab, manual) {
+    state.tab = nextTab === "web" ? "web" : "scene3d";
+    if (manual) state.tabManual = true;
+    syncTabUI();
+    render();
+  }
+
+  function syncTabUI(surfaces) {
+    if (!state.tabManual) {
+      var list = Array.isArray(surfaces) ? surfaces : listSurfaces();
+      state.tab = list.length > 0 ? "scene3d" : "web";
+    }
+    var active = state.tab || "web";
+    ["scene3d", "web"].forEach(function (k) {
+      var btn = state.tabButtons && state.tabButtons[k];
+      if (!btn) return;
+      btn.className = "ln-tab" + (active === k ? " is-active" : "");
+      if (typeof btn.setAttribute === "function") {
+        btn.setAttribute("aria-selected", active === k ? "true" : "false");
+      }
+    });
+  }
+
   function buildPanel() {
     ensureStyle();
     state.select = el("select", { title: "scene surface" });
@@ -343,8 +373,24 @@ window.__gosx_scene3d_cull_telemetry = true;
       state.select,
       el("span", { class: "ln-hint", text: "Shift+D" }),
     ]);
+    var sceneBtn = el("button", {
+      type: "button",
+      class: "ln-tab",
+      "data-lantern-tab": "scene3d",
+      text: "Scene3D",
+      onclick: function () { setActiveTab("scene3d", true); },
+    });
+    var webBtn = el("button", {
+      type: "button",
+      class: "ln-tab",
+      "data-lantern-tab": "web",
+      text: "Web Inspector",
+      onclick: function () { setActiveTab("web", true); },
+    });
+    state.tabButtons = { scene3d: sceneBtn, web: webBtn };
+    var tabs = el("div", { class: "ln-tabs", role: "tablist" }, [sceneBtn, webBtn]);
     state.body = el("div", { class: "ln-bodywrap" });
-    state.panel = el("div", { id: PANEL_ID }, [head, state.body]);
+    state.panel = el("div", { id: PANEL_ID }, [head, tabs, state.body]);
     state.panel.addEventListener("pointerdown", function (e) {
       if (e.target && /^(INPUT|SELECT)$/.test(e.target.tagName || "")) {
         state.interacting = true;
@@ -354,6 +400,7 @@ window.__gosx_scene3d_cull_telemetry = true;
       state.interacting = false;
     }, true);
     document.body.appendChild(state.panel);
+    syncTabUI();
   }
 
   // ---- live scene graph & command bus actions -----------------------------
@@ -1237,9 +1284,292 @@ window.__gosx_scene3d_cull_telemetry = true;
     return Boolean(active && state.panel && state.panel.contains(active) && /^(INPUT|SELECT)$/.test(active.tagName || ""));
   }
 
+  function safeQueryAll(sel) {
+    if (!document || typeof document.querySelectorAll !== "function") return [];
+    try { return Array.prototype.slice.call(document.querySelectorAll(sel) || []); } catch (_e) { return []; }
+  }
+
+  function safeAttr(node, name) {
+    if (!node || typeof node.getAttribute !== "function") return null;
+    try { return node.getAttribute(name); } catch (_e) { return null; }
+  }
+
+  function formatShortVal(val) {
+    if (val === undefined) return "undefined";
+    if (val === null) return "null";
+    if (typeof val === "string") return JSON.stringify(val.length > 48 ? val.slice(0, 45) + "…" : val);
+    if (typeof val === "number" || typeof val === "boolean") return String(val);
+    try {
+      var s = JSON.stringify(val);
+      return s.length > 56 ? s.slice(0, 53) + "…" : s;
+    } catch (_e) { return String(val); }
+  }
+
+  function classifyIslandBackend(rec, node) {
+    var rawBackend = rec && rec.backend ? String(rec.backend).toLowerCase() : "";
+    if (rawBackend === "aot-esm" || rawBackend === "aot_esm" || safeAttr(node, "data-gosx-aot-esm") !== null) {
+      return "AOT (ESM)";
+    }
+    if (rawBackend === "aot" || rawBackend === "aot-wasm" || (rec && (rec.aot || rec.aotUrl)) || safeAttr(node, "data-gosx-aot") !== null) {
+      return "AOT";
+    }
+    if (rawBackend === "wasm" || rawBackend === "vm") {
+      return "WASM";
+    }
+    return rawBackend ? rawBackend.toUpperCase() : "WASM";
+  }
+
+  function collectWebIslands() {
+    var byId = Object.create(null);
+    var order = [];
+    function ensureItem(id) {
+      if (!byId[id]) {
+        byId[id] = { id: id, component: "?", backend: "WASM", strategy: "load", status: "mounted" };
+        order.push(byId[id]);
+      }
+      return byId[id];
+    }
+
+    var g = window.__gosx;
+    var registry = g && g.islands;
+    if (registry && typeof registry.forEach === "function") {
+      registry.forEach(function (rec, key) {
+        var id = String((rec && rec.id) || key || "");
+        if (!id) return;
+        var item = ensureItem(id);
+        if (rec && rec.component) item.component = String(rec.component);
+        item.backend = classifyIslandBackend(rec, null);
+        if (rec && rec.hydrate) item.strategy = String(rec.hydrate);
+        if (rec && rec.status) item.status = String(rec.status);
+        else if (rec && rec.error) item.status = "error";
+        else if (rec && (rec.mounted || rec.hydrated)) item.status = "hydrated";
+      });
+    } else if (registry && typeof registry === "object") {
+      Object.keys(registry).forEach(function (key) {
+        var rec = registry[key];
+        var item = ensureItem(key);
+        if (rec && rec.component) item.component = String(rec.component);
+        item.backend = classifyIslandBackend(rec, null);
+        if (rec && rec.hydrate) item.strategy = String(rec.hydrate);
+        if (rec && rec.status) item.status = String(rec.status);
+      });
+    }
+
+    safeQueryAll("[data-gosx-island]").concat(safeQueryAll("[data-gosx-hydrate]")).forEach(function (elNode) {
+      var id = safeAttr(elNode, "data-gosx-island") || elNode.id || "";
+      if (!id) return;
+      var item = ensureItem(id);
+      var comp = safeAttr(elNode, "data-gosx-component");
+      if (comp) item.component = comp;
+      if (safeAttr(elNode, "data-gosx-aot") !== null || safeAttr(elNode, "data-gosx-aot-esm") !== null) {
+        item.backend = classifyIslandBackend(null, elNode);
+      }
+      var strat = safeAttr(elNode, "data-gosx-hydrate");
+      if (strat) item.strategy = strat;
+      var hState = safeAttr(elNode, "data-gosx-hydrate-state");
+      if (hState) item.status = hState;
+    });
+    return order;
+  }
+
+  function readSignalValue(sig) {
+    if (sig && typeof sig === "object") {
+      if (typeof sig.peek === "function") { try { return sig.peek(); } catch (_e) {} }
+      if (typeof sig.get === "function") { try { return sig.get(); } catch (_e) {} }
+      if ("value" in sig) return sig.value;
+    }
+    if (typeof sig === "function") { try { return sig(); } catch (_e) {} }
+    return sig;
+  }
+
+  function collectWebSignals() {
+    var byName = Object.create(null);
+    var out = [];
+    function upsert(name, val, source) {
+      var k = String(name || "");
+      if (!k) return;
+      if (!byName[k]) {
+        byName[k] = { name: k, value: val, source: source };
+        out.push(byName[k]);
+      } else if (val !== undefined) {
+        byName[k].value = val;
+        if (source) byName[k].source = source;
+      }
+    }
+
+    var stores = [
+      { store: window.__gosx && window.__gosx.sharedSignals, src: "shared" },
+      { store: window.__gosxSharedSignals, src: "aot" },
+    ];
+    stores.forEach(function (entry) {
+      var st = entry.store;
+      if (!st) return;
+      if (typeof st.forEach === "function") {
+        st.forEach(function (sig, k) { upsert(k, readSignalValue(sig), entry.src); });
+      } else if (typeof st === "object") {
+        Object.keys(st).forEach(function (k) { upsert(k, readSignalValue(st[k]), entry.src); });
+      }
+    });
+
+    ["data-gosx-signal", "data-gosx-set", "data-gosx-action-signal"].forEach(function (attr) {
+      safeQueryAll("[" + attr + "]").forEach(function (node) {
+        var name = safeAttr(node, attr);
+        if (name && !byName[name]) upsert(name, undefined, "dom");
+      });
+    });
+    return out;
+  }
+
+  function collectWebRoutes() {
+    var current = "/";
+    try {
+      if (window.location) {
+        current = (window.location.pathname || "/") + (window.location.search || "");
+      }
+    } catch (_e) {}
+
+    var contract = null;
+    var contractNodes = safeQueryAll("[data-gosx-document-contract]");
+    if (!contractNodes.length && document && typeof document.getElementById === "function") {
+      var byDoc = document.getElementById("gosx-document") || document.getElementById("gosx-manifest");
+      if (byDoc) contractNodes = [byDoc];
+    }
+    if (contractNodes.length && contractNodes[0].textContent) {
+      try { contract = JSON.parse(contractNodes[0].textContent); } catch (_e) {}
+    }
+
+    var seen = Object.create(null);
+    var links = [];
+    function addRoute(path, kind) {
+      if (!path || seen[path]) return;
+      seen[path] = true;
+      links.push({ path: path, kind: kind });
+    }
+    addRoute(current, "active");
+
+    if (contract && Array.isArray(contract.routes)) {
+      contract.routes.forEach(function (r) {
+        if (typeof r === "string") addRoute(r, "manifest");
+        else if (r && r.pattern) addRoute(String(r.pattern), "manifest");
+      });
+    }
+    safeQueryAll("[data-gosx-link]").forEach(function (node) {
+      var p = safeAttr(node, "href") || safeAttr(node, "data-gosx-link");
+      if (p) addRoute(p, "link");
+    });
+    if (document && typeof document.querySelectorAll === "function") {
+      try {
+        var anchors = document.querySelectorAll("a[href]");
+        for (var i = 0; i < anchors.length && links.length < 32; i++) {
+          var href = safeAttr(anchors[i], "href");
+          if (href && href.charAt(0) === "/") addRoute(href, "anchor");
+        }
+      } catch (_e) {}
+    }
+    return {
+      current: current,
+      pattern: (contract && (contract.pattern || contract.routePattern || contract.route)) || current,
+      layer: (contract && (contract.layer || contract.enhancementLayer)) || "",
+      routes: links,
+    };
+  }
+
+  function collectWebActions() {
+    var declared = [];
+    safeQueryAll("[data-gosx-action]").forEach(function (node) {
+      var spec = safeAttr(node, "data-gosx-action") || "";
+      var sig = safeAttr(node, "data-gosx-action-signal") || "";
+      var target = safeAttr(node, "data-gosx-action-target") || "";
+      declared.push({ spec: spec || "submit", signal: sig, target: target });
+    });
+    return {
+      declared: declared,
+      recent: state.webActions.slice(-12).reverse(),
+    };
+  }
+
+  function renderWebInspector() {
+    state.body.innerHTML = "";
+    var frag = document.createDocumentFragment();
+    var islands = collectWebIslands();
+    var signals = collectWebSignals();
+    var routeInfo = collectWebRoutes();
+    var actionInfo = collectWebActions();
+
+    // 1. Islands
+    var islandRows = [
+      row("mounted", String(islands.length), islands.length ? "ln-cnt" : ""),
+    ];
+    if (!islands.length) {
+      islandRows.push(row("status", "no mounted islands", "ln-k"));
+    } else {
+      islands.forEach(function (isl) {
+        var meta = isl.backend + " · " + isl.strategy + " · " + isl.status;
+        islandRows.push(el("div", { class: "ln-node", "data-lantern-island": isl.id }, [
+          el("div", { class: "ln-node-main" }, [
+            el("span", { class: "ln-tag", text: isl.backend }),
+            el("span", { class: "ln-id", text: isl.component + " (#" + isl.id + ")" }),
+          ]),
+          el("span", { class: isl.status === "error" ? "ln-warn" : "ln-ok", text: meta }),
+        ]));
+      });
+    }
+    frag.appendChild(section("islands", islandRows));
+
+    // 2. Signals
+    var signalRows = [row("active", String(signals.length), signals.length ? "ln-cnt" : "")];
+    if (!signals.length) {
+      signalRows.push(row("signals", "none registered", "ln-k"));
+    } else {
+      signals.forEach(function (sig) {
+        var label = sig.source ? (sig.name + " [" + sig.source + "]") : sig.name;
+        signalRows.push(row(label, sig.value !== undefined ? formatShortVal(sig.value) : "dom-ref"));
+      });
+    }
+    frag.appendChild(section("signals", signalRows));
+
+    // 3. Routes
+    var routeRows = [
+      row("current", routeInfo.current),
+      row("pattern", routeInfo.pattern),
+    ];
+    if (routeInfo.layer) routeRows.push(row("layer", routeInfo.layer));
+    routeInfo.routes.slice(0, 12).forEach(function (r) {
+      if (r.path !== routeInfo.current || r.kind !== "active") {
+        routeRows.push(row(r.kind, r.path));
+      }
+    });
+    frag.appendChild(section("routes", routeRows));
+
+    // 4. Actions
+    var actionRows = [
+      row("declared", String(actionInfo.declared.length)),
+      row("recent events", String(actionInfo.recent.length)),
+    ];
+    actionInfo.declared.forEach(function (act) {
+      var rhs = [act.signal ? ("-> " + act.signal) : "", act.target ? ("@" + act.target) : ""].filter(Boolean).join(" ") || "declarative";
+      actionRows.push(row(act.spec, rhs));
+    });
+    actionInfo.recent.forEach(function (ev) {
+      actionRows.push(row(ev.type.replace(/^gosx:action:/, ""), ev.action || "ok", ev.type.indexOf("error") >= 0 || ev.type.indexOf("rollback") >= 0 ? "ln-warn" : "ln-ok"));
+    });
+    frag.appendChild(section("actions", actionRows));
+
+    state.body.appendChild(frag);
+  }
+
   function render() {
     if (!state.open || !state.panel) return;
     var surfaces = listSurfaces();
+    syncTabUI(surfaces);
+    if (state.tab === "web") {
+      if (state.select) {
+        state.select.style.display = surfaces.length ? "" : "none";
+      }
+      renderWebInspector();
+      return;
+    }
+    if (state.select) state.select.style.display = "";
     if (!surfaces.length) { renderEmpty(); return; }
     syncSurfaceOptions(surfaces);
 
@@ -1489,11 +1819,41 @@ window.__gosx_scene3d_cull_telemetry = true;
     toggle();
   }
 
+  var actionEvents = [
+    "gosx:action:optimistic",
+    "gosx:action:commit",
+    "gosx:action:rollback",
+    "gosx:action:result",
+    "gosx:action:error",
+    "gosx:action:invalidate",
+  ];
+  function onActionEvent(e) {
+    var detail = (e && e.detail) || {};
+    var act = detail.url || detail.action || detail.signal || detail.name || "";
+    state.webActions.push({
+      type: (e && e.type) || "gosx:action",
+      action: act ? String(act) : "",
+      time: Date.now(),
+    });
+    if (state.webActions.length > 20) state.webActions.shift();
+    if (state.open && state.tab === "web") render();
+  }
+
   document.addEventListener("keydown", onKeyDown, true);
+  if (typeof window.addEventListener === "function") {
+    actionEvents.forEach(function (evName) {
+      window.addEventListener(evName, onActionEvent);
+    });
+  }
   window.addEventListener("beforeunload", function () {
     stopPolling();
     stopRafProbe();
     document.removeEventListener("keydown", onKeyDown, true);
+    if (typeof window.removeEventListener === "function") {
+      actionEvents.forEach(function (evName) {
+        window.removeEventListener(evName, onActionEvent);
+      });
+    }
   }, { once: true });
 
   window.__gosx_lantern = {
@@ -1502,6 +1862,16 @@ window.__gosx_scene3d_cull_telemetry = true;
     toggle: toggle,
     render: render,
     state: state,
+    setTab: function (tab) { setActiveTab(tab, true); },
+    getTab: function () { return state.tab || (listSurfaces().length > 0 ? "scene3d" : "web"); },
+    collectWebInspector: function () {
+      return {
+        islands: collectWebIslands(),
+        signals: collectWebSignals(),
+        routes: collectWebRoutes(),
+        actions: collectWebActions(),
+      };
+    },
     commitEdits: commitStudioEdits,
     discardEdits: discardStudioEdits,
     recordTick: function (surfaceID, tickObj) {

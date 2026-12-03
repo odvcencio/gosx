@@ -147,7 +147,7 @@ func (e *expressionEmitter) expression(id program.ExprID, expr program.Expr) (wa
 			return e.stringExpression(id, expr)
 		}
 		return e.integer(id, expr)
-	case program.OpLitInt, program.OpSub, program.OpMul, program.OpNeg:
+	case program.OpLitInt, program.OpSub, program.OpMul, program.OpDiv, program.OpMod, program.OpNeg:
 		return e.integer(id, expr)
 	case program.OpLitString, program.OpConcat, program.OpLen:
 		return e.stringExpression(id, expr)

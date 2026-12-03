@@ -167,7 +167,7 @@ const SCENE_OCEAN_FRAGMENT_GLSL = [
 // frame. draw() returns the state the mount reports as
 // data-gosx-scene3d-ocean: "surface", "shore", "bathymetry-pending",
 // "bathymetry-failed" or "unavailable".
-function createSceneOceanWebGLRenderer(gl, textureCache, placeholder, reflections, clouds, fft) {
+function createSceneOceanWebGLRenderer(gl: any, textureCache: any, placeholder: any, reflections: any, clouds: any, fft: any) {
   let vertexSource = SCENE_OCEAN_VERTEX_GLSL, fragmentSource = SCENE_OCEAN_FRAGMENT_GLSL; // the spectral variant is patched in by the ocean-fft chunk
   if (fft) { try { const s = window.__gosx_scene3d_ocean_fft_surface_gl.glsl(vertexSource, fragmentSource); vertexSource = s.vertex; fragmentSource = s.fragment; } catch (_e) { fft.fail("surface-patch"); fft = null; } }
   const vertex = scenePBRCompileShader(gl, gl.VERTEX_SHADER, vertexSource);
@@ -180,7 +180,7 @@ function createSceneOceanWebGLRenderer(gl, textureCache, placeholder, reflection
       .replace("//GOSX_SUN_PATH", reflections ? "spec = mix(spec, oceanSunPath(N,H,L,V,rough,sunCol), 0.35);" : ""));
   const program = vertex && fragment ? scenePBRLinkProgram(gl, vertex, fragment, "Scene ocean") : null;
   if (!program) { if (fft) { fft.fail("surface-compile"); return createSceneOceanWebGLRenderer(gl, textureCache, placeholder, reflections, clouds, null); } return null; }
-  let uniforms;
+  let uniforms: any;
   scenePBRWhenProgramReady(gl, program, function() {
     uniforms = scenePBRUniformLocations(gl, program, "viewProj ocean[0] bathymetry");
   });
@@ -188,7 +188,7 @@ function createSceneOceanWebGLRenderer(gl, textureCache, placeholder, reflection
   const cloudData = clouds ? new Float32Array(64) : null;
   const data = new Float32Array(140 /* sceneOceanUniformData: 35 vec4 */), viewProj = new Float32Array(16);
   return {
-    draw: function(opts) {
+    draw: function(opts: any) {
       if (!uniforms) return "unavailable";
       const env = opts.environment, ocean = env.ocean;
       sceneOceanUniformData(ocean, env, opts.camera, opts.timeSeconds, opts.linear, opts.quality, data);
@@ -226,7 +226,7 @@ function createSceneOceanWebGLRenderer(gl, textureCache, placeholder, reflection
   };
 }
 // sceneOceanWebGLDraw is the one call the WebGL renderer makes per frame.
-function sceneOceanWebGLDraw(resources, gl, opts) {
+function sceneOceanWebGLDraw(resources: any, gl: any, opts: any) {
   const env = opts.environment;
   let state = "none";
   if (env && env.ocean) {
@@ -245,4 +245,4 @@ function sceneOceanWebGLDraw(resources, gl, opts) {
   if (opts.mount && opts.mount.setAttribute) opts.mount.setAttribute("data-gosx-scene3d-ocean", state);
 }
 
-function oceanReflections(env) { return env && env.ocean && env.ocean.reflections; }
+function oceanReflections(env: any) { return env && env.ocean && env.ocean.reflections; }

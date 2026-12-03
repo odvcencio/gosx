@@ -87,6 +87,13 @@ type BuildOptions struct {
 	// EXT_meshopt_compression. The GLB then requires the extension, which the
 	// scene loader decodes in its glTF chunk.
 	Meshopt bool
+	// Compress configures geometry compression (Meshopt, Draco CLI with pure-Go
+	// meshopt fallback, or Auto). When zero and Meshopt is true, CompressMeshopt
+	// is used.
+	Compress CompressOptions
+	// HLOD optionally builds world-space quadric-decimated HLOD cluster proxies
+	// via BuildDAG after all models are built.
+	HLOD HLODBuildOptions
 	// StripEmbeddedTextures removes embedded PNG/JPEG buffer views from emitted
 	// GLBs when KTX2 variants were generated, rewriting image URIs to the
 	// external high-tier KTX2 file and declaring KHR_texture_basisu.
@@ -129,21 +136,92 @@ func BuildModels(opts BuildOptions) (manifest.Manifest, error) {
 	result := manifest.Manifest{SchemaVersion: manifest.SchemaVersion, Models: []manifest.Model{}}
 	cache := openBuildCache(opts.CacheDir, opts.NoCache)
 	seen := map[string]string{}
-	for _, input := range inputs {
+	dag := NewBuildDAG()
+	modelNodeIDs := make([]string, 0, len(inputs))
+	builtModels := make([]manifest.Model, len(inputs))
+	builtWarnings := make([][]string, len(inputs))
+	for i, input := range inputs {
 		if prior, dup := seen[input.Name]; dup {
 			return result, fmt.Errorf("assetpipe: models %s and %s share the name %q", prior, input.Path, input.Name)
 		}
 		seen[input.Name] = input.Path
+		idx := i
+		in := input
+		nodeID := "model:" + in.Name
+		modelNodeIDs = append(modelNodeIDs, nodeID)
+		if err := dag.Add(DAGNode{
+			ID:          nodeID,
+			Kind:        "model",
+			BypassCache: true,
+			OutDir:      outDir,
+			Run: func(_ *DAGRunContext) (DAGOutput, error) {
+				model, warnings, key, err := buildModelWithKey(opts, in, outDir, cache)
+				if err != nil {
+					return DAGOutput{}, fmt.Errorf("assetpipe: build %s: %w", in.Path, err)
+				}
+				builtModels[idx] = model
+				builtWarnings[idx] = warnings
+				return DAGOutput{ContentHash: key, Warnings: warnings}, nil
+			},
+		}); err != nil {
+			return result, err
+		}
+	}
+	if opts.HLOD.Enabled && len(inputs) > 0 {
+		hlodInputs := append([]BuildInput(nil), inputs...)
+		sort.Slice(hlodInputs, func(i, j int) bool {
+			if hlodInputs[i].Name != hlodInputs[j].Name {
+				return hlodInputs[i].Name < hlodInputs[j].Name
+			}
+			return hlodInputs[i].Path < hlodInputs[j].Path
+		})
+		modelNames := make([]string, len(hlodInputs))
+		for i, in := range hlodInputs {
+			modelNames[i] = in.Name
+		}
+		hlodKey, err := hashJSONKey("hlod-stage", struct {
+			HLOD       HLODBuildOptions `json:"hlod"`
+			Models     []string         `json:"models"`
+			Compressor string           `json:"compressor"`
+		}{
+			HLOD:       opts.HLOD,
+			Models:     modelNames,
+			Compressor: compressionCacheIdentity(effectiveCompressOpts(opts)),
+		})
+		if err != nil {
+			return result, err
+		}
+		if err := dag.Add(DAGNode{
+			ID:       "hlod:clusters",
+			Kind:     "hlod",
+			Deps:     modelNodeIDs,
+			CacheKey: hlodKey,
+			OutDir:   outDir,
+			Run: func(runCtx *DAGRunContext) (DAGOutput, error) {
+				_, variants, files, err := buildHLODFromBuiltModels(hlodInputs, outDir, opts.HLOD)
+				if err != nil {
+					return DAGOutput{}, err
+				}
+				runCtx.Files = files
+				return DAGOutput{Outputs: variants}, nil
+			},
+		}); err != nil {
+			return result, err
+		}
+	}
+	// Run model nodes directly through their own cache keys while letting the
+	// downstream HLOD stage reuse the unified DAG's incremental cache.
+	if _, err := dag.executeWithCache(cache); err != nil {
+		return result, err
+	}
+	for i, input := range inputs {
 		budget := opts.Budget
 		if input.Budget != nil {
 			budget = *input.Budget
 		}
-		model, warnings, err := buildModel(opts, input, outDir, cache)
-		if err != nil {
-			return result, fmt.Errorf("assetpipe: build %s: %w", input.Path, err)
-		}
+		model := builtModels[i]
 		result.Models = append(result.Models, model)
-		result.Warnings = append(result.Warnings, warnings...)
+		result.Warnings = append(result.Warnings, builtWarnings[i]...)
 		result.Violations = append(result.Violations, budget.Check(model.Name, model.Stats)...)
 	}
 	sort.SliceStable(result.Models, func(i, j int) bool { return result.Models[i].Name < result.Models[j].Name })
@@ -214,10 +292,23 @@ func collectBuildInputs(opts BuildOptions, outDir string) ([]BuildInput, error) 
 }
 
 func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *buildCache) (manifest.Model, []string, error) {
+	m, w, _, err := buildModelWithKey(opts, input, outDir, cache)
+	return m, w, err
+}
+
+func effectiveCompressOpts(opts BuildOptions) CompressOptions {
+	compressOpts := opts.Compress
+	if compressOpts.Mode == CompressNone && opts.Meshopt {
+		compressOpts.Mode = CompressMeshopt
+	}
+	return compressOpts
+}
+
+func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache *buildCache) (manifest.Model, []string, string, error) {
 	var warnings []string
 	source, err := os.ReadFile(input.Path)
 	if err != nil {
-		return manifest.Model{}, nil, err
+		return manifest.Model{}, nil, "", err
 	}
 	sourceDir := filepath.Dir(input.Path)
 	resolve := func(uri string) ([]byte, error) {
@@ -229,7 +320,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 
 	modelKey := computeModelCacheKey(opts, input, source, resolve)
 	if cachedModel, cachedWarnings, hit := cache.loadModel(modelKey, outDir); hit {
-		return cachedModel, cachedWarnings, nil
+		return cachedModel, cachedWarnings, modelKey, nil
 	}
 	writtenFiles := map[string][]byte{}
 	writeModelFile := func(rel string, data []byte) error {
@@ -243,6 +334,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 	load := func() (*gltfedit.Document, error) { return gltfedit.Parse(source, resolve) }
 
 	var meshoptStats manifest.Meshopt
+	compressOpts := effectiveCompressOpts(opts)
 	finish := func(document *gltfedit.Document) ([]byte, error) {
 		if !opts.NoOptimize {
 			if _, err := optimizeDocument(document, opts.Optimize); err != nil {
@@ -250,32 +342,35 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 			}
 		}
 		encoded, err := document.WriteGLB()
-		if err != nil || !opts.Meshopt {
+		if err != nil || compressOpts.Mode == CompressNone {
 			return encoded, err
 		}
-		compressed, stats, cerr := compressMeshopt(encoded)
+		res, cerr := CompressGLB(encoded, compressOpts)
 		if cerr != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: meshopt skipped: %v", input.Name, cerr))
+			warnings = append(warnings, fmt.Sprintf("%s: compress skipped: %v", input.Name, cerr))
 			return encoded, nil
 		}
-		if meshoptStats.Views == 0 {
-			meshoptStats = manifest.Meshopt{Views: stats.Views, Skipped: stats.Skipped, ViewBytesBefore: stats.ViewBytesBefore, ViewBytesAfter: stats.ViewBytesAfter}
+		if res.Warning != "" {
+			warnings = append(warnings, fmt.Sprintf("%s: %s", input.Name, res.Warning))
 		}
-		return compressed, nil
+		if meshoptStats.Views == 0 && res.Stats.Views > 0 {
+			meshoptStats = manifest.Meshopt{Views: res.Stats.Views, Skipped: res.Stats.Skipped, ViewBytesBefore: res.Stats.ViewBytesBefore, ViewBytesAfter: res.Stats.ViewBytesAfter}
+		}
+		return res.Data, nil
 	}
 
 	document, err := load()
 	if err != nil {
-		return manifest.Model{}, nil, err
+		return manifest.Model{}, nil, "", err
 	}
 	mainBytes, err := finish(document)
 	if err != nil {
-		return manifest.Model{}, nil, err
+		return manifest.Model{}, nil, "", err
 	}
 	mainURI := input.Name + ".glb"
 	mainStats, err := analyzeGLB(mainBytes, resolve)
 	if err != nil {
-		return manifest.Model{}, nil, fmt.Errorf("analyze output: %w", err)
+		return manifest.Model{}, nil, "", fmt.Errorf("analyze output: %w", err)
 	}
 	// External image files keep their relative URI inside the GLB, so they
 	// travel with it.
@@ -289,7 +384,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 			continue
 		}
 		if err := writeModelFile(path.Join(path.Dir(input.Name), image.external), data); err != nil {
-			return manifest.Model{}, nil, err
+			return manifest.Model{}, nil, "", err
 		}
 	}
 
@@ -336,15 +431,15 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 		prior := mainStats.stats.Triangles
 		for _, ratio := range ratios {
 			if ratio <= 0 || ratio >= 1 {
-				return manifest.Model{}, nil, fmt.Errorf("LOD ratio %g must be between 0 and 1", ratio)
+				return manifest.Model{}, nil, "", fmt.Errorf("LOD ratio %g must be between 0 and 1", ratio)
 			}
 			doc, err := load()
 			if err != nil {
-				return manifest.Model{}, nil, err
+				return manifest.Model{}, nil, "", err
 			}
 			summary, err := simplifyDocument(doc, ratio, opts.LOD)
 			if err != nil {
-				return manifest.Model{}, nil, err
+				return manifest.Model{}, nil, "", err
 			}
 			if summary.simplified == 0 {
 				warnings = append(warnings, fmt.Sprintf("%s: no LOD at ratio %g: %s", input.Name, ratio, strings.Join(summary.reasons, "; ")))
@@ -352,11 +447,11 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 			}
 			encoded, err := finish(doc)
 			if err != nil {
-				return manifest.Model{}, nil, err
+				return manifest.Model{}, nil, "", err
 			}
 			stats, err := analyzeGLB(encoded, resolve)
 			if err != nil {
-				return manifest.Model{}, nil, fmt.Errorf("analyze LOD: %w", err)
+				return manifest.Model{}, nil, "", fmt.Errorf("analyze LOD: %w", err)
 			}
 			if stats.stats.Triangles >= prior {
 				warnings = append(warnings, fmt.Sprintf("%s: LOD at ratio %g kept %d triangles, so it was dropped", input.Name, ratio, stats.stats.Triangles))
@@ -398,12 +493,12 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 					warnings = append(warnings, fmt.Sprintf("%s: image %s has no KTX2 variants: %v", input.Name, label, err))
 					continue
 				}
-				return manifest.Model{}, nil, fmt.Errorf("image %s: %w", label, err)
+				return manifest.Model{}, nil, "", fmt.Errorf("image %s: %w", label, err)
 			}
 			entry := manifest.Texture{Image: label, Role: string(image.role), Width: image.width, Height: image.height}
 			for i, plan := range result.Variants {
 				if err := writeModelFile(variants[i].URI, plan.Data); err != nil {
-					return manifest.Model{}, nil, err
+					return manifest.Model{}, nil, "", err
 				}
 				entry.Variants = append(entry.Variants, manifest.TextureVariant{
 					URI: variants[i].URI, Tier: plan.Tier, Format: plan.Format, Bytes: variants[i].Bytes,
@@ -433,7 +528,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 			}
 		}
 		if err := writeModelFile(glb.uri, data); err != nil {
-			return manifest.Model{}, nil, err
+			return manifest.Model{}, nil, "", err
 		}
 		model.LODs[glb.lod].Bytes = int64(len(data))
 		if glb.lod == 0 {
@@ -441,7 +536,7 @@ func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *build
 		}
 	}
 	_ = cache.storeModel(modelKey, model, warnings, writtenFiles)
-	return model, warnings, nil
+	return model, warnings, modelKey, nil
 }
 
 func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, resolve func(string) ([]byte, error)) string {
@@ -464,6 +559,8 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 		NoTextures            bool            `json:"noTextures"`
 		NoOptimize            bool            `json:"noOptimize"`
 		Meshopt               bool            `json:"meshopt"`
+		Compress              CompressOptions `json:"compress,omitempty"`
+		CompressIdentity      string          `json:"compressIdentity,omitempty"`
 		StripEmbeddedTextures bool            `json:"stripEmbeddedTextures"`
 		Optimize              OptimizeOptions `json:"optimize"`
 		LOD                   LODOptions      `json:"lod"`
@@ -477,6 +574,8 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 		NoTextures:            opts.NoTextures,
 		NoOptimize:            opts.NoOptimize,
 		Meshopt:               opts.Meshopt,
+		Compress:              opts.Compress,
+		CompressIdentity:      compressionCacheIdentity(effectiveCompressOpts(opts)),
 		StripEmbeddedTextures: opts.StripEmbeddedTextures,
 		Optimize:              opts.Optimize,
 		LOD:                   opts.LOD,

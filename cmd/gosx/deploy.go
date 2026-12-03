@@ -299,6 +299,9 @@ func deploymentAssets(manifest *buildmanifest.Manifest) []deploymentAsset {
 	}
 	for _, asset := range manifest.Islands {
 		add("assets/islands", asset.HashedAsset)
+		if asset.ServerProgram != nil {
+			add("assets/islands", *asset.ServerProgram)
+		}
 	}
 	for _, asset := range manifest.CSS {
 		add("assets/css", asset.HashedAsset)

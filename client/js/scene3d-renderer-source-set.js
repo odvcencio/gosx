@@ -103,7 +103,17 @@ function rendererBackendSources(backend, options = {}) {
   }
 
   const available = options.availableSources || discoverRendererSources(backend, options.root || clientJS);
-  const unregistered = available.filter((source) => isRendererSource(backend, source) && !chunkSources.includes(source));
+  const leaves = new Set();
+  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {})) {
+    if (!key.startsWith(backend + "-")) continue;
+    const matches = sourceManifest.chunks.filter(chunk => chunk.name === leaf.chunk);
+    if (matches.length !== 1 || !sameList(matches[0].sources, leaf.sources)) {
+      throw new Error(leaf.chunk + " source roster mismatch");
+    }
+    validateGovernedSourceFiles(leaf.sources, options.root || clientJS, options);
+    for (const source of leaf.sources) leaves.add(source);
+  }
+  const unregistered = available.filter((source) => isRendererSource(backend, source) && !chunkSources.includes(source) && !leaves.has(source));
   if (unregistered.length) {
     throw new Error(`${backend} renderer sources are not registered in ${entry.chunk}: ${unregistered.sort().join(", ")}`);
   }
@@ -248,37 +258,48 @@ function isRendererOwnedChunkSource(backend, source) {
   }
   return false;
 }
+function orderedSceneSources(core, leaves) {
+  const selected = new Set(core);
+  for (const key of leaves) {
+    const chunk = manifest.chunks.find(entry => entry.name === "bootstrap-feature-scene3d-" + key + ".js");
+    for (const source of chunk.sources) selected.add(source);
+  }
+  return manifest.chunks.find(chunk => chunk.name === "bootstrap.js").sources.filter(path => selected.has(path));
+}
+
 function readSceneRendererBackendSrc(backend, options = {}) {
   const root = options.root || clientJS;
   const readSource = options.readSource || ((source) => fs.readFileSync(path.join(root, source), "utf8"));
-  const source = rendererBackendSources(backend, options).map(readSource).join("\n");
+  const governed = rendererBackendSources(backend, options);
+  const sources = options.leaves?.length ? orderedSceneSources(governed, options.leaves) : governed;
+  const source = sources.map(readSource).join("\n");
   // Source-inspection tests also execute this joined text in a JavaScript VM.
   // Erase TypeScript annotations while retaining offsets, comments, and lines.
   const ts = require("../runtime/node_modules/typescript");
   const tree = ts.createSourceFile("renderer.ts", source, ts.ScriptTarget.Latest, true);
-  const ranges = [];
+  const chars = source.split("");
+  function erase(start, end) {
+    for (let i = start; i < end; i++) {
+      if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
+    }
+  }
   function visit(node) {
     if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
-      ranges.push([node.getStart(tree), node.end]);
+      erase(node.getStart(tree), node.end);
       return;
     }
     if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
-      ranges.push([node.expression.end, node.end]);
+      erase(node.expression.end, node.end);
     }
-    if (ts.isParameter(node) && node.questionToken) ranges.push([node.questionToken.getStart(tree), node.questionToken.end]);
+    if (ts.isParameter(node) && node.questionToken) erase(node.questionToken.getStart(tree), node.questionToken.end);
     if (node.type && (ts.isParameter(node) || ts.isVariableDeclaration(node) || (ts.isFunctionLike(node) && node.body))) {
       const colon = source.lastIndexOf(":", node.type.getStart(tree));
-      ranges.push([colon, node.type.end]);
+      erase(colon, node.type.end);
     }
     ts.forEachChild(node, visit);
   }
   visit(tree);
-  let result = source;
-  for (const [start, end] of ranges.sort((a, b) => b[0] - a[0])) {
-    const erased = result.slice(start, end).replace(/[^\r\n]/g, " ");
-    result = result.slice(0, start) + erased + result.slice(end);
-  }
-  return result;
+  return chars.join("");
 }
 
 function directRendererReadFindings(source, filename) {
@@ -457,6 +478,7 @@ function directRendererReferenceRegistryFindings(root = repoRoot, options = {}) 
 }
 
 module.exports = {
+  orderedSceneSources,
   architecture,
   directRendererReadFindings,
   directRendererReferenceRegistryFindings,
