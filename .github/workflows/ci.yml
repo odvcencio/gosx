@@ -94,7 +94,7 @@ jobs:
         run: |
           set -eu
           attempt=1
-          until go install github.com/odvcencio/danmuji/cmd/danmuji@v0.3.2; do
+          until go install m31labs.dev/danmuji/cmd/danmuji@v0.6.0; do
             echo "danmuji install attempt ${attempt}/3 failed" >&2
             if [ "$attempt" -ge 3 ]; then
               exit 1

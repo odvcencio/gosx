@@ -50,7 +50,7 @@ fmt-check:
 verify-fmt: fmt-check
 
 verify-danmuji:
-	@command -v $(DANMUJI) >/dev/null 2>&1 || { echo "danmuji not found; install with: go install github.com/odvcencio/danmuji/cmd/danmuji@v0.3.2"; exit 1; }
+	@command -v $(DANMUJI) >/dev/null 2>&1 || { echo "danmuji not found; install with: go install m31labs.dev/danmuji/cmd/danmuji@v0.6.0"; exit 1; }
 	@before="$$(mktemp)"; after="$$(mktemp)"; \
 	trap 'rm -f "$$before" "$$after"' EXIT; \
 	for f in $(DMJGOFILES); do \
@@ -493,7 +493,7 @@ build-det-parity-darwin-arm64:
 # it opts in, and to the paths and the go test line of
 # .github/workflows/determinism-arm64.yml, which runs the goldens on arm64. The
 # analyzer type-checks each package, so list packages instead of using ./... .
-DET_LINT_PKGS ?= ./det/... ./oceanspec ./physics ./vessel ./motion ./scene/geom ./scene/harness ./scene/imagediff ./scene/preview ./internal/sceneaffine ./render/gpu/headless ./scene ./game/teamai
+DET_LINT_PKGS ?= ./det/... ./oceanspec ./physics ./vessel ./motion ./motion/animgraph ./scene/geom ./scene/harness ./scene/imagediff ./scene/preview ./internal/sceneaffine ./render/gpu/headless ./scene ./game/teamai
 lint-deterministic:
 	$(GO) run ./cmd/gosx-detlint $(DET_LINT_PKGS)
 
