@@ -1982,6 +1982,16 @@
   // extraction resets the map, so re-parsing mutable input cannot retain old
   // image bytes. Weak document ownership does not retain parsed GLBs.
   var gltfEmbeddedImageURLs = new WeakMap();
+  // Texture loads start after extraction, from copies of the extracted
+  // materials: model hydration copies each one with Object.assign, which
+  // carries symbol-keyed properties. So every material of an extraction holds
+  // one shared keeper, and the registry revokes the URLs only when the last
+  // copy is gone. The extraction result itself is dropped right after
+  // hydration; registering on it revoked URLs before their images loaded
+  // (net::ERR_FILE_NOT_FOUND on /demos/beacon, 3 December 2026). JSON and
+  // Object.keys skip symbol keys, so material hashes do not see the keeper.
+  var GLTF_BLOB_URL_KEEPER = Symbol("gosx.gltf.blobURLKeeper");
+  var gltfBlobURLKeepers = new WeakMap();
   var gltfEmbeddedBlobRegistry = typeof FinalizationRegistry === "function"
     ? new FinalizationRegistry(function (urls: any) {
         if (typeof URL !== "undefined" && URL.revokeObjectURL) urls.forEach(function (u: any) { URL.revokeObjectURL(u); });
@@ -2561,6 +2571,8 @@
       gltfRejectCompressedPrimitive(primitive);
       var mode = primitive.mode != null ? primitive.mode : 4;
       var material = gltfExtractMaterial(gltf, primitive.material, binaryBuffer);
+      var blobKeeper = gltfBlobURLKeepers.get(gltf);
+      if (blobKeeper && material && typeof material === "object") Reflect.set(material, GLTF_BLOB_URL_KEEPER, blobKeeper);
       var extras = gltfCollectScene3DExtras(node, mesh, primitive);
 
       if (mode === 0) {
@@ -3161,7 +3173,9 @@
 
   function gltfExtractSceneOnce(gltf: any, binaryBuffer: any) {
     var embedded = new Map();
+    var blobKeeper = {};
     gltfEmbeddedImageURLs.set(gltf, embedded);
+    gltfBlobURLKeepers.set(gltf, blobKeeper);
     gltfCheckExtensions(gltf);
     var result = {
       objects: [],
@@ -3199,7 +3213,7 @@
 
     // Extract animations.
     result.animations = gltfExtractAnimations(gltf, binaryBuffer);
-    if (embedded.size && gltfEmbeddedBlobRegistry) gltfEmbeddedBlobRegistry.register(result.materials, embedded);
+    if (embedded.size && gltfEmbeddedBlobRegistry) gltfEmbeddedBlobRegistry.register(blobKeeper, embedded);
     return result;
   }
 

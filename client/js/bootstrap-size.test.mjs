@@ -2397,7 +2397,10 @@ const budgets = [
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-gltf.js.gz gzip 22693; the target rises by exactly the measured overage (21478 -> 21619), allowance unchanged.
     // measured overage, approved by the coordinator under decision 0019: measured bootstrap-feature-scene3d-gltf.js.br brotli 20757; the target rises by exactly the measured overage (19636 -> 19733), allowance unchanged.
   // Wave A: ETC2 + ASTC KTX2 container decoding; exact minima.
-  { file: "bootstrap-feature-scene3d-gltf.js", raw: 92524, gzip: 29552, brotli: 27060 },
+  // 3 December 2026 (glTF blob URLs tied to a keeper that hydrated material copies carry, fixing early revocation found by the v0.62.0 receipt run): measured bootstrap-feature-scene3d-gltf.js raw 97278 against hard limit 97151; the target rises by exactly the measured overage (92524 -> 92651), allowance unchanged.
+  // 3 December 2026 (same change): measured bootstrap-feature-scene3d-gltf.js.gz gzip 31094 against hard limit 31030; the target rises by exactly the measured overage (29552 -> 29616), allowance unchanged.
+  // 3 December 2026 (same change): measured bootstrap-feature-scene3d-gltf.js.br brotli 28440 against hard limit 28413; the target rises by exactly the measured overage (27060 -> 27087), allowance unchanged.
+  { file: "bootstrap-feature-scene3d-gltf.js", raw: 92651, gzip: 29616, brotli: 27087 },
   // Live deformation rebuild measured 8_162 raw; raw 8_000 -> 8_500; gzip and
   // brotli caps unchanged (measured 3_428 / 3_081, well inside 4_000 caps).
   // CUBICSPLINE playback measured 8_551 / 3_636 / 3_260; raw moves to the
