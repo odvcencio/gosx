@@ -11,7 +11,7 @@ const ts = require("../runtime/node_modules/typescript");
 
 function transpile(file) {
   let source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d", file), "utf8");
-  if (file === "optional-chunks.ts") source = fs.readFileSync(path.join(__dirname, "../runtime/generated/scene-chunks.ts"), "utf8") + "\n" + source;
+  if (file === "optional-chunks.ts") source = fs.readFileSync(path.join(__dirname, "../runtime/host/compatibility.ts"), "utf8") + "\n" + fs.readFileSync(path.join(__dirname, "../runtime/generated/scene-chunks.ts"), "utf8") + "\n" + source;
   return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const code = transpile("text-atlas.ts");

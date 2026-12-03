@@ -15,7 +15,7 @@ const ts = require("../runtime/node_modules/typescript");
 const repoRoot = path.resolve(__dirname, "../..");
 
 function transpileOptionalChunks() {
-  const source = fs.readFileSync(path.join(repoRoot, "client/runtime/generated/scene-chunks.ts"), "utf8") + "\n" + fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/optional-chunks.ts"), "utf8");
+  const source = fs.readFileSync(path.join(repoRoot, "client/runtime/host/compatibility.ts"), "utf8") + "\n" + fs.readFileSync(path.join(repoRoot, "client/runtime/generated/scene-chunks.ts"), "utf8") + "\n" + fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/optional-chunks.ts"), "utf8");
   return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
