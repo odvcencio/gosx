@@ -280,8 +280,7 @@ func TestStudioMotionAtomicWriteUnder50ms(t *testing.T) {
 			// longer than 50 ms on 3 December 2026). Time three saves of the
 			// same edit and judge the fastest. A real slowdown makes every
 			// save slow, so it still fails.
-			fastest := time.Duration(1<<63 - 1)
-			for attempt := 0; attempt < 3; attempt++ {
+			fastest := fastestStudioTiming(3, func() time.Duration {
 				writeTestFile(t, path, []byte(src))
 				start := time.Now()
 				result, err := ApplyStudioBatch(dir, []StudioEdit{edit})
@@ -289,8 +288,8 @@ func TestStudioMotionAtomicWriteUnder50ms(t *testing.T) {
 				if err != nil || len(result) != 1 || !result[0].Changed {
 					t.Fatalf("save failed: %v, %v", result, err)
 				}
-				fastest = min(fastest, elapsed)
-			}
+				return elapsed
+			})
 			t.Logf("read/parse/preflight/sync/rename, fastest of 3: %s", fastest)
 			if fastest >= 50*time.Millisecond {
 				t.Fatalf("save took %s", fastest)
