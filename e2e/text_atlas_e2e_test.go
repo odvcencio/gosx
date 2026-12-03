@@ -423,11 +423,19 @@ type textAtlasReport struct {
 }
 
 func (r textAtlasReport) complete() bool {
+	if r.found != textAtlasPlayers {
+		return false
+	}
 	for i := 0; i < textAtlasPlayers; i++ {
-		if r.ink[i] < 0.03 {
+		if r.ink[i] < 0.03 || r.shirt[i] < 0.3 {
 			return false
 		}
-		if p := r.plates[i]; !textAtlasBlankPlate(i) && p.text < 0.03 {
+		p := r.plates[i]
+		if textAtlasBlankPlate(i) {
+			if p.lit > 0.02 {
+				return false
+			}
+		} else if p.fill < 0.5 || p.text < 0.03 {
 			return false
 		}
 	}
@@ -586,4 +594,23 @@ func textAtlasJerseyBoxes(img image.Image) []image.Rectangle {
 		sort.Slice(line, func(i, j int) bool { xi, _ := center(line[i]); xj, _ := center(line[j]); return xi < xj })
 	}
 	return boxes
+}
+
+// A black plate has no background and is counted as all "text" by the pixel
+// classifier. It must not end the wait while the separate PBR texture loads.
+func TestTextAtlasReadinessWaitsForPlateTexture(t *testing.T) {
+	r := textAtlasReport{found: textAtlasPlayers, ink: make([]float64, textAtlasPlayers), shirt: make([]float64, textAtlasPlayers), plates: make([]textAtlasPlate, textAtlasPlayers)}
+	for i := 0; i < textAtlasPlayers; i++ {
+		r.ink[i], r.shirt[i] = 0.1, 1
+		if !textAtlasBlankPlate(i) {
+			r.plates[i] = textAtlasPlate{fill: 0.8, text: 0.2, lit: 1}
+		}
+	}
+	if !r.complete() {
+		t.Fatal("fully drawn atlases must be ready")
+	}
+	r.plates[0] = textAtlasPlate{text: 1}
+	if r.complete() {
+		t.Fatal("an unloaded black plate must not count as a ready text atlas")
+	}
 }
