@@ -2011,8 +2011,8 @@ struct PostInput {
 let _ap = textureSample(_sceneColorTex, _sceneColorSamp, in.v_uv);
 let _h = 0.0;
 let _ax = vec3<f32>(_h, _h, _h);
-let _ay = select(_ax, (textureSample(bloom, bloomSampler, in.v_uv).rgb * u.bloomParams.y), (u.bloomParams.y != 0.0));
-let _aq = ((_ap.rgb + _ay) * u.presentParams.y);
+let _ay = select(_ax, textureSample(bloom, bloomSampler, in.v_uv).rgb, (u.bloomParams.y != 0.0));
+let _aq = ((_ap.rgb + (_ay * u.bloomParams.y)) * u.presentParams.y);
 let _i = 0.0;
 let _az = vec3<f32>(_i, _i, _i);
 let _ba = select(_aq, max(_aq, _az), (u.displayParams.y > 0.0));
