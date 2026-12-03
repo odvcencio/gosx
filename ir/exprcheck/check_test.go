@@ -25,3 +25,17 @@ func TestTargetDiagnostics(t *testing.T) {
 		t.Fatalf("untyped constant promotion: %v", d)
 	}
 }
+
+func TestNativeBitwiseTargetSupport(t *testing.T) {
+	for _, operator := range []string{"&", "|", "^", "&^", "<<", ">>"} {
+		op := Operation{File: "mask.gsx", Operator: operator, Operands: []Operand{{Type: "int"}, {Type: "int", Literal: true}}}
+		if d := Check(Transpile, op); d != nil {
+			t.Fatalf("native Go bitwise operator rejected: %v", d)
+		}
+		for _, target := range []Target{Route, VM} {
+			if d := Check(target, op); d == nil {
+				t.Fatalf("%s unexpectedly supports %s", target, operator)
+			}
+		}
+	}
+}

@@ -52,6 +52,18 @@ func Check(target Target, op Operation) *Diagnostic {
 	}
 	switch op.Operator {
 	case "+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", "&&", "||", "!", "index":
+	case "&", "|", "^", "&^", "<<", ">>":
+		// These operators retain their native Go lowering. Neither dynamic
+		// evaluator implements them, but the transpiler has always supported them.
+		if target != Transpile {
+			return reject("unsupported expression operator " + op.Operator)
+		}
+		for _, v := range op.Operands {
+			if scalarType(v.Type) && (!numericType(v.Type) || v.Type == "float32" || v.Type == "float64") {
+				return reject("generated Go requires integer bitwise operands")
+			}
+		}
+		return nil
 	default:
 		return reject("unsupported expression operator " + op.Operator)
 	}
