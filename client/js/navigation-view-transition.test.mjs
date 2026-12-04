@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { transpileRuntimeSource } from "./runtime-source.js";
 import vm from 'node:vm';
 import test from 'node:test';
 const source=fs.readFileSync(new URL('../runtime/host/navigation.ts',import.meta.url),'utf8');
@@ -7,7 +8,7 @@ const start=source.indexOf('  function observeNativeViewTransition(');
 const end=source.indexOf('  const HEAD_START',start);
 function harness(){
  const handlers={},warnings=[];
- vm.runInNewContext(source.slice(start,end),{window:{addEventListener:(name,handler)=>handlers[name]=handler},console:{warn:(...args)=>warnings.push(args)}});
+ vm.runInNewContext(transpileRuntimeSource('../runtime/host/navigation.ts', source.slice(start,end)),{window:{addEventListener:(name,handler)=>handlers[name]=handler},console:{warn:(...args)=>warnings.push(args)}});
  return {handlers,warnings};
 }
 test('outbound native fallback owns all promises before synchronously skipping animation',async()=>{

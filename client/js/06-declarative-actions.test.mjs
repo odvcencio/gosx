@@ -3,6 +3,7 @@
 // in a node:vm with a minimal DOM stub and asserts the delegated handlers.
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,8 +13,8 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
   hostFragmentScope,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "request.ts"), "utf8"),
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "actions.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/request.ts"),
+  transpileRuntimeSource("../runtime/host/actions.ts"),
 ].join("\n");
 
 // integratedModuleSrc loads the REAL shared-signal store (00-textlayout.js)
@@ -35,8 +36,8 @@ const textLayoutSourceStandalone = fs.readFileSync(
 const integratedModuleSrc = [
   hostFragmentScope,
   textLayoutSourceStandalone,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "request.ts"), "utf8"),
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "actions.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/request.ts"),
+  transpileRuntimeSource("../runtime/host/actions.ts"),
 ].join("\n");
 
 function runIntegratedActionsModule(options = {}) {

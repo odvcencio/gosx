@@ -23,6 +23,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const nodeCrypto = require("node:crypto");
+const { transpileRuntimeSource } = require("./runtime-source.js");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.js");
 const { createRequire } = require("node:module");
 const runtimeTypescript = createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
@@ -54,24 +55,25 @@ const runtimeContractSource = fs.readFileSync(path.join(__dirname, "..", "runtim
 const runtimeManifestHashMatch = runtimeContractSource.match(/manifestHash:\s*"([a-f0-9]{64})"/);
 assert.ok(runtimeManifestHashMatch, "generated runtime ABI must publish a manifest hash");
 const runtimeManifestHash = runtimeManifestHashMatch[1];
-const hostCompatibilitySource = fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8");
+const hostCompatibilitySource = transpileRuntimeSource("../runtime/host/compatibility.ts");
 const patchSource = [
   hostCompatibilitySource,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "patch.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/patch.ts"),
 ].join("\n");
 const stripeBridgeSource = [
   hostCompatibilitySource,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "stripe-bridge.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/stripe-bridge.ts"),
 ].join("\n");
 const hostDir = path.join(__dirname, "..", "runtime", "host");
 const hostCompatibilityBundle = fs.readFileSync(path.join(hostDir, "host-compat.js"), "utf8");
-const navigationSource = ["compatibility.ts", "disclosure.ts", "navigation.ts", "navigation-page-services.ts"]
-  .map((name) => fs.readFileSync(path.join(hostDir, name), "utf8")).join("\n");
+const navigationSource = transpileRuntimeSource("../runtime/host/navigation.ts",
+  ["compatibility.ts", "disclosure.ts", "navigation.ts", "navigation-page-services.ts"]
+    .map((name) => fs.readFileSync(path.join(hostDir, name), "utf8")).join("\n"));
 const navigationManagedSource = fs.readFileSync(path.join(hostDir, "navigation-managed.js"), "utf8");
 const navigationRuntimeMinifiedSource = fs.readFileSync(path.join(hostDir, "navigation-runtime.min.js"), "utf8");
 const navigationCompanionSources = Object.fromEntries(["countdown", "cues", "reorder", "transfer"].map((name) => [
   name, {
-    readable: fs.readFileSync(path.join(hostDir, "navigation-" + name + ".ts"), "utf8"),
+    readable: transpileRuntimeSource("../runtime/host/navigation-" + name + ".ts"),
     emitted: fs.readFileSync(path.join(hostDir, "navigation-" + name + ".js"), "utf8"),
   },
 ]));
@@ -4530,10 +4532,7 @@ function freshFeatureBundleSource(name, options) {
     if (!rel.startsWith("../runtime/") || !rel.endsWith(".ts")) return source;
     // The live source path now includes typed post-effect modules. Use the
     // same TypeScript syntax contract as the bundle builder before VM execution.
-    const ts = require("../runtime/node_modules/typescript");
-    return ts.transpileModule(source, { compilerOptions: {
-      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None,
-    } }).outputText;
+    return transpileRuntimeSource(rel, source);
   }
   const sourceParts = bootstrapChunkSources("bootstrap-feature-" + name + ".js").map(read);
   let source = sourceParts.join("\n");
@@ -4549,7 +4548,7 @@ function freshFeatureBundleSource(name, options) {
   const cacheKey = name + ":" + Boolean(opts.exportWaterRendererForTest);
   const cached = freshFeatureTranspilationCache.get(cacheKey);
   if (cached && cached.source === source) return cached.output;
-  const output = runtimeTypescript.transpileModule(source, { compilerOptions: { target: runtimeTypescript.ScriptTarget.ES2022 } }).outputText;
+  const output = transpileRuntimeSource("bootstrap-feature-" + name + ".ts", source);
   freshFeatureTranspilationCache.set(cacheKey, { source, output });
   return output;
 }

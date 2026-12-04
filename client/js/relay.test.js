@@ -6,14 +6,13 @@
 // Plan section B — see plans/2026-05-26-iframe-cross-frame-signal-transport.md.
 
 const test = require("node:test");
+const { transpileRuntimeSource } = require("./runtime-source.js");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
 const relaySource = [
-  fs.readFileSync(path.join(__dirname, "../runtime/host/compatibility.ts"), "utf8"),
-  fs.readFileSync(path.join(__dirname, "../runtime/host/relay.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/compatibility.ts"),
+  transpileRuntimeSource("../runtime/host/relay.ts"),
 ].join("\n");
 
 // makeRelayContext sets up a minimal browser-like sandbox: window, console,

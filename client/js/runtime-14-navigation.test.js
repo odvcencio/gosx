@@ -7,6 +7,7 @@
 // factory lives in ./runtime-test-harness.js.
 
 const test = require("node:test");
+const { transpileRuntimeSource } = require("./runtime-source.js");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -35,8 +36,8 @@ const {
 } = require("./runtime-test-harness.js");
 
 const hubConnectionsSource = [
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "compatibility.ts"), "utf8"),
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "hubs.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/compatibility.ts"),
+  transpileRuntimeSource("../runtime/host/hubs.ts"),
 ].join("\n");
 
 test("navigation keeps retained styles connected for unchanged head order and inserted metadata", async () => {

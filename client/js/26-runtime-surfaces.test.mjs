@@ -1,22 +1,16 @@
 // Contract tests for the generic GoSX runtime-surface registry.
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
   hostFragmentScope,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "request.ts"), "utf8"),
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "facade.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/request.ts"),
+  transpileRuntimeSource("../runtime/host/facade.ts"),
 ].join("\n");
-const domModuleSrc = fs.readFileSync(
-  path.join(__dirname, "..", "runtime", "host", "dom.ts"),
-  "utf8"
-);
+const domModuleSrc = transpileRuntimeSource("../runtime/host/dom.ts");
 
 function makeElement(attrs = {}, children = []) {
   const listeners = new Map();
