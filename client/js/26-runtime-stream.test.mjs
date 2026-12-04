@@ -1,16 +1,13 @@
 // Contract tests for bootstrap-owned streamed-template consumption.
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
   hostFragmentScope,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "stream.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/stream.ts"),
 ].join("\n");
 
 function makeTarget(id) {

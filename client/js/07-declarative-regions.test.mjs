@@ -3,6 +3,7 @@
 // a minimal DOM stub and asserts signal-triggered and hub-event-triggered fetch+swap.
 import { createRequire } from 'node:module';
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,7 +17,7 @@ const transpile = source => ts.transpileModule(source, { compilerOptions: { targ
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
   hostFragmentScope,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "regions.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/regions.ts"),
 ].join("\n");
 const scene3dBridgeSrc = fs.readFileSync(
   path.join(__dirname, "..", "runtime", "scene3d", "command-bridge.ts"),
@@ -193,7 +194,7 @@ function runModule(regions, payload, opts) {
   ctx.window.document = ctx.document;
   const timers = installManualTimers(ctx);
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(new URL("../runtime/host/compatibility.ts", import.meta.url), "utf8"), ctx);
+  vm.runInContext(transpileRuntimeSource("../runtime/host/compatibility.ts"), ctx);
   vm.runInContext(transpile(fs.readFileSync(new URL("../runtime/scene3d/script-loader.ts", import.meta.url), "utf8")), ctx);
   vm.runInContext(scene3dBridgeSrc, ctx);
   vm.runInContext(moduleSrc, ctx);

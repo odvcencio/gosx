@@ -1,6 +1,6 @@
 {
   "host/actions.ts": 117,
-  "host/compatibility.ts": 35,
+  "host/compatibility.ts": 16,
   "host/controller-input.ts": 114,
   "host/controllers.ts": 74,
   "host/deferred-engines.ts": 18,

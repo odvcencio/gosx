@@ -4,15 +4,11 @@
 // ships in an opt-in chunk; optional-chunks.ts holds the base-side shims.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
-const ts = require("../runtime/node_modules/typescript");
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 
 function transpile(file) {
-  let source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d", file), "utf8");
-  if (file === "optional-chunks.ts") source = fs.readFileSync(path.join(__dirname, "../runtime/host/compatibility.ts"), "utf8") + "\n" + fs.readFileSync(path.join(__dirname, "../runtime/generated/scene-chunks.ts"), "utf8") + "\n" + source;
-  return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  return transpileScene3DSource("../runtime/scene3d/" + file);
 }
 const code = transpile("text-atlas.ts");
 const shimCode = transpile("optional-chunks.ts");
