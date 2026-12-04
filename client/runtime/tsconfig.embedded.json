@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "types": [],
+    "lib": [
+      "DOM",
+      "DOM.Iterable",
+      "ES2023"
+    ],
+    "target": "ES2022",
+    "module": "ESNext",
+    "noEmit": true,
+    "skipLibCheck": false
+  },
+  "include": [
+    "../../server/devtools_inspector.ts",
+    "../../server/youtube_audio.ts",
+    "../../dev/devtools_inspector_motion.ts",
+    "../../game/audio/worklet/processor.ts",
+    "../../game/boot/bootpage/watchdog.ts",
+    "../../game/kitui/events.ts",
+    "../../game/audio/speech/voicerender/boothui/booth.ts",
+    "../../game/audio/speech/voicerender/boothui/recorder-worklet.ts",
+    "../../gameboy/src/runtime.ts",
+    "../../game/audio/worklet/globals.d.ts"
+  ]
+}

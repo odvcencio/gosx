@@ -1,7 +1,7 @@
 package dev
 
 import (
-	"crypto/sha256"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -40,9 +40,15 @@ func TestInspectorMotionIsolation(t *testing.T) {
 	}
 	rr = httptest.NewRecorder()
 	server.ServeDevtoolsInspector(rr, httptest.NewRequest("GET", server.DevtoolsInspectorPath, nil))
-	if rr.Body.Len() != 76648 || fmt.Sprintf("%x", sha256.Sum256(rr.Body.Bytes())) != "e9bf51262bcf1a7f4d1f046f4cfa2c8ac478a7ebd8e3b42936d374d157b5c112" ||
+	// The generated inspector may change size when its TypeScript is minified.
+	// The proxy must still serve that canonical asset without the motion extension.
+	want, err := os.ReadFile("../server/devtools_inspector.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(rr.Body.Bytes(), want) ||
 		strings.Contains(rr.Body.String(), inspectorMotionPath) || strings.Contains(server.DevtoolsInspectorScriptTag(), "inspector-motion") {
-		t.Fatalf("ordinary Inspector changed: %d bytes, %x", rr.Body.Len(), sha256.Sum256(rr.Body.Bytes()))
+		t.Fatalf("ordinary Inspector differs from its generated asset or includes the motion extension: %d bytes", rr.Body.Len())
 	}
 }
 
