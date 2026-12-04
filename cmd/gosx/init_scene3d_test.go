@@ -109,7 +109,7 @@ func TestInitUsageAndReadmeIncludeScene3DTemplate(t *testing.T) {
 		t.Fatalf("initUsage missing scene3d: %s", usage.String())
 	}
 	readme := readmeTemplate(initTemplateScene3D)
-	for _, want := range []string{"gosx dev .", "Shift+D", "showcase.sel", "gosx build --prod", "gosx deploy check dist"} {
+	for _, want := range []string{"gosx dev .", "Shift+D", "showcase.sel", "gosx build .", "gosx deploy check dist"} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("scene3d README missing %q:\n%s", want, readme)
 		}

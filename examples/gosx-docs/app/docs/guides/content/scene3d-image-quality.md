@@ -37,7 +37,7 @@ go run ./examples/gosx-docs/app/demos/scene3d-bench/buildasset \
 For a local preview, start `GOSX_ENV=development go run ./cmd/gosx dev ./examples/gosx-docs`. To measure compressed delivery and startup together, build and run the production artifact.
 
 ```sh
-go run ./cmd/gosx build --prod ./examples/gosx-docs
+go run ./cmd/gosx build ./examples/gosx-docs
 SESSION_SECRET="$(openssl rand -hex 32)" ./examples/gosx-docs/dist/run.sh
 ```
 

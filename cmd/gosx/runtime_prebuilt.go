@@ -198,8 +198,9 @@ func (b prebuiltRuntimeBundle) WASMExecPath() string {
 // project that already has TinyGo on PATH (mode "auto", the default, tries
 // TinyGo first) or that opts into TinyGo explicitly. It only engages the
 // prebuilt runtime path when TinyGo is unavailable, the project is pinned to
-// a real released m31labs.dev/gosx version (not a local replace or
-// unreleased pseudo-version), and --offline was not requested.
+// a real released m31labs.dev/gosx version. If neither compiler nor a
+// compatible prebuilt is available, auto mode keeps production packaging
+// and compiles the runtime with standard Go. Explicit modes remain strict.
 func resolveWASMCompilerForProject(opts BuildOptions, projectDir string, lookPath func(string) (string, error)) (wasmCompiler, string, *prebuiltRuntimeBundle, error) {
 	if opts.Dev {
 		return wasmCompilerGo, "", nil, nil
@@ -219,7 +220,8 @@ func resolveWASMCompilerForProject(opts BuildOptions, projectDir string, lookPat
 		}
 		bundle, prebuiltErr := resolvePrebuiltRuntimeForProject(context.Background(), opts, projectDir)
 		if prebuiltErr != nil {
-			return "", "", nil, fmt.Errorf("%w; prebuilt runtime fallback also failed: %v", tinyGoErr, prebuiltErr)
+			fmt.Fprintf(os.Stderr, "warning: TinyGo optimization skipped (TinyGo unavailable; no usable prebuilt runtime: %s); using standard Go WASM with production packaging. Install TinyGo: https://tinygo.org/getting-started/install/\n", strings.Join(strings.Fields(prebuiltErr.Error()), " "))
+			return wasmCompilerGo, "", nil, nil
 		}
 		return wasmCompilerPrebuilt, bundle.Dir, &bundle, nil
 	case "prebuilt":
@@ -243,7 +245,7 @@ func resolveWASMCompilerForProject(opts BuildOptions, projectDir string, lookPat
 func resolvePrebuiltRuntimeForProject(ctx context.Context, opts BuildOptions, projectDir string) (prebuiltRuntimeBundle, error) {
 	version, hasLocalReplace, ok := resolveProjectGoSXVersionFunc(projectDir)
 	if !ok || hasLocalReplace || strings.TrimSpace(version) == "" {
-		return prebuiltRuntimeBundle{}, fmt.Errorf("project is not pinned to a released m31labs.dev/gosx version (local source build); TinyGo is required")
+		return prebuiltRuntimeBundle{}, fmt.Errorf("project is not pinned to a released m31labs.dev/gosx version (local source build)")
 	}
 	if !looksLikeStableGoSXReleaseVersion(version) {
 		return prebuiltRuntimeBundle{}, fmt.Errorf("m31labs.dev/gosx %s is not a stable release version; no prebuilt runtime is published for it", version)

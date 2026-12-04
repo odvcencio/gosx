@@ -532,7 +532,7 @@ start with a lowercase letter and contain lowercase letters, digits, `_` or
 `-`; package paths must be `.` or a single `./` directory inside the project.
 Wildcards, flags, external paths and non-`main` packages are rejected.
 
-`gosx build --prod --go-wasm-only .` builds just these modules and their
+`gosx build --go-wasm-only .` builds just these modules and their
 matching standard-Go loader. It skips components, build hooks, public assets,
 the server and the shared runtime. Output defaults to `dist/go-wasm`; use
 `--output <directory>` to select an isolated staging directory. The output's
@@ -914,7 +914,8 @@ gosx desktop --url <url>              # Direct native desktop host smoke
 gosx desktop --bundle dist/offline    # Run a packaged app://gosx bundle
 gosx desktop --url <url> --native-bridge
                                       # Direct trusted host with built-in desktop APIs
-gosx build [--prod] <app>              # Build with hashed assets, optional static prerender
+gosx build <app>                       # Production build with hashed assets and static prerender
+gosx build --dev <app>                 # Explicit development build
 gosx build --offline <app>             # Stage a versioned offline asset bundle
 gosx build --msix <app>                # Stage and package Windows MSIX output
 gosx build --sign --msix <app>         # Sign MSIX via signtool
@@ -951,9 +952,11 @@ file or directory explicitly to format it.
 Performance instrumentation preserves chained runtime-ready callbacks, including
 soft navigation, and records readiness once per page.
 
-Production builds use TinyGo or the [verified prebuilt runtime](#prebuilt-runtime-no-tinygo-required) for eligible pinned releases, emit capability-linked `core`,
+`gosx build` defaults to production. `--dev` selects development assets;
+`--prod` remains accepted as a compatibility no-op. Production builds use
+TinyGo or the [verified prebuilt runtime](#prebuilt-runtime-no-tinygo-required) for eligible pinned releases, emit capability-linked `core`,
 `engine`, `collab`, and `full` runtime profiles (plus the legacy `islands`
-compatibility artifact), and write `.gz` sidecars for immutable runtime assets
+compatibility artifact), and write `.br` and `.gz` sidecars for immutable runtime assets
 when compression wins. Dev builds still use standard-Go WASM so local
 iteration does not depend on the production compiler.
 
@@ -996,7 +999,7 @@ even if the release constant has not changed.
 
 A project pinned to a stable released `m31labs.dev/gosx` version (a plain
 `require`, not a local `replace`) does not need TinyGo installed at all.
-When `gosx build --prod` cannot find `tinygo` on `PATH`, it automatically
+When `gosx build` cannot find `tinygo` on `PATH`, it automatically
 falls back to a release-matched, integrity-verified prebuilt runtime:
 
 1. It resolves the project's exact pinned GoSX version (the same check
@@ -1016,20 +1019,25 @@ Controls:
 | --- | --- |
 | `GOSX_RUNTIME_MODE=tinygo` | Require TinyGo; never fall back to a prebuilt runtime. |
 | `GOSX_RUNTIME_MODE=prebuilt` | Skip the TinyGo probe; always resolve a prebuilt runtime. |
-| `GOSX_RUNTIME_MODE=auto` (default) | Prefer TinyGo; fall back to prebuilt only when TinyGo is missing. |
+| `GOSX_RUNTIME_MODE=auto` (default) | Prefer TinyGo, then a verified prebuilt runtime, then standard Go. |
 | `GOSX_RUNTIME_CACHE=<dir>` | Override the verified-runtime and compiler-workspace cache directory. |
 | `GOSX_RUNTIME_RELEASE_REPO=<owner>/<repo>` | Resolve prebuilt runtimes from a fork's own releases. |
 | `gosx build --offline` | Disable the prebuilt *network fetch*; an already cached, verified version still resolves. |
 
 A project still building against unreleased GoSX source (a `go.mod` local
 `replace`, or a version with no published release, such as a pseudo-version)
-always requires TinyGo — there is no prebuilt runtime for source that was
-never tagged. `gosx dev` never needs TinyGo; it always uses the standard Go
+has no prebuilt runtime. If TinyGo is missing and no compatible prebuilt
+runtime can be fetched or verified, the default auto mode uses standard Go
+WASM and prints one warning with a TinyGo install link. The runtime is larger;
+binary island programs, compression, hashed assets, and prerendering stay
+enabled. Explicit runtime modes and an explicit `TINYGO` executable remain
+strict toolchain choices. `gosx dev` never needs TinyGo; it always uses the standard Go
 WASM compiler.
 
 The compiler, browser host, and WASM runtime must share a compatible ABI.
 An older prebuilt runtime without the required ABI identity is rejected;
-use the CLI for the project's release, or use matching local source and TinyGo.
+auto mode compiles matching source with standard Go instead. Explicit prebuilt
+mode fails so it cannot silently use an incompatible runtime.
 The browser also rejects a mismatched runtime before hydration.
 
 When building runtimes with TinyGo, `gosx build` uses stable source-module
@@ -1181,8 +1189,12 @@ the player follows the returned download page and reinstalls Setup. Both paths
 are separate from the optional `CrashReporterOptions`, which captures Go
 panics plus Windows minidumps with optional user-consented upload.
 
-`gosx build --prod` emits a deployable `dist/` bundle with a server binary and
-hashed assets. With prerendering enabled it also emits static pages, an ISR
+`gosx build` emits a deployable `dist/` bundle with a server binary and
+hashed assets. `dist/run.sh` defaults `GOSX_ENV` to `production`, preserving
+caller overrides. The starter resolves public stylesheets through
+`app.PublicAssetURL("/styles.css")`, which selects a content-hashed copy
+with `Cache-Control: public, max-age=31536000, immutable`; an unbuilt app uses
+the original public URL. With prerendering enabled it also emits static pages, an ISR
 manifest, and edge worker support. Validate the server bundle before upload:
 
 ```sh

@@ -226,12 +226,15 @@ func main() {
 		log.Fatal(err)
 	}
 
+	app := server.New()
+	app.SetRuntimeRoot(root)
+	app.SetPublicDir(filepath.Join(root, "public"))
 	router := route.NewRouter()
 	router.SetLayout(func(ctx *route.RouteContext, body gosx.Node) gosx.Node {
 		ctx.SetLanguage("en")
 		ctx.SetMetadata(server.Metadata{
 			Links: []server.LinkTag{
-				{Rel: "stylesheet", Href: "/styles.css"},
+				{Rel: "stylesheet", Href: app.PublicAssetURL("/styles.css")},
 			},
 		})
 		doc := ctx.Document(appName, body)
@@ -244,12 +247,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	app := server.New()
 	app.EnableNavigation()
 	app.Use(sessions.Middleware)
 	app.Use(sessions.Protect)
-	app.SetRuntimeRoot(root)
-	app.SetPublicDir(filepath.Join(root, "public"))
 	app.API("GET /api/health", func(ctx *server.Context) (any, error) {
 		ctx.CachePublic(30 * time.Second)
 		return map[string]any{
