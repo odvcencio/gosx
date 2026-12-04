@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- The native renderer (`render/bundle`) now draws on WebGPU. Its lit shader
+  sampled the normal map after a per-pixel early return, which Chrome rejects,
+  so every lit pipeline was invalid. Its shadow pass kept OpenGL's -1..1 depth,
+  which WebGPU clips, so no caster reached the shadow map. A new e2e test
+  (`TestNativeGPUShaderParity`) renders lit, shadowed and instanced scenes on a
+  GPU and compares them with the headless renderer: 0.58% to 0.84% of pixels
+  differ by more than 8/255.
+
 ### Changed
 
 - Generate Scene3D tone-map composition and bloom extraction from shared Selena
