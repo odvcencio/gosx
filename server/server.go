@@ -127,7 +127,8 @@ type App struct {
 	// source runs at most once per App even if Build() runs more than once
 	// (a test harness may call it directly, more than once, without ever
 	// calling ListenAndServe).
-	staleIslandsOnce sync.Once
+	staleIslandsOnce   sync.Once
+	noRuntimeBuildOnce sync.Once
 }
 
 // New creates a new GoSX server app.
@@ -559,6 +560,7 @@ func (a *App) Build() http.Handler {
 	a.shutdown.mu.Unlock()
 	a.preloadGrammarBlob()
 	a.warnStaleIslands()
+	a.warnNoRuntimeBuild()
 	mux := http.NewServeMux()
 	redirectMux := http.NewServeMux()
 	rewriteMux := http.NewServeMux()
@@ -733,13 +735,14 @@ func (a *App) registerMountRoutes(mux *http.ServeMux) {
 		pattern := route.pattern
 		handler := route.handler
 		if configurable, ok := handler.(HeadConfigurable); ok {
-			configurable.SetHeadDecorators(append([]HeadDecorator(nil), a.headDecorators...))
+			decorators := append([]HeadDecorator{a.configurePageRuntime}, a.headDecorators...)
+			configurable.SetHeadDecorators(decorators)
 		}
 		// Wired here, at Build time, rather than back in Mount — see the N3
 		// ordering note on EnableNavigation and Mount. This makes
 		// EnableNavigation order-independent relative to Mount: it only has
 		// to run before Build.
-		if a.navigation {
+		if a.navigation && a.hasRuntimeBuild() {
 			if configurable, ok := handler.(NavigationConfigurable); ok {
 				configurable.SetNavigationHead(navigationScriptWithNonce)
 			}
@@ -1077,7 +1080,8 @@ func (a *App) AddHeadDecorator(fn HeadDecorator) {
 func (a *App) decoratePageContext(ctx *Context) {
 	// Runtime head emission moved into PageState.Head() (lazy, at document
 	// render) so layout-registered engines reach the manifest.
-	if a.navigation {
+	a.configurePageRuntime(ctx)
+	if a.navigation && !ctx.runtimeDisabled {
 		ctx.SetNavigationHead(navigationScriptWithNonce)
 	}
 	for _, decorate := range a.headDecorators {
@@ -1088,6 +1092,11 @@ func (a *App) decoratePageContext(ctx *Context) {
 			ctx.AddHead(node)
 		}
 	}
+}
+
+func (a *App) configurePageRuntime(ctx *Context) (gosx.Node, bool) {
+	ctx.runtimeDisabled = !a.hasRuntimeBuild()
+	return gosx.Node{}, false
 }
 
 func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defaultTitle string) gosx.Node {
@@ -1103,7 +1112,7 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 		return a.document(doc)
 	case a.layout != nil:
 		head := doc.Head
-		if a.navigation {
+		if a.navigation && !ctx.runtimeDisabled {
 			head = gosx.Fragment(head, gosx.RawHTML(navigationCompanionScripts(bodyHTML, ctx.Nonce())))
 		}
 		return renderLegacyLayout(a.layout(pageTitle(ctx, pattern, defaultTitle), renderedBody), head)

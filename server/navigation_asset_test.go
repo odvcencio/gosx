@@ -34,7 +34,7 @@ func TestNavigationAssetHashAndRepresentations(t *testing.T) {
 		{name: "range", accept: "br, gzip", rangeHeader: "bytes=0-15", status: 206, want: []byte(runtimehost.NavigationRuntime[:16])},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := New()
+			app := newRuntimeTestApp(t)
 			if tc.off {
 				app.DisableCompression()
 			}
@@ -67,7 +67,7 @@ func TestNavigationAssetHashAndRepresentations(t *testing.T) {
 			}
 		})
 	}
-	app := New().Build()
+	app := newRuntimeTestApp(t).Build()
 	w := httptest.NewRecorder()
 	app.ServeHTTP(w, httptest.NewRequest("GET", strings.Replace(wantPath, "navigation.", "navigation.wrong", 1), nil))
 	if w.Code != 404 {
@@ -86,7 +86,7 @@ func TestNavigationAssetRemainsImmutableAfterSessionRead(t *testing.T) {
 		t.Fatal("expected session cookie")
 	}
 	cookie := w.Result().Cookies()[0]
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Use(m.Middleware)
 	app.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +125,7 @@ func TestNavigationAssetRemainsImmutableAfterSessionRead(t *testing.T) {
 }
 
 func TestNavigationScriptDefersExternalRuntimeBeforeBootstrap(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /", func(ctx *Context) gosx.Node {
 		ctx.SetNonce("page-nonce")
@@ -145,7 +145,7 @@ func TestNavigationScriptDefersExternalRuntimeBeforeBootstrap(t *testing.T) {
 
 func TestNavigationAssetStaleHashRevalidatesCurrentBytes(t *testing.T) {
 	stalePath := "/gosx/assets/runtime/navigation." + strings.Repeat("0", 64) + ".js"
-	handler := New().Build()
+	handler := newRuntimeTestApp(t).Build()
 	currentETag := `W/"` + strings.TrimSuffix(strings.TrimPrefix(runtimehost.NavigationRuntimePath, "/gosx/assets/runtime/"), ".js") + `"`
 	for _, tc := range []struct {
 		name, method, accept, encoding, conditional, byteRange string
@@ -185,7 +185,7 @@ func TestNavigationAssetStaleHashRevalidatesCurrentBytes(t *testing.T) {
 }
 
 func TestManagedNavigationAssetsDiscoverMarkupAndServeCompressed(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	if err := app.SetBasePath("/demo"); err != nil {
 		t.Fatal(err)
 	}

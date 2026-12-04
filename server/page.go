@@ -163,12 +163,12 @@ func (s *PageState) DocumentContext(request *http.Request, pattern, defaultTitle
 		Path:       path,
 		RequestID:  requestID,
 		Metadata:   s.MetadataValue(),
-		Navigation: navigation,
+		Navigation: navigation && !s.runtimeDisabled,
 		Body:       body,
 		BodyAttrs:  s.BodyAttrsValue(),
 		Nonce:      s.Nonce(),
 	}
-	if runtime := s.RuntimeState(); runtime != nil {
+	if runtime := s.RuntimeState(); runtime != nil && !s.runtimeDisabled {
 		doc.Runtime = runtime.Summary()
 		doc.FeaturePaths = runtime.FeaturePaths()
 		doc.Bootstrap = doc.Runtime.Bootstrap

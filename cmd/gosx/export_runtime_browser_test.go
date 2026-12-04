@@ -41,6 +41,16 @@ func TestStaticExportMountsLegacyLayoutVideoAndStandaloneCompanion(t *testing.T)
 		BootstrapFeatureEngines: stageScript("bootstrap-feature-engines"),
 		Features:                map[string]HashedAsset{"video": video},
 	}}
+	// The server now serves the host, navigation and companion scripts from
+	// the build manifest, so the built root must list them.
+	manifest.Runtime.Scripts = map[string]HashedAsset{}
+	scripts := append(runtimehost.ManagedRuntimeAssets(), runtimehost.RuntimeAsset{Name: "navigation", Source: []byte(runtimehost.NavigationRuntime)})
+	for _, asset := range scripts {
+		hash := buildmanifest.ContentHash(asset.Source)
+		file := asset.Name + "." + hash + ".js"
+		mustWriteFile(t, filepath.Join(dist, "assets", "runtime", file), string(asset.Source))
+		manifest.Runtime.Scripts[asset.Name] = HashedAsset{File: file, Hash: hash, Size: int64(len(asset.Source)), Integrity: buildmanifest.ContentIntegrity(asset.Source)}
+	}
 	data, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)

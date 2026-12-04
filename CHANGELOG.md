@@ -38,6 +38,14 @@
 
 ### Changed
 
+- The server reads navigation, host scripts, inspectors, YouTube audio and the
+  audio worklet from the CLI runtime build manifest. Cached old script URLs
+  receive current bytes with revalidation when their original file is gone.
+  Without a runtime build, pages omit runtime scripts and the server logs one
+  instruction to run `gosx dev`. `NavigationRuntimePath` is now a generated
+  constant; `worklet.Path()` also uses a URL generated from the bundle lock.
+  `worklet.Source()` is deprecated and remains available until host embeds go.
+
 - The generated `run.sh` sets `GOSX_ENV=production` unless the caller set it, so
   the server stops re-reading `build.json` on each request.
 - Public stylesheets get content-hashed copies with Brotli and gzip copies at

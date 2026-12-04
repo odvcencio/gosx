@@ -150,6 +150,9 @@ func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets)
 		return err
 	}
 	assets.BundleLockDigest = cache.LockDigest
+	if err := stageRuntimeScripts(cache.Root, buildDir, assets); err != nil {
+		return err
+	}
 	for _, js := range cachedRuntimeJSAssetSpecs(gosxRoot, cache.Root, assets) {
 		data, err := os.ReadFile(js.path)
 		if err != nil {
@@ -173,6 +176,41 @@ func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets)
 			return fmt.Errorf("stage %s: %w", name, err)
 		}
 		assets.Features[chunk.name] = devRuntimeAsset(data)
+	}
+	return nil
+}
+
+// Standalone script names are the stable compatibility names used by the server.
+func runtimeScriptSources() map[string]string {
+	scripts := map[string]string{
+		"navigation":                "client/runtime/host/navigation-runtime.min.js",
+		"devtools-inspector":        "server/devtools_inspector.js",
+		"youtube-audio":             "server/youtube_audio.js",
+		"devtools-inspector-motion": "dev/devtools_inspector_motion.js",
+		"wasm-processor":            "game/audio/worklet/processor.js",
+		"boot-watchdog":             "game/boot/bootpage/watchdog.js",
+		"kit-events":                "game/kitui/events.js",
+		"gameboy-runtime":           "gameboy/assets/runtime.js",
+	}
+	for _, name := range []string{"host-compat", "navigation-managed", "navigation-cues", "navigation-countdown", "navigation-reorder", "navigation-transfer", "patch-managed", "relay-managed"} {
+		scripts[name] = "client/runtime/host/" + name + ".js"
+	}
+	return scripts
+}
+
+func stageRuntimeScripts(cacheRoot, dest string, assets *RuntimeAssets) error {
+	assets.Scripts = make(map[string]HashedAsset)
+	for name, rel := range runtimeScriptSources() {
+		source := filepath.Join(cacheRoot, rel)
+		data, err := os.ReadFile(source)
+		if err != nil {
+			return err
+		}
+		asset, err := writeCachedRuntimeAsset(dest, name, source, data)
+		if err != nil {
+			return err
+		}
+		assets.Scripts[name] = withRuntimeIntegrity(asset, data)
 	}
 	return nil
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +17,12 @@ import (
 // must still advertise the chunk so static export copies it.
 func TestExportDiscoversExplicitLegacyFeatureChunks(t *testing.T) {
 	app := server.New()
+	// Runtime scripts are emitted only when the runtime root holds a build.
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "build.json"), []byte(`{"runtime":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app.SetRuntimeRoot(root)
 	app.Page("GET /explicit", func(ctx *server.Context) gosx.Node {
 		for _, name := range []string{"hubs", "controllers", "textlayout"} {
 			if err := ctx.Runtime().RequireFeature(name); err != nil {

@@ -89,7 +89,7 @@ func TestDocumentContextThreadsNonceIntoDocumentContractScript(t *testing.T) {
 }
 
 func TestAppThreadsPerRequestNonceToOwnedInlineAndRuntimeScripts(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /docs", func(ctx *Context) gosx.Node {
 		ctx.SetNonce("req-nonce-1")
@@ -117,7 +117,7 @@ func TestAppThreadsPerRequestNonceToOwnedInlineAndRuntimeScripts(t *testing.T) {
 }
 
 func TestAppThreadsNonceToFullRuntimeManifestAndBootstrapScripts(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /video", func(ctx *Context) gosx.Node {
 		ctx.SetNonce("runtime-nonce")
 		return ctx.Engine(engine.Config{
@@ -147,7 +147,7 @@ func TestAppThreadsNonceToFullRuntimeManifestAndBootstrapScripts(t *testing.T) {
 }
 
 func TestAppNonceIsPerRequest(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /docs", func(ctx *Context) gosx.Node {
 		ctx.SetNonce(ctx.Request.URL.Query().Get("nonce"))

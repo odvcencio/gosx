@@ -8,7 +8,7 @@ import (
 )
 
 func TestAppServesYouTubeAudioBridge(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	handler := app.Build()
 
 	req := httptest.NewRequest(http.MethodGet, YouTubeAudioBridgePath, nil)

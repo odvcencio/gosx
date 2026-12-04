@@ -52,7 +52,7 @@ func runtimeBuildInputs(root string) ([]byte, []output, []output, error) {
 		Sources  []string
 		Requires []string
 	}
-	var manifest struct{ Chunks, Embedded []entry }
+	var manifest struct{ Chunks, Embedded, Scripts []entry }
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return nil, nil, nil, err
 	}
@@ -84,6 +84,16 @@ func runtimeBuildInputs(root string) ([]byte, []output, []output, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// Standalone scripts use Transform rather than the host bundle pipeline.
+	// Include their sources in the cache key without changing their scope.
+	scripts, err := convert(manifest.Scripts)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for i := range scripts {
+		scripts[i].standalone = true
+	}
+	inline = append(inline, scripts...)
 	if len(chunks) == 0 {
 		return nil, nil, nil, fmt.Errorf("runtime source inventory is empty")
 	}
@@ -196,19 +206,27 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	debugMaps := os.Getenv("GOSX_BUNDLE_DEBUG") == "1"
 	for group, entries := range [][]output{chunks, inline} {
 		for _, entry := range entries {
-			built, err := buildBundle(sourceDir, entry, "esbuild", debugMaps && group == 0)
+			var builtCode []byte
+			var builtMap string
+			if entry.standalone {
+				builtCode, err = buildEmbeddedScript(sourceDir, embeddedScript{source: entry.sources[0].rel, output: entry.name})
+			} else {
+				var built builtBundle
+				built, err = buildBundle(sourceDir, entry, "esbuild", debugMaps && group == 0)
+				builtCode, builtMap = []byte(built.code), built.m
+			}
 			if err != nil {
 				return result, err
 			}
-			if err := write(entry.name, []byte(built.code)); err != nil {
+			if err := write(entry.name, builtCode); err != nil {
 				return result, err
 			}
-			if group == 0 && built.m != "" {
-				if err := write(entry.name+".map", []byte(built.m)); err != nil {
+			if group == 0 && builtMap != "" {
+				if err := write(entry.name+".map", []byte(builtMap)); err != nil {
 					return result, err
 				}
 			}
-			if err := writeCompressedSidecars(filepath.Join(tmp, "client/js", entry.name), built.code); err != nil {
+			if err := writeCompressedSidecars(filepath.Join(tmp, "client/js", entry.name), string(builtCode)); err != nil {
 				return result, err
 			}
 		}

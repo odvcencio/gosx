@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,6 +16,11 @@ func TestMountedHeadDecoratorPreservesPageAndDocument(t *testing.T) {
 	for _, failed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "page", true: "error"}[failed], func(t *testing.T) {
 			app := server.New()
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "build.json"), []byte(`{"runtime":{}}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			app.SetRuntimeRoot(root)
 			r := route.NewRouter()
 			calls, layouts, bodies := 0, 0, 0
 			r.SetLayout(func(ctx *route.RouteContext, body gosx.Node) gosx.Node {
@@ -92,5 +99,22 @@ func TestAppHeadDecoratorReceivesPageAndErrorPattern(t *testing.T) {
 	}
 	if strings.Join(patterns, ",") != "GET /page/{id},GET /page/{id}," {
 		t.Fatal(patterns)
+	}
+}
+
+func TestMountedPagesWithoutRuntimeBuildOmitRuntimeScripts(t *testing.T) {
+	app := server.New()
+	app.SetRuntimeRoot(t.TempDir())
+	app.EnableNavigation()
+	r := route.NewRouter()
+	r.Add(route.Route{Pattern: "/", Handler: func(ctx *route.RouteContext) gosx.Node {
+		ctx.Runtime().EnableBootstrap()
+		return gosx.Text("native fallback")
+	}})
+	app.Mount("/", r.Build())
+	w := httptest.NewRecorder()
+	app.Build().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 200 || strings.Contains(w.Body.String(), "data-gosx-script=") || strings.Contains(w.Body.String(), "data-gosx-navigation=\"true\"") {
+		t.Fatalf("mounted unbuilt page emitted runtime scripts: %s", w.Body.String())
 	}
 }
