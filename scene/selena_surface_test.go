@@ -154,7 +154,7 @@ func TestSelenaSurfaceMaterialLowersToIR(t *testing.T) {
 	}
 }
 
-// The renderer tests in client/js/scene3d-selena-surface.test.js splice this
+// The renderer tests in client/js/scene3d-selena-surface.test.ts splice this
 // fixture into both PBR fragments; it must match the linked compiler.
 // Regenerate with GOSX_UPDATE_SELENA_SURFACE_FIXTURE=1 go test -run TestSelenaSurfaceRendererFixture ./scene/
 func TestSelenaSurfaceRendererFixture(t *testing.T) {

@@ -27,7 +27,7 @@ func partialSample() MotionInstanceIR {
 }
 
 // TestEncodePartialMotionFrameGoldenBytes pins the exact GSP5 byte layout. The
-// TypeScript decoder test in client/js/scene3d-motion-frame.test.mjs decodes
+// TypeScript decoder test in client/js/scene3d-motion-frame.test.mts decodes
 // the same literal bytes.
 func TestEncodePartialMotionFrameGoldenBytes(t *testing.T) {
 	m := partialSample()

@@ -46,7 +46,7 @@
         "reason": "source maps and compressed sidecars"
       },
       {
-        "pattern": "**/*test*.js, **/*.test.mjs, scripts/**/*.mjs",
+        "pattern": "**/*test*.js, **/*.test.mjs, **/*.test.ts, **/*.test.mts, scripts/**/*.mjs, scripts/**/*.mts",
         "reason": "benchmark, test, and probe scripts"
       },
       {

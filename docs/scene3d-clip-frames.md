@@ -128,6 +128,6 @@ the general mixer path. A sampled model that also has morph targets or rigid
 node animation takes the general path and allocates per frame. The `Dispatch`
 call itself still creates one Promise per frame.
 
-The Node benchmark `client/js/scene3d-clip-frame.bench.mjs` (run it with
+The Node benchmark `client/js/scene3d-clip-frame.bench.mts` (run it with
 `node --expose-gc`) measures both paths for two 64-joint models with four
 layers each, and reports per-frame mean, p50, p95, p99 and heap growth.

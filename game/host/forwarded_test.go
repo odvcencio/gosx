@@ -75,7 +75,7 @@ func TestForwardedInputEventDelay(t *testing.T) {
 
 // inputRecordGoldenKey is the record client/runtime/host/engine-worker.ts
 // encodes for {k:"key", code:"KeyA", key:"a", down:true, ts:5380} received at
-// worker time 400 (engine-worker.test.js asserts the same bytes).
+// worker time 400 (engine-worker.test.ts asserts the same bytes).
 const inputRecordGoldenKey = "0101010000000000000000000000000000000000000000000000000000000000000000000004b5400000000000c077400000000000007940000000000400010000000000000000004b65794161"
 
 func TestInputRecordGolden(t *testing.T) {

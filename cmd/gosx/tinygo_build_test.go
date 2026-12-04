@@ -118,11 +118,11 @@ func TestTinyGoBuildArgsGiveTheSystemStackTheSizeOfAGoroutineStack(t *testing.T)
 	}
 }
 
-// client/js/signal-batch.bench.mjs --build runs tinygo itself. It has to link the
+// client/js/signal-batch.bench.mts --build runs tinygo itself. It has to link the
 // stacks the shipped runtimes are linked with, or the soak measures a runtime
 // that no page loads.
 func TestSignalBatchBenchBuildsRuntimesWithTheStackFlagsOfTheShippedBuild(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "..", "client", "js", "signal-batch.bench.mjs"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "client", "js", "signal-batch.bench.mts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestSignalBatchBenchBuildsRuntimesWithTheStackFlagsOfTheShippedBuild(t *tes
 		}
 	}
 	if build == "" {
-		t.Fatal("client/js/signal-batch.bench.mjs no longer runs spawnSync(\"tinygo\", ...)")
+		t.Fatal("client/js/signal-batch.bench.mts no longer runs spawnSync(\"tinygo\", ...)")
 	}
 	for _, flag := range []string{"-stack-size=" + tinyGoGoroutineStackSize, tinyGoSystemStackFlag} {
 		if !strings.Contains(build, `"`+flag+`"`) {

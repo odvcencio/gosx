@@ -27,7 +27,7 @@ func Page() Node {
 					counts meshes that reached the framebuffer. See
 					<a href="#render-truth-attributes" class="inline-link">Render-Truth Attributes</a>
 					. To get a dump from a machine with a real GPU, run
-					<span class="inline-code">node scripts/windows-scene3d-probe.mjs</span>
+					<span class="inline-code">node scripts/windows-scene3d-probe.mts</span>
 					on that machine and share the folder it writes.
 				</li>
 				<li>
@@ -69,7 +69,7 @@ func Page() Node {
 				</li>
 				<li>
 					If the bug only reproduces on real hardware — a compositor artifact under a real GPU that a software rasterizer will not show — drive the page with
-					<span class="inline-code">scripts/windows-scene3d-probe.mjs</span>
+					<span class="inline-code">scripts/windows-scene3d-probe.mts</span>
 					on a machine with a real GPU. See
 					<a href="#compositor-diagnostics" class="inline-link">Compositor Diagnostics</a>
 					.
@@ -449,7 +449,7 @@ func Page() Node {
 				(the legacy
 				<span class="inline-code">/demos/water</span>
 				regression harness, now
-				<span class="inline-code">scripts/windows-water-probe.mjs</span>
+				<span class="inline-code">scripts/windows-water-probe.mts</span>
 				).
 			</p>
 			<h3>Compare two browsers</h3>
@@ -622,7 +622,7 @@ func Page() Node {
 						Software rasterizers hide real-hardware compositor bugs.
 					</strong>
 					SwiftShader and Mesa llvmpipe take a different compositing code path than a real GPU. A bug that will not reproduce under either one is not fixed — it needs
-					<span class="inline-code">scripts/windows-scene3d-probe.mjs</span>
+					<span class="inline-code">scripts/windows-scene3d-probe.mts</span>
 					on a machine with real hardware.
 				</li>
 			</ul>

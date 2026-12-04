@@ -334,7 +334,7 @@ func TestRaycastCoverageManifest(t *testing.T) {
 			node:        Points{ID: "p", Count: 1, Positions: []Vector3{Vec3(0, 0, -3)}},
 			nativeHit:   true,
 			browserPick: true,
-			note:        "sceneRaycastPick calls sceneRaycastPickPoints, which tests every particle at the same radius; client/js/17-scene-input-pick.test.mjs pins the distance to the figure this walk returns",
+			note:        "sceneRaycastPick calls sceneRaycastPickPoints, which tests every particle at the same radius; client/js/17-scene-input-pick.test.mts pins the distance to the figure this walk returns",
 		},
 		{
 			name:        "sprite",

@@ -139,7 +139,7 @@ Limits:
 
 ## Cost
 
-`client/js/scene3d-crowd-partial.bench.mjs` measures the main thread for 5,000
+`client/js/scene3d-crowd-partial.bench.mts` measures the main thread for 5,000
 agents on a rolling ship, 5% of them changing per 10 Hz tick (Node, no GPU,
 median of five runs):
 
@@ -236,7 +236,7 @@ depth.
 
 ### Cost
 
-`scripts/scene3d-crowd-webgpu-bench.mjs` runs a stand-in for a cruise ship: six
+`scripts/scene3d-crowd-webgpu-bench.mts` runs a stand-in for a cruise ship: six
 decks, the lower four behind a front wall, a crowd spread over them in motion
 mode, the whole ship heaving and rolling every frame, and a partial motion frame
 for 5% of the agents every sixth frame. The table is from headless Chromium on

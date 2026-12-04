@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "moduleDetection": "force",
+    "strict": true,
+    "types": [],
+    "erasableSyntaxOnly": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "tests/node.d.ts",
+    "../js/**/*.test.ts",
+    "../js/**/*.test.mts",
+    "../js/*.ts",
+    "../js/*.mts",
+    "**/*.test.ts",
+    "**/*.test.mts",
+    "scripts/**/*.mts",
+    "../../scripts/*.mts",
+    "../../engine/wasm/internal/browserworker/**/*.mts",
+    "../../examples/turbofan/verify.mts"
+  ]
+}

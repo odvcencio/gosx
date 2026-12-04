@@ -52,7 +52,7 @@ func TestVesselExternalPoseIsOptIn(t *testing.T) {
 	}
 }
 
-// The JavaScript decoder (client/js/scene3d-vessel-external.test.js) reads the
+// The JavaScript decoder (client/js/scene3d-vessel-external.test.ts) reads the
 // same bytes, so the two sides cannot drift apart unnoticed.
 func TestVesselPoseFrameGolden(t *testing.T) {
 	frame := VesselPoseFrame{Vessels: []VesselPose{
@@ -104,7 +104,7 @@ func TestVesselDecksFromLayoutWire(t *testing.T) {
 }
 
 // TestVesselDeckConformanceFixture writes (with UPDATE_VESSEL_DECK_FIXTURE=1) and
-// checks the fixture that client/js/scene3d-vessel-decks.test.js replays in
+// checks the fixture that client/js/scene3d-vessel-decks.test.ts replays in
 // JavaScript: the same decks, the same rolled poses, and Go's answers.
 func TestVesselDeckConformanceFixture(t *testing.T) {
 	layout := vessel.StandardLayout(vessel.Liner())

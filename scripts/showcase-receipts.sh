@@ -68,7 +68,7 @@ if [[ ! -d "$dist_dir" ]]; then
   echo "production build not found at $dist_dir" >&2
   exit 1
 fi
-if [[ ! -x "$tools_dir/lh.sh" || ! -f "$repo_root/scripts/showcase-gpu-capture.mjs" ]]; then
+if [[ ! -x "$tools_dir/lh.sh" || ! -f "$repo_root/scripts/showcase-gpu-capture.mts" ]]; then
   echo "shared showcase tools not found at $tools_dir" >&2
   exit 1
 fi
@@ -138,7 +138,7 @@ nice -n 15 "$tools_dir/lh.sh" "$scaffold_base_url" "$evidence_dir/lighthouse" 3 
 load_average_lighthouse_end=$(load_average)
 echo "Lighthouse batch ends at load average: $load_average_lighthouse_end"
 
-CDP_URL="$cdp_url" SHOWCASE_TOOLS_DIR="$tools_dir" nice -n 15 node "$repo_root/scripts/showcase-gpu-capture.mjs" \
+CDP_URL="$cdp_url" SHOWCASE_TOOLS_DIR="$tools_dir" nice -n 15 node "$repo_root/scripts/showcase-gpu-capture.mts" \
   "$base_url" "$evidence_dir/gpu" showcase-receipts "${gpu_path_list[@]}"
 
 quickstart_tmp=$(mktemp -d "$evidence_dir/quickstart/cache.XXXXXX")
@@ -210,7 +210,7 @@ if platform.system() == "Darwin":
 pathlib.Path(out).write_text(json.dumps(meta, indent=2) + "\n")
 PY
 
-node "$repo_root/scripts/showcase-receipts.mjs" \
+node "$repo_root/scripts/showcase-receipts.mts" \
   "$evidence_dir" "$dist_dir" "$repo_root/examples/gosx-docs/app/performance/receipts.json"
 python3 - "$quickstart_tmp" <<'PY'
 import os, shutil, sys
