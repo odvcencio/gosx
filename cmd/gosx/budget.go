@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 
 	"m31labs.dev/gosx/perf/budget"
 )
@@ -364,7 +365,7 @@ func openBudgetLock(root *os.Root, path string) (*os.File, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, errors.New("invalid lock")
 	}
-	file, err := root.OpenFile(path, os.O_CREATE|os.O_RDWR|budgetOpenFlags, 0600)
+	file, err := openBudgetLockFile(root, path)
 	if err != nil {
 		return nil, errors.New("invalid lock")
 	}
@@ -375,4 +376,21 @@ func openBudgetLock(root *os.Root, path string) (*os.File, error) {
 		return nil, errors.New("invalid lock")
 	}
 	return file, nil
+}
+
+// openBudgetLockFile creates or opens the lock file. On macOS, two writers
+// opening the same new lock name with O_CREAT at once failed with ENOENT
+// although the directory existed (28 of 30 runs of
+// TestBudgetSaveConcurrentProposalsHaveOneWinner). The cause is not
+// documented; a bounded retry finds the file the other writer created, and
+// the lock is never unlinked, so the retry cannot create a second lock.
+func openBudgetLockFile(root *os.Root, path string) (*os.File, error) {
+	const attempts = 16
+	for i := 1; ; i++ {
+		file, err := root.OpenFile(path, os.O_CREATE|os.O_RDWR|budgetOpenFlags, 0600)
+		if err == nil || !errors.Is(err, os.ErrNotExist) || i == attempts {
+			return file, err
+		}
+		runtime.Gosched()
+	}
 }
