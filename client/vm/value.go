@@ -733,9 +733,9 @@ func (v Value) IndexVal(index Value) Value {
 		text := v.text()
 		idx, ok := exprsem.Index(index.ExprScalar(), len(text))
 		if !ok {
-			return ZeroValue(program.TypeString)
+			return ZeroValue(program.TypeInt)
 		}
-		return StringVal(text[idx : idx+1])
+		return IntVal(int(text[idx]))
 	}
 	return ZeroValue(program.TypeAny)
 }

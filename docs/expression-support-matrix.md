@@ -18,14 +18,23 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 
 | Backend | Agrees | Diverges | Unsupported | Total |
 |---|---|---|---|---|
-| transpile | 72 | 0 | 38 | 110 |
-| route | 86 | 24 | 0 | 110 |
-| client-vm | 110 | 0 | 0 | 110 |
+| transpile | 90 | 0 | 39 | 129 |
+| route | 105 | 24 | 0 | 129 |
+| client-vm | 128 | 0 | 1 | 129 |
 
 ## numeric
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
+| `numeric_literal_legacy_octal` | `012` | agrees: `10` | agrees: `10` | agrees: `10` |
+| `numeric_literal_octal` | `0o12` | agrees: `10` | agrees: `10` | agrees: `10` |
+| `numeric_literal_hex` | `0xCAFE` | agrees: `51966` | agrees: `51966` | agrees: `51966` |
+| `numeric_literal_binary` | `0b1010` | agrees: `10` | agrees: `10` | agrees: `10` |
+| `numeric_literal_underscore` | `1_234` | agrees: `1234` | agrees: `1234` | agrees: `1234` |
+| `numeric_literal_octal_underscore` | `0_12` | agrees: `10` | agrees: `10` | agrees: `10` |
+| `numeric_literal_hex_underscore` | `0X_FF` | agrees: `255` | agrees: `255` | agrees: `255` |
+| `numeric_literal_binary_underscore` | `0B_1010` | agrees: `10` | agrees: `10` | agrees: `10` |
+| `numeric_literal_negative_octal` | `-0O_12` | agrees: `-10` | agrees: `-10` | agrees: `-10` |
 | `numeric_int_add_literal` | `3 + 4` | agrees: `7` | agrees: `7` | agrees: `7` |
 | `numeric_int_add_props` | `props.A + props.B` | agrees: `7` | agrees: `7` | agrees: `7` |
 | `numeric_int_sub_props` | `props.A - props.B` | agrees: `-6` | agrees: `-6` | agrees: `-6` |
@@ -62,6 +71,15 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 
 Notes:
 
+- `numeric_literal_legacy_octal`: a leading zero denotes a Go octal integer
+- `numeric_literal_octal`: the explicit Go octal prefix is accepted
+- `numeric_literal_hex`: hexadecimal integer literals use Go rules
+- `numeric_literal_binary`: binary integer literals use Go rules
+- `numeric_literal_underscore`: integer digit separators are accepted
+- `numeric_literal_octal_underscore`: a separator after the leading octal zero preserves the base
+- `numeric_literal_hex_underscore`: an uppercase base prefix may be followed by a separator
+- `numeric_literal_binary_underscore`: binary prefixes and separators use Go rules
+- `numeric_literal_negative_octal`: negative integer literals preserve the Go base and separators
 - `numeric_int_add_literal`: two int literals add the same everywhere
 - `numeric_int_add_props`: int props fields add the same everywhere
 - `numeric_int_sub_props`: int subtraction, including a negative result
@@ -102,6 +120,18 @@ Notes:
 - `equality_fractional_integer_string`: integer/string equality does not round a fractional string into an integer
   - transpile unsupported: generated Go requires compatible operand types
 - `numeric_zero_divisor`: a runtime zero divisor returns zero in every evaluator
+
+## signals
+
+| Case | Expression | transpile | route | client-vm |
+|---|---|---|---|---|
+| `signal_update_scalar_rejected` | `count.Update(props.Next)` | unsupported | agrees: `(empty)` | unsupported |
+
+Notes:
+
+- `signal_update_scalar_rejected`: The island parser cannot emit a transform function for Update. Lowering rejects Update explicitly; existing OpSignalUpdate bytecode reports unsupported_signal_update without evaluating its operand or changing the signal. Native Signal.Update still calls fn(cur).
+  - transpile unsupported: Go requires a func(int) int transform and Update has no result value.
+  - client-vm unsupported: Signal.Update transforms cannot be emitted by the island parser; use Set with a computed value.
 
 ## string
 
@@ -217,6 +247,15 @@ Notes:
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
+| `index_string_utf8_byte` | `props.S[0]` | agrees: `195` | agrees: `195` | agrees: `195` |
+| `index_string_negative` | `props.S[props.I]` | agrees: `0` | agrees: `0` | agrees: `0` |
+| `index_string_past_end` | `props.S[props.I]` | agrees: `0` | agrees: `0` | agrees: `0` |
+| `index_bool_slice_negative` | `props.Items[props.I]` | agrees: `false` | agrees: `false` | agrees: `false` |
+| `index_bool_slice_past_end` | `props.Items[props.I]` | agrees: `false` | agrees: `false` | agrees: `false` |
+| `index_string_slice_negative` | `props.Items[props.I]` | agrees: `(empty)` | agrees: `(empty)` | agrees: `(empty)` |
+| `index_string_slice_past_end` | `props.Items[props.I]` | agrees: `(empty)` | agrees: `(empty)` | agrees: `(empty)` |
+| `index_bool_slice_nil` | `props.Items[0]` | agrees: `false` | agrees: `false` | agrees: `false` |
+| `index_string_slice_empty` | `props.Items[0]` | agrees: `(empty)` | agrees: `(empty)` | agrees: `(empty)` |
 | `index_slice_inbounds` | `props.Items[1]` | agrees: `20` | agrees: `20` | agrees: `20` |
 | `index_map_present` | `props.M["k"]` | agrees: `42` | agrees: `42` | agrees: `42` |
 | `index_slice_out_of_range` | `props.Items[9]` | agrees: `0` | agrees: `0` | agrees: `0` |
@@ -233,6 +272,15 @@ Notes:
 
 Notes:
 
+- `index_string_utf8_byte`: string indexing returns the first UTF-8 byte as a number, not a one-byte string or a rune
+- `index_string_negative`: a negative string index returns byte zero without panicking
+- `index_string_past_end`: a string index at its length returns byte zero without panicking
+- `index_bool_slice_negative`: a negative bool slice index returns false
+- `index_bool_slice_past_end`: an oversized bool slice index returns false
+- `index_string_slice_negative`: a negative string slice index returns the empty string
+- `index_string_slice_past_end`: an oversized string slice index returns the empty string
+- `index_bool_slice_nil`: a nil bool slice retains its element zero type without a sample element
+- `index_string_slice_empty`: an empty string slice retains its element zero type without a sample element
 - `index_slice_inbounds`: slice indexing in bounds
 - `index_map_present`: map indexing, present key
 - `index_slice_out_of_range`: out-of-range slice indexing yields the element zero through the shared kernel on every supported backend

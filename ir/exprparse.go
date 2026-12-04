@@ -1243,10 +1243,19 @@ func lexExpr(source string) ([]exprToken, error) {
 
 		if isDigit(ch) {
 			start := i
+			if ch == '0' && i+1 < len(source) && strings.ContainsRune("xXoObB", rune(source[i+1])) {
+				hex := source[i+1] == 'x' || source[i+1] == 'X'
+				i += 2
+				for i < len(source) && (isDigit(source[i]) || source[i] == '_' || hex && (source[i] >= 'a' && source[i] <= 'f' || source[i] >= 'A' && source[i] <= 'F')) {
+					i++
+				}
+				tokens = append(tokens, exprToken{kind: tokenNumber, text: source[start:i]})
+				goto nextToken
+			}
 			hasDot := false
 			for i < len(source) {
 				switch {
-				case isDigit(source[i]):
+				case isDigit(source[i]) || source[i] == '_':
 					i++
 				case source[i] == '.' && !hasDot:
 					hasDot = true

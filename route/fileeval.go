@@ -1089,7 +1089,7 @@ func strconvUnquote(value string) (string, error) {
 }
 
 func parseInt(value string) int64 {
-	n, _ := strconv.ParseInt(value, 10, 64)
+	n, _ := strconv.ParseInt(value, 0, 64)
 	return n
 }
 
