@@ -588,7 +588,8 @@
         break;
       }
       default: {
-        const scale = Math.max(1, Math.floor(Math.min(scaleX, scaleY)));
+        const fit = Math.min(scaleX, scaleY);
+        const scale = fit >= 1 ? Math.floor(fit) : fit;
         drawWidth = config.width * scale;
         drawHeight = config.height * scale;
         scaleX = scale;
@@ -719,6 +720,11 @@
       canvas.style.top = layout.top + "px";
       canvas.style.width = layout.drawWidth + "px";
       canvas.style.height = layout.drawHeight + "px";
+      const crisp = config.scaling === "pixel-perfect" && layout.scaleX >= 1 && layout.scaleY >= 1;
+      canvas.style.imageRendering = crisp ? "pixelated" : "auto";
+      if (ctx2d && "imageSmoothingEnabled" in ctx2d) {
+        ctx2d.imageSmoothingEnabled = !crisp;
+      }
       return layout;
     }
 
