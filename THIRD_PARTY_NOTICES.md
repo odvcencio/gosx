@@ -21,6 +21,14 @@ Ported into GoSX:
 - Whole-number presentation with fractional fallback on smaller surfaces
   (`assets/engine/gfx/passes/present.js`). GoSX uses browser smoothing for
   the fallback rather than the WebGL sharp-bilinear shader.
+- A seeded random generator, integer hashing, value, fbm and Worley noise,
+  and seamless-loop helpers (`assets/engine/core/rng.js`,
+  `assets/engine/core/period.js`); GoSX mixes hashes with SplitMix64.
+- The closed-form damped spring (`assets/engine/anim/spring.js`).
+- Buffered input with consume (`assets/engine/core/input.js`).
+- Hitstop, timed slow motion and frame-time jitter snapping
+  (`assets/engine/core/loop.js`), and the event feedback table that applies
+  the largest effect once (`assets/engine/app/feel.js`).
 
 The licence below is copied from the reference repository's root `LICENSE`.
 
