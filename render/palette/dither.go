@@ -11,7 +11,7 @@ type DitherKind uint8
 
 const (
 	Bayer4 DitherKind = iota // 4x4 ordered (the bake-time default).
-	Bayer8                   // 8x8 ordered (always used by Snap).
+	Bayer8                   // 8x8 ordered (bake-time only; Snap uses the 4x4 matrix).
 	IGN                      // Jimenez interleaved gradient noise.
 )
 

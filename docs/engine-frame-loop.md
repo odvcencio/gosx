@@ -81,7 +81,7 @@ allocates nothing and preserves alpha and exact palette RGB values. It
 indexes sRGB cell centres, so arbitrary colours are quantized before nearest
 search; cells containing exact palette colours are pinned. Strength is the
 dither transition width: 0 gives hard edges, 0.15 narrow seams, and 1 the full
-ordered gradient. The 8x8 pattern uses `(x+originX, y+originY)`; each scrolling
+ordered gradient. The 4x4 Bayer pattern (the pixelcore grade matrix, integer thresholds from `palette.SnapThresholds`, shared with the GPU grade) uses `(x+originX, y+originY)`; each scrolling
 layer needs its own world origin and snap before composition.
 
 To customize LUT construction, start with `opts := palette.DefaultOptions()`

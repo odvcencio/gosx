@@ -11,8 +11,9 @@ Ported into GoSX:
 - sRGB, linear RGB and Oklab conversions; palette LUT nearest-colour and
   partner searches, projection, dead zone and palette-cell pinning
   (`assets/engine/gfx/palette.js`).
-- Palette snap coverage formula (`assets/engine/gfx/shaders/lut.glsl.js`),
-  using the 8x8 Bayer matrix from `assets/engine/paint/dither.js`.
+- Palette snap coverage formula and its 4x4 Bayer matrix
+  (`assets/engine/gfx/shaders/lut.glsl.js`, `shaders/common.glsl.js`), in an
+  integer form that a GPU path can match byte for byte.
 - Position-anchored Bayer and interleaved gradient noise thresholds,
   two-colour picks and ramp-step transitions (`assets/engine/paint/dither.js`).
 - Frame-relative lengths, counts and fractional positions

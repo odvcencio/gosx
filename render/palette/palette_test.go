@@ -212,7 +212,7 @@ func TestLUTOptionsAndPinning(t *testing.T) {
 	}
 }
 
-func TestSnapAnchoredBayer8(t *testing.T) {
+func TestSnapAnchoredBayer4(t *testing.T) {
 	lut := mustLUT(t, goldenColors, nil)
 	var rgb uint32
 	var entry [4]byte
@@ -227,7 +227,7 @@ func TestSnapAnchoredBayer8(t *testing.T) {
 	if rgb == 0 {
 		t.Fatal("missing dither fixture")
 	}
-	input := make([]byte, 8*8*4)
+	input := make([]byte, 8*8*4) // 8x8 pixels; the Bayer period is 4
 	for i := 0; i < len(input); i += 4 {
 		input[i], input[i+1], input[i+2], input[i+3] = byte(rgb>>16), byte(rgb>>8), byte(rgb), byte(i/4)
 	}
@@ -237,8 +237,8 @@ func TestSnapAnchoredBayer8(t *testing.T) {
 		return p
 	}
 	a := snap(-3, 11, 1)
-	if !bytes.Equal(a, snap(5, 11, 1)) || !bytes.Equal(a, snap(-3, 19, 1)) {
-		t.Fatal("8px Bayer period changed")
+	if !bytes.Equal(a, snap(1, 11, 1)) || !bytes.Equal(a, snap(-3, 15, 1)) {
+		t.Fatal("4px Bayer period changed")
 	}
 	if bytes.Equal(a, snap(-2, 11, 1)) {
 		t.Fatal("1px origin shift had no effect")
@@ -248,11 +248,8 @@ func TestSnapAnchoredBayer8(t *testing.T) {
 		for y := 0; y < 8; y++ {
 			for x := 0; x < 8; x++ {
 				i, idx := (y*8+x)*4, entry[0]
-				p := 0.0
-				if strength > 0 {
-					p = math.Max(0, 0.5-(0.5-float64(entry[2])/510)/strength)
-				}
-				if DitherThreshold(x-3, y+11, Bayer8) < p {
+				tbl := SnapThresholds(strength)
+				if int16(entry[2]) > tbl[bayer4[((y+11)&3)*4+((x-3)&3)]] {
 					idx = entry[1]
 				}
 				got := uint32(out[i])<<16 | uint32(out[i+1])<<8 | uint32(out[i+2])
@@ -336,11 +333,11 @@ func TestSnapGolden(t *testing.T) {
 	input := append([]byte(nil), pixels...)
 	Snap(pixels, w, h, lut, 13, -7, 1)
 	// Inspect every output against a separate brute-force cell oracle and an
-	// independently expanded Bayer recursion. The digest alone is not proof.
+	// independently written 4x4 Bayer matrix and integer threshold rule. The digest alone is not proof.
 	cells := make(map[int][4]byte)
 	counts := make(map[uint32]int)
 	b4 := [16]int{0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5}
-	b2 := [4]int{0, 2, 3, 1}
+	thresholds := golden4Thresholds(1)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			i := (y*w + x) * 4
@@ -351,10 +348,9 @@ func TestSnapGolden(t *testing.T) {
 				e = oracleCell(goldenColors, DefaultOptions(), r, g, b)
 				cells[k] = e
 			}
-			wx, wy := (x+13)&7, (y-7)&7
-			thr := (float64(4*b4[(wy&3)*4+(wx&3)]+b2[(wy>>2)*2+(wx>>2)]) + 0.5) / 64
+			wx, wy := (x+13)&3, (y-7)&3
 			idx := e[0]
-			if float64(e[2])/510 > thr {
+			if int(e[2]) > thresholds[b4[wy*4+wx]] {
 				idx = e[1]
 			}
 			want := goldenColors[idx]
@@ -447,4 +443,50 @@ func BenchmarkSnap320x180(b *testing.B) {
 		copy(pixels, input)
 		Snap(pixels, 320, 180, lut, 13, -7, 1)
 	}
+}
+
+// golden4Thresholds is an independent copy of the integer rule, written from
+// the contract text rather than from SnapThresholds.
+func golden4Thresholds(w float64) [16]int {
+	var t [16]int
+	for k := range t {
+		t[k] = 255
+		if w > 0 {
+			v := int(math.Floor(255 - 510*w*(0.5-(float64(k)+0.5)/16)))
+			t[k] = min(255, max(-1, v))
+		}
+	}
+	return t
+}
+
+func TestSnapThresholdsMatchFloatRule(t *testing.T) {
+	ties := 0
+	for _, w := range []float64{0, 0.03, 0.25, 0.5, 1, 1.5, 4, -1, math.NaN()} {
+		tbl := SnapThresholds(w)
+		for k := 0; k < 16; k++ {
+			if tbl[k] < -1 || tbl[k] > 255 {
+				t.Fatalf("w=%g k=%d: T=%d out of range", w, k, tbl[k])
+			}
+			thr := (float64(k) + 0.5) / 16
+			x := 255 - 510*w*(0.5-thr)
+			for b := 0; b <= 255; b++ {
+				p := 0.0
+				if w > 0 {
+					p = math.Max(0, 0.5-(0.5-float64(b)/510)/w)
+				}
+				want, got := p > thr, b > int(tbl[k])
+				if want == got {
+					continue
+				}
+				// A disagreement is allowed only at an exact float tie:
+				// b/510 sits on the boundary, so rounding picks the side.
+				if w > 0 && math.Abs(x-float64(b)) < 1e-9 {
+					ties++
+					continue
+				}
+				t.Fatalf("w=%g k=%d b=%d: float rule %v, integer rule %v", w, k, b, want, got)
+			}
+		}
+	}
+	t.Logf("float-tie disagreements: %d", ties)
 }

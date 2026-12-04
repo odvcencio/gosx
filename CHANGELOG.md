@@ -5,7 +5,7 @@
 ### Added
 
 - Pixel-art palette snapping in `render/palette`: sRGB/linear/Oklab conversion,
-  reusable palette LUTs, allocation-free RGBA snapping with world-anchored 8x8
+  reusable palette LUTs, allocation-free RGBA snapping with world-anchored 4x4
   ordered dither, and bake-time dither helpers. `engine.ScaleOf` scales default
   lengths and counts to the logical frame. Pixel-perfect surfaces letterbox at
   whole scales and smoothly downscale when the mount is smaller than the buffer.
