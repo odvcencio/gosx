@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -76,4 +77,20 @@ func TestRootBuildLayoutAndRepresentations(t *testing.T) {
 	}
 	wg.Wait()
 	t.Logf("built runtime: %d outputs; manifest, gzip/Brotli and concurrent reuse verified", len(files))
+}
+
+// A test that points the runtime cache at its own temporary folder must not
+// move the shared root there: the folder is deleted when that test ends,
+// while later tests in the process still read the root.
+func TestRootIgnoresCacheOverridesMadeByATest(t *testing.T) {
+	override := t.TempDir()
+	t.Setenv("GOSX_RUNTIME_CACHE", override)
+	t.Setenv("XDG_CACHE_HOME", override)
+	root := runtimetest.Root(t)
+	if strings.HasPrefix(root, override) {
+		t.Fatalf("runtime root %s is inside the test's temporary cache %s", root, override)
+	}
+	if _, err := os.Stat(filepath.Join(root, "build.json")); err != nil {
+		t.Fatal(err)
+	}
 }
