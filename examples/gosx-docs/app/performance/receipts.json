@@ -1,87 +1,151 @@
 {
   "schemaVersion": 1,
-  "measuredAt": "2026-12-03T12:47:14-08:00",
-  "commit": "c528ab5b2c036e8a35a66e8e87082e239a31a159",
-  "tree": "202bfcb10b5d6d364019ac354ee8dc57c0fcaee6",
+  "measuredAt": "2026-12-03T21:59:23-08:00",
+  "commit": "fd602ba32566fb945baf7ba9a3c9d6a0df998f59",
+  "tree": "bac3473b621d5bd7c290111118996fde0fbeba48",
   "featuredPath": "/demos/water",
   "machine": {
-    "name": "WSL2 VM · 20 vCPU",
-    "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
-    "cpu": "Intel(R) Core(TM) Ultra 9 285",
-    "memoryGiB": 13.65,
-    "loadAverage": "start: 2.88 3.96 3.38; end: 22.83 13.81 7.58"
+    "name": "Darwin · 14 CPU",
+    "os": "Darwin 27.2.0",
+    "cpu": "Apple M4 Pro",
+    "memoryGiB": 48,
+    "loadAverage": "start: 3.603515625 2.91162109375 2.67236328125; end: 3.9619140625 3.14013671875 2.86865234375"
   },
   "lighthouse": {
-    "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 · Lighthouse 13.5.0",
-    "method": "Lighthouse mobile emulation against the local production-shaped build; shared Chrome process with cache and origin storage cleared before each run; median of three cold runs.",
-    "loadAverageStart": "2.88 3.96 3.38",
-    "loadAverageEnd": "17.13 7.37 4.62",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 · Lighthouse 13.6.0",
+    "method": "Lighthouse mobile emulation against local production-shaped docs and scaffold builds; shared Chrome process with cache and origin storage cleared before each run; median of three cold runs.",
+    "loadAverageStart": "3.603515625 2.91162109375 2.67236328125",
+    "loadAverageEnd": "2.99169921875 3.01953125 2.79638671875",
     "runCount": 3,
     "pages": [
       {
         "path": "/",
         "runs": [
           {
-            "performance": 81,
+            "performance": 76,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 758.3958,
+            "tbtMs": 1185.8021,
+            "fcpMs": 758.3958,
+            "speedIndexMs": 2483.7744,
+            "lcpElement": {
+              "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
+              "snippet": "<p class=\"hero__tagline\">"
+            }
           },
           {
-            "performance": 84,
+            "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 750.5176,
+            "tbtMs": 0,
+            "fcpMs": 750.5176,
+            "speedIndexMs": 1764.5639,
+            "lcpElement": {
+              "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
+              "snippet": "<p class=\"hero__tagline\">"
+            }
           },
           {
-            "performance": 84,
+            "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 750.6621,
+            "tbtMs": 0,
+            "fcpMs": 750.6621,
+            "speedIndexMs": 1767.8897,
+            "lcpElement": {
+              "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
+              "snippet": "<p class=\"hero__tagline\">"
+            }
           }
         ],
         "median": {
-          "performance": 84,
+          "performance": 100,
           "accessibility": 100,
-          "bestPractices": 96,
+          "bestPractices": 100,
           "seo": 100,
-          "cls": 0
+          "cls": 0,
+          "lcpMs": 750.6621,
+          "tbtMs": 0,
+          "fcpMs": 750.6621,
+          "speedIndexMs": 1767.8897,
+          "lcpElement": {
+            "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
+            "snippet": "<p class=\"hero__tagline\">"
+          }
         }
       },
       {
         "path": "/docs",
         "runs": [
           {
-            "performance": 99,
+            "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 750.3692,
+            "tbtMs": 42,
+            "fcpMs": 750.3692,
+            "speedIndexMs": 750.3692,
+            "lcpElement": {
+              "selector": "div.docs-index > section#search > div.docs-search__heading > p",
+              "snippet": "<p>"
+            }
           },
           {
-            "performance": 99,
+            "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 750.3678,
+            "tbtMs": 1.5,
+            "fcpMs": 750.3678,
+            "speedIndexMs": 750.3678,
+            "lcpElement": {
+              "selector": "div.docs-index > section#search > div.docs-search__heading > p",
+              "snippet": "<p>"
+            }
           },
           {
-            "performance": 99,
+            "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 751.3496,
+            "tbtMs": 0,
+            "fcpMs": 751.3496,
+            "speedIndexMs": 751.3496,
+            "lcpElement": {
+              "selector": "div.docs-index > section#search > div.docs-search__heading > p",
+              "snippet": "<p>"
+            }
           }
         ],
         "median": {
-          "performance": 99,
+          "performance": 100,
           "accessibility": 100,
-          "bestPractices": 96,
+          "bestPractices": 100,
           "seo": 100,
-          "cls": 0
+          "cls": 0,
+          "lcpMs": 750.3692,
+          "tbtMs": 1.5,
+          "fcpMs": 750.3692,
+          "speedIndexMs": 750.3692,
+          "lcpElement": {
+            "selector": "div.docs-index > section#search > div.docs-search__heading > p",
+            "snippet": "<p>"
+          }
         }
       },
       {
@@ -90,97 +154,258 @@
           {
             "performance": 98,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0.021
+            "cls": 0.021,
+            "lcpMs": 2401.289,
+            "tbtMs": 0,
+            "fcpMs": 750.3223,
+            "speedIndexMs": 750.3223,
+            "lcpElement": {
+              "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
+              "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+            }
+          },
+          {
+            "performance": 97,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0.021,
+            "lcpMs": 2551.1348,
+            "tbtMs": 0,
+            "fcpMs": 751.3782,
+            "speedIndexMs": 751.3782,
+            "lcpElement": {
+              "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
+              "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+            }
+          },
+          {
+            "performance": 97,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0.021,
+            "lcpMs": 2551.0605,
+            "tbtMs": 0,
+            "fcpMs": 750.3535,
+            "speedIndexMs": 750.3535,
+            "lcpElement": {
+              "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
+              "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+            }
+          }
+        ],
+        "median": {
+          "performance": 97,
+          "accessibility": 100,
+          "bestPractices": 100,
+          "seo": 100,
+          "cls": 0.021,
+          "lcpMs": 2551.0605,
+          "tbtMs": 0,
+          "fcpMs": 750.3535,
+          "speedIndexMs": 750.3535,
+          "lcpElement": {
+            "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
+            "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+          }
+        }
+      },
+      {
+        "path": "/docs/scene3d",
+        "runs": [
+          {
+            "performance": 99,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 1115.8365,
+            "tbtMs": 96.7909,
+            "fcpMs": 1115.8365,
+            "speedIndexMs": 1507.8732,
+            "lcpElement": {
+              "selector": "article#docs-content > div > section#scene-graph > p",
+              "snippet": "<p>"
+            }
           },
           {
             "performance": 99,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0.021
+            "cls": 0,
+            "lcpMs": 900.5076,
+            "tbtMs": 131,
+            "fcpMs": 900.5076,
+            "speedIndexMs": 1549.0777,
+            "lcpElement": {
+              "selector": "article#docs-content > div > section#scene-graph > p",
+              "snippet": "<p>"
+            }
           },
           {
-            "performance": 98,
+            "performance": 99,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0.021
+            "cls": 0,
+            "lcpMs": 900.4322,
+            "tbtMs": 120,
+            "fcpMs": 900.4322,
+            "speedIndexMs": 1542.5471,
+            "lcpElement": {
+              "selector": "article#docs-content > div > section#scene-graph > p",
+              "snippet": "<p>"
+            }
           }
         ],
         "median": {
-          "performance": 98,
+          "performance": 99,
           "accessibility": 100,
-          "bestPractices": 96,
+          "bestPractices": 100,
           "seo": 100,
-          "cls": 0.021
+          "cls": 0,
+          "lcpMs": 900.5076,
+          "tbtMs": 120,
+          "fcpMs": 900.5076,
+          "speedIndexMs": 1542.5471,
+          "lcpElement": {
+            "selector": "article#docs-content > div > section#scene-graph > p",
+            "snippet": "<p>"
+          }
         }
       },
       {
         "path": "/demos/",
         "runs": [
           {
-            "performance": 98,
+            "performance": 99,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 2186.0307,
+            "tbtMs": 9.5,
+            "fcpMs": 750.3436,
+            "speedIndexMs": 1331.7544,
+            "lcpElement": {
+              "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
+              "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+            }
           },
           {
-            "performance": 98,
+            "performance": 99,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 2178.4232,
+            "tbtMs": 5.5,
+            "fcpMs": 750.3078,
+            "speedIndexMs": 859.4967,
+            "lcpElement": {
+              "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
+              "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+            }
           },
           {
-            "performance": 98,
+            "performance": 99,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 2071.2942,
+            "tbtMs": 0,
+            "fcpMs": 794.3235,
+            "speedIndexMs": 794.3235,
+            "lcpElement": {
+              "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
+              "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+            }
           }
         ],
         "median": {
-          "performance": 98,
+          "performance": 99,
           "accessibility": 100,
-          "bestPractices": 96,
+          "bestPractices": 100,
           "seo": 100,
-          "cls": 0
+          "cls": 0,
+          "lcpMs": 2178.4232,
+          "tbtMs": 5.5,
+          "fcpMs": 750.3436,
+          "speedIndexMs": 859.4967,
+          "lcpElement": {
+            "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
+            "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+          }
         }
       },
       {
         "path": "/demos/water",
         "runs": [
           {
-            "performance": 82,
-            "accessibility": 100,
-            "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
-          },
-          {
-            "performance": 81,
-            "accessibility": 100,
-            "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
-          },
-          {
             "performance": 83,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0
+            "cls": 0,
+            "lcpMs": 4382.7235,
+            "tbtMs": 142.5,
+            "fcpMs": 900.383,
+            "speedIndexMs": 2979.8227,
+            "lcpElement": {
+              "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
+              "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
+            }
+          },
+          {
+            "performance": 87,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 4085.0596,
+            "tbtMs": 0,
+            "fcpMs": 900.4577,
+            "speedIndexMs": 2262.7898,
+            "lcpElement": {
+              "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
+              "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
+            }
+          },
+          {
+            "performance": 87,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 4079.5986,
+            "tbtMs": 0,
+            "fcpMs": 900.3552,
+            "speedIndexMs": 2177.0534,
+            "lcpElement": {
+              "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
+              "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
+            }
           }
         ],
         "median": {
-          "performance": 82,
+          "performance": 87,
           "accessibility": 100,
-          "bestPractices": 96,
+          "bestPractices": 100,
           "seo": 100,
-          "cls": 0
+          "cls": 0,
+          "lcpMs": 4085.0596,
+          "tbtMs": 0,
+          "fcpMs": 900.383,
+          "speedIndexMs": 2262.7898,
+          "lcpElement": {
+            "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
+            "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
+          }
         }
       },
       {
@@ -189,72 +414,202 @@
           {
             "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0.0022
+            "cls": 0.0022,
+            "lcpMs": 751.3546,
+            "tbtMs": 46.5,
+            "fcpMs": 751.3546,
+            "speedIndexMs": 751.3546,
+            "lcpElement": {
+              "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
+              "snippet": "<p>"
+            }
           },
           {
             "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0.0022
+            "cls": 0.0022,
+            "lcpMs": 751.2773,
+            "tbtMs": 0,
+            "fcpMs": 751.2773,
+            "speedIndexMs": 751.2773,
+            "lcpElement": {
+              "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
+              "snippet": "<p>"
+            }
           },
           {
             "performance": 100,
             "accessibility": 100,
-            "bestPractices": 96,
+            "bestPractices": 100,
             "seo": 100,
-            "cls": 0.0022
+            "cls": 0.0022,
+            "lcpMs": 751.317,
+            "tbtMs": 0,
+            "fcpMs": 751.317,
+            "speedIndexMs": 751.317,
+            "lcpElement": {
+              "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
+              "snippet": "<p>"
+            }
           }
         ],
         "median": {
           "performance": 100,
           "accessibility": 100,
-          "bestPractices": 96,
+          "bestPractices": 100,
           "seo": 100,
-          "cls": 0.0022
+          "cls": 0.0022,
+          "lcpMs": 751.317,
+          "tbtMs": 0,
+          "fcpMs": 751.317,
+          "speedIndexMs": 751.317,
+          "lcpElement": {
+            "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
+            "snippet": "<p>"
+          }
         }
       },
       {
         "path": "/performance/",
         "runs": [
           {
-            "performance": 99,
+            "performance": 100,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 771.3015,
+            "tbtMs": 0,
+            "fcpMs": 771.3015,
+            "speedIndexMs": 771.3015,
+            "lcpElement": {
+              "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
+              "snippet": "<p>"
+            }
+          },
+          {
+            "performance": 100,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 771.3276,
+            "tbtMs": 0,
+            "fcpMs": 771.3276,
+            "speedIndexMs": 771.3276,
+            "lcpElement": {
+              "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
+              "snippet": "<p>"
+            }
+          },
+          {
+            "performance": 100,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 770.2745,
+            "tbtMs": 0,
+            "fcpMs": 770.2745,
+            "speedIndexMs": 770.2745,
+            "lcpElement": {
+              "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
+              "snippet": "<p>"
+            }
+          }
+        ],
+        "median": {
+          "performance": 100,
+          "accessibility": 100,
+          "bestPractices": 100,
+          "seo": 100,
+          "cls": 0,
+          "lcpMs": 771.3015,
+          "tbtMs": 0,
+          "fcpMs": 771.3015,
+          "speedIndexMs": 771.3015,
+          "lcpElement": {
+            "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
+            "snippet": "<p>"
+          }
+        }
+      },
+      {
+        "path": "/counter/",
+        "app": "scaffold",
+        "runs": [
+          {
+            "performance": 100,
             "accessibility": 100,
             "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
+            "seo": 90,
+            "cls": 0,
+            "lcpMs": 750.6229,
+            "tbtMs": 0,
+            "fcpMs": 750.6229,
+            "speedIndexMs": 873.7051,
+            "lcpElement": {
+              "selector": "body > div.site-shell > main.shell > h1",
+              "snippet": "<h1>"
+            }
           },
           {
             "performance": 100,
             "accessibility": 100,
             "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
+            "seo": 90,
+            "cls": 0,
+            "lcpMs": 750.7682,
+            "tbtMs": 0,
+            "fcpMs": 750.7682,
+            "speedIndexMs": 750.7682,
+            "lcpElement": {
+              "selector": "body > div.site-shell > main.shell > h1",
+              "snippet": "<h1>"
+            }
           },
           {
-            "performance": 99,
+            "performance": 100,
             "accessibility": 100,
             "bestPractices": 96,
-            "seo": 100,
-            "cls": 0
+            "seo": 90,
+            "cls": 0,
+            "lcpMs": 750.886,
+            "tbtMs": 0,
+            "fcpMs": 750.886,
+            "speedIndexMs": 750.886,
+            "lcpElement": {
+              "selector": "body > div.site-shell > main.shell > h1",
+              "snippet": "<h1>"
+            }
           }
         ],
         "median": {
-          "performance": 99,
+          "performance": 100,
           "accessibility": 100,
           "bestPractices": 96,
-          "seo": 100,
-          "cls": 0
+          "seo": 90,
+          "cls": 0,
+          "lcpMs": 750.7682,
+          "tbtMs": 0,
+          "fcpMs": 750.7682,
+          "speedIndexMs": 750.886,
+          "lcpElement": {
+            "selector": "body > div.site-shell > main.shell > h1",
+            "snippet": "<h1>"
+          }
         }
       }
     ]
   },
   "gpu": {
-    "label": "RTX 5070 Ti desktop, not a mid-range laptop",
-    "browser": "Chrome/159.0.8154.34 · NVIDIA GeForce RTX 5070 Ti, driver 32.0.16.1714, headless",
-    "method": "Windows Chrome with ANGLE D3D11 at 1440x900; separate WebGPU and forced WebGL2 runs; each scene received 240 alternating 2 px wheel-zoom inputs while 240 animation frames were sampled.",
+    "label": "Apple M4 Pro",
+    "browser": "Chrome/158.0.8127.108",
+    "method": "macOS Chrome at 1440x900; separate WebGPU and forced WebGL2 runs; each scene received 240 alternating 2 px wheel-zoom inputs while 240 animation frames were sampled.",
     "scenes": [
       {
         "path": "/demos/beacon",
@@ -262,17 +617,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 465,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.6,
-            "rafCpuP95Ms": 5.9
+            "firstDrawMs": 264,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.7,
+            "rafCpuP95Ms": 4.3
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 2704,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.3,
-            "rafCpuP95Ms": 6.3
+            "firstDrawMs": 2114,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.7,
+            "rafCpuP95Ms": 3.9
           }
         ]
       },
@@ -282,17 +637,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 476,
-            "cadenceP50Ms": 21,
-            "cadenceP95Ms": 22.3,
-            "rafCpuP95Ms": 1.9
+            "firstDrawMs": 306,
+            "cadenceP50Ms": 33.3,
+            "cadenceP95Ms": 33.4,
+            "rafCpuP95Ms": 4.2
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1875,
-            "cadenceP50Ms": 21.1,
-            "cadenceP95Ms": 22.1,
-            "rafCpuP95Ms": 2.1
+            "firstDrawMs": 1637,
+            "cadenceP50Ms": 33.3,
+            "cadenceP95Ms": 33.4,
+            "rafCpuP95Ms": 4.4
           }
         ]
       },
@@ -302,17 +657,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 328,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.3,
-            "rafCpuP95Ms": 1.3
+            "firstDrawMs": 105,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.7,
+            "rafCpuP95Ms": 2.9
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 658,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.5,
-            "rafCpuP95Ms": 4.4
+            "firstDrawMs": 540,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.7,
+            "rafCpuP95Ms": 5
           }
         ]
       },
@@ -322,17 +677,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 401,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.6,
-            "rafCpuP95Ms": 1.8
+            "firstDrawMs": 187,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 3
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1226,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.6,
-            "rafCpuP95Ms": 2
+            "firstDrawMs": 405,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 3.4
           }
         ]
       },
@@ -342,17 +697,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 337,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.3,
-            "rafCpuP95Ms": 1.9
+            "firstDrawMs": 269,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 2.8
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 957,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.3,
-            "rafCpuP95Ms": 1.7
+            "firstDrawMs": 285,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 3
           }
         ]
       },
@@ -362,17 +717,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 310,
-            "cadenceP50Ms": 10.7,
-            "cadenceP95Ms": 11.6,
-            "rafCpuP95Ms": 1.5
+            "firstDrawMs": 186,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.7,
+            "rafCpuP95Ms": 2.8
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1278,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.5,
-            "rafCpuP95Ms": 1.6
+            "firstDrawMs": 251,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.7,
+            "rafCpuP95Ms": 3.1
           }
         ]
       },
@@ -382,17 +737,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 3629,
-            "cadenceP50Ms": 21.1,
-            "cadenceP95Ms": 22.3,
-            "rafCpuP95Ms": 1.6
+            "firstDrawMs": 446,
+            "cadenceP50Ms": 33.3,
+            "cadenceP95Ms": 33.4,
+            "rafCpuP95Ms": 3.7
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1906,
-            "cadenceP50Ms": 21.2,
-            "cadenceP95Ms": 22.4,
-            "rafCpuP95Ms": 1.8
+            "firstDrawMs": 2315,
+            "cadenceP50Ms": 33.3,
+            "cadenceP95Ms": 33.4,
+            "rafCpuP95Ms": 4
           }
         ]
       },
@@ -402,17 +757,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 723,
-            "cadenceP50Ms": 10.7,
-            "cadenceP95Ms": 11.5,
-            "rafCpuP95Ms": 1.1
+            "firstDrawMs": 379,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 3
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 713,
-            "cadenceP50Ms": 10.6,
-            "cadenceP95Ms": 11.3,
-            "rafCpuP95Ms": 2.4
+            "firstDrawMs": 1281,
+            "cadenceP50Ms": 16.7,
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 4
           }
         ]
       }
@@ -861,11 +1216,11 @@
       "brotliBytes": 25707
     },
     {
-      "name": "bootstrap-feature-scene3d-webgpu.471b1b5663646325.js",
+      "name": "bootstrap-feature-scene3d-webgpu.dc869bc0498e5fe6.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-webgpu.471b1b5663646325.js",
-      "rawBytes": 464541,
-      "brotliBytes": 118518
+      "path": "assets/runtime/bootstrap-feature-scene3d-webgpu.dc869bc0498e5fe6.js",
+      "rawBytes": 469494,
+      "brotliBytes": 119785
     },
     {
       "name": "bootstrap-feature-scene3d-world-stream.442393f54a9e9aed.js",
@@ -882,11 +1237,11 @@
       "brotliBytes": 3214
     },
     {
-      "name": "bootstrap-feature-scene3d.8f0cf17c5495d95c.js",
+      "name": "bootstrap-feature-scene3d.5b804284d8bb4096.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d.8f0cf17c5495d95c.js",
-      "rawBytes": 640446,
-      "brotliBytes": 158852
+      "path": "assets/runtime/bootstrap-feature-scene3d.5b804284d8bb4096.js",
+      "rawBytes": 639478,
+      "brotliBytes": 158851
     },
     {
       "name": "bootstrap-feature-textlayout.48fa31ca6b5a2618.js",
@@ -910,66 +1265,66 @@
       "brotliBytes": 4738
     },
     {
-      "name": "bootstrap-lite.8d28f9a1f360d2aa.js",
+      "name": "bootstrap-lite.1cd5b563d4977816.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-lite.8d28f9a1f360d2aa.js",
-      "rawBytes": 162662,
-      "brotliBytes": 41969
+      "path": "assets/runtime/bootstrap-lite.1cd5b563d4977816.js",
+      "rawBytes": 162392,
+      "brotliBytes": 41851
     },
     {
-      "name": "bootstrap-runtime.33a2738321c4591b.js",
+      "name": "bootstrap-runtime.0d4e97adeb048508.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-runtime.33a2738321c4591b.js",
-      "rawBytes": 204699,
-      "brotliBytes": 52250
+      "path": "assets/runtime/bootstrap-runtime.0d4e97adeb048508.js",
+      "rawBytes": 204112,
+      "brotliBytes": 52107
     },
     {
-      "name": "bootstrap.7f8b14dcf6d3a5da.js",
+      "name": "bootstrap.11ff98f7881965d4.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap.7f8b14dcf6d3a5da.js",
-      "rawBytes": 2389285,
-      "brotliBytes": 567598
+      "path": "assets/runtime/bootstrap.11ff98f7881965d4.js",
+      "rawBytes": 2392631,
+      "brotliBytes": 568492
     },
     {
-      "name": "gosx-runtime-collab.ebf2ecda5f3fe3fd.wasm",
+      "name": "gosx-runtime-collab.73068e3f0be5c2f8.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-collab.ebf2ecda5f3fe3fd.wasm",
-      "rawBytes": 986098,
-      "brotliBytes": 321536
+      "path": "assets/runtime/gosx-runtime-collab.73068e3f0be5c2f8.wasm",
+      "rawBytes": 5958775,
+      "brotliBytes": 1191534
     },
     {
-      "name": "gosx-runtime-core.aedd87f5421265de.wasm",
+      "name": "gosx-runtime-core.cb4611335e09c55f.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-core.aedd87f5421265de.wasm",
-      "rawBytes": 697363,
-      "brotliBytes": 230567
+      "path": "assets/runtime/gosx-runtime-core.cb4611335e09c55f.wasm",
+      "rawBytes": 5043096,
+      "brotliBytes": 1017600
     },
     {
-      "name": "gosx-runtime-engine.cb2d0c4737af4a0d.wasm",
+      "name": "gosx-runtime-engine.303787f5601b392e.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-engine.cb2d0c4737af4a0d.wasm",
-      "rawBytes": 1602630,
-      "brotliBytes": 495566
+      "path": "assets/runtime/gosx-runtime-engine.303787f5601b392e.wasm",
+      "rawBytes": 8154000,
+      "brotliBytes": 1577509
     },
     {
-      "name": "gosx-runtime-islands.5c45193fac0f7d28.wasm",
+      "name": "gosx-runtime-islands.8235ba82856c2e61.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-islands.5c45193fac0f7d28.wasm",
-      "rawBytes": 697359,
-      "brotliBytes": 230650
+      "path": "assets/runtime/gosx-runtime-islands.8235ba82856c2e61.wasm",
+      "rawBytes": 5042762,
+      "brotliBytes": 1018297
     },
     {
-      "name": "gosx-runtime.370ab396a8f130c2.wasm",
+      "name": "gosx-runtime.bdc9ce8ddf859698.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime.370ab396a8f130c2.wasm",
-      "rawBytes": 2138963,
-      "brotliBytes": 638592
+      "path": "assets/runtime/gosx-runtime.bdc9ce8ddf859698.wasm",
+      "rawBytes": 9516503,
+      "brotliBytes": 1786605
     }
   ],
   "quickstart": {
     "command": "go install m31labs.dev/gosx/cmd/gosx@latest",
     "method": "Cold run used fresh isolated GOMODCACHE and GOCACHE directories. Warm run reused both caches. Times include compilation and module download.",
-    "coldSeconds": 65.78,
-    "warmSeconds": 1.2
+    "coldSeconds": 27.21616204100428,
+    "warmSeconds": 1.0103178329882212
   }
 }

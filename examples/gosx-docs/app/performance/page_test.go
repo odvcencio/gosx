@@ -370,10 +370,16 @@ func TestLighthouseLoadingMetricsDecodeValidateAndRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipts.Lighthouse.Pages = append(receipts.Lighthouse.Pages, page)
 	scenePage := page
 	scenePage.Path, scenePage.App = "/docs/scene3d", ""
-	receipts.Lighthouse.Pages = append(receipts.Lighthouse.Pages, scenePage)
+	// Replace any measured entries for the fixture paths: page paths must be unique.
+	kept := receipts.Lighthouse.Pages[:0]
+	for _, existing := range receipts.Lighthouse.Pages {
+		if existing.Path != page.Path && existing.Path != scenePage.Path {
+			kept = append(kept, existing)
+		}
+	}
+	receipts.Lighthouse.Pages = append(kept, page, scenePage)
 	receipts.GPU.Label = "Apple GPU fixture"
 	if err := receipts.Validate(); err != nil {
 		t.Fatalf("validate new loading metrics: %v", err)
