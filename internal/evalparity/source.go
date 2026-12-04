@@ -50,6 +50,9 @@ func gsxSource(c Case) []byte {
 	var b strings.Builder
 	b.WriteString("package app\n\n")
 	b.WriteString("import gosx \"m31labs.dev/gosx\"\n\n")
+	for _, path := range c.Imports {
+		fmt.Fprintf(&b, "import %q\n", path)
+	}
 	if c.PropsFields != "" {
 		if c.ExtraTypes != "" {
 			b.WriteString(c.ExtraTypes)
@@ -70,6 +73,9 @@ func gsxSource(c Case) []byte {
 		fmt.Fprintf(&b, "func %s(props %s) gosx.Node {\n", componentName(c), propsTypeName(c))
 	} else {
 		fmt.Fprintf(&b, "func %s() gosx.Node {\n", componentName(c))
+	}
+	if c.Setup != "" {
+		b.WriteString(c.Setup + "\n")
 	}
 	fmt.Fprintf(&b, "\treturn <div>{%s}</div>\n", c.Expr)
 	b.WriteString("}\n")

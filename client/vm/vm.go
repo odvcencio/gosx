@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 
+	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/signal"
@@ -356,8 +357,11 @@ func (vm *VM) evalExpr(e *program.Expr) Value {
 		return vm.propValue(e.Value, e.Type)
 	case program.OpSignalGet:
 		return vm.signalValue(e.Value, e.Type)
-	case program.OpSignalSet, program.OpSignalUpdate:
+	case program.OpSignalSet:
 		return vm.updateSignal(e)
+	case program.OpSignalUpdate:
+		vm.recordExprDiagnostic("unsupported_signal_update", "signal Update transforms are not supported by the island VM; use Set with a computed value", e.Op, e.Value)
+		return ZeroValue(program.TypeAny)
 	case program.OpEventGet:
 		return vm.eventValue(e.Value, e.Type)
 
@@ -794,7 +798,7 @@ func buildLiteralTable(exprs []program.Expr) []litSlot {
 	for i := 0; i <= last; i++ {
 		switch exprs[i].Op {
 		case program.OpLitInt:
-			n, err := strconv.ParseInt(exprs[i].Value, 10, 64)
+			n, err := strconv.ParseInt(exprs[i].Value, 0, 64)
 			if err != nil {
 				table[i] = litSlot{kind: litBad}
 				continue
@@ -834,7 +838,7 @@ func (vm *VM) decodedLiteral(id program.ExprID, slot litSlot) Value {
 // the pre-decoded table; this path serves synthetic expressions that carry no
 // ExprID and literals whose text is invalid.
 func (vm *VM) parseIntLiteral(e *program.Expr) Value {
-	n, err := strconv.ParseInt(e.Value, 10, 64)
+	n, err := strconv.ParseInt(e.Value, 0, 64)
 	if err != nil {
 		vm.recordExprDiagnostic("invalid_int_literal", fmt.Sprintf("invalid integer literal %q: %v", e.Value, err), e.Op, e.Value)
 		return ZeroValue(program.TypeInt)
@@ -1055,6 +1059,13 @@ func (vm *VM) indexValue(e *program.Expr) Value {
 				if value, ok := target.dict()[key.String()]; ok {
 					return value
 				}
+			}
+			return ZeroValue(e.Type)
+		}
+		if e.Value == program.IndexTypedSlice {
+			items := target.list()
+			if index, ok := exprsem.Index(key.ExprScalar(), len(items)); ok {
+				return items[index]
 			}
 			return ZeroValue(e.Type)
 		}
