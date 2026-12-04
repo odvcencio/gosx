@@ -20,7 +20,7 @@ func init() {
 	var renderer *engineRenderer
 	var frame engine.RenderBundle
 	var width, height int
-	js.Global().Set("__gosx_native_gpu_prepare", js.FuncOf(func(_ js.Value, args []js.Value) any {
+	js.Global().Set("__gosx_native_gpu_prepare", funcOf(func(_ js.Value, args []js.Value) any {
 		engineID, canvasID := args[0].String(), args[1].String()
 		frameJSON := args[2].String()
 		width, height = args[3].Int(), args[4].Int()
@@ -46,7 +46,7 @@ func init() {
 		}()
 		return promise
 	}))
-	js.Global().Set("__gosx_native_gpu_frame", js.FuncOf(func(js.Value, []js.Value) any {
+	js.Global().Set("__gosx_native_gpu_frame", funcOf(func(js.Value, []js.Value) any {
 		if renderer == nil {
 			return "native GPU fixture is not mounted"
 		}
