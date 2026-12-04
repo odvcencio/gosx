@@ -4,14 +4,15 @@
 
 ### Added
 
-- Procedural SFX placeholders for missing, failed or pending audio assets,
-  enabled by default (`SFXConfig.DisableFallback` opts out). `NewSFX` renders
-  nothing; the first missing sound renders on the calling game goroutine and
-  is cached per recipe, pitch and sample rate in that pool. Use
-  `SFX.PrepareFallback(ids...)` during loading to avoid first-miss latency.
-  Decoded assets take over on the next play. The new `game/audio/synth` package
-  renders deterministic recipes and seamless beds; native and browser hosts
-  can import mono float32 PCM directly.
+- `audio.SFXConfig.Fallback`, an opt-in `audio.FallbackSource` hook that
+  supplies mono float32 PCM for a clip with no asset, a failed load or a
+  decode still pending. The default (nil) keeps today's behavior. The first
+  miss for an id asks the source on the calling game goroutine and caches the
+  uploaded buffer per pool, id and sample rate; `NewSFX` never calls it, and
+  decoded assets take over on the next play. `SFX.PrepareFallback(ids...)`
+  warms ids during loading. `audiohost.PCMHost` lets hosts take PCM buffers
+  directly, which the browser host implements. GoSX ships no sounds; design
+  them in Cicada.
 
 ### Breaking
 

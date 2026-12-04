@@ -4,7 +4,6 @@ package audio
 
 import (
 	"errors"
-	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,28 +11,57 @@ import (
 
 	"m31labs.dev/gosx/game"
 	audiohost "m31labs.dev/gosx/game/audio/host"
-	"m31labs.dev/gosx/game/audio/synth"
 )
 
-// These hook-based tests must remain sequential; concurrent cache requests use
-// an atomic counter and finish before the hook is restored.
-func countFallbackRenders(t *testing.T) *atomic.Int32 {
-	t.Helper()
-	var count atomic.Int32
-	original := renderFallback
-	renderFallback = func(recipe synth.Recipe, pitch float64, rate int) ([]float32, error) {
-		count.Add(1)
-		return original(recipe, pitch, rate)
-	}
-	t.Cleanup(func() { renderFallback = original })
-	return &count
+// constSource is a tiny fake: a constant buffer for ids in has, and a call log.
+type constSource struct {
+	mu    sync.Mutex
+	has   map[string]bool
+	calls map[string]int
+	total int
 }
 
-func TestNewSFXRendersNothing(t *testing.T) {
-	renders := countFallbackRenders(t)
-	sfx, _, _ := newSFX(t, SFXConfig{}, "hit")
-	if renders.Load() != 0 || sfx.fallback != nil || sfx.library != nil {
-		t.Fatal("construction prepared fallback data")
+func newConstSource(ids ...string) *constSource {
+	c := &constSource{has: map[string]bool{}, calls: map[string]int{}}
+	for _, id := range ids {
+		c.has[id] = true
+	}
+	return c
+}
+
+func (c *constSource) Fallback(id string, rate int) ([]float32, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls[id]++
+	c.total++
+	if !c.has[id] {
+		return nil, false
+	}
+	pcm := make([]float32, rate/100)
+	for i := range pcm {
+		pcm[i] = .25
+	}
+	return pcm, true
+}
+
+func (c *constSource) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.total
+}
+
+func newFallbackSFX(src FallbackSource) (*SFX, *audiohost.StubHost, *Mixer, *Player) {
+	host := audiohost.NewStubHost()
+	mixer := NewMixer(host)
+	player := NewPlayer(host, mixer.Graph(), nil)
+	return NewSFX(mixer, player, SFXConfig{Fallback: src}), host, mixer, player
+}
+
+func TestNewSFXDoesNotCallSource(t *testing.T) {
+	src := newConstSource("hit")
+	sfx, _, _ := newSFX(t, SFXConfig{Fallback: src}, "hit")
+	if src.count() != 0 || sfx.fallback != nil || sfx.library != nil {
+		t.Fatal("construction called the source")
 	}
 	for i := 0; i < 3; i++ {
 		v, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "hit"}})
@@ -42,18 +70,31 @@ func TestNewSFXRendersNothing(t *testing.T) {
 		}
 		v.Stop()
 	}
-	if renders.Load() != 0 || sfx.fallback != nil || sfx.library != nil {
+	if src.count() != 0 || sfx.fallback != nil || sfx.library != nil {
 		t.Fatal("decoded assets paid for fallback")
 	}
-	t.Log("NewSFX and decoded asset plays: 0 renders, no fallback cache or library")
+}
+
+func TestSFXNilSourceKeepsDefaultBehavior(t *testing.T) {
+	sfx, _, _ := newSFX(t, SFXConfig{})
+	if err := sfx.PrepareFallback("jump"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}}); err == nil {
+		t.Fatal("missing clip played without a source")
+	}
+	sfx.player.LoadManifest(game.AudioManifest{Clips: []game.AudioClip{{ID: "jump"}}})
+	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}}); !errors.Is(err, ErrNoLoader) {
+		t.Fatalf("lost loader error: %v", err)
+	}
+	if sfx.fallback != nil || sfx.library != nil {
+		t.Fatal("nil source allocated fallback data")
+	}
 }
 
 func TestSFXFallbackLazyCache(t *testing.T) {
-	renders := countFallbackRenders(t)
-	host := audiohost.NewStubHost()
-	mixer := NewMixer(host)
-	player := NewPlayer(host, mixer.Graph(), nil)
-	sfx := NewSFX(mixer, player, SFXConfig{})
+	src := newConstSource("jump", "hop")
+	sfx, host, mixer, player := newFallbackSFX(src)
 	play := func(pool *SFX, id string) Buffer {
 		t.Helper()
 		v, err := pool.Play(SFXRequest{Playback: game.AudioPlayback{Clip: game.AssetID(id)}})
@@ -65,60 +106,72 @@ func TestSFXFallbackLazyCache(t *testing.T) {
 		return buffer
 	}
 	jump := play(sfx, "jump")
-	if renders.Load() != 1 {
-		t.Fatalf("first miss rendered %d sounds, want 1", renders.Load())
+	if src.count() != 1 || play(sfx, "jump") != jump || src.count() != 1 {
+		t.Fatal("first miss or repeat did not cache")
 	}
-	if play(sfx, "jump") != jump || play(sfx, "hop") != jump || renders.Load() != 1 {
-		t.Fatal("repeated plays or matching resolver results missed the cache")
-	}
-	double := play(sfx, "double_jump")
-	if double == jump || play(sfx, "double-jump") != double || renders.Load() != 2 {
-		t.Fatal("cache did not distinguish pitch or reuse normalized alias")
+	if play(sfx, "hop") == jump || src.count() != 2 {
+		t.Fatal("distinct ids shared a buffer")
 	}
 	host.SampleRateV = 44100
-	changedRate := play(sfx, "jump")
-	if changedRate == jump || changedRate.(*audiohost.PCMBuffer).SampleRate != 44100 || renders.Load() != 3 {
+	changed := play(sfx, "jump")
+	if changed == jump || changed.(*audiohost.PCMBuffer).SampleRate != 44100 || src.count() != 3 {
 		t.Fatal("cache did not distinguish sample rate")
 	}
 	host.SampleRateV = 48000
-	if play(sfx, "jump") != jump || renders.Load() != 3 {
-		t.Fatal("returning to a cached sample rate rendered again")
+	if play(sfx, "jump") != jump || src.count() != 3 {
+		t.Fatal("returning to a cached rate called the source again")
 	}
-	other := NewSFX(mixer, player, SFXConfig{})
-	if play(other, "jump") == jump || renders.Load() != 4 {
-		t.Fatal("fallback cache was shared between pools")
+	if play(NewSFX(mixer, player, SFXConfig{Fallback: src}), "jump") == jump || src.count() != 4 {
+		t.Fatal("cache was shared between pools")
 	}
-	t.Log("first miss: 1 render; repeat/alias: cache hit; pitch/rate/pool: distinct buffers")
 }
 
 func TestSFXPrepareFallback(t *testing.T) {
-	renders := countFallbackRenders(t)
-	sfx, _, _ := newSFX(t, SFXConfig{})
-	if err := sfx.PrepareFallback(); err != nil || renders.Load() != 0 || sfx.fallback != nil {
-		t.Fatal("empty warm-up prepared sounds")
+	src := newConstSource("jump", "hop")
+	sfx, _, _, _ := newFallbackSFX(src)
+	if err := sfx.PrepareFallback(); err != nil || src.count() != 0 || sfx.fallback != nil {
+		t.Fatal("empty warm-up called the source")
 	}
-	if err := sfx.PrepareFallback("jump", "hop", "double-jump", "jump"); err != nil {
+	if err := sfx.PrepareFallback("jump", "hop", "jump"); err != nil {
 		t.Fatal(err)
 	}
-	if renders.Load() != 2 || sfx.Stats().Active != 0 {
-		t.Fatalf("warm-up: %d renders, %d active voices", renders.Load(), sfx.Stats().Active)
+	if src.count() != 2 || sfx.Stats().Active != 0 {
+		t.Fatalf("warm-up: %d calls, %d active voices", src.count(), sfx.Stats().Active)
 	}
-	for _, id := range []game.AssetID{"jump", "double_jump", "hop"} {
+	for _, id := range []game.AssetID{"jump", "hop"} {
 		v, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: id}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		v.Stop()
 	}
-	if err := sfx.PrepareFallback("double_jump"); err != nil || renders.Load() != 2 {
-		t.Fatal("play or repeated warm-up rendered a prepared sound")
+	if src.count() != 2 {
+		t.Fatal("play after warm-up called the source")
 	}
-	t.Log("PrepareFallback: 2 distinct sounds rendered before Play; later plays: 0 renders")
+}
+
+func TestSFXFallbackSourceHasNothing(t *testing.T) {
+	src := newConstSource()
+	sfx, _, _, player := newFallbackSFX(src)
+	req := SFXRequest{Playback: game.AudioPlayback{Clip: "nope"}}
+	for i := 0; i < 2; i++ {
+		if _, err := sfx.Play(req); err == nil {
+			t.Fatal("unknown clip without placeholder must error")
+		}
+	}
+	if src.count() != 1 {
+		t.Fatalf("source called %d times, want 1 (negative cache)", src.count())
+	}
+	player.RegisterBuffer(game.AudioClip{ID: "nope"}, "real")
+	v, err := sfx.Play(req)
+	if err != nil || v.source.(*audiohost.StubSource).Buffer != "real" {
+		t.Fatalf("registered asset not used: %v", err)
+	}
 }
 
 func TestSFXFallbackConcurrentMissAndWarmup(t *testing.T) {
-	renders := countFallbackRenders(t)
-	sfx, _, _ := newSFX(t, SFXConfig{})
+	src := newConstSource("jump", "hop")
+	sfx, _, _, _ := newFallbackSFX(src)
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Go(func() {
@@ -127,41 +180,38 @@ func TestSFXFallbackConcurrentMissAndWarmup(t *testing.T) {
 			}
 		})
 		wg.Go(func() {
-			if _, buffer, err := sfx.sfxBuffer("hop"); err != nil || buffer == nil {
+			if _, buffer, err := sfx.sfxBuffer("jump"); err != nil || buffer == nil {
 				t.Errorf("concurrent miss: buffer %v, error %v", buffer, err)
 			}
 		})
 	}
 	wg.Wait()
-	if renders.Load() != 1 || len(sfx.fallback) != 1 {
-		t.Fatalf("concurrent requests rendered %d times, cached %d sounds", renders.Load(), len(sfx.fallback))
+	if src.count() != 1 || len(sfx.fallback) != 1 {
+		t.Fatalf("concurrent requests called the source %d times, cached %d sounds", src.count(), len(sfx.fallback))
 	}
 }
 
-func TestSFXFallbackRenderError(t *testing.T) {
-	original := renderFallback
-	t.Cleanup(func() { renderFallback = original })
-	want := errors.New("render failed")
-	renders := 0
-	renderFallback = func(synth.Recipe, float64, int) ([]float32, error) {
-		renders++
-		return nil, want
+type emptySource struct{ calls int }
+
+func (e *emptySource) Fallback(string, int) ([]float32, bool) {
+	e.calls++
+	return nil, true // ok with no samples: the host rejects the buffer
+}
+
+func TestSFXFallbackUploadErrorCached(t *testing.T) {
+	src := &emptySource{}
+	sfx, _, _, _ := newFallbackSFX(src)
+	if err := sfx.PrepareFallback("jump"); err == nil {
+		t.Fatal("empty PCM was accepted")
 	}
-	sfx, _, _ := newSFX(t, SFXConfig{})
-	if err := sfx.PrepareFallback("jump"); !errors.Is(err, want) {
-		t.Fatalf("warm-up error = %v, want %v", err, want)
-	}
-	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}}); !errors.Is(err, want) || renders != 1 {
-		t.Fatalf("cached error = %v, renders = %d", err, renders)
+	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}}); err == nil || src.calls != 1 {
+		t.Fatalf("cached error = %v, source calls = %d", err, src.calls)
 	}
 }
 
 func TestSFXFallbackMissingThenLibraryAsset(t *testing.T) {
-	renders := countFallbackRenders(t)
-	host := audiohost.NewStubHost()
-	mixer := NewMixer(host)
-	player := NewPlayer(host, mixer.Graph(), nil)
-	sfx := NewSFX(mixer, player, SFXConfig{})
+	fake := newConstSource("door_slam")
+	sfx, _, mixer, player := newFallbackSFX(fake)
 	req := SFXRequest{Playback: game.AudioPlayback{Clip: "door_slam", Bus: UIBus, Volume: .4, Rate: .9}, Priority: 3}
 	v, err := sfx.Play(req)
 	if err != nil {
@@ -169,8 +219,8 @@ func TestSFXFallbackMissingThenLibraryAsset(t *testing.T) {
 	}
 	src := v.source.(*audiohost.StubSource)
 	pcm, ok := src.Buffer.(*audiohost.PCMBuffer)
-	if !ok || pcm.SampleRate != 48000 || len(pcm.Samples) != 6240 {
-		t.Fatalf("missing asset did not play the hit recipe: %T", src.Buffer)
+	if !ok || pcm.SampleRate != 48000 || len(pcm.Samples) != 480 {
+		t.Fatalf("missing asset did not play the placeholder: %T", src.Buffer)
 	}
 	var energy float64
 	for _, sample := range pcm.Samples {
@@ -195,11 +245,10 @@ func TestSFXFallbackMissingThenLibraryAsset(t *testing.T) {
 	if err != nil || string(real.source.(*audiohost.StubSource).Buffer.([]byte)) != "real asset" {
 		t.Fatalf("subsequent play did not use the library asset: %v", err)
 	}
-	if renders.Load() != 1 {
-		t.Fatalf("asset replacement rendered %d sounds, want 1", renders.Load())
+	if fake.count() != 1 {
+		t.Fatalf("asset replacement called the source %d times, want 1", fake.count())
 	}
 	sfx.StopAll()
-	t.Log("missing id: non-silent placeholder on ui bus; Library completion: next play uses real asset")
 }
 
 type delayedLoader struct {
@@ -250,7 +299,7 @@ func TestSFXFallbackPendingAndFailedAssets(t *testing.T) {
 			if err := player.LoadManifest(game.AudioManifest{Clips: []game.AudioClip{{ID: "coin_get", URI: "memory:coin", Volume: .6}}}); err != nil {
 				t.Fatal(err)
 			}
-			sfx := NewSFX(mixer, player, SFXConfig{})
+			sfx := NewSFX(mixer, player, SFXConfig{Fallback: newConstSource("coin_get")})
 			req := SFXRequest{Playback: game.AudioPlayback{Clip: "coin_get"}}
 			for i := 0; i < 3; i++ {
 				v, err := sfx.Play(req)
@@ -278,37 +327,18 @@ func TestSFXFallbackPendingAndFailedAssets(t *testing.T) {
 	t.Log("pending/fetch failure/decode failure: placeholders; loads deduplicated")
 }
 
-func TestSFXDisableFallbackRendersNothing(t *testing.T) {
-	renders := countFallbackRenders(t)
-	sfx, _, _ := newSFX(t, SFXConfig{DisableFallback: true})
-	if err := sfx.PrepareFallback("jump", "explosion"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}}); err == nil {
-		t.Fatal("disabled fallback played a missing asset")
-	}
-	sfx.player.LoadManifest(game.AudioManifest{Clips: []game.AudioClip{{ID: "jump"}}})
-	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}}); !errors.Is(err, ErrNoLoader) {
-		t.Fatalf("disabled fallback lost loader error: %v", err)
-	}
-	if renders.Load() != 0 || sfx.fallback != nil || sfx.library != nil {
-		t.Fatal("disabled fallback rendered or allocated fallback data")
-	}
-	t.Log("DisableFallback construction, warm-up, missing and failed plays: 0 renders; original errors")
-}
-
 func TestSFXFallbackLimitsAndSampleRate(t *testing.T) {
 	host := audiohost.NewStubHost()
 	host.SampleRateV = 44100
 	mixer := NewMixer(host)
 	player := NewPlayer(host, mixer.Graph(), nil)
-	sfx := NewSFX(mixer, player, SFXConfig{MaxVoices: 1, MaxPerClip: 1})
+	sfx := NewSFX(mixer, player, SFXConfig{MaxVoices: 1, MaxPerClip: 1, Fallback: newConstSource("jump", "pickup")})
 	v, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}, Priority: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
 	pcm := v.source.(*audiohost.StubSource).Buffer.(*audiohost.PCMBuffer)
-	if pcm.SampleRate != 44100 || len(pcm.Samples) != int(math.Round(.12*44100)) {
+	if pcm.SampleRate != 44100 || len(pcm.Samples) != 441 {
 		t.Fatal("placeholder ignored host sample rate")
 	}
 	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "jump"}, Priority: 4}); !errors.Is(err, ErrVoiceDropped) {
@@ -324,7 +354,7 @@ func TestFallbackSelectionZeroAllocations(t *testing.T) {
 	host := audiohost.NewStubHost()
 	mixer := NewMixer(host)
 	player := NewPlayer(host, mixer.Graph(), nil)
-	sfx := NewSFX(mixer, player, SFXConfig{})
+	sfx := NewSFX(mixer, player, SFXConfig{Fallback: newConstSource("door_slam", "zqx_alpha", "double-jump")})
 	for _, id := range []game.AssetID{"door_slam", "zqx_alpha", "double-jump"} {
 		allocs := testing.AllocsPerRun(100, func() {
 			_, buffer, err := sfx.sfxBuffer(id)
@@ -347,7 +377,7 @@ func TestSFXCachedPlayAllocations(t *testing.T) {
 		if asset {
 			player.RegisterBuffer(game.AudioClip{ID: "door_slam"}, "real asset")
 		}
-		sfx := NewSFX(mixer, player, SFXConfig{})
+		sfx := NewSFX(mixer, player, SFXConfig{Fallback: newConstSource("door_slam")})
 		req := SFXRequest{Playback: game.AudioPlayback{Clip: "door_slam"}}
 		allocs := testing.AllocsPerRun(100, func() {
 			v, err := sfx.Play(req)
@@ -366,7 +396,7 @@ func TestSFXCachedPlayAllocations(t *testing.T) {
 func BenchmarkFallbackSelection(b *testing.B) {
 	host := audiohost.NewStubHost()
 	mixer := NewMixer(host)
-	sfx := NewSFX(mixer, NewPlayer(host, mixer.Graph(), nil), SFXConfig{})
+	sfx := NewSFX(mixer, NewPlayer(host, mixer.Graph(), nil), SFXConfig{Fallback: newConstSource("door_slam")})
 	if err := sfx.PrepareFallback("door_slam"); err != nil {
 		b.Fatal(err)
 	}
@@ -393,7 +423,7 @@ func benchmarkSFXPlay(b *testing.B, asset bool) {
 	if asset {
 		player.RegisterBuffer(game.AudioClip{ID: "door_slam"}, "real asset")
 	}
-	sfx := NewSFX(mixer, player, SFXConfig{})
+	sfx := NewSFX(mixer, player, SFXConfig{Fallback: newConstSource("door_slam")})
 	req := SFXRequest{Playback: game.AudioPlayback{Clip: "door_slam"}}
 	v, _ := sfx.Play(req)
 	v.Stop()

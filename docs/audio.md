@@ -125,27 +125,14 @@ Limits:
 created, and the drop and steal counts. `voice.Stop()`, `voice.SetVolume(v)` and
 `sfx.StopAll()` end or adjust voices.
 
-### Fallback sounds
+### Placeholder sounds
 
-`SFX` plays a procedural placeholder when an ID has no asset, a load failed, or
-decoding is still pending. Manifest assets load in the background; the next play
-uses the real buffer once it is ready. Existing one-shots finish normally.
-Placeholders use the same priorities, voice limits, volume, rate, buses and
-spatial controls as assets. Set `SFXConfig{DisableFallback: true}` to restore
-errors and synchronous loading instead.
-
-Name IDs by their sound: `jump`, `footstep_metal`, `door_slam`, `coin_get`,
-`ui_tick`. Resolution uses exact recipe, alias, then ordered keyword; unmatched
-IDs get a generic blip with a stable pitch. Matching is case sensitive and
-treats hyphens as underscores. See the [recipe and naming tables](audio-fallback.md).
-
-`NewSFX` renders nothing. The first `Play` needing a placeholder renders and
-uploads it on the calling game goroutine, then caches it in that pool by recipe,
-pitch and sample rate. To avoid first-miss latency, call
-`sfx.PrepareFallback("jump", "door_slam")` during loading and handle its error.
-Call these control APIs outside audio callbacks; a game whose assets are ready
-never renders placeholders.
-`game/audio/synth` also renders standalone float32 PCM and seamless loop beds.
+By default a clip with no asset is an error, and a known clip loads
+synchronously. To play a placeholder while an asset is missing, failed or still
+decoding, set `SFXConfig.Fallback` to a `FallbackSource`. The real asset loads
+in the background and the next play uses it; existing one-shots finish
+normally. GoSX ships no sounds: sound design lives in Cicada. See
+[Placeholder sound effects](audio-fallback.md).
 
 ### Positional sound
 

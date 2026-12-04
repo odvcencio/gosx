@@ -1,7 +1,3 @@
-// Fallback selection ports pixelcore (https://github.com/xikhar/pixelcore),
-// commit 0f429331b51c02bf42aece0c371ec30704129adc.
-// MIT License, Copyright (c) 2026 Shikhar.
-
 package audio
 
 import (
@@ -10,30 +6,38 @@ import (
 
 	"m31labs.dev/gosx/game"
 	audiohost "m31labs.dev/gosx/game/audio/host"
-	"m31labs.dev/gosx/game/audio/synth"
 	"m31labs.dev/gosx/game/audio/wav"
 )
 
-// Test hook for counting actual renders, including during pool construction.
-var renderFallback = synth.Render
+// FallbackSource supplies placeholder sound for clips that cannot play yet.
+// GoSX ships no sounds; the game (or a tool such as Cicada) provides them.
+//
+// Fallback returns mono float32 samples in [-1, 1] at sampleRate Hz for the
+// clip id, or ok=false when it has nothing for that id. It runs on the
+// calling game goroutine, never in an audio callback, at most once per id and
+// sample rate in each SFX pool; the pool keeps the uploaded buffer, not the
+// slice, so the source may reuse or release it after returning.
+type FallbackSource interface {
+	Fallback(id string, sampleRate int) (samples []float32, ok bool)
+}
 
 type fallbackKey struct {
-	synth.Sound
+	id   string
 	rate int
 }
 
 type fallbackBuffer struct {
-	buffer Buffer
+	buffer Buffer // nil when the source had nothing for the id
 	err    error
 }
 
-// PrepareFallback renders and uploads placeholders for ids on the caller's
-// goroutine. Use it during loading when those sounds must play without a first-
-// miss render cost. An empty list or DisableFallback does nothing. Duplicate
-// resolver results share a buffer; errors are cached and the first is returned.
-// It does not fetch assets or start voices. Never call it from an audio callback.
+// PrepareFallback asks the configured FallbackSource for ids and uploads the
+// results on the caller's goroutine. Use it during loading when those sounds
+// must play without a first-miss cost. It does nothing when SFXConfig.Fallback
+// is nil or ids is empty. Errors are cached; the first is returned. It does
+// not fetch assets or start voices. Never call it from an audio callback.
 func (s *SFX) PrepareFallback(ids ...string) error {
-	if s.cfg.DisableFallback {
+	if s.cfg.Fallback == nil {
 		return nil
 	}
 	for _, id := range ids {
@@ -44,8 +48,8 @@ func (s *SFX) PrepareFallback(ids ...string) error {
 	return nil
 }
 
-// fallbackFor serializes cold misses with warm-up, so each pool renders and
-// uploads a (recipe, pitch, sample rate) only once. No PCM is retained globally.
+// fallbackFor serializes cold misses with warm-up, so each pool asks the
+// source and uploads a given (id, sample rate) only once.
 func (s *SFX) fallbackFor(id string) (Buffer, error) {
 	host := s.mixer.host
 	rate := 48000
@@ -55,22 +59,23 @@ func (s *SFX) fallbackFor(id string) (Buffer, error) {
 			rate = int(math.Round(r))
 		}
 	}
-	recipe, pitch := synth.Resolve(id)
-	k := fallbackKey{synth.Sound{Recipe: recipe, Pitch: pitch}, rate}
+	k := fallbackKey{id, rate}
 	s.fallbackMu.Lock()
 	defer s.fallbackMu.Unlock()
 	if cached, ok := s.fallback[k]; ok {
 		return cached.buffer, cached.err
 	}
-	pcm, err := renderFallback(recipe, pitch, rate)
 	var buffer Buffer
-	if err == nil {
-		if pcmHost, ok := host.(audiohost.PCMHost); ok {
+	pcm, ok := s.cfg.Fallback.Fallback(id, rate)
+	var err error
+	if ok {
+		if pcmHost, isPCM := host.(audiohost.PCMHost); isPCM {
 			buffer, err = pcmHost.CreatePCMBuffer(pcm, rate)
 		} else {
-			// Compatibility with existing custom Hosts. Browser HostJS uses
-			// direct PCM above and never awaits a decoder here.
-			data := wav.PCM16(1, rate, len(pcm), func(f, _ int) int16 { return int16(pcm[f] * 32767) })
+			// Custom Hosts without direct PCM decode a WAV instead.
+			data := wav.PCM16(1, rate, len(pcm), func(f, _ int) int16 {
+				return int16(max(-1, min(1, pcm[f])) * 32767)
+			})
 			buffer, err = host.DecodeAudioData(data)
 		}
 	}
@@ -81,10 +86,12 @@ func (s *SFX) fallbackFor(id string) (Buffer, error) {
 	return buffer, err
 }
 
-// sfxBuffer prefers an asset on every request. A pending load never delays a
-// cue: Library deduplicates background fetching/decoding and remembers errors.
-// Completion registers only the real asset, never the procedural placeholder.
-// Existing one-shots finish normally; subsequent plays use the decoded asset.
+// sfxBuffer prefers an asset on every request. Without a FallbackSource it
+// loads synchronously and reports errors. With one, a clip that has no
+// decoded buffer plays the source's placeholder while Library loads the real
+// asset in the background; completion registers only the real asset, so the
+// next play uses it. Existing one-shots finish normally. When the source has
+// nothing for the id, the no-source behavior applies.
 func (s *SFX) sfxBuffer(id game.AssetID) (game.AudioClip, Buffer, error) {
 	p := s.player
 	p.mu.Lock()
@@ -94,25 +101,27 @@ func (s *SFX) sfxBuffer(id game.AssetID) (game.AudioClip, Buffer, error) {
 	if buffer != nil {
 		return clip, buffer, nil
 	}
-	if s.cfg.DisableFallback {
-		if !known {
-			return clip, nil, fmt.Errorf("audio: unknown clip %q", id)
+	if s.cfg.Fallback != nil {
+		placeholder, err := s.fallbackFor(string(id))
+		if err != nil || placeholder != nil {
+			if known && p.loader != nil {
+				s.fallbackMu.Lock()
+				if s.library == nil {
+					s.library = NewLibrary(p)
+				}
+				library := s.library
+				s.fallbackMu.Unlock()
+				library.Load(clip, nil, nil)
+			}
+			if !known {
+				clip = game.AudioClip{ID: id}
+			}
+			return clip, placeholder, err
 		}
-		buffer, err := p.ensureBuffer(clip)
-		return clip, buffer, err
-	}
-	if known && p.loader != nil {
-		s.fallbackMu.Lock()
-		if s.library == nil {
-			s.library = NewLibrary(p)
-		}
-		library := s.library
-		s.fallbackMu.Unlock()
-		library.Load(clip, nil, nil)
 	}
 	if !known {
-		clip = game.AudioClip{ID: id}
+		return clip, nil, fmt.Errorf("audio: unknown clip %q", id)
 	}
-	buffer, err := s.fallbackFor(string(id))
+	buffer, err := p.ensureBuffer(clip)
 	return clip, buffer, err
 }

@@ -32,9 +32,11 @@ const (
 
 // SFXConfig sets the pool's limits and spatial audio options. A zero field takes its default.
 type SFXConfig struct {
-	// DisableFallback restores errors/waiting for missing or undecoded assets.
-	// By default Play renders a procedural placeholder on the first miss.
-	DisableFallback bool
+	// Fallback, when set, supplies placeholder sound for a clip that has no
+	// asset, failed to load, or is not decoded yet. Nil (the default) keeps
+	// the behavior without placeholders: unknown clips are errors and a known
+	// clip loads synchronously. See FallbackSource.
+	Fallback FallbackSource
 	// MaxVoices is the most one-shots playing at once. Default 32.
 	MaxVoices int
 	// MaxPerClip is the most simultaneous voices of a single clip, so a
@@ -166,8 +168,8 @@ type sfxChain struct {
 
 // SFX is a pooled one-shot player with voice limits, priorities and optional
 // 3D positioning. Register assets with Player.LoadManifest or
-// Player.RegisterBuffer; unavailable assets use procedural placeholders unless
-// SFXConfig.DisableFallback is set. The per-voice gain and
+// Player.RegisterBuffer; SFXConfig.Fallback may supply placeholders for assets
+// that are not ready. The per-voice gain and
 // panner nodes are pooled and reused; only the single-use source nodes the
 // browser requires are created per play.
 type SFX struct {
@@ -212,9 +214,9 @@ type SFX struct {
 	lastUpdateWall     time.Time
 }
 
-// NewSFX builds a pool that plays through mixer's buses. It renders no fallback
-// sounds. Play prepares them lazily; use PrepareFallback during loading to
-// avoid the first-miss render cost for selected IDs.
+// NewSFX builds a pool that plays through mixer's buses. It never calls
+// SFXConfig.Fallback. Play asks for placeholders lazily; use PrepareFallback
+// during loading to avoid the first-miss cost for selected IDs.
 func NewSFX(mixer *Mixer, player *Player, cfg SFXConfig) *SFX {
 	if cfg.MaxVoices <= 0 {
 		cfg.MaxVoices = 32
@@ -293,9 +295,9 @@ func NewSFX(mixer *Mixer, player *Player, cfg SFXConfig) *SFX {
 //
 // Play is a control API for the calling game goroutine, never an audio callback.
 // The audio worklet renders separately; source-ended callbacks only clean up
-// voices. The first missing asset renders and uploads its procedural fallback
-// synchronously, then caches it in this pool by recipe, pitch and sample rate.
-// Use PrepareFallback during loading if that first-miss latency matters.
+// voices. With SFXConfig.Fallback set, the first miss for an id asks the source
+// and uploads its PCM synchronously, then caches it in this pool by id and
+// sample rate. Use PrepareFallback during loading if that latency matters.
 func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	pb := req.Playback
 	if req.MaxLate > 0 && !req.Asked.IsZero() && time.Since(req.Asked) > req.MaxLate {
