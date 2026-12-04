@@ -14,6 +14,13 @@
 
 ### Fixed
 
+- `gosx budget` saves on macOS: when two saves ran at once, the one that lost
+  could fail with "output unavailable" instead of "budget file changed since
+  it was read; re-run derive", because creating the shared lock file failed
+  with ENOENT. The lock open now retries that error a bounded number of times.
+  The `cmd/gosx` cache tests also no longer share `~/Library/Caches` between
+  runs on macOS.
+
 - The native renderer (`render/bundle`) now draws on WebGPU. Its lit shader
   sampled the normal map after a per-pixel early return, which Chrome rejects,
   so every lit pipeline was invalid. Its shadow pass kept OpenGL's -1..1 depth,

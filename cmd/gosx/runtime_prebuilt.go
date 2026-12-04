@@ -274,11 +274,16 @@ func (offlineRuntimeArtifactFetcher) FetchAsset(context.Context, string, string)
 	return nil, fmt.Errorf("prebuilt runtime fetch is disabled by --offline; the cached runtime is missing, corrupt, or incompatible")
 }
 
+// userCacheDir is the per-user cache base for both the prebuilt runtime cache
+// and the dev runtime cache. Tests replace it: os.UserCacheDir ignores
+// XDG_CACHE_HOME on macOS and Windows.
+var userCacheDir = os.UserCacheDir
+
 func runtimeCacheRoot() (string, error) {
 	if v := strings.TrimSpace(os.Getenv(runtimeCacheEnv)); v != "" {
 		return v, nil
 	}
-	base, err := os.UserCacheDir()
+	base, err := userCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve prebuilt runtime cache directory: %w", err)
 	}
