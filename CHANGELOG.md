@@ -16,6 +16,15 @@
   camera and timing effects once per tick.
   Runtime snapshots carrying active effects are written as version 3; with no
   effect they stay version 2, and version 1 and 2 snapshots still restore.
+- `audio.SFXConfig.Fallback`, an opt-in `audio.FallbackSource` hook that
+  supplies mono float32 PCM for a clip with no asset, a failed load or a
+  decode still pending. The default (nil) keeps today's behavior. The first
+  miss for an id asks the source on the calling game goroutine and caches the
+  uploaded buffer per pool, id and sample rate; `NewSFX` never calls it, and
+  decoded assets take over on the next play. `SFX.PrepareFallback(ids...)`
+  warms ids during loading. `audiohost.PCMHost` lets hosts take PCM buffers
+  directly, which the browser host implements. GoSX ships no sounds; design
+  them in Cicada.
 - Lit2d reusable frame builder and wire format v1, with Go and strictly typed
   TypeScript decoders, Go-generated cross-language fixtures and decoder fuzzing.
   Frames carry scroll classes, sprites, light rows, layer references, casters,
