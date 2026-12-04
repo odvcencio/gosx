@@ -58,7 +58,8 @@ func (l *Library) Failed(id game.AssetID) bool {
 
 // Load makes clip ready to play and then calls done(true), or done(false)
 // when it cannot be loaded. fetch returns the clip's encoded bytes; it runs on
-// a goroutine, once per clip. done may be nil, to load ahead of need. A clip
+// a goroutine, once per clip. A nil fetch uses the Player's ClipLoader and
+// clip.URI. done may be nil, to load ahead of need. A clip
 // already loaded or already failed answers at once, on the caller's goroutine.
 func (l *Library) Load(clip game.AudioClip, fetch func() ([]byte, error), done func(ok bool)) {
 	l.mu.Lock()
@@ -87,7 +88,15 @@ func (l *Library) Load(clip game.AudioClip, fetch func() ([]byte, error), done f
 		return
 	}
 	go func() {
-		data, err := fetch()
+		var data []byte
+		var err error
+		if fetch != nil {
+			data, err = fetch()
+		} else if player.loader != nil {
+			data, err = player.loader.Load(clip.URI)
+		} else {
+			err = ErrNoLoader
+		}
 		var buffer Buffer
 		if err == nil {
 			buffer, err = player.host.DecodeAudioData(data)
@@ -99,7 +108,7 @@ func (l *Library) Load(clip game.AudioClip, fetch func() ([]byte, error), done f
 		}
 		callbacks := l.waiting[clip.ID]
 		delete(l.waiting, clip.ID)
-		ok := err == nil
+		ok := err == nil && buffer != nil
 		if ok {
 			player.RegisterBuffer(clip, buffer)
 			l.loaded[clip.ID] = true

@@ -35,7 +35,7 @@ function programFiles(config: string): string[] {
 
 test("every client/runtime TypeScript source is type-checked", () => {
   const checked = new Set();
-  for (const config of ["tsconfig.json", ...Object.values(ratchets).map((check) => check.config)]) {
+  for (const config of ["tsconfig.json", "tsconfig.lit2d.json", ...Object.values(ratchets).map((check) => check.config)]) {
     for (const file of programFiles(config)) checked.add(file);
   }
   for (const check of Object.values(ratchets)) {
@@ -82,7 +82,7 @@ test("runtime TypeScript sources never switch the checker off", () => {
 });
 
 test("the type checks pin their ambient types and the host check is strict", () => {
-  for (const config of ["tsconfig.json", "tsconfig.scene3d.json", ...Object.values(ratchets).map((check) => check.config)]) {
+  for (const config of ["tsconfig.json", "tsconfig.lit2d.json", "tsconfig.scene3d.json", ...Object.values(ratchets).map((check) => check.config)]) {
     const parsed = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, ts.sys);
     assert.deepEqual(parsed.options.types, [], config + " must set types: [] so installed @types packages cannot change results");
   }
