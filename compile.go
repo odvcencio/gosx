@@ -161,16 +161,18 @@ func validateGSXLanguage(lang *gotreesitter.Language) error {
 	const smoke = "package app\nfunc Page() Node {\n\treturn <div>ok</div>\n}\n"
 	parser := gotreesitter.NewParser(lang)
 	tree, err := parser.Parse([]byte(smoke))
+	defer tree.Release()
 	if err != nil {
 		return err
 	}
-	if root := tree.RootNode(); root == nil || root.HasError() {
+	if root := tree.RootNode(); root == nil || root.HasErrorOrMissing() || tree.ParseStoppedEarly() {
 		return fmt.Errorf("embedded gosx grammar blob failed smoke parse")
 	}
 	return nil
 }
 
-// Parse parses GoSX source into a tree-sitter tree.
+// Parse parses GoSX source into a tree-sitter tree. Callers must release a
+// returned tree when finished, including when markup validation fails.
 func Parse(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
 	lang, err := Language()
 	if err != nil {
@@ -179,6 +181,7 @@ func Parse(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
 
 	tree, err := gsxparse.Parse(lang, source)
 	if err != nil {
+		tree.Release()
 		return nil, nil, fmt.Errorf("parse: %w", err)
 	}
 	if err := validateMarkup(tree.RootNode(), source, lang); err != nil {
@@ -195,6 +198,7 @@ func Parse(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
 // package types. File-based CLI, route, and development paths do this for you.
 func Compile(source []byte) (*ir.Program, error) {
 	tree, lang, err := Parse(source)
+	defer tree.Release()
 	if err != nil {
 		return nil, err
 	}
