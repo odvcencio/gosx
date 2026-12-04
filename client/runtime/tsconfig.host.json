@@ -7,7 +7,7 @@
     "host/**/*.ts",
     "motion/**/*.ts",
     "wasm/**/*.ts",
-    "scene3d/bootstrap-bridge.d.ts"
+    "host/globals.d.ts"
   ],
   "exclude": [
     "host/navigation.ts",
