@@ -1,5 +1,32 @@
 # Shared motion and shader surfaces
 
+## Stateful springs
+
+Use `motion.DampedSpring` for motion that follows a changing target each fixed
+step. Its `Position` and `Velocity` are the complete state:
+
+```go
+s := motion.DampedSpring{Position: 0}
+p := motion.SpringParams{Frequency: 4, DampingRatio: 0.7}
+s.Kick(2) // velocity impulse, units per second
+position := s.Step(target, p, runtime.FixedStep().Seconds())
+```
+
+`Step` solves the damped oscillator in closed form while target and parameters
+stay constant. It accepts any positive timestep, with no 60 Hz assumption.
+Frequency is Hz; damping ratio 1 is critical, less than 1 oscillates, and
+greater than 1 is overdamped. Negative damping is treated as zero. Nonpositive
+frequency or timestep leaves the state unchanged. `Set` moves and stops it.
+
+`DampedSpring2` has scalar `X` and `Y` springs and shared-parameter `Step` and
+`Kick` methods. `AngleSpring` follows the shortest arc in radians and retains
+an unwrapped position. `SpringBank` is a slice of scalar states: `Step` takes
+one target per member, and `StepTo` uses a shared target. Kick individual bank
+members directly. All state remains float64. The existing timeline `Spring`
+keeps its existing behavior.
+
+## Shared playheads
+
 `motion.Program.WithTransport` gives semantic HTML, scene objects, cameras,
 material uniforms and Selena shader time one seekable playhead. Author the
 program in Go, render it with `ctx.Runtime().MotionScope`, and use

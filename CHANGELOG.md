@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- `rng` provides SplitMix64 streams, ordered integer hashes, value, fractal and
+  cellular noise, and periodic loop helpers. AI, speech and terrain share the
+  mixer without changing their output; synth retains its distinct legacy hash.
+- `motion.DampedSpring`, `DampedSpring2`, `AngleSpring` and `SpringBank` provide
+  closed-form, stateful springs with frequency, damping ratio and impulses.
+- `actions.Buffer` remembers unconsumed presses on the fixed-step tick clock,
+  with duration and tick windows, cancellation and explicit consumption.
+- Game clocks support opt-in hitstop, timed slow motion and display jitter
+  snapping. `game/feel` maps named events to feedback, applying the largest
+  camera and timing effects once per tick.
+  Runtime snapshots carrying active effects are written as version 3; with no
+  effect they stay version 2, and version 1 and 2 snapshots still restore.
+
 ### Breaking
 
 - `gosx build` now builds for production by default: TinyGo runtime when
@@ -38,6 +53,10 @@
 
 ### Changed
 
+- The game clock's scaled-delta arithmetic no longer fuses multiply-add on
+  arm64. Replays recorded on Apple Silicon at a non-unit time scale may differ
+  by one nanosecond step from earlier versions; arm64 now matches amd64 and
+  wasm.
 - The generated `run.sh` sets `GOSX_ENV=production` unless the caller set it, so
   the server stops re-reading `build.json` on each request.
 - Public stylesheets get content-hashed copies with Brotli and gzip copies at

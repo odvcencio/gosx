@@ -87,6 +87,7 @@ type Ticks struct {
 	current []Edge
 	dropped uint64
 	ticked  bool
+	buffers []*Buffer
 }
 
 // NewTicks attaches a tick buffer to m. It hears every Update from now on.
@@ -166,6 +167,9 @@ func (t *Ticks) Pulse(name string) {
 func (t *Ticks) Tick() {
 	t.current, t.pending = t.pending, t.current[:0]
 	t.ticked = true
+	for _, b := range t.buffers {
+		b.tick(t.current)
+	}
 }
 
 // Clear drops the edges kept and this step's: at a snap, a whistle, a
@@ -175,6 +179,9 @@ func (t *Ticks) Tick() {
 func (t *Ticks) Clear() {
 	t.pending = t.pending[:0]
 	t.current = t.current[:0]
+	for _, b := range t.buffers {
+		b.Clear()
+	}
 }
 
 // Edges are this step's edges, in order. The slice is valid until the next

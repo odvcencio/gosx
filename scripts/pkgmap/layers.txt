@@ -10,6 +10,7 @@
 # path                         layer        tier
 .                              scene        stable
 det/...                        foundations  experimental
+rng/...                        foundations  experimental
 markup/...                     foundations  stable
 signal/...                     foundations  stable
 env/...                        foundations  stable

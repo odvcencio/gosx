@@ -35,6 +35,7 @@ The hosted docs site is gosx.m31labs.dev.
 - [Game kit](game-kit.md), [Static game export](static-game.md), [Game performance](game-performance.md)
 - [Deterministic simulation](deterministic-simulation.md), [Netplay](netplay.md), [Rooms](rooms.md)
 - [Characters, queries and triggers](physics-character.md), [Team AI](team-ai.md), [Game replay](game-replay.md)
+- [Game feel and time controls](game-feel.md), [Input buffer](input-buffer.md)
 - [Audio](audio.md), [Speech](audio-speech.md)
 
 ### Operations and measurement
