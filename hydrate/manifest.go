@@ -189,6 +189,10 @@ type EngineEntry struct {
 	// DeferUntilOpen delays mounting until all ancestor details elements open.
 	DeferUntilOpen bool `json:"deferUntilOpen,omitempty"`
 
+	// DeferUntil is "visible" to delay mounting until near the viewport.
+	// Empty keeps the existing mounting policy.
+	DeferUntil string `json:"deferUntil,omitempty"`
+
 	// Runtime selects the GoSX client runtime for this engine.
 	Runtime string `json:"runtime,omitempty"`
 

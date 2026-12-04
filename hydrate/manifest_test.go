@@ -471,6 +471,29 @@ func TestManifestClientIdentity(t *testing.T) {
 	}
 }
 
+func TestManifestEngineDeferUntil(t *testing.T) {
+	for _, value := range []string{"", "visible"} {
+		t.Run("deferUntil="+value, func(t *testing.T) {
+			m := NewManifest()
+			m.Engines = []EngineEntry{{ID: "scene", Component: "GoSXScene3D", Kind: "surface", DeferUntil: value}}
+			data, err := m.Marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bytes.Contains(data, []byte(`"deferUntil"`)); got != (value != "") {
+				t.Fatalf("deferUntil presence = %v for %q: %s", got, value, data)
+			}
+			decoded, err := Unmarshal(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(decoded.Engines) != 1 || decoded.Engines[0].DeferUntil != value {
+				t.Fatalf("deferUntil did not round-trip: %+v", decoded.Engines)
+			}
+		})
+	}
+}
+
 func TestManifestAddEngineWithPixelSurface(t *testing.T) {
 	m := NewManifest()
 	vsync := false

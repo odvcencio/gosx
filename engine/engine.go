@@ -309,6 +309,10 @@ type Config struct {
 	// Without a closed details ancestor, the engine mounts normally.
 	DeferUntilOpen bool `json:"deferUntilOpen,omitempty"`
 
+	// DeferUntil is "visible" to delay mounting until near the viewport.
+	// Empty keeps the existing mounting policy.
+	DeferUntil string `json:"deferUntil,omitempty"`
+
 	// MountAttrs are applied to the server-rendered mount element for surface
 	// engines. They are runtime-only and are not serialized into manifests.
 	MountAttrs map[string]any `json:"-"`
