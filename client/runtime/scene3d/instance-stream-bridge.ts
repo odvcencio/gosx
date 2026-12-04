@@ -134,42 +134,20 @@
   function loadInstanceStreamBridge() {
     if (window.__gosx_scene3d_instance_stream_apply) return Promise.resolve(window.__gosx_scene3d_instance_stream_apply);
     if (loadPromise) return loadPromise;
-    loadPromise = new Promise(function(resolve, reject) {
-      var script = document.createElement("script");
-      script.src = resolveSceneSubFeatureURL("gosxScene3dInstanceStreamUrl", "/gosx/bootstrap-feature-scene3d-instance-stream.js");
-      script.async = true;
-      script.type = "text/javascript";
-      script.crossOrigin = "anonymous";
-      script.referrerPolicy = "no-referrer";
-      if (typeof script.setAttribute === "function") {
-        script.setAttribute("src", script.src);
-        script.setAttribute("type", "text/javascript");
-        script.setAttribute("crossorigin", "anonymous");
-        script.setAttribute("referrerpolicy", "no-referrer");
-      }
-      if (typeof gosxApplyCurrentScriptNonce === "function") {
-        gosxApplyCurrentScriptNonce(script);
-      }
-      script.onload = function() {
+    loadPromise = window.__gosx.host.scripts.load({
+      src: resolveSceneSubFeatureURL("gosxScene3dInstanceStreamUrl", "/gosx/bootstrap-feature-scene3d-instance-stream.js"),
+      async: true, removeOnError: false,
+      parent: document.head || document.documentElement || document.body,
+      nonce: typeof gosxApplyCurrentScriptNonce === "function" ? gosxApplyCurrentScriptNonce : undefined,
+      ready() {
         var fn = window.__gosx_scene3d_instance_stream_apply;
         if (typeof fn !== "function") {
-          // The script executed with no network error but never published
-          // its apply function -- an unrecoverable outcome for THIS load.
-          // Clear the cache so the NEXT call starts a fresh fetch instead
-          // of forever reusing a load that can never succeed, and reject
-          // so every frame queued behind this one reports named, the same
-          // as an actual network failure below.
           loadPromise = null;
-          reject(new Error("instance-stream chunk loaded but did not publish its apply function"));
-          return;
+          throw new Error("instance-stream chunk loaded but did not publish its apply function");
         }
-        resolve(fn);
-      };
-      script.onerror = function(err) {
-        loadPromise = null;
-        reject(err);
-      };
-      (document.head || document.documentElement || document.body).appendChild(script);
+        return fn;
+      },
+      failure(error: any) { loadPromise = null; return error; },
     });
     return loadPromise;
   }

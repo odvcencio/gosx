@@ -442,3 +442,22 @@ test("queued streams cannot mutate a batch re-declared while the codec loads", a
   window.__gosx_scene3d_instance_stream_apply = () => ({ applied: true });
   assert.equal(window.__gosx_scene3d_apply_instance_stream_frame(state, buildFrameBytes("reused", 1), () => {}, mount).applied, true);
 });
+
+for (const event of ["error", "missing-api"]) {
+  test(`an immediate instance-stream retry after ${event} starts a new load and retains its promise`, async () => {
+    const { window, scripts } = loadInstanceStreamBridge();
+    const load = window.__gosx.host.scene3d.preloadInstanceStream;
+    const first = load().catch(error => error);
+    if (event === "error") scripts[0].onerror(new Error("network failure"));
+    else scripts[0].onload();
+    const second = load();
+    second.catch(() => {});
+    assert.equal(scripts.length, 2, "the failure event must release the old promise synchronously");
+    await first;
+    assert.equal(load(), second, "settling the old failure must not clear the new in-flight load");
+    const apply = () => ({ applied: true });
+    window.__gosx_scene3d_instance_stream_apply = apply;
+    scripts[1].onload();
+    assert.equal(await second, apply);
+  });
+}

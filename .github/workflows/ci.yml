@@ -503,6 +503,17 @@ jobs:
         with:
           node-version: '22.23.4'
 
+      # scene3d-transmission.test.js runs `go run ./scene/testdata/volume-command`
+      # with a 60 s limit. Without this step the runner's own Go fetches the
+      # go.mod toolchain and every module inside that limit.
+      - name: Set up Go for typed scene fixtures
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Warm the volume command fixture before parallel Node tests
+        run: GOWORK=off go run ./scene/testdata/volume-command > /dev/null
+
       - name: Install CPU rasterizer for TAA shader regression
         run: |
           sudo apt-get update

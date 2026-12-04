@@ -303,7 +303,7 @@ func Table(after Report, before *Report) string {
 			cell(wire.MetricInlineScriptBytes, true),
 			failing)
 	}
-	b.WriteString("\nBytes are as sent on the wire (after br or gzip), fetched with `Accept-Encoding: br, gzip` and a mobile user agent. Inline JS is uncompressed. On-demand JS is every runtime chunk the page advertises for loading on demand; it is not in Total or Requests.\n")
+	b.WriteString("\nBytes are as sent on the wire (after br or gzip), fetched with `Accept-Encoding: br, gzip` and a mobile user agent. Inline JS is uncompressed. On-demand JS includes manifest-listed chunks, advertised runtime URLs and deferred Scene3D scripts; it is not in Total or Requests.\n")
 	return b.String()
 }
 

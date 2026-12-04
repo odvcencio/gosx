@@ -93,7 +93,10 @@ func producerSchemaInputPaths(definitions map[string]any, roles map[string]bool,
 // when a pointer, slice or map is empty. New path fields cannot disappear.
 var producerBuildPathFields = map[string]string{
 	"Manifest.SourceRoot": "root",
-	"HashedAsset.File":    "asset", "HashedAsset.Hash": "", "HashedAsset.Integrity": "",
+	// Lazy URLs are accounting metadata. Their physical files are already
+	// reserved through the runtime asset inventory, not these URL strings.
+	"Manifest.RouteLazyChunks": "",
+	"HashedAsset.File":         "asset", "HashedAsset.Hash": "", "HashedAsset.Integrity": "",
 	"SceneAssetManifest.File": "dist",
 	"IslandAsset.SourceFile":  "source", "IslandAsset.Name": "", "IslandAsset.Format": "", "IslandAsset.SourceHash": "",
 	"CSSAsset.Source": "source", "CSSAsset.Component": "",

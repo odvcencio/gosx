@@ -38,6 +38,7 @@ type exportRoute struct {
 	RevalidateSeconds int64             `json:"revalidateSeconds,omitempty"`
 	Tags              []string          `json:"tags,omitempty"`
 	Capabilities      routeCapabilities `json:"capabilities"`
+	LazyChunks        map[string]string `json:"lazyChunks,omitempty"`
 }
 
 type routeCapabilities struct {
@@ -222,6 +223,10 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 		if headers.Get("X-GoSX-Prerender") == "load" && entry.RevalidateSeconds == 0 {
 			fmt.Fprintln(os.Stderr, prerenderLoadWarning(entry.Path))
 		}
+		entry.LazyChunks, err = routeLazyChunksFromHTML(pageHTML)
+		if err != nil {
+			return exportManifest{}, fmt.Errorf("export lazy chunks: %w", err)
+		}
 		entry.Capabilities, err = routeCapabilitiesFromHTML(pageHTML)
 		if err != nil {
 			return exportManifest{}, fmt.Errorf("export capabilities: %w", err)
@@ -231,6 +236,8 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 		}
 		pageHTML = dropDormantRuntime(pageHTML, entry.Capabilities)
 		addExportRuntimeAssetRefs(assetRefs, pageHTML)
+		// Stage first: the lazy chunk URLs count as runtime asset references.
+		pageHTML = dropBuildOnlyManifestFields(pageHTML)
 		pageHTML, err = rewriteStaticExportHTMLWith(entry.Path, pageHTML, rewriteOpts)
 		if err != nil {
 			return exportManifest{}, fmt.Errorf("rewrite %s: %w", entry.Path, err)
@@ -740,6 +747,60 @@ func dropDormantRuntime(page string, caps routeCapabilities) string {
 	return page[:start] + dropDormantRuntimeBundles(page[start:start+end]) + page[start+end:]
 }
 
+// dropBuildOnlyManifestFields removes manifest fields that only the build
+// reads. lazyChunks feeds build.json routeLazyChunks; the browser never reads
+// it, so shipping it would add bytes to every Scene3D page.
+func dropBuildOnlyManifestFields(page string) string {
+	const open = `<script id="gosx-manifest" type="application/json">`
+	i := strings.Index(page, open)
+	if i < 0 {
+		return page
+	}
+	start := i + len(open)
+	end := strings.Index(page[start:], "</script>")
+	if end < 0 {
+		return page
+	}
+	return page[:start] + dropManifestKey(page[start:start+end], "lazyChunks") + page[start+end:]
+}
+
+// dropManifestKey removes one top-level key and its value from a JSON object,
+// leaving every other byte as it was. It returns the input unchanged when the
+// key is absent or the text is not a JSON object.
+func dropManifestKey(manifestJSON, name string) string {
+	dec := json.NewDecoder(strings.NewReader(manifestJSON))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return manifestJSON
+	}
+	first := true
+	for dec.More() {
+		// Before the key: just after "{" for the first key, otherwise just after
+		// the previous value, so the span below includes the separating comma.
+		before := int(dec.InputOffset())
+		keyTok, err := dec.Token()
+		if err != nil {
+			return manifestJSON
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return manifestJSON
+		}
+		end := int(dec.InputOffset())
+		if key, _ := keyTok.(string); key == name {
+			if first {
+				rest := manifestJSON[end:]
+				trimmed := strings.TrimLeft(rest, " \t\r\n")
+				if strings.HasPrefix(trimmed, ",") {
+					end += len(rest) - len(trimmed) + 1
+				}
+			}
+			return manifestJSON[:before] + manifestJSON[end:]
+		}
+		first = false
+	}
+	return manifestJSON
+}
+
 func looksLikeExportURLValue(attrs []html.Attribute, value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" || !strings.HasPrefix(value, "/") {
@@ -840,4 +901,42 @@ func relativeStaticExportPath(routePath, targetPath string) string {
 		return "./"
 	}
 	return rel
+}
+
+func routeLazyChunksFromHTML(input string) (map[string]string, error) {
+	root, err := html.Parse(strings.NewReader(input))
+	if err != nil {
+		return nil, err
+	}
+	var chunks map[string]string
+	var walk func(*html.Node) error
+	walk = func(n *html.Node) error {
+		if n.Type == html.ElementNode && n.Data == "script" {
+			for _, a := range n.Attr {
+				if a.Key == "id" && a.Val == "gosx-manifest" {
+					var text strings.Builder
+					for c := n.FirstChild; c != nil; c = c.NextSibling {
+						if c.Type == html.TextNode {
+							text.WriteString(c.Data)
+						}
+					}
+					var manifest struct {
+						LazyChunks map[string]string `json:"lazyChunks"`
+					}
+					if err := json.Unmarshal([]byte(text.String()), &manifest); err != nil {
+						return err
+					}
+					chunks = manifest.LazyChunks
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if err := walk(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err = walk(root)
+	return chunks, err
 }
