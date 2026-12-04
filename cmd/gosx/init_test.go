@@ -485,7 +485,7 @@ func TestInitTemplatesTeachStrictSyntax(t *testing.T) {
 // production build, the bundle check, and the deployment guide.
 func TestInitTemplatesLinkToDeployment(t *testing.T) {
 	steps := initNextSteps("my-app")
-	for _, want := range []string{"go run .", "gosx build --prod", "gosx deploy check dist", initDeployDocsURL} {
+	for _, want := range []string{"go run .", "gosx build .", "gosx deploy check dist", initDeployDocsURL} {
 		if !strings.Contains(steps, want) {
 			t.Errorf("next steps missing %q:\n%s", want, steps)
 		}
@@ -496,7 +496,7 @@ func TestInitTemplatesLinkToDeployment(t *testing.T) {
 			t.Fatal(err)
 		}
 		readme := readFile(t, filepath.Join(dir, "README.md"))
-		for _, want := range []string{"gosx build --prod", "gosx deploy check dist", "GOSX_ENV=production", "PUBLIC_URL", initDeployDocsURL} {
+		for _, want := range []string{"gosx build .", "gosx deploy check dist", "GOSX_ENV=production", "PUBLIC_URL", initDeployDocsURL} {
 			if !strings.Contains(readme, want) {
 				t.Errorf("%s README missing %q", template, want)
 			}

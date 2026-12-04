@@ -24,7 +24,9 @@ execute. Use a CLI, project dependency, and prebuilt artifact from the same
 compatible release. Local source changes require matching local runtime source.
 
 Application authors use the shipped assets through `gosx dev` and `gosx build`.
-Production uses TinyGo or a compatible verified prebuilt runtime; no Node, npm,
+Build defaults to production; use `--dev` for development assets. Production
+prefers TinyGo, then a compatible verified prebuilt runtime, and falls back to
+standard Go WASM with an install hint if neither is available. No Node, npm,
 or JavaScript bundler setup is required in the application. Browser cost is
 still real: inspect `dist/build.json`, `gosx size`, and route measurements for
 the assets actually selected rather than assuming every page loads the same

@@ -14,10 +14,12 @@ gosx export --precompressed=false   # no .gz or .br copies in the folder
 gosx export --single-file  # also write dist/static.html, one file (see "One file")
 ```
 
-`gosx export` runs the same production pipeline as `gosx build --prod`: the
-TinyGo runtime, content-hashed asset names, and `wasm-opt` when it is installed.
+`gosx export` runs the same production pipeline as the default `gosx build`:
+content-hashed asset names, and `wasm-opt` when it is installed.
 It keeps `dist/static`, so the two commands write the same static folder.
-Export needs TinyGo on `PATH`. The build runs `wasm-opt` from `PATH`, or the
+The runtime prefers TinyGo, then a compatible verified prebuilt, then standard
+Go WASM with a warning and TinyGo install link. `gosx build --dev` opts into
+development assets; `--prod` is a compatibility no-op. The build runs `wasm-opt` from `PATH`, or the
 copy that ships inside TinyGo. If neither exists it prints an install hint
 (`apt install binaryen` or `brew install binaryen`) and ships a larger runtime.
 

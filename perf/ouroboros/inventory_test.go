@@ -490,6 +490,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_model_preparation_api", // Opt-in mounted model/material preparation authority.
 		"__gosx_scene3d_webgpu_pass_timing",    // Opt-in per-pass GPU timestamp diagnostics.
 		"__gosx_scene3d_webgl_taa_readback",    // Test-only velocity readback, gated by render truth.
+		// Test-only native GPU parity hooks, built only with the gosx_native_gpu_e2e tag (client/wasm/native_gpu_harness_e2e.go).
+		"__gosx_native_gpu_prepare", "__gosx_native_gpu_frame",
 		"__gosx_scene3d_ocean_query", "__gosx_scene3d_ocean_query_api", "__gosx_scene3d_ocean_waves",
 		"__gosx_scene3d_vessel_api", "__gosx_scene3d_vessel_input", "__gosx_scene3d_vessel_model", "__gosx_scene3d_vessel_navigation",
 		"__gosx_scene3d_vessel_physics", "__gosx_scene3d_vessel_wake", "__gosx_scene3d_walk_input", "__gosx_scene3d_walk_surfaces",

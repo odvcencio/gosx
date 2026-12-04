@@ -2,8 +2,8 @@
 //
 // Usage:
 //
-//	gosx build [--offline|--msix|--sign|--scene-budget file] <dir>
-//	                              Build GoSX application
+//	gosx build [--dev|--prod|--offline|--msix|--sign|--scene-budget file] <dir>
+//	                              Build GoSX application for production (default)
 //	gosx assets plan|build|execute [path...]
 //	                              Plan, build, or execute Scene3D/game assets
 //	gosx build-runtime [flags] [outdir]   Build TinyGo production WASM runtimes
@@ -166,10 +166,13 @@ func commandUsage(cmd string, w io.Writer) bool {
 	case "assets":
 		assetsUsage(w)
 	case "build":
-		fmt.Fprintf(w, `gosx build - Build GoSX applications
+		fmt.Fprintf(w, `gosx build - Build GoSX applications for production
 
 Usage:
   gosx build [--dev|--prod|--go-wasm-only|--offline|--msix|--sign] [--output dir] [--appinstaller <uri>] [--scene-budget file] [--islands-backend vm|auto] [--cpu-profile file] [--perf-app ID] [--go-tags a,b] <dir>
+
+Production is the default. Use --dev for development assets.
+--prod is accepted for compatibility and has no effect.
 
 `)
 	case "build-runtime":
@@ -206,7 +209,7 @@ Usage:
 	case "export":
 		fmt.Fprintf(w, `gosx export - Build a static bundle that needs no Go server
 
-Runs the production build (TinyGo runtime, content-hashed assets) and keeps
+Runs the production build (content-hashed assets and the best available WASM runtime) and keeps
 dist/static. Every URL in the bundle is relative to its page, so the folder
 runs from any path on any static host. Fails when a page cannot be exported.
 
@@ -318,8 +321,8 @@ Usage:
   gosx <command> [arguments]
 
 Commands:
-  build [--offline|--msix|--sign] [--appinstaller <uri>] <dir>
-                       Build GoSX application
+  build [--dev|--prod|--offline|--msix|--sign] [--appinstaller <uri>] <dir>
+                       Build GoSX application for production (default)
   assets plan|build|execute [path...]
                        Plan, build, or execute Scene3D/game assets
   build-runtime [--ouroboros-out dir --inventory file --root dir] [outdir]
@@ -374,36 +377,44 @@ func cmdBuild() {
 		fmt.Fprintln(os.Stderr, "Usage: gosx build [--dev|--prod|--go-wasm-only|--offline|--msix|--sign] [--output dir] [--appinstaller <uri>] [--scene-budget file] [--islands-backend vm|auto] [--cpu-profile file] [--perf-app ID] [--go-tags a,b] <dir>")
 		os.Exit(1)
 	}
-	opts := BuildOptions{Dev: true}
+	dir, opts, err := parseBuildArgs(os.Args[2:])
+	if err == nil {
+		err = RunBuildWithOptions(dir, opts)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "build error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func parseBuildArgs(args []string) (string, BuildOptions, error) {
+	opts := BuildOptions{}
 	dir := ""
-	for i := 2; i < len(os.Args); i++ {
-		arg := os.Args[i]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch arg {
 		case "--dev":
 			opts.Dev = true
 		case "--prod":
-			opts.Dev = false
+			// Compatibility alias: production is already the default.
 		case "--go-wasm-only":
 			opts.GoWASMOnly = true
 		case "--go-tags":
 			i++
-			if i >= len(os.Args) {
-				fmt.Fprintln(os.Stderr, "build error: --go-tags requires tags")
-				os.Exit(1)
+			if i >= len(args) {
+				return "", opts, fmt.Errorf("--go-tags requires tags")
 			}
-			tags, err := parseGoTags(os.Args[i])
+			tags, err := parseGoTags(args[i])
 			if err != nil {
-				fmt.Fprintln(os.Stderr, "build error:", err)
-				os.Exit(1)
+				return "", opts, err
 			}
 			opts.GoTags = tags
 		case "--output":
 			i++
-			if i >= len(os.Args) {
-				fmt.Fprintln(os.Stderr, "build error: --output requires a directory")
-				os.Exit(1)
+			if i >= len(args) {
+				return "", opts, fmt.Errorf("--output requires a directory")
 			}
-			opts.OutputDir = os.Args[i]
+			opts.OutputDir = args[i]
 		case "--offline":
 			opts.Offline = true
 		case "--msix":
@@ -413,38 +424,34 @@ func cmdBuild() {
 			opts.MSIX = true
 		case "--appinstaller":
 			i++
-			if i >= len(os.Args) {
-				fmt.Fprintln(os.Stderr, "build error: --appinstaller requires a URI")
-				os.Exit(1)
+			if i >= len(args) {
+				return "", opts, fmt.Errorf("--appinstaller requires a URI")
 			}
-			opts.AppInstallerURI = os.Args[i]
+			opts.AppInstallerURI = args[i]
 		case "--islands-backend", "--cpu-profile":
 			i++
-			if i >= len(os.Args) {
-				fmt.Fprintf(os.Stderr, "build error: %s requires a value\n", arg)
-				os.Exit(1)
+			if i >= len(args) {
+				return "", opts, fmt.Errorf("%s requires a value", arg)
 			}
 			if arg == "--islands-backend" {
-				opts.IslandsBackend = os.Args[i]
+				opts.IslandsBackend = args[i]
 			} else {
-				opts.CPUProfile = os.Args[i]
+				opts.CPUProfile = args[i]
 			}
 		case "--scene-budget":
 			i++
-			if i >= len(os.Args) {
-				fmt.Fprintln(os.Stderr, "build error: --scene-budget requires a file")
-				os.Exit(1)
+			if i >= len(args) {
+				return "", opts, fmt.Errorf("--scene-budget requires a file")
 			}
-			opts.SceneBudgetPath = os.Args[i]
+			opts.SceneBudgetPath = args[i]
 		case "--scene-budget-strict":
 			opts.SceneBudgetStrict = true
 		case "--perf-app":
 			i++
-			if i >= len(os.Args) {
-				fmt.Fprintln(os.Stderr, "build error: --perf-app requires an app ID")
-				os.Exit(1)
+			if i >= len(args) {
+				return "", opts, fmt.Errorf("--perf-app requires an app ID")
 			}
-			opts.PerfAppID = os.Args[i]
+			opts.PerfAppID = args[i]
 		default:
 			if strings.HasPrefix(arg, "--output=") {
 				opts.OutputDir = strings.TrimPrefix(arg, "--output=")
@@ -465,8 +472,7 @@ func cmdBuild() {
 			if strings.HasPrefix(arg, "--go-tags=") {
 				tags, err := parseGoTags(strings.TrimPrefix(arg, "--go-tags="))
 				if err != nil {
-					fmt.Fprintln(os.Stderr, "build error:", err)
-					os.Exit(1)
+					return "", opts, err
 				}
 				opts.GoTags = tags
 				continue
@@ -476,20 +482,15 @@ func cmdBuild() {
 				continue
 			}
 			if strings.HasPrefix(arg, "--") {
-				fmt.Fprintf(os.Stderr, "build error: unknown flag %s\n", arg)
-				os.Exit(1)
+				return "", opts, fmt.Errorf("unknown flag %s", arg)
 			}
 			dir = arg
 		}
 	}
 	if dir == "" {
-		fmt.Fprintln(os.Stderr, "build error: missing app directory")
-		os.Exit(1)
+		return "", opts, fmt.Errorf("missing app directory")
 	}
-	if err := RunBuildWithOptions(dir, opts); err != nil {
-		fmt.Fprintf(os.Stderr, "build error: %v\n", err)
-		os.Exit(1)
-	}
+	return dir, opts, nil
 }
 
 func cmdDev() {
