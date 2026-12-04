@@ -1793,6 +1793,55 @@ test("bootstrap exposes managed pixel surfaces to surface engines", async () => 
   assert.equal(mount.children[0].textContent, "server fallback");
 });
 
+test("pixel-perfect surfaces letterbox whole scales and smooth smaller mounts through resize", async () => {
+  const mount = new FakeElement("div", null);
+  mount.id = "pixel-scale-root";
+  mount.width = 1000;
+  mount.height = 700;
+  const env = createContext({
+    elements: [mount],
+    engineFactories: { PixelScale() { return {}; } },
+    manifest: {
+      engines: [{
+        id: "pixel-scale", component: "PixelScale", kind: "surface",
+        mountId: "pixel-scale-root", capabilities: ["pixel-surface", "canvas"],
+        pixelSurface: { width: 320, height: 180, scaling: "pixel-perfect", vsync: false },
+      }],
+    },
+  });
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  const frame = env.context.__gosx_engine_frame("pixel-scale");
+  const canvas = frame.canvas;
+  const context = canvas.getContext("2d");
+  const observer = env.resizeObservers.find((candidate: { targets: Set<unknown> }) => candidate.targets.has(mount));
+  assert.ok(observer, "pixel surface observes mount size");
+  for (const size of [
+    { w: 1000, h: 700, scale: 3, left: 20, top: 80, crisp: true },
+    { w: 200, h: 100, scale: 100 / 180, left: (200 - 320 * (100 / 180)) / 2, top: 0, crisp: false },
+    { w: 320, h: 180, scale: 1, left: 0, top: 0, crisp: true },
+    { w: 640, h: 400, scale: 2, left: 0, top: 20, crisp: true },
+  ]) {
+    mount.width = size.w;
+    mount.height = size.h;
+    observer.trigger([mount]);
+    const layout = frame.layout();
+    assert.equal(layout.scaleX, size.scale);
+    assert.equal(layout.scaleY, size.scale);
+    assert.equal(layout.left, size.left);
+    assert.equal(layout.top, size.top);
+    assert.equal(canvas.style.width, 320 * size.scale + "px");
+    assert.equal(canvas.style.height, 180 * size.scale + "px");
+    assert.equal(canvas.style.imageRendering, size.crisp ? "pixelated" : "auto");
+    assert.equal(context.imageSmoothingEnabled, !size.crisp);
+    assert.deepEqual(JSON.parse(JSON.stringify(frame.toPixel(size.w / 2, size.h / 2))), { x: 160, y: 90, inside: true });
+    assert.equal(frame.toPixel(size.left - 0.01, size.h / 2).inside, false);
+    frame.present();
+    assert.equal(context.imageSmoothingEnabled, !size.crisp);
+  }
+  env.context.__gosx_dispose_engine("pixel-scale");
+});
+
 test("bootstrap restores server fallback when pixel-surface engine mount fails", async () => {
   const mount = new FakeElement("div", null);
   const fallback = new FakeElement("p", null);
