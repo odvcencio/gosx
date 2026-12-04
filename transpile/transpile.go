@@ -1920,7 +1920,11 @@ func (t *transpiler) emitGoExpr(n *gotreesitter.Node) string {
 			}
 		case "index_expression":
 			operand, index := t.childByField(n, "operand"), t.childByField(n, "index")
-			if strings.HasPrefix(t.inferTernaryBranchGoType(operand), "[]") {
+			operandType := t.inferTernaryBranchGoType(operand)
+			if operandType == "string" {
+				return fmt.Sprintf("%s([]byte(%s), %s)", t.gosxRef("ExprIndex"), t.emitGoExpr(operand), t.emitGoExpr(index))
+			}
+			if strings.HasPrefix(operandType, "[]") {
 				return fmt.Sprintf("%s(%s, %s)", t.gosxRef("ExprIndex"), t.emitGoExpr(operand), t.emitGoExpr(index))
 			}
 		}

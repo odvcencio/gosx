@@ -440,6 +440,10 @@ const (
 // carried in Expr.Type. Unmarked indexes retain their historical behavior.
 const IndexTypedMap = "typed-map"
 
+// IndexTypedSlice marks an OpIndex whose statically known slice element type
+// is carried in Expr.Type, including when the slice is empty or nil.
+const IndexTypedSlice = "typed-slice"
+
 // Program is the client-side representation of an island component.
 // It is the VM-oriented artifact shipped to the browser, distinct from the
 // compiler IR.

@@ -46,13 +46,26 @@ func stripTranspilePreamble(id, src string) (string, error) {
 	return strings.TrimPrefix(src, transpilePreamble), nil
 }
 
+func stripCasePreamble(c Case, src string) (string, error) {
+	body, err := stripTranspilePreamble(c.ID, src)
+	if err != nil {
+		return "", err
+	}
+	for _, path := range c.Imports {
+		prefix := fmt.Sprintf("import %q\n", path)
+		if !strings.HasPrefix(body, prefix) {
+			return "", fmt.Errorf("case %q: missing import %q in transpile output", c.ID, path)
+		}
+		body = strings.TrimPrefix(body, prefix)
+	}
+	return body, nil
+}
+
 // transpileModule is a cached temp Go module (`replace` to gosxModuleRoot(),
 // go.sum copied verbatim — the same shape readme_example_test.go uses) that
 // every case's generated program builds inside. One module serves both the
-// batched program (source.go's gsxSource never imports anything beyond
-// "m31labs.dev/gosx", "encoding/json", and "fmt", so the dependency set —
-// and therefore go.mod/go.sum — never changes per case) and each isolated,
-// expected-to-fail case build.
+// batched program and each isolated, expected-to-fail case build. Case imports
+// stay within GoSX, so the dependency set and go.mod/go.sum are shared.
 type transpileModule struct {
 	dir string
 }
@@ -135,10 +148,13 @@ func (m *transpileModule) buildAndRun(program string) (stdout, buildErr, runErr 
 // preamble already stripped) and calls (one `results["id"] = ...` line per
 // declared component) into a complete, runnable main package that JSON-
 // encodes every case's rendered HTML to stdout.
-func wrapProgram(decls, calls string) string {
+func wrapProgram(decls, calls string, imports []string) string {
 	var b strings.Builder
 	b.WriteString("package main\n\n")
 	b.WriteString("import (\n\t\"encoding/json\"\n\t\"fmt\"\n\n\tgosx \"m31labs.dev/gosx\"\n)\n\n")
+	for _, path := range imports {
+		fmt.Fprintf(&b, "import %q\n", path)
+	}
 	b.WriteString(decls)
 	b.WriteString("\nfunc main() {\n")
 	b.WriteString("\tresults := map[string]string{}\n")
@@ -212,6 +228,8 @@ func runTranspileBatch(t *testing.T, cases []Case) map[string]transpileResult {
 	results := make(map[string]transpileResult, len(cases))
 
 	var decls, calls strings.Builder
+	var imports []string
+	seenImports := map[string]bool{}
 	batched := 0
 	for _, c := range ordered {
 		if _, expectUnsupported := c.Unsupported[Transpile]; expectUnsupported {
@@ -229,18 +247,24 @@ func runTranspileBatch(t *testing.T, cases []Case) map[string]transpileResult {
 			results[c.ID] = transpileResult{Err: err.Error()}
 			continue
 		}
-		body, err := stripTranspilePreamble(c.ID, out)
+		body, err := stripCasePreamble(c, out)
 		if err != nil {
 			t.Fatalf("runTranspileBatch: %v", err)
 		}
 		decls.WriteString(body)
+		for _, path := range c.Imports {
+			if !seenImports[path] {
+				imports = append(imports, path)
+				seenImports[path] = true
+			}
+		}
 		decls.WriteString("\n")
 		calls.WriteString(caseCallLine(c))
 		batched++
 	}
 
 	if batched > 0 {
-		program := wrapProgram(decls.String(), calls.String())
+		program := wrapProgram(decls.String(), calls.String(), imports)
 		stdout, buildErr, runErr := module.buildAndRun(program)
 		if buildErr != "" {
 			t.Fatalf("go build rejected a case the table does not mark Unsupported[Transpile]; either the case is wrong or it needs an Unsupported[Transpile] entry:\n%s\n--- generated main.go ---\n%s", buildErr, program)
@@ -277,11 +301,11 @@ func runIsolatedTranspileCase(t *testing.T, module *transpileModule, c Case) tra
 	if err != nil {
 		return transpileResult{Err: err.Error()}
 	}
-	body, err := stripTranspilePreamble(c.ID, out)
+	body, err := stripCasePreamble(c, out)
 	if err != nil {
 		t.Fatalf("runIsolatedTranspileCase: %v", err)
 	}
-	program := wrapProgram(body+"\n", caseCallLine(c))
+	program := wrapProgram(body+"\n", caseCallLine(c), c.Imports)
 	stdout, buildErr, runErr := module.buildAndRun(program)
 	if buildErr != "" {
 		return transpileResult{Err: strings.TrimSpace(buildErr)}

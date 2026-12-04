@@ -17,6 +17,27 @@ package evalparity
 // leaving implicit.
 var cases = []Case{
 	// --- numeric -----------------------------------------------------
+	{ID: "numeric_literal_legacy_octal", Category: "numeric", Expr: "012", Want: "10", Note: "a leading zero denotes a Go octal integer"},
+	{ID: "numeric_literal_octal", Category: "numeric", Expr: "0o12", Want: "10", Note: "the explicit Go octal prefix is accepted"},
+	{ID: "numeric_literal_hex", Category: "numeric", Expr: "0xCAFE", Want: "51966", Note: "hexadecimal integer literals use Go rules"},
+	{ID: "numeric_literal_binary", Category: "numeric", Expr: "0b1010", Want: "10", Note: "binary integer literals use Go rules"},
+	{ID: "numeric_literal_underscore", Category: "numeric", Expr: "1_234", Want: "1234", Note: "integer digit separators are accepted"},
+	{ID: "numeric_literal_octal_underscore", Category: "numeric", Expr: "0_12", Want: "10", Note: "a separator after the leading octal zero preserves the base"},
+	{ID: "numeric_literal_hex_underscore", Category: "numeric", Expr: "0X_FF", Want: "255", Note: "an uppercase base prefix may be followed by a separator"},
+	{ID: "numeric_literal_binary_underscore", Category: "numeric", Expr: "0B_1010", Want: "10", Note: "binary prefixes and separators use Go rules"},
+	{ID: "numeric_literal_negative_octal", Category: "numeric", Expr: "-0O_12", Want: "-10", Note: "negative integer literals preserve the Go base and separators"},
+
+	// --- signal mutation boundary -----------------------------------
+	{
+		ID: "signal_update_scalar_rejected", Category: "signals",
+		Note:    "The island parser cannot emit a transform function for Update. Lowering rejects Update explicitly; existing OpSignalUpdate bytecode reports unsupported_signal_update without evaluating its operand or changing the signal. Native Signal.Update still calls fn(cur).",
+		Imports: []string{"m31labs.dev/gosx/signal"}, Setup: "count := signal.New(3)",
+		Expr: "count.Update(props.Next)", PropsFields: "Next int", PropsLiteral: "Next: 9", PropsValue: map[string]any{"Next": 9}, Want: "",
+		Unsupported: map[Backend]string{
+			Transpile: "Go requires a func(int) int transform and Update has no result value.",
+			VM:        "Signal.Update transforms cannot be emitted by the island parser; use Set with a computed value.",
+		},
+	},
 
 	{
 		ID:       "numeric_int_add_literal",
@@ -447,6 +468,42 @@ var cases = []Case{
 	},
 
 	// --- indexing --------------------------------------------------------
+	{
+		ID: "index_string_utf8_byte", Category: "indexing", Note: "string indexing returns the first UTF-8 byte as a number, not a one-byte string or a rune",
+		Expr: "props.S[0]", PropsFields: "S string", PropsLiteral: `S: "é"`, PropsValue: map[string]any{"S": "é"}, Want: "195",
+	},
+	{
+		ID: "index_string_negative", Category: "indexing", Note: "a negative string index returns byte zero without panicking",
+		Expr: "props.S[props.I]", PropsFields: "S string\nI int", PropsLiteral: `S: "A", I: -1`, PropsValue: map[string]any{"S": "A", "I": -1}, Want: "0",
+	},
+	{
+		ID: "index_string_past_end", Category: "indexing", Note: "a string index at its length returns byte zero without panicking",
+		Expr: "props.S[props.I]", PropsFields: "S string\nI int", PropsLiteral: `S: "A", I: 1`, PropsValue: map[string]any{"S": "A", "I": 1}, Want: "0",
+	},
+	{
+		ID: "index_bool_slice_negative", Category: "indexing", Note: "a negative bool slice index returns false",
+		Expr: "props.Items[props.I]", PropsFields: "Items []bool\nI int", PropsLiteral: "Items: []bool{true}, I: -1", PropsValue: map[string]any{"Items": []bool{true}, "I": -1}, Want: "false",
+	},
+	{
+		ID: "index_bool_slice_past_end", Category: "indexing", Note: "an oversized bool slice index returns false",
+		Expr: "props.Items[props.I]", PropsFields: "Items []bool\nI int", PropsLiteral: "Items: []bool{true}, I: 9", PropsValue: map[string]any{"Items": []bool{true}, "I": 9}, Want: "false",
+	},
+	{
+		ID: "index_string_slice_negative", Category: "indexing", Note: "a negative string slice index returns the empty string",
+		Expr: "props.Items[props.I]", PropsFields: "Items []string\nI int", PropsLiteral: `Items: []string{"a"}, I: -1`, PropsValue: map[string]any{"Items": []string{"a"}, "I": -1}, Want: "",
+	},
+	{
+		ID: "index_string_slice_past_end", Category: "indexing", Note: "an oversized string slice index returns the empty string",
+		Expr: "props.Items[props.I]", PropsFields: "Items []string\nI int", PropsLiteral: `Items: []string{"a"}, I: 9`, PropsValue: map[string]any{"Items": []string{"a"}, "I": 9}, Want: "",
+	},
+	{
+		ID: "index_bool_slice_nil", Category: "indexing", Note: "a nil bool slice retains its element zero type without a sample element",
+		Expr: "props.Items[0]", PropsFields: "Items []bool", PropsLiteral: "Items: nil", PropsValue: map[string]any{"Items": []bool(nil)}, Want: "false",
+	},
+	{
+		ID: "index_string_slice_empty", Category: "indexing", Note: "an empty string slice retains its element zero type without a sample element",
+		Expr: "props.Items[0]", PropsFields: "Items []string", PropsLiteral: "Items: []string{}", PropsValue: map[string]any{"Items": []string{}}, Want: "",
+	},
 
 	{
 		ID:           "index_slice_inbounds",

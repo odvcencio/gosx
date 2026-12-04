@@ -26,6 +26,12 @@ type Case struct {
 	// of a <div>, e.g. "props.A / props.B" or "7 / 2".
 	Expr string
 
+	// Setup contains declarations or statements before the return expression.
+	Setup string
+
+	// Imports contains additional package paths required by Setup or ExtraTypes.
+	Imports []string
+
 	// PropsFields, when non-empty, is the Go struct-field block (one field
 	// per line, no braces) declared as this case's Props type, e.g.
 	// "A int\nB int". Empty means the component takes no props.
