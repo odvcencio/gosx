@@ -103,6 +103,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/gpu/jsgpu` | experimental | yes | The WebGPU backend for render/gpu, implemented against syscall/js and navigator.gpu. |
 | `render/gpu/stub` | experimental | no | Provides a non-WASM implementation of gpu.Device that returns ErrUnsupported from every constructor. |
 | `render/lit2d` | experimental | yes | Defines the scene contract for a lit pixel-art renderer with depth, parallax, sunlight, global illumination, and palette presentation. |
+| `render/palette` | experimental | yes | Snaps sRGB framebuffers to a caller-supplied palette, with ordered dither anchored to world pixels. |
 | `scene` | stable | yes | GoSX's typed authoring surface for Scene3D content: meshes, lights, cameras, particles, physics, motion, and (via this file) audio. |
 | `scene/capability` | stable | yes | The single source of truth for which Scene3D rendering backend can faithfully render a given feature set. |
 | `scene/earcut` | stable | yes | A faithful Go port of mapbox/earcut, the canonical ear-clipping polygon triangulation library (https://github.com/mapbox/earcut). |
