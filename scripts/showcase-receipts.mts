@@ -24,7 +24,32 @@ const lighthouseFiles = fs.readdirSync(path.join(evidenceDir, 'lighthouse'));
 const lhPages = [];
 let lighthouseVersion = '';
 let userAgent = '';
-const lighthousePaths = ['/', '/docs', '/docs/getting-started/', '/demos/', meta.featuredPath, '/capabilities/', '/performance/'];
+const timingAudits = {
+  lcpMs: 'largest-contentful-paint',
+  tbtMs: 'total-blocking-time',
+  fcpMs: 'first-contentful-paint',
+  speedIndexMs: 'speed-index',
+};
+type LcpElement = { selector: string; snippet: string };
+type Run = { [key: string]: number | LcpElement | undefined; lcpElement?: LcpElement };
+const lcpElement = (report: { audits?: Record<string, { details?: unknown }> }): LcpElement | undefined => {
+  const findNode = (value: unknown): LcpElement | undefined => {
+    if (!value || typeof value !== 'object') return undefined;
+    const node = value as { type?: unknown; selector?: string; snippet?: string };
+    if (node.type === 'node' && (node.selector || node.snippet)) {
+      return { selector: node.selector || '', snippet: node.snippet || '' };
+    }
+    for (const child of Object.values(value)) {
+      const node = findNode(child);
+      if (node) return node;
+    }
+  };
+  for (const id of ['lcp-breakdown-insight', 'largest-contentful-paint-element', 'lcp-discovery-insight']) {
+    const node = findNode(report.audits?.[id]?.details);
+    if (node) return node;
+  }
+};
+const lighthousePaths = ['/', '/docs', '/docs/getting-started/', '/docs/scene3d', '/demos/', meta.featuredPath, '/capabilities/', '/performance/', '/counter/'];
 for (const route of lighthousePaths) {
   const runFiles = [1, 2, 3].map(run => {
     const file = path.join(evidenceDir, 'lighthouse', `${slug(route)}-run${run}.json`);
@@ -36,23 +61,35 @@ for (const route of lighthousePaths) {
     if (!report.categories || typeof cls !== 'number') {
       throw new Error(`incomplete Lighthouse result for ${route} run ${index + 1}; inspect ${slug(route)}-run${index + 1}.err`);
     }
+    for (const id of Object.values(timingAudits)) {
+      const value = report.audits?.[id]?.numericValue;
+      if (!Number.isFinite(value) || value < 0) {
+        throw new Error(`invalid Lighthouse ${id} for ${route} run ${index + 1}`);
+      }
+    }
   }
   lighthouseVersion ||= runFiles[0].lighthouseVersion || 'unknown Lighthouse';
   userAgent ||= runFiles[0].userAgent || runFiles[0].environment?.networkUserAgent || 'unknown Chrome';
-  const runs = runFiles.map(report => {
+  const runs: Run[] = runFiles.map(report => {
     const categories = report.categories;
     const value = id => Math.round(categories[id].score * 100);
+    const element = lcpElement(report);
     return {
       performance: value('performance'),
       accessibility: value('accessibility'),
       bestPractices: value('best-practices'),
       seo: value('seo'),
       cls: Number(report.audits['cumulative-layout-shift'].numericValue.toFixed(4)),
+      ...Object.fromEntries(Object.entries(timingAudits).map(([key, id]) => [key, Number(report.audits[id].numericValue.toFixed(4))])),
+      ...(element ? { lcpElement: element } : {}),
     };
   });
-  const keys = Object.keys(runs[0]);
-  const med = Object.fromEntries(keys.map(key => [key, Number(median(runs.map(run => run[key])).toFixed(4))]));
-  lhPages.push({ path: route, runs, median: med });
+  const keys = Object.keys(runs[0]).filter(key => key !== 'lcpElement');
+  const med: Record<string, number | LcpElement> = Object.fromEntries(keys.map(key => [key, Number(median(runs.map(run => run[key])).toFixed(4))]));
+  // The element belongs to the run with median LCP, not a median of strings.
+  const medianLCPRun = runs.find(run => run.lcpMs === med.lcpMs);
+  if (medianLCPRun?.lcpElement) med.lcpElement = medianLCPRun.lcpElement;
+  lhPages.push({ path: route, ...(route === '/counter/' ? { app: 'scaffold' } : {}), runs, median: med });
 }
 
 const gpuRows = readJSON(path.join(evidenceDir, 'gpu', 'gpu-showcase-receipts.json'));
@@ -142,16 +179,16 @@ const receipt = {
   machine: meta.machine,
   lighthouse: {
     browser: `${userAgent} · Lighthouse ${lighthouseVersion}`,
-    method: 'Lighthouse mobile emulation against the local production-shaped build; shared Chrome process with cache and origin storage cleared before each run; median of three cold runs.',
+    method: 'Lighthouse mobile emulation against local production-shaped docs and scaffold builds; shared Chrome process with cache and origin storage cleared before each run; median of three cold runs.',
     loadAverageStart: meta.lighthouseLoadAverageStart,
     loadAverageEnd: meta.lighthouseLoadAverageEnd,
     runCount: 3,
     pages: lhPages,
   },
   gpu: {
-    label: 'RTX 5070 Ti desktop, not a mid-range laptop',
+    label: meta.gpuLabel || 'RTX 5070 Ti desktop, not a mid-range laptop',
     browser: browserVersion,
-    method: 'Windows Chrome with ANGLE D3D11 at 1440x900; separate WebGPU and forced WebGL2 runs; each scene received 240 alternating 2 px wheel-zoom inputs while 240 animation frames were sampled.',
+    method: meta.gpuMethod || 'Windows Chrome with ANGLE D3D11 at 1440x900; separate WebGPU and forced WebGL2 runs; each scene received 240 alternating 2 px wheel-zoom inputs while 240 animation frames were sampled.',
     scenes,
   },
   bundles,
@@ -163,7 +200,7 @@ const receipt = {
   },
 };
 
-const requiredPages = new Set(['/', '/docs', '/docs/getting-started/', '/demos/', '/capabilities/', '/performance/']);
+const requiredPages = new Set(lighthousePaths);
 for (const page of receipt.lighthouse.pages) requiredPages.delete(page.path);
 if (requiredPages.size) throw new Error(`missing required Lighthouse paths: ${[...requiredPages].join(', ')}`);
 if (!receipt.lighthouse.pages.some(page => page.path === meta.featuredPath)) throw new Error('missing featured demo Lighthouse run');
