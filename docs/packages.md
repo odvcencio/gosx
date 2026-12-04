@@ -102,6 +102,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/gpu/headless` | experimental | yes | A server-side, pure-Go implementation of gpu.Device that renders into a CPU-backed RGBA framebuffer instead of a real GPU. |
 | `render/gpu/jsgpu` | experimental | yes | The WebGPU backend for render/gpu, implemented against syscall/js and navigator.gpu. |
 | `render/gpu/stub` | experimental | no | Provides a non-WASM implementation of gpu.Device that returns ErrUnsupported from every constructor. |
+| `render/lit2d` | experimental | yes | Defines the scene contract for a lit pixel-art renderer with depth, parallax, sunlight, global illumination, and palette presentation. |
 | `scene` | stable | yes | GoSX's typed authoring surface for Scene3D content: meshes, lights, cameras, particles, physics, motion, and (via this file) audio. |
 | `scene/capability` | stable | yes | The single source of truth for which Scene3D rendering backend can faithfully render a given feature set. |
 | `scene/earcut` | stable | yes | A faithful Go port of mapbox/earcut, the canonical ear-clipping polygon triangulation library (https://github.com/mapbox/earcut). |
@@ -246,6 +247,8 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `perf/scene3d_bench` | internal-use | yes | Provides a head-to-head benchmark harness comparing GoSX Scene3D against a Three.js reference harness across five canonical 3D workloads: |
 | `perf/wire` | internal-use | yes | Measures what a page costs over the network before any script runs: the document, every resource the HTML asks the browser to load, and every runtime asset the GoSX manifest tells the bootstrap to fetch. |
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
+| `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
+| `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
 | `scripts` | internal-use | yes | Verifies the generated client bundle artifacts promised by client/js/bootstrap-src/chunks.json. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |
 | `scripts/scene3d-temporal-reference` | internal-use | yes | Records matched, fixed-step WebGPU frames from the Scene3D benchmark museum. |

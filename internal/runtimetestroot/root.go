@@ -19,14 +19,41 @@ import (
 	"m31labs.dev/gosx/internal/runtimebundle"
 )
 
-var once sync.Once
-var root string
-var rootErr error
+var (
+	mu      sync.Mutex
+	root    string
+	rootErr error
+)
 
-// Root builds once per process. The source location belongs to this GoSX
-// module, including when another module imports runtimetest.
+// The cache location is read when the package loads, before any test runs.
+// Tests that point GOSX_RUNTIME_CACHE or the user cache directory at their
+// own temporary folder must not move the shared root there: the folder is
+// deleted when that test ends, while later tests still use the root.
+var startCacheRoot, startCacheErr = cacheRootFromEnv()
+
+func cacheRootFromEnv() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("GOSX_RUNTIME_CACHE")); dir != "" {
+		return dir, nil
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "gosx", "runtime"), nil
+}
+
+// Root builds once per process and rebuilds if the root has been removed.
+// The source location belongs to this GoSX module, including when another
+// module imports runtimetest.
 func Root() (string, error) {
-	once.Do(func() { root, rootErr = build() })
+	mu.Lock()
+	defer mu.Unlock()
+	if rootErr == nil && root != "" {
+		if _, err := os.Stat(filepath.Join(root, "build.json")); err == nil {
+			return root, nil
+		}
+	}
+	root, rootErr = build()
 	return root, rootErr
 }
 
@@ -54,14 +81,10 @@ func build() (string, error) {
 			moduleRoot = parent
 		}
 	}
-	cacheRoot := strings.TrimSpace(os.Getenv("GOSX_RUNTIME_CACHE"))
-	if cacheRoot == "" {
-		base, err := os.UserCacheDir()
-		if err != nil {
-			return "", err
-		}
-		cacheRoot = filepath.Join(base, "gosx", "runtime")
+	if startCacheErr != nil {
+		return "", startCacheErr
 	}
+	cacheRoot := startCacheRoot
 	compiled, err := runtimebundle.CompileCached(moduleRoot, cacheRoot)
 	if err != nil {
 		return "", err
