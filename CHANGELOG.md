@@ -7,6 +7,15 @@
 - `runtimetest.Root(testing.TB)` builds a cached runtime root for GoSX and
   consumer tests. Tests can read compiled scripts and compressed sidecars
   without relying on committed JavaScript bundles.
+- `audio.SFXConfig.Fallback`, an opt-in `audio.FallbackSource` hook that
+  supplies mono float32 PCM for a clip with no asset, a failed load or a
+  decode still pending. The default (nil) keeps today's behavior. The first
+  miss for an id asks the source on the calling game goroutine and caches the
+  uploaded buffer per pool, id and sample rate; `NewSFX` never calls it, and
+  decoded assets take over on the next play. `SFX.PrepareFallback(ids...)`
+  warms ids during loading. `audiohost.PCMHost` lets hosts take PCM buffers
+  directly, which the browser host implements. GoSX ships no sounds; design
+  them in Cicada.
 - Lit2d reusable frame builder and wire format v1, with Go and strictly typed
   TypeScript decoders, Go-generated cross-language fixtures and decoder fuzzing.
   Frames carry scroll classes, sprites, light rows, layer references, casters,

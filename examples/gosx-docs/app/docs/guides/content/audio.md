@@ -125,6 +125,15 @@ Limits:
 created, and the drop and steal counts. `voice.Stop()`, `voice.SetVolume(v)` and
 `sfx.StopAll()` end or adjust voices.
 
+### Placeholder sounds
+
+By default a clip with no asset is an error, and a known clip loads
+synchronously. To play a placeholder while an asset is missing, failed or still
+decoding, set `SFXConfig.Fallback` to a `FallbackSource`. The real asset loads
+in the background and the next play uses it; existing one-shots finish
+normally. GoSX ships no sounds: sound design lives in Cicada. See
+[Placeholder sound effects](audio-fallback.md).
+
 ### Positional sound
 
 Give the playback a position and the voice plays through a 3D panner (HRTF) with
