@@ -1,0 +1,498 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/render/bundle"
+	"m31labs.dev/gosx/render/gpu/headless"
+	"m31labs.dev/gosx/scene"
+	"m31labs.dev/gosx/scene/preview"
+)
+
+const nativeGPUWidth, nativeGPUHeight = 320, 240
+
+// TestNativeGPUShaderParity runs render_full.go -> bundle.Renderer -> jsgpu in
+// Chrome, so native lit/shadow WGSL really executes on a GPU. No bootstrap.js or
+// TypeScript Scene3D renderer is loaded. Both renderers receive the exact same
+// RenderBundle lowered by scene/preview, at time zero and the same resolution.
+//
+// Run on a GPU host (or under its gpu-chrome.sh wrapper):
+//
+//	GOWORK=off GOSX_WATER_E2E_REQUIRE_WEBGPU=1 go test -tags e2e -v -count=1 -run '^TestNativeGPUShaderParity$' -timeout 10m ./e2e/
+//
+// GOSX_RENDER_OUT optionally retains both PNGs, an absolute-difference PNG, and
+// raw GPU timestamp samples in JSON for each fixture. GPU p50/p95 cover the first
+// pass's beginning through the last pass's end, including culling, shadows and
+// postprocessing; they exclude CPU encoding, readback and presentation latency.
+func TestNativeGPUShaderParity(t *testing.T) {
+	requireRenderGPU(t) // same opt-in and skip reason as TestDOFGatherOnGPU
+	root := e2eRepoRoot(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><canvas id="native" width="%d" height="%d"></canvas><script>%s</script>`, nativeGPUWidth, nativeGPUHeight, nativeGPUPage)
+	}))
+	t.Cleanup(server.Close)
+	url := server.URL
+	if e2eWindowsRelay() {
+		url = e2eExposeToWindows(t, url)
+	}
+	browser := newBrowserPage(t, e2eChromePath(t), map[string]any{
+		"enable-unsafe-webgpu": true, "ignore-gpu-blocklist": true,
+	}, nativeGPUWidth+80, nativeGPUHeight+80, "", 8*time.Minute)
+	browser.navigate(t, url)
+	var probe struct{ Reason, Adapter string }
+	browser.eval(t, `nativeGPUProbe()`, &probe)
+	if probe.Reason != "" {
+		t.Skipf("needs a GPU-capable Chrome: %s", probe.Reason)
+	}
+	t.Logf("native WebGPU adapter: %s", probe.Adapter)
+
+	// Probe first: machines without a usable GPU do not build a large WASM file.
+	dir := buildNativeGPUWASM(t, root)
+	assets := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	t.Cleanup(assets.Close)
+	assetURL := assets.URL
+	if e2eWindowsRelay() {
+		assetURL = e2eExposeToWindows(t, assetURL)
+	}
+	// Navigate to the same origin as the WASM assets (Go's streaming loader uses
+	// fetch). The small fixture page is written only into the test's temp dir.
+	page := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><canvas id="native" width="%d" height="%d"></canvas><script src="/wasm_exec.js"></script><script>%s</script>`, nativeGPUWidth, nativeGPUHeight, nativeGPUPage)
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	browser.navigate(t, assetURL)
+	browser.eval(t, `nativeGPULoad()`, nil)
+
+	for _, fixture := range nativeGPUFixtures() {
+		t.Run(fixture.name, func(t *testing.T) {
+			frame := preview.Bundle(fixture.props, preview.Options{Width: nativeGPUWidth, Height: nativeGPUHeight})
+			frameJSON, err := json.Marshal(frame)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reference := nativeGPUReference(t, frame, false)
+			nativeGPUAssertFixture(t, fixture.name, frame, reference)
+			request, err := json.Marshal(map[string]any{
+				"id": fixture.name, "bundle": string(frameJSON),
+				"width": nativeGPUWidth, "height": nativeGPUHeight,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Pixels       string
+				GPU          []float64
+				TimingReason string
+				Errors       []string
+			}
+			browser.eval(t, "nativeGPURun("+string(request)+")", &got)
+			if len(got.Errors) != 0 {
+				t.Fatalf("native WebGPU errors: %v", got.Errors)
+			}
+			if errors := browser.PageErrors(); len(errors) != 0 {
+				t.Fatalf("page errors: %v", errors)
+			}
+			pixels, err := base64.StdEncoding.DecodeString(got.Pixels)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pixels) != nativeGPUWidth*nativeGPUHeight*4 {
+				t.Fatalf("readback has %d bytes, want %d RGBA bytes", len(pixels), nativeGPUWidth*nativeGPUHeight*4)
+			}
+			actual := &image.RGBA{Pix: pixels, Stride: nativeGPUWidth * 4, Rect: reference.Rect}
+			nativeGPUArtifacts(t, fixture.name, actual, reference, got.GPU)
+			nativeGPUCompare(t, actual, reference)
+			t.Run("frame_time", func(t *testing.T) {
+				if got.TimingReason != "" {
+					t.Skip(got.TimingReason) // pixel parity above still ran
+				}
+				if len(got.GPU) < 20 {
+					t.Fatalf("only %d GPU timestamp samples, want at least 20", len(got.GPU))
+				}
+				for _, ms := range got.GPU {
+					if ms <= 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
+						t.Fatalf("invalid GPU frame time %v ms", ms)
+					}
+				}
+				sort.Float64s(got.GPU)
+				t.Logf("native %s @%dx%d: whole-frame GPU p50 %.3f ms, p95 %.3f ms over %d timed frames (3 s warm-up)", fixture.name, nativeGPUWidth, nativeGPUHeight, got.GPU[len(got.GPU)/2], got.GPU[len(got.GPU)*95/100], len(got.GPU))
+			})
+		})
+	}
+}
+
+func buildNativeGPUWASM(t *testing.T, root string) string {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "nice", "-n", "15", "go", "build", "-tags", "gosx_native_gpu_e2e", "-o", filepath.Join(dir, "native.wasm"), "./client/wasm")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0", "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build native renderer WASM: %v\n%s", err, out)
+	}
+	cmd = exec.CommandContext(t.Context(), "go", "env", "GOROOT")
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	rootBytes, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go env GOROOT: %v", err)
+	}
+	for _, rel := range []string{"lib/wasm/wasm_exec.js", "misc/wasm/wasm_exec.js"} {
+		data, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(rootBytes)), rel))
+		if err != nil {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, "wasm_exec.js"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	t.Fatal("wasm_exec.js not found under GOROOT")
+	return ""
+}
+
+type nativeGPUFixture struct {
+	name  string
+	props scene.Props
+}
+
+func nativeGPUFixtures() []nativeGPUFixture {
+	no := false
+	base := scene.Props{
+		Width: nativeGPUWidth, Height: nativeGPUHeight, Background: "#101820", AutoRotate: &no,
+		Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 50, Near: 0.1, Far: 40},
+		Environment: scene.Environment{
+			ToneMapping: "aces", Exposure: 1,
+			AmbientColor: "#404858", AmbientIntensity: 0.35,
+			SkyColor: "#ccddff", SkyIntensity: 0.15, GroundColor: "#483c38", GroundIntensity: 0.1,
+		},
+	}
+	material := scene.StandardMaterial{Color: "#b87848", Roughness: 0.8, Metalness: 0.1}
+	light := scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1, Direction: scene.Vector3{X: -0.5, Y: -1, Z: -1}}
+	lit := base
+	lit.Graph = scene.NewGraph(light, scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1.8, Height: 1.8, Depth: 1.8}, Rotation: scene.Euler{X: 0.25, Y: 0.45}, Material: material})
+	shadowed := base
+	shadowed.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 6, Z: 8}, Rotation: scene.Euler{X: math.Atan(6.0 / 8)}, FOV: 50, Near: 0.1, Far: 40}
+	shadowLight := light
+	shadowLight.Direction = scene.Vector3{X: 0.6, Y: -1, Z: -0.3}
+	shadowLight.CastShadow = true
+	shadowed.Graph = scene.NewGraph(shadowLight,
+		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#888888", Roughness: 1}, ReceiveShadow: true},
+		scene.Mesh{ID: "caster", Geometry: scene.BoxGeometry{Width: 2, Height: 2, Depth: 2}, Position: scene.Vector3{X: -1, Y: 1.8}, Material: material, CastShadow: true},
+	)
+	instanced := base
+	instanced.Camera.Position.Z = 8
+	instanced.Graph = scene.NewGraph(light, scene.InstancedMesh{ID: "batch", Count: 5,
+		Geometry: scene.BoxGeometry{Width: 0.9, Height: 0.9, Depth: 0.9}, Material: material,
+		Positions: []scene.Vector3{{X: -2, Y: -0.5}, {X: -1, Y: 0.5}, {}, {X: 1, Y: 0.5}, {X: 2, Y: -0.5}},
+		Rotations: []scene.Euler{{Y: -0.4}, {X: 0.3}, {Y: 0.4}, {X: -0.3}, {Y: 0.6}},
+	})
+	return []nativeGPUFixture{{"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}}
+}
+
+func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {
+	t.Helper()
+	if len(frame.MeshObjects)+len(frame.InstancedMeshes) == 0 {
+		t.Fatal("fixture produced no native mesh draws")
+	}
+	if disableShadows {
+		frame.InstancedMeshes = slices.Clone(frame.InstancedMeshes)
+		frame.MeshObjects = slices.Clone(frame.MeshObjects)
+		for i := range frame.InstancedMeshes {
+			frame.InstancedMeshes[i].CastShadow = false
+		}
+		for i := range frame.MeshObjects {
+			frame.MeshObjects[i].CastShadow = false
+		}
+	}
+	device, surface := headless.New(nativeGPUWidth, nativeGPUHeight)
+	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Destroy()
+	defer renderer.Destroy()
+	if err := renderer.Frame(frame, nativeGPUWidth, nativeGPUHeight, 0); err != nil {
+		t.Fatal(err)
+	}
+	return device.Framebuffer()
+}
+
+// Eight code values per RGBA channel allow float/half-float quantization. A
+// maximum of 1% of pixels may exceed that tolerance at raster/FXAA/shadow edges;
+// the whole-image mean absolute channel error must also stay <= 2/255. No pixel
+// alignment, colour normalization, or adaptive tolerance is applied.
+func nativeGPUCompare(t *testing.T, actual, reference *image.RGBA) {
+	t.Helper()
+	const tolerance, maxBadFraction, maxMeanError = 8, 0.01, 2.0
+	bad, maxDelta, total := 0, 0, 0
+	for i := 0; i < len(reference.Pix); i += 4 {
+		pixelBad := false
+		for c := 0; c < 4; c++ {
+			delta := int(actual.Pix[i+c]) - int(reference.Pix[i+c])
+			if delta < 0 {
+				delta = -delta
+			}
+			total += delta
+			maxDelta = max(maxDelta, delta)
+			pixelBad = pixelBad || delta > tolerance
+		}
+		if pixelBad {
+			bad++
+		}
+	}
+	fraction := float64(bad) / float64(len(reference.Pix)/4)
+	mean := float64(total) / float64(len(reference.Pix))
+	t.Logf("RGBA tolerance %d/255: %.3f%% pixels exceed it, mean channel error %.3f, max %d", tolerance, fraction*100, mean, maxDelta)
+	if fraction > maxBadFraction || mean > maxMeanError {
+		t.Errorf("native GPU/headless parity: want <= 1%% pixels above %d/255 and mean channel error <= 2/255", tolerance)
+	}
+}
+
+func nativeGPUArtifacts(t *testing.T, name string, actual, reference *image.RGBA, samples []float64) {
+	t.Helper()
+	out := os.Getenv("GOSX_RENDER_OUT")
+	if out == "" {
+		return
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	diff := image.NewRGBA(reference.Rect)
+	for i := range diff.Pix {
+		if i%4 == 3 {
+			diff.Pix[i] = 255
+		} else {
+			delta := int(actual.Pix[i]) - int(reference.Pix[i])
+			diff.Pix[i] = uint8(absNativeGPUDelta(delta))
+		}
+	}
+	for label, img := range map[string]*image.RGBA{"gpu": actual, "headless": reference, "diff": diff} {
+		file, err := os.Create(filepath.Join(out, "native-"+name+"-"+label+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(file, img)
+		closeErr := file.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("save PNG: encode %v, close %v", err, closeErr)
+		}
+	}
+	data, err := json.MarshalIndent(map[string]any{"scene": name, "width": nativeGPUWidth, "height": nativeGPUHeight, "gpuMS": samples}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "native-"+name+"-timing.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func absNativeGPUDelta(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// TestNativeGPUParityFixtures also runs without Chrome. It prevents a blank
+// fixture or an ineffective caster from making the GPU comparison vacuous.
+func TestNativeGPUParityFixtures(t *testing.T) {
+	for _, fixture := range nativeGPUFixtures() {
+		t.Run(fixture.name, func(t *testing.T) {
+			frame := preview.Bundle(fixture.props, preview.Options{Width: nativeGPUWidth, Height: nativeGPUHeight})
+			img := nativeGPUReference(t, frame, false)
+			nativeGPUAssertFixture(t, fixture.name, frame, img)
+		})
+	}
+}
+
+func nativeGPUAssertFixture(t *testing.T, name string, frame engine.RenderBundle, img *image.RGBA) {
+	t.Helper()
+	colors := map[[3]byte]int{}
+	for i := 0; i < len(img.Pix); i += 4 {
+		colors[[3]byte{img.Pix[i], img.Pix[i+1], img.Pix[i+2]}]++
+	}
+	largest := 0
+	for _, count := range colors {
+		largest = max(largest, count)
+	}
+	t.Logf("headless fixture: %d colors, most common covers %.1f%%", len(colors), 100*float64(largest)/float64(nativeGPUWidth*nativeGPUHeight))
+	if len(colors) < 4 || largest > nativeGPUWidth*nativeGPUHeight*98/100 {
+		t.Fatalf("fixture is blank or flat: %d colors, most common covers %d pixels", len(colors), largest)
+	}
+	if name == "instanced" && (len(frame.InstancedMeshes) != 1 || frame.InstancedMeshes[0].InstanceCount != 5) {
+		t.Fatalf("fixture must exercise one five-instance GPU draw, got %v", frame.InstancedMeshes)
+	}
+	if name == "shadowed" {
+		unshadowed := nativeGPUReference(t, frame, true)
+		changed := 0
+		for i := 0; i < len(img.Pix); i += 4 {
+			if int(unshadowed.Pix[i])-int(img.Pix[i]) > 16 {
+				changed++
+			}
+		}
+		// Larger than the parity outlier allowance, so dropping the shadow
+		// cannot pass as a few differing edge pixels.
+		t.Logf("caster darkens %d pixels by >16/255 (%.2f%%)", changed, 100*float64(changed)/float64(nativeGPUWidth*nativeGPUHeight))
+		if changed < nativeGPUWidth*nativeGPUHeight*2/100 {
+			t.Fatalf("caster darkened only %d pixels by >16/255, want at least 2%% of the frame", changed)
+		}
+	}
+}
+
+// The hooks add readback usage and timestamps, never change shader source or
+// pipeline state. The WASM fixture mounts render_full.go's engineRenderer and
+// draws through the same bundle.Renderer.Frame as its production entry point.
+const nativeGPUPage = `
+const nativeState = { device: null, context: null, format: '', active: null, errors: [] };
+async function nativeGPUProbe() {
+  if (!navigator.gpu) return {reason: 'navigator.gpu is unavailable'};
+  let adapter;
+  try { adapter = await navigator.gpu.requestAdapter(); }
+  catch (e) { return {reason: 'requestAdapter: ' + e}; }
+  if (!adapter) return {reason: 'no WebGPU adapter'};
+  const info = adapter.info || {}, description = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' ');
+  if (adapter.isFallbackAdapter || info.isFallbackAdapter || /swiftshader|llvmpipe|lavapipe|software/i.test(description))
+    return {reason: 'software/fallback adapter: ' + description};
+  try { const device = await adapter.requestDevice(); device.destroy(); }
+  catch (e) { return {reason: 'requestDevice: ' + e}; }
+  return {adapter: description || 'hardware adapter (description unavailable)'};
+}
+function nativeGPUInstallHooks() {
+  const requestDevice = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function(desc = {}) {
+    const requiredFeatures = new Set(desc.requiredFeatures || []);
+    if (this.features.has('timestamp-query')) requiredFeatures.add('timestamp-query');
+    const device = await requestDevice.call(this, {...desc, requiredFeatures: [...requiredFeatures]});
+    nativeState.device = device;
+    device.addEventListener('uncapturederror', e => nativeState.errors.push(e.error && e.error.message ? e.error.constructor.name + ': ' + e.error.message : String(e.error)));
+    device.lost.then(info => { if (info.reason !== 'destroyed') nativeState.errors.push('device lost: ' + info.message); });
+    return device;
+  };
+  const configure = GPUCanvasContext.prototype.configure;
+  GPUCanvasContext.prototype.configure = function(desc) {
+    nativeState.context = this; nativeState.format = desc.format;
+    return configure.call(this, {...desc, usage: (desc.usage || GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC});
+  };
+  for (const method of ['beginRenderPass', 'beginComputePass']) {
+    const begin = GPUCommandEncoder.prototype[method];
+    GPUCommandEncoder.prototype[method] = function(desc = {}) {
+      const sample = nativeState.active;
+      if (sample) {
+        if (sample.encoder && sample.encoder !== this) throw new Error('expected one native frame encoder');
+        sample.encoder = this;
+        if (sample.count + 2 > 128) throw new Error('native GPU timestamp capacity exceeded');
+        desc = {...desc, timestampWrites: {querySet: sample.queries, beginningOfPassWriteIndex: sample.count++, endOfPassWriteIndex: sample.count++}};
+      }
+      return begin.call(this, desc);
+    };
+  }
+  const finish = GPUCommandEncoder.prototype.finish;
+  GPUCommandEncoder.prototype.finish = function(desc) {
+    const sample = nativeState.active;
+    if (sample && sample.encoder === this) {
+      this.resolveQuerySet(sample.queries, 0, sample.count, sample.resolve, 0);
+      this.copyBufferToBuffer(sample.resolve, 0, sample.read, 0, sample.count * 8);
+    }
+    return finish.call(this, desc);
+  };
+}
+async function nativeGPULoad() {
+  nativeGPUInstallHooks();
+  const go = new Go(), module = await WebAssembly.instantiateStreaming(fetch('/native.wasm'), go.importObject);
+  go.run(module.instance).catch(e => nativeState.errors.push('Go WASM runtime: ' + e));
+  const deadline = performance.now() + 30000;
+  while (typeof __gosx_render_engine_to_canvas !== 'function') {
+    if (nativeState.errors.length) throw new Error(nativeState.errors.join('\n'));
+    if (performance.now() > deadline) throw new Error('native WASM runtime did not register its canvas entry point');
+    await new Promise(r => setTimeout(r, 10));
+  }
+  if (typeof __gosx_native_gpu_prepare !== 'function') throw new Error('missing test-only WASM prepare hook');
+}
+function nativeGPUDraw(req) {
+  const error = __gosx_native_gpu_frame();
+  if (error !== null) throw new Error('native frame: ' + error);
+}
+async function nativeGPUPixels(req) {
+  const device = nativeState.device, rowBytes = Math.ceil(req.width * 4 / 256) * 256;
+  const buffer = device.createBuffer({size: rowBytes * req.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+  // Submit the frame and copy its current swap-chain texture in the same JS
+  // turn, before Chrome can present and replace that texture.
+  nativeGPUDraw(req);
+  const encoder = device.createCommandEncoder();
+  encoder.copyTextureToBuffer({texture: nativeState.context.getCurrentTexture()}, {buffer, bytesPerRow: rowBytes}, [req.width, req.height]);
+  device.queue.submit([encoder.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  try {
+    const mapped = new Uint8Array(buffer.getMappedRange()), pixels = new Uint8Array(req.width * req.height * 4);
+    if (!['rgba8unorm', 'bgra8unorm'].includes(nativeState.format)) throw new Error('unexpected canvas format ' + nativeState.format);
+    for (let y = 0; y < req.height; y++) {
+      pixels.set(mapped.subarray(y * rowBytes, y * rowBytes + req.width * 4), y * req.width * 4);
+    }
+    if (nativeState.format === 'bgra8unorm') {
+      for (let i = 0; i < pixels.length; i += 4) [pixels[i], pixels[i+2]] = [pixels[i+2], pixels[i]];
+    }
+    let binary = '';
+    for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
+    return btoa(binary);
+  } finally { buffer.unmap(); buffer.destroy(); }
+}
+async function nativeGPUTimedFrame(req) {
+  const device = nativeState.device;
+  const sample = {
+    queries: device.createQuerySet({type: 'timestamp', count: 128}), count: 0, encoder: null,
+    resolve: device.createBuffer({size: 128 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC}),
+    read: device.createBuffer({size: 128 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ})
+  };
+  try {
+    nativeState.active = sample;
+    try { nativeGPUDraw(req); } finally { nativeState.active = null; }
+    if (!sample.count) throw new Error('native frame recorded no timestamped passes');
+    await sample.read.mapAsync(GPUMapMode.READ);
+    const stamps = new BigUint64Array(sample.read.getMappedRange());
+    const ms = Number(stamps[sample.count - 1] - stamps[0]) / 1e6;
+    sample.read.unmap();
+    return ms;
+  } finally { sample.queries.destroy(); sample.resolve.destroy(); sample.read.destroy(); }
+}
+async function nativeGPURun(req) {
+  await __gosx_native_gpu_prepare(req.id, 'native', req.bundle, req.width, req.height);
+  try {
+    const pixels = await nativeGPUPixels(req), gpu = [];
+    let timingReason = '';
+    const device = nativeState.device;
+    if (device.features.has('timestamp-query')) {
+      const warmEnd = performance.now() + 3000;
+      while (performance.now() < warmEnd) {
+        await new Promise(requestAnimationFrame);
+        nativeGPUDraw(req);
+        await device.queue.onSubmittedWorkDone();
+      }
+      for (let i = 0; i < 60; i++) {
+        await new Promise(requestAnimationFrame);
+        gpu.push(await nativeGPUTimedFrame(req));
+      }
+    } else { timingReason = 'GPU timestamp-query is unavailable; pixel parity was still checked'; }
+    await device.queue.onSubmittedWorkDone();
+    return {pixels, gpu, timingReason, errors: nativeState.errors.slice()};
+  } finally { __gosx_dispose_engine_renderer(req.id); }
+}
+`
