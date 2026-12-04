@@ -221,7 +221,7 @@ by up to 1,024 frames.
 
 The message protocol is plain Go in package `worklet` (`worklet.State`,
 `worklet.Event`, `SplitRecords`), so it is unit-tested without a browser. The
-processor itself has a Node test suite (`client/js/audio-wasm-worklet.test.mjs`)
+processor itself has a Node test suite (`client/js/audio-wasm-worklet.test.mts`)
 and a real-browser `OfflineAudioContext` test (`e2e/audio_wasm_worklet_offline_e2e_test.go`).
 
 For Cicada, see Cicada's `docs/manual/gosx-game.md`: it supplies the `Backend`,

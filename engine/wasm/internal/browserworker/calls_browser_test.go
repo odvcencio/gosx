@@ -321,7 +321,7 @@ const callsDone = `(window.__calls && window.__calls.steps || []).some(s => s.na
 // "worker-crashed" and shows in the status.
 func TestIslandCallsAWorkerAndSeesItsView(t *testing.T) {
 	srv, _ := callsServer(t)
-	state := driveScript(t, srv.url+"/?mode=worker", fmt.Sprintf(callsDone, "crash"), 90*time.Second, "scripts/calls.mjs")
+	state := driveScript(t, srv.url+"/?mode=worker", fmt.Sprintf(callsDone, "crash"), 90*time.Second, "scripts/calls.mts")
 	o := state.observed(t)
 	t.Logf("states: %v", o.States)
 	t.Logf("results: %v", o.Results)
@@ -363,7 +363,7 @@ func TestIslandCallsAWorkerAndSeesItsView(t *testing.T) {
 	}
 }
 
-// checkMailbox checks the bv.box steps of scripts/calls.mjs. An island handler
+// checkMailbox checks the bv.box steps of scripts/calls.mts. An island handler
 // wrote two calls into a mailbox; the engine, which serves the channel on
 // goroutines, ran both and the page got both replies, in call order, with the
 // mailbox emptied again. thread is where the engine runs.
@@ -415,7 +415,7 @@ func checkMailbox(t *testing.T, o callsObservation, thread string) {
 	}
 }
 
-// checkLateReplies checks the bv.late steps of scripts/calls.mjs. The page timed
+// checkLateReplies checks the bv.late steps of scripts/calls.mts. The page timed
 // out calls 1 and 2, which wait 900 ms and 400 ms. Call 1's late reply put the
 // result's ID back to 1 while call 2 ran. The island then wrote a call, and
 // counted its number from Seen: it got 3. Counted from the result's ID it would
@@ -465,7 +465,7 @@ func checkLateReplies(t *testing.T, o callsObservation) {
 // calls get the same answers, the status says so, and the view still paces.
 func TestForcedFallbackRunsTheSameCallsOnTheMainThread(t *testing.T) {
 	srv, _ := callsServer(t)
-	state := driveScript(t, srv.url+"/?mode=fallback", fmt.Sprintf(callsDone, "ordered"), 60*time.Second, "scripts/calls.mjs")
+	state := driveScript(t, srv.url+"/?mode=fallback", fmt.Sprintf(callsDone, "ordered"), 60*time.Second, "scripts/calls.mts")
 	o := state.observed(t)
 	t.Logf("states: %v results: %v", o.States, o.Results)
 	checkMailbox(t, o, "main")
@@ -495,7 +495,7 @@ func TestForcedFallbackRunsTheSameCallsOnTheMainThread(t *testing.T) {
 // WorkerRequired never runs the engine on the main thread.
 func TestWorkerRequiredNeverRunsOnTheMainThread(t *testing.T) {
 	srv, _ := callsServer(t)
-	state := driveScript(t, srv.url+"/?mode=required", fmt.Sprintf(callsDone, "required-disabled"), 60*time.Second, "scripts/calls.mjs")
+	state := driveScript(t, srv.url+"/?mode=required", fmt.Sprintf(callsDone, "required-disabled"), 60*time.Second, "scripts/calls.mts")
 	o := state.observed(t)
 	if !containsInOrder(o.States, []string{"unsupported//worker-forced-fallback"}) {
 		t.Fatalf("status history %v", o.States)

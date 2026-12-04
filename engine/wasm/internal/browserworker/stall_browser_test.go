@@ -30,7 +30,7 @@ func TestMainThreadStallLongerThanTheCallTimeoutStillRunsAnAsyncCall(t *testing.
 	ts := serve(t, dir, func(*http.Request) string {
 		return callsPageFor(t, dir, "worker", `{"scenario":"stall"}`)
 	}, fx.routes)
-	state := driveScript(t, ts.URL+"/", fmt.Sprintf(callsDone, "done"), 60*time.Second, "scripts/stall.mjs")
+	state := driveScript(t, ts.URL+"/", fmt.Sprintf(callsDone, "done"), 60*time.Second, "scripts/stall.mts")
 	o := state.observed(t)
 	t.Logf("states: %v", o.States)
 	calls, _ := json.Marshal(state.Calls)

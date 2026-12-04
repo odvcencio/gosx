@@ -1,0 +1,511 @@
+import test from "node:test";
+import { hostFragmentScope } from "./host-test-source.ts";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const hostDir = path.join(__dirname, "..", "runtime", "host");
+
+const compatSrc = hostFragmentScope;
+const requestSrc = fs.readFileSync(path.join(hostDir, "request.ts"), "utf8");
+const actionsSrc = fs.readFileSync(path.join(hostDir, "actions.ts"), "utf8");
+const streamSrc = fs.readFileSync(path.join(hostDir, "stream.ts"), "utf8");
+const regionsSrc = fs.readFileSync(path.join(hostDir, "regions.ts"), "utf8");
+const gsxrSrc = fs.readFileSync(path.join(hostDir, "gsxr.ts"), "utf8");
+const textLayoutSrc = fs.readFileSync(path.join(__dirname, "bootstrap-src", "00-textlayout.ts"), "utf8") + "\n})();\n";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function makeElement(tag = "div", attrs = {}) {
+  const attrMap = new Map(Object.entries(attrs));
+  const el = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    _attrs: attrMap,
+    disabled: false,
+    isConnected: true,
+    textContent: "",
+    innerHTML: "",
+    className: attrs.class || "",
+    childNodes: [],
+    parentNode: null,
+    hasAttribute(name) {
+      return attrMap.has(name);
+    },
+    getAttribute(name) {
+      return attrMap.has(name) ? attrMap.get(name) : null;
+    },
+    setAttribute(name, val) {
+      attrMap.set(name, String(val));
+      if (name === "class") this.className = String(val);
+    },
+    removeAttribute(name) {
+      attrMap.delete(name);
+      if (name === "class") this.className = "";
+    },
+    matches(sel) {
+      if (sel === "form[data-gosx-action]") return this.tagName === "FORM" && this.hasAttribute("data-gosx-action");
+      if (sel.startsWith("[") && sel.endsWith("]")) return this.hasAttribute(sel.slice(1, -1));
+      return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches && cur.matches(sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    appendChild(c) { this.childNodes.push(c); return c; },
+    focus() {},
+  };
+  return el;
+}
+
+function createActionEnv(fetchImpl) {
+  const listeners = {};
+  const events = [];
+  const targets = new Map();
+  class CustomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  }
+  const document = {
+    baseURI: "https://app.example/",
+    readyState: "complete",
+    head: makeElement("head"),
+    documentElement: makeElement("html"),
+    createElement(tag) {
+      return makeElement(tag);
+    },
+    addEventListener(type, fn) {
+      listeners[type] = listeners[type] || [];
+      listeners[type].push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (!listeners[type]) return;
+      listeners[type] = listeners[type].filter((f) => f !== fn);
+    },
+    dispatchEvent(evt) {
+      events.push(evt);
+      for (const fn of listeners[evt.type] || []) fn(evt);
+    },
+    querySelector(sel) {
+      return targets.get(sel) || null;
+    },
+    querySelectorAll() { return []; },
+  };
+  const ctx = {
+    console,
+    URL,
+    URLSearchParams,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Error,
+    CustomEvent,
+    Promise,
+    gosxLowEndHardware: false,
+    fetch: fetchImpl,
+    document,
+    window: {
+      location: { href: "https://app.example/", origin: "https://app.example" },
+      document,
+      fetch: fetchImpl,
+    },
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext([compatSrc, textLayoutSrc, requestSrc, actionsSrc].join("\n"), ctx);
+  return { ctx, listeners, events, targets, document };
+}
+
+test("actions.ts snapshots and rolls back signals and DOM on HTTP failure and network rejection", async () => {
+  let resolveFetch;
+  let rejectNext = false;
+  const fetchImpl = () => {
+    if (rejectNext) return Promise.reject(new Error("offline"));
+    return new Promise((res) => { resolveFetch = res; });
+  };
+  const env = createActionEnv(fetchImpl);
+  const { ctx, listeners, events, targets } = env;
+
+  // Pre-seed $likes = 10; leave $status unset before optimistic action.
+  ctx.window.__gosx_notify_shared_signal("$likes", "10");
+  const observedLikes = [];
+  ctx.window.__gosx_subscribe_shared_signal("$likes", (v) => observedLikes.push(v), { immediate: false });
+
+  const counterEl = makeElement("span", { id: "like-count", "aria-pressed": "false", class: "btn" });
+  counterEl.textContent = "10 likes";
+  targets.set("#like-count", counterEl);
+
+  const btn = makeElement("button", {
+    "data-gosx-action": "POST /api/like",
+    "data-gosx-action-signal": "$likes",
+    "data-gosx-optimistic-signals": JSON.stringify({ "$likes": 11, "$status": "saving" }),
+    "data-gosx-optimistic-target": "#like-count",
+    "data-gosx-optimistic-text": "11 likes",
+    "data-gosx-optimistic-class": "is-liked",
+    "data-gosx-optimistic-attr": "aria-pressed:true;data-temp:1",
+  });
+
+  for (const fn of listeners.click) {
+    fn({ target: btn, preventDefault() {} });
+  }
+
+  // Immediately after click (before fetch resolves), optimistic state is live.
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("$likes"), 11);
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("$status"), "saving");
+  assert.equal(counterEl.textContent, "11 likes");
+  assert.equal(counterEl.className, "btn is-liked");
+  assert.equal(counterEl.getAttribute("aria-pressed"), "true");
+  assert.equal(counterEl.getAttribute("data-temp"), "1");
+  assert.equal(events.some((e) => e.type === "gosx:action:optimistic"), true);
+
+  // Server rejects with 500 -> rollback snapshot!
+  resolveFetch({
+    ok: false,
+    status: 500,
+    json: async () => ({ ok: false, message: "db down" }),
+    clone() { return this; },
+  });
+  await tick();
+  await tick();
+
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("$likes"), 10);
+  assert.equal(ctx.window.__gosx.sharedSignals.values.has("$status"), false);
+  assert.equal(counterEl.textContent, "10 likes");
+  assert.equal(counterEl.className, "btn");
+  assert.equal(counterEl.getAttribute("aria-pressed"), "false");
+  assert.equal(counterEl.hasAttribute("data-temp"), false);
+  assert.equal(events.some((e) => e.type === "gosx:action:rollback"), true);
+  assert.deepEqual(observedLikes, [11, 10]);
+
+  // Network rejection also rolls back cleanly.
+  rejectNext = true;
+  for (const fn of listeners.click) {
+    fn({ target: btn, preventDefault() {} });
+  }
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("$likes"), 11);
+  await tick();
+  await tick();
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("$likes"), 10);
+  assert.equal(counterEl.textContent, "10 likes");
+});
+
+test("actions.ts commits optimistic updates, applies authoritative data, and dispatches invalidateTags to regions.ts", async () => {
+  const fetches = [];
+  const fetchImpl = (url, opts) => {
+    fetches.push({ url, opts });
+    if (String(url).endsWith("/api/post")) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => "" },
+        json: async () => ({ ok: true, value: 42, invalidateTags: ["posts", "feed"] }),
+        clone() { return this; },
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (k.toLowerCase() === "etag" ? '"v2"' : "") },
+      text: async () => "<p>refreshed feed</p>",
+    });
+  };
+
+  const env = createActionEnv(fetchImpl);
+  vm.runInContext(regionsSrc, env.ctx);
+
+  const postsRegion = makeElement("div", {
+    "data-gosx-region": "",
+    "data-gosx-region-url": "/fragments/posts",
+    "data-gosx-region-tags": "posts",
+  });
+  const otherRegion = makeElement("div", {
+    "data-gosx-region": "",
+    "data-gosx-region-url": "/fragments/sidebar",
+    "data-gosx-region-tags": "sidebar",
+  });
+  env.document.querySelectorAll = (sel) => (sel === "[data-gosx-region]" ? [postsRegion, otherRegion] : []);
+  env.ctx.window.__gosx.regions.mount(env.document);
+
+  env.ctx.window.__gosx_notify_shared_signal("$count", "40");
+  const btn = makeElement("button", {
+    "data-gosx-action": "POST /api/post",
+    "data-gosx-action-signal": "$count",
+    "data-gosx-optimistic-value": "41",
+  });
+  for (const fn of env.listeners.click) fn({ target: btn, preventDefault() {} });
+  assert.equal(env.ctx.window.__gosx.sharedSignals.values.get("$count"), 41);
+
+  await tick();
+  await tick();
+  await tick();
+
+  assert.equal(env.ctx.window.__gosx.sharedSignals.values.get("$count"), 42);
+  assert.equal(env.events.some((e) => e.type === "gosx:action:commit"), true);
+  assert.equal(env.events.some((e) => e.type === "gosx:action:invalidate"), true);
+  assert.equal(postsRegion.innerHTML, "<p>refreshed feed</p>");
+  assert.equal(otherRegion.innerHTML, "");
+  assert.equal(fetches.filter((f) => f.url === "/fragments/posts").length, 1);
+  assert.equal(fetches.filter((f) => f.url === "/fragments/sidebar").length, 0);
+});
+
+test("actions.ts concurrent optimistic actions do not let an earlier failure clobber a newer mutation", async () => {
+  const pending = [];
+  const fetchImpl = () => new Promise((res) => pending.push(res));
+  const env = createActionEnv(fetchImpl);
+  env.ctx.window.__gosx_notify_shared_signal("$v", "0");
+
+  const btn1 = makeElement("button", {
+    "data-gosx-action": "POST /a",
+    "data-gosx-optimistic-signal": "$v",
+    "data-gosx-optimistic-value": "1",
+  });
+  const btn2 = makeElement("button", {
+    "data-gosx-action": "POST /b",
+    "data-gosx-optimistic-signal": "$v",
+    "data-gosx-optimistic-value": "2",
+  });
+
+  for (const fn of env.listeners.click) fn({ target: btn1, preventDefault() {} });
+  assert.equal(env.ctx.window.__gosx.sharedSignals.values.get("$v"), 1);
+
+  for (const fn of env.listeners.click) fn({ target: btn2, preventDefault() {} });
+  assert.equal(env.ctx.window.__gosx.sharedSignals.values.get("$v"), 2);
+
+  // First request fails after second request already superseded $v=2.
+  pending[0]({ ok: false, status: 500, json: async () => ({ ok: false }), clone() { return this; } });
+  await tick();
+  await tick();
+  assert.equal(env.ctx.window.__gosx.sharedSignals.values.get("$v"), 2);
+
+  // Second request succeeds.
+  pending[1]({ ok: true, status: 200, json: async () => ({ ok: true }), clone() { return this; } });
+  await tick();
+  await tick();
+  assert.equal(env.ctx.window.__gosx.sharedSignals.values.get("$v"), 2);
+});
+
+test("stream.ts consumes out-of-order and nested templates via observe()", async () => {
+  const replacedCalls = [];
+  const mountedRegions = [];
+  const slots = new Map();
+  const templates = [];
+  let observerCallback = null;
+
+  class MockMutationObserver {
+    constructor(cb) { observerCallback = cb; }
+    observe() {}
+    disconnect() { observerCallback = null; }
+  }
+  class CustomEvent {
+    constructor(type, init = {}) { this.type = type; this.detail = init.detail; }
+  }
+
+  function createDetachedSlot(id) {
+    return {
+      nodeType: 1,
+      id,
+      parentNode: { replaceChild() {} },
+      replaceWith(frag) {
+        replacedCalls.push({ id, frag });
+        slots.delete(id);
+        for (const child of frag.childNodes || []) {
+          if (child.id) slots.set(child.id, child);
+        }
+      },
+    };
+  }
+
+  function addSlot(id) {
+    const slot = createDetachedSlot(id);
+    slots.set(id, slot);
+    return slot;
+  }
+
+  function addTemplate(targetId, childSlots = []) {
+    const frag = {
+      childNodes: childSlots.map((cid) => createDetachedSlot(cid)),
+    };
+    const tpl = {
+      nodeType: 1,
+      matches(sel) { return sel.includes("data-gosx-stream-template"); },
+      getAttribute(name) { return name === "data-gosx-stream-target" ? targetId : null; },
+      content: { cloneNode: () => frag },
+      remove() {
+        const idx = templates.indexOf(tpl);
+        if (idx >= 0) templates.splice(idx, 1);
+      },
+    };
+    templates.push(tpl);
+    return tpl;
+  }
+
+  addSlot("outer-slot");
+  const document = {
+    body: {
+      querySelectorAll: () => templates.slice(),
+    },
+    getElementById: (id) => slots.get(id) || null,
+    dispatchEvent() {},
+  };
+  const window = {
+    __gosx: {
+      host: {
+        regions: { mount: (n) => mountedRegions.push(n.id) },
+      },
+    },
+  };
+  const ctx = {
+    window,
+    document,
+    CustomEvent,
+    MutationObserver: MockMutationObserver,
+    queueMicrotask,
+    console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext([compatSrc, streamSrc].join("\n"), ctx);
+
+  // Child template arrives BEFORE outer slot resolves (out-of-order)!
+  const childTpl = addTemplate("inner-slot", ["inner-region"]);
+  const stop = ctx.window.__gosx.stream.observe(document.body);
+  assert.equal(replacedCalls.length, 0);
+
+  // Outer template arrives now; consuming outer creates inner-slot and second pass resolves inner-slot!
+  const outerTpl = addTemplate("outer-slot", ["inner-slot"]);
+  observerCallback([{ addedNodes: [childTpl, outerTpl] }]);
+  await tick();
+
+  assert.deepEqual(replacedCalls.map((c) => c.id), ["outer-slot", "inner-slot"]);
+  assert.deepEqual(mountedRegions, ["inner-slot", "inner-region"]);
+  stop();
+});
+
+test("gsxr.ts zero-JSON binary codec and SharedArrayBuffer ring-frame protocol", () => {
+  const ctx = {
+    console,
+    Uint8Array,
+    Uint32Array,
+    Float32Array,
+    DataView,
+    ArrayBuffer,
+    SharedArrayBuffer,
+    Atomics,
+    Map,
+    Set,
+    TextEncoder,
+    TextDecoder,
+    Math,
+    Number,
+    Object,
+    Array,
+    String,
+    Error,
+    BigInt,
+    // Poison JSON to prove zero-JSON execution!
+    JSON: {
+      parse() { throw new Error("JSON.parse forbidden in GSXR"); },
+      stringify() { throw new Error("JSON.stringify forbidden in GSXR"); },
+    },
+  };
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(gsxrSrc, ctx);
+
+  const gsxr = ctx.window.__gosx.gsxr;
+  const domUpdates = [];
+  const gpuMat = new Float32Array(4);
+  const gpuCallbacks = [];
+
+  ctx.window.__gosx.sharedSignals = {
+    values: new Map(),
+    subscribers: new Map([
+      ["$hud.score", new Map([["s1", (v) => domUpdates.push(["score", v])]])],
+      ["$hud.state", new Map([["s2", (v) => domUpdates.push(["state", v])]])],
+    ]),
+    nextID: 1,
+  };
+  const unbindVec = gsxr.bindGPUSink("$gpu.mat", gpuMat);
+  const unbindCB = gsxr.bindGPUSink(7, (val, name, id) => gpuCallbacks.push({ val, name, id }));
+
+  // 1. Variable-length GSXR v2 frame round-trip with Float32Array, int64, wide BigInt, string, nested map/array.
+  const encoded = gsxr.encodeFrame([
+    { id: 7, name: "$gpu.mat", targets: gsxr.TARGET_GPU, float32Vec: new Float32Array([1.5, -2.5, 3.25, 4.75]) },
+    { name: "$hud.score", targets: gsxr.TARGET_DOM, value: 98765 },
+    {
+      name: "$hud.state",
+      targets: gsxr.TARGET_ALL,
+      value: {
+        active: true,
+        label: "GSXR-⚡",
+        ratio: 0.625,
+        tags: [1, "alpha", null],
+        wide: (BigInt(1) << BigInt(58)) + BigInt(7),
+      },
+    },
+  ], { sequence: 12 });
+
+  const decoded = gsxr.decodeFrame(encoded);
+  assert.equal(decoded.magic, gsxr.MAGIC);
+  assert.equal(decoded.version, gsxr.FRAME_VERSION);
+  assert.equal(decoded.sequence, 12);
+  assert.equal(decoded.entries.length, 3);
+  assert.ok(decoded.entries[0].value instanceof Float32Array);
+  assert.deepEqual(Array.from(decoded.entries[0].value), [1.5, -2.5, 3.25, 4.75]);
+  assert.equal(decoded.entries[2].value.label, "GSXR-⚡");
+  assert.equal(decoded.entries[2].value.wide, (BigInt(1) << BigInt(58)) + BigInt(7));
+
+  const applied = gsxr.applyBytes(encoded);
+  assert.equal(applied, 3);
+  assert.deepEqual(Array.from(gpuMat), [1.5, -2.5, 3.25, 4.75]);
+  assert.equal(gpuCallbacks.length, 1);
+  assert.deepEqual(domUpdates[0], ["score", 98765]);
+  assert.equal(domUpdates[1][0], "state");
+  assert.equal(domUpdates[1][1].active, true);
+
+  // 2. GSXR v1 SharedArrayBuffer fixed-stride ring writer + reader round-trip.
+  const sab = new SharedArrayBuffer(64 + 8 * 80);
+  const tbl = gsxr.createSignalTable();
+  const idMat = tbl.register("$gpu.mat");
+  const idScore = tbl.register("$hud.score");
+  const idLabel = tbl.register("$hud.label");
+
+  const writer = gsxr.createRingWriter(sab, 8, 20);
+  assert.equal(writer.pushVec32(idMat, [9, 8, 7, 6], gsxr.TARGET_GPU), true);
+  assert.equal(writer.pushInt64(idScore, -4242, gsxr.TARGET_DOM), true);
+  assert.equal(writer.pushString(idLabel, "ring-ok", gsxr.TARGET_DOM), true);
+
+  const reader = gsxr.createRingReader(tbl);
+  const hdr = reader.header(sab);
+  assert.equal(hdr.magic, gsxr.MAGIC);
+  assert.equal(hdr.version, gsxr.RING_VERSION);
+  assert.equal(hdr.head, 3);
+  assert.equal(hdr.tail, 0);
+
+  const ringCount = gsxr.applyBytes(sab, { table: tbl });
+  assert.equal(ringCount, 3);
+  assert.deepEqual(Array.from(gpuMat), [9, 8, 7, 6]);
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("$hud.score"), -4242);
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("$hud.label"), "ring-ok");
+
+  // 3. Malformed / truncated frames fail closed cleanly.
+  assert.equal(gsxr.decodeFrame(encoded.subarray(0, 10)), null);
+  assert.equal(gsxr.applyBytes(new Uint8Array([0, 1, 2, 3, 2, 0, 0, 0])), -1);
+
+  unbindVec();
+  unbindCB();
+});

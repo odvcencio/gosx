@@ -86,7 +86,7 @@ func TestFeatureContractKey(t *testing.T) {
 
 // Class audit of explicit legacy requirements. islands, engines, hubs,
 // controllers and textlayout load by fetch and finish without any trigger
-// entry (client/js/49-explicit-features.test.mjs), so RequireFeature accepts
+// entry (client/js/49-explicit-features.test.mts), so RequireFeature accepts
 // them. scene3d waits on a load signal from a script only a GoSXScene3D engine
 // makes the renderer emit, so RequireFeature rejects it.
 func TestRequireFeatureLegacyNames(t *testing.T) {

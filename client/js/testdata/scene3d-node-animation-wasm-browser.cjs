@@ -27,7 +27,7 @@
  *
  * The mixer exports are only wrapped in counting forwarders that preserve
  * arguments, results and this — never stubbed or replaced. The GLB fixture is
- * extracted from client/js/scene3d-node-animation.test.js via the existing
+ * extracted from client/js/scene3d-node-animation.test.ts via the existing
  * bounded-VM template; expected coordinates are the same hand-calculated
  * values the working TRS browser probe already uses. No production files are
  * modified; the wasm artifact is generated into a private mkdtemp scratch dir
@@ -57,7 +57,7 @@ const SETTLE_MS = 1500;                // real RAF frames (flat-tail clip)
 const OVERALL_MS = 420000;             // whole-process watchdog
 
 // ---- Bounded VM extraction of the GLB fixture from the existing test file ----
-const testPath = path.join(REPO, 'client', 'js', 'scene3d-node-animation.test.js');
+const testPath = path.join(REPO, 'client', 'js', 'scene3d-node-animation.test.ts');
 const bootstrapPath = path.join(REPO, 'client', 'js', 'bootstrap.js');
 if (!fs.existsSync(testPath)) { console.error('missing fixture source: ' + testPath); process.exit(2); }
 if (!fs.existsSync(bootstrapPath)) { console.error('missing production loader: ' + bootstrapPath); process.exit(2); }

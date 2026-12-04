@@ -13,7 +13,7 @@ import (
 
 // objectStatePatchJSON is the text DiffScene sends, with PatchObjectState on, to change one object's participation when
 // nothing else about it changed. participates is "true", "false", or "" for a patch that leaves the value alone.
-// client/js/scene3d-reflections.test.js applies the same text to the browser runtime.
+// client/js/scene3d-reflections.test.ts applies the same text to the browser runtime.
 func objectStatePatchJSON(participates string) string {
 	text := `{"x":80,"y":380,"z":-1330,"rotationX":0,"rotationY":0,"rotationZ":0,"scaleX":1,"scaleY":1,"scaleZ":1,"parentMatrix":null,` +
 		`"interactive":false,"label":"","interactiveOrder":0,"visible":true,"selected":false`

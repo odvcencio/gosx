@@ -76,7 +76,7 @@ signals freeze clocks outside small windows. Steady playback avoids sampling
 most inactive tracks; large seeks can still resample crossed windows. This adds
 some graph data and mount work for long sequences. Short sequences produce the
 same programs, and no runtime JavaScript is added. A reproducible CPU-only
-[benchmark](../client/js/timeline-motion.bench.mjs) and
+[benchmark](../client/js/timeline-motion.bench.mts) and
 [recorded measurements](../scene/testdata/timeline_motion_performance.json)
 separate steady updates, arbitrary seeks, mount cost and serialized size;
 they do not measure GPU rendering or full-frame rates.
