@@ -106,7 +106,7 @@ Next:
   go run .
 
 Ship it when you are ready:
-  gosx build --prod . && gosx deploy check dist
+  gosx build . && gosx deploy check dist
   Then deploy the whole dist/ folder: %s
 `, dir, initDeployDocsURL)
 }
@@ -140,10 +140,10 @@ func readmeTemplate(template string) string {
 
 1. Build the production bundle and check it:
 
-       gosx build --prod .
+       gosx build .
        gosx deploy check dist
 
-2. Set ~GOSX_ENV=production~, set ~PUBLIC_URL~ to your ~https://~ origin, and
+2. The run script defaults ~GOSX_ENV=production~. Set ~PUBLIC_URL~ to your ~https://~ origin and
    supply a random ~SESSION_SECRET~ (for example ~openssl rand -hex 32~).
 3. Upload the whole ~dist/~ folder and start it with ~PORT=8080 ./run.sh~. The
    deployment guide covers a container image and each host setting:
@@ -356,12 +356,14 @@ func main() {
 		log.Fatal(err)
 	}
 
+	app := server.New()
+	app.SetPublicDir(filepath.Join(root, "public"))
 	router := route.NewRouter()
 	router.SetLayout(func(ctx *route.RouteContext, body gosx.Node) gosx.Node {
 		ctx.SetLanguage("en")
 		ctx.SetMetadata(server.Metadata{
 			Links: []server.LinkTag{
-				{Rel: "stylesheet", Href: "/styles.css"},
+				{Rel: "stylesheet", Href: app.PublicAssetURL("/styles.css")},
 			},
 		})
 		return server.HTMLDocument(ctx.Document(appName, body))
@@ -370,12 +372,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	app := server.New()
 	app.EnableISR()
 	app.EnableNavigation()
 	app.Use(sessions.Middleware)
 	app.Use(sessions.Protect)
-	app.SetPublicDir(filepath.Join(root, "public"))
 	app.API("GET /api/health", func(ctx *server.Context) (any, error) {
 		ctx.CachePublic(30 * time.Second)
 		ctx.CacheTag("health")

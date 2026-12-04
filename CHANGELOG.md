@@ -2,8 +2,25 @@
 
 ## Unreleased
 
+### Breaking
+
+- `gosx build` now builds for production by default: TinyGo runtime when
+  available, Brotli and gzip copies, compiled island programs and prerendered
+  routes. Use `--dev` for development assets; `--prod` is still accepted and has
+  no effect. Without TinyGo or a usable prebuilt runtime, the build uses
+  standard Go WASM, keeps production packaging and prints one warning line.
+  Consumers that ran plain `gosx build` (bon-voyage `Makefile:229`, cicada
+  `Makefile:194`) now get production output.
+
 ### Changed
 
+- The generated `run.sh` sets `GOSX_ENV=production` unless the caller set it, so
+  the server stops re-reading `build.json` on each request.
+- Public stylesheets get content-hashed copies with Brotli and gzip copies at
+  build time. The starter links its stylesheet through `App.PublicAssetURL`, and
+  the server sends hashed copies with a one-year immutable cache header, so a
+  repeat visit no longer revalidates the render-blocking stylesheet.
+  `gosx deploy check` verifies the hashed copies.
 - Generate Scene3D tone-map composition and bloom extraction from shared Selena
   post sources for browser and native rendering. Replace the shader drift guard
   with byte-equality checks while preserving each renderer’s display contract.

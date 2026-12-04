@@ -39,9 +39,9 @@ func RunExport(dir string) error {
 	return RunExportWithOptions(dir, ExportOptions{})
 }
 
-// RunExportWithOptions runs the production build pipeline (TinyGo runtime,
+// RunExportWithOptions runs the production build pipeline (best available WASM runtime,
 // content-hashed assets, wasm-opt when installed) and keeps its static output,
-// so `gosx export` and `gosx build --prod` write the same dist/static. The
+// so `gosx export` and `gosx build` write the same dist/static. The
 // export differs in two ways: it needs no Go server on the host, so a page that
 // cannot be prerendered fails the command, and it can write a zip archive.
 func RunExportWithOptions(dir string, opts ExportOptions) error {
