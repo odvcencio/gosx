@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/server"
 )
 
@@ -15,6 +17,14 @@ import (
 // navigation runtime renders. Counting it in the response body distinguishes
 // the runtime from any other data-gosx-navigation-* attribute.
 const navScriptOpenTag = `<script data-gosx-navigation="true"`
+
+// useTestRuntime gives app a staged runtime build. SetRuntimeRoot also sets
+// the process-wide island manifest root, so the test resets it afterwards.
+func useTestRuntime(t *testing.T, app *server.App) {
+	t.Helper()
+	app.SetRuntimeRoot(runtimetest.Root(t))
+	t.Cleanup(island.ResetManifestRoot)
+}
 
 func buildFileRoutedApp(t *testing.T, layout LayoutFunc) (*server.App, http.Handler) {
 	t.Helper()
@@ -33,6 +43,7 @@ func buildFileRoutedApp(t *testing.T, layout LayoutFunc) (*server.App, http.Hand
 	}
 
 	app := server.New()
+	useTestRuntime(t, app)
 	app.EnableNavigation()
 	app.Mount("/", rootHandler)
 	return app, app.Build()
@@ -90,6 +101,7 @@ func TestFileRoutedAppMountBeforeEnableNavigationStillInjectsScript(t *testing.T
 	}
 
 	app := server.New()
+	useTestRuntime(t, app)
 	app.Mount("/", rootHandler) // Mount before EnableNavigation, deliberately.
 	app.EnableNavigation()
 	handler := app.Build()

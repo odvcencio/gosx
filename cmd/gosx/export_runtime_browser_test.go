@@ -17,6 +17,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/browsertest"
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/island"
@@ -127,16 +128,17 @@ func checkStaticRuntimeInChrome(t *testing.T, exported, videoPath, videoIntegrit
 	site := httptest.NewServer(http.FileServer(http.Dir(exported)))
 	t.Cleanup(site.Close)
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chrome), chromedp.Flag("no-sandbox", true))
-	alloc, cancel := chromedp.NewExecAllocator(context.Background(), opts...)
-	defer cancel()
-	browser, cancelBrowser := chromedp.NewContext(alloc)
-	defer cancelBrowser()
-	ctx, cancelTimeout := context.WithTimeout(browser, 20*time.Second)
+	// browsertest.Start retries a slow Chrome launch and keeps its output. The
+	// page budget starts after Chrome is up, so a slow start cannot spend it.
+	started, err := browsertest.Start(t.Context(), chrome, "--no-sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer started.Close()
+	ctx, cancelTimeout := context.WithTimeout(started.Context, 20*time.Second)
 	defer cancelTimeout()
 	var scripts []string
-	err := chromedp.Run(ctx, chromedp.Navigate(site.URL),
+	err = chromedp.Run(ctx, chromedp.Navigate(site.URL),
 		chromedp.Poll(`[...(window.__gosx?.engines?.values() || [])].some(engine => engine.handle?.video === document.querySelector('video'))`,
 			nil, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedp.Poll(`document.getElementById('countdown').textContent === '0:00'`,

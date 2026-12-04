@@ -46,13 +46,19 @@ func main() {
 }
 
 func newApp() (*server.App, error) {
+	return newAppWithRuntimeRoot(runtimeRoot())
+}
+
+// newAppWithRuntimeRoot builds the corpus app, and its mounted navigation
+// app, on one runtime build root.
+func newAppWithRuntimeRoot(root string) (*server.App, error) {
 	programs, err := encodePrograms()
 	if err != nil {
 		return nil, err
 	}
 
 	app := server.New()
-	app.SetRuntimeRoot(runtimeRoot())
+	app.SetRuntimeRoot(root)
 	app.UseReadyCheck("ouroboros-corpus", server.ReadyCheckFunc(func(context.Context) error { return nil }))
 	app.Mount("/_ouroboros/islands/", islandProgramHandler(programs))
 	app.Mount("/_ouroboros/hub/echo", newEchoHub())
@@ -136,7 +142,7 @@ func newApp() (*server.App, error) {
 		return pageShell("R08", "/scene/basic", "scene-basic", "scene3d", sceneBody(ctx))
 	})
 	nav := server.New()
-	nav.SetRuntimeRoot(runtimeRoot())
+	nav.SetRuntimeRoot(root)
 	nav.EnableNavigation()
 	nav.Page("GET /a", func(ctx *server.Context) gosx.Node {
 		ctx.SetMetadata(server.Metadata{Title: server.Title{Absolute: "R09 navigation A"}})
