@@ -12,7 +12,7 @@ import (
 
 // GoSX now shades the same authored material three times.
 //
-//   - render/bundle/lit.go litWGSL runs on a real WebGPU device.
+//   - render/bundle/lit.wgsl runs on a real WebGPU device.
 //   - client/js/bootstrap-src/16a-scene-webgpu.js runs in the browser.
 //   - litProgram.shade in this package runs on the CPU and is the oracle for
 //     every deterministic test, every golden frame and the whole agent authoring
@@ -35,7 +35,7 @@ import (
 // number in the shader. Change either side alone and the row fails.
 
 // litShaderPath is the shader this copy follows.
-const litShaderPath = "../../bundle/lit.go"
+const litShaderPath = "../../bundle/lit.wgsl"
 
 // readLitShader returns the shader source, with runs of blanks collapsed so one
 // pattern matches whatever the formatter did to the indentation.

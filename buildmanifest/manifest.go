@@ -19,6 +19,10 @@ const DevRuntimeManifestFile = "gosx-dev-runtime.json"
 
 // Manifest describes all build outputs for deployment.
 type Manifest struct {
+	// PublicAssets maps root-relative public stylesheet URLs to hashed copies.
+	// Copies stay beside their sources so relative CSS URLs keep working.
+	PublicAssets map[string]HashedAsset `json:"publicAssets,omitempty"`
+
 	// GoWASM holds explicitly configured standard-Go engine modules, separate
 	// from the shared framework runtime. Files live in assets/go-wasm.
 	GoWASM        map[string]HashedAsset `json:"goWASM,omitempty"`

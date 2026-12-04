@@ -539,8 +539,8 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	fmt.Println("\n  Runtime:")
 
-	// Build WASM. Production builds require TinyGo so runtime size is not an
-	// optional best effort; dev builds keep the standard Go toolchain loop.
+	// Build WASM with the best available production runtime. Development
+	// always keeps the standard Go toolchain loop.
 	type wasmResult struct {
 		data         []byte
 		asset        HashedAsset
@@ -1462,6 +1462,14 @@ func stageDeploymentBundleWithPolicy(projectDir, distDir string, manifest *Build
 		return err
 	}
 
+	if manifest != nil {
+		assets, err := stagePublicStylesheets(filepath.Join(distDir, "public"))
+		if err != nil {
+			return fmt.Errorf("stage public stylesheets: %w", err)
+		}
+		manifest.PublicAssets = assets
+	}
+
 	// ── Tier 3: Image variants (content-hashed) ──────────────────────────
 	//
 	// Beside the public copy just above: probe every raster image gosx
@@ -1825,6 +1833,7 @@ set -eu
 
 DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 export GOSX_APP_ROOT="${GOSX_APP_ROOT:-$DIR}"
+export GOSX_ENV="${GOSX_ENV-production}"
 exec "$DIR/` + filepath.ToSlash(relBinary) + `" "$@"
 `
 	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
@@ -1851,7 +1860,7 @@ func writeBuildReadme(path string, builtServer bool) error {
 	if builtServer {
 		lines = append(lines,
 			"- `server/app` is the compiled Go server binary.",
-			"- `run.sh` launches the bundle with `GOSX_APP_ROOT` pointing at this directory.",
+			"- `run.sh` defaults `GOSX_ENV` to `production` and points `GOSX_APP_ROOT` at this directory; caller overrides are preserved.",
 			"",
 			"Validate this bundle before uploading it:",
 			"```sh",
@@ -1866,7 +1875,7 @@ func writeBuildReadme(path string, builtServer bool) error {
 			"",
 			"Direct binary run:",
 			"```sh",
-			"GOSX_APP_ROOT=$(pwd) ./server/app",
+			"GOSX_ENV=production GOSX_APP_ROOT=$(pwd) ./server/app",
 			"```",
 		)
 	}
