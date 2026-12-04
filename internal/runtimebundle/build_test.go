@@ -378,6 +378,10 @@ func TestASidecarFromAnotherCPUIsCurrent(t *testing.T) {
 	}
 	f.overwrite(large+".gz", string(gz))
 	f.overwrite(large+".br", br.String())
+	// Model a committed build from that CPU, including its exact wire sizes.
+	if err := updateBundleLock(f.dir, false); err != nil {
+		t.Fatal(err)
+	}
 	if err := runTool(t, "-dir", f.dir, "--check"); err != nil {
 		t.Fatalf("--check reports stale for sidecars that decode to the bundle: %v", err)
 	}

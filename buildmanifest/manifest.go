@@ -55,6 +55,8 @@ type Manifest struct {
 }
 
 type RuntimeAssets struct {
+	// BundleLockDigest is the SHA-256 of the selected module's bundle.lock.json.
+	BundleLockDigest string `json:"bundleLockDigest,omitempty"`
 	// WASMOptimization records successful producer operations bound to their
 	// exact input/output bodies. Absence means optimizer evidence is unknown.
 	WASMOptimization map[string]WASMOptimization `json:"wasmOptimization,omitempty"`
