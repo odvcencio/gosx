@@ -223,7 +223,7 @@
         "limits": {
           "cssWireBytes": 256,
           "frameworkJsWireBytes": 25882,
-          "htmlWireBytes": 12269,
+          "htmlWireBytes": 12953,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
           "jsWireBytes": 25879,

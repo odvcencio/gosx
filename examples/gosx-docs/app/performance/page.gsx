@@ -41,7 +41,8 @@ func Page() Node {
 							<Each of={data.lighthousePages} as="page">
 								<tr data-lighthouse-path={page.Path}>
 									<th scope="row">
-										<a href={page.Path}>{page.Path}</a>
+										<If cond={!page.IsScaffold}><a href={page.Path}>{page.Path}</a></If>
+										<If cond={page.IsScaffold}>Scaffold {page.Path}</If>
 									</th>
 									<td>
 										<strong>{page.Median.Performance}</strong>
@@ -105,6 +106,44 @@ func Page() Node {
 				</div>
 				<p class="performance-note">
 					Medians of three cold Lighthouse runs. Individual scores are in the receipt JSON linked below.
+				</p>
+				<h3>Loading metrics</h3>
+				<div class="performance-table-wrap" tabindex="0">
+					<table class="performance-table">
+						<thead>
+							<tr>
+								<th scope="col">Page</th>
+								<th scope="col">LCP (ms)</th>
+								<th scope="col">TBT (ms)</th>
+								<th scope="col">FCP (ms)</th>
+								<th scope="col">Speed Index (ms)</th>
+								<th scope="col">LCP element</th>
+							</tr>
+						</thead>
+						<tbody>
+							<Each of={data.lighthousePages} as="page">
+								<tr data-lighthouse-metrics-path={page.Path}>
+									<th scope="row">
+										<If cond={!page.IsScaffold}><a href={page.Path}>{page.Path}</a></If>
+										<If cond={page.IsScaffold}>Scaffold {page.Path}</If>
+									</th>
+									<td>{page.LCP}</td>
+									<td>{page.TBT}</td>
+									<td>{page.FCP}</td>
+									<td>{page.SpeedIndex}</td>
+									<td>
+										<code>{page.LCPSelector}</code>
+										<If cond={page.LCPSnippet != ""}><br /><code>{page.LCPSnippet}</code></If>
+									</td>
+								</tr>
+							</Each>
+						</tbody>
+					</table>
+				</div>
+				<p class="performance-note">
+					LCP: Largest Contentful Paint. TBT: Total Blocking Time. FCP: First Contentful Paint.
+					Timings are medians; the LCP element comes from the run with median LCP.
+					Not recorded means the receipt predates these metrics or Lighthouse did not identify an element.
 				</p>
 			</section>
 			<section class="performance-section" aria-labelledby="performance-gpu-title">

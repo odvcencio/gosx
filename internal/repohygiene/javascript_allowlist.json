@@ -549,6 +549,7 @@
     "scripts/showcase-gpu-cadence.test.mjs",
     "scripts/showcase-gpu-capture.mjs",
     "scripts/showcase-receipts.mjs",
+    "scripts/showcase-receipts.test.mjs",
     "scripts/validate-scene-detail-shaders.mjs",
     "scripts/water-profile-evidence.mjs",
     "scripts/water-profile-evidence.test.mjs",
