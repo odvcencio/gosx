@@ -144,7 +144,7 @@ func buildPointsGolden() []pointsGoldenCase {
 
 // TestPointsGeneratorGoldenBits pins the generator output to exact bits. The
 // JavaScript runtime asserts against the same fixture in
-// client/js/11b-scene-points-generate.test.mjs; together they are the
+// client/js/11b-scene-points-generate.test.mts; together they are the
 // cross-language determinism gate.
 func TestPointsGeneratorGoldenBits(t *testing.T) {
 	if *updatePointsGolden {
@@ -152,7 +152,7 @@ func TestPointsGeneratorGoldenBits(t *testing.T) {
 			Comment: "Bit-exact expansion of scene.PointsGenerator descriptors. " +
 				"Digests are SHA-256 over little-endian IEEE-754 bytes. The " +
 				"JavaScript runtime must reproduce these exactly; see " +
-				"client/js/11b-scene-points-generate.test.mjs.",
+				"client/js/11b-scene-points-generate.test.mts.",
 			Cases: buildPointsGolden(),
 		}
 		data, err := json.MarshalIndent(file, "", "  ")

@@ -189,7 +189,7 @@ variants are documented in the installed source comments:
 
 These are server components. The layout recipes mark elements for the opt-in
 `bootstrap-feature-workbench.js` chunk (measured size in
-`client/js/bootstrap-size.test.mjs`); without it they stay usable as links,
+`client/js/bootstrap-size.test.mts`); without it they stay usable as links,
 native details and server-rendered sizes. [Workbench controls](workbench.md)
 describes loading, keyboard controls and persistence through controller storage.
 

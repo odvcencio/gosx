@@ -156,7 +156,7 @@
       "expectedTinyGoCurrent": "full",
       "expectedTinyGoFuture": "engine",
       "serverBuildMode": "dev,production",
-      "requiredInteractions": ["load water route", "profile with scripts/water-profile-evidence.mjs"],
+      "requiredInteractions": ["load water route", "profile with scripts/water-profile-evidence.mts"],
       "requiredScreenshots": ["webgpu-initial", "webgpu-settled", "webgl-initial", "webgl-settled"],
       "routePlanAssertions": ["external reference only"],
       "disallowedRuntimeAssets": ["fixture-local-copy"],

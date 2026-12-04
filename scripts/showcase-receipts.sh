@@ -46,7 +46,7 @@ if [[ ! -d "$dist_dir" ]]; then
   echo "production build not found at $dist_dir" >&2
   exit 1
 fi
-if [[ ! -x "$tools_dir/lh.sh" || ! -f "$repo_root/scripts/showcase-gpu-capture.mjs" ]]; then
+if [[ ! -x "$tools_dir/lh.sh" || ! -f "$repo_root/scripts/showcase-gpu-capture.mts" ]]; then
   echo "shared showcase tools not found at $tools_dir" >&2
   exit 1
 fi
@@ -84,7 +84,7 @@ nice -n 10 "$tools_dir/lh.sh" "$base_url" "$evidence_dir/lighthouse" 3 "${pages[
 load_average_lighthouse_end=$(awk '{print $1 " " $2 " " $3}' /proc/loadavg)
 echo "Lighthouse batch ends at /proc/loadavg: $load_average_lighthouse_end"
 
-CDP_URL="$cdp_url" SHOWCASE_TOOLS_DIR="$tools_dir" nice -n 10 node "$repo_root/scripts/showcase-gpu-capture.mjs" \
+CDP_URL="$cdp_url" SHOWCASE_TOOLS_DIR="$tools_dir" nice -n 10 node "$repo_root/scripts/showcase-gpu-capture.mts" \
   "$base_url" "$evidence_dir/gpu" showcase-receipts "${gpu_path_list[@]}"
 
 quickstart_tmp=$(mktemp -d "$evidence_dir/quickstart/cache.XXXXXX")
@@ -142,7 +142,7 @@ pathlib.Path(out).write_text(json.dumps({
 }, indent=2) + "\n")
 PY
 
-node "$repo_root/scripts/showcase-receipts.mjs" \
+node "$repo_root/scripts/showcase-receipts.mts" \
   "$evidence_dir" "$dist_dir" "$repo_root/examples/gosx-docs/app/performance/receipts.json"
 python3 - "$quickstart_tmp" <<'PY'
 import os, shutil, sys

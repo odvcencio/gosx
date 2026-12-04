@@ -338,7 +338,7 @@ func Page() Node {
 // for its month (or a February 29 on a non-leap year) is not a valid
 // RFC3339 instant — time.Parse already rejects it, and that rejection is
 // exactly what the browser runtime's own parseCountdownInstant now matches
-// (see the differential test coverage in client/js/runtime-14-navigation.test.js).
+// (see the differential test coverage in client/js/runtime-14-navigation.test.ts).
 func TestValidateRejectsCalendarInvalidCountdownInstant(t *testing.T) {
 	for _, bad := range []string{
 		"2026-02-30T00:00:00Z",

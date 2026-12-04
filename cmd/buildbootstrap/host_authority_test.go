@@ -128,8 +128,9 @@ func TestBuilderUsesTypedHostAuthorities(t *testing.T) {
 // TestEveryRuntimeTypeScriptAuthorityIsInTheBuildGraph closes the rename-only
 // loophole: a .ts suffix is not evidence that source is shipped or even
 // transpiled. Every runtime authority must feed a checked output. Declarations
-// and the generated ABI are compile-time inputs consumed by an authority and
-// are the only explicit exceptions.
+// and the generated ABI are compile-time inputs consumed by an authority.
+// Node test suites and their declarations are checked by tsconfig.tests.json;
+// they are not shipped runtime authorities.
 func TestEveryRuntimeTypeScriptAuthorityIsInTheBuildGraph(t *testing.T) {
 	clientJS := shippedClientJS(t)
 	runtimeDir := filepath.Clean(filepath.Join(clientJS, "..", "runtime"))
@@ -147,6 +148,7 @@ func TestEveryRuntimeTypeScriptAuthorityIsInTheBuildGraph(t *testing.T) {
 		filepath.Join(runtimeDir, "generated", "runtime-abi.ts"):      "consumed by wasm/abi.ts and checked by test-runtime-types",
 		filepath.Join(runtimeDir, "scene3d", "bootstrap-bridge.d.ts"): "ambient declarations for tsconfig.scene3d.json only; no bundle loads it",
 		filepath.Join(runtimeDir, "host", "globals.d.ts"):             "typed host globals for tsconfig.host.json only; no bundle loads it",
+		filepath.Join(runtimeDir, "tests", "node.d.ts"):               "Node test declarations for tsconfig.tests.json only; no bundle loads it",
 	}
 	err := filepath.WalkDir(runtimeDir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -163,6 +165,9 @@ func TestEveryRuntimeTypeScriptAuthorityIsInTheBuildGraph(t *testing.T) {
 			return nil
 		}
 		if !strings.HasSuffix(path, ".ts") && !strings.HasSuffix(path, ".d.ts") {
+			return nil
+		}
+		if strings.HasSuffix(path, ".test.ts") {
 			return nil
 		}
 		if !reachable[path] && exempt[path] == "" {

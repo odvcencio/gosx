@@ -10,7 +10,7 @@
 // workload targets a different code path inside the renderer so a
 // human driving the page in a browser can confirm that perf sweep
 // optimizations hold up on real WebGL hardware — not just under the
-// Node microbenchmark in client/js/runtime.bench.js.
+// Node microbenchmark in client/js/runtime.bench.ts.
 package docs
 
 import (

@@ -24,7 +24,7 @@ import (
 //     27_651 bytes, and the text-layout engine shipped in bootstrap-lite.js
 //     for 42_738 bytes on pages with no text block.
 //
-// The size gates in bootstrap-size.test.mjs measure total bytes, so they can
+// The size gates in bootstrap-size.test.mts measure total bytes, so they can
 // see a large regression as a budget breach, but they cannot say which symbol
 // moved. The tests below name the symbol and the chunk.
 

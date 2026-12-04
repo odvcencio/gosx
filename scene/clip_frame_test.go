@@ -147,7 +147,7 @@ func TestEncodeClipFrameZeroAlloc(t *testing.T) {
 	}
 }
 
-// clipFrameGoldenHex is shared with client/js/scene3d-clip-frame.test.mjs, which
+// clipFrameGoldenHex is shared with client/js/scene3d-clip-frame.test.mts, which
 // decodes the same bytes. Change both together.
 const clipFrameGoldenHex = "475350340100040077616c6b0200020070310200000000c03f0000803e0103800000003f0000403f000200703200"
 
