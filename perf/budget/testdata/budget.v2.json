@@ -2,7 +2,7 @@
   "schema": "gosx.budget/v2",
   "profile": {"file": "perf/budget/testdata/profile.v1.json", "sha256": "9b0a475dcf760674ed2bbd9a104bcf07c0303918f2c95b99ce1931729b202343"},
   "coefficients": {"file": "perf/budget/testdata/coefficients.v1.json", "sha256": "64132390ac522922a1996f1d66c701fad75afb297718ec4c0c41daab370f039b"},
-  "toolchain": {"file": "perf/budget/testdata/toolchain.v1.json", "sha256": "b7f8f39951d829346ab20409752f6f0fb2c2dd026e7b3de2ecf51bba14cc722d"},
+  "toolchain": {"file": "perf/budget/testdata/toolchain.v1.json", "sha256": "73e1cce6dff98530a16913c072462d588e40e86d8bd546ecec0e84e7d255609d"},
   "fixtures": {"file": "perf/budget/testdata/catalog.v1.json", "sha256": "691168e213183caf130e31821d093092aa68451f63b4afa7e44b5b613e86cc04"},
   "tripwire": {"minBytes": 1024, "fractionPPM": 10000},
   "pageTypes": {
