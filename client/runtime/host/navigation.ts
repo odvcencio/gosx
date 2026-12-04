@@ -2058,30 +2058,16 @@
       existing.setAttribute(SCRIPT_ROLE, existing.getAttribute(SCRIPT_ROLE) || role || "managed");
       return Promise.resolve(false);
     }
-    return new Promise(function(resolve, reject) {
-      const script = document.createElement("script");
-      script.src = src;
-      script.setAttribute("src", src);
-      script.async = false;
-      script.setAttribute("type", attributes && attributes.type ? attributes.type : "text/javascript");
-      script.setAttribute("crossorigin", attributes && attributes.crossorigin ? attributes.crossorigin : "anonymous");
-      script.setAttribute("referrerpolicy", attributes && attributes.referrerpolicy ? attributes.referrerpolicy : "no-referrer");
-      if (attributes && attributes.integrity) {
-        script.setAttribute("integrity", attributes.integrity);
-      }
-      script.setAttribute(SCRIPT_ROLE, role || "managed");
-      script.setAttribute("data-gosx-script-load", "dom");
-      script.setAttribute("data-gosx-script-loaded", "pending");
-      applyCurrentNonce(script);
-      script.onload = function() {
-        script.setAttribute("data-gosx-script-loaded", "true");
-        resolve(false);
-      };
-      script.onerror = function() {
-        script.parentNode?.removeChild(script);
-        reject(new Error("script load failed: " + src));
-      };
-      (document.head || document.documentElement).appendChild(script);
+    return gosxHost.scripts.load({
+      src, role: role || "managed", async: false, nonce: applyCurrentNonce, integrity: attributes && attributes.integrity,
+      attributes: {
+        type: attributes && attributes.type || "text/javascript",
+        crossorigin: attributes && attributes.crossorigin || "anonymous",
+        referrerpolicy: attributes && attributes.referrerpolicy || "no-referrer",
+        "data-gosx-script-load": "dom", "data-gosx-script-loaded": "pending",
+      },
+      ready(script) { script.setAttribute("data-gosx-script-loaded", "true"); return false; },
+      failure() { return new Error("script load failed: " + src); },
     });
   }
 
@@ -4450,23 +4436,11 @@
     const pending = companionLoads.get(url);
     if (pending) return pending;
     const initial = findLoadedScript(url, true);
-    const script = initial || document.createElement("script");
-    const promise = new Promise(function(resolve, reject) {
-      function fail() {
-        script.parentNode?.removeChild(script);
-        reject(new Error("navigation companion failed to load: " + url));
-      }
-      script.onload = function() {
-        if (feature.factories?.has(url)) resolve();
-        else fail();
-      };
-      script.onerror = fail;
-      if (!initial) {
-        script.setAttribute("src", url);
-        script.setAttribute("data-gosx-navigation-companion", name);
-        applyCurrentNonce(script);
-        (document.head || document.documentElement).appendChild(script);
-      }
+    const promise = gosxHost.scripts.load({
+      src: url, existing: initial, policy: false, nonce: applyCurrentNonce,
+      attributes: { "data-gosx-navigation-companion": name },
+      ready() { if (!feature.factories?.has(url)) throw new Error("navigation companion failed to load: " + url); },
+      failure() { return new Error("navigation companion failed to load: " + url); },
     });
     companionLoads.set(url, promise);
     promise.catch(function() {

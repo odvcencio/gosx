@@ -94,7 +94,7 @@ type Route struct {
 	// share of the document's compression ratio).
 	FrameworkJSWireBytes int64 `json:"frameworkJsWireBytes"`
 
-	// LazyWireBytes sums the on-demand runtime chunks the page advertises
+	// LazyWireBytes sums the manifest-listed and advertised on-demand chunks
 	// (KindLazyScript) and any redirect hops in front of them. They are not
 	// in TotalWireBytes, WireBytes or Requests.
 	LazyWireBytes int64 `json:"lazyWireBytes"`
@@ -328,8 +328,11 @@ func scanHTML(body []byte, page *url.URL) ([]ref, inlineStats, error) {
 	}
 	var refs []ref
 	var stats inlineStats
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
+	var walk func(*html.Node, bool)
+	walk = func(n *html.Node, deferred bool) {
+		if n.Type == html.ElementNode && n.Data == "template" && attr(n, "id") == "gosx-deferred-scene3d" {
+			deferred = true
+		}
 		if n.Type == html.ElementNode {
 			for _, a := range n.Attr {
 				if strings.HasPrefix(a.Key, "data-gosx-") && strings.HasSuffix(a.Key, "-url") && onDemandRuntimeURL(page, a.Val) {
@@ -343,7 +346,11 @@ func scanHTML(body []byte, page *url.URL) ([]ref, inlineStats, error) {
 				text := textOf(n)
 				switch {
 				case src != "" && (typ == "" || typ == "module" || strings.Contains(typ, "javascript")):
-					refs = append(refs, ref{href: src, kind: KindScript, initiator: "script"})
+					kind := KindScript
+					if deferred {
+						kind = KindLazyScript
+					}
+					refs = append(refs, ref{href: src, kind: kind, initiator: "script"})
 				case src == "" && (typ == "" || typ == "module" || strings.Contains(typ, "javascript")):
 					size := int64(len(text))
 					stats.scriptBytes += size
@@ -398,10 +405,10 @@ func scanHTML(body []byte, page *url.URL) ([]ref, inlineStats, error) {
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+			walk(c, deferred)
 		}
 	}
-	walk(root)
+	walk(root, false)
 	return refs, stats, nil
 }
 
@@ -416,6 +423,21 @@ func manifestRefs(text string) []ref {
 		return nil
 	}
 	var out []ref
+	if manifest, ok := doc.(map[string]any); ok {
+		if chunks, ok := manifest["lazyChunks"].(map[string]any); ok {
+			names := make([]string, 0, len(chunks))
+			for name := range chunks {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				if value, ok := chunks[name].(string); ok {
+					out = append(out, ref{href: value, kind: KindLazyScript, initiator: "manifest-lazy:" + name})
+				}
+			}
+			delete(manifest, "lazyChunks") // never classify these URLs as eager manifest refs
+		}
+	}
 	var walk func(key string, v any)
 	walk = func(key string, v any) {
 		switch t := v.(type) {

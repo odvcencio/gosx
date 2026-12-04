@@ -156,6 +156,9 @@ func TestProducerDerivedInputPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// URL inventories must not become relative input filenames; runtime assets
+	// still appear in distFiles below through their HashedAsset records.
+	opts.Build.RouteLazyChunks = map[string]map[string]string{"/counter/": {"scene3d-command": "/gosx/assets/runtime/bootstrap.js"}}
 	files, err := producerBoundInputPaths(opts, raw)
 	if err != nil {
 		t.Fatal(err)

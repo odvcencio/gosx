@@ -240,7 +240,12 @@ test("soft navigation preloads a parsed companion before disposal and installs o
     parseHTML: () => buildNavigatedDocument({ title: "Next", bodyNodes: [added.root] }),
   });
   const loader = delayCompanions(env, "emitted");
+  // Navigation disposes once; the harness disposes again at teardown, after
+  // the companion load has settled and released its handlers.
+  let disposed = false;
   env.context.__gosx_dispose_page = () => {
+    if (disposed) return;
+    disposed = true;
     assert.equal(loader.loads.get(companionURL("reorder")).length, 1);
     loader.finish("reorder");
     assert.equal(added.handles[0].getAttribute("tabindex"), null);

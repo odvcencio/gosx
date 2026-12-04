@@ -18,6 +18,7 @@
  * @property {object} [compatibility]
  * @property {object} [patch]
  * @property {object} [requests] - Scoped request policies.
+ * @property {object} [scripts] - Framework script policy and loading.
  * @property {object} [attributes] - Shared dispatch attribute ownership policy.
  *
  * @typedef {object} GoSXBrowserNamespace
@@ -34,6 +35,62 @@
   gosxHostNamespace.runtime ||= {};
   /** @type {GoSXHostNamespace} */
   var gosxHost = gosxHostNamespace.host || (gosxHostNamespace.host = {});
+  // host-compat precedes both navigation-managed and every bootstrap entry.
+  // Keep the DOM factory here: navigation can fetch chunks before Scene3D runs.
+  gosxHost.scripts ||= {
+    create(options = {}) {
+      const script = document.createElement("script");
+      if (options.policy !== false) {
+        script.type = "text/javascript";
+        script.crossOrigin = "anonymous";
+        script.referrerPolicy = "no-referrer";
+        script.setAttribute("type", "text/javascript");
+        script.setAttribute("crossorigin", "anonymous");
+        script.setAttribute("referrerpolicy", "no-referrer");
+      }
+      if (options.async !== undefined) script.async = options.async;
+      for (const [name, value] of Object.entries(options.attributes || {})) script.setAttribute(name, value);
+      if (options.role) script.setAttribute("data-gosx-script", options.role);
+      if (options.integrity) script.setAttribute("integrity", options.integrity);
+      if (options.src) {
+        script.src = options.src;
+        script.setAttribute("src", options.src);
+      }
+      options.nonce?.(script);
+      return script;
+    },
+    load(options) {
+      return new Promise(function(resolve, reject) {
+        const script = options.existing || gosxHost.scripts.create(options);
+        let timeout;
+        function cleanup() {
+          if (timeout !== undefined) clearTimeout(timeout);
+          script.onload = script.onerror = null;
+        }
+        function fail(error) {
+          cleanup();
+          if (options.removeOnError !== false) script.parentNode?.removeChild(script);
+          reject(error);
+        }
+        script.onload = function() {
+          try {
+            const value = options.ready?.(script);
+            cleanup();
+            resolve(value);
+          } catch (error) { fail(error); }
+        };
+        script.onerror = function(error) {
+          const value = options.failure ? options.failure(error) : error;
+          if (options.resolveOnError) { cleanup(); resolve(value); }
+          else fail(value);
+        };
+        if (options.timeoutMS) timeout = setTimeout(function() { fail(options.timeoutError ? options.timeoutError() : new Error("timed out loading " + script.src)); }, options.timeoutMS);
+        try {
+          if (!options.existing) ("parent" in options ? options.parent : document.head || document.documentElement).appendChild(script);
+        } catch (error) { fail(error); }
+      });
+    },
+  };
   if (gosxHost.compatibility) return;
 
   /** @type {GoSXHostCompatibilityEntry[]} */

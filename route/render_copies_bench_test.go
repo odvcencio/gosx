@@ -65,6 +65,11 @@ func BenchmarkFileRoutedRenderCopies(b *testing.B) {
 }
 
 func TestFileRoutedRequestAllocationCeiling(t *testing.T) {
+	if raceEnabled {
+		// Race instrumentation adds a varying handful of allocations
+		// (211-216 measured on main), so the ceiling holds only in plain builds.
+		t.Skip("allocation ceiling is measured without race instrumentation")
+	}
 	h := renderCopiesHandler(t)
 	allocs := testing.AllocsPerRun(10, func() {
 		w := httptest.NewRecorder()
