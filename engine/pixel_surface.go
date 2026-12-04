@@ -1,3 +1,7 @@
+// Fractional presentation fallback adapted from pixelcore, https://github.com/xikhar/pixelcore,
+// commit 0f429331b51c02bf42aece0c371ec30704129adc.
+// MIT License, Copyright (c) 2026 Shikhar. See THIRD_PARTY_NOTICES.md.
+
 package engine
 
 import (
@@ -79,7 +83,7 @@ func ScalingTransform(bufW, bufH, surfW, surfH int, mode ScalingMode) (scale flo
 		s := math.Min(scaleX, scaleY)
 		scale = math.Floor(s)
 		if scale < 1 {
-			scale = 1
+			scale = s
 		}
 	case ScaleStretch:
 		// Non-uniform, just return the X factor; caller handles Y separately.
@@ -107,9 +111,12 @@ func WindowToPixel(windowX, windowY float64, bufW, bufH, surfW, surfH int, mode 
 
 	px := (windowX - offsetX) / scale
 	py := (windowY - offsetY) / scale
+	if mode == ScaleStretch && surfH > 0 && bufH > 0 {
+		py = windowY * float64(bufH) / float64(surfH)
+	}
 
-	pixelX = int(px)
-	pixelY = int(py)
+	pixelX = int(math.Floor(px))
+	pixelY = int(math.Floor(py))
 	inside = pixelX >= 0 && pixelX < bufW && pixelY >= 0 && pixelY < bufH
 	return pixelX, pixelY, inside
 }
