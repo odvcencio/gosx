@@ -659,7 +659,7 @@ func (l shardLayout) split(names []string) ([][]string, error) {
 var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[string]int{
 	"TestRunBuildProdPreservesFileModuleHooksInStaticExport": 0, // 214s
 	"TestRunBuildProdPrerenderDisabledKeepsServerAndAssets":  0, // 163s
-	"TestRunBuildProdWritesHybridStaticBundleForStarterApp":  1, // 229s
+	"TestDefaultBuildWritesProductionStarterBundle":          1, // 229s
 	"TestControllerInputAssetsAcrossBuildModes":              1, // 194s
 	"TestRunInitStrictFormsBuildAndServe":                    1, //  89s
 	"TestExportStagesExternalFileCSS":                        2, // 187s

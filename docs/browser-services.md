@@ -313,11 +313,11 @@ Configure standard Go/WASM packages in `gosx.config.json`:
 ```
 
 ```sh
-gosx build --prod --go-wasm-only --output dist/go-wasm .
+gosx build --go-wasm-only --output dist/go-wasm .
 ```
 
 This emits a manifest, hashed WASM with Brotli/gzip siblings, and a loader from
 the project's standard Go toolchain. It runs no hooks, component discovery,
 server build or runtime compiler. Consume the manifest instead of guessing
-hashed paths, and use the matching loader. Full `gosx build --prod` includes
+hashed paths, and use the matching loader. Full `gosx build` includes
 the same module pipeline alongside the rest of the application build.
