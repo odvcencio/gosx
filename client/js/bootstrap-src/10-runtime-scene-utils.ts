@@ -586,6 +586,7 @@
           typeof navigator.clipboard.writeText === "function"
         );
       case "compute":
+      case "lit-surface":
         return browserCapabilitySupported("webgpu") || browserCapabilitySupported("webgl2");
       case "fetch":
         return typeof fetch === "function";

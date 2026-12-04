@@ -82,6 +82,7 @@ def browser_files(source, wasm_dir):
             if sidecar.exists() or sidecar.is_symlink():
                 files[f"wasm/{name}{suffix}"] = read_regular(sidecar)
     files.update((path, read_regular(source / path)) for path in paths)
+    files["THIRD_PARTY_NOTICES.md"] = read_regular(source / "THIRD_PARTY_NOTICES.md")
     return files
 
 
@@ -144,7 +145,7 @@ def verify(args):
         expected = set(manifest.get("files", {})) | {"manifest.json"}
         if set(names) != expected or not set(f"wasm/{name}" for name in WASM_FILES) <= expected:
             raise ValueError("runtime bundle file set mismatch")
-        missing = set(browser_js_paths(Path(args.source))) - expected
+        missing = (set(browser_js_paths(Path(args.source))) | {"THIRD_PARTY_NOTICES.md"}) - expected
         if missing:
             raise ValueError("runtime bundle is missing browser assets: " + ", ".join(sorted(missing)))
         for name, entry in manifest["files"].items():

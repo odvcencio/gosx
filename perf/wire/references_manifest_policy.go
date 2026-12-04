@@ -61,6 +61,7 @@ var manifestFieldPolicies = func() map[string]manifestFieldPolicy {
 	add("engines[].", "programRef", manifestFetchedGated, true, "client/js/bootstrap-src/30b-tail-engine-mounting.ts:219,837", "Engine program selected by runtime or nonempty programRef.")
 	add("engines[].", "props", manifestFetchedGated, false, "client/js/bootstrap-src/30b-tail-engine-mounting.ts:2844,3735,3795", "Opaque engine/video/scene configuration carries fetch and beacon URLs with unmodelled gates.")
 	add("engines[].pixelSurface.", "width height scaling clearColor vsync", manifestMetadata, true, "client/js/bootstrap-src/30b-tail-engine-mounting.ts:543-560", "Canvas dimensions, presentation and timing; no URL loader.")
+	add("engines[].litSurface.", "width height scaling clearColor backend", manifestMetadata, true, "client/runtime/lit2d/config.ts", "GPU surface dimensions, presentation and backend preference; no URL loader.")
 	add("hubs[].", "id name", manifestMetadata, true, "client/runtime/host/hubs.ts:24-25,466-475", "Connection identity and selection gate; path supplies the socket URL.")
 	add("hubs[].", "path", manifestFetchedNow, false, "client/runtime/host/hubs.ts:466-475", "Selected id/path opens a WebSocket; transport/reference accounting is not modelled.")
 	add("hubs[].bindings[].", "event signal direction throttleMs debounceMs sceneMountId sceneCommands sceneInput sceneInputKind refreshDebounceMs refreshPreserveScroll", manifestMetadata, true, "client/runtime/host/hubs.ts:80-151,225-264", "Event/signal/scene routing and refresh timing; no independent URL value.")

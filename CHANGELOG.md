@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
+  WebGL2 fallback rendering, Selena screen materials, named render targets,
+  asynchronous capture and integer-scale image presentation.
+
 ### Breaking
 
 - `gosx build` now builds for production by default: TinyGo runtime when

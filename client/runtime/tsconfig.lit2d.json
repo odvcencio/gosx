@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "module": "none" },
+  "files": [],
+  "include": ["lit2d/**/*.ts"]
+}

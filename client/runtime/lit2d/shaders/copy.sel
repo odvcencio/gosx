@@ -1,0 +1,8 @@
+material LitCopy kind screen {
+    render { blend opaque depth off }
+    param image : texture2d format rgba8unorm
+    surface(screen) -> color {
+        let p = floor(screen.uv * size(image))
+        return load(image, int(p.x), int(p.y))
+    }
+}

@@ -221,6 +221,7 @@ type EngineEntry struct {
 	// declares CapPixelSurface. The client runtime uses this to create the
 	// canvas, scaling pipeline, and frame buffer interface.
 	PixelSurface *engine.PixelSurfaceConfig `json:"pixelSurface,omitempty"`
+	LitSurface   *engine.LitSurfaceConfig   `json:"litSurface,omitempty"`
 }
 
 // HubEntry describes a realtime hub connection for the page.

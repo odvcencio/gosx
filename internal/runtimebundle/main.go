@@ -388,6 +388,23 @@ var outputs = append([]output{
 		},
 	},
 	{
+		name:     "bootstrap-feature-lit2d.js",
+		requires: []string{hostCompatOutput},
+		sources: []source{
+			sourceFile("bootstrap-src/feature-registration-prefix.ts"),
+			sourceFile("../runtime/lit2d/types.ts"),
+			sourceFile("../runtime/lit2d/config.ts"),
+			sourceFile("../runtime/lit2d/targets.ts"),
+			sourceFile("../runtime/lit2d/readback.ts"),
+			sourceFile("../runtime/lit2d/screen-uniforms.ts"),
+			sourceFile("../runtime/lit2d/materials.ts"),
+			sourceFile("../runtime/lit2d/webgpu.ts"),
+			sourceFile("../runtime/lit2d/webgl2.ts"),
+			sourceFile("../runtime/lit2d/mount.ts"),
+			sourceFile("bootstrap-src/feature-registration-suffix.ts"),
+		},
+	},
+	{
 		name:     "bootstrap-feature-engines.js",
 		requires: []string{hostCompatOutput},
 		sources: []source{
@@ -1303,6 +1320,11 @@ func normalizeGeneratedCode(code, mapName string, debugSourcemaps bool) string {
 	if !strings.HasSuffix(next, "\n") {
 		next += "\n"
 	}
+	// Type erasure and minification remove comments. Append the required notice
+	// after those passes, without shifting source-map positions.
+	if mapName == "bootstrap-feature-lit2d.js.map" {
+		next += lit2DNotice
+	}
 	if debugSourcemaps {
 		next += "//# sourceMappingURL=" + mapName + "\n"
 	}
@@ -1515,6 +1537,9 @@ func Run(args []string) error {
 	}
 
 	if err := generateSelenaPostShaders(dir, *check); err != nil {
+		return err
+	}
+	if err := generateLit2DMaterials(dir, *check); err != nil {
 		return err
 	}
 	if err := generateLitShaders(dir, *check); err != nil {
