@@ -8,7 +8,7 @@
 // Package lit2d defines the scene contract for a lit pixel-art renderer with
 // depth, parallax, sunlight, global illumination, and palette presentation.
 // The planned runtime will execute the frame graph on WebGPU or WebGL2.
-// This package currently contains core data types and defaults only; frame
-// building, transport, and GPU rendering are separate work.
-// See docs/lit2d.md (planned) for the user guide.
+// Frames have a reusable builder and a versioned byte transport; the quality
+// governor consumes caller-supplied timing. GPU rendering is separate work.
+// See docs/lit2d-wire-format.md for the transport reference.
 package lit2d
