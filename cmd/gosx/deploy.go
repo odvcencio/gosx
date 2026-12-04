@@ -311,6 +311,10 @@ func deploymentAssets(manifest *buildmanifest.Manifest) []deploymentAsset {
 			add("assets/images", asset.HashedAsset)
 		}
 	}
+	// Hashed public stylesheets sit beside their sources under public/.
+	for _, asset := range manifest.PublicAssets {
+		add("public", asset)
+	}
 	sort.Slice(assets, func(i, j int) bool { return assets[i].path < assets[j].path })
 	return assets
 }

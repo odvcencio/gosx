@@ -55,14 +55,14 @@ func TestRunExportWritesStaticBundleForStarterApp(t *testing.T) {
 	for _, snippet := range []string{
 		"<title>My GoSX App</title>",
 		"GoSX Starter",
-		`href="styles.css"`,
+		`href="styles.` + contentHash([]byte(stylesTemplate())) + `.css"`,
 	} {
 		if !strings.Contains(indexHTML, snippet) {
 			t.Fatalf("expected %q in exported index.html", snippet)
 		}
 	}
 	stackHTML := readFile(t, filepath.Join(dir, "dist", "static", "stack", "index.html"))
-	if !strings.Contains(stackHTML, `href="../styles.css"`) {
+	if !strings.Contains(stackHTML, `href="../styles.`+contentHash([]byte(stylesTemplate()))+`.css"`) {
 		t.Fatalf("expected relative stylesheet url in nested export page, got %q", stackHTML)
 	}
 

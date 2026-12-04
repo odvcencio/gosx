@@ -184,6 +184,7 @@ func TestStageDeploymentBundleCopiesRuntimeDirsAndWritesArtifacts(t *testing.T) 
 	runScript := readFile(t, filepath.Join(distDir, "run.sh"))
 	for _, snippet := range []string{
 		`export GOSX_APP_ROOT="${GOSX_APP_ROOT:-$DIR}"`,
+		`export GOSX_ENV="${GOSX_ENV-production}"`,
 		`exec "$DIR/server/app" "$@"`,
 	} {
 		if !strings.Contains(runScript, snippet) {
@@ -644,7 +645,8 @@ func TestStageManifestCompatibilityRuntimeCopiesOnlyReferencedAssets(t *testing.
 	}
 }
 
-func TestRunBuildProdWritesHybridStaticBundleForStarterApp(t *testing.T) {
+func TestDefaultBuildWritesProductionStarterBundle(t *testing.T) {
+	useFakePrebuiltRuntime(t)
 	t.Setenv("GOSX_ENV", "production")
 	t.Setenv("SESSION_SECRET", "change-me-in-production")
 	if raceDetectorEnabled {
@@ -658,7 +660,11 @@ func TestRunBuildProdWritesHybridStaticBundleForStarterApp(t *testing.T) {
 	mustWriteFile(t, filepath.Join(dir, "app", "route.config.json"), `{"prerender":true}`)
 	tidyModule(t, dir)
 
-	if err := RunBuild(dir, false); err != nil {
+	_, opts, err := parseBuildArgs([]string{dir})
+	if err != nil || opts.Dev {
+		t.Fatalf("default build must be production: %+v, %v", opts, err)
+	}
+	if err := RunBuildWithOptions(dir, opts); err != nil {
 		t.Fatal(err)
 	}
 
@@ -702,9 +708,12 @@ func TestRunBuildProdWritesHybridStaticBundleForStarterApp(t *testing.T) {
 		t.Fatal("production export lost the standalone navigation asset")
 	}
 	stackHTML := readFile(t, filepath.Join(dir, "dist", "static", "stack", "index.html"))
-	if !strings.Contains(stackHTML, `href="../styles.css"`) {
+	stylesheet := "styles." + contentHash([]byte(stylesTemplate())) + ".css"
+	if !strings.Contains(stackHTML, `href="../`+stylesheet+`"`) {
 		t.Fatalf("expected export-safe nested asset url in %q", stackHTML)
 	}
+
+	checkStarterRunScriptStylesheet(t, filepath.Join(dir, "dist"), stylesheet)
 
 	edgeWorker := readFile(t, filepath.Join(dir, "dist", "edge", "worker.js"))
 	for _, snippet := range []string{

@@ -115,7 +115,7 @@ func writeEdgeBundle(distDir string, manifest exportManifest, builtServer bool) 
 		},
 	}
 	if builtServer {
-		descriptor.ServerEntry = filepath.ToSlash(filepath.Join("server", "app"))
+		descriptor.ServerEntry = "run.sh"
 	}
 	data, err := json.MarshalIndent(descriptor, "", "  ")
 	if err != nil {

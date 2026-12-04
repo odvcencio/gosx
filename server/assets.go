@@ -28,6 +28,31 @@ func AssetURL(src string) string {
 	return clean
 }
 
+// PublicAssetURL resolves a public stylesheet to its build-time hashed copy.
+// Unbuilt assets and external URLs keep their original URL.
+func (a *App) PublicAssetURL(src string) string {
+	src = AssetURL(src)
+	manifest, ok := a.runtimeBuildManifest(a.effectiveRuntimeRoot())
+	if ok {
+		if asset, exists := manifest.PublicAssets[src]; exists {
+			return AssetURL(asset.File)
+		}
+	}
+	return src
+}
+
+func (a *App) isHashedPublicAsset(url string) bool {
+	manifest, ok := a.runtimeBuildManifest(a.effectiveRuntimeRoot())
+	if ok {
+		for _, asset := range manifest.PublicAssets {
+			if url == AssetURL(asset.File) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Stylesheet renders a stylesheet link tag for a public asset or external URL.
 func Stylesheet(href string, args ...any) gosx.Node {
 	attrs := []any{
