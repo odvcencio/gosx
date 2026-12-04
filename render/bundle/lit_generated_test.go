@@ -11,11 +11,17 @@ import (
 // the literals. The skinned baseline is skinningWGSL + "\n" + litWGSL after
 // the old skinnedLitWGSL signature/transform substitutions. These hashes pin
 // the complete bytes, including comments and leading/trailing newlines.
+//
+// The lit, skinned and shadow hashes then changed once, on purpose, when the
+// first real GPU run (e2e TestNativeGPUShaderParity) exposed two native bugs:
+// perturbNormal sampled a texture in non-uniform control flow (Chrome rejected
+// the module), and shadow depth stayed in GL's -1..1 range (WebGPU clipped
+// every caster). Change a hash only with a GPU parity run that proves the change.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "3858d013b96d1126ff221d96573a528f3278f2a6dc1b4fc7fea3bba83518031c"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "27022c49504c479fdcedead80238f5803d3fdf195436967c97a1d265083ebbba"},
-		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "2e94a4aa8b9e385363c52fdff6952a1b826854e1e482d25ab66e1d628c580841"},
+		{"lit.wgsl", "litWGSL", litWGSL, "393df0ae3328331f6e7eebacb01c3c45e612538a10e825380a1526f3ff000113"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "098ab5c10fa47a9aedebafe5843a70276acb3b236c7d48dbadb708281c650154"},
+		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "ccdc0bb51598deba5de4d7f16e3518864b7367a2b835a77043a0994a080bd680"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {
 		t.Run(shader.file, func(t *testing.T) {
