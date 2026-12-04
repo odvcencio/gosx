@@ -28,6 +28,13 @@
   (`TestNativeGPUShaderParity`) renders lit, shadowed and instanced scenes on a
   GPU and compares them with the headless renderer: 0.58% to 0.84% of pixels
   differ by more than 8/255.
+- Template expressions now evaluate the same on the server, in transpiled Go
+  and in the island VM. Integer literals follow Go rules (`012` is 10, and
+  `0x`, `0o`, `0b` and `_` work); indexing a string gives its byte, as in Go;
+  an out-of-range index gives the element type's zero (`false`, `""`, byte 0)
+  instead of a panic in transpiled Go or `"0"` in the VM. The VM now rejects
+  signal `Update` transforms with a diagnostic instead of treating them as
+  `Set`.
 
 ### Changed
 
