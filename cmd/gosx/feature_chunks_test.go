@@ -5,13 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"m31labs.dev/gosx/buildmanifest"
 )
 
 func TestRuntimeFeatureChunksAreWellFormed(t *testing.T) {
-	root := filepath.Join("..", "..")
 	for _, chunk := range runtimeFeatureChunks {
-		path := filepath.Join(root, "client", "js", "bootstrap-feature-"+chunk.name+".js")
+		path := runtimetest.File(t, "bootstrap-feature-"+chunk.name+".js")
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("feature chunk %q: %v", chunk.name, err)
 		}

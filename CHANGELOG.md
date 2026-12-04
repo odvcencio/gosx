@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `runtimetest.Root(testing.TB)` builds a cached runtime root for GoSX and
+  consumer tests. Tests can read compiled scripts and compressed sidecars
+  without relying on committed JavaScript bundles.
+
 ### Breaking
 
 - `gosx build` now builds for production by default: TinyGo runtime when

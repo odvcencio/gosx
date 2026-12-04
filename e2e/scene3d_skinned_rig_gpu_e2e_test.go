@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
@@ -172,7 +174,7 @@ func TestSkinnedRigBeyond64JointsOnTheGPU(t *testing.T) {
 	}
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
-	bootstrap, err := os.ReadFile(filepath.Join(root, "client/js/bootstrap.js"))
+	bootstrap, err := os.ReadFile(runtimetest.File(t, "bootstrap.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +203,7 @@ func TestSkinnedRigBeyond64JointsOnTheGPU(t *testing.T) {
 				t.Fatal(err)
 			}
 			page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#rig-root{width:480px;height:320px}</style></head><body><div id="rig-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, manifest)
-			server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/rig.glb":
 					w.Header().Set("Content-Type", "model/gltf-binary")
@@ -213,7 +215,7 @@ func TestSkinnedRigBeyond64JointsOnTheGPU(t *testing.T) {
 					w.Header().Set("Content-Type", "text/html")
 					_, _ = w.Write([]byte(page))
 				case strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-feature-") && strings.HasSuffix(r.URL.Path, ".js"):
-					http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+					http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 				default:
 					http.NotFound(w, r)
 				}

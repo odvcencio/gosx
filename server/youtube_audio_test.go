@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestAppServesYouTubeAudioBridge(t *testing.T) {
@@ -22,6 +24,9 @@ func TestAppServesYouTubeAudioBridge(t *testing.T) {
 	}
 
 	body := w.Body.String()
+	if body != string(runtimetest.ReadFile(t, "youtube_audio.js")) {
+		t.Fatal("served YouTube bridge differs from built runtime")
+	}
 	// Pin the declarative contract: activation attribute, CSS state
 	// attribute, lazy API load, and the shared hidden player host.
 	for _, want := range []string{

@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	cdppage "github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -158,7 +160,7 @@ func TestAnimationGraphCharacterOnTheGPU(t *testing.T) {
 				t.Fatal(err)
 			}
 			assets := map[string][]byte{"/hero.glb": hero, "/twin.glb": twin, "/mixamo-clips.glb": clipSource}
-			server := httptest.NewUnstartedServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewUnstartedServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 				if data, ok := assets[r.URL.Path]; ok {
 					w.Header().Set("Content-Type", "model/gltf-binary")
 					_, _ = w.Write(data)
@@ -166,7 +168,7 @@ func TestAnimationGraphCharacterOnTheGPU(t *testing.T) {
 				}
 				name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/"), "gosx/")
 				if name == "bootstrap.js" || strings.HasPrefix(name, "bootstrap-feature-") {
-					data, err := os.ReadFile(filepath.Join(root, "client", "js", filepath.Base(name)))
+					data, err := os.ReadFile(runtimetest.File(t, filepath.Base(name)))
 					if err != nil {
 						http.NotFound(w, r)
 						return

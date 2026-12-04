@@ -11,11 +11,12 @@ import (
 
 	"m31labs.dev/gosx"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/session"
 )
 
 func TestNavigationAssetHashAndRepresentations(t *testing.T) {
-	wantPath := fmt.Sprintf("/gosx/assets/runtime/navigation.%x.js", sha256.Sum256([]byte(runtimehost.NavigationRuntime)))
+	wantPath := fmt.Sprintf("/gosx/assets/runtime/navigation.%x.js", sha256.Sum256(runtimetest.ReadFile(t, "navigation-runtime.min.js")))
 	if runtimehost.NavigationRuntimePath != wantPath {
 		t.Fatalf("runtime path = %q, want %q", runtimehost.NavigationRuntimePath, wantPath)
 	}
@@ -25,13 +26,13 @@ func TestNavigationAssetHashAndRepresentations(t *testing.T) {
 		status                                      int
 		want                                        []byte
 	}{
-		{name: "identity", status: 200, want: []byte(runtimehost.NavigationRuntime)},
-		{name: "gzip", accept: "gzip", encoding: "gzip", status: 200, want: runtimehost.NavigationRuntimeGzip},
-		{name: "brotli", accept: "br, gzip", encoding: "br", status: 200, want: runtimehost.NavigationRuntimeBrotli},
-		{name: "excluded", accept: "br;q=0, gzip;q=0", status: 200, want: []byte(runtimehost.NavigationRuntime)},
-		{name: "disabled", accept: "br, gzip", off: true, status: 200, want: []byte(runtimehost.NavigationRuntime)},
+		{name: "identity", status: 200, want: runtimetest.ReadFile(t, "navigation-runtime.min.js")},
+		{name: "gzip", accept: "gzip", encoding: "gzip", status: 200, want: runtimetest.ReadFile(t, "navigation-runtime.min.js.gz")},
+		{name: "brotli", accept: "br, gzip", encoding: "br", status: 200, want: runtimetest.ReadFile(t, "navigation-runtime.min.js.br")},
+		{name: "excluded", accept: "br;q=0, gzip;q=0", status: 200, want: runtimetest.ReadFile(t, "navigation-runtime.min.js")},
+		{name: "disabled", accept: "br, gzip", off: true, status: 200, want: runtimetest.ReadFile(t, "navigation-runtime.min.js")},
 		{name: "head", method: "HEAD", accept: "br, gzip", status: 200},
-		{name: "range", accept: "br, gzip", rangeHeader: "bytes=0-15", status: 206, want: []byte(runtimehost.NavigationRuntime[:16])},
+		{name: "range", accept: "br, gzip", rangeHeader: "bytes=0-15", status: 206, want: []byte(string(runtimetest.ReadFile(t, "navigation-runtime.min.js"))[:16])},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := newRuntimeTestApp(t)
@@ -138,7 +139,7 @@ func TestNavigationScriptDefersExternalRuntimeBeforeBootstrap(t *testing.T) {
 	tag := `<script data-gosx-navigation="true" nonce="page-nonce" defer crossorigin="anonymous" referrerpolicy="no-referrer" src="` + runtimehost.ManagedNavigationAsset.Path + `"`
 	nav := strings.Index(body, tag)
 	boot := strings.Index(body, `data-gosx-script="bootstrap"`)
-	if nav < 0 || boot <= nav || !strings.Contains(body, `<script defer data-gosx-script="bootstrap"`) || strings.Contains(body, runtimehost.NavigationRuntime) {
+	if nav < 0 || boot <= nav || !strings.Contains(body, `<script defer data-gosx-script="bootstrap"`) || strings.Contains(body, string(runtimetest.ReadFile(t, "navigation-runtime.min.js"))) {
 		t.Fatal("navigation and bootstrap must defer in document order with the request nonce")
 	}
 }
@@ -152,12 +153,12 @@ func TestNavigationAssetStaleHashRevalidatesCurrentBytes(t *testing.T) {
 		status                                                 int
 		want                                                   []byte
 	}{
-		{name: "identity", status: http.StatusOK, want: []byte(runtimehost.NavigationRuntime)},
-		{name: "gzip", accept: "gzip", encoding: "gzip", status: http.StatusOK, want: runtimehost.NavigationRuntimeGzip},
-		{name: "brotli", accept: "br, gzip", encoding: "br", status: http.StatusOK, want: runtimehost.NavigationRuntimeBrotli},
+		{name: "identity", status: http.StatusOK, want: runtimetest.ReadFile(t, "navigation-runtime.min.js")},
+		{name: "gzip", accept: "gzip", encoding: "gzip", status: http.StatusOK, want: runtimetest.ReadFile(t, "navigation-runtime.min.js.gz")},
+		{name: "brotli", accept: "br, gzip", encoding: "br", status: http.StatusOK, want: runtimetest.ReadFile(t, "navigation-runtime.min.js.br")},
 		{name: "head", method: http.MethodHead, status: http.StatusOK},
 		{name: "conditional", conditional: currentETag, status: http.StatusNotModified},
-		{name: "range", byteRange: "bytes=0-15", status: http.StatusPartialContent, want: []byte(runtimehost.NavigationRuntime[:16])},
+		{name: "range", byteRange: "bytes=0-15", status: http.StatusPartialContent, want: []byte(string(runtimetest.ReadFile(t, "navigation-runtime.min.js"))[:16])},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			method := tc.method
@@ -230,7 +231,7 @@ func TestManagedNavigationAssetsDiscoverMarkupAndServeCompressed(t *testing.T) {
 			req.Header.Set("Accept-Encoding", encoding)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
-			want := map[string][]byte{"br": asset.Brotli, "gzip": asset.Gzip, "identity": asset.Source}[encoding]
+			want := map[string][]byte{"br": runtimetest.ReadFile(t, asset.Name+".js.br"), "gzip": runtimetest.ReadFile(t, asset.Name+".js.gz"), "identity": runtimetest.ReadFile(t, asset.Name+".js")}[encoding]
 			header := encoding
 			if encoding == "identity" {
 				header = ""

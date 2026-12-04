@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 
 	"m31labs.dev/gosx"
@@ -25,7 +27,7 @@ func TestStaticExportMountsLegacyLayoutVideoAndStandaloneCompanion(t *testing.T)
 	dist, exported := t.TempDir(), t.TempDir()
 	stageScript := func(name string) HashedAsset {
 		t.Helper()
-		body, err := os.ReadFile(filepath.Join("..", "..", "client", "js", name+".js"))
+		body, err := os.ReadFile(runtimetest.File(t, name+".js"))
 		if err != nil {
 			t.Fatal(err)
 		}

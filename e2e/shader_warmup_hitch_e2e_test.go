@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"m31labs.dev/gosx/scene"
 )
 
@@ -96,7 +98,7 @@ type hitchRun struct {
 func TestShaderWarmupRemovesFirstUseHitches(t *testing.T) {
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
-	bootstrap, err := os.ReadFile(filepath.Join(root, "client/js/bootstrap.js"))
+	bootstrap, err := os.ReadFile(runtimetest.File(t, "bootstrap.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +208,7 @@ func runWarmupHitch(t *testing.T, chrome string, bootstrap []byte, root, backend
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-webgpu-url="/gosx/bootstrap-feature-scene3d-webgpu.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js" data-gosx-scene3d-selena-lighting-url="/gosx/bootstrap-feature-scene3d-selena-lighting.js" data-gosx-scene3d-warmup-url="/gosx/bootstrap-feature-scene3d-warmup.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('warmup-root'),emit(){},props:%s}).catch(error=>{window.mountError=String(error);});</script></body></html>`, stepJSON, propsJSON))
 	}
-	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
@@ -215,7 +217,7 @@ func runWarmupHitch(t *testing.T, chrome string, bootstrap []byte, root, backend
 			w.Header().Set("Content-Type", "application/javascript")
 			_, _ = w.Write(bootstrap)
 		case strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-") && strings.HasSuffix(r.URL.Path, ".js"):
-			http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+			http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 		default:
 			http.NotFound(w, r)
 		}

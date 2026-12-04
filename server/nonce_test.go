@@ -10,6 +10,7 @@ import (
 	"m31labs.dev/gosx"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestPageStateNonceRoundTripsAndIsNilSafe(t *testing.T) {
@@ -41,7 +42,7 @@ func TestNavigationScriptWithNonceEscapesAttributeValue(t *testing.T) {
 }
 
 func TestNavigationRuntimePropagatesNonceToDynamicManagedScripts(t *testing.T) {
-	html := runtimehost.NavigationRuntime
+	html := string(runtimetest.ReadFile(t, "navigation-runtime.min.js"))
 
 	// The navigation runtime ships minified (gosx#221): buildInlineAsset
 	// (cmd/buildbootstrap) safely renames the local identifiers this test

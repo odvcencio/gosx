@@ -25,6 +25,21 @@ var embeddedScripts = []embeddedScript{
 	{"../../gameboy/src/runtime.ts", "../../gameboy/assets/runtime.js"},
 }
 
+// CompileEmbeddedScripts compiles the standalone runtime scripts from authored
+// TypeScript without reading or changing their committed JavaScript outputs.
+// Their production serving migration is separate from runtime test staging.
+func CompileEmbeddedScripts(moduleRoot string) (map[string][]byte, error) {
+	result := make(map[string][]byte, len(embeddedScripts))
+	for _, entry := range embeddedScripts {
+		body, err := buildEmbeddedScript(filepath.Join(moduleRoot, "client/js"), entry)
+		if err != nil {
+			return nil, err
+		}
+		result[filepath.Base(entry.output)] = body
+	}
+	return result, nil
+}
+
 func buildEmbeddedScript(dir string, entry embeddedScript) ([]byte, error) {
 	body, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(entry.source)))
 	if err != nil {
