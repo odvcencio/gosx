@@ -327,8 +327,8 @@
     const names = [];
     if (manifest?.engines?.length) {
       names.push("engines");
-      if (manifest.engines.some(entry => entry?.deferUntilOpen)) names.push("deferred-engines");
-      if (manifest.engines.some(entry => entry?.component === "GoSXScene3D" && !entry.deferUntilOpen)) names.push("scene3d");
+      if (manifest.engines.some(entry => entry?.deferUntilOpen || entry?.deferUntil === "visible")) names.push("deferred-engines");
+      if (manifest.engines.some(entry => entry?.component === "GoSXScene3D" && !entry.deferUntilOpen && entry.deferUntil !== "visible")) names.push("scene3d");
     }
     if (manifest?.hubs?.length) {
       names.push("hubs");
@@ -360,7 +360,7 @@
   function ensureManifestFeatures(manifest) {
     // A retained scene engine can survive navigation without mounting again.
     // Refresh destination chunk metadata even when no new feature load occurs.
-    if (manifest?.engines?.some(entry => entry?.component === "GoSXScene3D" && entry.deferUntilOpen)) syncDeferredSceneScriptConfig();
+    if (manifest?.engines?.some(entry => entry?.component === "GoSXScene3D" && (entry.deferUntilOpen || entry.deferUntil === "visible"))) syncDeferredSceneScriptConfig();
     const names = manifestFeatureNames(manifest);
     if (manifestNeedsTextLayoutFeature(names)) {
       names.push("textlayout");
