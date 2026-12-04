@@ -101,15 +101,15 @@
     },
     {
       "path": "client/js/bootstrap-feature-engines.js",
-      "sha256": "f20ffc20d0f3a7b58a7194b97446c1a92b0689b632ad4b48afa52b14a58865f0",
-      "size": 60150,
-      "gzipSize": 17905,
-      "brotliSize": 16382
+      "sha256": "88e5e2f1b4eb2612a2b135f90b75e26b9cff2ae5fe5e34d459d8102342a05868",
+      "size": 60325,
+      "gzipSize": 17963,
+      "brotliSize": 16432
     },
     {
       "path": "client/js/bootstrap-feature-engines.js.map",
-      "sha256": "460682a7af07dec3507238f735b32388f4f3ff40862420526875aff4ac729cee",
-      "size": 246171,
+      "sha256": "17d8ee15ad594a5f168b71d78341ab394bc2f23736ce5358b84c53cc76d18aee",
+      "size": 246673,
       "gzipSize": 0,
       "brotliSize": 0
     },
@@ -157,15 +157,15 @@
     },
     {
       "path": "client/js/bootstrap-feature-lit2d.js",
-      "sha256": "3a71a9595d4c664df321b506c96701c2fa02eabffcae87841c9eb669fd745f28",
-      "size": 29754,
-      "gzipSize": 9286,
+      "sha256": "20234261b0cf950026b5c9a91b4c9627293887d746e23f3c0b2c3276f6abd649",
+      "size": 29766,
+      "gzipSize": 9290,
       "brotliSize": 8554
     },
     {
       "path": "client/js/bootstrap-feature-lit2d.js.map",
-      "sha256": "8a0d9e199294e3861b592b92e1817783a4d3e2cd76d2c4b99e470bb67962375c",
-      "size": 85817,
+      "sha256": "0d212c580ddb8344344ac3f30e08f05a93b7398218aaa34efbda81750a770b3a",
+      "size": 85908,
       "gzipSize": 0,
       "brotliSize": 0
     },
@@ -1004,15 +1004,15 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "8196c4f6e12bff557c78ab83f26070d926f18a6f929979b12e6a93a73a491f16",
-      "size": 2393304,
-      "gzipSize": 698953,
-      "brotliSize": 568682
+      "sha256": "f31d2079d08404a0931a4f0a8af6f8d5b21ed2c998e43c40c0aeabc6894ad3e7",
+      "size": 2393479,
+      "gzipSize": 698968,
+      "brotliSize": 568707
     },
     {
       "path": "client/js/bootstrap.js.map",
-      "sha256": "1082f35fc79c35526afab7482c36976b7b8d3caebeeddf424a1e87121cb0f135",
-      "size": 8745963,
+      "sha256": "df2826ca75925a0df0ec8eee5e8c6f2b1019a8358add706ba202856e8e691819",
+      "size": 8746472,
       "gzipSize": 0,
       "brotliSize": 0
     },

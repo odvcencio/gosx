@@ -32,7 +32,7 @@ The hosted docs site is gosx.m31labs.dev.
 
 ### Games and simulation
 
-- [Game kit](game-kit.md), [Static game export](static-game.md), [Game performance](game-performance.md)
+- [Game kit](game-kit.md), [Static game export](static-game.md), [Game performance](game-performance.md), [Lit 2D wire format](lit2d-wire-format.md)
 - [Deterministic simulation](deterministic-simulation.md), [Netplay](netplay.md), [Rooms](rooms.md)
 - [Characters, queries and triggers](physics-character.md), [Team AI](team-ai.md), [Game replay](game-replay.md)
 - [Audio](audio.md), [Speech](audio-speech.md)

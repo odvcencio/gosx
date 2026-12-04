@@ -7,6 +7,19 @@
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.
+- Lit2d reusable frame builder and wire format v1, with Go and strictly typed
+  TypeScript decoders, Go-generated cross-language fixtures and decoder fuzzing.
+  Frames carry scroll classes, sprites, light rows, layer references, casters,
+  numeric environment deltas, overlay primitives and premultiplied UI updates.
+- Pure-Go lit2d quality governor with high, med, low and flat tiers, a
+  display-relative threshold, sustained-window hysteresis, emergency drops,
+  ineffective-step recovery and scene-load upgrade probes with back-off.
+- Pixel-art palette snapping in `render/palette`: sRGB/linear/Oklab conversion,
+  reusable palette LUTs, allocation-free RGBA snapping with world-anchored 4x4
+  ordered dither, and bake-time dither helpers. `engine.ScaleOf` scales default
+  lengths and counts to the logical frame. Pixel-perfect surfaces letterbox at
+  whole scales and smoothly downscale when the mount is smaller than the buffer.
+  Adapted from pixelcore (MIT); see `THIRD_PARTY_NOTICES.md`.
 
 ### Breaking
 
@@ -19,6 +32,10 @@
   `Makefile:194`) now get production output.
 
 ### Fixed
+
+- `engine.WindowToPixel` in stretch mode now maps Y with the vertical scale
+  (it used the horizontal one), and points left of or above the surface now
+  floor to negative pixels instead of truncating to 0.
 
 - `gosx budget` saves on macOS: when two saves ran at once, the one that lost
   could fail with "output unavailable" instead of "budget file changed since

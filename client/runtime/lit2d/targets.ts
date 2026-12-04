@@ -8,7 +8,8 @@ class LitTargets {
   private readonly live = new Map<string, LitTarget>();
   private closed = false;
   bytes = 0;
-  constructor(private readonly driver: Pick<LitDriver, "facts" | "createTarget">) {}
+  private readonly driver: Pick<LitDriver, "facts" | "createTarget">;
+  constructor(driver: Pick<LitDriver, "facts" | "createTarget">) { this.driver = driver; }
   allocate(name: string, spec: LitTargetSpec): LitTarget {
     if (this.closed) throw new Error("lit2d: allocator disposed");
     const facts = this.driver.facts;

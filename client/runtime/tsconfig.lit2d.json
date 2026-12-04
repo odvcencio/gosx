@@ -1,6 +1,11 @@
 {
-  "extends": "./tsconfig.json",
-  "compilerOptions": { "module": "none" },
-  "files": [],
-  "include": ["lit2d/**/*.ts"]
+  "compilerOptions": {
+    "target": "ES2023", "lib": ["ES2023", "DOM"],
+    "module": "NodeNext", "moduleResolution": "NodeNext",
+    "strict": true, "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true, "noImplicitReturns": true,
+    "erasableSyntaxOnly": true, "moduleDetection": "legacy", "noEmit": true,
+    "allowImportingTsExtensions": true, "types": [], "skipLibCheck": true
+  },
+  "include": ["tests/node.d.ts", "lit2d/**/*.mts", "lit2d/**/*.ts"]
 }
