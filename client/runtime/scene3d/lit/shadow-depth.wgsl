@@ -30,6 +30,11 @@ fn vs_main(
   }
   var out : ShadowOut;
   out.position = shadowU.lightViewProj * model * vec4<f32>(pos, 1.0);
+  // The cascade matrix is orthographic with GL clip depth (-1..1). WebGPU clips
+  // depth outside 0..1, which dropped the near half of every cascade (every
+  // caster, in practice). Remap z to (z + w) / 2, as the browser does in
+  // sceneWebGPUShadowDepthMatrix.
+  out.position.z = (out.position.z + out.position.w) * 0.5;
   out.orientation = orientation;
   return out;
 }

@@ -1,13 +1,14 @@
-declare class AudioWorkletProcessor { readonly port: MessagePort }
-declare function registerProcessor(name: string, processor: typeof BoothRecorder): void;
+"use strict";
+
 // Posts each 128-frame block of channel 0 to the page, with its peak, so the
 // page can show a level meter and keep the samples for the take.
 class BoothRecorder extends AudioWorkletProcessor {
   declare on: boolean;
+
   constructor() {
     super();
     this.on = false;
-    this.port.onmessage = (e) => { this.on = !!e.data.record; };
+    this.port.onmessage = (e: MessageEvent<{ record: boolean }>) => { this.on = !!e.data.record; };
   }
   process(inputs: Float32Array[][]) {
     const ch = inputs[0] && inputs[0][0];

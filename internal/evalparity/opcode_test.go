@@ -13,27 +13,53 @@ import (
 	"m31labs.dev/gosx/island/program"
 )
 
-// TestScalarOpcodeParityCoverage gates the operations moved into exprsem.
-// The logged full instruction inventory makes the still-uncovered statement,
-// host-call and collection operations explicit for the next consolidation step.
+// expressionOpcodeAllowlist records instructions that the one-expression
+// components in cases_table.go cannot exercise. Remove an entry as soon as a
+// differential case emits it; TestScalarOpcodeParityCoverage rejects overlap.
+var expressionOpcodeAllowlist = map[program.OpCode]string{
+	program.OpSignalGet:    "Requires a signal declaration in component setup, outside the expression-only table.",
+	program.OpSignalSet:    "Requires a declared signal and a mutation context, absent from expression-only components.",
+	program.OpSignalUpdate: "Requires a declared signal and a transform in a mutation context.",
+	program.OpConcat:       "The expression parser lowers string + to OpAdd and never emits OpConcat.",
+	program.OpFormat:       "The expression parser has no formatting builtin or method that emits OpFormat.",
+	program.OpCall:         "Registered Go intrinsics are lowered by golower, not the island expression parser.",
+	program.OpRange:        "The expression parser never emits OpRange; iteration uses node or statement lowering.",
+	program.OpEventGet:     "Event fields are bound only in handler scope, not render expressions.",
+	program.OpSeq:          "Sequences require a multi-statement handler body.",
+	program.OpAssign:       "Assignments are statements, not expressions.",
+	program.OpLocalDecl:    "Local declarations require a statement body.",
+	program.OpLocalGet:     "Go local reads use golower; bare expression identifiers resolve to props or signals.",
+	program.OpLocalSet:     "Local writes require a statement body.",
+	program.OpFor:          "Three-clause loops are statements, not expressions.",
+	program.OpForRange:     "Range loops are statements, not expressions.",
+	program.OpReturn:       "Returns require a statement body; DSL predicates inline their return expression.",
+	program.OpBreak:        "Break requires an enclosing statement loop.",
+	program.OpContinue:     "Continue requires an enclosing statement loop.",
+	program.OpMapLookup:    "Comma-ok map lookup requires a two-value assignment statement.",
+	program.OpFieldSet:     "Field mutation requires an assignment statement.",
+	program.OpIndexSet:     "Indexed mutation requires an assignment statement.",
+	program.OpIndirectCall: "Requires a declared handler or Go function outside the expression-only table.",
+	program.OpMake:         "make is supported by golower but is not a builtin in the island expression parser.",
+	program.OpHostCall:     "Requires runtime-bound host receivers or handler-only browser capabilities.",
+	program.OpToRunes:      "Go slice conversions use golower; the expression parser only accepts slice literals.",
+	program.OpClosure:      "DSL map/filter/find closures inline their body; only Go function literals emit OpClosure.",
+}
+
+// TestScalarOpcodeParityCoverage requires every declared opcode to have a
+// differential case or an explicit expression-language boundary above.
 func TestScalarOpcodeParityCoverage(t *testing.T) {
 	covered := map[program.OpCode]bool{}
 	for _, c := range cases {
 		source, index, err := compileCase(c)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("case %s: %v", c.ID, err)
 		}
 		lowered, err := ir.LowerIsland(source, index)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("case %s: %v", c.ID, err)
 		}
 		for _, expr := range lowered.Exprs {
 			covered[expr.Op] = true
-		}
-	}
-	for _, op := range []program.OpCode{program.OpAdd, program.OpSub, program.OpMul, program.OpDiv, program.OpMod, program.OpNeg, program.OpEq, program.OpNeq, program.OpLt, program.OpGt, program.OpLte, program.OpGte, program.OpAnd, program.OpOr, program.OpNot, program.OpIndex} {
-		if !covered[op] {
-			t.Errorf("shared scalar opcode %d has no differential case", op)
 		}
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(gosxModuleRoot(), "island", "program", "program.go"), nil, 0)
@@ -55,8 +81,25 @@ func TestScalarOpcodeParityCoverage(t *testing.T) {
 	})
 	var missing []string
 	for code, name := range names {
-		if !covered[program.OpCode(code)] {
+		op := program.OpCode(code)
+		reason, allowed := expressionOpcodeAllowlist[op]
+		if allowed && strings.TrimSpace(reason) == "" {
+			t.Errorf("allowlisted opcode %s has no reason", name)
+		}
+		if covered[op] {
+			if allowed {
+				t.Errorf("opcode %s has a differential case; remove its allowlist entry", name)
+			}
+		} else {
 			missing = append(missing, name)
+			if !allowed {
+				t.Errorf("opcode %s has neither a differential case nor an allowlist entry", name)
+			}
+		}
+	}
+	for op := range expressionOpcodeAllowlist {
+		if int(op) >= len(names) {
+			t.Errorf("allowlisted opcode %d is not declared", op)
 		}
 	}
 	sort.Strings(missing)

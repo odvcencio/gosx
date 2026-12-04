@@ -20,7 +20,7 @@
 # linker sizes at 64 KiB unless cmd/gosx tinyGoBuildArgs says otherwise. The gate
 # therefore also sends each runtime batches that re-render an island 32 and 100
 # levels deep and batches with a JSON value 128 and 256 levels deep
-# (client/js/signal-batch-depth.mjs). With a 64 KiB system stack the core runtime
+# (client/js/signal-batch-depth.mts). With a 64 KiB system stack the core runtime
 # fails the first from 29 levels and the second from about 105, and every later
 # call into it fails too.
 #
@@ -47,12 +47,12 @@ fi
 failed=0
 for runtime in gosx-runtime-core gosx-runtime-engine gosx-runtime-collab gosx-runtime; do
   echo "[check-wasm-heap] ${runtime}"
-  node "${REPO_ROOT}/client/js/signal-batch.bench.mjs" --soak --gate --direct \
+  node "${REPO_ROOT}/client/js/signal-batch.bench.mts" --soak --gate --direct \
     --iters "${ITERS}" --scenario hud,ui,full \
     --max-memory-mib "${MAX_MIB}" --allow-growth-mib "${GROWTH_MIB}" \
     --label "${runtime#gosx-}" \
     --wasm "${OUT_DIR}/${runtime}.wasm" --wasm-exec "${OUT_DIR}/wasm_exec.js" || failed=1
-  node "${REPO_ROOT}/client/js/signal-batch-depth.mjs" --direct \
+  node "${REPO_ROOT}/client/js/signal-batch-depth.mts" --direct \
     --label "${runtime#gosx-}" \
     --wasm "${OUT_DIR}/${runtime}.wasm" --wasm-exec "${OUT_DIR}/wasm_exec.js" || failed=1
 done

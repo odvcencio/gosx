@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -20,7 +21,12 @@ func TestDevtoolsInspectorWaveAFeaturesAndPerformance(t *testing.T) {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
 
-	body := w.Body.String()
+	source, err := os.ReadFile("devtools_inspector.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(source)
+	// Implementation names live in the authored TypeScript; the served JS is minified.
 	// Must NOT use backdrop-filter: blur over the 3D canvas.
 	if strings.Contains(body, "backdrop-filter") {
 		t.Fatalf("inspector CSS must not apply backdrop-filter blur over the 3D canvas")

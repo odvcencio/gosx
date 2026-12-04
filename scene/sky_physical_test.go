@@ -104,7 +104,7 @@ func TestPhysicalSkyRadianceBehavesLikeDaylight(t *testing.T) {
 
 // TestPhysicalSkyParamsGolden pins the per-frame parameter block that the
 // browser packs (sceneSkyPhysicalParams in 16c-scene-shared-pbr.ts). The
-// JavaScript test scene3d-sky-physical.test.js asserts the same numbers.
+// JavaScript test scene3d-sky-physical.test.ts asserts the same numbers.
 func TestPhysicalSkyParamsGolden(t *testing.T) {
 	p := newPhysicalSkyParams(Sky{Mode: "physical", SunDirection: SunDirectionFromAngles(8, 20), Turbidity: 6, Rayleigh: 1.5, MieCoefficient: 0.004, MieDirectionalG: 0.85, SunDiskRadius: 0.6})
 	got := []float64{p.betaR[0], p.betaR[1], p.betaR[2], p.sunE, p.betaM[0], p.betaM[1], p.betaM[2], p.sunFade, p.diskCos}

@@ -40,7 +40,7 @@
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mjs", "contains": ".gltf loading fetches mixed data and relative buffer URIs by index", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
+        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": ".gltf loading fetches mixed data and relative buffer URIs by index", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
@@ -52,7 +52,7 @@
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mjs", "contains": "GLB BIN buffer 0 can share a document with external buffer 1", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
+        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "GLB BIN buffer 0 can share a document with external buffer 1", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
@@ -64,8 +64,8 @@
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mjs", "contains": "sparse overlays normalize after merging without mutating base bytes", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
-        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mjs", "contains": "embedded bufferView images resolve the referenced buffer in a multi-buffer source", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
+        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "sparse overlays normalize after merging without mutating base bytes", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
+        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "embedded bufferView images resolve the referenced buffer in a multi-buffer source", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
@@ -77,7 +77,7 @@
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mjs", "contains": "EXT_meshopt_compression names the extension when its decoder is not loaded", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
+        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "EXT_meshopt_compression names the extension when its decoder is not loaded", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
@@ -89,7 +89,7 @@
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mjs", "contains": "KHR_draco_mesh_compression raises a named error", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
+        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "KHR_draco_mesh_compression raises a named error", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
@@ -101,9 +101,9 @@
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mjs", "contains": "KHR_texture_basisu degrades to no texture and warns", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
-        {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mjs", "contains": "both renderer chunks open the KTX2 upload gate", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
-        {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mjs", "contains": "a successful upload swaps the texture and clears pending", "backends": ["webgpu"], "ciLabel": "js-tests-b"}
+        {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "KHR_texture_basisu degrades to no texture and warns", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
+        {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mts", "contains": "both renderer chunks open the KTX2 upload gate", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
+        {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mts", "contains": "a successful upload swaps the texture and clears pending", "backends": ["webgpu"], "ciLabel": "js-tests-b"}
       ]
     },
     {
@@ -116,7 +116,7 @@
         {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D CUBICSPLINE browser renderer proof", "command": "node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs \"$GITHUB_WORKSPACE\" \"$artifact_dir\""}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/scene3d-cubic-spline.test.mjs", "contains": "CUBICSPLINE translation Hermite-interpolates with interval-scaled tangents", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
+        {"kind": "node-test", "path": "client/js/scene3d-cubic-spline.test.mts", "contains": "CUBICSPLINE translation Hermite-interpolates with interval-scaled tangents", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
         {"kind": "browser-test", "path": "client/js/testdata/scene3d-cubic-spline-browser.cjs", "contains": "proof-private-gpu-texture", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"}
       ]
     },
@@ -144,9 +144,9 @@
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/runtime-02-scene-mount-controls.test.js", "contains": "bootstrap drives shared-runtime Scene3D orbit controls without authored JS", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests"},
-        {"kind": "node-test", "path": "client/js/runtime-02-scene-mount-controls.test.js", "contains": "bootstrap drives shared-runtime Scene3D first-person controls without authored JS", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests"},
-        {"kind": "node-test", "path": "client/js/17-scene-input-pick.test.mjs", "contains": "the nearest hit wins between a mesh and a point cloud", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
+        {"kind": "node-test", "path": "client/js/runtime-02-scene-mount-controls.test.ts", "contains": "bootstrap drives shared-runtime Scene3D orbit controls without authored JS", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests"},
+        {"kind": "node-test", "path": "client/js/runtime-02-scene-mount-controls.test.ts", "contains": "bootstrap drives shared-runtime Scene3D first-person controls without authored JS", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests"},
+        {"kind": "node-test", "path": "client/js/17-scene-input-pick.test.mts", "contains": "the nearest hit wins between a mesh and a point cloud", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
@@ -166,8 +166,8 @@
         {"label": "js-tests", "job": "js-tests", "step": "JavaScript runtime contract tests", "command": "make test-js NODE_TEST_GROUP=runtime"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/runtime-20-scene-shaders-custom-post.test.js", "contains": "v1 ordered-post-custom-uniforms WebGPU: declaration order and live uniform patch", "backends": ["webgpu"], "ciLabel": "js-tests"},
-        {"kind": "node-test", "path": "client/js/runtime-20-scene-shaders-custom-post.test.js", "contains": "v1 ordered-post-custom-uniforms WebGL2: declaration order and live uniform patch", "backends": ["webgl2"], "ciLabel": "js-tests"}
+        {"kind": "node-test", "path": "client/js/runtime-20-scene-shaders-custom-post.test.ts", "contains": "v1 ordered-post-custom-uniforms WebGPU: declaration order and live uniform patch", "backends": ["webgpu"], "ciLabel": "js-tests"},
+        {"kind": "node-test", "path": "client/js/runtime-20-scene-shaders-custom-post.test.ts", "contains": "v1 ordered-post-custom-uniforms WebGL2: declaration order and live uniform patch", "backends": ["webgl2"], "ciLabel": "js-tests"}
       ]
     },
     {

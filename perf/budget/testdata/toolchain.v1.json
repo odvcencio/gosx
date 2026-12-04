@@ -5,7 +5,7 @@
   "llvm": "20.1.1",
   "binaryen": "108",
   "binaryenSHA256": "7bb8a2d97214f40bf34abc31d49b34aa5deab10b25d6d13c5f72cb395cf142fb",
-  "brotli": "v1.2.1",
+  "brotli": "v1.2.2",
   "brotliQuality": 11,
   "brotliWindow": 0,
   "gzipLevel": 9,

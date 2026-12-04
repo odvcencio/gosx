@@ -1292,7 +1292,7 @@ func collectR10ExternalEvidence(ctx context.Context, opts BrowserBaselineOptions
 }
 
 func runWaterProfileEvidence(ctx context.Context, opts BrowserBaselineOptions, route FixtureSpec, url string, log io.Writer) (string, error) {
-	script := filepath.Join(opts.RepoRoot, "scripts", "water-profile-evidence.mjs")
+	script := filepath.Join(opts.RepoRoot, "scripts", "water-profile-evidence.mts")
 	if _, err := os.Stat(script); err != nil {
 		return "", fmt.Errorf("water profile script missing: %w", err)
 	}
@@ -1307,7 +1307,7 @@ func runWaterProfileEvidence(ctx context.Context, opts BrowserBaselineOptions, r
 	runCtx, cancel := context.WithTimeout(ctx, timeout+15*time.Second)
 	defer cancel()
 	args := []string{
-		"scripts/water-profile-evidence.mjs",
+		"scripts/water-profile-evidence.mts",
 		"--url", url,
 		"--out-dir", outDir,
 		"--timeout-ms", fmt.Sprint(timeout.Milliseconds()),

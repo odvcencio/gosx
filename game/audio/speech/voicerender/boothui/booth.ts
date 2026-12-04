@@ -1,15 +1,18 @@
 (() => {
   "use strict";
   const token = new URLSearchParams(location.search).get("token") || "";
-  const $ = (id: string) => document.getElementById(id)! as HTMLButtonElement;
+  // The booth HTML owns these fixed element IDs.
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  interface Line { index: number; key: string; variant: string; text: string; pack: string; have: boolean; }
+  interface State { voice: string; lines: Line[]; reference: boolean; }
   const HINTS: Record<string, string> = {
     start: "Start of a sentence: open with energy, as if more follows.",
     mid: "Middle of a sentence: keep it level, as if the sentence goes on.",
     end: "End of a sentence: let the pitch fall and finish the line.",
   };
   let s_hasRef = true;
-  type Line = {index: number; key: string; variant: string; text: string; have: boolean};
-  let lines: Line[] = [], cur = 0, voice = "", ctx: AudioContext | null = null, node: AudioWorkletNode | null = null, stream: MediaStream | null = null;
+  let lines: Line[] = [], cur = 0, voice = "";
+  let ctx: AudioContext | null = null, node: AudioWorkletNode | null = null, stream: MediaStream | null = null;
   let recording = false, chunks: Float32Array[] = [], lastTake: ArrayBuffer | null = null, previewURL: string | null = null, busy = false;
 
   const api = (path: string, opt: RequestInit = {}) => fetch(path, { ...opt, headers: { ...(opt.headers || {}), "X-Booth-Token": token } });
@@ -19,7 +22,7 @@
     const q = new URLSearchParams(location.search).get("voice") || "";
     const r = await api("/api/state?voice=" + encodeURIComponent(q));
     if (!r.ok) { say("Could not load the script: " + r.status); return; }
-    const s = await r.json();
+    const s: State = await r.json();
     voice = s.voice; lines = s.lines; s_hasRef = !!s.reference;
     $("who").textContent = "(" + voice + ")";
     cur = Math.max(0, lines.findIndex((l) => !l.have));
@@ -37,9 +40,9 @@
     $("hint").textContent = HINTS[l.variant] || "";
     $("record").textContent = recording ? "Stop (space)" : "Record (space)";
     $("record").classList.toggle("rec", recording);
-    $("retake").disabled = !l.have && !lastTake;
-    $("play").disabled = !lastTake;
-    $("ref").disabled = !s_hasRef;
+    $<HTMLButtonElement>("retake").disabled = !l.have && !lastTake;
+    $<HTMLButtonElement>("play").disabled = !lastTake;
+    $<HTMLButtonElement>("ref").disabled = !s_hasRef;
     const list = $("list");
     list.textContent = "";
     lines.forEach((x, i) => {
@@ -70,7 +73,7 @@
     await ctx.audioWorklet.addModule("recorder-worklet.js");
     const src = ctx.createMediaStreamSource(stream);
     node = new AudioWorkletNode(ctx, "booth-recorder", { numberOfInputs: 1, numberOfOutputs: 0 });
-    node.port.onmessage = (e) => {
+    node.port.onmessage = (e: MessageEvent<{ peak: number; samples?: Float32Array }>) => {
       meter(e.data.peak);
       if (recording && e.data.samples) chunks.push(e.data.samples);
     };

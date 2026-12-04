@@ -76,7 +76,7 @@ func TestLinerBenchParity(t *testing.T) {
 }
 
 // TestLinerBenchFixture writes (with UPDATE_LINER_BENCH=1) and checks the pose
-// trace that client/js/scene3d-vessel-powered.bench.mjs replays: 80 poses at
+// trace that client/js/scene3d-vessel-powered.bench.mts replays: 80 poses at
 // 10 Hz of the liner in a storm, the byte sizes the Go encoders produce, and
 // the digest of the whole 60 Hz state trace.
 func TestLinerBenchFixture(t *testing.T) {

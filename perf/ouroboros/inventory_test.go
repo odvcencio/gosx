@@ -227,6 +227,8 @@ func TestBrowserSourceCandidatesClassifiedOnce(t *testing.T) {
 	writeFile(t, root, "server/embed.go", "package server\nimport _ \"embed\"\n//go:embed navigation_runtime.js\nvar navigationRuntime string\n")
 	writeFile(t, root, "server/navigation_runtime.js", "window.__gosx_navigation_runtime = true;\n")
 	writeFile(t, root, "client/js/runtime-01.test.js", "window.__gosx_test = true;\n")
+	writeFile(t, root, "client/js/runtime-01.test.ts", "const value: number = 1;\n")
+	writeFile(t, root, "client/js/runtime-01.test.mts", "export const value: number = 1;\n")
 	writeFile(t, root, "editor/assets/editor-tool.js", "window.editorTool = true;\n")
 	runGit(t, root, "init")
 	runGit(t, root, "config", "user.email", "test@example.invalid")
@@ -243,10 +245,23 @@ func TestBrowserSourceCandidatesClassifiedOnce(t *testing.T) {
 		"client/js/patch.js",
 		"server/navigation_runtime.js",
 		"client/js/runtime-01.test.js",
+		"client/js/runtime-01.test.ts",
+		"client/js/runtime-01.test.mts",
 		"editor/assets/editor-tool.js",
 	} {
 		if got := classificationCount(inv, path); got != 1 {
 			t.Fatalf("%s classification count = %d, want 1", path, got)
+		}
+	}
+	for _, path := range []string{"client/js/runtime-01.test.ts", "client/js/runtime-01.test.mts"} {
+		found := false
+		for _, file := range inv.Files.Excluded {
+			if file.Path == path && file.Kind == "test" && file.Language == "typescript" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s must be excluded as a TypeScript test", path)
 		}
 	}
 }
@@ -490,6 +505,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_model_preparation_api", // Opt-in mounted model/material preparation authority.
 		"__gosx_scene3d_webgpu_pass_timing",    // Opt-in per-pass GPU timestamp diagnostics.
 		"__gosx_scene3d_webgl_taa_readback",    // Test-only velocity readback, gated by render truth.
+		// Test-only native GPU parity hooks, built only with the gosx_native_gpu_e2e tag (client/wasm/native_gpu_harness_e2e.go).
+		"__gosx_native_gpu_prepare", "__gosx_native_gpu_frame",
 		"__gosx_scene3d_ocean_query", "__gosx_scene3d_ocean_query_api", "__gosx_scene3d_ocean_waves",
 		"__gosx_scene3d_vessel_api", "__gosx_scene3d_vessel_input", "__gosx_scene3d_vessel_model", "__gosx_scene3d_vessel_navigation",
 		"__gosx_scene3d_vessel_physics", "__gosx_scene3d_vessel_wake", "__gosx_scene3d_walk_input", "__gosx_scene3d_walk_surfaces",

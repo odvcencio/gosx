@@ -402,7 +402,7 @@ func DefaultScope() Scope {
 		Excluded: []ScopeRule{
 			{Pattern: "client/js/bootstrap*.js", Reason: "generated deployment JavaScript bundles"},
 			{Pattern: "client/js/*.js.map, client/js/*.gz, client/js/*.br", Reason: "source maps and compressed sidecars"},
-			{Pattern: "**/*test*.js, **/*.test.mjs, scripts/**/*.mjs", Reason: "benchmark, test, and probe scripts"},
+			{Pattern: "**/*test*.js, **/*.test.mjs, **/*.test.ts, **/*.test.mts, scripts/**/*.mjs, scripts/**/*.mts", Reason: "benchmark, test, and probe scripts"},
 			{Pattern: "**/wasm_exec.js", Reason: "Go or TinyGo distribution shim"},
 			{Pattern: "vendor JavaScript sidecars", Reason: "third-party browser code such as HLS"},
 			{Pattern: "examples/**/public/**/*.js", Reason: "example application public JavaScript"},
@@ -1915,10 +1915,10 @@ func classifyExcluded(rel string) (ExcludedFile, bool) {
 		ex.Reason = "Go or TinyGo wasm_exec.js distribution shim"
 		return ex, true
 	}
-	if strings.HasSuffix(rel, ".test.js") || strings.HasSuffix(rel, ".test.mjs") || strings.Contains(rel, "test-harness") || strings.HasPrefix(rel, "scripts/") || rel == "perf/instrument.js" {
-		if ext == ".js" || ext == ".mjs" {
+	if strings.HasSuffix(rel, ".test.js") || strings.HasSuffix(rel, ".test.mjs") || strings.HasSuffix(rel, ".test.ts") || strings.HasSuffix(rel, ".test.mts") || strings.Contains(rel, "test-harness") || strings.HasPrefix(rel, "scripts/") || rel == "perf/instrument.js" {
+		if ext == ".js" || ext == ".mjs" || ext == ".ts" || ext == ".mts" {
 			ex.Kind = "test"
-			ex.Language = "javascript"
+			ex.Language = languageForPath(rel)
 			ex.Reason = "benchmark, test, or probe script"
 			if strings.Contains(rel, "probe") || strings.HasPrefix(rel, "scripts/") {
 				ex.Kind = "probe"
@@ -1991,7 +1991,7 @@ func isBrowserSourceExt(path string) bool {
 
 func languageForPath(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".ts":
+	case ".ts", ".mts", ".cts":
 		return "typescript"
 	case ".tsx":
 		return "tsx"
