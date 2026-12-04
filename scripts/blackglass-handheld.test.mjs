@@ -4,8 +4,12 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto, createHash } from 'node:crypto';
 
-const driver = readFileSync(new URL('../gameboy/assets/runtime.js', import.meta.url), 'utf8');
-const source = driver.replace(/const runtimeURL=[^\n]+\n/, '').replace(/const \{default:init[^\n]+\n/, '');
+import { stripTypeScriptTypes } from 'node:module';
+
+// The shipped runtime.js is minified. The test edits the readable source text,
+// so it erases gameboy/src/runtime.ts's types in place, keeping every other byte.
+const driver = stripTypeScriptTypes(readFileSync(new URL('../gameboy/src/runtime.ts', import.meta.url), 'utf8'));
+const source = driver.replace(/const runtimeURL\s*=[^\n]+\n/, '').replace(/const \{\s*default:\s*init[^\n]+\n/, '');
 async function handheld({storage=new Map(),embedded=false,quota=false}={}) {
   const element = () => ({ dataset: {}, value: '3', listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, setAttribute() {}, focus() {} });
   const canvas = element();

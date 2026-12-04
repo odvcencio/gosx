@@ -34,7 +34,7 @@ function programFiles(config) {
 
 test("every client/runtime TypeScript source is type-checked", () => {
   const checked = new Set();
-  for (const config of ["tsconfig.json", "tsconfig.scene3d.json", "tsconfig.host.json"]) {
+  for (const config of ["tsconfig.json", ...Object.values(ratchets).map((check) => check.config)]) {
     for (const file of programFiles(config)) checked.add(file);
   }
   for (const check of Object.values(ratchets)) {
@@ -81,7 +81,7 @@ test("runtime TypeScript sources never switch the checker off", () => {
 });
 
 test("the type checks pin their ambient types and the host check is strict", () => {
-  for (const config of ["tsconfig.json", "tsconfig.scene3d.json", "tsconfig.host.json", "tsconfig.scene3d.ratchet.json"]) {
+  for (const config of ["tsconfig.json", "tsconfig.scene3d.json", ...Object.values(ratchets).map((check) => check.config)]) {
     const parsed = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, ts.sys);
     assert.deepEqual(parsed.options.types, [], config + " must set types: [] so installed @types packages cannot change results");
   }
@@ -100,4 +100,33 @@ test("the host ratchet program excludes exactly its joined fragments", () => {
     const joined = Object.values(ratchets["host-strict"].joined).flat();
     assert.ok(program.has(file) || joined.includes(file), file + " is outside the host ratchet");
   }
+});
+
+// Keep buildbootstrap's embedded-script registry in the strict program, including
+// worklets and the cartridge source that must stay outside its served assets.
+function embeddedBuildSources() {
+  const source = fs.readFileSync(path.resolve(__dirname, "../../cmd/buildbootstrap/embedded_scripts.go"), "utf8");
+  const block = /var embeddedScripts = \[\]embeddedScript\{([\s\S]*?)\n\}/.exec(source);
+  assert.ok(block, "embeddedScripts registry missing");
+  const entries = [...block[1].matchAll(/\{"([^"]+\.ts)",\s*"([^"]+\.js)"\}/g)];
+  assert.equal(entries.length, 9, "all nine embedded scripts must remain in the registry");
+  return entries.map((entry) => relative(path.resolve(__dirname, entry[1])));
+}
+
+test("every embedded TypeScript source has strict coverage without suppressions", () => {
+  const check = ratchets["embedded-strict"];
+  assert.ok(check, "embedded-strict ratchet missing");
+  const config = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, check.config), {}, ts.sys);
+  assert.equal(config.options.strict, true);
+  assert.deepEqual(config.options.types, []);
+  const sources = embeddedBuildSources(), program = new Set(programFiles(check.config));
+  for (const file of sources) {
+    assert.ok(program.has(file), file + " is outside embedded-strict");
+    assert.doesNotMatch(fs.readFileSync(path.join(runtimeRoot, file), "utf8"), /@ts-(?:nocheck|ignore|expect-error)\b/);
+  }
+  assert.ok(sources.includes("../../gameboy/src/runtime.ts"));
+  assert.ok(!sources.some((file) => file.includes("/assets/") || file.includes("/vendor/")));
+  const pkg = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "package.json"), "utf8"));
+  assert.match(pkg.scripts.typecheck, /npm run typecheck:embedded-ratchet/);
+  assert.match(pkg.scripts["typecheck:embedded-ratchet"], /typecheck-ratchet\.mjs embedded-strict/);
 });
