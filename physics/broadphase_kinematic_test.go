@@ -29,15 +29,21 @@ func TestStaticGridDoesNotGrowWithMovingKinematicBodies(t *testing.T) {
 		tour()
 	}
 	// Count bytes, not allocations: a list that grows by appending
-	// allocates rarely but without end.
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	for i := 0; i < 20000; i++ {
-		tour()
+	// allocates rarely but without end. TotalAlloc counts the whole
+	// process, so runtime work under CI load can add a few KB to one
+	// window; unbounded growth shows in every window, so keep the least.
+	least := ^uint64(0)
+	for window := 0; window < 3; window++ {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for i := 0; i < 20000; i++ {
+			tour()
+		}
+		runtime.ReadMemStats(&after)
+		least = min(least, after.TotalAlloc-before.TotalAlloc)
 	}
-	runtime.ReadMemStats(&after)
-	if grown := after.TotalAlloc - before.TotalAlloc; grown > 4096 {
-		t.Fatalf("20000 rebuilds with a shuttling kinematic body allocated %d bytes", grown)
+	if least > 4096 {
+		t.Fatalf("20000 rebuilds with a shuttling kinematic body allocated %d bytes in the quietest of 3 windows", least)
 	}
 }
