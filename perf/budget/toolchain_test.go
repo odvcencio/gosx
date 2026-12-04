@@ -17,7 +17,7 @@ func TestToolchainContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tc.Brotli != "v1.2.1" || tc.BuilderBrotli != "v1.2.2" || tc.ZopfliIterations != 5 || tc.GzipLevel != 9 {
+	if tc.Brotli != "v1.2.2" || tc.BuilderBrotli != "v1.2.2" || tc.ZopfliIterations != 5 || tc.GzipLevel != 9 {
 		t.Fatalf("producer pins were conflated: %+v", tc)
 	}
 	for _, key := range []string{"brotli", "builderBrotli", "binaryen", "chromeProduct", "chromeSnapshot", "cdproto", "chromedp", "node", "gzipLevel", "brotliQuality", "brotliWindow"} {
@@ -52,15 +52,15 @@ func TestToolchainContract(t *testing.T) {
 	if _, err := readReference(root, Ref{File: tc.Fonts[0].File, SHA256: strings.Repeat("a", 64)}, 16<<20); err == nil {
 		t.Fatal("stale font accepted")
 	}
-	deps := []*debug.Module{{Path: "github.com/andybalholm/brotli", Version: "v1.2.1"}, {Path: "github.com/chromedp/chromedp", Version: "v0.15.1"}}
+	deps := []*debug.Module{{Path: "github.com/andybalholm/brotli", Version: "v1.2.2"}, {Path: "github.com/chromedp/chromedp", Version: "v0.15.1"}}
 	if err := tc.validateModules(deps); err != nil {
 		t.Fatal(err)
 	}
-	deps[0].Version = "v1.2.2"
-	if err := tc.validateModules(deps); err == nil {
-		t.Fatal("MVS-selected builder Brotli accepted as canonical")
-	}
 	deps[0].Version = "v1.2.1"
+	if err := tc.validateModules(deps); err == nil {
+		t.Fatal("non-canonical Brotli accepted")
+	}
+	deps[0].Version = "v1.2.2"
 	deps[0].Replace = &debug.Module{Path: "example.invalid/replacement"}
 	if err := tc.validateModules(deps); err == nil {
 		t.Fatal("unpinned module replacement accepted")

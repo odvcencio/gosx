@@ -1573,9 +1573,9 @@
     if (moduleRecord) moduleRecord.mountedIDs.add(entry.id);
   }
 
-  // A parked disclosure has no mount promise until it opens.
+  // A deferred engine has no mount promise until its gate fires.
   function startManifestEngine(entry, preflightError) {
-    if (!entry.deferUntilOpen || preflightError) return mountEngine(entry, preflightError);
+    if ((!entry.deferUntilOpen && entry.deferUntil !== "visible") || preflightError) return mountEngine(entry, preflightError);
     const helper = window.__gosx?.deferredEngines ||
       (typeof installDeferredEngines === "function" ? installDeferredEngines() : null);
     if (helper) return helper.start(entry, mountEngine, resolveEngineMount,

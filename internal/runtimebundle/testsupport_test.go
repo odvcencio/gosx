@@ -113,11 +113,14 @@ func useOutputs(t *testing.T, entries ...output) {
 	t.Helper()
 	previousOutputs := outputs
 	previousInline := inlineAssets
+	previousEmbedded := embeddedScripts
+	embeddedScripts = nil
 	outputs = entries
 	inlineAssets = nil
 	t.Cleanup(func() {
 		outputs = previousOutputs
 		inlineAssets = previousInline
+		embeddedScripts = previousEmbedded
 	})
 }
 
@@ -129,11 +132,14 @@ func useInlineAssets(t *testing.T, entries ...output) {
 	t.Helper()
 	previousOutputs := outputs
 	previousInline := inlineAssets
+	previousEmbedded := embeddedScripts
+	embeddedScripts = nil
 	outputs = nil
 	inlineAssets = entries
 	t.Cleanup(func() {
 		outputs = previousOutputs
 		inlineAssets = previousInline
+		embeddedScripts = previousEmbedded
 	})
 }
 

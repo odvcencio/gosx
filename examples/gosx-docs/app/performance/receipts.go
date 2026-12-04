@@ -48,16 +48,27 @@ type LighthouseReceipt struct {
 
 type LighthousePage struct {
 	Path   string            `json:"path"`
+	App    string            `json:"app,omitempty"`
 	Runs   []LighthouseScore `json:"runs"`
 	Median LighthouseScore   `json:"median"`
 }
 
 type LighthouseScore struct {
-	Performance   int     `json:"performance"`
-	Accessibility int     `json:"accessibility"`
-	BestPractices int     `json:"bestPractices"`
-	SEO           int     `json:"seo"`
-	CLS           float64 `json:"cls"`
+	Performance   int                `json:"performance"`
+	Accessibility int                `json:"accessibility"`
+	BestPractices int                `json:"bestPractices"`
+	SEO           int                `json:"seo"`
+	CLS           float64            `json:"cls"`
+	LCPMs         *float64           `json:"lcpMs,omitempty"`
+	TBTMs         *float64           `json:"tbtMs,omitempty"`
+	FCPMs         *float64           `json:"fcpMs,omitempty"`
+	SpeedIndexMs  *float64           `json:"speedIndexMs,omitempty"`
+	LCPElement    *LighthouseElement `json:"lcpElement,omitempty"`
+}
+
+type LighthouseElement struct {
+	Selector string `json:"selector"`
+	Snippet  string `json:"snippet"`
 }
 
 type GPUReceipt struct {
@@ -150,6 +161,11 @@ func (r Receipts) Validate() error {
 			if score.Performance < 0 || score.Performance > 100 || score.Accessibility < 0 || score.Accessibility > 100 || score.BestPractices < 0 || score.BestPractices > 100 || score.SEO < 0 || score.SEO > 100 || score.CLS < 0 {
 				return fmt.Errorf("Lighthouse page %q contains an invalid score", page.Path)
 			}
+			for _, value := range []*float64{score.LCPMs, score.TBTMs, score.FCPMs, score.SpeedIndexMs} {
+				if value != nil && (math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0) {
+					return fmt.Errorf("Lighthouse page %q contains an invalid timing", page.Path)
+				}
+			}
 		}
 		if page.Median.Performance != medianInt(page.Runs, func(score LighthouseScore) int { return score.Performance }) ||
 			page.Median.Accessibility != medianInt(page.Runs, func(score LighthouseScore) int { return score.Accessibility }) ||
@@ -157,6 +173,27 @@ func (r Receipts) Validate() error {
 			page.Median.SEO != medianInt(page.Runs, func(score LighthouseScore) int { return score.SEO }) ||
 			math.Abs(page.Median.CLS-medianFloat(page.Runs, func(score LighthouseScore) float64 { return score.CLS })) > 0.0001 {
 			return fmt.Errorf("Lighthouse page %q median does not match its three runs", page.Path)
+		}
+		for _, pick := range []func(LighthouseScore) *float64{
+			func(score LighthouseScore) *float64 { return score.LCPMs },
+			func(score LighthouseScore) *float64 { return score.TBTMs },
+			func(score LighthouseScore) *float64 { return score.FCPMs },
+			func(score LighthouseScore) *float64 { return score.SpeedIndexMs },
+		} {
+			values := []float64{}
+			for _, run := range page.Runs {
+				if value := pick(run); value != nil {
+					values = append(values, *value)
+				}
+			}
+			value := pick(page.Median)
+			if len(values) == 0 && value == nil {
+				continue // Older receipts did not record loading metrics.
+			}
+			sort.Float64s(values)
+			if len(values) != 3 || value == nil || math.Abs(*value-values[1]) > 0.0001 {
+				return fmt.Errorf("Lighthouse page %q timing median does not match its three runs", page.Path)
+			}
 		}
 	}
 	for _, required := range []string{"/", "/docs", "/docs/getting-started/", "/demos/", "/capabilities/", "/performance/"} {
@@ -167,8 +204,8 @@ func (r Receipts) Validate() error {
 	if r.FeaturedPath == "" || !paths[r.FeaturedPath] {
 		return fmt.Errorf("Lighthouse receipts must include the featured demo")
 	}
-	if r.GPU.Label != "RTX 5070 Ti desktop, not a mid-range laptop" || r.GPU.Browser == "" || r.GPU.Method == "" || len(r.GPU.Scenes) == 0 {
-		return fmt.Errorf("GPU receipts require the reference label, browser, method, and scene timings")
+	if r.GPU.Label == "" || r.GPU.Browser == "" || r.GPU.Method == "" || len(r.GPU.Scenes) == 0 {
+		return fmt.Errorf("GPU receipts require the hardware label, browser, method, and scene timings")
 	}
 	scenePaths := make(map[string]bool, len(r.GPU.Scenes))
 	for _, scene := range r.GPU.Scenes {

@@ -14,7 +14,7 @@ type CompressorPin struct {
 var readBuildInfo = debug.ReadBuildInfo
 
 func validatePin(pin CompressorPin) error {
-	if pin != (CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.1", GzipLevel: 9, BrotliQuality: 11, BrotliWindow: 0}) {
+	if pin != (CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.2", GzipLevel: 9, BrotliQuality: 11, BrotliWindow: 0}) {
 		return errors.New("unsupported canonical compressor pin")
 	}
 	info, ok := readBuildInfo()

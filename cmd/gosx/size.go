@@ -54,7 +54,7 @@ type sizeReportFile struct {
 }
 
 var measureSizeAsset = assetmeasure.Measure
-var canonicalSizePin = assetmeasure.CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.1", GzipLevel: 9, BrotliQuality: 11, BrotliWindow: 0}
+var canonicalSizePin = assetmeasure.CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.2", GzipLevel: 9, BrotliQuality: 11, BrotliWindow: 0}
 
 func cmdSizeReport() {
 	if len(os.Args) < 3 {

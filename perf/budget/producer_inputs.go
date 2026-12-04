@@ -102,7 +102,9 @@ var producerBuildPathFields = map[string]string{
 	"CSSAsset.Source": "source", "CSSAsset.Component": "",
 	"ImageAsset.Source": "public", "ImageVariantAsset.Format": "",
 	"RuntimeVariantAsset.Variant": "", "RuntimeVariantAsset.ManifestHash": "",
-	"WASMOptimization.Tool": "", "WASMOptimization.Version": "", "WASMOptimization.InputSHA256": "", "WASMOptimization.OutputSHA256": "",
+	// A lock digest is accounting metadata, not a path.
+	"RuntimeAssets.BundleLockDigest": "",
+	"WASMOptimization.Tool":          "", "WASMOptimization.Version": "", "WASMOptimization.InputSHA256": "", "WASMOptimization.OutputSHA256": "",
 	"PerfAssetUse.URL": "url", "PerfAssetUse.ID": "", "PerfAssetUse.SHA256": "", "PerfAssetUse.Owner": "",
 	"PerfAssetUse.Kind": "", "PerfAssetUse.Phase": "", "PerfAssetUse.Condition": "", "PerfAssetUse.Dependencies": "",
 }

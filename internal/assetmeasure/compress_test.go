@@ -8,7 +8,7 @@ import (
 )
 
 func canonicalTestPin() CompressorPin {
-	return CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.1", GzipLevel: 9, BrotliQuality: 11}
+	return CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.2", GzipLevel: 9, BrotliQuality: 11}
 }
 
 // Test binaries omit module metadata; each case supplies its build identity.
@@ -26,7 +26,7 @@ func withBuildIdentity(t *testing.T, version string, replaced bool) {
 }
 
 func TestAssetMeasureCanaries(t *testing.T) {
-	withBuildIdentity(t, "v1.2.1", false)
+	withBuildIdentity(t, "v1.2.2", false)
 	for _, test := range []struct {
 		data              string
 		raw, gzip, brotli int64
@@ -68,7 +68,7 @@ func TestAssetMeasureRejectPinAndMVS(t *testing.T) {
 	for _, test := range []struct {
 		version  string
 		replaced bool
-	}{{"v1.2.2", false}, {"v1.2.1", true}, {"", false}} {
+	}{{"v1.2.1", false}, {"v1.2.2", true}, {"", false}} {
 		t.Run(test.version, func(t *testing.T) {
 			withBuildIdentity(t, test.version, test.replaced)
 			if _, err := Measure([]byte("body"), canonicalTestPin()); err == nil {
@@ -76,14 +76,14 @@ func TestAssetMeasureRejectPinAndMVS(t *testing.T) {
 			}
 		})
 	}
-	withBuildIdentity(t, "v1.2.1", false)
+	withBuildIdentity(t, "v1.2.2", false)
 	for field := 0; field < 5; field++ {
 		pin := canonicalTestPin()
 		switch field {
 		case 0:
 			pin.GoVersion = "1.26.1"
 		case 1:
-			pin.BrotliVersion = "v1.2.2"
+			pin.BrotliVersion = "v1.2.1"
 		case 2:
 			pin.GzipLevel = 1
 		case 3:
@@ -102,10 +102,10 @@ func TestAssetMeasureRejectPinAndMVS(t *testing.T) {
 }
 
 func TestAssetMeasureRejectCompilerIdentity(t *testing.T) {
-	withBuildIdentity(t, "v1.2.1", false)
+	withBuildIdentity(t, "v1.2.2", false)
 	for _, version := range []string{"", "go1.26.8"} {
 		readBuildInfo = func() (*debug.BuildInfo, bool) {
-			return &debug.BuildInfo{GoVersion: version, Deps: []*debug.Module{{Path: "github.com/andybalholm/brotli", Version: "v1.2.1"}}}, true
+			return &debug.BuildInfo{GoVersion: version, Deps: []*debug.Module{{Path: "github.com/andybalholm/brotli", Version: "v1.2.2"}}}, true
 		}
 		if _, err := Measure([]byte("body"), canonicalTestPin()); err == nil {
 			t.Fatal("compiler mismatch accepted")
