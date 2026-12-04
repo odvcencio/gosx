@@ -783,7 +783,12 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 	// runtimeExcludableAssetRoles); a blank role marks the core loader chain,
 	// which build.runtime.exclude can never drop. This loop never reaches
 	// WASM compilation or wasm_exec.js — those stay outside this lane.
-	for _, js := range runtimeJSAssetSpecs(gosxRoot, &manifest.Runtime) {
+	runtimeCache, err := compiledRuntime(gosxRoot)
+	if err != nil {
+		return fmt.Errorf("compile runtime JavaScript: %w", err)
+	}
+	manifest.Runtime.BundleLockDigest = runtimeCache.LockDigest
+	for _, js := range cachedRuntimeJSAssetSpecs(gosxRoot, runtimeCache.Root, &manifest.Runtime) {
 		if cfg.Build.Runtime.excludesRole(js.role) {
 			fmt.Printf("    (skipped: %s, excluded by build.runtime.exclude %q)\n", js.name, js.role)
 			continue
@@ -793,7 +798,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			return fmt.Errorf("read %s: %w", js.path, err)
 		}
 		data = runtimeJSAssetData(js.name, data)
-		asset, err := writeHashed(runtimeDir, js.name, ".js", data)
+		asset, err := writeCachedRuntimeAsset(runtimeDir, js.name, js.path, data)
 		if err != nil {
 			return fmt.Errorf("write %s: %w", js.name, err)
 		}
@@ -818,14 +823,14 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			fmt.Printf("    (skipped: bootstrap-feature-%s, excluded by build.runtime.exclude %q)\n", chunk.name, chunk.role)
 			continue
 		}
-		srcPath := filepath.Join(gosxRoot, "client", "js", "bootstrap-feature-"+chunk.name+".js")
+		srcPath := filepath.Join(runtimeCache.Root, "client", "js", "bootstrap-feature-"+chunk.name+".js")
 		data, err := os.ReadFile(srcPath)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", srcPath, err)
 		}
 		assetName := "bootstrap-feature-" + chunk.name
 		data = runtimeJSAssetData(assetName, data)
-		asset, err := writeHashed(runtimeDir, assetName, ".js", data)
+		asset, err := writeCachedRuntimeAsset(runtimeDir, assetName, srcPath, data)
 		if err != nil {
 			return fmt.Errorf("write %s: %w", assetName, err)
 		}

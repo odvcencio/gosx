@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 
 	"m31labs.dev/gosx/buildmanifest"
+	"m31labs.dev/gosx/internal/runtimebundle"
 )
 
 type runtimeJSAssetSpec struct {
@@ -65,13 +67,90 @@ func runtimeJSAssetSpecs(gosxRoot string, assets *RuntimeAssets) []runtimeJSAsse
 	}
 }
 
+func compiledRuntime(gosxRoot string) (runtimebundle.CachedRuntime, error) {
+	cacheRoot, err := runtimeCacheRoot()
+	if err != nil {
+		return runtimebundle.CachedRuntime{}, err
+	}
+	return runtimebundle.CompileCached(gosxRoot, cacheRoot)
+}
+
+// Stage the cache's wire representations directly. A warm build does not run
+// the runtime minifiers or recompress their output.
+func writeCachedRuntimeAsset(dir, name, source string, data []byte) (HashedAsset, error) {
+	asset, err := writeHashedWithOptions(dir, name, ".js", data, hashedWriteOptions{})
+	if err != nil {
+		return asset, err
+	}
+	dest := filepath.Join(dir, asset.File)
+	if name == "hls.min" {
+		// HLS is still vendored in this PR; cache its normalized wire bytes too.
+		cacheRoot, err := runtimeCacheRoot()
+		if err != nil {
+			return asset, err
+		}
+		path := filepath.Join(cacheRoot, "vendor-encodings", contentHash(data), "hls.min.js")
+		current, _ := os.ReadFile(path)
+		if !bytes.Equal(current, data) {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return asset, err
+			}
+			if err := runtimebundle.WriteCompressedSidecars(path, data); err != nil {
+				return asset, err
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				return asset, err
+			}
+		}
+		source = path
+	}
+	for _, sc := range []struct {
+		suffix string
+		size   *int64
+	}{
+		{".gz", &asset.GzipSize}, {".br", &asset.BrotliSize},
+	} {
+		body, err := os.ReadFile(source + sc.suffix)
+		if os.IsNotExist(err) {
+			if err := removeFileIfExists(dest + sc.suffix); err != nil {
+				return asset, err
+			}
+			continue
+		}
+		if err != nil {
+			return asset, err
+		}
+		if err := os.WriteFile(dest+sc.suffix, body, 0o644); err != nil {
+			return asset, err
+		}
+		*sc.size = int64(len(body))
+	}
+	return asset, nil
+}
+
+// Vendored HLS stays in the module until the pinned-download change lands.
+func cachedRuntimeJSAssetSpecs(gosxRoot, cacheRoot string, assets *RuntimeAssets) []runtimeJSAssetSpec {
+	specs := runtimeJSAssetSpecs(cacheRoot, assets)
+	for i := range specs {
+		if specs[i].name == "hls.min" {
+			specs[i].path = filepath.Join(gosxRoot, "client/js/vendor/hls.min.js")
+		}
+	}
+	return specs
+}
+
 func devRuntimeAsset(data []byte) HashedAsset {
 	sum := sha256.Sum256(data)
 	return HashedAsset{Hash: hex.EncodeToString(sum[:]), Size: int64(len(data)), Integrity: "sha256-" + base64.StdEncoding.EncodeToString(sum[:])}
 }
 
 func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets) error {
-	for _, js := range runtimeJSAssetSpecs(gosxRoot, assets) {
+	cache, err := compiledRuntime(gosxRoot)
+	if err != nil {
+		return err
+	}
+	assets.BundleLockDigest = cache.LockDigest
+	for _, js := range cachedRuntimeJSAssetSpecs(gosxRoot, cache.Root, assets) {
 		data, err := os.ReadFile(js.path)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", js.name, err)
@@ -85,7 +164,7 @@ func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets)
 	assets.Features = make(map[string]HashedAsset, len(runtimeFeatureChunks))
 	for _, chunk := range runtimeFeatureChunks {
 		name := "bootstrap-feature-" + chunk.name
-		data, err := os.ReadFile(filepath.Join(gosxRoot, "client", "js", name+".js"))
+		data, err := os.ReadFile(filepath.Join(cache.Root, "client", "js", name+".js"))
 		if err != nil {
 			return fmt.Errorf("read %s: %w", name, err)
 		}

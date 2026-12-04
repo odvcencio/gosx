@@ -1,0 +1,109 @@
+package runtimebundle
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+)
+
+// LockPath is relative to the GoSX module root.
+const LockPath = "client/runtime/bundle.lock.json"
+
+// BundleLock records the complete inventory of browser build outputs.
+type BundleLock struct {
+	Version int          `json:"version"`
+	Outputs []LockOutput `json:"outputs"`
+}
+
+// LockOutput describes one uncompressed output and its optional wire encodings.
+// Paths are relative to the GoSX module root, including maps and chunks.json.
+type LockOutput struct {
+	Path       string `json:"path"`
+	SHA256     string `json:"sha256"`
+	Size       int64  `json:"size"`
+	GzipSize   int64  `json:"gzipSize"`
+	BrotliSize int64  `json:"brotliSize"`
+}
+
+func bundleLock(dir string) ([]byte, error) {
+	lock := BundleLock{Version: 1}
+	add := func(name string, compressed bool) error {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		entry := LockOutput{
+			Path:   filepath.ToSlash(filepath.Clean(filepath.Join("client/js", name))),
+			SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)),
+		}
+		if compressed {
+			for _, sc := range []struct {
+				suffix string
+				size   *int64
+			}{
+				{".gz", &entry.GzipSize}, {".br", &entry.BrotliSize},
+			} {
+				info, err := os.Stat(path + sc.suffix)
+				if err == nil {
+					*sc.size = info.Size()
+				} else if !os.IsNotExist(err) {
+					return err
+				}
+			}
+		}
+		lock.Outputs = append(lock.Outputs, entry)
+		return nil
+	}
+	if err := add(chunksManifestRel, false); err != nil {
+		return nil, err
+	}
+	for _, entry := range outputs {
+		if err := add(entry.name, true); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(filepath.Join(dir, entry.name+".map")); err == nil {
+			if err := add(entry.name+".map", false); err != nil {
+				return nil, err
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	for _, entry := range inlineAssets {
+		if err := add(entry.name, true); err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(lock.Outputs, func(i, j int) bool { return lock.Outputs[i].Path < lock.Outputs[j].Path })
+	data, err := json.MarshalIndent(lock, "", "  ")
+	return append(data, '\n'), err
+}
+
+func updateBundleLock(dir string, check bool) error {
+	want, err := bundleLock(dir)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "../runtime/bundle.lock.json")
+	got, err := os.ReadFile(path)
+	if err == nil && bytes.Equal(got, want) {
+		return nil
+	}
+	if check {
+		return fmt.Errorf("runtime bundle lock is stale: %s; run go run ./cmd/buildbootstrap", path)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, want, 0o644)
+}

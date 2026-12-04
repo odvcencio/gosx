@@ -1584,6 +1584,9 @@ func Run(args []string) error {
 		if err := generateEmbeddedScripts(dir, *check); err != nil {
 			return err
 		}
+		if err := updateBundleLock(dir, true); err != nil {
+			return err
+		}
 		return writePerfGraph(dir, *perfGraphOut)
 	}
 
@@ -1620,6 +1623,9 @@ func Run(args []string) error {
 		}
 	}
 	if err := generateEmbeddedScripts(dir, *check); err != nil {
+		return err
+	}
+	if err := updateBundleLock(dir, false); err != nil {
 		return err
 	}
 	return writePerfGraph(dir, *perfGraphOut)

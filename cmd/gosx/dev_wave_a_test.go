@@ -13,7 +13,10 @@ func TestEnsureCachedDevRuntimeWASMSkipsRecompileOnCacheHit(t *testing.T) {
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	cacheBase := t.TempDir()
+	origUserCacheDir := userCacheDir
+	userCacheDir = func() (string, error) { return cacheBase, nil }
+	t.Cleanup(func() { userCacheDir = origUserCacheDir })
 
 	gosxRoot := testRepoRoot(t)
 	wasmPath := filepath.Join(buildDir, "gosx-runtime.wasm")
