@@ -11,7 +11,14 @@ import (
 
 type lighthousePageView struct {
 	Path                string
+	IsScaffold          bool
 	Median              LighthouseScore
+	LCP                 string
+	TBT                 string
+	FCP                 string
+	SpeedIndex          string
+	LCPSelector         string
+	LCPSnippet          string
 	PerformanceTarget   string
 	PerformanceStatus   string
 	AccessibilityTarget string
@@ -27,7 +34,17 @@ type lighthousePageView struct {
 func lighthousePageViews(pages []LighthousePage) []lighthousePageView {
 	views := make([]lighthousePageView, 0, len(pages))
 	for _, page := range pages {
-		view := lighthousePageView{Path: page.Path, Median: page.Median}
+		view := lighthousePageView{
+			Path: page.Path, IsScaffold: page.App == "scaffold", Median: page.Median,
+			LCP:         optionalMillisecondsLabel(page.Median.LCPMs),
+			TBT:         optionalMillisecondsLabel(page.Median.TBTMs),
+			FCP:         optionalMillisecondsLabel(page.Median.FCPMs),
+			SpeedIndex:  optionalMillisecondsLabel(page.Median.SpeedIndexMs),
+			LCPSelector: "Not recorded",
+		}
+		if element := page.Median.LCPElement; element != nil {
+			view.LCPSelector, view.LCPSnippet = element.Selector, element.Snippet
+		}
 		switch page.Path {
 		case "/demos/":
 			view.PerformanceTarget, view.PerformanceStatus = targetScore(page.Median.Performance, 90)
@@ -42,6 +59,13 @@ func lighthousePageViews(pages []LighthousePage) []lighthousePageView {
 		views = append(views, view)
 	}
 	return views
+}
+
+func optionalMillisecondsLabel(value *float64) string {
+	if value == nil {
+		return "Not recorded"
+	}
+	return fmt.Sprintf("%.2f ms", *value)
 }
 
 func targetScore(measured, target int) (string, string) {
