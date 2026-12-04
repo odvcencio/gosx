@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import { fileURLToPath } from "node:url";
 
 export const HTML_NS = "http://www.w3.org/1999/xhtml";
@@ -21,8 +22,8 @@ const FRAGMENT_NODE = 11;
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const patchBundleSource = fs.readFileSync(path.join(here, "patch.js"), "utf8");
 export const patchAuthoritySource = [
-  fs.readFileSync(path.join(here, "../runtime/host/compatibility.ts"), "utf8"),
-  fs.readFileSync(path.join(here, "../runtime/host/patch.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/compatibility.ts"),
+  transpileRuntimeSource("../runtime/host/patch.ts"),
 ].join("\n");
 
 function nextSiblingOf(node) {

@@ -5,16 +5,15 @@
 // (island.writeScene3DChunkURLs), or the load fails loudly.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { transpileRuntimeSource as transpile } from "./runtime-source.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ts = createRequire(import.meta.url)("../runtime/node_modules/typescript");
 const read = (rel) => fs.readFileSync(path.join(here, rel), "utf8");
-const transpile = (rel) => ts.transpileModule(read(rel), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const loaderSource = read("../runtime/host/compatibility.ts") + "\n" + transpile("../runtime/scene3d/script-loader.ts");
+
+const loaderSource = transpile("../runtime/host/compatibility.ts") + "\n" + transpile("../runtime/scene3d/script-loader.ts");
 const bridgeSource = transpile("../runtime/scene3d/command-bridge.ts");
 
 // sandbox evaluates the loader and the public command bridge against a page

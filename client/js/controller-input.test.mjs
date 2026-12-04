@@ -1,10 +1,10 @@
+import { transpileRuntimeSource } from "./runtime-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
 import { createContext, FakeTarget } from "./08-controllers.test.mjs";
 
-const source = fs.readFileSync(new URL("../runtime/host/controller-input.ts", import.meta.url), "utf8");
+const source = transpileRuntimeSource("../runtime/host/controller-input.ts");
 
 function harness() {
   const env = createContext(), frames = new Map(), timeouts = new Map();

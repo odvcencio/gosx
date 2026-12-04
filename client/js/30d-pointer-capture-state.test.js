@@ -2,8 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+const { transpileRuntimeSource } = require("./runtime-source.js");
 const { hostFragmentScope } = require("./host-test-source.js");
 
 const {
@@ -12,7 +11,7 @@ const {
   runScript,
 } = require("./runtime-test-harness.js");
 
-const host = (name) => fs.readFileSync(path.join(__dirname, "..", "runtime", "host", name), "utf8");
+const host = (name) => transpileRuntimeSource("../runtime/host/" + name);
 const source = [
   hostFragmentScope,
   host("events.ts"),

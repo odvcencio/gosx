@@ -1,3 +1,4 @@
+import { transpileRuntimeSource } from "./runtime-source.js";
 // Tests for client/js/patch.js — the DOM patch applier.
 //
 // The applier memoizes resolved paths for the life of one batch. A stale
@@ -22,8 +23,8 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const patchSource = fs.readFileSync(path.join(here, "patch.js"), "utf8");
 const patchAuthoritySource = [
-  fs.readFileSync(path.join(here, "../runtime/host/compatibility.ts"), "utf8"),
-  fs.readFileSync(path.join(here, "../runtime/host/patch.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/compatibility.ts"),
+  transpileRuntimeSource("../runtime/host/patch.ts"),
 ].join("\n");
 
 const ELEMENT_NODE = 1;

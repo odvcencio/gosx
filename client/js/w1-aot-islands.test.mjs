@@ -1,5 +1,6 @@
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -11,20 +12,9 @@ const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const ts = require("../runtime/node_modules/typescript");
 const harness = require("./runtime-test-harness.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
-
-function transpileTS(source, filename) {
-  return ts.transpileModule(source, {
-    fileName: filename,
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.None,
-    },
-  }).outputText;
-}
 
 let cachedFreshBootstrap = null;
 function freshBootstrapSource() {
@@ -33,7 +23,7 @@ function freshBootstrapSource() {
     .bootstrapChunkSources("bootstrap.js")
     .map((rel) => fs.readFileSync(path.join(__dirname, rel), "utf8"))
     .join("\n");
-  cachedFreshBootstrap = transpileTS(raw, "bootstrap.fresh.ts");
+  cachedFreshBootstrap = transpileRuntimeSource("bootstrap.fresh.ts", raw);
   return cachedFreshBootstrap;
 }
 
@@ -52,7 +42,7 @@ function directRuntimeSources() {
   ];
   cachedDirectSources = files.map((rel) => ({
     name: path.basename(rel),
-    code: transpileTS(rel.endsWith("/compatibility.ts") ? hostFragmentScope : fs.readFileSync(path.join(__dirname, rel), "utf8"), rel),
+    code: rel.endsWith("/compatibility.ts") ? hostFragmentScope : transpileRuntimeSource(rel),
   }));
   return cachedDirectSources;
 }

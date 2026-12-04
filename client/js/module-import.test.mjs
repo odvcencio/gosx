@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import { transpileRuntimeSource } from "./runtime-source.js";
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../runtime/host/modules.ts',import.meta.url),'utf8');
+const source=transpileRuntimeSource('../runtime/host/modules.ts');
 function importer(load){
  const context=vm.createContext({URL,Promise,Map,Error,document:{baseURI:'https://app.test/.proxy/'},window:{location:{href:'https://app.test/.proxy/room/demo'}},gosxRuntime:{}});
  vm.runInContext(source,context);
