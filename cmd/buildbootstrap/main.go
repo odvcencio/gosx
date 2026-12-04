@@ -1576,6 +1576,9 @@ func run() error {
 		if len(stale) > 0 {
 			return fmt.Errorf("bootstrap runtime assets are out of date (%s). Run `go run ./cmd/buildbootstrap`", strings.Join(stale, ", "))
 		}
+		if err := generateEmbeddedScripts(dir, *check); err != nil {
+			return err
+		}
 		return writePerfGraph(dir, *perfGraphOut)
 	}
 
@@ -1610,6 +1613,9 @@ func run() error {
 		if err := writeCompressedSidecars(assetPath, code); err != nil {
 			return err
 		}
+	}
+	if err := generateEmbeddedScripts(dir, *check); err != nil {
+		return err
 	}
 	return writePerfGraph(dir, *perfGraphOut)
 }

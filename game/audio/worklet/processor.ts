@@ -1,0 +1,494 @@
+"use strict";
+
+interface AudioTransport {
+  play: number; stop: number; seek: number; target: number;
+  ticksPerBeat: number; ticksPerBar: number;
+  seekBarOffset: number; seekTickOffset: number; boundaryTickOffset: number;
+  quantizedOpcodes?: number[];
+}
+interface AudioBackend {
+  prefix?: string; maxFrames: number; channels: number; commandBytes: number;
+  messageBytes: number; messageCapacity: number; supportedCapabilities: number;
+  sharedBank?: boolean; faultOpcode?: number; faultArgumentOffset?: number;
+  opcodeCapabilities?: { opcode: number; mask: number }[];
+  transport?: AudioTransport;
+}
+interface AudioImageInfo { tempoMilli: number; requiredCapabilities: number; }
+interface ReactorOptions {
+  backend: AudioBackend; m: WebAssembly.Module; i?: ArrayBuffer;
+  info: AudioImageInfo; l?: number; r?: string;
+}
+type ReactorFunction = (...args: number[]) => number;
+type ReactorExportName = 'init' | 'render' | 'out_ptr' | 'cmd_ptr' | 'cmd_cap' |
+  'cmd_commit' | 'msg_ptr' | 'msg_drain' | 'msg_fault' | 'capabilities' |
+  'project_alloc' | 'bank_alloc' | 'bank_install' | 'bank_image_ptr' | 'bank_image_len';
+// Required exports are checked in create; bank exports are checked when sharedBank is enabled.
+type ReactorExports = Record<Exclude<ReactorExportName, 'msg_fault' | 'capabilities'>, ReactorFunction> & {
+  memory: WebAssembly.Memory; msg_fault?: ReactorFunction; capabilities?: ReactorFunction;
+};
+interface AudioReactor {
+  x: ReactorExports; capabilities: number; tempo: number; capacity: number;
+  buffer: ArrayBufferLike | null; channels: Float32Array[];
+  commands: Uint8Array; messages: Uint8Array;
+}
+interface BankCopy {
+  chunks: [Uint8Array, Uint8Array][];
+  offset: number; resolve(): void; reject(error: Error): void;
+}
+type AudioRequest =
+  | { t: 'close' | 'p' }
+  | { t: 'b'; bytes: ArrayBuffer }
+  | { t: 'c'; bytes: Uint8Array }
+  | { t: 'i'; i: ArrayBuffer; info: AudioImageInfo; r?: string }
+  | { t: 'q'; l: number };
+
+// GoSX WASM audio reactor host. Backend data defines record/transport layouts;
+// project formats, instruments and synthesis remain inside the backend.
+class WASMAudioProcessor extends AudioWorkletProcessor {
+  declare o: ReactorOptions;
+  declare b: AudioBackend;
+  declare t: AudioTransport | undefined;
+  declare active: AudioReactor | null;
+  declare previous: AudioReactor | null;
+  declare pending: AudioReactor | true | null;
+  declare bankCopy: BankCopy | null;
+  declare bank: ArrayBuffer | null;
+  declare closed: boolean;
+  declare playing: boolean;
+  declare stranded: boolean;
+  declare deferredCount: number;
+  declare engineSample: number;
+  declare anchorSample: number;
+  declare anchorTick: number;
+  declare nextBarTick: number;
+  declare fadeTotal: number;
+  declare fadeLeft: number;
+  declare callbacks: number;
+  declare underruns: number;
+  declare lastStart: number;
+  declare histogram: Uint32Array;
+  declare preciseClock: boolean;
+  declare clock: () => number;
+  declare durationLimit: number;
+  declare latencyMS: number;
+  declare gapLimit: number;
+  declare messageBuffer: ArrayBuffer;
+  declare messageView: Uint8Array;
+  declare message: { t: string; bytes: ArrayBuffer; n: number; f: number };
+  declare transfer: ArrayBuffer[];
+  declare messageReady: boolean;
+  declare parked: Uint8Array;
+  declare parkedBytes: number;
+  declare faultMessage: { t: string; a: number };
+  declare quantized: Uint8Array;
+  declare required: Uint32Array;
+  // These views are prepared before the first command/render callback that uses them.
+  declare swap: Uint8Array<ArrayBuffer>;
+  declare swapView: DataView;
+  declare deferred: Uint8Array;
+  declare bpm: number;
+
+  constructor({processorOptions: o}: { processorOptions: ReactorOptions }) {
+    super();
+    this.o = o;
+    this.b = o.backend;
+    this.t = this.b.transport;
+    this.active = this.previous = this.pending = this.bankCopy = null;
+    this.bank = null;
+    this.closed = this.playing = this.stranded = false;
+    this.deferredCount = this.engineSample = this.anchorSample = this.anchorTick = 0;
+    this.nextBarTick = this.t?.ticksPerBar || 0;
+    this.fadeTotal = Math.max(1, Math.floor(sampleRate / 200));
+    this.fadeLeft = 0;
+    this.callbacks = this.underruns = this.lastStart = 0;
+    this.histogram = new Uint32Array(256);
+    this.preciseClock = !!globalThis.performance?.now;
+    this.clock = this.preciseClock ? performance.now.bind(performance) : Date.now;
+    this.durationLimit = 128000 / sampleRate + (this.preciseClock ? .1 : 1);
+    this.latencyMS = o.l || 0;
+    this.gapLimit = this.latencyMS + this.durationLimit;
+    this.messageBuffer = new ArrayBuffer(this.b.messageBytes * this.b.messageCapacity);
+    this.messageView = new Uint8Array(this.messageBuffer);
+    this.message = {t: 'm', bytes: this.messageBuffer, n: 0, f: 0};
+    this.transfer = [this.messageBuffer];
+    this.messageReady = true;
+    // While the page holds the buffer one drained batch waits here, so a fault is still seen at once.
+    this.parked = new Uint8Array(this.messageBuffer.byteLength);
+    this.parkedBytes = 0;
+    this.faultMessage = {t: 'f', a: 0};
+    this.quantized = new Uint8Array(256);
+    this.required = new Uint32Array(256);
+    for (const rule of this.b.opcodeCapabilities || []) this.required[rule.opcode] = rule.mask;
+    if (this.t) {
+      for (const op of this.t!.quantizedOpcodes || []) this.quantized[op] = 1;
+      this.swap = new Uint8Array(this.b.commandBytes * 2);
+      // Seek precedes play, including for reactors that start with a seek fade.
+      this.swap[0] = this.t!.seek;
+      this.swap[this.b.commandBytes] = this.t!.play;
+      this.swap[1] = this.swap[this.b.commandBytes + 1] = this.t!.target;
+      this.swapView = new DataView(this.swap.buffer);
+    }
+    this.port.onmessage = (event: MessageEvent<AudioRequest>) => {
+      if (!this.closed) {
+        try { this.receive(event.data); }
+        catch (error) { this.fail(error); }
+      }
+    };
+    this.create(o.i, o.info).then(next => {
+      if (this.closed) return;
+      this.active = next;
+      this.bpm = next.tempo;
+      this.playing = !this.t;
+      this.post({t: 'r', r: o.r, mem: next.x.memory.buffer.byteLength, c: this.preciseClock, p: next.capabilities});
+    }, error => this.fail(error));
+  }
+
+  post(message: object, transfer?: Transferable[]) { if (!this.closed) this.port.postMessage(message, transfer!); }
+  reject(e: string, r?: string) { this.post({t: 'x', e, r}); }
+  fail(error: unknown) {
+    if (this.closed) return;
+    this.post({t: 'e', e: String(error)});
+    this.shutdown();
+  }
+  shutdown() {
+    this.closed = true;
+    this.playing = false;
+    this.active = this.previous = this.pending = null;
+    if (this.bankCopy) { this.bankCopy.reject(new Error('audio: processor closed')); this.bankCopy = null; }
+    this.port.onmessage = null;
+    this.port.close();
+  }
+
+  async create(image: ArrayBuffer | undefined, info: AudioImageInfo) {
+    const b = this.b;
+    if (!info || !Number.isInteger(info.requiredCapabilities) || info.requiredCapabilities < 0 || info.requiredCapabilities > 0xffffffff ||
+        (info.requiredCapabilities & ~b.supportedCapabilities) || this.t && !(info.tempoMilli > 0)) {
+      throw new Error('audio: invalid image metadata');
+    }
+    const instance = await WebAssembly.instantiate(this.o.m);
+    if (this.closed) throw new Error('audio: processor closed');
+    const exports = instance.exports, x = {} as ReactorExports;
+    if (typeof exports._initialize !== 'function') throw new Error('audio: reactor initializer missing');
+    (exports._initialize as () => void)();
+    const prefix = b.prefix || 'gosx_audio_';
+    x.memory = exports.memory as WebAssembly.Memory;
+    for (const name of ['init', 'render', 'out_ptr', 'cmd_ptr', 'cmd_cap', 'cmd_commit', 'msg_ptr', 'msg_drain', 'msg_fault',
+      'capabilities', 'project_alloc', 'bank_alloc', 'bank_install', 'bank_image_ptr', 'bank_image_len'] as const) {
+      x[name] = exports[prefix + name] as ReactorFunction;
+    }
+    for (const name of ['init', 'render', 'out_ptr', 'cmd_ptr', 'cmd_cap', 'cmd_commit', 'msg_ptr', 'msg_drain'] as const) {
+      if (typeof x[name] !== 'function') throw new Error('audio: missing export ' + prefix + name);
+    }
+    if (!(x.memory instanceof WebAssembly.Memory)) throw new Error('audio: reactor memory missing');
+    if (x.capabilities !== undefined && typeof x.capabilities !== 'function') throw new Error('audio: invalid capabilities export');
+    if (x.msg_fault !== undefined && typeof x.msg_fault !== 'function') throw new Error('audio: invalid msg_fault export');
+    const capabilities = x.capabilities ? x.capabilities() : 0;
+    if (!Number.isInteger(capabilities) || capabilities < 0 || capabilities > 0xffffffff ||
+        (capabilities & ~b.supportedCapabilities) || ((capabilities & info.requiredCapabilities) >>> 0) !== info.requiredCapabilities) {
+      throw new Error('audio: unsupported reactor capabilities');
+    }
+    if (b.sharedBank) {
+      for (const name of ['bank_alloc', 'bank_install', 'bank_image_ptr', 'bank_image_len'] as const) {
+        if (typeof x[name] !== 'function') throw new Error('audio: missing bank export ' + name);
+      }
+      if (this.bank) {
+        const ptr = x.bank_alloc(this.bank.byteLength);
+        if (!ptr) throw new Error('audio: bank allocation failed');
+        const source = new Uint8Array(this.bank);
+        const destination = new Uint8Array(x.memory.buffer, ptr, source.byteLength);
+        const chunks: BankCopy["chunks"] = [];
+        for (let at = 0; at < source.length; at += 65536) {
+          const end = Math.min(at + 65536, source.length);
+          chunks.push([source.subarray(at, end), destination.subarray(at, end)]);
+        }
+        await new Promise<void>((resolve, reject) => { this.bankCopy = {chunks, offset: 0, resolve, reject}; });
+        if (this.closed) throw new Error('audio: processor closed');
+        if (x.bank_install(sampleRate) !== 0) throw new Error('audio: bank installation failed');
+      }
+    }
+    if (image) {
+      if (typeof x.project_alloc !== 'function') throw new Error('audio: image upload unsupported');
+      const bytes = new Uint8Array(image), ptr = x.project_alloc(bytes.length);
+      if (!ptr) throw new Error('audio: image allocation failed');
+      new Uint8Array(x.memory.buffer, ptr, bytes.length).set(bytes);
+    }
+    if (x.init(sampleRate, b.maxFrames, b.channels) !== 0) throw new Error('audio: reactor initialization failed');
+    if (b.sharedBank && !this.bank) {
+      const ptr = x.bank_image_ptr(), length = x.bank_image_len();
+      if (!ptr || !length) throw new Error('audio: bank export failed');
+      this.bank = new Uint8Array(x.memory.buffer, ptr, length).slice().buffer;
+    }
+    const capacity = x.cmd_cap();
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 4096) throw new Error('audio: invalid command capacity');
+    if (this.t && capacity < 2 || this.deferred && capacity * b.commandBytes !== this.deferred.length) throw new Error('audio: incompatible command capacity');
+    const next = {x, capabilities, tempo: info.tempoMilli, capacity, buffer: null, channels: new Array(b.channels)} as AudioReactor;
+    this.refresh(next);
+    if (!this.deferred) this.deferred = new Uint8Array(next.commands.length);
+    return next;
+  }
+
+  refresh(target: AudioReactor) {
+    const buffer = target.x.memory.buffer;
+    if (target.buffer === buffer) return;
+    const b = this.b;
+    target.commands = new Uint8Array(buffer, target.x.cmd_ptr(), target.capacity * b.commandBytes);
+    target.messages = new Uint8Array(buffer, target.x.msg_ptr(), b.messageCapacity * b.messageBytes);
+    const ptr = target.x.out_ptr();
+    for (let c = 0; c < b.channels; c++) target.channels[c] = new Float32Array(buffer, ptr + c * b.maxFrames * 4, b.maxFrames);
+    target.buffer = buffer;
+  }
+
+  receive(data: AudioRequest) {
+    switch (data.t) {
+      case 'close': this.shutdown(); break;
+      case 'b':
+        if (!(data.bytes instanceof ArrayBuffer) || data.bytes.byteLength !== this.b.messageBytes * this.b.messageCapacity) return this.reject('audio: invalid message buffer');
+        if (this.messageReady) return this.reject('audio: unexpected message buffer');
+        this.messageBuffer = data.bytes;
+        this.messageView = new Uint8Array(data.bytes);
+        this.message.bytes = this.transfer[0] = data.bytes;
+        this.messageReady = true;
+        if (this.parkedBytes) { this.deliver(this.parked, this.parkedBytes); this.parkedBytes = 0; }
+        break;
+      case 'c': this.commit(this.active, data.bytes); break;
+      case 'i': {
+        if (this.pending === true) return this.reject('audio: image load in progress', data.r);
+        const staged = this.pending;
+        this.pending = true;
+        this.create(data.i, data.info).then(next => {
+          if (this.closed) return;
+          if (this.playing && this.t) this.pending = next;
+          else this.promote(next);
+          this.post({t: 't', r: data.r});
+        }, error => {
+          if (this.closed) return;
+          this.pending = staged;
+          if (!this.pending) this.flush();
+          this.reject(String(error), data.r);
+        });
+        break;
+      }
+      case 'p': this.histogram.fill(0); break;
+      case 'q':
+        this.latencyMS = Number.isFinite(data.l) && data.l >= 0 ? data.l : 0;
+        this.gapLimit = this.latencyMS + this.durationLimit;
+        this.post({t: 'q', f: this.engineSample, u: this.underruns, dl: this.durationLimit, gl: this.gapLimit,
+          m: this.active?.x.memory.buffer.byteLength || 0, d: this.histogram.slice()});
+        break;
+    }
+  }
+
+  putTick(bytes: Uint8Array, at: number, tick: number) {
+    for (let j = 0; j < 8; j++) { bytes[at + j] = tick; tick = Math.floor(tick / 256); }
+  }
+
+  commit(target: AudioReactor | null, bytes: Uint8Array, start = 0, length = bytes?.byteLength) {
+    const size = this.b.commandBytes;
+    if (target) this.refresh(target);
+    if (!target || !(bytes instanceof Uint8Array) || !Number.isInteger(length) || length < 0 || length % size ||
+        length > target.commands.length || start < 0 || start + length > bytes.byteLength) return this.reject('audio: invalid command batch');
+    const count = length / size;
+    let queued = 0;
+    for (let i = 0; i < count; i++) {
+      const op = bytes[start + i * size], mask = this.required[op];
+      if (((target.capabilities & mask) >>> 0) !== mask) return this.reject('audio: unsupported command opcode ' + op);
+      if (this.pending && this.quantized[op]) queued++;
+    }
+    if (this.deferredCount + queued > this.deferred.byteLength / size) return this.reject('audio: command queue full');
+    let seekTick = null, starts = false, stops = false, committed = 0;
+    for (let i = 0; i < count; i++) {
+      const at = start + i * size, op = bytes[at];
+      if (this.t && target === this.active) {
+        if (op === this.t!.seek) {
+          const u32 = (offset: number) => (bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24) >>> 0;
+          seekTick = u32(at + this.t!.seekBarOffset) * this.t!.ticksPerBar + u32(at + this.t!.seekTickOffset);
+        }
+        starts ||= op === this.t!.play;
+        stops ||= op === this.t!.stop;
+      }
+      const launch = this.quantized[op], queue = launch && this.pending;
+      const destination = queue ? this.deferred : target.commands;
+      const to = (queue ? this.deferredCount++ : committed++) * size;
+      for (let j = 0; j < size; j++) destination[to + j] = bytes[at + j];
+      if (launch && !queue) this.putTick(destination, to + this.t!.boundaryTickOffset, this.nextBarTick);
+    }
+    if (committed) target.x.cmd_commit(committed);
+    if (target === this.active && this.t) {
+      if (seekTick !== null) {
+        this.anchorSample = this.engineSample;
+        this.anchorTick = seekTick;
+        this.nextBarTick = (Math.floor(seekTick / this.t!.ticksPerBar) + 1) * this.t!.ticksPerBar;
+        if (starts) { this.previous = null; this.fadeLeft = this.fadeTotal; }
+      }
+      if (starts) { this.playing = true; this.stranded = false; this.post({t: 's', p: true}); }
+      if (stops) {
+        this.playing = false;
+        this.post({t: 's', p: false});
+        if (this.pending && this.pending !== true) this.promote(this.pending);
+      }
+    }
+  }
+
+  flush() {
+    for (let i = 0; i < this.deferredCount; i++) this.commit(this.active, this.deferred, i * this.b.commandBytes, this.b.commandBytes);
+    this.deferredCount = 0;
+  }
+  promote(next: AudioReactor) {
+    this.pending = null;
+    this.stranded = false;
+    this.previous = this.playing ? this.active : null;
+    this.fadeLeft = this.previous ? this.fadeTotal : 0;
+    this.active = next;
+    this.bpm = next.tempo;
+    this.engineSample = this.anchorSample = this.anchorTick = 0;
+    this.nextBarTick = this.t?.ticksPerBar || 0;
+    this.flush();
+  }
+  sampleAtTick(tick: number) {
+    return this.anchorSample + Math.ceil(Math.max(0, tick - this.anchorTick) * 60000 * sampleRate / (this.bpm * this.t!.ticksPerBeat));
+  }
+  swapAtBoundary(tick: number) {
+    if (!this.pending || this.pending === true) { this.nextBarTick += this.t!.ticksPerBar; return; }
+    const next = this.pending;
+    this.pending = null;
+    this.refresh(next);
+    this.swapView.setUint32(this.t!.seekBarOffset, tick / this.t!.ticksPerBar, true);
+    next.commands.set(this.swap);
+    next.x.cmd_commit(2);
+    this.previous = this.active;
+    this.active = next;
+    this.bpm = next.tempo;
+    this.engineSample = this.anchorSample = 0;
+    this.anchorTick = tick;
+    this.nextBarTick = tick + this.t!.ticksPerBar;
+    this.fadeLeft = this.fadeTotal;
+    for (let i = 0; i < this.deferredCount; i++) {
+      const at = i * this.b.commandBytes;
+      for (let j = 0; j < this.b.commandBytes; j++) next.commands[at + j] = this.deferred[at + j];
+      this.putTick(next.commands, at + this.t!.boundaryTickOffset, this.nextBarTick);
+    }
+    if (this.deferredCount) next.x.cmd_commit(this.deferredCount);
+    this.deferredCount = 0;
+  }
+
+  deliver(from: Uint8Array, length: number) {
+    for (let i = 0; i < length; i++) this.messageView[i] = from[i];
+    this.message.n = length;
+    this.message.f = this.engineSample;
+    this.messageReady = false;
+    this.post(this.message, this.transfer);
+  }
+
+  // The optional msg_fault export reports a fault without draining: 0 while the reactor is healthy, else 0x10000 | argument.
+  poll(target: AudioReactor) {
+    if (!target.x.msg_fault) return false;
+    const state = target.x.msg_fault();
+    if (!Number.isInteger(state) || state && (state < 0x10000 || state > 0x1ffff)) throw new Error('audio: invalid fault state');
+    if (!state) return false;
+    this.faultMessage.a = state & 0xffff;
+    this.post(this.faultMessage);
+    this.stranded = true; // playback stops, but the ring still holds what was queued before the fault
+    return true;
+  }
+
+  drain(target: AudioReactor | null, active: boolean) {
+    if (!target) return false;
+    // The page holds the buffer and a batch is parked. Later messages stay in the reactor's ring; draining them now would lose them.
+    if (active && !this.messageReady && this.parkedBytes) return this.poll(target);
+    this.refresh(target);
+    const count = target.x.msg_drain(), size = this.b.messageBytes;
+    if (!Number.isInteger(count) || count < 0 || count > this.b.messageCapacity) throw new Error('audio: invalid message count');
+    let fault = false, argument = 0;
+    for (let i = 0; i < count; i++) {
+      if (this.b.faultOpcode && target.messages[i * size] === this.b.faultOpcode) {
+        fault = true;
+        const at = i * size + this.b.faultArgumentOffset!;
+        argument = target.messages[at] | target.messages[at + 1] << 8;
+      }
+    }
+    if (active && count && !this.messageReady) {
+      const length = this.parkedBytes = count * size;
+      for (let i = 0; i < length; i++) this.parked[i] = target.messages[i];
+    }
+    if (active && this.messageReady && count) this.deliver(target.messages, count * size);
+    else if (fault) {
+      this.faultMessage.a = argument;
+      this.post(this.faultMessage);
+    }
+    return fault;
+  }
+
+  process(inputs: Float32Array[][], outputs: Float32Array[][]) {
+    const channels = outputs[0];
+    if (channels) for (let c = 0; c < channels.length; c++) channels[c].fill(0);
+    if (this.closed) return false;
+    this.durationLimit = (channels?.[0]?.length || 128) * 1000 / sampleRate + (this.preciseClock ? .1 : 1);
+    this.gapLimit = this.latencyMS + this.durationLimit;
+    const start = this.clock(), gap = this.lastStart ? start - this.lastStart : 0;
+    this.lastStart = start;
+    this.callbacks++;
+    const measuredPlaying = this.playing;
+    try {
+      if (this.bankCopy) {
+        const copy = this.bankCopy, chunk = copy.chunks[copy.offset++];
+        // Views are prepared during setup; copying is bounded per block.
+        chunk[1].set(chunk[0]);
+        if (copy.offset === copy.chunks.length) { this.bankCopy = null; copy.resolve(); }
+      }
+      if (this.playing && channels) {
+        if (channels.length !== this.b.channels) throw new Error('audio: output channel count changed');
+        let offset = 0;
+        while (offset < channels[0].length) {
+          let boundary = this.t ? this.sampleAtTick(this.nextBarTick) : Infinity;
+          if (this.t && this.engineSample === boundary) {
+            this.swapAtBoundary(this.nextBarTick);
+            boundary = this.sampleAtTick(this.nextBarTick);
+          }
+          const frames = Math.min(this.b.maxFrames, channels[0].length - offset,
+            this.pending && this.t ? Math.max(1, boundary - this.engineSample) : Infinity);
+          this.active!.x.render(frames);
+          this.refresh(this.active!);
+          if (this.previous && this.fadeLeft > 0) { this.previous.x.render(frames); this.refresh(this.previous); }
+          for (let i = 0; i < frames; i++) {
+            const gain = this.fadeLeft > 0 ? (this.fadeTotal - this.fadeLeft + 1) / this.fadeTotal : 1;
+            for (let c = 0; c < channels.length; c++) {
+              let value = this.active!.channels[c][i];
+              if (this.fadeLeft > 0) value = this.previous ? this.previous.channels[c][i] * (1 - gain) + value * gain : value * gain;
+              channels[c][offset + i] = value;
+            }
+            if (this.fadeLeft > 0 && !--this.fadeLeft) this.previous = null;
+          }
+          this.engineSample += frames;
+          offset += frames;
+          if (this.t && this.pending && this.engineSample === boundary) this.swapAtBoundary(this.nextBarTick);
+          else if (this.t && !this.pending && this.engineSample >= boundary) this.nextBarTick += this.t!.ticksPerBar;
+        }
+        if (!(this.callbacks & 7)) {
+          if (this.previous) this.drain(this.previous, false);
+          if (this.drain(this.active, true)) {
+            this.playing = false;
+            for (let c = 0; c < channels.length; c++) channels[c].fill(0);
+          }
+        }
+      } else if (this.stranded && this.messageReady && !(this.callbacks & 7)) {
+        // A polled fault stopped playback with messages still in the reactor's ring. Send them, one batch for each
+        // buffer the page returns; an empty ring ends it.
+        this.drain(this.active, true);
+        if (this.messageReady) this.stranded = false;
+      }
+    } catch (error) {
+      if (channels) for (let c = 0; c < channels.length; c++) channels[c].fill(0);
+      this.fail(error);
+      return false;
+    }
+    const elapsed = this.clock() - start;
+    if (measuredPlaying) {
+      this.histogram[Math.min(253, Math.max(0, elapsed * 4 | 0))]++;
+      if (elapsed > this.durationLimit) this.histogram[254]++;
+      if (gap > this.gapLimit) this.histogram[255]++;
+    }
+    if (elapsed > this.durationLimit || gap > this.gapLimit) this.underruns++;
+    return true;
+  }
+}
+registerProcessor('gosx-wasm-audio', WASMAudioProcessor);
