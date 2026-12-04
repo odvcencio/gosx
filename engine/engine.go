@@ -172,9 +172,9 @@ func KindSupported(kind Kind) bool {
 type ScalingMode string
 
 const (
-	// ScalePixelPerfect uses integer multiples only. The buffer is scaled to
+	// ScalePixelPerfect uses integer multiples when the buffer fits. It is scaled to
 	// the largest integer factor that fits the surface, with letterboxing on
-	// the remaining area. No interpolation.
+	// the remaining area. Smaller surfaces use a smooth fractional downscale.
 	ScalePixelPerfect ScalingMode = "pixel-perfect"
 
 	// ScaleFill scales the buffer to fill the surface while preserving aspect

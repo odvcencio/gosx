@@ -129,3 +129,22 @@ func TestScalingTransformZero(t *testing.T) {
 		t.Fatalf("expected identity for zero buffer, got scale=%f ox=%f oy=%f", scale, ox, oy)
 	}
 }
+
+func TestPixelPerfectSmallSurface(t *testing.T) {
+	scale, ox, oy := ScalingTransform(320, 180, 200, 100, ScalePixelPerfect)
+	if scale != 100.0/180 || ox != (200-320*scale)/2 || oy != 0 {
+		t.Fatalf("fractional fit: %g %g %g", scale, ox, oy)
+	}
+	x, y, inside := WindowToPixel(100, 50, 320, 180, 200, 100, ScalePixelPerfect)
+	if x != 160 || y != 90 || !inside {
+		t.Fatalf("centre: %d,%d inside=%v", x, y, inside)
+	}
+	_, _, inside = WindowToPixel(ox-0.01, 50, 320, 180, 200, 100, ScalePixelPerfect)
+	if inside {
+		t.Fatal("fractional letterbox edge counted as inside")
+	}
+	x, y, inside = WindowToPixel(100, 50, 320, 180, 200, 100, ScaleStretch)
+	if x != 160 || y != 90 || !inside {
+		t.Fatalf("stretch centre: %d,%d inside=%v", x, y, inside)
+	}
+}

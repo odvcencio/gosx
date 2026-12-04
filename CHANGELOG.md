@@ -13,6 +13,12 @@
   warms ids during loading. `audiohost.PCMHost` lets hosts take PCM buffers
   directly, which the browser host implements. GoSX ships no sounds; design
   them in Cicada.
+- Pixel-art palette snapping in `render/palette`: sRGB/linear/Oklab conversion,
+  reusable palette LUTs, allocation-free RGBA snapping with world-anchored 4x4
+  ordered dither, and bake-time dither helpers. `engine.ScaleOf` scales default
+  lengths and counts to the logical frame. Pixel-perfect surfaces letterbox at
+  whole scales and smoothly downscale when the mount is smaller than the buffer.
+  Adapted from pixelcore (MIT); see `THIRD_PARTY_NOTICES.md`.
 
 ### Breaking
 
@@ -25,6 +31,10 @@
   `Makefile:194`) now get production output.
 
 ### Fixed
+
+- `engine.WindowToPixel` in stretch mode now maps Y with the vertical scale
+  (it used the horizontal one), and points left of or above the surface now
+  floor to negative pixels instead of truncating to 0.
 
 - `gosx budget` saves on macOS: when two saves ran at once, the one that lost
   could fail with "output unavailable" instead of "budget file changed since
