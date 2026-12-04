@@ -2,7 +2,6 @@ package audio
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -33,6 +32,11 @@ const (
 
 // SFXConfig sets the pool's limits and spatial audio options. A zero field takes its default.
 type SFXConfig struct {
+	// Fallback, when set, supplies placeholder sound for a clip that has no
+	// asset, failed to load, or is not decoded yet. Nil (the default) keeps
+	// the behavior without placeholders: unknown clips are errors and a known
+	// clip loads synchronously. See FallbackSource.
+	Fallback FallbackSource
 	// MaxVoices is the most one-shots playing at once. Default 32.
 	MaxVoices int
 	// MaxPerClip is the most simultaneous voices of a single clip, so a
@@ -163,14 +167,18 @@ type sfxChain struct {
 }
 
 // SFX is a pooled one-shot player with voice limits, priorities and optional
-// 3D positioning. It decodes clips through a Player, so register clips with
-// Player.LoadManifest or Player.RegisterBuffer first. The per-voice gain and
+// 3D positioning. Register assets with Player.LoadManifest or
+// Player.RegisterBuffer; SFXConfig.Fallback may supply placeholders for assets
+// that are not ready. The per-voice gain and
 // panner nodes are pooled and reused; only the single-use source nodes the
 // browser requires are created per play.
 type SFX struct {
-	mixer  *Mixer
-	player *Player
-	cfg    SFXConfig
+	mixer      *Mixer
+	player     *Player
+	cfg        SFXConfig
+	fallbackMu sync.Mutex // guards library and fallback, including rendering
+	library    *Library
+	fallback   map[fallbackKey]fallbackBuffer
 
 	mu                 sync.Mutex
 	reverbMu           sync.Mutex
@@ -206,7 +214,9 @@ type SFX struct {
 	lastUpdateWall     time.Time
 }
 
-// NewSFX builds a pool that plays through mixer's buses.
+// NewSFX builds a pool that plays through mixer's buses. It never calls
+// SFXConfig.Fallback. Play asks for placeholders lazily; use PrepareFallback
+// during loading to avoid the first-miss cost for selected IDs.
 func NewSFX(mixer *Mixer, player *Player, cfg SFXConfig) *SFX {
 	if cfg.MaxVoices <= 0 {
 		cfg.MaxVoices = 32
@@ -282,6 +292,12 @@ func NewSFX(mixer *Mixer, player *Player, cfg SFXConfig) *SFX {
 // Play starts one voice. It returns ErrVoiceDropped when the pool is full of
 // sounds that outrank the request, and ErrUnsupported when the request has a
 // Position and the host cannot position sounds.
+//
+// Play is a control API for the calling game goroutine, never an audio callback.
+// The audio worklet renders separately; source-ended callbacks only clean up
+// voices. With SFXConfig.Fallback set, the first miss for an id asks the source
+// and uploads its PCM synchronously, then caches it in this pool by id and
+// sample rate. Use PrepareFallback during loading if that latency matters.
 func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	pb := req.Playback
 	if req.MaxLate > 0 && !req.Asked.IsZero() && time.Since(req.Asked) > req.MaxLate {
@@ -290,17 +306,11 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 		s.mu.Unlock()
 		return nil, ErrVoiceLate
 	}
-	s.player.mu.Lock()
-	clip, ok := s.player.clips[pb.Clip]
-	s.player.mu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("audio: unknown clip %q", pb.Clip)
-	}
 	spatial, _ := s.mixer.host.(SpatialHost)
 	if pb.Position != nil && spatial == nil {
 		return nil, ErrUnsupported
 	}
-	buffer, err := s.player.ensureBuffer(clip)
+	clip, buffer, err := s.sfxBuffer(pb.Clip)
 	if err != nil {
 		return nil, err
 	}
