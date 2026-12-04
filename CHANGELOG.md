@@ -16,6 +16,13 @@
   camera and timing effects once per tick.
   Runtime snapshots carrying active effects are written as version 3; with no
   effect they stay version 2, and version 1 and 2 snapshots still restore.
+- Lit2d reusable frame builder and wire format v1, with Go and strictly typed
+  TypeScript decoders, Go-generated cross-language fixtures and decoder fuzzing.
+  Frames carry scroll classes, sprites, light rows, layer references, casters,
+  numeric environment deltas, overlay primitives and premultiplied UI updates.
+- Pure-Go lit2d quality governor with high, med, low and flat tiers, a
+  display-relative threshold, sustained-window hysteresis, emergency drops,
+  ineffective-step recovery and scene-load upgrade probes with back-off.
 - Pixel-art palette snapping in `render/palette`: sRGB/linear/Oklab conversion,
   reusable palette LUTs, allocation-free RGBA snapping with world-anchored 4x4
   ordered dither, and bake-time dither helpers. `engine.ScaleOf` scales default

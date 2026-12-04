@@ -11,7 +11,7 @@ import (
 	"image/color"
 )
 
-// Quality selects lighting passes. Auto delegates to the future governor.
+// Quality selects lighting passes. Auto delegates to the governor.
 type Quality uint8
 
 const (
@@ -75,8 +75,7 @@ type Palette struct {
 	LUT    []byte
 }
 
-// AtlasID identifies an atlas within one mounted renderer. Its wire encoding is
-// deliberately left to the frame transport.
+// AtlasID identifies an atlas within one mounted renderer (a wire uint32).
 type AtlasID uint32
 
 // Buffer is art in G-buffer byte encoding, in top-to-bottom row order.
@@ -96,8 +95,8 @@ type Layer struct {
 	Origin   image.Point
 }
 
-// Flip describes sprite reflections and clockwise quarter turns. These flags
-// are GoSX API values; the transport does not yet assign their wire bits.
+// Flip describes sprite reflections and clockwise quarter turns. The wire uses
+// these same bits.
 type Flip uint8
 
 const (
@@ -156,14 +155,6 @@ type AreaLight struct {
 	Samples int
 	Light
 }
-
-// Frame reserves the frame-builder type. Its storage and operations are added
-// by G2; the empty core declaration makes no allocation or transport promise.
-type Frame struct{}
-
-// FXPrim reserves the effect-primitive type referenced by the planned frame
-// API. Primitive variants and their storage are added with the effect pass.
-type FXPrim struct{}
 
 // Camera is a fractional world-pixel position. Zoom is an integer scale;
 // 1 disables punch-in. Scroll calculations do not depend on Zoom.
