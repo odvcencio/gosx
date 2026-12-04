@@ -1,12 +1,12 @@
 // Measures how clocks behave in a tab that is really hidden. Launches a headed
 // Chrome (needs a display), opens the page, then opens a second tab so the
-// first one becomes hidden. Usage: node run-hidden.mjs <chrome> <url> <hiddenSeconds> <port>
+// first one becomes hidden. Usage: node run-hidden.mts <chrome> <url> <hiddenSeconds> <port>
 // Prints samples of the page's engine reports as one JSON line.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, attach, evalIn } from "./cdp.mjs";
+import { connect, attach, evalIn } from "./cdp.mts";
 
 const [chrome, url, hiddenSecondsArg, portArg] = process.argv.slice(2);
 const hiddenSeconds = Number(hiddenSecondsArg || 25);

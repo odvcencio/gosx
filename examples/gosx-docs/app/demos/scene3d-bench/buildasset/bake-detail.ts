@@ -1,4 +1,4 @@
-async (wgsl, size, seed) => {
+async function bakeDetail(wgsl: string, size: number, seed: number) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw new Error("The texture bake needs a WebGPU adapter");
   const device = await adapter.requestDevice();
@@ -19,12 +19,12 @@ async (wgsl, size, seed) => {
       device.createComputePipelineAsync({ label: entryPoint, layout: "auto", compute: { module, entryPoint } })));
     device.pushErrorScope("validation");
     const encoder = device.createCommandEncoder({ label: "Bake terrain detail" });
-    function dispatch(pipeline, width, source, destination, buffers) {
+    function dispatch(pipeline: GPUComputePipeline, width: number, source: number, destination: number, buffers: [number, GPUBuffer][]) {
       const params = device.createBuffer({ size: 16, usage: usage.UNIFORM | usage.COPY_DST });
       device.queue.writeBuffer(params, 0, new Uint32Array([width, source, destination, seed]));
       const bindGroup = device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
-        entries: [[0, params], ...buffers].map(([binding, buffer]) => ({ binding, resource: { buffer } })),
+        entries: ([[0, params], ...buffers] as [number, GPUBuffer][]).map(([binding, buffer]) => ({ binding, resource: { buffer } })),
       });
       const pass = encoder.beginComputePass({ label: pipeline.label });
       pass.setPipeline(pipeline);

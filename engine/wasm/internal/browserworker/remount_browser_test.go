@@ -94,7 +94,7 @@ func TestRemountDuringAnInFlightAsyncCallRunsEachCallOnce(t *testing.T) {
 	ts := serve(t, dir, func(*http.Request) string {
 		return callsPageFor(t, dir, "worker", `{"scenario":"remount"}`)
 	}, fx.routes)
-	state := driveScript(t, ts.URL+"/", fmt.Sprintf(callsDone, "done"), 90*time.Second, "scripts/remount.mjs")
+	state := driveScript(t, ts.URL+"/", fmt.Sprintf(callsDone, "done"), 90*time.Second, "scripts/remount.mts")
 	o := state.observed(t)
 	t.Logf("states: %v", o.States)
 	t.Logf("steps: %s", state.Calls)

@@ -1,3 +1,36 @@
+type PerfPhase = "warm" | "cold";
+type PerfMeasure = {name: string; duration: number; startTime: number};
+type PerfInterval = {duration: number; startTime: number; phase: PerfPhase};
+type PerfAttribute = {mount: number; name: string; value: string | null; numericValue: number; startTime: number; phase: PerfPhase};
+type PerfTelemetry = {type: string; detail: unknown; startTime: number; phase: PerfPhase};
+type PerfFirstFrame = {afterNavigationMs: number; rendererElapsedMs: number; failedResources: number};
+interface PerfState {
+  ready: boolean; firstFrame: boolean;
+  dispatchLog: {island: string; handler: string; ms: number; patches: number}[];
+  hydrationLog: {id: string; ms: number}[];
+  hubMessageCount: number; hubMessageBytes: number; hubSendCount: number; frameCount: number;
+  longTasks: PerfMeasure[];
+  largestContentfulPaint: number; cumulativeLayoutShift: number; firstInputDelay: number;
+  signalWrites: number; signalReads: number;
+  availability: {lcp: boolean; cls: boolean; fid: boolean; longTasks: boolean; sceneFrames: boolean};
+  wasHidden: boolean; coldFrameCount: number; sceneStartedAt: number; warmAt: number;
+  sceneRenderMeasures: PerfMeasure[]; presentedFrameIntervals: PerfInterval[];
+  sceneAttributeSamples: PerfAttribute[]; sceneTelemetryEvents: PerfTelemetry[];
+  flushObservers?: () => void;
+}
+interface Window {
+  __gosx_perf: PerfState;
+  __gosx_runtime_ready?: Function;
+  __gosx_scene3d_perf: boolean;
+  __gosx_scene3d_webgpu_pass_timing: boolean;
+  __gosx_perf_scene_snapshot: () => unknown;
+  __gosx_perf_webgl_info: () => unknown;
+}
+interface HTMLCanvasElement { __gosx_scene_tier?: string }
+interface PerfBrowserEntry extends PerformanceEntry {
+  hadRecentInput: boolean; value: number; processingStart: number;
+}
+
 // GoSX Performance Instrumentation — injected by gosx perf via CDP
 // Page.addScriptToEvaluateOnNewDocument. Runs BEFORE the page's own
 // scripts on every navigation.
@@ -9,7 +42,7 @@
 (function() {
   "use strict";
 
-  var perf = window.__gosx_perf = {
+  var perf: PerfState = window.__gosx_perf = {
     ready: false,
     firstFrame: false,
     dispatchLog: [],
@@ -43,15 +76,15 @@
     if (document.visibilityState === "hidden") perf.wasHidden = true;
   });
 
-  function _supportsEntry(type) {
+  function _supportsEntry(type: string) {
     return typeof PerformanceObserver === "function" &&
       Array.isArray(PerformanceObserver.supportedEntryTypes) &&
       PerformanceObserver.supportedEntryTypes.indexOf(type) !== -1;
   }
 
-  var _observers = [];
-  function _observe(type, consume) {
-    var observer = new PerformanceObserver(function(list) { consume(list.getEntries()); });
+  var _observers: {observer: PerformanceObserver; consume: (entries: PerfBrowserEntry[]) => void}[] = [];
+  function _observe(type: string, consume: (entries: PerfBrowserEntry[]) => void) {
+    var observer = new PerformanceObserver(function(list) { consume(list.getEntries() as PerfBrowserEntry[]); });
     observer.observe({type: type, buffered: true});
     _observers.push({observer: observer, consume: consume});
   }
@@ -60,7 +93,7 @@
   perf.flushObservers = function() {
     for (var i = 0; i < _observers.length; i++) {
       var pending = _observers[i].observer.takeRecords();
-      if (pending.length) _observers[i].consume(pending);
+      if (pending.length) _observers[i].consume(pending as PerfBrowserEntry[]);
     }
   };
 
@@ -100,10 +133,10 @@
   // source label and reports estimated missed-vsyncs rather than "GPU frames".
   var _lastAnimationFrameAt = 0;
   var _sampleLimit = 8192;
-  function _phaseAt(at) {
+  function _phaseAt(at: number): PerfPhase {
     return perf.warmAt > 0 && at >= perf.warmAt ? "warm" : "cold";
   }
-  function _boundedPush(target, value) {
+  function _boundedPush<T>(target: T[], value: T) {
     target.push(value);
     if (target.length > _sampleLimit) {
       // Compact in batches to avoid an O(n) shift on every renderer update
@@ -111,7 +144,7 @@
       target.splice(0, Math.floor(_sampleLimit / 2));
     }
   }
-  function _sampleAnimationFrame(at) {
+  function _sampleAnimationFrame(at: number) {
     if (document.visibilityState !== "hidden") {
       if (_lastAnimationFrameAt > 0 && at > _lastAnimationFrameAt) {
         _boundedPush(perf.presentedFrameIntervals, {
@@ -148,20 +181,20 @@
       "[data-gosx-scene3d-mounted], [data-gosx-scene3d-renderer], [data-gosx-scene3d-ready]"
     );
   }
-  function _sceneMountIndex(node) {
+  function _sceneMountIndex(node: Element) {
     var mounts = _sceneMounts();
     for (var i = 0; i < mounts.length; i++) {
       if (mounts[i] === node) return i;
     }
     return -1;
   }
-  function _isSampledSceneAttribute(name, value) {
+  function _isSampledSceneAttribute(name: string, value: string | null) {
     if (name.indexOf("data-gosx-scene3d-") !== 0) return false;
     var numeric = Number(value);
     if (!Number.isFinite(numeric)) return false;
     return /(?:gpu|cpu-ms|planner|bundle|pipeline|shader|compile|warmup|cache|upload|alloc|retir|rebuild|fallback|draw|dispatch|pass|bytes|entries|miss|hit)/.test(name);
   }
-  function _recordSceneAttribute(node, name) {
+  function _recordSceneAttribute(node: Element, name: string) {
     if (!node || node.nodeType !== 1 || !_isSampledSceneAttribute(name, node.getAttribute(name))) {
       return;
     }
@@ -181,7 +214,7 @@
       for (var i = 0; i < records.length; i++) {
         var record = records[i];
         if (record.type === "attributes") {
-          _recordSceneAttribute(record.target, record.attributeName || "");
+          _recordSceneAttribute(record.target as Element, record.attributeName || "");
         }
       }
     });
@@ -195,11 +228,11 @@
   // Backends may emit structured telemetry events in addition to attributes.
   // Keep this deliberately generic and bounded so future pass/water metrics
   // can be consumed without changing the injected profiler.
-  function _recordSceneTelemetryEvent(event) {
+  function _recordSceneTelemetryEvent(event: Event) {
     var at = performance.now();
-    var detail = null;
+    var detail: unknown = null;
     try {
-      detail = JSON.parse(JSON.stringify(event.detail == null ? null : event.detail));
+      detail = JSON.parse(JSON.stringify((event as CustomEvent).detail == null ? null : (event as CustomEvent).detail));
     } catch (_e) {
       detail = null;
     }
@@ -215,10 +248,10 @@
 
   // Keep the first settled frame per mount for this navigation, across
   // renderer recovery and later frame timing samples.
-  var _firstCompleteFrames = new WeakMap();
+  var _firstCompleteFrames = new WeakMap<EventTarget, PerfFirstFrame>();
   document.addEventListener("gosx:scene3d:first-complete-frame", function(event) {
-    var mount = event.target;
-    var detail = event.detail;
+    var mount = event.target as Element;
+    var detail = (event as CustomEvent).detail;
     if (!mount || mount.nodeType !== 1 || _firstCompleteFrames.has(mount) || !detail ||
         !Number.isFinite(detail.firstCompleteFrameMs) || detail.firstCompleteFrameMs <= 0 ||
         !Number.isSafeInteger(detail.failedResources) || detail.failedResources < 0) return;
@@ -234,14 +267,14 @@
     var mountSnapshots = [];
     for (var i = 0; i < mounts.length; i++) {
       var mount = mounts[i];
-      var attributes = {};
+      var attributes: Record<string, string> = {};
       for (var j = 0; j < mount.attributes.length; j++) {
         var attr = mount.attributes[j];
         if (attr.name.indexOf("data-gosx-scene3d-") === 0) {
           attributes[attr.name] = attr.value;
         }
       }
-      var canvas = mount.querySelector("canvas[data-gosx-scene3d-canvas], canvas");
+      var canvas = mount.querySelector<HTMLCanvasElement>("canvas[data-gosx-scene3d-canvas], canvas");
       var canvasSnapshot = null;
       if (canvas) {
         var rect = null;
@@ -337,13 +370,13 @@
   // The bootstrap JS assigns this as a function. The WASM bridge later
   // calls it. We intercept via a property trap so we can wrap it at
   // assignment time, before it's invoked.
-  var _readyWrappers = new WeakMap();
-  function _wrapReadyHandler(handler) {
+  var _readyWrappers = new WeakMap<Function, Function>();
+  function _wrapReadyHandler(handler: Function | undefined): Function | undefined {
     if (typeof handler !== "function") return handler;
     if (_readyWrappers.has(handler)) return _readyWrappers.get(handler);
     // A bootstrap may capture this wrapper as its prior handler. Keep that
     // handler fixed when a later bootstrap installs its own chained callback.
-    var wrapped = function() {
+    var wrapped = function(this: unknown) {
       var result = handler.apply(this, arguments);
       _wrapWasmExports();
       if (!perf.ready) {
@@ -358,7 +391,7 @@
   }
   var _capturedReadyHandler = _wrapReadyHandler(window.__gosx_runtime_ready);
   Object.defineProperty(window, "__gosx_runtime_ready", {
-    set: function(fn) { _capturedReadyHandler = _wrapReadyHandler(fn); },
+    set: function(fn: Function) { _capturedReadyHandler = _wrapReadyHandler(fn); },
     get: function() { return _capturedReadyHandler; },
     configurable: true
   });
@@ -367,20 +400,20 @@
   // The WASM bridge sets this via js.Global().Set() before calling
   // __gosx_runtime_ready. But just in case the order varies, we also
   // trap the assignment so wrapping happens regardless of timing.
-  var _origHydrate = null;
+  var _origHydrate: Function | null = null;
   var _hydrateWrapped = false;
   Object.defineProperty(window, "__gosx_hydrate", {
-    set: function(fn) { _origHydrate = fn; _hydrateWrapped = false; },
+    set: function(fn: Function) { _origHydrate = fn; _hydrateWrapped = false; },
     get: function() {
       if (!_origHydrate) return undefined;
       if (_hydrateWrapped) return _origHydrate;
       // Return instrumented version
-      return function(islandID) {
+      return function(this: unknown, islandID: string) {
         var startMark = "gosx:island:hydrate:start:" + islandID;
         var endMark = "gosx:island:hydrate:end:" + islandID;
         var measureName = "gosx:island:hydrate:" + islandID;
         performance.mark(startMark);
-        var result = _origHydrate.apply(this, arguments);
+        var result = _origHydrate!.apply(this, arguments);
         performance.mark(endMark);
         var m = performance.measure(measureName, startMark, endMark);
         perf.hydrationLog.push({ id: String(islandID), ms: m.duration });
@@ -391,17 +424,17 @@
   });
 
   // --- 6. Trap __gosx_action assignment ---
-  var _origAction = null;
+  var _origAction: Function | null = null;
   Object.defineProperty(window, "__gosx_action", {
-    set: function(fn) { _origAction = fn; },
+    set: function(fn: Function) { _origAction = fn; },
     get: function() {
       if (!_origAction) return undefined;
-      return function(islandID, handlerName, eventData) {
+      return function(this: unknown, islandID: string, handlerName: string, eventData: string) {
         var startMark = "gosx:dispatch:start:" + islandID + ":" + handlerName;
         var endMark = "gosx:dispatch:end:" + islandID + ":" + handlerName;
         var measureName = "gosx:dispatch:" + islandID + ":" + handlerName;
         performance.mark(startMark);
-        var result = _origAction.apply(this, arguments);
+        var result = _origAction!.apply(this, arguments);
         performance.mark(endMark);
         var m = performance.measure(measureName, startMark, endMark);
         var patchCount = 0;
@@ -419,17 +452,17 @@
   });
 
   // --- 7. Trap __gosx_hydrate_engine assignment ---
-  var _origHydrateEngine = null;
+  var _origHydrateEngine: Function | null = null;
   Object.defineProperty(window, "__gosx_hydrate_engine", {
-    set: function(fn) { _origHydrateEngine = fn; },
+    set: function(fn: Function) { _origHydrateEngine = fn; },
     get: function() {
       if (!_origHydrateEngine) return undefined;
-      return function(engineName) {
+      return function(this: unknown, engineName: string) {
         var startMark = "gosx:engine:mount:start:" + engineName;
         var endMark = "gosx:engine:mount:end:" + engineName;
         var measureName = "gosx:engine:mount:" + engineName;
         performance.mark(startMark);
-        var result = _origHydrateEngine.apply(this, arguments);
+        var result = _origHydrateEngine!.apply(this, arguments);
         performance.mark(endMark);
         performance.measure(measureName, startMark, endMark);
         return result;
@@ -451,13 +484,13 @@
   );
   if (origOnMessageDesc && origOnMessageDesc.set) {
     Object.defineProperty(WebSocket.prototype, "onmessage", {
-      set: function(handler) {
+      set: function(this: WebSocket, handler: ((this: WebSocket, event: MessageEvent) => void) | null) {
         if (typeof handler !== "function") {
-          origOnMessageDesc.set.call(this, handler);
+          origOnMessageDesc!.set!.call(this, handler);
           return;
         }
         var ws = this;
-        var wrapped = function(evt) {
+        var wrapped = function(evt: MessageEvent) {
           performance.mark("gosx:hub:message:start");
           handler.call(ws, evt);
           performance.mark("gosx:hub:message:end");
@@ -468,10 +501,10 @@
             perf.hubMessageBytes += (typeof evt.data === "string" ? evt.data.length : (evt.data.byteLength || 0));
           }
         };
-        origOnMessageDesc.set.call(this, wrapped);
+        origOnMessageDesc!.set!.call(this, wrapped);
       },
       get: function() {
-        return origOnMessageDesc.get.call(this);
+        return origOnMessageDesc!.get!.call(this);
       },
       configurable: true
     });
@@ -493,27 +526,27 @@
   // Wrap the shared signal setter/getter to count per-dispatch signal
   // operations. This helps diagnose whether a slow dispatch is signal-
   // bound (too many writes) or reconcile-bound (too many DOM diffs).
-  var _origSet = null;
+  var _origSet: Function | null = null;
   Object.defineProperty(window, "__gosx_set_shared_signal", {
-    set: function(fn) { _origSet = fn; },
+    set: function(fn: Function) { _origSet = fn; },
     get: function() {
       if (!_origSet) return undefined;
-      return function(name, valueJSON) {
+      return function(this: unknown, name: string, valueJSON: string) {
         perf.signalWrites++;
-        return _origSet.apply(this, arguments);
+        return _origSet!.apply(this, arguments);
       };
     },
     configurable: true
   });
 
-  var _origGet = null;
+  var _origGet: Function | null = null;
   Object.defineProperty(window, "__gosx_get_shared_signal", {
-    set: function(fn) { _origGet = fn; },
+    set: function(fn: Function) { _origGet = fn; },
     get: function() {
       if (!_origGet) return undefined;
-      return function(name) {
+      return function(this: unknown, name: string) {
         perf.signalReads++;
-        return _origGet.apply(this, arguments);
+        return _origGet!.apply(this, arguments);
       };
     },
     configurable: true
@@ -562,7 +595,7 @@
       // same type returns the existing context. Using a DIFFERENT type on
       // a canvas that already has a context returns null without disturbing
       // the existing context.
-      var ctx = null;
+      var ctx: WebGLRenderingContext | WebGL2RenderingContext | null = null;
       var contextType = "";
       try {
         ctx = c.getContext("webgl2");
@@ -582,7 +615,7 @@
 
       // Guard against null/invalid context state. getContextAttributes()
       // can return null on lost contexts or unusual canvas states.
-      var attrs = {};
+      var attrs: WebGLContextAttributes = {};
       try {
         var raw = ctx.getContextAttributes();
         if (raw) attrs = raw;
@@ -604,7 +637,7 @@
         maxCombinedTextureImageUnits: 0,
         antialiasing: !!attrs.antialias,
         preserveDrawingBuffer: !!attrs.preserveDrawingBuffer,
-        extensions: [],
+        extensions: [] as string[],
         caps: caps
       };
 
@@ -661,7 +694,7 @@
               if (freshExts.length > 0) info.extensions = freshExts;
             } catch (_e) {}
             // Mark that the existing canvas had a stale context — useful diagnostic.
-            info.staleExistingContext = true;
+            (info as typeof info & {staleExistingContext: boolean}).staleExistingContext = true;
           }
         } catch (_e) {}
       }

@@ -126,6 +126,10 @@ var scanExts = map[string]bool{
 	".go":  true,
 	".js":  true,
 	".mjs": true,
+	".cjs": true,
+	".ts":  true,
+	".mts": true,
+	".cts": true,
 }
 
 // skipDirs are directory names the walk never enters.
@@ -156,7 +160,7 @@ func skipFile(rel string) bool {
 	if dir == "client/js/" && strings.HasPrefix(base, "bootstrap") {
 		return true
 	}
-	return strings.HasSuffix(base, ".min.js")
+	return strings.HasSuffix(base, ".min.js") || strings.HasSuffix(base, ".min.ts")
 }
 
 // Scan walks root and returns every claim it parsed and every marker line it

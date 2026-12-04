@@ -1,5 +1,5 @@
 // Opens the engine-worker test page in Chromium and prints the page's reports
-// as one JSON line. Usage: node run.mjs <url> <waitExpression> [timeoutMs] [shotsJSON]
+// as one JSON line. Usage: node run.mts <url> <waitExpression> [timeoutMs] [shotsJSON]
 // shotsJSON: [{"name": "...", "when": "<expression>", "selector": "#arena"}]. When
 // the expression turns true the element is captured and the position of the
 // pixels that differ from the background (#08151f) is reported (count and mean x).

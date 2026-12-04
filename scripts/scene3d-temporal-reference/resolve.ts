@@ -1,8 +1,11 @@
+interface Window { __museumResolveTimings: {at: number; ms: number}[] }
 // Probe only selected resolve passes, in a separate run from frame timings.
 (() => {
-  const encoderDevices = new WeakMap(), renderPasses = new WeakMap();
-  const probesByEncoder = new WeakMap(), probesByCommandBuffer = new WeakMap(), devices = new WeakMap();
-  const measurements = [];
+  type Slot = {queries: GPUQuerySet; resolved: GPUBuffer; read: GPUBuffer; busy: boolean};
+  type Probe = {encoder: GPUCommandEncoder; slot: Slot; at: number};
+  const encoderDevices = new WeakMap<GPUCommandEncoder, GPUDevice>(), renderPasses = new WeakMap<GPURenderPassEncoder, Probe>();
+  const probesByEncoder = new WeakMap<GPUCommandEncoder, Probe>(), probesByCommandBuffer = new WeakMap<GPUCommandBuffer, Probe>(), devices = new WeakMap<GPUDevice, {frame: number; slots: Slot[]}>();
+  const measurements: {at: number; ms: number}[] = [];
   const createEncoder = GPUDevice.prototype.createCommandEncoder;
   const beginRender = GPUCommandEncoder.prototype.beginRenderPass;
   const end = GPURenderPassEncoder.prototype.end;

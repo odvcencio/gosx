@@ -1,3 +1,6 @@
+interface Window {
+  __gosxCheckHiZ: () => Promise<unknown>;
+}
 // Check the complete output of the shipped shaders against CPU max filters.
 window.__gosxCheckHiZ = async function() {
   const api = window.__gosx_scene3d_api;
@@ -17,7 +20,7 @@ window.__gosxCheckHiZ = async function() {
       return f32((x * 13u + y * 17u + sampleIndex * 29u + (x ^ y) % 23u) % 4093u + 1u) / 4096.0;
     }
   ` });
-  function pipelineFor(code) {
+  function pipelineFor(code: string) {
     const module = device.createShaderModule({ code });
     return device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "build" } });
   }
@@ -52,7 +55,7 @@ window.__gosxCheckHiZ = async function() {
       let dispatches = 0;
       for (let first = 0; first < pyramid.levels.length; first += 4) {
         const pipeline = first === 0 ? seed : reduce;
-        const entries = [
+        const entries: GPUBindGroupEntry[] = [
           { binding: 0, resource: { buffer: uniforms, offset: dispatches * 256, size: 80 } },
           { binding: 1, resource: { buffer: result } },
         ];

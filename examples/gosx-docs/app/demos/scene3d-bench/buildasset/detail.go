@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/assetpipe/texture"
+	"m31labs.dev/gosx/internal/toolscript"
 	"m31labs.dev/gosx/perf"
 )
 
@@ -28,7 +29,7 @@ const detailName = "stone-detail-v1.ktx2"
 //go:embed terrain-detail.elio
 var detailSource []byte
 
-//go:embed bake-detail.js
+//go:embed bake-detail.ts
 var detailBakeJS string
 
 func buildTerrainDetail(output, compiler, bind string) error {
@@ -81,7 +82,7 @@ func buildTerrainDetail(output, compiler, bind string) error {
 		Encoded, Vendor, Architecture string
 		MS                            float64
 	}
-	if err := browser.Evaluate(fmt.Sprintf("(%s)(%s, %d, %d)", detailBakeJS, code, detailWidth, detailSeed), &result); err != nil {
+	if err := browser.Evaluate(fmt.Sprintf("(() => {%s; return bakeDetail(%s, %d, %d);})()", toolscript.Compile(detailBakeJS, "bake-detail.ts"), code, detailWidth, detailSeed), &result); err != nil {
 		return fmt.Errorf("execute Elio detail on WebGPU: %w", err)
 	}
 	raw, err := base64.StdEncoding.DecodeString(result.Encoded)

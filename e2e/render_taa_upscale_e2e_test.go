@@ -6,10 +6,11 @@ import (
 	_ "embed"
 	"testing"
 
+	"m31labs.dev/gosx/internal/toolscript"
 	"m31labs.dev/gosx/scene"
 )
 
-//go:embed testdata/scene3d-taa-upscale.js
+//go:embed testdata/scene3d-taa-upscale.ts
 var taaUpscaleTestScript string
 
 func TestWebGPUTemporalUpscale(t *testing.T) {
@@ -27,7 +28,7 @@ func TestWebGPUTemporalUpscale(t *testing.T) {
 	}
 	root := e2eRepoRoot(t)
 	url := renderUpgradeServer(t, root, renderUpgradePage(t, "taa-upscale", 384, 216, props))
-	browser := renderUpgradeBrowser(t, "webgpu", 384, 216, taaUpscaleTestScript)
+	browser := renderUpgradeBrowser(t, "webgpu", 384, 216, toolscript.Compile(taaUpscaleTestScript, "testdata/scene3d-taa-upscale.ts"))
 	browser.navigate(t, url+"/")
 	type sampledFrame struct {
 		RMS                              float64

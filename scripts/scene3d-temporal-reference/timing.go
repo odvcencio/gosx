@@ -10,7 +10,7 @@ import (
 	"m31labs.dev/gosx/perf"
 )
 
-//go:embed resolve.js
+//go:embed resolve.ts
 var resolveJS string
 
 func recordTiming(browser *perf.Driver, url, out, mode, vendor string, duration int, resolve bool) error {

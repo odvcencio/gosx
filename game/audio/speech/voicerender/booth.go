@@ -13,15 +13,16 @@ import (
 
 	"m31labs.dev/gosx/game/audio/speech"
 	"m31labs.dev/gosx/game/audio/speech/loudness"
+	"m31labs.dev/gosx/internal/toolscript"
 )
 
 //go:embed boothui/index.html
 var boothIndex []byte
 
-//go:embed boothui/booth.js
+//go:embed boothui/booth.ts
 var boothJS []byte
 
-//go:embed boothui/recorder-worklet.js
+//go:embed boothui/recorder-worklet.ts
 var boothWorklet []byte
 
 const maxTakeBytes = 32 << 20
@@ -103,8 +104,8 @@ func (b *Booth) Handler() http.Handler {
 		}
 	}
 	mux.HandleFunc("GET /{$}", static("text/html; charset=utf-8", boothIndex))
-	mux.HandleFunc("GET /booth.js", static("text/javascript; charset=utf-8", boothJS))
-	mux.HandleFunc("GET /recorder-worklet.js", static("text/javascript; charset=utf-8", boothWorklet))
+	mux.HandleFunc("GET /booth.js", static("text/javascript; charset=utf-8", []byte(toolscript.Compile(string(boothJS), "booth.ts"))))
+	mux.HandleFunc("GET /recorder-worklet.js", static("text/javascript; charset=utf-8", []byte(toolscript.Compile(string(boothWorklet), "recorder-worklet.ts"))))
 	mux.HandleFunc("GET /api/state", b.guard(b.state))
 	mux.HandleFunc("GET /api/ref", b.guard(b.ref))
 	mux.HandleFunc("POST /api/take", b.guard(b.take))

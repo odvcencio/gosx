@@ -6,10 +6,11 @@ import (
 	_ "embed"
 	"testing"
 
+	"m31labs.dev/gosx/internal/toolscript"
 	"m31labs.dev/gosx/scene"
 )
 
-//go:embed testdata/scene3d-taa-history.js
+//go:embed testdata/scene3d-taa-history.ts
 var taaHistoryTestScript string
 
 func TestWebGPUTAAReconstructsSubpixelDetail(t *testing.T) {
@@ -27,7 +28,7 @@ func TestWebGPUTAAReconstructsSubpixelDetail(t *testing.T) {
 	}
 	root := e2eRepoRoot(t)
 	url := renderUpgradeServer(t, root, renderUpgradePage(t, "taa-history", 320, 180, props))
-	browser := renderUpgradeBrowser(t, "webgpu", 320, 180, taaHistoryTestScript)
+	browser := renderUpgradeBrowser(t, "webgpu", 320, 180, toolscript.Compile(taaHistoryTestScript, "testdata/scene3d-taa-history.ts"))
 	browser.navigate(t, url+"/")
 	type confidencePixel struct{ Color, Alpha, Confidence int }
 	var result struct {

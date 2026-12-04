@@ -3,7 +3,7 @@
 // Package browserworker holds the real-browser tests for Thread: worker
 // engines. They build a Go WASM engine, serve a page made with the real
 // island.Renderer and the real runtime bundles from client/js, and drive it in
-// Chromium with Playwright (run.mjs). They run only with ENGINE_WORKER_BROWSER=1
+// Chromium with Playwright (run.mts). They run only with ENGINE_WORKER_BROWSER=1
 // (make test-engine-worker-browser); ENGINE_WORKER_CHROME selects the browser.
 package browserworker
 
@@ -213,11 +213,11 @@ func drive(t *testing.T, url, waitExpr string, timeout time.Duration, shots ...s
 	return driveScript(t, url, waitExpr, timeout, "", shots...)
 }
 
-// driveScript is drive with a Playwright script (scripts/*.mjs) that acts on
+// driveScript is drive with a Playwright script (scripts/*.mts) that acts on
 // the page, for example to send input.
 func driveScript(t *testing.T, url, waitExpr string, timeout time.Duration, script string, shots ...string) browserState {
 	t.Helper()
-	args := []string{"run.mjs", url, waitExpr, fmt.Sprint(timeout.Milliseconds()), "[]"}
+	args := []string{"run.mts", url, waitExpr, fmt.Sprint(timeout.Milliseconds()), "[]"}
 	if len(shots) > 0 {
 		args[4] = shots[0]
 	}
@@ -391,7 +391,7 @@ func TestHiddenTabTimers(t *testing.T) {
 	ts := serve(t, dir, func(*http.Request) string {
 		return page(t, pageOptions{engines: []engine.Config{workerRun, workerPause, mainEngine}})
 	})
-	cmd := exec.Command("node", "run-hidden.mjs", chrome, ts.URL+"/", "25", "9444")
+	cmd := exec.Command("node", "run-hidden.mts", chrome, ts.URL+"/", "25", "9444")
 	out, err := cmd.Output()
 	if len(out) == 0 {
 		t.Fatalf("hidden run produced no output: %v", err)
@@ -592,7 +592,7 @@ func inputEngine() engine.Config {
 func TestWorkerReceivesTimestampedPageInput(t *testing.T) {
 	dir := assets(t)
 	ts := serve(t, dir, func(*http.Request) string { return page(t, pageOptions{engines: []engine.Config{inputEngine()}}) })
-	state := driveScript(t, ts.URL+"/", `window.__done === true`, 45*time.Second, "scripts/input.mjs")
+	state := driveScript(t, ts.URL+"/", `window.__done === true`, 45*time.Second, "scripts/input.mts")
 	if e := state.find("input-error"); e != nil {
 		t.Fatalf("input error: %v", e)
 	}

@@ -1,10 +1,67 @@
+type CaptureCamera = Record<string, number>;
+interface CaptureHandle {
+  getFrameStats(): {completeFrames: number; width: number; height: number; failedResources: number; pendingResources: number};
+  getCamera(): CaptureCamera;
+  getAnimationClock(): {pending: boolean; paused: boolean; timeSeconds: number};
+  setAnimationClock(clock: {timeSeconds: number; paused: boolean}): void;
+  applyCommands(commands: {kind: number; data: object}[]): Promise<void>;
+  __gosxClipFrameStats?: {accepted: number};
+}
+interface CaptureMount extends HTMLElement {
+  __gosxScene3DHandle: CaptureHandle;
+  __gosxScene3DWebGPUStats?: Record<string, number>;
+}
+interface CaptureGallery extends HTMLElement {
+  sampleExhibits(time: number): {applied: boolean; pending: boolean};
+}
+type CaptureRegion = {x: number; y: number; w: number; h: number; stride: number; depth?: boolean};
+type CaptureFrame = {at: number; regions: CaptureRegion[]; still?: boolean};
+type CaptureReader = (texture: GPUTexture, consume: (rgba: Uint8Array<ArrayBuffer>, eye: Float32Array<ArrayBuffer> | null) => void) => Promise<void>;
+interface CaptureTarget {
+  config: {device: GPUDevice; format: string};
+  configure(config: CaptureTarget["config"]): void;
+  unconfigure(): void;
+  getCurrentTexture(): GPUTexture;
+}
+interface CaptureMovie {
+  ready(): Promise<void>;
+  encode(rgba: Uint8Array<ArrayBuffer>, index: number, fps: number): void;
+  finish(expected: number): Promise<Uint8Array<ArrayBuffer>>;
+}
+interface CaptureBatch {parts: BlobPart[]; frames: unknown[]; proof: unknown}
+interface CaptureState {
+  mount: CaptureMount; gallery: CaptureGallery; handle: CaptureHandle;
+  target: CaptureTarget; plan: unknown; camera: CaptureCamera; scale: number;
+  expectedRender: number[]; read?: CaptureReader; movie?: CaptureMovie;
+  retained?: (CaptureBatch | null)[]; gpuError?: string;
+}
+interface Window {
+  __gosx_scene3d_api: {
+    SCENE_GPU_DRIVEN_HIZ_DOWNSAMPLE_WGSL: string;
+    SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL: string;
+    SCENE_GPU_DRIVEN_HIZ_SEED_WGSL: string;
+    sceneGPUDrivenHiZLevels(width: number, height: number): {total: number; levels: {width: number; height: number; offset: number}[]};
+    sceneGPUDrivenPackHiZ(width: number, height: number, levels: {width: number; height: number; offset: number}[]): ArrayBufferView;
+    timeline: {sample(plan: unknown, time: number): {data: CaptureCamera}[]};
+  };
+  __gosx: {scene3d: {playTimeline(handle: CaptureHandle, plan: unknown): Promise<{finished: Promise<void>; duration: number}>}};
+  __museumReferenceSetup: (scale: number, upscale: boolean, vendor: string, movie: boolean, duration: number) => Promise<unknown>;
+  __museumReferenceSequence: (requests: CaptureFrame[][], fps: number) => Promise<void>;
+  __museumReferencePack: (index: number) => Promise<unknown>;
+  __museumReferenceBatch: (request: CaptureFrame[], fps: number) => Promise<unknown>;
+  __museumReferenceMovie: (expected: number) => Promise<number>;
+  __museumReferenceData: (start: number, end: number) => string;
+}
+// Uint8Array.toBase64 is newer than the runtime's ES2022 type library.
+interface Uint8Array<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> { toBase64(): string }
+
 (() => {
   const width = 1920, height = 1080, pixels = width * height;
-  const targets = new WeakMap(), views = new WeakMap();
+  const targets = new WeakMap<HTMLCanvasElement, CaptureTarget>(), views = new WeakMap<GPUTextureView, GPUTexture>();
   const canvasContext = HTMLCanvasElement.prototype.getContext;
   const createView = GPUTexture.prototype.createView;
   const beginRender = GPUCommandEncoder.prototype.beginRenderPass;
-  let mainDepth, mainFrames = 0, temporal, temporalFrames = 0;
+  let mainDepth: GPUTextureView, mainFrames = 0, temporal: {history: boolean; jitter: number[]}, temporalFrames = 0;
 
   GPUTexture.prototype.createView = function(...args) {
     const view = createView.apply(this, args);
@@ -13,21 +70,21 @@
   };
   GPUCommandEncoder.prototype.beginRenderPass = function(desc) {
     const depth = desc.depthStencilAttachment;
-    const texture = views.get(depth?.view);
-    if (capture && texture && depth.depthLoadOp === 'clear' && depth.depthStoreOp === 'store' && desc.colorAttachments[0]?.loadOp === 'clear' &&
+    const texture = views.get(depth?.view!);
+    if (capture && texture && depth!.depthLoadOp === 'clear' && depth!.depthStoreOp === 'store' && desc.colorAttachments[0]?.loadOp === 'clear' &&
         texture.width === capture.expectedRender[0] && texture.height === capture.expectedRender[1]) {
-      mainDepth = depth.view;
+      mainDepth = depth!.view;
       mainFrames++;
     }
     return beginRender.call(this, desc);
   };
-  HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
-    if (kind !== 'webgpu') return canvasContext.call(this, kind, ...args);
+  HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, kind: string, ...args: unknown[]) {
+    if (kind !== 'webgpu') return (canvasContext as (this: HTMLCanvasElement, kind: string, ...args: unknown[]) => RenderingContext | null).call(this, kind, ...args);
     if (!targets.has(this)) {
       const canvas = this;
-      let texture;
+      let texture: GPUTexture | null | undefined;
       targets.set(canvas, {
-        configure(config) { this.config = config; this.unconfigure(); },
+        configure(config: CaptureTarget["config"]) { this.config = config; this.unconfigure(); },
         unconfigure() { texture?.destroy(); texture = null; },
         getCurrentTexture() {
           if (texture?.width !== canvas.width || texture.height !== canvas.height) {
@@ -37,14 +94,14 @@
           }
           return texture;
         },
-      });
+      } as CaptureTarget);
     }
     return targets.get(this);
-  };
+  } as typeof canvasContext;
   const writeBuffer = GPUQueue.prototype.writeBuffer;
   GPUQueue.prototype.writeBuffer = function(buffer, offset, data, ...rest) {
     if (buffer.label === 'gosx-taa-params') {
-      temporal = {history: !!data[50], jitter: [data[52], data[53]]};
+      temporal = {history: !!(data as Float32Array)[50], jitter: [(data as Float32Array)[52], (data as Float32Array)[53]]};
       temporalFrames++;
     }
     return writeBuffer.call(this, buffer, offset, data, ...rest);
@@ -52,7 +109,7 @@
 
   // Read the presentation color without browser compositing. Reference color
   // is averaged in display-linear light. Foreground depth uses the nearest tap.
-  async function makeReader(device, scale, camera) {
+  async function makeReader(device: GPUDevice, scale: number, camera: CaptureCamera): Promise<CaptureReader> {
     const reference = scale > 1;
     const code = `
       @group(0) @binding(0) var color: texture_2d<f32>;
@@ -92,9 +149,9 @@
     const storage = () => device.createBuffer({size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC});
     const colorOutput = storage(), depthOutput = reference ? storage() : null;
     const readable = device.createBuffer({size: size * (reference ? 2 : 1), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
-    return async (texture, consume) => {
-      const entries = [{binding: 0, resource: texture.createView()}, {binding: 1, resource: {buffer: colorOutput}}];
-      if (reference) entries.push({binding: 2, resource: mainDepth}, {binding: 3, resource: {buffer: depthOutput}});
+    return async (texture: GPUTexture, consume: Parameters<CaptureReader>[1]) => {
+      const entries: GPUBindGroupEntry[] = [{binding: 0, resource: texture.createView()}, {binding: 1, resource: {buffer: colorOutput}}];
+      if (reference) entries.push({binding: 2, resource: mainDepth}, {binding: 3, resource: {buffer: depthOutput!}});
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
       pass.setPipeline(pipeline);
@@ -102,7 +159,7 @@
       pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
       pass.end();
       encoder.copyBufferToBuffer(colorOutput, 0, readable, 0, size);
-      if (reference) encoder.copyBufferToBuffer(depthOutput, 0, readable, size, size);
+      if (reference) encoder.copyBufferToBuffer(depthOutput!, 0, readable, size, size);
       device.queue.submit([encoder.finish()]);
       await readable.mapAsync(GPUMapMode.READ);
       try {
@@ -113,23 +170,23 @@
   }
 
   const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
-  const readStats = mount => mount.__gosxScene3DWebGPUStats || {};
-  let capture, binary;
+  const readStats = (mount: CaptureMount) => mount.__gosxScene3DWebGPUStats || {};
+  let capture: CaptureState, binary: Uint8Array<ArrayBuffer>;
 
   function proof() {
     const {mount, handle} = capture;
     const stats = readStats(mount);
-    return {truth: JSON.parse(mount.dataset.gosxScene3dRenderBackendTruth), frames: handle.getFrameStats(),
+    return {truth: JSON.parse(mount.dataset.gosxScene3dRenderBackendTruth!), frames: handle.getFrameStats(),
       lights: Number(mount.dataset.gosxScene3dLightCount), clustering: mount.dataset.gosxScene3dLightClustering,
       probes: Number(mount.dataset.gosxScene3dProbesActive), msaa: Number(mount.dataset.gosxScene3dWebgpuSampleCount),
       taa: stats.taaActive || 0, taaRender: [stats.taaRenderWidth, stats.taaRenderHeight],
       taaOutput: [stats.taaOutputWidth, stats.taaOutputHeight], jitterPhases: stats.taaJitterPhases || 0,
       autoExposure: stats.autoExposure,
       skinnedMeshes: stats.skinnedMeshObjects || 0, clipFrames: handle.__gosxClipFrameStats?.accepted || 0,
-      resources: performance.getEntriesByType('resource').filter(r => r.responseStatus === 200).map(r => new URL(r.name).pathname)};
+      resources: performance.getEntriesByType('resource').filter(r => (r as PerformanceResourceTiming).responseStatus === 200).map(r => new URL(r.name).pathname)};
   }
 
-  async function draw(time) {
+  async function draw(time: number) {
     const {handle, plan, camera, gallery, scale} = capture;
     const pose = window.__gosx_scene3d_api.timeline.sample(plan, time)[0].data;
     const complete = handle.getFrameStats().completeFrames, prevMain = mainFrames, prevTemporal = temporalFrames;
@@ -148,16 +205,16 @@
   }
 
   window.__museumReferenceSetup = async (scale, upscale, vendor, movie, duration) => {
-    const mount = document.querySelector('[data-gosx-scene3d-mounted]');
+    const mount = document.querySelector<CaptureMount>('[data-gosx-scene3d-mounted]')!;
     const handle = mount.__gosxScene3DHandle;
-    const gallery = document.querySelector('#bench3d-gallery');
-    const plan = JSON.parse(gallery.dataset.timeline);
-    const target = targets.get(mount.querySelector('canvas'));
+    const gallery = document.querySelector<CaptureGallery>('#bench3d-gallery')!;
+    const plan = JSON.parse(gallery.dataset.timeline!);
+    const target = targets.get(mount.querySelector('canvas')!);
     if (!target || !gallery.sampleExhibits || typeof GPUTexture === 'undefined') throw Error('museum stress mode did not mount on WebGPU');
     target.config.device.addEventListener('uncapturederror', e => { capture.gpuError = e.error.message; });
     const camera = {fov: 54, near: .08, far: 164, rotationZ: 0, transitionMS: 0};
     const expectedRender = upscale ? [1280, 720] : [width * scale, height * scale];
-    capture = {mount, gallery, handle, target, plan, camera, scale, expectedRender};
+    capture = {mount, gallery, handle, target, plan, camera, scale, expectedRender} as CaptureState;
     // The gallery honors reduced motion. Load its timeline sampler without
     // leaving an autonomous playback active during the stepped take.
     const timeline = await window.__gosx.scene3d.playTimeline(handle, plan);
@@ -179,7 +236,7 @@
       let aligned = false;
       for (let i = 0; i < p.jitterPhases * 2; i++) {
         const step = await draw(0);
-        if (step.history && step.jitter[0] === 0 && step.jitter[1] > 0) { aligned = true; break; }
+        if (step.history && step.jitter![0] === 0 && step.jitter![1] > 0) { aligned = true; break; }
       }
       if (!aligned) throw Error('could not align TAA jitter');
       for (let i = 0; i < 72; i++) await draw(0);
@@ -187,7 +244,7 @@
     return p;
   };
 
-  function measure(rgba, eye, region) {
+  function measure(rgba: Uint8Array<ArrayBuffer>, eye: Float32Array<ArrayBuffer> | null, region: CaptureRegion): BlobPart[] {
     const {x, y, w, h, stride} = region;
     const luma = new Uint8Array(w * h);
     const depth = eye && region.depth ? new Float32Array(luma.length) : null;
@@ -196,13 +253,13 @@
       for (let col = 0; col < w; col++, i++) {
         const p = (y + row * stride) * width + x + col * stride;
         luma[i] = (54 * rgba[p * 4] + 183 * rgba[p * 4 + 1] + 19 * rgba[p * 4 + 2] + 128) >> 8;
-        if (depth) depth[i] = eye[p];
+        if (depth) depth[i] = eye![p];
       }
     }
     return depth ? [luma, new Uint8Array(depth.buffer)] : [luma];
   }
 
-  function checkColor(rgba, eye, at) {
+  function checkColor(rgba: Uint8Array, eye: Float32Array | null, at: number) {
     let darkest = 255, brightest = 0;
     for (let p = 0; p < pixels; p += 113) {
       const color = (rgba[p * 4] + rgba[p * 4 + 1] + rgba[p * 4 + 2]) / 3;
@@ -214,11 +271,11 @@
   }
 
   async function makeMovie() {
-    const config = {codec: 'avc1.42002A', width, height, bitrate: 18000000, framerate: 60,
+    const config: VideoEncoderConfig = {codec: 'avc1.42002A', width, height, bitrate: 18000000, framerate: 60,
       latencyMode: 'quality', avc: {format: 'annexb'}};
     if (!(await VideoEncoder.isConfigSupported(config)).supported) throw Error('1080p H.264 WebCodecs encoding is unavailable');
-    const chunks = [], timestamps = new Set();
-    let failure;
+    const chunks: Uint8Array<ArrayBuffer>[] = [], timestamps = new Set<number>();
+    let failure: DOMException | undefined;
     const encoder = new VideoEncoder({output(chunk) {
       const bytes = new Uint8Array(chunk.byteLength);
       chunk.copyTo(bytes);
@@ -231,13 +288,13 @@
         while (!failure && encoder.encodeQueueSize > 4) await nextFrame();
         if (failure) throw failure;
       },
-      encode(rgba, index, fps) {
+      encode(rgba: Uint8Array<ArrayBuffer>, index: number, fps: number) {
         const frame = new VideoFrame(rgba, {format: 'RGBA', codedWidth: width, codedHeight: height,
           timestamp: Math.round(index * 1e6 / fps), duration: Math.round(1e6 / fps),
           colorSpace: {primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'rgb', fullRange: true}});
         try { encoder.encode(frame, {keyFrame: index % fps === 0}); } finally { frame.close(); }
       },
-      async finish(expected) {
+      async finish(expected: number) {
         await encoder.flush();
         encoder.close();
         if (failure) throw failure;
@@ -247,13 +304,13 @@
     };
   }
 
-  async function recordBatch(request, fps, continuous) {
+  async function recordBatch(request: CaptureFrame[], fps: number, continuous: boolean): Promise<CaptureBatch> {
     const {scale, target, read, movie} = capture;
-    const parts = [], frames = [];
+    const parts: BlobPart[] = [], frames: unknown[] = [];
     for (const {at, regions, still} of request) {
       const record = movie && at >= 12 * fps;
       if (scale > 1 && !still && !regions.length && !record) continue;
-      if (record) await movie.ready();
+      if (record) await movie!.ready();
       const step = await draw(at / fps);
       if (continuous && step.history !== ![12, 14, 16].some(cut => at === cut * fps)) {
         throw Error('unexpected TAA history state at frame ' + at + ': ' + step.history);
@@ -262,17 +319,17 @@
       if (!still && !regions.length && !record) continue;
       const texture = target.getCurrentTexture();
       if (texture.width !== width * scale || texture.height !== height * scale || capture.gpuError) throw Error(capture.gpuError || 'presentation size changed');
-      await read(texture, (rgba, eye) => {
+      await read!(texture, (rgba, eye) => {
         checkColor(rgba, eye, at);
         for (const region of regions) parts.push(...measure(rgba, eye, region));
         if (still) parts.push(rgba.slice());
-        if (record) movie.encode(rgba, at - 12 * fps, fps);
+        if (record) movie!.encode(rgba, at - 12 * fps, fps);
       });
     }
     return {parts, frames, proof: proof()};
   }
 
-  async function pack({parts, frames, proof}) {
+  async function pack({parts, frames, proof}: CaptureBatch) {
     binary = new Uint8Array(await new Response(new Blob(parts).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
     return {frames, bytes: binary.length, proof};
   }
@@ -281,16 +338,16 @@
   // pause between steps otherwise invalidates the renderer's TAA history.
   window.__museumReferenceSequence = async (requests, fps) => {
     capture.retained = [];
-    for (const request of requests) capture.retained.push(await recordBatch(request, fps, true));
+    for (const request of requests) capture.retained!.push(await recordBatch(request, fps, true));
   };
   window.__museumReferencePack = i => {
-    const batch = capture.retained[i];
-    capture.retained[i] = null;
-    return pack(batch);
+    const batch = capture.retained![i];
+    capture.retained![i] = null;
+    return pack(batch!);
   };
   window.__museumReferenceBatch = async (request, fps) => pack(await recordBatch(request, fps, false));
   window.__museumReferenceMovie = async expected => {
-    binary = await capture.movie.finish(expected);
+    binary = await capture.movie!.finish(expected);
     return binary.length;
   };
   window.__museumReferenceData = (start, end) => binary.subarray(start, end).toBase64();
