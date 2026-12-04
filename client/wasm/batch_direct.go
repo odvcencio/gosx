@@ -24,7 +24,7 @@ import (
 // nesting. TinyGo's -stack-size sizes goroutine stacks only, and the linker's own
 // default for the system stack is 64 KiB, which a batch that re-renders an island
 // about 30 levels deep overflows. cmd/gosx tinyGoBuildArgs therefore links the system
-// stack at the size of a goroutine stack, and client/js/signal-batch-depth.mjs
+// stack at the size of a goroutine stack, and client/js/signal-batch-depth.mts
 // sends a deep batch to every published runtime. Do not build a runtime that has
 // these exports without that flag.
 type directBatch struct {

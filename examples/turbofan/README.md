@@ -155,7 +155,7 @@ With Playwright installed, run the browser checks against the running build:
 ```sh
 SCENE3D_TOOLS_DIR=/path/containing/node_modules \
 SCENE3D_BROWSER=/path/to/chromium \
-node examples/turbofan/verify.mjs http://127.0.0.1:8080
+node examples/turbofan/verify.mts http://127.0.0.1:8080
 ```
 
 The harness checks native/WASM numerical agreement, keyboard/slider/touch

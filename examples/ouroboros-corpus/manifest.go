@@ -54,7 +54,7 @@ var corpusManifest = RouteManifest{
 			ExpectedTinyGoCurrent: "full",
 			ExpectedTinyGoFuture:  "engine",
 			ServerBuildMode:       "dev,production",
-			RequiredInteractions:  []string{"load water route", "profile with scripts/water-profile-evidence.mjs"},
+			RequiredInteractions:  []string{"load water route", "profile with scripts/water-profile-evidence.mts"},
 			RequiredScreenshots:   sceneScreenshots(),
 			RoutePlanAssertions:   []string{"external reference only"},
 			DisallowedAssets:      []string{"fixture-local-copy"},

@@ -73,7 +73,7 @@ func TestCameraTransitionInterruptionEndpointsAndOrthographic(t *testing.T) {
 
 // The browser eases a camera that carries TransitionMS with the same curve and
 // fields as CameraTransition.Sample. These numbers are pinned on both sides:
-// client/js/runtime-02-scene-camera-transition.test.js (GO_SAMPLES) checks the
+// client/js/runtime-02-scene-camera-transition.test.ts (GO_SAMPLES) checks the
 // mounted runtime against them, so a Go loop that steps SetCamera and the page
 // produce one move.
 func TestCameraTransitionSampleGolden(t *testing.T) {

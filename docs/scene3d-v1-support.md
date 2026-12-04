@@ -92,7 +92,7 @@ change. Detail instances use the existing per-mesh GPU culling fallback.
 
 Adaptive survival disables detail by default; `qualityProfiles.*.detail` can
 override it. `QualityRung.Detail` overrides off at rung zero/on above it.
-`node scripts/validate-scene-detail-shaders.mjs` validates GLSL/WGSL without a
+`node scripts/validate-scene-detail-shaders.mts` validates GLSL/WGSL without a
 browser. These tests cover contracts and shader validity, not visual acceptance.
 
 Scene3D v1 targets common browser product viewers, configurators, simulation
@@ -172,7 +172,7 @@ once walking loads. Camera output signals and telemetry use the existing control
 path. The controls frame loop stops when idle, except while a gamepad is connected.
 `bootstrap-feature-scene3d-walk.js` is advertised only when a scene carries walk
 props and fetched only for first-person walking. Evidence lives in
-`scene/walk_test.go`, `island/island_test.go`, and `client/js/scene3d-walk.test.js`.
+`scene/walk_test.go`, `island/island_test.go`, and `client/js/scene3d-walk.test.ts`.
 
 ## Orbit target and camera commands after mount
 
@@ -198,8 +198,8 @@ without a jump:
 
 `Scene3D.Dispatch` with a camera command moves the camera the same way
 `Scene3D.SetCamera` does, including after the user has orbited. Evidence lives in
-`client/js/runtime-02-scene-orbit-target.test.js`,
-`client/js/runtime-02-scene-camera-commands.test.js` and `scene/orbit_test.go`.
+`client/js/runtime-02-scene-orbit-target.test.ts`,
+`client/js/runtime-02-scene-camera-commands.test.ts` and `scene/orbit_test.go`.
 
 ## Executable corpus status
 
@@ -215,12 +215,12 @@ without a jump:
 | `gltf-cubic-trs-morph` | enforced | Analytic fixture covers TRS, morph weights, clamps, seeks, native WebGL2 canvas pixels, and production WebGPU renderer pixels from the exact proof-private target. Actual WebGPU canvas presentation remains part of the release-pinned hardware completion obligation. |
 | `nested-group-scale-pick` | enforced | Nesting is proven in Go: scene lowering and `scene.RaycastGraph` handle nested non-uniform scale (`scene/group_scale_affine_test.go`), and VM lowering does too (`client/vm/scene_group_scale_test.go`). Rendering and pick are proven per backend. WebGPU and WebGL2 (hosted Chrome, `scene3d-v1-browser-renderer-proof`): the renderer draws one triangle under a scaled, reflected parent matrix, and a pointer pick at a pixel only the scaled triangle covers reports the world point and depth derived from that matrix; the check fails if the pick ignores the scale. Native preview (Go test `TestHeadlessNestedGroupScaleNormalsWindingAndPick`): the lit path shades with the inverse-transpose normal, discards fragments whose winding disagrees with the matrix's orientation, and its pick agrees with `scene.RaycastGraph`, under nested non-uniform scale, a reflection and nested uniform scale. Not proven: the browser fixture hand-writes one pre-composed parent matrix instead of nesting groups, the browser proof checks pick and transforms but not normals, and the native shadow depth pass does not yet discard by orientation. |
 | `desktop-controls-picking` | enforced | Orbit/first-person controls and picking stay inside the v1 boundary. |
-| `desktop-gizmo-commit` | blocked | Add one end-to-end fly/pointer-lock/object-drag/gizmo commit proof. The Node tests in `client/js/w1-gpu-wireup.test.mjs` and the Go test `TestV1DesktopGizmoCommitEndToEndProof` exercise these paths against fake devices; they do not count as the end-to-end proof. |
+| `desktop-gizmo-commit` | blocked | Add one end-to-end fly/pointer-lock/object-drag/gizmo commit proof. The Node tests in `client/js/w1-gpu-wireup.test.mts` and the Go test `TestV1DesktopGizmoCommitEndToEndProof` exercise these paths against fake devices; they do not count as the end-to-end proof. |
 | `ordered-post-custom-uniforms` | enforced | Two Node tests (WebGPU and WebGL2, run against fake GPU devices, not real-GPU evidence) run a custom pass, tone mapping, and a second custom pass in declaration order, then send a live uniform patch through the post-uniforms scene command. The next frame uploads the new value and creates no shader module, pipeline, or program. They cover custom passes around tone mapping. |
 | `native-preview-degradation` | enforced | One Go test in `render/bundle` shows that on the headless device a custom post pass draws the same pixels as no pass and that the pass is reported by name; one Go test in `scene/preview` checks that the preview entry points return that diagnostic (it does not compare pixels). The native renderer still does not execute custom post shaders; it now says so. A pass whose pipeline fails to build on the headless device is not reported separately. |
 | `hub-command-diff` | enforced | Diffable fields produce a lossless command stream. |
 | `hub-remount-atomic-reject` | enforced | Remount fields reject before mutation or watcher notification. |
-| `scene-p95-budget-route` | blocked | Add a dedicated corpus route and measured p95/p99 evidence. The Node tests in `client/js/w1-gpu-wireup.test.mjs` and the Go test `TestV1SceneP95BudgetRouteProof` check the budget arithmetic on synthetic frame times; they are not measured frame evidence. |
+| `scene-p95-budget-route` | blocked | Add a dedicated corpus route and measured p95/p99 evidence. The Node tests in `client/js/w1-gpu-wireup.test.mts` and the Go test `TestV1SceneP95BudgetRouteProof` check the budget arithmetic on synthetic frame times; they are not measured frame evidence. |
 | `generic-adapter-command-envelope` | enforced | ABI 4 returns a strict versioned initial-command envelope; real WebGL2/WebGPU WASM mounts prove stale suppression, targeted hub application, and atomic remount rejection. |
 
 ## Explicit non-goals

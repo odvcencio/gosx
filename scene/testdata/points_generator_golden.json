@@ -1,5 +1,5 @@
 {
-  "_comment": "Bit-exact expansion of scene.PointsGenerator descriptors. Digests are SHA-256 over little-endian IEEE-754 bytes. The JavaScript runtime must reproduce these exactly; see client/js/11b-scene-points-generate.test.mjs.",
+  "_comment": "Bit-exact expansion of scene.PointsGenerator descriptors. Digests are SHA-256 over little-endian IEEE-754 bytes. The JavaScript runtime must reproduce these exactly; see client/js/11b-scene-points-generate.test.mts.",
   "cases": [
     {
       "name": "m31labs-galaxy-stars",

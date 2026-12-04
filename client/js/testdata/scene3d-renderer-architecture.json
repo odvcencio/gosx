@@ -91,17 +91,17 @@
   ],
   "intentionalDirectRendererReferences": [
     {
-      "file": "client/js/scene3d-fitted-model-updates.test.mjs",
+      "file": "client/js/scene3d-fitted-model-updates.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-model-patch.test.mjs",
+      "file": "client/js/scene3d-model-patch.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-model-patch.test.mjs",
+      "file": "client/js/scene3d-model-patch.test.mts",
       "source": "model-looks.ts",
       "count": 2
     },
@@ -121,22 +121,22 @@
       "count": 1
     },
     {
-      "file": "client/js/scene3d-instanced-playback-residency.test.mjs",
+      "file": "client/js/scene3d-instanced-playback-residency.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-clip-frame.test.mjs",
+      "file": "client/js/scene3d-clip-frame.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/16a-scene-webgpu-pick.test.mjs",
+      "file": "client/js/16a-scene-webgpu-pick.test.mts",
       "source": "webgpu.ts",
       "count": 1
     },
     {
-      "file": "client/js/19a-scene-animation.test.mjs",
+      "file": "client/js/19a-scene-animation.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
@@ -176,152 +176,152 @@
       "count": 2
     },
     {
-      "file": "client/js/runtime-06-scene-webgpu-water.test.js",
+      "file": "client/js/runtime-06-scene-webgpu-water.test.ts",
       "source": "16a1-scene-webgpu-selena-uniforms.ts",
       "count": 1
     },
     {
-      "file": "client/js/runtime-18-scene-webgpu-board-water.test.js",
+      "file": "client/js/runtime-18-scene-webgpu-board-water.test.ts",
       "source": "webgpu.ts",
       "count": 1
     },
     {
-      "file": "client/js/runtime-24-scene-hdr-ibl.test.js",
+      "file": "client/js/runtime-24-scene-hdr-ibl.test.ts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/runtime-31-scene-indexed-buffergeometry.test.js",
+      "file": "client/js/runtime-31-scene-indexed-buffergeometry.test.ts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/runtime-test-harness.js",
+      "file": "client/js/runtime-test-harness.ts",
       "source": "hydrate-input.ts",
       "count": 1
     },
     {
-      "file": "client/js/runtime-test-harness.js",
+      "file": "client/js/runtime-test-harness.ts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-alpha-mask.test.js",
+      "file": "client/js/scene3d-alpha-mask.test.ts",
       "source": "mount-webgl.ts",
       "count": 5
     },
     {
-      "file": "client/js/scene3d-crowd-animation.test.mjs",
+      "file": "client/js/scene3d-crowd-animation.test.mts",
       "source": "mount-webgl.ts",
       "count": 3
     },
     {
-      "file": "client/js/scene3d-crowd-animation.test.mjs",
+      "file": "client/js/scene3d-crowd-animation.test.mts",
       "source": "webgl.ts",
       "count": 4
     },
     {
-      "file": "client/js/scene3d-crowd-motion-batch.test.mjs",
+      "file": "client/js/scene3d-crowd-motion-batch.test.mts",
       "source": "webgl.ts",
       "count": 4
     },
     {
-      "file": "client/js/scene3d-crowd-motion-glsl-constants.test.mjs",
+      "file": "client/js/scene3d-crowd-motion-glsl-constants.test.mts",
       "source": "webgl.ts",
       "count": 7
     },
     {
-      "file": "client/js/scene3d-crowd-motion.bench.mjs",
+      "file": "client/js/scene3d-crowd-motion.bench.mts",
       "source": "webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-crowd-partial.bench.mjs",
+      "file": "client/js/scene3d-crowd-partial.bench.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-vessel-powered.bench.mjs",
+      "file": "client/js/scene3d-vessel-powered.bench.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-group-scale-affine.test.mjs",
+      "file": "client/js/scene3d-group-scale-affine.test.mts",
       "source": "model-looks.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-group-scale-affine.test.mjs",
+      "file": "client/js/scene3d-group-scale-affine.test.mts",
       "source": "mount-webgl.ts",
       "count": 2
     },
     {
-      "file": "client/js/scene3d-material-ior.test.js",
+      "file": "client/js/scene3d-material-ior.test.ts",
       "source": "mount-webgl.ts",
       "count": 2
     },
     {
-      "file": "client/js/scene3d-material-specular.test.js",
+      "file": "client/js/scene3d-material-specular.test.ts",
       "source": "mount-webgl.ts",
       "count": 2
     },
     {
-      "file": "client/js/scene3d-model-texture-profile.test.mjs",
+      "file": "client/js/scene3d-model-texture-profile.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-motion-frame.test.mjs",
+      "file": "client/js/scene3d-motion-frame.test.mts",
       "source": "mount-webgl.ts",
       "count": 2
     },
     {
-      "file": "client/js/scene3d-pose-frame.test.mjs",
+      "file": "client/js/scene3d-pose-frame.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-render-truth.test.mjs",
+      "file": "client/js/scene3d-render-truth.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-smaa.test.mjs",
+      "file": "client/js/scene3d-smaa.test.mts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-smaa.test.mjs",
+      "file": "client/js/scene3d-smaa.test.mts",
       "source": "webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-smaa.test.mjs",
+      "file": "client/js/scene3d-smaa.test.mts",
       "source": "webgpu.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-spot-shadow.test.js",
+      "file": "client/js/scene3d-spot-shadow.test.ts",
       "source": "webgl.ts",
       "count": 2
     },
     {
-      "file": "client/js/scene3d-spot-shadow.test.js",
+      "file": "client/js/scene3d-spot-shadow.test.ts",
       "source": "webgpu.ts",
       "count": 3
     },
     {
-      "file": "client/js/scene3d-texture-hash.test.js",
+      "file": "client/js/scene3d-texture-hash.test.ts",
       "source": "model-looks.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-texture-hash.test.js",
+      "file": "client/js/scene3d-texture-hash.test.ts",
       "source": "mount-webgl.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-water-world-composite.test.js",
+      "file": "client/js/scene3d-water-world-composite.test.ts",
       "source": "mount-webgl.ts",
       "count": 2
     },
@@ -491,7 +491,7 @@
       "count": 2
     },
     {
-      "file": "client/js/scene3d-detail.test.js",
+      "file": "client/js/scene3d-detail.test.ts",
       "source": "mount-webgl.ts",
       "count": 1
     },
@@ -681,7 +681,7 @@
       "count": 2
     },
     {
-      "file": "client/js/scene3d-render-truth.test.mjs",
+      "file": "client/js/scene3d-render-truth.test.mts",
       "source": "pipeline-recovery.ts",
       "count": 1
     },
@@ -756,12 +756,12 @@
       "count": 1
     },
     {
-      "file": "client/js/scene3d-frame-submission.test.mjs",
+      "file": "client/js/scene3d-frame-submission.test.mts",
       "source": "webgpu.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-frame-quickwins.test.js",
+      "file": "client/js/scene3d-frame-quickwins.test.ts",
       "source": "mount-webgl.ts",
       "count": 2
     },
@@ -771,17 +771,17 @@
       "count": 2
     },
     {
-      "file": "client/js/scene3d-instanced-playback-residency.test.mjs",
+      "file": "client/js/scene3d-instanced-playback-residency.test.mts",
       "source": "model-pose-data.ts",
       "count": 2
     },
     {
-      "file": "client/js/scene3d-pose-frame.test.mjs",
+      "file": "client/js/scene3d-pose-frame.test.mts",
       "source": "model-pose-data.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-crowd-animation.test.mjs",
+      "file": "client/js/scene3d-crowd-animation.test.mts",
       "source": "model-pose-data.ts",
       "count": 1
     },
@@ -791,12 +791,12 @@
       "count": 2
     },
     {
-      "file": "client/js/scene3d-fitted-model-updates.test.mjs",
+      "file": "client/js/scene3d-fitted-model-updates.test.mts",
       "source": "model-pose-data.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-group-scale-affine.test.mjs",
+      "file": "client/js/scene3d-group-scale-affine.test.mts",
       "source": "model-pose-data.ts",
       "count": 2
     },
@@ -861,7 +861,7 @@
       "count": 2
     },
     {
-      "file": "client/js/scene3d-webgpu-taa.test.js",
+      "file": "client/js/scene3d-webgpu-taa.test.ts",
       "source": "webgpu-passes.ts",
       "count": 1
     },
@@ -1016,7 +1016,7 @@
       "count": 1
     },
     {
-      "file": "client/js/w3-lazy-feature-live-dispatch.test.mjs",
+      "file": "client/js/w3-lazy-feature-live-dispatch.test.mts",
       "source": "webgpu-lazy-feature-dispatch.ts",
       "count": 2
     },
@@ -1041,12 +1041,12 @@
       "count": 1
     },
     {
-      "file": "client/js/scene3d-webgpu-csm.test.js",
+      "file": "client/js/scene3d-webgpu-csm.test.ts",
       "source": "webgpu-shadows.ts",
       "count": 1
     },
     {
-      "file": "client/js/scene3d-webgpu-csm.test.js",
+      "file": "client/js/scene3d-webgpu-csm.test.ts",
       "source": "webgpu.ts",
       "count": 1
     },
@@ -1126,42 +1126,42 @@
       "count": 1
     },
     {
-      "file": "client/js/swarm-wave-b-pbr.test.mjs",
+      "file": "client/js/swarm-wave-b-pbr.test.mts",
       "source": "webgpu-brdf.ts",
       "count": 1
     },
     {
-      "file": "client/js/swarm-wave-b-postfx-shadows.test.mjs",
+      "file": "client/js/swarm-wave-b-postfx-shadows.test.mts",
       "source": "webgl-depth-post.ts",
       "count": 1
     },
     {
-      "file": "client/js/swarm-wave-b-postfx-shadows.test.mjs",
+      "file": "client/js/swarm-wave-b-postfx-shadows.test.mts",
       "source": "webgl-detail.ts",
       "count": 1
     },
     {
-      "file": "client/js/swarm-wave-b-postfx-shadows.test.mjs",
+      "file": "client/js/swarm-wave-b-postfx-shadows.test.mts",
       "source": "webgl-postfx.ts",
       "count": 2
     },
     {
-      "file": "client/js/swarm-wave-b-postfx-shadows.test.mjs",
+      "file": "client/js/swarm-wave-b-postfx-shadows.test.mts",
       "source": "webgpu-passes.ts",
       "count": 2
     },
     {
-      "file": "client/js/swarm-wave-b-postfx-shadows.test.mjs",
+      "file": "client/js/swarm-wave-b-postfx-shadows.test.mts",
       "source": "webgpu-postfx.ts",
       "count": 3
     },
     {
-      "file": "client/js/swarm-wave-b-postfx-shadows.test.mjs",
+      "file": "client/js/swarm-wave-b-postfx-shadows.test.mts",
       "source": "webgpu-shadow-atlas.ts",
       "count": 1
     },
     {
-      "file": "client/js/swarm-wave-b-postfx-shadows.test.mjs",
+      "file": "client/js/swarm-wave-b-postfx-shadows.test.mts",
       "source": "webgpu-shadows.ts",
       "count": 1
     },
@@ -1181,7 +1181,7 @@
       "count": 1
     },
     {
-      "file": "client/js/swarm-wave-c-webgl2-turbo.test.mjs",
+      "file": "client/js/swarm-wave-c-webgl2-turbo.test.mts",
       "source": "webgl-vao-ubo.ts",
       "count": 6
     },

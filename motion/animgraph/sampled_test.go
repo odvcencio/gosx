@@ -288,7 +288,7 @@ func TestHeldPoseWithoutRootEncodesInFull(t *testing.T) {
 
 // rootGoldenFrame encodes a fixed frame with one placed, sampled model and
 // one placement-only model. The TypeScript decoder test reads the same bytes
-// (client/js/scene3d-animation-graph.test.mjs).
+// (client/js/scene3d-animation-graph.test.mts).
 func rootGoldenFrame(t *testing.T) []byte {
 	t.Helper()
 	p := mustProgram(t, locomotion())

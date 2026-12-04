@@ -125,7 +125,7 @@ The samples ship inside the scene payload as base64. A 257 x 257 map adds about 
 
 The browser draws the terrain as a quadtree of patches (CDLOD). Every frame it chooses, per patch, the coarsest level whose geometric error projects to at most `PixelError` pixels (default 1) at the current viewport height and field of view. The server measures each level's largest vertical error against the full heightmap when it lowers the terrain, so the choice follows the actual ground, not a guess.
 
-Near a level boundary, odd vertices slide onto the next coarser grid. Adjacent patches therefore always share their edge vertices, and the ground stays closed while the camera moves. The unit test `client/js/scene3d-terrain.test.mjs` checks this for several cameras: every patch edge vertex next to a coarser patch lands exactly on a vertex of that patch. Lighting uses a per-sample normal map, so a slope shades the same at every level.
+Near a level boundary, odd vertices slide onto the next coarser grid. Adjacent patches therefore always share their edge vertices, and the ground stays closed while the camera moves. The unit test `client/js/scene3d-terrain.test.mts` checks this for several cameras: every patch edge vertex next to a coarser patch lands exactly on a vertex of that patch. Lighting uses a per-sample normal map, so a slope shades the same at every level.
 
 ### Layers
 

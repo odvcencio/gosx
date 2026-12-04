@@ -12,7 +12,7 @@ import (
 var updateGolden = flag.Bool("update", false, "rewrite testdata golden files")
 
 // goldenFrame encodes a fixed scripted frame. The TypeScript decoder test
-// (client/js/scene3d-animation-graph.test.mjs) decodes the same bytes, so
+// (client/js/scene3d-animation-graph.test.mts) decodes the same bytes, so
 // the Go encoder and the browser decoder cannot drift apart.
 func goldenFrame(t *testing.T) []byte {
 	t.Helper()

@@ -69,32 +69,35 @@ func TestValidateNodeTestGroup(t *testing.T) {
 		group   string
 		wantErr bool
 	}{
-		{"runtime file in runtime", "client/js/runtime-20-scene-shaders-custom-post.test.js", "runtime", false},
-		{"runtime file in other", "client/js/runtime-20-scene-shaders-custom-post.test.js", "other", true},
-		{"scene3d a-o mjs in scene3d", "client/js/scene3d-cubic-spline.test.mjs", "scene3d", false},
+		{"runtime file in runtime", "client/js/runtime-20-scene-shaders-custom-post.test.ts", "runtime", false},
+		{"runtime file in other", "client/js/runtime-20-scene-shaders-custom-post.test.ts", "other", true},
+		{"scene3d a-o mjs in scene3d", "client/js/scene3d-cubic-spline.test.mts", "scene3d", false},
 		{"scene3d a-o js in scene3d", "client/js/scene3d-animation.test.js", "scene3d", false},
-		{"scene3d c mjs in other (the old hole)", "client/js/scene3d-cubic-spline.test.mjs", "other", true},
-		{"scene3d c mjs in scene3d-b", "client/js/scene3d-cubic-spline.test.mjs", "scene3d-b", true},
-		{"scene3d c mjs in runtime", "client/js/scene3d-cubic-spline.test.mjs", "runtime", true},
+		{"scene3d c mjs in other (the old hole)", "client/js/scene3d-cubic-spline.test.mts", "other", true},
+		{"scene3d c mjs in scene3d-b", "client/js/scene3d-cubic-spline.test.mts", "scene3d-b", true},
+		{"scene3d c mjs in runtime", "client/js/scene3d-cubic-spline.test.mts", "runtime", true},
 		{"scene3d p+ js in scene3d-b", "client/js/scene3d-post.test.js", "scene3d-b", false},
 		{"scene3d p+ mjs in scene3d", "client/js/scene3d-shadow.test.mjs", "scene3d", true},
-		{"other file in other", "client/js/17-scene-input-pick.test.mjs", "other", false},
-		{"other file in scene3d", "client/js/17-scene-input-pick.test.mjs", "scene3d", true},
-		{"other file in scene3d-b", "client/js/17-scene-input-pick.test.mjs", "scene3d-b", true},
+		{"other file in other", "client/js/17-scene-input-pick.test.mts", "other", false},
+		{"other file in scene3d", "client/js/17-scene-input-pick.test.mts", "scene3d", true},
+		{"other file in scene3d-b", "client/js/17-scene-input-pick.test.mts", "scene3d-b", true},
 		{"script test in other", "scripts/build.test.mjs", "other", false},
 		{"e2e file no group runs", "e2e/water_demo_http.test.mjs", "other", true},
 		{"example file no group runs", "examples/gosx-docs/app/demos/beacon/reveal.test.mjs", "other", true},
-		{"scripts js wrong extension", "scripts/x.test.js", "other", true},
+		{"scripts js extension", "scripts/x.test.js", "other", false},
 		{"runtime dir too deep", "client/runtime/a/b/x.test.js", "other", true},
 		{"runtime dir one level", "client/runtime/a/x.test.js", "other", false},
-		{"unknown group", "client/js/17-scene-input-pick.test.mjs", "scene3d-c", true},
+		{"unknown group", "client/js/17-scene-input-pick.test.mts", "scene3d-c", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			owner := v1CIOwner{Label: "job", Command: "make test-js-node NODE_TEST_GROUP=" + tt.group}
-			got := validateNodeTestGroup(v1CorpusEvidence{Kind: "node-test", Path: tt.path}, owner)
-			if (got != "") != tt.wantErr {
-				t.Fatalf("validateNodeTestGroup(%s, %s) = %q, want error %v", tt.path, tt.group, got, tt.wantErr)
+			for _, ext := range []string{".js", ".mjs", ".ts", ".mts"} {
+				path := strings.TrimSuffix(tt.path, filepath.Ext(tt.path)) + ext
+				got := validateNodeTestGroup(v1CorpusEvidence{Kind: "node-test", Path: path}, owner)
+				if (got != "") != tt.wantErr {
+					t.Fatalf("validateNodeTestGroup(%s, %s) = %q, want error %v", path, tt.group, got, tt.wantErr)
+				}
 			}
 		})
 	}
@@ -449,7 +452,7 @@ func validateEvidencePath(evidence v1CorpusEvidence) string {
 			return "is not a Go test path"
 		}
 	case "node-test":
-		if !strings.HasSuffix(clean, ".test.js") && !strings.HasSuffix(clean, ".test.mjs") {
+		if !strings.HasSuffix(clean, ".test.js") && !strings.HasSuffix(clean, ".test.mjs") && !strings.HasSuffix(clean, ".test.ts") && !strings.HasSuffix(clean, ".test.mts") {
 			return "is not a Node test path"
 		}
 	case "browser-test", "browser-e2e":
@@ -485,6 +488,12 @@ const (
 // an error.
 func nodeTestGroupOf(path string) (string, error) {
 	clean := filepath.ToSlash(filepath.Clean(path))
+	// TypeScript keeps its CommonJS or ESM group when Node strips its types.
+	if strings.HasSuffix(clean, ".ts") {
+		clean = strings.TrimSuffix(clean, ".ts") + ".js"
+	} else if strings.HasSuffix(clean, ".mts") {
+		clean = strings.TrimSuffix(clean, ".mts") + ".mjs"
+	}
 	matches := func(patterns ...string) (bool, error) {
 		for _, pattern := range patterns {
 			ok, err := filepath.Match(pattern, clean)
@@ -501,7 +510,7 @@ func nodeTestGroupOf(path string) (string, error) {
 		name     string
 		patterns []string
 	}{
-		{"runtime", []string{nodeRuntimeTestPattern}},
+		{"runtime", []string{nodeRuntimeTestPattern, "client/js/runtime-[0-9]*.test.mjs"}},
 		{"scene3d", []string{nodeSceneTestPatternJS, nodeSceneTestPatternMJS}},
 		{"scene3d-b", []string{nodeSceneAllTestPatternJ, nodeSceneAllTestPatternM}},
 	} {
@@ -518,6 +527,8 @@ func nodeTestGroupOf(path string) (string, error) {
 		"client/js/*.test.js",
 		"client/js/*.test.mjs",
 		"client/runtime/*/*.test.js",
+		"client/runtime/*/*.test.mjs",
+		"scripts/*.test.js",
 		"scripts/*.test.mjs",
 	)
 	if err != nil {
