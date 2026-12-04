@@ -44,6 +44,10 @@ type Manifest struct {
 	// not nested one level under a directory literally named "dist". See
 	// StaleIslands.
 	SourceRoot string `json:"sourceRoot,omitempty"`
+
+	// RouteLazyChunks records the per-page lazy runtime graph discovered while
+	// prerendering. Dynamic pages publish their graph in the page manifest.
+	RouteLazyChunks map[string]map[string]string `json:"routeLazyChunks,omitempty"`
 }
 
 type RuntimeAssets struct {

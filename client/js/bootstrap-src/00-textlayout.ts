@@ -1098,33 +1098,20 @@
       return textLayoutEngineLoad;
     }
     const src = textLayoutEngineChunkURL();
-    textLayoutEngineLoad = new Promise(function(resolve) {
-      const script = document.createElement("script");
-      script.src = src;
-      script.setAttribute("src", src);
-      script.type = "text/javascript";
-      script.setAttribute("type", "text/javascript");
-      script.setAttribute("crossorigin", "anonymous");
-      script.setAttribute("referrerpolicy", "no-referrer");
-      script.setAttribute("data-gosx-script", "feature-textlayout");
-      const nonce = gosxBootstrapScriptNonce();
-      if (nonce) {
-        script.nonce = nonce;
-        script.setAttribute("nonce", nonce);
-      }
-      script.onload = function() {
-        // The chunk registers itself when it holds no feature host. When a host
-        // exists the host runs the factory, so nothing more happens here.
-        resolve(textLayoutEngineImpl !== null);
-      };
-      script.onerror = function() {
-        // Text layout is a progressive enhancement: without the engine the
-        // browser wraps the text itself. Warn once and let the page run.
+    textLayoutEngineLoad = window.__gosx.host.scripts.load({
+      src, role: "feature-textlayout", removeOnError: false,
+      nonce(script) {
+        const nonce = gosxBootstrapScriptNonce();
+        if (nonce) { script.nonce = nonce; script.setAttribute("nonce", nonce); }
+      },
+      ready() { return textLayoutEngineImpl !== null; },
+      resolveOnError: true,
+      failure() {
+        // Keep progressive-enhancement failure and retry on the error event.
         console.warn("[gosx] failed to load the text layout engine chunk: " + src);
         textLayoutEngineLoad = null;
-        resolve(false);
-      };
-      (document.head || document.documentElement).appendChild(script);
+        return false;
+      },
     });
     return textLayoutEngineLoad;
   }

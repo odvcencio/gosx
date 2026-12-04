@@ -120,6 +120,10 @@ type Manifest struct {
 	// from entries; the loader fetches bootstrap-feature-<name>.js for each.
 	Features []string `json:"features,omitempty"`
 
+	// LazyChunks maps registry feature names to the chunks this page can fetch
+	// after execution, independently of eager script tags.
+	LazyChunks map[string]string `json:"lazyChunks,omitempty"`
+
 	// ClientIdentity describes optional browser-owned client identity state.
 	ClientIdentity *ClientIdentityConfig `json:"clientIdentity,omitempty"`
 

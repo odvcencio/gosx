@@ -1,6 +1,6 @@
 {
   "host/actions.ts": 117,
-  "host/compatibility.ts": 14,
+  "host/compatibility.ts": 35,
   "host/controller-input.ts": 114,
   "host/controllers.ts": 74,
   "host/deferred-engines.ts": 18,
@@ -23,7 +23,7 @@
   "host/navigation-page-services.ts": 122,
   "host/navigation-reorder.ts": 67,
   "host/navigation-transfer.ts": 96,
-  "host/navigation.ts": 620,
+  "host/navigation.ts": 622,
   "host/netplay.ts": 26,
   "host/page-disposal.ts": 20,
   "host/patch.ts": 112,
