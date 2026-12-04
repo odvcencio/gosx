@@ -19,7 +19,7 @@ Layers run from the bottom up. A package may import its own layer and the layers
 | Browser side | Builds for js/wasm. No root package, hub, net/http or parsers. |
 | Tools | CLI, desktop host, evidence and test packages. No library imports them. |
 
-Four nested modules keep heavy dependencies out of the core module: `editor`, `netplay/webrtc`, `game/teamai/arbiterrules` and `cmd/buildbootstrap`. See [MODULES.md](../MODULES.md).
+Four nested modules keep optional dependencies out of the core module: `editor`, `netplay/webrtc`, `hub/webtransport` and `game/teamai/arbiterrules`. Runtime bundling lives in `internal/runtimebundle` and is linked by build tools only. See [MODULES.md](../MODULES.md).
 
 ## Foundations
 
@@ -226,6 +226,7 @@ Four nested modules keep heavy dependencies out of the core module: `editor`, `n
 |---|---|---|---|
 | `browser` | internal-use | yes | Supplies the authoring marker used by GoSX island handlers for browser-owned effects. |
 | `browsertest` | experimental | yes | Runs browser checks from go test: it starts Chrome with a bounded, retried startup (Start, Launch), opens a page with the emulation a check needs (Open), and drives it with waits that stretch when the page draws slowly (Page). |
+| `cmd/buildbootstrap` | internal-use | yes | Builds or checks the client runtime bundles. |
 | `cmd/gosx` | stable | yes | The GoSX compiler and development tool. |
 | `cmd/gosx-detlint` | internal-use | yes | Reports code that can give different bits on js/wasm, amd64 and arm64, in packages marked //gosx:deterministic. |
 | `cmd/gosx-grammar-blob` | internal-use | yes | Regenerates the embedded GSX grammar blob. |

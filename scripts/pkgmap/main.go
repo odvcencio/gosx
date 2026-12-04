@@ -183,7 +183,7 @@ func page(module string, pkgs []pkg) []byte {
 	for _, l := range layers {
 		fmt.Fprintf(&b, "| %s | %s |\n", l.title, l.rule)
 	}
-	b.WriteString("\nFour nested modules keep heavy dependencies out of the core module: `editor`, `netplay/webrtc`, `game/teamai/arbiterrules` and `cmd/buildbootstrap`. See [MODULES.md](../MODULES.md).\n")
+	b.WriteString("\nFour nested modules keep optional dependencies out of the core module: `editor`, `netplay/webrtc`, `hub/webtransport` and `game/teamai/arbiterrules`. Runtime bundling lives in `internal/runtimebundle` and is linked by build tools only. See [MODULES.md](../MODULES.md).\n")
 	for _, l := range layers {
 		var rows []pkg
 		for _, p := range pkgs {

@@ -219,7 +219,7 @@ test("a data-gosx-action element with data-gosx-queue runs through an installed 
 
 test("the host authority guard still passes", () => {
   execFileSync("go", ["test", "-count=1", "-run", "TestHostAmbientCompatibilityDoesNotIncrease", "./..."], {
-    cwd: path.join(here, "..", "..", "cmd", "buildbootstrap"),
+    cwd: path.join(here, "..", "..", "internal", "runtimebundle"),
     env: { ...process.env, GOWORK: "off" },
     stdio: "pipe",
   });
