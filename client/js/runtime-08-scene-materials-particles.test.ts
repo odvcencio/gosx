@@ -744,7 +744,7 @@ test("bootstrap skips redundant runtime style and attribute writes", () => {
 });
 
 test("bootstrap derives selective runtime utilities from the Scene3D core source", () => {
-  const builder = fs.readFileSync(path.join(__dirname, "..", "..", "cmd", "buildbootstrap", "main.go"), "utf8");
+  const builder = fs.readFileSync(path.join(__dirname, "..", "..", "internal", "runtimebundle", "main.go"), "utf8");
   const core = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
   const utils = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-utils.ts"), "utf8");
   const primitives = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-primitives.ts"), "utf8");

@@ -48,9 +48,9 @@ test("every client/runtime TypeScript source is type-checked", () => {
 // navigationSources lists sourceFile("path") and sourceFile(constant) entries;
 // every entry must resolve, so an alias cannot slip past the comparison.
 function navigationBuildSources() {
-  const main = fs.readFileSync(path.resolve(__dirname, "../../cmd/buildbootstrap/main.go"), "utf8");
+  const main = fs.readFileSync(path.resolve(__dirname, "../../internal/runtimebundle/main.go"), "utf8");
   const block = /var navigationSources = \[\]source\{([\s\S]*?)\n\}/.exec(main);
-  if (!block) throw new Error("navigationSources not found in cmd/buildbootstrap/main.go");
+  if (!block) throw new Error("navigationSources not found in internal/runtimebundle/main.go");
   const entries = [...block[1].matchAll(/sourceFile\(([^)]*)\)/g)].map((match) => match[1].trim());
   assert.ok(entries.length > 0, "navigationSources has no sourceFile entries");
   return entries.map((entry) => {
@@ -111,7 +111,7 @@ test("the host ratchet program excludes exactly its joined fragments", () => {
 // Keep buildbootstrap's embedded-script registry in the strict program, including
 // worklets and the cartridge source that must stay outside its served assets.
 function embeddedBuildSources() {
-  const source = fs.readFileSync(path.resolve(__dirname, "../../cmd/buildbootstrap/embedded_scripts.go"), "utf8");
+  const source = fs.readFileSync(path.resolve(__dirname, "../../internal/runtimebundle/embedded_scripts.go"), "utf8");
   const block = /var embeddedScripts = \[\]embeddedScript\{([\s\S]*?)\n\}/.exec(source);
   if (!block) throw new Error("embeddedScripts registry missing");
   const entries = [...block[1].matchAll(/\{"([^"]+\.ts)",\s*"([^"]+\.js)"\}/g)];

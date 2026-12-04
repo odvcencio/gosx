@@ -249,16 +249,13 @@ test-fuzz-smoke: test-telemetry-fuzz
 # build-bootstrap regenerates the client bootstrap bundles (pure Go — no npm, no
 # node_modules; see cmd/buildbootstrap).
 #
-# cmd/buildbootstrap is its OWN module on purpose. It needs a JS minifier
-# (esbuild's Go API) and compressors, and gosx advertises a small external
-# dependency surface — five runtime deps. A build tool must not spend that
-# budget: nesting it keeps those requires out of the library's go.mod and out of
-# every consumer's module graph. It is invoked from its own directory for the
-# same reason.
+# cmd/buildbootstrap is a thin wrapper around internal/runtimebundle in the
+# main module. Its minifiers and shader compilers belong to build tools only;
+# consumer server binaries do not import them (see MODULES.md).
 BOOTSTRAP_GRAMMAR_TAGS := grammar_subset grammar_subset_typescript
 
 build-bootstrap:
-	cd cmd/buildbootstrap && $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' .
+	GOWORK=off $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./cmd/buildbootstrap
 
 # test-runtime-types runs the pinned TypeScript compiler over every runtime
 # source: strict mode for the generated ABI contract, tsconfig.scene3d.json for
@@ -270,19 +267,15 @@ test-runtime-types:
 	cd client/runtime && npm run typecheck
 
 # test-js runs four independent checks:
-#   1. The unit tests of the bundle builder itself. cmd/buildbootstrap
+#   1. The unit tests of the bundle builder itself. internal/runtimebundle
 #      writes every shipped client bundle, so a defect there corrupts
 #      bootstrap.js, bootstrap-lite.js, bootstrap-runtime.js, every
 #      bootstrap-feature-*.js, and each .br/.gz/.map sibling. Check 2
 #      below detects a STALE bundle; only these tests detect a WRONG
 #      one. They also pin the chunk-to-symbol map, so a split that
 #      re-duplicates a payload fails here by name.
-#   2. The bundle staleness check (pure Go). cmd/buildbootstrap is
-#      its own module (see build-bootstrap above). So a repo-local
-#      go.work that omits it makes `go run .` fail with "main module
-#      does not contain package". GOWORK=off forces module mode for
-#      this one command. The target then works the same, with or
-#      without a local go.work.
+#   2. The bundle staleness check (pure Go). GOWORK=off builds the
+#      command against this main module with or without a local go.work.
 #   3. The runtime unit tests (`node --test`), across *.test.js, *.test.mjs,
 #      *.test.ts and *.test.mts under client/js, one directory below
 #      client/runtime, and scripts. The globs pick up new suites automatically.
@@ -291,8 +284,8 @@ test-js:
 	$(MAKE) test-runtime-types
 	# These Go tests inspect runtime TypeScript and JSON outside their package;
 	# bypass Go's package cache so source-only renderer edits are always seen.
-	cd cmd/buildbootstrap && GOWORK=off $(GO) test -count=1 -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./...
-	cd cmd/buildbootstrap && GOWORK=off $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' . --check
+	GOWORK=off $(GO) test -count=1 -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./internal/runtimebundle/... ./cmd/buildbootstrap/...
+	GOWORK=off $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./cmd/buildbootstrap --check
 	$(MAKE) test-js-node
 
 # test-js-node runs only check 3, the Node suite. The shared harness
@@ -660,6 +653,7 @@ test-release-ancestry:
 	sh scripts/check-release-tag-ancestry-test.sh
 
 test-repo-hygiene:
+	GOWORK=off $(GO) test -count=1 ./internal/repohygiene
 	sh scripts/check-repo-hygiene.sh --root .
 	sh scripts/check-repo-hygiene-test.sh
 
@@ -718,4 +712,4 @@ test-perf-manifest:
 .PHONY: test-perf-graph
 test-perf-graph:
 	GOWORK=off go test ./cmd/gosx ./buildmanifest ./island -run 'TestPerf(Graph|Asset)'
-	cd cmd/buildbootstrap && GOWORK=off go test -run TestPerfGraph
+	GOWORK=off $(GO) test -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./internal/runtimebundle -run TestPerfGraph
