@@ -36,6 +36,31 @@ func TestEngineConfig(t *testing.T) {
 	}
 }
 
+func TestEngineConfigDeferUntil(t *testing.T) {
+	for _, value := range []string{"", "visible"} {
+		t.Run("deferUntil="+value, func(t *testing.T) {
+			data, err := json.Marshal(Config{Name: "Scene", Kind: KindSurface, DeferUntil: value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if _, present := fields["deferUntil"]; present != (value != "") {
+				t.Fatalf("deferUntil presence = %v for %q: %s", present, value, data)
+			}
+			var decoded Config
+			if err := json.Unmarshal(data, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if decoded.DeferUntil != value {
+				t.Fatalf("deferUntil = %q, want %q", decoded.DeferUntil, value)
+			}
+		})
+	}
+}
+
 func TestEngineWorkerConfig(t *testing.T) {
 	cfg := Config{
 		Name:     "SearchIndexer",
