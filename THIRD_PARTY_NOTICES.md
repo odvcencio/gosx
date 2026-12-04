@@ -21,6 +21,13 @@ Ported into GoSX:
 - Whole-number presentation with fractional fallback on smaller surfaces
   (`assets/engine/gfx/passes/present.js`). GoSX uses browser smoothing for
   the fallback rather than the WebGL sharp-bilinear shader.
+- The lit 2D depth model, scroll classes, material table, environment
+  defaults and G-buffer layout (`assets/engine/gfx/depth.js`,
+  `assets/engine/gfx/material.js`, `assets/engine/gfx/renderer.js`,
+  `assets/engine/gfx/arealight.js`, `assets/engine/gfx/passes/gbuffer.js`,
+  `assets/engine/core/scale.js`), in `render/lit2d`.
+- The quality governor's tiers and hysteresis
+  (`assets/engine/gfx/governor.js`).
 
 The licence below is copied from the reference repository's root `LICENSE`.
 
