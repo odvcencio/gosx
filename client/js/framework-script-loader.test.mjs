@@ -1,3 +1,4 @@
+import { transpileRuntimeSource } from "./runtime-source.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ts = require('../runtime/node_modules/typescript');
 const root = path.resolve(import.meta.dirname, '../..');
-const compatibility = fs.readFileSync(path.join(root, 'client/runtime/host/compatibility.ts'), 'utf8');
+const compatibility = transpileRuntimeSource("../runtime/host/compatibility.ts");
 
 test('framework scripts have one DOM factory; every exception has a different purpose', () => {
   const allowed = new Map([

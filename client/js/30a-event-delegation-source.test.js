@@ -1,9 +1,8 @@
 "use strict";
 
 const test = require("node:test");
+const { transpileRuntimeSource } = require("./runtime-source.js");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const { hostFragmentScope } = require("./host-test-source.js");
 
 const {
@@ -14,7 +13,7 @@ const {
 
 const source = [
   hostFragmentScope,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "events.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/events.ts"),
   "window.__gosx_test_setup_event_delegation = setupEventDelegation;",
 ].join("\n");
 

@@ -1,13 +1,10 @@
+import { transpileRuntimeSource } from "./runtime-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const dirname = path.dirname(fileURLToPath(import.meta.url));
-const compatibility = fs.readFileSync(path.join(dirname, "..", "runtime", "host", "compatibility.ts"), "utf8");
-const disclosure = fs.readFileSync(path.join(dirname, "..", "runtime", "host", "disclosure.ts"), "utf8");
+const compatibility = transpileRuntimeSource("../runtime/host/compatibility.ts");
+const disclosure = transpileRuntimeSource("../runtime/host/disclosure.ts");
 
 function selectorPartMatches(element, selector) {
   selector = selector.trim();
