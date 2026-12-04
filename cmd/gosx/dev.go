@@ -409,7 +409,7 @@ func ensureCachedDevRuntimeWASM(dir, gosxRoot, wasmPath string) error {
 	}
 
 	userCachePath := ""
-	if cacheRoot, cacheErr := os.UserCacheDir(); cacheErr == nil && strings.TrimSpace(cacheRoot) != "" {
+	if cacheRoot, cacheErr := userCacheDir(); cacheErr == nil && strings.TrimSpace(cacheRoot) != "" {
 		userCachePath = filepath.Join(cacheRoot, "gosx", "dev-runtime", "gosx-runtime-"+key+".wasm")
 		if isValidWASMBinary(userCachePath) {
 			if copyErr := copyFile(wasmPath, userCachePath); copyErr == nil && isValidWASMBinary(wasmPath) {
