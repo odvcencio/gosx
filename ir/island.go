@@ -1474,6 +1474,7 @@ func (l *islandLowerer) addExprWithContext(source string, context *islandInlineC
 		return 0, fmt.Errorf("parse island expression %q: %w", source, err)
 	}
 	if context == nil || context.component == "" {
+		annotateSliceIndexTypes(exprs, l.propsFields, l.src.aotScalarShadows)
 		if l.src.Dir != "" && hasDirectPropIndex(exprs) {
 			if !l.mapTypesResolved {
 				l.mapTypes, err = islandPackageMapTypes(l.src, l.dst.Name)
@@ -1508,6 +1509,42 @@ func hasDirectPropIndex(exprs []program.Expr) bool {
 		}
 	}
 	return false
+}
+
+// annotateSliceIndexTypes preserves the element zero of bool and string slices,
+// including empty and nil slices whose JSON payload carries no element types.
+func annotateSliceIndexTypes(exprs []program.Expr, fields map[string]string, shadows map[string]bool) {
+	for i := range exprs {
+		e := &exprs[i]
+		if e.Op != program.OpIndex || len(e.Operands) != 2 {
+			continue
+		}
+		field, ok := directPropsField(exprs, e.Operands[0])
+		if !ok {
+			continue
+		}
+		typ, err := parser.ParseExpr(fields[field])
+		if err != nil {
+			continue
+		}
+		slice, ok := typ.(*ast.ArrayType)
+		if !ok || slice.Len != nil {
+			continue
+		}
+		elem, ok := slice.Elt.(*ast.Ident)
+		if !ok || shadows[elem.Name] {
+			continue
+		}
+		switch elem.Name {
+		case "bool":
+			e.Type = program.TypeBool
+		case "string":
+			e.Type = program.TypeString
+		default:
+			continue
+		}
+		e.Value = program.IndexTypedSlice
+	}
 }
 
 const unsupportedMapIndexType program.ExprType = 255
@@ -1642,6 +1679,9 @@ func directPropsField(exprs []program.Expr, id program.ExprID) (string, bool) {
 // addExprDirect is the only expression-table allocator. Every caller receives
 // an error before len(Exprs) can overflow the uint16 count/ID wire contract.
 func (l *islandLowerer) addExprDirect(e program.Expr) (program.ExprID, error) {
+	if e.Op == program.OpSignalUpdate {
+		return 0, fmt.Errorf("signal Update transforms are not supported by the island VM; use Set with a computed value")
+	}
 	if len(l.dst.Exprs) >= maxIslandProgramEntries {
 		return 0, newIslandExpansionError("island %s exceeds the 65,535 expression limit", l.dst.Name)
 	}

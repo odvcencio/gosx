@@ -19,7 +19,7 @@ import (
 var expressionOpcodeAllowlist = map[program.OpCode]string{
 	program.OpSignalGet:    "Requires a signal declaration in component setup, outside the expression-only table.",
 	program.OpSignalSet:    "Requires a declared signal and a mutation context, absent from expression-only components.",
-	program.OpSignalUpdate: "Requires a declared signal and a transform in a mutation context.",
+	program.OpSignalUpdate: "The island parser cannot emit a transform function; island lowering and the VM explicitly reject Update.",
 	program.OpConcat:       "The expression parser lowers string + to OpAdd and never emits OpConcat.",
 	program.OpFormat:       "The expression parser has no formatting builtin or method that emits OpFormat.",
 	program.OpCall:         "Registered Go intrinsics are lowered by golower, not the island expression parser.",
@@ -56,6 +56,9 @@ func TestScalarOpcodeParityCoverage(t *testing.T) {
 		}
 		lowered, err := ir.LowerIsland(source, index)
 		if err != nil {
+			if c.Unsupported[VM] != "" {
+				continue
+			}
 			t.Fatalf("case %s: %v", c.ID, err)
 		}
 		for _, expr := range lowered.Exprs {

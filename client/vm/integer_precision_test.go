@@ -123,7 +123,7 @@ func TestIntegerPrecisionIndexDoesNotWrap(t *testing.T) {
 		if got := ArrayVal([]Value{StringVal("secret")}).IndexVal(index).String(); got == "secret" {
 			t.Errorf("index %d wrapped into array", n)
 		}
-		if got := StringVal("secret").IndexVal(index).String(); got != "" {
+		if got := StringVal("secret").IndexVal(index); got.Type != program.TypeInt || got.String() != "0" {
 			t.Errorf("index %d wrapped into string: %s", n, got)
 		}
 	}
