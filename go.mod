@@ -14,15 +14,20 @@ require (
 
 require (
 	github.com/alicebob/miniredis/v2 v2.37.0
-	github.com/andybalholm/brotli v1.2.1
+	github.com/andybalholm/brotli v1.2.2
 	github.com/chromedp/cdproto v0.0.0-20260321001828-e3e3800016bc
 	github.com/chromedp/chromedp v0.15.1
+	github.com/foobaz/go-zopfli v0.0.0-20260611111302-2b73a4c8c2e9
 	github.com/fsnotify/fsnotify v1.9.0
+	github.com/klauspost/compress v1.19.0
 	github.com/odvcencio/mdpp v0.2.5
 	github.com/orisano/pixelmatch v0.0.0-20220722002657-fb0b55479cde
 	github.com/redis/go-redis/v9 v9.18.0
+	github.com/tdewolff/minify/v2 v2.24.13
+	github.com/tdewolff/parse/v2 v2.8.12
 	golang.org/x/sys v0.43.0
 	golang.org/x/tools v0.42.0
+	m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de
 	m31labs.dev/selena v0.6.2
 	m31labs.dev/turboquant v0.2.1
 )

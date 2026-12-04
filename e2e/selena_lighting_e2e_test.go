@@ -74,7 +74,7 @@ func TestSelenaSceneLightingReachesShaders(t *testing.T) {
 	// lazily fetched Scene3D, WebGL and Selena lighting chunks. The other cases
 	// load the monolith, which carries the same code under its authored names.
 	// The WebGL chunk is the only file whose property names the build renames
-	// (cmd/buildbootstrap/webgl_minify.go), so only this case can show a name
+	// (internal/runtimebundle/webgl_minify.go), so only this case can show a name
 	// that no longer matches across two chunks. One did: the renamed call to
 	// the lighting chunk threw on every frame and the canvas stayed empty.
 	backends := []string{"webgl", "webgl-chunks"}

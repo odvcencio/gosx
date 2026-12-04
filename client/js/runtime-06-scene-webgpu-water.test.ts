@@ -577,7 +577,7 @@ test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and
 });
 
 test("Scene3D managed control forms replace the route water-controls bridge", () => {
-  const build = fs.readFileSync(path.join(__dirname, "..", "..", "cmd", "buildbootstrap", "main.go"), "utf8");
+  const build = fs.readFileSync(path.join(__dirname, "..", "..", "internal", "runtimebundle", "main.go"), "utf8");
   const controls = orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map(file => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n");
   const strictSchema = fs.readFileSync(path.join(__dirname, "bootstrap-src", "15-scene-ir-schema-strict.ts"), "utf8");
   const mount = readSceneMountSrc();

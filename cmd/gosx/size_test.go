@@ -100,7 +100,7 @@ func sizeTestCompressor(t *testing.T) {
 	previous := measureSizeAsset
 	t.Cleanup(func() { measureSizeAsset = previous })
 	measureSizeAsset = func(data []byte, pin assetmeasure.CompressorPin) (assetmeasure.Sizes, error) {
-		if pin != (assetmeasure.CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.1", GzipLevel: 9, BrotliQuality: 11}) {
+		if pin != (assetmeasure.CompressorPin{GoVersion: "1.26.0", BrotliVersion: "v1.2.2", GzipLevel: 9, BrotliQuality: 11}) {
 			return assetmeasure.Sizes{}, errors.New("wrong compressor pin")
 		}
 		digest := sha256.Sum256(data)

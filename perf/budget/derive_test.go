@@ -311,7 +311,7 @@ func TestDeriveUsesLoadedInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inputs.toolchain.Brotli != "v1.2.1" {
+	if inputs.toolchain.Brotli != "v1.2.2" {
 		t.Fatal("toolchain not retained with the loaded inputs")
 	}
 	for _, ref := range []Ref{inputs.file.Profile, inputs.file.Coefficients, inputs.file.Toolchain} {

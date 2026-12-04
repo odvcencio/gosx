@@ -517,7 +517,7 @@ test("governance line budget records the live authored governance surface", () =
     "scene3d-renderer-source-set.ts",
     "scene3d-renderer-architecture.test.ts",
     "testdata/scene3d-renderer-architecture.json",
-    "../../cmd/buildbootstrap/scene3d_renderer_architecture_test.go",
+    "../../internal/runtimebundle/scene3d_renderer_architecture_test.go",
     "../../internal/scene3drenderersource/source.go",
   ];
   const actual = files.reduce((sum, file) => sum + physicalLines(fs.readFileSync(path.join(__dirname, file), "utf8")), 0);

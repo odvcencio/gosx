@@ -10,7 +10,7 @@ require (
 )
 
 require (
-	github.com/andybalholm/brotli v1.2.1 // indirect
+	github.com/andybalholm/brotli v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/odvcencio/gotreesitter v0.59.0 // indirect
 	github.com/pion/datachannel v1.6.3 // indirect

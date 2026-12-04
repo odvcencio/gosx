@@ -121,10 +121,9 @@ func TestGoModDiscoveryIncludesNestedModulesInSourceArchives(t *testing.T) {
 // isAbsolutePath reports whether a replace target is an absolute filesystem
 // path.
 //
-// Repo-relative targets are deliberately allowed. cmd/buildbootstrap is its own
-// module and carries `replace m31labs.dev/gosx => ../..` on purpose, so it
-// builds against this source tree rather than a published version. That
-// resolves wherever the repository is cloned. An absolute path does not.
+// Repo-relative targets are deliberately allowed in nested modules so they can
+// build against this source tree rather than a published version. That resolves
+// wherever the repository is cloned. An absolute path does not.
 func isAbsolutePath(target string) bool {
 	switch {
 	case strings.HasPrefix(target, "/"):
