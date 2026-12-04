@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -76,7 +78,7 @@ func startReplayServer(t *testing.T) string {
 	})
 	mux.HandleFunc("/wasm_exec.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, wasmExec) })
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
-		head := gosx.RenderHTML(kitui.Styles()) + gosx.RenderHTML(replayui.Styles()) + gosx.RenderHTML(kitui.Script())
+		head := gosx.RenderHTML(kitui.Styles()) + gosx.RenderHTML(replayui.Styles()) + `<script id="gosx-kit-events">` + string(runtimetest.ReadFile(t, "events.js")) + `</script>`
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8">%s</head><body style="margin:0;background:#101218"><div id="bar"></div>%s</body></html>`, head, loader)
 	})

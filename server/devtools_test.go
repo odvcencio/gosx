@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestAppServesDevtoolsInspector(t *testing.T) {
@@ -22,6 +24,9 @@ func TestAppServesDevtoolsInspector(t *testing.T) {
 	}
 
 	body := w.Body.String()
+	if body != string(runtimetest.ReadFile(t, "devtools_inspector.js")) {
+		t.Fatal("served inspector differs from built runtime")
+	}
 	// Inspector is read-only: it reflects the Scene3D debug registry the
 	// runtime bundle already exposes. Pin the accessors it depends on.
 	for _, want := range []string{

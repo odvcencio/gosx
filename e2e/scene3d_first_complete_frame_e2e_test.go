@@ -65,8 +65,8 @@ func readinessServer(t *testing.T, root string, page []byte) string {
 	if err := png.Encode(&red, img); err != nil {
 		t.Fatal(err)
 	}
-	bundles := renderUpgradeBundles(root)
-	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	bundles := renderUpgradeBundles(t)
+	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")

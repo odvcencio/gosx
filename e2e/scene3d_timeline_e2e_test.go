@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 const sceneTimelineHTML = `<!doctype html><html><body style="margin:0">
@@ -45,19 +47,19 @@ func TestScene3DTimelineLazyPlaybackInBrowser(t *testing.T) {
 	root, chrome := e2eRepoRoot(t), e2eChromePath(t)
 	var timelineRequests atomic.Int32
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/activity/runtime/timeline.js", func(w http.ResponseWriter, r *http.Request) {
 		timelineRequests.Add(1)
 		if r.URL.Query().Get("v") != "plan1" {
 			t.Error("timeline lost its advertised version")
 		}
-		http.ServeFile(w, r, filepath.Join(root, "client", "js", "bootstrap-feature-scene3d-timeline.js"))
+		http.ServeFile(w, r, runtimetest.File(t, "bootstrap-feature-scene3d-timeline.js"))
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(sceneTimelineHTML))
 	})
-	app := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
+	app := httptest.NewServer(withHostCompat(t, root, mux.ServeHTTP))
 	defer app.Close()
 	page := newBrowserPage(t, chrome, map[string]any{
 		"use-gl": "angle", "use-angle": "swiftshader", "enable-unsafe-swiftshader": true, "enable-webgl": true,

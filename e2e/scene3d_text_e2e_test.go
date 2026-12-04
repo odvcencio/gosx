@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"m31labs.dev/gosx/scene"
 )
 
@@ -37,12 +39,12 @@ func TestScene3DTextRendersAndUpdatesThroughWorldTexture(t *testing.T) {
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js" data-gosx-scene3d-overlay-dom-url="/gosx/bootstrap-feature-scene3d-overlay-dom.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.update=%s;window.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, commands, payload)
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(markup))
 	})
-	app := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
+	app := httptest.NewServer(withHostCompat(t, root, mux.ServeHTTP))
 	defer app.Close()
 	page := newBrowserPage(t, chrome, map[string]any{"use-gl": "angle", "use-angle": "swiftshader", "enable-unsafe-swiftshader": true, "enable-webgl": true}, 500, 400, "", 60*time.Second)
 	page.navigate(t, app.URL)

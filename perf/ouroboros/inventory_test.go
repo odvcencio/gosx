@@ -449,6 +449,9 @@ func TestValidateInventoryRejectsMalformedSurfaceItems(t *testing.T) {
 }
 
 func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
+	if os.Getenv("GOSX_TEST_WITHOUT_BUNDLES") != "" {
+		t.Skip("audits the browser names in the committed bundles, which this run deleted")
+	}
 	receipt, err := loadCompatibilityReceipt()
 	if err != nil {
 		t.Fatalf("loadCompatibilityReceipt: %v", err)

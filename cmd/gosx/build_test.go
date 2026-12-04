@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,9 +18,11 @@ import (
 	"time"
 
 	"m31labs.dev/gosx"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	runtimewasm "m31labs.dev/gosx/client/runtime/wasm"
 	"m31labs.dev/gosx/internal/bundlepolicy"
 	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 	sceneinspect "m31labs.dev/gosx/scene/inspect"
 )
 
@@ -704,7 +705,7 @@ func TestDefaultBuildWritesProductionStarterBundle(t *testing.T) {
 	}
 
 	asset := filepath.Join(dir, "dist", "static", filepath.FromSlash(strings.TrimPrefix(runtimehost.ManagedNavigationAsset.Path, "/")))
-	if readFile(t, asset) != string(runtimehost.ManagedNavigationAsset.Source) {
+	if readFile(t, asset) != string(runtimetest.ReadFile(t, "navigation-managed.js")) {
 		t.Fatal("production export lost the standalone navigation asset")
 	}
 	stackHTML := readFile(t, filepath.Join(dir, "dist", "static", "stack", "index.html"))

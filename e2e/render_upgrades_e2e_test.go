@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	beacon "m31labs.dev/gosx/examples/gosx-docs/app/demos/beacon"
 	"m31labs.dev/gosx/scene"
@@ -52,11 +54,11 @@ func requireRenderGPU(t *testing.T) {
 	}
 }
 
-func renderUpgradeBundles(root string) string {
+func renderUpgradeBundles(t *testing.T) string {
 	if dir := os.Getenv("GOSX_RENDER_BUNDLES"); dir != "" {
 		return dir
 	}
-	return filepath.Join(root, "client", "js")
+	return filepath.Join(runtimetest.Root(t), "static", "gosx")
 }
 
 // renderUpgradeServer serves one page, the bootstrap bundles, and the docs
@@ -66,9 +68,9 @@ func renderUpgradeServer(t *testing.T, root string, page []byte) string {
 }
 
 func renderUpgradeServerWithAssets(t *testing.T, root string, page []byte, assets map[string][]byte) string {
-	bundles := renderUpgradeBundles(root)
+	bundles := renderUpgradeBundles(t)
 	public := filepath.Join(root, "examples", "gosx-docs", "public")
-	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
@@ -104,7 +106,7 @@ func renderUpgradePage(t *testing.T, mountID string, width, height int, props an
 // bootstrap tag (data-gosx-scene3d-<kind>-url), as the docs site does, so
 // opt-in chunks such as zoom load on demand.
 func renderUpgradeChunkAttrs(t *testing.T) string {
-	files, err := filepath.Glob(filepath.Join(renderUpgradeBundles(e2eRepoRoot(t)), "bootstrap-feature-scene3d-*.js"))
+	files, err := filepath.Glob(filepath.Join(renderUpgradeBundles(t), "bootstrap-feature-scene3d-*.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
