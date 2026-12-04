@@ -6,9 +6,10 @@ import (
 
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"m31labs.dev/gosx/internal/toolscript"
 )
 
-//go:embed instrument.js
+//go:embed instrument.ts
 var instrumentJS string
 
 // Inject adds the GoSX performance instrumentation script to the browser
@@ -18,7 +19,7 @@ var instrumentJS string
 //
 // Call Inject once after creating the Driver, before the first Navigate.
 func Inject(ctx context.Context) error {
-	addScript := page.AddScriptToEvaluateOnNewDocument(instrumentJS)
+	addScript := page.AddScriptToEvaluateOnNewDocument(toolscript.Compile(instrumentJS, "instrument.ts"))
 	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		_, err := addScript.Do(ctx)
 		return err

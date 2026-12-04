@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { transpileRuntimeSource } = require("./runtime-source.ts");
 const { createBoardWebGPUHarness, bundleBoxes, flushAsyncWork, deviceCallSnapshot, bundleMeshScene } = require("./runtime-test-harness.ts");
 
 async function setup({ zeroFrameStamps = false, post = false, timing = false, optIn = false, asyncScopes = false, perf = false, mesh = false, postTail = "toneMapping", passStampsMS = null } = {}) {
@@ -18,7 +19,7 @@ async function setup({ zeroFrameStamps = false, post = false, timing = false, op
         env.context.WebSocket = class WebSocket { send() {} };
         env.context.requestAnimationFrame = () => 0;
         Object.assign(env.context.performance, { mark() {}, measure() {}, clearMarks() {} });
-        vm.runInContext(fs.readFileSync(path.join(__dirname, "../../perf/instrument.js"), "utf8"), env.context);
+        vm.runInContext(transpileRuntimeSource("../../perf/instrument.ts", fs.readFileSync(path.join(__dirname, "../../perf/instrument.ts"), "utf8")), env.context);
       }
       const create = device.createCommandEncoder;
       device.createCommandEncoder = function(...args) {

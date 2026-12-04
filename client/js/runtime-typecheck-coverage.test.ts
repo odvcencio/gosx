@@ -115,7 +115,7 @@ function embeddedBuildSources() {
   const block = /var embeddedScripts = \[\]embeddedScript\{([\s\S]*?)\n\}/.exec(source);
   if (!block) throw new Error("embeddedScripts registry missing");
   const entries = [...block[1].matchAll(/\{"([^"]+\.ts)",\s*"([^"]+\.js)"\}/g)];
-  assert.equal(entries.length, 9, "all nine embedded scripts must remain in the registry");
+  assert.equal(entries.length, 7, "all seven embedded scripts must remain in the registry");
   return entries.map((entry) => relative(path.resolve(__dirname, entry[1])));
 }
 

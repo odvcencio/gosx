@@ -21,7 +21,7 @@ func TestHostLifecycleBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := json.Marshal(map[string]string{"script": script})
-	cmd := exec.Command(node, "testdata/host_lifecycle.cjs")
+	cmd := exec.Command(node, "testdata/host_lifecycle.cts")
 	cmd.Stdin = strings.NewReader(string(data))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("lifecycle: %v\n%s", err, output)

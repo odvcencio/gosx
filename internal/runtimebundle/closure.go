@@ -11,7 +11,7 @@ package runtimebundle
 // The parser is github.com/tdewolff/parse/v2/js, which the minifier already
 // pulls in. It builds real scopes, so it reports free identifiers only, and it
 // never confuses a comment or a string for code. The repo keeps a second
-// implementation on acorn at cmd/buildbootstrap/freevars.mjs for cross-checks.
+// implementation on acorn at cmd/buildbootstrap/freevars.mts for cross-checks.
 //
 // Two classes of report are noise, not bugs:
 //

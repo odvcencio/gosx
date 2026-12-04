@@ -6,9 +6,11 @@ import (
 	_ "embed"
 	"testing"
 	"time"
+
+	"m31labs.dev/gosx/internal/toolscript"
 )
 
-//go:embed testdata/scene3d-hiz-reference.js
+//go:embed testdata/scene3d-hiz-reference.ts
 var scene3DHiZReference string
 
 func TestGPUDrivenHiZMatchesDepthReference(t *testing.T) {
@@ -25,7 +27,7 @@ func TestGPUDrivenHiZMatchesDepthReference(t *testing.T) {
 		Adapter string
 		Checks  []struct{ CheckedFloats int }
 	}
-	browser.eval(t, scene3DHiZReference+"\nwindow.__gosxCheckHiZ()", &result)
+	browser.eval(t, toolscript.Compile(scene3DHiZReference, "testdata/scene3d-hiz-reference.ts")+"\nwindow.__gosxCheckHiZ()", &result)
 	if len(result.Checks) != 12 {
 		t.Fatalf("compared %d depth pyramids, want 12", len(result.Checks))
 	}

@@ -1,5 +1,5 @@
 // Opens the netplay test page in headless Chromium and prints the Go WASM
-// peer's result as one JSON line. Usage: node run.mjs <url> [timeoutMs]
+// peer's result as one JSON line. Usage: node run.mts <url> [timeoutMs]
 // Needs the repo's node_modules (playwright). Set NETPLAY_CHROME to use a
 // specific Chrome or Chromium binary.
 import { chromium } from "playwright";

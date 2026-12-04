@@ -1,4 +1,4 @@
-// JavaScript fixtures. The walk reads .js and .mjs beside .go, so a browser
+// TypeScript fixtures. The walk reads .ts, .mts and .cts beside .go, so a browser
 // comment can claim a fact about a Go file and the reverse.
 //
 // gofmt rewrites two adjacent backticks inside a Go comment into a typographic

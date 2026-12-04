@@ -1,6 +1,10 @@
+interface Window {
+  __gosxExerciseHistory: () => Promise<unknown>;
+  __gosxHasTAAResolve: () => boolean;
+}
 (() => {
   const createShaderModule = GPUDevice.prototype.createShaderModule;
-  let resolve;
+  let resolve: {device: GPUDevice; module: GPUShaderModule} | undefined;
   GPUDevice.prototype.createShaderModule = function(desc) {
     const module = createShaderModule.call(this, desc);
     if (desc.label === "taa-resolve") resolve = {device: this, module};
@@ -36,14 +40,14 @@
     const views = history.map(image=>image.createView());
     const confidenceViews = confidence.map(image => image.createView());
     const currentView = current.createView(), depthView = depth.createView(), velocityView = velocity.createView(), oldDepthView = oldDepth.createView();
-    const bindHistory = (index, historyDepth) => device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
+    const bindHistory = (index: number, historyDepth: GPUTextureView) => device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: currentView}, {binding: 1, resource: views[index]}, {binding: 2, resource: depthView},
       {binding: 3, resource: velocityView}, {binding: 4, resource: sampler}, {binding: 5, resource: {buffer: uniforms}},
       {binding: 6, resource: historyDepth},
       {binding: 7, resource: confidenceViews[index]},
     ]});
     const groups = views.map((_, index) => bindHistory(index, depthView));
-    function resolveInto(encoder, index, group) {
+    function resolveInto(encoder: GPUCommandEncoder, index: number, group: GPUBindGroup) {
       const pass = encoder.beginRenderPass({colorAttachments: [
         {view: views[index], loadOp: "clear", storeOp: "store"},
         {view: confidenceViews[index], loadOp: "clear", storeOp: "store"},
@@ -53,7 +57,7 @@
       pass.draw(3);
       pass.end();
     }
-    function clearDepth(encoder, view, value) {
+    function clearDepth(encoder: GPUCommandEncoder, view: GPUTextureView, value: number) {
       encoder.beginRenderPass({colorAttachments: [], depthStencilAttachment: {
         view, depthClearValue: value, depthLoadOp: "clear", depthStoreOp: "store",
       }}).end();
@@ -62,13 +66,13 @@
     clearDepth(fill, depthView, .5);
     device.queue.submit([fill.finish()]);
 
-    function brightness(x, y, step) {
+    function brightness(x: number, y: number, step: number) {
       if (y < 8) return .45;
       const nx = x + dx * step, ny = y + dy * step;
       const angle = y < 18 ? .36 * nx : .265 * nx + .205 * ny;
       return .5 + .24 * Math.sin(2 * Math.PI * angle);
     }
-    function upload(image, step) {
+    function upload(image: GPUTexture, step: number) {
       const data = new Uint8Array(stride * height);
       for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
         const i = y * stride + x * 4;
@@ -93,7 +97,7 @@
       await readback.mapAsync(GPUMapMode.READ);
       const pixels = new Uint8Array(readback.getMappedRange());
       const ranges = {constant:[3,5], horizontal:[11,15], diagonal:[21,29]};
-      const metrics = {};
+      const metrics: Record<string, {rms: number; maxError: number; count: number}> = {};
       for (const [name, [top,bottom]] of Object.entries(ranges)) {
         let squared = 0, maxError = 0, count = 0;
         for (let sample = 0; sample < sampledFrames; sample++) {
@@ -119,12 +123,12 @@
       device.queue.writeTexture({texture: history[0]}, oldPixels, {bytesPerRow: stride}, [width,height]);
       const depthGroups = views.map((_, index) => bindHistory(index, oldDepthView));
       const confidenceBytes = new Uint8Array(width * height).fill(255);
-      const uploadConfidence = index => device.queue.writeTexture({texture: confidence[index]}, confidenceBytes, {bytesPerRow:width}, [width,height]);
+      const uploadConfidence = (index: number) => device.queue.writeTexture({texture: confidence[index]}, confidenceBytes, {bytesPerRow:width}, [width,height]);
       uploadConfidence(0);
       const velocities = new Uint16Array(width * height * 4);
       params.fill(0, 52, 56);
       const uploadVelocity = () => device.queue.writeTexture({texture: velocity}, velocities, {bytesPerRow: width * 8}, [width,height]);
-      async function readEdge(prepare, source = 0) {
+      async function readEdge(prepare: (encoder: GPUCommandEncoder) => void, source = 0) {
         const encoder = device.createCommandEncoder();
         prepare(encoder);
         device.queue.writeBuffer(uniforms, 0, params);
@@ -140,8 +144,8 @@
         readback.unmap();
         return pixel;
       }
-      const resolveEdge = async prepare => (await readEdge(prepare)).color;
-      const edge = (depthValue, currentW = 0, previousW = 0) => resolveEdge(encoder => {
+      const resolveEdge = async (prepare: (encoder: GPUCommandEncoder) => void) => (await readEdge(prepare)).color;
+      const edge = (depthValue: number, currentW = 0, previousW = 0) => resolveEdge(encoder => {
         params[51] = currentW ? 1 : 0;
         if (currentW) {
           for (let i = 0; i < velocities.length; i += 4) {
@@ -168,7 +172,7 @@
         vertex: {module, entryPoint: "vertexMain"}, fragment: {module: stamp, targets: []},
         depthStencil: {format: "depth24plus", depthWriteEnabled: true, depthCompare: "always"},
       });
-      function depthStripes(encoder, view, ranges) {
+      function depthStripes(encoder: GPUCommandEncoder, view: GPUTextureView, ranges: number[][]) {
         const pass = encoder.beginRenderPass({colorAttachments: [], depthStencilAttachment: {
           view, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "store",
         }});
@@ -194,7 +198,7 @@
         else clearDepth(encoder, depthView, .5);
         depthStripes(encoder, oldDepthView, oldX < 0 ? [] : [[oldX,1]]);
       });
-      const dilationSample = async options => (await dilationFrame(options)).color;
+      const dilationSample = async (options?: Parameters<typeof dilationFrame>[0]) => (await dilationFrame(options)).color;
       const dilation = {
         original: await dilationSample({enabled:false}),
         borrowed: await dilationSample(),
@@ -222,7 +226,7 @@
       edgePixels.fill(104, 4 * 127, 4 * 127 + 3);
       for (let i = 3; i < frameBytes; i += 4) edgePixels[i] = oldPixels[i] = 128;
       device.queue.writeTexture({texture: current}, edgePixels, {bytesPerRow: stride}, [width,height]);
-      const staticStep = (source, valid, oldDepthValue) => readEdge(encoder => {
+      const staticStep = (source: number, valid: boolean, oldDepthValue: number) => readEdge(encoder => {
         params[50] = valid ? 1 : 0;
         params[51] = params[79] = 0;
         clearDepth(encoder, depthView, .5);
@@ -230,7 +234,7 @@
       }, source);
       const ramp = [await staticStep(0, false, .5)];
       for (let frame = 1; frame <= 4; frame++) ramp.push(await staticStep(frame%2, true, .5));
-      const seedOldColor = (index, value) => {
+      const seedOldColor = (index: number, value: number) => {
         for (let i = 0; i < frameBytes; i += 4) oldPixels.fill(value, i, i + 3);
         device.queue.writeTexture({texture: history[index]}, oldPixels, {bytesPerRow: stride}, [width,height]);
       };

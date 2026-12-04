@@ -21,10 +21,11 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"m31labs.dev/gosx/internal/toolscript"
 	"m31labs.dev/gosx/perf"
 )
 
-//go:embed capture.js
+//go:embed capture.ts
 var captureJS string
 
 const fps = 60
@@ -285,7 +286,7 @@ func run() error {
 		return err
 	}
 	defer browser.Close()
-	motion, instrument := "reduce", []chromedp.Action{inject(captureJS)}
+	motion, instrument := "reduce", []chromedp.Action{inject(toolscript.Compile(captureJS, "capture.ts"))}
 	if *timing {
 		motion, instrument = "no-preference", nil
 		if err := perf.InjectDriver(browser); err != nil {
@@ -293,7 +294,7 @@ func run() error {
 		}
 	}
 	if *resolve {
-		instrument = append(instrument, inject(resolveJS))
+		instrument = append(instrument, inject(toolscript.Compile(resolveJS, "resolve.ts")))
 	}
 	setup := []chromedp.Action{network.Enable(), network.ClearBrowserCache(),
 		emulation.SetDeviceMetricsOverride(1920, 1080, 1, false),

@@ -213,7 +213,7 @@ func drive(t *testing.T, url, waitExpr string, timeout time.Duration, shots ...s
 	return driveScript(t, url, waitExpr, timeout, "", shots...)
 }
 
-// driveScript is drive with a Playwright script (scripts/*.mjs) that acts on
+// driveScript is drive with a Playwright script (scripts/*.mts) that acts on
 // the page, for example to send input.
 func driveScript(t *testing.T, url, waitExpr string, timeout time.Duration, script string, shots ...string) browserState {
 	t.Helper()

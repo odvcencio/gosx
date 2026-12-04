@@ -38,6 +38,21 @@ func TestScanSkipsRetainedWorktrees(t *testing.T) {
 // markers in the corpus never reach TestRepoClaimsHold.
 const corpusRoot = "testdata/corpus"
 
+func TestScanTypeScriptExtensions(t *testing.T) {
+	root := t.TempDir()
+	for _, ext := range []string{".ts", ".mts", ".cts"} {
+		name := "source" + ext
+		marker := "// gosx:" + "claim has target.go `example`\n"
+		if err := os.WriteFile(filepath.Join(root, name), []byte(marker), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claims, malformed, err := Scan(root)
+	if err != nil || len(malformed) != 0 || len(claims) != 3 {
+		t.Fatalf("claims=%v malformed=%v err=%v; want all three TypeScript extensions", claims, malformed, err)
+	}
+}
+
 // tagOf returns the case tag at the end of a marker line.
 func tagOf(text string) string {
 	for _, field := range strings.Fields(text) {

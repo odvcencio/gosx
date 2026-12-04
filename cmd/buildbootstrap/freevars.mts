@@ -1,12 +1,12 @@
-// freevars.mjs — parse the concatenation of the given files as one script and
+// freevars.mts — parse the concatenation of the given files as one script and
 // report every identifier read that no enclosing scope declares. This is the
 // definitive check that a lazily fetched chunk cannot throw ReferenceError for
 // a symbol a split left behind.
 //
 // Usage:
 //
-//   node cmd/buildbootstrap/freevars.mjs <file...>
-//   node cmd/buildbootstrap/freevars.mjs --chunk bootstrap-feature-scene3d.js
+//   node cmd/buildbootstrap/freevars.mts <file...>
+//   node cmd/buildbootstrap/freevars.mts --chunk bootstrap-feature-scene3d.js
 //
 // --chunk reads client/js/bootstrap-src/chunks.json, the manifest
 // cmd/buildbootstrap generates, so the file list cannot drift from the build.
@@ -45,7 +45,7 @@ async function loadAcorn() {
     return createRequire(import.meta.url)("acorn");
   } catch (_err) {
     console.error(
-      "freevars.mjs needs acorn. Install it, or set ACORN_PATH to an acorn build.\n" +
+      "freevars.mts needs acorn. Install it, or set ACORN_PATH to an acorn build.\n" +
       "The Go implementation in cmd/buildbootstrap/closure.go needs no npm and runs on every build.",
     );
     process.exit(2);
@@ -69,7 +69,7 @@ if (chunkFlag !== -1) {
   files = chunk.sources.map((rel) => path.join(clientJS, rel));
 }
 if (!files.length) {
-  console.error("usage: freevars.mjs <file...> | --chunk <bundle-name> [--show-guarded]");
+  console.error("usage: freevars.mts <file...> | --chunk <bundle-name> [--show-guarded]");
   process.exit(2);
 }
 let src = "";

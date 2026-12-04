@@ -170,7 +170,7 @@ func TestBridgeCapabilityPublication(t *testing.T) {
 				"initial": initial, "bound": bound, "unbound": unbound, "native": native,
 				"boundEvent": boundEvent, "unboundEvent": unboundEvent, "withAppPreload": withAppPreload,
 			})
-			cmd := exec.Command(node, "testdata/capabilities.cjs")
+			cmd := exec.Command(node, "testdata/capabilities.cts")
 			cmd.Stdin = strings.NewReader(string(data))
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("capabilities: %v\n%s", err, output)

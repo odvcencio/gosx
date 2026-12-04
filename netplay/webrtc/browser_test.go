@@ -211,7 +211,7 @@ func realBrowserMatch(t *testing.T, name string, binding bool, fallback time.Dur
 	pageURL += query
 	outCh := make(chan []byte, 1)
 	go func() {
-		cmd := exec.CommandContext(ctx, "node", "internal/browserpeer/run.mjs", pageURL, "70000")
+		cmd := exec.CommandContext(ctx, "node", "internal/browserpeer/run.mts", pageURL, "70000")
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()

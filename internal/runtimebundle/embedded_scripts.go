@@ -22,8 +22,6 @@ var embeddedScripts = []embeddedScript{
 	{"../../game/audio/worklet/processor.ts", "../../game/audio/worklet/processor.js"},
 	{"../../game/boot/bootpage/watchdog.ts", "../../game/boot/bootpage/watchdog.js"},
 	{"../../game/kitui/events.ts", "../../game/kitui/events.js"},
-	{"../../game/audio/speech/voicerender/boothui/booth.ts", "../../game/audio/speech/voicerender/boothui/booth.js"},
-	{"../../game/audio/speech/voicerender/boothui/recorder-worklet.ts", "../../game/audio/speech/voicerender/boothui/recorder-worklet.js"},
 	{"../../gameboy/src/runtime.ts", "../../gameboy/assets/runtime.js"},
 }
 
