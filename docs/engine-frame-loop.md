@@ -18,6 +18,88 @@ go func() {
 It returns when `ctx` is done (with `ctx.Err()`), when the step returns an
 error, or with nil when the step returns `wasm.StopFrames`.
 
+## PixelSurface: palette snapping before present
+
+`engine.PixelSurface("PaletteSurface", 320, 180)` declares a managed RGBA
+framebuffer. Set its `Runtime` to `engine.RuntimeGoWASM` and `WASMPath` to
+your compiled module, then render that config as a surface engine. The
+default `ScalePixelPerfect` uses the largest whole scale that fits, centred
+with letterboxing. A mount smaller than the logical buffer uses smooth
+fractional scaling. Pointer coordinates use the same transform.
+
+Build a palette LUT once, then call `palette.Snap` after drawing and before
+copying the pixels to the runtime and calling `present`. This complete engine
+module presents a fixed gradient; save it as `main.go` in an engine package
+and build with `GOWORK=off GOOS=js GOARCH=wasm go build -o palette.wasm .`:
+
+```go
+package main
+
+import (
+    "syscall/js"
+
+    "m31labs.dev/gosx/engine/wasm"
+    "m31labs.dev/gosx/render/palette"
+)
+
+func main() {
+    // One LUT shared by all mounts of this module. Supply your own colours.
+    lut, err := palette.BuildLUT([]uint32{
+        0x000000, 0x444444, 0x888888, 0xcccccc, 0xffffff,
+    }, nil)
+    if err != nil {
+        panic(err)
+    }
+    err = wasm.Register("PaletteSurface", func(ctx wasm.Context) (wasm.Handle, error) {
+        frame := ctx.Value().Get("runtime").Call("pixelSurface")
+        w, h := frame.Get("width").Int(), frame.Get("height").Int()
+        pixels := make([]byte, w*h*4)
+        for y := 0; y < h; y++ {
+            for x := 0; x < w; x++ {
+                i := (y*w + x) * 4
+                v := byte(x * 255 / max(1, w-1))
+                pixels[i], pixels[i+1], pixels[i+2], pixels[i+3] = v, v, v, 255
+            }
+        }
+        // Draw a fresh frame before each Snap; snapping changes pixels in place.
+        // Use the camera's integer world position as origin when scrolling.
+        palette.Snap(pixels, w, h, lut, 0, 0, 0.15)
+        js.CopyBytesToJS(frame.Get("pixels"), pixels)
+        frame.Call("present")
+        return wasm.HandleFunc(func() {}), nil
+    })
+    if err != nil {
+        panic(err)
+    }
+    select {}
+}
+```
+
+For animation, reuse both the LUT and pixel slice inside `wasm.EachFrame`
+(start it in a goroutine and cancel it when the handle is disposed). Snap
+allocates nothing and preserves alpha and exact palette RGB values. It
+indexes sRGB cell centres, so arbitrary colours are quantized before nearest
+search; cells containing exact palette colours are pinned. Strength is the
+dither transition width: 0 gives hard edges, 0.15 narrow seams, and 1 the full
+ordered gradient. The 8x8 pattern uses `(x+originX, y+originY)`; each scrolling
+layer needs its own world origin and snap before composition.
+
+To customize LUT construction, start with `opts := palette.DefaultOptions()`
+and pass `&opts` to `BuildLUT`. Size defaults to 64. `MaxDitherDist` defaults
+to 0.25 in chroma-weighted Oklab; `ChromaWeight` defaults to 4 and keeps
+partners within similar hues. `DeadZone` defaults to 0.08 and removes small
+partner amounts. Other zero-valued options are literal. The package also
+provides `DitherPick`, `DitherStep` and `DitherThreshold` for bake-time seams;
+nil dither options select pixelcore's defaults.
+
+Use `s := engine.ScaleOf(w, h)` for resolution-dependent defaults:
+`s.Px(12)` rounds a length, `s.Len(46)` keeps fractional precision,
+`s.Count(120)` scales with area, and `s.Fx(0.5)` / `s.Fy(0.2)` place a point
+within the frame. `s.K` is the shorter side divided by 360; width, height and
+area ratio are available on the value. Nonzero pixel lengths have magnitude
+at least 1; zero stays zero and negative lengths keep their sign. Keep
+single-pixel lines, dither cells, time and explicit caller sizes unscaled.
+
 ## Why a loop needs the wait
 
 A Go WASM engine on the main thread shares one thread with the page. The
