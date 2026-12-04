@@ -1008,8 +1008,8 @@ func collectRuntimeHostFile(root, path string, inv *Inventory) error {
 // modules that used to live under client/js/bootstrap-src (compare
 // collectRuntimeHostSources, which does the same job for the O2 host move).
 // Unlike the host directory, every *.ts file under client/runtime/scene3d is
-// a cmd/buildbootstrap production source (see the sourceFile("../runtime/
-// scene3d/...") calls in cmd/buildbootstrap/main.go), so a directory scan
+// an internal/runtimebundle production source (see the sourceFile("../runtime/
+// scene3d/...") calls in internal/runtimebundle/main.go), so a directory scan
 // tracks the bundler's file set without a hand-maintained allowlist that
 // would need editing on every new scene3d module. This is a scan-
 // completeness fix, not a receipt or classifier version change: it does not

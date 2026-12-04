@@ -74,7 +74,7 @@ func shippedJavaScriptFilesAt(t *testing.T, root string) []string {
 	t.Helper()
 	paths := map[string]bool{}
 	add := func(path string) { paths[filepath.ToSlash(path)] = true }
-	built, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "cmd/buildbootstrap/main.go"), nil, 0)
+	built, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "internal/runtimebundle/main.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func shippedJavaScriptFilesAt(t *testing.T, root string) []string {
 func TestShippedJavaScriptDiscoverySkipsRetainedWorktrees(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		"cmd/buildbootstrap/main.go":     "package main\nvar chunks = []struct{name string}{{name: \"bootstrap.js\"}}\n",
+		"internal/runtimebundle/main.go": "package runtimebundle\nvar chunks = []struct{name string}{{name: \"bootstrap.js\"}}\n",
 		"server/embed.go":                "package server\n//go:embed current.js\nvar current string\n",
 		"server/current.js":              "// current\n",
 		".worktrees/old/server/embed.go": "package server\n//go:embed old.js\nvar old string\n",

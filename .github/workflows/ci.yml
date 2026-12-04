@@ -351,7 +351,7 @@ jobs:
         run: make test-cli CLI_SHARD=2
 
   # js-tests: Node for `node --test`, plus Go — `make test-js` also runs the
-  # unit tests of cmd/buildbootstrap and then `go run . --check` (the bundle
+  # unit tests of internal/runtimebundle and then buildbootstrap --check (the bundle
   # staleness gate), and both need a Go toolchain. The unit tests matter here
   # because cmd/buildbootstrap writes every shipped client bundle: --check
   # catches a stale bundle, and only the tests catch a wrong one. No
