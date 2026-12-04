@@ -204,7 +204,7 @@ func TestSFXListenerLookAtNormalizesForward(t *testing.T) {
 }
 
 func TestSFXStopAndUnknownClip(t *testing.T) {
-	sfx, _, _ := newSFX(t, SFXConfig{}, "a")
+	sfx, _, _ := newSFX(t, SFXConfig{DisableFallback: true}, "a")
 	v, _ := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "a"}})
 	v.Stop()
 	v.Stop()

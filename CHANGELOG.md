@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Procedural SFX placeholders for missing, failed or pending audio assets,
+  enabled by default (`SFXConfig.DisableFallback` opts out). `NewSFX` renders
+  nothing; the first missing sound renders on the calling game goroutine and
+  is cached per recipe, pitch and sample rate in that pool. Use
+  `SFX.PrepareFallback(ids...)` during loading to avoid first-miss latency.
+  Decoded assets take over on the next play. The new `game/audio/synth` package
+  renders deterministic recipes and seamless beds; native and browser hosts
+  can import mono float32 PCM directly.
+
 ### Breaking
 
 - `gosx build` now builds for production by default: TinyGo runtime when
