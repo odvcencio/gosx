@@ -1,16 +1,13 @@
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const source = [
   hostFragmentScope,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "controllers.ts"), "utf8"),
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "page-disposal.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/controllers.ts"),
+  transpileRuntimeSource("../runtime/host/page-disposal.ts"),
 ].join("\n");
 
 async function drainMicrotasks(turns = 8) {
@@ -153,7 +150,7 @@ export function createContext(options = {}) {
   window.__gosx.islands = new Map();
   window.__gosx.engines = new Map();
   window.__gosx.host.hubs = { preparePage() {} };
-  const inputSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "controller-input.ts"), "utf8");
+  const inputSource = transpileRuntimeSource("../runtime/host/controller-input.ts");
   context.loadScriptTag = async () => vm.runInContext(inputSource, context);
   window.__gosx.document = { get: () => ({ assets: { runtime: { bootstrapControllerInputPath: options.inputPath || "" } } }) };
   return { context, writes, timers, document, button, storage, aborts, sharedValues, subscribers };
@@ -205,7 +202,7 @@ for (const nextPage of [false, true]) {
     } }] });
     const oldMount = env.context.window.__test_mountAllControllers(manifest("old"));
     await env.context.window.__gosx_dispose_page();
-    const inputSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "controller-input.ts"), "utf8");
+    const inputSource = transpileRuntimeSource("../runtime/host/controller-input.ts");
     vm.runInContext(inputSource, env.context);
     if (nextPage) await env.context.window.__test_mountAllControllers(manifest("new"));
     loaded();

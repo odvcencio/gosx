@@ -10,13 +10,12 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ts = require("../runtime/node_modules/typescript");
+const { transpileScene3DSource } = require("./scene3d-test-source.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 
 function transpileOptionalChunks() {
-  const source = fs.readFileSync(path.join(repoRoot, "client/runtime/host/compatibility.ts"), "utf8") + "\n" + fs.readFileSync(path.join(repoRoot, "client/runtime/generated/scene-chunks.ts"), "utf8") + "\n" + fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/optional-chunks.ts"), "utf8");
-  return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  return transpileScene3DSource("../runtime/scene3d/optional-chunks.ts");
 }
 
 function runGoRoundTripFixture() {

@@ -3,14 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("../runtime/node_modules/typescript");
+const { transpileRuntimeSource } = require("./runtime-source.js");
 
 function transpileScene3DSource(file, source = fs.readFileSync(path.join(__dirname, file), "utf8")) {
   if (file.endsWith("/optional-chunks.ts")) source = fs.readFileSync(path.join(__dirname, "../runtime/generated/scene-chunks.ts"), "utf8") + "\n" + source;
   if (/\/(script-loader|optional-chunks)\.ts$/.test(file)) source = fs.readFileSync(path.join(__dirname, "../runtime/host/compatibility.ts"), "utf8") + "\n" + source;
-  return ts.transpileModule(source, {
-    fileName: file,
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
+  return transpileRuntimeSource(file, source);
 }
 
 // Exercise private helpers with the same host bindings as the shipped leaf.

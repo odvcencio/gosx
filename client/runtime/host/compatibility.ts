@@ -30,6 +30,27 @@
 (function() {
   "use strict";
 
+  interface GoSXHostScriptCreateOptions {
+    policy?: boolean;
+    async?: boolean;
+    attributes?: Record<string, string>;
+    role?: string;
+    integrity?: string;
+    src?: string;
+    nonce?: (script: HTMLScriptElement) => void;
+  }
+
+  interface GoSXHostScriptLoadOptions extends GoSXHostScriptCreateOptions {
+    existing?: HTMLScriptElement | null;
+    parent?: Node | null;
+    ready?: (script: HTMLScriptElement) => unknown;
+    failure?: (error: string | Event) => unknown;
+    resolveOnError?: boolean;
+    removeOnError?: boolean;
+    timeoutMS?: number;
+    timeoutError?: () => unknown;
+  }
+
   /** @type {GoSXBrowserNamespace} */
   var gosxHostNamespace = window.__gosx || (window.__gosx = {});
   gosxHostNamespace.runtime ||= {};
@@ -38,7 +59,7 @@
   // host-compat precedes both navigation-managed and every bootstrap entry.
   // Keep the DOM factory here: navigation can fetch chunks before Scene3D runs.
   gosxHost.scripts ||= {
-    create(options = {}) {
+    create(options: GoSXHostScriptCreateOptions = {}): HTMLScriptElement {
       const script = document.createElement("script");
       if (options.policy !== false) {
         script.type = "text/javascript";
@@ -59,15 +80,15 @@
       options.nonce?.(script);
       return script;
     },
-    load(options) {
+    load(options: GoSXHostScriptLoadOptions): Promise<unknown> {
       return new Promise(function(resolve, reject) {
         const script = options.existing || gosxHost.scripts.create(options);
-        let timeout;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
         function cleanup() {
           if (timeout !== undefined) clearTimeout(timeout);
           script.onload = script.onerror = null;
         }
-        function fail(error) {
+        function fail(error: unknown) {
           cleanup();
           if (options.removeOnError !== false) script.parentNode?.removeChild(script);
           reject(error);
@@ -79,14 +100,14 @@
             resolve(value);
           } catch (error) { fail(error); }
         };
-        script.onerror = function(error) {
+        script.onerror = function(error: string | Event) {
           const value = options.failure ? options.failure(error) : error;
           if (options.resolveOnError) { cleanup(); resolve(value); }
           else fail(value);
         };
         if (options.timeoutMS) timeout = setTimeout(function() { fail(options.timeoutError ? options.timeoutError() : new Error("timed out loading " + script.src)); }, options.timeoutMS);
         try {
-          if (!options.existing) ("parent" in options ? options.parent : document.head || document.documentElement).appendChild(script);
+          if (!options.existing) ("parent" in options ? options.parent! : document.head || document.documentElement).appendChild(script);
         } catch (error) { fail(error); }
       });
     },

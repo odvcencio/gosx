@@ -1,3 +1,4 @@
+import { transpileRuntimeSource } from "./runtime-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -5,7 +6,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
-const inputRuntime = fs.readFileSync(new URL("../runtime/host/controller-input.ts", import.meta.url), "utf8");
+const inputRuntime = transpileRuntimeSource("../runtime/host/controller-input.ts");
 const bridge = ts.transpileModule(fs.readFileSync(new URL("../runtime/scene3d/mount-input.ts", import.meta.url), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 test("Scene3D mount projects scaled pointer coordinates and emits scene.Ray-compatible requests", () => {
