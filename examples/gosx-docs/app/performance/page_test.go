@@ -3,6 +3,7 @@ package performance
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +36,7 @@ func TestCommittedPerformanceReceiptsMatchSchemaAndFreshness(t *testing.T) {
 		t.Fatalf("measurement source tree %q is not a full Git SHA", receipts.Tree)
 	}
 	if receipts.Lighthouse.LoadAverageStart == "" || receipts.Lighthouse.LoadAverageEnd == "" {
-		t.Fatal("Lighthouse batch must record /proc/loadavg before and after measurement")
+		t.Fatal("Lighthouse batch must record load averages before and after measurement")
 	}
 	if age := time.Since(receipts.MeasuredAt); age < -time.Minute || age > 90*24*time.Hour {
 		t.Fatalf("measurement date %s is outside the last 90 days", receipts.MeasuredAt)
@@ -136,6 +137,8 @@ func TestPerformanceReceiptMeasurementInputScope(t *testing.T) {
 		{name: "desktop source is outside the measured build", path: "desktop/app.go", want: false},
 		{name: "docs page is a measurement input", path: "examples/gosx-docs/app/docs/runtime/page.gsx", want: true},
 		{name: "imported server package is a measurement input", path: "server/assets.go", want: true},
+		{name: "scaffold compiler is a measurement input", path: "cmd/gosx/init.go", want: true},
+		{name: "scaffold counter is a measurement input", path: "perf/wire/testdata/counter/page.gsx", want: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := receiptInputNeedsRemeasure(test.path, "", inputs); got != test.want {
@@ -214,6 +217,8 @@ func (inputs performanceReceiptInputs) contains(file string) bool {
 		return true
 	}
 	for _, root := range []string{
+		"cmd/gosx",
+		"perf/wire/testdata/counter",
 		"examples/gosx-docs/app",
 		"examples/gosx-docs/public",
 		"examples/gosx-docs/samples",
@@ -301,6 +306,7 @@ func TestPerformancePageRendersEveryListedPageAndDemo(t *testing.T) {
 		t.Fatalf("parse performance page: %v", err)
 	}
 	pages := make(map[string]bool)
+	metrics := make(map[string]bool)
 	demos := make(map[string]bool)
 	var visit func(*html.Node)
 	visit = func(node *html.Node) {
@@ -309,6 +315,8 @@ func TestPerformancePageRendersEveryListedPageAndDemo(t *testing.T) {
 				switch attr.Key {
 				case "data-lighthouse-path":
 					pages[attr.Val] = true
+				case "data-lighthouse-metrics-path":
+					metrics[attr.Val] = true
 				case "data-demo-path":
 					demos[attr.Val] = true
 				}
@@ -327,6 +335,9 @@ func TestPerformancePageRendersEveryListedPageAndDemo(t *testing.T) {
 		if !pages[page.Path] {
 			t.Errorf("performance page is missing Lighthouse row %q", page.Path)
 		}
+		if !metrics[page.Path] {
+			t.Errorf("performance page is missing loading metrics row %q", page.Path)
+		}
 	}
 	if len(demos) != len(receipts.GPU.Scenes) {
 		t.Fatalf("rendered demo rows = %d, receipts list %d", len(demos), len(receipts.GPU.Scenes))
@@ -335,6 +346,109 @@ func TestPerformancePageRendersEveryListedPageAndDemo(t *testing.T) {
 		if !demos[scene.Path] {
 			t.Errorf("performance page is missing demo row %q", scene.Path)
 		}
+	}
+}
+
+func TestLighthouseLoadingMetricsDecodeValidateAndRender(t *testing.T) {
+	// Synthetic measurements exercise the additive schema without changing the
+	// committed receipt or claiming a browser measurement.
+	var page LighthousePage
+	decoder := json.NewDecoder(strings.NewReader(`{
+		"path":"/counter/", "app":"scaffold",
+		"runs":[
+			{"performance":90,"accessibility":100,"bestPractices":100,"seo":100,"cls":0,"lcpMs":1000,"tbtMs":0,"fcpMs":800,"speedIndexMs":1000},
+			{"performance":90,"accessibility":100,"bestPractices":100,"seo":100,"cls":0,"lcpMs":2000,"tbtMs":100,"fcpMs":900,"speedIndexMs":1200,"lcpElement":{"selector":"#hero","snippet":"<h1 id=\"hero\">"}},
+			{"performance":90,"accessibility":100,"bestPractices":100,"seo":100,"cls":0,"lcpMs":3000,"tbtMs":200,"fcpMs":1000,"speedIndexMs":1400}
+		],
+		"median":{"performance":90,"accessibility":100,"bestPractices":100,"seo":100,"cls":0,"lcpMs":2000,"tbtMs":100,"fcpMs":900,"speedIndexMs":1200,"lcpElement":{"selector":"#hero","snippet":"<h1 id=\"hero\">"}}
+	}`))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&page); err != nil {
+		t.Fatal(err)
+	}
+	receipts, err := Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scenePage := page
+	scenePage.Path, scenePage.App = "/docs/scene3d", ""
+	// Replace any measured entries for the fixture paths: page paths must be unique.
+	kept := receipts.Lighthouse.Pages[:0]
+	for _, existing := range receipts.Lighthouse.Pages {
+		if existing.Path != page.Path && existing.Path != scenePage.Path {
+			kept = append(kept, existing)
+		}
+	}
+	receipts.Lighthouse.Pages = append(kept, page, scenePage)
+	receipts.GPU.Label = "Apple GPU fixture"
+	if err := receipts.Validate(); err != nil {
+		t.Fatalf("validate new loading metrics: %v", err)
+	}
+	for _, test := range []struct {
+		name string
+		edit func(*Receipts)
+	}{
+		{"negative timing", func(r *Receipts) { v := -1.0; r.Lighthouse.Pages[len(r.Lighthouse.Pages)-1].Median.TBTMs = &v }},
+		{"incorrect median", func(r *Receipts) { v := 3000.0; r.Lighthouse.Pages[len(r.Lighthouse.Pages)-1].Median.LCPMs = &v }},
+		{"missing median", func(r *Receipts) { r.Lighthouse.Pages[len(r.Lighthouse.Pages)-1].Median.FCPMs = nil }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			changed := receipts
+			changed.Lighthouse.Pages = append([]LighthousePage(nil), receipts.Lighthouse.Pages...)
+			test.edit(&changed)
+			if err := changed.Validate(); err == nil {
+				t.Fatal("invalid timing was accepted")
+			}
+		})
+	}
+
+	_, thisFile, _, _ := runtime.Caller(0)
+	module, ok := route.DefaultFileModuleRegistry().Lookup(filepath.Join(filepath.Dir(thisFile), "page.gsx"))
+	if !ok {
+		t.Fatal("performance page module not registered")
+	}
+	load := module.Load
+	module.Load = func(ctx *route.RouteContext, file route.FilePage) (any, error) {
+		data, err := load(ctx, file)
+		if err != nil {
+			return nil, err
+		}
+		values := data.(map[string]any)
+		values["receipts"] = receipts
+		values["lighthousePages"] = lighthousePageViews(receipts.Lighthouse.Pages)
+		return values, nil
+	}
+	modules := route.NewFileModuleRegistry()
+	if err := modules.Register(module); err != nil {
+		t.Fatal(err)
+	}
+	router := route.NewRouter()
+	if err := router.AddDir(filepath.Dir(thisFile), route.FileRoutesOptions{Modules: modules}); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	router.Build().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("render metrics status = %d: %s", response.Code, response.Body.String())
+	}
+	body := response.Body.String()
+	for _, want := range []string{"LCP (ms)", "TBT (ms)", "FCP (ms)", "Speed Index (ms)", "2000.00 ms", "100.00 ms", "900.00 ms", "1200.00 ms", "#hero", "&lt;h1", "Scaffold", "/counter/", `href="/docs/scene3d"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rendered loading metrics missing %q", want)
+		}
+	}
+	if strings.Contains(body, `href="/counter/"`) || strings.Contains(body, `<h1 id="hero">`) {
+		t.Error("scaffold has a docs link or the LCP snippet was rendered as markup")
+	}
+}
+
+func TestOptionalMillisecondsLabel(t *testing.T) {
+	if got := optionalMillisecondsLabel(nil); got != "Not recorded" {
+		t.Errorf("missing timing label = %q", got)
+	}
+	zero := 0.0
+	if got := optionalMillisecondsLabel(&zero); got != "0.00 ms" {
+		t.Errorf("zero timing label = %q", got)
 	}
 }
 
