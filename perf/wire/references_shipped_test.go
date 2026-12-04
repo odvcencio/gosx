@@ -23,6 +23,7 @@ import (
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/internal/toolscript"
 )
 
 func TestReferencesGlobalNonLoaderMembers(t *testing.T) {
@@ -367,6 +368,19 @@ func shippedIncompleteWitness(t *testing.T, body []byte, verifyLimit bool) strin
 	return witness
 }
 
+// compiledAtServe lists TypeScript embeds that Go code compiles with toolscript.Compile
+// before the browser receives them, so the scan checks the compiled bytes.
+var compiledAtServe = map[string]bool{
+	"game/audio/speech/voicerender/boothui/booth.ts":            true,
+	"game/audio/speech/voicerender/boothui/recorder-worklet.ts": true,
+	// Injected into the page after toolscript.Compile (perf/instrument.go:22).
+	"perf/instrument.ts": true,
+	// Injected by the capture tool after toolscript.Compile
+	// (scripts/scene3d-temporal-reference/main.go:289 and :297).
+	"scripts/scene3d-temporal-reference/capture.ts": true,
+	"scripts/scene3d-temporal-reference/resolve.ts": true,
+}
+
 func readShippedJavaScript(t *testing.T, path string) []byte {
 	t.Helper()
 	file := filepath.Join("../..", path)
@@ -390,6 +404,12 @@ func readShippedJavaScript(t *testing.T, path string) []byte {
 	body, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if compiledAtServe[path] {
+		// The browser receives these TypeScript sources only after
+		// toolscript.Compile. The other .ts embeds are plain JavaScript
+		// served as-is.
+		body = []byte(toolscript.Compile(string(body), filepath.Base(path)))
 	}
 	if path == "client/runtime/host/navigation-runtime.min.js" {
 		// Exercise the bytes embedded for serving, including decoded gzip/Brotli

@@ -1915,7 +1915,7 @@ func classifyExcluded(rel string) (ExcludedFile, bool) {
 		ex.Reason = "Go or TinyGo wasm_exec.js distribution shim"
 		return ex, true
 	}
-	if strings.HasSuffix(rel, ".test.js") || strings.HasSuffix(rel, ".test.mjs") || strings.HasSuffix(rel, ".test.ts") || strings.HasSuffix(rel, ".test.mts") || strings.Contains(rel, "test-harness") || strings.HasPrefix(rel, "scripts/") || rel == "perf/instrument.js" {
+	if strings.HasSuffix(rel, ".test.js") || strings.HasSuffix(rel, ".test.mjs") || strings.HasSuffix(rel, ".test.ts") || strings.HasSuffix(rel, ".test.mts") || strings.Contains(rel, "test-harness") || strings.HasPrefix(rel, "scripts/") || rel == "perf/instrument.js" || rel == "perf/instrument.ts" {
 		if ext == ".js" || ext == ".mjs" || ext == ".ts" || ext == ".mts" {
 			ex.Kind = "test"
 			ex.Language = languageForPath(rel)
