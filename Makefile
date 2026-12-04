@@ -276,19 +276,10 @@ test-runtime-types:
 #      re-duplicates a payload fails here by name.
 #   2. The bundle staleness check (pure Go). GOWORK=off builds the
 #      command against this main module with or without a local go.work.
-#   3. The JS runtime unit tests (`node --test`), across every *.test.js /
-#      *.test.mjs file under client/js, plus every *.test.js file one
-#      directory below client/runtime (currently
-#      client/runtime/wasm/loader.test.js, the WASM loader's own
-#      suite; it lived here unglobbed and never ran under `make
-#      test-js` or `make ci`). Both globs pick up new test files on
-#      their own, so nothing here needs an edit when a suite is added
-#      or split. This includes the 562 client-runtime tests in the
-#      runtime-NN-*.test.js files (split out of the former
-#      runtime.test.js; their shared setup lives in
-#      client/js/runtime-test-harness.js, which the glob skips
-#      because it is not a *.test.js file) and the size-budget gates
-#      in bootstrap-size.test.mjs.
+#   3. The runtime unit tests (`node --test`), across *.test.js, *.test.mjs,
+#      *.test.ts and *.test.mts under client/js, one directory below
+#      client/runtime, and scripts. The globs pick up new suites automatically.
+#      Shared helpers are excluded because their names have no .test. suffix.
 test-js:
 	$(MAKE) test-runtime-types
 	# These Go tests inspect runtime TypeScript and JSON outside their package;
@@ -298,28 +289,29 @@ test-js:
 	$(MAKE) test-js-node
 
 # test-js-node runs only check 3, the Node suite. The shared harness
-# (client/js/runtime-test-harness.js) loads the pinned TypeScript compiler from
+# (client/js/runtime-test-harness.ts) loads the pinned TypeScript compiler from
 # client/runtime's npm dependencies, so run `cd client/runtime && npm ci`
 # first (test-js does, through test-runtime-types).
 #
 # NODE_TEST_GROUP splits the suite by file name, so a test's CI job never
-# moves when files are added: `runtime` is the client/js/runtime-NN-*.test.js
+# moves when files are added: `runtime` is the client/js/runtime-NN-*.test.*
 # suites (js-tests runs it after the checks above), `scene3d` is the
-# scene3d-[a-o]*.test.js/mjs renderer contracts, `scene3d-b` is every other
-# scene3d-*.test.js/mjs file (names from p on, and any name outside a-o), and
+# scene3d-[a-o]*.test.* renderer contracts, `scene3d-b` is every other
+# scene3d-*.test.* file (names from p on, and any name outside a-o), and
 # `other` is every remaining file. The last three run in separate required CI
 # jobs. The scene3d split is by first letter after "scene3d-" because that
 # balanced the two jobs (about 250 s and 270 s of test time when measured file
 # by file, 9 November 2026). Unset, run all tests.
 # The file set matches the original shell globs, where `**` matched one level.
-JS_NODE_TESTS := $(wildcard client/js/*.test.js) $(wildcard client/js/*.test.mjs) $(wildcard client/runtime/*/*.test.js) $(wildcard scripts/*.test.mjs)
-JS_NODE_RUNTIME_TESTS := $(wildcard client/js/runtime-[0-9]*.test.js)
-JS_NODE_SCENE3D_ALL_TESTS := $(wildcard client/js/scene3d-*.test.js) $(wildcard client/js/scene3d-*.test.mjs)
-JS_NODE_SCENE3D_TESTS := $(wildcard client/js/scene3d-[a-o]*.test.js) $(wildcard client/js/scene3d-[a-o]*.test.mjs)
+JS_NODE_TEST_EXTENSIONS := js mjs ts mts
+JS_NODE_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/*.test.$(ext) client/runtime/*/*.test.$(ext) scripts/*.test.$(ext)))
+JS_NODE_RUNTIME_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/runtime-[0-9]*.test.$(ext)))
+JS_NODE_SCENE3D_ALL_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-*.test.$(ext)))
+JS_NODE_SCENE3D_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[a-o]*.test.$(ext)))
 JS_NODE_SCENE3D_B_TESTS := $(filter-out $(JS_NODE_SCENE3D_TESTS),$(JS_NODE_SCENE3D_ALL_TESTS))
 # This file measures elapsed frame tails across async waits. Run it alone so
 # unrelated Node files and their Go subprocesses cannot consume its CPU budget.
-JS_NODE_TIMING_TESTS := client/js/w1-gpu-wireup.test.mjs
+JS_NODE_TIMING_TESTS := client/js/w1-gpu-wireup.test.mts
 JS_NODE_PARALLEL_TESTS := $(filter-out $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
 JS_NODE_OTHER_TESTS := $(filter-out $(JS_NODE_RUNTIME_TESTS) $(JS_NODE_SCENE3D_ALL_TESTS) $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
 NODE_TEST_GROUP ?=
@@ -408,7 +400,7 @@ test-motion-parity:
 	GOWORK=off $(GO) test ./motion/
 	GOWORK=off GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./motion/ -run TestGolden -v
 	GOWORK=off GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./motion/
-	$(NODE) --test ./client/js/motion-parity.test.mjs
+	$(NODE) --test ./client/js/motion-parity.test.mts
 
 # test-physics-parity: native, fused and WASM parity gate for the rigid body engine.
 # Replays the golden corpus under GOOS=js GOARCH=wasm and under GOAMD64=v3 (which
@@ -600,11 +592,11 @@ wire-gate-update:
 	WIRE_GATE_MODE=update $(SHELL) ./scripts/wire-gate.sh
 
 test-water-profile-evidence:
-	$(NODE) --test scripts/water-profile-evidence.test.mjs
-	$(NODE) scripts/water-profile-evidence.mjs --check-config --budget $(WATER_EVIDENCE_BUDGET)
+	$(NODE) --test scripts/water-profile-evidence.test.mts
+	$(NODE) scripts/water-profile-evidence.mts --check-config --budget $(WATER_EVIDENCE_BUDGET)
 
 water-profile-evidence:
-	$(NODE) scripts/water-profile-evidence.mjs --url $(WATER_EVIDENCE_URL) --out-dir $(WATER_EVIDENCE_OUT) --budget $(WATER_EVIDENCE_BUDGET) $(WATER_EVIDENCE_FLAGS)
+	$(NODE) scripts/water-profile-evidence.mts --url $(WATER_EVIDENCE_URL) --out-dir $(WATER_EVIDENCE_OUT) --budget $(WATER_EVIDENCE_BUDGET) $(WATER_EVIDENCE_FLAGS)
 
 build-cli:
 	$(GO) build ./cmd/gosx

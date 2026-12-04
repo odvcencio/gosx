@@ -288,7 +288,7 @@ func TestTerrainValidateRejectsBadInput(t *testing.T) {
 }
 
 // TestTerrainBrowserFixture pins the browser parity fixture: a TerrainIR and
-// Go height queries that client/js/scene3d-terrain.test.mjs replays against the
+// Go height queries that client/js/scene3d-terrain.test.mts replays against the
 // browser's decoder and height function. Set GOSX_UPDATE_TERRAIN_FIXTURE=1 to
 // rewrite it after an intended change.
 func TestTerrainBrowserFixture(t *testing.T) {

@@ -658,7 +658,7 @@ What this changes for page code:
   `error.message` sends that text. The page and the runtime refuse the same blank
   names: those that `String.prototype.trim` empties.
 
-Measure the cost of a batch with `client/js/signal-batch.bench.mjs`; its header
+Measure the cost of a batch with `client/js/signal-batch.bench.mts`; its header
 says how to build the runtimes, play recorded batches, and run the soak that
 checks the WASM memory stays bounded.
 
@@ -780,7 +780,7 @@ Application messages: in Go, `port.Post(name, v)`, `port.PostBytes(name, b)` and
 
 | Command | What it covers |
 |---|---|
-| `node --test client/runtime/host/engine-worker.test.js` | The page and worker halves against a fake `Worker` and a fake netplay binding. |
+| `node --test client/runtime/host/engine-worker.test.ts` | The page and worker halves against a fake `Worker` and a fake netplay binding. |
 | `make test-engine-worker-wasm` | The Go port, frame source, `Surface`, `StreamWriter` and input on js/wasm. |
 | `make test-engine-worker-browser` | A real worker in headless Chromium: boot, fallback, 60 Hz under a busy page, Scene3D driven by frames, input, and a real island that calls the worker, sees its paced view, gets a timeout and a crash error, writes two calls in one handler (a mailbox) and gets both replies, calls a handler that waits for a browser promise, and runs the same code under a forced fallback. |
 | `make test-engine-worker-hidden` | Worker clocks in a really hidden tab (headed Chrome). |

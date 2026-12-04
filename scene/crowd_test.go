@@ -324,7 +324,7 @@ func TestCrowdEnvironmentWire(t *testing.T) {
 }
 
 // crowdFixture is the browser parity fixture: crowd-layout.ts must expand the
-// same seats from the same IR (scene3d-crowd.test.mjs).
+// same seats from the same IR (scene3d-crowd.test.mts).
 type crowdFixture struct {
 	Actions  []CrowdActionInfo    `json:"actions"`
 	Crowds   []crowdFixtureCrowd  `json:"crowds"`
@@ -344,7 +344,7 @@ type crowdFixtureCrowd struct {
 }
 
 // crowdSeatDigest is FNV-1a over every seat's integer fields, in order.
-// scene3d-crowd.test.mjs computes the same digest over the browser layout.
+// scene3d-crowd.test.mts computes the same digest over the browser layout.
 func crowdSeatDigest(seats []CrowdSeat) uint32 {
 	h := uint32(2166136261)
 	mix := func(v uint32) {

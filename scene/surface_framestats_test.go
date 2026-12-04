@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The mount's getFrameStats returns these names (client/js/scene3d-frame-meter.test.js
+// The mount's getFrameStats returns these names (client/js/scene3d-frame-meter.test.ts
 // pins the same list on the JavaScript side).
 var frameStatsFields = []string{"backend", "adapter", "fallbackReason", "tier", "governed", "frames", "fps", "frameMS", "frameP95MS",
 	"cpuMS", "cpuP95MS", "gpuMS", "gpuP95MS", "gpuSamples", "gpuTimer", "pixelRatio", "width", "height",

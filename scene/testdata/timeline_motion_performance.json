@@ -12,7 +12,7 @@
     "client/runtime/motion/track.ts": "82d725c4d900d87cf90625c3751622acd7cb8c7948db5a095bf02d851e9dd5b1",
     "client/runtime/motion/transport.ts": "3c8c2c212094818cdc1aad4e65f8bd62378361991c17017d0e84dc2a2c20fb3f",
     "scene/testdata/timeline_motion_bench/main.go": "32f824c106069c2279058301fa32aa2aeed99ae2ee0fe2913f5af4897d18ae46",
-    "client/js/timeline-motion.bench.mjs": "c2f20ac6e7cbac237dc17be728db4ebbf8014f13664a55d4e13d54cb7c5c5a9f"
+    "client/js/timeline-motion.bench.mts": "c2f20ac6e7cbac237dc17be728db4ebbf8014f13664a55d4e13d54cb7c5c5a9f"
   },
   "environment": {
     "node": "v22.23.2",

@@ -6,7 +6,7 @@
 # The file is the output of `elio emit ts --set ocean --global
 # __gosx_scene3d_elio_ocean`: one classic script that assigns a frozen object
 # holding every ocean kernel's WGSL, GLSL, bindings and uniform layouts. Do not
-# edit it by hand. The drift test (client/js/scene3d-elio-ocean-kernels.test.mjs)
+# edit it by hand. The drift test (client/js/scene3d-elio-ocean-kernels.test.mts)
 # checks the embedded SHA-256 against the sources in the file; set ELIO_DIR to
 # also have it regenerate and compare byte for byte.
 set -euo pipefail

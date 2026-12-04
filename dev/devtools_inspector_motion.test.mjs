@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {webcrypto} from "node:crypto";
 import vm from "node:vm";
-import {FakeDocument, FakeElement, FakeListenerTarget} from "../client/js/runtime-test-harness.js";
+import {FakeDocument, FakeElement, FakeListenerTarget} from "../client/js/runtime-test-harness.ts";
 
 const read = name => readFileSync(new URL(name,import.meta.url),"utf8");
 const core = read("../client/js/bootstrap-src/06-motion-core.ts");

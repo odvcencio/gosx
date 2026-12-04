@@ -503,7 +503,7 @@ jobs:
         with:
           node-version: '22.23.4'
 
-      # scene3d-transmission.test.js runs `go run ./scene/testdata/volume-command`
+      # scene3d-transmission.test.ts runs `go run ./scene/testdata/volume-command`
       # with a 60 s limit. Without this step the runner's own Go fetches the
       # go.mod toolchain and every module inside that limit.
       - name: Set up Go for typed scene fixtures

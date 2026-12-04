@@ -1,5 +1,5 @@
 // Exports real Go-authored motion graphs and independently sampled native poses
-// for client/js/timeline-motion.bench.mjs. Not part of an application runtime.
+// for client/js/timeline-motion.bench.mts. Not part of an application runtime.
 package main
 
 import (

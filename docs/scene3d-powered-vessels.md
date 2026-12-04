@@ -254,7 +254,7 @@ Limits:
 
 ## Cost
 
-`client/js/scene3d-vessel-powered.bench.mjs` runs the liner with 2,900 parented
+`client/js/scene3d-vessel-powered.bench.mts` runs the liner with 2,900 parented
 agents, 5% changing per 10 Hz tick, on poses that Go produced for a storm (max
 roll 1.5 degrees, max pitch 1.0 degree). Node, no GPU, median of five runs:
 
@@ -271,10 +271,10 @@ Checks you can run:
 
 ```sh
 go test ./vessel ./scene                                        # model, decks, wire
-node --test client/js/scene3d-vessel-*.test.js                  # decoder, decks, cutaway
-node client/js/scene3d-vessel-powered.bench.mjs                 # cost
+node --test client/js/scene3d-vessel-*.test.*                  # decoder, decks, cutaway
+node client/js/scene3d-vessel-powered.bench.mts                 # cost
 SCENE3D_TOOLS_DIR=<dir> SCENE3D_BROWSER=<chromium> \
-  node scripts/scene3d-vessel-cutaway.mjs [shadows]             # pixels in a real browser
+  node scripts/scene3d-vessel-cutaway.mts [shadows]             # pixels in a real browser
 ```
 
 Primitive `InstancedMesh.ParentNode` batches use the same named-parent lookup

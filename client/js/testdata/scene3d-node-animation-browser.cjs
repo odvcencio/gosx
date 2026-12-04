@@ -11,7 +11,7 @@ const errors = [], warnings = [];
 const fail = (m) => { errors.push(m); };
 
 // ---- Bounded VM extraction of the GLB fixture from the existing test file ----
-const testPath = path.join(REPO, 'client', 'js', 'scene3d-node-animation.test.js');
+const testPath = path.join(REPO, 'client', 'js', 'scene3d-node-animation.test.ts');
 const testSrc = fs.readFileSync(testPath, 'utf8');
 const a = testSrc.indexOf('const S =');
 const b = testSrc.indexOf('function mountTRSEngine');
