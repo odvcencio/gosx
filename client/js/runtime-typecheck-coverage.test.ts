@@ -12,11 +12,12 @@ const test = require("node:test");
 
 const runtimeRoot = path.resolve(__dirname, "../runtime");
 const ts = require("../runtime/node_modules/typescript");
-const ratchets = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "typecheck-ratchets.json"), "utf8"));
-const relative = (file) => path.relative(runtimeRoot, file).split(path.sep).join("/");
+type RatchetCheck = { config: string; joined?: Record<string, string[]> };
+const ratchets: Record<string, RatchetCheck> = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "typecheck-ratchets.json"), "utf8"));
+const relative = (file: string): string => path.relative(runtimeRoot, file).split(path.sep).join("/");
 
-function runtimeSources(dir = runtimeRoot) {
-  const found = [];
+function runtimeSources(dir: string = runtimeRoot): string[] {
+  const found: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === "node_modules") continue;
     const full = path.join(dir, entry.name);
@@ -26,7 +27,7 @@ function runtimeSources(dir = runtimeRoot) {
   return found.sort();
 }
 
-function programFiles(config) {
+function programFiles(config: string): string[] {
   const parsed = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, ts.sys);
   assert.deepEqual(parsed.errors, [], config + " has config errors");
   return parsed.fileNames.map(relative);
@@ -34,7 +35,7 @@ function programFiles(config) {
 
 test("every client/runtime TypeScript source is type-checked", () => {
   const checked = new Set();
-  for (const config of ["tsconfig.json", "tsconfig.scene3d.json", "tsconfig.host.json", "tsconfig.tests.json"]) {
+  for (const config of ["tsconfig.json", ...Object.values(ratchets).map((check) => check.config)]) {
     for (const file of programFiles(config)) checked.add(file);
   }
   for (const check of Object.values(ratchets)) {
@@ -49,7 +50,7 @@ test("every client/runtime TypeScript source is type-checked", () => {
 function navigationBuildSources() {
   const main = fs.readFileSync(path.resolve(__dirname, "../../cmd/buildbootstrap/main.go"), "utf8");
   const block = /var navigationSources = \[\]source\{([\s\S]*?)\n\}/.exec(main);
-  assert.ok(block, "navigationSources not found in cmd/buildbootstrap/main.go");
+  if (!block) throw new Error("navigationSources not found in cmd/buildbootstrap/main.go");
   const entries = [...block[1].matchAll(/sourceFile\(([^)]*)\)/g)].map((match) => match[1].trim());
   assert.ok(entries.length > 0, "navigationSources has no sourceFile entries");
   return entries.map((entry) => {
@@ -57,7 +58,7 @@ function navigationBuildSources() {
     if (!literal) {
       assert.match(entry, /^[A-Za-z_]\w*$/, "unreadable navigationSources entry " + entry);
       literal = new RegExp("\\b" + entry + "\\s*=\\s*\"([^\"]+)\"").exec(main)?.[1];
-      assert.ok(literal, "cannot resolve navigationSources entry " + entry);
+      if (!literal) throw new Error("cannot resolve navigationSources entry " + entry);
     }
     assert.match(literal, /^\.\.\/runtime\//, "navigationSources entry outside client/runtime: " + literal);
     return literal.slice("../runtime/".length);
@@ -72,16 +73,16 @@ test("the host ratchet joins the navigation fragments in build order", () => {
   const standalone = built.filter((file) => program.has(file));
   const fragments = built.slice(standalone.length);
   assert.deepEqual(built.slice(0, standalone.length), standalone, "a standalone script sits between joined fragments");
-  assert.deepEqual(Object.values(ratchets["host-strict"].joined), [fragments]);
+  assert.deepEqual(Object.values(ratchets["host-strict"].joined ?? {}), [fragments]);
 });
 
 test("runtime TypeScript sources never switch the checker off", () => {
-  const offenders = runtimeSources().filter((file) => /@ts-nocheck\b/.test(fs.readFileSync(path.join(runtimeRoot, file), "utf8")));
+  const offenders = runtimeSources().filter((file: string) => /@ts-nocheck\b/.test(fs.readFileSync(path.join(runtimeRoot, file), "utf8")));
   assert.deepEqual(offenders, [], "@ts-nocheck hides a file from every check; fix its errors or let the ratchet count them");
 });
 
 test("the type checks pin their ambient types and the host check is strict", () => {
-  for (const config of ["tsconfig.json", "tsconfig.scene3d.json", "tsconfig.host.json", "tsconfig.scene3d.ratchet.json", "tsconfig.tests.json"]) {
+  for (const config of ["tsconfig.json", "tsconfig.scene3d.json", ...Object.values(ratchets).map((check) => check.config)]) {
     const parsed = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, ts.sys);
     assert.deepEqual(parsed.options.types, [], config + " must set types: [] so installed @types packages cannot change results");
   }
@@ -98,11 +99,40 @@ test("the type checks pin their ambient types and the host check is strict", () 
 
 test("the host ratchet program excludes exactly its joined fragments", () => {
   const program = new Set(programFiles(ratchets["host-strict"].config));
-  for (const parts of Object.values(ratchets["host-strict"].joined)) {
+  for (const parts of Object.values(ratchets["host-strict"].joined ?? {})) {
     for (const part of parts) assert.ok(!program.has(part), part + " is checked twice");
   }
   for (const file of runtimeSources().filter((name) => /^(host|motion|wasm)\//.test(name) && !/\.test\.(?:ts|mts|cts)$/.test(name))) {
-    const joined = Object.values(ratchets["host-strict"].joined).flat();
+    const joined = Object.values(ratchets["host-strict"].joined ?? {}).flat();
     assert.ok(program.has(file) || joined.includes(file), file + " is outside the host ratchet");
   }
+});
+
+// Keep buildbootstrap's embedded-script registry in the strict program, including
+// worklets and the cartridge source that must stay outside its served assets.
+function embeddedBuildSources() {
+  const source = fs.readFileSync(path.resolve(__dirname, "../../cmd/buildbootstrap/embedded_scripts.go"), "utf8");
+  const block = /var embeddedScripts = \[\]embeddedScript\{([\s\S]*?)\n\}/.exec(source);
+  if (!block) throw new Error("embeddedScripts registry missing");
+  const entries = [...block[1].matchAll(/\{"([^"]+\.ts)",\s*"([^"]+\.js)"\}/g)];
+  assert.equal(entries.length, 9, "all nine embedded scripts must remain in the registry");
+  return entries.map((entry) => relative(path.resolve(__dirname, entry[1])));
+}
+
+test("every embedded TypeScript source has strict coverage without suppressions", () => {
+  const check = ratchets["embedded-strict"];
+  assert.ok(check, "embedded-strict ratchet missing");
+  const config = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, check.config), {}, ts.sys);
+  assert.equal(config.options.strict, true);
+  assert.deepEqual(config.options.types, []);
+  const sources = embeddedBuildSources(), program = new Set(programFiles(check.config));
+  for (const file of sources) {
+    assert.ok(program.has(file), file + " is outside embedded-strict");
+    assert.doesNotMatch(fs.readFileSync(path.join(runtimeRoot, file), "utf8"), /@ts-(?:nocheck|ignore|expect-error)\b/);
+  }
+  assert.ok(sources.includes("../../gameboy/src/runtime.ts"));
+  assert.ok(!sources.some((file) => file.includes("/assets/") || file.includes("/vendor/")));
+  const pkg = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "package.json"), "utf8"));
+  assert.match(pkg.scripts.typecheck, /npm run typecheck:embedded-ratchet/);
+  assert.match(pkg.scripts["typecheck:embedded-ratchet"], /typecheck-ratchet\.mts embedded-strict/);
 });

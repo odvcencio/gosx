@@ -158,7 +158,6 @@
   "../js/runtime-scene3d-scatter-lod.test.ts": 10,
   "../js/runtime-source.ts": 1,
   "../js/runtime-test-harness.ts": 1695,
-  "../js/runtime-typecheck-coverage.test.ts": 11,
   "../js/runtime.bench.ts": 71,
   "../js/scene-html-perspective.test.mts": 31,
   "../js/scene-node-focus.test.mts": 74,

@@ -1201,17 +1201,15 @@ func (a *App) servePublic(w http.ResponseWriter, r *http.Request) bool {
 	cleanPath := path.Clean("/" + r.URL.Path)
 
 	MarkObservedRequest(r, "public", cleanPath)
-	// A version query marks the URL as content-addressed by the app (the
-	// scaffold's publicAsset helper stamps mtime+size), so the response for
-	// that exact URL never changes and a year of immutable caching is safe.
-	// Unversioned URLs keep revalidation: the app may overwrite the file in
-	// place and the next view must see it.
+	// Build-manifest stylesheet copies have content-hashed filenames. Legacy
+	// application-versioned URLs also opt into immutable caching. Plain public
+	// URLs revalidate because their contents may change between deployments.
 	if strings.EqualFold(filepath.Ext(fsPath), ".webmanifest") {
 		w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
 	} else if contentType := mediatype.ForServing(filepath.Ext(fsPath)); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}
-	if r.URL.Query().Get("v") != "" {
+	if r.URL.Query().Get("v") != "" || a.isHashedPublicAsset(cleanPath) {
 		httpcache.MarkImmutableAsset(w, r)
 	} else {
 		w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")

@@ -2,11 +2,12 @@
   "name": "@gosx/runtime-contract",
   "private": true,
   "scripts": {
-    "typecheck": "npm run typecheck:abi && npm run typecheck:scene3d && npm run typecheck:scene3d-ratchet && npm run typecheck:host-ratchet && npm run typecheck:tests-ratchet",
+    "typecheck": "npm run typecheck:abi && npm run typecheck:scene3d && npm run typecheck:scene3d-ratchet && npm run typecheck:host-ratchet && npm run typecheck:embedded-ratchet && npm run typecheck:tests-ratchet",
     "typecheck:abi": "tsc --project tsconfig.json",
     "typecheck:scene3d": "tsc --project tsconfig.scene3d.json",
     "typecheck:scene3d-ratchet": "node scripts/typecheck-ratchet.mts scene3d-noimplicitany",
     "typecheck:host-ratchet": "node scripts/typecheck-ratchet.mts host-strict",
+    "typecheck:embedded-ratchet": "node scripts/typecheck-ratchet.mts embedded-strict",
     "typecheck:tests-ratchet": "node scripts/typecheck-ratchet.mts tests-strict"
   },
   "devDependencies": {

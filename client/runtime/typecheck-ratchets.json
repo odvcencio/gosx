@@ -13,5 +13,9 @@
     "joined": {
       "host/navigation.joined.ts": ["host/navigation.ts", "host/navigation-page-services.ts"]
     }
+  },
+  "embedded-strict": {
+    "config": "tsconfig.embedded.json",
+    "baseline": "embedded-strict-baseline.json"
   }
 }

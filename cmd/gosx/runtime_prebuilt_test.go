@@ -609,12 +609,12 @@ func TestResolveWASMCompilerForProjectModeTinyGoNeverFallsBack(t *testing.T) {
 	}
 }
 
-func TestResolveWASMCompilerForProjectRejectsOfflineOnCacheMiss(t *testing.T) {
+func TestResolveWASMCompilerForProjectUsesGoOfflineOnCacheMiss(t *testing.T) {
 	stubResolveProjectGoSXVersion(t, "v1.2.3", false, true)
 	t.Setenv(runtimeCacheEnv, t.TempDir())
-	_, _, _, err := resolveWASMCompilerForProject(BuildOptions{Offline: true}, t.TempDir(), lookPathAlwaysFails)
-	if err == nil || !strings.Contains(err.Error(), "--offline") {
-		t.Fatalf("expected an --offline error, got %v", err)
+	compiler, _, bundle, err := resolveWASMCompilerForProject(BuildOptions{Offline: true}, t.TempDir(), lookPathAlwaysFails)
+	if err != nil || compiler != wasmCompilerGo || bundle != nil {
+		t.Fatalf("offline cache miss must keep building with Go: %q %v %v", compiler, bundle, err)
 	}
 }
 
@@ -648,19 +648,47 @@ func TestResolveWASMCompilerForProjectOfflineSucceedsOnCacheHit(t *testing.T) {
 	}
 }
 
-func TestResolveWASMCompilerForProjectRejectsLocalReplaceDevBuild(t *testing.T) {
+func TestResolveWASMCompilerForProjectUsesGoForLocalSourceWithoutTinyGo(t *testing.T) {
 	stubResolveProjectGoSXVersion(t, "", true, true)
-	_, _, _, err := resolveWASMCompilerForProject(BuildOptions{}, t.TempDir(), lookPathAlwaysFails)
-	if err == nil || !strings.Contains(err.Error(), "local source build") {
-		t.Fatalf("expected a local-source-build error, got %v", err)
+	compiler, _, bundle, err := resolveWASMCompilerForProject(BuildOptions{}, t.TempDir(), lookPathAlwaysFails)
+	if err != nil || compiler != wasmCompilerGo || bundle != nil {
+		t.Fatalf("source build must fall back to Go: %q %v %v", compiler, bundle, err)
 	}
 }
 
-func TestResolveWASMCompilerForProjectRejectsPseudoVersion(t *testing.T) {
+func TestResolveWASMCompilerForProjectUsesGoForUnreleasedSourceWithoutTinyGo(t *testing.T) {
 	stubResolveProjectGoSXVersion(t, "v0.0.0-20240101000000-abcdef012345", false, true)
-	_, _, _, err := resolveWASMCompilerForProject(BuildOptions{}, t.TempDir(), lookPathAlwaysFails)
-	if err == nil || !strings.Contains(err.Error(), "not a stable release version") {
-		t.Fatalf("expected a not-a-stable-release error, got %v", err)
+	compiler, _, bundle, err := resolveWASMCompilerForProject(BuildOptions{}, t.TempDir(), lookPathAlwaysFails)
+	if err != nil || compiler != wasmCompilerGo || bundle != nil {
+		t.Fatalf("source build must fall back to Go: %q %v %v", compiler, bundle, err)
+	}
+}
+
+func TestResolveWASMCompilerForProjectWarnsOnceWhenPrebuiltUnavailable(t *testing.T) {
+	t.Setenv(runtimeModeEnv, "auto")
+	t.Setenv("TINYGO", "")
+	t.Setenv(runtimeCacheEnv, t.TempDir())
+	stubResolveProjectGoSXVersion(t, "v1.2.3", false, true)
+	previousFetcher := newDefaultRuntimeArtifactFetcher
+	newDefaultRuntimeArtifactFetcher = func(string, string) runtimeArtifactFetcher {
+		return &fakeRuntimeArtifactFetcher{err: errors.New("release unavailable")}
+	}
+	defer func() { newDefaultRuntimeArtifactFetcher = previousFetcher }()
+	log, err := os.Create(filepath.Join(t.TempDir(), "warning.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	previousStderr := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = previousStderr }()
+	compiler, path, bundle, err := resolveWASMCompilerForProject(BuildOptions{}, t.TempDir(), lookPathAlwaysFails)
+	if err != nil || compiler != wasmCompilerGo || path != "" || bundle != nil {
+		t.Fatalf("missing tools must keep production build working: %q %q %v %v", compiler, path, bundle, err)
+	}
+	warning := readFile(t, log.Name())
+	if strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "standard Go WASM with production packaging") || !strings.Contains(warning, "https://tinygo.org/getting-started/install/") {
+		t.Fatalf("expected one fallback line with an install hint: %s", warning)
 	}
 }
 
