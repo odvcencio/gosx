@@ -158,7 +158,10 @@ fn sampleShadow(worldPos : vec3<f32>, viewZ : f32) -> f32 {
   // Tighter cascades need less bias; loosen it for cascade 2 which spans
   // a larger volume per texel.
   let bias = 0.003 + 0.003 * f32(idx);
-  let depthRef = proj.z - bias;
+  // The light matrix yields GL clip depth (-1..1); the shadow pass remaps it
+  // to WebGPU's 0..1 (see shadow-depth.wgsl vs_main), so the reference takes
+  // the same mapping. The headless port does this in ndcToDepth.
+  let depthRef = proj.z * 0.5 + 0.5 - bias;
   return textureSampleCompareLevel(shadowMap, shadowSampler, uv, idx, depthRef);
 }
 
@@ -220,6 +223,9 @@ fn perturbNormal(geomN : vec3<f32>, worldPos : vec3<f32>, uv : vec2<f32>) -> vec
   let st1 = dpdx(uv);
   let st2 = dpdy(uv);
   let det = st1.x * st2.y - st2.x * st1.y;
+  // Sample before the per-pixel early return: WGSL allows textureSample only
+  // in uniform control flow, and Chrome rejects the module otherwise.
+  let mapped = textureSample(normalMapTexture, normalMapSampler, uv).xyz * 2.0 - vec3<f32>(1.0);
   if (abs(det) < 1e-5) {
     return geomN;
   }
@@ -227,7 +233,6 @@ fn perturbNormal(geomN : vec3<f32>, worldPos : vec3<f32>, uv : vec2<f32>) -> vec
   let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;
   let T = normalize(tangentRaw - geomN * dot(geomN, tangentRaw));
   let B = normalize(cross(geomN, T));
-  let mapped = textureSample(normalMapTexture, normalMapSampler, uv).xyz * 2.0 - vec3<f32>(1.0);
   return normalize(mat3x3<f32>(T, B, geomN) * mapped);
 }
 

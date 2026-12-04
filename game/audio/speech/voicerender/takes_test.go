@@ -289,8 +289,14 @@ func TestBoothListensOnLoopbackOnly(t *testing.T) {
 }
 
 func TestBoothPageCarriesRecorderAndMeter(t *testing.T) {
+	// Implementation names and formatting belong to the authored TypeScript;
+	// boothJS is now minified. The worklet registration below checks served JS.
+	source, err := os.ReadFile("boothui/booth.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"getUserMedia", "audioWorklet.addModule", "echoCancellation: false", "retake", "meter"} {
-		if !strings.Contains(string(boothJS)+string(boothIndex), want) {
+		if !strings.Contains(string(source)+string(boothIndex), want) {
 			t.Errorf("booth page lacks %q", want)
 		}
 	}

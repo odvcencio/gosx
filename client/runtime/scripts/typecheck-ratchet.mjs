@@ -112,7 +112,6 @@ for (const diagnostic of program.getSemanticDiagnostics()) {
 const suppression = /@ts-(?:ignore|expect-error)\b/g;
 for (const sourceFile of program.getSourceFiles()) {
   const file = relative(sourceFile.fileName);
-  if (file.startsWith("..") && !file.startsWith("../js/")) continue; // TypeScript's lib files
   if (file.includes("node_modules/")) continue;
   for (const match of sourceFile.text.matchAll(suppression)) add(sourceName(sourceFile, match.index));
 }
