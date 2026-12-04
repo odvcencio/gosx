@@ -21,6 +21,7 @@ function runtime(reduce = false, features = ['particle-burst']) {
   const context = vm.createContext({ window, document, console, performance: { now: () => clock }, Date, setTimeout, clearTimeout });
   vm.runInContext(read('bootstrap-src/06-motion-core.ts'), context);
   vm.runInContext(ts.transpileModule(read('../runtime/scene3d/command-runtime.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  vm.runInContext(read('../runtime/host/compatibility.ts'), context);
   vm.runInContext(ts.transpileModule(read('../runtime/scene3d/script-loader.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   vm.runInContext('window.__gosx_scene3d_api.loadPresentation = ensureSceneGatedFeatureLoaded', context);
   context.gosxApplyCurrentScriptNonce = script => { script.nonce = document.querySelector()?.nonce; };

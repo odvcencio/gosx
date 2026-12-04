@@ -78,3 +78,19 @@ test("the preload fallback matches the whole feature name, not a prefix", async 
   assert.deepEqual(env.fetchCalls.map((c) => String(c.url)), ["/gosx/bootstrap-feature-engine.js"]);
   assert.equal(env.context.__engine_calls, 1);
 });
+
+test("text layout releases a failed load during the error event without clearing an immediate retry", async () => {
+  const env = createContext({});
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  const scripts = [];
+  env.document.head.appendChild = script => { scripts.push(script); return script; };
+  const load = env.context.__gosx_load_text_layout_engine;
+  const first = load();
+  scripts[0].onerror(new Error("network failure"));
+  const second = load();
+  assert.equal(scripts.length, 2, "the error event must release the old load synchronously");
+  assert.equal(await first, false);
+  assert.equal(load(), second, "the old rejection must not clear the new promise");
+  scripts[1].onload();
+  assert.equal(await second, false);
+});

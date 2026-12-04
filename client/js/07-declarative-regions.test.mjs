@@ -193,6 +193,7 @@ function runModule(regions, payload, opts) {
   ctx.window.document = ctx.document;
   const timers = installManualTimers(ctx);
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(new URL("../runtime/host/compatibility.ts", import.meta.url), "utf8"), ctx);
   vm.runInContext(transpile(fs.readFileSync(new URL("../runtime/scene3d/script-loader.ts", import.meta.url), "utf8")), ctx);
   vm.runInContext(scene3dBridgeSrc, ctx);
   vm.runInContext(moduleSrc, ctx);

@@ -44,25 +44,18 @@ function ensureSceneGatedFeatureLoaded(kind: string, datasetKey: string, fallbac
   if (sceneGatedFeaturePromises[kind]) return sceneGatedFeaturePromises[kind];
   const name = "scene3d-" + kind, url = resolveSceneSubFeatureURL(datasetKey, fallback || "");
   if (!url) { const missing = new Error(name + " chunk URL was not advertised"); return required ? sceneGatedFeatureFailed(name, "", missing) : Promise.reject(missing); }
-  const promise = new Promise<any>(function(resolve, reject) {
-    const script = document.createElement("script"); script.async = false;
-    script.type = "text/javascript";
-    script.setAttribute("type", "text/javascript");
-    script.setAttribute("crossorigin", "anonymous");
-    script.setAttribute("referrerpolicy", "no-referrer");
-    script.setAttribute("data-gosx-script", "feature-" + name);
-    const integrity = resolveSceneSubFeatureURL(datasetKey.replace(/Url$/, "Integrity"), "");
-    if (integrity) script.setAttribute("integrity", integrity);
-    script.src = url; script.setAttribute("src", url);
-    if (typeof gosxApplyCurrentScriptNonce === "function") gosxApplyCurrentScriptNonce(script);
-    script.onload = function() {
+  const promise = window.__gosx.host.scripts.load({
+    src: url, role: "feature-" + name, async: false, parent: document.head, removeOnError: false,
+    integrity: resolveSceneSubFeatureURL(datasetKey.replace(/Url$/, "Integrity"), ""),
+    nonce: typeof gosxApplyCurrentScriptNonce === "function" ? gosxApplyCurrentScriptNonce : undefined,
+    ready() {
       const loaded = sceneGatedFeatureAPI(kind);
-      if (loaded) resolve(loaded); else reject(new Error(name + " chunk loaded but did not publish API"));
-    };
-    script.onerror = function(error) { reject((error as any)?.message ? error : new Error("failed to load " + name + " chunk")); };
-    document.head.appendChild(script);
+      if (!loaded) throw new Error(name + " chunk loaded but did not publish API");
+      return loaded;
+    },
+    failure(error: any) { return error?.message ? error : new Error("failed to load " + name + " chunk"); },
   });
-  sceneGatedFeaturePromises[kind] = promise.catch(function(error) {
+  sceneGatedFeaturePromises[kind] = promise.catch(function(error: any) {
     delete sceneGatedFeaturePromises[kind];
     if (kind === "webgl" || kind === "webgpu") window["__gosx_scene3d_" + kind + "_feature_promise"] = null;
     return sceneGatedFeatureFailed(name, url, error);

@@ -6,6 +6,7 @@ const ts = require("../runtime/node_modules/typescript");
 
 function transpileScene3DSource(file, source = fs.readFileSync(path.join(__dirname, file), "utf8")) {
   if (file.endsWith("/optional-chunks.ts")) source = fs.readFileSync(path.join(__dirname, "../runtime/generated/scene-chunks.ts"), "utf8") + "\n" + source;
+  if (/\/(script-loader|optional-chunks)\.ts$/.test(file)) source = fs.readFileSync(path.join(__dirname, "../runtime/host/compatibility.ts"), "utf8") + "\n" + source;
   return ts.transpileModule(source, {
     fileName: file,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },

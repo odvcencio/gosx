@@ -38,6 +38,7 @@ var manifestFieldPolicies = func() map[string]manifestFieldPolicy {
 			policies[path] = manifestFieldPolicy{class, modelled, loader, rationale}
 		}
 	}
+	add("", "lazyChunks", manifestMetadata, true, "island/island.go:scene3DLazyChunks", "Per-page wire accounting inventory; engine content and public API calls select the actual fetch, not this metadata. Crawl accounts its URLs separately as lazy scripts.")
 	add("", "features", manifestFetchedGated, false, "client/js/bootstrap-src/26-runtime-tail.ts:234,258-273", "Opt-in feature names select chunk URLs from the bootstrap; loader variant and chunk gates are not modelled.")
 	add("", "preview", manifestFetchedGated, false, "client/js/bootstrap-src/26-runtime-tail.ts:252-255,30k-tail-init.ts:65-67", "Preview relay state conditionally selects the runtime; that environment gate remains potential and incomplete.")
 	add("", "version", manifestMetadata, true, "client/js/bootstrap-src/10-runtime-scene-utils.ts:51-68", "Schema version; parsing selects no URL. The scanner separately rejects unsupported versions.")

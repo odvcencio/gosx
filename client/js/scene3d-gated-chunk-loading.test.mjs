@@ -14,7 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(import.meta.url)("../runtime/node_modules/typescript");
 const read = (rel) => fs.readFileSync(path.join(here, rel), "utf8");
 const transpile = (rel) => ts.transpileModule(read(rel), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const loaderSource = transpile("../runtime/scene3d/script-loader.ts");
+const loaderSource = read("../runtime/host/compatibility.ts") + "\n" + transpile("../runtime/scene3d/script-loader.ts");
 const bridgeSource = transpile("../runtime/scene3d/command-bridge.ts");
 
 // sandbox evaluates the loader and the public command bridge against a page
