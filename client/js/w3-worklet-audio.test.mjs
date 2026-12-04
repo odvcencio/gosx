@@ -3,23 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { createRequire } from "node:module";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import { fileURLToPath } from "node:url";
 
-const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ts = require("../runtime/node_modules/typescript");
 
 const bridgePath = path.join(here, "../runtime/host/audio-worklet-bridge.ts");
 const bridgeSourceTS = fs.readFileSync(bridgePath, "utf8");
-const bridgeSourceJS = ts.transpileModule(bridgeSourceTS, {
-  fileName: "audio-worklet-bridge.ts",
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.None,
-    strict: true,
-  },
-}).outputText;
+const bridgeSourceJS = transpileRuntimeSource("../runtime/host/audio-worklet-bridge.ts", bridgeSourceTS);
 
 function loadBridge(envOverrides = {}) {
   const windowObj = envOverrides.window || {};

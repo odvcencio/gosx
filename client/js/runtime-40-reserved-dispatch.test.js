@@ -1,6 +1,7 @@
 "use strict";
 
 const test = require("node:test");
+const { transpileRuntimeSource } = require("./runtime-source.js");
 const assert = require("node:assert/strict");
 const {
   FakeElement, createContext, runScript, patchSource, navigationSource,
@@ -19,7 +20,7 @@ test("current patch chunk accepts ABI-3 markers through the published runtime co
     wrapper.appendChild(button);
     const env = createContext({ elements: [wrapper] });
     if (abiVersion !== undefined) {
-      runScript(fs.readFileSync(path.join(__dirname, "../runtime/host/compatibility.ts"), "utf8"), env.context, "compatibility.ts");
+      runScript(transpileRuntimeSource("../runtime/host/compatibility.ts"), env.context, "compatibility.ts");
       runScript(fs.readFileSync(path.join(__dirname, "../runtime/generated/runtime-abi.ts"), "utf8"), env.context, "runtime-abi.ts");
       env.context.__gosx_runtime_contract = { ...env.context.__gosx_runtime_contract, abiVersion };
       runScript("const gosxRuntime = window.__gosx.runtime;\n" + fs.readFileSync(path.join(__dirname, "../runtime/wasm/abi.ts"), "utf8"), env.context, "abi.ts");
@@ -137,7 +138,7 @@ test("current bootstrap rejects pre-dispatch-op WASM in the handshake", () => {
  const path = require("node:path");
  const env = createContext({});
  runScript(fs.readFileSync(path.join(__dirname, "../runtime/generated/runtime-abi.ts"), "utf8"), env.context, "runtime-abi.ts");
- runScript(fs.readFileSync(path.join(__dirname, "../runtime/host/compatibility.ts"), "utf8"), env.context, "compatibility.ts");
+ runScript(transpileRuntimeSource("../runtime/host/compatibility.ts"), env.context, "compatibility.ts");
  runScript("const gosxRuntime = window.__gosx.runtime;\n" + fs.readFileSync(path.join(__dirname, "../runtime/wasm/abi.ts"), "utf8"), env.context, "abi.ts");
  const contract = env.context.__gosx_runtime_contract;
  const handshake = { abiVersion: 3, mailboxVersion: contract.mailboxVersion, manifestHash: contract.manifestHash, variant: "core", featureMask: contract.variants.core };

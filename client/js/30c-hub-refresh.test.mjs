@@ -1,17 +1,14 @@
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const dirname = path.dirname(fileURLToPath(import.meta.url));
 const connections = [
   hostFragmentScope,
-  fs.readFileSync(path.join(dirname, "..", "runtime", "host", "hubs.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/hubs.ts"),
 ].join("\n");
-const disconnect = fs.readFileSync(path.join(dirname, "..", "runtime", "host", "hub-disposal.ts"), "utf8");
+const disconnect = transpileRuntimeSource("../runtime/host/hub-disposal.ts");
 
 function createContext() {
   let nextTimer = 1;

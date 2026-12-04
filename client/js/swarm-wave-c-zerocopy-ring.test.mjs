@@ -1,12 +1,9 @@
+import { transpileRuntimeSource } from "./runtime-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const workerSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "engine-worker.ts"), "utf8");
+const workerSource = transpileRuntimeSource("../runtime/host/engine-worker.ts");
 
 const RING_MAGIC = 0x52585347;
 const RING_VERSION = 1;

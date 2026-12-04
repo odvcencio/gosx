@@ -3,6 +3,7 @@
 // hook the behavior is the behavior before the seam existed.
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -177,8 +178,8 @@ function runActions({ queue } = {}) {
   vm.createContext(ctx);
   vm.runInContext([
     hostFragmentScope,
-    read("..", "runtime", "host", "request.ts"),
-    actionsSrc,
+    transpileRuntimeSource("../runtime/host/request.ts"),
+    transpileRuntimeSource("../runtime/host/actions.ts", actionsSrc),
   ].join("\n"), ctx);
   return { listeners, fetches };
 }

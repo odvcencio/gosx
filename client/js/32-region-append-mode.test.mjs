@@ -10,6 +10,7 @@
 // document.createElement("template").
 import { createRequire } from 'node:module';
 import { hostFragmentScope } from "./host-test-source.js";
+import { transpileRuntimeSource } from "./runtime-source.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -23,7 +24,7 @@ const transpile = source => ts.transpileModule(source, { compilerOptions: { targ
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
   hostFragmentScope,
-  fs.readFileSync(path.join(__dirname, "..", "runtime", "host", "regions.ts"), "utf8"),
+  transpileRuntimeSource("../runtime/host/regions.ts"),
 ].join("\n");
 // regions.ts calls applySceneCommandScripts(el) unconditionally after every
 // swap (the "P6" declarative scene commands pass) — command-bridge.ts is
@@ -191,7 +192,7 @@ function runModule(regions, payload, opts) {
   };
   ctx.window.document = ctx.document;
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(new URL("../runtime/host/compatibility.ts", import.meta.url), "utf8"), ctx);
+  vm.runInContext(transpileRuntimeSource("../runtime/host/compatibility.ts"), ctx);
   vm.runInContext(transpile(fs.readFileSync(new URL("../runtime/scene3d/script-loader.ts", import.meta.url), "utf8")), ctx);
   vm.runInContext(scene3dBridgeSrc, ctx);
   vm.runInContext(moduleSrc, ctx);
