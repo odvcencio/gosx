@@ -42,9 +42,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 const scene3DPostfxPointsHTML = `<!doctype html>
@@ -183,7 +184,7 @@ type scene3DPostfxPointsResult struct {
 func TestWebGLPostFXDoesNotCorruptPointSize(t *testing.T) {
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
-	bootstrapPath := filepath.Join(root, "client", "js", "bootstrap.js")
+	bootstrapPath := runtimetest.File(t, "bootstrap.js")
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/bootstrap.js", func(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +195,7 @@ func TestWebGLPostFXDoesNotCorruptPointSize(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(scene3DPostfxPointsHTML))
 	})
-	server := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
+	server := httptest.NewServer(withHostCompat(t, root, mux.ServeHTTP))
 	defer server.Close()
 
 	// Force ANGLE/SwiftShader so headless Chrome exercises the REAL WebGL2

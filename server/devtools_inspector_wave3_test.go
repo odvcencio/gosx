@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os/exec"
 	"testing"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestDevtoolsInspectorWave3ReplayWaterfallAndStudioCommitWithNode(t *testing.T) {
@@ -263,7 +265,7 @@ assert.ok(commitBtn, "expected commit button");
 });
 `
 
-	fullScript := "const devtoolsSource = " + quoteJSString(string(devtoolsInspectorJS)) + ";\n" + script
+	fullScript := "const devtoolsSource = " + quoteJSString(string(runtimetest.ReadFile(t, "devtools_inspector.js"))) + ";\n" + script
 	cmd := exec.Command(nodeBin, "-e", fullScript)
 	var out bytes.Buffer
 	cmd.Stdout = &out

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 )
@@ -84,10 +86,10 @@ func TestPerfGraphBuildInventory(t *testing.T) {
 	for _, asset := range managed {
 		id := "framework/runtime/" + asset.Name + ".js"
 		entry, ok := seen[id]
-		if !ok || entry.Owner != "framework" || entry.Kind != "js" || entry.URL != asset.Path || entry.SHA256 != perfBuildDigest(asset.Source) {
+		if !ok || entry.Owner != "framework" || entry.Kind != "js" || entry.URL != asset.Path || entry.SHA256 != perfBuildDigest(runtimetest.ReadFile(t, asset.Name+".js")) {
 			t.Fatalf("managed runtime asset %s: %+v", id, entry)
 		}
-		for suffix, want := range map[string][]byte{"": asset.Source, ".gz": asset.Gzip, ".br": asset.Brotli} {
+		for suffix, want := range map[string][]byte{"": runtimetest.ReadFile(t, asset.Name+".js"), ".gz": runtimetest.ReadFile(t, asset.Name+".js.gz"), ".br": runtimetest.ReadFile(t, asset.Name+".js.br")} {
 			got, err := os.ReadFile(filepath.Join(dist, "assets/runtime", filepath.Base(entry.URL)+suffix))
 			if err != nil || !bytes.Equal(got, want) {
 				t.Fatalf("managed asset %s%s missing: %v", asset.Name, suffix, err)
@@ -114,10 +116,10 @@ func TestPerfGraphBuildInventory(t *testing.T) {
 		}
 	}
 	nav := seen["framework/runtime/navigation.js"]
-	if nav.URL != runtimehost.NavigationRuntimePath || nav.SHA256 != perfBuildDigest([]byte(runtimehost.NavigationRuntime)) {
+	if nav.URL != runtimehost.NavigationRuntimePath || nav.SHA256 != perfBuildDigest(runtimetest.ReadFile(t, "navigation-runtime.min.js")) {
 		t.Fatal("external navigation identity is not bound to the served body")
 	}
-	for suffix, want := range map[string][]byte{"": []byte(runtimehost.NavigationRuntime), ".gz": runtimehost.NavigationRuntimeGzip, ".br": runtimehost.NavigationRuntimeBrotli} {
+	for suffix, want := range map[string][]byte{"": runtimetest.ReadFile(t, "navigation-runtime.min.js"), ".gz": runtimetest.ReadFile(t, "navigation-runtime.min.js.gz"), ".br": runtimetest.ReadFile(t, "navigation-runtime.min.js.br")} {
 		got, err := os.ReadFile(filepath.Join(dist, "assets/runtime", filepath.Base(nav.URL)+suffix))
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatal("revision-specific navigation representation missing", err)

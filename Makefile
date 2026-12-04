@@ -144,6 +144,15 @@ else
 	$(GO) test -timeout 25m ./cmd/gosx
 endif
 
+# Proves the tests read built runtime output: copies the tree to $TMPDIR,
+# deletes the committed client/js bundles listed in client/runtime/bundle.lock.json
+# and client/js/bootstrap*.js, and runs the packages that read runtime output.
+# Whole cmd/gosx runs here, so allow about 25 minutes.
+RUNTIME_OUTPUT_PACKAGES ?= ./runtimetest/... ./server/... ./island/... ./cmd/gosx ./dev/... ./perf/wire/... ./perf/ouroboros/... ./engine/wasm/internal/browserworker/...
+.PHONY: test-without-bundles
+test-without-bundles:
+	GOWORK=off $(GO) run scripts/test-without-bundles.go $(RUNTIME_OUTPUT_PACKAGES)
+
 .PHONY: test-island-aot
 test-island-aot:
 	GOWORK=off $(GO) test -count=1 ./island/aot

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { before } from "node:test";
 import sizeBudgetPolicy from "./size-budget-policy.ts";
 
 const { evaluateSizeBudget } = sizeBudgetPolicy;
@@ -11,6 +12,17 @@ const { evaluateSizeBudget } = sizeBudgetPolicy;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..", "..");
+const runFile = promisify(execFile);
+let runtimeRoot = "";
+let runtimeFiles: Record<string, string> = {};
+before(async () => {
+  runtimeRoot = (await runFile("nice", ["-n", "15", "go", "run", "-p", "4", "./runtimetest/cmd/root"], {
+    cwd: repoRoot,
+    env: { ...process.env, GOWORK: "off" },
+    encoding: "utf8",
+  })).stdout.trim();
+  runtimeFiles = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "runtime-test-files.json"), "utf8"));
+});
 
 // 8 November 2026 (Environment.Terrain, Scatter, Wind and OceanShoreline): the
 // terrain, scatter-band and wind code ships in the new lazy chunk
@@ -4141,7 +4153,9 @@ const routeBudgets = [
 ];
 
 function fileSize(relativePath) {
-  const absolute = path.join(__dirname, relativePath);
+  const name = path.basename(relativePath);
+  assert.ok(runtimeFiles[name], "missing built runtime output " + name);
+  const absolute = path.join(runtimeRoot, runtimeFiles[name]);
   return fs.statSync(absolute).size;
 }
 
@@ -4277,10 +4291,9 @@ test("device-capability gate stays DRY (gosxLowEndHardware, AND-form, no inlined
 //
 // cmd/buildbootstrap/freevars.mjs is the acorn cross-check of the same
 // analysis. It needs npm, so it is a tool, not the gate.
-test("every generated chunk is closed over its own scope plus real globals", () => {
-  execFileSync("go", ["run", ".", "-closure"], {
+test("every generated chunk is closed over its own scope plus real globals", async () => {
+  await runFile("nice", ["-n", "15", "go", "run", "-p", "4", ".", "-closure"], {
     cwd: path.join(repoRoot, "cmd", "buildbootstrap"),
     env: { ...process.env, GOWORK: "off" },
-    stdio: "pipe",
   });
 });

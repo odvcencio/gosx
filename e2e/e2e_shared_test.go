@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/network"
 	cdppage "github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
@@ -94,8 +96,8 @@ func e2eRepoRoot(t *testing.T) string {
 }
 
 // withHostCompat serves the host script for standalone pages using either bootstrap URL layout.
-func withHostCompat(root string, next http.HandlerFunc) http.HandlerFunc {
-	path := filepath.Join(root, "client", "runtime", "host", "host-compat.js")
+func withHostCompat(t *testing.T, root string, next http.HandlerFunc) http.HandlerFunc {
+	path := runtimetest.File(t, "host-compat.js")
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/host-compat.js", "/gosx/host-compat.js":
