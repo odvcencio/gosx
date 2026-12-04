@@ -12,6 +12,7 @@ import (
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/assetmeasure"
 	"m31labs.dev/gosx/internal/bundlepolicy"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestRunExportWritesStaticBundleForStarterApp(t *testing.T) {
@@ -42,7 +43,7 @@ func TestRunExportWritesStaticBundleForStarterApp(t *testing.T) {
 		}
 	}
 	asset := filepath.Join(dir, "dist", "static", filepath.FromSlash(strings.TrimPrefix(runtimehost.ManagedNavigationAsset.Path, "/")))
-	if got := readFile(t, asset); got != string(runtimehost.ManagedNavigationAsset.Source) {
+	if got := readFile(t, asset); got != string(runtimetest.ReadFile(t, "navigation-managed.js")) {
 		t.Fatal("exported navigation runtime differs from the embedded runtime")
 	}
 	for _, suffix := range []string{".gz", ".br"} {
@@ -451,7 +452,7 @@ func TestStaticExportStagesManagedHostAndVideo(t *testing.T) {
 	if err := stageEmbeddedRuntimeAssets(contentDir, refs, func(ref string) (string, error) {
 		fetched = append(fetched, ref)
 		asset, _ := runtimehost.LookupRuntimeAsset(ref)
-		return string(asset.Source), nil
+		return string(runtimetest.ReadFile(t, asset.Name+".js")), nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -468,12 +469,12 @@ func TestStaticExportStagesManagedHostAndVideo(t *testing.T) {
 	}
 	for _, asset := range hostAssets {
 		dst, _ := exportRuntimeOutputPath(contentDir, asset.Path)
-		if got := readFile(t, dst); got != string(asset.Source) {
+		if got := readFile(t, dst); got != string(runtimetest.ReadFile(t, asset.Name+".js")) {
 			t.Errorf("%s differs from the served asset", asset.Name)
 		}
 		for _, variant := range []struct{ suffix, encoding string }{{".br", "br"}, {".gz", "gzip"}} {
 			compressed := []byte(readFile(t, dst+variant.suffix))
-			if err := assetmeasure.VerifySidecar(asset.Source, compressed, variant.encoding); err != nil {
+			if err := assetmeasure.VerifySidecar(runtimetest.ReadFile(t, asset.Name+".js"), compressed, variant.encoding); err != nil {
 				t.Errorf("%s%s: %v", asset.Name, variant.suffix, err)
 			}
 		}

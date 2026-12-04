@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
@@ -148,7 +150,7 @@ func decalServerSized(t *testing.T, withDecal bool, width, height int) (string, 
 		"shaded": true, "background": "#101820", "scene": json.RawMessage(decalSlopeSceneJSON(t, withDecal)),
 	}))
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/atlas.png", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(decalAtlasPNG())
@@ -157,7 +159,7 @@ func decalServerSized(t *testing.T, withDecal bool, width, height int) (string, 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(withHostCompat(root, mux.ServeHTTP))
+	server := httptest.NewUnstartedServer(withHostCompat(t, root, mux.ServeHTTP))
 	// Windows Chrome reaches a WSL server at localhost:<port>, which needs a listener on every interface.
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {

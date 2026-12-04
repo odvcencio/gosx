@@ -9,10 +9,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestReferencesProductionEngineChunk(t *testing.T) {
-	body, err := os.ReadFile("../../client/js/bootstrap-feature-engines.js")
+	body, err := os.ReadFile(runtimetest.File(t, "bootstrap-feature-engines.js"))
 	if err != nil {
 		t.Fatal(err)
 	}

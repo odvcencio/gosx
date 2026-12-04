@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
@@ -153,13 +155,13 @@ func shadowStagePage(t *testing.T, props scene.Props) *browserPage {
 <script src="/gosx/bootstrap-runtime.js"></script>
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('stage'),emit(){},props:%s}).then(handle=>{window.stageHandle=handle;}).catch(error=>{window.mountError=String(error);});</script></body></html>`, int(props.Width), int(props.Height), payload))
-	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write(page)
 		case strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-") && strings.HasSuffix(r.URL.Path, ".js"):
-			http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+			http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 		default:
 			http.NotFound(w, r)
 		}

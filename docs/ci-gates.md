@@ -25,6 +25,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `desktop-macos` | none (runs `go test` natively on macOS runners) | The macOS desktop backend works on arm64 and amd64. |
 | `go-race-tests` | `test-race-pr` (pull requests), `test-race` (pushes) | Race-detector runs on the shared-state packages, then on everything. |
 | `go-cli-tests`, `-b`, `-c` | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. |
+| `go-runtime-without-bundles` | `test-without-bundles` | The tests that read runtime output pass in a copy of the tree with the committed bundles deleted, so they read built output only. |
 | `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b` | `test-js`, `test-js-node NODE_TEST_GROUP=...`, `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. |
 | `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
 | `wire-gates` | `wire-gate` | The wire-size budgets for pages and runtime chunks. |

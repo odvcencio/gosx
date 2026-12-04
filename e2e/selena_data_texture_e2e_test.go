@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
@@ -88,7 +90,7 @@ func dataTextureCases() []dataTextureCase {
 func TestSelenaDataTexturesReachShaders(t *testing.T) {
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
-	bootstrap, err := os.ReadFile(filepath.Join(root, "client/js/bootstrap.js"))
+	bootstrap, err := os.ReadFile(runtimetest.File(t, "bootstrap.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +130,7 @@ func TestSelenaDataTexturesReachShaders(t *testing.T) {
 				t.Fatal(err)
 			}
 			page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#selena-data-root{width:320px;height:240px}</style></head><body><div id="selena-data-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script data-gosx-script="bootstrap" data-gosx-scene3d-data-texture-url="/gosx/bootstrap-feature-scene3d-data-texture.js" src="/bootstrap.js"></script></body></html>`, manifest))
-			server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/":
 					w.Header().Set("Content-Type", "text/html")
@@ -137,7 +139,7 @@ func TestSelenaDataTexturesReachShaders(t *testing.T) {
 					w.Header().Set("Content-Type", "application/javascript")
 					_, _ = w.Write(bootstrap)
 				case strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-feature-") && strings.HasSuffix(r.URL.Path, ".js"):
-					http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+					http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 				default:
 					http.NotFound(w, r)
 				}

@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/fsnotify/fsnotify"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/server"
@@ -177,7 +179,7 @@ func TestServerProxiesEmbeddedNavigationAsset(t *testing.T) {
 	srv.SetProxyTarget(upstream.URL)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, runtimehost.NavigationRuntimePath, nil))
-	if w.Code != http.StatusOK || w.Body.String() != runtimehost.NavigationRuntime {
+	if w.Code != http.StatusOK || w.Body.String() != string(runtimetest.ReadFile(t, "navigation-runtime.min.js")) {
 		t.Fatalf("navigation asset: status=%d bytes=%d", w.Code, w.Body.Len())
 	}
 }

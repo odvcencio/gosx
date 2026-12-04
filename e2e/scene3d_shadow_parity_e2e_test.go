@@ -37,6 +37,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
@@ -94,12 +96,12 @@ func shadowParityServerFor(t *testing.T, w, h int, sceneJSON json.RawMessage) (s
 	markup := fmt.Sprintf(smaaPage, w, h, "", strings.ReplaceAll(string(sceneJSON), "%", "%%"))
 	root := e2eRepoRoot(t)
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = rw.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(withHostCompat(root, mux.ServeHTTP))
+	server := httptest.NewUnstartedServer(withHostCompat(t, root, mux.ServeHTTP))
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

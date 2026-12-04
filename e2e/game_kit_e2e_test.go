@@ -15,13 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
 	"m31labs.dev/gosx"
-	"m31labs.dev/gosx/game/boot/bootpage"
 	"m31labs.dev/gosx/game/kitui"
 	"m31labs.dev/gosx/game/settings"
 )
@@ -119,10 +120,10 @@ func startKitServer(t *testing.T) *kitServer {
 		srv.hits[mode]++
 		srv.mu.Unlock()
 		var head, body string
-		head = gosx.RenderHTML(kitui.Styles()) + gosx.RenderHTML(kitui.Script())
+		head = gosx.RenderHTML(kitui.Styles()) + `<script id="gosx-kit-events">` + string(runtimetest.ReadFile(t, "events.js")) + `</script>`
 		switch mode {
 		case "watchdog":
-			head += gosx.RenderHTML(bootpage.Watchdog())
+			head += `<script id="gosx-boot-watchdog">` + string(runtimetest.ReadFile(t, "watchdog.js")) + `</script>`
 			body = gosx.RenderHTML(kitui.BootRoot(kitui.LoadingProps{BudgetMS: 500}))
 			if q.Get("ready") == "1" {
 				body += `<script>setTimeout(()=>document.querySelector('[data-boot-root]').dataset.boot='ready',100)</script>`

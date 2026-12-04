@@ -6,20 +6,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestInstancedCullKernelOnGPU(t *testing.T) {
 	if !gpuRunnerAvailable() {
 		t.Skip("needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
 	}
-	root := e2eRepoRoot(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/compute.js" {
-			http.ServeFile(w, r, filepath.Join(root, "client/js/bootstrap-feature-scene3d-compute.js"))
+			http.ServeFile(w, r, runtimetest.File(t, "bootstrap-feature-scene3d-compute.js"))
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")

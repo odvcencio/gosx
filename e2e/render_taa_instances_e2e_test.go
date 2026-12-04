@@ -31,6 +31,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
@@ -98,12 +100,12 @@ func taaBallServer(t *testing.T, sceneJSON json.RawMessage) (string, func()) {
 	attrs := renderUpgradeChunkAttrs(t)
 	markup := fmt.Sprintf(smaaPage, taaBallW, taaBallH, attrs, strings.ReplaceAll(string(sceneJSON), "%", "%%"))
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(e2eRepoRoot(t), "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = rw.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(withHostCompat(e2eRepoRoot(t), mux.ServeHTTP))
+	server := httptest.NewUnstartedServer(withHostCompat(t, e2eRepoRoot(t), mux.ServeHTTP))
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

@@ -19,6 +19,9 @@ import (
 )
 
 func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
+	if os.Getenv("GOSX_TEST_WITHOUT_BUNDLES") != "" {
+		t.Skip("compares built output with the committed bundles, which this run deleted")
+	}
 	t.Setenv("GOSX_BUNDLE_DEBUG", "")
 	t.Setenv(runtimeCacheEnv, t.TempDir())
 	oracleRoot, err := filepath.Abs(filepath.Join("..", ".."))

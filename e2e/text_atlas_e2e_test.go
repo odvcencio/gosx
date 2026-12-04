@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
@@ -83,7 +85,7 @@ func textAtlasCenter(i int) (x, y float64) {
 func TestTextAtlasDrawsDistinctNumbersOnCharacters(t *testing.T) {
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
-	bootstrap, err := os.ReadFile(filepath.Join(root, "client/js/bootstrap.js"))
+	bootstrap, err := os.ReadFile(runtimetest.File(t, "bootstrap.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +197,7 @@ func runTextAtlasScene(t *testing.T, chrome string, bootstrap []byte, root, back
 if (lib) { for (const c of ["objects","models","instancedGLBMeshes","points","materials"]) for (const n of scene[c]||[]) for (const k of Object.keys(n)) if (k.endsWith("Ref") && typeof lib[n[k]]==="string") { n[k.slice(0,-3)]=lib[n[k]]; delete n[k]; } delete scene.shaderLib; }
 window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('atlas-root'),emit(){},props}).catch(error=>{window.mountError=String(error);});</script></body></html>`, textAtlasWidth, textAtlasHeight, propsJSON))
 	}
-	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
@@ -204,7 +206,7 @@ window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('atlas
 			w.Header().Set("Content-Type", "application/javascript")
 			_, _ = w.Write(bootstrap)
 		case strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-") && strings.HasSuffix(r.URL.Path, ".js"):
-			http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+			http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 		default:
 			http.NotFound(w, r)
 		}

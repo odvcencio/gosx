@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
@@ -48,7 +50,7 @@ func TestSelenaVertexTextureDisplacesRenderedPixels(t *testing.T) {
 	shaderSource := vertexTexturePixelSource
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
-	bootstrap, err := os.ReadFile(filepath.Join(root, "client/js/bootstrap.js"))
+	bootstrap, err := os.ReadFile(runtimetest.File(t, "bootstrap.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +111,7 @@ func TestSelenaVertexTextureDisplacesRenderedPixels(t *testing.T) {
 				}
 				pages[fmt.Sprintf("/%d", value)] = []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#vertex-texture-root{width:320px;height:240px}</style></head><body><div id="vertex-texture-root"></div><script id="gosx-manifest" type="application/json">%s</script><script src="/host-compat.js"></script><script src="/bootstrap.js"></script></body></html>`, manifest))
 			}
-			server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 				if data, ok := textures[r.URL.Path]; ok {
 					w.Header().Set("Content-Type", "image/png")
 					_, _ = w.Write(data)
@@ -126,7 +128,7 @@ func TestSelenaVertexTextureDisplacesRenderedPixels(t *testing.T) {
 					return
 				}
 				if strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-feature-") && strings.HasSuffix(r.URL.Path, ".js") {
-					http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+					http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 					return
 				}
 				http.NotFound(w, r)

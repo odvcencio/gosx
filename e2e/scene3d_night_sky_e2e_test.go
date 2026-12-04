@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"m31labs.dev/gosx/scene"
 )
 
@@ -61,12 +63,12 @@ func nightSkyShotAt(t *testing.T, name string, width, height int, night *scene.S
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, width, height, payload)
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(markup))
 	})
-	app := httptest.NewUnstartedServer(withHostCompat(root, mux.ServeHTTP))
+	app := httptest.NewUnstartedServer(withHostCompat(t, root, mux.ServeHTTP))
 	url := ""
 	if host := os.Getenv("GOSX_NIGHT_SKY_HOST"); host != "" {
 		// Windows Chrome cannot reach a WSL loopback server: listen on every address and use the WSL address.

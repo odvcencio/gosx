@@ -19,6 +19,7 @@ import (
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/netplay"
 	"m31labs.dev/gosx/netplay/webrtc/internal/duel"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 const browserPage = `<!doctype html><meta charset="utf-8"><title>netplay</title>
@@ -137,10 +138,6 @@ func TestRealBrowser(t *testing.T) {
 
 func realBrowserMatch(t *testing.T, name string, binding bool, fallback time.Duration, wantMode, worker, query string) {
 	dir := t.TempDir()
-	repo, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
 	peerPkg := "./internal/browserpeer"
 	if strings.HasPrefix(name, "worker") {
 		peerPkg = "./internal/workerpeer"
@@ -152,9 +149,9 @@ func realBrowserMatch(t *testing.T, name string, binding bool, fallback time.Dur
 	}
 	goroot := strings.TrimSpace(runCmd(t, "go", "env", "GOROOT"))
 	copyFile(t, filepath.Join(goroot, "lib", "wasm", "wasm_exec.js"), filepath.Join(dir, "wasm_exec.js"))
-	copyFile(t, filepath.Join(repo, "client", "js", "bootstrap-feature-netplay.js"), filepath.Join(dir, "bootstrap-feature-netplay.js"))
+	copyFile(t, runtimetest.File(t, "bootstrap-feature-netplay.js"), filepath.Join(dir, "bootstrap-feature-netplay.js"))
 	if strings.HasPrefix(name, "worker") {
-		copyFile(t, filepath.Join(repo, "client", "js", "bootstrap-feature-engine-worker.js"), filepath.Join(dir, "bootstrap-feature-engine-worker.js"))
+		copyFile(t, runtimetest.File(t, "bootstrap-feature-engine-worker.js"), filepath.Join(dir, "bootstrap-feature-engine-worker.js"))
 		// The isolation wrapper `gosx build` puts around the standard Go wasm_exec.js.
 		src, err := os.ReadFile(filepath.Join(goroot, "lib", "wasm", "wasm_exec.js"))
 		if err != nil {

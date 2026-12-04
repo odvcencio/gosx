@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/assetmeasure"
@@ -51,7 +53,7 @@ func TestSizeReportCountsColdStartRuntimeAssets(t *testing.T) {
 		t.Fatalf("unexpected cold start bytes: %#v", report)
 	}
 	hostBytes := checkSizeReportManagedHostAssets(t, report.Assets)
-	if report.TotalBytes != int64(len("wasm")+len("islands")+len("exec")+len("standard-exec")+len("runtime")+len("feature-islands")+len("feature-engines")+len("scene")+len(runtimehost.NavigationRuntime))+hostBytes {
+	if report.TotalBytes != int64(len("wasm")+len("islands")+len("exec")+len("standard-exec")+len("runtime")+len("feature-islands")+len("feature-engines")+len("scene")+len(runtimetest.ReadFile(t, "navigation-runtime.min.js")))+hostBytes {
 		t.Fatalf("unexpected total bytes: %#v", report)
 	}
 	if len(report.Assets) != 17 {
@@ -81,11 +83,11 @@ func checkSizeReportManagedHostAssets(t *testing.T, entries []sizeReportFile) in
 	var total int64
 	for _, asset := range runtimehost.ManagedRuntimeAssets() {
 		entry, ok := byName[asset.Name+".js"]
-		if !ok || entry.File != filepath.Base(asset.Path) || entry.Bytes != int64(len(asset.Source)) {
+		if !ok || entry.File != filepath.Base(asset.Path) || entry.Bytes != int64(len(runtimetest.ReadFile(t, asset.Name+".js"))) {
 			t.Fatalf("missing or incorrect managed host entry for %s: %+v", asset.Name, entry)
 		}
-		if entry.BrotliWireBytes == nil || *entry.BrotliWireBytes != int64(len(asset.Brotli)) ||
-			entry.GzipWireBytes == nil || *entry.GzipWireBytes != int64(len(asset.Gzip)) {
+		if entry.BrotliWireBytes == nil || *entry.BrotliWireBytes != int64(len(runtimetest.ReadFile(t, asset.Name+".js.br"))) ||
+			entry.GzipWireBytes == nil || *entry.GzipWireBytes != int64(len(runtimetest.ReadFile(t, asset.Name+".js.gz"))) {
 			t.Fatalf("incorrect managed host wire sizes for %s", asset.Name)
 		}
 		total += entry.Bytes
@@ -190,7 +192,7 @@ func TestSizeAllCapabilityVariants(t *testing.T) {
 	}
 	// Four distinct WASM files and two JS files, plus standalone and managed host scripts.
 	hostBytes := checkSizeReportManagedHostAssets(t, report.Assets)
-	if report.TotalBytes != total || total != 24+int64(len(runtimehost.NavigationRuntime))+hostBytes {
+	if report.TotalBytes != total || total != 24+int64(len(runtimetest.ReadFile(t, "navigation-runtime.min.js")))+hostBytes {
 		t.Fatal("capability aliases counted twice", report.TotalBytes, total)
 	}
 	profiles := map[string]bool{}

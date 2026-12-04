@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -169,10 +171,10 @@ func TestWaterProbeFramesOnTheGPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := fmt.Sprintf(`{"engines":[{"id":"gosx-engine-sea","component":"GoSXScene3D","kind":"surface","mountId":"sea","props":{"width":800,"height":450,"background":"#000000","camera":{"x":0,"y":14,"z":40,"fov":60},"scene":{"environment":%s,"objects":[]}}}]}`, env)
-	server := httptest.NewUnstartedServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/"), "gosx/")
 		if name == "bootstrap.js" || strings.HasPrefix(name, "bootstrap-feature-") {
-			data, err := os.ReadFile(filepath.Join(root, "client", "js", filepath.Base(name)))
+			data, err := os.ReadFile(runtimetest.File(t, filepath.Base(name)))
 			if err != nil {
 				http.NotFound(w, r)
 				return
