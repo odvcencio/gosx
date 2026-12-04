@@ -130,7 +130,7 @@ func TestEmbeddedWGSLReservedWords(t *testing.T) {
 		forbidden[w] = true
 	}
 	root := wgslRoot(t)
-	anchors := map[string]bool{"render/bundle/particles.go": false, "render/bundle/lit.go": false, "skinnedSignature": false, "skinnedTransform": false}
+	anchors := map[string]bool{"render/bundle/particles.go": false, "render/bundle/lit.wgsl": false, "render/bundle/lit-skinned.wgsl": false, "render/bundle/shadow.wgsl": false, "render/bundle/skinning.wgsl": false}
 	scanned := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -143,6 +143,24 @@ func TestEmbeddedWGSLReservedWords(t *testing.T) {
 			}
 			if path != root && strings.HasPrefix(entry.Name(), ".") {
 				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".wgsl") && filepath.Dir(path) == filepath.Join(root, "render/bundle") {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			source := string(data)
+			rel := "render/bundle/" + entry.Name()
+			scanned++
+			if _, ok := anchors[rel]; ok {
+				anchors[rel] = true
+			}
+			for _, d := range wgslDeclarations(source) {
+				if forbidden[d.name] {
+					t.Errorf("%s:%d: WGSL declares reserved identifier %q", rel, 1+strings.Count(source[:d.offset], "\n"), d.name)
+				}
 			}
 			return nil
 		}
@@ -160,19 +178,6 @@ func TestEmbeddedWGSLReservedWords(t *testing.T) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		literalNames := map[*ast.BasicLit]string{}
-		ast.Inspect(file, func(n ast.Node) bool {
-			if spec, ok := n.(*ast.ValueSpec); ok {
-				for i, value := range spec.Values {
-					if i < len(spec.Names) {
-						if lit, ok := value.(*ast.BasicLit); ok {
-							literalNames[lit] = spec.Names[i].Name
-						}
-					}
-				}
-			}
-			return true
-		})
 		ast.Inspect(file, func(n ast.Node) bool {
 			lit, ok := n.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
@@ -185,11 +190,6 @@ func TestEmbeddedWGSLReservedWords(t *testing.T) {
 			scanned++
 			if _, ok := anchors[rel]; ok {
 				anchors[rel] = true
-			}
-			if rel == "render/bundle/lit.go" {
-				if _, ok := anchors[literalNames[lit]]; ok {
-					anchors[literalNames[lit]] = true
-				}
 			}
 			for _, d := range wgslDeclarations(source) {
 				if forbidden[d.name] {
@@ -207,7 +207,7 @@ func TestEmbeddedWGSLReservedWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("selected %d WGSL literals", scanned)
+	t.Logf("selected %d WGSL literals and files", scanned)
 	for name, found := range anchors {
 		if !found {
 			t.Errorf("guard scanned nothing useful: missing %s", name)
@@ -249,30 +249,16 @@ func TestWGSLReservedListsMatch(t *testing.T) {
 	}
 }
 func TestWGSLSelector(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, filepath.Join(wgslRoot(t), "render/bundle/lit.go"), nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fragments := map[string]string{}
-	ast.Inspect(file, func(n ast.Node) bool {
-		if spec, ok := n.(*ast.ValueSpec); ok {
-			for i, value := range spec.Values {
-				if i < len(spec.Names) {
-					if lit, ok := value.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						fragments[spec.Names[i].Name], _ = strconv.Unquote(lit.Value)
-					}
-				}
-			}
-		}
-		return true
-	})
 	cases := []struct {
 		name, source string
 		want         bool
 	}{
-		{"skinnedSignature", fragments["skinnedSignature"], true},
-		{"skinnedTransform", fragments["skinnedTransform"], true},
+		{"lit", litWGSL, true},
+		{"skinned lit", skinnedLitWGSL(), true},
+		{"shadow", shadowWGSL, true},
+		{"skinning", SkinningSource(), true},
+		{"signature", "fn vs_main(@location(9) joints: vec4<u32>) -> VSOut {", true},
+		{"transform", "let bindPose = mat4x4<f32>(b0, b1, b2, b3);\nlet skinnedLocal = bindPose * applySkinning(pos, joints, weights);", true},
 		{"prose", "shader needs an @fragment fn with a color output", false}, {"rust", "pub fn new(x: u32) -> Self {", false},
 		{"sql", "select name from things where id = 1", false}, {"javascript", "const value = 1; function foo() {}", false},
 		{"go", "package handlers\ntype vec2 struct { X, Y float64 }\nvar positions = map[string]vec2{}", false},

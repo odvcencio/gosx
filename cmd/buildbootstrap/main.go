@@ -1512,6 +1512,9 @@ func run() error {
 	if err := generateSelenaPostShaders(dir, *check); err != nil {
 		return err
 	}
+	if err := generateLitShaders(dir, *check); err != nil {
+		return err
+	}
 
 	// Prove every chunk is closed before doing anything else. A chunk that
 	// reads an identifier nothing declares throws ReferenceError in the

@@ -1,0 +1,40 @@
+
+struct ShadowUniforms {
+  lightViewProj : mat4x4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> shadowU : ShadowUniforms;
+
+struct ShadowOut {
+  @builtin(position) position : vec4<f32>,
+  @location(0) @interpolate(flat) orientation : f32,
+};
+
+@vertex
+fn vs_main(
+  @location(0) pos : vec3<f32>,
+  @location(1) m0  : vec4<f32>,
+  @location(2) m1  : vec4<f32>,
+  @location(3) m2  : vec4<f32>,
+  @location(4) m3  : vec4<f32>,
+) -> ShadowOut {
+  let model = mat4x4<f32>(m0, m1, m2, m3);
+  let linearScale = max(max(max(abs(model[0].x), abs(model[0].y)), max(abs(model[0].z), abs(model[1].x))), max(max(abs(model[1].y), abs(model[1].z)), max(max(abs(model[2].x), abs(model[2].y)), abs(model[2].z))));
+  var orientation = 1.0;
+  if (linearScale > 0.0) {
+    let c0 = model[0].xyz / linearScale;
+    let c1 = model[1].xyz / linearScale;
+    let c2 = model[2].xyz / linearScale;
+    let determinant = dot(c0, cross(c1, c2));
+    if (abs(determinant) > 1e-12) { orientation = select(-1.0, 1.0, determinant > 0.0); }
+  }
+  var out : ShadowOut;
+  out.position = shadowU.lightViewProj * model * vec4<f32>(pos, 1.0);
+  out.orientation = orientation;
+  return out;
+}
+
+@fragment
+fn fs_main(in : ShadowOut, @builtin(front_facing) frontFacing : bool) {
+  if (frontFacing != (in.orientation > 0.0)) { discard; }
+}

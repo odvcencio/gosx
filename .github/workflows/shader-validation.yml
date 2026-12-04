@@ -5,6 +5,7 @@ on:
     paths:
       - 'client/runtime/scene3d/*.ts'
       - 'client/runtime/scene3d/kernels/*.elio'
+      - 'client/runtime/scene3d/lit/**/*.wgsl'
       - 'render/bundle/*.wgsl'
       - 'cmd/buildbootstrap/**'
       - 'client/js/16a-scene-webgpu-f16.test.mjs'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'client/runtime/scene3d/*.ts'
       - 'client/runtime/scene3d/kernels/*.elio'
+      - 'client/runtime/scene3d/lit/**/*.wgsl'
       - 'render/bundle/*.wgsl'
       - 'cmd/buildbootstrap/**'
       - 'client/js/16a-scene-webgpu-f16.test.mjs'
