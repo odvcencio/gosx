@@ -12,7 +12,9 @@ import (
 
 // TestSupportMatrixMatchesExprcheck prevents the case table's support labels
 // from drifting from the production target checker. Syntax lowered to JSX or
-// a ternary has no unsupported scalar operation in the current corpus.
+// a ternary has no unsupported scalar operation in the current corpus. DSL
+// method availability is checked by the differential harness, not exprcheck's
+// scalar-operator checker.
 func TestSupportMatrixMatchesExprcheck(t *testing.T) {
 	rejected := 0
 	for _, c := range cases {
@@ -20,6 +22,15 @@ func TestSupportMatrixMatchesExprcheck(t *testing.T) {
 		if err != nil {
 			continue
 		}
+		hasMethodCall := false
+		ast.Inspect(expr, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if _, method := call.Fun.(*ast.SelectorExpr); method {
+					hasMethodCall = true
+				}
+			}
+			return true
+		})
 		fields := map[string]string{}
 		for _, line := range strings.Split(c.PropsFields, "\n") {
 			parts := strings.Fields(line)
@@ -87,7 +98,9 @@ func TestSupportMatrixMatchesExprcheck(t *testing.T) {
 				return true
 			})
 			_, unsupported := c.Unsupported[bk]
-			if (diagnostics > 0) != unsupported {
+			// A DSL method can be unavailable even when its scalar operands
+			// are valid. Still check scalar diagnostics inside method calls.
+			if (diagnostics > 0 && !unsupported) || (diagnostics == 0 && unsupported && !hasMethodCall) {
 				t.Errorf("%s/%s: exprcheck diagnostics=%d, unsupported=%v", c.ID, bk, diagnostics, unsupported)
 			}
 			if bk == Transpile && diagnostics > 0 {
