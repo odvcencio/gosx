@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.scene3d.json",
+  "compilerOptions": {
+    "strict": true
+  },
+  "include": [
+    "host/**/*.ts",
+    "motion/**/*.ts",
+    "wasm/**/*.ts",
+    "scene3d/bootstrap-bridge.d.ts"
+  ],
+  "exclude": [
+    "host/navigation.ts",
+    "host/navigation-page-services.ts"
+  ]
+}

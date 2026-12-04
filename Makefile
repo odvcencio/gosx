@@ -260,11 +260,11 @@ BOOTSTRAP_GRAMMAR_TAGS := grammar_subset grammar_subset_typescript
 build-bootstrap:
 	cd cmd/buildbootstrap && $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' .
 
-# test-runtime-types uses the real TypeScript compiler in strict mode for the
-# generated ABI contract. The wider runtime is deliberately
-# guarded by buildbootstrap's typed transpilation, chunk closure and source-graph
-# coverage checks: most legacy script bodies remain JSDoc JavaScript syntax and
-# are not falsely advertised as strict TypeScript yet.
+# test-runtime-types runs the pinned TypeScript compiler over every runtime
+# source: strict mode for the generated ABI contract, tsconfig.scene3d.json for
+# Scene3D, and two per-file error ratchets (typecheck-ratchets.json): Scene3D
+# under noImplicitAny, and host/, motion/ and wasm/ under strict mode. A
+# ratchet fails when a file gains errors; its baseline only falls.
 test-runtime-types:
 	cd client/runtime && npm ci
 	cd client/runtime && npm run typecheck

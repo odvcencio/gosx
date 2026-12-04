@@ -1,0 +1,13 @@
+{
+  "scene3d-noimplicitany": {
+    "config": "tsconfig.scene3d.ratchet.json",
+    "baseline": "scene3d/noimplicitany-baseline.json"
+  },
+  "host-strict": {
+    "config": "tsconfig.host.json",
+    "baseline": "host/strict-baseline.json",
+    "joined": {
+      "host/navigation.joined.ts": ["host/navigation.ts", "host/navigation-page-services.ts"]
+    }
+  }
+}
