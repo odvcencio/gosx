@@ -23,6 +23,7 @@ import (
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 type report map[string]any
@@ -169,14 +170,14 @@ func page(t *testing.T, opts pageOptions) string {
 
 func serve(t *testing.T, dir string, html func(r *http.Request) string, extra ...func(*http.ServeMux)) *httptest.Server {
 	t.Helper()
-	root := repoRoot(t)
+	built := filepath.Join(runtimetest.Root(t), "static", "gosx")
 	mux := http.NewServeMux()
 	for _, add := range extra {
 		add(mux)
 	}
 	mux.HandleFunc("/gosx/", func(w http.ResponseWriter, r *http.Request) {
 		name := filepath.Base(r.URL.Path)
-		path := filepath.Join(root, "client", "js", name)
+		path := filepath.Join(built, name)
 		if name == "standard-go-wasm_exec.js" {
 			path = filepath.Join(dir, name)
 		}

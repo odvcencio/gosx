@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
-	"m31labs.dev/gosx/game/audio/worklet"
 )
 
 // leb128 appends v as an unsigned LEB128 number.
@@ -180,7 +181,7 @@ func TestWASMWorkletRendersInOfflineAudioContext(t *testing.T) {
 	})
 	mux.HandleFunc("/processor.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write(worklet.Source())
+		_, _ = w.Write(runtimetest.ReadFile(t, "processor.js"))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()

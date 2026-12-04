@@ -32,6 +32,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -116,12 +118,12 @@ func motionBlurServerSized(t *testing.T, blur, orbiter bool, quality scene.Motio
 		"shaded": true, "background": "#05070a", "scene": json.RawMessage(motionBlurSceneQuality(t, blur, orbiter, quality)),
 	}))
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(withHostCompat(root, mux.ServeHTTP))
+	server := httptest.NewUnstartedServer(withHostCompat(t, root, mux.ServeHTTP))
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

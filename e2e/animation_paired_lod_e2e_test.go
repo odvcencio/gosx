@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/internal/humanoidtest"
 	"m31labs.dev/gosx/motion/animgraph"
@@ -197,7 +199,7 @@ func TestAnimationPairedLODMascotOnTheGPU(t *testing.T) {
 // animOpenPage serves the scene and its assets and opens it in Chrome.
 func animOpenPage(t *testing.T, chrome, root, backend string, manifest []byte, assets map[string][]byte) context.Context {
 	t.Helper()
-	server := httptest.NewUnstartedServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		if data, ok := assets[r.URL.Path]; ok {
 			w.Header().Set("Content-Type", "model/gltf-binary")
 			_, _ = w.Write(data)
@@ -205,7 +207,7 @@ func animOpenPage(t *testing.T, chrome, root, backend string, manifest []byte, a
 		}
 		name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/"), "gosx/")
 		if name == "bootstrap.js" || strings.HasPrefix(name, "bootstrap-feature-") {
-			data, err := os.ReadFile(filepath.Join(root, "client", "js", filepath.Base(name)))
+			data, err := os.ReadFile(runtimetest.File(t, filepath.Base(name)))
 			if err != nil {
 				http.NotFound(w, r)
 				return

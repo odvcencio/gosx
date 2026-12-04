@@ -150,6 +150,9 @@ var baseAggregateNeeds = []string{
 	"go-cli-tests",
 	"go-cli-tests-b",
 	"go-cli-tests-c",
+	// go-runtime-without-bundles runs the runtime-output tests with the
+	// committed bundles deleted (make test-without-bundles).
+	"go-runtime-without-bundles",
 	"js-tests",
 	"js-tests-b",
 	"js-tests-scene3d",

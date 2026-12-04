@@ -7,10 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"m31labs.dev/gosx/runtimetest"
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
@@ -25,8 +26,7 @@ import (
 // each edge tick deterministic, keep the held pointer coordinates, re-hit the
 // newly exposed target, and submit only after a real touchend.
 func TestDeclarativeTransferAutoScrollTouchWithSmoothScroll(t *testing.T) {
-	root := e2eRepoRoot(t)
-	runtime, err := os.ReadFile(filepath.Join(root, "client", "runtime", "host", "navigation-runtime.min.js"))
+	runtime, err := os.ReadFile(runtimetest.File(t, "navigation-runtime.min.js"))
 	if err != nil {
 		t.Fatalf("read generated navigation runtime: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestDeclarativeTransferAutoScrollTouchWithSmoothScroll(t *testing.T) {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			for _, asset := range runtimehost.NavigationCompanionAssets() {
 				if asset.Name == "navigation-transfer" {
-					_, _ = w.Write(asset.Source)
+					_, _ = w.Write(runtimetest.ReadFile(t, asset.Name+".js"))
 					return
 				}
 			}

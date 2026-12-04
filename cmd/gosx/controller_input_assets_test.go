@@ -14,6 +14,7 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/controller"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/server"
 )
 
@@ -21,7 +22,7 @@ func TestControllerInputAssetsAcrossBuildModes(t *testing.T) {
 	if raceDetectorEnabled {
 		t.Skip("compiler subprocesses are covered by the CLI partition")
 	}
-	want, err := os.ReadFile(filepath.Join(testRepoRoot(t), "client", "js", "bootstrap-controller-input.js"))
+	want, err := os.ReadFile(runtimetest.File(t, "bootstrap-controller-input.js"))
 	if err != nil {
 		t.Fatal(err)
 	}

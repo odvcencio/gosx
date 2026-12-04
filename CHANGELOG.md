@@ -16,6 +16,9 @@
   camera and timing effects once per tick.
   Runtime snapshots carrying active effects are written as version 3; with no
   effect they stay version 2, and version 1 and 2 snapshots still restore.
+- `runtimetest.Root(testing.TB)` builds a cached runtime root for GoSX and
+  consumer tests. Tests can read compiled scripts and compressed sidecars
+  without relying on committed JavaScript bundles.
 - `audio.SFXConfig.Fallback`, an opt-in `audio.FallbackSource` hook that
   supplies mono float32 PCM for a clip with no asset, a failed load or a
   decode still pending. The default (nil) keeps today's behavior. The first

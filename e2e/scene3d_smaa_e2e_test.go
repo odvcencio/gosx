@@ -37,6 +37,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -117,12 +119,12 @@ func smaaServer(t *testing.T, aa string, msaa, w, h int, camX float64) (string, 
 		"shaded": true, "background": "#0b0d12", "scene": smaaEdgeScene(t, aa, camX),
 	}))
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(e2eRepoRoot(t), "client", "js")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 	mux.HandleFunc("/", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = rw.Write([]byte(markup))
 	})
-	server := httptest.NewUnstartedServer(withHostCompat(e2eRepoRoot(t), mux.ServeHTTP))
+	server := httptest.NewUnstartedServer(withHostCompat(t, e2eRepoRoot(t), mux.ServeHTTP))
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

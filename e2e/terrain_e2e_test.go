@@ -32,6 +32,7 @@ import (
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -193,7 +194,7 @@ func TestTerrainOnTheGPU(t *testing.T) {
 <script data-gosx-script="feature-scene3d"%s src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>%swindow.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, width, height, scene3DChunkAttrs(t, payload), tint, payload)
 				mux := http.NewServeMux()
-				mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(root, "client", "js")))))
+				mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
 				mux.HandleFunc("/tex/rock.png", func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "image/png")
 					_, _ = w.Write(rock)
@@ -202,7 +203,7 @@ func TestTerrainOnTheGPU(t *testing.T) {
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					_, _ = w.Write([]byte(markup))
 				})
-				app := httptest.NewServer(withHostCompat(root, mux.ServeHTTP))
+				app := httptest.NewServer(withHostCompat(t, root, mux.ServeHTTP))
 				defer app.Close()
 				url := app.URL
 				if e2eWindowsRelay() {

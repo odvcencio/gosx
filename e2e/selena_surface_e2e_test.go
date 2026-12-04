@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/assetpipe/texture"
@@ -146,13 +148,13 @@ func renderScene3DStable(t *testing.T, backend string, props scene.Props, files 
 	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#scene{width:%dpx;height:%dpx}</style></head><body><div id="scene"></div>
 %s
 <script>window.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, int(props.Width), int(props.Height), runtime, payload))
-	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write(page)
 		case strings.HasPrefix(r.URL.Path, "/gosx/") && strings.HasSuffix(r.URL.Path, ".js"):
-			http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+			http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 		case files[r.URL.Path] != nil:
 			if strings.HasSuffix(r.URL.Path, ".png") {
 				w.Header().Set("Content-Type", "image/png")

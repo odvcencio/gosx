@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestEdgeWorkerSessionCacheBoundaries(t *testing.T) {
@@ -104,18 +105,20 @@ func TestEdgeWorkerNavigationStaleHashRevalidates(t *testing.T) {
 	if err != nil {
 		t.Skip("node is required to execute the generated worker")
 	}
-	for _, tc := range []struct{ name, mount, ref string }{
-		{"legacy", "", runtimehost.NavigationRuntimePath},
-		{"mounted managed", "/app", runtimehost.ManagedNavigationAsset.Path},
-		{"mounted countdown companion", "/app", runtimehost.NavigationCompanionAssets()[1].Path},
+	for _, tc := range []struct{ name, mount, ref, file string }{
+		{"legacy", "", runtimehost.NavigationRuntimePath, "navigation-runtime.min.js"},
+		{"mounted managed", "/app", runtimehost.ManagedNavigationAsset.Path, "navigation-managed.js"},
+		{"mounted countdown companion", "/app", runtimehost.NavigationCompanionAssets()[1].Path, "navigation-countdown.js"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeTempFile(t, dir, "static"+tc.mount+tc.ref, "current navigation")
+			body := string(runtimetest.ReadFile(t, tc.file))
+			writeTempFile(t, dir, "static"+tc.mount+tc.ref, body)
 			writeTempFile(t, dir, "worker.mjs", edgeWorkerSource(exportManifest{BasePath: tc.mount}, dir))
 			script := `import assert from "node:assert/strict";
 import worker from "./worker.mjs";
 const current = ` + strconv.Quote(tc.mount+tc.ref) + `;
+const navigationBody = ` + strconv.Quote(body) + `;
 const stale = current.replace(/[0-9a-f]{64}\.js$/, "0".repeat(64) + ".js");
 const invalid = current.replace(/[0-9a-f]{64}\.js$/, "wrong.js");
 let calls = [];
@@ -125,7 +128,7 @@ const env = { ASSETS: { fetch: async request => {
   if (path !== current) return new Response("missing", { status: 404 });
   const headers = { "Content-Type": "application/javascript", "Cache-Control": "public, max-age=31536000, immutable", "ETag": '"current"' };
   if (request.headers.get("If-None-Match") === '"current"') return new Response(null, { status: 304, headers });
-  return new Response(request.method === "HEAD" ? null : "current navigation", { headers });
+  return new Response(request.method === "HEAD" ? null : navigationBody, { headers });
 } } };
 for (const options of [{}, { method: "HEAD" }, { headers: { "If-None-Match": '"current"' } }]) {
   calls = [];
@@ -133,7 +136,7 @@ for (const options of [{}, { method: "HEAD" }, { headers: { "If-None-Match": '"c
   assert.equal(response.status, options.headers ? 304 : 200);
   assert.equal(response.headers.get("Cache-Control"), "no-cache");
   assert.equal(response.headers.get("ETag"), '"current"');
-  assert.equal(await response.text(), options.method === "HEAD" || options.headers ? "" : "current navigation");
+  assert.equal(await response.text(), options.method === "HEAD" || options.headers ? "" : navigationBody);
   assert.deepEqual(calls, [stale, current]);
 }
 calls = [];

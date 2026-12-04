@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/andybalholm/brotli"
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
@@ -150,7 +152,7 @@ func TestGoWASMBuildCompilesHashesCompressesAndReports(t *testing.T) {
 	hostBytes := checkSizeReportManagedHostAssets(t, report.Assets)
 	managedCount := len(runtimehost.ManagedRuntimeAssets())
 	wasmEntry := report.Assets[len(report.Assets)-1]
-	if len(report.Assets) != 2+managedCount || report.Assets[0].Name != "navigation.js" || wasmEntry.Name != "go-wasm:controls" || report.TotalBytes != previous.Size+int64(len(runtimehost.NavigationRuntime))+hostBytes || report.TotalBrotli == 0 || report.ColdStartBytes != 0 {
+	if len(report.Assets) != 2+managedCount || report.Assets[0].Name != "navigation.js" || wasmEntry.Name != "go-wasm:controls" || report.TotalBytes != previous.Size+int64(len(runtimetest.ReadFile(t, "navigation-runtime.min.js")))+hostBytes || report.TotalBrotli == 0 || report.ColdStartBytes != 0 {
 		t.Fatalf("application module missing or counted as unconditional runtime: %+v", report)
 	}
 	if info, err := os.Stat(filepath.Join(report.RuntimeDir, wasmEntry.File)); err != nil || info.Size() != previous.Size {

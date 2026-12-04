@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/browsertest"
-	"m31labs.dev/gosx/game/audio/worklet"
 )
 
 // cicadaPageHTML drives the real mixer (the bootstrap's window.__gosx.audioMixer),
@@ -160,7 +161,7 @@ func TestCicadaKernelAndMixerInRealBrowser(t *testing.T) {
 			t.Skipf("Cicada fixture missing (%s): %v", name, err)
 		}
 	}
-	bootstrap, err := os.ReadFile(filepath.Join("..", "client", "js", "bootstrap.js"))
+	bootstrap, err := os.ReadFile(runtimetest.File(t, "bootstrap.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestCicadaKernelAndMixerInRealBrowser(t *testing.T) {
 		})
 	}
 	js("/bootstrap.js", bootstrap)
-	js("/processor.js", worklet.Source())
+	js("/processor.js", runtimetest.ReadFile(t, "processor.js"))
 	for _, name := range []string{"fixture.json", "kernel.wasm"} {
 		data, _ := os.ReadFile(filepath.Join(dir, name))
 		mime := "application/json"
@@ -188,7 +189,7 @@ func TestCicadaKernelAndMixerInRealBrowser(t *testing.T) {
 			_, _ = w.Write(data)
 		})
 	}
-	server := httptest.NewServer(withHostCompat(e2eRepoRoot(t), mux.ServeHTTP))
+	server := httptest.NewServer(withHostCompat(t, e2eRepoRoot(t), mux.ServeHTTP))
 	defer server.Close()
 	url := server.URL
 	if e2eWindowsRelay() {
