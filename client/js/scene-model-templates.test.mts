@@ -14,9 +14,18 @@ function runtime(): any {
   return context;
 }
 
+// A model after inflation carries the template's fields as its own.
+type InflatedModel = {
+  id: string;
+  template?: string;
+  customUniforms?: { tint: number[] };
+  shaderLayout?: { slots: number[] };
+  attachments?: { name: string; hidden: boolean }[];
+};
+
 test("model templates give each model its own copy of the shared fields", () => {
   const api = runtime();
-  const scene = {
+  const scene: { modelTemplates?: Record<string, unknown>; models: InflatedModel[] } = {
     modelTemplates: {
       "mt:a": { customUniforms: { tint: [1, 0, 0, 1] }, shaderLayout: { slots: [1, 2] }, attachments: [{ name: "helmet", hidden: true }] },
     },
@@ -36,8 +45,8 @@ test("model templates give each model its own copy of the shared fields", () => 
   assert.equal(JSON.stringify(scene.models[2].customUniforms), JSON.stringify({ tint: [0, 1, 0, 1] }));
   assert.equal("attachments" in scene.models[3], false);
   assert.equal("attachments" in scene.models[4], false);
-  scene.models[0].attachments[0].hidden = false;
-  assert.equal(scene.models[1].attachments[0].hidden, true);
+  scene.models[0].attachments![0].hidden = false;
+  assert.equal(scene.models[1].attachments![0].hidden, true);
 });
 
 test("the manifest loader inflates model templates in every engine entry", () => {
