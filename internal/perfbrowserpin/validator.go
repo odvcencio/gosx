@@ -136,6 +136,7 @@ rm -rf -- "${RUNNER_TEMP}/gosx-adapter-proof"
 var draftFastNeeds = []string{
 	"release-gate",
 	"go-tests",
+	"go-desktop-fuzz",
 	"js-tests",
 	"js-tests-b",
 	"js-tests-scene3d",
@@ -145,6 +146,7 @@ var draftFastNeeds = []string{
 var baseAggregateNeeds = []string{
 	"release-gate",
 	"go-tests",
+	"go-desktop-fuzz",
 	"go-race-tests",
 	"desktop-macos",
 	"go-cli-tests",
