@@ -25,6 +25,10 @@ type Config struct {
 	Mixer *audio.Mixer
 	// Bus is the mixer bus the kernel output feeds. Default "music".
 	Bus string
+	// Level is the node's own gain before the bus, 0 to 1 or more. Zero
+	// means unity. SetLevel and FadeOut change it on the audio clock, so two
+	// kernels on one bus (a stinger over a loop) each keep their own level.
+	Level float64
 	// Backend is the kernel's record layout and capabilities.
 	Backend worklet.Backend
 	// WASM is the kernel module, a gosx_audio reactor.
@@ -54,6 +58,7 @@ type Config struct {
 type Node struct {
 	host *audiohost.HostJS
 	node *audiohost.WorkletNodeJS
+	gain audiohost.GainNode
 	b    worklet.Backend
 
 	mu        sync.Mutex
@@ -130,8 +135,44 @@ func Start(cfg Config) (*Node, error) {
 		_ = node.Close()
 		return nil, errors.New("audio/kernel: kernel did not initialize in time")
 	}
-	node.Connect(bus.Input())
+	n.gain = host.CreateGain()
+	level := cfg.Level
+	if level <= 0 {
+		level = 1
+	}
+	n.gain.SetGain(level)
+	node.Connect(n.gain)
+	n.gain.Connect(bus.Input())
 	return n, nil
+}
+
+// SetLevel moves the node's gain to level over seconds (at once when seconds is
+// zero or less), on the audio clock.
+func (n *Node) SetLevel(level, seconds float64) {
+	g, ok := n.gain.(audiohost.AutomatedGainNode)
+	if n.gain == nil || level < 0 {
+		return
+	}
+	if !ok || seconds <= 0 {
+		n.gain.SetGain(level)
+		return
+	}
+	now := n.host.CurrentTime()
+	p := g.Gain()
+	if p.HoldAt(now) != nil || p.LinearRamp(level, now+seconds) != nil {
+		n.gain.SetGain(level)
+	}
+}
+
+// FadeOut lowers the node to silence over seconds and then closes it, so a
+// score can end without a click. Seconds of zero or less close it at once.
+func (n *Node) FadeOut(seconds float64) {
+	if seconds <= 0 {
+		_ = n.Close()
+		return
+	}
+	n.SetLevel(0, seconds)
+	time.AfterFunc(time.Duration(seconds*float64(time.Second))+50*time.Millisecond, func() { _ = n.Close() })
 }
 
 func (n *Node) fail(text string) {
@@ -316,7 +357,15 @@ func (n *Node) WaitFor(ctx context.Context, pred func(worklet.State) bool) error
 // Close stops the kernel and disconnects the node.
 func (n *Node) Close() error {
 	n.mu.Lock()
+	if n.state.Closed {
+		n.mu.Unlock()
+		return nil
+	}
 	n.state.Closed = true
 	n.mu.Unlock()
-	return n.node.Close()
+	err := n.node.Close()
+	if n.gain != nil {
+		n.gain.Disconnect()
+	}
+	return err
 }
