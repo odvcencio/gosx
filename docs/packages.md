@@ -218,6 +218,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 |---|---|---|---|
 | `client/bridge` | internal-use | yes | The WASM bridge for island and engine lifecycle, signals and canvas boards. |
 | `client/browser` | experimental | yes | Provides typed browser services for Go-WASM engines. |
+| `client/browser/press` | experimental | yes | Acts on a press of an on-screen control even when the app redraws the control while the pointer is down. |
 | `client/jsutil` | internal-use | yes | Provides shared syscall/js helpers used across the client renderer, bridge, and engine runtimes. |
 | `client/runtime/host` | internal-use | yes | Hashes the navigation runtime asset for the server. |
 | `client/runtime/wasm` | internal-use | yes | Contains the versioned browser/WASM wire contract. |
