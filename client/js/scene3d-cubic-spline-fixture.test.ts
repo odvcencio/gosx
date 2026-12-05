@@ -1,6 +1,6 @@
 'use strict';
 /* Unit tests for the pure CUBICSPLINE fixture module
- * (client/js/testdata/cubic-spline-fixture.cjs). Run directly:
+ * (client/js/testdata/cubic-spline-fixture.cts). Run directly:
  *
  *   node client/js/scene3d-cubic-spline-fixture.test.ts
  *
@@ -12,7 +12,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const fixture = require(path.join(__dirname, 'testdata', 'cubic-spline-fixture.cjs'));
+const fixture = require(path.join(__dirname, 'testdata', 'cubic-spline-fixture.cts'));
 
 const { test } = require('node:test');
 
@@ -77,7 +77,7 @@ const json = parsed.json;
 const bin = parsed.bin;
 
 test('fixture import does not start a browser or leave live resources', () => {
-  const src = fs.readFileSync(path.join(__dirname, 'testdata', 'cubic-spline-fixture.cjs'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, 'testdata', 'cubic-spline-fixture.cts'), 'utf8');
   assert.ok(!/require\s*\(\s*['"](fs|http|https|http2|net|dns|tls|dgram|child_process|electron)['"]/.test(src),
     'fixture must not require I/O, network, or process modules');
   const a = Buffer.from(fixture.buildCubicSplineGLB());

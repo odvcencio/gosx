@@ -6,8 +6,8 @@ const util = require('node:util');
 const vm = require('node:vm');
 const { test } = require('node:test');
 
-const producer = fs.readFileSync(path.join(__dirname, 'testdata/scene3d-cubic-spline-browser.cjs'), 'utf8');
-const verifier = fs.readFileSync(path.join(__dirname, 'testdata/scene3d-cubic-spline-browser-matrix.cjs'), 'utf8');
+const producer = fs.readFileSync(path.join(__dirname, 'testdata/scene3d-cubic-spline-browser.cts'), 'utf8');
+const verifier = fs.readFileSync(path.join(__dirname, 'testdata/scene3d-cubic-spline-browser-matrix.cts'), 'utf8');
 const names = ['affine-gl', 'affine-wg', 'gl', 'wg', 'textured-gl', 'textured-wg'];
 
 function eventHarness() {
