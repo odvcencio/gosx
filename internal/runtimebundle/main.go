@@ -111,9 +111,10 @@ func sourceFile(rel string) source {
 }
 
 type output struct {
-	name     string // bundle file name relative to client/js
-	sources  []source
-	requires []string // managed script dependencies, in execution order
+	standalone bool
+	name       string // bundle file name relative to client/js
+	sources    []source
+	requires   []string // managed script dependencies, in execution order
 	// buildOnly outputs are compiled into the CLI's runtime cache and the
 	// bundle lock, but never written to client/js: nothing JavaScript is
 	// committed for them. buildbootstrap still compiles them on every run, so a
@@ -1508,7 +1509,14 @@ func chunksManifestJSON() string {
 		}
 		b.WriteByte('\n')
 	}
-	b.WriteString("  ]\n}\n")
+	b.WriteString("  ],\n  \"scripts\": [\n")
+	for i, entry := range embeddedScripts {
+		if i > 0 {
+			b.WriteString(",\n")
+		}
+		fmt.Fprintf(&b, "    {\"name\": %s, \"sources\": [%s]}", jsQuote(entry.output), jsQuote(entry.source))
+	}
+	b.WriteString("\n  ]\n}\n")
 	return b.String()
 }
 

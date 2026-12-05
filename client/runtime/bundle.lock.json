@@ -999,8 +999,8 @@
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "7ed587096b799626c46448637dda55ea966f60687968d99839b9258b533bb666",
-      "size": 32571,
+      "sha256": "bd9aa9b8de2198887a923b26168550bde181f4e20fb4b8b89015ad7d24c96dba",
+      "size": 33294,
       "gzipSize": 0,
       "brotliSize": 0
     },
@@ -1122,6 +1122,55 @@
       "size": 3627,
       "gzipSize": 1356,
       "brotliSize": 1206
+    },
+    {
+      "path": "dev/devtools_inspector_motion.js",
+      "sha256": "41e79cfe69b130d9317695fd0e30543aa1d94255c285ef7ea7f3ea72730729b6",
+      "size": 45052,
+      "gzipSize": 0,
+      "brotliSize": 0
+    },
+    {
+      "path": "game/audio/worklet/processor.js",
+      "sha256": "b808b16ac1cbd55b06f42f84721d9a91f3bed71102fce0058cf6bdbee8143a3a",
+      "size": 13110,
+      "gzipSize": 0,
+      "brotliSize": 0
+    },
+    {
+      "path": "game/boot/bootpage/watchdog.js",
+      "sha256": "86e8a4d0799bb3e44cb91efbbf949f983e7d456fc3338bef1d3c4ba8be51db82",
+      "size": 1832,
+      "gzipSize": 0,
+      "brotliSize": 0
+    },
+    {
+      "path": "game/kitui/events.js",
+      "sha256": "a488f820aab86a69980034e10bc725cafeec4bacbf765cf7952e10a62362c1f2",
+      "size": 1366,
+      "gzipSize": 0,
+      "brotliSize": 0
+    },
+    {
+      "path": "gameboy/assets/runtime.js",
+      "sha256": "5dc2c3daea16ab9ba9d9000dbd8d268e3b5133695649fff053c82b98b8b41a55",
+      "size": 9787,
+      "gzipSize": 0,
+      "brotliSize": 0
+    },
+    {
+      "path": "server/devtools_inspector.js",
+      "sha256": "24ab87442ac7448cc8955ba11b2479c9afa6a8305290b9534445d45b1b3fb313",
+      "size": 43119,
+      "gzipSize": 0,
+      "brotliSize": 0
+    },
+    {
+      "path": "server/youtube_audio.js",
+      "sha256": "9bf89338b9243def8320770cfdcc6fee6c11c7297a9608c961aa17eeaba849b4",
+      "size": 1954,
+      "gzipSize": 0,
+      "brotliSize": 0
     }
   ]
 }

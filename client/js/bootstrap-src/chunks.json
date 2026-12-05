@@ -927,5 +927,14 @@
       "requires": ["../runtime/host/host-compat.js"],
       "sources": ["../runtime/host/relay.ts"]
     }
+  ],
+  "scripts": [
+    {"name": "../../server/devtools_inspector.js", "sources": ["../../server/devtools_inspector.ts"]},
+    {"name": "../../server/youtube_audio.js", "sources": ["../../server/youtube_audio.ts"]},
+    {"name": "../../dev/devtools_inspector_motion.js", "sources": ["../../dev/devtools_inspector_motion.ts"]},
+    {"name": "../../game/audio/worklet/processor.js", "sources": ["../../game/audio/worklet/processor.ts"]},
+    {"name": "../../game/boot/bootpage/watchdog.js", "sources": ["../../game/boot/bootpage/watchdog.ts"]},
+    {"name": "../../game/kitui/events.js", "sources": ["../../game/kitui/events.ts"]},
+    {"name": "../../gameboy/assets/runtime.js", "sources": ["../../gameboy/src/runtime.ts"]}
   ]
 }

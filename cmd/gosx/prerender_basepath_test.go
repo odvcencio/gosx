@@ -37,6 +37,7 @@ func main() {
  app.EnableNavigation()
  if err := app.SetBasePath(os.Getenv("TEST_EXPORT_PREFIX"), server.BasePathOptions{ProxyStripsPrefix: os.Getenv("TEST_EXPORT_STRIPS") == "1"}); err != nil { log.Fatal(err) }
  app.SetPublicDir("public")
+ app.SetRuntimeRoot(os.Getenv("TEST_RUNTIME_ROOT"))
  app.Mount("/_gosx/css/page.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Type", "text/css"); w.Write([]byte("p{color:blue}")) }))
  page := func(ctx *server.Context) gosx.Node {
   ctx.AddHead(gosx.El("link", gosx.Attrs(gosx.Attr("rel", "stylesheet"), gosx.Attr("href", "/_gosx/css/page.css"), gosx.Attr("data-gosx-file-css", "page"))))
@@ -62,6 +63,8 @@ func main() {
 				if strips {
 					mode = "1"
 				}
+				// The server serves navigation scripts only from a build.json.
+				t.Setenv("TEST_RUNTIME_ROOT", runtimetest.Root(t))
 				t.Setenv("TEST_EXPORT_STRIPS", mode)
 				t.Setenv("TEST_EXPORT_PREFIX", prefix)
 				mountDir := filepath.FromSlash(strings.TrimPrefix(prefix, "/"))

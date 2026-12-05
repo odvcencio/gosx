@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -53,8 +54,43 @@ func Root() (string, error) {
 			return root, nil
 		}
 	}
+	if raceEnabled && os.Getenv(inProcessEnv) == "" {
+		// The race detector slows the runtime compiler about tenfold (230 s
+		// against 20 s for a cold build on an M-series Mac), enough to time
+		// out test packages. Build in an uninstrumented process that shares
+		// the cache, and fall back to building here if that fails.
+		if built, err := buildOutOfProcess(); err == nil {
+			root, rootErr = built, nil
+			return root, rootErr
+		}
+	}
 	root, rootErr = build()
 	return root, rootErr
+}
+
+// inProcessEnv marks the child process so it builds in-process.
+const inProcessEnv = "GOSX_RUNTIMETEST_IN_PROCESS"
+
+// buildOutOfProcess runs runtimetest/cmd/root without the race detector from
+// the caller's working directory, so it resolves the same GoSX module version
+// as the test, and returns the root it prints.
+func buildOutOfProcess() (string, error) {
+	if startCacheErr != nil {
+		return "", startCacheErr
+	}
+	cmd := exec.Command("go", "run", "m31labs.dev/gosx/runtimetest/cmd/root")
+	cmd.Env = append(os.Environ(), inProcessEnv+"=1", "GOSX_RUNTIME_CACHE="+startCacheRoot)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("build GoSX test runtime out of process: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	built := strings.TrimSpace(string(out))
+	if _, err := os.Stat(filepath.Join(built, "build.json")); err != nil {
+		return "", err
+	}
+	return built, nil
 }
 
 func build() (string, error) {
@@ -91,7 +127,7 @@ func build() (string, error) {
 	}
 	// A separate staging version lets the test layout evolve without changing
 	// or invalidating the CLI's compiled JavaScript cache.
-	parent := filepath.Join(cacheRoot, "test-roots", "v1")
+	parent := filepath.Join(cacheRoot, "test-roots", "v2")
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}
@@ -186,6 +222,40 @@ func build() (string, error) {
 		if err := stage(path, fs.FileInfoToDirEntry(info), nil); err != nil {
 			return "", err
 		}
+	}
+	// Mirror cmd/gosx stageRuntimeScripts: the server serves these only through
+	// build.json Runtime.Scripts, with the same hashed file names, integrity and
+	// sidecars the CLI writes.
+	manifest.Runtime.Scripts = map[string]buildmanifest.HashedAsset{}
+	for name, rel := range runtimebundle.RuntimeScriptSources() {
+		source := filepath.Join(compiled.Root, filepath.FromSlash(rel))
+		body, err := os.ReadFile(source)
+		if err != nil {
+			return "", err
+		}
+		hash := buildmanifest.ContentHash(body)
+		asset := buildmanifest.HashedAsset{File: name + "." + hash + ".js", Hash: hash, Size: int64(len(body)), Integrity: buildmanifest.ContentIntegrity(body)}
+		dest := filepath.Join("assets", "runtime", asset.File)
+		if err := write(dest, body); err != nil {
+			return "", err
+		}
+		for _, sidecar := range []struct {
+			suffix string
+			size   *int64
+		}{{".gz", &asset.GzipSize}, {".br", &asset.BrotliSize}} {
+			data, err := os.ReadFile(source + sidecar.suffix)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return "", err
+			}
+			if err := write(dest+sidecar.suffix, data); err != nil {
+				return "", err
+			}
+			*sidecar.size = int64(len(data))
+		}
+		manifest.Runtime.Scripts[name] = asset
 	}
 	for name, value := range map[string]any{"build.json": manifest, "runtime-test-files.json": files} {
 		data, err := json.MarshalIndent(value, "", "  ")

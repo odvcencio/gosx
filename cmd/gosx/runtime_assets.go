@@ -150,6 +150,9 @@ func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets)
 		return err
 	}
 	assets.BundleLockDigest = cache.LockDigest
+	if err := stageRuntimeScripts(cache.Root, buildDir, assets); err != nil {
+		return err
+	}
 	for _, js := range cachedRuntimeJSAssetSpecs(gosxRoot, cache.Root, assets) {
 		data, err := os.ReadFile(js.path)
 		if err != nil {
@@ -173,6 +176,28 @@ func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets)
 			return fmt.Errorf("stage %s: %w", name, err)
 		}
 		assets.Features[chunk.name] = devRuntimeAsset(data)
+	}
+	return nil
+}
+
+// Standalone script names are the stable compatibility names used by the server.
+func runtimeScriptSources() map[string]string {
+	return runtimebundle.RuntimeScriptSources()
+}
+
+func stageRuntimeScripts(cacheRoot, dest string, assets *RuntimeAssets) error {
+	assets.Scripts = make(map[string]HashedAsset)
+	for name, rel := range runtimeScriptSources() {
+		source := filepath.Join(cacheRoot, rel)
+		data, err := os.ReadFile(source)
+		if err != nil {
+			return err
+		}
+		asset, err := writeCachedRuntimeAsset(dest, name, source, data)
+		if err != nil {
+			return err
+		}
+		assets.Scripts[name] = withRuntimeIntegrity(asset, data)
 	}
 	return nil
 }

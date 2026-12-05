@@ -85,6 +85,14 @@
 
 ### Changed
 
+- The server reads navigation, host scripts, inspectors, YouTube audio and the
+  audio worklet from the CLI runtime build manifest. Cached old script URLs
+  receive current bytes with revalidation when their original file is gone.
+  Without a runtime build, pages omit runtime scripts and the server logs one
+  instruction to run `gosx dev`. `NavigationRuntimePath` is now a generated
+  constant; `worklet.Path()` also uses a URL generated from the bundle lock.
+  `worklet.Source()` is deprecated and remains available until host embeds go.
+
 - The game clock's scaled-delta arithmetic no longer fuses multiply-add on
   arm64. Replays recorded on Apple Silicon at a non-unit time scale may differ
   by one nanosecond step from earlier versions; arm64 now matches amd64 and

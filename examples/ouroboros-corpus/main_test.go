@@ -23,9 +23,20 @@ import (
 	"github.com/gorilla/websocket"
 	"m31labs.dev/gosx/browsertest"
 	"m31labs.dev/gosx/hydrate"
+	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/island/program"
 	ouroboros "m31labs.dev/gosx/perf/ouroboros"
+	"m31labs.dev/gosx/runtimetest"
+	"m31labs.dev/gosx/server"
 )
+
+// newTestApp builds the corpus app on a staged runtime build. Without one the
+// server omits runtime scripts, islands and Scene3D from every page.
+func newTestApp(t testing.TB) (*server.App, error) {
+	t.Helper()
+	t.Cleanup(island.ResetManifestRoot)
+	return newAppWithRuntimeRoot(runtimetest.Root(t))
+}
 
 func TestFixtureManifestMatchesJSON(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(corpusRoot(), "fixtures.v1.json"))
@@ -50,7 +61,7 @@ func TestFixtureManifestMatchesJSON(t *testing.T) {
 }
 
 func TestFixtureRoutesServeAndDeclarePlans(t *testing.T) {
-	app, err := newApp()
+	app, err := newTestApp(t)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -150,7 +161,7 @@ func TestFixtureRoutesServeAndDeclarePlans(t *testing.T) {
 }
 
 func TestTinyGoCurrentMatchesServedRuntimePaths(t *testing.T) {
-	app, err := newApp()
+	app, err := newTestApp(t)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -197,7 +208,7 @@ func TestFutureVariantsUseO02Names(t *testing.T) {
 }
 
 func TestLocalVideoFixturesServe(t *testing.T) {
-	app, err := newApp()
+	app, err := newTestApp(t)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -230,7 +241,7 @@ func TestFixtureMP4BrowserLoadsMetadata(t *testing.T) {
 	if !ok {
 		t.Fatal("GOSX_CHROME_BIN does not name an available Chrome/Chromium binary")
 	}
-	app, err := newApp()
+	app, err := newTestApp(t)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -979,7 +990,7 @@ func chromePath() (string, bool) {
 
 func newFixtureServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	app, err := newApp()
+	app, err := newTestApp(t)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -1118,7 +1129,7 @@ func jsonStringLiteral(value string) string {
 }
 
 func TestLocalVideoSyncSocketReplaysDecision(t *testing.T) {
-	app, err := newApp()
+	app, err := newTestApp(t)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -1161,7 +1172,7 @@ func TestLocalVideoSyncSocketReplaysDecision(t *testing.T) {
 }
 
 func TestReadyzAndActionForm(t *testing.T) {
-	app, err := newApp()
+	app, err := newTestApp(t)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}

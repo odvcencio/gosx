@@ -11,7 +11,7 @@ import (
 )
 
 func TestMotionTransportRequiresOnlyItsOptionalFeature(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /motion", func(ctx *Context) gosx.Node {
 		program := motion.NewProgram("story").WithTransport(motion.TransportOptions{Duration: 2 * time.Second})
 		return ctx.Runtime().MotionScope(program, gosx.El("h1", gosx.Text("Readable without animation")))

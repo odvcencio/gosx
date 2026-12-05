@@ -107,7 +107,7 @@ func TestFrameAncestorAllowlist(t *testing.T) {
 
 func TestAppBasePathRenderingAndStreaming(t *testing.T) {
 	for _, strips := range []bool{false, true} {
-		app := New()
+		app := newRuntimeTestApp(t)
 		if err := app.SetBasePath("/.proxy/game", BasePathOptions{ProxyStripsPrefix: strips}); err != nil {
 			t.Fatal(err)
 		}

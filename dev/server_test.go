@@ -173,7 +173,10 @@ func TestServerServesBuiltRuntimeAssetFromDistAssets(t *testing.T) {
 }
 
 func TestServerProxiesEmbeddedNavigationAsset(t *testing.T) {
-	upstream := httptest.NewServer(server.New().Build())
+	// The app serves navigation from its runtime build, as `gosx dev` sets up.
+	app := server.New()
+	app.SetRuntimeRoot(runtimetest.Root(t))
+	upstream := httptest.NewServer(app.Build())
 	defer upstream.Close()
 	srv := &Server{Dir: t.TempDir(), BuildDir: t.TempDir()}
 	srv.SetProxyTarget(upstream.URL)
