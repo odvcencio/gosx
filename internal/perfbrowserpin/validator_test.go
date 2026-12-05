@@ -342,8 +342,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate needs reordered",
 			mutate: replace(
-				"      - go-tests\n      - go-race-tests\n",
-				"      - go-race-tests\n      - go-tests\n",
+				"      - go-tests\n      - go-desktop-fuzz\n",
+				"      - go-desktop-fuzz\n      - go-tests\n",
 			),
 			want: "aggregate test job.needs",
 		},
@@ -427,8 +427,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate assertion reordered",
 			mutate: replace(
-				"            \"go-tests=$GO_TESTS_RESULT\" \\\n            \"go-race-tests=$GO_RACE_TESTS_RESULT\" \\\n",
-				"            \"go-race-tests=$GO_RACE_TESTS_RESULT\" \\\n            \"go-tests=$GO_TESTS_RESULT\" \\\n",
+				"            \"go-tests=$GO_TESTS_RESULT\" \\\n            \"go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT\" \\\n",
+				"            \"go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT\" \\\n            \"go-tests=$GO_TESTS_RESULT\" \\\n",
 			),
 			want: "aggregate dependency assertion.run",
 		},
