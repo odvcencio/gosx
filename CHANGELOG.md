@@ -10,6 +10,11 @@
   integer rules, and snaps albedo to the palette into `final`. The browser
   passes must match its bytes. Goldens are PNG files under `testdata/`;
   regenerate with `GOSX_UPDATE_LIT2D_FIXTURES=1`.
+- `physics/particles2d` is a fixed-size, seeded CPU particle pool for 2D:
+  emit with a cone and speed and life ranges, gravity, drag, wander, optional
+  die, bounce or stick collision through `Solid.SolidAt(x, y)`, contact
+  reports, and closed-form `Loop` particles for seamless loops. A full pool
+  drops new particles. `Step` and `Emit` do not allocate.
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.
@@ -98,6 +103,9 @@
 
 ### Changed
 
+- GoSX builds against Selena v0.7.0, which adds named fragment outputs and
+  fragment depth to mesh and screen materials. Existing materials compile
+  unchanged.
 - The server reads navigation, host scripts, inspectors, YouTube audio and the
   audio worklet from the CLI runtime build manifest. Cached old script URLs
   receive current bytes with revalidation when their original file is gone.

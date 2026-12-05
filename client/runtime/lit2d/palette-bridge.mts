@@ -62,8 +62,9 @@ export class PaletteSnap {
     }
     const [x, y] = atlasXY(this.size, cellOf(this.size, r), cellOf(this.size, g), cellOf(this.size, b));
     const t = (y * this.side + x) * 4;
-    const index = this.atlas[t + 2] > this.thresholds[this.bayer[k & 15]] ? this.atlas[t + 1] : this.atlas[t];
+    const threshold = this.thresholds[this.bayer[k & 15] ?? 0] ?? 0;
+    const index = (this.atlas[t + 2] ?? 0) > threshold ? this.atlas[t + 1] ?? 0 : this.atlas[t] ?? 0;
     const p = index * 4;
-    return [this.paletteRow[p], this.paletteRow[p + 1], this.paletteRow[p + 2]];
+    return [this.paletteRow[p] ?? 0, this.paletteRow[p + 1] ?? 0, this.paletteRow[p + 2] ?? 0];
   }
 }
