@@ -35,7 +35,7 @@ The hosted docs site is gosx.m31labs.dev.
 - [Game kit](game-kit.md), [Static game export](static-game.md), [Game performance](game-performance.md), [Lit 2D wire format](lit2d-wire-format.md), [Lit 2D reference renderer](lit2d-oracle.md)
 - [Deterministic simulation](deterministic-simulation.md), [Netplay](netplay.md), [Rooms](rooms.md)
 - [Characters, queries and triggers](physics-character.md), [2D tile physics](physics-tile2d.md), [Team AI](team-ai.md), [Game replay](game-replay.md)
-- [Game feel and time controls](game-feel.md), [Input buffer](input-buffer.md), [2D particles](particles2d.md), [2D camera rig](camera-2d.md)
+- [Game feel and time controls](game-feel.md), [Input buffer](input-buffer.md), [2D particles](particles2d.md), [2D camera rig](camera-2d.md), [Ropes, cloth and chains](verlet.md)
 - [Audio](audio.md), [Speech](audio-speech.md), [Placeholder sound effects](audio-fallback.md)
 
 ### Operations and measurement
