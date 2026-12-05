@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -15,7 +16,6 @@ import (
 	"m31labs.dev/gosx/internal/scenechunks"
 
 	"m31labs.dev/gosx/buildmanifest"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/internal/httpcache"
 	"m31labs.dev/gosx/internal/httpcompress"
 	"m31labs.dev/gosx/island"
@@ -115,22 +115,17 @@ func (a *App) serveRuntimeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Embedded runtime assets resolve before (and independently of) the
-	// runtime asset root.
-	if asset, ok := runtimehost.LookupRuntimeAsset("/gosx/" + name); ok {
-		a.serveEmbeddedRuntimeAsset(w, r, asset)
-		return
-	}
-	if name == "devtools-inspector.js" {
-		serveDevtoolsInspector(w, r)
-		return
-	}
-	if name == "youtube-audio.js" {
-		serveYouTubeAudioBridge(w, r)
-		return
-	}
-
 	root := a.effectiveRuntimeRoot()
+	if a.serveBuiltRuntimeScript(w, r, root, name) {
+		return
+	}
+	if (name == "bootstrap.js" || name == "bootstrap-lite.js" || name == "bootstrap-runtime.js") && !a.hasRuntimeBuild() {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "no-cache")
+		MarkObservedRequest(r, "runtime", "/gosx/"+name)
+		w.Write([]byte(bootstrapStub))
+		return
+	}
 	if root == "" {
 		if name == "bootstrap.js" || name == "bootstrap-lite.js" || name == "bootstrap-runtime.js" {
 			w.Header().Set("Content-Type", "application/javascript")
@@ -186,6 +181,23 @@ func (a *App) serveRuntimeAsset(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.NotFound(w, r)
+}
+
+func (a *App) hasRuntimeBuild() bool {
+	root := a.effectiveRuntimeRoot()
+	if _, _, ok := a.runtimeScriptsManifest(root); ok {
+		return true
+	}
+	// Legacy staged dev bootstraps still count as a runtime build.
+	return isFile(filepath.Join(root, "build/bootstrap.js")) || isFile(filepath.Join(root, "build/bootstrap-runtime.js"))
+}
+
+func (a *App) warnNoRuntimeBuild() {
+	if !a.hasRuntimeBuild() {
+		a.noRuntimeBuildOnce.Do(func() {
+			log.Printf("gosx: no runtime build under %s; islands, engines, Scene3D, soft navigation and runtime scripts are off. Run \"gosx dev\".", a.effectiveRuntimeRoot())
+		})
+	}
 }
 
 // serveDevGoWASM serves a Go WASM application module, named by the manifest's

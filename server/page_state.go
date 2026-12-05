@@ -17,19 +17,20 @@ import (
 // PageState carries shared request-scoped page response state used by both
 // server.Context and route.RouteContext.
 type PageState struct {
-	basePath       string
-	requestPath    string
-	headers        http.Header
-	status         int
-	metadata       Metadata
-	head           []gosx.Node
-	bodyAttrs      gosx.AttrList
-	deferred       *DeferredRegistry
-	cache          *CacheState
-	runtime        *PageRuntime
-	nonce          string
-	language       string
-	navigationHead func(nonce string) gosx.Node
+	basePath        string
+	requestPath     string
+	headers         http.Header
+	status          int
+	metadata        Metadata
+	head            []gosx.Node
+	bodyAttrs       gosx.AttrList
+	deferred        *DeferredRegistry
+	cache           *CacheState
+	runtime         *PageRuntime
+	runtimeDisabled bool
+	nonce           string
+	language        string
+	navigationHead  func(nonce string) gosx.Node
 }
 
 // NewPageState creates an empty shared page-state container.
@@ -353,13 +354,13 @@ func (s *PageState) Head() gosx.Node {
 	}
 	nodes = append(nodes, s.head...)
 	hostProvided := false
-	if s.navigationHead != nil {
+	if s.navigationHead != nil && !s.runtimeDisabled {
 		if nav := s.navigationHead(s.nonce); !nav.IsZero() {
 			nodes = append(nodes, gosx.RawHTML(runtimehost.HostCompatibilityScript(s.nonce)), nav)
 			hostProvided = true
 		}
 	}
-	if s.runtime != nil {
+	if s.runtime != nil && !s.runtimeDisabled {
 		if runtimeHead := s.runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
 			nodes = append(nodes, runtimeHead)
 		}

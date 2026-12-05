@@ -10,7 +10,7 @@ import (
 )
 
 func TestAppServesDevtoolsInspector(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	handler := app.Build()
 
 	req := httptest.NewRequest(http.MethodGet, DevtoolsInspectorPath, nil)
@@ -41,18 +41,16 @@ func TestAppServesDevtoolsInspector(t *testing.T) {
 	}
 }
 
-func TestDevtoolsInspectorServesWithoutRuntimeRoot(t *testing.T) {
-	// The asset is embedded, so it must resolve even when no runtime root
-	// or build manifest exists (bare `go run` development).
+func TestDevtoolsInspectorRequiresRuntimeRoot(t *testing.T) {
 	app := New()
-	app.SetRuntimeRoot("")
+	app.SetRuntimeRoot(t.TempDir())
 	handler := app.Build()
 
 	req := httptest.NewRequest(http.MethodGet, DevtoolsInspectorPath, nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 without runtime build, got %d", w.Code)
 	}
 }
 

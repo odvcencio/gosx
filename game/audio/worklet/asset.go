@@ -2,21 +2,20 @@ package worklet
 
 import (
 	"bytes"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
-	"fmt"
 )
 
 //go:embed processor.js
 var source []byte
 
 // Path is content-addressed so a cached processor always matches the Go host.
-// The source is hashed only when an asset API is called; importing the browser
-// ABI does not initialize or retain an unused processor asset.
-func Path() string { return "worklet/wasm-processor." + processorDigest()[:16] + ".js" }
+// Its URL is generated from the runtime bundle lock without reading source.
+func Path() string { return processorPath }
 
 // Source returns an independent copy of the framework-owned processor.
+//
+// Deprecated: read the processor from the CLI runtime build instead.
 func Source() []byte { return bytes.Clone(source) }
 
 // DataURL returns the processor as a data: URL, for a page that has no server
@@ -28,4 +27,4 @@ func DataURL() string {
 	return "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(source)
 }
 
-func processorDigest() string { return fmt.Sprintf("%x", sha256.Sum256(source)) }
+func processorDigest() string { return processorSHA256 }

@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 // Exercise GSX evaluation and the document shell together: a mount without its
@@ -14,6 +17,9 @@ func TestTurbofanPageIncludesRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Without a runtime build the server omits the engine mount and its scripts.
+	app.SetRuntimeRoot(runtimetest.Root(t))
+	t.Cleanup(island.ResetManifestRoot)
 	handler := app.Build()
 	for _, target := range []string{"/", "/?shell=full&motion=paused&view=intake"} {
 		response := httptest.NewRecorder()

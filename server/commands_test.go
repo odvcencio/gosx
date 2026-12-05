@@ -10,7 +10,7 @@ import (
 )
 
 func TestCommandsOnlyPagePublishesManifestAndWorkbenchContract(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /commands", func(ctx *Context) gosx.Node {
 		if err := ctx.Runtime().Commands(command.Command{ID: "edit.undo", Title: "Undo", Keys: []string{"Mod+Z"}, Action: command.Action{Signal: "$edit", Value: "undo"}}); err != nil {
 			t.Error(err)

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,10 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"m31labs.dev/gosx/buildmanifest"
+	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/game/audio/worklet"
 	"m31labs.dev/gosx/internal/runtimebundle"
+	"m31labs.dev/gosx/server"
 )
 
 func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
@@ -31,7 +35,7 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 	// Select a different module directory with only build inputs. No committed
 	// bundles are available there for the CLI to accidentally copy.
 	moduleRoot := t.TempDir()
-	for _, base := range []string{"client/js/bootstrap-src", "client/runtime"} {
+	for _, base := range []string{"client/js/bootstrap-src", "client/runtime", "server", "dev", "game/audio/worklet", "game/boot/bootpage", "game/kitui", "gameboy/src"} {
 		if err := filepath.WalkDir(filepath.Join(oracleRoot, base), func(path string, entry os.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
@@ -85,6 +89,7 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 	if cache.LockDigest != hex.EncodeToString(sum[:]) {
 		t.Fatal("cache has wrong lock digest")
 	}
+	proveServedRuntimeScripts(t, cache.Root, oracleRoot)
 	var lock runtimebundle.BundleLock
 	if err := json.Unmarshal(lockBytes, &lock); err != nil {
 		t.Fatal(err)
@@ -116,6 +121,23 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 		for _, suffix := range []string{".gz", ".br"} {
 			encodedWant, wantErr := os.ReadFile(filepath.Join(oracleRoot, output.Path+suffix))
 			encodedGot, gotErr := os.ReadFile(filepath.Join(cache.Root, output.Path+suffix))
+			if os.IsNotExist(wantErr) && gotErr == nil {
+				// Standalone embed oracles have no committed wire sidecars.
+				var reader io.Reader = brotli.NewReader(bytes.NewReader(encodedGot))
+				if suffix == ".gz" {
+					zr, err := gzip.NewReader(bytes.NewReader(encodedGot))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer zr.Close()
+					reader = zr
+				}
+				decoded, err := io.ReadAll(io.LimitReader(reader, int64(len(want)+1)))
+				if err != nil || !bytes.Equal(decoded, want) {
+					t.Fatalf("%s%s does not decode to oracle", output.Path, suffix)
+				}
+				continue
+			}
 			if os.IsNotExist(wantErr) && os.IsNotExist(gotErr) {
 				continue
 			}
@@ -150,4 +172,80 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 		t.Fatalf("warm cache not reused: %+v, %v", warm, err)
 	}
 	t.Logf("%d locked outputs matched; %d sidecars byte-identical; cold=%s warm=%s; selected module has no committed JavaScript", len(lock.Outputs), exactSidecars, cold, time.Since(start))
+}
+
+// Exercise the same standalone staging function used by gosx build and dev,
+// then compare HTTP responses with the still-embedded committed oracles.
+func proveServedRuntimeScripts(t *testing.T, cacheRoot, oracleRoot string) {
+	t.Helper()
+	for _, mode := range []string{"dist", "dev"} {
+		t.Run("served-"+mode, func(t *testing.T) {
+			root := t.TempDir()
+			// ResolveAppRoot recognizes a real app's public directory.
+			if err := os.MkdirAll(filepath.Join(root, "public"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dir, manifestPath := filepath.Join(root, "dist/assets/runtime"), filepath.Join(root, "dist/build.json")
+			if mode == "dev" {
+				dir = filepath.Join(root, "build")
+				manifestPath = filepath.Join(dir, buildmanifest.DevRuntimeManifestFile)
+				t.Setenv("GOSX_DEV", "1")
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var assets RuntimeAssets
+			if err := stageRuntimeScripts(cacheRoot, dir, &assets); err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(BuildManifest{Runtime: assets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(manifestPath, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GOSX_APP_ROOT", root)
+			handler := server.New().Build()
+			for name, rel := range runtimeScriptSources() {
+				want, err := os.ReadFile(filepath.Join(oracleRoot, rel))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name == "navigation" {
+					want = []byte(runtimehost.NavigationRuntime)
+				} else if name == "wasm-processor" {
+					want = worklet.Source()
+				} else {
+					for _, oracle := range runtimehost.ManagedRuntimeAssets() {
+						if oracle.Name == name {
+							want = oracle.Source
+						}
+					}
+				}
+				for _, encoding := range []string{"identity", "gzip", "br"} {
+					req := httptest.NewRequest("GET", "/gosx/assets/runtime/"+assets.Scripts[name].File, nil)
+					req.Header.Set("Accept-Encoding", encoding)
+					w := httptest.NewRecorder()
+					handler.ServeHTTP(w, req)
+					var reader io.Reader = bytes.NewReader(w.Body.Bytes())
+					if encoding == "gzip" {
+						zr, err := gzip.NewReader(reader)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer zr.Close()
+						reader = zr
+					} else if encoding == "br" {
+						reader = brotli.NewReader(reader)
+					}
+					got, err := io.ReadAll(reader)
+					if err != nil || w.Code != 200 || !bytes.Equal(got, want) {
+						t.Fatalf("%s/%s: status=%d, err=%v, served bytes differ from embed oracle %s", name, encoding, w.Code, err, rel)
+					}
+				}
+			}
+			t.Logf("%d served scripts match embedded oracles in identity, gzip and Brotli representations", len(assets.Scripts))
+		})
+	}
 }

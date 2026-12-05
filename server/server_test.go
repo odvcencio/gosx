@@ -730,7 +730,7 @@ func TestAppDefaultDocumentRendersMetadataAndHead(t *testing.T) {
 }
 
 func TestAppInjectsRuntimeHeadForEnginePages(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /", func(ctx *Context) gosx.Node {
 		return ctx.Engine(engine.Config{
 			Name:  "GoSXScene3D",
@@ -768,7 +768,7 @@ func TestAppInjectsRuntimeHeadForEnginePages(t *testing.T) {
 }
 
 func TestAppLifecycleScriptRendersWithoutBootstrap(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /", func(ctx *Context) gosx.Node {
 		ctx.LifecycleScript("/runtime/page-lifecycle.js")
 		return gosx.Text("body")
@@ -792,7 +792,7 @@ func TestAppLifecycleScriptRendersWithoutBootstrap(t *testing.T) {
 }
 
 func TestAppLifecycleScriptFollowsBootstrapAssets(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /", func(ctx *Context) gosx.Node {
 		ctx.Runtime().EnableBootstrap()
 		ctx.LifecycleScript("/runtime/page-lifecycle.js")
@@ -819,7 +819,7 @@ func TestAppLifecycleScriptFollowsBootstrapAssets(t *testing.T) {
 }
 
 func TestAppInjectsRuntimeHeadForVideoEnginePages(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /video", func(ctx *Context) gosx.Node {
 		return ctx.Engine(engine.Config{
 			Name: "PromoVideo",
@@ -860,7 +860,7 @@ func TestAppInjectsRuntimeHeadForVideoEnginePages(t *testing.T) {
 }
 
 func TestAppVideoHelperRendersManagedBaselineAndRuntimeHead(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /video-helper", func(ctx *Context) gosx.Node {
 		return ctx.Video(VideoProps{
 			Poster:   "/media/poster.jpg",
@@ -912,7 +912,7 @@ func TestAppVideoHelperRendersManagedBaselineAndRuntimeHead(t *testing.T) {
 }
 
 func TestAppInjectsBootstrapHeadForTextBlockPages(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /", func(ctx *Context) gosx.Node {
 		return ctx.TextBlock(TextBlockProps{
 			Font:       "600 16px serif",
@@ -1006,7 +1006,7 @@ func TestAppKeepsNativeTextBlockPagesOffBootstrapHead(t *testing.T) {
 }
 
 func TestAppInjectsBootstrapHeadForMotionPages(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /motion", func(ctx *Context) gosx.Node {
 		respectReduced := false
 		return ctx.Motion(MotionProps{
@@ -1056,7 +1056,7 @@ func TestAppInjectsBootstrapHeadForMotionPages(t *testing.T) {
 }
 
 func TestAppEmitsDocumentContract(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /docs", func(ctx *Context) gosx.Node {
 		ctx.SetMetadata(Metadata{Title: Title{Absolute: "Docs"}})
@@ -1091,7 +1091,7 @@ func TestAppEmitsDocumentContract(t *testing.T) {
 }
 
 func TestAppEmitsNavigationOnlyDocumentContract(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /docs/forms", func(ctx *Context) gosx.Node {
 		ctx.SetMetadata(Metadata{Title: Title{Absolute: "Forms"}})
@@ -1134,7 +1134,7 @@ func TestAppEmitsNavigationOnlyDocumentContract(t *testing.T) {
 }
 
 func TestAppSeedsInitialNavigationDocumentState(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /docs/forms", func(ctx *Context) gosx.Node {
 		ctx.SetMetadata(Metadata{Title: Title{Absolute: "Forms"}})
@@ -1158,7 +1158,7 @@ func TestAppSeedsInitialNavigationDocumentState(t *testing.T) {
 }
 
 func TestCustomDocumentCanReuseDocumentContractAttrs(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /docs/forms", func(ctx *Context) gosx.Node {
 		ctx.SetMetadata(Metadata{Title: Title{Absolute: "Forms"}})
@@ -2835,7 +2835,7 @@ func TestResolveNavigationLinkCurrentQuerySemantics(t *testing.T) {
 }
 
 func TestEnableNavigationInjectsRuntimeIntoDefaultDocument(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.EnableNavigation()
 	app.Page("GET /", func(ctx *Context) gosx.Node {
 		return gosx.El("main",

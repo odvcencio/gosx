@@ -25,7 +25,7 @@ func renderDocumentContract(t *testing.T, handler http.Handler, target string) s
 }
 
 func TestDocumentFeaturePathsPublishFlatKeys(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /bridge", func(ctx *Context) gosx.Node {
 		if err := ctx.Runtime().RequireFeature("engine-bridge"); err != nil {
 			t.Error(err)
@@ -68,7 +68,7 @@ func TestDocumentContractPublishesVideoURLAndIntegrity(t *testing.T) {
 		File: "bootstrap-feature-video." + hash + ".js", Hash: hash, Size: int64(len(body)),
 		Integrity: buildmanifest.ContentIntegrity(body),
 	}
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /video", func(ctx *Context) gosx.Node {
 		runtime := ctx.Runtime()
 		manifest := &buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{
@@ -91,7 +91,7 @@ func TestDocumentContractPublishesVideoURLAndIntegrity(t *testing.T) {
 }
 
 func TestDocumentContractLegacyFeatureKeysAreNotDuplicated(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /bridge", func(ctx *Context) gosx.Node {
 		_ = ctx.Runtime().RequireFeature("engine-bridge")
 		return ctx.Engine(engine.Config{Name: "GoWASMFixture", Kind: engine.KindSurface, Runtime: engine.RuntimeGoWASM, WASMPath: "/e.wasm"}, gosx.Text("x"))
@@ -110,7 +110,7 @@ func TestPageRuntimeSummaryStaysComparable(t *testing.T) {
 }
 
 func TestRequireFeatureCollisionNeverReachesTheContract(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /collide", func(ctx *Context) gosx.Node {
 		rt := ctx.Runtime()
 		if err := rt.RequireFeature("a1"); err != nil {
@@ -137,7 +137,7 @@ func TestRequireFeatureCollisionNeverReachesTheContract(t *testing.T) {
 }
 
 func TestRequireSceneFeatureOnPlainEnginePageIsRejected(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	app.Page("GET /plain", func(ctx *Context) gosx.Node {
 		if err := ctx.Runtime().RequireFeature("scene3d"); err == nil {
 			t.Error("scene3d needs a GoSXScene3D engine and must be rejected")

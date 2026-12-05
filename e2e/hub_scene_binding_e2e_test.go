@@ -18,6 +18,8 @@ import (
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/hydrate"
+	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/server"
 )
@@ -70,7 +72,8 @@ func TestHubSceneBindingsRoundTripInBrowser(t *testing.T) {
 	body := `<main>` + gosx.RenderHTML(sceneMount) + `</main>`
 	page := "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>" + body + gosx.RenderHTML(pageRuntime.Head()) + "</body></html>"
 	app := server.New()
-	app.SetRuntimeRoot(e2eRepoRoot(t))
+	app.SetRuntimeRoot(runtimetest.Root(t))
+	t.Cleanup(island.ResetManifestRoot)
 	app.Mount("/ws", room)
 	app.Mount("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

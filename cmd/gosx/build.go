@@ -788,6 +788,9 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 		return fmt.Errorf("compile runtime JavaScript: %w", err)
 	}
 	manifest.Runtime.BundleLockDigest = runtimeCache.LockDigest
+	if err := stageRuntimeScripts(runtimeCache.Root, runtimeDir, &manifest.Runtime); err != nil {
+		return fmt.Errorf("stage runtime scripts: %w", err)
+	}
 	for _, js := range cachedRuntimeJSAssetSpecs(gosxRoot, runtimeCache.Root, &manifest.Runtime) {
 		if cfg.Build.Runtime.excludesRole(js.role) {
 			fmt.Printf("    (skipped: %s, excluded by build.runtime.exclude %q)\n", js.name, js.role)

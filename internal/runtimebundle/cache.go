@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // Hash the implementation into the builder version so editing the builder
@@ -52,7 +53,7 @@ func runtimeBuildInputs(root string) ([]byte, []output, []output, error) {
 		Sources  []string
 		Requires []string
 	}
-	var manifest struct{ Chunks, Embedded []entry }
+	var manifest struct{ Chunks, Embedded, Scripts []entry }
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return nil, nil, nil, err
 	}
@@ -84,6 +85,16 @@ func runtimeBuildInputs(root string) ([]byte, []output, []output, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// Standalone scripts use Transform rather than the host bundle pipeline.
+	// Include their sources in the cache key without changing their scope.
+	scripts, err := convert(manifest.Scripts)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for i := range scripts {
+		scripts[i].standalone = true
+	}
+	inline = append(inline, scripts...)
 	if len(chunks) == 0 {
 		return nil, nil, nil, fmt.Errorf("runtime source inventory is empty")
 	}
@@ -173,6 +184,18 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return result, err
 	}
+	// Parallel test packages and concurrent CLI builds all miss a cold cache
+	// at once. One process compiles; the rest wait and reuse its result.
+	unlock, err := lockRuntimeCache(filepath.Join(parent, key+".lock"))
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
+	if validRuntimeCache(root, key, lockDigest) {
+		result.Hit = true
+		return result, nil
+	}
+	cacheCompiles.Add(1)
 	tmp, err := os.MkdirTemp(parent, ".runtime-*")
 	if err != nil {
 		return result, err
@@ -196,19 +219,27 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	debugMaps := os.Getenv("GOSX_BUNDLE_DEBUG") == "1"
 	for group, entries := range [][]output{chunks, inline} {
 		for _, entry := range entries {
-			built, err := buildBundle(sourceDir, entry, "esbuild", debugMaps && group == 0)
+			var builtCode []byte
+			var builtMap string
+			if entry.standalone {
+				builtCode, err = buildEmbeddedScript(sourceDir, embeddedScript{source: entry.sources[0].rel, output: entry.name})
+			} else {
+				var built builtBundle
+				built, err = buildBundle(sourceDir, entry, "esbuild", debugMaps && group == 0)
+				builtCode, builtMap = []byte(built.code), built.m
+			}
 			if err != nil {
 				return result, err
 			}
-			if err := write(entry.name, []byte(built.code)); err != nil {
+			if err := write(entry.name, builtCode); err != nil {
 				return result, err
 			}
-			if group == 0 && built.m != "" {
-				if err := write(entry.name+".map", []byte(built.m)); err != nil {
+			if group == 0 && builtMap != "" {
+				if err := write(entry.name+".map", []byte(builtMap)); err != nil {
 					return result, err
 				}
 			}
-			if err := writeCompressedSidecars(filepath.Join(tmp, "client/js", entry.name), built.code); err != nil {
+			if err := writeCompressedSidecars(filepath.Join(tmp, "client/js", entry.name), string(builtCode)); err != nil {
 				return result, err
 			}
 		}
@@ -286,4 +317,25 @@ func validRuntimeCache(root, key, lockDigest string) bool {
 		}
 	}
 	return true
+}
+
+// cacheCompiles counts CompileCached calls that compiled instead of reusing a
+// cache entry. Tests read it.
+var cacheCompiles atomic.Int64
+
+// lockRuntimeCache holds an exclusive lock on path until the returned
+// function runs. The lock file stays behind; it holds no data.
+func lockRuntimeCache(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock runtime cache %s: %w", path, err)
+	}
+	return func() {
+		unlockFile(f)
+		f.Close()
+	}, nil
 }

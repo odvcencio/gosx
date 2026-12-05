@@ -13,7 +13,7 @@ import (
 )
 
 func TestDevtoolsInspectorWaveAFeaturesAndPerformance(t *testing.T) {
-	app := New()
+	app := newRuntimeTestApp(t)
 	handler := app.Build()
 
 	req := httptest.NewRequest(http.MethodGet, DevtoolsInspectorPath, nil)
