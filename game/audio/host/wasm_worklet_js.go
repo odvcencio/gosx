@@ -59,17 +59,13 @@ func (h *HostJS) NewWASMWorklet(o WASMWorkletOptions) (node *WorkletNodeJS, err 
 	if len(o.Image) != 0 {
 		image = jsutil.NewUint8ArrayFromBytes(o.Image).Get("buffer")
 	}
-	needs := make([]any, len(o.Info.Needs))
-	for i, n := range o.Info.Needs {
-		needs[i] = map[string]any{"id": worklet.SampleKey(n.ID), "rate": n.Rate, "frames": n.Frames, "stereo": n.Stereo}
-	}
 	node, err = h.NewWorklet(worklet.ProcessorName, WorkletOptions{
 		NumberOfOutputs: 1, ChannelCount: o.Backend.Channels,
 		ChannelCountMode: "explicit", ChannelInterpretation: "discrete",
 		OutputChannelCount: []int{o.Backend.Channels},
 		ProcessorOptions: map[string]any{
 			"m": o.Module, "i": image, "r": o.ID, "l": o.LatencyMS, "backend": backend,
-			"info": map[string]any{"tempoMilli": o.Info.TempoMilli, "requiredCapabilities": float64(o.Info.RequiredCapabilities), "needs": needs},
+			"info": o.Info.Options(),
 		},
 	})
 	if err == nil {
