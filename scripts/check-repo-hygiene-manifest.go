@@ -20,6 +20,7 @@ type chunkManifest struct {
 type chunk struct {
 	Name      string `json:"name"`
 	SourceMap string `json:"sourceMap"`
+	BuildOnly bool   `json:"buildOnly"`
 }
 
 var chunkNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.js$`)
@@ -85,6 +86,19 @@ func main() {
 		}
 		seen[name] = true
 		suffixes := []string{"", ".br", ".gz", ".map"}
+		if entry.BuildOnly {
+			// The CLI compiles build-only chunks; none of their files may be
+			// committed.
+			for _, suffix := range suffixes {
+				artifact := "client/js/" + name + suffix
+				if _, tracked, err := trackedMode(repoRoot, artifact); err != nil {
+					fail("%v", err)
+				} else if tracked {
+					fail("build-only chunk artifact must not be tracked: %s", artifact)
+				}
+			}
+			continue
+		}
 		switch entry.SourceMap {
 		case "":
 		case "debug-only":

@@ -4,6 +4,9 @@
 
 ### Added
 
+- `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
+  WebGL2 fallback rendering, Selena screen materials, named render targets,
+  asynchronous capture and integer-scale image presentation.
 - `rng` provides SplitMix64 streams, ordered integer hashes, value, fractal and
   cellular noise, and periodic loop helpers. AI, speech and terrain share the
   mixer without changing their output; synth retains its distinct legacy hash.

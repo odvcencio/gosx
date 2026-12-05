@@ -1719,6 +1719,12 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 	}
 
 	r.manifest.Engines[len(r.manifest.Engines)-1].DeferUntilOpen = cfg.DeferUntilOpen
+	if cfg.LitSurface != nil {
+		r.manifest.Engines[len(r.manifest.Engines)-1].LitSurface = cfg.LitSurface
+		if err := r.manifest.RequireFeature("lit2d"); err != nil {
+			return renderEngineError(err)
+		}
+	}
 
 	if cfg.Thread == engine.ThreadWorker {
 		last := &r.manifest.Engines[len(r.manifest.Engines)-1]

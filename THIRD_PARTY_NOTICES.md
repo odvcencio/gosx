@@ -28,6 +28,10 @@ Ported into GoSX:
   `assets/engine/core/scale.js`), in `render/lit2d`.
 - The quality governor's tiers and hysteresis
   (`assets/engine/gfx/governor.js`).
+- The present pass's nearest-neighbour image presentation, as the lit 2D
+  screen material `LitPresent`, compiled into the `lit2d` runtime chunk
+  (`assets/engine/gfx/passes/present.js`, in
+  `client/runtime/lit2d/shaders/present.sel`).
 - A seeded random generator, integer hashing, value, fbm and Worley noise,
   and seamless-loop helpers (`assets/engine/core/rng.js`,
   `assets/engine/core/period.js`); GoSX mixes hashes with SplitMix64.

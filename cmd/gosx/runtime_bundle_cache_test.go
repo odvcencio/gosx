@@ -96,11 +96,30 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 	}
 	exactSidecars := 0
 	for _, output := range lock.Outputs {
-		want, err := os.ReadFile(filepath.Join(oracleRoot, output.Path))
+		got, err := os.ReadFile(filepath.Join(cache.Root, output.Path))
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := os.ReadFile(filepath.Join(cache.Root, output.Path))
+		if output.BuildOnly {
+			// Nothing is committed for this output: the lock digest is the oracle.
+			sum := sha256.Sum256(got)
+			if hex.EncodeToString(sum[:]) != output.SHA256 || int64(len(got)) != output.Size {
+				t.Errorf("%s: cache bytes differ from the bundle lock", output.Path)
+			}
+			if _, err := os.Stat(filepath.Join(oracleRoot, output.Path)); err == nil {
+				t.Errorf("%s: build-only output is checked in", output.Path)
+			}
+			if strings.HasSuffix(output.Path, ".js") {
+				// The CLI stages the cache's sidecars, so they must exist there.
+				for _, suffix := range []string{".gz", ".br"} {
+					if _, err := os.Stat(filepath.Join(cache.Root, output.Path+suffix)); err != nil {
+						t.Errorf("%s%s missing from the compiled runtime: %v", output.Path, suffix, err)
+					}
+				}
+			}
+			continue
+		}
+		want, err := os.ReadFile(filepath.Join(oracleRoot, output.Path))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,0 +1,11 @@
+// A screen-space write, independent of uploaded texels, for the row-order test.
+material LitMarker kind screen {
+    render { blend opaque depth off }
+    param marker : vec2
+    param ink : vec4
+    surface(screen) -> color {
+        let p = floor(screen.uv * screenSize())
+        if (p.x == marker.x && p.y == marker.y) { return ink }
+        return rgb(0.0, 0.0, 0.0, 0.0)
+    }
+}

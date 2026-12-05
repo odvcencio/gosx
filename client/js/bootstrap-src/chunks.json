@@ -232,6 +232,24 @@
       ]
     },
     {
+      "name": "bootstrap-feature-lit2d.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "buildOnly": true,
+      "sources": [
+        "bootstrap-src/feature-registration-prefix.ts",
+        "../runtime/lit2d/types.ts",
+        "../runtime/lit2d/config.ts",
+        "../runtime/lit2d/targets.ts",
+        "../runtime/lit2d/readback.ts",
+        "../runtime/lit2d/screen-uniforms.ts",
+        "../runtime/lit2d/materials.ts",
+        "../runtime/lit2d/gpu.ts",
+        "../runtime/lit2d/webgl2.ts",
+        "../runtime/lit2d/mount.ts",
+        "bootstrap-src/feature-registration-suffix.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-engines.js",
       "requires": ["../runtime/host/host-compat.js"],
       "sources": [

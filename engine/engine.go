@@ -44,6 +44,7 @@ const (
 	CapCompute      Capability = "compute"
 	CapWASM         Capability = "wasm"
 	CapPixelSurface Capability = "pixel-surface"
+	CapLitSurface   Capability = "lit-surface"
 	CapAnimation    Capability = "animation"
 	CapStorage      Capability = "storage"
 	CapFetch        Capability = "fetch"
@@ -353,6 +354,9 @@ type Config struct {
 	// handles GPU-accelerated scaling to the mount element, and exposes the
 	// raw RGBA buffer to the engine via __gosx_engine_frame(id).
 	PixelSurface *PixelSurfaceConfig `json:"pixelSurface,omitempty"`
+
+	// LitSurface configures the lazily loaded WebGPU/WebGL2 pixel renderer.
+	LitSurface *LitSurfaceConfig `json:"litSurface,omitempty"`
 }
 
 // Port is a typed message channel between an engine and the host.
@@ -467,7 +471,7 @@ func ClearFactories() {
 // ValidateCapabilities checks if the requested capabilities are supported.
 func ValidateCapabilities(requested []Capability) error {
 	supported := map[Capability]bool{
-		CapVideo: true, CapCanvas: true, CapWebGL: true, CapWebGL2: true, CapWebGPU: true, CapCompute: true, CapWASM: true, CapPixelSurface: true,
+		CapVideo: true, CapCanvas: true, CapWebGL: true, CapWebGL2: true, CapWebGPU: true, CapCompute: true, CapWASM: true, CapPixelSurface: true, CapLitSurface: true,
 		CapAnimation: true, CapStorage: true, CapFetch: true, CapClipboard: true, CapAudio: true,
 		CapWorker: true, CapGamepad: true, CapKeyboard: true, CapPointer: true, CapPointerLock: true, CapTextInput: true,
 	}

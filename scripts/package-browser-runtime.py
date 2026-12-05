@@ -53,6 +53,10 @@ def browser_js_paths(source):
     for group, prefix, directory in ((chunks["chunks"], "", JS_DIR), (embedded, HOST_PREFIX, HOST_DIR)):
         for entry in group:
             name = entry["name"]
+            # Build-only chunks have no committed file. The gosx CLI compiles
+            # them into each app's build output; this archive cannot.
+            if entry.get("buildOnly"):
+                continue
             if not re.fullmatch(re.escape(prefix) + JS_NAME, name):
                 raise ValueError(f"unsafe browser chunk name: {name!r}")
             if not names.issuperset(entry.get("requires", [])):
@@ -82,6 +86,7 @@ def browser_files(source, wasm_dir):
             if sidecar.exists() or sidecar.is_symlink():
                 files[f"wasm/{name}{suffix}"] = read_regular(sidecar)
     files.update((path, read_regular(source / path)) for path in paths)
+    files["THIRD_PARTY_NOTICES.md"] = read_regular(source / "THIRD_PARTY_NOTICES.md")
     return files
 
 
@@ -144,7 +149,7 @@ def verify(args):
         expected = set(manifest.get("files", {})) | {"manifest.json"}
         if set(names) != expected or not set(f"wasm/{name}" for name in WASM_FILES) <= expected:
             raise ValueError("runtime bundle file set mismatch")
-        missing = set(browser_js_paths(Path(args.source))) - expected
+        missing = (set(browser_js_paths(Path(args.source))) | {"THIRD_PARTY_NOTICES.md"}) - expected
         if missing:
             raise ValueError("runtime bundle is missing browser assets: " + ", ".join(sorted(missing)))
         for name, entry in manifest["files"].items():

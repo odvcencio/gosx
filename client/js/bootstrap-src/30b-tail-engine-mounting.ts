@@ -836,9 +836,9 @@
     return api;
   }
 
-  function createEngineRuntime(entry, mount, pending) {
+  function createEngineRuntime(entry, mount, pending, surface) {
     let programPromise = null;
-    let pixelSurface = undefined;
+    let pixelSurface = surface;
 
     async function loadProgram() {
       if (!entry.programRef) {
@@ -1377,7 +1377,9 @@
       reportMissingEngineCapabilities(entry, mount, capabilityStatus, authoredFallback);
       return;
     }
-    const runtime = createEngineRuntime(entry, mount, pending);
+    const surface = await window.__gosx_prepare_engine_surface?.(entry, mount).catch(error => { disposePendingEngine(pending, true); throw error; });
+    if (!pendingEngineOwned(pending)) { surface?.dispose(); return; }
+    const runtime = createEngineRuntime(entry, mount, pending, surface);
     pending.runtime = runtime;
     const ctx = createEngineContext(entry, mount, runtime, capabilityStatus, pending);
     if (entry.props && entry.props.audio && window.__gosx && window.__gosx.audio && typeof window.__gosx.audio.registerManifest === "function") {

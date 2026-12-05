@@ -4,8 +4,8 @@
     "module": "NodeNext", "moduleResolution": "NodeNext",
     "strict": true, "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true, "noImplicitReturns": true,
-    "erasableSyntaxOnly": true, "noEmit": true,
+    "erasableSyntaxOnly": true, "moduleDetection": "legacy", "noEmit": true,
     "allowImportingTsExtensions": true, "types": [], "skipLibCheck": true
   },
-  "include": ["tests/node.d.ts", "lit2d/**/*.mts"]
+  "include": ["tests/node.d.ts", "lit2d/**/*.mts", "lit2d/**/*.ts"]
 }
