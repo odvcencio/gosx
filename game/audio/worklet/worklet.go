@@ -17,7 +17,10 @@ const ProcessorName = "gosx-wasm-audio"
 // float32 with a MaxFrames stride. Commands and messages are opaque records.
 // Optional capabilities returns a bit mask. SharedBank additionally requires
 // bank_alloc, bank_install, bank_image_ptr, and bank_image_len; image upload uses
-// project_alloc. No memory growth or allocation is needed in steady rendering.
+// project_alloc. SamplePool lets an image name recordings it needs (ImageInfo.Needs); the
+// reactor then also exports pcm_alloc(idLow, idHigh, rate, frames, stereo), which reserves
+// the planar float32 buffer of one recording before init and returns its byte address
+// (0 refuses). No memory growth or allocation is needed in steady rendering.
 // While the page holds the message buffer, later messages wait in the reactor's
 // ring; a reactor whose ring can fill should report that with its FaultOpcode record.
 // msg_drain must return at most MessageCapacity records per call, and a ring that
@@ -37,6 +40,7 @@ type Backend struct {
 	MessageCapacity       int                `json:"messageCapacity"`
 	SupportedCapabilities uint32             `json:"supportedCapabilities"`
 	SharedBank            bool               `json:"sharedBank,omitempty"`
+	SamplePool            bool               `json:"samplePool,omitempty"`
 	FaultOpcode           uint8              `json:"faultOpcode,omitempty"`
 	FaultArgumentOffset   int                `json:"faultArgumentOffset,omitempty"`
 	OpcodeCapabilities    []OpcodeCapability `json:"opcodeCapabilities,omitempty"`
@@ -70,7 +74,34 @@ type Transport struct {
 type ImageInfo struct {
 	TempoMilli           int    `json:"tempoMilli"`
 	RequiredCapabilities uint32 `json:"requiredCapabilities"`
+	// Needs lists the recordings the image reads. The page sends each to the
+	// sample pool first (see SampleMessage); a node whose image names one the
+	// pool lacks refuses to start.
+	Needs []SampleNeed `json:"needs,omitempty"`
 }
+
+// SampleNeed is one recording an image reads, named by the 64-bit ID the
+// backend gave it. Frames is per channel; a stereo recording is planar.
+type SampleNeed struct {
+	ID     uint64 `json:"-"`
+	Rate   int    `json:"rate"`
+	Frames int    `json:"frames"`
+	Stereo bool   `json:"stereo"`
+}
+
+// SampleKey is the pool's name for an ID: 16 lowercase hex digits.
+func SampleKey(id uint64) string { return fmt.Sprintf("%016x", id) }
+
+// Validate checks one recording's declared size against the limits the processor enforces.
+func (n SampleNeed) Validate() error {
+	if n.Rate < 8000 || n.Rate > 192000 || n.Frames < 1 || n.Frames > 8<<20 {
+		return fmt.Errorf("audio: invalid sample %s", SampleKey(n.ID))
+	}
+	return nil
+}
+
+// MaxSampleBytes is the most the processor's pool holds, in bytes of float32.
+const MaxSampleBytes = 192 << 20
 
 func (b Backend) Validate() error {
 	if b.MaxFrames < 1 || b.MaxFrames > 4096 || b.Channels < 1 || b.Channels > 8 ||
@@ -108,6 +139,14 @@ func (b Backend) Validate() error {
 func (b Backend) ValidateImage(info ImageInfo) error {
 	if info.RequiredCapabilities & ^b.SupportedCapabilities != 0 || b.Transport != nil && info.TempoMilli <= 0 {
 		return fmt.Errorf("audio: invalid WASM image metadata")
+	}
+	if len(info.Needs) != 0 && !b.SamplePool {
+		return fmt.Errorf("audio: image needs samples but the backend has no sample pool")
+	}
+	for _, n := range info.Needs {
+		if err := n.Validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
