@@ -19,7 +19,7 @@ interface AudioImageInfo { tempoMilli: number; requiredCapabilities: number; nee
 interface PoolEntry { rate: number; frames: number; stereo: boolean; pcm: Float32Array; }
 interface ReactorOptions {
   backend: AudioBackend; m: WebAssembly.Module; i?: ArrayBuffer;
-  info: AudioImageInfo; l?: number; r?: string;
+  info: AudioImageInfo; l?: number; r?: string; pool?: boolean;
 }
 type ReactorFunction = (...args: number[]) => number;
 type ReactorExportName = 'init' | 'render' | 'out_ptr' | 'cmd_ptr' | 'cmd_cap' |
@@ -154,6 +154,11 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         catch (error) { this.fail(error); }
       }
     };
+    if (o.pool) {
+      // A pool node holds no reactor. The page uses its port to fill the scope's sample pool before any score starts.
+      this.post({t: 'r', r: o.r, mem: 0, c: this.preciseClock, p: 0});
+      return;
+    }
     this.create(o.i, o.info).then(next => {
       if (this.closed) return;
       this.active = next;
@@ -297,6 +302,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         break;
       case 'c': this.commit(this.active, data.bytes); break;
       case 'i': {
+        if (this.o.pool) return this.reject('audio: a pool node takes no image', data.r);
         if (this.pending === true) return this.reject('audio: image load in progress', data.r);
         const staged = this.pending;
         this.pending = true;
