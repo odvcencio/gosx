@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -12,6 +13,33 @@ import (
 // localStorage should look to game code: a normal cache miss, not a fatal
 // error.
 var ErrNoBackend = errors.New("storage: no backend")
+
+// ErrConflict is returned when a compare-and-swap write observes that the
+// underlying durable store changed concurrently (for example from another tab).
+var ErrConflict = errors.New("storage: concurrent modification conflict")
+
+// FreshReader is an optional Backend extension that bypasses tab-local read
+// caches and reads the current durable value from the underlying store.
+type FreshReader interface {
+	ReadFresh(ctx context.Context, key string) (value string, found bool, err error)
+}
+
+// DurableSetter is an optional Backend extension that blocks until a write
+// is durably committed and verified.
+type DurableSetter interface {
+	SetDurable(ctx context.Context, key, value string) error
+}
+
+// CASBackend is an optional Backend extension that atomically checks and sets a
+// key against durable storage.
+type CASBackend interface {
+	SwapIfMatch(ctx context.Context, key, expectVal string, expectExists bool, newVal string) (actual string, actualExists bool, err error)
+}
+
+// Flusher is an optional Backend extension that awaits pending writes.
+type Flusher interface {
+	Flush(ctx context.Context) error
+}
 
 // Backend is a raw string key/value store. Every method reports failure
 // through its return value; a Backend must never panic, even when the
@@ -105,6 +133,79 @@ func (n *Namespaced) Delete(key string) error {
 		return ErrNoBackend
 	}
 	return n.backend.Delete(n.key(key))
+}
+
+// Backend returns the wrapped Backend (nil when constructed with nil).
+func (n *Namespaced) Backend() Backend {
+	if n == nil {
+		return nil
+	}
+	return n.backend
+}
+
+// ReadFresh bypasses any tab-local cache when the backend implements FreshReader,
+// otherwise falling back to Read.
+func (n *Namespaced) ReadFresh(ctx context.Context, key string) (string, bool, error) {
+	if n == nil || n.backend == nil {
+		return "", false, ErrNoBackend
+	}
+	if fr, ok := n.backend.(FreshReader); ok {
+		return fr.ReadFresh(ctx, n.key(key))
+	}
+	return n.Read(key)
+}
+
+// SetDurable writes and verifies durable commit when the backend implements
+// DurableSetter, otherwise falling back to Set + Flush.
+func (n *Namespaced) SetDurable(ctx context.Context, key, value string) error {
+	if n == nil || n.backend == nil {
+		return ErrNoBackend
+	}
+	if ds, ok := n.backend.(DurableSetter); ok {
+		return ds.SetDurable(ctx, n.key(key), value)
+	}
+	if err := n.backend.Set(n.key(key), value); err != nil {
+		return err
+	}
+	return n.Flush(ctx)
+}
+
+// SwapIfMatch atomically writes newVal if key's durable value matches
+// (expectVal, expectExists). Returns ErrConflict with the observed durable state
+// when another writer changed the key concurrently.
+func (n *Namespaced) SwapIfMatch(ctx context.Context, key, expectVal string, expectExists bool, newVal string) (string, bool, error) {
+	if n == nil || n.backend == nil {
+		return "", false, ErrNoBackend
+	}
+	fullKey := n.key(key)
+	if cas, ok := n.backend.(CASBackend); ok {
+		return cas.SwapIfMatch(ctx, fullKey, expectVal, expectExists, newVal)
+	}
+	cur, exists, err := n.Read(key)
+	if err != nil {
+		return "", false, err
+	}
+	if exists != expectExists || (expectExists && cur != expectVal) {
+		return cur, exists, ErrConflict
+	}
+	if err := n.backend.Set(fullKey, newVal); err != nil {
+		return cur, exists, err
+	}
+	if err := n.Flush(ctx); err != nil {
+		return cur, exists, err
+	}
+	return newVal, true, nil
+}
+
+// Flush awaits pending durable writes when the backend implements Flusher.
+func (n *Namespaced) Flush(ctx context.Context) error {
+	if n == nil || n.backend == nil {
+		return ErrNoBackend
+	}
+	if f, ok := n.backend.(Flusher); ok {
+		return f.Flush(ctx)
+	}
+	return nil
 }
 
 // GetJSON decodes the JSON value stored at key into T. It returns false if

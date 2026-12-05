@@ -4528,23 +4528,22 @@
       if (staged._pendingRigidMatrix) {
         if (staged.modelSkins.length) {
           const record = staged.modelSkins[0];
-          record.model = staged.model;
-          record.rootTransform = staged._pendingRigidMatrix;
-          sceneApplyModelSkinPose(record, 0, false);
+          record.model = staged.model; record.rootTransform = staged._pendingRigidMatrix; sceneApplyModelSkinPose(record, 0, false);
         }
         for (const object of staged.objects) {
           if (!staged.modelSkins.length) object.parentMatrix = staged._pendingRigidMatrix;
-          if (object._crowdSkin) { object._crowdSkin.poseRows(object._crowdSkin.atlas, staged.model._crowdPose, object._crowdSkin.rows); object._crowdSkin.rev += 1; }
+          if (object._crowdSkin) {
+            object._crowdSkin.poseRows(object._crowdSkin.atlas, staged.model._crowdPose, object._crowdSkin.rows); object._crowdSkin.rev += 1;
+            const tint = sceneInstancedGLBTints.get(staged.model) || null, held = object._crowdSkin.tint;
+            if (tint !== held && !(tint && held && tint[0] === held[0] && tint[1] === held[1] && tint[2] === held[2] && tint[3] === held[3])) object._crowdSkin.tint = tint;
+            sceneCrowdBatchTouch(object);
+          }
         }
         delete staged._pendingRigidMatrix;
       }
-      if (staticKeys[modelIndex] && sceneReusableStaticModelHydration(staged, null)) {
-        hydrated.staticModels.set(staticKeys[modelIndex], staged);
-      }
+      if (staticKeys[modelIndex] && sceneReusableStaticModelHydration(staged, null)) hydrated.staticModels.set(staticKeys[modelIndex], staged);
       if (rigidKeys[modelIndex] && sceneReusableRigidInstance(staged, null)) {
-        for (const object of staged.objects) {
-          if (object._rigidMaterialProfileStable !== false) object._rigidMaterialProfileStable = true;
-        }
+        for (const object of staged.objects) if (object._rigidMaterialProfileStable !== false) object._rigidMaterialProfileStable = true;
         hydrated.rigidInstances.set(rigidKeys[modelIndex], staged);
         const membership = sceneRigidMembershipDescriptor(state, rigidKeys[modelIndex], staged);
         if (membership) hydrated.rigidInstancesByID.set(membership.id, membership);

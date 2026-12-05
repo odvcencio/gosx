@@ -775,6 +775,27 @@
   // arrays must be normalized again even when their containing object is
   // reused. A revision bump forces a fresh normalize.
   const sceneMeshVertexDataCache = new WeakMap();
+  const sceneInstancedVertexDataCache = new WeakMap();
+
+  function sceneNormalizeInstancedVertexDataCached(value) {
+    if (!value || typeof value !== "object") return null;
+    const rawNorm = value.normals;
+    const rawTan = value.tangents;
+    const hasNorm = !!(rawNorm && typeof rawNorm.length === "number" && rawNorm.length >= 3);
+    const hasTan = !!(rawTan && typeof rawTan.length === "number" && rawTan.length >= 4);
+    const normalized = sceneNormalizeMeshVertexDataCached(value);
+    if (!normalized || (hasNorm && hasTan)) return normalized;
+    const reusable = normalized.immutable === true && normalized.dynamic !== true && normalized.revision !== null;
+    const cached = reusable ? sceneInstancedVertexDataCache.get(value) : null;
+    if (cached && cached.revision === normalized.revision) return cached.normalized;
+    const out = {
+      ...normalized,
+      normals: hasNorm ? normalized.normals : new Float32Array(0),
+      tangents: hasTan ? normalized.tangents : new Float32Array(0),
+    };
+    if (reusable) sceneInstancedVertexDataCache.set(value, { revision: normalized.revision, normalized: out });
+    return out;
+  }
 
   function sceneNormalizeMeshVertexDataCached(value) {
     if (!value || typeof value !== "object" || value.dynamic === true ||
@@ -2247,6 +2268,10 @@
     const attributes = Object.prototype.hasOwnProperty.call(item, "attributes")
       ? sceneCloneData(item.attributes)
       : (Object.prototype.hasOwnProperty.call(current, "attributes") ? current.attributes : undefined);
+    const hasVertices = Object.prototype.hasOwnProperty.call(item, "vertices");
+    const vertices = hasVertices
+      ? (item.vertices == null ? null : sceneNormalizeInstancedVertexDataCached(item.vertices))
+      : (current.vertices || null);
     const kind = normalizeSceneKind(item.kind || current.kind);
     const size = Math.max(0.0001, sceneFallbackNumber(item, current, "size", 1.2));
     const radius = Math.max(0.0001, sceneNumber(item.radius, sceneNumber(current.radius, kind === "torus" ? 0.7 : (size * 0.5))));
@@ -2282,6 +2307,7 @@
       id: item.id || current.id || ("scene-instanced-" + index),
       count: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "count", 0))),
       kind,
+      vertices,
       material: Object.prototype.hasOwnProperty.call(item, "material")
         ? sceneCloneData(item.material)
         : (Object.prototype.hasOwnProperty.call(current, "material") ? current.material : undefined),
@@ -3298,6 +3324,7 @@
     // Auto exposure stays the authored object; the renderers' post-effect
     // chunks fill its defaults where they use it.
     const autoExposure = has("autoExposure") ? source.autoExposure : base.autoExposure;
+    const volumetricFog = has("volumetricFog") ? source.volumetricFog : base.volumetricFog;
     const environment = {
       ambientColor: text("ambientColor"),
       ambientIntensity: scalar("ambientIntensity", 0, 4),
@@ -3312,6 +3339,7 @@
       sky: normalizeSceneSky(has("sky") ? source.sky : base.sky),
       ocean: has("ocean") ? normalizeSceneOcean(source.ocean) : (base.ocean || null), terrain: has("terrain") ? source.terrain || null : (base.terrain || null), wind: has("wind") ? source.wind || null : (base.wind || null),
       haze: sceneIsPlainObject(haze) ? sceneHaze(haze) : null,
+      volumetricFog: volumetricFog && typeof volumetricFog === "object" && volumetricFog.enabled !== false ? volumetricFog : null,
       envIntensity: sceneClampNumberOrCSSVar(has("envIntensity") ? source.envIntensity : undefined, sceneNumber(base.envIntensity, 1) || 1, 0, 8),
       envRotation: scalar("envRotation", Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
       exposure: sceneClampNumberOrCSSVar(has("exposure") ? source.exposure : undefined, sceneNumber(base.exposure, 1) || 1, 0.05, 4),
@@ -3333,6 +3361,7 @@
       environment.envMap ||
       environment.ibl ||
       (Array.isArray(environment.probes) && environment.probes.length > 0) ||
+      Boolean(environment.volumetricFog) ||
       environment.envIntensity !== 1 ||
       environment.envRotation !== 0 ||
       environment.fogColor ||
@@ -3367,6 +3396,7 @@
         // Already normalized by normalizeSceneEnvironment; pass it through.
         ocean: environment.ocean || null, terrain: environment.terrain || null, wind: environment.wind || null,
         haze: environment.haze || null,
+        volumetricFog: environment.volumetricFog || null,
         envIntensity: sceneClampNumberOrCSSVar(environment.envIntensity, 1, 0, 8),
         envRotation: sceneClampNumberOrCSSVar(environment.envRotation, 0, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
         exposure: sceneClampNumberOrCSSVar(environment.exposure, 1, 0.05, 4),
@@ -8631,6 +8661,7 @@
     sceneAtmosphereBundle: typeof sceneAtmosphereBundle === "function" ? sceneAtmosphereBundle : undefined,
     sceneAtmosphereEffects: typeof sceneAtmosphereEffects === "function" ? sceneAtmosphereEffects : undefined,
     sceneAtmospherePostUniforms: typeof sceneAtmospherePostUniforms === "function" ? sceneAtmospherePostUniforms : undefined,
+    sceneAtmosphereInverse: typeof sceneAtmosphereInverse === "function" ? sceneAtmosphereInverse : undefined,
     sceneAgXSource: typeof sceneAgXSource === "function" ? sceneAgXSource : undefined,
     sceneAtmospherePostKey: typeof sceneAtmospherePostKey === "function" ? sceneAtmospherePostKey : undefined,
     sceneOceanUniformData: typeof sceneOceanUniformData === "function" ? sceneOceanUniformData : undefined,

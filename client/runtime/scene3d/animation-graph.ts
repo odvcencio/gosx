@@ -13,7 +13,7 @@
   // Hot-path rules: typed arrays only, no closures or Map lookups per channel,
   // nothing allocated per frame once a model is bound.
 
-  const AG_MAX_LAYERS = 8, AG_MAX_SAMPLES = 16, AG_MAX_IK = 8, AG_MAX_LOOK = 4;
+  const AG_MAX_LAYERS = 16, AG_MAX_SAMPLES = 16, AG_MAX_IK = 8, AG_MAX_LOOK = 4, AG_MAX_OVERRIDES = 64;
   const AG_FEEDBACK_FLOATS = 3 + 9 * AG_MAX_IK + 6 * AG_MAX_LOOK + 4;
   // Joint-detail fades (level of detail) last this long, in seconds.
   const AG_DETAIL_FADE = 0.25;
@@ -290,7 +290,7 @@
     function model(i: number) {
       let m = frame.models[i];
       if (!m) {
-        m = { id: "", rigHash: 0, dt: 0, detail: 0, hasRoot: false, hold: false, root: new Float64Array(4), layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[] };
+        m = { id: "", rigHash: 0, dt: 0, detail: 0, hasRoot: false, hold: false, root: new Float64Array(4), springEpoch: 0, layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[], overrideCount: 0, overrides: [] as any[] };
         for (let l = 0; l < AG_MAX_LAYERS; l++) {
           const layer = { weight: 0, count: 0, samples: [] as any[] };
           for (let s = 0; s < AG_MAX_SAMPLES; s++) layer.samples.push({ name: "", time: 0, weight: 0, loop: false });
@@ -298,6 +298,7 @@
         }
         for (let k = 0; k < AG_MAX_IK; k++) m.ik.push({ chain: 0, flags: 0, weight: 0, target: new Float64Array(3), pole: new Float64Array(3), height: 0, normal: new Float64Array(3), other: 0, bone: 0, offset: new Float64Array(3), aim: new Float64Array(4) });
         for (let k = 0; k < AG_MAX_LOOK; k++) m.look.push({ chain: 0, weight: 0, target: new Float64Array(3) });
+        for (let k = 0; k < AG_MAX_OVERRIDES; k++) m.overrides.push({ bone: "", flags: 0, weight: 0, t: new Float64Array(3), r: new Float64Array(4) });
         frame.models[i] = m;
       }
       return m;
@@ -326,19 +327,21 @@
         if (m.dt < 0) throw new RangeError("negative animation graph frame dt");
         const modelFlags = u8();
         // Bits 0-1: joint detail; bit 2: root placement; bit 3: placement only;
-        // bit 5 (32): morph weights follow. Bit 4 (16) and bits 6-7 are invalid.
-        if ((modelFlags & ~47) !== 0) throw new RangeError("invalid animation graph model flags");
+        // bit 4 (16): bone overrides follow; bit 5 (32): morph weights follow;
+        // bit 6 (64): u32 springEpoch follows. Bit 7 is invalid.
+        if ((modelFlags & ~127) !== 0) throw new RangeError("invalid animation graph model flags");
         m.detail = modelFlags & 3;
-        // Bit 2: a root placement (x, y, z, yaw) follows. Bit 3: the entry
-        // ends after it, and the model keeps its last pose.
         m.hasRoot = (modelFlags & 4) !== 0;
         m.hold = (modelFlags & 8) !== 0;
+        const hasOverrides = (modelFlags & 16) !== 0;
         const hasMorphs = (modelFlags & 32) !== 0;
+        const hasSpringEpoch = (modelFlags & 64) !== 0;
         if (m.hasRoot) { m.root[0] = f(); m.root[1] = f(); m.root[2] = f(); m.root[3] = f(); }
+        m.springEpoch = hasSpringEpoch ? u32() : 0;
         if (m.hold) {
           if (!m.hasRoot) throw new RangeError("placement-only animation graph model has no root");
-          if (hasMorphs) throw new RangeError("invalid animation graph model flags");
-          m.layerCount = 0; m.ikCount = 0; m.lookCount = 0; m.morphCount = 0;
+          if (hasMorphs || hasOverrides) throw new RangeError("invalid animation graph model flags");
+          m.layerCount = 0; m.ikCount = 0; m.lookCount = 0; m.morphCount = 0; m.overrideCount = 0;
           continue;
         }
         m.layerCount = u8();
@@ -407,6 +410,23 @@
         } else {
           m.morphCount = 0;
         }
+        if (hasOverrides) {
+          m.overrideCount = u8();
+          if (m.overrideCount > AG_MAX_OVERRIDES) throw new RangeError("too many animation graph bone overrides");
+          for (let k = 0; k < m.overrideCount; k++) {
+            const ov = m.overrides[k];
+            const boneRef = u16();
+            if (boneRef >= nameCount) throw new RangeError("unknown animation graph override bone name");
+            ov.bone = names[boneRef];
+            ov.flags = u8();
+            ov.weight = f();
+            if (ov.flags > 7 || ov.weight < 0) throw new RangeError("invalid animation graph bone override");
+            if (ov.flags & 1) { ov.t[0] = f(); ov.t[1] = f(); ov.t[2] = f(); }
+            if (ov.flags & 2) { ov.r[0] = f(); ov.r[1] = f(); ov.r[2] = f(); ov.r[3] = f(); }
+          }
+        } else {
+          m.overrideCount = 0;
+        }
       }
       if (at !== bytes.length) throw new RangeError("trailing animation graph frame data");
       for (let i = 0; i < count; i++) {
@@ -426,7 +446,7 @@
     const holders = state._animGraphHolders || (state._animGraphHolders = new Map());
     let holder = holders.get(id);
     if (!holder) {
-      holder = { id, serial: 0, data: null as any, state, feedback: new Float64Array(AG_FEEDBACK_FLOATS), feedbackCount: 0, root: new Float64Array(4), hasRoot: false };
+      holder = { id, serial: 0, data: null as any, state, feedback: new Float64Array(AG_FEEDBACK_FLOATS), feedbackCount: 0, root: new Float64Array(4), hasRoot: false, springEpoch: 0, springResetCount: 0 };
       holders.set(id, holder);
     }
     return holder;
@@ -435,7 +455,7 @@
   // frame, when given, resolves bone targets' model indexes to model IDs.
   function agCopyModel(dst: any, src: any, frame?: any) {
     if (!dst) {
-      dst = { rigHash: 0, dt: 0, detail: 0, layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[] };
+      dst = { rigHash: 0, dt: 0, detail: 0, springEpoch: 0, layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[], overrideCount: 0, overrides: [] as any[] };
       for (let l = 0; l < AG_MAX_LAYERS; l++) {
         const layer = { weight: 0, count: 0, samples: [] as any[] };
         for (let s = 0; s < AG_MAX_SAMPLES; s++) layer.samples.push({ name: "", time: 0, weight: 0, loop: false, clip: -1 });
@@ -443,8 +463,9 @@
       }
       for (let k = 0; k < AG_MAX_IK; k++) dst.ik.push({ chain: 0, flags: 0, weight: 0, target: new Float64Array(3), pole: new Float64Array(3), height: 0, normal: new Float64Array(3), otherID: "", bone: 0, offset: new Float64Array(3), aim: new Float64Array(4) });
       for (let k = 0; k < AG_MAX_LOOK; k++) dst.look.push({ chain: 0, weight: 0, target: new Float64Array(3) });
+      for (let k = 0; k < AG_MAX_OVERRIDES; k++) dst.overrides.push({ bone: "", node: -1, clipList: null, flags: 0, weight: 0, t: new Float64Array(3), r: new Float64Array(4) });
     }
-    dst.rigHash = src.rigHash; dst.dt = src.dt; dst.detail = src.detail || 0;
+    dst.rigHash = src.rigHash; dst.dt = src.dt; dst.detail = src.detail || 0; dst.springEpoch = src.springEpoch || 0;
     dst.layerCount = src.layerCount;
     for (let l = 0; l < src.layerCount; l++) {
       const a = src.layers[l], b = dst.layers[l];
@@ -479,6 +500,14 @@
       b.count = a.count;
       if (b.weights.length < a.count) b.weights = new Float32Array(a.count);
       b.weights.set(a.weights.subarray(0, a.count));
+    }
+    dst.overrideCount = src.overrideCount || 0;
+    for (let k = 0; k < dst.overrideCount; k++) {
+      const a = src.overrides[k], b = dst.overrides[k];
+      if (b.bone !== a.bone) { b.bone = a.bone; b.node = -1; b.clipList = null; }
+      b.flags = a.flags; b.weight = a.weight;
+      if (a.flags & 1) b.t.set(a.t);
+      if (a.flags & 2) b.r.set(a.r);
     }
     return dst;
   }
@@ -872,6 +901,7 @@
     m.posedScales = own;
     agWorldRange(m, 0, m.order.length, root);
     agSolveIK(m, holder, rig);
+    agApplyOverrides(m, holder, rig, root);
     agSolveSprings(m, holder, rig);
     agSkin(m, root);
     m.posed = true;
@@ -987,6 +1017,86 @@
     return ref;
   }
 
+  const agOvParentRot = new Float64Array(4);
+  const agOvLocalRot = new Float64Array(4);
+  const agOvTargetRot = new Float64Array(4);
+
+  function agResolveOverrideNode(m: any, rig: any, ov: any): number {
+    if (ov.node >= 0 && ov.clipList === m.clips.list && ov.rigHash === (rig ? rig.hash : 0)) return ov.node;
+    if (ov.node === -2 && ov.clipList === m.clips.list && ov.rigHash === (rig ? rig.hash : 0)) return -1;
+    let node = -1;
+    if (rig && rig.map) {
+      node = rigNode(m, rig.map, ov.bone);
+    } else {
+      const idx = m.nodeByName.get(ov.bone);
+      node = idx === undefined ? -1 : idx;
+    }
+    ov.clipList = m.clips.list;
+    ov.rigHash = rig ? rig.hash : 0;
+    ov.node = node >= 0 && node < m.n ? node : -2;
+    return ov.node >= 0 ? ov.node : -1;
+  }
+
+  function agApplyOverrides(m: any, holder: any, rig: any, root: any) {
+    const data = holder.data;
+    const count = data ? data.overrideCount | 0 : 0;
+    if (count <= 0) return;
+    const parent = m.parent;
+    const w = m.world;
+    let localTouched = false;
+    let hasWorld = false;
+    for (let i = 0; i < count; i++) {
+      const ov = data.overrides[i];
+      const weight = Math.max(0, Math.min(1, ov.weight));
+      if (!(weight > 0)) continue;
+      if (ov.flags & 4) { hasWorld = true; continue; }
+      const node = agResolveOverrideNode(m, rig, ov);
+      if (node < 0) continue;
+      if (ov.flags & 1) {
+        const o3 = node * 3;
+        for (let a = 0; a < 3; a++) m.t[o3 + a] += (ov.t[a] - m.t[o3 + a]) * weight;
+        m.flags[node] |= 1;
+        localTouched = true;
+      }
+      if (ov.flags & 2) {
+        agOvTargetRot[0] = ov.r[0]; agOvTargetRot[1] = ov.r[1]; agOvTargetRot[2] = ov.r[2]; agOvTargetRot[3] = ov.r[3];
+        agNormalizeQuat(agOvTargetRot, 0);
+        agNlerp(m.r, node * 4, m.r, node * 4, agOvTargetRot, 0, weight);
+        m.flags[node] |= 2;
+        localTouched = true;
+      }
+    }
+    if (localTouched) agWorldRange(m, 0, m.order.length, root);
+    if (!hasWorld) return;
+    for (let i = 0; i < count; i++) {
+      const ov = data.overrides[i];
+      if (!(ov.flags & 4)) continue;
+      const weight = Math.max(0, Math.min(1, ov.weight));
+      if (!(weight > 0)) continue;
+      const node = agResolveOverrideNode(m, rig, ov);
+      if (node < 0) continue;
+      if (ov.flags & 1) {
+        const o3 = node * 3;
+        for (let a = 0; a < 3; a++) m.t[o3 + a] += (ov.t[a] - m.t[o3 + a]) * weight;
+        m.flags[node] |= 1;
+      }
+      if (ov.flags & 2) {
+        const p = parent[node];
+        if (p >= 0 && m.reached[p]) ikWorldRot(w, p * 16, agOvParentRot, 0);
+        else if (root) ikWorldRot(root, 0, agOvParentRot, 0);
+        else { agOvParentRot[0] = 0; agOvParentRot[1] = 0; agOvParentRot[2] = 0; agOvParentRot[3] = 1; }
+        agOvTargetRot[0] = ov.r[0]; agOvTargetRot[1] = ov.r[1]; agOvTargetRot[2] = ov.r[2]; agOvTargetRot[3] = ov.r[3];
+        agNormalizeQuat(agOvTargetRot, 0);
+        agQuatDelta(agOvLocalRot, 0, agOvParentRot, 0, agOvTargetRot, 0);
+        agNormalizeQuat(agOvLocalRot, 0);
+        agNlerp(m.r, node * 4, m.r, node * 4, agOvLocalRot, 0, weight);
+        m.flags[node] |= 2;
+      }
+      const from = m.pos[node];
+      if (from >= 0) agWorldRange(m, from, m.end[from], root);
+    }
+  }
+
   const agSpringParentRot = new Float64Array(4);
   const agSpringAnimRot = new Float64Array(4);
   const agSpringRestDir = new Float64Array(3);
@@ -1006,10 +1116,45 @@
     out[0] = rx + dx * inv; out[1] = ry + dy * inv; out[2] = rz + dz * inv;
   }
 
+  function agResolveSpringColliders(ch: any, colliders: any[], w: Float32Array, wx: number, wy: number, wz: number, rx: number, ry: number, rz: number, boneLen: number, nx: number, ny: number, nz: number) {
+    for (let iter = 0; iter < 3 && ch.colliders.length > 0; iter++) {
+      let hit = false;
+      for (let k = 0; k < ch.colliders.length; k++) {
+        const col = colliders[ch.colliders[k]];
+        if (!col || !col.valid) continue;
+        const co = col.bone * 16;
+        const ox = col.offset[0], oy = col.offset[1], oz = col.offset[2];
+        const cx = w[co] * ox + w[co + 4] * oy + w[co + 8] * oz + w[co + 12];
+        const cy = w[co + 1] * ox + w[co + 5] * oy + w[co + 9] * oz + w[co + 13];
+        const cz = w[co + 2] * ox + w[co + 6] * oy + w[co + 10] * oz + w[co + 14];
+        const dx = nx - cx, dy = ny - cy, dz = nz - cz;
+        const minDist = ch.hitRadius + col.radius;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq < minDist * minDist) {
+          hit = true;
+          const dist = Math.sqrt(distSq);
+          if (dist > 1e-9) {
+            const inv = minDist / dist;
+            nx = cx + dx * inv; ny = cy + dy * inv; nz = cz + dz * inv;
+          } else {
+            nx = cx; ny = cy + minDist; nz = cz;
+          }
+          agConstrainSpringLength(wx, wy, wz, nx, ny, nz, boneLen, rx, ry, rz, agSpringScratch);
+          nx = agSpringScratch[0]; ny = agSpringScratch[1]; nz = agSpringScratch[2];
+        }
+      }
+      if (!hit) break;
+    }
+    agSpringScratch[0] = nx; agSpringScratch[1] = ny; agSpringScratch[2] = nz;
+  }
+
   // Deterministic Verlet spring-bone solver mirroring motion/animgraph/spring.go.
   function agSolveSprings(m: any, holder: any, rig: any) {
     const fresh = m.springSerial !== holder.serial;
     m.springSerial = holder.serial;
+    const resetEpoch = holder.springResetCount | 0;
+    const resetRequested = (m.springResetCount | 0) !== resetEpoch;
+    m.springResetCount = resetEpoch;
     if (!rig || !Array.isArray(rig.springs) || rig.springs.length === 0) return;
     const dt = Math.max(0, Number(holder.data && holder.data.dt) || 0);
     const w = m.world;
@@ -1043,11 +1188,20 @@
           agSpringRestDir[0] = 0; agSpringRestDir[1] = -1; agSpringRestDir[2] = 0;
         }
         const rx = agSpringRestDir[0], ry = agSpringRestDir[1], rz = agSpringRestDir[2];
-        if (!j.initialized) {
-          j.currTail[0] = wx + rx * j.boneLen;
-          j.currTail[1] = wy + ry * j.boneLen;
-          j.currTail[2] = wz + rz * j.boneLen;
+        if (!j.lastRoot) j.lastRoot = new Float64Array(3);
+        const rootJump = j.initialized ? Math.hypot(wx - j.lastRoot[0], wy - j.lastRoot[1], wz - j.lastRoot[2]) : 0;
+        const jumpLimit = Math.max(0.5, j.boneLen * 2.5);
+        if (!j.initialized || resetRequested || rootJump > jumpLimit || (dt === 0 && rootJump > 1e-4)) {
+          let nx = wx + rx * j.boneLen, ny = wy + ry * j.boneLen, nz = wz + rz * j.boneLen;
+          if (ch.gravityPower !== 0 && ch.stiffness > 0) {
+            const gPull = ch.gravityPower / (ch.stiffness * 60 + 1);
+            agConstrainSpringLength(wx, wy, wz, nx + ch.gravityDir[0] * gPull, ny + ch.gravityDir[1] * gPull, nz + ch.gravityDir[2] * gPull, j.boneLen, rx, ry, rz, agSpringScratch);
+            nx = agSpringScratch[0]; ny = agSpringScratch[1]; nz = agSpringScratch[2];
+          }
+          agResolveSpringColliders(ch, colliders, w, wx, wy, wz, rx, ry, rz, j.boneLen, nx, ny, nz);
+          j.currTail[0] = agSpringScratch[0]; j.currTail[1] = agSpringScratch[1]; j.currTail[2] = agSpringScratch[2];
           j.prevTail.set(j.currTail);
+          j.lastRoot[0] = wx; j.lastRoot[1] = wy; j.lastRoot[2] = wz;
           j.initialized = true;
         } else if (fresh && dt > 0) {
           const stiffStep = ch.stiffness * j.boneLen * dt;
@@ -1056,37 +1210,12 @@
           let ny = j.currTail[1] + (j.currTail[1] - j.prevTail[1]) * damping + ry * stiffStep + ch.gravityDir[1] * gravStep;
           let nz = j.currTail[2] + (j.currTail[2] - j.prevTail[2]) * damping + rz * stiffStep + ch.gravityDir[2] * gravStep;
           agConstrainSpringLength(wx, wy, wz, nx, ny, nz, j.boneLen, rx, ry, rz, agSpringScratch);
-          nx = agSpringScratch[0]; ny = agSpringScratch[1]; nz = agSpringScratch[2];
-          for (let iter = 0; iter < 3 && ch.colliders.length > 0; iter++) {
-            let hit = false;
-            for (let k = 0; k < ch.colliders.length; k++) {
-              const col = colliders[ch.colliders[k]];
-              if (!col || !col.valid) continue;
-              const co = col.bone * 16;
-              const ox = col.offset[0], oy = col.offset[1], oz = col.offset[2];
-              const cx = w[co] * ox + w[co + 4] * oy + w[co + 8] * oz + w[co + 12];
-              const cy = w[co + 1] * ox + w[co + 5] * oy + w[co + 9] * oz + w[co + 13];
-              const cz = w[co + 2] * ox + w[co + 6] * oy + w[co + 10] * oz + w[co + 14];
-              const dx = nx - cx, dy = ny - cy, dz = nz - cz;
-              const minDist = ch.hitRadius + col.radius;
-              const distSq = dx * dx + dy * dy + dz * dz;
-              if (distSq < minDist * minDist) {
-                hit = true;
-                const dist = Math.sqrt(distSq);
-                if (dist > 1e-9) {
-                  const inv = minDist / dist;
-                  nx = cx + dx * inv; ny = cy + dy * inv; nz = cz + dz * inv;
-                } else {
-                  nx = cx; ny = cy + minDist; nz = cz;
-                }
-                agConstrainSpringLength(wx, wy, wz, nx, ny, nz, j.boneLen, rx, ry, rz, agSpringScratch);
-                nx = agSpringScratch[0]; ny = agSpringScratch[1]; nz = agSpringScratch[2];
-              }
-            }
-            if (!hit) break;
-          }
+          agResolveSpringColliders(ch, colliders, w, wx, wy, wz, rx, ry, rz, j.boneLen, agSpringScratch[0], agSpringScratch[1], agSpringScratch[2]);
           j.prevTail.set(j.currTail);
-          j.currTail[0] = nx; j.currTail[1] = ny; j.currTail[2] = nz;
+          j.currTail[0] = agSpringScratch[0]; j.currTail[1] = agSpringScratch[1]; j.currTail[2] = agSpringScratch[2];
+          j.lastRoot[0] = wx; j.lastRoot[1] = wy; j.lastRoot[2] = wz;
+        } else {
+          j.lastRoot[0] = wx; j.lastRoot[1] = wy; j.lastRoot[2] = wz;
         }
         let sx = j.currTail[0] - wx, sy = j.currTail[1] - wy, sz = j.currTail[2] - wz;
         const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
@@ -1277,6 +1406,10 @@
         const holder = agHolder(state, src.id);
         if (src.hasRoot) { holder.root.set(src.root); holder.hasRoot = true; }
         else holder.hasRoot = false;
+        if ((src.springEpoch >>> 0) !== (holder.springEpoch >>> 0)) {
+          holder.springEpoch = src.springEpoch >>> 0;
+          if (holder.springEpoch !== 0) holder.springResetCount = (holder.springResetCount | 0) + 1;
+        }
         // A placement-only entry keeps the held pose: the serial stays, so
         // the evaluator re-skins the last pose at the new root.
         if (!src.hold) {

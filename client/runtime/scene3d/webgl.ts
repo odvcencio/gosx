@@ -1811,10 +1811,10 @@
     "",
     // Uchimura's tone curve, as in the WebGPU pass (webgpu.ts gtCurve).
     "vec3 gtCurve(vec3 x, float a) {",
-    "float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
-    "vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, x); vec3 w2 = step(vec3(s0), x); vec3 w1 = vec3(1.0) - w0 - w2;",
-    "vec3 toe = 0.22 * pow(max(x, vec3(0.0)) / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (x - vec3(s0)));",
-    "return clamp(toe * w0 + (vec3(0.22) + a * (x - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
+    "vec3 cx = clamp(mix(x, vec3(0.0), isnan(x)), vec3(0.0), vec3(1024.0)); float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
+    "vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, cx); vec3 w2 = step(vec3(s0), cx); vec3 w1 = vec3(1.0) - w0 - w2;",
+    "vec3 toe = 0.22 * pow(cx / 0.22, vec3(1.33)); vec3 shoulder = vec3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (cx - vec3(s0)));",
+    "return clamp(toe * w0 + (vec3(0.22) + a * (cx - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
     "}",
     "",
     "void main() {",
@@ -8620,7 +8620,7 @@
 	    var instancedProgramFailed = false;
 
     // Geometry cache: maps "kind:w:h:d:r:s" to generated geometry data.
-    var instancedGeometryCache = {};
+    var instancedGeometryCache: any = {};
 
     // Local texture cache for this renderer instance.
     const textureCache = Object.assign(new Map(), { _gosxPBRLobeAtlasRes: lobeResources, _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
@@ -10003,7 +10003,7 @@
         sceneDisableUnownedVertexAttribArrays(allowed);
         gl.bindBuffer(gl.ARRAY_BUFFER, uploadInstancedStream(mesh, i, "transforms", transformData));
         bindInstanceMatrixAttributes(ip.attributes.instanceMatrix);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, Math.min(geom.vertexCount, positionCapacity), instanceCount);
+        sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, Math.min(geom.vertexCount, positionCapacity), instanceCount, sceneCachedBuffer);
         finishRigidBatchMatrices(ip.attributes);
       }
       if (bound) gl.useProgram(shadowProgram.program);
@@ -10799,6 +10799,8 @@
 
     // Look up or generate geometry for an instanced mesh entry.
     function getInstancedGeometry(mesh) {
+      var custom = sceneWebGLResolveInstancedBufferGeometry(instancedGeometryCache, mesh, generateInstancedGeometry);
+      if (custom) return custom;
       var kind = normalizeInstancedGeometryKind(mesh && mesh.kind);
       var size = sceneNumber(mesh && mesh.size, 0);
       var w = sceneNumber(mesh.width, 1);
@@ -11003,7 +11005,7 @@
         if (hasInstanceColor) bindInstanceColors(ip, uploadInstancedStream(mesh, i, "colors", instanceColorData));
 
         // Draw instanced.
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, drawVertexCount, instanceCount);
+        sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, drawVertexCount, instanceCount, sceneCachedBuffer);
 
         if (hasInstanceColor) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
@@ -11441,4 +11443,37 @@
   function sceneWebGLSafeDisposeTurbo(gl: WebGL2RenderingContext): void {
     // @ts-ignore -- resolved from sibling webgl-vao-ubo.ts when bundled.
     if (typeof sceneWebGLDisposeTurboState === "function") sceneWebGLDisposeTurboState(gl);
+  }
+  function sceneWebGLInstancedTypedArrayEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function sceneWebGLInstancedVertsMatch(a: any, b: any): boolean {
+    return a.count === b.count && sceneWebGLInstancedTypedArrayEqual(a.positions, b.positions) &&
+      sceneWebGLInstancedTypedArrayEqual(a.normals, b.normals) && sceneWebGLInstancedTypedArrayEqual(a.uvs, b.uvs) &&
+      sceneWebGLInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneWebGLInstancedTypedArrayEqual(a.indices, b.indices);
+  }
+  function sceneWebGLResolveInstancedBufferGeometry(cache: any, mesh: any, gen: any): any {
+    if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
+    var v = mesh.vertices, bufCache = cache._buffers || (cache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
+    var byId = mesh.id ? (cache._byId || (cache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
+    if (prev && sceneWebGLInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
+    var bufGeom = gen("gltf-mesh", { vertices: v });
+    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    bufCache.set(v, rec);
+    if (byId) byId.set(mesh.id, rec);
+    return bufGeom;
+  }
+  function sceneWebGLDrawInstancedMeshGeometry(gl: WebGL2RenderingContext, cacheOwner: WeakMap<object, any>, ownedBuffers: Set<any>, geom: any, vertexCount: number, instanceCount: number, cachedBufferFn: any): void {
+    if (geom.indices && geom.indexCount > 0) {
+      var elemCache = (cacheOwner as any)._elem || ((cacheOwner as any)._elem = new WeakMap());
+      var elemBuf = cachedBufferFn(elemCache, geom.indices, function() { var buf = gl.createBuffer(); ownedBuffers.add(buf); return buf; }, function(buf: any, data: Uint32Array) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW); });
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elemBuf);
+      gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount);
+      return;
+    }
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
   }

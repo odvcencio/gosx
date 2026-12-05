@@ -191,6 +191,7 @@ type Probe struct {
 		Probes            []struct{ IBL IBLTextures }
 		ClusteredLighting bool
 		Ocean             struct{ Spectrum Presence }
+		VolumetricFog     Presence
 		AutoExposure      Presence
 		// Terrain, Wind and Crowds gate the terrain and crowd chunks.
 		Terrain, Wind Presence
@@ -365,11 +366,11 @@ func (p *Probe) NeedsPostFX() bool {
 	return p != nil && (p.Environment.AutoExposure.Truthy || p.hasPostEffect("taa", "dof") || p.Scene.NeedsPostFX())
 }
 
-// NeedsWebGPUPostFX adds a motionBlur post effect to NeedsPostFX: WebGPU motion
-// blur reads the velocity pass in the WebGPU post-effects chunk. WebGL2 motion
-// blur follows the camera only and needs no post-effects chunk.
+// NeedsWebGPUPostFX adds motionBlur and volumetricFog to NeedsPostFX: WebGPU
+// motion blur reads the velocity pass and froxel volumetrics run in the WebGPU
+// post-effects chunk. WebGL2 ignores volumetrics and keeps motion blur camera-only.
 func (p *Probe) NeedsWebGPUPostFX() bool {
-	return p != nil && (p.NeedsPostFX() || p.hasPostEffect("motionBlur") || p.Scene.NeedsWebGPUPostFX())
+	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Truthy || p.hasPostEffect("motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
 }
 
 // NeedsSMAA reports whether the scene declares an smaa post effect in either
@@ -379,15 +380,19 @@ func (p *Probe) NeedsSMAA() bool {
 	return p != nil && (p.hasPostEffect("smaa") || p.Scene.NeedsSMAA())
 }
 
-// hasPostEffect reports whether this level's postEffects or postFX lists an
+// hasPostEffect reports whether the live chain or shader warmup declares an
 // effect of one of kinds.
 func (p *Probe) hasPostEffect(kinds ...string) bool {
-	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX} {
+	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX, p.ShaderWarmup.PostEffects} {
 		var list []json.RawMessage
 		if json.Unmarshal(field, &list) != nil {
 			continue
 		}
 		for _, raw := range list {
+			var name string
+			if json.Unmarshal(raw, &name) == nil && slices.Contains(kinds, name) {
+				return true
+			}
 			var effect struct{ Kind string }
 			if json.Unmarshal(raw, &effect) == nil && slices.Contains(kinds, effect.Kind) {
 				return true
@@ -538,10 +543,11 @@ func (p *Presence) UnmarshalJSON(raw []byte) error {
 }
 
 // WarmupProbe decodes ShaderWarmup presence while retaining any embedded
-// material descriptors for Selena feature-chunk gating.
+// materials and post effects for feature-chunk gating.
 type WarmupProbe struct {
 	Presence
-	Materials []Record `json:"materials"`
+	Materials   []Record        `json:"materials"`
+	PostEffects json.RawMessage `json:"postEffects"`
 }
 
 func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
@@ -549,10 +555,12 @@ func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	var payload struct {
-		Materials []Record `json:"materials"`
+		Materials   []Record        `json:"materials"`
+		PostEffects json.RawMessage `json:"postEffects"`
 	}
 	if len(raw) > 0 && bytes.TrimSpace(raw)[0] == '{' && json.Unmarshal(raw, &payload) == nil {
 		w.Materials = payload.Materials
+		w.PostEffects = payload.PostEffects
 	}
 	return nil
 }

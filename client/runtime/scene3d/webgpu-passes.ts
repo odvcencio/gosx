@@ -1966,7 +1966,7 @@
       : pbrKeyPrefix(pipeState, !!variant) + wgpuPipelineKey((detail === true ? sceneDetailVariantKey(kind, true) : variant ? variant.key + ":" + kind : kind) + (uv1 ? ":uv1" + uv1 : "") + (doubleSided ? ":ds" : ""), blendMode, depthWrite, pipeState.targetFormat, "depth24plus", pipeState.activeSampleCount);
     if (pipeState.pipelineCache[key]) return pipeState.pipelineCache[key];
     var uv1Modules = uv1 ? window.__gosx_scene3d_asset_ext.uv1.gpuModules(device, WGSL_PBR_VERTEX, WGSL_PBR_FRAGMENT, uv1) : null;
-    var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, pipeState.wboitActive ? false : depthWrite, wgpuActivePBRTarget(pipeState, doubleSided), reflected ? -samples : samples);
+    var pipeline = wgpuCreatePBRPipeline(device, variant ? variant.pipelineLayout : pipeState.pbrPipelineLayout, (variant && variant.vertex) || (uv1Modules ? uv1Modules.vertex : pipeState.pbrVertexModule), variant ? variant.fragment : uv1Modules ? uv1Modules.fragment : pbrFragment(pipeState, device, false), blendMode, pipeState.wboitActive ? false : depthWrite, wgpuActivePBRTarget(pipeState, doubleSided), pipeState.wboitActive ? (reflected ? -1 : 1) : (reflected ? -pipeState.activeSampleCount : pipeState.activeSampleCount));
     pipeState.pipelineCache[key] = pipeline;
     return pipeline;
   }
@@ -2181,7 +2181,7 @@
 
       // Get geometry vertex count for the drawArgs reset.
       var geom = getInstancedGeometry(drawState, device, mesh);
-      var vertexCount = (geom && geom.vertexCount > 0) ? geom.vertexCount : 1;
+      var vertexCount = wgpuInstancedCullVertexCount(geom);
 
       sys.update(device, encoder, planes, vertexCount, records, instanceCount, {
         transformFingerprint: fingerprint,
@@ -2594,6 +2594,8 @@
 
   function getInstancedGeometry(drawState: any, device: any, mesh: any) {
     if (typeof generateInstancedGeometry !== "function") return null;
+    var custom = wgpuResolveInstancedBufferGeometry(drawState, mesh, generateInstancedGeometry);
+    if (custom) return custom;
     var kind = typeof normalizeInstancedGeometryKind === "function"
       ? normalizeInstancedGeometryKind(mesh && mesh.kind)
       : (typeof mesh.kind === "string" ? mesh.kind.toLowerCase() : "box");
@@ -2688,6 +2690,7 @@
       },
       instancedMeshColorData: function(mesh: any, count: any) { return instancedMeshColorData(drawState, device, mesh, count); },
       getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); },
+      unindexInstancedGeometry: function(geom: any) { return unindexInstancedGeometry(geom); },
       ensureInstancedGeometryGPUBuffer: function(geom: any, slot: any, data: any) { return ensureInstancedGeometryGPUBuffer(drawState, device, geom, slot, data); },
       instancedCullRadius: webGPUInstancedCullRadius,
       drawInstancedMeshes: function(pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) { return drawInstancedMeshes(drawState, device, pass, meshList, materials, blendMode, depthWrite); },
@@ -2771,11 +2774,12 @@
         // GPU-culled path: slot 4 = outputBuf (80B InstanceRecord, cull layout).
         // Use the cull pipeline (loc 8 = pickData vec4u) instead of the
         // standard pipeline (loc 8 = instanceColor vec4f).
+        var cullGeom = geom.indices ? unindexInstancedGeometry(geom) : geom;
         pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant, true) : getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
-        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
-        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
-        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
-        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
+        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedPositionBuffer", cullGeom.positions));
+        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedNormalBuffer", cullGeom.normals));
+        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedUVBuffer", cullGeom.uvs));
+        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedTangentBuffer", cullGeom.tangents));
         pass.setVertexBuffer(4, cullSys.outputBuf);
         pass.drawIndirect(cullSys.drawArgsBuf, 0);
       } else {
@@ -2787,7 +2791,7 @@
         pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
         pass.setVertexBuffer(4, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
         pass.setVertexBuffer(5, ensureInstancedColorGPUBuffer(drawState, device, mesh, instancedMeshColorData(drawState, device, mesh, instanceCount)));
-        pass.draw(geom.vertexCount, instanceCount);
+        wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
       }
     }
   }
@@ -2824,7 +2828,7 @@
       }
       pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions));
       pass.setVertexBuffer(1, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
-      pass.draw(geom.vertexCount, instanceCount);
+      wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
     }
   }
 
@@ -4032,28 +4036,37 @@
     var mount = telemetryState.canvas && telemetryState.canvas.parentNode;
     if (!mount) return;
     telemetryState.timing.webGPUFrameSeq += 1;
-    var published = stats; published.shadowCasterDraws = telemetryState.shadowCasterDraws; telemetryState.shadowCasterDraws = 0;
-    // Render only into the unpublished buffer, including frames that abort.
+    var published = stats;
+    wgpuPopulatePublishedPassStats(published, telemetryState);
     telemetryState.frameStats = telemetryState.lastWebGPUFrameStats || telemetryState.spareFrameStats;
-    published.lastError = telemetryState.webGPULastError || undefined;
-    published.frameErrorStreak = telemetryState.webGPUConsecutiveFrameErrors || undefined;
-    published.frameSeq = telemetryState.timing.webGPUFrameSeq;
-    published.frameAt = (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
-    telemetryState.lastWebGPUFrameStats = published;
-    mount.__gosxScene3DWebGPUStats = published;
-
-    wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof);
-    mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
+    published.lastError = telemetryState.webGPULastError || undefined; published.frameErrorStreak = telemetryState.webGPUConsecutiveFrameErrors || undefined;
+    published.frameSeq = telemetryState.timing.webGPUFrameSeq; published.frameAt = (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
+    telemetryState.lastWebGPUFrameStats = published; mount.__gosxScene3DWebGPUStats = published;
+    wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof); mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
     mirrorWebGPUFrameAttributes(telemetryState);
   }
-
-  // mirrorWebGPUSkinAttributes publishes the skinning and shadow-caster counts, and the samples and format the frame drew with
-  // (the renderer-state attributes are written before the first frame chooses them).
+  function wgpuPopulatePublishedPassStats(published: any, telemetryState: any) {
+    var guard = telemetryState.pipelineGuard;
+    published.shadowCasterDraws = telemetryState.shadowCasterDraws || 0; telemetryState.shadowCasterDraws = 0;
+    published.shadowCasterCount = telemetryState.shadowCasterCount || 0; telemetryState.shadowCasterCount = 0;
+    published.clusteredLightCount = telemetryState.clusteredLightCount || 0;
+    published.shadersCreated = guard ? (guard.shadersCreated || 0) : 0; published.pipelinesCreated = guard ? (guard.pipelinesCreated || 0) : 0;
+    published.frameShadersCreated = guard ? Math.max(0, (guard.shadersCreated || 0) - (guard.frameShadersStart || 0)) : 0; published.framePipelinesCreated = guard ? Math.max(0, (guard.pipelinesCreated || 0) - (guard.framePipelinesStart || 0)) : 0;
+    published.executedPasses = Array.isArray(telemetryState.executedPasses) ? telemetryState.executedPasses.slice() : []; published.volumetricGridDims = Array.isArray(published.volumetricGridDims) ? published.volumetricGridDims.slice() : [0, 0, 0];
+  }
   function mirrorWebGPUSkinAttributes(telemetryState: any, published: any) {
     if (published.sampleCount) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-sample-count", String(published.sampleCount));
     if (published.targetFormat) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-target-format", String(published.targetFormat));
     queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-skinned-mesh-objects", String(published.skinnedMeshObjects || 0));
     queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-shadow-caster-draws", String(published.shadowCasterDraws || 0));
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-shadow-casters", String(published.shadowCasterCount || 0));
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-clustered-lights", String(published.clusteredLightCount || 0));
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-shaders-created", String(published.shadersCreated || 0));
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-pipelines-created", String(published.pipelinesCreated || 0));
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-frame-shaders-created", String(published.frameShadersCreated || 0));
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-frame-pipelines-created", String(published.framePipelinesCreated || 0));
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-executed-passes", Array.isArray(published.executedPasses) ? published.executedPasses.join(",") : "");
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-volumetric-grid", Array.isArray(published.volumetricGridDims) ? published.volumetricGridDims.join("x") : "0x0x0");
     queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-computed-morph-dispatches", String(published.computedMorphDispatches || 0));
     queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-computed-morph-vertices", String(published.computedMorphVertices || 0));
     queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-computed-morph-kernel", String(published.computedMorphKernel || ""));
@@ -4442,7 +4455,21 @@
   // the first render call falls straight through since device is
   // already set.
   function startInit() { /* no-op: device already initialized */ }
-  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) prepareBundlePipelines(s, device, warmup, warmup.prepared, [], false); // Props.ShaderWarmup variants (pipeline-warmup.ts)
+  function wgpuPrewarmParticles(s: any, device: any, particles: any[], effects: any[]) {
+    if (!Array.isArray(particles) || particles.length === 0) return;
+    var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_api : null;
+    var softBlends: string[] = [], maskNeeded = false;
+    for (var i = 0; i < particles.length; i++) {
+      var p = particles[i] || {}, blend = typeof p.blend === "string" && p.blend ? p.blend.toLowerCase() : "alpha";
+      getPointsPipeline(s.pipeState, device, blend, false);
+      if (p.soft && softBlends.indexOf(blend) < 0) softBlends.push(blend);
+      if (p.compute && api && typeof api.sceneWarmupComputeParticleBuiltin === "function") api.sceneWarmupComputeParticleBuiltin(device);
+      if (p.particleMask) maskNeeded = true;
+    }
+    if (softBlends.length && s.softParticles && typeof s.softParticles.prepare === "function") s.softParticles.prepare(softBlends);
+    if (maskNeeded && s.temporalAA && typeof s.temporalAA.prepare === "function") s.temporalAA.prepare(effects, true, s.pipeState.activeSampleCount, false, true);
+  }
+  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) { var wfx = Array.isArray(warmup.postEffects) ? warmup.postEffects : []; prepareBundlePipelines(s, device, warmup, warmup.prepared, wfx, wfx.length > 0); wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx); if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask)); }
     var materials = bundle.materials || [];
     var isDS = function(o: any, m: any) { return Boolean((o && (o.doubleSided || o.kind === "sprite")) || (m && (m.doubleSided || m.kind === "sprite"))); };
     var instancedVariants = (bundle.instancedMeshes || []).map(function(mesh: any) {
@@ -4504,42 +4531,66 @@
     }
     return true;
   }
-  // disablePostProcessing: the frame-error resilience "demote" step (see
-  // the mount's checkSceneWebGPUFrameErrorWatchdog). Tears down the
-  // post-FX chain's GPU resources (HDR scene target, bloom ping-pong,
-  // depth, cached pipelines/bind groups — everything wgpuCreatePostProcessor
-  // owns) and permanently stops rebuilding them for this renderer instance,
-  // so a scene whose post-FX allocation/validation is persistently failing
-  // (memory-tight browser, poisoned target) falls back to raw rendering
-  // instead of resubmitting the same broken frame forever. Idempotent —
-  // returns false if already demoted (nothing to do).
+  // Demote post-FX after sustained frame errors, clearing resources until restore.
   function disablePostProcessing(s: any) {
     if (s.postFXForceDisabled) return false;
     s.postFXForceDisabled = true;
-    if (s.postProcessor) {
-      try { s.postProcessor.dispose(); s.specularTarget.dispose(); } catch (_err) {}
-      s.postProcessor = null;
-    }
-    // Give raw rendering a fresh error-streak window: if post-FX really
-    // was the problem, this resets the counter the fallback threshold
-    // compares against, so the mount only escalates to a full backend
-    // swap if raw rendering ALSO keeps failing.
+    if (s.postProcessor) { try { s.postProcessor.dispose(); s.specularTarget.dispose(); } catch (_err) {} s.postProcessor = null; }
     s.telemetryState.webGPUConsecutiveFrameErrors = 0;
     return true;
   }
-  // enablePostProcessing: the frame-error resilience "restore" step — the
-  // way back that disablePostProcessing (above) never had. Called by
-  // the mount's checkSceneWebGPUFrameErrorResilience once a
-  // demoted renderer has produced enough consecutive clean frames (see
-  // diagnostics().frameCleanStreak). Clears postFXForceDisabled so the
-  // very next render() call with a non-empty bundle.postEffects rebuilds
-  // the post-FX chain itself (usePostProcessing below, and the lazy
-  // `if (!postProcessor) postProcessor = wgpuCreatePostProcessor(...)`
-  // in render()) — no GPU resource construction happens here; this
-  // function only flips the gate. Idempotent — returns false if post-FX
-  // is not currently force-disabled (nothing to do).
+  // Restore post-FX once enough consecutive clean frames have completed.
   function enablePostProcessing(s: any) {
     if (!s.postFXForceDisabled || s.pipelineGuard.disabled.has("post")) return false;
     s.postFXForceDisabled = false;
     return true;
+  }
+  function wgpuInstancedTypedArrayEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function wgpuInstancedVertsMatch(a: any, b: any): boolean {
+    return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) &&
+      wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) &&
+      wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
+  }
+  function wgpuResolveInstancedBufferGeometry(drawState: any, mesh: any, gen: any): any {
+    if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
+    var v = mesh.vertices, bufCache = drawState.instancedGeometryCache._buffers || (drawState.instancedGeometryCache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
+    var byId = mesh.id ? (drawState.instancedGeometryCache._byId || (drawState.instancedGeometryCache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
+    if (prev && wgpuInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
+    var bufGeom = gen("gltf-mesh", { vertices: v });
+    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    bufCache.set(v, rec);
+    if (byId) byId.set(mesh.id, rec);
+    return bufGeom;
+  }
+  function unindexInstancedGeometry(geom: any): any {
+    if (!geom || !geom.indices || !(geom.indexCount > 0)) return geom;
+    if (geom._unindexed) return geom._unindexed;
+    var indices = geom.indices, count = indices.length;
+    var pos = new Float32Array(count * 3), norm = new Float32Array(count * 3), uv = new Float32Array(count * 2), tan = new Float32Array(count * 4);
+    for (var i = 0; i < count; i++) {
+      var idx = indices[i], p3 = idx * 3, d3 = i * 3, u2 = idx * 2, d2 = i * 2, t4 = idx * 4, d4 = i * 4;
+      pos[d3] = geom.positions[p3]; pos[d3 + 1] = geom.positions[p3 + 1]; pos[d3 + 2] = geom.positions[p3 + 2];
+      norm[d3] = geom.normals[p3]; norm[d3 + 1] = geom.normals[p3 + 1]; norm[d3 + 2] = geom.normals[p3 + 2];
+      uv[d2] = geom.uvs[u2]; uv[d2 + 1] = geom.uvs[u2 + 1];
+      tan[d4] = geom.tangents[t4]; tan[d4 + 1] = geom.tangents[t4 + 1]; tan[d4 + 2] = geom.tangents[t4 + 2]; tan[d4 + 3] = geom.tangents[t4 + 3];
+    }
+    return (geom._unindexed = { positions: pos, normals: norm, uvs: uv, tangents: tan, indices: null, vertexCount: count, indexCount: 0, bounds: geom.bounds || null });
+  }
+  function wgpuInstancedCullVertexCount(geom: any): number {
+    var cg = geom && geom.indices ? unindexInstancedGeometry(geom) : geom;
+    return (cg && cg.vertexCount > 0) ? cg.vertexCount : 1;
+  }
+  function wgpuDrawInstancedGeometry(drawState: any, device: any, pass: any, geom: any, instanceCount: number): void {
+    if (geom.indices && geom.indexCount > 0) {
+      pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedIndexBuffer", geom.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32");
+      pass.drawIndexed(geom.indexCount, instanceCount);
+      return;
+    }
+    pass.draw(geom.vertexCount, instanceCount);
   }

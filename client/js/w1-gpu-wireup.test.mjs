@@ -328,6 +328,52 @@ test("2. Volumetrics wired into wgpuCreatePostProcessor for volumetricFog and vo
   post.dispose();
 });
 
+test("2b. Volumetrics inverts non-identity viewProj via sceneAtmosphereInverse and linearly decodes hex light colors", async () => {
+  const { ctx } = createWebGPURendererVM({ includeRenderGraph: true, includeVolumetrics: true });
+  ctx.sceneAtmosphereInverse = (m) => {
+    const out = new Float32Array(16);
+    out[0] = 1 / m[0]; out[5] = 1 / m[5]; out[10] = 1 / m[10]; out[15] = 1 / m[15];
+    return out;
+  };
+  ctx.sceneColorRGBA = (hex) => hex === "#ff8844" ? [1, 0x88 / 255, 0x44 / 255, 1] : [1, 1, 1, 1];
+  const { device } = makeWireupMockGPUDevice();
+  const captured = [];
+  const origWriteBuffer = device.queue.writeBuffer;
+  device.queue.writeBuffer = (buf, offset, data) => {
+    const view = new Float32Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 4));
+    captured.push(Array.from(view));
+    return origWriteBuffer(buf, offset, data);
+  };
+  const post = ctx.wgpuCreatePostProcessor(device, "bgra8unorm");
+  const sceneTarget = post.getSceneTarget(128, 128);
+  const finalView = { id: 9992, label: "swapchain-vol-2b" };
+  const effects = [{ kind: "volumetricFog", baseDensity: 0.03 }];
+  post.preparePipelines(effects, 1);
+  await flushAsyncWork();
+  const encoder = device.createCommandEncoder({ label: "test-vol-hex-inv" });
+  const viewProj = new Float32Array([
+    2, 0, 0, 0,
+    0, 2, 0, 0,
+    0, 0, -1, 0,
+    0, 0, 0, 1,
+  ]);
+  post.apply(encoder, effects, 128, 128, 128, 128, finalView, { x: 0, y: 2, z: 6 }, {
+    lights: [{ kind: "spot", x: 1, y: 8, z: -2, directionX: 0, directionY: -1, directionZ: 0, color: "#ff8844", intensity: 3.0, range: 30, angle: 0.6 }],
+    environment: { volumetricFog: { enabled: true, baseDensity: 0.03 } },
+    depthView: sceneTarget.depthView,
+    samples: 1,
+    viewProj,
+    inlineTiming: true,
+  });
+  const paramWrite = captured.find((a) => a.length === 64);
+  assert.ok(paramWrite, "expected 64-float volumetric FroxelParams writeBuffer");
+  assert.ok(Math.abs(paramWrite[0] - 0.5) < 1e-4 && Math.abs(paramWrite[10] - (-1)) < 1e-4, "expected real inverse(viewProj) uploaded instead of identity");
+  const lightWrite = captured.find((a) => a.length === 64 * 12);
+  assert.ok(lightWrite, "expected 768-float volumetric light writeBuffer");
+  assert.ok(lightWrite[4] > 0.99 && lightWrite[5] < 0.3 && lightWrite[5] > 0.2 && lightWrite[6] < 0.07, "expected sRGB->linear decoded #ff8844 light color, not [1,1,1]");
+  post.dispose();
+});
+
 test("3. Shadow Atlas bindings 19/20/21, tile metadata upload, and WGSL_PBR_FRAGMENT shadowAtlasFactor sampling", () => {
   const { ctx } = createWebGPURendererVM({ includeRenderGraph: false, includeVolumetrics: false });
   const { device, calls } = makeWireupMockGPUDevice();

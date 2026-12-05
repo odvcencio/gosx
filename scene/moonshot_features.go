@@ -9,6 +9,13 @@ import (
 // Canonical content-gated v0.70 Moonshot Scene3D feature keys.
 // These keys map 1:1 to island.MoonshotChunkSpec entries and
 // bootstrap-feature-scene3d-<key>.js lazy runtime chunks.
+//
+// Experimental status note:
+//   - VisBuffer, VSM, TAAU, and HairSSS compile standalone WebGPU controllers
+//     (__gosx_scene3d_{visbuffer,vsm,taau,hair_sss}_wgpu_api) in lazy chunks,
+//     but are NOT yet wired into the core WebGPU frame render/postFX loop.
+//   - VolumetricFog (Environment.VolumetricFog) and ClusteredLighting
+//     (Environment.ClusteredLighting) ARE wired end-to-end in WebGPU.
 const (
 	MoonshotFeatureVisBuffer  = "visbuffer"
 	MoonshotFeatureVSM        = "vsm"

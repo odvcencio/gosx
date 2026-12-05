@@ -38,7 +38,10 @@ export function loadChunk(extra = {}) {
 // --- GSA1 encoder mirroring motion/animgraph.FrameEncoder ---------------------
 export function encodeFrame(models) {
   const names = [];
-  for (const m of models) for (const l of m.layers || []) for (const s of l.samples) if (!names.includes(s.name)) names.push(s.name);
+  for (const m of models) {
+    for (const l of m.layers || []) for (const s of l.samples) if (!names.includes(s.name)) names.push(s.name);
+    for (const ov of m.overrides || []) if (!names.includes(ov.bone)) names.push(ov.bone);
+  }
   const bytes = [];
   const u8 = (v) => bytes.push(v & 255);
   const u16 = (v) => { u8(v); u8(v >> 8); };
@@ -49,10 +52,14 @@ export function encodeFrame(models) {
   u16(names.length); names.forEach(str);
   u16(models.length);
   for (const m of models) {
-    // root: [x, y, z, yaw] sets flag bit 2; hold (placement only) sets bit 3
-    // and ends the model's entry after the root.
-    str(m.id); u32(m.rigHash || 0); f32(m.dt || 0); u8((m.detail || 0) | (m.root ? 4 : 0) | (m.hold ? 8 : 0));
+    // root: [x, y, z, yaw] sets flag bit 2; hold (placement only) sets bit 3;
+    // overrides set bit 4 (16); springEpoch sets bit 6 (64).
+    const hasOv = (m.overrides || []).length > 0;
+    const hasSpring = (m.springEpoch || 0) !== 0;
+    str(m.id); u32(m.rigHash || 0); f32(m.dt || 0);
+    u8((m.detail || 0) | (m.root ? 4 : 0) | (m.hold ? 8 : 0) | (hasOv ? 16 : 0) | (hasSpring ? 64 : 0));
     if (m.root) m.root.forEach(f32);
+    if (hasSpring) u32(m.springEpoch);
     if (m.hold) continue;
     u8((m.layers || []).length);
     for (const l of m.layers || []) {
@@ -71,6 +78,16 @@ export function encodeFrame(models) {
     }
     u8((m.look || []).length);
     for (const k of m.look || []) { u8(k.chain); f32(k.weight); k.target.forEach(f32); }
+    if ((m.overrides || []).length > 0) {
+      u8(m.overrides.length);
+      for (const ov of m.overrides) {
+        u16(names.indexOf(ov.bone));
+        u8((ov.translation ? 1 : 0) | (ov.rotation ? 2 : 0) | (ov.worldSpace ? 4 : 0));
+        f32(ov.weight);
+        if (ov.translation) ov.translation.forEach(f32);
+        if (ov.rotation) ov.rotation.forEach(f32);
+      }
+    }
   }
   return Uint8Array.from(bytes);
 }
@@ -247,11 +264,13 @@ test("decoder rejects malformed frames", () => {
   const bad = good.slice(); bad[3] = 49; // "GSA1", the previous layout
   assert.throws(() => decode(bad), /version/);
   assert.throws(() => decode(encodeFrame([{ id: "a" }, { id: "a" }])), /duplicate/);
-  // Model flags use bits 0 to 3; a placement-only entry must carry a root.
-  assert.throws(() => decode(encodeFrame([{ id: "a", detail: 16, ...base([]) }])), /invalid animation graph model flags/);
+  // Model flags use bits 0 to 6; bit 7 (128) is invalid and a placement-only entry must carry a root.
+  assert.throws(() => decode(encodeFrame([{ id: "a", detail: 128, ...base([]) }])), /invalid animation graph model flags/);
   assert.throws(() => decode(encodeFrame([{ id: "a", hold: true }])), /placement-only animation graph model has no root/);
   assert.throws(() => decode(encodeFrame([{ id: "a", root: [0, 0, Infinity, 0], ...base([]) }])), /non-finite/);
-  assert.throws(() => decode(encodeFrame([{ id: "a", layers: Array.from({ length: 9 }, () => ({ weight: 1, samples: [] })) }])), /too many animation graph layers/);
+  const sixteen = decode(encodeFrame([{ id: "a", layers: Array.from({ length: 16 }, () => ({ weight: 0.5, samples: [{ name: "Bob", time: 0.25, weight: 1, loop: false }] })) }]));
+  assert.equal(sixteen.models[0].layerCount, 16);
+  assert.throws(() => decode(encodeFrame([{ id: "a", layers: Array.from({ length: 17 }, () => ({ weight: 1, samples: [] })) }])), /too many animation graph layers/);
   assert.throws(() => decode(encodeFrame([{ id: "a", ...base([{ name: "Bob", time: -1, weight: 1 }]) }])), /invalid animation graph sample/);
   // IK flags use bits 0 to 4 (4 is the palm aim); bit 5 is not defined.
   const aimed = decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, target: [0, 1, 0], aim: { normal: [0, 1, 0], weight: 0.5 } }] }) }]));
@@ -971,4 +990,67 @@ test("retargeting keeps the target's bone lengths (mascot proportions)", () => {
   // The arm still turns 60 degrees: forearm direction (cos 60, sin 60, 0).
   const a = pos(m, 1), b = pos(m, 2), len = dist(a, b);
   near([(b[0] - a[0]) / len, (b[1] - a[1]) / len], [0.5, Math.sqrt(3) / 2], 1e-6, "direction carried");
+});
+
+test("bone pose overrides drive local and world-space rotations and propagate children", () => {
+  const { api } = loadChunk();
+  // Rotate spine (node 8) 90 degrees about +Z: Head (node 9, child +0.5 Y) moves to (-0.5, +1.1, 0).
+  const rotZ90 = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+  const fLocal = setup(api, base([], {
+    overrides: [{ bone: "spine", rotation: rotZ90, weight: 1 }],
+  }));
+  api.evaluate(fLocal.m, fLocal.holder);
+  const spinePos = pos(fLocal.m, 8), headPos = pos(fLocal.m, 9);
+  near([headPos[0] - spinePos[0], headPos[1] - spinePos[1], headPos[2] - spinePos[2]], [-0.5, 0, 0], 1e-4, "spine local 90Z carries head");
+
+  // World-space override on Head when Spine is rotated 90Z: force Head back upright (identity in world space),
+  // so LeftEye (0.03, 0.1, 0.08) returns to (+0.03, +0.1, +0.08) relative to Head!
+  const fWorld = setup(api, base([], {
+    overrides: [
+      { bone: "Spine", rotation: rotZ90, weight: 1 },
+      { bone: "head", rotation: [0, 0, 0, 1], weight: 1, worldSpace: true },
+    ],
+  }));
+  api.evaluate(fWorld.m, fWorld.holder);
+  const hW = pos(fWorld.m, 9), eyeW = pos(fWorld.m, 10);
+  near([eyeW[0] - hW[0], eyeW[1] - hW[1], eyeW[2] - hW[2]], [0.03, 0.1, 0.08], 1e-4, "world-space head override cancels parent rotation and carries eye");
+});
+
+test("agSolveSprings resets tails cleanly on dt===0 replay seek and springEpoch", () => {
+  const { api } = loadChunk();
+  const nodes = [
+    { name: "Hips", translation: [0, 1, 0], children: [1] },
+    { name: "towelr", translation: [-0.12, 0, -0.14], children: [] },
+  ];
+  const rig = {
+    v: 1, humanoid: "none", bones: {},
+    masks: [], layers: [], ik: [], lookAt: [], sources: [],
+    springs: [{ name: "towel-right", stiffness: 0.5, drag: 0.35, gravityPower: 1.0, gravityDir: [0, -1, 0], hitRadius: 0.02, joints: [{ bone: "towelr", tailAxis: [0, -1, 0], boneLen: 0.2 }], colliders: [] }],
+  };
+  api.defineRig(77, JSON.stringify(rig));
+  const record = { id: "qb", nodes, rootNodes: [0], skins: [], model: {}, rootTransform: null };
+  const m = api.createModel(record, []);
+  const holder = api.holder({}, "qb");
+  const decode = api.createDecoder();
+
+  // Frame 1 at root x=0, dt=1/60.
+  holder.root.set([0, 0, 0, 0]); holder.hasRoot = true;
+  record.rootTransform = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  holder.data = api.copyModel(holder.data, decode(encodeFrame([{ id: "qb", rigHash: 77, dt: 1 / 60, root: [0, 0, 0, 0], layers: [] }])).models[0]);
+  holder.serial++;
+  api.evaluate(m, holder);
+
+  // Frame 2: paused replay seek (dt=0, player jumped 10 yards right!).
+  record.rootTransform = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1]);
+  holder.data = api.copyModel(holder.data, decode(encodeFrame([{ id: "qb", rigHash: 77, dt: 0, root: [10, 0, 0, 0], layers: [] }])).models[0]);
+  holder.serial++;
+  api.evaluate(m, holder);
+
+  // Local Y axis (index 5 of world mat of towelr=node 1) must remain vertical (~1.0), NOT ~45 deg angled!
+  const upY = m.world[1 * 16 + 5];
+  assert.ok(upY > 0.95, `expected towelr vertical after dt=0 seek, got upY=${upY}`);
+
+  // Verify springEpoch increments holder.springResetCount cleanly.
+  holder.data = api.copyModel(holder.data, decode(encodeFrame([{ id: "qb", rigHash: 77, dt: 1 / 60, root: [10, 0, 0, 0], springEpoch: 1, layers: [] }])).models[0]);
+  assert.equal(holder.data.springEpoch, 1);
 });

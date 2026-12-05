@@ -128,7 +128,8 @@ function sceneAtmospherePostEffect(raw) {
 }
 function sceneAtmosphereBundle(bundle,meta) {
   const env=bundle.environment||{},effects=bundle.postEffects||[];
-  if(!env.haze && !effects.some(e=>e.kind==="godRays" || e.kind==="grain" || e.mode==="agx"))return bundle;
+  const volFog=env.volumetricFog && typeof env.volumetricFog==="object" && env.volumetricFog.enabled!==false;
+  if(!env.haze && !volFog && !effects.some(e=>e.kind==="godRays" || e.kind==="grain" || e.mode==="agx"))return bundle;
   let next=env;
   if(env.haze) {
     const haze=sceneHaze(env.haze),enabled=sceneAtmosphereQuality(meta).haze && haze.density>0;
@@ -141,13 +142,16 @@ function sceneAtmosphereBundle(bundle,meta) {
 function sceneAtmosphereEffects(effects,env,meta) {
   const quality=sceneAtmosphereQuality(meta),sky=env && env.sky;
   const haze=env && env.haze && quality.haze && sceneHaze(env.haze).density>0 ? sceneHaze(env.haze) : null;
-  let rays=null;const out=[];
+  const volFog=env && env.volumetricFog && typeof env.volumetricFog==="object" && env.volumetricFog.enabled!==false ? env.volumetricFog : null;
+  let rays=null,hasVol=false;const out=[];
   for(const raw of effects){
+    if(raw && (raw.kind==="volumetricFog"||raw.kind==="volumetrics"||raw.kind==="volumetric"||raw.kind==="volumetricClouds"))hasVol=true;
     if(raw.kind==="godRays") {if(quality.godRays && sky && sky.mode==="physical"){const effect=sceneAtmospherePostEffect(raw);if(effect.intensity>0)rays=effect;}continue;}
     if(raw.kind==="grain") {if(quality.grain){const intensity=sceneAtmospherePostEffect(raw).intensity;if(intensity>0)out.push({kind:"atmosphere",grain:intensity});}continue;}
     if(raw.kind==="toneMapping" && raw.mode==="agx") {out.push({kind:"atmosphere",agx:true,exposure:sceneNumber(raw.exposure,1)||1});continue;}
     out.push(raw);
   }
+  if(volFog && !hasVol)out.unshift({kind:"volumetricFog",config:volFog});
   if(haze || rays)out.unshift({kind:"atmosphere",haze,rays});
   return out;
 }

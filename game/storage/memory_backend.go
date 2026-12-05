@@ -1,6 +1,10 @@
 package storage
 
-import "sync"
+import (
+	"sort"
+	"strings"
+	"sync"
+)
 
 // MemoryBackend is an in-memory Backend. It never fails, and is safe for
 // concurrent use. It is the default backend on every platform except
@@ -35,4 +39,24 @@ func (b *MemoryBackend) Delete(key string) error {
 	defer b.mu.Unlock()
 	delete(b.values, key)
 	return nil
+}
+
+// Keys returns sorted keys matching prefix when total entries do not exceed limit.
+func (b *MemoryBackend) Keys(prefix string, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, ErrKeyLimit
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if len(b.values) > limit {
+		return nil, ErrKeyLimit
+	}
+	var out []string
+	for k := range b.values {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }

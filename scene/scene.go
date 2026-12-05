@@ -97,8 +97,9 @@ type Environment struct {
 	// keeps the flat Props.Background clear color. See sky.go.
 	Sky *Sky
 	// Ocean describes the open-ocean surface. See ocean.go.
-	Haze  *Haze
-	Ocean *Ocean
+	Haze          *Haze
+	VolumetricFog *VolumetricFogConfig
+	Ocean         *Ocean
 	// Terrain is the heightmap ground surface. See terrain.go.
 	Terrain *Terrain
 	// Wind is the shared wind field vegetation sways under. See wind.go.
@@ -3300,6 +3301,14 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		CullRadius:      im.CullRadius,
 		CullBackend:     im.CullBackend,
 		ParentNode:      strings.TrimSpace(im.ParentNode),
+	}
+	switch g := im.Geometry.(type) {
+	case BufferGeometry:
+		record.Vertices = bufferGeometryVertices(g)
+	case *BufferGeometry:
+		if g != nil {
+			record.Vertices = bufferGeometryVertices(*g)
+		}
 	}
 	// Apply geometry dimensions.
 	if geometryProps != nil {

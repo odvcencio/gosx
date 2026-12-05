@@ -28,8 +28,17 @@ function sceneShaderWarmupBundle(spec: any, sceneObjectMaterialProfile: any): an
   const sceneWorldObjectRenderPass = sceneApi.sceneWorldObjectRenderPass;
   const scenePBRObjectRenderPass = sceneApi.scenePBRObjectRenderPass;
   const entries = Array.isArray(spec && spec.materials) ? spec.materials : [];
-  const bundle: any = { materials: [], meshObjects: [], instancedMeshes: [], lights: [] };
+  const postEntries = Array.isArray(spec && spec.postEffects) ? spec.postEffects : [];
+  const particleEntries = Array.isArray(spec && spec.particles) ? spec.particles : [];
+  const bundle: any = { materials: [], meshObjects: [], instancedMeshes: [], lights: [], postEffects: [], warmupParticles: [] };
   const passes: any = { opaque: [], alpha: [], additive: [] };
+  postEntries.forEach(function(effect: any) {
+    const kind = typeof effect === "string" ? effect : (effect && typeof effect.kind === "string" ? effect.kind : "");
+    if (kind) bundle.postEffects.push(typeof effect === "object" && effect ? effect : { kind });
+  });
+  particleEntries.forEach(function(p: any) {
+    if (p && typeof p === "object") bundle.warmupParticles.push(p);
+  });
   entries.forEach(function(entry: any, i: number) {
     if (!entry || typeof entry !== "object") return;
     const source = Object.assign({ kind: "mesh" }, entry.material || {}, { id: "__gosx-warmup-" + i });
@@ -54,7 +63,7 @@ function sceneShaderWarmupBundle(spec: any, sceneObjectMaterialProfile: any): an
     passes[scenePBRObjectRenderPass(record, material)].push(record);
   });
   // WebGPU prepares from precomputed passes; the hash keys its variant cache.
-  bundle.prepared = { pbrPasses: passes, pipelineVariantHash: "warmup:" + entries.length };
+  bundle.prepared = { pbrPasses: passes, pipelineVariantHash: "warmup:" + entries.length + ":" + bundle.postEffects.length + ":" + bundle.warmupParticles.length };
   return bundle;
 }
 

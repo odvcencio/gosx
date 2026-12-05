@@ -660,9 +660,11 @@ function taaMaskPipeline(st: any, r: any, ms: boolean) {
     var depthLayout = r.device.createBindGroupLayout({ label: "gosx-taa-mask-depth", entries: [
       { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
     ] });
+    var emptyLayout = r.device.createBindGroupLayout({ label: "gosx-taa-mask-empty", entries: [] });
+    var emptyGroup = r.device.createBindGroup({ label: "gosx-taa-mask-empty", layout: emptyLayout, entries: [] });
     var module = r.device.createShaderModule({ label: "taa-particle-mask", code: code });
-    return { depthLayout: depthLayout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-particle-mask",
-      layout: r.device.createPipelineLayout({ bindGroupLayouts: [r.frameLayout, r.materialLayout, r.pointsLayout, depthLayout] }),
+    return { depthLayout: depthLayout, emptyGroup: emptyGroup, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-particle-mask",
+      layout: r.device.createPipelineLayout({ bindGroupLayouts: [r.frameLayout, emptyLayout, r.pointsLayout, depthLayout] }),
       vertex: { module: r.pointsVertex, entryPoint: "vertexMain", buffers: [] },
       fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float",
         blend: { color: { operation: "add", srcFactor: "zero", dstFactor: "one" }, alpha: { operation: "max", srcFactor: "one", dstFactor: "one" } } }] },
@@ -728,7 +730,7 @@ function taaDrawParticleMask(st: any, r: any, pass: any, records: any[], depthVi
       mp = taaMaskPipeline(st, r, ms);
       pass.setPipeline(wgpuRequirePipeline(mp.pipeline));
       pass.setBindGroup(0, frameGroup);
-      pass.setBindGroup(1, r.materialGroup(), [0]);
+      pass.setBindGroup(1, mp.emptyGroup);
       pass.setBindGroup(3, r.device.createBindGroup({ layout: mp.depthLayout, entries: [{ binding: 0, resource: depthView }] }));
     }
     pass.setBindGroup(2, cached.bg);
@@ -873,13 +875,10 @@ function wgpuCreateTemporalAA(resources: () => any) {
   return {
     // prepare creates the TAA pipelines with the frame's other pipelines, so
     // a scene that asks for TAA costs no extra pending frame.
-    prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false) {
+    prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false, particleMask = false) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
       var r = st.resources(); taaVelocityPipeline(st, r);
-      if (effects.some(function(e: any) { return e && e.kind === "taa"; })) {
-        taaResolvePipeline(st, r, samples > 1, upscale);
-        if (!upscale) taaBlitPipeline(st, r, "rgba16float");
-      }
+      if (effects.some(function(e: any) { return e && e.kind === "taa"; })) { taaResolvePipeline(st, r, samples > 1, upscale); if (!upscale) taaBlitPipeline(st, r, "rgba16float"); if (particleMask) taaMaskPipeline(st, r, samples > 1); }
     },
     beginFrame: function(effects: any[], frame: any): boolean { return taaBeginFrame(st, effects, frame); },
     selectDepthView: function(main: any) { return taaMainDepthView(st, main); },

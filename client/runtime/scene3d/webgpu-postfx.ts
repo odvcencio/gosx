@@ -39,16 +39,26 @@ function wgpuPostfxWBOIT(resources: () => any) {
     beginAccumulationPass: function(): any { return null; }, resolve: function() { return false; },
     views: function() { return { accumView: null as any, revealView: null as any }; }, dispose: function() {} }, resources);
 }
-
-function wgpuIsVolumetricEffect(effect: any, env?: any): boolean {
+function wgpuIsVolumetricEffect(effect: any, _env?: any): boolean {
   if (!effect || typeof effect !== "object") return false;
   var kind = effect.kind;
   if (kind === "volumetrics" || kind === "volumetricFog" || kind === "volumetricClouds" || kind === "volumetric") return true;
   if (kind === "atmosphere") {
-    return Boolean(effect.volumetric || effect.volumetricFog || effect.volumetrics || effect.volumetricClouds ||
-      (env && (env.volumetricFog || env.volumetrics)));
+    return Boolean(effect.volumetric || effect.volumetricFog || effect.volumetrics || effect.volumetricClouds);
   }
   return false;
+}
+function wgpuClampColorVec3(raw: any, def: [number, number, number]): [number, number, number] {
+  var isArr = Array.isArray(raw);
+  var src = isArr ? raw : (typeof raw === "string" && typeof sceneColorRGBA === "function" ? sceneColorRGBA(raw, [def[0], def[1], def[2], 1]) : def);
+  var out: [number, number, number] = [def[0], def[1], def[2]];
+  for (var i = 0; i < 3; i++) {
+    var n = Number(src[i]);
+    if (!Number.isFinite(n)) { out[i] = def[i]; continue; }
+    n = Math.min(100, Math.max(0, n));
+    out[i] = !isArr && typeof raw === "string" && typeof wgpuLightChannel === "function" ? wgpuLightChannel(n, true) : n;
+  }
+  return out;
 }
 
 function wgpuMapVolumetricLights(lights: any): any[] {
@@ -63,29 +73,22 @@ function wgpuMapVolumetricLights(lights: any): any[] {
       kind: kind,
       position: [sceneNumber(l.x, 0), sceneNumber(l.y, 0), sceneNumber(l.z, 0)],
       direction: [sceneNumber(l.directionX, 0), sceneNumber(l.directionY, -1), sceneNumber(l.directionZ, 0)],
-      color: Array.isArray(l.color) ? l.color : [1, 1, 1],
-      intensity: sceneNumber(l.intensity, 1),
-      range: sceneNumber(l.range, 25),
-      spotAngle: sceneNumber(l.angle, Math.PI * 0.25),
+      color: wgpuClampColorVec3(l.color, [1, 1, 1]),
+      intensity: Math.min(1000, Math.max(0, sceneNumber(l.intensity, 1))),
+      range: Math.min(2000, Math.max(0.1, sceneNumber(l.range, 25))),
+      spotAngle: Math.min(Math.PI, Math.max(0.05, sceneNumber(l.angle, Math.PI * 0.25))),
     });
   }
   return out;
 }
-
 function wgpuBuildVolumetricConfig(effect: any, ctx: any): Record<string, any> {
   var env = ctx && ctx.environment ? ctx.environment : null;
   var envVol = env && (env.volumetricFog || env.volumetrics) ? (env.volumetricFog || env.volumetrics) : null;
   var effCfg = effect && typeof effect.config === "object" && effect.config ? effect.config : effect;
   var cfg: Record<string, any> = Object.assign({}, envVol || {}, effCfg || {});
-  if (cfg.godRaysIntensity === undefined && effect && effect.rays && typeof effect.rays.intensity === "number") {
-    cfg.godRaysIntensity = effect.rays.intensity;
-  }
-  if (!cfg.sunDirection && env && env.sky && Array.isArray(env.sky.sunDirection)) {
-    cfg.sunDirection = env.sky.sunDirection;
-  }
-  if (!cfg.lights && ctx && Array.isArray(ctx.lights)) {
-    cfg.lights = wgpuMapVolumetricLights(ctx.lights);
-  }
+  if (cfg.godRaysIntensity === undefined && effect && effect.rays && typeof effect.rays.intensity === "number") cfg.godRaysIntensity = effect.rays.intensity;
+  if (!cfg.sunDirection && env && env.sky && Array.isArray(env.sky.sunDirection)) cfg.sunDirection = env.sky.sunDirection;
+  if (!cfg.lights && ctx && Array.isArray(ctx.lights)) cfg.lights = wgpuMapVolumetricLights(ctx.lights);
   if (effect && (effect.kind === "volumetricClouds" || effect.clouds) && cfg.baseHeight === undefined) {
     var clouds = effect.clouds || (env && env.sky && env.sky.clouds);
     if (clouds && typeof clouds === "object") {
@@ -93,9 +96,16 @@ function wgpuBuildVolumetricConfig(effect: any, ctx: any): Record<string, any> {
       if (cfg.baseDensity === undefined) cfg.baseDensity = sceneNumber(clouds.coverage, 0.45) * 0.04;
     }
   }
+  var budget = ctx && typeof ctx.computeBudgetScale === "number" && Number.isFinite(ctx.computeBudgetScale) ? Math.max(0, Math.min(1, ctx.computeBudgetScale)) : 1;
+  if (budget <= 0) cfg.enabled = false;
+  else if (budget < 1) {
+    var axisScale = Math.max(0.35, Math.sqrt(budget));
+    cfg.gridWidth = Math.max(8, Math.round(sceneNumber(cfg.gridWidth, 160) * axisScale));
+    cfg.gridHeight = Math.max(8, Math.round(sceneNumber(cfg.gridHeight, 90) * axisScale));
+    cfg.gridDepth = Math.max(8, Math.round(sceneNumber(cfg.gridDepth, 64) * Math.max(0.5, axisScale)));
+  }
   return cfg;
 }
-
 function wgpuPostfxVolumetrics(resources: () => any) {
   var impl: any = null;
   var prevViewProj: Float32Array | null = null;
@@ -112,7 +122,9 @@ function wgpuPostfxVolumetrics(resources: () => any) {
       }
       if (!impl) return false;
       var vp = ctx && ctx.viewProj ? new Float32Array(ctx.viewProj) : null;
-      var invFn = typeof (window as any).sceneAtmosphereInverse === "function" ? (window as any).sceneAtmosphereInverse : null;
+      var invFn = typeof sceneAtmosphereInverse === "function"
+        ? sceneAtmosphereInverse
+        : (typeof window !== "undefined" && typeof (window as any).sceneAtmosphereInverse === "function" ? (window as any).sceneAtmosphereInverse : null);
       var invVP = vp && invFn ? invFn(vp) : null;
       var updated = impl.update(encoder, {
         host: { inlineTiming: Boolean(ctx && ctx.inlineTiming) },
@@ -125,6 +137,7 @@ function wgpuPostfxVolumetrics(resources: () => any) {
       if (!updated) return false;
       return Boolean(impl.composite(encoder, inputView, depthView, outputView, { outputFormat: outputFormat }));
     },
+    gridSize: function(): [number, number, number] { return impl && typeof impl.gridSize === "function" ? impl.gridSize() : [0, 0, 0]; },
     dispose: function() {
       if (impl && typeof impl.dispose === "function") impl.dispose();
       impl = null;

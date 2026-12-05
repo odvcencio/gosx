@@ -8,9 +8,9 @@ import (
 	"m31labs.dev/gosx/route"
 )
 
-// ConfiguratorControlProps supplies initial scalar state for the AOT-eligible
+// ConfiguratorControlPropsData supplies initial scalar state for the AOT-eligible
 // preset selector island.
-type ConfiguratorControlProps struct {
+type ConfiguratorControlPropsData struct {
 	InitialPreset int32
 }
 
@@ -51,7 +51,7 @@ func init() {
 					"isConfigurator": hub.Configurator != nil,
 					"isArena":        hub.Arena != nil,
 					"isStudio":       hub.Studio != nil,
-					"controlProps":   ConfiguratorControlProps{InitialPreset: presetIndexForVariant(variant)},
+					"controlProps":   ConfiguratorControlPropsData{InitialPreset: presetIndexForVariant(variant)},
 				}
 				switch {
 				case hub.Archipelago != nil:

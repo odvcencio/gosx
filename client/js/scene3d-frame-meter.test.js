@@ -103,7 +103,10 @@ test("the mount handle's getFrameStats counts the frames an engine hook drives",
   mount.id = "scene-frame-meter-root";
   const env = createContext({ elements: [mount], manifest: { engines: [{
     id: "gosx-engine-frame-meter", component: "GoSXScene3D", kind: "surface", mountId: "scene-frame-meter-root", jsExport: "GoSXScene3D",
-    props: { width: 320, height: 200, autoRotate: false, scene: { points: [{ id: "still", count: 2, positions: [0, 0, 0, 1, 0, 0], sizes: [2, 2], color: "#ffffff" }] } },
+    props: { width: 320, height: 200, autoRotate: false, scene: {
+      points: [{ id: "still", count: 2, positions: [0, 0, 0, 1, 0, 0], sizes: [2, 2], color: "#ffffff" }],
+      qualityLadder: [{ name: "low", computeBudgetScale: 0.35 }, { name: "ultra", computeBudgetScale: 1 }],
+    } },
     capabilities: ["canvas", "animation"],
   }] } });
   const raf = installManualRAF(env.context);
@@ -124,4 +127,15 @@ test("the mount handle's getFrameStats counts the frames an engine hook drives",
   assert.equal(stats.frames, Math.min(120, before + 30), "every hook frame is counted");
   assert.ok(stats.fps > 0 && stats.fps <= 50, "frames 20 ms apart, got " + stats.fps);
   assert.ok(stats.cpuMS >= 0);
+
+  for (const [index, name, scale] of [[1, "ultra", 1], [0, "low", 0.35]]) {
+    handle.updateSceneProps({ qualityRung: index });
+    raf.flush(1640 + (1 - index) * 20);
+    await flushAsyncWork();
+    assert.equal(handle.getFrameStats().tier, name);
+    assert.equal(handle.getFrameStats().governed, false);
+    assert.equal(handle.getFrameDiagnostics().computeBudgetScale, scale);
+  }
+  handle.updateSceneProps({ qualityRung: -1 });
+  assert.equal(handle.getFrameStats().governed, true);
 });
