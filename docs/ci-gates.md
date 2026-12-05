@@ -3,7 +3,7 @@
 What each check proves, how to run it on your machine, and where it runs. A
 pull request needs the hosted `test` check, which waits for the jobs below.
 
-A draft pull request runs only the fast jobs (`release-gate`, `go-tests` and the
+A draft pull request runs only the fast jobs (`release-gate`, `go-tests`, `go-desktop-fuzz` and the
 four `js-tests*` jobs). The `test` check fails on purpose for a draft, so it
 reads as red until you mark the pull request ready for review.
 
@@ -21,7 +21,8 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | Job (`.github/workflows/ci.yml`) | Make targets | What it proves |
 |---|---|---|
 | `release-gate` | `release-gate` | Release metadata, tag ancestry, the perf-budget wrapper and the module-zip smoke test are consistent. |
-| `go-tests` | `fmt-check`, `lint-deterministic`, `verify-danmuji`, `test-ci-partitions`, `test-unit`, `test-telemetry`, `test-island-aot`, `test-wasmgen`, `test-editor`, `test-fuzz-smoke`, `test-desktop` | Formatting; deterministic packages use no non-deterministic APIs; generated Danmuji tests are fresh; every package is in a test partition; the unit tests, including the package map freshness test; telemetry; AOT islands; wasm generation; the `editor` module; short fuzz runs; Windows desktop. |
+| `go-tests` | `fmt-check`, `lint-deterministic`, `verify-danmuji`, `test-ci-partitions`, `test-unit`, `test-telemetry`, `test-island-aot`, `test-wasmgen`, `test-editor` | Formatting; deterministic packages use no non-deterministic APIs; generated Danmuji tests are fresh; every package is in a test partition; the unit tests, including the package map freshness test; telemetry; AOT islands; wasm generation; the `editor` module. |
+| `go-desktop-fuzz` | `test-fuzz-smoke`, `test-desktop` | Short fuzz runs; Windows desktop tests and cross-compile; the Azure Artifact Signing fake-tool test. |
 | `desktop-macos` | none (runs `go test` natively on macOS runners) | The macOS desktop backend works on arm64 and amd64. |
 | `go-race-tests` | `test-race-pr` (pull requests), `test-race` (pushes) | Race-detector runs on the shared-state packages, then on everything. |
 | `go-cli-tests`, `-b`, `-c` | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. |

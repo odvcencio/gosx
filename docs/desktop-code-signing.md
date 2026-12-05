@@ -200,7 +200,7 @@ Without verification, the subject field is omitted. No credentials are recorded.
 ## CI and governed releases
 
 The existing desktop CI gate runs `TestDesktopPackageAzureFakeTool` on a
-GitHub-hosted Ubuntu runner (`go-tests` job). Its fake tool appends a test marker, and the test checks
+GitHub-hosted Ubuntu runner (`go-desktop-fuzz` job). Its fake tool appends a test marker, and the test checks
 signing order, payload contents, metadata, and final hashes without contacting
 Azure. These markers are not Authenticode signatures.
 
