@@ -4235,6 +4235,13 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   function wgpuInstancedCullReady(cullSys: any, _surface: any) { return Boolean(cullSys && cullSys.isReady()); }
 
+  // wgpuStaticShadowBounds is the bounding box of the bundle's static casters for
+  // a directional light, computed once per frame, or null when there are none.
+  function wgpuStaticShadowBounds(frame: any, light: any) {
+    if (!light || typeof light.kind !== "string" || light.kind.toLowerCase() !== "directional") return null;
+    if (frame.staticBounds === undefined) frame.staticBounds = sceneShadowComputeBounds(frame.bundle, true);
+    return frame.staticBounds;
+  }
   // renderLightShadowCascades fills one shadow slot (webgpu-shadows module)
   // and renders every cascade layer. Casters cull once per light against its
   // full-scene fit, a superset of every cascade; each cascade writes its own
@@ -4242,10 +4249,22 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function renderLightShadowCascades(s: any, encoder: any, light: any, lightIndex: number, slot: number, rawLightMatrix: any, bounds: any, frame: any) { var uniformState = s.uniformState, drawState = s.drawState;
     var cascades = sceneWebGPUShadowCascadeCount(light, frame.camera);
     var size = Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 1024)));
-    // The authored memory cap covers every cascade layer of the light.
-    size = resolveShadowSize(size, frame.maxPixels, cascades);
-    var shadowSlot = drawState.shadowSlots[slot] = wgpuFitShadowSlot(wgpuEnsureShadowSlot(s.device, drawState.shadowSlots[slot], size, cascades, destroyRendererGPUResource), light, rawLightMatrix,
+    // A directional light with static casters gets one more layer for them.
+    var staticBounds = wgpuStaticShadowBounds(frame, light);
+    // The authored memory cap covers every layer of the light, the static layer too.
+    size = resolveShadowSize(size, frame.maxPixels, cascades + (staticBounds ? 1 : 0));
+    var shadowSlot = drawState.shadowSlots[slot] = wgpuFitShadowSlot(wgpuEnsureShadowSlot(s.device, drawState.shadowSlots[slot], size, cascades, destroyRendererGPUResource, Boolean(staticBounds)), light, rawLightMatrix,
       { view: uniformState.scratchViewMatrix, camera: frame.camera, aspect: frame.aspect, bounds: bounds });
+    var staticDrawn = 0;
+    if (shadowSlot.hasStatic && wgpuFitStaticShadow(shadowSlot, light, rawLightMatrix, staticBounds)) {
+      // Drawn again only when the light direction, the size or a static caster changes.
+      var staticKey = sceneShadowStaticKey(frame.bundle, light, size);
+      if (shadowSlot.staticKey !== staticKey) {
+        shadowSlot.staticKey = staticKey;
+        staticDrawn = 1;
+        renderShadowPass(drawState, s.device, encoder, shadowSlot.staticMatrix, frame.bundle, { view: shadowSlot.staticView, lightSlot: slot, arenaSlot: 8 + slot, arenaSlots: 10, staticLayer: true }, frame.buffers);
+      }
+    }
     var lightMatrix = sceneWebGPUShadowDepthMatrix(rawLightMatrix);
     frame.matrices[slot] = lightMatrix;
     frame.indices[slot] = lightIndex;
@@ -4253,8 +4272,11 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     frame.crowd.lightView(frame.crowdEncoder, lightMatrix, slot);
     var casterDraws = 0;
     for (var c = 0; c < cascades; c++) {
-      casterDraws += renderShadowPass(drawState, s.device, encoder, shadowSlot.cascades[c].lightMatrix, frame.bundle, { view: shadowSlot.layerViews[c], lightSlot: slot, arenaSlot: c * 2 + slot, arenaSlots: 8 }, frame.buffers);
+      casterDraws += renderShadowPass(drawState, s.device, encoder, shadowSlot.cascades[c].lightMatrix, frame.bundle, { view: shadowSlot.layerViews[c], lightSlot: slot, arenaSlot: c * 2 + slot, arenaSlots: 10, skipStatic: shadowSlot.staticReady }, frame.buffers);
     }
+    // Static layer passes drawn since mount (it is drawn only when its key changes), and the lights that hold one now.
+    s.telemetryState.staticShadowPassesTotal = (s.telemetryState.staticShadowPassesTotal || 0) + staticDrawn;
+    s.telemetryState.staticShadowLayers = (slot === 0 ? 0 : s.telemetryState.staticShadowLayers || 0) + (shadowSlot.staticReady ? 1 : 0);
     // Caster draws of this frame's shadow passes, over every cascade and light. The passes are encoded before
     // the frame's stats are reset, so the count waits on the telemetry state until the frame is published.
     s.telemetryState.shadowCasterDraws = (slot === 0 ? 0 : s.telemetryState.shadowCasterDraws || 0) + casterDraws;

@@ -341,6 +341,7 @@ type IRMeshNode struct {
 	CastShadow         bool               `json:"castShadow,omitempty"`
 	ReceiveShadow      bool               `json:"receiveShadow,omitempty"`
 	PlanarReflection   *bool              `json:"planarReflection,omitempty"`
+	StaticShadow       bool               `json:"staticShadow,omitempty"`
 	Pickable           *bool              `json:"pickable,omitempty"`
 	Visible            *bool              `json:"visible,omitempty"`
 	LODGroup           string             `json:"lodGroup,omitempty"`
@@ -1334,6 +1335,7 @@ func objectToIRNode(object ObjectIR, materialIndex int) IRNode {
 			LODMaxDistance:  object.LODMaxDistance,
 			// Nil is the default participation and stays off the wire.
 			PlanarReflection: object.PlanarReflection,
+			StaticShadow:     object.StaticShadow,
 		},
 	}
 }

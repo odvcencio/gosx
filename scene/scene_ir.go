@@ -276,6 +276,7 @@ type ObjectIR struct {
 	CastShadow              bool                 `json:"castShadow,omitempty"`
 	ReceiveShadow           bool                 `json:"receiveShadow,omitempty"`
 	PlanarReflection        *bool                `json:"planarReflection,omitempty"`
+	StaticShadow            bool                 `json:"staticShadow,omitempty"`
 	DepthWrite              *bool                `json:"depthWrite,omitempty"`
 	Roughness               float64              `json:"roughness,omitempty"`
 	Metalness               float64              `json:"metalness,omitempty"`
@@ -2289,6 +2290,9 @@ func (item ObjectIR) legacyProps() map[string]any {
 	if item.PlanarReflection != nil {
 		record["planarReflection"] = *item.PlanarReflection
 	}
+	if item.StaticShadow {
+		record["staticShadow"] = true
+	}
 	if item.DepthWrite != nil {
 		record["depthWrite"] = *item.DepthWrite
 	}
@@ -2494,6 +2498,9 @@ func (item ModelIR) legacyProps() map[string]any {
 	}
 	if item.PlanarReflection != nil {
 		record["planarReflection"] = *item.PlanarReflection
+	}
+	if item.StaticShadow {
+		record["staticShadow"] = true
 	}
 	setString(record, "animation", item.Animation)
 	setString(record, "animationSeq", item.AnimationSeq)

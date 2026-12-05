@@ -570,6 +570,17 @@ type Mesh struct {
 	// mirror image would land in the near water as a hard-edged shape that no
 	// wave breaks up.
 	PlanarReflection *bool
+	// StaticShadow moves this mesh's shadow into the static shadow layer: one
+	// extra depth map per directional shadow light, rendered once and redrawn
+	// only when the light direction, the map size or the static casters change.
+	// It needs CastShadow. The mesh then casts only into that layer, which
+	// covers the bounding box of every static caster at the light's ShadowSize,
+	// with no camera distance limit, so large fixed geometry (a stadium bowl,
+	// buildings) shadows the play area that the moving cascades do not reach.
+	// Spot lights have no static layer and still shadow from the mesh as usual.
+	// Receivers must lie inside the static casters' bounding box, or beyond it
+	// toward the light, to receive the static shadow.
+	StaticShadow bool
 }
 
 // MaterialUniformAnim is a flat keyframe spec for one animated material uniform,
@@ -1335,6 +1346,8 @@ type Model struct {
 	// PlanarReflection applies to every mesh of the model. See
 	// Mesh.PlanarReflection.
 	PlanarReflection *bool
+	// StaticShadow applies to every mesh of the model. See Mesh.StaticShadow.
+	StaticShadow bool
 	// ClipSampled opts this model into sampled animation. The model needs an
 	// ID. A sampled model has no client animation clock: it holds its bind
 	// pose until a ClipFrame poses it, and the Animation, Loop and speed
@@ -3219,6 +3232,7 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	record.CastShadow = mesh.CastShadow
 	record.ReceiveShadow = mesh.ReceiveShadow
 	record.PlanarReflection = mesh.PlanarReflection
+	record.StaticShadow = mesh.StaticShadow
 	record.DepthWrite = mesh.DepthWrite
 	record.ShiftX = mesh.Drift.X
 	record.ShiftY = mesh.Drift.Y
@@ -3922,6 +3936,7 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 	record.CastShadow = model.CastShadow
 	record.ReceiveShadow = model.ReceiveShadow
 	record.PlanarReflection = model.PlanarReflection
+	record.StaticShadow = model.StaticShadow
 	record.Static = model.Static
 	record.Pickable = model.Pickable
 	if model.Interactive {

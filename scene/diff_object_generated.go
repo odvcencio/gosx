@@ -99,6 +99,7 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"CastShadow", reflect.TypeFor[bool](), "json:\"castShadow,omitempty\""},
 		{"ReceiveShadow", reflect.TypeFor[bool](), "json:\"receiveShadow,omitempty\""},
 		{"PlanarReflection", reflect.TypeFor[*bool](), "json:\"planarReflection,omitempty\""},
+		{"StaticShadow", reflect.TypeFor[bool](), "json:\"staticShadow,omitempty\""},
 		{"DepthWrite", reflect.TypeFor[*bool](), "json:\"depthWrite,omitempty\""},
 		{"Roughness", reflect.TypeFor[float64](), "json:\"roughness,omitempty\""},
 		{"Metalness", reflect.TypeFor[float64](), "json:\"metalness,omitempty\""},
@@ -504,6 +505,9 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 		return false
 	}
 	if a.ReceiveShadow != b.ReceiveShadow {
+		return false
+	}
+	if a.StaticShadow != b.StaticShadow {
 		return false
 	}
 	if a.DepthWrite != nil || b.DepthWrite != nil {

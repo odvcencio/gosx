@@ -909,7 +909,7 @@
     "emissive", "roughness", "metalness", "blendMode", "renderPass",
     "wireframe", "depthWrite", "x", "y", "z", "rotationX", "rotationY",
     "rotationZ", "spinX", "spinY", "spinZ", "transition", "inState",
-    "outState", "live", "static", "pickable", "castShadow", "receiveShadow",
+    "outState", "live", "static", "pickable", "castShadow", "receiveShadow", "staticShadow",
   ];
 
   // ---------------------------------------------------------------------------
