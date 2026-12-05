@@ -77,7 +77,6 @@
     "client/js/patch.js",
     "client/js/relay.js",
     "client/js/stripe-bridge.js",
-    "client/js/vendor/hls.min.js",
     "client/runtime/host/host-compat.js",
     "client/runtime/host/navigation-countdown.js",
     "client/runtime/host/navigation-cues.js",
@@ -103,7 +102,6 @@
     "game/boot/bootpage/watchdog.js",
     "game/kitui/events.js",
     "gameboy/assets/runtime.js",
-    "gameboy/assets/vendor/boytacean-0.13.2/boytacean.js",
     "server/devtools_inspector.js",
     "server/youtube_audio.js"
   ],

@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "packages": [
+    {
+      "name": "hls.js",
+      "version": "1.6.15",
+      "license": "Apache-2.0",
+      "source": "https://github.com/video-dev/hls.js",
+      "url": "https://registry.npmjs.org/hls.js/-/hls.js-1.6.15.tgz",
+      "sha256": "d1e3fb5d876fae924a1073d8c6cef04c5ccd327a4bddc9e8ece575b0aad68742",
+      "role": "video",
+      "files": [
+        {
+          "from": "package/dist/hls.min.js",
+          "name": "hls.min.js",
+          "sha256": "413a83e2bb0c77ed0bf0be105d539d17ef45dfd984a0b13ecd3b14a901383938",
+          "bytes": 541870
+        },
+        {
+          "from": "package/LICENSE",
+          "name": "LICENSE",
+          "sha256": "ca8773cf798c7ed997d4dd7c8e23c348699f8d5b7462636694cc14de6cda12db",
+          "bytes": 1338
+        }
+      ]
+    },
+    {
+      "name": "boytacean",
+      "version": "0.13.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/joamag/boytacean",
+      "url": "https://registry.npmjs.org/boytacean/-/boytacean-0.13.2.tgz",
+      "sha256": "8d5826e22ac4496ef8dc95503ec82d2054d5452e620a70eb932dbc107c4a8bd3",
+      "import": "m31labs.dev/gosx/gameboy",
+      "files": [
+        {
+          "from": "package/boytacean.js",
+          "name": "boytacean.js",
+          "sha256": "fb861d4338c28d6de991c4e366ae09646487d26827af0f60df65d62ef71b708c",
+          "bytes": 88787
+        },
+        {
+          "from": "package/boytacean_bg.wasm",
+          "name": "boytacean_bg.wasm",
+          "sha256": "a1abc3f2f53bae2b02e504910ae352f79f584e3a00b5b0fd60d630c93a2f0b7b",
+          "bytes": 436932
+        },
+        {
+          "from": "package/LICENSE",
+          "name": "LICENSE",
+          "sha256": "ca272f2300291bb93ed90505cfe7605bd0174b4fcfcc7931ff1aa350f8e0de89",
+          "bytes": 11346
+        }
+      ]
+    }
+  ]
+}
