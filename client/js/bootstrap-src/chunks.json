@@ -327,6 +327,21 @@
       ]
     },
     {
+      "name": "bootstrap-feature-opengame.js",
+      "buildOnly": true,
+      "sources": [
+        "../runtime/host/opengame.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-opengame-sdk.js",
+      "buildOnly": true,
+      "sources": [
+        "vendor/opengame-sdk.js",
+        "../runtime/host/opengame-sdk-register.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-deferred-engines.js",
       "sources": [
         "bootstrap-src/feature-registration-prefix.ts",

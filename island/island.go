@@ -1410,12 +1410,21 @@ func (r *Renderer) FeaturePaths() map[string]string {
 	}
 	for _, name := range r.requiredFeatureNames() {
 		paths[name] = r.requiredFeaturePath(name)
+		for _, lazy := range lazyFeatureChunks[name] {
+			paths[lazy] = r.requiredFeaturePath(lazy)
+		}
 	}
 	if len(paths) == 0 {
 		return nil
 	}
 	return paths
 }
+
+// lazyFeatureChunks names the chunks a required feature fetches itself, when
+// it needs them: the opengame feature loads the vendored SDK only inside an
+// OpenGame frame. The page publishes their URLs, so the loader finds them and
+// a static export stages them, but never loads or preloads them.
+var lazyFeatureChunks = map[string][]string{"opengame": {"opengame-sdk"}}
 
 // legacyFeatureNames are the chunks that predate manifest.features. Their
 // contract keys and Summary fields keep their original names.
