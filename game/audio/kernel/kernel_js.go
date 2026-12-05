@@ -311,7 +311,7 @@ func (n *Node) Replace(image []byte, info worklet.ImageInfo) error {
 	return n.node.PostMessage(map[string]any{
 		"t": "i", "r": id,
 		"i":    jsutil.NewUint8ArrayFromBytes(image).Get("buffer"),
-		"info": map[string]any{"tempoMilli": info.TempoMilli, "requiredCapabilities": float64(info.RequiredCapabilities)},
+		"info": info.Options(),
 	})
 }
 
