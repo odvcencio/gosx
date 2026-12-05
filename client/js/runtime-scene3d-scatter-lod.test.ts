@@ -3,9 +3,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const { bootstrapSource, createContext, runScript, flushAsyncWork } = require("./runtime-test-harness.ts");
-const terrainChunk = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-terrain.js"), "utf8");
+const terrainChunk = readBuilt("bootstrap-feature-scene3d-terrain.js");
 
 function batch(id, level, min, max, wind) {
   return {

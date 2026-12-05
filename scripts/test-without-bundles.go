@@ -1,14 +1,14 @@
 //go:build ignore
 
-// test-without-bundles proves that Go tests read built runtime output, not
-// committed bundles. It copies the working tree (tracked files plus new files
-// that git does not ignore) to a scratch directory, deletes every committed
-// bundle under client/js listed in client/runtime/bundle.lock.json and every
-// client/js/bootstrap*.js file with its .gz, .br and .map sidecars, then runs
-// `go test` on the given packages there. The scratch directory is always
+// test-without-bundles proves that Go tests read built runtime output and that
+// no bundle is committed. It copies the working tree (tracked files plus new
+// files that git does not ignore) to a scratch directory and fails if the copy
+// holds any file under client/js that bundle.lock.json lists, or any
+// client/js/bootstrap*.js file with its .gz, .br and .map sidecars. Then it
+// runs `go test` on the given packages there. The scratch directory is always
 // removed, and the source checkout is never changed. The copy is a fresh git
-// repository, and the tests see GOSX_TEST_WITHOUT_BUNDLES=1; the one test that
-// compares built output with the committed bundles skips itself then.
+// repository, so tests that read file history see the same tree they run in.
+// The tests see GOSX_TEST_WITHOUT_BUNDLES=1.
 //
 //	GOWORK=off go run scripts/test-without-bundles.go [-p N] [-timeout D] [-run RE] [-keep] pkg...
 //
@@ -74,14 +74,14 @@ func execute(parallel int, timeout, run string, keep bool, packages []string) er
 	if err := initRepo(scratch); err != nil {
 		return err
 	}
-	removed, err := deleteOutputs(scratch)
+	found, err := findBundles(scratch)
 	if err != nil {
 		return err
 	}
-	if removed == 0 {
-		return fmt.Errorf("removed no committed runtime output; check the source tree")
+	if len(found) > 0 {
+		return fmt.Errorf("bundle files are present, but the CLI compiles them and none may be committed: %s", strings.Join(found, ", "))
 	}
-	fmt.Printf("Deleted %d committed runtime output files in the scratch copy only\n", removed)
+	fmt.Println("No bundle, source map or compressed sidecar is present under client/js")
 	failed := false
 	for _, pkg := range packages {
 		args := []string{"test", "-count=1", "-p", fmt.Sprint(parallel), "-timeout", timeout}
@@ -181,10 +181,12 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return out.Close()
 }
 
-func deleteOutputs(scratch string) (int, error) {
+// findBundles lists bundle files the lock names, and bootstrap*.js files with
+// their sidecars, that exist under client/js.
+func findBundles(scratch string) ([]string, error) {
 	data, err := os.ReadFile(filepath.Join(scratch, "client/runtime/bundle.lock.json"))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var lock struct {
 		Outputs []struct {
@@ -192,39 +194,28 @@ func deleteOutputs(scratch string) (int, error) {
 		} `json:"outputs"`
 	}
 	if err := json.Unmarshal(data, &lock); err != nil {
-		return 0, err
+		return nil, err
 	}
-	removed := 0
-	remove := func(path string) error {
-		err := os.Remove(path)
-		if err == nil {
-			removed++
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
+	var found []string
 	for _, output := range lock.Outputs {
-		// Delete only served bundles under client/js. chunks.json is bundler
+		// Only served bundles under client/js count. chunks.json is bundler
 		// input, and client/runtime/host/*.js are go:embed sources of the
 		// client/runtime/host package: without them nothing compiles.
 		if !strings.HasPrefix(output.Path, "client/js/") || strings.HasPrefix(output.Path, "client/js/bootstrap-src/") {
 			continue
 		}
-		if err := remove(filepath.Join(scratch, filepath.FromSlash(output.Path))); err != nil {
-			return removed, err
+		if _, err := os.Lstat(filepath.Join(scratch, filepath.FromSlash(output.Path))); err == nil {
+			found = append(found, output.Path)
 		}
 	}
 	entries, err := os.ReadDir(filepath.Join(scratch, "client/js"))
 	if err != nil {
-		return removed, err
+		return nil, err
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() && sidecar.MatchString(entry.Name()) {
-			if err := remove(filepath.Join(scratch, "client/js", entry.Name())); err != nil {
-				return removed, err
-			}
+			found = append(found, "client/js/"+entry.Name())
 		}
 	}
-	return removed, nil
+	return found, nil
 }

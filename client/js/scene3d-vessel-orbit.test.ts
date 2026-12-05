@@ -4,7 +4,7 @@
 // between camera presets that look at different points and keep mouse orbit.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {FakeElement,createContext,installManualRAF,runScript,flushAsyncWork,bootstrapSource}=require('./runtime-test-harness.ts');
-const sources={};for(const part of ['walk','ocean-query','vessel'])sources[part]=fs.readFileSync(path.join(__dirname,'bootstrap-feature-scene3d-'+part+'.js'),'utf8');
+const sources={};for(const part of ['walk','ocean-query','vessel'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
 async function mountScene() {
  const mount=new FakeElement('div',null);mount.id='orbit-vessel';mount.setAttribute('data-gosx-engine','GoSXScene3D');
  const camera={x:16,y:9,z:24,rotationX:0,rotationY:0,fov:55,near:.1,far:600};

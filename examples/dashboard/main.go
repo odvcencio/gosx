@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -167,8 +169,13 @@ func main() {
 	// In production, use content-hash URLs with immutable caching.
 	mux.HandleFunc("GET /gosx/runtime.wasm", noCacheFile("application/wasm", filepath.Join(buildDir, "gosx-runtime.wasm")))
 	mux.HandleFunc("GET /gosx/wasm_exec.js", noCacheFile("", filepath.Join(buildDir, "wasm_exec.js")))
-	mux.HandleFunc("GET /gosx/bootstrap.js", noCacheFile("", filepath.Join(moduleDir, "client", "js", "bootstrap.js")))
-	mux.HandleFunc("GET /gosx/patch.js", noCacheFile("", filepath.Join(moduleDir, "client", "js", "patch.js")))
+	// No bundle is committed: compile the browser runtime once at start.
+	runtimeDir, err := emitRuntime(moduleDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mux.HandleFunc("GET /gosx/bootstrap.js", noCacheFile("", filepath.Join(runtimeDir, "bootstrap.js")))
+	mux.HandleFunc("GET /gosx/patch.js", noCacheFile("", filepath.Join(runtimeDir, "patch.js")))
 	mux.HandleFunc("GET /gosx/assets/runtime/", serveEmbeddedRuntime)
 	// Serve compiled island programs — all no-cache for reliable iteration
 	noCacheJSON := func(data []byte) http.HandlerFunc {
@@ -198,6 +205,23 @@ func main() {
 	addr := ":3000"
 	fmt.Printf("GoSX dashboard at http://localhost%s\n", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// emitRuntime compiles the browser runtime into a new temporary directory and
+// returns it. The directory lasts as long as the process; the example is a
+// development server, so nothing removes it.
+func emitRuntime(moduleDir string) (string, error) {
+	dir, err := os.MkdirTemp("", "gosx-dashboard-runtime-")
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command("go", "run", "-tags", "grammar_subset grammar_subset_typescript", "./cmd/buildbootstrap", "--emit", dir)
+	cmd.Dir = moduleDir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("compile the browser runtime: %w\n%s", err, out)
+	}
+	return dir, nil
 }
 
 func serveEmbeddedRuntime(w http.ResponseWriter, r *http.Request) {

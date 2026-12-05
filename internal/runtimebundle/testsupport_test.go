@@ -191,3 +191,22 @@ func itoa(v int) string {
 	}
 	return string(digits)
 }
+
+// shippedBundleCode compiles one shipped output from the real client/js
+// sources, as the runtime cache does, and returns its code. No bundle is
+// committed, so tests that inspect bundle text read it through here.
+func shippedBundleCode(t *testing.T, name string) string {
+	t.Helper()
+	dir := shippedClientJS(t)
+	for _, entry := range outputs {
+		if entry.name == name {
+			built, err := buildBundle(dir, entry, "esbuild", false)
+			if err != nil {
+				t.Fatalf("compile %s: %v", name, err)
+			}
+			return built.code
+		}
+	}
+	t.Fatalf("no shipped output %s", name)
+	return ""
+}

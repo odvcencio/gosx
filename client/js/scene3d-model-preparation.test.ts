@@ -169,7 +169,7 @@ test('preparation is separately gated and has a fixed new-chunk size bound', () 
   // Profile-aware preparation emits 1,292 measured Brotli bytes; the optional
   // chunk remains isolated and its other fixed limits are unchanged.
   for (const [suffix, limit] of [['', 4096], ['.gz', 1536], ['.br', 1292]]) {
-    assert.ok(fs.statSync(path.join(__dirname, chunk.name + suffix)).size <= limit, 'new optional chunk budget ' + suffix);
+    assert.ok(fs.statSync(require('./built-runtime.ts').builtFile(chunk.name + suffix)).size <= limit, 'new optional chunk budget ' + suffix);
   }
   assert.doesNotMatch(source, /requestAnimationFrame|setInterval|getParameter|getError/);
 });

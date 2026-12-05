@@ -38,6 +38,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { builtFile } from "../client/js/built-runtime.ts";
 
 const root = process.env.SCENE3D_JS_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'js');
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
@@ -79,7 +80,7 @@ await page.route('http://localhost/**', route => route.fulfill({ contentType: 't
 await page.goto('http://localhost/');
 const compatibility = fs.existsSync(path.join(root, 'host-compat.js')) ? 'host-compat.js' : '../runtime/host/host-compat.js';
 for (const file of [compatibility, 'bootstrap.js', 'bootstrap-feature-scene3d-animation.js', 'bootstrap-feature-scene3d-vessel.js', ...(backendName === 'webgpu' ? ['bootstrap-feature-scene3d-webgpu.js'] : [])]) {
-  await page.addScriptTag({ path: path.join(root, file) });
+  await page.addScriptTag({ path: file.startsWith('bootstrap') ? builtFile(file) : path.join(root, file) });
 }
 await page.waitForFunction(() => window.__gosx_scene3d_api && window.__gosx_scene3d_animation_api && window.__gosx_scene3d_vessel_cutaway_api, null, { timeout: 10000 });
 

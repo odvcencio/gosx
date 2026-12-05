@@ -6,6 +6,7 @@ const http = require('http'), vm = require('vm');
 const { spawn } = require('child_process');
 
 const REPO = process.argv[2];
+const { readBuilt } = require(require('node:path').join(REPO, 'client', 'js', 'built-runtime.ts'));
 if (!REPO) { console.error('usage: node trs-browser-verify.js <repoRoot>'); process.exit(2); }
 const errors = [], warnings = [];
 const fail = (m) => { errors.push(m); };
@@ -42,7 +43,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
     res.end(js);
   } else if (req.url === '/bootstrap.js' || req.url === '/client/js/bootstrap.js') {
-    const js = fs.readFileSync(path.join(REPO, 'client', 'js', 'bootstrap.js'));
+    const js = readBuilt('bootstrap.js', null);
     res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
     res.end(js);
   } else if (req.url === '/') {

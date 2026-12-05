@@ -234,7 +234,6 @@
     {
       "name": "bootstrap-feature-lit2d.js",
       "requires": ["../runtime/host/host-compat.js"],
-      "buildOnly": true,
       "sources": [
         "bootstrap-src/feature-registration-prefix.ts",
         "../runtime/lit2d/types.ts",

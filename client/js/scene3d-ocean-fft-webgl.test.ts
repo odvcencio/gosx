@@ -238,7 +238,7 @@ test("glue (WebGL2): there is no probe on WebGL2; the vessel's points are record
 // the glue's API by property name, so the shipped lazy chunks themselves must work together.
 test("the shipped lazy WebGL chunk and the shipped ocean chunk agree on the glue's API names", () => {
   const { createContext, runScript } = require("./runtime-test-harness.ts");
-  const read = (name) => fs.readFileSync(path.join(__dirname, name), "utf8");
+  const read = (name) => require("./built-runtime.ts").readBuilt(name);
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true });
   env.context.WebGL2RenderingContext = RecordingGL;
   for (const name of ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-ocean-fft.js"]) runScript(read(name), env.context, name);
@@ -252,7 +252,7 @@ test("the shipped lazy WebGL chunk and the shipped ocean chunk agree on the glue
 
 test("the shipped lazy chunks render a spectral ocean on WebGL2: the packed GLSL still takes the surface patch and the graph runs", () => {
   const { createContext, runScript, FakeWebGLContext } = require("./runtime-test-harness.ts");
-  const read = (name) => fs.readFileSync(path.join(__dirname, name), "utf8");
+  const read = (name) => require("./built-runtime.ts").readBuilt(name);
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
   for (const name of ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-ocean-fft.js"]) runScript(read(name), env.context, name);

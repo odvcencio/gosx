@@ -29,17 +29,20 @@ type LockOutput struct {
 	GzipSize   int64  `json:"gzipSize"`
 	BrotliSize int64  `json:"brotliSize"`
 	// BuildOnly marks an output that the bundler compiles into the runtime
-	// cache but does not write to client/js. SHA256 and Size describe the
+	// cache and never writes to client/js. SHA256 and Size describe the
 	// compiled bytes. The wire sizes stay 0: no sidecar is committed, and
 	// compressor output varies by CPU, so a size would make --check flaky.
+	// Tests that need wire sizes compress the built output.
 	BuildOnly bool `json:"buildOnly,omitempty"`
 }
 
 func bundleLock(dir string) ([]byte, error) {
-	return bundleLockWith(dir, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
+	return bundleLockWith(dir, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1", nil)
 }
 
-func bundleLockWith(dir, minifier string, debugSourcemaps bool) ([]byte, error) {
+// bundleLockWith renders the lock. compiled holds bundles already built in
+// this run; a bundle missing from it is built here.
+func bundleLockWith(dir, minifier string, debugSourcemaps bool, compiled map[string]builtBundle) ([]byte, error) {
 	lock := BundleLock{Version: 1}
 	addBuilt := func(name string, data []byte) {
 		sum := sha256.Sum256(data)
@@ -81,26 +84,16 @@ func bundleLockWith(dir, minifier string, debugSourcemaps bool) ([]byte, error) 
 		return nil, err
 	}
 	for _, entry := range outputs {
-		if entry.buildOnly {
-			built, err := buildBundle(dir, entry, minifier, debugSourcemaps)
-			if err != nil {
+		built, ok := compiled[entry.name]
+		if !ok {
+			var err error
+			if built, err = buildBundle(dir, entry, minifier, debugSourcemaps); err != nil {
 				return nil, err
 			}
-			addBuilt(entry.name, []byte(built.code))
-			if built.m != "" {
-				addBuilt(entry.name+".map", []byte(built.m))
-			}
-			continue
 		}
-		if err := add(entry.name, true); err != nil {
-			return nil, err
-		}
-		if _, err := os.Stat(filepath.Join(dir, entry.name+".map")); err == nil {
-			if err := add(entry.name+".map", false); err != nil {
-				return nil, err
-			}
-		} else if !os.IsNotExist(err) {
-			return nil, err
+		addBuilt(entry.name, []byte(built.code))
+		if built.m != "" {
+			addBuilt(entry.name+".map", []byte(built.m))
 		}
 	}
 	for _, entry := range inlineAssets {
@@ -119,11 +112,11 @@ func bundleLockWith(dir, minifier string, debugSourcemaps bool) ([]byte, error) 
 }
 
 func updateBundleLock(dir string, check bool) error {
-	return updateBundleLockWith(dir, check, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
+	return updateBundleLockWith(dir, check, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1", nil)
 }
 
-func updateBundleLockWith(dir string, check bool, minifier string, debugSourcemaps bool) error {
-	want, err := bundleLockWith(dir, minifier, debugSourcemaps)
+func updateBundleLockWith(dir string, check bool, minifier string, debugSourcemaps bool, compiled map[string]builtBundle) error {
+	want, err := bundleLockWith(dir, minifier, debugSourcemaps, compiled)
 	if err != nil {
 		return err
 	}

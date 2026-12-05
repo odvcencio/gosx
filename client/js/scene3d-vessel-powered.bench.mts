@@ -44,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { builtFile, readBuilt } from "./built-runtime.ts";
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -84,7 +85,7 @@ async function loadEnvironment() {
   const run = source => new Function(...GLOBAL_NAMES, source)(...GLOBAL_NAMES.map(key => key === 'globalThis' ? c : (c[key] !== undefined ? c[key] : globalThis[key])));
   run(H.bootstrapSource);
   await H.flushAsyncWork();
-  run(read('client/js/bootstrap-feature-scene3d-animation.js'));
+  run(readBuilt('bootstrap-feature-scene3d-animation.js'));
   await H.flushAsyncWork();
   const window = c.window || c;
   // The vessel modules are plain JavaScript; run them from source, as the Node tests do.

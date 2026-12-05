@@ -351,8 +351,8 @@ jobs:
         run: make test-cli CLI_SHARD=2
 
   # go-runtime-without-bundles: proves the tests that read runtime output use
-  # built output. `make test-without-bundles` copies the tree, deletes the
-  # committed bundles, and runs the runtime-reading packages. Whole cmd/gosx
+  # built output. `make test-without-bundles` copies the tree, fails if any
+  # bundle is present, and runs the runtime-reading packages. Whole cmd/gosx
   # runs in it, so it needs TinyGo and Node like the CLI shards.
   go-runtime-without-bundles:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
@@ -457,7 +457,8 @@ jobs:
 
   # js-tests-b: the Node suite's `other` group (`make test-js-node
   # NODE_TEST_GROUP=other`, excluding runtime-NN and scene3d-* suites). Groups are fixed by file
-  # name, so a test's job never moves when files are added. It needs Node,
+  # name, so a test's job never moves when files are added. It needs Go (the
+  # tests read the built runtime, which no longer sits in the tree), Node,
   # client/runtime's npm dependencies (the test harness loads the pinned
   # TypeScript compiler) and the CPU rasterizer for the TAA shader regression.
   # Like js-tests it also runs on draft pull requests.
@@ -468,6 +469,12 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up Go to build the runtime under test
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -736,6 +743,12 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up Go to build the runtime under test
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Set up stable Chrome for Testing
         id: chrome

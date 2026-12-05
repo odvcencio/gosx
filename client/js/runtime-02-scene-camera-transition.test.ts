@@ -7,6 +7,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 
 const { flushAsyncWork, runScript, bootstrapFeatureScene3DCommandSource } = require("./runtime-test-harness.ts");
@@ -293,7 +294,7 @@ test("a player's arrow key takes the camera from a move in progress", async () =
 
 // A Presentation view is applied with handle.setCamera, so a view whose camera
 // carries TransitionMS eases to it when the page asks for the view.
-const experienceSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-experience.js"), "utf8");
+const experienceSource = readBuilt("bootstrap-feature-scene3d-experience.js");
 
 test("a Presentation view whose camera carries TransitionMS eases to it", async () => {
   const presentation = {
@@ -317,7 +318,7 @@ test("a Presentation view whose camera carries TransitionMS eases to it", async 
 // "gosx:scene3d:navigation" event, and the mount ends a move on that event. The
 // harness dispatches to a target's listeners in registration order and ignores
 // stopImmediatePropagation, so these tests ask for the order a browser uses.
-const zoomSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-zoom.js"), "utf8");
+const zoomSource = readBuilt("bootstrap-feature-scene3d-zoom.js");
 const TARGET = { x: 0, y: 0.2, z: 0 };
 const between = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 

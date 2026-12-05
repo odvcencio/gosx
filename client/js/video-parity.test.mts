@@ -4,11 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { readBuilt } from "./built-runtime.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function loadBench() {
-  const src = fs.readFileSync(path.join(__dirname, "bootstrap-feature-video.js"), "utf8");
+  const src = readBuilt("bootstrap-feature-video.js");
   const listeners = [];
   const document = {
     readyState: "loading",

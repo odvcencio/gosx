@@ -4,8 +4,9 @@ const assert = require("node:assert/strict");
 const { FakeElement, createContext, installManualRAF, runScript, flushAsyncWork,
   bootstrapSource } = require("./runtime-test-harness.ts");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
-const walkSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-walk.js"), "utf8");
+const walkSource = readBuilt("bootstrap-feature-scene3d-walk.js");
 const camera = { x: 0, y: 4, z: 0, rotationX: 0.2, rotationY: 0, rotationZ: 0.1, fov: 67, near: 0.1, far: 100 };
 function ground(heights, cols = 2, rows = 2, sizeX = 1, sizeZ = 1) {
   const minHeight = Math.min(...heights), maxHeight = Math.max(...heights), bytes = Buffer.alloc(heights.length * 2);

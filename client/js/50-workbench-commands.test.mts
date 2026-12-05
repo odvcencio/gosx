@@ -4,10 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { readBuilt } from "./built-runtime.ts";
 const require = createRequire(import.meta.url);
 const { bootstrapRuntimeSource, createContext, runScript, flushAsyncWork, FakeElement } = require("./runtime-test-harness.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
-const workbenchSource = fs.readFileSync(path.join(here, "bootstrap-feature-workbench.js"), "utf8");
+const workbenchSource = readBuilt("bootstrap-feature-workbench.js");
 export const WORKBENCH_URL = "/hashed/bootstrap-feature-workbench.abcd1234.js";
 export { FakeElement, flushAsyncWork };
 

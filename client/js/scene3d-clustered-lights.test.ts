@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
@@ -9,7 +10,7 @@ const { makeFakeGPUDevice } = require("./runtime-test-harness.ts");
 
 const context = { window: {}, performance, GPUShaderStage: { COMPUTE: 4 },
   GPUBufferUsage: { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, COPY_SRC: 4 } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-clustered-lights.js"), "utf8"), context);
+vm.runInNewContext(readBuilt("bootstrap-feature-scene3d-clustered-lights.js"), context);
 const gridAPI = context.window.__gosx_scene3d_clustered_lights_api;
 const create = () => gridAPI.create(16);
 const stride = 28;

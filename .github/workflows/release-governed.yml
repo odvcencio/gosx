@@ -435,9 +435,13 @@ jobs:
           runtime_dir="${RUNNER_TEMP}/gosx-browser-runtime"
           mkdir -p runtime-release-artifacts
           (cd source && go run ./cmd/gosx build-runtime "${runtime_dir}")
+          # No bundle is committed: compile them for the archive.
+          js_dir="${RUNNER_TEMP}/gosx-browser-js"
+          (cd source && GOWORK=off go run -tags 'grammar_subset grammar_subset_typescript' ./cmd/buildbootstrap --emit "${js_dir}")
           python3 scripts/package-browser-runtime.py pack \
             --source source \
             --wasm-dir "${runtime_dir}" \
+            --js-dir "${js_dir}" \
             --tag "${RELEASE_TAG}" \
             --commit "${{ needs.prepare.outputs.commit }}" \
             --output "runtime-release-artifacts/gosx-browser-runtime-${RELEASE_TAG}.tar.gz"

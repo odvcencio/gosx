@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
@@ -18,7 +19,7 @@ test("SMAA passes compile on WebGPU and WebGL2 and change only edge pixels", {
   skip: !process.env.GOSX_POST_PIXEL_CHROME,
   timeout: 120000,
 }, async () => {
-  const chunk = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-smaa.js"), "utf8");
+  const chunk = readBuilt("bootstrap-feature-scene3d-smaa.js");
   const server = http.createServer((_, res) => res.end("<!doctype html><title>smaa pixels</title>"));
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-smaa-pixels-"));
   let chrome, socket;

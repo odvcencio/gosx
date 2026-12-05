@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import { readBuilt } from "./built-runtime.ts";
 const require = createRequire(import.meta.url);
 const requireRuntime = createRequire(new URL("../runtime/package.json", import.meta.url));
 const ts = requireRuntime("typescript");
@@ -177,7 +178,7 @@ function parallelRendererHarness(extension = true, compiled = false) {
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   for (const name of ["scene3d", "scene3d-compute", "scene3d-webgl"]) {
     const source = compiled
-      ? fs.readFileSync(new URL(`./bootstrap-feature-${name}.js`, import.meta.url), "utf8")
+      ? readBuilt(`bootstrap-feature-${name}.js`)
       : freshFeatureBundleSource(name);
     runScript(source, env.context, name + ".js");
   }

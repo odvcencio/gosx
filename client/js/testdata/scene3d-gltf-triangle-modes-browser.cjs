@@ -12,6 +12,7 @@ const http = require('http');
 const { spawn } = require('child_process');
 
 const REPO = process.argv[2];
+const { readBuilt } = require(require('node:path').join(REPO, 'client', 'js', 'built-runtime.ts'));
 if (!REPO) {
   console.error('usage: node scene3d-gltf-triangle-modes-browser.cjs <repoRoot>');
   process.exit(2);
@@ -128,7 +129,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
     res.end(js);
   } else if (req.url === '/bootstrap.js' || req.url === '/client/js/bootstrap.js') {
-    const js = fs.readFileSync(path.join(REPO, 'client', 'js', 'bootstrap.js'));
+    const js = readBuilt('bootstrap.js', null);
     res.writeHead(200, { 'content-type': 'text/javascript', 'content-length': js.length });
     res.end(js);
   } else if (req.url === '/') {

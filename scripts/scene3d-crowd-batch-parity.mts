@@ -37,6 +37,7 @@
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { builtFile } from "../client/js/built-runtime.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'js');
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
@@ -58,8 +59,8 @@ const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
 page.on('pageerror', error => console.error('[pageerror]', error.message));
 await page.setContent('<!doctype html><html><body style="margin:0"><canvas id="legacy" width="320" height="180"></canvas><canvas id="batch" width="320" height="180"></canvas></body></html>');
 await page.addScriptTag({ path: path.join(root, '../runtime/host/host-compat.js') });
-await page.addScriptTag({ path: path.join(root, 'bootstrap.js') });
-await page.addScriptTag({ path: path.join(root, 'bootstrap-feature-scene3d-animation.js') });
+await page.addScriptTag({ path: builtFile('bootstrap.js') });
+await page.addScriptTag({ path: builtFile('bootstrap-feature-scene3d-animation.js') });
 await page.waitForFunction(() => window.__gosx_scene3d_api && window.__gosx_scene3d_animation_api, null, { timeout: 10000 });
 
 const results = await page.evaluate(async ([mode, uniform, shadows, parentMode]) => {

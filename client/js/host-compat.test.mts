@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { readBuilt } from "./built-runtime.ts";
 import {
   bootstrapFeatureEnginesSource, bootstrapRuntimeSource, bootstrapSource, buildNavigatedDocument,
   createContext, flushAsyncWork, hostCompatibilityBundle, navigationRuntimeMinifiedSource, runScript,
 } from "./runtime-test-harness.ts";
 
 const emitted = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
-const patch = emitted("./patch.js");
-const relay = emitted("./relay.js");
+const patch = readBuilt("patch.js");
+const relay = readBuilt("relay.js");
 
 test("standalone navigation, patch and relay each boot in a fresh realm", () => {
   for (const [source, role, alias, method] of [

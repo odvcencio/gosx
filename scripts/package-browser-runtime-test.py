@@ -44,9 +44,13 @@ class BundleTests(unittest.TestCase):
         }))
         for suffix in ("", ".br", ".gz"):
             (host / ("host-compat.js" + suffix)).write_text("// compatibility\n")
+        # No bundle is committed: the packager reads them from a separate
+        # directory that `buildbootstrap --emit` fills.
+        self.js_dir = self.root / "emitted"
+        self.js_dir.mkdir()
         for name in ("bootstrap-runtime.js", "bootstrap-feature-scene3d.js"):
             for suffix in ("", ".br", ".gz", ".map"):
-                (js / (name + suffix)).write_text(f"// {name}{suffix}\n")
+                (self.js_dir / (name + suffix)).write_text(f"// {name}{suffix}\n")
         (js / "vendor/hls.min.js").write_text("// vendor\n")
         for name in package.WASM_FILES:
             (self.wasm / name).write_bytes(name.encode())
@@ -59,7 +63,7 @@ class BundleTests(unittest.TestCase):
         self.archive = self.root / "bundle.tar.gz"
 
     def pack(self):
-        package.pack(type("Args", (), {"source": str(self.source), "wasm_dir": str(self.wasm), "tag": "v1.2.3", "commit": self.commit, "output": str(self.archive)})())
+        package.pack(type("Args", (), {"source": str(self.source), "wasm_dir": str(self.wasm), "js_dir": str(self.js_dir), "tag": "v1.2.3", "commit": self.commit, "output": str(self.archive)})())
 
     def verify(self, archive):
         package.verify(type("Args", (), {"source": self.source, "archive": archive, "tag": "v1.2.3", "commit": self.commit})())
@@ -113,7 +117,7 @@ class BundleTests(unittest.TestCase):
 
     def test_debug_only_map_excluded_whether_present_or_absent(self):
         self.set_scene3d_map_policy("debug-only")
-        source_map = self.source / "client/js/bootstrap-feature-scene3d.js.map"
+        source_map = self.js_dir / "bootstrap-feature-scene3d.js.map"
         for present in (True, False):
             with self.subTest(present=present):
                 if not present:
@@ -126,14 +130,14 @@ class BundleTests(unittest.TestCase):
                 self.archive.unlink()
 
     def test_reject_missing_required_map(self):
-        (self.source / "client/js/bootstrap-runtime.js.map").unlink()
+        (self.js_dir / "bootstrap-runtime.js.map").unlink()
         with self.assertRaisesRegex(ValueError, "missing or nonregular runtime asset"):
             self.pack()
         self.assertFalse(self.archive.exists())
 
     def test_debug_only_policy_keeps_sidecars_required(self):
         self.set_scene3d_map_policy("debug-only")
-        (self.source / "client/js/bootstrap-feature-scene3d.js.br").unlink()
+        (self.js_dir / "bootstrap-feature-scene3d.js.br").unlink()
         with self.assertRaisesRegex(ValueError, "missing or nonregular runtime asset"):
             self.pack()
         self.assertFalse(self.archive.exists())
@@ -147,13 +151,17 @@ class BundleTests(unittest.TestCase):
     def test_committed_chunk_manifest_matches_release_assets(self):
         source = MODULE_PATH.parent.parent
         chunks = json.loads((source / "client/js/bootstrap-src/chunks.json").read_text())
-        files = package.browser_files(source, self.wasm)
+        # No bundle is committed, so stand in for `buildbootstrap --emit` with
+        # one file per name, suffix and chunk that the real manifest lists.
+        emitted = self.root / "manifest-emitted"
+        emitted.mkdir()
+        for entry in chunks["chunks"]:
+            for suffix in ("", ".br", ".gz", ".map"):
+                (emitted / (entry["name"] + suffix)).write_text("// emitted\n")
+        files = package.browser_files(source, self.wasm, emitted)
         self.assertEqual(files["THIRD_PARTY_NOTICES.md"], (source / "THIRD_PARTY_NOTICES.md").read_bytes())
         for entry in chunks["chunks"]:
             name = entry["name"]
-            if entry.get("buildOnly"):
-                self.assertNotIn(f"client/js/{name}", files)
-                continue
             for suffix in ("", ".br", ".gz"):
                 self.assertIn(f"client/js/{name}{suffix}", files)
             self.assertEqual(f"client/js/{name}.map" in files, entry.get("sourceMap", "") != "debug-only")
@@ -164,7 +172,7 @@ class BundleTests(unittest.TestCase):
 
     def test_reject_wrong_commit(self):
         with self.assertRaisesRegex(ValueError, "does not match release commit"):
-            package.pack(type("Args", (), {"source": str(self.source), "wasm_dir": str(self.wasm), "tag": "v1.2.3", "commit": "0" * 40, "output": str(self.archive)})())
+            package.pack(type("Args", (), {"source": str(self.source), "wasm_dir": str(self.wasm), "js_dir": str(self.js_dir), "tag": "v1.2.3", "commit": "0" * 40, "output": str(self.archive)})())
 
     def test_reject_modified_content(self):
         self.pack()
@@ -191,10 +199,10 @@ class NoticeTests(unittest.TestCase):
             notice = source / "THIRD_PARTY_NOTICES.md"
             notice.write_bytes(b"MIT License\nCopyright (c) 2026 Shikhar\n")
             with mock.patch.object(package, "browser_js_paths", return_value=[]):
-                self.assertEqual(package.browser_files(source, wasm)[notice.name], notice.read_bytes())
+                self.assertEqual(package.browser_files(source, wasm, source)[notice.name], notice.read_bytes())
                 notice.unlink()
                 with self.assertRaisesRegex(ValueError, "missing or nonregular runtime asset"):
-                    package.browser_files(source, wasm)
+                    package.browser_files(source, wasm, source)
 
 
 if __name__ == "__main__":

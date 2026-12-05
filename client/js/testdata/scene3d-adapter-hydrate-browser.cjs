@@ -31,6 +31,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync, execFileSync } = require('child_process');
 
 const REPO = path.resolve(process.argv[2] || '');
+const { builtFile } = require(path.join(REPO, 'client', 'js', 'built-runtime.ts'));
 const ART = path.resolve(process.argv[3] || '');
 if (!process.argv[2] || !process.argv[3]) {
   console.error('usage: node scene3d-adapter-hydrate-browser.cjs <repoRoot> <artifactDir>');
@@ -205,11 +206,11 @@ const PROGRAM_B = program('AdapterWinnerB', [
 
 const ASSETS = new Map([
   ['/host-compat.js', path.join(REPO, 'client', 'runtime', 'host', 'host-compat.js')],
-  ['/bootstrap.js', path.join(REPO, 'client', 'js', 'bootstrap.js')],
-  ['/gosx/bootstrap-feature-scene3d-webgl.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgl.js')],
-  ['/gosx/bootstrap-feature-scene3d-webgpu.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgpu.js')],
-  ['/gosx/bootstrap-feature-scene3d-command.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-command.js')],
-  ['/gosx/bootstrap-feature-scene3d-hydrate.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-hydrate.js')],
+  ['/bootstrap.js', builtFile('bootstrap.js')],
+  ['/gosx/bootstrap-feature-scene3d-webgl.js', builtFile('bootstrap-feature-scene3d-webgl.js')],
+  ['/gosx/bootstrap-feature-scene3d-webgpu.js', builtFile('bootstrap-feature-scene3d-webgpu.js')],
+  ['/gosx/bootstrap-feature-scene3d-command.js', builtFile('bootstrap-feature-scene3d-command.js')],
+  ['/gosx/bootstrap-feature-scene3d-hydrate.js', builtFile('bootstrap-feature-scene3d-hydrate.js')],
 ]);
 for (const asset of ASSETS.values()) {
   if (!fs.existsSync(asset)) {

@@ -45,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { builtFile, readBuilt } from "./built-runtime.ts";
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -85,7 +86,7 @@ async function loadEnvironment() {
   const run = source => new Function(...GLOBAL_NAMES, source)(...GLOBAL_NAMES.map(key => key === 'globalThis' ? c : (c[key] !== undefined ? c[key] : globalThis[key])));
   run(H.bootstrapSource);
   await H.flushAsyncWork();
-  run(read('client/js/bootstrap-feature-scene3d-animation.js'));
+  run(readBuilt('bootstrap-feature-scene3d-animation.js'));
   await H.flushAsyncWork();
   return { api: c.__gosx_scene3d_api, window: c.window || c, anim: (c.window || c).__gosx_scene3d_animation_api || c.__gosx_scene3d_animation_api };
 }

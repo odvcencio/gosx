@@ -85,6 +85,16 @@
 
 ### Changed
 
+- No JavaScript bundle is committed under `client/js`: the 76 bundles, their
+  source maps and their `.gz` and `.br` sidecars (300 files, 26.7 MB) are gone.
+  `gosx build` and `gosx dev` compile them into a cache, and
+  `client/runtime/bundle.lock.json` records each digest. Tests read built output
+  through `runtimetest` (Go) and `client/js/built-runtime.ts` (Node).
+  `go run ./cmd/buildbootstrap --emit DIR` writes the bundles for the release
+  archive; `scripts/package-browser-runtime.py pack` takes them with `--js-dir`.
+  `examples/game-stress` serves bundles from `-runtime DIR`, or compiles them at
+  start, and its e2e variable `GOSX_STRESS_CLIENT_ROOT` is now
+  `GOSX_STRESS_RUNTIME_DIR`.
 - The server reads navigation, host scripts, inspectors, YouTube audio and the
   audio worklet from the CLI runtime build manifest. Cached old script URLs
   receive current bytes with revalidation when their original file is gone.

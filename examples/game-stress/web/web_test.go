@@ -80,7 +80,7 @@ func TestHandlerServesTheHostCompatibilityScriptAdvertisedByThePage(t *testing.T
 	if err := os.WriteFile(wasmExec, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := Handler(Options{Root: root, WASMExec: wasmExec})
+	handler, err := Handler(Options{RuntimeDir: root, WASMExec: wasmExec})
 	if err != nil {
 		t.Fatal(err)
 	}

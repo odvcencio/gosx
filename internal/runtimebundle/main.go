@@ -17,8 +17,14 @@
 //
 // Usage:
 //
-//	go run ./cmd/buildbootstrap            # rebuild all bundles
-//	go run ./cmd/buildbootstrap --check    # exit 1 if committed bundles are stale
+//	go run ./cmd/buildbootstrap            # regenerate chunks.json and the bundle lock
+//	go run ./cmd/buildbootstrap --check    # exit 1 if either is stale, or a bundle is committed
+//	go run ./cmd/buildbootstrap --emit DIR # write every bundle, map and sidecar to DIR
+//
+// No bundle is committed. Every run compiles each bundle, so a broken source
+// fails; client/runtime/bundle.lock.json holds the digest of each compiled
+// output. The gosx CLI compiles the same bundles into its runtime cache, and
+// tests read them through runtimetest. --emit serves the release packager.
 //
 // The build also writes client/js/bootstrap-src/chunks.json, the machine-
 // readable copy of the chunk manifest below. JS tests read that file instead of
@@ -115,11 +121,6 @@ type output struct {
 	name       string // bundle file name relative to client/js
 	sources    []source
 	requires   []string // managed script dependencies, in execution order
-	// buildOnly outputs are compiled into the CLI's runtime cache and the
-	// bundle lock, but never written to client/js: nothing JavaScript is
-	// committed for them. buildbootstrap still compiles them on every run, so a
-	// broken source fails --check.
-	buildOnly bool
 }
 
 const hostCompatOutput = "../runtime/host/host-compat.js"
@@ -394,9 +395,8 @@ var outputs = append([]output{
 		},
 	},
 	{
-		name:      "bootstrap-feature-lit2d.js",
-		requires:  []string{hostCompatOutput},
-		buildOnly: true,
+		name:     "bootstrap-feature-lit2d.js",
+		requires: []string{hostCompatOutput},
 		sources: []source{
 			sourceFile("bootstrap-src/feature-registration-prefix.ts"),
 			sourceFile("../runtime/lit2d/types.ts"),
@@ -1443,7 +1443,37 @@ func findClientJS(explicit string) (string, error) {
 	}
 }
 
-// checkedInFiles lists the files a build would have written for a bundle path.
+// emitBundles compiles every bundle and writes it, its source map and its
+// compressed sidecars to out. Nothing is written to client/js. The release
+// packager reads this directory, because the archive carries the bundles that
+// the repository does not.
+func emitBundles(dir, out, minifier string, debugSourcemaps bool) error {
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	for _, entry := range outputs {
+		built, err := buildBundle(dir, entry, minifier, debugSourcemaps)
+		if err != nil {
+			return err
+		}
+		bundlePath := filepath.Join(out, entry.name)
+		if err := os.WriteFile(bundlePath, []byte(built.code), 0o644); err != nil {
+			return err
+		}
+		if err := writeBundleMap(bundlePath+".map", built.m); err != nil {
+			return err
+		}
+		if err := writeCompressedSidecars(bundlePath, built.code); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkedInFiles lists the files of a bundle path that someone committed or
+// left behind. No bundle, source map or compressed sidecar belongs in
+// client/js: the CLI compiles them into its runtime cache, and the bundle lock
+// records each digest.
 func checkedInFiles(bundlePath string) []string {
 	var present []string
 	for _, suffix := range []string{"", ".map", ".gz", ".br"} {
@@ -1470,9 +1500,6 @@ func chunksManifestJSON() string {
 		b.WriteString("    {\n      \"name\": ")
 		b.WriteString(jsQuote(entry.name))
 		writeOutputDependencies(&b, entry)
-		if entry.buildOnly {
-			b.WriteString(",\n      \"buildOnly\": true")
-		}
 		if compactSceneRelease(entry.name) {
 			b.WriteString(",\n      \"sourceMap\": \"debug-only\"")
 		}
@@ -1541,6 +1568,7 @@ func Run(args []string) error {
 	dirFlag := flags.String("dir", "", "path to client/js (default: auto-detect from working directory)")
 	check := flags.Bool("check", false, "verify committed bundles are up to date; exit 1 when stale")
 	closureOnly := flags.Bool("closure", false, "run only the chunk closure check and exit")
+	emit := flags.String("emit", "", "write every compiled bundle, source map and compressed sidecar to this directory, for release packaging, and exit")
 	perfGraphOut := flags.String("perf-graph", "", "write a private whole-asset performance graph")
 	minifier := flags.String("minifier", "esbuild", "JS minifier backend: esbuild (default, byte-stable) or tdewolff (A/B comparison)")
 	if err := flags.Parse(args); err != nil {
@@ -1587,10 +1615,14 @@ func Run(args []string) error {
 		return nil
 	}
 	debugSourcemaps := os.Getenv("GOSX_BUNDLE_DEBUG") == "1"
+	if *emit != "" {
+		return emitBundles(dir, *emit, *minifier, debugSourcemaps)
+	}
 
 	manifestPath := filepath.Join(dir, filepath.FromSlash(chunksManifestRel))
 	manifest := chunksManifestJSON()
 
+	compiled := map[string]builtBundle{}
 	if *check {
 		var stale []string
 		recordStale := func(name string) {
@@ -1600,27 +1632,15 @@ func Run(args []string) error {
 			recordStale(chunksManifestRel)
 		}
 		for _, entry := range outputs {
+			// Compile every bundle so a broken source fails --check, and
+			// remember it for the bundle lock.
 			next, err := buildBundle(dir, entry, *minifier, debugSourcemaps)
 			if err != nil {
 				return err
 			}
-			bundlePath := filepath.Join(dir, entry.name)
-			if entry.buildOnly {
-				// Compiled above to prove it builds. It must not be checked in.
-				if present := checkedInFiles(bundlePath); len(present) > 0 {
-					recordStale(entry.name + " (build-only: remove " + strings.Join(present, ", ") + ")")
-				}
-				continue
-			}
-			currentCode, _ := os.ReadFile(bundlePath)
-			currentMap, mapErr := os.ReadFile(bundlePath + ".map")
-			mapMatches := string(currentMap) == next.m && (next.m != "" || errors.Is(mapErr, os.ErrNotExist))
-			match, err := sidecarsMatch(bundlePath, next.code)
-			if err != nil {
-				return err
-			}
-			if string(currentCode) != next.code || !mapMatches || !match {
-				recordStale(entry.name)
+			compiled[entry.name] = next
+			if present := checkedInFiles(filepath.Join(dir, entry.name)); len(present) > 0 {
+				recordStale(entry.name + " (not committed: remove " + strings.Join(present, ", ") + ")")
 			}
 		}
 		for _, entry := range inlineAssets {
@@ -1644,7 +1664,7 @@ func Run(args []string) error {
 		if err := generateEmbeddedScripts(dir, *check); err != nil {
 			return err
 		}
-		if err := updateBundleLockWith(dir, true, *minifier, debugSourcemaps); err != nil {
+		if err := updateBundleLockWith(dir, true, *minifier, debugSourcemaps, compiled); err != nil {
 			return err
 		}
 		return writePerfGraph(dir, *perfGraphOut)
@@ -1658,24 +1678,12 @@ func Run(args []string) error {
 		if err != nil {
 			return err
 		}
-		bundlePath := filepath.Join(dir, entry.name)
-		if entry.buildOnly {
-			// Remove files an older build checked in.
-			for _, stale := range checkedInFiles(bundlePath) {
-				if err := os.Remove(stale); err != nil {
-					return err
-				}
+		compiled[entry.name] = built
+		// Remove files an older build wrote. Bundles are compiled, not committed.
+		for _, stale := range checkedInFiles(filepath.Join(dir, entry.name)) {
+			if err := os.Remove(stale); err != nil {
+				return err
 			}
-			continue
-		}
-		if err := os.WriteFile(bundlePath, []byte(built.code), 0o644); err != nil {
-			return err
-		}
-		if err := writeBundleMap(bundlePath+".map", built.m); err != nil {
-			return err
-		}
-		if err := writeCompressedSidecars(bundlePath, built.code); err != nil {
-			return err
 		}
 	}
 	for _, entry := range inlineAssets {
@@ -1694,7 +1702,7 @@ func Run(args []string) error {
 	if err := generateEmbeddedScripts(dir, *check); err != nil {
 		return err
 	}
-	if err := updateBundleLockWith(dir, false, *minifier, debugSourcemaps); err != nil {
+	if err := updateBundleLockWith(dir, false, *minifier, debugSourcemaps, compiled); err != nil {
 		return err
 	}
 	return writePerfGraph(dir, *perfGraphOut)
