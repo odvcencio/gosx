@@ -138,6 +138,22 @@
 
 ### Fixed
 
+- Scene3D model hydration no longer restages characters a command did not change.
+  A command that rebuilds the hydration set (a new crowd batch, a replaced model
+  list, a move of one model) restaged every skinned or animated model, so the
+  renderers copied and uploaded every character's streams again and restarted
+  every clip. On the same scene (45 skinned characters, 2,000 crowd instances), a
+  crowd command's frame after commit fell from 55 to 6 ms on WebGPU and from 21 to
+  5 ms on WebGL2, and the upload from 41.7 MB to 0.25 MB. An animated model whose
+  declaration is unchanged keeps its staged objects and its playback record; the
+  model a command changed is staged alone. Skinned models of one asset also share
+  one bind-pose vertices object, so the GPU keeps one packed copy for all of them.
+  Models with morph targets or attachments keep their own streams. A model that
+  reached a pose through a clip, pose or computed-pose frame now keeps that pose
+  through an unrelated rehydration instead of returning to its declared one.
+  `scripts/scene3d-environment-swap-bench.mts` measures the frame that applies a
+  batch of lighting, environment, venue and model commands, with device calls.
+
 - `engine.WindowToPixel` in stretch mode now maps Y with the vertical scale
   (it used the horizontal one), and points left of or above the surface now
   floor to negative pixels instead of truncating to 0.

@@ -21,6 +21,12 @@ function createSceneModelHydration(host: any) {
     sceneRigidMembershipDescriptor, sceneRigidPrimitiveGeometry, sceneRotatePoint,
     sceneStaticModelHydrationKey, sceneTypedFloatArray,
   } = host;
+  // The bind-pose streams of a skinned primitive, shared by every instance of its asset. A skinned
+  // object's pose lives in its own joint matrices, so its vertices are identical across instances. One
+  // vertices object lets the renderers keep one copy of the packed skin input and the UV stream for
+  // all of them, and saves each hydration the copy of every stream per model. Keyed by the asset's
+  // own primitive vertices, like sceneRigidPrimitiveGeometry.
+  const sceneSkinnedPrimitiveGeometry = new WeakMap();
   function resolveSceneModelAssetURL(baseSrc: any, value: any) {
     const raw = typeof value === "string" ? value.trim() : "";
     if (!raw) {
@@ -325,7 +331,12 @@ function createSceneModelHydration(host: any) {
     }
     const canShare = model && model._shareRigidGeometry && !morphSource && !nodeAnimSource &&
       !(source && source.skin) && rawObject && rawObject.vertices;
-    const sharedGeometry = canShare ? sceneRigidPrimitiveGeometry.get(rawObject.vertices) : null;
+    // Plain skinned meshes share their bind-pose streams too. Morph targets and node animation write
+    // their own streams, and a morph host takes merged gear, so those keep a copy per instance.
+    const skinShare = !canShare && !morphSource && !nodeAnimSource && Boolean(source && source.skin) &&
+      Boolean(rawObject && rawObject.vertices) && !(model && Array.isArray(model.attachments) && model.attachments.length);
+    const sharedGeometry = canShare ? sceneRigidPrimitiveGeometry.get(rawObject.vertices)
+      : (skinShare ? sceneSkinnedPrimitiveGeometry.get(rawObject.vertices) : null);
     // The shared primitive was already normalized and validated on first
     // hydration. Normalize only instance metadata; cloning its normal/UV/
     // tangent arrays again is proportional to the whole incoming swarm.
@@ -341,6 +352,8 @@ function createSceneModelHydration(host: any) {
       if (canShare && !sharedGeometry) {
         object.vertices._rigidPool = true;
         sceneRigidPrimitiveGeometry.set(rawObject.vertices, object.vertices);
+      } else if (skinShare && !sharedGeometry && object.vertices && object.vertices.immutable === true) {
+        sceneSkinnedPrimitiveGeometry.set(rawObject.vertices, object.vertices);
       }
       return object;
     }
@@ -453,7 +466,7 @@ function createSceneModelHydration(host: any) {
       normalized.vertices.immutable = true;
       normalized.vertices.revision = 0;
     }
-    if (sharedGeometry && normalized) {
+    if (sharedGeometry && normalized && !hasSkin) {
       normalized._modelLocalVertices = sharedGeometry;
     } else if (!hasSkin && normalized && normalized.vertices) {
       normalized._modelLocalVertices = {
@@ -1046,14 +1059,38 @@ function createSceneModelHydration(host: any) {
     }
   }
 
+  // A skinned or animated model whose declaration did not change keeps its staged objects and playback
+  // record through the next generation. Restaging it copies its streams again, makes new objects the
+  // renderers upload again, and restarts its clip, all for a model nothing touched: a venue or crowd
+  // change would pay for every character in the scene. The key is the whole declaration, its place
+  // included, so a model that moved or changed in any way takes the full path alone.
+  function sceneAnimatedModelHydrationKey(state: any, model: any, modelIndex: number) {
+    if (!model || model._instancedGLB === true || model.static === true) return "";
+    const scope = state && state._modelTextureVariantScope;
+    return JSON.stringify([model.id ? "" : modelIndex, model, scope && scope.key || ""]);
+  }
+
+  function sceneReusableAnimatedModelHydration(staged: any, state: any) {
+    if (!staged || !staged.model || staged.rigidInstanceModel || !staged.objects.length || !staged.modelSkins.length ||
+        staged.points.length || staged.labels.length || staged.sprites.length || staged.html.length || staged.lights.length) return false;
+    if (state) for (const object of staged.objects) if (state.objects.get(object.id) !== object) return false;
+    return true;
+  }
+
   async function hydrateGeneration(state: any, generation: number, models: any[], counts: any) {
     const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
     const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
+    const previousAnimated = state._hydratedModelRecords && state._hydratedModelRecords.animatedModels;
     const rigidKeys = models.map(function(model: any) { return sceneRigidInstanceHydrationKey(state, model); });
     const staticKeys = models.map(function(model: any, modelIndex: any) {
       return sceneStaticModelHydrationKey(state, model, modelIndex);
     });
+    const animatedKeys = models.map(function(model: any, modelIndex: any) {
+      return rigidKeys[modelIndex] || staticKeys[modelIndex] ? "" : sceneAnimatedModelHydrationKey(state, model, modelIndex);
+    });
     const results = await Promise.all(models.map(function(model: any, modelIndex: any) {
+      const animated = animatedKeys[modelIndex] && previousAnimated && previousAnimated.get(animatedKeys[modelIndex]);
+      if (animated && sceneReusableAnimatedModelHydration(animated, state)) return { ok: true, staged: animated, reused: true };
       const key = staticKeys[modelIndex];
       const cached = key && previousStaticModels && previousStaticModels.get(key);
       if (cached && sceneReusableStaticModelHydration(cached, state)) {
@@ -1076,7 +1113,7 @@ function createSceneModelHydration(host: any) {
     }));
 
     if (!sceneModelHydrationIsCurrent({ state, generation })) {
-      sceneDestroyStagedModelHydrations(results);
+      sceneDestroyStagedModelHydrations(results.filter(function(result: any) { return !result.reused; }));
       gosxSceneEmit("info", "model-hydration-stale", {
         generation,
         currentGeneration: state._modelHydrationGeneration,
@@ -1088,7 +1125,7 @@ function createSceneModelHydration(host: any) {
 
     const failure: any = results.find(function(result) { return !result || result.ok !== true; });
     if (failure) {
-      sceneDestroyStagedModelHydrations(results); state._modelHydrationFailed = true;
+      sceneDestroyStagedModelHydrations(results.filter(function(result: any) { return !result || !result.reused; })); state._modelHydrationFailed = true;
       const failedStage = failure && failure.stage ? failure.stage : "unknown";
       const failedError = failure && failure.error;
       const failedStaged = failure && failure.staged;
@@ -1136,13 +1173,16 @@ function createSceneModelHydration(host: any) {
     // The entire generation is ready and still current. Replace the previous
     // model-derived records in one synchronous turn, preserving declaration
     // order regardless of network completion order.
-    sceneDestroyModelWasmMixers(state._modelSkins);
+    // A kept model keeps its playback record, with its mixer.
+    const keptRecords = new Set();
+    for (const result of results as any[]) if (result.reused) for (const record of result.staged.modelSkins) keptRecords.add(record);
+    sceneDestroyModelWasmMixers(Array.isArray(state._modelSkins) ? state._modelSkins.filter(function(record: any) { return !keptRecords.has(record); }) : state._modelSkins);
     sceneClearHydratedModelRecords(state);
     state._modelAnimations = [];
     state._modelSkins = [];
     // Keep only this committed generation. Moving transforms and removed
     // models cannot accumulate a history of cached geometry.
-    const hydrated = { modelCount: results.length, objects: [] as any[], points: [] as any[], labels: [] as any[], sprites: [] as any[], html: [] as any[], lights: [] as any[], staticModels: new Map(), rigidInstances: new Map(), rigidInstancesByID: new Map() };
+    const hydrated = { modelCount: results.length, objects: [] as any[], points: [] as any[], labels: [] as any[], sprites: [] as any[], html: [] as any[], lights: [] as any[], staticModels: new Map(), rigidInstances: new Map(), rigidInstancesByID: new Map(), animatedModels: new Map() };
     for (let modelIndex = 0; modelIndex < results.length; modelIndex += 1) {
       const staged = results[modelIndex].staged;
       if (staged._pendingRigidMatrix) {
@@ -1160,6 +1200,9 @@ function createSceneModelHydration(host: any) {
       }
       if (staticKeys[modelIndex] && sceneReusableStaticModelHydration(staged, null)) {
         hydrated.staticModels.set(staticKeys[modelIndex], staged);
+      }
+      if (animatedKeys[modelIndex] && sceneReusableAnimatedModelHydration(staged, null)) {
+        hydrated.animatedModels.set(animatedKeys[modelIndex], staged);
       }
       if (rigidKeys[modelIndex] && sceneReusableRigidInstance(staged, null)) {
         for (const object of staged.objects) {
