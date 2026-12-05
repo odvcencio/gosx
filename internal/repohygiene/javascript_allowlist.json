@@ -92,7 +92,6 @@
     "client/js/testdata/scene3d-node-animation-wasm-browser.cjs",
     "client/js/testdata/textured-glb-fixture.cjs",
     "client/js/testdata/vessel-mooring.cjs",
-    "client/js/vendor/hls.min.js",
     "client/runtime/host/host-compat.js",
     "client/runtime/host/navigation-countdown.js",
     "client/runtime/host/navigation-cues.js",
@@ -118,7 +117,6 @@
     "game/boot/bootpage/watchdog.js",
     "game/kitui/events.js",
     "gameboy/assets/runtime.js",
-    "gameboy/assets/vendor/boytacean-0.13.2/boytacean.js",
     "server/devtools_inspector.js",
     "server/youtube_audio.js"
   ],

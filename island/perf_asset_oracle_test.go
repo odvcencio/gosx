@@ -369,15 +369,13 @@ func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byt
 		source := ""
 		if a.Kind == "js" && name != "wasm_exec.js" && name != "standard-go-wasm_exec.js" {
 			source = name
-			if name == "hls.min.js" {
-				source = "vendor/hls.min.js"
-			}
 			if name == "navigation.js" {
 				source = "../runtime/host/navigation-runtime.min.js"
 			}
 			var err error
 			if name == "hls.min.js" {
-				body, err = os.ReadFile(filepath.Join("..", "client", "js", source))
+				// hls.js is fetched from vendor.lock.json, not read from the module.
+				body = []byte("window.Hls=function(){};\n")
 			} else {
 				body, err = os.ReadFile(runtimetest.File(t, filepath.Base(source)))
 			}

@@ -85,6 +85,16 @@
 
 ### Changed
 
+- hls.js 1.6.15 and boytacean 0.13.2 are no longer committed. `vendor.lock.json`
+  (`internal/vendorlock`) pins each npm tarball by URL and SHA-256, and each
+  shipped file by SHA-256. `gosx build` and `gosx dev` download a tarball once
+  into the runtime cache (`<cache>/vendor/<name>-<version>/`), verify it, and
+  stage the files with their LICENSE under `dist/vendor/`. hls.js is fetched
+  unless `build.runtime.exclude` lists `video`; boytacean only when the app
+  imports `gameboy`. The staged bytes, served paths and `videoHLS` integrity are
+  unchanged. `gosx build --offline` reads the cache only and fails with the
+  missing URL on a miss. The browser-runtime release archive no longer carries
+  `client/js/vendor/hls.min.js`.
 - The server reads navigation, host scripts, inspectors, YouTube audio and the
   audio worklet from the CLI runtime build manifest. Cached old script URLs
   receive current bytes with revalidation when their original file is gone.

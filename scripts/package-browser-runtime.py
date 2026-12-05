@@ -21,7 +21,9 @@ WASM_FILES = (
     "wasm_exec.js",
     "standard-go-wasm_exec.js",
 )
-EXTRA_JS = ("vendor/hls.min.js",)
+# hls.js is pinned in internal/vendorlock/vendor.lock.json and fetched by the
+# gosx CLI into each build; the archive carries no vendored third-party file.
+EXTRA_JS = ()
 TAG_PATTERN = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 SCHEMA = "gosx.browser-runtime.v1"
