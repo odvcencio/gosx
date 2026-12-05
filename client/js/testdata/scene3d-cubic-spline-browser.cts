@@ -23,7 +23,7 @@
  *     synthesized and the mixer is never updated directly.
  *   - A public speed:0 event freezes the clock across real frames; sampled
  *     TRS/weights and emitted triangle vertices are compared against the
- *     analytic oracle in cubic-spline-fixture.cjs at the observed clock, and
+ *     analytic oracle in cubic-spline-fixture.cts at the observed clock, and
  *     the pose must be far from linear-endpoint interpolation.
  *   - Public stop with animation:'' and zero fades restores authored
  *     TRS/morph state and baseline pixels exactly on the SAME
@@ -45,7 +45,7 @@
  *
  * Any page console error or warning fails the probe. Usage:
  *
- *   node scene3d-cubic-spline-browser.cjs <repoRoot> <existingArtifactDir>
+ *   node scene3d-cubic-spline-browser.cts <repoRoot> <existingArtifactDir>
  *
  * Writes report.json and WebGL PNGs into the artifact directory. */
 
@@ -58,12 +58,12 @@ const {
   buildOwnedChromeStderrRanges,
   chromeDiagnosticFailures,
   scanOwnedChromeDiagnostics,
-} = require('./scene3d-browser-diagnostics.cjs');
+} = require('./scene3d-browser-diagnostics.cts');
 
 const REPO = process.argv[2];
 const ART = process.argv[3];
 if (!REPO || !ART) {
-  console.error('usage: node scene3d-cubic-spline-browser.cjs <repoRoot> <existingArtifactDir>');
+  console.error('usage: node scene3d-cubic-spline-browser.cts <repoRoot> <existingArtifactDir>');
   process.exit(2);
 }
 try {
@@ -73,8 +73,8 @@ try {
   process.exit(2);
 }
 
-const fixture = require(path.join(__dirname, 'cubic-spline-fixture.cjs'));
-const texturedFixture = require('./textured-glb-fixture.cjs');
+const fixture = require(path.join(__dirname, 'cubic-spline-fixture.cts'));
+const texturedFixture = require('./textured-glb-fixture.cts');
 const GLB = fixture.buildCubicSplineGLB();
 const MUTATION = String(process.env.GOSX_SCENE3D_CUBIC_MUTATION || '').trim();
 if (MUTATION && !['webgpu-no-draw', 'webgpu-no-submit', 'texture-white'].includes(MUTATION)) {
@@ -183,12 +183,12 @@ const textureBlobSessions = new Map();
 const workerBlobSessions = new Map();
 const pendingBlobRequests = [];
 
-const affinePick = require('./scene3d-affine-pick-geometry.cjs');
+const affinePick = require('./scene3d-affine-pick-geometry.cts');
 // The parent matrix, camera and canvas size come from the helper, the single
 // source for the pick derivation. The guard fails if the canvas size drifts.
 const AFFINE_PARENT = affinePick.PARENT.slice();
 if (W !== affinePick.CANVAS.width || H !== affinePick.CANVAS.height) {
-  throw new Error('canvas size ' + W + 'x' + H + ' differs from scene3d-affine-pick-geometry.cjs');
+  throw new Error('canvas size ' + W + 'x' + H + ' differs from scene3d-affine-pick-geometry.cts');
 }
 const AFFINE_LOCAL_POSITIONS = [-0.4, -0.4, 0, 0.4, -0.4, 0, 0, 0.4, 0];
 const AFFINE_MODEL_MATRIX = [
@@ -1527,7 +1527,7 @@ function affineRefsSetExpr(mount) {
 // affine-pick-scale-only-pixel
 // The pointer is off the canvas centre. The centre is the image of the local
 // origin, so a pick that ignored the parent scale would hit it too. The offset in
-// scene3d-affine-pick-geometry.cjs lands inside the scaled triangle only.
+// scene3d-affine-pick-geometry.cts lands inside the scaled triangle only.
 function affinePickExpr() {
   return '(function(){var r=window.__affineRefs;if(!r||!r.canvas)return false;' +
     'window.__affineInputEvents.length=0;var b=r.canvas.getBoundingClientRect();' +
@@ -2100,7 +2100,7 @@ async function runAffineCase(send, c, sessionId) {
       fail('[' + c.name + '] actual canvas pick missed affine child: ' + JSON.stringify(pick));
     } else {
       // The pointer pick is taken at a pixel only the scaled triangle covers.
-      // The expected point and distance come from scene3d-affine-pick-geometry.cjs,
+      // The expected point and distance come from scene3d-affine-pick-geometry.cts,
       // the same source the matrix runner checks against.
       const expectedPick = affinePick.expectedPick();
       assertClose([pick.worldX, pick.worldY, pick.worldZ], expectedPick.world,

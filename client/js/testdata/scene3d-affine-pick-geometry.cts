@@ -8,7 +8,7 @@
  * This module picks a pixel that only the scaled triangle covers, and works out
  * the world point and depth that pick must report.
  *
- * Derivation (no browser needed; `node scene3d-affine-pick-geometry.cjs` checks it):
+ * Derivation (no browser needed; `node scene3d-affine-pick-geometry.cts` checks it):
  *   camera at (0.5, 0.5, 3) looking down -Z, vertical FOV 50 degrees, canvas
  *   320 x 180 CSS pixels at device pixel ratio 1. The runtime builds the pick
  *   ray as (px / f, -py / f, -1), normalized, with f = (180 / 2) / tan(25 deg)

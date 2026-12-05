@@ -69,7 +69,7 @@ func TestOffshoreVoyagesLandWalkDiscoverAndReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("node", filepath.Join(root, "client/js/testdata/blackglass-islands.cjs"), root)
+	cmd := exec.Command("node", filepath.Join(root, "client/js/testdata/blackglass-islands.cts"), root)
 	cmd.Stdin = bytes.NewReader(data)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
