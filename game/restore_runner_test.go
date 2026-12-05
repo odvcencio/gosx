@@ -27,7 +27,7 @@ func TestRunnerRestoreKeepsFrameWhenRuntimeRefuses(t *testing.T) {
 	}
 	before := runner.Replay()
 
-	runner.Restore(42, []byte(`{"version":3,"frame":9}`))
+	runner.Restore(42, []byte(`{"version":4,"frame":9}`))
 	if runner.Frame() != 7 {
 		t.Errorf("a refused snapshot moved the runner to frame %d", runner.Frame())
 	}
@@ -50,8 +50,8 @@ func TestRunnerRestoreSnapshotReportsRefusal(t *testing.T) {
 	}
 	before, state := runner.Replay(), rt.Snapshot()
 
-	err := runner.RestoreSnapshot(42, []byte(`{"version":3,"frame":9}`))
-	if err == nil || !strings.Contains(err.Error(), "version 3 is not supported") {
+	err := runner.RestoreSnapshot(42, []byte(`{"version":4,"frame":9}`))
+	if err == nil || !strings.Contains(err.Error(), "version 4 is not supported") {
 		t.Fatalf("error %v, want the runtime's reason", err)
 	}
 	if after := runner.Replay(); runner.Frame() != 7 || after.InitialFrame != 7 || !bytes.Equal(after.Initial, before.Initial) {

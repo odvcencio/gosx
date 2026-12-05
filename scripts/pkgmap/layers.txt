@@ -10,6 +10,7 @@
 # path                         layer        tier
 .                              scene        stable
 det/...                        foundations  experimental
+rng/...                        foundations  experimental
 markup/...                     foundations  stable
 signal/...                     foundations  stable
 env/...                        foundations  stable
@@ -73,6 +74,7 @@ browser/...                    tools        internal-use
 gameboy/...                    tools        internal-use
 islandtest/...                 tools        internal-use
 browsertest/...                tools        experimental
+runtimetest/...                tools        experimental
 scripts/...                    tools        internal-use
 auth/redis                     web          stable
 

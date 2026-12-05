@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestDevtoolsInspectorWaveAFeaturesAndPerformance(t *testing.T) {
@@ -279,7 +281,7 @@ const hud = findById(docEl, "inspector-stats-hud");
 assert.ok(hud && collectText(hud).includes("Inspector Stats"), "stats HUD rendered");
 `
 
-	fullScript := "const devtoolsSource = " + quoteJSString(string(devtoolsInspectorJS)) + ";\n" + script
+	fullScript := "const devtoolsSource = " + quoteJSString(string(runtimetest.ReadFile(t, "devtools_inspector.js"))) + ";\n" + script
 	cmd := exec.Command(nodeBin, "-e", fullScript)
 	var out bytes.Buffer
 	cmd.Stdout = &out

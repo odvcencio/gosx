@@ -1,41 +1,20 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"m31labs.dev/gosx/runtimetest"
 
 	"m31labs.dev/gosx/buildmanifest"
 )
 
 func TestRuntimeFeatureChunksAreWellFormed(t *testing.T) {
-	root := filepath.Join("..", "..")
-	data, err := os.ReadFile(filepath.Join(root, "client", "js", "bootstrap-src", "chunks.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var table struct {
-		Chunks []struct {
-			Name      string `json:"name"`
-			BuildOnly bool   `json:"buildOnly"`
-		} `json:"chunks"`
-	}
-	if err := json.Unmarshal(data, &table); err != nil {
-		t.Fatal(err)
-	}
-	buildOnly := map[string]bool{}
-	for _, entry := range table.Chunks {
-		buildOnly[entry.Name] = entry.BuildOnly
-	}
 	for _, chunk := range runtimeFeatureChunks {
-		name := "bootstrap-feature-" + chunk.name + ".js"
-		path := filepath.Join(root, "client", "js", name)
-		// Build-only chunks are compiled into the runtime cache, not checked in.
-		if only, declared := buildOnly[name]; !declared {
-			t.Errorf("feature chunk %q is not in chunks.json", chunk.name)
-		} else if _, err := os.Stat(path); only == (err == nil) {
-			t.Errorf("feature chunk %q: buildOnly=%v but checked-in file state is %v", chunk.name, only, err)
+		path := runtimetest.File(t, "bootstrap-feature-"+chunk.name+".js")
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("feature chunk %q: %v", chunk.name, err)
 		}
 		if chunk.role == "" {
 			t.Errorf("feature chunk %q has no exclude role", chunk.name)

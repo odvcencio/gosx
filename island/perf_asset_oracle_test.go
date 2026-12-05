@@ -22,6 +22,7 @@ import (
 	"m31labs.dev/gosx/controller"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/hydrate"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -145,7 +146,7 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 		m.Runtime.Features = make(map[string]buildmanifest.HashedAsset)
 	}
 	const videoName = "bootstrap-feature-video.js"
-	video, err := os.ReadFile(filepath.Join("..", "client", "js", videoName))
+	video, err := os.ReadFile(runtimetest.File(t, videoName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +376,11 @@ func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byt
 				source = "../runtime/host/navigation-runtime.min.js"
 			}
 			var err error
-			body, err = os.ReadFile(filepath.Join("..", "client", "js", source))
+			if name == "hls.min.js" {
+				body, err = os.ReadFile(filepath.Join("..", "client", "js", source))
+			} else {
+				body, err = os.ReadFile(runtimetest.File(t, filepath.Base(source)))
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

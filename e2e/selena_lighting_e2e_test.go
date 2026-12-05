@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
@@ -66,7 +68,7 @@ type selenaLightingReading struct {
 func TestSelenaSceneLightingReachesShaders(t *testing.T) {
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
-	bootstrap, err := os.ReadFile(filepath.Join(root, "client/js/bootstrap.js"))
+	bootstrap, err := os.ReadFile(runtimetest.File(t, "bootstrap.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +130,7 @@ func TestSelenaSceneLightingReachesShaders(t *testing.T) {
 <script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" data-gosx-scene3d-selena-lighting-url="/gosx/bootstrap-feature-scene3d-selena-lighting.js" src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('selena-lighting-root'),emit(){},props:%s}).catch(error=>{window.mountError=String(error);});</script></body></html>`, payload))
 			}
-			server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/":
 					w.Header().Set("Content-Type", "text/html")
@@ -137,7 +139,7 @@ func TestSelenaSceneLightingReachesShaders(t *testing.T) {
 					w.Header().Set("Content-Type", "application/javascript")
 					_, _ = w.Write(bootstrap)
 				case strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-") && strings.HasSuffix(r.URL.Path, ".js"):
-					http.ServeFile(w, r, filepath.Join(root, "client", "js", filepath.Base(r.URL.Path)))
+					http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 				default:
 					http.NotFound(w, r)
 				}

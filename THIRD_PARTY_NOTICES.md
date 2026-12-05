@@ -32,6 +32,14 @@ Ported into GoSX:
   screen material `LitPresent`, compiled into the `lit2d` runtime chunk
   (`assets/engine/gfx/passes/present.js`, in
   `client/runtime/lit2d/shaders/present.sel`).
+- A seeded random generator, integer hashing, value, fbm and Worley noise,
+  and seamless-loop helpers (`assets/engine/core/rng.js`,
+  `assets/engine/core/period.js`); GoSX mixes hashes with SplitMix64.
+- The closed-form damped spring (`assets/engine/anim/spring.js`).
+- Buffered input with consume (`assets/engine/core/input.js`).
+- Hitstop, timed slow motion and frame-time jitter snapping
+  (`assets/engine/core/loop.js`), and the event feedback table that applies
+  the largest effect once (`assets/engine/app/feel.js`).
 
 The licence below is copied from the reference repository's root `LICENSE`.
 

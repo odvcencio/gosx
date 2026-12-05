@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/chromedp/chromedp"
 
 	"m31labs.dev/gosx/game/kitui"
@@ -80,7 +82,7 @@ navigator.getGamepads=()=>window.pads;
 window.press=(i,b)=>{window.pads[i].buttons[b]={value:1}};window.release=(i,b)=>{window.pads[i].buttons[b]={value:0}};</script></head>
 <body style="margin:0;padding:16px;background:#111"><div id="root"></div>
 <script src="/wasm_exec.js"></script><script>const go=new Go();WebAssembly.instantiateStreaming(fetch('/main.wasm'),go.importObject).then(r=>go.run(r.instance)).catch(e=>{window.wasmError=String(e)});</script></body></html>`,
-			kitui.CSS(), kitui.ScriptSource())
+			kitui.CSS(), string(runtimetest.ReadFile(t, "events.js")))
 	})
 	app := httptest.NewServer(mux)
 	t.Cleanup(app.Close)

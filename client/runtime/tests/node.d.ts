@@ -11,7 +11,7 @@ declare const process: any;
 declare const Buffer: any;
 declare function setImmediate(callback: (...args: any[]) => void, ...args: any[]): any;
 
-declare module "node:test" { const test: any; export { test }; export default test; }
+declare module "node:test" { const test: any; export { test }; export const before: any; export default test; }
 declare module "node:assert/strict" { const assert: any; export default assert; }
 declare module "node:fs" {
   const fs: any; export default fs;
@@ -27,7 +27,8 @@ declare module "node:vm" { const vm: any; export default vm; }
 declare module "node:crypto" {
   const crypto: any; export default crypto; export const webcrypto: any, createHash: any;
 }
-declare module "node:child_process" { export const execFileSync: any, spawn: any, spawnSync: any; }
+declare module "node:child_process" { export const execFile: any, execFileSync: any, spawn: any, spawnSync: any; }
+declare module "node:util" { export const promisify: any; }
 declare module "node:events" { export const once: any; }
 declare module "node:http" { export const createServer: any; }
 declare module "node:inspector" { const inspector: any; export default inspector; }

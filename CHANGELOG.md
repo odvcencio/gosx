@@ -7,6 +7,21 @@
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.
+- `rng` provides SplitMix64 streams, ordered integer hashes, value, fractal and
+  cellular noise, and periodic loop helpers. AI, speech and terrain share the
+  mixer without changing their output; synth retains its distinct legacy hash.
+- `motion.DampedSpring`, `DampedSpring2`, `AngleSpring` and `SpringBank` provide
+  closed-form, stateful springs with frequency, damping ratio and impulses.
+- `actions.Buffer` remembers unconsumed presses on the fixed-step tick clock,
+  with duration and tick windows, cancellation and explicit consumption.
+- Game clocks support opt-in hitstop, timed slow motion and display jitter
+  snapping. `game/feel` maps named events to feedback, applying the largest
+  camera and timing effects once per tick.
+  Runtime snapshots carrying active effects are written as version 3; with no
+  effect they stay version 2, and version 1 and 2 snapshots still restore.
+- `runtimetest.Root(testing.TB)` builds a cached runtime root for GoSX and
+  consumer tests. Tests can read compiled scripts and compressed sidecars
+  without relying on committed JavaScript bundles.
 - `audio.SFXConfig.Fallback`, an opt-in `audio.FallbackSource` hook that
   supplies mono float32 PCM for a clip with no asset, a failed load or a
   decode still pending. The default (nil) keeps today's behavior. The first
@@ -70,6 +85,10 @@
 
 ### Changed
 
+- The game clock's scaled-delta arithmetic no longer fuses multiply-add on
+  arm64. Replays recorded on Apple Silicon at a non-unit time scale may differ
+  by one nanosecond step from earlier versions; arm64 now matches amd64 and
+  wasm.
 - The generated `run.sh` sets `GOSX_ENV=production` unless the caller set it, so
   the server stops re-reading `build.json` on each request.
 - Public stylesheets get content-hashed copies with Brotli and gzip copies at

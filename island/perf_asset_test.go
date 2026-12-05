@@ -17,6 +17,7 @@ import (
 	runtimewasm "m31labs.dev/gosx/client/runtime/wasm"
 	"m31labs.dev/gosx/controller"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func perfAssetRendererFixture(t *testing.T) (*Renderer, *buildmanifest.Manifest) {
@@ -72,7 +73,7 @@ func perfAssetRendererFixture(t *testing.T) (*Renderer, *buildmanifest.Manifest)
 	m.Runtime.WASMIslands = add("framework/runtime/islands.wasm", "runtime", "islands", "wasm", "framework", []byte("islands"), 150)
 	program := add("app/fixture/islands/Counter", "islands", "Counter", "program", "app", []byte("program"), 10)
 	m.Islands = []buildmanifest.IslandAsset{{Name: "Counter", Format: "bin", HashedAsset: program}}
-	nav := sha256.Sum256([]byte(runtimehost.NavigationRuntime))
+	nav := sha256.Sum256(runtimetest.ReadFile(t, "navigation-runtime.min.js"))
 	m.PerfAssetUses.Assets = append(m.PerfAssetUses.Assets, buildmanifest.PerfAssetUse{ID: "framework/runtime/navigation.js", SHA256: hex.EncodeToString(nav[:]),
 		URL: runtimehost.NavigationRuntimePath, Owner: "framework", Kind: "js", Phase: "dormant", Condition: "always", Dependencies: []string{}})
 	r := NewRenderer("main")
@@ -109,7 +110,7 @@ func TestPerfAssetUsesRefreshesEmbeddedRowsFromAnOlderManifest(t *testing.T) {
 	}
 	for id, asset := range map[string]runtimehost.RuntimeAsset{hostID: runtimehost.HostCompatibilityAsset, countdownID: countdown} {
 		row := perfAssetByID(t, uses, id)
-		digest := sha256.Sum256(asset.Source)
+		digest := sha256.Sum256(runtimetest.ReadFile(t, asset.Name+".js"))
 		if row.URL != asset.Path || row.SHA256 != hex.EncodeToString(digest[:]) || row.Phase != "startup" {
 			t.Fatalf("stale embedded row for %s: %+v", id, row)
 		}
@@ -767,12 +768,12 @@ func TestPerfAssetNavigationTransferTransition(t *testing.T) {
 		t.Fatal(err)
 	}
 	nav := perfAssetByID(t, uses, "framework/runtime/navigation-managed.js")
-	inline := `<script data-gosx-script="navigation">` + string(runtimehost.ManagedNavigationAsset.Source) + `</script>`
+	inline := `<script data-gosx-script="navigation">` + string(runtimetest.ReadFile(t, "navigation-managed.js")) + `</script>`
 	external := `<script defer data-gosx-script="navigation" src="` + nav.URL + `"></script>`
-	if !strings.Contains(inline, string(runtimehost.ManagedNavigationAsset.Source)) || strings.Contains(external, string(runtimehost.ManagedNavigationAsset.Source)) {
+	if !strings.Contains(inline, string(runtimetest.ReadFile(t, "navigation-managed.js"))) || strings.Contains(external, string(runtimetest.ReadFile(t, "navigation-managed.js"))) {
 		t.Fatal("representations overlap")
 	}
-	digest := sha256.Sum256(runtimehost.ManagedNavigationAsset.Source)
+	digest := sha256.Sum256(runtimetest.ReadFile(t, "navigation-managed.js"))
 	if nav.SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatal("external production hash does not match the moved body")
 	}

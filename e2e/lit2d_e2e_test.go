@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,28 +18,9 @@ import (
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/engine"
-	"m31labs.dev/gosx/internal/runtimebundle"
 	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 )
-
-var (
-	lit2DRuntimeOnce sync.Once
-	lit2DRuntime     runtimebundle.CachedRuntime
-	lit2DRuntimeErr  error
-)
-
-// The lit2d chunk is build-only: nothing in client/js holds it. Compile the
-// runtime the way the gosx CLI does and serve the chunk from that build.
-func lit2DCompiledRuntime(t *testing.T, root string) string {
-	t.Helper()
-	lit2DRuntimeOnce.Do(func() {
-		lit2DRuntime, lit2DRuntimeErr = runtimebundle.CompileCached(root, filepath.Join(os.TempDir(), "gosx-e2e-runtime-cache"))
-	})
-	if lit2DRuntimeErr != nil {
-		t.Fatalf("compile runtime: %v", lit2DRuntimeErr)
-	}
-	return filepath.Join(lit2DRuntime.Root, "client/js")
-}
 
 // Run both required backends on Mac Chrome. Select just one with
 // GOSX_LIT2D_BACKEND=webgpu or webgl2; an unavailable requested backend fails.
@@ -67,20 +47,15 @@ func lit2DPage(t *testing.T, backend string) *browserPage {
 		t.Fatal(err)
 	}
 	page := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}#gosx-lit-Lit2DFixture{width:37px;height:19px}</style></head><body>%s<script type="application/json" id="gosx-manifest">%s</script><script src="/host-compat.js"></script><script src="/gosx/bootstrap-runtime.js" data-gosx-script="bootstrap"></script><script>window.__gosx_register_engine_factory('Lit2DFixture',ctx=>{window.__lit2d=ctx.runtime.frame();return {dispose(){}}});</script></body></html>`, gosx.RenderHTML(node), manifest)
-	compiled := lit2DCompiledRuntime(t, root)
-	server := httptest.NewServer(withHostCompat(root, func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(page))
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/gosx/bootstrap") && strings.HasSuffix(r.URL.Path, ".js") {
-			name := filepath.Base(r.URL.Path)
-			dir := filepath.Join(root, "client/js")
-			if name == "bootstrap-feature-lit2d.js" {
-				dir = compiled
-			}
-			http.ServeFile(w, r, filepath.Join(dir, name))
+			// Serve the built runtime; the lit2d chunk exists only there.
+			http.ServeFile(w, r, runtimetest.File(t, filepath.Base(r.URL.Path)))
 			return
 		}
 		http.NotFound(w, r)

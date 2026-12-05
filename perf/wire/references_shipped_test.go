@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -18,12 +19,12 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"github.com/andybalholm/brotli"
 	"github.com/evanw/esbuild/pkg/api"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
-	"m31labs.dev/gosx/internal/runtimebundle"
 	"m31labs.dev/gosx/internal/toolscript"
 )
 
@@ -385,17 +386,16 @@ var compiledAtServe = map[string]bool{
 func readShippedJavaScript(t *testing.T, path string) []byte {
 	t.Helper()
 	file := filepath.Join("../..", path)
-	if _, err := os.Stat(file); os.IsNotExist(err) && strings.HasPrefix(path, "client/js/bootstrap-feature-") {
-		// Build-only chunks are not checked in: read the CLI's compiled copy.
-		root, err := filepath.Abs("../..")
-		if err != nil {
-			t.Fatal(err)
-		}
-		cache, err := runtimebundle.CompileCached(root, filepath.Join(os.TempDir(), "gosx-perf-wire-runtime-cache"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		file = filepath.Join(cache.Root, path)
+	var built map[string]string
+	data, err := os.ReadFile(filepath.Join(runtimetest.Root(t), "runtime-test-files.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &built); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := built[filepath.Base(path)]; ok {
+		file = runtimetest.File(t, filepath.Base(path))
 	}
 	switch path {
 	case "toolchain/go/wasm_exec.js":
@@ -427,10 +427,10 @@ func readShippedJavaScript(t *testing.T, path string) []byte {
 	if path == "client/runtime/host/navigation-runtime.min.js" {
 		// Exercise the bytes embedded for serving, including decoded gzip/Brotli
 		// representations; compression does not create an untested runtime variant.
-		if string(body) != runtimehost.NavigationRuntime {
+		if string(body) != string(runtimetest.ReadFile(t, "navigation-runtime.min.js")) {
 			t.Fatal("served navigation embed differs from source")
 		}
-		gz, err := gzip.NewReader(bytes.NewReader(runtimehost.NavigationRuntimeGzip))
+		gz, err := gzip.NewReader(bytes.NewReader(runtimetest.ReadFile(t, "navigation-runtime.min.js.gz")))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -439,7 +439,7 @@ func readShippedJavaScript(t *testing.T, path string) []byte {
 		if err != nil || !bytes.Equal(body, decoded) {
 			t.Fatal("gzip navigation bytes differ", err)
 		}
-		decoded, err = io.ReadAll(brotli.NewReader(bytes.NewReader(runtimehost.NavigationRuntimeBrotli)))
+		decoded, err = io.ReadAll(brotli.NewReader(bytes.NewReader(runtimetest.ReadFile(t, "navigation-runtime.min.js.br"))))
 		if err != nil || !bytes.Equal(body, decoded) {
 			t.Fatal("Brotli navigation bytes differ", err)
 		}

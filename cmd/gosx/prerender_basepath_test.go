@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestPrerenderBasePathWithEitherProxyMode(t *testing.T) {
@@ -132,7 +133,7 @@ func main() {
 				assets := append(runtimehost.NavigationCompanionAssets(), runtimehost.HostCompatibilityAsset, runtimehost.ManagedNavigationAsset)
 				for _, asset := range assets {
 					outputPath := filepath.Join(output, mountDir, filepath.FromSlash(strings.TrimPrefix(asset.Path, "/")))
-					if got := readFile(t, outputPath); got != string(asset.Source) {
+					if got := readFile(t, outputPath); got != string(runtimetest.ReadFile(t, asset.Name+".js")) {
 						t.Fatalf("exported %s differs from the served asset", asset.Name)
 					}
 					for _, ext := range []string{".br", ".gz"} {

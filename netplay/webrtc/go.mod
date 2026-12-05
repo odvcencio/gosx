@@ -11,6 +11,8 @@ require (
 
 require (
 	github.com/andybalholm/brotli v1.2.2 // indirect
+	github.com/evanw/esbuild v0.28.1 // indirect
+	github.com/foobaz/go-zopfli v0.0.0-20260611111302-2b73a4c8c2e9 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/odvcencio/gotreesitter v0.59.0 // indirect
 	github.com/pion/datachannel v1.6.3 // indirect
@@ -27,11 +29,14 @@ require (
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.1 // indirect
 	github.com/pion/turn/v5 v5.1.2 // indirect
+	github.com/tdewolff/minify/v2 v2.24.13 // indirect
+	github.com/tdewolff/parse/v2 v2.8.12 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/crypto v0.49.0 // indirect
 	golang.org/x/net v0.52.0 // indirect
 	golang.org/x/sys v0.43.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
+	m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de // indirect
 	m31labs.dev/prism v0.1.3 // indirect
 	m31labs.dev/selena v0.6.2 // indirect
 	m31labs.dev/turboquant v0.2.1 // indirect

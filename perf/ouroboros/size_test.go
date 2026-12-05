@@ -13,8 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/runtimetest"
+
 	"m31labs.dev/gosx/buildmanifest"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 )
 
 func TestBuildSizeEvidenceAttributesRouteAssetsAndDedupesTotals(t *testing.T) {
@@ -117,7 +118,7 @@ func TestBuildSizeEvidenceResolvesHashedURLsWithQuery(t *testing.T) {
 }
 
 func TestCollectTransferredAssetsResolvesExportedNavigation(t *testing.T) {
-	for _, body := range []string{runtimehost.NavigationRuntime, "previous navigation runtime"} {
+	for _, body := range []string{string(runtimetest.ReadFile(t, "navigation-runtime.min.js")), "previous navigation runtime"} {
 		t.Run(shaHex(body), func(t *testing.T) {
 			dir := t.TempDir()
 			ref := "/gosx/assets/runtime/navigation." + shaHex(body) + ".js"
