@@ -410,12 +410,6 @@ func runtimeCompatSourcePath(root, name string) (string, bool) {
 			return clientPath, true
 		}
 	}
-	if name == "hls.min.js" {
-		clientPath := filepath.Join(root, "client", "js", "vendor", name)
-		if isFile(clientPath) {
-			return clientPath, true
-		}
-	}
 	if name == "stripe-bridge.js" {
 		clientPath := filepath.Join(root, "client", "js", name)
 		if isFile(clientPath) {

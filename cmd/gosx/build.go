@@ -792,7 +792,14 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 	if err := stageRuntimeScripts(runtimeCache.Root, runtimeDir, &manifest.Runtime); err != nil {
 		return fmt.Errorf("stage runtime scripts: %w", err)
 	}
-	for _, js := range cachedRuntimeJSAssetSpecs(gosxRoot, runtimeCache.Root, &manifest.Runtime) {
+	// hls.js and boytacean are pinned in vendor.lock.json, not kept in git.
+	// hls.js is fetched unless the video role is excluded; boytacean only when
+	// the app imports gameboy. --offline reads the cache and never downloads.
+	hlsPath, err := stageBuildVendored(cfg, dir, distDir, opts.Offline)
+	if err != nil {
+		return err
+	}
+	for _, js := range cachedRuntimeJSAssetSpecs(hlsPath, runtimeCache.Root, &manifest.Runtime) {
 		if cfg.Build.Runtime.excludesRole(js.role) {
 			fmt.Printf("    (skipped: %s, excluded by build.runtime.exclude %q)\n", js.name, js.role)
 			continue

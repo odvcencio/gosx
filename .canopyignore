@@ -21,4 +21,3 @@
 
 # Generated bootstrap bundles; keep client/js/bootstrap-src indexed.
 client/js/bootstrap*.js
-client/js/vendor/
