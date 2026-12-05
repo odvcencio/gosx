@@ -105,3 +105,33 @@ func FilterURL(name, value string) string {
 	}
 	return value
 }
+
+// IsIconLink reports whether tag is a <link> whose rel names an icon.
+func IsIconLink(tag, rel string) bool {
+	if !strings.EqualFold(tag, "link") {
+		return false
+	}
+	for _, token := range strings.Fields(strings.ToLower(rel)) {
+		if token == "icon" {
+			return true
+		}
+	}
+	return false
+}
+
+// IconDataURL reports whether value is a data URL that is safe as the href of
+// an icon link: the empty "data:," (no icon, and no request for the page) or an
+// image type that a browser draws and never navigates to. FilterURL does not
+// allow data URLs elsewhere.
+func IconDataURL(value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if v == "data:," {
+		return true
+	}
+	for _, kind := range []string{"data:image/png", "data:image/svg+xml", "data:image/x-icon", "data:image/vnd.microsoft.icon", "data:image/webp", "data:image/gif"} {
+		if strings.HasPrefix(v, kind) && len(v) > len(kind) && (v[len(kind)] == ';' || v[len(kind)] == ',') {
+			return true
+		}
+	}
+	return false
+}
