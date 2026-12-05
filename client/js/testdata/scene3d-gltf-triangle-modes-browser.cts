@@ -5,7 +5,7 @@
  * Generates a tiny valid GLB in-script (named mesh "patch", model id "topo"),
  * serves it over real HTTP, asserts expanded corner positions and +Z normals,
  * real WebGL draw calls, unique object ids, and dispose cleanup.
- * Run: node scene3d-gltf-triangle-modes-browser.cjs <repoRoot> */
+ * Run: node scene3d-gltf-triangle-modes-browser.cts <repoRoot> */
 
 const fs = require('fs'), os = require('os'), path = require('path');
 const http = require('http');
@@ -13,7 +13,7 @@ const { spawn } = require('child_process');
 
 const REPO = process.argv[2];
 if (!REPO) {
-  console.error('usage: node scene3d-gltf-triangle-modes-browser.cjs <repoRoot>');
+  console.error('usage: node scene3d-gltf-triangle-modes-browser.cts <repoRoot>');
   process.exit(2);
 }
 const errors = [], warnings = [];

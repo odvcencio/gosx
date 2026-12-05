@@ -7,7 +7,7 @@
  * existing JavaScript-mixer browser probe and the stubbed-exports WASM unit
  * route by executing the actual compiled Go module in the browser.
  *
- * Usage: node scene3d-node-animation-wasm-browser.cjs <repoRoot>
+ * Usage: node scene3d-node-animation-wasm-browser.cts <repoRoot>
  *
  * What this proves:
  *  - the genuine standard-Go runtime builds, instantiates and runs in Chrome;
@@ -43,7 +43,7 @@ const { spawn, execFileSync } = require('child_process');
 
 const REPO = path.resolve(process.argv[2] || '');
 if (!process.argv[2]) {
-  console.error('usage: node scene3d-node-animation-wasm-browser.cjs <repoRoot>');
+  console.error('usage: node scene3d-node-animation-wasm-browser.cts <repoRoot>');
   process.exit(2);
 }
 

@@ -17,7 +17,7 @@ func TestClipperSailsFromAuthoredMooring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("node", filepath.Join(root, "client/js/testdata/vessel-mooring.cjs"), root)
+	cmd := exec.Command("node", filepath.Join(root, "client/js/testdata/vessel-mooring.cts"), root)
 	cmd.Stdin = bytes.NewReader(data)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

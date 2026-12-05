@@ -19,12 +19,12 @@ const path = require('path');
 const util = require('util');
 const { spawn, spawnSync } = require('child_process');
 const { buildOwnedChromeStderrRanges, scanOwnedChromeDiagnostics } =
-  require('./scene3d-browser-diagnostics.cjs');
+  require('./scene3d-browser-diagnostics.cts');
 
 const REPO = process.argv[2] ? path.resolve(process.argv[2]) : '';
 const ART = process.argv[3] ? path.resolve(process.argv[3]) : '';
 if (!REPO || !ART) {
-  console.error('usage: node scene3d-cubic-spline-browser-matrix.cjs ' +
+  console.error('usage: node scene3d-cubic-spline-browser-matrix.cts ' +
     '<repoRoot> <existingArtifactDir>');
   process.exit(2);
 }
@@ -36,13 +36,13 @@ try {
 }
 
 const HARNESS = path.join(REPO, 'client', 'js', 'testdata',
-  'scene3d-cubic-spline-browser.cjs');
+  'scene3d-cubic-spline-browser.cts');
 const fixture = require(path.join(REPO, 'client', 'js', 'testdata',
-  'cubic-spline-fixture.cjs'));
-const texturedFixture = require('./textured-glb-fixture.cjs');
+  'cubic-spline-fixture.cts'));
+const texturedFixture = require('./textured-glb-fixture.cts');
 // The affine pick expectation is derived in this helper. Check the derivation
 // before any browser starts, so a broken one fails the job at once.
-const affinePick = require('./scene3d-affine-pick-geometry.cjs');
+const affinePick = require('./scene3d-affine-pick-geometry.cts');
 {
   const problems = affinePick.check();
   if (problems.length > 0) {
@@ -135,11 +135,11 @@ function verifyHostedClaimSources() {
     harness: HARNESS,
     matrix: __filename,
     diagnostics: path.join(REPO, 'client', 'js', 'testdata',
-      'scene3d-browser-diagnostics.cjs'),
+      'scene3d-browser-diagnostics.cts'),
     texturedFixture: path.join(REPO, 'client', 'js', 'testdata',
-      'textured-glb-fixture.cjs'),
+      'textured-glb-fixture.cts'),
     affinePickGeometry: path.join(REPO, 'client', 'js', 'testdata',
-      'scene3d-affine-pick-geometry.cjs'),
+      'scene3d-affine-pick-geometry.cts'),
     workflow: path.join(REPO, '.github', 'workflows', 'ci.yml'),
     corpus: path.join(REPO, 'scene', 'harness', 'testdata', 'v1-corpus.json'),
     readme: path.join(REPO, 'README.md'),
@@ -479,7 +479,7 @@ function checkAffine(failures, value, webgpu) {
       name + '.affine.pick.targetID');
     // The pointer is at a pixel only the scaled triangle covers, not at the
     // image of the local origin (0.5, 0.5, 1). The expected point and depth come
-    // from scene3d-affine-pick-geometry.cjs, which derives them from the camera,
+    // from scene3d-affine-pick-geometry.cts, which derives them from the camera,
     // the canvas and the pixel offset. Depth is the distance along the unit ray.
     const expectedPick = affinePick.expectedPick();
     closeArray(failures, pick && [pick.worldX, pick.worldY, pick.worldZ],

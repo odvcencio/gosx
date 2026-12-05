@@ -3,7 +3,7 @@
 // plus selective specular bloom. Uses Node 22 builtins and the production
 // renderers. WebGPU pixels are copied from a private COPY_SRC attachment;
 // this certifies actual GPU shading, not native swapchain presentation.
-// Usage: GOSX_CHROME_BIN=... node .../scene3d-material-optics-browser.cjs REPO ART
+// Usage: GOSX_CHROME_BIN=... node .../scene3d-material-optics-browser.cts REPO ART
 // GOSX_OPTICS_AUTHORED=1 exercises current authored chunks before regeneration.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const http = require('node:http'), assert = require('node:assert/strict');
