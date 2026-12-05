@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { readBuilt } from "./built-runtime.ts";
+import { readBuilt } from "./built-runtime.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const featureIslandsCode = readBuilt("bootstrap-feature-islands.js");

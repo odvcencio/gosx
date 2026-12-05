@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { readBuilt } from "./built-runtime.ts";
+import { readBuilt } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const { bootstrapRuntimeSource, bootstrapLiteSource, createContext, runScript, flushAsyncWork, FakeElement } = require("./runtime-test-harness.ts");

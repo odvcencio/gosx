@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { readBuilt } from "./built-runtime.ts";
+import { readBuilt } from "./built-runtime.mts";
 import {
   bootstrapFeatureEnginesSource, bootstrapRuntimeSource, bootstrapSource, buildNavigatedDocument,
   createContext, flushAsyncWork, hostCompatibilityBundle, navigationRuntimeMinifiedSource, runScript,

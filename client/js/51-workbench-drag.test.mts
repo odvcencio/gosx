@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { bootWorkbench, FakeElement, flushAsyncWork, keydown, subscribe } from "./50-workbench-commands.test.mts";
-import { readBuilt } from "./built-runtime.ts";
+import { readBuilt } from "./built-runtime.mts";
 
 export const INPUT_URL = "/hashed/bootstrap-controller-input.ef01.js";
 export const inputSource = readBuilt("bootstrap-controller-input.js");

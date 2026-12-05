@@ -44,7 +44,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { builtFile, readBuilt } from "./built-runtime.ts";
+import { builtFile, readBuilt } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));

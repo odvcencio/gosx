@@ -8,7 +8,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { transpileRuntimeSource } from "./runtime-source.ts";
 import { fileURLToPath } from "node:url";
-import { readBuilt } from "./built-runtime.ts";
+import { readBuilt } from "./built-runtime.mts";
 
 export const HTML_NS = "http://www.w3.org/1999/xhtml";
 export const SVG_NS = "http://www.w3.org/2000/svg";

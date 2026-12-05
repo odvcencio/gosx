@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
-import { readBuilt } from "./built-runtime.ts";
+import { readBuilt } from "./built-runtime.mts";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 function runtime(extra = ""): (code: string) => unknown {
   const context = vm.createContext({});

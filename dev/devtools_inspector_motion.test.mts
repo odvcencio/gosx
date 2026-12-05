@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {webcrypto} from "node:crypto";
 import vm from "node:vm";
 import {FakeDocument, FakeElement, FakeListenerTarget} from "../client/js/runtime-test-harness.ts";
-import { readBuilt } from "../client/js/built-runtime.ts";
+import { readBuilt } from "../client/js/built-runtime.mts";
 
 const read = name => readFileSync(new URL(name,import.meta.url),"utf8");
 const core = read("../client/js/bootstrap-src/06-motion-core.ts");

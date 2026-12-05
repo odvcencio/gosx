@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { bootWorkbench, FakeElement, flushAsyncWork, keydown, subscribe } from "./50-workbench-commands.test.mts";
 import { bootHandles, handle, pointer, INPUT_URL } from "./51-workbench-drag.test.mts";
-import { readBuilt } from "./built-runtime.ts";
+import { readBuilt } from "./built-runtime.mts";
 
 export function styled(tag = "div") {
   const el = new FakeElement(tag, null); el.properties = new Map();

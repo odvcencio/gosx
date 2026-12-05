@@ -50,7 +50,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { builtFile } from "../client/js/built-runtime.ts";
+import { builtFile } from "../client/js/built-runtime.mts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'js');
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
