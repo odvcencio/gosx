@@ -7,19 +7,23 @@
 
   // wgpuPackElioSkinVertices packs the Elio skin kernel's input: per vertex, position, normalized weights, clamped joint
   // indices, normal and tangent, 72 bytes. src is [positions, joints, weights, normals, tangents]; padding vertices get weight 1.
+  // It writes through one Float32Array and one Uint32Array over the output (little-endian, as every WebGPU host is) and
+  // allocates nothing per vertex: a 50-character scene packs about 1.7 million vertices in the frame the characters appear.
   function wgpuPackElioSkinVertices(src: any[], count: number, paddedCount: number, jointCount: number) {
-    var [positions, joints, weights, normals, tangents] = src, stride = 72, bytes = new Uint8Array(paddedCount * stride), view = new DataView(bytes.buffer), maxJoint = Math.max(0, jointCount - 1), sn = sceneNumber;
+    var [positions, joints, weights, normals, tangents] = src, stride = 18, bytes = new Uint8Array(paddedCount * stride * 4);
+    var f32 = new Float32Array(bytes.buffer), u32 = new Uint32Array(bytes.buffer), maxJoint = Math.max(0, jointCount - 1);
+    // num matches sceneNumber: a value that is not a finite number becomes the default.
+    var num = function(v: any, d: number) { if (typeof v !== "number") v = Number(v); return v - v === 0 ? v : d; };
     for (var i = 0; i < paddedCount; i++) {
-      var off = i * stride, f = (o: number, v: any, d = 0) => view.setFloat32(off + o, sn(v, d), true);
-      if (i >= count) { view.setFloat32(off + 12, 1, true); continue; }
-      var p = i * 3, q = i * 4, w0 = Math.max(0, sn(weights[q], 0)), w1 = Math.max(0, sn(weights[q + 1], 0)), w2 = Math.max(0, sn(weights[q + 2], 0)), w3 = Math.max(0, sn(weights[q + 3], 0));
-      var sum = w0 + w1 + w2 + w3, ws = sum <= 1e-6 ? [1, 0, 0, 0] : [w0 / sum, w1 / sum, w2 / sum, w3 / sum];
-      for (var k = 0; k < 3; k++) { f(k * 4, positions[p + k]); f(44 + k * 4, normals[p + k]); }
-      for (var k = 0; k < 4; k++) {
-        f(12 + k * 4, ws[k]);
-        view.setUint32(off + 28 + k * 4, Math.min(maxJoint, Math.max(0, Math.floor(sn(joints[q + k], 0)))), true);
-        f(56 + k * 4, tangents[q + k], k === 0 || k === 3 ? 1 : 0);
-      }
+      var o = i * stride;
+      if (i >= count) { f32[o + 3] = 1; continue; }
+      var p = i * 3, q = i * 4, w0 = Math.max(0, num(weights[q], 0)), w1 = Math.max(0, num(weights[q + 1], 0)), w2 = Math.max(0, num(weights[q + 2], 0)), w3 = Math.max(0, num(weights[q + 3], 0));
+      var sum = w0 + w1 + w2 + w3, flat = sum <= 1e-6;
+      f32[o] = num(positions[p], 0); f32[o + 1] = num(positions[p + 1], 0); f32[o + 2] = num(positions[p + 2], 0);
+      f32[o + 3] = flat ? 1 : w0 / sum; f32[o + 4] = flat ? 0 : w1 / sum; f32[o + 5] = flat ? 0 : w2 / sum; f32[o + 6] = flat ? 0 : w3 / sum;
+      for (var k = 0; k < 4; k++) u32[o + 7 + k] = Math.min(maxJoint, Math.max(0, Math.floor(num(joints[q + k], 0))));
+      f32[o + 11] = num(normals[p], 0); f32[o + 12] = num(normals[p + 1], 0); f32[o + 13] = num(normals[p + 2], 0);
+      f32[o + 14] = num(tangents[q], 1); f32[o + 15] = num(tangents[q + 1], 0); f32[o + 16] = num(tangents[q + 2], 0); f32[o + 17] = num(tangents[q + 3], 1);
     }
     return bytes;
   }
@@ -4537,6 +4541,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     s.autoExposure.prepare(bundle.environment, usePostProcessing, temporalUpscale);
     if (pipelineGuard.coreError) return "failed";
     if (pipelineGuard.pending) return "pending";
+    // Rigs drawn for the first time upload in budgeted batches over a few frames, not in one stall.
+    if (webGPUStageSkinFirstUse(meshState, s.device, bundle, meshState.skinFirstUseBudget)) { pipelineGuard.changed(); return "pending"; }
     var wboitEnabled = usePostProcessing && postEffects.some(function(e: any) { return e && e.kind === "wboit" && e.enabled !== false; }) && Boolean(s.postProcessor && s.postProcessor.wboitPass);
     // The standard mesh, shadow and post variants are prepared above. Other
     // feature renderers can discover pipelines while encoding; defer their
