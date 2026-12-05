@@ -83,7 +83,7 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 							put: (row) => {
 								if (typeof row.value === "string" && row.value.includes("__QUOTA_FAIL__")) {
 									txFailed = true;
-									tx.error = new Error("QuotaExceededError");
+									tx.error = new DOMException("quota", "QuotaExceededError");
 									fire(tx, "onerror", { target: tx });
 									return { error: tx.error, onerror: null };
 								}
@@ -171,8 +171,8 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 	if _, ok := s3.Get("dynasty.big"); ok {
 		t.Fatal("expected s3.cache rolled back for failed key dynasty.big")
 	}
-	if err := s3.SetDurable(ctx, "dynasty.big", "__QUOTA_FAIL__"); err == nil {
-		t.Fatal("expected SetDurable quota failure error")
+	if err := s3.SetDurable(ctx, "dynasty.big", "__QUOTA_FAIL__"); err == nil || !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("SetDurable quota failure = %v, want ErrQuotaExceeded", err)
 	}
 	_ = s2.Close()
 }

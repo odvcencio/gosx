@@ -2133,7 +2133,7 @@
   // Props.shaderWarmup can list a compute particle variant the live scene does not draw yet; the
   // renderer builds it from this chunk at boot (wgpuPrewarmParticles), so it counts as a need.
   function warmupNeedsComputeFeature(props) {
-    var particles = props && props.shaderWarmup && props.shaderWarmup.particles;
+    var spec = sceneShaderWarmupSpec(props), particles = spec && spec.particles;
     return Array.isArray(particles) && particles.some(function(p) { return p && p.compute; });
   }
 

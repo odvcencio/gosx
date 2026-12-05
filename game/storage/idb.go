@@ -42,6 +42,15 @@ type idbOpResult struct {
 	err    error
 }
 
+// mutation is the newest cache state this store gave a key, and how many of its
+// writes have not committed yet.
+type mutation struct {
+	present  bool
+	value    string
+	inflight int
+	seq      uint64 // mutSeq at the last begin or end of a write to the key
+}
+
 type idbOp struct {
 	kind         idbOpKind
 	key          string
@@ -76,9 +85,17 @@ type IndexedDBStore struct {
 	replayErr error
 	// closeErr is the writer's last flush result, set before loopDone closes.
 	closeErr error
-	// refreshWrites collects keys written or deleted while a refresh reads its
-	// snapshot; nil when no refresh runs.
-	refreshWrites map[string]struct{}
+	// muts is the per-key table of this store's own mutations that a refresh
+	// snapshot may not hold yet. An entry is created when a mutation changes the
+	// cache and stays until its backend commit completed and no refresh that began
+	// before that completion is still running. Refresh publication merges it over
+	// the snapshot. All of it is guarded by mu.
+	muts      map[string]*mutation
+	mutSeq    uint64
+	refreshes map[uint64]uint64 // running refresh token -> mutSeq at its start
+	refreshID uint64
+	// refreshMu serializes refreshes that read the fallback on the caller's goroutine.
+	refreshMu sync.Mutex
 
 	readyCh  chan struct{}
 	closeCh  chan struct{}
@@ -108,6 +125,8 @@ func newIndexedDBStore(dbName string, opts ...IndexedDBOptions) *IndexedDBStore 
 		fallback:  opt.Fallback,
 		cache:     make(map[string]string),
 		dirty:     make(map[string]struct{}),
+		muts:      make(map[string]*mutation),
+		refreshes: make(map[uint64]uint64),
 		readyCh:   make(chan struct{}),
 		closeCh:   make(chan struct{}),
 		loopDone:  make(chan struct{}),
@@ -229,24 +248,29 @@ func (s *IndexedDBStore) Set(key, value string) error {
 	if !s.hydrated {
 		s.dirty[key] = struct{}{}
 	}
-	if s.refreshWrites != nil {
-		s.refreshWrites[key] = struct{}{}
-	}
+	s.beginMutationLocked(key, true, value)
 	unavail := s.unavail
 	fb := s.fallback
 	openErr := s.openErr
 	s.mu.Unlock()
 
 	if fb != nil && unavail {
-		return fb.Set(key, value)
+		err := fb.Set(key, value)
+		s.endMutation(key, err != nil)
+		return err
 	}
 	if unavail {
+		s.endMutation(key, true)
 		if openErr != nil {
 			return openErr
 		}
 		return ErrStorageUnavailable
 	}
-	return s.enqueue(idbOp{kind: idbOpSet, key: key, value: value})
+	if err := s.enqueue(idbOp{kind: idbOpSet, key: key, value: value}); err != nil {
+		s.endMutation(key, true)
+		return err
+	}
+	return nil
 }
 
 // Delete implements Backend.
@@ -263,24 +287,29 @@ func (s *IndexedDBStore) Delete(key string) error {
 	if !s.hydrated {
 		s.dirty[key] = struct{}{}
 	}
-	if s.refreshWrites != nil {
-		s.refreshWrites[key] = struct{}{}
-	}
+	s.beginMutationLocked(key, false, "")
 	unavail := s.unavail
 	fb := s.fallback
 	openErr := s.openErr
 	s.mu.Unlock()
 
 	if fb != nil && unavail {
-		return fb.Delete(key)
+		err := fb.Delete(key)
+		s.endMutation(key, err != nil)
+		return err
 	}
 	if unavail {
+		s.endMutation(key, true)
 		if openErr != nil {
 			return openErr
 		}
 		return ErrStorageUnavailable
 	}
-	return s.enqueue(idbOp{kind: idbOpDelete, key: key})
+	if err := s.enqueue(idbOp{kind: idbOpDelete, key: key}); err != nil {
+		s.endMutation(key, true)
+		return err
+	}
+	return nil
 }
 
 // Keys lists sorted keys matching prefix when total entries do not exceed limit.
@@ -454,6 +483,7 @@ func (s *IndexedDBStore) SetDurable(ctx context.Context, key, value string) erro
 		if err == nil {
 			s.mu.Lock()
 			s.cache[key] = value
+			s.recordSyncMutationLocked(key, true, value)
 			s.mu.Unlock()
 		}
 		return err
@@ -510,6 +540,7 @@ func (s *IndexedDBStore) swapOnFallback(ctx context.Context, key, expectVal stri
 		actual, actualExists, err := cas.SwapIfMatch(ctx, key, expectVal, expectExists, newVal)
 		if err == nil {
 			s.cache[key] = newVal
+			s.recordSyncMutationLocked(key, true, newVal)
 		} else if actualExists {
 			s.cache[key] = actual
 		} else {
@@ -546,18 +577,21 @@ func (s *IndexedDBStore) Refresh(ctx context.Context) error {
 			return ErrStorageUnavailable
 		}
 		if lister, ok := fb.(KeyLister); ok {
+			s.refreshMu.Lock()
+			defer s.refreshMu.Unlock()
+			tok := s.beginRefresh()
 			keys, err := lister.Keys("", 4096)
 			if err != nil {
+				s.finishRefresh(tok, nil)
 				return err
 			}
-			s.beginRefresh()
 			next := make(map[string]string, len(keys))
 			for _, k := range keys {
 				if v, ok := fb.Get(k); ok {
 					next[k] = v
 				}
 			}
-			s.finishRefresh(next)
+			s.finishRefresh(tok, next)
 		}
 		return nil
 	}
@@ -711,30 +745,128 @@ func readBackendKey(fb Backend, key string) (string, bool, error) {
 	return v, ok, nil
 }
 
-// beginRefresh starts recording writes that land while a refresh reads.
-func (s *IndexedDBStore) beginRefresh() {
+// beginMutationLocked records that a write of (present, value) to key changed the
+// cache and has not committed. The caller holds s.mu.
+func (s *IndexedDBStore) beginMutationLocked(key string, present bool, value string) {
+	m := s.muts[key]
+	if m == nil {
+		m = &mutation{}
+		s.muts[key] = m
+	}
+	s.mutSeq++
+	m.present, m.value, m.seq = present, value, s.mutSeq
+	m.inflight++
+}
+
+// endMutationLocked records that one write to key finished. After a failure with
+// no other write pending, the entry takes whatever the cache holds now (the
+// caller re-synced it from the backend). The caller holds s.mu.
+func (s *IndexedDBStore) endMutationLocked(key string, failed bool) {
+	m := s.muts[key]
+	if m == nil {
+		return
+	}
+	m.inflight--
+	s.mutSeq++
+	m.seq = s.mutSeq
+	if failed && m.inflight <= 0 {
+		m.value, m.present = s.cache[key]
+	}
+	s.pruneMutationsLocked()
+}
+
+func (s *IndexedDBStore) endMutation(key string, failed bool) {
 	s.mu.Lock()
-	s.refreshWrites = make(map[string]struct{})
+	s.endMutationLocked(key, failed)
 	s.mu.Unlock()
 }
 
-// finishRefresh publishes next as the cache, keeping every key that was written
-// or deleted after beginRefresh as the cache now holds it. A nil next only
-// stops the recording.
-func (s *IndexedDBStore) finishRefresh(next map[string]string) {
+// recordSyncMutationLocked notes a cache change whose backend commit already
+// completed, so a refresh that read the backend earlier does not undo it.
+func (s *IndexedDBStore) recordSyncMutationLocked(key string, present bool, value string) {
+	s.beginMutationLocked(key, present, value)
+	s.endMutationLocked(key, false)
+}
+
+// pruneMutationsLocked drops entries whose writes committed before every running
+// refresh began: those refreshes read the backend after the commit.
+func (s *IndexedDBStore) pruneMutationsLocked() {
+	floor := s.mutSeq
+	for _, began := range s.refreshes {
+		if began < floor {
+			floor = began
+		}
+	}
+	for k, m := range s.muts {
+		if m.inflight <= 0 && m.seq <= floor {
+			delete(s.muts, k)
+		}
+	}
+}
+
+// pendingFor reports how many writes to key have not committed.
+func (s *IndexedDBStore) pendingForLocked(key string) int {
+	if m := s.muts[key]; m != nil {
+		return m.inflight
+	}
+	return 0
+}
+
+// applySyncedKey sets the cache entry for key from the backend after a failed
+// write, unless more than self other writes to the key are still pending: the
+// newest of those decides the value.
+func (s *IndexedDBStore) applySyncedKey(key, val string, exists bool, self int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pendingForLocked(key) > self {
+		return
+	}
+	if exists {
+		s.cache[key] = val
+	} else {
+		delete(s.cache, key)
+	}
+}
+
+// settleQueuedWrite finishes one queued Set or Delete after the backend answered.
+func (s *IndexedDBStore) settleQueuedWrite(key string, err error, resync func()) {
+	if err != nil && resync != nil {
+		resync()
+	}
+	s.endMutation(key, err != nil)
+}
+
+// beginRefresh starts a refresh and returns its token. Every mutation made, or
+// still uncommitted, when the refresh publishes is merged over its snapshot.
+func (s *IndexedDBStore) beginRefresh() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshID++
+	s.refreshes[s.refreshID] = s.mutSeq
+	return s.refreshID
+}
+
+// finishRefresh publishes next as the cache with this store's newer mutations
+// merged over it. A nil next only ends the refresh.
+func (s *IndexedDBStore) finishRefresh(tok uint64, next map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	began := s.refreshes[tok]
 	if next != nil {
-		for k := range s.refreshWrites {
-			if v, ok := s.cache[k]; ok {
-				next[k] = v
+		for k, m := range s.muts {
+			if m.inflight <= 0 && m.seq <= began {
+				continue
+			}
+			if m.present {
+				next[k] = m.value
 			} else {
 				delete(next, k)
 			}
 		}
 		s.cache = next
 	}
-	s.refreshWrites = nil
+	delete(s.refreshes, tok)
+	s.pruneMutationsLocked()
 }
 
 // Migrate copies keys absent from s out of src (such as storage.Local()),

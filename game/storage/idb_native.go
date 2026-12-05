@@ -21,7 +21,9 @@ func (s *IndexedDBStore) start() {
 				}
 			}
 		}
-		s.replayDirtyLocked(fb)
+		// Writes made before hydration are already queued; the writer loop is the
+		// only thing that writes them, so a rejected write reaches Flush once and
+		// a retried one is never undone by a second direct write.
 	}
 	s.hydrated = true
 	s.dirty = make(map[string]struct{})
@@ -36,7 +38,7 @@ func (s *IndexedDBStore) start() {
 			if fb != nil {
 				err = fb.Set(op.key, op.value)
 				if err != nil {
-					s.syncNativeKeyFromFallback(fb, op.key)
+					s.syncNativeKeyFromFallback(fb, op.key, 1)
 					if flushErr == nil {
 						flushErr = err
 					}
@@ -45,6 +47,7 @@ func (s *IndexedDBStore) start() {
 					s.mu.Unlock()
 				}
 			}
+			s.endMutation(op.key, err != nil)
 			if op.done != nil {
 				op.done <- err
 			}
@@ -53,7 +56,7 @@ func (s *IndexedDBStore) start() {
 			if fb != nil {
 				err = fb.Delete(op.key)
 				if err != nil {
-					s.syncNativeKeyFromFallback(fb, op.key)
+					s.syncNativeKeyFromFallback(fb, op.key, 1)
 					if flushErr == nil {
 						flushErr = err
 					}
@@ -62,6 +65,7 @@ func (s *IndexedDBStore) start() {
 					s.mu.Unlock()
 				}
 			}
+			s.endMutation(op.key, err != nil)
 			if op.done != nil {
 				op.done <- err
 			}
@@ -122,7 +126,7 @@ func (s *IndexedDBStore) start() {
 	}
 }
 
-func (s *IndexedDBStore) syncNativeKeyFromFallback(fb Backend, key string) {
+func (s *IndexedDBStore) syncNativeKeyFromFallback(fb Backend, key string, self int) {
 	if fb == nil {
 		return
 	}
@@ -130,13 +134,7 @@ func (s *IndexedDBStore) syncNativeKeyFromFallback(fb Backend, key string) {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	if ok {
-		s.cache[key] = v
-	} else {
-		delete(s.cache, key)
-	}
-	s.mu.Unlock()
+	s.applySyncedKey(key, v, ok, self)
 }
 
 func (s *IndexedDBStore) nativeReadFresh(fb Backend, key string) (string, bool, error) {
@@ -164,7 +162,7 @@ func (s *IndexedDBStore) nativeSetDurable(fb Backend, key, value string) error {
 	if fb != nil {
 		err := setDurableOnBackend(context.Background(), fb, key, value)
 		if err != nil {
-			s.syncNativeKeyFromFallback(fb, key)
+			s.syncNativeKeyFromFallback(fb, key, 0)
 			s.mu.Lock()
 			s.lastErr = err
 			s.mu.Unlock()
@@ -213,10 +211,10 @@ func (s *IndexedDBStore) nativeRefresh(fb Backend) error {
 	if !ok {
 		return nil
 	}
-	s.beginRefresh()
+	tok := s.beginRefresh()
 	keys, err := lister.Keys("", 4096)
 	if err != nil {
-		s.finishRefresh(nil)
+		s.finishRefresh(tok, nil)
 		return err
 	}
 	next := make(map[string]string, len(keys))
@@ -225,6 +223,6 @@ func (s *IndexedDBStore) nativeRefresh(fb Backend) error {
 			next[k] = v
 		}
 	}
-	s.finishRefresh(next)
+	s.finishRefresh(tok, next)
 	return nil
 }

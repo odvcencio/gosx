@@ -568,17 +568,38 @@ func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
 	if err := w.Presence.UnmarshalJSON(raw); err != nil {
 		return err
 	}
-	var payload struct {
-		Materials   []Record        `json:"materials"`
-		PostEffects json.RawMessage `json:"postEffects"`
-		Particles   []struct {
-			Compute bool `json:"compute"`
-		} `json:"particles"`
+	if len(raw) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+		return nil
 	}
-	if len(raw) > 0 && bytes.TrimSpace(raw)[0] == '{' && json.Unmarshal(raw, &payload) == nil {
-		w.Materials = payload.Materials
-		w.PostEffects = payload.PostEffects
-		w.Particles = payload.Particles
+	// Each field decodes on its own: a malformed entry must not hide the valid
+	// declarations beside it, because the server gates feature chunks on them.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	w.PostEffects = fields["postEffects"]
+	var materials []json.RawMessage
+	if json.Unmarshal(fields["materials"], &materials) == nil {
+		for _, item := range materials {
+			var record Record
+			if json.Unmarshal(item, &record) == nil {
+				w.Materials = append(w.Materials, record)
+			}
+		}
+	}
+	var particles []json.RawMessage
+	if json.Unmarshal(fields["particles"], &particles) == nil {
+		for _, item := range particles {
+			var particle struct {
+				Compute json.RawMessage `json:"compute"`
+			}
+			// The runtime reads particle.compute by JavaScript truthiness, so a
+			// malformed entry counts as compute and the chunk is requested.
+			compute := json.Unmarshal(item, &particle) != nil || TruthyJSON(particle.Compute)
+			w.Particles = append(w.Particles, struct {
+				Compute bool `json:"compute"`
+			}{Compute: compute})
+		}
 	}
 	return nil
 }

@@ -32,9 +32,9 @@
     }
     // A spectral ocean needs the FFT chunk; if it cannot load, the renderer keeps the Gerstner ocean.
     if ((props.scene || props).environment?.ocean?.spectrum || ((props.scene || props).computeGraphs || props.computeGraphs)?.length) { try { await ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; }
-    for (const [on, kind, key] of [[props.shaderWarmup, "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
+    for (const [on, kind, key] of [[sceneShaderWarmupSpec(props), "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
     // Warmup may declare a depth effect before it appears in the live chain.
-    const warmupEffects = props.shaderWarmup?.postEffects;
+    const warmupEffects = sceneShaderWarmupSpec(props)?.postEffects;
     const usesDepthFX = (effect: any) => {
       const kind = typeof effect === "string" ? effect : effect?.kind;
       return kind === "decals" || kind === "motionBlur";

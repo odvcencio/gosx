@@ -57,6 +57,9 @@ func (s *IndexedDBStore) markUnavailable(err error) {
 		}
 		s.replayDirtyLocked(fb)
 	}
+	// The writer loop never runs, so queued writes will not commit: the replay
+	// above is the only write, and nothing stays pending.
+	s.muts = make(map[string]*mutation)
 	s.dirty = make(map[string]struct{})
 	s.mu.Unlock()
 	close(s.readyCh)
@@ -95,36 +98,13 @@ func (s *IndexedDBStore) start() {
 			s.cache[k] = v
 		}
 	}
-	pendingDirty := make(map[string]struct{}, len(s.dirty))
-	for k := range s.dirty {
-		pendingDirty[k] = struct{}{}
-	}
 	s.hydrated = true
 	s.dirty = make(map[string]struct{})
 	s.mu.Unlock()
 	close(s.readyCh)
 
 	var flushErr error
-	// Persist any writes or deletes performed before initial hydration completed.
-	for k := range pendingDirty {
-		s.mu.RLock()
-		v, ok := s.cache[k]
-		s.mu.RUnlock()
-		var op idbOp
-		if ok {
-			op = idbOp{kind: idbOpSet, key: k, value: v}
-		} else {
-			op = idbOp{kind: idbOpDelete, key: k}
-		}
-		if werr := s.applyIDBOp(db, op); werr != nil {
-			if flushErr == nil {
-				flushErr = werr
-			}
-			s.setLastError(werr)
-			s.syncKeyFromDB(db, k)
-		}
-	}
-
+	// Writes made before hydration completed are in the queue; the loop is their only writer.
 	for {
 		select {
 		case op := <-s.opCh:
@@ -149,18 +129,12 @@ func (s *IndexedDBStore) setLastError(err error) {
 	s.mu.Unlock()
 }
 
-func (s *IndexedDBStore) syncKeyFromDB(db js.Value, key string) {
+func (s *IndexedDBStore) syncKeyFromDB(db js.Value, key string, self int) {
 	val, exists, err := s.readKeyFromDB(db, key)
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	if exists {
-		s.cache[key] = val
-	} else {
-		delete(s.cache, key)
-	}
-	s.mu.Unlock()
+	s.applySyncedKey(key, val, exists, self)
 }
 
 func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
@@ -192,7 +166,7 @@ func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
 		err := s.setDurableInDB(db, op.key, op.value)
 		if err != nil {
 			s.setLastError(err)
-			s.syncKeyFromDB(db, op.key)
+			s.syncKeyFromDB(db, op.key, 0)
 		} else {
 			s.setLastError(nil)
 			s.mu.Lock()
@@ -219,18 +193,18 @@ func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
 			s.mu.Unlock()
 		} else {
 			s.setLastError(err)
-			s.syncKeyFromDB(db, op.key)
+			s.syncKeyFromDB(db, op.key, 0)
 		}
 		if op.resCh != nil {
 			op.resCh <- idbOpResult{value: val, exists: exists, err: err}
 		}
 	case idbOpRefresh:
-		s.beginRefresh()
+		tok := s.beginRefresh()
 		entries, err := s.hydrateFromDB(db)
 		if err == nil {
-			s.finishRefresh(entries)
+			s.finishRefresh(tok, entries)
 		} else {
-			s.finishRefresh(nil)
+			s.finishRefresh(tok, nil)
 		}
 		if op.resCh != nil {
 			op.resCh <- idbOpResult{err: err}
@@ -242,8 +216,9 @@ func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
 			if *flushErr == nil {
 				*flushErr = err
 			}
-			s.syncKeyFromDB(db, op.key)
+			s.syncKeyFromDB(db, op.key, 1)
 		}
+		s.endMutation(op.key, err != nil)
 		if op.done != nil {
 			op.done <- err
 		}
@@ -378,7 +353,7 @@ func (s *IndexedDBStore) hydrateFromDB(db js.Value) (entries map[string]string, 
 func (s *IndexedDBStore) applyIDBOp(db js.Value, op idbOp) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("storage: indexedDB write: %v", r)
+			err = wrapRecovered("storage: indexedDB write", r)
 		}
 	}()
 
@@ -651,6 +626,9 @@ func (s *IndexedDBStore) swapKeyInDB(db js.Value, key, expectVal string, expectE
 func jsError(v js.Value, fallback string) error {
 	if !v.IsUndefined() && !v.IsNull() {
 		msg := v.Get("message")
+		if isQuotaExceeded(v) {
+			return fmt.Errorf("storage: indexedDB: %w: %s", ErrQuotaExceeded, msg.String())
+		}
 		if msg.Type() == js.TypeString && msg.String() != "" {
 			return fmt.Errorf("storage: indexedDB: %s", msg.String())
 		}

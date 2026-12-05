@@ -1452,7 +1452,7 @@
 
   // An instanced caster's instances move its shadow without touching a mesh object: its count and its matrices
   // (rewritten each frame by an instance stream) belong in the pass hash. Scenes with no instanced caster add 0.
-  function sceneShadowInstancedHash(instanced: any) {
+  function sceneShadowInstancedHash(instanced: any, geometryGeneration?: any) {
     var h = 0;
     if (!instanced) return h;
     for (var im = 0; im < instanced.length; im++) {
@@ -1460,7 +1460,7 @@
       if (!ic || !ic.castShadow || (ic.shadowCulled !== undefined ? ic.shadowCulled : ic.viewCulled)) continue;
       var icount = sceneNumber(ic.instanceCount, sceneNumber(ic.count, 0));
       var itf = ic._cachedTransforms || ic.transforms;
-      h += icount * 19.0 + im * 23.0;
+      h += icount * 19.0 + im * 23.0 + (geometryGeneration ? geometryGeneration(ic) * 7919.0 * ((im % 7) + 1) : 0); // a custom mesh's silhouette also changes with its vertices or indices
       if (itf) for (var iq = 0, ilen = Math.min(itf.length, icount * 16); iq < ilen; iq++) h += (itf[iq] || 0) * ((iq % 61) + 1);
     }
     return h;
@@ -1525,7 +1525,7 @@
       casterCount++;
     }
     h += casterCount * 17.0;
-    h += sceneShadowInstancedHash(opts.instancedMeshes);
+    h += sceneShadowInstancedHash(opts.instancedMeshes, opts.geometryGeneration);
     return h;
   }
 
@@ -1557,7 +1557,7 @@
       splitNear: shadowResources && typeof shadowResources.splitNear === "number" ? shadowResources.splitNear : 0,
       splitFar: shadowResources && typeof shadowResources.splitFar === "number" ? shadowResources.splitFar : 0,
       shadowSize: shadowResources && typeof shadowResources.size === "number" ? shadowResources.size : 0,
-      instancedMeshes: bundle.instancedMeshes,
+      instancedMeshes: bundle.instancedMeshes, geometryGeneration: sceneShadowGeometryGeneration(shadowState),
     });
     if (shadowResources._lastPassHash === passHash) {
       return;
@@ -8649,7 +8649,7 @@
 
     // Persistent shadow pass state — reuses one GL buffer and one scratch
     // Float32Array across all objects and lights, grown as needed.
-    var shadowState = { buffer: gl.createBuffer(), scratch: null, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer, drawInstancedMeshCasters: drawInstancedShadowCasters };
+    var shadowState = { buffer: gl.createBuffer(), scratch: null, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer, drawInstancedMeshCasters: drawInstancedShadowCasters, instancedGeometry: getInstancedGeometry };
 
 	    // Pre-allocated scratch buffers for view/projection matrices (Fix 8).
 	    var scratchViewMatrix = new Float32Array(16);
@@ -10799,7 +10799,7 @@
 
     // Look up or generate geometry for an instanced mesh entry.
     function getInstancedGeometry(mesh) {
-      var custom = sceneWebGLResolveInstancedBufferGeometry(instancedGeometryCache, mesh, generateInstancedGeometry);
+      var custom = sceneWebGLResolveInstancedBufferGeometry(instancedGeometryCache, mesh, generateInstancedGeometry, { gl: gl, vbos: staticMeshArrayVBOs, owned: pointsEntryBuffers });
       if (custom) return custom;
       var kind = normalizeInstancedGeometryKind(mesh && mesh.kind);
       var size = sceneNumber(mesh && mesh.size, 0);
@@ -11476,7 +11476,29 @@
     if (sameObject) return rec.revision === v.revision && rec.count === v.count && rec.positions === v.positions && rec.normals === v.normals && rec.uvs === v.uvs && rec.tangents === v.tangents && rec.indices === v.indices;
     return sceneWebGLInstancedVertsMatch(rec, v);
   }
-  function sceneWebGLResolveInstancedBufferGeometry(cache: any, mesh: any, gen: any): any {
+  // sceneShadowGeometryGeneration reads the generation of a custom caster's resolved geometry; it rises each
+  // time the mesh's vertices or indices are rebuilt, so the shadow pass hash sees an edit that moves no matrix.
+  function sceneShadowGeometryGeneration(shadowState: any): any {
+    var resolve = shadowState && shadowState.instancedGeometry;
+    return resolve ? function(mesh: any) { var geom = mesh && mesh.vertices ? resolve(mesh) : null; return geom && geom.generation ? geom.generation : 0; } : undefined;
+  }
+  // sceneWebGLReleaseInstancedGeometry frees the GL buffers of a custom geometry record that a rebuild replaced.
+  function sceneWebGLReleaseInstancedGeometry(rec: any, ctx: any): void {
+    var geom = rec && rec.geom, owners = [geom, geom && geom._unindexed];
+    for (var oi = 0; oi < owners.length; oi++) {
+      var owner = owners[oi];
+      if (!owner) continue;
+      var arrays = [owner.positions, owner.normals, owner.uvs, owner.tangents];
+      for (var ai = 0; ai < arrays.length; ai++) {
+        var buf = arrays[ai] && ctx.vbos.get(arrays[ai]);
+        if (!buf) continue;
+        ctx.gl.deleteBuffer(buf); ctx.owned.delete(buf); ctx.vbos.delete(arrays[ai]);
+      }
+      var elems = ctx.vbos._elem, elem = owner.indices && elems && elems.get(owner.indices);
+      if (elem) { ctx.gl.deleteBuffer(elem); ctx.owned.delete(elem); elems.delete(owner.indices); }
+    }
+  }
+  function sceneWebGLResolveInstancedBufferGeometry(cache: any, mesh: any, gen: any, ctx?: any): any {
     if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
     var v = mesh.vertices, retained = sceneWebGLInstancedRetainsContent(v), epoch = 0;
     var cache = cache, bufCache = cache._buffers || (cache._buffers = new WeakMap()), cached = bufCache.get(v);
@@ -11484,14 +11506,15 @@
     var byId = mesh.id ? (cache._byId || (cache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
     if (sceneWebGLInstancedRecordMatches(prev, v, retained, false)) { prev.seenEpoch = epoch; bufCache.set(v, prev); return prev.geom; }
     // The geometry changed: retire what it replaces, then build from the current streams.
-    if (cached && cached.retired !== true) cached.retired = true;
-    if (prev && prev !== cached && prev.retired !== true) prev.retired = true;
+    if (cached && cached.retired !== true) { cached.retired = true; if (ctx) sceneWebGLReleaseInstancedGeometry(cached, ctx); }
+    if (prev && prev !== cached && prev.retired !== true) { prev.retired = true; if (ctx) sceneWebGLReleaseInstancedGeometry(prev, ctx); }
     // Mutable streams are built from the private copy: the generated geometry can alias its
     // input arrays, and GPU buffers are cached by array identity, so aliasing the caller's
     // array would keep serving the old upload after the next in-place edit.
     var snap = retained ? null : sceneWebGLInstancedSnapshot(v);
     var bufGeom = gen("gltf-mesh", { vertices: snap ? Object.assign({}, v, { positions: snap.positions, normals: snap.normals, uvs: snap.uvs, tangents: snap.tangents, indices: snap.indices }) : v });
     var rec: any = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, revision: retained ? v.revision : null, snap: snap, seenEpoch: epoch, retired: false, geom: bufGeom };
+    if (bufGeom && typeof bufGeom === "object") bufGeom.generation = cache._generation = (cache._generation | 0) + 1;
     bufCache.set(v, rec);
     if (byId) byId.set(mesh.id, rec);
     return bufGeom;

@@ -115,3 +115,51 @@ test("WebGL rebuilds mutable custom geometry that is edited in place", () => {
   assert.equal(uploaded(), true, "the edited vertex never reached the GPU");
   h.renderer.dispose();
 });
+
+test("WebGL frees the buffers of replaced custom geometry across repeated same-size edits", () => {
+  const h = createWebGLRendererForPost({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const bundle = bundleFor(api, vertices());
+  const gl = h.canvas.getContext("webgl2");
+  const frame = () => h.renderer.render({ ...bundle, instancedMeshes: [...bundle.instancedMeshes] }, viewport);
+  const live = () => gl.ops.filter((op) => op[0] === "createBuffer").length - gl.ops.filter((op) => op[0] === "deleteBuffer").length;
+  const positions = bundle.instancedMeshes[0].vertices.positions;
+  frame(); frame();
+  positions[0] = 1; frame();
+  const baseline = live();
+  for (let i = 2; i < 12; i++) { positions[0] = i; frame(); }
+  assert.ok(live() - baseline < 4, `live GL buffers grew from ${baseline} to ${live()} across 10 edits`);
+  h.renderer.dispose();
+});
+
+test("WebGL redraws the shadow of a custom caster whose indices alone changed", () => {
+  const h = createWebGLRendererForPost({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const gl = h.canvas.getContext("webgl2");
+  let shadowDraws = 0;
+  for (const fn of ["drawElementsInstanced", "drawArraysInstanced"]) {
+    const original = gl[fn];
+    gl[fn] = function (...args) {
+      const source = this._activeProgram ? this.programShaderSources(this._activeProgram) : "";
+      if (source.includes("u_lightViewProjection *") && source.includes("a_instanceMatrix")) shadowDraws += 1;
+      return original.apply(this, args);
+    };
+  }
+  const light = api.normalizeSceneLight({ id: "sun", kind: "directional", x: 4, y: 6, z: 8, intensity: 1, castShadow: true }, 0, null);
+  const state = api.createSceneState({ scene: { instancedMeshes: [{ id: "custom", kind: "gltf-mesh", count: 2, castShadow: true, receiveShadow: true, color: "#226633", vertices: vertices(), transforms }] } }, { tier: "full" });
+  const bundle = api.createSceneRenderBundle(320, 180, "#000", { x: 0, y: 0, z: 6, fov: 72, near: 0.05, far: 128 }, [], [], [], [], [light], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false, { retainedGeometry: true });
+  const view = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
+  const frame = () => {
+    const before = shadowDraws;
+    h.renderer.render({ ...bundle, instancedMeshes: [...bundle.instancedMeshes] }, view);
+    return shadowDraws - before;
+  };
+  const first = frame();
+  assert.ok(first > 0, "the first frame draws the caster into the shadow map");
+  frame();
+  assert.equal(frame(), 0, "an unchanged frame skips the shadow pass");
+  const indices = bundle.instancedMeshes[0].vertices.indices;
+  [indices[1], indices[2]] = [indices[2], indices[1]];
+  assert.equal(frame(), first, "an index-only edit must redraw the shadow caster");
+  h.renderer.dispose();
+});

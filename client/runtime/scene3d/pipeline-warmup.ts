@@ -93,7 +93,7 @@ function sceneShaderWarmupCounts(renderer: any): any {
 // A replacement renderer (WebGPU device loss, WebGL fallback) restarts the
 // warm-up.
 function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: any): any {
-  const spec = props && props.shaderWarmup;
+  const spec = props && (props.shaderWarmup || (props.scene && props.scene.shaderWarmup));
   if (!spec || !mount || !renderer) return null;
   let state = sceneShaderWarmups.get(mount);
   if (!state || state.renderer !== renderer) {
