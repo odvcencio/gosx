@@ -4,6 +4,10 @@
 
 ### Added
 
+- `physics/verlet` simulates 2D ropes, cloth grids, a pendulum, a seeded wind
+  field and one-way capes and tails with position-based dynamics. Every step
+  takes `dt` from the caller, solids are an optional `SolidAt(x, y)` interface,
+  and steps are deterministic and do not allocate.
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.

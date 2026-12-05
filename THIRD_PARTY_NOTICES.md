@@ -36,6 +36,10 @@ Ported into GoSX:
   and seamless-loop helpers (`assets/engine/core/rng.js`,
   `assets/engine/core/period.js`); GoSX mixes hashes with SplitMix64.
 - The closed-form damped spring (`assets/engine/anim/spring.js`).
+- Verlet points and sticks, ropes, cloth grids, the polar pendulum, the pull
+  bond and the seeded wind field (`assets/engine/phys/verlet.js`), and
+  one-way follow-the-leader chains (`assets/engine/anim/chain.js`), in
+  `physics/verlet`. Drag is per second, not per 60 Hz step.
 - Buffered input with consume (`assets/engine/core/input.js`).
 - Hitstop, timed slow motion and frame-time jitter snapping
   (`assets/engine/core/loop.js`), and the event feedback table that applies
