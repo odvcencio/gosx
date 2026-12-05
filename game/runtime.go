@@ -1,3 +1,7 @@
+// Timing controls adapted from pixelcore, https://github.com/xikhar/pixelcore,
+// commit 0f429331b51c02bf42aece0c371ec30704129adc.
+// MIT License, Copyright (c) 2026 Shikhar. See THIRD_PARTY_NOTICES.md.
+
 package game
 
 import (
@@ -27,9 +31,12 @@ const (
 // Frame describes one advanced render frame and its fixed simulation work.
 //
 // Delta is game time: the clamped real delta times the time scale, and zero
-// while paused. RealDelta is the clamped delta before scaling. At scale 1 and
-// not paused the two are equal. Steps is the total number of fixed steps run
-// since the clock started.
+// while paused. RealDelta is the clamped delta before scaling and before any
+// jitter snapping. At scale 1, not paused and with jitter snapping off, the two
+// are equal; snapping can move Delta to a whole or half fixed step, and slow
+// motion lowers it. TimeScale is the persistent scale times the active slow
+// motion multiplier. Steps is the total number of fixed steps run since the
+// clock started; slots frozen by hitstop are counted in FrozenSteps instead.
 //
 // DroppedDuration is game time the frame did not run as fixed steps and will
 // never run: under CatchUpDrop, what was left after MaxSubsteps steps; under
@@ -49,6 +56,7 @@ type Frame struct {
 	Paused          bool          `json:"paused,omitempty"`
 	Steps           uint64        `json:"steps,omitempty"`
 	FixedStep       time.Duration `json:"fixedStep"`
+	FrozenSteps     int           `json:"frozenSteps,omitempty"`
 	FixedSteps      int           `json:"fixedSteps"`
 	Alpha           float64       `json:"alpha"`
 	Time            time.Duration `json:"time"`
@@ -120,20 +128,23 @@ func monotonicNow() time.Duration { return time.Since(processStart) }
 
 // Clock converts variable render deltas into bounded fixed simulation steps.
 type Clock struct {
-	fixedStep   time.Duration
-	maxDelta    time.Duration
-	maxSubsteps int
-	catchUp     CatchUp
-	budget      time.Duration // < 0 means no bound
-	wallClock   func() time.Duration
-	accumulator time.Duration
-	lag         time.Duration // due steps carried under CatchUpLag, a multiple of fixedStep
-	frame       uint64
-	elapsed     time.Duration
-	steps       uint64
-	paused      bool
-	scale       float64
-	scaleFrac   float64 // sub-nanosecond remainder of scaled deltas
+	fixedStep    time.Duration
+	maxDelta     time.Duration
+	maxSubsteps  int
+	catchUp      CatchUp
+	budget       time.Duration // < 0 means no bound
+	wallClock    func() time.Duration
+	accumulator  time.Duration
+	lag          time.Duration // due steps carried under CatchUpLag, a multiple of fixedStep
+	frame        uint64
+	elapsed      time.Duration
+	steps        uint64
+	paused       bool
+	scale        float64
+	scaleFrac    float64 // sub-nanosecond remainder of scaled deltas
+	feel         ClockFeelState
+	jitterSnap   bool // display setting; kept out of snapshots and Restore
+	frozenUpdate func(time.Duration)
 }
 
 // SetPaused freezes or resumes game time. While paused, Advance still returns
@@ -277,7 +288,11 @@ func (c *Clock) Advance(delta time.Duration) Frame {
 	if c == nil {
 		return Frame{}
 	}
-	return c.plan(delta)
+	frame := c.plan(delta)
+	if c.feel.HitstopTicks > 0 || c.feel.SlowTicks > 0 {
+		return c.runSlots(frame, nil, nil)
+	}
+	return frame
 }
 
 // AdvanceFunc advances the clock by delta and runs the frame's fixed steps
@@ -294,24 +309,10 @@ func (c *Clock) AdvanceFunc(delta time.Duration, step func(tick uint64)) Frame {
 	if c == nil {
 		return Frame{}
 	}
-	frame := c.plan(delta)
 	if step == nil {
-		return frame
+		return c.Advance(delta)
 	}
-	first := frame.Steps - uint64(frame.FixedSteps) + 1
-	budgeted := c.budgeted()
-	var start time.Duration
-	if budgeted && frame.FixedSteps > 1 {
-		start = c.wallClock()
-	}
-	ran := 0
-	for ; ran < frame.FixedSteps; ran++ {
-		if ran > 0 && budgeted && c.wallClock()-start >= c.budget {
-			break
-		}
-		step(first + uint64(ran))
-	}
-	return c.settle(frame, ran)
+	return c.runSlots(c.plan(delta), func(tick uint64, _ int) { step(tick) }, nil)
 }
 
 // budgeted reports whether the frame's fixed steps run within a wall-time
@@ -331,9 +332,17 @@ func (c *Clock) plan(delta time.Duration) Frame {
 		delta = c.maxDelta
 	}
 	realDelta := delta
+	if c.jitterSnap && !c.paused {
+		delta = c.feel.SnapDelta(delta, c.fixedStep)
+		// A snapped delta, including an odd-step remainder, never passes MaxDelta.
+		if delta > c.maxDelta {
+			delta = c.maxDelta
+		}
+	}
+	effectiveScale := float64(c.scale * c.feel.Scale())
 	var scaled, dropped time.Duration
 	if !c.paused {
-		exact := float64(delta)*c.scale + c.scaleFrac
+		exact := float64(float64(delta)*effectiveScale) + c.scaleFrac
 		switch {
 		case exact < twoPow63:
 			whole := math.Floor(exact)
@@ -389,7 +398,7 @@ func (c *Clock) plan(delta time.Duration) Frame {
 		Index:           c.frame,
 		Delta:           scaled,
 		RealDelta:       realDelta,
-		TimeScale:       c.scale,
+		TimeScale:       effectiveScale,
 		Paused:          c.paused,
 		Steps:           c.steps,
 		FixedStep:       c.fixedStep,
@@ -430,6 +439,7 @@ func (c *Clock) restore(frame uint64, elapsed time.Duration) {
 	c.accumulator = 0
 	c.lag = 0
 	c.scaleFrac = 0
+	c.feel = ClockFeelState{}
 }
 
 // System runs runtime work in a specific phase.
@@ -482,11 +492,13 @@ type Event struct {
 // Context is passed to systems for each phase.
 //
 // Frame is the frame being advanced. In PhaseUpdate and PhaseFixedUpdate it is
-// the clock's plan for the frame. Under CatchUpDrop the plan is final. Under
-// CatchUpLag the wall-time budget can stop the fixed steps early: the plan
-// then counts steps that did not run, and PhaseLateUpdate and PhaseRender see
-// the settled frame, with FixedSteps, Steps and Time counting the steps that
-// ran and Lag the rest. Tick is exact in every phase.
+// the clock's plan for the frame. The plan counts every slot, frozen or not.
+// Slots frozen by hitstop do not advance time, and under CatchUpLag the
+// wall-time budget can stop the fixed steps early. PhaseLateUpdate and
+// PhaseRender see the settled frame: FixedSteps, Steps and Time count the
+// steps that ran, FrozenSteps the frozen slots and Lag the steps that the
+// budget deferred. Without hitstop or a budget stop, the plan is final. Tick is
+// exact in every phase.
 //
 // The runtime reuses one Context, its NetworkInputs map and the input bytes in
 // it for every Step, so a steady-state Step allocates nothing. Do not keep the
@@ -669,28 +681,15 @@ func (r *Runtime) Step(delta time.Duration) (Frame, error) {
 		}
 	}
 	capture(r.runPhase(ctx, PhaseUpdate, frame.Delta, 0))
-	budgeted := r.clock.budgeted()
-	var start time.Duration
-	if budgeted && frame.FixedSteps > 1 {
-		start = r.clock.wallClock()
-	}
-	ran := 0
-	for ; ran < frame.FixedSteps; ran++ {
-		if ran > 0 && budgeted && r.clock.wallClock()-start >= r.clock.budget {
-			break
-		}
+	frame = r.clock.runSlots(frame, func(_ uint64, index int) {
 		r.input.BeginFixedStep()
-		capture(r.runPhase(ctx, PhaseFixedUpdate, frame.FixedStep, ran))
+		capture(r.runPhase(ctx, PhaseFixedUpdate, frame.FixedStep, index))
 		if r.physics != nil && !r.manualPhysics {
 			r.physics.StepFixed()
 		}
 		r.input.EndFixedStep()
-	}
-	if ran < frame.FixedSteps {
-		frame = r.clock.settle(frame, ran)
-		r.frame = frame
-		ctx.Frame = frame
-	}
+	}, func(index int) { capture(r.runPhase(ctx, PhaseFrozenUpdate, frame.FixedStep, index)) })
+	r.frame, ctx.Frame = frame, frame
 	capture(r.runPhase(ctx, PhaseLateUpdate, frame.Delta, 0))
 	capture(r.runPhase(ctx, PhaseRender, frame.Delta, 0))
 	if r.sceneDirty {
@@ -724,7 +723,9 @@ func (r *Runtime) runPhase(ctx *Context, phase Phase, delta time.Duration, fixed
 }
 
 // Tick lets Runtime satisfy sim.Simulation. It applies collected network input
-// and advances exactly one fixed simulation step.
+// and advances the clock by one fixed step of real time. That yields one
+// simulation step at time scale 1. A frozen hitstop slot, a time scale or slow
+// motion below 1, or a pause can yield none, and a scale above 1 can yield more.
 func (r *Runtime) Tick(inputs map[string]simcore.Input) {
 	if r == nil {
 		return
@@ -927,8 +928,20 @@ func (f SnapshotCodecFuncs) State(r *Runtime) []byte {
 // is the format before the field existed: the clock, time control and physics.
 // Version 2 adds the fixed step that wrote the snapshot (FixedStepNanos), the
 // clock remainder (AccumulatorNanos and ScaleFrac) and the gathered time of
-// Every and EveryInterval wrappers (Cadence).
-const RuntimeStateVersion = 2
+// Every and EveryInterval wrappers (Cadence). Version 3 adds Feel, the timed
+// hitstop, slow motion and half-step remainder of the clock. Snapshot writes
+// version 3 only while that state is non-empty, and version 2 otherwise, so a
+// runtime with no active effect writes the same bytes as before and an older
+// build still loads it. Restore reads versions 1 to 3.
+const RuntimeStateVersion = 3
+
+// snapshotVersion is the version a restorable snapshot of r is written with.
+func (r *Runtime) snapshotVersion() int {
+	if r.clock != nil && r.clock.feel != (ClockFeelState{}) {
+		return 3
+	}
+	return 2
+}
 
 // RuntimeState is the default snapshot/state payload.
 type RuntimeState struct {
@@ -973,6 +986,10 @@ type RuntimeState struct {
 	// World holds registered world content. Only a SaveCodec snapshot writes
 	// it; the default snapshot leaves it out.
 	World *WorldSave `json:"world,omitempty"`
+	// Feel saves the timed clock controls (version 3). Snapshots without it,
+	// and legacy ones, reset them on Restore. JitterSnap is a display setting
+	// and is not saved.
+	Feel *ClockFeelState `json:"feel,omitempty"`
 }
 
 // Snapshot returns a restorable runtime checkpoint for sim.Runner. Unlike State
@@ -1026,7 +1043,7 @@ func (r *Runtime) RestoreSnapshot(snapshot []byte) error {
 }
 
 func (r *Runtime) restoreDefaultSnapshot(snapshot []byte) error {
-	if bytes.HasPrefix(snapshot, []byte(binaryRuntimeMagic)) {
+	if bytes.HasPrefix(snapshot, []byte("GSR")) {
 		state, physBytes, err := decodeBinaryRuntimeState(snapshot)
 		if err != nil {
 			return err
@@ -1100,6 +1117,12 @@ func decodeRuntimeState(snapshot []byte) (RuntimeState, error) {
 	if _, err := state.elapsed(); err != nil {
 		return state, err
 	}
+	if state.Feel != nil && state.Version < 3 {
+		return state, fmt.Errorf("game: snapshot version %d carries clock feel state, which needs version 3", state.Version)
+	}
+	if state.Feel != nil && !state.Feel.Valid() {
+		return state, errors.New("game: invalid clock feel state")
+	}
 	if state.Version < 2 {
 		return state, nil
 	}
@@ -1155,6 +1178,9 @@ func (r *Runtime) applyRuntimeState(state RuntimeState) {
 	if r.clock != nil {
 		elapsed, _ := state.elapsed() // decodeRuntimeState has checked it
 		r.clock.restore(state.Frame, elapsed)
+		if state.Feel != nil {
+			r.clock.feel = *state.Feel
+		}
 		// The remainder fits the step that wrote it. With another step it starts
 		// from zero, as it does for a version 1 snapshot.
 		if state.Version >= 2 && time.Duration(state.FixedStepNanos) == r.clock.fixedStep {
@@ -1201,7 +1227,13 @@ func (r *Runtime) State() []byte {
 	return r.defaultState(false)
 }
 
-const binaryRuntimeMagic = "GSR1"
+// binaryRuntimeMagic opens a binary snapshot whose clock carries no feel state
+// (snapshot version 1 or 2). binaryRuntimeMagicFeel opens one that does (version
+// 3); an older build then rejects it by its header instead of misparsing it.
+const (
+	binaryRuntimeMagic     = "GSR1"
+	binaryRuntimeMagicFeel = "GSR2"
+)
 
 func (r *Runtime) defaultState(restorable bool) []byte {
 	if r.physics != nil && !r.jsonSnapshots {
@@ -1234,17 +1266,33 @@ func (r *Runtime) defaultBinaryState(restorable bool) []byte {
 			flags |= 1 << 2
 		}
 	}
+	magic := binaryRuntimeMagic
+	if restorable && r.snapshotVersion() >= 3 {
+		flags |= 1 << 3
+		magic = binaryRuntimeMagicFeel
+	}
 	var cadence []CadenceState
 	if restorable {
 		cadence = r.cadenceStates()
 	}
 	physSize := r.physics.BinarySize()
 	buf := make([]byte, 0, 64+len(cadence)*32+physSize)
-	buf = append(buf, binaryRuntimeMagic...)
+	buf = append(buf, magic...)
 	buf = append(buf, flags)
 	buf = binary.LittleEndian.AppendUint64(buf, r.frame.Index)
 	buf = binary.LittleEndian.AppendUint64(buf, uint64(nanos))
 	buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(scale))
+	if flags&(1<<3) != 0 {
+		f := r.clock.feel
+		buf = binary.LittleEndian.AppendUint64(buf, f.HitstopTicks)
+		buf = binary.LittleEndian.AppendUint64(buf, f.SlowTicks)
+		buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(f.SlowScale))
+		var half byte
+		if f.HalfRemainder {
+			half = 1
+		}
+		buf = append(buf, half)
+	}
 	if restorable {
 		var acc, lag int64
 		var frac float64
@@ -1301,10 +1349,24 @@ func readBinString(data []byte, off *int) (string, error) {
 func decodeBinaryRuntimeState(data []byte) (RuntimeState, []byte, error) {
 	var state RuntimeState
 	const minHdr = 4 + 1 + 8 + 8 + 8
-	if len(data) < minHdr || string(data[:4]) != binaryRuntimeMagic {
+	if len(data) < minHdr || string(data[:3]) != "GSR" {
 		return state, nil, errors.New("game: invalid binary snapshot header")
 	}
+	var knownFlags uint8 = 1<<0 | 1<<1 | 1<<2
+	switch string(data[:4]) {
+	case binaryRuntimeMagic:
+	case binaryRuntimeMagicFeel:
+		knownFlags |= 1 << 3
+	default:
+		return state, nil, fmt.Errorf("game: binary snapshot format %q is not supported (newest is %q)", data[:4], binaryRuntimeMagicFeel)
+	}
 	flags := data[4]
+	if flags&^knownFlags != 0 {
+		return state, nil, fmt.Errorf("game: binary snapshot has unknown flag bits %#x", flags&^knownFlags)
+	}
+	if feelMagic := string(data[:4]) == binaryRuntimeMagicFeel; feelMagic != (flags&(1<<3) != 0) {
+		return state, nil, errors.New("game: binary snapshot header and clock feel flag disagree")
+	}
 	restorable := flags&(1<<0) != 0
 	hasClock := flags&(1<<1) != 0
 	paused := flags&(1<<2) != 0
@@ -1322,11 +1384,32 @@ func decodeBinaryRuntimeState(data []byte) (RuntimeState, []byte, error) {
 		state.TimeScale = &scale
 		state.Paused = &paused
 	}
+	if flags&(1<<3) != 0 {
+		if !restorable || off+25 > len(data) {
+			return state, nil, errors.New("game: truncated binary clock feel state")
+		}
+		f := &ClockFeelState{}
+		f.HitstopTicks = binary.LittleEndian.Uint64(data[off : off+8])
+		off += 8
+		f.SlowTicks = binary.LittleEndian.Uint64(data[off : off+8])
+		off += 8
+		f.SlowScale = math.Float64frombits(binary.LittleEndian.Uint64(data[off : off+8]))
+		off += 8
+		if data[off] > 1 || !f.Valid() {
+			return state, nil, errors.New("game: invalid binary clock feel state")
+		}
+		f.HalfRemainder = data[off] == 1
+		off++
+		state.Feel = f
+	}
 	if restorable {
 		if off+36 > len(data) {
 			return state, nil, errors.New("game: truncated binary snapshot clock state")
 		}
-		state.Version = RuntimeStateVersion
+		state.Version = 2
+		if flags&(1<<3) != 0 {
+			state.Version = 3
+		}
 		state.FixedStepNanos = int64(binary.LittleEndian.Uint64(data[off : off+8]))
 		off += 8
 		state.AccumulatorNanos = int64(binary.LittleEndian.Uint64(data[off : off+8]))
@@ -1433,12 +1516,15 @@ func (r *Runtime) runtimeState(restorable bool) RuntimeState {
 		state.TimeScale, state.Paused = &scale, &paused
 	}
 	if restorable {
-		state.Version = RuntimeStateVersion
+		state.Version = r.snapshotVersion()
 		state.FixedStepNanos = int64(r.FixedStep())
 		if r.clock != nil {
 			state.AccumulatorNanos = int64(r.clock.accumulator)
 			state.ScaleFrac = r.clock.scaleFrac
 			state.LagNanos = int64(r.clock.lag)
+			if f := r.clock.feel; f != (ClockFeelState{}) {
+				state.Feel = &f
+			}
 		}
 		state.Cadence = r.cadenceStates()
 	}

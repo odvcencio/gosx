@@ -61,7 +61,30 @@ reference for the functions built on `Exp`.
 `det/testdata/golden.json` records the SHA-256 of the output bits over fixed
 input sequences. Any platform can check it with `go test ./det`.
 
-## The linter
+## Seeded streams, noise and periodic signals
+
+Use `rng.New(seed)` from `m31labs.dev/gosx/rng` for a SplitMix64 stream.
+`Uint64`, `Float64` and `Range(lo, hi)` draw bits or floats; `Int(lo, hi)` draws
+uniform integers with both endpoints included. `Fork(salt)` derives a child
+from the current state without advancing its parent. Fork each subsystem
+before drawing to isolate its draw order.
+
+`Hash1`, `Hash2` and `Hash3` take a seed followed by one to three integer keys.
+Convert signed coordinates to `uint64`; swapping keys changes the hash.
+`Unit` converts hash bits to `[0, 1)`. `ValueNoise(x, y, seed)`, `Noise1(t, seed)`,
+`FBM(x, y, octaves, seed, lacunarity, gain)` and `Worley(x, y, seed)` provide
+procedural signals. Worley returns `F1`, `F2` and a stable cell `ID`; it uses
+pixelcore's approximate 3×3 neighbourhood search. Coordinates must be finite
+with integer floors and neighbours representable as `int64`.
+
+For repeating animation, `Cycle(t, period, cycles, phase)`, `Wave` and
+`Pulse(t, period, cycles, phase, width)` repeat after `period` seconds.
+`SnapPeriod(p, period)` picks a divisor of the loop length. Cycles are rounded
+to whole numbers; phase and pulse width use cycles. No helper assumes a tick
+rate. These formulas come from pixelcore; the coordinate hash deliberately
+uses GoSX's ordered SplitMix64 mixer, so its noise differs from pixelcore.
+
+## Checking deterministic code
 
 Mark a package with a directive before its package clause:
 
