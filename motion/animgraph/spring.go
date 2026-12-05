@@ -227,8 +227,8 @@ func (s *SpringSolver) Step(pose *WorldPose, dt float64) {
 			if restDir == [3]float64{} {
 				restDir = [3]float64{0, -1, 0}
 			}
-			rootJump := math.Hypot(math.Hypot(worldPos[0]-j.lastRoot[0], worldPos[1]-j.lastRoot[1]), worldPos[2]-j.lastRoot[2])
-			jumpLimit := math.Max(0.5, j.boneLen*2.5)
+			rootJump := det.Hypot(det.Hypot(worldPos[0]-j.lastRoot[0], worldPos[1]-j.lastRoot[1]), worldPos[2]-j.lastRoot[2])
+			jumpLimit := math.Max(0.5, float64(j.boneLen*2.5))
 			if !j.initialized || rootJump > jumpLimit || (dt == 0 && rootJump > 1e-4) {
 				nextTail := [3]float64{
 					worldPos[0] + float64(restDir[0]*j.boneLen),
@@ -236,9 +236,9 @@ func (s *SpringSolver) Step(pose *WorldPose, dt float64) {
 					worldPos[2] + float64(restDir[2]*j.boneLen),
 				}
 				if ch.gravityPower != 0 && ch.stiffness > 0 {
-					gx := nextTail[0] + float64(ch.gravityDir[0]*(ch.gravityPower/(ch.stiffness*60.0+1.0)))
-					gy := nextTail[1] + float64(ch.gravityDir[1]*(ch.gravityPower/(ch.stiffness*60.0+1.0)))
-					gz := nextTail[2] + float64(ch.gravityDir[2]*(ch.gravityPower/(ch.stiffness*60.0+1.0)))
+					gx := nextTail[0] + float64(ch.gravityDir[0]*(ch.gravityPower/(float64(ch.stiffness*60.0)+1.0)))
+					gy := nextTail[1] + float64(ch.gravityDir[1]*(ch.gravityPower/(float64(ch.stiffness*60.0)+1.0)))
+					gz := nextTail[2] + float64(ch.gravityDir[2]*(ch.gravityPower/(float64(ch.stiffness*60.0)+1.0)))
 					nextTail = constrainSpringLength(worldPos, [3]float64{gx, gy, gz}, j.boneLen, restDir)
 				}
 				nextTail = s.resolveSpringColliders(pose, ch, worldPos, restDir, j.boneLen, nextTail)
