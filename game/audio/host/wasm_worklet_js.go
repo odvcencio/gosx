@@ -4,6 +4,7 @@ package audiohost
 
 import (
 	"errors"
+	"fmt"
 	"syscall/js"
 
 	"m31labs.dev/gosx/client/jsutil"
@@ -58,17 +59,82 @@ func (h *HostJS) NewWASMWorklet(o WASMWorkletOptions) (node *WorkletNodeJS, err 
 	if len(o.Image) != 0 {
 		image = jsutil.NewUint8ArrayFromBytes(o.Image).Get("buffer")
 	}
+	needs := make([]any, len(o.Info.Needs))
+	for i, n := range o.Info.Needs {
+		needs[i] = map[string]any{"id": worklet.SampleKey(n.ID), "rate": n.Rate, "frames": n.Frames, "stereo": n.Stereo}
+	}
 	node, err = h.NewWorklet(worklet.ProcessorName, WorkletOptions{
 		NumberOfOutputs: 1, ChannelCount: o.Backend.Channels,
 		ChannelCountMode: "explicit", ChannelInterpretation: "discrete",
 		OutputChannelCount: []int{o.Backend.Channels},
 		ProcessorOptions: map[string]any{
 			"m": o.Module, "i": image, "r": o.ID, "l": o.LatencyMS, "backend": backend,
-			"info": map[string]any{"tempoMilli": o.Info.TempoMilli, "requiredCapabilities": float64(o.Info.RequiredCapabilities)},
+			"info": map[string]any{"tempoMilli": o.Info.TempoMilli, "requiredCapabilities": float64(o.Info.RequiredCapabilities), "needs": needs},
 		},
 	})
 	if err == nil {
 		node.wasmProcessor = true
 	}
 	return node, err
+}
+
+// PutSample hands one decoded recording to the sample pool of the audio
+// context this node belongs to. Every node of the context shares the pool, so
+// a recording that two scores read is sent once. decoded is the buffer
+// DecodeAudioData returned. Its length, rate and channel count must be those
+// the image declared in need; a decoder that rounded them differently is an
+// error, and the caller falls back to something it can still play. The
+// processor answers with a MsgStored event naming need's key. The call copies
+// the samples; it does not keep decoded.
+func (n *WorkletNodeJS) PutSample(need worklet.SampleNeed, decoded Buffer) (err error) {
+	defer recoverAudio("put sample", &err)
+	if err := need.Validate(); err != nil {
+		return err
+	}
+	buffer, ok := decoded.(js.Value)
+	if !ok || buffer.Type() != js.TypeObject {
+		return errors.New("audio: sample is not a decoded buffer")
+	}
+	channels := 1
+	if need.Stereo {
+		channels = 2
+	}
+	if buffer.Get("length").Int() != need.Frames || int(buffer.Get("sampleRate").Float()) != need.Rate ||
+		buffer.Get("numberOfChannels").Int() < channels {
+		return fmt.Errorf("audio: sample %s decoded as %d frames at %.0f Hz in %d channels, not %d frames at %d Hz in %d",
+			worklet.SampleKey(need.ID), buffer.Get("length").Int(), buffer.Get("sampleRate").Float(),
+			buffer.Get("numberOfChannels").Int(), need.Frames, need.Rate, channels)
+	}
+	pcm := js.Global().Get("Float32Array").New(need.Frames * channels)
+	for c := 0; c < channels; c++ {
+		pcm.Call("set", buffer.Call("getChannelData", c), c*need.Frames)
+	}
+	return n.PostMessage(map[string]any{
+		"t": "s", "id": worklet.SampleKey(need.ID), "rate": need.Rate, "frames": need.Frames,
+		"stereo": need.Stereo, "pcm": pcm.Get("buffer"),
+	}, pcm.Get("buffer"))
+}
+
+// QuerySamples asks which of keys the pool holds (all of its keys when none
+// are given). The answer is a MsgHave event carrying request.
+func (n *WorkletNodeJS) QuerySamples(request string, keys ...string) error {
+	ids := make([]any, len(keys))
+	for i, k := range keys {
+		ids[i] = k
+	}
+	message := map[string]any{"t": "h", "r": request}
+	if len(keys) != 0 {
+		message["ids"] = ids
+	}
+	return n.PostMessage(message)
+}
+
+// DropSamples removes recordings from the pool. Reactors that already copied
+// them keep their own copies.
+func (n *WorkletNodeJS) DropSamples(keys ...string) error {
+	ids := make([]any, len(keys))
+	for i, k := range keys {
+		ids[i] = k
+	}
+	return n.PostMessage(map[string]any{"t": "d", "ids": ids})
 }
