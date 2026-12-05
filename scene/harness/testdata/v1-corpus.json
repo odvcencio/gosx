@@ -25,10 +25,10 @@
       "requirement": "Uncompressed single-buffer GLB with a textured standard material renders end to end.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
-        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D CUBICSPLINE browser renderer proof", "command": "node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs \"$GITHUB_WORKSPACE\" \"$artifact_dir\""}
+        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D CUBICSPLINE browser renderer proof", "command": "node client/js/testdata/scene3d-cubic-spline-browser-matrix.cts \"$GITHUB_WORKSPACE\" \"$artifact_dir\""}
       ],
       "evidence": [
-        {"kind": "browser-test", "path": "client/js/testdata/scene3d-cubic-spline-browser.cjs", "contains": "gltf-single-buffer-textured", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"}
+        {"kind": "browser-test", "path": "client/js/testdata/scene3d-cubic-spline-browser.cts", "contains": "gltf-single-buffer-textured", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"}
       ]
     },
     {
@@ -113,11 +113,11 @@
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
         {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
-        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D CUBICSPLINE browser renderer proof", "command": "node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs \"$GITHUB_WORKSPACE\" \"$artifact_dir\""}
+        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D CUBICSPLINE browser renderer proof", "command": "node client/js/testdata/scene3d-cubic-spline-browser-matrix.cts \"$GITHUB_WORKSPACE\" \"$artifact_dir\""}
       ],
       "evidence": [
         {"kind": "node-test", "path": "client/js/scene3d-cubic-spline.test.mts", "contains": "CUBICSPLINE translation Hermite-interpolates with interval-scaled tangents", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
-        {"kind": "browser-test", "path": "client/js/testdata/scene3d-cubic-spline-browser.cjs", "contains": "proof-private-gpu-texture", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"}
+        {"kind": "browser-test", "path": "client/js/testdata/scene3d-cubic-spline-browser.cts", "contains": "proof-private-gpu-texture", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"}
       ]
     },
     {
@@ -126,11 +126,11 @@
       "requirement": "Nested group scale reaches SceneIR, render transforms, raycast, and pick.",
       "targetBackends": ["webgpu", "webgl2", "native-preview"],
       "ciOwners": [
-        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D CUBICSPLINE browser renderer proof", "command": "node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs \"$GITHUB_WORKSPACE\" \"$artifact_dir\""},
+        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D CUBICSPLINE browser renderer proof", "command": "node client/js/testdata/scene3d-cubic-spline-browser-matrix.cts \"$GITHUB_WORKSPACE\" \"$artifact_dir\""},
         {"label": "go-tests", "job": "go-tests", "step": "Non-CLI unit and integration tests", "command": "make test-unit"}
       ],
       "evidence": [
-        {"kind": "browser-test", "path": "client/js/testdata/scene3d-cubic-spline-browser.cjs", "contains": "affine-pick-scale-only-pixel", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"},
+        {"kind": "browser-test", "path": "client/js/testdata/scene3d-cubic-spline-browser.cts", "contains": "affine-pick-scale-only-pixel", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"},
         {"kind": "go-test", "path": "render/gpu/headless/group_scale_test.go", "contains": "TestHeadlessNestedGroupScaleNormalsWindingAndPick", "backends": ["native-preview"], "ciLabel": "go-tests"}
       ]
     },
@@ -221,10 +221,10 @@
       "requirement": "Generic hydration returns or applies Scene3D commands without silent discard.",
       "targetBackends": ["hub", "webgpu", "webgl2"],
       "ciOwners": [
-        {"label": "scene3d-v1-adapter-proof", "job": "scene3d-v1-adapter-proof", "step": "Run Scene3D adapter hydrate browser proof", "command": "node client/js/testdata/scene3d-adapter-hydrate-browser.cjs \"$GITHUB_WORKSPACE\" \"$artifact_dir\""}
+        {"label": "scene3d-v1-adapter-proof", "job": "scene3d-v1-adapter-proof", "step": "Run Scene3D adapter hydrate browser proof", "command": "node client/js/testdata/scene3d-adapter-hydrate-browser.cts \"$GITHUB_WORKSPACE\" \"$artifact_dir\""}
       ],
       "evidence": [
-        {"kind": "browser-test", "path": "client/js/testdata/scene3d-adapter-hydrate-browser.cjs", "contains": "typed fail-closed WebGL fallback", "backends": ["hub", "webgpu", "webgl2"], "ciLabel": "scene3d-v1-adapter-proof"}
+        {"kind": "browser-test", "path": "client/js/testdata/scene3d-adapter-hydrate-browser.cts", "contains": "typed fail-closed WebGL fallback", "backends": ["hub", "webgpu", "webgl2"], "ciLabel": "scene3d-v1-adapter-proof"}
       ]
     }
   ]

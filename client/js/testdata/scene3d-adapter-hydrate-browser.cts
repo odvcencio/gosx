@@ -20,7 +20,7 @@
  * errors, HTTP failures, unaccounted aborts, and cleanup failures fail.
  *
  * Usage:
- *   node scene3d-adapter-hydrate-browser.cjs <repoRoot> <artifactDir>
+ *   node scene3d-adapter-hydrate-browser.cts <repoRoot> <artifactDir>
  */
 
 const fs = require('fs');
@@ -33,7 +33,7 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 const REPO = path.resolve(process.argv[2] || '');
 const ART = path.resolve(process.argv[3] || '');
 if (!process.argv[2] || !process.argv[3]) {
-  console.error('usage: node scene3d-adapter-hydrate-browser.cjs <repoRoot> <artifactDir>');
+  console.error('usage: node scene3d-adapter-hydrate-browser.cts <repoRoot> <artifactDir>');
   process.exit(2);
 }
 try {
