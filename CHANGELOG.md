@@ -4,6 +4,23 @@
 
 ### Added
 
+- `client/browser/press`: a press on an on-screen control acts when the app
+  redraws the control between pointer down and up. A browser sends `click` only
+  when a press ends on the element it began on, so a rewritten panel dropped the
+  press. `press.Bind` names controls by attributes you choose (for example
+  `data-control`), acts on the replacement element at release, acts on the click
+  when the element survived (one action per press), drops the duplicate click,
+  and tracks each pointer on its own. `press.Tracker` holds the logic and runs
+  in `go test` with fake controls. Proof: `go test ./client/browser/press` and
+  `go test -tags e2e -run TestPressByKey ./e2e/` on Chromium 1248.
+- `game/boot` gains `SceneReadiness`, the check for a Scene3D scene's first
+  playable frame. It completes when the mount has drawn N complete frames, no
+  shader is still compiling and an app predicate holds, and it ends as
+  `SceneComplete`, `SceneDegraded` (frame cap or time limit reached, but a
+  complete frame exists) or `SceneTimedOut`, with a reason. `Report` carries
+  shader and frame counters, a progress value and `Data()` page attributes;
+  `DOMSceneObserver` writes them to the root dataset (js/wasm). It reads a
+  `boot.SceneSurface` (`*scene.Surface` satisfies it), so tests use a fake.
 - Consumer corpus release evidence. `scripts/corpus/run.sh -T vX.Y.Z` is a
   release mode in which every consumer needs a result for every check: a failed
   fetch or an exhausted time budget (SKIP) fails, a failure whose baseline also
