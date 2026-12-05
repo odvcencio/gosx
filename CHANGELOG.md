@@ -4,6 +4,17 @@
 
 ### Added
 
+- Consumer corpus release evidence. `scripts/corpus/run.sh -T vX.Y.Z` is a
+  release mode in which every consumer needs a result for every check: a failed
+  fetch or an exhausted time budget (SKIP) fails, a failure whose baseline also
+  failed is no longer ignored, and only an unexpired `known.tsv` waiver excuses
+  a failure. Every run writes `receipt.json` (GoSX and consumer commits,
+  per-check status and baseline, waivers applied with their `known.tsv` row,
+  runner version). `known.tsv` rows have an `expires` release column. The
+  `Release` workflow takes a `corpus_receipt` input and a new `corpus-evidence`
+  job that publish needs: the receipt must pass `scripts/corpus/receipt` for the
+  release commit and match the digest in a `ci/corpus-release` commit status.
+  Everyday runs (without `-T`) keep their exit rules.
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.

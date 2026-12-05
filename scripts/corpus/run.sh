@@ -8,12 +8,14 @@ MANIFEST="$HERE/manifest.tsv"
 ROOT="${CORPUS_ROOT:-${TMPDIR:-/tmp}/gosx-corpus}"
 LOCK="${CORPUS_LOCK:-${TMPDIR:-/tmp}/gosx-heavy.lock}"
 REMOTE=""; GOSX="$REPO"; GOSX_REF=""; ONLY=""; BASELINE=0; KEEP=0; APPEND=0; SELECTION=games
+RUNNER_VERSION=2                       # bump when the matrix or receipt format changes
+RELEASE_TAG=""
 BUDGET="${CORPUS_BUDGET:-3600}"      # seconds of check run time; lock waits excluded
 STEP_TMO="${CORPUS_STEP_TIMEOUT:-10m}" # build, vet, resolve, wasm
 
 usage() {
   cat <<U
-usage: run.sh [-g GOSX_DIR] [-r GIT_REF] [-c name,name] [-o OUT_ROOT] [-b] [-k] [-B SECONDS] [-m MANIFEST] [-s games|libraries|all]
+usage: run.sh [-g GOSX_DIR] [-r GIT_REF] [-c name,name] [-o OUT_ROOT] [-b] [-k] [-B SECONDS] [-m MANIFEST] [-s games|libraries|all] [-T TAG]
   -g DIR   GoSX checkout to test (default: the repo holding this script)
   -r REF   instead export REF of that repo into a clean dir (e.g. origin/main)
   -c LIST  only these consumers (comma separated)
@@ -22,18 +24,25 @@ usage: run.sh [-g GOSX_DIR] [-r GIT_REF] [-c name,name] [-o OUT_ROOT] [-b] [-k] 
   -a       append: keep the existing matrix and replace only the -c consumers
   -k       keep the consumer copies under \$CORPUS_ROOT/work
   -R HOST  run each check on a remote build host (see CORPUS_REMOTE_RUN); no local lock
+  -T TAG   release mode for release TAG (vMAJOR.MINOR.PATCH): every selected consumer needs a result for every check
+           (SKIP is a failure), only unexpired known.tsv waivers excuse a failure, a failure with a failed baseline is
+           not excused, and a dirty checkout fails. Not combinable with -c or -a.
   -B SEC   total time budget (default $BUDGET)
 U
   exit 2
 }
-while getopts "g:r:c:o:bkaB:m:R:s:h" o; do
+while getopts "g:r:c:o:bkaB:m:R:s:T:h" o; do
   case $o in
     g) GOSX="$OPTARG";; r) GOSX_REF="$OPTARG";; c) ONLY="$OPTARG";; o) ROOT="$OPTARG";;
-    b) BASELINE=1;; a) APPEND=1;; k) KEEP=1;; B) BUDGET="$OPTARG";; R) REMOTE="$OPTARG";; s) SELECTION="$OPTARG";; m) MANIFEST="$OPTARG";; *) usage;;
+    b) BASELINE=1;; a) APPEND=1;; k) KEEP=1;; B) BUDGET="$OPTARG";; R) REMOTE="$OPTARG";; s) SELECTION="$OPTARG";; T) RELEASE_TAG="$OPTARG";; m) MANIFEST="$OPTARG";; *) usage;;
   esac
 done
 
 case "$SELECTION" in games|libraries|all) ;; *) usage;; esac
+if [ -n "$RELEASE_TAG" ]; then
+  printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "-T needs a tag like v1.2.3" >&2; exit 2; }
+  if [ -n "$ONLY" ] || [ "$APPEND" = 1 ]; then echo "-T (release mode) cannot be combined with -c or -a: a release needs one complete run" >&2; exit 2; fi
+fi
 
 [ -d "$(dirname "$LOCK")" ] || LOCK="$ROOT/.lock"  # hosted CI has no shared heavy lock
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -44,13 +53,17 @@ START=$SECONDS
 if [ -n "$GOSX_REF" ]; then
   git -C "$REPO" fetch -q origin 2>/dev/null || echo "warn: fetch origin failed; using local ref" >&2
   SHA="$(git -C "$REPO" rev-parse --short=12 "$GOSX_REF")" || exit 1
+  FULL_SHA="$(git -C "$REPO" rev-parse "$GOSX_REF^{commit}")" || exit 1
+  DIRTY=false
   GOSX="$ROOT/work/gosx-$SHA"
   rm -rf "$GOSX"; mkdir -p "$GOSX"
   git -C "$REPO" archive "$GOSX_REF" | tar -x -C "$GOSX"
 else
   GOSX="$(cd "$GOSX" && pwd)"
   SHA="$(git -C "$GOSX" rev-parse --short=12 HEAD)"
-  [ -n "$(git -C "$GOSX" status --porcelain 2>/dev/null)" ] && SHA="$SHA-dirty"
+  FULL_SHA="$(git -C "$GOSX" rev-parse HEAD)"
+  DIRTY=false
+  [ -n "$(git -C "$GOSX" status --porcelain 2>/dev/null)" ] && { SHA="$SHA-dirty"; DIRTY=true; }
 fi
 GOSX_VER="$(grep -m1 -E 'Current *=' "$GOSX/internal/version/version.go" | grep -oE 'v[0-9][^"]*')"
 OUT="$ROOT/$SHA"
@@ -63,7 +76,9 @@ else
   rm -rf "$OUT"; mkdir -p "$OUT/logs"
   printf 'consumer\tcheck\tstatus\tbaseline\tseconds\tfirst_error\tlog\n' >"$OUT/matrix.tsv"
   printf 'consumer\tref\tcommit\tpinned_gosx\tpublic\n' >"$OUT/consumers.tsv"
+  : >"$OUT/selected.tsv"
 fi
+[ -f "$OUT/selected.tsv" ] || : >"$OUT/selected.tsv"
 mkdir -p "$OUT/consumed"
 printf '%s\n' "$SHA" >"$OUT/gosx-commit"
 TSV="$OUT/matrix.tsv"
@@ -118,6 +133,8 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
   if [ "$SELECTION" != all ] && [ "$SELECTION" != "$CONSUMER_SET" ]; then continue; fi
   if [ -n "$ONLY" ] && ! printf ',%s,' "$ONLY" | grep -q ",$NAME,"; then continue; fi
   rm -f "$OUT/consumed/$NAME.txt"
+  awk -F'\t' -v n="$NAME" '$1!=n' "$OUT/selected.tsv" >"$OUT/selected.tsv.new"; mv "$OUT/selected.tsv.new" "$OUT/selected.tsv"
+  printf '%s\t%s\t%s\t%s\n' "$NAME" "$CONSUMER_SET" "$PUBLIC" "$REF" >>"$OUT/selected.tsv"
   echo "== $NAME" >&2
   WD="$ROOT/work/$NAME"
   rm -rf "$WD"; mkdir -p "$WD"
@@ -243,6 +260,20 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$MD" >>"$GITHUB_STEP_SUMMARY"; f
 # Exit 1 when a check fails and (with -b) its baseline passed, or (without -b) it failed at all.
 # A row in known.tsv waives the whole check, or only the named tests (see waived.sh).
 rc=0
+PARTIAL=false; [ -n "$ONLY" ] || [ "$APPEND" = 1 ] && PARTIAL=true
+RC_GO="$(go version | cut -d' ' -f3)"; RC_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+export RC_MODE=check RC_TAG="$RELEASE_TAG" RC_GOSX_COMMIT="$FULL_SHA" RC_GOSX_DIRTY="$DIRTY" RC_GOSX_REF="$GOSX_REF" \
+  RC_GOSX_VERSION="$GOSX_VER" RC_SELECTION="$SELECTION" RC_PARTIAL="$PARTIAL" RC_BUDGET="$BUDGET" RC_ACTIVE="$ACTIVE" \
+  RC_RUNNER_VERSION="$RUNNER_VERSION" RC_GO RC_DATE
+if [ "$BASELINE" = 1 ]; then export RC_BASELINE=true; else export RC_BASELINE=false; fi
+if [ -n "$RELEASE_TAG" ]; then
+  # Release mode: complete evidence or no pass. Baselines do not excuse a failure.
+  export RC_MODE=release
+  "$HERE/receipt.sh" "$OUT" "$HERE/known.tsv" || rc=1
+  if [ "$DIRTY" = true ]; then echo "release gate FAILED: the GoSX checkout has local edits (use -r REF or a clean -g)" >&2; rc=1; fi
+  exit $rc
+fi
+"$HERE/receipt.sh" "$OUT" "$HERE/known.tsv" || echo "warn: receipt not written" >&2
 # Fields are split with awk (not read) because the first_error field can be empty.
 while IFS=$'\x1f' read -r c ck st base logrel; do
   case "$st" in FAIL|TIMEOUT) ;; *) continue;; esac
