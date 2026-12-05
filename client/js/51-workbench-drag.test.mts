@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { bootWorkbench, FakeElement, flushAsyncWork, keydown, subscribe } from "./50-workbench-commands.test.mts";
+import { readBuilt } from "./built-runtime.mts";
 
 export const INPUT_URL = "/hashed/bootstrap-controller-input.ef01.js";
-export const inputSource = fs.readFileSync(new URL("./bootstrap-controller-input.js", import.meta.url), "utf8");
+export const inputSource = readBuilt("bootstrap-controller-input.js");
 export function handle(attrs = {}) {
   const el = new FakeElement("div", null);
   el.setAttribute("data-gosx-drag", "$mix.vol");

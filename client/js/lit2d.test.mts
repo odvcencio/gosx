@@ -4,6 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { Lit2DFrame } from "../runtime/lit2d/wire.mts";
+import { readBuilt } from "./built-runtime.mts";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 function runtime(extra = ""): (code: string) => unknown {
   const context = vm.createContext({});
@@ -181,14 +182,12 @@ test("lit2d present rounds shifts to whole device pixels at an integer scale onl
 });
 
 test("lit2d shipped sources are confined to their optional chunk", () => {
-  const manifest: { chunks: { name: string; sources: string[]; buildOnly?: boolean }[] } = JSON.parse(fs.readFileSync(new URL("./bootstrap-src/chunks.json", import.meta.url), "utf8"));
+  const manifest: { chunks: { name: string; sources: string[] }[] } = JSON.parse(fs.readFileSync(new URL("./bootstrap-src/chunks.json", import.meta.url), "utf8"));
   assert.ok(manifest.chunks.some(chunk => chunk.name === "bootstrap-feature-lit2d.js"));
   for (const chunk of manifest.chunks) {
     if (chunk.sources.some(source => source.includes("/lit2d/"))) assert.equal(chunk.name, "bootstrap-feature-lit2d.js");
   }
-  assert.doesNotMatch(fs.readFileSync(new URL("./bootstrap.js", import.meta.url), "utf8"), /lit2d:/);
-  assert.equal(manifest.chunks.find(chunk => chunk.name === "bootstrap-feature-lit2d.js")?.buildOnly, true, "the lit2d chunk is compiled on demand, never committed");
-  assert.equal(fs.existsSync(new URL("./bootstrap-feature-lit2d.js", import.meta.url)), false);
-  // The compiled chunk's notice is checked by internal/runtimebundle TestLit2DNoticeSurvivesMinification.
-  assert.match(fs.readFileSync(new URL("../runtime/lit2d/materials.ts", import.meta.url), "utf8"), /MIT License, Copyright \(c\) 2026 Shikhar\. See THIRD_PARTY_NOTICES\.md\./);
+  assert.doesNotMatch(readBuilt("bootstrap.js"), /lit2d:/);
+  assert.equal(fs.existsSync(new URL("./bootstrap-feature-lit2d.js", import.meta.url)), false, "no bundle is committed under client/js");
+  assert.match(readBuilt("bootstrap-feature-lit2d.js"), /MIT License, Copyright \(c\) 2026 Shikhar\. See THIRD_PARTY_NOTICES\.md\./);
 });

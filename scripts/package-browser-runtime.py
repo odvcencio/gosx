@@ -55,10 +55,6 @@ def browser_js_paths(source):
     for group, prefix, directory in ((chunks["chunks"], "", JS_DIR), (embedded, HOST_PREFIX, HOST_DIR)):
         for entry in group:
             name = entry["name"]
-            # Build-only chunks have no committed file. The gosx CLI compiles
-            # them into each app's build output; this archive cannot.
-            if entry.get("buildOnly"):
-                continue
             if not re.fullmatch(re.escape(prefix) + JS_NAME, name):
                 raise ValueError(f"unsafe browser chunk name: {name!r}")
             if not names.issuperset(entry.get("requires", [])):
@@ -76,8 +72,15 @@ def browser_js_paths(source):
     return paths
 
 
-def browser_files(source, wasm_dir):
+def browser_files(source, wasm_dir, js_dir):
+    """Read the runtime files.
+
+    No bundle is committed: js_dir holds the compiled client/js outputs, from
+    `go run ./cmd/buildbootstrap --emit DIR`. The vendored hls.js and the
+    embedded host scripts still come from the source checkout.
+    """
     paths = browser_js_paths(source)
+    js_dir = Path(js_dir)
     files = {f"wasm/{name}": read_regular(wasm_dir / name) for name in WASM_FILES}
     # build-runtime writes these only when compression reduces transfer size.
     for name in WASM_FILES:
@@ -87,7 +90,12 @@ def browser_files(source, wasm_dir):
             sidecar = wasm_dir / (name + suffix)
             if sidecar.exists() or sidecar.is_symlink():
                 files[f"wasm/{name}{suffix}"] = read_regular(sidecar)
-    files.update((path, read_regular(source / path)) for path in paths)
+    js_prefix = JS_DIR + "/"
+    vendor_prefix = JS_DIR + "/vendor/"
+    files.update(
+        (path, read_regular(js_dir / path.removeprefix(js_prefix) if path.startswith(js_prefix) and not path.startswith(vendor_prefix) else source / path))
+        for path in paths
+    )
     files["THIRD_PARTY_NOTICES.md"] = read_regular(source / "THIRD_PARTY_NOTICES.md")
     return files
 
@@ -110,7 +118,7 @@ def pack(args):
     actual = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     if actual != args.commit:
         raise ValueError(f"source checkout {actual} does not match release commit {args.commit}")
-    files = browser_files(source, wasm_dir)
+    files = browser_files(source, wasm_dir, Path(args.js_dir).resolve(strict=True))
     manifest = {
         "schema": SCHEMA,
         "tag": args.tag,
@@ -167,6 +175,7 @@ def main():
     p = sub.add_parser("pack")
     p.add_argument("--source", required=True)
     p.add_argument("--wasm-dir", required=True)
+    p.add_argument("--js-dir", required=True, help="compiled bundles from go run ./cmd/buildbootstrap --emit")
     p.add_argument("--tag", required=True)
     p.add_argument("--commit", required=True)
     p.add_argument("--output", required=True)

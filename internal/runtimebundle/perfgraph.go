@@ -88,8 +88,8 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 	}
 	for _, output := range outputs {
 		var compiled []byte
-		if _, statErr := os.Stat(filepath.Join(dir, output.name)); output.buildOnly && errors.Is(statErr, os.ErrNotExist) {
-			// Not checked in: compile it, as the runtime cache does.
+		if _, statErr := os.Stat(filepath.Join(dir, output.name)); errors.Is(statErr, os.ErrNotExist) {
+			// Bundles are not committed: compile it, as the runtime cache does.
 			built, err := buildBundle(dir, output, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
 			if err != nil {
 				return nil, perfGraphError("asset-unavailable")

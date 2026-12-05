@@ -16,7 +16,8 @@ if (!chromePath) throw new Error('GOSX_CHROME_BIN must name an owned executable'
 const version = execFileSync(chromePath, ['--version'], {encoding:'utf8'}).trim();
 const authored = process.env.GOSX_OPTICS_AUTHORED === '1';
 const materialOnly = process.env.GOSX_OPTICS_MATERIAL_ONLY === '1';
-const source = name => fs.readFileSync(path.join(repo,'client/js',name),'utf8');
+const {readBuilt} = require(path.join(repo,'client/js/built-runtime.ts'));
+const source = name => readBuilt(name);
 const harness = authored ? require(path.join(repo,'client/js/runtime-test-harness.ts')) : null;
 const chunks = new Map([['/runtime.js', source('bootstrap-runtime.js')]]);
 const goArgs=['run'];if(process.env.GOSX_OPTICS_MODFILE)goArgs.push('-modfile='+process.env.GOSX_OPTICS_MODFILE);goArgs.push('./client/js/testdata/material-optics-fixture');

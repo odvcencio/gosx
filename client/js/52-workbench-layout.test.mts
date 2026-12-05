@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { bootWorkbench, FakeElement, flushAsyncWork, keydown, subscribe } from "./50-workbench-commands.test.mts";
 import { bootHandles, handle, pointer, INPUT_URL } from "./51-workbench-drag.test.mts";
+import { readBuilt } from "./built-runtime.mts";
 
 export function styled(tag = "div") {
   const el = new FakeElement(tag, null); el.properties = new Map();
@@ -223,7 +224,7 @@ test("handle keyboard update reaches controller storage with one input fetch", a
   const app = styled(); app.id = "app"; app.appendChild(el); app.setAttribute("data-gosx-bind-style", "--gsx-split-a:$layout.sidebar:px");
   const CONTROLLERS_URL = "/hashed/bootstrap-feature-controllers.js";
   const env = bootHandles([app], { manifest: { controllers: [{ id: "layout-0", config: { root: "#app", storage: { area: "local", namespace: "studio:layout", load: [{ key: "sidebar", signal: "$layout.sidebar" }], save: [{ key: "sidebar", signal: "$layout.sidebar" }] } } }] },
-    contract: { bootstrapFeatureControllersPath: CONTROLLERS_URL }, fetchRoutes: { [CONTROLLERS_URL]: { text: fs.readFileSync(new URL("./bootstrap-feature-controllers.js", import.meta.url), "utf8") } } });
+    contract: { bootstrapFeatureControllersPath: CONTROLLERS_URL }, fetchRoutes: { [CONTROLLERS_URL]: { text: readBuilt("bootstrap-feature-controllers.js") } } });
   const storage = new Map([["studio:layout:sidebar", "320"]]), writes = [];
   env.context.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); writes.push([key, value]); } };
   await flushAsyncWork(); assert.equal(el.getAttribute("aria-valuenow"), "320");

@@ -86,9 +86,9 @@ func TestLit2DNoticeSurvivesMinification(t *testing.T) {
 	}
 }
 
-// The chunk is compiled into the runtime cache and the bundle lock, never
-// written to client/js.
-func TestLit2DChunkIsBuildOnly(t *testing.T) {
+// Every chunk, this one included, is compiled into the runtime cache and the
+// bundle lock, never written to client/js.
+func TestLit2DChunkIsCompiledNotCommitted(t *testing.T) {
 	const name = "bootstrap-feature-lit2d.js"
 	var entry *output
 	for i := range outputs {
@@ -96,15 +96,12 @@ func TestLit2DChunkIsBuildOnly(t *testing.T) {
 			entry = &outputs[i]
 		}
 	}
-	if entry == nil || !entry.buildOnly {
-		t.Fatalf("%s must be a build-only output", name)
+	if entry == nil {
+		t.Fatalf("%s must be an output", name)
 	}
 	dir := shippedClientJS(t)
 	if present := checkedInFiles(filepath.Join(dir, name)); len(present) != 0 {
 		t.Fatalf("build-only output is checked in: %v", present)
-	}
-	if !strings.Contains(chunksManifestJSON(), "\"buildOnly\": true") {
-		t.Fatal("chunks.json does not record the build-only flag")
 	}
 	data, err := bundleLock(dir)
 	if err != nil {
@@ -126,7 +123,7 @@ func TestLit2DChunkIsBuildOnly(t *testing.T) {
 			if !out.BuildOnly || out.SHA256 != hex.EncodeToString(sum[:]) || out.Size != int64(len(built.code)) {
 				t.Fatalf("lock entry does not describe the compiled chunk: %+v", out)
 			}
-		} else if out.BuildOnly && out.Path != "client/js/"+name+".map" {
+		} else if out.BuildOnly && !strings.HasPrefix(out.Path, "client/js/") {
 			t.Fatalf("unexpected build-only lock entry %s", out.Path)
 		}
 	}

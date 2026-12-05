@@ -70,16 +70,21 @@ func TestWebGPUPointSpritePerPointVaryingsStayFlat(t *testing.T) {
 	clientJS := shippedClientJS(t)
 	// The builtin points shaders live in the WebGPU points module.
 	sourcePath := filepath.Clean(filepath.Join(clientJS, "..", "runtime", "scene3d", "webgpu-points.ts"))
-	bundlePath := filepath.Join(clientJS, "bootstrap-feature-scene3d-webgpu.js")
-	monolithPath := filepath.Join(clientJS, "bootstrap.js")
+	bundleName := "bootstrap-feature-scene3d-webgpu.js"
+	monolithName := "bootstrap.js"
 
-	for _, path := range []string{sourcePath, bundlePath, monolithPath} {
+	for _, path := range []string{sourcePath, bundleName, monolithName} {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read WebGPU runtime source: %v", err)
+			var src string
+			if path == bundleName || path == monolithName {
+				src = shippedBundleCode(t, path) // compiled, as the runtime cache does
+			} else {
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("read WebGPU runtime source: %v", err)
+				}
+				src = string(raw)
 			}
-			src := string(raw)
 			for _, want := range []string{
 				"@location(0) @interpolate(flat) color: vec3f",
 				"@location(1) @interpolate(flat) fogFactor: f32",

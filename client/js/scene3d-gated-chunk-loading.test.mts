@@ -9,6 +9,7 @@ import { transpileRuntimeSource as transpile } from "./runtime-source.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readBuilt } from "./built-runtime.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(here, rel), "utf8");
@@ -84,6 +85,6 @@ test("a chunk that loads its API resolves without an issue", async () => {
 
 test("no shipped bundle hard-codes an unversioned terrain or crowd chunk URL", () => {
   for (const bundle of ["bootstrap-feature-scene3d.js", "bootstrap.js"]) {
-    assert.doesNotMatch(read(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd)\.js/, bundle);
+    assert.doesNotMatch(readBuilt(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd)\.js/, bundle);
   }
 });

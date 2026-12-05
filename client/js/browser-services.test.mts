@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import { readBuilt } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const { bootstrapRuntimeSource, bootstrapLiteSource, createContext, runScript, flushAsyncWork, FakeElement } = require("./runtime-test-harness.ts");
-const services = fs.readFileSync(new URL("./bootstrap-feature-browser-services.js", import.meta.url), "utf8");
+const services = readBuilt("bootstrap-feature-browser-services.js");
 
 test("ordinary runtime pages do not fetch or install optional browser services", async () => {
   for (const source of [bootstrapRuntimeSource, bootstrapLiteSource]) {

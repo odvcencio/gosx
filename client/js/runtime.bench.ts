@@ -142,10 +142,7 @@ function loadBootstrapInto(context) {
     "utf8",
   );
   vm.runInContext(hostSource, context, { filename: "host-compat.js" });
-  const bootstrapSource = fs.readFileSync(
-    path.join(__dirname, "bootstrap.js"),
-    "utf8",
-  );
+  const bootstrapSource = require("./built-runtime.ts").readBuilt("bootstrap.js");
   try {
     vm.runInContext(bootstrapSource, context, { filename: "bootstrap.js" });
   } catch (err) {

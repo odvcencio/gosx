@@ -11,7 +11,6 @@ on:
       - 'internal/runtimebundle/**'
       - 'client/js/16a-scene-webgpu-f16.test.mts'
       - 'client/js/scene3d-all-wgsl-naga.test.mts'
-      - 'client/js/bootstrap-feature-scene3d-webgpu.js*'
       - '.github/workflows/shader-validation.yml'
   push:
     branches: [main]
@@ -24,7 +23,6 @@ on:
       - 'internal/runtimebundle/**'
       - 'client/js/16a-scene-webgpu-f16.test.mts'
       - 'client/js/scene3d-all-wgsl-naga.test.mts'
-      - 'client/js/bootstrap-feature-scene3d-webgpu.js*'
       - '.github/workflows/shader-validation.yml'
   workflow_dispatch:
 

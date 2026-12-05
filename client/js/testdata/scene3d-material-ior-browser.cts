@@ -71,11 +71,12 @@ const zlib = require('zlib');
 const { spawn, execFileSync } = require('child_process');
 
 const REPO = process.argv[2];
+const { builtFile } = require(require('node:path').join(REPO, 'client', 'js', 'built-runtime.ts'));
 if (!REPO) {
   console.error('usage: node scene3d-material-ior-browser.cts <repoRoot> [artifactDir]');
   process.exit(2);
 }
-const BOOTSTRAP = path.join(REPO, 'client', 'js', 'bootstrap.js');
+const BOOTSTRAP = builtFile('bootstrap.js');
 if (!fs.existsSync(BOOTSTRAP)) {
   console.error('missing built runtime: ' + BOOTSTRAP);
   process.exit(2);
@@ -83,7 +84,7 @@ if (!fs.existsSync(BOOTSTRAP)) {
 // The production Scene3D WebGPU path lazily loads its feature chunk from
 // /gosx/bootstrap-feature-scene3d-webgpu.js (fallback URL in the built
 // bootstrap). Serve the real built chunk like the real production origin.
-const WG_CHUNK = path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgpu.js');
+const WG_CHUNK = builtFile('bootstrap-feature-scene3d-webgpu.js');
 if (!fs.existsSync(WG_CHUNK)) {
   console.error('missing built runtime asset: ' + WG_CHUNK);
   process.exit(2);
@@ -93,7 +94,7 @@ if (ART && (!fs.existsSync(ART) || !fs.statSync(ART).isDirectory())) {
   console.error('artifactDir, if supplied, must be an existing directory: ' + ART);
   process.exit(2);
 }
-const GLTF_CHUNK = path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-gltf.js');
+const GLTF_CHUNK = builtFile('bootstrap-feature-scene3d-gltf.js');
 if (!fs.existsSync(GLTF_CHUNK)) {
   console.error('missing built runtime asset: ' + GLTF_CHUNK);
   process.exit(2);

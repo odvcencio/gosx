@@ -20,6 +20,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const vm = require("node:vm");
 const nodeCrypto = require("node:crypto");
@@ -28,26 +29,26 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 const { createRequire } = require("node:module");
 const runtimeTypescript = createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
 
-const bootstrapSource = fs.readFileSync(path.join(__dirname, "bootstrap.js"), "utf8");
-const bootstrapLiteSource = fs.readFileSync(path.join(__dirname, "bootstrap-lite.js"), "utf8");
-const bootstrapRuntimeSource = fs.readFileSync(path.join(__dirname, "bootstrap-runtime.js"), "utf8");
-const bootstrapFeatureTextLayoutSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-textlayout.js"), "utf8");
-const bootstrapFeatureIslandsSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-islands.js"), "utf8");
-const bootstrapFeatureVideoSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-video.js"), "utf8");
-const bootstrapFeatureEnginesSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-engines.js"), "utf8");
-const bootstrapFeatureHubsSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-hubs.js"), "utf8");
-const bootstrapFeatureScene3DSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d.js"), "utf8");
-const bootstrapFeatureScene3DCommandSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-command.js"), "utf8");
-const bootstrapFeatureScene3DHydrateSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-hydrate.js"), "utf8");
-const bootstrapFeatureScene3DComputeSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-compute.js"), "utf8");
-const bootstrapFeatureScene3DDecompressSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-decompress.js"), "utf8");
-const bootstrapFeatureScene3DWebGLSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-webgl.js"), "utf8");
-const bootstrapFeatureScene3DWebGPUSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-webgpu.js"), "utf8");
+const bootstrapSource = readBuilt("bootstrap.js");
+const bootstrapLiteSource = readBuilt("bootstrap-lite.js");
+const bootstrapRuntimeSource = readBuilt("bootstrap-runtime.js");
+const bootstrapFeatureTextLayoutSource = readBuilt("bootstrap-feature-textlayout.js");
+const bootstrapFeatureIslandsSource = readBuilt("bootstrap-feature-islands.js");
+const bootstrapFeatureVideoSource = readBuilt("bootstrap-feature-video.js");
+const bootstrapFeatureEnginesSource = readBuilt("bootstrap-feature-engines.js");
+const bootstrapFeatureHubsSource = readBuilt("bootstrap-feature-hubs.js");
+const bootstrapFeatureScene3DSource = readBuilt("bootstrap-feature-scene3d.js");
+const bootstrapFeatureScene3DCommandSource = readBuilt("bootstrap-feature-scene3d-command.js");
+const bootstrapFeatureScene3DHydrateSource = readBuilt("bootstrap-feature-scene3d-hydrate.js");
+const bootstrapFeatureScene3DComputeSource = readBuilt("bootstrap-feature-scene3d-compute.js");
+const bootstrapFeatureScene3DDecompressSource = readBuilt("bootstrap-feature-scene3d-decompress.js");
+const bootstrapFeatureScene3DWebGLSource = readBuilt("bootstrap-feature-scene3d-webgl.js");
+const bootstrapFeatureScene3DWebGPUSource = readBuilt("bootstrap-feature-scene3d-webgpu.js");
 // TAA, depth of field and auto exposure ship per backend in on-demand chunks
 // (bootstrap-feature-scene3d-postfx-<backend>.js). The board harnesses load the
 // WebGPU one with the renderer, as a page that declares those effects would.
-const bootstrapFeatureScene3DPostFXWebGPUSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-postfx-webgpu.js"), "utf8");
-const bootstrapFeatureScene3DPostFXWebGLSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-postfx-webgl.js"), "utf8");
+const bootstrapFeatureScene3DPostFXWebGPUSource = readBuilt("bootstrap-feature-scene3d-postfx-webgpu.js");
+const bootstrapFeatureScene3DPostFXWebGLSource = readBuilt("bootstrap-feature-scene3d-postfx-webgl.js");
 const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu");
 const bootstrapScene3DInputSourceFile = fs.readFileSync(path.join(__dirname, "bootstrap-src", "17-scene-input.ts"), "utf8");
 const bootstrapScene3DMountSourceFile = readSceneMountSrc();
@@ -79,7 +80,7 @@ const navigationCompanionSources = Object.fromEntries(["countdown", "cues", "reo
 ]));
 
 function bootstrapSourceMapSource(mapName, sourceName) {
-  const sourceMap = JSON.parse(fs.readFileSync(path.join(__dirname, mapName), "utf8"));
+  const sourceMap = JSON.parse(readBuilt(mapName));
   const index = sourceMap.sources.indexOf(sourceName);
   assert.notEqual(index, -1, `${sourceName} missing from ${mapName}`);
   return String(sourceMap.sourcesContent[index] || "");
@@ -2224,7 +2225,7 @@ function createContext(options) {
     for (const key of ["webgpu-water", "webgpu-crowd", "model-hydration", "control-forms", "overlay-dom", "dom-regions"]) {
       const file = "bootstrap-feature-scene3d-" + key + ".js";
       tag.setAttribute("data-gosx-scene3d-" + key + "-url", "/gosx/" + file);
-      routes.set("/gosx/" + file, { text: fs.readFileSync(path.join(__dirname, file), "utf8") });
+      routes.set("/gosx/" + file, { text: readBuilt(file) });
     }
     document.head.appendChild(tag);
   }
@@ -4622,7 +4623,7 @@ async function createBoardWebGPUHarness(options) {
   for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd"]) {
     const name = "scene3d-" + leaf;
     const file = "bootstrap-feature-" + name + ".js";
-    runScript(opts.fresh ? freshFeatureBundleSource(name) : fs.readFileSync(path.join(__dirname, file), "utf8"), env.context, file);
+    runScript(opts.fresh ? freshFeatureBundleSource(name) : readBuilt(file), env.context, file);
   }
   const api = env.context.__gosx_scene3d_webgpu_api;
   assert.ok(api && typeof api.createRenderer === "function", "webgpu chunk must publish createRenderer");

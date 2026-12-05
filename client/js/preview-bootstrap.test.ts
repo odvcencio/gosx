@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const {
   bootstrapSource,
@@ -12,7 +13,7 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
-const relaySource = fs.readFileSync(path.join(__dirname, "relay.js"), "utf8");
+const relaySource = readBuilt("relay.js");
 
 function previewContext({ search = "", iframe = false, storage = new Map(), blockedStorage = false } = {}) {
   const env = createContext({
