@@ -60,6 +60,36 @@ gate := boot.New(boot.Config{Reload: boot.BrowserReload, Marker: marker, MarkerK
 kitui.Bind(root, kitui.Handlers{OnAction: ..., OnSetting: func(k, v string) { kitui.ApplySetting(opts, k, v) }, OnRebind: ...})
 ```
 
+### First playable frame (Scene3D)
+
+A page that shows a loading cover until its 3D scene can draw uses `boot.SceneReadiness`. It is ready when the mount has drawn enough complete frames, no shader is still compiling, and your own condition holds (for example, rigs are posed). If a limit comes first, it ends in a stated outcome instead of waiting for ever. The defaults need no tuning: one complete frame, a cap of 900 drawn frames, 15 seconds.
+
+```go
+surface := scene.NewSurface(mountID) // *scene.Surface satisfies boot.SceneSurface
+ready := boot.NewSceneReadiness(surface, boot.SceneOptions{
+	Frames:   2,                              // complete frames to draw (default 1)
+	Ready:    func() bool { return posed },   // your condition (default: none)
+	OnChange: boot.DOMSceneObserver(root),    // js/wasm: data-scene, data-shader-warmup, ...
+})
+gate.Add(ready.Task(1)) // optional: counts toward the gate's progress
+
+// once per drawn frame:
+rep := ready.Step(dt)
+loadingText = rep.Label() // "Warming shaders 3/10"; "" once final
+if ready.Done() {
+	// rep.Outcome is boot.SceneComplete, SceneDegraded or SceneTimedOut
+	// rep.Reason says what was missing; rep.Data() gives the page attributes
+}
+```
+
+| Outcome | Meaning | `data-scene` |
+|---|---|---|
+| `SceneComplete` | Enough complete frames, all shaders warm, `Ready` true. | `ready` |
+| `SceneDegraded` | The frame cap or time limit came first, but the mount drew at least one complete frame. `Reason` names what was missing. | `degraded` |
+| `SceneTimedOut` | A limit came first and no complete frame was drawn. | `timed-out` |
+
+`Report.Data()` returns the page attributes as a map (`scene`, `shaderWarmup`, `sceneReason`, `sceneFailed`, `sceneMs`); `DOMSceneObserver` writes them to the root element's dataset. The gate task completes on every final outcome, so a degraded scene does not hold the game back; read `Report().Outcome` to tell them apart. `SceneOptions` also takes `MaxFrames` and `Timeout` (negative turns a limit off) and `ReadyFrames` (how many frames `Ready` must hold).
+
 Server side, put `kitui.Styles()`, `kitui.Script()`, `bootpage.Watchdog()` and `bootpage.PreloadLinks(manifest, "/gosx/assets", "game", bootpage.PreloadOptions{})` in the page head, and render `kitui.BootRoot(...)` around the canvas. The same markup works in a static export.
 
 The kit screens build their HTML with package `m31labs.dev/gosx/markup`, not the root `gosx` package, so a browser build that uses them does not link the `.gsx` compiler. Build your own browser-side nodes with `markup` too:
