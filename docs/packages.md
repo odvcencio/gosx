@@ -257,6 +257,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
 | `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
 | `scripts` | internal-use | yes | Verifies that no client bundle listed in client/js/bootstrap-src/chunks.json is committed. |
+| `scripts/ciscope` | internal-use | yes | Prints the lists that CI gates derive from the source tree. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |
 | `scripts/scene3d-temporal-reference` | internal-use | yes | Records matched, fixed-step WebGPU frames from the Scene3D benchmark museum. |
 | `test/desktop/installer-smoke` | internal-use | yes | Smoke test program for the desktop installer. |

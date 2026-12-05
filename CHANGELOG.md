@@ -4,6 +4,17 @@
 
 ### Added
 
+- CI now derives two lists from the source tree instead of keeping them by
+  hand (`scripts/ciscope`, `internal/ciscope`). `make lint-deterministic` and
+  the arm64 goldens lint and test every package marked `//gosx:deterministic`;
+  before, seven marked packages (`rng`, `render/lit2d`, `game/feel`,
+  `game/internal/clockfeel`, `game/actions/internal/pressbuffer`,
+  `game/navmesh`, `examples/game-stress/stress`) were never linted. The new
+  `go-nested-modules` job (`make test-nested-modules`) vets and tests every
+  nested Go module (`editor`, `hub/webtransport`, `netplay/webrtc`,
+  `game/teamai/arbiterrules`); only `editor` was tested before. Tests fail when
+  a marked package is outside the arm64 workflow's path filter or when the
+  gates stop using the derived lists.
 - `physics/verlet` simulates 2D ropes, cloth grids, a pendulum, a seeded wind
   field and one-way capes and tails with position-based dynamics. Every step
   takes `dt` from the caller, solids are an optional `SolidAt(x, y)` interface,
