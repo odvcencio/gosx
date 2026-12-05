@@ -6,7 +6,7 @@ function createSceneModelHydration(host: any) {
     publishSceneModelHydrationStatus, sceneAffineDeterminant, sceneAffineNormalMatrix,
     sceneApplyMaterialOverride, sceneApplyModelObjectHiddenState, sceneApplyModelSkinPose,
     sceneClearHydratedModelRecords, sceneCloneModelMeshIndices,
-    sceneCrowdPrimitiveMaterialEligible, sceneDestroyModelWasmMixers,
+    sceneCrowdBatchTouch, sceneCrowdPrimitiveMaterialEligible, sceneDestroyModelWasmMixers,
     sceneDestroyStagedModelHydrations, sceneInstancedGLBBatchIDs,
     sceneInstancedGLBBatchParents, sceneInstancedGLBTints, sceneInstantiateModelAttachments,
     sceneMatrixTransformInto, sceneModelAssetCache, sceneModelAssetReady,
@@ -1154,7 +1154,13 @@ function createSceneModelHydration(host: any) {
         }
         for (const object of staged.objects) {
           if (!staged.modelSkins.length) object.parentMatrix = staged._pendingRigidMatrix;
-          if (object._crowdSkin) { object._crowdSkin.poseRows(object._crowdSkin.atlas, staged.model._crowdPose, object._crowdSkin.rows); object._crowdSkin.rev += 1; }
+          if (object._crowdSkin) {
+            object._crowdSkin.poseRows(object._crowdSkin.atlas, staged.model._crowdPose, object._crowdSkin.rows); object._crowdSkin.rev += 1;
+            // A reused wrapper keeps its batch slot, so a changed model tint must reach it here.
+            const tint = sceneInstancedGLBTints.get(staged.model) || null, held = object._crowdSkin.tint;
+            if (tint !== held && !(tint && held && tint[0] === held[0] && tint[1] === held[1] && tint[2] === held[2] && tint[3] === held[3])) object._crowdSkin.tint = tint;
+            sceneCrowdBatchTouch(object);
+          }
         }
         delete staged._pendingRigidMatrix;
       }

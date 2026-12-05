@@ -107,7 +107,7 @@ func (p *Probe) NeedsCompute() bool {
 	if p == nil {
 		return false
 	}
-	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 {
+	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 || p.ShaderWarmup.WarmsComputeParticle() {
 		return true
 	}
 	return p.Scene.NeedsCompute()
@@ -380,15 +380,19 @@ func (p *Probe) NeedsSMAA() bool {
 	return p != nil && (p.hasPostEffect("smaa") || p.Scene.NeedsSMAA())
 }
 
-// hasPostEffect reports whether this level's postEffects or postFX lists an
+// hasPostEffect reports whether the live chain or shader warmup declares an
 // effect of one of kinds.
 func (p *Probe) hasPostEffect(kinds ...string) bool {
-	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX} {
+	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX, p.ShaderWarmup.PostEffects} {
 		var list []json.RawMessage
 		if json.Unmarshal(field, &list) != nil {
 			continue
 		}
 		for _, raw := range list {
+			var name string
+			if json.Unmarshal(raw, &name) == nil && slices.Contains(kinds, name) {
+				return true
+			}
 			var effect struct{ Kind string }
 			if json.Unmarshal(raw, &effect) == nil && slices.Contains(kinds, effect.Kind) {
 				return true
@@ -563,21 +567,63 @@ func (v *VolumetricFogProbe) UnmarshalJSON(raw []byte) error {
 func (v VolumetricFogProbe) Active() bool { return v.Truthy && !v.Disabled }
 
 // WarmupProbe decodes ShaderWarmup presence while retaining any embedded
-// material descriptors for Selena feature-chunk gating.
+// materials and post effects for feature-chunk gating.
 type WarmupProbe struct {
 	Presence
-	Materials []Record `json:"materials"`
+	Materials   []Record        `json:"materials"`
+	PostEffects json.RawMessage `json:"postEffects"`
+	Particles   []struct {
+		Compute bool `json:"compute"`
+	} `json:"particles"`
+}
+
+// WarmsComputeParticle reports whether the warmup lists a compute particle
+// variant, which the WebGPU renderer builds from the compute chunk.
+func (w *WarmupProbe) WarmsComputeParticle() bool {
+	for _, particle := range w.Particles {
+		if particle.Compute {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
 	if err := w.Presence.UnmarshalJSON(raw); err != nil {
 		return err
 	}
-	var payload struct {
-		Materials []Record `json:"materials"`
+	if len(raw) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+		return nil
 	}
-	if len(raw) > 0 && bytes.TrimSpace(raw)[0] == '{' && json.Unmarshal(raw, &payload) == nil {
-		w.Materials = payload.Materials
+	// Each field decodes on its own: a malformed entry must not hide the valid
+	// declarations beside it, because the server gates feature chunks on them.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	w.PostEffects = fields["postEffects"]
+	var materials []json.RawMessage
+	if json.Unmarshal(fields["materials"], &materials) == nil {
+		for _, item := range materials {
+			var record Record
+			if json.Unmarshal(item, &record) == nil {
+				w.Materials = append(w.Materials, record)
+			}
+		}
+	}
+	var particles []json.RawMessage
+	if json.Unmarshal(fields["particles"], &particles) == nil {
+		for _, item := range particles {
+			var particle struct {
+				Compute json.RawMessage `json:"compute"`
+			}
+			// The runtime reads particle.compute by JavaScript truthiness, so a
+			// malformed entry counts as compute and the chunk is requested.
+			compute := json.Unmarshal(item, &particle) != nil || TruthyJSON(particle.Compute)
+			w.Particles = append(w.Particles, struct {
+				Compute bool `json:"compute"`
+			}{Compute: compute})
+		}
 	}
 	return nil
 }

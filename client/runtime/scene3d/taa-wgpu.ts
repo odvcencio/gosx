@@ -876,13 +876,14 @@ function wgpuCreateTemporalAA(resources: () => any) {
   return {
     // prepare creates the TAA pipelines with the frame's other pipelines, so
     // a scene that asks for TAA costs no extra pending frame.
-    prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false) {
+    prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false, particleMask = false) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
       var r = st.resources(); taaVelocityPipeline(st, r);
       if (effects.some((e: any) => e?.kind === "taa" && e.trackInstances === true)) { taaInstancedVelocityPipeline(st, r); taaInstancedMaskPipeline(st, r, samples > 1); }
       if (effects.some(function(e: any) { return e && e.kind === "taa"; })) {
         taaResolvePipeline(st, r, samples > 1, upscale);
         if (!upscale) taaBlitPipeline(st, r, "rgba16float");
+        if (particleMask) taaMaskPipeline(st, r, samples > 1);
       }
     },
     beginFrame: function(effects: any[], frame: any): boolean { return taaBeginFrame(st, effects, frame); },

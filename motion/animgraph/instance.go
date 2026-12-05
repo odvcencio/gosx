@@ -148,9 +148,12 @@ type Instance struct {
 	// LOD skips.
 	sinceEncode float64
 	// root is the model placement sent with each frame while hasRoot is set.
-	root      Pose
-	hasRoot   bool
-	rootDelta [4]float32
+	root            Pose
+	hasRoot         bool
+	rootDelta       [4]float32
+	poseOverrides   []BonePoseOverride
+	springEpoch     uint32
+	sentSpringEpoch uint32
 }
 
 // New creates an Instance for the Scene3D model with the given ID. The model

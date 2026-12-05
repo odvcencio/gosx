@@ -49,6 +49,11 @@ type legacyChunkProbe struct {
 	InstancedMeshes  []legacyChunkRecord `json:"instancedMeshes"`
 	Points           []legacyChunkRecord `json:"points"`
 	Animations       []legacyChunkClip   `json:"animations"`
+	ShaderWarmup     *struct {
+		Particles []struct {
+			Compute bool `json:"compute"`
+		} `json:"particles"`
+	} `json:"shaderWarmup"`
 }
 
 // needsComputeChunk reports whether the scene reaches
@@ -65,6 +70,13 @@ func (p *legacyChunkProbe) needsComputeChunk() bool {
 	}
 	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 {
 		return true
+	}
+	if p.ShaderWarmup != nil {
+		for _, particle := range p.ShaderWarmup.Particles {
+			if particle.Compute {
+				return true
+			}
+		}
 	}
 	return p.Scene.needsComputeChunk()
 }

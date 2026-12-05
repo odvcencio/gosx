@@ -2529,7 +2529,11 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
 		{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes)},
-		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
+		// Advertise the lazy clustered-lights URL (with integrity) on every
+		// Scene3D page without fetching it at startup so scenes that toggle
+		// Environment.ClusteredLighting at runtime (e.g., Afternoon -> Night)
+		// still pack the chunk during export and resolve the hashed asset.
+		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), true},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
 		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), true},

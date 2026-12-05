@@ -248,3 +248,36 @@ func TestProbeNeedsPostFX(t *testing.T) {
 		t.Fatal("a nil probe needs no post-effect chunk")
 	}
 }
+
+func TestNeedsComputeForWarmupOfComputeParticle(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"shaderWarmup":{"particles":[{"compute":true}]}}`:               true,
+		`{"scene":{"shaderWarmup":{"particles":[{"compute":true}]}}}`:     true,
+		`{"shaderWarmup":{"particles":[{"soft":true},{"compute":true}]}}`: true,
+		`{"shaderWarmup":{"particles":[{"soft":true,"compute":false}]}}`:  false,
+		`{"shaderWarmup":{"materials":[]}}`:                               false,
+	} {
+		p := Decode(json.RawMessage(raw))
+		if p.ComputeChunk != want {
+			t.Errorf("%s: ComputeChunk = %v, want %v", raw, p.ComputeChunk, want)
+		}
+	}
+}
+
+func TestWarmupKeepsValidFieldsBesideMalformedParticle(t *testing.T) {
+	raw := json.RawMessage(`{"shaderWarmup":{"particles":[{"compute":"bad"},{"soft":true}],"postEffects":["motionBlur"]}}`)
+	p := Decode(raw)
+	if !p.ComputeChunk {
+		t.Error("a particle whose compute flag is malformed must still select the compute chunk")
+	}
+	if !p.hasPostEffect("motionBlur") {
+		t.Error("the warmup's motionBlur post effect was dropped with the malformed particle")
+	}
+	valid := Decode(json.RawMessage(`{"shaderWarmup":{"particles":[{"compute":true},"junk",7],"postEffects":["motionBlur"]}}`))
+	if !valid.ComputeChunk || !valid.hasPostEffect("motionBlur") {
+		t.Errorf("valid compute particle and post effect lost beside junk entries: compute=%v", valid.ComputeChunk)
+	}
+	if Decode(json.RawMessage(`{"shaderWarmup":{"particles":[{"compute":false}],"postEffects":["bloom"]}}`)).ComputeChunk {
+		t.Error("a particle with compute false must not select the compute chunk")
+	}
+}

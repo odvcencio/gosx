@@ -3335,9 +3335,17 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 	switch g := im.Geometry.(type) {
 	case BufferGeometry:
 		record.Vertices = bufferGeometryVertices(g)
+		if record.Vertices == nil {
+			// Rejected geometry fails closed: the renderer would otherwise draw
+			// its default box for a "gltf-mesh" batch that has no vertices.
+			return
+		}
 	case *BufferGeometry:
 		if g != nil {
 			record.Vertices = bufferGeometryVertices(*g)
+		}
+		if record.Vertices == nil {
+			return
 		}
 	}
 	// Apply geometry dimensions.
