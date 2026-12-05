@@ -15,6 +15,9 @@
 // Update, so tests run without sleeping. The stall timer stops while the page
 // is hidden (SetHidden), because browsers throttle loading in background tabs.
 //
+// SceneReadiness decides when a Scene3D scene can show its first playable
+// frame (see scene.go and docs/game-kit.md).
+//
 // Package bootpage (server side) emits the WASM preload links and a small
 // JavaScript watchdog that works even when the WASM module never starts.
 package boot
