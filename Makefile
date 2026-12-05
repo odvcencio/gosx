@@ -670,6 +670,10 @@ test-docs-deploy:
 
 test-release-workflow:
 	sh scripts/check-release-workflow-topology.sh
+	sh scripts/corpus/waived_test.sh
+	sh scripts/corpus/run_test.sh
+	bash scripts/corpus/receipt_test.sh
+	GOWORK=off $(GO) test -count=1 ./scripts/corpus/receipt
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/package-browser-runtime-test.py
 
 test-release-ancestry:
