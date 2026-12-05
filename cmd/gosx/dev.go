@@ -311,6 +311,9 @@ func prepareDevAssetsWithPrograms(dir string, islands []*IslandProgramSource) er
 	if err := stageDevRuntimeJavaScript(gosxRoot, buildDir, &runtimeAssets); err != nil {
 		return err
 	}
+	if err := stageProjectVendored(dir, buildDir, false); err != nil {
+		return err
+	}
 
 	if err := writeDevIslandPrograms(islandDir, islands); err != nil {
 		return err

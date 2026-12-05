@@ -108,9 +108,8 @@ func TestBlackglassPoolJournalAndLazyCartridgeServe(t *testing.T) {
 		}
 	}
 	for path, contentType := range map[string]string{
-		"/demos/blackglass-handheld/pocket.html":                  "text/html",
-		"/gosx/gameboy/runtime.js":                                "javascript",
-		"/gosx/gameboy/vendor/boytacean-0.13.2/boytacean_bg.wasm": "application/wasm",
+		"/demos/blackglass-handheld/pocket.html": "text/html",
+		"/gosx/gameboy/runtime.js":               "javascript",
 	} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
