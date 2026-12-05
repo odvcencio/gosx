@@ -149,9 +149,10 @@
     }
 
     function writeInstance(src: Float32Array, s: number, m: DecalMaterialState, out: Float32Array, o: number): void {
-      const px = src[s], py = src[s + 1], pz = src[s + 2], opacity = src[s + 3];
-      const qx = src[s + 4], qy = src[s + 5], qz = src[s + 6], qw = src[s + 7];
-      const sx = Math.max(1e-4, src[s + 8]), sy = Math.max(1e-4, src[s + 9]), sz = Math.max(1e-4, src[s + 10]);
+      const f = (i: number, d: number): number => { const v = src[s + i]; return Number.isFinite(v) ? v : d; };
+      const px = f(0, 0), py = f(1, 0), pz = f(2, 0), opacity = Math.max(0, Math.min(1, f(3, 1)));
+      const qx = f(4, 0), qy = f(5, 0), qz = f(6, 0), qw = f(7, 1);
+      const sx = Math.max(1e-4, f(8, 1)), sy = Math.max(1e-4, f(9, 1)), sz = Math.max(1e-4, f(10, 1));
       const x2 = qx + qx, y2 = qy + qy, z2 = qz + qz;
       const xx = qx * x2, xy = qx * y2, xz = qx * z2, yy = qy * y2, yz = qy * z2, zz = qz * z2, wx = qw * x2, wy = qw * y2, wz = qw * z2;
       // Rotation columns (c0, c1, c2).

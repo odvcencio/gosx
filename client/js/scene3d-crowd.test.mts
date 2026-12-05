@@ -748,6 +748,23 @@ for (const parallel of [true, false]) {
   });
 }
 
+test("Crowd v2 rimFill matches Go row-by-row occupancy falloff", () => {
+  const { c } = runtime();
+  const baseIR = structuredClone(bowl().ir);
+  const full = expand(c, baseIR);
+  const rimIR = structuredClone(baseIR);
+  for (const sec of rimIR.sections) {
+    sec.fill = 16777216;
+    sec.rimFill = 3355443; // ~0.20 at top row
+  }
+  const tapered = expand(c, rimIR);
+  assert.ok(tapered.n < full.n && tapered.n > 0, `expected rimFill to taper seat count (${tapered.n} < ${full.n})`);
+  const countRow = (seats: { row: number }[], row: number) => seats.filter((s) => s.row === row).length;
+  assert.equal(countRow(tapered.seats, 0), countRow(full.seats, 0), "row 0 retains full occupancy");
+  const topRow = Math.max(...full.seats.map((s) => s.row));
+  assert.ok(countRow(tapered.seats, topRow) < countRow(full.seats, topRow) * 0.4, "top rim row falls off toward ~20%");
+});
+
 test("wgpuCrowdEnsureBatchBuffers keeps state.params alive across initial alloc and capacity growth", async () => {
   const webgpuSrc = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
   const sliceStart = webgpuSrc.indexOf("function wgpuCrowdMaxBatchInstances(");

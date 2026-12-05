@@ -168,6 +168,14 @@ function wgpuBuildVolumetricConfig(effect: any, ctx: any): Record<string, any> {
       if (cfg.baseDensity === undefined) cfg.baseDensity = sceneNumber(clouds.coverage, 0.45) * 0.04;
     }
   }
+  var budget = ctx && typeof ctx.computeBudgetScale === "number" && Number.isFinite(ctx.computeBudgetScale) ? Math.max(0, Math.min(1, ctx.computeBudgetScale)) : 1;
+  if (budget <= 0) cfg.enabled = false;
+  else if (budget < 1) {
+    var axisScale = Math.max(0.35, Math.sqrt(budget));
+    cfg.gridWidth = Math.max(8, Math.round(sceneNumber(cfg.gridWidth, 160) * axisScale));
+    cfg.gridHeight = Math.max(8, Math.round(sceneNumber(cfg.gridHeight, 90) * axisScale));
+    cfg.gridDepth = Math.max(8, Math.round(sceneNumber(cfg.gridDepth, 64) * Math.max(0.5, axisScale)));
+  }
   return cfg;
 }
 function wgpuPostfxVolumetrics(resources: () => any) {
@@ -193,6 +201,7 @@ function wgpuPostfxVolumetrics(resources: () => any) {
       if (vp) prevViewProj = vp;
       return updated ? Boolean(impl.composite(encoder, inputView, depthView, outputView, { outputFormat })) : false;
     },
+    gridSize: (): [number, number, number] => typeof impl?.gridSize === "function" ? impl.gridSize() : [0, 0, 0],
     dispose: () => { impl?.dispose?.(); impl = prevViewProj = null; },
   };
 }

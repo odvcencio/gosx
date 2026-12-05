@@ -224,6 +224,24 @@ func (s *Surface) FrameStats() (stats FrameStats, err error) {
 	return stats, err
 }
 
+// Diagnostics reads the mount's pass, shader and compute budget telemetry.
+func (s *Surface) Diagnostics() (stats FrameDiagnostics, err error) {
+	defer surfaceRecover(&err)
+	if _, ok := workerBridge(); ok {
+		return stats, errWorkerDOM
+	}
+	handle, err := s.renderer()
+	if err != nil {
+		return stats, err
+	}
+	if handle.Get("getFrameDiagnostics").Type() != js.TypeFunction {
+		return stats, errors.New("scene: renderer has no frame diagnostics")
+	}
+	raw := js.Global().Get("JSON").Call("stringify", handle.Call("getFrameDiagnostics")).String()
+	err = json.Unmarshal([]byte(raw), &stats)
+	return stats, err
+}
+
 // CancelFrameRequest cancels only the matching pending request on this mount.
 func (s *Surface) CancelFrameRequest(id string) (err error) {
 	defer surfaceRecover(&err)
@@ -247,45 +265,37 @@ func (s *Surface) CancelFrameRequest(id string) (err error) {
 
 func (s *Surface) Update(options SurfaceOptions) (err error) {
 	defer surfaceRecover(&err)
-	if options.MaxFrameRate == nil && options.PostFXMaxPixels == nil {
+	partial := map[string]any{}
+	if options.MaxFrameRate != nil {
+		fps := *options.MaxFrameRate
+		if math.IsNaN(fps) || math.IsInf(fps, 0) || fps < 0 {
+			return errors.New("scene: invalid frame rate")
+		}
+		partial["maxFrameRate"] = fps
+	}
+	if options.PostFXMaxPixels != nil {
+		if *options.PostFXMaxPixels < 0 {
+			return errors.New("scene: invalid post-FX pixel budget")
+		}
+		partial["postFXMaxPixels"] = *options.PostFXMaxPixels
+	}
+	if options.QualityRung != nil {
+		if *options.QualityRung < -1 {
+			return errors.New("scene: invalid quality rung")
+		}
+		partial["qualityRung"] = *options.QualityRung
+	}
+	if len(partial) == 0 {
 		return nil
 	}
 	if bridge, ok := workerBridge(); ok {
-		partial := map[string]any{}
-		if options.MaxFrameRate != nil {
-			fps := *options.MaxFrameRate
-			if math.IsNaN(fps) || math.IsInf(fps, 0) || fps < 0 {
-				return errors.New("scene: invalid frame rate")
-			}
-			partial["maxFrameRate"] = fps
-		}
-		if options.PostFXMaxPixels != nil {
-			if *options.PostFXMaxPixels < 0 {
-				return errors.New("scene: invalid post-FX pixel budget")
-			}
-			partial["postFXMaxPixels"] = *options.PostFXMaxPixels
-		}
 		return s.workerUpdate(bridge, partial)
 	}
 	handle, err := s.renderer()
 	if err != nil {
 		return err
 	}
-	partial := js.Global().Get("Object").New()
-	if options.MaxFrameRate != nil {
-		fps := *options.MaxFrameRate
-		if math.IsNaN(fps) || math.IsInf(fps, 0) || fps < 0 {
-			return errors.New("scene: invalid frame rate")
-		}
-		partial.Set("maxFrameRate", fps)
-	}
-	if options.PostFXMaxPixels != nil {
-		if *options.PostFXMaxPixels < 0 {
-			return errors.New("scene: invalid post-FX pixel budget")
-		}
-		partial.Set("postFXMaxPixels", *options.PostFXMaxPixels)
-	}
-	handle.Call("updateSceneProps", partial)
+	handle.Call("updateSceneProps", js.ValueOf(partial))
 	return nil
 }
 

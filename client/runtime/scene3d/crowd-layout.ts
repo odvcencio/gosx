@@ -186,9 +186,13 @@ function sceneCrowdLayout(ir: any, emit: (seat: SceneCrowdSeat) => void): number
     seatNumber++;
     return seed;
   }
-  function place(seed: number, standIndex: number, sectionIndex: number, row: number, x: number, y: number, z: number, yaw: number): void {
+  function place(seed: number, standIndex: number, sectionIndex: number, row: number, rows: number, x: number, y: number, z: number, yaw: number): void {
     const sec = ir.sections[sectionIndex];
-    if (sceneCrowdRoll(seed, SCENE_CROWD_ROLL.fill) >= sec.fill) return;
+    const rimFill = sec.rimFill >>> 0;
+    const fill = rimFill > 0 && rows > 1
+      ? (Math.floor(sec.fill + (rimFill - sec.fill) * row / (rows - 1)) >>> 0)
+      : sec.fill;
+    if (sceneCrowdRoll(seed, SCENE_CROWD_ROLL.fill) >= fill) return;
     if (index >= SCENE_CROWD_MAX_SEATS) { overflow = true; return; }
     yaw += (sceneCrowdRoll(seed, SCENE_CROWD_ROLL.yaw) / SCENE_CROWD_THRESHOLD_ONE - 0.5) * 0.14;
     let wave = Math.atan2(z, x) / (2 * Math.PI);
@@ -222,7 +226,7 @@ function sceneCrowdLayout(ir: any, emit: (seat: SceneCrowdSeat) => void): number
           const jx = (sceneCrowdRoll(seed, SCENE_CROWD_ROLL.jitterX) / SCENE_CROWD_THRESHOLD_ONE - 0.5) * 0.6;
           const jz = (sceneCrowdRoll(seed, SCENE_CROWD_ROLL.jitterZ) / SCENE_CROWD_THRESHOLD_ONE - 0.5) * 0.6;
           const x = x0 + (col + 0.5 + jx) * g, z = z0 + (row + 0.5 + jz) * g;
-          place(seed, si, stand.firstSection + k, row, x, stand.frontHeight || 0, z, Math.atan2((stand.facingX || 0) - x, (stand.facingZ || 0) - z));
+          place(seed, si, stand.firstSection + k, row, nz, x, stand.frontHeight || 0, z, Math.atan2((stand.facingX || 0) - x, (stand.facingZ || 0) - z));
         }
       }
       continue;
@@ -248,7 +252,7 @@ function sceneCrowdLayout(ir: any, emit: (seat: SceneCrowdSeat) => void): number
         const margin = left + (usable - n * width) / 2;
         for (let j = 0; j < n; j++) {
           sceneCrowdPathPoint(path.pieces, u0, u1, margin + (j + 0.5) * width, d, point);
-          place(nextSeed(), si, section, row, point[0], y, point[1], Math.atan2(-point[2], -point[3]));
+          place(nextSeed(), si, section, row, stand.rows, point[0], y, point[1], Math.atan2(-point[2], -point[3]));
         }
       }
     }

@@ -16,6 +16,9 @@ const (
 type SurfaceOptions struct {
 	MaxFrameRate    *float64
 	PostFXMaxPixels *int
+	// QualityRung pins the authored ladder to this zero-based rung.
+	// Set it to -1 to resume automatic selection.
+	QualityRung *int
 }
 
 // FrameStats is what a Scene3D mount measured over its last drawn frames (up
@@ -80,4 +83,14 @@ type FrameStats struct {
 	FailedResources      int     `json:"failedResources"`
 	CompleteFrames       uint64  `json:"completeFrames"`
 	FirstCompleteFrameMs float64 `json:"firstCompleteFrameMs"`
+}
+
+// FrameDiagnostics reports passes from the last submitted WebGPU frame and
+// cumulative shader and pipeline counts for its renderer.
+type FrameDiagnostics struct {
+	ExecutedPasses   []string `json:"executedPasses,omitempty"`
+	ShadersCreated   uint64   `json:"shadersCreated"`
+	PipelinesCreated uint64   `json:"pipelinesCreated"`
+	// ComputeBudgetScale is the budget sent in the current render bundle.
+	ComputeBudgetScale float64 `json:"computeBudgetScale"`
 }

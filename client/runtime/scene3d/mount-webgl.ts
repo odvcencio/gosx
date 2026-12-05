@@ -1394,11 +1394,19 @@
     } catch (_error) {}
   }
 
+  // Props.shaderWarmup can list a compute particle variant the live scene does not draw yet; the
+  // renderer builds it from this chunk at boot (wgpuPrewarmParticles), so it counts as a need.
+  function warmupNeedsComputeFeature(props: Parameters<typeof sceneShaderWarmupSpec>[0]) {
+    const spec = sceneShaderWarmupSpec(props);
+    const particles = spec?.particles;
+    return Array.isArray(particles) && particles.some((p) => Boolean(p && p.compute));
+  }
+
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state) { await sceneTerrainFeature(state);
-    if (!sceneNeedsComputeFeature(state)) {
+  async function settleSceneComputeFeature(state, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { await sceneTerrainFeature(state);
+    if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }
     try {
@@ -1906,7 +1914,7 @@
       publishSceneModelHydrationStatus, sceneAffineDeterminant, sceneAffineNormalMatrix,
       sceneApplyMaterialOverride, sceneApplyModelObjectHiddenState, sceneApplyModelSkinPose,
       sceneClearHydratedModelRecords, sceneCloneModelMeshIndices,
-      sceneCrowdPrimitiveMaterialEligible, sceneDestroyModelWasmMixers,
+      sceneCrowdBatchTouch, sceneCrowdPrimitiveMaterialEligible, sceneDestroyModelWasmMixers,
       sceneDestroyStagedModelHydrations, sceneInstancedGLBBatchIDs,
       sceneInstancedGLBBatchParents, sceneInstancedGLBTints, sceneInstantiateModelAttachments,
       sceneMatrixTransformInto, sceneModelAssetCache, sceneModelAssetReady,
