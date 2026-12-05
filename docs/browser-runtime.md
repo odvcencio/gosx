@@ -34,9 +34,12 @@ runtime.
 
 Framework maintainers change the authored sources in `client/runtime/host`,
 `client/runtime/wasm`, `client/runtime/scene3d`, and `client/js/bootstrap-src`.
-`make build-bootstrap` generates the runtime ABI source and the JavaScript
-bundles and compression sidecars. `make test-js` checks generated artifacts,
-runtime tests, and the designated TypeScript checks; `make test-wasm-islands`
+`make build-bootstrap` generates the runtime ABI source and the bundle lock.
+No JavaScript bundle is committed: `gosx build` and `gosx dev` compile the
+bundles into a cache, and `client/runtime/bundle.lock.json` records the
+SHA-256 digest of each one. `make test-js` checks that every bundle compiles
+and matches the lock, runs the runtime tests against the built output, and runs
+the designated TypeScript checks; `make test-wasm-islands`
 and `make wasm-size-budget` cover the WASM side. The strict TypeScript checks
 cover designated modules, not the entire browser runtime.
 

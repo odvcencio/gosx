@@ -11,6 +11,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { readBuilt } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -344,7 +345,7 @@ test("a synchronous go.run throw clears the boot token", async () => {
     elements: [contract, mount],
     fetchRoutes: {
       "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
-      "/gosx/bootstrap-feature-browser-services.js": { text: read("bootstrap-feature-browser-services.js") },
+      "/gosx/bootstrap-feature-browser-services.js": { text: readBuilt("bootstrap-feature-browser-services.js") },
       "/engines/a.wasm": { text: "a" },
     },
     manifest: { features: ["browser-services"], engines: [{ id: "a", component: "A", kind: "surface", runtime: "go-wasm", programRef: "/engines/a.wasm", mountId: "a-root" }] },

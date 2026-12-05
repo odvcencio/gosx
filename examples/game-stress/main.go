@@ -20,7 +20,8 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8095", "listen address")
-	root := flag.String("root", ".", "GoSX checkout (for client/js)")
+	root := flag.String("root", ".", "GoSX checkout (builds the engine and the browser runtime)")
+	runtimeDir := flag.String("runtime", "", "directory of compiled browser bundles (default: compile them from the checkout)")
 	engineWASM := flag.String("engine", "", "prebuilt engine .wasm (default: build ./examples/game-stress/engine)")
 	cicada := flag.String("cicada", "", "directory with a Cicada fixture.json and kernel.wasm (see README.md)")
 	flag.Parse()
@@ -43,12 +44,26 @@ func main() {
 			log.Fatalf("build the engine: %v\n%s", err, out)
 		}
 	}
+	if *runtimeDir == "" {
+		dir, err := os.MkdirTemp("", "game-stress-runtime")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		cmd := exec.Command("go", "run", "-tags", "grammar_subset grammar_subset_typescript", "./cmd/buildbootstrap", "--emit", dir)
+		cmd.Dir = absRoot
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			log.Fatalf("compile the browser runtime: %v\n%s", err, out)
+		}
+		*runtimeDir = dir
+	}
 	goroot, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {
 		log.Fatal(err)
 	}
 	h, err := web.Handler(web.Options{
-		Root: absRoot, EngineWASM: *engineWASM, CicadaDir: *cicada,
+		RuntimeDir: *runtimeDir, EngineWASM: *engineWASM, CicadaDir: *cicada,
 		WASMExec: filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js"),
 	})
 	if err != nil {

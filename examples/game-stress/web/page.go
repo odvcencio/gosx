@@ -29,8 +29,14 @@ import (
 // Options configures the server. Each run's counts and modes come from the
 // page URL (see Run), so one server serves every configuration.
 type Options struct {
-	// Root is the GoSX checkout; the browser runtime is read from Root/client/js.
-	Root string
+	// RuntimeDir holds the compiled browser runtime by source name, such as
+	// bootstrap.js and bootstrap-feature-scene3d.js. Fill it with
+	// `go run ./cmd/buildbootstrap --emit DIR` from the GoSX checkout. No
+	// bundle is committed, so there is no default.
+	RuntimeDir string
+	// RuntimeFile, when set, is asked first: it maps a source name to a file
+	// path, or "" to fall back to RuntimeDir.
+	RuntimeFile func(name string) string
 	// EngineWASM is the engine built with GOOS=js GOARCH=wasm from ../engine.
 	EngineWASM string
 	// WASMExec is the Go toolchain's wasm_exec.js.
@@ -95,8 +101,8 @@ func ParseRun(q map[string][]string) Run {
 
 // Handler serves the example.
 func Handler(opts Options) (http.Handler, error) {
-	if opts.Root == "" {
-		return nil, fmt.Errorf("web: Options.Root is empty")
+	if opts.RuntimeDir == "" && opts.RuntimeFile == nil {
+		return nil, fmt.Errorf("web: set Options.RuntimeDir or Options.RuntimeFile")
 	}
 	wasmExec, err := os.ReadFile(opts.WASMExec)
 	if err != nil {
@@ -140,7 +146,17 @@ func Handler(opts Options) (http.Handler, error) {
 			_, _ = w.Write(wrapped)
 			return
 		}
-		path := filepath.Join(opts.Root, "client", "js", name)
+		var path string
+		if opts.RuntimeFile != nil {
+			path = opts.RuntimeFile(name)
+		}
+		if path == "" && opts.RuntimeDir != "" {
+			path = filepath.Join(opts.RuntimeDir, name)
+		}
+		if path == "" {
+			http.NotFound(w, r)
+			return
+		}
 		if _, err := os.Stat(path); err != nil {
 			http.NotFound(w, r)
 			return

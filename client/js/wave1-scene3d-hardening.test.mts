@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { readBuilt } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -26,14 +27,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let cachedBootstrapMap = null;
 function bootstrapMapSources() {
   if (!cachedBootstrapMap) {
-    cachedBootstrapMap = JSON.parse(fs.readFileSync(path.join(__dirname, "bootstrap.js.map"), "utf8")).sourcesContent;
+    cachedBootstrapMap = JSON.parse(readBuilt("bootstrap.js.map")).sourcesContent;
   }
   return cachedBootstrapMap;
 }
 
 function sourceBySymbol(mapFile, needle) {
   const contents = mapFile
-    ? JSON.parse(fs.readFileSync(path.join(__dirname, mapFile), "utf8")).sourcesContent
+    ? JSON.parse(readBuilt(mapFile)).sourcesContent
     : bootstrapMapSources();
   const hit = contents.find((src) => typeof src === "string" && src.includes(needle));
   assert.ok(hit, `expected source containing ${needle}`);
@@ -436,7 +437,7 @@ test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComput
   const env = createContext({ enableWebGPU: true });
   runScript(bootstrapRuntimeSource, env.context);
   runScript(bootstrapFeatureScene3DSource, env.context);
-  runScript(fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-ocean-fft.js"), "utf8"), env.context);
+  runScript(readBuilt("bootstrap-feature-scene3d-ocean-fft.js"), env.context);
 
   const oceanFFT = env.context.window.__gosx_scene3d_ocean_fft_api;
   assert.ok(oceanFFT && oceanFFT.probe && typeof oceanFFT.probe.begin === "function");
@@ -476,7 +477,7 @@ test("wave1 1A-h: glTF FinalizationRegistry revokes embedded blob URLs on releas
   bin.set(pngBytes, 36);
 
   const gltfSrc = ts.transpileModule(
-    fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-gltf.js"), "utf8"),
+    readBuilt("bootstrap-feature-scene3d-gltf.js"),
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
 

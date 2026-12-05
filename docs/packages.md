@@ -234,7 +234,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 |---|---|---|---|
 | `browser` | internal-use | yes | Supplies the authoring marker used by GoSX island handlers for browser-owned effects. |
 | `browsertest` | experimental | yes | Runs browser checks from go test: it starts Chrome with a bounded, retried startup (Start, Launch), opens a page with the emulation a check needs (Open), and drives it with waits that stretch when the page draws slowly (Page). |
-| `cmd/buildbootstrap` | internal-use | yes | Builds or checks the client runtime bundles. |
+| `cmd/buildbootstrap` | internal-use | yes | Compiles the client runtime bundles to check them and to record their digests in the bundle lock. |
 | `cmd/gosx` | stable | yes | The GoSX compiler and development tool. |
 | `cmd/gosx-detlint` | internal-use | yes | Reports code that can give different bits on js/wasm, amd64 and arm64, in packages marked //gosx:deterministic. |
 | `cmd/gosx-grammar-blob` | internal-use | yes | Regenerates the embedded GSX grammar blob. |
@@ -256,7 +256,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
 | `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
-| `scripts` | internal-use | yes | Verifies the generated client bundle artifacts promised by client/js/bootstrap-src/chunks.json. |
+| `scripts` | internal-use | yes | Verifies that no client bundle listed in client/js/bootstrap-src/chunks.json is committed. |
 | `scripts/ciscope` | internal-use | yes | Prints the lists that CI gates derive from the source tree. |
 | `scripts/corpus/receipt` | internal-use | yes | Validates a consumer-corpus release receipt written by scripts/corpus/run.sh -T. It exits 0 only when the receipt is complete evidence for the release commit and tag. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |

@@ -67,7 +67,7 @@ test('dispatch routes by mount ID and ship ID and reports whether a vessel took 
 // Mount-level checks use the built vessel chunk, like scene3d-vessel.test.ts.
 const {FakeElement,createContext,installManualRAF,runScript,flushAsyncWork,bootstrapSource}=require('./runtime-test-harness.ts');
 async function mountExternal(extra={},cameraAt=null) {
- const sources={};for(const part of ['walk','ocean-query','vessel'])sources[part]=fs.readFileSync(path.join(__dirname,'bootstrap-feature-scene3d-'+part+'.js'),'utf8');
+ const sources={};for(const part of ['walk','ocean-query','vessel'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
  const mount=new FakeElement('div',null);mount.id='go-ship';mount.setAttribute('data-gosx-engine','GoSXScene3D');
  const camera={x:0,y:4.2,z:6.5,rotationX:0,rotationY:0,fov:60,near:.1,far:200};
  if(cameraAt)Object.assign(camera,cameraAt);

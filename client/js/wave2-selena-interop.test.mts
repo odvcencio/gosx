@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { readBuilt } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -14,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let cachedBootstrapMap = null;
 function bootstrapSources() {
   if (!cachedBootstrapMap) {
-    cachedBootstrapMap = JSON.parse(fs.readFileSync(path.join(__dirname, "bootstrap.js.map"), "utf8")).sourcesContent;
+    cachedBootstrapMap = JSON.parse(readBuilt("bootstrap.js.map")).sourcesContent;
   }
   return cachedBootstrapMap;
 }

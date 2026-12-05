@@ -61,6 +61,7 @@ const {
 } = require('./scene3d-browser-diagnostics.cts');
 
 const REPO = process.argv[2];
+const { builtFile } = require(require('node:path').join(REPO, 'client', 'js', 'built-runtime.ts'));
 const ART = process.argv[3];
 if (!REPO || !ART) {
   console.error('usage: node scene3d-cubic-spline-browser.cts <repoRoot> <existingArtifactDir>');
@@ -280,11 +281,11 @@ function htmlFor(mount, engine, webgpu, affine, textured) {
 // other request is a fatal proof failure rather than a permissive 404.
 const STATIC_ROUTES = new Map([
   ['/host-compat.js', path.join(REPO, 'client', 'runtime', 'host', 'host-compat.js')],
-  ['/bootstrap.js', path.join(REPO, 'client', 'js', 'bootstrap.js')],
-  ['/gosx/bootstrap-feature-scene3d-webgl.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgl.js')],
-  ['/gosx/bootstrap-feature-scene3d-webgpu.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-webgpu.js')],
-  ['/gosx/bootstrap-feature-scene3d-gltf.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-gltf.js')],
-  ['/gosx/bootstrap-feature-scene3d-animation.js', path.join(REPO, 'client', 'js', 'bootstrap-feature-scene3d-animation.js')],
+  ['/bootstrap.js', builtFile('bootstrap.js')],
+  ['/gosx/bootstrap-feature-scene3d-webgl.js', builtFile('bootstrap-feature-scene3d-webgl.js')],
+  ['/gosx/bootstrap-feature-scene3d-webgpu.js', builtFile('bootstrap-feature-scene3d-webgpu.js')],
+  ['/gosx/bootstrap-feature-scene3d-gltf.js', builtFile('bootstrap-feature-scene3d-gltf.js')],
+  ['/gosx/bootstrap-feature-scene3d-animation.js', builtFile('bootstrap-feature-scene3d-animation.js')],
 ]);
 
 function requestAllowed(method, pathname, search) {

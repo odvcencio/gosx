@@ -232,5 +232,5 @@ EDITOR FRAME                                     IFRAME (STOREFRONT)
 - `client/bridge/cross_frame.go`
 - `client/wasm/cross_frame.go`
 - `client/wasm/cross_frame_parse.go`
-- `client/js/relay.js`
+- `client/runtime/host/relay.ts` (compiled into the runtime build as `relay.js`)
 - `island/preview_bootstrap.go`

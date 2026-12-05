@@ -449,9 +449,6 @@ func TestValidateInventoryRejectsMalformedSurfaceItems(t *testing.T) {
 }
 
 func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
-	if os.Getenv("GOSX_TEST_WITHOUT_BUNDLES") != "" {
-		t.Skip("audits the browser names in the committed bundles, which this run deleted")
-	}
 	receipt, err := loadCompatibilityReceipt()
 	if err != nil {
 		t.Fatalf("loadCompatibilityReceipt: %v", err)
@@ -497,7 +494,10 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 	// (client/runtime/scene3d/mount-walk.ts); only walk scenes fetch it.
 	// __gosx_scene3d_assets is the scene-owned immutable geometry resolver;
 	// commands reuse this authority after the scene mount feature has loaded.
-	wantFullOnly := []string{"__gosx_bench_exports", "__gosx_current_event", "__gosx_current_handler", "__gosx_loaded_scripts", "__gosx_manifest", "__gosx_mount_late_engine_factory", "__gosx_page_cache", "__gosx_relay_enabled", "__gosx_relay_register_peer", "__gosx_scene3d_apply_instance_stream_frame", "__gosx_scene3d_assets", "__gosx_scene3d_html", "__gosx_scene3d_instance_stream_apply", "__gosx_scene3d_instance_stream_bridge", "__gosx_scene3d_walk_api", "__gosx_stop_island_fanout", "__gosx_stripe", "__gosx_submit_action", "__gosx_surface_discover"}
+	// __gosx_stripe left this list when client/js/stripe-bridge.js stopped being
+	// committed: the audit scans client/js/bootstrap-src and client/wasm, and
+	// the bridge's source is client/runtime/host/stripe-bridge.ts.
+	wantFullOnly := []string{"__gosx_bench_exports", "__gosx_current_event", "__gosx_current_handler", "__gosx_loaded_scripts", "__gosx_manifest", "__gosx_mount_late_engine_factory", "__gosx_page_cache", "__gosx_relay_enabled", "__gosx_relay_register_peer", "__gosx_scene3d_apply_instance_stream_frame", "__gosx_scene3d_assets", "__gosx_scene3d_html", "__gosx_scene3d_instance_stream_apply", "__gosx_scene3d_instance_stream_bridge", "__gosx_scene3d_walk_api", "__gosx_stop_island_fanout", "__gosx_submit_action", "__gosx_surface_discover"}
 	// The shared wave packer and optional query, vessel and walk-surface
 	// authorities extend the full source inventory. Keep the pinned historical
 	// receipt unchanged and explicitly reconcile every added authority name.

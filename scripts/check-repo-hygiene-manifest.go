@@ -1,5 +1,7 @@
-// Command check-repo-hygiene-manifest verifies the generated client bundle
-// artifacts promised by client/js/bootstrap-src/chunks.json.
+// Command check-repo-hygiene-manifest verifies that no client bundle listed in
+// client/js/bootstrap-src/chunks.json is committed. The CLI compiles every
+// bundle into its runtime cache, and client/runtime/bundle.lock.json records
+// each digest, so no bundle, source map or compressed sidecar may be tracked.
 package main
 
 import (
@@ -20,7 +22,6 @@ type chunkManifest struct {
 type chunk struct {
 	Name      string `json:"name"`
 	SourceMap string `json:"sourceMap"`
-	BuildOnly bool   `json:"buildOnly"`
 }
 
 var chunkNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.js$`)
@@ -85,45 +86,25 @@ func main() {
 			continue
 		}
 		seen[name] = true
-		suffixes := []string{"", ".br", ".gz", ".map"}
-		if entry.BuildOnly {
-			// The CLI compiles build-only chunks; none of their files may be
-			// committed.
-			for _, suffix := range suffixes {
-				artifact := "client/js/" + name + suffix
-				if _, tracked, err := trackedMode(repoRoot, artifact); err != nil {
-					fail("%v", err)
-				} else if tracked {
-					fail("build-only chunk artifact must not be tracked: %s", artifact)
-				}
-			}
-			continue
-		}
-		switch entry.SourceMap {
-		case "":
-		case "debug-only":
-			suffixes = suffixes[:3]
-			artifact := "client/js/" + name + ".map"
+		// Chunk names are validated above; each one must stay untracked.
+		for _, suffix := range []string{"", ".br", ".gz", ".map"} {
+			artifact := "client/js/" + name + suffix
+			required++
 			if _, tracked, err := trackedMode(repoRoot, artifact); err != nil {
 				fail("%v", err)
 			} else if tracked {
-				fail("debug-only source map must not be tracked as a release artifact: %s", artifact)
+				fail("bundle artifact must not be tracked (the CLI compiles it): %s", artifact)
 			}
+		}
+		switch entry.SourceMap {
+		case "", "debug-only":
 		default:
 			fail("chunk %q has unsupported sourceMap policy %q", name, entry.SourceMap)
-			continue
-		}
-		for _, suffix := range suffixes {
-			artifact := "client/js/" + name + suffix
-			required++
-			if mode, ok := requireTrackedMode(repoRoot, artifact, fail); ok && mode != "100644" {
-				fail("%s has mode %s; want 100644", artifact, mode)
-			}
 		}
 	}
 
 	if failures == 0 {
-		fmt.Printf("check-repo-hygiene-manifest: %d chunks, %d generated artifacts verified\n", len(manifest.Chunks), required)
+		fmt.Printf("check-repo-hygiene-manifest: %d chunks, %d artifact paths verified untracked\n", len(manifest.Chunks), required)
 	}
 	finish(failures)
 }

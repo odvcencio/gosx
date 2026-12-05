@@ -11,6 +11,7 @@ const { orderedSceneSources, readSceneRendererBackendSrc } = require("./scene3d-
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 
 const {
@@ -825,7 +826,7 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.match(bootstrapFeatureScene3DSource, /registerSceneManagedControlProfile/);
   assert.match(bootstrapFeatureScene3DSource, /__gosx_scene3d_register_control_profile/);
   assert.match(bootstrapFeatureScene3DSource, /stopCameraInertia:function\(/);
-  const controlFormsChunk = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-control-forms.js"), "utf8");
+  const controlFormsChunk = readBuilt("bootstrap-feature-scene3d-control-forms.js");
   assert.match(controlFormsChunk, /stopCameraInertia\(\)/);
   assert.match(bootstrapFeatureScene3DSource, /sceneManagedControlProfiles/);
   assert.match(bootstrapFeatureScene3DSource, /data-gosx-scene3d-control-profiles/);

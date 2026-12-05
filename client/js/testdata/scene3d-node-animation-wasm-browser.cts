@@ -42,6 +42,7 @@ const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 
 const REPO = path.resolve(process.argv[2] || '');
+const { builtFile } = require(path.join(REPO, 'client', 'js', 'built-runtime.ts'));
 if (!process.argv[2]) {
   console.error('usage: node scene3d-node-animation-wasm-browser.cts <repoRoot>');
   process.exit(2);
@@ -58,7 +59,7 @@ const OVERALL_MS = 420000;             // whole-process watchdog
 
 // ---- Bounded VM extraction of the GLB fixture from the existing test file ----
 const testPath = path.join(REPO, 'client', 'js', 'scene3d-node-animation.test.ts');
-const bootstrapPath = path.join(REPO, 'client', 'js', 'bootstrap.js');
+const bootstrapPath = builtFile('bootstrap.js');
 if (!fs.existsSync(testPath)) { console.error('missing fixture source: ' + testPath); process.exit(2); }
 if (!fs.existsSync(bootstrapPath)) { console.error('missing production loader: ' + bootstrapPath); process.exit(2); }
 const testSrc = fs.readFileSync(testPath, 'utf8');
