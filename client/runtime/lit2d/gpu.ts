@@ -82,6 +82,11 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
       if (!target.texture || bytes.byteLength !== target.bytes || target.format === "depth24plus") throw new Error("lit2d: invalid upload");
       d.queue.writeTexture({ texture: target.texture }, bytes, { bytesPerRow: target.width * LIT_FORMAT_BYTES[target.format], rowsPerImage: target.height }, { width: target.width, height: target.height });
     },
+    uploadRect(target, bytes, x, y, width, height) {
+      if (!target.texture || target.format === "depth24plus" || x < 0 || y < 0 || width < 1 || height < 1 || x + width > target.width || y + height > target.height
+        || bytes.byteLength !== width * height * LIT_FORMAT_BYTES[target.format]) throw new Error("lit2d: invalid rectangle upload");
+      d.queue.writeTexture({ texture: target.texture, origin: { x, y } }, bytes, { bytesPerRow: width * LIT_FORMAT_BYTES[target.format], rowsPerImage: height }, { width, height });
+    },
     async run(material, target, inputs, uniforms = {}, depth) {
       litValidateScreen(material, facts);
       if (closed) throw new Error("lit2d: device disposed");

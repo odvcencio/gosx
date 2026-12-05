@@ -244,6 +244,8 @@
         "../runtime/lit2d/materials.ts",
         "../runtime/lit2d/gpu.ts",
         "../runtime/lit2d/webgl2.ts",
+        "../runtime/lit2d/frame.ts",
+        "../runtime/lit2d/unlit.ts",
         "../runtime/lit2d/mount.ts",
         "bootstrap-src/feature-registration-suffix.ts"
       ]

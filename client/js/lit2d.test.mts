@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import { Lit2DFrame } from "../runtime/lit2d/wire.mts";
 import { readBuilt } from "./built-runtime.mts";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 function runtime(extra = ""): (code: string) => unknown {
@@ -100,6 +101,84 @@ test("lit2d WebGPU reuses Scene3D's device and strips padded BGRA readback rows"
   assert.deepEqual(Array.from(await run("driver.capture(null)") as Uint8Array), [200, 2, 1, 255, 200, 2, 2, 255, 200, 2, 3, 255, 200, 3, 1, 255, 200, 3, 2, 255, 200, 3, 3, 255]);
   assert.equal(run("bufferSize"), 512);
   run("driver.dispose()"); assert.equal(run("destroyed"), 0, "shared Scene3D device must outlive this mount");
+});
+
+test("lit2d frame reader agrees with wire.mts on the Go fixtures and rejects damaged frames", () => {
+  const run = runtime("frame");
+  for (const name of ["frame-v1.bin", "empty-v1.bin"]) {
+    const bytes: Uint8Array = fs.readFileSync(new URL("../../render/lit2d/testdata/" + name, import.meta.url));
+    const full = new Lit2DFrame(bytes);
+    const view = plain(run(`litReadFrame(new Uint8Array(${JSON.stringify(Array.from(bytes))}))`)) as { index: number; shake: number[]; skyClass: number; classes: { kind: number; z: number; anchor: number[]; remainder: number[] }[]; uiRect: unknown; ui: Record<string, number> };
+    assert.equal(view.index, full.header.index);
+    assert.deepEqual(view.shake, full.header.shake);
+    assert.equal(view.skyClass, full.header.skyClass);
+    assert.deepEqual(view.uiRect, full.header.uiRect);
+    assert.equal(Object.keys(view.ui).length, full.ui.length);
+    assert.equal(view.classes.length, full.header.classCount);
+    view.classes.forEach((c, i) => { const w = full.scrollClass(i); assert.deepEqual([c.kind, c.z, c.anchor, c.remainder], [w.kind, w.z, [...w.anchor], [...w.remainder]]); });
+  }
+  const good: number[] = Array.from(fs.readFileSync(new URL("../../render/lit2d/testdata/frame-v1.bin", import.meta.url)));
+  for (const [offset, value] of [[0, 0], [4, 2], [8, 7], [53, 0], [53, 9], [54, 3], [60 + 6 * 4, 1]] as const) {
+    const bad = good.slice(); bad[offset] = value;
+    assert.throws(() => run(`litReadFrame(new Uint8Array(${JSON.stringify(bad)}))`), /lit2d:/, "offset " + offset);
+  }
+  assert.throws(() => run(`litReadFrame(new Uint8Array(${JSON.stringify(good.slice(0, 200))}))`), /lit2d:/);
+});
+
+function unlitHarness(): (code: string) => unknown {
+  const run = runtime("frame,unlit");
+  run(`var runs=[],uploads=[],rects=[];
+    var driver={facts:{backend:'webgl2',floatTargets:true,maxTextureSize:1024,maxTextures:16,rg11b10Renderable:false},
+      createTarget(name,spec){return {...spec,name,bytes:spec.width*spec.height*LIT_FORMAT_BYTES[spec.format],destroy(){}}},
+      upload(t,b){uploads.push([t.name,b.length])},uploadRect(t,b,x,y,w,h){rects.push([t.name,x,y,w,h,b.length])},
+      async run(m,t,i,u){runs.push({material:m.name,target:t&&t.name,inputs:Object.fromEntries(Object.entries(i).map(([k,v])=>[k,v.name])),uniforms:u})}};
+    var targets=new LitTargets(driver);var config={width:37,height:19,backend:'auto',scaling:'pixel-perfect',clearColor:[0,0,0,0]};
+    var ctx={driver,targets,config,material:name=>({name})};var state=litNewUnlit();
+    function palette(size,extra){const side=litAtlasSide(size).side;return {size,atlas:new Uint8Array(side*side*4),paletteRow:new Uint8Array(1024),thresholds:Array(16).fill(255),bayer:Array.from({length:16},(_,i)=>i),...extra}}`);
+  return run;
+}
+
+test("lit2d unlit palette upload validates tables and sorts exact-colour overrides", () => {
+  const run = unlitHarness();
+  run(`litUnlitSetPalette(ctx,state,palette(8,{overrides:[{rgb:0x303030,color:0x010203},{rgb:0x000001,color:0x040506}]}))`);
+  assert.deepEqual(plain(run("uploads")), [["lutAtlas", 24 * 24 * 4], ["paletteRow", 1024], ["snapOverrides", 2 * 2 * 4]]);
+  assert.deepEqual(plain(run("state.palette")), { size: 8, tilesPerRow: 3, thresholds: Array(16).fill(255), bayer: Array.from({ length: 16 }, (_, i) => i), overrideCount: 2 });
+  assert.equal(run("targets.get('final').width"), 39); assert.equal(run("targets.get('ui').height"), 19);
+  for (const bad of ["{size:1}", "{atlas:new Uint8Array(4)}", "{paletteRow:new Uint8Array(4)}", "{thresholds:[1]}", "{thresholds:Array(16).fill(256)}", "{bayer:Array(16).fill(16)}", "{overrides:[{rgb:-1,color:0}]}", "{overrides:Array.from({length:4097},(_,i)=>({rgb:i,color:0}))}"]) {
+    assert.throws(() => run(`litUnlitSetPalette(ctx,state,palette(8,${bad}))`), /lit2d:/, bad);
+  }
+});
+
+test("lit2d unlit submit runs grade, then snap, uploads only the UI rectangle and needs a palette", async () => {
+  const run = unlitHarness();
+  const fixture: number[] = Array.from(fs.readFileSync(new URL("../../render/lit2d/testdata/frame-v1.bin", import.meta.url)));
+  await assert.rejects(run(`litUnlitSubmit(ctx,state,litReadFrame(new Uint8Array(${JSON.stringify(fixture)})))`), /palette not set/);
+  run(`litUnlitSetPalette(ctx,state,palette(8));litUnlitSetGrade(state,{contrast:1.5})`);
+  await run(`litUnlitSubmit(ctx,state,litReadFrame(new Uint8Array(${JSON.stringify(fixture)})))`);
+  assert.deepEqual(plain(run("rects")), [["ui", 2, 3, 2, 2, 16]]);
+  const runs = plain(run("runs")) as { material: string; target: string; inputs: Record<string, string>; uniforms: Record<string, unknown> }[];
+  assert.deepEqual(runs.map(r => [r.material, r.target]), [["grade", "preSnap"], ["snap", "final"]]);
+  assert.deepEqual(runs[0]!.inputs, { albedo: "gAlbedo", aux: "gAux" });
+  // Fixture: class 0 world, class 1 parallax (z 0.75), class 2 screen-fixed; sky class 1.
+  assert.deepEqual(runs[0]!.uniforms, { contrast: 1.5, saturation: 1, classZ: [-10, 0, 0, 0, 0.75, 0, 0, 0, -10, 0, 0, 0, -10, 0, 0, 0, -10, 0, 0, 0, -10, 0, 0, 0, -10, 0, 0, 0, -10, 0, 0, 0], classCount: 3, worldClass: 0, skyClass: 1, tolerance: 0.045 });
+  assert.deepEqual(runs[1]!.uniforms.anchors, [2, 0, 0, 0, 3, 2, 0, 0, ...Array(24).fill(0)]);
+  assert.equal((runs[1]!.uniforms.thresholds as number[]).length, 64); assert.equal((runs[1]!.uniforms.bayer as number[]).length, 64);
+  assert.deepEqual((runs[1]!.uniforms.bayer as number[]).slice(0, 12), [0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]);
+  assert.deepEqual(Object.keys(runs[1]!.inputs), ["preSnap", "lut", "palette", "overrides"]);
+  assert.throws(() => run(`litUnlitSetGrade(state,{contrast:-1})`), /invalid grade/);
+  const big: number[] = fixture.slice(); // UI rectangle outside a 1 x 1 view
+  run(`config.width=1;config.height=1`);
+  await assert.rejects(run(`litUnlitSubmit(ctx,state,litReadFrame(new Uint8Array(${JSON.stringify(big)})))`), /outside the view/);
+});
+
+test("lit2d present rounds shifts to whole device pixels at an integer scale only", () => {
+  const run = unlitHarness();
+  run(`var frame={shake:[0.3,-0.3],classes:[{kind:0,remainder:[0.25,0.5]},{kind:1,remainder:[0.3,0.9]}]}`);
+  const crisp = plain(run(`litPresentUniforms(frame,[4,4,10,20],[0,0,0,0])`)) as { shifts: number[]; shake: number[]; classCount: number; worldClass: number };
+  assert.deepEqual([...crisp.shifts.slice(0, 2), ...crisp.shifts.slice(4, 6)], [0.25, 0.5, 0.25, 1]); // 0.3 * 4 = 1.2 -> 1 px; 0.9 * 4 = 3.6 -> 4 px
+  assert.deepEqual(crisp.shake, [0.25, -0.25]);
+  assert.equal(crisp.classCount, 2); assert.equal(crisp.worldClass, 0);
+  assert.deepEqual((() => { const s = (plain(run(`litPresentUniforms(frame,[4.5,4.5,0,0],[0,0,0,0])`)) as { shifts: number[] }).shifts; return [s[0], s[1], s[4], s[5]]; })(), [0.25, 0.5, 0.3, 0.9]);
 });
 
 test("lit2d shipped sources are confined to their optional chunk", () => {

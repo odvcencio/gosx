@@ -407,6 +407,8 @@ var outputs = append([]output{
 			sourceFile("../runtime/lit2d/materials.ts"),
 			sourceFile("../runtime/lit2d/gpu.ts"),
 			sourceFile("../runtime/lit2d/webgl2.ts"),
+			sourceFile("../runtime/lit2d/frame.ts"),
+			sourceFile("../runtime/lit2d/unlit.ts"),
 			sourceFile("../runtime/lit2d/mount.ts"),
 			sourceFile("bootstrap-src/feature-registration-suffix.ts"),
 		},
