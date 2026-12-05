@@ -4,6 +4,10 @@
 
 ### Added
 
+- `physics/verlet` simulates 2D ropes, cloth grids, a pendulum, a seeded wind
+  field and one-way capes and tails with position-based dynamics. Every step
+  takes `dt` from the caller, solids are an optional `SolidAt(x, y)` interface,
+  and steps are deterministic and do not allocate.
 - `render/lit2d/ref`: a CPU reference renderer for the lit 2D G-buffer and the
   unlit path. It implements `lit2d.Sink`, rasterises the sky, layers (with
   scroll classes) and sprites into `gAlbedo`, `gAux` and `gMat` by written
