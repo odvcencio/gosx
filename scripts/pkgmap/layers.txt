@@ -25,6 +25,7 @@ oceanspec/...                  foundations  experimental
 crdt/...                       foundations  experimental
 motion/...                     kernels      experimental
 physics/...                    kernels      experimental
+physics/tile2d                 kernels      experimental
 physics/particles2d            kernels      experimental
 vessel/...                     kernels      experimental
 field/...                      scene        experimental

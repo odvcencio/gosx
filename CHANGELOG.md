@@ -10,6 +10,13 @@
   integer rules, and snaps albedo to the palette into `final`. The browser
   passes must match its bytes. Goldens are PNG files under `testdata/`;
   regenerate with `GOSX_UPDATE_LIT2D_FIXTURES=1`.
+- `physics/tile2d`, GoSX's first 2D simulation: a tile grid with a real tile
+  size (solid, one-way, ladder and 45 degree slope tiles, and game-defined
+  kinds), integer actors that move with sub-unit remainders, ride and are
+  pushed by moving solids, overlap zones with enter, stay and exit, a ride
+  along a path, a spatial hash for hitbox against hurtbox queries, and a
+  `SolidAt(x, y float64)` point query that a particle system can use. Steps
+  take the caller's step length.
 - `physics/particles2d` is a fixed-size, seeded CPU particle pool for 2D:
   emit with a cone and speed and life ranges, gravity, drag, wander, optional
   die, bounce or stick collision through `Solid.SolidAt(x, y)`, contact
