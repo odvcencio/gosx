@@ -53,6 +53,10 @@ def browser_js_paths(source):
     for group, prefix, directory in ((chunks["chunks"], "", JS_DIR), (embedded, HOST_PREFIX, HOST_DIR)):
         for entry in group:
             name = entry["name"]
+            # Build-only chunks have no committed file. The gosx CLI compiles
+            # them into each app's build output; this archive cannot.
+            if entry.get("buildOnly"):
+                continue
             if not re.fullmatch(re.escape(prefix) + JS_NAME, name):
                 raise ValueError(f"unsafe browser chunk name: {name!r}")
             if not names.issuperset(entry.get("requires", [])):

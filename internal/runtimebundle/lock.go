@@ -28,10 +28,26 @@ type LockOutput struct {
 	Size       int64  `json:"size"`
 	GzipSize   int64  `json:"gzipSize"`
 	BrotliSize int64  `json:"brotliSize"`
+	// BuildOnly marks an output that the bundler compiles into the runtime
+	// cache but does not write to client/js. SHA256 and Size describe the
+	// compiled bytes. The wire sizes stay 0: no sidecar is committed, and
+	// compressor output varies by CPU, so a size would make --check flaky.
+	BuildOnly bool `json:"buildOnly,omitempty"`
 }
 
 func bundleLock(dir string) ([]byte, error) {
+	return bundleLockWith(dir, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
+}
+
+func bundleLockWith(dir, minifier string, debugSourcemaps bool) ([]byte, error) {
 	lock := BundleLock{Version: 1}
+	addBuilt := func(name string, data []byte) {
+		sum := sha256.Sum256(data)
+		lock.Outputs = append(lock.Outputs, LockOutput{
+			Path:   filepath.ToSlash(filepath.Clean(filepath.Join("client/js", name))),
+			SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), BuildOnly: true,
+		})
+	}
 	add := func(name string, compressed bool) error {
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		data, err := os.ReadFile(path)
@@ -65,6 +81,17 @@ func bundleLock(dir string) ([]byte, error) {
 		return nil, err
 	}
 	for _, entry := range outputs {
+		if entry.buildOnly {
+			built, err := buildBundle(dir, entry, minifier, debugSourcemaps)
+			if err != nil {
+				return nil, err
+			}
+			addBuilt(entry.name, []byte(built.code))
+			if built.m != "" {
+				addBuilt(entry.name+".map", []byte(built.m))
+			}
+			continue
+		}
 		if err := add(entry.name, true); err != nil {
 			return nil, err
 		}
@@ -87,7 +114,11 @@ func bundleLock(dir string) ([]byte, error) {
 }
 
 func updateBundleLock(dir string, check bool) error {
-	want, err := bundleLock(dir)
+	return updateBundleLockWith(dir, check, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
+}
+
+func updateBundleLockWith(dir string, check bool, minifier string, debugSourcemaps bool) error {
+	want, err := bundleLockWith(dir, minifier, debugSourcemaps)
 	if err != nil {
 		return err
 	}

@@ -23,6 +23,17 @@ func TestBundleLockMatchesCommittedOutputs(t *testing.T) {
 		t.Fatal("empty or unsupported lock")
 	}
 	for _, entry := range lock.Outputs {
+		if entry.BuildOnly {
+			// Compiled on demand: the lock digest below covers these bytes, and
+			// nothing may be checked in.
+			if _, err := os.Lstat(filepath.Join(root, entry.Path)); err == nil {
+				t.Errorf("%s: build-only output is checked in", entry.Path)
+			}
+			if entry.GzipSize != 0 || entry.BrotliSize != 0 {
+				t.Errorf("%s: build-only output records compressor-dependent sizes", entry.Path)
+			}
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(root, entry.Path))
 		if err != nil {
 			t.Fatal(err)

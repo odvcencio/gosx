@@ -23,6 +23,7 @@ import (
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/internal/runtimebundle"
 	"m31labs.dev/gosx/internal/toolscript"
 )
 
@@ -384,6 +385,18 @@ var compiledAtServe = map[string]bool{
 func readShippedJavaScript(t *testing.T, path string) []byte {
 	t.Helper()
 	file := filepath.Join("../..", path)
+	if _, err := os.Stat(file); os.IsNotExist(err) && strings.HasPrefix(path, "client/js/bootstrap-feature-") {
+		// Build-only chunks are not checked in: read the CLI's compiled copy.
+		root, err := filepath.Abs("../..")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache, err := runtimebundle.CompileCached(root, filepath.Join(os.TempDir(), "gosx-perf-wire-runtime-cache"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file = filepath.Join(cache.Root, path)
+	}
 	switch path {
 	case "toolchain/go/wasm_exec.js":
 		file = filepath.Join(runtime.GOROOT(), "lib/wasm/wasm_exec.js")

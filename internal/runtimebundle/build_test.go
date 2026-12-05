@@ -464,6 +464,9 @@ func TestShippedSourceFilesAllExist(t *testing.T) {
 func TestShippedSidecarsDecompressToTheirBundle(t *testing.T) {
 	dir := shippedClientJS(t)
 	for _, entry := range outputs {
+		if entry.buildOnly {
+			continue // compiled on demand; nothing is checked in
+		}
 		t.Run(entry.name, func(t *testing.T) {
 			bundlePath := filepath.Join(dir, entry.name)
 			code, err := os.ReadFile(bundlePath)

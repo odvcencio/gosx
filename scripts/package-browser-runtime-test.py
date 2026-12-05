@@ -75,7 +75,7 @@ class BundleTests(unittest.TestCase):
         self.verify(self.archive)
         with tarfile.open(self.archive, "r:gz") as tar:
             names = {member.name for member in tar.getmembers()}
-        expected = {"manifest.json", "client/js/vendor/hls.min.js"}
+        expected = {"manifest.json", "THIRD_PARTY_NOTICES.md", "client/js/vendor/hls.min.js"}
         expected |= {f"client/runtime/host/host-compat.js{suffix}" for suffix in ("", ".br", ".gz")}
         expected |= {f"client/js/{name}{suffix}" for name in ("bootstrap-runtime.js", "bootstrap-feature-scene3d.js") for suffix in ("", ".br", ".gz", ".map")}
         expected |= {f"wasm/{name}" for name in package.WASM_FILES}
@@ -151,6 +151,9 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(files["THIRD_PARTY_NOTICES.md"], (source / "THIRD_PARTY_NOTICES.md").read_bytes())
         for entry in chunks["chunks"]:
             name = entry["name"]
+            if entry.get("buildOnly"):
+                self.assertNotIn(f"client/js/{name}", files)
+                continue
             for suffix in ("", ".br", ".gz"):
                 self.assertIn(f"client/js/{name}{suffix}", files)
             self.assertEqual(f"client/js/{name}.map" in files, entry.get("sourceMap", "") != "debug-only")

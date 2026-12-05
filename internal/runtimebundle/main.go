@@ -114,6 +114,11 @@ type output struct {
 	name     string // bundle file name relative to client/js
 	sources  []source
 	requires []string // managed script dependencies, in execution order
+	// buildOnly outputs are compiled into the CLI's runtime cache and the
+	// bundle lock, but never written to client/js: nothing JavaScript is
+	// committed for them. buildbootstrap still compiles them on every run, so a
+	// broken source fails --check.
+	buildOnly bool
 }
 
 const hostCompatOutput = "../runtime/host/host-compat.js"
@@ -388,8 +393,9 @@ var outputs = append([]output{
 		},
 	},
 	{
-		name:     "bootstrap-feature-lit2d.js",
-		requires: []string{hostCompatOutput},
+		name:      "bootstrap-feature-lit2d.js",
+		requires:  []string{hostCompatOutput},
+		buildOnly: true,
 		sources: []source{
 			sourceFile("bootstrap-src/feature-registration-prefix.ts"),
 			sourceFile("../runtime/lit2d/types.ts"),
@@ -398,7 +404,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/lit2d/readback.ts"),
 			sourceFile("../runtime/lit2d/screen-uniforms.ts"),
 			sourceFile("../runtime/lit2d/materials.ts"),
-			sourceFile("../runtime/lit2d/webgpu.ts"),
+			sourceFile("../runtime/lit2d/gpu.ts"),
 			sourceFile("../runtime/lit2d/webgl2.ts"),
 			sourceFile("../runtime/lit2d/mount.ts"),
 			sourceFile("bootstrap-src/feature-registration-suffix.ts"),
@@ -1436,6 +1442,17 @@ func findClientJS(explicit string) (string, error) {
 	}
 }
 
+// checkedInFiles lists the files a build would have written for a bundle path.
+func checkedInFiles(bundlePath string) []string {
+	var present []string
+	for _, suffix := range []string{"", ".map", ".gz", ".br"} {
+		if _, err := os.Lstat(bundlePath + suffix); err == nil {
+			present = append(present, bundlePath+suffix)
+		}
+	}
+	return present
+}
+
 // chunksManifestRel is the machine-readable copy of the outputs table. JS
 // tests and the free-variable closure check read it, so nothing keeps a second
 // hand-written copy of a chunk file list.
@@ -1452,6 +1469,9 @@ func chunksManifestJSON() string {
 		b.WriteString("    {\n      \"name\": ")
 		b.WriteString(jsQuote(entry.name))
 		writeOutputDependencies(&b, entry)
+		if entry.buildOnly {
+			b.WriteString(",\n      \"buildOnly\": true")
+		}
 		if compactSceneRelease(entry.name) {
 			b.WriteString(",\n      \"sourceMap\": \"debug-only\"")
 		}
@@ -1577,6 +1597,13 @@ func Run(args []string) error {
 				return err
 			}
 			bundlePath := filepath.Join(dir, entry.name)
+			if entry.buildOnly {
+				// Compiled above to prove it builds. It must not be checked in.
+				if present := checkedInFiles(bundlePath); len(present) > 0 {
+					recordStale(entry.name + " (build-only: remove " + strings.Join(present, ", ") + ")")
+				}
+				continue
+			}
 			currentCode, _ := os.ReadFile(bundlePath)
 			currentMap, mapErr := os.ReadFile(bundlePath + ".map")
 			mapMatches := string(currentMap) == next.m && (next.m != "" || errors.Is(mapErr, os.ErrNotExist))
@@ -1609,7 +1636,7 @@ func Run(args []string) error {
 		if err := generateEmbeddedScripts(dir, *check); err != nil {
 			return err
 		}
-		if err := updateBundleLock(dir, true); err != nil {
+		if err := updateBundleLockWith(dir, true, *minifier, debugSourcemaps); err != nil {
 			return err
 		}
 		return writePerfGraph(dir, *perfGraphOut)
@@ -1624,6 +1651,15 @@ func Run(args []string) error {
 			return err
 		}
 		bundlePath := filepath.Join(dir, entry.name)
+		if entry.buildOnly {
+			// Remove files an older build checked in.
+			for _, stale := range checkedInFiles(bundlePath) {
+				if err := os.Remove(stale); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err := os.WriteFile(bundlePath, []byte(built.code), 0o644); err != nil {
 			return err
 		}
@@ -1650,7 +1686,7 @@ func Run(args []string) error {
 	if err := generateEmbeddedScripts(dir, *check); err != nil {
 		return err
 	}
-	if err := updateBundleLock(dir, false); err != nil {
+	if err := updateBundleLockWith(dir, false, *minifier, debugSourcemaps); err != nil {
 		return err
 	}
 	return writePerfGraph(dir, *perfGraphOut)

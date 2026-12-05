@@ -45,12 +45,18 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 		}
 		return body, nil
 	}
-	add := func(name, file, url string, requires []string) error {
-		raw, err := read(file)
-		if err != nil {
-			return perfGraphError("asset-unavailable")
+	add := func(name, file, url string, requires []string, compiled []byte) error {
+		raw := compiled
+		if raw == nil {
+			var err error
+			if raw, err = read(file); err != nil {
+				return perfGraphError("asset-unavailable")
+			}
 		}
 		for _, sidecar := range []struct{ suffix, encoding string }{{".gz", "gzip"}, {".br", "br"}} {
+			if compiled != nil {
+				break // build-only: nothing is checked in beside it
+			}
 			encoded, err := read(file + sidecar.suffix)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -81,7 +87,16 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 		return nil
 	}
 	for _, output := range outputs {
-		if err := add(output.name, filepath.Base(dir)+"/"+output.name, "/gosx/"+output.name, output.requires); err != nil {
+		var compiled []byte
+		if _, statErr := os.Stat(filepath.Join(dir, output.name)); output.buildOnly && errors.Is(statErr, os.ErrNotExist) {
+			// Not checked in: compile it, as the runtime cache does.
+			built, err := buildBundle(dir, output, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
+			if err != nil {
+				return nil, perfGraphError("asset-unavailable")
+			}
+			compiled = []byte(built.code)
+		}
+		if err := add(output.name, filepath.Base(dir)+"/"+output.name, "/gosx/"+output.name, output.requires, compiled); err != nil {
 			return nil, err
 		}
 	}
@@ -91,7 +106,7 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 			name = "navigation.js"
 		}
 		file := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Base(dir), output.name)))
-		if err := add(name, file, "", output.requires); err != nil {
+		if err := add(name, file, "", output.requires, nil); err != nil {
 			return nil, err
 		}
 	}

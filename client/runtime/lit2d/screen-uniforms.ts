@@ -1,5 +1,5 @@
-// Uses the same Selena std140 descriptor contract as Scene3D's
-// 16a1-scene-webgpu-selena-uniforms.ts, with integer/bool packing for screen passes.
+// Uses the same Selena std140 descriptor contract as Scene3D's WebGPU
+// Selena uniform packer, with integer/bool packing for screen passes.
 function litScreenUniforms(layout: LitScreenLayout, values: LitUniforms, width: number, height: number): ArrayBuffer {
   const bytes = new ArrayBuffer(Math.max(16, layout.uniformBlock.size)), data = new DataView(bytes);
   for (const field of layout.uniformBlock.fields) {

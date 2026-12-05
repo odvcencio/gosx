@@ -159,15 +159,17 @@
       "path": "client/js/bootstrap-feature-lit2d.js",
       "sha256": "20234261b0cf950026b5c9a91b4c9627293887d746e23f3c0b2c3276f6abd649",
       "size": 29766,
-      "gzipSize": 9290,
-      "brotliSize": 8554
+      "gzipSize": 0,
+      "brotliSize": 0,
+      "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-lit2d.js.map",
-      "sha256": "0d212c580ddb8344344ac3f30e08f05a93b7398218aaa34efbda81750a770b3a",
-      "size": 85908,
+      "sha256": "fed73ee60e6d01d276b96bf497674b4b76a59ef5727664d5ea5d06cb5cdff695",
+      "size": 85897,
       "gzipSize": 0,
-      "brotliSize": 0
+      "brotliSize": 0,
+      "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-motion-scene.js",
@@ -997,8 +999,8 @@
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "ed1c164bc7bbe553390ba8cbd5c35914f29e9bfa020e7a537d7cb7ccfd8e3a7d",
-      "size": 32549,
+      "sha256": "7ed587096b799626c46448637dda55ea966f60687968d99839b9258b533bb666",
+      "size": 32571,
       "gzipSize": 0,
       "brotliSize": 0
     },
