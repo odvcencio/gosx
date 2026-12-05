@@ -342,8 +342,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate needs reordered",
 			mutate: replace(
-				"      - go-tests\n      - go-race-tests\n",
-				"      - go-race-tests\n      - go-tests\n",
+				"      - go-tests\n      - go-desktop-fuzz\n",
+				"      - go-desktop-fuzz\n      - go-tests\n",
 			),
 			want: "aggregate test job.needs",
 		},
@@ -427,8 +427,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate assertion reordered",
 			mutate: replace(
-				"            \"go-tests=$GO_TESTS_RESULT\" \\\n            \"go-race-tests=$GO_RACE_TESTS_RESULT\" \\\n",
-				"            \"go-race-tests=$GO_RACE_TESTS_RESULT\" \\\n            \"go-tests=$GO_TESTS_RESULT\" \\\n",
+				"            \"go-tests=$GO_TESTS_RESULT\" \\\n            \"go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT\" \\\n",
+				"            \"go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT\" \\\n            \"go-tests=$GO_TESTS_RESULT\" \\\n",
 			),
 			want: "aggregate dependency assertion.run",
 		},
@@ -1088,7 +1088,7 @@ func ensureStableProof(t *testing.T, source string) string {
           proof_status=0
           trap 'if [ "$proof_status" -eq 0 ]; then rm -rf -- "$artifact_dir"; fi' EXIT
           set +e
-          node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs "$GITHUB_WORKSPACE" "$artifact_dir"
+          node client/js/testdata/scene3d-cubic-spline-browser-matrix.cts "$GITHUB_WORKSPACE" "$artifact_dir"
           proof_status=$?
           set -e
           if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/matrix-report.json" ]; then

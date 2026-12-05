@@ -11,7 +11,7 @@ const {
   chromeDiagnosticFailures,
   normalizeOwnedRanges,
   scanOwnedChromeDiagnostics,
-} = require("./testdata/scene3d-browser-diagnostics.cjs");
+} = require("./testdata/scene3d-browser-diagnostics.cts");
 
 const SWAP = ["non-existent mailbox"];
 const LIFECYCLE = ["device was destroyed"];
@@ -142,7 +142,7 @@ test("capability teardown does not contaminate the no-submit causal error set", 
 
 test("adapter proof drains capability teardown before renderer case ownership", async () => {
   const source = fs.readFileSync(path.join(
-    __dirname, "testdata", "scene3d-adapter-hydrate-browser.cjs",
+    __dirname, "testdata", "scene3d-adapter-hydrate-browser.cts",
   ), "utf8");
   const start = source.indexOf("async function drainCapabilityPage(send) {");
   const end = source.indexOf("\nasync function poll", start);

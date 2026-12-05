@@ -74,8 +74,10 @@ jobs:
   # its final test gate at 14m59 before the 15-minute ceiling cancelled teardown
   # (run 33853282910, job 100960713148). With full history and the expanded
   # suite, run 47089136873 passed unit/editor/fuzz tests but hit 20 minutes
-  # linking the Windows CLI test binary. Keep a bounded 25-minute fail-safe
-  # for that final cross-compile gate and post-step cleanup.
+  # linking the Windows CLI test binary. Run 47477043824 then cancelled this job
+  # at 25m20s: the Non-CLI step alone took 968s, ahead of fuzz smoke (172s) and
+  # the desktop gate. Those three checks now run in go-desktop-fuzz, so this job
+  # keeps the 25-minute fail-safe with about 20 minutes of measured work.
   go-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -152,6 +154,27 @@ jobs:
       # The target builds, vets and tests the module against the working tree.
       - name: Editor module tests
         run: make test-editor
+
+  # go-desktop-fuzz: fuzz smoke, the desktop tests with the Windows
+  # cross-compile gate, and the Azure Artifact Signing fake-tool test. They were
+  # the tail of go-tests, which run 47477043824 cancelled at 25m20s. Measured in
+  # that run: fuzz smoke 172s, desktop gate over 161s when it was cancelled
+  # (earlier run 47089136873 spent 20 minutes linking the Windows CLI test
+  # binary on a cold cache). Setup is about 1.5 minutes. The 30-minute value is
+  # a fail-safe above that cold-cache link, not an expected duration.
+  go-desktop-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Fuzz smoke tests
         run: make test-fuzz-smoke
@@ -778,7 +801,7 @@ jobs:
           proof_status=0
           trap 'if [ "$proof_status" -eq 0 ]; then rm -rf -- "$artifact_dir"; fi' EXIT
           set +e
-          node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs "$GITHUB_WORKSPACE" "$artifact_dir"
+          node client/js/testdata/scene3d-cubic-spline-browser-matrix.cts "$GITHUB_WORKSPACE" "$artifact_dir"
           proof_status=$?
           set -e
           if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/matrix-report.json" ]; then
@@ -852,7 +875,7 @@ jobs:
           proof_status=0
           trap 'if [ "$proof_status" -eq 0 ]; then rm -rf -- "$artifact_dir"; fi' EXIT
           set +e
-          node client/js/testdata/scene3d-adapter-hydrate-browser.cjs "$GITHUB_WORKSPACE" "$artifact_dir"
+          node client/js/testdata/scene3d-adapter-hydrate-browser.cts "$GITHUB_WORKSPACE" "$artifact_dir"
           proof_status=$?
           set -e
           if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/report.json" ]; then
@@ -1008,6 +1031,7 @@ jobs:
     needs:
       - release-gate
       - go-tests
+      - go-desktop-fuzz
       - go-race-tests
       - desktop-macos
       - go-cli-tests
@@ -1033,6 +1057,7 @@ jobs:
           DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           RELEASE_GATE_RESULT: ${{ needs.release-gate.result }}
           GO_TESTS_RESULT: ${{ needs.go-tests.result }}
+          GO_DESKTOP_FUZZ_RESULT: ${{ needs.go-desktop-fuzz.result }}
           GO_RACE_TESTS_RESULT: ${{ needs.go-race-tests.result }}
           DESKTOP_MACOS_RESULT: ${{ needs.desktop-macos.result }}
           GO_CLI_TESTS_RESULT: ${{ needs.go-cli-tests.result }}
@@ -1056,6 +1081,7 @@ jobs:
             for result in \
               "release-gate=$RELEASE_GATE_RESULT" \
               "go-tests=$GO_TESTS_RESULT" \
+              "go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT" \
               "js-tests=$JS_TESTS_RESULT" \
               "js-tests-b=$JS_TESTS_B_RESULT" \
               "js-tests-scene3d=$JS_TESTS_SCENE3D_RESULT" \
@@ -1069,12 +1095,13 @@ jobs:
                   ;;
               esac
             done
-            echo "::error title=Draft pull request::release-gate, go-tests, js-tests, js-tests-b, js-tests-scene3d and js-tests-scene3d-b passed. The full suite runs when the PR is marked ready for review; until then this required check fails closed."
+            echo "::error title=Draft pull request::release-gate, go-tests, go-desktop-fuzz, js-tests, js-tests-b, js-tests-scene3d and js-tests-scene3d-b passed. The full suite runs when the PR is marked ready for review; until then this required check fails closed."
             exit 1
           fi
           for result in \
             "release-gate=$RELEASE_GATE_RESULT" \
             "go-tests=$GO_TESTS_RESULT" \
+            "go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT" \
             "go-race-tests=$GO_RACE_TESTS_RESULT" \
             "desktop-macos=$DESKTOP_MACOS_RESULT" \
             "go-cli-tests=$GO_CLI_TESTS_RESULT" \
@@ -1101,7 +1128,7 @@ jobs:
                 ;;
             esac
           done
-          echo "release-gate, go-tests, go-race-tests, desktop-macos, go-cli-tests, go-cli-tests-b, go-cli-tests-c, go-runtime-without-bundles, js-tests, js-tests-b, js-tests-scene3d, js-tests-scene3d-b, wire-gates, wasm-tests, scene3d-v1-browser-renderer-proof, scene3d-v1-adapter-proof, browser-tests, browser-tests-b, and browser-tests-c all passed"
+          echo "release-gate, go-tests, go-desktop-fuzz, go-race-tests, desktop-macos, go-cli-tests, go-cli-tests-b, go-cli-tests-c, go-runtime-without-bundles, js-tests, js-tests-b, js-tests-scene3d, js-tests-scene3d-b, wire-gates, wasm-tests, scene3d-v1-browser-renderer-proof, scene3d-v1-adapter-proof, browser-tests, browser-tests-b, and browser-tests-c all passed"
 
   # browser-tests-b and browser-tests-c: the other two shares of the e2e browser
   # suite (`citest browser 1` and `citest browser 2`). browser-tests runs share 0

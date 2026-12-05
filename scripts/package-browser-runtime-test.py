@@ -32,7 +32,6 @@ class BundleTests(unittest.TestCase):
         js = self.source / "client/js"
         (js / "bootstrap-src").mkdir(parents=True)
         (self.source / "THIRD_PARTY_NOTICES.md").write_text("MIT License\nCopyright (c) 2026 Shikhar\n")
-        (js / "vendor").mkdir()
         host = self.source / "client/runtime/host"
         host.mkdir(parents=True)
         (js / "bootstrap-src/chunks.json").write_text(json.dumps({
@@ -51,7 +50,6 @@ class BundleTests(unittest.TestCase):
         for name in ("bootstrap-runtime.js", "bootstrap-feature-scene3d.js"):
             for suffix in ("", ".br", ".gz", ".map"):
                 (self.js_dir / (name + suffix)).write_text(f"// {name}{suffix}\n")
-        (js / "vendor/hls.min.js").write_text("// vendor\n")
         for name in package.WASM_FILES:
             (self.wasm / name).write_bytes(name.encode())
             if name.endswith(".wasm"):
@@ -79,7 +77,7 @@ class BundleTests(unittest.TestCase):
         self.verify(self.archive)
         with tarfile.open(self.archive, "r:gz") as tar:
             names = {member.name for member in tar.getmembers()}
-        expected = {"manifest.json", "THIRD_PARTY_NOTICES.md", "client/js/vendor/hls.min.js"}
+        expected = {"manifest.json", "THIRD_PARTY_NOTICES.md"}
         expected |= {f"client/runtime/host/host-compat.js{suffix}" for suffix in ("", ".br", ".gz")}
         expected |= {f"client/js/{name}{suffix}" for name in ("bootstrap-runtime.js", "bootstrap-feature-scene3d.js") for suffix in ("", ".br", ".gz", ".map")}
         expected |= {f"wasm/{name}" for name in package.WASM_FILES}

@@ -164,8 +164,6 @@ func shippedJavaScriptFilesAt(t *testing.T, root string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The HLS distribution is staged separately from the generated outputs.
-	add("client/js/vendor/hls.min.js")
 	result := make([]string, 0, len(paths))
 	for path := range paths {
 		result = append(result, path)
@@ -192,7 +190,7 @@ func TestShippedJavaScriptDiscoverySkipsRetainedWorktrees(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := []string{"client/js/bootstrap.js", "client/js/vendor/hls.min.js", "server/current.js"}
+	want := []string{"client/js/bootstrap.js", "server/current.js"}
 	if got := shippedJavaScriptFilesAt(t, root); !reflect.DeepEqual(got, want) {
 		t.Fatalf("discovered JavaScript = %v, want %v", got, want)
 	}
@@ -207,9 +205,6 @@ var shippedReferenceAllowlist = map[string][]Reference{
 	// (fetch at dev/devtools_inspector_motion.js:688). It is embedded only by
 	// package dev and served only under `gosx dev`.
 	"dev/devtools_inspector_motion.js": {{URL: "/gosx/dev/studio", Kind: KindOther}},
-	// The optional Game Boy core resolves its WASM beside the framework module
-	// at boytacean.js:2992, then fetches it at line 2997.
-	"gameboy/assets/vendor/boytacean-0.13.2/boytacean.js": {{URL: "boytacean_bg.wasm", Kind: KindWASM}},
 }
 
 func TestReferencesShippedJavaScript(t *testing.T) {
@@ -244,10 +239,6 @@ func TestReferencesShippedJavaScript(t *testing.T) {
 			}
 			if !reflect.DeepEqual(referenceValues(set.Resources), want) {
 				t.Errorf("framework references must match fetching-line allowlist: got=%+v want=%+v", set.Resources, want)
-			}
-			if path == "gameboy/assets/vendor/boytacean-0.13.2/boytacean.js" &&
-				(len(set.Resources) != 1 || set.Resources[0].Base != ReferenceBaseSource) {
-				t.Fatal("Game Boy WASM must resolve beside the framework module")
 			}
 			if path == "auth/webauthn_runtime.ts" || path == "server/emoji_complete.ts" {
 				// These embeds are rendered inline; use the document entry point

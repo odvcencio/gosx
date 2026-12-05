@@ -88,7 +88,7 @@ mkdir -p "$artifact_dir"
 proof_status=0
 trap 'if [ "$proof_status" -eq 0 ]; then rm -rf -- "$artifact_dir"; fi' EXIT
 set +e
-node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs "$GITHUB_WORKSPACE" "$artifact_dir"
+node client/js/testdata/scene3d-cubic-spline-browser-matrix.cts "$GITHUB_WORKSPACE" "$artifact_dir"
 proof_status=$?
 set -e
 if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/matrix-report.json" ]; then
@@ -114,7 +114,7 @@ mkdir -p "$artifact_dir"
 proof_status=0
 trap 'if [ "$proof_status" -eq 0 ]; then rm -rf -- "$artifact_dir"; fi' EXIT
 set +e
-node client/js/testdata/scene3d-adapter-hydrate-browser.cjs "$GITHUB_WORKSPACE" "$artifact_dir"
+node client/js/testdata/scene3d-adapter-hydrate-browser.cts "$GITHUB_WORKSPACE" "$artifact_dir"
 proof_status=$?
 set -e
 if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/report.json" ]; then
@@ -136,6 +136,7 @@ rm -rf -- "${RUNNER_TEMP}/gosx-adapter-proof"
 var draftFastNeeds = []string{
 	"release-gate",
 	"go-tests",
+	"go-desktop-fuzz",
 	"js-tests",
 	"js-tests-b",
 	"js-tests-scene3d",
@@ -145,6 +146,7 @@ var draftFastNeeds = []string{
 var baseAggregateNeeds = []string{
 	"release-gate",
 	"go-tests",
+	"go-desktop-fuzz",
 	"go-race-tests",
 	"desktop-macos",
 	"go-cli-tests",

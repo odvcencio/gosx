@@ -80,6 +80,9 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `motion/animgraph/gltfclip` | experimental | yes | Reads animation clip names and durations from a glTF 2.0 asset (.glb or .gltf) so an animgraph.Graph can declare its clips without hand-typed durations. |
 | `physics` | experimental | yes | A deterministic rigid-body simulation. |
 | `physics/hubrunner` | experimental | no | Drives a physics world from a gosx hub through the server-authoritative sim runner. |
+| `physics/particles2d` | experimental | yes | A pooled, seeded CPU particle simulation in 2D. |
+| `physics/tile2d` | experimental | yes | A 2D tile-grid collision and kinematic-mover library. |
+| `physics/verlet` | experimental | yes | A 2D position-based dynamics toolkit: points joined by distance constraints (sticks), with ropes, cloth grids, a polar pendulum, a seeded wind field, and one-way chains for capes and tails. |
 | `vessel` | experimental | yes | A deterministic model of a large powered displacement ship: a cruise liner, an expedition ship, a megaship. |
 
 ## Scene and compiler
@@ -104,6 +107,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/gpu/jsgpu` | experimental | yes | The WebGPU backend for render/gpu, implemented against syscall/js and navigator.gpu. |
 | `render/gpu/stub` | experimental | no | Provides a non-WASM implementation of gpu.Device that returns ErrUnsupported from every constructor. |
 | `render/lit2d` | experimental | yes | Defines the scene contract for a lit pixel-art renderer with depth, parallax, sunlight, global illumination, and palette presentation. |
+| `render/lit2d/ref` | experimental | yes | The CPU reference ("oracle") of the lit2d G-buffer pass and the unlit path (mode D). |
 | `render/palette` | experimental | yes | Snaps sRGB framebuffers to a caller-supplied palette, with ordered dither anchored to world pixels. |
 | `scene` | stable | yes | GoSX's typed authoring surface for Scene3D content: meshes, lights, cameras, particles, physics, motion, and (via this file) audio. |
 | `scene/capability` | stable | yes | The single source of truth for which Scene3D rendering backend can faithfully render a given feature set. |

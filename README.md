@@ -1022,7 +1022,7 @@ Controls:
 | `GOSX_RUNTIME_MODE=auto` (default) | Prefer TinyGo, then a verified prebuilt runtime, then standard Go. |
 | `GOSX_RUNTIME_CACHE=<dir>` | Override the verified-runtime and compiler-workspace cache directory. |
 | `GOSX_RUNTIME_RELEASE_REPO=<owner>/<repo>` | Resolve prebuilt runtimes from a fork's own releases. |
-| `gosx build --offline` | Disable the prebuilt *network fetch*; an already cached, verified version still resolves. |
+| `gosx build --offline` | Disable the prebuilt *network fetch* and the vendored-file fetch (hls.js, and boytacean for apps that import `gameboy`); an already cached, verified copy still resolves, and a miss fails with the URL it needs. |
 
 A project still building against unreleased GoSX source (a `go.mod` local
 `replace`, or a version with no published release, such as a pseudo-version)

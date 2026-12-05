@@ -4,6 +4,28 @@
 
 ### Added
 
+- `physics/verlet` simulates 2D ropes, cloth grids, a pendulum, a seeded wind
+  field and one-way capes and tails with position-based dynamics. Every step
+  takes `dt` from the caller, solids are an optional `SolidAt(x, y)` interface,
+  and steps are deterministic and do not allocate.
+- `render/lit2d/ref`: a CPU reference renderer for the lit 2D G-buffer and the
+  unlit path. It implements `lit2d.Sink`, rasterises the sky, layers (with
+  scroll classes) and sprites into `gAlbedo`, `gAux` and `gMat` by written
+  integer rules, and snaps albedo to the palette into `final`. The browser
+  passes must match its bytes. Goldens are PNG files under `testdata/`;
+  regenerate with `GOSX_UPDATE_LIT2D_FIXTURES=1`.
+- `physics/tile2d`, GoSX's first 2D simulation: a tile grid with a real tile
+  size (solid, one-way, ladder and 45 degree slope tiles, and game-defined
+  kinds), integer actors that move with sub-unit remainders, ride and are
+  pushed by moving solids, overlap zones with enter, stay and exit, a ride
+  along a path, a spatial hash for hitbox against hurtbox queries, and a
+  `SolidAt(x, y float64)` point query that a particle system can use. Steps
+  take the caller's step length.
+- `physics/particles2d` is a fixed-size, seeded CPU particle pool for 2D:
+  emit with a cone and speed and life ranges, gravity, drag, wander, optional
+  die, bounce or stick collision through `Solid.SolidAt(x, y)`, contact
+  reports, and closed-form `Loop` particles for seamless loops. A full pool
+  drops new particles. `Step` and `Emit` do not allocate.
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.
@@ -12,6 +34,10 @@
   mixer without changing their output; synth retains its distinct legacy hash.
 - `motion.DampedSpring`, `DampedSpring2`, `AngleSpring` and `SpringBank` provide
   closed-form, stateful springs with frequency, damping ratio and impulses.
+- `camera.Rig2D` in `game/camera` is a 2D follow camera with a dead zone,
+  look-ahead, offset, vista and lock zones, an arena lock, a bounds clamp,
+  optional whole-pixel output and a separate pixel-space shake. It takes dt
+  from the caller and reuses `SmoothDamp` and `Shake`.
 - `actions.Buffer` remembers unconsumed presses on the fixed-step tick clock,
   with duration and tick windows, cancellation and explicit consumption.
 - Game clocks support opt-in hitstop, timed slow motion and display jitter
@@ -44,6 +70,13 @@
   lengths and counts to the logical frame. Pixel-perfect surfaces letterbox at
   whole scales and smoothly downscale when the mount is smaller than the buffer.
   Adapted from pixelcore (MIT); see `THIRD_PARTY_NOTICES.md`.
+- `palette.LUT.GPUSnap` exports the palette LUT as a 512 x 512 RGBA8 atlas (8 x 8
+  tiles for a 64-cell LUT), a 256 x 1 palette row, the integer snap thresholds
+  and exact-colour overrides. `GPUSnap.Pixel` is the scalar form of the rule the
+  GPU grade pass will run; a test checks it against `palette.Snap` for all
+  16,777,216 colours at all 16 Bayer cells. `render/palette/testdata/bridge-v1.json`
+  holds shared vectors that `client/runtime/lit2d/palette-bridge.test.mts` also
+  checks.
 
 ### Breaking
 
@@ -95,6 +128,19 @@
   `examples/game-stress` serves bundles from `-runtime DIR`, or compiles them at
   start, and its e2e variable `GOSX_STRESS_CLIENT_ROOT` is now
   `GOSX_STRESS_RUNTIME_DIR`.
+- hls.js 1.6.15 and boytacean 0.13.2 are no longer committed. `vendor.lock.json`
+  (`internal/vendorlock`) pins each npm tarball by URL and SHA-256, and each
+  shipped file by SHA-256. `gosx build` and `gosx dev` download a tarball once
+  into the runtime cache (`<cache>/vendor/<name>-<version>/`), verify it, and
+  stage the files with their LICENSE under `dist/vendor/`. hls.js is fetched
+  unless `build.runtime.exclude` lists `video`; boytacean only when the app
+  imports `gameboy`. The staged bytes, served paths and `videoHLS` integrity are
+  unchanged. `gosx build --offline` reads the cache only and fails with the
+  missing URL on a miss. The browser-runtime release archive no longer carries
+  `client/js/vendor/hls.min.js`.
+- GoSX builds against Selena v0.7.0, which adds named fragment outputs and
+  fragment depth to mesh and screen materials. Existing materials compile
+  unchanged.
 - The server reads navigation, host scripts, inspectors, YouTube audio and the
   audio worklet from the CLI runtime build manifest. Cached old script URLs
   receive current bytes with revalidation when their original file is gone.

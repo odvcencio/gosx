@@ -61,7 +61,7 @@ func runtimeJSAssetSpecs(gosxRoot string, assets *RuntimeAssets) []runtimeJSAsse
 		{"bootstrap-feature-scene3d-ocean-fft", filepath.Join(gosxRoot, "client", "js", "bootstrap-feature-scene3d-ocean-fft.js"), &assets.BootstrapFeatureScene3DOceanFFT, "scene3d"},
 		{"bootstrap-feature-scene3d-instance-stream", filepath.Join(gosxRoot, "client", "js", "bootstrap-feature-scene3d-instance-stream.js"), &assets.BootstrapFeatureScene3DInstanceStream, "scene3d"},
 		{"patch", filepath.Join(gosxRoot, "client", "js", "patch.js"), &assets.Patch, ""},
-		{"hls.min", filepath.Join(gosxRoot, "client", "js", "vendor", "hls.min.js"), &assets.VideoHLS, "video"},
+		{"hls.min", "", &assets.VideoHLS, "video"}, // bytes come from the vendor cache, not the module
 		{"stripe-bridge", filepath.Join(gosxRoot, "client", "js", "stripe-bridge.js"), &assets.StripeBridge, "payments"},
 		{"relay", filepath.Join(gosxRoot, "client", "js", "relay.js"), &assets.Relay, "relay"},
 	}
@@ -84,7 +84,7 @@ func writeCachedRuntimeAsset(dir, name, source string, data []byte) (HashedAsset
 	}
 	dest := filepath.Join(dir, asset.File)
 	if name == "hls.min" {
-		// HLS is still vendored in this PR; cache its normalized wire bytes too.
+		// HLS comes from the vendor cache; cache its normalized wire bytes too.
 		cacheRoot, err := runtimeCacheRoot()
 		if err != nil {
 			return asset, err
@@ -128,12 +128,13 @@ func writeCachedRuntimeAsset(dir, name, source string, data []byte) (HashedAsset
 	return asset, nil
 }
 
-// Vendored HLS stays in the module until the pinned-download change lands.
-func cachedRuntimeJSAssetSpecs(gosxRoot, cacheRoot string, assets *RuntimeAssets) []runtimeJSAssetSpec {
+// hlsPath is the verified hls.js file from the vendor cache (vendor_assets.go);
+// it is empty when the build excludes the video role and never reads it.
+func cachedRuntimeJSAssetSpecs(hlsPath, cacheRoot string, assets *RuntimeAssets) []runtimeJSAssetSpec {
 	specs := runtimeJSAssetSpecs(cacheRoot, assets)
 	for i := range specs {
 		if specs[i].name == "hls.min" {
-			specs[i].path = filepath.Join(gosxRoot, "client/js/vendor/hls.min.js")
+			specs[i].path = hlsPath
 		}
 	}
 	return specs
@@ -145,6 +146,10 @@ func devRuntimeAsset(data []byte) HashedAsset {
 }
 
 func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets) error {
+	hlsPath, err := stageVendoredHLS(false, buildDir)
+	if err != nil {
+		return err
+	}
 	cache, err := compiledRuntime(gosxRoot)
 	if err != nil {
 		return err
@@ -153,7 +158,7 @@ func stageDevRuntimeJavaScript(gosxRoot, buildDir string, assets *RuntimeAssets)
 	if err := stageRuntimeScripts(cache.Root, buildDir, assets); err != nil {
 		return err
 	}
-	for _, js := range cachedRuntimeJSAssetSpecs(gosxRoot, cache.Root, assets) {
+	for _, js := range cachedRuntimeJSAssetSpecs(hlsPath, cache.Root, assets) {
 		data, err := os.ReadFile(js.path)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", js.name, err)
