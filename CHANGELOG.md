@@ -129,6 +129,16 @@
 
 ### Changed
 
+- hls.js 1.6.15 and boytacean 0.13.2 are no longer committed. `vendor.lock.json`
+  (`internal/vendorlock`) pins each npm tarball by URL and SHA-256, and each
+  shipped file by SHA-256. `gosx build` and `gosx dev` download a tarball once
+  into the runtime cache (`<cache>/vendor/<name>-<version>/`), verify it, and
+  stage the files with their LICENSE under `dist/vendor/`. hls.js is fetched
+  unless `build.runtime.exclude` lists `video`; boytacean only when the app
+  imports `gameboy`. The staged bytes, served paths and `videoHLS` integrity are
+  unchanged. `gosx build --offline` reads the cache only and fails with the
+  missing URL on a miss. The browser-runtime release archive no longer carries
+  `client/js/vendor/hls.min.js`.
 - GoSX builds against Selena v0.7.0, which adds named fragment outputs and
   fragment depth to mesh and screen materials. Existing materials compile
   unchanged.
