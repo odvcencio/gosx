@@ -382,6 +382,31 @@ jobs:
       - name: Runtime tests with committed bundles deleted
         run: make test-without-bundles
 
+  # go-nested-modules: vets and tests every Go module below the root. Each has
+  # its own go.mod, so `go test ./...` at the root never reaches it. The list
+  # comes from the source tree (scripts/ciscope), and internal/ciscope fails
+  # when this job stops running `make test-nested-modules`. One job loops over
+  # the modules because they are small (the five modules took about 20 seconds
+  # of test time on one machine, 4 December 2026), so a matrix would spend more
+  # on runner start-up than on tests.
+  go-nested-modules:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Nested module tests
+        run: make test-nested-modules
+
   # js-tests: Node for `node --test`, plus Go — `make test-js` also runs the
   # unit tests of internal/runtimebundle and then buildbootstrap --check (the bundle
   # staleness gate), and both need a Go toolchain. The unit tests matter here
@@ -1001,6 +1026,7 @@ jobs:
       - go-cli-tests-b
       - go-cli-tests-c
       - go-runtime-without-bundles
+      - go-nested-modules
       - js-tests
       - js-tests-b
       - js-tests-scene3d
@@ -1026,6 +1052,7 @@ jobs:
           GO_CLI_TESTS_B_RESULT: ${{ needs.go-cli-tests-b.result }}
           GO_CLI_TESTS_C_RESULT: ${{ needs.go-cli-tests-c.result }}
           GO_RUNTIME_WITHOUT_BUNDLES_RESULT: ${{ needs.go-runtime-without-bundles.result }}
+          GO_NESTED_MODULES_RESULT: ${{ needs.go-nested-modules.result }}
           JS_TESTS_RESULT: ${{ needs.js-tests.result }}
           JS_TESTS_B_RESULT: ${{ needs.js-tests-b.result }}
           JS_TESTS_SCENE3D_RESULT: ${{ needs.js-tests-scene3d.result }}
@@ -1068,6 +1095,7 @@ jobs:
             "go-cli-tests-b=$GO_CLI_TESTS_B_RESULT" \
             "go-cli-tests-c=$GO_CLI_TESTS_C_RESULT" \
             "go-runtime-without-bundles=$GO_RUNTIME_WITHOUT_BUNDLES_RESULT" \
+            "go-nested-modules=$GO_NESTED_MODULES_RESULT" \
             "js-tests=$JS_TESTS_RESULT" \
             "js-tests-b=$JS_TESTS_B_RESULT" \
             "js-tests-scene3d=$JS_TESTS_SCENE3D_RESULT" \
@@ -1088,7 +1116,7 @@ jobs:
                 ;;
             esac
           done
-          echo "release-gate, go-tests, go-race-tests, desktop-macos, go-cli-tests, go-cli-tests-b, go-cli-tests-c, go-runtime-without-bundles, js-tests, js-tests-b, js-tests-scene3d, js-tests-scene3d-b, wire-gates, wasm-tests, scene3d-v1-browser-renderer-proof, scene3d-v1-adapter-proof, browser-tests, browser-tests-b, and browser-tests-c all passed"
+          echo "release-gate, go-tests, go-race-tests, desktop-macos, go-cli-tests, go-cli-tests-b, go-cli-tests-c, go-runtime-without-bundles, go-nested-modules, js-tests, js-tests-b, js-tests-scene3d, js-tests-scene3d-b, wire-gates, wasm-tests, scene3d-v1-browser-renderer-proof, scene3d-v1-adapter-proof, browser-tests, browser-tests-b, and browser-tests-c all passed"
 
   # browser-tests-b and browser-tests-c: the other two shares of the e2e browser
   # suite (`citest browser 1` and `citest browser 2`). browser-tests runs share 0

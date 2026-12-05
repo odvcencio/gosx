@@ -153,6 +153,7 @@ var baseAggregateNeeds = []string{
 	// go-runtime-without-bundles runs the runtime-output tests with the
 	// committed bundles deleted (make test-without-bundles).
 	"go-runtime-without-bundles",
+	"go-nested-modules",
 	"js-tests",
 	"js-tests-b",
 	"js-tests-scene3d",

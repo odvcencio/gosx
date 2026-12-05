@@ -15,9 +15,18 @@ name: determinism-arm64
 # its result is not part of that aggregate. A change that touches none of the
 # paths below skips it, so it cannot be the only guard: ci.yml's go-tests job
 # runs the same linter on every pull request, and its unit partition runs the
-# tests of every deterministic package on amd64. A package marked
-# //gosx:deterministic belongs in the paths below, in the test command at the end
-# and in DET_LINT_PKGS in the Makefile.
+# tests of every deterministic package on amd64.
+#
+# The goldens step keeps ./det/..., ./motion/... and ./scene/... because those
+# trees hold unmarked packages with goldens, and ./render/bundle, which is not
+# marked. It adds every marked package from the derived list.
+# The lint and test commands take their package list from the source tree
+# (scripts/ciscope), so a newly marked package is covered with no edit to them.
+# The paths filter is the one hand-kept list left, because GitHub reads it before
+# any step runs. internal/ciscope's TestArm64PathsCoverMarkedPackages fails when
+# a marked package has no path below. The filter stays narrow because each run
+# bills macOS minutes at ten times the Linux rate; running on every Go change
+# would cost far more than the few extra paths.
 
 on:
   pull_request:
@@ -31,7 +40,15 @@ on:
       - 'internal/sceneaffine/**'
       - 'physics/**'
       - 'vessel/**'
+      - 'game/actions/internal/pressbuffer/**'
+      - 'game/feel/**'
+      - 'game/internal/clockfeel/**'
+      - 'game/navmesh/**'
       - 'game/teamai/**'
+      - 'examples/game-stress/stress/**'
+      - 'rng/**'
+      - 'internal/ciscope/**'
+      - 'scripts/ciscope/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
@@ -47,7 +64,15 @@ on:
       - 'internal/sceneaffine/**'
       - 'physics/**'
       - 'vessel/**'
+      - 'game/actions/internal/pressbuffer/**'
+      - 'game/feel/**'
+      - 'game/internal/clockfeel/**'
+      - 'game/navmesh/**'
       - 'game/teamai/**'
+      - 'examples/game-stress/stress/**'
+      - 'rng/**'
+      - 'internal/ciscope/**'
+      - 'scripts/ciscope/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
@@ -89,4 +114,4 @@ jobs:
         run: make lint-deterministic
 
       - name: Deterministic goldens on arm64
-        run: go test -count=1 -p 4 ./det/... ./motion/... ./oceanspec ./scene/... ./render/gpu/headless ./render/bundle ./internal/sceneaffine ./physics ./vessel ./game/teamai
+        run: go test -count=1 -p 4 ./det/... ./motion/... ./scene/... ./render/bundle $(go run ./scripts/ciscope det-packages)
