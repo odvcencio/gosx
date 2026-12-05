@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/server"
 )
 
@@ -84,6 +86,8 @@ func TestBlackglassPoolJournalAndLazyCartridgeServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	app.SetRuntimeRoot(runtimetest.Root(t))
+	t.Cleanup(island.ResetManifestRoot)
 	handler := app.Build()
 	page := httptest.NewRecorder()
 	handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/demos/beacon?view=pools&period=blue-hour", nil))
@@ -144,6 +148,8 @@ func TestBlackglassBeachDiscoveriesServeWithinWireBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	app.SetRuntimeRoot(runtimetest.Root(t))
+	t.Cleanup(island.ResetManifestRoot)
 	handler := app.Build()
 	for _, period := range []string{"golden-hour", "blue-hour", "noon"} {
 		t.Run(period, func(t *testing.T) {

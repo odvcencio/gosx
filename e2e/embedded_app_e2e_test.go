@@ -22,6 +22,8 @@ import (
 	"m31labs.dev/gosx/browsertest"
 	"m31labs.dev/gosx/controller"
 	"m31labs.dev/gosx/hub"
+	"m31labs.dev/gosx/island"
+	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
 )
@@ -44,7 +46,8 @@ func TestEmbeddedAppUnderPrefix(t *testing.T) {
 	if err := app.EnableSecurityPolicy(server.SecurityPolicy{FrameAncestors: []string{parent.URL}}); err != nil {
 		t.Fatal(err)
 	}
-	app.SetRuntimeRoot(e2eRepoRoot(t))
+	app.SetRuntimeRoot(runtimetest.Root(t))
+	t.Cleanup(island.ResetManifestRoot)
 	public := t.TempDir()
 	if err := os.WriteFile(filepath.Join(public, "style.css"), []byte("body { color: rgb(1, 2, 3); }"), 0600); err != nil {
 		t.Fatal(err)

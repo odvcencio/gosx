@@ -55,6 +55,8 @@ type Manifest struct {
 }
 
 type RuntimeAssets struct {
+	// Scripts holds standalone host scripts and worklets by compatibility name.
+	Scripts map[string]HashedAsset `json:"scripts,omitempty"`
 	// BundleLockDigest is the SHA-256 of the selected module's bundle.lock.json.
 	BundleLockDigest string `json:"bundleLockDigest,omitempty"`
 	// WASMOptimization records successful producer operations bound to their

@@ -81,6 +81,11 @@ func bundleLock(dir string) ([]byte, error) {
 			return nil, err
 		}
 	}
+	for _, entry := range embeddedScripts {
+		if err := add(entry.output, false); err != nil {
+			return nil, err
+		}
+	}
 	sort.Slice(lock.Outputs, func(i, j int) bool { return lock.Outputs[i].Path < lock.Outputs[j].Path })
 	data, err := json.MarshalIndent(lock, "", "  ")
 	return append(data, '\n'), err
@@ -94,7 +99,7 @@ func updateBundleLock(dir string, check bool) error {
 	path := filepath.Join(dir, "../runtime/bundle.lock.json")
 	got, err := os.ReadFile(path)
 	if err == nil && bytes.Equal(got, want) {
-		return nil
+		return generateRuntimePaths(dir, want, check)
 	}
 	if check {
 		return fmt.Errorf("runtime bundle lock is stale: %s; run go run ./cmd/buildbootstrap", path)
@@ -105,5 +110,8 @@ func updateBundleLock(dir string, check bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, want, 0o644)
+	if err := os.WriteFile(path, want, 0o644); err != nil {
+		return err
+	}
+	return generateRuntimePaths(dir, want, check)
 }

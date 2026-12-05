@@ -29,9 +29,6 @@ var NavigationRuntimeGzip []byte
 //go:embed navigation-runtime.min.js.br
 var NavigationRuntimeBrotli []byte
 
-// NavigationRuntimePath identifies the runtime by the SHA-256 of its raw bytes.
-var NavigationRuntimePath = fmt.Sprintf("/gosx/assets/runtime/navigation.%x.js", sha256.Sum256([]byte(NavigationRuntime)))
-
 // NavigationRuntimeAssetHash recognizes a navigation asset URL path, including
 // older versions. The full digest binds exported evidence to the URL's bytes.
 func NavigationRuntimeAssetHash(assetPath string) (string, bool) {
