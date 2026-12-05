@@ -523,6 +523,7 @@ interface GoSXBrowserFacade {
   arcadeAudio?: unknown;
   audioMixer?: unknown;
   netplay?: unknown;
+  opengame?: unknown;
   gsxr?: { version: number };
 }
 

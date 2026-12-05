@@ -55,6 +55,7 @@ dev/...                        server       stable
 sim/...                        game         experimental
 room/...                       game         experimental
 netplay/...                    game         experimental
+platform/opengame              game         experimental
 game/...                       game         experimental
 client/...                     browser      internal-use
 # Public browser utilities (timers, DOM, fetch, input); consumed by chitin-choir.

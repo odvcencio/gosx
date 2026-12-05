@@ -4,6 +4,15 @@
 
 ### Added
 
+- `platform/opengame` is the host adapter for OpenGame (opengame.io). A Go
+  WebAssembly game calls `Init`, `Ready`, `OnPause`, `OnHostMute`,
+  `OnPlayerChange`, `RequestFullscreen` and `Track`; the page opts in with
+  `RequireFeature(opengame.Feature)`. Two build-only runtime chunks carry it:
+  `opengame` (the bridge, a few hundred bytes of gzip) and `opengame-sdk` (the
+  vendored `@opengamehq/sdk` 0.5.1, Apache-2.0), which loads only inside an
+  OpenGame frame. Outside OpenGame every call does nothing and nothing waits.
+- `actions.BrowserConfig.PreventWheel` makes the wheel listener active and lets
+  a game cancel the wheel turns it uses, so the page around it does not scroll.
 - `physics/particles2d` is a fixed-size, seeded CPU particle pool for 2D:
   emit with a cone and speed and life ranges, gravity, drag, wander, optional
   die, bounce or stick collision through `Solid.SolidAt(x, y)`, contact

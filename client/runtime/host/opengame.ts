@@ -1,0 +1,201 @@
+// @ts-check
+// GoSX OpenGame adapter, browser half. It carries a Go WASM game's calls to the
+// OpenGame SDK bridge (OpenGame.bridge) and the page's pause, mute, player and
+// fullscreen state back to Go. Applications write no JavaScript. The Go half is
+// package platform/opengame.
+//
+// Four rules shape it:
+//   1. Outside an OpenGame frame every call does nothing and the SDK is never
+//      fetched. A page pays only for this file.
+//   2. Nothing waits on the platform. open() returns at once; the SDK loads,
+//      initializes and answers later, and every answer reaches Go as an event.
+//   3. ready() reaches the bridge once, however often Go calls it.
+//   4. Inside a frame the game is held muted until init settles: the SDK reports
+//      "not muted" until the page first says otherwise, so an early false is
+//      not a player's choice.
+(function() {
+  "use strict";
+
+  type Sink = (kind: string, json: string) => void;
+  type BridgeHandler = (kind: "result" | "event", id: number, name: string, json: string) => void;
+  interface Bridge {
+    setHandler(handler: BridgeHandler | null): void;
+    request(op: string, args: string): number;
+    ready(): void;
+  }
+  interface OpenGameGlobal { bridge?: Bridge }
+  interface BootstrapAPI { ensureBootstrapFeature?: (name: string) => Promise<unknown> }
+  interface OpenConfig { onEvent?: Sink; sdk?: boolean }
+
+  const EVENT_NAMES: Record<string, boolean> = { player: true, pause: true, mute: true, fullscreen: true };
+
+  const host = window.__gosx;
+  if (!host) return;
+
+  let bootstrapAPI: BootstrapAPI | null = null;
+  let sink: Sink | null = null;
+  let bridge: Bridge | null = null;
+  let opened = false;
+  let loadPending = false;
+  let readyWanted = false;
+  let readySent = false;
+  let initID = 0;
+  let initSettled = false;
+  let heldMute: boolean | null = null;
+  let lastMute: boolean | null = null;
+
+  function embedded(): boolean {
+    try { return window.parent !== window; } catch (_) { return true; }
+  }
+
+  function injected(): Bridge | null {
+    const og = (window as unknown as { OpenGame?: OpenGameGlobal }).OpenGame;
+    return og && og.bridge && typeof og.bridge.request === "function" ? og.bridge : null;
+  }
+
+  // A page outside any frame has nothing to talk to. The local stand-in
+  // (opengame dev) serves the game at the top level, sets window.__OG_DEV__
+  // and runs the SDK's local mock; ?og-dev-player=... also asks for it.
+  function wanted(cfg: OpenConfig): boolean {
+    if (injected()) return true;
+    if (embedded()) return true;
+    if (cfg.sdk) return true;
+    if ((window as unknown as { __OG_DEV__?: unknown }).__OG_DEV__) return true;
+    try { return /[?&]og-dev-/.test(window.location.search); } catch (_) { return false; }
+  }
+
+  function emit(kind: string, json: string) {
+    if (!sink) return;
+    try { sink(kind, json); } catch (_) { /* the Go side is gone */ }
+  }
+
+  function emitMute(muted: boolean) {
+    if (lastMute === muted) return;
+    lastMute = muted;
+    emit("mute", muted ? "true" : "false");
+  }
+
+  function onBridgeEvent(name: string, json: string) {
+    if (!EVENT_NAMES[name]) return;
+    if (name === "mute") {
+      let muted = true;
+      try { muted = JSON.parse(json) === true; } catch (_) { return; }
+      // Held until init settles; the latest value wins when it does.
+      if (!initSettled) { heldMute = muted; return; }
+      emitMute(muted);
+      return;
+    }
+    emit(name, json);
+  }
+
+  function settleInit(connected: boolean) {
+    if (initSettled) return;
+    initSettled = true;
+    // Embedded in a page that is not OpenGame: nothing owns the speakers.
+    if (!connected) { emitMute(false); return; }
+    // Connected: the latest value the page gave is now a player's choice.
+    emitMute(heldMute === null ? false : heldMute);
+  }
+
+  function onResult(id: number, json: string) {
+    if (id !== initID) return;
+    let result: { ok?: boolean; value?: unknown } = {};
+    try { result = JSON.parse(json); } catch (_) { /* treated as a failed init */ }
+    if (result && result.ok && result.value && typeof result.value === "object") {
+      emit("env", JSON.stringify(result.value));
+      const connected = (result.value as { connected?: unknown }).connected === true;
+      settleInit(connected);
+      return;
+    }
+    emit("env", JSON.stringify({ embedded: embedded(), connected: false, preview: false, sdkVersion: "", capabilities: [] }));
+    settleInit(false);
+  }
+
+  function attach(found: Bridge) {
+    bridge = found;
+    found.setHandler(function(kind, id, name, json) {
+      if (kind === "event") onBridgeEvent(name, json);
+      else if (kind === "result") onResult(id, json);
+    });
+    initID = found.request("init", "{}");
+    if (readyWanted) sendReady();
+  }
+
+  function sendReady() {
+    if (!bridge || readySent) return;
+    readySent = true;
+    try { bridge.ready(); } catch (_) { /* the platform never blocks the game */ }
+  }
+
+  function unavailable() {
+    emit("env", JSON.stringify({ embedded: embedded(), connected: false, preview: false, sdkVersion: "", capabilities: [] }));
+    settleInit(false);
+  }
+
+  function load() {
+    const have = injected();
+    if (have) { attach(have); return; }
+    // The loader hands over its API when it activates this feature, a moment
+    // after the file runs. A call that comes first waits for it.
+    if (!bootstrapAPI) { loadPending = true; return; }
+    const ensure = bootstrapAPI.ensureBootstrapFeature;
+    if (typeof ensure !== "function") { unavailable(); return; }
+    ensure("opengame-sdk").then(function() {
+      const loaded = injected();
+      if (loaded) attach(loaded); else unavailable();
+    }, unavailable);
+  }
+
+  // open starts the one session. It returns true when this page can talk to
+  // OpenGame (the answer is not in yet) and false when every call is a no-op.
+  function open(cfg: OpenConfig): boolean {
+    if (opened) return bridge !== null || !initSettled;
+    opened = true;
+    sink = cfg && typeof cfg.onEvent === "function" ? cfg.onEvent : null;
+    if (!wanted(cfg || {})) {
+      emit("env", JSON.stringify({ embedded: false, connected: false, preview: false, sdkVersion: "", capabilities: [] }));
+      initSettled = true;
+      return false;
+    }
+    emit("env", JSON.stringify({ embedded: embedded(), connected: false, preview: false, sdkVersion: "", capabilities: [] }));
+    // Muted until init settles, so no sound starts on the SDK's default false.
+    emitMute(true);
+    load();
+    return true;
+  }
+
+  function ready() {
+    readyWanted = true;
+    sendReady();
+  }
+
+  function request(op: string, args: object): boolean {
+    if (!bridge) return false;
+    try { bridge.request(op, JSON.stringify(args)); return true; } catch (_) { return false; }
+  }
+
+  function fullscreen(): boolean { return request("fullscreen", {}); }
+
+  function track(name: string, propsJSON: string): boolean {
+    let props: unknown = {};
+    try { props = propsJSON ? JSON.parse(propsJSON) : {}; } catch (_) { return false; }
+    return request("track", { name: String(name), props });
+  }
+
+  const api = { version: 1, open, ready, fullscreen, track };
+  host.opengame = api;
+
+  const register = window.__gosx_register_bootstrap_feature;
+  if (typeof register === "function") {
+    register("opengame", function(boot: unknown) {
+      bootstrapAPI = boot as BootstrapAPI;
+      if (loadPending) { loadPending = false; load(); }
+      return {
+        disposePage() {
+          if (bridge) { try { bridge.setHandler(null); } catch (_) { /* already gone */ } }
+          sink = null;
+        },
+      };
+    });
+  }
+})();

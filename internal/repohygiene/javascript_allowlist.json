@@ -93,6 +93,7 @@
     "client/js/testdata/textured-glb-fixture.cjs",
     "client/js/testdata/vessel-mooring.cjs",
     "client/js/vendor/hls.min.js",
+    "client/js/vendor/opengame-sdk.js",
     "client/runtime/host/host-compat.js",
     "client/runtime/host/navigation-countdown.js",
     "client/runtime/host/navigation-cues.js",

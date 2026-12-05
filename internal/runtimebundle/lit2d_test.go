@@ -91,6 +91,12 @@ func TestLit2DChunkIsBuildOnly(t *testing.T) {
 	if err := json.Unmarshal(data, &lock); err != nil {
 		t.Fatal(err)
 	}
+	// The OpenGame adapter's chunks are build-only too.
+	otherBuildOnly := map[string]bool{}
+	for _, other := range []string{"bootstrap-feature-opengame.js", "bootstrap-feature-opengame-sdk.js"} {
+		otherBuildOnly["client/js/"+other] = true
+		otherBuildOnly["client/js/"+other+".map"] = true
+	}
 	built, err := buildBundle(dir, *entry, "esbuild", false)
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +109,7 @@ func TestLit2DChunkIsBuildOnly(t *testing.T) {
 			if !out.BuildOnly || out.SHA256 != hex.EncodeToString(sum[:]) || out.Size != int64(len(built.code)) {
 				t.Fatalf("lock entry does not describe the compiled chunk: %+v", out)
 			}
-		} else if out.BuildOnly && out.Path != "client/js/"+name+".map" {
+		} else if out.BuildOnly && out.Path != "client/js/"+name+".map" && !otherBuildOnly[out.Path] {
 			t.Fatalf("unexpected build-only lock entry %s", out.Path)
 		}
 	}

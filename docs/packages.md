@@ -198,6 +198,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `netplay/dgram` | experimental | yes | Holds the fixed-slot datagram queue that netplay network transports use between their I/O goroutines and the game loop. |
 | `netplay/hubnet` | experimental | yes | Carries netplay signaling and fallback datagrams over a GoSX hub WebSocket. |
 | `netplay/signal` | experimental | yes | Defines the WebRTC signaling messages that netplay peers exchange over a GoSX hub WebSocket. |
+| `platform/opengame` | experimental | yes | The GoSX adapter for the OpenGame platform (opengame.io). |
 | `room` | experimental | yes | A server for online multiplayer GoSX games. |
 | `room/advance` | experimental | yes | Runs scheduled, per-group jobs for long-running online leagues: "advance the round when every human match is finished, or when the deadline passes". |
 | `room/group` | experimental | yes | Keeps named persistent groups (a league, a clan, a season) and their members in a room/store. |

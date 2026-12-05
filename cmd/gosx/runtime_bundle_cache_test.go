@@ -35,12 +35,12 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 	// Select a different module directory with only build inputs. No committed
 	// bundles are available there for the CLI to accidentally copy.
 	moduleRoot := t.TempDir()
-	for _, base := range []string{"client/js/bootstrap-src", "client/runtime", "server", "dev", "game/audio/worklet", "game/boot/bootpage", "game/kitui", "gameboy/src"} {
+	for _, base := range []string{"client/js/bootstrap-src", "client/js/vendor", "client/runtime", "server", "dev", "game/audio/worklet", "game/boot/bootpage", "game/kitui", "gameboy/src"} {
 		if err := filepath.WalkDir(filepath.Join(oracleRoot, base), func(path string, entry os.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
 			}
-			if !strings.HasSuffix(path, ".ts") && filepath.Base(path) != "bundle.lock.json" && filepath.Base(path) != "chunks.json" {
+			if !strings.HasSuffix(path, ".ts") && filepath.Base(path) != "bundle.lock.json" && filepath.Base(path) != "chunks.json" && filepath.Base(path) != "opengame-sdk.js" {
 				return nil
 			}
 			rel, err := filepath.Rel(oracleRoot, path)
