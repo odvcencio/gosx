@@ -4,6 +4,12 @@
 
 ### Added
 
+- `render/lit2d/ref`: a CPU reference renderer for the lit 2D G-buffer and the
+  unlit path. It implements `lit2d.Sink`, rasterises the sky, layers (with
+  scroll classes) and sprites into `gAlbedo`, `gAux` and `gMat` by written
+  integer rules, and snaps albedo to the palette into `final`. The browser
+  passes must match its bytes. Goldens are PNG files under `testdata/`;
+  regenerate with `GOSX_UPDATE_LIT2D_FIXTURES=1`.
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.

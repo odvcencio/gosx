@@ -26,6 +26,11 @@ Ported into GoSX:
   `assets/engine/gfx/material.js`, `assets/engine/gfx/renderer.js`,
   `assets/engine/gfx/arealight.js`, `assets/engine/gfx/passes/gbuffer.js`,
   `assets/engine/core/scale.js`), in `render/lit2d`.
+- The G-buffer clear values, layer placement, depth rule, sky gradient and glow,
+  and home-view sky position (`assets/engine/gfx/passes/gbuffer.js`,
+  `assets/engine/gfx/shaders/gbuffer.glsl.js`,
+  `assets/engine/gfx/shaders/common.glsl.js`, `assets/engine/gfx/batch.js`),
+  in the CPU reference renderer `render/lit2d/ref`.
 - The quality governor's tiers and hysteresis
   (`assets/engine/gfx/governor.js`).
 - The present pass's nearest-neighbour image presentation, as the lit 2D
