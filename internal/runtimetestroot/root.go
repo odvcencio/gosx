@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -53,8 +54,43 @@ func Root() (string, error) {
 			return root, nil
 		}
 	}
+	if raceEnabled && os.Getenv(inProcessEnv) == "" {
+		// The race detector slows the runtime compiler about tenfold (230 s
+		// against 20 s for a cold build on an M-series Mac), enough to time
+		// out test packages. Build in an uninstrumented process that shares
+		// the cache, and fall back to building here if that fails.
+		if built, err := buildOutOfProcess(); err == nil {
+			root, rootErr = built, nil
+			return root, rootErr
+		}
+	}
 	root, rootErr = build()
 	return root, rootErr
+}
+
+// inProcessEnv marks the child process so it builds in-process.
+const inProcessEnv = "GOSX_RUNTIMETEST_IN_PROCESS"
+
+// buildOutOfProcess runs runtimetest/cmd/root without the race detector from
+// the caller's working directory, so it resolves the same GoSX module version
+// as the test, and returns the root it prints.
+func buildOutOfProcess() (string, error) {
+	if startCacheErr != nil {
+		return "", startCacheErr
+	}
+	cmd := exec.Command("go", "run", "m31labs.dev/gosx/runtimetest/cmd/root")
+	cmd.Env = append(os.Environ(), inProcessEnv+"=1", "GOSX_RUNTIME_CACHE="+startCacheRoot)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("build GoSX test runtime out of process: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	built := strings.TrimSpace(string(out))
+	if _, err := os.Stat(filepath.Join(built, "build.json")); err != nil {
+		return "", err
+	}
+	return built, nil
 }
 
 func build() (string, error) {
