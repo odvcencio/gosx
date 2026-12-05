@@ -1,6 +1,6 @@
 'use strict';
 // Regression test for two probe-authoring mistakes in the masktex slice of
-// scene3d-material-ior-browser.cjs: (1) the case array was not registered via
+// scene3d-material-ior-browser.cts: (1) the case array was not registered via
 // CASES.push, (2) specFactor was authored where baseAlpha was intended.
 // This executes the pure fixture+case source prefix only; it checks fixture
 // DATA, not renderer shading. Native tests remain required.
@@ -12,7 +12,7 @@ const vm = require('node:vm');
 const zlib = require('node:zlib');
 
 const SRC = fs.readFileSync(
-  path.join(__dirname, 'testdata', 'scene3d-material-ior-browser.cjs'), 'utf8');
+  path.join(__dirname, 'testdata', 'scene3d-material-ior-browser.cts'), 'utf8');
 const start = SRC.indexOf('function buildQuadGLB(');
 const end = SRC.indexOf('const byName =');
 assert.ok(start >= 0 && end > start, 'slice markers found');

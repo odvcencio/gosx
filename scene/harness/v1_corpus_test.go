@@ -432,7 +432,7 @@ func TestV1EvidenceClasses(t *testing.T) {
 		t.Fatalf("ordinary contract needs no measured evidence: %s", got)
 	}
 	for _, evidence := range []v1CorpusEvidence{
-		{Kind: "browser-e2e", Path: "client/js/testdata/scene3d-cubic-spline-browser.cjs"},
+		{Kind: "browser-e2e", Path: "client/js/testdata/scene3d-cubic-spline-browser.cts"},
 		{Kind: "hardware", Path: "perf/testdata/frame-times.json"},
 	} {
 		if got := validateEvidencePath(evidence); got != "" {
@@ -456,7 +456,7 @@ func validateEvidencePath(evidence v1CorpusEvidence) string {
 			return "is not a Node test path"
 		}
 	case "browser-test", "browser-e2e":
-		if !strings.Contains(clean, "/testdata/") || !strings.HasSuffix(clean, "-browser.cjs") {
+		if !strings.Contains(clean, "/testdata/") || !strings.HasSuffix(clean, "-browser.cts") {
 			return "is not a bounded browser test path"
 		}
 	case "hardware":

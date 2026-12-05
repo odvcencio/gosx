@@ -1,4 +1,4 @@
-// Opt in: GOSX_BROWSER_TEST=1 CHROME_BIN=/path/to/chrome node --test client/js/browser/deferred-scene3d.test.cjs
+// Opt in: GOSX_BROWSER_TEST=1 CHROME_BIN=/path/to/chrome node --test client/js/browser/deferred-scene3d.test.cts
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');

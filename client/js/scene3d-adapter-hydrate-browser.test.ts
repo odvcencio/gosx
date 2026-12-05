@@ -8,7 +8,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const browserProof = fs.readFileSync(
-  path.join(__dirname, "testdata", "scene3d-adapter-hydrate-browser.cjs"), "utf8"
+  path.join(__dirname, "testdata", "scene3d-adapter-hydrate-browser.cts"), "utf8"
 );
 
 function cleanupHelpers() {
