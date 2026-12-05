@@ -53,6 +53,53 @@ fetch it. Its hot forwarding path stays in JavaScript and preserves native
 arguments and receivers. Dispose the guard to remove only its own policy.
 Telemetry opt-out drops queued events and prevents unload beacons.
 
+## Presses that survive a redraw
+
+A browser sends `click` only when a press ends on the element it began on. If
+your app rewrites the markup of a control panel while a button is held, the
+pressed element is gone, no click arrives, and the press does nothing.
+`client/browser/press` names each control by a stable attribute instead:
+
+```go
+import "m31labs.dev/gosx/client/browser/press"
+
+b := press.Bind(press.Options{
+    Root:  browser.CurrentDocument().ByID("panel"), // rewrite its children, not Root
+    Attrs: []string{"data-group", "data-call", "data-control"},
+    Act: func(p press.Press) {
+        if el, ok := p.Element(); ok { // the DOM element acted on
+            handle(p.Key, el)          // one call per press
+        }
+    },
+})
+defer b.Dispose()
+```
+
+`Attrs` lists the identifying attributes in priority order; a control's key is
+the first one it carries, as `attr=value`. `Selector` (default `button`) picks
+the pressable element. `Act` runs once per press:
+
+- Pointer down records the key. Pointer up, when a redraw replaced the pressed
+  element, acts on the element that now carries the key, if the pointer is
+  within `Slack` pixels (default 12) of where it went down or is on the
+  replacement. `Press.Replaced` is true.
+- If the element survived, pointer up does nothing and the browser's click acts,
+  so one press is one action. A click the browser still sends for a press the
+  release already acted on is dropped (within `EchoWindow`, default 500 ms).
+- Release away from the control, a disabled replacement, or `pointercancel`
+  means no action. Each pointer is tracked on its own, so two fingers on two
+  buttons give two actions.
+
+`Press.Element` returns the DOM element the press acted on (after a redraw,
+the replacement); it returns false for a control that did not come from `Bind`.
+
+`Root` must outlive the redraws: rewrite the markup inside `Root`, never `Root`
+itself. The binding finds the replacement by searching `Root`, and it listens
+for click on `Root`, so a replaced `Root` loses both. The binding listens on the window, so
+a release still arrives after the pressed element left the page, and it never
+captures the pointer. The decision logic is `press.Tracker`, which takes any
+type that implements `press.Control` and can be tested without a browser.
+
 ## Files the viewer keeps or brings
 
 `SaveFile` hands the viewer a file, for example a saved replay or a bug
