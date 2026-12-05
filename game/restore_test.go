@@ -445,7 +445,7 @@ func TestRestoreSnapshotReportsBadSnapshots(t *testing.T) {
 		{"empty", ``, "empty snapshot"},
 		{"not JSON", `{"frame":`, "decode snapshot"},
 		{"wrong type", `{"frame":"seven"}`, "decode snapshot"},
-		{"newer version", `{"version":3,"frame":1}`, "version 3 is not supported"},
+		{"newer version", `{"version":4,"frame":1}`, "version 4 is not supported"},
 		{"negative version", `{"version":-1,"frame":1}`, "version -1 is not supported"},
 		{"no fixed step", `{"version":2,"frame":1}`, "fixed step 0s is not positive"},
 		{"negative fixed step", `{"version":2,"fixedStepNanos":-10000000,"frame":1}`, "fixed step -10ms is not positive"},
@@ -861,7 +861,7 @@ func TestSaveCodecSnapshotCodecKeepsRestoreFunc(t *testing.T) {
 	}
 	// A refused snapshot still changes nothing through the old form.
 	before := rt.Snapshot()
-	rt.Restore([]byte(`{"version":3}`))
+	rt.Restore([]byte(`{"version":4}`))
 	if after := rt.Snapshot(); !bytes.Equal(after, before) {
 		t.Fatalf("a refused snapshot changed the runtime\n before %s\n after  %s", before, after)
 	}
