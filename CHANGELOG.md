@@ -12,6 +12,10 @@
   mixer without changing their output; synth retains its distinct legacy hash.
 - `motion.DampedSpring`, `DampedSpring2`, `AngleSpring` and `SpringBank` provide
   closed-form, stateful springs with frequency, damping ratio and impulses.
+- `camera.Rig2D` in `game/camera` is a 2D follow camera with a dead zone,
+  look-ahead, offset, vista and lock zones, an arena lock, a bounds clamp,
+  optional whole-pixel output and a separate pixel-space shake. It takes dt
+  from the caller and reuses `SmoothDamp` and `Shake`.
 - `actions.Buffer` remembers unconsumed presses on the fixed-step tick clock,
   with duration and tick windows, cancellation and explicit consumption.
 - Game clocks support opt-in hitstop, timed slow motion and display jitter
