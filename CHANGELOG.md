@@ -49,6 +49,13 @@
   lengths and counts to the logical frame. Pixel-perfect surfaces letterbox at
   whole scales and smoothly downscale when the mount is smaller than the buffer.
   Adapted from pixelcore (MIT); see `THIRD_PARTY_NOTICES.md`.
+- `palette.LUT.GPUSnap` exports the palette LUT as a 512 x 512 RGBA8 atlas (8 x 8
+  tiles for a 64-cell LUT), a 256 x 1 palette row, the integer snap thresholds
+  and exact-colour overrides. `GPUSnap.Pixel` is the scalar form of the rule the
+  GPU grade pass will run; a test checks it against `palette.Snap` for all
+  16,777,216 colours at all 16 Bayer cells. `render/palette/testdata/bridge-v1.json`
+  holds shared vectors that `client/runtime/lit2d/palette-bridge.test.mts` also
+  checks.
 
 ### Breaking
 
