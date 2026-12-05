@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -173,5 +174,32 @@ func TestEnvironmentVolumetricFogLoweringAndClamping(t *testing.T) {
 	ir := environmentToIR("", envIR)
 	if ir.VolumetricFog == nil || !ir.VolumetricFog.Enabled {
 		t.Fatalf("expected IREnvironment to preserve VolumetricFog, got %+v", ir.VolumetricFog)
+	}
+}
+
+// The browser applies its own temporal blend (0.88) and jitter (on) when the keys are
+// absent, so a Go scene that turns both off must send the zero values explicitly.
+func TestVolumetricFogPayloadKeepsDisabledTemporalBlendAndJitter(t *testing.T) {
+	t.Parallel()
+
+	env := Environment{VolumetricFog: &VolumetricFogConfig{Enabled: true, TemporalBlend: 0, Jitter: false}}
+	for name, record := range map[string]any{
+		"ir":     env.sceneIR().VolumetricFog,
+		"legacy": env.sceneIR().legacyProps()["volumetricFog"],
+	} {
+		raw, err := json.Marshal(record)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if blend, ok := payload["temporalBlend"]; !ok || blend != 0.0 {
+			t.Errorf("%s: temporalBlend = %v (present %v), want an explicit 0 in %s", name, blend, ok, raw)
+		}
+		if jitter, ok := payload["jitter"]; !ok || jitter != false {
+			t.Errorf("%s: jitter = %v (present %v), want an explicit false in %s", name, jitter, ok, raw)
+		}
 	}
 }

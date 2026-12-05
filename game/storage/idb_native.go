@@ -21,13 +21,7 @@ func (s *IndexedDBStore) start() {
 				}
 			}
 		}
-		for k := range s.dirty {
-			if v, ok := s.cache[k]; ok {
-				_ = fb.Set(k, v)
-			} else {
-				_ = fb.Delete(k)
-			}
-		}
+		s.replayDirtyLocked(fb)
 	}
 	s.hydrated = true
 	s.dirty = make(map[string]struct{})
@@ -115,6 +109,12 @@ func (s *IndexedDBStore) start() {
 				case op := <-s.opCh:
 					handle(op)
 				default:
+					s.closeErr = flushErr
+					if s.closeErr == nil && fb != nil {
+						if fl, ok := fb.(Flusher); ok {
+							s.closeErr = fl.Flush(context.Background())
+						}
+					}
 					return
 				}
 			}
@@ -137,17 +137,6 @@ func (s *IndexedDBStore) syncNativeKeyFromFallback(fb Backend, key string) {
 		delete(s.cache, key)
 	}
 	s.mu.Unlock()
-}
-
-func readBackendKey(fb Backend, key string) (string, bool, error) {
-	if fr, ok := fb.(FreshReader); ok {
-		return fr.ReadFresh(context.Background(), key)
-	}
-	if r, ok := fb.(Reader); ok {
-		return r.Read(key)
-	}
-	v, ok := fb.Get(key)
-	return v, ok, nil
 }
 
 func (s *IndexedDBStore) nativeReadFresh(fb Backend, key string) (string, bool, error) {
@@ -173,12 +162,7 @@ func (s *IndexedDBStore) nativeReadFresh(fb Backend, key string) (string, bool, 
 
 func (s *IndexedDBStore) nativeSetDurable(fb Backend, key, value string) error {
 	if fb != nil {
-		var err error
-		if ds, ok := fb.(DurableSetter); ok {
-			err = ds.SetDurable(context.Background(), key, value)
-		} else {
-			err = fb.Set(key, value)
-		}
+		err := setDurableOnBackend(context.Background(), fb, key, value)
 		if err != nil {
 			s.syncNativeKeyFromFallback(fb, key)
 			s.mu.Lock()
@@ -208,28 +192,8 @@ func (s *IndexedDBStore) nativeSwapIfMatch(fb Backend, op idbOp) (string, bool, 
 			s.mu.Unlock()
 			return actual, exists, err
 		}
-		cur, exists, err := readBackendKey(fb, op.key)
-		if err != nil {
-			return "", false, err
-		}
-		if exists != op.expectExists || (op.expectExists && cur != op.expectVal) {
-			s.mu.Lock()
-			if exists {
-				s.cache[op.key] = cur
-			} else {
-				delete(s.cache, op.key)
-			}
-			s.mu.Unlock()
-			return cur, exists, ErrConflict
-		}
-		if err := fb.Set(op.key, op.value); err != nil {
-			s.syncNativeKeyFromFallback(fb, op.key)
-			return cur, exists, err
-		}
-		s.mu.Lock()
-		s.cache[op.key] = op.value
-		s.mu.Unlock()
-		return op.value, true, nil
+		// Without an atomic fallback, a read then a write would race with other tabs.
+		return "", false, ErrAtomicUnsupported
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -249,8 +213,10 @@ func (s *IndexedDBStore) nativeRefresh(fb Backend) error {
 	if !ok {
 		return nil
 	}
+	s.beginRefresh()
 	keys, err := lister.Keys("", 4096)
 	if err != nil {
+		s.finishRefresh(nil)
 		return err
 	}
 	next := make(map[string]string, len(keys))
@@ -259,8 +225,6 @@ func (s *IndexedDBStore) nativeRefresh(fb Backend) error {
 			next[k] = v
 		}
 	}
-	s.mu.Lock()
-	s.cache = next
-	s.mu.Unlock()
+	s.finishRefresh(next)
 	return nil
 }

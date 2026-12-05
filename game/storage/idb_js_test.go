@@ -176,3 +176,33 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 	}
 	_ = s2.Close()
 }
+
+// quotaBackend refuses every write, like a browser with a full quota.
+type quotaBackend struct{ *MemoryBackend }
+
+var errQuota = errors.New("QuotaExceededError")
+
+func (quotaBackend) Set(string, string) error { return errQuota }
+
+func TestIndexedDBJSFallbackReportsEarlyWriteThatFailedToReplay(t *testing.T) {
+	ctx := context.Background()
+	withStorageProperty(t, "indexedDB", map[string]any{"value": js.Undefined(), "writable": true})
+	s := OpenIndexedDBAsync("replay-fail", IndexedDBOptions{Fallback: quotaBackend{NewMemoryBackend()}})
+	// The open has not run yet: this write lands before hydration.
+	if err := s.Set("early", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AwaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Get("early"); ok {
+		t.Fatal("cache still holds a write the fallback refused")
+	}
+	if err := s.Flush(ctx); !errors.Is(err, errQuota) {
+		t.Fatalf("Flush = %v, want the replay's quota error", err)
+	}
+	if err := s.Flush(ctx); err != nil {
+		t.Fatalf("second Flush = %v, want the error reported once", err)
+	}
+	_ = s.Close()
+}

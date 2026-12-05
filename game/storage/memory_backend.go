@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"sync"
@@ -37,6 +38,31 @@ func (b *MemoryBackend) Set(key, value string) error {
 func (b *MemoryBackend) Delete(key string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	delete(b.values, key)
+	return nil
+}
+
+// SwapIfMatch implements CASBackend: the comparison and the write happen under
+// one lock.
+func (b *MemoryBackend) SwapIfMatch(_ context.Context, key, expectVal string, expectExists bool, newVal string) (string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, exists := b.values[key]
+	if exists != expectExists || (expectExists && cur != expectVal) {
+		return cur, exists, ErrConflict
+	}
+	b.values[key] = newVal
+	return newVal, true, nil
+}
+
+// DeleteIfMatch implements ConditionalDeleter under one lock.
+func (b *MemoryBackend) DeleteIfMatch(_ context.Context, key, expectVal string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, exists := b.values[key]
+	if !exists || cur != expectVal {
+		return ErrConflict
+	}
 	delete(b.values, key)
 	return nil
 }

@@ -71,6 +71,21 @@ func (b *sharedSlotBackend) Set(k, v string) error {
 	b.m[k] = v
 	return nil
 }
+func (b *sharedSlotBackend) SwapIfMatch(_ context.Context, k, expectVal string, expectExists bool, newVal string) (string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[k]
+	if ok != expectExists || (expectExists && cur != expectVal) {
+		return cur, ok, storage.ErrConflict
+	}
+	for substr, err := range b.failKeys {
+		if strings.Contains(newVal, substr) {
+			return cur, ok, err
+		}
+	}
+	b.m[k] = newVal
+	return newVal, true, nil
+}
 func (b *sharedSlotBackend) Delete(k string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

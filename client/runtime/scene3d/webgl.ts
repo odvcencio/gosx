@@ -11455,14 +11455,43 @@
       sceneWebGLInstancedTypedArrayEqual(a.normals, b.normals) && sceneWebGLInstancedTypedArrayEqual(a.uvs, b.uvs) &&
       sceneWebGLInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneWebGLInstancedTypedArrayEqual(a.indices, b.indices);
   }
+  // Streams are retained by reference only for immutable geometry at one revision (the
+  // snapshot contract). Mutable or dynamic streams can change in place, so a record keeps a
+  // private copy ("snap") and compares against it before it reuses the derived geometry.
+  function sceneWebGLInstancedRetainsContent(v: any): boolean {
+    return v.immutable === true && v.dynamic !== true && Number.isSafeInteger(v.revision) && v.revision >= 0;
+  }
+  function sceneWebGLInstancedStreamCopy(a: any): any {
+    return a && typeof a.slice === "function" ? a.slice() : a;
+  }
+  function sceneWebGLInstancedSnapshot(v: any): any {
+    return { count: v.count, positions: sceneWebGLInstancedStreamCopy(v.positions), normals: sceneWebGLInstancedStreamCopy(v.normals), uvs: sceneWebGLInstancedStreamCopy(v.uvs), tangents: sceneWebGLInstancedStreamCopy(v.tangents), indices: sceneWebGLInstancedStreamCopy(v.indices) };
+  }
+  // sameObject: the record was found by this exact vertices object, so unchanged streams and
+  // revision prove unchanged content; otherwise (lookup by mesh id) equal content is enough.
+  function sceneWebGLInstancedRecordMatches(rec: any, v: any, retained: boolean, sameObject: boolean): boolean {
+    if (!rec || rec.retired) return false;
+    if (!retained) return !!rec.snap && sceneWebGLInstancedVertsMatch(rec.snap, v);
+    if (rec.snap) return false;
+    if (sameObject) return rec.revision === v.revision && rec.count === v.count && rec.positions === v.positions && rec.normals === v.normals && rec.uvs === v.uvs && rec.tangents === v.tangents && rec.indices === v.indices;
+    return sceneWebGLInstancedVertsMatch(rec, v);
+  }
   function sceneWebGLResolveInstancedBufferGeometry(cache: any, mesh: any, gen: any): any {
     if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
-    var v = mesh.vertices, bufCache = cache._buffers || (cache._buffers = new WeakMap()), cached = bufCache.get(v);
-    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
+    var v = mesh.vertices, retained = sceneWebGLInstancedRetainsContent(v), epoch = 0;
+    var cache = cache, bufCache = cache._buffers || (cache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (sceneWebGLInstancedRecordMatches(cached, v, retained, true)) { cached.seenEpoch = epoch; return cached.geom; }
     var byId = mesh.id ? (cache._byId || (cache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
-    if (prev && sceneWebGLInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
-    var bufGeom = gen("gltf-mesh", { vertices: v });
-    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    if (sceneWebGLInstancedRecordMatches(prev, v, retained, false)) { prev.seenEpoch = epoch; bufCache.set(v, prev); return prev.geom; }
+    // The geometry changed: retire what it replaces, then build from the current streams.
+    if (cached && cached.retired !== true) cached.retired = true;
+    if (prev && prev !== cached && prev.retired !== true) prev.retired = true;
+    // Mutable streams are built from the private copy: the generated geometry can alias its
+    // input arrays, and GPU buffers are cached by array identity, so aliasing the caller's
+    // array would keep serving the old upload after the next in-place edit.
+    var snap = retained ? null : sceneWebGLInstancedSnapshot(v);
+    var bufGeom = gen("gltf-mesh", { vertices: snap ? Object.assign({}, v, { positions: snap.positions, normals: snap.normals, uvs: snap.uvs, tangents: snap.tangents, indices: snap.indices }) : v });
+    var rec: any = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, revision: retained ? v.revision : null, snap: snap, seenEpoch: epoch, retired: false, geom: bufGeom };
     bufCache.set(v, rec);
     if (byId) byId.set(mesh.id, rec);
     return bufGeom;

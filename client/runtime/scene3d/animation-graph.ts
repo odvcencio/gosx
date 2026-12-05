@@ -1020,6 +1020,7 @@
   const agOvParentRot = new Float64Array(4);
   const agOvLocalRot = new Float64Array(4);
   const agOvTargetRot = new Float64Array(4);
+  const agOvWorldNodes: { index: number, node: number }[] = [];
 
   function agResolveOverrideNode(m: any, rig: any, ov: any): number {
     if (ov.node >= 0 && ov.clipList === m.clips.list && ov.rigHash === (rig ? rig.hash : 0)) return ov.node;
@@ -1068,13 +1069,23 @@
     }
     if (localTouched) agWorldRange(m, 0, m.order.length, root);
     if (!hasWorld) return;
+    // World rotations resolve against the parent's current world rotation, so apply them in
+    // skeleton order (parents first, caller order among one node's overrides): a parent applied
+    // after its child would rotate the child away from the world rotation it was given.
+    agOvWorldNodes.length = 0;
     for (let i = 0; i < count; i++) {
       const ov = data.overrides[i];
-      if (!(ov.flags & 4)) continue;
-      const weight = Math.max(0, Math.min(1, ov.weight));
-      if (!(weight > 0)) continue;
+      if (!(ov.flags & 4) || !(Math.max(0, Math.min(1, ov.weight)) > 0)) continue;
       const node = agResolveOverrideNode(m, rig, ov);
       if (node < 0) continue;
+      let at = agOvWorldNodes.length;
+      while (at > 0 && m.pos[agOvWorldNodes[at - 1].node] > m.pos[node]) at--;
+      agOvWorldNodes.splice(at, 0, { index: i, node });
+    }
+    for (let k = 0; k < agOvWorldNodes.length; k++) {
+      const ov = data.overrides[agOvWorldNodes[k].index];
+      const node = agOvWorldNodes[k].node;
+      const weight = Math.max(0, Math.min(1, ov.weight));
       if (ov.flags & 1) {
         const o3 = node * 3;
         for (let a = 0; a < 3; a++) m.t[o3 + a] += (ov.t[a] - m.t[o3 + a]) * weight;

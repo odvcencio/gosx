@@ -92,7 +92,7 @@
     // Settle lazy WebGL and compute before first renderer creation/fallback.
     await settlePreferredWebGLBackend(props, capability);
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
-    await settleSceneComputeFeature(sceneState);
+    await settleSceneComputeFeature(sceneState, props);
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     if (initialRuntimeCommands) {
       await applySceneCommands(sceneState, initialRuntimeCommands);

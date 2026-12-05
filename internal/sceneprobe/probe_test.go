@@ -246,3 +246,18 @@ func TestProbeNeedsPostFX(t *testing.T) {
 		t.Fatal("a nil probe needs no post-effect chunk")
 	}
 }
+
+func TestNeedsComputeForWarmupOfComputeParticle(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"shaderWarmup":{"particles":[{"compute":true}]}}`:               true,
+		`{"scene":{"shaderWarmup":{"particles":[{"compute":true}]}}}`:     true,
+		`{"shaderWarmup":{"particles":[{"soft":true},{"compute":true}]}}`: true,
+		`{"shaderWarmup":{"particles":[{"soft":true,"compute":false}]}}`:  false,
+		`{"shaderWarmup":{"materials":[]}}`:                               false,
+	} {
+		p := Decode(json.RawMessage(raw))
+		if p.ComputeChunk != want {
+			t.Errorf("%s: ComputeChunk = %v, want %v", raw, p.ComputeChunk, want)
+		}
+	}
+}

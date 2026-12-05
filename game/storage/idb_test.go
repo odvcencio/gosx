@@ -109,6 +109,20 @@ func (b *failingWriteBackend) Set(k, v string) error {
 	return nil
 }
 
+func (b *failingWriteBackend) SwapIfMatch(_ context.Context, k, expectVal string, expectExists bool, newVal string) (string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[k]
+	if ok != expectExists || (expectExists && cur != expectVal) {
+		return cur, ok, ErrConflict
+	}
+	if err, bad := b.failKeys[k]; bad {
+		return cur, ok, err
+	}
+	b.m[k] = newVal
+	return newVal, true, nil
+}
+
 func (b *failingWriteBackend) Delete(k string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -55,13 +55,7 @@ func (s *IndexedDBStore) markUnavailable(err error) {
 				}
 			}
 		}
-		for k := range s.dirty {
-			if v, ok := s.cache[k]; ok {
-				_ = fb.Set(k, v)
-			} else {
-				_ = fb.Delete(k)
-			}
-		}
+		s.replayDirtyLocked(fb)
 	}
 	s.dirty = make(map[string]struct{})
 	s.mu.Unlock()
@@ -141,6 +135,7 @@ func (s *IndexedDBStore) start() {
 				case op := <-s.opCh:
 					s.handleOp(db, op, &flushErr)
 				default:
+					s.closeErr = flushErr
 					return
 				}
 			}
@@ -230,11 +225,12 @@ func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
 			op.resCh <- idbOpResult{value: val, exists: exists, err: err}
 		}
 	case idbOpRefresh:
+		s.beginRefresh()
 		entries, err := s.hydrateFromDB(db)
 		if err == nil {
-			s.mu.Lock()
-			s.cache = entries
-			s.mu.Unlock()
+			s.finishRefresh(entries)
+		} else {
+			s.finishRefresh(nil)
 		}
 		if op.resCh != nil {
 			op.resCh <- idbOpResult{err: err}

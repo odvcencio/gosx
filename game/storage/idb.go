@@ -71,6 +71,14 @@ type IndexedDBStore struct {
 	closed    bool
 	openErr   error
 	lastErr   error
+	// replayErr is the first error from replaying pre-hydration writes into the
+	// fallback; the next Flush or Close reports it once.
+	replayErr error
+	// closeErr is the writer's last flush result, set before loopDone closes.
+	closeErr error
+	// refreshWrites collects keys written or deleted while a refresh reads its
+	// snapshot; nil when no refresh runs.
+	refreshWrites map[string]struct{}
 
 	readyCh  chan struct{}
 	closeCh  chan struct{}
@@ -221,6 +229,9 @@ func (s *IndexedDBStore) Set(key, value string) error {
 	if !s.hydrated {
 		s.dirty[key] = struct{}{}
 	}
+	if s.refreshWrites != nil {
+		s.refreshWrites[key] = struct{}{}
+	}
 	unavail := s.unavail
 	fb := s.fallback
 	openErr := s.openErr
@@ -251,6 +262,9 @@ func (s *IndexedDBStore) Delete(key string) error {
 	delete(s.cache, key)
 	if !s.hydrated {
 		s.dirty[key] = struct{}{}
+	}
+	if s.refreshWrites != nil {
+		s.refreshWrites[key] = struct{}{}
 	}
 	unavail := s.unavail
 	fb := s.fallback
@@ -436,12 +450,7 @@ func (s *IndexedDBStore) SetDurable(ctx context.Context, key, value string) erro
 			}
 			return ErrStorageUnavailable
 		}
-		var err error
-		if ds, ok := fb.(DurableSetter); ok {
-			err = ds.SetDurable(ctx, key, value)
-		} else {
-			err = fb.Set(key, value)
-		}
+		err := setDurableOnBackend(ctx, fb, key, value)
 		if err == nil {
 			s.mu.Lock()
 			s.cache[key] = value
@@ -508,30 +517,8 @@ func (s *IndexedDBStore) swapOnFallback(ctx context.Context, key, expectVal stri
 		}
 		return actual, actualExists, err
 	}
-	var cur string
-	var exists bool
-	var err error
-	if r, ok := fb.(Reader); ok {
-		cur, exists, err = r.Read(key)
-		if err != nil {
-			return "", false, err
-		}
-	} else {
-		cur, exists = fb.Get(key)
-	}
-	if exists != expectExists || (expectExists && cur != expectVal) {
-		if exists {
-			s.cache[key] = cur
-		} else {
-			delete(s.cache, key)
-		}
-		return cur, exists, ErrConflict
-	}
-	if err := fb.Set(key, newVal); err != nil {
-		return cur, exists, err
-	}
-	s.cache[key] = newVal
-	return newVal, true, nil
+	// Without an atomic fallback, a read then a write would race with other tabs.
+	return "", false, ErrAtomicUnsupported
 }
 
 // Refresh re-hydrates s.cache from durable IndexedDB so writes from another tab
@@ -563,14 +550,14 @@ func (s *IndexedDBStore) Refresh(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			s.mu.Lock()
-			s.cache = make(map[string]string, len(keys))
+			s.beginRefresh()
+			next := make(map[string]string, len(keys))
 			for _, k := range keys {
 				if v, ok := fb.Get(k); ok {
-					s.cache[k] = v
+					next[k] = v
 				}
 			}
-			s.mu.Unlock()
+			s.finishRefresh(next)
 		}
 		return nil
 	}
@@ -599,10 +586,13 @@ func (s *IndexedDBStore) Flush(ctx context.Context) error {
 		return errIndexedDBClosed
 	}
 	if unavail {
+		err := s.takeReplayErr()
 		if fl, ok := fb.(Flusher); ok {
-			return fl.Flush(ctx)
+			if ferr := fl.Flush(ctx); err == nil {
+				err = ferr
+			}
 		}
-		return nil
+		return err
 	}
 	done := make(chan error, 1)
 	if err := s.enqueue(idbOp{kind: idbOpFlush, done: done}); err != nil {
@@ -636,12 +626,128 @@ func (s *IndexedDBStore) Close() error {
 
 	close(s.closeCh)
 	<-s.loopDone
+	if s.closeErr != nil {
+		return s.closeErr
+	}
+	s.mu.RLock()
+	unavail := s.unavail
+	fb := s.fallback
+	s.mu.RUnlock()
+	if !unavail {
+		return nil
+	}
+	// The fallback has no writer loop to drain: report what replay lost and what
+	// the fallback itself failed to flush.
+	err := s.takeReplayErr()
+	if fl, ok := fb.(Flusher); ok {
+		if ferr := fl.Flush(context.Background()); err == nil {
+			err = ferr
+		}
+	}
+	return err
+}
+
+// takeReplayErr returns the pending replay error and clears it.
+func (s *IndexedDBStore) takeReplayErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.replayErr
+	s.replayErr = nil
+	return err
+}
+
+// replayDirtyLocked writes every pre-hydration write and delete into fb. A key
+// whose write fails is reconciled with what fb actually holds, so the cache
+// does not keep a value that a reload would not find, and the first failure is
+// kept for the next Flush or Close. The caller holds s.mu.
+func (s *IndexedDBStore) replayDirtyLocked(fb Backend) {
+	for k := range s.dirty {
+		var err error
+		if v, ok := s.cache[k]; ok {
+			err = fb.Set(k, v)
+		} else {
+			err = fb.Delete(k)
+		}
+		if err == nil {
+			continue
+		}
+		if s.replayErr == nil {
+			s.replayErr = err
+		}
+		s.lastErr = err
+		if v, ok, rerr := readBackendKey(fb, k); rerr == nil {
+			if ok {
+				s.cache[k] = v
+			} else {
+				delete(s.cache, k)
+			}
+		}
+	}
+}
+
+// setDurableOnBackend writes through a fallback and, when it buffers writes,
+// waits for its Flush before reporting success.
+func setDurableOnBackend(ctx context.Context, fb Backend, key, value string) error {
+	if ds, ok := fb.(DurableSetter); ok {
+		return ds.SetDurable(ctx, key, value)
+	}
+	if err := fb.Set(key, value); err != nil {
+		return err
+	}
+	if fl, ok := fb.(Flusher); ok {
+		return fl.Flush(ctx)
+	}
 	return nil
+}
+
+func readBackendKey(fb Backend, key string) (string, bool, error) {
+	if fr, ok := fb.(FreshReader); ok {
+		return fr.ReadFresh(context.Background(), key)
+	}
+	if r, ok := fb.(Reader); ok {
+		return r.Read(key)
+	}
+	v, ok := fb.Get(key)
+	return v, ok, nil
+}
+
+// beginRefresh starts recording writes that land while a refresh reads.
+func (s *IndexedDBStore) beginRefresh() {
+	s.mu.Lock()
+	s.refreshWrites = make(map[string]struct{})
+	s.mu.Unlock()
+}
+
+// finishRefresh publishes next as the cache, keeping every key that was written
+// or deleted after beginRefresh as the cache now holds it. A nil next only
+// stops the recording.
+func (s *IndexedDBStore) finishRefresh(next map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if next != nil {
+		for k := range s.refreshWrites {
+			if v, ok := s.cache[k]; ok {
+				next[k] = v
+			} else {
+				delete(next, k)
+			}
+		}
+		s.cache = next
+	}
+	s.refreshWrites = nil
 }
 
 // Migrate copies keys absent from s out of src (such as storage.Local()),
 // flushes s to durable storage, and optionally removes migrated keys from src
 // only after Flush succeeds. Returns the number of keys migrated.
+//
+// Each key is inserted into s only while it is absent, as one atomic step, so a
+// value written there during the migration is never overwritten (a destination
+// that cannot compare and write atomically returns ErrAtomicUnsupported). A
+// source key is deleted only while it still holds the copied value, through
+// ConditionalDeleter; a key that changed is kept and reported as ErrConflict
+// after the other keys are handled. A src that is not a ConditionalDeleter is
+// never deleted from.
 func (s *IndexedDBStore) Migrate(ctx context.Context, src Backend, keys []string, deleteSource bool) (int, error) {
 	if s == nil || src == nil || len(keys) == 0 {
 		return 0, nil
@@ -657,16 +763,17 @@ func (s *IndexedDBStore) Migrate(ctx context.Context, src Backend, keys []string
 		val string
 	}
 	for _, key := range keys {
-		if _, exists, rerr := s.ReadFresh(ctx, key); rerr != nil {
-			return len(migrated), rerr
-		} else if exists {
-			continue
-		}
 		val, ok := src.Get(key)
 		if !ok {
 			continue
 		}
-		if err := s.SetDurable(ctx, key, val); err != nil {
+		// Insert only while the destination key is still absent, as one atomic
+		// step. A value another tab wrote after any earlier check is kept.
+		_, _, err := s.SwapIfMatch(ctx, key, "", false, val)
+		if errors.Is(err, ErrConflict) {
+			continue
+		}
+		if err != nil {
 			return len(migrated), err
 		}
 		migrated = append(migrated, struct {
@@ -681,6 +788,8 @@ func (s *IndexedDBStore) Migrate(ctx context.Context, src Backend, keys []string
 		return len(migrated), err
 	}
 	if deleteSource {
+		cd, canDelete := src.(ConditionalDeleter)
+		var firstErr error
 		for _, item := range migrated {
 			got, ok, err := s.ReadFresh(ctx, item.key)
 			if err != nil {
@@ -689,9 +798,20 @@ func (s *IndexedDBStore) Migrate(ctx context.Context, src Backend, keys []string
 			if !ok || got != item.val {
 				return len(migrated), ErrConflict
 			}
-			if err := src.Delete(item.key); err != nil {
-				return len(migrated), err
+			// A source that cannot delete conditionally keeps its copy: the
+			// value may have changed after it was read.
+			if !canDelete {
+				continue
 			}
+			// Delete only while the source still holds the value that was copied.
+			if err := cd.DeleteIfMatch(ctx, item.key, item.val); err != nil && !errors.Is(err, ErrConflict) {
+				return len(migrated), err
+			} else if err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if firstErr != nil {
+			return len(migrated), firstErr
 		}
 	}
 	return len(migrated), nil

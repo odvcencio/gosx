@@ -107,7 +107,7 @@ func (p *Probe) NeedsCompute() bool {
 	if p == nil {
 		return false
 	}
-	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 {
+	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 || p.ShaderWarmup.WarmsComputeParticle() {
 		return true
 	}
 	return p.Scene.NeedsCompute()
@@ -548,6 +548,20 @@ type WarmupProbe struct {
 	Presence
 	Materials   []Record        `json:"materials"`
 	PostEffects json.RawMessage `json:"postEffects"`
+	Particles   []struct {
+		Compute bool `json:"compute"`
+	} `json:"particles"`
+}
+
+// WarmsComputeParticle reports whether the warmup lists a compute particle
+// variant, which the WebGPU renderer builds from the compute chunk.
+func (w *WarmupProbe) WarmsComputeParticle() bool {
+	for _, particle := range w.Particles {
+		if particle.Compute {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
@@ -557,10 +571,14 @@ func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
 	var payload struct {
 		Materials   []Record        `json:"materials"`
 		PostEffects json.RawMessage `json:"postEffects"`
+		Particles   []struct {
+			Compute bool `json:"compute"`
+		} `json:"particles"`
 	}
 	if len(raw) > 0 && bytes.TrimSpace(raw)[0] == '{' && json.Unmarshal(raw, &payload) == nil {
 		w.Materials = payload.Materials
 		w.PostEffects = payload.PostEffects
+		w.Particles = payload.Particles
 	}
 	return nil
 }

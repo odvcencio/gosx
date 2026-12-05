@@ -1016,6 +1016,24 @@ test("bone pose overrides drive local and world-space rotations and propagate ch
   near([eyeW[0] - hW[0], eyeW[1] - hW[1], eyeW[2] - hW[2]], [0.03, 0.1, 0.08], 1e-4, "world-space head override cancels parent rotation and carries eye");
 });
 
+test("world-space overrides give one pose whatever order the caller lists them in", () => {
+  const { api } = loadChunk();
+  const rotZ90 = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+  const spine = { bone: "spine", rotation: rotZ90, weight: 1, worldSpace: true };
+  const head = { bone: "head", rotation: [0, 0, 0, 1], weight: 1, worldSpace: true };
+  const pose = (overrides) => {
+    const f = setup(api, base([], { overrides }));
+    api.evaluate(f.m, f.holder);
+    return { spine: worldQuat(f.m, 8), head: worldQuat(f.m, 9) };
+  };
+  const parentFirst = pose([spine, head]);
+  const childFirst = pose([head, spine]);
+  near(parentFirst.head, [0, 0, 0, 1], 1e-5, "head keeps the world rotation it was given");
+  near(parentFirst.spine, rotZ90, 1e-5, "spine keeps the world rotation it was given");
+  near(childFirst.head, parentFirst.head, 1e-5, "head, child listed first");
+  near(childFirst.spine, parentFirst.spine, 1e-5, "spine, child listed first");
+});
+
 test("agSolveSprings resets tails cleanly on dt===0 replay seek and springEpoch", () => {
   const { api } = loadChunk();
   const nodes = [

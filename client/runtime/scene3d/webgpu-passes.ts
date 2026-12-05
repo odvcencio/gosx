@@ -2648,7 +2648,7 @@
 
   // webGPUSweepInstancedCacheOwners frees the cached buffers of instanced
   // meshes that have not drawn for 120 rendered frames.
-  function webGPUSweepInstancedCacheOwners(drawState: any, device: any) {
+  function webGPUSweepInstancedCacheOwners(drawState: any, device: any) { wgpuSweepInstancedGeometry(drawState);
     drawState.instancedCacheOwners.forEach(function(owner, meshId) {
       if (drawState.meshState.instancedCacheOwnerEpoch - owner.seenEpoch <= 120) return;
       var slots = Object.keys(owner).filter(function(slot) { return drawState.meshState.pointsEntryGPUBuffers.has(owner[slot]); });
@@ -4556,17 +4556,88 @@
       wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) &&
       wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
   }
+  // Streams are retained by reference only for immutable geometry at one revision (the
+  // snapshot contract). Mutable or dynamic streams can change in place, so a record keeps a
+  // private copy ("snap") and compares against it before it reuses the derived geometry.
+  function wgpuInstancedRetainsContent(v: any): boolean {
+    return v.immutable === true && v.dynamic !== true && Number.isSafeInteger(v.revision) && v.revision >= 0;
+  }
+  function wgpuInstancedStreamCopy(a: any): any {
+    return a && typeof a.slice === "function" ? a.slice() : a;
+  }
+  function wgpuInstancedSnapshot(v: any): any {
+    return { count: v.count, positions: wgpuInstancedStreamCopy(v.positions), normals: wgpuInstancedStreamCopy(v.normals), uvs: wgpuInstancedStreamCopy(v.uvs), tangents: wgpuInstancedStreamCopy(v.tangents), indices: wgpuInstancedStreamCopy(v.indices) };
+  }
+  // sameObject: the record was found by this exact vertices object, so unchanged streams and
+  // revision prove unchanged content; otherwise (lookup by mesh id) equal content is enough.
+  function wgpuInstancedRecordMatches(rec: any, v: any, retained: boolean, sameObject: boolean): boolean {
+    if (!rec || rec.retired) return false;
+    if (!retained) return !!rec.snap && wgpuInstancedVertsMatch(rec.snap, v);
+    if (rec.snap) return false;
+    if (sameObject) return rec.revision === v.revision && rec.count === v.count && rec.positions === v.positions && rec.normals === v.normals && rec.uvs === v.uvs && rec.tangents === v.tangents && rec.indices === v.indices;
+    return wgpuInstancedVertsMatch(rec, v);
+  }
   function wgpuResolveInstancedBufferGeometry(drawState: any, mesh: any, gen: any): any {
     if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
-    var v = mesh.vertices, bufCache = drawState.instancedGeometryCache._buffers || (drawState.instancedGeometryCache._buffers = new WeakMap()), cached = bufCache.get(v);
-    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
-    var byId = mesh.id ? (drawState.instancedGeometryCache._byId || (drawState.instancedGeometryCache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
-    if (prev && wgpuInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
-    var bufGeom = gen("gltf-mesh", { vertices: v });
-    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    var v = mesh.vertices, retained = wgpuInstancedRetainsContent(v), epoch = drawState.meshState.instancedCacheOwnerEpoch;
+    var cache = drawState.instancedGeometryCache, bufCache = cache._buffers || (cache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (wgpuInstancedRecordMatches(cached, v, retained, true)) { cached.seenEpoch = epoch; return cached.geom; }
+    var byId = mesh.id ? (cache._byId || (cache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
+    if (wgpuInstancedRecordMatches(prev, v, retained, false)) { prev.seenEpoch = epoch; bufCache.set(v, prev); return prev.geom; }
+    // The geometry changed: retire what it replaces, then build from the current streams.
+    if (cached && cached.retired !== true) wgpuRetireInstancedGeometryRecord(drawState, cached);
+    if (prev && prev !== cached && prev.retired !== true) wgpuRetireInstancedGeometryRecord(drawState, prev);
+    // Mutable streams are built from the private copy: the generated geometry can alias its
+    // input arrays, and GPU buffers are cached by array identity, so aliasing the caller's
+    // array would keep serving the old upload after the next in-place edit.
+    var snap = retained ? null : wgpuInstancedSnapshot(v);
+    var bufGeom = gen("gltf-mesh", { vertices: snap ? Object.assign({}, v, { positions: snap.positions, normals: snap.normals, uvs: snap.uvs, tangents: snap.tangents, indices: snap.indices }) : v });
+    var rec: any = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, revision: retained ? v.revision : null, snap: snap, seenEpoch: epoch, retired: false, geom: bufGeom };
     bufCache.set(v, rec);
     if (byId) byId.set(mesh.id, rec);
     return bufGeom;
+  }
+  // A replaced or unseen custom geometry leaves its GPU buffers behind: they sit in
+  // pointsEntryGPUBuffers until renderer teardown. Retire them one frame later, after the
+  // submits that recorded the old geometry have gone out.
+  function wgpuRetireInstancedGeometryRecord(drawState: any, rec: any) {
+    if (!rec || rec.retired === true) return;
+    rec.retired = true;
+    var list = drawState.instancedGeometryRetired || (drawState.instancedGeometryRetired = []);
+    list.push({ geom: rec.geom, epoch: drawState.meshState.instancedCacheOwnerEpoch });
+  }
+  function wgpuDestroyInstancedGeometryBuffers(drawState: any, geom: any) {
+    if (!geom) return;
+    var owners = [geom, geom._unindexed];
+    for (var o = 0; o < owners.length; o++) {
+      var owner = owners[o];
+      if (!owner || typeof owner !== "object") continue;
+      var keys = Object.keys(owner);
+      for (var i = 0; i < keys.length; i++) {
+        var buffer = owner[keys[i]];
+        if (!buffer || typeof buffer !== "object" || !drawState.meshState.pointsEntryGPUBuffers.has(buffer)) continue;
+        drawState.meshState.pointsEntryGPUBuffers.delete(buffer);
+        destroyRendererGPUResource(buffer);
+        owner[keys[i]] = null;
+      }
+    }
+  }
+  function wgpuSweepInstancedGeometry(drawState: any) {
+    var epoch = drawState.meshState.instancedCacheOwnerEpoch, cache = drawState.instancedGeometryCache;
+    if (cache && cache._byId) cache._byId.forEach(function(rec: any, id: any) {
+      if (rec.retired === true) { cache._byId.delete(id); return; }
+      if (epoch - rec.seenEpoch <= 120) return;
+      wgpuRetireInstancedGeometryRecord(drawState, rec);
+      cache._byId.delete(id);
+    });
+    var list = drawState.instancedGeometryRetired;
+    if (!list || list.length === 0) return;
+    var keep: any[] = [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].epoch >= epoch) { keep.push(list[i]); continue; }
+      wgpuDestroyInstancedGeometryBuffers(drawState, list[i].geom);
+    }
+    drawState.instancedGeometryRetired = keep;
   }
   function unindexInstancedGeometry(geom: any): any {
     if (!geom || !geom.indices || !(geom.indexCount > 0)) return geom;
