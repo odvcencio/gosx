@@ -991,6 +991,8 @@ func EvaluateSample(c *CompiledRecipe, u, v float32) SampleOutput {
 
 // --- Pure deterministic procedural math helpers ---
 
+// Keep this 32-bit hash and float32 gradient noise: rng uses SplitMix64 and
+// value noise. Substitution would change baked assets (see rng_compat_test.go).
 func hash2D(ix, iy int, seed uint32) uint32 {
 	h := uint32(ix)*374761393 + uint32(iy)*668265263 + seed*1442695041
 	h = (h ^ (h >> 13)) * 1274126177

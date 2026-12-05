@@ -40,6 +40,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `oceanspec` | experimental | yes | Computes the swell waves of the Scene3D spectral ocean. |
 | `query` | internal-use | yes | Provides type-safe binding between URL query parameters and Go structs — the "URL as a first-class, typed state container" pattern. |
 | `ratelimit` | internal-use | yes | Provides bounded admission shared by HTTP and realtime handlers. |
+| `rng` | experimental | yes | Provides seeded random streams and coordinate noise. |
 | `signal` | stable | yes | Provides reactive state primitives for GoSX island components. |
 | `textlayout` | stable | yes | Text measurement, line breaking and ellipsis, with browser-measured and approximate measurers. |
 
@@ -173,6 +174,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `game/boot` | experimental | yes | The loading and readiness gate of a game. |
 | `game/boot/bootpage` | experimental | yes | Renders the server-side parts of the boot gate: preload links for the Go WASM module and its wasm_exec script, and a small JavaScript watchdog that runs before the framework scripts. |
 | `game/camera` | experimental | yes | Camera rigs, poses and a director for game cameras. |
+| `game/feel` | experimental | yes | Maps named events to audio, particles, camera trauma and time controls. |
 | `game/flow` | experimental | yes | Runs a game's top-level states (boot, title, lobby, play, pause, results) as a stack, and ties the stack to the simulation pause flag and to the input context stack. |
 | `game/focus` | experimental | yes | Moves the keyboard focus over a page's controls with a gamepad, the way a console menu does: the D-pad walks the buttons and menus on screen, A presses the one with the focus (or steps a menu to its next choice, or a slider one step), Left and Right step a focused menu or slider, a stick scrolls a long dialog (Scope.Scroll), and B goes back. |
 | `game/gamepad` | experimental | yes | Polls the browser Gamepad API and feeds the result into a game.Input's existing bindings. |

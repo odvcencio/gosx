@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"m31labs.dev/gosx/det"
+	"m31labs.dev/gosx/rng"
 )
 
 // Heightmap is a grid of 16-bit height samples. Sample value 0 is the lowest
@@ -319,19 +320,12 @@ func valueNoise2D(seed, salt uint64, x, z float64) float64 {
 }
 
 func latticeValue(seed, salt uint64, x, z int64) float64 {
-	h := mix64(seed ^ mix64(salt+0x9e3779b97f4a7c15) ^ mix64(uint64(x)*0xbf58476d1ce4e5b9) ^ mix64(uint64(z)*0x94d049bb133111eb+0x2545f4914f6cdd1d))
-	return float64(h>>11) / float64(uint64(1)<<53)
+	h := rng.Mix64(seed ^ rng.Mix64(salt+0x9e3779b97f4a7c15) ^ rng.Mix64(uint64(x)*0xbf58476d1ce4e5b9) ^ rng.Mix64(uint64(z)*0x94d049bb133111eb+0x2545f4914f6cdd1d))
+	return rng.Unit(h)
 }
 
-// mix64 is the splitmix64 finalizer.
-func mix64(x uint64) uint64 {
-	x ^= x >> 30
-	x *= 0xbf58476d1ce4e5b9
-	x ^= x >> 27
-	x *= 0x94d049bb133111eb
-	x ^= x >> 31
-	return x
-}
+// mix64 retains the internal name used by scatter's lattice as well.
+func mix64(x uint64) uint64 { return rng.Mix64(x) }
 
 func clampFloat(value, minimum, maximum float64) float64 {
 	if math.IsNaN(value) {
