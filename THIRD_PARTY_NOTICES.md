@@ -40,6 +40,15 @@ Ported into GoSX:
 - Hitstop, timed slow motion and frame-time jitter snapping
   (`assets/engine/core/loop.js`), and the event feedback table that applies
   the largest effect once (`assets/engine/app/feel.js`).
+- 2D tile collision and kinematic movers, in `physics/tile2d`: the tile kinds,
+  ASCII grid parser, 45 degree slopes, one-way tops, ladders and ray walk
+  (`assets/engine/world/grid.js`, `assets/engine/phys/tilemap.js`); integer
+  actors and solids with sub-unit remainders, riding, pushing and squish
+  (`assets/engine/phys/mover.js`); overlap zones
+  (`assets/engine/phys/triggers.js`); a ride along a path
+  (`assets/engine/phys/ride.js`); and the spatial hash for hitbox against
+  hurtbox queries (`assets/engine/world/entity.js`). GoSX makes the tile size a
+  parameter instead of the original's `>> 3`.
 
 The licence below is copied from the reference repository's root `LICENSE`.
 

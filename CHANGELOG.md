@@ -4,6 +4,13 @@
 
 ### Added
 
+- `physics/tile2d`, GoSX's first 2D simulation: a tile grid with a real tile
+  size (solid, one-way, ladder and 45 degree slope tiles, and game-defined
+  kinds), integer actors that move with sub-unit remainders, ride and are
+  pushed by moving solids, overlap zones with enter, stay and exit, a ride
+  along a path, a spatial hash for hitbox against hurtbox queries, and a
+  `SolidAt(x, y float64)` point query that a particle system can use. Steps
+  take the caller's step length.
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.
