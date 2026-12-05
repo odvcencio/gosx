@@ -159,6 +159,51 @@
     delete scene.shaderLib;
   }
 
+  // inflateSceneModelTemplates restores the fields models share with a template.
+  // The server writes customUniforms, shaderLayout and attachments once per
+  // template in scene.modelTemplates and names it on each model as
+  // model.template (scene/model_template.go). Each model gets its own copy of
+  // the template's value for every field it does not carry itself, so no two
+  // models share an object a consumer might edit. Never throws; a name with no
+  // template is dropped and the model is left as it is.
+  function sceneTemplateClone(value) {
+    if (Array.isArray(value)) {
+      var list = new Array(value.length);
+      for (var i = 0; i < value.length; i++) list[i] = sceneTemplateClone(value[i]);
+      return list;
+    }
+    if (value && typeof value === "object") {
+      var copy = {};
+      for (var key in value) {
+        if (Object.prototype.hasOwnProperty.call(value, key)) copy[key] = sceneTemplateClone(value[key]);
+      }
+      return copy;
+    }
+    return value;
+  }
+
+  function inflateSceneModelTemplates(scene) {
+    if (!scene || typeof scene !== "object") return;
+    var lib = scene.modelTemplates;
+    var models = scene.models;
+    if (Array.isArray(models)) {
+      for (var i = 0; i < models.length; i++) {
+        var model = models[i];
+        if (!model || typeof model !== "object") continue;
+        var id = model.template;
+        if (typeof id !== "string") continue;
+        delete model.template;
+        var template = lib && typeof lib === "object" ? lib[id] : null;
+        if (!template || typeof template !== "object") continue;
+        for (var key in template) {
+          if (!Object.prototype.hasOwnProperty.call(template, key)) continue;
+          if (model[key] === undefined) model[key] = sceneTemplateClone(template[key]);
+        }
+      }
+    }
+    delete scene.modelTemplates;
+  }
+
   // inflateManifestShaderLibs walks all island and computeIsland entries in a
   // manifest, inflating shaderLib refs in each entry's props.scene. Called once
   // immediately after loadManifest() returns, before the manifest is stashed as
@@ -180,6 +225,7 @@
       var entry = allEntries[j];
       if (entry && entry.props && typeof entry.props === "object") {
         inflateSceneShaderLib(entry.props.scene);
+        inflateSceneModelTemplates(entry.props.scene);
       }
     }
     if (publish) {
