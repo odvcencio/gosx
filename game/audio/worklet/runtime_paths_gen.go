@@ -2,5 +2,5 @@
 
 package worklet
 
-const processorSHA256 = "b808b16ac1cbd55b06f42f84721d9a91f3bed71102fce0058cf6bdbee8143a3a"
-const processorPath = "worklet/wasm-processor.b808b16ac1cbd55b.js"
+const processorSHA256 = "21d0cf03e98f5ba7d4cb5d2043ece4d7f80da97cca28d24cce08daf5a004f998"
+const processorPath = "worklet/wasm-processor.21d0cf03e98f5ba7.js"
