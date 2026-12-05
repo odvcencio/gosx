@@ -1,0 +1,76 @@
+// Present with scroll classes (lit2d design 4.6, rules 3, 4 and 8; pixelcore
+// passes/present.js). `final` holds the snapped colour with the scroll class in
+// alpha. Each class is sampled at its own camera remainder, and the nearest class
+// whose shifted sample really is of that class wins. A disocclusion shows the
+// farthest class that saw through to something farther, else the play plane. The
+// UI layer is composited last, without shift or shake.
+//
+// Differences from pixelcore: nearest sampling at every scale (no sharp-bilinear
+// blend at a fractional scale), and no punch-in zoom yet.
+// Adapted from https://github.com/xikhar/pixelcore,
+// commit 0f429331b51c02bf42aece0c371ec30704129adc.
+// MIT License, Copyright (c) 2026 Shikhar. See THIRD_PARTY_NOTICES.md.
+fn texel(t: vec2, hi: vec2) -> vec2 {
+    return clamp(floor(t) + vec2f(1.0, 1.0), vec2f(0.0, 0.0), hi)
+}
+
+material LitPresentClasses kind screen {
+    render { blend opaque depth off }
+    param snapped : texture2d format rgba8unorm
+    param ui : texture2d format rgba8unorm
+    // Scale x and y, then the view's top-left in device pixels.
+    param view : vec4
+    param background : vec4
+    param shake : vec2
+    // Per class: the remainder in view pixels, already rounded to whole device pixels at an integer scale.
+    param shifts : array<vec4, 8>
+    param classCount : int
+    param worldClass : int
+    surface(screen) -> color {
+        let p = (screen.uv * screenSize() - view.zw) / view.xy
+        let viewSize = size(ui)
+        if (p.x < 0.0 || p.y < 0.0 || p.x >= viewSize.x || p.y >= viewSize.y) {
+            return background
+        }
+        let edge = vec2f(0.5, 0.5) / view.xy
+        let vw = clamp(p - shake, edge, viewSize - edge)
+        let hi = size(snapped) - vec2f(1.0, 1.0)
+
+        var hit = false
+        var weak = false
+        var hitT = vec2f(0.0, 0.0)
+        var weakT = vec2f(0.0, 0.0)
+        var worldT = vec2f(0.0, 0.0)
+        for (var i = 0i; i < 8i; i = i + 1i) {
+            if (i >= classCount) {
+                break
+            }
+            let ts = vw + vec2f(shifts[i].x, shifts[i].y)
+            let q = texel(ts, hi)
+            let c = int(floor(load(snapped, int(q.x), int(q.y)).a * 255.0 + 0.5))
+            if (i == worldClass) {
+                worldT = ts
+            }
+            if (c == i) {
+                hitT = ts
+                hit = true
+                break
+            }
+            if (c > i) {
+                weakT = ts
+                weak = true
+            }
+        }
+        var t = worldT
+        if (weak) {
+            t = weakT
+        }
+        if (hit) {
+            t = hitT
+        }
+        let at = texel(t, hi)
+        let col = load(snapped, int(at.x), int(at.y))
+        let over = load(ui, int(floor(p.x)), int(floor(p.y)))
+        return rgb(col.r * (1.0 - over.a) + over.r, col.g * (1.0 - over.a) + over.g, col.b * (1.0 - over.a) + over.b, 1.0)
+    }
+}

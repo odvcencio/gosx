@@ -6,14 +6,24 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"m31labs.dev/selena"
 )
 
+// Reserved for future use in GLSL ES 3.00 (section 3.6), beyond the words Selena already avoids.
+var glslReserved = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`active asm cast class common enum extern external filter fixed goto half hvec2 hvec3 hvec4 fvec2 fvec3 fvec4 dvec2 dvec3 dvec4 inline input interface long namespace noinline output packed partition public resource short sizeof static superp template this typedef union unsigned using`) {
+		glslReserved[w] = true
+	}
+}
+
 func TestLit2DReleasedSelenaScreenMaterials(t *testing.T) {
-	for _, name := range []string{"present", "copy", "marker"} {
+	for _, name := range []string{"present", "copy", "marker", "grade", "snap", "present_classes"} {
 		t.Run(name, func(t *testing.T) {
 			source, err := os.ReadFile(filepath.Join("../../client/runtime/lit2d/shaders", name+".sel"))
 			if err != nil {
@@ -29,6 +39,19 @@ func TestLit2DReleasedSelenaScreenMaterials(t *testing.T) {
 			for _, artifact := range result.Artifacts {
 				if artifact.Source == "" && (artifact.Vertex == "" || artifact.Fragment == "") {
 					t.Fatal("missing shader stages")
+				}
+				// Selena copies local names through; a GLSL reserved word fails only in the browser.
+				for _, word := range regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`).FindAllString(artifact.Fragment, -1) {
+					if glslReserved[word] {
+						t.Fatalf("%s: GLSL ES 3.00 reserved word %q in the fragment shader; rename the .sel identifier", name, word)
+					}
+				}
+			}
+			// WGSL packs array<f32> and array<vec2> tighter than the descriptor's
+			// stride of 16 (Selena 0.6.2), so WebGPU reads the wrong elements.
+			for _, field := range result.Layout.UniformBlock.Fields {
+				if field.Count > 1 && field.Type != "vec4" {
+					t.Fatalf("%s: array param %q is %s; use array<vec4, N> and read .x (WGSL stride differs from the descriptor)", name, field.Name, field.Type)
 				}
 			}
 			if name == "present" && !strings.Contains(string(source), "MIT License, Copyright (c) 2026 Shikhar. See THIRD_PARTY_NOTICES.md.") {
