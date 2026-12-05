@@ -1,6 +1,7 @@
 package game
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -117,28 +118,31 @@ func validName(name string) bool {
 
 // read returns the envelope of one copy, or ok=false when it is absent,
 // torn, or fails its checksum. err is set when the store cannot be read.
-func (s *SlotStore) read(name string, copy int) (env slotEnvelope, ok, present bool, err error) {
-	raw, present, err := s.cfg.Store.Read(s.key(name, copy))
+// Reads bypass tab-local caches when the underlying store supports ReadFresh.
+func (s *SlotStore) readCtx(ctx context.Context, name string, copy int) (env slotEnvelope, raw string, ok, present bool, err error) {
+	raw, present, err = s.cfg.Store.ReadFresh(ctx, s.key(name, copy))
 	if err != nil {
-		return slotEnvelope{}, false, false, fmt.Errorf("%w: %w", ErrSaveUnreadable, err)
+		return slotEnvelope{}, "", false, false, fmt.Errorf("%w: %w", ErrSaveUnreadable, err)
 	}
 	if !present {
-		return slotEnvelope{}, false, false, nil
+		return slotEnvelope{}, "", false, false, nil
 	}
 	if json.Unmarshal([]byte(raw), &env) != nil || env.Format != SlotFormat || env.Sum != sumOf(env.Payload) {
-		return slotEnvelope{}, false, true, nil
+		return slotEnvelope{}, raw, false, true, nil
 	}
-	return env, true, true, nil
+	return env, raw, true, true, nil
 }
 
-// newest returns the valid envelope with the highest sequence, which copy
-// holds it, and whether any copy was present at all.
-func (s *SlotStore) newest(name string) (env slotEnvelope, copy int, found, present bool, err error) {
+// newestCtx returns the valid envelope with the highest sequence from durable
+// storage, which copy holds it, both raw copy values, and whether any copy existed.
+func (s *SlotStore) newestCtx(ctx context.Context, name string) (env slotEnvelope, copy int, found, present bool, rawCopies [2]string, hasCopies [2]bool, err error) {
 	for c := 0; c < 2; c++ {
-		e, ok, pres, readErr := s.read(name, c)
+		e, raw, ok, pres, readErr := s.readCtx(ctx, name, c)
 		if readErr != nil {
-			return slotEnvelope{}, 0, false, false, readErr
+			return slotEnvelope{}, 0, false, false, rawCopies, hasCopies, readErr
 		}
+		rawCopies[c] = raw
+		hasCopies[c] = pres
 		present = present || pres
 		if ok && (!found || e.Seq > env.Seq) {
 			env, copy, found = e, c, true
@@ -150,7 +154,13 @@ func (s *SlotStore) newest(name string) (env slotEnvelope, copy int, found, pres
 // SaveBytes writes payload (which must be valid JSON) to the slot. label is
 // free text for a load screen, such as a level name.
 func (s *SlotStore) SaveBytes(name string, kind SaveKind, label string, payload []byte) error {
-	_, err := s.save(name, kind, label, payload, nil)
+	_, err := s.saveCtx(context.Background(), name, kind, label, payload, nil)
+	return err
+}
+
+// SaveBytesContext is SaveBytes with an explicit context for durable commit/flush.
+func (s *SlotStore) SaveBytesContext(ctx context.Context, name string, kind SaveKind, label string, payload []byte) error {
+	_, err := s.saveCtx(ctx, name, kind, label, payload, nil)
 	return err
 }
 
@@ -158,12 +168,21 @@ func (s *SlotStore) SaveBytes(name string, kind SaveKind, label string, payload 
 // still has sequence number seq (the SlotInfo.Seq the caller loaded, or 0
 // for a slot that had no save). Otherwise it writes nothing and returns
 // ErrSaveConflict: another tab, say, has saved since. It returns the new
-// save's sequence number.
+// save's sequence number after durable commit and verification.
 func (s *SlotStore) SaveBytesIfSeq(name string, seq uint64, kind SaveKind, label string, payload []byte) (uint64, error) {
-	return s.save(name, kind, label, payload, &seq)
+	return s.saveCtx(context.Background(), name, kind, label, payload, &seq)
 }
 
-func (s *SlotStore) save(name string, kind SaveKind, label string, payload []byte, expect *uint64) (uint64, error) {
+// SaveBytesIfSeqContext is SaveBytesIfSeq with an explicit context for durable
+// conflict-checked commit and verification.
+func (s *SlotStore) SaveBytesIfSeqContext(ctx context.Context, name string, seq uint64, kind SaveKind, label string, payload []byte) (uint64, error) {
+	return s.saveCtx(ctx, name, kind, label, payload, &seq)
+}
+
+func (s *SlotStore) saveCtx(ctx context.Context, name string, kind SaveKind, label string, payload []byte, expect *uint64) (uint64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if s == nil || s.cfg.Store == nil {
 		return 0, storage.ErrNoBackend
 	}
@@ -173,7 +192,7 @@ func (s *SlotStore) save(name string, kind SaveKind, label string, payload []byt
 	if !json.Valid(payload) {
 		return 0, errors.New("game: save payload is not valid JSON")
 	}
-	cur, curCopy, found, _, err := s.newest(name)
+	cur, curCopy, found, _, rawCopies, hasCopies, err := s.newestCtx(ctx, name)
 	if err != nil {
 		// Never write over saves that cannot be read.
 		return 0, err
@@ -193,8 +212,26 @@ func (s *SlotStore) save(name string, kind SaveKind, label string, payload []byt
 	if err != nil {
 		return 0, err
 	}
-	if err := s.cfg.Store.Set(s.key(name, target), string(data)); err != nil {
-		return 0, err
+	encoded := string(data)
+	targetKey := s.key(name, target)
+	if expect != nil {
+		if _, _, err := s.cfg.Store.SwapIfMatch(ctx, targetKey, rawCopies[target], hasCopies[target], encoded); err != nil {
+			if errors.Is(err, storage.ErrConflict) {
+				return 0, fmt.Errorf("%w: %w", ErrSaveConflict, err)
+			}
+			return 0, err
+		}
+	} else {
+		if err := s.cfg.Store.SetDurable(ctx, targetKey, encoded); err != nil {
+			return 0, err
+		}
+	}
+	verified, _, ok, _, verr := s.readCtx(ctx, name, target)
+	if verr != nil {
+		return 0, verr
+	}
+	if !ok || verified.Seq != seq || verified.Sum != env.Sum {
+		return 0, ErrSaveCorrupt
 	}
 	return seq, nil
 }
@@ -211,10 +248,18 @@ func (s *SlotStore) Save(name string, kind SaveKind, label string, v any) error 
 // LoadBytes returns the newest valid payload of the slot, migrated to the
 // current version.
 func (s *SlotStore) LoadBytes(name string) ([]byte, SlotInfo, error) {
+	return s.LoadBytesContext(context.Background(), name)
+}
+
+// LoadBytesContext is LoadBytes with an explicit context for durable read.
+func (s *SlotStore) LoadBytesContext(ctx context.Context, name string) ([]byte, SlotInfo, error) {
 	if s == nil || s.cfg.Store == nil {
 		return nil, SlotInfo{}, ErrNoSave
 	}
-	env, _, found, present, err := s.newest(name)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	env, _, found, present, _, _, err := s.newestCtx(ctx, name)
 	if err != nil {
 		return nil, SlotInfo{}, err
 	}
@@ -271,7 +316,7 @@ func (s *SlotStore) Info(name string) (SlotInfo, bool) {
 	if s == nil || s.cfg.Store == nil {
 		return SlotInfo{}, false
 	}
-	env, _, found, _, err := s.newest(name)
+	env, _, found, _, _, _, err := s.newestCtx(context.Background(), name)
 	if err != nil || !found {
 		return SlotInfo{}, false
 	}

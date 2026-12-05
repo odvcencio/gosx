@@ -9,6 +9,9 @@ var (
 	// No keys are returned; destructive callers cannot mistake a partial list
 	// for a complete enumeration.
 	ErrKeyLimit = errors.New("storage: key enumeration limit exceeded")
+	// ErrQuotaExceeded wraps a browser write failure whose DOMException name is
+	// QuotaExceededError, so a game can tell a full store from other failures.
+	ErrQuotaExceeded = errors.New("storage: quota exceeded")
 )
 
 // BrowserStore is a typed handle to local or session storage. It resolves the
