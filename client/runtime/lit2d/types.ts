@@ -72,7 +72,7 @@ interface LitScreenLayout {
   requires?: { glTexSizeUniforms?: readonly string[] };
   kind: string;
   entryPoints: { vertex: string; fragment: string };
-  uniformBlock: { size: number; fields: readonly LitUniformField[]; defaults?: readonly { name: string; values: readonly number[] }[] };
+  uniformBlock: { size: number; fields: readonly LitUniformField[]; defaults?: readonly { name: string; type?: string; values: readonly number[] }[] };
   wgsl: { group: number; binding: number };
   textures: readonly {
     name: string; dimension: string; format?: string; sampleMode?: string;
@@ -90,6 +90,8 @@ interface LitDriver {
   facts: LitFacts;
   createTarget(name: string, spec: LitTargetSpec): LitTarget;
   upload(target: LitTarget, bytes: Uint8Array): void;
+  /** Write a tightly packed rectangle; row 0 of the target is the top row. */
+  uploadRect(target: LitTarget, bytes: Uint8Array, x: number, y: number, width: number, height: number): void;
   run(material: LitScreenMaterial, target: LitTarget | null, inputs: Readonly<Record<string, LitTarget>>, uniforms?: LitUniforms, depth?: LitTarget): Promise<void>;
   capture(target: LitTarget | null): Promise<Uint8Array>;
   dispose(): void;
@@ -100,6 +102,11 @@ interface LitSurfaceHandle {
   upload(bytes: Uint8Array, name?: string): Promise<void>;
   pass(material: LitScreenMaterial, output: string, inputs?: Readonly<Record<string, string>>, uniforms?: LitUniforms, depth?: string): Promise<void>;
   present(name?: string): Promise<void>;
+  /** Palette data in render/palette GPUSnap form; required before submit. */
+  setPalette(input: LitPaletteInput): Promise<void>;
+  setGrade(options: LitGradeOptions): Promise<void>;
+  /** Draw one wire v1 frame through the unlit path (grade, snap, UI, present with classes). */
+  submit(frame: Uint8Array): Promise<void>;
   capture(name?: string): Promise<Uint8Array>;
   dispose(): void;
 }

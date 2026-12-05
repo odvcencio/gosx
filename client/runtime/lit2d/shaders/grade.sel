@@ -1,0 +1,57 @@
+// Grade pass of the unlit path (lit2d design 4.3.2, P9, the part that applies
+// to colours that are already sRGB). Reads the albedo and depth bytes of the
+// G-buffer, finds each pixel's scroll class, applies contrast and saturation,
+// rounds to 8 bits per channel and writes `preSnap`: rgb = the rounded colour,
+// a = scroll class / 255. Exposure, tint and shoulder act on linear HDR input and
+// arrive with the lit path.
+//
+// Adapted from pixelcore passes/grade.js and shaders/common.glsl.js (scrollClass,
+// luma); the 8-bit rounding is new (design Appendix A, owner decision Q8).
+// https://github.com/xikhar/pixelcore, commit 0f429331b51c02bf42aece0c371ec30704129adc.
+// MIT License, Copyright (c) 2026 Shikhar. See THIRD_PARTY_NOTICES.md.
+material LitGrade kind screen {
+    render { blend opaque depth off }
+    param albedo : texture2d format rgba8unorm
+    param aux : texture2d format rgba8unorm
+    param contrast : float = 1.0
+    param saturation : float = 1.0
+    // Nominal depth of each parallax class in x; every other slot holds -10.
+    // Array params are vec4 only: WGSL packs array<f32> and array<vec2> at stride 4 and 8,
+    // while the descriptor says 16 (Selena 0.6.2), so WebGPU would read the wrong elements.
+    param classZ : array<vec4, 8>
+    param classCount : int
+    param worldClass : int
+    param skyClass : int
+    param tolerance : float = 0.045
+    surface(screen) -> color {
+        let x = int(floor(screen.uv.x * screenSize().x))
+        let y = int(floor(screen.uv.y * screenSize().y))
+        let c = load(albedo, x, y)
+        let zb = floor(load(aux, x, y).r * 255.0 + 0.5)
+
+        var cls = worldClass
+        if (zb >= 254.5) {
+            cls = skyClass
+        } else {
+            var best = tolerance
+            for (var i = 0i; i < 8i; i = i + 1i) {
+                if (i >= classCount) {
+                    break
+                }
+                let d = abs(zb / 255.0 - classZ[i].x)
+                if (d < best) {
+                    best = d
+                    cls = i
+                }
+            }
+        }
+
+        let gray = vec3f(0.5, 0.5, 0.5)
+        var s = (vec3f(c.r, c.g, c.b) - gray) * contrast + gray
+        let l = dot(s, vec3f(0.2126, 0.7152, 0.0722))
+        s = vec3f(l, l, l) + (s - vec3f(l, l, l)) * saturation
+        s = clamp(s, 0.0, 1.0)
+        let q = floor(s * 255.0 + gray) / 255.0
+        return rgb(q.x, q.y, q.z, float(cls) / 255.0)
+    }
+}

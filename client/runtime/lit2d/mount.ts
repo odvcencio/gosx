@@ -11,6 +11,7 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
   if (entry.thread === "worker") throw new Error("lit2d: main-thread engines only");
   const config = litParseConfig(entry.litSurface), fallback = Array.from(mount.childNodes);
   let canvas: HTMLCanvasElement, driver: LitDriver, targets: LitTargets;
+  let unlit = litNewUnlit(), presented: "image" | "frame" = "image";
   let disposed = false, lastImage = "image", observer: ResizeObserver | undefined;
   let tail: Promise<unknown> = Promise.resolve();
   const live = { status: "preparing" } as LitLiveSurface;
@@ -27,7 +28,7 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
     };
     const next = await litChooseBackend(config.backend, () => create("webgpu"), () => create("webgl2"));
     if (disposed) { next.driver.dispose(); throw new Error("lit2d: mount disposed"); }
-    canvas = next.canvas; driver = next.driver; targets = new LitTargets(driver);
+    canvas = next.canvas; driver = next.driver; targets = new LitTargets(driver); unlit = litNewUnlit(); presented = "image";
     try { targets.allocate("image", { width: config.width, height: config.height, format: "rgba8unorm" }); }
     catch (error) { targets.dispose(); driver.dispose(); throw error; }
     canvas.style.cssText = "display:block;width:100%;height:100%;image-rendering:pixelated";
@@ -55,8 +56,18 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
       view: litScalingTransform(image.width, image.height, canvas.width, canvas.height, config.scaling),
       background: config.clearColor.map(value => value / 255),
     });
-    lastImage = name;
+    lastImage = name; presented = "image";
   }
+  function unlitContext(): LitUnlitContext { return { driver, targets, config, material: litMaterial }; }
+  async function drawFrame(): Promise<void> {
+    resize();
+    const frame = unlit.frame; if (!frame) throw new Error("lit2d: no frame submitted");
+    const view = litScalingTransform(config.width, config.height, canvas.width, canvas.height, config.scaling);
+    await driver.run(litMaterial("present_classes"), null, { snapped: targets.get("final"), ui: targets.get("ui") },
+      litPresentUniforms(frame, view, config.clearColor.map(value => value / 255)));
+    presented = "frame";
+  }
+  function redraw(): Promise<void> { return presented === "frame" ? drawFrame() : draw(lastImage); }
   function publish(): void {
     mount.replaceChildren(canvas);
     mount.setAttribute("data-gosx-lit2d-mounted", "true");
@@ -103,11 +114,17 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
       });
     },
     present(name = "image") { return queue(() => draw(name)); },
+    setPalette(input) { return queue(async () => { litUnlitSetPalette(unlitContext(), unlit, input); }); },
+    setGrade(options) { return queue(async () => { litUnlitSetGrade(unlit, options); }); },
+    submit(bytes) {
+      const frame = litReadFrame(bytes.slice());
+      return queue(async () => { await litUnlitSubmit(unlitContext(), unlit, frame); await drawFrame(); });
+    },
     capture(name) {
       return queue(async () => {
         // WebGPU expires swapchain textures at the next rendering opportunity.
         // Redraw before queuing a canvas readback, in the same task.
-        if (name === undefined) { await draw(lastImage); return driver.capture(null); }
+        if (name === undefined) { await redraw(); return driver.capture(null); }
         return driver.capture(targets.get(name));
       });
     },
@@ -123,7 +140,7 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
   };
   live.handle = handle; litSurfaces.set(entry.id, live); publish();
   if (typeof ResizeObserver === "function") {
-    observer = new ResizeObserver(() => { if (!disposed && live.status === "ready") void queue(() => draw(lastImage)).catch(error => mount.dispatchEvent(new CustomEvent("gosx:lit2d:error", { detail: String(error) }))); });
+    observer = new ResizeObserver(() => { if (!disposed && live.status === "ready") void queue(() => redraw()).catch(error => mount.dispatchEvent(new CustomEvent("gosx:lit2d:error", { detail: String(error) }))); });
     observer.observe(mount);
   }
   return handle;

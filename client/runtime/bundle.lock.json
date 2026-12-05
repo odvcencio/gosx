@@ -157,16 +157,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-lit2d.js",
-      "sha256": "20234261b0cf950026b5c9a91b4c9627293887d746e23f3c0b2c3276f6abd649",
-      "size": 29766,
+      "sha256": "7badb16ab91d6c43b8879c52b25275c75da4d6ff83f11821b84104c9c35646bb",
+      "size": 54723,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-lit2d.js.map",
-      "sha256": "fed73ee60e6d01d276b96bf497674b4b76a59ef5727664d5ea5d06cb5cdff695",
-      "size": 85897,
+      "sha256": "99d077315a71ccda0312a3777c0b50a8d2f2ede462e14a741a838bbfaa5c44a7",
+      "size": 135704,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -999,8 +999,8 @@
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "bd9aa9b8de2198887a923b26168550bde181f4e20fb4b8b89015ad7d24c96dba",
-      "size": 33294,
+      "sha256": "9343bc8d283f0390259a77d7aa287520e497529212a8eb96256bfd5100fa7403",
+      "size": 33368,
       "gzipSize": 0,
       "brotliSize": 0
     },
