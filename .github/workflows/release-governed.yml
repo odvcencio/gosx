@@ -7,6 +7,10 @@ on:
         description: "Stable vMAJOR.MINOR.PATCH tag to create or rerun"
         required: true
         type: string
+      corpus_receipt:
+        description: "Consumer corpus receipt (receipt.json from scripts/corpus/run.sh -T, as one JSON line) for the release commit"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -448,8 +452,45 @@ jobs:
           retention-days: 7
           path: runtime-release-artifacts/
 
+  corpus-evidence:
+    needs: [prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The release host runs scripts/corpus/run.sh -T against the release
+      # commit and posts a ci/corpus-release commit status whose description
+      # carries the receipt digest. The dispatcher passes the receipt itself.
+      # The policy and validator come from the default branch.
+      - name: Require complete consumer corpus evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT_JSON: ${{ inputs.corpus_receipt }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${RECEIPT_JSON}" >"${RUNNER_TEMP}/receipt.json"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_COMMIT}/statuses" >"${RUNNER_TEMP}/statuses.json"
+          jq -s 'add // []' "${RUNNER_TEMP}/statuses.json" >"${RUNNER_TEMP}/statuses-merged.json"
+          scripts/corpus/evidence.sh verify \
+            "${RUNNER_TEMP}/receipt.json" "${RUNNER_TEMP}/statuses-merged.json" \
+            "${RELEASE_COMMIT}" "${RELEASE_TAG}" "${GITHUB_WORKSPACE}/scripts/corpus/manifest.tsv"
+
   publish:
-    needs: [prepare, validate, test-unit, test-cli, vet, build, browser-runtime, build-runtime-release]
+    needs: [prepare, validate, test-unit, test-cli, vet, build, browser-runtime, build-runtime-release, corpus-evidence]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: governed-release
