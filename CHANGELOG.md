@@ -4,6 +4,15 @@
 
 ### Added
 
+- `physics.RagdollDirector`: a generic ragdoll director on top of
+  `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
+  An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
+  on `BeginRecovery`, following a motor-strength schedule (`RagdollTone`) and a
+  blend-weight schedule (`RagdollBlend`). It tethers each root to an anchor,
+  blends clip and physical rotations (`BlendedRotations`), measures pose error
+  and ground contact error (`PoseError`, `MeasureContact`), and saves and
+  restores its whole state bit-exactly (`Capture`, `Restore`, `Record`,
+  `RestoreKey`). Guide: `docs/physics-ragdoll.md`.
 - Consumer corpus release evidence. `scripts/corpus/run.sh -T vX.Y.Z` is a
   release mode in which every consumer needs a result for every check: a failed
   fetch or an exhausted time budget (SKIP) fails, a failure whose baseline also

@@ -344,6 +344,14 @@ var docsCatalog = []DocSection{
 				Keywords:    []string{"physics", "character", "controller", "shape cast", "trigger", "collision"},
 			},
 			{
+				Title:       "Ragdoll director",
+				Href:        "/docs/guides/physics-ragdoll",
+				Description: "Send a character physical on a hit, blend the body over a clip pose, recover, and save or restore it exactly.",
+				Section:     "games",
+				Source:      "docs/physics-ragdoll.md",
+				Keywords:    []string{"ragdoll", "physics", "blend", "recovery", "snapshot", "rollback"},
+			},
+			{
 				Title:       "Team AI",
 				Href:        "/docs/guides/team-ai",
 				Description: "Formations, timed paths, steering, interception and assignments for squad and sports AI.",
