@@ -80,6 +80,16 @@ type ImageInfo struct {
 	Needs []SampleNeed `json:"needs,omitempty"`
 }
 
+// Options converts the metadata to the structured-cloneable object the
+// processor reads: the same fields for a new node and for a replacement image.
+func (i ImageInfo) Options() map[string]any {
+	needs := make([]any, len(i.Needs))
+	for k, n := range i.Needs {
+		needs[k] = map[string]any{"id": SampleKey(n.ID), "rate": n.Rate, "frames": n.Frames, "stereo": n.Stereo}
+	}
+	return map[string]any{"tempoMilli": i.TempoMilli, "requiredCapabilities": float64(i.RequiredCapabilities), "needs": needs}
+}
+
 // SampleNeed is one recording an image reads, named by the 64-bit ID the
 // backend gave it. Frames is per channel; a stereo recording is planar.
 type SampleNeed struct {
