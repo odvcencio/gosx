@@ -85,6 +85,9 @@
 
 ### Changed
 
+- GoSX builds against Selena v0.7.0, which adds named fragment outputs and
+  fragment depth to mesh and screen materials. Existing materials compile
+  unchanged.
 - The server reads navigation, host scripts, inspectors, YouTube audio and the
   audio worklet from the CLI runtime build manifest. Cached old script URLs
   receive current bytes with revalidation when their original file is gone.
