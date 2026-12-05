@@ -374,8 +374,9 @@ func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byt
 			}
 			var err error
 			if name == "hls.min.js" {
-				// hls.js is fetched from vendor.lock.json, not read from the module.
-				body = []byte("window.Hls=function(){};\n")
+				// hls.js is fetched from vendor.lock.json, not read from the
+				// module, so the fixture carries a small stand-in body inline.
+				body, source = []byte("window.Hls=function(){};\n"), ""
 			} else {
 				body, err = os.ReadFile(runtimetest.File(t, filepath.Base(source)))
 			}
@@ -385,7 +386,7 @@ func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byt
 		} else if a.Kind == "program" {
 			body = []byte(`{"name":"Counter"}`)
 		}
-		if a.Kind == "js" && source == "" {
+		if a.Kind == "js" && source == "" && name != "hls.min.js" {
 			body = []byte("// Native VM shim boundary.\n")
 		}
 		bodies[a.ID], sources[a.ID] = body, source
