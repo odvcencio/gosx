@@ -53,6 +53,9 @@ Ported into GoSX:
   (`assets/engine/phys/ride.js`); and the spatial hash for hitbox against
   hurtbox queries (`assets/engine/world/entity.js`). GoSX makes the tile size a
   parameter instead of the original's `>> 3`.
+- The 2D camera's dead zone, look-ahead flip rule, camera zones, arena lock,
+  bounds clamp and pixel-space shake (`assets/engine/world/camera.js`), as
+  `camera.Rig2D`.
 
 The licence below is copied from the reference repository's root `LICENSE`.
 
