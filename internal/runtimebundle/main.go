@@ -500,6 +500,28 @@ var outputs = append([]output{
 		sources: []source{sourceFile("../runtime/host/netplay.ts")},
 	},
 	{
+		// Browser half of the OpenGame platform adapter: carries the Go game's
+		// ready, pause, mute, player, fullscreen and event calls to the SDK
+		// bridge. It does nothing outside an OpenGame frame, and loads only for
+		// a page that calls RequireFeature("opengame"). Build-only: no
+		// JavaScript is committed for it.
+		name:      "bootstrap-feature-opengame.js",
+		buildOnly: true,
+		sources:   []source{sourceFile("../runtime/host/opengame.ts")},
+	},
+	{
+		// The vendored OpenGame SDK (client/js/vendor/opengame-sdk.js,
+		// @opengamehq/sdk dist/opengame-global.js, Apache-2.0). The adapter
+		// fetches it only inside an OpenGame frame, so a page that opts in but
+		// runs elsewhere never downloads it. Build-only.
+		name:      "bootstrap-feature-opengame-sdk.js",
+		buildOnly: true,
+		sources: []source{
+			sourceFile("vendor/opengame-sdk.js"),
+			sourceFile("../runtime/host/opengame-sdk-register.ts"),
+		},
+	},
+	{
 		name: "bootstrap-feature-deferred-engines.js",
 		sources: []source{
 			sourceFile("bootstrap-src/feature-registration-prefix.ts"),

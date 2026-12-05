@@ -242,6 +242,38 @@
       "brotliSize": 0
     },
     {
+      "path": "client/js/bootstrap-feature-opengame-sdk.js",
+      "sha256": "2105d6eb9b99d1f37cf6005ab0b7159b94d7cd5da12f97e8f124c9e541dc1ad4",
+      "size": 81756,
+      "gzipSize": 0,
+      "brotliSize": 0,
+      "buildOnly": true
+    },
+    {
+      "path": "client/js/bootstrap-feature-opengame-sdk.js.map",
+      "sha256": "7f3c647e2707a9fd9f5fdc1060cbe895baac764793e1a73f6dee0ac0d6714c7b",
+      "size": 167991,
+      "gzipSize": 0,
+      "brotliSize": 0,
+      "buildOnly": true
+    },
+    {
+      "path": "client/js/bootstrap-feature-opengame.js",
+      "sha256": "d8606ca4d4cf42f95f72fb27f8fb7afc3036378397c7d5e228d519b65c00d525",
+      "size": 2359,
+      "gzipSize": 0,
+      "brotliSize": 0,
+      "buildOnly": true
+    },
+    {
+      "path": "client/js/bootstrap-feature-opengame.js.map",
+      "sha256": "386a5ae0f7b426a6c9657da09bb2bb95f97d55622ff5ede2f9e1d7602d5c766f",
+      "size": 11930,
+      "gzipSize": 0,
+      "brotliSize": 0,
+      "buildOnly": true
+    },
+    {
       "path": "client/js/bootstrap-feature-scene3d-animation-graph.js",
       "sha256": "c71953802ca526ca8c1eb702fcbfa40746f73c834f494c7ad33c25ef414e2172",
       "size": 62414,
@@ -999,8 +1031,8 @@
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "bd9aa9b8de2198887a923b26168550bde181f4e20fb4b8b89015ad7d24c96dba",
-      "size": 33294,
+      "sha256": "0a005940dfb58353a4046fc8540431d9f2468000aa0e768cbda58e121a890cfc",
+      "size": 33645,
       "gzipSize": 0,
       "brotliSize": 0
     },
