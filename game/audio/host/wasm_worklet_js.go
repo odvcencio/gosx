@@ -134,3 +134,28 @@ func (n *WorkletNodeJS) DropSamples(keys ...string) error {
 	}
 	return n.PostMessage(map[string]any{"t": "d", "ids": ids})
 }
+
+// NewSamplePool creates a node that holds no reactor. Its port reaches the
+// sample pool of the audio context (PutSample, QuerySamples, DropSamples), so a
+// page can fill the pool before the first score starts. Load worklet.Path()
+// through AddWorkletModule first. The node is never connected to an output.
+func (h *HostJS) NewSamplePool(backend worklet.Backend) (node *WorkletNodeJS, err error) {
+	defer recoverAudio("create sample pool", &err)
+	if h.closed {
+		return nil, ErrClosed
+	}
+	options, err := backend.Options()
+	if err != nil {
+		return nil, err
+	}
+	node, err = h.NewWorklet(worklet.ProcessorName, WorkletOptions{
+		NumberOfInputs: 0, NumberOfOutputs: 1, ChannelCount: backend.Channels,
+		ChannelCountMode: "explicit", ChannelInterpretation: "discrete",
+		OutputChannelCount: []int{backend.Channels},
+		ProcessorOptions:   map[string]any{"pool": true, "backend": options, "r": "pool", "info": map[string]any{"requiredCapabilities": 0}},
+	})
+	if err == nil {
+		node.wasmProcessor = true
+	}
+	return node, err
+}
