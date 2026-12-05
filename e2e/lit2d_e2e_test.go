@@ -22,7 +22,8 @@ import (
 	"m31labs.dev/gosx/runtimetest"
 )
 
-// Run both required backends on Mac Chrome. Select just one with
+// Run both backends on a GPU runner (mac-gpu-run or gpu-chrome.sh). Without
+// one, WebGL2 runs on SwiftShader and WebGPU is skipped. Select just one with
 // GOSX_LIT2D_BACKEND=webgpu or webgl2; an unavailable requested backend fails.
 //
 // GOWORK=off go test -tags e2e -run '^TestLit2D(PresentRoundTrip|PassRowOrder)$' -count=1 -timeout=10m ./e2e/
@@ -33,6 +34,10 @@ func lit2DBackends(t *testing.T) []string {
 			t.Fatalf("invalid GOSX_LIT2D_BACKEND %q", backend)
 		}
 		return []string{backend}
+	}
+	if !gpuRunnerAvailable() {
+		t.Log("lit2d: no GPU runner, so WebGPU is skipped and WebGL2 runs on SwiftShader; use mac-gpu-run for both")
+		return []string{"webgl2"}
 	}
 	return []string{"webgpu", "webgl2"}
 }
@@ -68,6 +73,13 @@ func lit2DPage(t *testing.T, backend string) *browserPage {
 	flags := map[string]any{"force-device-scale-factor": "1"}
 	if backend == "webgl2" {
 		flags["disable-features"] = "WebGPU"
+		if !gpuRunnerAvailable() {
+			// Headless Chrome on a GPU-less runner offers WebGL only through
+			// SwiftShader. GPU runners' Chrome ignores launch flags.
+			for k, v := range map[string]any{"use-gl": "angle", "use-angle": "swiftshader", "enable-unsafe-swiftshader": true, "enable-webgl": true} {
+				flags[k] = v
+			}
+		}
 	} else {
 		flags["enable-unsafe-webgpu"] = true
 	}
