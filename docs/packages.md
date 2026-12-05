@@ -80,6 +80,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `motion/animgraph/gltfclip` | experimental | yes | Reads animation clip names and durations from a glTF 2.0 asset (.glb or .gltf) so an animgraph.Graph can declare its clips without hand-typed durations. |
 | `physics` | experimental | yes | A deterministic rigid-body simulation. |
 | `physics/hubrunner` | experimental | no | Drives a physics world from a gosx hub through the server-authoritative sim runner. |
+| `physics/particles2d` | experimental | yes | A pooled, seeded CPU particle simulation in 2D. |
 | `physics/verlet` | experimental | yes | A 2D position-based dynamics toolkit: points joined by distance constraints (sticks), with ropes, cloth grids, a polar pendulum, a seeded wind field, and one-way chains for capes and tails. |
 | `vessel` | experimental | yes | A deterministic model of a large powered displacement ship: a cruise liner, an expedition ship, a megaship. |
 

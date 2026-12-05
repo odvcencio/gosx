@@ -35,6 +35,10 @@ Ported into GoSX:
 - A seeded random generator, integer hashing, value, fbm and Worley noise,
   and seamless-loop helpers (`assets/engine/core/rng.js`,
   `assets/engine/core/period.js`); GoSX mixes hashes with SplitMix64.
+- The pooled, seeded CPU particle pool: emit cone, gravity, drag, wander,
+  die, bounce and stick collisions, contact reports and the closed-form loop
+  particles (`assets/engine/phys/particles.js`, `assets/engine/core/period.js`),
+  in `physics/particles2d`.
 - The closed-form damped spring (`assets/engine/anim/spring.js`).
 - Verlet points and sticks, ropes, cloth grids, the polar pendulum, the pull
   bond and the seeded wind field (`assets/engine/phys/verlet.js`), and
