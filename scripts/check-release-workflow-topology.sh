@@ -65,4 +65,23 @@ if [ "$trap_line" -ge "$download_line" ] || [ "$remote_remove_line" -ge "$downlo
 	exit 1
 fi
 
+publish_needs="$(awk '/^  publish:/ { in_publish = 1 } in_publish && /^    needs:/ { print; exit }' "$workflow")"
+case "$publish_needs" in
+	*corpus-evidence*) ;;
+	*)
+		echo "check-release-workflow-topology: publish job must need corpus-evidence" >&2
+		exit 1
+		;;
+esac
+for pattern in \
+	'corpus_receipt:' \
+	'scripts/corpus/evidence.sh verify' \
+	'statuses: read'
+do
+	if ! grep -F -- "$pattern" "$workflow" >/dev/null; then
+		echo "check-release-workflow-topology: missing corpus evidence pattern: $pattern" >&2
+		exit 1
+	fi
+done
+
 echo "check-release-workflow-topology: governed workflow topology passed"

@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Decide whether a failing corpus check is covered by known.tsv.
 # usage: waived.sh KNOWN_TSV CONSUMER CHECK [LOGFILE]
-# Exit 0 when the failure is waived, 1 when it is not.
+# Exit 0 when the failure is waived, 1 when it is not, 3 when a row matches but
+# its waiver has expired. Expiry is only judged when CORPUS_RELEASE_TAG is set
+# (release mode); everyday runs ignore the expires column.
 #
-# known.tsv columns: consumer, check, reason, tests (optional).
-#   - tests empty: the whole check is waived (any failure of that check).
+# known.tsv columns: consumer, check, reason, tests, expires.
+#   - expires: the first release (vMAJOR.MINOR.PATCH) the waiver no longer
+#     covers. A release at or after it fails. Release mode also treats a
+#     missing or malformed value as expired.
+#   - tests empty or "-": the whole check is waived (any failure of that check).
 #   - tests set: comma-separated "package:TestName" entries, the package as
 #     `go test` prints it (for example gridiron-2000/app/admin:TestFoo). The
 #     check is waived only if the log shows at least one failing test, every
@@ -16,6 +21,15 @@ known="${1:?known.tsv}"; consumer="${2:?consumer}"; check="${3:?check}"; log="${
 row="$(awk -F'\t' -v c="$consumer" -v k="$check" '$0 !~ /^#/ && $1==c && $2==k { print; exit }' "$known")"
 [ -n "$row" ] || exit 1
 tests="$(printf '%s' "$row" | awk -F'\t' '{ print $4 }')"
+expires="$(printf '%s' "$row" | awk -F'\t' '{ print $5 }')"
+if [ -n "${CORPUS_RELEASE_TAG:-}" ]; then
+  case "$expires" in
+    v[0-9]*.[0-9]*.[0-9]*) ;;
+    *) exit 3;;
+  esac
+  [ "$(printf '%s\n%s\n' "$CORPUS_RELEASE_TAG" "$expires" | sort -V | head -n1)" != "$expires" ] || exit 3
+fi
+[ "$tests" != - ] || tests=""
 [ -n "$tests" ] || exit 0
 [ -n "$log" ] && [ -f "$log" ] || exit 1
 

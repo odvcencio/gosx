@@ -91,4 +91,22 @@ done
 if bash "$HERE/run.sh" -s unknown >"$D/invalid.log" 2>&1; then
   echo 'FAIL: invalid selection accepted' >&2; exit 1
 fi
+# Release mode (-T): complete evidence passes, an exhausted budget and partial runs do not.
+bash "$HERE/run.sh" -g "$D/gosx" -m "$D/manifest.tsv" -o "$D/rel" -T v0.63.0 >"$D/rel.log" 2>&1 ||
+  { echo 'FAIL: complete release run rejected' >&2; cat "$D/rel.log" >&2; exit 1; }
+jq -e '.mode == "release" and .release_tag == "v0.63.0" and .complete == true and .gosx.commit == "abc123" and .runner_version == "2"' "$D/rel/abc123/receipt.json" >/dev/null
+if bash "$HERE/run.sh" -g "$D/gosx" -m "$D/manifest.tsv" -o "$D/relbudget" -T v0.63.0 -B 0 >"$D/relbudget.log" 2>&1; then
+  echo 'FAIL: release run with an exhausted budget accepted' >&2; exit 1
+fi
+grep -q 'fixture resolve (missing): SKIP: time budget 0s spent' "$D/relbudget.log"
+if bash "$HERE/run.sh" -g "$D/gosx" -m "$D/manifest.tsv" -o "$D/relbudget" -B 0 >"$D/everyday-budget.log" 2>&1; then :; else
+  echo 'FAIL: everyday run with an exhausted budget changed its exit status' >&2; exit 1
+fi
+jq -e '.mode == "check" and .complete == false' "$D/relbudget/abc123/receipt.json" >/dev/null
+if bash "$HERE/run.sh" -g "$D/gosx" -m "$D/manifest.tsv" -o "$D/relpartial" -T v0.63.0 -c fixture >"$D/relpartial.log" 2>&1; then
+  echo 'FAIL: partial release run accepted' >&2; exit 1
+fi
+if bash "$HERE/run.sh" -g "$D/gosx" -m "$D/manifest.tsv" -o "$D/relbad" -T 0.63 >"$D/relbad.log" 2>&1; then
+  echo 'FAIL: malformed release tag accepted' >&2; exit 1
+fi
 echo 'ok: dependency capture, failed/stale lists, and games/libraries/all selection'
