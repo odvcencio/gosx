@@ -71,6 +71,25 @@
 
 ### Fixed
 
+- WebGPU skinned rigs no longer stall the frame on which many of them first
+  appear. A rig's skin input (72 bytes a vertex) was packed with one `DataView`
+  write per field and uploaded in the first frame that drew it, so 50
+  characters of 34,000 vertices cost one 190 to 200 ms frame (133 MB written to
+  the GPU). The packer now writes through typed views and allocates nothing per
+  vertex, and rigs drawn for the first time build in batches of at most 8 MiB
+  of skin input a frame: the renderer returns `"pending"` (nothing drawn, as
+  while pipelines compile) until every rig is ready, then draws them all in
+  one frame, so a frame request still gets a complete frame. A frame that adds
+  a few rigs stays under the budget and does not wait. A skin whose model and
+  joint matrices equal last frame's no longer recomputes its bone matrices or
+  calls `queue.writeBuffer`. Measured with the new
+  `scripts/scene3d-skinned-rigs-bench.mts` (50 rigs, 20 to 60 joints, 2,000
+  crowd instances) on the RTX 5070 Ti: the worst frame after the rigs arrive
+  fell from 189 to 201 ms to 11 to 12 ms, the window's `render()` time from 190
+  to 201 ms to 112 to 117 ms, and a scene with 25 of 50 rigs standing still
+  made 32 buffer writes a frame instead of 57. The 25-rig case matters most
+  for crowds of athletes that hold a pose. WebGL2 was not changed or measured.
+
 - `engine.WindowToPixel` in stretch mode now maps Y with the vertical scale
   (it used the horizontal one), and points left of or above the surface now
   floor to negative pixels instead of truncating to 0.

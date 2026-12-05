@@ -883,7 +883,8 @@
       "_gosxWGPUElioSkinBoneBuffer",
       boneData,
       GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      true
+      // A skin whose matrices did not change keeps its uploaded copy. A new buffer uploads regardless.
+      skin._gosxWGPUElioBoneChanged !== false
     );
     var outputBuffer = webGPUElioEnsureOutputBuffer(meshState, device, record, paddedCount);
     // paddedCount places the normal/tangent regions inside the single
@@ -915,6 +916,42 @@
     obj._gosxWGPUElioSkinOutputBuffer = outputBuffer;
     obj._gosxWGPUElioSkinOutputPaddedCount = paddedCount;
     return record;
+  }
+
+  // SCENE_WEBGPU_SKIN_FIRST_USE_BYTES bounds the skin input one frame packs and uploads for rigs
+  // that have never been drawn on this device: 8 MiB, about 116,000 vertices at 72 bytes each. A
+  // match that shows 44 characters of 40,000 vertices at once needs 127 MB; in one frame that is a
+  // 150 to 350 ms stall on the main thread.
+  var SCENE_WEBGPU_SKIN_FIRST_USE_BYTES = 8 * 1024 * 1024;
+
+  // webGPUElioSkinFirstUseBytes is the skin input a rig still has to pack and upload before it can
+  // draw: 0 once its packed input is on this device (a rig that shares another's vertices costs only
+  // its own small output buffer, so it counts as ready).
+  function webGPUElioSkinFirstUseBytes(meshState: any, obj: any) {
+    var vertices = obj && obj.vertices, cache = vertices && vertices._gosxWGPUElioSkinVertexData;
+    if (cache && cache.buffer && meshState.pointsEntryGPUBuffers.has(cache.buffer)) return 0;
+    var count = webGPUObjectVertexCount(obj);
+    return Math.max(64, Math.ceil(count / 64) * 64) * 72;
+  }
+
+  // webGPUStageSkinFirstUse builds the GPU records of rigs drawn for the first time, within one
+  // frame's budget, and returns true while some rig still waits. The frame then reports "pending"
+  // with nothing drawn, as it does while pipelines compile, and the next frame builds more; the frame
+  // that draws shows every rig at once, so a frame request for those objects still gets a complete
+  // frame. A frame that adds a few rigs (a substitution) stays under the budget and never waits.
+  // At least one rig is built per frame, so staging always finishes.
+  function webGPUStageSkinFirstUse(meshState: any, device: any, bundle: any, budget?: number) {
+    var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
+    var limit = budget == null ? SCENE_WEBGPU_SKIN_FIRST_USE_BYTES : budget, spent = 0, waiting = false;
+    for (var i = 0; i < objects.length; i++) {
+      var obj = objects[i];
+      if (!obj || obj.viewCulled || !webGPUObjectIsSkinned(obj)) continue;
+      var cost = webGPUElioSkinFirstUseBytes(meshState, obj);
+      if (cost <= 0) continue;
+      if (spent > 0 && spent + cost > limit) { waiting = true; continue; }
+      if (webGPUElioSkinRecord(meshState, device, obj)) spent += cost;
+    }
+    return waiting;
   }
 
   // stamps, when given, returns the skinning pass's timestampWrites (or null);
