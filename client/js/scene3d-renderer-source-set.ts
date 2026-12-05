@@ -373,7 +373,7 @@ function gitInventoryFiles(root) {
 function generatedBootstrapArtifactPaths(sourceManifest = manifest) {
   const names = new Set(["bootstrap.js"]);
   for (const chunk of sourceManifest.chunks || []) {
-    if (chunk && typeof chunk.name === "string" && chunk.name.startsWith("bootstrap") && chunk.buildOnly !== true) names.add(chunk.name); // build-only chunks are never written to client/js
+    if (chunk && typeof chunk.name === "string" && chunk.name.startsWith("bootstrap")) names.add(chunk.name); // none is committed; a stray built copy is still generated output
   }
   const generated = new Set();
   for (const name of names) {

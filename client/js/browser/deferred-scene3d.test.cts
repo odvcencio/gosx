@@ -10,7 +10,7 @@ test('deferred Scene3D respects CSP, navigation, retry and disposal', {skip: !en
   const {chromium} = require('playwright');
   const js = path.resolve(__dirname, '..');
   const navigation = path.resolve(js, '../runtime/host/navigation-runtime.min.js');
-  const base = fs.readFileSync(path.join(js, 'bootstrap-feature-scene3d.js'));
+  const base = require('../built-runtime.ts').readBuilt('bootstrap-feature-scene3d.js', null);
   const manifest = {version: '0.1.0', engines: [{id: 'scene', component: 'GoSXScene3D', kind: 'surface', mountId: 'mount', deferUntilOpen: true, props: {width: 240, height: 140, scene: {objects: []}}}], runtime: {path: ''}};
   let holdHydrate = false, releaseHydrate;
   function html(name) {

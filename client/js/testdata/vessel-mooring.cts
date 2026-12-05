@@ -1,9 +1,9 @@
 'use strict';
 // Run by the beacon Go test with the real authored vessel and collision map.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const root=process.argv[2],context={window:{},atob};
-vm.runInNewContext(fs.readFileSync(root+'/client/js/bootstrap-feature-scene3d-vessel.js','utf8'),context);
-vm.runInNewContext(fs.readFileSync(root+'/client/js/bootstrap-feature-scene3d-walk.js','utf8'),context);
+const root=process.argv[2],{readBuilt}=require(root+'/client/js/built-runtime.ts'),context={window:{},atob};
+vm.runInNewContext(readBuilt('bootstrap-feature-scene3d-vessel.js'),context);
+vm.runInNewContext(readBuilt('bootstrap-feature-scene3d-walk.js'),context);
 const {vessel,walk,ocean}=JSON.parse(fs.readFileSync(0,'utf8'));
 const physics=context.window.__gosx_scene3d_vessel_physics,walkAPI=context.window.__gosx_scene3d_walk_api;
 const ground=walkAPI.decodeGround(walk.ground),grounds=(walk.grounds||[]).map(walkAPI.decodeGround),floor=(x,z)=>walkAPI.sampleGrounds(ground,grounds,x,z,-1e4);

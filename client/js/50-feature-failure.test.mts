@@ -6,12 +6,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { readBuilt } from "./built-runtime.mts";
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const H = require("./runtime-test-harness.ts");
 const { bootstrapRuntimeSource, createContext, runScript, flushAsyncWork, FakeElement } = H;
-const deferredHelperSource = fs.readFileSync(path.join(here, "bootstrap-feature-deferred-engines.js"), "utf8");
-const chunkSource = (name) => fs.readFileSync(path.join(here, `bootstrap-feature-${name}.js`), "utf8");
+const deferredHelperSource = readBuilt("bootstrap-feature-deferred-engines.js");
+const chunkSource = (name) => readBuilt(`bootstrap-feature-${name}.js`);
 
 const url = (name) => `/gosx/bootstrap-feature-${name}.js`;
 const NON_LEGACY = "probe-fixture";

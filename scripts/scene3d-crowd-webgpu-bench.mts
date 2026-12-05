@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { builtFile } from "../client/js/built-runtime.mts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'js');
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
@@ -61,9 +62,9 @@ async function runBackend(backendKind, runs) {
     body: '<!doctype html><html><body style="margin:0"><canvas id="c" width="640" height="360"></canvas></body></html>' }));
   await page.goto('http://localhost/');
   await page.addScriptTag({ path: path.join(root, '../runtime/host/host-compat.js') });
-  await page.addScriptTag({ path: path.join(root, 'bootstrap.js') });
-  await page.addScriptTag({ path: path.join(root, 'bootstrap-feature-scene3d-animation.js') });
-  await page.addScriptTag({ path: path.join(root, 'bootstrap-feature-scene3d-webgpu.js') });
+  await page.addScriptTag({ path: builtFile('bootstrap.js') });
+  await page.addScriptTag({ path: builtFile('bootstrap-feature-scene3d-animation.js') });
+  await page.addScriptTag({ path: builtFile('bootstrap-feature-scene3d-webgpu.js') });
   await page.waitForFunction(() => window.__gosx_scene3d_api && window.__gosx_scene3d_animation_api, null, { timeout: 10000 });
   const out = [];
   for (const run of runs) {

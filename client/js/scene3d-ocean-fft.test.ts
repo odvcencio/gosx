@@ -3,6 +3,7 @@
 // Runs against the repository's fake WebGPU device; the real-GPU frames come from scripts/scene3d-ocean-spectrum.mjs.
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+const { readBuilt } = require("./built-runtime.ts");
 const { execFileSync } = require("node:child_process");
 const { createRequire } = require("node:module");
 const ts = createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
@@ -608,7 +609,7 @@ test("Go's graph parameters are exactly the graph's value parameters, and its sw
 
 test("an environment update that adds a spectrum loads the FFT chunk once; one that removes it releases the GPU resources", async () => {
   const { FakeElement, createContext, installManualRAF, runScript, flushAsyncWork, bootstrapSource } = require("./runtime-test-harness.ts");
-  const chunk = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-ocean-fft.js"), "utf8");
+  const chunk = readBuilt("bootstrap-feature-scene3d-ocean-fft.js");
   const mount = new FakeElement("div", null);
   mount.id = "ocean-update"; mount.setAttribute("data-gosx-engine", "GoSXScene3D");
   const camera = { x: 0, y: 20, z: 0, rotationX: -0.1, rotationY: 0, fov: 60, near: 0.1, far: 2000 };

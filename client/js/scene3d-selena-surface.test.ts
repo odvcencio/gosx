@@ -7,6 +7,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), vm = require("node:vm");
+const { readBuilt } = require("./built-runtime.ts");
 const { execFileSync } = require("node:child_process");
 const { createContext } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
@@ -292,7 +293,7 @@ test("the surface splice matches the packed shaders in the shipped chunks", () =
     ["webgl", "bootstrap-feature-scene3d-webgl.js", "void main() {", /"[ \t]*vec3 albedo ?= ?u_albedo;"/, /"[ \t]*gosxSpecularOutput ?= ?vec4\(max\(/, "sceneWebGLSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "masked", "blendTexAlpha", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
   ]) {
-    const code = fs.readFileSync(path.join(__dirname, chunk), "utf8");
+    const code = readBuilt(chunk);
     // The shipped PBR fragment is an array of JSON string literals. Find its
     // albedo read (an array element), then the entry line before it and the
     // end of the color function after it.

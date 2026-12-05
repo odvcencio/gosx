@@ -4,12 +4,13 @@ import {readFileSync} from "node:fs";
 import {webcrypto} from "node:crypto";
 import vm from "node:vm";
 import {FakeDocument, FakeElement, FakeListenerTarget} from "../client/js/runtime-test-harness.ts";
+import { readBuilt } from "../client/js/built-runtime.mts";
 
 const read = name => readFileSync(new URL(name,import.meta.url),"utf8");
 const core = read("../client/js/bootstrap-src/06-motion-core.ts");
 const transport = read("../client/runtime/motion/transport.ts"), track = read("../client/runtime/motion/track.ts");
 const studio = read("./devtools_inspector_motion.js"), inspector = read("../server/devtools_inspector.js");
-const controller = read("../client/js/bootstrap-controller-input.js");
+const controller = readBuilt("bootstrap-controller-input.js");
 const copy = v => JSON.parse(JSON.stringify(v));
 const sha = "a".repeat(64), nextSHA = "b".repeat(64);
 const ok = (body, status=200, headers={}) => new Response(JSON.stringify(body),{status,headers});

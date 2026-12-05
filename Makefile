@@ -144,9 +144,10 @@ else
 	$(GO) test -timeout 25m ./cmd/gosx
 endif
 
-# Proves the tests read built runtime output: copies the tree to $TMPDIR,
-# deletes the committed client/js bundles listed in client/runtime/bundle.lock.json
-# and client/js/bootstrap*.js, and runs the packages that read runtime output.
+# Proves the tests read built runtime output: copies the tree to $TMPDIR, fails
+# if any client/js bundle listed in client/runtime/bundle.lock.json or any
+# client/js/bootstrap*.js file is present, and runs the packages that read
+# runtime output.
 # Whole cmd/gosx runs here, so allow about 25 minutes.
 RUNTIME_OUTPUT_PACKAGES ?= ./runtimetest/... ./server/... ./island/... ./cmd/gosx ./dev/... ./perf/wire/... ./perf/ouroboros/... ./engine/wasm/internal/browserworker/...
 .PHONY: test-without-bundles
@@ -255,8 +256,10 @@ test-fuzz-smoke: test-telemetry-fuzz
 	GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./client/vm -run '^$$' -fuzz FuzzValueFromJSONFastMatchesReference -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
 	GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./client/vm -run '^$$' -fuzz FuzzAppendJSONMatchesMarshal -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
 
-# build-bootstrap regenerates the client bootstrap bundles (pure Go — no npm, no
-# node_modules; see cmd/buildbootstrap).
+# build-bootstrap regenerates the generated sources and the bundle lock (pure Go,
+# no npm, no node_modules; see cmd/buildbootstrap). It compiles every bundle to
+# prove it builds and to record its digest, and writes none of them: the CLI
+# compiles bundles into its runtime cache.
 #
 # cmd/buildbootstrap is a thin wrapper around internal/runtimebundle in the
 # main module. Its minifiers and shader compilers belong to build tools only;
@@ -277,14 +280,16 @@ test-runtime-types:
 
 # test-js runs four independent checks:
 #   1. The unit tests of the bundle builder itself. internal/runtimebundle
-#      writes every shipped client bundle, so a defect there corrupts
-#      bootstrap.js, bootstrap-lite.js, bootstrap-runtime.js, every
-#      bootstrap-feature-*.js, and each .br/.gz/.map sibling. Check 2
-#      below detects a STALE bundle; only these tests detect a WRONG
-#      one. They also pin the chunk-to-symbol map, so a split that
+#      compiles every shipped client bundle (bootstrap.js, bootstrap-lite.js,
+#      bootstrap-runtime.js, every bootstrap-feature-*.js) into the runtime
+#      cache, with its .br/.gz/.map siblings. Nothing is committed. Check 2
+#      below detects a STALE lock digest; only these tests detect a WRONG
+#      bundle. They also pin the chunk-to-symbol map, so a split that
 #      re-duplicates a payload fails here by name.
-#   2. The bundle staleness check (pure Go). GOWORK=off builds the
-#      command against this main module with or without a local go.work.
+#   2. The bundle freshness check (pure Go): every bundle compiles, none is
+#      committed, and client/runtime/bundle.lock.json holds its digest.
+#      GOWORK=off builds the command against this main module with or
+#      without a local go.work.
 #   3. The runtime unit tests (`node --test`), across *.test.js, *.test.mjs,
 #      *.test.ts and *.test.mts under client/js, one directory below
 #      client/runtime, and scripts. The globs pick up new suites automatically.
@@ -333,7 +338,12 @@ NODE_TEST_GROUP ?=
 # override these.
 JS_TEST_HEAP_DIR ?= $(or $(TMPDIR),/tmp)
 JS_TEST_NODE_OPTIONS ?= --max-old-space-size=2048 --heapsnapshot-near-heap-limit=1 --diagnostic-dir=$(JS_TEST_HEAP_DIR)
-JS_TEST_NODE = NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
+# No bundle is committed. Node tests read the built runtime through
+# client/js/built-runtime.ts, which needs the root that
+# `go run ./runtimetest/cmd/root` prints. Build it once per Node command here
+# (the Go cache makes later runs cheap) so test processes do not each start Go.
+JS_BUILT_RUNTIME_ROOT = GOSX_BUILT_RUNTIME_ROOT="$$(GOWORK=off $(GO) run ./runtimetest/cmd/root)"
+JS_TEST_NODE = $(JS_BUILT_RUNTIME_ROOT) NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
 test-js-node:
 ifeq ($(NODE_TEST_GROUP),)
 	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)

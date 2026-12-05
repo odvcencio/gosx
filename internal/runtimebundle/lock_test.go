@@ -25,7 +25,7 @@ func TestBundleLockMatchesCommittedOutputs(t *testing.T) {
 	for _, entry := range lock.Outputs {
 		if entry.BuildOnly {
 			// Compiled on demand: the lock digest below covers these bytes, and
-			// nothing may be checked in.
+			// nothing may be checked in. Every bundle and map is one of these.
 			if _, err := os.Lstat(filepath.Join(root, entry.Path)); err == nil {
 				t.Errorf("%s: build-only output is checked in", entry.Path)
 			}

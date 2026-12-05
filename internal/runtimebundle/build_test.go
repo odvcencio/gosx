@@ -2,6 +2,8 @@ package runtimebundle
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -13,7 +15,24 @@ import (
 	"github.com/klauspost/compress/gzip"
 )
 
-func TestSceneReleaseRemovesStaleMapsAndDebugRestoresComposedMaps(t *testing.T) {
+// compile builds one fixture chunk the way the runtime cache does and returns
+// the bytes the browser would receive.
+func compile(t *testing.T, f *fixture, name string, debug bool) builtBundle {
+	t.Helper()
+	for _, entry := range outputs {
+		if entry.name == name {
+			built, err := buildBundle(f.dir, entry, "esbuild", debug)
+			if err != nil {
+				t.Fatalf("compile %s: %v", name, err)
+			}
+			return built
+		}
+	}
+	t.Fatalf("no output %s", name)
+	return builtBundle{}
+}
+
+func TestSceneReleaseDropsMapsAndDebugRestoresComposedMaps(t *testing.T) {
 	f := newFixture(t)
 	src := f.writeSource("scene.js", "(function () {\n  const scale = 2;\n  window.__gosx_map_test = function(value) { return value * scale; };\n})();\n")
 	entries := []output{
@@ -24,36 +43,30 @@ func TestSceneReleaseRemovesStaleMapsAndDebugRestoresComposedMaps(t *testing.T) 
 		chunk("bootstrap-feature-scene3d-postfx-webgpu.js", src),
 	}
 	useOutputs(t, entries...)
-	t.Setenv("GOSX_BUNDLE_DEBUG", "1")
-	if err := runTool(t, "-dir", f.dir); err != nil {
-		t.Fatal(err)
-	}
 	for _, entry := range entries {
+		built := compile(t, f, entry.name, true)
 		var sourceMap struct {
 			Sources  []string `json:"sources"`
 			Mappings string   `json:"mappings"`
 		}
-		if err := json.Unmarshal(f.read(entry.name+".map"), &sourceMap); err != nil {
+		if err := json.Unmarshal([]byte(built.m), &sourceMap); err != nil {
 			t.Fatal(err)
 		}
 		if len(sourceMap.Sources) != 1 || sourceMap.Sources[0] != src || sourceMap.Mappings == "" {
 			t.Fatalf("debug map for %s lost its authored source: %+v", entry.name, sourceMap)
 		}
-		if !bytes.Contains(f.read(entry.name), []byte("sourceMappingURL="+entry.name+".map")) {
+		if !strings.Contains(built.code, "sourceMappingURL="+entry.name+".map") {
 			t.Fatalf("debug bundle %s does not advertise its map", entry.name)
 		}
 	}
-	t.Setenv("GOSX_BUNDLE_DEBUG", "0")
-	if err := runTool(t, "-dir", f.dir); err != nil {
-		t.Fatal(err)
-	}
 	for _, entry := range entries {
+		built := compile(t, f, entry.name, false)
 		if entry.name == "bootstrap-feature-scene3d-compute.js" {
 			var sourceMap struct {
 				Sources  []string `json:"sources"`
 				Mappings string   `json:"mappings"`
 			}
-			if err := json.Unmarshal(f.read(entry.name+".map"), &sourceMap); err != nil {
+			if err := json.Unmarshal([]byte(built.m), &sourceMap); err != nil {
 				t.Fatal(err)
 			}
 			if len(sourceMap.Sources) != 1 || sourceMap.Sources[0] != src || sourceMap.Mappings == "" {
@@ -61,22 +74,21 @@ func TestSceneReleaseRemovesStaleMapsAndDebugRestoresComposedMaps(t *testing.T) 
 			}
 			continue
 		}
-		if _, err := os.Stat(f.path(entry.name + ".map")); !os.IsNotExist(err) {
-			t.Fatalf("release left a stale map for %s: %v", entry.name, err)
+		if built.m != "" {
+			t.Fatalf("release built a map for %s", entry.name)
 		}
-		if bytes.Contains(f.read(entry.name), []byte("sourceMappingURL")) {
+		if strings.Contains(built.code, "sourceMappingURL") {
 			t.Fatalf("release %s advertises an invalid map", entry.name)
 		}
 	}
-	if err := runTool(t, "-dir", f.dir, "--check"); err != nil {
+	// A build writes none of them: bundles and maps are not committed.
+	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatal(err)
 	}
-	// An empty map is stale too: --check must require the file to be absent.
-	if err := os.WriteFile(f.path(entries[0].name+".map"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := runTool(t, "-dir", f.dir, "--check"); err == nil {
-		t.Fatal("--check accepted a stale release map")
+	for _, entry := range entries {
+		if present := checkedInFiles(f.path(entry.name)); len(present) != 0 {
+			t.Fatalf("build wrote %v", present)
+		}
 	}
 }
 
@@ -128,98 +140,104 @@ func unbrotli(t *testing.T, raw []byte) []byte {
 	return out
 }
 
-// TestBuildWritesBundleMapAndSidecars states what one build produces.
-func TestBuildWritesBundleMapAndSidecars(t *testing.T) {
+// TestBuildCompilesBundlesWithoutWritingThem states what one build produces:
+// no bundle, map or sidecar in client/js, one chunk manifest, and a lock that
+// records the digest and size of each compiled output.
+func TestBuildCompilesBundlesWithoutWritingThem(t *testing.T) {
 	f, large, small := buildFixture(t)
 
 	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatalf("build: %v", err)
 	}
-
-	code := f.read(large)
-	if len(code) == 0 {
-		t.Fatal("build wrote an empty bundle")
-	}
-	if !bytes.HasSuffix(code, []byte("\n")) {
-		t.Error("bundle does not end with a newline; the retired Node pipeline always ended with one")
-	}
-	if !strings.Contains(string(code), "__gosx_fixture") {
-		t.Error("bundle lost the tail source")
-	}
-	if bytes.Contains(code, []byte("one line of prose that repeats")) {
-		t.Error("bundle kept a comment; the build must drop comment-only lines")
-	}
-	if _, err := os.Stat(f.path(large + ".map")); err != nil {
-		t.Errorf("build wrote no source map: %v", err)
+	for _, name := range []string{large, small} {
+		if present := checkedInFiles(f.path(name)); len(present) != 0 {
+			t.Errorf("build wrote %v; bundles are compiled, not committed", present)
+		}
 	}
 	if _, err := os.Stat(f.path(chunksManifestRel)); err != nil {
 		t.Errorf("build wrote no chunk manifest: %v", err)
 	}
 
-	// The large chunk compresses, so both sidecars must exist and must
-	// decompress back to the bundle byte for byte.
-	gz := f.read(large + ".gz")
-	if got := gunzip(t, gz); !bytes.Equal(got, code) {
-		t.Errorf("%s.gz does not decompress to %s (%d bytes vs %d)", large, large, len(got), len(code))
+	built := compile(t, f, large, false)
+	code := []byte(built.code)
+	if len(code) == 0 {
+		t.Fatal("build compiled an empty bundle")
 	}
-	br := f.read(large + ".br")
-	if got := unbrotli(t, br); !bytes.Equal(got, code) {
-		t.Errorf("%s.br does not decompress to %s (%d bytes vs %d)", large, large, len(got), len(code))
+	if !bytes.HasSuffix(code, []byte("\n")) {
+		t.Error("bundle does not end with a newline; the retired Node pipeline always ended with one")
 	}
-	if len(gz) >= len(code) || len(br) >= len(code) {
-		t.Errorf("sidecars are not smaller than the bundle (raw %d, gz %d, br %d)", len(code), len(gz), len(br))
+	if !strings.Contains(built.code, "__gosx_fixture") {
+		t.Error("bundle lost the tail source")
+	}
+	if bytes.Contains(code, []byte("one line of prose that repeats")) {
+		t.Error("bundle kept a comment; the build must drop comment-only lines")
 	}
 
-	// The small chunk is a few dozen bytes. The rule is one sided: a sidecar
-	// that exists must be smaller than the bundle and must decompress to it. A
-	// gzip stream carries a fixed 18-byte header and trailer, so gzip can never
-	// win on a payload this short and the build must write no .gz at all.
-	// Brotli carries a static dictionary of common web text, so brotli can win
-	// here, and the build then keeps that sidecar.
-	tiny := f.read(small)
-	if _, err := os.Stat(f.path(small + ".gz")); err == nil {
-		t.Errorf("build wrote %s.gz for a %d-byte bundle; gzip cannot beat its own header at that size", small, len(tiny))
+	lockData, err := os.ReadFile(filepath.Join(f.dir, "../runtime/bundle.lock.json"))
+	if err != nil {
+		t.Fatalf("build wrote no lock: %v", err)
 	}
-	if raw, err := os.ReadFile(f.path(small + ".br")); err == nil {
-		if len(raw) >= len(tiny) {
-			t.Errorf("build kept %s.br at %d bytes for a %d-byte bundle; a sidecar must be smaller than its source",
-				small, len(raw), len(tiny))
+	var lock BundleLock
+	if err := json.Unmarshal(lockData, &lock); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(code)
+	found := false
+	for _, out := range lock.Outputs {
+		if out.Path != "client/js/"+large {
+			continue
 		}
-		if got := unbrotli(t, raw); !bytes.Equal(got, tiny) {
-			t.Errorf("%s.br does not decompress to %s", small, small)
+		found = true
+		if !out.BuildOnly || out.SHA256 != hex.EncodeToString(sum[:]) || out.Size != int64(len(code)) || out.GzipSize != 0 || out.BrotliSize != 0 {
+			t.Errorf("lock entry does not describe the compiled bundle: %+v", out)
 		}
+	}
+	if !found {
+		t.Errorf("lock does not list %s", large)
 	}
 }
 
-// TestBuildRemovesASidecarThatNoLongerHelps proves the build cleans up. A
-// sidecar left behind from an earlier, larger bundle would be served as the
-// encoded reply and would not match the bundle.
-func TestBuildRemovesASidecarThatNoLongerHelps(t *testing.T) {
-	f, _, small := buildFixture(t)
-	stale := f.path(small + ".gz")
-	if err := os.WriteFile(stale, []byte("stale sidecar from an earlier bundle"), 0o644); err != nil {
-		t.Fatalf("plant stale sidecar: %v", err)
+// TestBuildRemovesCheckedInBundleFiles proves the build cleans up. A bundle,
+// map or sidecar left from an earlier build would be served in place of the
+// compiled output.
+func TestBuildRemovesCheckedInBundleFiles(t *testing.T) {
+	f, large, small := buildFixture(t)
+	var planted []string
+	for _, name := range []string{large, small} {
+		for _, suffix := range []string{"", ".map", ".gz", ".br"} {
+			path := f.path(name + suffix)
+			if err := os.WriteFile(path, []byte("left from an earlier build"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			planted = append(planted, path)
+		}
+	}
+	err := runTool(t, "-dir", f.dir, "--check")
+	if err == nil || !strings.Contains(err.Error(), large) || !strings.Contains(err.Error(), "not committed") {
+		t.Fatalf("--check accepted committed bundle files, or did not name them: %v", err)
 	}
 	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if _, err := os.Stat(stale); err == nil {
-		t.Errorf("build kept %s.gz; a sidecar that does not beat the raw bundle must be removed", small)
+	for _, path := range planted {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("build kept %s", path)
+		}
 	}
 }
 
 // TestBuildIsReproducible proves two runs over one source tree agree byte for
-// byte. The bundles are committed, so a build that changed bytes without a
-// source change would make every --check run report a false staleness.
+// byte. The lock records each compiled digest, so a build that changed bytes
+// without a source change would make every --check run report a false staleness.
 func TestBuildIsReproducible(t *testing.T) {
 	f, large, _ := buildFixture(t)
 	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatalf("first build: %v", err)
 	}
-	first := map[string][]byte{}
-	for _, rel := range []string{large, large + ".map", large + ".gz", large + ".br", chunksManifestRel} {
-		first[rel] = f.read(rel)
-	}
+	first := map[string][]byte{chunksManifestRel: f.read(chunksManifestRel)}
+	lockPath := "../runtime/bundle.lock.json"
+	first[lockPath] = f.read(lockPath)
+	code := compile(t, f, large, false)
 	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatalf("second build: %v", err)
 	}
@@ -227,6 +245,9 @@ func TestBuildIsReproducible(t *testing.T) {
 		if got := f.read(rel); !bytes.Equal(got, want) {
 			t.Errorf("%s changed between two builds of the same sources (%d bytes then %d)", rel, len(want), len(got))
 		}
+	}
+	if again := compile(t, f, large, false); again.code != code.code || again.m != code.m {
+		t.Error("the compiled bundle changed between two builds of the same sources")
 	}
 }
 
@@ -241,11 +262,10 @@ func TestCheckIsCleanAfterABuild(t *testing.T) {
 	}
 }
 
-// TestCheckReportsStaleWhenASourceChanges is the case the gate exists for. It
-// must name the bundle that changed, and it must not name the bundle that did
-// not, so a reader knows which chunk to look at.
+// TestCheckReportsStaleWhenASourceChanges is the case the gate exists for. The
+// compiled digest changes, so the committed lock no longer matches.
 func TestCheckReportsStaleWhenASourceChanges(t *testing.T) {
-	f, large, small := buildFixture(t)
+	f, _, _ := buildFixture(t)
 	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -256,11 +276,8 @@ func TestCheckReportsStaleWhenASourceChanges(t *testing.T) {
 	if err == nil {
 		t.Fatal("--check passed after a source file changed")
 	}
-	if !strings.Contains(err.Error(), large) {
-		t.Errorf("--check does not name the stale bundle %s; got: %v", large, err)
-	}
-	if strings.Contains(err.Error(), small) {
-		t.Errorf("--check names %s, which no source change touched; got: %v", small, err)
+	if !strings.Contains(err.Error(), "lock is stale") {
+		t.Errorf("--check does not report the stale lock; got: %v", err)
 	}
 
 	// A rebuild must clear it. This is the second half of the contract: the gate
@@ -273,9 +290,9 @@ func TestCheckReportsStaleWhenASourceChanges(t *testing.T) {
 	}
 }
 
-// TestCheckReportsStaleForEachArtifactClass walks the four artifacts one bundle
-// owns. Each one is served to a browser, so a stale copy of any of them is a
-// shipped defect.
+// TestCheckReportsStaleForEachArtifactClass walks the committed artifacts the
+// gate guards: the chunk manifest, the lock, and any bundle file that someone
+// commits again.
 func TestCheckReportsStaleForEachArtifactClass(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -283,29 +300,34 @@ func TestCheckReportsStaleForEachArtifactClass(t *testing.T) {
 		wantHit string
 	}{
 		{
-			name:    "bundle code",
-			damage:  func(f *fixture, large string) { f.overwrite(large, "// truncated\n") },
+			name:    "committed bundle code",
+			damage:  func(f *fixture, large string) { f.overwrite(large, "// committed\n") },
 			wantHit: "fixture-large.js",
 		},
 		{
-			name:    "source map",
+			name:    "committed source map",
 			damage:  func(f *fixture, large string) { f.overwrite(large+".map", "{}") },
 			wantHit: "fixture-large.js",
 		},
 		{
-			name:    "gzip sidecar",
+			name:    "committed gzip sidecar",
 			damage:  func(f *fixture, large string) { f.overwrite(large+".gz", "not a gzip stream") },
 			wantHit: "fixture-large.js",
 		},
 		{
-			name:    "brotli sidecar",
-			damage:  func(f *fixture, large string) { f.remove(large + ".br") },
+			name:    "committed brotli sidecar",
+			damage:  func(f *fixture, large string) { f.overwrite(large+".br", "not brotli") },
 			wantHit: "fixture-large.js",
 		},
 		{
 			name:    "chunk manifest",
 			damage:  func(f *fixture, large string) { f.remove(chunksManifestRel) },
 			wantHit: chunksManifestRel,
+		},
+		{
+			name:    "lock",
+			damage:  func(f *fixture, large string) { f.overwrite("../runtime/bundle.lock.json", "{}\n") },
+			wantHit: "lock is stale",
 		},
 	}
 	for _, tc := range cases {
@@ -327,17 +349,15 @@ func TestCheckReportsStaleForEachArtifactClass(t *testing.T) {
 }
 
 // TestCheckWritesNothing proves the gate is read only. CI runs it on a checkout
-// and then trusts `git status`, so a --check run that touched a bundle would
+// and then trusts `git status`, so a --check run that touched a file would
 // report a false diff, or hide a real one.
 func TestCheckWritesNothing(t *testing.T) {
 	f, large, _ := buildFixture(t)
 	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	before := map[string][]byte{}
-	for _, rel := range []string{large, large + ".map", large + ".gz", large + ".br", chunksManifestRel} {
-		before[rel] = f.read(rel)
-	}
+	lockPath := "../runtime/bundle.lock.json"
+	before := map[string][]byte{chunksManifestRel: f.read(chunksManifestRel), lockPath: f.read(lockPath)}
 	f.appendSource("bootstrap-src/20-body.js", "  function addedAfterTheBuild() { return 7; }\n")
 	if err := runTool(t, "-dir", f.dir, "--check"); err == nil {
 		t.Fatal("--check passed after a source change")
@@ -347,66 +367,8 @@ func TestCheckWritesNothing(t *testing.T) {
 			t.Errorf("--check rewrote %s; the gate must not write", rel)
 		}
 	}
-}
-
-// TestASidecarFromAnotherCPUIsCurrent covers a sidecar that is correct but not
-// this machine's bytes. Brotli and zopfli cost their choices in floating
-// point, so the same compressor writes some bundles a few bytes differently on
-// arm64 than on amd64 v1 (sidecarServes). --check accepts such a sidecar and a
-// rebuild keeps it; a sidecar far larger than this machine's is still stale.
-func TestASidecarFromAnotherCPUIsCurrent(t *testing.T) {
-	f, large, _ := buildFixture(t)
-	if err := runTool(t, "-dir", f.dir); err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	code := f.read(large)
-
-	// The same gzip stream with another OS byte in its header.
-	gz := append([]byte(nil), f.read(large+".gz")...)
-	gz[9] ^= 0xff
-	// The same payload in a brotli stream that names a smaller window.
-	var br bytes.Buffer
-	w := brotli.NewWriterOptions(&br, brotli.WriterOptions{Quality: brotli.BestCompression, LGWin: 16})
-	if _, err := w.Write(code); err != nil {
-		t.Fatalf("brotli: %v", err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatalf("brotli: %v", err)
-	}
-	if bytes.Equal(br.Bytes(), f.read(large+".br")) {
-		t.Fatal("fixture: the smaller window wrote the same brotli bytes, so this case proves nothing")
-	}
-	f.overwrite(large+".gz", string(gz))
-	f.overwrite(large+".br", br.String())
-	// Model a committed build from that CPU, including its exact wire sizes.
-	if err := updateBundleLock(f.dir, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := runTool(t, "-dir", f.dir, "--check"); err != nil {
-		t.Fatalf("--check reports stale for sidecars that decode to the bundle: %v", err)
-	}
-	if err := runTool(t, "-dir", f.dir); err != nil {
-		t.Fatalf("rebuild: %v", err)
-	}
-	if !bytes.Equal(f.read(large+".gz"), gz) || !bytes.Equal(f.read(large+".br"), br.Bytes()) {
-		t.Error("a rebuild rewrote sidecars that already serve the bundle")
-	}
-
-	// A stored gzip decodes to the bundle but is far larger than this machine's.
-	var stored bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&stored, gzip.NoCompression)
-	if err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
-	if _, err := zw.Write(code); err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
-	f.overwrite(large+".gz", stored.String())
-	if err := runTool(t, "-dir", f.dir, "--check"); err == nil || !strings.Contains(err.Error(), large) {
-		t.Fatalf("--check accepted a stored gzip of %d bytes for a %d-byte bundle; got %v", stored.Len(), len(code), err)
+	if present := checkedInFiles(f.path(large)); len(present) != 0 {
+		t.Errorf("--check wrote %v", present)
 	}
 }
 
@@ -456,53 +418,52 @@ func TestShippedSourceFilesAllExist(t *testing.T) {
 	}
 }
 
-// TestShippedSidecarsDecompressToTheirBundle checks the committed .gz and .br
-// files against the committed .js file. --check compares against freshly
-// compressed bytes, which also fails when a compressor version changes. This
-// test asks the question a browser asks: does the encoded reply decode to the
-// bundle?
-func TestShippedSidecarsDecompressToTheirBundle(t *testing.T) {
+// TestNoBundleFilesAreCommitted checks the shipped client/js directory. The
+// CLI compiles every bundle into its runtime cache, so none of them, and no
+// source map or sidecar, may sit in the tree. --check says the same; this
+// states it for `go test` alone.
+func TestNoBundleFilesAreCommitted(t *testing.T) {
 	dir := shippedClientJS(t)
 	for _, entry := range outputs {
-		if entry.buildOnly {
-			continue // compiled on demand; nothing is checked in
+		if present := checkedInFiles(filepath.Join(dir, entry.name)); len(present) != 0 {
+			t.Errorf("%s: committed files %v", entry.name, present)
 		}
-		t.Run(entry.name, func(t *testing.T) {
-			bundlePath := filepath.Join(dir, entry.name)
-			code, err := os.ReadFile(bundlePath)
-			if err != nil {
-				t.Fatalf("read committed bundle: %v", err)
-			}
-			// compressedSidecars reports which sidecars this payload should have.
-			// A payload that compression does not beat must have none.
-			expected, err := compressedSidecars(bundlePath, string(code))
-			if err != nil {
-				t.Fatalf("compress: %v", err)
-			}
-			for _, sc := range expected {
-				_, statErr := os.Stat(sc.path)
-				if sc.bytes == nil {
-					if statErr == nil {
-						t.Errorf("%s exists although compression does not beat the raw bundle", sc.path)
-					}
-					continue
-				}
-				raw, err := os.ReadFile(sc.path)
-				if err != nil {
-					t.Errorf("missing sidecar %s: %v", sc.path, err)
-					continue
-				}
-				var got []byte
-				if strings.HasSuffix(sc.path, ".gz") {
-					got = gunzip(t, raw)
-				} else {
-					got = unbrotli(t, raw)
-				}
-				if !bytes.Equal(got, code) {
-					t.Errorf("%s decompresses to %d bytes, but the bundle holds %d; the sidecar does not match its source",
-						sc.path, len(got), len(code))
-				}
-			}
-		})
+	}
+}
+
+// TestEmitWritesBundlesOutsideClientJS covers the release packager's input:
+// -emit writes each bundle, map and sidecar to another directory, decodes back
+// to the compiled bundle, and leaves client/js untouched.
+func TestEmitWritesBundlesOutsideClientJS(t *testing.T) {
+	f, large, small := buildFixture(t)
+	out := filepath.Join(t.TempDir(), "emitted")
+	if err := runTool(t, "-dir", f.dir, "-emit", out); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	code, err := os.ReadFile(filepath.Join(out, large))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(code) != compile(t, f, large, false).code {
+		t.Error("emitted bundle differs from the compiled bundle")
+	}
+	if _, err := os.Stat(filepath.Join(out, small)); err != nil {
+		t.Errorf("emit wrote no %s: %v", small, err)
+	}
+	if _, err := os.Stat(filepath.Join(out, large+".map")); err != nil {
+		t.Errorf("emit wrote no source map: %v", err)
+	}
+	gz, err := os.ReadFile(filepath.Join(out, large+".gz"))
+	if err != nil || !bytes.Equal(gunzip(t, gz), code) {
+		t.Errorf("emitted gzip sidecar does not decode to the bundle: %v", err)
+	}
+	br, err := os.ReadFile(filepath.Join(out, large+".br"))
+	if err != nil || !bytes.Equal(unbrotli(t, br), code) {
+		t.Errorf("emitted brotli sidecar does not decode to the bundle: %v", err)
+	}
+	for _, name := range []string{large, small} {
+		if present := checkedInFiles(f.path(name)); len(present) != 0 {
+			t.Errorf("emit wrote %v into the source directory", present)
+		}
 	}
 }

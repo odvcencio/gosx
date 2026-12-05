@@ -19,9 +19,10 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { readBuilt } from "./built-runtime.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const patchSource = fs.readFileSync(path.join(here, "patch.js"), "utf8");
+const patchSource = readBuilt("patch.js");
 const patchAuthoritySource = [
   transpileRuntimeSource("../runtime/host/compatibility.ts"),
   transpileRuntimeSource("../runtime/host/patch.ts"),

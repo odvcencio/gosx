@@ -27,6 +27,7 @@ const (
 	encoderName       = "WebAssembly encoder browser validation"
 	checkoutName      = "Check out repository"
 	goSetupName       = "Set up Go"
+	stableGoName      = "Set up Go to build the runtime under test"
 	tinyGoName        = "Install TinyGo"
 	docsName          = "Browser docs E2E gate"
 	docsUploadName    = "Retain browser behavior evidence"
@@ -524,6 +525,7 @@ func browserStepContracts() []stepContract {
 func stableStepContracts() []stepContract {
 	return []stepContract{
 		{checkoutName, "stable Scene3D renderer proof checkout", validateCheckout},
+		{stableGoName, "stable Scene3D renderer proof Go setup", validateStableGoSetup},
 		{stableSetupName, "stable Scene3D renderer proof setup", validateStableSetup},
 		{stableNodeName, "stable Scene3D renderer proof Node setup", validateStableNode},
 		{stableProofName, "stable Scene3D renderer proof", validateStableProof},
@@ -604,13 +606,22 @@ func validateCheckout(node *yaml.Node) error {
 }
 
 func validateGoSetup(node *yaml.Node) error {
-	const label = "browser Go setup"
+	return validateGoSetupNamed(node, "browser Go setup", goSetupName)
+}
+
+// validateStableGoSetup pins the stable proof job's Go step, which compiles
+// the runtime under test. Its fields match the browser Go setup exactly.
+func validateStableGoSetup(node *yaml.Node) error {
+	return validateGoSetupNamed(node, "stable Scene3D renderer proof Go setup", stableGoName)
+}
+
+func validateGoSetupNamed(node *yaml.Node, label, name string) error {
 	step, err := exactMapping(node, label, "name", "uses", "with")
 	if err != nil {
 		return err
 	}
 	if err := exactStrings(step, label, map[string]string{
-		"name": goSetupName,
+		"name": name,
 		"uses": "actions/setup-go@v5",
 	}); err != nil {
 		return err

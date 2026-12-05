@@ -118,6 +118,16 @@
 
 ### Changed
 
+- No JavaScript bundle is committed under `client/js`: the 76 bundles, their
+  source maps and their `.gz` and `.br` sidecars (300 files, 26.7 MB) are gone.
+  `gosx build` and `gosx dev` compile them into a cache, and
+  `client/runtime/bundle.lock.json` records each digest. Tests read built output
+  through `runtimetest` (Go) and `client/js/built-runtime.ts` (Node).
+  `go run ./cmd/buildbootstrap --emit DIR` writes the bundles for the release
+  archive; `scripts/package-browser-runtime.py pack` takes them with `--js-dir`.
+  `examples/game-stress` serves bundles from `-runtime DIR`, or compiles them at
+  start, and its e2e variable `GOSX_STRESS_CLIENT_ROOT` is now
+  `GOSX_STRESS_RUNTIME_DIR`.
 - hls.js 1.6.15 and boytacean 0.13.2 are no longer committed. `vendor.lock.json`
   (`internal/vendorlock`) pins each npm tarball by URL and SHA-256, and each
   shipped file by SHA-256. `gosx build` and `gosx dev` download a tarball once
