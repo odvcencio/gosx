@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // Hash the implementation into the builder version so editing the builder
@@ -183,6 +184,18 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return result, err
 	}
+	// Parallel test packages and concurrent CLI builds all miss a cold cache
+	// at once. One process compiles; the rest wait and reuse its result.
+	unlock, err := lockRuntimeCache(filepath.Join(parent, key+".lock"))
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
+	if validRuntimeCache(root, key, lockDigest) {
+		result.Hit = true
+		return result, nil
+	}
+	cacheCompiles.Add(1)
 	tmp, err := os.MkdirTemp(parent, ".runtime-*")
 	if err != nil {
 		return result, err
@@ -304,4 +317,25 @@ func validRuntimeCache(root, key, lockDigest string) bool {
 		}
 	}
 	return true
+}
+
+// cacheCompiles counts CompileCached calls that compiled instead of reusing a
+// cache entry. Tests read it.
+var cacheCompiles atomic.Int64
+
+// lockRuntimeCache holds an exclusive lock on path until the returned
+// function runs. The lock file stays behind; it holds no data.
+func lockRuntimeCache(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock runtime cache %s: %w", path, err)
+	}
+	return func() {
+		unlockFile(f)
+		f.Close()
+	}, nil
 }
