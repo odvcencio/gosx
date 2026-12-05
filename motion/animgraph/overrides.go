@@ -1,6 +1,6 @@
 package animgraph
 
-import "math"
+import "m31labs.dev/gosx/det"
 
 // MaxBonePoseOverrides caps how many per-bone pose overrides one Instance can
 // carry in a GSA2 animation frame.
@@ -44,7 +44,7 @@ func sanitizeBoneOverride(o BonePoseOverride) (BonePoseOverride, bool) {
 		if !finite(rx) || !finite(ry) || !finite(rz) || !finite(rw) {
 			return BonePoseOverride{}, false
 		}
-		norm := math.Sqrt(rx*rx + ry*ry + rz*rz + rw*rw)
+		norm := det.Sqrt(float64(rx*rx) + float64(ry*ry) + float64(rz*rz) + float64(rw*rw))
 		if norm <= 1e-12 {
 			return BonePoseOverride{}, false
 		}
