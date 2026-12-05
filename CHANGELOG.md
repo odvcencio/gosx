@@ -4,6 +4,11 @@
 
 ### Added
 
+- `physics/particles2d` is a fixed-size, seeded CPU particle pool for 2D:
+  emit with a cone and speed and life ranges, gravity, drag, wander, optional
+  die, bounce or stick collision through `Solid.SolidAt(x, y)`, contact
+  reports, and closed-form `Loop` particles for seamless loops. A full pool
+  drops new particles. `Step` and `Emit` do not allocate.
 - `engine.LitSurface`: an opt-in `lit2d` runtime chunk with WebGPU-first,
   WebGL2 fallback rendering, Selena screen materials, named render targets,
   asynchronous capture and integer-scale image presentation.
