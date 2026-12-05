@@ -4,7 +4,7 @@
  * client/js/bootstrap.js. Node builtin-only (Node >= 22 has global WebSocket),
  * no npm dependencies, no production edits, no generated assets checked in.
  *
- * Run: node scene3d-material-ior-browser.cjs <repoRoot> [artifactDir]
+ * Run: node scene3d-material-ior-browser.cts <repoRoot> [artifactDir]
  * Env: GOSX_IOR_REQUIRE_WEBGPU=1 -> WebGPU is REQUIRED: any adapter
  *      unavailability, skip, or production renderer fallback is a hard
  *      failure (never a warning or silent skip). Without the env var a
@@ -72,7 +72,7 @@ const { spawn, execFileSync } = require('child_process');
 
 const REPO = process.argv[2];
 if (!REPO) {
-  console.error('usage: node scene3d-material-ior-browser.cjs <repoRoot> [artifactDir]');
+  console.error('usage: node scene3d-material-ior-browser.cts <repoRoot> [artifactDir]');
   process.exit(2);
 }
 const BOOTSTRAP = path.join(REPO, 'client', 'js', 'bootstrap.js');
