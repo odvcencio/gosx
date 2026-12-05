@@ -8,6 +8,12 @@
   field and one-way capes and tails with position-based dynamics. Every step
   takes `dt` from the caller, solids are an optional `SolidAt(x, y)` interface,
   and steps are deterministic and do not allocate.
+- `render/lit2d/ref`: a CPU reference renderer for the lit 2D G-buffer and the
+  unlit path. It implements `lit2d.Sink`, rasterises the sky, layers (with
+  scroll classes) and sprites into `gAlbedo`, `gAux` and `gMat` by written
+  integer rules, and snaps albedo to the palette into `final`. The browser
+  passes must match its bytes. Goldens are PNG files under `testdata/`;
+  regenerate with `GOSX_UPDATE_LIT2D_FIXTURES=1`.
 - `physics/tile2d`, GoSX's first 2D simulation: a tile grid with a real tile
   size (solid, one-way, ladder and 45 degree slope tiles, and game-defined
   kinds), integer actors that move with sub-unit remainders, ride and are
