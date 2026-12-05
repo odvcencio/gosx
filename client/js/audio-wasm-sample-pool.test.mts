@@ -70,7 +70,15 @@ function scope({b = backend, growOnAlloc = false} = {}) {
     };
     return {p, messages, send, render, settle, port};
   }
-  return {node, reactors};
+  // A node that holds no reactor, as the page makes before any score starts.
+  async function poolNode() {
+    const messages: Message[] = [];
+    const port: any = {onmessage: null, postMessage(m: Message, transfer: Transferable[] = []) { messages.push(structuredClone(m, {transfer})); }, close() {}};
+    context.nextPort = port;
+    const p = new Processor({processorOptions: {pool: true, m: undefined, backend: b, r: 'pool', info: {requiredCapabilities: 0}}});
+    return {p, messages, send: (data: Message) => port.onmessage({data})};
+  }
+  return {node, poolNode, reactors};
 }
 
 test('a stored recording is acknowledged once and answers a query', async () => {
@@ -196,4 +204,23 @@ test('the pool refuses what would pass its size limit', async () => {
   assert.equal(a.messages.filter(m => m.t === 'k').length, 6);
   a.send({t: 's', id: key(80), rate: 48000, frames, stereo: false, pcm: new ArrayBuffer(frames * 4)});
   assert.match(a.messages.filter(m => m.t === 'x').at(-1)!.e, /pool full/);
+});
+
+test('a pool node holds no reactor, fills the scope\'s pool and refuses an image', async () => {
+  const s = scope();
+  const feeder = await s.node([], {image: false});
+  await feeder.settle();
+  const pool = await s.poolNode();
+  assert.ok(pool.messages.some(m => m.t === 'r'));
+  assert.equal(s.reactors.length, 1, 'the pool node instantiated a reactor');
+  const pcm = recording(64, 11);
+  pool.send({t: 's', id: key(90), rate: 48000, frames: 64, stereo: false, pcm: pcm.buffer.slice(0)});
+  assert.deepEqual(pool.messages.filter(m => m.t === 'k').map(m => m.id), [key(90)]);
+  pool.send({t: 'i', i: new ArrayBuffer(8), r: 'x1', info: {tempoMilli: 0, requiredCapabilities: 0}});
+  assert.match(pool.messages.find(m => m.t === 'x')!.e, /pool node takes no image/);
+  // A reactor node of the same scope reads what the pool node stored.
+  const reader = await s.node([need(90, pcm)]);
+  await reader.settle();
+  assert.ok(reader.messages.some(m => m.t === 'r'), JSON.stringify(reader.messages));
+  assert.deepEqual(s.reactors[1].copiedAtInit[0], pcm);
 });
