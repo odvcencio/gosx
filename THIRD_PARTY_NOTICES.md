@@ -44,6 +44,9 @@ Ported into GoSX:
 - Hitstop, timed slow motion and frame-time jitter snapping
   (`assets/engine/core/loop.js`), and the event feedback table that applies
   the largest effect once (`assets/engine/app/feel.js`).
+- The 2D camera's dead zone, look-ahead flip rule, camera zones, arena lock,
+  bounds clamp and pixel-space shake (`assets/engine/world/camera.js`), as
+  `camera.Rig2D`.
 
 The licence below is copied from the reference repository's root `LICENSE`.
 
