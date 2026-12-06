@@ -26,13 +26,14 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `go-nested-modules` | `test-nested-modules` | Every nested Go module (each `go.mod` below the root, found from the tree) passes `go vet` and `go test`. A module with no packages is skipped. |
 | `desktop-macos` | none (runs `go test` natively on macOS runners) | The macOS desktop backend works on arm64 and amd64. |
 | `go-race-tests` | `test-race-pr` (pull requests), `test-race` (pushes) | Race-detector runs on the shared-state packages, then on everything. |
+| `go-race-cli` (pushes only) | `test-race-cli CLI_SHARD=0\|1\|2` | The `gosx` CLI tests under the race detector, in the same three shards. `test-race` leaves `cmd/gosx` to this job. |
 | `go-cli-tests`, `-b`, `-c` | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. |
-| `go-runtime-without-bundles` | `test-without-bundles` | The tests that read runtime output pass in a copy of the tree with the committed bundles deleted, so they read built output only. |
+| `go-runtime-without-bundles` (pushes only) | `test-without-bundles` | The tests that read runtime output pass in a copy of the tree with the committed bundles deleted, so they read built output only. |
 | `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b` | `test-js`, `test-js-node NODE_TEST_GROUP=...`, `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. |
 | `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
 | `wire-gates` | `wire-gate` | The wire-size budgets for pages and runtime chunks. |
 | `scene3d-v1-browser-renderer-proof`, `scene3d-v1-adapter-proof` | none (inline steps) | The Scene3D v1 contract in [scene3d-v1-support.md](scene3d-v1-support.md) holds in a real browser renderer and in the adapters. |
-| `browser-tests`, `-b`, `-c` | `test-e2e E2E_SHARD=0\|1\|2`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
+| `browser-tests`, `-b`, `-c` (pushes only) | `test-e2e E2E_SHARD=0\|1\|2`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
 | `water-webgpu-certification` | none (runs `go test -tags e2e -run TestWater ./e2e`) | Water renders on a hardware WebGPU runner. Runs only when the repository sets `WATER_WEBGPU_RUNNER`. |
 | `test` | none | The aggregate that branch protection requires. It passes only when every job above passed. |
 

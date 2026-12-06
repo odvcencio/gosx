@@ -74,7 +74,7 @@ const SCENE_OCEAN_FRAGMENT_GLSL = [
   "//GOSX_REFLECTION",
   "//GOSX_CLOUD_SOURCE",
   "vec3 oceanSky(vec3 d) {",
-  "  if (u_ocean[26].w == 4.)  { vec3 base = gosxPhysicalSky(d, u_ocean[28], u_ocean[29], vec4(u_ocean[30].xyz, 2.), u_ocean[31].x) * u_ocean[24].w; //GOSX_CLOUD_REFLECT\n return base; }",
+  "  if (u_ocean[26].w == 4.)  { vec3 base = gosxPhysicalSky(d, u_ocean[28], u_ocean[29], vec4(u_ocean[30].xyz, 2.), u_ocean[31].x, u_ocean[31].yzw) * u_ocean[24].w; //GOSX_CLOUD_REFLECT\n return base; }",
   "  return mix(u_ocean[25].xyz, d.y >= 0. ? u_ocean[24].xyz : u_ocean[26].xyz, abs(d.y)) * u_ocean[24].w;",
   "}",
   "float oh(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }",
