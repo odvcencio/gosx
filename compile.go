@@ -157,8 +157,34 @@ func loadGSXLanguageBlob(data []byte) (*gotreesitter.Language, error) {
 	return lang, nil
 }
 
+// ValidateGrammarBlob decodes data as a GSX grammar blob, binds the GSX
+// external scanner, and smoke-parses core GoSX constructs against it.
+func ValidateGrammarBlob(data []byte) error {
+	lang, err := LoadLanguageBlob(data)
+	if err != nil {
+		return err
+	}
+	if lang == nil {
+		return fmt.Errorf("LoadLanguageBlob returned nil language")
+	}
+	lang.ExternalScanner = newGSXScanner(lang)
+	return validateGSXLanguage(lang)
+}
+
 func validateGSXLanguage(lang *gotreesitter.Language) error {
-	const smoke = "package app\nfunc Page() Node {\n\treturn <div>ok</div>\n}\n"
+	// Smoke-parse core GSX shapes: expression-level element, nested elements
+	// with adjacent text, self-closing tag, fragment, raw-text script/style
+	// (including cross-tag closing literals), strict component, and ternary.
+	const smoke = `package app
+func Page(ok bool) Node {
+	_ = <br />
+	_ = <>hi</>
+	return <div><p>a<span>{ok ? "b" : "c"}</span>d</p><script>if (a < b) { f("</style>"); }</script><style>/* </script> */ .x > .y { color: red; }</style></div>
+}
+component Card(props: CardProps) {
+	return <section class={props.Class}>{props.Title}</section>
+}
+`
 	parser := gotreesitter.NewParser(lang)
 	tree, err := parser.Parse([]byte(smoke))
 	defer tree.Release()

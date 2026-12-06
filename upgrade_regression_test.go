@@ -143,6 +143,72 @@ func TestAttributeStringLiteralAcceptsEscapedQuotes(t *testing.T) {
 	}
 }
 
+// TestExternalLexStatesKeepGoAndGSXTokensDisjoint pins the gotreesitter v1
+// C-faithful lookahead invariant: no parser state may accept both Go's
+// _automatic_semicolon and GSX's jsx_text, and script/style raw-text tokens
+// must never overlap with each other or jsx_text.
+func TestExternalLexStatesKeepGoAndGSXTokensDisjoint(t *testing.T) {
+	lang, err := Language()
+	if err != nil {
+		t.Fatalf("Language(): %v", err)
+	}
+	s := newGSXScanner(lang)
+	if s.idxRawStyleText < 0 {
+		t.Fatal("style raw-text external token was not resolved")
+	}
+	for rowIdx, row := range lang.ExternalLexStates {
+		active := 0
+		for _, v := range row {
+			if v {
+				active++
+			}
+		}
+		if active > 1 {
+			t.Errorf("ExternalLexStates[%d] enables %d external tokens simultaneously (%v); want mutually disjoint external states",
+				rowIdx, active, row)
+		}
+	}
+}
+
+// TestRawTextElementsIgnoreForeignClosingTags verifies that `</style>` inside
+// `<script>` and `</script>` inside `<style>` do not prematurely close the
+// enclosing raw-text element.
+func TestRawTextElementsIgnoreForeignClosingTags(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "style_close_inside_script",
+			src:  "package main\n\nfunc App() Node {\n\treturn <div><script>const html = \"<style>a{}</style>\";</script><span>after</span></div>\n}\n",
+		},
+		{
+			name: "script_close_inside_style",
+			src:  "package main\n\nfunc App() Node {\n\treturn <div><style>/* </script> */ .a > .b { color: red; }</style><span>after</span></div>\n}\n",
+		},
+		{
+			name: "padded_script_expression",
+			src:  "package main\n\nfunc App() Node {\n\treturn <div><script> {ClientScript()} </script></div>\n}\n",
+		},
+		{
+			name: "multiline_comment_and_expression",
+			src:  "package main\n\nfunc App(data string) Node {\n\treturn <div>{\n\t\t// why\n\t\tdata\n\t}</div>\n}\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, lang, err := Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			defer tree.Release()
+			if tree.RootNode().HasError() {
+				t.Fatalf("parse error:\n%s", dumpCST(tree.RootNode(), lang))
+			}
+		})
+	}
+}
+
 // firstNodeOfType returns the first node of the given type in document order.
 func firstNodeOfType(n *gotreesitter.Node, lang *gotreesitter.Language, typ string) *gotreesitter.Node {
 	if n == nil {

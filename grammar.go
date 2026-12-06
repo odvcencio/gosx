@@ -20,6 +20,7 @@ func GosxGrammar() *Grammar {
 		g.ReuseRepeatAuxForParents = append(g.ReuseRepeatAuxForParents,
 			"jsx_opening_element",
 			"jsx_self_closing_element",
+			"_jsx_child_self_closing_element",
 		)
 
 		// The generated CST keeps `jsx_*` node names for compatibility with the
@@ -98,7 +99,25 @@ func GosxGrammar() *Grammar {
 		g.Define("jsx_expression_container",
 			Seq(
 				Str("{"),
-				Optional(Field("expression", Sym("_expression"))),
+				Optional(Seq(
+					Field("expression", Sym("_expression")),
+					Optional(Sym("_automatic_semicolon")),
+				)),
+				Str("}"),
+			))
+
+		// Expression container inside <script>/<style> (aliased back to
+		// jsx_expression_container). Keeping this rule distinct from the
+		// ordinary _jsx_child container prevents FOLLOW from merging `jsx_text`
+		// into `<script> {expr} </script>`, so trailing spaces before `</script>`
+		// are skipped as whitespace extra rather than lexed as jsx_text.
+		g.Define("_jsx_raw_expression_container",
+			Seq(
+				Str("{"),
+				Optional(Seq(
+					Field("expression", Sym("_expression")),
+					Optional(Sym("_automatic_semicolon")),
+				)),
 				Str("}"),
 			))
 
@@ -144,22 +163,31 @@ func GosxGrammar() *Grammar {
 		// lookahead and can.
 		g.Externals = append(g.Externals, Sym("jsx_text"))
 
-		// Body of a raw-text element (<script>/<style>). Produced by the
+		// Body of a raw-text element (<script> vs <style>). Produced by the
 		// external scanner, which runs it to the matching closing tag without
-		// interpreting `<` or `{`. HTML gives these two elements the same
-		// treatment: their content is script/stylesheet source, not markup.
-		// Without this, JS like `if (a < b) { f(); }` parses as a GSX element
-		// plus an expression hole and the body is silently corrupted.
+		// interpreting `<` or `{`. Splitting script and style externals (with
+		// style aliased back to `jsx_raw_text` in the CST) guarantees that
+		// `</style>` inside a `<script>` string or `</script>` inside a
+		// `<style>` comment never prematurely terminates the element.
 		g.Externals = append(g.Externals, Sym("jsx_raw_text"))
+		g.Externals = append(g.Externals, Sym("jsx_raw_style_text"))
 
-		// Child can be: element, raw-text element, expression, text, or fragment
+		// Child can be: element, raw-text element, expression, text, or fragment.
+		//
+		// Elements, self-closing elements, and fragments inside `_jsx_child` use
+		// dedicated child-context rules aliased to the exact same public CST
+		// node types (`jsx_element`, `jsx_self_closing_element`, `jsx_fragment`,
+		// `jsx_closing_element`). Keeping expression-context and child-context
+		// rules structurally separate guarantees that FOLLOW sets never merge
+		// Go's `_automatic_semicolon` with GSX's `jsx_text` in any LR state —
+		// required for C-faithful lookahead semantics on gotreesitter v1+.
 		g.Define("_jsx_child",
 			Choice(
-				Sym("jsx_element"),
+				Alias(Sym("_jsx_child_element"), "jsx_element", true),
 				Sym("jsx_raw_text_element"),
-				Sym("jsx_self_closing_element"),
+				Alias(Sym("_jsx_child_self_closing_element"), "jsx_self_closing_element", true),
 				Sym("jsx_expression_container"),
-				Sym("jsx_fragment"),
+				Alias(Sym("_jsx_child_fragment"), "jsx_fragment", true),
 				Sym("jsx_text"),
 			))
 
@@ -179,7 +207,7 @@ func GosxGrammar() *Grammar {
 				Str(">"),
 			))
 
-		// Closing tag: </tag>
+		// Closing tag: </tag> (Go expression context)
 		g.Define("jsx_closing_element",
 			Seq(
 				Str("<"),
@@ -188,7 +216,16 @@ func GosxGrammar() *Grammar {
 				Str(">"),
 			))
 
-		// Full element: <tag attrs>children</tag>
+		// Closing tag: </tag> (nested JSX child context, aliased to jsx_closing_element)
+		g.Define("_jsx_child_closing_element",
+			Seq(
+				Str("<"),
+				Str("/"),
+				Field("name", Sym("jsx_tag_name")),
+				Str(">"),
+			))
+
+		// Full element: <tag attrs>children</tag> (Go expression context)
 		g.Define("jsx_element",
 			Seq(
 				Field("open", Sym("jsx_opening_element")),
@@ -196,22 +233,27 @@ func GosxGrammar() *Grammar {
 				Field("close", Sym("jsx_closing_element")),
 			))
 
+		// Full element: <tag attrs>children</tag> (nested JSX child context)
+		g.Define("_jsx_child_element",
+			Seq(
+				Field("open", Sym("jsx_opening_element")),
+				Repeat(Field("children", Sym("_jsx_child"))),
+				Field("close", Alias(Sym("_jsx_child_closing_element"), "jsx_closing_element", true)),
+			))
+
 		// ---------------------------------------------------------------
 		// Raw-text elements (<script>, <style>)
 		// ---------------------------------------------------------------
 
 		// `<` and the tag name are ONE token so the raw-text path is chosen by
-		// the lexer, not the parser. Splitting them (`<` then a name token)
-		// gives jsx_opening_element and jsx_raw_opening_element a common `<`
-		// prefix; the LR generator then resolves that state in favor of the
-		// raw rule and every nested ordinary element (`<div><span>…`) fails.
-		// Longest-match lexing keeps `<span` on the ordinary path because
-		// `<script`/`<style` simply do not match it.
+		// the lexer, not the parser. Splitting `<script` and `<style` into
+		// separate start tokens (aliased to `jsx_raw_text_start_tag`) lets the
+		// scanner match only the corresponding closing tag for each element.
 		g.Define("jsx_raw_text_start_tag",
-			Token(Prec(1, Seq(
-				Str("<"),
-				Choice(Str("script"), Str("style")),
-			))))
+			Token(Prec(1, Str("<script"))))
+
+		g.Define("_jsx_raw_style_start_tag",
+			Token(Prec(1, Str("<style"))))
 
 		g.Define("jsx_raw_opening_element",
 			Seq(
@@ -223,35 +265,45 @@ func GosxGrammar() *Grammar {
 				Str(">"),
 			))
 
-		// <script>...</script> — body captured verbatim by the scanner.
-		//
-		// jsx_raw_text spans the body AND its closing tag, so this rule shares
-		// no sub-rule with jsx_element. That separation is deliberate: when the
-		// raw element ended with the ordinary jsx_closing_element, the LR
-		// generator merged the two "inside an element" states and then offered
-		// jsx_raw_text after every ordinary opening tag, which broke plain
-		// `<div>text</div>`. Owning the close here keeps the automata disjoint.
-		// Two body shapes:
-		//   <script>if (a < b) { go(); }</script>   -> jsx_raw_text (script source)
-		//   <script>{ClientScript()}</script>       -> expression hole (Go value)
-		// The scanner decides between them by declining raw text when the body
-		// opens with `{`, so only one of these alternatives is ever live at a
-		// given position. The raw-text alternative carries its own closing tag
-		// inside the token; the interpolated one needs an explicit close.
-		g.Define("jsx_raw_text_element",
+		g.Define("_jsx_raw_style_opening_element",
 			Seq(
-				Field("open", Sym("jsx_raw_opening_element")),
-				Choice(
-					Field("children", Sym("jsx_raw_text")),
-					Seq(
-						Field("children", Sym("jsx_expression_container")),
-						Field("close", Sym("jsx_closing_element")),
+				Field("name", Alias(Sym("_jsx_raw_style_start_tag"), "jsx_raw_text_start_tag", true)),
+				Repeat(Field("attributes", Choice(
+					Sym("jsx_attribute"),
+					Sym("jsx_spread_attribute"),
+				))),
+				Str(">"),
+			))
+
+		// <script>...</script> and <style>...</style> — body captured verbatim
+		// by the scanner, each matching only its own closing tag.
+		g.Define("jsx_raw_text_element",
+			Choice(
+				Seq(
+					Field("open", Sym("jsx_raw_opening_element")),
+					Choice(
+						Field("children", Sym("jsx_raw_text")),
+						Seq(
+							Field("children", Alias(Sym("_jsx_raw_expression_container"), "jsx_expression_container", true)),
+							Field("close", Alias(Sym("_jsx_child_closing_element"), "jsx_closing_element", true)),
+						),
+						Field("close", Alias(Sym("_jsx_child_closing_element"), "jsx_closing_element", true)),
 					),
-					Field("close", Sym("jsx_closing_element")),
+				),
+				Seq(
+					Field("open", Alias(Sym("_jsx_raw_style_opening_element"), "jsx_raw_opening_element", true)),
+					Choice(
+						Field("children", Alias(Sym("jsx_raw_style_text"), "jsx_raw_text", true)),
+						Seq(
+							Field("children", Alias(Sym("_jsx_raw_expression_container"), "jsx_expression_container", true)),
+							Field("close", Alias(Sym("_jsx_child_closing_element"), "jsx_closing_element", true)),
+						),
+						Field("close", Alias(Sym("_jsx_child_closing_element"), "jsx_closing_element", true)),
+					),
 				),
 			))
 
-		// Self-closing element: <tag attrs />
+		// Self-closing element: <tag attrs /> (Go expression context)
 		g.Define("jsx_self_closing_element",
 			Seq(
 				Str("<"),
@@ -264,7 +316,20 @@ func GosxGrammar() *Grammar {
 				Str(">"),
 			))
 
-		// Fragment: <>children</>
+		// Self-closing element: <tag attrs /> (nested JSX child context)
+		g.Define("_jsx_child_self_closing_element",
+			Seq(
+				Str("<"),
+				Field("name", Sym("jsx_tag_name")),
+				Repeat(Field("attributes", Choice(
+					Sym("jsx_attribute"),
+					Sym("jsx_spread_attribute"),
+				))),
+				Str("/"),
+				Str(">"),
+			))
+
+		// Fragment: <>children</> (Go expression context)
 		g.Define("jsx_fragment",
 			Seq(
 				Str("<"),
@@ -275,13 +340,15 @@ func GosxGrammar() *Grammar {
 				Str(">"),
 			))
 
-		// ---------------------------------------------------------------
-		// Island annotation (v0.2+ but IR supports it from v0.1)
-		// ---------------------------------------------------------------
-		// gosx:island directive on component
-		g.Define("jsx_island_directive",
+		// Fragment: <>children</> (nested JSX child context)
+		g.Define("_jsx_child_fragment",
 			Seq(
-				Str("//gosx:island"),
+				Str("<"),
+				Str(">"),
+				Repeat(Field("children", Sym("_jsx_child"))),
+				Str("<"),
+				Str("/"),
+				Str(">"),
 			))
 
 		// ---------------------------------------------------------------

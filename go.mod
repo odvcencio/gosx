@@ -5,7 +5,7 @@ go 1.26
 require (
 	github.com/evanw/esbuild v0.28.1
 	github.com/gorilla/websocket v1.5.3
-	github.com/odvcencio/gotreesitter v0.59.0
+	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261206195101-815ab42ed01f
 	github.com/rivo/uniseg v0.4.7
 	golang.org/x/image v0.38.0
 	golang.org/x/net v0.52.0
