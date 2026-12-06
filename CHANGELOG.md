@@ -247,6 +247,17 @@
 
 ### Changed
 
+- Scene3D pose maths and animation graph feedback cost less per frame. A
+  sampled clip model whose layers, joint scales and placement repeat reuses its
+  joint matrices instead of sampling again, and an animation graph model with no
+  IK, look-at or spring chains does the same when a frame repeats its data and
+  the model has not moved; both results equal a full evaluation bit for bit.
+  `animgraph.Dispatch` now reads every model's feedback from one buffer that
+  `dispatchAnimationFrame` fills, instead of one `animationFeedback` call per
+  model (a runtime without batching still works). Measured in Node with a
+  22 moving plus 40 held model scene, the frame apply drops from 748 to 267
+  microseconds, and `Dispatch` of 62 models from 213 to 48 microseconds.
+  New `animationFeedbackBatch` function; no breaking change.
 - Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
   and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
   2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to

@@ -22,7 +22,7 @@ type dispatcher struct {
 	bufCap  int
 	view    js.Value
 	viewLen int
-	fb      js.Value
+	fb      js.Value // Float64Array the runtime fills with the frame's feedback
 	fbBytes js.Value
 	fbGo    []byte
 	vals    []float64
@@ -81,39 +81,127 @@ func Dispatch(target string, models ...*Instance) error {
 	}
 	view := d.view
 	js.CopyBytesToJS(view, data)
-	result := api.Call("dispatchAnimationFrame", target, view)
-	if result.Type() == js.TypeObject && !result.Get("applied").Truthy() {
-		reason := result.Get("reason")
-		if reason.Type() == js.TypeString && reason.String() != "not-ready" {
-			return errors.New("animgraph: frame rejected: " + reason.String())
+	// The runtime writes every model's feedback into fb, so one call carries
+	// the frame and brings the feedback back.
+	d.ensureFeedback(batchHeader + len(models)*(1+feedbackFloats))
+	result := api.Call("dispatchAnimationFrame", target, view, d.fb)
+	js.CopyBytesToGo(d.fbGo, d.fbBytes)
+	d.decodeFloats(len(d.fbGo) / 8)
+	batched := d.vals[3] == 1 && result.Type() == js.TypeObject
+	if !batched || d.vals[0] != 0 {
+		// An older runtime ignores fb, or the frame was not applied.
+		if result.Type() == js.TypeObject && !result.Get("applied").Truthy() {
+			reason := result.Get("reason")
+			if reason.Type() == js.TypeString && reason.String() != "not-ready" {
+				return errors.New("animgraph: frame rejected: " + reason.String())
+			}
+			return ErrNotReady
 		}
-		return ErrNotReady
+		if !batched {
+			return d.readFeedbackEach(api, target, models)
+		}
 	}
-	if d.fb.IsUndefined() || d.fb.IsNull() {
-		d.fb = js.Global().Get("Float64Array").New(feedbackFloats)
-		d.fbBytes = js.Global().Get("Uint8Array").New(d.fb.Get("buffer"))
-		d.fbGo = make([]byte, feedbackFloats*8)
-		d.vals = make([]float64, feedbackFloats)
+	if int(d.vals[1]) > len(d.vals) {
+		// fb was too small for this frame: have the runtime write the same
+		// records into a larger one.
+		d.ensureFeedback(int(d.vals[1]))
+		if api.Call("animationFeedbackBatch", target, d.fb).Int() <= 0 {
+			return nil
+		}
+		js.CopyBytesToGo(d.fbGo, d.fbBytes)
+		d.decodeFloats(len(d.fbGo) / 8)
 	}
+	d.applyFeedback(target, models)
+	return nil
+}
+
+// batchHeader is the number of leading floats in a batched feedback buffer;
+// see animationFeedbackBatch in the runtime.
+const batchHeader = 4
+
+// ensureFeedback makes fb (and its Go mirrors) hold at least floats values.
+func (d *dispatcher) ensureFeedback(floats int) {
+	if len(d.fbGo) >= floats*8 && !d.fb.IsUndefined() && !d.fb.IsNull() {
+		return
+	}
+	if floats < feedbackFloats {
+		floats = feedbackFloats
+	}
+	floats = floats + floats/2
+	d.fb = js.Global().Get("Float64Array").New(floats)
+	d.fbBytes = js.Global().Get("Uint8Array").New(d.fb.Get("buffer"))
+	d.fbGo = make([]byte, floats*8)
+	d.vals = make([]float64, floats)
+}
+
+func (d *dispatcher) decodeFloats(n int) {
+	for i := 0; i < n; i++ {
+		d.vals[i] = math.Float64frombits(binary.LittleEndian.Uint64(d.fbGo[i*8:]))
+	}
+}
+
+// applyFeedback hands each model its record from a batched buffer. Records
+// follow the order of the dispatched models; a count that does not match means
+// the buffer does not describe this frame, and no feedback is applied.
+func (d *dispatcher) applyFeedback(target string, models []*Instance) {
+	count := 0
+	for _, in := range models {
+		if in != nil {
+			count++
+		}
+	}
+	if int(d.vals[2]) != count {
+		return
+	}
+	at := batchHeader
 	for _, in := range models {
 		if in == nil {
 			continue
 		}
-		n := api.Call("animationFeedback", target, in.id, d.fb).Int()
+		if at >= len(d.vals) {
+			return
+		}
+		n := int(d.vals[at])
+		at++
+		if n <= 0 || n > feedbackFloats || at+n > len(d.vals) {
+			at += max(n, 0)
+			continue
+		}
+		d.deliver(target, in, d.vals[at:at+n])
+		at += n
+	}
+}
+
+// readFeedbackEach is the slow path for a runtime without batching: one
+// crossing per model.
+func (d *dispatcher) readFeedbackEach(api js.Value, target string, models []*Instance) error {
+	one := js.Global().Get("Float64Array").New(feedbackFloats)
+	oneBytes := js.Global().Get("Uint8Array").New(one.Get("buffer"))
+	buf := make([]byte, feedbackFloats*8)
+	vals := make([]float64, feedbackFloats)
+	for _, in := range models {
+		if in == nil {
+			continue
+		}
+		n := api.Call("animationFeedback", target, in.id, one).Int()
 		if n <= 0 || n > feedbackFloats {
 			continue
 		}
-		js.CopyBytesToGo(d.fbGo, d.fbBytes)
+		js.CopyBytesToGo(buf, oneBytes)
 		for i := 0; i < n; i++ {
-			d.vals[i] = math.Float64frombits(binary.LittleEndian.Uint64(d.fbGo[i*8:]))
+			vals[i] = math.Float64frombits(binary.LittleEndian.Uint64(buf[i*8:]))
 		}
-		in.mu.Lock()
-		decoded := in.feedback.DecodeFeedback(d.vals[:n])
-		mismatch := decoded && in.feedback.RigHash != in.prog.rigHash
-		in.mu.Unlock()
-		if mismatch {
-			d.defined[rigKey{target: target, hash: in.prog.rigHash}] = false
-		}
+		d.deliver(target, in, vals[:n])
 	}
 	return nil
+}
+
+func (d *dispatcher) deliver(target string, in *Instance, vals []float64) {
+	in.mu.Lock()
+	decoded := in.feedback.DecodeFeedback(vals)
+	mismatch := decoded && in.feedback.RigHash != in.prog.rigHash
+	in.mu.Unlock()
+	if mismatch {
+		d.defined[rigKey{target: target, hash: in.prog.rigHash}] = false
+	}
 }

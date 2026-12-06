@@ -758,7 +758,7 @@
       // Same pose, new placement: joint = root * (model-space joint), one
       // multiply per joint. World matrices and feedback keep the last full
       // evaluation.
-      agReskin(m, root);
+      if (!agReskinCurrent(m, root)) agReskin(m, root);
       m.evalMicros = typeof performance !== "undefined" ? (performance.now() - start) * 1000 : 0;
       return;
     }
@@ -870,6 +870,7 @@
       m.flags[node] |= 4;
     }
     m.posedScales = own;
+    m.settled = agSettled(m, rig, data);
     agWorldRange(m, 0, m.order.length, root);
     agSolveIK(m, holder, rig);
     agSolveSprings(m, holder, rig);
@@ -877,8 +878,72 @@
     m.posed = true;
     m.posedSerial = holder.serial;
     m.posedRig = data.rigHash;
+    agRememberRoot(m, root);
     m.evalMicros = typeof performance !== "undefined" ? (performance.now() - start) * 1000 : 0;
     agWriteFeedback(m, holder, rig);
+  }
+
+  // A model is settled when its pose carries no state from frame to frame: the
+  // rig has no IK chains, look-at chains or springs (they smooth or integrate
+  // per frame), and the joint-detail fades have reached their targets. A
+  // settled model's pose is a pure function of its frame data, so an identical
+  // frame cannot change it.
+  function agSettled(m: any, rig: any, data: any) {
+    if (data.rigHash && !rig) return false; // the rig has not arrived; bind it on the next frame
+    if (rig && (rig.ik.length > 0 || rig.lookAt.length > 0 || (Array.isArray(rig.springs) && rig.springs.length > 0))) return false;
+    const w = m.detailW;
+    return w[1] === (data.detail >= 1 ? 0 : 1) && w[2] === (data.detail >= 2 ? 0 : 1);
+  }
+
+  // agSameFrame reports whether decoded model entry src would pose exactly as
+  // the held data does: same rig, detail level, layers, samples and morph
+  // weights. dt and the IK and look-at entries only feed per-frame state,
+  // which a settled model does not have.
+  function agSameFrame(data: any, src: any) {
+    if (data.rigHash !== src.rigHash || data.detail !== (src.detail || 0) || data.layerCount !== src.layerCount) return false;
+    if (data.morphCount !== (src.morphCount || 0)) return false;
+    for (let l = 0; l < src.layerCount; l++) {
+      const a = src.layers[l], b = data.layers[l];
+      if (a.weight !== b.weight || a.count !== b.count) return false;
+      for (let s = 0; s < a.count; s++) {
+        const x = a.samples[s], y = b.samples[s];
+        if (x.time !== y.time || x.weight !== y.weight || x.loop !== y.loop || x.name !== y.name) return false;
+      }
+    }
+    for (let k = 0; k < data.morphCount; k++) {
+      const a = src.morphs[k], b = data.morphs[k];
+      if (a.nodeName !== b.nodeName || a.count !== b.count) return false;
+      for (let i = 0; i < a.count; i++) if (a.weights[i] !== b.weights[i]) return false;
+    }
+    return true;
+  }
+
+  // agRememberRoot keeps a copy of the placement the joint matrices were last
+  // written for, so agReskinCurrent can tell when nothing moved.
+  function agRememberRoot(m: any, root: any) {
+    if (!root) { m.reskinRoot = null; return; }
+    if (!m.reskinRootCopy) m.reskinRootCopy = new Float64Array(16);
+    for (let i = 0; i < 16; i++) m.reskinRootCopy[i] = root[i];
+    m.reskinRoot = m.reskinRootCopy;
+  }
+
+  // agReskinCurrent is true when a re-skin would rewrite the joint matrices
+  // with the values they already hold: the placement is the one last skinned
+  // and each skin still presents this model's own buffer.
+  function agReskinCurrent(m: any, root: any) {
+    if (m.reskinRoot === undefined) return false;
+    if (root) {
+      const was = m.reskinRoot;
+      if (!was) return false;
+      for (let i = 0; i < 16; i++) if (was[i] !== root[i]) return false;
+    } else if (m.reskinRoot) {
+      return false;
+    }
+    for (let s = 0; s < m.skins.length; s++) {
+      const ent = m.skins[s];
+      if (ent.skin && ent.skin.jointMatrices !== ent.buffer) return false;
+    }
+    return true;
   }
 
   // agSkin writes joint matrices (world * inverse bind) and keeps a
@@ -893,7 +958,7 @@
         if (inv) agMul(ent.model, j * 16, inv, 0, ent.buffer, j * 16);
       }
       if (!inv) ent.model.set(ent.buffer);
-      if (ent.skin) ent.skin.jointMatrices = ent.buffer;
+      if (ent.skin) { ent.skin.jointMatrices = ent.buffer; ent.skin._jointMatricesOwner = null; }
     }
   }
 
@@ -902,8 +967,9 @@
       const ent = m.skins[s];
       if (root) for (let j = 0; j < ent.joints.length; j++) agMul(ent.buffer, j * 16, root, 0, ent.model, j * 16);
       else ent.buffer.set(ent.model);
-      if (ent.skin) ent.skin.jointMatrices = ent.buffer;
+      if (ent.skin) { ent.skin.jointMatrices = ent.buffer; ent.skin._jointMatricesOwner = null; }
     }
+    agRememberRoot(m, root);
   }
 
   // Inverse of an affine 4x4 (rotation, scale, translation), column-major.
@@ -1279,14 +1345,16 @@
         else holder.hasRoot = false;
         // A placement-only entry keeps the held pose: the serial stays, so
         // the evaluator re-skins the last pose at the new root.
-        if (!src.hold) {
+        holder.state = state;
+        const record = index.byID.get(src.id);
+        // Place first: whether this frame repeats the held pose depends on
+        // where the model now stands.
+        if (record) agPlaceRecord(state, record, holder);
+        if (!src.hold && !agFrameUnchanged(record, holder, src)) {
           holder.data = agCopyModel(holder.data, src, frame);
           holder.serial++;
         }
-        holder.state = state;
-        const record = index.byID.get(src.id);
         if (!record) continue;
-        agPlaceRecord(state, record, holder);
         agInstallSampler(state, record, holder);
         applyPose(record, 0, false);
         // The pose just written is current for the new placement, so the
@@ -1295,6 +1363,20 @@
       }
     }
     return AG_APPLIED[pending ? 1 : 0];
+  }
+
+  // agFrameUnchanged is true when a full frame entry repeats the held one for
+  // a settled model, so keeping the held data (and its serial) poses exactly
+  // as copying it would: the evaluator then only re-skins for the placement.
+  function agFrameUnchanged(record: any, holder: any, src: any) {
+    const graph = record && record.clipSampler;
+    const m = graph && graph.__animGraph ? graph.model : null;
+    if (!m || !m.settled || !m.posed || m.record !== record || !holder.data || m.posedSerial !== holder.serial) return false;
+    if (m.posedScales !== (record.jointScales || null)) return false;
+    // Only an unmoved model qualifies: a re-skin at a new placement rounds
+    // differently from a full evaluation there, so a moved one evaluates.
+    if (!agReskinCurrent(m, record.rootTransform || null)) return false;
+    return agSameFrame(holder.data, src);
   }
 
   function agReachesOthers(model: any) {
@@ -1399,7 +1481,13 @@
   // It returns {applied, pending} or {applied: false, reason}; "not-ready"
   // means retry with the next frame (the command bridge or the target mount is
   // still loading).
-  function agDispatch(target: any, bytes: any) {
+  function agDispatch(target: any, bytes: any, out?: any) {
+    const result = agDispatchFrame(target, bytes);
+    if (out && typeof out.length === "number" && out.length >= AG_BATCH_HEADER) agWriteFeedbackBatch(target, result, out);
+    return result;
+  }
+
+  function agDispatchFrame(target: any, bytes: any) {
     const handle = agHandle(target);
     if (!handle) return AG_NOT_READY;
     if (!window.__gosx_scene3d_command_bridge) {
@@ -1418,6 +1506,8 @@
     } catch (error: any) {
       return { applied: false, pending: false, reason: String(error && error.message || error) };
     }
+    agLastBatch.target = target; agLastBatch.count = frame.count;
+    for (let i = 0; i < frame.count; i++) agLastBatch.ids[i] = frame.models[i].id;
     agMarker.frame = frame; agMarker.result = null; agMarker.handle = handle;
     try {
       handle.applyClipFrame(agMarker);
@@ -1426,6 +1516,56 @@
       return { applied: false, pending: false, reason };
     }
     return agMarker.result || AG_NOT_READY;
+  }
+
+  // Batched feedback. When dispatchAnimationFrame gets a Float64Array as its
+  // third argument it fills it with one record per model of the frame, in
+  // frame order, so the caller crosses the Go/JS boundary once per frame:
+  //   out[0] status: 0 applied, 1 not applied (the result carries the reason)
+  //   out[1] floats used, or, when out is too small, the floats needed
+  //   out[2] model count
+  //   out[3] layout version, 1 (a runtime that predates batching leaves it 0)
+  //   then per model: n, then n feedback floats (n is 0 when it has none)
+  // A buffer that is too small holds only the header; animationFeedbackBatch
+  // (target, out) writes the same records for the last frame into a larger one.
+  const AG_BATCH_HEADER = 4;
+  // The last applied frame's target and model IDs, reused every frame.
+  const agLastBatch = { target: null as any, ids: [] as string[], count: 0 };
+
+  function agWriteFeedbackBatch(target: any, result: any, out: any) {
+    out[0] = result && result.applied ? 0 : 1;
+    out[1] = AG_BATCH_HEADER; out[2] = 0; out[3] = 1;
+    if (out[0] !== 0) return;
+    agFillFeedbackBatch(out);
+  }
+
+  function agFillFeedbackBatch(out: any) {
+    const last = agLastBatch;
+    const handle = last.count > 0 ? agHandle(last.target) : null;
+    const state = handle ? agStates.get(handle) : null;
+    const holders = state && state._animGraphHolders ? state._animGraphHolders : null;
+    let need = AG_BATCH_HEADER;
+    for (let i = 0; i < last.count; i++) {
+      const holder = holders ? holders.get(last.ids[i]) : null;
+      need += 1 + (holder ? holder.feedbackCount : 0);
+    }
+    if (need > out.length) { out[1] = need; return; }
+    let at = AG_BATCH_HEADER;
+    for (let i = 0; i < last.count; i++) {
+      const holder = holders ? holders.get(last.ids[i]) : null;
+      const n = holder ? holder.feedbackCount : 0;
+      out[at++] = n;
+      for (let k = 0; k < n; k++) out[at++] = holder.feedback[k];
+    }
+    out[1] = at;
+    out[2] = last.count;
+  }
+
+  function agFeedbackBatch(target: any, out: any) {
+    if (!out || typeof out.length !== "number" || out.length < AG_BATCH_HEADER || agLastBatch.target !== target) return 0;
+    out[0] = 0; out[1] = AG_BATCH_HEADER; out[2] = 0; out[3] = 1;
+    agFillFeedbackBatch(out);
+    return out[1];
   }
 
   // animationFeedback(target, modelID, out) copies the model's last feedback
@@ -1478,4 +1618,5 @@
     scene3d.defineAnimationRig = agDefineRig;
     scene3d.dispatchAnimationFrame = agDispatch;
     scene3d.animationFeedback = agFeedback;
+    scene3d.animationFeedbackBatch = agFeedbackBatch;
   }
