@@ -157,6 +157,12 @@
   made 32 buffer writes a frame instead of 57. The 25-rig case matters most
   for crowds of athletes that hold a pose. WebGL2 was not changed or measured.
 
+- `action.Typed.Handler` now queues the action's declared tags when the
+  handler returns `action.Redirect(...)`. The redirect is a successful commit
+  returned as an error, and `Handler` skipped tag invalidation on that path, so
+  route modules that call `Handler()` directly served stale data after the
+  redirect. `Call` and `ServeHTTP` already invalidated correctly.
+
 - `engine.WindowToPixel` in stretch mode now maps Y with the vertical scale
   (it used the horizontal one), and points left of or above the surface now
   floor to negative pixels instead of truncating to 0.
