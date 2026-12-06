@@ -183,7 +183,8 @@ time is not newer, and cuts on `Snap` or a 500 m jump.
 
 ```go
 layout := vessel.StandardLayout(vessel.Liner()) // 14 hull-shaped decks, stairs and lifts
-scene.Vessel{ /* ... */ Decks: scene.VesselDecksFromLayout(layout) }
+// import "m31labs.dev/gosx/scene/vesseldeck" (a separate package, so scene does not link vessel)
+scene.Vessel{ /* ... */ Decks: vesseldeck.FromLayout(layout) }
 ```
 
 A `vessel.Layout` has decks (`Walk` polygons minus `Holes`, at a height `Y`),
