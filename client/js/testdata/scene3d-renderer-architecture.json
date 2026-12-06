@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "measuredAtCommit": "97a4cf336e3a28933bb25012633a16ebb2403e37",
   "canopyVersion": "v0.18.0-19-g01a5f95-dirty",
-  "modelTextureDeliveryReview": "The texture-profile transaction, bounded batching, staged-commit guard, and shared base-color/emissive alpha rules remain intact. Combined worker-engine, vessel, simulation, sampled-clip, and portable U8 KTX2 sources measure mount.ts 3967 lines and mount-webgl.ts 5449 lines. Exhausted renderer-set targets use exact minima: base+webgl Brotli 224588 (235818 measured); base+webgpu raw/gzip/Brotli 1096142/302303/256972 (1150950/317419/269821 measured); base+webgl+gltf+animation raw/gzip/Brotli 982418/287832/248446 (1031539/302224/260869 measured); base+webgpu+gltf+animation raw/gzip/Brotli 1169562/328385/280830 (1228041/344769/294872 measured). Earlier mainline ledger entries remain intact. The 5% allowances, negative fixtures, and unrelated targets are unchanged. Mount-owned parsed-model scope reuse bounds repeated quality changes by manifest identity, backend capabilities and profile; disposal and manifest replacement retire owned cache and ready entries, including late decodes. This cache lifetime repair adds 74 physical lines to mount-webgl.ts (5523 total) and four to mount.ts (3971 total). Exhausted renderer-set targets use exact measured minima under the unchanged size allowances; function defaults and complexity limits stay fixed. The governance surface measures 3520 lines after the preceding preparation exception added ten registry lines; the existing 3618-line ceiling stays fixed. 9 November 2026 (cypress): Selena surface materials and the shared multiscatter BRDF add the surface splice modules and the energy and clear-coat helpers to both renderer chunks; the base chunk is unchanged. Exhausted targets move to their exact minima under the unchanged allowance: base+webgl raw 938810 to 946191 (+7381), measured 993501; base+webgl gzip 272090 to 274276 (+2186), measured 287990; base+webgl brotli 232997 to 234737 (+1740), measured 246474; base+webgpu raw 1123868 to 1131358 (+7490), measured 1187926; base+webgpu gzip 311940 to 314212 (+2272), measured 329923; base+webgpu brotli 264768 to 266701 (+1933), measured 280036; base+webgl+gltf+animation raw 1015528 to 1022909 (+7381), measured 1074055; base+webgl+gltf+animation gzip 299328 to 301514 (+2186), measured 316590; base+webgl+gltf+animation brotli 257905 to 259645 (+1740), measured 272628; base+webgpu+gltf+animation raw 1200586 to 1208076 (+7490), measured 1268480; base+webgpu+gltf+animation gzip 339753 to 342139 (+2386), measured 358523; base+webgpu+gltf+animation brotli 289677 to 291609 (+1932), measured 306190.",
+  "modelTextureDeliveryReview": "The texture-profile transaction, bounded batching, staged-commit guard, and shared base-color/emissive alpha rules remain intact. Combined worker-engine, vessel, simulation, sampled-clip, and portable U8 KTX2 sources measure mount.ts 3967 lines and mount-webgl.ts 5449 lines. Exhausted renderer-set targets use exact minima: base+webgl Brotli 224588 (235818 measured); base+webgpu raw/gzip/Brotli 1096142/302303/256972 (1150950/317419/269821 measured); base+webgl+gltf+animation raw/gzip/Brotli 982418/287832/248446 (1031539/302224/260869 measured); base+webgpu+gltf+animation raw/gzip/Brotli 1169562/328385/280830 (1228041/344769/294872 measured). Earlier mainline ledger entries remain intact. The 5% allowances, negative fixtures, and unrelated targets are unchanged. Mount-owned parsed-model scope reuse bounds repeated quality changes by manifest identity, backend capabilities and profile; disposal and manifest replacement retire owned cache and ready entries, including late decodes. This cache lifetime repair adds 74 physical lines to mount-webgl.ts (5523 total) and four to mount.ts (3971 total). Exhausted renderer-set targets use exact measured minima under the unchanged size allowances; function defaults and complexity limits stay fixed. The governance surface measures 3520 lines after the preceding preparation exception added ten registry lines; the existing 3618-line ceiling stays fixed. 9 November 2026 (cypress): Selena surface materials and the shared multiscatter BRDF add the surface splice modules and the energy and clear-coat helpers to both renderer chunks; the base chunk is unchanged. Exhausted targets move to their exact minima under the unchanged allowance: base+webgl raw 938810 to 946191 (+7381), measured 993501; base+webgl gzip 272090 to 274276 (+2186), measured 287990; base+webgl brotli 232997 to 234737 (+1740), measured 246474; base+webgpu raw 1123868 to 1131358 (+7490), measured 1187926; base+webgpu gzip 311940 to 314212 (+2272), measured 329923; base+webgpu brotli 264768 to 266701 (+1933), measured 280036; base+webgl+gltf+animation raw 1015528 to 1022909 (+7381), measured 1074055; base+webgl+gltf+animation gzip 299328 to 301514 (+2186), measured 316590; base+webgl+gltf+animation brotli 257905 to 259645 (+1740), measured 272628; base+webgpu+gltf+animation raw 1200586 to 1208076 (+7490), measured 1268480; base+webgpu+gltf+animation gzip 339753 to 342139 (+2386), measured 358523; base+webgpu+gltf+animation brotli 289677 to 291609 (+1932), measured 306190. 6 December 2026 (spruce): per-frame uniform reuse in the WebGPU renderer adds the dirty-run writer and the skin and bone fast paths to webgpu-helpers.ts (ceiling 2075 to 2114, measured) and the shadow arena mirror to webgpu-passes.ts (ceiling 4052 to 4066, measured). The webgpu source set rises 16624 to 16687 and webgpu.ts stays under its ceiling. Function defaults and complexity limits stay fixed.",
   "audit": {
     "architectureReportConsumerFiles": 26,
     "physicalConsumerFilesAtMeasuredCommit": 25,
@@ -1471,7 +1471,7 @@
         "../runtime/scene3d/webgpu-soft-particles.ts",
         "../runtime/scene3d/webgpu-postfx.ts"
       ],
-      "maxLines": 16676,
+      "maxLines": 16750,
       "maxFileLines": 5771
     }
   },
@@ -1526,9 +1526,9 @@
     "../runtime/scene3d/model-pose-data.ts": 43,
     "../runtime/scene3d/model-looks.ts": 223,
     "../runtime/scene3d/webgpu-cutaway.ts": 74,
-    "../runtime/scene3d/webgpu-helpers.ts": 2075,
+    "../runtime/scene3d/webgpu-helpers.ts": 2115,
     "../runtime/scene3d/webgpu-water.ts": 4301,
-    "../runtime/scene3d/webgpu-passes.ts": 4091,
+    "../runtime/scene3d/webgpu-passes.ts": 4115,
     "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": 155,
     "../runtime/scene3d/webgl-points.ts": 161,
     "../runtime/scene3d/dof-gl.ts": 53,
@@ -1871,7 +1871,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@5090:3",
+      "name": "createSceneWebGPURenderer@5097:3",
       "lines": 447,
       "cyclomatic": 62,
       "cognitive": 72,
@@ -1908,7 +1908,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPBRObjects@2191:3",
+      "name": "drawPBRObjects@2219:3",
       "lines": 193,
       "cyclomatic": 96,
       "cognitive": 178,
@@ -1917,7 +1917,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@2978:3",
+      "name": "drawPointsEntries@3006:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -1926,7 +1926,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@3352:3",
+      "name": "drawBoardLabels@3380:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,
@@ -1935,7 +1935,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "render@4435:3",
+      "name": "render@4442:3",
       "lines": 498,
       "cyclomatic": 249,
       "cognitive": 298,

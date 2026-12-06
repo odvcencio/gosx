@@ -53,7 +53,7 @@ test("the skin input packer matches the byte layout of the per-field DataView pa
 });
 
 test("bone matrices are recomputed and flagged changed only when the model or a joint matrix changed", () => {
-  const api = loadSection("  function webGPUMat4MultiplyInto", "  // webGPUObjectResourceOwner returns", {
+  const api = loadSection("  // webGPUFiniteOr", "  // webGPUObjectResourceOwner returns", {
     sceneNumber: (value: any, fallback: any) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; },
     webGPUObjectModelMatrix: (obj: any) => obj.model,
   });

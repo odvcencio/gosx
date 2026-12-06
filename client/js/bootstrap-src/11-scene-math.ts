@@ -425,12 +425,18 @@
       if (!(i00 || i01 || i02 || i10 || i11 || i12 || i20 || i21 || i22)) return 0;
       return det;
     }
-    out.set([
-      c00 / det / s, c01 / det / s, c02 / det / s, 0,
-      (c * h - b * i) / det / s, (a * i - c * g) / det / s, (b * g - a * h) / det / s, 0,
-      (b * f - c * e) / det / s, (c * d - a * f) / det / s, (a * e - b * d) / det / s, 0,
-    ]);
-    if (!out.every(Number.isFinite) || !out.some(Boolean)) return 0;
+    // Element writes, not out.set([...]) and out.every: this runs for every mesh every frame and
+    // the array literal and the closure call were most of its cost.
+    out[0] = c00 / det / s; out[1] = c01 / det / s; out[2] = c02 / det / s; out[3] = 0;
+    out[4] = (c * h - b * i) / det / s; out[5] = (a * i - c * g) / det / s; out[6] = (b * g - a * h) / det / s; out[7] = 0;
+    out[8] = (b * f - c * e) / det / s; out[9] = (c * d - a * f) / det / s; out[10] = (a * e - b * d) / det / s; out[11] = 0;
+    var anySet = false;
+    for (var oi = 0; oi < 12; oi++) {
+      var ov = out[oi];
+      if (!Number.isFinite(ov)) return 0;
+      if (ov) anySet = true;
+    }
+    if (!anySet) return 0;
     return det;
   }
 
