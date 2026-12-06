@@ -1238,10 +1238,11 @@ const budgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js.gz gzip 699151 against hard limit 698968; only this exhausted target rises by the measured 183 bytes (682584 -> 682767), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured bootstrap.js raw 2397456 against hard limit 2395002; only this exhausted target rises by the measured 2454 bytes (2329466 -> 2331920), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured bootstrap.js.gz gzip 699912 against hard limit 699151; only this exhausted target rises by the measured 761 bytes (682767 -> 683528), allowance unchanged.
-    // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap.js raw 2401257 against hard limit 2397456; only this exhausted target rises by the measured 3801 bytes (2331920 -> 2335721), allowance unchanged.
-    // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap.js.gz gzip 701148 against hard limit 699912; only this exhausted target rises by the measured 1236 bytes (683528 -> 684764), allowance unchanged.
-    // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap.js raw 2401302 against hard limit 2401257; only this exhausted target rises by the measured 45 bytes (2335721 -> 2335766), allowance unchanged.
-    file: "bootstrap.js", raw: 2335766, gzip: 684764,
+    // 6 December 2026 (PR #976 (scene environment swap, animated-model reuse) merged with main after #995): measured bootstrap.js raw 2398230 against hard limit 2397456; only this exhausted target rises by the measured 774 bytes (2331920 -> 2332694), allowance unchanged.
+    // 6 December 2026 (PR #976 (scene environment swap, animated-model reuse) merged with main after #995): measured bootstrap.js.gz gzip 700221 against hard limit 699912; only this exhausted target rises by the measured 309 bytes (683528 -> 683837), allowance unchanged.
+    // 6 December 2026 (PR #998 (Scene3D overlay draw) merged with main after #976): measured bootstrap.js raw 2402076 against hard limit 2398230; only this exhausted target rises by the measured 3846 bytes (2332694 -> 2336540), allowance unchanged.
+    // 6 December 2026 (PR #998 (Scene3D overlay draw) merged with main after #976): measured bootstrap.js.gz gzip 701233 against hard limit 700221; only this exhausted target rises by the measured 1012 bytes (683837 -> 684849), allowance unchanged.
+    file: "bootstrap.js", raw: 2336540, gzip: 684849,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1289,8 +1290,9 @@ const budgets = [
     // 6 December 2026 (hub binary frames: GSXR frames reach the Go runtime and the JS codec): measured bootstrap.js.br brotli 569313 against hard limit 568781; only this exhausted target rises by the measured 532 bytes (552397 -> 552929), allowance unchanged.
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js.br brotli 569445 against hard limit 569313; only this exhausted target rises by the measured 132 bytes (552929 -> 553061), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured bootstrap.js.br brotli 570001 against hard limit 569445; only this exhausted target rises by the measured 556 bytes (553061 -> 553617), allowance unchanged.
-    // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap.js.br brotli 570829 against hard limit 570001; only this exhausted target rises by the measured 828 bytes (553617 -> 554445), allowance unchanged.
-    brotli: 554445 },
+    // 6 December 2026 (PR #976 (scene environment swap, animated-model reuse) merged with main after #995): measured bootstrap.js.br brotli 570497 against hard limit 570001; only this exhausted target rises by the measured 496 bytes (553617 -> 554113), allowance unchanged.
+    // 6 December 2026 (PR #998 (Scene3D overlay draw) merged with main after #976): measured bootstrap.js.br brotli 571174 against hard limit 570497; only this exhausted target rises by the measured 677 bytes (554113 -> 554790), allowance unchanged.
+    brotli: 554790 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw

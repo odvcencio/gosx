@@ -1046,14 +1046,38 @@ function createSceneModelHydration(host: any) {
     }
   }
 
+  // A skinned or animated model whose declaration did not change keeps its staged objects and playback
+  // record through the next generation. Restaging it copies its streams again, makes new objects the
+  // renderers upload again, and restarts its clip, all for a model nothing touched: a venue or crowd
+  // change would pay for every character in the scene. The key is the whole declaration, its place
+  // included, so a model that moved or changed in any way takes the full path alone.
+  function sceneAnimatedModelHydrationKey(state: any, model: any, modelIndex: number) {
+    if (!model || model._instancedGLB === true || model.static === true) return "";
+    const scope = state && state._modelTextureVariantScope;
+    return JSON.stringify([model.id ? "" : modelIndex, model, scope && scope.key || ""]);
+  }
+
+  function sceneReusableAnimatedModelHydration(staged: any, state: any) {
+    if (!staged || !staged.model || staged.rigidInstanceModel || !staged.objects.length || !staged.modelSkins.length ||
+        staged.points.length || staged.labels.length || staged.sprites.length || staged.html.length || staged.lights.length) return false;
+    if (state) for (const object of staged.objects) if (state.objects.get(object.id) !== object) return false;
+    return true;
+  }
+
   async function hydrateGeneration(state: any, generation: number, models: any[], counts: any) {
     const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
     const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
+    const previousAnimated = state._hydratedModelRecords && state._hydratedModelRecords.animatedModels;
     const rigidKeys = models.map(function(model: any) { return sceneRigidInstanceHydrationKey(state, model); });
     const staticKeys = models.map(function(model: any, modelIndex: any) {
       return sceneStaticModelHydrationKey(state, model, modelIndex);
     });
+    const animatedKeys = models.map(function(model: any, modelIndex: any) {
+      return rigidKeys[modelIndex] || staticKeys[modelIndex] ? "" : sceneAnimatedModelHydrationKey(state, model, modelIndex);
+    });
     const results = await Promise.all(models.map(function(model: any, modelIndex: any) {
+      const animated = animatedKeys[modelIndex] && previousAnimated && previousAnimated.get(animatedKeys[modelIndex]);
+      if (animated && sceneReusableAnimatedModelHydration(animated, state)) return { ok: true, staged: animated, reused: true };
       const key = staticKeys[modelIndex];
       const cached = key && previousStaticModels && previousStaticModels.get(key);
       if (cached && sceneReusableStaticModelHydration(cached, state)) {
@@ -1076,7 +1100,7 @@ function createSceneModelHydration(host: any) {
     }));
 
     if (!sceneModelHydrationIsCurrent({ state, generation })) {
-      sceneDestroyStagedModelHydrations(results);
+      sceneDestroyStagedModelHydrations(results.filter(function(result: any) { return !result.reused; }));
       gosxSceneEmit("info", "model-hydration-stale", {
         generation,
         currentGeneration: state._modelHydrationGeneration,
@@ -1088,7 +1112,7 @@ function createSceneModelHydration(host: any) {
 
     const failure: any = results.find(function(result) { return !result || result.ok !== true; });
     if (failure) {
-      sceneDestroyStagedModelHydrations(results); state._modelHydrationFailed = true;
+      sceneDestroyStagedModelHydrations(results.filter(function(result: any) { return !result || !result.reused; })); state._modelHydrationFailed = true;
       const failedStage = failure && failure.stage ? failure.stage : "unknown";
       const failedError = failure && failure.error;
       const failedStaged = failure && failure.staged;
@@ -1136,13 +1160,16 @@ function createSceneModelHydration(host: any) {
     // The entire generation is ready and still current. Replace the previous
     // model-derived records in one synchronous turn, preserving declaration
     // order regardless of network completion order.
-    sceneDestroyModelWasmMixers(state._modelSkins);
+    // A kept model keeps its playback record, with its mixer.
+    const keptRecords = new Set();
+    for (const result of results as any[]) if (result.reused) for (const record of result.staged.modelSkins) keptRecords.add(record);
+    sceneDestroyModelWasmMixers(Array.isArray(state._modelSkins) ? state._modelSkins.filter(function(record: any) { return !keptRecords.has(record); }) : state._modelSkins);
     sceneClearHydratedModelRecords(state);
     state._modelAnimations = [];
     state._modelSkins = [];
     // Keep only this committed generation. Moving transforms and removed
     // models cannot accumulate a history of cached geometry.
-    const hydrated = { modelCount: results.length, objects: [] as any[], points: [] as any[], labels: [] as any[], sprites: [] as any[], html: [] as any[], lights: [] as any[], staticModels: new Map(), rigidInstances: new Map(), rigidInstancesByID: new Map() };
+    const hydrated = { modelCount: results.length, objects: [] as any[], points: [] as any[], labels: [] as any[], sprites: [] as any[], html: [] as any[], lights: [] as any[], staticModels: new Map(), rigidInstances: new Map(), rigidInstancesByID: new Map(), animatedModels: new Map() };
     for (let modelIndex = 0; modelIndex < results.length; modelIndex += 1) {
       const staged = results[modelIndex].staged;
       if (staged._pendingRigidMatrix) {
@@ -1160,6 +1187,9 @@ function createSceneModelHydration(host: any) {
       }
       if (staticKeys[modelIndex] && sceneReusableStaticModelHydration(staged, null)) {
         hydrated.staticModels.set(staticKeys[modelIndex], staged);
+      }
+      if (animatedKeys[modelIndex] && sceneReusableAnimatedModelHydration(staged, null)) {
+        hydrated.animatedModels.set(animatedKeys[modelIndex], staged);
       }
       if (rigidKeys[modelIndex] && sceneReusableRigidInstance(staged, null)) {
         for (const object of staged.objects) {
