@@ -437,6 +437,18 @@ func runStress(t *testing.T, base string, spec stressSpec) (stressSummary, stres
 		name := "game-stress-" + strings.NewReplacer("/", "-", "@", "-").Replace(spec.label()) + ".cpuprofile"
 		_ = os.WriteFile(filepath.Join(os.Getenv("GOSX_STRESS_OUT"), name), data, 0o644)
 	}
+	// A slow runner reaches the checkpoint tick late (a software rasterizer
+	// holds the main-thread engine to about 28 ticks per second, so tick 300
+	// falls near the end of the window). Wait for its hash instead of racing it.
+	hashDeadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(hashDeadline) {
+		var seen bool
+		browser.eval(t, `__stress.hasHash(300)`, &seen)
+		if seen {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 	var raw string
 	browser.eval(t, fmt.Sprintf(`__stress.collect(%f)`, from), &raw)
 	if dir := os.Getenv("GOSX_STRESS_OUT"); dir != "" {

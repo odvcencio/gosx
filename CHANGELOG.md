@@ -156,6 +156,10 @@
   to 201 ms to 112 to 117 ms, and a scene with 25 of 50 rigs standing still
   made 32 buffer writes a frame instead of 57. The 25-rig case matters most
   for crowds of athletes that hold a pose. WebGL2 was not changed or measured.
+- The game-stress smoke test (`e2e/game_stress_e2e_test.go`) now waits for the
+  engine to send the tick-300 state hash before it collects. On a slow runner
+  the main-thread engine reached tick 300 after the fixed 12 s window ended, so
+  the test read an empty hash and reported a false determinism failure.
 
 - A page served without a runtime build (for example under `go test` or bare `go run`) again carries its data: the `gosx-manifest` JSON (commands, stores, signals, engines) and the document contract's feature paths stay in the HTML, with `bootstrapMode` set to `none`. Since `d6ee4a7612` the server dropped them along with the script tags, which broke consumer tests that read the manifest (cicada's shell tests). Only the executable script, preload and navigation tags are left out now.
 - `action.Typed.Handler` now queues the action's declared tags when the
