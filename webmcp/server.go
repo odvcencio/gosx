@@ -1,0 +1,331 @@
+// Package webmcp implements a Streamable HTTP Model Context Protocol (MCP)
+// JSON-RPC 2.0 server, a W3C WebMCP browser manifest endpoint, and progressive
+// HTML form tool attributes for GoSX applications.
+package webmcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"m31labs.dev/gosx/markup"
+	"m31labs.dev/gosx/ratelimit"
+	"m31labs.dev/gosx/webmcp/wire"
+)
+
+const defaultMaxBodyBytes = 1 << 20
+
+// Tool defines one typed MCP / WebMCP tool parameterized over caller context C.
+type Tool[C any] struct {
+	Name        string
+	Description string
+	InputSchema any // map[string]any, struct, or json.RawMessage
+	Annotations wire.Annotations
+	Allow       func(C) bool
+	Execute     func(ctx context.Context, caller C, rawArgs json.RawMessage) (any, error)
+}
+
+// Config configures a typed WebMCP / MCP Server.
+type Config[C any] struct {
+	ServerName       string
+	ServerVersion    string
+	Instructions     string
+	ManifestProtocol string // defaults to "webmcp-v1"
+	EndpointPath     string // defaults to "/mcp"
+	MaxBodyBytes     int64  // defaults to 1 MiB
+	Limiter          *ratelimit.Keyed
+	RateLimit        int           // defaults to 60 when Limiter != nil
+	RateWindow       time.Duration // defaults to time.Minute when Limiter != nil
+	LimiterKey       func(*http.Request, C) string
+	Tools            []Tool[C]
+}
+
+type compiledTool[C any] struct {
+	def      Tool[C]
+	manifest wire.ManifestTool
+}
+
+// Server serves JSON-RPC 2.0 MCP requests and W3C WebMCP tool manifests.
+type Server[C any] struct {
+	cfg   Config[C]
+	tools []compiledTool[C]
+	byID  map[string]int
+}
+
+// NewServer compiles tool schemas and returns a ready Server.
+func NewServer[C any](cfg Config[C]) *Server[C] {
+	if cfg.ServerName == "" {
+		cfg.ServerName = "gosx-webmcp"
+	}
+	if cfg.ServerVersion == "" {
+		cfg.ServerVersion = "1.0.0"
+	}
+	if cfg.EndpointPath == "" {
+		cfg.EndpointPath = "/mcp"
+	}
+	if cfg.ManifestProtocol == "" {
+		cfg.ManifestProtocol = "webmcp-v1"
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		cfg.MaxBodyBytes = defaultMaxBodyBytes
+	}
+	if cfg.Limiter != nil {
+		if cfg.RateLimit <= 0 {
+			cfg.RateLimit = 60
+		}
+		if cfg.RateWindow <= 0 {
+			cfg.RateWindow = time.Minute
+		}
+	}
+	s := &Server[C]{
+		cfg:   cfg,
+		tools: make([]compiledTool[C], 0, len(cfg.Tools)),
+		byID:  make(map[string]int, len(cfg.Tools)),
+	}
+	for _, t := range cfg.Tools {
+		rawSchema := marshalSchema(t.InputSchema)
+		idx := len(s.tools)
+		s.byID[t.Name] = idx
+		s.tools = append(s.tools, compiledTool[C]{
+			def: t,
+			manifest: wire.ManifestTool{
+				Name:        t.Name,
+				Description: t.Description,
+				InputSchema: rawSchema,
+				Annotations: t.Annotations,
+			},
+		})
+	}
+	return s
+}
+
+func marshalSchema(schema any) json.RawMessage {
+	switch v := schema.(type) {
+	case nil:
+		return json.RawMessage(`{"type":"object","additionalProperties":false}`)
+	case json.RawMessage:
+		if len(v) > 0 {
+			return v
+		}
+		return json.RawMessage(`{"type":"object","additionalProperties":false}`)
+	default:
+		b, err := json.Marshal(v)
+		if err != nil || len(b) == 0 {
+			return json.RawMessage(`{"type":"object","additionalProperties":false}`)
+		}
+		return json.RawMessage(b)
+	}
+}
+
+// ToolsFor returns the manifest descriptors permitted for caller.
+func (s *Server[C]) ToolsFor(caller C) []wire.ManifestTool {
+	out := make([]wire.ManifestTool, 0, len(s.tools))
+	for _, entry := range s.tools {
+		if entry.def.Allow == nil || entry.def.Allow(caller) {
+			out = append(out, entry.manifest)
+		}
+	}
+	return out
+}
+
+// ServeManifest writes the W3C WebMCP discovery JSON for browser bridges.
+func (s *Server[C]) ServeManifest(w http.ResponseWriter, r *http.Request, caller C, role string, manifestCtx ...map[string]any) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var ctxMap map[string]any
+	if len(manifestCtx) > 0 {
+		ctxMap = manifestCtx[0]
+	}
+	payload := wire.Manifest{
+		Protocol:    s.cfg.ManifestProtocol,
+		MCPEndpoint: s.cfg.EndpointPath,
+		Role:        role,
+		Context:     ctxMap,
+		Tools:       s.ToolsFor(caller),
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// ServeRPC handles one Streamable HTTP JSON-RPC 2.0 MCP request or notification.
+func (s *Server[C]) ServeRPC(w http.ResponseWriter, r *http.Request, caller C) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.cfg.Limiter != nil {
+		key := "mcp"
+		if s.cfg.LimiterKey != nil {
+			if custom := strings.TrimSpace(s.cfg.LimiterKey(r, caller)); custom != "" {
+				key = custom
+			}
+		}
+		if !s.cfg.Limiter.Allow(key, s.cfg.RateLimit, s.cfg.RateWindow) {
+			w.Header().Set("Retry-After", "1")
+			writeRPCError(w, http.StatusTooManyRequests, json.RawMessage("null"), wire.CodeRateLimited, "Rate limit exceeded")
+			return
+		}
+	}
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if ct != "" && !strings.HasPrefix(ct, "application/json") {
+		writeRPCError(w, http.StatusUnsupportedMediaType, json.RawMessage("null"), wire.CodeInvalidRequest, "Content-Type must be application/json")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, s.cfg.MaxBodyBytes+1))
+	if err != nil {
+		writeRPCError(w, http.StatusBadRequest, json.RawMessage("null"), wire.CodeParseError, "Failed to read request body")
+		return
+	}
+	if int64(len(body)) > s.cfg.MaxBodyBytes {
+		writeRPCError(w, http.StatusRequestEntityTooLarge, json.RawMessage("null"), wire.CodeInvalidRequest, "Request body exceeds limit")
+		return
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		writeRPCError(w, http.StatusBadRequest, json.RawMessage("null"), wire.CodeParseError, "Expected a JSON-RPC 2.0 object")
+		return
+	}
+
+	var req wire.RPCRequest
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		writeRPCError(w, http.StatusBadRequest, json.RawMessage("null"), wire.CodeParseError, "Malformed JSON-RPC payload")
+		return
+	}
+	if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
+		id := req.ID
+		if len(id) == 0 {
+			id = json.RawMessage("null")
+		}
+		writeRPCError(w, http.StatusBadRequest, id, wire.CodeInvalidRequest, "Invalid JSON-RPC 2.0 envelope")
+		return
+	}
+
+	// JSON-RPC notifications omit ID and finish with 202 Accepted.
+	if len(bytes.TrimSpace(req.ID)) == 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	switch req.Method {
+	case "initialize":
+		result := map[string]any{
+			"protocolVersion": wire.ProtocolVersion,
+			"capabilities": map[string]any{
+				"tools": map[string]any{"listChanged": false},
+			},
+			"serverInfo": map[string]any{
+				"name":    s.cfg.ServerName,
+				"version": s.cfg.ServerVersion,
+			},
+		}
+		if s.cfg.Instructions != "" {
+			result["instructions"] = s.cfg.Instructions
+		}
+		writeRPCResult(w, req.ID, result)
+	case "ping":
+		writeRPCResult(w, req.ID, map[string]any{})
+	case "tools/list":
+		writeRPCResult(w, req.ID, map[string]any{
+			"tools": s.ToolsFor(caller),
+		})
+	case "tools/call":
+		s.handleCall(w, r, caller, req)
+	default:
+		writeRPCError(w, http.StatusOK, req.ID, wire.CodeMethodNotFound, "Unsupported MCP method: "+req.Method)
+	}
+}
+
+func (s *Server[C]) handleCall(w http.ResponseWriter, r *http.Request, caller C, req wire.RPCRequest) {
+	var params wire.CallParams
+	if len(bytes.TrimSpace(req.Params)) == 0 || json.Unmarshal(req.Params, &params) != nil || strings.TrimSpace(params.Name) == "" {
+		writeRPCError(w, http.StatusOK, req.ID, wire.CodeInvalidParams, "tools/call requires a tool name")
+		return
+	}
+	idx, ok := s.byID[params.Name]
+	if !ok {
+		writeRPCError(w, http.StatusOK, req.ID, wire.CodeMethodNotFound, "Unknown tool: "+params.Name)
+		return
+	}
+	entry := s.tools[idx]
+	if entry.def.Allow != nil && !entry.def.Allow(caller) {
+		writeRPCError(w, http.StatusOK, req.ID, wire.CodeForbidden, "Insufficient role permissions for "+params.Name)
+		return
+	}
+	args := bytes.TrimSpace(params.Arguments)
+	if len(args) == 0 || bytes.Equal(args, []byte("null")) {
+		args = []byte("{}")
+	}
+	if args[0] != '{' {
+		writeRPCError(w, http.StatusOK, req.ID, wire.CodeInvalidParams, "Tool arguments must be a JSON object")
+		return
+	}
+	value, err := entry.def.Execute(r.Context(), caller, json.RawMessage(args))
+	if err != nil {
+		var rpcErr *wire.Error
+		if errors.As(err, &rpcErr) && rpcErr != nil {
+			writeRPCError(w, http.StatusOK, req.ID, rpcErr.Code, rpcErr.Message)
+			return
+		}
+		writeRPCResult(w, req.ID, wire.CallResult{
+			Content: []wire.ContentBlock{{Type: "text", Text: err.Error()}},
+			IsError: true,
+		})
+		return
+	}
+	formatted, mErr := json.MarshalIndent(value, "", "  ")
+	if mErr != nil {
+		writeRPCError(w, http.StatusOK, req.ID, wire.CodeInternalError, "Failed to serialize tool result")
+		return
+	}
+	writeRPCResult(w, req.ID, wire.CallResult{
+		Content:           []wire.ContentBlock{{Type: "text", Text: string(formatted)}},
+		StructuredContent: value,
+	})
+}
+
+func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(wire.RPCResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Result:  result,
+	})
+}
+
+func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(wire.RPCResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error:   &wire.RPCError{Code: code, Message: message},
+	})
+}
+
+// FormAttrs returns progressive-enhancement W3C WebMCP attributes for HTML forms.
+func FormAttrs(toolName, description string) markup.AttrList {
+	name := strings.TrimSpace(toolName)
+	if name == "" {
+		return nil
+	}
+	return markup.Attrs(
+		markup.Attr("toolname", name),
+		markup.Attr("tooldescription", strings.TrimSpace(description)),
+		markup.Attr("data-webmcp-tool", name),
+	)
+}
