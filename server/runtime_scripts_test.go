@@ -15,6 +15,7 @@ import (
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/game/audio/worklet"
 )
 
@@ -136,5 +137,57 @@ func TestRuntimeScriptsUseManifestBytesAndOldHashFallback(t *testing.T) {
 		if next.Code != http.StatusNotModified || next.Header().Get("Cache-Control") != "no-cache" {
 			t.Fatalf("old hash revalidation: status=%d cache=%q", next.Code, next.Header().Get("Cache-Control"))
 		}
+	}
+}
+
+// A page served without a runtime build loads no script, but its HTML still
+// declares what the page needs: the hydration manifest and the document
+// contract with the engine and feature chunk paths. Tests and tools that read
+// the HTML depend on that, so a missing build must drop only executable tags.
+func TestNoRuntimeBuildKeepsManifestAndDocumentContract(t *testing.T) {
+	app := New()
+	app.SetRuntimeRoot(t.TempDir())
+	app.EnableNavigation()
+	app.Page("GET /", func(ctx *Context) gosx.Node {
+		if err := ctx.Runtime().RequireFeature("engine-bridge"); err != nil {
+			t.Error(err)
+		}
+		return ctx.Engine(engine.Config{
+			Name:     "UnbuiltFixture",
+			Kind:     engine.KindSurface,
+			Runtime:  engine.RuntimeGoWASM,
+			WASMPath: "/engines/fixture.wasm",
+		}, gosx.El("span", gosx.Text("fallback")))
+	})
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	w := httptest.NewRecorder()
+	app.Build().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	body := w.Body.String()
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d", w.Code)
+	}
+	for _, want := range []string{
+		`<script id="gosx-manifest" type="application/json"`,
+		`"component":"UnbuiltFixture"`,
+		`"bootstrapFeatureEngineBridgePath":"/gosx/bootstrap-feature-engine-bridge.js"`,
+		`"bootstrapFeatureEnginesPath":"/gosx/bootstrap-feature-engines.js"`,
+		`"bootstrapMode":"none"`,
+		`"enhancement":{"bootstrap":false,"runtime":false,"navigation":false}`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("unbuilt page lacks %s\n%s", want, body)
+		}
+	}
+	for _, banned := range []string{"<script defer", "data-gosx-script=", `data-gosx-navigation="true"`, "rel=\"preload\"", "data-gosx-bootstrap-mode"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("unbuilt page emitted %s\n%s", banned, body)
+		}
+	}
+	if !strings.Contains(logs.String(), "no runtime build") {
+		t.Errorf("missing-build log absent: %q", logs.String())
 	}
 }
