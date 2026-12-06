@@ -210,6 +210,13 @@ func (a *Typed[In, Out]) Handler() Handler {
 		}
 		out, err := a.handler(ctx, in)
 		if err != nil {
+			// A redirect (action.Redirect) is a successful commit returned as
+			// an error. Queue the declared tags so the redirect response
+			// invalidates them, as Call does.
+			var resErr *ResultError
+			if ctx != nil && len(a.tags) > 0 && errors.As(err, &resErr) && resErr.Result.OK {
+				ctx.InvalidateTags(a.tags...)
+			}
 			return err
 		}
 		if ctx != nil && len(a.tags) > 0 {
