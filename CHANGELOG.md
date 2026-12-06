@@ -4,6 +4,17 @@
 
 ### Added
 
+- Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
+  width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
+  in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
+  `CommandSetRibbonPoints` (kind 18) replaces the points each frame, as
+  little-endian float32 triples in base64, with no new object. The renderer
+  rewrites one existing buffer per ribbon (`bufferSubData` in WebGL,
+  `queue.writeBuffer` in WebGPU) and reallocates only when capacity grows.
+  `RibbonTrail` is an allocation-free ring buffer that builds the command, and
+  `DiffScene` turns a points-only change into it. The renderer lives in the lazy
+  `bootstrap-feature-scene3d-ribbon.js` chunk, advertised only for scenes that
+  declare a ribbon. Guide: `docs/scene3d-ribbons.md`. Closes #992 (option 1).
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
