@@ -5,6 +5,7 @@ These are the guides, by topic. The [package map](packages.md) shows where each 
 islands, the CLI). The [package table](../README.md#packages) lists the main packages.
 The hosted docs site is gosx.m31labs.dev.
 
+- [OpenGame adapter](opengame.md): run a Go WebAssembly game on OpenGame (ready, pause, mute, player, fullscreen, events) with no JavaScript.
 - [Package map](packages.md): every importable package, with its layer, stability tier and whether it has Go files for js/wasm. Generated from the tree.
 - [v0.62+ capabilities developer guide](lazy-scene3d-features.md): AOT islands, streaming SSR, typed RPC, GSXR signals, HTMLSurface v2, `@scene3d` v2, Selena ABI v3 / Elio Synth, content-gated WebGPU pipelines, 64-bit floating origin, Worklet HRTF audio, motion studio, and rollback/edge deployment.
 - [Stability tiers](STABILITY.md): what stable, experimental and internal-use mean.

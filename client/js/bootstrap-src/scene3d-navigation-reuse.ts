@@ -21,6 +21,7 @@
     "pointQualityGroups",
     "backendCaps",
     "shaderLib",
+    "modelTemplates",
     "motionProgram",
     "materialMotionProgram",
   ]);

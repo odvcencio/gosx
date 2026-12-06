@@ -32,9 +32,18 @@
     }
     // A spectral ocean needs the FFT chunk; if it cannot load, the renderer keeps the Gerstner ocean.
     if ((props.scene || props).environment?.ocean?.spectrum || ((props.scene || props).computeGraphs || props.computeGraphs)?.length) { try { await ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; }
-    for (const [on, kind, key] of [[props.shaderWarmup, "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
-    // Decals and motion blur live in their own chunk, loaded before the first frame; without it the renderers skip those effects.
-    if (scenePostEffects(props).some((effect: any) => effect.kind === "decals" || effect.kind === "motionBlur")) { try { await ensureSceneGatedFeatureLoaded("depthfx", "gosxScene3dDepthfxUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } await sceneLoadLazyChunks(props, { mount });
+    for (const [on, kind, key] of [[sceneShaderWarmupSpec(props), "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
+    // Warmup may declare a depth effect before it appears in the live chain.
+    const warmupEffects = sceneShaderWarmupSpec(props)?.postEffects;
+    const usesDepthFX = (effect: any) => {
+      const kind = typeof effect === "string" ? effect : effect?.kind;
+      return kind === "decals" || kind === "motionBlur";
+    };
+    if (scenePostEffects(props).some(usesDepthFX) || (Array.isArray(warmupEffects) && warmupEffects.some(usesDepthFX))) {
+      try { await ensureSceneGatedFeatureLoaded("depthfx", "gosxScene3dDepthfxUrl", ""); } catch (_e) {}
+      if (!scene3DFactoryCurrent()) return {};
+    }
+    await sceneLoadLazyChunks(props, { mount });
     const runtimeScene = ctx.runtimeMode === "shared" && Boolean(ctx.programRef);
     function scene3DFactoryCurrent() { return !ctx.isCurrent || ctx.isCurrent(); }
     let initialRuntimeCommands = null;
@@ -85,7 +94,7 @@
     // Settle lazy WebGL and compute before first renderer creation/fallback.
     await settlePreferredWebGLBackend(props, capability);
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
-    await settleSceneComputeFeature(sceneState);
+    await settleSceneComputeFeature(sceneState, props);
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     if (initialRuntimeCommands) {
       await applySceneCommands(sceneState, initialRuntimeCommands);
@@ -3223,7 +3232,7 @@
       ), sceneState, sceneControlHandle);
       sceneFrameOwnerRetain(frameOwner, bundleSerial, renderer, viewport, activeCamera);
       latestBundle.ribbons = sceneStateRibbons(sceneState);
-      latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
+      latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeBudgetScale = computeQualityScale; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
       publishMountedSceneCamera(latestBundle.camera, reason || "render");
       // point-quality-skipped: entries dropped by sceneFilterPointsByQualityGroups
       // this frame (0 when no ladder is active or nothing was tagged). Same
@@ -3580,6 +3589,15 @@
       },
       // getFrameStats() is the frame meter's window (frame-owner.ts): what a player's own readout shows.
       getFrameStats() { return sceneFrameMeterStats(frameOwner, mount.__gosxScene3DRenderBackendTruth, mount.__gosxScene3DQualityState, viewport); },
+      getFrameDiagnostics() {
+        const gpu = renderer?.kind === "webgpu" ? mount.__gosxScene3DWebGPUStats : null;
+        return {
+          executedPasses: gpu?.executedPasses?.slice() || [],
+          shadersCreated: gpu?.shadersCreated || 0,
+          pipelinesCreated: gpu?.pipelinesCreated || 0,
+          computeBudgetScale: sceneQualityLadderComputeBudgetScale(adaptiveQuality),
+        };
+      },
       getTelemetry() {
         /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ return {
           camera: currentMountedSceneCamera(),
@@ -3666,6 +3684,19 @@
         }
         const bindings = sceneDOMRegionBindings(partial);
         if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
+        if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {
+          const rung = Math.floor(sceneNumber(partial.qualityRung, -1));
+          const now = sceneNowMilliseconds();
+          Object.assign(adaptiveQuality, { rungPinned: rung >= 0 });
+          if (rung >= 0) {
+            sceneQualityLadderSetRung(adaptiveQuality, rung, "manual", now);
+          } else {
+            adaptiveQuality.resumePending = true;
+            adaptiveQuality.badFrames = adaptiveQuality.goodFrames = adaptiveQuality.severeFrames = 0;
+          }
+          if (sceneApplyQualityLadderRung(sceneState, adaptiveQuality)) applyScenePostFXState(mount, sceneState);
+          applySceneAdaptiveQualityState(mount, adaptiveQuality, now, true);
+        }
         if (Object.prototype.hasOwnProperty.call(partial, "postEffects") && domRegionTracker) {
           domRegionTracker.configure(sceneState.postEffects);
         }

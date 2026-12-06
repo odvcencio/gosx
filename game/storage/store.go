@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -12,6 +13,44 @@ import (
 // localStorage should look to game code: a normal cache miss, not a fatal
 // error.
 var ErrNoBackend = errors.New("storage: no backend")
+
+// ErrConflict is returned when a compare-and-swap write observes that the
+// underlying durable store changed concurrently (for example from another tab).
+var ErrConflict = errors.New("storage: concurrent modification conflict")
+
+// ErrAtomicUnsupported is returned when an operation needs an atomic
+// compare-and-write that the backend cannot provide. The operation did not run.
+var ErrAtomicUnsupported = errors.New("storage: backend cannot compare and write atomically")
+
+// FreshReader is an optional Backend extension that bypasses tab-local read
+// caches and reads the current durable value from the underlying store.
+type FreshReader interface {
+	ReadFresh(ctx context.Context, key string) (value string, found bool, err error)
+}
+
+// DurableSetter is an optional Backend extension that blocks until a write
+// is durably committed and verified.
+type DurableSetter interface {
+	SetDurable(ctx context.Context, key, value string) error
+}
+
+// CASBackend is an optional Backend extension that atomically checks and sets a
+// key against durable storage.
+type CASBackend interface {
+	SwapIfMatch(ctx context.Context, key, expectVal string, expectExists bool, newVal string) (actual string, actualExists bool, err error)
+}
+
+// ConditionalDeleter is an optional Backend extension that deletes a key only
+// while it still holds expectVal, as one atomic step. It returns ErrConflict
+// when the key changed or is absent.
+type ConditionalDeleter interface {
+	DeleteIfMatch(ctx context.Context, key, expectVal string) error
+}
+
+// Flusher is an optional Backend extension that awaits pending writes.
+type Flusher interface {
+	Flush(ctx context.Context) error
+}
 
 // Backend is a raw string key/value store. Every method reports failure
 // through its return value; a Backend must never panic, even when the
@@ -105,6 +144,82 @@ func (n *Namespaced) Delete(key string) error {
 		return ErrNoBackend
 	}
 	return n.backend.Delete(n.key(key))
+}
+
+// Backend returns the wrapped Backend (nil when constructed with nil).
+func (n *Namespaced) Backend() Backend {
+	if n == nil {
+		return nil
+	}
+	return n.backend
+}
+
+// ReadFresh bypasses any tab-local cache when the backend implements FreshReader,
+// otherwise falling back to Read.
+func (n *Namespaced) ReadFresh(ctx context.Context, key string) (string, bool, error) {
+	if n == nil || n.backend == nil {
+		return "", false, ErrNoBackend
+	}
+	if fr, ok := n.backend.(FreshReader); ok {
+		return fr.ReadFresh(ctx, n.key(key))
+	}
+	return n.Read(key)
+}
+
+// SetDurable writes and verifies durable commit when the backend implements
+// DurableSetter, otherwise falling back to Set + Flush.
+func (n *Namespaced) SetDurable(ctx context.Context, key, value string) error {
+	if n == nil || n.backend == nil {
+		return ErrNoBackend
+	}
+	if ds, ok := n.backend.(DurableSetter); ok {
+		return ds.SetDurable(ctx, n.key(key), value)
+	}
+	if err := n.backend.Set(n.key(key), value); err != nil {
+		return err
+	}
+	return n.Flush(ctx)
+}
+
+// SwapIfMatch atomically writes newVal if key's durable value matches
+// (expectVal, expectExists). Returns ErrConflict with the observed durable state
+// when another writer changed the key concurrently. A backend that is not a
+// CASBackend returns ErrAtomicUnsupported and writes nothing.
+func (n *Namespaced) SwapIfMatch(ctx context.Context, key, expectVal string, expectExists bool, newVal string) (string, bool, error) {
+	if n == nil || n.backend == nil {
+		return "", false, ErrNoBackend
+	}
+	fullKey := n.key(key)
+	if cas, ok := n.backend.(CASBackend); ok {
+		return cas.SwapIfMatch(ctx, fullKey, expectVal, expectExists, newVal)
+	}
+	// A read followed by a write races with every other writer, so a backend
+	// without an atomic compare-and-write must not pretend to offer one.
+	return "", false, ErrAtomicUnsupported
+}
+
+// DeleteIfMatch deletes key only while its value is still expectVal. It
+// returns ErrConflict when the value changed and ErrAtomicUnsupported when the
+// backend cannot delete conditionally.
+func (n *Namespaced) DeleteIfMatch(ctx context.Context, key, expectVal string) error {
+	if n == nil || n.backend == nil {
+		return ErrNoBackend
+	}
+	if cd, ok := n.backend.(ConditionalDeleter); ok {
+		return cd.DeleteIfMatch(ctx, n.key(key), expectVal)
+	}
+	return ErrAtomicUnsupported
+}
+
+// Flush awaits pending durable writes when the backend implements Flusher.
+func (n *Namespaced) Flush(ctx context.Context) error {
+	if n == nil || n.backend == nil {
+		return ErrNoBackend
+	}
+	if f, ok := n.backend.(Flusher); ok {
+		return f.Flush(ctx)
+	}
+	return nil
 }
 
 // GetJSON decodes the JSON value stored at key into T. It returns false if

@@ -687,7 +687,7 @@ interface RenderGraphExecutor {
     usage: string[];
   }): { texture: any; view: any } {
     const texDim = desc.dimension === "3d" ? "3d" : "2d";
-    const viewDim = desc.dimension === "3d" ? "3d" : (desc.dimension === "2d-array" ? "2d-array" : "2d");
+    const viewDim = desc.dimension;
     const size = desc.dimension === "2d" ? [desc.width, desc.height, 1] : [desc.width, desc.height, desc.depthOrArrayLayers];
     const texture = device.createTexture(Object.assign(
       { label, dimension: texDim, size, format: desc.format, mipLevelCount: desc.mipLevelCount, usage: rgUsageMask(desc.usage) },

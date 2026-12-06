@@ -116,8 +116,8 @@ fn gosxClusterLightIndex(slot: u32) -> u32 {
     queueWebGPUAttribute(telemetry, "data-gosx-scene3d-light-cluster-max", grid?.data ? String(grid.max) : "");
     queueWebGPUAttribute(telemetry, "data-gosx-scene3d-light-cluster-bytes", String((grid?.words || 0) * 4));
     queueWebGPUAttribute(telemetry, "data-gosx-scene3d-light-cluster-build-ms", (grid?.buildMS || 0).toFixed(3));
-    if (builder) telemetry.clusteredFrames = (telemetry.clusteredFrames || 0) + 1;
-    else if (grid) telemetry.clusterFallbackFrames = (telemetry.clusterFallbackFrames || 0) + 1;
+    if (builder) { telemetry.clusteredFrames = (telemetry.clusteredFrames || 0) + 1; telemetry.clusteredLightCount = count; }
+    else { telemetry.clusteredLightCount = 0; if (grid) telemetry.clusterFallbackFrames = (telemetry.clusterFallbackFrames || 0) + 1; }
     queueWebGPUAttribute(telemetry, "data-gosx-scene3d-light-cluster-frames", String(telemetry.clusteredFrames || 0));
     queueWebGPUAttribute(telemetry, "data-gosx-scene3d-light-cluster-fallback-frames", String(telemetry.clusterFallbackFrames || 0));
   }

@@ -91,3 +91,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## OpenGame SDK
+
+Source: https://github.com/opengamehq/opengame (`packages/sdk`), published as
+`@opengamehq/sdk`
+
+Version: 0.5.1
+
+Licence: Apache-2.0 (the package's `package.json` declares it; the published
+tarball carries no separate `LICENSE` file, and its `opengame-global.js.LEGAL.txt`
+states that the build bundles no third-party runtime dependency).
+
+Vendored unchanged as `client/js/vendor/opengame-sdk.ts` (the package's
+`dist/opengame-global.js`, a self-contained classic script). It is built into
+the `opengame-sdk` runtime chunk, which the OpenGame adapter
+(`platform/opengame`) loads only inside an OpenGame frame. To update, run
+`npm pack @opengamehq/sdk`, copy `dist/opengame-global.js` over the vendored
+file, record the version here, and run `make build-bootstrap`.

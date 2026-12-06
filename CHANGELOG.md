@@ -26,6 +26,15 @@
 
 ### Added
 
+- `platform/opengame` is the host adapter for OpenGame (opengame.io). A Go
+  WebAssembly game calls `Init`, `Ready`, `OnPause`, `OnHostMute`,
+  `OnPlayerChange`, `RequestFullscreen` and `Track`; the page opts in with
+  `RequireFeature(opengame.Feature)`. Two build-only runtime chunks carry it:
+  `opengame` (the bridge, a few hundred bytes of gzip) and `opengame-sdk` (the
+  vendored `@opengamehq/sdk` 0.5.1, Apache-2.0), which loads only inside an
+  OpenGame frame. Outside OpenGame every call does nothing and nothing waits.
+- `actions.BrowserConfig.PreventWheel` makes the wheel listener active and lets
+  a game cancel the wheel turns it uses, so the page around it does not scroll.
 - Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
   width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
   in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
@@ -201,6 +210,22 @@
   to 201 ms to 112 to 117 ms, and a scene with 25 of 50 rigs standing still
   made 32 buffer writes a frame instead of 57. The 25-rig case matters most
   for crowds of athletes that hold a pose. WebGL2 was not changed or measured.
+
+- Scene3D model hydration no longer restages characters a command did not change.
+  A command that rebuilds the hydration set (a new crowd batch, a replaced model
+  list, a move of one model) restaged every skinned or animated model, so the
+  renderers copied and uploaded every character's streams again and restarted
+  every clip. On the same scene (45 skinned characters, 2,000 crowd instances), a
+  crowd command's frame after commit fell from 55 to 6 ms on WebGPU and from 21 to
+  5 ms on WebGL2, and the upload from 41.7 MB to 0.25 MB. An animated model whose
+  declaration is unchanged keeps its staged objects and its playback record; the
+  model a command changed is staged alone. Skinned models of one asset also share
+  one bind-pose vertices object, so the GPU keeps one packed copy for all of them.
+  Models with morph targets or attachments keep their own streams. A model that
+  reached a pose through a clip, pose or computed-pose frame now keeps that pose
+  through an unrelated rehydration instead of returning to its declared one.
+  `scripts/scene3d-environment-swap-bench.mts` measures the frame that applies a
+  batch of lighting, environment, venue and model commands, with device calls.
 - The rooms e2e test (`TestDocsRoomsDemoPlaysAFullRoundWithABot`) no longer
   fails when the client reports the zero room phase, `unknown`, before the
   room's first phase arrives. The phase-order check now skips a leading

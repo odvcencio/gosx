@@ -62,7 +62,10 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 	"BackendCaps": func(ir *SceneIR) {
 		ir.BackendCaps = &capability.BackendCaps{Capable: []capability.Backend{"webgl"}}
 	},
-	"ShaderLib":             func(ir *SceneIR) { ir.ShaderLib = map[string]string{"sl:0123456789abcdef": "fn main() {}"} },
+	"ShaderLib": func(ir *SceneIR) { ir.ShaderLib = map[string]string{"sl:0123456789abcdef": "fn main() {}"} },
+	"ModelTemplates": func(ir *SceneIR) {
+		ir.ModelTemplates = map[string]ModelTemplateIR{"mt:0123456789abcdef": {Attachments: []AttachmentIR{{Name: "n", Src: "s", Joint: "j"}}}}
+	},
 	"SpinTracks":            func(ir *SceneIR) { ir.SpinTracks = append(ir.SpinTracks, motion.Track{Prop: "rotation"}) },
 	"MotionProgram":         func(ir *SceneIR) { ir.MotionProgram = []byte{1, 2, 3} },
 	"MaterialTracks":        func(ir *SceneIR) { ir.MaterialTracks = append(ir.MaterialTracks, motion.Track{Prop: "color"}) },

@@ -2396,7 +2396,7 @@
 
   // webGPUSweepInstancedCacheOwners frees the cached buffers of instanced
   // meshes that have not drawn for 120 rendered frames.
-  function webGPUSweepInstancedCacheOwners(drawState: any, device: any) {
+  function webGPUSweepInstancedCacheOwners(drawState: any, device: any) { wgpuSweepInstancedGeometry(drawState, device);
     drawState.instancedCacheOwners.forEach(function(owner, meshId) {
       if (drawState.meshState.instancedCacheOwnerEpoch - owner.seenEpoch <= 120) return;
       var slots = Object.keys(owner).filter(function(slot) { return drawState.meshState.pointsEntryGPUBuffers.has(owner[slot]); });
@@ -3603,28 +3603,32 @@
     var mount = telemetryState.canvas && telemetryState.canvas.parentNode;
     if (!mount) return;
     telemetryState.timing.webGPUFrameSeq += 1;
-    var published = stats; published.shadowCasterDraws = telemetryState.shadowCasterDraws; telemetryState.shadowCasterDraws = 0;
-    // Render only into the unpublished buffer, including frames that abort.
+    var published = stats;
+    wgpuPopulatePublishedPassStats(published, telemetryState);
     telemetryState.frameStats = telemetryState.lastWebGPUFrameStats || telemetryState.spareFrameStats;
-    published.lastError = telemetryState.webGPULastError || undefined;
-    published.frameErrorStreak = telemetryState.webGPUConsecutiveFrameErrors || undefined;
-    published.frameSeq = telemetryState.timing.webGPUFrameSeq;
-    published.frameAt = (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
-    telemetryState.lastWebGPUFrameStats = published;
-    mount.__gosxScene3DWebGPUStats = published;
-
-    wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof);
-    mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
+    published.lastError = telemetryState.webGPULastError || undefined; published.frameErrorStreak = telemetryState.webGPUConsecutiveFrameErrors || undefined;
+    published.frameSeq = telemetryState.timing.webGPUFrameSeq; published.frameAt = (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
+    telemetryState.lastWebGPUFrameStats = published; mount.__gosxScene3DWebGPUStats = published;
+    wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof); mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
     mirrorWebGPUFrameAttributes(telemetryState);
   }
-
-  // mirrorWebGPUSkinAttributes publishes the skinning and shadow-caster counts, and the samples and format the frame drew with
-  // (the renderer-state attributes are written before the first frame chooses them).
+  function wgpuPopulatePublishedPassStats(published: any, telemetryState: any) {
+    var guard = telemetryState.pipelineGuard;
+    published.shadowCasterDraws = telemetryState.shadowCasterDraws || 0; telemetryState.shadowCasterDraws = 0;
+    published.shadowCasterCount = telemetryState.shadowCasterCount || 0; telemetryState.shadowCasterCount = 0;
+    published.clusteredLightCount = telemetryState.clusteredLightCount || 0;
+    published.shadersCreated = guard ? (guard.shadersCreated || 0) : 0; published.pipelinesCreated = guard ? (guard.pipelinesCreated || 0) : 0;
+    published.frameShadersCreated = guard ? Math.max(0, (guard.shadersCreated || 0) - (guard.frameShadersStart || 0)) : 0; published.framePipelinesCreated = guard ? Math.max(0, (guard.pipelinesCreated || 0) - (guard.framePipelinesStart || 0)) : 0;
+    published.executedPasses = Array.isArray(telemetryState.executedPasses) ? telemetryState.executedPasses.slice() : []; published.volumetricGridDims = Array.isArray(published.volumetricGridDims) ? published.volumetricGridDims.slice() : [0, 0, 0];
+  }
   function mirrorWebGPUSkinAttributes(telemetryState: any, published: any) {
     if (published.sampleCount) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-sample-count", String(published.sampleCount));
     if (published.targetFormat) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-target-format", String(published.targetFormat));
     for (const [a, p, d] of [
       ["data-gosx-scene3d-webgpu-skinned-mesh-objects", "skinnedMeshObjects", 0], ["data-gosx-scene3d-webgpu-shadow-caster-draws", "shadowCasterDraws", 0],
+      ["data-gosx-scene3d-webgpu-shadow-casters", "shadowCasterCount", 0], ["data-gosx-scene3d-webgpu-clustered-lights", "clusteredLightCount", 0],
+      ["data-gosx-scene3d-webgpu-shaders-created", "shadersCreated", 0], ["data-gosx-scene3d-webgpu-pipelines-created", "pipelinesCreated", 0],
+      ["data-gosx-scene3d-webgpu-frame-shaders-created", "frameShadersCreated", 0], ["data-gosx-scene3d-webgpu-frame-pipelines-created", "framePipelinesCreated", 0],
       ["data-gosx-scene3d-webgpu-computed-morph-dispatches", "computedMorphDispatches", 0], ["data-gosx-scene3d-webgpu-computed-morph-vertices", "computedMorphVertices", 0],
       ["data-gosx-scene3d-webgpu-computed-morph-kernel", "computedMorphKernel", ""], ["data-gosx-scene3d-webgpu-elio-skinning-dispatches", "elioSkinningDispatches", 0],
       ["data-gosx-scene3d-webgpu-elio-skinning-vertices", "elioSkinningVertices", 0], ["data-gosx-scene3d-webgpu-elio-skinning-output-bytes", "elioSkinningOutputBytes", 0],
@@ -3632,6 +3636,8 @@
     ] as [string, string, any][]) {
       queueWebGPUAttribute(telemetryState, a, String(published[p] || d));
     }
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-executed-passes", Array.isArray(published.executedPasses) ? published.executedPasses.join(",") : "");
+    queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-volumetric-grid", Array.isArray(published.volumetricGridDims) ? published.volumetricGridDims.join("x") : "0x0x0");
   }
 
   function mirrorWebGPUFrameAttributes(telemetryState: any) {
@@ -3823,7 +3829,21 @@
     return String(raw || "").trim().toLowerCase();
   }
   function startInit() { /* no-op: device already initialized */ }
-  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) prepareBundlePipelines(s, device, warmup, warmup.prepared, [], false); // Props.ShaderWarmup variants (pipeline-warmup.ts)
+  function wgpuPrewarmParticles(s: any, device: any, particles: any[], effects: any[]) {
+    if (!Array.isArray(particles) || particles.length === 0) return;
+    var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_api : null;
+    var softBlends: string[] = [], maskNeeded = false;
+    for (var i = 0; i < particles.length; i++) {
+      var p = particles[i] || {}, blend = typeof p.blend === "string" && p.blend ? p.blend.toLowerCase() : "alpha";
+      getPointsPipeline(s.pipeState, device, blend, false);
+      if (p.soft && softBlends.indexOf(blend) < 0) softBlends.push(blend);
+      if (p.compute && api && typeof api.sceneWarmupComputeParticleBuiltin === "function") api.sceneWarmupComputeParticleBuiltin(device);
+      if (p.particleMask) maskNeeded = true;
+    }
+    if (softBlends.length && s.softParticles && typeof s.softParticles.prepare === "function") s.softParticles.prepare(softBlends);
+    if (maskNeeded && s.temporalAA && typeof s.temporalAA.prepare === "function") s.temporalAA.prepare(effects, true, s.pipeState.activeSampleCount, false, true);
+  }
+  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) { var wfx = Array.isArray(warmup.postEffects) ? warmup.postEffects : []; prepareBundlePipelines(s, device, warmup, warmup.prepared, wfx, wfx.length > 0); wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx); if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask)); }
     s.pipeState._lp = !wgpuBundleNeedsFullLayouts(bundle, s.pipeState);
     var materials = bundle.materials || [];
     var isDS = function(o: any, m: any) { return Boolean((o && (o.doubleSided || o.kind === "sprite")) || (m && (m.doubleSided || m.kind === "sprite"))); };
@@ -3886,40 +3906,15 @@
     }
     return true;
   }
-  // disablePostProcessing: the frame-error resilience "demote" step (see
-  // the mount's checkSceneWebGPUFrameErrorWatchdog). Tears down the
-  // post-FX chain's GPU resources (HDR scene target, bloom ping-pong,
-  // depth, cached pipelines/bind groups — everything wgpuCreatePostProcessor
-  // owns) and permanently stops rebuilding them for this renderer instance,
-  // so a scene whose post-FX allocation/validation is persistently failing
-  // (memory-tight browser, poisoned target) falls back to raw rendering
-  // instead of resubmitting the same broken frame forever. Idempotent —
-  // returns false if already demoted (nothing to do).
+  // Demote post-FX after sustained frame errors, clearing resources until restore.
   function disablePostProcessing(s: any) {
     if (s.postFXForceDisabled) return false;
     s.postFXForceDisabled = true;
-    if (s.postProcessor) {
-      try { s.postProcessor.dispose(); s.specularTarget.dispose(); } catch (_err) {}
-      s.postProcessor = null;
-    }
-    // Give raw rendering a fresh error-streak window: if post-FX really
-    // was the problem, this resets the counter the fallback threshold
-    // compares against, so the mount only escalates to a full backend
-    // swap if raw rendering ALSO keeps failing.
+    if (s.postProcessor) { try { s.postProcessor.dispose(); s.specularTarget.dispose(); } catch (_err) {} s.postProcessor = null; }
     s.telemetryState.webGPUConsecutiveFrameErrors = 0;
     return true;
   }
-  // enablePostProcessing: the frame-error resilience "restore" step — the
-  // way back that disablePostProcessing (above) never had. Called by
-  // the mount's checkSceneWebGPUFrameErrorResilience once a
-  // demoted renderer has produced enough consecutive clean frames (see
-  // diagnostics().frameCleanStreak). Clears postFXForceDisabled so the
-  // very next render() call with a non-empty bundle.postEffects rebuilds
-  // the post-FX chain itself (usePostProcessing below, and the lazy
-  // `if (!postProcessor) postProcessor = wgpuCreatePostProcessor(...)`
-  // in render()) — no GPU resource construction happens here; this
-  // function only flips the gate. Idempotent — returns false if post-FX
-  // is not currently force-disabled (nothing to do).
+  // Restore post-FX once enough consecutive clean frames have completed.
   function enablePostProcessing(s: any) {
     if (!s.postFXForceDisabled || s.pipelineGuard.disabled.has("post")) return false;
     s.postFXForceDisabled = false;
@@ -3976,18 +3971,63 @@
     }
     destroyRetired();
   }
+  // Streams are retained by reference only for immutable geometry at one revision (the
+  // snapshot contract). Mutable or dynamic streams can change in place, so a record keeps a
+  // private copy ("snap") and compares against it before it reuses the derived geometry.
+  function wgpuInstancedRetainsContent(v: any): boolean {
+    return v.immutable === true && v.dynamic !== true && Number.isSafeInteger(v.revision) && v.revision >= 0;
+  }
+  function wgpuInstancedStreamCopy(a: any): any {
+    return a && typeof a.slice === "function" ? a.slice() : a;
+  }
+  function wgpuInstancedSnapshot(v: any): any {
+    return { count: v.count, positions: wgpuInstancedStreamCopy(v.positions), normals: wgpuInstancedStreamCopy(v.normals), uvs: wgpuInstancedStreamCopy(v.uvs), tangents: wgpuInstancedStreamCopy(v.tangents), indices: wgpuInstancedStreamCopy(v.indices) };
+  }
+  // sameObject: the record was found by this exact vertices object, so unchanged streams and
+  // revision prove unchanged content; otherwise (lookup by mesh id) equal content is enough.
+  function wgpuInstancedRecordMatches(rec: any, v: any, retained: boolean, sameObject: boolean): boolean {
+    if (!rec || rec.retired) return false;
+    if (!retained) return !!rec.snap && wgpuInstancedVertsMatch(rec.snap, v);
+    if (rec.snap) return false;
+    if (sameObject) return rec.revision === v.revision && rec.count === v.count && rec.positions === v.positions && rec.normals === v.normals && rec.uvs === v.uvs && rec.tangents === v.tangents && rec.indices === v.indices;
+    return wgpuInstancedVertsMatch(rec, v);
+  }
   function wgpuResolveInstancedBufferGeometry(drawState: any, device: any, mesh: any, gen: any): any {
     if (!mesh || !mesh.vertices || !mesh.vertices.positions || !(mesh.vertices.count > 0)) return null;
-    var v = mesh.vertices, bufCache = drawState.instancedGeometryCache._buffers || (drawState.instancedGeometryCache._buffers = new WeakMap()), cached = bufCache.get(v);
-    if (cached && cached.positions === v.positions && cached.normals === v.normals && cached.uvs === v.uvs && cached.tangents === v.tangents && cached.indices === v.indices && cached.count === v.count) return cached.geom;
-    var byId = mesh.id ? (drawState.instancedGeometryCache._byId || (drawState.instancedGeometryCache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
-    if (prev && wgpuInstancedVertsMatch(prev, v)) { bufCache.set(v, prev); return prev.geom; }
-    if (prev && prev.geom) wgpuRetireInstancedBufferGeometry(drawState, device, prev.geom);
-    var bufGeom = gen("gltf-mesh", { vertices: v });
-    var rec = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, geom: bufGeom };
+    var v = mesh.vertices, retained = wgpuInstancedRetainsContent(v), epoch = drawState.meshState.instancedCacheOwnerEpoch;
+    var cache = drawState.instancedGeometryCache, bufCache = cache._buffers || (cache._buffers = new WeakMap()), cached = bufCache.get(v);
+    if (wgpuInstancedRecordMatches(cached, v, retained, true)) { cached.seenEpoch = epoch; return cached.geom; }
+    var byId = mesh.id ? (cache._byId || (cache._byId = new Map())) : null, prev = byId ? byId.get(mesh.id) : null;
+    if (wgpuInstancedRecordMatches(prev, v, retained, false)) { prev.seenEpoch = epoch; bufCache.set(v, prev); return prev.geom; }
+    // The geometry changed: retire what it replaces, then build from the current streams.
+    wgpuRetireInstancedGeometryRecord(drawState, device, cached);
+    if (prev !== cached) wgpuRetireInstancedGeometryRecord(drawState, device, prev);
+    // Mutable streams are built from the private copy: the generated geometry can alias its
+    // input arrays, and GPU buffers are cached by array identity, so aliasing the caller's
+    // array would keep serving the old upload after the next in-place edit.
+    var snap = retained ? null : wgpuInstancedSnapshot(v);
+    var bufGeom = gen("gltf-mesh", { vertices: snap ? Object.assign({}, v, { positions: snap.positions, normals: snap.normals, uvs: snap.uvs, tangents: snap.tangents, indices: snap.indices }) : v });
+    var rec: any = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, revision: retained ? v.revision : null, snap: snap, seenEpoch: epoch, retired: false, geom: bufGeom };
     bufCache.set(v, rec);
     if (byId) byId.set(mesh.id, rec);
     return bufGeom;
+  }
+  // A replaced or unseen custom geometry retires its GPU buffers after the submits that
+  // recorded it finish (wgpuRetireInstancedBufferGeometry).
+  function wgpuRetireInstancedGeometryRecord(drawState: any, device: any, rec: any): void {
+    if (!rec || rec.retired === true) return;
+    rec.retired = true;
+    wgpuRetireInstancedBufferGeometry(drawState, device, rec.geom);
+  }
+  function wgpuSweepInstancedGeometry(drawState: any, device: any): void {
+    var epoch = drawState.meshState.instancedCacheOwnerEpoch, cache = drawState.instancedGeometryCache;
+    if (!cache || !cache._byId) return;
+    cache._byId.forEach(function(rec: any, id: any) {
+      if (rec.retired === true) { cache._byId.delete(id); return; }
+      if (epoch - rec.seenEpoch <= 120) return;
+      wgpuRetireInstancedGeometryRecord(drawState, device, rec);
+      cache._byId.delete(id);
+    });
   }
   function wgpuReadOrDefault(arr: any, idx: number, def: number): number {
     if (!arr || idx < 0 || idx >= arr.length) return def;

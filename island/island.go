@@ -1410,12 +1410,21 @@ func (r *Renderer) FeaturePaths() map[string]string {
 	}
 	for _, name := range r.requiredFeatureNames() {
 		paths[name] = r.requiredFeaturePath(name)
+		for _, lazy := range lazyFeatureChunks[name] {
+			paths[lazy] = r.requiredFeaturePath(lazy)
+		}
 	}
 	if len(paths) == 0 {
 		return nil
 	}
 	return paths
 }
+
+// lazyFeatureChunks names the chunks a required feature fetches itself, when
+// it needs them: the opengame feature loads the vendored SDK only inside an
+// OpenGame frame. The page publishes their URLs, so the loader finds them and
+// a static export stages them, but never loads or preloads them.
+var lazyFeatureChunks = map[string][]string{"opengame": {"opengame-sdk"}}
 
 // legacyFeatureNames are the chunks that predate manifest.features. Their
 // contract keys and Summary fields keep their original names.
@@ -2530,7 +2539,11 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
 		{"ribbon", r.requiredFeaturePath("scene3d-ribbon"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons)},
 		{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes)},
-		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
+		// Advertise the lazy clustered-lights URL (with integrity) on every
+		// Scene3D page without fetching it at startup so scenes that toggle
+		// Environment.ClusteredLighting at runtime (e.g., Afternoon -> Night)
+		// still pack the chunk during export and resolve the hashed asset.
+		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), true},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
 		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), true},

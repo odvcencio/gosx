@@ -95,6 +95,13 @@ type SceneIR struct {
 	// downstream renderer sees them. Native renderers receive kernels via
 	// Config override and may ignore this field.
 	ShaderLib map[string]string `json:"shaderLib,omitempty"`
+	// ModelTemplates holds the CustomUniforms, ShaderLayout and Attachments
+	// that two or more models share, hoisted by marshalWire so a scene of many
+	// identical athletes writes them once. Keys are "mt:<16hex>" content hashes;
+	// a model names its entry in ModelIR.Template. UnmarshalJSON and the
+	// browser's manifest loader restore the fields before any consumer reads
+	// the scene. See model_template.go.
+	ModelTemplates map[string]ModelTemplateIR `json:"modelTemplates,omitempty"`
 	// SpinTracks holds one GenSpin MotionIR Track for every mesh/points node
 	// that has a non-zero Spin. This field is populated at lowering time as an
 	// in-memory facade over motion core; it is NOT serialised to the wire (JSON
@@ -385,6 +392,11 @@ type ModelIR struct {
 	MorphWeights       map[string]float64 `json:"morphWeights,omitempty"`
 	Attachments        []AttachmentIR     `json:"attachments,omitempty"`
 	JointScales        map[string]float64 `json:"jointScales,omitempty"`
+	// Template names an entry in SceneIR.ModelTemplates whose CustomUniforms,
+	// ShaderLayout and Attachments this model shares. It is a wire form only:
+	// marshalWire sets it on a private copy and UnmarshalJSON clears it after
+	// restoring the fields, so no consumer of a decoded SceneIR sees it.
+	Template string `json:"template,omitempty"`
 }
 
 // MarshalJSON emits both the embedded ObjectIR fields AND the ModelIR
@@ -430,6 +442,7 @@ func (m ModelIR) MarshalJSON() ([]byte, error) {
 		MorphWeights       map[string]float64 `json:"morphWeights,omitempty"`
 		Attachments        []AttachmentIR     `json:"attachments,omitempty"`
 		JointScales        map[string]float64 `json:"jointScales,omitempty"`
+		Template           string             `json:"template,omitempty"`
 	}
 	return json.Marshal(modelWire{
 		objectAlias:        objectAlias(m.ObjectIR),
@@ -456,6 +469,7 @@ func (m ModelIR) MarshalJSON() ([]byte, error) {
 		MorphWeights:       finiteMorphWeights(m.MorphWeights),
 		Attachments:        m.Attachments,
 		JointScales:        positiveJointScales(m.JointScales),
+		Template:           m.Template,
 	})
 }
 
@@ -1671,6 +1685,7 @@ func (ir SceneIR) marshalWire() ([]byte, error) {
 		cloneShaderLibCollections(&ir)
 		hoistShaderLib(&ir)
 	}
+	hoistModelTemplates(&ir)
 	return json.Marshal(sceneIRAlias(ir))
 }
 
@@ -1780,6 +1795,7 @@ func (ir *SceneIR) UnmarshalJSON(data []byte) error {
 	result := SceneIR(wire.sceneIRAlias)
 	result.PostEffects = effects
 	inflateShaderLibStruct(&result)
+	inflateModelTemplates(&result)
 	*ir = result
 	return nil
 }
