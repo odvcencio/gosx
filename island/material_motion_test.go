@@ -9,7 +9,7 @@ import (
 	"m31labs.dev/gosx/engine"
 )
 
-func TestMaterialMotionUsesCoreKernelWithoutEngineProgram(t *testing.T) {
+func TestMaterialMotionUsesSceneRuntimeWithoutEngineProgram(t *testing.T) {
 	for _, tc := range []struct {
 		name, props string
 		wantKernel  bool
@@ -45,8 +45,8 @@ func TestMaterialMotionUsesCoreKernelWithoutEngineProgram(t *testing.T) {
 			if r.needsSharedRuntimeEngineBridge() || r.scene3DNeedsHydrateChunk() {
 				t.Fatal("material helpers pulled in engine-program hydration")
 			}
-			if tc.wantKernel && r.selectedRuntimeRef().Variant != "core" {
-				t.Fatalf("native helpers selected %q instead of core", r.selectedRuntimeRef().Variant)
+			if tc.wantKernel && r.selectedRuntimeRef().Variant != "engine" {
+				t.Fatalf("native helpers selected %q instead of the smallest runtime with Scene3D", r.selectedRuntimeRef().Variant)
 			}
 			wasm := false
 			for _, capability := range entry.RequiredCapabilities {

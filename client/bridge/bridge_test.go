@@ -336,6 +336,12 @@ func TestBridgeHydrateTickAndDisposeEngine(t *testing.T) {
 	}
 
 	initial, err := b.HydrateEngine("engine-0", prog.Name, `{}`, data, "json")
+	if vm.NewSceneAdapter(nil, "") == nil {
+		if err == nil || len(initial) != 0 || b.EngineCount() != 0 || b.ReconcilerCount() != 0 {
+			t.Fatalf("expected unavailable scene adapter without state changes, got commands %v, error %v", initial, err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("hydrate engine: %v", err)
 	}
@@ -414,6 +420,9 @@ func hydrateMinimalEngineFor(t *testing.T, b *Bridge, id string) {
 }
 
 func TestBridgeReconcilerMapCount(t *testing.T) {
+	if vm.NewSceneAdapter(nil, "") == nil {
+		t.Skip("scene adapter unavailable in core WASM")
+	}
 	b := New()
 
 	// Pre-condition: no reconcilers.
@@ -448,7 +457,9 @@ func TestReconcilerCountInvariant(t *testing.T) {
 	b := New()
 	hydrateMinimalIslandFor(t, b, "i1")
 	hydrateMinimalIslandFor(t, b, "i2")
-	hydrateMinimalEngineFor(t, b, "e1")
+	if vm.NewSceneAdapter(nil, "") != nil {
+		hydrateMinimalEngineFor(t, b, "e1")
+	}
 
 	want := b.IslandCount() + b.ComputeIslandCount() + b.EngineCount()
 	if got := b.ReconcilerCount(); got != want {
@@ -566,7 +577,11 @@ func TestBridgeHydrateReconcilerOutputScene3DMatchesHydrateEngine(t *testing.T) 
 
 func TestBridgeHydrateReconcilerScene3DFailsBeforeMutation(t *testing.T) {
 	b := New()
-	hydrateMinimalEngineFor(t, b, "existing")
+	if vm.NewSceneAdapter(nil, "") == nil {
+		hydrateMinimalIslandFor(t, b, "existing")
+	} else {
+		hydrateMinimalEngineFor(t, b, "existing")
+	}
 	beforeEngines, beforeReconcilers := b.EngineCount(), b.ReconcilerCount()
 
 	err := b.HydrateReconciler("scene3d", "discarded", "Broken", `{bad props`, []byte(`{bad program`), "json")
@@ -715,6 +730,9 @@ func TestBridgeHydrateReconcilerUnknownSurfaceKind(t *testing.T) {
 }
 
 func TestBridgeRenderEngineBundle(t *testing.T) {
+	if vm.NewSceneAdapter(nil, "") == nil {
+		t.Skip("scene adapter unavailable in core WASM")
+	}
 	b := New()
 
 	prog := &rootengine.Program{
