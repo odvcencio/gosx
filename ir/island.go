@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/types"
 	"sort"
 	"strconv"
 	"strings"
@@ -174,20 +175,22 @@ func cloneExprScope(scope *ExprScope) *ExprScope {
 }
 
 type islandLowerer struct {
-	evidence           islandExprEvidence
-	origin             islandExprOrigin
-	src                *Program
-	dst                *program.Program
-	srcIDs             []NodeID // tracks source node ID for each dst node
-	scope              *ExprScope
-	propsFields        map[string]string
-	mapTypes           map[string]program.ExprType
-	mapTypesResolved   bool
-	inlineHandlerIndex int
-	componentIndex     map[string]int
-	calleeErrors       map[int]error
-	compositionIndex   int
-	composed           bool
+	evidence            islandExprEvidence
+	origin              islandExprOrigin
+	src                 *Program
+	dst                 *program.Program
+	srcIDs              []NodeID // tracks source node ID for each dst node
+	scope               *ExprScope
+	propsFields         map[string]string
+	mapTypes            map[string]program.ExprType
+	mapTypesResolved    bool
+	signalTypes         map[string]types.Type
+	signalTypesResolved bool
+	inlineHandlerIndex  int
+	componentIndex      map[string]int
+	calleeErrors        map[int]error
+	compositionIndex    int
+	composed            bool
 }
 
 const maxIslandCompositionDepth = 32
@@ -291,6 +294,9 @@ func (l *islandLowerer) emitSignalDefs(signals []SignalInfo) error {
 			Type:  program.TypeAny,
 		})
 		if err != nil {
+			return fmt.Errorf("emit signal %s initializer: %w", sig.Name, err)
+		}
+		if err := l.completeSignalZero(initID, sig); err != nil {
 			return fmt.Errorf("emit signal %s initializer: %w", sig.Name, err)
 		}
 		l.dst.Signals = append(l.dst.Signals, program.SignalDef{
