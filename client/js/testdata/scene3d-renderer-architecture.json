@@ -256,19 +256,19 @@
       "count": 2
     },
     {
-      "file": "client/js/scene3d-skinned-geometry-sharing.test.mts",
+      "file": "client/js/scene3d-model-hydration-reuse.test.mts",
       "source": "model-looks.ts",
-      "count": 2
+      "count": 1
     },
     {
-      "file": "client/js/scene3d-skinned-geometry-sharing.test.mts",
+      "file": "client/js/scene3d-model-hydration-reuse.test.mts",
       "source": "model-pose-data.ts",
-      "count": 2
+      "count": 1
     },
     {
-      "file": "client/js/scene3d-skinned-geometry-sharing.test.mts",
+      "file": "client/js/scene3d-model-hydration-reuse.test.mts",
       "source": "mount-webgl.ts",
-      "count": 2
+      "count": 1
     },
     {
       "file": "client/js/scene3d-material-ior.test.ts",
