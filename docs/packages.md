@@ -120,6 +120,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `scene/schema` | stable | yes | JSON schema and validation for scene data. |
 | `scene/selenabuild` | stable | yes | Compiles an application's Selena (.sel) sources into artifact files at build time and checks shipped artifact files against their sources. |
 | `scene/shadergraph` | stable | yes | Provides deterministic ABI v3 structured shader composition markers, hook composition, and WGSL override constant specialization metadata shared between Scene3D materials and asset tooling. |
+| `scene/vesseldeck` | stable | yes | Converts a vessel.Layout into the scene wire form of a ship's walkable decks. |
 | `strictcheck` | internal-use | yes | Performs package-aware Go type checking for strict .gsx components by projecting only renderer-supported declarations to ordinary Go. |
 | `transpile` | internal-use | yes | Converts GoSX source files into standard Go code. |
 

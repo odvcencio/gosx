@@ -2,8 +2,41 @@
 
 ## Unreleased
 
+### Fixed
+
+- GSXR binary frames now reach the page over a hub. The browser runtime used to
+  drop every binary WebSocket frame on a hub connection, and `gsxr.ts` never told
+  the Go runtime about a signal, so `hub.BroadcastBinary` of a
+  `bridge.EncodeGSXRFrame` frame did nothing. The runtime now recognizes a frame
+  that starts with `GSXR`, passes it to the new `__gosx_apply_gsxr_frame` wasm
+  export (which calls `Bridge.ApplyGSXRFrame`, so islands re-render), and applies
+  the GPU sinks; when the Go runtime is absent or rejects the frame, the
+  JavaScript codec delivers it to DOM subscribers. Other binary frames are still
+  ignored. Proof: `go test ./client/bridge -run TestGSXRHub`,
+  `TestRuntimeApplyGSXRFrameExport` under js/wasm, and
+  `node --test client/js/runtime-gsxr-hub-binary.test.ts`.
+- `engine.Ring` (the GSXR v1 shared ring, also under `scene.CommandRing`) read and
+  wrote Head, Tail and Dropped with plain loads and stores, so a producer and a
+  consumer on different goroutines raced (`go test -race` reported a data race).
+  The header words now use `sync/atomic`, with a release store of Head after a
+  slot is written and an acquire load before it is read. `InitRing` and
+  `OpenRing` now reject a backing slice that is not 4-byte aligned, as their error
+  text already said. On js/wasm Go compiles `sync/atomic` to plain operations, so
+  ordering against a JavaScript worker still depends on the worker using `Atomics`.
+
 ### Added
 
+- Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
+  width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
+  in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
+  `CommandSetRibbonPoints` (kind 18) replaces the points each frame, as
+  little-endian float32 triples in base64, with no new object. The renderer
+  rewrites one existing buffer per ribbon (`bufferSubData` in WebGL,
+  `queue.writeBuffer` in WebGPU) and reallocates only when capacity grows.
+  `RibbonTrail` is an allocation-free ring buffer that builds the command, and
+  `DiffScene` turns a points-only change into it. The renderer lives in the lazy
+  `bootstrap-feature-scene3d-ribbon.js` chunk, advertised only for scenes that
+  declare a ribbon. Guide: `docs/scene3d-ribbons.md`. Closes #992 (option 1).
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
@@ -128,6 +161,18 @@
 
 ### Breaking
 
+- `scene.VesselDecksFromLayout` moved to `vesseldeck.FromLayout` in the new
+  package `m31labs.dev/gosx/scene/vesseldeck`. Package `scene` no longer imports
+  `vessel`, so a page that uses `scene` does not link the ship simulation.
+  `scene.VesselDeck` and `scene.VesselRamp` stay where they are. Consumer break:
+  bon-voyage `internal/ui/scene/build.go:80` calls
+  `gx.VesselDecksFromLayout(ship.Layout)`; change it to
+  `vesseldeck.FromLayout(ship.Layout)`.
+- The engine and full WebAssembly runtimes no longer include the first-party Go
+  GPU render path (`__gosx_render_engine_to_canvas`, `__gosx_pick_engine`,
+  `__gosx_dispose_engine_renderer`, `__gosx_register_engine_rgba_texture`). No
+  shipped browser script calls them. Build with `-tags gosx_native_render` to
+  get them back (the native GPU parity e2e does).
 - `gosx build` now builds for production by default: TinyGo runtime when
   available, Brotli and gzip copies, compiled island programs and prerendered
   routes. Use `--dev` for development assets; `--prod` is still accepted and has
@@ -143,6 +188,35 @@
   not a hang: the production-build tests run Brotli quality 11 under `-race`.
   The new `go-race-cli` job (`make test-race-cli CLI_SHARD=0|1|2`) runs the
   package in three shards with a 40-minute alarm each.
+- WebGPU skinned rigs no longer stall the frame on which many of them first
+  appear. A rig's skin input (72 bytes a vertex) was packed with one `DataView`
+  write per field and uploaded in the first frame that drew it, so 50
+  characters of 34,000 vertices cost one 190 to 200 ms frame (133 MB written to
+  the GPU). The packer now writes through typed views and allocates nothing per
+  vertex, and rigs drawn for the first time build in batches of at most 8 MiB
+  of skin input a frame: the renderer returns `"pending"` (nothing drawn, as
+  while pipelines compile) until every rig is ready, then draws them all in
+  one frame, so a frame request still gets a complete frame. A frame that adds
+  a few rigs stays under the budget and does not wait. A skin whose model and
+  joint matrices equal last frame's no longer recomputes its bone matrices or
+  calls `queue.writeBuffer`. Measured with the new
+  `scripts/scene3d-skinned-rigs-bench.mts` (50 rigs, 20 to 60 joints, 2,000
+  crowd instances) on the RTX 5070 Ti: the worst frame after the rigs arrive
+  fell from 189 to 201 ms to 11 to 12 ms, the window's `render()` time from 190
+  to 201 ms to 112 to 117 ms, and a scene with 25 of 50 rigs standing still
+  made 32 buffer writes a frame instead of 57. The 25-rig case matters most
+  for crowds of athletes that hold a pose. WebGL2 was not changed or measured.
+- The rooms e2e test (`TestDocsRoomsDemoPlaysAFullRoundWithABot`) no longer
+  fails when the client reports the zero room phase, `unknown`, before the
+  room's first phase arrives. The phase-order check now skips a leading
+  `unknown` as it already skipped a leading `lobby`. Seen on hosted CI as
+  "phase order [unknown countdown running results]".
+
+- The game-stress smoke test (`e2e/game_stress_e2e_test.go`) now waits for the
+  engine to send the tick-300 state hash before it collects. On a slow runner
+  the main-thread engine reached tick 300 after the fixed 12 s window ended, so
+  the test read an empty hash and reported a false determinism failure.
+
 - A page served without a runtime build (for example under `go test` or bare `go run`) again carries its data: the `gosx-manifest` JSON (commands, stores, signals, engines) and the document contract's feature paths stay in the HTML, with `bootstrapMode` set to `none`. Since `d6ee4a7612` the server dropped them along with the script tags, which broke consumer tests that read the manifest (cicada's shell tests). Only the executable script, preload and navigation tags are left out now.
 - `action.Typed.Handler` now queues the action's declared tags when the
   handler returns `action.Redirect(...)`. The redirect is a successful commit
@@ -178,6 +252,15 @@
 
 ### Changed
 
+- Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
+  and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
+  2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to
+  653,057 and 217,081; collab 990,463 and 326,507 to 942,167 and 308,560. The
+  core runtime stays at 653,061 and 217,106. The islands and collab runtimes
+  now leave out the scene and motion code the way core does.
+  `scripts/check-wasm-size.sh` budgets drop to match, gain an engine raw and
+  brotli budget, and fail if the core closure imports `motion`, `det`,
+  `render`, `scene` or `physics`, or if the engine runtime links `jsgpu`.
 - A Scene3D page with a material motion program now loads the engine runtime
   (the smallest one with the Scene3D feature) instead of core, because only
   those runtimes export `__gosx_motion_*`.
