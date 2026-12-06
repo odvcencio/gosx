@@ -872,19 +872,10 @@
     // The output buffer and bind group belong to the scene object, not to
     // this frame's draw record: one of each per skinned object.
     var owner = webGPUObjectResourceOwner(obj);
-    var record = owner._gosxWGPUElioSkinRecord;
-    if (!record) {
-      record = {};
-      owner._gosxWGPUElioSkinRecord = record;
-    }
+    var record = owner._gosxWGPUElioSkinRecord || (owner._gosxWGPUElioSkinRecord = {});
 
-    var boneBuffer = wgpuCachedTrackedBuffer(meshState, device,
-      skin,
-      "_gosxWGPUElioSkinBoneBuffer",
-      boneData,
-      GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      true
-    );
+    // dynamic only when the bone matrices changed; a new buffer uploads regardless
+    var boneBuffer = wgpuCachedTrackedBuffer(meshState, device, skin, "_gosxWGPUElioSkinBoneBuffer", boneData, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, skin._gosxWGPUElioBoneChanged !== false);
     var outputBuffer = webGPUElioEnsureOutputBuffer(meshState, device, record, paddedCount);
     // paddedCount places the normal/tangent regions inside the single
     // output buffer; the kernel derives it from arrayLength(&verts).
@@ -897,14 +888,9 @@
       record.paddedCount !== paddedCount ||
       record.outputBuffer !== outputBuffer
     ) {
-      record.bindGroup = device.createBindGroup({
-        layout: meshState.elioSkinBindGroupLayout,
-        entries: [
-          { binding: 0, resource: { buffer: boneBuffer } },
-          { binding: 1, resource: { buffer: vertexBuffer } },
-          { binding: 2, resource: { buffer: outputBuffer } },
-        ],
-      });
+      record.bindGroup = device.createBindGroup({ layout: meshState.elioSkinBindGroupLayout, entries: [
+        { binding: 0, resource: { buffer: boneBuffer } }, { binding: 1, resource: { buffer: vertexBuffer } }, { binding: 2, resource: { buffer: outputBuffer } },
+      ] });
       record.boneBuffer = boneBuffer;
       record.vertexBuffer = vertexBuffer;
       record.outputBuffer = outputBuffer;
@@ -917,15 +903,30 @@
     return record;
   }
 
+  // First use of a skinned rig packs and uploads its skin input (72 bytes a vertex): 127 MB for 44 characters of 40,000
+  // vertices, a 150 to 350 ms stall in one frame. webGPUStageSkinFirstUse builds new rigs' records within a byte budget per
+  // frame and returns true while some wait; the frame then reports "pending" (nothing drawn) and the next builds more, so the
+  // frame that draws shows every rig. A frame that adds a few rigs fits the budget. At least one rig builds per frame.
+  var SCENE_WEBGPU_SKIN_FIRST_USE_BYTES = 8 * 1024 * 1024;
+  function webGPUElioSkinFirstUseBytes(meshState: any, obj: any) {
+    var cache = obj && obj.vertices && obj.vertices._gosxWGPUElioSkinVertexData;
+    return cache && cache.buffer && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? 0 : Math.max(64, Math.ceil(webGPUObjectVertexCount(obj) / 64) * 64) * 72;
+  }
+  function webGPUStageSkinFirstUse(meshState: any, device: any, bundle: any, budget?: number) {
+    var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [], limit = budget == null ? SCENE_WEBGPU_SKIN_FIRST_USE_BYTES : budget, spent = 0, waiting = false;
+    for (var i = 0; i < objects.length; i++) {
+      var obj = objects[i], cost = obj && !obj.viewCulled && webGPUObjectIsSkinned(obj) ? webGPUElioSkinFirstUseBytes(meshState, obj) : 0;
+      if (cost <= 0) continue;
+      if (spent > 0 && spent + cost > limit) waiting = true;
+      else if (webGPUElioSkinRecord(meshState, device, obj)) spent += cost;
+    }
+    return waiting;
+  }
+
   // stamps, when given, returns the skinning pass's timestampWrites (or null);
   // it is asked only when the pass is really begun.
   function updateElioSkinnedMeshes(meshState: any, device: any, bundle, encoder, stamps?: () => any) {
-    var stats = {
-      elioSkinningDispatches: 0,
-      elioSkinningVertices: 0,
-      elioSkinningOutputBytes: 0,
-      elioSkinningKernel: "m31labs.dev/elio/stdlib.Skin",
-    };
+    var stats = { elioSkinningDispatches: 0, elioSkinningVertices: 0, elioSkinningOutputBytes: 0, elioSkinningKernel: "m31labs.dev/elio/stdlib.Skin" };
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var pass = null;
     for (var i = 0; i < objects.length; i++) {
@@ -1016,11 +1017,7 @@
     if (!data) return null;
     meshState.ensureComputedMorphPipeline();
     var morph = data.morph;
-    var record = morph._gosxWGPUComputedMorphRecord;
-    if (!record) {
-      record = {};
-      morph._gosxWGPUComputedMorphRecord = record;
-    }
+    var record = morph._gosxWGPUComputedMorphRecord || (morph._gosxWGPUComputedMorphRecord = {});
     var count = data.count;
     var sourcePacked = webGPUComputedMorphPackedData(morph, "_gosxWGPUComputedMorphSourcePackedData", count, data.sourcePositions, data.sourceNormals, data.sourceTangents);
     var targetPacked = webGPUComputedMorphPackedData(morph, "_gosxWGPUComputedMorphTargetPackedData", count, data.targetPositions, data.targetNormals, data.targetTangents);
@@ -1046,17 +1043,11 @@
       record.tangentBuffer !== tangentBuffer ||
       record.uniformBuffer !== uniformBuffer
     ) {
-      record.bindGroup = device.createBindGroup({
-        layout: meshState.computedMorphBindGroupLayout,
-        entries: [
-          { binding: 0, resource: { buffer: sourcePackedBuffer } },
-          { binding: 1, resource: { buffer: targetPackedBuffer } },
-          { binding: 2, resource: { buffer: positionBuffer } },
-          { binding: 3, resource: { buffer: normalBuffer } },
-          { binding: 4, resource: { buffer: tangentBuffer } },
-          { binding: 5, resource: { buffer: uniformBuffer } },
-        ],
-      });
+      record.bindGroup = device.createBindGroup({ layout: meshState.computedMorphBindGroupLayout, entries: [
+        { binding: 0, resource: { buffer: sourcePackedBuffer } }, { binding: 1, resource: { buffer: targetPackedBuffer } },
+        { binding: 2, resource: { buffer: positionBuffer } }, { binding: 3, resource: { buffer: normalBuffer } },
+        { binding: 4, resource: { buffer: tangentBuffer } }, { binding: 5, resource: { buffer: uniformBuffer } },
+      ] });
       record.sourcePackedBuffer = sourcePackedBuffer;
       record.targetPackedBuffer = targetPackedBuffer;
       record.positionBuffer = positionBuffer;
@@ -1071,11 +1062,7 @@
   }
 
   function updateComputedMorphMeshes(meshState: any, device: any, bundle, encoder) {
-    var stats = {
-      computedMorphDispatches: 0,
-      computedMorphVertices: 0,
-      computedMorphKernel: "m31labs.dev/gosx/scene3d.ComputedMorph",
-    };
+    var stats = { computedMorphDispatches: 0, computedMorphVertices: 0, computedMorphKernel: "m31labs.dev/gosx/scene3d.ComputedMorph" };
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var pass = null;
     for (var i = 0; i < objects.length; i++) {
