@@ -168,3 +168,59 @@ func BenchmarkRing10k(b *testing.B) {
 		}
 	}
 }
+
+// A producer goroutine and a consumer goroutine share one ring. Run under
+// -race this fails if Head or Tail is read or written without sync/atomic,
+// because the slot bytes are only ordered by those two words.
+func TestRingConcurrentProducerConsumer(t *testing.T) {
+	const records = 20000
+	ring, err := NewRing(8, 4)
+	if err != nil {
+		t.Fatalf("NewRing: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := uint32(1); i <= records; {
+			if ring.PushWords([]uint32{i, ^i, i * 3, 7}) {
+				i++
+			}
+		}
+	}()
+	dst := make([]uint32, 4)
+	for want := uint32(1); want <= records; {
+		if !ring.PopWords(dst) {
+			continue
+		}
+		if dst[0] != want || dst[1] != ^want || dst[2] != want*3 || dst[3] != 7 {
+			t.Fatalf("record %d read as %v: torn or reordered", want, dst)
+		}
+		want++
+	}
+	<-done
+	if !ring.IsEmpty() {
+		t.Fatalf("ring not empty after drain: len=%d", ring.Len())
+	}
+}
+
+func TestRingRejectsUnalignedBacking(t *testing.T) {
+	size, err := RingByteSize(2, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backing := make([]byte, size+8)
+	// Find an offset in [1,3] that is not 4-byte aligned.
+	off := 0
+	for o := 1; o < 4; o++ {
+		if !ringBufAligned(backing[o:]) {
+			off = o
+			break
+		}
+	}
+	if off == 0 {
+		t.Skip("allocator returned no unaligned offset")
+	}
+	if _, err := InitRing(backing[off:off+size], 2, 4); err == nil {
+		t.Fatal("InitRing accepted an unaligned buffer")
+	}
+}

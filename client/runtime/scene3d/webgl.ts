@@ -1122,6 +1122,17 @@
     return { size: size, numCascades: n, depthTexture: texture, cascades: cascades, hasStatic: Boolean(withStatic), staticCascade: staticCascade, staticReady: false };
   }
 
+  // A directional light with static casters gets one more layer, which counts against the pixel cap.
+  function sceneShadowStaticLayerCount(candidate: any, effectiveCascades: number) {
+    return candidate.staticBounds && effectiveCascades > 0 ? 1 : 0;
+  }
+
+  // A slot is stale when the budget, the cascade count or the static layer no longer matches it.
+  function sceneShadowSlotStale(slot: any, size: number, effectiveCascades: number, staticLayers: number) {
+    return effectiveCascades <= 0 || slot.size !== size || slot.numCascades !== effectiveCascades ||
+      Boolean(slot.hasStatic) !== (staticLayers === 1);
+  }
+
   function disposeShadowSlot(gl: any, slot: any) {
     if (!slot) return;
     for (var i = 0; i < slot.cascades.length; i++) {
@@ -8205,7 +8216,7 @@
         bundle.meshObjects.length > 0
       );
       const hasPointsData = (Array.isArray(bundle.points) && bundle.points.length > 0) ||
-        (Array.isArray(bundle.computeParticles) && bundle.computeParticles.length > 0);
+        (Array.isArray(bundle.computeParticles) && bundle.computeParticles.length > 0) || bundle.ribbons?.length > 0;
       const hasInstancedData = Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length > 0;
       const hasLineData = bundle.worldVertexCount > 0 ||
         (Array.isArray(bundle.surfaces) && bundle.surfaces.some(function(surface) {
@@ -8295,19 +8306,14 @@
         for (var candIdx = 0; candIdx < shadowCandidates.length; candIdx++) {
           var candidate = shadowCandidates[candIdx];
           var effectiveCascades = negotiatedCounts[candIdx] | 0;
-          // A directional light with static casters gets one more layer, which counts against the pixel cap.
-          var withStatic = Boolean(candidate.staticBounds) && effectiveCascades > 0;
-          var candidateSize = resolveShadowSize(candidate.requestedSize, shadowMaxPixels, effectiveCascades + (withStatic ? 1 : 0));
+          var staticLayers = sceneShadowStaticLayerCount(candidate, effectiveCascades);
+          var candidateSize = resolveShadowSize(candidate.requestedSize, shadowMaxPixels, effectiveCascades + staticLayers);
 
           // Reallocate per-cascade resources whenever the budget or the
           // authored request changes the effective count. A zero effective
           // count disposes the slot and disables it — no stale resources,
           // no depth passes, no advertised-but-unbindable cascade count.
-          if (shadowSlots[candIdx] &&
-              (effectiveCascades <= 0 ||
-               shadowSlots[candIdx].size !== candidateSize ||
-               shadowSlots[candIdx].numCascades !== effectiveCascades ||
-               Boolean(shadowSlots[candIdx].hasStatic) !== withStatic)) {
+          if (shadowSlots[candIdx] && sceneShadowSlotStale(shadowSlots[candIdx], candidateSize, effectiveCascades, staticLayers)) {
             disposeShadowSlot(gl, shadowSlots[candIdx]);
             shadowSlots[candIdx] = null;
           }
@@ -8316,7 +8322,7 @@
             continue;
           }
           if (!shadowSlots[candIdx]) {
-            shadowSlots[candIdx] = createSceneShadowSlot(gl, candidateSize, effectiveCascades, withStatic);
+            shadowSlots[candIdx] = createSceneShadowSlot(gl, candidateSize, effectiveCascades, staticLayers === 1);
           }
 
           shadowLightIndices[candIdx] = candidate.lightIndex;
@@ -8521,7 +8527,7 @@
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
       softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers();
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: renderH, program }); // Ribbons (ribbon.ts); it skips an empty list and rebinds program
       publishWebGLComputeParticleDrawStats();
 
       sceneReflectWebGLEnd(oceanResources, renderW, renderH);
@@ -10047,7 +10053,7 @@
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
       if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
-      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl);
+      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl);
       softParticles.dispose(); exposureGL.dispose();
       scenePBRDisposeProgramQueue(gl);
 

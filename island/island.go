@@ -2528,6 +2528,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
+		{"ribbon", r.requiredFeaturePath("scene3d-ribbon"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons)},
 		{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes)},
 		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
@@ -2669,6 +2670,17 @@ func (r *Renderer) PageHeadWithHost(nonce string, hostProvided bool) gosx.Node {
 		r.ManifestScriptWithNonce(nonce),
 		r.bootstrapScriptWithHost(nonce, hostProvided),
 	)
+}
+
+// DataHeadWithNonce returns only the inert hydration manifest (a JSON
+// script), without preload hints or any executable script. A page served
+// without a runtime build uses it: scripts would 404, but the manifest stays
+// readable by tests, tools and server-side inspection.
+func (r *Renderer) DataHeadWithNonce(nonce string) gosx.Node {
+	if !r.clientRuntimePlan().Manifest {
+		return gosx.Text("")
+	}
+	return r.ManifestScriptWithNonce(nonce)
 }
 
 // EnableBootstrap marks the page as needing the shared bootstrap runtime even
@@ -2966,6 +2978,12 @@ func (r *Renderer) requiredRuntimeFeatures() runtimewasm.FeatureMask {
 		if r.hasSceneEngines() {
 			required |= runtimewasm.FeatureScene3D
 		}
+	}
+	if r.needsKernelRuntime() {
+		// A Scene3D material-motion kernel calls __gosx_motion_*, which only the
+		// runtimes with the Scene3D feature export. The islands, core and collab
+		// runtimes leave the motion runtime out.
+		required |= runtimewasm.FeatureEngine | runtimewasm.FeatureScene3D
 	}
 	if r.bootstrapRuntimePath == "" && r.hasVideoEngines() {
 		required |= runtimewasm.FeatureEngine
@@ -3637,6 +3655,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"ocean-fft":          r.scene3DNeedsOceanFFTChunk(),
 		"terrain":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain),
 		"crowd":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
+		"ribbon":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons),
 		"environment-probes": r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes),
 		"clustered-lights":   r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting),
 		"smaa":               r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA),

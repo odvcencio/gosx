@@ -63,6 +63,7 @@ type SceneIR struct {
 	Animations         []AnimationClipIR    `json:"animations,omitempty"`
 	Labels             []LabelIR            `json:"labels,omitempty"`
 	Sprites            []SpriteIR           `json:"sprites,omitempty"`
+	Ribbons            []RibbonIR           `json:"ribbons,omitempty"`
 	HTML               []HTMLIR             `json:"html,omitempty"`
 	Lights             []LightIR            `json:"lights,omitempty"`
 	Environment        EnvironmentIR        `json:"environment,omitzero"`
@@ -1514,6 +1515,7 @@ func (g Graph) SceneIR() SceneIR {
 		Animations:         lowerer.animations,
 		Labels:             lowerer.resolveLabels(),
 		Sprites:            lowerer.resolveSprites(),
+		Ribbons:            lowerer.ribbons,
 		HTML:               lowerer.resolveHTML(),
 		Lights:             lowerer.lights,
 		SpinTracks:         lowerer.spinTracks,
@@ -2031,7 +2033,7 @@ func inflateShaderLibStruct(ir *SceneIR) {
 }
 
 func (ir SceneIR) isZero() bool {
-	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.ComputeGraphs) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0
+	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.ComputeGraphs) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.Ribbons) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0
 }
 
 func (ir SceneIR) legacyProps() map[string]any {
@@ -2087,6 +2089,9 @@ func (ir SceneIR) legacyProps() map[string]any {
 	}
 	if sprites := legacySprites(ir.Sprites); len(sprites) > 0 {
 		out["sprites"] = sprites
+	}
+	if ribbons := legacyRibbons(ir.Ribbons); len(ribbons) > 0 {
+		out["ribbons"] = ribbons
 	}
 	if html := legacyHTML(ir.HTML); len(html) > 0 {
 		out["html"] = html

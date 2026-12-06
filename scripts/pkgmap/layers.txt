@@ -61,6 +61,7 @@ game/...                       game         experimental
 client/...                     browser      internal-use
 # Public browser utilities (timers, DOM, fetch, input); consumed by chitin-choir.
 client/browser                 browser      experimental
+client/browser/press           browser      experimental
 engine/wasm/...                browser      stable
 hub/client/...                 browser      stable
 hub/socket/...                 browser      stable

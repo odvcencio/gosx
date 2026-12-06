@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -22,7 +23,7 @@ import (
 
 const (
 	maxUpdateManifestBytes = 1 << 20
-	maxUpdateSignatureSize = 4096
+	maxUpdateSignatureSize = 16384
 	updateCheckInterval    = 24 * time.Hour
 )
 
@@ -42,20 +43,25 @@ type SignedUpdateManifest struct {
 }
 
 // SignedUpdateCheckOptions configures one explicit, read-only update check.
-// PublicKey must be compiled into the application. StateFile belongs in the
-// app's player-data directory and persists the 24-hour attempt limit.
+// PublicKey must be compiled into the application when SignatureVerifier is nil.
+// StateFile belongs in the app's player-data directory and persists the
+// 24-hour attempt limit.
 // StartupComplete and Online are required gates: this API never starts a
 // check during startup or while the caller reports the app offline.
 type SignedUpdateCheckOptions struct {
-	ManifestURL     string
-	App             string
-	Channel         string
-	CurrentVersion  string
-	PublicKey       ed25519.PublicKey
-	StateFile       string
-	Enabled         bool
-	StartupComplete bool
-	Online          bool
+	ManifestURL    string
+	App            string
+	Channel        string
+	CurrentVersion string
+	PublicKey      ed25519.PublicKey
+	// SignatureVerifier replaces Ed25519 verification when set. It receives the
+	// exact manifest bytes and the decoded signature; any error rejects the update.
+	// Signatures use base64, or the existing raw 64-byte Ed25519 format.
+	SignatureVerifier func(message, signature []byte) error
+	StateFile         string
+	Enabled           bool
+	StartupComplete   bool
+	Online            bool
 	// AllowLoopbackHTTPForTests permits an http://127.0.0.1 manifest URL for
 	// local tests. Keep this false in shipped applications.
 	AllowLoopbackHTTPForTests bool
@@ -187,7 +193,7 @@ func validateSignedUpdateOptions(options SignedUpdateCheckOptions) error {
 			return fmt.Errorf("%w: update check %s is empty", ErrInvalidOptions, field)
 		}
 	}
-	if len(options.PublicKey) != ed25519.PublicKeySize {
+	if options.SignatureVerifier == nil && len(options.PublicKey) != ed25519.PublicKeySize {
 		return fmt.Errorf("%w: update public key must be an Ed25519 public key", ErrInvalidOptions)
 	}
 	if _, err := parseSignedUpdateVersion(options.CurrentVersion); err != nil {
@@ -284,11 +290,15 @@ func fetchSignedUpdateManifest(ctx context.Context, options SignedUpdateCheckOpt
 	if err != nil {
 		return SignedUpdateManifest{}, err
 	}
-	signature, err := decodeUpdateSignature(signatureBytes)
+	signature, err := decodeUpdateSignatureForVerifier(signatureBytes, options.SignatureVerifier != nil)
 	if err != nil {
 		return SignedUpdateManifest{}, err
 	}
-	if !ed25519.Verify(options.PublicKey, manifestBytes, signature) {
+	if options.SignatureVerifier != nil {
+		if err := options.SignatureVerifier(manifestBytes, signature); err != nil {
+			return SignedUpdateManifest{}, fmt.Errorf("update manifest signature is invalid: %w", err)
+		}
+	} else if !ed25519.Verify(options.PublicKey, manifestBytes, signature) {
 		return SignedUpdateManifest{}, errors.New("update manifest signature is invalid")
 	}
 	var manifest SignedUpdateManifest
@@ -345,7 +355,7 @@ func readLimitedUpdateBody(response *http.Response, limit int64, label string) (
 	return data, nil
 }
 
-func decodeUpdateSignature(data []byte) ([]byte, error) {
+func decodeUpdateSignatureForVerifier(data []byte, custom bool) ([]byte, error) {
 	if len(data) == ed25519.SignatureSize {
 		return append([]byte(nil), data...), nil
 	}
@@ -353,6 +363,12 @@ func decodeUpdateSignature(data []byte) ([]byte, error) {
 	signature, err := base64.StdEncoding.DecodeString(string(trimmed))
 	if err != nil {
 		signature, err = base64.RawStdEncoding.DecodeString(string(trimmed))
+	}
+	if custom && err == nil && len(signature) > 0 {
+		return signature, nil
+	}
+	if custom {
+		return nil, errors.New("update signature must be nonempty base64 or a raw 64-byte signature")
 	}
 	if err != nil || len(signature) != ed25519.SignatureSize {
 		return nil, errors.New("update signature must be a 64-byte Ed25519 signature or base64 encoding")
@@ -395,9 +411,22 @@ func validateSignedUpdateManifest(manifest SignedUpdateManifest, options SignedU
 		if strings.TrimSpace(name) == "" {
 			return errors.New("update manifest has an unnamed artifact")
 		}
+		size := sha256.Size
+		if algorithm, value, prefixed := strings.Cut(digest, ":"); prefixed {
+			digest = value
+			switch algorithm {
+			case "sha256":
+			case "sha384":
+				size = sha512.Size384
+			case "sha512":
+				size = sha512.Size
+			default:
+				return fmt.Errorf("update manifest artifact %q has an unsupported digest algorithm", name)
+			}
+		}
 		decoded, err := hex.DecodeString(digest)
-		if err != nil || len(decoded) != sha256.Size {
-			return fmt.Errorf("update manifest artifact %q must have a SHA-256 digest", name)
+		if err != nil || len(decoded) != size {
+			return fmt.Errorf("update manifest artifact %q has an invalid digest", name)
 		}
 	}
 	return nil

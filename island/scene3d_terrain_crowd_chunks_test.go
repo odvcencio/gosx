@@ -93,3 +93,44 @@ func TestScene3DTerrainAndCrowdURLsUseTheBuildManifest(t *testing.T) {
 		}
 	}
 }
+
+// The ribbon chunk is content-gated like the terrain and crowd chunks: only a
+// scene that declares a ribbon advertises it, and a production build gives the
+// hashed manifest URL.
+func TestScene3DRibbonURLIsContentGated(t *testing.T) {
+	withRibbon := scene.Props{Graph: scene.NewGraph(scene.Ribbon{ID: "trail", Capacity: 8, HeadWidth: 0.2})}
+	plain := scene.Props{Graph: scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}})}
+	const attr = `data-gosx-scene3d-ribbon-url="/gosx/bootstrap-feature-scene3d-ribbon.js"`
+	for _, tc := range []struct {
+		name  string
+		props json.RawMessage
+		want  bool
+	}{
+		{"ribbon node", marshalSceneProps(t, withRibbon), true},
+		{"flat props", json.RawMessage(`{"ribbons":[{"id":"trail"}]}`), true},
+		{"plain", marshalSceneProps(t, plain), false},
+		{"empty list", json.RawMessage(`{"ribbons":[]}`), false},
+	} {
+		markup := terrainCrowdScenePage(t, nil, tc.props)
+		if got := strings.Contains(markup, attr); got != tc.want {
+			t.Errorf("%s: ribbon URL advertised = %v, want %v\n%s", tc.name, got, tc.want, markup)
+		}
+		if strings.Contains(markup, `src="/gosx/bootstrap-feature-scene3d-ribbon.js"`) || strings.Contains(markup, `href="/gosx/bootstrap-feature-scene3d-ribbon.js"`) {
+			t.Errorf("%s: the ribbon chunk must not load eagerly", tc.name)
+		}
+	}
+	manifest := &buildmanifest.Manifest{}
+	manifest.Runtime.BootstrapFeatureScene3D = buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d.base1.js", Hash: "base1"}
+	manifest.Runtime.Features = map[string]buildmanifest.HashedAsset{
+		"scene3d-ribbon": {File: "bootstrap-feature-scene3d-ribbon.r1.js", Hash: "r1", Integrity: "sha384-ribbon"},
+	}
+	markup := terrainCrowdScenePage(t, manifest, json.RawMessage(`{"ribbons":[{"id":"trail"}]}`))
+	for _, want := range []string{
+		`data-gosx-scene3d-ribbon-url="/games/x/gosx/assets/runtime/bootstrap-feature-scene3d-ribbon.r1.js"`,
+		`data-gosx-scene3d-ribbon-integrity="sha384-ribbon"`,
+	} {
+		if !strings.Contains(markup, want) {
+			t.Fatalf("missing %s in\n%s", want, markup)
+		}
+	}
+}

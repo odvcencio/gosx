@@ -1894,6 +1894,7 @@ type graphLowerer struct {
 	rootNodes            []Node
 	pending              []pendingLabel
 	pendingSprites       []pendingSprite
+	ribbons              []RibbonIR
 	pendingHTML          []pendingHTML
 	lights               []LightIR
 	anchors              map[string]worldTransform
@@ -2626,6 +2627,12 @@ func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
 	case *Label:
 		if current != nil {
 			l.pending = append(l.pending, pendingLabel{label: *current, parent: parent})
+		}
+	case Ribbon:
+		l.lowerRibbon(current)
+	case *Ribbon:
+		if current != nil {
+			l.lowerRibbon(*current)
 		}
 	case Sprite:
 		l.pendingSprites = append(l.pendingSprites, pendingSprite{sprite: current, parent: parent})

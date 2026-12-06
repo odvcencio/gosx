@@ -288,6 +288,14 @@ var docsCatalog = []DocSection{
 				Keywords:    []string{"decals", "projection", "markings", "surface"},
 			},
 			{
+				Title:       "Ribbons",
+				Href:        "/docs/guides/ribbons",
+				Description: "Draw a tapered, fading trail behind a moving object, with its points replaced each frame by one command.",
+				Section:     "visual",
+				Source:      "docs/scene3d-ribbons.md",
+				Keywords:    []string{"ribbon", "trail", "tail", "line", "projectile"},
+			},
+			{
 				Title:       "Vessels",
 				Href:        "/docs/guides/vessels",
 				Description: "Sail a model across the ocean: deterministic ship motion with walkable decks.",
@@ -342,6 +350,14 @@ var docsCatalog = []DocSection{
 				Section:     "games",
 				Source:      "docs/physics-character.md",
 				Keywords:    []string{"physics", "character", "controller", "shape cast", "trigger", "collision"},
+			},
+			{
+				Title:       "Ragdoll director",
+				Href:        "/docs/guides/physics-ragdoll",
+				Description: "Send a character physical on a hit, blend the body over a clip pose, recover, and save or restore it exactly.",
+				Section:     "games",
+				Source:      "docs/physics-ragdoll.md",
+				Keywords:    []string{"ragdoll", "physics", "blend", "recovery", "snapshot", "rollback"},
 			},
 			{
 				Title:       "Team AI",

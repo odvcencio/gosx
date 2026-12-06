@@ -37,3 +37,24 @@ func DOMObserver(root js.Value) func(Snapshot) {
 		root.Get("style").Call("setProperty", "--boot-progress", strconv.FormatFloat(s.Progress, 'f', 3, 64))
 	}
 }
+
+// DOMSceneObserver writes a SceneReport's Data onto root's dataset (data-scene,
+// data-shader-warmup, and so on). Keys that are absent from a later report are
+// cleared. Put it in SceneOptions.OnChange.
+func DOMSceneObserver(root js.Value) func(SceneReport) {
+	keys := []string{"scene", "shaderWarmup", "sceneReason", "sceneFailed", "sceneMs"}
+	return func(r SceneReport) {
+		if !root.Truthy() {
+			return
+		}
+		ds := root.Get("dataset")
+		data := r.Data()
+		for _, k := range keys {
+			if v, ok := data[k]; ok {
+				ds.Set(k, v)
+			} else {
+				ds.Delete(k)
+			}
+		}
+	}
+}

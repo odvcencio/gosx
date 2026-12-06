@@ -370,11 +370,14 @@ func (b *Bridge) HydrateEngine(id, componentName, propsJSON string, programData 
 	if err != nil {
 		return nil, err
 	}
+	runtime := vm.NewSceneAdapter(prog, propsJSON)
+	if runtime == nil {
+		return nil, errors.New("scene3d surface unavailable in islands-only build")
+	}
 	if _, exists := b.engines[id]; exists {
 		b.DisposeEngine(id)
 	}
 
-	runtime := vm.NewSceneAdapter(prog, propsJSON)
 	connectSharedEngineSignals(runtime, b.store, prog.Signals)
 	b.engines[id] = runtime
 	b.reconcilers[id] = runtime

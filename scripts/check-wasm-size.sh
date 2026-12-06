@@ -14,16 +14,22 @@
 # ~24 MB while the shipped TinyGo runtime stayed under 1 MB — so the gate was
 # tracking host-only code that never ships. We now measure the real artifact.
 #
-# Override budgets with WASM_FULL_BUDGET_KB, WASM_TINY_BUDGET_KB,
+# Override budgets with WASM_FULL_BUDGET_KB, WASM_ENGINE_BUDGET_KB, WASM_ENGINE_BROTLI_BUDGET_KB, WASM_TINY_BUDGET_KB,
 # WASM_CORE_BUDGET_KB, or WASM_CORE_BROTLI_BUDGET_KB.
 set -euo pipefail
 
-# TinyGo 0.41.1 without wasm-opt, measured on 2026-09-29: core 654 KiB
-# raw and 215 KiB brotli; full 2199 KiB raw. Keep about 7% headroom for build variance.
-FULL_BUDGET_KB="${WASM_FULL_BUDGET_KB:-2350}"
-TINY_BUDGET_KB="${WASM_TINY_BUDGET_KB:-700}"
-CORE_BUDGET_KB="${WASM_CORE_BUDGET_KB:-700}"
-CORE_BROTLI_BUDGET_KB="${WASM_CORE_BROTLI_BUDGET_KB:-230}"
+# TinyGo 0.41.1 through `gosx build-runtime` (wasm-opt -Oz), measured on
+# 2026-12-05 after scene, motion and native-render code left the slim runtimes:
+# core 638 KiB raw and 213 KiB brotli; islands 638 KiB; engine 1197 KiB (381 KiB
+# brotli); full 1721 KiB. Before: core 685 / 227 KiB, engine 1602, full 2121.
+# Keep about 7% headroom for build variance. Lower these when the runtime
+# shrinks; raise them only with an ADR.
+FULL_BUDGET_KB="${WASM_FULL_BUDGET_KB:-1850}"
+ENGINE_BUDGET_KB="${WASM_ENGINE_BUDGET_KB:-1290}"
+ENGINE_BROTLI_BUDGET_KB="${WASM_ENGINE_BROTLI_BUDGET_KB:-410}"
+TINY_BUDGET_KB="${WASM_TINY_BUDGET_KB:-685}"
+CORE_BUDGET_KB="${WASM_CORE_BUDGET_KB:-685}"
+CORE_BROTLI_BUDGET_KB="${WASM_CORE_BROTLI_BUDGET_KB:-228}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${TMPDIR:-/tmp}/gosx-wasm-size"
@@ -35,10 +41,22 @@ mkdir -p "${OUT_DIR}"
 blocked_imports=$(
   cd "${REPO_ROOT}"
   GOWORK=off GOOS=js GOARCH=wasm go list -tags='tinygo gosx_tiny_runtime gosx_runtime_core' -deps ./client/wasm |
-    awk '/^(image|regexp|crypto)(\/|$)|^m31labs[.]dev\/gosx\/(crdt|ir)(\/|$)|^m31labs[.]dev\/turboquant(\/|$)/'
+    awk '/^(image|regexp|crypto)(\/|$)|^m31labs[.]dev\/gosx\/(crdt|ir|motion|det|render|scene|physics)(\/|$)|^m31labs[.]dev\/turboquant(\/|$)/'
 )
 if [ -n "${blocked_imports}" ]; then
   printf '[check-wasm-size] FAIL: unused core imports\n%s\n' "${blocked_imports}"
+  exit 1
+fi
+
+# The engine and full runtimes leave out the first-party GPU render path unless
+# the build sets gosx_native_render; no shipped browser script calls it.
+blocked_engine=$(
+  cd "${REPO_ROOT}"
+  GOWORK=off GOOS=js GOARCH=wasm go list -tags='tinygo gosx_tiny_runtime gosx_runtime_engine' -deps ./client/wasm |
+    awk '/^m31labs[.]dev\/gosx\/render\/gpu\/jsgpu(\/|$)/'
+)
+if [ -n "${blocked_engine}" ]; then
+  printf '[check-wasm-size] FAIL: native render path in the engine runtime\n%s\n' "${blocked_engine}"
   exit 1
 fi
 
@@ -57,6 +75,8 @@ check_budget() {
 }
 
 check_budget full "${OUT_DIR}/gosx-runtime.wasm" "${FULL_BUDGET_KB}"
+check_budget engine "${OUT_DIR}/gosx-runtime-engine.wasm" "${ENGINE_BUDGET_KB}"
+check_budget 'engine brotli' "${OUT_DIR}/gosx-runtime-engine.wasm.br" "${ENGINE_BROTLI_BUDGET_KB}"
 check_budget tiny "${OUT_DIR}/gosx-runtime-islands.wasm" "${TINY_BUDGET_KB}"
 check_budget core "${OUT_DIR}/gosx-runtime-core.wasm" "${CORE_BUDGET_KB}"
 check_budget 'core brotli' "${OUT_DIR}/gosx-runtime-core.wasm.br" "${CORE_BROTLI_BUDGET_KB}"

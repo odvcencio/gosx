@@ -120,6 +120,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `scene/schema` | stable | yes | JSON schema and validation for scene data. |
 | `scene/selenabuild` | stable | yes | Compiles an application's Selena (.sel) sources into artifact files at build time and checks shipped artifact files against their sources. |
 | `scene/shadergraph` | stable | yes | Provides deterministic ABI v3 structured shader composition markers, hook composition, and WGSL override constant specialization metadata shared between Scene3D materials and asset tooling. |
+| `scene/vesseldeck` | stable | yes | Converts a vessel.Layout into the scene wire form of a ship's walkable decks. |
 | `strictcheck` | internal-use | yes | Performs package-aware Go type checking for strict .gsx components by projecting only renderer-supported declarations to ordinary Go. |
 | `transpile` | internal-use | yes | Converts GoSX source files into standard Go code. |
 
@@ -218,6 +219,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 |---|---|---|---|
 | `client/bridge` | internal-use | yes | The WASM bridge for island and engine lifecycle, signals and canvas boards. |
 | `client/browser` | experimental | yes | Provides typed browser services for Go-WASM engines. |
+| `client/browser/press` | experimental | yes | Acts on a press of an on-screen control even when the app redraws the control while the pointer is down. |
 | `client/jsutil` | internal-use | yes | Provides shared syscall/js helpers used across the client renderer, bridge, and engine runtimes. |
 | `client/runtime/host` | internal-use | yes | Hashes the navigation runtime asset for the server. |
 | `client/runtime/wasm` | internal-use | yes | Contains the versioned browser/WASM wire contract. |

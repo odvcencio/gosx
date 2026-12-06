@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/examples/game-stress/stage"
 )
 
 // glbJSON returns the JSON chunk of a binary glTF.
@@ -100,5 +102,18 @@ func TestHandlerServesTheHostCompatibilityScriptAdvertisedByThePage(t *testing.T
 	}
 	if got := get(asset.Path); !bytes.Equal(got.Body.Bytes(), asset.Source) {
 		t.Fatal("host compatibility script differs from embedded bytes")
+	}
+}
+
+// The harness reads the checkpoint hash tick at a fixed index of the engine's
+// frame record; it must stay the layout's RecHashTick, and the ring must hold
+// whole records.
+func TestHarnessRecordLayoutMatchesStage(t *testing.T) {
+	want := fmt.Sprintf("var HASH_TICK = %d;", stage.RecHashTick)
+	if !strings.Contains(harnessJS, want) {
+		t.Errorf("harness JS lacks %q: stage.RecHashTick moved", want)
+	}
+	if want := fmt.Sprintf("var REC = %d,", stage.GoRecordFloats); !strings.Contains(harnessJS, want) {
+		t.Errorf("harness JS lacks %q: stage.GoRecordFloats changed", want)
 	}
 }
