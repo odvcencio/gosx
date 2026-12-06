@@ -2967,6 +2967,12 @@ func (r *Renderer) requiredRuntimeFeatures() runtimewasm.FeatureMask {
 			required |= runtimewasm.FeatureScene3D
 		}
 	}
+	if r.needsKernelRuntime() {
+		// A Scene3D material-motion kernel calls __gosx_motion_*, which only the
+		// runtimes with the Scene3D feature export. The islands, core and collab
+		// runtimes leave the motion runtime out.
+		required |= runtimewasm.FeatureEngine | runtimewasm.FeatureScene3D
+	}
 	if r.bootstrapRuntimePath == "" && r.hasVideoEngines() {
 		required |= runtimewasm.FeatureEngine
 	}
