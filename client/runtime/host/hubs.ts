@@ -577,6 +577,7 @@
     };
     socket.onmessage = function(evt) {
       if (record.disposed || record.suspended) return;
+      if (dispatchHubBinary(record, evt.data)) return;
       const decoded = decodeHubMessage(record.entry, evt.data);
       if (decoded && typeof decoded.then === "function") {
         decoded.then(function(message) {
@@ -613,6 +614,25 @@
       }
     }
     for (const current of record.entries.values()) emitHubEvent(current, message);
+  }
+
+  // A GSXR v2 binary frame goes to the Go runtime (islands re-render), then to
+  // the JS codec for GPU sinks, and for DOM subscribers if Go did not take it.
+  function dispatchHubBinary(record: any, raw: any) {
+    if (!(raw instanceof ArrayBuffer) && !ArrayBuffer.isView(raw)) return false;
+    const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    if (bytes.length < 8 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== "GSXR") return true;
+    const gsxr = window.__gosx.gsxr;
+    let skipTargets = 0;
+    try {
+      const error = window.__gosx_apply_gsxr_frame && window.__gosx_apply_gsxr_frame(bytes);
+      if (error) console.error("[gosx] hub binary frame error:", error);
+      else if (window.__gosx_apply_gsxr_frame && gsxr) skipTargets = gsxr.TARGET_DOM;
+    } catch (e) {
+      console.error("[gosx] hub binary frame error:", e);
+    }
+    if (gsxr) gsxr.applyBytes(bytes, { skipTargets: skipTargets });
+    return true;
   }
 
   function decodeHubMessage(entry, raw) {
