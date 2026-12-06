@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Fixed
+
+- GSXR binary frames now reach the page over a hub. The browser runtime used to
+  drop every binary WebSocket frame on a hub connection, and `gsxr.ts` never told
+  the Go runtime about a signal, so `hub.BroadcastBinary` of a
+  `bridge.EncodeGSXRFrame` frame did nothing. The runtime now recognizes a frame
+  that starts with `GSXR`, passes it to the new `__gosx_apply_gsxr_frame` wasm
+  export (which calls `Bridge.ApplyGSXRFrame`, so islands re-render), and applies
+  the GPU sinks; when the Go runtime is absent or rejects the frame, the
+  JavaScript codec delivers it to DOM subscribers. Other binary frames are still
+  ignored. Proof: `go test ./client/bridge -run TestGSXRHub`,
+  `TestRuntimeApplyGSXRFrameExport` under js/wasm, and
+  `node --test client/js/runtime-gsxr-hub-binary.test.ts`.
+- `engine.Ring` (the GSXR v1 shared ring, also under `scene.CommandRing`) read and
+  wrote Head, Tail and Dropped with plain loads and stores, so a producer and a
+  consumer on different goroutines raced (`go test -race` reported a data race).
+  The header words now use `sync/atomic`, with a release store of Head after a
+  slot is written and an acquire load before it is read. `InitRing` and
+  `OpenRing` now reject a backing slice that is not 4-byte aligned, as their error
+  text already said. On js/wasm Go compiles `sync/atomic` to plain operations, so
+  ordering against a JavaScript worker still depends on the worker using `Atomics`.
+
 ### Added
 
 - Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
@@ -160,6 +182,12 @@
   `Makefile:194`) now get production output.
 
 ### Fixed
+
+- The rooms e2e test (`TestDocsRoomsDemoPlaysAFullRoundWithABot`) no longer
+  fails when the client reports the zero room phase, `unknown`, before the
+  room's first phase arrives. The phase-order check now skips a leading
+  `unknown` as it already skipped a leading `lobby`. Seen on hosted CI as
+  "phase order [unknown countdown running results]".
 
 - The game-stress smoke test (`e2e/game_stress_e2e_test.go`) now waits for the
   engine to send the tick-300 state hash before it collects. On a slow runner
