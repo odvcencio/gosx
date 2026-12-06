@@ -1231,7 +1231,8 @@ const budgets = [
     // 4 December 2026 (pixel surface fit: whole-number scale with a fractional fallback and crisp-only pixelated rendering in the engine mount): measured bootstrap.js gzip 698879 against hard limit 698853; only this exhausted target rises by the measured 26 bytes (682469 -> 682495), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured bootstrap.js raw 2393479 against hard limit 2393337; only this exhausted target rises by the measured 142 bytes (2327801 -> 2327943), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured bootstrap.js.gz gzip 698968 against hard limit 698879; only this exhausted target rises by the measured 89 bytes (682495 -> 682584), allowance unchanged.
-    file: "bootstrap.js", raw: 2327943, gzip: 682584,
+    // 6 December 2026 (animated-model environment swap (#976) merged with main): measured bootstrap.js raw 2394253 against hard limit 2393479; only this exhausted target rises by the measured 774 bytes (2327943 -> 2328717), allowance unchanged.
+    file: "bootstrap.js", raw: 2328717, gzip: 682584,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1276,7 +1277,8 @@ const budgets = [
     // 3 December 2026 (shared script loader merged with the generated post shaders (#920)): measured bootstrap.js brotli 568492 against hard limit 567457; only this exhausted target rises by the measured 1035 bytes (551073 -> 552108), allowance unchanged.
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured bootstrap.js brotli 568715 against hard limit 568492; only this exhausted target rises by the measured 223 bytes (552108 -> 552331), allowance unchanged.
     // 4 December 2026 (pixel surface fit: whole-number scale with a fractional fallback and crisp-only pixelated rendering in the engine mount): measured bootstrap.js brotli 568781 against hard limit 568715; only this exhausted target rises by the measured 66 bytes (552331 -> 552397), allowance unchanged.
-    brotli: 552397 },
+    // 6 December 2026 (animated-model environment swap (#976) merged with main): measured bootstrap.js.br brotli 568804 against hard limit 568781; only this exhausted target rises by the measured 23 bytes (552397 -> 552420), allowance unchanged.
+    brotli: 552420 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
