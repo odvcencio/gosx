@@ -200,6 +200,15 @@ type WebAuthnOptions struct {
 	Resolver         WebAuthnResolver
 	Now              func() time.Time
 
+	// AllowedAlgorithms lists the COSE algorithms offered for registration.
+	// An empty list defaults to ES256, RS256, and EdDSA.
+	AllowedAlgorithms []int
+	// SignatureVerifier replaces built-in assertion verification when set. It
+	// receives the stored public key bytes, COSE algorithm, signed bytes, and
+	// signature. Any error rejects the assertion. With this hook, registration
+	// accepts nonempty keys without requiring Go's X.509 parser to recognize them.
+	SignatureVerifier func(publicKey []byte, algorithm int, signed, signature []byte) error
+
 	// RegistrationUser explicitly enables registration for anonymous sign-up
 	// requests. The application must create or resolve the user from verified
 	// server-side enrollment state and authorize credential enrollment for that
@@ -213,21 +222,23 @@ type WebAuthnOptions struct {
 
 // WebAuthn drives session-backed registration and authentication ceremonies.
 type WebAuthn struct {
-	manager          *Manager
-	rpID             string
-	rpName           string
-	origin           string
-	ttl              time.Duration
-	sessionKey       string
-	successPath      string
-	failurePath      string
-	flashKey         string
-	userVerification string
-	store            WebAuthnStore
-	resolver         WebAuthnResolver
-	registrationUser func(*http.Request) (User, error)
-	now              func() time.Time
-	configErr        error
+	manager           *Manager
+	rpID              string
+	rpName            string
+	origin            string
+	ttl               time.Duration
+	sessionKey        string
+	successPath       string
+	failurePath       string
+	flashKey          string
+	userVerification  string
+	store             WebAuthnStore
+	resolver          WebAuthnResolver
+	registrationUser  func(*http.Request) (User, error)
+	allowedAlgorithms []int
+	signatureVerifier func(publicKey []byte, algorithm int, signed, signature []byte) error
+	now               func() time.Time
+	configErr         error
 }
 
 type webAuthnState struct {
@@ -362,6 +373,9 @@ func NewWebAuthn(manager *Manager, opts WebAuthnOptions) *WebAuthn {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if len(opts.AllowedAlgorithms) == 0 {
+		opts.AllowedAlgorithms = []int{-7, -257, -8}
+	}
 	// Validate the origin once, at startup. Every ceremony reports the same
 	// error until the application configures an absolute origin.
 	origin := strings.TrimRight(strings.TrimSpace(opts.Origin), "/")
@@ -374,21 +388,23 @@ func NewWebAuthn(manager *Manager, opts WebAuthnOptions) *WebAuthn {
 		origin = normalized
 	}
 	return &WebAuthn{
-		manager:          manager,
-		rpID:             strings.TrimSpace(opts.RPID),
-		rpName:           strings.TrimSpace(opts.RPName),
-		origin:           origin,
-		configErr:        configErr,
-		ttl:              opts.TTL,
-		sessionKey:       opts.SessionKey,
-		successPath:      opts.SuccessPath,
-		failurePath:      opts.FailurePath,
-		flashKey:         opts.FlashKey,
-		userVerification: opts.UserVerification,
-		store:            opts.Store,
-		resolver:         opts.Resolver,
-		registrationUser: opts.RegistrationUser,
-		now:              opts.Now,
+		manager:           manager,
+		rpID:              strings.TrimSpace(opts.RPID),
+		rpName:            strings.TrimSpace(opts.RPName),
+		origin:            origin,
+		configErr:         configErr,
+		ttl:               opts.TTL,
+		sessionKey:        opts.SessionKey,
+		successPath:       opts.SuccessPath,
+		failurePath:       opts.FailurePath,
+		flashKey:          opts.FlashKey,
+		userVerification:  opts.UserVerification,
+		store:             opts.Store,
+		resolver:          opts.Resolver,
+		registrationUser:  opts.RegistrationUser,
+		allowedAlgorithms: append([]int(nil), opts.AllowedAlgorithms...),
+		signatureVerifier: opts.SignatureVerifier,
+		now:               opts.Now,
 	}
 }
 
@@ -450,17 +466,17 @@ func (w *WebAuthn) BeginRegistration(r *http.Request, user User, next string) (W
 			Name:        webAuthnUserName(user),
 			DisplayName: webAuthnDisplayName(user),
 		},
-		PubKeyCredParams: []WebAuthnPublicKeyCredentialParam{
-			{Type: "public-key", Alg: -7},
-			{Type: "public-key", Alg: -257},
-		},
-		Timeout:     int(w.ttl / time.Millisecond),
-		Attestation: "none",
+		PubKeyCredParams: make([]WebAuthnPublicKeyCredentialParam, 0, len(w.allowedAlgorithms)),
+		Timeout:          int(w.ttl / time.Millisecond),
+		Attestation:      "none",
 		AuthenticatorSelection: WebAuthnAuthenticatorSelection{
 			ResidentKey:      "required",
 			UserVerification: w.userVerification,
 		},
 		ExcludeCredentials: make([]WebAuthnCredentialDescriptor, 0, len(creds)),
+	}
+	for _, algorithm := range w.allowedAlgorithms {
+		options.PubKeyCredParams = append(options.PubKeyCredParams, WebAuthnPublicKeyCredentialParam{Type: "public-key", Alg: algorithm})
 	}
 	for _, credential := range creds {
 		options.ExcludeCredentials = append(options.ExcludeCredentials, WebAuthnCredentialDescriptor{
@@ -520,8 +536,20 @@ func (w *WebAuthn) FinishRegistration(r *http.Request, payload WebAuthnRegistrat
 	if err != nil || len(publicKey) == 0 {
 		return WebAuthnCredential{}, "", ErrWebAuthnVerificationFailed
 	}
-	if _, err := x509.ParsePKIXPublicKey(publicKey); err != nil {
+	allowed := false
+	for _, algorithm := range w.allowedAlgorithms {
+		if algorithm == payload.Response.PublicKeyAlgorithm {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
 		return WebAuthnCredential{}, "", ErrWebAuthnVerificationFailed
+	}
+	if w.signatureVerifier == nil {
+		if _, err := x509.ParsePKIXPublicKey(publicKey); err != nil {
+			return WebAuthnCredential{}, "", ErrWebAuthnVerificationFailed
+		}
 	}
 	id, err := resolveCredentialID(payload.ID, payload.RawID)
 	if err != nil {
@@ -676,7 +704,7 @@ func (w *WebAuthn) FinishAuthentication(r *http.Request, payload WebAuthnAuthent
 	}
 	clientHash := sha256.Sum256(clientDataJSON)
 	signed := append(append([]byte(nil), authDataBytes...), clientHash[:]...)
-	if err := verifyWebAuthnSignature(credential.PublicKey, credential.Algorithm, signed, signature); err != nil {
+	if err := w.verifySignature(credential.PublicKey, credential.Algorithm, signed, signature); err != nil {
 		return User{}, "", err
 	}
 	if authData.SignCount > 0 && credential.SignCount > 0 && authData.SignCount <= credential.SignCount {
@@ -1002,6 +1030,16 @@ func verifyAuthenticatorData(data parsedAuthenticatorData, rpID string, userVeri
 		return ErrWebAuthnVerificationFailed
 	}
 	return nil
+}
+
+func (w *WebAuthn) verifySignature(publicKey []byte, algorithm int, signed, signature []byte) error {
+	if w.signatureVerifier != nil {
+		if err := w.signatureVerifier(publicKey, algorithm, signed, signature); err != nil {
+			return fmt.Errorf("%w: %v", ErrWebAuthnVerificationFailed, err)
+		}
+		return nil
+	}
+	return verifyWebAuthnSignature(publicKey, algorithm, signed, signature)
 }
 
 func verifyWebAuthnSignature(publicKeyDER []byte, algorithm int, signed, signature []byte) error {

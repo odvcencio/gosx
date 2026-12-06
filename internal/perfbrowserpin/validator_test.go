@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -190,24 +189,24 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "browser job skipped",
 			mutate: replace(
-				"  browser-tests:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n",
-				"  browser-tests:\n    if: false\n",
+				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser", true)+"\n",
+				"  browser-tests:\n    needs: changes\n    if: false\n",
 			),
 			want: "browser-tests job.if",
 		},
 		{
 			name: "browser job draft gate skips ready pull requests",
 			mutate: replace(
-				"  browser-tests:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n",
-				"  browser-tests:\n    if: ${{ github.event_name != 'pull_request' }}\n",
+				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser", true)+"\n",
+				"  browser-tests:\n    needs: changes\n    if: ${{ github.event_name != 'pull_request' }}\n",
 			),
 			want: "browser-tests job.if",
 		},
 		{
 			name: "browser job draft gate omitted",
 			mutate: replace(
-				"  browser-tests:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n",
-				"  browser-tests:\n",
+				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser", true)+"\n",
+				"  browser-tests:\n    needs: changes\n",
 			),
 			want: "browser-tests job: missing field \"if\"",
 		},
@@ -387,16 +386,16 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate failure exit weakened",
 			mutate: replace(
-				"                exit 1\n                ;;\n",
-				"                exit 0\n                ;;\n",
+				"            exit 1\n          done\n",
+				"            exit 0\n          done\n",
 			),
 			want: "aggregate dependency assertion.run",
 		},
 		{
 			name: "aggregate skipped result allowed",
 			mutate: replace(
-				"\n            case \"$result\" in\n              *=success) ;;\n",
-				"\n            case \"$result\" in\n              *=success|*=skipped) ;;\n",
+				"\n            case \"$result\" in\n              *=success) continue ;;\n",
+				"\n            case \"$result\" in\n              *=success|go-tests=skipped) continue ;;\n",
 			),
 			want: "aggregate dependency assertion.run",
 		},
@@ -533,16 +532,16 @@ func TestStableRendererProofComposition(t *testing.T) {
 		{
 			name: "stable job skipped",
 			mutate: replace(
-				"  scene3d-v1-browser-renderer-proof:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n",
-				"  scene3d-v1-browser-renderer-proof:\n    if: false\n",
+				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
+				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n    if: false\n",
 			),
 			want: "stable Scene3D renderer proof job.if",
 		},
 		{
 			name: "stable job draft gate omitted",
 			mutate: replace(
-				"  scene3d-v1-browser-renderer-proof:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n",
-				"  scene3d-v1-browser-renderer-proof:\n",
+				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
+				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n",
 			),
 			want: "stable Scene3D renderer proof job: missing field \"if\"",
 		},
@@ -602,8 +601,8 @@ func TestStableRendererProofComposition(t *testing.T) {
 		{
 			name: "stable aggregate skipped result allowed",
 			mutate: replace(
-				"\n            case \"$result\" in\n              *=success) ;;\n",
-				"\n            case \"$result\" in\n              *=success|scene3d-v1-browser-renderer-proof=skipped) ;;\n",
+				"\n            case \"$result\" in\n              *=success) continue ;;\n",
+				"\n            case \"$result\" in\n              *=success|scene3d-v1-browser-renderer-proof=skipped) continue ;;\n",
 			),
 			want: "aggregate dependency assertion.run",
 		},
@@ -651,16 +650,16 @@ func TestAdapterProofComposition(t *testing.T) {
 		{
 			name: "adapter job skipped",
 			mutate: replace(
-				"  scene3d-v1-adapter-proof:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n",
-				"  scene3d-v1-adapter-proof:\n    if: false\n",
+				"  scene3d-v1-adapter-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
+				"  scene3d-v1-adapter-proof:\n    needs: changes\n    if: false\n",
 			),
 			want: "Scene3D adapter proof job.if",
 		},
 		{
 			name: "adapter job draft gate omitted",
 			mutate: replace(
-				"  scene3d-v1-adapter-proof:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n",
-				"  scene3d-v1-adapter-proof:\n",
+				"  scene3d-v1-adapter-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
+				"  scene3d-v1-adapter-proof:\n    needs: changes\n",
 			),
 			want: "Scene3D adapter proof job: missing field \"if\"",
 		},
@@ -728,8 +727,8 @@ func TestAdapterProofComposition(t *testing.T) {
 		{
 			name: "adapter skipped result allowed",
 			mutate: replace(
-				"\n            case \"$result\" in\n              *=success) ;;\n",
-				"\n            case \"$result\" in\n              *=success|scene3d-v1-adapter-proof=skipped) ;;\n",
+				"\n            case \"$result\" in\n              *=success) continue ;;\n",
+				"\n            case \"$result\" in\n              *=success|scene3d-v1-adapter-proof=skipped) continue ;;\n",
 			),
 			want: "aggregate dependency assertion.run",
 		},
@@ -780,28 +779,19 @@ func TestAggregateRunFailsClosed(t *testing.T) {
 				t.Fatalf("aggregate output %q does not contain %q", output, want)
 			}
 		})
-		for _, need := range draftFastNeeds {
-			for _, result := range []string{"failure", "cancelled", "skipped", ""} {
-				need, result := need, result
-				t.Run(name+"/draft/"+need+"/"+result, func(t *testing.T) {
-					output, err := runAggregate(t, needs, true, need, result)
-					if err == nil {
-						t.Fatalf("aggregate unexpectedly accepted draft %s=%q\n%s", need, result, output)
-					}
-					if want := "draft fast check did not succeed: " + need + "=" + result; !strings.Contains(output, want) {
-						t.Fatalf("aggregate output %q does not contain %q", output, want)
-					}
-				})
-			}
-		}
 	}
 }
 
 func runAggregate(t *testing.T, needs []string, draft bool, changedNeed, changedResult string) (string, error) {
+	return runAggregateWithEnv(t, needs, draft, changedNeed, changedResult, nil)
+}
+
+func runAggregateWithEnv(t *testing.T, needs []string, draft bool, changedNeed, changedResult string, extraEnv []string) (string, error) {
 	t.Helper()
 	command := exec.Command("sh", "-c", aggregateRun(needs))
 	command.Env = append([]string{}, os.Environ()...)
-	command.Env = append(command.Env, fmt.Sprintf("%s=%t", draftEnvName, draft))
+	command.Env = append(command.Env, fmt.Sprintf("%s=%t", draftEnvName, draft), "EVENT_NAME=push")
+	command.Env = append(command.Env, extraEnv...)
 	for _, need := range needs {
 		result := "success"
 		if need == changedNeed {
@@ -811,6 +801,47 @@ func runAggregate(t *testing.T, needs []string, draft bool, changedNeed, changed
 	}
 	output, err := command.CombinedOutput()
 	return string(output), err
+}
+
+func TestAggregateDomainSkips(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("aggregate shell contract runs on the governed ubuntu-latest job")
+	}
+	needs := aggregateNeeds(true)
+	cases := []struct {
+		job     string
+		domains []string
+	}{
+		{"go-desktop-fuzz", []string{"DESKTOP"}}, {"desktop-macos", []string{"DESKTOP"}},
+		{"js-tests", []string{"JS_CLIENT"}}, {"js-tests-b", []string{"JS_CLIENT"}},
+		{"js-tests-scene3d", []string{"SCENE3D"}}, {"js-tests-scene3d-b", []string{"SCENE3D"}},
+		{"scene3d-v1-browser-renderer-proof", []string{"SCENE3D"}}, {"scene3d-v1-adapter-proof", []string{"SCENE3D"}},
+		{"wasm-tests", []string{"WASM"}}, {"wire-gates", []string{"JS_CLIENT", "WASM", "BROWSER"}},
+		{"browser-tests", []string{"BROWSER"}}, {"browser-tests-b", []string{"BROWSER"}}, {"browser-tests-c", []string{"BROWSER"}},
+		{"go-nested-modules", []string{"NESTED_MODS"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.job, func(t *testing.T) {
+			disabled := []string{"EVENT_NAME=pull_request", "DESKTOP=false", "JS_CLIENT=false", "SCENE3D=false", "WASM=false", "BROWSER=false", "NESTED_MODS=false"}
+			if output, err := runAggregateWithEnv(t, needs, false, tc.job, "skipped", disabled); err != nil {
+				t.Fatalf("disabled domain skip rejected: %v\n%s", err, output)
+			}
+			for _, domain := range tc.domains {
+				for _, value := range []string{"true", ""} {
+					env := append(append([]string{}, disabled...), domain+"="+value)
+					if output, err := runAggregateWithEnv(t, needs, false, tc.job, "skipped", env); err == nil {
+						t.Fatalf("skip accepted with %s=%q: %s", domain, value, output)
+					}
+				}
+			}
+			if output, err := runAggregateWithEnv(t, needs, false, tc.job, "skipped", append(disabled, "EVENT_NAME=push")); err == nil {
+				t.Fatalf("push skip accepted: %s", output)
+			}
+		})
+	}
+	if output, err := runAggregateWithEnv(t, needs, false, "go-tests", "skipped", []string{"EVENT_NAME=pull_request"}); err == nil {
+		t.Fatalf("unconditional job skip accepted: %s", output)
+	}
 }
 
 func repositoryWorkflow(t *testing.T) []byte {
@@ -965,57 +996,23 @@ func displaceArtifactRetention(t *testing.T, source string) string {
 
 func removeBrowserAggregateContract(t *testing.T, source string) string {
 	t.Helper()
-	source = replaceOnce(t, source, "      - browser-tests\n", "")
-	source = replaceOnce(t, source,
-		"          BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}\n",
-		"",
-	)
-	source = replaceOnce(t, source,
-		"            \"browser-tests=$BROWSER_TESTS_RESULT\" \\\n",
-		"",
-	)
-	return replaceOnce(t, source, ", browser-tests, browser-tests-b, and", ", browser-tests-b, and")
+	return removeAggregateSlot("browser-tests", "BROWSER_TESTS_RESULT")(t, source)
 }
 
 func insertAggregateBypassStep(t *testing.T, source string) string {
 	t.Helper()
-	needs := aggregateNeeds(strings.Contains(source, "  "+stableJobName+":\n"))
-	anchor := "          echo \"" + strings.Join(needs[:len(needs)-1], ", ") + ", and " + needs[len(needs)-1] + " all passed\"\n"
+	anchor := "          echo \"All required test jobs passed.\"\n"
 	return replaceOnce(t, source, anchor, anchor+"\n      - name: Mask aggregate result\n        run: echo masked\n")
 }
 
 func removeStableAggregateContract(t *testing.T, source string) string {
 	t.Helper()
-	source = replaceOnce(t, source, "      - scene3d-v1-browser-renderer-proof\n", "")
-	source = replaceOnce(t, source,
-		"          SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT: ${{ needs.scene3d-v1-browser-renderer-proof.result }}\n",
-		"",
-	)
-	source = replaceOnce(t, source,
-		"            \"scene3d-v1-browser-renderer-proof=$SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT\" \\\n",
-		"",
-	)
-	return replaceOnce(t, source,
-		"wasm-tests, scene3d-v1-browser-renderer-proof, scene3d-v1-adapter-proof, browser-tests,",
-		"wasm-tests, scene3d-v1-adapter-proof, browser-tests,",
-	)
+	return removeAggregateSlot(stableJobName, "SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT")(t, source)
 }
 
 func removeAdapterAggregateContract(t *testing.T, source string) string {
 	t.Helper()
-	source = replaceOnce(t, source, "      - scene3d-v1-adapter-proof\n", "")
-	source = replaceOnce(t, source,
-		"          SCENE3D_V1_ADAPTER_PROOF_RESULT: ${{ needs.scene3d-v1-adapter-proof.result }}\n",
-		"",
-	)
-	source = replaceOnce(t, source,
-		"            \"scene3d-v1-adapter-proof=$SCENE3D_V1_ADAPTER_PROOF_RESULT\" \\\n",
-		"",
-	)
-	return replaceOnce(t, source,
-		"wasm-tests, scene3d-v1-browser-renderer-proof, scene3d-v1-adapter-proof, browser-tests,",
-		"wasm-tests, scene3d-v1-browser-renderer-proof, browser-tests,",
-	)
+	return removeAggregateSlot(adapterJobName, "SCENE3D_V1_ADAPTER_PROOF_RESULT")(t, source)
 }
 
 func removeAdapterJobAndAggregate(t *testing.T, source string) string {
@@ -1129,12 +1126,12 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 	}{
 		{
 			name:   "browser-tests-b draft gate removed",
-			mutate: replaceJobOnce("browser-tests-b", draftGate, ""),
+			mutate: replaceJobOnce("browser-tests-b", "    if: "+changedLaneIf("browser", true)+"\n", ""),
 			want:   "browser-tests-b job: missing field \"if\"",
 		},
 		{
 			name:   "browser-tests-c draft gate weakened",
-			mutate: replaceJobOnce("browser-tests-c", "!github.event.pull_request.draft }}", "github.event.pull_request.draft }}"),
+			mutate: replaceJobOnce("browser-tests-c", "!github.event.pull_request.draft", "github.event.pull_request.draft"),
 			want:   "browser-tests-c job.if",
 		},
 		{
@@ -1209,8 +1206,8 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		},
 		{
 			name:   "js-tests-b skips draft pull requests",
-			mutate: replaceJobOnce("js-tests-b", "    runs-on: ubuntu-latest\n", "    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n    runs-on: ubuntu-latest\n"),
-			want:   "js-tests-b job: unexpected field \"if\"",
+			mutate: replaceJobOnce("js-tests-b", changedLaneIf("js_client", false), changedLaneIf("js_client", true)),
+			want:   "js-tests-b job.if",
 		},
 		{
 			name:   "js-tests-b timeout raised",
@@ -1239,8 +1236,8 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		},
 		{
 			name:   "js-tests-scene3d skips draft pull requests",
-			mutate: replaceJobOnce("js-tests-scene3d", "    runs-on: ubuntu-latest\n", "    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n    runs-on: ubuntu-latest\n"),
-			want:   "js-tests-scene3d job: unexpected field \"if\"",
+			mutate: replaceJobOnce("js-tests-scene3d", changedLaneIf("scene3d", false), changedLaneIf("scene3d", true)),
+			want:   "js-tests-scene3d job.if",
 		},
 		{
 			name:   "js-tests-scene3d timeout raised",
@@ -1269,8 +1266,8 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		},
 		{
 			name:   "js-tests-scene3d-b skips draft pull requests",
-			mutate: replaceJobOnce("js-tests-scene3d-b", "    runs-on: ubuntu-latest\n", "    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n    runs-on: ubuntu-latest\n"),
-			want:   "js-tests-scene3d-b job: unexpected field \"if\"",
+			mutate: replaceJobOnce("js-tests-scene3d-b", changedLaneIf("scene3d", false), changedLaneIf("scene3d", true)),
+			want:   "js-tests-scene3d-b job.if",
 		},
 		{
 			name:   "js-tests-scene3d-b timeout raised",
@@ -1394,14 +1391,8 @@ func removeAggregateSlot(job, envName string) func(*testing.T, string) string {
 			t.Fatal("aggregate failure message is missing")
 		}
 		line := "\"" + job + "=$" + envName + "\""
-		// A draft fast-check lane is listed twice: in the draft block and in
-		// the full block. Every other lane is listed once.
-		want := 1
-		if slices.Contains(draftFastNeeds, job) {
-			want = 2
-		}
-		if got := strings.Count(source, line); got != want {
-			t.Fatalf("aggregate run entry %s occurs %d times, want %d", line, got, want)
+		if got := strings.Count(source, line); got != 1 {
+			t.Fatalf("aggregate run entry %s occurs %d times, want 1", line, got)
 		}
 		for _, indent := range []string{"              ", "            "} {
 			source = strings.Replace(source, indent+line+" \\\n", "", -1)
