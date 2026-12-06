@@ -143,7 +143,7 @@ func TestNativeGPUShaderParity(t *testing.T) {
 func buildNativeGPUWASM(t *testing.T, root string) string {
 	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.CommandContext(t.Context(), "nice", "-n", "15", "go", "build", "-tags", "gosx_native_gpu_e2e", "-o", filepath.Join(dir, "native.wasm"), "./client/wasm")
+	cmd := exec.CommandContext(t.Context(), "nice", "-n", "15", "go", "build", "-tags", "gosx_native_gpu_e2e gosx_native_render", "-o", filepath.Join(dir, "native.wasm"), "./client/wasm")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0", "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
