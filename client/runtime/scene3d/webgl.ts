@@ -7997,6 +7997,7 @@
     }
 
     function applyBlendMode(gl: any, renderPass: any) {
+      if (renderPass === "overlay") return; // drawOverlayPass owns blend and depth state
       if (renderPass === "alpha") {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -8009,6 +8010,7 @@
     }
 
     function applyDepthMode(gl: any, renderPass: any) {
+      if (renderPass === "overlay") return;
       gl.enable(gl.DEPTH_TEST);
       if (renderPass === "opaque") {
         gl.depthMask(true);
@@ -8026,7 +8028,9 @@
     const _drawListOpaque = [];
     const _drawListAlpha = [];
     const _drawListAdditive = [];
-    const _drawListResult = { opaque: _drawListOpaque, alpha: _drawListAlpha, additive: _drawListAdditive };
+    const _drawListOverlay: any[] = [];
+    const _drawListResult = { opaque: _drawListOpaque, alpha: _drawListAlpha, additive: _drawListAdditive, overlay: _drawListOverlay };
+    let overlayOnly: any = null; // the one overlay batch drawInstancedMeshes may draw
 
     // Collect objects into render-pass groups and sort translucent objects
     // by depth (back-to-front). Returns a renderer-scoped scratch object —
@@ -8038,6 +8042,7 @@
       _drawListOpaque.length = 0;
       _drawListAlpha.length = 0;
       _drawListAdditive.length = 0;
+      _drawListOverlay.length = 0;
 
       for (var i = 0; i < objects.length; i++) {
         const obj = objects[i];
@@ -8058,6 +8063,8 @@
           _drawListAlpha.push(obj);
         } else if (pass === "additive") {
           _drawListAdditive.push(obj);
+        } else if (pass === "overlay") {
+          _drawListOverlay.push(obj);
         } else {
           _drawListOpaque.push(obj);
         }
@@ -8428,7 +8435,7 @@
       }
 
       // Draw points entries (after meshes, before post-processing).
-      var frameTimeSeconds = performance.now() / 1000;
+      drawOverlayPass(gl, drawList, bundle, viewMatrix, projMatrix, materials, frameMeta); var frameTimeSeconds = performance.now() / 1000;
       activeStaticPointEntries.clear();
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
@@ -9808,6 +9815,25 @@
       return mesh._cachedInstanceColors = scenePrepareInstancedColors(owner, mesh.colors, count);
     }
 
+    // Overlay phase: runs after the alpha and additive passes and before
+    // points and post-processing, so tone mapping and bloom treat overlays like
+    // the rest of the scene. Overlays never write depth. "always" skips the
+    // depth test; "bias" keeps it and pulls the draw toward the camera.
+    function drawOverlayPass(gl: any, drawList: any, bundle: any, viewMatrix: any, projMatrix: any, materials: any, frameMeta: any) {
+      const steps = sceneOverlaySteps(drawList && drawList.overlay, bundle.instancedMeshes, materials);
+      for (const step of steps) {
+        applyBlendMode(gl, step.blend);
+        gl.enable(gl.DEPTH_TEST); gl.depthMask(false);
+        gl.depthFunc(step.mode === "always" ? gl.ALWAYS : gl.LEQUAL);
+        gl.polygonOffset(sceneOverlayBias().slope, sceneOverlayBias().units);
+        if (step.mode === "bias") gl.enable(gl.POLYGON_OFFSET_FILL);
+        if (step.mesh) { overlayOnly = step.mesh; drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "overlay"); overlayOnly = null; }
+        else drawPBRObjectList(gl, step.objects, bundle, materials, frameMeta?.frameRequest);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+      }
+      if (steps.length > 0) gl.depthFunc(gl.LEQUAL);
+    }
+
     function drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, renderPass) {
       var meshes = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
       if (meshes.length === 0) {
@@ -9855,7 +9881,7 @@
             metalness: sceneNumber(mesh.metalness, 0),
           };
         }
-        if (scenePBRObjectRenderPass(mesh, mat) !== renderPass) continue;
+        if (!sceneInstancedPassMatches(mesh, mat, renderPass, overlayOnly)) continue;
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
         ip = surfaceIP || selectInstancedDetailLobeProgram(mat);

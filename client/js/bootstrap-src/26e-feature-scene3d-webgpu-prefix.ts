@@ -87,6 +87,11 @@
   var expandSceneThickLineIntoScratch = sceneApi.expandSceneThickLineIntoScratch;
   var scenePBRDepthSort = sceneApi.scenePBRDepthSort;
   var scenePBRObjectRenderPass = sceneApi.scenePBRObjectRenderPass;
+  var scenePBRObjectBlendPass = sceneApi.scenePBRObjectBlendPass;
+  var sceneOverlayMode = sceneApi.sceneOverlayMode;
+  var sceneOverlaySteps = sceneApi.sceneOverlaySteps;
+  var sceneOverlayDepthState = sceneApi.sceneOverlayDepthState;
+  var sceneOverlayBias = sceneApi.sceneOverlayBias;
   var sceneTransmissionPublish = sceneApi.sceneTransmissionPublish;
   var sceneTransmissionMaterial = sceneApi.sceneTransmissionMaterial;
   var sceneTransmissionPresent = sceneApi.sceneTransmissionPresent;
