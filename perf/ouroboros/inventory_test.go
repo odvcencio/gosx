@@ -555,7 +555,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// Lit 2D surface hook the lazily loaded lit2d chunk installs (client/runtime/lit2d/mount.ts); engine mounting awaits it before it creates a LitSurface engine.
 		"__gosx_prepare_engine_surface",
 		// WASM export the hub client calls to apply a binary GSXR frame (client/wasm/gsxr_export.go).
-		"__gosx_apply_gsxr_frame"))
+		"__gosx_apply_gsxr_frame",
+		// Lazy Scene3D ribbon chunk API (client/runtime/scene3d/ribbon.ts).
+		"__gosx_scene3d_ribbon_api"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}

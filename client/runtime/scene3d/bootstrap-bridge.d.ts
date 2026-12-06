@@ -230,6 +230,7 @@ declare var sceneStateObjects: any;
 declare var sceneStateObjectsWithMaterials: any;
 declare var sceneStatePointsWithMaterials: any;
 declare var sceneStateSprites: any;
+declare var sceneStateRibbons: any;
 declare var sceneTRSToMat4: any;
 declare var sceneTRSToMat4Into: any;
 declare var sceneTypedFloatArray: any;
@@ -310,6 +311,7 @@ interface Window {
   __gosx_scene3d_ocean_fft_api: any;
   __gosx_scene3d_terrain_api: any;
   __gosx_scene3d_crowd_api: any;
+  __gosx_scene3d_ribbon_api: any;
   __gosx_scene3d_ocean_fft_surface_gl: any;
   __gosx_elio_graph: any;
   __gosx_scene3d_elio_synth_api: any;
