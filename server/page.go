@@ -168,9 +168,16 @@ func (s *PageState) DocumentContext(request *http.Request, pattern, defaultTitle
 		BodyAttrs:  s.BodyAttrsValue(),
 		Nonce:      s.Nonce(),
 	}
-	if runtime := s.RuntimeState(); runtime != nil && !s.runtimeDisabled {
+	if runtime := s.RuntimeState(); runtime != nil {
 		doc.Runtime = runtime.Summary()
 		doc.FeaturePaths = runtime.FeaturePaths()
+		if s.runtimeDisabled {
+			// Without a runtime build the contract still names what the page
+			// declares, but nothing loads: no bootstrap, runtime or navigation.
+			doc.Runtime.BootstrapMode = "none"
+			doc.Runtime.Bootstrap = false
+			doc.Runtime.Runtime = false
+		}
 		doc.Bootstrap = doc.Runtime.Bootstrap
 		doc.RuntimeActive = doc.Runtime.Runtime
 	}
