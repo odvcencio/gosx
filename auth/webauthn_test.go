@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +55,9 @@ func TestWebAuthnRegistrationAndAuthenticationRoundTrip(t *testing.T) {
 	}
 	if err := json.Unmarshal(registerRes.Body.Bytes(), &registerOptionsPayload); err != nil {
 		t.Fatalf("decode register options: %v", err)
+	}
+	if got := registerOptionsPayload.Options.PubKeyCredParams; len(got) != 3 || got[0].Alg != -7 || got[1].Alg != -257 || got[2].Alg != -8 {
+		t.Fatalf("default registration algorithms = %+v", got)
 	}
 	registerCookie := firstCookie(registerRes)
 	if registerCookie == nil {
@@ -162,6 +166,99 @@ func TestWebAuthnRegistrationAndAuthenticationRoundTrip(t *testing.T) {
 	protected.ServeHTTP(protectedRes, protectedReq)
 	if protectedRes.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", protectedRes.Code)
+	}
+}
+
+func TestWebAuthnCustomCOSEVerifier(t *testing.T) {
+	sessions := session.MustNew("webauthn-custom-secret", session.Options{})
+	authn := New(sessions, Options{})
+	key := []byte("unrecognized PQC public key")
+	signature := []byte("hybrid signature")
+	algorithms := []int{-49}
+	reject := false
+	called := false
+	var expectedSigned []byte
+	passkeys := authn.WebAuthn(WebAuthnOptions{
+		RPID: "localhost", Origin: "http://localhost:8080", AllowedAlgorithms: algorithms,
+		SignatureVerifier: func(publicKey []byte, algorithm int, signed, gotSignature []byte) error {
+			called = true
+			if !bytes.Equal(publicKey, key) || algorithm != -49 || !bytes.Equal(gotSignature, signature) || !bytes.Equal(signed, expectedSigned) {
+				t.Fatal("verifier received incorrect assertion")
+			}
+			if reject {
+				return errors.New("invalid PQC signature")
+			}
+			return nil
+		},
+	})
+	algorithms[0] = -7 // Constructor retains its own copy.
+	wrap := func(h http.Handler) http.Handler { return sessions.Middleware(authn.Middleware(h)) }
+	registerReq := httptest.NewRequest(http.MethodPost, "/register/options", bytes.NewBufferString(`{}`))
+	registerReq.AddCookie(webAuthnSignInCookie(t, sessions, authn, User{ID: "user_pqc"}))
+	registerReq.Header.Set("Content-Type", "application/json")
+	registerReq.Header.Set("Accept", "application/json")
+	registerRes := httptest.NewRecorder()
+	wrap(passkeys.RegisterOptionsHandler()).ServeHTTP(registerRes, registerReq)
+	if registerRes.Code != http.StatusOK {
+		t.Fatalf("register options: %d %s", registerRes.Code, registerRes.Body.String())
+	}
+	var creation struct {
+		Options WebAuthnCreationOptions `json:"options"`
+	}
+	if err := json.Unmarshal(registerRes.Body.Bytes(), &creation); err != nil {
+		t.Fatal(err)
+	}
+	if got := creation.Options.PubKeyCredParams; len(got) != 1 || got[0].Alg != -49 {
+		t.Fatalf("custom algorithms = %+v", got)
+	}
+	id := encodeWebAuthnBytes(mustRandomBytes(t, 32))
+	registration := WebAuthnRegistrationResponse{ID: id, RawID: id, Type: "public-key"}
+	registration.Response.ClientDataJSON = encodeWebAuthnBytes(mustJSONBytes(t, webAuthnClientData{Type: "webauthn.create", Challenge: creation.Options.Challenge, Origin: "http://localhost:8080"}))
+	registration.Response.AuthenticatorData = encodeWebAuthnBytes(webAuthnAuthData("localhost", 0x45, 0))
+	registration.Response.PublicKey = encodeWebAuthnBytes(key)
+	registration.Response.PublicKeyAlgorithm = -49
+	finish := httptest.NewRequest(http.MethodPost, "/register", bytes.NewReader(mustJSONBytes(t, registration)))
+	finish.AddCookie(firstCookie(registerRes))
+	finish.Header.Set("Content-Type", "application/json")
+	finish.Header.Set("Accept", "application/json")
+	finishRes := httptest.NewRecorder()
+	wrap(passkeys.RegisterHandler()).ServeHTTP(finishRes, finish)
+	if finishRes.Code != http.StatusOK {
+		t.Fatalf("register: %d %s", finishRes.Code, finishRes.Body.String())
+	}
+	for _, reject = range []bool{true, false} {
+		called = false
+		login := httptest.NewRequest(http.MethodPost, "/login/options", bytes.NewBufferString(`{}`))
+		login.Header.Set("Content-Type", "application/json")
+		login.Header.Set("Accept", "application/json")
+		loginRes := httptest.NewRecorder()
+		wrap(passkeys.LoginOptionsHandler()).ServeHTTP(loginRes, login)
+		if loginRes.Code != http.StatusOK {
+			t.Fatalf("login options: %d %s", loginRes.Code, loginRes.Body.String())
+		}
+		var request struct {
+			Options WebAuthnRequestOptions `json:"options"`
+		}
+		if err := json.Unmarshal(loginRes.Body.Bytes(), &request); err != nil {
+			t.Fatal(err)
+		}
+		assertion := WebAuthnAuthenticationResponse{ID: id, RawID: id, Type: "public-key"}
+		clientData := mustJSONBytes(t, webAuthnClientData{Type: "webauthn.get", Challenge: request.Options.Challenge, Origin: "http://localhost:8080"})
+		authData := webAuthnAuthData("localhost", 0x05, 1)
+		clientHash := sha256.Sum256(clientData)
+		expectedSigned = append(append([]byte(nil), authData...), clientHash[:]...)
+		assertion.Response.ClientDataJSON = encodeWebAuthnBytes(clientData)
+		assertion.Response.AuthenticatorData = encodeWebAuthnBytes(authData)
+		assertion.Response.Signature = encodeWebAuthnBytes(signature)
+		loginFinish := httptest.NewRequest(http.MethodPost, "/login", bytes.NewReader(mustJSONBytes(t, assertion)))
+		loginFinish.AddCookie(firstCookie(loginRes))
+		loginFinish.Header.Set("Content-Type", "application/json")
+		loginFinish.Header.Set("Accept", "application/json")
+		res := httptest.NewRecorder()
+		wrap(passkeys.LoginHandler()).ServeHTTP(res, loginFinish)
+		if !called || (res.Code == http.StatusOK) == reject {
+			t.Fatalf("reject=%v called=%v status=%d body=%s", reject, called, res.Code, res.Body.String())
+		}
 	}
 }
 
