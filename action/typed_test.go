@@ -149,3 +149,35 @@ func TestTypedActionCallHTTPAndTagInvalidation(t *testing.T) {
 		t.Fatalf("expected registry invalidation, got %+v", inv.counts)
 	}
 }
+
+func TestTypedHandlerRedirectErrorQueuesDeclaredTags(t *testing.T) {
+	a := NewTyped[likeInput, likeOutput]("like", func(ctx *Context, in likeInput) (likeOutput, error) {
+		return likeOutput{}, Redirect("/posts/" + in.PostID)
+	}, WithTypedTags[likeInput, likeOutput]("posts", "post:1"))
+	ctx := &Context{FormData: map[string]string{"postId": "1"}}
+	err := a.Handler()(ctx)
+	if err == nil {
+		t.Fatal("expected redirect error")
+	}
+	if got, want := ctx.InvalidatedTags(), []string{"posts", "post:1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("InvalidatedTags = %v, want %v", got, want)
+	}
+}
+
+func TestTypedServeHTTPRedirectErrorInvalidatesTags(t *testing.T) {
+	inv := &spyInvalidator{}
+	a := NewTyped[likeInput, likeOutput]("like", func(ctx *Context, in likeInput) (likeOutput, error) {
+		return likeOutput{}, Redirect("/posts/" + in.PostID)
+	}, WithTypedTags[likeInput, likeOutput]("posts"))
+	a.SetInvalidator(inv)
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("postId=1"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	a.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if inv.counts["posts"] != 1 {
+		t.Fatalf("revalidations = %v", inv.counts)
+	}
+}
