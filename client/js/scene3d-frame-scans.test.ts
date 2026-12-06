@@ -267,6 +267,79 @@ test("a table write or a touch on an agent that left its batch makes the next fr
   assert.equal(next.players.count, 21);
 });
 
+function ball(api, F32, id, x) {
+  const vertices = cubeVertices(F32);
+  return api.normalizeSceneObject({ id, kind: "mesh", vertices, materialKind: "standard", color: "#ffffff", pickable: false, x }, 0);
+}
+
+function plainRecords(bundle) {
+  return JSON.parse(JSON.stringify(bundle.meshObjects.filter((record) => record._crowdBatch !== true)));
+}
+
+test("patching ordinary objects between frames keeps the crowd's walk and the same bundle", async () => {
+  const { api, F32, state, reads } = await crowdScene(500, 22);
+  state.objects.set("ball", ball(api, F32, "ball", 0));
+  state.objects.set("flag", ball(api, F32, "flag", 5));
+  const first = batches(build(api, state));
+  for (let frame = 1; frame <= 4; frame++) {
+    // A scene write replaces the record, so the list holds a new object.
+    state.objects.set("ball", ball(api, F32, "ball", frame));
+    reads.n = 0;
+    const bundle = build(api, state);
+    const next = batches(bundle);
+    assert.ok(reads.n <= 2, `frame ${frame}: a patched ball made the crowd read ${reads.n} agents' pose records`);
+    for (const name of ["fans", "players"]) {
+      assert.equal(next[name].record, first[name].record, "the batch record is retained");
+      assert.equal(next[name].revision, first[name].revision, "and its revision stands");
+    }
+    // The bundle is the one a full walk builds. A second scene with the same
+    // objects has no earlier walk to reuse.
+    const reference = api.createSceneState({});
+    for (const [key, object] of state.objects) reference.objects.set(key, object);
+    const expected = build(api, reference);
+    assert.deepEqual(plainRecords(bundle), plainRecords(expected));
+    assert.equal(bundle.meshObjects.find((record) => record.id === "ball").modelMatrix[12], frame);
+    // The shared groups were walked by the reference scene; the next frame of
+    // this scene must see that and walk again, or stay correct either way.
+    assert.deepEqual(Object.keys(batches(build(api, state))).sort(), ["fans", "players"]);
+  }
+});
+
+test("an agent that arrives where an ordinary object stood walks the crowd in full", async () => {
+  const fixture = await sceneAPI();
+  const { api, F32 } = fixture;
+  const state = api.createSceneState({}), reads = { n: 0 }, vertices = cubeVertices(F32);
+  for (const agent of crowd(fixture, "fans", 300, reads, vertices)) state.objects.set(agent.id, agent);
+  state.objects.set("ball", ball(api, F32, "ball", 0));
+  build(api, state);
+  const recruit = crowd(fixture, "fans", 1, reads, vertices)[0];
+  recruit.id = "fans/agent-new/0";
+  state.objects.delete("ball");
+  state.objects.set("ball", recruit);
+  reads.n = 0;
+  const next = batches(build(api, state));
+  assert.ok(reads.n >= 301, "an arriving agent walks every agent");
+  assert.equal(next.fans.count, 301);
+  assert.equal(next.fans.members[300], recruit);
+});
+
+test("a patched object keeps its material profile and a color patch still reaches the bundle", async () => {
+  const { api, F32, state } = await crowdScene(10, 0);
+  const SET_TRANSFORM = 2, SET_MATERIAL = 3;
+  state.objects.set("ball", ball(api, F32, "ball", 0));
+  const colorOf = (bundle) => bundle.materials[bundle.meshObjects.find((record) => record.id === "ball").materialIndex].color;
+  assert.equal(colorOf(build(api, state)), "#ffffff");
+  for (let frame = 1; frame <= 3; frame++) {
+    api.applySceneCommands(state, [{ kind: SET_TRANSFORM, objectId: "ball", data: { x: frame } }]);
+    assert.equal(colorOf(build(api, state)), "#ffffff", "a move leaves the material alone");
+  }
+  api.applySceneCommands(state, [{ kind: SET_MATERIAL, objectId: "ball", data: { color: "#102030" } }]);
+  assert.equal(colorOf(build(api, state)), "#102030", "a color patch is not hidden by the carried profile");
+  api.applySceneCommands(state, [{ kind: SET_MATERIAL, objectId: "ball", data: { roughness: 0.25 } }]);
+  const bundle = build(api, state);
+  assert.equal(bundle.materials[bundle.meshObjects.find((record) => record.id === "ball").materialIndex].roughness, 0.25);
+});
+
 test("two scenes whose batches share a group each draw their own agents", async () => {
   const fixture = await sceneAPI();
   const { api, F32 } = fixture;

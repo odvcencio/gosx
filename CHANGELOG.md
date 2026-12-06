@@ -315,6 +315,22 @@
   22 moving plus 40 held model scene, the frame apply drops from 748 to 267
   microseconds, and `Dispatch` of 62 models from 213 to 48 microseconds.
   New `animationFeedbackBatch` function; no breaking change.
+- Scene3D scene build and plan cost less per frame when most of the scene is
+  unchanged. A frame that replaces a few ordinary objects (a patched mover) no
+  longer re-walks every crowd agent: the crowd partition now reuses its last walk
+  when only non-agent entries of the object list changed, instead of whenever the
+  scene object table was untouched. `applySceneObjectPatch` keeps the replaced
+  object's material profile cache (the cache still checks every input before
+  reuse), so a patched object no longer rebuilds its profile and key. The planner
+  keeps one signature digest per retained mesh record, checked against the
+  record's fields and matrix before reuse, and `sceneAffineDeterminant` without
+  an output buffer no longer builds a 12-entry array. Output is unchanged:
+  `scene3d-build-diff-skip.test.ts` and the new cases in
+  `scene3d-frame-scans.test.ts` cover the determinant, the digest and the crowd
+  reuse. On a synthetic scene of 62 skinned figures, 40 props and a 2800-agent
+  crowd (Node, per frame, median) the build and plan together went from 1.27 ms to
+  0.59 ms when 44 objects are patched each frame, and from 0.63 ms to 0.39 ms when
+  only the table revision moves.
 - Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
   and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
   2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to
