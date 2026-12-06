@@ -816,6 +816,12 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-ribbon.js",
+      "sources": [
+        "../runtime/scene3d/ribbon.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-zoom.js",
       "sources": [
         "../runtime/scene3d/mount-pan.ts",

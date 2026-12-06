@@ -652,6 +652,8 @@ Kinds choose the mount model. Capabilities declare which browser APIs the engine
 
 [Scene3D particle bursts](docs/scene3d-particle-bursts.md) start finite event effects with typed Go emitters and automatic browser cleanup.
 
+[Scene3D ribbons](docs/scene3d-ribbons.md) draw a tapered, fading trail behind a moving object, with its points replaced each frame by one command.
+
 [Scene3D projected decals](docs/scene3d-decals.md) paint bullet holes, footprints and scorch marks onto any surface from the depth buffer, with a pooled Go manager for many short-lived decals.
 
 [Scene3D timelines](docs/scene3d-timeline.md) sequence object and camera tweens in Go, with seekable browser playback and reduced-motion settling.
