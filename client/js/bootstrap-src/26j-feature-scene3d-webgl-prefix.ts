@@ -249,6 +249,11 @@
   var sceneShadowStaticLightSpaceMatrix = sceneApi.sceneShadowStaticLightSpaceMatrix || function() { return null; };
   var sceneShadowStaticKey = sceneApi.sceneShadowStaticKey || function() { return 0; };
   var scenePBRObjectRenderPass = sceneApi.scenePBRObjectRenderPass;
+  var scenePBRObjectBlendPass = sceneApi.scenePBRObjectBlendPass;
+  var sceneOverlayMode = sceneApi.sceneOverlayMode;
+  var sceneOverlaySteps = sceneApi.sceneOverlaySteps;
+  var sceneOverlayBias = sceneApi.sceneOverlayBias;
+  var sceneInstancedPassMatches = sceneApi.sceneInstancedPassMatches;
   var sceneTransmissionPublish = sceneApi.sceneTransmissionPublish;
   var sceneTransmissionMaterial = sceneApi.sceneTransmissionMaterial;
   var sceneTransmissionPresent = sceneApi.sceneTransmissionPresent;

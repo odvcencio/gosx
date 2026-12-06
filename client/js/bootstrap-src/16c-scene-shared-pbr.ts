@@ -1453,8 +1453,73 @@
     return h;
   }
 
-  // Determine the render pass for an object given its material.
+  // Overlay objects (scene.Mesh.Overlay, scene.InstancedMesh.Overlay) draw in
+  // their own phase after the opaque, alpha and additive passes and before
+  // post-processing. "always" skips the depth test; "bias" keeps it and pulls
+  // the object toward the camera by SCENE_OVERLAY_BIAS. Neither writes depth.
+  // Both backends read the same bias so they agree on what "slightly
+  // occluding" means: units are depth-buffer steps (2^-24 for a 24-bit buffer).
+  const SCENE_OVERLAY_BIAS = { slope: -2, units: -2000 };
+  function sceneOverlayBias() { return SCENE_OVERLAY_BIAS; }
+
+  // WebGPU carries the overlay mode in the pipeline depth argument: the mode
+  // for an overlay object, the ordinary depth-write boolean otherwise.
+  /** @param {*} obj @param {*} depthWrite */
+  function sceneOverlayDepthState(obj, depthWrite) {
+    return sceneOverlayMode(obj) || depthWrite;
+  }
+
+  // True when a batch belongs to the pass being drawn. `only`, when set, names
+  // the single overlay batch the overlay driver is drawing right now.
+  /** @param {*} mesh @param {*} material @param {*} renderPass @param {*} only */
+  function sceneInstancedPassMatches(mesh, material, renderPass, only) {
+    return scenePBRObjectRenderPass(mesh, material) === renderPass && (!only || only === mesh);
+  }
+
+  /** @param {*} a @param {*} b */
+  function sceneOverlayCompare(a, b) {
+    return a.order - b.order || a.group - b.group || a.index - b.index;
+  }
+
+  // Orders overlay meshes and overlay instanced batches into draw steps.
+  // Authored OverlayOrder wins; at a tie meshes draw before batches, then
+  // authored order. Neighbouring meshes with the same blend and depth mode
+  // share one step so they still draw as a single list. Returns a shared empty
+  // array when nothing overlays, so ordinary frames allocate nothing.
+  /** @param {*} meshes @param {*} instanced @param {*} materials */
+  function sceneOverlaySteps(meshes, instanced, materials) {
+    const entries = [];
+    const add = function(list, group) {
+      for (let index = 0; list && index < list.length; index += 1) {
+        const object = list[index];
+        if (sceneOverlayMode(object)) entries.push({ object, group, index, order: sceneNumber(object.overlayOrder, 0) });
+      }
+    };
+    add(meshes, 0);
+    add(instanced, 1);
+    if (entries.length === 0) return SCENE_OVERLAY_NO_STEPS;
+    entries.sort(sceneOverlayCompare);
+    const steps = [];
+    for (const entry of entries) {
+      const object = entry.object;
+      const blend = scenePBRObjectBlendPass(object, (materials || [])[object.materialIndex] || null);
+      const mode = sceneOverlayMode(object);
+      const last = steps[steps.length - 1];
+      if (entry.group === 0 && last && last.objects && last.blend === blend && last.mode === mode) last.objects.push(object);
+      else steps.push(entry.group === 0 ? { blend, mode, objects: [object] } : { blend, mode, mesh: object });
+    }
+    return steps;
+  }
+  const SCENE_OVERLAY_NO_STEPS = [];
+
+  // Determine the render pass for an object given its material. Overlay
+  // objects route to the "overlay" phase; scenePBRObjectBlendPass still says
+  // how they blend.
   function scenePBRObjectRenderPass(obj, material) {
+    return sceneOverlayMode(obj) ? "overlay" : scenePBRObjectBlendPass(obj, material);
+  }
+
+  function scenePBRObjectBlendPass(obj, material) {
     if (sceneTransmissionMaterial(material)) return "alpha";
     // Derived object passes are cached defaults; after CSS substitution the
     // effective material must be allowed to choose the route again.
@@ -1515,6 +1580,7 @@
 
   /** @param {*} object @param {*} mat @param {*} defaultWrite */
   function sceneTransmissionDepthWrite(object, mat, defaultWrite) {
+    if (sceneOverlayMode(object)) return false;
     if (object && typeof object.depthWrite === "boolean") return object.depthWrite;
     // Opaque glass must depth-test its own facets after the background capture.
     return defaultWrite || sceneTransmissionMaterial(mat) && sceneNumber(mat.opacity, 1) >= 1;

@@ -49,7 +49,7 @@ test("pipeline preparation hits across orbit and resize and invalidates material
     getObjectSelenaPipeline: () => null, getPBRPipeline: () => { pbrCalls++; return {}; }, getShadowPipeline: () => ({}),
     pbrVariant: (_ps, _gr, _dev, material) => Boolean(material && material.detail),
     sceneAffineDeterminant: () => 1, sceneWebGPUObjectReflected: () => false,
-    sceneTransmissionDepthWrite: (_object, _material, depth) => depth,
+    sceneTransmissionDepthWrite: (_object, _material, depth) => depth, sceneOverlayDepthState: (_object: any, depth: any) => depth, scenePBRObjectBlendPass: () => "opaque",
     webGPUObjectIsSkinned: () => false, pipelineGuard: { pending: 0 },
   });
   const s = { initialPipelinesPrepared: false, preparedPipelineKey: "", pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false }, gpuRes: {}, meshState: {}, telemetryState: {} }, device = {};
@@ -95,7 +95,7 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
     getPBRPipeline: (_ps, _dev, ...args) => calls.push(["pbr", ...args]), getShadowPipeline: (...args) => calls.push(["shadow", ...args]),
     pbrVariant: (_ps, _gr, _dev, material) => Boolean(material && material.detail),
     sceneWebGPUObjectReflected: object => !!object.directVertices && object.negative,
-    sceneTransmissionDepthWrite: (object, _material, depth) => object.depthWrite ?? depth,
+    sceneTransmissionDepthWrite: (object, _material, depth) => object.depthWrite ?? depth, sceneOverlayDepthState: (_object: any, depth: any) => depth, scenePBRObjectBlendPass: () => "alpha",
     webGPUObjectIsSkinned: object => !!object.skin,
     ensureElioSkinPipeline: () => calls.push(["skin"]), ensureComputedMorphPipeline: () => calls.push(["morph"]),
     instancedMeshMaterial: (mesh, materials) => materials[mesh.materialIndex], scenePBRObjectRenderPass: () => "alpha",
