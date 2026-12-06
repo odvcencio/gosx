@@ -2671,6 +2671,17 @@ func (r *Renderer) PageHeadWithHost(nonce string, hostProvided bool) gosx.Node {
 	)
 }
 
+// DataHeadWithNonce returns only the inert hydration manifest (a JSON
+// script), without preload hints or any executable script. A page served
+// without a runtime build uses it: scripts would 404, but the manifest stays
+// readable by tests, tools and server-side inspection.
+func (r *Renderer) DataHeadWithNonce(nonce string) gosx.Node {
+	if !r.clientRuntimePlan().Manifest {
+		return gosx.Text("")
+	}
+	return r.ManifestScriptWithNonce(nonce)
+}
+
 // EnableBootstrap marks the page as needing the shared bootstrap runtime even
 // when it does not mount islands, engines, or hubs.
 func (r *Renderer) EnableBootstrap() {
