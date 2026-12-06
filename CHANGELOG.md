@@ -173,6 +173,9 @@
 
 ### Changed
 
+- A Scene3D page with a material motion program now loads the engine runtime
+  (the smallest one with the Scene3D feature) instead of core, because only
+  those runtimes export `__gosx_motion_*`.
 - No JavaScript bundle is committed under `client/js`: the 76 bundles, their
   source maps and their `.gz` and `.br` sidecars (300 files, 26.7 MB) are gone.
   `gosx build` and `gosx dev` compile them into a cache, and
