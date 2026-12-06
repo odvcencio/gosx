@@ -37,6 +37,7 @@ type MeshElementProps struct {
 	CastShadow         bool
 	ReceiveShadow      bool
 	PlanarReflection   *bool
+	StaticShadow       bool
 	Pickable           *bool
 	Visible            *bool
 	Static             *bool
@@ -153,6 +154,7 @@ func LowerMesh(props MeshElementProps) IRNode {
 			CastShadow:         props.CastShadow,
 			ReceiveShadow:      props.ReceiveShadow,
 			PlanarReflection:   props.PlanarReflection,
+			StaticShadow:       props.StaticShadow,
 			Pickable:           props.Pickable,
 			Visible:            props.Visible,
 			Static:             props.Static,

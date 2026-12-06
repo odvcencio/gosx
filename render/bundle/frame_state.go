@@ -40,6 +40,9 @@ type meshFrameState struct {
 	vertexCount   int
 	skinned       bool
 	castShadow    bool
+	// staticShadow is true when the mesh casts into the static shadow layer
+	// instead of the cascades. See static_shadow.go.
+	staticShadow bool
 	// drawable is true when the slot has instances, transforms, and geometry.
 	drawable bool
 }
@@ -64,6 +67,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 		st.instanceCount = im.InstanceCount
 		st.skinned = isSkinnedMesh(*im)
 		st.castShadow = im.CastShadow
+		st.staticShadow = im.StaticShadow
 		st.drawable = false
 		st.pickBase = r.pickBaseForMesh(i)
 		if im.InstanceCount <= 0 || len(im.Transforms) == 0 {

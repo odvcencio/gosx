@@ -314,7 +314,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Tube: object.Tube, Segments: object.Segments,
 			RadialSegments: object.RadialSegments, TubularSegments: object.TubularSegments,
 			MaterialIndex: materialIndex, InstanceCount: 1,
-			Transforms: objectMatrix(object), CastShadow: object.CastShadow, ReceiveShadow: object.ReceiveShadow,
+			Transforms: objectMatrix(object), CastShadow: object.CastShadow, StaticShadow: object.StaticShadow, ReceiveShadow: object.ReceiveShadow,
 		})
 	}
 	for _, mesh := range ir.InstancedMeshes {

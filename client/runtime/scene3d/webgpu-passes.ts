@@ -2146,9 +2146,12 @@
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
     var shadowState = { pipeline: "" }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
     var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
+    // The static layer pass draws only the static casters, and the cascade passes
+    // leave them out while that layer holds a map (shadowResource.skipStatic).
+    var staticLayer = shadowResource.staticLayer === true, skipStatic = shadowResource.skipStatic === true;
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled) || !obj.castShadow) continue;
+      if (staticLayer ? !sceneShadowIsStaticCaster(obj) : (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled) || !obj.castShadow || (skipStatic && sceneShadowIsStaticCaster(obj)))) continue;
       if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0 || obj._crowdBatch === true || obj._crowdSkin) continue;
       var sharedBufferDraws = drawSharedBufferShadowCaster(drawState, device, pass, shadowBG, baseMatrixOffset, sp, shadowState, obj);
       if (sharedBufferDraws >= 0) { casterDraws += sharedBufferDraws; continue; }
@@ -2160,6 +2163,7 @@
       casterDraws += drawStaticShadowCaster(drawState, device, pass, sp, shadowState, obj, pbrBuffers, { shadowBG, baseMatrixOffset, casterMat });
     }
 
+    if (staticLayer) return casterDraws;
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
     var lightSlot = Math.floor(sceneNumber(shadowResource.lightSlot, 0));
     webGPUCrowdHost(drawState, device).drawShadow(pass, lightSlot);
@@ -3599,11 +3603,18 @@
     }
   }
 
+  // takeStaticShadowStats copies the static shadow layer's pass total and this frame's layer count into the published stats.
+  function takeStaticShadowStats(telemetryState: any, published: any) {
+    published.staticShadowPasses = telemetryState.staticShadowPassesTotal || 0;
+    published.staticShadowLayers = telemetryState.staticShadowLayers || 0;
+    telemetryState.staticShadowLayers = 0;
+  }
+
   function publishWebGPUFrameStats(telemetryState: any, stats: any) {
     var mount = telemetryState.canvas && telemetryState.canvas.parentNode;
     if (!mount) return;
     telemetryState.timing.webGPUFrameSeq += 1;
-    var published = stats; published.shadowCasterDraws = telemetryState.shadowCasterDraws; telemetryState.shadowCasterDraws = 0;
+    var published = stats; published.shadowCasterDraws = telemetryState.shadowCasterDraws; telemetryState.shadowCasterDraws = 0; takeStaticShadowStats(telemetryState, published);
     // Render only into the unpublished buffer, including frames that abort.
     telemetryState.frameStats = telemetryState.lastWebGPUFrameStats || telemetryState.spareFrameStats;
     published.lastError = telemetryState.webGPULastError || undefined;
@@ -3624,7 +3635,7 @@
     if (published.sampleCount) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-sample-count", String(published.sampleCount));
     if (published.targetFormat) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-target-format", String(published.targetFormat));
     for (const [a, p, d] of [
-      ["data-gosx-scene3d-webgpu-skinned-mesh-objects", "skinnedMeshObjects", 0], ["data-gosx-scene3d-webgpu-shadow-caster-draws", "shadowCasterDraws", 0],
+      ["data-gosx-scene3d-webgpu-skinned-mesh-objects", "skinnedMeshObjects", 0], ["data-gosx-scene3d-webgpu-shadow-caster-draws", "shadowCasterDraws", 0], ["data-gosx-scene3d-webgpu-static-shadow-passes", "staticShadowPasses", 0], ["data-gosx-scene3d-webgpu-static-shadow-layers", "staticShadowLayers", 0],
       ["data-gosx-scene3d-webgpu-computed-morph-dispatches", "computedMorphDispatches", 0], ["data-gosx-scene3d-webgpu-computed-morph-vertices", "computedMorphVertices", 0],
       ["data-gosx-scene3d-webgpu-computed-morph-kernel", "computedMorphKernel", ""], ["data-gosx-scene3d-webgpu-elio-skinning-dispatches", "elioSkinningDispatches", 0],
       ["data-gosx-scene3d-webgpu-elio-skinning-vertices", "elioSkinningVertices", 0], ["data-gosx-scene3d-webgpu-elio-skinning-output-bytes", "elioSkinningOutputBytes", 0],

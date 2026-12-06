@@ -221,6 +221,9 @@ declare var sceneSelenaUniformData: any, sceneSelenaUniformValue: any, sceneSele
 declare var sceneShadowCascadeBiasScale: any;
 declare var sceneShadowComputeBounds: any;
 declare var sceneShadowLightSpaceMatrix: any;
+declare var sceneShadowIsStaticCaster: any;
+declare var sceneShadowStaticLightSpaceMatrix: any;
+declare var sceneShadowStaticKey: any;
 declare var sceneSpriteAnimated: any;
 declare var sceneStateHTML: any;
 declare var sceneStateInstancedMeshesWithMaterials: any;

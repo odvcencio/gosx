@@ -144,6 +144,9 @@
   var sceneShadowLightSpaceMatrix = sceneApi.sceneShadowLightSpaceMatrix;
   var sceneShadowCascadeBiasScale = sceneApi.sceneShadowCascadeBiasScale || function() { return 1; };
   var sceneShadowComputeBounds = sceneApi.sceneShadowComputeBounds;
+  var sceneShadowIsStaticCaster = sceneApi.sceneShadowIsStaticCaster || function() { return false; };
+  var sceneShadowStaticLightSpaceMatrix = sceneApi.sceneShadowStaticLightSpaceMatrix || function() { return null; };
+  var sceneShadowStaticKey = sceneApi.sceneShadowStaticKey || function() { return 0; };
   var generateInstancedGeometry = sceneApi.generateInstancedGeometry;
   var normalizeInstancedGeometryKind = sceneApi.normalizeInstancedGeometryKind;
   var resolvePostFXFactor = sceneApi.resolvePostFXFactor || function() { return 1; };
