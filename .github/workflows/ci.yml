@@ -5,23 +5,91 @@ on:
     branches:
       - main
       - master
-  # Draft pull requests run only the fast lanes: release-gate, go-tests
-  # (format, unit, editor vet, fuzz smoke) and the three JavaScript groups
-  # (runtime, Scene3D and remaining contracts, with bootstrap size budgets).
-  # Every other lane runs when the PR is not a draft,
-  # and ready_for_review starts that full run when a draft is marked ready.
-  # Owner decision 2026-10-08: stacked draft slices each reran the full matrix
-  # on every carried-up fix and queued about 1,000 jobs ahead of merge runs.
-  # The required `test` aggregate fails closed on drafts (see that job), so a
-  # draft run can never satisfy branch protection.
+  # Drafts run release-gate, go-tests and the applicable desktop/fuzz and
+  # JavaScript lanes. Marking a PR ready enables the rest of the applicable
+  # lanes. The required `test` aggregate fails closed on drafts.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      desktop: ${{ steps.paths.outputs.desktop }}
+      js_client: ${{ steps.paths.outputs.js_client }}
+      scene3d: ${{ steps.paths.outputs.scene3d }}
+      wasm: ${{ steps.paths.outputs.wasm }}
+      browser: ${{ steps.paths.outputs.browser }}
+      nested_mods: ${{ steps.paths.outputs.nested_mods }}
+
+    steps:
+      - name: Check out pull request merge commit
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/workflows
+
+      - name: Detect changed domains
+        id: paths
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+
+          # Compare the tree CI tests with its event base. Treat renames as
+          # deletions and additions so both domains are considered.
+          changed_paths() {
+            git diff --name-only --no-renames "$BASE_SHA" HEAD -- "$@"
+          }
+
+          run_all=true
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
+            fi
+            global_paths=$(changed_paths .github/workflows/ go.mod go.sum \
+              ':(glob)scripts/check-release-*' Makefile)
+            if [[ -z "$global_paths" ]]; then
+              run_all=false
+            fi
+          fi
+
+          emit_flag() {
+            local domain=$1 enabled=$run_all paths
+            shift
+            if [[ "$enabled" == false ]]; then
+              paths=$(changed_paths "$@")
+              if [[ -n "$paths" ]]; then
+                enabled=true
+              fi
+            fi
+            printf '%s=%s\n' "$domain" "$enabled" >> "$GITHUB_OUTPUT"
+          }
+
+          emit_flag desktop desktop/ ':(glob)cmd/gosx/desktop_*' \
+            cmd/gosx/installerhost/ test/desktop/
+          emit_flag js_client client/ island/ server/ hydrate/ cmd/buildbootstrap/ \
+            internal/runtimebundle/ perf/
+          emit_flag scene3d scene/ client/runtime/scene3d/ \
+            ':(glob)client/js/bootstrap-src/*scene3d*' engine/ assetpipe/ vessel/ \
+            motion/ physics/ island/scene_preload.go
+          emit_flag wasm client/wasm/ client/vm/ client/runtime/wasm/ cmd/gosx/ \
+            island/ ir/ game/ crdt/ hub/ netplay/
+          emit_flag browser client/ island/ server/ route/ router/ hydrate/ \
+            session/ auth/ form/ scene/ examples/
+          emit_flag nested_mods netplay/webrtc/ ':(glob)**/go.mod'
+
   release-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -36,6 +104,8 @@ jobs:
           fetch-depth: 1
 
       - name: Patch whitespace check
+        # Manual runs have no event patch to check.
+        if: github.event_name != 'workflow_dispatch'
         env:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -163,6 +233,8 @@ jobs:
   # binary on a cold cache). Setup is about 1.5 minutes. The 30-minute value is
   # a fail-safe above that cold-cache link, not an expected duration.
   go-desktop-fuzz:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -191,7 +263,8 @@ jobs:
         run: GOWORK=off GOFLAGS=-p=1 go test -count=1 ./cmd/gosx -run '^TestDesktopPackageAzureFakeTool$'
 
   desktop-macos:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.desktop == 'true')) }}
     name: Native desktop (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -236,9 +309,9 @@ jobs:
           if-no-files-found: error
 
   # go-race-tests: the race detector gates split out of go-tests so they run
-  # in parallel instead of serializing after the unit lane. Pushes need TinyGo
+  # in parallel instead of serializing after the unit lane. Full runs need TinyGo
   # for cmd/gosx production-build tests; neither path needs Node. Pull requests
-  # run the focused test-race-pr suite within the shared job ceiling. Pushes
+  # run the focused test-race-pr suite within the shared job ceiling. Full runs
   # race-build every package and run the full package set except nine named,
   # validated perf/ouroboros tests whose real-repository evidence scans spend
   # tens of minutes in deterministic parsing/Brotli work under instrumentation.
@@ -251,12 +324,12 @@ jobs:
   # while starting another short loader-reference test. Main run 38170524231
   # spent 28.5 minutes in CLI tests
   # before the 50-minute job ceiling cancelled active IR, budget, and wire
-  # tests. Pushes get 90 minutes for the full suite and scoped second phase;
+  # tests. Full runs get 90 minutes for the full suite and scoped second phase;
   # pull requests keep their 50-minute ceiling.
   go-race-tests:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'push' && 90 || 50 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 50 || 90 }}
 
     steps:
       - name: Check out repository
@@ -269,7 +342,7 @@ jobs:
           cache: true
 
       - name: Install TinyGo
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         env:
           TINYGO_VERSION: 0.41.1
         run: scripts/install-ci-tinygo.sh
@@ -278,10 +351,10 @@ jobs:
         if: github.event_name == 'pull_request'
         run: make test-race-pr
 
-      # Pushes reaching main/master retain exhaustive package coverage, with
-      # only the validated deterministic evidence recomputations split out.
+      # Pushes and manual runs retain exhaustive package coverage, with only
+      # the validated deterministic evidence recomputations split out.
       - name: Full repository race tests
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         run: make test-race
 
   # The full CLI package approaches its unchanged 25-minute test timeout.
@@ -413,7 +486,8 @@ jobs:
   # of test time on one machine, 4 December 2026), so a matrix would spend more
   # on runner start-up than on tests.
   go-nested-modules:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.nested_mods == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -437,6 +511,8 @@ jobs:
   # catches a stale bundle, and only the tests catch a wrong one. No
   # TinyGo/Chrome setup: nothing here shells out to either.
   js-tests:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.js_client == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -509,8 +585,10 @@ jobs:
   # tests read the built runtime, which no longer sits in the tree), Node,
   # client/runtime's npm dependencies (the test harness loads the pinned
   # TypeScript compiler) and the CPU rasterizer for the TAA shader regression.
-  # Like js-tests it also runs on draft pull requests.
+  # Like js-tests it also runs on draft pull requests that change its domain.
   js-tests-b:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.js_client == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -544,8 +622,10 @@ jobs:
   # the single renderer lane did too, so the renderer contracts run in two
   # required lanes split by file name (NODE_TEST_GROUP=scene3d takes
   # scene3d-[a-o]*, scene3d-b takes every other scene3d-* file). Both lanes
-  # also run on drafts, preserving the previous fast-lane coverage.
+  # also run on drafts that change Scene3D paths.
   js-tests-scene3d:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -578,6 +658,8 @@ jobs:
         run: make test-js-node NODE_TEST_GROUP=scene3d
 
   js-tests-scene3d-b:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -618,7 +700,8 @@ jobs:
   # Pinning Node 22 here (same as js-tests) preserves exact prior behavior
   # instead of relying on whatever Node ships by default on the runner image.
   wasm-tests:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.wasm == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -718,7 +801,11 @@ jobs:
   # route's raise map. CPU time and LCP are measured by paired A/B runs
   # outside this gate.
   wire-gates:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        (!github.event.pull_request.draft && (needs.changes.outputs.js_client == 'true' ||
+          needs.changes.outputs.wasm == 'true' || needs.changes.outputs.browser == 'true'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -784,7 +871,8 @@ jobs:
   # release-pinned hardware obligation. Successful runs trap-clean artifacts;
   # failed runs upload every mode before the always cleanup step.
   scene3d-v1-browser-renderer-proof:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.scene3d == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -859,7 +947,8 @@ jobs:
   # Success removes artifacts immediately; failure retains the report and
   # screenshots for seven days.
   scene3d-v1-adapter-proof:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.scene3d == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
 
@@ -930,7 +1019,8 @@ jobs:
   # browser-tests: Go + Chrome + TinyGo. The wider browser suite executes WASM
   # directly; the bounded Scene3D proof runs in its separately named job.
   browser-tests:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -1046,14 +1136,14 @@ jobs:
   # test: kept as the lightweight aggregate required-check surface. It must
   # include release-gate so branch protection on the aggregate `test` check also
   # gates release policy and governed workflow topology. `always()` makes the
-  # aggregate run after a failed/skipped dependency; the step then fails closed
-  # unless every required dependency reports success. On a draft PR the full
-  # lanes are skipped, and GitHub counts a skipped required check as passed, so
-  # this job must not skip: it reports the fast lanes and then fails closed.
+  # aggregate run after a failed or skipped dependency. A ready PR can pass
+  # with skips for unrelated domains. Drafts still fail this required check
+  # because GitHub treats a skipped required check as passing.
   test:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     needs:
+      - changes
       - release-gate
       - go-tests
       - go-desktop-fuzz
@@ -1080,7 +1170,9 @@ jobs:
     steps:
       - name: All test jobs passed
         env:
+          EVENT_NAME: ${{ github.event_name }}
           DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
           RELEASE_GATE_RESULT: ${{ needs.release-gate.result }}
           GO_TESTS_RESULT: ${{ needs.go-tests.result }}
           GO_DESKTOP_FUZZ_RESULT: ${{ needs.go-desktop-fuzz.result }}
@@ -1102,30 +1194,22 @@ jobs:
           BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
           BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests-b.result }}
           BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-c.result }}
+          DESKTOP: ${{ needs.changes.outputs.desktop }}
+          JS_CLIENT: ${{ needs.changes.outputs.js_client }}
+          SCENE3D: ${{ needs.changes.outputs.scene3d }}
+          WASM: ${{ needs.changes.outputs.wasm }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
+          NESTED_MODS: ${{ needs.changes.outputs.nested_mods }}
         run: |
           set -eu
           if [ "$DRAFT_PULL_REQUEST" = true ]; then
-            for result in \
-              "release-gate=$RELEASE_GATE_RESULT" \
-              "go-tests=$GO_TESTS_RESULT" \
-              "go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT" \
-              "js-tests=$JS_TESTS_RESULT" \
-              "js-tests-b=$JS_TESTS_B_RESULT" \
-              "js-tests-scene3d=$JS_TESTS_SCENE3D_RESULT" \
-              "js-tests-scene3d-b=$JS_TESTS_SCENE3D_B_RESULT"
-            do
-              case "$result" in
-                *=success) ;;
-                *)
-                  echo "draft fast check did not succeed: $result" >&2
-                  exit 1
-                  ;;
-              esac
-            done
-            echo "::error title=Draft pull request::release-gate, go-tests, go-desktop-fuzz, js-tests, js-tests-b, js-tests-scene3d and js-tests-scene3d-b passed. The full suite runs when the PR is marked ready for review; until then this required check fails closed."
+            echo "::error title=Draft pull request::Mark the PR ready for review to run all applicable CI jobs."
             exit 1
           fi
+
+          # Only an explicitly disabled domain permits a PR skip.
           for result in \
+            "changes=$CHANGES_RESULT" \
             "release-gate=$RELEASE_GATE_RESULT" \
             "go-tests=$GO_TESTS_RESULT" \
             "go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT" \
@@ -1149,21 +1233,33 @@ jobs:
             "browser-tests-c=$BROWSER_TESTS_C_RESULT"
           do
             case "$result" in
-              *=success) ;;
-              *)
-                echo "required test job did not succeed: $result" >&2
-                exit 1
+              *=success) continue ;;
+              *=skipped)
+                if [ "$EVENT_NAME" = pull_request ]; then
+                  case "${result%=*}" in
+                    desktop-macos|go-desktop-fuzz) [ "$DESKTOP" = false ] && continue ;;
+                    js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
+                    js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
+                    wasm-tests) [ "$WASM" = false ] && continue ;;
+                    wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
+                    browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER" = false ] && continue ;;
+                    go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
+                  esac
+                fi
                 ;;
             esac
+            echo "required test job did not succeed: $result" >&2
+            exit 1
           done
-          echo "release-gate, go-tests, go-desktop-fuzz, go-race-tests, desktop-macos, go-cli-tests, go-cli-tests-b, go-cli-tests-c, go-runtime-without-bundles, go-nested-modules, js-tests, js-tests-b, js-tests-scene3d, js-tests-scene3d-b, wire-gates, wasm-tests, scene3d-v1-browser-renderer-proof, scene3d-v1-adapter-proof, browser-tests, browser-tests-b, and browser-tests-c all passed"
+          echo "All required test jobs passed."
 
   # browser-tests-b and browser-tests-c: the other two shares of the e2e browser
   # suite (`citest browser 1` and `citest browser 2`). browser-tests runs share 0
   # plus the perf and media steps. Each share installs its own tools, so the
   # three run in parallel on separate runners.
   browser-tests-b:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -1203,7 +1299,8 @@ jobs:
           retention-days: 14
 
   browser-tests-c:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
