@@ -2410,19 +2410,29 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 		}
 	}
 
-	// Prefetch island programs — downloaded during WASM compile.
-	for _, island := range r.manifest.Islands {
-		if island.ProgramRef != "" {
-			b.WriteString(fmt.Sprintf(`<link rel="prefetch" href="%s">`, island.ProgramRef))
-			b.WriteByte('\n')
+	// Preload island programs — downloaded during WASM compile.
+	seenProgramRefs := make(map[string]struct{}, len(r.manifest.Islands)+len(r.manifest.ComputeIslands))
+	writeIslandProgramPreload := func(programRef, programFormat string) {
+		if programRef == "" {
+			return
 		}
+		if _, ok := seenProgramRefs[programRef]; ok {
+			return
+		}
+		seenProgramRefs[programRef] = struct{}{}
+		if programFormat == "aot" || strings.HasSuffix(programRef, ".wasm") {
+			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="fetch" type="application/wasm" crossorigin>`, programRef))
+		} else {
+			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="fetch" crossorigin>`, programRef))
+		}
+		b.WriteByte('\n')
+	}
+	for _, island := range r.manifest.Islands {
+		writeIslandProgramPreload(island.ProgramRef, island.ProgramFormat)
 	}
 
 	for _, island := range r.manifest.ComputeIslands {
-		if island.ProgramRef != "" {
-			b.WriteString(fmt.Sprintf(`<link rel="prefetch" href="%s">`, island.ProgramRef))
-			b.WriteByte('\n')
-		}
+		writeIslandProgramPreload(island.ProgramRef, island.ProgramFormat)
 	}
 
 	for _, entry := range r.manifest.Engines {
