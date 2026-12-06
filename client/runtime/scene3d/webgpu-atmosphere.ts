@@ -4,7 +4,7 @@ const SCENE_CLOUD_LIBRARY_WGSL = "fn gosxCloudSurface(ray:vec3f,eye:vec3f,settin
 // Living daylight sky overlay, drawn before opaque geometry.
 const SCENE_CLOUD_WGSL = SCENE_CLOUD_LIBRARY_WGSL + [
  "fn gosxClouds(ray:vec3f,eye:vec3f,settings:vec4f,drift:vec4f,ambient:vec3f,sunLight:vec3f,sun:vec3f)->vec4f {",
- " let horizon=gosxPhysicalSky(normalize(vec3f(ray.x,0.025,ray.z)),cloud.p[7],cloud.p[8],vec4f(cloud.p[9].xyz,2.0),cloud.p[10].x)*cloud.p[3].w;",
+ " let horizon=gosxPhysicalSky(normalize(vec3f(ray.x,0.025,ray.z)),cloud.p[7],cloud.p[8],vec4f(cloud.p[9].xyz,2.0),cloud.p[10].x,cloud.p[10].yzw)*cloud.p[3].w;",
  " return gosxCloudSurface(ray,eye,settings,drift,ambient,sunLight,sun,horizon); }"
 ].join("\n");
 const SCENE_CLOUD_SHADER_WGSL = [
@@ -63,7 +63,7 @@ const SCENE_ATMOSPHERE_WGSL_HAZE = [
  "  var integral=1.0-h*0.5;if(abs(h)>=0.001){integral=(1.0-exp(-h))/h;}",
  "  let optical=atmo.p[5].x*distance*exp(-atmo.p[5].y*max(atmo.p[4].y,0.0))*integral;",
  "  let transmittance=exp(-min(optical,40.0));",
- "  let horizon=gosxPhysicalSky(normalize(vec3f(ray.x,0.025,ray.z)),atmo.p[6],atmo.p[7],vec4f(atmo.p[8].xyz,2.0),atmo.p[9].x)*atmo.p[12].z*(1.0-0.85*atmo.p[10].w);",
+ "  let horizon=gosxPhysicalSky(normalize(vec3f(ray.x,0.025,ray.z)),atmo.p[6],atmo.p[7],vec4f(atmo.p[8].xyz,2.0),atmo.p[9].x,atmo.p[15].xyz)*atmo.p[12].z*(1.0-0.85*atmo.p[10].w);",
  "  let mu=max(dot(ray,atmo.p[9].yzw),0.0);let forward=pow(mu,12.0)*atmo.p[5].z;",
  "  let scatter=mix(horizon,atmo.p[14].xyz*0.7,forward);",
  "  color=mix(scatter,color,transmittance);",
@@ -104,7 +104,7 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
  ${samples>1?`for(var i=0;i<${samples};i++){d=min(d,textureLoad(sceneDepth,p,i));}`:"d=textureLoad(sceneDepth,p,0);"}return d;
 }`:"";
  return [
-   "struct Atmosphere { p: array<vec4f,15> }; @group(0) @binding(2) var<uniform> atmo: Atmosphere;",
+   "struct Atmosphere { p: array<vec4f,16> }; @group(0) @binding(2) var<uniform> atmo: Atmosphere;",
    "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSampler: sampler;",
    depth,!rayOnly && effect.rays?"@group(0) @binding(4) var shaftsTex: texture_2d<f32>;":"",
    SCENE_ATMOSPHERE_WGSL_COMMON,
@@ -120,7 +120,7 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
  ].join("\n");
 }
 function createSceneAtmospherePostWebGPU(host: any) {
- const device=host.device,data=new Float32Array(60),layouts=new Map();let rays: any=null;
+ const device=host.device,data=new Float32Array(64),layouts=new Map();let rays: any=null;
  function release(){if(rays)rays.texture.destroy();rays=null;}
  function layout(key: any,depth: any,samples: number,composite: any) {
    if(layouts.has(key))return layouts.get(key);
@@ -135,7 +135,7 @@ function createSceneAtmospherePostWebGPU(host: any) {
    const depth=rayOnly || effect.haze,key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+(depth?args.context.samples:1);
    const bgl=layout(key,depth,args.context.samples,!rayOnly && effect.rays);
    const pipeline=host.getPipeline(key,sceneAtmospherePostWGSL(effect,args.context.samples,rayOnly),bgl);
-   const buffer=host.getParamBuffer(key,240);device.queue.writeBuffer(buffer,0,data);
+   const buffer=host.getParamBuffer(key,256);device.queue.writeBuffer(buffer,0,data);
    const entries = [{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
    if(depth)entries.push({binding:3,resource:args.context.depthView});
    if(!rayOnly && effect.rays)entries.push({binding:4,resource:rays.view});
