@@ -149,6 +149,15 @@ S.running = function() {
   var m = S.mount();
   return { ready: !!(m && m.ready), frames: S.go.length, errors: S.errors };
 };
+// hasHash reports whether the engine has sent the state hash of a checkpoint
+// tick. HASH_TICK is stage.RecHashTick (web_test.go checks they agree). A test
+// waits for it before it collects: a slow runner reaches tick 300 late.
+var HASH_TICK = 17;
+S.hasHash = function(tick) {
+  drainMainGo();
+  for (var i = 0; i < S.go.length; i++) if (S.go[i][HASH_TICK] === tick) return true;
+  return false;
+};
 S.collect = function(fromMS) {
   flush();
   drainMainGo();
