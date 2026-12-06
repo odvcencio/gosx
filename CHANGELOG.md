@@ -154,6 +154,7 @@
   `scripts/scene3d-environment-swap-bench.mts` measures the frame that applies a
   batch of lighting, environment, venue and model commands, with device calls.
 
+- A page served without a runtime build (for example under `go test` or bare `go run`) again carries its data: the `gosx-manifest` JSON (commands, stores, signals, engines) and the document contract's feature paths stay in the HTML, with `bootstrapMode` set to `none`. Since `d6ee4a7612` the server dropped them along with the script tags, which broke consumer tests that read the manifest (cicada's shell tests). Only the executable script, preload and navigation tags are left out now.
 - `action.Typed.Handler` now queues the action's declared tags when the
   handler returns `action.Redirect(...)`. The redirect is a successful commit
   returned as an error, and `Handler` skipped tag invalidation on that path, so
