@@ -1231,9 +1231,10 @@ const budgets = [
     // 4 December 2026 (pixel surface fit: whole-number scale with a fractional fallback and crisp-only pixelated rendering in the engine mount): measured bootstrap.js gzip 698879 against hard limit 698853; only this exhausted target rises by the measured 26 bytes (682469 -> 682495), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured bootstrap.js raw 2393479 against hard limit 2393337; only this exhausted target rises by the measured 142 bytes (2327801 -> 2327943), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured bootstrap.js.gz gzip 698968 against hard limit 698879; only this exhausted target rises by the measured 89 bytes (682495 -> 682584), allowance unchanged.
-    // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js raw 2394382 against hard limit 2393479; only this exhausted target rises by the measured 903 bytes (2327943 -> 2328846), allowance unchanged.
-    // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js.gz gzip 699197 against hard limit 698968; only this exhausted target rises by the measured 229 bytes (682584 -> 682813), allowance unchanged.
-    file: "bootstrap.js", raw: 2328846, gzip: 682813,
+    // 6 December 2026 (hub binary frames: GSXR frames reach the Go runtime and the JS codec): measured bootstrap.js raw 2394099 against hard limit 2393479; only this exhausted target rises by the measured 620 bytes (2327943 -> 2328563), allowance unchanged.
+    // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js raw 2395002 against hard limit 2394099; only this exhausted target rises by the measured 903 bytes (2328563 -> 2329466), allowance unchanged.
+    // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js.gz gzip 699151 against hard limit 698968; only this exhausted target rises by the measured 183 bytes (682584 -> 682767), allowance unchanged.
+    file: "bootstrap.js", raw: 2329466, gzip: 682767,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1278,8 +1279,9 @@ const budgets = [
     // 3 December 2026 (shared script loader merged with the generated post shaders (#920)): measured bootstrap.js brotli 568492 against hard limit 567457; only this exhausted target rises by the measured 1035 bytes (551073 -> 552108), allowance unchanged.
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured bootstrap.js brotli 568715 against hard limit 568492; only this exhausted target rises by the measured 223 bytes (552108 -> 552331), allowance unchanged.
     // 4 December 2026 (pixel surface fit: whole-number scale with a fractional fallback and crisp-only pixelated rendering in the engine mount): measured bootstrap.js brotli 568781 against hard limit 568715; only this exhausted target rises by the measured 66 bytes (552331 -> 552397), allowance unchanged.
-    // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js.br brotli 569164 against hard limit 568781; only this exhausted target rises by the measured 383 bytes (552397 -> 552780), allowance unchanged.
-    brotli: 552780 },
+    // 6 December 2026 (hub binary frames: GSXR frames reach the Go runtime and the JS codec): measured bootstrap.js.br brotli 569313 against hard limit 568781; only this exhausted target rises by the measured 532 bytes (552397 -> 552929), allowance unchanged.
+    // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap.js.br brotli 569445 against hard limit 569313; only this exhausted target rises by the measured 132 bytes (552929 -> 553061), allowance unchanged.
+    brotli: 553061 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
@@ -2587,7 +2589,8 @@ const budgets = [
   // Fighting-hub edge sends and the scene-committed ready gate add 1,685 / 641 / 555 bytes; targets grow by the measured change.
   // Absolute held-input mode adds 1,408 / 437 / 376 bytes; targets grow by the measured change.
   // v0.62+ capabilities exact minima (typed actions + GSXR binary signal codec).
-  { file: "bootstrap-feature-hubs.js", raw: 59782, gzip: 19698, brotli: 17929 },
+  // 6 December 2026 (hub binary frames: GSXR frames reach the Go runtime and the JS codec): measured bootstrap-feature-hubs.js raw 63445 against hard limit 62772; only the exhausted targets rise to their exact minima under the unchanged allowance.
+  { file: "bootstrap-feature-hubs.js", raw: 60455, gzip: 19936, brotli: 18139 },
   // v0.38.0: bumped raw 10_000 -> 14_000 for the island-VM core hub
   // connect/disconnect, island dispose, hydration, and event-delegation
   // tails carried by this chunk. gzip/brotli headroom unchanged. Exact
