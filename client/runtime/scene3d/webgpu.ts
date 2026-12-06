@@ -7,12 +7,9 @@
 
   // wgpuPackElioSkinVertices packs the Elio skin kernel's input: per vertex, position, normalized weights, clamped joint
   // indices, normal and tangent, 72 bytes. src is [positions, joints, weights, normals, tangents]; padding vertices get weight 1.
-  // It writes through one Float32Array and one Uint32Array over the output (little-endian, as every WebGPU host is) and
-  // allocates nothing per vertex: a 50-character scene packs about 1.7 million vertices in the frame the characters appear.
   function wgpuPackElioSkinVertices(src: any[], count: number, paddedCount: number, jointCount: number) {
     var [positions, joints, weights, normals, tangents] = src, stride = 18, bytes = new Uint8Array(paddedCount * stride * 4);
     var f32 = new Float32Array(bytes.buffer), u32 = new Uint32Array(bytes.buffer), maxJoint = Math.max(0, jointCount - 1);
-    // num matches sceneNumber: a value that is not a finite number becomes the default.
     var num = function(v: any, d: number) { if (typeof v !== "number") v = Number(v); return v - v === 0 ? v : d; };
     for (var i = 0; i < paddedCount; i++) {
       var o = i * stride;

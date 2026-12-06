@@ -85,7 +85,7 @@ test("first-use skin staging builds rigs within the budget, keeps waiting while 
   const tracked = new Set<any>();
   const meshState = { pointsEntryGPUBuffers: tracked };
   const built: string[] = [];
-  const api = loadSection("  // SCENE_WEBGPU_SKIN_FIRST_USE_BYTES bounds", "  // stamps, when given", {
+  const api = loadSection("  // First use of a skinned rig", "  // stamps, when given", {
     webGPUObjectIsSkinned: (obj: any) => !!obj.skin,
     webGPUObjectVertexCount: (obj: any) => obj.vertices.count,
     webGPUElioSkinRecord: (state: any, _device: any, obj: any) => {
