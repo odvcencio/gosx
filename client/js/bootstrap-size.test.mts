@@ -1240,7 +1240,9 @@ const budgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured bootstrap.js.gz gzip 699912 against hard limit 699151; only this exhausted target rises by the measured 761 bytes (682767 -> 683528), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured bootstrap.js raw 2399792 against hard limit 2397456; only this exhausted target rises by the measured 2336 bytes (2331920 -> 2334256), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured bootstrap.js.gz gzip 700564 against hard limit 699912; only this exhausted target rises by the measured 652 bytes (683528 -> 684180), allowance unchanged.
-    file: "bootstrap.js", raw: 2334256, gzip: 684180,
+    // 6 December 2026 (scene command counters): measured bootstrap.js raw 2400117 against hard limit 2399792; only this exhausted target rises by the measured 325 bytes (2334256 -> 2334581), allowance unchanged.
+    // 6 December 2026 (scene command counters): measured bootstrap.js.gz gzip 700700 against hard limit 700564; only this exhausted target rises by the measured 136 bytes (684180 -> 684316), allowance unchanged.
+    file: "bootstrap.js", raw: 2334581, gzip: 684316,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1976,7 +1978,9 @@ const budgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured bootstrap-feature-scene3d.js.gz gzip 187465 against hard limit 186982; only this exhausted target rises by the measured 483 bytes (178078 -> 178561), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured bootstrap-feature-scene3d.js raw 643654 against hard limit 641474; only this exhausted target rises by the measured 2180 bytes (610927 -> 613107), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured bootstrap-feature-scene3d.js.gz gzip 188120 against hard limit 187490; only this exhausted target rises by the measured 630 bytes (178561 -> 179191), allowance unchanged.
-    file: "bootstrap-feature-scene3d.js", raw: 613107, gzip: 179191,
+    // 6 December 2026 (scene command counters): measured bootstrap-feature-scene3d.js raw 643979 against hard limit 643763; only this exhausted target rises by the measured 216 bytes (613107 -> 613323), allowance unchanged.
+    // 6 December 2026 (scene command counters): measured bootstrap-feature-scene3d.js.gz gzip 188245 against hard limit 188151; only this exhausted target rises by the measured 94 bytes (179191 -> 179285), allowance unchanged.
+    file: "bootstrap-feature-scene3d.js", raw: 613323, gzip: 179285,
     // Moving model controls and validating the lazy API reduces core Brotli bytes
     // from 153692 to 153112. Lock in the saving; allowances stay fixed.
     // Ocean scene-clock alignment measures 161438 B; raise only this exceeded
@@ -3044,7 +3048,8 @@ const routeBudgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured Scene3D Chromium route (WebGPU, with labels) raw 1448978 against hard limit 1448082; only this exhausted target rises by the measured 896 bytes (1382546 -> 1383442), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Chromium route (WebGPU, with labels) raw 1451238 against hard limit 1448978; only this exhausted target rises by the measured 2260 bytes (1383442 -> 1385702), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D Chromium route (WebGPU, with labels) raw 1453554 against hard limit 1451238; only this exhausted target rises by the measured 2316 bytes (1385702 -> 1388018), allowance unchanged.
-    raw: 1388018, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D Chromium route (WebGPU, with labels) raw 1453879 against hard limit 1453554; only this exhausted target rises by the measured 325 bytes (1388018 -> 1388343), allowance unchanged.
+    raw: 1388343, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D Chromium route (WebGPU, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 427783 bytes; only this exhausted target moves (411074 -> 411399), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Chromium route (WebGPU, with labels) gzip 439916; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Chromium route (WebGPU, with labels) gzip measures 430169 bytes; only this exhausted target moves (411399 -> 413785), allowance unchanged.
@@ -3094,7 +3099,8 @@ const routeBudgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured Scene3D Chromium route (WebGPU, with labels).gz gzip 423712 against hard limit 423472; only this exhausted target rises by the measured 240 bytes (407088 -> 407328), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Chromium route (WebGPU, with labels).gz gzip 424262 against hard limit 423712; only this exhausted target rises by the measured 550 bytes (407328 -> 407878), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D Chromium route (WebGPU, with labels).gz gzip 424931 against hard limit 424262; only this exhausted target rises by the measured 669 bytes (407878 -> 408547), allowance unchanged.
-    gzip: 408547, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D Chromium route (WebGPU, with labels).gz gzip 425056 against hard limit 424931; only this exhausted target rises by the measured 125 bytes (408547 -> 408672), allowance unchanged.
+    gzip: 408672, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // Retained pending poses and CPU playback add 564 measured Brotli bytes;
     // move only this exceeded route target, keeping allowances unchanged.
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 337941.
@@ -3413,7 +3419,8 @@ const routeBudgets = [
     // Wave C: Safari/Firefox WebGL route exact minimum.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1343443 against hard limit 1341555; only this exhausted target rises by the measured 1888 bytes (1277671 -> 1279559), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1345647 against hard limit 1343537; only this exhausted target rises by the measured 2110 bytes (1279559 -> 1281669), allowance unchanged.
-    raw: 1281669, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1345972 against hard limit 1345753; only this exhausted target rises by the measured 219 bytes (1281669 -> 1281888), allowance unchanged.
+    raw: 1281888, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D Safari and Firefox route (WebGL, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 385941 bytes; only this exhausted target moves (369041 -> 369557), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Safari and Firefox route (WebGL, with labels) gzip 392100; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Safari and Firefox route (WebGL, with labels) gzip measures 388236 bytes; only this exhausted target moves (369557 -> 371852), allowance unchanged.
@@ -3458,7 +3465,8 @@ const routeBudgets = [
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 395458 against hard limit 395409; only this exhausted target rises by the measured 49 bytes (379025 -> 379074), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 396005 against hard limit 395458; only this exhausted target rises by the measured 547 bytes (379074 -> 379621), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 396657 against hard limit 396005; only this exhausted target rises by the measured 652 bytes (379621 -> 380273), allowance unchanged.
-    gzip: 380273, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 396782 against hard limit 396657; only this exhausted target rises by the measured 125 bytes (380273 -> 380398), allowance unchanged.
+    gzip: 380398, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // Binding PBR after the ocean changes the Brotli dictionary: measured 307,863 bytes.
     // Shared frame progress on sailing main measures 316,447 Brotli bytes; the minimum target is 301,378 under the unchanged 5% allowance.
     // Merged sources measure 316,967 Brotli bytes; raise only this target by 215 B under the unchanged 5% allowance.
@@ -3770,7 +3778,8 @@ const routeBudgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) raw 1811658 against hard limit 1810762; only this exhausted target rises by the measured 896 bytes (1745226 -> 1746122), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) raw 1814080 against hard limit 1811658; only this exhausted target rises by the measured 2422 bytes (1746122 -> 1748544), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) raw 1816396 against hard limit 1814080; only this exhausted target rises by the measured 2316 bytes (1748544 -> 1750860), allowance unchanged.
-    raw: 1750860, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) raw 1816721 against hard limit 1816396; only this exhausted target rises by the measured 325 bytes (1750860 -> 1751185), allowance unchanged.
+    raw: 1751185, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D Chromium route after a WebGPU device loss (both backends, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 517576 bytes; only this exhausted target moves (500351 -> 501192), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) gzip 534654; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Chromium route after a WebGPU device loss (both backends, with labels) gzip measures 522257 bytes; only this exhausted target moves (501192 -> 505873), allowance unchanged.
@@ -3825,7 +3834,8 @@ const routeBudgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 536302 against hard limit 536062; only this exhausted target rises by the measured 240 bytes (519678 -> 519918), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 536899 against hard limit 536302; only this exhausted target rises by the measured 597 bytes (519918 -> 520515), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 537568 against hard limit 536899; only this exhausted target rises by the measured 669 bytes (520515 -> 521184), allowance unchanged.
-    gzip: 521184, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 537693 against hard limit 537568; only this exhausted target rises by the measured 125 bytes (521184 -> 521309), allowance unchanged.
+    gzip: 521309, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // The PBR binding also changes the dual-backend Brotli sum: 401,686 bytes.
     // Merged dual-backend sources measure 417,218 Brotli bytes; raise only this target by 1,330 B under the unchanged allowance.
     // The combined renderer route measures 418623 Brotli bytes; allowance unchanged.
@@ -4115,7 +4125,8 @@ const routeBudgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1314079 against hard limit 1313309; only this exhausted target rises by the measured 770 bytes (1250770 -> 1251540), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1316339 against hard limit 1314117; only this exhausted target rises by the measured 2222 bytes (1251540 -> 1253762), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1318655 against hard limit 1316451; only this exhausted target rises by the measured 2204 bytes (1253762 -> 1255966), allowance unchanged.
-    raw: 1255966, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1318980 against hard limit 1318765; only this exhausted target rises by the measured 215 bytes (1255966 -> 1256181), allowance unchanged.
+    raw: 1256181, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D minimal route (WebGPU, no islands, no hub, no labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 383698 bytes; only this exhausted target moves (366989 -> 367314), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) gzip 395831; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 9 November 2026 (unshadowed PBR fragment for frames without a shadow slot): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) gzip 395963; only this exhausted target moves (379447 -> 379579) under the unchanged allowance.
@@ -4169,7 +4180,8 @@ const routeBudgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 386095 against hard limit 385855; only this exhausted target rises by the measured 240 bytes (369471 -> 369711), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 386645 against hard limit 386095; only this exhausted target rises by the measured 550 bytes (369711 -> 370261), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 387314 against hard limit 386645; only this exhausted target rises by the measured 669 bytes (370261 -> 370930), allowance unchanged.
-    gzip: 370930, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (scene command counters): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 387439 against hard limit 387314; only this exhausted target rises by the measured 125 bytes (370930 -> 371055), allowance unchanged.
+    gzip: 371055, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // The same 564-byte shared runtime addition exceeds this route's cap.
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 299314.
     // 2026-11-09 Selena scene lighting: Scene3D minimal route (WebGPU, no islands, no hub, no labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); brotli measures 328222 bytes; only this exhausted target moves (312495 -> 312592), allowance unchanged.
@@ -4228,12 +4240,14 @@ const routeBudgets = [
     files: ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js"],
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) raw 1208544 against hard limit 1206978; only this exhausted target rises by the measured 1566 bytes (1149502 -> 1151068), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) raw 1210748 against hard limit 1208622; only this exhausted target rises by the measured 2126 bytes (1151068 -> 1153194), allowance unchanged.
-    raw: 1153194,
+    // 6 December 2026 (scene command counters): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) raw 1211073 against hard limit 1210854; only this exhausted target rises by the measured 219 bytes (1153194 -> 1153413), allowance unchanged.
+    raw: 1153413,
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) gzip 357837 against hard limit 357836; only this exhausted target rises by the measured 1 bytes (341452 -> 341453), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 357841 against hard limit 357837; only this exhausted target rises by the measured 4 bytes (341453 -> 341457), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 358388 against hard limit 357841; only this exhausted target rises by the measured 547 bytes (341457 -> 342004), allowance unchanged.
     // 6 December 2026 (scene build and plan skips for unchanged objects): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 359040 against hard limit 358388; only this exhausted target rises by the measured 652 bytes (342004 -> 342656), allowance unchanged.
-    gzip: 342656,
+    // 6 December 2026 (scene command counters): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 359165 against hard limit 359040; only this exhausted target rises by the measured 125 bytes (342656 -> 342781), allowance unchanged.
+    gzip: 342781,
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) brotli 308744 against hard limit 308718; only this exhausted target rises by the measured 26 bytes (294017 -> 294043), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308762 against hard limit 308746; only this exhausted target rises by the measured 16 bytes (294043 -> 294059), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308973 against hard limit 308762; only this exhausted target rises by the measured 211 bytes (294059 -> 294270), allowance unchanged.

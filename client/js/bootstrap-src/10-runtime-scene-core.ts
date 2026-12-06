@@ -4480,8 +4480,24 @@
     return null;
   }
 
+  // sceneCommandCounts tallies the commands a page applies, by kind, under
+  // window.__gosx_scene3d_counters.commands, and the model hydrations they
+  // start under .rehydrations. A scene that re-declares unchanged records every
+  // frame shows up as a command or rehydration count that grows with the frame
+  // count; a quiet scene's counts stay flat.
+  function sceneCommandCounts() {
+    if (typeof window === "undefined") return null;
+    const counters = window.__gosx_scene3d_counters = window.__gosx_scene3d_counters || {};
+    return counters.commands = counters.commands || { byKind: {}, total: 0, rehydrations: 0 };
+  }
+
   function applySceneCommand(state, command) {
     if (!command || typeof command !== "object") return;
+    const counts = sceneCommandCounts();
+    if (counts) {
+      counts.total += 1;
+      counts.byKind[command.kind] = (counts.byKind[command.kind] || 0) + 1;
+    }
     switch (command.kind) {
       case SCENE_CMD_CREATE_OBJECT:
         applySceneCreateCommand(state, command.objectId, command.data);
@@ -4674,6 +4690,8 @@
       if (state._modelTextureVariantScope === staged.candidate) state._modelTextureVariantScope = staged.previousScope;
       state._modelTextureProfileStage = null;
     }
+    const counts = typeof sceneCommandCounts === "function" ? sceneCommandCounts() : null;
+    if (counts) counts.rehydrations += 1;
     return sceneTrackModelHydrationPromise(state, hydrateSceneStateModels(state, null));
   }
 
