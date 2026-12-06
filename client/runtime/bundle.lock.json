@@ -147,16 +147,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-hubs.js",
-      "sha256": "cacab35940e08b48752c63d149bbb05b9e954070b03397399ba6237aff37086f",
-      "size": 62772,
+      "sha256": "ea9e26a161e25855595fad39cafde0d925ea400198c19023b44fa7568b8cc65d",
+      "size": 63448,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-hubs.js.map",
-      "sha256": "8e6d9163f96a1d2e8baae86dfd89de40cfcd9f4f778e6c6c369d863bdf502fa7",
-      "size": 239754,
+      "sha256": "d1b17888cd57df3f5453dee778f602be8b63078ec92737b7a6abcc7cdbebe5c3",
+      "size": 241765,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1146,16 +1146,16 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "39001c3dbd2e55ad2c7f3633544932811ef34e3ef6f21b2c64b571e722e400c2",
-      "size": 2395644,
+      "sha256": "3cc25de66ae66b3f3e06204a173f574498966ac13e5b09cf962745d8ac93b6cf",
+      "size": 2396267,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap.js.map",
-      "sha256": "777ee5e17a7afd89420a11f26cbe499e69f08fea9e726a2593e3ce45bcfd13da",
-      "size": 8751327,
+      "sha256": "0648b51a58e5e81deda4806a2d631800e3c56f02836502a86cb2c14253e2f733",
+      "size": 8753369,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

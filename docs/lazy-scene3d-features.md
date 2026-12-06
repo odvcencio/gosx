@@ -42,6 +42,7 @@ component SlotControl(props: SlotControlProps) {
 - **Zero-JSON GSXR Binary Signal Bus (`client/bridge`)**:
   - `bridge.NewSignalTable()` maps string signal names (`$hud.score`, `$gpu.camera`) to compact `uint32` IDs.
   - Fixed-stride `GSXR` v1 ring slots (`GSXRRingVersion = 1`, `GSXRSignalRingRecordBytes = 80`, `GSXRMagic`) support lock-free `SharedArrayBuffer` / worker ring updates; `GSXRFrameVersion = 2` encodes variable-length batch frames targeting DOM (`GSXRTargetDOM`), GPU (`GSXRTargetGPU`), or both (`GSXRTargetAll`).
+  - Send a frame from a hub with `h.BroadcastBinary(frame)` or `h.SendBinary(clientID, frame)`, where `frame` comes from `bridge.EncodeGSXRFrame` (the hub's `Broadcast` for JSON stays as it is). The browser runtime recognizes the leading `GSXR` bytes on a hub WebSocket frame and hands the frame to the Go runtime (`__gosx_apply_gsxr_frame`), so islands that read the signals re-render; DOM subscribers and `__gosx.gsxr.bindGPUSink` sinks hear each update once. A binary frame that does not start with `GSXR` is still ignored.
 
 ---
 

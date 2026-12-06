@@ -553,7 +553,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// Scene3D DOM-region overlay host API (client/runtime/scene3d/dom-regions.ts) and lazy model hydration API (client/runtime/scene3d/model-hydration.ts).
 		"__gosx_scene3d_dom_regions_api", "__gosx_scene3d_model_hydration_api",
 		// Lit 2D surface hook the lazily loaded lit2d chunk installs (client/runtime/lit2d/mount.ts); engine mounting awaits it before it creates a LitSurface engine.
-		"__gosx_prepare_engine_surface"))
+		"__gosx_prepare_engine_surface",
+		// WASM export the hub client calls to apply a binary GSXR frame (client/wasm/gsxr_export.go).
+		"__gosx_apply_gsxr_frame"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}
