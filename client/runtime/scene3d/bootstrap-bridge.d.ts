@@ -194,6 +194,12 @@ declare var sceneObjectModelMatrix: any;
 declare var sceneObjectTransformNormal: any;
 declare var scenePBRDepthSort: any;
 declare var scenePBRObjectRenderPass: any;
+declare var scenePBRObjectBlendPass: any;
+declare var sceneOverlayMode: any;
+declare var sceneOverlayDepthState: any;
+declare var sceneOverlaySteps: any;
+declare var sceneOverlayBias: any;
+declare var sceneInstancedPassMatches: any;
 declare var scenePBRProjectionMatrix: any;
 declare var scenePBRProjectionMatrixForCamera: any;
 declare var scenePBRViewMatrix: any;
@@ -361,3 +367,5 @@ interface GPUDevice {
   createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout;
   createPipelineLayout(desc: GPUPipelineLayoutDescriptor): GPUPipelineLayout;
 }
+
+declare function wgpuDepthStencil(depth: any): any;

@@ -63,6 +63,10 @@ type Ribbon struct {
 	Color string
 	// Blend is "alpha" (the default) or "additive".
 	Blend string
+	// Overlay and OverlayOrder keep the ribbon visible through nearer
+	// geometry. See OverlayMode. Overlay ribbons draw after ordinary ribbons.
+	Overlay      OverlayMode
+	OverlayOrder int
 }
 
 func (Ribbon) sceneNode() {}
@@ -81,6 +85,9 @@ type RibbonIR struct {
 	TailAlpha float64 `json:"tailAlpha"`
 	Color     string  `json:"color,omitempty"`
 	Blend     string  `json:"blend,omitempty"`
+
+	Overlay      string `json:"overlay,omitempty"`
+	OverlayOrder int    `json:"overlayOrder,omitempty"`
 }
 
 // EncodeRibbonPoints packs points as little-endian float32 x,y,z triples and
@@ -267,6 +274,8 @@ func ribbonIR(r Ribbon) (RibbonIR, bool) {
 	if strings.EqualFold(strings.TrimSpace(r.Blend), "additive") {
 		record.Blend = "additive"
 	}
+	record.Overlay = normalizeOverlay(r.Overlay)
+	record.OverlayOrder = overlayOrderFor(record.Overlay, r.OverlayOrder)
 	return record, true
 }
 
@@ -304,6 +313,8 @@ func (item RibbonIR) legacyProps() map[string]any {
 	setString(record, "widthMode", item.WidthMode)
 	setString(record, "color", item.Color)
 	setString(record, "blend", item.Blend)
+	setString(record, "overlay", item.Overlay)
+	setInt(record, "overlayOrder", item.OverlayOrder)
 	return record
 }
 

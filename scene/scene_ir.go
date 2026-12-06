@@ -278,6 +278,8 @@ type ObjectIR struct {
 	ReceiveShadow           bool                 `json:"receiveShadow,omitempty"`
 	PlanarReflection        *bool                `json:"planarReflection,omitempty"`
 	DepthWrite              *bool                `json:"depthWrite,omitempty"`
+	Overlay                 string               `json:"overlay,omitempty"`
+	OverlayOrder            int                  `json:"overlayOrder,omitempty"`
 	Roughness               float64              `json:"roughness,omitempty"`
 	Metalness               float64              `json:"metalness,omitempty"`
 	Clearcoat               float64              `json:"clearcoat,omitempty"`
@@ -786,6 +788,8 @@ type InstancedMeshIR struct {
 	Pickable                *bool                      `json:"pickable,omitempty"`
 	CastShadow              bool                       `json:"castShadow,omitempty"`
 	ReceiveShadow           bool                       `json:"receiveShadow,omitempty"`
+	Overlay                 string                     `json:"overlay,omitempty"`
+	OverlayOrder            int                        `json:"overlayOrder,omitempty"`
 	CompressedTransforms    []CompressedArray          `json:"compressedTransforms,omitempty"`
 	PreviewTransforms       []CompressedArray          `json:"previewTransforms,omitempty"`
 	TransformStride         int                        `json:"transformStride,omitempty"`
@@ -2297,6 +2301,8 @@ func (item ObjectIR) legacyProps() map[string]any {
 	if item.DepthWrite != nil {
 		record["depthWrite"] = *item.DepthWrite
 	}
+	setString(record, "overlay", item.Overlay)
+	setInt(record, "overlayOrder", item.OverlayOrder)
 	setNumeric(record, "roughness", item.Roughness)
 	setNumeric(record, "metalness", item.Metalness)
 	setNumeric(record, "clearcoat", item.Clearcoat)
@@ -2762,6 +2768,8 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	if item.ReceiveShadow {
 		record["receiveShadow"] = true
 	}
+	setString(record, "overlay", item.Overlay)
+	setInt(record, "overlayOrder", item.OverlayOrder)
 	// GPU cull kernel fields (additive — only emitted when set).
 	if item.CullKernelWGSL != "" {
 		record["cullKernelWGSL"] = item.CullKernelWGSL
