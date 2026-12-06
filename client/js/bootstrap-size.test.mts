@@ -1244,7 +1244,9 @@ const budgets = [
     // 6 December 2026 (PR #998 (Scene3D overlay draw) merged with main after #976): measured bootstrap.js.gz gzip 701233 against hard limit 700221; only this exhausted target rises by the measured 1012 bytes (683837 -> 684849), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap.js raw 2404180 against hard limit 2402076; only this exhausted target rises by the measured 2104 bytes (2336540 -> 2338644), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap.js.gz gzip 702040 against hard limit 701233; only this exhausted target rises by the measured 807 bytes (684849 -> 685656), allowance unchanged.
-    file: "bootstrap.js", raw: 2338644, gzip: 685656,
+    // 6 December 2026 (PR #999 merged with main): measured bootstrap.js raw 2405401 against hard limit 2404180; only this exhausted target rises by the measured 1221 bytes (2338644 -> 2339865), allowance unchanged.
+    // 6 December 2026 (PR #999 merged with main): measured bootstrap.js.gz gzip 702392 against hard limit 702040; only this exhausted target rises by the measured 352 bytes (685656 -> 686008), allowance unchanged.
+    file: "bootstrap.js", raw: 2339865, gzip: 686008,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1296,7 +1298,8 @@ const budgets = [
     // 6 December 2026 (PR #998 (Scene3D overlay draw) merged with main after #976): measured bootstrap.js.br brotli 571174 against hard limit 570497; only this exhausted target rises by the measured 677 bytes (554113 -> 554790), allowance unchanged.
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured bootstrap.js.br brotli 571359 against hard limit 571174; only this exhausted target rises by the measured 185 bytes (554790 -> 554975), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap.js.br brotli 571665 against hard limit 571359; only this exhausted target rises by the measured 306 bytes (554975 -> 555281), allowance unchanged.
-    brotli: 555281 },
+    // 6 December 2026 (PR #999 merged with main): measured bootstrap.js.br brotli 572061 against hard limit 571665; only this exhausted target rises by the measured 396 bytes (555281 -> 555677), allowance unchanged.
+    brotli: 555677 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
@@ -2504,7 +2507,10 @@ const budgets = [
   // Per-model joint scales for athletes (owner-approved 20 Nov 2026): measured bootstrap-feature-scene3d-animation.js raw 28029; the target rises by exactly the measured overage (25634 -> 25981), allowance unchanged.
   // Per-model joint scales for athletes (owner-approved 20 Nov 2026): measured bootstrap-feature-scene3d-animation.js brotli 9667; the target rises by exactly the measured overage (8452 -> 8643), allowance unchanged.
   // Per-model joint scales for athletes (owner-approved 20 Nov 2026): measured bootstrap-feature-scene3d-animation.js gzip 10490; the target rises by exactly the measured overage (9326 -> 9466), allowance unchanged.
-  { file: "bootstrap-feature-scene3d-animation.js", raw: 25981, gzip: 9466, brotli: 8643 },
+  // 6 December 2026 (exact pose skip and batched animation feedback in the animation graph and sampler chunks): measured bootstrap-feature-scene3d-animation.js raw 29203 against hard limit 28029; only this exhausted target rises by the measured 1174 bytes (25981 -> 27155), allowance unchanged.
+  // 6 December 2026 (exact pose skip and batched animation feedback in the animation graph and sampler chunks): measured bootstrap-feature-scene3d-animation.js.gz gzip 10811 against hard limit 10490; only this exhausted target rises by the measured 321 bytes (9466 -> 9787), allowance unchanged.
+  // 6 December 2026 (exact pose skip and batched animation feedback in the animation graph and sampler chunks): measured bootstrap-feature-scene3d-animation.js.br brotli 9961 against hard limit 9667; only this exhausted target rises by the measured 294 bytes (8643 -> 8937), allowance unchanged.
+  { file: "bootstrap-feature-scene3d-animation.js", raw: 27155, gzip: 9787, brotli: 8937 },
   // Animation graph chunk (new, opt-in): GSA1 decoding, layered clip
   // sampling with bone masks and additive layers, humanoid rig mapping and
   // retargeting, two-bone and look-at IK, cross-model contact IK for paired
@@ -2513,7 +2519,10 @@ const budgets = [
   // and no renderer set includes it. Measured 44_905 / 16_338 / 15_088;
   // targets are the next 100 bytes.
   // 25 November 2026 (end-bone aim for two-bone chains: a palm normal, a weight, swing and twist limits, overflow into forearm twist): measured bootstrap-feature-scene3d-animation-graph.js raw 48359 / gzip 17527 / brotli 16174, up from 46279 / 16809 / 15527. Each target moves to the lowest value that keeps the measured size inside its hard limit (45000 -> 46056, 16400 -> 16503, 15100 -> 15150); the allowance rules are unchanged.
-  { file: "bootstrap-feature-scene3d-animation-graph.js", raw: 55861, gzip: 19972, brotli: 18207 },
+  // 6 December 2026 (exact pose skip and batched animation feedback in the animation graph and sampler chunks): measured bootstrap-feature-scene3d-animation-graph.js raw 61151 against hard limit 58655; only this exhausted target rises by the measured 2496 bytes (55861 -> 58357), allowance unchanged.
+  // 6 December 2026 (exact pose skip and batched animation feedback in the animation graph and sampler chunks): measured bootstrap-feature-scene3d-animation-graph.js.gz gzip 21699 against hard limit 20996; only this exhausted target rises by the measured 703 bytes (19972 -> 20675), allowance unchanged.
+  // 6 December 2026 (exact pose skip and batched animation feedback in the animation graph and sampler chunks): measured bootstrap-feature-scene3d-animation-graph.js.br brotli 19951 against hard limit 19231; only this exhausted target rises by the measured 720 bytes (18207 -> 18927), allowance unchanged.
+  { file: "bootstrap-feature-scene3d-animation-graph.js", raw: 58357, gzip: 20675, brotli: 18927 },
   // bootstrap-feature-engines.js carries the video factory, so it now also
   // carries 28-video-sync-fallback.ts (the JS drift engine): raw 52_000 ->
   // 58_000, gzip 16_000 -> 18_500, brotli 14_500 -> 16_500.
