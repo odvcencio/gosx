@@ -1108,18 +1108,24 @@ Production builds and static exports also write route capability metadata into `
 
 ### WASM size-budget gate
 
-`make wasm-size-budget` (script: `scripts/check-wasm-size.sh`) builds both
-flavors of `client/wasm` and asserts the resulting WebAssembly artifacts stay
-within budget. CI runs the gate on every PR. Measured 2026-09-23 (TinyGo
+`make wasm-size-budget` (script: `scripts/check-wasm-size.sh`) builds the
+production TinyGo runtimes with `gosx build-runtime` and asserts they stay
+within budget. CI runs the gate on every PR. Measured 2026-12-05 (TinyGo
 0.41.1, wasm-opt -Oz):
 
-| Flavor | Build tags                    | Measured | Budget |
-|--------|-------------------------------|----------|--------|
-| full   | _(none)_                      | 2,191 KB | 2,450 KB |
-| tiny   | `gosx_tiny_islands_only`      | 817 KB   | 920 KB |
+| Flavor  | Build tags                    | Measured | Budget   |
+|---------|-------------------------------|----------|----------|
+| full    | `gosx_runtime_full`           | 1,721 KiB | 1,850 KiB |
+| engine  | `gosx_tiny_runtime gosx_runtime_engine` | 1,197 KiB (381 KiB brotli) | 1,290 KiB (410 KiB brotli) |
+| core    | `gosx_tiny_runtime gosx_runtime_core`   | 638 KiB (212 KiB brotli) | 685 KiB (228 KiB brotli) |
+| tiny    | `gosx_tiny_islands_only`      | 638 KiB  | 685 KiB  |
+
+The first-party Go GPU render path (`__gosx_render_engine_to_canvas` and the
+pick and texture exports) is off by default; add `-tags gosx_native_render` to
+build it in.
 
 Override the budget for a planned-growth slice by exporting
-`WASM_FULL_BUDGET_KB` and/or `WASM_TINY_BUDGET_KB`. The gate fires on
+`WASM_FULL_BUDGET_KB`, `WASM_ENGINE_BUDGET_KB`, `WASM_CORE_BUDGET_KB` and/or `WASM_TINY_BUDGET_KB`. The gate fires on
 incidental regressions so they get caught at the PR boundary instead of
 slipping into a release.
 

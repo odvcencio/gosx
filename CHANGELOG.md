@@ -139,6 +139,18 @@
 
 ### Breaking
 
+- `scene.VesselDecksFromLayout` moved to `vesseldeck.FromLayout` in the new
+  package `m31labs.dev/gosx/scene/vesseldeck`. Package `scene` no longer imports
+  `vessel`, so a page that uses `scene` does not link the ship simulation.
+  `scene.VesselDeck` and `scene.VesselRamp` stay where they are. Consumer break:
+  bon-voyage `internal/ui/scene/build.go:80` calls
+  `gx.VesselDecksFromLayout(ship.Layout)`; change it to
+  `vesseldeck.FromLayout(ship.Layout)`.
+- The engine and full WebAssembly runtimes no longer include the first-party Go
+  GPU render path (`__gosx_render_engine_to_canvas`, `__gosx_pick_engine`,
+  `__gosx_dispose_engine_renderer`, `__gosx_register_engine_rgba_texture`). No
+  shipped browser script calls them. Build with `-tags gosx_native_render` to
+  get them back (the native GPU parity e2e does).
 - `gosx build` now builds for production by default: TinyGo runtime when
   available, Brotli and gzip copies, compiled island programs and prerendered
   routes. Use `--dev` for development assets; `--prod` is still accepted and has
@@ -189,6 +201,15 @@
 
 ### Changed
 
+- Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
+  and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
+  2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to
+  653,057 and 217,081; collab 990,463 and 326,507 to 942,167 and 308,560. The
+  core runtime stays at 653,061 and 217,106. The islands and collab runtimes
+  now leave out the scene and motion code the way core does.
+  `scripts/check-wasm-size.sh` budgets drop to match, gain an engine raw and
+  brotli budget, and fail if the core closure imports `motion`, `det`,
+  `render`, `scene` or `physics`, or if the engine runtime links `jsgpu`.
 - A Scene3D page with a material motion program now loads the engine runtime
   (the smallest one with the Scene3D feature) instead of core, because only
   those runtimes export `__gosx_motion_*`.
