@@ -183,6 +183,15 @@
 
 ### Fixed
 
+- Before its first `Set`, a struct signal (`signal.New` or `signal.NewShared`) now
+  reads each field as the typed Go zero value: `""` for a string, `0` for a
+  number, `false` for a bool, and an empty slice or map. Fields the initializer
+  leaves out are filled from the Go type, resolved with the host type check
+  (sibling files and imported packages included). Before, an island read every
+  such field as the untyped `"0"`, so empty strings rendered `0`, a bool
+  attribute rendered `"0"` instead of `"false"`, and `hidden={x.Get().N == 0}`
+  was false (#996). If the type check cannot resolve the type, the initializer
+  stays as written.
 - CI: the full race run no longer times out in `cmd/gosx`. Four of the last five
   main runs hit the 60-minute package alarm, and the one pass took 2847s. It was
   not a hang: the production-build tests run Brotli quality 11 under `-race`.
