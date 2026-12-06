@@ -1749,7 +1749,8 @@ const budgets = [
   // 2026-12-03 TrackInstances: raw measured 362680 bytes; target 345397 -> 345409 (overage 13); gzip measured 112590 bytes; target 107119 -> 107228 (overage 115); brotli measured 97760 bytes; target 92953 -> 93104 (overage 159). Allowances unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured bootstrap-feature-scene3d-webgl.js raw 362954 against hard limit 362680; only this exhausted target rises by the measured 274 bytes (345409 -> 345683), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured bootstrap-feature-scene3d-webgl.js.gz gzip 112654 against hard limit 112590; only this exhausted target rises by the measured 64 bytes (107228 -> 107292), allowance unchanged.
-    file: "bootstrap-feature-scene3d-webgl.js", raw: 345683, gzip: 107292, brotli: 93104 },
+    // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured bootstrap-feature-scene3d-webgl.js.br brotli 97829 against hard limit 97760; only this exhausted target rises by the measured 69 bytes (93104 -> 93173), allowance unchanged.
+    file: "bootstrap-feature-scene3d-webgl.js", raw: 345683, gzip: 107292, brotli: 93173 },
   // Bumped raw 723_000 -> 730_000, gzip 198_000 -> 201_000, brotli 163_000 ->
   // 166_000 for procedural point clouds (11b-scene-points-generate.ts) — the
   // same canonical math kernel and box-scatter expander added to bootstrap.js
@@ -3489,7 +3490,8 @@ const routeBudgets = [
     // 4 December 2026 (pixel surface fit: whole-number scale with a fractional fallback and crisp-only pixelated rendering in the engine mount): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 343091 against hard limit 343052; only this exhausted target rises by the measured 39 bytes (326716 -> 326755), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 343173 against hard limit 343093; only this exhausted target rises by the measured 80 bytes (326755 -> 326835), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 343384 against hard limit 343177; only this exhausted target rises by the measured 207 bytes (326835 -> 327042), allowance unchanged.
-    brotli: 327042, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 343453 against hard limit 343395; only this exhausted target rises by the measured 58 bytes (327042 -> 327100), allowance unchanged.
+    brotli: 327100, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
   // Volume transmission adds 12965 raw / 4142 gzip / 2712 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1657700 -> 1670800 (measured 1736261); gzip 461900 -> 465500 (measured 481796); brotli 385400 -> 388000 (measured 404295). Existing allowances stay fixed.
@@ -3864,7 +3866,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 463274 against hard limit 462958; only this exhausted target rises by the measured 316 bytes (446574 -> 446890), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 463280 against hard limit 463274; only this exhausted target rises by the measured 6 bytes (446890 -> 446896), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 463339 against hard limit 463280; only this exhausted target rises by the measured 59 bytes (446896 -> 446955), allowance unchanged.
-    brotli: 446955, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 463414 against hard limit 463339; only this exhausted target rises by the measured 75 bytes (446955 -> 447030), allowance unchanged.
+    brotli: 447030, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
   // Volume transmission adds 8052 raw / 2713 gzip / 1689 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1220200 -> 1227800 (measured 1289171); gzip 335300 -> 337500 (measured 353851); brotli 279200 -> 280800 (measured 294775). Existing allowances stay fixed.
@@ -4210,7 +4213,8 @@ const routeBudgets = [
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) brotli 308744 against hard limit 308718; only this exhausted target rises by the measured 26 bytes (294017 -> 294043), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308762 against hard limit 308746; only this exhausted target rises by the measured 16 bytes (294043 -> 294059), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308973 against hard limit 308762; only this exhausted target rises by the measured 211 bytes (294059 -> 294270), allowance unchanged.
-    brotli: 294270,
+    // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 309042 against hard limit 308984; only this exhausted target rises by the measured 58 bytes (294270 -> 294328), allowance unchanged.
+    brotli: 294328,
   },
 ];
 

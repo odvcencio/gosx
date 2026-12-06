@@ -270,6 +270,7 @@ function sceneRibbonGLDraw(gl: any, ctx: any): void {
   gl.bindVertexArray(null);
   gl.depthMask(true); gl.disable(gl.BLEND);
   if (culled) gl.enable(gl.CULL_FACE);
+  if (ctx.program) gl.useProgram(ctx.program); // hand the caller's program back
   if (res.items.size > live.size) {
     res.items.forEach(function(item: any, id: string) {
       if (live.has(id)) return;

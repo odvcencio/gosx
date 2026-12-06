@@ -8433,7 +8433,7 @@
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
       softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers(); if (Array.isArray(bundle.ribbons) && bundle.ribbons.length > 0 && window.__gosx_scene3d_ribbon_api) { window.__gosx_scene3d_ribbon_api.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: renderH }); gl.useProgram(program); } // Ribbons (ribbon.ts)
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: renderH, program }); // Ribbons (ribbon.ts); it skips an empty list and rebinds program
       publishWebGLComputeParticleDrawStats();
 
       sceneReflectWebGLEnd(oceanResources, renderW, renderH);
