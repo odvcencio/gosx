@@ -367,4 +367,3 @@ interface GPUDevice {
   createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout;
   createPipelineLayout(desc: GPUPipelineLayoutDescriptor): GPUPipelineLayout;
 }
-
