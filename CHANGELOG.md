@@ -247,6 +247,17 @@
 
 ### Changed
 
+- The WebGPU renderer reuses per-object uniform work between frames. Skinned
+  bone matrices are built with one read of the model matrix per object and a
+  finite-number fast path per joint (the old path called `sceneNumber` about 80
+  times per joint); `sceneWebGPUObjectReflected` and `webGPUObjectIsSkinned` are
+  read once per frame per draw record; the shadow arena keeps a CPU mirror, so a
+  caster whose light-times-model matrix did not change writes nothing; changed
+  material-frame and arena slots upload in a few merged runs instead of one
+  `writeBuffer` each. `sceneAffineDeterminant` no longer allocates. Output is unchanged: `scene3d-webgpu-uniform-reuse.test.ts` checks
+  bone, model and caster bytes each frame, and
+  `client/js/scene3d-renderer-uniform.bench.mts --digest` gives identical
+  uniform and dynamic-offset digests before and after for 100 frames.
 - Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
   and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
   2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to

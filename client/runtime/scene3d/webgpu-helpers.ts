@@ -523,7 +523,9 @@
   }
 
   function webGPUObjectVertexCount(obj) {
-    return Math.max(0, Math.floor(sceneNumber(obj && obj.vertexCount, obj && obj.vertices && obj.vertices.count || 0)));
+    var n = obj && obj.vertexCount;
+    if (typeof n === "number" && n - n === 0) return n > 0 ? Math.floor(n) : 0; // finite: sceneNumber would return it unchanged
+    return Math.max(0, Math.floor(sceneNumber(n, obj && obj.vertices && obj.vertices.count || 0)));
   }
 
   function webGPUDirectAttribute(obj, key, count, tupleSize) {
@@ -549,7 +551,7 @@
         return null;
       }
     }
-    var required = Math.max(0, Math.floor(sceneNumber(count, 0))) * Math.max(1, tupleSize);
+    var required = (typeof count === "number" && count - count === 0 ? Math.max(0, Math.floor(count)) : Math.max(0, Math.floor(sceneNumber(count, 0)))) * Math.max(1, tupleSize);
     if (required <= 0 || data.length < required) {
       return null;
     }
@@ -577,7 +579,20 @@
     return record.view;
   }
 
+  // Nine passes ask whether a record is skinned. The answer is kept on the record for the rendered frame it was
+  // read in (webGPUReflectSerial counts frames) while its geometry, skin and joint array stay the same.
   function webGPUObjectIsSkinned(obj) {
+    if (!obj) return false;
+    var memoVertices = obj.vertices, memoSkin = obj.skin, memoJoints = memoSkin && memoSkin.jointMatrices;
+    if (obj._gosxWGPUSkinnedSerial === webGPUReflectSerial && obj._gosxWGPUSkinnedVertices === memoVertices && obj._gosxWGPUSkinnedSkin === memoSkin &&
+        obj._gosxWGPUSkinnedJoints === memoJoints && obj._gosxWGPUSkinnedJointLength === (memoJoints && memoJoints.length) && obj._gosxWGPUSkinnedCount === obj.vertexCount) return obj._gosxWGPUSkinnedValue;
+    var value = webGPUObjectIsSkinnedUncached(obj);
+    obj._gosxWGPUSkinnedSerial = webGPUReflectSerial; obj._gosxWGPUSkinnedVertices = memoVertices; obj._gosxWGPUSkinnedSkin = memoSkin;
+    obj._gosxWGPUSkinnedJoints = memoJoints; obj._gosxWGPUSkinnedJointLength = memoJoints && memoJoints.length; obj._gosxWGPUSkinnedCount = obj.vertexCount; obj._gosxWGPUSkinnedValue = value;
+    return value;
+  }
+
+  function webGPUObjectIsSkinnedUncached(obj) {
     var count = webGPUObjectVertexCount(obj);
     var vertices = obj && obj.vertices;
     var skin = obj && obj.skin;
@@ -595,17 +610,43 @@
     );
   }
 
+  // wgpuWriteDirtyRuns uploads the changed slots of a CPU mirror (`data`, equal to the GPU buffer's bytes) in few
+  // writeBuffer calls. Slot k starts at k * strideBytes; slots[] is ascending and bytes[i] is how much of slot
+  // slots[i] changed. Slots up to WGPU_DIRTY_RUN_GAP_BYTES apart share one write: resending the unchanged bytes
+  // between them costs less than another queue call.
+  var WGPU_DIRTY_RUN_GAP_BYTES = 2048;
+  function wgpuWriteDirtyRuns(device, buffer, data, strideBytes, slots, bytes, count) {
+    for (var i = 0; i < count;) {
+      var start = slots[i] * strideBytes, end = start + bytes[i];
+      for (i++; i < count && slots[i] * strideBytes - end <= WGPU_DIRTY_RUN_GAP_BYTES; i++) end = Math.max(end, slots[i] * strideBytes + bytes[i]);
+      device.queue.writeBuffer(buffer, start, data.subarray(start / 4, end / 4));
+    }
+  }
+
+  // webGPUFiniteOr: v when it is a finite number, else sceneNumber's answer, without Number() on the common case.
+  function webGPUFiniteOr(v, fallback) {
+    return typeof v === "number" && v - v === 0 ? v : sceneNumber(v, fallback);
+  }
+
+  function webGPUMat4Sanitized(out, m) {
+    for (var i = 0; i < 16; i++) out[i] = webGPUFiniteOr(m && m[i], i % 5 === 0 ? 1 : 0);
+    return out;
+  }
+
+  // out[outOffset..+16] = a * the matrix in b at bOffset. `a` is already read through webGPUMat4Sanitized.
   function webGPUMat4MultiplyInto(out, outOffset, a, b, bOffset) {
+    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5], a6 = a[6], a7 = a[7];
+    var a8 = a[8], a9 = a[9], a10 = a[10], a11 = a[11], a12 = a[12], a13 = a[13], a14 = a[14], a15 = a[15];
     for (var col = 0; col < 4; col++) {
       var bi = bOffset + col * 4;
-      var b0 = sceneNumber(b[bi], col === 0 ? 1 : 0);
-      var b1 = sceneNumber(b[bi + 1], col === 1 ? 1 : 0);
-      var b2 = sceneNumber(b[bi + 2], col === 2 ? 1 : 0);
-      var b3 = sceneNumber(b[bi + 3], col === 3 ? 1 : 0);
-      out[outOffset + col * 4] = sceneNumber(a[0], 1) * b0 + sceneNumber(a[4], 0) * b1 + sceneNumber(a[8], 0) * b2 + sceneNumber(a[12], 0) * b3;
-      out[outOffset + col * 4 + 1] = sceneNumber(a[1], 0) * b0 + sceneNumber(a[5], 1) * b1 + sceneNumber(a[9], 0) * b2 + sceneNumber(a[13], 0) * b3;
-      out[outOffset + col * 4 + 2] = sceneNumber(a[2], 0) * b0 + sceneNumber(a[6], 0) * b1 + sceneNumber(a[10], 1) * b2 + sceneNumber(a[14], 0) * b3;
-      out[outOffset + col * 4 + 3] = sceneNumber(a[3], 0) * b0 + sceneNumber(a[7], 0) * b1 + sceneNumber(a[11], 0) * b2 + sceneNumber(a[15], 1) * b3;
+      var b0 = webGPUFiniteOr(b[bi], col === 0 ? 1 : 0);
+      var b1 = webGPUFiniteOr(b[bi + 1], col === 1 ? 1 : 0);
+      var b2 = webGPUFiniteOr(b[bi + 2], col === 2 ? 1 : 0);
+      var b3 = webGPUFiniteOr(b[bi + 3], col === 3 ? 1 : 0);
+      out[outOffset + col * 4] = a0 * b0 + a4 * b1 + a8 * b2 + a12 * b3;
+      out[outOffset + col * 4 + 1] = a1 * b0 + a5 * b1 + a9 * b2 + a13 * b3;
+      out[outOffset + col * 4 + 2] = a2 * b0 + a6 * b1 + a10 * b2 + a14 * b3;
+      out[outOffset + col * 4 + 3] = a3 * b0 + a7 * b1 + a11 * b2 + a15 * b3;
     }
   }
 
@@ -618,7 +659,8 @@
     for (var m = 0; same && m < total + 16; m++) if (inputs[m] !== (m < 16 ? model[m] : jm[m - 16])) same = false;
     if (!(skin._gosxWGPUElioBoneChanged = !same)) return data;
     for (var c = 0; c < total + 16; c++) inputs[c] = c < 16 ? model[c] : jm[c - 16];
-    for (var i = 0; i < jointCount; i++) webGPUMat4MultiplyInto(data, i * 16, model, jm, i * 16);
+    var modelValues = webGPUMat4Sanitized(new Float64Array(16), model);
+    for (var i = 0; i < jointCount; i++) webGPUMat4MultiplyInto(data, i * 16, modelValues, jm, i * 16);
     return data;
   }
 
