@@ -150,6 +150,15 @@
 
 ### Fixed
 
+- Before its first `Set`, a struct signal (`signal.New` or `signal.NewShared`) now
+  reads each field as the typed Go zero value: `""` for a string, `0` for a
+  number, `false` for a bool, and an empty slice or map. Fields the initializer
+  leaves out are filled from the Go type, resolved with the host type check
+  (sibling files and imported packages included). Before, an island read every
+  such field as the untyped `"0"`, so empty strings rendered `0`, a bool
+  attribute rendered `"0"` instead of `"false"`, and `hidden={x.Get().N == 0}`
+  was false (#996). If the type check cannot resolve the type, the initializer
+  stays as written.
 - The game-stress smoke test (`e2e/game_stress_e2e_test.go`) now waits for the
   engine to send the tick-300 state hash before it collects. On a slow runner
   the main-thread engine reached tick 300 after the fixed 12 s window ended, so
