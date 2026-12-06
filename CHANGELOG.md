@@ -183,6 +183,11 @@
 
 ### Fixed
 
+- CI: the full race run no longer times out in `cmd/gosx`. Four of the last five
+  main runs hit the 60-minute package alarm, and the one pass took 2847s. It was
+  not a hang: the production-build tests run Brotli quality 11 under `-race`.
+  The new `go-race-cli` job (`make test-race-cli CLI_SHARD=0|1|2`) runs the
+  package in three shards with a 40-minute alarm each.
 - Scene3D model hydration no longer restages characters a command did not change.
   A command that rebuilds the hydration set (a new crowd batch, a replaced model
   list, a move of one model) restaged every skinned or animated model, so the
