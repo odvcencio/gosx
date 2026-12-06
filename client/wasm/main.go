@@ -45,6 +45,7 @@ func registerRuntime(b *bridge.Bridge) {
 	registerHighlightRuntime()
 	setRuntimeFunc("__gosx_set_shared_signal", sharedSignalRuntimeFunc(b))
 	setRuntimeFunc("__gosx_get_shared_signal", sharedSignalGetRuntimeFunc(b))
+	setRuntimeFunc("__gosx_apply_gsxr_frame", gsxrFrameRuntimeFunc(b))
 	inputBatch := inputBatchRuntimeFunc(b)
 	// Tells the page that this function validates and decodes a batch itself and
 	// hands the page every change together, as JSON text, through
