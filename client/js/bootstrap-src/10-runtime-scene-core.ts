@@ -5086,6 +5086,11 @@
         }
       }
       if (next) {
+        // The material profile cache validates itself against the object's
+        // current inputs on every use, so the replacement can keep it. Without
+        // this each patched object rebuilt its profile and key every frame.
+        const profile = sceneObjectMaterialProfiles.get(current);
+        if (profile !== undefined && !sceneObjectMaterialProfiles.has(next)) sceneObjectMaterialProfiles.set(next, profile);
         // A direct object/material command replaces an imported wrapper with
         // a public mutable record. Never carry the internal rigid snapshot
         // trust marker across that supported update route.
@@ -6060,10 +6065,12 @@
   // walk when all of these hold, and then re-walks only the groups whose agents
   // changed in place:
   //   - the object list holds the same objects in the same order (one identity
-  //     test per entry). Transforms that keep identity pass (quality groups,
-  //     cached hierarchy views); a named material wraps each object that uses
-  //     it anew every bundle, so a scene with one walks in full, as before;
-  //   - the scene state's object table (sceneObjectTable) is unwritten since;
+  //     test per entry), except that an entry that held a non-agent may now
+  //     hold a different non-agent (a patched object); the reuse then follows
+  //     the new object without visiting an agent. Transforms that keep identity
+  //     pass (quality groups, cached hierarchy views); a named material wraps
+  //     each object that uses it anew every bundle, so a scene with one walks
+  //     in full, as before;
   //   - no other walk entered the groups since (groups are shared by key);
   //   - every in-place change since went through sceneCrowdBatchTouch.
   // A touch on an agent that holds no slot (hidden, or on its own record) is
@@ -6478,8 +6485,22 @@
   // groups are then emptied, so the full walk, at a new epoch, rebuilds them.
   function sceneCrowdBatchReuse(last, list, table, epoch, active) {
     const held = last.list, groups = last.groups;
-    if (last.revision !== table.revision || last.untracked !== sceneCrowdBatchUntracked || held.length !== list.length) return null;
-    for (let i = 0; i < list.length; i += 1) if (held[i] !== list[i]) return null;
+    if (last.untracked !== sceneCrowdBatchUntracked || held.length !== list.length) return null;
+    // A scene write replaces a record with a new one, so every object that a
+    // write touched shows up here as a different identity; the revision stamp
+    // of the table adds nothing the walk below does not check. A frame that
+    // patches a few ordinary objects (a moving player, a flag) therefore
+    // keeps the crowd's walk: only an entry that held a non-agent and still
+    // holds a non-agent may change. Anything else, an agent that left or
+    // arrived, walks in full.
+    let swapped = false;
+    const mask = last.restMask;
+    for (let i = 0; i < list.length; i += 1) {
+      const object = list[i];
+      if (held[i] === object) continue;
+      if (!mask || mask[i] !== 1 || object && object._crowdSkin) return null;
+      swapped = true;
+    }
     const again = [];
     for (let i = 0; i < groups.length; i += 1) {
       const group = groups[i];
@@ -6509,7 +6530,30 @@
       }
     }
     last.epoch = epoch;
+    last.revision = table.revision;
+    if (swapped) {
+      // Follow the new objects: the previous walk's rest, in list order.
+      const rest = [];
+      for (let i = 0; i < list.length; i += 1) if (mask[i] === 1) rest.push(list[i]);
+      for (let i = 0; i < list.length; i += 1) held[i] = list[i];
+      last.rest = rest;
+    }
     return { rest: last.rest ? last.rest.slice() : null };
+  }
+
+  // sceneCrowdBatchRestMask flags the entries of list that the walk left in
+  // rest, which is a subsequence of list in the same order.
+  function sceneCrowdBatchRestMask(list, rest) {
+    if (!rest) return null;
+    const mask = new Uint8Array(list.length);
+    let next = 0;
+    for (let i = 0; i < list.length && next < rest.length; i += 1) {
+      if (list[i] === rest[next]) {
+        mask[i] = 1;
+        next += 1;
+      }
+    }
+    return next === rest.length ? mask : null;
   }
 
   // sceneCrowdBatchPartition returns the objects that are NOT batched crowd
@@ -6565,7 +6609,7 @@
     // Copies: the caller owns the arrays it was given and gets back.
     if (tracked && !reused && active.length) {
       sceneCrowdBatchLast.set(tracked, { revision: tracked.revision, untracked: sceneCrowdBatchUntracked, epoch,
-        list: list.slice(), rest: rest ? rest.slice() : null, groups: active.slice() });
+        list: list.slice(), rest: rest ? rest.slice() : null, restMask: sceneCrowdBatchRestMask(list, rest), groups: active.slice() });
     } else if (tracked && !reused) sceneCrowdBatchLast.delete(tracked);
     for (const [key, groups] of sceneCrowdBatchGroups) {
       for (let i = groups.length - 1; i >= 0; i -= 1) {
