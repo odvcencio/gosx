@@ -9,6 +9,7 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/client/bridge"
+	runtimewasm "m31labs.dev/gosx/client/runtime/wasm"
 	"m31labs.dev/gosx/client/vm"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/island/program"
@@ -161,7 +162,7 @@ func TestIslandsOnlyRuntimeOmitsFullRuntimeExports(t *testing.T) {
 	setSlimGlobalValue(t, "__gosx_runtime_ready", js.Undefined())
 	registerRuntime(bridge.New())
 
-	for _, name := range []string{
+	omitted := []string{
 		"__gosx_hydrate_engine",
 		"__gosx_tick_engine",
 		"__gosx_engine_dispose",
@@ -174,7 +175,11 @@ func TestIslandsOnlyRuntimeOmitsFullRuntimeExports(t *testing.T) {
 		"__gosx_tick_canvas",
 		"__gosx_canvas_event",
 		"__gosx_dispose_canvas",
-	} {
+	}
+	if runtimeVariant() == runtimewasm.VariantCore {
+		omitted = append(omitted, "__gosx_motion_load", "__gosx_motion_mixer_create")
+	}
+	for _, name := range omitted {
 		if got := js.Global().Get(name); got.Type() != js.TypeUndefined {
 			t.Fatalf("expected %s to be omitted from islands-only runtime, got %v", name, got.Type())
 		}
