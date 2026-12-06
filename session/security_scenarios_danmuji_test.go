@@ -23,12 +23,12 @@ func TestSessionCookieHardeningScenarios(t *testing.T) {
 		name      interface{}
 		encrypted interface{}
 		rotated   interface{}
-		want_v2   interface{}
+		want_v3   interface{}
 	}
 	scenarios := []CookieModeScenario{
-		{name: "legacy signed cookie", encrypted: false, rotated: false, want_v2: false},
-		{name: "encrypted current secret", encrypted: true, rotated: false, want_v2: true},
-		{name: "legacy cookie rotates into encrypted current secret", encrypted: true, rotated: true, want_v2: true},
+		{name: "legacy signed cookie", encrypted: false, rotated: false, want_v3: false},
+		{name: "encrypted current secret", encrypted: true, rotated: false, want_v3: true},
+		{name: "legacy cookie rotates into encrypted current secret", encrypted: true, rotated: true, want_v3: true},
 	}
 	for _, scenario := range scenarios {
 		_scenarioName := fmt.Sprintf("%v", scenario.name)
@@ -38,8 +38,8 @@ func TestSessionCookieHardeningScenarios(t *testing.T) {
 			_ = encrypted
 			rotated := scenario.rotated
 			_ = rotated
-			want_v2 := scenario.want_v2
-			_ = want_v2
+			want_v3 := scenario.want_v3
+			_ = want_v3
 			currentSecret := "session-dmj-current-secret-value"
 			previousSecret := "session-dmj-previous-secret-value"
 			current := MustNew(currentSecret, Options{
@@ -79,9 +79,9 @@ func TestSessionCookieHardeningScenarios(t *testing.T) {
 			})
 			//line session/security_scenarios.dmj:63
 			t.Run("uses the expected cookie envelope", func(t *testing.T) {
-				gotV2 := strings.HasPrefix(refreshed.Value, "v2.")
-				if gotV2 != scenario.want_v2.(bool) {
-					t.Fatalf("v2 envelope = %v, want %v", gotV2, scenario.want_v2)
+				gotV3 := strings.HasPrefix(refreshed.Value, "v3.")
+				if gotV3 != scenario.want_v3.(bool) {
+					t.Fatalf("v3 envelope = %v, want %v", gotV3, scenario.want_v3)
 				}
 			})
 			//line session/security_scenarios.dmj:70

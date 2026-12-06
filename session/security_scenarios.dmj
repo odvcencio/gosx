@@ -15,10 +15,10 @@ import (
 
 unit "session cookie hardening scenarios" {
 	each "cookie mode" {
-		defaults { encrypted: false, rotated: false, want_v2: false }
-		{ name: "legacy signed cookie", encrypted: false, rotated: false, want_v2: false }
-		{ name: "encrypted current secret", encrypted: true, want_v2: true }
-		{ name: "legacy cookie rotates into encrypted current secret", encrypted: true, rotated: true, want_v2: true }
+		defaults { encrypted: false, rotated: false, want_v3: false }
+		{ name: "legacy signed cookie", encrypted: false, rotated: false, want_v3: false }
+		{ name: "encrypted current secret", encrypted: true, want_v3: true }
+		{ name: "legacy cookie rotates into encrypted current secret", encrypted: true, rotated: true, want_v3: true }
 	} do {
 		currentSecret := "session-dmj-current-secret-value"
 		previousSecret := "session-dmj-previous-secret-value"
@@ -61,9 +61,9 @@ unit "session cookie hardening scenarios" {
 		}
 
 		then "uses the expected cookie envelope" {
-			gotV2 := strings.HasPrefix(refreshed.Value, "v2.")
-			if gotV2 != scenario.want_v2.(bool) {
-				t.Fatalf("v2 envelope = %v, want %v", gotV2, scenario.want_v2)
+			gotV3 := strings.HasPrefix(refreshed.Value, "v3.")
+			if gotV3 != scenario.want_v3.(bool) {
+				t.Fatalf("v3 envelope = %v, want %v", gotV3, scenario.want_v3)
 			}
 		}
 
