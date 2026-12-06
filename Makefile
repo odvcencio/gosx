@@ -32,7 +32,7 @@ GOFILES := $(shell find . $(SOURCE_PRUNE) -o -type f -name '*.go' -print)
 DMJFILES := $(shell find . $(SOURCE_PRUNE) -o -type f -name '*.dmj' -print)
 DMJGOFILES := $(patsubst %.dmj,%_danmuji_test.go,$(DMJFILES))
 
-.PHONY: fmt fmt-check verify-fmt verify-danmuji canopy-index canopy-stats canopy-clean build-bootstrap test test-unit test-cli test-ci-partitions test-race test-race-pr test-fuzz-smoke test-js test-js-node test-runtime-types test-editor test-wasm test-wasm-islands wasm-size-budget wasm-heap-gate test-e2e test-perf-browser test-ouroboros-smoke test-water-prod test-water-profile-evidence water-profile-evidence test-desktop test-desktop-windows-smoke test-desktop-windows-shipping-smoke test-desktop-windows-update-smoke test-desktop-macos test-docs-deploy test-release-workflow test-release-ancestry test-repo-hygiene test-perf-budget-ci perf-budget perf-budget-ci wire-gate wire-gate-update build-cli build-desktop-windows build-desktop-macos build-runtime ci test-motion-parity test-physics-parity test-vm-parity test-det-parity test-det-parity-arm64-remote build-det-parity-darwin-arm64 lint-deterministic test-nested-modules release-gate
+.PHONY: fmt fmt-check verify-fmt verify-danmuji canopy-index canopy-stats canopy-clean build-bootstrap test test-unit test-cli test-race-cli test-ci-partitions test-race test-race-pr test-fuzz-smoke test-js test-js-node test-runtime-types test-editor test-wasm test-wasm-islands wasm-size-budget wasm-heap-gate test-e2e test-perf-browser test-ouroboros-smoke test-water-prod test-water-profile-evidence water-profile-evidence test-desktop test-desktop-windows-smoke test-desktop-windows-shipping-smoke test-desktop-windows-update-smoke test-desktop-macos test-docs-deploy test-release-workflow test-release-ancestry test-repo-hygiene test-perf-budget-ci perf-budget perf-budget-ci wire-gate wire-gate-update build-cli build-desktop-windows build-desktop-macos build-runtime ci test-motion-parity test-physics-parity test-vm-parity test-det-parity test-det-parity-arm64-remote build-det-parity-darwin-arm64 lint-deterministic test-nested-modules release-gate
 
 fmt:
 	$(GOFMT) -w $(GOFILES)
@@ -143,6 +143,12 @@ ifdef CLI_SHARD
 else
 	$(GO) test -timeout 25m ./cmd/gosx
 endif
+
+# One name shard of the CLI tests under the race detector. test-race leaves
+# cmd/gosx out because it needs three shards to finish inside the 60-minute
+# package alarm.
+test-race-cli:
+	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest cli-race $(CLI_SHARD)
 
 # Proves the tests read built runtime output: copies the tree to $TMPDIR, fails
 # if any client/js bundle listed in client/runtime/bundle.lock.json or any

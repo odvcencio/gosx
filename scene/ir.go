@@ -340,6 +340,8 @@ type IRMeshNode struct {
 	TubularSegments    int                `json:"tubularSegments,omitempty"`
 	CastShadow         bool               `json:"castShadow,omitempty"`
 	ReceiveShadow      bool               `json:"receiveShadow,omitempty"`
+	Overlay            string             `json:"overlay,omitempty"`
+	OverlayOrder       int                `json:"overlayOrder,omitempty"`
 	PlanarReflection   *bool              `json:"planarReflection,omitempty"`
 	Pickable           *bool              `json:"pickable,omitempty"`
 	Visible            *bool              `json:"visible,omitempty"`
@@ -398,6 +400,8 @@ type IRInstancedMesh struct {
 	Attributes      map[string][]float64 `json:"attributes,omitempty"`
 	CastShadow      bool                 `json:"castShadow,omitempty"`
 	ReceiveShadow   bool                 `json:"receiveShadow,omitempty"`
+	Overlay         string               `json:"overlay,omitempty"`
+	OverlayOrder    int                  `json:"overlayOrder,omitempty"`
 }
 
 // IRComputeNode describes a GPU particle system.
@@ -1326,6 +1330,8 @@ func objectToIRNode(object ObjectIR, materialIndex int) IRNode {
 			TubularSegments: object.TubularSegments,
 			CastShadow:      object.CastShadow,
 			ReceiveShadow:   object.ReceiveShadow,
+			Overlay:         object.Overlay,
+			OverlayOrder:    object.OverlayOrder,
 			Pickable:        object.Pickable,
 			Visible:         object.Visible,
 			LODGroup:        object.LODGroup,
@@ -1414,6 +1420,8 @@ func instancedToIRNode(mesh InstancedMeshIR, materialIndex int) IRNode {
 			Attributes:      cloneFloat64Slices(mesh.Attributes),
 			CastShadow:      mesh.CastShadow,
 			ReceiveShadow:   mesh.ReceiveShadow,
+			Overlay:         mesh.Overlay,
+			OverlayOrder:    mesh.OverlayOrder,
 		},
 	}
 }

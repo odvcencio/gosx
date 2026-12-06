@@ -143,7 +143,7 @@ function glMock() {
   const gl: any = {
     VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4, ARRAY_BUFFER: 5, ELEMENT_ARRAY_BUFFER: 6, DYNAMIC_DRAW: 7, STATIC_DRAW: 8, FLOAT: 9,
     DEPTH_TEST: 10, CULL_FACE: 11, BLEND: 12, LEQUAL: 13, SRC_ALPHA: 14, ONE: 15, ONE_MINUS_SRC_ALPHA: 16, TRIANGLES: 17, UNSIGNED_SHORT: 18,
-    cull: true, blendFuncs: [],
+    cull: true, blendFuncs: [], depthFuncs: [], offsets: [], ALWAYS: 19, POLYGON_OFFSET_FILL: 20,
     createShader: () => ({}), shaderSource() {}, compileShader() {}, getShaderParameter: () => true, deleteShader() {},
     createProgram: () => ({ p: 1 }), attachShader() {}, linkProgram() {}, getProgramParameter: () => true, deleteProgram() {}, isProgram: () => true,
     getUniformLocation: (_p: any, name: string) => name, useProgram() {}, uniformMatrix4fv() {}, uniform4f: (_l: any, ...v: number[]) => calls.uniform4f.push(v),
@@ -152,7 +152,7 @@ function glMock() {
     bufferData: (_t: any, data: any) => calls.bufferData.push(typeof data === 'number' ? data : data.byteLength),
     bufferSubData: (_t: any, off: number, _src: any, srcOff: number, len: number) => calls.bufferSubData.push([off, srcOff, len]),
     enable(cap: number) { if (cap === 11) gl.cull = true; }, disable(cap: number) { if (cap === 11) gl.cull = false; }, isEnabled: (cap: number) => cap === 11 ? gl.cull : false,
-    depthFunc() {}, depthMask() {}, blendFunc: (a: number, b: number) => gl.blendFuncs.push([a, b]),
+    depthFunc: (f: number) => gl.depthFuncs.push(f), polygonOffset: (a: number, b: number) => gl.offsets.push([a, b]), depthMask() {}, blendFunc: (a: number, b: number) => gl.blendFuncs.push([a, b]),
     drawElements: (...args: any[]) => calls.drawElements.push(args), isContextLost: () => false,
   };
   return { gl, calls };
@@ -260,4 +260,20 @@ test('update cost for an 8-point ribbon: decode, build and sub-upload', () => {
   const micros = Number(process.hrtime.bigint() - start) / 1000 / frames;
   console.log(`ribbon update (base64 decode + strip build + bufferSubData call + draw call, mock GL): ${micros.toFixed(2)} us/frame, ${(micros / 16700 * 100).toFixed(3)}% of a 16.7 ms frame`);
   assert.ok(micros < 200, `${micros} us per frame is far above the expected cost`);
+});
+
+test('an overlay ribbon draws after ordinary ribbons with its own depth function', () => {
+  const api = load();
+  const { gl, calls } = glMock();
+  const view = lookDownZ(), proj = perspective();
+  const always = ribbonEntry({ id: 'marker', overlay: 'always', overlayOrder: 1 });
+  const bias = ribbonEntry({ id: 'edge', overlay: 'bias', overlayOrder: 0 });
+  const plain = ribbonEntry({ id: 'plain' });
+  api.webgl(gl, { ribbons: [always, bias, plain], view, proj, height: 720 });
+  assert.equal(calls.drawElements.length, 3);
+  // Ordinary LEQUAL (13) is set first; then the bias ribbon keeps LEQUAL with a negative offset; then ALWAYS (19) for the higher order.
+  assert.deepEqual(gl.depthFuncs.slice(0, 2), [13, 13]);
+  assert.ok(gl.depthFuncs.includes(19), 'the always ribbon turns the depth test off');
+  assert.ok(gl.offsets.length === 1 && gl.offsets[0][0] < 0 && gl.offsets[0][1] < 0, 'the bias ribbon applies a negative polygon offset');
+  assert.equal(gl.depthFuncs.at(-1), 13, 'depth func is restored');
 });

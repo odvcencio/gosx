@@ -140,6 +140,9 @@ var baseAggregateNeeds = []string{
 	"go-tests",
 	"go-desktop-fuzz",
 	"go-race-tests",
+	// go-race-cli runs cmd/gosx under the race detector in three name shards
+	// on pushes; pull requests skip it.
+	"go-race-cli",
 	"desktop-macos",
 	"go-cli-tests",
 	"go-cli-tests-b",
@@ -1186,6 +1189,7 @@ for result in \
           wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
           browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER" = false ] && continue ;;
           go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
+          go-race-cli) continue ;;
         esac
       fi
       ;;
