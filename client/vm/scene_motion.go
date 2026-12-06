@@ -1,3 +1,5 @@
+//go:build !js || !wasm || !gosx_runtime_core
+
 package vm
 
 import (

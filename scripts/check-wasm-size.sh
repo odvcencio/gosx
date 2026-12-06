@@ -35,7 +35,7 @@ mkdir -p "${OUT_DIR}"
 blocked_imports=$(
   cd "${REPO_ROOT}"
   GOWORK=off GOOS=js GOARCH=wasm go list -tags='tinygo gosx_tiny_runtime gosx_runtime_core' -deps ./client/wasm |
-    awk '/^(image|regexp|crypto)(\/|$)|^m31labs[.]dev\/gosx\/(crdt|ir)(\/|$)|^m31labs[.]dev\/turboquant(\/|$)/'
+    awk '/^(image|regexp|crypto)(\/|$)|^m31labs[.]dev\/gosx\/(crdt|ir|motion|scene)(\/|$)|^m31labs[.]dev\/turboquant(\/|$)/'
 )
 if [ -n "${blocked_imports}" ]; then
   printf '[check-wasm-size] FAIL: unused core imports\n%s\n' "${blocked_imports}"
