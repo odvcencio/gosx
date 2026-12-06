@@ -36,7 +36,8 @@
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { builtFile } from "../client/js/built-runtime.mts";
+// This branch tracks the built bundles in client/js, so the path is direct.
+const builtFile = (name: string): string => new URL(`../client/js/${name}`, import.meta.url).pathname;
 
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
 let chromium: any;
