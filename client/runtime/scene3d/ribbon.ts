@@ -23,6 +23,29 @@ const SCENE_RIBBON_MAX_CAPACITY = 256;
 
 const sceneRibbonStats: any = { builds: 0, uploads: 0, uploadBytes: 0, bufferCreates: 0, draws: 0, skippedBuilds: 0 };
 
+// Overlay ribbons (scene.Ribbon.Overlay) draw after ordinary ribbons, sorted by
+// overlayOrder. The list is returned unchanged when no ribbon overlays.
+function sceneRibbonOrdered(ribbons: any[]): any[] {
+  if (!ribbons.some(function(r: any) { return r && r.overlay; })) return ribbons;
+  const key = function(r: any): number { return r && r.overlay ? 1 : 0; };
+  return ribbons.map(function(r: any, i: number) { return [r, i]; }).sort(function(a: any, b: any) {
+    return key(a[0]) - key(b[0]) || (key(a[0]) ? (a[0].overlayOrder | 0) - (b[0].overlayOrder | 0) : 0) || a[1] - b[1];
+  }).map(function(pair: any) { return pair[0]; });
+}
+
+// The overlay depth bias is shared with the mesh renderers.
+function sceneRibbonBias(): any {
+  const api: any = (window as any).__gosx_scene3d_api;
+  return api && api.sceneOverlayBias ? api.sceneOverlayBias() : { slope: -2, units: -2000 };
+}
+
+// WebGPU depth state for a ribbon: it never writes depth.
+function sceneRibbonDepthState(mode: string): any {
+  const state: any = { format: "depth24plus", depthWriteEnabled: false, depthCompare: mode === "always" ? "always" : "less-equal" };
+  if (mode === "bias") { const bias = sceneRibbonBias(); state.depthBias = bias.units; state.depthBiasSlopeScale = bias.slope; }
+  return state;
+}
+
 function sceneRibbonClamp01(value: number): number { return value < 0 ? 0 : value > 1 ? 1 : value; }
 
 // sceneRibbonColor reads "#rgb", "#rrggbb", "#rrggbbaa", rgb() and rgba(). Any
@@ -234,9 +257,14 @@ function sceneRibbonGLItem(gl: any, res: any, ribbon: any): any {
   return item;
 }
 
+function sceneRibbonGLDepth(gl: any, mode: string): void {
+  gl.depthFunc(mode === "always" ? gl.ALWAYS : gl.LEQUAL);
+  if (mode === "bias") { const bias = sceneRibbonBias(); gl.polygonOffset(bias.slope, bias.units); gl.enable(gl.POLYGON_OFFSET_FILL); } else gl.disable(gl.POLYGON_OFFSET_FILL);
+}
+
 function sceneRibbonGLDraw(gl: any, ctx: any): void {
-  const ribbons = ctx && ctx.ribbons;
-  if (!gl || !Array.isArray(ribbons) || ribbons.length === 0 || (gl.isContextLost && gl.isContextLost())) return;
+  if (!gl || !ctx || !Array.isArray(ctx.ribbons) || ctx.ribbons.length === 0 || (gl.isContextLost && gl.isContextLost())) return;
+  const ribbons = sceneRibbonOrdered(ctx.ribbons);
   let res = sceneRibbonGLResources.get(gl);
   if (!res) { res = { program: null, items: new Map(), failed: false, vp: new Float32Array(16) }; sceneRibbonGLResources.set(gl, res); }
   if (!sceneRibbonGLProgram(gl, res)) return;
@@ -246,7 +274,7 @@ function sceneRibbonGLDraw(gl: any, ctx: any): void {
   gl.uniformMatrix4fv(res.uViewProj, false, res.vp);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
   gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND);
-  let blend = "";
+  let blend = "", depthMode = "";
   const live = new Set<string>();
   for (let r = 0; r < ribbons.length; r++) {
     const ribbon = ribbons[r];
@@ -260,6 +288,8 @@ function sceneRibbonGLDraw(gl: any, ctx: any): void {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, st.vertices, 0, st.vertexCount * SCENE_RIBBON_VERTEX_FLOATS);
       sceneRibbonStats.uploads++; sceneRibbonStats.uploadBytes += st.vertexCount * SCENE_RIBBON_VERTEX_BYTES;
     }
+    const mode = ribbon.overlay === "always" || ribbon.overlay === "bias" ? ribbon.overlay : "";
+    if (mode !== depthMode) { depthMode = mode; sceneRibbonGLDepth(gl, mode); }
     if (blend !== ribbon.blend) { blend = ribbon.blend; gl.blendFunc(gl.SRC_ALPHA, blend === "additive" ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA); }
     sceneRibbonColor(ribbon.color, st.color);
     gl.uniform4f(res.uColor, st.color[0], st.color[1], st.color[2], st.color[3]);
@@ -268,7 +298,7 @@ function sceneRibbonGLDraw(gl: any, ctx: any): void {
     sceneRibbonStats.draws++;
   }
   gl.bindVertexArray(null);
-  gl.depthMask(true); gl.disable(gl.BLEND);
+  gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthFunc(gl.LEQUAL);
   if (culled) gl.enable(gl.CULL_FACE);
   if (ctx.program) gl.useProgram(ctx.program); // hand the caller's program back
   if (res.items.size > live.size) {
@@ -307,8 +337,8 @@ const SCENE_RIBBON_GPU_BUFFER = { UNIFORM: 0x40, VERTEX: 0x20, INDEX: 0x10, COPY
 const sceneRibbonGPUResources = new WeakMap<object, any>();
 const sceneRibbonGPUByDevice = new WeakMap<object, any>();
 
-function sceneRibbonGPUPipeline(res: any, o: any, blend: string): any {
-  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + blend;
+function sceneRibbonGPUPipeline(res: any, o: any, blend: string, mode: string): any {
+  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + blend + "|" + mode;
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
@@ -329,7 +359,7 @@ function sceneRibbonGPUPipeline(res: any, o: any, blend: string): any {
     fragment: { module: res.module, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", targets },
     primitive: { topology: "triangle-list", cullMode: "none" },
     multisample: { count: Math.max(1, o.samples | 0) },
-    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
+    depthStencil: sceneRibbonDepthState(mode),
   };
   pipeline = typeof o.create === "function" ? o.create(device, "render", descriptor) : device.createRenderPipeline(descriptor);
   res.pipelines.set(key, pipeline);
@@ -357,8 +387,8 @@ function sceneRibbonGPUItem(res: any, device: any, ribbon: any): any {
 }
 
 function sceneRibbonGPUDraw(pass: any, o: any): void {
-  const ribbons = o && o.ribbons;
-  if (!pass || !o || !o.device || !Array.isArray(ribbons) || ribbons.length === 0) return;
+  if (!pass || !o || !o.device || !Array.isArray(o.ribbons) || o.ribbons.length === 0) return;
+  const ribbons = sceneRibbonOrdered(o.ribbons);
   const device = o.device;
   let res = sceneRibbonGPUResources.get(device);
   if (!res) {
@@ -376,7 +406,7 @@ function sceneRibbonGPUDraw(pass: any, o: any): void {
     const st = sceneRibbonPrepare(item.cpu, ribbon, o.view, o.proj, +o.height || 0);
     if (st.vertexCount === 0) continue;
     const blend = ribbon.blend === "additive" ? "additive" : "alpha";
-    const pipeline = sceneRibbonGPUPipeline(res, o, blend);
+    const pipeline = sceneRibbonGPUPipeline(res, o, blend, ribbon.overlay === "always" || ribbon.overlay === "bias" ? ribbon.overlay : "");
     if (!item.bindGroup) item.bindGroup = device.createBindGroup({ label: "gosx-ribbon", layout: res.layout, entries: [{ binding: 0, resource: { buffer: item.ubuf } }] });
     if (st.dirty) {
       device.queue.writeBuffer(item.vbuf, 0, st.vertices, 0, st.vertexCount * SCENE_RIBBON_VERTEX_FLOATS);
