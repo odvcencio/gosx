@@ -23,9 +23,6 @@ import (
 )
 
 func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
-	if os.Getenv("GOSX_TEST_WITHOUT_BUNDLES") != "" {
-		t.Skip("compares built output with the committed bundles, which this run deleted")
-	}
 	t.Setenv("GOSX_BUNDLE_DEBUG", "")
 	t.Setenv(runtimeCacheEnv, t.TempDir())
 	oracleRoot, err := filepath.Abs(filepath.Join("..", ".."))
@@ -40,7 +37,7 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 			if err != nil || entry.IsDir() {
 				return err
 			}
-			if !strings.HasSuffix(path, ".ts") && filepath.Base(path) != "bundle.lock.json" && filepath.Base(path) != "chunks.json" && filepath.Base(path) != "opengame-sdk.js" {
+			if !strings.HasSuffix(path, ".ts") && filepath.Base(path) != "bundle.lock.json" && filepath.Base(path) != "chunks.json" {
 				return nil
 			}
 			rel, err := filepath.Rel(oracleRoot, path)
@@ -101,13 +98,13 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		if output.BuildOnly {
-			// Nothing is committed for this output: the lock digest is the oracle.
+			// Nothing is committed for a client/js output: the lock digest is the oracle.
 			sum := sha256.Sum256(got)
 			if hex.EncodeToString(sum[:]) != output.SHA256 || int64(len(got)) != output.Size {
 				t.Errorf("%s: cache bytes differ from the bundle lock", output.Path)
 			}
 			if _, err := os.Stat(filepath.Join(oracleRoot, output.Path)); err == nil {
-				t.Errorf("%s: build-only output is checked in", output.Path)
+				t.Errorf("%s: output is checked in", output.Path)
 			}
 			if strings.HasSuffix(output.Path, ".js") {
 				// The CLI stages the cache's sidecars, so they must exist there.

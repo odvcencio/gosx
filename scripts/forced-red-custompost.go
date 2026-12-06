@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -114,10 +115,19 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	bootstrap := filepath.Join(root, "client", "js", "bootstrap.js")
-	if _, err := os.Stat(bootstrap); err != nil {
-		fail(fmt.Errorf("bootstrap.js not found at %s: %w", bootstrap, err))
+	// No bundle is committed: compile the runtime into a scratch directory.
+	runtimeDir, err := os.MkdirTemp("", "forced-red-runtime")
+	if err != nil {
+		fail(err)
 	}
+	defer os.RemoveAll(runtimeDir)
+	build := exec.Command("go", "run", "-tags", "grammar_subset grammar_subset_typescript", "./cmd/buildbootstrap", "--emit", runtimeDir)
+	build.Dir = root
+	build.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		fail(fmt.Errorf("compile the browser runtime: %w\n%s", err, out))
+	}
+	bootstrap := filepath.Join(runtimeDir, "bootstrap.js")
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/host-compat.js", func(w http.ResponseWriter, r *http.Request) {

@@ -81,6 +81,8 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `physics` | experimental | yes | A deterministic rigid-body simulation. |
 | `physics/hubrunner` | experimental | no | Drives a physics world from a gosx hub through the server-authoritative sim runner. |
 | `physics/particles2d` | experimental | yes | A pooled, seeded CPU particle simulation in 2D. |
+| `physics/tile2d` | experimental | yes | A 2D tile-grid collision and kinematic-mover library. |
+| `physics/verlet` | experimental | yes | A 2D position-based dynamics toolkit: points joined by distance constraints (sticks), with ropes, cloth grids, a polar pendulum, a seeded wind field, and one-way chains for capes and tails. |
 | `vessel` | experimental | yes | A deterministic model of a large powered displacement ship: a cruise liner, an expedition ship, a megaship. |
 
 ## Scene and compiler
@@ -105,6 +107,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/gpu/jsgpu` | experimental | yes | The WebGPU backend for render/gpu, implemented against syscall/js and navigator.gpu. |
 | `render/gpu/stub` | experimental | no | Provides a non-WASM implementation of gpu.Device that returns ErrUnsupported from every constructor. |
 | `render/lit2d` | experimental | yes | Defines the scene contract for a lit pixel-art renderer with depth, parallax, sunlight, global illumination, and palette presentation. |
+| `render/lit2d/ref` | experimental | yes | The CPU reference ("oracle") of the lit2d G-buffer pass and the unlit path (mode D). |
 | `render/palette` | experimental | yes | Snaps sRGB framebuffers to a caller-supplied palette, with ordered dither anchored to world pixels. |
 | `scene` | stable | yes | GoSX's typed authoring surface for Scene3D content: meshes, lights, cameras, particles, physics, motion, and (via this file) audio. |
 | `scene/capability` | stable | yes | The single source of truth for which Scene3D rendering backend can faithfully render a given feature set. |
@@ -117,6 +120,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `scene/schema` | stable | yes | JSON schema and validation for scene data. |
 | `scene/selenabuild` | stable | yes | Compiles an application's Selena (.sel) sources into artifact files at build time and checks shipped artifact files against their sources. |
 | `scene/shadergraph` | stable | yes | Provides deterministic ABI v3 structured shader composition markers, hook composition, and WGSL override constant specialization metadata shared between Scene3D materials and asset tooling. |
+| `scene/vesseldeck` | stable | yes | Converts a vessel.Layout into the scene wire form of a ship's walkable decks. |
 | `strictcheck` | internal-use | yes | Performs package-aware Go type checking for strict .gsx components by projecting only renderer-supported declarations to ordinary Go. |
 | `transpile` | internal-use | yes | Converts GoSX source files into standard Go code. |
 
@@ -216,6 +220,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 |---|---|---|---|
 | `client/bridge` | internal-use | yes | The WASM bridge for island and engine lifecycle, signals and canvas boards. |
 | `client/browser` | experimental | yes | Provides typed browser services for Go-WASM engines. |
+| `client/browser/press` | experimental | yes | Acts on a press of an on-screen control even when the app redraws the control while the pointer is down. |
 | `client/jsutil` | internal-use | yes | Provides shared syscall/js helpers used across the client renderer, bridge, and engine runtimes. |
 | `client/runtime/host` | internal-use | yes | Hashes the navigation runtime asset for the server. |
 | `client/runtime/wasm` | internal-use | yes | Contains the versioned browser/WASM wire contract. |
@@ -232,7 +237,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 |---|---|---|---|
 | `browser` | internal-use | yes | Supplies the authoring marker used by GoSX island handlers for browser-owned effects. |
 | `browsertest` | experimental | yes | Runs browser checks from go test: it starts Chrome with a bounded, retried startup (Start, Launch), opens a page with the emulation a check needs (Open), and drives it with waits that stretch when the page draws slowly (Page). |
-| `cmd/buildbootstrap` | internal-use | yes | Builds or checks the client runtime bundles. |
+| `cmd/buildbootstrap` | internal-use | yes | Compiles the client runtime bundles to check them and to record their digests in the bundle lock. |
 | `cmd/gosx` | stable | yes | The GoSX compiler and development tool. |
 | `cmd/gosx-detlint` | internal-use | yes | Reports code that can give different bits on js/wasm, amd64 and arm64, in packages marked //gosx:deterministic. |
 | `cmd/gosx-grammar-blob` | internal-use | yes | Regenerates the embedded GSX grammar blob. |
@@ -254,7 +259,9 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
 | `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
-| `scripts` | internal-use | yes | Verifies the generated client bundle artifacts promised by client/js/bootstrap-src/chunks.json. |
+| `scripts` | internal-use | yes | Verifies that no client bundle listed in client/js/bootstrap-src/chunks.json is committed. |
+| `scripts/ciscope` | internal-use | yes | Prints the lists that CI gates derive from the source tree. |
+| `scripts/corpus/receipt` | internal-use | yes | Validates a consumer-corpus release receipt written by scripts/corpus/run.sh -T. It exits 0 only when the receipt is complete evidence for the release commit and tag. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |
 | `scripts/scene3d-temporal-reference` | internal-use | yes | Records matched, fixed-step WebGPU frames from the Scene3D benchmark museum. |
 | `test/desktop/installer-smoke` | internal-use | yes | Smoke test program for the desktop installer. |

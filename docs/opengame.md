@@ -19,7 +19,7 @@ if err := rt.RequireFeature(opengame.Feature); err != nil {
 
 The runtime then loads a small chunk, `opengame`. Inside an OpenGame frame that
 chunk loads a second one, `opengame-sdk`, which is the vendored
-`@opengamehq/sdk` (`client/js/vendor/opengame-sdk.js`, version 0.5.1,
+`@opengamehq/sdk` (`client/js/vendor/opengame-sdk.ts`, version 0.5.1,
 Apache-2.0). It comes from the game's own files, never from a CDN. A page
 outside a frame never fetches it.
 

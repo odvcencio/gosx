@@ -11,6 +11,7 @@ import (
 	"html"
 	"io/fs"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"m31labs.dev/gosx"
@@ -38,8 +39,11 @@ func assetURL(name string) string {
 	return "/gosx/gameboy/" + name + "?v=" + hex.EncodeToString(sum[:6])
 }
 
-// Assets serves the pinned driver and emulator. The Apache license and
-// upstream provenance accompany the optional runtime; no game is embedded.
+// Assets serves the embedded driver and player styles. The emulator itself
+// (Boytacean, Apache-2.0) is pinned in vendor.lock.json: `gosx build` and
+// `gosx dev` download it once, check its SHA-256, and stage it with its
+// LICENSE under vendor/boytacean-<version>/. Install serves those files at
+// /gosx/gameboy/vendor/. No game is embedded.
 func Assets() http.Handler {
 	root, _ := fs.Sub(assets, "assets")
 	return http.StripPrefix("/gosx/gameboy/", http.FileServer(http.FS(root)))
@@ -57,12 +61,37 @@ func Install(app *server.App) {
 					http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 					return
 				}
+				if rel, ok := strings.CutPrefix(r.URL.Path, vendorPrefix); ok {
+					serveVendored(w, r, app, rel)
+					return
+				}
 				assets.ServeHTTP(w, r)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	})
+}
+
+const vendorPrefix = "/gosx/gameboy/vendor/"
+
+// serveVendored serves a file that the build staged from vendor.lock.json. A
+// build that has not run, or an app whose build skipped it, answers 404.
+func serveVendored(w http.ResponseWriter, r *http.Request, app *server.App, rel string) {
+	target, ok := app.VendorFile(rel)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	switch strings.ToLower(filepath.Ext(target)) {
+	case ".js":
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	case ".wasm":
+		w.Header().Set("Content-Type", "application/wasm")
+	default:
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	http.ServeFile(w, r, target)
 }
 
 // Player authors one managed surface. The framework owns input, emulator

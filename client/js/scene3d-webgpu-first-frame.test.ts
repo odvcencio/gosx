@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const { createBoardWebGPUHarness, flushAsyncWork, bundleMeshScene, bundleBoxes, deviceCallSnapshot, runScript } = require("./runtime-test-harness.ts");
 
@@ -179,7 +180,7 @@ test("a reflected retained render bundle prepares only its drawn winding variant
 test("the shipped VSM chunk draws shadow casters with its own uniform arena", async () => {
   const h = await createBoardWebGPUHarness();
   const file = "bootstrap-feature-scene3d-vsm.js";
-  runScript(fs.readFileSync(path.join(__dirname, file), "utf8"), h.env.context, file);
+  runScript(readBuilt(file), h.env.context, file);
   const bundle = firstScene(h.env.context.__gosx_scene3d_api, true);
   bundle.postEffects = [];
   bundle.environment.vsm = { enabled: true, physicalPoolSize: 512 };

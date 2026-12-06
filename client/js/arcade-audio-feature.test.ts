@@ -5,12 +5,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 
 const { createContext, runScript } = require("./runtime-test-harness.ts");
 
-const source = fs.readFileSync(path.join(__dirname, "bootstrap-feature-arcade-audio.js"), "utf8");
-const hubsSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-hubs.js"), "utf8");
+const source = readBuilt("bootstrap-feature-arcade-audio.js");
+const hubsSource = readBuilt("bootstrap-feature-hubs.js");
 
 test("arcade-audio chunk publishes the synth seam without any hub code", () => {
   const env = createContext({});

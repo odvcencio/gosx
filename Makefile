@@ -32,7 +32,7 @@ GOFILES := $(shell find . $(SOURCE_PRUNE) -o -type f -name '*.go' -print)
 DMJFILES := $(shell find . $(SOURCE_PRUNE) -o -type f -name '*.dmj' -print)
 DMJGOFILES := $(patsubst %.dmj,%_danmuji_test.go,$(DMJFILES))
 
-.PHONY: fmt fmt-check verify-fmt verify-danmuji canopy-index canopy-stats canopy-clean build-bootstrap test test-unit test-cli test-ci-partitions test-race test-race-pr test-fuzz-smoke test-js test-js-node test-runtime-types test-editor test-wasm test-wasm-islands wasm-size-budget wasm-heap-gate test-e2e test-perf-browser test-ouroboros-smoke test-water-prod test-water-profile-evidence water-profile-evidence test-desktop test-desktop-windows-smoke test-desktop-windows-shipping-smoke test-desktop-windows-update-smoke test-desktop-macos test-docs-deploy test-release-workflow test-release-ancestry test-repo-hygiene test-perf-budget-ci perf-budget perf-budget-ci wire-gate wire-gate-update build-cli build-desktop-windows build-desktop-macos build-runtime ci test-motion-parity test-physics-parity test-vm-parity test-det-parity test-det-parity-arm64-remote build-det-parity-darwin-arm64 lint-deterministic release-gate
+.PHONY: fmt fmt-check verify-fmt verify-danmuji canopy-index canopy-stats canopy-clean build-bootstrap test test-unit test-cli test-ci-partitions test-race test-race-pr test-fuzz-smoke test-js test-js-node test-runtime-types test-editor test-wasm test-wasm-islands wasm-size-budget wasm-heap-gate test-e2e test-perf-browser test-ouroboros-smoke test-water-prod test-water-profile-evidence water-profile-evidence test-desktop test-desktop-windows-smoke test-desktop-windows-shipping-smoke test-desktop-windows-update-smoke test-desktop-macos test-docs-deploy test-release-workflow test-release-ancestry test-repo-hygiene test-perf-budget-ci perf-budget perf-budget-ci wire-gate wire-gate-update build-cli build-desktop-windows build-desktop-macos build-runtime ci test-motion-parity test-physics-parity test-vm-parity test-det-parity test-det-parity-arm64-remote build-det-parity-darwin-arm64 lint-deterministic test-nested-modules release-gate
 
 fmt:
 	$(GOFMT) -w $(GOFILES)
@@ -144,9 +144,10 @@ else
 	$(GO) test -timeout 25m ./cmd/gosx
 endif
 
-# Proves the tests read built runtime output: copies the tree to $TMPDIR,
-# deletes the committed client/js bundles listed in client/runtime/bundle.lock.json
-# and client/js/bootstrap*.js, and runs the packages that read runtime output.
+# Proves the tests read built runtime output: copies the tree to $TMPDIR, fails
+# if any client/js bundle listed in client/runtime/bundle.lock.json or any
+# client/js/bootstrap*.js file is present, and runs the packages that read
+# runtime output.
 # Whole cmd/gosx runs here, so allow about 25 minutes.
 RUNTIME_OUTPUT_PACKAGES ?= ./runtimetest/... ./server/... ./island/... ./cmd/gosx ./dev/... ./perf/wire/... ./perf/ouroboros/... ./engine/wasm/internal/browserworker/...
 .PHONY: test-without-bundles
@@ -255,8 +256,10 @@ test-fuzz-smoke: test-telemetry-fuzz
 	GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./client/vm -run '^$$' -fuzz FuzzValueFromJSONFastMatchesReference -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
 	GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./client/vm -run '^$$' -fuzz FuzzAppendJSONMatchesMarshal -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
 
-# build-bootstrap regenerates the client bootstrap bundles (pure Go — no npm, no
-# node_modules; see cmd/buildbootstrap).
+# build-bootstrap regenerates the generated sources and the bundle lock (pure Go,
+# no npm, no node_modules; see cmd/buildbootstrap). It compiles every bundle to
+# prove it builds and to record its digest, and writes none of them: the CLI
+# compiles bundles into its runtime cache.
 #
 # cmd/buildbootstrap is a thin wrapper around internal/runtimebundle in the
 # main module. Its minifiers and shader compilers belong to build tools only;
@@ -277,14 +280,16 @@ test-runtime-types:
 
 # test-js runs four independent checks:
 #   1. The unit tests of the bundle builder itself. internal/runtimebundle
-#      writes every shipped client bundle, so a defect there corrupts
-#      bootstrap.js, bootstrap-lite.js, bootstrap-runtime.js, every
-#      bootstrap-feature-*.js, and each .br/.gz/.map sibling. Check 2
-#      below detects a STALE bundle; only these tests detect a WRONG
-#      one. They also pin the chunk-to-symbol map, so a split that
+#      compiles every shipped client bundle (bootstrap.js, bootstrap-lite.js,
+#      bootstrap-runtime.js, every bootstrap-feature-*.js) into the runtime
+#      cache, with its .br/.gz/.map siblings. Nothing is committed. Check 2
+#      below detects a STALE lock digest; only these tests detect a WRONG
+#      bundle. They also pin the chunk-to-symbol map, so a split that
 #      re-duplicates a payload fails here by name.
-#   2. The bundle staleness check (pure Go). GOWORK=off builds the
-#      command against this main module with or without a local go.work.
+#   2. The bundle freshness check (pure Go): every bundle compiles, none is
+#      committed, and client/runtime/bundle.lock.json holds its digest.
+#      GOWORK=off builds the command against this main module with or
+#      without a local go.work.
 #   3. The runtime unit tests (`node --test`), across *.test.js, *.test.mjs,
 #      *.test.ts and *.test.mts under client/js, one directory below
 #      client/runtime, and scripts. The globs pick up new suites automatically.
@@ -333,7 +338,12 @@ NODE_TEST_GROUP ?=
 # override these.
 JS_TEST_HEAP_DIR ?= $(or $(TMPDIR),/tmp)
 JS_TEST_NODE_OPTIONS ?= --max-old-space-size=2048 --heapsnapshot-near-heap-limit=1 --diagnostic-dir=$(JS_TEST_HEAP_DIR)
-JS_TEST_NODE = NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
+# No bundle is committed. Node tests read the built runtime through
+# client/js/built-runtime.ts, which needs the root that
+# `go run ./runtimetest/cmd/root` prints. Build it once per Node command here
+# (the Go cache makes later runs cheap) so test processes do not each start Go.
+JS_BUILT_RUNTIME_ROOT = GOSX_BUILT_RUNTIME_ROOT="$$(GOWORK=off $(GO) run ./runtimetest/cmd/root)"
+JS_TEST_NODE = $(JS_BUILT_RUNTIME_ROOT) NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
 test-js-node:
 ifeq ($(NODE_TEST_GROUP),)
 	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
@@ -488,14 +498,28 @@ build-det-parity-darwin-arm64:
 	@echo "wrote $(DET_PARITY_OUT)/det.darwin-arm64.test and $(DET_PARITY_OUT)/parity.darwin-arm64.test"
 	@echo "copy both to an Apple Silicon Mac and run each with -test.v"
 
-# lint-deterministic runs the deterministic-code analyzer over the packages that
-# opt in with a //gosx:deterministic comment. Add a package to DET_LINT_PKGS when
-# it opts in, and to the paths and the go test line of
-# .github/workflows/determinism-arm64.yml, which runs the goldens on arm64. The
-# analyzer type-checks each package, so list packages instead of using ./... .
-DET_LINT_PKGS ?= ./det/... ./oceanspec ./physics ./physics/particles2d ./vessel ./motion ./motion/animgraph ./scene/geom ./scene/harness ./scene/imagediff ./scene/preview ./internal/sceneaffine ./render/gpu/headless ./scene ./game/teamai
+# lint-deterministic runs the deterministic-code analyzer over every package that
+# opts in with a //gosx:deterministic comment. The list comes from the source
+# tree (scripts/ciscope), so a newly marked package is linted with no edit here.
+# internal/ciscope tests that this target, the arm64 workflow and ci.yml keep
+# using that list. The analyzer type-checks each package, so it takes package
+# directories instead of ./... . Override DET_LINT_PKGS to lint a subset.
+DET_LINT_PKGS ?= $(shell $(GO) run ./scripts/ciscope det-packages)
 lint-deterministic:
 	$(GO) run ./cmd/gosx-detlint $(DET_LINT_PKGS)
+
+# test-nested-modules vets and tests every Go module below the root. The list
+# comes from the source tree (scripts/ciscope modules), so a new go.mod is
+# covered with no edit here. Each module reaches gosx through its own replace
+# directive or a released version; GOWORK=off keeps the repo-local go.work out.
+# A module with no Go packages (build/ holds only a go.mod) is skipped, because
+# `go vet ./...` fails when the pattern matches nothing.
+test-nested-modules:
+	@set -eu; for m in $$($(GO) run ./scripts/ciscope modules); do \
+		echo "== $$m"; \
+		if [ -z "$$(cd "$$m" && GOWORK=off $(GO) list ./... 2>/dev/null)" ]; then echo "no packages, skipped"; continue; fi; \
+		(cd "$$m" && GOWORK=off $(GO) vet ./... && GOWORK=off $(GO) test -count=1 ./...); \
+	done
 
 # wasm-size-budget builds both client/wasm flavors and asserts they stay within
 # the budget. Override WASM_FULL_BUDGET_KB / WASM_TINY_BUDGET_KB to raise the
@@ -656,6 +680,10 @@ test-docs-deploy:
 
 test-release-workflow:
 	sh scripts/check-release-workflow-topology.sh
+	sh scripts/corpus/waived_test.sh
+	sh scripts/corpus/run_test.sh
+	bash scripts/corpus/receipt_test.sh
+	GOWORK=off $(GO) test -count=1 ./scripts/corpus/receipt
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/package-browser-runtime-test.py
 
 test-release-ancestry:
@@ -704,7 +732,7 @@ release-gate:
 	@git archive --format=zip -o /dev/null HEAD
 	@echo "release-gate: all gates passed"
 
-ci: release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity wasm-size-budget wasm-heap-gate test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
+ci: release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-nested-modules test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity wasm-size-budget wasm-heap-gate test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
 
 .PHONY: test-assetmeasure
 test-assetmeasure:

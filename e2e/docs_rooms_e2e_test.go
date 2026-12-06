@@ -96,6 +96,11 @@ func TestDocsRoomsDemoPlaysAFullRoundWithABot(t *testing.T) {
 // phaseAfter reports whether want is the i-th phase of order, ignoring a
 // leading lobby phase.
 func phaseAfter(order []string, i int, want string) bool {
+	// "unknown" is the zero Phase: the client is online with a room code but
+	// has not received the room's first phase yet. "lobby" may come next.
+	if len(order) > 0 && order[0] == "unknown" {
+		order = order[1:]
+	}
 	if len(order) > 0 && order[0] == "lobby" {
 		order = order[1:]
 	}

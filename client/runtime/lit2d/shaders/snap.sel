@@ -1,0 +1,85 @@
+// Palette snap of the unlit path (lit2d design Appendix A, owner decision Q8).
+// Reads `preSnap` (8-bit graded colour, a = scroll class / 255), the LUT atlas,
+// the palette row and the exact-colour override list, and writes `final`:
+// rgb = a palette colour, a = scroll class / 255. Every step uses whole numbers, so
+// the result equals render/palette's GPUSnap.Pixel byte for byte:
+//   1. Exact-colour override: binary search of the sorted list.
+//   2. Cell of each channel: min(N - 1, floor(v * N / 255)).
+//   3. Atlas texel: (nearest, partner, b) bytes.
+//   4. k = Bayer cell of (pixel + class anchor); pick the partner when
+//      b > thresholds[bayer[k]].
+// Pixel coordinates are buffer pixels, row 0 at the top.
+//
+// Adapted from pixelcore shaders/lut.glsl.js (snap) and shaders/common.glsl.js
+// (bayer4). https://github.com/xikhar/pixelcore,
+// commit 0f429331b51c02bf42aece0c371ec30704129adc.
+// MIT License, Copyright (c) 2026 Shikhar. See THIRD_PARTY_NOTICES.md.
+fn byteOf(v: float) -> float {
+    return floor(v * 255.0 + 0.5)
+}
+
+fn cellOf(v: float, n: float) -> float {
+    return min(n - 1.0, floor(v * n / 255.0))
+}
+
+material LitSnap kind screen {
+    render { blend opaque depth off }
+    param preSnap : texture2d format rgba8unorm
+    param lut : texture2d format rgba8unorm
+    param palette : texture2d format rgba8unorm
+    // Row 0 holds the input colours, row 1 the outputs, sorted by 0xRRGGBB.
+    param overrides : texture2d format rgba8unorm
+    param overrideCount : int
+    param lutSize : float = 64.0
+    param tilesPerRow : float = 8.0
+    // Tables are vec4 arrays that use x only (see grade.sel on array strides).
+    param thresholds : array<vec4, 16>
+    param bayer : array<vec4, 16>
+    // Per class: x and y of the dither anchor (scroll mod 4).
+    param anchors : array<vec4, 8>
+    surface(screen) -> color {
+        let x = int(floor(screen.uv.x * screenSize().x))
+        let y = int(floor(screen.uv.y * screenSize().y))
+        let p = load(preSnap, x, y)
+        let r = byteOf(p.r)
+        let g = byteOf(p.g)
+        let b = byteOf(p.b)
+        let cls = int(byteOf(p.a))
+
+        let want = r * 65536.0 + g * 256.0 + b
+        var lo = 0i
+        var hi = overrideCount - 1i
+        for (var s = 0i; s < 13i; s = s + 1i) {
+            if (lo > hi) {
+                break
+            }
+            let mid = int(floor(float(lo + hi) * 0.5))
+            let e = load(overrides, mid, 0i)
+            let key = byteOf(e.r) * 65536.0 + byteOf(e.g) * 256.0 + byteOf(e.b)
+            if (key == want) {
+                let exact = load(overrides, mid, 1i)
+                return rgb(exact.r, exact.g, exact.b, p.a)
+            }
+            if (key < want) {
+                lo = mid + 1i
+            } else {
+                hi = mid - 1i
+            }
+        }
+
+        let cr = cellOf(r, lutSize)
+        let cg = cellOf(g, lutSize)
+        let cb = cellOf(b, lutSize)
+        let tileY = floor(cb / tilesPerRow)
+        let tileX = cb - tileY * tilesPerRow
+        let cell = load(lut, int(cr + tileX * lutSize), int(cg + tileY * lutSize))
+        let a = anchors[cls]
+        let k = ((y + int(a.y)) & 3i) * 4i + ((x + int(a.x)) & 3i)
+        var index = byteOf(cell.r)
+        if (byteOf(cell.b) > thresholds[int(bayer[k].x)].x) {
+            index = byteOf(cell.g)
+        }
+        let color = load(palette, int(index), 0i)
+        return rgb(color.r, color.g, color.b, p.a)
+    }
+}

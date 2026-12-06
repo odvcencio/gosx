@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const {
   bootstrapRuntimeSource,
@@ -16,7 +17,7 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
-const gltfSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-gltf.js"), "utf8");
+const gltfSource = readBuilt("bootstrap-feature-scene3d-gltf.js");
 
 async function mountPendingModel(renderBeforeModels, options = {}) {
   const mount = new FakeElement("div", null);

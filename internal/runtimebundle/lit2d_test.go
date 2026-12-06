@@ -6,14 +6,24 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"m31labs.dev/selena"
 )
 
+// Reserved for future use in GLSL ES 3.00 (section 3.6), beyond the words Selena already avoids.
+var glslReserved = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`active asm cast class common enum extern external filter fixed goto half hvec2 hvec3 hvec4 fvec2 fvec3 fvec4 dvec2 dvec3 dvec4 inline input interface long namespace noinline output packed partition public resource short sizeof static superp template this typedef union unsigned using`) {
+		glslReserved[w] = true
+	}
+}
+
 func TestLit2DReleasedSelenaScreenMaterials(t *testing.T) {
-	for _, name := range []string{"present", "copy", "marker"} {
+	for _, name := range []string{"present", "copy", "marker", "grade", "snap", "present_classes"} {
 		t.Run(name, func(t *testing.T) {
 			source, err := os.ReadFile(filepath.Join("../../client/runtime/lit2d/shaders", name+".sel"))
 			if err != nil {
@@ -29,6 +39,19 @@ func TestLit2DReleasedSelenaScreenMaterials(t *testing.T) {
 			for _, artifact := range result.Artifacts {
 				if artifact.Source == "" && (artifact.Vertex == "" || artifact.Fragment == "") {
 					t.Fatal("missing shader stages")
+				}
+				// Selena copies local names through; a GLSL reserved word fails only in the browser.
+				for _, word := range regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`).FindAllString(artifact.Fragment, -1) {
+					if glslReserved[word] {
+						t.Fatalf("%s: GLSL ES 3.00 reserved word %q in the fragment shader; rename the .sel identifier", name, word)
+					}
+				}
+			}
+			// WGSL packs array<f32> and array<vec2> tighter than the descriptor's
+			// stride of 16 (Selena 0.6.2), so WebGPU reads the wrong elements.
+			for _, field := range result.Layout.UniformBlock.Fields {
+				if field.Count > 1 && field.Type != "vec4" {
+					t.Fatalf("%s: array param %q is %s; use array<vec4, N> and read .x (WGSL stride differs from the descriptor)", name, field.Name, field.Type)
 				}
 			}
 			if name == "present" && !strings.Contains(string(source), "MIT License, Copyright (c) 2026 Shikhar. See THIRD_PARTY_NOTICES.md.") {
@@ -63,9 +86,9 @@ func TestLit2DNoticeSurvivesMinification(t *testing.T) {
 	}
 }
 
-// The chunk is compiled into the runtime cache and the bundle lock, never
-// written to client/js.
-func TestLit2DChunkIsBuildOnly(t *testing.T) {
+// Every chunk, this one included, is compiled into the runtime cache and the
+// bundle lock, never written to client/js.
+func TestLit2DChunkIsCompiledNotCommitted(t *testing.T) {
 	const name = "bootstrap-feature-lit2d.js"
 	var entry *output
 	for i := range outputs {
@@ -73,15 +96,12 @@ func TestLit2DChunkIsBuildOnly(t *testing.T) {
 			entry = &outputs[i]
 		}
 	}
-	if entry == nil || !entry.buildOnly {
-		t.Fatalf("%s must be a build-only output", name)
+	if entry == nil {
+		t.Fatalf("%s must be an output", name)
 	}
 	dir := shippedClientJS(t)
 	if present := checkedInFiles(filepath.Join(dir, name)); len(present) != 0 {
 		t.Fatalf("build-only output is checked in: %v", present)
-	}
-	if !strings.Contains(chunksManifestJSON(), "\"buildOnly\": true") {
-		t.Fatal("chunks.json does not record the build-only flag")
 	}
 	data, err := bundleLock(dir)
 	if err != nil {
@@ -90,12 +110,6 @@ func TestLit2DChunkIsBuildOnly(t *testing.T) {
 	var lock BundleLock
 	if err := json.Unmarshal(data, &lock); err != nil {
 		t.Fatal(err)
-	}
-	// The OpenGame adapter's chunks are build-only too.
-	otherBuildOnly := map[string]bool{}
-	for _, other := range []string{"bootstrap-feature-opengame.js", "bootstrap-feature-opengame-sdk.js"} {
-		otherBuildOnly["client/js/"+other] = true
-		otherBuildOnly["client/js/"+other+".map"] = true
 	}
 	built, err := buildBundle(dir, *entry, "esbuild", false)
 	if err != nil {
@@ -109,7 +123,7 @@ func TestLit2DChunkIsBuildOnly(t *testing.T) {
 			if !out.BuildOnly || out.SHA256 != hex.EncodeToString(sum[:]) || out.Size != int64(len(built.code)) {
 				t.Fatalf("lock entry does not describe the compiled chunk: %+v", out)
 			}
-		} else if out.BuildOnly && out.Path != "client/js/"+name+".map" && !otherBuildOnly[out.Path] {
+		} else if out.BuildOnly && !strings.HasPrefix(out.Path, "client/js/") {
 			t.Fatalf("unexpected build-only lock entry %s", out.Path)
 		}
 	}

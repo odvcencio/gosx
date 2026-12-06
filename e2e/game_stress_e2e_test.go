@@ -28,6 +28,7 @@ import (
 	"m31labs.dev/gosx/examples/game-stress/stage"
 	"m31labs.dev/gosx/examples/game-stress/stress"
 	"m31labs.dev/gosx/examples/game-stress/web"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 // The game-stress benchmark (examples/game-stress, docs/game-performance.md).
@@ -120,14 +121,31 @@ func startStressServer(t *testing.T) string {
 			cicada = ""
 		}
 	}
-	// GOSX_STRESS_CLIENT_ROOT serves the browser runtime from another
-	// checkout, for example bundles built with GOSX_BUNDLE_DEBUG=1 (source
-	// maps) for a readable CPU profile.
-	clientRoot := root
-	if alt := os.Getenv("GOSX_STRESS_CLIENT_ROOT"); alt != "" {
-		clientRoot = alt
+	// The browser runtime is the built one runtimetest compiles. A directory
+	// of bundles named by GOSX_STRESS_RUNTIME_DIR replaces it, for example
+	// bundles built with GOSX_BUNDLE_DEBUG=1 (source maps) and written by
+	// `go run ./cmd/buildbootstrap --emit DIR`, for a readable CPU profile.
+	runtimeDir := os.Getenv("GOSX_STRESS_RUNTIME_DIR")
+	var runtimeFiles map[string]string
+	if runtimeDir == "" {
+		builtRoot := runtimetest.Root(t)
+		listing, err := os.ReadFile(filepath.Join(builtRoot, "runtime-test-files.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(listing, &runtimeFiles); err != nil {
+			t.Fatal(err)
+		}
+		for name, rel := range runtimeFiles {
+			runtimeFiles[name] = filepath.Join(builtRoot, filepath.FromSlash(rel))
+		}
 	}
-	h, err := web.Handler(web.Options{Root: clientRoot, EngineWASM: stressWASM, CicadaDir: cicada,
+	h, err := web.Handler(web.Options{RuntimeDir: runtimeDir, RuntimeFile: func(name string) string {
+		if runtimeFiles == nil {
+			return ""
+		}
+		return runtimeFiles[name]
+	}, EngineWASM: stressWASM, CicadaDir: cicada,
 		WASMExec: filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")})
 	if err != nil {
 		t.Fatal(err)
@@ -418,6 +436,18 @@ func runStress(t *testing.T, base string, spec stressSpec) (stressSummary, stres
 		_ = os.MkdirAll(os.Getenv("GOSX_STRESS_OUT"), 0o755)
 		name := "game-stress-" + strings.NewReplacer("/", "-", "@", "-").Replace(spec.label()) + ".cpuprofile"
 		_ = os.WriteFile(filepath.Join(os.Getenv("GOSX_STRESS_OUT"), name), data, 0o644)
+	}
+	// A slow runner reaches the checkpoint tick late (a software rasterizer
+	// holds the main-thread engine to about 28 ticks per second, so tick 300
+	// falls near the end of the window). Wait for its hash instead of racing it.
+	hashDeadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(hashDeadline) {
+		var seen bool
+		browser.eval(t, `__stress.hasHash(300)`, &seen)
+		if seen {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 	var raw string
 	browser.eval(t, fmt.Sprintf(`__stress.collect(%f)`, from), &raw)

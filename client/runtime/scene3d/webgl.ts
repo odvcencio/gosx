@@ -8125,7 +8125,7 @@
         bundle.meshObjects.length > 0
       );
       const hasPointsData = (Array.isArray(bundle.points) && bundle.points.length > 0) ||
-        (Array.isArray(bundle.computeParticles) && bundle.computeParticles.length > 0);
+        (Array.isArray(bundle.computeParticles) && bundle.computeParticles.length > 0) || bundle.ribbons?.length > 0;
       const hasInstancedData = Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length > 0;
       const hasLineData = bundle.worldVertexCount > 0 ||
         (Array.isArray(bundle.surfaces) && bundle.surfaces.some(function(surface) {
@@ -8433,7 +8433,7 @@
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
       softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers();
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: renderH, program }); // Ribbons (ribbon.ts); it skips an empty list and rebinds program
       publishWebGLComputeParticleDrawStats();
 
       sceneReflectWebGLEnd(oceanResources, renderW, renderH);
@@ -9959,7 +9959,7 @@
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
       if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
-      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl);
+      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl);
       softParticles.dispose(); exposureGL.dispose();
       scenePBRDisposeProgramQueue(gl);
 

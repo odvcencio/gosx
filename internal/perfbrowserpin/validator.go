@@ -27,6 +27,7 @@ const (
 	encoderName       = "WebAssembly encoder browser validation"
 	checkoutName      = "Check out repository"
 	goSetupName       = "Set up Go"
+	stableGoName      = "Set up Go to build the runtime under test"
 	tinyGoName        = "Install TinyGo"
 	docsName          = "Browser docs E2E gate"
 	docsUploadName    = "Retain browser behavior evidence"
@@ -88,7 +89,7 @@ mkdir -p "$artifact_dir"
 proof_status=0
 trap 'if [ "$proof_status" -eq 0 ]; then rm -rf -- "$artifact_dir"; fi' EXIT
 set +e
-node client/js/testdata/scene3d-cubic-spline-browser-matrix.cjs "$GITHUB_WORKSPACE" "$artifact_dir"
+node client/js/testdata/scene3d-cubic-spline-browser-matrix.cts "$GITHUB_WORKSPACE" "$artifact_dir"
 proof_status=$?
 set -e
 if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/matrix-report.json" ]; then
@@ -114,7 +115,7 @@ mkdir -p "$artifact_dir"
 proof_status=0
 trap 'if [ "$proof_status" -eq 0 ]; then rm -rf -- "$artifact_dir"; fi' EXIT
 set +e
-node client/js/testdata/scene3d-adapter-hydrate-browser.cjs "$GITHUB_WORKSPACE" "$artifact_dir"
+node client/js/testdata/scene3d-adapter-hydrate-browser.cts "$GITHUB_WORKSPACE" "$artifact_dir"
 proof_status=$?
 set -e
 if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/report.json" ]; then
@@ -131,19 +132,10 @@ rm -rf -- "${RUNNER_TEMP}/gosx-adapter-proof"
 `
 )
 
-// draftFastNeeds are the lanes a draft pull request runs. The aggregate reports
-// them on drafts and then fails closed until the full suite runs.
-var draftFastNeeds = []string{
-	"release-gate",
-	"go-tests",
-	"go-desktop-fuzz",
-	"js-tests",
-	"js-tests-b",
-	"js-tests-scene3d",
-	"js-tests-scene3d-b",
-}
+var changeDomains = []string{"desktop", "js_client", "scene3d", "wasm", "browser", "nested_mods"}
 
 var baseAggregateNeeds = []string{
+	"changes",
 	"release-gate",
 	"go-tests",
 	"go-desktop-fuzz",
@@ -155,6 +147,7 @@ var baseAggregateNeeds = []string{
 	// go-runtime-without-bundles runs the runtime-output tests with the
 	// committed bundles deleted (make test-without-bundles).
 	"go-runtime-without-bundles",
+	"go-nested-modules",
 	"js-tests",
 	"js-tests-b",
 	"js-tests-scene3d",
@@ -176,14 +169,14 @@ var cliShardJobs = []string{"go-cli-tests", "go-cli-tests-b", "go-cli-tests-c"}
 // renderer contracts in two halves split by file name, and js-tests-b runs the
 // remaining files (NODE_TEST_GROUP in the Makefile). Each runs exactly one group, so a lane that is missing,
 // renamed, or pointed at another group silently drops JavaScript tests from
-// CI. All run on draft pull requests too: they are part of the draft fast
-// check. timeout pins each lane's timeout-minutes; every lane has 10, and the
+// CI. All run on draft pull requests that change their domain. timeout pins
+// each lane's timeout-minutes; every lane has 10, and the
 // scene3d split exists so that each half stays well under that.
-var jsShardJobs = []struct{ name, step, run, timeout string }{
-	{"js-tests", "JavaScript runtime contract tests", "make test-js NODE_TEST_GROUP=runtime", "10"},
-	{"js-tests-b", "JavaScript runtime contract tests (other suites)", "make test-js-node NODE_TEST_GROUP=other", "10"},
-	{"js-tests-scene3d", "Scene3D renderer contract tests", "make test-js-node NODE_TEST_GROUP=scene3d", "10"},
-	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second half)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10"},
+var jsShardJobs = []struct{ name, step, run, timeout, domain string }{
+	{"js-tests", "JavaScript runtime contract tests", "make test-js NODE_TEST_GROUP=runtime", "10", "js_client"},
+	{"js-tests-b", "JavaScript runtime contract tests (other suites)", "make test-js-node NODE_TEST_GROUP=other", "10", "js_client"},
+	{"js-tests-scene3d", "Scene3D renderer contract tests", "make test-js-node NODE_TEST_GROUP=scene3d", "10", "scene3d"},
+	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second half)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10", "scene3d"},
 }
 
 // browserShardJobs are the e2e browser lanes in citest shard order. The first
@@ -240,7 +233,7 @@ func Validate(source []byte) error {
 		if !ok {
 			return fmt.Errorf("workflow.jobs: %s job is missing", shard.name)
 		}
-		if err := validateJSShardJob(job, shard.name, shard.step, shard.run, shard.timeout); err != nil {
+		if err := validateJSShardJob(job, shard.name, shard.step, shard.run, shard.timeout, shard.domain); err != nil {
 			return err
 		}
 	}
@@ -356,11 +349,11 @@ func validateNodeShape(node *yaml.Node, path string) error {
 
 func validateBrowserJob(node *yaml.Node) error {
 	const label = "browser-tests job"
-	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := exactString(job["if"], label+".if", fullLaneIf); err != nil {
+	if err := validateChangedLane(job, label, "browser", true); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -400,11 +393,11 @@ func docsUploadContract(shard int) stepContract {
 // browser-tests: a skipped or shortened shard would drop tests unnoticed.
 func validateBrowserShardJob(node *yaml.Node, name string, shard int) error {
 	label := name + " job"
-	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := exactString(job["if"], label+".if", fullLaneIf); err != nil {
+	if err := validateChangedLane(job, label, "browser", true); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -468,14 +461,14 @@ func validateCLIShardJob(node *yaml.Node, name string, shard int) error {
 	return exactString(fields["run"], label+" shard step.run", fmt.Sprintf("make test-cli CLI_SHARD=%d", shard))
 }
 
-func validateJSShardJob(node *yaml.Node, name, stepName, run, timeoutMinutes string) error {
+func validateJSShardJob(node *yaml.Node, name, stepName, run, timeoutMinutes, domain string) error {
 	label := name + " job"
 	job, err := mapping(node, label)
 	if err != nil {
 		return err
 	}
-	if _, ok := job["if"]; ok {
-		return fmt.Errorf("%s: unexpected field \"if\": the Node suite runs on draft pull requests too", label)
+	if err := validateChangedLane(job, label, domain, false); err != nil {
+		return err
 	}
 	timeout, ok := job["timeout-minutes"]
 	if !ok {
@@ -524,6 +517,7 @@ func browserStepContracts() []stepContract {
 func stableStepContracts() []stepContract {
 	return []stepContract{
 		{checkoutName, "stable Scene3D renderer proof checkout", validateCheckout},
+		{stableGoName, "stable Scene3D renderer proof Go setup", validateStableGoSetup},
 		{stableSetupName, "stable Scene3D renderer proof setup", validateStableSetup},
 		{stableNodeName, "stable Scene3D renderer proof Node setup", validateStableNode},
 		{stableProofName, "stable Scene3D renderer proof", validateStableProof},
@@ -604,13 +598,22 @@ func validateCheckout(node *yaml.Node) error {
 }
 
 func validateGoSetup(node *yaml.Node) error {
-	const label = "browser Go setup"
+	return validateGoSetupNamed(node, "browser Go setup", goSetupName)
+}
+
+// validateStableGoSetup pins the stable proof job's Go step, which compiles
+// the runtime under test. Its fields match the browser Go setup exactly.
+func validateStableGoSetup(node *yaml.Node) error {
+	return validateGoSetupNamed(node, "stable Scene3D renderer proof Go setup", stableGoName)
+}
+
+func validateGoSetupNamed(node *yaml.Node, label, name string) error {
 	step, err := exactMapping(node, label, "name", "uses", "with")
 	if err != nil {
 		return err
 	}
 	if err := exactStrings(step, label, map[string]string{
-		"name": goSetupName,
+		"name": name,
 		"uses": "actions/setup-go@v5",
 	}); err != nil {
 		return err
@@ -927,11 +930,11 @@ func validateStableCleanup(node *yaml.Node) error {
 
 func validateStableJob(node *yaml.Node) error {
 	const label = "stable Scene3D renderer proof job"
-	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := exactString(job["if"], label+".if", fullLaneIf); err != nil {
+	if err := validateChangedLane(job, label, "scene3d", true); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -1029,11 +1032,11 @@ func validateAdapterCleanup(node *yaml.Node) error {
 
 func validateAdapterJob(node *yaml.Node) error {
 	const label = "Scene3D adapter proof job"
-	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := exactString(job["if"], label+".if", fullLaneIf); err != nil {
+	if err := validateChangedLane(job, label, "scene3d", true); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -1051,6 +1054,21 @@ func validateAdapterJob(node *yaml.Node) error {
 		}
 	}
 	return nil
+}
+
+func changedLaneIf(domain string, skipDrafts bool) string {
+	condition := "needs.changes.outputs." + domain + " == 'true'"
+	if skipDrafts {
+		condition = "(!github.event.pull_request.draft && " + condition + ")"
+	}
+	return "${{ !cancelled() && (github.event_name != 'pull_request' || " + condition + ") }}"
+}
+
+func validateChangedLane(job map[string]*yaml.Node, label, domain string, skipDrafts bool) error {
+	return exactStrings(job, label, map[string]string{
+		"needs": "changes",
+		"if":    changedLaneIf(domain, skipDrafts),
+	})
 }
 
 func validateAggregateJob(node *yaml.Node, hasStableJob bool) error {
@@ -1107,8 +1125,13 @@ func validateAggregateStep(node *yaml.Node, needs []string) error {
 	if err := exactString(step["name"], label+".name", aggregateStepName); err != nil {
 		return err
 	}
-	expectedEnv := make(map[string]string, len(needs)+1)
-	expectedEnv[draftEnvName] = draftEnvBinding
+	expectedEnv := map[string]string{
+		"EVENT_NAME": "${{ github.event_name }}",
+		draftEnvName: draftEnvBinding,
+	}
+	for _, domain := range changeDomains {
+		expectedEnv[strings.ToUpper(domain)] = fmt.Sprintf("${{ needs.changes.outputs.%s }}", domain)
+	}
 	for _, need := range needs {
 		expectedEnv[aggregateResultEnv(need)] = fmt.Sprintf("${{ needs.%s.result }}", need)
 	}
@@ -1121,9 +1144,7 @@ func validateAggregateStep(node *yaml.Node, needs []string) error {
 func aggregateNeeds(hasStableJob bool) []string {
 	needs := slices.Clone(baseAggregateNeeds)
 	if hasStableJob {
-		// The stable proof is optional only as a workflow composition. Once
-		// present, its only skip condition is the draft gate, and it is a
-		// required success for every run the aggregate can pass.
+		// A workflow that includes the stable proof must also aggregate it.
 		needs = slices.Insert(needs, slices.Index(needs, browserJobName), stableJobName)
 	}
 	needs = slices.Insert(needs, slices.Index(needs, browserJobName), adapterJobName)
@@ -1136,33 +1157,15 @@ func aggregateResultEnv(need string) string {
 
 func aggregateRun(needs []string) string {
 	var run strings.Builder
-	run.WriteString("set -eu\n")
-	fmt.Fprintf(&run, "if [ \"$%s\" = true ]; then\n  for result in \\\n", draftEnvName)
-	for index, need := range draftFastNeeds {
-		suffix := " \\\n"
-		if index == len(draftFastNeeds)-1 {
-			suffix = "\n"
-		}
-		fmt.Fprintf(&run, "    \"%s=$%s\"%s", need, aggregateResultEnv(need), suffix)
-	}
-	run.WriteString(`  do
-    case "$result" in
-      *=success) ;;
-      *)
-        echo "draft fast check did not succeed: $result" >&2
-        exit 1
-        ;;
-    esac
-  done
-  echo "::error title=Draft pull request::`)
-	run.WriteString(strings.Join(draftFastNeeds[:len(draftFastNeeds)-1], ", "))
-	run.WriteString(" and ")
-	run.WriteString(draftFastNeeds[len(draftFastNeeds)-1])
-	run.WriteString(` passed. The full suite runs when the PR is marked ready for review; until then this required check fails closed."
+	run.WriteString(`set -eu
+if [ "$DRAFT_PULL_REQUEST" = true ]; then
+  echo "::error title=Draft pull request::Mark the PR ready for review to run all applicable CI jobs."
   exit 1
 fi
+
+# Only an explicitly disabled domain permits a PR skip.
+for result in \
 `)
-	run.WriteString("for result in \\\n")
 	for index, need := range needs {
 		suffix := " \\\n"
 		if index == len(needs)-1 {
@@ -1172,18 +1175,26 @@ fi
 	}
 	run.WriteString(`do
   case "$result" in
-    *=success) ;;
-    *)
-      echo "required test job did not succeed: $result" >&2
-      exit 1
+    *=success) continue ;;
+    *=skipped)
+      if [ "$EVENT_NAME" = pull_request ]; then
+        case "${result%=*}" in
+          desktop-macos|go-desktop-fuzz) [ "$DESKTOP" = false ] && continue ;;
+          js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
+          js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
+          wasm-tests) [ "$WASM" = false ] && continue ;;
+          wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
+          browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER" = false ] && continue ;;
+          go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
+        esac
+      fi
       ;;
   esac
+  echo "required test job did not succeed: $result" >&2
+  exit 1
 done
-echo "`)
-	run.WriteString(strings.Join(needs[:len(needs)-1], ", "))
-	run.WriteString(", and ")
-	run.WriteString(needs[len(needs)-1])
-	run.WriteString(" all passed\"\n")
+echo "All required test jobs passed."
+`)
 	return run.String()
 }
 

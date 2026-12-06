@@ -1,5 +1,5 @@
 // @ts-check
-// Registers the vendored OpenGame SDK (client/js/vendor/opengame-sdk.js) as a
+// Registers the vendored OpenGame SDK (client/js/vendor/opengame-sdk.ts) as a
 // feature once its script has run, so the loader finds a factory and logs no
 // error. The SDK installs window.OpenGame itself.
 (function() {

@@ -24,8 +24,7 @@
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-// This branch tracks the built bundles in client/js, so the path is direct.
-const builtFile = (name: string): string => new URL(`../client/js/${name}`, import.meta.url).pathname;
+import { builtFile } from "../client/js/built-runtime.mts";
 
 // Under mac-gpu-run, GPU_CHROME_ENDPOINT names a running GPU Chrome and GOSX_PLAYWRIGHT_CORE
 // a playwright-core index.mjs. Otherwise SCENE3D_TOOLS_DIR holds node_modules/playwright.

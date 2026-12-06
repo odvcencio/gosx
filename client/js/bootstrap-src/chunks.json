@@ -234,7 +234,6 @@
     {
       "name": "bootstrap-feature-lit2d.js",
       "requires": ["../runtime/host/host-compat.js"],
-      "buildOnly": true,
       "sources": [
         "bootstrap-src/feature-registration-prefix.ts",
         "../runtime/lit2d/types.ts",
@@ -245,6 +244,8 @@
         "../runtime/lit2d/materials.ts",
         "../runtime/lit2d/gpu.ts",
         "../runtime/lit2d/webgl2.ts",
+        "../runtime/lit2d/frame.ts",
+        "../runtime/lit2d/unlit.ts",
         "../runtime/lit2d/mount.ts",
         "bootstrap-src/feature-registration-suffix.ts"
       ]
@@ -328,16 +329,14 @@
     },
     {
       "name": "bootstrap-feature-opengame.js",
-      "buildOnly": true,
       "sources": [
         "../runtime/host/opengame.ts"
       ]
     },
     {
       "name": "bootstrap-feature-opengame-sdk.js",
-      "buildOnly": true,
       "sources": [
-        "vendor/opengame-sdk.js",
+        "vendor/opengame-sdk.ts",
         "../runtime/host/opengame-sdk-register.ts"
       ]
     },
@@ -827,6 +826,12 @@
         "../runtime/scene3d/crowd-glsl.ts",
         "../runtime/scene3d/crowd-wgsl.ts",
         "../runtime/scene3d/crowd.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-ribbon.js",
+      "sources": [
+        "../runtime/scene3d/ribbon.ts"
       ]
     },
     {

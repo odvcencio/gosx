@@ -83,6 +83,15 @@ function litCreateWebGL2(canvas: HTMLCanvasElement): LitDriver | null {
       const data = type === gl.FLOAT ? new Float32Array(bytes.slice().buffer) : type === gl.HALF_FLOAT ? new Uint16Array(bytes.slice().buffer) : type === gl.UNSIGNED_INT_10F_11F_11F_REV ? new Uint32Array(bytes.slice().buffer) : bytes;
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, target.width, target.height, format, type, data);
     },
+    uploadRect(target, bytes, x, y, width, height) {
+      if (!target.glTexture || target.format === "depth24plus" || x < 0 || y < 0 || width < 1 || height < 1 || x + width > target.width || y + height > target.height
+        || bytes.byteLength !== width * height * LIT_FORMAT_BYTES[target.format]) throw new Error("lit2d: invalid rectangle upload");
+      const [, format, type] = formats[target.format];
+      gl.bindTexture(gl.TEXTURE_2D, target.glTexture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      const data = type === gl.FLOAT ? new Float32Array(bytes.slice().buffer) : type === gl.HALF_FLOAT ? new Uint16Array(bytes.slice().buffer) : type === gl.UNSIGNED_INT_10F_11F_11F_REV ? new Uint32Array(bytes.slice().buffer) : bytes;
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, format, type, data);
+    },
     async run(material, target, inputs, uniforms = {}, depth) {
       litValidateScreen(material, facts);
       litValidatePass(target, inputs, depth);

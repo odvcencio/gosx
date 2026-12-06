@@ -35,7 +35,7 @@ func TestRuntimeTestRootMatchesBuildStaging(t *testing.T) {
 	}
 	for _, spec := range runtimeJSAssetSpecs("", &manifest.Runtime) {
 		if spec.name == "hls.min" {
-			continue // Vendored HLS joins the runtime cache in PR 10.
+			continue // hls.js comes from vendor.lock.json; see vendor_assets_test.go.
 		}
 		check(spec.name, *spec.dest)
 	}

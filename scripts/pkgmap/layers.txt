@@ -25,6 +25,8 @@ oceanspec/...                  foundations  experimental
 crdt/...                       foundations  experimental
 motion/...                     kernels      experimental
 physics/...                    kernels      experimental
+physics/verlet                 kernels      experimental
+physics/tile2d                 kernels      experimental
 physics/particles2d            kernels      experimental
 vessel/...                     kernels      experimental
 field/...                      scene        experimental
@@ -60,6 +62,7 @@ game/...                       game         experimental
 client/...                     browser      internal-use
 # Public browser utilities (timers, DOM, fetch, input); consumed by chitin-choir.
 client/browser                 browser      experimental
+client/browser/press           browser      experimental
 engine/wasm/...                browser      stable
 hub/client/...                 browser      stable
 hub/socket/...                 browser      stable

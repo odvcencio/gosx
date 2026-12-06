@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt, hasBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const {
   FakeTextNode, createContext, runScript, flushAsyncWork, installManualRAF, makeFakeGPUDevice,
@@ -16,7 +17,7 @@ const timeline = JSON.parse(fs.readFileSync(path.join(__dirname, "../../scene/te
 const burst = JSON.parse(fs.readFileSync(path.join(__dirname, "../../scene/testdata/particle_burst.json")));
 function body(asset) {
   if (!asset.source) return Buffer.from(asset.body, "base64");
-  if (!sources.has(asset.source)) sources.set(asset.source, fs.readFileSync(path.join(__dirname, asset.source)));
+  if (!sources.has(asset.source)) sources.set(asset.source, hasBuilt(asset.source) ? readBuilt(asset.source, null) : fs.readFileSync(path.join(__dirname, asset.source))); // client/js outputs are built, not committed; vendor files are not
   return sources.get(asset.source);
 }
 

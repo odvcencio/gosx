@@ -23,13 +23,14 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { readBuilt } from "./built-runtime.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const { freshFeatureBundleSource, makeFakeGPUDevice } = require("./runtime-test-harness.ts");
 const webglChunk = freshFeatureBundleSource("scene3d-webgl");
 const webgpuChunk = freshFeatureBundleSource("scene3d-webgpu");
-const gltfChunk = fs.readFileSync(path.join(__dirname, "bootstrap-feature-scene3d-gltf.js"), "utf8");
+const gltfChunk = readBuilt("bootstrap-feature-scene3d-gltf.js");
 const ktx2Source = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19a-scene-ktx2.ts"), "utf8");
 
 async function settle(turns = 8) {

@@ -12,7 +12,7 @@
 // and the GoSX runtime then loads a small browser chunk
 // (client/runtime/host/opengame.ts) that talks to OpenGame.bridge. Inside an
 // OpenGame frame that chunk fetches the vendored SDK
-// (client/js/vendor/opengame-sdk.js, @opengamehq/sdk 0.5.1, Apache-2.0) from
+// (client/js/vendor/opengame-sdk.ts, @opengamehq/sdk 0.5.1, Apache-2.0) from
 // the game's own files, never from a CDN. A page that does not opt in loads
 // nothing.
 //

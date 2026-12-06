@@ -5,10 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { readBuilt } from "./built-runtime.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const featureIslandsPath = path.join(here, "bootstrap-feature-islands.js");
-const featureIslandsCode = fs.readFileSync(featureIslandsPath, "utf8");
+const featureIslandsCode = readBuilt("bootstrap-feature-islands.js");
 
 function makeElement(id, attrs = {}) {
   const map = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));

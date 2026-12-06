@@ -1,4 +1,5 @@
-// Command buildbootstrap builds or checks the client runtime bundles.
+// Command buildbootstrap compiles the client runtime bundles to check them and
+// to record their digests in the bundle lock. It commits no bundle.
 package main
 
 import (

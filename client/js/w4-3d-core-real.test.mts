@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { readBuilt } from "./built-runtime.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -171,7 +172,7 @@ test("3. GTAO modulates ambient/IBL only without attenuating direct sunlight", (
 });
 
 test("4. Built WebGPU bundle contains tile-level shadow atlas clear and Lean/MRT anchors", () => {
-  const webgpuBundle = fs.readFileSync(path.join(ROOT, "client/js/bootstrap-feature-scene3d-webgpu.js"), "utf8");
+  const webgpuBundle = readBuilt("bootstrap-feature-scene3d-webgpu.js");
   assert.match(webgpuBundle, /gosx-shadow-atlas-tile-clear/);
   assert.match(webgpuBundle, /gosx-shadow-atlas-clear/);
   assert.match(webgpuBundle, /gosx-frame-lean/);

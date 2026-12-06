@@ -278,8 +278,8 @@ func TestEncryptedSessionHidesPayload(t *testing.T) {
 		t.Fatalf("decode encrypted session: %v", err)
 	}
 	parts := strings.Split(cookie.Value, ".")
-	if len(parts) != 3 || parts[0] != "v2" {
-		t.Fatalf("expected encrypted v2 cookie, got %q", cookie.Value)
+	if len(parts) != 3 || parts[0] != "v3" {
+		t.Fatalf("expected encrypted v3 cookie, got %q", cookie.Value)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
@@ -304,7 +304,7 @@ func TestPreviousSecretReadsAndRefreshesLegacyCookie(t *testing.T) {
 	oldRes := httptest.NewRecorder()
 	oldHandler.ServeHTTP(oldRes, httptest.NewRequest(http.MethodGet, "/set", nil))
 	oldCookie := oldRes.Result().Cookies()[0]
-	if strings.HasPrefix(oldCookie.Value, "v2.") {
+	if strings.HasPrefix(oldCookie.Value, "v3.") {
 		t.Fatal("expected legacy signed cookie from old manager")
 	}
 
@@ -322,7 +322,7 @@ func TestPreviousSecretReadsAndRefreshesLegacyCookie(t *testing.T) {
 		t.Fatalf("expected 204, got %d", readRes.Code)
 	}
 	rotated := readRes.Result().Cookies()[0]
-	if !strings.HasPrefix(rotated.Value, "v2.") {
+	if !strings.HasPrefix(rotated.Value, "v3.") {
 		t.Fatalf("expected refreshed encrypted cookie, got %q", rotated.Value)
 	}
 	if _, err := newManager.decode(rotated.Value); err != nil {

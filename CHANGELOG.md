@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Fixed
+
+- GSXR binary frames now reach the page over a hub. The browser runtime used to
+  drop every binary WebSocket frame on a hub connection, and `gsxr.ts` never told
+  the Go runtime about a signal, so `hub.BroadcastBinary` of a
+  `bridge.EncodeGSXRFrame` frame did nothing. The runtime now recognizes a frame
+  that starts with `GSXR`, passes it to the new `__gosx_apply_gsxr_frame` wasm
+  export (which calls `Bridge.ApplyGSXRFrame`, so islands re-render), and applies
+  the GPU sinks; when the Go runtime is absent or rejects the frame, the
+  JavaScript codec delivers it to DOM subscribers. Other binary frames are still
+  ignored. Proof: `go test ./client/bridge -run TestGSXRHub`,
+  `TestRuntimeApplyGSXRFrameExport` under js/wasm, and
+  `node --test client/js/runtime-gsxr-hub-binary.test.ts`.
+- `engine.Ring` (the GSXR v1 shared ring, also under `scene.CommandRing`) read and
+  wrote Head, Tail and Dropped with plain loads and stores, so a producer and a
+  consumer on different goroutines raced (`go test -race` reported a data race).
+  The header words now use `sync/atomic`, with a release store of Head after a
+  slot is written and an acquire load before it is read. `InitRing` and
+  `OpenRing` now reject a backing slice that is not 4-byte aligned, as their error
+  text already said. On js/wasm Go compiles `sync/atomic` to plain operations, so
+  ordering against a JavaScript worker still depends on the worker using `Atomics`.
+
 ### Added
 
 - `platform/opengame` is the host adapter for OpenGame (opengame.io). A Go
@@ -13,6 +35,82 @@
   OpenGame frame. Outside OpenGame every call does nothing and nothing waits.
 - `actions.BrowserConfig.PreventWheel` makes the wheel listener active and lets
   a game cancel the wheel turns it uses, so the page around it does not scroll.
+- Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
+  width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
+  in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
+  `CommandSetRibbonPoints` (kind 18) replaces the points each frame, as
+  little-endian float32 triples in base64, with no new object. The renderer
+  rewrites one existing buffer per ribbon (`bufferSubData` in WebGL,
+  `queue.writeBuffer` in WebGPU) and reallocates only when capacity grows.
+  `RibbonTrail` is an allocation-free ring buffer that builds the command, and
+  `DiffScene` turns a points-only change into it. The renderer lives in the lazy
+  `bootstrap-feature-scene3d-ribbon.js` chunk, advertised only for scenes that
+  declare a ribbon. Guide: `docs/scene3d-ribbons.md`. Closes #992 (option 1).
+- `physics.RagdollDirector`: a generic ragdoll director on top of
+  `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
+  An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
+  on `BeginRecovery`, following a motor-strength schedule (`RagdollTone`) and a
+  blend-weight schedule (`RagdollBlend`). It tethers each root to an anchor,
+  blends clip and physical rotations (`BlendedRotations`), measures pose error
+  and ground contact error (`PoseError`, `MeasureContact`), and saves and
+  restores its whole state bit-exactly (`Capture`, `Restore`, `Record`,
+  `RestoreKey`). Guide: `docs/physics-ragdoll.md`.
+- `client/browser/press`: a press on an on-screen control acts when the app
+  redraws the control between pointer down and up. A browser sends `click` only
+  when a press ends on the element it began on, so a rewritten panel dropped the
+  press. `press.Bind` names controls by attributes you choose (for example
+  `data-control`), acts on the replacement element at release, acts on the click
+  when the element survived (one action per press), drops the duplicate click,
+  and tracks each pointer on its own. `press.Tracker` holds the logic and runs
+  in `go test` with fake controls. Proof: `go test ./client/browser/press` and
+  `go test -tags e2e -run TestPressByKey ./e2e/` on Chromium 1248.
+- `game/boot` gains `SceneReadiness`, the check for a Scene3D scene's first
+  playable frame. It completes when the mount has drawn N complete frames, no
+  shader is still compiling and an app predicate holds, and it ends as
+  `SceneComplete`, `SceneDegraded` (frame cap or time limit reached, but a
+  complete frame exists) or `SceneTimedOut`, with a reason. `Report` carries
+  shader and frame counters, a progress value and `Data()` page attributes;
+  `DOMSceneObserver` writes them to the root dataset (js/wasm). It reads a
+  `boot.SceneSurface` (`*scene.Surface` satisfies it), so tests use a fake.
+- Consumer corpus release evidence. `scripts/corpus/run.sh -T vX.Y.Z` is a
+  release mode in which every consumer needs a result for every check: a failed
+  fetch or an exhausted time budget (SKIP) fails, a failure whose baseline also
+  failed is no longer ignored, and only an unexpired `known.tsv` waiver excuses
+  a failure. Every run writes `receipt.json` (GoSX and consumer commits,
+  per-check status and baseline, waivers applied with their `known.tsv` row,
+  runner version). `known.tsv` rows have an `expires` release column. The
+  `Release` workflow takes a `corpus_receipt` input and a new `corpus-evidence`
+  job that publish needs: the receipt must pass `scripts/corpus/receipt` for the
+  release commit and match the digest in a `ci/corpus-release` commit status.
+  Everyday runs (without `-T`) keep their exit rules.
+- CI now derives two lists from the source tree instead of keeping them by
+  hand (`scripts/ciscope`, `internal/ciscope`). `make lint-deterministic` and
+  the arm64 goldens lint and test every package marked `//gosx:deterministic`;
+  before, seven marked packages (`rng`, `render/lit2d`, `game/feel`,
+  `game/internal/clockfeel`, `game/actions/internal/pressbuffer`,
+  `game/navmesh`, `examples/game-stress/stress`) were never linted. The new
+  `go-nested-modules` job (`make test-nested-modules`) vets and tests every
+  nested Go module (`editor`, `hub/webtransport`, `netplay/webrtc`,
+  `game/teamai/arbiterrules`); only `editor` was tested before. Tests fail when
+  a marked package is outside the arm64 workflow's path filter or when the
+  gates stop using the derived lists.
+- `physics/verlet` simulates 2D ropes, cloth grids, a pendulum, a seeded wind
+  field and one-way capes and tails with position-based dynamics. Every step
+  takes `dt` from the caller, solids are an optional `SolidAt(x, y)` interface,
+  and steps are deterministic and do not allocate.
+- `render/lit2d/ref`: a CPU reference renderer for the lit 2D G-buffer and the
+  unlit path. It implements `lit2d.Sink`, rasterises the sky, layers (with
+  scroll classes) and sprites into `gAlbedo`, `gAux` and `gMat` by written
+  integer rules, and snaps albedo to the palette into `final`. The browser
+  passes must match its bytes. Goldens are PNG files under `testdata/`;
+  regenerate with `GOSX_UPDATE_LIT2D_FIXTURES=1`.
+- `physics/tile2d`, GoSX's first 2D simulation: a tile grid with a real tile
+  size (solid, one-way, ladder and 45 degree slope tiles, and game-defined
+  kinds), integer actors that move with sub-unit remainders, ride and are
+  pushed by moving solids, overlap zones with enter, stay and exit, a ride
+  along a path, a spatial hash for hitbox against hurtbox queries, and a
+  `SolidAt(x, y float64)` point query that a particle system can use. Steps
+  take the caller's step length.
 - `physics/particles2d` is a fixed-size, seeded CPU particle pool for 2D:
   emit with a cone and speed and life ranges, gravity, drag, wander, optional
   die, bounce or stick collision through `Solid.SolidAt(x, y)`, contact
@@ -26,6 +124,10 @@
   mixer without changing their output; synth retains its distinct legacy hash.
 - `motion.DampedSpring`, `DampedSpring2`, `AngleSpring` and `SpringBank` provide
   closed-form, stateful springs with frequency, damping ratio and impulses.
+- `camera.Rig2D` in `game/camera` is a 2D follow camera with a dead zone,
+  look-ahead, offset, vista and lock zones, an arena lock, a bounds clamp,
+  optional whole-pixel output and a separate pixel-space shake. It takes dt
+  from the caller and reuses `SmoothDamp` and `Shake`.
 - `actions.Buffer` remembers unconsumed presses on the fixed-step tick clock,
   with duration and tick windows, cancellation and explicit consumption.
 - Game clocks support opt-in hitstop, timed slow motion and display jitter
@@ -58,9 +160,28 @@
   lengths and counts to the logical frame. Pixel-perfect surfaces letterbox at
   whole scales and smoothly downscale when the mount is smaller than the buffer.
   Adapted from pixelcore (MIT); see `THIRD_PARTY_NOTICES.md`.
+- `palette.LUT.GPUSnap` exports the palette LUT as a 512 x 512 RGBA8 atlas (8 x 8
+  tiles for a 64-cell LUT), a 256 x 1 palette row, the integer snap thresholds
+  and exact-colour overrides. `GPUSnap.Pixel` is the scalar form of the rule the
+  GPU grade pass will run; a test checks it against `palette.Snap` for all
+  16,777,216 colours at all 16 Bayer cells. `render/palette/testdata/bridge-v1.json`
+  holds shared vectors that `client/runtime/lit2d/palette-bridge.test.mts` also
+  checks.
 
 ### Breaking
 
+- `scene.VesselDecksFromLayout` moved to `vesseldeck.FromLayout` in the new
+  package `m31labs.dev/gosx/scene/vesseldeck`. Package `scene` no longer imports
+  `vessel`, so a page that uses `scene` does not link the ship simulation.
+  `scene.VesselDeck` and `scene.VesselRamp` stay where they are. Consumer break:
+  bon-voyage `internal/ui/scene/build.go:80` calls
+  `gx.VesselDecksFromLayout(ship.Layout)`; change it to
+  `vesseldeck.FromLayout(ship.Layout)`.
+- The engine and full WebAssembly runtimes no longer include the first-party Go
+  GPU render path (`__gosx_render_engine_to_canvas`, `__gosx_pick_engine`,
+  `__gosx_dispose_engine_renderer`, `__gosx_register_engine_rgba_texture`). No
+  shipped browser script calls them. Build with `-tags gosx_native_render` to
+  get them back (the native GPU parity e2e does).
 - `gosx build` now builds for production by default: TinyGo runtime when
   available, Brotli and gzip copies, compiled island programs and prerendered
   routes. Use `--dev` for development assets; `--prod` is still accepted and has
@@ -105,6 +226,23 @@
   through an unrelated rehydration instead of returning to its declared one.
   `scripts/scene3d-environment-swap-bench.mts` measures the frame that applies a
   batch of lighting, environment, venue and model commands, with device calls.
+- The rooms e2e test (`TestDocsRoomsDemoPlaysAFullRoundWithABot`) no longer
+  fails when the client reports the zero room phase, `unknown`, before the
+  room's first phase arrives. The phase-order check now skips a leading
+  `unknown` as it already skipped a leading `lobby`. Seen on hosted CI as
+  "phase order [unknown countdown running results]".
+
+- The game-stress smoke test (`e2e/game_stress_e2e_test.go`) now waits for the
+  engine to send the tick-300 state hash before it collects. On a slow runner
+  the main-thread engine reached tick 300 after the fixed 12 s window ended, so
+  the test read an empty hash and reported a false determinism failure.
+
+- A page served without a runtime build (for example under `go test` or bare `go run`) again carries its data: the `gosx-manifest` JSON (commands, stores, signals, engines) and the document contract's feature paths stay in the HTML, with `bootstrapMode` set to `none`. Since `d6ee4a7612` the server dropped them along with the script tags, which broke consumer tests that read the manifest (cicada's shell tests). Only the executable script, preload and navigation tags are left out now.
+- `action.Typed.Handler` now queues the action's declared tags when the
+  handler returns `action.Redirect(...)`. The redirect is a successful commit
+  returned as an error, and `Handler` skipped tag invalidation on that path, so
+  route modules that call `Handler()` directly served stale data after the
+  redirect. `Call` and `ServeHTTP` already invalidated correctly.
 
 - `engine.WindowToPixel` in stretch mode now maps Y with the vertical scale
   (it used the horizontal one), and points left of or above the surface now
@@ -134,6 +272,38 @@
 
 ### Changed
 
+- Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
+  and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
+  2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to
+  653,057 and 217,081; collab 990,463 and 326,507 to 942,167 and 308,560. The
+  core runtime stays at 653,061 and 217,106. The islands and collab runtimes
+  now leave out the scene and motion code the way core does.
+  `scripts/check-wasm-size.sh` budgets drop to match, gain an engine raw and
+  brotli budget, and fail if the core closure imports `motion`, `det`,
+  `render`, `scene` or `physics`, or if the engine runtime links `jsgpu`.
+- A Scene3D page with a material motion program now loads the engine runtime
+  (the smallest one with the Scene3D feature) instead of core, because only
+  those runtimes export `__gosx_motion_*`.
+- No JavaScript bundle is committed under `client/js`: the 76 bundles, their
+  source maps and their `.gz` and `.br` sidecars (300 files, 26.7 MB) are gone.
+  `gosx build` and `gosx dev` compile them into a cache, and
+  `client/runtime/bundle.lock.json` records each digest. Tests read built output
+  through `runtimetest` (Go) and `client/js/built-runtime.ts` (Node).
+  `go run ./cmd/buildbootstrap --emit DIR` writes the bundles for the release
+  archive; `scripts/package-browser-runtime.py pack` takes them with `--js-dir`.
+  `examples/game-stress` serves bundles from `-runtime DIR`, or compiles them at
+  start, and its e2e variable `GOSX_STRESS_CLIENT_ROOT` is now
+  `GOSX_STRESS_RUNTIME_DIR`.
+- hls.js 1.6.15 and boytacean 0.13.2 are no longer committed. `vendor.lock.json`
+  (`internal/vendorlock`) pins each npm tarball by URL and SHA-256, and each
+  shipped file by SHA-256. `gosx build` and `gosx dev` download a tarball once
+  into the runtime cache (`<cache>/vendor/<name>-<version>/`), verify it, and
+  stage the files with their LICENSE under `dist/vendor/`. hls.js is fetched
+  unless `build.runtime.exclude` lists `video`; boytacean only when the app
+  imports `gameboy`. The staged bytes, served paths and `videoHLS` integrity are
+  unchanged. `gosx build --offline` reads the cache only and fails with the
+  missing URL on a miss. The browser-runtime release archive no longer carries
+  `client/js/vendor/hls.min.js`.
 - GoSX builds against Selena v0.7.0, which adds named fragment outputs and
   fragment depth to mesh and screen materials. Existing materials compile
   unchanged.

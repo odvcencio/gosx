@@ -26,6 +26,11 @@ Ported into GoSX:
   `assets/engine/gfx/material.js`, `assets/engine/gfx/renderer.js`,
   `assets/engine/gfx/arealight.js`, `assets/engine/gfx/passes/gbuffer.js`,
   `assets/engine/core/scale.js`), in `render/lit2d`.
+- The G-buffer clear values, layer placement, depth rule, sky gradient and glow,
+  and home-view sky position (`assets/engine/gfx/passes/gbuffer.js`,
+  `assets/engine/gfx/shaders/gbuffer.glsl.js`,
+  `assets/engine/gfx/shaders/common.glsl.js`, `assets/engine/gfx/batch.js`),
+  in the CPU reference renderer `render/lit2d/ref`.
 - The quality governor's tiers and hysteresis
   (`assets/engine/gfx/governor.js`).
 - The present pass's nearest-neighbour image presentation, as the lit 2D
@@ -40,10 +45,26 @@ Ported into GoSX:
   particles (`assets/engine/phys/particles.js`, `assets/engine/core/period.js`),
   in `physics/particles2d`.
 - The closed-form damped spring (`assets/engine/anim/spring.js`).
+- Verlet points and sticks, ropes, cloth grids, the polar pendulum, the pull
+  bond and the seeded wind field (`assets/engine/phys/verlet.js`), and
+  one-way follow-the-leader chains (`assets/engine/anim/chain.js`), in
+  `physics/verlet`. Drag is per second, not per 60 Hz step.
 - Buffered input with consume (`assets/engine/core/input.js`).
 - Hitstop, timed slow motion and frame-time jitter snapping
   (`assets/engine/core/loop.js`), and the event feedback table that applies
   the largest effect once (`assets/engine/app/feel.js`).
+- 2D tile collision and kinematic movers, in `physics/tile2d`: the tile kinds,
+  ASCII grid parser, 45 degree slopes, one-way tops, ladders and ray walk
+  (`assets/engine/world/grid.js`, `assets/engine/phys/tilemap.js`); integer
+  actors and solids with sub-unit remainders, riding, pushing and squish
+  (`assets/engine/phys/mover.js`); overlap zones
+  (`assets/engine/phys/triggers.js`); a ride along a path
+  (`assets/engine/phys/ride.js`); and the spatial hash for hitbox against
+  hurtbox queries (`assets/engine/world/entity.js`). GoSX makes the tile size a
+  parameter instead of the original's `>> 3`.
+- The 2D camera's dead zone, look-ahead flip rule, camera zones, arena lock,
+  bounds clamp and pixel-space shake (`assets/engine/world/camera.js`), as
+  `camera.Rig2D`.
 
 The licence below is copied from the reference repository's root `LICENSE`.
 
@@ -82,7 +103,7 @@ Licence: Apache-2.0 (the package's `package.json` declares it; the published
 tarball carries no separate `LICENSE` file, and its `opengame-global.js.LEGAL.txt`
 states that the build bundles no third-party runtime dependency).
 
-Vendored unchanged as `client/js/vendor/opengame-sdk.js` (the package's
+Vendored unchanged as `client/js/vendor/opengame-sdk.ts` (the package's
 `dist/opengame-global.js`, a self-contained classic script). It is built into
 the `opengame-sdk` runtime chunk, which the OpenGame adapter
 (`platform/opengame`) loads only inside an OpenGame frame. To update, run

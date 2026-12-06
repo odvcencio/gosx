@@ -35,12 +35,7 @@ function loadFreshSceneAPI() {
 let cachedRuntimeSource = null;
 function bootstrapRuntimeSourceForTests() {
   if (cachedRuntimeSource === null) {
-    const fs = require("node:fs");
-    const path = require("node:path");
-    cachedRuntimeSource = fs.readFileSync(
-      path.join(__dirname, "bootstrap-runtime.js"),
-      "utf8",
-    );
+    cachedRuntimeSource = require("./built-runtime.ts").readBuilt("bootstrap-runtime.js");
   }
   return cachedRuntimeSource;
 }

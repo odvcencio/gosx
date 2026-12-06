@@ -364,6 +364,13 @@ func (s *PageState) Head() gosx.Node {
 		if runtimeHead := s.runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
 			nodes = append(nodes, runtimeHead)
 		}
+	} else if s.runtime != nil {
+		// No runtime build: emit no script that would 404, but keep the
+		// inert manifest so the page still declares its engines, signals,
+		// stores and commands.
+		if dataHead := s.runtime.dataHeadWithNonce(s.nonce); !dataHead.IsZero() {
+			nodes = append(nodes, dataHead)
+		}
 	}
 	if len(nodes) == 0 {
 		return gosx.Text("")

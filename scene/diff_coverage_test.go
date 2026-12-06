@@ -43,8 +43,11 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 	},
 	"Labels":  func(ir *SceneIR) { ir.Labels = append(ir.Labels, LabelIR{ID: "added-label", Text: "hello"}) },
 	"Sprites": func(ir *SceneIR) { ir.Sprites = append(ir.Sprites, SpriteIR{ID: "added-sprite", Src: "/s.png"}) },
-	"HTML":    func(ir *SceneIR) { ir.HTML = append(ir.HTML, HTMLIR{ID: "added-html"}) },
-	"Lights":  func(ir *SceneIR) { ir.Lights = append(ir.Lights, LightIR{ID: "added-light", Kind: "point"}) },
+	"Ribbons": func(ir *SceneIR) {
+		ir.Ribbons = append(ir.Ribbons, RibbonIR{ID: "added-ribbon", Capacity: 8, HeadAlpha: 1})
+	},
+	"HTML":   func(ir *SceneIR) { ir.HTML = append(ir.HTML, HTMLIR{ID: "added-html"}) },
+	"Lights": func(ir *SceneIR) { ir.Lights = append(ir.Lights, LightIR{ID: "added-light", Kind: "point"}) },
 	"Environment": func(ir *SceneIR) {
 		ir.Environment.AmbientColor = "#123456"
 		ir.Environment.AmbientIntensity = 0.42
@@ -370,7 +373,9 @@ func diffKindScenarioCommands(t *testing.T, options DiffOptions) []Command {
 		Animations:         []AnimationClipIR{{Name: "idle", Duration: 1}},
 		Environment:        EnvironmentIR{AmbientColor: "#222222"},
 		PostEffects:        []PostEffectIR{BloomIR{Threshold: 0.5}},
+		Ribbons:            []RibbonIR{{ID: "trail", Capacity: 8, Count: 1, Points: EncodeRibbonPoints([]Vector3{{X: 1}}), HeadAlpha: 1}},
 	}
+	previous.Ribbons = []RibbonIR{{ID: "trail", Capacity: 8, Count: 1, Points: EncodeRibbonPoints([]Vector3{{X: 0}}), HeadAlpha: 1}}
 	commands := DiffScene(previous, next, options).Commands
 	commands = append(commands, DiffIRCommands(
 		IR{Camera: IRCamera{Kind: "perspective"}},

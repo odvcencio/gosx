@@ -123,7 +123,7 @@ GOSX_STRESS_BENCH=1 GOSX_STRESS_OUT=/tmp/stress \
 | `GOSX_STRESS_OUT` | Directory for the JSON and a screenshot of each run |
 | `GOSX_STRESS_PROFILE=1` | Also write a main-thread CPU profile (`.cpuprofile`, opens in Chrome DevTools) |
 | `GOSX_STRESS_CULL=0` | Turn off GPU crowd culling (`scene.GPUDriven`) on the WebGPU runs |
-| `GOSX_STRESS_CLIENT_ROOT` | A directory whose `client/js` holds the browser runtime to serve, for example another build's bundles to compare |
+| `GOSX_STRESS_RUNTIME_DIR` | A directory of compiled browser bundles to serve, for example another build's bundles to compare. Fill it with `go run ./cmd/buildbootstrap --emit DIR` |
 | `GOSX_CICADA_FIXTURE` | A directory with Cicada's `fixture.json` and `kernel.wasm`, for live music |
 
 `TestGameStressSmoke` is the small version that CI runs: 300 crowd figures,

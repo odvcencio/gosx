@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { readBuilt } from "./built-runtime.mts";
 import {
   appendManagedHead, bootstrapFeatureEnginesSource, bootstrapRuntimeSource, bootstrapSource,
   createContext, FakeElement, flushAsyncWork, hostCompatibilityBundle, runScript,
@@ -11,7 +12,7 @@ const lazyVideoPath = "/runtime/bootstrap-feature-video.2a5d.js";
 const lazyHLSPath = "/runtime/hls.18c9.js";
 const integrity = "sha384-test-video-integrity";
 const nonce = "test-video-nonce";
-const playerScript = fs.readFileSync(new URL("./bootstrap-feature-video.js", import.meta.url), "utf8");
+const playerScript = readBuilt("bootstrap-feature-video.js");
 
 function lazyVideoFixture(mode, options = {}) {
   const mount = new FakeElement("div", null);

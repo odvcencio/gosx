@@ -5,10 +5,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const { bootstrapSource, createContext, runScript } = require("./runtime-test-harness.ts");
 
-const bootstrapFeatureArcadeAudioSource = fs.readFileSync(path.join(__dirname, "bootstrap-feature-arcade-audio.js"), "utf8");
+const bootstrapFeatureArcadeAudioSource = readBuilt("bootstrap-feature-arcade-audio.js");
 
 class Param {
   constructor(value) {

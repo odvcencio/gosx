@@ -1,4 +1,5 @@
 "use strict";
+const { readBuilt } = require("./built-runtime.ts");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
@@ -6,7 +7,7 @@ const {
  createContext, runScript, flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
-const bootstrapFeatureControllersSource = require("node:fs").readFileSync(require("node:path").join(__dirname, "bootstrap-feature-controllers.js"), "utf8");
+const bootstrapFeatureControllersSource = readBuilt("bootstrap-feature-controllers.js");
 
 test("lazy features use the configured prefix when document assets are absent", async () => {
  const env = createContext({

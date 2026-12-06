@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { inflateSync } = require('node:zlib');
-const { buildTexturedGLB, textureColorCounts } = require('./testdata/textured-glb-fixture.cjs');
+const { buildTexturedGLB, textureColorCounts } = require('./testdata/textured-glb-fixture.cts');
 
 function decodeFixture(white) {
   const glb = buildTexturedGLB({ white });

@@ -8,6 +8,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { transpileRuntimeSource } from "./runtime-source.ts";
 import { fileURLToPath } from "node:url";
+import { readBuilt } from "./built-runtime.mts";
 
 export const HTML_NS = "http://www.w3.org/1999/xhtml";
 export const SVG_NS = "http://www.w3.org/2000/svg";
@@ -20,7 +21,7 @@ const TEXT_NODE = 3;
 const FRAGMENT_NODE = 11;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const patchBundleSource = fs.readFileSync(path.join(here, "patch.js"), "utf8");
+export const patchBundleSource = readBuilt("patch.js");
 export const patchAuthoritySource = [
   transpileRuntimeSource("../runtime/host/compatibility.ts"),
   transpileRuntimeSource("../runtime/host/patch.ts"),

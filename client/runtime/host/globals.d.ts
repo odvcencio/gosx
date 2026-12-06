@@ -388,7 +388,7 @@ interface GoSXHostFacade {
   stream?: GoSXHostStream;
   relay?: { send: GoSXCompatibilityGlobals["__gosx_relay_send"]; isPreview(): boolean; configure: GoSXCompatibilityGlobals["__gosx_relay_configure"]; registerPeer: GoSXCompatibilityGlobals["__gosx_relay_register_peer"]; flushInbound(): void };
   stripe?: { version: string; stripePromise: Promise<unknown> | null; stripeInstances: Map<string, unknown>; records: Map<Element, unknown> };
-  gsxr?: { version: number };
+  gsxr?: GoSXGSXR;
   disclosure?: unknown;
   reorder?: unknown;
   transfer?: unknown;
@@ -524,7 +524,7 @@ interface GoSXBrowserFacade {
   audioMixer?: unknown;
   netplay?: unknown;
   opengame?: unknown;
-  gsxr?: { version: number };
+  gsxr?: GoSXGSXR;
 }
 
 interface Window extends Partial<GoSXCompatibilityGlobals> {
@@ -535,6 +535,8 @@ interface Window extends Partial<GoSXCompatibilityGlobals> {
   __gosx_hydrate_compute?: Window["__gosx_hydrate"];
   __gosx_emit?: (level: string, scope: string, message: string, fields?: Record<string, unknown>) => void;
   __gosx_get_shared_signal?: (name: string) => string;
+  /** Applies one GSXR v2 binary frame (a hub WebSocket payload) to the shared signal store. Returns "" or null on success. */
+  __gosx_apply_gsxr_frame?: (frame: Uint8Array | ArrayBuffer) => string | null;
   __gosx_set_shared_signal?: (name: string, valueJSON: string) => string;
   __gosx_notify_shared_signal?: (name: string, valueJSON: string) => void;
   __gosx_subscribe_shared_signal?: (name: string, callback: (value: unknown) => void, options?: { immediate?: boolean }) => () => void;
@@ -623,4 +625,11 @@ declare function createHubInputController(record: unknown): { dispose(): void; f
 declare class Go {
   importObject: WebAssembly.Imports;
   run(instance: WebAssembly.Instance): Promise<void>;
+}
+
+/** The part of the GSXR binary codec (host/gsxr.ts) that other host files call. */
+interface GoSXGSXR {
+  version: number;
+  TARGET_DOM: number;
+  applyBytes(bytes: Uint8Array, options?: { skipTargets?: number }): number;
 }

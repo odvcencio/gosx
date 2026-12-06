@@ -1,6 +1,6 @@
 'use strict';
 // Fixture-level tests for the alpha-mask ROUTING slice in
-// scene3d-material-ior-browser.cjs. Executes the pure fixture+case source
+// scene3d-material-ior-browser.cts. Executes the pure fixture+case source
 // prefix, verifies the exact eight-case routing inventory per backend with
 // control references and real props (no alphaMode), distinguishes input vs
 // effective alpha cutoff, compiles the ACTUAL PRELOAD and READ strings, and
@@ -16,7 +16,7 @@ const vm = require('node:vm');
 const zlib = require('node:zlib');
 
 const SRC = fs.readFileSync(
-  path.join(__dirname, 'testdata', 'scene3d-material-ior-browser.cjs'), 'utf8');
+  path.join(__dirname, 'testdata', 'scene3d-material-ior-browser.cts'), 'utf8');
 const start = SRC.indexOf('function buildQuadGLB(');
 const end = SRC.indexOf('const byName =');
 assert.ok(start >= 0 && end > start, 'slice markers found');
