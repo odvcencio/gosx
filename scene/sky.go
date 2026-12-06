@@ -54,6 +54,21 @@ type Sky struct {
 	// SunDiskRadius is the drawn sun's angular radius in degrees, 0 to 5.
 	// Default 0.53. A negative value hides the disk.
 	SunDiskRadius float64 `json:"sunDiskRadius,omitempty"`
+	// HorizonTint is a "#rgb" or "#rrggbb" colour that the sky mixes into
+	// its radiance near the horizon, strongest on the sun's side, for a
+	// warm golden-hour glow that Turbidity, Rayleigh and MieCoefficient
+	// cannot give without losing the blue at the top. It does nothing until
+	// HorizonTintStrength is above 0. The colour is sRGB, decoded with
+	// gamma 2.2 and quantized to 8 bits per channel.
+	HorizonTint string `json:"horizonTint,omitempty"`
+	// HorizonTintStrength, 0 to 1, is how far the tint replaces the
+	// radiance where the tint weight is 1 (at the horizon, facing the
+	// sun). Default 0: no tint.
+	HorizonTintStrength float64 `json:"horizonTintStrength,omitempty"`
+	// ZenithDarken, 0 to 1, scales the radiance down at high elevation so
+	// the top of the frame reads deeper while the horizon glows. At the
+	// zenith the radiance is multiplied by 1 - ZenithDarken. Default 0.
+	ZenithDarken float64 `json:"zenithDarken,omitempty"`
 	// Night adds stars and a moon with phase to a physical sky, and gives the
 	// ocean a moon path once the sun is down. Nil keeps the sky as it was.
 	Night *SkyNight `json:"night,omitempty"`
@@ -85,6 +100,9 @@ func normalizeSky(s *Sky) *Sky {
 		if out.SunDiskRadius > 5 {
 			out.SunDiskRadius = 5
 		}
+		out.HorizonTint = strings.TrimSpace(s.HorizonTint)
+		out.HorizonTintStrength = clampSkyParam(s.HorizonTintStrength, 0, 1)
+		out.ZenithDarken = clampSkyParam(s.ZenithDarken, 0, 1)
 		out.Night = normalizeSkyNight(s.Night, out.SunDirection)
 		// Canvas2D and any backend that cannot draw the physical pass fall
 		// back to the gradient stops, so fill unset stops from the model.

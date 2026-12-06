@@ -1,6 +1,9 @@
 package scene
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"strings"
@@ -144,6 +147,174 @@ func TestPhysicalSkyNeverProducesNaN(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// skyGridDirections is the direction grid that the zero-value tests sweep:
+// elevations from below the horizon to the zenith around the full compass.
+func skyGridDirections() []Vector3 {
+	var dirs []Vector3
+	for el := -20.0; el <= 90; el += 5 {
+		for az := 0.0; az < 360; az += 30 {
+			dirs = append(dirs, SunDirectionFromAngles(el, az))
+		}
+	}
+	return dirs
+}
+
+// skyGridHash hashes the bit patterns of PhysicalRadiance over the grid, for
+// a set of skies, with and without the sun disk.
+func skyGridHash(skies []Sky) string {
+	h := sha256.New()
+	var buf [8]byte
+	for _, s := range skies {
+		for _, dir := range skyGridDirections() {
+			for _, disk := range []bool{false, true} {
+				r, g, b := s.PhysicalRadiance(dir, disk)
+				for _, v := range []float64{r, g, b} {
+					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(v))
+					h.Write(buf[:])
+				}
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func skyGridSkies() []Sky {
+	return []Sky{
+		{Mode: "physical"},
+		{Mode: "physical", SunDirection: SunDirectionFromAngles(2, 40), Rayleigh: 5, Intensity: 0.68},
+		{Mode: "physical", SunDirection: SunDirectionFromAngles(45, 200), Turbidity: 4, MieCoefficient: 0.02, MieDirectionalG: 0.9},
+		{Mode: "physical", SunDirection: SunDirectionFromAngles(-4, 10), Turbidity: 16, Rayleigh: 3, SunDiskRadius: 2},
+	}
+}
+
+// TestPhysicalSkyZeroTintFieldsAreBitIdentical pins the output of the model
+// with HorizonTint, HorizonTintStrength and ZenithDarken unset. The hash was
+// computed with the code before those fields existed (origin/main,
+// 6 December 2026), so a changed bit anywhere on the grid fails the test.
+func TestPhysicalSkyZeroTintFieldsAreBitIdentical(t *testing.T) {
+	const before = "f0a371a4623267b94b4491f3ce49047edb663c501f17c9b1afc455290601af2e"
+	if got := skyGridHash(skyGridSkies()); got != before {
+		t.Fatalf("zero-value sky changed: hash %s, want %s", got, before)
+	}
+	// A tint colour with zero strength, and a strength with no colour, are
+	// also exact no-ops.
+	var withColour, withStrength []Sky
+	for _, s := range skyGridSkies() {
+		c := s
+		c.HorizonTint = "#ff8040"
+		withColour = append(withColour, c)
+		d := s
+		d.HorizonTintStrength = 0.8
+		withStrength = append(withStrength, d)
+	}
+	if got := skyGridHash(withColour); got != before {
+		t.Fatalf("tint colour with zero strength changed the output: %s", got)
+	}
+	if got := skyGridHash(withStrength); got != before {
+		t.Fatalf("tint strength with no colour changed the output: %s", got)
+	}
+}
+
+func skyDisplayByte(v float64) int { return int(math.Round(srgbEncodeSky(acesSky(v)) * 255)) }
+
+func skyDisplayRGB(s Sky, dir Vector3) [3]int {
+	r, g, b := s.PhysicalRadiance(dir, false)
+	return [3]int{skyDisplayByte(r), skyDisplayByte(g), skyDisplayByte(b)}
+}
+
+// TestPhysicalSkyHorizonTintWarmsSunSideAndKeepsBlueZenith is the sunset case
+// from issue 989: a 2 degree sun with high Rayleigh gives a mauve horizon.
+func TestPhysicalSkyHorizonTintWarmsSunSideAndKeepsBlueZenith(t *testing.T) {
+	base := Sky{Mode: "physical", SunDirection: SunDirectionFromAngles(2, 0), Rayleigh: 5, Intensity: 0.68}
+	tinted := base
+	tinted.HorizonTint = "#ff6a2a"
+	tinted.HorizonTintStrength = 0.85
+	tinted.ZenithDarken = 0.35
+
+	sunSide := SunDirectionFromAngles(4, 0)
+	away := SunDirectionFromAngles(4, 180)
+	zenith := Vector3{Y: 1}
+
+	was := skyDisplayRGB(base, sunSide)
+	now := skyDisplayRGB(tinted, sunSide)
+	t.Logf("sun side near horizon: base rgb %v (r-b %d), tinted rgb %v (r-b %d)", was, was[0]-was[2], now, now[0]-now[2])
+	if now[0]-now[2] < 40 {
+		t.Fatalf("tinted sun-side red-blue = %d, want >= 40 (rgb %v)", now[0]-now[2], now)
+	}
+	if was[0]-was[2] >= 40 {
+		t.Fatalf("the untinted sky already reaches red-blue %d; the test does not show the tint", was[0]-was[2])
+	}
+	top := skyDisplayRGB(tinted, zenith)
+	t.Logf("zenith: tinted rgb %v, base rgb %v", top, skyDisplayRGB(base, zenith))
+	if top[2] <= top[0] {
+		t.Fatalf("zenith blue %d must exceed red %d", top[2], top[0])
+	}
+	// The tint fades away from the sun and towards the zenith.
+	opposite := skyDisplayRGB(tinted, away)
+	if opposite[0]-opposite[2] >= now[0]-now[2] {
+		t.Fatalf("anti-sun red-blue %d should be below sun-side %d", opposite[0]-opposite[2], now[0]-now[2])
+	}
+	if hi := skyDisplayRGB(tinted, SunDirectionFromAngles(60, 0)); hi[2] <= hi[0] {
+		t.Fatalf("blue should lead red high in the sky: %v", hi)
+	}
+	// ZenithDarken lowers the zenith and leaves the horizon alone.
+	noDark := tinted
+	noDark.ZenithDarken = 0
+	r0, _, _ := noDark.PhysicalRadiance(zenith, false)
+	r1, _, _ := tinted.PhysicalRadiance(zenith, false)
+	if math.Abs(r1-r0*(1-0.35)) > 1e-12*r0 {
+		t.Fatalf("zenith darken: %v, want %v", r1, r0*0.65)
+	}
+	h0, _, _ := noDark.PhysicalRadiance(Vector3{X: 1, Y: 0.05}, false)
+	h1, _, _ := tinted.PhysicalRadiance(Vector3{X: 1, Y: 0.05}, false)
+	if h0 != h1 {
+		t.Fatalf("ZenithDarken changed the horizon: %v vs %v", h0, h1)
+	}
+}
+
+// TestPhysicalSkyHorizonTintFormula checks the terms against hand-computed values.
+func TestPhysicalSkyHorizonTintFormula(t *testing.T) {
+	s := Sky{Mode: "physical", SunDirection: SunDirectionFromAngles(3, 90), HorizonTint: "#ff8000", HorizonTintStrength: 0.5}
+	plain := s
+	plain.HorizonTint = ""
+	dir := normalizeSunDirection(SunDirectionFromAngles(10, 90+60))
+	w := math.Pow(1-dir.Y, 3)
+	sun := normalizeSunDirection(s.SunDirection)
+	face := 0.5 + 0.5*(dir.X*sun.X+dir.Z*sun.Z)/math.Sqrt((dir.X*dir.X+dir.Z*dir.Z)*(sun.X*sun.X+sun.Z*sun.Z))
+	k := w * face * 0.5
+	tint := [3]float64{math.Pow(1, 2.2), math.Pow(128.0/255, 2.2), 0}
+	r, g, b := s.PhysicalRadiance(dir, false)
+	pr, pg, pb := plain.PhysicalRadiance(dir, false)
+	for i, pair := range [][2]float64{{r, pr}, {g, pg}, {b, pb}} {
+		want := pair[1]*(1-k) + tint[i]*k
+		if math.Abs(pair[0]-want) > 1e-12 {
+			t.Fatalf("channel %d = %v, want %v", i, pair[0], want)
+		}
+	}
+}
+
+func TestPhysicalSkyHorizonTintNormalizeAndWire(t *testing.T) {
+	n := normalizeSky(&Sky{Mode: "physical", HorizonTint: " #ff8000 ", HorizonTintStrength: 4, ZenithDarken: -1})
+	if n.HorizonTint != "#ff8000" || n.HorizonTintStrength != 1 || n.ZenithDarken != 0 {
+		t.Fatalf("normalized = %q %v %v", n.HorizonTint, n.HorizonTintStrength, n.ZenithDarken)
+	}
+	raw, err := json.Marshal(normalizeSky(&Sky{Mode: "physical"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"horizonTint", "zenithDarken"} {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("an unset field leaks %q onto the wire: %s", key, raw)
+		}
+	}
+	raw, _ = json.Marshal(n)
+	for _, key := range []string{`"horizonTint":"#ff8000"`, `"horizonTintStrength":1`} {
+		if !strings.Contains(string(raw), key) {
+			t.Fatalf("wire lacks %s: %s", key, raw)
 		}
 	}
 }

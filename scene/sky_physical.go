@@ -3,6 +3,7 @@ package scene
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"m31labs.dev/gosx/det"
 )
@@ -64,6 +65,29 @@ type physicalSkyParams struct {
 	diskCos      float64
 	g            float64
 	intensity    float64
+	// Horizon tint and zenith darkening. tintStrength and darken are exactly
+	// 0 when unset, which makes both terms exact no-ops.
+	tint         [3]float64
+	tintStrength float64
+	darken       float64
+}
+
+// physicalSkyTintGamma decodes the 8-bit sRGB tint colour to the sky's
+// radiance units. The shaders use the same exponent.
+const physicalSkyTintGamma = 2.2
+
+// physicalSkyTint parses HorizonTint ("#rgb" or "#rrggbb") into 8-bit
+// channels and reports false for a missing or malformed colour.
+func physicalSkyTint(hex string) ([3]int, bool) {
+	hex = strings.TrimSpace(hex)
+	if !strings.HasPrefix(hex, "#") {
+		return [3]int{}, false
+	}
+	rgb, ok := crowdHexRGB(hex)
+	if !ok {
+		return [3]int{}, false
+	}
+	return [3]int{int(rgb[0]), int(rgb[1]), int(rgb[2])}, true
 }
 
 func physicalSkyDefault(v, def float64) float64 {
@@ -81,6 +105,13 @@ func newPhysicalSkyParams(s Sky) physicalSkyParams {
 	g := physicalSkyDefault(s.MieDirectionalG, physicalSkyDefaultMieG)
 	disk := physicalSkyDefault(s.SunDiskRadius, physicalSkyDefaultDiskDeg)
 	p := physicalSkyParams{sun: sun, g: g, intensity: physicalSkyDefault(s.Intensity, 1)}
+	if rgb, ok := physicalSkyTint(s.HorizonTint); ok {
+		for i := range rgb {
+			p.tint[i] = float64(det.Pow(float64(rgb[i])/255, physicalSkyTintGamma))
+		}
+		p.tintStrength = math.Max(0, math.Min(1, s.HorizonTintStrength))
+	}
+	p.darken = math.Max(0, math.Min(1, s.ZenithDarken))
 	zenith := det.Acos(math.Max(-1, math.Min(1, sun.Y)))
 	p.sunE = float64(physicalSkySunEE * math.Max(0, 1-det.Exp(-((physicalSkySunCutoff-zenith)/physicalSkySunSteepness))))
 	p.sunFade = 1 - math.Max(0, math.Min(1, 1-det.Exp(sun.Y)))
@@ -139,9 +170,45 @@ func (p physicalSkyParams) radiance(dir Vector3) [3]float64 {
 		lin = float64(lin * mix1(1, det.Pow(math.Max(float64(p.sunE*scatter*fex), 0), 0.5), horizonMix))
 		l0 := float64(0.1*fex) + float64(p.sunE*19000*fex*disk)
 		color := float64((lin+l0)*0.04) + offset[i]
-		out[i] = float64(det.Pow(math.Max(color, 0), exponent) * p.intensity)
+		out[i] = det.Pow(math.Max(color, 0), exponent)
+	}
+	out = p.shape(dir, out)
+	for i := range out {
+		out[i] = float64(out[i] * p.intensity)
 	}
 	return out
+}
+
+// shape applies ZenithDarken and the horizon tint to the radiance, in that
+// order. The shaders do the same after the Preetham terms.
+//
+//	darkening: rad *= 1 - ZenithDarken * smoothstep(0.2, 1, dir.y)
+//	tint:      w = pow(1 - max(dir.y, 0), 3)
+//	           face = 0.5 + 0.5 * dot(dirXZ, sunXZ) / sqrt(max(|dirXZ|^2 * |sunXZ|^2, 1e-12))
+//	           k = w * face * HorizonTintStrength
+//	           rad = rad * (1 - k) + tint * k
+//
+// A zero ZenithDarken or HorizonTintStrength skips its term, so the output
+// is bit-identical to a sky that never had the fields.
+func (p physicalSkyParams) shape(dir Vector3, rad [3]float64) [3]float64 {
+	if p.darken > 0 {
+		scale := 1 - float64(p.darken*smoothstepSky(0.2, 1, dir.Y))
+		for i := range rad {
+			rad[i] = float64(rad[i] * scale)
+		}
+	}
+	if p.tintStrength > 0 {
+		w := det.Pow(1-math.Max(dir.Y, 0), 3)
+		dd := float64(dir.X*dir.X) + float64(dir.Z*dir.Z)
+		ss := float64(p.sun.X*p.sun.X) + float64(p.sun.Z*p.sun.Z)
+		dot := float64(dir.X*p.sun.X) + float64(dir.Z*p.sun.Z)
+		face := 0.5 + float64(0.5*dot/math.Sqrt(math.Max(float64(dd*ss), 1e-12)))
+		k := float64(float64(w*face) * p.tintStrength)
+		for i := range rad {
+			rad[i] = float64(rad[i]*(1-k)) + float64(p.tint[i]*k)
+		}
+	}
+	return rad
 }
 
 func smoothstepSky(e0, e1, x float64) float64 {

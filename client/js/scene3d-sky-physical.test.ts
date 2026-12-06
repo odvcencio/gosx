@@ -1,6 +1,10 @@
 "use strict";
 
 const test = require("node:test");
+const { execFileSync, spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const assert = require("node:assert/strict");
 const {
   createBoardWebGPUHarness, createWebGLRendererForPost, makePointsBundle,
@@ -97,5 +101,78 @@ test("the sky pass draws the night function only in the sky shaders and packs th
   h.renderer.render(bundle, { width: 64, height: 64 });
   const sky = h.fake.state.shaderModules.find(m => m.label === "gosx-sky");
   assert.match(sky.desc ? sky.desc.code : sky.code, /fn gosxNightSky\(/);
+  h.renderer.dispose();
+});
+
+// The same sky as TestPhysicalSkyHorizonTintWarmsSunSideAndKeepsBlueZenith in
+// scene/sky_physical_test.go. TINT_GOLDEN holds PhysicalRadiance from the Go
+// model (printed to 12 digits) for each direction, with Intensity 1.
+function tintSky() {
+  const el = 2 * Math.PI / 180;
+  return { mode: "physical", sunDirection: { x: 0, y: Math.sin(el), z: -Math.cos(el) }, rayleigh: 5,
+    horizonTint: "#ff6a2a", horizonTintStrength: 0.85, zenithDarken: 0.35 };
+}
+function fromAngles(elevation: number, azimuth: number) {
+  const el = elevation * Math.PI / 180, az = azimuth * Math.PI / 180;
+  return [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
+}
+const TINT_GOLDEN = [
+  [[4, 0], [1.59185785585, 0.514859662106, 0.288365166344]],
+  [[4, 180], [0.510307896412, 0.374278799812, 0.346761695256]],
+  [[30, 50], [0.390931778835, 0.3991985224, 0.375236419909]],
+  [[90, 0], [0.138357808497, 0.20091881472, 0.2469166395]],
+  [[-3, 20], [0.920482086801, 0.202214484014, 0.0925327583272]],
+];
+
+test("horizon tint and zenith darken pack into the parameter block and match the Go model", async () => {
+  const h = await createBoardWebGPUHarness({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const sky = api.normalizeSceneEnvironment({ sky: tintSky() }).sky;
+  assert.equal(sky.horizonTint, "#ff6a2a");
+  const block = new Float32Array(16);
+  api.sceneSkyPhysicalParams(sky, block, 0);
+  assert.equal(block[13], 0xff * 65536 + 0x6a * 256 + 0x2a, "colour packs as r*65536 + g*256 + b");
+  assert.ok(Math.abs(block[14] - 0.85) < 1e-7 && Math.abs(block[15] - 0.35) < 1e-7);
+  const out = new Float32Array(3);
+  for (const [[el, az], want] of TINT_GOLDEN) {
+    const d = fromAngles(el, az);
+    api.sceneSkyPhysicalRadianceInto(block, d[0], d[1], d[2], out, 0);
+    want.forEach((w, i) => assert.ok(Math.abs(out[i] - w) <= 2e-4 * Math.max(w, 0.05), `el ${el} az ${az} channel ${i}: ${out[i]} vs Go ${w}`));
+  }
+  // Unset fields pack to exact zeros and leave the radiance untouched.
+  const plain = new Float32Array(16);
+  api.sceneSkyPhysicalParams(api.normalizeSceneEnvironment({ sky: goldenSky() }).sky, plain, 0);
+  assert.deepEqual(Array.from(plain.slice(13)), [0, 0, 0]);
+  const colourOnly = new Float32Array(16), strengthOnly = new Float32Array(16);
+  api.sceneSkyPhysicalParams({ mode: "physical", horizonTint: "#ff0000" }, colourOnly, 0);
+  api.sceneSkyPhysicalParams({ mode: "physical", horizonTintStrength: 1, horizonTint: "red" }, strengthOnly, 0);
+  assert.deepEqual([Array.from(colourOnly.slice(13)), Array.from(strengthOnly.slice(13))], [[0, 0, 0], [0, 0, 0]]);
+  const a = new Float32Array(3), b = new Float32Array(3);
+  api.sceneSkyPhysicalRadianceInto(plain, 0.3, 0.05, -0.9, a, 0);
+  api.sceneSkyPhysicalRadianceInto(Float32Array.from(plain), 0.3, 0.05, -0.9, b, 0);
+  assert.deepEqual(Array.from(a), Array.from(b));
+  const clamped = api.normalizeSceneEnvironment({ sky: { mode: "physical", horizonTintStrength: 7, zenithDarken: -2 } }).sky;
+  assert.deepEqual([clamped.horizonTintStrength, clamped.zenithDarken], [1, 0]);
+  h.renderer.dispose();
+});
+
+test("the GLSL and WGSL sky functions carry the same tint and darken terms and compile", async () => {
+  const h = await createBoardWebGPUHarness({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const glsl = api.sceneSkyPhysicalShaderSource("glsl"), wgsl = api.sceneSkyPhysicalShaderSource("wgsl");
+  for (const src of [glsl, wgsl]) {
+    for (const term of ["65536", "256", "2.2", "smoothstep(0.2, 1", "1e-12", "tint.z", "tint.y"]) assert.ok(src.includes(term), `shader lacks ${term}`);
+  }
+  // Compile both with the reference front ends when they are installed.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-sky-tint-"));
+  try {
+    const call = "gosxPhysicalSky(vec3(0., 1., 0.), vec4(1.), vec4(1.), vec4(0., 1., 0., 2.), 0.8, vec3(1., 0.5, 0.2))";
+    fs.writeFileSync(path.join(dir, "sky.frag"), `#version 300 es\nprecision highp float;\nout vec4 o;\n${glsl}\nvoid main() { o = vec4(${call}, 1.); }\n`);
+    const glslang = spawnSync("glslangValidator", [path.join(dir, "sky.frag")], { encoding: "utf8" });
+    if (!glslang.error) assert.equal(glslang.status, 0, glslang.stdout + glslang.stderr);
+    fs.writeFileSync(path.join(dir, "sky.wgsl"), `${wgsl}\n@fragment fn main() -> @location(0) vec4f { return vec4f(gosxPhysicalSky(vec3f(0.0, 1.0, 0.0), vec4f(1.0), vec4f(1.0), vec4f(0.0, 1.0, 0.0, 2.0), 0.8, vec3f(1.0, 0.5, 0.2)), 1.0); }\n`);
+    const naga = spawnSync("naga", [path.join(dir, "sky.wgsl")], { encoding: "utf8" });
+    if (!naga.error) assert.equal(naga.status, 0, naga.stdout + naga.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   h.renderer.dispose();
 });
