@@ -296,6 +296,14 @@ var docsCatalog = []DocSection{
 				Keywords:    []string{"ribbon", "trail", "tail", "line", "projectile"},
 			},
 			{
+				Title:       "Overlays",
+				Href:        "/docs/guides/overlays",
+				Description: "Keep a ground marker or ring visible through characters and other nearer geometry.",
+				Section:     "visual",
+				Source:      "docs/scene3d-overlay.md",
+				Keywords:    []string{"overlay", "depth", "marker", "ring", "always on top", "depth bias"},
+			},
+			{
 				Title:       "Vessels",
 				Href:        "/docs/guides/vessels",
 				Description: "Sail a model across the ocean: deterministic ship motion with walkable decks.",

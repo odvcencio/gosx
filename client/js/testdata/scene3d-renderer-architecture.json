@@ -1764,7 +1764,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderFrame@8111:5",
+      "name": "renderFrame@8118:5",
       "lines": 346,
       "cyclomatic": 119,
       "cognitive": 169,
@@ -1773,7 +1773,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "prepareRigidMeshBatches@8900:5",
+      "name": "prepareRigidMeshBatches@8907:5",
       "lines": 148,
       "cyclomatic": 86,
       "cognitive": 198,
@@ -1782,7 +1782,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPBRObjectList@9230:5",
+      "name": "drawPBRObjectList@9237:5",
       "lines": 258,
       "cyclomatic": 88,
       "cognitive": 207,
@@ -1791,7 +1791,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPointsEntries@9664:5",
+      "name": "drawPointsEntries@9671:5",
       "lines": 187,
       "cyclomatic": 59,
       "cognitive": 120,
@@ -1800,7 +1800,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawInstancedMeshes@9811:5",
+      "name": "drawInstancedMeshes@9837:5",
       "lines": 171,
       "cyclomatic": 55,
       "cognitive": 109,
@@ -1809,7 +1809,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuStartTextureLoad@1568:3",
+      "name": "wgpuStartTextureLoad@1571:3",
       "lines": 97,
       "cyclomatic": 39,
       "cognitive": 88,
@@ -1819,7 +1819,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuCreateSceneColorPipeline@1845:3",
+      "name": "wgpuCreateSceneColorPipeline@1848:3",
       "lines": 26,
       "cyclomatic": 2,
       "cognitive": 1,
@@ -1828,7 +1828,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuCreatePostProcessor@2090:3",
+      "name": "wgpuCreatePostProcessor@2093:3",
       "lines": 712,
       "cyclomatic": 152,
       "cognitive": 245,
@@ -1838,7 +1838,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "anonymous@2506:14",
+      "name": "anonymous@2509:14",
       "lines": 288,
       "cyclomatic": 41,
       "cognitive": 108,
@@ -1848,7 +1848,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPUPicker@2976:3",
+      "name": "createSceneWebGPUPicker@2979:3",
       "lines": 416,
       "cyclomatic": 118,
       "cognitive": 173,
@@ -1857,7 +1857,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "queuePick@3138:5",
+      "name": "queuePick@3141:5",
       "lines": 31,
       "cyclomatic": 9,
       "cognitive": 18,
@@ -1866,7 +1866,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@5066:3",
+      "name": "createSceneWebGPURenderer@5069:3",
       "lines": 622,
       "cyclomatic": 64,
       "cognitive": 73,
@@ -1912,7 +1912,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@2969:3",
+      "name": "drawPointsEntries@2978:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -1921,7 +1921,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@3343:3",
+      "name": "drawBoardLabels@3352:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,
@@ -1930,7 +1930,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "render@4431:3",
+      "name": "render@4434:3",
       "lines": 731,
       "cyclomatic": 267,
       "cognitive": 327,
@@ -1980,7 +1980,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuLoadMipStream@1269:3",
+      "name": "wgpuLoadMipStream@1272:3",
       "lines": 45,
       "cyclomatic": 21,
       "cognitive": 39,
@@ -2000,7 +2000,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuPostAtmosphereVolumetrics@2080:3",
+      "name": "wgpuPostAtmosphereVolumetrics@2083:3",
       "lines": 200,
       "cyclomatic": 40,
       "cognitive": 60,

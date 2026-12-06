@@ -37,6 +37,15 @@
   `DiffScene` turns a points-only change into it. The renderer lives in the lazy
   `bootstrap-feature-scene3d-ribbon.js` chunk, advertised only for scenes that
   declare a ribbon. Guide: `docs/scene3d-ribbons.md`. Closes #992 (option 1).
+- Scene3D overlays: `scene.Mesh`, `scene.InstancedMesh` and `scene.Ribbon` take `Overlay`
+  (`scene.OverlayAlways`, `scene.OverlayBias`) and `OverlayOrder`, so a ground marker
+  stays visible through characters standing on it. An overlay draws after the opaque, alpha
+  and additive passes and before post-processing, never writes depth, and keeps its
+  material's blending. `OverlayAlways` turns the depth test off; `OverlayBias` keeps it and
+  pulls the object toward the camera by a fixed depth bias. Both WebGL2 and WebGPU honour
+  it; WebGPU uses its own pipeline variant per mode. See `docs/scene3d-overlay.md`. Proof:
+  `go test ./scene -run Overlay`, `node --test client/js/scene3d-overlay.test.ts`.
+
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
