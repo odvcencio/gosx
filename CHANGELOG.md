@@ -160,6 +160,12 @@
 
 ### Fixed
 
+- The rooms e2e test (`TestDocsRoomsDemoPlaysAFullRoundWithABot`) no longer
+  fails when the client reports the zero room phase, `unknown`, before the
+  room's first phase arrives. The phase-order check now skips a leading
+  `unknown` as it already skipped a leading `lobby`. Seen on hosted CI as
+  "phase order [unknown countdown running results]".
+
 - The game-stress smoke test (`e2e/game_stress_e2e_test.go`) now waits for the
   engine to send the tick-300 state hash before it collects. On a slow runner
   the main-thread engine reached tick 300 after the fixed 12 s window ended, so
