@@ -174,6 +174,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["text-atlas"] = gates["text-atlas"] || p.NeedsTextAtlases()
 		gates["terrain"] = gates["terrain"] || p.NeedsTerrain()
 		gates["crowd"] = gates["crowd"] || p.NeedsCrowds()
+		gates["ribbon"] = gates["ribbon"] || p.NeedsRibbons()
 		particles, meshes := p.ComputeParticles, p.InstancedMeshes
 		points, animations := p.Points, p.Animations
 		regular, crowds := p.Models, p.InstancedGLBMeshes

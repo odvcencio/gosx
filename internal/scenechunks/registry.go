@@ -248,6 +248,8 @@ func specs() []Spec {
 				"../runtime/scene3d/crowd-glsl.ts",
 				"../runtime/scene3d/crowd-wgsl.ts",
 				"../runtime/scene3d/crowd.ts"),
+			chunk("ribbon", "__gosx_scene3d_ribbon_api", "", "ribbons", 0, 0, true,
+				"../runtime/scene3d/ribbon.ts"),
 			chunk("zoom", "__gosx_runtime_api.scene3DZoom", "", "controlZoom, optics or experienceRef", 0, 0, false,
 				"../runtime/scene3d/mount-pan.ts",
 				"../runtime/scene3d/mount-zoom.ts"),
