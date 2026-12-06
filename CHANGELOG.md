@@ -138,6 +138,11 @@
 
 ### Fixed
 
+- CI: the full race run no longer times out in `cmd/gosx`. Four of the last five
+  main runs hit the 60-minute package alarm, and the one pass took 2847s. It was
+  not a hang: the production-build tests run Brotli quality 11 under `-race`.
+  The new `go-race-cli` job (`make test-race-cli CLI_SHARD=0|1|2`) runs the
+  package in three shards with a 40-minute alarm each.
 - A page served without a runtime build (for example under `go test` or bare `go run`) again carries its data: the `gosx-manifest` JSON (commands, stores, signals, engines) and the document contract's feature paths stay in the HTML, with `bootstrapMode` set to `none`. Since `d6ee4a7612` the server dropped them along with the script tags, which broke consumer tests that read the manifest (cicada's shell tests). Only the executable script, preload and navigation tags are left out now.
 - `action.Typed.Handler` now queues the action's declared tags when the
   handler returns `action.Redirect(...)`. The redirect is a successful commit
