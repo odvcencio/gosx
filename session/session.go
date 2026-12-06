@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -35,6 +36,12 @@ const (
 	defaultCSRFKey              = "__gosx_csrf"
 	defaultCSRFField            = "csrf_token"
 	hostCookiePrefix            = "__Host-"
+
+	// HKDF info strings for the v3 cookie format. Encryption and signing
+	// use separate derived keys so a leak or misuse of one does not
+	// compromise the other.
+	sessionV3EncryptionHKDFInfo = "gosx/session/v3/aes-256-gcm"
+	sessionV3SigningHKDFInfo    = "gosx/session/v3/hmac-sha256"
 )
 
 const (
@@ -749,13 +756,17 @@ func (m *Manager) encode(store *Store) (string, error) {
 		return "", err
 	}
 	if m.opts.Encrypt {
-		encrypted, err := encryptSessionPayload(m.secret, payload)
+		encrypted, err := encryptSessionPayloadV3(m.secret, m.opts.CookieName, payload)
 		if err != nil {
 			return "", err
 		}
 		body := base64.RawURLEncoding.EncodeToString(encrypted)
-		signature := sessionSignature(m.secret, []byte("v2."+body))
-		return "v2." + body + "." + base64.RawURLEncoding.EncodeToString(signature), nil
+		signingKey, err := deriveSessionV3SigningKey(m.secret)
+		if err != nil {
+			return "", err
+		}
+		signature := sessionSignature(signingKey, []byte("v3."+body))
+		return "v3." + body + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 	}
 	body := base64.RawURLEncoding.EncodeToString(payload)
 	signature := sessionSignature(m.secret, payload)
@@ -779,14 +790,17 @@ func (m *Manager) decodeCookie(value string) (sessionEnvelope, bool, error) {
 		envelope, refresh, err = m.decodeLegacyCookie(parts[0], parts[1])
 	case len(parts) == 3 && parts[0] == "v2":
 		envelope, refresh, err = m.decodeEncryptedCookie(parts[1], parts[2])
+	case len(parts) == 3 && parts[0] == "v3":
+		envelope, refresh, err = m.decodeEncryptedV3Cookie(parts[1], parts[2])
 	default:
 		return sessionEnvelope{}, false, fmt.Errorf("invalid session cookie format")
 	}
 	if err != nil {
 		return sessionEnvelope{}, false, err
 	}
-	// Both cookie formats carry the issuance timestamp in the signed payload,
-	// so one age check covers the legacy 2-part cookie and the v2 cookie.
+	// All cookie formats carry the issuance timestamp in the signed payload,
+	// so one age check covers the legacy 2-part cookie, the v2 cookie and
+	// the v3 cookie.
 	ageRefresh, err := m.checkEnvelopeAge(envelope)
 	if err != nil {
 		return sessionEnvelope{}, false, err
@@ -853,6 +867,8 @@ func (m *Manager) decodeLegacyCookie(payloadPart, signaturePart string) (session
 	return envelope, keyIndex != 0 || m.opts.Encrypt, err
 }
 
+// decodeEncryptedCookie opens a legacy v2 cookie (SHA-256(secret)
+// AES-GCM key, nil AAD, HMAC with the raw secret over "v2."+body).
 func (m *Manager) decodeEncryptedCookie(bodyPart, signaturePart string) (sessionEnvelope, bool, error) {
 	ciphertext, err := base64.RawURLEncoding.DecodeString(bodyPart)
 	if err != nil {
@@ -872,6 +888,33 @@ func (m *Manager) decodeEncryptedCookie(bodyPart, signaturePart string) (session
 		return sessionEnvelope{}, false, err
 	}
 	envelope, err := decodeSessionEnvelope(payload)
+	// v2 is a previous wire format: rewrite it as v3 when this manager
+	// encrypts, mirroring how a legacy cookie is upgraded.
+	return envelope, keyIndex != 0 || m.opts.Encrypt, err
+}
+
+// decodeEncryptedV3Cookie opens a v3 cookie: HMAC-SHA256 with the
+// HKDF-derived signing key over "v3."+body, then AES-256-GCM with the
+// HKDF-derived encryption key and []byte(cookieName+":v3") as AAD.
+func (m *Manager) decodeEncryptedV3Cookie(bodyPart, signaturePart string) (sessionEnvelope, bool, error) {
+	ciphertext, err := base64.RawURLEncoding.DecodeString(bodyPart)
+	if err != nil {
+		return sessionEnvelope{}, false, err
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(signaturePart)
+	if err != nil {
+		return sessionEnvelope{}, false, err
+	}
+	signed := []byte("v3." + bodyPart)
+	keyIndex, ok := m.matchingV3Secret(signed, signature)
+	if !ok {
+		return sessionEnvelope{}, false, fmt.Errorf("invalid session signature")
+	}
+	payload, err := decryptSessionPayloadV3(m.secretAt(keyIndex), m.opts.CookieName, ciphertext)
+	if err != nil {
+		return sessionEnvelope{}, false, err
+	}
+	envelope, err := decodeSessionEnvelope(payload)
 	return envelope, keyIndex != 0, err
 }
 
@@ -886,6 +929,22 @@ func decodeSessionEnvelope(payload []byte) (sessionEnvelope, error) {
 func (m *Manager) matchingSecret(message []byte, signature []byte) (int, bool) {
 	for i := 0; i < 1+len(m.previousSecrets); i++ {
 		if subtle.ConstantTimeCompare(sessionSignature(m.secretAt(i), message), signature) == 1 {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// matchingV3Secret reports which secret (current first, then
+// PreviousSecrets in order) produced a v3 signature, deriving the
+// signing key for each candidate.
+func (m *Manager) matchingV3Secret(message []byte, signature []byte) (int, bool) {
+	for i := 0; i < 1+len(m.previousSecrets); i++ {
+		signingKey, err := deriveSessionV3SigningKey(m.secretAt(i))
+		if err != nil {
+			continue
+		}
+		if subtle.ConstantTimeCompare(sessionSignature(signingKey, message), signature) == 1 {
 			return i, true
 		}
 	}
@@ -950,6 +1009,67 @@ func decryptSessionPayload(secret []byte, ciphertext []byte) ([]byte, error) {
 func sessionEncryptionKey(secret []byte) []byte {
 	sum := sha256.Sum256(secret)
 	return sum[:]
+}
+
+// deriveSessionV3EncryptionKey derives the 32-byte AES-256-GCM key for
+// the v3 format via HKDF-SHA256 with info "gosx/session/v3/aes-256-gcm".
+func deriveSessionV3EncryptionKey(secret []byte) ([]byte, error) {
+	return hkdf.Key(sha256.New, secret, nil, sessionV3EncryptionHKDFInfo, 32)
+}
+
+// deriveSessionV3SigningKey derives the 32-byte HMAC-SHA256 key for the
+// v3 format via HKDF-SHA256 with info "gosx/session/v3/hmac-sha256".
+func deriveSessionV3SigningKey(secret []byte) ([]byte, error) {
+	return hkdf.Key(sha256.New, secret, nil, sessionV3SigningHKDFInfo, 32)
+}
+
+// encryptSessionPayloadV3 seals payload with the HKDF-derived AES-256-GCM
+// key, binding []byte(cookieName+":v3") as AAD. The returned bytes are
+// nonce || sealed payload, matching the v2 layout.
+func encryptSessionPayloadV3(secret []byte, cookieName string, payload []byte) ([]byte, error) {
+	encryptionKey, err := deriveSessionV3EncryptionKey(secret)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(encryptionKey)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, len(nonce)+len(payload)+aead.Overhead())
+	out = append(out, nonce...)
+	out = aead.Seal(out, nonce, payload, []byte(cookieName+":v3"))
+	return out, nil
+}
+
+// decryptSessionPayloadV3 opens a payload sealed by
+// encryptSessionPayloadV3, requiring the same cookie-name AAD.
+func decryptSessionPayloadV3(secret []byte, cookieName string, ciphertext []byte) ([]byte, error) {
+	encryptionKey, err := deriveSessionV3EncryptionKey(secret)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(encryptionKey)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(ciphertext) < aead.NonceSize() {
+		return nil, fmt.Errorf("encrypted session payload is too short")
+	}
+	nonce := ciphertext[:aead.NonceSize()]
+	body := ciphertext[aead.NonceSize():]
+	return aead.Open(nil, nonce, body, []byte(cookieName+":v3"))
 }
 
 func normalizePreviousSecrets(values []string) [][]byte {
