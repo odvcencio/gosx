@@ -35,6 +35,16 @@
   OpenGame frame. Outside OpenGame every call does nothing and nothing waits.
 - `actions.BrowserConfig.PreventWheel` makes the wheel listener active and lets
   a game cancel the wheel turns it uses, so the page around it does not scroll.
+- `scene.Sky` gains `HorizonTint`, `HorizonTintStrength` and `ZenithDarken` for
+  the physical sky (issue #989). The tint mixes a colour into the radiance by a
+  horizon weight, `pow(1 - max(dir.y, 0), 3)`, times a sun-facing term, so a low
+  sun can give a golden-hour horizon on its side while `ZenithDarken` keeps the
+  top of the frame deep blue. `Sky.PhysicalRadiance`, the GLSL and WGSL
+  `gosxPhysicalSky` (which takes a new `tint` argument), the ocean reflection
+  and the atmosphere haze and clouds share the formulas. With all three fields
+  at zero the output is bit-identical to before (a hash test pins it).
+  Consumers: none break; a renderer that calls `gosxPhysicalSky` itself must pass
+  the new sixth argument (`vec3(0.)` for no tint).
 - Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
   width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
   in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
