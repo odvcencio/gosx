@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,9 +16,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/andybalholm/brotli"
 	"m31labs.dev/gosx/action"
 	"m31labs.dev/gosx/buildmanifest"
 	"m31labs.dev/gosx/internal/basepath"
+	"m31labs.dev/gosx/internal/httpcompress"
 	"m31labs.dev/gosx/session"
 )
 
@@ -59,6 +62,58 @@ type isrConfig struct {
 	actionMiddlewareInstalled bool
 	waitersMu                 sync.Mutex
 	waiters                   map[string]chan struct{}
+	variantsMu                sync.RWMutex
+	variants                  map[isrVariantKey]isrVariants
+}
+
+type isrVariantKey struct{ staticDir, path, file string }
+
+type isrVariants struct {
+	modTime        time.Time
+	body, br, gzip []byte
+}
+
+func (a isrArtifact) variantKey() isrVariantKey {
+	return isrVariantKey{a.staticDir, a.page.Path, a.page.File}
+}
+
+func precompressISR(body []byte, headers http.Header) isrVariants {
+	contentType := headers.Get("Content-Type")
+	if contentType == "" {
+		contentType = http.DetectContentType(body)
+	}
+	if len(body) < httpcompress.MinimumSize || !httpcompress.Compressible(contentType) ||
+		headers.Get("Content-Encoding") != "" || len(headers.Values("Set-Cookie")) != 0 ||
+		headers.Get("Content-Range") != "" || hasNonceAttribute(body) || isrNoncePolicy(headers) {
+		return isrVariants{}
+	}
+	var br, gz bytes.Buffer
+	bw := brotli.NewWriterLevel(&br, 9)
+	if _, err := bw.Write(body); err != nil {
+		return isrVariants{}
+	}
+	if err := bw.Close(); err != nil {
+		return isrVariants{}
+	}
+	gw := gzip.NewWriter(&gz)
+	if _, err := gw.Write(body); err != nil {
+		return isrVariants{}
+	}
+	if err := gw.Close(); err != nil {
+		return isrVariants{}
+	}
+	return isrVariants{body: bytes.Clone(body), br: br.Bytes(), gzip: gz.Bytes()}
+}
+
+func isrNoncePolicy(h http.Header) bool {
+	for _, name := range []string{"Content-Security-Policy", "Content-Security-Policy-Report-Only"} {
+		for _, value := range h.Values(name) {
+			if strings.Contains(strings.ToLower(value), "nonce-") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type isrManifest struct {
@@ -797,10 +852,22 @@ func (c *isrConfig) regenerate(artifact isrArtifact, revalidator *Revalidator, d
 		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate %s: response is private", artifact.page.Path)
 	}
 
+	variants := precompressISR(rec.body.Bytes(), rec.header)
 	info, err := artifact.store.WriteArtifact(artifact.staticDir, artifact.page.Path, artifact.page.File, rec.body.Bytes())
 	if err != nil {
 		return ISRArtifactInfo{}, err
 	}
+	variants.modTime = info.ModTime
+	c.variantsMu.Lock()
+	if c.variants == nil {
+		c.variants = make(map[isrVariantKey]isrVariants)
+	}
+	if variants.body == nil {
+		delete(c.variants, artifact.variantKey())
+	} else {
+		c.variants[artifact.variantKey()] = variants
+	}
+	c.variantsMu.Unlock()
 	c.updateState(artifact, info.ModTime, revalidator)
 	return info, nil
 }
@@ -841,6 +908,21 @@ func (c *isrConfig) serve(w http.ResponseWriter, r *http.Request, artifact isrAr
 	}
 	data := artifact.body
 	encoding := ""
+	if compression && canServeCompressedFile(r) && w.Header().Get("Content-Encoding") == "" &&
+		len(w.Header().Values("Set-Cookie")) == 0 && !isrNoncePolicy(w.Header()) {
+		c.variantsMu.RLock()
+		variants, ok := c.variants[artifact.variantKey()]
+		c.variantsMu.RUnlock()
+		if ok && variants.modTime.Equal(artifact.modTime) && (data == nil || bytes.Equal(data, variants.body)) {
+			if requestAcceptsEncoding(r, "br") {
+				data, encoding = variants.br, "br"
+			} else if requestAcceptsEncoding(r, "gzip") {
+				data, encoding = variants.gzip, "gzip"
+			} else if data == nil {
+				data = variants.body
+			}
+		}
+	}
 	// A stale body is already a snapshot. Compress that snapshot dynamically
 	// rather than loading a variant that a background refresh could replace.
 	if compression && data == nil && canServeCompressedFile(r) && w.Header().Get("Content-Encoding") == "" {
