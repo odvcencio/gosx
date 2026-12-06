@@ -610,18 +610,15 @@
   }
 
   function webGPUElioBoneData(obj, jointCount) {
-    var skin = obj && obj.skin;
-    var jointMatrices = skin && skin.jointMatrices;
-    if (!skin || !jointMatrices || typeof jointMatrices.length !== "number" || jointCount <= 0) return null;
-    var data = skin._gosxWGPUElioBoneData;
-    if (!data || data.length !== jointCount * 16) {
-      data = new Float32Array(jointCount * 16);
-      skin._gosxWGPUElioBoneData = data;
-    }
-    var model = webGPUObjectModelMatrix(obj);
-    for (var i = 0; i < jointCount; i++) {
-      webGPUMat4MultiplyInto(data, i * 16, model, jointMatrices, i * 16);
-    }
+    var skin = obj && obj.skin, jm = skin && skin.jointMatrices;
+    if (!skin || !jm || typeof jm.length !== "number" || jointCount <= 0) return null;
+    var total = jointCount * 16, data = skin._gosxWGPUElioBoneData, inputs = skin._gosxWGPUElioBoneInputs, model = webGPUObjectModelMatrix(obj);
+    var same = !!data && !!inputs && data.length === total && inputs.length === total + 16; // same: model and joints equal last frame's
+    if (!same) { skin._gosxWGPUElioBoneData = data = new Float32Array(total); skin._gosxWGPUElioBoneInputs = inputs = new Float32Array(total + 16); }
+    for (var m = 0; same && m < total + 16; m++) if (inputs[m] !== (m < 16 ? model[m] : jm[m - 16])) same = false;
+    if (!(skin._gosxWGPUElioBoneChanged = !same)) return data;
+    for (var c = 0; c < total + 16; c++) inputs[c] = c < 16 ? model[c] : jm[c - 16];
+    for (var i = 0; i < jointCount; i++) webGPUMat4MultiplyInto(data, i * 16, model, jm, i * 16);
     return data;
   }
 

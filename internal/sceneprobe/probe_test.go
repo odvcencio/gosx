@@ -248,3 +248,29 @@ func TestProbeNeedsPostFX(t *testing.T) {
 		t.Fatal("a nil probe needs no post-effect chunk")
 	}
 }
+
+// The ribbon chunk serves a scene that declares at least one ribbon, in either
+// props shape. An empty list does not count.
+func TestNeedsRibbonsReadsBothShapes(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{}`:                                 false,
+		`{"ribbons":[]}`:                     false,
+		`{"ribbons":null}`:                   false,
+		`{"ribbons":[{"id":"trail"}]}`:       true,
+		`{"scene":{"ribbons":[{"id":"t"}]}}`: true,
+		`{"scene":{"ribbons":[]}}`:           false,
+		`{"points":[{"id":"p"}]}`:            false,
+	} {
+		probe := Decode(json.RawMessage(raw))
+		if probe.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, probe.Err)
+		}
+		if got := probe.NeedsRibbons(); got != want {
+			t.Errorf("%s: NeedsRibbons = %v, want %v", raw, got, want)
+		}
+	}
+	var nilProbe *Probe
+	if nilProbe.NeedsRibbons() {
+		t.Fatal("a nil probe needs no ribbon chunk")
+	}
+}

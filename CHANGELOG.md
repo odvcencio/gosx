@@ -2,8 +2,41 @@
 
 ## Unreleased
 
+### Fixed
+
+- GSXR binary frames now reach the page over a hub. The browser runtime used to
+  drop every binary WebSocket frame on a hub connection, and `gsxr.ts` never told
+  the Go runtime about a signal, so `hub.BroadcastBinary` of a
+  `bridge.EncodeGSXRFrame` frame did nothing. The runtime now recognizes a frame
+  that starts with `GSXR`, passes it to the new `__gosx_apply_gsxr_frame` wasm
+  export (which calls `Bridge.ApplyGSXRFrame`, so islands re-render), and applies
+  the GPU sinks; when the Go runtime is absent or rejects the frame, the
+  JavaScript codec delivers it to DOM subscribers. Other binary frames are still
+  ignored. Proof: `go test ./client/bridge -run TestGSXRHub`,
+  `TestRuntimeApplyGSXRFrameExport` under js/wasm, and
+  `node --test client/js/runtime-gsxr-hub-binary.test.ts`.
+- `engine.Ring` (the GSXR v1 shared ring, also under `scene.CommandRing`) read and
+  wrote Head, Tail and Dropped with plain loads and stores, so a producer and a
+  consumer on different goroutines raced (`go test -race` reported a data race).
+  The header words now use `sync/atomic`, with a release store of Head after a
+  slot is written and an acquire load before it is read. `InitRing` and
+  `OpenRing` now reject a backing slice that is not 4-byte aligned, as their error
+  text already said. On js/wasm Go compiles `sync/atomic` to plain operations, so
+  ordering against a JavaScript worker still depends on the worker using `Atomics`.
+
 ### Added
 
+- Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
+  width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
+  in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
+  `CommandSetRibbonPoints` (kind 18) replaces the points each frame, as
+  little-endian float32 triples in base64, with no new object. The renderer
+  rewrites one existing buffer per ribbon (`bufferSubData` in WebGL,
+  `queue.writeBuffer` in WebGPU) and reallocates only when capacity grows.
+  `RibbonTrail` is an allocation-free ring buffer that builds the command, and
+  `DiffScene` turns a points-only change into it. The renderer lives in the lazy
+  `bootstrap-feature-scene3d-ribbon.js` chunk, advertised only for scenes that
+  declare a ribbon. Guide: `docs/scene3d-ribbons.md`. Closes #992 (option 1).
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
@@ -159,6 +192,50 @@
   attribute rendered `"0"` instead of `"false"`, and `hidden={x.Get().N == 0}`
   was false (#996). If the type check cannot resolve the type, the initializer
   stays as written.
+- CI: the full race run no longer times out in `cmd/gosx`. Four of the last five
+  main runs hit the 60-minute package alarm, and the one pass took 2847s. It was
+  not a hang: the production-build tests run Brotli quality 11 under `-race`.
+  The new `go-race-cli` job (`make test-race-cli CLI_SHARD=0|1|2`) runs the
+  package in three shards with a 40-minute alarm each.
+- Scene3D model hydration no longer restages characters a command did not change.
+  A command that rebuilds the hydration set (a new crowd batch, a replaced model
+  list, a move of one model) restaged every skinned or animated model, so the
+  renderers copied and uploaded every character's streams again and restarted
+  every clip. On the same scene (45 skinned characters, 2,000 crowd instances), a
+  crowd command's frame after commit fell from 55 to 6 ms on WebGPU and from 21 to
+  5 ms on WebGL2, and the upload from 41.7 MB to 0.25 MB. An animated model whose
+  declaration is unchanged keeps its staged objects and its playback record; the
+  model a command changed is staged alone. Skinned models of one asset also share
+  one bind-pose vertices object, so the GPU keeps one packed copy for all of them.
+  Models with morph targets or attachments keep their own streams. A model that
+  reached a pose through a clip, pose or computed-pose frame now keeps that pose
+  through an unrelated rehydration instead of returning to its declared one.
+  `scripts/scene3d-environment-swap-bench.mts` measures the frame that applies a
+  batch of lighting, environment, venue and model commands, with device calls.
+- WebGPU skinned rigs no longer stall the frame on which many of them first
+  appear. A rig's skin input (72 bytes a vertex) was packed with one `DataView`
+  write per field and uploaded in the first frame that drew it, so 50
+  characters of 34,000 vertices cost one 190 to 200 ms frame (133 MB written to
+  the GPU). The packer now writes through typed views and allocates nothing per
+  vertex, and rigs drawn for the first time build in batches of at most 8 MiB
+  of skin input a frame: the renderer returns `"pending"` (nothing drawn, as
+  while pipelines compile) until every rig is ready, then draws them all in
+  one frame, so a frame request still gets a complete frame. A frame that adds
+  a few rigs stays under the budget and does not wait. A skin whose model and
+  joint matrices equal last frame's no longer recomputes its bone matrices or
+  calls `queue.writeBuffer`. Measured with the new
+  `scripts/scene3d-skinned-rigs-bench.mts` (50 rigs, 20 to 60 joints, 2,000
+  crowd instances) on the RTX 5070 Ti: the worst frame after the rigs arrive
+  fell from 189 to 201 ms to 11 to 12 ms, the window's `render()` time from 190
+  to 201 ms to 112 to 117 ms, and a scene with 25 of 50 rigs standing still
+  made 32 buffer writes a frame instead of 57. The 25-rig case matters most
+  for crowds of athletes that hold a pose. WebGL2 was not changed or measured.
+- The rooms e2e test (`TestDocsRoomsDemoPlaysAFullRoundWithABot`) no longer
+  fails when the client reports the zero room phase, `unknown`, before the
+  room's first phase arrives. The phase-order check now skips a leading
+  `unknown` as it already skipped a leading `lobby`. Seen on hosted CI as
+  "phase order [unknown countdown running results]".
+
 - The game-stress smoke test (`e2e/game_stress_e2e_test.go`) now waits for the
   engine to send the tick-300 state hash before it collects. On a slow runner
   the main-thread engine reached tick 300 after the fixed 12 s window ended, so

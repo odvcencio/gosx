@@ -1391,3 +1391,44 @@ func TestPatchMailboxFallsBackForStalePatchChunk(t *testing.T) {
 		})
 	}
 }
+
+// A GSXR v2 frame handed to __gosx_apply_gsxr_frame, as the page does with a
+// binary hub frame, lands in the shared signal store and is announced to the
+// page like any other shared signal change.
+func TestRuntimeApplyGSXRFrameExport(t *testing.T) {
+	setGlobalValue(t, "__gosx_runtime_ready", js.Undefined())
+
+	var notifications []string
+	setGlobalFunc(t, "__gosx_notify_shared_signal", func(this js.Value, args []js.Value) any {
+		notifications = append(notifications, args[0].String()+"="+args[1].String())
+		return nil
+	})
+
+	b := bridge.New()
+	registerRuntime(b)
+
+	frame, err := bridge.EncodeGSXRFrame(1, 0, []bridge.GSXREntry{{Name: "$hud.score", Targets: bridge.GSXRTargetDOM, Value: vm.Int64Val(9001)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytes := js.Global().Get("Uint8Array").New(len(frame))
+	js.CopyBytesToJS(bytes, frame)
+	apply := js.Global().Get("__gosx_apply_gsxr_frame")
+	if ret := apply.Invoke(bytes); !ret.IsNull() {
+		t.Fatalf("apply frame: %v", ret)
+	}
+	if got, err := b.GetSharedSignalJSON("$hud.score"); err != nil || got != "9001" {
+		t.Fatalf("shared signal = %q, err=%v", got, err)
+	}
+	if len(notifications) != 1 || notifications[0] != "$hud.score=9001" {
+		t.Fatalf("page notifications = %q", notifications)
+	}
+	// An ArrayBuffer works too, and garbage is an error string, not a panic.
+	if ret := apply.Invoke(bytes.Get("buffer")); !ret.IsNull() {
+		t.Fatalf("apply ArrayBuffer: %v", ret)
+	}
+	junk := js.Global().Get("Uint8Array").New(4)
+	if ret := apply.Invoke(junk); ret.Type() != js.TypeString {
+		t.Fatalf("junk frame result = %v, want error string", ret)
+	}
+}
