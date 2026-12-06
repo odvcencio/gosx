@@ -958,6 +958,13 @@
     return out;
   }
 
+  // Overlay mode of an object, or "" (see scene.OverlayMode and 16c).
+  /** @param {*} obj */
+  function sceneOverlayMode(obj) {
+    const mode = obj && obj.overlay;
+    return mode === "always" || mode === "bias" ? mode : "";
+  }
+
   function normalizeSceneObject(object, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(object) ? object : {};
@@ -8790,7 +8797,6 @@
     sceneOverlaySteps: typeof sceneOverlaySteps === "function" ? sceneOverlaySteps : undefined,
     sceneInstancedPassMatches: typeof sceneInstancedPassMatches === "function" ? sceneInstancedPassMatches : undefined,
     sceneOverlayBias: typeof sceneOverlayBias === "function" ? sceneOverlayBias : undefined,
-    wgpuDepthStencil: typeof wgpuDepthStencil === "function" ? wgpuDepthStencil : undefined,
     sceneTransmissionPublish: typeof sceneTransmissionPublish === "function" ? sceneTransmissionPublish : undefined,
     sceneTransmissionMaterial: typeof sceneTransmissionMaterial === "function" ? sceneTransmissionMaterial : undefined,
     sceneTransmissionPresent: typeof sceneTransmissionPresent === "function" ? sceneTransmissionPresent : undefined,

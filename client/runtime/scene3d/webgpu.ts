@@ -1155,6 +1155,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   // -----------------------------------------------------------------------
 
   // Build a cache key from pipeline configuration parameters.
+  // Pipeline depth state: `depth` is the depth-write boolean, or "always" / "bias" for an overlay object (never writes depth).
+  function wgpuDepthStencil(depth: any) { var bias = depth === "bias" ? sceneOverlayBias() : null;
+    return { format: "depth24plus", depthWriteEnabled: Boolean(depth) && !bias && depth !== "always", depthCompare: depth === "always" ? "always" : "less-equal", ...(bias && { depthBias: bias.units, depthBiasSlopeScale: bias.slope }) }; }
   function wgpuPipelineKey(shaderVariant, blendMode, depthWrite, targetFormat, depthFormat, sampleCount) {
     return shaderVariant + "|" + blendMode + "|" + (depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0") + "|" + targetFormat + "|" + (depthFormat || "") + "|" + Math.max(1, Math.floor(sampleCount || 1));
   }

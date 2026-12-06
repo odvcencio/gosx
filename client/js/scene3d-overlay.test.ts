@@ -1,3 +1,4 @@
+// @ts-nocheck -- the shared Node test fakes carry no types; the renderer contracts below are what this file checks.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");

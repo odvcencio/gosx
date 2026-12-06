@@ -44,7 +44,7 @@
   material's blending. `OverlayAlways` turns the depth test off; `OverlayBias` keeps it and
   pulls the object toward the camera by a fixed depth bias. Both WebGL2 and WebGPU honour
   it; WebGPU uses its own pipeline variant per mode. See `docs/scene3d-overlay.md`. Proof:
-  `go test ./scene -run Overlay`, `node --test client/js/scene3d-overlay.test.js`.
+  `go test ./scene -run Overlay`, `node --test client/js/scene3d-overlay.test.ts`.
 
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.

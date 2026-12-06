@@ -1389,21 +1389,6 @@
   const SCENE_OVERLAY_BIAS = { slope: -2, units: -2000 };
   function sceneOverlayBias() { return SCENE_OVERLAY_BIAS; }
 
-  // WebGPU pipeline depth state. `depth` is the usual depth-write boolean, or
-  // "always" / "bias" for an overlay object. Overlays never write depth.
-  /** @param {*} depth */
-  function wgpuDepthStencil(depth) {
-    const state = { format: "depth24plus", depthWriteEnabled: Boolean(depth) && depth !== "always" && depth !== "bias", depthCompare: depth === "always" ? "always" : "less-equal" };
-    if (depth === "bias") Object.assign(state, { depthBias: SCENE_OVERLAY_BIAS.units, depthBiasSlopeScale: SCENE_OVERLAY_BIAS.slope });
-    return state;
-  }
-
-  /** @param {*} obj */
-  function sceneOverlayMode(obj) {
-    const mode = obj && obj.overlay;
-    return mode === "always" || mode === "bias" ? mode : "";
-  }
-
   // WebGPU carries the overlay mode in the pipeline depth argument: the mode
   // for an overlay object, the ordinary depth-write boolean otherwise.
   /** @param {*} obj @param {*} depthWrite */

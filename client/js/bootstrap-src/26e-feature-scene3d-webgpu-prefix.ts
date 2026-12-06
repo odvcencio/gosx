@@ -91,7 +91,7 @@
   var sceneOverlayMode = sceneApi.sceneOverlayMode;
   var sceneOverlaySteps = sceneApi.sceneOverlaySteps;
   var sceneOverlayDepthState = sceneApi.sceneOverlayDepthState;
-  var wgpuDepthStencil = sceneApi.wgpuDepthStencil;
+  var sceneOverlayBias = sceneApi.sceneOverlayBias;
   var sceneTransmissionPublish = sceneApi.sceneTransmissionPublish;
   var sceneTransmissionMaterial = sceneApi.sceneTransmissionMaterial;
   var sceneTransmissionPresent = sceneApi.sceneTransmissionPresent;

@@ -2489,9 +2489,8 @@
   // Overlay phase: runs after the alpha and additive passes (see sceneOverlaySteps).
   function wgpuDrawOverlayPass(ctx: any, pass: any, drawList: any, instancedDrawList: any, bundle: any, materials: any) {
     for (var step of sceneOverlaySteps(drawList && drawList.overlay, instancedDrawList && instancedDrawList.overlay, materials)) {
-      if (!step.mesh) { drawPBRObjects(ctx.drawState, ctx.device, pass, step.objects, bundle, materials, ctx.frameBindGroup, step.blend, false, ctx.buffers, ctx.stats, ctx.frameRequest); continue; }
-      pass.setBindGroup(0, ctx.frameBindGroup);
-      drawInstancedMeshes(ctx.drawState, ctx.device, pass, [step.mesh], materials, step.blend, false);
+      if (step.mesh) { pass.setBindGroup(0, ctx.frameBindGroup); drawInstancedMeshes(ctx.drawState, ctx.device, pass, [step.mesh], materials, step.blend, false); }
+      else drawPBRObjects(ctx.drawState, ctx.device, pass, step.objects, bundle, materials, ctx.frameBindGroup, step.blend, false, ctx.buffers, ctx.stats, ctx.frameRequest);
     }
   }
 
@@ -3850,7 +3849,7 @@
     for (var blend of ["opaque", "alpha", "additive", "overlay"]) {
       var objects = passes[blend] || [];
       var depth = blend === "opaque";
-      for (var object of objects) prepareBundleMeshPipeline(s, device, object, materials[object.materialIndex], scenePBRObjectBlendPass(object, materials[object.materialIndex]), depth, shadows);
+      for (var object of objects) prepareBundleMeshPipeline(s, device, object, materials[object.materialIndex], blend === "overlay" ? scenePBRObjectBlendPass(object, materials[object.materialIndex]) : blend, depth, shadows);
     }
     for (var mesh of bundle.instancedMeshes || []) prepareBundleInstancedPipeline(s, device, mesh, materials, shadows);
     if (bundle.waterSystems && bundle.waterSystems.length) sceneWebGPUWaterAPI()?.ensureWaterPipelines(s.waterState, s.pipeState, device);

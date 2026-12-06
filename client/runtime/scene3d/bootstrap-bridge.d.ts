@@ -368,4 +368,3 @@ interface GPUDevice {
   createPipelineLayout(desc: GPUPipelineLayoutDescriptor): GPUPipelineLayout;
 }
 
-declare function wgpuDepthStencil(depth: any): any;
