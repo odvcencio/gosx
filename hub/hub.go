@@ -572,8 +572,11 @@ func (h *Hub) BroadcastWhere(event string, data any, predicate func(*Client) boo
 // byte. SyncDoc allocates prefixes 1 through 255, so an application frame must
 // start with 0x00. Binary frames are never latched.
 //
-// The stock GoSX browser runtime ignores binary frames on a hub connection, so
-// a caller must supply its own decoder.
+// The stock GoSX browser runtime reads one kind of binary frame: a GSXR v2
+// signal frame (bridge.EncodeGSXRFrame, which starts with the bytes "GSXR").
+// It writes the signals into the page's shared signal store and the Go
+// runtime, so islands that read them re-render. The runtime drops any other
+// binary frame, so a caller with its own frame format must supply a decoder.
 func (h *Hub) BroadcastBinary(payload []byte) int {
 	if len(payload) == 0 {
 		return 0

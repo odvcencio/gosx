@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync/atomic"
+	"unsafe"
 )
 
 const (
@@ -100,7 +102,7 @@ func (r *Ring) InitInto(buf []byte, capacityRecords, recordWords uint32) error {
 	if err != nil {
 		return err
 	}
-	if len(buf) < size || len(buf)%4 != 0 {
+	if len(buf) < size || len(buf)%4 != 0 || !ringBufAligned(buf) {
 		return errRingBufferSmall
 	}
 	target := buf[:size]
@@ -129,7 +131,7 @@ func OpenRing(buf []byte) (*Ring, error) {
 
 // OpenInto validates buf and attaches r to it with zero heap allocations.
 func (r *Ring) OpenInto(buf []byte) error {
-	if len(buf) < RingHeaderBytes || len(buf)%4 != 0 {
+	if len(buf) < RingHeaderBytes || len(buf)%4 != 0 || !ringBufAligned(buf) {
 		return errRingBufferSmall
 	}
 	magic := binary.LittleEndian.Uint32(buf[RingWordMagic*4:])
@@ -200,14 +202,14 @@ func (r *Ring) Header() RingHeader {
 	}
 	_ = r.buf[RingHeaderBytes-1]
 	return RingHeader{
-		Magic:           binary.LittleEndian.Uint32(r.buf[RingWordMagic*4:]),
-		Version:         binary.LittleEndian.Uint32(r.buf[RingWordVersion*4:]),
-		CapacityRecords: binary.LittleEndian.Uint32(r.buf[RingWordCapacity*4:]),
-		RecordWords:     binary.LittleEndian.Uint32(r.buf[RingWordRecordWords*4:]),
-		Head:            binary.LittleEndian.Uint32(r.buf[RingWordHead*4:]),
-		Tail:            binary.LittleEndian.Uint32(r.buf[RingWordTail*4:]),
-		Dropped:         binary.LittleEndian.Uint32(r.buf[RingWordDropped*4:]),
-		Flags:           binary.LittleEndian.Uint32(r.buf[RingWordFlags*4:]),
+		Magic:           r.loadWord(RingWordMagic),
+		Version:         r.loadWord(RingWordVersion),
+		CapacityRecords: r.loadWord(RingWordCapacity),
+		RecordWords:     r.loadWord(RingWordRecordWords),
+		Head:            r.loadWord(RingWordHead),
+		Tail:            r.loadWord(RingWordTail),
+		Dropped:         r.loadWord(RingWordDropped),
+		Flags:           r.loadWord(RingWordFlags),
 	}
 }
 
@@ -216,7 +218,7 @@ func (r *Ring) Head() uint32 {
 	if r == nil || len(r.buf) < RingHeaderBytes {
 		return 0
 	}
-	return binary.LittleEndian.Uint32(r.buf[RingWordHead*4:])
+	return r.loadWord(RingWordHead)
 }
 
 // Tail returns the current consumer cursor.
@@ -224,7 +226,7 @@ func (r *Ring) Tail() uint32 {
 	if r == nil || len(r.buf) < RingHeaderBytes {
 		return 0
 	}
-	return binary.LittleEndian.Uint32(r.buf[RingWordTail*4:])
+	return r.loadWord(RingWordTail)
 }
 
 // Dropped returns the cumulative count of records dropped when the ring was full.
@@ -232,7 +234,7 @@ func (r *Ring) Dropped() uint32 {
 	if r == nil || len(r.buf) < RingHeaderBytes {
 		return 0
 	}
-	return binary.LittleEndian.Uint32(r.buf[RingWordDropped*4:])
+	return r.loadWord(RingWordDropped)
 }
 
 // SetFlags updates the header flags word.
@@ -240,7 +242,7 @@ func (r *Ring) SetFlags(flags uint32) {
 	if r == nil || len(r.buf) < RingHeaderBytes {
 		return
 	}
-	binary.LittleEndian.PutUint32(r.buf[RingWordFlags*4:], flags)
+	r.storeWord(RingWordFlags, flags)
 }
 
 // Len returns the number of unread records currently in the ring.
@@ -248,8 +250,8 @@ func (r *Ring) Len() uint32 {
 	if r == nil || len(r.buf) < RingHeaderBytes || r.capacity == 0 {
 		return 0
 	}
-	head := binary.LittleEndian.Uint32(r.buf[RingWordHead*4:])
-	tail := binary.LittleEndian.Uint32(r.buf[RingWordTail*4:])
+	head := r.loadWord(RingWordHead)
+	tail := r.loadWord(RingWordTail)
 	if head >= r.cap2 || tail >= r.cap2 {
 		return 0
 	}
@@ -287,9 +289,9 @@ func (r *Ring) Reset() {
 	if r == nil || len(r.buf) < RingHeaderBytes {
 		return
 	}
-	binary.LittleEndian.PutUint32(r.buf[RingWordHead*4:], 0)
-	binary.LittleEndian.PutUint32(r.buf[RingWordTail*4:], 0)
-	binary.LittleEndian.PutUint32(r.buf[RingWordDropped*4:], 0)
+	r.storeWord(RingWordHead, 0)
+	r.storeWord(RingWordTail, 0)
+	r.storeWord(RingWordDropped, 0)
 }
 
 // AcquireWriteSlot returns a direct sub-slice into the next writable record
@@ -299,14 +301,13 @@ func (r *Ring) AcquireWriteSlot() ([]byte, bool) {
 	if r == nil || r.capacity == 0 || len(r.buf) < RingHeaderBytes {
 		return nil, false
 	}
-	head := binary.LittleEndian.Uint32(r.buf[RingWordHead*4:])
-	tail := binary.LittleEndian.Uint32(r.buf[RingWordTail*4:])
+	head := r.loadWord(RingWordHead)
+	tail := r.loadWord(RingWordTail)
 	if head >= r.cap2 || tail >= r.cap2 {
 		return nil, false
 	}
 	if ringUsed(head, tail, r.cap2) >= r.capacity {
-		dropped := binary.LittleEndian.Uint32(r.buf[RingWordDropped*4:])
-		binary.LittleEndian.PutUint32(r.buf[RingWordDropped*4:], dropped+1)
+		r.addWord(RingWordDropped, 1)
 		return nil, false
 	}
 	slot := head
@@ -322,11 +323,11 @@ func (r *Ring) CommitWrite() {
 	if r == nil || r.capacity == 0 || len(r.buf) < RingHeaderBytes {
 		return
 	}
-	head := binary.LittleEndian.Uint32(r.buf[RingWordHead*4:]) + 1
+	head := r.loadWord(RingWordHead) + 1
 	if head >= r.cap2 {
 		head = 0
 	}
-	binary.LittleEndian.PutUint32(r.buf[RingWordHead*4:], head)
+	r.storeWord(RingWordHead, head)
 }
 
 // PeekReadSlot returns a direct sub-slice into the oldest unread record slot
@@ -341,8 +342,8 @@ func (r *Ring) PeekReadSlotAt(offset uint32) ([]byte, bool) {
 	if r == nil || r.capacity == 0 || len(r.buf) < RingHeaderBytes {
 		return nil, false
 	}
-	head := binary.LittleEndian.Uint32(r.buf[RingWordHead*4:])
-	tail := binary.LittleEndian.Uint32(r.buf[RingWordTail*4:])
+	head := r.loadWord(RingWordHead)
+	tail := r.loadWord(RingWordTail)
 	if head >= r.cap2 || tail >= r.cap2 {
 		return nil, false
 	}
@@ -366,11 +367,11 @@ func (r *Ring) CommitRead() {
 	if r == nil || r.capacity == 0 || len(r.buf) < RingHeaderBytes {
 		return
 	}
-	tail := binary.LittleEndian.Uint32(r.buf[RingWordTail*4:]) + 1
+	tail := r.loadWord(RingWordTail) + 1
 	if tail >= r.cap2 {
 		tail = 0
 	}
-	binary.LittleEndian.PutUint32(r.buf[RingWordTail*4:], tail)
+	r.storeWord(RingWordTail, tail)
 }
 
 // AdvanceTail advances Tail by up to n unread records and returns the count
@@ -379,8 +380,8 @@ func (r *Ring) AdvanceTail(n uint32) uint32 {
 	if r == nil || r.capacity == 0 || len(r.buf) < RingHeaderBytes {
 		return 0
 	}
-	head := binary.LittleEndian.Uint32(r.buf[RingWordHead*4:])
-	tail := binary.LittleEndian.Uint32(r.buf[RingWordTail*4:])
+	head := r.loadWord(RingWordHead)
+	tail := r.loadWord(RingWordTail)
 	if head >= r.cap2 || tail >= r.cap2 {
 		return 0
 	}
@@ -398,7 +399,7 @@ func (r *Ring) AdvanceTail(n uint32) uint32 {
 	if next >= r.cap2 {
 		next -= r.cap2
 	}
-	binary.LittleEndian.PutUint32(r.buf[RingWordTail*4:], next)
+	r.storeWord(RingWordTail, next)
 	return n
 }
 
@@ -477,6 +478,51 @@ func (r *Ring) PopBytes(dst []byte) bool {
 	copy(dst, slot)
 	r.CommitRead()
 	return true
+}
+
+// The header cursors are shared between a producer and a consumer that may run
+// on different goroutines, OS threads or Web Workers (the same bytes can sit in
+// a SharedArrayBuffer that JavaScript reads with Atomics). Every access to a
+// header word therefore goes through sync/atomic: the producer fills a slot and
+// then publishes it with a release store of Head; the consumer loads Head with
+// acquire semantics before it reads the slot, and releases the slot back with a
+// store of Tail. On a big-endian host the words are read and written with
+// encoding/binary instead, because the shared format is little-endian.
+//
+// On js/wasm the Go toolchain compiles sync/atomic to plain loads and stores,
+// because Go runs on one wasm thread. That is correct for Go-only use. Ordering
+// against a JavaScript worker still relies on the JavaScript side using
+// Atomics, as client/runtime/host/engine-worker.ts does.
+var nativeLittleEndian = func() bool {
+	x := uint16(1)
+	return *(*byte)(unsafe.Pointer(&x)) == 1
+}()
+
+func ringBufAligned(buf []byte) bool {
+	return len(buf) == 0 || uintptr(unsafe.Pointer(&buf[0]))%4 == 0
+}
+
+func (r *Ring) loadWord(word int) uint32 {
+	if !nativeLittleEndian {
+		return binary.LittleEndian.Uint32(r.buf[word*4:])
+	}
+	return atomic.LoadUint32((*uint32)(unsafe.Pointer(&r.buf[word*4])))
+}
+
+func (r *Ring) storeWord(word int, v uint32) {
+	if !nativeLittleEndian {
+		binary.LittleEndian.PutUint32(r.buf[word*4:], v)
+		return
+	}
+	atomic.StoreUint32((*uint32)(unsafe.Pointer(&r.buf[word*4])), v)
+}
+
+func (r *Ring) addWord(word int, delta uint32) {
+	if !nativeLittleEndian {
+		binary.LittleEndian.PutUint32(r.buf[word*4:], binary.LittleEndian.Uint32(r.buf[word*4:])+delta)
+		return
+	}
+	atomic.AddUint32((*uint32)(unsafe.Pointer(&r.buf[word*4])), delta)
 }
 
 func ringUsed(head, tail, cap2 uint32) uint32 {

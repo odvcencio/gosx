@@ -216,12 +216,14 @@
     };
   }
 
+  var skipMask = 0;
+
   function deliverSignalUpdate(name, id, targets, value, table) {
     var resolvedName = name;
     if (!resolvedName && id) {
       resolvedName = (table && table.name(id)) || defaultTable.name(id) || "";
     }
-    var mask = targets ? (targets & 0xff) : TARGET_ALL;
+    var mask = (targets ? (targets & 0xff) : TARGET_ALL) & ~skipMask;
     if ((mask & TARGET_DOM) !== 0 && resolvedName) {
       publishDOMSignal(resolvedName, value);
     }
@@ -837,11 +839,12 @@
     var dv = new DataView(view.buffer, view.byteOffset, view.byteLength);
     if (dv.getUint32(0, true) !== GSXR_MAGIC) return -1;
     var version = dv.getUint32(4, true);
-    if (version === GSXR_RING_VERSION) {
-      return sharedRingReader.drainToSignals(view, options);
-    }
-    if (version === GSXR_FRAME_VERSION) {
-      return applyFrame(view, options);
+    skipMask = ((options && options.skipTargets) || 0) & 0xff;
+    try {
+      if (version === GSXR_RING_VERSION) return sharedRingReader.drainToSignals(view, options);
+      if (version === GSXR_FRAME_VERSION) return applyFrame(view, options);
+    } finally {
+      skipMask = 0;
     }
     return -1;
   }
