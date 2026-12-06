@@ -21,12 +21,6 @@ function createSceneModelHydration(host: any) {
     sceneRigidMembershipDescriptor, sceneRigidPrimitiveGeometry, sceneRotatePoint,
     sceneStaticModelHydrationKey, sceneTypedFloatArray,
   } = host;
-  // The bind-pose streams of a skinned primitive, shared by every instance of its asset. A skinned
-  // object's pose lives in its own joint matrices, so its vertices are identical across instances. One
-  // vertices object lets the renderers keep one copy of the packed skin input and the UV stream for
-  // all of them, and saves each hydration the copy of every stream per model. Keyed by the asset's
-  // own primitive vertices, like sceneRigidPrimitiveGeometry.
-  const sceneSkinnedPrimitiveGeometry = new WeakMap();
   function resolveSceneModelAssetURL(baseSrc: any, value: any) {
     const raw = typeof value === "string" ? value.trim() : "";
     if (!raw) {
@@ -331,12 +325,7 @@ function createSceneModelHydration(host: any) {
     }
     const canShare = model && model._shareRigidGeometry && !morphSource && !nodeAnimSource &&
       !(source && source.skin) && rawObject && rawObject.vertices;
-    // Plain skinned meshes share their bind-pose streams too. Morph targets and node animation write
-    // their own streams, and a morph host takes merged gear, so those keep a copy per instance.
-    const skinShare = !canShare && !morphSource && !nodeAnimSource && Boolean(source && source.skin) &&
-      Boolean(rawObject && rawObject.vertices) && !(model && Array.isArray(model.attachments) && model.attachments.length);
-    const sharedGeometry = canShare ? sceneRigidPrimitiveGeometry.get(rawObject.vertices)
-      : (skinShare ? sceneSkinnedPrimitiveGeometry.get(rawObject.vertices) : null);
+    const sharedGeometry = canShare ? sceneRigidPrimitiveGeometry.get(rawObject.vertices) : null;
     // The shared primitive was already normalized and validated on first
     // hydration. Normalize only instance metadata; cloning its normal/UV/
     // tangent arrays again is proportional to the whole incoming swarm.
@@ -352,8 +341,6 @@ function createSceneModelHydration(host: any) {
       if (canShare && !sharedGeometry) {
         object.vertices._rigidPool = true;
         sceneRigidPrimitiveGeometry.set(rawObject.vertices, object.vertices);
-      } else if (skinShare && !sharedGeometry && object.vertices && object.vertices.immutable === true) {
-        sceneSkinnedPrimitiveGeometry.set(rawObject.vertices, object.vertices);
       }
       return object;
     }
@@ -466,7 +453,7 @@ function createSceneModelHydration(host: any) {
       normalized.vertices.immutable = true;
       normalized.vertices.revision = 0;
     }
-    if (sharedGeometry && normalized && !hasSkin) {
+    if (sharedGeometry && normalized) {
       normalized._modelLocalVertices = sharedGeometry;
     } else if (!hasSkin && normalized && normalized.vertices) {
       normalized._modelLocalVertices = {
