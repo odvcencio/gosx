@@ -17,29 +17,6 @@ package gosx
 //	<div>{cond && <span>yes</span>}</div> -> conditional via Go expressions
 func GosxGrammar() *Grammar {
 	return ExtendGrammar("gosx", GoGrammar(), func(g *Grammar) {
-		// Use tree-sitter's binary repeat helper shape (aux -> seq(aux, aux) | inner)
-		// for every parent rule whose Repeat/Repeat1 body contains an Alias or Field.
-		// Under internal/ccore's C-faithful ts_subtree_compress, linear repeat helpers
-		// (aux -> aux inner) rotate child[last] into child[0] and child into child[last],
-		// which strips aliases/fields from rotated elements and aliases hidden repeat
-		// nodes (e.g. Go struct fields `a, b, c, d, e, f float64` or elements with 6+
-		// attributes/children).
-		g.BinaryRepeatForParents = append(g.BinaryRepeatForParents,
-			"field_declaration",
-			"parameter_declaration",
-			"type_parameter_declaration",
-			"var_spec",
-			"interpreted_string_literal",
-			"jsx_element",
-			"jsx_fragment",
-			"jsx_opening_element",
-			"jsx_raw_opening_element",
-			"jsx_self_closing_element",
-			"_jsx_child_element",
-			"_jsx_child_fragment",
-			"_jsx_child_self_closing_element",
-			"_jsx_raw_style_opening_element",
-		)
 		g.ReuseRepeatAuxForParents = append(g.ReuseRepeatAuxForParents,
 			"jsx_opening_element",
 			"jsx_self_closing_element",
