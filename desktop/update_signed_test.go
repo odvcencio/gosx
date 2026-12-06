@@ -1,11 +1,13 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -265,5 +267,79 @@ func TestSignedUpdateManifestSignatureCoversExactBytes(t *testing.T) {
 	}
 	if len(signature) != ed25519.SignatureSize {
 		t.Fatalf("signature size = %d", len(signature))
+	}
+}
+
+func TestSignedUpdateCustomVerifierAndSignatureLimit(t *testing.T) {
+	_, _, manifest, _ := signedUpdateFixture(t, "2.0.0", "wb.test", "stable")
+	// 12 KiB encodes to exactly the 16 KiB response limit.
+	signature := bytes.Repeat([]byte{0xa5}, 12288)
+	for _, tc := range []struct {
+		name       string
+		signature  []byte
+		reject     bool
+		wantErr    bool
+		wantCalled bool
+	}{
+		{"at limit", signature, false, false, true},
+		{"rejected", signature, true, true, true},
+		{"over limit", append(append([]byte(nil), signature...), 1), false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options := signedUpdateOptions(t, nil, signedUpdateTransport(manifest, tc.signature))
+			// The normal transport appends a newline, so use an exact encoded body.
+			options.HTTPClient.Transport = funcTransportWithoutNewline(manifest, tc.signature)
+			called := false
+			options.SignatureVerifier = func(message, got []byte) error {
+				called = true
+				if !bytes.Equal(message, manifest) || !bytes.Equal(got, tc.signature) {
+					t.Fatal("verifier received incorrect bytes")
+				}
+				if tc.reject {
+					return errors.New("hybrid verification failed")
+				}
+				return nil
+			}
+			_, err := CheckSignedUpdate(context.Background(), options)
+			if (err != nil) != tc.wantErr || called != tc.wantCalled {
+				t.Fatalf("error = %v, called = %v", err, called)
+			}
+		})
+	}
+}
+
+func funcTransportWithoutNewline(manifest, signature []byte) updateRoundTripFunc {
+	return func(request *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(request.URL.Path, ".sig") {
+			return updateHTTPResponse(request, http.StatusOK, base64.StdEncoding.EncodeToString(signature)), nil
+		}
+		return updateHTTPResponse(request, http.StatusOK, string(manifest)), nil
+	}
+}
+
+func TestSignedUpdateManifestDigestAlgorithms(t *testing.T) {
+	_, _, data, _ := signedUpdateFixture(t, "2.0.0", "wb.test", "stable")
+	var manifest SignedUpdateManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	options := SignedUpdateCheckOptions{App: "wb.test", Channel: "stable"}
+	for _, tc := range []struct {
+		digest string
+		valid  bool
+	}{
+		{strings.Repeat("a", 64), true},
+		{"sha256:" + strings.Repeat("a", 64), true},
+		{"sha384:" + strings.Repeat("b", 96), true},
+		{"sha512:" + strings.Repeat("c", 128), true},
+		{"sha384:" + strings.Repeat("a", 64), false},
+		{"sha512:" + strings.Repeat("z", 128), false},
+		{"sha1:" + strings.Repeat("a", 64), false},
+		{strings.Repeat("a", 96), false},
+	} {
+		manifest.Artifacts = map[string]string{"artifact": tc.digest}
+		if err := validateSignedUpdateManifest(manifest, options); (err == nil) != tc.valid {
+			t.Errorf("digest %q: %v", tc.digest, err)
+		}
 	}
 }
