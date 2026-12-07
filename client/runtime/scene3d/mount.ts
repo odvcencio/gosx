@@ -1500,7 +1500,8 @@
         if (disposed) return;
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
-        if (scheduledRender) { renderFrame(now, lastRenderReason || "refresh"); return; }
+        const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "css");
+        if (scheduledRender && !passiveScheduled) { if (typeof now === "number") lastAnimationFrameAt = now; renderFrame(now, lastRenderReason || "refresh"); return; }
         if (sceneWebGPUInFlightBusy(renderer)) { scheduleNextAnimationFrame(); return; }
         if (animation.wants && framePacingEnabled) {
           var rawTickDeltaMS = lastAnimationFrameAt > 0 && typeof now === "number" ? Math.max(0, now - lastAnimationFrameAt) : 0;
@@ -2105,7 +2106,7 @@
         sceneCSSAnimationUntil = Date.now() + transitionWindow;
       }
       mount.__gosxScene3DCSSAnimationUntil = sceneCSSAnimationUntil;
-      scheduleRender(reason || "css");
+      if (!animationPaused) scheduleRender(reason || "css");
     }
 
     function sceneCSSTransitionWindowMillis(element) {
@@ -2655,7 +2656,7 @@
       }
       const modelChanged = sceneApplyModelLiveEvent(sceneState, eventName, data);
       const liveChanged = sceneApplyLiveEvent(sceneState, eventName, data, motion.reducedMotion, sceneNowMilliseconds());
-      if (cameraChanged || modelChanged || liveChanged) {
+      if ((cameraChanged || modelChanged || liveChanged) && !animationPaused) {
         scheduleRender(reason || "hub-event");
       }
     }
