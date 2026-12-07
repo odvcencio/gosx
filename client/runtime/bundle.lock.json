@@ -307,32 +307,32 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-animation-graph.js",
-      "sha256": "c71953802ca526ca8c1eb702fcbfa40746f73c834f494c7ad33c25ef414e2172",
-      "size": 62414,
+      "sha256": "a6b19abd7b715281d726a61f7b2f47b7b74df76b2eb88f7d556b3dd85f697732",
+      "size": 64910,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-animation-graph.js.map",
-      "sha256": "442f91d498e66e038b3c2cb7927c2dd13b91653df321648ede8f2c8985444a84",
-      "size": 260058,
+      "sha256": "0d181d3f4adcdf7d8f0e80235ca1dcaee0b261738e605ec2ef31a66d5b9e44f3",
+      "size": 271381,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-animation.js",
-      "sha256": "156d51922bcc0d19818c1d7a29306f29096ef7c3ffa5da549277377194ee509d",
-      "size": 27997,
+      "sha256": "a1a8229625beffc014899fc1762be68fc3aa7e696aa76050c0c3af0199e009b9",
+      "size": 29203,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-animation.js.map",
-      "sha256": "5a1e846013bb47b969deb157359602a07ebe3a8d64bf2c09b64fcb72164661a3",
-      "size": 152165,
+      "sha256": "05c67febfdc5a8090c7dec25541910de620ba1b30dd63f4bcd28e46bea2d3b00",
+      "size": 156877,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1019,8 +1019,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgl.js",
-      "sha256": "c0d2f41caf1bc1d63c8142194f91b24cf6c9f11d401db7e8bb248780dfbf4187",
-      "size": 364908,
+      "sha256": "d2773a95fa630dc1a2614be50180a860180c9b9b4af262c70170c844655f8ff6",
+      "size": 364971,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu.js",
-      "sha256": "a89f989a6735a19bb28d0d859c3a74be3c97c1736979303680123f5bbeff9855",
-      "size": 478159,
+      "sha256": "b7e56a3df019deefa968f8faa7c320f9ddd730b0b39168556fabe3d136afc9ab",
+      "size": 479996,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1099,8 +1099,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "f1e420cc66063bf0e0a0f97d012b5daabc4992f50d2cab03c41639597f679a03",
-      "size": 644176,
+      "sha256": "ecc0a9a53f67be13a3d235e15e62214f5f4738993fce0e2512acbbca5d6d83f4",
+      "size": 648875,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1171,16 +1171,16 @@
     },
     {
       "path": "client/js/bootstrap-runtime.js",
-      "sha256": "2da66e0b115a58ae4bfae0c3f6223afd8765233c219282c1199e6127fa4aa2a6",
-      "size": 204875,
+      "sha256": "3a9fba3f8356db7ae1363b7da475b5db59c170093acb23edb1830afecca12e77",
+      "size": 204916,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-runtime.js.map",
-      "sha256": "00cb8f9f80eceffad5cd3da2e652355565d4a3da61c62070f819779f9eac84a8",
-      "size": 757646,
+      "sha256": "13ee39c16c8481af6fa0493ce955b1dfe937b6a265cd5b4ac1fd6748a38b4a42",
+      "size": 757786,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1194,16 +1194,16 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "dc7fb3999e5ba743807178207814ba7ecd31ddc41d116ff0357a7a0f11aa9973",
-      "size": 2413777,
+      "sha256": "fb4cc2de26b1b7998c2f9a0f94fabaa6c58929de61f0350e7d02905236116f1c",
+      "size": 2421800,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap.js.map",
-      "sha256": "876374467846730b1f1aa25565a445b32aa888641991a00762647572375d9e1e",
-      "size": 8816430,
+      "sha256": "8e988d768deef55052fd8df3b9ddc219f5b4465c4e5fdab90585d1ad601d441c",
+      "size": 8847050,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
