@@ -36,12 +36,19 @@
     return n ? String(n.localName || n.tagName || "").toLowerCase() : "";
   }
 
+  const AOT_COMMENT_NODE = 8;
+  const AOT_EMPTY_TEXT_MARKER = "gosx-empty-text";
+
+  function isAOTEmptyTextMarker(n: any): boolean {
+    return !!(n && n.nodeType === AOT_COMMENT_NODE && n.data === AOT_EMPTY_TEXT_MARKER);
+  }
+
   function effectiveDOMChildren(node) {
     if (!node || !node.childNodes) return [];
     const out = [];
     const isTbl = node.nodeType === AOT_ELEMENT_NODE && tagLower(node) === "table";
     const pushIf = function(c) {
-      if (c && (c.nodeType === AOT_ELEMENT_NODE || c.nodeType === AOT_TEXT_NODE)) out.push(c);
+      if (c && (c.nodeType === AOT_ELEMENT_NODE || c.nodeType === AOT_TEXT_NODE || isAOTEmptyTextMarker(c))) out.push(c);
     };
     for (let i = 0; i < node.childNodes.length; i++) {
       const c = node.childNodes[i];
@@ -103,7 +110,14 @@
       const txt = String(op.text == null ? "" : op.text);
       const attr = op.attrName ? String(op.attrName) : "";
       const isBool = attr && AOT_BOOL_ATTRS.has(attr);
-      if (op.kind === 0) target.textContent = txt;
+      if (op.kind === 0) {
+        if (isAOTEmptyTextMarker(target) && target.parentNode) {
+          const doc = target.parentNode.ownerDocument || target.ownerDocument || (typeof document !== "undefined" ? document : null);
+          if (doc && typeof doc.createTextNode === "function") target.parentNode.replaceChild(doc.createTextNode(txt), target);
+        } else {
+          target.textContent = txt;
+        }
+      }
       else if (op.kind === 8) target.value = txt;
       else if (attr) {
         const setB = op.kind === 1;
