@@ -1780,7 +1780,7 @@
     if (detail) return pipeState.detailResources.fragment;
     if (pipeState._nrP) return pipeState._nrM;
     const unsh = (key: string, label: string, src: string) => pipeState[key] || (pipeState[key] = device.createShaderModule({ label, code: wgpuUnshadowedPBRFragment(src) }));
-    if (lean && pipeState._lpM) return pipeState.pbrShadowsActive ? pipeState._lpM : unsh("_lpu", "pbr-frag-lean-unshadowed", pipeState._lpS || WGSL_PBR_FRAGMENT);
+    if (lean) return pipeState.pbrShadowsActive ? pipeState._lpM : unsh("_lpu", "pbr-frag-lean-unshadowed", pipeState._lpS || WGSL_PBR_FRAGMENT);
     return pipeState.pbrShadowsActive ? pipeState.pbrFragmentModule : unsh("pbrUnshadowedFragmentModule", "pbr-frag-unshadowed", WGSL_PBR_FRAGMENT);
   }
 
@@ -2692,8 +2692,8 @@
     drawState.pointsAuthoredPipelineCache.set(cacheKey, { pending: true });
     if (!device) { drawState.pointsAuthoredPipelineCache.delete(cacheKey); return null; }
     var tag = isParticle ? "particle-render-authored-" : "points-authored-";
-    var vertMod = device.createShaderModule({ label: tag + "vert", code: vertWGSL }); renderTruth().captureShaderInfo(vertMod, tag + "vert");
-    var fragMod = device.createShaderModule({ label: tag + "frag", code: fragWGSL }); renderTruth().captureShaderInfo(fragMod, tag + "frag");
+    var mods = wgpuAuthoredShaderModules(device, tag, vertWGSL, fragWGSL);
+    var vertMod = mods.v, fragMod = mods.f, checkMods = mods.c;
     function markFailed(reason: any) {
       sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason);
       if (!drawState.pointsAuthoredLayerFailed.get(systemID)) {
@@ -2710,10 +2710,10 @@
       primitive: { topology: "triangle-list" },
       multisample: { count: Math.max(1, Math.floor(drawState.pipeState.activeSampleCount || 1)) },
       depthStencil: { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" },
-    }).then((pipeline: any) => sceneShaderModuleError([vertMod, fragMod]).then((compileErr: any) => {
+    }).then((pipeline: any) => sceneShaderModuleError(checkMods).then((compileErr: any) => {
       if (!drawState.deviceStillActive(device)) return;
       if (compileErr) markFailed(compileErr); else drawState.pointsAuthoredPipelineCache.set(cacheKey, { pipeline });
-    })).catch((err: any) => sceneShaderModuleError([vertMod, fragMod]).then((compileErr: any) => {
+    })).catch((err: any) => sceneShaderModuleError(checkMods).then((compileErr: any) => {
       if (drawState.deviceStillActive(device)) markFailed(compileErr || err);
     }));
     return null;
@@ -3840,8 +3840,9 @@
       var material = instancedMeshMaterial(mesh, materials), blend = scenePBRObjectRenderPass(mesh, material);
       return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), instancedMeshUsesCull(mesh), isDS(mesh, material)].join(":");
     }).sort().join(",");
-    var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, instancedVariants, (bundle.instancedMeshes || []).length, (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState._lp, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
+    var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, instancedVariants, (bundle.instancedMeshes || []).length, wgpuPointVariantKey(bundle.points, false), wgpuPointVariantKey(bundle.computeParticles, true), (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState._lp, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
     if (key && key === s.preparedPipelineKey) return;
+    s.warmPipelineKey = "";
     var passes = prepared && prepared.pbrPasses || buildDrawList(bundle);
     var shadows = Array.isArray(bundle.lights) && bundle.lights.some(function(light: any) { return light.castShadow; });
     s.pipeState.pbrShadowsActive = shadows && bundle.lights.some(wgpuShadowCaster);
@@ -3852,6 +3853,7 @@
       for (var object of objects) prepareBundleMeshPipeline(s, device, object, materials[object.materialIndex], blend === "overlay" ? scenePBRObjectBlendPass(object, materials[object.materialIndex]) : blend, depth, shadows);
     }
     for (var mesh of bundle.instancedMeshes || []) prepareBundleInstancedPipeline(s, device, mesh, materials, shadows);
+    prepareBundlePointPipelines(s, device, bundle);
     if (bundle.waterSystems && bundle.waterSystems.length) sceneWebGPUWaterAPI()?.ensureWaterPipelines(s.waterState, s.pipeState, device);
     if (post) {
       if (!s.postProcessor) s.postProcessor = wgpuCreatePostProcessor(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
@@ -3885,6 +3887,35 @@
       else getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
     }
     if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
+  }
+  function wgpuAuthoredShaderModules(device: any, tag: string, vertWGSL: string, fragWGSL: string) {
+    var v = device.createShaderModule({ label: tag + "vert", code: vertWGSL }); renderTruth().captureShaderInfo(v, tag + "vert");
+    var f = vertWGSL === fragWGSL ? v : device.createShaderModule({ label: tag + "frag", code: fragWGSL });
+    if (f !== v) renderTruth().captureShaderInfo(f, tag + "frag");
+    return { v, f, c: f === v ? [v] : [v, f] };
+  }
+  function wgpuPointBlendMode(b: any) { var v = typeof b === "string" ? b.toLowerCase() : ""; return v === "additive" || v === "alpha" ? v : "opaque"; }
+  function wgpuPointEntrySpec(e: any, cp: boolean) {
+    var b = wgpuPointBlendMode(cp ? e?.material?.blendMode : e?.blendMode);
+    var dw = cp ? (e?.depthWrite === true || (b === "opaque" && e?.depthWrite !== false)) : e?.depthWrite !== false;
+    var authored = Boolean(cp ? (e?.renderVertexWGSL && e?.renderFragmentWGSL) : (e?.customVertexWGSL && e?.customFragmentWGSL));
+    return { b, dw, authored };
+  }
+  function wgpuPointVariantKey(list: any[], cp: boolean) {
+    return (list || []).map(function(e: any) { var p = wgpuPointEntrySpec(e, cp); return p.b + (p.dw ? 1 : 0) + (p.authored ? "a" : ""); }).sort().join(",");
+  }
+  function prepareBundlePointList(s: any, device: any, list: any[], cp: boolean) {
+    for (var i = 0; list && i < list.length; i++) {
+      var e = list[i]; if (!e || !(sceneNumber(e.count, 0) > 0)) continue;
+      var p = wgpuPointEntrySpec(e, cp), id = (typeof e.id === "string" && e.id) ? e.id : (cp ? "cp-" : "points-") + i;
+      if (p.authored && !s.drawState.pointsAuthoredLayerFailed.get(id)) buildAuthoredParticleOrPointsPipelineAsync(s.drawState, device, e, p.b, p.dw, id, cp);
+      (cp ? getPointsPipeline : getPointsVertexPipeline)(s.pipeState, device, p.b, p.dw);
+    }
+  }
+  function prepareBundlePointPipelines(s: any, device: any, bundle: any) {
+    if (!s.drawState) return;
+    prepareBundlePointList(s, device, bundle.points, false);
+    prepareBundlePointList(s, device, bundle.computeParticles, true);
   }
   function supportsBundle(bundle) {
     if (webGPUUnsupportedLineStyles(bundle)) {

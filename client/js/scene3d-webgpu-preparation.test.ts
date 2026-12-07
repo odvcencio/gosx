@@ -165,3 +165,93 @@ test("the skin input buffer is exactly the packed size, so a player whose gear s
   assert.ok(!tracked.has(first));
   assert.deepEqual(written.at(-1), [64 * 72, 64 * 72]);
 });
+
+test("prepareBundlePipelines pre-warms points and compute-particle variants and clears warmPipelineKey", () => {
+  const calls: Array<unknown[]> = [];
+  const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
+    getSelenaPipeline: () => null,
+    getObjectSelenaPipeline: () => null,
+    getPBRPipeline: () => ({}),
+    getShadowPipeline: () => ({}),
+    getPointsVertexPipeline: (_ps: unknown, _dev: unknown, blend: unknown, dw: unknown) => { calls.push(["points-builtin", blend, dw]); return {}; },
+    getPointsPipeline: (_ps: unknown, _dev: unknown, blend: unknown, dw: unknown) => { calls.push(["cp-builtin", blend, dw]); return {}; },
+    buildAuthoredParticleOrPointsPipelineAsync: (_ds: unknown, _dev: unknown, _entry: unknown, blend: unknown, dw: unknown, id: unknown, isCP: unknown) => { calls.push([isCP ? "cp-authored" : "points-authored", id, blend, dw]); return null; },
+    pbrVariant: () => false,
+    sceneNumber: (v: unknown, d: number) => (typeof v === "number" ? v : d),
+    sceneWebGPUObjectReflected: () => false,
+    sceneTransmissionDepthWrite: (_o: unknown, _m: unknown, depth: unknown) => depth,
+    sceneOverlayDepthState: (_o: unknown, depth: unknown) => depth,
+    scenePBRObjectBlendPass: () => "opaque",
+    webGPUObjectIsSkinned: () => false,
+    wgpuShadowCaster: () => false,
+  });
+  const s = {
+    initialPipelinesPrepared: false,
+    preparedPipelineKey: "",
+    warmPipelineKey: "stale",
+    pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false },
+    drawState: { pointsAuthoredLayerFailed: new Map<string, boolean>() },
+    gpuRes: {},
+    meshState: {},
+    telemetryState: {},
+  };
+  const bundle = {
+    materials: [],
+    lights: [],
+    instancedMeshes: [],
+    waterSystems: [],
+    points: [
+      { id: "stars", count: 100, blendMode: "additive", depthWrite: false, customVertexWGSL: "v", customFragmentWGSL: "f" },
+      { id: "dust", count: 50, blendMode: "alpha", depthWrite: false },
+    ],
+    computeParticles: [
+      { id: "cp-0", count: 64, material: { blendMode: "additive" }, renderVertexWGSL: "rv", renderFragmentWGSL: "rf" },
+    ],
+  };
+  const prepared = { signature: "s1", materialsHash: "m1", shadowPassHash: "sh1", pipelineVariantHash: "v1", pbrPasses: { opaque: [], alpha: [], additive: [], overlay: [] } };
+  api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
+  assert.equal(s.warmPipelineKey, "");
+  assert.deepEqual(calls, [
+    ["points-authored", "stars", "additive", false],
+    ["points-builtin", "additive", false],
+    ["points-builtin", "alpha", false],
+    ["cp-authored", "cp-0", "additive", false],
+    ["cp-builtin", "additive", false],
+  ]);
+  const countAfterFirst = calls.length;
+  api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
+  assert.equal(calls.length, countAfterFirst, "repeat calls hit preparedPipelineKey cache");
+});
+
+test("buildAuthoredParticleOrPointsPipelineAsync reuses one shader module when vertex and fragment WGSL match", async () => {
+  const createdModules: Array<{ label: string }> = [];
+  const modHelper = loadSection("  function wgpuAuthoredShaderModules", "  function wgpuPointBlendMode", {
+    renderTruth: () => ({ captureShaderInfo() {} }),
+  });
+  const api = loadSection("  function wgpuAuthoredSource", "  function ensurePointsAuthoredUserUniformBuffer", {
+    renderTruth: () => ({ captureShaderInfo() {} }),
+    wgpuAuthoredShaderModules: modHelper.wgpuAuthoredShaderModules,
+    sceneReportPipelineFailure: () => {},
+    sceneShaderModuleError: async () => null,
+    wgpuBlendState: () => undefined,
+    WGPU_POINTS_INSTANCE_VERTEX_LAYOUT: [],
+  });
+  const drawState = {
+    pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1 },
+    pointsAuthoredPipelineCache: new Map<string, unknown>(),
+    pointsAuthoredLayerFailed: new Map<string, boolean>(),
+    pointsAuthoredVertexPipelineLayout: {},
+    pointsAuthoredStoragePipelineLayout: {},
+    deviceStillActive: () => true,
+  };
+  const device = {
+    createShaderModule: (desc: { label: string }) => { const m = { label: desc.label }; createdModules.push(m); return m; },
+    createRenderPipelineAsync: async (desc: { vertex: { module: unknown }; fragment: { module: unknown } }) => {
+      assert.equal(desc.vertex.module, desc.fragment.module);
+      return {};
+    },
+  };
+  const combined = "@vertex fn vertexMain() {} @fragment fn fragmentMain() {}";
+  api.buildAuthoredPointsVertexPipelineAsync(drawState, device, { customVertexWGSL: combined, customFragmentWGSL: combined }, "additive", false, "layer-a");
+  assert.equal(createdModules.length, 1, "identical WGSL creates one shader module instead of two");
+});

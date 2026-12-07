@@ -700,6 +700,7 @@
     let lastRenderLoopReason = "initializing";
     const SCENE_RENDER_WATCHDOG_INTERVAL_MS = 2000;
     const SCENE_RENDER_STALL_MS = 6500;
+    const SCENE_RENDER_PENDING_PIPELINE_STALL_MS = 20000;
     const SCENE_RENDER_FALLBACK_STALL_MS = 12000;
     // SCENE_WEBGPU_FRAME_ERROR_STREAK_THRESHOLD: consecutive erroring WebGPU
     // frames (see 16a-scene-webgpu.js's reportWebGPUFrameError /
@@ -738,6 +739,7 @@
     let renderWatchdogLastAdvanceAt = 0;
     let renderWatchdogRecoveries = 0;
     let renderWatchdogFallbacks = 0;
+    let renderWatchdogStallRetries = 0;
     let renderWatchdogSawHidden = false;
     // renderWatchdogDeviceLostInfo: { reason, message, adapterInfo } read off
     // the OLD renderer's diagnostics().deviceLostInfo (see 16a-scene-webgpu.js's
@@ -1123,6 +1125,7 @@
         renderWatchdogLastSeq = hiddenProgress.seq;
         renderWatchdogLastAt = hiddenProgress.at;
         renderWatchdogLastAdvanceAt = now;
+        renderWatchdogStallRetries = 0;
         publishSceneRenderWatchdogState("", 0);
         return;
       }
@@ -1140,6 +1143,7 @@
         renderWatchdogLastSeq = progress.seq;
         renderWatchdogLastAt = progress.at;
         renderWatchdogLastAdvanceAt = now;
+        if (progress.seq > 0) renderWatchdogStallRetries = 0;
         renderWatchdogDeviceLostInfo = null;
         publishSceneRenderWatchdogState("", 0);
         return;
@@ -1151,12 +1155,15 @@
         return;
       }
       const stalledFor = now - renderWatchdogLastAdvanceAt;
-      if (stalledFor < SCENE_RENDER_STALL_MS) {
+      const compilingInitialPipelines = progress.seq === 0 && Number(diagnostics?.pipelinePending || 0) > 0;
+      const stallThreshold = compilingInitialPipelines ? SCENE_RENDER_PENDING_PIPELINE_STALL_MS : SCENE_RENDER_STALL_MS;
+      if (stalledFor < stallThreshold) {
         return;
       }
       const reason = progress.seq > 0 || progress.at > 0 ? "webgpu-render-stall" : "webgpu-render-not-started";
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ const forceFallback = stalledFor >= SCENE_RENDER_FALLBACK_STALL_MS;
-      if (recoverSceneWebGPURenderer(reason, stalledFor, forceFallback)) {
+      const forceFallback = stalledFor >= SCENE_RENDER_FALLBACK_STALL_MS || renderWatchdogStallRetries >= 1;
+      renderWatchdogStallRetries += 1;
+      if (recoverSceneWebGPURenderer(reason, stalledFor, forceFallback, false)) {
         renderWatchdogLastAdvanceAt = now;
       }
     }
@@ -3074,7 +3081,7 @@
       renderSceneLayers(bundle);
       if (statsOverlay) statsOverlay.update(bundle, frameStart, renderer, viewport);
       if (inspectorOverlay) inspectorOverlay.update();
-      if (sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer)) {
+      if (frameOutcome !== "pending" && sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer)) {
         viewportDirty = true;
         scheduleRender("quality-transition");
       }

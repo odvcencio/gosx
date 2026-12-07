@@ -4544,13 +4544,11 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // Rigs drawn for the first time upload in budgeted batches over a few frames, not in one stall.
     if (webGPUStageSkinFirstUse(meshState, s.device, bundle, meshState.skinFirstUseBudget)) { pipelineGuard.changed(); return "pending"; }
     var wboitEnabled = usePostProcessing && postEffects.some(function(e: any) { return e && e.kind === "wboit" && e.enabled !== false; }) && Boolean(s.postProcessor && s.postProcessor.wboitPass);
-    // The standard mesh, shadow and post variants are prepared above. Other
-    // feature renderers can discover pipelines while encoding; defer their
-    // canvas commands until the entire frame has encoded successfully.
-    pipelineGuard.framePipelinesReady = !(hasPointsData || hasInstancedData || webGPUCrowdHost(drawState, s.device).present(bundle) || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled ||
+    var lazyPass = hasInstancedData || webGPUCrowdHost(drawState, s.device).present(bundle) || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled ||
       bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.clouds || bundle.environment.autoExposure || bundle.environment.terrain || wgpuEnvUsesHDR(bundle.environment) || wgpuLazyFlag(bundle.environment.vsm) || wgpuLazyFlag(bundle.environment.visBuffer)) ||
-      (bundle.materials || []).some(function(material: any) { return sceneWebGPUIsSelenaMaterial(material); }) ||
-      postEffects.some(function(effect: any) { return effect.kind === SCENE_POST_CUSTOM_POST || effect.kind === "taa" || effect.kind === "wboit" || wgpuIsVolumetricEffect(effect); }));
+      postEffects.some(function(effect: any) { return effect.kind === SCENE_POST_CUSTOM_POST || effect.kind === "taa" || effect.kind === "wboit" || wgpuIsVolumetricEffect(effect); });
+    var needsWarm = hasPointsData || (bundle.materials || []).some(function(m: any) { return sceneWebGPUIsSelenaMaterial(m); });
+    pipelineGuard.framePipelinesReady = !lazyPass && (!needsWarm || Boolean(s.preparedPipelineKey && s.warmPipelineKey === s.preparedPipelineKey));
 
     // Upload per-frame uniforms (use scaled dims so point sprites and
     // projection aspect match the actual render target, not the canvas).
@@ -4967,6 +4965,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       performance.clearMarks("scene3d-render-end");
     }
     s.initialPipelinesReady = true;
+    if (s.preparedPipelineKey && !pipelineGuard.pending) s.warmPipelineKey = s.preparedPipelineKey;
     return "submitted";
   }
   function dispose(s: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, ext = typeof window !== "undefined" ? window.__gosx_scene3d_asset_ext : null; s.pipelineGuard.release(s.rawDevice);
@@ -5024,6 +5023,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     telemetryState.webGPUEssentialAttributeCache = Object.create(null);
     gpuRes.defaultMaterialOwner = {}; drawState.thickLineOwner = {}; drawState.screenLineOwner = {};
     uniformState._frameBindGroupCache = s.lastPreparedScene = telemetryState.lastWebGPUFrameStats = null;
+    s.preparedPipelineKey = s.warmPipelineKey = "";
     waterState.waterManifestShaderSourcesByID = null; waterState.activeWaterShaderSourcesByID = null;
     for (const r of [s.temporalAA, s.autoExposure, s.specularTarget, s.postProcessor]) wgpuSafeDispose(() => r?.dispose());
     s.postProcessor = s.device = null; telemetryState.configuredSurfaceKey = ""; s.postFXForceDisabled = false;
@@ -5385,28 +5385,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         pipeState.pointsPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, drawState.pointsBindGroupLayout);
         pipeState.pointsVertexPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, drawState.pointsUniformBindGroupLayout);
 
-        pipeState._lpS = wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT);
-        pipeState.pbrUnshadowedFragmentModule = pipeState._lpu = null;
-        const mkSM = (label: string, code: string) => s.device.createShaderModule({ label, code });
-        pipeState.pbrVertexModule = mkSM("pbr-vert", WGSL_PBR_VERTEX);
-        pipeState.pbrInstancedVertexModule = mkSM("pbr-instanced-vert", WGSL_PBR_INSTANCED_VERTEX);
-        pipeState.pbrInstancedCullVertexModule = mkSM("pbr-instanced-cull-vert", WGSL_PBR_INSTANCED_CULL_VERTEX);
-        pipeState.pbrFragmentModule = mkSM("pbr-frag", WGSL_PBR_FRAGMENT);
-        pipeState._lpM = mkSM("pbr-frag-lean", pipeState._lpS);
-        pipeState.shadowVertexModule = mkSM("shadow-vert", WGSL_SHADOW_VERTEX);
-        pipeState.shadowInstancedVertexModule = mkSM("shadow-instanced-vert", WGSL_SHADOW_INSTANCED_VERTEX);
-        pipeState.shadowFragmentModule = mkSM("shadow-frag", WGSL_SHADOW_FRAGMENT);
-        pipeState.sceneWorldColorVertexModule = mkSM("scene-world-color-vert", WGSL_SCENE_WORLD_COLOR_VERTEX);
-        pipeState.sceneClipColorVertexModule = mkSM("scene-clip-color-vert", WGSL_SCENE_CLIP_COLOR_VERTEX);
-        pipeState.sceneColorFragmentModule = mkSM("scene-color-frag", WGSL_SCENE_COLOR_FRAGMENT);
-        pipeState.surfaceVertexModule = mkSM("surface-vert", WGSL_SURFACE_VERTEX);
-        pipeState.surfaceFragmentModule = mkSM("surface-frag", WGSL_SURFACE_FRAGMENT);
-        pipeState.thickLineVertexModule = mkSM("thick-line-vert", WGSL_THICK_LINE_VERTEX);
-        pipeState.thickLineFragmentModule = mkSM("thick-line-frag", WGSL_THICK_LINE_FRAGMENT);
-        pipeState.pointsVertexModule = mkSM("points-vert", WGSL_POINTS_VERTEX);
-        pipeState.pointsInstancedVertexModule = mkSM("points-instanced-vert", WGSL_POINTS_INSTANCED_VERTEX);
-        pipeState.pointsFragmentModule = mkSM("points-frag", WGSL_POINTS_FRAGMENT);
-        pipeState._nrM = pipeState._lpM;
+        wgpuInstallLazyShaderModules(pipeState, s);
 
         const bu = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
         const mkBuf = (size: number, usage: number = bu, label?: string) => s.device.createBuffer(label ? { label, size, usage } : { size, usage });
@@ -5549,7 +5528,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       diagnostics: function() { return diagnostics(s); }, iblStatus: function() { return wgpuIBLStatus(s); },
       textureReadiness: function() { return wgpuTextureReadiness(gpuRes.textureCache); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length }; },
       startTextureRefinements: function() { wgpuStartTextureRefinements(gpuRes.textureCache._gosxGeneration); },
-      render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { endWebGPUErrorScope(telemetryState, s.device); }),
+      render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { wgpuFinishWrappedFrame(s); }),
       getFailureReason: function() { return sceneWebGPUFailureReason(s); },
       dispose: function() { return dispose(s); },
       disablePostProcessing: function() { return disablePostProcessing(s); },
@@ -5748,3 +5727,23 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     selenaState.elioExports = Object.assign(Object.create(null), custom || {}, s.oceanResources?.fft?.exports?.() ? { ocean: s.oceanResources.fft.exports() } : {});
   }
   function wgpuCloneRenderPassDescriptor(d: any) { return { ...d, colorAttachments: d.colorAttachments.map((c: any) => ({ ...c })), depthStencilAttachment: { ...d.depthStencilAttachment } }; }
+  function wgpuInstallLazyShaderModules(pipeState: any, s: any) {
+    const defLazy = (k: string, fn: () => any) => { var v: any = null; Object.defineProperty(pipeState, k, { configurable: true, enumerable: true, get: () => v || (v = fn()), set: (x: any) => { v = x; } }); };
+    defLazy("_lpS", () => wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT));
+    pipeState.pbrUnshadowedFragmentModule = pipeState._lpu = null;
+    const sm: [string, string, string][] = [
+      ["pbrVertexModule", "pbr-vert", WGSL_PBR_VERTEX], ["pbrInstancedVertexModule", "pbr-instanced-vert", WGSL_PBR_INSTANCED_VERTEX],
+      ["pbrInstancedCullVertexModule", "pbr-instanced-cull-vert", WGSL_PBR_INSTANCED_CULL_VERTEX], ["pbrFragmentModule", "pbr-frag", WGSL_PBR_FRAGMENT],
+      ["shadowVertexModule", "shadow-vert", WGSL_SHADOW_VERTEX], ["shadowInstancedVertexModule", "shadow-instanced-vert", WGSL_SHADOW_INSTANCED_VERTEX],
+      ["shadowFragmentModule", "shadow-frag", WGSL_SHADOW_FRAGMENT], ["sceneWorldColorVertexModule", "scene-world-color-vert", WGSL_SCENE_WORLD_COLOR_VERTEX],
+      ["sceneClipColorVertexModule", "scene-clip-color-vert", WGSL_SCENE_CLIP_COLOR_VERTEX], ["sceneColorFragmentModule", "scene-color-frag", WGSL_SCENE_COLOR_FRAGMENT],
+      ["surfaceVertexModule", "surface-vert", WGSL_SURFACE_VERTEX], ["surfaceFragmentModule", "surface-frag", WGSL_SURFACE_FRAGMENT],
+      ["thickLineVertexModule", "thick-line-vert", WGSL_THICK_LINE_VERTEX], ["thickLineFragmentModule", "thick-line-frag", WGSL_THICK_LINE_FRAGMENT],
+      ["pointsVertexModule", "points-vert", WGSL_POINTS_VERTEX], ["pointsInstancedVertexModule", "points-instanced-vert", WGSL_POINTS_INSTANCED_VERTEX],
+      ["pointsFragmentModule", "points-frag", WGSL_POINTS_FRAGMENT],
+    ];
+    for (const [k, l, c] of sm) defLazy(k, () => s.device.createShaderModule({ label: l, code: c }));
+    defLazy("_lpM", () => s.device.createShaderModule({ label: "pbr-frag-lean", code: pipeState._lpS }));
+    defLazy("_nrM", () => pipeState._lpM);
+  }
+  function wgpuFinishWrappedFrame(s: any) { if (s.pipelineGuard.pending) s.warmPipelineKey = ""; endWebGPUErrorScope(s.telemetryState, s.device); }
