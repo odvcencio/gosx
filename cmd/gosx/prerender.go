@@ -250,19 +250,29 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 	}
 
 	if missingHTML, status, err := fetchExportPageWithStatus(client, baseURL+mount.upstreamURL(mount.publicPath("/__gosx_export_missing__"))); err == nil && status == http.StatusNotFound {
-		if err := stageExportFileCSS(client, baseURL, outputDir, missingHTML, fileCSSAssets, mount); err != nil {
-			return exportManifest{}, fmt.Errorf("export 404 stylesheets: %w", err)
-		}
-		if caps, capErr := routeCapabilitiesFromHTML(missingHTML); capErr == nil {
-			missingHTML = dropDormantRuntime(missingHTML, caps)
-		}
-		addExportRuntimeAssetRefs(assetRefs, missingHTML)
-		missingHTML, err = rewriteStaticExportHTMLWith(mount.publicPath("/"), missingHTML, rewriteOpts)
-		if err != nil {
-			return exportManifest{}, fmt.Errorf("rewrite 404 page: %w", err)
-		}
-		if err := os.WriteFile(filepath.Join(contentDir, "404.html"), []byte(missingHTML), 0644); err != nil {
-			return exportManifest{}, fmt.Errorf("write 404.html: %w", err)
+		// Single-page 3D/game exports often render their full SceneIR layout into
+		// the default 404 route (several MB). Emit a compact static 404 document
+		// instead of duplicating the scene payload on disk.
+		if len(pages) == 1 && len(missingHTML) > 256*1024 {
+			compact404 := fmt.Sprintf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Not found</title></head><body><p>Page not found. <a href=%q>Return home</a>.</p></body></html>\n", mount.publicPath("/"))
+			if err := os.WriteFile(filepath.Join(contentDir, "404.html"), []byte(compact404), 0644); err != nil {
+				return exportManifest{}, fmt.Errorf("write 404.html: %w", err)
+			}
+		} else {
+			if err := stageExportFileCSS(client, baseURL, outputDir, missingHTML, fileCSSAssets, mount); err != nil {
+				return exportManifest{}, fmt.Errorf("export 404 stylesheets: %w", err)
+			}
+			if caps, capErr := routeCapabilitiesFromHTML(missingHTML); capErr == nil {
+				missingHTML = dropDormantRuntime(missingHTML, caps)
+			}
+			addExportRuntimeAssetRefs(assetRefs, missingHTML)
+			missingHTML, err = rewriteStaticExportHTMLWith(mount.publicPath("/"), missingHTML, rewriteOpts)
+			if err != nil {
+				return exportManifest{}, fmt.Errorf("rewrite 404 page: %w", err)
+			}
+			if err := os.WriteFile(filepath.Join(contentDir, "404.html"), []byte(missingHTML), 0644); err != nil {
+				return exportManifest{}, fmt.Errorf("write 404.html: %w", err)
+			}
 		}
 	}
 
