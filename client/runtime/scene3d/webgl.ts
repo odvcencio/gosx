@@ -7936,7 +7936,7 @@
       uploadMaterial(uniforms, material);
       sceneWebGLSafeSyncMaterialUBO(gl, program, material, materialIndex, textureCache, uniforms._uboLobeMapMask);
     }
-
+    let lastMaterialUnitOwner: any = null;
     function uploadMaterial(uniforms: any, material: any) {
 
       const mat = material || {};
@@ -7944,13 +7944,14 @@
       if (uniforms.transmissionScene) transmissionResources.upload(uniforms, mat, scratchViewMatrix, scratchProjMatrix, selenaPlaceholderTexture);
       // Reuse consecutive material uploads while their texture bindings
       // remain valid. Materials are stable bundle objects; post passes
-      // advance the epoch whenever they replace the shared texture units.
-      if (uniforms._lastMaterial === material && uniforms._lastMaterialTexturesReady && uniforms._lastMaterialTextureEpoch === textureEpoch) {
+      // advance the epoch whenever they replace the shared texture units,
+      // and switching programs invalidates the unit owner.
+      if (lastMaterialUnitOwner === uniforms && uniforms._lastMaterial === material && uniforms._lastMaterialTexturesReady && uniforms._lastMaterialTextureEpoch === textureEpoch) {
         if (textureCache) textureCache._gosxLoadedMask = uniforms._uboLoadedMask;
         uploadCustomUniforms(gl, uniforms, mat.customUniforms);
         return;
       }
-      uniforms._lastMaterial = material;
+      lastMaterialUnitOwner = uniforms; uniforms._lastMaterial = material;
       uniforms._lastMaterialTexturesReady = true;
       uniforms._lastMaterialTextureEpoch = textureEpoch;
       if (!uniforms._hasMaterialUBO) scenePBRUploadLegacyMaterial(gl, uniforms, mat);
@@ -7984,10 +7985,9 @@
         }
         if (ti < 8 && loaded) loadedMask |= 1 << ti;
         if (!uniforms._hasMaterialUBO || ti >= 8) gl.uniform1i(uniforms[tm.has], loaded ? 1 : 0);
-        if (loaded) {
-          scenePBRBindTexture(gl, tm.unit, record.texture, record.target);
-          gl.uniform1i(uniforms[tm.sampler], tm.unit);
-        }
+        // Bind pending/placeholder textures on each slot's own unit so Selena
+        // surface shaders never sample aliased unit 0 before images finish loading.
+        scenePBRBindMaterialSlot(gl, uniforms, tm, record, selenaPlaceholderTexture);
       }
       uniforms._uboLoadedMask = loadedMask; if (textureCache) textureCache._gosxLoadedMask = loadedMask;
       const lobeReady = { ready: true };
@@ -10410,4 +10410,10 @@
       const eb = cachedBufferFn(ec, geom.indices, () => { const b = gl.createBuffer(); ownedBuffers.add(b); return b; }, (b: any, d: Uint32Array) => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); });
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb); gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     } else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
+  }
+  function scenePBRBindMaterialSlot(gl: any, uniforms: any, tm: any, record: any, placeholder: any) {
+    const tex = (record && record.texture) || (uniforms[tm.sampler] ? placeholder : null);
+    if (!tex) return;
+    scenePBRBindTexture(gl, tm.unit, tex, record && record.texture ? record.target : gl.TEXTURE_2D);
+    gl.uniform1i(uniforms[tm.sampler], tm.unit);
   }

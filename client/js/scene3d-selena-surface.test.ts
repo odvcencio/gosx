@@ -314,3 +314,182 @@ test("the surface splice matches the packed shaders in the shipped chunks", () =
     }
   }
 });
+
+test("WebGL2 shadow-casting retained skinned Selena surface keeps normals/uvs/tangents and rebinds textures across programs", () => {
+  const env = createContext({});
+  const c: any = env.context;
+  vm.runInContext(readBuilt("bootstrap-runtime.js"), c, { filename: "bootstrap-runtime.js" });
+  vm.runInContext(readBuilt("bootstrap-feature-scene3d.js"), c, { filename: "bootstrap-feature-scene3d.js" });
+  vm.runInContext(readBuilt("bootstrap-feature-scene3d-webgl.js"), c, { filename: "bootstrap-feature-scene3d-webgl.js" });
+  const VMFloat32Array: any = vm.runInContext("Float32Array", c);
+  const VMUint32Array: any = vm.runInContext("Uint32Array", c);
+
+  let nextProg = 1, nextVAO = 1, nextTex = 1, nextBuf = 1;
+  let activeProg: any = null;
+  let activeVAO: any = null;
+  let activeTexUnit = 0;
+  const vaoState = new Map<any, Set<number>>();
+  const defaultEnabled = new Set<number>();
+  const unitTextures = new Map<number, any>();
+  const draws: any[] = [];
+
+  const getEnabledSet = (): Set<number> => {
+    if (!activeVAO) return defaultEnabled;
+    let s = vaoState.get(activeVAO);
+    if (!s) { s = new Set<number>(); vaoState.set(activeVAO, s); }
+    return s;
+  };
+
+  c.WebGL2RenderingContext = function MockWebGL2() {};
+  const progMeta = new Map<any, any>();
+  const glTarget: Record<string, any> = Object.assign(Object.create(c.WebGL2RenderingContext.prototype), {
+    VERTEX_SHADER: 35633, FRAGMENT_SHADER: 35632, COMPILE_STATUS: 35713, LINK_STATUS: 35714,
+    ARRAY_BUFFER: 34962, ELEMENT_ARRAY_BUFFER: 34963, UNIFORM_BUFFER: 35345,
+    STATIC_DRAW: 35044, DYNAMIC_DRAW: 35048, FLOAT: 5126, UNSIGNED_INT: 5125, UNSIGNED_BYTE: 5121,
+    TRIANGLES: 4, TEXTURE_2D: 3553, TEXTURE_2D_ARRAY: 35866, TEXTURE_CUBE_MAP: 34067,
+    TEXTURE0: 33984, RGBA: 6408, RGBA8: 32856, DEPTH_COMPONENT24: 33190, DEPTH_COMPONENT: 6402,
+    FRAMEBUFFER: 36160, FRAMEBUFFER_COMPLETE: 36053, COLOR_ATTACHMENT0: 36064, DEPTH_ATTACHMENT: 36096,
+    MAX_TEXTURE_IMAGE_UNITS: 34930, MAX_COMBINED_TEXTURE_IMAGE_UNITS: 35661,
+    MAX_VERTEX_UNIFORM_VECTORS: 36347, MAX_UNIFORM_BUFFER_BINDINGS: 35375,
+    MAX_DRAW_BUFFERS: 34852, MAX_COLOR_ATTACHMENTS: 36063, MAX_SAMPLES: 36183,
+    TEXTURE_BINDING_2D: 32873, TEXTURE_BINDING_CUBE_MAP: 34068,
+    INVALID_INDEX: 0xffffffff,
+    drawingBufferWidth: 320, drawingBufferHeight: 180,
+    getParameter: (p: number) => {
+      if (p === 32873) return unitTextures.get(activeTexUnit) || null;
+      if (p === 34930 || p === 35661) return 16;
+      if (p === 36347) return 1024;
+      if (p === 35375 || p === 34852 || p === 36063) return 8;
+      if (p === 36183) return 4;
+      return 0;
+    },
+    getExtension: () => null,
+    createShader: (type: number) => ({ type, source: "" }),
+    shaderSource: (sh: any, src: string) => { sh.source = src; },
+    getShaderParameter: () => true,
+    createProgram: () => {
+      const p = { id: nextProg++, attribs: new Map<string, number>(), uniforms: new Map<string, any>(), isSurface: false, isSkinned: false, isShadow: false };
+      progMeta.set(p, p);
+      return p;
+    },
+    attachShader: (p: any, sh: any) => {
+      if (sh.source.includes("selenaSurface")) p.isSurface = true;
+      if (sh.source.includes("a_joints")) p.isSkinned = true;
+      if (sh.source.includes("u_lightSpaceMatrix") && !sh.source.includes("gosxDirectBRDF")) p.isShadow = true;
+    },
+    getProgramParameter: () => true,
+    useProgram: (p: any) => { activeProg = p; },
+    getAttribLocation: (p: any, name: string) => {
+      if (!p) return -1;
+      if (!p.attribs.has(name)) {
+        const order = ["a_position", "a_normal", "a_uv", "a_tangent", "a_joints", "a_weights", "a_uv1", "a_instanceMatrix", "a_instanceColor"];
+        p.attribs.set(name, order.indexOf(name));
+      }
+      return p.attribs.get(name);
+    },
+    getUniformLocation: (p: any, name: string) => {
+      if (!p) return null;
+      if (!p.uniforms.has(name)) p.uniforms.set(name, { progId: p.id, name, val: null });
+      return p.uniforms.get(name);
+    },
+    getUniformBlockIndex: () => 0,
+    uniformBlockBinding: () => {},
+    uniform1i: (loc: any, v: number) => { if (loc) loc.val = v; },
+    createVertexArray: () => ({ id: nextVAO++ }),
+    bindVertexArray: (vao: any) => { activeVAO = vao; },
+    enableVertexAttribArray: (loc: number) => { if (loc >= 0) getEnabledSet().add(loc); },
+    disableVertexAttribArray: (loc: number) => { if (loc >= 0) getEnabledSet().delete(loc); },
+    createBuffer: () => ({ id: nextBuf++ }),
+    createTexture: () => ({ id: nextTex++ }),
+    activeTexture: (unit: number) => { activeTexUnit = unit - 33984; },
+    bindTexture: (_target: number, tex: any) => { unitTextures.set(activeTexUnit, tex || null); },
+    createFramebuffer: () => ({}),
+    checkFramebufferStatus: () => 36053,
+    drawElements: (_mode: number, count: number) => {
+      if (activeProg && activeProg.isSurface) {
+        const inv = new Map<number, string>(Array.from(activeProg.attribs.entries() as Iterable<[string, number]>).map(([k, v]) => [v, k]));
+        draws.push({
+          count,
+          vaoId: activeVAO ? activeVAO.id : 0,
+          enabled: Array.from(getEnabledSet()).map((loc) => inv.get(loc)).sort(),
+          albedoSampler: activeProg.uniforms.get("u_albedoMap")?.val ?? null,
+          normalSampler: activeProg.uniforms.get("u_normalMap")?.val ?? null,
+          unit0Tex: unitTextures.get(0)?.id || 0,
+          unit1Tex: unitTextures.get(1)?.id || 0,
+        });
+      }
+    },
+  });
+  const gl = new Proxy(glTarget, { get: (target: Record<string, any>, key: string) => (key in target ? target[key] : () => null) });
+
+  const canvas = { width: 320, height: 180, clientWidth: 320, clientHeight: 180, getContext: () => gl };
+  const renderer = c.__gosx_scene3d_webgl_api.createScenePBRRendererOrFallback(gl, canvas);
+  assert.ok(renderer, "WebGL2 PBR renderer must initialize");
+
+  const surfaceMat = {
+    ...surfaceMaterial(),
+    texture: "/kit-albedo.png",
+    normalMap: "/kit-normal.png",
+    opacity: 1,
+    alphaMode: "opaque",
+  };
+  const staticMat = {
+    kind: "standard",
+    color: [0.5, 0.5, 0.5],
+    texture: "/stadium.png",
+    opacity: 1,
+    alphaMode: "opaque",
+  };
+
+  const athleteVerts = {
+    positions: new VMFloat32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new VMFloat32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    uvs: new VMFloat32Array([0, 0, 1, 0, 0, 1]),
+    tangents: new VMFloat32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]),
+    joints: new VMFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    weights: new VMFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]),
+    indices: new VMUint32Array([0, 1, 2]),
+  };
+  const identity16 = new VMFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const bundle = {
+    camera: { x: 0, y: 2, z: 6, rotationX: -0.2, rotationY: 0, rotationZ: 0, fov: 50, near: 0.1, far: 100 },
+    environment: { ambient: 0.4 },
+    lights: [{ kind: "directional", directionX: -0.4, directionY: -1, directionZ: -0.3, color: [1, 1, 1], intensity: 2, castShadow: true }],
+    materials: [staticMat, surfaceMat],
+    worldMeshPositions: new VMFloat32Array([-5, 0, -5, 5, 0, -5, 0, 0, 5]),
+    worldMeshNormals: new VMFloat32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    worldMeshUVs: new VMFloat32Array([0, 0, 1, 0, 0.5, 1]),
+    meshObjects: [
+      { id: "stadium", materialIndex: 0, vertexOffset: 0, vertexCount: 3, castShadow: false, receiveShadow: true, bounds: { minX: -5, minY: -1, minZ: -5, maxX: 5, maxY: 1, maxZ: 5 } },
+      {
+        id: "athlete-0",
+        materialIndex: 1,
+        directVertices: true,
+        retainedGeometry: true,
+        geometryRevision: 0,
+        vertexOffset: 0,
+        vertexCount: 3,
+        vertices: athleteVerts,
+        modelMatrix: identity16,
+        skin: { jointMatrices: identity16, jointCount: 1 },
+        castShadow: true,
+        receiveShadow: true,
+        bounds: { minX: -1, minY: -1, minZ: -1, maxX: 2, maxY: 2, maxZ: 2 },
+      },
+    ],
+  };
+
+  renderer.render(bundle, { width: 320, height: 180 }, { time: 0.016, sceneTime: 0.016 });
+  renderer.render(bundle, { width: 320, height: 180 }, { time: 0.032, sceneTime: 0.032 });
+
+  assert.equal(draws.length, 2, "athlete must draw in both frames");
+  const expectedAttribs = ["a_joints", "a_normal", "a_position", "a_tangent", "a_uv", "a_weights"];
+  assert.deepEqual(draws[0].enabled, expectedAttribs, "Frame 1 color pass must upload and enable normals/uvs/tangents after shadow pass");
+  assert.deepEqual(draws[1].enabled, expectedAttribs, "Frame 2 cached Direct VAO must preserve all 6 skinned attributes");
+  assert.ok(draws[0].vaoId > 0 && draws[0].vaoId === draws[1].vaoId, "Frame 2 must reuse the complete cached Direct VAO");
+  assert.equal(draws[0].albedoSampler, 0, "Selena surface albedo sampler must bind to unit 0 even while texture loads");
+  assert.equal(draws[0].normalSampler, 1, "Selena surface normal sampler must bind to unit 1 (not alias unit 0) even while texture loads");
+  assert.ok(draws[0].unit0Tex > 0 && draws[0].unit1Tex > 0, "placeholder textures must be bound on both units 0 and 1");
+  assert.equal(draws[1].unit0Tex, draws[0].unit0Tex, "Frame 2 must rebind Selena surface unit 0 after static PBR draw");
+  assert.equal(draws[1].unit1Tex, draws[0].unit1Tex, "Frame 2 must rebind Selena surface unit 1 after static PBR draw");
+});
