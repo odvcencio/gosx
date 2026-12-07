@@ -932,6 +932,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			OutputDir:    filepath.Join(distDir, "static"),
 			BinaryPath:   serverBinaryPath,
 			BundlePolicy: cfg.Build.Bundle,
+			PublicAssets: manifest.PublicAssets,
 			StageAssets: func(outputDir string, exportManifest exportManifest) error {
 				return stageStaticBuildAssets(distDir, &manifest, outputDir, exportManifest)
 			},

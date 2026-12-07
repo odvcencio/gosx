@@ -80,8 +80,7 @@
     }
     let nextManifest = null;
     try {
-      const el = typeof nextDoc.getElementById === "function" ? nextDoc.getElementById("gosx-manifest") : null;
-      if (el) nextManifest = JSON.parse(el.textContent);
+      nextManifest = await loadManifestAsync(nextDoc);
     } catch (_e) {
       return reusable;
     }

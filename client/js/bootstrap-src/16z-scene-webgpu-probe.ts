@@ -963,23 +963,35 @@
     // forced to "high-performance". Pages that need an adapter class can
     // opt in through Scene3D's webgpuPowerPreference prop; the manifest is
     // already in the document before this deferred feature script runs.
-    _webgpuProbeOptions = sceneWebGPUProbeOptionsFromManifest();
-    var adapterRequest = _webgpuProbeOptions && _webgpuProbeOptions.powerPreference ? _webgpuProbeOptions : undefined;
-    _webgpuProbePromise = navigator.gpu.requestAdapter(adapterRequest).then(function(adapter) {
-      if (!adapter) {
-        _webgpuProbeError = "requestAdapter returned null";
-        console.warn("[gosx] WebGPU probe: " + _webgpuProbeError);
-        _webgpuAdapterProbe = false;
-        _webgpuDeviceProbe = false;
-        return false;
-      }
-      // Verify device creation actually succeeds - this is where partial
-      // implementations fail. Some headless Chrome/SwiftShader builds can
-      // fail the first empty requestDevice() after page startup while a fresh
-      // adapter succeeds immediately after, so empty descriptors get one
-      // adapter reacquire retry. Required features/limits remain strict.
-      return sceneWebGPUProbeDevice(adapter, adapterRequest, false);
-    }).then(async function(device) {
+    var manifestEl = typeof document !== "undefined" && document && typeof document.getElementById === "function"
+      ? document.getElementById("gosx-manifest")
+      : null;
+    var needsExternalManifest = !sceneWebGPUManifest()
+      && Boolean(manifestEl && typeof manifestEl.getAttribute === "function" && manifestEl.getAttribute("data-gosx-manifest-src"))
+      && typeof loadManifestAsync === "function";
+    var startAdapter = function() {
+      _webgpuProbeOptions = sceneWebGPUProbeOptionsFromManifest();
+      var adapterRequest = _webgpuProbeOptions && _webgpuProbeOptions.powerPreference ? _webgpuProbeOptions : undefined;
+      return navigator.gpu.requestAdapter(adapterRequest).then(function(adapter) {
+        if (!adapter) {
+          _webgpuProbeError = "requestAdapter returned null";
+          console.warn("[gosx] WebGPU probe: " + _webgpuProbeError);
+          _webgpuAdapterProbe = false;
+          _webgpuDeviceProbe = false;
+          return false;
+        }
+        // Verify device creation actually succeeds - this is where partial
+        // implementations fail. Some headless Chrome/SwiftShader builds can
+        // fail the first empty requestDevice() after page startup while a fresh
+        // adapter succeeds immediately after, so empty descriptors get one
+        // adapter reacquire retry. Required features/limits remain strict.
+        return sceneWebGPUProbeDevice(adapter, adapterRequest, false);
+      });
+    };
+    _webgpuProbePromise = (needsExternalManifest
+      ? loadManifestAsync().catch(function() { return null; }).then(startAdapter)
+      : startAdapter()
+    ).then(async function(device) {
       if (device === false) {
         return false;
       }
