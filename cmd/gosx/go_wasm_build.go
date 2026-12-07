@@ -204,11 +204,120 @@ func runGoWASMOnlyBuild(projectDir string, opts BuildOptions) error {
 		return err
 	}
 	manifest := &BuildManifest{SourceRoot: projectDir, GoWASM: assets, Runtime: RuntimeAssets{StandardGoWASMExec: shim}}
+	if len(opts.RuntimeChunks) > 0 {
+		if err := stageGoWASMRuntimeChunks(projectDir, runtimeDir, opts.RuntimeChunks, &manifest.Runtime); err != nil {
+			return err
+		}
+	}
 	manifestPath, err := writeBuildManifest(output, manifest)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("  Go WASM manifest: %s\n", manifestPath)
+	return nil
+}
+
+func parseRuntimeChunks(value string) ([]string, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, fmt.Errorf("--runtime-chunks needs chunk names")
+	}
+	raw := strings.Split(value, ",")
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			return nil, fmt.Errorf("--runtime-chunks %q has an empty entry", value)
+		}
+		for _, r := range item {
+			if r != '-' && r != '_' && r != '.' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+				return nil, fmt.Errorf("--runtime-chunks: invalid chunk %q", item)
+			}
+		}
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+func stageGoWASMRuntimeChunks(projectDir, runtimeDir string, chunks []string, runtimeAssets *RuntimeAssets) error {
+	gosxRoot, err := resolveGoSXModuleRoot(projectDir)
+	if err != nil {
+		return err
+	}
+	runtimeCache, err := compiledRuntime(gosxRoot)
+	if err != nil {
+		return fmt.Errorf("compile runtime JavaScript: %w", err)
+	}
+	runtimeAssets.BundleLockDigest = runtimeCache.LockDigest
+
+	fixedSpecs := cachedRuntimeJSAssetSpecs("", runtimeCache.Root, runtimeAssets)
+	fixedByName := make(map[string]runtimeJSAssetSpec, len(fixedSpecs))
+	for _, spec := range fixedSpecs {
+		if spec.path != "" {
+			fixedByName[spec.name] = spec
+		}
+	}
+	featureByAsset := make(map[string]string, len(runtimeFeatureChunks))
+	for _, fc := range runtimeFeatureChunks {
+		featureByAsset["bootstrap-feature-"+fc.name] = fc.name
+	}
+
+	for _, name := range chunks {
+		name = strings.TrimSuffix(name, ".js")
+		if spec, ok := fixedByName[name]; ok {
+			data, err := os.ReadFile(spec.path)
+			if err != nil {
+				return fmt.Errorf("read %s: %w", name, err)
+			}
+			data = runtimeJSAssetData(name, data)
+			asset, err := writeCachedRuntimeAsset(runtimeDir, name, spec.path, data)
+			if err != nil {
+				return fmt.Errorf("write %s: %w", name, err)
+			}
+			asset = withRuntimeIntegrity(asset, data)
+			*spec.dest = asset
+			if featKey, ok := strings.CutPrefix(name, "bootstrap-feature-"); ok && strings.HasPrefix(featKey, "scene3d-") {
+				if runtimeAssets.Features == nil {
+					runtimeAssets.Features = map[string]HashedAsset{}
+				}
+				runtimeAssets.Features[featKey] = asset
+			}
+			continue
+		}
+		featName, isFeat := featureByAsset[name]
+		if !isFeat {
+			if _, ok := featureByAsset["bootstrap-feature-"+name]; ok {
+				featName = name
+				name = "bootstrap-feature-" + name
+				isFeat = true
+			}
+		}
+		if isFeat {
+			srcPath := filepath.Join(runtimeCache.Root, "client", "js", name+".js")
+			data, err := os.ReadFile(srcPath)
+			if err != nil {
+				return fmt.Errorf("read %s: %w", name, err)
+			}
+			data = runtimeJSAssetData(name, data)
+			asset, err := writeCachedRuntimeAsset(runtimeDir, name, srcPath, data)
+			if err != nil {
+				return fmt.Errorf("write %s: %w", name, err)
+			}
+			asset = withRuntimeIntegrity(asset, data)
+			if runtimeAssets.Features == nil {
+				runtimeAssets.Features = map[string]HashedAsset{}
+			}
+			runtimeAssets.Features[featName] = asset
+			continue
+		}
+		return fmt.Errorf("--runtime-chunks: unknown runtime chunk %q", name)
+	}
+	if runtimeAssets.Bootstrap.File == "" && runtimeAssets.BootstrapRuntime.File != "" {
+		runtimeAssets.Bootstrap = runtimeAssets.BootstrapRuntime
+	}
 	return nil
 }
 
