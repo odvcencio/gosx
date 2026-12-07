@@ -5728,22 +5728,16 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   function wgpuCloneRenderPassDescriptor(d: any) { return { ...d, colorAttachments: d.colorAttachments.map((c: any) => ({ ...c })), depthStencilAttachment: { ...d.depthStencilAttachment } }; }
   function wgpuInstallLazyShaderModules(pipeState: any, s: any) {
-    const defLazy = (k: string, fn: () => any) => { var v: any = null; Object.defineProperty(pipeState, k, { configurable: true, enumerable: true, get: () => v || (v = fn()), set: (x: any) => { v = x; } }); };
-    defLazy("_lpS", () => wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT));
+    const mk = (fn: () => any) => { var v: any = null; return { configurable: true, enumerable: true, get: () => v || (v = fn()), set: (x: any) => { v = x; } }; };
+    const sm = (l: string, c: string) => mk(() => s.device.createShaderModule({ label: l, code: c }));
     pipeState.pbrUnshadowedFragmentModule = pipeState._lpu = null;
-    const sm: [string, string, string][] = [
-      ["pbrVertexModule", "pbr-vert", WGSL_PBR_VERTEX], ["pbrInstancedVertexModule", "pbr-instanced-vert", WGSL_PBR_INSTANCED_VERTEX],
-      ["pbrInstancedCullVertexModule", "pbr-instanced-cull-vert", WGSL_PBR_INSTANCED_CULL_VERTEX], ["pbrFragmentModule", "pbr-frag", WGSL_PBR_FRAGMENT],
-      ["shadowVertexModule", "shadow-vert", WGSL_SHADOW_VERTEX], ["shadowInstancedVertexModule", "shadow-instanced-vert", WGSL_SHADOW_INSTANCED_VERTEX],
-      ["shadowFragmentModule", "shadow-frag", WGSL_SHADOW_FRAGMENT], ["sceneWorldColorVertexModule", "scene-world-color-vert", WGSL_SCENE_WORLD_COLOR_VERTEX],
-      ["sceneClipColorVertexModule", "scene-clip-color-vert", WGSL_SCENE_CLIP_COLOR_VERTEX], ["sceneColorFragmentModule", "scene-color-frag", WGSL_SCENE_COLOR_FRAGMENT],
-      ["surfaceVertexModule", "surface-vert", WGSL_SURFACE_VERTEX], ["surfaceFragmentModule", "surface-frag", WGSL_SURFACE_FRAGMENT],
-      ["thickLineVertexModule", "thick-line-vert", WGSL_THICK_LINE_VERTEX], ["thickLineFragmentModule", "thick-line-frag", WGSL_THICK_LINE_FRAGMENT],
-      ["pointsVertexModule", "points-vert", WGSL_POINTS_VERTEX], ["pointsInstancedVertexModule", "points-instanced-vert", WGSL_POINTS_INSTANCED_VERTEX],
-      ["pointsFragmentModule", "points-frag", WGSL_POINTS_FRAGMENT],
-    ];
-    for (const [k, l, c] of sm) defLazy(k, () => s.device.createShaderModule({ label: l, code: c }));
-    defLazy("_lpM", () => s.device.createShaderModule({ label: "pbr-frag-lean", code: pipeState._lpS }));
-    defLazy("_nrM", () => pipeState._lpM);
+    Object.defineProperties(pipeState, {
+      _lpS: mk(() => wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT)), _lpM: mk(() => s.device.createShaderModule({ label: "pbr-frag-lean", code: pipeState._lpS })), _nrM: mk(() => pipeState._lpM),
+      pbrVertexModule: sm("pbr-vert", WGSL_PBR_VERTEX), pbrInstancedVertexModule: sm("pbr-instanced-vert", WGSL_PBR_INSTANCED_VERTEX), pbrInstancedCullVertexModule: sm("pbr-instanced-cull-vert", WGSL_PBR_INSTANCED_CULL_VERTEX), pbrFragmentModule: sm("pbr-frag", WGSL_PBR_FRAGMENT),
+      shadowVertexModule: sm("shadow-vert", WGSL_SHADOW_VERTEX), shadowInstancedVertexModule: sm("shadow-instanced-vert", WGSL_SHADOW_INSTANCED_VERTEX), shadowFragmentModule: sm("shadow-frag", WGSL_SHADOW_FRAGMENT),
+      sceneWorldColorVertexModule: sm("scene-world-color-vert", WGSL_SCENE_WORLD_COLOR_VERTEX), sceneClipColorVertexModule: sm("scene-clip-color-vert", WGSL_SCENE_CLIP_COLOR_VERTEX), sceneColorFragmentModule: sm("scene-color-frag", WGSL_SCENE_COLOR_FRAGMENT),
+      surfaceVertexModule: sm("surface-vert", WGSL_SURFACE_VERTEX), surfaceFragmentModule: sm("surface-frag", WGSL_SURFACE_FRAGMENT), thickLineVertexModule: sm("thick-line-vert", WGSL_THICK_LINE_VERTEX), thickLineFragmentModule: sm("thick-line-frag", WGSL_THICK_LINE_FRAGMENT),
+      pointsVertexModule: sm("points-vert", WGSL_POINTS_VERTEX), pointsInstancedVertexModule: sm("points-instanced-vert", WGSL_POINTS_INSTANCED_VERTEX), pointsFragmentModule: sm("points-frag", WGSL_POINTS_FRAGMENT),
+    });
   }
   function wgpuFinishWrappedFrame(s: any) { if (s.pipelineGuard.pending) s.warmPipelineKey = ""; endWebGPUErrorScope(s.telemetryState, s.device); }

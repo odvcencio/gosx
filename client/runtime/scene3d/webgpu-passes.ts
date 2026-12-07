@@ -3890,20 +3890,15 @@
   }
   function wgpuAuthoredShaderModules(device: any, tag: string, vertWGSL: string, fragWGSL: string) {
     var v = device.createShaderModule({ label: tag + "vert", code: vertWGSL }); renderTruth().captureShaderInfo(v, tag + "vert");
-    var f = vertWGSL === fragWGSL ? v : device.createShaderModule({ label: tag + "frag", code: fragWGSL });
-    if (f !== v) renderTruth().captureShaderInfo(f, tag + "frag");
+    var f = vertWGSL === fragWGSL ? v : device.createShaderModule({ label: tag + "frag", code: fragWGSL }); if (f !== v) renderTruth().captureShaderInfo(f, tag + "frag");
     return { v, f, c: f === v ? [v] : [v, f] };
   }
   function wgpuPointBlendMode(b: any) { var v = typeof b === "string" ? b.toLowerCase() : ""; return v === "additive" || v === "alpha" ? v : "opaque"; }
   function wgpuPointEntrySpec(e: any, cp: boolean) {
     var b = wgpuPointBlendMode(cp ? e?.material?.blendMode : e?.blendMode);
-    var dw = cp ? (e?.depthWrite === true || (b === "opaque" && e?.depthWrite !== false)) : e?.depthWrite !== false;
-    var authored = Boolean(cp ? (e?.renderVertexWGSL && e?.renderFragmentWGSL) : (e?.customVertexWGSL && e?.customFragmentWGSL));
-    return { b, dw, authored };
+    return { b, dw: cp ? (e?.depthWrite === true || (b === "opaque" && e?.depthWrite !== false)) : e?.depthWrite !== false, authored: Boolean(cp ? (e?.renderVertexWGSL && e?.renderFragmentWGSL) : (e?.customVertexWGSL && e?.customFragmentWGSL)) };
   }
-  function wgpuPointVariantKey(list: any[], cp: boolean) {
-    return (list || []).map(function(e: any) { var p = wgpuPointEntrySpec(e, cp); return p.b + (p.dw ? 1 : 0) + (p.authored ? "a" : ""); }).sort().join(",");
-  }
+  function wgpuPointVariantKey(list: any[], cp: boolean) { return (list || []).map(function(e: any) { var p = wgpuPointEntrySpec(e, cp); return p.b + (p.dw ? 1 : 0) + (p.authored ? "a" : ""); }).sort().join(","); }
   function prepareBundlePointList(s: any, device: any, list: any[], cp: boolean) {
     for (var i = 0; list && i < list.length; i++) {
       var e = list[i]; if (!e || !(sceneNumber(e.count, 0) > 0)) continue;
@@ -3914,18 +3909,10 @@
   }
   function prepareBundlePointPipelines(s: any, device: any, bundle: any) {
     if (!s.drawState) return;
-    prepareBundlePointList(s, device, bundle.points, false);
-    prepareBundlePointList(s, device, bundle.computeParticles, true);
+    prepareBundlePointList(s, device, bundle.points, false); prepareBundlePointList(s, device, bundle.computeParticles, true);
+    if (s.drawState.computeParticleSystems && bundle.computeParticles && bundle.computeParticles.length) syncComputeParticleSystems(s.drawState, device, bundle.computeParticles);
   }
-  function supportsBundle(bundle) {
-    if (webGPUUnsupportedLineStyles(bundle)) {
-      return false;
-    }
-    if (!webGPUCanUseThickWorldLines(bundle)) {
-      return false;
-    }
-    return true;
-  }
+  function supportsBundle(bundle) { return !webGPUUnsupportedLineStyles(bundle) && webGPUCanUseThickWorldLines(bundle); }
   // disablePostProcessing: the frame-error resilience "demote" step (see
   // the mount's checkSceneWebGPUFrameErrorWatchdog). Tears down the
   // post-FX chain's GPU resources (HDR scene target, bloom ping-pong,
@@ -3966,33 +3953,18 @@
     return true;
   }
   function wgpuInstancedTypedArrayEqual(a: any, b: any): boolean {
-    if (a === b) return true;
-    if (!a || !b || a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
+    if (a === b) return true; if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true;
   }
   function wgpuInstancedVertsMatch(a: any, b: any): boolean {
-    return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) &&
-      wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) &&
-      wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
+    return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) && wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) && wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
   }
-  var WGPU_INSTANCED_BUFFER_SLOTS = [
-    "_gosxWGPUInstancedPositionBuffer",
-    "_gosxWGPUInstancedNormalBuffer",
-    "_gosxWGPUInstancedUVBuffer",
-    "_gosxWGPUInstancedTangentBuffer",
-    "_gosxWGPUInstancedShadowPositionBuffer",
-    "_gosxWGPUInstancedIndexBuffer",
-  ];
+  var WGPU_INSTANCED_BUFFER_SLOTS = ["_gosxWGPUInstancedPositionBuffer", "_gosxWGPUInstancedNormalBuffer", "_gosxWGPUInstancedUVBuffer", "_gosxWGPUInstancedTangentBuffer", "_gosxWGPUInstancedShadowPositionBuffer", "_gosxWGPUInstancedIndexBuffer"];
   function wgpuCollectRetiredInstancedBuffers(target: any, tracked: any, retired: any[]): void {
     if (!target) return;
     for (var i = 0; i < WGPU_INSTANCED_BUFFER_SLOTS.length; i++) {
-      var slot = WGPU_INSTANCED_BUFFER_SLOTS[i];
-      var buf = target[slot];
-      if (!buf) continue;
-      target[slot] = null;
-      if (tracked && typeof tracked.delete === "function") tracked.delete(buf);
-      retired.push(buf);
+      var slot = WGPU_INSTANCED_BUFFER_SLOTS[i], buf = target[slot]; if (!buf) continue;
+      target[slot] = null; if (tracked && typeof tracked.delete === "function") tracked.delete(buf); retired.push(buf);
     }
   }
   function wgpuRetireInstancedBufferGeometry(drawState: any, device: any, prevGeom: any): void {
@@ -4031,8 +4003,7 @@
   }
   function wgpuReadOrDefault(arr: any, idx: number, def: number): number {
     if (!arr || idx < 0 || idx >= arr.length) return def;
-    var n = Number(arr[idx]);
-    return Number.isFinite(n) ? n : def;
+    var n = Number(arr[idx]); return Number.isFinite(n) ? n : def;
   }
   function unindexInstancedGeometry(geom: any): any {
     if (!geom || !geom.indices || !(geom.indexCount > 0)) return geom;

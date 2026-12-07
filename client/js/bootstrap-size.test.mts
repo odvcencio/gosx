@@ -1246,8 +1246,8 @@ const budgets = [
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap.js.gz gzip 702040 against hard limit 701233; only this exhausted target rises by the measured 807 bytes (684849 -> 685656), allowance unchanged.
     // 6 December 2026 (PR #999 merged with main): measured bootstrap.js raw 2405401 against hard limit 2404180; only this exhausted target rises by the measured 1221 bytes (2338644 -> 2339865), allowance unchanged.
     // 6 December 2026 (PR #999 merged with main): measured bootstrap.js.gz gzip 702392 against hard limit 702040; only this exhausted target rises by the measured 352 bytes (685656 -> 686008), allowance unchanged.
-    // 7 December 2026 (WebGPU lazy shader modules, points/particle pre-warming, direct warmed pass, watchdog compile grace): measured bootstrap.js raw 2407064, gzip 702744, brotli 572838; only exhausted targets rise to exact passing minima.
-    file: "bootstrap.js", raw: 2341528, gzip: 686360,
+    // 7 December 2026 (WebGPU lazy shader modules, frame-1 point/compute pre-warming, direct warmed pass, watchdog compile grace): measured bootstrap.js raw 2407106, gzip 702791, brotli 572824; only exhausted targets rise to exact passing minima.
+    file: "bootstrap.js", raw: 2341570, gzip: 686407,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1300,7 +1300,8 @@ const budgets = [
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured bootstrap.js.br brotli 571359 against hard limit 571174; only this exhausted target rises by the measured 185 bytes (554790 -> 554975), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap.js.br brotli 571665 against hard limit 571359; only this exhausted target rises by the measured 306 bytes (554975 -> 555281), allowance unchanged.
     // 6 December 2026 (PR #999 merged with main): measured bootstrap.js.br brotli 572061 against hard limit 571665; only this exhausted target rises by the measured 396 bytes (555281 -> 555677), allowance unchanged.
-    brotli: 556454 },
+    // 7 December 2026 (WebGPU startup optimizations): measured bootstrap.js.br brotli 572824 against 572061; target rises to 556440.
+    brotli: 556440 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
@@ -1993,8 +1994,8 @@ const budgets = [
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap-feature-scene3d.js.gz gzip 188092 against hard limit 187490; only this exhausted target rises by the measured 602 bytes (178561 -> 179163), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap-feature-scene3d.js raw 645309 against hard limit 643681; only this exhausted target rises by the measured 1628 bytes (613029 -> 614657), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap-feature-scene3d.js.gz gzip 188733 against hard limit 188122; only this exhausted target rises by the measured 611 bytes (179163 -> 179774), allowance unchanged.
-    // 7 December 2026 (WebGPU watchdog pending-compile grace and pending-frame quality skip): measured bootstrap-feature-scene3d.js raw 645423, gzip 188810, brotli 160388; exact passing minima.
-    file: "bootstrap-feature-scene3d.js", raw: 614688, gzip: 179819,
+    // 7 December 2026 (WebGPU watchdog compile grace in shared scene3d): measured raw 645402, gzip 188797; exact passing minima.
+    file: "bootstrap-feature-scene3d.js", raw: 614668, gzip: 179806,
     // Moving model controls and validating the lazy API reduces core Brotli bytes
     // from 153692 to 153112. Lock in the saving; allowances stay fixed.
     // Ocean scene-clock alignment measures 161438 B; raise only this exceeded
@@ -2026,7 +2027,7 @@ const budgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured bootstrap-feature-scene3d.js.br brotli 159062 against hard limit 158851; only this exhausted target rises by the measured 211 bytes (151286 -> 151497), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap-feature-scene3d.js.br brotli 159842 against hard limit 159072; only this exhausted target rises by the measured 770 bytes (151497 -> 152267), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap-feature-scene3d.js.br brotli 160359 against hard limit 159881; only this exhausted target rises by the measured 478 bytes (152267 -> 152745), allowance unchanged.
-    brotli: 152750 },
+    brotli: 152745 },
   // The compute chunk: the WGSL particle simulation, the CPU particle
   // fallback, the particle force registry and the GPU instanced-cull system.
   // The mount fetches it when the scene declares a compute particle system or
@@ -2388,8 +2389,8 @@ const budgets = [
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap-feature-scene3d-webgpu.js raw 471359 against hard limit 471341; only this exhausted target rises by the measured 18 bytes (448896 -> 448914), allowance unchanged.
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured bootstrap-feature-scene3d-webgpu.js raw 471587 against hard limit 471360; only this exhausted target rises by the measured 227 bytes (448914 -> 449141), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap-feature-scene3d-webgpu.js raw 471637 against hard limit 471599; only this exhausted target rises by the measured 38 bytes (449141 -> 449179), allowance unchanged.
-    // 7 December 2026 (WebGPU lazy builtin shader modules, points/particle pre-warming, deduplicated WGSL modules, warmed native pass): measured raw 473368, gzip 141875, brotli 120873; exact passing minima.
-    raw: 450826, gzip: 135119,
+    // 7 December 2026 (WebGPU lazy shader modules, frame-1 point/compute pre-warming, direct warmed pass): measured raw 473086, gzip 141771; exact passing minima.
+    raw: 450558, gzip: 135020,
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 97961.
     // 2026-11-09 Selena scene lighting: the WebGPU chunk gains the on-demand lighting loader and the shadow-map texture binding; brotli measures 111475 bytes; only this exhausted target moves (106069 -> 106166), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap-feature-scene3d-webgpu.js brotli 120625; only the exhausted targets move, to their exact minima under the unchanged allowance.
@@ -2435,7 +2436,8 @@ const budgets = [
     // 6 December 2026 (WebGPU skinned-rig first-use staging (#973) merged with main): measured bootstrap-feature-scene3d-webgpu.js.br brotli 120036 against hard limit 119893; only this exhausted target rises by the measured 143 bytes (114183 -> 114326), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap-feature-scene3d-webgpu.js.br brotli 120305 against hard limit 120043; only this exhausted target rises by the measured 262 bytes (114326 -> 114588), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap-feature-scene3d-webgpu.js.br brotli 120479 against hard limit 120318; only this exhausted target rises by the measured 161 bytes (114588 -> 114749), allowance unchanged.
-    brotli: 115117 },
+    // 7 December 2026 (WebGPU startup optimizations): measured brotli 120799 against 120487; exact passing minimum.
+    brotli: 115046 },
   // Bumped raw 22_000 -> 27_500, gzip 8_000 -> 10_300, brotli 7_000 -> 9_200
   // for the KTX2 work: the variant swap in 19-scene-gltf.js and the browser
   // KTX2 reader in 19a-scene-ktx2.ts, which ships in this chunk because only
@@ -3078,8 +3080,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Chromium route (WebGPU, with labels) raw 1454000 against hard limit 1451238; only this exhausted target rises by the measured 2762 bytes (1385702 -> 1388464), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Chromium route (WebGPU, with labels) raw 1454045 against hard limit 1454000; only this exhausted target rises by the measured 45 bytes (1388464 -> 1388509), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route (WebGPU, with labels) raw 1456056 against hard limit 1454045; only this exhausted target rises by the measured 2011 bytes (1388509 -> 1390520), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured raw 1457901 against 1456056; target 1390520 -> 1392365.
-    raw: 1392365, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured raw 1457598 against 1456056; exact passing minimum.
+    raw: 1392062, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D Chromium route (WebGPU, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 427783 bytes; only this exhausted target moves (411074 -> 411399), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Chromium route (WebGPU, with labels) gzip 439916; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Chromium route (WebGPU, with labels) gzip measures 430169 bytes; only this exhausted target moves (411399 -> 413785), allowance unchanged.
@@ -3132,8 +3134,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D Chromium route (WebGPU, with labels).gz gzip 425291 against hard limit 425282; only this exhausted target rises by the measured 9 bytes (408898 -> 408907), allowance unchanged.
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D Chromium route (WebGPU, with labels).gz gzip 425302 against hard limit 425291; only this exhausted target rises by the measured 11 bytes (408907 -> 408918), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route (WebGPU, with labels).gz gzip 425941 against hard limit 425302; only this exhausted target rises by the measured 639 bytes (408918 -> 409557), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured gzip 426571 against 425941; target 409557 -> 410187.
-    gzip: 410187, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured gzip 426454 against 425941; exact passing minimum.
+    gzip: 410070, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // Retained pending poses and CPU playback add 564 measured Brotli bytes;
     // move only this exceeded route target, keeping allowances unchanged.
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 337941.
@@ -3189,8 +3191,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Chromium route (WebGPU, with labels).br brotli 365654 against hard limit 365449; only this exhausted target rises by the measured 205 bytes (349065 -> 349270), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Chromium route (WebGPU, with labels).br brotli 366709 against hard limit 365654; only this exhausted target rises by the measured 1055 bytes (349270 -> 350325), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route (WebGPU, with labels).br brotli 367400 against hard limit 366709; only this exhausted target rises by the measured 691 bytes (350325 -> 351016), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured brotli 367823 against 367400; target 351016 -> 351439.
-    brotli: 351439, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured brotli 367723 against 367400; exact passing minimum.
+    brotli: 351339, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
   // Volume transmission adds 7086 raw / 2090 gzip / 1289 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1215500 -> 1222300 (measured 1283355); gzip 348800 -> 350800 (measured 367126); brotli 293300 -> 294500 (measured 309202). Existing allowances stay fixed.
@@ -3455,8 +3457,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1343443 against hard limit 1341555; only this exhausted target rises by the measured 1888 bytes (1277671 -> 1279559), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1346225 against hard limit 1343537; only this exhausted target rises by the measured 2688 bytes (1279559 -> 1282247), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Safari and Firefox route (WebGL, with labels) raw 1348021 against hard limit 1346360; only this exhausted target rises by the measured 1661 bytes (1282247 -> 1283908), allowance unchanged.
-    // 7 December 2026 (WebGPU watchdog pending-compile grace in shared scene3d): measured raw 1348135 against 1348104; target 1283908 -> 1283938.
-    raw: 1283938, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU watchdog compile grace in shared scene3d): measured raw 1348114 against 1348104; exact passing minimum.
+    raw: 1283918, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D Safari and Firefox route (WebGL, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 385941 bytes; only this exhausted target moves (369041 -> 369557), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Safari and Firefox route (WebGL, with labels) gzip 392100; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Safari and Firefox route (WebGL, with labels) gzip measures 388236 bytes; only this exhausted target moves (369557 -> 371852), allowance unchanged.
@@ -3503,8 +3505,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 396873 against hard limit 396005; only this exhausted target rises by the measured 868 bytes (379621 -> 380489), allowance unchanged.
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 396887 against hard limit 396873; only this exhausted target rises by the measured 14 bytes (380489 -> 380503), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 397524 against hard limit 396887; only this exhausted target rises by the measured 637 bytes (380503 -> 381140), allowance unchanged.
-    // 7 December 2026 (WebGPU watchdog pending-compile grace in shared scene3d): measured gzip 397601 against 397524; target 381140 -> 381217.
-    gzip: 381217, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU watchdog compile grace in shared scene3d): measured gzip 397588 against 397524; exact passing minimum.
+    gzip: 381204, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // Binding PBR after the ocean changes the Brotli dictionary: measured 307,863 bytes.
     // Shared frame progress on sailing main measures 316,447 Brotli bytes; the minimum target is 301,378 under the unchanged 5% allowance.
     // Merged sources measure 316,967 Brotli bytes; raise only this target by 215 B under the unchanged 5% allowance.
@@ -3554,8 +3556,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 343453 against hard limit 343395; only this exhausted target rises by the measured 58 bytes (327042 -> 327100), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 344414 against hard limit 343455; only this exhausted target rises by the measured 959 bytes (327100 -> 328059), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 344903 against hard limit 344443; only this exhausted target rises by the measured 460 bytes (328059 -> 328519), allowance unchanged.
-    // 7 December 2026 (WebGPU watchdog pending-compile grace in shared scene3d): measured brotli 344932 against 344903; target 328519 -> 328548.
-    brotli: 328548, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU watchdog compile grace in shared scene3d): measured brotli 344906 against 344903; exact passing minimum.
+    brotli: 328522, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
   // Volume transmission adds 12965 raw / 4142 gzip / 2712 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1657700 -> 1670800 (measured 1736261); gzip 461900 -> 465500 (measured 481796); brotli 385400 -> 388000 (measured 404295). Existing allowances stay fixed.
@@ -3820,8 +3822,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) raw 1817539 against hard limit 1814080; only this exhausted target rises by the measured 3459 bytes (1748544 -> 1752003), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) raw 1817584 against hard limit 1817539; only this exhausted target rises by the measured 45 bytes (1752003 -> 1752048), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) raw 1819658 against hard limit 1817584; only this exhausted target rises by the measured 2074 bytes (1752048 -> 1754122), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured raw 1821503 against 1819658; target 1754122 -> 1755967.
-    raw: 1755967, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured raw 1821200 against 1819658; exact passing minimum.
+    raw: 1755664, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D Chromium route after a WebGPU device loss (both backends, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 517576 bytes; only this exhausted target moves (500351 -> 501192), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels) gzip 534654; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Chromium route after a WebGPU device loss (both backends, with labels) gzip measures 522257 bytes; only this exhausted target moves (501192 -> 505873), allowance unchanged.
@@ -3879,8 +3881,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 538186 against hard limit 538177; only this exhausted target rises by the measured 9 bytes (521793 -> 521802), allowance unchanged.
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 538197 against hard limit 538186; only this exhausted target rises by the measured 11 bytes (521802 -> 521813), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 538846 against hard limit 538197; only this exhausted target rises by the measured 649 bytes (521813 -> 522462), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured gzip 539476 against 538846; target 522462 -> 523092.
-    gzip: 523092, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured gzip 539359 against 538846; exact passing minimum.
+    gzip: 522975, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // The PBR binding also changes the dual-backend Brotli sum: 401,686 bytes.
     // Merged dual-backend sources measure 417,218 Brotli bytes; raise only this target by 1,330 B under the unchanged allowance.
     // The combined renderer route measures 418623 Brotli bytes; allowance unchanged.
@@ -3941,8 +3943,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 463483 against hard limit 463209; only this exhausted target rises by the measured 274 bytes (446825 -> 447099), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 464719 against hard limit 463483; only this exhausted target rises by the measured 1236 bytes (447099 -> 448335), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 465382 against hard limit 464719; only this exhausted target rises by the measured 663 bytes (448335 -> 448998), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured brotli 465805 against 465382; target 448998 -> 449421.
-    brotli: 449421, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured brotli 465705 against 465382; exact passing minimum.
+    brotli: 449321, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
   // Volume transmission adds 8052 raw / 2713 gzip / 1689 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1220200 -> 1227800 (measured 1289171); gzip 335300 -> 337500 (measured 353851); brotli 279200 -> 280800 (measured 294775). Existing allowances stay fixed.
@@ -4173,8 +4175,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1316339 against hard limit 1314117; only this exhausted target rises by the measured 2222 bytes (1251540 -> 1253762), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1319101 against hard limit 1316451; only this exhausted target rises by the measured 2650 bytes (1253762 -> 1256412), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1321157 against hard limit 1319233; only this exhausted target rises by the measured 1924 bytes (1256412 -> 1258336), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured raw 1323002 against 1321253; target 1258336 -> 1260001.
-    raw: 1260001, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured raw 1322699 against 1321253; exact passing minimum.
+    raw: 1259713, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D minimal route (WebGPU, no islands, no hub, no labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 383698 bytes; only this exhausted target moves (366989 -> 367314), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) gzip 395831; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 9 November 2026 (unshadowed PBR fragment for frames without a shadow slot): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) gzip 395963; only this exhausted target moves (379447 -> 379579) under the unchanged allowance.
@@ -4231,8 +4233,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 387674 against hard limit 387665; only this exhausted target rises by the measured 9 bytes (371281 -> 371290), allowance unchanged.
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 387685 against hard limit 387674; only this exhausted target rises by the measured 11 bytes (371290 -> 371301), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 388324 against hard limit 387685; only this exhausted target rises by the measured 639 bytes (371301 -> 371940), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured gzip 388954 against 388324; target 371940 -> 372570.
-    gzip: 372570, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured gzip 388837 against 388324; exact passing minimum.
+    gzip: 372453, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // The same 564-byte shared runtime addition exceeds this route's cap.
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 299314.
     // 2026-11-09 Selena scene lighting: Scene3D minimal route (WebGPU, no islands, no hub, no labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); brotli measures 328222 bytes; only this exhausted target moves (312495 -> 312592), allowance unchanged.
@@ -4283,8 +4285,8 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).br brotli 331243 against hard limit 331050; only this exhausted target rises by the measured 193 bytes (315285 -> 315478), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).br brotli 332298 against hard limit 331252; only this exhausted target rises by the measured 1046 bytes (315478 -> 316524), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).br brotli 332989 against hard limit 332351; only this exhausted target rises by the measured 638 bytes (316524 -> 317162), allowance unchanged.
-    // 7 December 2026 (WebGPU startup and mobile pass optimization): measured brotli 333412 against 333021; target 317162 -> 317535.
-    brotli: 317535, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // 7 December 2026 (WebGPU startup optimizations): measured brotli 333312 against 333021; exact passing minimum.
+    brotli: 317440, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
   },
 
   {
@@ -4294,24 +4296,23 @@ const routeBudgets = [
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) raw 1208544 against hard limit 1206978; only this exhausted target rises by the measured 1566 bytes (1149502 -> 1151068), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) raw 1211326 against hard limit 1208622; only this exhausted target rises by the measured 2704 bytes (1151068 -> 1153772), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) raw 1213122 against hard limit 1211461; only this exhausted target rises by the measured 1661 bytes (1153772 -> 1155433), allowance unchanged.
-    // 7 December 2026 (WebGPU watchdog pending-compile grace in shared scene3d): measured raw 1213236 against 1213205; target 1155433 -> 1155462.
-    raw: 1155462,
+    // 7 December 2026 (WebGPU watchdog compile grace in shared scene3d): measured raw 1213215 against 1213205; exact passing minimum.
+    raw: 1155442,
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) gzip 357837 against hard limit 357836; only this exhausted target rises by the measured 1 bytes (341452 -> 341453), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 357841 against hard limit 357837; only this exhausted target rises by the measured 4 bytes (341453 -> 341457), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 358388 against hard limit 357841; only this exhausted target rises by the measured 547 bytes (341457 -> 342004), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 359256 against hard limit 358388; only this exhausted target rises by the measured 868 bytes (342004 -> 342872), allowance unchanged.
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 359270 against hard limit 359256; only this exhausted target rises by the measured 14 bytes (342872 -> 342886), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).gz gzip 359907 against hard limit 359270; only this exhausted target rises by the measured 637 bytes (342886 -> 343523), allowance unchanged.
-    // 7 December 2026 (WebGPU watchdog pending-compile grace in shared scene3d): measured gzip 359984 against 359907; target 343523 -> 343600.
-    gzip: 343600,
+    // 7 December 2026 (WebGPU watchdog compile grace in shared scene3d): measured gzip 359971 against 359907; exact passing minimum.
+    gzip: 343587,
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) brotli 308744 against hard limit 308718; only this exhausted target rises by the measured 26 bytes (294017 -> 294043), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308762 against hard limit 308746; only this exhausted target rises by the measured 16 bytes (294043 -> 294059), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308973 against hard limit 308762; only this exhausted target rises by the measured 211 bytes (294059 -> 294270), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992) merged with main): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 309042 against hard limit 308984; only this exhausted target rises by the measured 58 bytes (294270 -> 294328), allowance unchanged.
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 310003 against hard limit 309045; only this exhausted target rises by the measured 958 bytes (294328 -> 295286), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 310492 against hard limit 310051; only this exhausted target rises by the measured 441 bytes (295286 -> 295727), allowance unchanged.
-    // 7 December 2026 (WebGPU watchdog pending-compile grace in shared scene3d): measured brotli 310521 against 310514; target 295727 -> 295734.
-    brotli: 295734,
+    brotli: 295727,
   },
 ];
 
