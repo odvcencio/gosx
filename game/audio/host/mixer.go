@@ -88,6 +88,14 @@ type FilterableMixerBus interface {
 	ClearFilter() error
 }
 
+// LimitableMixerBus is an optional MixerBus capability for per-bus peak
+// limiting via a WebAudio DynamicsCompressorNode.
+type LimitableMixerBus interface {
+	MixerBus
+	SetLimiter(cfg LimiterConfig) error
+	ClearLimiter() error
+}
+
 // ReverbMixerBus is an optional MixerBus capability for reverb aux sends.
 type ReverbMixerBus interface {
 	MixerBus

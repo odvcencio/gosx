@@ -145,6 +145,53 @@ func (m *Mixer) ClearBusFilter(id string) error {
 	return b.ClearFilter()
 }
 
+// EnableLimiter inserts or updates a peak limiter on the master bus so
+// simultaneous impacts, whistles, announcements, and crowd roars never clip.
+// When cfg is omitted (or all-zero), DefaultLimiterConfig is used.
+func (m *Mixer) EnableLimiter(cfg ...LimiterConfig) error {
+	if m == nil || m.graph == nil {
+		return errors.New("audio: nil mixer")
+	}
+	var c LimiterConfig
+	if len(cfg) > 0 {
+		c = cfg[0]
+	}
+	return m.SetBusLimiter(MasterBus, c)
+}
+
+// DisableLimiter removes any active peak limiter from the master bus.
+func (m *Mixer) DisableLimiter() error {
+	if m == nil || m.graph == nil {
+		return errors.New("audio: nil mixer")
+	}
+	return m.ClearBusLimiter(MasterBus)
+}
+
+// SetBusLimiter inserts or updates a peak limiter in series on bus id.
+// Passing a zero LimiterConfig uses DefaultLimiterConfig.
+func (m *Mixer) SetBusLimiter(id string, cfg LimiterConfig) error {
+	if m == nil || m.graph == nil {
+		return errors.New("audio: nil mixer")
+	}
+	b := m.graph.Bus(id)
+	if b == nil {
+		return errors.New("audio: unknown bus")
+	}
+	return b.SetLimiter(cfg)
+}
+
+// ClearBusLimiter removes any active peak limiter on bus id.
+func (m *Mixer) ClearBusLimiter(id string) error {
+	if m == nil || m.graph == nil {
+		return errors.New("audio: nil mixer")
+	}
+	b := m.graph.Bus(id)
+	if b == nil {
+		return errors.New("audio: unknown bus")
+	}
+	return b.ClearLimiter()
+}
+
 // ConfigureReverb configures the shared procedural impulse-response reverb bus.
 func (m *Mixer) ConfigureReverb(cfg ReverbConfig) error {
 	if m == nil || m.graph == nil {

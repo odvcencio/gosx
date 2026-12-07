@@ -281,3 +281,33 @@ test("the standalone arcade chunk shares the mixer bootstrap installed", () => {
   env.context.__gosx.arcadeAudio.play("move");
   assert.equal(fake.instances.length, 1);
 });
+
+test("setBusLimiter inserts a DynamicsCompressorNode and survives before context creation", () => {
+  const { fake, mixer } = boot();
+  // Configure limiter before AudioContext exists.
+  mixer.setBusLimiter("sfx", { threshold: -3, knee: 6, ratio: 12, attack: 0.002, release: 0.12 });
+  assert.equal(fake.instances.length, 0, "configuring limiter must not eagerly create AudioContext");
+
+  const sfx = mixer.input("sfx");
+  const master = mixer.input("master");
+  assert.equal(sfx.outputs.length, 1);
+  const limiter = sfx.outputs[0];
+  assert.equal(limiter.kind, "compressor");
+  assert.equal(limiter.threshold.value, -3);
+  assert.equal(limiter.knee.value, 6);
+  assert.equal(limiter.ratio.value, 12);
+  assert.equal(limiter.attack.value, 0.002);
+  assert.equal(limiter.release.value, 0.12);
+  assert.ok(limiter.outputs.includes(master), "sfx limiter feeds master");
+  assert.ok(reaches(sfx, fake.instances[0].destination), "sfx still reaches destination");
+
+  // Updating limiter reuses the same node and applies new params.
+  mixer.setBusLimiter("sfx", { threshold: -6, knee: 2, ratio: 16, attack: 0.001, release: 0.09 });
+  assert.equal(sfx.outputs[0], limiter);
+  assert.equal(limiter.threshold.value, -6);
+  assert.equal(limiter.ratio.value, 16);
+
+  // Clearing limiter restores direct sfx -> master routing.
+  mixer.clearBusLimiter("sfx");
+  assert.deepEqual(sfx.outputs, [master]);
+});
