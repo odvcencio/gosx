@@ -255,3 +255,57 @@ test("buildAuthoredParticleOrPointsPipelineAsync reuses one shader module when v
   api.buildAuthoredPointsVertexPipelineAsync(drawState, device, { customVertexWGSL: combined, customFragmentWGSL: combined }, "additive", false, "layer-a");
   assert.equal(createdModules.length, 1, "identical WGSL creates one shader module instead of two");
 });
+
+test("wgpuTrackInFlight and wgpuTrimTransientTargets pace GPU submits and free idle VRAM", async () => {
+  const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts") as { readSceneRendererBackendSrc: (b: string) => string };
+  const webgpuSrc = readSceneRendererBackendSrc("webgpu");
+  const start = webgpuSrc.indexOf("  function wgpuTrackInFlight");
+  const endMarker = webgpuSrc.indexOf("  function wgpuSetLifecycle", start);
+  const end = webgpuSrc.indexOf("\n", endMarker);
+  assert.ok(start >= 0 && end > start, "expected WebGPU pacing helpers in renderer source");
+  const destroyed: string[] = [];
+  let postTrimmed = 0, specDisposed = 0;
+  const code = ts.transpileModule(webgpuSrc.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const ctx = vm.createContext({
+    Date,
+    Math,
+    Promise,
+    wgpuSafeDispose: (fn: () => void) => { try { fn(); } catch (_e) {} },
+    destroyRendererGPUResource: (r: { destroy?: () => void } | null) => { if (r && r.destroy) r.destroy(); },
+    sceneWebGPUWaterAPI: () => ({ setLifecycle: () => "water-ok" }),
+  });
+  vm.runInContext(code, ctx);
+  const api = ctx as unknown as {
+    wgpuTrackInFlight: (t: Record<string, unknown>, d: Record<string, unknown>) => void;
+    wgpuSetLifecycle: (s: Record<string, unknown>, st: Record<string, unknown>) => unknown;
+  };
+  let resolveWork!: () => void;
+  const telemetry = { webGPUFrameProof: {} as { inFlight?: number; inFlightAt?: number } };
+  api.wgpuTrackInFlight(telemetry, { queue: { onSubmittedWorkDone: () => new Promise<void>((r) => { resolveWork = r; }) } });
+  assert.equal(telemetry.webGPUFrameProof.inFlight, 1);
+  resolveWork();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(telemetry.webGPUFrameProof.inFlight, 0);
+
+  const mkTex = (name: string) => ({ destroy: () => { destroyed.push(name); } });
+  const ps: Record<string, unknown> = {
+    mainDepthTexture: mkTex("depth"), mainDepthView: {}, mainDepthWidth: 800, mainDepthHeight: 600,
+    mainMSAATexture: mkTex("msaa"), mainMSAAView: {}, mainMSAAWidth: 800, mainMSAAHeight: 600,
+    nrT: mkTex("nrT"), nrV: {}, nrD: mkTex("nrD"), nrDV: {}, nrW: 800, nrH: 600, sssT: mkTex("sssT"), sssV: {},
+  };
+  const state = {
+    telemetryState: { rendererResourcesDisposed: false },
+    pipeState: ps,
+    postProcessor: { trimTargets: () => { postTrimmed++; } },
+    specularTarget: { dispose: () => { specDisposed++; } },
+    waterState: {},
+  };
+  assert.equal(api.wgpuSetLifecycle(state, { active: false, trim: true }), "water-ok");
+  assert.equal(postTrimmed, 1);
+  assert.equal(specDisposed, 1);
+  assert.deepEqual(destroyed, ["depth", "msaa", "nrT", "nrD", "sssT"]);
+  assert.equal(ps.mainDepthWidth, 0);
+  assert.equal(ps.mainMSAATexture, null);
+  assert.equal(ps.nrW, 0);
+});

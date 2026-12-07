@@ -1181,7 +1181,10 @@
 
     function scheduleIdleContextRelease() {
       clearIdleContextRelease();
-      if (disposed || contextVoluntarilyLost) return;
+      if (disposed || contextVoluntarilyLost || !renderer || typeof renderer.setLifecycle !== "function") return;
+      const t: any = setTimeout(function() { idleContextTimer = null; if (!disposed && (!sceneCanRender() || animationPaused) && renderer && typeof renderer.setLifecycle === "function") renderer.setLifecycle({ nowMS: sceneFrameNowMS(), active: false, paused: true, disposed: false, reason: "idle-trim", trim: true }); }, 8000);
+      if (t && typeof t.unref === "function") t.unref();
+      idleContextTimer = t;
     }
 
     function clearIdleContextRelease() {
@@ -1498,6 +1501,7 @@
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
         if (scheduledRender) { renderFrame(now, lastRenderReason || "refresh"); return; }
+        if (sceneWebGPUInFlightBusy(renderer)) { scheduleNextAnimationFrame(); return; }
         if (animation.wants && framePacingEnabled) {
           var rawTickDeltaMS = lastAnimationFrameAt > 0 && typeof now === "number" ? Math.max(0, now - lastAnimationFrameAt) : 0;
           if (typeof now === "number") {
@@ -3533,6 +3537,7 @@
         clockSeconds = seconds; animationPaused = c.paused !== false;
         clockSubmission.requested++;
         clockLastFrameMS = NaN; lastModelAnimationTimeSeconds = null;
+        if (animationPaused) scheduleIdleContextRelease(); else clearIdleContextRelease();
         publishSceneAnimationState(); scheduleRender("animation-clock");
       },
       applyCommands(commands) {
@@ -3956,30 +3961,16 @@ function sceneFramePacingObserveTickGate(ticksSinceRender = 0, activeK = 1) {
 // already reduced by sceneFramePacingMedianOf3; minIntervalMS is
 // sceneAnimationFrameIntervalMS()'s result (0 when the scene authored no
 // frameIntervalMS/MaxFrameRate/MaxFPS cap).
-function sceneFramePacingAdvanceOnTick(
-  vsyncSampleMS = 0,
-  vsyncEstimateMS = 0,
-  costEstimateMS = 0,
-  activeK = 1,
-  pendingK = 1,
-  pendingStreak = 0,
-  ticksSinceRender = 0,
-  minIntervalMS = 0,
-  commitStreak = 12
-) {
+function sceneFramePacingAdvanceOnTick(vsyncSampleMS = 0, vsyncEstimateMS = 0, costEstimateMS = 0, activeK = 1, pendingK = 1, pendingStreak = 0, ticksSinceRender = 0, minIntervalMS = 0, commitStreak = 12) {
   var nextVsyncEstimateMS = sceneFramePacingBlendVsync(vsyncEstimateMS, vsyncSampleMS);
   var costCandidateK = sceneFramePacingCandidateK(nextVsyncEstimateMS, costEstimateMS);
   var boundCandidateK = sceneFramePacingMinKForInterval(nextVsyncEstimateMS, minIntervalMS);
-  var rawCandidateK = Math.max(costCandidateK, boundCandidateK);
-  var observed = sceneFramePacingObserveCandidate(pendingK, pendingStreak, rawCandidateK);
+  var observed = sceneFramePacingObserveCandidate(pendingK, pendingStreak, Math.max(costCandidateK, boundCandidateK));
   var nextActiveK = sceneFramePacingCommitK(activeK, observed.pendingK, observed.pendingStreak, commitStreak);
   var gate = sceneFramePacingObserveTickGate(ticksSinceRender, nextActiveK);
-  return {
-    vsyncEstimateMS: nextVsyncEstimateMS,
-    activeK: nextActiveK,
-    pendingK: observed.pendingK,
-    pendingStreak: observed.pendingStreak,
-    ticksSinceRender: gate.ticksSinceRender,
-    shouldRender: gate.shouldRender,
-  };
+  return { vsyncEstimateMS: nextVsyncEstimateMS, activeK: nextActiveK, pendingK: observed.pendingK, pendingStreak: observed.pendingStreak, ticksSinceRender: gate.ticksSinceRender, shouldRender: gate.shouldRender };
+}
+function sceneWebGPUInFlightBusy(r: any): boolean {
+  const fp = r && typeof r.getFrameProgress === "function" ? r.getFrameProgress() : null;
+  return Boolean(fp && fp.inFlight >= 2 && (Date.now() - fp.inFlightAt) < 1500);
 }

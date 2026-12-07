@@ -2693,14 +2693,14 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         return stats;
       },
 
+      trimTargets: function() { releasePostColors(); releaseBloomPingPong(); mipBloom.dispose(); postRG.dispose(); for (const r of [sceneTex, depthTex]) r?.destroy?.(); sceneTex = sceneTexView = depthTex = depthTexView = null; currentWidth = currentHeight = 0; },
       dispose: function() {
-        wgpuDepthFxDispose(depthFx); disposed = true; releasePostColors();
-        for (const r of [mipBloom, atmospherePost, gtaoPost, ssrPost, wboitPass, volumetricsPost, postRG, sceneTex, depthTex, pingPongA, pingPongB]) r?.dispose ? r.dispose() : r?.destroy?.();
+        wgpuDepthFxDispose(depthFx); disposed = true; this.trimTargets();
+        for (const r of [atmospherePost, gtaoPost, ssrPost, wboitPass, volumetricsPost]) r?.dispose?.();
         for (var key in postParamBuffers) postParamBuffers[key]?.destroy();
         customPostUniformBuffers.forEach(buf => buf?.destroy());
         customPostUniformBuffers.clear(); customPostPipelineCache.clear(); customPostFailed.clear();
-        selenaPostBGL = depthSampler = sceneTex = depthTex = pingPongA = pingPongB = null;
-        currentWidth = currentHeight = pingPongWidth = pingPongHeight = 0;
+        selenaPostBGL = depthSampler = null;
       },
     };
   }
@@ -4946,7 +4946,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     gpuDriven.finishEncoding(encoder);
     crowd.finishEncoding(encoder);
     if (crowdEncoder !== encoder) { s.device.queue.submit([crowdEncoder.finish()]); crowdEncoder = encoder; }
-    s.device.queue.submit([encoder.finish()]);
+    s.device.queue.submit([encoder.finish()]); wgpuTrackInFlight(telemetryState, s.device);
     wgpuReleaseRetiredTextures(gpuRes.textureCache._gosxGeneration);
     webGPUSweepMaterialFrame(uniformState.materialFrame, meshState.pointsEntryGPUBuffers);
     Object.assign(telemetryState.frameStats, gpuDriven.endFrame(s.webGPUAttributeSink), crowd.endFrame());
@@ -4970,7 +4970,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   function dispose(s: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, ext = typeof window !== "undefined" ? window.__gosx_scene3d_asset_ext : null; s.pipelineGuard.release(s.rawDevice);
     if (telemetryState.rendererResourcesDisposed) return;
-    telemetryState.rendererResourcesDisposed = true; clearTimeout(telemetryState.webGPUAttributeTimer); telemetryState.webGPUAttributeTimer = null;
+    telemetryState.rendererResourcesDisposed = true; clearTimeout(telemetryState.webGPUAttributeTimer); telemetryState.webGPUAttributeTimer = null; if (telemetryState.webGPUFrameProof) telemetryState.webGPUFrameProof.inFlight = 0;
     for (const fn of [
       () => s.skyResources.renderer?.dispose(), () => s.terrainResources.dispose?.(), () => sceneCloudDispose(s.skyResources),
       () => s.oceanResources.renderer?.dispose(), () => s.oceanResources.fft?.dispose(), () => sceneReflectDispose(s.oceanResources),
@@ -5521,7 +5521,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       prepareCrowdAtlas: function(atlas: any, ownsRenderer?: () => boolean) { return webGPUPrepareCrowdAtlas(s, atlas, ownsRenderer); },
       prepareCrowdMotionShaders: function() { return webGPUActiveCrowdHost(s, s.device).prepareCrowdMotionShaders(); }, texturePreparation: { generation: gpuRes.textureCache["_gosxGeneration"], load: (url: any, descriptor: any, role: any, colorSpace: any, retryFailed = false) => wgpuLoadTexture(s.device, url, gpuRes.textureCache, descriptor, role, colorSpace, retryFailed) },
       queuePick: function(x: any, y: any, width: any, height: any, callback: any) { return queuePick(drawState, s.device, x, y, width, height, callback); },
-      setLifecycle: function(state: any) { return sceneWebGPUWaterAPI()?.setLifecycle(waterState, state); },
+      setLifecycle: function(state: any) { return wgpuSetLifecycle(s, state); },
       pollPerformanceSample: function() { return pollPerformanceSample(timingState, s.device); },
       getPerformanceTimingStatus: function() { return getPerformanceTimingStatus(timingState, s.device); },
       getFrameTiming: function() { return getFrameTiming(timingState, s.device, s.lastDeviceLostInfo); },
@@ -5538,13 +5538,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
 
   function sceneWebGPUCommandSequence(bundle, viewport, previousPrepared) {
-    var prepared = prepareScene(
-      bundle || {},
-      bundle && bundle.camera || {},
-      viewport || {},
-      previousPrepared || null
-    );
-    return scenePreparedCommandSequence(prepared);
+    return scenePreparedCommandSequence(prepareScene(bundle || {}, bundle && bundle.camera || {}, viewport || {}, previousPrepared || null));
   }
 
   // -----------------------------------------------------------------------
@@ -5670,50 +5664,33 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function webGPUSweepMaterialFrame(materialFrame: any, buffers: Set<any>) {
     materialFrame.resources.forEach(function(record: any, key: string) {
       if (record.seenEpoch === materialFrame.epoch) return;
-      for (var slot of ["_gosxWGPUMaterialUniform", "_gosxWGPUMaterialShadowUniform"]) {
-        var buffer = record.owner[slot];
-        if (buffer) { buffers.delete(buffer); destroyRendererGPUResource(buffer); }
-      }
+      for (var slot of ["_gosxWGPUMaterialUniform", "_gosxWGPUMaterialShadowUniform"]) { var b = record.owner[slot]; if (b) { buffers.delete(b); destroyRendererGPUResource(b); } }
       materialFrame.resources.delete(key);
     });
   }
   function webGPUFrameMaterialGroup(materialFrame: any, index: number, material: any, receiveShadow: boolean, lean: boolean, createGroup: any): any {
-    var slot = (receiveShadow ? 1 : 0) + (lean ? 2 : 0);
-    var groups = materialFrame.groups[index];
-    if (!groups) groups = materialFrame.groups[index] = [];
+    var slot = (receiveShadow ? 1 : 0) + (lean ? 2 : 0), groups = materialFrame.groups[index] || (materialFrame.groups[index] = []);
     if (groups[slot]) return groups[slot];
-    var key = (materialFrame.signatures[index] || webGPUMaterialSignature(material)) + ":" + slot;
-    var record = materialFrame.resources.get(key);
-    if (!record) {
-      record = { owner: {}, bg: null, textureRevision: -1, modelBuffer: null, seenEpoch: materialFrame.epoch };
-      materialFrame.resources.set(key, record);
-    }
+    var key = (materialFrame.signatures[index] || webGPUMaterialSignature(material)) + ":" + slot, record = materialFrame.resources.get(key);
+    if (!record) { record = { owner: {}, bg: null, textureRevision: -1, modelBuffer: null, seenEpoch: materialFrame.epoch }; materialFrame.resources.set(key, record); }
     record.seenEpoch = materialFrame.epoch;
     if (!record.bg || record.textureRevision !== materialFrame.textureRevision || record.modelBuffer !== materialFrame.buffer) {
-      wgpuPackPBRMaterialExtra(materialFrame.uniformState, material);
-      record.bg = createGroup(material, receiveShadow, record.owner);
-      wgpuPackPBRMaterialExtra(materialFrame.uniformState, null);
+      wgpuPackPBRMaterialExtra(materialFrame.uniformState, material); record.bg = createGroup(material, receiveShadow, record.owner); wgpuPackPBRMaterialExtra(materialFrame.uniformState, null);
       record.textureRevision = materialFrame.textureRevision; record.modelBuffer = materialFrame.buffer;
     }
     return groups[slot] = record.bg;
   }
   function wgpuTrim(s: any) { return typeof s === "string" ? s.trim() : ""; }
-  function sceneWebGPUIsSelenaMaterial(material: any) {
-    return Boolean(material && material.shaderBackend === "selena" && sceneSelenaMaterialLayout(material) && !sceneWebGPUSelenaSurfaceHook(material) &&
-      (wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL)));
-  }
+  function sceneWebGPUIsSelenaMaterial(material: any) { return Boolean(material && material.shaderBackend === "selena" && sceneSelenaMaterialLayout(material) && !sceneWebGPUSelenaSurfaceHook(material) && (wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL))); }
   function webGPUCustomMaterialStats(materials: any) {
-    var stats = { customMaterialFallbacks: 0, customWGSLFallbacks: 0, customUniformFallbacks: 0 };
-    var source = Array.isArray(materials) ? materials : [];
+    var stats = { customMaterialFallbacks: 0, customWGSLFallbacks: 0, customUniformFallbacks: 0 }, source = Array.isArray(materials) ? materials : [];
     for (var i = 0; i < source.length; i++) {
       var material = source[i] || {};
       if (sceneWebGPUIsSelenaMaterial(material) || sceneWebGPUSelenaSurfaceHook(material)) continue;
       var hasWGSL = wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL);
       var hasCustomUniforms = material.customUniforms && typeof material.customUniforms === "object" && Object.keys(material.customUniforms).length > 0;
       if (!hasWGSL && !hasCustomUniforms) continue;
-      stats.customMaterialFallbacks += 1;
-      if (hasWGSL) stats.customWGSLFallbacks += 1;
-      if (hasCustomUniforms) stats.customUniformFallbacks += 1;
+      stats.customMaterialFallbacks += 1; if (hasWGSL) stats.customWGSLFallbacks += 1; if (hasCustomUniforms) stats.customUniformFallbacks += 1;
     }
     return stats;
   }
@@ -5741,3 +5718,17 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     });
   }
   function wgpuFinishWrappedFrame(s: any) { if (s.pipelineGuard.pending) s.warmPipelineKey = ""; endWebGPUErrorScope(s.telemetryState, s.device); }
+  function wgpuTrackInFlight(telemetryState: any, device: any) {
+    var q = device && device.queue, fp = telemetryState && telemetryState.webGPUFrameProof; if (!fp || !q || typeof q.onSubmittedWorkDone !== "function") return;
+    fp.inFlight = (fp.inFlight || 0) + 1; fp.inFlightAt = Date.now();
+    var done = () => { fp.inFlight = Math.max(0, (fp.inFlight || 1) - 1); };
+    try { Promise.resolve(q.onSubmittedWorkDone()).then(done, done); } catch (_e) { done(); }
+  }
+  function wgpuTrimTransientTargets(s: any) {
+    if (!s || s.telemetryState?.rendererResourcesDisposed) return; var ps = s.pipeState;
+    wgpuSafeDispose(() => s.postProcessor?.trimTargets?.()); wgpuSafeDispose(() => s.specularTarget?.dispose?.());
+    for (const r of [ps.mainDepthTexture, ps.mainMSAATexture, ps.nrT, ps.nrD, ps.sssT]) destroyRendererGPUResource(r);
+    ps.mainDepthTexture = ps.mainDepthView = ps.mainMSAATexture = ps.mainMSAAView = ps.nrT = ps.nrV = ps.nrD = ps.nrDV = ps.sssT = ps.sssV = null;
+    ps.mainDepthWidth = ps.mainDepthHeight = ps.mainMSAAWidth = ps.mainMSAAHeight = ps.nrW = ps.nrH = 0;
+  }
+  function wgpuSetLifecycle(s: any, state: any) { if (state && state.trim) wgpuTrimTransientTargets(s); return sceneWebGPUWaterAPI()?.setLifecycle(s.waterState, state); }
