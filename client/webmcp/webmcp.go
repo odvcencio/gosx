@@ -7,10 +7,10 @@ import "context"
 
 // Config configures the browser navigator.modelContext bridge.
 type Config struct {
-	ManifestURL   string                          // defaults to "/api/webmcp/tools"
-	CSRFSelector  string                          // defaults to `input[name="csrf"]`
-	BodyFlagAttr  string                          // optional body attribute name set to "ready"
-	OnMutate      func(toolName string, raw []byte) // called after non-readOnly tool succeeds
+	ManifestURL  string                            // defaults to "/api/webmcp/tools"
+	CSRFSelector string                            // defaults to `input[name="csrf"]`
+	BodyFlagAttr string                            // optional body attribute name set to "ready"
+	OnMutate     func(toolName string, raw []byte) // called after non-readOnly tool succeeds
 }
 
 func (c *Config) applyDefaults() {

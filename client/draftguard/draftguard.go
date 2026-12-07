@@ -11,15 +11,15 @@ import (
 
 // Config configures a mounted unsaved-draft Guard.
 type Config struct {
-	FormSelector        string // defaults to "form[data-dirty]"
-	RejectedSelector    string // defaults to `form[data-rejected-draft="true"]`
-	DownloadAttr        string // defaults to "data-download-form"
-	ReloadAttr          string // defaults to "data-reload"
-	StatusID            string // optional element ID updated to DirtyStatusText on first edit
-	DirtyStatusText     string // defaults to "Unsaved changes"
-	OtherFormConfirmMsg string // defaults to "Other forms have unsaved changes. Continue and discard those edits?"
-	LeaveViewConfirmMsg string // defaults to "Discard unsaved edits and leave this view?"
-	NewItemHash         string // optional hash (e.g. "#new-project") that opens a <details> element and focuses NewItemFocusSelector
+	FormSelector         string // defaults to "form[data-dirty]"
+	RejectedSelector     string // defaults to `form[data-rejected-draft="true"]`
+	DownloadAttr         string // defaults to "data-download-form"
+	ReloadAttr           string // defaults to "data-reload"
+	StatusID             string // optional element ID updated to DirtyStatusText on first edit
+	DirtyStatusText      string // defaults to "Unsaved changes"
+	OtherFormConfirmMsg  string // defaults to "Other forms have unsaved changes. Continue and discard those edits?"
+	LeaveViewConfirmMsg  string // defaults to "Discard unsaved edits and leave this view?"
+	NewItemHash          string // optional hash (e.g. "#new-project") that opens a <details> element and focuses NewItemFocusSelector
 	NewItemFocusSelector string
 }
 

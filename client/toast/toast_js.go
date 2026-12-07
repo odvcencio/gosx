@@ -14,11 +14,11 @@ import (
 )
 
 type entry struct {
-	node       browser.Element
-	clickL     *browser.Listener
-	autoTimer  *time.Timer
-	exitTimer  *time.Timer
-	closed     bool
+	node      browser.Element
+	clickL    *browser.Listener
+	autoTimer *time.Timer
+	exitTimer *time.Timer
+	closed    bool
 }
 
 type runtimeController struct {

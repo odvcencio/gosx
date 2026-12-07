@@ -44,7 +44,7 @@ type BuildOptions struct {
 	// --go-wasm-only builds (for example bootstrap-runtime, patch, scene3d).
 	RuntimeChunks []string
 	// GoTags are extra Go build tags for the project's build.goWASM entries only.
-	GoTags []string
+	GoTags            []string
 	OutputDir         string
 	IslandsBackend    string
 	CPUProfile        string
