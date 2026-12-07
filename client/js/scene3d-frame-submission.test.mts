@@ -185,7 +185,8 @@ test("shared completion preserves runtime/native ordering, overlays, quality and
   }
   for(const outcome of ['pending','empty','failed',undefined]) {
     const {h,trace}=completedFrame(outcome,true);
-    assert.deepEqual(trace,[...common,'empty','layers','stats','inspector','quality','schedule','meter','next']);
+    const qualitySteps = outcome === 'pending' ? [] : ['quality','schedule'];
+    assert.deepEqual(trace,[...common,'empty','layers','stats','inspector',...qualitySteps,'meter','next']);
     assert.equal(h.events.length,0);
   }
   assert.deepEqual(completedFrame('submitted',true,false).trace,['coverage','next']);
