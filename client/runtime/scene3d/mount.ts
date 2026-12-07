@@ -518,10 +518,10 @@
       return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
     }
 
-    function notifySceneRendererLifecycle(reason, force, disposing) {
+    function notifySceneRendererLifecycle(reason, force, disposing, trim?: boolean) {
       const active = !disposing && sceneCanRender();
       const paused = sceneWaterSystemsPaused(sceneState);
-      if (!force && rendererLifecycleActive === active && rendererLifecyclePaused === paused) return;
+      if (!force && !trim && rendererLifecycleActive === active && rendererLifecyclePaused === paused) return;
       if (active && !paused && (rendererLifecycleActive !== true || rendererLifecyclePaused === true)) {
         adaptiveQuality.resumePending = true;
         adaptiveQuality.lastRAFNowMS = null;
@@ -536,6 +536,7 @@
           paused: paused,
           disposed: Boolean(disposing),
           reason: reason || "lifecycle",
+          trim: Boolean(trim),
         });
       }
     }
@@ -1182,7 +1183,7 @@
     function scheduleIdleContextRelease() {
       clearIdleContextRelease();
       if (disposed || contextVoluntarilyLost || !renderer || typeof renderer.setLifecycle !== "function") return;
-      const t: any = setTimeout(function() { idleContextTimer = null; if (!disposed && (!sceneCanRender() || animationPaused) && renderer && typeof renderer.setLifecycle === "function") renderer.setLifecycle({ nowMS: sceneFrameNowMS(), active: false, paused: true, disposed: false, reason: "idle-trim", trim: true }); }, 8000);
+      const t: any = setTimeout(function() { idleContextTimer = null; if (!disposed && (!sceneCanRender() || animationPaused)) notifySceneRendererLifecycle("idle-trim", false, false, true); }, 8000);
       if (t && typeof t.unref === "function") t.unref();
       idleContextTimer = t;
     }
@@ -1500,7 +1501,7 @@
         if (disposed) return;
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
-        const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "css");
+        const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "hub-motion" || lastRenderReason === "css");
         if (scheduledRender && !passiveScheduled) { if (typeof now === "number") lastAnimationFrameAt = now; renderFrame(now, lastRenderReason || "refresh"); return; }
         if (sceneWebGPUInFlightBusy(renderer)) { scheduleNextAnimationFrame(); return; }
         if (animation.wants && framePacingEnabled) {
@@ -3077,7 +3078,7 @@
       renderSceneLayers(bundle);
       if (statsOverlay) statsOverlay.update(bundle, frameStart, renderer, viewport);
       if (inspectorOverlay) inspectorOverlay.update();
-      if (sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer)) {
+      if (frameOutcome !== "pending" && sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer)) {
         viewportDirty = true;
         scheduleRender("quality-transition");
       }

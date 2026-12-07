@@ -244,16 +244,72 @@ test("buildAuthoredParticleOrPointsPipelineAsync reuses one shader module when v
     pointsAuthoredStoragePipelineLayout: {},
     deviceStillActive: () => true,
   };
+  const pipelineDescs: Array<{ vertex: { module: unknown }; fragment: { module: unknown } }> = [];
   const device = {
     createShaderModule: (desc: { label: string }) => { const m = { label: desc.label }; createdModules.push(m); return m; },
     createRenderPipelineAsync: async (desc: { vertex: { module: unknown }; fragment: { module: unknown } }) => {
-      assert.equal(desc.vertex.module, desc.fragment.module);
+      pipelineDescs.push(desc);
       return {};
     },
   };
   const combined = "@vertex fn vertexMain() {} @fragment fn fragmentMain() {}";
   api.buildAuthoredPointsVertexPipelineAsync(drawState, device, { customVertexWGSL: combined, customFragmentWGSL: combined }, "additive", false, "layer-a");
+  await new Promise((r) => setTimeout(r, 0));
   assert.equal(createdModules.length, 1, "identical WGSL creates one shader module instead of two");
+  assert.equal(pipelineDescs.length, 1, "authored pipeline compilation runs once");
+  assert.equal(pipelineDescs[0].vertex.module, createdModules[0], "vertex stage references the single shared shader module");
+  assert.equal(pipelineDescs[0].fragment.module, createdModules[0], "fragment stage references the exact same shared shader module");
+  assert.equal(drawState.pointsAuthoredLayerFailed.get("layer-a"), undefined, "pipeline build succeeds without fallback");
+});
+
+test("empty-to-populated point layer invalidates warmPipelineKey and uses guarded encoder", () => {
+  const builtinCalls: Array<[string, boolean]> = [];
+  const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
+    getSelenaPipeline: () => null,
+    getObjectSelenaPipeline: () => null, getPBRPipeline: () => ({}), getShadowPipeline: () => ({}),
+    pbrVariant: () => false, sceneAffineDeterminant: () => 1, sceneWebGPUObjectReflected: () => false,
+    sceneTransmissionDepthWrite: (_o: unknown, _m: unknown, d: boolean) => d,
+    sceneOverlayDepthState: () => ({ depthWrite: false }),
+    scenePBRObjectRenderPass: () => "opaque", scenePBRObjectBlendPass: () => "opaque",
+    instancedMeshMaterial: () => null, instancedMeshUsesCull: () => false,
+    getPBRInstancedPipeline: () => ({}), getPBRInstancedCullPipeline: () => ({}), getShadowInstancedPipeline: () => ({}),
+    buildDrawList: () => ({ opaque: [], alpha: [], additive: [], overlay: [] }),
+    sceneNumber: (v: unknown, fb: number) => (typeof v === "number" && Number.isFinite(v) ? v : fb),
+    buildAuthoredParticleOrPointsPipelineAsync: () => null,
+    getPointsVertexPipeline: (_ps: unknown, _dev: unknown, blend: string, dw: boolean) => { builtinCalls.push([blend, dw]); return {}; },
+    getPointsPipeline: () => ({}),
+    syncComputeParticleSystems: () => {},
+    sceneWebGPUWaterAPI: () => null,
+    wgpuCreatePostProcessor: () => ({ prepare: () => {} }),
+    reportWebGPUFrameError: () => {},
+  });
+  const encApi = loadSection("  function wgpuReplayFrameCommands", "  function wgpuGuardDevice");
+  const s = {
+    pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, _lp: false },
+    drawState: { pointsAuthoredLayerFailed: new Map(), computeParticleSystems: new Map() },
+    preparedPipelineKey: "",
+    warmPipelineKey: "",
+    telemetryState: { presentationFormat: "bgra8unorm" },
+  };
+  const prepared = { pipelineVariantHash: "pv", materialsHash: "mh", shadowPassHash: "sh", pbrPasses: { opaque: [], alpha: [], additive: [], overlay: [] } };
+  const layer = { id: "stars", count: 0, blendMode: "additive", depthWrite: false };
+  const bundle = { objects: [], materials: [], lights: [], points: [layer], computeParticles: [] };
+
+  api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
+  assert.deepEqual(builtinCalls, [], "zero-count point layer skips pipeline preparation");
+  const emptyKey = s.preparedPipelineKey;
+  s.warmPipelineKey = emptyKey;
+
+  layer.count = 1;
+  api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
+  assert.notEqual(s.preparedPipelineKey, emptyKey, "populating a zero-count point layer changes preparedPipelineKey");
+  assert.equal(s.warmPipelineKey, "", "populating a zero-count point layer clears warmPipelineKey");
+  assert.deepEqual(builtinCalls, [["additive", false]], "populated point layer triggers pipeline preparation");
+
+  const h = encoderFixture();
+  h.guard.framePipelinesReady = Boolean(s.warmPipelineKey && s.warmPipelineKey === s.preparedPipelineKey);
+  const tracked = encApi.wgpuTrackFrameEncoder(h.encoder, h.guard);
+  assert.notEqual(tracked, h.encoder, "unwarmed transition uses guarded encoder rather than raw native encoder");
 });
 
 test("wgpuTrackInFlight and wgpuTrimTransientTargets pace GPU submits and free idle VRAM", async () => {
@@ -314,7 +370,7 @@ test("mount.ts keeps paused scenes silent on hub-event/css and paces passive ren
   const fs = require("node:fs") as typeof import("node:fs");
   const path = require("node:path") as typeof import("node:path");
   const mountSrc = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount.ts"), "utf8");
-  assert.match(mountSrc, /const passiveScheduled = scheduledRender && animation\.wants && \(lastRenderReason === "hub-event" \|\| lastRenderReason === "css"\);/);
+  assert.match(mountSrc, /const passiveScheduled = scheduledRender && animation\.wants && \(lastRenderReason === "hub-event" \|\| lastRenderReason === "hub-motion" \|\| lastRenderReason === "css"\);/);
   assert.match(mountSrc, /if \(scheduledRender && !passiveScheduled\) \{ if \(typeof now === "number"\) lastAnimationFrameAt = now; renderFrame\(now, lastRenderReason \|\| "refresh"\); return; \}/);
   assert.match(mountSrc, /if \(!animationPaused\) scheduleRender\(reason \|\| "css"\);/);
   assert.match(mountSrc, /if \(\(cameraChanged \|\| modelChanged \|\| liveChanged\) && !animationPaused\) \{/);

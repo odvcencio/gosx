@@ -3898,7 +3898,7 @@
     var b = wgpuPointBlendMode(cp ? e?.material?.blendMode : e?.blendMode);
     return { b, dw: cp ? (e?.depthWrite === true || (b === "opaque" && e?.depthWrite !== false)) : e?.depthWrite !== false, authored: Boolean(cp ? (e?.renderVertexWGSL && e?.renderFragmentWGSL) : (e?.customVertexWGSL && e?.customFragmentWGSL)) };
   }
-  function wgpuPointVariantKey(list: any[], cp: boolean) { return (list || []).map(function(e: any) { var p = wgpuPointEntrySpec(e, cp); return p.b + (p.dw ? 1 : 0) + (p.authored ? "a" : ""); }).sort().join(","); }
+  function wgpuPointVariantKey(list: any[], cp: boolean) { return (list || []).filter(function(e: any) { return e && sceneNumber(e.count, 0) > 0; }).map(function(e: any) { var p = wgpuPointEntrySpec(e, cp); return p.b + (p.dw ? 1 : 0) + (p.authored ? "a" : ""); }).sort().join(","); }
   function prepareBundlePointList(s: any, device: any, list: any[], cp: boolean) {
     for (var i = 0; list && i < list.length; i++) {
       var e = list[i]; if (!e || !(sceneNumber(e.count, 0) > 0)) continue;
