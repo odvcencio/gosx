@@ -44,7 +44,7 @@ function harness(options={}) {
  let frame=0;
  async function advance(count=8) {for(let i=0;i<count;i++){timers.runDelay(0);timers.runDelay(16);await flushAsyncWork();raf.flush(++frame*16);}}
  async function start(scene) {const pending=factory({mount,emit(){},props:{capabilityTier:options.tier,preferWebGL:true,width:320,height:180,forceWebGL:true,scene:{objects:[],...scene}}});await advance();return pending;}
- return {env,contexts,mount,raf,factory,start,advance,setComplete(){complete=true;}};
+ return {env,contexts,mount,raf,timers,factory,start,advance,setComplete(){complete=true;}};
 }
 
 test("adding an ocean through a mounted water command draws its grid",async t=>{
@@ -114,4 +114,128 @@ for (const tier of ["full", "balanced", "constrained"]) test(`cloud-only mount r
  assert.equal(h.mount.getAttribute("data-gosx-scene3d-render-loop-wants-animation"),String(tier!=="constrained"));
  if(tier==="constrained") {assert.equal(draws(),before,"disabled clouds must not continuously redraw the sky");assert.equal(h.mount.getAttribute("data-gosx-scene3d-render-loop"),"stopped");}
  else assert.ok(draws()>before,"enabled clouds continue drawing");
+});
+
+test("resuming a visible WebGL water scene after 8s idle trim keeps water simulation advancing", async (t: { after: (fn: () => void) => void }) => {
+ const h=harness(), c=await h.start({waterSystems:[water()]}); t.after(()=>c.dispose());
+ await h.advance(6);
+ const simDraws = () => {
+  let count = 0;
+  for (const gl of h.contexts) {
+   const simProg = gl.programMatching("simulation-program");
+   if (!simProg) continue;
+   let currentId = 0;
+   for (const op of gl.ops) {
+    if (op[0] === "useProgram") currentId = op[1];
+    else if ((op[0] === "drawArrays" || op[0] === "drawElements") && currentId === simProg.id) count++;
+   }
+  }
+  return count;
+ };
+ const initialSim = simDraws();
+ assert.ok(initialSim > 0, "water simulation runs before pause");
+ c.setAnimationClock({timeSeconds:1, paused:true});
+ await h.advance(2);
+ // Trigger the 8s idle VRAM trim timer while visible and paused.
+ h.timers.runDelay(8000);
+ await flushAsyncWork();
+ const pausedSim = simDraws();
+ c.setAnimationClock({timeSeconds:1, paused:false});
+ await h.advance(12);
+ assert.ok(simDraws() > pausedSim, "water simulation ticks resume after 8s idle trim on a visible scene");
+});
+
+test("pending renderer frames do not promote the adaptive quality ladder", async (t: { after: (fn: () => void) => void }) => {
+ const h=harness();
+ let renderOutcome = "submitted";
+ let now = 64;
+ h.env.context.performance = { now: () => now };
+ h.env.context.__gosx_scene3d_api.sceneBackendRegistry.register("webgl", {
+  capabilities: ["webgl", "webgl2"],
+  create: () => ({
+   backend: "webgl",
+   render: () => renderOutcome,
+   resize: () => {},
+   dispose: () => {},
+   setLifecycle: () => {},
+   supportsBundle: () => true,
+  }),
+ });
+ const pending = (h.factory as unknown as (o: unknown) => Promise<any>)({
+  mount: h.mount,
+  emit() {},
+  props: {
+   forceWebGL: true, width: 320, height: 180, autoRotate: true,
+   adaptiveWarmupFrames: 0, qualityLadderPromoteFrames: 6,
+   qualityLadder: [
+    { name: "low", postEffects: [] },
+    { name: "high", postEffects: [] },
+   ],
+   scene: { objects: [] },
+  },
+ });
+ await h.advance(4);
+ const c = await pending;
+ t.after(() => c.dispose());
+ const tick = async (ms: number) => { now += ms; h.raf.flush(now); await flushAsyncWork(); };
+ // Park the ladder one qualifying sample short of promotion (5 of 6).
+ for (let i = 0; i < 20 && (h.mount.__gosxScene3DQualityState?.validSamples || 0) < 5; i++) await tick(16);
+ assert.equal(h.mount.__gosxScene3DQualityState?.validSamples, 5, "five submitted frames recorded before pending phase");
+ assert.equal(h.mount.getAttribute("data-gosx-scene3d-quality-rung"), "0");
+ renderOutcome = "pending";
+ for (let i = 0; i < 15; i++) await tick(16);
+ assert.equal(h.mount.__gosxScene3DQualityState?.validSamples, 5, "pending frames do not add quality samples");
+ assert.equal(h.mount.getAttribute("data-gosx-scene3d-quality-rung"), "0", "pending frames must not promote quality ladder");
+ renderOutcome = "submitted";
+ await tick(16);
+ assert.equal(h.mount.getAttribute("data-gosx-scene3d-quality-rung"), "1", "the next submitted frame promotes the quality ladder");
+});
+
+test("hub-motion events honor maxFrameRate on animated mounts and stay silent while paused", async (t: { after: (fn: () => void) => void }) => {
+ const h=harness();
+ let renderCalls = 0;
+ let now = 1000;
+ h.env.context.performance = { now: () => now };
+ h.env.context.__gosx_scene3d_api.sceneBackendRegistry.register("webgl", {
+  capabilities: ["webgl", "webgl2"],
+  create: () => ({
+   backend: "webgl",
+   render: () => { renderCalls++; return "submitted"; },
+   resize: () => {},
+   dispose: () => {},
+   setLifecycle: () => {},
+   supportsBundle: () => true,
+  }),
+ });
+ const pending = (h.factory as unknown as (o: unknown) => Promise<any>)({
+  mount: h.mount,
+  emit() {},
+  props: {
+   forceWebGL: true, width: 320, height: 180, autoRotate: true, maxFrameRate: 10,
+   scene: { objects: [{ id: "mover", kind: "box" }] },
+  },
+ });
+ await h.advance(4);
+ const c = await pending;
+ t.after(() => c.dispose());
+ now = 2000;
+ h.raf.flush(now); await flushAsyncWork();
+ const baseCalls = renderCalls;
+ for (let i = 1; i <= 12; i++) {
+  h.env.document.dispatchEvent({ type: "gosx:hub:event", detail: { event: "motion", data: { camera: { x: i * 0.5, y: 1, z: 5 } } } });
+  now += 16;
+  h.raf.flush(now);
+  await flushAsyncWork();
+ }
+ const elapsedCalls = renderCalls - baseCalls;
+ assert.ok(elapsedCalls >= 1 && elapsedCalls <= 4, `expected hub-motion renders capped near 10 FPS over ~192ms, got ${elapsedCalls}`);
+
+ c.setAnimationClock({ timeSeconds: 1, paused: true });
+ now += 16; h.raf.flush(now); await flushAsyncWork();
+ const pausedCalls = renderCalls;
+ for (let i = 1; i <= 5; i++) {
+  h.env.document.dispatchEvent({ type: "gosx:hub:event", detail: { event: "motion", data: { camera: { x: 20 + i, y: 1, z: 5 } } } });
+  now += 16; h.raf.flush(now); await flushAsyncWork();
+ }
+ assert.equal(renderCalls, pausedCalls, "paused mount stays silent on hub-motion events");
 });
