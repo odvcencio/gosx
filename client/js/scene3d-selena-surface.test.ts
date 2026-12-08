@@ -493,3 +493,24 @@ test("WebGL2 shadow-casting retained skinned Selena surface keeps normals/uvs/ta
   assert.equal(draws[1].unit0Tex, draws[0].unit0Tex, "Frame 2 must rebind Selena surface unit 0 after static PBR draw");
   assert.equal(draws[1].unit1Tex, draws[0].unit1Tex, "Frame 2 must rebind Selena surface unit 1 after static PBR draw");
 });
+
+test("RemoveObject + CreateObject preserves previous texture metadata without chaining and avoids placeholder flash", () => {
+  const c: any = createContext({}).context;
+  for (const file of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "12-scene-geometry.ts", "13-scene-material.ts", "16c1-scene-detail.ts", "16c2-scene-selena-lighting.ts"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "bootstrap-src", file), "utf8"), c);
+  }
+  const core = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
+  vm.runInContext(core.slice(0, core.indexOf("// Scene3D shared API")), c);
+  const state = vm.runInContext("({ objects: new Map(), labels: new Map(), sprites: new Map(), html: new Map(), lights: new Map(), ribbons: new Map(), materials: [] })", c);
+  c.applySceneCommands(state, [
+    { kind: 0, objectId: "board", data: { geometry: "box", props: { width: 2, height: 1, depth: 0.1, texture: "/old-board.png" } } },
+  ]);
+  c.applySceneCommands(state, [
+    { kind: 1, objectId: "board" },
+    { kind: 0, objectId: "board", data: { geometry: "box", props: { width: 2, height: 1, depth: 0.1, texture: "/new-board.png" } } },
+  ]);
+  const updated = state.objects.get("board");
+  assert.equal(updated.texture, "/new-board.png");
+  assert.equal(updated._previousMaterial.texture, "/old-board.png");
+  assert.equal(updated._previousMaterial._previousMaterial, undefined);
+});

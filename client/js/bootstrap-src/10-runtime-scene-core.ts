@@ -4474,24 +4474,60 @@
   // SCENE_CMD_SET_RIBBON_POINTS: one ribbon's points, replaced in place each frame.
   const SCENE_CMD_SET_RIBBON_POINTS = 18;
 
+  function scenePreviousMaterialSnapshot(prev) {
+    if (!prev || typeof prev !== "object") return null;
+    return {
+      texture: prev.texture,
+      normalMap: prev.normalMap,
+      roughnessMap: prev.roughnessMap,
+      metalnessMap: prev.metalnessMap,
+      emissiveMap: prev.emissiveMap,
+      occlusionMap: prev.occlusionMap,
+      specularIntensityMap: prev.specularIntensityMap,
+      specularColorMap: prev.specularColorMap,
+      thicknessMap: prev.thicknessMap,
+      textureDescriptors: prev.textureDescriptors,
+      customUniforms: prev.customUniforms,
+      shaderLayout: prev.shaderLayout,
+    };
+  }
+
   function applySceneCommands(state, commands) {
     if (!state || !Array.isArray(commands) || commands.length === 0) return;
-    const pending = [];
-    for (let index = 0; index < commands.length; index++) {
-      const command = commands[index];
-      const result = applySceneCommand(state, command);
-      if (result && typeof result.then === "function") {
-        pending.push(result);
-        // A newly loaded parent must exist before later commands target it.
-        if (command.kind === SCENE_CMD_SET_GROUPS && state._hierarchyPending) {
-          return Promise.all(pending).then(() => applySceneCommands(state, commands.slice(index + 1)));
+    const prevRemoved = new Map();
+    const outerRemoved = state._batchRemovedObjects;
+    state._batchRemovedObjects = prevRemoved;
+    let handedOff = false;
+    try {
+      const pending = [];
+      for (let index = 0; index < commands.length; index++) {
+        const command = commands[index];
+        const result = applySceneCommand(state, command);
+        if (result && typeof result.then === "function") {
+          pending.push(result);
+          // A newly loaded parent must exist before later commands target it.
+          if (command.kind === SCENE_CMD_SET_GROUPS && state._hierarchyPending) {
+            handedOff = true;
+            return Promise.all(pending).then(
+              () => {
+                state._batchRemovedObjects = prevRemoved;
+                return applySceneCommands(state, commands.slice(index + 1));
+              }
+            ).finally(() => {
+              if (state._batchRemovedObjects === prevRemoved) state._batchRemovedObjects = outerRemoved;
+            });
+          }
         }
       }
+      if (pending.length > 0) {
+        return Promise.all(pending);
+      }
+      return null;
+    } finally {
+      if (!handedOff && state._batchRemovedObjects === prevRemoved) {
+        state._batchRemovedObjects = outerRemoved;
+      }
     }
-    if (pending.length > 0) {
-      return Promise.all(pending);
-    }
-    return null;
   }
 
   // sceneCommandCounts tallies the commands a page applies, by kind, under
@@ -4516,14 +4552,20 @@
       case SCENE_CMD_CREATE_OBJECT:
         applySceneCreateCommand(state, command.objectId, command.data);
         return;
-      case SCENE_CMD_REMOVE_OBJECT:
-        state.objects.delete(sceneObjectKey(command.objectId));
-        state.labels.delete(sceneObjectKey(command.objectId));
-        state.sprites.delete(sceneObjectKey(command.objectId));
-        state.html.delete(sceneObjectKey(command.objectId));
-        state.lights.delete(sceneObjectKey(command.objectId));
-        if (state.ribbons) state.ribbons.delete(sceneObjectKey(command.objectId));
+      case SCENE_CMD_REMOVE_OBJECT: {
+        const rmKey = sceneObjectKey(command.objectId);
+        const rmObj = state.objects.get(rmKey);
+        if (rmObj && state._batchRemovedObjects && !state._batchRemovedObjects.has(rmKey)) {
+          state._batchRemovedObjects.set(rmKey, rmObj);
+        }
+        state.objects.delete(rmKey);
+        state.labels.delete(rmKey);
+        state.sprites.delete(rmKey);
+        state.html.delete(rmKey);
+        state.lights.delete(rmKey);
+        if (state.ribbons) state.ribbons.delete(rmKey);
         return;
+      }
       case SCENE_CMD_SET_GROUPS:
         return scenePrepareGroups(state,command.data && command.data.groups).then(function() {
           for (const group of state.groups) group._spinProgramInvalidated=true;
@@ -5047,6 +5089,10 @@
     const key = sceneObjectKey(objectID);
     const next = sceneObjectFromPayload(objectID, payload, state.objects.get(key));
     if (next) {
+      const prev = state._batchRemovedObjects && state._batchRemovedObjects.get(key);
+      if (prev) {
+        next._previousMaterial = scenePreviousMaterialSnapshot(prev);
+      }
       state.objects.set(key, next);
     }
   }
@@ -5118,6 +5164,7 @@
         }
       }
       if (next) {
+        next._previousMaterial = scenePreviousMaterialSnapshot(current);
         // The material profile cache validates itself against the object's
         // current inputs on every use, so the replacement can keep it. Without
         // this each patched object rebuilt its profile and key every frame.
