@@ -5,8 +5,8 @@
 ### Added
 
 - First-person input without `syscall/js` in the game. `Map.MouseDelta` and
-  `Map.WheelDelta` (`game/actions`) return the pointer and wheel movement fed
-  since the last `Update`, in the units the events carried; an axis action
+  `Map.WheelDelta` (`game/actions`) return the pointer and wheel movement the
+  most recent `Update` took in, in the units the events carried; an axis action
   bound to mouse motion stays limited to [-1, 1]. `browser.Element` gains
   `RequestPointerLock`, which swallows a refused request (no panic, no unhandled
   promise rejection), and `FocusWith(browser.FocusOptions{PreventScroll: true})`.
@@ -19,7 +19,9 @@
   `Requester` interface, so an existing `Host` keeps compiling and reports
   `ErrUnavailable`. The browser chunk gains `request(id, op, argsJSON)` for the
   bridge operations `board.submit` and `achievements.unlock`; its `version` is
-  now 2. See `docs/opengame.md`.
+  now 2. A request made while the session is still opening is held and sent
+  when it opens, and a request with no answer after 30 seconds reports
+  `timeout` to its callback. See `docs/opengame.md`.
 
 ## v0.63.0
 

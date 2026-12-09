@@ -1,12 +1,13 @@
 package opengame
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
 	"regexp"
 	"time"
-	"unicode/utf8"
+	"unicode/utf16"
 )
 
 // Requester is the part of a Host that carries a request with an answer. A
@@ -18,8 +19,9 @@ type Requester interface {
 	// The host reports the answer through the sink given to Open, as kind
 	// "result" with the payload {"id": id, "result": r}, where r is the SDK's
 	// result: {"ok": true, "value": ...} or {"ok": false, "error": "...",
-	// "reason": "..."}. It returns false when nothing was sent, and then
-	// reports no answer.
+	// "reason": "..."}. A host may hold a request made while its session is
+	// still opening and send it later; that counts as sent. It returns false
+	// when the request went nowhere, and then reports no answer.
 	Request(id int, op, argsJSON string) bool
 }
 
@@ -34,7 +36,7 @@ type Result struct {
 	// owner's private preview, "board_unavailable" for a board that
 	// opengame.json does not declare, "rate_limited", "network", and the
 	// others in the SDK's error table. It is "timeout" when the platform gave
-	// no answer in time.
+	// no answer within 30 seconds.
 	Error string
 	// Reason is the SDK's hint for the error, when it gave one.
 	Reason string
@@ -43,16 +45,27 @@ type Result struct {
 	Value json.RawMessage
 }
 
-// ErrInvalidRequest reports a board, score, metadata or achievement that the
-// SDK would refuse. Nothing was sent.
+// ErrInvalidRequest reports a board, score, metadata or achievement that
+// breaks one of the SDK's rules this package checks: the shape of a board key
+// or achievement id, a score that is not finite, a metadata key outside the
+// allowlist, a metadata value of the wrong type, or metadata over its size
+// limits. Nothing was sent. The SDK has further rules for the content of
+// metadata text (for example a long run of digits, or a reserved label); it
+// reports those in the answer, as the error "invalid_meta".
 var ErrInvalidRequest = errors.New("opengame: invalid request")
 
 // SDK limits for boards, scores and achievements (README, "Leaderboards" and
 // "Achievements").
 const (
-	MaxKeyLen          = 48
-	MaxMetaTextLen     = 24
-	MaxMetaBytes       = 384
+	// MaxKeyLen is the longest board key and the longest achievement id.
+	MaxKeyLen = 48
+	// MaxMetaTextLen is the longest metadata string, counted as the SDK counts
+	// it: in UTF-16 code units, so a character outside the Basic Multilingual
+	// Plane (most emoji) counts as two.
+	MaxMetaTextLen = 24
+	// MaxMetaBytes is the largest metadata object, as bytes of JSON.
+	MaxMetaBytes = 384
+
 	requestTimeout     = 30 * time.Second
 	maxPendingRequests = 64
 )
@@ -67,7 +80,8 @@ var (
 
 type pendingRequest struct {
 	done func(Result)
-	at   time.Time
+	// stop cancels the request's timeout.
+	stop func() bool
 }
 
 // SubmitScore sends a score to a leaderboard that opengame.json declares, and
@@ -79,13 +93,18 @@ type pendingRequest struct {
 // it for game context such as a mode or a difficulty, never for personal
 // details.
 //
-// done may be nil. Otherwise it is called once with the platform's answer,
-// later and on the goroutine the host reports on. A game shows a refusal or
-// ignores it; it never waits for the answer before letting the player go on.
+// done may be nil. Otherwise it is called exactly once: with the platform's
+// answer, on the goroutine the host reports on, or with the error "timeout"
+// when 30 seconds pass without one, on a goroutine of its own. It is never
+// called from inside SubmitScore's caller unless the host answers at once. A
+// game shows a refusal or ignores it; it never waits for the answer before
+// letting the player go on.
 //
-// The error is ErrInvalidRequest when the SDK would refuse the arguments,
-// ErrUnavailable outside OpenGame, and ErrRateLimited while 64 earlier
-// requests are still unanswered. done is not called when an error is returned.
+// The error is ErrInvalidRequest when the arguments break the SDK's rules,
+// ErrUnavailable when the page cannot talk to OpenGame, and ErrRateLimited
+// while 64 earlier requests are still unanswered. done is not called when an
+// error is returned. A request made inside OpenGame before the SDK has loaded
+// is held by the host and sent when the session opens.
 func (a *Adapter) SubmitScore(board string, score float64, meta map[string]any, done func(Result)) error {
 	args, err := checkScore(board, score, meta)
 	if err != nil {
@@ -106,7 +125,7 @@ func (a *Adapter) UnlockAchievement(id string, done func(Result)) error {
 	if len(id) == 0 || len(id) > MaxKeyLen || !achievementID.MatchString(id) {
 		return ErrInvalidRequest
 	}
-	raw, err := json.Marshal(map[string]string{"id": id})
+	raw, err := marshalPlain(map[string]string{"id": id})
 	if err != nil {
 		return ErrInvalidRequest
 	}
@@ -127,7 +146,7 @@ func checkScore(board string, score float64, meta map[string]any) (string, error
 			switch {
 			case metaText[k]:
 				s, ok := v.(string)
-				if !ok || utf8.RuneCountInString(s) > MaxMetaTextLen {
+				if !ok || len(utf16.Encode([]rune(s))) > MaxMetaTextLen {
 					return "", ErrInvalidRequest
 				}
 				clean[k] = s
@@ -141,17 +160,29 @@ func checkScore(board string, score float64, meta map[string]any) (string, error
 				return "", ErrInvalidRequest
 			}
 		}
-		raw, err := json.Marshal(clean)
+		raw, err := marshalPlain(clean)
 		if err != nil || len(raw) > MaxMetaBytes {
 			return "", ErrInvalidRequest
 		}
 		args["meta"] = clean
 	}
-	raw, err := json.Marshal(args)
+	raw, err := marshalPlain(args)
 	if err != nil {
 		return "", ErrInvalidRequest
 	}
 	return string(raw), nil
+}
+
+// marshalPlain is json.Marshal without the HTML escapes, so '<', '>' and '&'
+// take one byte each, as they do when the SDK measures the same object.
+func marshalPlain(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // finiteNumber accepts the number types a game holds and refuses NaN and the
@@ -169,26 +200,14 @@ func finiteNumber(v any) (any, bool) {
 	return nil, false
 }
 
-// request registers done under a fresh id and hands the request to the host.
+// request registers done under a fresh id, starts its timeout and hands the
+// request to the host.
 func (a *Adapter) request(op, args string, done func(Result)) error {
 	a.mu.Lock()
 	asker, ok := a.host.(Requester)
 	if a.host == nil || !a.active || !ok {
 		a.mu.Unlock()
 		return ErrUnavailable
-	}
-	var late []func(Result)
-	if len(a.pending) >= maxPendingRequests {
-		// Requests the platform never answered give way once it has had its time.
-		now := a.now()
-		for id, p := range a.pending {
-			if now.Sub(p.at) >= requestTimeout {
-				if p.done != nil {
-					late = append(late, p.done)
-				}
-				delete(a.pending, id)
-			}
-		}
 	}
 	if len(a.pending) >= maxPendingRequests {
 		a.mu.Unlock()
@@ -199,18 +218,49 @@ func (a *Adapter) request(op, args string, done func(Result)) error {
 	}
 	a.nextRequest++
 	id := a.nextRequest
-	a.pending[id] = pendingRequest{done: done, at: a.now()}
-	a.mu.Unlock()
-	for _, f := range late {
-		f(Result{Error: "timeout"})
+	after := a.after
+	if after == nil {
+		after = afterFunc
 	}
+	a.pending[id] = pendingRequest{done: done, stop: after(requestTimeout, func() { a.expire(id) })}
+	a.mu.Unlock()
 	if !asker.Request(id, op, args) {
-		a.mu.Lock()
-		delete(a.pending, id)
-		a.mu.Unlock()
+		a.take(id)
 		return ErrUnavailable
 	}
 	return nil
+}
+
+// afterFunc is the real timer.
+func afterFunc(d time.Duration, f func()) func() bool {
+	return time.AfterFunc(d, f).Stop
+}
+
+// take removes a pending request and stops its timeout. ok is false when the
+// request was already answered, timed out or never made.
+func (a *Adapter) take(id int) (p pendingRequest, ok bool) {
+	a.mu.Lock()
+	p, ok = a.pending[id]
+	delete(a.pending, id)
+	a.mu.Unlock()
+	if ok && p.stop != nil {
+		p.stop()
+	}
+	return p, ok
+}
+
+// expire tells the caller of a request the platform never answered.
+func (a *Adapter) expire(id int) {
+	if p, ok := a.take(id); ok && p.done != nil {
+		p.done(Result{Error: "timeout"})
+	}
+}
+
+// pendingCount is the number of requests still waiting for an answer.
+func (a *Adapter) pendingCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.pending)
 }
 
 // answer takes one "result" report from the host.
@@ -227,10 +277,7 @@ func (a *Adapter) answer(payload string) {
 	if json.Unmarshal([]byte(payload), &raw) != nil || raw.ID == nil || raw.Result == nil {
 		return
 	}
-	a.mu.Lock()
-	p, ok := a.pending[*raw.ID]
-	delete(a.pending, *raw.ID)
-	a.mu.Unlock()
+	p, ok := a.take(*raw.ID)
 	if !ok || p.done == nil {
 		return
 	}

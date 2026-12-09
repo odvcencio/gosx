@@ -69,11 +69,18 @@ type Host interface {
 	Track(name, propsJSON string) bool
 }
 
-// Track errors.
+// Errors from Track, SubmitScore and UnlockAchievement.
 var (
-	ErrUnavailable  = errors.New("opengame: not running inside OpenGame")
+	// ErrUnavailable means the page cannot talk to OpenGame: the game runs
+	// outside it, or the host could not send.
+	ErrUnavailable = errors.New("opengame: not running inside OpenGame")
+	// ErrInvalidEvent means Track was given a name or a property the SDK
+	// refuses.
 	ErrInvalidEvent = errors.New("opengame: invalid event")
-	ErrRateLimited  = errors.New("opengame: too many events")
+	// ErrRateLimited means too much was sent too fast: more than the SDK's
+	// events a minute for Track, or 64 unanswered requests for SubmitScore
+	// and UnlockAchievement.
+	ErrRateLimited = errors.New("opengame: rate limited")
 )
 
 // SDK limits for Track (README, "Events"; SDK errors invalid_event and
@@ -98,6 +105,9 @@ var allowedProps = map[string]bool{
 type Adapter struct {
 	host Host
 	now  func() time.Time
+	// after starts a timer and returns its stop function; nil means the real
+	// clock. Tests replace it.
+	after func(d time.Duration, f func()) (stop func() bool)
 
 	mu         sync.Mutex
 	opened     bool

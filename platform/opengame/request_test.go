@@ -58,14 +58,14 @@ func asking() (*askingHost, *Adapter) {
 func TestSubmitScoreSendsTheBoardScoreAndMetaAndDeliversTheAnswer(t *testing.T) {
 	h, a := asking()
 	var got []Result
-	err := a.SubmitScore("noir_score", 4120, map[string]any{"mode": "campaign", "level": "3", "duration_ms": 412000, "accuracy": 0.62}, func(r Result) { got = append(got, r) })
+	err := a.SubmitScore("high_score", 4120, map[string]any{"mode": "campaign", "level": "3", "duration_ms": 412000, "accuracy": 0.62}, func(r Result) { got = append(got, r) })
 	if err != nil {
 		t.Fatalf("SubmitScore: %v", err)
 	}
 	if len(h.asked) != 1 || h.asked[0].op != "board.submit" {
 		t.Fatalf("asked = %+v, want one board.submit", h.asked)
 	}
-	want := `{"key":"noir_score","meta":{"accuracy":0.62,"duration_ms":412000,"level":"3","mode":"campaign"},"score":4120}`
+	want := `{"key":"high_score","meta":{"accuracy":0.62,"duration_ms":412000,"level":"3","mode":"campaign"},"score":4120}`
 	if h.asked[0].args != want {
 		t.Fatalf("args = %s\nwant   %s", h.asked[0].args, want)
 	}
@@ -98,10 +98,10 @@ func TestSubmitScoreWithoutMetaSendsNone(t *testing.T) {
 func TestUnlockAchievementDeliversARefusalAsAResult(t *testing.T) {
 	h, a := asking()
 	var got []Result
-	if err := a.UnlockAchievement("act1_clear", func(r Result) { got = append(got, r) }); err != nil {
+	if err := a.UnlockAchievement("level_clear", func(r Result) { got = append(got, r) }); err != nil {
 		t.Fatalf("UnlockAchievement: %v", err)
 	}
-	if len(h.asked) != 1 || h.asked[0].op != "achievements.unlock" || h.asked[0].args != `{"id":"act1_clear"}` {
+	if len(h.asked) != 1 || h.asked[0].op != "achievements.unlock" || h.asked[0].args != `{"id":"level_clear"}` {
 		t.Fatalf("asked = %+v", h.asked)
 	}
 	h.answer(h.asked[0].id, `{"ok":false,"error":"unavailable_in_preview","reason":"Achievements work in a published game only."}`)
@@ -114,7 +114,7 @@ func TestAnAnswerGivenInsideTheRequestStillReachesTheCaller(t *testing.T) {
 	h, a := asking()
 	h.answerInside = `{"ok":true,"value":null}`
 	calls := 0
-	if err := a.UnlockAchievement("surgical", func(Result) { calls++ }); err != nil {
+	if err := a.UnlockAchievement("first_win", func(Result) { calls++ }); err != nil {
 		t.Fatalf("UnlockAchievement: %v", err)
 	}
 	if calls != 1 {
@@ -184,46 +184,176 @@ func TestRequestsAreUnavailableOutsideOpenGame(t *testing.T) {
 	if err := c.UnlockAchievement("first_win", func(Result) { called = true }); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("a host that could not send: %v", err)
 	}
+	if n := c.pendingCount(); n != 0 {
+		t.Fatalf("%d requests are pending after a refused send, want 0", n)
+	}
+	// The refused request took id 1. An answer under that id finds no one.
+	h.answer(1, `{"ok":true,"value":null}`)
+	if called {
+		t.Error("the callback of a request that was never sent ran")
+	}
 	h.refuse = false
 	if err := c.UnlockAchievement("first_win", nil); err != nil {
 		t.Fatalf("the next request: %v", err)
 	}
-	h.answer(h.asked[0].id, `{"ok":true,"value":null}`)
-	if called {
-		t.Error("the callback of a request that was never sent ran")
+}
+
+// fakeTimers stands in for time.AfterFunc: nothing fires until the test says so.
+type fakeTimers struct {
+	timers []*fakeTimer
+}
+
+type fakeTimer struct {
+	d       time.Duration
+	f       func()
+	stopped bool
+	fired   bool
+}
+
+func (ft *fakeTimers) after(d time.Duration, f func()) func() bool {
+	t := &fakeTimer{d: d, f: f}
+	ft.timers = append(ft.timers, t)
+	return func() bool {
+		was := !t.stopped && !t.fired
+		t.stopped = true
+		return was
 	}
 }
 
-func TestUnansweredRequestsAreBoundedAndTimeOut(t *testing.T) {
+func (ft *fakeTimers) fire(i int) {
+	t := ft.timers[i]
+	if t.stopped || t.fired {
+		return
+	}
+	t.fired = true
+	t.f()
+}
+
+func TestAnUnansweredRequestTimesOutOnItsOwn(t *testing.T) {
 	h, a := asking()
-	now := time.Unix(1000, 0)
-	a.now = func() time.Time { return now }
-	var timedOut []Result
+	timers := &fakeTimers{}
+	a.after = timers.after
+	var got []Result
+	if err := a.UnlockAchievement("first_win", func(r Result) { got = append(got, r) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(timers.timers) != 1 || timers.timers[0].d != requestTimeout {
+		t.Fatalf("timers = %+v, want one of %v", timers.timers, requestTimeout)
+	}
+	if len(got) != 0 {
+		t.Fatal("the callback ran before the platform had its time")
+	}
+	// No further request is needed: the timer alone tells the caller.
+	timers.fire(0)
+	if len(got) != 1 || got[0].OK || got[0].Error != "timeout" {
+		t.Fatalf("after the timeout the callback got %+v, want one timeout", got)
+	}
+	if n := a.pendingCount(); n != 0 {
+		t.Fatalf("%d requests are pending after the timeout, want 0", n)
+	}
+	// A late answer to a request that timed out is ignored.
+	h.answer(h.asked[0].id, `{"ok":true,"value":null}`)
+	if len(got) != 1 {
+		t.Fatal("a late answer reached a callback that had already timed out")
+	}
+}
+
+func TestAnAnswerStopsTheTimeout(t *testing.T) {
+	h, a := asking()
+	timers := &fakeTimers{}
+	a.after = timers.after
+	calls := 0
+	if err := a.UnlockAchievement("first_win", func(Result) { calls++ }); err != nil {
+		t.Fatal(err)
+	}
+	h.answer(h.asked[0].id, `{"ok":true,"value":null}`)
+	if !timers.timers[0].stopped {
+		t.Fatal("the answer left the timeout running")
+	}
+	// Even a timer that fires anyway (it raced the answer) finds nothing to do.
+	timers.timers[0].stopped = false
+	timers.fire(0)
+	if calls != 1 {
+		t.Fatalf("the callback ran %d times, want 1", calls)
+	}
+}
+
+func TestARefusedSendStopsItsTimeout(t *testing.T) {
+	h, a := asking()
+	timers := &fakeTimers{}
+	a.after = timers.after
+	h.refuse = true
+	if err := a.UnlockAchievement("first_win", nil); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	if len(timers.timers) != 1 || !timers.timers[0].stopped {
+		t.Fatalf("timers = %+v, want one stopped timer", timers.timers)
+	}
+}
+
+func TestUnansweredRequestsAreBounded(t *testing.T) {
+	_, a := asking()
+	timers := &fakeTimers{}
+	a.after = timers.after
 	for i := 0; i < maxPendingRequests; i++ {
-		if err := a.UnlockAchievement("first_win", func(r Result) { timedOut = append(timedOut, r) }); err != nil {
+		if err := a.UnlockAchievement("first_win", nil); err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
 	}
 	if err := a.UnlockAchievement("first_win", nil); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("request past the bound: err = %v, want ErrRateLimited", err)
 	}
-	// Once the platform has had its time, the old requests give way.
-	now = now.Add(requestTimeout + time.Second)
+	// A request the bound turned away starts no timer and holds no place.
+	if len(timers.timers) != maxPendingRequests {
+		t.Fatalf("%d timers, want %d", len(timers.timers), maxPendingRequests)
+	}
+	// Once one request has timed out there is room again.
+	timers.fire(0)
 	if err := a.UnlockAchievement("first_win", nil); err != nil {
-		t.Fatalf("request after the timeout: %v", err)
+		t.Fatalf("request after one timed out: %v", err)
 	}
-	if len(timedOut) != maxPendingRequests {
-		t.Fatalf("%d callbacks were told of the timeout, want %d", len(timedOut), maxPendingRequests)
+}
+
+func TestARealTimerDeliversTheTimeout(t *testing.T) {
+	_, a := asking()
+	// The real clock, with a short wait in place of the 30 seconds.
+	a.after = func(_ time.Duration, f func()) func() bool {
+		return time.AfterFunc(5*time.Millisecond, f).Stop
 	}
-	for _, r := range timedOut {
+	got := make(chan Result, 1)
+	if err := a.UnlockAchievement("first_win", func(r Result) { got <- r }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-got:
 		if r.OK || r.Error != "timeout" {
-			t.Fatalf("timed-out answer = %+v", r)
+			t.Fatalf("answer = %+v, want a timeout", r)
 		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no timeout was delivered")
 	}
-	// A late answer to a request that timed out is ignored.
-	h.answer(h.asked[0].id, `{"ok":true,"value":null}`)
-	if len(timedOut) != maxPendingRequests {
-		t.Fatal("a late answer reached a callback that had already timed out")
+}
+
+func TestScoreMetaIsMeasuredAsTheSDKMeasuresIt(t *testing.T) {
+	h, a := asking()
+	// The SDK counts UTF-16 units: 13 of these are 26 units, over the 24 limit.
+	if err := a.SubmitScore("rounds", 1, map[string]any{"label": strings.Repeat("\U0001F3AF", 13)}, nil); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("13 two-unit characters: err = %v, want ErrInvalidRequest", err)
+	}
+	// 12 of them are 24 units and pass.
+	if err := a.SubmitScore("rounds", 1, map[string]any{"label": strings.Repeat("\U0001F3AF", 12)}, nil); err != nil {
+		t.Errorf("12 two-unit characters: %v", err)
+	}
+	// Four full strings of '<' are about 150 bytes of JSON, well under 384.
+	// They are not counted as six-byte \u003c escapes, and are sent as written.
+	full := strings.Repeat("<", 24)
+	before := len(h.asked)
+	err := a.SubmitScore("rounds", 1, map[string]any{"label": full, "mode": full, "level": full, "character": full}, nil)
+	if err != nil {
+		t.Fatalf("four 24-character strings: %v", err)
+	}
+	if len(h.asked) != before+1 || !strings.Contains(h.asked[before].args, `"label":"`+full+`"`) {
+		t.Fatalf("args = %+v", h.asked[before:])
 	}
 }
 

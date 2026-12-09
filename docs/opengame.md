@@ -71,13 +71,19 @@ subscribed after an event.
    letter; an achievement id may also hold hyphens and start with a digit; both
    are 48 characters at most. Score metadata may use `label`, `mode`, `level`
    and `character` (strings of 24 characters at most; `level` is a string here)
-   and `duration_ms`, `accuracy` and `combo` (numbers), 384 bytes in all. The
-   answer arrives in the callback as an `opengame.Result`. A refusal is an
-   ordinary answer: `unavailable` for a guest, `unavailable_in_preview` for an
-   achievement in the owner's private preview, `board_unavailable` for a board
-   that is not declared. The call itself returns `ErrInvalidRequest`,
-   `ErrUnavailable` (outside OpenGame) or `ErrRateLimited` (64 requests still
-   unanswered) when nothing was sent. Every score is the game's own claim.
+   and `duration_ms`, `accuracy` and `combo` (numbers), 384 bytes in all. A
+   string's length is counted in UTF-16 code units, as the SDK counts it. The
+   answer arrives in the callback as an `opengame.Result`, exactly once. A
+   refusal is an ordinary answer: `unavailable` for a guest,
+   `unavailable_in_preview` for an achievement in the owner's private preview,
+   `board_unavailable` for a board that is not declared, `invalid_meta` for
+   metadata text the SDK refuses, and `timeout` when 30 seconds pass with no
+   answer. The call itself returns `ErrInvalidRequest`, `ErrUnavailable` (the
+   page cannot talk to OpenGame) or `ErrRateLimited` (64 requests still
+   unanswered) when nothing was sent. A request made inside OpenGame while the
+   session is still opening is held and sent when it opens, so a game may
+   unlock an achievement on its first frame. Every score is the game's own
+   claim.
 
 A game that keeps its own fullscreen control should call
 `RequestFullscreen` when `Active()` is true and skip its own request.
@@ -99,8 +105,8 @@ listener. A refused request (a frame without the permission, a second request
 too soon after Escape) leaves the pointer free and raises nothing; listen for
 `pointerlockchange` and `pointerlockerror` on `browser.CurrentDocument()` and
 read `PointerLockElement()` to learn the outcome. `Map.MouseDelta()` gives the
-distance the mouse moved since the last `Update`, in CSS pixels, where an axis
-action bound to mouse motion is limited to [-1, 1]. `Map.WheelDelta()` does the
+distance the mouse moved in the frame the most recent `Update` took in, in CSS
+pixels, where an axis action bound to mouse motion is limited to [-1, 1]. `Map.WheelDelta()` does the
 same for the wheel. `Element.FocusWith(browser.FocusOptions{PreventScroll: true})`
 moves keyboard focus to the game without scrolling the frame's page.
 

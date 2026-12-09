@@ -100,7 +100,9 @@ func (h *jsHost) Track(name, propsJSON string) bool {
 }
 
 // Request carries a request with an answer; the chunk reports the answer as a
-// "result" event. A chunk from before requests existed has no such call.
+// "result" event. The chunk holds a request made while the session is still
+// opening and sends it when init settles. A chunk from before requests existed
+// has no such call.
 func (h *jsHost) Request(id int, op, argsJSON string) bool {
 	h.mu.Lock()
 	api := h.api
