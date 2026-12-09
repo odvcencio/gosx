@@ -3956,8 +3956,15 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
   // WebGPU Renderer
   // -----------------------------------------------------------------------
 
+  // The pipeline prepare pass, the colour pass and every shadow pass each ask whether an object's
+  // model matrix mirrors it. The answer is read once per rendered frame and kept on the draw record,
+  // which the scene rebuilds each frame; a record drawn again in a later render() reads it afresh.
+  var webGPUReflectSerial = 0;
   function sceneWebGPUObjectReflected(obj) {
-    var reflectedDirect = obj.directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) < 0;
+    if (!obj.directVertices) return obj.directVertices;
+    if (obj._gosxWGPUReflectSerial === webGPUReflectSerial && obj._gosxWGPUReflectMatrix === obj.modelMatrix) return obj._gosxWGPUReflectValue;
+    var reflectedDirect = sceneAffineDeterminant(obj.modelMatrix, 0) < 0;
+    obj._gosxWGPUReflectSerial = webGPUReflectSerial; obj._gosxWGPUReflectMatrix = obj.modelMatrix; obj._gosxWGPUReflectValue = reflectedDirect;
     return reflectedDirect;
   }
 
@@ -4483,7 +4490,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       if (pNode) pNode.__gosxScene3DCSSDynamic = Boolean(preparedScene.cssDynamic);
       ({ hasPBRData, hasPointsData, hasInstancedData, hasWorldLines, hasScreenLines, hasSurfaces, hasLabels, hasWaterData } = sceneFlags(bundle));
     }
-    webGPUBeginRetainedMeshFrame(meshState, bundle);
+    webGPUReflectSerial++; webGPUBeginRetainedMeshFrame(meshState, bundle);
     webGPUPrepareMaterialFrame(uniformState.materialFrame, s.device, bundle, meshState.retainedMeshAttributeEpoch, function(usage, size) { return wgpuCreateTrackedBuffer(meshState, s.device, usage, size); }, meshState.pointsEntryGPUBuffers);
     meshState.instancedCacheOwnerEpoch += 1;
     webGPUSweepInstancedCacheOwners(drawState, s.device);
@@ -5626,7 +5633,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       for (var mi = 0; mi < 16; mi++) materialFrame.data[mi] = mi % 5 === 0 ? 1 : 0;
       device.queue.writeBuffer(materialFrame.buffer, 0, materialFrame.data.subarray(0, 16));
     }
-    var slotIndex = 0, firstDirty = 0, lastDirty = 0, lastBytes = 64;
+    var slotIndex = 0, dirtySlots = materialFrame.dirtySlots || (materialFrame.dirtySlots = []), dirtyBytes = materialFrame.dirtyBytes || (materialFrame.dirtyBytes = []), dirtyCount = 0;
     for (var i = 0; i < objects.length; i++) {
       var object = objects[i];
       if (!webGPUCutawayHasSlot(object)) continue;
@@ -5638,15 +5645,14 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       for (var column = 0; column < 16; column++) {
         var index = offset / 4 + column, before = materialFrame.words[index];
         materialFrame.data[index] = matrix
-          ? sceneNumber(matrix[column], column % 5 === 0 ? 1 : 0) : (column % 5 === 0 ? 1 : 0);
+          ? webGPUFiniteOr(matrix[column], column % 5 === 0 ? 1 : 0) : (column % 5 === 0 ? 1 : 0);
         // Compare stored float32 bits, including the rounding of wire numbers.
         if (materialFrame.words[index] !== before) changed = true;
       }
       var cutChanged = webGPUCutawayWrite(materialFrame, offset, object.cut);
-      if (changed || cutChanged) { if (!firstDirty) firstDirty = slotIndex; lastDirty = slotIndex; lastBytes = cutChanged || resized ? SCENE_WEBGPU_CUTAWAY_SLOT_BYTES : 64; }
+      if (changed || cutChanged) { dirtySlots[dirtyCount] = slotIndex; dirtyBytes[dirtyCount++] = cutChanged || resized ? SCENE_WEBGPU_CUTAWAY_SLOT_BYTES : 64; }
     }
-    if (lastDirty) device.queue.writeBuffer(materialFrame.buffer, firstDirty * materialFrame.stride,
-      materialFrame.data.subarray(firstDirty * materialFrame.stride / 4, (lastDirty * materialFrame.stride + lastBytes) / 4));
+    wgpuWriteDirtyRuns(device, materialFrame.buffer, materialFrame.data, materialFrame.stride, dirtySlots, dirtyBytes, dirtyCount);
     var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
     var signatures = materialFrame.signatures;
     signatures.length = materials.length;

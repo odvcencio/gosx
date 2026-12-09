@@ -88,8 +88,17 @@ test("Scene3D WebGPU Selena mesh pipeline honors obj.doubleSided (cullMode: none
   // caller passes no cullMode option -- drawPBRObjects is the caller that
   // now conditions its options argument on obj.doubleSided.
   assert.match(webgpu, /var pipelineCullMode = options && typeof options\.cullMode === "string" && options\.cullMode \? options\.cullMode : "back";/);
-  assert.match(webgpu, /var reflectedDirect = obj\.directVertices && sceneAffineDeterminant\(obj\.modelMatrix, 0\) < 0;/);
-  assert.match(webgpu, /var selenaPipelineOptions = obj\.doubleSided\s*\? \{ cullMode: "none" \}\s*:\s*\(reflectedDirect \? \{ frontFace: "cw" \} : null\);/);
+  const start = webgpu.indexOf("function sceneWebGPUObjectReflected(");
+  const end = webgpu.indexOf("function sceneWebGPUSelenaPipelineSuffix(", start);
+  assert.ok(start >= 0 && end > start);
+  const pipelineOptions = new Function("sceneAffineDeterminant", "var webGPUReflectSerial = 1;" +
+    webgpu.slice(start, end) + "return obj => sceneWebGPUSelenaPipelineOptions(obj, sceneWebGPUObjectReflected(obj))")(
+      (matrix: number[]) => matrix[0]);
+  const mirrored = { directVertices: true, modelMatrix: [-1] };
+  assert.deepEqual(pipelineOptions(mirrored), { frontFace: "cw" });
+  assert.deepEqual(pipelineOptions({ ...mirrored, doubleSided: true }), { cullMode: "none" });
+  assert.equal(pipelineOptions({ ...mirrored, directVertices: false }), null);
+  assert.equal(pipelineOptions({ directVertices: true, modelMatrix: [1] }), null);
   assert.match(webgpu, /getSelenaPipeline\(material, blend, depth, options\)/);
 });
 
