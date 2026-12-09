@@ -134,16 +134,24 @@ func Counter() Node {
 }
 
 func TestIslandAOTRejectsRuneStringErasure(t *testing.T) {
-	for _, body := range []string{`label := signal.New('x'); return <div>{label}</div>`, `return <div>{'x'}</div>`, `return <div><Badge /></div>`} {
-		src := []byte("package example\n//gosx:island\nfunc Counter() Node { " + body + " }\ncomponent Badge() { return <span>{'x'}</span> }")
-		p, err := parseAOT(t, src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.PackagePath = "example/components"
-		if _, err := ir.LowerIslandAOT(p, 0); err == nil {
-			t.Fatalf("accepted erased rune: %s", body)
-		}
+	for _, tc := range []struct {
+		name, body, component string
+	}{
+		{"signal", `label := signal.New('x'); return <div>{label}</div>`, ""},
+		{"expression", `return <div>{'x'}</div>`, ""},
+		{"nested component", `return <div><Badge /></div>`, `func Badge() Node { return <span>{'x'}</span> }`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte("package example\n//gosx:island\nfunc Counter() Node { " + tc.body + " }\n" + tc.component)
+			p, err := parseAOT(t, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.PackagePath = "example/components"
+			if _, err := ir.LowerIslandAOT(p, 0); err == nil {
+				t.Fatal("accepted erased rune")
+			}
+		})
 	}
 }
 
