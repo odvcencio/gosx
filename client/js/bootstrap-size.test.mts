@@ -1403,7 +1403,8 @@ const budgets = [
   // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured bootstrap-runtime.js brotli 52133 against hard limit 52107; only this exhausted target rises by the measured 26 bytes (49625 -> 49651), allowance unchanged.
   // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured bootstrap-runtime.js.br brotli 52151 against hard limit 52134; only this exhausted target rises by the measured 17 bytes (49651 -> 49668), allowance unchanged.
   {
-    // PR #1000 measured 52266 B brotli. file: "bootstrap-runtime.js", raw: 195094, gzip: 55588, brotli: 49777 },
+    // PR #1000 measured 52266 B brotli.
+     file: "bootstrap-runtime.js", raw: 195094, gzip: 55588, brotli: 49777 },
   // Bumped raw 102_000 -> 105_000 for the same transport bridge. Bumped raw
   // 105_000 -> 107_000 for latest-request coordination. Bumped raw
   // 107_000 -> 110_000 for the shared runtime DOM replacement lifecycle.
