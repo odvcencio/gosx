@@ -157,16 +157,76 @@ func loadGSXLanguageBlob(data []byte) (*gotreesitter.Language, error) {
 	return lang, nil
 }
 
+// ValidateGrammarBlob decodes data as a GSX grammar blob, binds the GSX
+// external scanner, and smoke-parses core GoSX constructs against it.
+func ValidateGrammarBlob(data []byte) error {
+	lang, err := LoadLanguageBlob(data)
+	if err != nil {
+		return err
+	}
+	if lang == nil {
+		return fmt.Errorf("LoadLanguageBlob returned nil language")
+	}
+	lang.ExternalScanner = newGSXScanner(lang)
+	return validateGSXLanguage(lang)
+}
+
 func validateGSXLanguage(lang *gotreesitter.Language) error {
-	const smoke = "package app\nfunc Page() Node {\n\treturn <div>ok</div>\n}\n"
+	// Smoke-parse core GSX shapes: expression-level element, nested elements
+	// with adjacent text, self-closing tag, fragment, raw-text script/style
+	// (including cross-tag closing literals), strict component, ternary, and
+	// 6+ repeated items (struct fields, attributes, children, escapes) that
+	// exercise internal/ccore's repeat-tree balancing.
+	const smoke = `package app
+type Coords struct{ A, B, C, D, E, F float64 }
+func Page(ok bool) Node {
+	_ = "a\nb\tc\"d\\e\nf\tg"
+	_ = <br a1="1" a2="2" a3="3" a4="4" a5="5" a6="6" />
+	_ = <>hi</>
+	return <div><p>a<span>{ok ? "b" : "c"}</span>d</p><script>if (a < b) { f("</style>"); }</script><style>/* </script> */ .x > .y { color: red; }</style></div>
+}
+component Card(props: CardProps) {
+	return <section class={props.Class}>{props.Title}</section>
+}
+`
 	parser := gotreesitter.NewParser(lang)
 	tree, err := parser.Parse([]byte(smoke))
 	defer tree.Release()
 	if err != nil {
 		return err
 	}
-	if root := tree.RootNode(); root == nil || root.HasErrorOrMissing() || tree.ParseStoppedEarly() {
+	root := tree.RootNode()
+	if root == nil || root.HasErrorOrMissing() || tree.ParseStoppedEarly() {
 		return fmt.Errorf("embedded gosx grammar blob failed smoke parse")
+	}
+	if err := validateCSTBounds(root, lang); err != nil {
+		return fmt.Errorf("embedded gosx grammar blob failed CST integrity check: %w", err)
+	}
+	return nil
+}
+
+func validateCSTBounds(n *gotreesitter.Node, lang *gotreesitter.Language) error {
+	if n == nil {
+		return fmt.Errorf("nil node")
+	}
+	prevEnd := n.StartByte()
+	for i := 0; i < n.ChildCount(); i++ {
+		c := n.Child(i)
+		if c == nil {
+			return fmt.Errorf("%s[%d:%d] has nil Child(%d/%d)", n.Type(lang), n.StartByte(), n.EndByte(), i, n.ChildCount())
+		}
+		if c.StartByte() < prevEnd || c.EndByte() < c.StartByte() || c.StartByte() < n.StartByte() || c.EndByte() > n.EndByte() {
+			return fmt.Errorf("%s[%d:%d] has out-of-order Child(%d)=%s[%d:%d] (prevEnd=%d)", n.Type(lang), n.StartByte(), n.EndByte(), i, c.Type(lang), c.StartByte(), c.EndByte(), prevEnd)
+		}
+		prevEnd = c.EndByte()
+		if err := validateCSTBounds(c, lang); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < n.NamedChildCount(); i++ {
+		if n.NamedChild(i) == nil {
+			return fmt.Errorf("%s[%d:%d] has nil NamedChild(%d/%d)", n.Type(lang), n.StartByte(), n.EndByte(), i, n.NamedChildCount())
+		}
 	}
 	return nil
 }

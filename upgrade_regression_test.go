@@ -143,6 +143,132 @@ func TestAttributeStringLiteralAcceptsEscapedQuotes(t *testing.T) {
 	}
 }
 
+// TestExternalLexStatesKeepGoAndGSXTokensDisjoint pins the gotreesitter v1
+// C-faithful lookahead invariant: no parser state may accept both Go's
+// _automatic_semicolon and GSX's jsx_text, and script/style raw-text tokens
+// must never overlap with each other or jsx_text.
+func TestExternalLexStatesKeepGoAndGSXTokensDisjoint(t *testing.T) {
+	lang, err := Language()
+	if err != nil {
+		t.Fatalf("Language(): %v", err)
+	}
+	s := newGSXScanner(lang)
+	if s.idxRawStyleText < 0 {
+		t.Fatal("style raw-text external token was not resolved")
+	}
+	for rowIdx, row := range lang.ExternalLexStates {
+		active := 0
+		for _, v := range row {
+			if v {
+				active++
+			}
+		}
+		if active > 1 {
+			t.Errorf("ExternalLexStates[%d] enables %d external tokens simultaneously (%v); want mutually disjoint external states",
+				rowIdx, active, row)
+		}
+	}
+}
+
+// TestRawTextElementsIgnoreForeignClosingTags verifies that `</style>` inside
+// `<script>` and `</script>` inside `<style>` do not prematurely close the
+// enclosing raw-text element.
+func TestRawTextElementsIgnoreForeignClosingTags(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "style_close_inside_script",
+			src:  "package main\n\nfunc App() Node {\n\treturn <div><script>const html = \"<style>a{}</style>\";</script><span>after</span></div>\n}\n",
+		},
+		{
+			name: "script_close_inside_style",
+			src:  "package main\n\nfunc App() Node {\n\treturn <div><style>/* </script> */ .a > .b { color: red; }</style><span>after</span></div>\n}\n",
+		},
+		{
+			name: "padded_script_expression",
+			src:  "package main\n\nfunc App() Node {\n\treturn <div><script> {ClientScript()} </script></div>\n}\n",
+		},
+		{
+			name: "multiline_comment_and_expression",
+			src:  "package main\n\nfunc App(data string) Node {\n\treturn <div>{\n\t\t// why\n\t\tdata\n\t}</div>\n}\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, lang, err := Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			defer tree.Release()
+			if tree.RootNode().HasError() {
+				t.Fatalf("parse error:\n%s", dumpCST(tree.RootNode(), lang))
+			}
+		})
+	}
+}
+
+// TestBalancedRepeatsPreserveAliasesAndFields guards against linear repeat
+// helper rules (aux -> aux inner) losing aliases or fields or corrupting child
+// counts when internal/ccore runs C-faithful ts_subtree_compress balancing on
+// 6+ repeated items.
+func TestBalancedRepeatsPreserveAliasesAndFields(t *testing.T) {
+	const src = `package main
+
+func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64 }) Node {
+	msg := "a\nb\tc\"d\\e\nf\tg"
+	_ = msg
+	return <div a1="1" a2="2" a3="3" a4="4" a5="5" a6="6" a7="7" a8="8">
+		<span>1</span><span>2</span><span>3</span><span>4</span>
+		<span>5</span><span>6</span><span>7</span><span>8</span>
+	</div>
+}
+`
+	tree, lang, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	defer tree.Release()
+	root := tree.RootNode()
+	if root.HasError() {
+		t.Fatalf("unexpected parse error:\n%s", dumpCST(root, lang))
+	}
+	if err := validateCSTBounds(root, lang); err != nil {
+		t.Fatalf("CST integrity check failed: %v", err)
+	}
+
+	fd := firstNodeOfType(root, lang, "field_declaration")
+	if fd == nil {
+		t.Fatalf("expected field_declaration in CST")
+	}
+	if got := fd.NamedChildCount(); got != 7 {
+		t.Fatalf("field_declaration NamedChildCount = %d, want 7\n%s", got, dumpCST(fd, lang))
+	}
+	for i := 0; i < 6; i++ {
+		if got := fd.NamedChild(i).Type(lang); got != "field_identifier" {
+			t.Fatalf("field_declaration NamedChild(%d).Type = %q, want field_identifier", i, got)
+		}
+	}
+	if got := fd.NamedChild(6).Type(lang); got != "type_identifier" {
+		t.Fatalf("field_declaration NamedChild(6).Type = %q, want type_identifier", got)
+	}
+
+	openEl := firstNodeOfType(root, lang, "jsx_opening_element")
+	if openEl == nil {
+		t.Fatalf("expected jsx_opening_element in CST")
+	}
+	attrCount := 0
+	for i := 0; i < openEl.ChildCount(); i++ {
+		if openEl.FieldNameForChild(i, lang) == "attributes" {
+			attrCount++
+		}
+	}
+	if attrCount != 8 {
+		t.Fatalf("jsx_opening_element attributes field count = %d, want 8\n%s", attrCount, dumpCST(openEl, lang))
+	}
+}
+
 // firstNodeOfType returns the first node of the given type in document order.
 func firstNodeOfType(n *gotreesitter.Node, lang *gotreesitter.Language, typ string) *gotreesitter.Node {
 	if n == nil {

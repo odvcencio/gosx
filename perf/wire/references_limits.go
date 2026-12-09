@@ -82,7 +82,7 @@ func referenceParseLimit(reason ts.ParseStopReason, runtime ts.ParseRuntime, tim
 	case ts.ParseStopIterationLimit:
 		bound, limit = "parser-iterations", int64(runtime.IterationLimit)
 	case ts.ParseStopStackDepthLimit:
-		bound, limit = "parser-stack-depth", int64(runtime.StackDepthLimit)
+		bound, limit = "parser-stack-depth", 0
 	case ts.ParseStopNodeLimit:
 		bound, limit = "parser-nodes", int64(runtime.NodeLimit)
 	case ts.ParseStopMemoryBudget:
