@@ -90,6 +90,14 @@ func (r *PageRuntime) EnableIslandProgramPreload() {
 	}
 }
 
+// EnableScene3DBackendPreload opts eager dual-backend scenes on this page
+// into an early renderer chunk hint.
+func (r *PageRuntime) EnableScene3DBackendPreload() {
+	if r != nil && r.renderer != nil {
+		r.renderer.EnableScene3DBackendPreload()
+	}
+}
+
 // RequireFeature asks the browser loader to fetch the opt-in runtime chunk
 // bootstrap-feature-<name>.js (for example "engine-bridge") on this page. It
 // marks the page runtime active. See island.Renderer.RequireFeature.
