@@ -113,3 +113,22 @@ test("first-use skin staging builds rigs within the budget, keeps waiting while 
   assert.deepEqual(built.slice(5), ["bad", "d"]);
   assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, { meshObjects: [rig("e"), rig("f")] }), false, "the default budget covers small scenes in one frame");
 });
+
+test("an interrupted shadow pass uploads the matrices its recorded draws will read", () => {
+  const { wgpuWriteDirtyRuns } = loadSection("  var WGPU_DIRTY_RUN_GAP_BYTES", "  // webGPUFiniteOr");
+  const arena = loadSection("  // The shadow arena keeps", "  function ensureShadowFrameBufferCapacity", { wgpuWriteDirtyRuns });
+  const state = { shadowFrameBuffer: {}, shadowFrameBufferCapacity: 2, shadowFrameBufferStride: 256 };
+  const gpu = new Float32Array(128);
+  const device = { queue: { writeBuffer(_buffer: unknown, offset: number, data: Float32Array) { gpu.set(data, offset / 4); } } };
+  const matrix = Float32Array.from({ length: 16 }, (_, i) => i + 1);
+  const pending = Object.assign(new Error("next caster awaits validation"), { pipelineValidation: true });
+  const api = loadSection("  function renderShadowPass(", "  function wgpuDrawShadowCasters(", {
+    gpuPassTimestampWrites: () => null,
+    applyShadowPassViewport() {},
+    wgpuDrawShadowCasters() { arena.wgpuShadowArenaSet(state, 256, matrix); throw pending; },
+    wgpuShadowArenaFlush: arena.wgpuShadowArenaFlush,
+  });
+  const encoder = { beginRenderPass: () => ({ end() {} }) };
+  assert.throws(() => api.renderShadowPass(state, device, encoder, matrix, {}, { view: {} }, {}), pending);
+  assert.deepEqual(gpu.slice(64, 80), matrix);
+});

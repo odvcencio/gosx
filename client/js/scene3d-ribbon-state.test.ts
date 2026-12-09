@@ -59,3 +59,10 @@ test("create and remove commands add and drop a ribbon", () => {
   api.applySceneCommands(state, [{ kind: 1, objectId: "trail" }]);
   assert.equal(api.sceneStateRibbons(state).length, 0);
 });
+
+test("ribbon overlay fields normalize: unknown modes drop to none", () => {
+  const api = loadApi();
+  const state = api.createSceneState({ scene: { ribbons: [{ id: "a", overlay: "always", overlayOrder: 3.9 }, { id: "b", overlay: "front", overlayOrder: 2 }, { id: "c" }] } });
+  const [a, b, c] = api.sceneStateRibbons(state);
+  assert.deepEqual([a.overlay, a.overlayOrder, b.overlay, c.overlay, c.overlayOrder], ["always", 3, "", "", 0]);
+});

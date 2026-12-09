@@ -592,7 +592,7 @@
     return value;
   }
 
-  function webGPUObjectIsSkinnedUncached(obj) {
+  function webGPUObjectIsSkinnedUncached(obj: any) {
     var count = webGPUObjectVertexCount(obj);
     var vertices = obj && obj.vertices;
     var skin = obj && obj.skin;
@@ -615,7 +615,7 @@
   // slots[i] changed. Slots up to WGPU_DIRTY_RUN_GAP_BYTES apart share one write: resending the unchanged bytes
   // between them costs less than another queue call.
   var WGPU_DIRTY_RUN_GAP_BYTES = 2048;
-  function wgpuWriteDirtyRuns(device, buffer, data, strideBytes, slots, bytes, count) {
+  function wgpuWriteDirtyRuns(device: any, buffer: any, data: Float32Array, strideBytes: number, slots: number[], bytes: number[], count: number) {
     for (var i = 0; i < count;) {
       var start = slots[i] * strideBytes, end = start + bytes[i];
       for (i++; i < count && slots[i] * strideBytes - end <= WGPU_DIRTY_RUN_GAP_BYTES; i++) end = Math.max(end, slots[i] * strideBytes + bytes[i]);
@@ -624,11 +624,11 @@
   }
 
   // webGPUFiniteOr: v when it is a finite number, else sceneNumber's answer, without Number() on the common case.
-  function webGPUFiniteOr(v, fallback) {
+  function webGPUFiniteOr(v: unknown, fallback: number) {
     return typeof v === "number" && v - v === 0 ? v : sceneNumber(v, fallback);
   }
 
-  function webGPUMat4Sanitized(out, m) {
+  function webGPUMat4Sanitized(out: Float64Array, m: ArrayLike<number>) {
     for (var i = 0; i < 16; i++) out[i] = webGPUFiniteOr(m && m[i], i % 5 === 0 ? 1 : 0);
     return out;
   }
@@ -871,7 +871,7 @@
     var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
     var opaque = [];
     var alpha = [];
-    var additive = [];
+    var additive = [], overlay = [];
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
@@ -881,13 +881,14 @@
       var pass = scenePBRObjectRenderPass(obj, mat);
       if (pass === "alpha") alpha.push(obj);
       else if (pass === "additive") additive.push(obj);
+      else if (pass === "overlay") overlay.push(obj);
       else opaque.push(obj);
     }
 
     alpha.sort(scenePBRDepthSort);
     additive.sort(scenePBRDepthSort);
 
-    return { opaque: opaque, alpha: alpha, additive: additive };
+    return { opaque: opaque, alpha: alpha, additive: additive, overlay: overlay };
   }
 
   function instancedMeshCount(mesh) {
@@ -1600,7 +1601,7 @@
       shader,
       JSON.stringify(layout),
       blendMode,
-      depthWrite ? "1" : "0",
+      depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0",
       pipelineTargetFormat,
       pipelineSampleCount,
       pipelineCullMode,
@@ -1649,7 +1650,7 @@
         multisample: { count: pipelineSampleCount },
       };
       /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (pipelineDepthStencil) {
-        pipelineDescriptor.depthStencil = { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" };
+        pipelineDescriptor.depthStencil = wgpuDepthStencil(depthWrite);
       }
       var pipeline = wgpuCreateValidatedPipeline(device, "render", pipelineDescriptor);
       cached = { pipeline: pipeline, bindGroupLayout: bindGroupLayout, layout: layout, attrs: attrs };

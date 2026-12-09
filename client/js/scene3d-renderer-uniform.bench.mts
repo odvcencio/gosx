@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const H = require(path.join(here, 'runtime-test-harness.ts'));
 
-function arg(name, fallback) {
+function arg(name: string, fallback: string) {
   const index = process.argv.indexOf('--' + name);
   return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
 }
@@ -34,11 +34,11 @@ const warmup = 40;
 
 // Every queue.writeBuffer, with the dataOffset and size arguments applied, so the bytes the GPU
 // would hold can be replayed. The fake device ignores those two arguments.
-const writes = [];
+const writes: { buffer: { size: number }; offset: number; bytes: Uint8Array }[] = [];
 const h = await H.createBoardWebGPUHarness({ fresh: true, verboseTelemetry: false,
-  configureDevice(device) {
+  configureDevice(device: any) {
     const write = device.queue.writeBuffer.bind(device.queue);
-    device.queue.writeBuffer = (buffer, offset, data, dataOffset, size) => {
+    device.queue.writeBuffer = (buffer: { size: number }, offset: number, data: any, dataOffset?: number, size?: number) => {
       if (data && data.buffer) {
         const el = data.BYTES_PER_ELEMENT || 1, start = data.byteOffset + (dataOffset || 0) * el, len = size === undefined ? data.byteLength - (dataOffset || 0) * el : size * el;
         writes.push({ buffer, offset, bytes: new Uint8Array(data.buffer.slice(start, start + len)) });
@@ -55,9 +55,9 @@ function frameDigest() {
     m.set(w.bytes, w.offset);
   }
   const hash = crypto.createHash('sha1');
-  h.fake.state.buffers.forEach((b, i) => { const m = mirrors.get(b); if (m && !b.destroyed && (b.usage & 0xc0)) { hash.update(String(i)); hash.update(m); } });
+  h.fake.state.buffers.forEach((b: { usage: number; destroyed?: boolean }, i: number) => { const m = mirrors.get(b); if (m && !b.destroyed && (b.usage & 0xc0)) { hash.update(String(i)); hash.update(m); } });
   for (const pass of h.fake.state.renderPasses.slice(passesSeen)) {
-    hash.update(JSON.stringify(pass.bindGroups.map(r => [r.slot, r.dynamicOffsets || null])));
+    hash.update(JSON.stringify(pass.bindGroups.map((r: { slot: number; dynamicOffsets?: number[] }) => [r.slot, r.dynamicOffsets || null])));
     hash.update(JSON.stringify([pass.draws.length, pass.drawIndexeds.length, pass.vertexBuffers.length]));
   }
   passesSeen = h.fake.state.renderPasses.length;
@@ -76,7 +76,7 @@ function cubeVertices() {
   return { count: 36, positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), tangents: new Float32Array(tangents), immutable: true, revision: 0 };
 }
 const shared = cubeVertices();
-function spec(i, tick) {
+function spec(i: number, tick: number) {
   const mover = i < moving;
   return { id: 'o' + i, kind: 'mesh', vertices: shared,
     x: (i % 12) * 1.5 + (mover ? Math.sin(tick * 0.1 + i) : 0), y: mover ? Math.cos(tick * 0.1 + i) : 0, z: -Math.floor(i / 12) * 1.5,
@@ -84,7 +84,7 @@ function spec(i, tick) {
 }
 // One scene state for the whole run, as the mount keeps; only the movers' positions are edited in place.
 const state = api.createSceneState({ scene: { materials, objects: Array.from({ length: count }, (_, i) => spec(i, 0)) } }, { tier: 'full' });
-function bundleAt(tick) {
+function bundleAt(tick: number) {
   const withMaterials = api.sceneStateObjectsWithMaterials(state);
   for (let i = 0; i < moving; i++) { const o = withMaterials[i], p = spec(i, tick); o.x = p.x; o.y = p.y; }
   const bundle = api.createSceneRenderBundle(1280, 720, '#000000', { x: 8, y: 6, z: 20, fov: 60, near: 0.05, far: 128 },
@@ -100,8 +100,8 @@ function skinnedVertices() {
   return { ...v, joints, weights };
 }
 const skinVerts = skinnedVertices();
-const rigs = Array.from({ length: skinnedCount }, (_, i) => ({ owner: { id: 'rig' + i }, skin: null, joints: new Float32Array(jointCount * 16), model: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, i * 1.1 - 30, 0, -40, 1]) }));
-function poseRig(rig, i, tick) {
+const rigs = Array.from({ length: skinnedCount }, (_, i) => ({ owner: { id: 'rig' + i }, skin: null as { jointMatrices: Float32Array } | null, joints: new Float32Array(jointCount * 16), model: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, i * 1.1 - 30, 0, -40, 1]) }));
+function poseRig(rig: (typeof rigs)[number], i: number, tick: number) {
   const a = tick * 0.05 + i;
   for (let j = 0; j < jointCount; j++) {
     const o = j * 16, c = Math.cos(a + j * 0.1), s = Math.sin(a + j * 0.1);
@@ -110,7 +110,7 @@ function poseRig(rig, i, tick) {
   rig.model[12] = i * 1.1 - 30 + Math.sin(tick * 0.1 + i) * 0.5;
 }
 rigs.forEach((rig, i) => { poseRig(rig, i, 0); rig.skin = { jointMatrices: rig.joints }; });
-function skinnedObjects(tick) {
+function skinnedObjects(tick: number) {
   return rigs.map((rig, i) => {
     if (i < athletes) poseRig(rig, i, tick); // athletes animate; the rest hold their pose
     return { id: 'rig' + i, kind: 'gltf-mesh', materialIndex: i % 6, vertexOffset: 0, vertexCount: skinVerts.count, viewCulled: false, shadowCulled: false,
@@ -118,7 +118,7 @@ function skinnedObjects(tick) {
       modelMatrix: Float32Array.from(rig.model), skin: rig.skin, vertices: skinVerts, resourceOwner: rig.owner };
   });
 }
-function median(v) { const s = v.slice().sort((a, b) => a - b); return s[s.length >> 1]; }
+function median(v: number[]) { const s = v.slice().sort((a, b) => a - b); return s[s.length >> 1]; }
 const times = [];
 let writes0 = 0, bytes0 = 0;
 let wCalls = 0, wBytes = 0;
@@ -133,7 +133,7 @@ for (let tick = 0; tick < frames + warmup; tick++) {
   if (tick >= warmup) {
     times.push(dt);
     const calls = h.fake.state.writeBufferCalls.slice(calls0);
-    wCalls += calls.length; wBytes += calls.reduce((s, c) => s + (c.data && c.data.byteLength || 0), 0);
+    wCalls += calls.length; wBytes += calls.reduce((s: number, c: { data?: ArrayBufferView }) => s + (c.data && c.data.byteLength || 0), 0);
   }
 }
 if (process.argv.includes('--writes') ) { const last = h.fake.state.writeBufferCalls.slice(-Number(arg('writes', '45'))); for (const c of last) console.log('write', c.buffer && c.buffer.size, 'off', c.offset, 'bytes', c.data && c.data.byteLength, c.buffer && c.buffer.label); }

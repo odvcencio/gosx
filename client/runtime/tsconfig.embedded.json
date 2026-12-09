@@ -13,6 +13,7 @@
     "skipLibCheck": false
   },
   "include": [
+    "../../island/scene_backend_preload.ts",
     "../../server/devtools_inspector.ts",
     "../../server/youtube_audio.ts",
     "../../dev/devtools_inspector_motion.ts",

@@ -353,6 +353,14 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 			return !sceneRecordJSONEqual(previous.ComputeGraphs, next.ComputeGraphs)
 		},
 	},
+	"Deformables": {
+		policy: sceneIRRemount,
+		reason: "Deformable simulation passes require loading the gated deformable runtime chunk " +
+			"and allocating GPU vertex and solver buffers at mount; no incremental client command kind replaces them.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.Deformables, next.Deformables)
+		},
+	},
 	"BackendCaps": {
 		policy: sceneIRRemount,
 		reason: "The honesty-gate verdict: which backends can render this scene faithfully. The " +

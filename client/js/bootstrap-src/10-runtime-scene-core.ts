@@ -175,6 +175,7 @@
       "labels",
       "sprites",
       "ribbons",
+      "deformables",
       "html",
       "htmlOverlays",
       "lights",
@@ -239,6 +240,8 @@
       tailAlpha: alpha("tailAlpha", 0),
       color: typeof color === "string" && color ? color : "#ffffff",
       blend: pick("blend", "alpha") === "additive" ? "additive" : "alpha",
+      overlay: sceneOverlayMode({ overlay: pick("overlay", "") }),
+      overlayOrder: Math.floor(sceneNumber(pick("overlayOrder", 0), 0)),
       rev: (current.rev | 0) + 1,
     };
   }
@@ -256,6 +259,8 @@
   function sceneStateRibbons(state) {
     return state && state.ribbons ? Array.from(state.ribbons.values()) : [];
   }
+
+  function sceneDeformables(props) { const s = sceneProps(props); return (s && Array.isArray(s.deformables) ? s.deformables : (props && Array.isArray(props.deformables) ? props.deformables : [])).map(sceneCloneData); }
 
   function applySceneRibbonPointsCommand(state, objectID, data) {
     const entry = state && state.ribbons && state.ribbons.get(sceneObjectKey(objectID));
@@ -956,6 +961,13 @@
     return out;
   }
 
+  // Overlay mode of an object, or "" (see scene.OverlayMode and 16c).
+  /** @param {*} obj */
+  function sceneOverlayMode(obj) {
+    const mode = obj && obj.overlay;
+    return mode === "always" || mode === "bias" ? mode : "";
+  }
+
   function normalizeSceneObject(object, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(object) ? object : {};
@@ -1135,6 +1147,8 @@
       planarReflection: sceneBool(Object.prototype.hasOwnProperty.call(item, "planarReflection") ? item.planarReflection : current.planarReflection, true),
       doubleSided: sceneBool(Object.prototype.hasOwnProperty.call(item, "doubleSided") ? item.doubleSided : current.doubleSided, false),
       depthWrite: Object.prototype.hasOwnProperty.call(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lodGroup: typeof item.lodGroup === "string" && item.lodGroup ? item.lodGroup : (typeof current.lodGroup === "string" ? current.lodGroup : ""),
       lodLevel: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "lodLevel", 0))),
       lodMinDistance: Math.max(0, sceneFallbackNumber(item, current, "lodMinDistance", 0)),
@@ -2424,6 +2438,8 @@
       ),
       wireframe: sceneBool(sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.wireframe, false),
       depthWrite: sceneObjectMaterialHasValue(item, "depthWrite") ? sceneBool(sceneObjectMaterialValue(item, "depthWrite"), true) : current.depthWrite,
+      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lineDash: sceneBool(sceneObjectMaterialHasValue(item, "lineDash") ? sceneObjectMaterialValue(item, "lineDash") : current.lineDash, false),
       dashSize: sceneNumber(sceneObjectMaterialValue(item, "dashSize"), sceneNumber(current.dashSize, 0)),
       gapSize: sceneNumber(sceneObjectMaterialValue(item, "gapSize"), sceneNumber(current.gapSize, 0)),
@@ -3290,6 +3306,7 @@
       turbidity: clamp("turbidity", 1, 20), rayleigh: clamp("rayleigh", 0, 8),
       mieCoefficient: clamp("mieCoefficient", 0, 0.1), mieDirectionalG: clamp("mieDirectionalG", 0, 0.999),
       sunDiskRadius: Math.min(5, sceneNumber(raw.sunDiskRadius, 0)),
+      horizonTint: color("horizonTint"), horizonTintStrength: clamp("horizonTintStrength", 0, 1), zenithDarken: clamp("zenithDarken", 0, 1),
     });
     if (sceneIsPlainObject(raw.night)) { // Night layer (scene.SkyNight); zero keeps its documented default.
       const n = raw.night, num = key => sceneNumber(n[key], 0);
@@ -3489,6 +3506,7 @@
       computeParticles: sceneComputeParticles(props),
       waterSystems: sceneWaterSystems(props),
       computeGraphs: rawSceneComputeGraphs(props).map(sceneCloneData),
+      deformables: sceneDeformables(props),
       animations: sceneAnimations(props),
       materials: sceneMaterials(props, capability),
       _materialSource: rawSceneMaterials(props).map(sceneCloneData),
@@ -4480,8 +4498,24 @@
     return null;
   }
 
+  // sceneCommandCounts tallies the commands a page applies, by kind, under
+  // window.__gosx_scene3d_counters.commands, and the model hydrations they
+  // start under .rehydrations. A scene that re-declares unchanged records every
+  // frame shows up as a command or rehydration count that grows with the frame
+  // count; a quiet scene's counts stay flat.
+  function sceneCommandCounts() {
+    if (typeof window === "undefined") return null;
+    const counters = window.__gosx_scene3d_counters = window.__gosx_scene3d_counters || {};
+    return counters.commands = counters.commands || { byKind: {}, total: 0, rehydrations: 0 };
+  }
+
   function applySceneCommand(state, command) {
     if (!command || typeof command !== "object") return;
+    const counts = sceneCommandCounts();
+    if (counts) {
+      counts.total += 1;
+      counts.byKind[command.kind] = (counts.byKind[command.kind] || 0) + 1;
+    }
     switch (command.kind) {
       case SCENE_CMD_CREATE_OBJECT:
         applySceneCreateCommand(state, command.objectId, command.data);
@@ -4674,6 +4708,8 @@
       if (state._modelTextureVariantScope === staged.candidate) state._modelTextureVariantScope = staged.previousScope;
       state._modelTextureProfileStage = null;
     }
+    const counts = typeof sceneCommandCounts === "function" ? sceneCommandCounts() : null;
+    if (counts) counts.rehydrations += 1;
     return sceneTrackModelHydrationPromise(state, hydrateSceneStateModels(state, null));
   }
 
@@ -5086,6 +5122,11 @@
         }
       }
       if (next) {
+        // The material profile cache validates itself against the object's
+        // current inputs on every use, so the replacement can keep it. Without
+        // this each patched object rebuilt its profile and key every frame.
+        const profile = sceneObjectMaterialProfiles.get(current);
+        if (profile !== undefined && !sceneObjectMaterialProfiles.has(next)) sceneObjectMaterialProfiles.set(next, profile);
         // A direct object/material command replaces an imported wrapper with
         // a public mutable record. Never carry the internal rigid snapshot
         // trust marker across that supported update route.
@@ -5980,7 +6021,7 @@
       const sourceMaterial = sceneObjectMaterialProfile(object);
       if (sceneMeshObjectEffectivelyInvisible(object, sourceMaterial) ||
           sceneMaterialUsesAuthoredMeshShader(sourceMaterial) ||
-          sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" ||
+          sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" || sceneOverlayMode(object) ||
           (!sceneMaterialSuppressesGeneratedWireSegments(sourceMaterial) && sourceMaterial.wireframe)) return null;
       const revision = currentRevision;
       const key = [sourceMaterial.key || sceneMaterialProfileKey(sourceMaterial), revision,
@@ -6060,10 +6101,12 @@
   // walk when all of these hold, and then re-walks only the groups whose agents
   // changed in place:
   //   - the object list holds the same objects in the same order (one identity
-  //     test per entry). Transforms that keep identity pass (quality groups,
-  //     cached hierarchy views); a named material wraps each object that uses
-  //     it anew every bundle, so a scene with one walks in full, as before;
-  //   - the scene state's object table (sceneObjectTable) is unwritten since;
+  //     test per entry), except that an entry that held a non-agent may now
+  //     hold a different non-agent (a patched object); the reuse then follows
+  //     the new object without visiting an agent. Transforms that keep identity
+  //     pass (quality groups, cached hierarchy views); a named material wraps
+  //     each object that uses it anew every bundle, so a scene with one walks
+  //     in full, as before;
   //   - no other walk entered the groups since (groups are shared by key);
   //   - every in-place change since went through sceneCrowdBatchTouch.
   // A touch on an agent that holds no slot (hidden, or on its own record) is
@@ -6478,8 +6521,22 @@
   // groups are then emptied, so the full walk, at a new epoch, rebuilds them.
   function sceneCrowdBatchReuse(last, list, table, epoch, active) {
     const held = last.list, groups = last.groups;
-    if (last.revision !== table.revision || last.untracked !== sceneCrowdBatchUntracked || held.length !== list.length) return null;
-    for (let i = 0; i < list.length; i += 1) if (held[i] !== list[i]) return null;
+    if (last.untracked !== sceneCrowdBatchUntracked || held.length !== list.length) return null;
+    // A scene write replaces a record with a new one, so every object that a
+    // write touched shows up here as a different identity; the revision stamp
+    // of the table adds nothing the walk below does not check. A frame that
+    // patches a few ordinary objects (a moving player, a flag) therefore
+    // keeps the crowd's walk: only an entry that held a non-agent and still
+    // holds a non-agent may change. Anything else, an agent that left or
+    // arrived, walks in full.
+    let swapped = false;
+    const mask = last.restMask;
+    for (let i = 0; i < list.length; i += 1) {
+      const object = list[i];
+      if (held[i] === object) continue;
+      if (!mask || mask[i] !== 1 || object && object._crowdSkin) return null;
+      swapped = true;
+    }
     const again = [];
     for (let i = 0; i < groups.length; i += 1) {
       const group = groups[i];
@@ -6509,7 +6566,30 @@
       }
     }
     last.epoch = epoch;
+    last.revision = table.revision;
+    if (swapped) {
+      // Follow the new objects: the previous walk's rest, in list order.
+      const rest = [];
+      for (let i = 0; i < list.length; i += 1) if (mask[i] === 1) rest.push(list[i]);
+      for (let i = 0; i < list.length; i += 1) held[i] = list[i];
+      last.rest = rest;
+    }
     return { rest: last.rest ? last.rest.slice() : null };
+  }
+
+  // sceneCrowdBatchRestMask flags the entries of list that the walk left in
+  // rest, which is a subsequence of list in the same order.
+  function sceneCrowdBatchRestMask(list, rest) {
+    if (!rest) return null;
+    const mask = new Uint8Array(list.length);
+    let next = 0;
+    for (let i = 0; i < list.length && next < rest.length; i += 1) {
+      if (list[i] === rest[next]) {
+        mask[i] = 1;
+        next += 1;
+      }
+    }
+    return next === rest.length ? mask : null;
   }
 
   // sceneCrowdBatchPartition returns the objects that are NOT batched crowd
@@ -6565,7 +6645,7 @@
     // Copies: the caller owns the arrays it was given and gets back.
     if (tracked && !reused && active.length) {
       sceneCrowdBatchLast.set(tracked, { revision: tracked.revision, untracked: sceneCrowdBatchUntracked, epoch,
-        list: list.slice(), rest: rest ? rest.slice() : null, groups: active.slice() });
+        list: list.slice(), rest: rest ? rest.slice() : null, restMask: sceneCrowdBatchRestMask(list, rest), groups: active.slice() });
     } else if (tracked && !reused) sceneCrowdBatchLast.delete(tracked);
     for (const [key, groups] of sceneCrowdBatchGroups) {
       for (let i = groups.length - 1; i >= 0; i -= 1) {
@@ -7315,7 +7395,7 @@
         static: Boolean(object.static),
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
-        depthWrite: object.depthWrite,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
         bounds: bounds || {
           minX: 0,
           minY: 0,
@@ -7816,7 +7896,7 @@
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
         planarReflection: object.planarReflection !== false,
-        depthWrite: object.depthWrite,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
         bounds: bounds,
         depthNear: 0,
         depthFar: 0,
@@ -7865,7 +7945,7 @@
           castShadow: Boolean(object.castShadow),
           receiveShadow: Boolean(object.receiveShadow),
           planarReflection: object.planarReflection !== false,
-          depthWrite: object.depthWrite,
+          depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
           bounds,
           depthNear: depth.near,
           depthFar: depth.far,
@@ -8097,7 +8177,7 @@
       castShadow: Boolean(object.castShadow),
       receiveShadow: Boolean(object.receiveShadow),
       planarReflection: object.planarReflection !== false,
-      depthWrite: object.depthWrite,
+      depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
       bounds: bounds,
       // These bounds cover the emitted world-space triangle soup. Consumers
       // can round its extrema to Float32 instead of rescanning every vertex.
@@ -8660,6 +8740,7 @@
     normalizeSceneOcean,
     sceneSkyUniformData: typeof sceneSkyUniformData === "function" ? sceneSkyUniformData : undefined,
     sceneSkyPhysicalParams: typeof sceneSkyPhysicalParams === "function" ? sceneSkyPhysicalParams : undefined,
+    sceneSkyPhysicalRadianceInto: typeof sceneSkyPhysicalRadianceInto === "function" ? sceneSkyPhysicalRadianceInto : undefined,
     sceneSkyPhysicalShaderSource: typeof sceneSkyPhysicalShaderSource === "function" ? sceneSkyPhysicalShaderSource : undefined,
     sceneSkyPhysicalSource: typeof sceneSkyPhysicalSource === "function" ? sceneSkyPhysicalSource : undefined,
     sceneAtmosphereQuality: typeof sceneAtmosphereQuality === "function" ? sceneAtmosphereQuality : undefined,
@@ -8778,6 +8859,12 @@
     // the literal captures them even though 16 lexically follows 10.
     scenePBRDepthSort: typeof scenePBRDepthSort === "function" ? scenePBRDepthSort : undefined,
     scenePBRObjectRenderPass: typeof scenePBRObjectRenderPass === "function" ? scenePBRObjectRenderPass : undefined,
+    scenePBRObjectBlendPass: typeof scenePBRObjectBlendPass === "function" ? scenePBRObjectBlendPass : undefined,
+    sceneOverlayMode: typeof sceneOverlayMode === "function" ? sceneOverlayMode : undefined,
+    sceneOverlayDepthState: typeof sceneOverlayDepthState === "function" ? sceneOverlayDepthState : undefined,
+    sceneOverlaySteps: typeof sceneOverlaySteps === "function" ? sceneOverlaySteps : undefined,
+    sceneInstancedPassMatches: typeof sceneInstancedPassMatches === "function" ? sceneInstancedPassMatches : undefined,
+    sceneOverlayBias: typeof sceneOverlayBias === "function" ? sceneOverlayBias : undefined,
     sceneTransmissionPublish: typeof sceneTransmissionPublish === "function" ? sceneTransmissionPublish : undefined,
     sceneTransmissionMaterial: typeof sceneTransmissionMaterial === "function" ? sceneTransmissionMaterial : undefined,
     sceneTransmissionPresent: typeof sceneTransmissionPresent === "function" ? sceneTransmissionPresent : undefined,

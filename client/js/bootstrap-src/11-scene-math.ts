@@ -408,9 +408,23 @@
     var c00 = e * i - f * h, c01 = f * g - d * i, c02 = d * h - e * g;
     var det = a * c00 + b * c01 + c * c02;
     if (!Number.isFinite(det) || Math.abs(det) <= 1e-12) return 0;
-    out = out || _sceneAffineInverseScratch;
-    // Element writes, not out.set([...]) and out.every: this runs for every mesh every frame and
-    // the array literal and the closure call were most of its cost.
+    if (!out) {
+      // Callers that pass no output buffer only want the determinant. Run
+      // the same finite/non-zero checks on the inverse entries without
+      // building an array or writing the shared scratch: this runs for every
+      // mesh each frame in the bundle build and again in the planner.
+      var i00 = c00 / det / s, i01 = c01 / det / s, i02 = c02 / det / s;
+      var i10 = (c * h - b * i) / det / s, i11 = (a * i - c * g) / det / s, i12 = (b * g - a * h) / det / s;
+      var i20 = (b * f - c * e) / det / s, i21 = (c * d - a * f) / det / s, i22 = (a * e - b * d) / det / s;
+      if (!Number.isFinite(i00 + i01 + i02 + i10 + i11 + i12 + i20 + i21 + i22)) {
+        // A sum can overflow or cancel; fall back to the entry-by-entry test.
+        if (!(Number.isFinite(i00) && Number.isFinite(i01) && Number.isFinite(i02) &&
+            Number.isFinite(i10) && Number.isFinite(i11) && Number.isFinite(i12) &&
+            Number.isFinite(i20) && Number.isFinite(i21) && Number.isFinite(i22))) return 0;
+      }
+      if (!(i00 || i01 || i02 || i10 || i11 || i12 || i20 || i21 || i22)) return 0;
+      return det;
+    }
     out[0] = c00 / det / s; out[1] = c01 / det / s; out[2] = c02 / det / s; out[3] = 0;
     out[4] = (c * h - b * i) / det / s; out[5] = (a * i - c * g) / det / s; out[6] = (b * g - a * h) / det / s; out[7] = 0;
     out[8] = (b * f - c * e) / det / s; out[9] = (c * d - a * f) / det / s; out[10] = (a * e - b * d) / det / s; out[11] = 0;

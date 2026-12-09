@@ -11,11 +11,13 @@ var errSurfaceBrowser = errors.New("scene surface requires js/wasm")
 
 type Surface struct{}
 
-func NewSurface(string) *Surface                          { return &Surface{} }
-func (*Surface) DispatchCommands(MountCommandBatch) error { return errSurfaceBrowser }
-func (*Surface) Update(SurfaceOptions) error              { return errSurfaceBrowser }
-func (*Surface) Resize(int, int) (bool, error)            { return false, errSurfaceBrowser }
-func (*Surface) Dispose()                                 {}
+func NewSurface(string) *Surface                                   { return &Surface{} }
+func (*Surface) DispatchCommands(MountCommandBatch) error          { return errSurfaceBrowser }
+func (*Surface) Update(SurfaceOptions) error                       { return errSurfaceBrowser }
+func (*Surface) SetDeformableTimeScale(float64) error              { return errSurfaceBrowser }
+func (*Surface) SetDeformableWind(float64, float64, float64) error { return errSurfaceBrowser }
+func (*Surface) Resize(int, int) (bool, error)                     { return false, errSurfaceBrowser }
+func (*Surface) Dispose()                                          {}
 
 // ShaderWarmupProgress needs the browser mount; outside js/wasm it reports
 // (0, 1), an unfinished task.

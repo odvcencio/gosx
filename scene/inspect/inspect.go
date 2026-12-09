@@ -55,6 +55,7 @@ type SurfaceReport struct {
 	Animations           int      `json:"animations"`
 	PostEffects          int      `json:"postEffects"`
 	ComputeGraphs        int      `json:"computeGraphs,omitempty"`
+	Deformables          int      `json:"deformables,omitempty"`
 	EstimatedDrawCalls   int      `json:"estimatedDrawCalls"`
 	EstimatedUploadCount int      `json:"estimatedUploadCount"`
 }
@@ -353,6 +354,18 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 		addFeature("compute.graph")
 		report.Assets.Shaders++
 	}
+	for i, d := range doc.Deformables {
+		addFeature("deformable")
+		if kind := normalizeKind(string(d.Kind), ""); kind != "" {
+			addFeature("deformable." + kind)
+		}
+		if strings.EqualFold(strings.TrimSpace(string(d.Solver.CollisionMode)), string(scene.DeformableCollisionDAT)) {
+			addFeature("deformable.dat")
+		}
+		if model := strings.TrimSpace(d.Solver.OptimizerModel); strings.HasPrefix(model, "/") || strings.Contains(model, "://") {
+			addAsset(model, d.ID, fmt.Sprintf("deformables[%d].solver.optimizerModel", i))
+		}
+	}
 
 	report.Assets.Textures += materialAssetTextureCount(doc.Objects)
 	sort.Strings(report.Assets.Sources)
@@ -438,6 +451,7 @@ func surfaceReport(path string, doc sceneschema.Document) SurfaceReport {
 		Animations:         len(doc.Animations),
 		PostEffects:        len(doc.PostEffects),
 		ComputeGraphs:      len(doc.ComputeGraphs),
+		Deformables:        len(doc.Deformables),
 		EstimatedDrawCalls: drawCalls,
 	}
 }

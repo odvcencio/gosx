@@ -67,6 +67,10 @@
       "type": "array",
       "items": { "$ref": "#/$defs/computeGraph" }
     },
+    "deformables": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/deformable" }
+    },
     "postFXMaxPixels": {
       "type": "integer",
       "minimum": 0
@@ -1283,6 +1287,61 @@
           "additionalProperties": { "type": "string" }
         },
         "tween": { "type": "number" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "deformable": {
+      "type": "object",
+      "required": ["id", "targetObjectId"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "targetObjectId": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["cloth", "softbody", "shell"] },
+        "material": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "density": { "type": "number", "minimum": 0 },
+            "mu": { "type": "number", "minimum": 0 },
+            "lambda": { "type": "number", "minimum": 0 },
+            "thickness": { "type": "number", "minimum": 0 },
+            "bendingStiffness": { "type": "number", "minimum": 0 },
+            "friction": { "type": "number", "minimum": 0 },
+            "damping": { "type": "number", "minimum": 0 },
+            "plasticYieldAngle": { "type": "number", "minimum": 0 },
+            "plasticHardening": { "type": "number", "minimum": 0 },
+            "fractureStretchThreshold": { "type": "number", "minimum": 0 }
+          }
+        },
+        "solver": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "optimizerModel": { "type": "string" },
+            "substeps": { "type": "integer", "minimum": 0 },
+            "iterations": { "type": "integer", "minimum": 0 },
+            "tierIterations": {
+              "type": "object",
+              "additionalProperties": { "type": "integer", "minimum": 0 }
+            },
+            "collisionMode": { "type": "string", "enum": ["", "analytical", "dat"] },
+            "contactRadius": { "type": "number", "minimum": 0 },
+            "queryRadius": { "type": "number", "minimum": 0 },
+            "datRelaxation": { "type": "number", "minimum": 0 },
+            "historyAtStepStart": { "type": "string", "enum": ["", "carry", "clear", "keep_scale", "reset_scale"] },
+            "initialization": { "type": "string", "enum": ["", "inertia-adaptive", "inertia-velocity-only", "inertia-full"] },
+            "scaleResponse": { "type": "string", "enum": ["", "legacy", "original", "log_reciprocal"] }
+          }
+        },
+        "skinnedBodyId": { "type": "string" },
+        "usePhysicsColliders": { "type": "boolean" },
+        "windCoupling": { "type": "number", "minimum": 0 },
+        "oceanCoupling": { "type": "number", "minimum": 0 },
+        "pinnedVertices": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
         "enabled": { "type": "boolean" }
       }
     }

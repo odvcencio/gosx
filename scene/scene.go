@@ -357,6 +357,10 @@ type Props struct {
 	// ComputeGraphs attaches Elio pass graphs (from an ElioArtifact or Module)
 	// whose exports bind to Selena materials via "gosx:elio:<id>:<export>".
 	ComputeGraphs []ComputeGraph
+	// Deformables declares GPU-simulated cloth, soft-body, and thin-shell meshes
+	// driven by the NeDO + Elio deformable compute pass and published onto the
+	// renderer's RoleVertex bus.
+	Deformables []Deformable
 	// GPUDriven opts the scene into GPU-driven instancing on the WebGPU
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).
@@ -533,10 +537,15 @@ type Mesh struct {
 	CastShadow    bool
 	ReceiveShadow bool
 	DepthWrite    *bool // nil = default (true), false = no depth writes
-	Spin          Euler
-	Drift         Vector3
-	DriftSpeed    float64
-	DriftPhase    float64
+	// Overlay draws this mesh after the opaque, alpha and additive passes
+	// so it stays visible through nearer geometry. See OverlayMode.
+	Overlay OverlayMode
+	// OverlayOrder sorts overlay meshes; lower values draw first.
+	OverlayOrder int
+	Spin         Euler
+	Drift        Vector3
+	DriftSpeed   float64
+	DriftPhase   float64
 	// RigidBody, when non-nil, attaches a physics body to this mesh. The
 	// body's initial pose is taken from Position/Rotation above; after
 	// simulation starts, the mesh's transform is driven by the physics
@@ -718,10 +727,15 @@ type InstancedMesh struct {
 	Pickable      *bool
 	CastShadow    bool
 	ReceiveShadow bool
-	Transition    Transition
-	InState       *InstancedMeshProps
-	OutState      *InstancedMeshProps
-	Live          []string
+	// Overlay draws every instance after the opaque, alpha and additive
+	// passes so the batch stays visible through nearer geometry.
+	Overlay OverlayMode
+	// OverlayOrder sorts overlay batches; lower values draw first.
+	OverlayOrder int
+	Transition   Transition
+	InState      *InstancedMeshProps
+	OutState     *InstancedMeshProps
+	Live         []string
 
 	// ParentNode names a retained Group ID, Model ID, Vessel.NodeID or object ID
 	// whose world transform carries the whole batch. Positions, rotations and
@@ -1638,6 +1652,43 @@ const (
 	PointStyleFocus  PointStyle = "focus"
 	PointStyleGlow   PointStyle = "glow"
 )
+
+// OverlayMode chooses how an object is drawn over the rest of the scene.
+// The zero value draws the object in its normal pass. Overlay objects draw
+// after the opaque, alpha and additive passes and before post-processing, so
+// tone mapping and bloom treat them like the rest of the scene. They never
+// write depth. Blending still follows the object's material.
+type OverlayMode string
+
+const (
+	// OverlayNone draws the object in its normal pass.
+	OverlayNone OverlayMode = ""
+	// OverlayAlways draws with the depth test off: the object is never hidden.
+	OverlayAlways OverlayMode = "always"
+	// OverlayBias keeps the depth test on and pulls the object toward the
+	// camera by a fixed depth bias, so it wins against near-coplanar and
+	// slightly occluding geometry but still hides behind distant walls.
+	OverlayBias OverlayMode = "bias"
+)
+
+// normalizeOverlay returns the wire form of mode, or "" for an unknown mode.
+func normalizeOverlay(mode OverlayMode) string {
+	switch OverlayMode(strings.ToLower(strings.TrimSpace(string(mode)))) {
+	case OverlayAlways:
+		return string(OverlayAlways)
+	case OverlayBias:
+		return string(OverlayBias)
+	}
+	return ""
+}
+
+// overlayOrderFor drops the order of an object that is not an overlay.
+func overlayOrderFor(overlay string, order int) int {
+	if overlay == "" {
+		return 0
+	}
+	return order
+}
 
 type MaterialRenderPass string
 
@@ -3227,6 +3278,8 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	record.ReceiveShadow = mesh.ReceiveShadow
 	record.PlanarReflection = mesh.PlanarReflection
 	record.DepthWrite = mesh.DepthWrite
+	record.Overlay = normalizeOverlay(mesh.Overlay)
+	record.OverlayOrder = overlayOrderFor(record.Overlay, mesh.OverlayOrder)
 	record.ShiftX = mesh.Drift.X
 	record.ShiftY = mesh.Drift.Y
 	record.ShiftZ = mesh.Drift.Z
@@ -3327,6 +3380,8 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		Pickable:        im.Pickable,
 		CastShadow:      im.CastShadow,
 		ReceiveShadow:   im.ReceiveShadow,
+		Overlay:         normalizeOverlay(im.Overlay),
+		OverlayOrder:    overlayOrderFor(normalizeOverlay(im.Overlay), im.OverlayOrder),
 		Transition:      lowerTransition(im.Transition),
 		InState:         im.InState.legacyProps(),
 		OutState:        im.OutState.legacyProps(),

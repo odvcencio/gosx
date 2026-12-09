@@ -59,6 +59,7 @@ type SceneIR struct {
 	InstancedGLBMeshes []InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
 	ComputeParticles   []ComputeParticlesIR `json:"computeParticles,omitempty"`
 	ComputeGraphs      []ComputeGraphIR     `json:"computeGraphs,omitempty"`
+	Deformables        []DeformableIR       `json:"deformables,omitempty"`
 	WaterSystems       []WaterSystemIR      `json:"waterSystems,omitempty"`
 	Animations         []AnimationClipIR    `json:"animations,omitempty"`
 	Labels             []LabelIR            `json:"labels,omitempty"`
@@ -278,6 +279,8 @@ type ObjectIR struct {
 	ReceiveShadow           bool                 `json:"receiveShadow,omitempty"`
 	PlanarReflection        *bool                `json:"planarReflection,omitempty"`
 	DepthWrite              *bool                `json:"depthWrite,omitempty"`
+	Overlay                 string               `json:"overlay,omitempty"`
+	OverlayOrder            int                  `json:"overlayOrder,omitempty"`
 	Roughness               float64              `json:"roughness,omitempty"`
 	Metalness               float64              `json:"metalness,omitempty"`
 	Clearcoat               float64              `json:"clearcoat,omitempty"`
@@ -786,6 +789,8 @@ type InstancedMeshIR struct {
 	Pickable                *bool                      `json:"pickable,omitempty"`
 	CastShadow              bool                       `json:"castShadow,omitempty"`
 	ReceiveShadow           bool                       `json:"receiveShadow,omitempty"`
+	Overlay                 string                     `json:"overlay,omitempty"`
+	OverlayOrder            int                        `json:"overlayOrder,omitempty"`
 	CompressedTransforms    []CompressedArray          `json:"compressedTransforms,omitempty"`
 	PreviewTransforms       []CompressedArray          `json:"previewTransforms,omitempty"`
 	TransformStride         int                        `json:"transformStride,omitempty"`
@@ -1280,6 +1285,7 @@ func (p Props) SceneIR() SceneIR {
 	}
 	ir.ShadowMaxPixels = p.Shadows.resolveMaxPixels()
 	ir.ComputeGraphs = computeGraphsSceneIR(p.ComputeGraphs)
+	ir.Deformables = deformablesSceneIR(p.Deformables)
 	ir.GPUDriven = p.GPUDriven.sceneIR()
 	ir.QualityLadder = qualityLadderSceneIR(p.QualityLadder)
 	if len(ir.QualityLadder) > 0 {
@@ -1734,6 +1740,9 @@ func cloneShaderLibCollections(ir *SceneIR) {
 	if len(ir.ComputeGraphs) > 0 {
 		ir.ComputeGraphs = append([]ComputeGraphIR(nil), ir.ComputeGraphs...)
 	}
+	if len(ir.Deformables) > 0 {
+		ir.Deformables = append([]DeformableIR(nil), ir.Deformables...)
+	}
 	if len(ir.WaterSystems) > 0 {
 		ir.WaterSystems = append([]WaterSystemIR(nil), ir.WaterSystems...)
 	}
@@ -2032,7 +2041,7 @@ func inflateShaderLibStruct(ir *SceneIR) {
 }
 
 func (ir SceneIR) isZero() bool {
-	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.ComputeGraphs) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.Ribbons) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0
+	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.ComputeGraphs) == 0 && len(ir.Deformables) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.Ribbons) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0
 }
 
 func (ir SceneIR) legacyProps() map[string]any {
@@ -2076,6 +2085,9 @@ func (ir SceneIR) legacyProps() map[string]any {
 	}
 	if computeGraphs := legacyComputeGraphs(ir.ComputeGraphs); len(computeGraphs) > 0 {
 		out["computeGraphs"] = computeGraphs
+	}
+	if deformables := legacyDeformables(ir.Deformables); len(deformables) > 0 {
+		out["deformables"] = deformables
 	}
 	if waterSystems := legacyWaterSystems(ir.WaterSystems); len(waterSystems) > 0 {
 		out["waterSystems"] = waterSystems
@@ -2297,6 +2309,8 @@ func (item ObjectIR) legacyProps() map[string]any {
 	if item.DepthWrite != nil {
 		record["depthWrite"] = *item.DepthWrite
 	}
+	setString(record, "overlay", item.Overlay)
+	setInt(record, "overlayOrder", item.OverlayOrder)
 	setNumeric(record, "roughness", item.Roughness)
 	setNumeric(record, "metalness", item.Metalness)
 	setNumeric(record, "clearcoat", item.Clearcoat)
@@ -2762,6 +2776,8 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	if item.ReceiveShadow {
 		record["receiveShadow"] = true
 	}
+	setString(record, "overlay", item.Overlay)
+	setInt(record, "overlayOrder", item.OverlayOrder)
 	// GPU cull kernel fields (additive — only emitted when set).
 	if item.CullKernelWGSL != "" {
 		record["cullKernelWGSL"] = item.CullKernelWGSL
