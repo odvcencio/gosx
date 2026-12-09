@@ -809,10 +809,14 @@
     if (!props) {
       return false;
     }
-    const value = Object.prototype.hasOwnProperty.call(props, "preferWebGPU")
-      ? props.preferWebGPU
-      : props.preferWebgpu;
-    return sceneBool(value, false);
+    if (Object.prototype.hasOwnProperty.call(props, "preferWebGPU") || Object.prototype.hasOwnProperty.call(props, "preferWebgpu")) {
+      const value = Object.prototype.hasOwnProperty.call(props, "preferWebGPU")
+        ? props.preferWebGPU
+        : props.preferWebgpu;
+      return sceneBool(value, false);
+    }
+    const defs = props.scene && Array.isArray(props.scene.deformables) ? props.scene.deformables : props.deformables;
+    return Array.isArray(defs) && defs.some((d: any) => d && d.enabled !== false);
   }
 
   function sceneWebGPUOptions(props, capability) {

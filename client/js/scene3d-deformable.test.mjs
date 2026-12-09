@@ -1,0 +1,1021 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "../..");
+const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
+const DEFORMABLE_TS = path.join(REPO_ROOT, "client/runtime/scene3d/deformable-wgpu.ts");
+const HOST_TS = path.join(REPO_ROOT, "client/runtime/scene3d/deformable-host-wgpu.ts");
+
+const GPU_BUFFER_USAGE = {
+  MAP_READ: 1,
+  MAP_WRITE: 2,
+  COPY_SRC: 4,
+  COPY_DST: 8,
+  INDEX: 16,
+  VERTEX: 32,
+  UNIFORM: 64,
+  STORAGE: 128,
+  INDIRECT: 256,
+};
+
+function makeMockWebGPUDevice(opts = {}) {
+  const state = {
+    shaderModules: [],
+    pipelines: [],
+    renderPipelines: [],
+    buffers: [],
+    bindGroups: [],
+    computePasses: [],
+    renderPasses: [],
+    copies: [],
+    encoders: [],
+    submits: [],
+    writeBufferCalls: [],
+    destroyed: [],
+    mapAsyncCalls: 0,
+  };
+  let nextId = 1;
+  const features = new Set(opts.timestampQuery ? ["timestamp-query"] : []);
+
+  const device = {
+    features,
+    limits: {
+      minStorageBufferOffsetAlignment: 256,
+      maxStorageBuffersPerShaderStage: 8,
+    },
+    queue: {
+      writeBuffer(buf, offset, data) {
+        let bytes;
+        if (data instanceof ArrayBuffer) {
+          bytes = new Uint8Array(data.slice(0));
+        } else {
+          bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+        }
+        state.writeBufferCalls.push({ buf, offset, byteLength: bytes.byteLength, bytes });
+      },
+      submit(cbs) {
+        state.submits.push(cbs);
+      },
+    },
+    createShaderModule(desc) {
+      const m = { id: nextId++, desc };
+      state.shaderModules.push(m);
+      return m;
+    },
+    createComputePipeline(desc) {
+      const p = {
+        id: nextId++,
+        desc,
+        entryPoint: desc.compute?.entryPoint,
+        getBindGroupLayout(idx) {
+          return { pipelineId: p.id, group: idx };
+        },
+      };
+      state.pipelines.push(p);
+      return p;
+    },
+    createRenderPipeline(desc) {
+      const p = {
+        id: nextId++,
+        desc,
+        vertexEntry: desc.vertex?.entryPoint,
+        fragmentEntry: desc.fragment?.entryPoint,
+        getBindGroupLayout(idx) {
+          return { pipelineId: p.id, group: idx };
+        },
+      };
+      state.renderPipelines.push(p);
+      return p;
+    },
+    createBuffer(desc) {
+      const b = {
+        id: nextId++,
+        label: desc.label,
+        size: desc.size,
+        usage: desc.usage,
+        desc,
+        destroyed: false,
+        mapAsync() {
+          state.mapAsyncCalls++;
+          throw new Error("zero CPU readback violated: mapAsync must never be called");
+        },
+        destroy() {
+          this.destroyed = true;
+          state.destroyed.push(this);
+        },
+      };
+      state.buffers.push(b);
+      return b;
+    },
+    createBindGroup(desc) {
+      const bg = { id: nextId++, desc };
+      state.bindGroups.push(bg);
+      return bg;
+    },
+    createCommandEncoder(desc) {
+      const enc = {
+        id: nextId++,
+        desc,
+        passes: [],
+        renderPasses: [],
+        copies: [],
+        finished: false,
+        copyBufferToBuffer(src, srcOff, dst, dstOff, size) {
+          const rec = { src, srcOff, dst, dstOff, size };
+          enc.copies.push(rec);
+          state.copies.push(rec);
+        },
+        beginComputePass(passDesc = {}) {
+          const rec = {
+            label: passDesc.label,
+            hasTimestampWrites:
+              Object.prototype.hasOwnProperty.call(passDesc, "timestampWrites") &&
+              passDesc.timestampWrites != null,
+            passDesc,
+            pipeline: null,
+            bindGroups: [],
+            dispatches: [],
+            ended: false,
+          };
+          enc.passes.push(rec);
+          state.computePasses.push(rec);
+          return {
+            setPipeline(p) {
+              rec.pipeline = p;
+            },
+            setBindGroup(idx, bg) {
+              rec.bindGroups.push({ idx, bg });
+            },
+            dispatchWorkgroups(x, y = 1, z = 1) {
+              rec.dispatches.push([x, y, z]);
+            },
+            end() {
+              rec.ended = true;
+            },
+          };
+        },
+        beginRenderPass(passDesc = {}) {
+          const rec = {
+            label: passDesc.label,
+            hasTimestampWrites:
+              Object.prototype.hasOwnProperty.call(passDesc, "timestampWrites") &&
+              passDesc.timestampWrites != null,
+            passDesc,
+            pipeline: null,
+            bindGroups: [],
+            vertexBuffers: [],
+            indexBuffer: null,
+            draws: [],
+            ended: false,
+          };
+          enc.renderPasses.push(rec);
+          state.renderPasses.push(rec);
+          return {
+            setPipeline(p) {
+              rec.pipeline = p;
+            },
+            setBindGroup(idx, bg) {
+              rec.bindGroups.push({ idx, bg });
+            },
+            setVertexBuffer(slot, buf) {
+              rec.vertexBuffers.push({ slot, buf });
+            },
+            setIndexBuffer(buf, format) {
+              rec.indexBuffer = { buf, format };
+            },
+            drawIndexed(indexCount, instanceCount = 1) {
+              rec.draws.push({ kind: "indexed", indexCount, instanceCount });
+            },
+            end() {
+              rec.ended = true;
+            },
+          };
+        },
+        finish() {
+          enc.finished = true;
+          return { encoderId: enc.id, desc: enc.desc, passCount: enc.passes.length };
+        },
+      };
+      state.encoders.push(enc);
+      return enc;
+    },
+  };
+  return { device, state };
+}
+
+function loadDeformableChunk(deviceOpts) {
+  const defCode = ts.transpileModule(fs.readFileSync(DEFORMABLE_TS, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const hostCode = ts.transpileModule(fs.readFileSync(HOST_TS, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  const mock = makeMockWebGPUDevice(deviceOpts);
+  const ctx = vm.createContext({
+    window: {},
+    Math,
+    Number,
+    Object,
+    Array,
+    String,
+    Boolean,
+    Map,
+    Set,
+    JSON,
+    Error,
+    ArrayBuffer,
+    DataView,
+    Uint8Array,
+    Int8Array,
+    Uint16Array,
+    Uint32Array,
+    Float32Array,
+    TextDecoder,
+    TextEncoder,
+    GPUBufferUsage: GPU_BUFFER_USAGE,
+    console,
+  });
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  ctx.self = ctx;
+  vm.runInContext(defCode, ctx, { filename: DEFORMABLE_TS });
+  vm.runInContext(hostCode, ctx, { filename: HOST_TS });
+  return { ctx, mock, api: ctx.window.__gosx_scene3d_deformable_api };
+}
+
+function float32ToHalf(value) {
+  const buf = new ArrayBuffer(4);
+  new Float32Array(buf)[0] = value;
+  const bits = new Uint32Array(buf)[0];
+  const sign = (bits >>> 16) & 0x8000;
+  const exp = ((bits >>> 23) & 0xff) - 127 + 15;
+  let mant = bits & 0x7fffff;
+  if (exp <= 0) {
+    if (exp < -10) return sign;
+    mant |= 0x800000;
+    const shift = 14 - exp;
+    let half = mant >>> shift;
+    if (((mant >>> (shift - 1)) & 1) !== 0) half++;
+    return (sign | half) & 0xffff;
+  }
+  if (exp >= 0x1f) {
+    if (mant === 0) return sign | 0x7c00;
+    return sign | 0x7c00 | (mant >>> 13);
+  }
+  let halfExp = exp << 10;
+  let halfMant = mant >>> 13;
+  if ((mant & 0x00001000) !== 0) {
+    halfMant++;
+    if ((halfMant & 0x0400) !== 0) {
+      halfMant = 0;
+      halfExp += 0x0400;
+      if (halfExp >= 0x7c00) halfExp = 0x7c00;
+    }
+  }
+  return (sign | halfExp | halfMant) & 0xffff;
+}
+
+function float32ToBF16(value) {
+  const buf = new ArrayBuffer(4);
+  new Float32Array(buf)[0] = value;
+  const bits = new Uint32Array(buf)[0];
+  const roundingBias = 0x7fff + ((bits >>> 16) & 1);
+  return ((bits + roundingBias) >>> 16) & 0xffff;
+}
+
+function encodeMLL(config, specs, dtype /* "fp32" | "fp16" | "q8" */) {
+  const expected = {};
+  specs.forEach(([name, shape], sIdx) => {
+    const count = shape.reduce((a, b) => a * b, 1);
+    const vals = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const raw = ((i + 1) * (sIdx + 3)) % 29 - 14;
+      vals[i] = raw * 0.0625;
+    }
+    expected[name] = vals;
+  });
+
+  const sorted = specs.slice().sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const enc = new TextEncoder();
+  const strings = [""];
+  const strIndex = new Map([["", 0]]);
+  const intern = (s) => {
+    if (strIndex.has(s)) return strIndex.get(s);
+    const idx = strings.length;
+    strings.push(s);
+    strIndex.set(s, idx);
+    return idx;
+  };
+  const tensorMeta = [];
+  const tensorScales = {};
+  const tensorRowScales = {};
+  const logicalDTypes = {};
+
+  for (const [name, shape] of sorted) {
+    const nameIdx = intern(name);
+    const vals = expected[name];
+    let mllDType;
+    let body;
+    if (dtype === "fp32") {
+      mllDType = 10;
+      body = new Uint8Array(vals.length * 4);
+      const dv = new DataView(body.buffer);
+      for (let i = 0; i < vals.length; i++) dv.setFloat32(i * 4, vals[i], true);
+    } else if (dtype === "fp16") {
+      mllDType = 9;
+      body = new Uint8Array(vals.length * 2);
+      const dv = new DataView(body.buffer);
+      for (let i = 0; i < vals.length; i++) dv.setUint16(i * 2, float32ToHalf(vals[i]), true);
+    } else {
+      if (shape.length === 2 && shape[0] > 1) {
+        mllDType = 13;
+        logicalDTypes[name] = "q8";
+        const rows = shape[0];
+        const cols = shape[1];
+        body = new Uint8Array(rows * cols);
+        const rScales = [];
+        for (let r = 0; r < rows; r++) {
+          let maxAbs = 0;
+          for (let c = 0; c < cols; c++) maxAbs = Math.max(maxAbs, Math.abs(vals[r * cols + c]));
+          const sc = maxAbs > 0 ? maxAbs / 127.0 : 0;
+          rScales.push(sc);
+          for (let c = 0; c < cols; c++) {
+            const q = sc > 0 ? Math.max(-127, Math.min(127, Math.round(vals[r * cols + c] / sc))) : 0;
+            body[r * cols + c] = q & 0xff;
+          }
+        }
+        tensorRowScales[name] = rScales;
+      } else if (shape.length === 2) {
+        mllDType = 13;
+        logicalDTypes[name] = "q8";
+        body = new Uint8Array(vals.length);
+        let maxAbs = 0;
+        for (let i = 0; i < vals.length; i++) maxAbs = Math.max(maxAbs, Math.abs(vals[i]));
+        const sc = maxAbs > 0 ? maxAbs / 127.0 : 0;
+        tensorScales[name] = sc;
+        for (let i = 0; i < vals.length; i++) {
+          const q = sc > 0 ? Math.max(-127, Math.min(127, Math.round(vals[i] / sc))) : 0;
+          body[i] = q & 0xff;
+        }
+      } else {
+        mllDType = 10;
+        body = new Uint8Array(vals.length * 4);
+        const dv = new DataView(body.buffer);
+        for (let i = 0; i < vals.length; i++) dv.setFloat32(i * 4, vals[i], true);
+      }
+    }
+    tensorMeta.push({ nameIdx, dtype: mllDType, shape, body });
+  }
+
+  const strgLenTotal = strings.reduce((acc, s) => acc + 4 + enc.encode(s).length, 4);
+  const strgBody = new Uint8Array(strgLenTotal);
+  const strgDV = new DataView(strgBody.buffer);
+  strgDV.setUint32(0, strings.length, true);
+  let sp = 4;
+  for (const s of strings) {
+    const sb = enc.encode(s);
+    strgDV.setUint32(sp, sb.length, true);
+    sp += 4;
+    strgBody.set(sb, sp);
+    sp += sb.length;
+  }
+
+  let headerSize = 4;
+  for (const t of tensorMeta) headerSize += 4 + 1 + 4 + 8 * t.shape.length + 8 + 8 + 4;
+  const headerEnd = Math.ceil(headerSize / 64) * 64;
+  let cursor = headerEnd;
+  const bodyOffsets = [];
+  for (const t of tensorMeta) {
+    bodyOffsets.push(cursor);
+    cursor += Math.ceil(t.body.byteLength / 64) * 64;
+  }
+  const tnsrBody = new Uint8Array(cursor);
+  const tnsrDV = new DataView(tnsrBody.buffer);
+  tnsrDV.setUint32(0, tensorMeta.length, true);
+  let tp = 4;
+  const putU64 = (dv, off, val) => {
+    dv.setUint32(off, val >>> 0, true);
+    dv.setUint32(off + 4, Math.floor(val / 4294967296) >>> 0, true);
+  };
+  tensorMeta.forEach((t, idx) => {
+    tnsrDV.setUint32(tp, t.nameIdx, true); tp += 4;
+    tnsrBody[tp++] = t.dtype;
+    tnsrDV.setUint32(tp, t.shape.length, true); tp += 4;
+    for (const d of t.shape) { putU64(tnsrDV, tp, d); tp += 8; }
+    putU64(tnsrDV, tp, bodyOffsets[idx]); tp += 8;
+    putU64(tnsrDV, tp, t.body.byteLength); tp += 8;
+    tp += 4;
+    tnsrBody.set(t.body, bodyOffsets[idx]);
+  });
+
+  const xwgtBody = enc.encode(JSON.stringify({
+    version: "manta/weights/v0alpha1",
+    logical_tensor_dtypes: logicalDTypes,
+    tensor_scales: tensorScales,
+    tensor_row_scales: tensorRowScales,
+  }));
+  const xndoBody = enc.encode(JSON.stringify(config));
+
+  const sections = [
+    { tag: "STRG", body: strgBody, flags: 1 },
+    { tag: "TNSR", body: tnsrBody, flags: 1 | 16 },
+    { tag: "XWGT", body: xwgtBody, flags: 2 | 32 },
+    { tag: "XNDO", body: xndoBody, flags: 2 | 32 },
+  ];
+
+  const dirEnd = 24 + sections.length * 64;
+  let secCursor = dirEnd;
+  const secOffsets = [];
+  for (const s of sections) {
+    secOffsets.push(secCursor);
+    secCursor += s.body.byteLength;
+  }
+
+  const file = new Uint8Array(secCursor);
+  const fdv = new DataView(file.buffer);
+  file[0] = 0x4d; file[1] = 0x4c; file[2] = 0x4c; file[3] = 0x00;
+  fdv.setUint16(4, (1 << 8) | 0, true);
+  file[6] = 0x03;
+  file[7] = 0;
+  putU64(fdv, 8, file.byteLength);
+  fdv.setUint32(16, sections.length, true);
+  file[20] = 0;
+
+  sections.forEach((s, idx) => {
+    const base = 24 + idx * 64;
+    for (let k = 0; k < 4; k++) file[base + k] = s.tag.charCodeAt(k);
+    putU64(fdv, base + 4, secOffsets[idx]);
+    putU64(fdv, base + 12, s.body.byteLength);
+    fdv.setUint16(base + 52, s.flags, true);
+    fdv.setUint16(base + 54, 1, true);
+    file.set(s.body, secOffsets[idx]);
+  });
+
+  return { bytes: file, config, expected, specs };
+}
+
+function buildSyntheticNeDOMLL(latentDim, dtype) {
+  const kHis = 3;
+  const inputDim = 3 + 6 * kHis;
+  const h = latentDim;
+  const h4 = 4 * h;
+  const config = {
+    arch: "nedo_v1",
+    latent_dim: h,
+    k_his: kHis,
+    input_dim: inputDim,
+    activation: "gelu_tanh",
+    layer_norm_eps: 1e-5,
+    scale_init: 2.5e-4,
+    rms_eps: 1e-8,
+    max_log_scale_delta: 2.0,
+    scale_min: 1e-8,
+    scale_max: 100.0,
+  };
+  const specs = [
+    ["enc.w1", [h, inputDim]], ["enc.b1", [h]],
+    ["enc.w2", [h, h]], ["enc.b2", [h]],
+    ["agg.ln.weight", [h]], ["agg.ln.bias", [h]],
+    ["agg.w1", [h4, h]], ["agg.b1", [h4]],
+    ["agg.w2", [h, h4]], ["agg.b2", [h]],
+    ["dir.ln.weight", [h]], ["dir.ln.bias", [h]],
+    ["dir.w1", [h, h]], ["dir.b1", [h]],
+    ["dir.w2", [3, h]], ["dir.b2", [3]],
+    ["scale.ln.weight", [h]], ["scale.ln.bias", [h]],
+    ["scale.w1", [h, h]], ["scale.b1", [h]],
+    ["scale.w2", [1, h]], ["scale.b2", [1]],
+  ];
+  return encodeMLL(config, specs, dtype);
+}
+
+function buildSyntheticNeDOV2MLL(latentDim = 96, dtype = "q8") {
+  const h = latentDim;
+  const f = 9;
+  const h4 = 4 * h;
+  const config = {
+    arch: "nedo_v2_newton",
+    latent_dim: h,
+    k_his: 1,
+    input_dim: f,
+    activation: "silu_gelu",
+    layer_norm_eps: 1e-5,
+    scale_init: 1e-4,
+    rms_eps: 1e-8,
+    max_log_scale_delta: 2.0,
+    scale_min: 1e-8,
+    scale_max: 100.0,
+    history_at_step_start: "clear",
+    initialization: "inertia-velocity-only",
+    scale_response: "original",
+  };
+  const specs = [
+    ["input_encoder.0.weight", [h, f]], ["input_encoder.0.bias", [h]],
+    ["input_encoder.2.weight", [h, h]], ["input_encoder.2.bias", [h]],
+    ["blocks.0.norm1.weight", [h]], ["blocks.0.norm1.bias", [h]],
+    ["blocks.0.projection.weight", [h, h]], ["blocks.0.projection.bias", [h]],
+    ["blocks.0.norm2.weight", [h]], ["blocks.0.norm2.bias", [h]],
+    ["blocks.0.mlp.0.weight", [h4, h]], ["blocks.0.mlp.0.bias", [h4]],
+    ["blocks.0.mlp.2.weight", [h, h4]], ["blocks.0.mlp.2.bias", [h]],
+    ["output_norm.weight", [h]], ["output_norm.bias", [h]],
+    ["direction_head.0.weight", [h, h]], ["direction_head.0.bias", [h]],
+    ["direction_head.2.weight", [3, h]], ["direction_head.2.bias", [3]],
+    ["scale_head.0.weight", [h, h]], ["scale_head.0.bias", [h]],
+    ["scale_head.2.weight", [1, h]], ["scale_head.2.bias", [1]],
+  ];
+  return encodeMLL(config, specs, dtype);
+}
+
+function buildSyntheticSafetensors(latentDim, dtype = "BF16") {
+  const { config, expected, specs } = buildSyntheticNeDOMLL(latentDim, "fp32");
+  const headerObj = {
+    __metadata__: {
+      arch: config.arch,
+      activation: config.activation,
+      scale_init: String(config.scale_init),
+    },
+  };
+  const chunks = [];
+  let off = 0;
+  for (const [name, shape] of specs) {
+    const vals = expected[name];
+    let raw;
+    if (dtype === "F32") {
+      raw = new Uint8Array(vals.length * 4);
+      const dv = new DataView(raw.buffer);
+      for (let i = 0; i < vals.length; i++) dv.setFloat32(i * 4, vals[i], true);
+    } else if (dtype === "F16") {
+      raw = new Uint8Array(vals.length * 2);
+      const dv = new DataView(raw.buffer);
+      for (let i = 0; i < vals.length; i++) dv.setUint16(i * 2, float32ToHalf(vals[i]), true);
+    } else {
+      raw = new Uint8Array(vals.length * 2);
+      const dv = new DataView(raw.buffer);
+      for (let i = 0; i < vals.length; i++) dv.setUint16(i * 2, float32ToBF16(vals[i]), true);
+    }
+    headerObj[name] = { dtype, shape, data_offsets: [off, off + raw.byteLength] };
+    chunks.push(raw);
+    off += raw.byteLength;
+  }
+  const enc = new TextEncoder();
+  const hBytes = enc.encode(JSON.stringify(headerObj));
+  const out = new Uint8Array(8 + hBytes.byteLength + off);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, hBytes.byteLength >>> 0, true);
+  dv.setUint32(4, 0, true);
+  out.set(hBytes, 8);
+  let p = 8 + hBytes.byteLength;
+  for (const c of chunks) {
+    out.set(c, p);
+    p += c.byteLength;
+  }
+  return { bytes: out, config, expected };
+}
+
+function makeClothGrid3x3() {
+  const positions = new Float32Array(9 * 3);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const idx = (r * 3 + c) * 3;
+      positions[idx + 0] = c - 1.0;
+      positions[idx + 1] = 1.0;
+      positions[idx + 2] = r - 1.0;
+    }
+  }
+  const tris = [];
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      const a = r * 3 + c;
+      const b = a + 1;
+      const d = a + 3;
+      const e = d + 1;
+      tris.push(a, d, b, b, d, e);
+    }
+  }
+  return { positions, triangles: new Uint32Array(tris), pinned: new Uint32Array([0, 1, 2]) };
+}
+
+function makeBipyramidTetMesh() {
+  const positions = new Float32Array([
+    0, 0, 0,
+    1, 0, 0,
+    0, 0, 1,
+    0, 1, 0,
+    0, -1, 0,
+  ]);
+  const tets = new Uint32Array([
+    0, 1, 3, 2,
+    0, 2, 4, 1,
+  ]);
+  return { positions, tets, pinned: new Uint32Array([3]) };
+}
+
+test("deformable runtime modules register __gosx_scene3d_deformable_api", () => {
+  const { api } = loadDeformableChunk();
+  assert.ok(api, "window.__gosx_scene3d_deformable_api must be defined");
+  assert.equal(api.METAL_MAX_COMPUTE_PASSES_PER_CB, 48);
+  assert.equal(api.COLLIDER_RECORD_BYTES, 48);
+  assert.equal(api.NEDO_UNIFORM_BYTES, 144);
+  for (const fn of [
+    "parseNeDOMLL",
+    "buildDefaultNeDOWeights",
+    "buildClothMeshData",
+    "buildTetMeshData",
+    "createDeformableSystem",
+    "createDeformableHost",
+    "_packDeformableColliders",
+  ]) {
+    assert.equal(typeof api[fn], "function", `api.${fn} must be a function`);
+  }
+
+  const def32 = api.buildDefaultNeDOWeights(32);
+  assert.equal(def32.config.arch, "nedo_v1");
+  assert.equal(def32.config.latent_dim, 32);
+  assert.equal(def32.config.input_dim, 21);
+  assert.equal(def32.paramCount, 12548);
+  assert.equal(def32.packedWeights.length, 12548);
+  assert.equal(def32.offsets.totalElements, 12548);
+});
+
+test("parseNeDOMLL decodes sealed MLL payloads in FP32, FP16, Q8, and safetensors", () => {
+  const { api } = loadDeformableChunk();
+
+  const mllF32 = buildSyntheticNeDOMLL(8, "fp32");
+  const pF32 = api.parseNeDOMLL(mllF32.bytes.buffer);
+  assert.equal(pF32.format, "mll");
+  assert.equal(pF32.config.latent_dim, 8);
+  assert.equal(pF32.config.scale_init, 2.5e-4);
+  assert.equal(pF32.paramCount, 11 * 64 + (21 + 19) * 8 + 4);
+  assert.equal(pF32.byteLength, mllF32.bytes.byteLength);
+  for (let i = 0; i < mllF32.expected["enc.w1"].length; i++) {
+    assert.equal(pF32.packedWeights[pF32.offsets.encW1 + i], mllF32.expected["enc.w1"][i]);
+  }
+  for (let i = 0; i < mllF32.expected["dir.w2"].length; i++) {
+    assert.equal(pF32.packedWeights[pF32.offsets.dirW2 + i], mllF32.expected["dir.w2"][i]);
+  }
+
+  const mllF16 = buildSyntheticNeDOMLL(8, "fp16");
+  const pF16 = api.parseNeDOMLL(mllF16.bytes);
+  assert.equal(pF16.format, "mll");
+  assert.equal(pF16.storageDTypes["enc.w1"], "f16");
+  for (let i = 0; i < pF32.packedWeights.length; i++) {
+    assert.ok(Math.abs(pF16.packedWeights[i] - pF32.packedWeights[i]) < 1e-4);
+  }
+
+  const mllQ8 = buildSyntheticNeDOMLL(8, "q8");
+  const pQ8 = api.parseNeDOMLL(mllQ8.bytes);
+  assert.equal(pQ8.format, "mll");
+  assert.equal(pQ8.storageDTypes["agg.w1"], "q8");
+  assert.equal(pQ8.storageDTypes["scale.w2"], "q8");
+  assert.equal(pQ8.storageDTypes["enc.b1"], "f32");
+  for (let i = 0; i < pF32.packedWeights.length; i++) {
+    assert.ok(Math.abs(pQ8.packedWeights[i] - pF32.packedWeights[i]) < 0.02);
+  }
+
+  const st = buildSyntheticSafetensors(8, "BF16");
+  const pST = api.parseNeDOMLL(st.bytes, JSON.stringify({ latent_dim: 8, k_his: 3, scale_init: 5e-4 }));
+  assert.equal(pST.format, "safetensors");
+  assert.equal(pST.config.scale_init, 5e-4);
+  for (let i = 0; i < pF32.packedWeights.length; i++) {
+    assert.ok(Math.abs(pST.packedWeights[i] - pF32.packedWeights[i]) < 0.02);
+  }
+});
+
+test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, and hinge/tet counts", () => {
+  const { api } = loadDeformableChunk();
+
+  const { positions: cPos, triangles: cTri, pinned: cPin } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(cPos, cTri, cPin);
+  assert.equal(cloth.kind, "cloth");
+  assert.equal(cloth.numVerts, 9);
+  assert.equal(cloth.numTris, 8);
+  assert.equal(cloth.numHinges, 8);
+  assert.equal(cloth.triRowPtr.length, 10);
+  assert.equal(cloth.triRowPtr[9], 24);
+  assert.equal(cloth.hingeRowPtr[9], 32);
+  assert.equal(cloth.csrRowPtr[5] - cloth.csrRowPtr[4], 6);
+  const totalArea = cloth.triArea.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(totalArea - 4.0) < 1e-5);
+  assert.equal(cloth.invMass[0], 0);
+  assert.equal(cloth.invMass[1], 0);
+  assert.equal(cloth.invMass[2], 0);
+  for (let i = 3; i < 9; i++) assert.ok(cloth.invMass[i] > 0);
+  for (let h = 0; h < cloth.numHinges; h++) {
+    assert.ok(Math.abs(cloth.hingeState[h * 4]) < 1e-5);
+    assert.ok(cloth.hingeWeight[h] > 0);
+  }
+
+  const { positions: tPos, tets: tIdx, pinned: tPin } = makeBipyramidTetMesh();
+  const tet = api.buildTetMeshData(tPos, tIdx, tPin);
+  assert.equal(tet.kind, "softbody");
+  assert.equal(tet.numVerts, 5);
+  assert.equal(tet.numTets, 2);
+  assert.equal(tet.numTris, 6);
+  assert.equal(tet.tetRowPtr.length, 6);
+  assert.equal(tet.tetRowPtr[5], 8);
+  const totalVol = tet.tetVol.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(totalVol - 1 / 3) < 1e-5);
+  assert.equal(tet.invMass[3], 0);
+  assert.ok(tet.invMass[0] > 0 && tet.invMass[4] > 0);
+});
+
+test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, exports VERTEX|STORAGE buffers, and chunks > 48 passes", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    substeps: 1,
+    iterations: 4,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+    host: { inlineTiming: true },
+  });
+
+  const bufs = sys.buffers();
+  assert.ok(bufs.positions && bufs.normals && bufs.prevPositions && bufs.strainAO && bufs.indices && bufs.scaleState && bufs.colliders);
+  const wantUsage = GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST;
+  assert.equal(bufs.positions.usage & wantUsage, wantUsage);
+  assert.equal(bufs.normals.usage & wantUsage, wantUsage);
+  assert.equal(bufs.prevPositions.usage & wantUsage, wantUsage);
+  assert.equal(bufs.strainAO.usage & wantUsage, wantUsage);
+  assert.equal(bufs.strainAO.size, 9 * 16);
+  assert.equal(bufs.indices.usage & (GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.INDEX), GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.INDEX);
+
+  const initStrainWrite = mock.state.writeBufferCalls.find((w) => w.buf === bufs.strainAO);
+  assert.ok(initStrainWrite);
+  const initStrainF32 = new Float32Array(initStrainWrite.bytes.buffer);
+  for (let v = 0; v < 9; v++) {
+    assert.equal(initStrainF32[v * 4 + 0], 0);
+    assert.equal(initStrainF32[v * 4 + 1], 0);
+    assert.equal(initStrainF32[v * 4 + 2], 1.0);
+    assert.equal(initStrainF32[v * 4 + 3], 0);
+  }
+
+  assert.ok(mock.state.writeBufferCalls.some((w) => w.byteLength === 144));
+
+  const entries = new Set(mock.state.pipelines.map((p) => p.entryPoint));
+  for (const ep of [
+    "nedo_rms_reduce_part", "nedo_rms_finalize", "nedo_encode_mlp", "nedo_csr_agg_ffn",
+    "nedo_dir_head", "nedo_scale_pool_part", "nedo_scale_finalize", "nedo_apply_scale",
+    "inertial_predict", "grad_inertial_external", "grad_triangle_membrane",
+    "grad_hinge_bending_plastic", "grad_analytical_contact", "dat_truncate_and_update",
+    "velocity_normal_update", "strain_wrinkle",
+  ]) {
+    assert.ok(entries.has(ep), `missing compiled pipeline entryPoint ${ep}`);
+  }
+  assert.ok(!entries.has("grad_tetra_neohookean"));
+
+  const colliders = new Float32Array([
+    0, 1, 0, 0, 0, 0, 0, 0, 1000, 0.5, 0.01, 0,
+    0, 0.4, 0, 1, 0, 0, 0, 0.35, 2000, 0.4, 0.01, 1,
+  ]);
+  sys.setColliders(colliders, 2);
+
+  const enc = mock.device.createCommandEncoder({ label: "cloth-frame-0" });
+  const ok = sys.step(enc, {
+    dt: 1 / 60,
+    gravity: [0, -9.81, 0],
+    wind: [1.5, 0, 0.5],
+    dragCoeff: 0.2,
+    planes: new Float32Array([0, 1, 0, 0]),
+    timestampWrites: { querySet: {}, beginningOfPassWriteIndex: 0 },
+  });
+  assert.equal(ok, true);
+  assert.equal(mock.state.mapAsyncCalls, 0);
+
+  const st = sys.stats();
+  assert.equal(st.numVerts, 9);
+  assert.equal(st.kind, "cloth");
+  assert.equal(st.substeps, 1);
+  assert.equal(st.iterations, 4);
+  assert.equal(st.solverMode, "nedo");
+  assert.equal(st.collisionMode, "dat");
+  assert.equal(st.modelArch, "nedo_v1");
+  assert.equal(st.latentDim, 32);
+  assert.equal(st.colliderCount, 2);
+  assert.equal(st.lastPassesEncoded, 56);
+  assert.equal(st.chunkCount, 2);
+  assert.equal(st.submittedCommandBuffers, 2);
+  assert.equal(st.inlineTimingGuarded, true);
+  assert.equal(mock.state.submits.length, 2);
+  assert.ok(mock.state.computePasses.every((p) => p.hasTimestampWrites === false));
+  assert.equal(mock.state.computePasses[mock.state.computePasses.length - 1].pipeline?.entryPoint, "strain_wrinkle");
+
+  const tierRes = sys.applyQualityTier("low");
+  assert.deepEqual({ ...tierRes }, { iterations: 1, matched: true });
+  assert.equal(sys.stats().iterations, 1);
+
+  sys.setIterations(2);
+  sys.setSolverMode("gd");
+  sys.setCollisionMode("analytical");
+  const prevPasses = mock.state.computePasses.length;
+  const encGD = mock.device.createCommandEncoder({ label: "cloth-gd" });
+  assert.equal(sys.step(encGD, { dt: 1 / 60 }), true);
+  const gdStats = sys.stats();
+  assert.equal(gdStats.solverMode, "gd");
+  assert.equal(gdStats.collisionMode, "analytical");
+  assert.equal(gdStats.lastPassesEncoded, 14);
+  assert.equal(gdStats.chunkCount, 1);
+  const newPasses = mock.state.computePasses.slice(prevPasses);
+  assert.equal(newPasses.length, 14);
+  assert.ok(!newPasses.some((p) => String(p.pipeline?.entryPoint).startsWith("nedo_")));
+
+  const mll64 = buildSyntheticNeDOMLL(64, "q8");
+  const loaded = sys.loadWeights(mll64.bytes);
+  assert.equal(loaded.config.latent_dim, 64);
+  assert.equal(sys.stats().latentDim, 64);
+  assert.equal(sys.stats().weightBytes, mll64.bytes.byteLength);
+
+  const manyColliders = new Uint8Array(20 * 48);
+  sys.setColliders(manyColliders, 20);
+  assert.equal(sys.stats().colliderCount, 20);
+  assert.ok(sys.buffers().colliders.size >= 20 * 48);
+
+  // dt <= 0 or empty step returns false cleanly without advancing
+  assert.equal(sys.step(mock.device.createCommandEncoder(), { dt: 0 }), false);
+
+  sys.dispose();
+  assert.equal(sys.stats().disposed, true);
+  assert.equal(sys.step(mock.device.createCommandEncoder(), {}), false);
+  assert.ok(mock.state.buffers.every((b) => b.destroyed));
+});
+
+test("3D tetrahedral soft-body system compiles and steps grad_tetra_neohookean + NeDO + DAT + surface normals", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, tets, pinned } = makeBipyramidTetMesh();
+  const tetMesh = api.buildTetMeshData(positions, tets, pinned);
+
+  const sys = api.createDeformableSystem(mock.device, tetMesh, {
+    substeps: 2,
+    iterations: 2,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 16,
+    material: { mu: 4000, lambda: 8000 },
+  });
+
+  const entries = new Set(mock.state.pipelines.map((p) => p.entryPoint));
+  assert.ok(entries.has("grad_tetra_neohookean"));
+  assert.ok(!entries.has("grad_triangle_membrane"));
+  assert.ok(!entries.has("grad_hinge_bending_plastic"));
+
+  const bufs = sys.buffers();
+  assert.equal(bufs.positions.usage & (GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE), GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE);
+  assert.equal(bufs.normals.usage & (GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE), GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE);
+
+  const enc = mock.device.createCommandEncoder({ label: "tet-frame-0" });
+  assert.equal(sys.step(enc, { dt: 1 / 60 }), true);
+  const st = sys.stats();
+  assert.equal(st.kind, "softbody");
+  assert.equal(st.numVerts, 5);
+  assert.equal(st.lastPassesEncoded, 49);
+  assert.equal(st.chunkCount, 2);
+  assert.equal(mock.state.submits.length, 2);
+  assert.ok(mock.state.copies.length >= 1);
+  assert.equal(mock.state.copies[0].src, bufs.positions);
+  assert.equal(mock.state.copies[0].dst, bufs.prevPositions);
+  assert.ok(mock.state.computePasses.some((p) => p.pipeline?.entryPoint === "grad_tetra_neohookean"));
+  assert.ok(mock.state.computePasses.some((p) => p.pipeline?.entryPoint === "velocity_normal_update"));
+  assert.ok(mock.state.computePasses.some((p) => p.pipeline?.entryPoint === "strain_wrinkle"));
+
+  sys.dispose();
+  assert.ok(mock.state.buffers.every((b) => b.destroyed));
+});
+
+test("renderVelocity and WGSL_DEFORMABLE_CLOTH_SURFACE preserve required contracts", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  assert.equal(typeof api.WGSL_STRAIN_WRINKLE, "string");
+  assert.equal(typeof api.WGSL_DEFORMABLE_VELOCITY_RENDER, "string");
+  assert.equal(typeof api.WGSL_DEFORMABLE_CLOTH_SURFACE, "string");
+
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const sys = api.createDeformableSystem(mock.device, cloth, { substeps: 1, iterations: 1, host: { inlineTiming: true } });
+
+  const viewProj = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const prevViewProj = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.05, 0, 0, 1]);
+  const enc = mock.device.createCommandEncoder({ label: "vel-pass" });
+  assert.equal(sys.renderVelocity(enc, { kind: "vel" }, { kind: "depth" }, viewProj, prevViewProj), true);
+  assert.equal(mock.state.renderPipelines.length, 1);
+  assert.equal(mock.state.renderPipelines[0].desc.fragment.targets[0].format, "rgba16float");
+  assert.equal(enc.renderPasses[0].draws[0].indexCount, 24);
+  assert.ok(mock.state.writeBufferCalls.some((w) => w.byteLength === 160));
+  sys.dispose();
+});
+
+test("parseNeDOMLL and createDeformableSystem hot-swap and step synthetic nedo_v2_newton MLL", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  const mll = buildSyntheticNeDOV2MLL(96, "q8");
+  const parsed = api.parseNeDOMLL(mll.bytes);
+  assert.equal(parsed.config.arch, "nedo_v2_newton");
+  assert.equal(parsed.config.latent_dim, 96);
+  assert.equal(parsed.config.k_his, 1);
+  assert.equal(parsed.config.input_dim, 9);
+  assert.equal(parsed.config.activation, "silu_gelu");
+  assert.equal(parsed.config.history_at_step_start, "clear");
+  assert.equal(parsed.config.initialization, "inertia-velocity-only");
+  assert.equal(parsed.config.scale_response, "original");
+  assert.equal(parsed.paramCount, 113380);
+
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    substeps: 1,
+    iterations: 6,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+    batchComputePass: true,
+    fusedFastPath: true,
+  });
+  assert.equal(sys.stats().modelArch, "nedo_v1");
+
+  const swapped = sys.loadWeights(mll.bytes);
+  assert.equal(swapped.config.arch, "nedo_v2_newton");
+  assert.equal(sys.stats().modelArch, "nedo_v2_newton");
+  assert.equal(sys.stats().latentDim, 96);
+
+  const enc = mock.device.createCommandEncoder({ label: "newton-v2-frame" });
+  assert.equal(sys.step(enc, { dt: 1 / 60 }), true);
+  assert.equal(enc.passes.length, 1);
+  assert.equal(enc.passes[0].dispatches.length, 65);
+  sys.dispose();
+});
+
+test("canonical Go/schema solver enums map identically to internal policy aliases", () => {
+  const { api, mock } = loadDeformableChunk();
+  const mllCanonical = buildSyntheticNeDOV2MLL(16, "fp16");
+  // Verify canonical Go/schema enum spellings normalize to their equivalent internal policy states
+  const canonicalTests = [
+    {
+      ov: { history_at_step_start: "carry", initialization: "inertia-adaptive", scale_response: "legacy" },
+      want: { history_at_step_start: "preserve", initialization: "adaptive-gravity", scale_response: "original" },
+    },
+    {
+      ov: { history_at_step_start: "keep_scale", initialization: "inertia-full", scale_response: "log_reciprocal" },
+      want: { history_at_step_start: "preserve", initialization: "inertia", scale_response: "log_reciprocal" },
+    },
+    {
+      ov: { history_at_step_start: "reset_scale", initialization: "inertia-velocity-only", scale_response: "original" },
+      want: { history_at_step_start: "clear", initialization: "inertia-velocity-only", scale_response: "original" },
+    },
+  ];
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+
+  for (const { ov, want } of canonicalTests) {
+    const parsed = api.parseNeDOMLL(mllCanonical.bytes, JSON.stringify(ov));
+    assert.equal(parsed.config.history_at_step_start, want.history_at_step_start);
+    assert.equal(parsed.config.initialization, want.initialization);
+    assert.equal(parsed.config.scale_response, want.scale_response);
+
+    const sys = api.createDeformableSystem(mock.device, cloth, {
+      weights: parsed,
+      substeps: 1,
+      iterations: 2,
+      batchComputePass: true,
+      fusedFastPath: true,
+    });
+    const enc = mock.device.createCommandEncoder();
+    assert.equal(sys.step(enc, { dt: 1 / 60 }), true);
+    sys.dispose();
+  }
+});
+
+test("batchComputePass + fusedFastPath encodes one compute pass with dirty-tracked uniforms", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    substeps: 1,
+    iterations: 10,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+    batchComputePass: true,
+    fusedFastPath: true,
+    host: { inlineTiming: true },
+  });
+
+  const enc1 = mock.device.createCommandEncoder({ label: "batched-1" });
+  assert.equal(sys.step(enc1, { dt: 1 / 60, wind: [1.0, 0, 0.2], dragCoeff: 0.002 }), true);
+  assert.equal(mock.state.submits.length, 0);
+  assert.equal(enc1.passes.length, 1);
+  assert.equal(enc1.passes[0].dispatches.length, 84);
+
+  const writesBefore = mock.state.writeBufferCalls.length;
+  const enc2 = mock.device.createCommandEncoder({ label: "batched-2" });
+  assert.equal(sys.step(enc2, { dt: 1 / 60, wind: [1.0, 0, 0.2], dragCoeff: 0.002 }), true);
+  assert.equal(mock.state.writeBufferCalls.length, writesBefore);
+
+  sys.dispose();
+});

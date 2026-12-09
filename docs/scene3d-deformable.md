@@ -1,0 +1,91 @@
+# Scene3D Deformable Physics
+
+GoSX supports GPU-resident deformable cloth, thin elastoplastic shells, and volumetric 3D tetrahedral soft bodies on WebGPU via the NeDO (Neural Deformable Optimizer) + Elio physics stack.
+
+The WebGPU deformable feature chunk (`deformable` via `data-gosx-scene3d-deformable-url`) is **content-gated and lazy-loaded**: scenes that omit `Deformables` (or disable every entry) pay zero script download or GPU overhead.
+
+## Declarative `<Scene3D>` Usage
+
+Attach deformable simulation to any target scene object by setting `Deformables` on `scene.Props`:
+
+```go
+scene.Props{
+	Environment: scene.Environment{
+		ToneMapping: "agx", // linear | aces | reinhard | filmic | agx | gt
+		Exposure:    1.15,
+	},
+	Deformables: []scene.Deformable{
+		{
+			ID:                  "hero-cape-sim",
+			TargetObjectID:      "hero-cape",
+			Kind:                scene.DeformableCloth, // cloth | softbody | shell
+			UsePhysicsColliders: true,                // opt-in (defaults to false)
+			WindCoupling:        0.85,
+			PinnedVertices:      []int{0, 20},
+			Material: scene.DeformableMaterial{
+				Density:          220,
+				Mu:               1200,
+				Lambda:           1800,
+				Thickness:        0.002,
+				BendingStiffness: 0.032,
+				Friction:         0.45,
+				Damping:          0.02,
+			},
+			Solver: scene.DeformableSolverConfig{
+				OptimizerModel:     "/models/nedo-96-q8.mll", // or "/models/nedo-32-fp16.mll"
+				Substeps:           1,
+				Iterations:         4,
+				CollisionMode:      scene.DeformableCollisionDAT,
+				HistoryAtStepStart: "carry",            // carry | clear | keep_scale | reset_scale
+				Initialization:     "inertia-adaptive", // inertia-adaptive | inertia-velocity-only | inertia-full
+				ScaleResponse:      "legacy",           // legacy | original | log_reciprocal
+				TierIterations: map[string]int{
+					"low": 2, "medium": 5, "high": 10, "ultra": 20,
+				},
+			},
+		},
+	},
+}
+```
+
+### Runtime Controls (`scene.Surface`)
+
+Update deformable time scaling and wind impulses on a mounted WebGPU surface without rebuilding pipelines:
+
+- `(*scene.Surface).SetDeformableTimeScale(scale float64) error` — scales simulation `dt` in `[0, 4]` (`0` freezes deformable stepping while paused).
+- `(*scene.Surface).SetDeformableWind(x, y, z float64) error` — sets an additive world-space wind impulse vector (m/s) combined with `Environment.Wind` according to `WindCoupling`.
+
+### Pretrained `.mll` & `.safetensors` Optimizer Models
+
+GoSX consumes sealed `.mll` NeDO weights (`FP32`, `FP16`, or packed `Q8`) or `.safetensors` (including `nedo_v1` and Newton PR #8 `nedo_v2_newton` weights):
+
+- `Solver.OptimizerModel` accepts a fetchable URL (starting with `/`, `./`, `../`, `http://`, `https://`, `blob:`, or `data:`) and caches/hot-swaps weights directly into GPU storage buffers without rebuilding pipelines.
+- When omitted or if loading fails (warned once per URL), the runtime synthesizes default NeDO weights matching `latentDim` (`32` or `96`) so scenes remain playable.
+
+### Solver Policy Enums
+
+`scene.DeformableSolverConfig` validates canonical policy fields in `scene/schema`:
+
+- `HistoryAtStepStart`: `"carry"` (default), `"clear"`, `"keep_scale"`, or `"reset_scale"`.
+- `Initialization`: `"inertia-adaptive"` (default), `"inertia-velocity-only"`, or `"inertia-full"`.
+- `ScaleResponse`: `"legacy"` (default), `"original"`, or `"log_reciprocal"`.
+
+### Zero-Readback `RoleVertex` Bus & Surface Look-Dev
+
+All deformable simulation buffers stay on the GPU with zero CPU readback, integrated with `render/compute.DeformablePass` and `render/bundle`:
+
+- `positions` (`location(0)`, `float32x3`) — deformed world-space vertex positions, shared with shadow-map passes and the main PBR pass.
+- `normals` (`location(1)`, `float32x3`) — recomputed area-weighted smooth vertex normals.
+- `uvs` (`location(2)`, `float32x2`) — rest-space surface coordinates for screen-space anti-aliased weave/nap normals.
+- `strainAO` (`location(3)`, `float32x4`) — `(compression, stretch, creaseAO, bendEnergy)` driving micro-wrinkles, fold interreflection, and work-hardened crease highlights.
+- `prevPositions` — previous-frame positions driving per-vertex motion vectors.
+
+The built-in `WGSL_DEFORMABLE_CLOTH_SURFACE` shader adapts to material properties:
+
+- **Fabric / Velvet / Silk / Wool**: Estevez-Kulla Charlie sheen, two-sided satin lining, screen-space `duv`-filtered weave/nap normals, and contact-hardening PCSS shadows.
+- **Metallic Elastoplastic Shell** (`kind: "shell"` or metalness >= 0.5): brushed metallic specular, clearcoat, and crease highlights along plastic yield ridges.
+- **Optical Translucent Gel** (transmission >= 0.1 or low-roughness `softbody`): Beer-Lambert thickness absorption, backlit scatter, and dual-lobe clearcoat reflections.
+
+### Analytical & DAT Colliders
+
+`UsePhysicsColliders` is **opt-in and defaults to `false`**. When enabled (`UsePhysicsColliders: true`), active collidable shapes (`planes` first, then non-plane spheres/capsules/boxes sorted nearest to the deformable mesh center, up to 64 records) are packed onto the GPU alongside `physics.World.ExportGPUColliders` / `physics.MarshalGPUCollidersBytes`.

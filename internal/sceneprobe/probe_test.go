@@ -274,3 +274,31 @@ func TestNeedsRibbonsReadsBothShapes(t *testing.T) {
 		t.Fatal("a nil probe needs no ribbon chunk")
 	}
 }
+
+// The deformable chunk serves a scene that declares at least one enabled
+// deformable mesh, in either props shape. Empty lists and disabled entries
+// do not count.
+func TestNeedsDeformableReadsBothShapes(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{}`: false,
+		`{"deformables":[]}`:                                           false,
+		`{"deformables":null}`:                                         false,
+		`{"deformables":[{"id":"cape","enabled":false}]}`:              false,
+		`{"deformables":[{"id":"cape","targetObjectId":"hero-cape"}]}`: true,
+		`{"scene":{"deformables":[{"id":"cape","targetObjectId":"c"}]}}`: true,
+		`{"scene":{"deformables":[{"id":"cape","enabled":false}]}}`:      false,
+		`{"ribbons":[{"id":"trail"}]}`:                                   false,
+	} {
+		probe := Decode(json.RawMessage(raw))
+		if probe.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, probe.Err)
+		}
+		if got := probe.NeedsDeformable(); got != want {
+			t.Errorf("%s: NeedsDeformable = %v, want %v", raw, got, want)
+		}
+	}
+	var nilProbe *Probe
+	if nilProbe.NeedsDeformable() {
+		t.Fatal("a nil probe needs no deformable chunk")
+	}
+}

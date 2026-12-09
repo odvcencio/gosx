@@ -2148,7 +2148,7 @@
     var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled) || !obj.castShadow) continue;
+      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled) || !obj.castShadow || drawState?.deformableSkipIds?.has(obj.id)) continue;
       if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0 || obj._crowdBatch === true || obj._crowdSkin) continue;
       var sharedBufferDraws = drawSharedBufferShadowCaster(drawState, device, pass, shadowBG, baseMatrixOffset, sp, shadowState, obj);
       if (sharedBufferDraws >= 0) { casterDraws += sharedBufferDraws; continue; }
@@ -2163,7 +2163,7 @@
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
     var lightSlot = Math.floor(sceneNumber(shadowResource.lightSlot, 0));
     webGPUCrowdHost(drawState, device).drawShadow(pass, lightSlot);
-    drawInstancedShadowMeshes(drawState, device, pass, bundle, lightSlot);
+    drawInstancedShadowMeshes(drawState, device, pass, bundle, lightSlot); if (drawState?.deformableHost?.hasActive()) { pass.setBindGroup(0, shadowBG, [baseMatrixOffset]); casterDraws += drawState.deformableHost.drawShadows(pass, lightMatrix, drawState, device); }
     return casterDraws;
   }
 
@@ -2214,7 +2214,7 @@
     }
     for (var i = 0; i < objectList.length; i++) {
       var obj = objectList[i];
-      if (obj._crowdBatch === true || obj._crowdSkin) continue;
+      if (obj._crowdBatch === true || obj._crowdSkin || drawState?.deformableSkipIds?.has(obj.id)) continue;
       var matIndex = sceneNumber(obj.materialIndex, 0);
       var mat = materials[matIndex] || null;
       objectDepthWrite = sceneOverlayDepthState(obj, drawState.pipeState.wboitActive ? false : sceneTransmissionDepthWrite(obj, mat, depthWrite));

@@ -134,3 +134,52 @@ func TestScene3DRibbonURLIsContentGated(t *testing.T) {
 		}
 	}
 }
+
+// The deformable chunk is content-gated like the ribbon chunk: only a scene
+// that declares an enabled deformable advertises it, and a production build
+// gives the hashed manifest URL.
+func TestScene3DDeformableURLIsContentGated(t *testing.T) {
+	withDeformable := scene.Props{
+		Graph: scene.NewGraph(scene.Mesh{ID: "cape", Geometry: scene.BoxGeometry{Width: 1, Height: 2, Depth: 0.05}}),
+		Deformables: []scene.Deformable{{ID: "cape-sim", TargetObjectID: "cape"}},
+	}
+	disabled := scene.Props{
+		Graph: scene.NewGraph(scene.Mesh{ID: "cape", Geometry: scene.BoxGeometry{Width: 1, Height: 2, Depth: 0.05}}),
+		Deformables: []scene.Deformable{{ID: "cape-sim", TargetObjectID: "cape", Enabled: scene.Bool(false)}},
+	}
+	plain := scene.Props{Graph: scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}})}
+	const attr = `data-gosx-scene3d-deformable-url="/gosx/bootstrap-feature-scene3d-deformable.js"`
+	for _, tc := range []struct {
+		name  string
+		props json.RawMessage
+		want  bool
+	}{
+		{"deformable prop", marshalSceneProps(t, withDeformable), true},
+		{"flat props", json.RawMessage(`{"deformables":[{"id":"cape-sim","targetObjectId":"cape"}]}`), true},
+		{"disabled", marshalSceneProps(t, disabled), false},
+		{"plain", marshalSceneProps(t, plain), false},
+		{"empty list", json.RawMessage(`{"deformables":[]}`), false},
+	} {
+		markup := terrainCrowdScenePage(t, nil, tc.props)
+		if got := strings.Contains(markup, attr); got != tc.want {
+			t.Errorf("%s: deformable URL advertised = %v, want %v\n%s", tc.name, got, tc.want, markup)
+		}
+		if strings.Contains(markup, `src="/gosx/bootstrap-feature-scene3d-deformable.js"`) || strings.Contains(markup, `href="/gosx/bootstrap-feature-scene3d-deformable.js"`) {
+			t.Errorf("%s: the deformable chunk must not load eagerly", tc.name)
+		}
+	}
+	manifest := &buildmanifest.Manifest{}
+	manifest.Runtime.BootstrapFeatureScene3D = buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d.base1.js", Hash: "base1"}
+	manifest.Runtime.Features = map[string]buildmanifest.HashedAsset{
+		"scene3d-deformable": {File: "bootstrap-feature-scene3d-deformable.d1.js", Hash: "d1", Integrity: "sha384-deformable"},
+	}
+	markup := terrainCrowdScenePage(t, manifest, json.RawMessage(`{"deformables":[{"id":"cape-sim","targetObjectId":"cape"}]}`))
+	for _, want := range []string{
+		`data-gosx-scene3d-deformable-url="/games/x/gosx/assets/runtime/bootstrap-feature-scene3d-deformable.d1.js"`,
+		`data-gosx-scene3d-deformable-integrity="sha384-deformable"`,
+	} {
+		if !strings.Contains(markup, want) {
+			t.Fatalf("missing %s in\n%s", want, markup)
+		}
+	}
+}
