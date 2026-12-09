@@ -220,7 +220,7 @@
   "../js/scene3d-followup-lifecycle.test.ts": 35,
   "../js/scene3d-frame-meter.test.ts": 2,
   "../js/scene3d-frame-quickwins.test.ts": 34,
-  "../js/scene3d-frame-scans.test.ts": 134,
+  "../js/scene3d-frame-scans.test.ts": 100,
   "../js/scene3d-frame-submission.test.mts": 41,
   "../js/scene3d-gated-chunk-loading.test.mts": 19,
   "../js/scene3d-geometry-assets.test.mts": 4,
