@@ -1780,6 +1780,7 @@
       entry.materialIndex === object.materialIndex && entry.vertexOffset === object.vertexOffset &&
       entry.vertexCount === object.vertexCount && entry.viewCulled === object.viewCulled &&
       entry.castShadow === object.castShadow && entry.receiveShadow === object.receiveShadow &&
+      entry.staticShadow === object.staticShadow &&
       entry.overlay === object.overlay && entry.overlayOrder === object.overlayOrder &&
       entry.renderPass === object.renderPass && entry.derived === object._renderPassDerived &&
       entry.geometryRevision === object.geometryRevision && entry.rigid === object._rigidImportedBatch &&
@@ -1817,6 +1818,7 @@
     entry.vertexOffset = object.vertexOffset; entry.vertexCount = object.vertexCount;
     entry.viewCulled = object.viewCulled; entry.castShadow = object.castShadow;
     entry.receiveShadow = object.receiveShadow; entry.renderPass = object.renderPass;
+    entry.staticShadow = object.staticShadow;
     entry.overlay = object.overlay; entry.overlayOrder = object.overlayOrder;
     entry.derived = object._renderPassDerived; entry.geometryRevision = object.geometryRevision;
     entry.rigid = object._rigidImportedBatch; entry.crowd = object._crowdBatch;
@@ -1847,6 +1849,7 @@
     hash = scenePlannerHashNumber(hash, object && object.viewCulled ? 1 : 0);
     hash = scenePlannerHashNumber(hash, object && object.castShadow ? 1 : 0);
     hash = scenePlannerHashNumber(hash, object && object.receiveShadow ? 1 : 0);
+    hash = scenePlannerHashNumber(hash, object && object.staticShadow ? 1 : 0);
     hash = scenePlannerHashString(hash, object && typeof object.overlay === "string" ? object.overlay : "");
     hash = scenePlannerHashNumber(hash, sceneNumber(object && object.overlayOrder, 0));
     // Pass routing and derived provenance participate in the signature so a

@@ -26,6 +26,18 @@
 
 ### Added
 
+- Static shadow layer. `scene.Mesh.StaticShadow` and `scene.Model.StaticShadow`
+  (opt-in, with `CastShadow`) move a mesh's shadow into one extra depth layer per
+  directional light, fitted to the marked meshes and drawn only when the light
+  direction or a marked mesh changes. Large fixed geometry beyond the cascades'
+  reach, such as a stadium bowl, now shades the play area. WebGPU, WebGL2 and
+  the native renderer agree. The layer costs one more `ShadowSize` map per light
+  (counted in `ShadowMaxPixels` in the browser; a fixed 2048 map, about 16 MB,
+  natively). Spot lights, skinned, crowd and instanced meshes ignore the flag;
+  custom Selena materials that sample the cascades by hand do not read it. The
+  shadow uniform buffer grows from 656 to 816 bytes on WebGPU and the native
+  scene uniform from 400 to 480 bytes, which breaks a custom shader that
+  hard-codes either layout.
 - `scene.Sky` gains `HorizonTint`, `HorizonTintStrength` and `ZenithDarken` for
   the physical sky (issue #989). The tint mixes a colour into the radiance by a
   horizon weight, `pow(1 - max(dir.y, 0), 3)`, times a sun-facing term, so a low

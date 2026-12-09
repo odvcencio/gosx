@@ -33,6 +33,8 @@ struct Scene {
   cascadeSplits    : vec4<f32>, // xyz = view-space far distances for cascades 0/1/2
   envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap
   lightParams      : vec4<f32>, // x = light count, y = shadowed light index, zw reserved
+  staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
+  staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
 };
 
 struct Material {
@@ -197,6 +199,25 @@ fn sampleShadow(worldPos : vec3<f32>, viewZ : f32) -> f32 {
   // the same mapping. The headless port does this in ndcToDepth.
   let depthRef = proj.z * 0.5 + 0.5 - bias;
   return textureSampleCompareLevel(shadowMap, shadowSampler, uv, idx, depthRef);
+}
+
+// The static shadow layer is array layer 3, after the three cascades. It is fitted to the static
+// casters' bounding box instead of the camera, so it shades receivers the cascades never reach.
+// A receiver outside the layer's light-space footprint is lit by it; a receiver behind its far
+// plane clamps to depth 1, so only a texel a caster covers shades it. The result is the darker of
+// this and the cascades' (see the call site).
+fn sampleStaticShadow(worldPos : vec3<f32>) -> f32 {
+  if (scene.staticParams.x < 0.5) {
+    return 1.0;
+  }
+  let lightUV = scene.staticLightViewProj * vec4<f32>(worldPos, 1.0);
+  let proj = lightUV.xyz / lightUV.w;
+  let uv   = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    return 1.0;
+  }
+  let depthRef = clamp(proj.z * 0.5 + 0.5, 0.0, 1.0) - scene.staticParams.y;
+  return textureSampleCompareLevel(shadowMap, shadowSampler, uv, 3, depthRef);
 }
 
 // GGX / Trowbridge-Reitz normal distribution.
@@ -426,7 +447,7 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
     // scene.lightDir. Only that light reads it; every other light is unshadowed.
     var shadow = 1.0;
     if (kind == 1u && i32(i) == shadowLightIndex) {
-      shadow = sampleShadow(in.worldPos, in.viewZ);
+      shadow = min(sampleShadow(in.worldPos, in.viewZ), sampleStaticShadow(in.worldPos));
     }
     let direct = (diffuse + specular) * radiance * NdotL * shadow;
     directSum = directSum + direct;
