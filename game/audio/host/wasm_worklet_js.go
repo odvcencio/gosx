@@ -4,6 +4,7 @@ package audiohost
 
 import (
 	"errors"
+	"fmt"
 	"syscall/js"
 
 	"m31labs.dev/gosx/client/jsutil"
@@ -64,8 +65,94 @@ func (h *HostJS) NewWASMWorklet(o WASMWorkletOptions) (node *WorkletNodeJS, err 
 		OutputChannelCount: []int{o.Backend.Channels},
 		ProcessorOptions: map[string]any{
 			"m": o.Module, "i": image, "r": o.ID, "l": o.LatencyMS, "backend": backend,
-			"info": map[string]any{"tempoMilli": o.Info.TempoMilli, "requiredCapabilities": float64(o.Info.RequiredCapabilities)},
+			"info": o.Info.Options(),
 		},
+	})
+	if err == nil {
+		node.wasmProcessor = true
+	}
+	return node, err
+}
+
+// PutSample hands one decoded recording to the sample pool of the audio
+// context this node belongs to. Every node of the context shares the pool, so
+// a recording that two scores read is sent once. decoded is the buffer
+// DecodeAudioData returned. Its length, rate and channel count must be those
+// the image declared in need; a decoder that rounded them differently is an
+// error, and the caller falls back to something it can still play. The
+// processor answers with a MsgStored event naming need's key. The call copies
+// the samples; it does not keep decoded.
+func (n *WorkletNodeJS) PutSample(need worklet.SampleNeed, decoded Buffer) (err error) {
+	defer recoverAudio("put sample", &err)
+	if err := need.Validate(); err != nil {
+		return err
+	}
+	buffer, ok := decoded.(js.Value)
+	if !ok || buffer.Type() != js.TypeObject {
+		return errors.New("audio: sample is not a decoded buffer")
+	}
+	channels := 1
+	if need.Stereo {
+		channels = 2
+	}
+	if buffer.Get("length").Int() != need.Frames || int(buffer.Get("sampleRate").Float()) != need.Rate ||
+		buffer.Get("numberOfChannels").Int() < channels {
+		return fmt.Errorf("audio: sample %s decoded as %d frames at %.0f Hz in %d channels, not %d frames at %d Hz in %d",
+			worklet.SampleKey(need.ID), buffer.Get("length").Int(), buffer.Get("sampleRate").Float(),
+			buffer.Get("numberOfChannels").Int(), need.Frames, need.Rate, channels)
+	}
+	pcm := js.Global().Get("Float32Array").New(need.Frames * channels)
+	for c := 0; c < channels; c++ {
+		pcm.Call("set", buffer.Call("getChannelData", c), c*need.Frames)
+	}
+	return n.PostMessage(map[string]any{
+		"t": "s", "id": worklet.SampleKey(need.ID), "rate": need.Rate, "frames": need.Frames,
+		"stereo": need.Stereo, "pcm": pcm.Get("buffer"),
+	}, pcm.Get("buffer"))
+}
+
+// QuerySamples asks which of keys the pool holds (all of its keys when none
+// are given). The answer is a MsgHave event carrying request.
+func (n *WorkletNodeJS) QuerySamples(request string, keys ...string) error {
+	ids := make([]any, len(keys))
+	for i, k := range keys {
+		ids[i] = k
+	}
+	message := map[string]any{"t": "h", "r": request}
+	if len(keys) != 0 {
+		message["ids"] = ids
+	}
+	return n.PostMessage(message)
+}
+
+// DropSamples removes recordings from the pool. Reactors that already copied
+// them keep their own copies.
+func (n *WorkletNodeJS) DropSamples(keys ...string) error {
+	ids := make([]any, len(keys))
+	for i, k := range keys {
+		ids[i] = k
+	}
+	return n.PostMessage(map[string]any{"t": "d", "ids": ids})
+}
+
+// NewSamplePool creates a node that holds no reactor. Its port reaches the
+// sample pool of the audio context (PutSample, QuerySamples, DropSamples), so a
+// page can fill the pool before the first score starts. Load worklet.Path()
+// through AddWorkletModule first. The node is never connected to an output.
+func (h *HostJS) NewSamplePool(backend worklet.Backend) (node *WorkletNodeJS, err error) {
+	defer recoverAudio("create sample pool", &err)
+	if h.closed {
+		return nil, ErrClosed
+	}
+	options, err := backend.Options()
+	if err != nil {
+		return nil, err
+	}
+	node, err = h.NewWorklet(worklet.ProcessorName, WorkletOptions{
+		NumberOfInputs: 0, NumberOfOutputs: 1, ChannelCount: backend.Channels,
+		ChannelCountMode: "explicit", ChannelInterpretation: "discrete",
+		OutputChannelCount: []int{backend.Channels},
+		ProcessorOptions:   map[string]any{"pool": true, "backend": options, "r": "pool", "info": map[string]any{"requiredCapabilities": 0}},
 	})
 	if err == nil {
 		node.wasmProcessor = true

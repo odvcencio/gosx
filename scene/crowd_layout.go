@@ -353,7 +353,7 @@ func (l *crowdLayouter) stand(si int, stand CrowdStandIR) bool {
 				q := margin + crowdMul(float64(j)+0.5, width)
 				x, z, nx, nz := crowdPathPoint(pieces, u0, u1, q, d)
 				yaw := det.Atan2(-nx, -nz)
-				if !l.place(si, section, row, x, y, z, yaw) {
+				if !l.place(si, section, row, stand.Rows, x, y, z, yaw) {
 					return false
 				}
 			}
@@ -405,7 +405,7 @@ func (l *crowdLayouter) floor(si int, stand CrowdStandIR) bool {
 				x := x0 + crowdMul(float64(col)+0.5+jx, g)
 				z := z0 + crowdMul(float64(row)+0.5+jz, g)
 				yaw := det.Atan2(stand.FacingX-x, stand.FacingZ-z)
-				if !l.placeSeeded(seed, si, section, row, x, stand.FrontHeight, z, yaw) {
+				if !l.placeSeeded(seed, si, section, row, nz, x, stand.FrontHeight, z, yaw) {
 					return false
 				}
 			}
@@ -420,13 +420,17 @@ func (l *crowdLayouter) nextSeed() uint32 {
 	return seed
 }
 
-func (l *crowdLayouter) place(si, section, row int, x, y, z, yaw float64) bool {
-	return l.placeSeeded(l.nextSeed(), si, section, row, x, y, z, yaw)
+func (l *crowdLayouter) place(si, section, row, rows int, x, y, z, yaw float64) bool {
+	return l.placeSeeded(l.nextSeed(), si, section, row, rows, x, y, z, yaw)
 }
 
-func (l *crowdLayouter) placeSeeded(seed uint32, si, section, row int, x, y, z, yaw float64) bool {
+func (l *crowdLayouter) placeSeeded(seed uint32, si, section, row, rows int, x, y, z, yaw float64) bool {
 	sec := l.ir.Sections[section]
-	if crowdRoll(seed, crowdRollFill) >= sec.Fill {
+	fill := sec.Fill
+	if sec.RimFill > 0 && rows > 1 {
+		fill = uint32(det.Floor(float64(sec.Fill) + float64(int64(sec.RimFill)-int64(sec.Fill))*float64(row)/float64(rows-1)))
+	}
+	if crowdRoll(seed, crowdRollFill) >= fill {
 		return true
 	}
 	yaw += crowdMul(float64(crowdRoll(seed, crowdRollYaw))/crowdThresholdOne-0.5, 0.14)

@@ -1,6 +1,7 @@
 package game
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -29,6 +30,25 @@ func (b *chaosBackend) Get(k string) (string, bool) {
 func (b *chaosBackend) Set(k, v string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.setLocked(k, v)
+}
+
+// SwapIfMatch compares and writes under one lock, so the backend is a valid
+// CASBackend; tear and fail apply to the write as they do to Set.
+func (b *chaosBackend) SwapIfMatch(_ context.Context, k, expectVal string, expectExists bool, newVal string) (string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[k]
+	if ok != expectExists || (expectExists && cur != expectVal) {
+		return cur, ok, storage.ErrConflict
+	}
+	if err := b.setLocked(k, newVal); err != nil {
+		return cur, ok, err
+	}
+	return newVal, true, nil
+}
+
+func (b *chaosBackend) setLocked(k, v string) error {
 	b.count++
 	if b.tear != 0 && b.count == b.tear {
 		b.m[k] = v[:len(v)/2]

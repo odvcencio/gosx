@@ -607,3 +607,36 @@ test('removing a palette clears committed tint before entering the local wrapper
  assert.equal(run('state._retainedBinaryPoseCache.batches.get(actors).length'),2);
  }
 });
+
+test('generation reuse syncs _crowdSkin.tint and marks the batch dirty when staged model tint changes', async () => {
+  const { c, run } = fixture();
+  const touched: unknown[] = [];
+  const leaf = fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-hydration.ts'), 'utf8');
+  vm.runInContext(ts.transpileModule(leaf.slice(leaf.indexOf('  async function hydrateGeneration('), leaf.indexOf('  return { loadSceneModelAsset')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, c);
+  run(`
+    var teal = new Float32Array([0, .5, .5, 1]), gold = new Float32Array([.9, .7, .1, 1]);
+    var newModel = { id: model.id, _instancedGLB: true, scaleX: .1, scaleY: .1, scaleZ: .1, x: 7, _crowdPose: { animation: 'Walk', animationTime: .2 } };
+    sceneInstancedGLBHydrationTemplates.set(newModel, 'asset-v1');
+    sceneInstancedGLBTints.set(model, teal);
+    sceneInstancedGLBTints.set(newModel, gold);
+    object._crowdSkin = { atlas: {}, rows: new Float32Array(3), poseRows: (_a, _p, r) => r, tint: teal, rev: 1 };
+    state.points = []; state.labels = new Map(); state.sprites = new Map(); state.html = new Map(); state.lights = new Map();
+    state._modelAnimations = []; state._modelSkins = []; state._nextModels = [newModel];
+    state._hydratedModelRecords.staticModels = new Map();
+  `);
+  Object.assign(c, {
+    publishSceneModelHydrationStatus() {},
+    sceneDestroyModelWasmMixers() {},
+    sceneDestroyStagedModelHydrations() {},
+    sceneClearHydratedModelRecords(s: { objects: Map<unknown, unknown> }) { s.objects.clear(); },
+    sceneModelHydrationIsCurrent: () => true,
+    gosxSceneEmit() {},
+    sceneModelHydrationOutcome: (counts: unknown, generation: number, status: string, committed: boolean, stale: boolean, stage: string) => ({ counts, generation, status, committed, stale, stage }),
+    sceneCrowdBatchTouch: (obj: unknown) => touched.push(obj),
+  });
+  const out = await run('hydrateGeneration(state, 1, state._nextModels, { models: 1 })');
+  assert.equal(out.committed, true);
+  assert.equal(run('object._crowdSkin.tint[0]'), run('gold[0]'));
+  assert.equal(touched.length, 1);
+  assert.equal(touched[0], run('object'));
+});

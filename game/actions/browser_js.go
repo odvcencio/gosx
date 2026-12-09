@@ -16,6 +16,14 @@ type BrowserConfig struct {
 	// PreventDefault, if set, is asked for each key code; returning true calls
 	// preventDefault so the browser does not scroll on Space or arrows.
 	PreventDefault func(code string) bool
+	// PreventWheel, if set, makes the wheel listener active (not passive) and
+	// is asked for each wheel turn; returning true calls preventDefault, so a
+	// game that reads the wheel does not also scroll the page around it (a
+	// game in an OpenGame frame would scroll the host page). A browser makes a
+	// window or document wheel listener passive unless the listener asks
+	// otherwise, so without this field a wheel turn cannot be cancelled.
+	// Return false while a scrollable dialog or list is open.
+	PreventWheel func() bool
 	// A key press aimed at a form control (an input, textarea, select or
 	// contenteditable element) is skipped, so typing in a field or stepping
 	// through a menu does not move the player. KeepEditable turns that off
@@ -150,7 +158,7 @@ func Attach(sink Sink, cfg BrowserConfig) (detach func()) {
 			sink.Feed(Event{Device: DeviceMouse, Source: Motion(CodeMouseDY), Value: dy})
 		}
 	})
-	add(target, "wheel", func(ev js.Value) {
+	wheel := func(ev js.Value) {
 		// deltaY > 0 is a scroll down; report positive as "forward" the way
 		// most games expect, which is the negation.
 		if dy := ev.Get("deltaY").Float(); dy != 0 {
@@ -159,7 +167,26 @@ func Attach(sink Sink, cfg BrowserConfig) (detach func()) {
 		if dx := ev.Get("deltaX").Float(); dx != 0 {
 			sink.Feed(Event{Device: DeviceMouse, Source: Motion(CodeWheelX), Value: dx})
 		}
-	})
+		if cfg.PreventWheel != nil && cfg.PreventWheel() {
+			ev.Call("preventDefault")
+		}
+	}
+	if cfg.PreventWheel == nil {
+		add(target, "wheel", wheel)
+	} else {
+		// The listener must be active for preventDefault to count.
+		f := js.FuncOf(func(_ js.Value, args []js.Value) any {
+			if len(args) > 0 {
+				wheel(args[0])
+			}
+			return nil
+		})
+		funcs = append(funcs, f)
+		options := global.Get("Object").New()
+		options.Set("passive", false)
+		target.Call("addEventListener", "wheel", f, options)
+		regs = append(regs, reg{target, "wheel", f})
+	}
 	add(win, "blur", func(js.Value) { sink.ReleaseAll() })
 	add(doc, "visibilitychange", func(js.Value) {
 		if doc.Get("hidden").Truthy() {

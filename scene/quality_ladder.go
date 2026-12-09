@@ -62,14 +62,10 @@ type QualityRung struct {
 	// the runtime supports it. Range [0, 1]; 1 = full authored budget,
 	// values are clamped at lowering time.
 	//
-	// v1 note: the client governor currently PASSES THIS THROUGH to
-	// data-gosx-scene3d-quality-rung-compute-budget-scale and the rung
-	// telemetry object rather than actually scaling any compute/particle
-	// dispatch — wiring an actual scale into the compute-particle or
-	// instanced-mesh count would touch the WebGL/WebGPU backend dispatch
-	// paths, which is deliberately out of scope for this milestone (see the
-	// G2 report's deferred items). Apps that want real work reduction today
-	// should read the attribute/event and drive their own particle counts.
+	// The client runtime scales authored ComputeParticles counts before bundle
+	// creation, passes bundle.computeBudgetScale to scale VolumetricFog froxel
+	// dispatch dimensions, and forwards it to Elio scene compute graphs, in
+	// addition to publishing data-gosx-scene3d-quality-rung-compute-budget-scale.
 	ComputeBudgetScale float64
 
 	// PointBudgetScale scales Points draw counts at this rung. Range [0, 1];

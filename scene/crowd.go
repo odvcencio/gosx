@@ -48,6 +48,9 @@ type Crowd struct {
 	// Fill is the default fraction of seats that hold a fan, in (0, 1]. Zero
 	// means 1.
 	Fill float64
+	// RimFill is the occupancy fraction at the back/rim row of a stand, in
+	// (0, 1]. Zero keeps Fill uniform across all rows.
+	RimFill float64
 	// Fan sets the body of every fan.
 	Fan CrowdFan
 	// Figure names the built-in figure every fan is drawn with. Empty or
@@ -176,6 +179,8 @@ type CrowdSection struct {
 	Props *CrowdPropMix
 	// Fill is the fraction of seats that hold a fan. Zero uses Crowd.Fill.
 	Fill float64
+	// RimFill overrides Crowd.RimFill at this section's back/rim row, in (0, 1].
+	RimFill float64
 	// Standing sections idle on their feet instead of seated.
 	Standing bool
 	// Action and Excitement are the state the section starts in.
@@ -343,6 +348,7 @@ type CrowdSectionIR struct {
 	AccentThresholds []uint32  `json:"accentThresholds"`
 	PropThresholds   [4]uint32 `json:"propThresholds"`
 	Fill             uint32    `json:"fill"`
+	RimFill          uint32    `json:"rimFill,omitempty"`
 	Standing         bool      `json:"standing,omitempty"`
 	Action           int       `json:"action,omitempty"`
 	Excitement       float64   `json:"excitement,omitempty"`
@@ -413,6 +419,10 @@ func (c Crowd) IR() (CrowdIR, error) {
 	ir.LOD = normalizeCrowdLOD(c.LOD)
 	ir.Material = normalizeCrowdMaterial(c.Material)
 	defaultFill := crowdFillThreshold(c.Fill)
+	var defaultRimFill uint32
+	if c.RimFill > 0 {
+		defaultRimFill = crowdFillThreshold(c.RimFill)
+	}
 	seen := map[string]bool{}
 	for si, stand := range c.Stands {
 		sir, err := normalizeCrowdStand(si, stand)
@@ -425,7 +435,7 @@ func (c Crowd) IR() (CrowdIR, error) {
 			sections = []CrowdSection{{}}
 		}
 		for k, section := range sections {
-			sec, err := normalizeCrowdSection(c, sir.ID, si, k, section, defaultFill)
+			sec, err := normalizeCrowdSection(c, sir.ID, si, k, section, defaultFill, defaultRimFill)
 			if err != nil {
 				return CrowdIR{}, err
 			}
@@ -579,7 +589,7 @@ func crowdLoopFraction(v float64) float64 {
 	return v
 }
 
-func normalizeCrowdSection(c Crowd, standID string, stand, index int, s CrowdSection, defaultFill uint32) (CrowdSectionIR, error) {
+func normalizeCrowdSection(c Crowd, standID string, stand, index int, s CrowdSection, defaultFill, defaultRimFill uint32) (CrowdSectionIR, error) {
 	out := CrowdSectionIR{
 		ID:         strings.TrimSpace(s.ID),
 		Stand:      stand,
@@ -588,12 +598,16 @@ func normalizeCrowdSection(c Crowd, standID string, stand, index int, s CrowdSec
 		Excitement: clampUnit(s.Excitement),
 		NoWave:     s.NoWave,
 		Fill:       defaultFill,
+		RimFill:    defaultRimFill,
 	}
 	if out.ID == "" {
 		out.ID = fmt.Sprintf("%s-%d", standID, index)
 	}
 	if s.Fill != 0 {
 		out.Fill = crowdFillThreshold(s.Fill)
+	}
+	if s.RimFill > 0 {
+		out.RimFill = crowdFillThreshold(s.RimFill)
 	}
 	action, ok := crowdActionIndex(s.Action)
 	if !ok {
