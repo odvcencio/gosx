@@ -40,6 +40,9 @@ type HashedAsset = buildmanifest.HashedAsset
 
 type BuildOptions struct {
 	GoWASMOnly bool
+	// RuntimeChunks names cached GoSX runtime JS chunks to stage alongside
+	// --go-wasm-only builds (for example bootstrap-runtime, patch, scene3d).
+	RuntimeChunks []string
 	// GoTags are extra Go build tags for the project's build.goWASM entries only.
 	GoTags            []string
 	OutputDir         string

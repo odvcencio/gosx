@@ -43,6 +43,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `rng` | experimental | yes | Provides seeded random streams and coordinate noise. |
 | `signal` | stable | yes | Provides reactive state primitives for GoSX island components. |
 | `textlayout` | stable | yes | Text measurement, line breaking and ellipsis, with browser-measured and approximate measurers. |
+| `webmcp/wire` | experimental | yes | Defines the transport-neutral JSON-RPC 2.0 Model Context Protocol (MCP) and W3C WebMCP manifest types shared by server and js/wasm browser bridges. |
 
 ## Kernels
 
@@ -134,6 +135,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `buildmanifest` | internal-use | yes | The gosx build manifest: assets, runtime chunks, Go/WASM and performance records. |
 | `content` | stable | yes | Loads Markdown, MDX and Markdown++ collections with typed metadata and sanitized rendering. |
 | `hub` | stable | yes | Provides long-lived server-side stateful coordinators for realtime features: chat, presence, multiplayer, subscriptions, fanout. |
+| `hub/presence` | stable | yes | Coordinates race-free collaborator presence and document revision watermarks on top of a GoSX realtime Hub. |
 | `hub/scene3d` | stable | yes | Replicates one Scene3D scene across peers through a single CRDT document, and keeps the server authoritative over every write. |
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
@@ -146,6 +148,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `telemetry/metric` | experimental | yes | Provides a bounded, finite-domain telemetry registry. |
 | `telemetry/schema` | experimental | yes | Telemetry record, envelope and field schemas. |
 | `telemetry/telemetrytest` | experimental | yes | Supplies portable, deterministic telemetry helpers. |
+| `webmcp` | experimental | yes | Implements a Streamable HTTP Model Context Protocol (MCP) JSON-RPC 2.0 server, a W3C WebMCP browser manifest endpoint, and progressive HTML form tool attributes for GoSX applications. |
 
 ## App server
 
@@ -220,12 +223,15 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `client/bridge` | internal-use | yes | The WASM bridge for island and engine lifecycle, signals and canvas boards. |
 | `client/browser` | experimental | yes | Provides typed browser services for Go-WASM engines. |
 | `client/browser/press` | experimental | yes | Acts on a press of an on-screen control even when the app redraws the control while the pointer is down. |
+| `client/draftguard` | experimental | yes | Tracks dirty HTML forms and guards against accidental loss of unsaved edits across cross-form submissions, link navigations, and browser tab unloads. |
 | `client/jsutil` | internal-use | yes | Provides shared syscall/js helpers used across the client renderer, bridge, and engine runtimes. |
 | `client/runtime/host` | internal-use | yes | Hashes the navigation runtime asset for the server. |
 | `client/runtime/wasm` | internal-use | yes | Contains the versioned browser/WASM wire contract. |
+| `client/toast` | experimental | yes | Provides an accessible ARIA live-region toast notification stack for GoSX browser applications, driven by DOM CustomEvents or direct Go calls without leaking JavaScript timers. |
 | `client/videosync` | internal-use | yes | Binary sync codec, byte-identical to goetrope's wire format. |
 | `client/vm` | internal-use | yes | The expression VM, tree reconciler and patch generation. |
 | `client/wasm` | internal-use | yes | The WASM entry point: islands, engine host and batched patches. |
+| `client/webmcp` | experimental | yes | Bridges a GoSX server's W3C WebMCP manifest into the browser's navigator.modelContext API when present, becoming a zero-error no-op in browsers without WebMCP support. |
 | `engine/wasm` | stable | yes | Lets a standard Go WebAssembly module register a GoSX engine component with the browser bootstrap. |
 | `hub/client` | stable | yes | A Go/WASM client for a gosx hub connection. |
 | `hub/socket` | stable | yes | Provides a browser WebSocket transport without application envelopes, reconnect policy, queues, or HTTP dependencies. |
