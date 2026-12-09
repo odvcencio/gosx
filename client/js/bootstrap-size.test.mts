@@ -1027,6 +1027,7 @@ const budgets = [
   // 2026-12-03 shared Selena post passes: measured raw 2393986, brotli 568889 bytes.
   // Only exhausted targets move to their exact minima; allowance policy is unchanged.
   {
+    // PR #975 measured 707602 B gzip, 576133 B brotli.
     // PR #975 measured 2422965 B raw, 707577 B gzip, 576062 B brotli.
     // PR #1001 measured 2415073 B raw, 705262 B gzip, 574678 B brotli.
     // PR #1000 measured 2413156 B raw, 704796 B gzip, 574259 B brotli.
@@ -1252,7 +1253,7 @@ const budgets = [
     // 6 December 2026 (PR #999 merged with main): measured bootstrap.js.gz gzip 702392 against hard limit 702040; only this exhausted target rises by the measured 352 bytes (685656 -> 686008), allowance unchanged.
     // 7 December 2026 (WebGPU startup optimizations, in-flight frame pacing, idle VRAM trim, review fixes): measured bootstrap.js gzip 703413; exact passing minima.
     // NeDO deformables (lazy deformable chunk, host hooks in scene-core/mount/webgpu): measured bootstrap.js raw 2411368 / gzip 704033 against hard limit 2408596 / 703413; only these exhausted targets rise by measured deltas (+2772 / +620), allowance unchanged.
-    file: "bootstrap.js", raw: 2357429, gzip: 691193,
+    file: "bootstrap.js", raw: 2357429, gzip: 691218,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1308,7 +1309,7 @@ const budgets = [
     // 7 December 2026 (WebGPU startup optimizations, GPU pacing, review fixes): measured bootstrap.js.br brotli 573005; exact passing minimum.
     // NeDO deformables native Selena/PBR pass routing: measured bootstrap.js.br brotli 573358 against hard limit 573154; only exhausted target rises (+204), allowance unchanged.
     // Retaining the original mesh for deformable Selena attributes measures 573421 B Brotli.
-    brotli: 559678 },
+    brotli: 559749 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw

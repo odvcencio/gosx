@@ -610,15 +610,11 @@
     );
   }
 
-  // wgpuWriteDirtyRuns uploads the changed slots of a CPU mirror (`data`, equal to the GPU buffer's bytes) in few
-  // writeBuffer calls. Slot k starts at k * strideBytes; slots[] is ascending and bytes[i] is how much of slot
-  // slots[i] changed. Slots up to WGPU_DIRTY_RUN_GAP_BYTES apart share one write: resending the unchanged bytes
-  // between them costs less than another queue call.
-  var WGPU_DIRTY_RUN_GAP_BYTES = 2048;
+  // Coalesce adjacent dirty payloads without resending unchanged slots or alignment padding.
   function wgpuWriteDirtyRuns(device: any, buffer: any, data: Float32Array, strideBytes: number, slots: number[], bytes: number[], count: number) {
     for (var i = 0; i < count;) {
       var start = slots[i] * strideBytes, end = start + bytes[i];
-      for (i++; i < count && slots[i] * strideBytes - end <= WGPU_DIRTY_RUN_GAP_BYTES; i++) end = Math.max(end, slots[i] * strideBytes + bytes[i]);
+      for (i++; i < count && slots[i] * strideBytes <= end; i++) end = Math.max(end, slots[i] * strideBytes + bytes[i]);
       device.queue.writeBuffer(buffer, start, data.subarray(start / 4, end / 4));
     }
   }
