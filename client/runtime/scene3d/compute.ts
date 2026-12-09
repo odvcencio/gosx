@@ -633,6 +633,66 @@
     }
   }
 
+  const sceneComputeBuiltinCache = new WeakMap<any, any>();
+
+  function sceneComputeBuiltinEntry(device: any) {
+    if (!device) return null;
+    const key = device.__gosxRawDevice || device;
+    let cached = sceneComputeBuiltinCache.get(key);
+    if (cached) return cached;
+    const bindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+      ],
+    });
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
+    cached = { bindGroupLayout, pipelineLayout, pipeline: null as any, error: null as any, promise: null as any };
+    sceneComputeBuiltinCache.set(key, cached);
+    return cached;
+  }
+
+  function sceneWarmupComputeParticleBuiltin(device: any) {
+    const cached = sceneComputeBuiltinEntry(device);
+    if (!cached) return Promise.resolve(null);
+    if (cached.pipeline || cached.error) return Promise.resolve(cached);
+    if (cached.promise) return cached.promise;
+    const mod = device.createShaderModule({ label: "compute-particle-builtin", code: SCENE_COMPUTE_PARTICLE_SOURCE });
+    const guard = device.__gosxPipelineGuard;
+    if (guard) { guard.pending++; guard.created++; }
+    let settled = false;
+    const finishGuard = () => {
+      if (settled || !guard) return;
+      settled = true;
+      guard.pending--;
+      if (!guard.pending && typeof guard.changed === "function") guard.changed();
+    };
+    cached.promise = device.createComputePipelineAsync({
+      layout: cached.pipelineLayout,
+      compute: { module: mod, entryPoint: "simulate" },
+    }).then(function(pipeline: any) {
+      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
+        if (compileErr) {
+          cached.error = compileErr;
+          finishGuard();
+          return cached;
+        }
+        cached.pipeline = pipeline;
+        finishGuard();
+        return cached;
+      });
+    }).catch(function(err: any) {
+      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
+        cached.error = compileErr || err;
+        finishGuard();
+        return cached;
+      });
+    });
+    return cached.promise;
+  }
+
   function createSceneComputeParticleSystem(device, entry) {
     var count = entry.count || 0;
     if (count <= 0) return null;
@@ -672,26 +732,16 @@
     // Upload static force data.
     sceneComputeUploadForces(device, forceBuffer, entry.forces || []);
 
-    // Compile compute pipeline (async).
+    // Compile compute pipeline (async, sharing invariant builtin per device).
     var computePipeline = null;
     var bindGroup = null;
     var ready = false;
     var disposed = false;
-    // Per-system cache: true if the payload kernel failed and we fell back to builtin.
     var payloadKernelFailed = false;
 
-    var bindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-      ],
-    });
-
-    var pipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [bindGroupLayout],
-    });
+    var builtinShared = sceneComputeBuiltinEntry(device);
+    var bindGroupLayout = builtinShared.bindGroupLayout;
+    var pipelineLayout = builtinShared.pipelineLayout;
 
     function markComputePipelineReady(pipeline) {
       if (disposed) return;
@@ -708,10 +758,6 @@
       ready = true;
     }
 
-    // buildPipelineFromSource returns BOTH the descriptor and the module,
-    // because the module is the object getCompilationInfo() answers for. The
-    // old shape discarded it, which is part of why validation had to reach for
-    // a device-global error scope in the first place.
     function buildPipelineFromSource(wgslSource, entryPoint, label) {
       var mod = device.createShaderModule({ label: label, code: wgslSource });
       return {
@@ -723,45 +769,48 @@
       };
     }
 
-    // Determine pipeline source: use payload kernel when provided, falling back
-    // to the builtin on async validation failure. IMPORTANT: per the WebGPU
-    // spec, createShaderModule() never throws on invalid WGSL, and
-    // createComputePipeline() does not throw on shader-validation failure either
-    // — the returned pipeline is internally invalid. Validation therefore uses
-    // the two PER-OBJECT signals: createComputePipelineAsync (which rejects on
-    // any failure, module or pipeline) and getCompilationInfo() on the module
-    // (which supplies the readable reason). See the block comment on
-    // sceneShaderModuleError for why the previous device-global error
-    // scope was removed. The system stays not-ready (isReady() === false) while
-    // validation is pending; frames silently skip the compute pass via the
-    // guard at update().
     var payloadWGSL = (typeof entry.computeWGSL === "string" && entry.computeWGSL.trim()) ? entry.computeWGSL : null;
     var payloadEntry = (typeof entry.computeEntry === "string" && entry.computeEntry.trim()) ? entry.computeEntry : "simulate";
     var systemID = (entry && typeof entry.id === "string") ? entry.id : "";
 
     function buildBuiltinPipeline() {
       if (disposed) return;
+      if (builtinShared.pipeline) {
+        markComputePipelineReady(builtinShared.pipeline);
+        return;
+      }
+      if (builtinShared.promise) {
+        builtinShared.promise.then(function(res: any) {
+          if (disposed || !res) return;
+          if (res.pipeline) markComputePipelineReady(res.pipeline);
+          else if (res.error) sceneReportPipelineFailure("compute-builtin", systemID, res.error);
+        });
+        return;
+      }
       var built = buildPipelineFromSource(SCENE_COMPUTE_PARTICLE_SOURCE, "simulate", "compute-particle-builtin");
-      device.createComputePipelineAsync(built.descriptor).then(function(pipeline) {
-        // Belt-and-braces, per object: a module carrying compilation ERRORS
-        // must never be dispatched even if this implementation resolved the
-        // pipeline anyway. Unlike the error scope this replaced, the answer
-        // belongs to THIS module and cannot come from another build.
+      builtinShared.promise = device.createComputePipelineAsync(built.descriptor).then(function(pipeline) {
         return sceneShaderModuleError([built.module]).then(function(compileErr) {
-          if (disposed) return;
           if (compileErr) {
-            console.warn("[gosx] Compute particle builtin pipeline validation error:", compileErr);
-            sceneReportPipelineFailure("compute-builtin", systemID, compileErr);
-            return;
+            builtinShared.error = compileErr;
+            if (!disposed) {
+              console.warn("[gosx] Compute particle builtin pipeline validation error:", compileErr);
+              sceneReportPipelineFailure("compute-builtin", systemID, compileErr);
+            }
+            return builtinShared;
           }
+          builtinShared.pipeline = pipeline;
           markComputePipelineReady(pipeline);
+          return builtinShared;
         });
       }).catch(function(err) {
         return sceneShaderModuleError([built.module]).then(function(compileErr) {
-          if (disposed) return;
           var reason = compileErr || err;
-          console.warn("[gosx] Compute particle builtin pipeline creation failed:", reason);
-          sceneReportPipelineFailure("compute-builtin", systemID, reason);
+          builtinShared.error = reason;
+          if (!disposed) {
+            console.warn("[gosx] Compute particle builtin pipeline failed:", reason);
+            sceneReportPipelineFailure("compute-builtin", systemID, reason);
+          }
+          return builtinShared;
         });
       });
     }
@@ -1711,6 +1760,7 @@
   if (typeof window !== "undefined" && window.__gosx_scene3d_api) {
     Object.assign(window.__gosx_scene3d_api, {
       createSceneParticleSystem,
+      sceneWarmupComputeParticleBuiltin,
       createSceneInstancedCullSystem,
       cullSystemSignature,
       SCENE_INSTANCED_CULL_BUILTIN_WGSL,

@@ -5,10 +5,21 @@ package browser
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"syscall/js"
 
 	"m31labs.dev/gosx/client/jsutil"
 )
+
+// BundledAsset reports whether path is listed in a single-file export. The
+// second result is false on hosted pages, where assets can be fetched normally.
+func BundledAsset(path string) (present, singleFile bool) {
+	assets := js.Global().Get("gosxSingleFileAssets")
+	if !assets.Truthy() {
+		return false, false
+	}
+	return assets.Call("has", strings.TrimPrefix(path, "./")).Bool(), true
+}
 
 func CurrentLocation() Location {
 	v := js.Global().Get("location")

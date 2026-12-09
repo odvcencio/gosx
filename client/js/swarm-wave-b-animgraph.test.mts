@@ -125,7 +125,7 @@ function near(actual, expected, tol, label) {
   }
 }
 
-test("GSA2 decodes bit-5 morph weights while keeping bit-4 invalid and golden frames compatible", () => {
+test("GSA2 decodes bit-5 morph weights while keeping bit-7 invalid and golden frames compatible", () => {
   const { api } = loadGraphChunk();
   const decode = api.createDecoder();
 
@@ -135,8 +135,8 @@ test("GSA2 decodes bit-5 morph weights while keeping bit-4 invalid and golden fr
   assert.equal(golden.models[0].morphCount, 0);
   assert.equal(golden.models[1].morphCount, 0);
 
-  // Bit 4 (16) and hold+morph (8|32 = 40) are rejected.
-  assert.throws(() => decode(encodeFrameWithMorphs([{ id: "a", detail: 16, layers: [] }])), /invalid animation graph model flags/);
+  // Bit 7 (128) and hold+morph (8|32 = 40) are rejected; bit 4 now carries bone overrides.
+  assert.throws(() => decode(encodeFrameWithMorphs([{ id: "a", detail: 128, layers: [] }])), /invalid animation graph model flags/);
   assert.throws(() => decode(encodeFrameWithMorphs([{ id: "a", root: [0, 0, 0, 0], hold: true, morphs: [{ nodeName: "", weights: [0.5] }] }])), /invalid animation graph model flags/);
 
   // Bit 5 (32) decodes both named nodes and default (0xffff) nodes.

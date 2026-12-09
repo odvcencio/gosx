@@ -178,3 +178,26 @@ func TestActiveRagdollBitIdenticalReplayAndSnapshot(t *testing.T) {
 		t.Fatalf("snapshot replay diverged: got %x want %x", replayedEnd, firstEnd)
 	}
 }
+
+func BenchmarkActiveRagdoll22(b *testing.B) {
+	w := NewWorld(WorldConfig{Gravity: Vec3{Y: -9.81}, FixedTimestep: 1.0 / 60.0, SolverIterations: 8})
+	w.AddCollider(ColliderConfig{Shape: ShapePlane, Normal: Vec3{Y: 1}})
+	rags := make([]*ActiveRagdoll, 22)
+	for i := range rags {
+		x := float64(i%11)*1.4 - 7.0
+		z := float64(i/11)*1.8 - 0.9
+		rag, err := NewActiveRagdoll(w, HumanoidRagdollSpec(Vec3{X: x, Y: 1.5, Z: z}))
+		if err != nil {
+			b.Fatalf("NewActiveRagdoll %d: %v", i, err)
+		}
+		_ = rag.SetTargetRotationByName("torso", QuatFromAxisAngle(Vec3{Z: 1}, 0.15))
+		rags[i] = rag
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for _, rag := range rags {
+			rag.StepPD(1.0 / 60.0)
+		}
+		w.Step(1.0 / 60.0)
+	}
+}

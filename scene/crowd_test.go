@@ -539,3 +539,26 @@ func TestCrowdUnknownFigureAndShadeFailByName(t *testing.T) {
 		}
 	}
 }
+
+func TestCrowdRimFillReducesUpperRowOccupancy(t *testing.T) {
+	c := Crowd{
+		Seed:    7,
+		Fill:    0.95,
+		RimFill: 0.20,
+		Stands: []CrowdStand{{
+			ID: "bowl", Shape: CrowdShapeBowl, HalfWidth: 40, HalfDepth: 25, Rows: 16,
+		}},
+	}
+	layout := mustCrowdLayout(t, c)
+	var lowRows, highRows int
+	for _, s := range layout.Seats {
+		if s.Row <= 2 {
+			lowRows++
+		} else if s.Row >= 13 {
+			highRows++
+		}
+	}
+	if !(lowRows > highRows*2) {
+		t.Fatalf("expected strong upper-rim occupancy falloff: lowRows=%d highRows=%d", lowRows, highRows)
+	}
+}

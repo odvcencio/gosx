@@ -375,7 +375,7 @@ test("native TAA and upscaled TAA keep producer history read-only through exposu
         assert.equal(frame.depthAttachmentView, depth);
       } },
     });
-    for (const name of ["wgpuRenderNormalRoughnessPass", "endGPUPassTimingFrame", "wgpuDeferredCanvasView"]) ctx[name] = () => {};
+    for (const name of ["wgpuRenderNormalRoughnessPass", "endGPUPassTimingFrame", "wgpuDeferredCanvasView", "wgpuRecordPass"]) ctx[name] = () => {};
     ctx.wgpuResolveFrameDepth = (_state, _encoder, frame) => { frame.resolvedDepthView = depth; };
     ctx.wgpuCompositeFrameTransparency = (_post, _encoder, input) => input;
     vm.runInContext(ts.transpileModule(src.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, ctx);
