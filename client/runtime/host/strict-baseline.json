@@ -40,6 +40,6 @@
   "motion/track.ts": 30,
   "motion/transport.ts": 67,
   "wasm/abi.ts": 14,
-  "wasm/loader.ts": 30,
+  "wasm/loader.ts": 28,
   "wasm/mailbox.ts": 7
 }

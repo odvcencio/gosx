@@ -4,11 +4,12 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { stripTypeScriptTypes } = require("node:module");
 
 const { hostFragmentScope } = require("../../js/host-test-source.ts");
 const generatedSource = fs.readFileSync(path.join(__dirname, "../generated/runtime-abi.ts"), "utf8");
 const abiSource = fs.readFileSync(path.join(__dirname, "abi.ts"), "utf8");
-const loaderSource = fs.readFileSync(path.join(__dirname, "loader.ts"), "utf8");
+const loaderSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "loader.ts"), "utf8"));
 
 function makeEnvironment(options) {
   options = options || {};
@@ -16,6 +17,14 @@ function makeEnvironment(options) {
   const hash = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
   let hydrationReady = 0;
   let runCalls = 0;
+  let streamingCalls = 0;
+  let bytesInstantiateCalls = 0;
+  let moduleInstantiateCalls = 0;
+  let resolveDeferredBytes: any = null;
+  const deferredBytes = options.deferArrayBuffer
+    ? new Promise(function(resolve) { resolveDeferredBytes = resolve; })
+    : null;
+  const readBytes = function() { return deferredBytes || Promise.resolve(bytes.buffer); };
   const window = {
     crypto: crypto.webcrypto,
     __gosx: { reportIssue: function() {} },
@@ -25,8 +34,8 @@ function makeEnvironment(options) {
   const response = {
     ok: true,
     status: 200,
-    clone: function() { return { arrayBuffer: async function() { return bytes.buffer; } }; },
-    arrayBuffer: async function() { return bytes.buffer; },
+    clone: options.noClone ? undefined : function() { return { arrayBuffer: readBytes }; },
+    arrayBuffer: readBytes,
   };
   function Go() { this.importObject = {}; }
   Go.prototype.run = function() {
@@ -52,8 +61,21 @@ function makeEnvironment(options) {
     Go: Go,
     fetch: async function() { return response; },
     WebAssembly: {
-      instantiateStreaming: async function() { return { instance: { exports: options.exports } }; },
-      instantiate: async function() { return { instance: { exports: options.exports } }; },
+      compileStreaming: options.noStreaming ? undefined : async function() {
+        streamingCalls++;
+        if (options.streamingFailure) throw new Error("streaming compilation failed");
+        return { compiled: true };
+      },
+      instantiate: async function(source: ArrayBuffer | { compiled: true }) {
+        const instance = { exports: options.exports };
+        if ("compiled" in source) {
+          moduleInstantiateCalls++;
+          if (options.moduleError) throw options.moduleError;
+          return instance;
+        }
+        bytesInstantiateCalls++;
+        return { instance: instance, module: { compiled: true } };
+      },
     },
     Uint8Array: Uint8Array,
     ArrayBuffer: ArrayBuffer,
@@ -83,7 +105,17 @@ function makeEnvironment(options) {
     runtime: window.__gosx.runtime,
     hydrationReady: function() { return hydrationReady; },
     runCalls: function() { return runCalls; },
+    streamingCalls: function() { return streamingCalls; },
+    bytesInstantiateCalls: function() { return bytesInstantiateCalls; },
+    moduleInstantiateCalls: function() { return moduleInstantiateCalls; },
+    resolveArrayBuffer: function() {
+      if (resolveDeferredBytes) resolveDeferredBytes(bytes.buffer);
+    },
   };
+}
+
+function flushAsyncWork() {
+  return new Promise(function(resolve) { setTimeout(resolve, 0); });
 }
 
 test("verified loader forwards readiness only after exact handshake validation", async () => {
@@ -108,6 +140,126 @@ test("loader rejects an artifact hash mismatch before execution", async () => {
   await assert.rejects(env.runtime.loader.load(env.reference), /asset hash mismatch/);
   assert.equal(env.runCalls(), 0);
   assert.equal(env.hydrationReady(), 0);
+});
+
+test("loader starts streaming compilation concurrently with hash verification", async () => {
+  const env = makeEnvironment({ deferArrayBuffer: true });
+  const loadPromise = env.runtime.loader.load(env.reference);
+  // The deferred bytes have not resolved yet, so a sequential loader that
+  // awaited arrayBuffer() before streaming would not have called
+  // compileStreaming at this point. A concurrent loader has.
+  await flushAsyncWork();
+  assert.equal(env.streamingCalls(), 1, "compileStreaming must start before the hash read resolves");
+  assert.equal(env.moduleInstantiateCalls(), 0, "instantiation must wait for hash verification");
+  assert.equal(env.runCalls(), 0, "go.run must wait for hash verification");
+  env.resolveArrayBuffer();
+  await loadPromise;
+  assert.equal(env.moduleInstantiateCalls(), 1);
+  assert.equal(env.runCalls(), 1);
+  assert.equal(env.hydrationReady(), 1);
+});
+
+test("loader discards a streamed module when concurrent hash verification fails", async () => {
+  const env = makeEnvironment({ deferArrayBuffer: true });
+  env.reference.hash = "0000000000000000";
+  const loadPromise = env.runtime.loader.load(env.reference);
+  await flushAsyncWork();
+  assert.equal(env.streamingCalls(), 1, "streaming compilation began before verification completed");
+  assert.equal(env.runCalls(), 0);
+  env.resolveArrayBuffer();
+  await assert.rejects(loadPromise, /asset hash mismatch/);
+  assert.equal(env.moduleInstantiateCalls(), 0);
+  assert.equal(env.bytesInstantiateCalls(), 0);
+  assert.equal(env.runCalls(), 0, "go.run must never execute an unverified instance");
+  assert.equal(env.hydrationReady(), 0);
+});
+
+test("loader falls back to verified bytes when streaming compilation fails", async () => {
+  const env = makeEnvironment({ deferArrayBuffer: true, streamingFailure: true });
+  const loadPromise = env.runtime.loader.load(env.reference);
+  await flushAsyncWork();
+  assert.equal(env.streamingCalls(), 1);
+  assert.equal(env.bytesInstantiateCalls(), 0, "fallback must wait for hash verification");
+  env.resolveArrayBuffer();
+  await loadPromise;
+  assert.equal(env.bytesInstantiateCalls(), 1);
+  assert.equal(env.runCalls(), 1);
+});
+
+test("loader does not fall back to unverified bytes when streaming fails and the hash mismatches", async () => {
+  const env = makeEnvironment({ streamingFailure: true });
+  env.reference.hash = "0000000000000000";
+  await assert.rejects(env.runtime.loader.load(env.reference), /asset hash mismatch/);
+  assert.equal(env.bytesInstantiateCalls(), 0);
+  assert.equal(env.runCalls(), 0);
+});
+
+test("loader instantiates verified bytes when compileStreaming is unavailable", async () => {
+  const env = makeEnvironment({ noStreaming: true });
+  await env.runtime.loader.load(env.reference);
+  assert.equal(env.streamingCalls(), 0);
+  assert.equal(env.bytesInstantiateCalls(), 1);
+  assert.equal(env.runCalls(), 1);
+});
+
+test("loader propagates errors from an already compiled module", async () => {
+  const error = new Error("test instantiation error");
+  const env = makeEnvironment({ moduleError: error });
+  await assert.rejects(env.runtime.loader.load(env.reference), error);
+  assert.equal(env.moduleInstantiateCalls(), 1);
+  assert.equal(env.bytesInstantiateCalls(), 0);
+});
+
+test("loadAOTIsland verifies responses without clone support", async () => {
+  const env = makeEnvironment({ noClone: true });
+  const result = await env.runtime.loader.loadAOTIsland("/island.wasm", {}, env.reference.hash);
+  assert.ok(result.instance);
+  assert.equal(env.streamingCalls(), 0);
+  assert.equal(env.bytesInstantiateCalls(), 1);
+});
+
+test("loadAOTIsland starts streaming concurrently with hash verification and caches only the verified module", async () => {
+  const env = makeEnvironment({ deferArrayBuffer: true });
+  const loadPromise = env.runtime.loader.loadAOTIsland("/island.wasm", {}, env.reference.hash);
+  await flushAsyncWork();
+  assert.equal(env.streamingCalls(), 1, "compileStreaming must start before the hash read resolves");
+  assert.equal(env.moduleInstantiateCalls(), 0, "instantiation must wait for hash verification");
+  env.resolveArrayBuffer();
+  const result = await loadPromise;
+  assert.ok(result && result.instance, "expected the verified instance to be returned");
+  assert.ok(result.module, "expected the verified module to be returned");
+  const cached = await env.runtime.loader.loadAOTIsland("/island.wasm", {}, env.reference.hash);
+  assert.ok(cached && cached.instance, "expected the cached verified module to be reused");
+  assert.equal(cached.module, result.module);
+  assert.equal(env.moduleInstantiateCalls(), 2);
+  assert.equal(env.streamingCalls(), 1, "a cached verified module must not stream again");
+});
+
+test("loadAOTIsland rejects a bad hash before returning or caching the module", async () => {
+  const env = makeEnvironment({});
+  await assert.rejects(env.runtime.loader.loadAOTIsland("/bad-island.wasm", {}, "0000000000000000"), /asset hash mismatch/);
+  assert.equal(env.streamingCalls(), 1);
+  const streamingBeforeRetry = env.streamingCalls();
+  // If the unverified module had been cached, this retry would be served
+  // from the cache and succeed without streaming or verifying again.
+  await assert.rejects(env.runtime.loader.loadAOTIsland("/bad-island.wasm", {}, "0000000000000000"), /asset hash mismatch/);
+  assert.equal(env.streamingCalls(), streamingBeforeRetry + 1, "a rejected island must not be cached");
+  assert.equal(env.moduleInstantiateCalls(), 0);
+  const result = await env.runtime.loader.loadAOTIsland("/bad-island.wasm", {}, env.reference.hash);
+  assert.ok(result && result.instance, "a correct hash must still load the island");
+});
+
+test("loadAOTIsland falls back to verified bytes when streaming compilation fails", async () => {
+  const env = makeEnvironment({ streamingFailure: true });
+  const result = await env.runtime.loader.loadAOTIsland("/fallback-island.wasm", {}, env.reference.hash);
+  assert.ok(result && result.instance);
+  assert.equal(env.bytesInstantiateCalls(), 1);
+});
+
+test("loadAOTIsland does not fall back to unverified bytes when streaming fails and the hash mismatches", async () => {
+  const env = makeEnvironment({ streamingFailure: true });
+  await assert.rejects(env.runtime.loader.loadAOTIsland("/bad-fallback-island.wasm", {}, "0000000000000000"), /asset hash mismatch/);
+  assert.equal(env.bytesInstantiateCalls(), 0);
 });
 
 test("loader rejects variant drift without releasing hydration", async () => {
