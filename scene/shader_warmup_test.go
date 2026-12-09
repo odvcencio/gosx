@@ -74,6 +74,52 @@ func TestShaderWarmupLowersMaterialsAndVariants(t *testing.T) {
 	}
 }
 
+func TestShaderWarmupLowersPostEffectsAndParticles(t *testing.T) {
+	props := Props{ShaderWarmup: &ShaderWarmup{
+		PostEffects:        []string{"", "dof", "taa"},
+		PostEffectVariants: []PostEffect{Bloom{Mode: "mip"}},
+		Particles: []WarmupParticles{
+			{},
+			{Blend: BlendAdditive, Soft: true, Compute: true, ParticleMask: true},
+		},
+	}}
+	data, err := props.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		ShaderWarmup struct {
+			PostEffects []struct {
+				Kind string `json:"kind"`
+				Mode string `json:"mode"`
+			} `json:"postEffects"`
+			Particles []struct {
+				Blend        string `json:"blend"`
+				Soft         bool   `json:"soft"`
+				Compute      bool   `json:"compute"`
+				ParticleMask bool   `json:"particleMask"`
+			} `json:"particles"`
+		} `json:"shaderWarmup"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.ShaderWarmup.PostEffects) != 3 ||
+		decoded.ShaderWarmup.PostEffects[0].Kind != "dof" ||
+		decoded.ShaderWarmup.PostEffects[1].Kind != "taa" ||
+		decoded.ShaderWarmup.PostEffects[2].Kind != "bloom" ||
+		decoded.ShaderWarmup.PostEffects[2].Mode != "mip" {
+		t.Fatalf("postEffects = %+v", decoded.ShaderWarmup.PostEffects)
+	}
+	if len(decoded.ShaderWarmup.Particles) != 1 {
+		t.Fatalf("particles = %+v, want 1 entry", decoded.ShaderWarmup.Particles)
+	}
+	p := decoded.ShaderWarmup.Particles[0]
+	if p.Blend != string(BlendAdditive) || !p.Soft || !p.Compute || !p.ParticleMask {
+		t.Fatalf("particle record = %+v", p)
+	}
+}
+
 func TestShaderWarmupOmittedWhenEmpty(t *testing.T) {
 	for name, warmup := range map[string]*ShaderWarmup{
 		"nil":         nil,

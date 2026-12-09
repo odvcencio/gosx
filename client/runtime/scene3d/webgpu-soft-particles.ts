@@ -109,14 +109,11 @@ function wgpuCreateSoftParticles(resources: () => any) {
     return wgpuSoftParticleInverseDistance(system.entry) > 0 ? system : null;
   }
   return {
+    prepare: function(blends: string[]) { var r = resources(); for (var i = 0; i < blends.length; i++) pipelineFor(r, blends[i] || "alpha"); },
     // plan reports whether this frame needs the soft continuation pass.
-    plan: function(records: any[], depthView: any): boolean {
-      return !!depthView && Array.isArray(records) && records.some(function(record: any) { return !!softSystem(record); });
-    },
+    plan: function(records: any[], depthView: any): boolean { return !!depthView && Array.isArray(records) && records.some(function(record: any) { return !!softSystem(record); }); },
     // hard returns the records the main pass draws: everything not soft.
-    hard: function(records: any[]) {
-      return records.filter(function(record: any) { return !softSystem(record); });
-    },
+    hard: function(records: any[]) { return records.filter(function(record: any) { return !softSystem(record); }); },
     // beginPass ends the main pass and reopens its targets with read-only depth.
     beginPass: function(encoder: any, pass: any, descriptor: any) {
       pass.end();

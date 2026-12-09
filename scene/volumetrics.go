@@ -68,8 +68,8 @@ type VolumetricFogConfig struct {
 	SunColor          [3]float64        `json:"sunColor,omitempty"`
 	SunDirection      [3]float64        `json:"sunDirection,omitempty"`
 	SunIntensity      float64           `json:"sunIntensity,omitempty"`
-	TemporalBlend     float64           `json:"temporalBlend,omitempty"`
-	Jitter            bool              `json:"jitter,omitempty"`
+	TemporalBlend     float64           `json:"temporalBlend"`
+	Jitter            bool              `json:"jitter"`
 	ExtinctionScale   float64           `json:"extinctionScale,omitempty"`
 	GodRaysIntensity  float64           `json:"godRaysIntensity,omitempty"`
 	Lights            []VolumetricLight `json:"lights,omitempty"`

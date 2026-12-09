@@ -280,10 +280,17 @@ function sceneGetLazyChunkTelemetry(): { dedupHits: number; entries: Record<stri
   return { dedupHits: sceneLazyDedupHits, entries };
 }
 
+// sceneShaderWarmupSpec is the scene's warm-up declaration. Props carry it flat
+// (Props.shaderWarmup) or nested under the scene (props.scene.shaderWarmup); chunk
+// selection, compute loading and frame dispatch all read it here.
+function sceneShaderWarmupSpec(props: any): any {
+  return (props && (props.shaderWarmup || (props.scene && props.scene.shaderWarmup))) || null;
+}
+
 // sceneShaderWarmupFrame returns this frame's warm-up bundle, or null. The
 // chunk lowers materials with the base's material profile, passed in here.
 function sceneShaderWarmupFrame(mount: any, props: any, renderer: any): any {
-  const api: any = props && props.shaderWarmup && (window as any).__gosx_scene3d_warmup_api;
+  const api: any = sceneShaderWarmupSpec(props) && (window as any).__gosx_scene3d_warmup_api;
   return api ? api.frame(mount, props, renderer, sceneObjectMaterialProfile) : null;
 }
 

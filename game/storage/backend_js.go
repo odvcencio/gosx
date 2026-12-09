@@ -102,6 +102,25 @@ func (s BrowserStore) Keys(prefix string, limit int) (keys []string, err error) 
 
 func storageRecover(operation string, err *error) {
 	if recovered := recover(); recovered != nil {
-		*err = fmt.Errorf("storage: %s: %v", operation, recovered)
+		*err = wrapRecovered("storage: "+operation, recovered)
 	}
+}
+
+// isQuotaExceeded reports whether a thrown JavaScript value is a
+// QuotaExceededError DOMException.
+func isQuotaExceeded(v js.Value) bool {
+	if v.IsUndefined() || v.IsNull() || v.Type() != js.TypeObject {
+		return false
+	}
+	name := v.Get("name")
+	return name.Type() == js.TypeString && name.String() == "QuotaExceededError"
+}
+
+// wrapRecovered formats a recovered panic from a JavaScript call, wrapping
+// ErrQuotaExceeded when the thrown value is a quota error.
+func wrapRecovered(prefix string, recovered any) error {
+	if thrown, ok := recovered.(js.Error); ok && isQuotaExceeded(thrown.Value) {
+		return fmt.Errorf("%s: %w: %v", prefix, ErrQuotaExceeded, recovered)
+	}
+	return fmt.Errorf("%s: %v", prefix, recovered)
 }
