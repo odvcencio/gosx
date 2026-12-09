@@ -395,7 +395,8 @@ func (s *IndexedDBStore) dispatchOp(ctx context.Context, op idbOp) (idbOpResult,
 }
 
 // ReadFresh bypasses tab-local cache and reads key directly from durable
-// IndexedDB (or Fallback when unavailable), refreshing s.cache to match.
+// IndexedDB (or Fallback when unavailable). Pending local writes keep their
+// cached value until the writer finishes processing them.
 func (s *IndexedDBStore) ReadFresh(ctx context.Context, key string) (string, bool, error) {
 	if s == nil {
 		return "", false, ErrNoBackend
@@ -456,7 +457,8 @@ func (s *IndexedDBStore) readFromFallbackLocked(ctx context.Context, key string)
 
 // SetDurable writes key and blocks until the IndexedDB transaction commits and
 // post-commit readback confirms the stored value. On error (e.g. QuotaExceeded
-// or transaction abort), s.cache[key] is restored to the actual persisted state.
+// or transaction abort), the cache reflects the persisted state unless a newer
+// local write is pending.
 func (s *IndexedDBStore) SetDurable(ctx context.Context, key, value string) error {
 	if s == nil {
 		return ErrNoBackend
@@ -812,9 +814,8 @@ func (s *IndexedDBStore) pendingForLocked(key string) int {
 	return 0
 }
 
-// applySyncedKey sets the cache entry for key from the backend after a failed
-// write, unless more than self other writes to the key are still pending: the
-// newest of those decides the value.
+// applySyncedKey updates the cache from the backend while preserving newer
+// queued writes. self counts the pending write this call is settling, if any.
 func (s *IndexedDBStore) applySyncedKey(key, val string, exists bool, self int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

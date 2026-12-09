@@ -2,7 +2,10 @@
 
 package storage
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 func (s *IndexedDBStore) start() {
 	defer close(s.loopDone)
@@ -143,13 +146,7 @@ func (s *IndexedDBStore) nativeReadFresh(fb Backend, key string) (string, bool, 
 		if err != nil {
 			return "", false, err
 		}
-		s.mu.Lock()
-		if ok {
-			s.cache[key] = v
-		} else {
-			delete(s.cache, key)
-		}
-		s.mu.Unlock()
+		s.applySyncedKey(key, v, ok, 0)
 		return v, ok, nil
 	}
 	s.mu.RLock()
@@ -169,9 +166,7 @@ func (s *IndexedDBStore) nativeSetDurable(fb Backend, key, value string) error {
 			return err
 		}
 	}
-	s.mu.Lock()
-	s.cache[key] = value
-	s.mu.Unlock()
+	s.applySyncedKey(key, value, true, 0)
 	return nil
 }
 
@@ -179,15 +174,11 @@ func (s *IndexedDBStore) nativeSwapIfMatch(fb Backend, op idbOp) (string, bool, 
 	if fb != nil {
 		if cas, ok := fb.(CASBackend); ok {
 			actual, exists, err := cas.SwapIfMatch(context.Background(), op.key, op.expectVal, op.expectExists, op.value)
-			s.mu.Lock()
 			if err == nil {
-				s.cache[op.key] = op.value
-			} else if exists {
-				s.cache[op.key] = actual
-			} else if err == ErrConflict {
-				delete(s.cache, op.key)
+				s.applySyncedKey(op.key, op.value, true, 0)
+			} else if exists || errors.Is(err, ErrConflict) {
+				s.applySyncedKey(op.key, actual, exists, 0)
 			}
-			s.mu.Unlock()
 			return actual, exists, err
 		}
 		// Without an atomic fallback, a read then a write would race with other tabs.

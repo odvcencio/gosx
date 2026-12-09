@@ -7,6 +7,7 @@ import (
 	"errors"
 	"syscall/js"
 	"testing"
+	"time"
 )
 
 func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
@@ -42,6 +43,7 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 	mockJS := `
 		(function() {
 			const stores = new Map();
+			let pauseGet, resumeGet;
 			function fire(obj, prop, ev) {
 				setTimeout(() => { if (typeof obj[prop] === "function") obj[prop](ev); }, 0);
 			}
@@ -77,7 +79,14 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 								const req = { result: null, onsuccess: null, onerror: null, error: null };
 								const exists = rec.map.has(key);
 								req.result = exists ? { key, value: rec.map.get(key) } : undefined;
-								fire(req, "onsuccess", { target: req });
+								if (pauseGet) {
+									const notify = pauseGet;
+									pauseGet = null;
+									resumeGet = () => fire(req, "onsuccess", { target: req });
+									notify();
+								} else {
+									fire(req, "onsuccess", { target: req });
+								}
 								return req;
 							},
 							put: (row) => {
@@ -102,6 +111,8 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 				};
 			}
 			return {
+				pauseGet: (notify) => { pauseGet = notify; },
+				resumeGet: () => { if (resumeGet) { resumeGet(); resumeGet = null; } },
 				open: (name) => {
 					const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null, error: null };
 					const db = makeDB(name);
@@ -137,6 +148,7 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen OpenIndexedDB failed: %v", err)
 	}
+	defer s2.Close()
 	if got, ok := s2.Get("dynasty.save1"); !ok || got != "payload-1" {
 		t.Fatalf("hydrated Get = (%q, %v), want payload-1", got, ok)
 	}
@@ -174,7 +186,40 @@ func TestIndexedDBJSStoreOpenHydrateWriteFlushAndFallback(t *testing.T) {
 	if err := s3.SetDurable(ctx, "dynasty.big", "__QUOTA_FAIL__"); err == nil || !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("SetDurable quota failure = %v, want ErrQuotaExceeded", err)
 	}
-	_ = s2.Close()
+	// A fresh read returns its durable value without undoing a local pending Set.
+	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	entered := make(chan struct{}, 1)
+	notify := js.FuncOf(func(js.Value, []js.Value) any {
+		entered <- struct{}{}
+		return nil
+	})
+	defer notify.Release()
+	factory.Call("pauseGet", notify)
+	defer factory.Call("resumeGet")
+	readDone := make(chan idbOpResult, 1)
+	go func() {
+		v, exists, err := s2.ReadFresh(wait, "dynasty.save1")
+		readDone <- idbOpResult{value: v, exists: exists, err: err}
+	}()
+	select {
+	case <-entered:
+	case <-wait.Done():
+		t.Fatal(wait.Err())
+	}
+	if err := s2.Set("dynasty.save1", "queued"); err != nil {
+		t.Fatal(err)
+	}
+	factory.Call("resumeGet")
+	if read := <-readDone; read.err != nil || !read.exists || read.value != "payload-tab2" {
+		t.Fatalf("ReadFresh = %+v, want previous durable value payload-tab2", read)
+	}
+	if err := s2.Flush(wait); err != nil {
+		t.Fatal(err)
+	}
+	if got, exists := s2.Get("dynasty.save1"); !exists || got != "queued" {
+		t.Fatalf("Get after Flush = (%q, %v), want queued", got, exists)
+	}
 }
 
 // quotaBackend refuses every write, like a browser with a full quota.

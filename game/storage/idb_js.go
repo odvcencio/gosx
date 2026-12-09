@@ -151,13 +151,7 @@ func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
 	case idbOpReadFresh:
 		val, exists, err := s.readKeyFromDB(db, op.key)
 		if err == nil {
-			s.mu.Lock()
-			if exists {
-				s.cache[op.key] = val
-			} else {
-				delete(s.cache, op.key)
-			}
-			s.mu.Unlock()
+			s.applySyncedKey(op.key, val, exists, 0)
 		}
 		if op.resCh != nil {
 			op.resCh <- idbOpResult{value: val, exists: exists, err: err}
@@ -169,9 +163,7 @@ func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
 			s.syncKeyFromDB(db, op.key, 0)
 		} else {
 			s.setLastError(nil)
-			s.mu.Lock()
-			s.cache[op.key] = op.value
-			s.mu.Unlock()
+			s.applySyncedKey(op.key, op.value, true, 0)
 		}
 		if op.resCh != nil {
 			op.resCh <- idbOpResult{value: op.value, exists: err == nil, err: err}
@@ -180,17 +172,9 @@ func (s *IndexedDBStore) handleOp(db js.Value, op idbOp, flushErr *error) {
 		val, exists, err := s.swapKeyInDB(db, op.key, op.expectVal, op.expectExists, op.value)
 		if err == nil {
 			s.setLastError(nil)
-			s.mu.Lock()
-			s.cache[op.key] = op.value
-			s.mu.Unlock()
+			s.applySyncedKey(op.key, op.value, true, 0)
 		} else if errors.Is(err, ErrConflict) {
-			s.mu.Lock()
-			if exists {
-				s.cache[op.key] = val
-			} else {
-				delete(s.cache, op.key)
-			}
-			s.mu.Unlock()
+			s.applySyncedKey(op.key, val, exists, 0)
 		} else {
 			s.setLastError(err)
 			s.syncKeyFromDB(db, op.key, 0)

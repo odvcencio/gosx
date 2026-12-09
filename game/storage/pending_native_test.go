@@ -194,3 +194,113 @@ func TestNativeStartupWriteRetriedAfterRejectionStaysInCache(t *testing.T) {
 		t.Fatalf("Get(k) = %q, backend = %q, want both \"v\"", got, durable)
 	}
 }
+
+type holdCASBackend struct {
+	*holdBackend
+}
+
+func (h holdCASBackend) SwapIfMatch(ctx context.Context, key, expectVal string, expectExists bool, newVal string) (string, bool, error) {
+	v, exists, err := h.MemoryBackend.SwapIfMatch(ctx, key, expectVal, expectExists, newVal)
+	h.entered <- struct{}{}
+	<-h.release
+	return v, exists, err
+}
+
+func TestBackendResultKeepsNewerQueuedWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	for _, tt := range []struct {
+		name         string
+		holdRead     bool
+		holdWrite    bool
+		deleteQueued bool
+		run          func(*IndexedDBStore) idbOpResult
+		want         idbOpResult
+	}{
+		{
+			name:     "read fresh before set",
+			holdRead: true,
+			run: func(s *IndexedDBStore) idbOpResult {
+				v, exists, err := s.ReadFresh(ctx, "k")
+				return idbOpResult{value: v, exists: exists, err: err}
+			},
+			want: idbOpResult{value: "old", exists: true},
+		},
+		{
+			name:         "durable set before delete",
+			holdWrite:    true,
+			deleteQueued: true,
+			run: func(s *IndexedDBStore) idbOpResult {
+				err := s.SetDurable(ctx, "k", "committed")
+				return idbOpResult{err: err}
+			},
+		},
+		{
+			name:         "successful swap before delete",
+			deleteQueued: true,
+			run: func(s *IndexedDBStore) idbOpResult {
+				v, exists, err := s.SwapIfMatch(ctx, "k", "old", true, "committed")
+				return idbOpResult{value: v, exists: exists, err: err}
+			},
+			want: idbOpResult{value: "committed", exists: true},
+		},
+		{
+			name: "conflicting swap before set",
+			run: func(s *IndexedDBStore) idbOpResult {
+				v, exists, err := s.SwapIfMatch(ctx, "k", "stale", true, "committed")
+				return idbOpResult{value: v, exists: exists, err: err}
+			},
+			want: idbOpResult{value: "old", exists: true, err: ErrConflict},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fb := newHoldBackend()
+			_ = fb.MemoryBackend.Set("k", "old")
+			s, err := OpenIndexedDB(ctx, "read-while-write-queued", IndexedDBOptions{Fallback: holdCASBackend{fb}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var release sync.Once
+			unblock := func() { release.Do(func() { close(fb.release) }) }
+			defer unblock()
+
+			if tt.holdRead {
+				fb.arm("", "k")
+			} else if tt.holdWrite {
+				fb.arm("k", "")
+			}
+			result := make(chan idbOpResult, 1)
+			go func() { result <- tt.run(s) }()
+			select {
+			case <-fb.entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			if tt.deleteQueued {
+				err = s.Delete("k")
+			} else {
+				err = s.Set("k", "queued")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			unblock()
+			got := <-result
+			if got.value != tt.want.value || got.exists != tt.want.exists || !errors.Is(got.err, tt.want.err) {
+				t.Fatalf("operation result = %+v, want %+v", got, tt.want)
+			}
+			if err := s.Flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+			value, exists := s.Get("k")
+			durable, durableExists := fb.MemoryBackend.Get("k")
+			if value != durable || exists != durableExists || exists == tt.deleteQueued || (exists && value != "queued") {
+				t.Errorf("after Flush: cache = (%q, %v), backend = (%q, %v), queued delete = %v", value, exists, durable, durableExists, tt.deleteQueued)
+			}
+		})
+	}
+}
