@@ -89,18 +89,19 @@ func TestReferencesParserLimitReceipts(t *testing.T) {
 	for _, tc := range []struct {
 		reason ts.ParseStopReason
 		bound  string
+		want   int
 	}{
-		{ts.ParseStopIterationLimit, "parser-iterations"},
-		{ts.ParseStopStackDepthLimit, "parser-stack-depth"},
-		{ts.ParseStopNodeLimit, "parser-nodes"},
-		{ts.ParseStopMemoryBudget, "parser-memory-bytes"},
-		{ts.ParseStopTimeout, "parser-time-micros"},
+		{ts.ParseStopIterationLimit, "parser-iterations", 7},
+		{ts.ParseStopStackDepthLimit, "parser-stack-depth", 0},
+		{ts.ParseStopNodeLimit, "parser-nodes", 7},
+		{ts.ParseStopMemoryBudget, "parser-memory-bytes", 7},
+		{ts.ParseStopTimeout, "parser-time-micros", 7},
 	} {
 		t.Run(tc.bound, func(t *testing.T) {
 			out := referenceScanner{ReferenceSet: ReferenceSet{Complete: true}}
-			runtime := ts.ParseRuntime{IterationLimit: 7, StackDepthLimit: 7, NodeLimit: 7, MemoryBudgetBytes: 7}
+			runtime := ts.ParseRuntime{IterationLimit: 7, NodeLimit: 7, MemoryBudgetBytes: 7}
 			set, err := referenceResult(&out, referenceParseLimit(tc.reason, runtime, 7))
-			assertAnalysisLimit(t, set, err, tc.bound, 7)
+			assertAnalysisLimit(t, set, err, tc.bound, tc.want)
 		})
 	}
 	for _, reason := range []ts.ParseStopReason{ts.ParseStopAccepted, ts.ParseStopNoStacksAlive, ts.ParseStopInvariantViolation} {

@@ -18,6 +18,7 @@ const (
 	gsxExternalNameAttributeExpression = "jsx_attribute_expression"
 	gsxExternalNameText                = "jsx_text"
 	gsxExternalNameRawText             = "jsx_raw_text"
+	gsxExternalNameRawStyleText        = "jsx_raw_style_text"
 	gsxExternalNameAutoSemicolon       = "_automatic_semicolon"
 )
 
@@ -35,28 +36,42 @@ type gsxScanner struct {
 	idxAttributeExpression int
 	idxText                int
 	idxRawText             int
+	idxRawStyleText        int
 	idxAutoSemicolon       int
 }
 
 // newGSXScanner binds a scanner to lang and resolves the external indices.
 func newGSXScanner(lang *gotreesitter.Language) *gsxScanner {
-	s := &gsxScanner{
+	idxRawText := externalIndexByName(lang, gsxExternalNameRawText)
+	idxRawStyleText := externalIndexByName(lang, gsxExternalNameRawStyleText)
+	if idxRawStyleText < 0 && idxRawText >= 0 {
+		// When grammargen folds the sole Alias(jsx_raw_style_text -> jsx_raw_text)
+		// into SymbolNames, both script and style externals appear under
+		// "jsx_raw_text" in declaration order (script first, style second).
+		idxRawStyleText = externalIndexByNameAfter(lang, gsxExternalNameRawText, idxRawText+1)
+	}
+	return &gsxScanner{
 		lang:                   lang,
 		idxAttributeExpression: externalIndexByName(lang, gsxExternalNameAttributeExpression),
 		idxText:                externalIndexByName(lang, gsxExternalNameText),
-		idxRawText:             externalIndexByName(lang, gsxExternalNameRawText),
+		idxRawText:             idxRawText,
+		idxRawStyleText:        idxRawStyleText,
 		idxAutoSemicolon:       externalIndexByName(lang, gsxExternalNameAutoSemicolon),
 	}
-	return s
 }
 
 // externalIndexByName returns the validSymbols index of the named external
 // token, or -1 when the language does not declare it.
 func externalIndexByName(lang *gotreesitter.Language, name string) int {
-	if lang == nil {
+	return externalIndexByNameAfter(lang, name, 0)
+}
+
+func externalIndexByNameAfter(lang *gotreesitter.Language, name string, start int) int {
+	if lang == nil || start < 0 {
 		return -1
 	}
-	for i, sym := range lang.ExternalSymbols {
+	for i := start; i < len(lang.ExternalSymbols); i++ {
+		sym := lang.ExternalSymbols[i]
 		if int(sym) < len(lang.SymbolNames) && lang.SymbolNames[sym] == name {
 			return i
 		}
@@ -69,19 +84,10 @@ func (s *gsxScanner) externalSymbol(idx int) gotreesitter.Symbol {
 	return s.lang.ExternalSymbols[idx]
 }
 
-func (s *gsxScanner) Create() any { return nil }
-
-func (s *gsxScanner) Destroy(payload any) {}
-
+func (s *gsxScanner) Create() any                           { return nil }
+func (s *gsxScanner) Destroy(payload any)                   {}
 func (s *gsxScanner) Serialize(payload any, buf []byte) int { return 0 }
-
-func (s *gsxScanner) Deserialize(payload any, buf []byte) {}
-
-func (s *gsxScanner) SupportsIncrementalReuse() bool { return true }
-
-func (s *gsxScanner) ExternalScannerIsStateless() bool { return true }
-
-func (s *gsxScanner) PreservesStateOnScanFailure() bool { return true }
+func (s *gsxScanner) Deserialize(payload any, buf []byte)   {}
 
 func (s *gsxScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if s == nil || s.lang == nil {
@@ -89,10 +95,15 @@ func (s *gsxScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validS
 	}
 	// Raw text is only valid immediately inside <script>/<style>, so the
 	// parser's validSymbols tells us when to swallow the body verbatim.
-	// Check it before the ordinary text scan: inside a raw-text element the
-	// `<` and `{` terminators of scanGSXText do not apply.
+	// Check each tag-specific raw-text token before ordinary text so
+	// `<script>` only closes on `</script>` and `<style>` only on `</style>`.
 	if gsxValid(validSymbols, s.idxRawText) {
-		if s.scanRawText(lexer) {
+		if s.scanRawText(lexer, "script", s.idxRawText) {
+			return true
+		}
+	}
+	if gsxValid(validSymbols, s.idxRawStyleText) {
+		if s.scanRawText(lexer, "style", s.idxRawStyleText) {
 			return true
 		}
 	}
@@ -104,8 +115,6 @@ func (s *gsxScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validS
 			return true
 		}
 	}
-	// Go's terminator rule comes last. The GSX externals win any position
-	// where both are valid, because GSX text may start with a newline.
 	if gsxValid(validSymbols, s.idxAutoSemicolon) {
 		if s.scanAutomaticSemicolon(lexer) {
 			return true
@@ -166,33 +175,17 @@ func (s *gsxScanner) scanAutomaticSemicolon(lexer *gotreesitter.ExternalLexer) b
 	}
 }
 
-// rawTextCloseTags are the closing tags that terminate a raw-text body. HTML
-// forbids nesting these elements, so the first match always closes the body
-// the scanner is currently inside.
-var rawTextCloseTags = []string{"script", "style"}
-
-// scanRawText consumes a <script>/<style> body together with its closing tag,
-// emitting the whole span as one jsx_raw_text token. `<` and `{` carry no GSX
-// meaning here — `if (a < b) { f(); }` is script source, not an element
-// followed by an expression hole.
-//
-// The closing tag is part of the token because the grammar rule owns no
-// separate closing element; see jsx_raw_text_element in grammar.go for why.
-// RawTextBody strips the tag back off for consumers.
-//
-// Returning false when no closing tag is found is essential: the parser can
-// offer jsx_raw_text in states that are not really inside a raw-text element,
-// and a greedy scan would otherwise swallow the rest of the file.
-func (s *gsxScanner) scanRawText(lexer *gotreesitter.ExternalLexer) bool {
+// scanRawText consumes a <script> or <style> body together with its matching
+// closing tag, emitting the whole span as one raw-text token. `<` and `{` carry
+// no GSX meaning here — `if (a < b) { f(); }` is script source, not an element
+// followed by an expression hole, and `</style>` inside `<script>` (or
+// `</script>` inside `<style>`) does not close the outer element.
+func (s *gsxScanner) scanRawText(lexer *gotreesitter.ExternalLexer, closeTag string, symIdx int) bool {
 	// A body whose first non-space character is `{` is a GSX expression hole,
 	// not script source: `<script>{ClientScript()}</script>` injects the value
 	// of a Go call. Declining here hands the position to
 	// jsx_expression_container. Returning false discards whatever this scan
 	// advanced over, so the parser re-reads from the same place.
-	//
-	// The cost is that an inline script cannot OPEN with a bare JS block. Put
-	// a statement before it, or move the script to a .js asset. Interpolation
-	// is the far more common shape and predates raw-text elements.
 	for {
 		ch := lexer.Lookahead()
 		if ch == 0 {
@@ -214,9 +207,9 @@ func (s *gsxScanner) scanRawText(lexer *gotreesitter.ExternalLexer) bool {
 			return false
 		}
 		if ch == '<' {
-			if s.consumeRawTextCloseTag(lexer) {
+			if s.consumeRawTextCloseTag(lexer, closeTag) {
 				lexer.MarkEnd()
-				lexer.SetResultSymbol(s.externalSymbol(s.idxRawText))
+				lexer.SetResultSymbol(s.externalSymbol(symIdx))
 				return true
 			}
 			continue
@@ -225,11 +218,10 @@ func (s *gsxScanner) scanRawText(lexer *gotreesitter.ExternalLexer) bool {
 	}
 }
 
-// consumeRawTextCloseTag advances over `</script>` or `</style>` (tag names are
-// case-insensitive in HTML) and reports whether it matched. On a non-match the
-// lexer has still advanced; scanRawText treats those characters as body text,
-// which is correct because they were not a closing tag.
-func (s *gsxScanner) consumeRawTextCloseTag(lexer *gotreesitter.ExternalLexer) bool {
+// consumeRawTextCloseTag advances over `</<closeTag>>` (case-insensitive in
+// HTML) and reports whether it matched. On a non-match the lexer has still
+// advanced; scanRawText treats those characters as body text.
+func (s *gsxScanner) consumeRawTextCloseTag(lexer *gotreesitter.ExternalLexer, closeTag string) bool {
 	lexer.Advance(false) // '<'
 	if lexer.Lookahead() != '/' {
 		return false
@@ -246,13 +238,13 @@ func (s *gsxScanner) consumeRawTextCloseTag(lexer *gotreesitter.ExternalLexer) b
 			break
 		}
 		name = append(name, ch)
-		if len(name) > len("script") {
+		if len(name) > len(closeTag) {
 			return false
 		}
 		lexer.Advance(false)
 	}
 
-	if !isRawTextTag(string(name)) {
+	if string(name) != closeTag {
 		return false
 	}
 	// Allow whitespace before `>`, as HTML does: `</script >`.
@@ -268,15 +260,6 @@ func (s *gsxScanner) consumeRawTextCloseTag(lexer *gotreesitter.ExternalLexer) b
 	}
 	lexer.Advance(false)
 	return true
-}
-
-func isRawTextTag(name string) bool {
-	for _, tag := range rawTextCloseTags {
-		if name == tag {
-			return true
-		}
-	}
-	return false
 }
 
 // scanGSXText consumes characters that are valid inside GSX text (anything

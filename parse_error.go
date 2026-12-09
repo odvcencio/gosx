@@ -107,7 +107,7 @@ func DescribeParseError(root *gotreesitter.Node, source []byte, lang *gotreesitt
 	snippet := sourceLine(source, point.Row)
 
 	if shouldApproximateParsePoint(node, text) {
-		line, column, snippet, text = approximateParsePoint(text, source)
+		line, column, snippet, text = approximateParsePoint(node, text, source)
 	}
 
 	switch {
@@ -172,18 +172,19 @@ func shouldApproximateParsePoint(node *gotreesitter.Node, text string) bool {
 	if node == nil {
 		return false
 	}
-	point := node.StartPoint()
 	return node.IsError() &&
-		point.Row == 0 &&
-		point.Column == 0 &&
 		node.ChildCount() > 0 &&
 		strings.Contains(text, "\n")
 }
 
-func approximateParsePoint(text string, source []byte) (line int, column int, snippet string, excerpt string) {
+func approximateParsePoint(node *gotreesitter.Node, text string, source []byte) (line int, column int, snippet string, excerpt string) {
+	baseRow := 0
+	if node != nil {
+		baseRow = int(node.StartPoint().Row)
+	}
 	lines := strings.Split(strings.TrimRight(text, "\r\n\t "), "\n")
 	if len(lines) == 0 {
-		return 1, 1, sourceLine(source, 0), ""
+		return baseRow + 1, 1, sourceLine(source, uint32(baseRow)), ""
 	}
 
 	target := len(lines) - 1
@@ -199,7 +200,8 @@ func approximateParsePoint(text string, source []byte) (line int, column int, sn
 		break
 	}
 
-	snippet = sourceLine(source, uint32(target))
+	sourceRow := baseRow + target
+	snippet = sourceLine(source, uint32(sourceRow))
 	if snippet == "" {
 		snippet = strings.TrimRight(lines[target], "\r")
 	}
@@ -216,7 +218,7 @@ func approximateParsePoint(text string, source []byte) (line int, column int, sn
 		excerpt = strings.TrimSpace(trimmedSnippet)
 	}
 
-	return target + 1, column, trimmedSnippet, excerpt
+	return sourceRow + 1, column, trimmedSnippet, excerpt
 }
 
 func caretPadding(snippet string, column int) string {

@@ -23,13 +23,17 @@ func main() {
 		out = os.Args[1]
 	}
 
-	_, blob, err := gosx.GenerateLanguageAndBlob(gosx.GosxGrammar())
+	lang, blob, err := gosx.GenerateLanguageAndBlob(gosx.GosxGrammar())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "generate grammar:", err)
 		os.Exit(1)
 	}
 	if len(blob) == 0 {
 		fmt.Fprintln(os.Stderr, "generate grammar: empty blob")
+		os.Exit(1)
+	}
+	if err := gosx.ValidateGrammarBlob(blob); err != nil {
+		fmt.Fprintln(os.Stderr, "validate generated blob:", err)
 		os.Exit(1)
 	}
 
@@ -42,5 +46,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "write blob:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("wrote %s (%d bytes)\n", abs, len(blob))
+	fmt.Printf("wrote %s (%d bytes, %d states, %d external lex states)\n",
+		abs, len(blob), lang.StateCount, len(lang.ExternalLexStates))
 }
