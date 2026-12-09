@@ -60,6 +60,7 @@ type Document struct {
 	Environment        scene.EnvironmentIR        `json:"environment,omitzero"`
 	PostEffects        []json.RawMessage          `json:"postEffects,omitempty"`
 	ComputeGraphs      []scene.ComputeGraphIR     `json:"computeGraphs,omitempty"`
+	Deformables        []scene.DeformableIR       `json:"deformables,omitempty"`
 	PostFXMaxPixels    int                        `json:"postFXMaxPixels,omitempty"`
 	ShadowMaxPixels    int                        `json:"shadowMaxPixels,omitempty"`
 	GPUDriven          json.RawMessage            `json:"gpuDriven,omitempty"`
@@ -409,6 +410,7 @@ func validateDocument(report *Report, doc Document, opts Options) {
 	}
 	validateEnvironment(report, doc.Environment)
 	validateComputeGraphs(report, doc.ComputeGraphs, addID)
+	validateDeformables(report, doc.Deformables, addID, targetIDs, opts)
 	for i, raw := range doc.PostEffects {
 		validatePostEffect(report, raw, fmt.Sprintf("postEffects[%d]", i))
 	}
@@ -498,6 +500,122 @@ func validateComputeGraphs(report *Report, graphs []scene.ComputeGraphIR, addID 
 		}
 		if _, err := scene.DecodeElioArtifact(raw); err != nil {
 			report.add(Error, "scene.compute_graph.invalid_module", err.Error(), path+".module", g.ID, nil)
+		}
+	}
+}
+
+func validateDeformables(report *Report, items []scene.DeformableIR, addID func(id, path string, required bool), targetIDs map[string]struct{}, opts Options) {
+	for i, d := range items {
+		path := fmt.Sprintf("deformables[%d]", i)
+		addID(d.ID, path+".id", true)
+
+		target := strings.TrimSpace(d.TargetObjectID)
+		if target == "" {
+			report.add(Error, "scene.deformable.target_missing", "Deformable requires a non-empty targetObjectId", path+".targetObjectId", d.ID, nil)
+		} else if _, ok := targetIDs[target]; !ok {
+			severity := Warn
+			if opts.Strict {
+				severity = Error
+			}
+			report.add(severity, "scene.deformable.unknown_target", "Deformable targetObjectId does not match any object, model, or instanced mesh in this SceneIR", path+".targetObjectId", d.ID, map[string]any{"targetObjectId": target})
+		}
+
+		kind := strings.ToLower(strings.TrimSpace(string(d.Kind)))
+		if kind != "" && kind != string(scene.DeformableCloth) && kind != string(scene.DeformableSoftBody) && kind != string(scene.DeformableShell) {
+			report.add(Error, "scene.deformable.invalid_kind", "Deformable kind must be cloth, softbody, or shell", path+".kind", d.ID, map[string]any{"kind": d.Kind})
+		}
+
+		mode := strings.ToLower(strings.TrimSpace(string(d.Solver.CollisionMode)))
+		if mode != "" && mode != string(scene.DeformableCollisionAnalytical) && mode != string(scene.DeformableCollisionDAT) {
+			report.add(Error, "scene.deformable.invalid_collision_mode", "Deformable solver.collisionMode must be analytical or dat", path+".solver.collisionMode", d.ID, map[string]any{"collisionMode": d.Solver.CollisionMode})
+		}
+
+		histPolicy := strings.ToLower(strings.TrimSpace(d.Solver.HistoryAtStepStart))
+		switch histPolicy {
+		case "", "carry", "clear", "keep_scale", "reset_scale":
+		default:
+			report.add(Error, "scene.deformable.invalid_history_policy", "Deformable solver.historyAtStepStart must be carry, clear, keep_scale, or reset_scale", path+".solver.historyAtStepStart", d.ID, map[string]any{"historyAtStepStart": d.Solver.HistoryAtStepStart})
+		}
+
+		initPolicy := strings.ToLower(strings.TrimSpace(d.Solver.Initialization))
+		switch initPolicy {
+		case "", "inertia-adaptive", "inertia-velocity-only", "inertia-full":
+		default:
+			report.add(Error, "scene.deformable.invalid_initialization", "Deformable solver.initialization must be inertia-adaptive, inertia-velocity-only, or inertia-full", path+".solver.initialization", d.ID, map[string]any{"initialization": d.Solver.Initialization})
+		}
+
+		scaleResp := strings.ToLower(strings.TrimSpace(d.Solver.ScaleResponse))
+		switch scaleResp {
+		case "", "legacy", "original", "log_reciprocal":
+		default:
+			report.add(Error, "scene.deformable.invalid_scale_response", "Deformable solver.scaleResponse must be legacy, original, or log_reciprocal", path+".solver.scaleResponse", d.ID, map[string]any{"scaleResponse": d.Solver.ScaleResponse})
+		}
+
+		if d.Solver.Substeps < 0 {
+			report.add(Error, "scene.deformable.invalid_substeps", "Deformable solver.substeps must not be negative", path+".solver.substeps", d.ID, map[string]any{"substeps": d.Solver.Substeps})
+		}
+		if d.Solver.Iterations < 0 {
+			report.add(Error, "scene.deformable.invalid_iterations", "Deformable solver.iterations must not be negative", path+".solver.iterations", d.ID, map[string]any{"iterations": d.Solver.Iterations})
+		}
+		if len(d.Solver.TierIterations) > 0 {
+			tiers := make([]string, 0, len(d.Solver.TierIterations))
+			for tier := range d.Solver.TierIterations {
+				tiers = append(tiers, tier)
+			}
+			sort.Strings(tiers)
+			for _, tier := range tiers {
+				if iters := d.Solver.TierIterations[tier]; iters < 0 {
+					report.add(Error, "scene.deformable.invalid_tier_iterations", "Deformable solver.tierIterations entries must not be negative", path+".solver.tierIterations."+tier, d.ID, map[string]any{"tier": tier, "iterations": iters})
+				}
+			}
+		}
+
+		validateNumericFields(report, d.ID, path+".material", map[string]float64{
+			"density":                  d.Material.Density,
+			"mu":                       d.Material.Mu,
+			"lambda":                   d.Material.Lambda,
+			"thickness":                d.Material.Thickness,
+			"bendingStiffness":         d.Material.BendingStiffness,
+			"friction":                 d.Material.Friction,
+			"damping":                  d.Material.Damping,
+			"plasticYieldAngle":        d.Material.PlasticYieldAngle,
+			"plasticHardening":         d.Material.PlasticHardening,
+			"fractureStretchThreshold": d.Material.FractureStretchThreshold,
+		})
+		validateNonNegativeNumericFields(report, d.ID, path+".material", map[string]float64{
+			"density":                  d.Material.Density,
+			"mu":                       d.Material.Mu,
+			"lambda":                   d.Material.Lambda,
+			"thickness":                d.Material.Thickness,
+			"bendingStiffness":         d.Material.BendingStiffness,
+			"friction":                 d.Material.Friction,
+			"damping":                  d.Material.Damping,
+			"plasticYieldAngle":        d.Material.PlasticYieldAngle,
+			"plasticHardening":         d.Material.PlasticHardening,
+			"fractureStretchThreshold": d.Material.FractureStretchThreshold,
+		})
+		validateNumericFields(report, d.ID, path+".solver", map[string]float64{
+			"contactRadius": d.Solver.ContactRadius,
+			"queryRadius":   d.Solver.QueryRadius,
+			"datRelaxation": d.Solver.DATRelaxation,
+		})
+		validateNonNegativeNumericFields(report, d.ID, path+".solver", map[string]float64{
+			"contactRadius": d.Solver.ContactRadius,
+			"queryRadius":   d.Solver.QueryRadius,
+			"datRelaxation": d.Solver.DATRelaxation,
+		})
+		validateNumericFields(report, d.ID, path, map[string]float64{
+			"windCoupling":  d.WindCoupling,
+			"oceanCoupling": d.OceanCoupling,
+		})
+		validateNonNegativeNumericFields(report, d.ID, path, map[string]float64{
+			"windCoupling":  d.WindCoupling,
+			"oceanCoupling": d.OceanCoupling,
+		})
+		for j, v := range d.PinnedVertices {
+			if v < 0 {
+				report.add(Error, "scene.deformable.invalid_pinned_vertex", "Deformable pinnedVertices indices must not be negative", fmt.Sprintf("%s.pinnedVertices[%d]", path, j), d.ID, map[string]any{"index": v})
+			}
 		}
 	}
 }

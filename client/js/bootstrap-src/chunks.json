@@ -835,6 +835,13 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-deformable.js",
+      "sources": [
+        "../runtime/scene3d/deformable-wgpu.ts",
+        "../runtime/scene3d/deformable-host-wgpu.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-zoom.js",
       "sources": [
         "../runtime/scene3d/mount-pan.ts",

@@ -35,6 +35,9 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 	"ComputeGraphs": func(ir *SceneIR) {
 		ir.ComputeGraphs = append(ir.ComputeGraphs, ComputeGraphIR{ID: "added-graph", Tier: "high"})
 	},
+	"Deformables": func(ir *SceneIR) {
+		ir.Deformables = append(ir.Deformables, DeformableIR{ID: "added-cloth", TargetObjectID: "base-object", Kind: DeformableCloth})
+	},
 	"WaterSystems": func(ir *SceneIR) {
 		ir.WaterSystems = append(ir.WaterSystems, WaterSystemIR{ID: "added-water"})
 	},

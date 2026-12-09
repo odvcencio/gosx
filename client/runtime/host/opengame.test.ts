@@ -42,7 +42,7 @@ function boot(opts: Boot = {}) {
   win.parent = opts.inFrame ? {} : win;
   if (opts.injected) win.OpenGame = { bridge };
   if (opts.dev) win.__OG_DEV__ = 1;
-  let factory: ((api: unknown) => { disposePage(): void }) | undefined;
+  let factory: ((api: unknown) => { disposePage(reuseEngineIDs?: ReadonlySet<string>): void }) | undefined;
   win.__gosx_register_bootstrap_feature = (name: string, f: typeof factory) => { assert.equal(name, "opengame"); factory = f; };
   const context = vm.createContext({ window: win, console, JSON, Promise });
   vm.runInContext(source, context, { filename: "opengame.ts" });
@@ -223,4 +223,42 @@ test("disposePage detaches the handler", async () => {
   await tick();
   t.feature.disposePage();
   assert.equal(t.bridge.handler, null);
+});
+
+
+test("a remounted game receives events after page disposal", async () => {
+  const t = boot({ inFrame: true });
+  t.api.open({ onEvent: t.sink });
+  await tick();
+  t.api.ready();
+  t.feature.disposePage();
+
+  const next: typeof t.events = [];
+  assert.equal(t.api.open({ onEvent: (kind, json) => next.push([kind, JSON.parse(json)]) }), true);
+  t.bridge.event("pause", true);
+  t.api.ready();
+  assert.deepEqual(kinds(next, "pause"), [false, true]);
+  assert.deepEqual(kinds(t.events, "pause"), [false]);
+  assert.equal(t.bridge.readies, 1, "the frame becomes ready only once");
+});
+
+test("the bridge keeps delivering events to a reused engine", async () => {
+  const t = boot({ inFrame: true });
+  t.api.open({ onEvent: t.sink });
+  await tick();
+  t.feature.disposePage(new Set(["game"]));
+  t.bridge.event("pause", true);
+  assert.deepEqual(kinds(t.events, "pause"), [false, true]);
+});
+
+test("an SDK load completed after disposal cannot attach the old game", async () => {
+  let finish!: (value: unknown) => void;
+  const t = boot({ inFrame: true, ensure: () => new Promise(resolve => { finish = resolve; }) });
+  t.api.open({ onEvent: t.sink });
+  t.feature.disposePage();
+  t.win.OpenGame = { bridge: t.bridge };
+  finish({});
+  await tick();
+  assert.equal(t.bridge.handler, null);
+  assert.equal(t.bridge.requests.length, 0);
 });

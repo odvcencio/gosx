@@ -160,7 +160,7 @@ function sceneAtmospherePostUniforms(effect,ctx,webgpu,out) {
   out.fill(0);out.set(sceneAtmosphereInverse(ctx.viewProj),0);
   const camera=ctx.camera;out.set([camera.x||0,camera.y||0,camera.z||0,0],16);
   if(effect.haze)out.set([effect.haze.density,effect.haze.heightFalloff,effect.haze.sunScatter,0],20);
-  const env=ctx.environment||{},sky=env.sky||{mode:"physical"};sceneSkyPhysicalParams(sky,out,24);
+  const env=ctx.environment||{},sky=env.sky||{mode:"physical"};sceneSkyPhysicalParams(sky,out,24);out[60]=out[37];out[61]=out[38];out[62]=out[39]; // The horizon tint rides in vec4 15: the sun-light direction below reuses 37-39.
   const p=out.subarray(24,40),direction=[p[8],p[9],p[10]];
   const sun=[camera.x+direction[0]*10000,camera.y+direction[1]*10000,camera.z+direction[2]*10000,1];
   const clip=Array.from({length:4},(_,r)=>sun.reduce((v,k,c)=>v+ctx.viewProj[c*4+r]*k,0));

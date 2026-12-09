@@ -299,6 +299,47 @@ func (s *Surface) Update(options SurfaceOptions) (err error) {
 	return nil
 }
 
+// SetDeformableTimeScale scales GPU deformable simulation dt on this surface
+// without rebuilding pipelines. Use 0 to freeze cloth while paused, <1 for
+// slow motion, and 1 for real-time play.
+func (s *Surface) SetDeformableTimeScale(scale float64) (err error) {
+	defer surfaceRecover(&err)
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0 || scale > 4 {
+		return errors.New("scene: invalid deformable time scale")
+	}
+	if _, ok := workerBridge(); ok {
+		return errWorkerDOM
+	}
+	handle, err := s.renderer()
+	if err != nil {
+		return err
+	}
+	if handle.Get("setDeformableTimeScale").Type() == js.TypeFunction {
+		handle.Call("setDeformableTimeScale", scale)
+	}
+	return nil
+}
+
+// SetDeformableWind sets an additive world-space wind impulse vector (m/s)
+// applied to GPU deformables on this surface without rebuilding pipelines.
+func (s *Surface) SetDeformableWind(x, y, z float64) (err error) {
+	defer surfaceRecover(&err)
+	if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) || math.IsNaN(z) || math.IsInf(z, 0) {
+		return errors.New("scene: invalid deformable wind vector")
+	}
+	if _, ok := workerBridge(); ok {
+		return errWorkerDOM
+	}
+	handle, err := s.renderer()
+	if err != nil {
+		return err
+	}
+	if handle.Get("setDeformableWind").Type() == js.TypeFunction {
+		handle.Call("setDeformableWind", x, y, z)
+	}
+	return nil
+}
+
 // Resize changes backing pixels only when needed. CSS layout remains owned by
 // the mount. Call Update after a change to schedule a redraw of a static scene.
 func (s *Surface) Resize(width, height int) (changed bool, err error) {

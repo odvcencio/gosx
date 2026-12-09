@@ -144,7 +144,7 @@
   // GLSL and WGSL of the physical sky. Both renderers' sky passes and any
   // pass that reflects the sky include these; inputs come from
   // sceneSkyPhysicalParams.
-  var SCENE_SKY_PHYSICAL_GLSL = `vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g) {
+  var SCENE_SKY_PHYSICAL_GLSL = `vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g, vec3 tint) {
   float zenith = acos(clamp(dir.y, 0., 1.));
   float inv = 1. / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
   vec3 fex = exp(-(betaR.xyz * (8400. * inv) + betaM.xyz * (1250. * inv)));
@@ -158,10 +158,20 @@
   float disk = sun.w <= 1. ? smoothstep(sun.w, sun.w + 0.00002, ct) : 0.;
   vec3 l0 = 0.1 * fex + betaR.w * 19000. * fex * disk;
   vec3 c = (lin + l0) * 0.04 + vec3(0., 0.0003, 0.00075);
-  return pow(max(c, vec3(0.)), vec3(1. / (1.2 + 1.2 * betaM.w)));
+  vec3 rad = pow(max(c, vec3(0.)), vec3(1. / (1.2 + 1.2 * betaM.w)));
+  if (tint.z > 0.) rad *= 1. - tint.z * smoothstep(0.2, 1., dir.y);
+  if (tint.y > 0.) {
+    float hi = floor(tint.x / 65536.), mid = floor(tint.x / 256.) - hi * 256., lo = tint.x - floor(tint.x / 256.) * 256.;
+    vec3 tc = pow(vec3(hi, mid, lo) / 255., vec3(2.2));
+    vec2 d2 = dir.xz, s2 = sun.xz;
+    float face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
+    float k = pow(1. - max(dir.y, 0.), 3.) * face * tint.y;
+    rad = rad * (1. - k) + tc * k;
+  }
+  return rad;
 }`;
 
-  var SCENE_SKY_PHYSICAL_WGSL = `fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32) -> vec3f {
+  var SCENE_SKY_PHYSICAL_WGSL = `fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32, tint: vec3f) -> vec3f {
   let zenith = acos(clamp(dir.y, 0.0, 1.0));
   let inv = 1.0 / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
   let fex = exp(-(betaR.xyz * (8400.0 * inv) + betaM.xyz * (1250.0 * inv)));
@@ -176,7 +186,20 @@
   if (sun.w <= 1.0) { disk = smoothstep(sun.w, sun.w + 0.00002, ct); }
   let l0 = 0.1 * fex + betaR.w * 19000.0 * fex * disk;
   let c = (lin + l0) * 0.04 + vec3f(0.0, 0.0003, 0.00075);
-  return pow(max(c, vec3f(0.0)), vec3f(1.0 / (1.2 + 1.2 * betaM.w)));
+  var rad = pow(max(c, vec3f(0.0)), vec3f(1.0 / (1.2 + 1.2 * betaM.w)));
+  if (tint.z > 0.0) { rad = rad * (1.0 - tint.z * smoothstep(0.2, 1.0, dir.y)); }
+  if (tint.y > 0.0) {
+    let hi = floor(tint.x / 65536.0);
+    let mid = floor(tint.x / 256.0) - hi * 256.0;
+    let lo = tint.x - floor(tint.x / 256.0) * 256.0;
+    let tc = pow(vec3f(hi, mid, lo) / 255.0, vec3f(2.2));
+    let d2 = dir.xz;
+    let s2 = sun.xz;
+    let face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
+    let k = pow(1.0 - max(dir.y, 0.0), 3.0) * face * tint.y;
+    rad = rad * (1.0 - k) + tc * k;
+  }
+  return rad;
 }`;
 
   // --- Ocean ---
@@ -227,6 +250,18 @@
       var scatter = (p[i] * rPhase + p[4 + i] * mPhase) / Math.max(p[i] + p[4 + i], 1e-30);
       var lin = Math.pow(p[3] * scatter * (1 - fex), 1.5) * (1 + (Math.pow(p[3] * scatter * fex, 0.5) - 1) * horizon);
       out[offset + i] = Math.pow(Math.max((lin + 0.1 * fex) * 0.04 + bias[i], 0), exponent);
+    }
+    // ZenithDarken and the horizon tint: the same terms as gosxPhysicalSky.
+    if (p[15] > 0) {
+      var e = Math.max(0, Math.min(1, (dy - 0.2) / 0.8)), scale = 1 - p[15] * (e * e * (3 - 2 * e));
+      for (var d = 0; d < 3; d++) out[offset + d] *= scale;
+    }
+    if (p[14] > 0) {
+      var hi = Math.floor(p[13] / 65536), mid = Math.floor(p[13] / 256) - hi * 256, lo = p[13] - Math.floor(p[13] / 256) * 256;
+      var dd = dx * dx + dz * dz, ss = p[8] * p[8] + p[10] * p[10];
+      var face = 0.5 + 0.5 * (dx * p[8] + dz * p[10]) / Math.sqrt(Math.max(dd * ss, 1e-12));
+      var k = Math.pow(1 - Math.max(dy, 0), 3) * face * p[14], tc = [hi, mid, lo];
+      for (var t = 0; t < 3; t++) out[offset + t] = out[offset + t] * (1 - k) + Math.pow(tc[t] / 255, 2.2) * k;
     }
     return out;
   }
@@ -343,13 +378,14 @@
   function sceneSkyPhysicalSource(kind) {
     if (typeof sceneSkyPhysicalShaderSource === "function") return sceneSkyPhysicalShaderSource(kind);
     return kind === "wgsl"
-      ? "fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32) -> vec3f { return vec3f(0.0); }"
-      : "vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g) { return vec3(0.); }";
+      ? "fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32, tint: vec3f) -> vec3f { return vec3f(0.0); }"
+      : "vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g, vec3 tint) { return vec3(0.); }";
   }
 
   // sceneSkyPhysicalParams writes the view-independent terms of the physical
   // sky (Preetham 1999; Hoffman and Preetham 2002) as four vec4s at offset:
-  // [betaR.xyz, sunE], [betaM.xyz, sunFade], [sun.xyz, diskCos], [g, 0, 0, 0].
+  // [betaR.xyz, sunE], [betaM.xyz, sunFade], [sun.xyz, diskCos],
+  // [g, packed horizon tint colour, tint strength, zenith darken].
   // scene/sky_physical.go (newPhysicalSkyParams) computes the same values;
   // scene3d-sky-physical.test.js pins both to one golden block.
   function sceneSkyPhysicalParams(sky, out, offset) {
@@ -375,7 +411,16 @@
     out[offset + 3] = sunE; out[offset + 7] = sunFade;
     out[offset + 8] = sx; out[offset + 9] = sy; out[offset + 10] = sz;
     out[offset + 11] = disk < 0 ? 2 : Math.cos(disk * Math.PI / 180);
-    out[offset + 12] = g; out[offset + 13] = 0; out[offset + 14] = 0; out[offset + 15] = 0;
+    out[offset + 12] = g; out[offset + 13] = 0; out[offset + 14] = 0;
+    // Horizon tint: the sRGB colour packed as r*65536 + g*256 + b (exact in
+    // float32), the strength, and ZenithDarken. All three stay 0 when unset.
+    var tint = typeof sky.horizonTint === "string" ? sky.horizonTint.trim() : "", strength = Math.max(0, Math.min(1, sceneNumber(sky.horizonTintStrength, 0)));
+    if (strength > 0 && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(tint)) {
+      var rgb = sceneColorRGBA(tint, [0, 0, 0, 1]);
+      out[offset + 13] = Math.round(rgb[0] * 255) * 65536 + Math.round(rgb[1] * 255) * 256 + Math.round(rgb[2] * 255);
+      out[offset + 14] = strength;
+    }
+    out[offset + 15] = Math.max(0, Math.min(1, sceneNumber(sky.zenithDarken, 0)));
     return out;
   }
 
@@ -694,8 +739,92 @@
     return Math.max(0.001, Math.min(4, (refX / casX) * (casZ / refZ)));
   }
 
+  // --- Static shadow layer ---------------------------------------------------
+  //
+  // A mesh with staticShadow casts into one extra depth map per directional
+  // shadow light instead of the cascades. The map is fitted to the static
+  // casters' bounding box, not to the camera, so it reaches fixed geometry far
+  // outside the cascades. It is drawn when its key changes (light direction,
+  // size, or a static caster) and sampled next to the cascades, taking the
+  // darker result. Spot lights have none; their passes draw every caster.
+  // Skinned and crowd records ignore the flag: they move.
+  function sceneShadowIsStaticCaster(obj) {
+    return Boolean(obj && obj.castShadow && obj.staticShadow === true && !obj.skin && !obj._crowdBatch && !obj._crowdSkin &&
+      !(obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled));
+  }
+
+  // The light-space matrix of the static layer: sceneShadowLightSpaceMatrix over
+  // the static bounds. A receiver past the box's far plane lies behind every
+  // static caster, so the receivers clamp their depth to 1 when they sample it.
+  function sceneShadowStaticLightSpaceMatrix(light, staticBounds) {
+    if (!staticBounds) return null;
+    var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
+    if (kind !== "directional") return null;
+    return sceneShadowLightSpaceMatrix(light, staticBounds);
+  }
+
+  var _sceneShadowHashF64 = new Float64Array(1);
+  var _sceneShadowHashU32 = new Uint32Array(_sceneShadowHashF64.buffer);
+  function sceneShadowHashNumber(h, v) {
+    _sceneShadowHashF64[0] = typeof v === "number" ? v : 0;
+    h = Math.imul(h ^ _sceneShadowHashU32[0], 16777619);
+    return Math.imul(h ^ _sceneShadowHashU32[1], 16777619) >>> 0;
+  }
+
+  const sceneShadowRetainedHashes = new WeakMap();
+  function sceneShadowRetainedHash(vertices) {
+    const revision = vertices.revision;
+    const reusable = vertices.immutable === true && vertices.dynamic !== true && Number.isSafeInteger(revision) && revision >= 0;
+    const cached = reusable && sceneShadowRetainedHashes.get(vertices);
+    if (cached && cached.revision === revision) return cached.hash;
+    let hash = 2166136261;
+    for (const values of [vertices.positions, vertices.indices]) {
+      const count = values ? values.length : 0;
+      hash = sceneShadowHashNumber(hash, count);
+      for (let i = 0; i < count; i++) hash = sceneShadowHashNumber(hash, values[i]);
+    }
+    if (reusable) sceneShadowRetainedHashes.set(vertices, { revision, hash });
+    return hash;
+  }
+
+  // sceneShadowStaticKey changes when the static layer must be drawn again: the
+  // light direction, the map size, or any static caster's geometry, bounds or
+  // transform. World-baked casters carry no revision, so their vertex positions
+  // all join the key, including edits that leave the bounds unchanged.
+  function sceneShadowStaticKey(bundle, light, size) {
+    var h = 2166136261;
+    h = sceneShadowHashNumber(h, size);
+    h = sceneShadowHashNumber(h, sceneNumber(light.directionX, 0));
+    h = sceneShadowHashNumber(h, sceneNumber(light.directionY, -1));
+    h = sceneShadowHashNumber(h, sceneNumber(light.directionZ, 0));
+    var objects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
+    var positions = bundle.worldMeshPositions;
+    for (var i = 0; i < objects.length; i++) {
+      var obj = objects[i];
+      if (!sceneShadowIsStaticCaster(obj)) continue;
+      h = sceneShadowHashNumber(h, i);
+      h = sceneShadowHashNumber(h, sceneNumber(obj.vertexOffset, 0));
+      h = sceneShadowHashNumber(h, sceneNumber(obj.vertexCount, 0));
+      h = sceneShadowHashNumber(h, sceneNumber(obj.geometryRevision, 0));
+      var b = obj.bounds;
+      if (b) { h = sceneShadowHashNumber(h, b.minX); h = sceneShadowHashNumber(h, b.minY); h = sceneShadowHashNumber(h, b.minZ); h = sceneShadowHashNumber(h, b.maxX); h = sceneShadowHashNumber(h, b.maxY); h = sceneShadowHashNumber(h, b.maxZ); }
+      if (obj.modelMatrix) for (var k = 0; k < 16; k++) h = sceneShadowHashNumber(h, obj.modelMatrix[k]);
+      if (obj.directVertices && obj.vertices) h = sceneShadowHashNumber(h, sceneShadowRetainedHash(obj.vertices));
+      if (!obj.directVertices && positions && obj.vertexCount > 0) {
+        for (var v = 0; v < obj.vertexCount; v++) {
+          var at = (obj.vertexOffset + v) * 3;
+          h = sceneShadowHashNumber(h, positions[at]); h = sceneShadowHashNumber(h, positions[at + 1]); h = sceneShadowHashNumber(h, positions[at + 2]);
+        }
+      }
+    }
+    return h;
+  }
+
   // Compute the AABB of all objects in the bundle.
-  function sceneShadowComputeBounds(bundle) {
+  // staticOnly fits the static shadow layer instead: only the static casters
+  // count, the camera's frustum culling does not (the layer must not depend on
+  // the camera), and a scene with none returns null.
+  function sceneShadowComputeBounds(bundle, staticOnly) {
     var minX = Infinity, minY = Infinity, minZ = Infinity;
     var maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     var positions = bundle.worldMeshPositions;
@@ -703,7 +832,9 @@
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || obj.viewCulled) continue;
+      if (staticOnly) {
+        if (!sceneShadowIsStaticCaster(obj)) continue;
+      } else if (!obj || obj.viewCulled) continue;
       if (obj.directVertices) {
         // Retained casters and receivers use model-space buffers. Include their
         // world bounds so switching a floor to retained geometry preserves the fit.
@@ -764,6 +895,9 @@
       }
     }
 
+    if (staticOnly) {
+      return isFinite(minX) ? { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ } : null;
+    }
     // Environment.Terrain receives shadows over its whole rectangle, so the
     // light frustum must reach it as well as the casters.
     var terrain = bundle.environment && bundle.environment.terrain;

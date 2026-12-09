@@ -325,9 +325,9 @@ test("WebGPU spot shadows render in deterministic slots and retire on removal an
   const shadowTextureIDs = shadowPasses.map((pass) => pass.descriptor.depthStencilAttachment.view.textureId);
   assert.equal(new Set(shadowTextureIDs).size, 2);
 
-  // ShadowUniforms: two 80-float cascade slots, then the light indices.
+  // ShadowUniforms: two 100-float cascade slots, then the light indices.
   const words = shadowUniformState(harness.fake).i32;
-  assert.deepEqual([words[160], words[161]], [2, 3]);
+  assert.deepEqual([words[200], words[201]], [2, 3]);
 
   harness.renderer.render(spotShadowBundle(api, []), { width: 64, height: 64 }, { nowMS: 17, active: true });
   for (const id of shadowTextureIDs) {

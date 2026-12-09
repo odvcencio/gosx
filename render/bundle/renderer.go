@@ -13,8 +13,9 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
-// shadowMapSize is the square resolution of each cascaded-shadow-map layer.
-// 2048² per cascade × 3 cascades = ~48 MB of depth memory on depth32float.
+// shadowMapSize is the square resolution of each shadow-map layer.
+// 2048² per layer × 4 layers (3 cascades and the static layer) = ~64 MB of depth
+// memory on depth32float.
 const shadowMapSize = 2048
 
 // cascadeCount is the number of shadow cascades, fixed at three.
@@ -78,8 +79,8 @@ type Renderer struct {
 	lightStorageCap int
 	// Shadow-pass uniforms: one buffer per cascade, each holding the
 	// cascade's lightViewProj (64 bytes). Separate bind groups per buffer.
-	shadowUniformBufs [cascadeCount]gpu.Buffer
-	shadowBindGrps    [cascadeCount]gpu.BindGroup
+	shadowUniformBufs [shadowLayerCount]gpu.Buffer
+	shadowBindGrps    [shadowLayerCount]gpu.BindGroup
 
 	// Per-pipeline bind groups.
 	unlitBindGrp      gpu.BindGroup
@@ -97,13 +98,21 @@ type Renderer struct {
 	// full-array view is bound in the lit main pass for sampling.
 	shadowTex        gpu.Texture
 	shadowArrayView  gpu.TextureView
-	shadowLayerViews [cascadeCount]gpu.TextureView
+	shadowLayerViews [shadowLayerCount]gpu.TextureView
 	shadowSampler    gpu.Sampler
-	// shadowCascadesClear is true when the last recorded shadow pass drew
+	// shadowCascadesClear is true when the last submitted shadow pass drew
 	// nothing, so every cascade still holds the far-plane clear value. Only then
 	// may recordShadowPass skip a caster-free frame. It starts false, so the
 	// first such frame still runs the pass once and clears.
 	shadowCascadesClear bool
+	// staticShadowDrawn and staticShadowKey record the static layer's last
+	// pass: it is drawn again only when the key changes. staticShadowActive is
+	// true while the current frame has a static layer, and staticShadowPassCount
+	// counts the passes drawn since construction.
+	staticShadowDrawn     bool
+	staticShadowKey       uint64
+	staticShadowActive    bool
+	staticShadowPassCount uint64
 
 	// Shared material texture sampler (separate from the comparison sampler
 	// used for shadows; this one does anisotropic color lookup).
@@ -246,7 +255,7 @@ type Renderer struct {
 	// allocation on every frame.
 	mainColorAttachments  [2]gpu.RenderPassColorAttachment
 	mainDepthAttachment   gpu.RenderPassDepthStencilAttachment
-	shadowDepthAttachment [cascadeCount]gpu.RenderPassDepthStencilAttachment
+	shadowDepthAttachment [shadowLayerCount]gpu.RenderPassDepthStencilAttachment
 	// postAttachments holds the single color attachment of every fullscreen
 	// post pass. Each pass owns its own slot, so a descriptor stays valid for
 	// the whole life of its pass.
@@ -776,22 +785,34 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		shadowLightIndex = -1
 	}
 
+	static := r.resolveStaticShadow(b, lightDir, shadowLightIndex)
+	r.staticShadowActive = static.active
+	var staticParams [4]float32
+	if static.active {
+		staticParams = [4]float32{1, staticShadowDepthBias, 0, 0}
+	}
 	r.device.Queue().WriteBuffer(r.sceneUniformBuf, 0, r.sceneUniformBytes(sceneUniformBlock{
-		viewProj:       viewProj,
-		lightViewProjs: cascades.viewProjs,
-		cameraPos:      [4]float32{float32(b.Camera.X), float32(b.Camera.Y), float32(b.Camera.Z), 1},
-		lightDir:       [4]float32{lightDir[0], lightDir[1], lightDir[2], 0},
-		lightColor:     lightColor,
-		ambientColor:   ambientColor,
-		skyColor:       skyColor,
-		groundColor:    groundColor,
-		cascadeSplits:  cascades.farSplits,
-		envParams:      environmentParams(b.Environment),
-		lightParams:    [4]float32{float32(lightCount), float32(shadowLightIndex), 0, 0},
+		viewProj:            viewProj,
+		lightViewProjs:      cascades.viewProjs,
+		cameraPos:           [4]float32{float32(b.Camera.X), float32(b.Camera.Y), float32(b.Camera.Z), 1},
+		lightDir:            [4]float32{lightDir[0], lightDir[1], lightDir[2], 0},
+		lightColor:          lightColor,
+		ambientColor:        ambientColor,
+		skyColor:            skyColor,
+		groundColor:         groundColor,
+		cascadeSplits:       cascades.farSplits,
+		envParams:           environmentParams(b.Environment),
+		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), 0, 0},
+		staticLightViewProj: static.matrix,
+		staticParams:        staticParams,
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
 		r.device.Queue().WriteBuffer(r.shadowUniformBufs[i], 0, r.shadowUniformScratch[:])
+	}
+	if static.active {
+		putFloat32s(r.shadowUniformScratch[:], static.matrix[:])
+		r.device.Queue().WriteBuffer(r.shadowUniformBufs[staticShadowLayer], 0, r.shadowUniformScratch[:])
 	}
 
 	// Extract frustum planes once per frame for GPU-driven culling.
@@ -829,7 +850,8 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	for i := 0; i < cascadeCount; i++ {
 		r.recordShadowPass(enc, b, i, casters)
 	}
-	r.shadowCascadesClear = !casters
+	// 2a) The static layer: drawn when the light or a static caster changed.
+	staticPass := r.recordStaticShadowPass(enc, b, static)
 
 	// 2b) Advance particle state (compute pass). Runs before the main pass
 	// so the state storage buffer is ready to be read as vertex data.
@@ -944,10 +966,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 				// fault the device.
 				continue
 			}
+			posBuf, normBuf := r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
 			mainPass.SetBindGroup(1, st.mat.bindGroup)
-			mainPass.SetVertexBuffer(0, st.prim.positions)
+			mainPass.SetVertexBuffer(0, posBuf)
 			mainPass.SetVertexBuffer(1, st.prim.colors)
-			mainPass.SetVertexBuffer(2, st.prim.normals)
+			mainPass.SetVertexBuffer(2, normBuf)
 			mainPass.SetVertexBuffer(3, st.prim.uvs)
 			mainPass.SetVertexBuffer(4, inst)
 			mainPass.DrawIndirect(args, 0)
@@ -975,11 +998,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 				mainPass.End()
 				return fmt.Errorf("bundle.Frame: skinned mesh %q has no bone palette", im.ID)
 			}
+			posBuf, normBuf := r.instancedVertexDrawSource(st, im.ID)
 			mainPass.SetBindGroup(1, st.mat.skinnedBindGroup)
 			mainPass.SetBindGroup(2, palette.bindGroup)
-			mainPass.SetVertexBuffer(0, st.prim.positions)
+			mainPass.SetVertexBuffer(0, posBuf)
 			mainPass.SetVertexBuffer(1, st.prim.colors)
-			mainPass.SetVertexBuffer(2, st.prim.normals)
+			mainPass.SetVertexBuffer(2, normBuf)
 			mainPass.SetVertexBuffer(3, st.prim.uvs)
 			mainPass.SetVertexBuffer(5, skin.joints)
 			mainPass.SetVertexBuffer(6, skin.weights)
@@ -1051,6 +1075,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.submitScratch[0] = enc.Finish()
 	r.device.Queue().Submit(r.submitScratch[:]...)
 	r.submitScratch[0] = nil
+	r.shadowCascadesClear = !casters
+	r.staticShadowDrawn = static.active
+	if staticPass {
+		r.staticShadowKey = static.key
+		r.staticShadowPassCount++
+	}
 
 	// After submission, kick off the async pick readback if one was queued.
 	// Runs in a goroutine — the frame completes immediately.
@@ -1093,6 +1123,114 @@ func (r *Renderer) instanceDrawSource(st *meshFrameState) (instances, drawArgs g
 // specific mesh's draw without replicating the key construction.
 func InstancedMeshKey(idx int, im engine.RenderInstancedMesh) string {
 	return instancedMeshKey(idx, im)
+}
+
+// ObjectMeshBusKey returns the stable compute-bus prefix for targeting a scene
+// object or instanced mesh by its authored ID ("object:" + objectID). External
+// compute passes (such as deformable vertex solvers) can publish RoleVertex
+// resources under compute.DeformablePositionsKey(ObjectMeshBusKey(id)) and
+// compute.DeformableNormalsKey(ObjectMeshBusKey(id)) to drive both shadow and
+// main-pass draws without replicating internal cache keys.
+func ObjectMeshBusKey(objectID string) string {
+	return "object:" + objectID
+}
+
+// vertexDrawSource resolves optional RoleVertex position and normal buffers
+// published on the per-frame compute bus under "<key>.positions" and
+// "<key>.normals". Each stream falls back independently to fallbackPos or
+// fallbackNorm when no matching RoleVertex buffer is published for key.
+func (r *Renderer) vertexDrawSource(key string, fallbackPos, fallbackNorm gpu.Buffer) (pos, norm gpu.Buffer) {
+	pos, norm = fallbackPos, fallbackNorm
+	if len(r.published) == 0 || key == "" {
+		return pos, norm
+	}
+	if p, ok := r.published[compute.DeformablePositionsKey(key)]; ok && p.Role == compute.RoleVertex && p.Buffer != nil {
+		pos = p.Buffer
+	}
+	if n, ok := r.published[compute.DeformableNormalsKey(key)]; ok && n.Role == compute.RoleVertex && n.Buffer != nil {
+		norm = n.Buffer
+	}
+	return pos, norm
+}
+
+func (r *Renderer) objectVertexDrawSource(cacheKey, objectID string, fallbackPos, fallbackNorm gpu.Buffer) (pos, norm gpu.Buffer) {
+	pos, norm = fallbackPos, fallbackNorm
+	if len(r.published) == 0 {
+		return pos, norm
+	}
+	if objectID != "" {
+		pos, norm = r.vertexDrawSource(ObjectMeshBusKey(objectID), pos, norm)
+	}
+	if cacheKey != "" {
+		pos, norm = r.vertexDrawSource(cacheKey, pos, norm)
+	}
+	return pos, norm
+}
+
+func (r *Renderer) instancedVertexDrawSource(st *meshFrameState, meshID string) (pos, norm gpu.Buffer) {
+	pos, norm = st.prim.positions, st.prim.normals
+	if len(r.published) == 0 {
+		return pos, norm
+	}
+	if meshID != "" {
+		pos, norm = r.vertexDrawSource(ObjectMeshBusKey(meshID), pos, norm)
+	}
+	pos, norm = r.vertexDrawSource(st.key, pos, norm)
+	return pos, norm
+}
+
+// DeformableOpticalBuffers resolves optional RoleVertex previous-step position
+// and strain/wrinkle/crease-AO/speed buffers published on the per-frame compute
+// bus under "<meshKey>.prevPositions" and "<meshKey>.strain".
+func (r *Renderer) DeformableOpticalBuffers(meshKey string) (prevPos, strain gpu.Buffer) {
+	if len(r.published) == 0 || meshKey == "" {
+		return nil, nil
+	}
+	if p, ok := r.published[compute.DeformablePrevPositionsKey(meshKey)]; ok && p.Role == compute.RoleVertex && p.Buffer != nil {
+		prevPos = p.Buffer
+	}
+	if s, ok := r.published[compute.DeformableStrainKey(meshKey)]; ok && s.Role == compute.RoleVertex && s.Buffer != nil {
+		strain = s.Buffer
+	}
+	return prevPos, strain
+}
+
+func (r *Renderer) opticalDrawSource(key string, prevPos, strain gpu.Buffer) (gpu.Buffer, gpu.Buffer) {
+	if p, s := r.DeformableOpticalBuffers(key); p != nil || s != nil {
+		if p != nil {
+			prevPos = p
+		}
+		if s != nil {
+			strain = s
+		}
+	}
+	return prevPos, strain
+}
+
+func (r *Renderer) objectOpticalDrawSource(cacheKey, objectID string) (prevPos, strain gpu.Buffer) {
+	if len(r.published) == 0 {
+		return nil, nil
+	}
+	if objectID != "" {
+		prevPos, strain = r.opticalDrawSource(ObjectMeshBusKey(objectID), prevPos, strain)
+	}
+	if cacheKey != "" {
+		prevPos, strain = r.opticalDrawSource(cacheKey, prevPos, strain)
+	}
+	return prevPos, strain
+}
+
+func (r *Renderer) instancedOpticalDrawSource(st *meshFrameState, meshID string) (prevPos, strain gpu.Buffer) {
+	if len(r.published) == 0 {
+		return nil, nil
+	}
+	if meshID != "" {
+		prevPos, strain = r.opticalDrawSource(ObjectMeshBusKey(meshID), prevPos, strain)
+	}
+	if st != nil && st.key != "" {
+		prevPos, strain = r.opticalDrawSource(st.key, prevPos, strain)
+	}
+	return prevPos, strain
 }
 
 // instancedMeshKey returns the cull/skin-cache key for one InstancedMesh slot.
@@ -1203,9 +1341,10 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		// and lets the kernel compact zero-matrix records past the live count.
 		r.device.Queue().WriteBuffer(cull.cullUniform, 0,
 			r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius, uint32(st.instanceCount)))
-		if !st.castShadow {
+		if !r.castsIntoCascades(st) {
 			// A mesh that stopped casting shadows keeps its caster buffers, but
-			// nothing reads them. Skip the writes and the dispatch.
+			// nothing reads them. Skip the writes and the dispatch. A static
+			// caster draws into the static layer, which does no culling.
 			continue
 		}
 		for cascade := 0; cascade < cascadeCount; cascade++ {
@@ -1233,7 +1372,7 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		groups := (st.instanceCount + 63) / 64
 		pass.SetBindGroup(0, st.cull.bindGroup)
 		pass.DispatchWorkgroups(groups, 1, 1)
-		if !st.castShadow {
+		if !r.castsIntoCascades(st) {
 			continue
 		}
 		for cascade := 0; cascade < cascadeCount; cascade++ {
@@ -1257,12 +1396,12 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 // correctness.
 func (r *Renderer) frameCastsShadow(b engine.RenderBundle) bool {
 	for i := range r.meshStates {
-		if st := &r.meshStates[i]; st.drawable && st.castShadow {
+		if st := &r.meshStates[i]; st.drawable && r.castsIntoCascades(st) {
 			return true
 		}
 	}
 	for _, object := range b.Objects {
-		if object.CastShadow && nativeObjectDrawable(b, object) {
+		if object.CastShadow && !(r.staticShadowActive && object.StaticShadow) && nativeObjectDrawable(b, object) {
 			return true
 		}
 	}
@@ -1279,7 +1418,7 @@ func (r *Renderer) frameCastsShadow(b engine.RenderBundle) bool {
 //
 // The state matters. A frame that skips the pass leaves whatever the previous
 // frame drew, so a caster that goes away would keep shadowing until something
-// else cleared the map. shadowCascadesClear records that the last recorded pass
+// else cleared the map. shadowCascadesClear records that the last submitted pass
 // drew nothing, which is the only condition under which the stale contents are
 // the same as a fresh clear.
 func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundle, cascade int, hasCasters bool) {
@@ -1301,18 +1440,19 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 		pass.SetBindGroup(0, r.shadowBindGrps[cascade])
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.drawable || !st.castShadow {
+			if !st.drawable || !r.castsIntoCascades(st) {
 				continue
 			}
+			posBuf, _ := r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
 			if caster := st.cull.casters[cascade]; caster != nil {
 				// Per-cascade caster cull: draw only the instances whose
 				// bounding spheres reach this cascade's light volume.
-				pass.SetVertexBuffer(0, st.prim.positions)
+				pass.SetVertexBuffer(0, posBuf)
 				pass.SetVertexBuffer(1, caster.outputBuf)
 				pass.DrawIndirect(caster.drawArgsBuf, 0)
 				continue
 			}
-			pass.SetVertexBuffer(0, st.prim.positions)
+			pass.SetVertexBuffer(0, posBuf)
 			pass.SetVertexBuffer(1, st.cull.inputBuf)
 			pass.Draw(st.vertexCount, st.instanceCount, 0, 0)
 		}
@@ -1321,19 +1461,27 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 		pass.SetPipeline(r.shadowPipeline)
 		pass.SetBindGroup(0, r.shadowBindGrps[cascade])
 		for i, object := range b.Objects {
-			if !object.CastShadow || !nativeObjectDrawable(b, object) {
+			if !object.CastShadow || (r.staticShadowActive && object.StaticShadow) || !nativeObjectDrawable(b, object) {
 				continue
 			}
-			res := r.objectMeshCache[objectMeshKey(i, object)]
+			key := objectMeshKey(i, object)
+			res := r.objectMeshCache[key]
 			if res == nil || res.vertexCount == 0 || res.instance == nil {
 				continue
 			}
-			pass.SetVertexBuffer(0, res.positions)
+			posBuf, _ := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
+			pass.SetVertexBuffer(0, posBuf)
 			pass.SetVertexBuffer(1, res.instance)
 			pass.Draw(res.vertexCount, 1, 0, 0)
 		}
 	}
 	pass.End()
+}
+
+// castsIntoCascades reports whether a mesh draws into the cascades this frame.
+// A static caster does not while the static layer is active; it draws there.
+func (r *Renderer) castsIntoCascades(st *meshFrameState) bool {
+	return st.castShadow && !(r.staticShadowActive && st.staticShadow)
 }
 
 // ensureDepth allocates or resizes the main-pass depth texture to match the
@@ -1592,7 +1740,7 @@ func (r *Renderer) buildUniformBuffers() error {
 	if err := r.ensureLightStorage(0); err != nil {
 		return fmt.Errorf("bundle.buildUniformBuffers (lights): %w", err)
 	}
-	for i := 0; i < cascadeCount; i++ {
+	for i := 0; i < shadowLayerCount; i++ {
 		buf, err := r.device.CreateBuffer(gpu.BufferDesc{
 			Size:  64,
 			Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst,
@@ -1613,7 +1761,7 @@ func (r *Renderer) buildShadowResources() error {
 	tex, err := r.device.CreateTexture(gpu.TextureDesc{
 		Width:              shadowMapSize,
 		Height:             shadowMapSize,
-		DepthOrArrayLayers: cascadeCount,
+		DepthOrArrayLayers: shadowLayerCount,
 		Format:             gpu.FormatDepth32Float,
 		Usage:              gpu.TextureUsageRenderAttachment | gpu.TextureUsageTextureBinding,
 		Label:              "bundle.shadow.cascades",
@@ -1637,7 +1785,7 @@ func (r *Renderer) buildShadowResources() error {
 	}
 	r.shadowTex = tex
 	r.shadowArrayView = tex.CreateView()
-	for i := 0; i < cascadeCount; i++ {
+	for i := 0; i < shadowLayerCount; i++ {
 		r.shadowLayerViews[i] = tex.CreateLayerView(i)
 	}
 	r.shadowSampler = samp
@@ -1959,7 +2107,7 @@ func (r *Renderer) buildBindGroups() error {
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (skinned lit): %w", err)
 	}
-	for i := 0; i < cascadeCount; i++ {
+	for i := 0; i < shadowLayerCount; i++ {
 		bg, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
 			Layout: r.shadowBGLayout,
 			Entries: []gpu.BindGroupEntry{
@@ -1996,12 +2144,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, envTex *t
 }
 
 // sceneUniformSize is the layout size of the Scene struct in WGSL. 4 mat4
-// (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes.
+// (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
+// plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes.
 //
-// lightParams was appended at 384. Every earlier offset stayed, so the CPU
-// decode in render/gpu/headless/device.go activeLighting needs one added read
-// and no edit to an existing one.
-const sceneUniformSize = 400
+// lightParams was appended at 384, and the static layer lanes at 400. Every
+// earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
+// activeLighting needs one added read and no edit to an existing one.
+const sceneUniformSize = 480
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2022,6 +2171,11 @@ type sceneUniformBlock struct {
 	// frame. lightParams.y is the index of the light the cascaded shadow map is
 	// fitted to, or -1 when no light reads it.
 	lightParams [4]float32
+	// staticLightViewProj and staticParams describe the static shadow layer:
+	// staticParams.x is one when the layer holds a map this frame and y is its
+	// depth bias. Both stay zero without a static caster.
+	staticLightViewProj mat4
+	staticParams        [4]float32
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2044,6 +2198,8 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+96:base+112], s.cascadeSplits[:])
 	putFloat32s(out[base+112:base+128], s.envParams[:])
 	putFloat32s(out[base+128:base+144], s.lightParams[:])
+	putFloat32s(out[base+144:base+208], s.staticLightViewProj[:])
+	putFloat32s(out[base+208:base+224], s.staticParams[:])
 	return out
 }
 

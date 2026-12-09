@@ -30,13 +30,24 @@
 //     params:   vec4f,              // x cascades, y bias, z softness, w blend band
 //     scales:   vec4f,              // per-cascade bias scale (1 today)
 //     texel:    vec4f,              // x 1/size, y size
+//     staticMatrix: mat4x4f,        // static layer: world to clip, depth 0..1
+//     staticParams: vec4f,          // x 1 when the layer holds a map, y bias scale
 //   };
 //   struct ShadowUniforms { slot0: ShadowCascades, slot1: ShadowCascades,
 //                           lightIndex: vec4i };  // x/y light index, -1 empty
-// Byte offsets: slot0 at 0, slot1 at 320, lightIndex at 640; 656 bytes total.
+// Byte offsets: slot0 at 0, slot1 at 400, lightIndex at 800; 816 bytes total.
+//
+// Static shadow layer: a mesh with staticShadow casts into one extra layer of
+// the slot's depth array, at index slot.numCascades (the layer after the
+// cascades), fitted to the static casters' bounding box instead of the camera.
+// slot.hasStatic says the texture has the layer; slot.staticReady says it holds
+// a map. The layer is drawn again only when slot.staticKey changes. The sampler
+// below reads it with the cascades and keeps the darker result. Selena custom
+// materials that sample the cascades by hand do not read this layer.
 
-const SCENE_WEBGPU_SHADOW_CASCADE_FLOATS = 80; // 320 bytes per slot
-const SCENE_WEBGPU_SHADOW_UNIFORM_BYTES = 656;
+const SCENE_WEBGPU_SHADOW_CASCADE_FLOATS = 100; // 400 bytes per slot
+const SCENE_WEBGPU_SHADOW_UNIFORM_BYTES = 816;
+const SCENE_WEBGPU_SHADOW_INDEX_I32 = 200; // lightIndex at byte 800
 const SCENE_WEBGPU_SHADOW_BLEND_BAND = 0.12;
 
 const WGSL_SHADOW_UNIFORMS_STRUCT = [
@@ -46,6 +57,8 @@ const WGSL_SHADOW_UNIFORMS_STRUCT = [
   "    params: vec4f,",
   "    scales: vec4f,",
   "    texel: vec4f,",
+  "    staticMatrix: mat4x4f,",
+  "    staticParams: vec4f,",
   "};",
   "",
   "struct ShadowUniforms {",
@@ -74,11 +87,25 @@ const WGSL_SHADOW_CASCADE_FNS = [
   "    let p = slot.matrices[c] * vec4f(worldPos, 1.0);",
   "    if (p.w <= 0.0) { return 1.0; }",
   "    let ndc = p.xyz / p.w;",
+  "    if (ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }",
+  "    return shadowMapTaps(map, samp, slot, ndc, slot.scales[c], i32(c));",
+  "}",
+  "",
+  // Static layer: a receiver past the far plane lies behind every static caster,
+  // so its depth clamps to 1 instead of leaving the map (lit only where nothing covers the texel).
+  "fn shadowStaticTaps(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f) -> f32 {",
+  "    let p = slot.staticMatrix * vec4f(worldPos, 1.0);",
+  "    if (p.w <= 0.0) { return 1.0; }",
+  "    var ndc = p.xyz / p.w;",
+  "    ndc.z = clamp(ndc.z, 0.0, 1.0);",
+  "    return shadowMapTaps(map, samp, slot, ndc, slot.staticParams.y, i32(slot.params.x));",
+  "}",
+  "",
+  "fn shadowMapTaps(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, ndc: vec3f, biasScale: f32, layer: i32) -> f32 {",
   "    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
-  "    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }",
+  "    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return 1.0; }",
   "    let texel = slot.texel.x;",
-  "    let receiver = clamp(ndc.z - slot.params.y * slot.scales[c], 0.0, 1.0);",
-  "    let layer = i32(c);",
+  "    let receiver = clamp(ndc.z - slot.params.y * biasScale, 0.0, 1.0);",
   "    let softness = slot.params.z;",
   "    var radius = 1.0;",
   "    var taps = 4u;",
@@ -108,7 +135,7 @@ const WGSL_SHADOW_CASCADE_FNS = [
   // Pick the cascade by view depth, blend across the seam into the next
   // cascade (past the last one the blend fades to lit), and fade to lit at the
   // end of the shadow distance. One tap call serves both cascades.
-  "fn shadowSlotFactor(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f) -> f32 {",
+  "fn shadowSlotCascadeFactor(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f) -> f32 {",
   "    let count = u32(slot.params.x);",
   "    if (count == 0u) { return 1.0; }",
   "    let viewDepth = -(frame.viewMatrix * vec4f(worldPos, 1.0)).z;",
@@ -129,6 +156,13 @@ const WGSL_SHADOW_CASCADE_FNS = [
   "        if (c + n < count) { taps = shadowCascadeTaps(map, samp, slot, c + n, worldPos); }",
   "        if (n == 0u) { factor = taps; } else { factor = mix(factor, taps, t); }",
   "    }",
+  "    return factor;",
+  "}",
+  "",
+  // The cascades and the static layer each return 1 when they have nothing to say; the darker one wins.
+  "fn shadowSlotFactor(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f) -> f32 {",
+  "    var factor = shadowSlotCascadeFactor(map, samp, slot, worldPos);",
+  "    if (slot.staticParams.x > 0.5) { factor = min(factor, shadowStaticTaps(map, samp, slot, worldPos)); }",
   "    return factor;",
   "}",
 ].join("\n");
@@ -218,14 +252,16 @@ function sceneWebGPUShadowCascadeCount(light: any, camera: any): number {
   return Math.min(4, requested);
 }
 
-// wgpuEnsureShadowSlot returns a slot with the requested size and layers,
-// reusing the previous slot when it already matches.
-function wgpuEnsureShadowSlot(device: any, previous: any, size: number, layers: number, destroy: (texture: any) => void) {
-  if (previous && previous.size === size && previous.numCascades === layers) return previous;
+// wgpuEnsureShadowSlot returns a slot with the requested size and cascade
+// layers, reusing the previous slot when it already matches. withStatic adds
+// the static layer after the cascades (see the contract at the top).
+function wgpuEnsureShadowSlot(device: any, previous: any, size: number, layers: number, destroy: (texture: any) => void, withStatic?: boolean) {
+  var hasStatic = withStatic === true;
+  if (previous && previous.size === size && previous.numCascades === layers && Boolean(previous.hasStatic) === hasStatic) return previous;
   if (previous) destroy(previous.texture);
   var texture = device.createTexture({
     label: "gosx-shadow-cascades",
-    size: [size, size, layers],
+    size: [size, size, layers + (hasStatic ? 1 : 0)],
     format: "depth24plus",
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
@@ -234,7 +270,24 @@ function wgpuEnsureShadowSlot(device: any, previous: any, size: number, layers: 
     layerViews.push(texture.createView({ dimension: "2d", baseArrayLayer: i, arrayLayerCount: 1 }));
     cascades.push({ lightMatrix: null, splitFar: 0, biasScale: 1 });
   }
-  return { texture: texture, view: texture.createView({ dimension: "2d-array" }), layerViews: layerViews, size: size, numCascades: layers, cascades: cascades };
+  var staticView = hasStatic ? texture.createView({ dimension: "2d", baseArrayLayer: layers, arrayLayerCount: 1 }) : null;
+  return { texture: texture, view: texture.createView({ dimension: "2d-array" }), layerViews: layerViews, size: size, numCascades: layers, cascades: cascades,
+    hasStatic: hasStatic, staticView: staticView, staticMatrix: null, staticBiasScale: 1, staticKey: null, staticReady: false };
+}
+
+// wgpuFitStaticShadow fits the static layer of a slot that has one. rawMatrix is
+// the light's one-map fit, the reference the authored bias is tuned for.
+// staticBounds are the static casters' bounds. It returns false (and leaves the
+// layer off) when the light has no usable fit.
+function wgpuFitStaticShadow(slot: any, light: any, rawMatrix: Float32Array, staticBounds: any): boolean {
+  slot.staticReady = false;
+  if (!slot.hasStatic || !staticBounds) return false;
+  var raw = sceneShadowStaticLightSpaceMatrix(light, staticBounds);
+  if (!raw) return false;
+  slot.staticMatrix = sceneWebGPUShadowDepthMatrix(raw);
+  slot.staticBiasScale = sceneShadowCascadeBiasScale(rawMatrix, raw);
+  slot.staticReady = true;
+  return true;
 }
 
 // wgpuFitShadowSlot fills slot.cascades for one light. rawMatrix is the light's
@@ -312,6 +365,11 @@ function wgpuPackShadowUniforms(f: Float32Array, i32: Int32Array, slots: any[], 
     var slot = slots[s], light = lightIndices[s] >= 0 ? lights[lightIndices[s]] : null;
     var base = s * SCENE_WEBGPU_SHADOW_CASCADE_FLOATS;
     var count = slot && light ? slot.numCascades : 0;
+    if (count > 0 && slot.staticReady && slot.staticMatrix) {
+      f.set(slot.staticMatrix, base + 80);
+      f[base + 96] = 1;
+      f[base + 97] = slot.staticBiasScale;
+    }
     for (var c = 0; c < count; c++) {
       if (slot.cascades[c].lightMatrix) f.set(slot.cascades[c].lightMatrix, base + c * 16);
       f[base + 64 + c] = slot.cascades[c].splitFar;
@@ -325,7 +383,7 @@ function wgpuPackShadowUniforms(f: Float32Array, i32: Int32Array, slots: any[], 
       f[base + 76] = 1 / slot.size;
       f[base + 77] = slot.size;
     }
-    i32[160 + s] = count > 0 ? lightIndices[s] : -1;
+    i32[SCENE_WEBGPU_SHADOW_INDEX_I32 + s] = count > 0 ? lightIndices[s] : -1;
   }
   var first = -1, stop = 0;
   for (var k = 0; k < bits.length; k++) {

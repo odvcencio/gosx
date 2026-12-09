@@ -4,7 +4,7 @@ const SCENE_CLOUD_LIBRARY_GLSL = "vec4 gosxCloudSurface(vec3 ray,vec3 eye,vec4 s
 // Living daylight sky overlay, drawn before opaque geometry.
 const SCENE_CLOUD_GLSL = SCENE_CLOUD_LIBRARY_GLSL + [
  "vec4 gosxClouds(vec3 ray,vec3 eye,vec4 settings,vec4 drift,vec3 ambient,vec3 sunLight,vec3 sun) {",
- " vec3 horizon=gosxPhysicalSky(normalize(vec3(ray.x,0.025,ray.z)),u_cloud[7],u_cloud[8],vec4(u_cloud[9].xyz,2.),u_cloud[10].x)*u_cloud[3].w;",
+ " vec3 horizon=gosxPhysicalSky(normalize(vec3(ray.x,0.025,ray.z)),u_cloud[7],u_cloud[8],vec4(u_cloud[9].xyz,2.),u_cloud[10].x,u_cloud[10].yzw)*u_cloud[3].w;",
  " return gosxCloudSurface(ray,eye,settings,drift,ambient,sunLight,sun,horizon); }"
 ].join("\n");
 const SCENE_CLOUD_FRAGMENT_GLSL = [
@@ -61,7 +61,7 @@ const SCENE_ATMOSPHERE_GLSL_HAZE = [
  "  float integral=abs(h)<0.001?1.-h*0.5:(1.-exp(-h))/h;",
  "  float optical=u_atmo[5].x*distance*exp(-u_atmo[5].y*max(u_atmo[4].y,0.))*integral;",
  "  float transmittance=exp(-min(optical,40.));",
- "  vec3 horizon=gosxPhysicalSky(normalize(vec3(ray.x,0.025,ray.z)),u_atmo[6],u_atmo[7],vec4(u_atmo[8].xyz,2.),u_atmo[9].x)*u_atmo[12].z*(1.-0.85*u_atmo[10].w);",
+ "  vec3 horizon=gosxPhysicalSky(normalize(vec3(ray.x,0.025,ray.z)),u_atmo[6],u_atmo[7],vec4(u_atmo[8].xyz,2.),u_atmo[9].x,u_atmo[15].xyz)*u_atmo[12].z*(1.-0.85*u_atmo[10].w);",
  "  float mu=max(dot(ray,u_atmo[9].yzw),0.);",
  "  float forward=pow(mu,12.)*u_atmo[5].z;",
  "  vec3 scatter=mix(horizon,u_atmo[14].xyz*0.7,forward);",
@@ -99,7 +99,7 @@ const SCENE_ATMOSPHERE_GLSL_GRAIN = [
 function sceneAtmospherePostGLSL(effect: any,rayOnly: any) {
  const needsDepth=rayOnly || effect.haze;
  return ["#version 300 es","precision highp float; precision highp sampler2D;",
-   "in vec2 v_uv; out vec4 fragColor; uniform sampler2D u_texture; uniform vec4 u_atmo[15];",
+   "in vec2 v_uv; out vec4 fragColor; uniform sampler2D u_texture; uniform vec4 u_atmo[16];",
    needsDepth?"uniform sampler2D u_depth;":"",
    !rayOnly && effect.rays?"uniform sampler2D u_shafts;":"",
    SCENE_ATMOSPHERE_GLSL_COMMON,
@@ -114,7 +114,7 @@ function sceneAtmospherePostGLSL(effect: any,rayOnly: any) {
  ].join("\n");
 }
 function createSceneAtmospherePostWebGL(host: any) {
- const gl=host.gl,data=new Float32Array(60);let rays: any=null;
+ const gl=host.gl,data=new Float32Array(64);let rays: any=null;
  function release(){if(rays)disposeScenePostFBO(gl,rays);rays=null;}
  function pass(args: any,effect: any,target: any,w: any,h: any,rayOnly: any) {
    const key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect));

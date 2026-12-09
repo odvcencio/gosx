@@ -62,6 +62,46 @@ func TestStaticExportShipsTerrainAndCrowdChunks(t *testing.T) {
 	}
 }
 
+func TestStaticExportShipsDeformableChunk(t *testing.T) {
+	dist, out := t.TempDir(), t.TempDir()
+	files := map[string]string{
+		"bootstrap-feature-scene3d.b1.js":            "base",
+		"bootstrap-feature-scene3d-deformable.d1.js": "deformable chunk",
+	}
+	for name, body := range files {
+		mustWriteFile(t, filepath.Join(dist, "assets", "runtime", name), body)
+	}
+	manifest := &BuildManifest{}
+	manifest.Runtime.BootstrapFeatureScene3D = HashedAsset{File: "bootstrap-feature-scene3d.b1.js", Hash: "b1"}
+	manifest.Runtime.Features = map[string]HashedAsset{
+		"scene3d-deformable": {File: "bootstrap-feature-scene3d-deformable.d1.js", Hash: "d1"},
+	}
+
+	r := island.NewRenderer("main")
+	r.ApplyBuildManifest(manifest, "/gosx/assets")
+	props := json.RawMessage(`{"scene":{"deformables":[{"id":"cape","targetObjectId":"hero-cape"}]}}`)
+	r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: props}, gosx.Text(""))
+	page := "<!doctype html><html><head></head><body>" + gosx.RenderHTML(r.BootstrapScript()) + "</body></html>"
+
+	refs := map[string]struct{}{}
+	addExportRuntimeAssetRefs(refs, page)
+	if err := stageManifestCompatibilityRuntime(dist, manifest, out, sortedExportRuntimeAssetRefs(refs)); err != nil {
+		t.Fatal(err)
+	}
+	rewritten, err := rewriteStaticExportHTMLWith("/play", page, staticRewriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantFile = "bootstrap-feature-scene3d-deformable.d1.js"
+	got, err := os.ReadFile(filepath.Join(out, "gosx", "assets", "runtime", wantFile))
+	if err != nil || string(got) != "deformable chunk" {
+		t.Fatalf("export did not copy %s: %q, %v (refs %v)", wantFile, got, err, sortedExportRuntimeAssetRefs(refs))
+	}
+	if want := `data-gosx-scene3d-deformable-url="../gosx/assets/runtime/` + wantFile + `"`; !strings.Contains(rewritten, want) {
+		t.Fatalf("exported page lacks the relative %s:\n%s", want, rewritten)
+	}
+}
+
 func TestStaticExportShipsClusteredLightsForDynamicToggle(t *testing.T) {
 	dist, out := t.TempDir(), t.TempDir()
 	files := map[string]string{

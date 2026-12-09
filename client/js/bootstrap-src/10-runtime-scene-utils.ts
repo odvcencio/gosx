@@ -1308,6 +1308,7 @@
   }
 
   function sceneNumber(value, fallback) {
+    if (typeof value === "number") return value - value === 0 ? value : fallback;
     const num = Number(value);
     return Number.isFinite(num) ? num : fallback;
   }

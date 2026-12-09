@@ -266,6 +266,9 @@
     "uniform bool u_hasShadow0;",
     "uniform float u_shadowBias0[4];",
     "uniform float u_shadowSoftness0;",
+    // Static layer (array layer u_shadowCascades0): x is 1 when it holds a map, y its depth bias.
+    "uniform mat4 u_staticShadowMatrix0;",
+    "uniform vec2 u_staticShadow0;",
     "",
     "uniform highp sampler2DArray u_shadowMap1;",
     "uniform mat4 u_lightSpaceMatrices1[4];",
@@ -274,6 +277,8 @@
     "uniform bool u_hasShadow1;",
     "uniform float u_shadowBias1[4];",
     "uniform float u_shadowSoftness1;",
+    "uniform mat4 u_staticShadowMatrix1;",
+    "uniform vec2 u_staticShadow1;",
     "",
     // Per-object shadow receive control
     "uniform bool u_receiveShadow;",
@@ -337,13 +342,15 @@
     "               mix(shadowLit(shadowMap, t + ivec2(0, 1), layer, last, reference), shadowLit(shadowMap, t + ivec2(1, 1), layer, last, reference), f.x), f.y);",
     "}",
     "",
-    "float shadowFactor(highp sampler2DArray shadowMap, int layer, mat4 lightSpaceMatrix, float bias, float softness) {",
+    "float shadowFactor(highp sampler2DArray shadowMap, int layer, mat4 lightSpaceMatrix, float bias, float softness, bool clampDepth) {",
     "    vec4 lightSpacePos = lightSpaceMatrix * vec4(v_worldPosition, 1.0);",
     "    if (lightSpacePos.w <= 0.0) return 1.0;",
     "    vec3 projCoords = lightSpacePos.xyz / lightSpacePos.w;",
     "    if (projCoords.x < -1.0 || projCoords.x > 1.0 ||",
-    "        projCoords.y < -1.0 || projCoords.y > 1.0 ||",
-    "        projCoords.z < -1.0 || projCoords.z > 1.0) return 1.0;",
+    "        projCoords.y < -1.0 || projCoords.y > 1.0) return 1.0;",
+    // The static layer clamps depth: a receiver past its far plane lies behind every static caster.
+    "    if (clampDepth) projCoords.z = clamp(projCoords.z, -1.0, 1.0);",
+    "    else if (projCoords.z < -1.0 || projCoords.z > 1.0) return 1.0;",
     "    projCoords = projCoords * 0.5 + 0.5;",
     "",
     "    float receiverDepth = projCoords.z;",
@@ -404,8 +411,18 @@
     "    if (u_shadowCascades0 >= 2 && viewDepth >= u_shadowCascadeSplits0[0]) c = 1;",
     "    if (u_shadowCascades0 >= 3 && viewDepth >= u_shadowCascadeSplits0[1]) c = 2;",
     "    if (u_shadowCascades0 >= 4 && viewDepth >= u_shadowCascadeSplits0[2]) c = 3;",
-    "    mat4 ls = u_lightSpaceMatrices0[c];",
-    "    return shadowFactor(u_shadowMap0, c, ls, u_shadowBias0[c], u_shadowSoftness0);",
+    // One loop, one inlined shadowFactor: pass 0 is the cascade, pass 1 the static layer (array layer u_shadowCascades0).
+    // Two inlined copies per light overran the D3D11 shader compile and drew a black frame.
+    "    float lit = 1.0;",
+    "    for (int k = 0; k < 2; k++) {",
+    "        bool st = (k == 1);",
+    "        if (st && u_staticShadow0.x <= 0.5) break;",
+    "        int layer = st ? u_shadowCascades0 : c;",
+    "        mat4 ls = st ? u_staticShadowMatrix0 : u_lightSpaceMatrices0[c];",
+    "        float bias = st ? u_staticShadow0.y : u_shadowBias0[c];",
+    "        lit = min(lit, shadowFactor(u_shadowMap0, layer, ls, bias, u_shadowSoftness0, st));",
+    "    }",
+    "    return lit;",
     "}",
     "",
     "float shadowFactorSlot1(float viewDepth) {",
@@ -413,8 +430,18 @@
     "    if (u_shadowCascades1 >= 2 && viewDepth >= u_shadowCascadeSplits1[0]) c = 1;",
     "    if (u_shadowCascades1 >= 3 && viewDepth >= u_shadowCascadeSplits1[1]) c = 2;",
     "    if (u_shadowCascades1 >= 4 && viewDepth >= u_shadowCascadeSplits1[2]) c = 3;",
-    "    mat4 ls = u_lightSpaceMatrices1[c];",
-    "    return shadowFactor(u_shadowMap1, c, ls, u_shadowBias1[c], u_shadowSoftness1);",
+    // One loop, one inlined shadowFactor: pass 0 is the cascade, pass 1 the static layer (array layer u_shadowCascades1).
+    // Two inlined copies per light overran the D3D11 shader compile and drew a black frame.
+    "    float lit = 1.0;",
+    "    for (int k = 0; k < 2; k++) {",
+    "        bool st = (k == 1);",
+    "        if (st && u_staticShadow1.x <= 0.5) break;",
+    "        int layer = st ? u_shadowCascades1 : c;",
+    "        mat4 ls = st ? u_staticShadowMatrix1 : u_lightSpaceMatrices1[c];",
+    "        float bias = st ? u_staticShadow1.y : u_shadowBias1[c];",
+    "        lit = min(lit, shadowFactor(u_shadowMap1, layer, ls, bias, u_shadowSoftness1, st));",
+    "    }",
+    "    return lit;",
     "}",
     "",
     "vec3 rotateEnvY(vec3 dir, float radians) {",
@@ -1059,11 +1086,13 @@
 
   // Each light owns one depth array. A framebuffer selects one cascade layer.
   // Eight cascades therefore need two samplers, not eight.
-  function createSceneShadowSlot(gl: any, size: any, numCascades: any) {
+  // withStatic adds one layer after the cascades for the static shadow layer
+  // (see sceneShadowStaticKey in 16c-scene-shared-pbr.ts).
+  function createSceneShadowSlot(gl: any, size: any, numCascades: any, withStatic?: boolean) {
     var n = Math.max(1, Math.min(4, numCascades | 0));
     var texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
-    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.DEPTH_COMPONENT24, size, size, n, 0,
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.DEPTH_COMPONENT24, size, size, n + (withStatic ? 1 : 0), 0,
       gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -1079,8 +1108,29 @@
       cascades.push({ framebuffer: framebuffer, depthTexture: texture, size: size,
         cascadeIndex: i, splitNear: 0, splitFar: 0, lightMatrix: null as any, _lastPassHash: null as any });
     }
+    var staticCascade: any = null;
+    if (withStatic) {
+      var staticFramebuffer = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, staticFramebuffer);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, texture, 0, n);
+      gl.drawBuffers([gl.NONE]);
+      gl.readBuffer(gl.NONE);
+      staticCascade = { framebuffer: staticFramebuffer, depthTexture: texture, size: size, cascadeIndex: n, staticLayer: true,
+        splitNear: 0, splitFar: 0, lightMatrix: null as any, biasScale: 1, _lastPassHash: null as any };
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return { size: size, numCascades: n, depthTexture: texture, cascades: cascades };
+    return { size: size, numCascades: n, depthTexture: texture, cascades: cascades, hasStatic: Boolean(withStatic), staticCascade: staticCascade, staticReady: false };
+  }
+
+  // A directional light with static casters gets one more layer, which counts against the pixel cap.
+  function sceneShadowStaticLayerCount(candidate: any, effectiveCascades: number) {
+    return candidate.staticBounds && effectiveCascades > 0 ? 1 : 0;
+  }
+
+  // A slot is stale when the budget, the cascade count or the static layer no longer matches it.
+  function sceneShadowSlotStale(slot: any, size: number, effectiveCascades: number, staticLayers: number) {
+    return effectiveCascades <= 0 || slot.size !== size || slot.numCascades !== effectiveCascades ||
+      Boolean(slot.hasStatic) !== (staticLayers === 1);
   }
 
   function disposeShadowSlot(gl: any, slot: any) {
@@ -1088,6 +1138,7 @@
     for (var i = 0; i < slot.cascades.length; i++) {
       gl.deleteFramebuffer(slot.cascades[i].framebuffer);
     }
+    if (slot.staticCascade) gl.deleteFramebuffer(slot.staticCascade.framebuffer);
     gl.deleteTexture(slot.depthTexture);
   }
 
@@ -1406,6 +1457,7 @@
     for (var j = 0; j < meshObjects.length; j++) {
       var o = meshObjects[j];
       if (!o || !o.castShadow || (o.shadowCulled !== undefined ? o.shadowCulled : o.viewCulled)) continue;
+      if (opts.skipStatic && sceneShadowIsStaticCaster(o)) continue;
       h += (o.vertexOffset || 0) + (o.vertexCount || 0)
          + (o.depthNear || 0) + (o.depthFar || 0);
       if (o.retainedGeometry && o.modelMatrix) {
@@ -1453,17 +1505,23 @@
   function renderSceneShadowPass(gl: any, shadowProgram: any, shadowResources: any, lightMatrix: any, bundle: any, shadowState: any, bindDirectCaster: any, drawInstancedCaster: any) {
     if (!scenePBRPassReady(gl, shadowProgram)) return;
     var meshObjectsForHash = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
-    var passHash = sceneShadowPassHash(lightMatrix, meshObjectsForHash, {
+    // The static layer ignores the camera, so its pass key is the static key (light direction, size and
+    // static casters), not the depth metrics the cascade hash reads. The cascades leave static casters out
+    // while the layer holds a map (shadowResources.skipStatic).
+    var staticLayer = shadowResources && shadowResources.staticLayer === true, skipStatic = shadowResources && shadowResources.skipStatic === true;
+    var passHash = staticLayer ? shadowResources.staticKey : sceneShadowPassHash(lightMatrix, meshObjectsForHash, {
       cascadeIndex: shadowResources && typeof shadowResources.cascadeIndex === "number" ? shadowResources.cascadeIndex : 0,
       splitNear: shadowResources && typeof shadowResources.splitNear === "number" ? shadowResources.splitNear : 0,
       splitFar: shadowResources && typeof shadowResources.splitFar === "number" ? shadowResources.splitFar : 0,
       shadowSize: shadowResources && typeof shadowResources.size === "number" ? shadowResources.size : 0,
-      instancedMeshes: bundle.instancedMeshes, geometryGeneration: sceneShadowGeometryGeneration(shadowState),
+      instancedMeshes: bundle.instancedMeshes,
+      skipStatic: skipStatic,
+      geometryGeneration: sceneShadowGeometryGeneration(shadowState),
     });
     if (shadowResources._lastPassHash === passHash) {
       return;
     }
-    shadowResources._lastPassHash = passHash;
+    shadowResources._lastPassHash = staticLayer ? null : passHash;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowResources.framebuffer);
     gl.viewport(0, 0, shadowResources.size, shadowResources.size);
@@ -1505,8 +1563,12 @@
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled)) continue;
-      if (!obj.castShadow) continue;
+      if (staticLayer) { if (!sceneShadowIsStaticCaster(obj)) continue; }
+      else {
+        if (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled)) continue;
+        if (!obj.castShadow) continue;
+        if (skipStatic && sceneShadowIsStaticCaster(obj)) continue;
+      }
       if (objectIsSkinned(obj) && drawSceneSkinnedShadowCaster(gl, shadowState, obj, lightMatrix, shadowProgram)) continue;
       if (typeof drawInstancedCaster === "function" && drawInstancedCaster(obj, lightMatrix)) continue;
 
@@ -1555,13 +1617,14 @@
       gl.drawArrays(gl.TRIANGLES, 0, count);
     }
 
-    sceneDrawInstancedShadowCasters(shadowResources, shadowState, bundle, lightMatrix);
+    if (!staticLayer) sceneDrawInstancedShadowCasters(shadowResources, shadowState, bundle, lightMatrix);
 
     // Restore cull state.
     gl.cullFace(gl.BACK);
     gl.disable(gl.CULL_FACE);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (staticLayer) shadowResources._lastPassHash = passHash;
   }
 
   // Skinned casters draw their animated pose: the depth program applies the colour pass's joint palette to the
@@ -4955,7 +5018,7 @@
   // Cache the base uniform locations shared between the static and skinned
   // PBR programs. Returns a uniforms object with per-light arrays populated.
   function scenePBRCacheBaseUniforms(gl, program) {
-    const sh = (s: number) => "shadowMap shadowLightIndex shadowCascades hasShadow shadowSoftness lightSpaceMatrices shadowCascadeSplits shadowBias".replace(/\S+/g, k => k + s);
+    const sh = (s: number) => "shadowMap shadowLightIndex shadowCascades hasShadow shadowSoftness lightSpaceMatrices shadowCascadeSplits shadowBias staticShadowMatrix staticShadow".replace(/\S+/g, k => k + s);
     const lt = "*lightTypes *lightPositions *lightDirections *lightColors *lightIntensities *lightRanges *lightDecays *lightAngles *lightPenumbras *lightGroundColors";
     var uniforms: any = Object.assign(scenePBRProgramLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor cut " + sh(0) + " " + sh(1) + " " + lt), {
       alphaCutoff: gl.getUniformLocation(program, "u_alphaCutoff"),
@@ -6521,6 +6584,13 @@
       for (var bi = 0; bi < 4; bi++) _scenePBRCascadeSplitScratch[bi] = sceneNumber(light.shadowBias, 0.005) * sceneNumber(slot.cascades[bi < numCascades ? bi : 0].biasScale, 1);
       gl.uniform1fv(uniforms["shadowBias" + s], _scenePBRCascadeSplitScratch);
       gl.uniform1i(uniforms["shadowCascades" + s], numCascades);
+      var staticLayer = slot.staticCascade && slot.staticCascade.lightMatrix && slot.staticReady ? slot.staticCascade : null;
+      if (staticLayer) {
+        gl.uniformMatrix4fv(uniforms["staticShadowMatrix" + s], false, staticLayer.lightMatrix);
+        gl.uniform2f(uniforms["staticShadow" + s], 1, sceneNumber(light.shadowBias, 0.005) * sceneNumber(staticLayer.biasScale, 1));
+      } else {
+        gl.uniform2f(uniforms["staticShadow" + s], 0, 0);
+      }
       gl.uniform1i(uniforms["hasShadow" + s], 1);
       gl.uniform1f(uniforms["shadowSoftness" + s], Math.max(0, sceneNumber(light.shadowSoftness, 0)));
       gl.uniform1i(uniforms["shadowLightIndex" + s], lightIndex);
@@ -6840,7 +6910,7 @@
     "color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",
-    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
+    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x, u_sky[10].yzw); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
     "color = max(color*u_sky[3].w,vec3(0));",
     "if (u_sky[6].x == 0.) { color = mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308))); }",
     "fragColor = vec4(color,1);",
@@ -6990,6 +7060,8 @@
     // Shadow resources — up to 2 directional light shadow maps.
     // Created lazily on first use, reused across frames.
     var shadowSlots = [null, null];
+    // Static shadow layer passes drawn since mount: the layer is drawn only when its key changes.
+    var shadowStaticPassCount = 0;
 
     // Post-processing pipeline — created lazily when postEffects are present.
     var postProcessor: any = null;
@@ -7497,6 +7569,8 @@
       setTelemetryAttribute("data-gosx-scene3d-rigid-instanced-draws", String(rigidFrameDraws));
       setTelemetryAttribute("data-gosx-scene3d-rigid-instanced-meshes", String(rigidFrameInstances));
       setTelemetryAttribute("data-gosx-scene3d-rigid-instanced-shadow-draws", String(rigidFrameShadowDraws));
+      setTelemetryAttribute("data-gosx-scene3d-webgl-static-shadow-passes", String(shadowStaticPassCount));
+      setTelemetryAttribute("data-gosx-scene3d-webgl-static-shadow-layers", String(shadowSlots.filter(function (slot: any) { return slot && slot.staticReady; }).length));
       setTelemetryAttribute("data-gosx-scene3d-bundle-build-cpu-ms", String(sceneNumber(bundle && bundle.bundleBuildCPUms, 0)));
       setTelemetryAttribute("data-gosx-scene3d-planner-cpu-ms", String(sceneNumber(bundle && bundle.plannerTelemetry && bundle.plannerTelemetry.lastPlannerCPUms, 0)));
       setTelemetryAttribute("data-gosx-scene3d-planner-full-vertex-hash-scans", String(sceneNumber(bundle && bundle.plannerTelemetry && bundle.plannerTelemetry.fullVertexHashScans, 0)));
@@ -8115,6 +8189,25 @@
       return renderFrame(bundle, viewport, frameMeta, preparedScene);
     }
 
+    // renderStaticShadowLayer fits and draws a directional light's static shadow layer, and says whether it drew one. The layer
+    // is skipped (the pass hash matches) until the light direction, the map size or a static caster changes. It leaves
+    // slot.staticReady true only while the layer holds a map the cascades may leave their static casters out for.
+    function renderStaticShadowLayer(bundle: any, shadowProgram: any, slot: any, candidate: any, size: number, sceneBounds: any) {
+      var layer = slot.staticCascade;
+      slot.staticReady = false;
+      if (!layer || !candidate.staticBounds) return 0;
+      var raw = sceneShadowStaticLightSpaceMatrix(candidate.light, candidate.staticBounds);
+      if (!raw) return 0;
+      layer.lightMatrix = raw;
+      layer.biasScale = sceneShadowCascadeBiasScale(sceneShadowLightSpaceMatrix(candidate.light, sceneBounds), raw);
+      layer.staticLayer = true;
+      layer.staticKey = sceneShadowStaticKey(bundle, candidate.light, size);
+      var before = layer._lastPassHash;
+      renderSceneShadowPass(gl, shadowProgram, layer, raw, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch);
+      slot.staticReady = layer._lastPassHash === layer.staticKey;
+      return slot.staticReady && layer._lastPassHash !== before ? 1 : 0;
+    }
+
     function renderFrame(bundle: any, viewport: any, frameMeta: any, preparedScene: any) {
       // Optional browser-bench instrumentation brackets complete frame draws.
       resetWebGLRenderTruthStats();
@@ -8204,6 +8297,7 @@
           shadowCandidates.push({
             lightIndex: li,
             light: light,
+            staticBounds: isSpot ? null : sceneShadowComputeBounds(bundle, true),
             requestedCascades: isSpot
               ? 1
               : Math.max(1, Math.min(4, (light.shadowCascades | 0) || 1)),
@@ -8221,16 +8315,14 @@
         for (var candIdx = 0; candIdx < shadowCandidates.length; candIdx++) {
           var candidate = shadowCandidates[candIdx];
           var effectiveCascades = negotiatedCounts[candIdx] | 0;
-          var candidateSize = resolveShadowSize(candidate.requestedSize, shadowMaxPixels, effectiveCascades);
+          var staticLayers = sceneShadowStaticLayerCount(candidate, effectiveCascades);
+          var candidateSize = resolveShadowSize(candidate.requestedSize, shadowMaxPixels, effectiveCascades + staticLayers);
 
           // Reallocate per-cascade resources whenever the budget or the
           // authored request changes the effective count. A zero effective
           // count disposes the slot and disables it — no stale resources,
           // no depth passes, no advertised-but-unbindable cascade count.
-          if (shadowSlots[candIdx] &&
-              (effectiveCascades <= 0 ||
-               shadowSlots[candIdx].size !== candidateSize ||
-               shadowSlots[candIdx].numCascades !== effectiveCascades)) {
+          if (shadowSlots[candIdx] && sceneShadowSlotStale(shadowSlots[candIdx], candidateSize, effectiveCascades, staticLayers)) {
             disposeShadowSlot(gl, shadowSlots[candIdx]);
             shadowSlots[candIdx] = null;
           }
@@ -8239,7 +8331,7 @@
             continue;
           }
           if (!shadowSlots[candIdx]) {
-            shadowSlots[candIdx] = createSceneShadowSlot(gl, candidateSize, effectiveCascades);
+            shadowSlots[candIdx] = createSceneShadowSlot(gl, candidateSize, effectiveCascades, staticLayers === 1);
           }
 
           shadowLightIndices[candIdx] = candidate.lightIndex;
@@ -8254,10 +8346,14 @@
           computeShadowSlotCascadeMatrices(candidate.light, shadowSlots[candIdx], sceneBounds,
             viewMatrix, cam.fov, aspect, cam.near, cam.far);
 
+          // The static layer first: drawn only when its key (light direction, size, static casters) changed.
+          var staticSlot = shadowSlots[candIdx];
+          shadowStaticPassCount += renderStaticShadowLayer(bundle, shadowProgram, staticSlot, candidate, candidateSize, sceneBounds);
           // One depth pass per EFFECTIVE cascade; unbudgeted cascades are
           // never drawn.
           for (var ci2 = 0; ci2 < shadowSlots[candIdx].numCascades; ci2++) {
             var cascade = shadowSlots[candIdx].cascades[ci2];
+            cascade.skipStatic = staticSlot.staticReady;
             renderSceneShadowPass(gl, shadowProgram, cascade, cascade.lightMatrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch);
           }
         }

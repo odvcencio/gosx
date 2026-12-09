@@ -5,8 +5,7 @@
 // package platform/opengame.
 //
 // Four rules shape it:
-//   1. Outside an OpenGame frame every call does nothing and the SDK is never
-//      fetched. A page pays only for this file.
+//   1. A top-level page fetches the SDK only when local development opts in.
 //   2. Nothing waits on the platform. open() returns at once; the SDK loads,
 //      initializes and answers later, and every answer reaches Go as an event.
 //   3. ready() reaches the bridge once, however often Go calls it.
@@ -37,6 +36,7 @@
   let bridge: Bridge | null = null;
   let opened = false;
   let loadPending = false;
+  let session = 0;
   let readyWanted = false;
   let readySent = false;
   let initID = 0;
@@ -140,18 +140,40 @@
     if (!bootstrapAPI) { loadPending = true; return; }
     const ensure = bootstrapAPI.ensureBootstrapFeature;
     if (typeof ensure !== "function") { unavailable(); return; }
+    const loadingSession = session;
     ensure("opengame-sdk").then(function() {
+      if (loadingSession !== session) return;
       const loaded = injected();
       if (loaded) attach(loaded); else unavailable();
-    }, unavailable);
+    }, function() {
+      if (loadingSession === session) unavailable();
+    });
   }
 
-  // open starts the one session. It returns true when this page can talk to
-  // OpenGame (the answer is not in yet) and false when every call is a no-op.
+  function disconnect() {
+    session++;
+    if (bridge) {
+      try { bridge.setHandler(null); } catch (_) { /* already gone */ }
+    }
+    sink = null;
+    bridge = null;
+    opened = false;
+    loadPending = false;
+    readyWanted = false;
+    initID = 0;
+    initSettled = false;
+    heldMute = lastMute = null;
+  }
+
+  // open connects the current game to the frame's OpenGame session.
   function open(cfg: OpenConfig): boolean {
-    if (opened) return bridge !== null || !initSettled;
+    const nextSink = cfg && typeof cfg.onEvent === "function" ? cfg.onEvent : null;
+    if (opened) {
+      if (!nextSink || sink === nextSink) return bridge !== null || !initSettled;
+      disconnect();
+    }
     opened = true;
-    sink = cfg && typeof cfg.onEvent === "function" ? cfg.onEvent : null;
+    sink = nextSink;
     if (!wanted(cfg || {})) {
       emit("env", JSON.stringify({ embedded: false, connected: false, preview: false, sdkVersion: "", capabilities: [] }));
       initSettled = true;
@@ -191,9 +213,10 @@
       bootstrapAPI = boot as BootstrapAPI;
       if (loadPending) { loadPending = false; load(); }
       return {
-        disposePage() {
-          if (bridge) { try { bridge.setHandler(null); } catch (_) { /* already gone */ } }
-          sink = null;
+        disposePage(reuseEngineIDs?: ReadonlySet<string>) {
+          // A kept engine still owns its callback. A remounted game supplies
+          // a new callback when it calls open.
+          if (!reuseEngineIDs?.size) disconnect();
         },
       };
     });

@@ -806,13 +806,10 @@
   }
 
   function scenePrefersWebGPU(props) {
-    if (!props) {
-      return false;
-    }
-    const value = Object.prototype.hasOwnProperty.call(props, "preferWebGPU")
-      ? props.preferWebGPU
-      : props.preferWebgpu;
-    return sceneBool(value, false);
+    if (!props) return false;
+    const has = (k: string) => Object.prototype.hasOwnProperty.call(props, k);
+    if (has("preferWebGPU") || has("preferWebgpu")) return sceneBool(has("preferWebGPU") ? props.preferWebGPU : props.preferWebgpu, false);
+    return Boolean((props.scene?.deformables || props.deformables)?.some((d: any) => d && d.enabled !== false));
   }
 
   function sceneWebGPUOptions(props, capability) {

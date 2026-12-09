@@ -161,32 +161,32 @@ test("shadow uniforms pack both slots at the documented offsets", () => {
   const f = new Float32Array(buffer), i32 = new Int32Array(buffer);
   const slot = fit([0, 6, 20], [0, 2, 0]);
   csm.wgpuPackShadowUniforms(f, i32, [slot, null], [2, -1], [{}, {}, { ...light, shadowSoftness: 0.25 }]);
-  assert.equal(buffer.byteLength, 656);
+  assert.equal(buffer.byteLength, 816);
   assert.deepEqual(Array.from(f.slice(0, 16)), Array.from(slot.cascades[0].lightMatrix));
   assert.deepEqual(Array.from(f.slice(48, 64)), Array.from(slot.cascades[3].lightMatrix));
   assert.ok(Math.abs(f[64] - slot.cascades[0].splitFar) < 1e-4);
   assert.deepEqual([f[68], Math.round(f[69] * 1000) / 1000, f[70], f[77]], [4, 0.004, 0.25, 2048]);
-  assert.equal(f[80 + 68], 0, "an empty slot reports zero cascades");
-  assert.deepEqual([i32[160], i32[161]], [2, -1]);
+  assert.equal(f[100 + 68], 0, "an empty slot reports zero cascades");
+  assert.deepEqual([i32[200], i32[201]], [2, -1]);
 });
 
 test("shadow uniforms report only the span that changed since the last upload", () => {
   const f = new Float32Array(csm.SCENE_WEBGPU_SHADOW_UNIFORM_BYTES / 4), i32 = new Int32Array(f.buffer);
   // The GPU buffer starts zeroed, so an unshadowed first frame uploads only
   // the two -1 light indices.
-  assert.deepEqual(Array.from(csm.wgpuPackShadowUniforms(f, i32, [null, null], [-1, -1], [])), [160, 162]);
+  assert.deepEqual(Array.from(csm.wgpuPackShadowUniforms(f, i32, [null, null], [-1, -1], [])), [200, 202]);
   assert.equal(csm.wgpuPackShadowUniforms(f, i32, [null, null], [-1, -1], []), null, "an unchanged frame uploads nothing");
   const lights = [{}, {}, { ...light, shadowSoftness: 0.25 }];
   const slot = fit([0, 6, 20], [0, 2, 0]);
   const first = Array.from(csm.wgpuPackShadowUniforms(f, i32, [slot, null], [2, -1], lights));
-  assert.deepEqual([first[0], first[1]], [0, 161], "a new shadow uploads slot 0 and its light index");
+  assert.deepEqual([first[0], first[1]], [0, 201], "a new shadow uploads slot 0 and its light index");
   slot.cascades[1].lightMatrix[3] += 1;
   assert.deepEqual(Array.from(csm.wgpuPackShadowUniforms(f, i32, [slot, null], [2, -1], lights)), [19, 20], "one moved matrix element uploads one float");
-  assert.equal(f[80 + 69], 0, "an empty slot keeps zero parameters");
+  assert.equal(f[100 + 69], 0, "an empty slot keeps zero parameters");
 });
 
 test("the cascade WGSL declares the documented struct and samples array layers", () => {
-  assert.match(csm.WGSL_SHADOW_UNIFORMS_STRUCT, /matrices: array<mat4x4f, 4>,\s*splits: vec4f,\s*params: vec4f,\s*scales: vec4f,\s*texel: vec4f/);
+  assert.match(csm.WGSL_SHADOW_UNIFORMS_STRUCT, /matrices: array<mat4x4f, 4>,\s*splits: vec4f,\s*params: vec4f,\s*scales: vec4f,\s*texel: vec4f,\s*staticMatrix: mat4x4f,\s*staticParams: vec4f/);
   assert.match(csm.WGSL_SHADOW_CASCADE_FNS, /fn shadowSlotFactor\(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f\) -> f32/);
   assert.match(csm.WGSL_SHADOW_CASCADE_FNS, /textureLoad\(map, vec2i\([^;]*\), layer, 0\)/);
   assert.doesNotMatch(csm.WGSL_SHADOW_CASCADE_FNS, /select\([^;]*shadowCascadeTaps/, "the next cascade is sampled only inside its blend band");
@@ -246,9 +246,14 @@ test("a four-cascade sun renders one array layer per cascade and samples the arr
     const texture = h.fake.state.textures.find((t) => t.desc && t.desc.label === "gosx-shadow-cascades");
     assert.deepEqual(Array.from(texture.desc.size), [512, 512, 4]);
     const { f, i32 } = shadowUniformState(h.fake);
-    assert.deepEqual([f[68], i32[160], i32[161]], [4, 0, -1]);
+    assert.deepEqual([f[68], i32[200], i32[201]], [4, 0, -1]);
     assert.ok(f[64] < f[65] && f[65] < f[66] && f[66] < f[67] && Math.abs(f[67] - 100) < 1e-3, "splits rise to the camera far plane");
-    const pbr = h.fake.state.shaderModules.find((m) => m.label === "pbr-frag");
+    const solidState = api.createSceneState({ scene: { materials: [{ id: "m", color: "#ffffff", roughness: 1 }], lights: [sun], objects: [
+      { id: "caster", kind: "box", width: 1, height: 1, depth: 1, material: "m", wireframe: false, castShadow: true, receiveShadow: true },
+    ] } }, { tier: "full" });
+    h.renderer.render(api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 3, z: 8, fov: 60, near: 0.1, far: 100 },
+      api.sceneStateObjectsWithMaterials(solidState), [], [], [], api.sceneStateLights(solidState), {}, 0, [], [], [], [], [], 0, false), { width: 64, height: 64 }, { nowMS: 17, active: true });
+    const pbr = h.fake.state.shaderModules.find((m) => m.label === "pbr-frag" || m.label === "pbr-frag-lean");
     assert.match(pbr.code, /var shadowMap0: texture_depth_2d_array;/);
     assert.match(pbr.code, /shadowSlotFactor\(shadowMap0, shadowSampler0, shadow\.slot0, in\.worldPos\)/);
   } finally { h.renderer.dispose(); }

@@ -148,7 +148,7 @@ var baseAggregateNeeds = []string{
 	"go-cli-tests-b",
 	"go-cli-tests-c",
 	// go-runtime-without-bundles runs the runtime-output tests with the
-	// committed bundles deleted (make test-without-bundles).
+	// committed bundles deleted (make test-without-bundles). Pushes only.
 	"go-runtime-without-bundles",
 	"go-nested-modules",
 	"js-tests",
@@ -184,6 +184,7 @@ var jsShardJobs = []struct{ name, step, run, timeout, domain string }{
 
 // browserShardJobs are the e2e browser lanes in citest shard order. The first
 // is the governed browser-tests job, which also owns the perf and media steps.
+// All three run on pushes only.
 var browserShardJobs = []string{browserJobName, "browser-tests-b", "browser-tests-c"}
 
 // Validate checks a complete GitHub Actions workflow document.
@@ -356,7 +357,7 @@ func validateBrowserJob(node *yaml.Node) error {
 	if err != nil {
 		return err
 	}
-	if err := validateChangedLane(job, label, "browser", true); err != nil {
+	if err := validateMainOnlyLane(job, label); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -400,7 +401,7 @@ func validateBrowserShardJob(node *yaml.Node, name string, shard int) error {
 	if err != nil {
 		return err
 	}
-	if err := validateChangedLane(job, label, "browser", true); err != nil {
+	if err := validateMainOnlyLane(job, label); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -1067,6 +1068,16 @@ func changedLaneIf(domain string, skipDrafts bool) string {
 	return "${{ !cancelled() && (github.event_name != 'pull_request' || " + condition + ") }}"
 }
 
+// mainOnlyLaneIf gates a lane that runs on pushes but never on pull requests.
+const mainOnlyLaneIf = "${{ !cancelled() && github.event_name != 'pull_request' }}"
+
+func validateMainOnlyLane(job map[string]*yaml.Node, label string) error {
+	return exactStrings(job, label, map[string]string{
+		"needs": "changes",
+		"if":    mainOnlyLaneIf,
+	})
+}
+
 func validateChangedLane(job map[string]*yaml.Node, label, domain string, skipDrafts bool) error {
 	return exactStrings(job, label, map[string]string{
 		"needs": "changes",
@@ -1187,9 +1198,9 @@ for result in \
           js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
           wasm-tests) [ "$WASM" = false ] && continue ;;
           wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
-          browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER" = false ] && continue ;;
+          browser-tests|browser-tests-b|browser-tests-c) continue ;;
           go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-          go-race-cli) continue ;;
+          go-race-cli|go-runtime-without-bundles) continue ;;
         esac
       fi
       ;;

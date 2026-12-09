@@ -121,6 +121,7 @@ function createSceneModelHydration(host: any) {
     if (typeof model.castShadow === "boolean") instanced.castShadow = model.castShadow;
     if (typeof model.receiveShadow === "boolean") instanced.receiveShadow = model.receiveShadow;
     if (typeof model.planarReflection === "boolean") instanced.planarReflection = model.planarReflection;
+    if (typeof model.staticShadow === "boolean") instanced.staticShadow = model.staticShadow;
   }
 
   function sceneApplyModelMaterialName(instanced: any, model: any) {

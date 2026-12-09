@@ -1,11 +1,13 @@
 package island
 
 import (
+	_ "embed"
 	"fmt"
 	"html"
-	"m31labs.dev/gosx/internal/sceneprobe"
 	"net/url"
 	"strings"
+
+	"m31labs.dev/gosx/internal/sceneprobe"
 )
 
 func scenePreloadTextureDestination(src string) string {
@@ -43,12 +45,30 @@ func preloadNonceAttr(nonce string) string {
 	return ` nonce="` + html.EscapeString(nonce) + `"`
 }
 
+//go:embed scene_backend_preload.ts
+var sceneBackendPreload string
+
+// EnableScene3DBackendPreload opts a page into an inline resource hint for
+// eager Scene3D mounts supporting both WebGPU and WebGL. The renderer probe
+// still chooses the backend and adapter options during mount.
+func (r *Renderer) EnableScene3DBackendPreload() {
+	r.preloadScene3DBackend = true
+}
+
+func scene3DPreloadPath(path string) string {
+	path = strings.TrimSpace(path)
+	parsed, err := url.Parse(path)
+	if path == "" || err != nil || (parsed.Scheme != "" && parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	return path
+}
+
 func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 	seen := map[string]bool{}
 	add := func(path, as string) {
-		path = strings.TrimSpace(path)
-		parsed, err := url.Parse(path)
-		if path == "" || err != nil || (parsed.Scheme != "" && parsed.Scheme != "http" && parsed.Scheme != "https") {
+		path = scene3DPreloadPath(path)
+		if path == "" {
 			return
 		}
 		key := as + ":" + path
@@ -63,6 +83,7 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 		}
 		b.WriteString(">\n")
 	}
+	dualBackend := false
 	for i := range r.manifest.Engines {
 		entry := &r.manifest.Engines[i]
 		if r.usesSelectiveRuntimeBootstrap() && entry.DeferUntilOpen {
@@ -90,6 +111,7 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			if gl && !gpu {
 				add(r.bootstrapFeatureScene3dWebGLPath, "script")
 			}
+			dualBackend = dualBackend || (gpu && gl && entry.DeferUntil == "")
 			chunks := props
 			if chunks.ChunkErr == nil {
 				if chunks.ComputeChunk {
@@ -204,4 +226,25 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			}
 		}
 	}
+	if !r.preloadScene3DBackend || !dualBackend {
+		return
+	}
+	gpuPath := scene3DPreloadPath(r.bootstrapFeatureScene3dWebGPUPath)
+	glPath := scene3DPreloadPath(r.bootstrapFeatureScene3dWebGLPath)
+	if gpuPath == "" || glPath == "" {
+		return
+	}
+	if seen["script:"+gpuPath] {
+		gpuPath = ""
+	}
+	if seen["script:"+glPath] {
+		glPath = ""
+	}
+	if gpuPath == "" && glPath == "" {
+		return
+	}
+	fmt.Fprintf(b, `<script data-gosx-script="scene3d-backend-preload" data-gosx-scene3d-webgpu-url="%s" data-gosx-scene3d-webgl-url="%s"%s>`,
+		html.EscapeString(gpuPath), html.EscapeString(glPath), preloadNonceAttr(nonce))
+	b.WriteString(sceneBackendPreload)
+	b.WriteString("</script>\n")
 }

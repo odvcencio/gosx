@@ -175,6 +175,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["terrain"] = gates["terrain"] || p.NeedsTerrain()
 		gates["crowd"] = gates["crowd"] || p.NeedsCrowds()
 		gates["ribbon"] = gates["ribbon"] || p.NeedsRibbons()
+		gates["deformable"] = gates["deformable"] || p.NeedsDeformable()
 		particles, meshes := p.ComputeParticles, p.InstancedMeshes
 		points, animations := p.Points, p.Animations
 		regular, crowds := p.Models, p.InstancedGLBMeshes

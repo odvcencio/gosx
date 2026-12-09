@@ -113,9 +113,7 @@
       const go = new Go();
       const response = await fetch(runtimeRef.path);
       if (!response.ok) throw new Error("runtime fetch failed with status " + response.status);
-      const bytes = await response.clone().arrayBuffer();
-      await verifyAssetHash(runtimeRef.hash, bytes);
-      const result = await instantiate(response, bytes, go.importObject);
+      const result = await instantiateVerified(response, go.importObject, runtimeRef.hash);
       await runUntilVerifiedReady(go, result.instance, runtimeRef);
     } catch (error) {
       reportRuntimeIssue(runtimeRef, "failed to load verified WASM runtime", error);
@@ -137,7 +135,8 @@
     const expected = String(expectedHash || "").toLowerCase();
     const cached = aotModuleCache.get(ref);
     if (cached && cached.module && (!expected || cached.hash === expected)) {
-      return WebAssembly.instantiate(cached.module, importObject || {});
+      const instance = await WebAssembly.instantiate(cached.module, importObject || {});
+      return { instance: instance, module: cached.module };
     }
 
     const response = await fetch(ref);
@@ -145,25 +144,7 @@
       throw new Error("AOT island fetch failed with status " + (response ? response.status : "unknown"));
     }
 
-    let bytes = null;
-    if (expected) {
-      bytes = await (typeof response.clone === "function" ? response.clone().arrayBuffer() : response.arrayBuffer());
-      await verifyAssetHash(expected, bytes);
-    }
-
-    let result;
-    if (typeof WebAssembly.instantiateStreaming === "function") {
-      try {
-        const streamResp = typeof response.clone === "function" ? response.clone() : response;
-        result = await WebAssembly.instantiateStreaming(streamResp, importObject || {});
-      } catch (_) {
-        if (!bytes) bytes = await response.arrayBuffer();
-        result = await WebAssembly.instantiate(bytes, importObject || {});
-      }
-    } else {
-      if (!bytes) bytes = await response.arrayBuffer();
-      result = await WebAssembly.instantiate(bytes, importObject || {});
-    }
+    const result = await instantiateVerified(response, importObject || {}, expected);
 
     if (result && result.module) {
       aotModuleCache.set(ref, { module: result.module, hash: expected });
@@ -181,15 +162,23 @@
     if (actual.slice(0, expected.length) !== expected) throw new Error("runtime asset hash mismatch");
   }
 
-  async function instantiate(response, bytes, importObject) {
-    if (typeof WebAssembly.instantiateStreaming === "function") {
-      try {
-        return await WebAssembly.instantiateStreaming(response, importObject);
-      } catch (_) {
-        // Content-Type and older browser quirks fall back to verified bytes.
-      }
-    }
-    return WebAssembly.instantiate(bytes, importObject);
+  async function instantiateVerified(response: Response, importObject: WebAssembly.Imports, expectedHash?: string): Promise<WebAssembly.WebAssemblyInstantiatedSource> {
+    const stream = typeof WebAssembly.compileStreaming === "function" && typeof response.clone === "function";
+    const bytesResponse = stream ? response.clone() : response;
+    const verified = bytesResponse.arrayBuffer().then(async function(bytes) {
+      if (expectedHash) await verifyAssetHash(expectedHash, bytes);
+      return bytes;
+    });
+    // Compile during hash verification, then instantiate the verified artifact.
+    // A failed streaming compile (for example, a wrong Content-Type) falls back
+    // to the verified bytes while instantiation errors propagate to the caller.
+    const compiled = stream
+      ? Promise.resolve().then(function() { return WebAssembly.compileStreaming(response); }).catch(function() { return null; })
+      : null;
+    const [bytes, module] = await Promise.all([verified, compiled]);
+    if (!module) return WebAssembly.instantiate(bytes, importObject);
+    const instance = await WebAssembly.instantiate(module, importObject);
+    return { instance: instance, module: module };
   }
 
   async function runUntilVerifiedReady(go, instance, runtimeRef) {

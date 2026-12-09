@@ -5,6 +5,7 @@ package kernel
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"syscall/js"
 	"time"
@@ -23,7 +24,8 @@ type PoolConfig struct {
 	// ProcessorPrefix and InlineProcessor load the processor as in Config.
 	ProcessorPrefix string
 	InlineProcessor bool
-	// Timeout bounds the pool node's start and each Put. Default 10 seconds.
+	// Timeout bounds the pool node's startup and sample acknowledgments.
+	// Default 10 seconds.
 	Timeout time.Duration
 }
 
@@ -151,18 +153,44 @@ func (p *Pool) Put(need worklet.SampleNeed, encoded []byte) error {
 	if err != nil {
 		return fmt.Errorf("audio/kernel: decode sample %s: %w", key, err)
 	}
+	return p.awaitStored(key, func() error { return p.node.PutSample(need, buffer) })
+}
+
+func (p *Pool) awaitStored(key string, send func() error) error {
 	done := make(chan error, 1)
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return audiohost.ErrClosed
+	}
 	p.waiting[key] = append(p.waiting[key], done)
 	p.mu.Unlock()
-	if err := p.node.PutSample(need, buffer); err != nil {
+	defer p.removeWaiter(key, done)
+
+	if err := send(); err != nil {
 		return err
 	}
+	timer := time.NewTimer(p.timeout)
+	defer timer.Stop()
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(p.timeout):
+	case <-timer.C:
 		return fmt.Errorf("audio/kernel: the pool did not store sample %s in time", key)
+	}
+}
+
+func (p *Pool) removeWaiter(key string, done chan error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	waiters := p.waiting[key]
+	if i := slices.Index(waiters, done); i >= 0 {
+		waiters = slices.Delete(waiters, i, i+1)
+		if len(waiters) == 0 {
+			delete(p.waiting, key)
+		} else {
+			p.waiting[key] = waiters
+		}
 	}
 }
 
@@ -173,5 +201,6 @@ func (p *Pool) Close() error {
 	p.mu.Lock()
 	p.closed = true
 	p.mu.Unlock()
+	p.finish("", audiohost.ErrClosed)
 	return p.node.Close()
 }

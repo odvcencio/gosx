@@ -236,10 +236,13 @@ type RenderBounds struct {
 // RenderObject maps a resolved scene object onto a slice of the world-space
 // vertex buffers.
 type RenderObject struct {
-	ID            string       `json:"id,omitempty"`
-	Kind          string       `json:"kind,omitempty"`
-	Pickable      *bool        `json:"pickable,omitempty"`
-	CastShadow    bool         `json:"castShadow,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Pickable   *bool  `json:"pickable,omitempty"`
+	CastShadow bool   `json:"castShadow,omitempty"`
+	// StaticShadow draws this caster into the static shadow layer instead of
+	// the cascades. See scene.Mesh.StaticShadow.
+	StaticShadow  bool         `json:"staticShadow,omitempty"`
 	ReceiveShadow bool         `json:"receiveShadow,omitempty"`
 	DepthWrite    *bool        `json:"depthWrite,omitempty"`
 	MaterialIndex int          `json:"materialIndex,omitempty"`
@@ -344,7 +347,10 @@ type RenderInstancedMesh struct {
 	Weights         []float64            `json:"weights,omitempty"`
 	BindPose        []float64            `json:"bindPose,omitempty"`
 	CastShadow      bool                 `json:"castShadow,omitempty"`
-	ReceiveShadow   bool                 `json:"receiveShadow,omitempty"`
+	// StaticShadow draws this caster into the static shadow layer instead of
+	// the cascades. See scene.Mesh.StaticShadow.
+	StaticShadow  bool `json:"staticShadow,omitempty"`
+	ReceiveShadow bool `json:"receiveShadow,omitempty"`
 }
 
 // RenderParticleEmitter describes an emitter for the render bundle particle system.
