@@ -739,8 +739,92 @@
     return Math.max(0.001, Math.min(4, (refX / casX) * (casZ / refZ)));
   }
 
+  // --- Static shadow layer ---------------------------------------------------
+  //
+  // A mesh with staticShadow casts into one extra depth map per directional
+  // shadow light instead of the cascades. The map is fitted to the static
+  // casters' bounding box, not to the camera, so it reaches fixed geometry far
+  // outside the cascades. It is drawn when its key changes (light direction,
+  // size, or a static caster) and sampled next to the cascades, taking the
+  // darker result. Spot lights have none; their passes draw every caster.
+  // Skinned and crowd records ignore the flag: they move.
+  function sceneShadowIsStaticCaster(obj) {
+    return Boolean(obj && obj.castShadow && obj.staticShadow === true && !obj.skin && !obj._crowdBatch && !obj._crowdSkin &&
+      !(obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled));
+  }
+
+  // The light-space matrix of the static layer: sceneShadowLightSpaceMatrix over
+  // the static bounds. A receiver past the box's far plane lies behind every
+  // static caster, so the receivers clamp their depth to 1 when they sample it.
+  function sceneShadowStaticLightSpaceMatrix(light, staticBounds) {
+    if (!staticBounds) return null;
+    var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
+    if (kind !== "directional") return null;
+    return sceneShadowLightSpaceMatrix(light, staticBounds);
+  }
+
+  var _sceneShadowHashF64 = new Float64Array(1);
+  var _sceneShadowHashU32 = new Uint32Array(_sceneShadowHashF64.buffer);
+  function sceneShadowHashNumber(h, v) {
+    _sceneShadowHashF64[0] = typeof v === "number" ? v : 0;
+    h = Math.imul(h ^ _sceneShadowHashU32[0], 16777619);
+    return Math.imul(h ^ _sceneShadowHashU32[1], 16777619) >>> 0;
+  }
+
+  const sceneShadowRetainedHashes = new WeakMap();
+  function sceneShadowRetainedHash(vertices) {
+    const revision = vertices.revision;
+    const reusable = vertices.immutable === true && vertices.dynamic !== true && Number.isSafeInteger(revision) && revision >= 0;
+    const cached = reusable && sceneShadowRetainedHashes.get(vertices);
+    if (cached && cached.revision === revision) return cached.hash;
+    let hash = 2166136261;
+    for (const values of [vertices.positions, vertices.indices]) {
+      const count = values ? values.length : 0;
+      hash = sceneShadowHashNumber(hash, count);
+      for (let i = 0; i < count; i++) hash = sceneShadowHashNumber(hash, values[i]);
+    }
+    if (reusable) sceneShadowRetainedHashes.set(vertices, { revision, hash });
+    return hash;
+  }
+
+  // sceneShadowStaticKey changes when the static layer must be drawn again: the
+  // light direction, the map size, or any static caster's geometry, bounds or
+  // transform. World-baked casters carry no revision, so their vertex positions
+  // all join the key, including edits that leave the bounds unchanged.
+  function sceneShadowStaticKey(bundle, light, size) {
+    var h = 2166136261;
+    h = sceneShadowHashNumber(h, size);
+    h = sceneShadowHashNumber(h, sceneNumber(light.directionX, 0));
+    h = sceneShadowHashNumber(h, sceneNumber(light.directionY, -1));
+    h = sceneShadowHashNumber(h, sceneNumber(light.directionZ, 0));
+    var objects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
+    var positions = bundle.worldMeshPositions;
+    for (var i = 0; i < objects.length; i++) {
+      var obj = objects[i];
+      if (!sceneShadowIsStaticCaster(obj)) continue;
+      h = sceneShadowHashNumber(h, i);
+      h = sceneShadowHashNumber(h, sceneNumber(obj.vertexOffset, 0));
+      h = sceneShadowHashNumber(h, sceneNumber(obj.vertexCount, 0));
+      h = sceneShadowHashNumber(h, sceneNumber(obj.geometryRevision, 0));
+      var b = obj.bounds;
+      if (b) { h = sceneShadowHashNumber(h, b.minX); h = sceneShadowHashNumber(h, b.minY); h = sceneShadowHashNumber(h, b.minZ); h = sceneShadowHashNumber(h, b.maxX); h = sceneShadowHashNumber(h, b.maxY); h = sceneShadowHashNumber(h, b.maxZ); }
+      if (obj.modelMatrix) for (var k = 0; k < 16; k++) h = sceneShadowHashNumber(h, obj.modelMatrix[k]);
+      if (obj.directVertices && obj.vertices) h = sceneShadowHashNumber(h, sceneShadowRetainedHash(obj.vertices));
+      if (!obj.directVertices && positions && obj.vertexCount > 0) {
+        for (var v = 0; v < obj.vertexCount; v++) {
+          var at = (obj.vertexOffset + v) * 3;
+          h = sceneShadowHashNumber(h, positions[at]); h = sceneShadowHashNumber(h, positions[at + 1]); h = sceneShadowHashNumber(h, positions[at + 2]);
+        }
+      }
+    }
+    return h;
+  }
+
   // Compute the AABB of all objects in the bundle.
-  function sceneShadowComputeBounds(bundle) {
+  // staticOnly fits the static shadow layer instead: only the static casters
+  // count, the camera's frustum culling does not (the layer must not depend on
+  // the camera), and a scene with none returns null.
+  function sceneShadowComputeBounds(bundle, staticOnly) {
     var minX = Infinity, minY = Infinity, minZ = Infinity;
     var maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     var positions = bundle.worldMeshPositions;
@@ -748,7 +832,9 @@
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || obj.viewCulled) continue;
+      if (staticOnly) {
+        if (!sceneShadowIsStaticCaster(obj)) continue;
+      } else if (!obj || obj.viewCulled) continue;
       if (obj.directVertices) {
         // Retained casters and receivers use model-space buffers. Include their
         // world bounds so switching a floor to retained geometry preserves the fit.
@@ -809,6 +895,9 @@
       }
     }
 
+    if (staticOnly) {
+      return isFinite(minX) ? { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ } : null;
+    }
     // Environment.Terrain receives shadows over its whole rectangle, so the
     // light frustum must reach it as well as the casters.
     var terrain = bundle.environment && bundle.environment.terrain;

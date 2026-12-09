@@ -1143,6 +1143,8 @@
       viewCulled: sceneBool(Object.prototype.hasOwnProperty.call(item, "viewCulled") ? item.viewCulled : current.viewCulled, false),
       castShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "castShadow") ? item.castShadow : current.castShadow, false),
       receiveShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "receiveShadow") ? item.receiveShadow : current.receiveShadow, false),
+      // staticShadow: true moves the shadow into the static shadow layer (scene.Mesh.StaticShadow).
+      staticShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "staticShadow") ? item.staticShadow : current.staticShadow, false),
       // planarReflection: false keeps this mesh out of the ocean's planar mirror (scene.Mesh.PlanarReflection). Every other mesh reflects.
       planarReflection: sceneBool(Object.prototype.hasOwnProperty.call(item, "planarReflection") ? item.planarReflection : current.planarReflection, true),
       doubleSided: sceneBool(Object.prototype.hasOwnProperty.call(item, "doubleSided") ? item.doubleSided : current.doubleSided, false),
@@ -1607,6 +1609,7 @@
     const hasCastShadow = Object.prototype.hasOwnProperty.call(current, "castShadow");
     const hasReceiveShadow = Object.prototype.hasOwnProperty.call(current, "receiveShadow");
     const hasPlanarReflection = Object.prototype.hasOwnProperty.call(current, "planarReflection");
+    const hasStaticShadow = Object.prototype.hasOwnProperty.call(current, "staticShadow");
     const hasAnimationSpeed = Object.prototype.hasOwnProperty.call(current, "animationSpeed");
     const hasAnimationWeight = Object.prototype.hasOwnProperty.call(current, "animationWeight");
     const hasAnimationFadeInMS = Object.prototype.hasOwnProperty.call(current, "animationFadeInMS");
@@ -1736,6 +1739,7 @@
       castShadow: hasCastShadow ? sceneBool(current.castShadow, false) : undefined,
       receiveShadow: hasReceiveShadow ? sceneBool(current.receiveShadow, false) : undefined,
       planarReflection: hasPlanarReflection ? sceneBool(current.planarReflection, true) : undefined,
+      staticShadow: hasStaticShadow ? sceneBool(current.staticShadow, false) : undefined,
       lodGroup: typeof current.lodGroup === "string" && current.lodGroup ? current.lodGroup : "",
       lodLevel: Math.max(0, Math.floor(sceneNumber(current.lodLevel, 0))),
       lodMinDistance: Math.max(0, sceneNumber(current.lodMinDistance, 0)),
@@ -7861,6 +7865,7 @@
       const depth = sceneBoundsDepthMetrics(bounds, camera, object);
       const meshRecord = { id: object.id, kind: object.kind, materialIndex, renderPass: objectPassString,
         static: false, castShadow: Boolean(object.castShadow), receiveShadow: Boolean(object.receiveShadow),
+        staticShadow: object.staticShadow === true,
         planarReflection: object.planarReflection !== false,
         depthWrite: object.depthWrite, bounds, depthNear: depth.near, depthFar: depth.far, depthCenter: depth.center,
         viewCulled: false, doubleSided: Boolean(object.doubleSided), skin: null, _crowdSkin: object._crowdSkin,
@@ -7895,6 +7900,7 @@
         static: false,
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
+        staticShadow: object.staticShadow === true,
         planarReflection: object.planarReflection !== false,
         depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
         bounds: bounds,
@@ -7944,6 +7950,7 @@
           cut: object.cutaway || null,
           castShadow: Boolean(object.castShadow),
           receiveShadow: Boolean(object.receiveShadow),
+          staticShadow: object.staticShadow === true,
           planarReflection: object.planarReflection !== false,
           depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
           bounds,
@@ -8176,6 +8183,7 @@
       cut: object.cutaway || null,
       castShadow: Boolean(object.castShadow),
       receiveShadow: Boolean(object.receiveShadow),
+      staticShadow: object.staticShadow === true,
       planarReflection: object.planarReflection !== false,
       depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
       bounds: bounds,
@@ -8881,6 +8889,9 @@
     sceneShadowLightSpaceMatrix: typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix : undefined,
     sceneShadowCascadeBiasScale: typeof sceneShadowCascadeBiasScale === "function" ? sceneShadowCascadeBiasScale : undefined,
     sceneShadowComputeBounds: typeof sceneShadowComputeBounds === "function" ? sceneShadowComputeBounds : undefined,
+    sceneShadowIsStaticCaster: typeof sceneShadowIsStaticCaster === "function" ? sceneShadowIsStaticCaster : undefined,
+    sceneShadowStaticLightSpaceMatrix: typeof sceneShadowStaticLightSpaceMatrix === "function" ? sceneShadowStaticLightSpaceMatrix : undefined,
+    sceneShadowStaticKey: typeof sceneShadowStaticKey === "function" ? sceneShadowStaticKey : undefined,
     generateInstancedGeometry: typeof generateInstancedGeometry === "function" ? generateInstancedGeometry : undefined,
     normalizeInstancedGeometryKind: typeof normalizeInstancedGeometryKind === "function" ? normalizeInstancedGeometryKind : undefined,
 
