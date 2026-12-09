@@ -43,22 +43,45 @@ const GPU_SHADER_STAGE = {
   COMPUTE: 4,
 };
 
+type Descriptor = {
+  label?: string;
+  code?: string;
+  timestampWrites?: unknown;
+  compute?: { entryPoint: string };
+  vertex?: { entryPoint: string };
+  fragment?: { entryPoint: string; targets: { format: string }[] };
+  entries?: { binding: number; resource?: { buffer?: MockBuffer } }[];
+  [key: string]: unknown;
+};
+type BufferDescriptor = Descriptor & { size: number; usage: number };
+type MockObject = { id: number; desc: Descriptor };
+type MockBuffer = MockObject & { label?: string; size: number; usage: number; destroyed: boolean };
+type MockComputePipeline = MockObject & { entryPoint?: string };
+type MockRenderPipeline = MockObject & { vertexEntry?: string; fragmentEntry?: string };
+type BufferCopy = { src: MockBuffer; srcOff: number; dst: MockBuffer; dstOff: number; size: number };
+type BufferWrite = { buf: MockBuffer; offset: number; byteLength: number; bytes: Uint8Array };
+type GPUCommandBuffer = { encoderId: number };
+type Dispatch = [number, number, number];
+
+type ComputeRecord = { label?: string; dispatches: Dispatch[]; pipelines: MockComputePipeline[]; bindGroups: {i: number; bg: MockObject}[]; ended?: boolean };
+type RenderRecord = { label?: string; desc: Descriptor; pipelines: MockRenderPipeline[]; bindGroups: {i: number; bg: MockObject; dyn?: number[]}[]; vertexBuffers: {slot: number; buf: MockBuffer; off?: number; size?: number}[]; indexBuffers: {buf: MockBuffer; fmt: string}[]; draws: ({type: "draw"; v: number; inst: number; fv: number; fi: number} | {type: "drawIndexed"; ic: number; inst: number})[]; ended?: boolean };
+
 function makeMockWebGPUDevice() {
   const state = {
-    shaderModules: [],
-    computePipelines: [],
-    renderPipelines: [],
-    bindGroupLayouts: [],
-    pipelineLayouts: [],
-    buffers: [],
-    samplers: [],
-    bindGroups: [],
-    computePasses: [],
-    renderPasses: [],
-    copies: [],
-    submits: [],
-    writeBufferCalls: [],
-    destroyed: [],
+    shaderModules: [] as MockObject[],
+    computePipelines: [] as MockComputePipeline[],
+    renderPipelines: [] as MockRenderPipeline[],
+    bindGroupLayouts: [] as MockObject[],
+    pipelineLayouts: [] as MockObject[],
+    buffers: [] as MockBuffer[],
+    samplers: [] as MockObject[],
+    bindGroups: [] as MockObject[],
+    computePasses: [] as ComputeRecord[],
+    renderPasses: [] as RenderRecord[],
+    copies: [] as BufferCopy[],
+    submits: [] as GPUCommandBuffer[][],
+    writeBufferCalls: [] as BufferWrite[],
+    destroyed: [] as MockBuffer[],
     mapAsyncCalls: 0,
   };
   let nextId = 1;
@@ -71,7 +94,7 @@ function makeMockWebGPUDevice() {
       maxStorageBuffersPerShaderStage: 8,
     },
     queue: {
-      writeBuffer(buf, offset, data) {
+      writeBuffer(buf: MockBuffer, offset: number, data: ArrayBuffer | ArrayBufferView) {
         let bytes;
         if (data instanceof ArrayBuffer) {
           bytes = new Uint8Array(data.slice(0));
@@ -80,51 +103,51 @@ function makeMockWebGPUDevice() {
         }
         state.writeBufferCalls.push({ buf, offset, byteLength: bytes.byteLength, bytes });
       },
-      submit(cbs) {
+      submit(cbs: GPUCommandBuffer[]) {
         state.submits.push(cbs);
       },
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: Descriptor) {
       const m = { id: nextId++, desc };
       state.shaderModules.push(m);
       return m;
     },
-    createBindGroupLayout(desc) {
+    createBindGroupLayout(desc: Descriptor) {
       const l = { id: nextId++, desc };
       state.bindGroupLayouts.push(l);
       return l;
     },
-    createPipelineLayout(desc) {
+    createPipelineLayout(desc: Descriptor) {
       const l = { id: nextId++, desc };
       state.pipelineLayouts.push(l);
       return l;
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: Descriptor) {
       const p = {
         id: nextId++,
         desc,
         entryPoint: desc.compute?.entryPoint,
-        getBindGroupLayout(idx) {
+        getBindGroupLayout(idx: number) {
           return { pipelineId: p.id, group: idx };
         },
       };
       state.computePipelines.push(p);
       return p;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: Descriptor) {
       const p = {
         id: nextId++,
         desc,
         vertexEntry: desc.vertex?.entryPoint,
         fragmentEntry: desc.fragment?.entryPoint,
-        getBindGroupLayout(idx) {
+        getBindGroupLayout(idx: number) {
           return { pipelineId: p.id, group: idx };
         },
       };
       state.renderPipelines.push(p);
       return p;
     },
-    createBuffer(desc) {
+    createBuffer(desc: BufferDescriptor) {
       const b = {
         id: nextId++,
         label: desc.label,
@@ -144,27 +167,27 @@ function makeMockWebGPUDevice() {
       state.buffers.push(b);
       return b;
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: Descriptor) {
       const bg = { id: nextId++, desc };
       state.bindGroups.push(bg);
       return bg;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc: Descriptor = {}) {
       const enc = {
         id: nextId++,
         desc,
-        beginComputePass(passDesc) {
-          const rec = { label: passDesc?.label, dispatches: [], pipelines: [], bindGroups: [] };
+        beginComputePass(passDesc: Descriptor = {}) {
+          const rec: ComputeRecord = { label: passDesc?.label, dispatches: [], pipelines: [], bindGroups: [] };
           state.computePasses.push(rec);
           return {
-            setPipeline(p) { rec.pipelines.push(p); },
-            setBindGroup(i, bg) { rec.bindGroups.push({ i, bg }); },
-            dispatchWorkgroups(x, y, z) { rec.dispatches.push([x, y || 1, z || 1]); },
+            setPipeline(p: MockComputePipeline) { rec.pipelines.push(p); },
+            setBindGroup(i: number, bg: MockObject) { rec.bindGroups.push({ i, bg }); },
+            dispatchWorkgroups(x: number, y = 1, z = 1) { rec.dispatches.push([x, y || 1, z || 1]); },
             end() { rec.ended = true; },
           };
         },
-        beginRenderPass(passDesc) {
-          const rec = {
+        beginRenderPass(passDesc: Descriptor = {}) {
+          const rec: RenderRecord = {
             label: passDesc?.label,
             desc: passDesc,
             pipelines: [],
@@ -175,16 +198,16 @@ function makeMockWebGPUDevice() {
           };
           state.renderPasses.push(rec);
           return {
-            setPipeline(p) { rec.pipelines.push(p); },
-            setBindGroup(i, bg, dyn) { rec.bindGroups.push({ i, bg, dyn }); },
-            setVertexBuffer(slot, buf, off, size) { rec.vertexBuffers.push({ slot, buf, off, size }); },
-            setIndexBuffer(buf, fmt) { rec.indexBuffers.push({ buf, fmt }); },
-            draw(v, inst, fv, fi) { rec.draws.push({ type: "draw", v, inst, fv, fi }); },
-            drawIndexed(ic, inst) { rec.draws.push({ type: "drawIndexed", ic, inst }); },
+            setPipeline(p: MockRenderPipeline) { rec.pipelines.push(p); },
+            setBindGroup(i: number, bg: MockObject, dyn?: number[]) { rec.bindGroups.push({ i, bg, dyn }); },
+            setVertexBuffer(slot: number, buf: MockBuffer, off?: number, size?: number) { rec.vertexBuffers.push({ slot, buf, off, size }); },
+            setIndexBuffer(buf: MockBuffer, fmt: string) { rec.indexBuffers.push({ buf, fmt }); },
+            draw(v: number, inst = 1, fv = 0, fi = 0) { rec.draws.push({ type: "draw", v, inst, fv, fi }); },
+            drawIndexed(ic: number, inst = 1) { rec.draws.push({ type: "drawIndexed", ic, inst }); },
             end() { rec.ended = true; },
           };
         },
-        copyBufferToBuffer(src, srcOff, dst, dstOff, size) {
+        copyBufferToBuffer(src: MockBuffer, srcOff: number, dst: MockBuffer, dstOff: number, size: number) {
           state.copies.push({ src, srcOff, dst, dstOff, size });
         },
         finish() {
@@ -197,7 +220,9 @@ function makeMockWebGPUDevice() {
   return { device, state };
 }
 
-function loadDeformableHostSandbox({ fetchMock, consoleWarn } = {}) {
+type ModelFetch = (url: string) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+
+function loadDeformableHostSandbox({ fetchMock, consoleWarn }: { fetchMock?: ModelFetch; consoleWarn?: (...args: unknown[]) => void } = {}) {
   const defCode = ts.transpileModule(fs.readFileSync(DEFORMABLE_TS, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -205,7 +230,7 @@ function loadDeformableHostSandbox({ fetchMock, consoleWarn } = {}) {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
 
-  const sandbox = {
+  const sandbox: Record<string, unknown> = {
     window: {},
     Math,
     Number,
@@ -246,21 +271,25 @@ function loadDeformableHostSandbox({ fetchMock, consoleWarn } = {}) {
   return ctx;
 }
 
-function makeRendererState(device) {
+type MockDevice = ReturnType<typeof makeMockWebGPUDevice>["device"];
+type RendererState = ReturnType<typeof makeRendererState>["s"];
+type PipelineState = { ready: boolean; pipelineValidation: boolean; pipeline: MockObject };
+
+function makeRendererState(device: MockDevice) {
   const shadowBGL = device.createBindGroupLayout({ label: "shadow-bgl", entries: [{ binding: 0 }] });
   const shadowSlot0 = {
     size: 1024,
     layerViews: [{ id: "shadow-2d-layer0" }],
     cascades: [{ lightMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }],
   };
-  const mountNode = {};
+  const mountNode: { __gosxScene3DDeformableTimeScale?: number; __gosxScene3DDeformableWind?: [number, number, number] } = {};
   return {
     mountNode,
     s: {
       device,
       canvas: { parentNode: mountNode },
       drawState: {
-        deformableSkipIds: null,
+        deformableSkipIds: null as Set<string> | null,
         shadowSlots: [shadowSlot0, null],
         pipeState: { shadowBindGroupLayout: shadowBGL },
       },
@@ -275,13 +304,13 @@ function makeRendererState(device) {
   };
 }
 
-function createHost(ctx, s, recordedPasses = []) {
+function createHost(ctx: { __gosx_scene3d_deformable_api: { createDeformableHost(options: object): any } }, s: RendererState, recordedPasses: string[] = []) {
   const host = ctx.__gosx_scene3d_deformable_api.createDeformableHost({
     s,
-    createValidatedPipeline(device, kind, desc) {
+    createValidatedPipeline(device: MockDevice, kind: string, desc: Descriptor) {
       return kind === "render" ? device.createRenderPipeline(desc) : device.createComputePipeline(desc);
     },
-    requirePipeline(p) {
+    requirePipeline(p: MockObject) {
       return p;
     },
     shadowInfo() {
@@ -292,33 +321,21 @@ function createHost(ctx, s, recordedPasses = []) {
         dummyView: s.gpuRes.dummyShadowView,
       };
     },
-    onTelemetry(name, meshDrawDelta) {
+    onTelemetry(name: string, meshDrawDelta: number) {
       recordedPasses.push(name);
       if (meshDrawDelta && s.telemetryState && s.telemetryState.frameStats) {
         s.telemetryState.frameStats.meshDrawCalls = (s.telemetryState.frameStats.meshDrawCalls || 0) + meshDrawDelta;
       }
     },
-    destroyGPUResource(r) {
+    destroyGPUResource(r: { destroy?(): void } | null) {
       if (r && typeof r.destroy === "function") r.destroy();
     },
-    number(v, d) {
+    number(v: unknown, d: number) {
       const n = Number(v);
       return Number.isFinite(n) ? n : d;
     },
-    colorRGBA(c, fallback) {
-      if (Array.isArray(c) && c.length >= 3) return [c[0], c[1], c[2], c[3] ?? 1];
-      if (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c)) {
-        return [
-          parseInt(c.slice(1, 3), 16) / 255,
-          parseInt(c.slice(3, 5), 16) / 255,
-          parseInt(c.slice(5, 7), 16) / 255,
-          1,
-        ];
-      }
-      return fallback;
-    },
   });
-  if (s.drawState) s.drawState.deformableHost = host;
+  Object.assign(s.drawState, { deformableHost: host });
   return host;
 }
 
@@ -326,7 +343,7 @@ test("mount, backend selector, and WebGPU renderer source-set wire lazy deformab
   const mountSrc = fs.readFileSync(MOUNT_TS, "utf8");
   const backendSrc = fs.readFileSync(MOUNT_BACKEND_TS, "utf8");
   const webgpuSources = rendererBackendSources("webgpu");
-  const combinedWebgpuSrc = webgpuSources.map((rel) => fs.readFileSync(path.join(__dirname, rel), "utf8")).join("\n");
+  const combinedWebgpuSrc = webgpuSources.map((rel: string) => fs.readFileSync(path.join(__dirname, rel), "utf8")).join("\n");
 
   assert.match(mountSrc, /"deformable",\s*"gosxScene3dDeformableUrl"/);
   assert.match(mountSrc, /reason:\s*"deformable"/);
@@ -350,7 +367,7 @@ test("mount, backend selector, and WebGPU renderer source-set wire lazy deformab
   assert.doesNotMatch(combinedWebgpuSrc, /WGSL_DEFORMABLE_CLOTH_SURFACE/);
 });
 
-test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers each", (t) => {
+test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers each", (t: { skip(reason: string): void }) => {
   const nagaBin = resolveNagaBinary();
   if (!nagaBin) {
     t.skip("naga binary not found on PATH");
@@ -358,7 +375,7 @@ test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers e
   }
   const ctx = loadDeformableHostSandbox();
   const api = ctx.__gosx_scene3d_deformable_api;
-  const shaders = {
+  const shaders: Record<string, string> = {
     ...api.WGSL_NEDO_V2_SHADERS,
     WGSL_STRAIN_WRINKLE: api.WGSL_STRAIN_WRINKLE,
     WGSL_GRAD_INERTIAL_EXTERNAL: api.WGSL_GRAD_INERTIAL_EXTERNAL,
@@ -444,13 +461,9 @@ test("opt-in usePhysicsColliders defaults to false and spatial sorting packs pla
     deformables: [{ id: "b1", targetObjectId: "banner", kind: "cloth", pinnedVertices: [0, 20] }],
   };
   host.syncAndStep(encoder, baseBundle, 1 / 60, {});
-  const writeBeforeOptIn = stateColliderUploadCount(host, s, device);
-  assert.ok(writeBeforeOptIn >= 0);
 
   host.dispose();
 });
-
-function stateColliderUploadCount() { return 0; }
 
 test("usePhysicsColliders=false vs true controls collider packing inside deformableHost", () => {
   const { device, state } = makeMockWebGPUDevice();
@@ -459,7 +472,7 @@ test("usePhysicsColliders=false vs true controls collider packing inside deforma
   const host = createHost(ctx, s);
   const enc = device.createCommandEncoder();
 
-  const mkBundle = (usePhysicsColliders) => ({
+  const mkBundle = (usePhysicsColliders?: boolean) => ({
     meshObjects: [
       { id: "banner", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } },
       { id: "ground", kind: "plane", bounds: { minX: -10, minY: -0.02, minZ: -10, maxX: 10, maxY: 0, maxZ: 10 } },
@@ -482,16 +495,16 @@ test("usePhysicsColliders=false vs true controls collider packing inside deforma
 });
 
 test("getDrawRecord exposes live GPU buffers, Selena identity owner, and tangents without cloth draw bypass", async () => {
-  const fetchCalls = [];
+  const fetchCalls: string[] = [];
   const warned = [];
-  const fetchMock = (url) => {
+  const fetchMock = (url: string) => {
     fetchCalls.push(url);
     return Promise.resolve({ ok: false, status: 404, arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)) });
   };
   const { device, state } = makeMockWebGPUDevice();
   const ctx = loadDeformableHostSandbox({ fetchMock, consoleWarn: (...args) => warned.push(args.join(" ")) });
   const { s, shadowSlot0 } = makeRendererState(device);
-  const recordedPasses = [];
+  const recordedPasses: string[] = [];
   const host = createHost(ctx, s, recordedPasses);
 
   const bundle = {
@@ -520,7 +533,7 @@ test("getDrawRecord exposes live GPU buffers, Selena identity owner, and tangent
   const activeCount = host.syncAndStep(encoder, bundle, 1 / 60, { qualityActiveTier: "high" });
   assert.equal(activeCount, 1);
   assert.equal(host.hasActive(), true);
-  assert.equal(s.drawState.deformableSkipIds.has("banner"), true);
+  assert.equal(s.drawState.deformableSkipIds?.has("banner"), true);
   assert.ok(recordedPasses.includes("deformable-sim"));
   assert.equal(state.mapAsyncCalls, 0);
 
@@ -534,6 +547,9 @@ test("getDrawRecord exposes live GPU buffers, Selena identity owner, and tangent
   assert.ok(rec, "getDrawRecord must return active record for target object");
   assert.ok(rec.positions && rec.normals && rec.uvs && rec.tangents && rec.strainAO && rec.indices);
   assert.equal(rec.doubleSided, true);
+  assert.equal(rec.owner.id, "banner");
+  assert.equal(rec.owner.directVertices, false);
+  assert.equal(rec.owner.doubleSided, true);
   assert.ok(rec.indexCount > 0 && rec.numVerts > 0);
   assert.equal(host.getDrawRecord("unknown-id"), null);
 
@@ -629,13 +645,13 @@ test("structural configKey rebuilds on pin/material change while live-updating w
 test("async createValidatedPipeline placeholders resolve via requirePipeline without exposing pipelineValidation", () => {
   const { device } = makeMockWebGPUDevice();
   const ctx = loadDeformableHostSandbox();
-  const { s } = makeRendererState(device);
-  const validation = new WeakMap();
-  const records = [];
+  const { s, shadowSlot0 } = makeRendererState(device);
+  const validation = new WeakMap<object, PipelineState>();
+  const records: PipelineState[] = [];
 
   const host = ctx.__gosx_scene3d_deformable_api.createDeformableHost({
     s,
-    createValidatedPipeline(dev, kind, desc) {
+    createValidatedPipeline(dev: MockDevice, kind: string, desc: Descriptor) {
       const real = kind === "render" ? dev.createRenderPipeline(desc) : dev.createComputePipeline(desc);
       const handle = {};
       const state = { ready: false, pipelineValidation: true, pipeline: real };
@@ -643,7 +659,7 @@ test("async createValidatedPipeline placeholders resolve via requirePipeline wit
       records.push(state);
       return handle;
     },
-    requirePipeline(handle) {
+    requirePipeline(handle: object) {
       const st = handle && validation.get(handle);
       if (st && !st.ready) throw st;
       return st ? st.pipeline : handle;
@@ -676,14 +692,14 @@ test("async createValidatedPipeline placeholders resolve via requirePipeline wit
   assert.ok(drawRecReady, "getDrawRecord exposes live buffers immediately once system steps");
 
   const shadowPending = enc.beginRenderPass({ label: "shadow-pass-pending" });
-  assert.equal(host.drawShadows(shadowPending, s.drawState.shadowSlots[0].cascades[0].lightMatrix, s.drawState, device), 0, "drawShadows must return 0 cleanly while shadow pipeline compiles");
+  assert.equal(host.drawShadows(shadowPending, shadowSlot0.cascades[0].lightMatrix, s.drawState, device), 0, "drawShadows must return 0 cleanly while shadow pipeline compiles");
   shadowPending.end();
   assert.equal(host.stats.shadowDraws, 0);
 
   // Complete async shadow pipeline compilation and retry.
   for (const r of records) r.ready = true;
   const shadowReady = enc.beginRenderPass({ label: "shadow-pass-ready" });
-  assert.equal(host.drawShadows(shadowReady, s.drawState.shadowSlots[0].cascades[0].lightMatrix, s.drawState, device), 1);
+  assert.equal(host.drawShadows(shadowReady, shadowSlot0.cascades[0].lightMatrix, s.drawState, device), 1);
   shadowReady.end();
   assert.equal(host.stats.shadowDraws, 1, "shadowDraws must increment once shadow pipeline resolves");
 
@@ -707,31 +723,31 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   const H = 16;
   const F = 9;
   const H4 = 64;
-  const tensorDefs = [
-    ["encoder.0.weight", [H, F]],
-    ["encoder.0.bias", [H]],
-    ["encoder.2.weight", [H, H]],
-    ["encoder.2.bias", [H]],
-    ["agg_norm.weight", [H]],
-    ["agg_norm.bias", [H]],
-    ["agg_mlp.0.weight", [H4, H * 2]],
-    ["agg_mlp.0.bias", [H4]],
-    ["agg_mlp.2.weight", [H, H4]],
-    ["agg_mlp.2.bias", [H]],
-    ["dir_norm.weight", [H]],
-    ["dir_norm.bias", [H]],
-    ["dir_mlp.0.weight", [H, H]],
-    ["dir_mlp.0.bias", [H]],
-    ["dir_mlp.2.weight", [3, H]],
-    ["dir_mlp.2.bias", [3]],
-    ["scale_norm.weight", [H]],
-    ["scale_norm.bias", [H]],
-    ["scale_mlp.0.weight", [H, H]],
-    ["scale_mlp.0.bias", [H]],
-    ["scale_mlp.2.weight", [1, H]],
-    ["scale_mlp.2.bias", [1]],
+  const tensorDefs: [name: string, shape: number[]][] = [
+    ["enc.w1", [H, F]],
+    ["enc.b1", [H]],
+    ["enc.w2", [H, H]],
+    ["enc.b2", [H]],
+    ["agg.ln.weight", [H]],
+    ["agg.ln.bias", [H]],
+    ["agg.w1", [H4, H]],
+    ["agg.b1", [H4]],
+    ["agg.w2", [H, H4]],
+    ["agg.b2", [H]],
+    ["dir.ln.weight", [H]],
+    ["dir.ln.bias", [H]],
+    ["dir.w1", [H, H]],
+    ["dir.b1", [H]],
+    ["dir.w2", [3, H]],
+    ["dir.b2", [3]],
+    ["scale.ln.weight", [H]],
+    ["scale.ln.bias", [H]],
+    ["scale.w1", [H, H]],
+    ["scale.b1", [H]],
+    ["scale.w2", [1, H]],
+    ["scale.b2", [1]],
   ];
-  const headerObj = { __metadata__: { format: "pt", nedo_config: JSON.stringify(cfgObj) } };
+  const headerObj: Record<string, object> = { __metadata__: { format: "pt", nedo_config: JSON.stringify(cfgObj) } };
   let totalFloats = 0;
   for (const [name, shape] of tensorDefs) {
     const count = shape.reduce((a, b) => a * b, 1);
@@ -761,11 +777,11 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   const origParseNeDOMLL = api.parseNeDOMLL;
   let meshBuilds = 0;
   let parseCalls = 0;
-  api.buildClothMeshData = (...args) => {
+  api.buildClothMeshData = (...args: unknown[]) => {
     meshBuilds++;
     return origBuildClothMeshData(...args);
   };
-  api.parseNeDOMLL = (...args) => {
+  api.parseNeDOMLL = (...args: unknown[]) => {
     parseCalls++;
     return origParseNeDOMLL(...args);
   };
@@ -819,6 +835,16 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   assert.equal(meshBuilds, 2, "steady frame must perform 0 redundant buildClothMeshData calls");
   assert.ok(host.stats.pipelineCacheHits > 0, "second deformable must hit device compute pipeline cache");
 
+  // The fixture checkpoint contains zeros. Clearing its URL must restore the exact
+  // deterministic fallback pack on this system without rebuilding its geometry.
+  const weightWrites = () => state.writeBufferCalls.filter(w => w.buf.label === "gosx-deformable-d1-nedo-weights");
+  const initialWeights = weightWrites()[0]!.bytes;
+  assert.equal(Buffer.from(weightWrites().at(-1)!.bytes).equals(initialWeights), false);
+  bundle.deformables[0]!.solver.optimizerModel = "";
+  host.syncAndStep(device.createCommandEncoder({ label: "clear-weights" }), bundle, 1 / 60, {});
+  assert.ok(Buffer.from(weightWrites().at(-1)!.bytes).equals(initialWeights));
+  assert.equal(meshBuilds, 2);
+
   const rec1 = host.getDrawRecord("banner-a");
   const rec2 = host.getDrawRecord("shell-b");
   assert.ok(rec1 && rec2);
@@ -862,9 +888,22 @@ test("fixed-step sceneTime accumulator advances identically at 30/60/120 Hz, hol
   assert.equal(host.stats.steps, 1);
 
   // 30 Hz step (+1/30) consumes 2 ticks cleanly in one rendered frame.
+  const passesBeforeCatchUp = state.computePasses.length;
   const enc30 = device.createCommandEncoder({ label: "f30" });
   host.syncAndStep(enc30, bundle, { sceneTime: 1.0 + 1 / 60 + 1 / 30 });
   assert.equal(host.stats.steps, 2);
+
+  // At submission each dispatch sees the last queue write to its bound buffer.
+  const phases = state.computePasses.slice(passesBeforeCatchUp).map(pass => {
+    const gradient = pass.bindGroups.find(({ bg }) =>
+      bg.desc.entries?.[0]?.resource?.buffer?.label?.includes("u-grad-inertial"));
+    const buffer = gradient?.bg.desc.entries?.[0]?.resource?.buffer;
+    if (!buffer) throw new Error("missing gradient uniform binding");
+    const write = state.writeBufferCalls.filter(w => w.buf === buffer).at(-1);
+    if (!write) throw new Error("missing gradient uniform upload");
+    return new DataView(write.bytes.buffer, write.bytes.byteOffset).getFloat32(8, true);
+  });
+  assert.deepEqual(phases, [Math.fround(2 / 60), Math.fround(3 / 60)]);
 
   // Paused (timeScale = 0) advances 0 ticks and copies prevPositions.
   mountNode.__gosxScene3DDeformableTimeScale = 0;

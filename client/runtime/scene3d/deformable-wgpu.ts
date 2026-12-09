@@ -230,6 +230,8 @@ interface DeformableCreateOptions {
 interface DeformableFrameInput {
   dt?: number;
   simTime?: number;
+  /** Index within a batch of fixed ticks recorded before one queue submission. */
+  tickIndex?: number;
   gustStrength?: number;
   gustFreq?: number;
   gravity?: [number, number, number];
@@ -291,6 +293,7 @@ interface DeformableSystem {
   setSolverMode: (mode: "nedo" | "gd") => void;
   setCollisionMode: (mode: "analytical" | "dat") => void;
   setColliders: (recordsFloat32OrBytes: Float32Array | Uint8Array | ArrayBuffer | null, count?: number) => void;
+  resetWeights: () => void;
   loadWeights: (
     mllOrSafetensorsBytes: ArrayBuffer | Uint8Array | ParsedNeDOWeights,
     configOverride?: Partial<NeDOConfig> | string,
@@ -4978,7 +4981,7 @@ interface DeformableSystem {
     const nedoUniformBuf = makeBuffer("u-nedo", NEDO_UNIFORM_BYTES, UNIFORM_USAGE);
     const nedoV2UniformBuf = makeBuffer("u-nedo-v2", NEDO_V2_UNIFORM_BYTES, UNIFORM_USAGE);
     const inertialUniformBuf = makeBuffer("u-inertial", 48, UNIFORM_USAGE);
-    const gradInertialUniformBuf = makeBuffer("u-grad-inertial", 48, UNIFORM_USAGE);
+    const gradInertialUniforms = [makeBuffer("u-grad-inertial", 48, UNIFORM_USAGE)];
     const triUniformBuf = isCloth ? makeBuffer("u-tri", 32, UNIFORM_USAGE) : null;
     const hingeGradUniformBuf = hasHinges ? makeBuffer("u-hinge-grad", 32, UNIFORM_USAGE) : null;
     const hingeCommitUniformBuf = hasHinges ? makeBuffer("u-hinge-commit", 32, UNIFORM_USAGE) : null;
@@ -5598,6 +5601,9 @@ interface DeformableSystem {
       uGradInertialF32[9] = wind[1];
       uGradInertialF32[10] = wind[2];
       uGradInertialF32[11] = targetStiffness;
+      // Queue writes precede submission, so each gust phase needs its own binding.
+      const tickIndex = frameInput.tickIndex ?? 0;
+      const gradInertialUniformBuf = gradInertialUniforms[tickIndex] ??= makeBuffer("u-grad-inertial-" + tickIndex, 48, UNIFORM_USAGE);
       writeUniformIfChanged(gradInertialUniformBuf, uGradInertialArr, uGradInertialU32);
 
       if (useFusedClothGrad && clothFusedUniformBuf) {
@@ -5731,7 +5737,7 @@ interface DeformableSystem {
         { binding: 8, resource: { buffer: scaleStateBuf } },
       ]);
 
-      const bgGradInertial = cachedBindGroup("grad-inertial", pipeGradInertial, [
+      const bgGradInertial = cachedBindGroup("grad-inertial-" + tickIndex, pipeGradInertial, [
         { binding: 0, resource: { buffer: gradInertialUniformBuf } },
         { binding: 1, resource: { buffer: positionsBuf } },
         { binding: 2, resource: { buffer: posPrevBuf } },
@@ -5845,6 +5851,7 @@ interface DeformableSystem {
 
       const clearAtStart = isNedoV2 && effectiveHistoryPolicy() === "clear";
       const dispatchKey = [
+        tickIndex,
         substeps,
         iterations,
         solverMode,
@@ -6432,6 +6439,7 @@ interface DeformableSystem {
       setSolverMode,
       setCollisionMode,
       setColliders,
+      resetWeights: () => { loadWeights(buildDefaultNeDOWeights(options.latentDim ?? 32)); },
       loadWeights,
       buffers: () => buffersView,
       stats: (): DeformableStats => ({

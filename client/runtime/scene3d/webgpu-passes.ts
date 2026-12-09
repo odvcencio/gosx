@@ -2200,7 +2200,7 @@
       return webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, attr, obj, offset, count);
     }
     function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "") {
-      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(obj, material);
+      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
       var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
       if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
@@ -2225,7 +2225,7 @@
       var receiveShadow = !!obj.receiveShadow;
       var offset = Math.max(0, Math.floor(obj.vertexOffset));
       var count = obj.vertexCount;
-      var isSkinned = webGPUObjectIsSkinned(obj);
+      var isSkinned = !defRec && webGPUObjectIsSkinned(obj);
       var computedMorphRecord = !isSkinned ? webGPUObjectComputedMorphDrawRecord(obj) : null;
       if (isSkinned || computedMorphRecord || obj.retainedGeometry || defRec) worldBuffersBound = false;
       // cullMode: "back" is getSelenaPipeline's own default (every OTHER
@@ -2266,16 +2266,16 @@
       // render/bundle/shadow_drift_test.go measures that move and pins all
       // three settings. See client/js/12-scene-geometry-winding.test.mjs for
       // the winding numbers.
-      var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj); if (defRec) { if (defRec.doubleSided) obj.doubleSided = true; obj.directVertices = false; }
-      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
+      var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj), selenaObj = defRec?.owner || obj;
+      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, selenaObj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
       if (selenaResource) {
         worldBuffersBound = false;
-        var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(obj, reflectedDirect);
+        var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(selenaObj, reflectedDirect);
         if (currentPipelineKind !== selenaKey) {
           pass.setPipeline(wgpuRequirePipeline(selenaResource.pipeline));
           currentPipelineKind = selenaKey;
         }
-        var selenaBG = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, mat, selenaResource, obj);
+        var selenaBG = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, mat, selenaResource, selenaObj);
         if (selenaBG) {
           pass.setBindGroup(0, selenaBG);
           var allBound = true;

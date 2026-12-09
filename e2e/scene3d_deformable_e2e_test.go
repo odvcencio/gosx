@@ -501,17 +501,20 @@ func deformableDirectClothProps(mllURL string) scene.Props {
 	}
 }
 
-func resolveDeformableMLL(t *testing.T) (mllDir string, mllURL string) {
+func resolveDeformableMLL(t *testing.T) (dir, url, arch string) {
 	t.Helper()
-	mllDir = strings.TrimSpace(os.Getenv("GOSX_DEFORMABLE_MLL_DIR"))
-	if mllDir == "" {
-		return "", ""
+	dir = strings.TrimSpace(os.Getenv("GOSX_DEFORMABLE_MLL_DIR"))
+	filename := "nedo-newton-96-q8.mll"
+	arch = "nedo_v2_newton"
+	if dir == "" {
+		dir = filepath.Join("..", "examples", "gosx-docs", "public", "models", "nedo")
+		filename = "gosx-nedo-32.mll"
+		arch = "nedo_v1"
 	}
-	const filename = "nedo-newton-96-q8.mll"
-	if _, err := os.Stat(filepath.Join(mllDir, filename)); err == nil {
-		return mllDir, "/models/" + filename
+	if _, err := os.Stat(filepath.Join(dir, filename)); err != nil {
+		t.Fatalf("deformable optimizer model: %v", err)
 	}
-	return mllDir, ""
+	return dir, "/models/" + filename, arch
 }
 
 func openDeformablePage(t *testing.T, props scene.Props, mllDir string, files map[string][]byte, minDraws, minSteps int) *browserPage {
@@ -627,7 +630,7 @@ func decodeAndSavePNG(t *testing.T, raw []byte, name string) image.Image {
 }
 
 func TestDeformableTriadOnTheGPU(t *testing.T) {
-	mllDir, mllURL := resolveDeformableMLL(t)
+	mllDir, mllURL, modelArch := resolveDeformableMLL(t)
 	files, envIBL := e2eSceneFiles(t, deformableStudioRadiance)
 	browser := openDeformablePage(t, deformableTriadProps(true, mllURL, envIBL), mllDir, files, 3, 3)
 
@@ -706,19 +709,14 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 	if goldWarmPixels < 300 || goldBrightPeak < 120 {
 		t.Fatalf("expected gleaming brushed gold metallic shell in right third, got warmPixels=%d peakR=%d", goldWarmPixels, goldBrightPeak)
 	}
-	if mllURL != "" {
-		if st.WeightsLoaded < 1 {
-			t.Fatalf("expected weightsLoaded >= 1 when MLL weights served, got %d", st.WeightsLoaded)
-		}
-		if st.LastModelArch != "nedo_v2_newton" {
-			t.Fatalf("expected lastModelArch == %q when MLL weights loaded, got %q", "nedo_v2_newton", st.LastModelArch)
-		}
+	if st.WeightsLoaded < 1 || st.LastModelArch != modelArch {
+		t.Fatalf("expected at least 1 successful model loads with architecture %q, got %+v", modelArch, st)
 	}
 	assertNoDeformableGPUErrors(t, browser)
 }
 
 func TestDeformableDirectCanvasNoPostFX(t *testing.T) {
-	mllDir, mllURL := resolveDeformableMLL(t)
+	mllDir, mllURL, _ := resolveDeformableMLL(t)
 	browser := openDeformablePage(t, deformableDirectClothProps(mllURL), mllDir, nil, 1, 10)
 
 	shotRaw := browser.screenshotElement(t, "#s canvas")
@@ -760,7 +758,7 @@ func TestDeformableDirectCanvasNoPostFX(t *testing.T) {
 }
 
 func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
-	mllDir, mllURL := resolveDeformableMLL(t)
+	mllDir, mllURL, modelArch := resolveDeformableMLL(t)
 	files, envIBL := e2eSceneFiles(t, deformableStudioRadiance)
 
 	const clothSurfaceSrc = `material DeformableVelvetSurface {
@@ -1013,13 +1011,8 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
 	if st.ActiveCount != 2 || st.Draws < 20 || st.ShadowDraws < 20 {
 		t.Fatalf("expected 2 active Selena deformables with >=20 draws/shadowDraws, got %+v", st)
 	}
-	if mllURL != "" {
-		if st.WeightsLoaded < 2 {
-			t.Fatalf("expected weightsLoaded >= 2 when MLL weights served, got %d", st.WeightsLoaded)
-		}
-		if st.LastModelArch != "nedo_v2_newton" {
-			t.Fatalf("expected lastModelArch == %q when MLL weights loaded, got %q", "nedo_v2_newton", st.LastModelArch)
-		}
+	if st.WeightsLoaded < 2 || st.LastModelArch != modelArch {
+		t.Fatalf("expected at least 2 successful model loads with architecture %q, got %+v", modelArch, st)
 	}
 	if crimsonSurfacePx < 300 {
 		t.Fatalf("expected visible crimson Selena surface cloth on left, got %d pixels", crimsonSurfacePx)

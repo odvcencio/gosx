@@ -32,7 +32,7 @@ scene.Props{
 				Damping:          0.02,
 			},
 			Solver: scene.DeformableSolverConfig{
-				OptimizerModel:     "/models/nedo-96-q8.mll", // or "/models/nedo-32-fp16.mll"
+				OptimizerModel:     "/models/nedo/gosx-nedo-32.mll",
 				Substeps:           1,
 				Iterations:         4,
 				CollisionMode:      scene.DeformableCollisionDAT,
@@ -55,12 +55,19 @@ Update deformable time scaling and wind impulses on a mounted WebGPU surface wit
 - `(*scene.Surface).SetDeformableTimeScale(scale float64) error` — scales simulation `dt` in `[0, 4]` (`0` freezes deformable stepping while paused).
 - `(*scene.Surface).SetDeformableWind(x, y, z float64) error` — sets an additive world-space wind impulse vector (m/s) combined with `Environment.Wind` according to `WindCoupling`.
 
-### Pretrained `.mll` & `.safetensors` Optimizer Models
+### Serve an EOS optimizer model
 
-GoSX consumes sealed `.mll` NeDO weights (`FP32`, `FP16`, or packed `Q8`) or `.safetensors` (including `nedo_v1` and Newton PR #8 `nedo_v2_newton` weights):
+The GoSX docs app serves `/models/nedo/gosx-nedo-32.mll` from its `public/`
+directory. The file is an EOS weights-only export of the 32-wide optimizer
+defined by GoSX's `buildDefaultNeDOWeights`. It contains the same Float32
+weights as the built-in fallback. The WebGPU solver and model execution are
+implemented in GoSX.
 
-- `Solver.OptimizerModel` accepts a fetchable URL (starting with `/`, `./`, `../`, `http://`, `https://`, `blob:`, or `data:`) and caches/hot-swaps weights directly into GPU storage buffers without rebuilding pipelines.
-- When omitted or if loading fails (warned once per URL), the runtime synthesizes default NeDO weights matching `latentDim` (`32` or `96`) so scenes remain playable.
+For your own app, copy the model into `public/models/nedo/` and set
+`Solver.OptimizerModel` to its URL. The browser fetches it only when a WebGPU
+deformable requests it. The solver uses built-in weights if the URL is omitted
+or loading fails. The runtime also accepts compatible NeDO v1 and Newton v2
+checkpoints in EOS `.mll` or `.safetensors` format.
 
 ### Solver Policy Enums
 

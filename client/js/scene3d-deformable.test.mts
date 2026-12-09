@@ -24,20 +24,42 @@ const GPU_BUFFER_USAGE = {
   INDIRECT: 256,
 };
 
-function makeMockWebGPUDevice(opts = {}) {
+type Descriptor = {
+  label?: string;
+  code?: string;
+  timestampWrites?: unknown;
+  compute?: { entryPoint: string };
+  vertex?: { entryPoint: string };
+  fragment?: { entryPoint: string; targets: { format: string }[] };
+  [key: string]: unknown;
+};
+type BufferDescriptor = Descriptor & { size: number; usage: number };
+type MockObject = { id: number; desc: Descriptor };
+type MockBuffer = MockObject & { label?: string; size: number; usage: number; destroyed: boolean };
+type MockComputePipeline = MockObject & { entryPoint?: string };
+type MockRenderPipeline = MockObject & { vertexEntry?: string; fragmentEntry?: string };
+type BufferCopy = { src: MockBuffer; srcOff: number; dst: MockBuffer; dstOff: number; size: number };
+type BufferWrite = { buf: MockBuffer; offset: number; byteLength: number; bytes: Uint8Array };
+type GPUCommandBuffer = { encoderId: number };
+type Dispatch = [number, number, number];
+
+type ComputeRecord = { label?: string; hasTimestampWrites: boolean; passDesc: Descriptor; pipeline: MockComputePipeline | null; bindGroups: {idx: number; bg: MockObject}[]; dispatches: Dispatch[]; ended: boolean };
+type RenderRecord = { label?: string; hasTimestampWrites: boolean; passDesc: Descriptor; pipeline: MockRenderPipeline | null; bindGroups: {idx: number; bg: MockObject}[]; vertexBuffers: {slot: number; buf: MockBuffer}[]; indexBuffer: {buf: MockBuffer; format: string} | null; draws: {kind: string; indexCount: number; instanceCount: number}[]; ended: boolean };
+
+function makeMockWebGPUDevice(opts: { timestampQuery?: boolean } = {}) {
   const state = {
-    shaderModules: [],
-    pipelines: [],
-    renderPipelines: [],
-    buffers: [],
-    bindGroups: [],
-    computePasses: [],
-    renderPasses: [],
-    copies: [],
-    encoders: [],
-    submits: [],
-    writeBufferCalls: [],
-    destroyed: [],
+    shaderModules: [] as MockObject[],
+    pipelines: [] as MockComputePipeline[],
+    renderPipelines: [] as MockRenderPipeline[],
+    buffers: [] as MockBuffer[],
+    bindGroups: [] as MockObject[],
+    computePasses: [] as ComputeRecord[],
+    renderPasses: [] as RenderRecord[],
+    copies: [] as BufferCopy[],
+    encoders: [] as MockObject[],
+    submits: [] as GPUCommandBuffer[][],
+    writeBufferCalls: [] as BufferWrite[],
+    destroyed: [] as MockBuffer[],
     mapAsyncCalls: 0,
   };
   let nextId = 1;
@@ -50,7 +72,7 @@ function makeMockWebGPUDevice(opts = {}) {
       maxStorageBuffersPerShaderStage: 8,
     },
     queue: {
-      writeBuffer(buf, offset, data) {
+      writeBuffer(buf: MockBuffer, offset: number, data: ArrayBuffer | ArrayBufferView) {
         let bytes;
         if (data instanceof ArrayBuffer) {
           bytes = new Uint8Array(data.slice(0));
@@ -59,41 +81,41 @@ function makeMockWebGPUDevice(opts = {}) {
         }
         state.writeBufferCalls.push({ buf, offset, byteLength: bytes.byteLength, bytes });
       },
-      submit(cbs) {
+      submit(cbs: GPUCommandBuffer[]) {
         state.submits.push(cbs);
       },
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: Descriptor) {
       const m = { id: nextId++, desc };
       state.shaderModules.push(m);
       return m;
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: Descriptor) {
       const p = {
         id: nextId++,
         desc,
         entryPoint: desc.compute?.entryPoint,
-        getBindGroupLayout(idx) {
+        getBindGroupLayout(idx: number) {
           return { pipelineId: p.id, group: idx };
         },
       };
       state.pipelines.push(p);
       return p;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: Descriptor) {
       const p = {
         id: nextId++,
         desc,
         vertexEntry: desc.vertex?.entryPoint,
         fragmentEntry: desc.fragment?.entryPoint,
-        getBindGroupLayout(idx) {
+        getBindGroupLayout(idx: number) {
           return { pipelineId: p.id, group: idx };
         },
       };
       state.renderPipelines.push(p);
       return p;
     },
-    createBuffer(desc) {
+    createBuffer(desc: BufferDescriptor) {
       const b = {
         id: nextId++,
         label: desc.label,
@@ -113,26 +135,26 @@ function makeMockWebGPUDevice(opts = {}) {
       state.buffers.push(b);
       return b;
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: Descriptor) {
       const bg = { id: nextId++, desc };
       state.bindGroups.push(bg);
       return bg;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc: Descriptor = {}) {
       const enc = {
         id: nextId++,
         desc,
-        passes: [],
-        renderPasses: [],
-        copies: [],
+        passes: [] as ComputeRecord[],
+        renderPasses: [] as RenderRecord[],
+        copies: [] as BufferCopy[],
         finished: false,
-        copyBufferToBuffer(src, srcOff, dst, dstOff, size) {
+        copyBufferToBuffer(src: MockBuffer, srcOff: number, dst: MockBuffer, dstOff: number, size: number) {
           const rec = { src, srcOff, dst, dstOff, size };
           enc.copies.push(rec);
           state.copies.push(rec);
         },
-        beginComputePass(passDesc = {}) {
-          const rec = {
+        beginComputePass(passDesc: Descriptor = {}) {
+          const rec: ComputeRecord = {
             label: passDesc.label,
             hasTimestampWrites:
               Object.prototype.hasOwnProperty.call(passDesc, "timestampWrites") &&
@@ -146,13 +168,13 @@ function makeMockWebGPUDevice(opts = {}) {
           enc.passes.push(rec);
           state.computePasses.push(rec);
           return {
-            setPipeline(p) {
+            setPipeline(p: MockComputePipeline) {
               rec.pipeline = p;
             },
-            setBindGroup(idx, bg) {
+            setBindGroup(idx: number, bg: MockObject) {
               rec.bindGroups.push({ idx, bg });
             },
-            dispatchWorkgroups(x, y = 1, z = 1) {
+            dispatchWorkgroups(x: number, y = 1, z = 1) {
               rec.dispatches.push([x, y, z]);
             },
             end() {
@@ -160,8 +182,8 @@ function makeMockWebGPUDevice(opts = {}) {
             },
           };
         },
-        beginRenderPass(passDesc = {}) {
-          const rec = {
+        beginRenderPass(passDesc: Descriptor = {}) {
+          const rec: RenderRecord = {
             label: passDesc.label,
             hasTimestampWrites:
               Object.prototype.hasOwnProperty.call(passDesc, "timestampWrites") &&
@@ -177,19 +199,19 @@ function makeMockWebGPUDevice(opts = {}) {
           enc.renderPasses.push(rec);
           state.renderPasses.push(rec);
           return {
-            setPipeline(p) {
+            setPipeline(p: MockRenderPipeline) {
               rec.pipeline = p;
             },
-            setBindGroup(idx, bg) {
+            setBindGroup(idx: number, bg: MockObject) {
               rec.bindGroups.push({ idx, bg });
             },
-            setVertexBuffer(slot, buf) {
+            setVertexBuffer(slot: number, buf: MockBuffer) {
               rec.vertexBuffers.push({ slot, buf });
             },
-            setIndexBuffer(buf, format) {
+            setIndexBuffer(buf: MockBuffer, format: string) {
               rec.indexBuffer = { buf, format };
             },
-            drawIndexed(indexCount, instanceCount = 1) {
+            drawIndexed(indexCount: number, instanceCount = 1) {
               rec.draws.push({ kind: "indexed", indexCount, instanceCount });
             },
             end() {
@@ -209,7 +231,7 @@ function makeMockWebGPUDevice(opts = {}) {
   return { device, state };
 }
 
-function loadDeformableChunk(deviceOpts) {
+function loadDeformableChunk(deviceOpts?: Parameters<typeof makeMockWebGPUDevice>[0]) {
   const defCode = ts.transpileModule(fs.readFileSync(DEFORMABLE_TS, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -250,7 +272,7 @@ function loadDeformableChunk(deviceOpts) {
   return { ctx, mock, api: ctx.window.__gosx_scene3d_deformable_api };
 }
 
-function float32ToHalf(value) {
+function float32ToHalf(value: number) {
   const buf = new ArrayBuffer(4);
   new Float32Array(buf)[0] = value;
   const bits = new Uint32Array(buf)[0];
@@ -282,7 +304,7 @@ function float32ToHalf(value) {
   return (sign | halfExp | halfMant) & 0xffff;
 }
 
-function float32ToBF16(value) {
+function float32ToBF16(value: number) {
   const buf = new ArrayBuffer(4);
   new Float32Array(buf)[0] = value;
   const bits = new Uint32Array(buf)[0];
@@ -290,8 +312,11 @@ function float32ToBF16(value) {
   return ((bits + roundingBias) >>> 16) & 0xffff;
 }
 
-function encodeMLL(config, specs, dtype /* "fp32" | "fp16" | "q8" */) {
-  const expected = {};
+type TensorSpec = [name: string, shape: number[]];
+type ModelEncoding = "fp32" | "fp16" | "q8";
+
+function encodeMLL<T extends object>(config: T, specs: TensorSpec[], dtype: ModelEncoding) {
+  const expected: Record<string, Float32Array> = {};
   specs.forEach(([name, shape], sIdx) => {
     const count = shape.reduce((a, b) => a * b, 1);
     const vals = new Float32Array(count);
@@ -306,17 +331,18 @@ function encodeMLL(config, specs, dtype /* "fp32" | "fp16" | "q8" */) {
   const enc = new TextEncoder();
   const strings = [""];
   const strIndex = new Map([["", 0]]);
-  const intern = (s) => {
-    if (strIndex.has(s)) return strIndex.get(s);
+  const intern = (s: string) => {
+    const existing = strIndex.get(s);
+    if (existing !== undefined) return existing;
     const idx = strings.length;
     strings.push(s);
     strIndex.set(s, idx);
     return idx;
   };
   const tensorMeta = [];
-  const tensorScales = {};
-  const tensorRowScales = {};
-  const logicalDTypes = {};
+  const tensorScales: Record<string, number> = {};
+  const tensorRowScales: Record<string, number[]> = {};
+  const logicalDTypes: Record<string, string> = {};
 
   for (const [name, shape] of sorted) {
     const nameIdx = intern(name);
@@ -391,7 +417,7 @@ function encodeMLL(config, specs, dtype /* "fp32" | "fp16" | "q8" */) {
   for (const t of tensorMeta) headerSize += 4 + 1 + 4 + 8 * t.shape.length + 8 + 8 + 4;
   const headerEnd = Math.ceil(headerSize / 64) * 64;
   let cursor = headerEnd;
-  const bodyOffsets = [];
+  const bodyOffsets: number[] = [];
   for (const t of tensorMeta) {
     bodyOffsets.push(cursor);
     cursor += Math.ceil(t.body.byteLength / 64) * 64;
@@ -400,7 +426,7 @@ function encodeMLL(config, specs, dtype /* "fp32" | "fp16" | "q8" */) {
   const tnsrDV = new DataView(tnsrBody.buffer);
   tnsrDV.setUint32(0, tensorMeta.length, true);
   let tp = 4;
-  const putU64 = (dv, off, val) => {
+  const putU64 = (dv: DataView, off: number, val: number) => {
     dv.setUint32(off, val >>> 0, true);
     dv.setUint32(off + 4, Math.floor(val / 4294967296) >>> 0, true);
   };
@@ -432,7 +458,7 @@ function encodeMLL(config, specs, dtype /* "fp32" | "fp16" | "q8" */) {
 
   const dirEnd = 24 + sections.length * 64;
   let secCursor = dirEnd;
-  const secOffsets = [];
+  const secOffsets: number[] = [];
   for (const s of sections) {
     secOffsets.push(secCursor);
     secCursor += s.body.byteLength;
@@ -461,7 +487,7 @@ function encodeMLL(config, specs, dtype /* "fp32" | "fp16" | "q8" */) {
   return { bytes: file, config, expected, specs };
 }
 
-function buildSyntheticNeDOMLL(latentDim, dtype) {
+function buildSyntheticNeDOMLL(latentDim: number, dtype: ModelEncoding) {
   const kHis = 3;
   const inputDim = 3 + 6 * kHis;
   const h = latentDim;
@@ -479,7 +505,7 @@ function buildSyntheticNeDOMLL(latentDim, dtype) {
     scale_min: 1e-8,
     scale_max: 100.0,
   };
-  const specs = [
+  const specs: TensorSpec[] = [
     ["enc.w1", [h, inputDim]], ["enc.b1", [h]],
     ["enc.w2", [h, h]], ["enc.b2", [h]],
     ["agg.ln.weight", [h]], ["agg.ln.bias", [h]],
@@ -495,7 +521,7 @@ function buildSyntheticNeDOMLL(latentDim, dtype) {
   return encodeMLL(config, specs, dtype);
 }
 
-function buildSyntheticNeDOV2MLL(latentDim = 96, dtype = "q8") {
+function buildSyntheticNeDOV2MLL(latentDim = 96, dtype: ModelEncoding = "q8") {
   const h = latentDim;
   const f = 9;
   const h4 = 4 * h;
@@ -515,7 +541,7 @@ function buildSyntheticNeDOV2MLL(latentDim = 96, dtype = "q8") {
     initialization: "inertia-velocity-only",
     scale_response: "original",
   };
-  const specs = [
+  const specs: TensorSpec[] = [
     ["input_encoder.0.weight", [h, f]], ["input_encoder.0.bias", [h]],
     ["input_encoder.2.weight", [h, h]], ["input_encoder.2.bias", [h]],
     ["blocks.0.norm1.weight", [h]], ["blocks.0.norm1.bias", [h]],
@@ -532,9 +558,9 @@ function buildSyntheticNeDOV2MLL(latentDim = 96, dtype = "q8") {
   return encodeMLL(config, specs, dtype);
 }
 
-function buildSyntheticSafetensors(latentDim, dtype = "BF16") {
+function buildSyntheticSafetensors(latentDim: number, dtype = "BF16") {
   const { config, expected, specs } = buildSyntheticNeDOMLL(latentDim, "fp32");
-  const headerObj = {
+  const headerObj: Record<string, object> = {
     __metadata__: {
       arch: config.arch,
       activation: config.activation,
@@ -687,6 +713,16 @@ test("parseNeDOMLL decodes sealed MLL payloads in FP32, FP16, Q8, and safetensor
   }
 });
 
+test("the served EOS asset preserves the built-in GoSX optimizer", () => {
+  const { api } = loadDeformableChunk();
+  const model = path.join(REPO_ROOT, "examples/gosx-docs/public/models/nedo/gosx-nedo-32.mll");
+  const parsed = api.parseNeDOMLL(new Uint8Array(fs.readFileSync(model)));
+  const builtin = api.buildDefaultNeDOWeights(32);
+  assert.equal(parsed.format, "mll");
+  assert.deepEqual(parsed.config, builtin.config);
+  assert.deepEqual(parsed.packedWeights, builtin.packedWeights);
+});
+
 test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, and hinge/tet counts", () => {
   const { api } = loadDeformableChunk();
 
@@ -700,7 +736,7 @@ test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, an
   assert.equal(cloth.triRowPtr[9], 24);
   assert.equal(cloth.hingeRowPtr[9], 32);
   assert.equal(cloth.csrRowPtr[5] - cloth.csrRowPtr[4], 6);
-  const totalArea = cloth.triArea.reduce((a, b) => a + b, 0);
+  const totalArea = (cloth.triArea as Float32Array).reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(totalArea - 4.0) < 1e-5);
   assert.equal(cloth.invMass[0], 0);
   assert.equal(cloth.invMass[1], 0);
@@ -719,7 +755,7 @@ test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, an
   assert.equal(tet.numTris, 6);
   assert.equal(tet.tetRowPtr.length, 6);
   assert.equal(tet.tetRowPtr[5], 8);
-  const totalVol = tet.tetVol.reduce((a, b) => a + b, 0);
+  const totalVol = (tet.tetVol as Float32Array).reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(totalVol - 1 / 3) < 1e-5);
   assert.equal(tet.invMass[3], 0);
   assert.ok(tet.invMass[0] > 0 && tet.invMass[4] > 0);
@@ -750,7 +786,7 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
   assert.equal(bufs.indices.usage & (GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.INDEX), GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.INDEX);
 
   const initStrainWrite = mock.state.writeBufferCalls.find((w) => w.buf === bufs.strainAO);
-  assert.ok(initStrainWrite);
+  if (!initStrainWrite) throw new Error("missing initial strain upload");
   const initStrainF32 = new Float32Array(initStrainWrite.bytes.buffer);
   for (let v = 0; v < 9; v++) {
     assert.equal(initStrainF32[v * 4 + 0], 0);
@@ -905,7 +941,7 @@ test("renderVelocity preserves required contracts and removes bespoke cloth surf
   const enc = mock.device.createCommandEncoder({ label: "vel-pass" });
   assert.equal(sys.renderVelocity(enc, { kind: "vel" }, { kind: "depth" }, viewProj, prevViewProj), true);
   assert.equal(mock.state.renderPipelines.length, 1);
-  assert.equal(mock.state.renderPipelines[0].desc.fragment.targets[0].format, "rgba16float");
+  assert.equal(mock.state.renderPipelines[0].desc.fragment?.targets[0].format, "rgba16float");
   assert.equal(enc.renderPasses[0].draws[0].indexCount, 24);
   assert.ok(mock.state.writeBufferCalls.some((w) => w.byteLength === 160));
   sys.dispose();

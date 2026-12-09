@@ -512,7 +512,7 @@
     const pinned = Array.isArray(def.pinnedVertices) ? def.pinnedVertices.join(",") : "";
     const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
     const collisionMode = String(solverIn.collisionMode || def.collisionMode || "").toLowerCase() === "analytical" ? "analytical" : "dat";
-    const modelUrl = String(solverIn.optimizerModel || def.optimizerModel || "").trim();
+    const modelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
     const inferredDim = modelUrl.toLowerCase().indexOf("32") !== -1 ? 32 : 96;
     const latentDim = Number(solverIn.latentDim ?? def.latentDim) || inferredDim;
     return [
@@ -779,7 +779,7 @@
                 density: Number.isFinite(densityVal) && densityVal > 0 ? densityVal : undefined,
                 thickness: Number.isFinite(thicknessVal) && thicknessVal > 0 ? thicknessVal : undefined,
               });
-          const modelUrl = String(solverIn.optimizerModel || def.optimizerModel || "").trim();
+          const modelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
           const cachedW = modelUrl ? weightCache.get(modelUrl) : undefined;
           const inferredDim = modelUrl.toLowerCase().indexOf("32") !== -1 ? 32 : 96;
           const createOpts: any = {
@@ -835,6 +835,7 @@
             indexCount: meshData.numTris * 3,
             numVerts: meshData.numVerts,
             doubleSided,
+            owner: { id: targetId, directVertices: false, doubleSided },
             bind(pass: any, attr: any): boolean {
               const src = attr.source, c = attr.components;
               const buf = src === "positions" && c === 3 ? drawRecord.positions
@@ -891,8 +892,9 @@
           if (entry.selenaOwner) entry.selenaOwner.doubleSided = entry.doubleSided;
           entry.castShadow = obj.castShadow !== false;
           entry.receiveShadow = obj.receiveShadow !== false;
-          const nextModelUrl = String(solverIn.optimizerModel || def.optimizerModel || "").trim();
-          if (nextModelUrl && nextModelUrl !== entry.optimizerModel) {
+          const nextModelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
+          if (nextModelUrl !== entry.optimizerModel) {
+            const hadWeights = Boolean(entry.weightsAppliedUrl);
             entry.optimizerModel = nextModelUrl;
             entry.weightsAppliedUrl = "";
             const hit = weightCache.get(nextModelUrl);
@@ -902,10 +904,12 @@
                 entry.weightsAppliedUrl = nextModelUrl;
                 hostStats.weightsLoaded++;
               } catch (loadErr) {
+                if (hadWeights) entry.system.resetWeights();
                 warnWeightFailure(nextModelUrl, loadErr);
               }
             } else {
-              requestWeights(nextModelUrl);
+              if (hadWeights) entry.system.resetWeights();
+              if (nextModelUrl) requestWeights(nextModelUrl);
             }
           }
         }
@@ -1049,6 +1053,7 @@
           const ok = item.entry.system.step(encoder, {
             dt: FIXED_STEP_DT,
             simTime: simClockTime,
+            tickIndex: tk,
             gravity: item.grav,
             wind: item.windVec,
             dragCoeff: item.dragCoeff,
@@ -1148,7 +1153,7 @@
       rec.indices = bufs.indices;
       rec.indexCount = entry.indexCount;
       rec.numVerts = entry.numVerts;
-      rec.doubleSided = entry.doubleSided;
+      rec.doubleSided = rec.owner.doubleSided = entry.doubleSided;
       return rec;
     }
 
