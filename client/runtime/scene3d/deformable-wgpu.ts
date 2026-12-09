@@ -151,6 +151,7 @@ interface DeformableHost {
   inlineTiming?: boolean;
   timing?: boolean;
   create?: (device: any, kind: string, descriptor: any) => any;
+  require?: (handle: any) => any;
   validation?: Map<any, any>;
 }
 
@@ -3254,8 +3255,17 @@ interface DeformableSystem {
     "    ambient = ambient + studioSoftboxEnv(R, ccRoughEnv, L) * FccEnv * select(0.55, 1.25, isOpticalGel);",
     "  }",
     "  let hdr = (direct * directAO + backlitSSS) * sunRad + ambient + gelVolGlow;",
-    "  let exposure = select(1.0, u.aoParams.w, u.aoParams.w > 1e-4);",
-    "  return vec4<f32>(max(hdr * exposure, vec3<f32>(0.0)), 1.0);",
+    "  let rawExp = u.aoParams.w;",
+    "  if (rawExp < 0.0) {",
+    "    let hdrScale = select(1.0, -rawExp, rawExp < -1e-4);",
+    "    return vec4<f32>(max(hdr * hdrScale, vec3<f32>(0.0)), 1.0);",
+    "  }",
+    "  let exposure = select(1.0, rawExp, rawExp > 1e-4);",
+    "  let lit = max(hdr * exposure, vec3<f32>(0.0));",
+    "  let mapped = (lit * (2.51 * lit + vec3<f32>(0.03))) / (lit * (2.43 * lit + vec3<f32>(0.59)) + vec3<f32>(0.14));",
+    "  let clamped = clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));",
+    "  let srgb = select(1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - 0.055, clamped * 12.92, clamped <= vec3<f32>(0.0031308));",
+    "  return vec4<f32>(srgb, 1.0);",
     "}",
   ].join("\n");
 
@@ -4481,6 +4491,15 @@ interface DeformableSystem {
   }
 
   function resolvePipeline(host: DeformableHost | undefined, handle: any): any {
+    if (!handle) return null;
+    if (host && typeof host.require === "function") {
+      try {
+        return host.require(handle);
+      } catch (err: any) {
+        if (err && err.pipelineValidation) return null;
+        throw err;
+      }
+    }
     if (!host || !host.validation) return handle;
     const entry = host.validation.get(handle);
     if (!entry) return handle;

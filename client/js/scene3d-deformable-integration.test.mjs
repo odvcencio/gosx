@@ -351,8 +351,17 @@ test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers e
     return;
   }
   const ctx = loadDeformableHostSandbox();
-  const shaders = ctx.__gosx_scene3d_deformable_api.WGSL_NEDO_V2_SHADERS;
-  assert.ok(shaders && Object.keys(shaders).length >= 9);
+  const api = ctx.__gosx_scene3d_deformable_api;
+  const shaders = {
+    ...api.WGSL_NEDO_V2_SHADERS,
+    clothSurface: api.WGSL_DEFORMABLE_CLOTH_SURFACE,
+    shadowVertex: api.WGSL_DEFORMABLE_SHADOW_VERTEX,
+  };
+  assert.ok(api.WGSL_NEDO_V2_SHADERS && Object.keys(api.WGSL_NEDO_V2_SHADERS).length >= 9);
+  assert.equal(typeof api.WGSL_DEFORMABLE_CLOTH_SURFACE, "string");
+  assert.equal(typeof api.WGSL_DEFORMABLE_SHADOW_VERTEX, "string");
+  assert.ok(api.WGSL_DEFORMABLE_CLOTH_SURFACE.includes("if (rawExp < 0.0)"));
+  assert.ok(api.WGSL_DEFORMABLE_CLOTH_SURFACE.includes("1.055 * pow"));
 
   const tmpDir = fs.mkdtempSync(path.join(REPO_ROOT, ".tmp-naga-v2-"));
   try {
@@ -530,12 +539,27 @@ test("prepareDraw stages uniforms before render pass, respects usePostProcessing
   assert.equal(clothUniformWrites.length, 1);
   assert.equal(clothUniformWrites[0].byteLength, 352);
   const uF32Post = new Float32Array(clothUniformWrites[0].bytes.buffer);
-  assert.equal(uF32Post[87], 1.0, "usePostProcessing=true must write exposure=1.0 to avoid double exposure");
+  assert.equal(uF32Post[87], -1.0, "usePostProcessing=true must write exposure=-1.0 to emit linear HDR without double tone-mapping");
+
+  const shadowPass = encoder.beginRenderPass({ label: "shadow-pass" });
+  assert.equal(host.drawShadows(shadowPass, shadowSlot0.cascades[0].lightMatrix, s.drawState, device), 1);
+  shadowPass.end();
 
   const mainPass = encoder.beginRenderPass({ label: "main-pass" });
   assert.equal(host.drawMain(mainPass, drawOpts), 1);
   mainPass.end();
   assert.equal(state.writeBufferCalls.length, writesAfterPrepare, "drawMain must perform 0 queue.writeBuffer calls when prepareDraw already ran");
+
+  const stats = ctx.__gosx_scene3d_deformable_api.stats;
+  assert.ok(stats && stats.systemsCreated >= 1, "stats.systemsCreated must increment");
+  assert.ok(stats.steps >= 2, "stats.steps must track simulated frames");
+  assert.equal(stats.draws, 1, "stats.draws must track main cloth draws");
+  assert.equal(stats.shadowDraws, 1, "stats.shadowDraws must track shadow draws");
+  assert.equal(stats.weightsFailed, 1, "stats.weightsFailed must record failed weight fetch once");
+  assert.equal(stats.activeCount, 1, "stats.activeCount must reflect active deformables");
+  assert.equal(typeof stats.lastModelArch, "string");
+  assert.ok(stats.lastLatentDim > 0);
+  assert.ok(stats.lastPassesEncoded >= 0);
 
   // When usePostProcessing=false, env.exposure (2.25) is applied
   assert.equal(host.prepareDraw({ ...drawOpts, usePostProcessing: false }), 1);
@@ -590,6 +614,135 @@ test("structural configKey rebuilds on pin/material change while live-updating w
   mountNode.__gosxScene3DDeformableWind = [5, 0, 0];
   host.syncAndStep(enc, mkBundle({ pinnedVertices: [0, 10, 20] }), 1 / 60, {});
   assert.ok(state.computePasses.length > passesBeforeFreeze, "timeScale=1 on canvas.parentNode must resume stepping");
+
+  host.dispose();
+});
+
+test("default white attenuationColor [1,1,1] falls back to warm base-tinted cloth SSS while custom tint is honored", () => {
+  const { device, state } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+
+  const bundle = {
+    meshObjects: [{ id: "banner", kind: "plane", materialIndex: 0, bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } }],
+    materials: [{ color: "#8c1420", roughness: 0.78, attenuationColor: [1, 1, 1] }],
+    deformables: [{ id: "b1", targetObjectId: "banner", kind: "cloth", pinnedVertices: [0, 20] }],
+  };
+
+  assert.equal(host.syncAndStep(enc, bundle, 1 / 60, {}), 1);
+  assert.equal(host.prepareDraw({
+    bundle,
+    materials: bundle.materials,
+    cam: { x: 0, y: 1.5, z: 4 },
+    viewProj: s.uniformState.scratchSelenaViewProjection,
+    format: "rgba16float",
+    samples: 1,
+    usePostProcessing: true,
+  }), 1);
+
+  const defaultWrite = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-b1").pop();
+  const uDefault = new Float32Array(defaultWrite.bytes.buffer);
+  assert.ok(uDefault[76] > uDefault[77] && uDefault[77] < 0.25 && uDefault[78] < 0.25, "default white attenuationColor must fall back to warm crimson-tinted SSS, not white [1,1,1]");
+
+  // Custom tinted attenuationColor must be honored
+  bundle.materials[0].attenuationColor = [0.2, 0.9, 0.4];
+  assert.equal(host.prepareDraw({
+    bundle,
+    materials: bundle.materials,
+    cam: { x: 0, y: 1.5, z: 4 },
+    viewProj: s.uniformState.scratchSelenaViewProjection,
+    format: "rgba16float",
+    samples: 1,
+    usePostProcessing: true,
+  }), 1);
+  const customWrite = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-b1").pop();
+  const uCustom = new Float32Array(customWrite.bytes.buffer);
+  assert.ok(uCustom[77] > uCustom[76] && uCustom[77] > 0.7, "explicit non-white attenuationColor must be respected");
+
+  host.dispose();
+});
+
+test("async createValidatedPipeline placeholders resolve via requirePipeline without exposing pipelineValidation", () => {
+  const { device } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const { s } = makeRendererState(device);
+  const validation = new WeakMap();
+  const records = [];
+
+  const host = ctx.__gosx_scene3d_deformable_api.createDeformableHost({
+    s,
+    createValidatedPipeline(dev, kind, desc) {
+      const real = kind === "render" ? dev.createRenderPipeline(desc) : dev.createComputePipeline(desc);
+      const handle = {};
+      const state = { ready: false, pipelineValidation: true, pipeline: real };
+      validation.set(handle, state);
+      records.push(state);
+      return handle;
+    },
+    requirePipeline(handle) {
+      const st = handle && validation.get(handle);
+      if (st && !st.ready) throw st;
+      return st ? st.pipeline : handle;
+    },
+    shadowInfo() {
+      return {
+        slot0: s.drawState.shadowSlots[0],
+        bgl: s.drawState.pipeState.shadowBindGroupLayout,
+        cmpSampler: s.gpuRes.comparisonSampler,
+        dummyView: s.gpuRes.dummyShadowView,
+      };
+    },
+  });
+
+  const enc = device.createCommandEncoder({ label: "async-frame" });
+  const bundle = {
+    meshObjects: [{ id: "banner", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } }],
+    deformables: [{ id: "b1", targetObjectId: "banner", kind: "cloth", pinnedVertices: [0, 20] }],
+  };
+
+  // Frame 1: pipelines still compiling; syncAndStep must not throw on placeholder handles.
+  assert.equal(host.syncAndStep(enc, bundle, 1 / 60, {}), 1);
+  assert.equal(host.stats.steps, 0, "steps must stay 0 while pipelines are compiling");
+
+  // Complete async pipeline compilation.
+  for (const r of records) r.ready = true;
+
+  // Frame 2: compute pipelines resolve and step succeeds; render/shadow pipelines still compiling must return 0 safely without throwing out of an open pass.
+  assert.equal(host.syncAndStep(enc, bundle, 1 / 60, {}), 1);
+  assert.equal(host.stats.steps, 1, "steps must increment once async pipelines become ready");
+
+  const drawOpts = {
+    bundle,
+    materials: [],
+    cam: { x: 0, y: 1.5, z: 4 },
+    viewProj: s.uniformState.scratchSelenaViewProjection,
+    shadowLightMatrix: s.drawState.shadowSlots[0].cascades[0].lightMatrix,
+    format: "rgba16float",
+    samples: 1,
+    usePostProcessing: true,
+  };
+  const shadowPending = enc.beginRenderPass({ label: "shadow-pass-pending" });
+  assert.equal(host.drawShadows(shadowPending, s.drawState.shadowSlots[0].cascades[0].lightMatrix, s.drawState, device), 0, "drawShadows must return 0 cleanly while shadow pipeline compiles");
+  shadowPending.end();
+
+  const passPending = enc.beginRenderPass({ label: "main-pass-pending" });
+  assert.equal(host.drawMain(passPending, drawOpts), 0, "drawMain must return 0 cleanly while cloth pipeline compiles");
+  passPending.end();
+  assert.equal(host.stats.draws, 0);
+  assert.equal(host.stats.shadowDraws, 0);
+
+  // Complete async render/shadow pipeline compilation and retry.
+  for (const r of records) r.ready = true;
+  const shadowReady = enc.beginRenderPass({ label: "shadow-pass-ready" });
+  assert.equal(host.drawShadows(shadowReady, s.drawState.shadowSlots[0].cascades[0].lightMatrix, s.drawState, device), 1);
+  shadowReady.end();
+  const passReady = enc.beginRenderPass({ label: "main-pass-ready" });
+  assert.equal(host.drawMain(passReady, drawOpts), 1);
+  passReady.end();
+  assert.equal(host.stats.shadowDraws, 1, "shadowDraws must increment once shadow pipeline resolves");
+  assert.equal(host.stats.draws, 1, "draws must increment once render pipeline resolves");
 
   host.dispose();
 });

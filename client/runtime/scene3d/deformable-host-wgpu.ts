@@ -543,6 +543,15 @@
     const createValidatedPipeline = deps.createValidatedPipeline || ((device: any, kind: string, desc: any) =>
       kind === "compute" ? device.createComputePipeline(desc) : device.createRenderPipeline(desc));
     const requirePipeline = deps.requirePipeline || ((handle: any) => handle);
+    function tryResolvePipeline(handle: any): any {
+      if (!handle) return null;
+      try {
+        return requirePipeline(handle);
+      } catch (err: any) {
+        if (err && err.pipelineValidation) return null;
+        throw err;
+      }
+    }
     const pipelineValidation = deps.pipelineValidation;
     const onTelemetry = deps.onTelemetry || (() => {});
     const readShadowInfo: () => DeformableHostShadowInfo = deps.shadowInfo || (() => ({}));
@@ -566,10 +575,27 @@
     const clothPipelines = new Map<string, any>();
     let prepareSeq = 0;
     let disposed = false;
+    const hostStats = {
+      systemsCreated: 0,
+      steps: 0,
+      draws: 0,
+      shadowDraws: 0,
+      weightsLoaded: 0,
+      weightsFailed: 0,
+      activeCount: 0,
+      lastModelArch: "",
+      lastLatentDim: 0,
+      lastPassesEncoded: 0,
+    };
+    const gwInit = typeof window !== "undefined" ? (window as any) : null;
+    if (gwInit && gwInit.__gosx_scene3d_deformable_api) {
+      gwInit.__gosx_scene3d_deformable_api.stats = hostStats;
+    }
 
     function warnWeightFailure(modelUrl: string, err: unknown): void {
       if (!modelUrl || warnedFailedUrls.has(modelUrl)) return;
       warnedFailedUrls.add(modelUrl);
+      hostStats.weightsFailed++;
       if (typeof console !== "undefined" && typeof console.warn === "function") {
         console.warn("[gosx] Scene3D deformable weights failed for " + modelUrl + ":", err);
       }
@@ -589,6 +615,7 @@
       entries.forEach((entry) => destroyEntry(entry));
       entries.clear();
       activeTargets.clear();
+      hostStats.activeCount = 0;
       if (s && s.drawState) s.drawState.deformableSkipIds = null;
     }
 
@@ -609,6 +636,7 @@
             try {
               entry.system.loadWeights(buf);
               entry.weightsAppliedUrl = modelUrl;
+              hostStats.weightsLoaded++;
             } catch (loadErr) {
               warnWeightFailure(modelUrl, loadErr);
             }
@@ -665,7 +693,7 @@
       registerObjs(bundle.objects);
 
       const inlineTiming = Boolean(s.timingState && s.timingState.gpuTiming && !s.timingState.gpuFrameTimerUnusable);
-      const hostOpts = { create: createValidatedPipeline, validation: pipelineValidation, inlineTiming };
+      const hostOpts = { create: createValidatedPipeline, require: requirePipeline, validation: pipelineValidation, inlineTiming };
       activeTargets.clear();
 
       for (let di = 0; di < enabledDefs.length; di++) {
@@ -741,8 +769,10 @@
           };
           if (cachedW && cachedW.state === "ready" && cachedW.buffer) {
             createOpts.weights = cachedW.buffer;
+            hostStats.weightsLoaded++;
           }
           const system = api.createDeformableSystem(s.device, meshData, createOpts);
+          hostStats.systemsCreated++;
           const uvBytes = Math.max(8, geom.uvs.byteLength);
           const uvBuf = s.device.createBuffer({
             label: "gosx-deformable-uv-" + item.key,
@@ -798,6 +828,7 @@
               try {
                 entry.system.loadWeights(hit.buffer);
                 entry.weightsAppliedUrl = nextModelUrl;
+                hostStats.weightsLoaded++;
               } catch (loadErr) {
                 warnWeightFailure(nextModelUrl, loadErr);
               }
@@ -816,6 +847,7 @@
       }
 
       if (s.drawState) s.drawState.deformableSkipIds = activeTargets.size > 0 ? activeTargets : null;
+      hostStats.activeCount = activeTargets.size;
 
       const mountAny: any = s.mount || (s.canvas && s.canvas.parentNode);
       const defTimeScale = mountAny && Number.isFinite(mountAny.__gosxScene3DDeformableTimeScale)
@@ -879,9 +911,22 @@
           damping: Number.isFinite(Number(d.damping ?? matIn.damping)) ? Number(d.damping ?? matIn.damping) : undefined,
           inlineTiming,
         });
-        if (ok) steppedAny = true;
+        if (ok) {
+          steppedAny = true;
+          if (typeof entry.system.stats === "function") {
+            const sysStats = entry.system.stats();
+            if (sysStats) {
+              if (sysStats.modelArch) hostStats.lastModelArch = String(sysStats.modelArch);
+              if (Number.isFinite(sysStats.latentDim)) hostStats.lastLatentDim = Number(sysStats.latentDim);
+              if (Number.isFinite(sysStats.lastPassesEncoded)) hostStats.lastPassesEncoded = Number(sysStats.lastPassesEncoded);
+            }
+          }
+        }
       });
-      if (steppedAny) onTelemetry("deformable-sim", 0);
+      if (steppedAny) {
+        hostStats.steps++;
+        onTelemetry("deformable-sim", 0);
+      }
       return activeTargets.size;
     }
 
@@ -909,7 +954,7 @@
           },
         });
       }
-      const resolved = requirePipeline(shadowPipeline);
+      const resolved = tryResolvePipeline(shadowPipeline);
       if (!resolved) return 0;
       pass.setPipeline(resolved);
       let drawn = 0;
@@ -922,6 +967,7 @@
         pass.drawIndexed(entry.indexCount);
         drawn++;
       });
+      if (drawn > 0) hostStats.shadowDraws += drawn;
       return drawn;
     }
 
@@ -1016,7 +1062,13 @@
       u[73] = srgbToLinear(sheenRGBA[1]) * sheenAmt;
       u[74] = srgbToLinear(sheenRGBA[2]) * sheenAmt;
       u[75] = sheenRough;
-      const sssRGBA = mat.attenuationColor ? colorRGBA(mat.attenuationColor, [1, 0.5, 0.15, 1]) : null;
+      const rawAtten = mat.attenuationColor ? colorRGBA(mat.attenuationColor, [1, 1, 1, 1]) : null;
+      const isDefaultWhiteAtten = !rawAtten || (
+        Math.abs(rawAtten[0] - 1) < 1e-3 &&
+        Math.abs(rawAtten[1] - 1) < 1e-3 &&
+        Math.abs(rawAtten[2] - 1) < 1e-3
+      );
+      const sssRGBA = !isDefaultWhiteAtten ? rawAtten : null;
       u[76] = sssRGBA ? srgbToLinear(sssRGBA[0]) : Math.min(1.0, baseR * 1.15 + 0.08);
       u[77] = sssRGBA ? srgbToLinear(sssRGBA[1]) : Math.min(1.0, baseG * 1.05 + 0.05);
       u[78] = sssRGBA ? srgbToLinear(sssRGBA[2]) : Math.min(1.0, baseB * 0.95 + 0.04);
@@ -1028,8 +1080,8 @@
       u[84] = isOpticalGel ? 0.52 : 0.72;
       u[85] = 0.15;
       u[86] = surfaceMode * 2 + (entry.doubleSided ? 1.0 : 0.0);
-      // Avoid double-applying exposure when the post-FX chain owns tone mapping.
-      u[87] = opts && opts.usePostProcessing ? 1.0 : num(env.exposure, 1.0);
+      // Negative exposure outputs linear HDR for post-FX; positive applies ACES + sRGB encode.
+      u[87] = opts && opts.usePostProcessing ? -1.0 : Math.max(0.01, num(env.exposure, 1.0));
 
       s.device.queue.writeBuffer(entry.clothUniformBuf, 0, u);
       const cmpSampler = readShadowInfo().cmpSampler;
@@ -1115,7 +1167,7 @@
         if (!activeTargets.has(entry.targetObjectId) || !(entry.indexCount > 0)) return;
         const pipeHandle = ensureClothPipeline(opts.format, opts.samples, entry.doubleSided, Boolean(opts.selectiveBloom));
         if (!pipeHandle) return;
-        const resolvedPipe = requirePipeline(pipeHandle);
+        const resolvedPipe = tryResolvePipeline(pipeHandle);
         if (!resolvedPipe) return;
         const bufs = entry.system.buffers();
         if (!bufs || !bufs.positions || !bufs.normals || !bufs.strainAO || !bufs.indices || !entry.uvBuf) return;
@@ -1143,6 +1195,7 @@
         drawn++;
       });
       if (drawn > 0) {
+        hostStats.draws += drawn;
         onTelemetry("deformable-cloth", drawn);
       }
       return drawn;
@@ -1194,6 +1247,7 @@
       hasActive: () => !disposed && activeTargets.size > 0,
       activeCount: () => (disposed ? 0 : activeTargets.size),
       activeTargetIds: () => activeTargets,
+      stats: hostStats,
       dispose,
     };
     if (s) {
@@ -1207,5 +1261,20 @@
   if (gosxWindow && gosxWindow.__gosx_scene3d_deformable_api) {
     gosxWindow.__gosx_scene3d_deformable_api.createDeformableHost = createDeformableHost;
     gosxWindow.__gosx_scene3d_deformable_api._packDeformableColliders = packDeformableColliders;
+    gosxWindow.__gosx_scene3d_deformable_api.WGSL_DEFORMABLE_SHADOW_VERTEX = WGSL_DEFORMABLE_SHADOW_VERTEX;
+    if (!gosxWindow.__gosx_scene3d_deformable_api.stats) {
+      gosxWindow.__gosx_scene3d_deformable_api.stats = {
+        systemsCreated: 0,
+        steps: 0,
+        draws: 0,
+        shadowDraws: 0,
+        weightsLoaded: 0,
+        weightsFailed: 0,
+        activeCount: 0,
+        lastModelArch: "",
+        lastLatentDim: 0,
+        lastPassesEncoded: 0,
+      };
+    }
   }
 })();
