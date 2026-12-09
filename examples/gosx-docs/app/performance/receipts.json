@@ -1,66 +1,66 @@
 {
   "schemaVersion": 1,
-  "measuredAt": "2026-12-03T21:59:23-08:00",
-  "commit": "fd602ba32566fb945baf7ba9a3c9d6a0df998f59",
-  "tree": "bac3473b621d5bd7c290111118996fde0fbeba48",
+  "measuredAt": "2026-12-09T04:11:26-08:00",
+  "commit": "955cb0f5e70e9383a7621d3017309e3adad4966e",
+  "tree": "e50f829556a200dd9d886ca12e4277e148c7e878",
   "featuredPath": "/demos/water",
   "machine": {
-    "name": "Darwin · 14 CPU",
-    "os": "Darwin 27.2.0",
-    "cpu": "Apple M4 Pro",
-    "memoryGiB": 48,
-    "loadAverage": "start: 3.603515625 2.91162109375 2.67236328125; end: 3.9619140625 3.14013671875 2.86865234375"
+    "name": "WSL2 VM · 20 CPU",
+    "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285",
+    "memoryGiB": 13.65,
+    "loadAverage": "start: 6.552734375 6.13232421875 7.62548828125; end: 2.28955078125 3.47607421875 5.5966796875"
   },
   "lighthouse": {
-    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 · Lighthouse 13.6.0",
+    "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 · Lighthouse 13.6.0",
     "method": "Lighthouse mobile emulation against local production-shaped docs and scaffold builds; shared Chrome process with cache and origin storage cleared before each run; median of three cold runs.",
-    "loadAverageStart": "3.603515625 2.91162109375 2.67236328125",
-    "loadAverageEnd": "2.99169921875 3.01953125 2.79638671875",
+    "loadAverageStart": "6.552734375 6.13232421875 7.62548828125",
+    "loadAverageEnd": "7.64697265625 5.69580078125 6.763671875",
     "runCount": 3,
     "pages": [
       {
         "path": "/",
         "runs": [
           {
-            "performance": 76,
+            "performance": 77,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 758.3958,
-            "tbtMs": 1185.8021,
-            "fcpMs": 758.3958,
-            "speedIndexMs": 2483.7744,
+            "lcpMs": 792.9033,
+            "tbtMs": 1147.5,
+            "fcpMs": 792.9033,
+            "speedIndexMs": 1719.9949,
             "lcpElement": {
               "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
               "snippet": "<p class=\"hero__tagline\">"
             }
           },
           {
-            "performance": 100,
+            "performance": 77,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 750.5176,
-            "tbtMs": 0,
-            "fcpMs": 750.5176,
-            "speedIndexMs": 1764.5639,
+            "lcpMs": 791.9277,
+            "tbtMs": 1120.5,
+            "fcpMs": 791.9277,
+            "speedIndexMs": 1750.6886,
             "lcpElement": {
               "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
               "snippet": "<p class=\"hero__tagline\">"
             }
           },
           {
-            "performance": 100,
+            "performance": 77,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 750.6621,
-            "tbtMs": 0,
-            "fcpMs": 750.6621,
-            "speedIndexMs": 1767.8897,
+            "lcpMs": 790.8518,
+            "tbtMs": 1116.5,
+            "fcpMs": 790.8518,
+            "speedIndexMs": 1461.4319,
             "lcpElement": {
               "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
               "snippet": "<p class=\"hero__tagline\">"
@@ -68,15 +68,15 @@
           }
         ],
         "median": {
-          "performance": 100,
+          "performance": 77,
           "accessibility": 100,
           "bestPractices": 100,
           "seo": 100,
           "cls": 0,
-          "lcpMs": 750.6621,
-          "tbtMs": 0,
-          "fcpMs": 750.6621,
-          "speedIndexMs": 1767.8897,
+          "lcpMs": 791.9277,
+          "tbtMs": 1120.5,
+          "fcpMs": 791.9277,
+          "speedIndexMs": 1719.9949,
           "lcpElement": {
             "selector": "section.hero > div.hero__overlay > div.hero__lockup > p.hero__tagline",
             "snippet": "<p class=\"hero__tagline\">"
@@ -92,40 +92,40 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 750.3692,
-            "tbtMs": 42,
-            "fcpMs": 750.3692,
-            "speedIndexMs": 750.3692,
-            "lcpElement": {
-              "selector": "div.docs-index > section#search > div.docs-search__heading > p",
-              "snippet": "<p>"
-            }
-          },
-          {
-            "performance": 100,
-            "accessibility": 100,
-            "bestPractices": 100,
-            "seo": 100,
-            "cls": 0,
-            "lcpMs": 750.3678,
-            "tbtMs": 1.5,
-            "fcpMs": 750.3678,
-            "speedIndexMs": 750.3678,
-            "lcpElement": {
-              "selector": "div.docs-index > section#search > div.docs-search__heading > p",
-              "snippet": "<p>"
-            }
-          },
-          {
-            "performance": 100,
-            "accessibility": 100,
-            "bestPractices": 100,
-            "seo": 100,
-            "cls": 0,
-            "lcpMs": 751.3496,
+            "lcpMs": 782.8594,
             "tbtMs": 0,
-            "fcpMs": 751.3496,
-            "speedIndexMs": 751.3496,
+            "fcpMs": 782.8594,
+            "speedIndexMs": 782.8594,
+            "lcpElement": {
+              "selector": "div.docs-index > section#search > div.docs-search__heading > p",
+              "snippet": "<p>"
+            }
+          },
+          {
+            "performance": 100,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 783.0232,
+            "tbtMs": 0,
+            "fcpMs": 783.0232,
+            "speedIndexMs": 783.0232,
+            "lcpElement": {
+              "selector": "div.docs-index > section#search > div.docs-search__heading > p",
+              "snippet": "<p>"
+            }
+          },
+          {
+            "performance": 100,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 783.0237,
+            "tbtMs": 0,
+            "fcpMs": 783.0237,
+            "speedIndexMs": 783.0237,
             "lcpElement": {
               "selector": "div.docs-index > section#search > div.docs-search__heading > p",
               "snippet": "<p>"
@@ -138,10 +138,10 @@
           "bestPractices": 100,
           "seo": 100,
           "cls": 0,
-          "lcpMs": 750.3692,
-          "tbtMs": 1.5,
-          "fcpMs": 750.3692,
-          "speedIndexMs": 750.3692,
+          "lcpMs": 783.0232,
+          "tbtMs": 0,
+          "fcpMs": 783.0232,
+          "speedIndexMs": 783.0232,
           "lcpElement": {
             "selector": "div.docs-index > section#search > div.docs-search__heading > p",
             "snippet": "<p>"
@@ -157,59 +157,59 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0.021,
-            "lcpMs": 2401.289,
+            "lcpMs": 2403.5928,
             "tbtMs": 0,
-            "fcpMs": 750.3223,
-            "speedIndexMs": 750.3223,
+            "fcpMs": 647.1976,
+            "speedIndexMs": 647.1976,
             "lcpElement": {
               "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
-              "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+              "snippet": "<img src=\"../quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
             }
           },
           {
-            "performance": 97,
+            "performance": 98,
+            "accessibility": 100,
+            "bestPractices": 100,
+            "seo": 100,
+            "cls": 0,
+            "lcpMs": 2453.4141,
+            "tbtMs": 1,
+            "fcpMs": 600.8047,
+            "speedIndexMs": 1164.1174,
+            "lcpElement": {
+              "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
+              "snippet": "<img src=\"../quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+            }
+          },
+          {
+            "performance": 98,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0.021,
-            "lcpMs": 2551.1348,
+            "lcpMs": 2403.0177,
             "tbtMs": 0,
-            "fcpMs": 751.3782,
-            "speedIndexMs": 751.3782,
+            "fcpMs": 642.0059,
+            "speedIndexMs": 642.0059,
             "lcpElement": {
               "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
-              "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
-            }
-          },
-          {
-            "performance": 97,
-            "accessibility": 100,
-            "bestPractices": 100,
-            "seo": 100,
-            "cls": 0.021,
-            "lcpMs": 2551.0605,
-            "tbtMs": 0,
-            "fcpMs": 750.3535,
-            "speedIndexMs": 750.3535,
-            "lcpElement": {
-              "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
-              "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+              "snippet": "<img src=\"../quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
             }
           }
         ],
         "median": {
-          "performance": 97,
+          "performance": 98,
           "accessibility": 100,
           "bestPractices": 100,
           "seo": 100,
           "cls": 0.021,
-          "lcpMs": 2551.0605,
+          "lcpMs": 2403.5928,
           "tbtMs": 0,
-          "fcpMs": 750.3535,
-          "speedIndexMs": 750.3535,
+          "fcpMs": 642.0059,
+          "speedIndexMs": 647.1976,
           "lcpElement": {
             "selector": "section.quickstart > div.quickstart__grid > figure.quickstart__preview > img",
-            "snippet": "<img src=\"/docs/quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
+            "snippet": "<img src=\"../quickstart-app.jpg\" alt=\"The scaffolded GoSX app with a welcome page and starter form.\" width=\"900\" height=\"560\" fetchpriority=\"high\" decoding=\"async\">"
           }
         }
       },
@@ -217,45 +217,45 @@
         "path": "/docs/scene3d",
         "runs": [
           {
-            "performance": 99,
+            "performance": 77,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 1115.8365,
-            "tbtMs": 96.7909,
-            "fcpMs": 1115.8365,
-            "speedIndexMs": 1507.8732,
+            "lcpMs": 1158.5044,
+            "tbtMs": 1103.5,
+            "fcpMs": 1158.5044,
+            "speedIndexMs": 1690.2261,
             "lcpElement": {
               "selector": "article#docs-content > div > section#scene-graph > p",
               "snippet": "<p>"
             }
           },
           {
-            "performance": 99,
+            "performance": 77,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 900.5076,
-            "tbtMs": 131,
-            "fcpMs": 900.5076,
-            "speedIndexMs": 1549.0777,
+            "lcpMs": 1155.645,
+            "tbtMs": 1081,
+            "fcpMs": 1155.645,
+            "speedIndexMs": 1334.4966,
             "lcpElement": {
               "selector": "article#docs-content > div > section#scene-graph > p",
               "snippet": "<p>"
             }
           },
           {
-            "performance": 99,
+            "performance": 77,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 900.4322,
-            "tbtMs": 120,
-            "fcpMs": 900.4322,
-            "speedIndexMs": 1542.5471,
+            "lcpMs": 1157.5536,
+            "tbtMs": 1090,
+            "fcpMs": 1157.5536,
+            "speedIndexMs": 1681.1002,
             "lcpElement": {
               "selector": "article#docs-content > div > section#scene-graph > p",
               "snippet": "<p>"
@@ -263,15 +263,15 @@
           }
         ],
         "median": {
-          "performance": 99,
+          "performance": 77,
           "accessibility": 100,
           "bestPractices": 100,
           "seo": 100,
           "cls": 0,
-          "lcpMs": 900.5076,
-          "tbtMs": 120,
-          "fcpMs": 900.5076,
-          "speedIndexMs": 1542.5471,
+          "lcpMs": 1157.5536,
+          "tbtMs": 1090,
+          "fcpMs": 1157.5536,
+          "speedIndexMs": 1681.1002,
           "lcpElement": {
             "selector": "article#docs-content > div > section#scene-graph > p",
             "snippet": "<p>"
@@ -287,13 +287,13 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 2186.0307,
-            "tbtMs": 9.5,
-            "fcpMs": 750.3436,
-            "speedIndexMs": 1331.7544,
+            "lcpMs": 2157.4655,
+            "tbtMs": 1.5,
+            "fcpMs": 861.4885,
+            "speedIndexMs": 861.4885,
             "lcpElement": {
               "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
-              "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+              "snippet": "<img src=\"posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
             }
           },
           {
@@ -302,13 +302,13 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 2178.4232,
-            "tbtMs": 5.5,
-            "fcpMs": 750.3078,
-            "speedIndexMs": 859.4967,
+            "lcpMs": 2158.6883,
+            "tbtMs": 4,
+            "fcpMs": 862.8961,
+            "speedIndexMs": 862.8961,
             "lcpElement": {
               "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
-              "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+              "snippet": "<img src=\"posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
             }
           },
           {
@@ -317,13 +317,13 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 2071.2942,
-            "tbtMs": 0,
-            "fcpMs": 794.3235,
-            "speedIndexMs": 794.3235,
+            "lcpMs": 2159.6572,
+            "tbtMs": 3.5,
+            "fcpMs": 864.5524,
+            "speedIndexMs": 864.5524,
             "lcpElement": {
               "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
-              "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+              "snippet": "<img src=\"posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
             }
           }
         ],
@@ -333,13 +333,13 @@
           "bestPractices": 100,
           "seo": 100,
           "cls": 0,
-          "lcpMs": 2178.4232,
-          "tbtMs": 5.5,
-          "fcpMs": 750.3436,
-          "speedIndexMs": 859.4967,
+          "lcpMs": 2158.6883,
+          "tbtMs": 3.5,
+          "fcpMs": 862.8961,
+          "speedIndexMs": 862.8961,
           "lcpElement": {
             "selector": "div.demos-gallery__featured-list > article#demo-water > a.demo-card__poster > img",
-            "snippet": "<img src=\"/demos/posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
+            "snippet": "<img src=\"posters/water.webp\" alt=\"\" width=\"960\" height=\"600\" decoding=\"async\" fetchpriority=\"high\">"
           }
         }
       },
@@ -347,45 +347,45 @@
         "path": "/demos/water",
         "runs": [
           {
-            "performance": 83,
+            "performance": 86,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 4382.7235,
-            "tbtMs": 142.5,
-            "fcpMs": 900.383,
-            "speedIndexMs": 2979.8227,
+            "lcpMs": 4172.6716,
+            "tbtMs": 51.5,
+            "fcpMs": 1111.5207,
+            "speedIndexMs": 2977.7448,
             "lcpElement": {
               "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
               "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
             }
           },
           {
-            "performance": 87,
+            "performance": 85,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 4085.0596,
-            "tbtMs": 0,
-            "fcpMs": 900.4577,
-            "speedIndexMs": 2262.7898,
+            "lcpMs": 4226.2002,
+            "tbtMs": 79,
+            "fcpMs": 954.1556,
+            "speedIndexMs": 2530.8999,
             "lcpElement": {
               "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
               "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
             }
           },
           {
-            "performance": 87,
+            "performance": 84,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 4079.5986,
-            "tbtMs": 0,
-            "fcpMs": 900.3552,
-            "speedIndexMs": 2177.0534,
+            "lcpMs": 4266.9132,
+            "tbtMs": 132,
+            "fcpMs": 901.8696,
+            "speedIndexMs": 2635.6543,
             "lcpElement": {
               "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
               "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
@@ -393,15 +393,15 @@
           }
         ],
         "median": {
-          "performance": 87,
+          "performance": 85,
           "accessibility": 100,
           "bestPractices": 100,
           "seo": 100,
           "cls": 0,
-          "lcpMs": 4085.0596,
-          "tbtMs": 0,
-          "fcpMs": 900.383,
-          "speedIndexMs": 2262.7898,
+          "lcpMs": 4226.2002,
+          "tbtMs": 79,
+          "fcpMs": 954.1556,
+          "speedIndexMs": 2635.6543,
           "lcpElement": {
             "selector": "div.demo-viewport > section.water-demo > div.water-demo__stage > img.gosx-scene3d-poster",
             "snippet": "<img class=\"gosx-scene3d-poster\" src=\"/demos/posters/water.webp\" alt=\"\" width=\"1000\" height=\"625\" decoding=\"async\" fetchpriority=\"high\">"
@@ -416,41 +416,41 @@
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
-            "cls": 0.0022,
-            "lcpMs": 751.3546,
-            "tbtMs": 46.5,
-            "fcpMs": 751.3546,
-            "speedIndexMs": 751.3546,
+            "cls": 0,
+            "lcpMs": 652.0598,
+            "tbtMs": 46,
+            "fcpMs": 652.0598,
+            "speedIndexMs": 652.0598,
             "lcpElement": {
               "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
               "snippet": "<p>"
             }
           },
           {
-            "performance": 100,
+            "performance": 95,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0.0022,
-            "lcpMs": 751.2773,
-            "tbtMs": 0,
-            "fcpMs": 751.2773,
-            "speedIndexMs": 751.2773,
+            "lcpMs": 600.9599,
+            "tbtMs": 270.52,
+            "fcpMs": 600.9599,
+            "speedIndexMs": 918.2013,
             "lcpElement": {
               "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
               "snippet": "<p>"
             }
           },
           {
-            "performance": 100,
+            "performance": 93,
             "accessibility": 100,
             "bestPractices": 100,
             "seo": 100,
             "cls": 0.0022,
-            "lcpMs": 751.317,
-            "tbtMs": 0,
-            "fcpMs": 751.317,
-            "speedIndexMs": 751.317,
+            "lcpMs": 600.7197,
+            "tbtMs": 302.6402,
+            "fcpMs": 600.7197,
+            "speedIndexMs": 937.6319,
             "lcpElement": {
               "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
               "snippet": "<p>"
@@ -458,15 +458,15 @@
           }
         ],
         "median": {
-          "performance": 100,
+          "performance": 95,
           "accessibility": 100,
           "bestPractices": 100,
           "seo": 100,
           "cls": 0.0022,
-          "lcpMs": 751.317,
-          "tbtMs": 0,
-          "fcpMs": 751.317,
-          "speedIndexMs": 751.317,
+          "lcpMs": 600.9599,
+          "tbtMs": 270.52,
+          "fcpMs": 600.9599,
+          "speedIndexMs": 918.2013,
           "lcpElement": {
             "selector": "main#main-content > article.capabilities-page > header.capabilities-header > p",
             "snippet": "<p>"
@@ -482,10 +482,10 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 771.3015,
-            "tbtMs": 0,
-            "fcpMs": 771.3015,
-            "speedIndexMs": 771.3015,
+            "lcpMs": 601.9174,
+            "tbtMs": 13,
+            "fcpMs": 601.9174,
+            "speedIndexMs": 601.9174,
             "lcpElement": {
               "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
               "snippet": "<p>"
@@ -497,10 +497,10 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 771.3276,
-            "tbtMs": 0,
-            "fcpMs": 771.3276,
-            "speedIndexMs": 771.3276,
+            "lcpMs": 669.7035,
+            "tbtMs": 10.5,
+            "fcpMs": 669.7035,
+            "speedIndexMs": 669.7035,
             "lcpElement": {
               "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
               "snippet": "<p>"
@@ -512,10 +512,10 @@
             "bestPractices": 100,
             "seo": 100,
             "cls": 0,
-            "lcpMs": 770.2745,
-            "tbtMs": 0,
-            "fcpMs": 770.2745,
-            "speedIndexMs": 770.2745,
+            "lcpMs": 668.1386,
+            "tbtMs": 9,
+            "fcpMs": 668.1386,
+            "speedIndexMs": 668.1386,
             "lcpElement": {
               "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
               "snippet": "<p>"
@@ -528,10 +528,10 @@
           "bestPractices": 100,
           "seo": 100,
           "cls": 0,
-          "lcpMs": 771.3015,
-          "tbtMs": 0,
-          "fcpMs": 771.3015,
-          "speedIndexMs": 771.3015,
+          "lcpMs": 668.1386,
+          "tbtMs": 10.5,
+          "fcpMs": 668.1386,
+          "speedIndexMs": 668.1386,
           "lcpElement": {
             "selector": "section.performance-page > section.performance-section > div.performance-section__heading > p",
             "snippet": "<p>"
@@ -548,10 +548,10 @@
             "bestPractices": 96,
             "seo": 90,
             "cls": 0,
-            "lcpMs": 750.6229,
+            "lcpMs": 752.9913,
             "tbtMs": 0,
-            "fcpMs": 750.6229,
-            "speedIndexMs": 873.7051,
+            "fcpMs": 752.9913,
+            "speedIndexMs": 752.9913,
             "lcpElement": {
               "selector": "body > div.site-shell > main.shell > h1",
               "snippet": "<h1>"
@@ -563,10 +563,10 @@
             "bestPractices": 96,
             "seo": 90,
             "cls": 0,
-            "lcpMs": 750.7682,
+            "lcpMs": 752.2924,
             "tbtMs": 0,
-            "fcpMs": 750.7682,
-            "speedIndexMs": 750.7682,
+            "fcpMs": 752.2924,
+            "speedIndexMs": 752.2924,
             "lcpElement": {
               "selector": "body > div.site-shell > main.shell > h1",
               "snippet": "<h1>"
@@ -578,10 +578,10 @@
             "bestPractices": 96,
             "seo": 90,
             "cls": 0,
-            "lcpMs": 750.886,
+            "lcpMs": 752.1704,
             "tbtMs": 0,
-            "fcpMs": 750.886,
-            "speedIndexMs": 750.886,
+            "fcpMs": 752.1704,
+            "speedIndexMs": 752.1704,
             "lcpElement": {
               "selector": "body > div.site-shell > main.shell > h1",
               "snippet": "<h1>"
@@ -594,10 +594,10 @@
           "bestPractices": 96,
           "seo": 90,
           "cls": 0,
-          "lcpMs": 750.7682,
+          "lcpMs": 752.2924,
           "tbtMs": 0,
-          "fcpMs": 750.7682,
-          "speedIndexMs": 750.886,
+          "fcpMs": 752.2924,
+          "speedIndexMs": 752.2924,
           "lcpElement": {
             "selector": "body > div.site-shell > main.shell > h1",
             "snippet": "<h1>"
@@ -607,9 +607,9 @@
     ]
   },
   "gpu": {
-    "label": "Apple M4 Pro",
-    "browser": "Chrome/158.0.8127.108",
-    "method": "macOS Chrome at 1440x900; separate WebGPU and forced WebGL2 runs; each scene received 240 alternating 2 px wheel-zoom inputs while 240 animation frames were sampled.",
+    "label": "RTX 5070 Ti desktop, not a mid-range laptop",
+    "browser": "Chrome/159.0.8154.59 · NVIDIA GeForce RTX 5070 Ti, driver 32.0.16.1714, headless",
+    "method": "Windows Chrome with ANGLE D3D11 at 1440x900; separate WebGPU and forced WebGL2 runs; each scene received 240 alternating 2 px wheel-zoom inputs while 240 animation frames were sampled.",
     "scenes": [
       {
         "path": "/demos/beacon",
@@ -617,16 +617,16 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 264,
+            "firstDrawMs": 540,
             "cadenceP50Ms": 16.7,
-            "cadenceP95Ms": 16.7,
-            "rafCpuP95Ms": 4.3
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 4
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 2114,
+            "firstDrawMs": 2124,
             "cadenceP50Ms": 16.7,
-            "cadenceP95Ms": 16.7,
+            "cadenceP95Ms": 16.8,
             "rafCpuP95Ms": 3.9
           }
         ]
@@ -637,17 +637,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 306,
+            "firstDrawMs": 542,
             "cadenceP50Ms": 33.3,
-            "cadenceP95Ms": 33.4,
-            "rafCpuP95Ms": 4.2
+            "cadenceP95Ms": 33.5,
+            "rafCpuP95Ms": 1.5
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1637,
+            "firstDrawMs": 1515,
             "cadenceP50Ms": 33.3,
-            "cadenceP95Ms": 33.4,
-            "rafCpuP95Ms": 4.4
+            "cadenceP95Ms": 33.5,
+            "rafCpuP95Ms": 1.8
           }
         ]
       },
@@ -657,17 +657,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 105,
+            "firstDrawMs": 455,
             "cadenceP50Ms": 16.7,
-            "cadenceP95Ms": 16.7,
-            "rafCpuP95Ms": 2.9
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 0.9
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 540,
+            "firstDrawMs": 645,
             "cadenceP50Ms": 16.7,
-            "cadenceP95Ms": 16.7,
-            "rafCpuP95Ms": 5
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 3.5
           }
         ]
       },
@@ -677,17 +677,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 187,
+            "firstDrawMs": 505,
             "cadenceP50Ms": 16.7,
             "cadenceP95Ms": 16.8,
-            "rafCpuP95Ms": 3
+            "rafCpuP95Ms": 1.3
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 405,
+            "firstDrawMs": 1038,
             "cadenceP50Ms": 16.7,
             "cadenceP95Ms": 16.8,
-            "rafCpuP95Ms": 3.4
+            "rafCpuP95Ms": 1.6
           }
         ]
       },
@@ -697,17 +697,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 269,
+            "firstDrawMs": 476,
             "cadenceP50Ms": 16.7,
             "cadenceP95Ms": 16.8,
-            "rafCpuP95Ms": 2.8
+            "rafCpuP95Ms": 1.5
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 285,
+            "firstDrawMs": 949,
             "cadenceP50Ms": 16.7,
             "cadenceP95Ms": 16.8,
-            "rafCpuP95Ms": 3
+            "rafCpuP95Ms": 1.7
           }
         ]
       },
@@ -717,17 +717,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 186,
+            "firstDrawMs": 456,
             "cadenceP50Ms": 16.7,
-            "cadenceP95Ms": 16.7,
-            "rafCpuP95Ms": 2.8
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 1.1
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 251,
+            "firstDrawMs": 1310,
             "cadenceP50Ms": 16.7,
-            "cadenceP95Ms": 16.7,
-            "rafCpuP95Ms": 3.1
+            "cadenceP95Ms": 16.8,
+            "rafCpuP95Ms": 1.3
           }
         ]
       },
@@ -737,17 +737,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 446,
+            "firstDrawMs": 3230,
             "cadenceP50Ms": 33.3,
-            "cadenceP95Ms": 33.4,
-            "rafCpuP95Ms": 3.7
+            "cadenceP95Ms": 33.5,
+            "rafCpuP95Ms": 1.2
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 2315,
+            "firstDrawMs": 1571,
             "cadenceP50Ms": 33.3,
             "cadenceP95Ms": 33.4,
-            "rafCpuP95Ms": 4
+            "rafCpuP95Ms": 1.3
           }
         ]
       },
@@ -757,17 +757,17 @@
         "backends": [
           {
             "backend": "WebGL2",
-            "firstDrawMs": 379,
+            "firstDrawMs": 714,
             "cadenceP50Ms": 16.7,
             "cadenceP95Ms": 16.8,
-            "rafCpuP95Ms": 3
+            "rafCpuP95Ms": 1
           },
           {
             "backend": "WebGPU",
-            "firstDrawMs": 1281,
+            "firstDrawMs": 802,
             "cadenceP50Ms": 16.7,
             "cadenceP95Ms": 16.8,
-            "rafCpuP95Ms": 4
+            "rafCpuP95Ms": 1.7
           }
         ]
       }
@@ -810,11 +810,11 @@
       "brotliBytes": 2946
     },
     {
-      "name": "bootstrap-feature-deferred-engines.978ac23cd99ac3ec.js",
+      "name": "bootstrap-feature-deferred-engines.12ba55644efcf7ff.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-deferred-engines.978ac23cd99ac3ec.js",
-      "rawBytes": 2948,
-      "brotliBytes": 1106
+      "path": "assets/runtime/bootstrap-feature-deferred-engines.12ba55644efcf7ff.js",
+      "rawBytes": 3453,
+      "brotliBytes": 1280
     },
     {
       "name": "bootstrap-feature-engine-worker.0cf666449152c495.js",
@@ -824,11 +824,11 @@
       "brotliBytes": 13104
     },
     {
-      "name": "bootstrap-feature-engines.c127857fd1487815.js",
+      "name": "bootstrap-feature-engines.88e5e2f1b4eb2612.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-engines.c127857fd1487815.js",
-      "rawBytes": 60004,
-      "brotliBytes": 16323
+      "path": "assets/runtime/bootstrap-feature-engines.88e5e2f1b4eb2612.js",
+      "rawBytes": 60325,
+      "brotliBytes": 16432
     },
     {
       "name": "bootstrap-feature-hub-document.ed56f21fda74adca.js",
@@ -838,11 +838,11 @@
       "brotliBytes": 2801
     },
     {
-      "name": "bootstrap-feature-hubs.cacab35940e08b48.js",
+      "name": "bootstrap-feature-hubs.ea9e26a161e25855.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-hubs.cacab35940e08b48.js",
-      "rawBytes": 62772,
-      "brotliBytes": 18953
+      "path": "assets/runtime/bootstrap-feature-hubs.ea9e26a161e25855.js",
+      "rawBytes": 63448,
+      "brotliBytes": 19152
     },
     {
       "name": "bootstrap-feature-islands.6a8e012085cbfaea.js",
@@ -850,6 +850,13 @@
       "path": "assets/runtime/bootstrap-feature-islands.6a8e012085cbfaea.js",
       "rawBytes": 22954,
       "brotliBytes": 7349
+    },
+    {
+      "name": "bootstrap-feature-lit2d.7badb16ab91d6c43.js",
+      "kind": "client-js",
+      "path": "assets/runtime/bootstrap-feature-lit2d.7badb16ab91d6c43.js",
+      "rawBytes": 54723,
+      "brotliBytes": 12789
     },
     {
       "name": "bootstrap-feature-motion-scene.66f5a1cc076a67b9.js",
@@ -887,18 +894,32 @@
       "brotliBytes": 1752
     },
     {
-      "name": "bootstrap-feature-scene3d-animation-graph.927a45beb0a69251.js",
+      "name": "bootstrap-feature-opengame-sdk.62ebe34c5b73e5f5.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-animation-graph.927a45beb0a69251.js",
-      "rawBytes": 58655,
-      "brotliBytes": 19208
+      "path": "assets/runtime/bootstrap-feature-opengame-sdk.62ebe34c5b73e5f5.js",
+      "rawBytes": 82633,
+      "brotliBytes": 23839
     },
     {
-      "name": "bootstrap-feature-scene3d-animation.156d51922bcc0d19.js",
+      "name": "bootstrap-feature-opengame.d06290bd21e968b5.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-animation.156d51922bcc0d19.js",
-      "rawBytes": 27997,
-      "brotliBytes": 9646
+      "path": "assets/runtime/bootstrap-feature-opengame.d06290bd21e968b5.js",
+      "rawBytes": 2517,
+      "brotliBytes": 974
+    },
+    {
+      "name": "bootstrap-feature-scene3d-animation-graph.a6b19abd7b715281.js",
+      "kind": "client-js",
+      "path": "assets/runtime/bootstrap-feature-scene3d-animation-graph.a6b19abd7b715281.js",
+      "rawBytes": 64910,
+      "brotliBytes": 20810
+    },
+    {
+      "name": "bootstrap-feature-scene3d-animation.a1a8229625beffc0.js",
+      "kind": "client-js",
+      "path": "assets/runtime/bootstrap-feature-scene3d-animation.a1a8229625beffc0.js",
+      "rawBytes": 29203,
+      "brotliBytes": 9961
     },
     {
       "name": "bootstrap-feature-scene3d-clustered-lights.8eddf9c9334f4a22.js",
@@ -915,11 +936,11 @@
       "brotliBytes": 8627
     },
     {
-      "name": "bootstrap-feature-scene3d-compute.36d5bcdc59153849.js",
+      "name": "bootstrap-feature-scene3d-compute.1b25b685fc4350fa.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-compute.36d5bcdc59153849.js",
-      "rawBytes": 60457,
-      "brotliBytes": 17182
+      "path": "assets/runtime/bootstrap-feature-scene3d-compute.1b25b685fc4350fa.js",
+      "rawBytes": 61636,
+      "brotliBytes": 17530
     },
     {
       "name": "bootstrap-feature-scene3d-control-forms.65b2baa28b1fb4b3.js",
@@ -929,11 +950,11 @@
       "brotliBytes": 9056
     },
     {
-      "name": "bootstrap-feature-scene3d-crowd.0f1fa29718630707.js",
+      "name": "bootstrap-feature-scene3d-crowd.752351eeaa4a9fd6.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-crowd.0f1fa29718630707.js",
-      "rawBytes": 62372,
-      "brotliBytes": 17764
+      "path": "assets/runtime/bootstrap-feature-scene3d-crowd.752351eeaa4a9fd6.js",
+      "rawBytes": 62454,
+      "brotliBytes": 17824
     },
     {
       "name": "bootstrap-feature-scene3d-data-texture.d0059656dec9f318.js",
@@ -950,11 +971,18 @@
       "brotliBytes": 3115
     },
     {
-      "name": "bootstrap-feature-scene3d-depthfx.c82842614299d6b5.js",
+      "name": "bootstrap-feature-scene3d-deformable.303af1e976f9151b.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-depthfx.c82842614299d6b5.js",
-      "rawBytes": 49407,
-      "brotliBytes": 14138
+      "path": "assets/runtime/bootstrap-feature-scene3d-deformable.303af1e976f9151b.js",
+      "rawBytes": 197408,
+      "brotliBytes": 38236
+    },
+    {
+      "name": "bootstrap-feature-scene3d-depthfx.7d90ebe991e92195.js",
+      "kind": "client-js",
+      "path": "assets/runtime/bootstrap-feature-scene3d-depthfx.7d90ebe991e92195.js",
+      "rawBytes": 49501,
+      "brotliBytes": 14257
     },
     {
       "name": "bootstrap-feature-scene3d-dom-regions.f6b91a5d411af4ed.js",
@@ -985,11 +1013,11 @@
       "brotliBytes": 1705
     },
     {
-      "name": "bootstrap-feature-scene3d-experience.a9522f55b9b6f0ea.js",
+      "name": "bootstrap-feature-scene3d-experience.a9a146fef37bc131.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-experience.a9522f55b9b6f0ea.js",
-      "rawBytes": 11479,
-      "brotliBytes": 4229
+      "path": "assets/runtime/bootstrap-feature-scene3d-experience.a9a146fef37bc131.js",
+      "rawBytes": 11728,
+      "brotliBytes": 4333
     },
     {
       "name": "bootstrap-feature-scene3d-gi.deecbc3f8b269224.js",
@@ -999,11 +1027,11 @@
       "brotliBytes": 12378
     },
     {
-      "name": "bootstrap-feature-scene3d-gltf.365147d5426bbed9.js",
+      "name": "bootstrap-feature-scene3d-gltf.e0af504b769ff91c.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-gltf.365147d5426bbed9.js",
-      "rawBytes": 97278,
-      "brotliBytes": 28440
+      "path": "assets/runtime/bootstrap-feature-scene3d-gltf.e0af504b769ff91c.js",
+      "rawBytes": 97293,
+      "brotliBytes": 28456
     },
     {
       "name": "bootstrap-feature-scene3d-gpu-bvh.6c55e88b30abe255.js",
@@ -1048,11 +1076,11 @@
       "brotliBytes": 1746
     },
     {
-      "name": "bootstrap-feature-scene3d-model-hydration.de6c37c6509c2d2d.js",
+      "name": "bootstrap-feature-scene3d-model-hydration.9641fdcc32d0b6c9.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-model-hydration.de6c37c6509c2d2d.js",
-      "rawBytes": 23690,
-      "brotliBytes": 6649
+      "path": "assets/runtime/bootstrap-feature-scene3d-model-hydration.9641fdcc32d0b6c9.js",
+      "rawBytes": 24866,
+      "brotliBytes": 6955
     },
     {
       "name": "bootstrap-feature-scene3d-model-preparation.2800dd7a738cdeda.js",
@@ -1111,11 +1139,18 @@
       "brotliBytes": 8694
     },
     {
-      "name": "bootstrap-feature-scene3d-postfx-webgpu.a1ff80dda5d093ed.js",
+      "name": "bootstrap-feature-scene3d-postfx-webgpu.c2a1ea42c76450e7.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-postfx-webgpu.a1ff80dda5d093ed.js",
-      "rawBytes": 124167,
-      "brotliBytes": 31381
+      "path": "assets/runtime/bootstrap-feature-scene3d-postfx-webgpu.c2a1ea42c76450e7.js",
+      "rawBytes": 124313,
+      "brotliBytes": 31428
+    },
+    {
+      "name": "bootstrap-feature-scene3d-ribbon.8255b197af83c181.js",
+      "kind": "client-js",
+      "path": "assets/runtime/bootstrap-feature-scene3d-ribbon.8255b197af83c181.js",
+      "rawBytes": 11939,
+      "brotliBytes": 4368
     },
     {
       "name": "bootstrap-feature-scene3d-selena-lighting.2c4cd83b608710e3.js",
@@ -1188,18 +1223,18 @@
       "brotliBytes": 5091
     },
     {
-      "name": "bootstrap-feature-scene3d-warmup.1f67576c06604588.js",
+      "name": "bootstrap-feature-scene3d-warmup.379b10d1eb84471b.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-warmup.1f67576c06604588.js",
-      "rawBytes": 2753,
-      "brotliBytes": 1135
+      "path": "assets/runtime/bootstrap-feature-scene3d-warmup.379b10d1eb84471b.js",
+      "rawBytes": 3191,
+      "brotliBytes": 1247
     },
     {
-      "name": "bootstrap-feature-scene3d-webgl.e0e4f72788ebf02d.js",
+      "name": "bootstrap-feature-scene3d-webgl.c4857eeeb66156b2.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-webgl.e0e4f72788ebf02d.js",
-      "rawBytes": 362680,
-      "brotliBytes": 97760
+      "path": "assets/runtime/bootstrap-feature-scene3d-webgl.c4857eeeb66156b2.js",
+      "rawBytes": 367449,
+      "brotliBytes": 98990
     },
     {
       "name": "bootstrap-feature-scene3d-webgpu-crowd.02c5211834a7221e.js",
@@ -1216,11 +1251,11 @@
       "brotliBytes": 25707
     },
     {
-      "name": "bootstrap-feature-scene3d-webgpu.dc869bc0498e5fe6.js",
+      "name": "bootstrap-feature-scene3d-webgpu.beb947506b3c84e4.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d-webgpu.dc869bc0498e5fe6.js",
-      "rawBytes": 469494,
-      "brotliBytes": 119785
+      "path": "assets/runtime/bootstrap-feature-scene3d-webgpu.beb947506b3c84e4.js",
+      "rawBytes": 485593,
+      "brotliBytes": 123861
     },
     {
       "name": "bootstrap-feature-scene3d-world-stream.442393f54a9e9aed.js",
@@ -1237,11 +1272,11 @@
       "brotliBytes": 3214
     },
     {
-      "name": "bootstrap-feature-scene3d.5b804284d8bb4096.js",
+      "name": "bootstrap-feature-scene3d.c526325fd50457d8.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-feature-scene3d.5b804284d8bb4096.js",
-      "rawBytes": 639478,
-      "brotliBytes": 158851
+      "path": "assets/runtime/bootstrap-feature-scene3d.c526325fd50457d8.js",
+      "rawBytes": 652863,
+      "brotliBytes": 162178
     },
     {
       "name": "bootstrap-feature-textlayout.48fa31ca6b5a2618.js",
@@ -1272,59 +1307,59 @@
       "brotliBytes": 41851
     },
     {
-      "name": "bootstrap-runtime.0d4e97adeb048508.js",
+      "name": "bootstrap-runtime.a44341275715a533.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap-runtime.0d4e97adeb048508.js",
-      "rawBytes": 204112,
-      "brotliBytes": 52107
+      "path": "assets/runtime/bootstrap-runtime.a44341275715a533.js",
+      "rawBytes": 204751,
+      "brotliBytes": 52358
     },
     {
-      "name": "bootstrap.11ff98f7881965d4.js",
+      "name": "bootstrap.766c51b66e1b1d2b.js",
       "kind": "client-js",
-      "path": "assets/runtime/bootstrap.11ff98f7881965d4.js",
-      "rawBytes": 2392631,
-      "brotliBytes": 568492
+      "path": "assets/runtime/bootstrap.766c51b66e1b1d2b.js",
+      "rawBytes": 2434716,
+      "brotliBytes": 579147
     },
     {
-      "name": "gosx-runtime-collab.73068e3f0be5c2f8.wasm",
+      "name": "gosx-runtime-collab.bd25fda773e2cc79.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-collab.73068e3f0be5c2f8.wasm",
-      "rawBytes": 5958775,
-      "brotliBytes": 1191534
+      "path": "assets/runtime/gosx-runtime-collab.bd25fda773e2cc79.wasm",
+      "rawBytes": 946908,
+      "brotliBytes": 310132
     },
     {
-      "name": "gosx-runtime-core.cb4611335e09c55f.wasm",
+      "name": "gosx-runtime-core.419ea7bdc12804fb.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-core.cb4611335e09c55f.wasm",
-      "rawBytes": 5043096,
-      "brotliBytes": 1017600
+      "path": "assets/runtime/gosx-runtime-core.419ea7bdc12804fb.wasm",
+      "rawBytes": 657895,
+      "brotliBytes": 218595
     },
     {
-      "name": "gosx-runtime-engine.303787f5601b392e.wasm",
+      "name": "gosx-runtime-engine.23dd91440a1c12bd.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-engine.303787f5601b392e.wasm",
-      "rawBytes": 8154000,
-      "brotliBytes": 1577509
+      "path": "assets/runtime/gosx-runtime-engine.23dd91440a1c12bd.wasm",
+      "rawBytes": 1230637,
+      "brotliBytes": 391682
     },
     {
-      "name": "gosx-runtime-islands.8235ba82856c2e61.wasm",
+      "name": "gosx-runtime-islands.da7010c1c49fe611.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime-islands.8235ba82856c2e61.wasm",
-      "rawBytes": 5042762,
-      "brotliBytes": 1018297
+      "path": "assets/runtime/gosx-runtime-islands.da7010c1c49fe611.wasm",
+      "rawBytes": 657899,
+      "brotliBytes": 218441
     },
     {
-      "name": "gosx-runtime.bdc9ce8ddf859698.wasm",
+      "name": "gosx-runtime.4e528addfeaa4291.wasm",
       "kind": "wasm",
-      "path": "assets/runtime/gosx-runtime.bdc9ce8ddf859698.wasm",
-      "rawBytes": 9516503,
-      "brotliBytes": 1786605
+      "path": "assets/runtime/gosx-runtime.4e528addfeaa4291.wasm",
+      "rawBytes": 1767102,
+      "brotliBytes": 530743
     }
   ],
   "quickstart": {
     "command": "go install m31labs.dev/gosx/cmd/gosx@latest",
     "method": "Cold run used fresh isolated GOMODCACHE and GOCACHE directories. Warm run reused both caches. Times include compilation and module download.",
-    "coldSeconds": 27.21616204100428,
-    "warmSeconds": 1.0103178329882212
+    "coldSeconds": 49.488066973979585,
+    "warmSeconds": 1.5007649630133528
   }
 }

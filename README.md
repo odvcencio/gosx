@@ -2,7 +2,7 @@
 
 A Go-native web platform. Declare `.gsx` components with the strict, typed `component Name(props: Type)` form. GoSX compiles through a real compiler pipeline. It renders on the server by default and hydrates interactive islands with WebAssembly. It needs no app-side JavaScript toolchain and no CGo, and it keeps a small dependency budget.
 
-Current release: **v0.62.0**. Pre-1.0; breaking changes are documented in [CHANGELOG.md](./CHANGELOG.md).
+Current release: **v0.63.0**. Pre-1.0; breaking changes are documented in [CHANGELOG.md](./CHANGELOG.md).
 
 Desktop hosts can discover late native-engine registrations with
 `window.gosxDesktop.refreshMethods()`, force selected components onto the WASM
@@ -261,7 +261,7 @@ small-package boundaries and buffer ownership contracts.
 Install Go 1.26 or newer and the CLI for the release you want to use:
 
 ```bash
-go install m31labs.dev/gosx/cmd/gosx@v0.62.0
+go install m31labs.dev/gosx/cmd/gosx@v0.63.0
 ```
 
 Make sure your Go binary directory is on `PATH`, then create an app:
@@ -282,7 +282,7 @@ go run .
 
 To verify a published release end to end from a GoSX checkout, run
 `python3 scripts/smoke-published-starter.py <tag>`, where `<tag>` is a published
-release such as `v0.62.0`. This installs the tagged CLI, creates a fresh app
+release such as `v0.63.0`. This installs the tagged CLI, creates a fresh app
 with the public module, and checks development and production serving. To test a downloaded release binary instead, add
 `--cli /absolute/path/to/gosx`. The script retains its evidence directory.
 
@@ -1514,7 +1514,7 @@ The same compiler infrastructure powers [Arbiter](https://github.com/odvcencio/a
 
 ## Status
 
-GoSX is pre-1.0. The current release is **v0.62.0**. The five primitives (Server, Action, Island, Engine, Hub) are stable in shape — we do not expect their top-level API to change before 1.0. `scene` is stable for the contract in [docs/scene3d-v1-support.md](docs/scene3d-v1-support.md); newer Scene3D features may change. Subsystems like `ir`, `desktop`, `field`, and `sim`, and the newer game, room, netplay, animation-graph and telemetry packages, are still under active development and may take breaking changes ([stability tiers](docs/STABILITY.md)); each such change is called out explicitly in [CHANGELOG.md](./CHANGELOG.md) with a migration path.
+GoSX is pre-1.0. The current release is **v0.63.0**. The five primitives (Server, Action, Island, Engine, Hub) are stable in shape — we do not expect their top-level API to change before 1.0. `scene` is stable for the contract in [docs/scene3d-v1-support.md](docs/scene3d-v1-support.md); newer Scene3D features may change. Subsystems like `ir`, `desktop`, `field`, and `sim`, and the newer game, room, netplay, animation-graph and telemetry packages, are still under active development and may take breaking changes ([stability tiers](docs/STABILITY.md)); each such change is called out explicitly in [CHANGELOG.md](./CHANGELOG.md) with a migration path.
 
 If you're evaluating GoSX for production work, the server + island + route + engine + scene stack has been used in production. The sim layer has production users but is newer.
 
