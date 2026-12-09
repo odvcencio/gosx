@@ -95,7 +95,7 @@ function writesWithCut(harness) {
 }
 
 function fragmentCode(harness) {
-  const module = harness.fake.state.shaderModules.find((m) => m.label === "pbr-frag");
+  const module = harness.fake.state.shaderModules.find((m) => m.label === "pbr-frag" || m.label === "pbr-frag-lean-unshadowed" || m.label === "pbr-frag-unshadowed");
   assert.ok(module, "the PBR fragment module exists");
   return module.code;
 }

@@ -1520,7 +1520,7 @@
     if (shadowResources._lastPassHash === passHash) {
       return;
     }
-    shadowResources._lastPassHash = passHash;
+    shadowResources._lastPassHash = staticLayer ? null : passHash;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowResources.framebuffer);
     gl.viewport(0, 0, shadowResources.size, shadowResources.size);
@@ -1623,6 +1623,7 @@
     gl.disable(gl.CULL_FACE);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (staticLayer) shadowResources._lastPassHash = passHash;
   }
 
   // Skinned casters draw their animated pose: the depth program applies the colour pass's joint palette to the
@@ -6908,7 +6909,7 @@
     "color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",
-    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
+    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x, u_sky[10].yzw); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
     "color = max(color*u_sky[3].w,vec3(0));",
     "if (u_sky[6].x == 0.) { color = mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308))); }",
     "fragColor = vec4(color,1);",
@@ -8200,10 +8201,10 @@
       layer.biasScale = sceneShadowCascadeBiasScale(sceneShadowLightSpaceMatrix(candidate.light, sceneBounds), raw);
       layer.staticLayer = true;
       layer.staticKey = sceneShadowStaticKey(bundle, candidate.light, size);
-      slot.staticReady = true;
       var before = layer._lastPassHash;
       renderSceneShadowPass(gl, shadowProgram, layer, raw, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch);
-      return layer._lastPassHash !== before ? 1 : 0;
+      slot.staticReady = layer._lastPassHash === layer.staticKey;
+      return slot.staticReady && layer._lastPassHash !== before ? 1 : 0;
     }
 
     function renderFrame(bundle: any, viewport: any, frameMeta: any, preparedScene: any) {

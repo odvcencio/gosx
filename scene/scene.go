@@ -357,6 +357,10 @@ type Props struct {
 	// ComputeGraphs attaches Elio pass graphs (from an ElioArtifact or Module)
 	// whose exports bind to Selena materials via "gosx:elio:<id>:<export>".
 	ComputeGraphs []ComputeGraph
+	// Deformables declares GPU-simulated cloth, soft-body, and thin-shell meshes
+	// driven by the NeDO + Elio deformable compute pass and published onto the
+	// renderer's RoleVertex bus.
+	Deformables []Deformable
 	// GPUDriven opts the scene into GPU-driven instancing on the WebGPU
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).

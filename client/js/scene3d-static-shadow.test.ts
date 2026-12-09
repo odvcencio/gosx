@@ -79,6 +79,16 @@ test("the static key changes with the light, the size and a static caster, and n
   assert.notEqual(key(bundle({ bounds: { minX: -1, minY: 0, minZ: -1, maxX: 1, maxY: 3, maxZ: 1 } })), base, "a static caster's bounds");
   assert.notEqual(key(bundle({ geometryRevision: 2 })), base, "a static caster's geometry");
   assert.notEqual(key(bundle({ modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 0, 0, 1]) })), base, "a static caster's transform");
+  const retained = bundle({ directVertices: true, vertices: { positions: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), immutable: true, revision: 0 } });
+  const retainedKey = key(retained);
+  const original = retained.meshObjects[0].vertices;
+  retained.meshObjects[0].vertices = { ...original, indices: new Uint32Array([2, 1, 0]) };
+  assert.notEqual(key(retained), retainedKey, "replacement retained topology can have the same revision and bounds");
+  const large = bundle({ vertexCount: 192 });
+  large.worldMeshPositions = new Float32Array(192 * 3);
+  const prior = key(large);
+  large.worldMeshPositions[3] = 0.5;
+  assert.notEqual(key(large), prior, "interior motion beyond the first triangle vertex changes the key");
   const moved = bundle(); moved.meshObjects[1].vertexOffset = 6; moved.meshObjects[1].bounds = { minX: 5 };
   assert.equal(key(moved), base, "a moving caster does not touch the static layer");
   const withCamera = bundle({ viewCulled: true, shadowCulled: false, depthNear: 7 });
@@ -176,8 +186,9 @@ function staticBundle(api: any, lights: any, { casterX = -60, staticShadow = tru
   );
 }
 
-async function harness() {
+async function harness(configure?: (device: any) => void) {
   return createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+    configure?.(device);
     const create = device.createTexture.bind(device);
     device.createTexture = (desc: any) => {
       const texture = create(desc), view = texture.createView;
@@ -225,6 +236,34 @@ test("WebGPU draws the static layer once, keeps static casters out of the cascad
     assert.deepEqual(passes.map(layerOf), [0, 1], "without the flag there is no layer");
     assert.ok(passes.every((pass: any) => pass.draws.length >= 2), "and the bowl casts through the cascades again");
     assert.deepEqual(Array.from(h.fake.state.textures.filter((t: any) => t.desc && t.desc.label === "gosx-shadow-cascades").at(-1).desc.size), [512, 512, 2]);
+  } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU retries a static layer interrupted by pending pipeline validation", async () => {
+  let interrupt = true;
+  const h = await harness(device => {
+    const create = device.createCommandEncoder.bind(device);
+    device.createCommandEncoder = (desc: any) => {
+      const encoder = create(desc);
+      const begin = encoder.beginRenderPass.bind(encoder);
+      encoder.beginRenderPass = (pass: any) => {
+        const view = pass.depthStencilAttachment?.view;
+        if (interrupt && view?.texture?.desc?.label === "gosx-shadow-cascades" && view.desc.baseArrayLayer === 2) {
+          interrupt = false;
+          throw Object.assign(new Error("shadow pipeline pending"), { pipelineValidation: true });
+        }
+        return begin(pass);
+      };
+      return encoder;
+    };
+  });
+  try {
+    const bundle = staticBundle(h.env.context.__gosx_scene3d_api, [sun()]);
+    const render = () => h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true });
+    assert.equal(render(), "pending");
+    const start = h.fake.state.renderPasses.length;
+    render();
+    assert.deepEqual(shadowPasses(h, start).map(layerOf), [2, 0, 1]);
   } finally { h.renderer.dispose(); }
 });
 

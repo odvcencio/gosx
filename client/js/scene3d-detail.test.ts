@@ -123,7 +123,7 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
   // Static shadow layer: the WebGL shadowFactor takes a clampDepth flag and the per-light cascade-plus-static loop; the WebGPU slot struct gains staticMatrix/staticParams and shadowSlotFactor takes the darker of the cascades and the static layer.
   // Shadow atlas reuse: shadowAtlas uniforms at @binding(19); sampling reuses @binding(6)/@binding(7) (shadowMap1/shadowSampler1) as texture_depth_2d_array layer 0 to stay <= 16 fragment sampled textures.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "ae647eb0c298568b993f46f567db23a673d32e147717456aaf5150dce111a61b");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "51276c4e230797797b9b82fb2aadc87043b834b31268ecdc779253924139115c");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

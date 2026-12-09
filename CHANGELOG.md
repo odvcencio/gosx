@@ -38,6 +38,16 @@
   shadow uniform buffer grows from 656 to 816 bytes on WebGPU and the native
   scene uniform from 400 to 480 bytes, which breaks a custom shader that
   hard-codes either layout.
+- `scene.Sky` gains `HorizonTint`, `HorizonTintStrength` and `ZenithDarken` for
+  the physical sky (issue #989). The tint mixes a colour into the radiance by a
+  horizon weight, `pow(1 - max(dir.y, 0), 3)`, times a sun-facing term, so a low
+  sun can give a golden-hour horizon on its side while `ZenithDarken` keeps the
+  top of the frame deep blue. `Sky.PhysicalRadiance`, the GLSL and WGSL
+  `gosxPhysicalSky` (which takes a new `tint` argument), the ocean reflection
+  and the atmosphere haze and clouds share the formulas. With all three fields
+  at zero the output is bit-identical to before (a hash test pins it).
+  Consumers: none break; a renderer that calls `gosxPhysicalSky` itself must pass
+  the new sixth argument (`vec3(0.)` for no tint).
 - Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
   width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
   in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
@@ -297,6 +307,45 @@
 
 ### Changed
 
+- Scene3D scene build and plan cost less per frame when most of the scene is
+  unchanged. A frame that replaces a few ordinary objects (a patched mover) no
+  longer re-walks every crowd agent: the crowd partition now reuses its last walk
+  when only non-agent entries of the object list changed, instead of whenever the
+  scene object table was untouched. `applySceneObjectPatch` keeps the replaced
+  object's material profile cache (the cache still checks every input before
+  reuse), so a patched object no longer rebuilds its profile and key. The planner
+  keeps one signature digest per retained mesh record, checked against the
+  record's fields and matrix before reuse, and `sceneAffineDeterminant` without
+  an output buffer no longer builds a 12-entry array. Output is unchanged:
+  `scene3d-build-diff-skip.test.ts` and the new cases in
+  `scene3d-frame-scans.test.ts` cover the determinant, the digest and the crowd
+  reuse. On a synthetic scene of 62 skinned figures, 40 props and a 2800-agent
+  crowd (Node, per frame, median) the build and plan together went from 1.27 ms to
+  0.59 ms when 44 objects are patched each frame, and from 0.63 ms to 0.39 ms when
+  only the table revision moves.
+
+- Scene3D pose maths and animation graph feedback cost less per frame. A
+  sampled clip model whose layers, joint scales and placement repeat reuses its
+  joint matrices instead of sampling again, and an animation graph model with no
+  IK, look-at or spring chains does the same when a frame repeats its data and
+  the model has not moved; both results equal a full evaluation bit for bit.
+  `animgraph.Dispatch` now reads every model's feedback from one buffer that
+  `dispatchAnimationFrame` fills, instead of one `animationFeedback` call per
+  model (a runtime without batching still works). Measured in Node with a
+  22 moving plus 40 held model scene, the frame apply drops from 748 to 267
+  microseconds, and `Dispatch` of 62 models from 213 to 48 microseconds.
+  New `animationFeedbackBatch` function; no breaking change.
+- The WebGPU renderer reuses per-object uniform work between frames. Skinned
+  bone matrices are built with one read of the model matrix per object and a
+  finite-number fast path per joint (the old path called `sceneNumber` about 80
+  times per joint); `sceneWebGPUObjectReflected` and `webGPUObjectIsSkinned` are
+  read once per frame per draw record; the shadow arena keeps a CPU mirror, so a
+  caster whose light-times-model matrix did not change writes nothing; changed
+  material-frame and arena slots upload in a few merged runs instead of one
+  `writeBuffer` each. `sceneAffineDeterminant` no longer allocates. Output is unchanged: `scene3d-webgpu-uniform-reuse.test.ts` checks
+  bone, model and caster bytes each frame, and
+  `client/js/scene3d-renderer-uniform.bench.mts --digest` gives identical
+  uniform and dynamic-offset digests before and after for 100 frames.
 - Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
   and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
   2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to

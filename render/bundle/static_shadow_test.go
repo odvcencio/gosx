@@ -1,10 +1,12 @@
 package bundle
 
 import (
+	"errors"
 	"math"
 	"testing"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/render/gpu"
 )
 
 // A static shadow caster draws into its own layer, and only when it changes.
@@ -124,5 +126,49 @@ func TestStaticShadowLightMatrixCoversTheBox(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+type unavailableSurfaceDevice struct {
+	*fakeDevice
+	unavailable bool
+}
+
+func (d *unavailableSurfaceDevice) AcquireSurfaceView(surface gpu.Surface) (gpu.TextureView, error) {
+	if d.unavailable {
+		return nil, errors.New("surface unavailable")
+	}
+	return d.fakeDevice.AcquireSurfaceView(surface)
+}
+
+func TestStaticShadowRetriesAfterSurfaceAcquireFailure(t *testing.T) {
+	device := &unavailableSurfaceDevice{fakeDevice: newFakeDevice()}
+	renderer, err := New(Config{Device: device, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer renderer.Destroy()
+	if err := renderer.Frame(staticShadowBundle(0.3, 0, false), 320, 180, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	b := staticShadowBundle(0.3, 0, true)
+	device.unavailable = true
+	if err := renderer.Frame(b, 320, 180, 1); err == nil {
+		t.Fatal("expected surface acquisition to fail")
+	}
+	if renderer.staticShadowPassCount != 0 {
+		t.Fatal("the aborted shadow pass was counted as submitted")
+	}
+	device.unavailable = false
+	if err := renderer.Frame(b, 320, 180, 2); err != nil {
+		t.Fatal(err)
+	}
+	retry := device.encoders[len(device.encoders)-1]
+	if got := countStaticShadowPasses(retry); got != 1 {
+		t.Fatalf("retry recorded %d static passes, want 1", got)
+	}
+	if got := countShadowPasses(retry); got != cascadeCount {
+		t.Fatalf("retry cleared %d cascades, want %d", got, cascadeCount)
 	}
 }

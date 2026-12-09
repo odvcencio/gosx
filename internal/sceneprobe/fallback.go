@@ -128,6 +128,7 @@ type legacyPreload struct {
 	Points                                 []legacyRecord
 	Sprites                                []legacyRecord
 	Ribbons                                []legacyRecord
+	Deformables                            []struct{ Enabled *bool }
 	WaterSystems                           []legacyRecord
 	Animations                             []json.RawMessage
 	Environment                            struct {

@@ -1417,6 +1417,7 @@
     let pipelineVariants = 0;
     const pipelineMaterials = new Set();
     const indexByObject = new Map();
+    const reflectedByObject = new Map();
 
     for (let index = 0; index < objects.length; index += 1) {
       const object = objects[index];
@@ -1429,6 +1430,8 @@
         ? scenePBRObjectRenderPass(object, material)
         : scenePlannerObjectRenderPass(object, material);
       const reflected = Boolean(object.directVertices && sceneAffineDeterminant(object.modelMatrix, 0) < 0);
+      // The sort key below needs the same answer; do not recompute the determinant.
+      reflectedByObject.set(object, reflected);
       const depthWrite = typeof sceneTransmissionDepthWrite === "function" ? sceneTransmissionDepthWrite(object, material, pass === "opaque") : pass === "opaque";
       const variant = (reflected ? 1 : 0) | (depthWrite ? 2 : 0) | (material && material.detail ? 4 : 0);
       pipelineVariants |= 1 << ((pass === "alpha" ? 8 : pass === "additive" ? 16 : 0) + variant);
@@ -1452,8 +1455,7 @@
     // explicit depth-mask draws last in authored order.
     const pipelineKey = function(object) {
       const material = materials[object.materialIndex] || {};
-      const reflected = object.directVertices && object.modelMatrix &&
-        typeof sceneAffineDeterminant === "function" && sceneAffineDeterminant(object.modelMatrix, 0) < 0;
+      const reflected = reflectedByObject.get(object);
       return (material.shaderBackend || "pbr") + ":" + (material.detail ? "1" : "0") + ":" +
         (object.skin ? "1" : "0") + ":" + (object.doubleSided ? "1" : "0") + ":" + (reflected ? "1" : "0") + ":" +
         (material.customVertex || material.customVertexWGSL || "") + ":" +
@@ -1763,7 +1765,78 @@
     return hash;
   }
 
+  // A retained record is rebuilt every frame, but most of its signature is the
+  // same as last frame's: its own fields and matrix change only when the scene
+  // object moves or is edited. Fold one digest per record into the rolling
+  // hash instead of re-hashing every field, and keep that digest with the
+  // record's resource owner. The digest depends only on the fields kept in the
+  // entry, and each use compares them first, so an edit cannot reuse a stale
+  // digest. The planner calls this twice per frame for shadow casters (the
+  // plan signature and the shadow hash) and the second call hits.
+  const scenePlannerMeshDigests = new WeakMap();
+
+  function scenePlannerMeshDigestFresh(entry, object, matrix) {
+    return entry.id === object.id && entry.kind === object.kind &&
+      entry.materialIndex === object.materialIndex && entry.vertexOffset === object.vertexOffset &&
+      entry.vertexCount === object.vertexCount && entry.viewCulled === object.viewCulled &&
+      entry.castShadow === object.castShadow && entry.receiveShadow === object.receiveShadow &&
+      entry.staticShadow === object.staticShadow &&
+      entry.overlay === object.overlay && entry.overlayOrder === object.overlayOrder &&
+      entry.renderPass === object.renderPass && entry.derived === object._renderPassDerived &&
+      entry.geometryRevision === object.geometryRevision && entry.rigid === object._rigidImportedBatch &&
+      entry.crowd === object._crowdBatch && entry.crowdMotion === object.crowdMotion &&
+      entry.instanceCount === object.instanceCount && entry.retained === object.retainedGeometry &&
+      scenePlannerSameMatrix16(entry.matrix, matrix);
+  }
+
+  function scenePlannerSameMatrix16(held, matrix) {
+    for (let i = 0; i < 16; i += 1) {
+      if (held[i] !== matrix[i]) return false;
+    }
+    return true;
+  }
+
+  function scenePlannerMeshDigest(object) {
+    const owner = object.resourceOwner;
+    const matrix = object.modelMatrix;
+    // Only a plain 16-element matrix is cached. NaN never equals itself, so a
+    // matrix holding one recomputes each time, as before.
+    if (!owner || typeof owner !== "object" || !matrix || matrix.length !== 16) {
+      return scenePlannerHashMeshObjectFields(2166136261 >>> 0, object);
+    }
+    let entry = scenePlannerMeshDigests.get(owner);
+    if (entry !== undefined && scenePlannerMeshDigestFresh(entry, object, matrix)) {
+      scenePlannerTelemetryState.retainedHashFastPaths += 1;
+      return entry.digest;
+    }
+    const digest = scenePlannerHashMeshObjectFields(2166136261 >>> 0, object);
+    if (entry === undefined) {
+      entry = { matrix: new Float64Array(16) };
+      scenePlannerMeshDigests.set(owner, entry);
+    }
+    entry.id = object.id; entry.kind = object.kind; entry.materialIndex = object.materialIndex;
+    entry.vertexOffset = object.vertexOffset; entry.vertexCount = object.vertexCount;
+    entry.viewCulled = object.viewCulled; entry.castShadow = object.castShadow;
+    entry.receiveShadow = object.receiveShadow; entry.renderPass = object.renderPass;
+    entry.staticShadow = object.staticShadow;
+    entry.overlay = object.overlay; entry.overlayOrder = object.overlayOrder;
+    entry.derived = object._renderPassDerived; entry.geometryRevision = object.geometryRevision;
+    entry.rigid = object._rigidImportedBatch; entry.crowd = object._crowdBatch;
+    entry.crowdMotion = object.crowdMotion; entry.instanceCount = object.instanceCount;
+    entry.retained = object.retainedGeometry;
+    for (let i = 0; i < 16; i += 1) entry.matrix[i] = matrix[i];
+    entry.digest = digest;
+    return digest;
+  }
+
   function scenePlannerHashMeshObject(hash, object) {
+    if (object && object.retainedGeometry) {
+      return scenePlannerHashNumber(hash, scenePlannerMeshDigest(object));
+    }
+    return scenePlannerHashMeshObjectFields(hash, object);
+  }
+
+  function scenePlannerHashMeshObjectFields(hash, object) {
     hash = scenePlannerHashString(hash, object && object.id || "");
     hash = scenePlannerHashString(hash, object && object.kind || "");
     hash = scenePlannerHashNumber(hash, sceneNumber(object && object.materialIndex, 0));
@@ -2096,7 +2169,8 @@
   }
 
   function scenePlannerHashNumber(hash, value) {
-    const scaled = Math.round(sceneNumber(value, 0) * 1000);
+    // A finite number is the hot case: skip the Number() coercion.
+    const scaled = Math.round((typeof value === "number" && value - value === 0 ? value : sceneNumber(value, 0)) * 1000);
     hash ^= scaled;
     return Math.imul(hash, 16777619) >>> 0;
   }

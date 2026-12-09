@@ -151,17 +151,10 @@ func (r *Renderer) resolveStaticShadow(b engine.RenderBundle, lightDir [3]float3
 // recordStaticShadowPass draws the static casters into the static layer when
 // the layer is stale, and does nothing when the light and the casters match the
 // last drawn layer. The pass ignores the camera: nothing is culled.
-func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.RenderBundle, frame staticShadowFrame) {
-	if !frame.active {
-		r.staticShadowDrawn = false
-		return
+func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.RenderBundle, frame staticShadowFrame) bool {
+	if !frame.active || (r.staticShadowDrawn && r.staticShadowKey == frame.key) {
+		return false
 	}
-	if r.staticShadowDrawn && r.staticShadowKey == frame.key {
-		return
-	}
-	r.staticShadowDrawn = true
-	r.staticShadowKey = frame.key
-	r.staticShadowPassCount++
 	r.shadowDepthAttachment[staticShadowLayer] = gpu.RenderPassDepthStencilAttachment{
 		View:            r.shadowLayerViews[staticShadowLayer],
 		DepthLoadOp:     gpu.LoadOpClear,
@@ -196,4 +189,5 @@ func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.Rende
 		pass.Draw(res.vertexCount, 1, 0, 0)
 	}
 	pass.End()
+	return true
 }
