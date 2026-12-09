@@ -159,8 +159,8 @@ type DeformablePass struct {
 	initialization     string
 	scaleResponse      string
 	enabled            bool
-	colliderSource   func() ([]byte, uint32)
-	publishColliders bool
+	colliderSource     func() ([]byte, uint32)
+	publishColliders   bool
 
 	stagedColliderBytes []byte
 	stagedColliderCount uint32

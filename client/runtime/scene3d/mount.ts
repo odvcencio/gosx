@@ -32,9 +32,9 @@
     }
     // A spectral ocean needs the FFT chunk; if it cannot load, the renderer keeps the Gerstner ocean.
     if ((props.scene || props).environment?.ocean?.spectrum || ((props.scene || props).computeGraphs || props.computeGraphs)?.length) { try { await ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; }
-    for (const [on, kind, key] of [[props.shaderWarmup, "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
+    for (const [on, kind, key] of [[props.shaderWarmup, "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"], [(props.scene?.deformables || props.deformables)?.some((d: any) => d && d.enabled !== false), "deformable", "gosxScene3dDeformableUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
     // Decals and motion blur live in their own chunk, loaded before the first frame; without it the renderers skip those effects.
-    if (scenePostEffects(props).some((effect: any) => effect.kind === "decals" || effect.kind === "motionBlur")) { try { await ensureSceneGatedFeatureLoaded("depthfx", "gosxScene3dDepthfxUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } if ((props.scene?.deformables || props.deformables)?.some((d: any) => d && d.enabled !== false)) { try { await ensureSceneGatedFeatureLoaded("deformable", "gosxScene3dDeformableUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } await sceneLoadLazyChunks(props, { mount });
+    if (scenePostEffects(props).some((effect: any) => effect.kind === "decals" || effect.kind === "motionBlur")) { try { await ensureSceneGatedFeatureLoaded("depthfx", "gosxScene3dDepthfxUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } await sceneLoadLazyChunks(props, { mount });
     const runtimeScene = ctx.runtimeMode === "shared" && Boolean(ctx.programRef);
     function scene3DFactoryCurrent() { return !ctx.isCurrent || ctx.isCurrent(); }
     let initialRuntimeCommands = null;
@@ -3151,7 +3151,7 @@
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
             sceneCurrentControlCamera(sceneControlController(sceneControlHandle), runtimeBundle.camera || sceneState.camera, sceneState._scrollCamera),
           );
-          effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
+          effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
           latestBundle = effectiveBundle;
           publishMountedSceneCamera(effectiveBundle.camera, reason || "render");

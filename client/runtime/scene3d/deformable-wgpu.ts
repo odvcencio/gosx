@@ -175,6 +175,7 @@ interface DeformableStrainOptions {
 
 interface DeformableVelocityOptions {
   format?: string;
+  hasDepth?: boolean;
   depthFormat?: string;
   clear?: boolean;
   loadOp?: "clear" | "load";
@@ -216,6 +217,8 @@ interface DeformableCreateOptions {
   initialization?: "default" | "inertia" | "adaptive-gravity" | "inertia-velocity-only" | "inertia-adaptive" | "inertia-full";
   scaleResponse?: "original" | "log_reciprocal" | "legacy";
   weights?: ParsedNeDOWeights | ArrayBuffer | Uint8Array;
+  uvs?: Float32Array;
+  deferV1Pipelines?: boolean;
   latentDim?: number;
   maxPassesPerCB?: number;
   batchComputePass?: boolean;
@@ -226,6 +229,9 @@ interface DeformableCreateOptions {
 
 interface DeformableFrameInput {
   dt?: number;
+  simTime?: number;
+  gustStrength?: number;
+  gustFreq?: number;
   gravity?: [number, number, number];
   wind?: [number, number, number];
   dragCoeff?: number;
@@ -274,6 +280,12 @@ interface DeformableSystem {
     prevViewProj?: Float32Array | ArrayLike<number> | null,
     opts?: DeformableVelocityOptions,
   ) => boolean;
+  drawVelocity: (
+    pass: any,
+    viewProj: Float32Array | ArrayLike<number>,
+    prevViewProj?: Float32Array | ArrayLike<number> | null,
+    opts?: DeformableVelocityOptions,
+  ) => boolean;
   setIterations: (k: number) => void;
   applyQualityTier: (tier: string) => { iterations: number; matched: boolean };
   setSolverMode: (mode: "nedo" | "gd") => void;
@@ -286,6 +298,8 @@ interface DeformableSystem {
   buffers: () => {
     positions: any;
     normals: any;
+    uvs: any;
+    tangents: any;
     prevPositions: any;
     strainAO: any;
     indices: any;
@@ -2120,9 +2134,9 @@ interface DeformableSystem {
   const WGSL_GRAD_INERTIAL_EXTERNAL = [
     "struct GradInertialParams {",
     "  vertCount: u32,",
-    "  _pad0: u32,",
-    "  _pad1: u32,",
-    "  _pad2: u32,",
+    "  gustFreq: f32,",
+    "  simTime: f32,",
+    "  gustStrength: f32,",
     "  invDt2: f32,",
     "  invDt: f32,",
     "  dragCoeff: f32,",
@@ -2162,10 +2176,23 @@ interface DeformableSystem {
     "  var fWind = vec3<f32>(0.0, 0.0, 0.0);",
     "  if (params.dragCoeff > 0.0 || params.liftCoeff > 0.0) {",
     "    let vCurr = (x - xPrev) * params.invDt;",
-    "    let vRel = vec3<f32>(params.windX, params.windY, params.windZ) - vCurr;",
+    "    let wVec = vec3<f32>(params.windX, params.windY, params.windZ);",
+    "    let wLen = length(wVec);",
+    "    var wField = wVec;",
+    "    if (params.gustStrength > 0.0 && wLen > 1e-4) {",
+    "      let wDir = wVec / wLen;",
+    "      let phase1 = dot(x, wDir) * params.gustFreq - params.simTime * 3.1 + x.y * 0.7;",
+    "      let phase2 = dot(x, vec3<f32>(-wDir.z, 0.35, wDir.x)) * (params.gustFreq * 1.45) - params.simTime * 4.4;",
+    "      let wave = 1.0 + params.gustStrength * (0.55 * sin(phase1) + 0.35 * cos(phase2));",
+    "      var crossRaw = cross(wDir, vec3<f32>(0.0, 1.0, 0.0));",
+    "      if (dot(crossRaw, crossRaw) < 1e-5) { crossRaw = cross(wDir, vec3<f32>(1.0, 0.0, 0.0)); }",
+    "      wField = wVec * max(wave, 0.15) + normalize(crossRaw) * (wLen * params.gustStrength * 0.22 * sin(phase2));",
+    "    }",
+    "    let vRel = wField - vCurr;",
     "    let vn = dot(vRel, n) * n;",
     "    let vt = vRel - vn;",
-    "    fWind = params.dragCoeff * vn + params.liftCoeff * vt;",
+    "    let areaWeight = clamp(mass * 20.0, 0.25, 2.5);",
+    "    fWind = (params.dragCoeff * vn + params.liftCoeff * vt) * areaWeight;",
     "  }",
     "  let g = gInertial + gTarget - fWind;",
     "  grad[b] = g.x; grad[b + 1u] = g.y; grad[b + 2u] = g.z;",
@@ -2419,6 +2446,121 @@ interface DeformableSystem {
     "    else { acc = acc + g3; }",
     "  }",
     "  let bi = i * 3u;",
+    "  grad[bi] = grad[bi] + acc.x;",
+    "  grad[bi + 1u] = grad[bi + 1u] + acc.y;",
+    "  grad[bi + 2u] = grad[bi + 2u] + acc.z;",
+    "}",
+  ].join("\n");
+
+  // Fused Tetrahedral Neo-Hookean + Analytical Contact Gradient kernel (7 storage buffers <= 8).
+  const WGSL_GRAD_TET_INTERNAL_CONTACT = [
+    WGSL_COLLIDER_STRUCT,
+    "struct TetInternalContactParams {",
+    "  vertCount: u32,",
+    "  colliderCount: u32,",
+    "  tetRowOff: u32,",
+    "  tetIncOff: u32,",
+    "  tetSlotOff: u32,",
+    "  tetVOff: u32,",
+    "  tetDmInvOff: u32,",
+    "  tetVolOff: u32,",
+    "  mu: f32,",
+    "  lam: f32,",
+    "  frictionEps: f32,",
+    "  _pad0: u32,",
+    "}",
+    "@group(0) @binding(0) var<uniform> params: TetInternalContactParams;",
+    "@group(0) @binding(1) var<storage, read> pos: array<f32>;",
+    "@group(0) @binding(2) var<storage, read> pos_prev: array<f32>;",
+    "@group(0) @binding(3) var<storage, read> inv_mass: array<f32>;",
+    "@group(0) @binding(4) var<storage, read> topo_u32: array<u32>;",
+    "@group(0) @binding(5) var<storage, read> rest_f32: array<f32>;",
+    "@group(0) @binding(6) var<storage, read> colliders: array<ColliderRecord>;",
+    "@group(0) @binding(7) var<storage, read_write> grad: array<f32>;",
+    "@compute @workgroup_size(64, 1, 1)",
+    "fn grad_tet_internal_contact(@builtin(global_invocation_id) gid: vec3<u32>) {",
+    "  let i = gid.x;",
+    "  if (i >= params.vertCount) { return; }",
+    "  let bi = i * 3u;",
+    "  if (inv_mass[i] <= 0.0) {",
+    "    grad[bi] = 0.0; grad[bi + 1u] = 0.0; grad[bi + 2u] = 0.0;",
+    "    return;",
+    "  }",
+    "  var acc = vec3<f32>(0.0, 0.0, 0.0);",
+    "  let start = topo_u32[params.tetRowOff + i];",
+    "  let end = topo_u32[params.tetRowOff + i + 1u];",
+    "  for (var k: u32 = start; k < end; k = k + 1u) {",
+    "    let t = topo_u32[params.tetIncOff + k];",
+    "    let slot = topo_u32[params.tetSlotOff + k];",
+    "    let tb = params.tetVOff + t * 4u;",
+    "    let i0 = topo_u32[tb] * 3u;",
+    "    let i1 = topo_u32[tb + 1u] * 3u;",
+    "    let i2 = topo_u32[tb + 2u] * 3u;",
+    "    let i3 = topo_u32[tb + 3u] * 3u;",
+    "    let x0 = vec3<f32>(pos[i0], pos[i0 + 1u], pos[i0 + 2u]);",
+    "    let x1 = vec3<f32>(pos[i1], pos[i1 + 1u], pos[i1 + 2u]);",
+    "    let x2 = vec3<f32>(pos[i2], pos[i2 + 1u], pos[i2 + 2u]);",
+    "    let x3 = vec3<f32>(pos[i3], pos[i3 + 1u], pos[i3 + 2u]);",
+    "    let e1 = x1 - x0;",
+    "    let e2 = x2 - x0;",
+    "    let e3 = x3 - x0;",
+    "    let db = params.tetDmInvOff + t * 9u;",
+    "    let b00 = rest_f32[db];",
+    "    let b01 = rest_f32[db + 1u];",
+    "    let b02 = rest_f32[db + 2u];",
+    "    let b10 = rest_f32[db + 3u];",
+    "    let b11 = rest_f32[db + 4u];",
+    "    let b12 = rest_f32[db + 5u];",
+    "    let b20 = rest_f32[db + 6u];",
+    "    let b21 = rest_f32[db + 7u];",
+    "    let b22 = rest_f32[db + 8u];",
+    "    let f0 = b00 * e1 + b10 * e2 + b20 * e3;",
+    "    let f1 = b01 * e1 + b11 * e2 + b21 * e3;",
+    "    let f2 = b02 * e1 + b12 * e2 + b22 * e3;",
+    "    let c0 = cross(f1, f2);",
+    "    let c1 = cross(f2, f0);",
+    "    let c2 = cross(f0, f1);",
+    "    let jVal = dot(f0, c0);",
+    "    let dPsiDJ = params.lam * (jVal - 1.0) - params.mu;",
+    "    let p0 = params.mu * f0 + dPsiDJ * c0;",
+    "    let p1 = params.mu * f1 + dPsiDJ * c1;",
+    "    let p2 = params.mu * f2 + dPsiDJ * c2;",
+    "    let vol = rest_f32[params.tetVolOff + t];",
+    "    let g1 = vol * (b00 * p0 + b01 * p1 + b02 * p2);",
+    "    let g2 = vol * (b10 * p0 + b11 * p1 + b12 * p2);",
+    "    let g3 = vol * (b20 * p0 + b21 * p1 + b22 * p2);",
+    "    if (slot == 0u) { acc = acc - g1 - g2 - g3; }",
+    "    else if (slot == 1u) { acc = acc + g1; }",
+    "    else if (slot == 2u) { acc = acc + g2; }",
+    "    else { acc = acc + g3; }",
+    "  }",
+    "  let xi = vec3<f32>(pos[bi], pos[bi + 1u], pos[bi + 2u]);",
+    "  let xPrev = vec3<f32>(pos_prev[bi], pos_prev[bi + 1u], pos_prev[bi + 2u]);",
+    "  let dxStep = xi - xPrev;",
+    "  let eps = max(params.frictionEps, 1e-8);",
+    "  for (var ci: u32 = 0u; ci < params.colliderCount; ci = ci + 1u) {",
+    "    let col = colliders[ci];",
+    "    let kc = col.c.x;",
+    "    let muF = col.c.y;",
+    "    let rc = col.c.z;",
+    "    let flags = col.c.w;",
+    "    if (kc > 0.0 && flags >= -0.5) {",
+    "      let ev = eval_collider(col, xi);",
+    "      if (ev.dist < rc) {",
+    "        let gap = rc - ev.dist;",
+    "        let normalMag = 3.0 * kc * gap * gap;",
+    "        acc = acc - normalMag * ev.nrm;",
+    "        if (muF > 0.0) {",
+    "          let uTan = dxStep - dot(dxStep, ev.nrm) * ev.nrm;",
+    "          let slip = length(uTan);",
+    "          var fScale: f32 = 0.0;",
+    "          if (slip < eps) { fScale = (2.0 - slip / eps) / eps; }",
+    "          else { fScale = 1.0 / slip; }",
+    "          acc = acc + (muF * normalMag * fScale) * uTan;",
+    "        }",
+    "      }",
+    "    }",
+    "  }",
     "  grad[bi] = grad[bi] + acc.x;",
     "  grad[bi + 1u] = grad[bi + 1u] + acc.y;",
     "  grad[bi + 2u] = grad[bi + 2u] + acc.z;",
@@ -3040,9 +3182,10 @@ interface DeformableSystem {
     "}",
   ].join("\n");
 
-  // Vertex-centric CSR strain/wrinkle & crease micro-AO kernel (zero float atomics,
-  // 6 storage buffers <= WebGPU baseline 8). Packs [csrRowPtr | csrColIdx | triRowPtr | triIncIdx | triV]
-  // into one read-only topology buffer and writes vec4<f32>(compression, stretch, creaseAO, speed).
+  // Vertex-centric CSR strain/wrinkle, crease micro-AO & deformed UV tangent kernel
+  // (8 storage buffers <= WebGPU baseline 8). Packs [csrRowPtr | csrColIdx | triRowPtr | triIncIdx | triV]
+  // into one read-only topology buffer, writes strain_ao vec4(compression, stretch, creaseAO, speed),
+  // and writes area-weighted orthonormal UV tangents vec4(T, handedness) per vertex.
   const WGSL_STRAIN_WRINKLE = [
     "struct StrainWrinkleParams {",
     "  vertCount: u32,",
@@ -3065,6 +3208,8 @@ interface DeformableSystem {
     "@group(0) @binding(4) var<storage, read> vel: array<f32>;",
     "@group(0) @binding(5) var<storage, read> topo: array<u32>;",
     "@group(0) @binding(6) var<storage, read_write> strain_ao: array<vec4<f32>>;",
+    "@group(0) @binding(7) var<storage, read> uvs: array<vec2<f32>>;",
+    "@group(0) @binding(8) var<storage, read_write> tangents: array<vec4<f32>>;",
     "@compute @workgroup_size(64, 1, 1)",
     "fn strain_wrinkle(@builtin(global_invocation_id) gid: vec3<u32>) {",
     "  let i = gid.x;",
@@ -3081,22 +3226,29 @@ interface DeformableSystem {
     "  var triStretchAcc: f32 = 0.0;",
     "  var triFoldAcc: f32 = 0.0;",
     "  var triWeightAcc: f32 = 0.0;",
+    "  var tAcc = vec3<f32>(0.0, 0.0, 0.0);",
+    "  var bAcc = vec3<f32>(0.0, 0.0, 0.0);",
     "  if (params.hasSurfaceTris != 0u) {",
     "    let tStart = topo[params.triRowOff + i];",
     "    let tEnd = topo[params.triRowOff + i + 1u];",
     "    for (var k: u32 = tStart; k < tEnd; k = k + 1u) {",
     "      let t = topo[params.triIncOff + k];",
     "      let tb = params.triVOff + t * 3u;",
-    "      let i0 = topo[tb] * 3u;",
-    "      let i1 = topo[tb + 1u] * 3u;",
-    "      let i2 = topo[tb + 2u] * 3u;",
+    "      let vi0 = topo[tb];",
+    "      let vi1 = topo[tb + 1u];",
+    "      let vi2 = topo[tb + 2u];",
+    "      let i0 = vi0 * 3u;",
+    "      let i1 = vi1 * 3u;",
+    "      let i2 = vi2 * 3u;",
     "      let x0 = vec3<f32>(pos[i0], pos[i0 + 1u], pos[i0 + 2u]);",
     "      let x1 = vec3<f32>(pos[i1], pos[i1 + 1u], pos[i1 + 2u]);",
     "      let x2 = vec3<f32>(pos[i2], pos[i2 + 1u], pos[i2 + 2u]);",
     "      let r0 = vec3<f32>(rest_pos[i0], rest_pos[i0 + 1u], rest_pos[i0 + 2u]);",
     "      let r1 = vec3<f32>(rest_pos[i1], rest_pos[i1 + 1u], rest_pos[i1 + 2u]);",
     "      let r2 = vec3<f32>(rest_pos[i2], rest_pos[i2 + 1u], rest_pos[i2 + 2u]);",
-    "      let curCross = cross(x1 - x0, x2 - x0);",
+    "      let curE1 = x1 - x0;",
+    "      let curE2 = x2 - x0;",
+    "      let curCross = cross(curE1, curE2);",
     "      let restCross = cross(r1 - r0, r2 - r0);",
     "      let curArea = 0.5 * length(curCross);",
     "      let restArea = 0.5 * length(restCross);",
@@ -3110,8 +3262,32 @@ interface DeformableSystem {
     "        }",
     "        triWeightAcc = triWeightAcc + restArea;",
     "      }",
+    "      let uv0 = uvs[vi0];",
+    "      let du1 = uvs[vi1] - uv0;",
+    "      let du2 = uvs[vi2] - uv0;",
+    "      let uvDet = du1.x * du2.y - du1.y * du2.x;",
+    "      if (abs(uvDet) > 1e-12 && curArea > 1e-10) {",
+    "        let tw = (curArea * 2.0) / uvDet;",
+    "        tAcc = tAcc + (curE1 * du2.y - curE2 * du1.y) * tw;",
+    "        bAcc = bAcc + (curE2 * du1.x - curE1 * du2.x) * tw;",
+    "      }",
     "    }",
     "  }",
+    "  var tOrtho = tAcc - ni * dot(ni, tAcc);",
+    "  let tOrthoSq = dot(tOrtho, tOrtho);",
+    "  var tUnit: vec3<f32>;",
+    "  var tHanded: f32 = 1.0;",
+    "  if (tOrthoSq > 1e-12) {",
+    "    tUnit = tOrtho * inverseSqrt(tOrthoSq);",
+    "    if (dot(cross(ni, tUnit), bAcc) < 0.0) { tHanded = -1.0; }",
+    "  } else {",
+    "    if (abs(ni.x) < 0.8) {",
+    "      tUnit = normalize(vec3<f32>(1.0 - ni.x * ni.x, -ni.x * ni.y, -ni.x * ni.z));",
+    "    } else {",
+    "      tUnit = normalize(vec3<f32>(-ni.y * ni.x, 1.0 - ni.y * ni.y, -ni.y * ni.z));",
+    "    }",
+    "  }",
+    "  tangents[i] = vec4<f32>(tUnit, tHanded);",
     "  let avgTriComp = select(0.0, triCompAcc / triWeightAcc, triWeightAcc > 1e-8);",
     "  let avgTriStretch = select(0.0, triStretchAcc / triWeightAcc, triWeightAcc > 1e-8);",
     "  let avgTriFold = select(0.0, triFoldAcc / triWeightAcc, triWeightAcc > 1e-8);",
@@ -4588,13 +4764,19 @@ interface DeformableSystem {
     const vertVecBytes = numVerts * 12;
     const vertScalarBytes = numVerts * 4;
 
-    // GoSX RoleVertex-bindable position (slot 0), prevPositions (slot 1), normal (slot 2), and strainAO (slot 3) buffers.
+    // GoSX RoleVertex-bindable position (slot 0), normals (slot 1), uvs (slot 2), tangents (slot 3), prevPositions, and strainAO buffers.
     const positionsBuf = makeBuffer("positions", vertVecBytes, VERTEX_STORAGE_RW, meshData.positions);
     const normalsBuf = makeBuffer("normals", vertVecBytes, VERTEX_STORAGE_RW, meshData.normals);
+    const initUVs = options.uvs && options.uvs.length >= numVerts * 2 ? options.uvs.subarray(0, numVerts * 2) : undefined;
+    const uvBuf = makeBuffer("uvs", numVerts * 8, VERTEX_STORAGE_RW, initUVs);
+    const initTangents = new Float32Array(numVerts * 4);
+    for (let i = 0; i < numVerts; i++) {
+      initTangents[i * 4] = 1.0;
+      initTangents[i * 4 + 3] = 1.0;
+    }
+    const tangentsBuf = makeBuffer("tangents", numVerts * 16, VERTEX_STORAGE_RW, initTangents);
     const posPrevBuf = makeBuffer("pos-prev", vertVecBytes, VERTEX_STORAGE_RW, meshData.positions);
-    const prevPositionsBuf = substeps > 1
-      ? makeBuffer("prev-positions", vertVecBytes, VERTEX_STORAGE_RW, meshData.positions)
-      : posPrevBuf;
+    const prevPositionsBuf = makeBuffer("prev-positions", vertVecBytes, VERTEX_STORAGE_RW, meshData.positions);
     const restPosBuf = makeBuffer("rest-pos", vertVecBytes, STORAGE_RW, meshData.positions);
     const initStrainAO = new Float32Array(numVerts * 4);
     for (let i = 0; i < numVerts; i++) initStrainAO[i * 4 + 2] = 1.0; // unoccluded creaseAO = 1.0 at rest
@@ -4720,6 +4902,14 @@ interface DeformableSystem {
     let tetVBuf: any = null;
     let tetDmInvBuf: any = null;
     let tetVolBuf: any = null;
+    let tetTopoU32Buf: any = null;
+    let tetRestF32Buf: any = null;
+    let tetRowOff = 0;
+    let tetIncOff = 0;
+    let tetSlotOff = 0;
+    let tetVOff = 0;
+    let tetDmInvOff = 0;
+    let tetVolOff = 0;
     if (isTet) {
       const tm = meshData as TetMeshData;
       tetRowPtrBuf = makeBuffer("tet-row-ptr", tm.tetRowPtr.byteLength, STORAGE_RW, tm.tetRowPtr);
@@ -4728,6 +4918,25 @@ interface DeformableSystem {
       tetVBuf = makeBuffer("tet-v", tm.tetV.byteLength, STORAGE_RW, tm.tetV);
       tetDmInvBuf = makeBuffer("tet-dm-inv", tm.tetDmInv.byteLength, STORAGE_RW, tm.tetDmInv);
       tetVolBuf = makeBuffer("tet-vol", tm.tetVol.byteLength, STORAGE_RW, tm.tetVol);
+      if (fusedFastPath) {
+        tetRowOff = 0;
+        tetIncOff = tetRowOff + tm.tetRowPtr.length;
+        tetSlotOff = tetIncOff + tm.tetIncIdx.length;
+        tetVOff = tetSlotOff + tm.tetLocalSlot.length;
+        const tTopo = new Uint32Array(Math.max(tetVOff + tm.tetV.length, 4));
+        tTopo.set(tm.tetRowPtr, tetRowOff);
+        if (tm.tetIncIdx.length > 0) tTopo.set(tm.tetIncIdx, tetIncOff);
+        if (tm.tetLocalSlot.length > 0) tTopo.set(tm.tetLocalSlot, tetSlotOff);
+        if (tm.tetV.length > 0) tTopo.set(tm.tetV, tetVOff);
+        tetTopoU32Buf = makeBuffer("tet-topo-u32", tTopo.byteLength, STORAGE_RW, tTopo);
+
+        tetDmInvOff = 0;
+        tetVolOff = tetDmInvOff + tm.tetDmInv.length;
+        const tRest = new Float32Array(Math.max(tetVolOff + tm.tetVol.length, 4));
+        if (tm.tetDmInv.length > 0) tRest.set(tm.tetDmInv, tetDmInvOff);
+        if (tm.tetVol.length > 0) tRest.set(tm.tetVol, tetVolOff);
+        tetRestF32Buf = makeBuffer("tet-rest-f32", tRest.byteLength, STORAGE_RW, tRest);
+      }
     }
 
     // Dynamic analytical colliders (48 B / record) and separating planes (16 B / plane).
@@ -4780,6 +4989,7 @@ interface DeformableSystem {
     const strainUniformBuf = makeBuffer("u-strain-wrinkle", 48, UNIFORM_USAGE);
     const velRenderUniformBuf = makeBuffer("u-vel-render", 160, UNIFORM_USAGE);
     const clothFusedUniformBuf = isCloth && fusedFastPath ? makeBuffer("u-cloth-fused", 96, UNIFORM_USAGE) : null;
+    const tetFusedUniformBuf = isTet && fusedFastPath ? makeBuffer("u-tet-fused", 48, UNIFORM_USAGE) : null;
 
     // Lazy NeDO v1 / v2 pipeline compilation (only the active architecture compiles).
     let pNedoRMSPart: any = null;
@@ -4844,7 +5054,7 @@ interface DeformableSystem {
     }
     if (activeWeights.config.arch === NEDO_ARCH_V2_NEWTON) {
       ensureV2Pipelines();
-    } else if (solverMode === "nedo") {
+    } else if (solverMode === "nedo" && !options.deferV1Pipelines) {
       ensureV1Pipelines();
     }
 
@@ -4854,6 +5064,7 @@ interface DeformableSystem {
     const pGradHinge = hasHinges ? createComputePipeline(device, host, prefix + "grad-hinge", WGSL_GRAD_HINGE_BENDING_PLASTIC, "grad_hinge_bending_plastic") : null;
     const pGradClothFused = isCloth && fusedFastPath ? createComputePipeline(device, host, prefix + "grad-cloth-fused", WGSL_GRAD_CLOTH_INTERNAL_CONTACT, "grad_cloth_internal_contact") : null;
     const pGradTet = isTet ? createComputePipeline(device, host, prefix + "grad-tet", WGSL_GRAD_TETRA_NEOHOOKEAN, "grad_tetra_neohookean") : null;
+    const pGradTetFused = isTet && fusedFastPath ? createComputePipeline(device, host, prefix + "grad-tet-fused", WGSL_GRAD_TET_INTERNAL_CONTACT, "grad_tet_internal_contact") : null;
     const pGradContact = createComputePipeline(device, host, prefix + "grad-contact", WGSL_GRAD_ANALYTICAL_CONTACT, "grad_analytical_contact");
     const pDAT = createComputePipeline(device, host, prefix + "dat-update", WGSL_DAT_TRUNCATE_AND_UPDATE, "dat_truncate_and_update");
     const pDATFusedNedo = fusedFastPath ? createComputePipeline(device, host, prefix + "dat-update-fused", WGSL_DAT_UPDATE_FUSED_NEDO, "dat_update_fused_nedo") : null;
@@ -5029,6 +5240,22 @@ interface DeformableSystem {
     const uClothFusedU32 = new Uint32Array(uClothFusedArr);
     const uClothFusedF32 = new Float32Array(uClothFusedArr);
 
+    const uTetFusedArr = new ArrayBuffer(48);
+    const uTetFusedU32 = new Uint32Array(uTetFusedArr);
+    const uTetFusedF32 = new Float32Array(uTetFusedArr);
+
+    const buffersView = {
+      positions: positionsBuf,
+      normals: normalsBuf,
+      uvs: uvBuf,
+      tangents: tangentsBuf,
+      prevPositions: prevPositionsBuf,
+      strainAO: strainAOBuf,
+      indices: triVBuf,
+      scaleState: scaleStateBuf,
+      colliders: collidersBuf,
+    };
+
     // Dirty-tracking shadow copies skip redundant queue.writeBuffer calls on steady frames.
     const uniformShadow = new Map<any, Uint32Array>();
     function writeUniformIfChanged(buf: any, arr: ArrayBuffer, u32View: Uint32Array): void {
@@ -5120,26 +5347,51 @@ interface DeformableSystem {
       collisionMode = mode;
     }
 
+    let uploadedColliderCount = -1;
+    let uploadedColliderShadow: Uint8Array | null = null;
     function setColliders(recordsFloat32OrBytes: Float32Array | Uint8Array | ArrayBuffer | null, count?: number): void {
       if (disposed) return;
       if (!recordsFloat32OrBytes) {
         colliderCount = 0;
+        uploadedColliderCount = 0;
         return;
       }
       const bytes = toUint8View(recordsFloat32OrBytes);
       const inferred = Math.floor(bytes.byteLength / COLLIDER_RECORD_BYTES);
       const n = count !== undefined ? clampInt(count, inferred, 0, inferred) : inferred;
       colliderCount = n;
-      if (n <= 0) return;
+      if (n <= 0) {
+        uploadedColliderCount = 0;
+        return;
+      }
       const uploadLen = n * COLLIDER_RECORD_BYTES;
+      let resized = false;
       if (n > colliderCap) {
         colliderCap = Math.max(n, colliderCap * 2);
         destroyOwnedBuffer(collidersBuf);
         collidersBuf = makeBuffer("colliders", colliderCap * COLLIDER_RECORD_BYTES, STORAGE_RW);
+        buffersView.colliders = collidersBuf;
+        resized = true;
         invalidateBindGroupsWithPrefix("contact");
         invalidateBindGroupsWithPrefix("grad-cloth-fused");
+        invalidateBindGroupsWithPrefix("grad-tet-fused");
         invalidateBindGroupsWithPrefix("dat");
       }
+      if (!resized && uploadedColliderCount === n && uploadedColliderShadow && uploadedColliderShadow.length >= uploadLen) {
+        let same = true;
+        for (let bi = 0; bi < uploadLen; bi++) {
+          if (uploadedColliderShadow[bi] !== bytes[bi]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return;
+      }
+      if (!uploadedColliderShadow || uploadedColliderShadow.length < uploadLen) {
+        uploadedColliderShadow = new Uint8Array(uploadLen);
+      }
+      uploadedColliderShadow.set(bytes.subarray(0, uploadLen));
+      uploadedColliderCount = n;
       device.queue.writeBuffer(collidersBuf, 0, bytes.subarray(0, uploadLen));
     }
 
@@ -5247,8 +5499,10 @@ interface DeformableSystem {
 
       const isNedoV2 = activeWeights.config.arch === NEDO_ARCH_V2_NEWTON;
       const pipeGradClothFused = pGradClothFused ? resolvePipeline(host, pGradClothFused) : null;
+      const pipeGradTetFused = pGradTetFused ? resolvePipeline(host, pGradTetFused) : null;
       const pipeDATFusedNedo = pDATFusedNedo ? resolvePipeline(host, pDATFusedNedo) : null;
       const useFusedClothGrad = Boolean(fusedFastPath && isCloth && pipeGradClothFused && clothTopoU32Buf && clothRestF32Buf && clothFusedUniformBuf);
+      const useFusedTetGrad = Boolean(fusedFastPath && isTet && pipeGradTetFused && tetTopoU32Buf && tetRestF32Buf && tetFusedUniformBuf);
       const useFusedNedoDAT = Boolean(fusedFastPath && solverMode === "nedo" && pipeDATFusedNedo && planeCount === 0);
 
       if (solverMode === "nedo") {
@@ -5333,6 +5587,9 @@ interface DeformableSystem {
       writeUniformIfChanged(inertialUniformBuf, uInertialArr, uInertialU32);
 
       uGradInertialU32[0] = numVerts >>> 0;
+      uGradInertialF32[1] = clampNum(frameInput.gustFreq, 1.35, 0.05, 50.0);
+      uGradInertialF32[2] = Number.isFinite(frameInput.simTime) ? Number(frameInput.simTime) : 0.0;
+      uGradInertialF32[3] = clampNum(frameInput.gustStrength, 0.45, 0.0, 2.0);
       uGradInertialF32[4] = invDt2;
       uGradInertialF32[5] = invDt;
       uGradInertialF32[6] = dragCoeff;
@@ -5397,14 +5654,30 @@ interface DeformableSystem {
         writeUniformIfChanged(hingeCommitUniformBuf, uHingeCommitArr, uHingeCommitU32);
       }
 
-      if (tetUniformBuf) {
+      if (useFusedTetGrad && tetFusedUniformBuf) {
+        uTetFusedU32[0] = numVerts >>> 0;
+        uTetFusedU32[1] = colliderCount >>> 0;
+        uTetFusedU32[2] = tetRowOff >>> 0;
+        uTetFusedU32[3] = tetIncOff >>> 0;
+        uTetFusedU32[4] = tetSlotOff >>> 0;
+        uTetFusedU32[5] = tetVOff >>> 0;
+        uTetFusedU32[6] = tetDmInvOff >>> 0;
+        uTetFusedU32[7] = tetVolOff >>> 0;
+        uTetFusedF32[8] = mu;
+        uTetFusedF32[9] = lam;
+        uTetFusedF32[10] = frictionEps;
+        uTetFusedU32[11] = 0;
+        writeUniformIfChanged(tetFusedUniformBuf, uTetFusedArr, uTetFusedU32);
+      }
+
+      if (tetUniformBuf && !useFusedTetGrad) {
         uTetU32[0] = numVerts >>> 0;
         uTetF32[4] = mu;
         uTetF32[5] = lam;
         writeUniformIfChanged(tetUniformBuf, uTetArr, uTetU32);
       }
 
-      if (!useFusedClothGrad) {
+      if (!useFusedClothGrad && !useFusedTetGrad) {
         uContactU32[0] = numVerts >>> 0;
         uContactU32[1] = colliderCount >>> 0;
         uContactF32[4] = frictionEps;
@@ -5566,6 +5839,8 @@ interface DeformableSystem {
         { binding: 4, resource: { buffer: velBuf } },
         { binding: 5, resource: { buffer: strainTopoBuf } },
         { binding: 6, resource: { buffer: strainAOBuf } },
+        { binding: 7, resource: { buffer: uvBuf } },
+        { binding: 8, resource: { buffer: tangentsBuf } },
       ]);
 
       const clearAtStart = isNedoV2 && effectiveHistoryPolicy() === "clear";
@@ -5575,6 +5850,7 @@ interface DeformableSystem {
         solverMode,
         isNedoV2 ? 1 : 0,
         useFusedClothGrad ? 1 : 0,
+        useFusedTetGrad ? 1 : 0,
         useFusedNedoRMS ? 1 : 0,
         useFusedNedoScale ? 1 : 0,
         useFusedNedoDAT ? 1 : 0,
@@ -5606,6 +5882,7 @@ interface DeformableSystem {
         let bgV2DirHead: any = null;
         let bgV2ScaleFused: any = null;
         let bgGradClothFused: any = null;
+        let bgGradTetFused: any = null;
         let bgDATFusedNedo: any = null;
         if (useFusedClothGrad && pipeGradClothFused) {
           bgGradClothFused = cachedBindGroup("grad-cloth-fused", pipeGradClothFused, [
@@ -5618,6 +5895,18 @@ interface DeformableSystem {
             { binding: 6, resource: { buffer: hingeStateBuf } },
             { binding: 7, resource: { buffer: collidersBuf } },
             { binding: 8, resource: { buffer: gradBuf } },
+          ]);
+        }
+        if (useFusedTetGrad && pipeGradTetFused) {
+          bgGradTetFused = cachedBindGroup("grad-tet-fused", pipeGradTetFused, [
+            { binding: 0, resource: { buffer: tetFusedUniformBuf } },
+            { binding: 1, resource: { buffer: positionsBuf } },
+            { binding: 2, resource: { buffer: posPrevBuf } },
+            { binding: 3, resource: { buffer: invMassBuf } },
+            { binding: 4, resource: { buffer: tetTopoU32Buf } },
+            { binding: 5, resource: { buffer: tetRestF32Buf } },
+            { binding: 6, resource: { buffer: collidersBuf } },
+            { binding: 7, resource: { buffer: gradBuf } },
           ]);
         }
         if (useFusedNedoDAT && pipeDATFusedNedo) {
@@ -5823,6 +6112,8 @@ interface DeformableSystem {
             enqueue("grad-inertial-" + tag, pipeGradInertial, bgGradInertial, wgVerts);
             if (useFusedClothGrad && pipeGradClothFused && bgGradClothFused) {
               enqueue("grad-cloth-fused-" + tag, pipeGradClothFused, bgGradClothFused, wgVerts);
+            } else if (useFusedTetGrad && pipeGradTetFused && bgGradTetFused) {
+              enqueue("grad-tet-fused-" + tag, pipeGradTetFused, bgGradTetFused, wgVerts);
             } else {
               if (pipeGradTri && bgGradTri) {
                 enqueue("grad-tri-" + tag, pipeGradTri, bgGradTri, wgVerts);
@@ -5902,7 +6193,7 @@ interface DeformableSystem {
       if (batchComputePass) {
         chunkCount = 1;
         lastPassesEncoded = 1;
-        if (!frameInput.skipSubstepCopy && substeps > 1 && encoder && typeof encoder.copyBufferToBuffer === "function") {
+        if (!frameInput.skipSubstepCopy && encoder && typeof encoder.copyBufferToBuffer === "function") {
           encoder.copyBufferToBuffer(positionsBuf, 0, prevPositionsBuf, 0, vertVecBytes);
         }
         const cp = frameInput.sharedComputePass || encoder.beginComputePass(makePassDesc(prefix + "batched-step", !inlineTiming, frameInput.timestampWrites));
@@ -5965,31 +6256,23 @@ interface DeformableSystem {
     }
 
     function copyPrevPositions(encoder: any): boolean {
-      if (disposed || !encoder || substeps <= 1 || typeof encoder.copyBufferToBuffer !== "function") {
+      if (disposed || !encoder || typeof encoder.copyBufferToBuffer !== "function") {
         return false;
       }
       encoder.copyBufferToBuffer(positionsBuf, 0, prevPositionsBuf, 0, vertVecBytes);
       return true;
     }
 
-    function renderVelocity(
-      encoder: any,
-      targetView: any,
-      depthView: any,
-      viewProj: Float32Array | ArrayLike<number>,
-      prevViewProj?: Float32Array | ArrayLike<number> | null,
+    function prepareVelocityState(
+      depthFormatIn: string,
+      hasDepth: boolean,
       opts?: DeformableVelocityOptions,
-    ): boolean {
-      if (disposed || !encoder || !targetView || !viewProj || !hasSurfaceTris) return false;
-      if (typeof device.createRenderPipeline !== "function") return false;
-
+    ): { resolvedPipe: any; bg: any } | null {
       const colorFormat = (opts && opts.format) || "rgba16float";
-      const hasDepth = Boolean(depthView);
-      const depthFormat = (opts && opts.depthFormat) || "depth24plus";
       const depthWriteEnabled = Boolean(opts && opts.depthWriteEnabled);
       const depthCompare = (opts && opts.depthCompare) || "less-equal";
       const cullMode = (opts && opts.cullMode) || "none";
-      const pipeKey = colorFormat + "|" + (hasDepth ? depthFormat + "|" + (depthWriteEnabled ? "w" : "r") + "|" + depthCompare : "nodepth") + "|" + cullMode;
+      const pipeKey = colorFormat + "|" + (hasDepth ? depthFormatIn + "|" + (depthWriteEnabled ? "w" : "r") + "|" + depthCompare : "nodepth") + "|" + cullMode;
 
       let velPipe = velRenderPipelines.get(pipeKey);
       if (!velPipe) {
@@ -6017,7 +6300,7 @@ interface DeformableSystem {
         };
         if (hasDepth) {
           desc.depthStencil = {
-            format: depthFormat,
+            format: depthFormatIn,
             depthWriteEnabled,
             depthCompare,
           };
@@ -6027,8 +6310,33 @@ interface DeformableSystem {
       }
 
       const resolvedPipe = resolvePipeline(host, velPipe);
-      if (!resolvedPipe) return false;
+      if (!resolvedPipe) return null;
 
+      let bg = velRenderBGs.get(pipeKey);
+      if (!bg) {
+        const layout = resolvedPipe.getBindGroupLayout ? resolvedPipe.getBindGroupLayout(0) : undefined;
+        bg = device.createBindGroup({
+          label: prefix + "vel-render-bg",
+          layout,
+          entries: [{ binding: 0, resource: { buffer: velRenderUniformBuf } }],
+        });
+        velRenderBGs.set(pipeKey, bg);
+      }
+      return { resolvedPipe, bg };
+    }
+
+    function drawVelocity(
+      pass: any,
+      viewProj: Float32Array | ArrayLike<number>,
+      prevViewProj?: Float32Array | ArrayLike<number> | null,
+      opts?: DeformableVelocityOptions,
+    ): boolean {
+      if (disposed || !pass || !viewProj || !hasSurfaceTris) return false;
+      if (typeof device.createRenderPipeline !== "function") return false;
+      const hasDepth = opts?.hasDepth !== undefined ? Boolean(opts.hasDepth) : true;
+      const depthFormat = (opts && opts.depthFormat) || "depth24plus";
+      const state = prepareVelocityState(depthFormat, hasDepth, opts);
+      if (!state) return false;
       const prevMat = prevViewProj || viewProj;
       for (let i = 0; i < 16; i++) {
         uVelRenderF32[i] = Number(viewProj[i]) || 0;
@@ -6045,17 +6353,29 @@ interface DeformableSystem {
       uVelRenderF32[38] = opts && opts.encoding === "clipW" ? 1.0 : 0.0;
       uVelRenderF32[39] = clampNum(opts?.minReactive, 0.01, 0.0, 1.0);
       device.queue.writeBuffer(velRenderUniformBuf, 0, uVelRenderArr);
+      pass.setPipeline(state.resolvedPipe);
+      pass.setBindGroup(0, state.bg);
+      pass.setVertexBuffer(0, positionsBuf);
+      pass.setVertexBuffer(1, prevPositionsBuf);
+      pass.setVertexBuffer(2, strainAOBuf);
+      pass.setIndexBuffer(triVBuf, "uint32");
+      pass.drawIndexed(meshData.numTris * 3);
+      return true;
+    }
 
-      let bg = velRenderBGs.get(pipeKey);
-      if (!bg) {
-        const layout = resolvedPipe.getBindGroupLayout ? resolvedPipe.getBindGroupLayout(0) : undefined;
-        bg = device.createBindGroup({
-          label: prefix + "vel-render-bg",
-          layout,
-          entries: [{ binding: 0, resource: { buffer: velRenderUniformBuf } }],
-        });
-        velRenderBGs.set(pipeKey, bg);
-      }
+    function renderVelocity(
+      encoder: any,
+      targetView: any,
+      depthView: any,
+      viewProj: Float32Array | ArrayLike<number>,
+      prevViewProj?: Float32Array | ArrayLike<number> | null,
+      opts?: DeformableVelocityOptions,
+    ): boolean {
+      if (disposed || !encoder || !targetView || !viewProj || !hasSurfaceTris) return false;
+      if (typeof device.createRenderPipeline !== "function") return false;
+      const hasDepth = Boolean(depthView);
+      const depthFormat = (opts && opts.depthFormat) || "depth24plus";
+      if (!prepareVelocityState(depthFormat, hasDepth, opts)) return false;
 
       const loadOp = (opts && opts.loadOp) || (opts && opts.clear === false ? "load" : "clear");
       const inlineTiming = Boolean(opts?.inlineTiming ?? host?.inlineTiming);
@@ -6083,13 +6403,7 @@ interface DeformableSystem {
       }
 
       const pass = encoder.beginRenderPass(passDesc);
-      pass.setPipeline(resolvedPipe);
-      pass.setBindGroup(0, bg);
-      pass.setVertexBuffer(0, positionsBuf);
-      pass.setVertexBuffer(1, prevPositionsBuf);
-      pass.setVertexBuffer(2, strainAOBuf);
-      pass.setIndexBuffer(triVBuf, "uint32");
-      pass.drawIndexed(meshData.numTris * 3);
+      drawVelocity(pass, viewProj, prevViewProj, Object.assign({}, opts, { hasDepth }));
       pass.end();
       return true;
     }
@@ -6112,21 +6426,14 @@ interface DeformableSystem {
       step,
       copyPrevPositions,
       renderVelocity,
+      drawVelocity,
       setIterations,
       applyQualityTier,
       setSolverMode,
       setCollisionMode,
       setColliders,
       loadWeights,
-      buffers: () => ({
-        positions: positionsBuf,
-        normals: normalsBuf,
-        prevPositions: prevPositionsBuf,
-        strainAO: strainAOBuf,
-        indices: triVBuf,
-        scaleState: scaleStateBuf,
-        colliders: collidersBuf,
-      }),
+      buffers: () => buffersView,
       stats: (): DeformableStats => ({
         numVerts,
         kind,
@@ -6155,6 +6462,8 @@ interface DeformableSystem {
     NEDO_UNIFORM_BYTES,
     NEDO_V2_UNIFORM_BYTES,
     WGSL_STRAIN_WRINKLE,
+    WGSL_GRAD_INERTIAL_EXTERNAL,
+    WGSL_GRAD_TET_INTERNAL_CONTACT,
     WGSL_DEFORMABLE_VELOCITY_RENDER,
     WGSL_NEDO_V2_SHADERS: {
       WGSL_INERTIAL_PREDICT,

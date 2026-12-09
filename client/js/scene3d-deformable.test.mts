@@ -1055,3 +1055,49 @@ test("batchComputePass + fusedFastPath encodes one compute pass with dirty-track
 
   sys.dispose();
 });
+
+test("fused tet+contact, zero-alloc buffers(), live UV tangents, and drawVelocity into open pass", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  const positions = new Float32Array([
+    0, 0, 0,
+    1, 0, 0,
+    0, 1, 0,
+    0, 0, 1,
+    1, 1, 1,
+  ]);
+  const tets = new Uint32Array([0, 1, 2, 3, 1, 2, 3, 4]);
+  const uvs = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1, 0.5, 0.5]);
+  const tetData = api.buildTetMeshData(positions, tets, [0]);
+  const sys = api.createDeformableSystem(mock.device, tetData, {
+    substeps: 1,
+    iterations: 6,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    uvs,
+    batchComputePass: true,
+    fusedFastPath: true,
+    deferV1Pipelines: true,
+  });
+
+  const bufsA = sys.buffers();
+  const bufsB = sys.buffers();
+  assert.equal(bufsA, bufsB, "buffers() must return a zero-alloc retained view");
+  assert.equal(bufsA.uvs.usage & (GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE), GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE);
+  assert.equal(bufsA.tangents.usage & (GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE), GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.STORAGE);
+
+  const enc = mock.device.createCommandEncoder({ label: "tet-fused-step" });
+  assert.equal(sys.step(enc, { dt: 1 / 60, simTime: 0.5, wind: [2, 0, 0], dragCoeff: 0.002 }), true);
+  assert.equal(enc.passes.length, 1);
+  assert.ok(mock.state.pipelines.some((p) => p?.entryPoint === "grad_tet_internal_contact"));
+  assert.ok(!enc.passes[0].bindGroups.some((b) => String(b.bg?.desc?.label || "").includes("grad-tet:")));
+
+  const passEnc = mock.device.createCommandEncoder({ label: "shared-vel-enc" });
+  const openPass = passEnc.beginRenderPass({ label: "gosx-taa-velocity" });
+  const vp = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  assert.equal(sys.drawVelocity(openPass, vp, vp, { hasDepth: true, depthWriteEnabled: true, depthCompare: "less", encoding: "clipW" }), true);
+  assert.equal(passEnc.renderPasses.length, 1, "drawVelocity must draw into caller-owned render pass without opening a second pass");
+  assert.equal(passEnc.renderPasses[0].draws.length, 1);
+  openPass.end();
+
+  sys.dispose();
+});

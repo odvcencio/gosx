@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/runtimetest"
 	"m31labs.dev/gosx/scene"
+	"m31labs.dev/gosx/scene/shadergraph"
 )
 
 // deformableStudioRadiance builds a high-contrast photography studio HDRI with
@@ -123,6 +125,7 @@ window.ready = window.__gosx_engine_factories.GoSXScene3D({
 </script></body></html>`
 
 var allTopRowPins = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+var grommetTopPins = []int{0, 1, 2, 9, 10, 11, 18, 19, 20}
 
 func deformableTriadProps(withPostFX bool, mllURL string, envIBL scene.EnvironmentIBL) scene.Props {
 	no, yes := false, true
@@ -272,6 +275,17 @@ func deformableTriadProps(withPostFX bool, mllURL string, envIBL scene.Environme
 				},
 			},
 			scene.Mesh{
+				ID:            "emerald-backdrop-bar",
+				Geometry:      scene.BoxGeometry{Width: 1.5, Height: 0.34, Depth: 0.08},
+				Position:      scene.Vec3(0, 0.58, -1.05),
+				ReceiveShadow: true,
+				Material: scene.StandardMaterial{
+					Color:     "#f0ede6",
+					Roughness: 0.35,
+					Emissive:  0.25,
+				},
+			},
+			scene.Mesh{
 				ID:            "emerald-gel",
 				Geometry:      scene.BoxGeometry{Width: 0.96, Height: 0.96, Depth: 0.96},
 				Position:      scene.Vec3(0, 1.35, 0),
@@ -294,9 +308,12 @@ func deformableTriadProps(withPostFX bool, mllURL string, envIBL scene.Environme
 				CastShadow:    true,
 				ReceiveShadow: true,
 				Material: scene.StandardMaterial{
-					Color:     "#d9a944",
-					Metalness: 0.92,
-					Roughness: 0.24,
+					Color:              "#d9a944",
+					Metalness:          0.92,
+					Roughness:          0.24,
+					Anisotropy:         0.72,
+					Clearcoat:          0.35,
+					ClearcoatRoughness: 0.14,
 				},
 			},
 		),
@@ -307,7 +324,7 @@ func deformableTriadProps(withPostFX bool, mllURL string, envIBL scene.Environme
 				Kind:                scene.DeformableCloth,
 				UsePhysicsColliders: true,
 				WindCoupling:        0.9,
-				PinnedVertices:      append([]int(nil), allTopRowPins...),
+				PinnedVertices:      append([]int(nil), grommetTopPins...),
 				Solver:              solver(),
 				Material: scene.DeformableMaterial{
 					Density:          180,
@@ -337,15 +354,15 @@ func deformableTriadProps(withPostFX bool, mllURL string, envIBL scene.Environme
 				TargetObjectID:      "gold-shell",
 				Kind:                scene.DeformableShell,
 				UsePhysicsColliders: true,
-				WindCoupling:        0.35,
-				PinnedVertices:      append([]int(nil), allTopRowPins...),
+				WindCoupling:        0.65,
+				PinnedVertices:      append([]int(nil), grommetTopPins...),
 				Solver:              solver(),
 				Material: scene.DeformableMaterial{
 					Density:           320,
 					Thickness:         0.004,
 					Mu:                5000,
 					Lambda:            7500,
-					BendingStiffness:  0.65,
+					BendingStiffness:  0.35,
 					Friction:          0.45,
 					Damping:           0.45,
 					PlasticYieldAngle: 0.18,
@@ -673,7 +690,7 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 	bounds2 := img2.Bounds()
 	goldWarmPixels := 0
 	goldBrightPeak := 0
-	for y := bounds2.Min.Y + bounds2.Dy()/6; y < bounds2.Min.Y + bounds2.Dy()*2/3; y += 2 {
+	for y := bounds2.Min.Y + bounds2.Dy()/6; y < bounds2.Min.Y+bounds2.Dy()*2/3; y += 2 {
 		for x := bounds2.Min.X + bounds2.Dx()*2/3; x < bounds2.Max.X; x += 2 {
 			r32, g32, b32, _ := img2.At(x, y).RGBA()
 			r, g, b := int(r32>>8), int(g32>>8), int(b32>>8)
@@ -693,8 +710,8 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 		if st.WeightsLoaded < 1 {
 			t.Fatalf("expected weightsLoaded >= 1 when MLL weights served, got %d", st.WeightsLoaded)
 		}
-		if st.LastModelArch == "" {
-			t.Fatalf("expected non-empty lastModelArch when MLL weights loaded, got %q", st.LastModelArch)
+		if st.LastModelArch != "nedo_v2_newton" {
+			t.Fatalf("expected lastModelArch == %q when MLL weights loaded, got %q", "nedo_v2_newton", st.LastModelArch)
 		}
 	}
 	assertNoDeformableGPUErrors(t, browser)
@@ -754,13 +771,18 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
         return withSheen(pbr(baseTint * weave, 0.78, 0.02), 0.65)
     }
 }`
-	clothSurfaceMat, _, err := scene.CompileSelenaSurfaceV2([]byte(clothSurfaceSrc), scene.SelenaSurfaceV2Options{
-		SelenaMaterialOptions: scene.SelenaMaterialOptions{
-			Standard: scene.StandardMaterial{BlendMode: scene.BlendOpaque},
+	clothSurfaceMat, _, err := scene.CompileSelenaSurfaceV3([]byte(clothSurfaceSrc), scene.SelenaSurfaceV3Options{
+		SelenaSurfaceV2Options: scene.SelenaSurfaceV2Options{
+			SelenaMaterialOptions: scene.SelenaMaterialOptions{
+				Standard: scene.StandardMaterial{BlendMode: scene.BlendOpaque},
+			},
+			Lobes: scene.SelenaSurfaceV2Lobes{
+				SheenColor:     scene.SelenaSurfaceVec3(1.0, 0.55, 0.58),
+				SheenRoughness: scene.SelenaSurfaceFloat(0.45),
+			},
 		},
-		Lobes: scene.SelenaSurfaceV2Lobes{
-			SheenColor:     scene.SelenaSurfaceVec3(1.0, 0.55, 0.58),
-			SheenRoughness: scene.SelenaSurfaceFloat(0.45),
+		Overrides: []shadergraph.OverrideSpec{
+			{Name: "weaveContrast", Type: shadergraph.OverrideF32, Default: 0.14, Stage: shadergraph.StageFragment},
 		},
 	})
 	if err != nil {
@@ -790,8 +812,14 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
         for (var i = 0i; i < 4i; i = i + 1i) {
             let diff = mlLightDiffuse(i, n, geo.worldPos)
             let spec = mlLightSpecular(i, n, v, geo.worldPos, shininess)
-            lit = lit + (baseGold * diff * 0.7 + vec3f(1.0, 0.85, 0.5) * spec * 0.6) * s0
+            var shadow = 1.0
+            if (i == 0i) {
+                shadow = s0
+            }
+            lit = lit + (baseGold * diff * 0.7 + vec3f(1.0, 0.85, 0.5) * spec * 0.6) * shadow
         }
+        let fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0)
+        lit = lit + vec3f(0.45, 0.72, 1.0) * fresnel * 0.45
         return lit
     }
 }`
@@ -857,6 +885,18 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
 				ShadowBias:     0.0005,
 				ShadowCascades: 2,
 			},
+			scene.DirectionalLight{
+				ID:        "cool-rim",
+				Color:     "#8ec8ff",
+				Intensity: 1.5,
+				Direction: scene.Vec3(0.75, -0.35, -0.45),
+			},
+			scene.PointLight{
+				ID:        "gold-spec-point",
+				Color:     "#ffe4ad",
+				Intensity: 7.5,
+				Position:  scene.Vec3(2.35, 2.25, 2.05),
+			},
 			scene.HemisphereLight{
 				ID:          "hemi-fill",
 				SkyColor:    "#d9e6ff",
@@ -879,6 +919,14 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
 				Material:      clothSurfaceMat,
 			},
 			scene.Mesh{
+				ID:            "selena-gold-orb",
+				Geometry:      scene.SphereGeometry{Radius: 0.36, Segments: 24},
+				Position:      scene.Vec3(1.35, 1.15, -0.42),
+				CastShadow:    true,
+				ReceiveShadow: true,
+				Material:      scene.StandardMaterial{Color: "#5c4a32", Metalness: 0.7, Roughness: 0.35},
+			},
+			scene.Mesh{
 				ID:            "selena-mesh-shell",
 				Geometry:      scene.BoxGeometry{Width: 1.8, Height: 1.9, Depth: 0.02},
 				Position:      scene.Vec3(1.35, 1.55, 0.0),
@@ -893,18 +941,19 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
 				TargetObjectID: "selena-cloth-banner",
 				Kind:           scene.DeformableCloth,
 				WindCoupling:   0.9,
-				PinnedVertices: append([]int(nil), allTopRowPins...),
+				PinnedVertices: append([]int(nil), grommetTopPins...),
 				Solver:         solver,
 				Material:       scene.DeformableMaterial{Density: 180, Mu: 1600, Lambda: 950, BendingStiffness: 0.09, Damping: 0.35},
 			},
 			{
-				ID:             "selena-full-shell",
-				TargetObjectID: "selena-mesh-shell",
-				Kind:           scene.DeformableShell,
-				WindCoupling:   0.7,
-				PinnedVertices: append([]int(nil), allTopRowPins...),
-				Solver:         solver,
-				Material:       scene.DeformableMaterial{Density: 260, Thickness: 0.004, Mu: 3800, Lambda: 6200, BendingStiffness: 0.45, Damping: 0.4},
+				ID:                  "selena-full-shell",
+				TargetObjectID:      "selena-mesh-shell",
+				Kind:                scene.DeformableShell,
+				UsePhysicsColliders: true,
+				WindCoupling:        0.7,
+				PinnedVertices:      append([]int(nil), grommetTopPins...),
+				Solver:              solver,
+				Material:            scene.DeformableMaterial{Density: 260, Thickness: 0.004, Mu: 3800, Lambda: 6200, BendingStiffness: 0.45, Damping: 0.4},
 			},
 		},
 	}
@@ -914,8 +963,9 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
 	img1 := decodeAndSavePNG(t, shot1, "05-selena-initial.png")
 	stInitial := readDeformableStats(t, browser)
 
-	targetSteps := stInitial.Steps + 20
-	browser.waitFor(t, fmt.Sprintf(`(window.__gosx_scene3d_deformable_api?.stats?.steps || 0) >= %d`, targetSteps), 30*time.Second, "20 deformable Selena steps")
+	browser.eval(t, `(() => { window.stageHandle.setDeformableWind(4.2, 0.3, -4.6); return true; })()`, nil)
+	targetSteps := stInitial.Steps + 25
+	browser.waitFor(t, fmt.Sprintf(`(window.__gosx_scene3d_deformable_api?.stats?.steps || 0) >= %d`, targetSteps), 30*time.Second, "25 deformable Selena steps")
 	time.Sleep(350 * time.Millisecond)
 
 	shot2 := browser.screenshotElement(t, "#s canvas")
@@ -939,7 +989,8 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
 	bounds := img2.Bounds()
 	crimsonSurfacePx := 0
 	goldMeshPx := 0
-	for y := bounds.Min.Y + bounds.Dy()/8; y < bounds.Min.Y + bounds.Dy()*3/4; y += 2 {
+	var goldLumas []int
+	for y := bounds.Min.Y + bounds.Dy()/8; y < bounds.Min.Y+bounds.Dy()*3/4; y += 2 {
 		for x := bounds.Min.X; x < bounds.Max.X; x += 2 {
 			r32, g32, b32, _ := img2.At(x, y).RGBA()
 			r, g, b := int(r32>>8), int(g32>>8), int(b32>>8)
@@ -948,19 +999,36 @@ func TestDeformableSelenaMaterialsOnTheGPU(t *testing.T) {
 			}
 			if x >= bounds.Min.X+bounds.Dx()/2 && r > 80 && g > 55 && r > b+30 {
 				goldMeshPx++
+				goldLumas = append(goldLumas, (299*r+587*g+114*b)/1000)
 			}
 		}
 	}
+	sort.Ints(goldLumas)
+	goldLumaSpread := 0
+	if len(goldLumas) >= 10 {
+		goldLumaSpread = goldLumas[len(goldLumas)*9/10] - goldLumas[len(goldLumas)/10]
+	}
 	st := readDeformableStats(t, browser)
-	t.Logf("selena deformable stats: %+v (diff=%d crimsonSurfacePx=%d goldMeshPx=%d fallback=%q customFallback=%q)", st, diff, crimsonSurfacePx, goldMeshPx, fallbackCount, customMatFallback)
+	t.Logf("selena deformable stats: %+v (diff=%d crimsonSurfacePx=%d goldMeshPx=%d goldLumaSpread=%d fallback=%q customFallback=%q)", st, diff, crimsonSurfacePx, goldMeshPx, goldLumaSpread, fallbackCount, customMatFallback)
 	if st.ActiveCount != 2 || st.Draws < 20 || st.ShadowDraws < 20 {
 		t.Fatalf("expected 2 active Selena deformables with >=20 draws/shadowDraws, got %+v", st)
+	}
+	if mllURL != "" {
+		if st.WeightsLoaded < 2 {
+			t.Fatalf("expected weightsLoaded >= 2 when MLL weights served, got %d", st.WeightsLoaded)
+		}
+		if st.LastModelArch != "nedo_v2_newton" {
+			t.Fatalf("expected lastModelArch == %q when MLL weights loaded, got %q", "nedo_v2_newton", st.LastModelArch)
+		}
 	}
 	if crimsonSurfacePx < 300 {
 		t.Fatalf("expected visible crimson Selena surface cloth on left, got %d pixels", crimsonSurfacePx)
 	}
 	if goldMeshPx < 300 {
 		t.Fatalf("expected visible gold full-Selena mesh shell on right, got %d pixels\nconsole=%s", goldMeshPx, browser.Console())
+	}
+	if goldLumaSpread < 8 {
+		t.Fatalf("expected multi-tone gold fold shading (p90-p10 luma spread >= 8), got %d", goldLumaSpread)
 	}
 	assertNoDeformableGPUErrors(t, browser)
 }

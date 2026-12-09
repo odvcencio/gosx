@@ -213,38 +213,38 @@ func (s DeformableSolverConfig) legacyProps() map[string]any {
 // Deformable declares a GPU-simulated cloth, soft-body, or thin-shell mesh
 // coupled to a scene object via the compute bus (RoleVertex).
 type Deformable struct {
-	ID                  string                 `json:"id"`
-	TargetObjectID      string                 `json:"targetObjectId"`
-	Kind                DeformableKind         `json:"kind,omitempty"`
-	Material            DeformableMaterial     `json:"material,omitzero"`
-	Solver              DeformableSolverConfig `json:"solver,omitzero"`
-	SkinnedBodyID       string                 `json:"skinnedBodyId,omitempty"`
+	ID             string                 `json:"id"`
+	TargetObjectID string                 `json:"targetObjectId"`
+	Kind           DeformableKind         `json:"kind,omitempty"`
+	Material       DeformableMaterial     `json:"material,omitzero"`
+	Solver         DeformableSolverConfig `json:"solver,omitzero"`
+	SkinnedBodyID  string                 `json:"skinnedBodyId,omitempty"`
 	// UsePhysicsColliders opts this deformable into packing active analytical
 	// scene colliders onto the GPU (up to 64, planes first then nearest).
 	// Defaults to false so deformables stay collision-free unless opted in.
-	UsePhysicsColliders bool                   `json:"usePhysicsColliders,omitempty"`
-	WindCoupling        float64                `json:"windCoupling,omitempty"`
-	OceanCoupling       float64                `json:"oceanCoupling,omitempty"`
-	PinnedVertices      []int                  `json:"pinnedVertices,omitempty"`
-	Enabled             *bool                  `json:"enabled,omitempty"`
+	UsePhysicsColliders bool    `json:"usePhysicsColliders,omitempty"`
+	WindCoupling        float64 `json:"windCoupling,omitempty"`
+	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
+	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
+	Enabled             *bool   `json:"enabled,omitempty"`
 }
 
 // DeformableIR is the lowered wire representation of one Deformable declaration.
 type DeformableIR struct {
-	ID                  string                 `json:"id"`
-	TargetObjectID      string                 `json:"targetObjectId"`
-	Kind                DeformableKind         `json:"kind,omitempty"`
-	Material            DeformableMaterial     `json:"material,omitzero"`
-	Solver              DeformableSolverConfig `json:"solver,omitzero"`
-	SkinnedBodyID       string                 `json:"skinnedBodyId,omitempty"`
+	ID             string                 `json:"id"`
+	TargetObjectID string                 `json:"targetObjectId"`
+	Kind           DeformableKind         `json:"kind,omitempty"`
+	Material       DeformableMaterial     `json:"material,omitzero"`
+	Solver         DeformableSolverConfig `json:"solver,omitzero"`
+	SkinnedBodyID  string                 `json:"skinnedBodyId,omitempty"`
 	// UsePhysicsColliders opts this deformable into packing active analytical
 	// scene colliders onto the GPU (up to 64, planes first then nearest).
 	// Defaults to false so deformables stay collision-free unless opted in.
-	UsePhysicsColliders bool                   `json:"usePhysicsColliders,omitempty"`
-	WindCoupling        float64                `json:"windCoupling,omitempty"`
-	OceanCoupling       float64                `json:"oceanCoupling,omitempty"`
-	PinnedVertices      []int                  `json:"pinnedVertices,omitempty"`
-	Enabled             *bool                  `json:"enabled,omitempty"`
+	UsePhysicsColliders bool    `json:"usePhysicsColliders,omitempty"`
+	WindCoupling        float64 `json:"windCoupling,omitempty"`
+	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
+	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
+	Enabled             *bool   `json:"enabled,omitempty"`
 }
 
 // IsEnabled reports whether d is active (Enabled defaults to true when nil).

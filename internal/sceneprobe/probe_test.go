@@ -280,11 +280,11 @@ func TestNeedsRibbonsReadsBothShapes(t *testing.T) {
 // do not count.
 func TestNeedsDeformableReadsBothShapes(t *testing.T) {
 	for raw, want := range map[string]bool{
-		`{}`: false,
-		`{"deformables":[]}`:                                           false,
-		`{"deformables":null}`:                                         false,
-		`{"deformables":[{"id":"cape","enabled":false}]}`:              false,
-		`{"deformables":[{"id":"cape","targetObjectId":"hero-cape"}]}`: true,
+		`{}`:                   false,
+		`{"deformables":[]}`:   false,
+		`{"deformables":null}`: false,
+		`{"deformables":[{"id":"cape","enabled":false}]}`:                false,
+		`{"deformables":[{"id":"cape","targetObjectId":"hero-cape"}]}`:   true,
 		`{"scene":{"deformables":[{"id":"cape","targetObjectId":"c"}]}}`: true,
 		`{"scene":{"deformables":[{"id":"cape","enabled":false}]}}`:      false,
 		`{"ribbons":[{"id":"trail"}]}`:                                   false,

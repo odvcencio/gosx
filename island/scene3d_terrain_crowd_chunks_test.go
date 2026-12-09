@@ -140,11 +140,11 @@ func TestScene3DRibbonURLIsContentGated(t *testing.T) {
 // gives the hashed manifest URL.
 func TestScene3DDeformableURLIsContentGated(t *testing.T) {
 	withDeformable := scene.Props{
-		Graph: scene.NewGraph(scene.Mesh{ID: "cape", Geometry: scene.BoxGeometry{Width: 1, Height: 2, Depth: 0.05}}),
+		Graph:       scene.NewGraph(scene.Mesh{ID: "cape", Geometry: scene.BoxGeometry{Width: 1, Height: 2, Depth: 0.05}}),
 		Deformables: []scene.Deformable{{ID: "cape-sim", TargetObjectID: "cape"}},
 	}
 	disabled := scene.Props{
-		Graph: scene.NewGraph(scene.Mesh{ID: "cape", Geometry: scene.BoxGeometry{Width: 1, Height: 2, Depth: 0.05}}),
+		Graph:       scene.NewGraph(scene.Mesh{ID: "cape", Geometry: scene.BoxGeometry{Width: 1, Height: 2, Depth: 0.05}}),
 		Deformables: []scene.Deformable{{ID: "cape-sim", TargetObjectID: "cape", Enabled: scene.Bool(false)}},
 	}
 	plain := scene.Props{Graph: scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}})}

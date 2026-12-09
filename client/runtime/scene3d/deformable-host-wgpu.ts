@@ -41,8 +41,6 @@
     shadowInfo?: () => DeformableHostShadowInfo;
     destroyGPUResource?: (res: any) => void;
     number?: (val: any, fallback: number) => number;
-    colorRGBA?: (val: any, fallback: [number, number, number, number]) => [number, number, number, number];
-    srgbToLinear?: (channel: number) => number;
   }
 
   function defaultNum(val: any, fallback: number): number {
@@ -609,11 +607,6 @@
     function destroyEntry(entry: any): void {
       if (!entry) return;
       try { entry.system && typeof entry.system.dispose === "function" && entry.system.dispose(); } catch (_err) {}
-      destroyGPUResource(entry.uvBuf);
-      destroyGPUResource(entry.tangentBuf);
-      entry.uvBuf = null;
-      entry.tangentBuf = null;
-      entry.selenaOwner = null;
       entry.drawRecord = null;
       entry.onDrawn = null;
     }
@@ -668,18 +661,39 @@
       });
     }
 
-    function syncAndStep(encoder: any, bundle: any, dt: number, frameMeta: any): number {
+    const enabledDefs: Array<{ key: string; def: any }> = [];
+    const liveKeys = new Set<string>();
+    const objectMap = new Map<string, any>();
+    const stepQueue: Array<{
+      entry: any;
+      windVec: [number, number, number];
+      dragCoeff: number;
+      liftCoeff: number;
+      grav: [number, number, number];
+      damping: number | undefined;
+    }> = [];
+    const FIXED_STEP_DT = 1 / 60;
+    const MAX_TICKS_PER_FRAME = 3;
+    let simAccumulator = 0;
+    let simClockTime = 0;
+    let lastSceneTime: number | null = null;
+
+    function syncAndStep(encoder: any, bundle: any, dtOrMeta?: any, frameMetaArg?: any): number {
+      const frameMeta = dtOrMeta && typeof dtOrMeta === "object" ? dtOrMeta : frameMetaArg;
+      const explicitDt = typeof dtOrMeta === "number" ? dtOrMeta : undefined;
       if (disposed || !s || !s.device || !encoder) return 0;
       const stepCpuStart = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : 0;
       const defs = bundle && Array.isArray(bundle.deformables) ? bundle.deformables : null;
       const api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_deformable_api : null;
       if (!defs || defs.length === 0 || !api || typeof api.createDeformableSystem !== "function") {
         if (entries.size > 0) clearAllEntries();
+        lastSceneTime = null;
+        simAccumulator = 0;
         return 0;
       }
 
-      const enabledDefs: Array<{ key: string; def: any }> = [];
-      const liveKeys = new Set<string>();
+      enabledDefs.length = 0;
+      liveKeys.clear();
       for (let i = 0; i < defs.length; i++) {
         const d = defs[i];
         if (!d || d.enabled === false || !d.targetObjectId) continue;
@@ -702,7 +716,7 @@
         return 0;
       }
 
-      const objectMap = new Map<string, any>();
+      objectMap.clear();
       const registerObjs = (list: any): void => {
         if (!Array.isArray(list)) return;
         for (let j = 0; j < list.length; j++) {
@@ -795,6 +809,8 @@
             },
             batchComputePass: true,
             fusedFastPath: true,
+            uvs: geom.uvs,
+            deferV1Pipelines: Boolean(modelUrl),
             labelPrefix: "gosx-deformable-" + item.key + "-",
             host: hostOpts,
           };
@@ -804,26 +820,7 @@
           }
           const system = api.createDeformableSystem(s.device, meshData, createOpts);
           hostStats.systemsCreated++;
-          const uvBytes = Math.max(8, geom.uvs.byteLength);
-          const uvBuf = s.device.createBuffer({
-            label: "gosx-deformable-uv-" + item.key,
-            size: (uvBytes + 3) & ~3,
-            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-          });
-          s.device.queue.writeBuffer(uvBuf, 0, geom.uvs);
-          const tangents = new Float32Array(meshData.numVerts * 4);
-          for (let ti = 0; ti < meshData.numVerts; ti++) {
-            tangents[ti * 4] = 1.0;
-            tangents[ti * 4 + 3] = 1.0;
-          }
-          const tangentBuf = s.device.createBuffer({
-            label: "gosx-deformable-tangent-" + item.key,
-            size: Math.max(16, (tangents.byteLength + 3) & ~3),
-            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-          });
-          s.device.queue.writeBuffer(tangentBuf, 0, tangents);
           const doubleSided = defKind === "softbody" ? Boolean(obj.doubleSided) : (obj.doubleSided !== false);
-          const selenaOwner = { id: targetId, doubleSided, directVertices: false };
           const onDrawn = () => {
             hostStats.draws++;
             onTelemetry("deformable-surface", 1);
@@ -831,14 +828,13 @@
           const drawRecord: any = {
             positions: null,
             normals: null,
-            uvs: uvBuf,
-            tangents: tangentBuf,
+            uvs: null,
+            tangents: null,
             strainAO: null,
             indices: null,
             indexCount: meshData.numTris * 3,
             numVerts: meshData.numVerts,
             doubleSided,
-            owner: selenaOwner,
             bind(pass: any, attr: any): boolean {
               const src = attr.source, c = attr.components;
               const buf = src === "positions" && c === 3 ? drawRecord.positions
@@ -872,9 +868,6 @@
             configKey: nextConfigKey,
             center: geom.center,
             system,
-            uvBuf,
-            tangentBuf,
-            selenaOwner,
             onDrawn,
             drawRecord,
             numVerts: meshData.numVerts,
@@ -940,25 +933,50 @@
       const defTimeScale = mountAny && Number.isFinite(mountAny.__gosxScene3DDeformableTimeScale)
         ? Math.max(0, Math.min(4, Number(mountAny.__gosxScene3DDeformableTimeScale)))
         : 1;
+      let rawDelta = 0;
+      if (frameMeta && Number.isFinite(frameMeta.sceneTime)) {
+        const sceneTime = Number(frameMeta.sceneTime);
+        if (lastSceneTime === null || sceneTime < lastSceneTime) {
+          lastSceneTime = sceneTime;
+          rawDelta = 0;
+        } else {
+          rawDelta = sceneTime - lastSceneTime;
+          lastSceneTime = sceneTime;
+          if (rawDelta > 0.25) rawDelta = FIXED_STEP_DT;
+        }
+      } else if (frameMeta && Number.isFinite(frameMeta.displayDeltaMS)) {
+        rawDelta = Math.max(0, Math.min(0.25, Number(frameMeta.displayDeltaMS) * 0.001));
+      } else if (Number.isFinite(explicitDt)) {
+        rawDelta = Math.max(0, Math.min(0.25, explicitDt as number));
+      } else {
+        rawDelta = FIXED_STEP_DT;
+      }
+      const scaledDelta = rawDelta * defTimeScale;
+      if (scaledDelta > 0) {
+        simAccumulator = Math.min(FIXED_STEP_DT * MAX_TICKS_PER_FRAME, simAccumulator + scaledDelta);
+      }
+      let ticksToRun = Math.min(MAX_TICKS_PER_FRAME, Math.floor((simAccumulator + 1e-6) / FIXED_STEP_DT));
       if (defTimeScale <= 0) {
+        ticksToRun = 0;
+        simAccumulator = 0;
+      } else if (ticksToRun > 0) {
+        simAccumulator = Math.max(0, simAccumulator - ticksToRun * FIXED_STEP_DT);
+      }
+      if (ticksToRun === 0) {
+        entries.forEach((entry) => {
+          if (activeTargets.has(entry.targetObjectId) && typeof entry.system.copyPrevPositions === "function") {
+            entry.system.copyPrevPositions(encoder);
+          }
+        });
         return activeTargets.size;
       }
-      const clampedDt = Math.max(1 / 1200, Math.min(1 / 20, (Number.isFinite(dt) && dt > 0 ? dt : 1 / 60) * defTimeScale));
       let steppedAny = false;
       const envWind = bundle.environment && bundle.environment.wind;
       const dynWind = mountAny && Array.isArray(mountAny.__gosxScene3DDeformableWind) && mountAny.__gosxScene3DDeformableWind.length >= 3
         ? mountAny.__gosxScene3DDeformableWind
         : null;
 
-      const stepQueue: Array<{
-        entry: any;
-        windVec: [number, number, number];
-        dragCoeff: number;
-        liftCoeff: number;
-        grav: [number, number, number];
-        damping: number | undefined;
-      }> = [];
-
+      stepQueue.length = 0;
       entries.forEach((entry) => {
         if (!activeTargets.has(entry.targetObjectId)) return;
         const d = entry.def || {};
@@ -972,7 +990,7 @@
         } else {
           entry.system.setColliders(null, 0);
         }
-        const wc = num(d.windCoupling, 0);
+        const wc = Math.max(0, num(d.windCoupling, 0));
         let windVec: [number, number, number] = [0, 0, 0];
         let dragCoeff = 0;
         let liftCoeff = 0;
@@ -982,7 +1000,7 @@
           const dirY = num(envWind.directionY, 0);
           const dirZ = num(envWind.directionZ, 0.25);
           const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
-          windVec = [(dirX / dLen) * ws * wc, (dirY / dLen) * ws * wc, (dirZ / dLen) * ws * wc];
+          windVec = [(dirX / dLen) * ws, (dirY / dLen) * ws, (dirZ / dLen) * ws];
           dragCoeff = 0.0022 * wc;
           liftCoeff = 0.0007 * wc;
         }
@@ -991,7 +1009,7 @@
           const dyW = Number(dynWind[1]) || 0;
           const dzW = Number(dynWind[2]) || 0;
           if (dxW !== 0 || dyW !== 0 || dzW !== 0) {
-            windVec = [windVec[0] + dxW * wc, windVec[1] + dyW * wc, windVec[2] + dzW * wc];
+            windVec = [windVec[0] + dxW, windVec[1] + dyW, windVec[2] + dzW];
             dragCoeff = Math.max(dragCoeff, 0.0028 * wc);
             liftCoeff = Math.max(liftCoeff, 0.0009 * wc);
           }
@@ -1009,48 +1027,57 @@
         });
       });
 
-      const canSharePass = stepQueue.length > 1 && typeof encoder.beginComputePass === "function";
-      if (canSharePass) {
-        for (let qi = 0; qi < stepQueue.length; qi++) {
-          const item = stepQueue[qi]!;
-          if (typeof item.entry.system.copyPrevPositions === "function") {
-            item.entry.system.copyPrevPositions(encoder);
-          }
-        }
-      }
-      const sharedComputePass = canSharePass
-        ? encoder.beginComputePass({ label: "gosx-deformable-shared-step" })
-        : undefined;
-      let totalDispatches = 0;
-      let maxPasses = 0;
+      // Snapshot displayed previous positions ONCE per rendered frame across multi-tick catch-up.
       for (let qi = 0; qi < stepQueue.length; qi++) {
         const item = stepQueue[qi]!;
-        const ok = item.entry.system.step(encoder, {
-          dt: clampedDt,
-          gravity: item.grav,
-          wind: item.windVec,
-          dragCoeff: item.dragCoeff,
-          liftCoeff: item.liftCoeff,
-          damping: item.damping,
-          inlineTiming,
-          sharedComputePass,
-          skipSubstepCopy: canSharePass,
-        });
-        if (ok) {
-          steppedAny = true;
-          if (typeof item.entry.system.stats === "function") {
-            const sysStats = item.entry.system.stats();
-            if (sysStats) {
-              if (sysStats.modelArch) hostStats.lastModelArch = String(sysStats.modelArch);
-              if (Number.isFinite(sysStats.latentDim)) hostStats.lastLatentDim = Number(sysStats.latentDim);
-              if (Number.isFinite(sysStats.lastPassesEncoded)) maxPasses = Math.max(maxPasses, Number(sysStats.lastPassesEncoded));
-              if (Number.isFinite(sysStats.lastDispatchesEncoded)) totalDispatches += Number(sysStats.lastDispatchesEncoded);
+        if (typeof item.entry.system.copyPrevPositions === "function") {
+          item.entry.system.copyPrevPositions(encoder);
+        }
+      }
+      const canSharePass = stepQueue.length > 1 && typeof encoder.beginComputePass === "function";
+      let totalDispatches = 0;
+      let maxPasses = 0;
+      for (let tk = 0; tk < ticksToRun; tk++) {
+        simClockTime += FIXED_STEP_DT;
+        const sharedComputePass = canSharePass
+          ? encoder.beginComputePass({ label: "gosx-deformable-shared-step-" + tk })
+          : undefined;
+        let tickDispatches = 0;
+        let tickPasses = 0;
+        for (let qi = 0; qi < stepQueue.length; qi++) {
+          const item = stepQueue[qi]!;
+          const ok = item.entry.system.step(encoder, {
+            dt: FIXED_STEP_DT,
+            simTime: simClockTime,
+            gravity: item.grav,
+            wind: item.windVec,
+            dragCoeff: item.dragCoeff,
+            liftCoeff: item.liftCoeff,
+            damping: item.damping,
+            inlineTiming,
+            sharedComputePass,
+            skipSubstepCopy: true,
+          });
+          if (ok) {
+            steppedAny = true;
+            if (typeof item.entry.system.stats === "function") {
+              const sysStats = item.entry.system.stats();
+              if (sysStats) {
+                if (sysStats.modelArch) hostStats.lastModelArch = String(sysStats.modelArch);
+                if (Number.isFinite(sysStats.latentDim)) hostStats.lastLatentDim = Number(sysStats.latentDim);
+                if (Number.isFinite(sysStats.lastPassesEncoded)) tickPasses = Math.max(tickPasses, Number(sysStats.lastPassesEncoded));
+                if (Number.isFinite(sysStats.lastDispatchesEncoded)) tickDispatches += Number(sysStats.lastDispatchesEncoded);
+              }
             }
           }
         }
-      }
-      if (sharedComputePass) {
-        sharedComputePass.end();
+        if (sharedComputePass) {
+          sharedComputePass.end();
+        }
+        if (tk === ticksToRun - 1) {
+          totalDispatches = tickDispatches;
+          maxPasses = tickPasses;
+        }
       }
       if (steppedAny) {
         hostStats.steps++;
@@ -1111,19 +1138,41 @@
       const entry = targetEntries.get(targetObjectId);
       if (!entry || !(entry.indexCount > 0)) return null;
       const bufs = entry.system && typeof entry.system.buffers === "function" ? entry.system.buffers() : null;
-      if (!bufs || !bufs.positions || !bufs.normals || !bufs.indices || !entry.uvBuf || !entry.tangentBuf) return null;
+      if (!bufs || !bufs.positions || !bufs.normals || !bufs.uvs || !bufs.tangents || !bufs.indices) return null;
       const rec = entry.drawRecord;
       rec.positions = bufs.positions;
       rec.normals = bufs.normals;
-      rec.uvs = entry.uvBuf;
-      rec.tangents = entry.tangentBuf;
+      rec.uvs = bufs.uvs;
+      rec.tangents = bufs.tangents;
       rec.strainAO = bufs.strainAO || null;
       rec.indices = bufs.indices;
       rec.indexCount = entry.indexCount;
       rec.numVerts = entry.numVerts;
       rec.doubleSided = entry.doubleSided;
-      rec.owner = entry.selenaOwner;
       return rec;
+    }
+
+    function drawVelocity(pass: any, viewProj: any, prevViewProj: any, jitter?: [number, number], prevJitter?: [number, number]): number {
+      if (disposed || activeTargets.size === 0 || !pass || !viewProj) return 0;
+      let drawn = 0;
+      const clipJitter: [number, number] = jitter ? [2 * jitter[0], -2 * jitter[1]] : [0, 0];
+      const clipPrevJitter: [number, number] = prevJitter ? [2 * prevJitter[0], -2 * prevJitter[1]] : [0, 0];
+      entries.forEach((entry) => {
+        if (!activeTargets.has(entry.targetObjectId) || typeof entry.system.drawVelocity !== "function") return;
+        const ok = entry.system.drawVelocity(pass, viewProj, prevViewProj, {
+          format: "rgba16float",
+          hasDepth: true,
+          depthFormat: "depth24plus",
+          depthWriteEnabled: true,
+          depthCompare: "less",
+          cullMode: entry.doubleSided ? "none" : "back",
+          jitter: clipJitter,
+          prevJitter: clipPrevJitter,
+          encoding: "clipW",
+        });
+        if (ok) drawn++;
+      });
+      return drawn;
     }
 
     function renderVelocity(encoder: any, targetView: any, depthView: any, viewProj: any, prevViewProj: any, inlineTiming: boolean): boolean {
@@ -1164,6 +1213,7 @@
       getDrawRecord,
       drawShadows,
       renderVelocity,
+      drawVelocity,
       hasActive: () => !disposed && activeTargets.size > 0,
       activeCount: () => (disposed ? 0 : activeTargets.size),
       activeTargetIds: () => activeTargets,

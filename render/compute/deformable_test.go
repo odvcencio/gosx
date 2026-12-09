@@ -429,7 +429,7 @@ func TestDeformablePassLocalFrameHookAndNewtonConfig(t *testing.T) {
 
 	trace := &localFrameTraceRecorder{traceRecorder: traceRecorder{queue: dev.queue}}
 	pass, err := NewDeformablePass(DeformablePassConfig{
-		MeshKey: "object:banner",
+		MeshKey:  "object:banner",
 		NumVerts: 4,
 		Buffers: NeDOBindingSet{
 			Positions:  posBuf,

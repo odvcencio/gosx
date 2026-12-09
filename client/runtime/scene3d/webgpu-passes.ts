@@ -2199,8 +2199,8 @@
       if (defRec) { if (defRec.bind(pass, attr)) return true; if (attr.source !== "custom") return false; }
       return webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, attr, obj, offset, count);
     }
-    function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "", forceDoubleSided = false) {
-      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = forceDoubleSided || wgpuObjectIsDoubleSided(obj, material);
+    function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "") {
+      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(obj, material);
       var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
       if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
@@ -2266,16 +2266,16 @@
       // render/bundle/shadow_drift_test.go measures that move and pins all
       // three settings. See client/js/12-scene-geometry-winding.test.mjs for
       // the winding numbers.
-      var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj), selenaObj = defRec ? defRec.owner : obj;
-      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, selenaObj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
+      var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj); if (defRec) { if (defRec.doubleSided) obj.doubleSided = true; obj.directVertices = false; }
+      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
       if (selenaResource) {
         worldBuffersBound = false;
-        var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(selenaObj, reflectedDirect);
+        var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(obj, reflectedDirect);
         if (currentPipelineKind !== selenaKey) {
           pass.setPipeline(wgpuRequirePipeline(selenaResource.pipeline));
           currentPipelineKind = selenaKey;
         }
-        var selenaBG = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, mat, selenaResource, selenaObj);
+        var selenaBG = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, mat, selenaResource, obj);
         if (selenaBG) {
           pass.setBindGroup(0, selenaBG);
           var allBound = true;
@@ -2297,7 +2297,7 @@
       const getMatBG = (m: any, r: any, o: any) => createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, m, r, o, lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout);
       const uv1 = window.__gosx_scene3d_asset_ext.uv1;
       if (isSkinned || defRec) {
-        bindPBRPipeline(reflectedDirect, mat, "", defRec?.doubleSided);
+        bindPBRPipeline(reflectedDirect, mat);
         var dynBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG), dynOwner = defRec ? dynBG : (mat || obj);
         if (matIndex !== lastMaterialIndex || receiveShadow !== lastReceiveShadow || dynOwner !== lastMaterialOwner || lastModelOffset !== 0) {
           pass.setBindGroup(1, dynBG, [0]); lastModelOffset = 0; lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = dynOwner;

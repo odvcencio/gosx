@@ -328,9 +328,10 @@ test("mount, backend selector, and WebGPU renderer source-set wire lazy deformab
   const webgpuSources = rendererBackendSources("webgpu");
   const combinedWebgpuSrc = webgpuSources.map((rel) => fs.readFileSync(path.join(__dirname, rel), "utf8")).join("\n");
 
-  assert.match(mountSrc, /ensureSceneGatedFeatureLoaded\(\s*"deformable"\s*,\s*"gosxScene3dDeformableUrl"\s*,\s*""\s*\)/);
+  assert.match(mountSrc, /"deformable",\s*"gosxScene3dDeformableUrl"/);
   assert.match(mountSrc, /reason:\s*"deformable"/);
   assert.match(mountSrc, /latestBundle\.deformables\s*=/);
+  assert.match(mountSrc, /effectiveBundle\.deformables\s*=/);
   assert.match(mountSrc, /setDeformableTimeScale\(/);
   assert.match(mountSrc, /setDeformableWind\(/);
   assert.match(backendSrc, /function scenePrefersWebGPU\([\s\S]*?deformables/);
@@ -359,6 +360,10 @@ test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers e
   const api = ctx.__gosx_scene3d_deformable_api;
   const shaders = {
     ...api.WGSL_NEDO_V2_SHADERS,
+    WGSL_STRAIN_WRINKLE: api.WGSL_STRAIN_WRINKLE,
+    WGSL_GRAD_INERTIAL_EXTERNAL: api.WGSL_GRAD_INERTIAL_EXTERNAL,
+    WGSL_GRAD_TET_INTERNAL_CONTACT: api.WGSL_GRAD_TET_INTERNAL_CONTACT,
+    WGSL_DEFORMABLE_VELOCITY_RENDER: api.WGSL_DEFORMABLE_VELOCITY_RENDER,
     shadowVertex: api.WGSL_DEFORMABLE_SHADOW_VERTEX,
   };
   assert.ok(api.WGSL_NEDO_V2_SHADERS && Object.keys(api.WGSL_NEDO_V2_SHADERS).length >= 11);
@@ -530,9 +535,6 @@ test("getDrawRecord exposes live GPU buffers, Selena identity owner, and tangent
   assert.ok(rec.positions && rec.normals && rec.uvs && rec.tangents && rec.strainAO && rec.indices);
   assert.equal(rec.doubleSided, true);
   assert.ok(rec.indexCount > 0 && rec.numVerts > 0);
-  assert.equal(rec.selenaOwner?.id ?? rec.owner.id, "banner");
-  assert.equal(rec.owner.directVertices, false, "world-space deformables must use identity model matrix in Selena");
-  assert.equal(rec.owner.doubleSided, true);
   assert.equal(host.getDrawRecord("unknown-id"), null);
 
   // bind binds builtin and custom strainAO slots cleanly and rejects unknown custom names
@@ -547,7 +549,7 @@ test("getDrawRecord exposes live GPU buffers, Selena identity owner, and tangent
   rec.draw(attrPass, true);
   attrPass.end();
 
-  const tangentWrites = state.writeBufferCalls.filter((w) => String(w.buf.label).includes("gosx-deformable-tangent-banner-cloth"));
+  const tangentWrites = state.writeBufferCalls.filter((w) => String(w.buf.label).includes("gosx-deformable-banner-cloth-tangents"));
   assert.equal(tangentWrites.length, 1);
   assert.equal(tangentWrites[0].byteLength, rec.numVerts * 16);
   const tangF32 = new Float32Array(tangentWrites[0].bytes.buffer);
@@ -822,6 +824,63 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   assert.ok(rec1 && rec2);
   assert.equal(rec1.doubleSided, true);
   assert.equal(rec2.doubleSided, true);
+
+  host.dispose();
+});
+
+test("fixed-step sceneTime accumulator advances identically at 30/60/120 Hz, holds when paused, and draws velocity into open pass", () => {
+  const ctx = loadDeformableHostSandbox();
+  const { device, state } = makeMockWebGPUDevice();
+  const { mountNode, s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const bundle = {
+    environment: { exposure: 1.0, wind: { directionX: 1, directionY: 0, directionZ: 0.25, speed: 3.0 } },
+    meshObjects: [
+      { id: "cloth-p", kind: "plane", materialIndex: 0, bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } },
+    ],
+    deformables: [
+      { id: "cloth-sim", targetObjectId: "cloth-p", kind: "cloth", windCoupling: 0.8, pinnedVertices: [0, 20], solver: { iterations: 2, substeps: 1 } },
+    ],
+  };
+
+  // Initial sync settles baseline sceneTime without catch-up burst.
+  const enc0 = device.createCommandEncoder({ label: "f0" });
+  host.syncAndStep(enc0, bundle, { sceneTime: 1.0 });
+  assert.equal(host.stats.steps, 0);
+
+  // Repeated render at same sceneTime consumes 0 ticks; 120 Hz steps (2 x 1/120) accumulate to 1 tick.
+  const encSame = device.createCommandEncoder({ label: "fsame" });
+  host.syncAndStep(encSame, bundle, { sceneTime: 1.0 });
+  assert.equal(host.stats.steps, 0);
+
+  const encHalf = device.createCommandEncoder({ label: "f120a" });
+  host.syncAndStep(encHalf, bundle, { sceneTime: 1.0 + 1 / 120 });
+  assert.equal(host.stats.steps, 0);
+
+  const enc1 = device.createCommandEncoder({ label: "f120b" });
+  host.syncAndStep(enc1, bundle, { sceneTime: 1.0 + 1 / 60 });
+  assert.equal(host.stats.steps, 1);
+
+  // 30 Hz step (+1/30) consumes 2 ticks cleanly in one rendered frame.
+  const enc30 = device.createCommandEncoder({ label: "f30" });
+  host.syncAndStep(enc30, bundle, { sceneTime: 1.0 + 1 / 60 + 1 / 30 });
+  assert.equal(host.stats.steps, 2);
+
+  // Paused (timeScale = 0) advances 0 ticks and copies prevPositions.
+  mountNode.__gosxScene3DDeformableTimeScale = 0;
+  const encPaused = device.createCommandEncoder({ label: "fpaused" });
+  const copiesBefore = state.copies.length;
+  host.syncAndStep(encPaused, bundle, { sceneTime: 1.0 + 1 / 60 + 1 / 30 + 1 / 60 });
+  assert.equal(host.stats.steps, 2);
+  assert.ok(state.copies.length > copiesBefore, "paused frame must snapshot prevPositions for zero motion velocity");
+
+  // Active velocity draw into an open TAA velocity pass.
+  const velEnc = device.createCommandEncoder({ label: "vel" });
+  const velPass = velEnc.beginRenderPass({ label: "gosx-taa-velocity" });
+  const vp = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  assert.equal(host.drawVelocity(velPass, vp, vp, [0.001, -0.001], [0, 0]), 1);
+  assert.equal(state.renderPasses[0].draws.length, 1);
+  velPass.end();
 
   host.dispose();
 });
