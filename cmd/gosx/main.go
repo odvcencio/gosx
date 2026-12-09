@@ -399,6 +399,16 @@ func parseBuildArgs(args []string) (string, BuildOptions, error) {
 			// Compatibility alias: production is already the default.
 		case "--go-wasm-only":
 			opts.GoWASMOnly = true
+		case "--runtime-chunks":
+			i++
+			if i >= len(args) {
+				return "", opts, fmt.Errorf("--runtime-chunks requires chunk names")
+			}
+			chunks, err := parseRuntimeChunks(args[i])
+			if err != nil {
+				return "", opts, err
+			}
+			opts.RuntimeChunks = chunks
 		case "--go-tags":
 			i++
 			if i >= len(args) {
@@ -455,6 +465,14 @@ func parseBuildArgs(args []string) (string, BuildOptions, error) {
 		default:
 			if strings.HasPrefix(arg, "--output=") {
 				opts.OutputDir = strings.TrimPrefix(arg, "--output=")
+				continue
+			}
+			if strings.HasPrefix(arg, "--runtime-chunks=") {
+				chunks, err := parseRuntimeChunks(strings.TrimPrefix(arg, "--runtime-chunks="))
+				if err != nil {
+					return "", opts, err
+				}
+				opts.RuntimeChunks = chunks
 				continue
 			}
 			if strings.HasPrefix(arg, "--islands-backend=") {

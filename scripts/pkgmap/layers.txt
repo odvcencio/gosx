@@ -23,6 +23,7 @@ controller/...                 foundations  internal-use
 ratelimit/...                  foundations  internal-use
 oceanspec/...                  foundations  experimental
 crdt/...                       foundations  experimental
+webmcp/wire                    foundations  experimental
 motion/...                     kernels      experimental
 physics/...                    kernels      experimental
 physics/verlet                 kernels      experimental
@@ -51,6 +52,7 @@ scheduled/...                  web          experimental
 content/...                    web          stable
 imagepipe/...                  web          internal-use
 telemetry/...                  web          experimental
+webmcp                         web          experimental
 server/...                     server       stable
 route/...                      server       stable
 dev/...                        server       stable
@@ -62,6 +64,9 @@ client/...                     browser      internal-use
 # Public browser utilities (timers, DOM, fetch, input); consumed by chitin-choir.
 client/browser                 browser      experimental
 client/browser/press           browser      experimental
+client/draftguard              browser      experimental
+client/toast                   browser      experimental
+client/webmcp                  browser      experimental
 engine/wasm/...                browser      stable
 hub/client/...                 browser      stable
 hub/socket/...                 browser      stable

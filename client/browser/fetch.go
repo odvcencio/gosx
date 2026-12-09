@@ -15,6 +15,7 @@ type FetchRequest struct {
 	ContentType string
 	Headers     map[string]string
 	Body        []byte
+	SameOrigin  bool // restricts requests and redirects to the page origin
 }
 
 // FetchResponse preserves HTTP errors as responses. Fetch returns an error

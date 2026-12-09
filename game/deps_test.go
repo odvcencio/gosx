@@ -20,7 +20,10 @@ import (
 // come from.
 var browserPackages = []string{
 	"m31labs.dev/gosx/client/bridge",
+	"m31labs.dev/gosx/client/draftguard",
+	"m31labs.dev/gosx/client/toast",
 	"m31labs.dev/gosx/client/wasm",
+	"m31labs.dev/gosx/client/webmcp",
 	"m31labs.dev/gosx/engine/surface",
 	"m31labs.dev/gosx/engine/surface/runtime",
 	"m31labs.dev/gosx/game",
