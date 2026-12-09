@@ -2014,6 +2014,33 @@
     return drawState.instancedCullSystems;
   }
 
+  // The shadow arena keeps a CPU mirror of its GPU buffer (zeros for a new buffer, as on the GPU): a caster whose
+  // light * model matrix is unchanged writes nothing, and changed ones go up in runs (wgpuWriteDirtyRuns).
+  function wgpuShadowArenaStage(drawState: any) {
+    var stage = drawState._shadowArenaStage;
+    if (!stage || stage.buffer !== drawState.shadowFrameBuffer) {
+      var floats = new Float32Array(drawState.shadowFrameBufferCapacity * drawState.shadowFrameBufferStride / 4);
+      stage = drawState._shadowArenaStage = { buffer: drawState.shadowFrameBuffer, floats: floats, words: new Uint32Array(floats.buffer), slots: [], bytes: [], count: 0 };
+    }
+    return stage;
+  }
+  function wgpuShadowArenaSet(drawState: any, byteOffset: number, matrix: any) {
+    var stage = wgpuShadowArenaStage(drawState), at = byteOffset / 4, changed = false;
+    for (var i = 0; i < 16; i++) {
+      var before = stage.words[at + i];
+      stage.floats[at + i] = matrix[i];
+      if (stage.words[at + i] !== before) changed = true;
+    }
+    if (changed) { stage.slots[stage.count] = byteOffset / drawState.shadowFrameBufferStride; stage.bytes[stage.count++] = 64; }
+  }
+  function wgpuShadowArenaFlush(drawState: any, device: any) {
+    var stage = drawState._shadowArenaStage;
+    if (!stage || !stage.count) return;
+    // Slots are claimed in ascending order: the light's base matrix, then its casters.
+    wgpuWriteDirtyRuns(device, stage.buffer, stage.floats, drawState.shadowFrameBufferStride, stage.slots, stage.bytes, stage.count);
+    stage.count = 0;
+  }
+
   function ensureShadowFrameBufferCapacity(drawState: any, device: any, matrixCount: any) {
     var required = Math.max(1, Math.floor(sceneNumber(matrixCount, 1)));
     if (drawState.shadowFrameBuffer && drawState.shadowFrameBufferCapacity >= required) {
@@ -2090,7 +2117,7 @@
       casterMatrix = drawState._shadowCombinedMatrixScratch;
     }
     var casterMatrixOffset = opts.matrixSlot * drawState.shadowFrameBufferStride;
-    device.queue.writeBuffer(drawState.shadowFrameBuffer, casterMatrixOffset, casterMatrix, 0, 16);
+    wgpuShadowArenaSet(drawState, casterMatrixOffset, casterMatrix);
     pass.setBindGroup(0, opts.shadowBG, [casterMatrixOffset]);
     if (casterIndexCount > 0) pass.drawIndexed(casterIndexCount); else pass.draw(obj.vertexCount);
     return true;
@@ -2126,9 +2153,13 @@
     if (shadowStamps) shadowPassDescriptor.timestampWrites = shadowStamps;
     var pass = encoder.beginRenderPass(shadowPassDescriptor);
     applyShadowPassViewport(pass, shadowResource);
-    var draws = wgpuDrawShadowCasters(drawState, device, pass, lightMatrix, bundle, shadowResource, pbrBuffers);
-    pass.end();
-    return draws;
+    try {
+      return wgpuDrawShadowCasters(drawState, device, pass, lightMatrix, bundle, shadowResource, pbrBuffers);
+    } finally {
+      // A pending pipeline can submit the commands already recorded in this pass.
+      wgpuShadowArenaFlush(drawState, device);
+      pass.end();
+    }
   }
 
   function wgpuDrawShadowCasters(drawState: any, device: any, pass: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
@@ -2141,7 +2172,7 @@
     var baseSlot = Math.max(0, Math.floor(sceneNumber(shadowResource.arenaSlot, sceneNumber(shadowResource.lightSlot, 0)))) * (objects.length + 1);
     var baseMatrixOffset = baseSlot * drawState.shadowFrameBufferStride;
     if (!ensureShadowFrameBufferCapacity(drawState, device, Math.max(sceneNumber(shadowResource.arenaSlots, 2) * (objects.length + 1), baseSlot + objects.length + 1))) return;
-    device.queue.writeBuffer(drawState.shadowFrameBuffer, baseMatrixOffset, lightMatrix, 0, 16);
+    wgpuShadowArenaSet(drawState, baseMatrixOffset, lightMatrix);
     var shadowBG = wgpuShadowFrameBindGroup(device, drawState.shadowFrameBindGroups, drawState.pipeState.shadowBindGroupLayout, drawState.shadowFrameBuffer);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
     var shadowState = { pipeline: "" }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
