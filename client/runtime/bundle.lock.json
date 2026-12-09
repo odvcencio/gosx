@@ -1083,8 +1083,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "187be92e886898e15b23ab5f2346d63624df34a55c420c6d08474d69cbc19fa7",
-      "size": 647007,
+      "sha256": "ed2aa30bde449b759eb7687d7e97179f3bf6a6b7715474ee5dc0346acdb04e0b",
+      "size": 649713,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1155,16 +1155,16 @@
     },
     {
       "path": "client/js/bootstrap-runtime.js",
-      "sha256": "6dfef25526d0bf753d6fa61a46c43fb5f0e37b4d48541294e2263dbfea6f2a72",
-      "size": 204046,
+      "sha256": "e15c94e099254f5d87353eb4dc939d51d29c9fa95135a573b3ac9029a3d1d382",
+      "size": 204087,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-runtime.js.map",
-      "sha256": "d8dc51d05c418dbd7b2c52f6a519b384b411bd60e7054f1e97f6ca50d2f9e5d9",
-      "size": 754594,
+      "sha256": "f43462c3ab90346038e8984139a86a4e99f44a82b7ed5bd60e4805006f22fd4a",
+      "size": 754734,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1178,16 +1178,16 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "41d38a4c70ada5ac29ac2810aba4582cb9f615fff4211ea641de895ddde6ce0d",
-      "size": 2410389,
+      "sha256": "ed299afdc20e93bb11b09d28ad8b6b573c8dce5f7f746db6508740bdd18e5d20",
+      "size": 2413156,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap.js.map",
-      "sha256": "ceacf41b1202c70fdebfecf82652634cb5310025efb90a702593365636fc3992",
-      "size": 8803691,
+      "sha256": "d379f0c81539ece062a80b6e809dae15cd058bc9ec31d820e8282704238c40ce",
+      "size": 8816176,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

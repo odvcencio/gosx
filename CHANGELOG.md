@@ -295,6 +295,23 @@
 
 ### Changed
 
+- Scene3D scene build and plan cost less per frame when most of the scene is
+  unchanged. A frame that replaces a few ordinary objects (a patched mover) no
+  longer re-walks every crowd agent: the crowd partition now reuses its last walk
+  when only non-agent entries of the object list changed, instead of whenever the
+  scene object table was untouched. `applySceneObjectPatch` keeps the replaced
+  object's material profile cache (the cache still checks every input before
+  reuse), so a patched object no longer rebuilds its profile and key. The planner
+  keeps one signature digest per retained mesh record, checked against the
+  record's fields and matrix before reuse, and `sceneAffineDeterminant` without
+  an output buffer no longer builds a 12-entry array. Output is unchanged:
+  `scene3d-build-diff-skip.test.ts` and the new cases in
+  `scene3d-frame-scans.test.ts` cover the determinant, the digest and the crowd
+  reuse. On a synthetic scene of 62 skinned figures, 40 props and a 2800-agent
+  crowd (Node, per frame, median) the build and plan together went from 1.27 ms to
+  0.59 ms when 44 objects are patched each frame, and from 0.63 ms to 0.39 ms when
+  only the table revision moves.
+
 - Scene3D pose maths and animation graph feedback cost less per frame. A
   sampled clip model whose layers, joint scales and placement repeat reuses its
   joint matrices instead of sampling again, and an animation graph model with no
