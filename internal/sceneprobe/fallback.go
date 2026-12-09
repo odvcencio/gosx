@@ -127,6 +127,8 @@ type legacyPreload struct {
 	InstancedMeshes                        []legacyRecord
 	Points                                 []legacyRecord
 	Sprites                                []legacyRecord
+	Ribbons                                []legacyRecord
+	Deformables                            []struct{ Enabled *bool }
 	WaterSystems                           []legacyRecord
 	Animations                             []json.RawMessage
 	Environment                            struct {

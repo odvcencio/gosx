@@ -610,18 +610,15 @@
   }
 
   function webGPUElioBoneData(obj, jointCount) {
-    var skin = obj && obj.skin;
-    var jointMatrices = skin && skin.jointMatrices;
-    if (!skin || !jointMatrices || typeof jointMatrices.length !== "number" || jointCount <= 0) return null;
-    var data = skin._gosxWGPUElioBoneData;
-    if (!data || data.length !== jointCount * 16) {
-      data = new Float32Array(jointCount * 16);
-      skin._gosxWGPUElioBoneData = data;
-    }
-    var model = webGPUObjectModelMatrix(obj);
-    for (var i = 0; i < jointCount; i++) {
-      webGPUMat4MultiplyInto(data, i * 16, model, jointMatrices, i * 16);
-    }
+    var skin = obj && obj.skin, jm = skin && skin.jointMatrices;
+    if (!skin || !jm || typeof jm.length !== "number" || jointCount <= 0) return null;
+    var total = jointCount * 16, data = skin._gosxWGPUElioBoneData, inputs = skin._gosxWGPUElioBoneInputs, model = webGPUObjectModelMatrix(obj);
+    var same = !!data && !!inputs && data.length === total && inputs.length === total + 16; // same: model and joints equal last frame's
+    if (!same) { skin._gosxWGPUElioBoneData = data = new Float32Array(total); skin._gosxWGPUElioBoneInputs = inputs = new Float32Array(total + 16); }
+    for (var m = 0; same && m < total + 16; m++) if (inputs[m] !== (m < 16 ? model[m] : jm[m - 16])) same = false;
+    if (!(skin._gosxWGPUElioBoneChanged = !same)) return data;
+    for (var c = 0; c < total + 16; c++) inputs[c] = c < 16 ? model[c] : jm[c - 16];
+    for (var i = 0; i < jointCount; i++) webGPUMat4MultiplyInto(data, i * 16, model, jm, i * 16);
     return data;
   }
 
@@ -832,7 +829,7 @@
     var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
     var opaque = [];
     var alpha = [];
-    var additive = [];
+    var additive = [], overlay = [];
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
@@ -842,13 +839,14 @@
       var pass = scenePBRObjectRenderPass(obj, mat);
       if (pass === "alpha") alpha.push(obj);
       else if (pass === "additive") additive.push(obj);
+      else if (pass === "overlay") overlay.push(obj);
       else opaque.push(obj);
     }
 
     alpha.sort(scenePBRDepthSort);
     additive.sort(scenePBRDepthSort);
 
-    return { opaque: opaque, alpha: alpha, additive: additive };
+    return { opaque: opaque, alpha: alpha, additive: additive, overlay: overlay };
   }
 
   function instancedMeshCount(mesh) {
@@ -1561,7 +1559,7 @@
       shader,
       JSON.stringify(layout),
       blendMode,
-      depthWrite ? "1" : "0",
+      depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0",
       pipelineTargetFormat,
       pipelineSampleCount,
       pipelineCullMode,
@@ -1610,7 +1608,7 @@
         multisample: { count: pipelineSampleCount },
       };
       /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (pipelineDepthStencil) {
-        pipelineDescriptor.depthStencil = { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" };
+        pipelineDescriptor.depthStencil = wgpuDepthStencil(depthWrite);
       }
       var pipeline = wgpuCreateValidatedPipeline(device, "render", pipelineDescriptor);
       cached = { pipeline: pipeline, bindGroupLayout: bindGroupLayout, layout: layout, attrs: attrs };

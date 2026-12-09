@@ -13,7 +13,7 @@
   "scene3d/mount-telemetry.ts": 3,
   "scene3d/mount-vessel.ts": 13,
   "scene3d/mount-webgl.ts": 447,
-  "scene3d/mount.ts": 372,
+  "scene3d/mount.ts": 371,
   "scene3d/ocean-query.ts": 9,
   "scene3d/ocean-waves.ts": 1,
   "scene3d/overlay-dom.ts": 133,

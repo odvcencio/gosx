@@ -173,7 +173,7 @@
   "../js/scene3d-animation-graph.test.mts": 150,
   "../js/scene3d-asset-ext-uv1.test.ts": 63,
   "../js/scene3d-atmosphere-tier.test.ts": 9,
-  "../js/scene3d-atmosphere.test.ts": 31,
+  "../js/scene3d-atmosphere.test.ts": 30,
   "../js/scene3d-authored-program-cache.test.mts": 21,
   "../js/scene3d-auto-exposure.test.ts": 17,
   "../js/scene3d-bench-client.test.mts": 15,

@@ -572,11 +572,11 @@ function taaEnsureMoverBuffer(st: any, r: any, count: number) {
 }
 // drawMovers renders every retained or skinned mesh that moved since the
 // previous frame and returns how many it drew.
-function taaDrawMovers(st: any, r: any, pass: any, objects: any[]) {
+function taaDrawMovers(st: any, r: any, pass: any, objects: any[], skipIds?: Set<string> | null) {
   var list: any[] = [], scratch = new Float32Array(16), seen = new Set();
   for (var i = 0; i < objects.length; i++) {
     var obj = objects[i];
-    if (!obj || obj.viewCulled || !obj.id) continue;
+    if (!obj || obj.viewCulled || !obj.id || skipIds?.has(obj.id)) continue;
     // Skinned output is already in world space; retained meshes carry a model matrix.
     var skin = r.skinRecord(obj);
     var model = skin ? SCENE_WEBGPU_TAA_IDENTITY : obj.modelMatrix && obj.modelMatrix.length >= 16 ? obj.modelMatrix : null;
@@ -767,7 +767,9 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
   var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocity.createView())],
     depthStencilAttachment: { view: st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
-  st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || []);
+  var defHost = frame.deformableHost;
+  st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
+  if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
   st.trackInstances = effect.trackInstances === true;
   var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
   var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;

@@ -47,6 +47,7 @@
   }
 
   function isAOTIslandEntry(entry) {
+    if (!entry || entry.static) return true;
     const fmt = String(entry.programFormat || "").toLowerCase();
     if (fmt === "aot" || fmt === "wasm") return true;
     if (!fmt && typeof entry.programRef === "string" && entry.programRef.endsWith(".wasm")) return true;
@@ -112,10 +113,7 @@
       const go = new Go();
       const response = await fetch(runtimeRef.path);
       if (!response.ok) throw new Error("runtime fetch failed with status " + response.status);
-      // Streaming compilation overlaps the hash-verification read on the
-      // cloned branch. instantiate() resolves only after verification,
-      // so go.run below can never execute an unverified instance.
-      const result = await instantiate(response, go.importObject, runtimeRef.hash);
+      const result = await instantiateVerified(response, go.importObject, runtimeRef.hash);
       await runUntilVerifiedReady(go, result.instance, runtimeRef);
     } catch (error) {
       reportRuntimeIssue(runtimeRef, "failed to load verified WASM runtime", error);
@@ -137,7 +135,8 @@
     const expected = String(expectedHash || "").toLowerCase();
     const cached = aotModuleCache.get(ref);
     if (cached && cached.module && (!expected || cached.hash === expected)) {
-      return WebAssembly.instantiate(cached.module, importObject || {});
+      const instance = await WebAssembly.instantiate(cached.module, importObject || {});
+      return { instance: instance, module: cached.module };
     }
 
     const response = await fetch(ref);
@@ -145,11 +144,7 @@
       throw new Error("AOT island fetch failed with status " + (response ? response.status : "unknown"));
     }
 
-    // instantiate() clones once, streams from the original response, and
-    // verifies the cloned bytes concurrently. It resolves only after the
-    // hash has been checked, so an unverified module is never returned
-    // or cached below.
-    const result = await instantiate(response, importObject || {}, expected);
+    const result = await instantiateVerified(response, importObject || {}, expected);
 
     if (result && result.module) {
       aotModuleCache.set(ref, { module: result.module, hash: expected });
@@ -163,27 +158,27 @@
     const digest = new Uint8Array(await subtle.digest("SHA-256", bytes));
     let actual = "";
     for (const value of digest) actual += value.toString(16).padStart(2, "0");
-    if (!actual.startsWith(String(expectedHash || "").toLowerCase())) throw new Error("runtime asset hash mismatch");
+    const expected = String(expectedHash || "").toLowerCase();
+    if (actual.slice(0, expected.length) !== expected) throw new Error("runtime asset hash mismatch");
   }
 
-  // Shared by both loaders: read and hash the cloned branch while
-  // stream-compiling the original concurrently. The hash is awaited
-  // before any result is returned, so a mismatch discards a streamed
-  // instance, and any streaming failure (including its absence) falls
-  // back only to those verified bytes.
-  async function instantiate(response, importObject, expectedHash) {
-    const verified = response.clone().arrayBuffer().then(async function(bytes) {
+  async function instantiateVerified(response: Response, importObject: WebAssembly.Imports, expectedHash?: string): Promise<WebAssembly.WebAssemblyInstantiatedSource> {
+    const stream = typeof WebAssembly.compileStreaming === "function" && typeof response.clone === "function";
+    const bytesResponse = stream ? response.clone() : response;
+    const verified = bytesResponse.arrayBuffer().then(async function(bytes) {
       if (expectedHash) await verifyAssetHash(expectedHash, bytes);
       return bytes;
     });
-    verified.catch(function() {}); // re-thrown by the awaits below
-    try {
-      const result = await WebAssembly.instantiateStreaming(response, importObject || {});
-      await verified;
-      return result;
-    } catch (_) {
-      return WebAssembly.instantiate(await verified, importObject || {});
-    }
+    // Compile during hash verification, then instantiate the verified artifact.
+    // A failed streaming compile (for example, a wrong Content-Type) falls back
+    // to the verified bytes while instantiation errors propagate to the caller.
+    const compiled = stream
+      ? Promise.resolve().then(function() { return WebAssembly.compileStreaming(response); }).catch(function() { return null; })
+      : null;
+    const [bytes, module] = await Promise.all([verified, compiled]);
+    if (!module) return WebAssembly.instantiate(bytes, importObject);
+    const instance = await WebAssembly.instantiate(module, importObject);
+    return { instance: instance, module: module };
   }
 
   async function runUntilVerifiedReady(go, instance, runtimeRef) {
@@ -199,9 +194,14 @@
     };
 
     try {
-      const runResult = go.run(instance);
+      let runResult;
+      try {
+        runResult = go.run(instance);
+      } catch (error) {
+        throw error;
+      }
       const runFailure = runResult && typeof runResult.then === "function"
-        ? runResult.then(function() { throw new Error("WASM runtime exited before readiness"); })
+        ? runResult.then(function() { throw new Error("WASM runtime exited before readiness"); }, function(error) { throw error; })
         : new Promise(function() {});
       const configuredTimeout = Number(window.__gosx_runtime_ready_timeout_ms);
       const timeoutMS = configuredTimeout > 0 ? configuredTimeout : 10000;
@@ -216,16 +216,20 @@
         ? support.validationError(current, runtimeRef)
         : "generated runtime ABI support is missing";
       if (validationError) throw new Error(validationError);
-      // Hang the runtime's exports on the batch function, so a TinyGo
-      // runtime exporting gosx_batch_apply can take a batch without
-      // paying for a call through that function.
-      const batch = window.__gosx_set_input_batch;
-      if (typeof batch === "function" && instance && instance.exports) batch.exports = instance.exports;
+      publishBatchExports(instance);
     } finally {
       window.__gosx_runtime_ready = previousReady;
     }
 
     if (typeof previousReady === "function") previousReady();
+  }
+
+  // The runtime's exports, hung on the function that takes a signal batch. A TinyGo runtime that
+  // exports gosx_batch_apply takes a batch through them without the goroutine and stack that a call
+  // through that function costs; the engine context checks for the exports before it sends a batch.
+  function publishBatchExports(instance) {
+    const batch = window.__gosx_set_input_batch;
+    if (typeof batch === "function" && instance && instance.exports) batch.exports = instance.exports;
   }
 
   function handshake() {

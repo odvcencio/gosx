@@ -248,3 +248,57 @@ func TestProbeNeedsPostFX(t *testing.T) {
 		t.Fatal("a nil probe needs no post-effect chunk")
 	}
 }
+
+// The ribbon chunk serves a scene that declares at least one ribbon, in either
+// props shape. An empty list does not count.
+func TestNeedsRibbonsReadsBothShapes(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{}`:                                 false,
+		`{"ribbons":[]}`:                     false,
+		`{"ribbons":null}`:                   false,
+		`{"ribbons":[{"id":"trail"}]}`:       true,
+		`{"scene":{"ribbons":[{"id":"t"}]}}`: true,
+		`{"scene":{"ribbons":[]}}`:           false,
+		`{"points":[{"id":"p"}]}`:            false,
+	} {
+		probe := Decode(json.RawMessage(raw))
+		if probe.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, probe.Err)
+		}
+		if got := probe.NeedsRibbons(); got != want {
+			t.Errorf("%s: NeedsRibbons = %v, want %v", raw, got, want)
+		}
+	}
+	var nilProbe *Probe
+	if nilProbe.NeedsRibbons() {
+		t.Fatal("a nil probe needs no ribbon chunk")
+	}
+}
+
+// The deformable chunk serves a scene that declares at least one enabled
+// deformable mesh, in either props shape. Empty lists and disabled entries
+// do not count.
+func TestNeedsDeformableReadsBothShapes(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{}`:                   false,
+		`{"deformables":[]}`:   false,
+		`{"deformables":null}`: false,
+		`{"deformables":[{"id":"cape","enabled":false}]}`:                false,
+		`{"deformables":[{"id":"cape","targetObjectId":"hero-cape"}]}`:   true,
+		`{"scene":{"deformables":[{"id":"cape","targetObjectId":"c"}]}}`: true,
+		`{"scene":{"deformables":[{"id":"cape","enabled":false}]}}`:      false,
+		`{"ribbons":[{"id":"trail"}]}`:                                   false,
+	} {
+		probe := Decode(json.RawMessage(raw))
+		if probe.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, probe.Err)
+		}
+		if got := probe.NeedsDeformable(); got != want {
+			t.Errorf("%s: NeedsDeformable = %v, want %v", raw, got, want)
+		}
+	}
+	var nilProbe *Probe
+	if nilProbe.NeedsDeformable() {
+		t.Fatal("a nil probe needs no deformable chunk")
+	}
+}

@@ -112,6 +112,7 @@
       matrices = new Float32Array(jointCount * 16);
       skin._jointMatricesBuffer = matrices;
     }
+    skin._jointMatricesOwner = null; // this write replaces whatever a sampler left in the buffer
 
     for (var i = 0; i < jointCount; i++) {
       var jointNodeIndex = joints[i];
@@ -1137,6 +1138,12 @@
       if ((record.morphTargets && record.morphTargets.length > 0) || (record.nodeAnimTargets && record.nodeAnimTargets.length > 0)) return false;
       var st = poseState || (poseState = sceneClipBuildPoseState(nodes, record.rootNodes, record.skins));
       var layers = record.sampledLayers, count = Math.min(record.sampledLayerCount, layers.length);
+      if (poseUnchanged(st, record, layers, count)) {
+        for (var ui = 0; ui < st.skins.length; ui++) {
+          if (st.skins[ui].skin) st.skins[ui].skin.jointMatrices = st.skins[ui].buffer;
+        }
+        return true;
+      }
       st.flags.fill(0);
       for (var li = 0; li < count; li++) {
         var layer = layers[li];
@@ -1206,9 +1213,56 @@
           var w = jn >= 0 && jn < st.n && st.reached[jn] ? st.world[jn] : SCENE_IDENTITY_MAT4;
           sceneMat4MultiplyInto(ent.out[j], w, ent.ibm[j]);
         }
-        if (ent.skin) ent.skin.jointMatrices = ent.buffer;
+        if (ent.skin) { ent.skin.jointMatrices = ent.buffer; ent.skin._jointMatricesOwner = st; }
+      }
+      rememberPose(st, record, layers, count);
+      return true;
+    }
+
+    // pose is a pure function of the held layers, the model's joint scales and
+    // its root transform. poseUnchanged is true when all three equal what the
+    // last pose call used and each skin's buffer still holds that call's
+    // result (computeJointMatrices and the graph sampler clear the owner), so
+    // reusing the buffer returns the identical matrices without sampling.
+    var last: any = null;
+
+    function poseUnchanged(st: any, record: any, layers: any[], count: number) {
+      if (!last || last.count !== count) return false;
+      var li, k;
+      for (li = 0; li < count; li++) {
+        var layer = layers[li], was = last.layers[li];
+        if (layer.weight !== was.weight) return false;
+        if (!(layer.weight > 0)) continue;
+        if (layer.time !== was.time || layer.loop !== was.loop || layer.name !== was.name || layer.index !== was.index) return false;
+      }
+      var own = record.jointScales || null;
+      if (!own !== !last.own) return false;
+      if (own) {
+        if (own.length !== last.own.length) return false;
+        for (k = 0; k < own.length; k++) if (own[k] !== last.own[k]) return false;
+      }
+      var root = record.rootTransform || null;
+      if (!root !== !last.root) return false;
+      if (root) for (k = 0; k < 16; k++) if (root[k] !== last.root[k]) return false;
+      for (var si = 0; si < st.skins.length; si++) {
+        var skin = st.skins[si].skin;
+        if (skin && skin._jointMatricesOwner !== st) return false;
       }
       return true;
+    }
+
+    function rememberPose(st: any, record: any, layers: any[], count: number) {
+      if (!last) last = { count: 0, layers: [], own: null, root: null };
+      last.count = count;
+      for (var li = 0; li < count; li++) {
+        var layer = layers[li], was = last.layers[li];
+        if (!was) was = last.layers[li] = { weight: 0, time: 0, loop: false, name: "", index: 0 };
+        was.weight = layer.weight; was.time = layer.time; was.loop = layer.loop; was.name = layer.name; was.index = layer.index;
+      }
+      var own = record.jointScales || null;
+      last.own = own ? Array.prototype.slice.call(own) : null;
+      var root = record.rootTransform || null;
+      last.root = root ? Array.prototype.slice.call(root, 0, 16) : null;
     }
 
     return { sample: sample, pose: pose };

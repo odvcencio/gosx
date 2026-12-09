@@ -288,6 +288,22 @@ var docsCatalog = []DocSection{
 				Keywords:    []string{"decals", "projection", "markings", "surface"},
 			},
 			{
+				Title:       "Ribbons",
+				Href:        "/docs/guides/ribbons",
+				Description: "Draw a tapered, fading trail behind a moving object, with its points replaced each frame by one command.",
+				Section:     "visual",
+				Source:      "docs/scene3d-ribbons.md",
+				Keywords:    []string{"ribbon", "trail", "tail", "line", "projectile"},
+			},
+			{
+				Title:       "Overlays",
+				Href:        "/docs/guides/overlays",
+				Description: "Keep a ground marker or ring visible through characters and other nearer geometry.",
+				Section:     "visual",
+				Source:      "docs/scene3d-overlay.md",
+				Keywords:    []string{"overlay", "depth", "marker", "ring", "always on top", "depth bias"},
+			},
+			{
 				Title:       "Vessels",
 				Href:        "/docs/guides/vessels",
 				Description: "Sail a model across the ocean: deterministic ship motion with walkable decks.",

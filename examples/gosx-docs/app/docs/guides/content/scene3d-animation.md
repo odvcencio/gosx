@@ -750,14 +750,39 @@ matches either form: a clip named `Walk` plays the glTF animation
 
 ### Browser API and wire format
 
-`Dispatch` calls three functions the chunk installs on
+`Dispatch` calls these functions the chunk installs on
 `window.__gosx.scene3d`:
 
 | Function | Returns |
 |---|---|
 | `defineAnimationRig(hash, json)` | `true` when the rig parses |
-| `dispatchAnimationFrame(target, bytes)` | `{applied, pending}`, or `{applied: false, reason}`; `"not-ready"` means send the next frame |
-| `animationFeedback(target, modelID, float64Array)` | the number of values written, or 0 |
+| `dispatchAnimationFrame(target, bytes, float64Array?)` | `{applied, pending}`, or `{applied: false, reason}`; `"not-ready"` means send the next frame. With a `Float64Array` as the third argument it also writes every model's feedback (layout below) |
+| `animationFeedbackBatch(target, float64Array)` | rewrites that batch into a larger array and returns the floats used, or 0 |
+| `animationFeedback(target, modelID, float64Array)` | one model's feedback: the number of values written, or 0 |
+
+`Dispatch` passes the batch array, so one call per frame carries the poses in
+and brings every model's feedback back. A runtime without batching leaves the
+array alone, and `Dispatch` falls back to one `animationFeedback` call per
+model. The batch layout is four header floats, then one record per model in
+frame order:
+
+| Index | Value |
+|---|---|
+| 0 | status: 0 applied, 1 not applied |
+| 1 | floats used, or the floats needed when the array is too small |
+| 2 | model count |
+| 3 | layout version, 1 |
+| 4 on | per model: `n`, then `n` feedback floats (`n` is 0 for a model with none) |
+
+Pass every instance you pose in a frame to one `Dispatch` call. Each call is
+one crossing, so a call per team or per set costs one crossing each.
+
+A model that has no IK, look-at or spring chains and whose joint-detail fades
+have settled does not re-evaluate when a frame repeats its clip, times,
+weights, detail and morph weights and its placement has not moved: the runtime
+keeps the last joint matrices, which are the matrices a full evaluation would
+write. A model with IK, look-at or springs always evaluates, because those
+smooth from frame to frame.
 
 For tools and tests, `window.__gosx_scene3d_animation_graph_api.measure(target, id, n, mode)`
 times `n` full evaluations of a posed model (`id` `"*"` for all of them), or

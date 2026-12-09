@@ -36,6 +36,9 @@ const (
 	// CommandSetPostEffectParams changes built-in post effects' numbers in
 	// place (SetPostEffectParamsCommand).
 	CommandSetPostEffectParams
+	// CommandSetRibbonPoints replaces the points of one existing ribbon
+	// (SetRibbonPointsCommand). DiffScene emits it when only a ribbon's points changed.
+	CommandSetRibbonPoints
 	// commandKindCount is one past the last declared kind. It lets a test walk
 	// every kind and prove each one is either emitted by a Diff function or
 	// recorded as constructor-only. Keep it last.
@@ -81,6 +84,7 @@ var commandKindOrigins = map[CommandKind]struct {
 		"so replacing it costs about what a patch would cost."},
 	CommandSetCamera:             {originDiffIR, ""},
 	CommandSetParticles:          {originDiffScene, ""},
+	CommandSetRibbonPoints:       {originDiffScene, ""},
 	CommandSetPostEffects:        {originDiffScene, ""},
 	CommandSetInstancedMeshes:    {originDiffScene, ""},
 	CommandSetMaterials:          {originDiffIR, ""},
@@ -206,6 +210,11 @@ func DiffScene(previous, next SceneIR, options DiffOptions) Diff {
 	}, func(record *SpriteIR) Command {
 		return CreateSpriteCommand(*record)
 	}, nil)
+	diffSceneRecords(&commands, previous.Ribbons, next.Ribbons, func(record *RibbonIR) string {
+		return record.ID
+	}, func(record *RibbonIR) Command {
+		return CreateRibbonCommand(*record)
+	}, ribbonPatch)
 	diffSceneRecords(&commands, previous.HTML, next.HTML, func(record *HTMLIR) string {
 		return record.ID
 	}, func(record *HTMLIR) Command {
@@ -289,6 +298,7 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 	"Animations":         {policy: sceneIRDiffed},
 	"Labels":             {policy: sceneIRDiffed},
 	"Sprites":            {policy: sceneIRDiffed},
+	"Ribbons":            {policy: sceneIRDiffed},
 	"HTML":               {policy: sceneIRDiffed},
 	"Lights":             {policy: sceneIRDiffed},
 	"Environment":        {policy: sceneIRDiffed},
@@ -341,6 +351,14 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 			"and compiling GPU pipelines; no incremental client command kind replaces them.",
 		changed: func(previous, next *SceneIR) bool {
 			return !sceneRecordJSONEqual(previous.ComputeGraphs, next.ComputeGraphs)
+		},
+	},
+	"Deformables": {
+		policy: sceneIRRemount,
+		reason: "Deformable simulation passes require loading the gated deformable runtime chunk " +
+			"and allocating GPU vertex and solver buffers at mount; no incremental client command kind replaces them.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.Deformables, next.Deformables)
 		},
 	},
 	"BackendCaps": {
@@ -489,6 +507,18 @@ func CreateHTMLCommand(record HTMLIR) Command {
 		ObjectID: record.ID,
 		Data: CommandPayload{
 			Kind:  "html",
+			Props: record,
+		},
+	}
+}
+
+// CreateRibbonCommand builds a create command for a Scene3D ribbon.
+func CreateRibbonCommand(record RibbonIR) Command {
+	return Command{
+		Kind:     CommandCreateObject,
+		ObjectID: record.ID,
+		Data: CommandPayload{
+			Kind:  "ribbon",
 			Props: record,
 		},
 	}
