@@ -248,7 +248,12 @@ test("a four-cascade sun renders one array layer per cascade and samples the arr
     const { f, i32 } = shadowUniformState(h.fake);
     assert.deepEqual([f[68], i32[160], i32[161]], [4, 0, -1]);
     assert.ok(f[64] < f[65] && f[65] < f[66] && f[66] < f[67] && Math.abs(f[67] - 100) < 1e-3, "splits rise to the camera far plane");
-    const pbr = h.fake.state.shaderModules.find((m) => m.label === "pbr-frag");
+    const solidState = api.createSceneState({ scene: { materials: [{ id: "m", color: "#ffffff", roughness: 1 }], lights: [sun], objects: [
+      { id: "caster", kind: "box", width: 1, height: 1, depth: 1, material: "m", wireframe: false, castShadow: true, receiveShadow: true },
+    ] } }, { tier: "full" });
+    h.renderer.render(api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 3, z: 8, fov: 60, near: 0.1, far: 100 },
+      api.sceneStateObjectsWithMaterials(solidState), [], [], [], api.sceneStateLights(solidState), {}, 0, [], [], [], [], [], 0, false), { width: 64, height: 64 }, { nowMS: 17, active: true });
+    const pbr = h.fake.state.shaderModules.find((m) => m.label === "pbr-frag" || m.label === "pbr-frag-lean");
     assert.match(pbr.code, /var shadowMap0: texture_depth_2d_array;/);
     assert.match(pbr.code, /shadowSlotFactor\(shadowMap0, shadowSampler0, shadow\.slot0, in\.worldPos\)/);
   } finally { h.renderer.dispose(); }

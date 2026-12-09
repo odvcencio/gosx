@@ -322,6 +322,8 @@ test("gpu-driven: pipeline settlement wakes a stationary scene after host readin
 test("gpu-driven: derivation accepts packed shader indentation and renamed matrix bindings", async () => {
   const { api } = await gpuDrivenHarness();
   const packed = await createBoardWebGPUHarness({ fresh: false });
+  const packedApi = packed.env.context.__gosx_scene3d_api;
+  await renderFrames(packed, packedApi, sceneState(packedApi, null, { light: true }), 1);
   for (const [label, derive] of [
     ["pbr-instanced-vert", api.sceneGPUDrivenPBRVertexWGSL],
     ["shadow-instanced-vert", api.sceneGPUDrivenShadowVertexWGSL],
