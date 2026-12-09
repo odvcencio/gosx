@@ -226,6 +226,20 @@
       "evidence": [
         {"kind": "browser-test", "path": "client/js/testdata/scene3d-adapter-hydrate-browser.cts", "contains": "typed fail-closed WebGL fallback", "backends": ["hub", "webgpu", "webgl2"], "ciLabel": "scene3d-v1-adapter-proof"}
       ]
+    },
+    {
+      "id": "static-shadow-layer",
+      "state": "enforced",
+      "requirement": "A mesh marked StaticShadow shades the floor from beyond the cascades' reach on WebGPU, WebGL2 and the native headless renderer, and the layer is drawn again only when the light or a marked mesh changes.",
+      "targetBackends": ["webgpu", "webgl2", "headless"],
+      "ciOwners": [
+        {"label": "js-tests-scene3d-b", "job": "js-tests-scene3d-b", "step": "Scene3D renderer contract tests (second half)", "command": "make test-js-node NODE_TEST_GROUP=scene3d-b"},
+        {"label": "go-tests", "job": "go-tests", "step": "Non-CLI unit and integration tests", "command": "make test-unit"}
+      ],
+      "evidence": [
+        {"kind": "node-test", "path": "client/js/scene3d-static-shadow.test.ts", "contains": "WebGPU draws the static layer once", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d-b"},
+        {"kind": "go-test", "path": "render/gpu/headless/static_shadow_test.go", "contains": "TestStaticShadowShadowsGeometryTheCascadesMiss", "backends": ["headless"], "ciLabel": "go-tests"}
+      ]
     }
   ]
 }

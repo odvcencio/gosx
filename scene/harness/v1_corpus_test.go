@@ -282,7 +282,7 @@ func validateV1Corpus(manifest v1CorpusManifest, repoRoot, docs, workflow string
 		"gltf-draco-rejection", "gltf-meshopt-rejection", "gltf-multi-buffer-external",
 		"gltf-single-buffer-textured", "gltf-sparse-embedded-image", "hub-command-diff",
 		"hub-remount-atomic-reject", "native-preview-degradation", "nested-group-scale-pick",
-		"ordered-post-custom-uniforms", "scene-p95-budget-route",
+		"ordered-post-custom-uniforms", "scene-p95-budget-route", "static-shadow-layer",
 	}
 	allowedBackends := map[string]bool{
 		"webgpu": true, "webgl2": true, "native-preview": true,

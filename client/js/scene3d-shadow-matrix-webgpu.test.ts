@@ -150,9 +150,9 @@ for (const kinds of lightPairs) {
       assert.equal(harness.fake.state.submitCount - submitStart, 1, "both lights share one submitted frame");
       assert.equal(frames.length, 1);
       assert.equal(frames[0].length, 2, "unsupported light consumes no shadow slot");
-      // ShadowUniforms: slot 0 cascade 0 at float 0, slot 1 cascade 0 at 80.
+      // ShadowUniforms: 100 floats per slot (400 bytes, static layer fields included): slot 0 cascade 0 at float 0, slot 1 cascade 0 at 100.
       const receiver = shadowUniformState(harness.fake).f;
-      const matrices = [Array.from(receiver.slice(0, 16)), Array.from(receiver.slice(80, 96))];
+      const matrices = [Array.from(receiver.slice(0, 16)), Array.from(receiver.slice(100, 116))];
       assert.notDeepEqual(matrices[0], matrices[1], "fixture lights produce distinct matrices");
       const slotsPerLight = bundle.meshObjects.length + 1;
       const arenas = new Set();

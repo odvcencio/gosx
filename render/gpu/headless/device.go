@@ -2272,6 +2272,13 @@ type sceneLighting struct {
 	// light at the origin.
 	lights      []sceneLight
 	lightParams [4]float32
+
+	// staticLightViewProj and staticParams mirror the static-layer lanes at
+	// offsets 400 and 464 of the Scene uniform. staticParams.x is one when the
+	// layer holds a map, and y is its depth bias. A uniform buffer that stops at
+	// 400 bytes leaves both zero, which turns the layer off.
+	staticLightViewProj [16]float32
+	staticParams        [4]float32
 }
 
 // sceneLight is one decoded record of the light storage buffer. Every field
@@ -2309,6 +2316,15 @@ const lightRecordSize = 80
 // and nine vec4. It mirrors sceneUniformSize in render/bundle/renderer.go, and
 // activeLighting reads every lane of it.
 const sceneUniformSize = 400
+
+// sceneUniformSizeWithStatic is the Scene struct size once the static shadow
+// layer lanes are counted: a mat4 at 400 and a vec4 at 464. A buffer of exactly
+// sceneUniformSize bytes is still a valid scene uniform without them.
+const sceneUniformSizeWithStatic = 480
+
+// staticShadowLayer is the array layer of the shadow map that holds the static
+// layer. It follows the three cascade layers.
+const staticShadowLayer = 3
 
 func defaultSceneLighting() sceneLighting {
 	state := sceneLighting{
@@ -2387,6 +2403,10 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			state.cascadeSplits = [3]float32{splits[0], splits[1], splits[2]}
 			state.envParams = readVec4At(buf.data, offset+368)
 			state.lightParams = readVec4At(buf.data, offset+384)
+			if offset+sceneUniformSizeWithStatic <= len(buf.data) {
+				state.staticLightViewProj = readMat4At(buf, offset+400)
+				state.staticParams = readVec4At(buf.data, offset+464)
+			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)
 			if !ok || buf == nil {
@@ -2988,10 +3008,16 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	return color
 }
 
+// sampleShadow combines the cascaded map and the static layer with min, so
+// either one can darken a point. Each returns 1 when it has nothing to say.
 func (l sceneLighting) sampleShadow(worldPos [3]float32) float32 {
 	if l.shadow == nil || l.shadow.width <= 0 || l.shadow.height <= 0 {
 		return 1
 	}
+	return minF(l.sampleCascadeShadow(worldPos), l.sampleStaticShadow(worldPos))
+}
+
+func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
 	cascade := l.pickCascade(worldPos)
 	proj, ok := transformToNDC(l.lightViewProjs[cascade], worldPos)
 	if !ok || pointOutsideClip(proj[2]) {
@@ -3010,6 +3036,31 @@ func (l sceneLighting) sampleShadow(worldPos [3]float32) float32 {
 	// depth has to travel through the same mapping the raster write uses.
 	bias := float32(0.003 + float32(0.003*float32(cascade)))
 	return sampleShadowCompare(l.shadow, layer, u, v, ndcToDepth(proj[2])-bias)
+}
+
+// sampleStaticShadow reads the static layer, the way sampleStaticShadow in
+// litWGSL does: 1 when the layer is empty or the point lies outside its box.
+func (l sceneLighting) sampleStaticShadow(worldPos [3]float32) float32 {
+	if l.staticParams[0] < 0.5 {
+		return 1
+	}
+	proj, ok := transformToNDC(l.staticLightViewProj, worldPos)
+	if !ok {
+		return 1
+	}
+	u := proj[0]*0.5 + 0.5
+	v := 0.5 - proj[1]*0.5
+	if u < 0 || u > 1 || v < 0 || v > 1 {
+		return 1
+	}
+	// A receiver beyond the far plane lies behind every static caster: clamp.
+	depth := ndcToDepth(proj[2])
+	if depth > 1 {
+		depth = 1
+	} else if depth < 0 {
+		depth = 0
+	}
+	return sampleShadowCompare(l.shadow, staticShadowLayer, u, v, depth-l.staticParams[1])
 }
 
 func (l sceneLighting) pickCascade(worldPos [3]float32) int {

@@ -39,6 +39,7 @@ type MeshElementProps struct {
 	Overlay            OverlayMode
 	OverlayOrder       int
 	PlanarReflection   *bool
+	StaticShadow       bool
 	Pickable           *bool
 	Visible            *bool
 	Static             *bool
@@ -159,6 +160,7 @@ func LowerMesh(props MeshElementProps) IRNode {
 			Overlay:            normalizeOverlay(props.Overlay),
 			OverlayOrder:       overlayOrderFor(normalizeOverlay(props.Overlay), props.OverlayOrder),
 			PlanarReflection:   props.PlanarReflection,
+			StaticShadow:       props.StaticShadow,
 			Pickable:           props.Pickable,
 			Visible:            props.Visible,
 			Static:             props.Static,

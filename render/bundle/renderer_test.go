@@ -31,8 +31,8 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 	if got := len(d.computePipelines); got != 2 {
 		t.Errorf("expected 2 compute pipelines (cull + particleUpdate), got %d", got)
 	}
-	if got := len(d.buffers); got != 6 {
-		t.Errorf("expected 6 startup buffers (scene + scene lights + 3 shadow cascades + default bone palette), got %d", got)
+	if got := len(d.buffers); got != 7 {
+		t.Errorf("expected 7 startup buffers (scene + scene lights + 3 shadow cascades + static shadow layer + default bone palette), got %d", got)
 	}
 	if got := len(d.textures); got != 3 {
 		t.Errorf("expected 3 textures at construction (shadow map + 1x1 fallback + fallback env cube), got %d", got)
@@ -40,8 +40,8 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 	if got := len(d.samplers); got != 3 {
 		t.Errorf("expected 3 samplers (shadow + material + present), got %d", got)
 	}
-	if got := len(d.bindGroups); got != 11 {
-		t.Errorf("expected 11 bind groups (default bone + unlit + 3 surface modes + worldLine + lit + skinned lit + 3 shadow cascades), got %d", got)
+	if got := len(d.bindGroups); got != 12 {
+		t.Errorf("expected 12 bind groups (default bone + unlit + 3 surface modes + worldLine + lit + skinned lit + 3 shadow cascades + static shadow layer), got %d", got)
 	}
 
 	// Shadow map is a depth32float render-attachment + texture-binding target.
