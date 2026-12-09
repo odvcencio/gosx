@@ -101,6 +101,7 @@ type Dataset = browserdom.Dataset
 type Event = browserdom.Event
 type Listener = browserdom.Listener
 type ListenerOptions = browserdom.ListenerOptions
+type FocusOptions = browserdom.FocusOptions
 type EventTarget = browserdom.EventTarget
 type Markup = browserdom.Markup
 type Rect = browserdom.Rect

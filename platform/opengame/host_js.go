@@ -98,3 +98,16 @@ func (h *jsHost) Track(name, propsJSON string) bool {
 	v := h.call("track", name, propsJSON)
 	return v.Type() == js.TypeBoolean && v.Bool()
 }
+
+// Request carries a request with an answer; the chunk reports the answer as a
+// "result" event. A chunk from before requests existed has no such call.
+func (h *jsHost) Request(id int, op, argsJSON string) bool {
+	h.mu.Lock()
+	api := h.api
+	h.mu.Unlock()
+	if api.IsUndefined() || api.IsNull() || api.Get("request").Type() != js.TypeFunction {
+		return false
+	}
+	v := jsutil.Call(api, "request", id, op, argsJSON)
+	return v.Type() == js.TypeBoolean && v.Bool()
+}

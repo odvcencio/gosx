@@ -239,6 +239,53 @@ func (e Element) ReleasePointerCapture(id int) {
 		e.value.Call("releasePointerCapture", id)
 	}
 }
+
+// RequestPointerLock asks the browser to lock the pointer to the element and
+// hide it, so that mouse movement arrives as distances with no edge to stop
+// at. Call it from a listener of the player's click or key press: the browser
+// refuses a request made at any other time. It returns at once. The answer
+// arrives later as a "pointerlockchange" or "pointerlockerror" event on the
+// document, and Document.PointerLockElement then names the element that holds
+// the lock.
+//
+// A refused request is not an error to handle here. A frame without the
+// pointer-lock permission, a second request made too soon after the player
+// pressed Escape, and a browser without the feature all leave the pointer free,
+// and the call neither panics nor leaves an unhandled promise rejection on the
+// page.
+func (e Element) RequestPointerLock() {
+	if !e.Valid() || e.value.Get("requestPointerLock").Type() != js.TypeFunction {
+		return
+	}
+	// Older browsers throw where newer ones reject the promise they return.
+	defer func() { _ = recover() }()
+	answer := jsutil.Call(e.value, "requestPointerLock")
+	if answer.Type() == js.TypeObject && answer.Get("catch").Type() == js.TypeFunction {
+		answer.Call("catch", ignoreRejection())
+	}
+}
+
+var ignored js.Func
+
+// ignoreRejection returns the one function that swallows a refused request. It
+// lives as long as the program, so a late rejection always has a handler.
+func ignoreRejection() js.Func {
+	if ignored.IsUndefined() {
+		ignored = js.FuncOf(func(js.Value, []js.Value) any { return nil })
+	}
+	return ignored
+}
+
+// PointerLockElement returns the element that holds the pointer lock, or the
+// zero Element when the pointer is free.
+func (d Document) PointerLockElement() Element { return FromJS(d.value.Get("pointerLockElement")) }
+
+// ExitPointerLock gives the pointer back to the player.
+func (d Document) ExitPointerLock() {
+	if d.value.Truthy() && d.value.Get("exitPointerLock").Type() == js.TypeFunction {
+		jsutil.Call(d.value, "exitPointerLock")
+	}
+}
 func (e Element) On(name string, fn func(Event), options ...ListenerOptions) *Listener {
 	if !e.Valid() {
 		return &Listener{disposed: true}
@@ -532,6 +579,16 @@ func (e Element) Focus() {
 	if e.Valid() {
 		jsutil.Call(e.value, "focus")
 	}
+}
+
+// FocusWith focuses the element as Focus does, with options.
+func (e Element) FocusWith(options FocusOptions) {
+	if !e.Valid() {
+		return
+	}
+	init := js.Global().Get("Object").New()
+	init.Set("preventScroll", options.PreventScroll)
+	jsutil.Call(e.value, "focus", init)
 }
 
 // Click clicks the element. The browser runs the click listeners before Click

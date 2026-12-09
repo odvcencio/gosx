@@ -4,7 +4,7 @@
 // fullscreen state back to Go. Applications write no JavaScript. The Go half is
 // package platform/opengame.
 //
-// Four rules shape it:
+// Five rules shape it:
 //   1. A top-level page fetches the SDK only when local development opts in.
 //   2. Nothing waits on the platform. open() returns at once; the SDK loads,
 //      initializes and answers later, and every answer reaches Go as an event.
@@ -12,6 +12,8 @@
 //   4. Inside a frame the game is held muted until init settles: the SDK reports
 //      "not muted" until the page first says otherwise, so an early false is
 //      not a player's choice.
+//   5. A request with an answer (a score, an achievement) carries the caller's
+//      own id. The answer reaches Go as a "result" event under that id, once.
 (function() {
   "use strict";
 
@@ -27,6 +29,9 @@
   interface OpenConfig { onEvent?: Sink; sdk?: boolean }
 
   const EVENT_NAMES: Record<string, boolean> = { player: true, pause: true, mute: true, fullscreen: true };
+  // The bridge operations a caller may send through request. The others either
+  // have their own call here (init, track, fullscreen) or no Go API yet.
+  const REQUEST_OPS: Record<string, boolean> = { "board.submit": true, "achievements.unlock": true };
 
   const host = window.__gosx;
   if (!host) return;
@@ -43,6 +48,8 @@
   let initSettled = false;
   let heldMute: boolean | null = null;
   let lastMute: boolean | null = null;
+  // Bridge request id to the caller's id, for the requests still unanswered.
+  const callers = new Map<number, number>();
 
   function embedded(): boolean {
     try { return window.parent !== window; } catch (_) { return true; }
@@ -97,8 +104,18 @@
     emitMute(heldMute === null ? false : heldMute);
   }
 
+  function onAnswer(id: number, json: string) {
+    const caller = callers.get(id);
+    if (caller === undefined) return;
+    callers.delete(id);
+    let result: unknown = null;
+    try { result = JSON.parse(json); } catch (_) { /* reported as a failure below */ }
+    if (!result || typeof result !== "object" || Array.isArray(result)) result = { ok: false, error: "invalid_response" };
+    emit("result", JSON.stringify({ id: caller, result }));
+  }
+
   function onResult(id: number, json: string) {
-    if (id !== initID) return;
+    if (id !== initID) { onAnswer(id, json); return; }
     let result: { ok?: boolean; value?: unknown } = {};
     try { result = JSON.parse(json); } catch (_) { /* treated as a failed init */ }
     if (result && result.ok && result.value && typeof result.value === "object") {
@@ -163,6 +180,7 @@
     initID = 0;
     initSettled = false;
     heldMute = lastMute = null;
+    callers.clear();
   }
 
   // open connects the current game to the frame's OpenGame session.
@@ -204,7 +222,23 @@
     return request("track", { name: String(name), props });
   }
 
-  const api = { version: 1, open, ready, fullscreen, track };
+  // call sends one of REQUEST_OPS with a JSON object of arguments. id is the
+  // caller's name for the request. It returns true when the request was sent;
+  // the answer then arrives as the event "result" with {id, result}.
+  function call(id: number, op: string, argsJSON: string): boolean {
+    if (!bridge || !REQUEST_OPS[op] || typeof id !== "number") return false;
+    let args: unknown = null;
+    try { args = JSON.parse(String(argsJSON)); } catch (_) { return false; }
+    if (!args || typeof args !== "object" || Array.isArray(args)) return false;
+    try {
+      const sent = bridge.request(op, String(argsJSON));
+      if (typeof sent !== "number") return false;
+      callers.set(sent, id);
+      return true;
+    } catch (_) { return false; }
+  }
+
+  const api = { version: 2, open, ready, fullscreen, track, request: call };
   host.opengame = api;
 
   const register = window.__gosx_register_bootstrap_feature;

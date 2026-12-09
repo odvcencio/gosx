@@ -58,7 +58,8 @@ type Host interface {
 	// Open starts the session and returns at once. The host reports through
 	// sink, now or later and from any goroutine: "active" ("true" when this
 	// page can talk to OpenGame, "false" when every call is a no-op), "env",
-	// "player", "pause", "mute" and "fullscreen", each with a JSON payload.
+	// "player", "pause", "mute" and "fullscreen", each with a JSON payload. A
+	// Host that is also a Requester reports "result" as well.
 	Open(sink func(kind, payload string))
 	// Ready tells the platform the game is playable.
 	Ready()
@@ -113,6 +114,9 @@ type Adapter struct {
 	playerSubs subs[Player]
 	fullSubs   subs[bool]
 	events     []time.Time
+
+	nextRequest int
+	pending     map[int]pendingRequest
 }
 
 // New returns an Adapter over host. A nil host gives an adapter whose every
@@ -348,6 +352,8 @@ func (a *Adapter) deliver(kind, payload string) {
 		a.setMute(payload)
 	case "fullscreen":
 		a.setBool(payload, func() *bool { return &a.full }, &a.fullSubs)
+	case "result":
+		a.answer(payload)
 	}
 }
 

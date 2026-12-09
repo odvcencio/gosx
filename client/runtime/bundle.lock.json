@@ -291,16 +291,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-opengame.js",
-      "sha256": "d06290bd21e968b507b5c4dd197256b02e9731d67a75659b2803527923426fea",
-      "size": 2517,
+      "sha256": "73f638237903e61295b5cac0ed18639cd9e1cbcabc942e8bdf3e38951c62387d",
+      "size": 3100,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-opengame.js.map",
-      "sha256": "6fcf12dc9f328195f928c445fb18a3d6cbad7a67367394d2e22c727dfcaf4ae9",
-      "size": 12879,
+      "sha256": "b8c5f5aff4f8a0408ce93341b176ebeec7392b75cd13d2b004a00a1ea4497c6e",
+      "size": 15676,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
