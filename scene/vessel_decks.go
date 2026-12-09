@@ -27,3 +27,19 @@ type VesselRamp struct {
 	FromY float64 `json:"fromY"`
 	ToY   float64 `json:"toY"`
 }
+
+// VesselDecksFromLayout converts a vessel.Layout to scene wire geometry.
+//
+// Deprecated: Use vesseldeck.FromLayout when targeting the current API.
+func VesselDecksFromLayout[L interface {
+	VisitDeckGeometry(func(string, float64, [][]float64, [][]float64), func(float64, float64, float64, float64, float64, float64))
+}](layout L) []VesselDeck {
+	decks := make([]VesselDeck, 0)
+	layout.VisitDeckGeometry(func(name string, y float64, polygons, holes [][]float64) {
+		decks = append(decks, VesselDeck{Name: name, Y: y, Polygons: polygons, Holes: holes})
+	}, func(x, z, sizeX, sizeZ, fromY, toY float64) {
+		deck := &decks[len(decks)-1]
+		deck.Ramps = append(deck.Ramps, VesselRamp{X: x, Z: z, SizeX: sizeX, SizeZ: sizeZ, FromY: fromY, ToY: toY})
+	})
+	return decks
+}

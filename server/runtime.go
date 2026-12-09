@@ -398,13 +398,13 @@ func (r *PageRuntime) headWithNonce(nonce string, hostProvided bool) gosx.Node {
 	return gosx.Fragment(nodes...)
 }
 
-// dataHeadWithNonce renders the hydration manifest alone: inert JSON with no
-// script that loads runtime files. See Renderer.DataHeadWithNonce.
-func (r *PageRuntime) dataHeadWithNonce(nonce string) gosx.Node {
+// unbuiltHeadWithNonce keeps the inert manifest and any prefetches for programs
+// served directly by the app when the framework runtime build is missing.
+func (r *PageRuntime) unbuiltHeadWithNonce(nonce string) gosx.Node {
 	if r == nil || !r.active {
 		return gosx.Text("")
 	}
-	return r.renderer.DataHeadWithNonce(nonce)
+	return gosx.Fragment(r.renderer.AppProgramPrefetchHints(), r.renderer.DataHeadWithNonce(nonce))
 }
 
 // PreloadHints renders <link rel="preload"/rel="prefetch"> hints for every

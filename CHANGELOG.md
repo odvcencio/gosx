@@ -203,13 +203,13 @@
 
 ### Breaking
 
-- `scene.VesselDecksFromLayout` moved to `vesseldeck.FromLayout` in the new
-  package `m31labs.dev/gosx/scene/vesseldeck`. Package `scene` no longer imports
-  `vessel`, so a page that uses `scene` does not link the ship simulation.
-  `scene.VesselDeck` and `scene.VesselRamp` stay where they are. Consumer break:
-  bon-voyage `internal/ui/scene/build.go:80` calls
-  `gx.VesselDecksFromLayout(ship.Layout)`; change it to
-  `vesseldeck.FromLayout(ship.Layout)`.
+- New code should convert vessel layouts with `vesseldeck.FromLayout` in
+  `m31labs.dev/gosx/scene/vesseldeck`. Direct calls to the deprecated
+  `scene.VesselDecksFromLayout` still accept `vessel.Layout`. The compatibility
+  function is generic, so an untyped function assignment needs an explicit
+  type argument, as in `convert := scene.VesselDecksFromLayout[vessel.Layout]`.
+  Both entry points share the conversion. Package `scene` stays independent
+  of the vessel simulation.
 - The engine and full WebAssembly runtimes no longer include the first-party Go
   GPU render path (`__gosx_render_engine_to_canvas`, `__gosx_pick_engine`,
   `__gosx_dispose_engine_renderer`, `__gosx_register_engine_rgba_texture`). No
@@ -283,7 +283,7 @@
   the main-thread engine reached tick 300 after the fixed 12 s window ended, so
   the test read an empty hash and reported a false determinism failure.
 
-- A page served without a runtime build (for example under `go test` or bare `go run`) again carries its data: the `gosx-manifest` JSON (commands, stores, signals, engines) and the document contract's feature paths stay in the HTML, with `bootstrapMode` set to `none`. Since `d6ee4a7612` the server dropped them along with the script tags, which broke consumer tests that read the manifest (cicada's shell tests). Only the executable script, preload and navigation tags are left out now.
+- A page served without a runtime build (for example under `go test` or bare `go run`) again carries its data: the `gosx-manifest` JSON (commands, stores, signals, engines) and the document contract's feature paths stay in the HTML, with `bootstrapMode` set to `none`. Since `d6ee4a7612` the server dropped them along with the script tags, which broke consumer tests that read the manifest (cicada's shell tests). Executable runtime scripts, framework preloads and navigation tags remain gated on a runtime build. Same-origin binary island programs explicitly registered by the app keep their prefetch hints.
 - `action.Typed.Handler` now queues the action's declared tags when the
   handler returns `action.Redirect(...)`. The redirect is a successful commit
   returned as an error, and `Handler` skipped tag invalidation on that path, so
