@@ -221,7 +221,7 @@ function makeSandbox(collected, origin) {
     sceneSelenaIsMaterial: (m) => Boolean(m && m.shaderBackend === "selena"),
     scenePostToneMapMode: () => 1,
     sceneDataTextureSampleWGSL: () => "",
-    sceneSkyPhysicalSource: () => "fn gosxPhysicalSky(ray: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: f32) -> vec3<f32> { return max(ray * 0.1, vec3<f32>(0.0)); }",
+    sceneSkyPhysicalSource: () => "fn gosxPhysicalSky(ray: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: f32, e: vec3<f32>) -> vec3<f32> { return max(ray * 0.1, vec3<f32>(0.0)); }",
     sceneMat4Identity: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
     sceneMat4Multiply: () => new Float32Array(16),
     sceneMat4MultiplyInto: (o) => o,

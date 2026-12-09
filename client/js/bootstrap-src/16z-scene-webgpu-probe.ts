@@ -964,31 +964,8 @@
     // opt in through Scene3D's webgpuPowerPreference prop; the manifest is
     // already in the document before this deferred feature script runs.
     _webgpuProbeOptions = sceneWebGPUProbeOptionsFromManifest();
-    // Reuse the early adapter kicked off by the dual-backend head script
-    // (island/scene_preload.go) instead of a redundant requestAdapter.
-    // Clearing the global makes a later reprobe issue a fresh probe.
     var adapterRequest = _webgpuProbeOptions && _webgpuProbeOptions.powerPreference ? _webgpuProbeOptions : undefined;
-    var earlyAdapter = null;
-    var hasEarlyAdapter = false;
-    try {
-      earlyAdapter = typeof window !== "undefined" ? window.__gosxEarlyAdapter : null;
-      hasEarlyAdapter = earlyAdapter !== null && earlyAdapter !== undefined;
-    } catch (_earlyErr) {
-      earlyAdapter = null;
-      hasEarlyAdapter = false;
-    }
-    var adapterPromise;
-    if (hasEarlyAdapter) {
-      try { window.__gosxEarlyAdapter = null; } catch (_clearErr) {}
-      adapterPromise = Promise.resolve(earlyAdapter);
-    } else {
-      try {
-        adapterPromise = navigator.gpu.requestAdapter(adapterRequest);
-      } catch (adapterErr) {
-        adapterPromise = Promise.reject(adapterErr);
-      }
-    }
-    _webgpuProbePromise = adapterPromise.then(function(adapter) {
+    _webgpuProbePromise = navigator.gpu.requestAdapter(adapterRequest).then(function(adapter) {
       if (!adapter) {
         _webgpuProbeError = "requestAdapter returned null";
         console.warn("[gosx] WebGPU probe: " + _webgpuProbeError);

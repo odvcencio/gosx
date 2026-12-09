@@ -36,6 +36,8 @@ type MeshElementProps struct {
 	TubularSegments    int
 	CastShadow         bool
 	ReceiveShadow      bool
+	Overlay            OverlayMode
+	OverlayOrder       int
 	PlanarReflection   *bool
 	Pickable           *bool
 	Visible            *bool
@@ -88,6 +90,8 @@ type InstancedMeshElementProps struct {
 	Attributes      map[string][]float64
 	CastShadow      bool
 	ReceiveShadow   bool
+	Overlay         OverlayMode
+	OverlayOrder    int
 }
 
 type ComputeParticlesElementProps struct {
@@ -152,6 +156,8 @@ func LowerMesh(props MeshElementProps) IRNode {
 			TubularSegments:    props.TubularSegments,
 			CastShadow:         props.CastShadow,
 			ReceiveShadow:      props.ReceiveShadow,
+			Overlay:            normalizeOverlay(props.Overlay),
+			OverlayOrder:       overlayOrderFor(normalizeOverlay(props.Overlay), props.OverlayOrder),
 			PlanarReflection:   props.PlanarReflection,
 			Pickable:           props.Pickable,
 			Visible:            props.Visible,
@@ -214,6 +220,8 @@ func LowerInstancedMesh(props InstancedMeshElementProps) IRNode {
 			Attributes:      cloneFloat64Slices(props.Attributes),
 			CastShadow:      props.CastShadow,
 			ReceiveShadow:   props.ReceiveShadow,
+			Overlay:         normalizeOverlay(props.Overlay),
+			OverlayOrder:    overlayOrderFor(normalizeOverlay(props.Overlay), props.OverlayOrder),
 		},
 	}
 }

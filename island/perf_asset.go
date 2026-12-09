@@ -344,7 +344,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"selena-lighting", r.bootstrapFeatureScene3dSelenaLightingPath},
 				{"data-texture", r.bootstrapFeatureScene3dDataTexturePath},
 				{"warmup", r.bootstrapFeatureScene3dWarmupPath}, {"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath},
-				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")},
+				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")}, {"ribbon", r.requiredFeaturePath("scene3d-ribbon")}, {"deformable", r.requiredFeaturePath("scene3d-deformable")},
 				{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes")},
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},

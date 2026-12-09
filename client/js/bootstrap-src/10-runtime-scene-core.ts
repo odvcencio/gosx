@@ -174,6 +174,8 @@
       "surfaces",
       "labels",
       "sprites",
+      "ribbons",
+      "deformables",
       "html",
       "htmlOverlays",
       "lights",
@@ -205,6 +207,68 @@
       return scene.sprites;
     }
     return props && Array.isArray(props.sprites) ? props.sprites : [];
+  }
+
+  function rawSceneRibbons(props) {
+    const scene = sceneProps(props);
+    if (scene && Array.isArray(scene.ribbons)) {
+      return scene.ribbons;
+    }
+    return props && Array.isArray(props.ribbons) ? props.ribbons : [];
+  }
+
+  // A ribbon is a camera-facing trail whose points a command replaces each
+  // frame (scene/ribbon.go). Points stay as the wire value (base64 float32 or
+  // an array); the ribbon chunk decodes them into one reused buffer. rev counts
+  // point replacements so the renderer uploads only when they changed.
+  function normalizeSceneRibbon(raw, index, fallback) {
+    const item = raw && typeof raw === "object" ? raw : {};
+    const current = fallback || {};
+    const pick = function(key, def) { return Object.prototype.hasOwnProperty.call(item, key) ? item[key] : (current[key] !== undefined ? current[key] : def); };
+    const id = typeof item.id === "string" && item.id ? item.id : (typeof current.id === "string" && current.id ? current.id : "scene-ribbon-" + index);
+    const alpha = function(key, def) { return Math.max(0, Math.min(1, sceneNumber(pick(key, def), def))); };
+    const color = pick("color", "#ffffff");
+    return {
+      id,
+      capacity: Math.max(2, Math.min(256, Math.floor(sceneNumber(pick("capacity", 8), 8)))),
+      points: pick("points", ""),
+      count: Math.max(0, Math.floor(sceneNumber(pick("count", 0), 0))),
+      headWidth: Math.max(0, sceneNumber(pick("headWidth", 0), 0)),
+      tailWidth: Math.max(0, sceneNumber(pick("tailWidth", 0), 0)),
+      widthMode: pick("widthMode", "world") === "screen" ? "screen" : "world",
+      headAlpha: alpha("headAlpha", 1),
+      tailAlpha: alpha("tailAlpha", 0),
+      color: typeof color === "string" && color ? color : "#ffffff",
+      blend: pick("blend", "alpha") === "additive" ? "additive" : "alpha",
+      overlay: sceneOverlayMode({ overlay: pick("overlay", "") }),
+      overlayOrder: Math.floor(sceneNumber(pick("overlayOrder", 0), 0)),
+      rev: (current.rev | 0) + 1,
+    };
+  }
+
+  function sceneRibbons(props) {
+    const list = rawSceneRibbons(props).map(function(entry, index) { return normalizeSceneRibbon(entry, index, null); });
+    // The ribbon chunk is fetched the first time a scene declares a ribbon.
+    // Until it arrives the renderers draw no ribbon.
+    if (list.length > 0 && typeof window !== "undefined" && !window.__gosx_scene3d_ribbon_api && typeof ensureSceneGatedFeatureLoaded === "function") {
+      ensureSceneGatedFeatureLoaded("ribbon", "gosxScene3dRibbonUrl", "", true).catch(function() {});
+    }
+    return list;
+  }
+
+  function sceneStateRibbons(state) {
+    return state && state.ribbons ? Array.from(state.ribbons.values()) : [];
+  }
+
+  function sceneDeformables(props) { const s = sceneProps(props); return (s && Array.isArray(s.deformables) ? s.deformables : (props && Array.isArray(props.deformables) ? props.deformables : [])).map(sceneCloneData); }
+
+  function applySceneRibbonPointsCommand(state, objectID, data) {
+    const entry = state && state.ribbons && state.ribbons.get(sceneObjectKey(objectID));
+    if (!entry || !data || typeof data !== "object") return;
+    // Replace in place: no new object, no normalization, no allocation.
+    entry.points = data.points === undefined ? "" : data.points;
+    entry.count = Math.max(0, Math.floor(sceneNumber(data.count, 0)));
+    entry.rev = (entry.rev | 0) + 1;
   }
 
   function rawSceneHTML(props) {
@@ -897,6 +961,13 @@
     return out;
   }
 
+  // Overlay mode of an object, or "" (see scene.OverlayMode and 16c).
+  /** @param {*} obj */
+  function sceneOverlayMode(obj) {
+    const mode = obj && obj.overlay;
+    return mode === "always" || mode === "bias" ? mode : "";
+  }
+
   function normalizeSceneObject(object, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(object) ? object : {};
@@ -1076,6 +1147,8 @@
       planarReflection: sceneBool(Object.prototype.hasOwnProperty.call(item, "planarReflection") ? item.planarReflection : current.planarReflection, true),
       doubleSided: sceneBool(Object.prototype.hasOwnProperty.call(item, "doubleSided") ? item.doubleSided : current.doubleSided, false),
       depthWrite: Object.prototype.hasOwnProperty.call(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lodGroup: typeof item.lodGroup === "string" && item.lodGroup ? item.lodGroup : (typeof current.lodGroup === "string" ? current.lodGroup : ""),
       lodLevel: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "lodLevel", 0))),
       lodMinDistance: Math.max(0, sceneFallbackNumber(item, current, "lodMinDistance", 0)),
@@ -2365,6 +2438,8 @@
       ),
       wireframe: sceneBool(sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.wireframe, false),
       depthWrite: sceneObjectMaterialHasValue(item, "depthWrite") ? sceneBool(sceneObjectMaterialValue(item, "depthWrite"), true) : current.depthWrite,
+      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lineDash: sceneBool(sceneObjectMaterialHasValue(item, "lineDash") ? sceneObjectMaterialValue(item, "lineDash") : current.lineDash, false),
       dashSize: sceneNumber(sceneObjectMaterialValue(item, "dashSize"), sceneNumber(current.dashSize, 0)),
       gapSize: sceneNumber(sceneObjectMaterialValue(item, "gapSize"), sceneNumber(current.gapSize, 0)),
@@ -3231,6 +3306,7 @@
       turbidity: clamp("turbidity", 1, 20), rayleigh: clamp("rayleigh", 0, 8),
       mieCoefficient: clamp("mieCoefficient", 0, 0.1), mieDirectionalG: clamp("mieDirectionalG", 0, 0.999),
       sunDiskRadius: Math.min(5, sceneNumber(raw.sunDiskRadius, 0)),
+      horizonTint: color("horizonTint"), horizonTintStrength: clamp("horizonTintStrength", 0, 1), zenithDarken: clamp("zenithDarken", 0, 1),
     });
     if (sceneIsPlainObject(raw.night)) { // Night layer (scene.SkyNight); zero keeps its documented default.
       const n = raw.night, num = key => sceneNumber(n[key], 0);
@@ -3418,6 +3494,7 @@
       objects: sceneObjectTable(),
       labels: new Map(),
       sprites: new Map(),
+      ribbons: new Map(),
       html: new Map(),
       lights: new Map(),
       groups: sceneNormalizeGroups(scene && scene.groups || props.groups),
@@ -3429,6 +3506,7 @@
       computeParticles: sceneComputeParticles(props),
       waterSystems: sceneWaterSystems(props),
       computeGraphs: rawSceneComputeGraphs(props).map(sceneCloneData),
+      deformables: sceneDeformables(props),
       animations: sceneAnimations(props),
       materials: sceneMaterials(props, capability),
       _materialSource: rawSceneMaterials(props).map(sceneCloneData),
@@ -3470,6 +3548,9 @@
     }
     for (const sprite of sceneSprites(props)) {
       state.sprites.set(sprite.id, sprite);
+    }
+    for (const ribbon of sceneRibbons(props)) {
+      state.ribbons.set(ribbon.id, ribbon);
     }
     for (const entry of sceneHTML(props)) {
       state.html.set(entry.id, entry);
@@ -4394,6 +4475,8 @@
   const SCENE_CMD_SET_GROUPS = 15;
   const SCENE_CMD_PATCH_MODELS = 16;
   const SCENE_CMD_SET_POST_EFFECT_PARAMS = 17;
+  // SCENE_CMD_SET_RIBBON_POINTS: one ribbon's points, replaced in place each frame.
+  const SCENE_CMD_SET_RIBBON_POINTS = 18;
 
   function applySceneCommands(state, commands) {
     if (!state || !Array.isArray(commands) || commands.length === 0) return;
@@ -4427,6 +4510,7 @@
         state.sprites.delete(sceneObjectKey(command.objectId));
         state.html.delete(sceneObjectKey(command.objectId));
         state.lights.delete(sceneObjectKey(command.objectId));
+        if (state.ribbons) state.ribbons.delete(sceneObjectKey(command.objectId));
         return;
       case SCENE_CMD_SET_GROUPS:
         return scenePrepareGroups(state,command.data && command.data.groups).then(function() {
@@ -4474,6 +4558,9 @@
         return;
       case SCENE_CMD_SET_POST_EFFECT_PARAMS:
         applyScenePostEffectParamsCommand(state, command.data);
+        return;
+      case SCENE_CMD_SET_RIBBON_POINTS:
+        applySceneRibbonPointsCommand(state, command.objectId, command.data);
         return;
       case SCENE_CMD_PATCH_MODELS:
         return typeof applyScenePatchModelsCommand === "function" ? applyScenePatchModelsCommand(state, command.data) : null;
@@ -4924,6 +5011,15 @@
       const sprite = sceneSpriteFromPayload(objectID, payload, state.sprites.get(sceneObjectKey(objectID)));
       if (sprite) {
         state.sprites.set(sceneObjectKey(objectID), sprite);
+      }
+      return;
+    }
+    if (payload.kind === "ribbon") {
+      const key = sceneObjectKey(objectID);
+      const props = payload.props && typeof payload.props === "object" ? Object.assign({ id: key }, payload.props) : { id: key };
+      state.ribbons.set(key, normalizeSceneRibbon(props, 0, state.ribbons.get(key)));
+      if (typeof window !== "undefined" && !window.__gosx_scene3d_ribbon_api && typeof ensureSceneGatedFeatureLoaded === "function") {
+        ensureSceneGatedFeatureLoaded("ribbon", "gosxScene3dRibbonUrl", "", true).catch(function() {});
       }
       return;
     }
@@ -5902,7 +5998,7 @@
       const sourceMaterial = sceneObjectMaterialProfile(object);
       if (sceneMeshObjectEffectivelyInvisible(object, sourceMaterial) ||
           sceneMaterialUsesAuthoredMeshShader(sourceMaterial) ||
-          sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" ||
+          sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" || sceneOverlayMode(object) ||
           (!sceneMaterialSuppressesGeneratedWireSegments(sourceMaterial) && sourceMaterial.wireframe)) return null;
       const revision = currentRevision;
       const key = [sourceMaterial.key || sceneMaterialProfileKey(sourceMaterial), revision,
@@ -7237,7 +7333,7 @@
         static: Boolean(object.static),
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
-        depthWrite: object.depthWrite,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
         bounds: bounds || {
           minX: 0,
           minY: 0,
@@ -7738,7 +7834,7 @@
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
         planarReflection: object.planarReflection !== false,
-        depthWrite: object.depthWrite,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
         bounds: bounds,
         depthNear: 0,
         depthFar: 0,
@@ -7787,7 +7883,7 @@
           castShadow: Boolean(object.castShadow),
           receiveShadow: Boolean(object.receiveShadow),
           planarReflection: object.planarReflection !== false,
-          depthWrite: object.depthWrite,
+          depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
           bounds,
           depthNear: depth.near,
           depthFar: depth.far,
@@ -8019,7 +8115,7 @@
       castShadow: Boolean(object.castShadow),
       receiveShadow: Boolean(object.receiveShadow),
       planarReflection: object.planarReflection !== false,
-      depthWrite: object.depthWrite,
+      depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
       bounds: bounds,
       // These bounds cover the emitted world-space triangle soup. Consumers
       // can round its extrema to Float32 instead of rescanning every vertex.
@@ -8582,6 +8678,7 @@
     normalizeSceneOcean,
     sceneSkyUniformData: typeof sceneSkyUniformData === "function" ? sceneSkyUniformData : undefined,
     sceneSkyPhysicalParams: typeof sceneSkyPhysicalParams === "function" ? sceneSkyPhysicalParams : undefined,
+    sceneSkyPhysicalRadianceInto: typeof sceneSkyPhysicalRadianceInto === "function" ? sceneSkyPhysicalRadianceInto : undefined,
     sceneSkyPhysicalShaderSource: typeof sceneSkyPhysicalShaderSource === "function" ? sceneSkyPhysicalShaderSource : undefined,
     sceneSkyPhysicalSource: typeof sceneSkyPhysicalSource === "function" ? sceneSkyPhysicalSource : undefined,
     sceneAtmosphereQuality: typeof sceneAtmosphereQuality === "function" ? sceneAtmosphereQuality : undefined,
@@ -8682,6 +8779,8 @@
     sceneStateLights,
     sceneStateObjects,
     sceneStateSprites,
+    sceneStateRibbons,
+    normalizeSceneRibbon,
     sceneTypedFloatArray,
     translateScenePointInto,
 
@@ -8698,6 +8797,12 @@
     // the literal captures them even though 16 lexically follows 10.
     scenePBRDepthSort: typeof scenePBRDepthSort === "function" ? scenePBRDepthSort : undefined,
     scenePBRObjectRenderPass: typeof scenePBRObjectRenderPass === "function" ? scenePBRObjectRenderPass : undefined,
+    scenePBRObjectBlendPass: typeof scenePBRObjectBlendPass === "function" ? scenePBRObjectBlendPass : undefined,
+    sceneOverlayMode: typeof sceneOverlayMode === "function" ? sceneOverlayMode : undefined,
+    sceneOverlayDepthState: typeof sceneOverlayDepthState === "function" ? sceneOverlayDepthState : undefined,
+    sceneOverlaySteps: typeof sceneOverlaySteps === "function" ? sceneOverlaySteps : undefined,
+    sceneInstancedPassMatches: typeof sceneInstancedPassMatches === "function" ? sceneInstancedPassMatches : undefined,
+    sceneOverlayBias: typeof sceneOverlayBias === "function" ? sceneOverlayBias : undefined,
     sceneTransmissionPublish: typeof sceneTransmissionPublish === "function" ? sceneTransmissionPublish : undefined,
     sceneTransmissionMaterial: typeof sceneTransmissionMaterial === "function" ? sceneTransmissionMaterial : undefined,
     sceneTransmissionPresent: typeof sceneTransmissionPresent === "function" ? sceneTransmissionPresent : undefined,

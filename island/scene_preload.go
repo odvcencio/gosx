@@ -1,12 +1,13 @@
 package island
 
 import (
-	"encoding/json"
+	_ "embed"
 	"fmt"
 	"html"
-	"m31labs.dev/gosx/internal/sceneprobe"
 	"net/url"
 	"strings"
+
+	"m31labs.dev/gosx/internal/sceneprobe"
 )
 
 func scenePreloadTextureDestination(src string) string {
@@ -44,64 +45,30 @@ func preloadNonceAttr(nonce string) string {
 	return ` nonce="` + html.EscapeString(nonce) + `"`
 }
 
-// validScene3DPreloadPath reports whether path is safe to name in a head
-// hint, mirroring the gate add() applies to static <link> preloads.
-func validScene3DPreloadPath(path string) bool {
+//go:embed scene_backend_preload.ts
+var sceneBackendPreload string
+
+// EnableScene3DBackendPreload opts a page into an inline resource hint for
+// eager Scene3D mounts supporting both WebGPU and WebGL. The renderer probe
+// still chooses the backend and adapter options during mount.
+func (r *Renderer) EnableScene3DBackendPreload() {
+	r.preloadScene3DBackend = true
+}
+
+func scene3DPreloadPath(path string) string {
 	path = strings.TrimSpace(path)
-	if path == "" {
-		return false
-	}
 	parsed, err := url.Parse(path)
-	if err != nil {
-		return false
+	if path == "" || err != nil || (parsed.Scheme != "" && parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
 	}
-	return parsed.Scheme == "" || parsed.Scheme == "http" || parsed.Scheme == "https"
-}
-
-// scene3DInlineScriptString encodes path as a JavaScript string literal that
-// cannot break out of its <script> element. encoding/json HTML-escapes
-// <, > and & by default; the explicit replacer keeps the guarantee if that
-// default ever changes, matching server/page.go and server/metadata_render.go.
-func scene3DInlineScriptString(path string) string {
-	raw, err := json.Marshal(strings.TrimSpace(path))
-	if err != nil {
-		return `""`
-	}
-	return strings.NewReplacer(
-		"<", `\u003c`,
-		">", `\u003e`,
-		"&", `\u0026`,
-	).Replace(string(raw))
-}
-
-// writeScene3DDualBackendPreload emits the tiny head script that closes the
-// dual-backend blind spot: a Scene3D with gpu && gl previously preloaded
-// neither renderer, so the browser learned the winner only after bootstrap
-// ran. When navigator.gpu exists the script preloads the WebGPU chunk and
-// kicks off the early adapter request; otherwise it preloads the WebGL
-// chunk. The script is CSP-nonce-aware via preloadNonceAttr, the same
-// helper the static preloads use.
-func (r *Renderer) writeScene3DDualBackendPreload(b *strings.Builder, nonce string) {
-	gpuPath := strings.TrimSpace(r.bootstrapFeatureScene3dWebGPUPath)
-	glPath := strings.TrimSpace(r.bootstrapFeatureScene3dWebGLPath)
-	if !validScene3DPreloadPath(gpuPath) || !validScene3DPreloadPath(glPath) {
-		return
-	}
-	fmt.Fprintf(b, `<script data-gosx-script="scene3d-backend-preload"%s>`, preloadNonceAttr(nonce))
-	b.WriteString(`(function(){try{var preload=function(href){if(!href)return;var link=document.createElement("link");link.rel="preload";link.as="script";link.crossOrigin="anonymous";link.referrerPolicy="no-referrer";link.href=href;(document.head||document.documentElement).appendChild(link);};if(typeof navigator!=="undefined"&&navigator.gpu&&typeof navigator.gpu.requestAdapter==="function"){preload(`)
-	b.WriteString(scene3DInlineScriptString(gpuPath))
-	b.WriteString(`);try{window.__gosxEarlyAdapter=navigator.gpu.requestAdapter({ powerPreference: "high-performance" });if(window.__gosxEarlyAdapter&&typeof window.__gosxEarlyAdapter.catch==="function")window.__gosxEarlyAdapter.catch(function(){});}catch(e){window.__gosxEarlyAdapter=null;}}else{preload(`)
-	b.WriteString(scene3DInlineScriptString(glPath))
-	b.WriteString(`);}}catch(e){}})();`)
-	b.WriteString("</script>\n")
+	return path
 }
 
 func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 	seen := map[string]bool{}
 	add := func(path, as string) {
-		path = strings.TrimSpace(path)
-		parsed, err := url.Parse(path)
-		if path == "" || err != nil || (parsed.Scheme != "" && parsed.Scheme != "http" && parsed.Scheme != "https") {
+		path = scene3DPreloadPath(path)
+		if path == "" {
 			return
 		}
 		key := as + ":" + path
@@ -116,7 +83,7 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 		}
 		b.WriteString(">\n")
 	}
-	needsDualBackend := false
+	dualBackend := false
 	for i := range r.manifest.Engines {
 		entry := &r.manifest.Engines[i]
 		if r.usesSelectiveRuntimeBootstrap() && entry.DeferUntilOpen {
@@ -135,18 +102,16 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 				add(r.bootstrapFeatureScene3dCommandPath, "script")
 			}
 			// Hint a renderer chunk only when the scene allows one backend.
-			// With both candidates the browser picks at runtime, so neither
-			// chunk is statically hinted; writeScene3DDualBackendPreload
-			// emits a nonce-aware inline script that picks at parse time.
+			// With both candidates the browser picks at runtime, and a hint
+			// for each would make every page download a renderer it never
+			// runs; the chosen chunk then loads on demand.
 			if gpu && !gl {
 				add(r.bootstrapFeatureScene3dWebGPUPath, "script")
 			}
 			if gl && !gpu {
 				add(r.bootstrapFeatureScene3dWebGLPath, "script")
 			}
-			if gpu && gl {
-				needsDualBackend = true
-			}
+			dualBackend = dualBackend || (gpu && gl && entry.DeferUntil == "")
 			chunks := props
 			if chunks.ChunkErr == nil {
 				if chunks.ComputeChunk {
@@ -261,7 +226,25 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			}
 		}
 	}
-	if needsDualBackend {
-		r.writeScene3DDualBackendPreload(b, nonce)
+	if !r.preloadScene3DBackend || !dualBackend {
+		return
 	}
+	gpuPath := scene3DPreloadPath(r.bootstrapFeatureScene3dWebGPUPath)
+	glPath := scene3DPreloadPath(r.bootstrapFeatureScene3dWebGLPath)
+	if gpuPath == "" || glPath == "" {
+		return
+	}
+	if seen["script:"+gpuPath] {
+		gpuPath = ""
+	}
+	if seen["script:"+glPath] {
+		glPath = ""
+	}
+	if gpuPath == "" && glPath == "" {
+		return
+	}
+	fmt.Fprintf(b, `<script data-gosx-script="scene3d-backend-preload" data-gosx-scene3d-webgpu-url="%s" data-gosx-scene3d-webgl-url="%s"%s>`,
+		html.EscapeString(gpuPath), html.EscapeString(glPath), preloadNonceAttr(nonce))
+	b.WriteString(sceneBackendPreload)
+	b.WriteString("</script>\n")
 }

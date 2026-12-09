@@ -18,9 +18,9 @@ test("WebGPU atmosphere uses reduced shafts and depth bindings, stable shader ke
  const h=await createBoardWebGPUHarness({fresh:true}),b=bundle();h.canvas.width=h.canvas.height=64;h.renderer.render(b,{width:64,height:64});
  const modules=h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:"));assert.equal(modules.length,4);assert.ok(modules.some(m=>/gosxAgX/.test(m.code)));assert.ok(modules.some(m=>/normalization/.test(m.code)));
  const shafts=h.fake.state.textures.filter(t=>t.desc.label==="gosx-sun-shafts");assert.equal(shafts.length,1);assert.equal(shafts[0].desc.size[0],32);
- const uniforms=h.fake.state.writeBufferCalls.filter(w=>w.data.length===60);assert.equal(uniforms[0].data[47],32);assert.equal(uniforms[0].data[20],Math.fround(0.002));
+ const uniforms=h.fake.state.writeBufferCalls.filter(w=>w.data.length===64);assert.equal(uniforms[0].data[47],32);assert.equal(uniforms[0].data[20],Math.fround(0.002));
  const n=h.fake.state.shaderModules.length;b.camera.x+=1;h.renderer.render(b,{width:64,height:64});assert.equal(h.fake.state.shaderModules.length,n);
- h.renderer.render(b,{width:64,height:64},{qualityEnabled:true,qualityProfile:{tier:"balanced"}});assert.equal(h.fake.state.writeBufferCalls.filter(w=>w.data.length===60&&w.data[47]>0).at(-1).data[47],12);assert.ok(shafts[0].destroyed);assert.equal(h.fake.state.textures.filter(t=>t.desc.label==="gosx-sun-shafts").at(-1).desc.size[0],16);
+ h.renderer.render(b,{width:64,height:64},{qualityEnabled:true,qualityProfile:{tier:"balanced"}});assert.equal(h.fake.state.writeBufferCalls.filter(w=>w.data.length===64&&w.data[47]>0).at(-1).data[47],12);assert.ok(shafts[0].destroyed);assert.equal(h.fake.state.textures.filter(t=>t.desc.label==="gosx-sun-shafts").at(-1).desc.size[0],16);
  h.renderer.render(b,{width:64,height:64},{atmosphereTier:"survival"});assert.ok(h.fake.state.textures.filter(t=>t.desc.label==="gosx-sun-shafts").every(t=>t.destroyed));h.renderer.dispose();
 });
 test("WebGL grade and shafts upload uniforms, preserve shader counts while walking and dispose targets",()=>{
@@ -37,8 +37,8 @@ test("sky lighting stays finite through all three sun periods and shuts shafts b
 });
 
 test("WebGPU depth sampling uses the actual MSAA target; legacy scenes allocate no atmosphere buffers",async()=>{
- const h=await createBoardWebGPUHarness({fresh:true});h.canvas.width=h.canvas.height=64;const old=makePointsBundle(null);old.points=[];old.environment.sky={mode:"physical"};h.renderer.render(old,{width:64,height:64});assert.equal(h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:")).length,0);assert.equal(h.fake.state.buffers.filter(b=>b.size===240).length,0);
- const b=bundle();b.msaaSamples=4;h.renderer.render(b,{width:64,height:64});const source=h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:")&&m.label.endsWith(":4"));assert.equal(source.length,2);assert.ok(source.every(m=>m.code.includes("texture_depth_multisampled_2d")&&m.code.includes("i<4")));h.renderer.dispose();assert.ok(h.fake.state.buffers.filter(b=>b.size===240).every(b=>b.destroyed));
+ const h=await createBoardWebGPUHarness({fresh:true});h.canvas.width=h.canvas.height=64;const old=makePointsBundle(null);old.points=[];old.environment.sky={mode:"physical"};h.renderer.render(old,{width:64,height:64});assert.equal(h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:")).length,0);const legacy=h.fake.state.buffers.filter((b: any)=>b.size===256).length; // Other passes also own 256-byte buffers.
+ const b=bundle();b.msaaSamples=4;h.renderer.render(b,{width:64,height:64});const source=h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:")&&m.label.endsWith(":4"));assert.equal(source.length,2);assert.ok(source.every(m=>m.code.includes("texture_depth_multisampled_2d")&&m.code.includes("i<4")));assert.ok(h.fake.state.buffers.filter((b: any)=>b.size===256).length>legacy,"atmosphere allocates its 16-vec4 block only when drawn");h.renderer.dispose();assert.ok(h.fake.state.buffers.filter(b=>b.size===256).every(b=>b.destroyed));
 });
 
 test("Environment.VolumetricFog lowers cleanly, works with empty postEffects, inverts viewProj, decodes hex lights, and no-ops safely on WebGL2",async()=>{

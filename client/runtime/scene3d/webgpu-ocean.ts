@@ -62,7 +62,7 @@ const WGSL_SCENE_OCEAN = [
   "//GOSX_REFLECTION",
   "//GOSX_CLOUD_SOURCE",
   "fn oceanSky(d: vec3f) -> vec3f {",
-  "  if (ocean.p[26].w == 4.0) { var base = gosxPhysicalSky(d, ocean.p[28], ocean.p[29], vec4f(ocean.p[30].xyz, 2.0), ocean.p[31].x) * ocean.p[24].w; //GOSX_CLOUD_REFLECT\n return base; }",
+  "  if (ocean.p[26].w == 4.0) { var base = gosxPhysicalSky(d, ocean.p[28], ocean.p[29], vec4f(ocean.p[30].xyz, 2.0), ocean.p[31].x, ocean.p[31].yzw) * ocean.p[24].w; //GOSX_CLOUD_REFLECT\n return base; }",
   "  return mix(ocean.p[25].xyz, select(ocean.p[26].xyz, ocean.p[24].xyz, d.y >= 0.0), abs(d.y)) * ocean.p[24].w;",
   "}",
   "fn oh(q: vec2f) -> f32 { var p = fract(q * vec2f(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }",
