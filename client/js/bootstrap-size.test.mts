@@ -2395,7 +2395,7 @@ const budgets = [
     // 6 December 2026 (Scene3D overlay helpers moved next to their callers): measured bootstrap-feature-scene3d-webgpu.js raw 471587 against hard limit 471360; only this exhausted target rises by the measured 227 bytes (448914 -> 449141), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap-feature-scene3d-webgpu.js raw 471637 against hard limit 471599; only this exhausted target rises by the measured 38 bytes (449141 -> 449179), allowance unchanged.
     // 7 December 2026 (WebGPU lazy shader modules, frame-1 pre-warming, direct warmed pass, in-flight pacing, idle VRAM trim, review fixes): measured raw 473870, gzip 142244; exact passing minima.
-    // NeDO deformables (deformableHost hooks in webgpu.ts and webgpu-passes.ts): measured bootstrap-feature-scene3d-webgpu.js raw 475074 / gzip 142372 against hard limit 473871 / 142245; only exhausted targets rise (+1147 / +122), allowance unchanged.
+    // NeDO deformables (deformableHost hooks in the WebGPU renderer and pass driver): measured bootstrap-feature-scene3d-webgpu.js raw 475074 / gzip 142372 against hard limit 473871 / 142245; only exhausted targets rise (+1147 / +122), allowance unchanged.
     raw: 452452, gzip: 135593,
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 97961.
     // 2026-11-09 Selena scene lighting: the WebGPU chunk gains the on-demand lighting loader and the shadow-map texture binding; brotli measures 111475 bytes; only this exhausted target moves (106069 -> 106166), allowance unchanged.
@@ -2443,7 +2443,7 @@ const budgets = [
     // 6 December 2026 (Scene3D overlay phase: routing, depth state and overlay pass driver in the shared and renderer chunks, plus ribbon overlay): measured bootstrap-feature-scene3d-webgpu.js.br brotli 120305 against hard limit 120043; only this exhausted target rises by the measured 262 bytes (114326 -> 114588), allowance unchanged.
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured bootstrap-feature-scene3d-webgpu.js.br brotli 120479 against hard limit 120318; only this exhausted target rises by the measured 161 bytes (114588 -> 114749), allowance unchanged.
     // 7 December 2026 (WebGPU startup and GPU pacing): measured brotli 121013 against 120487; exact passing minimum.
-    // NeDO deformables (deformableHost hooks in webgpu.ts and webgpu-passes.ts): measured bootstrap-feature-scene3d-webgpu.js.br brotli 121264 against hard limit 121013; only exhausted target rises (+240), allowance unchanged.
+    // NeDO deformables (deformableHost hooks in the WebGPU renderer and pass driver): measured bootstrap-feature-scene3d-webgpu.js.br brotli 121264 against hard limit 121013; only exhausted target rises (+240), allowance unchanged.
     brotli: 115490 },
   // Bumped raw 22_000 -> 27_500, gzip 8_000 -> 10_300, brotli 7_000 -> 9_200
   // for the KTX2 work: the variant swap in 19-scene-gltf.js and the browser

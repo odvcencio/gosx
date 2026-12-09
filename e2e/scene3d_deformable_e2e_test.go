@@ -23,16 +23,20 @@ import (
 )
 
 type deformableStatsSnapshot struct {
-	SystemsCreated    int     `json:"systemsCreated"`
-	Steps             int     `json:"steps"`
-	Draws             int     `json:"draws"`
-	ShadowDraws       int     `json:"shadowDraws"`
-	WeightsLoaded     int     `json:"weightsLoaded"`
-	WeightsFailed     int     `json:"weightsFailed"`
-	ActiveCount       int     `json:"activeCount"`
-	LastModelArch     string  `json:"lastModelArch"`
-	LastLatentDim     int     `json:"lastLatentDim"`
-	LastPassesEncoded float64 `json:"lastPassesEncoded"`
+	SystemsCreated        int     `json:"systemsCreated"`
+	Steps                 int     `json:"steps"`
+	Draws                 int     `json:"draws"`
+	ShadowDraws           int     `json:"shadowDraws"`
+	WeightsLoaded         int     `json:"weightsLoaded"`
+	WeightsFailed         int     `json:"weightsFailed"`
+	ActiveCount           int     `json:"activeCount"`
+	LastModelArch         string  `json:"lastModelArch"`
+	LastLatentDim         int     `json:"lastLatentDim"`
+	LastPassesEncoded     float64 `json:"lastPassesEncoded"`
+	LastDispatchesEncoded int     `json:"lastDispatchesEncoded"`
+	PipelineCompiles      int     `json:"pipelineCompiles"`
+	PipelineCacheHits     int     `json:"pipelineCacheHits"`
+	AvgStepCpuMs          float64 `json:"avgStepCpuMs"`
 }
 
 const deformableStagePage = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#0c111b;overflow:hidden}#s{width:%dpx;height:%dpx}</style></head><body>
@@ -585,6 +589,32 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 	}
 	if st.WeightsFailed != 0 {
 		t.Fatalf("expected weightsFailed == 0, got %d\nconsole=%s", st.WeightsFailed, browser.Console())
+	}
+	if st.LastPassesEncoded != 1 {
+		t.Fatalf("expected single shared compute pass (lastPassesEncoded == 1), got %v", st.LastPassesEncoded)
+	}
+	if st.PipelineCacheHits <= 0 {
+		t.Fatalf("expected pipelineCacheHits > 0 across 3 deformables, got %+v", st)
+	}
+	// Verify right-third brushed gold metallic shell reads as rich illuminated gold (warm yellow-gold, not dark mud)
+	bounds2 := img2.Bounds()
+	goldWarmPixels := 0
+	goldBrightPeak := 0
+	for y := bounds2.Min.Y + bounds2.Dy()/6; y < bounds2.Min.Y + bounds2.Dy()*2/3; y += 2 {
+		for x := bounds2.Min.X + bounds2.Dx()*2/3; x < bounds2.Max.X; x += 2 {
+			r32, g32, b32, _ := img2.At(x, y).RGBA()
+			r, g, b := int(r32>>8), int(g32>>8), int(b32>>8)
+			if r > 90 && g > 60 && r > b+35 {
+				goldWarmPixels++
+				if r > goldBrightPeak {
+					goldBrightPeak = r
+				}
+			}
+		}
+	}
+	t.Logf("gold shell quality: warmPixels=%d peakR=%d", goldWarmPixels, goldBrightPeak)
+	if goldWarmPixels < 300 || goldBrightPeak < 120 {
+		t.Fatalf("expected gleaming brushed gold metallic shell in right third, got warmPixels=%d peakR=%d", goldWarmPixels, goldBrightPeak)
 	}
 	if mllURL != "" {
 		if st.WeightsLoaded < 1 {

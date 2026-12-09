@@ -410,11 +410,45 @@
     const bKey = [bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ].map((v) => Math.round(v * 100)).join(",");
     const center: [number, number, number] = [(bounds.minX + bounds.maxX) * 0.5, (bounds.minY + bounds.maxY) * 0.5, (bounds.minZ + bounds.maxZ) * 0.5];
     if (isTet) {
-      const tetGrid = buildSubdividedTetGrid(bounds, 4, 4, 4);
+      const tetGrid = buildSubdividedTetGrid(bounds, 5, 5, 5);
       return { mode: "tet", positions: tetGrid.positions, uvs: tetGrid.uvs, tets: tetGrid.tets, center, geometryKey: "tet-grid:" + bKey };
     }
     const clothGrid = buildSubdividedClothGrid(bounds, 20, 20);
     return { mode: "cloth", positions: clothGrid.positions, uvs: clothGrid.uvs, indices: clothGrid.indices, center, geometryKey: "cloth-grid:" + bKey };
+  }
+
+  function peekDeformableGeometryKey(
+    obj: any,
+    bundle: any,
+    defKind: string,
+    def: any,
+    num: (v: any, f: number) => number,
+  ): string | null {
+    const isTet = defKind === "softbody" || defKind === "tet";
+    const verts = obj && obj.vertices;
+    const rawPos = verts && verts.positions;
+    const isPrimitive = obj && (obj.kind === "plane" || obj.kind === "box");
+    const hasDirectRichMesh = Boolean(rawPos && rawPos.length >= 9 && (!isPrimitive || (verts.indices && verts.indices.length >= 24) || rawPos.length >= 48));
+    if (hasDirectRichMesh) {
+      const count = (rawPos.length / 3) | 0;
+      if (isTet && (def?.tets || verts.tets)) {
+        const rawTets = def?.tets || verts.tets;
+        return "tet-direct:" + count + ":" + rawTets.length + ":" + (obj.geometryRevision || 0);
+      }
+      if (!isTet && verts.indices && verts.indices.length >= 3) {
+        return "cloth-idx:" + count + ":" + verts.indices.length + ":" + (obj.geometryRevision || 0);
+      }
+      if (!isTet && count >= 3 && count % 3 === 0) {
+        if (isPrimitive) return null;
+        return "cloth-weld:" + count + ":" + (obj.geometryRevision || 0);
+      }
+    }
+    if (!isTet && !isPrimitive && bundle && bundle.worldMeshPositions && Number.isFinite(obj?.vertexOffset) && Number.isFinite(obj?.vertexCount) && obj.vertexCount > 36) {
+      return "cloth-baked:" + Math.floor(obj.vertexCount);
+    }
+    const bounds = boundsFromObject(obj, num);
+    const bKey = [bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ].map((v) => Math.round(v * 100)).join(",");
+    return (isTet ? "tet-grid:" : "cloth-grid:") + bKey;
   }
 
   interface ColliderCandidate {
@@ -564,7 +598,7 @@
 
     const entries = new Map<string, any>();
     const activeTargets = new Set<string>();
-    const weightCache = new Map<string, { state: string; buffer: ArrayBuffer | null }>();
+    const weightCache = new Map<string, { state: string; buffer: ArrayBuffer | null; parsed: any }>();
     const warnedFailedUrls = new Set<string>();
     const colliderScratch = new Float32Array(64 * 12);
     let shadowModule: any = null;
@@ -586,6 +620,10 @@
       lastModelArch: "",
       lastLatentDim: 0,
       lastPassesEncoded: 0,
+      lastDispatchesEncoded: 0,
+      pipelineCompiles: 0,
+      pipelineCacheHits: 0,
+      avgStepCpuMs: 0,
     };
     const gwInit = typeof window !== "undefined" ? (window as any) : null;
     if (gwInit && gwInit.__gosx_scene3d_deformable_api) {
@@ -622,7 +660,7 @@
     function requestWeights(modelUrl: string): void {
       if (!isFetchableModelURL(modelUrl) || typeof fetch !== "function") return;
       if (weightCache.has(modelUrl)) return;
-      const record: { state: string; buffer: ArrayBuffer | null } = { state: "loading", buffer: null };
+      const record: { state: string; buffer: ArrayBuffer | null; parsed: any } = { state: "loading", buffer: null, parsed: null };
       weightCache.set(modelUrl, record);
       fetch(modelUrl).then((resp: Response) => {
         if (!resp || !resp.ok) throw new Error("HTTP " + (resp && resp.status));
@@ -631,10 +669,21 @@
         if (disposed) return;
         record.state = "ready";
         record.buffer = buf;
+        const api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_deformable_api : null;
+        if (api && typeof api.parseNeDOMLL === "function") {
+          try {
+            record.parsed = api.parseNeDOMLL(buf);
+          } catch (parseErr) {
+            record.state = "failed";
+            warnWeightFailure(modelUrl, parseErr);
+            return;
+          }
+        }
+        const payload = record.parsed || buf;
         entries.forEach((entry) => {
           if (entry && entry.optimizerModel === modelUrl && entry.weightsAppliedUrl !== modelUrl) {
             try {
-              entry.system.loadWeights(buf);
+              entry.system.loadWeights(payload);
               entry.weightsAppliedUrl = modelUrl;
               hostStats.weightsLoaded++;
             } catch (loadErr) {
@@ -651,6 +700,7 @@
 
     function syncAndStep(encoder: any, bundle: any, dt: number, frameMeta: any): number {
       if (disposed || !s || !s.device || !encoder) return 0;
+      const stepCpuStart = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : 0;
       const defs = bundle && Array.isArray(bundle.deformables) ? bundle.deformables : null;
       const api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_deformable_api : null;
       if (!defs || defs.length === 0 || !api || typeof api.createDeformableSystem !== "function") {
@@ -705,12 +755,21 @@
 
         const kindRaw = String(def.kind || "cloth").toLowerCase();
         const defKind: "cloth" | "softbody" | "shell" = (kindRaw === "softbody" || kindRaw === "tet") ? "softbody" : (kindRaw === "shell" ? "shell" : "cloth");
-        const geom = extractDeformableGeometry(obj, bundle, defKind, def, num);
         const matIn = def.material && typeof def.material === "object" ? def.material : {};
         const solverIn = def.solver && typeof def.solver === "object" ? def.solver : {};
-        const nextConfigKey = buildStructuralConfigKey(geom.geometryKey, targetId, defKind, def, matIn, solverIn, num);
         let entry = entries.get(item.key);
+        const peekKey = entry ? peekDeformableGeometryKey(obj, bundle, defKind, def, num) : null;
+        const peekConfigKey = entry && peekKey ? buildStructuralConfigKey(peekKey, targetId, defKind, def, matIn, solverIn, num) : "";
+
+        let geom: ReturnType<typeof extractDeformableGeometry> | null = null;
+        let nextConfigKey = peekConfigKey;
+        if (!entry || !peekKey || entry.configKey !== peekConfigKey) {
+          geom = extractDeformableGeometry(obj, bundle, defKind, def, num);
+          nextConfigKey = buildStructuralConfigKey(geom.geometryKey, targetId, defKind, def, matIn, solverIn, num);
+        }
+
         if (!entry || entry.configKey !== nextConfigKey) {
+          if (!geom) geom = extractDeformableGeometry(obj, bundle, defKind, def, num);
           if (entry) destroyEntry(entry);
           const youngs = Number(def.youngsModulus);
           const poisson = Number(def.poissonRatio);
@@ -767,8 +826,8 @@
             labelPrefix: "gosx-deformable-" + item.key + "-",
             host: hostOpts,
           };
-          if (cachedW && cachedW.state === "ready" && cachedW.buffer) {
-            createOpts.weights = cachedW.buffer;
+          if (cachedW && cachedW.state === "ready" && (cachedW.parsed || cachedW.buffer)) {
+            createOpts.weights = cachedW.parsed || cachedW.buffer;
             hostStats.weightsLoaded++;
           }
           const system = api.createDeformableSystem(s.device, meshData, createOpts);
@@ -782,7 +841,7 @@
           s.device.queue.writeBuffer(uvBuf, 0, geom.uvs);
           const clothUniformBuf = s.device.createBuffer({
             label: "gosx-deformable-cloth-u-" + item.key,
-            size: 352,
+            size: 496,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
           });
           entry = {
@@ -795,7 +854,7 @@
             system,
             uvBuf,
             clothUniformBuf,
-            clothUniformF: new Float32Array(88),
+            clothUniformF: new Float32Array(124),
             clothBindGroup: null,
             clothBindGroupShadowView: null,
             lastPreparedSeq: -1,
@@ -814,7 +873,7 @@
           if (modelUrl && !entry.weightsAppliedUrl) requestWeights(modelUrl);
         } else {
           entry.def = def;
-          entry.center = geom.center;
+          if (geom) entry.center = geom.center;
           entry.materialIndex = num(obj.materialIndex, 0);
           entry.doubleSided = defKind === "softbody" ? Boolean(obj.doubleSided) : (obj.doubleSided !== false);
           entry.castShadow = obj.castShadow !== false;
@@ -824,9 +883,9 @@
             entry.optimizerModel = nextModelUrl;
             entry.weightsAppliedUrl = "";
             const hit = weightCache.get(nextModelUrl);
-            if (hit && hit.state === "ready" && hit.buffer) {
+            if (hit && hit.state === "ready" && (hit.parsed || hit.buffer)) {
               try {
-                entry.system.loadWeights(hit.buffer);
+                entry.system.loadWeights(hit.parsed || hit.buffer);
                 entry.weightsAppliedUrl = nextModelUrl;
                 hostStats.weightsLoaded++;
               } catch (loadErr) {
@@ -848,6 +907,13 @@
 
       if (s.drawState) s.drawState.deformableSkipIds = activeTargets.size > 0 ? activeTargets : null;
       hostStats.activeCount = activeTargets.size;
+      if (typeof api.getPipelineCacheStats === "function") {
+        const pStats = api.getPipelineCacheStats();
+        if (pStats) {
+          hostStats.pipelineCompiles = Number(pStats.compiles) || 0;
+          hostStats.pipelineCacheHits = Number(pStats.hits) || 0;
+        }
+      }
 
       const mountAny: any = s.mount || (s.canvas && s.canvas.parentNode);
       const defTimeScale = mountAny && Number.isFinite(mountAny.__gosxScene3DDeformableTimeScale)
@@ -862,6 +928,16 @@
       const dynWind = mountAny && Array.isArray(mountAny.__gosxScene3DDeformableWind) && mountAny.__gosxScene3DDeformableWind.length >= 3
         ? mountAny.__gosxScene3DDeformableWind
         : null;
+
+      const stepQueue: Array<{
+        entry: any;
+        windVec: [number, number, number];
+        dragCoeff: number;
+        liftCoeff: number;
+        grav: [number, number, number];
+        damping: number | undefined;
+      }> = [];
+
       entries.forEach((entry) => {
         if (!activeTargets.has(entry.targetObjectId)) return;
         const d = entry.def || {};
@@ -902,29 +978,67 @@
         const grav: [number, number, number] = Array.isArray(d.gravity) && d.gravity.length >= 3
           ? [Number(d.gravity[0]) || 0, Number(d.gravity[1]) || 0, Number(d.gravity[2]) || 0]
           : [0, -9.81, 0];
-        const ok = entry.system.step(encoder, {
-          dt: clampedDt,
-          gravity: grav,
-          wind: windVec,
+        stepQueue.push({
+          entry,
+          windVec,
           dragCoeff,
           liftCoeff,
+          grav,
           damping: Number.isFinite(Number(d.damping ?? matIn.damping)) ? Number(d.damping ?? matIn.damping) : undefined,
+        });
+      });
+
+      const canSharePass = stepQueue.length > 1 && typeof encoder.beginComputePass === "function";
+      if (canSharePass) {
+        for (let qi = 0; qi < stepQueue.length; qi++) {
+          const item = stepQueue[qi]!;
+          if (typeof item.entry.system.copyPrevPositions === "function") {
+            item.entry.system.copyPrevPositions(encoder);
+          }
+        }
+      }
+      const sharedComputePass = canSharePass
+        ? encoder.beginComputePass({ label: "gosx-deformable-shared-step" })
+        : undefined;
+      let totalDispatches = 0;
+      let maxPasses = 0;
+      for (let qi = 0; qi < stepQueue.length; qi++) {
+        const item = stepQueue[qi]!;
+        const ok = item.entry.system.step(encoder, {
+          dt: clampedDt,
+          gravity: item.grav,
+          wind: item.windVec,
+          dragCoeff: item.dragCoeff,
+          liftCoeff: item.liftCoeff,
+          damping: item.damping,
           inlineTiming,
+          sharedComputePass,
+          skipSubstepCopy: canSharePass,
         });
         if (ok) {
           steppedAny = true;
-          if (typeof entry.system.stats === "function") {
-            const sysStats = entry.system.stats();
+          if (typeof item.entry.system.stats === "function") {
+            const sysStats = item.entry.system.stats();
             if (sysStats) {
               if (sysStats.modelArch) hostStats.lastModelArch = String(sysStats.modelArch);
               if (Number.isFinite(sysStats.latentDim)) hostStats.lastLatentDim = Number(sysStats.latentDim);
-              if (Number.isFinite(sysStats.lastPassesEncoded)) hostStats.lastPassesEncoded = Number(sysStats.lastPassesEncoded);
+              if (Number.isFinite(sysStats.lastPassesEncoded)) maxPasses = Math.max(maxPasses, Number(sysStats.lastPassesEncoded));
+              if (Number.isFinite(sysStats.lastDispatchesEncoded)) totalDispatches += Number(sysStats.lastDispatchesEncoded);
             }
           }
         }
-      });
+      }
+      if (sharedComputePass) {
+        sharedComputePass.end();
+      }
       if (steppedAny) {
         hostStats.steps++;
+        hostStats.lastPassesEncoded = canSharePass ? 1 : maxPasses;
+        hostStats.lastDispatchesEncoded = totalDispatches;
+        if (stepCpuStart > 0) {
+          const elapsed = performance.now() - stepCpuStart;
+          hostStats.avgStepCpuMs = hostStats.steps <= 1 ? elapsed : hostStats.avgStepCpuMs * 0.85 + elapsed * 0.15;
+        }
         onTelemetry("deformable-sim", 0);
       }
       return activeTargets.size;
@@ -1018,7 +1132,8 @@
       return pipe;
     }
 
-    function writeEntryDrawState(entry: any, opts: any, env: any, cam: any, viewProj: any, materials: any[], shadowView2D: any, hasShadowMap: boolean, lightMat: any, shadowTexel: number, ldx: number, ldy: number, ldz: number, sunIntensity: number, sunRGBA: [number, number, number, number], sunBias: number, skyRGBA: [number, number, number, number], gndRGBA: [number, number, number, number], ambIntensity: number): void {
+    function writeEntryDrawState(entry: any, envCtx: ReturnType<typeof resolveDrawEnvironment>, opts: any): void {
+      const { env, materials, cam, viewProj, shadowView2D, hasShadowMap, lightMat, shadowTexel, ldx, ldy, ldz, sunIntensity, sunRGBA, sunBias, skyRGBA, gndRGBA, ambIntensity, extraLights } = envCtx;
       const mat = materials[entry.materialIndex] || {};
       const baseRGBA = colorRGBA(mat.baseColor || mat.color, [0.76, 0.22, 0.24, 1.0]);
       const baseR = srgbToLinear(baseRGBA[0]);
@@ -1049,13 +1164,13 @@
       u[57] = srgbToLinear(sunRGBA[1]);
       u[58] = srgbToLinear(sunRGBA[2]);
       u[59] = sunBias;
-      u[60] = srgbToLinear(skyRGBA[0]);
-      u[61] = srgbToLinear(skyRGBA[1]);
-      u[62] = srgbToLinear(skyRGBA[2]);
+      u[60] = skyRGBA[0];
+      u[61] = skyRGBA[1];
+      u[62] = skyRGBA[2];
       u[63] = ambIntensity;
-      u[64] = srgbToLinear(gndRGBA[0]);
-      u[65] = srgbToLinear(gndRGBA[1]);
-      u[66] = srgbToLinear(gndRGBA[2]);
+      u[64] = gndRGBA[0];
+      u[65] = gndRGBA[1];
+      u[66] = gndRGBA[2];
       u[67] = shadowTexel;
       u[68] = baseR; u[69] = baseG; u[70] = baseB; u[71] = rough;
       u[72] = srgbToLinear(sheenRGBA[0]) * sheenAmt;
@@ -1082,6 +1197,22 @@
       u[86] = surfaceMode * 2 + (entry.doubleSided ? 1.0 : 0.0);
       // Negative exposure outputs linear HDR for post-FX; positive applies ACES + sRGB encode.
       u[87] = opts && opts.usePostProcessing ? -1.0 : Math.max(0.01, num(env.exposure, 1.0));
+      u[88] = metalVal;
+      u[89] = isMetallicShell ? Math.max(0.25, Math.min(0.92, 1.0 - rough * 0.65)) : 0.0;
+      u[90] = extraLights.length;
+      u[91] = Math.max(1.05, Math.min(2.2, num(mat.ior, 1.46)));
+      for (let ei = 0; ei < 4; ei++) {
+        const el = ei < extraLights.length ? extraLights[ei]! : null;
+        const pOff = 92 + ei * 4;
+        const cOff = 108 + ei * 4;
+        if (el) {
+          u[pOff + 0] = el.x; u[pOff + 1] = el.y; u[pOff + 2] = el.z; u[pOff + 3] = el.type;
+          u[cOff + 0] = el.r; u[cOff + 1] = el.g; u[cOff + 2] = el.b; u[cOff + 3] = el.invRange2;
+        } else {
+          u[pOff + 0] = 0; u[pOff + 1] = 0; u[pOff + 2] = 0; u[pOff + 3] = 0;
+          u[cOff + 0] = 0; u[cOff + 1] = 0; u[cOff + 2] = 0; u[cOff + 3] = 0;
+        }
+      }
 
       s.device.queue.writeBuffer(entry.clothUniformBuf, 0, u);
       const cmpSampler = readShadowInfo().cmpSampler;
@@ -1113,14 +1244,70 @@
       const shadowTexel = 1.0 / Math.max(256, num(slot0 && slot0.size, 2048));
 
       let keyLight: any = null;
+      const extraLights: Array<{ x: number; y: number; z: number; type: number; r: number; g: number; b: number; invRange2: number }> = [];
+      let hemiSkyR = 0, hemiSkyG = 0, hemiSkyB = 0;
+      let hemiGndR = 0, hemiGndG = 0, hemiGndB = 0;
+      let ambLightR = 0, ambLightG = 0, ambLightB = 0;
+
       const lights: any[] = Array.isArray(bundle.lights) ? bundle.lights : [];
       for (let li = 0; li < lights.length; li++) {
         const lt = lights[li];
-        if (lt && String(lt.kind || "").toLowerCase() === "directional") {
-          keyLight = lt;
-          break;
+        if (!lt) continue;
+        const kind = String(lt.kind || "").toLowerCase();
+        if (kind === "directional") {
+          if (!keyLight) {
+            keyLight = lt;
+          } else if (extraLights.length < 4) {
+            let ex = -num(lt.directionX, 0);
+            let ey = -num(lt.directionY, -1);
+            let ez = -num(lt.directionZ, 0);
+            const eLen = Math.hypot(ex, ey, ez) || 1;
+            const eInt = Math.max(0, num(lt.intensity, 1.0));
+            const eCol = colorRGBA(lt.color, [1, 1, 1, 1]);
+            extraLights.push({
+              x: ex / eLen,
+              y: ey / eLen,
+              z: ez / eLen,
+              type: 1.0,
+              r: srgbToLinear(eCol[0]) * eInt,
+              g: srgbToLinear(eCol[1]) * eInt,
+              b: srgbToLinear(eCol[2]) * eInt,
+              invRange2: 0.0,
+            });
+          }
+        } else if ((kind === "point" || kind === "spot") && extraLights.length < 4) {
+          const pInt = Math.max(0, num(lt.intensity, 1.0));
+          const pCol = colorRGBA(lt.color, [1, 1, 1, 1]);
+          const range = Math.max(0.5, num(lt.range ?? lt.distance, 18.0));
+          extraLights.push({
+            x: num(lt.x ?? lt.positionX, 0),
+            y: num(lt.y ?? lt.positionY, 2),
+            z: num(lt.z ?? lt.positionZ, 0),
+            type: 2.0,
+            r: srgbToLinear(pCol[0]) * pInt,
+            g: srgbToLinear(pCol[1]) * pInt,
+            b: srgbToLinear(pCol[2]) * pInt,
+            invRange2: 1.0 / (range * range),
+          });
+        } else if (kind === "hemisphere") {
+          const hInt = Math.max(0, num(lt.intensity, 0.5));
+          const sC = colorRGBA(lt.skyColor || lt.color, [0.85, 0.9, 1.0, 1.0]);
+          const gC = colorRGBA(lt.groundColor, [0.22, 0.2, 0.18, 1.0]);
+          hemiSkyR += srgbToLinear(sC[0]) * hInt;
+          hemiSkyG += srgbToLinear(sC[1]) * hInt;
+          hemiSkyB += srgbToLinear(sC[2]) * hInt;
+          hemiGndR += srgbToLinear(gC[0]) * hInt;
+          hemiGndG += srgbToLinear(gC[1]) * hInt;
+          hemiGndB += srgbToLinear(gC[2]) * hInt;
+        } else if (kind === "ambient") {
+          const aInt = Math.max(0, num(lt.intensity, 0.2));
+          const aC = colorRGBA(lt.color, [1, 1, 1, 1]);
+          ambLightR += srgbToLinear(aC[0]) * aInt;
+          ambLightG += srgbToLinear(aC[1]) * aInt;
+          ambLightB += srgbToLinear(aC[2]) * aInt;
         }
       }
+
       let ldx = -num(keyLight && keyLight.directionX, -0.45);
       let ldy = -num(keyLight && keyLight.directionY, -0.82);
       let ldz = -num(keyLight && keyLight.directionZ, -0.35);
@@ -1131,11 +1318,28 @@
       const sunBias = num(keyLight && keyLight.shadowBias, 0.002);
 
       const env = bundle.environment || {};
-      const skyRGBA = colorRGBA(env.skyColor || env.ambientColor, [0.55, 0.68, 0.88, 1.0]);
-      const gndRGBA = colorRGBA(env.groundColor, [0.22, 0.2, 0.18, 1.0]);
-      const ambIntensity = Math.max(0.15, num(env.ambientIntensity, 0.48));
+      const skyC = colorRGBA(env.skyColor || env.ambientColor, [0.55, 0.68, 0.88, 1.0]);
+      const gndC = colorRGBA(env.groundColor, [0.22, 0.2, 0.18, 1.0]);
+      const envSkyInt = num(env.skyIntensity, 0.48);
+      const envGndInt = num(env.groundIntensity, 0.35);
+      const envAmbInt = num(env.ambientIntensity, 0.25);
+      const envSkyScale = Math.max(envSkyInt, envAmbInt, 0.2);
 
-      return { env, materials, cam, viewProj, shadowView2D, hasShadowMap, lightMat, shadowTexel, ldx, ldy, ldz, sunIntensity, sunRGBA, sunBias, skyRGBA, gndRGBA, ambIntensity };
+      const skyLin: [number, number, number, number] = [
+        srgbToLinear(skyC[0]) * envSkyScale + hemiSkyR + ambLightR,
+        srgbToLinear(skyC[1]) * envSkyScale + hemiSkyG + ambLightG,
+        srgbToLinear(skyC[2]) * envSkyScale + hemiSkyB + ambLightB,
+        1.0,
+      ];
+      const gndLin: [number, number, number, number] = [
+        srgbToLinear(gndC[0]) * envGndInt + hemiGndR + ambLightR,
+        srgbToLinear(gndC[1]) * envGndInt + hemiGndG + ambLightG,
+        srgbToLinear(gndC[2]) * envGndInt + hemiGndB + ambLightB,
+        1.0,
+      ];
+      const ambIntensity = 1.0;
+
+      return { env, materials, cam, viewProj, shadowView2D, hasShadowMap, lightMat, shadowTexel, ldx, ldy, ldz, sunIntensity, sunRGBA, sunBias, skyRGBA: skyLin, gndRGBA: gndLin, ambIntensity, extraLights };
     }
 
     function prepareDraw(opts: any): number {
@@ -1147,12 +1351,7 @@
         if (!activeTargets.has(entry.targetObjectId) || !(entry.indexCount > 0)) return;
         const pipeHandle = ensureClothPipeline(opts.format, opts.samples, entry.doubleSided, Boolean(opts.selectiveBloom));
         if (!pipeHandle) return;
-        writeEntryDrawState(
-          entry, opts, envCtx.env, envCtx.cam, envCtx.viewProj, envCtx.materials,
-          envCtx.shadowView2D, envCtx.hasShadowMap, envCtx.lightMat, envCtx.shadowTexel,
-          envCtx.ldx, envCtx.ldy, envCtx.ldz, envCtx.sunIntensity, envCtx.sunRGBA, envCtx.sunBias,
-          envCtx.skyRGBA, envCtx.gndRGBA, envCtx.ambIntensity,
-        );
+        writeEntryDrawState(entry, envCtx, opts);
         entry.lastPreparedSeq = prepareSeq;
         prepared++;
       });
@@ -1174,12 +1373,7 @@
 
         if (entry.lastPreparedSeq !== prepareSeq || prepareSeq === 0) {
           if (!envCtx) envCtx = resolveDrawEnvironment(opts);
-          writeEntryDrawState(
-            entry, opts, envCtx.env, envCtx.cam, envCtx.viewProj, envCtx.materials,
-            envCtx.shadowView2D, envCtx.hasShadowMap, envCtx.lightMat, envCtx.shadowTexel,
-            envCtx.ldx, envCtx.ldy, envCtx.ldz, envCtx.sunIntensity, envCtx.sunRGBA, envCtx.sunBias,
-            envCtx.skyRGBA, envCtx.gndRGBA, envCtx.ambIntensity,
-          );
+          writeEntryDrawState(entry, envCtx, opts);
           entry.lastPreparedSeq = prepareSeq;
         }
         if (!entry.clothBindGroup) return;
@@ -1274,6 +1468,10 @@
         lastModelArch: "",
         lastLatentDim: 0,
         lastPassesEncoded: 0,
+        lastDispatchesEncoded: 0,
+        pipelineCompiles: 0,
+        pipelineCacheHits: 0,
+        avgStepCpuMs: 0,
       };
     }
   }

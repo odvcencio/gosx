@@ -357,7 +357,9 @@ test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers e
     clothSurface: api.WGSL_DEFORMABLE_CLOTH_SURFACE,
     shadowVertex: api.WGSL_DEFORMABLE_SHADOW_VERTEX,
   };
-  assert.ok(api.WGSL_NEDO_V2_SHADERS && Object.keys(api.WGSL_NEDO_V2_SHADERS).length >= 9);
+  assert.ok(api.WGSL_NEDO_V2_SHADERS && Object.keys(api.WGSL_NEDO_V2_SHADERS).length >= 11);
+  assert.equal(typeof api.WGSL_NEDO_V2_SHADERS.WGSL_NEDO_V2_ENCODE_NORM1, "string");
+  assert.equal(typeof api.WGSL_NEDO_V2_SHADERS.WGSL_NEDO_V2_BLOCK_DIR, "string");
   assert.equal(typeof api.WGSL_DEFORMABLE_CLOTH_SURFACE, "string");
   assert.equal(typeof api.WGSL_DEFORMABLE_SHADOW_VERTEX, "string");
   assert.ok(api.WGSL_DEFORMABLE_CLOTH_SURFACE.includes("if (rawExp < 0.0)"));
@@ -537,7 +539,7 @@ test("prepareDraw stages uniforms before render pass, respects usePostProcessing
   const writesAfterPrepare = state.writeBufferCalls.length;
   const clothUniformWrites = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-banner-cloth");
   assert.equal(clothUniformWrites.length, 1);
-  assert.equal(clothUniformWrites[0].byteLength, 352);
+  assert.equal(clothUniformWrites[0].byteLength, 496);
   const uF32Post = new Float32Array(clothUniformWrites[0].bytes.buffer);
   assert.equal(uF32Post[87], -1.0, "usePostProcessing=true must write exposure=-1.0 to emit linear HDR without double tone-mapping");
 
@@ -743,6 +745,156 @@ test("async createValidatedPipeline placeholders resolve via requirePipeline wit
   passReady.end();
   assert.equal(host.stats.shadowDraws, 1, "shadowDraws must increment once shadow pipeline resolves");
   assert.equal(host.stats.draws, 1, "draws must increment once render pipeline resolves");
+
+  host.dispose();
+});
+
+test("multi-light packing, shared compute pass, zero steady-state geometry rebuilds, and cached parsed weights", async () => {
+  const cfgObj = {
+    arch: "nedo_v1",
+    latent_dim: 16,
+    k_his: 1,
+    input_dim: 9,
+    activation: "gelu_tanh",
+    layer_norm_eps: 1e-5,
+    scale_init: 1e-4,
+    rms_eps: 1e-8,
+    max_log_scale_delta: 2.0,
+    scale_min: 1e-8,
+    scale_max: 100.0,
+  };
+  const H = 16;
+  const F = 9;
+  const H4 = 64;
+  const tensorDefs = [
+    ["encoder.0.weight", [H, F]],
+    ["encoder.0.bias", [H]],
+    ["encoder.2.weight", [H, H]],
+    ["encoder.2.bias", [H]],
+    ["agg_norm.weight", [H]],
+    ["agg_norm.bias", [H]],
+    ["agg_mlp.0.weight", [H4, H * 2]],
+    ["agg_mlp.0.bias", [H4]],
+    ["agg_mlp.2.weight", [H, H4]],
+    ["agg_mlp.2.bias", [H]],
+    ["dir_norm.weight", [H]],
+    ["dir_norm.bias", [H]],
+    ["dir_mlp.0.weight", [H, H]],
+    ["dir_mlp.0.bias", [H]],
+    ["dir_mlp.2.weight", [3, H]],
+    ["dir_mlp.2.bias", [3]],
+    ["scale_norm.weight", [H]],
+    ["scale_norm.bias", [H]],
+    ["scale_mlp.0.weight", [H, H]],
+    ["scale_mlp.0.bias", [H]],
+    ["scale_mlp.2.weight", [1, H]],
+    ["scale_mlp.2.bias", [1]],
+  ];
+  const headerObj = { __metadata__: { format: "pt", nedo_config: JSON.stringify(cfgObj) } };
+  let totalFloats = 0;
+  for (const [name, shape] of tensorDefs) {
+    const count = shape.reduce((a, b) => a * b, 1);
+    headerObj[name] = { dtype: "F32", shape, data_offsets: [totalFloats * 4, (totalFloats + count) * 4] };
+    totalFloats += count;
+  }
+  const hdrJson = Buffer.from(JSON.stringify(headerObj), "utf8");
+  const hdrPad = (8 - (hdrJson.length % 8)) % 8;
+  const paddedHdr = Buffer.concat([hdrJson, Buffer.alloc(hdrPad, 0x20)]);
+  const stBuf = Buffer.alloc(8 + paddedHdr.length + totalFloats * 4);
+  stBuf.writeBigUInt64LE(BigInt(paddedHdr.length), 0);
+  paddedHdr.copy(stBuf, 8);
+  const weightBytes = stBuf.buffer.slice(stBuf.byteOffset, stBuf.byteOffset + stBuf.byteLength);
+
+  let fetchCount = 0;
+  const fetchMock = async () => {
+    fetchCount++;
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => weightBytes,
+    };
+  };
+  const ctx = loadDeformableHostSandbox({ fetchMock });
+  const api = ctx.__gosx_scene3d_deformable_api;
+  const origBuildClothMeshData = api.buildClothMeshData;
+  const origParseNeDOMLL = api.parseNeDOMLL;
+  let meshBuilds = 0;
+  let parseCalls = 0;
+  api.buildClothMeshData = (...args) => {
+    meshBuilds++;
+    return origBuildClothMeshData(...args);
+  };
+  api.parseNeDOMLL = (...args) => {
+    parseCalls++;
+    return origParseNeDOMLL(...args);
+  };
+
+  const { device, state } = makeMockWebGPUDevice();
+  const { s } = makeRendererState(device);
+  const host = ctx.__gosx_scene3d_deformable_api.createDeformableHost({
+    s,
+    shadowInfo() {
+      return {
+        slot0: s.drawState.shadowSlots[0],
+        bgl: s.drawState.pipeState.shadowBindGroupLayout,
+        cmpSampler: s.gpuRes.comparisonSampler,
+        dummyView: s.gpuRes.dummyShadowView,
+      };
+    },
+  });
+  const bundle = {
+    environment: { exposure: 1.0, ambientIntensity: 0.2 },
+    lights: [
+      { kind: "directional", directionX: -0.5, directionY: -1, directionZ: -0.4, intensity: 2.5, color: "#fff4e0" },
+      { kind: "directional", directionX: 0.65, directionY: -0.4, directionZ: 0.7, intensity: 0.85, color: "#8ec5ff" },
+      { kind: "hemisphere", skyColor: "#d9e6ff", groundColor: "#302a24", intensity: 0.72 },
+    ],
+    materials: [
+      { color: "#9e1928", roughness: 0.82, sheen: 0.45 },
+      { color: "#d9a944", roughness: 0.24, metalness: 0.92 },
+    ],
+    meshObjects: [
+      { id: "banner-a", kind: "plane", materialIndex: 0, bounds: { minX: -2, minY: 0, minZ: 0, maxX: -0.5, maxY: 2, maxZ: 0.01 } },
+      { id: "shell-b", kind: "plane", materialIndex: 1, bounds: { minX: 0.5, minY: 0, minZ: 0, maxX: 2, maxY: 2, maxZ: 0.01 } },
+    ],
+    deformables: [
+      { id: "d1", targetObjectId: "banner-a", kind: "cloth", pinnedVertices: [0, 20], solver: { optimizerModel: "/models/shared.safetensors", iterations: 2, substeps: 2 } },
+      { id: "d2", targetObjectId: "shell-b", kind: "shell", pinnedVertices: [0, 20], solver: { optimizerModel: "/models/shared.safetensors", iterations: 2, substeps: 2 } },
+    ],
+  };
+
+  const enc1 = device.createCommandEncoder({ label: "shared-f1" });
+  host.syncAndStep(enc1, bundle, 1 / 60, {});
+  assert.equal(meshBuilds, 2, "must build geometry once per deformable on initial sync");
+  assert.equal(state.computePasses.length, 1, "two active deformables must share ONE compute pass");
+  assert.equal(host.stats.lastPassesEncoded, 1);
+
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(fetchCount, 1, "shared MLL/safetensors URL must be fetched only once");
+  assert.equal(parseCalls, 1, "shared weight payload must be parsed only once for both systems");
+
+  const enc2 = device.createCommandEncoder({ label: "shared-f2" });
+  host.syncAndStep(enc2, bundle, 1 / 60, {});
+  assert.equal(meshBuilds, 2, "steady frame must perform 0 redundant buildClothMeshData calls");
+  assert.ok(host.stats.pipelineCacheHits > 0, "second deformable must hit device compute pipeline cache");
+
+  host.prepareDraw({
+    bundle,
+    materials: bundle.materials,
+    cam: { x: 0, y: 1.5, z: 5 },
+    viewProj: s.uniformState.scratchSelenaViewProjection,
+    format: "rgba16float",
+    samples: 1,
+    usePostProcessing: true,
+  });
+  const shellWrite = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-d2").pop();
+  assert.ok(shellWrite);
+  const sf32 = new Float32Array(shellWrite.bytes.buffer);
+  assert.ok(Math.abs(sf32[88] - 0.92) < 1e-4, "metalParams.x must encode metalness 0.92");
+  assert.ok(sf32[89] > 0.5, "metalParams.y must enable anisotropic brushed sheen on shell");
+  assert.equal(sf32[90], 1, "metalParams.z must encode 1 extra directional rim light");
+  assert.equal(sf32[95], 1, "extraLightPosType[0].w must be 1 for directional rim light");
+  assert.ok(sf32[110] > sf32[108], "blueish rim light linear b > r");
 
   host.dispose();
 });

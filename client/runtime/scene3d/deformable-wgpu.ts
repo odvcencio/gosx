@@ -240,6 +240,8 @@ interface DeformableFrameInput {
   inlineTiming?: boolean;
   host?: DeformableHost;
   timestampWrites?: Record<string, unknown>;
+  sharedComputePass?: any;
+  skipSubstepCopy?: boolean;
 }
 
 interface DeformableStats {
@@ -254,6 +256,7 @@ interface DeformableStats {
   weightBytes: number;
   colliderCount: number;
   lastPassesEncoded: number;
+  lastDispatchesEncoded: number;
   chunkCount: number;
   submittedCommandBuffers: number;
   inlineTimingGuarded: boolean;
@@ -262,6 +265,7 @@ interface DeformableStats {
 
 interface DeformableSystem {
   step: (encoder: any, frameInput?: DeformableFrameInput) => boolean;
+  copyPrevPositions: (encoder: any) => boolean;
   renderVelocity: (
     encoder: any,
     targetView: any,
@@ -1131,6 +1135,7 @@ interface DeformableSystem {
     "    let numLen = length(num);",
     "    if (numLen < 1e-8 || !(numLen < 1e10)) { break; }",
     "    let halfA = 0.5 * atan2(numLen, dotSum);",
+    "    if (abs(halfA) < 1e-5 && it > 0u) { break; }",
     "    let axis = num / numLen;",
     "    let dq = vec4<f32>(axis * sin(halfA), cos(halfA));",
     "    let qn = q_mul(dq, q);",
@@ -1567,6 +1572,305 @@ interface DeformableSystem {
     "    let z0 = clamp(weights[u.off_dir2_b] + smem_r0[0], -15.0, 15.0);",
     "    let z1 = clamp(weights[u.off_dir2_b + 1u] + smem_r1[0], -15.0, 15.0);",
     "    let z2 = clamp(weights[u.off_dir2_b + 2u] + smem_r2[0], -15.0, 15.0);",
+    "    let dl = vec3<f32>(tanh(z0), tanh(z1), tanh(z2));",
+    "    let fb = i * 9u;",
+    "    let fu = vec3<f32>(frames[fb], frames[fb + 1u], frames[fb + 2u]);",
+    "    let fv = vec3<f32>(frames[fb + 3u], frames[fb + 4u], frames[fb + 5u]);",
+    "    let fnrm = vec3<f32>(frames[fb + 6u], frames[fb + 7u], frames[fb + 8u]);",
+    "    let dw = fu * dl.x + fv * dl.y + fnrm * dl.z;",
+    "    let ok = abs(dw.x + dw.y + dw.z) < 1e20;",
+    "    let ob = i * 3u;",
+    "    dir_out[ob] = select(0.0, dw.x, ok);",
+    "    dir_out[ob + 1u] = select(0.0, dw.y, ok);",
+    "    dir_out[ob + 2u] = select(0.0, dw.z, ok);",
+    "  }",
+    "}",
+  ].join("\n");
+
+  const WGSL_NEDO_V2_ENCODE_NORM1 = [
+    WGSL_NEDO_V2_UNIFORMS,
+    WGSL_NEDO_V2_ACT,
+    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
+    "@group(0) @binding(1) var<storage, read> grad_curr: array<f32>;",
+    "@group(0) @binding(2) var<storage, read> hist: array<f32>;",
+    "@group(0) @binding(3) var<storage, read> frames: array<f32>;",
+    "@group(0) @binding(4) var<storage, read> scale_state: array<f32>;",
+    "@group(0) @binding(5) var<storage, read> weights: array<f32>;",
+    "@group(0) @binding(6) var<storage, read_write> v0: array<f32>;",
+    "@group(0) @binding(7) var<storage, read_write> v1: array<f32>;",
+    "var<workgroup> smem_feat: array<f32, 9>;",
+    "var<workgroup> smem_h1: array<f32, 128>;",
+    "var<workgroup> smem_v0: array<f32, 128>;",
+    "var<workgroup> smem_red: array<f32, 128>;",
+    "@compute @workgroup_size(128, 1, 1)",
+    "fn nedo_v2_encode_norm1(",
+    "  @builtin(workgroup_id) wid: vec3<u32>,",
+    "  @builtin(local_invocation_id) lid: vec3<u32>,",
+    ") {",
+    "  let i = wid.y * 65535u + wid.x;",
+    "  let h = u.latent_dim;",
+    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
+    "  if (lid.x == 0u) {",
+    "    let inv_rms = scale_state[2];",
+    "    let effScale = max(scale_state[0], u.scale_min);",
+    "    let inv_scale = 1.0 / effScale;",
+    "    let fb = i * 9u;",
+    "    let fu = vec3<f32>(frames[fb], frames[fb + 1u], frames[fb + 2u]);",
+    "    let fv = vec3<f32>(frames[fb + 3u], frames[fb + 4u], frames[fb + 5u]);",
+    "    let fnrm = vec3<f32>(frames[fb + 6u], frames[fb + 7u], frames[fb + 8u]);",
+    "    let b = i * 3u;",
+    "    let gc = vec3<f32>(grad_curr[b], grad_curr[b + 1u], grad_curr[b + 2u]) * inv_rms;",
+    "    smem_feat[0] = soft_clip(dot(fu, gc), u.soft_clip);",
+    "    smem_feat[1] = soft_clip(dot(fv, gc), u.soft_clip);",
+    "    smem_feat[2] = soft_clip(dot(fnrm, gc), u.soft_clip);",
+    "    var gp = vec3<f32>(0.0);",
+    "    var dxp = vec3<f32>(0.0);",
+    "    if (u.k_his > 0u) {",
+    "      gp = vec3<f32>(hist[b], hist[b + 1u], hist[b + 2u]) * inv_rms;",
+    "      let db = u.dx_hist_float_offset + b;",
+    "      dxp = vec3<f32>(hist[db], hist[db + 1u], hist[db + 2u]) * inv_scale;",
+    "    }",
+    "    smem_feat[3] = soft_clip(dot(fu, gp), u.soft_clip);",
+    "    smem_feat[4] = soft_clip(dot(fv, gp), u.soft_clip);",
+    "    smem_feat[5] = soft_clip(dot(fnrm, gp), u.soft_clip);",
+    "    smem_feat[6] = soft_clip(dot(fu, dxp), u.soft_clip);",
+    "    smem_feat[7] = soft_clip(dot(fv, dxp), u.soft_clip);",
+    "    smem_feat[8] = soft_clip(dot(fnrm, dxp), u.soft_clip);",
+    "  }",
+    "  workgroupBarrier();",
+    "  if (lid.x < h) {",
+    "    var acc = weights[u.off_in_enc0_b + lid.x];",
+    "    let row = u.off_in_enc0_w + lid.x * 9u;",
+    "    for (var k: u32 = 0u; k < 9u; k = k + 1u) {",
+    "      acc = acc + weights[row + k] * smem_feat[k];",
+    "    }",
+    "    smem_h1[lid.x] = silu(acc);",
+    "  }",
+    "  workgroupBarrier();",
+    "  let v0_base = i * h;",
+    "  let hAligned4 = h & ~3u;",
+    "  var v0Val: f32 = 0.0;",
+    "  if (lid.x < h) {",
+    "    var acc = weights[u.off_in_enc2_b + lid.x];",
+    "    let row = u.off_in_enc2_w + lid.x * h;",
+    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
+    "      acc = acc + weights[row + k] * smem_h1[k] + weights[row + k + 1u] * smem_h1[k + 1u] + weights[row + k + 2u] * smem_h1[k + 2u] + weights[row + k + 3u] * smem_h1[k + 3u];",
+    "    }",
+    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
+    "      acc = acc + weights[row + k] * smem_h1[k];",
+    "    }",
+    "    v0Val = acc;",
+    "    v0[v0_base + lid.x] = v0Val;",
+    "    smem_v0[lid.x] = v0Val;",
+    "  }",
+    "  smem_red[lid.x] = select(0.0, v0Val, lid.x < h);",
+    "  workgroupBarrier();",
+    "  var step: u32 = 64u;",
+    "  loop {",
+    "    if (step == 0u) { break; }",
+    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
+    "    workgroupBarrier();",
+    "    step = step >> 1u;",
+    "  }",
+    "  let mean = smem_red[0] / f32(h);",
+    "  workgroupBarrier();",
+    "  var diff2: f32 = 0.0;",
+    "  if (lid.x < h) {",
+    "    let d = smem_v0[lid.x] - mean;",
+    "    diff2 = d * d;",
+    "  }",
+    "  smem_red[lid.x] = diff2;",
+    "  workgroupBarrier();",
+    "  step = 64u;",
+    "  loop {",
+    "    if (step == 0u) { break; }",
+    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
+    "    workgroupBarrier();",
+    "    step = step >> 1u;",
+    "  }",
+    "  let inv_std = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
+    "  if (lid.x < h) {",
+    "    v1[v0_base + lid.x] = (smem_v0[lid.x] - mean) * inv_std * weights[u.off_blk0_norm1_w + lid.x] + weights[u.off_blk0_norm1_b + lid.x];",
+    "  }",
+    "}",
+  ].join("\n");
+
+  const WGSL_NEDO_V2_BLOCK_DIR = [
+    WGSL_NEDO_V2_UNIFORMS,
+    WGSL_NEDO_V2_ACT,
+    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
+    "@group(0) @binding(1) var<storage, read> v0: array<f32>;",
+    "@group(0) @binding(2) var<storage, read> v1: array<f32>;",
+    "@group(0) @binding(3) var<storage, read> csr_row_ptr: array<u32>;",
+    "@group(0) @binding(4) var<storage, read> csr_col_idx: array<u32>;",
+    "@group(0) @binding(5) var<storage, read> weights: array<f32>;",
+    "@group(0) @binding(6) var<storage, read> frames: array<f32>;",
+    "@group(0) @binding(7) var<storage, read_write> v_out: array<f32>;",
+    "@group(0) @binding(8) var<storage, read_write> dir_out: array<f32>;",
+    "var<workgroup> smem_m: array<f32, 128>;",
+    "var<workgroup> smem_h: array<f32, 128>;",
+    "var<workgroup> smem_act: array<f32, 512>;",
+    "var<workgroup> smem_red: array<f32, 128>;",
+    "@compute @workgroup_size(128, 1, 1)",
+    "fn nedo_v2_block_dir(",
+    "  @builtin(workgroup_id) wid: vec3<u32>,",
+    "  @builtin(local_invocation_id) lid: vec3<u32>,",
+    ") {",
+    "  let i = wid.y * 65535u + wid.x;",
+    "  let h = u.latent_dim;",
+    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
+    "  let start = csr_row_ptr[i];",
+    "  let end = csr_row_ptr[i + 1u];",
+    "  let inv_count = 1.0 / f32((end - start) + 1u);",
+    "  let v_base = i * h;",
+    "  if (lid.x < h) {",
+    "    var acc: f32 = v1[v_base + lid.x];",
+    "    for (var e: u32 = start; e < end; e = e + 1u) {",
+    "      acc = acc + v1[csr_col_idx[e] * h + lid.x];",
+    "    }",
+    "    smem_m[lid.x] = acc * inv_count;",
+    "  }",
+    "  workgroupBarrier();",
+    "  let hAligned4 = h & ~3u;",
+    "  var hMidVal: f32 = 0.0;",
+    "  if (lid.x < h) {",
+    "    var acc = weights[u.off_blk0_proj_b + lid.x];",
+    "    let row = u.off_blk0_proj_w + lid.x * h;",
+    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
+    "      acc = acc + weights[row + k] * smem_m[k] + weights[row + k + 1u] * smem_m[k + 1u] + weights[row + k + 2u] * smem_m[k + 2u] + weights[row + k + 3u] * smem_m[k + 3u];",
+    "    }",
+    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
+    "      acc = acc + weights[row + k] * smem_m[k];",
+    "    }",
+    "    hMidVal = v0[v_base + lid.x] + acc;",
+    "    smem_h[lid.x] = hMidVal;",
+    "  }",
+    "  smem_red[lid.x] = select(0.0, hMidVal, lid.x < h);",
+    "  workgroupBarrier();",
+    "  var step: u32 = 64u;",
+    "  loop {",
+    "    if (step == 0u) { break; }",
+    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
+    "    workgroupBarrier();",
+    "    step = step >> 1u;",
+    "  }",
+    "  let mean2 = smem_red[0] / f32(h);",
+    "  workgroupBarrier();",
+    "  var var2: f32 = 0.0;",
+    "  if (lid.x < h) {",
+    "    let d = smem_h[lid.x] - mean2;",
+    "    var2 = d * d;",
+    "  }",
+    "  smem_red[lid.x] = var2;",
+    "  workgroupBarrier();",
+    "  step = 64u;",
+    "  loop {",
+    "    if (step == 0u) { break; }",
+    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
+    "    workgroupBarrier();",
+    "    step = step >> 1u;",
+    "  }",
+    "  let inv_std2 = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
+    "  if (lid.x < h) {",
+    "    smem_m[lid.x] = (smem_h[lid.x] - mean2) * inv_std2 * weights[u.off_blk0_norm2_w + lid.x] + weights[u.off_blk0_norm2_b + lid.x];",
+    "  }",
+    "  workgroupBarrier();",
+    "  let h4 = 4u * h;",
+    "  for (var j: u32 = lid.x; j < h4; j = j + 128u) {",
+    "    var pre = weights[u.off_blk0_mlp0_b + j];",
+    "    let row1 = u.off_blk0_mlp0_w + j * h;",
+    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
+    "      pre = pre + weights[row1 + k] * smem_m[k] + weights[row1 + k + 1u] * smem_m[k + 1u] + weights[row1 + k + 2u] * smem_m[k + 2u] + weights[row1 + k + 3u] * smem_m[k + 3u];",
+    "    }",
+    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
+    "      pre = pre + weights[row1 + k] * smem_m[k];",
+    "    }",
+    "    smem_act[j] = gelu_exact(pre);",
+    "  }",
+    "  workgroupBarrier();",
+    "  var postVal: f32 = 0.0;",
+    "  if (lid.x < h) {",
+    "    var acc = weights[u.off_blk0_mlp2_b + lid.x];",
+    "    let row2 = u.off_blk0_mlp2_w + lid.x * h4;",
+    "    for (var j: u32 = 0u; j < h4; j = j + 4u) {",
+    "      acc = acc + weights[row2 + j] * smem_act[j] + weights[row2 + j + 1u] * smem_act[j + 1u] + weights[row2 + j + 2u] * smem_act[j + 2u] + weights[row2 + j + 3u] * smem_act[j + 3u];",
+    "    }",
+    "    postVal = smem_h[lid.x] + acc;",
+    "    smem_h[lid.x] = postVal;",
+    "  }",
+    "  smem_red[lid.x] = select(0.0, postVal, lid.x < h);",
+    "  workgroupBarrier();",
+    "  step = 64u;",
+    "  loop {",
+    "    if (step == 0u) { break; }",
+    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
+    "    workgroupBarrier();",
+    "    step = step >> 1u;",
+    "  }",
+    "  let meanOut = smem_red[0] / f32(h);",
+    "  workgroupBarrier();",
+    "  var varOut: f32 = 0.0;",
+    "  if (lid.x < h) {",
+    "    let d = smem_h[lid.x] - meanOut;",
+    "    varOut = d * d;",
+    "  }",
+    "  smem_red[lid.x] = varOut;",
+    "  workgroupBarrier();",
+    "  step = 64u;",
+    "  loop {",
+    "    if (step == 0u) { break; }",
+    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
+    "    workgroupBarrier();",
+    "    step = step >> 1u;",
+    "  }",
+    "  let inv_stdOut = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
+    "  if (lid.x < h) {",
+    "    let outVal = (smem_h[lid.x] - meanOut) * inv_stdOut * weights[u.off_out_norm_w + lid.x] + weights[u.off_out_norm_b + lid.x];",
+    "    v_out[v_base + lid.x] = outVal;",
+    "    smem_m[lid.x] = outVal;",
+    "  }",
+    "  workgroupBarrier();",
+    "  if (lid.x < h) {",
+    "    var acc = weights[u.off_dir0_b + lid.x];",
+    "    let row = u.off_dir0_w + lid.x * h;",
+    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
+    "      acc = acc + weights[row + k] * smem_m[k] + weights[row + k + 1u] * smem_m[k + 1u] + weights[row + k + 2u] * smem_m[k + 2u] + weights[row + k + 3u] * smem_m[k + 3u];",
+    "    }",
+    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
+    "      acc = acc + weights[row + k] * smem_m[k];",
+    "    }",
+    "    smem_h[lid.x] = silu(acc);",
+    "  }",
+    "  workgroupBarrier();",
+    "  let row0 = u.off_dir2_w;",
+    "  let row1 = row0 + h;",
+    "  let row2 = row1 + h;",
+    "  var a0: f32 = 0.0; var a1: f32 = 0.0; var a2: f32 = 0.0;",
+    "  if (lid.x < h) {",
+    "    let dv = smem_h[lid.x];",
+    "    a0 = weights[row0 + lid.x] * dv;",
+    "    a1 = weights[row1 + lid.x] * dv;",
+    "    a2 = weights[row2 + lid.x] * dv;",
+    "  }",
+    "  smem_act[lid.x] = a0;",
+    "  smem_act[128u + lid.x] = a1;",
+    "  smem_act[256u + lid.x] = a2;",
+    "  workgroupBarrier();",
+    "  step = 64u;",
+    "  loop {",
+    "    if (step == 0u) { break; }",
+    "    if (lid.x < step) {",
+    "      smem_act[lid.x] = smem_act[lid.x] + smem_act[lid.x + step];",
+    "      smem_act[128u + lid.x] = smem_act[128u + lid.x] + smem_act[128u + lid.x + step];",
+    "      smem_act[256u + lid.x] = smem_act[256u + lid.x] + smem_act[256u + lid.x + step];",
+    "    }",
+    "    workgroupBarrier();",
+    "    step = step >> 1u;",
+    "  }",
+    "  if (lid.x == 0u) {",
+    "    let z0 = clamp(weights[u.off_dir2_b] + smem_act[0], -15.0, 15.0);",
+    "    let z1 = clamp(weights[u.off_dir2_b + 1u] + smem_act[128u], -15.0, 15.0);",
+    "    let z2 = clamp(weights[u.off_dir2_b + 2u] + smem_act[256u], -15.0, 15.0);",
     "    let dl = vec3<f32>(tanh(z0), tanh(z1), tanh(z2));",
     "    let fb = i * 9u;",
     "    let fu = vec3<f32>(frames[fb], frames[fb + 1u], frames[fb + 2u]);",
@@ -2706,13 +3010,26 @@ interface DeformableSystem {
     "    for (var k: u32 = start; k < end; k = k + 1u) {",
     "      let t = tri_inc_idx[k];",
     "      let tb = t * 3u;",
-    "      let i0 = tri_v[tb] * 3u;",
-    "      let i1 = tri_v[tb + 1u] * 3u;",
-    "      let i2 = tri_v[tb + 2u] * 3u;",
+    "      let vi0 = tri_v[tb];",
+    "      let vi1 = tri_v[tb + 1u];",
+    "      let vi2 = tri_v[tb + 2u];",
+    "      let i0 = vi0 * 3u;",
+    "      let i1 = vi1 * 3u;",
+    "      let i2 = vi2 * 3u;",
     "      let x0 = vec3<f32>(pos[i0], pos[i0 + 1u], pos[i0 + 2u]);",
     "      let x1 = vec3<f32>(pos[i1], pos[i1 + 1u], pos[i1 + 2u]);",
     "      let x2 = vec3<f32>(pos[i2], pos[i2 + 1u], pos[i2 + 2u]);",
-    "      nAcc = nAcc + cross(x1 - x0, x2 - x0);",
+    "      let faceCross = cross(x1 - x0, x2 - x0);",
+    "      let faceLen = length(faceCross);",
+    "      var ea = x1 - x0;",
+    "      var eb = x2 - x0;",
+    "      if (i == vi1) { ea = x0 - x1; eb = x2 - x1; }",
+    "      else if (i == vi2) { ea = x0 - x2; eb = x1 - x2; }",
+    "      let lenProd = length(ea) * length(eb);",
+    "      if (faceLen > 1e-10 && lenProd > 1e-10) {",
+    "        let angle = acos(clamp(dot(ea, eb) / lenProd, -1.0, 1.0));",
+    "        nAcc = nAcc + (faceCross / faceLen) * angle;",
+    "      }",
     "    }",
     "    let nLen = length(nAcc);",
     "    if (nLen > 1e-8) { nUnit = nAcc / nLen; }",
@@ -2923,6 +3240,9 @@ interface DeformableSystem {
     "  sssColorStrength: vec4<f32>,",
     "  weaveWrinkleParams: vec4<f32>,",
     "  aoParams: vec4<f32>,",
+    "  metalParams: vec4<f32>,",
+    "  extraLightPosType: array<vec4<f32>, 4>,",
+    "  extraLightColorRange: array<vec4<f32>, 4>,",
     "}",
     "@group(0) @binding(0) var<uniform> u: DeformableClothUniforms;",
     "@group(0) @binding(1) var shadowMap: texture_depth_2d;",
@@ -2970,6 +3290,20 @@ interface DeformableSystem {
     "  let gv = NdotV / max(NdotV * (1.0 - k) + k, 1e-5);",
     "  let gl = NdotL / max(NdotL * (1.0 - k) + k, 1e-5);",
     "  return gv * gl;",
+    "}",
+    "fn clothAnisoGGX(N: vec3<f32>, T: vec3<f32>, B: vec3<f32>, H: vec3<f32>, ax: f32, ay: f32) -> f32 {",
+    "  let tdh = dot(T, H) / max(ax, 1e-4);",
+    "  let bdh = dot(B, H) / max(ay, 1e-4);",
+    "  let ndh = max(dot(N, H), 0.0);",
+    "  let d = tdh * tdh + bdh * bdh + ndh * ndh;",
+    "  return 1.0 / max(CLOTH_PI * ax * ay * d * d, 1e-7);",
+    "}",
+    "fn clothAnisoSmithG(N: vec3<f32>, T: vec3<f32>, B: vec3<f32>, V: vec3<f32>, L: vec3<f32>, ax: f32, ay: f32) -> f32 {",
+    "  let tdv = dot(T, V); let bdv = dot(B, V); let ndv = max(dot(N, V), 1e-4);",
+    "  let tdl = dot(T, L); let bdl = dot(B, L); let ndl = max(dot(N, L), 1e-4);",
+    "  let lv = ndl * length(vec3<f32>(ax * tdv, ay * bdv, ndv));",
+    "  let ll = ndv * length(vec3<f32>(ax * tdl, ay * bdl, ndl));",
+    "  return 0.5 / max(lv + ll, 1e-5);",
     "}",
     "fn clothSheenLambda(x: f32, alphaG: f32) -> f32 {",
     "  let w = (1.0 - alphaG) * (1.0 - alphaG);",
@@ -3021,62 +3355,66 @@ interface DeformableSystem {
     "  let ny = vCoord / max(halfH + edgeSoft * 0.35, 0.03);",
     "  let r2 = nx * nx + ny * ny;",
     "  let scrim = exp(-r2 * 0.85) * 0.68 + 0.32 * clamp(1.0 - 0.38 * r2, 0.22, 1.0);",
-    "  return rectMask * scrim / (1.0 + rough * rough * 3.2);",
+    "  return rectMask * scrim / (1.0 + rough * rough * 3.0);",
     "}",
     "fn studioSoftboxEnv(R: vec3<f32>, rough: f32, L: vec3<f32>) -> vec3<f32> {",
     "  let up = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);",
     "  let ambScale = u.skyColorAmbient.w;",
-    "  let horizonBand = exp(-abs(R.y) * mix(10.0, 3.2, rough));",
-    "  var env = mix(u.groundColor.rgb * 0.45, u.skyColorAmbient.rgb * 0.78, smoothstep(0.0, 1.0, up)) * ambScale;",
-    "  env = env + mix(u.groundColor.rgb, u.skyColorAmbient.rgb, 0.65) * (horizonBand * 0.20 * ambScale);",
+    "  let horizonBand = exp(-abs(R.y) * mix(7.0, 2.4, rough));",
+    "  let groundBounce = max(u.groundColor.rgb, vec3<f32>(0.04, 0.038, 0.035));",
+    "  let skyTint = max(u.skyColorAmbient.rgb, vec3<f32>(0.18, 0.22, 0.30));",
+    "  var env = mix(groundBounce * 0.62, skyTint * 0.92, smoothstep(0.0, 1.0, up)) * ambScale;",
+    "  env = env + mix(groundBounce, skyTint, 0.72) * (horizonBand * 0.34 * ambScale);",
     "  let keyU = clothBasisU(L);",
     "  let keyV = normalize(cross(L, keyU));",
-    "  let keyPanel = clothSoftboxPanel(R, L, keyU, keyV, 0.36, 0.26, rough);",
-    "  let keyGain = min(u.sunDirIntensity.w, 3.5) * 0.40 + ambScale * 0.22;",
+    "  let keyPanel = clothSoftboxPanel(R, L, keyU, keyV, 0.42, 0.32, rough);",
+    "  let keyGain = min(u.sunDirIntensity.w, 3.5) * 0.48 + ambScale * 0.26;",
     "  env = env + u.sunColor.rgb * (keyPanel * keyGain);",
     "  let topDir = normalize(vec3<f32>(0.04, 0.985, 0.14));",
     "  let topU = clothBasisU(topDir);",
     "  let topV = normalize(cross(topDir, topU));",
-    "  let topStrip = clothSoftboxPanel(R, topDir, topU, topV, 0.76, 0.20, rough);",
-    "  env = env + mix(u.skyColorAmbient.rgb, vec3<f32>(0.96, 0.97, 1.0), 0.42) * (topStrip * 0.52 * ambScale);",
-    "  let rimDir = normalize(vec3<f32>(-L.x, max(0.32, L.y * 0.45 + 0.22), -L.z));",
+    "  let topStrip = clothSoftboxPanel(R, topDir, topU, topV, 0.82, 0.28, rough);",
+    "  env = env + mix(skyTint, vec3<f32>(0.98, 0.97, 0.95), 0.45) * (topStrip * 0.58 * ambScale);",
+    "  let frontFillDir = normalize(vec3<f32>(0.28, 0.26, 0.92));",
+    "  let frontU = clothBasisU(frontFillDir);",
+    "  let frontV = normalize(cross(frontFillDir, frontU));",
+    "  let frontScrim = clothSoftboxPanel(R, frontFillDir, frontU, frontV, 0.64, 0.48, rough);",
+    "  env = env + mix(u.sunColor.rgb, skyTint, 0.32) * (frontScrim * (0.42 * ambScale + 0.18 * min(u.sunDirIntensity.w, 3.0)));",
+    "  let rimDir = normalize(vec3<f32>(-L.x, max(0.30, L.y * 0.45 + 0.24), -L.z));",
     "  let rimU = clothBasisU(rimDir);",
     "  let rimV = normalize(cross(rimDir, rimU));",
-    "  let rimStrip = clothSoftboxPanel(R, rimDir, rimU, rimV, 0.15, 0.68, rough);",
-    "  env = env + mix(u.skyColorAmbient.rgb, u.sunColor.rgb, 0.30) * (rimStrip * (0.44 * ambScale + 0.16 * min(u.sunDirIntensity.w, 3.0)));",
-    "  let fillDir = normalize(vec3<f32>(-L.z, 0.28, L.x));",
-    "  let fillU = clothBasisU(fillDir);",
-    "  let fillV = normalize(cross(fillDir, fillU));",
-    "  let fillPanel = clothSoftboxPanel(R, fillDir, fillU, fillV, 0.48, 0.40, rough);",
-    "  env = env + mix(u.skyColorAmbient.rgb, u.sunColor.rgb, 0.22) * (fillPanel * 0.24 * ambScale);",
-    "  let negDir = normalize(vec3<f32>(-L.x * 0.78, 0.08, L.z * 0.56 + 0.22));",
-    "  let negU = clothBasisU(negDir);",
-    "  let negV = normalize(cross(negDir, negU));",
-    "  let negFlag = clothSoftboxPanel(R, negDir, negU, negV, 0.42, 0.60, rough * 0.9);",
-    "  return env * mix(1.0, 0.14, negFlag);",
+    "  let rimStrip = clothSoftboxPanel(R, rimDir, rimU, rimV, 0.20, 0.72, rough);",
+    "  env = env + mix(skyTint, u.sunColor.rgb, 0.30) * (rimStrip * (0.46 * ambScale + 0.16 * min(u.sunDirIntensity.w, 3.0)));",
+    "  let sideDir = normalize(vec3<f32>(-0.84, 0.20, 0.50));",
+    "  let sideU = clothBasisU(sideDir);",
+    "  let sideV = normalize(cross(sideDir, sideU));",
+    "  let sidePanel = clothSoftboxPanel(R, sideDir, sideU, sideV, 0.44, 0.44, rough);",
+    "  return env + mix(skyTint, u.sunColor.rgb, 0.25) * (sidePanel * 0.24 * ambScale);",
     "}",
-    "fn clothWeaveAndWrinkle(uv: vec2<f32>, compression: f32, stretch: f32, weaveAA: f32) -> vec4<f32> {",
+    "fn clothWeaveAndWrinkle(uv: vec2<f32>, compression: f32, stretch: f32, uvFootprint: f32) -> vec4<f32> {",
     "  let wf = max(u.weaveWrinkleParams.x, 1.0);",
     "  let ws = u.weaveWrinkleParams.y;",
     "  let rf = max(u.weaveWrinkleParams.z, 1.0);",
     "  let rs = u.weaveWrinkleParams.w;",
+    "  let weaveAA = 1.0 - smoothstep(0.14, 0.42, uvFootprint * wf);",
+    "  let pileAA = 1.0 - smoothstep(0.14, 0.42, uvFootprint * wf * 3.5);",
+    "  let wrinkleAA = 1.0 - smoothstep(0.16, 0.48, uvFootprint * rf * 3.0);",
     "  let comp = clamp(compression, 0.0, 1.0);",
     "  let str = clamp(stretch, 0.0, 1.0);",
     "  let p = uv * wf * 2.0 * CLOTH_PI;",
     "  let overUnder = sin(0.5 * p.x) * sin(0.5 * p.y);",
     "  let twill = sin(0.5 * (p.x + p.y));",
-    "  let yarnTwist = sin(p.x * 2.0 + sin(p.y) * 0.55);",
-    "  let yarnGain = (1.0 + 0.55 * comp) * ws * weaveAA;",
-    "  let weaveDx = (cos(p.x) + 0.48 * cos(0.5 * p.x) * sin(0.5 * p.y) + 0.22 * cos(0.5 * (p.x + p.y)) + 0.14 * cos(p.x * 2.0 + sin(p.y) * 0.55)) * yarnGain;",
-    "  let weaveDy = (cos(p.y) + 0.48 * sin(0.5 * p.x) * cos(0.5 * p.y) + 0.22 * cos(0.5 * (p.x + p.y))) * yarnGain;",
-    "  let yarnTone = 0.94 + 0.055 * (sin(p.x) * sin(p.y) + 0.35 * overUnder + 0.20 * twill + 0.10 * yarnTwist) * weaveAA;",
-    "  let pile1 = uv.x * wf * 14.7 + uv.y * wf * 8.9;",
-    "  let pile2 = uv.x * wf * -11.3 + uv.y * wf * 17.1;",
-    "  let pileAmp = ws * (0.28 + 0.38 * comp) * weaveAA;",
-    "  let pileDx = (cos(pile1) * 0.58 - cos(pile2) * 0.42) * pileAmp;",
-    "  let pileDy = (cos(pile1) * 0.36 + cos(pile2) * 0.64) * pileAmp;",
-    "  let pileFuzz = clamp(1.0 + (sin(pile1) * sin(pile2) * 0.12 + 0.08 * comp) * weaveAA, 0.84, 1.18);",
-    "  let wrinkleAmp = (comp * (1.0 - 0.60 * str) + comp * comp * 0.45) * rs;",
+    "  let yarnGain = (1.0 + 0.45 * comp) * ws * weaveAA;",
+    "  let weaveDx = (cos(p.x) + 0.46 * cos(0.5 * p.x) * sin(0.5 * p.y) + 0.20 * cos(0.5 * (p.x + p.y))) * yarnGain;",
+    "  let weaveDy = (cos(p.y) + 0.46 * sin(0.5 * p.x) * cos(0.5 * p.y) + 0.20 * cos(0.5 * (p.x + p.y))) * yarnGain;",
+    "  let yarnTone = 0.96 + 0.04 * (sin(p.x) * sin(p.y) + 0.35 * overUnder + 0.20 * twill) * weaveAA;",
+    "  let pile1 = uv.x * wf * 3.5 * 2.0 * CLOTH_PI + uv.y * wf * 2.1 * 2.0 * CLOTH_PI;",
+    "  let pile2 = uv.x * wf * -2.7 * 2.0 * CLOTH_PI + uv.y * wf * 3.4 * 2.0 * CLOTH_PI;",
+    "  let pileAmp = ws * (0.20 + 0.28 * comp) * pileAA;",
+    "  let pileDx = (cos(pile1) * 0.56 - cos(pile2) * 0.44) * pileAmp;",
+    "  let pileDy = (cos(pile1) * 0.38 + cos(pile2) * 0.62) * pileAmp;",
+    "  let pileFuzz = clamp(1.0 + (sin(pile1) * sin(pile2) * 0.08 + 0.06 * comp) * pileAA, 0.88, 1.12);",
+    "  let wrinkleAmp = (comp * (1.0 - 0.55 * str) + comp * comp * 0.42) * rs * wrinkleAA;",
     "  let q = uv * rf * 2.0 * CLOTH_PI;",
     "  let p1 = q.x * 1.13 + q.y * 0.47 + 0.6 * sin(q.y * 0.85) + comp * 2.2;",
     "  let p2 = q.x * 2.31 - q.y * 1.19 + 0.4 * cos(q.x * 1.7);",
@@ -3086,7 +3424,7 @@ interface DeformableSystem {
     "  let w3 = sin(p3);",
     "  let wrDx = (cos(p1) * 1.13 + 0.52 * cos(p2) * 2.31 + 0.24 * cos(p3) * 3.47) * wrinkleAmp;",
     "  let wrDy = (cos(p1) * 0.47 - 0.52 * cos(p2) * 1.19 + 0.24 * cos(p3) * 2.83) * wrinkleAmp;",
-    "  let cavityMod = 1.0 - 0.12 * wrinkleAmp * (0.5 - 0.5 * (0.55 * w1 + 0.30 * w2 + 0.15 * w3));",
+    "  let cavityMod = 1.0 - 0.10 * wrinkleAmp * (0.5 - 0.5 * (0.55 * w1 + 0.30 * w2 + 0.15 * w3));",
     "  return vec4<f32>(weaveDx + pileDx + wrDx, weaveDy + pileDy + wrDy, yarnTone * cavityMod, pileFuzz);",
     "}",
     "fn clothInterleavedGradientNoise(pixelPos: vec2<f32>) -> f32 {",
@@ -3108,7 +3446,6 @@ interface DeformableSystem {
     "  let bias = max(u.sunColor.w * (1.0 - nDotL) * 0.55 + 0.00035, 0.00045);",
     "  let refDepth = clamp(ndc.z - bias, 0.0, 1.0);",
     "  let rotAngle = clothInterleavedGradientNoise(screenPos) * 2.0 * CLOTH_PI;",
-    "  // Fast 4-tap blocker search for contact-hardening PCSS penumbra (early-out when fully lit)",
     "  var blockerSum: f32 = 0.0;",
     "  var blockerCount: f32 = 0.0;",
     "  let searchRadius = texel * 4.5;",
@@ -3138,9 +3475,47 @@ interface DeformableSystem {
     "  }",
     "  return acc * 0.125;",
     "}",
+    "fn evalClothDirectLobe(",
+    "  N: vec3<f32>, T: vec3<f32>, B: vec3<f32>, V: vec3<f32>, L: vec3<f32>,",
+    "  albedo: vec3<f32>, F0: vec3<f32>, roughness: f32, metalVal: f32, aniso: f32,",
+    "  isMetallicShell: bool, isOpticalGel: bool, sheenPeak: f32, sheenColor: vec3<f32>, sheenRoughness: f32,",
+    "  sssTint: vec3<f32>, sssStr: f32, thinFactor: f32, msComp: vec3<f32>, directAO: vec3<f32>,",
+    ") -> vec3<f32> {",
+    "  let H = clothHalfVector(N, V, L);",
+    "  let NdotV = max(dot(N, V), 0.0001);",
+    "  let NdotL = max(dot(N, L), 0.0);",
+    "  let VdotH = clamp(dot(H, V), 0.0, 1.0);",
+    "  let F = F0 + (vec3<f32>(1.0) - F0) * pow(max(1.0 - VdotH, 0.0), 5.0);",
+    "  var spec = vec3<f32>(0.0);",
+    "  if (isMetallicShell && aniso > 0.01) {",
+    "    let ax = max(0.04, roughness * (1.0 + 0.45 * aniso));",
+    "    let ay = max(0.04, roughness * (1.0 - 0.55 * aniso));",
+    "    spec = (clothAnisoGGX(N, T, B, H, ax, ay) * clothAnisoSmithG(N, T, B, V, L, ax, ay)) * F * msComp;",
+    "  } else {",
+    "    spec = (clothGGX(N, H, roughness) * clothSmithG(NdotV, max(NdotL, 0.0001), roughness) / max(4.0 * NdotV * max(NdotL, 0.0001), 0.0001)) * F * msComp;",
+    "  }",
+    "  let kD = (1.0 - metalVal) * (1.0 - max(F.x, max(F.y, F.z)));",
+    "  var direct = (kD * albedo / CLOTH_PI + spec) * NdotL;",
+    "  if (isOpticalGel || isMetallicShell) {",
+    "    let ccRough = select(0.11, 0.075, isOpticalGel);",
+    "    let ccStr = select(0.45, 0.85, isOpticalGel);",
+    "    let Fcc = 0.042 + 0.958 * pow(max(1.0 - VdotH, 0.0), 5.0);",
+    "    let ccSpec = clothGGX(N, H, ccRough) * (0.25 / max(VdotH * VdotH, 0.02)) * Fcc * ccStr * NdotL;",
+    "    direct = direct * (1.0 - 0.18 * ccStr) + vec3<f32>(ccSpec);",
+    "  }",
+    "  if (sheenPeak > 0.0001) {",
+    "    let sheenSpec = clothSheenLobe(N, V, L, sheenColor, sheenRoughness) * NdotL;",
+    "    let sheenScale = clamp(1.0 - sheenPeak * max(clothSheenAlbedo(NdotV, sheenRoughness), clothSheenAlbedo(NdotL, sheenRoughness)), 0.0, 1.0);",
+    "    direct = direct * sheenScale + sheenSpec;",
+    "  }",
+    "  let backScatter = pow(clamp(dot(V, normalize(-L + N * 0.35)), 0.0, 1.0), 4.0);",
+    "  let backFaceLit = pow(max(0.0, dot(-N, L)), 1.5);",
+    "  let rimGate = 0.24 + 0.76 * pow(max(1.0 - NdotV, 0.0), 1.8);",
+    "  let backlitSSS = (sssTint / CLOTH_PI) * albedo * sssStr * rimGate * (0.48 * backFaceLit + 0.92 * backScatter) * thinFactor;",
+    "  return direct * directAO + backlitSSS;",
+    "}",
     "@fragment",
     "fn fs_deformable_cloth(in: ClothVOut, @builtin(front_facing) isFront: bool) -> @location(0) vec4<f32> {",
-    "  // aoParams.z packs surfaceMode * 2 + doubleSided (0/1 = cloth, 2/3 = brushed metallic shell, 4/5 = optical gel)",
     "  let rawMode = floor(max(u.aoParams.z, 0.0) + 0.001);",
     "  let surfaceMode = floor(rawMode * 0.5);",
     "  let isDoubleSided = (rawMode - surfaceMode * 2.0) >= 0.5;",
@@ -3168,93 +3543,114 @@ interface DeformableSystem {
     "  let stretch = clamp(in.strainAO.y, 0.0, 1.0);",
     "  let creaseAO = mix(1.0, clamp(in.strainAO.z, 0.15, 1.0), clamp(u.aoParams.x, 0.0, 1.0));",
     "  let bendEnergy = clamp(in.strainAO.w, 0.0, 1.0);",
-    "  let microAO = creaseAO;",
     "  let uvFootprint = max(length(duv1), length(duv2));",
-    "  let weaveAA = clamp(1.0 - smoothstep(0.06, 0.34, uvFootprint * max(u.weaveWrinkleParams.x, 1.0)), 0.12, 1.0);",
-    "  let micro = clothWeaveAndWrinkle(in.uv, compression, stretch, weaveAA);",
-    "  let microScale = select(select(1.0, 0.35, isMetallicShell), 0.0, isOpticalGel);",
+    "  let weaveAA = 1.0 - smoothstep(0.14, 0.42, uvFootprint * max(u.weaveWrinkleParams.x, 1.0));",
+    "  let micro = clothWeaveAndWrinkle(in.uv, compression, stretch, uvFootprint);",
+    "  let microScale = select(select(1.0, 0.30, isMetallicShell), 0.0, isOpticalGel);",
     "  let N = normalize(geoN - T * (micro.x * microScale) - B * (micro.y * microScale));",
+    "  let Tortho = normalize(T - N * dot(T, N));",
+    "  let Bortho = normalize(cross(N, Tortho));",
     "  let toCam = u.cameraPos.xyz - in.worldPos;",
     "  let V = toCam / max(length(toCam), 1e-5);",
-    "  let H = clothHalfVector(N, V, L);",
     "  let NdotV = max(dot(N, V), 0.0001);",
     "  let NdotL = max(dot(N, L), 0.0);",
-    "  let VdotH = clamp(dot(H, V), 0.0, 1.0);",
     "  var frontAlbedo = u.baseColorRoughness.rgb * select(micro.z, 1.0, isOpticalGel);",
-    "  var roughBase = clamp(u.baseColorRoughness.w - stretch * u.aoParams.y + compression * 0.08, 0.04, 0.98);",
-    "  let metalVal = select(0.0, 0.94, isMetallicShell);",
-    "  // Work-hardened specular crease gleam on metallic elastoplastic shells",
+    "  let toksvig = select((1.0 - weaveAA) * u.weaveWrinkleParams.y * 0.75, 0.0, isOpticalGel || isMetallicShell);",
+    "  var roughBase = clamp(u.baseColorRoughness.w - stretch * u.aoParams.y + compression * 0.08 + toksvig, 0.04, 0.98);",
+    "  let metalVal = select(clamp(u.metalParams.x, 0.0, 1.0), 0.0, isOpticalGel);",
+    "  let aniso = select(clamp(u.metalParams.y, 0.0, 1.0), 0.0, !isMetallicShell);",
     "  if (isMetallicShell) {",
-    "    let creaseGleam = smoothstep(0.14, 0.72, bendEnergy * 0.9 + compression * 0.7);",
-    "    frontAlbedo = mix(frontAlbedo, mix(frontAlbedo, vec3<f32>(1.0, 0.88, 0.72), 0.65), creaseGleam * 0.55);",
-    "    roughBase = max(0.08, roughBase - creaseGleam * 0.10);",
+    "    let creaseGleam = smoothstep(0.12, 0.72, bendEnergy * 0.9 + compression * 0.7);",
+    "    frontAlbedo = mix(frontAlbedo, mix(frontAlbedo, vec3<f32>(1.0, 0.90, 0.70), 0.65), creaseGleam * 0.48);",
+    "    roughBase = max(0.08, roughBase - creaseGleam * 0.08);",
     "  }",
-    "  // Optical Beer-Lambert translucent absorption & internal volumetric scatter on studio gel",
     "  var gelVolGlow = vec3<f32>(0.0);",
     "  if (isOpticalGel) {",
-    "    let opticalDepth = mix(0.42, 2.25, pow(NdotV, 0.68)) * mix(1.15, 0.68, compression);",
-    "    let sigmaA = vec3<f32>(1.0) - clamp(u.sssColorStrength.rgb, vec3<f32>(0.05), vec3<f32>(0.96));",
-    "    let beerTrans = exp(-sigmaA * (opticalDepth * 2.4));",
+    "    let opticalDepth = mix(0.38, 2.05, pow(NdotV, 0.68)) * mix(1.12, 0.68, compression);",
+    "    let sigmaA = vec3<f32>(1.0) - clamp(u.sssColorStrength.rgb, vec3<f32>(0.05), vec3<f32>(0.97));",
+    "    let beerTrans = exp(-sigmaA * (opticalDepth * 2.1));",
     "    frontAlbedo = mix(frontAlbedo * 0.35, max(u.sssColorStrength.rgb, frontAlbedo), clamp(beerTrans, vec3<f32>(0.0), vec3<f32>(1.0)));",
+    "    let invIOR = select(1.0 / clamp(u.metalParams.w, 1.05, 2.2), 1.0 / 1.46, u.metalParams.w <= 0.05);",
+    "    var Tref = refract(-V, N, invIOR);",
+    "    if (dot(Tref, Tref) < 1e-4) { Tref = -V; }",
+    "    Tref = normalize(Tref);",
+    "    let refrEnv = studioSoftboxEnv(Tref, clamp(roughBase * 1.5 + 0.06, 0.06, 0.72), L);",
+    "    let fresnelRim = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0), 4.0);",
     "    let backKey = pow(clamp(dot(V, normalize(-L + N * 0.42)), 0.0, 1.0), 3.0);",
-    "    let edgeGlow = pow(max(1.0 - NdotV, 0.0), 2.2);",
-    "    gelVolGlow = u.sssColorStrength.rgb * beerTrans * (backKey * u.sunDirIntensity.w * (0.35 + 0.65 * shadow) * 0.48 + edgeGlow * 0.32) * u.sssColorStrength.w;",
+    "    let edgeGlow = pow(max(1.0 - NdotV, 0.0), 2.1);",
+    "    gelVolGlow = u.sssColorStrength.rgb * beerTrans * (",
+    "      refrEnv * (0.78 * (1.0 - 0.55 * fresnelRim)) +",
+    "      backKey * u.sunDirIntensity.w * (0.40 + 0.60 * shadow) * 0.52 +",
+    "      edgeGlow * 0.38",
+    "    ) * u.sssColorStrength.w;",
     "  }",
-    "  let liningAlbedo = pow(max(frontAlbedo, vec3<f32>(0.0001)), vec3<f32>(1.20)) * 0.76;",
+    "  let liningAlbedo = pow(max(frontAlbedo, vec3<f32>(0.0001)), vec3<f32>(1.18)) * 0.78;",
     "  let albedo = select(frontAlbedo, liningAlbedo, isBackFace && (!isMetallicShell) && (!isOpticalGel));",
     "  let liningRough = clamp(roughBase * 0.65, 0.16, 0.62);",
     "  let roughness = select(roughBase, liningRough, isBackFace && (!isMetallicShell) && (!isOpticalGel));",
     "  let fuzzMod = mix(1.0, micro.w, clamp(u.weaveWrinkleParams.y * 10.0, 0.0, 1.0));",
     "  let sheenBase = u.sheenColorRoughness.rgb;",
     "  let sheenPeak = select(max(sheenBase.x, max(sheenBase.y, sheenBase.z)), 0.0, isOpticalGel);",
-    "  let sheenColor = select(sheenBase * fuzzMod, sheenBase * 0.65, isBackFace);",
+    "  let sheenColor = select(sheenBase * fuzzMod, sheenBase * 0.68, isBackFace);",
     "  let sheenRoughness = clamp(select(u.sheenColorRoughness.w, u.sheenColorRoughness.w * 0.85, isBackFace), 0.07, 1.0);",
-    "  let sunRad = u.sunColor.rgb * u.sunDirIntensity.w * (0.05 + 0.95 * shadow);",
+    "  let sunRad = u.sunColor.rgb * u.sunDirIntensity.w * (0.08 + 0.92 * shadow);",
     "  let dielectricF0 = select(vec3<f32>(0.035), vec3<f32>(0.045), isBackFace || isOpticalGel);",
     "  let F0 = mix(dielectricF0, albedo, metalVal);",
-    "  let F = F0 + (vec3<f32>(1.0) - F0) * pow(max(1.0 - VdotH, 0.0), 5.0);",
-    "  let spec = (clothGGX(N, H, roughness) * clothSmithG(NdotV, max(NdotL, 0.0001), roughness) / max(4.0 * NdotV * max(NdotL, 0.0001), 0.0001)) * F;",
-    "  let kD = (1.0 - metalVal) * (1.0 - max(F.x, max(F.y, F.z)));",
-    "  var direct = (kD * albedo / CLOTH_PI + spec) * NdotL;",
-    "  if (isOpticalGel || isMetallicShell) {",
-    "    let ccRough = select(0.11, 0.045, isOpticalGel);",
-    "    let ccStr = select(0.55, 0.95, isOpticalGel);",
-    "    let Fcc = 0.042 + 0.958 * pow(max(1.0 - VdotH, 0.0), 5.0);",
-    "    let ccSpec = clothGGX(N, H, ccRough) * (0.25 / max(VdotH * VdotH, 0.02)) * Fcc * ccStr * NdotL;",
-    "    direct = direct * (1.0 - 0.22 * ccStr) + vec3<f32>(ccSpec);",
-    "  }",
-    "  if (sheenPeak > 0.0001) {",
-    "    let sheenSpec = clothSheenLobe(N, V, L, sheenColor, sheenRoughness) * NdotL;",
-    "    let sheenScale = clamp(1.0 - sheenPeak * max(clothSheenAlbedo(NdotV, sheenRoughness), clothSheenAlbedo(NdotL, sheenRoughness)), 0.0, 1.0);",
-    "    direct = direct * sheenScale + sheenSpec;",
-    "  }",
-    "  let backScatter = pow(clamp(dot(V, normalize(-L + N * 0.35)), 0.0, 1.0), 4.0);",
-    "  let backFaceLit = pow(max(0.0, dot(-N, L)), 1.5);",
-    "  let rimGate = 0.22 + 0.78 * pow(max(1.0 - NdotV, 0.0), 1.8);",
-    "  let thinFactor = (1.0 - 0.38 * compression) * select(1.0, 0.85, isBackFace);",
-    "  let backlitSSS = (u.sssColorStrength.rgb / CLOTH_PI) * albedo * u.sssColorStrength.w * rimGate * (0.44 * backFaceLit + 0.92 * backScatter) * thinFactor;",
+    "  let msComp = vec3<f32>(1.0) + F0 * (0.28 * roughness * metalVal);",
+    "  let thinFactor = (1.0 - 0.34 * compression) * select(1.0, 0.85, isBackFace);",
     "  let foldOcclusion = clamp(1.0 - creaseAO, 0.0, 1.0);",
-    "  let foldInterreflection = pow(max(albedo, vec3<f32>(0.0001)), vec3<f32>(1.45)) * foldOcclusion;",
-    "  let coloredAO = clamp(vec3<f32>(creaseAO) + foldInterreflection * 0.58, vec3<f32>(0.0), vec3<f32>(1.0));",
-    "  let directAO = mix(vec3<f32>(0.52), vec3<f32>(1.0), coloredAO);",
+    "  let foldInterreflection = pow(max(albedo, vec3<f32>(0.0001)), vec3<f32>(1.40)) * foldOcclusion;",
+    "  let coloredAO = clamp(vec3<f32>(creaseAO) + foldInterreflection * 0.64, vec3<f32>(0.0), vec3<f32>(1.0));",
+    "  let directAO = mix(vec3<f32>(0.58), vec3<f32>(1.0), coloredAO);",
+    "  var directTotal = evalClothDirectLobe(",
+    "    N, Tortho, Bortho, V, L, albedo, F0, roughness, metalVal, aniso,",
+    "    isMetallicShell, isOpticalGel, sheenPeak, sheenColor, sheenRoughness,",
+    "    u.sssColorStrength.rgb, u.sssColorStrength.w, thinFactor, msComp, directAO",
+    "  ) * sunRad;",
+    "  let extraCount = min(i32(max(u.metalParams.z, 0.0) + 0.5), 4);",
+    "  for (var li: i32 = 0; li < extraCount; li = li + 1) {",
+    "    let posType = u.extraLightPosType[li];",
+    "    let colRange = u.extraLightColorRange[li];",
+    "    if (posType.w > 0.5) {",
+    "      var Lext = posType.xyz;",
+    "      var atten: f32 = 1.0;",
+    "      if (posType.w > 1.5) {",
+    "        let d = posType.xyz - in.worldPos;",
+    "        let d2 = max(dot(d, d), 1e-4);",
+    "        Lext = d * inverseSqrt(d2);",
+    "        let rInv2 = colRange.w;",
+    "        let wRatio = d2 * rInv2;",
+    "        let win = max(1.0 - wRatio * wRatio, 0.0);",
+    "        atten = (win * win) / d2;",
+    "      } else {",
+    "        let ll = length(Lext);",
+    "        Lext = select(vec3<f32>(0.0, 1.0, 0.0), Lext / max(ll, 1e-5), ll > 1e-5);",
+    "      }",
+    "      directTotal = directTotal + evalClothDirectLobe(",
+    "        N, Tortho, Bortho, V, Lext, albedo, F0, roughness, metalVal, aniso,",
+    "        isMetallicShell, isOpticalGel, sheenPeak, sheenColor, sheenRoughness,",
+    "        u.sssColorStrength.rgb, u.sssColorStrength.w, thinFactor, msComp, directAO",
+    "      ) * (colRange.rgb * atten);",
+    "    }",
+    "  }",
     "  let hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);",
-    "  let backAmbScale = select(1.0, 0.86, isBackFace);",
+    "  let backAmbScale = select(1.0, 0.88, isBackFace);",
     "  let envIrrad = mix(u.groundColor.rgb, u.skyColorAmbient.rgb, hemi) * u.skyColorAmbient.w * backAmbScale;",
     "  let R = reflect(-V, N);",
     "  let Fenv = F0 + (max(vec3<f32>(1.0 - roughness), F0) - F0) * pow(max(1.0 - NdotV, 0.0), 5.0);",
-    "  let specIBL = studioSoftboxEnv(R, roughness, L) * Fenv * mix(0.38, 1.0, creaseAO);",
+    "  let specIBL = studioSoftboxEnv(R, roughness, L) * Fenv * msComp * mix(0.46, 1.0, creaseAO);",
     "  let sheenE = clothSheenAlbedo(NdotV, sheenRoughness);",
     "  let sheenEnvScale = clamp(1.0 - sheenPeak * sheenE, 0.0, 1.0);",
     "  let sheenEnvLight = envIrrad + studioSoftboxEnv(R, max(sheenRoughness, 0.28), L) * (0.28 * backAmbScale);",
-    "  let foldIrrad = envIrrad * 0.72 + u.sunColor.rgb * u.sunDirIntensity.w * (0.18 + 0.42 * shadow * (0.35 + 0.65 * NdotL));",
-    "  let multiBounceFold = foldInterreflection * foldIrrad * 0.45;",
+    "  let foldIrrad = envIrrad * 0.78 + u.sunColor.rgb * u.sunDirIntensity.w * (0.20 + 0.42 * shadow * (0.35 + 0.65 * NdotL));",
+    "  let multiBounceFold = foldInterreflection * foldIrrad * 0.50;",
     "  var ambient = (albedo * (1.0 - metalVal) * envIrrad * sheenEnvScale + sheenColor * sheenE * sheenEnvLight) * coloredAO + specIBL * sheenEnvScale + multiBounceFold;",
     "  if (isOpticalGel || isMetallicShell) {",
-    "    let ccRoughEnv = select(0.11, 0.045, isOpticalGel);",
+    "    let ccRoughEnv = select(0.12, 0.075, isOpticalGel);",
     "    let FccEnv = 0.042 + 0.958 * pow(max(1.0 - NdotV, 0.0), 5.0);",
-    "    ambient = ambient + studioSoftboxEnv(R, ccRoughEnv, L) * FccEnv * select(0.55, 1.25, isOpticalGel);",
+    "    ambient = ambient + studioSoftboxEnv(R, ccRoughEnv, L) * FccEnv * select(0.45, 1.15, isOpticalGel);",
     "  }",
-    "  let hdr = (direct * directAO + backlitSSS) * sunRad + ambient + gelVolGlow;",
+    "  let hdr = directTotal + ambient + gelVolGlow;",
     "  let rawExp = u.aoParams.w;",
     "  if (rawExp < 0.0) {",
     "    let hdrScale = select(1.0, -rawExp, rawExp < -1e-4);",
@@ -4481,13 +4877,50 @@ interface DeformableSystem {
     return Boolean(device && device.features && typeof device.features.has === "function" && device.features.has("timestamp-query"));
   }
 
+  let totalPipelineCompiles = 0;
+  let totalPipelineCacheHits = 0;
+  const devicePipelineCache = new WeakMap<object, WeakMap<object, Map<string, any>>>();
+  const deviceShaderModuleCache = new WeakMap<object, Map<string, any>>();
+
+  function getPipelineCacheStats(): { compiles: number; hits: number } {
+    return { compiles: totalPipelineCompiles, hits: totalPipelineCacheHits };
+  }
+
   function createComputePipeline(device: any, host: DeformableHost | undefined, label: string, wgsl: string, entryPoint: string): any {
-    const module = device.createShaderModule({ label: label + "-mod", code: wgsl });
-    const desc = { label, layout: "auto", compute: { module, entryPoint } };
-    if (host && typeof host.create === "function") {
-      return host.create(device, "compute", desc);
+    const devObj = device as object;
+    const creatorKey = (host && typeof host.create === "function" ? host.create : device) as object;
+    let byCreator = devicePipelineCache.get(devObj);
+    if (!byCreator) {
+      byCreator = new WeakMap<object, Map<string, any>>();
+      devicePipelineCache.set(devObj, byCreator);
     }
-    return device.createComputePipeline(desc);
+    let cache = byCreator.get(creatorKey);
+    if (!cache) {
+      cache = new Map<string, any>();
+      byCreator.set(creatorKey, cache);
+    }
+    const existing = cache.get(entryPoint);
+    if (existing) {
+      totalPipelineCacheHits++;
+      return existing;
+    }
+    let modMap = deviceShaderModuleCache.get(devObj);
+    if (!modMap) {
+      modMap = new Map<string, any>();
+      deviceShaderModuleCache.set(devObj, modMap);
+    }
+    let module = modMap.get(entryPoint);
+    if (!module) {
+      module = device.createShaderModule({ label: "gosx-deformable-" + entryPoint + "-mod", code: wgsl });
+      modMap.set(entryPoint, module);
+    }
+    const desc = { label, layout: "auto", compute: { module, entryPoint } };
+    const pipe = host && typeof host.create === "function"
+      ? host.create(device, "compute", desc)
+      : device.createComputePipeline(desc);
+    cache.set(entryPoint, pipe);
+    totalPipelineCompiles++;
+    return pipe;
   }
 
   function resolvePipeline(host: DeformableHost | undefined, handle: any): any {
@@ -4800,39 +5233,71 @@ interface DeformableSystem {
     const velRenderUniformBuf = makeBuffer("u-vel-render", 160, UNIFORM_USAGE);
     const clothFusedUniformBuf = isCloth && fusedFastPath ? makeBuffer("u-cloth-fused", 96, UNIFORM_USAGE) : null;
 
-    // Compile all 8 NeDO v1 pipelines + required Elio deformable physics pipelines.
-    const pNedoRMSPart = createComputePipeline(device, host, prefix + "nedo-rms-part", WGSL_NEDO_RMS_REDUCE_PART, "nedo_rms_reduce_part");
-    const pNedoRMSFin = createComputePipeline(device, host, prefix + "nedo-rms-fin", WGSL_NEDO_RMS_FINALIZE, "nedo_rms_finalize");
-    const pNedoEnc = createComputePipeline(device, host, prefix + "nedo-encode", WGSL_NEDO_ENCODE_MLP, "nedo_encode_mlp");
-    const pNedoAgg = createComputePipeline(device, host, prefix + "nedo-agg", WGSL_NEDO_CSR_AGG_FFN, "nedo_csr_agg_ffn");
-    const pNedoDir = createComputePipeline(device, host, prefix + "nedo-dir", WGSL_NEDO_DIR_HEAD, "nedo_dir_head");
-    const pNedoPoolPart = createComputePipeline(device, host, prefix + "nedo-pool-part", WGSL_NEDO_SCALE_POOL_PART, "nedo_scale_pool_part");
-    const pNedoScaleFin = createComputePipeline(device, host, prefix + "nedo-scale-fin", WGSL_NEDO_SCALE_FINALIZE, "nedo_scale_finalize");
-    const pNedoApplyScale = createComputePipeline(device, host, prefix + "nedo-apply-scale", WGSL_NEDO_APPLY_SCALE, "nedo_apply_scale");
-    const pNedoRMSSingle = fusedFastPath ? createComputePipeline(device, host, prefix + "nedo-rms-single", WGSL_NEDO_RMS_SINGLE, "nedo_rms_single") : null;
-    const pNedoScaleFused = fusedFastPath ? createComputePipeline(device, host, prefix + "nedo-scale-fused", WGSL_NEDO_SCALE_FUSED, "nedo_scale_fused") : null;
+    // Lazy NeDO v1 / v2 pipeline compilation (only the active architecture compiles).
+    let pNedoRMSPart: any = null;
+    let pNedoRMSFin: any = null;
+    let pNedoEnc: any = null;
+    let pNedoAgg: any = null;
+    let pNedoDir: any = null;
+    let pNedoPoolPart: any = null;
+    let pNedoScaleFin: any = null;
+    let pNedoApplyScale: any = null;
+    let pNedoRMSSingle: any = null;
+    let pNedoScaleFused: any = null;
+    function ensureApplyScalePipeline(): void {
+      if (!pNedoApplyScale) {
+        pNedoApplyScale = createComputePipeline(device, host, prefix + "nedo-apply-scale", WGSL_NEDO_APPLY_SCALE, "nedo_apply_scale");
+      }
+    }
+    function ensureV1Pipelines(): void {
+      ensureApplyScalePipeline();
+      if (pNedoRMSPart) return;
+      pNedoRMSPart = createComputePipeline(device, host, prefix + "nedo-rms-part", WGSL_NEDO_RMS_REDUCE_PART, "nedo_rms_reduce_part");
+      pNedoRMSFin = createComputePipeline(device, host, prefix + "nedo-rms-fin", WGSL_NEDO_RMS_FINALIZE, "nedo_rms_finalize");
+      pNedoEnc = createComputePipeline(device, host, prefix + "nedo-encode", WGSL_NEDO_ENCODE_MLP, "nedo_encode_mlp");
+      pNedoAgg = createComputePipeline(device, host, prefix + "nedo-agg", WGSL_NEDO_CSR_AGG_FFN, "nedo_csr_agg_ffn");
+      pNedoDir = createComputePipeline(device, host, prefix + "nedo-dir", WGSL_NEDO_DIR_HEAD, "nedo_dir_head");
+      pNedoPoolPart = createComputePipeline(device, host, prefix + "nedo-pool-part", WGSL_NEDO_SCALE_POOL_PART, "nedo_scale_pool_part");
+      pNedoScaleFin = createComputePipeline(device, host, prefix + "nedo-scale-fin", WGSL_NEDO_SCALE_FINALIZE, "nedo_scale_finalize");
+      if (fusedFastPath) {
+        pNedoRMSSingle = createComputePipeline(device, host, prefix + "nedo-rms-single", WGSL_NEDO_RMS_SINGLE, "nedo_rms_single");
+        pNedoScaleFused = createComputePipeline(device, host, prefix + "nedo-scale-fused", WGSL_NEDO_SCALE_FUSED, "nedo_scale_fused");
+      }
+    }
 
     let pNedoV2StepStart: any = null;
     let pNedoV2FitFrames: any = null;
     let pNedoV2RMSSingle: any = null;
+    let pNedoV2EncodeNorm1: any = null;
+    let pNedoV2BlockDir: any = null;
     let pNedoV2Encode: any = null;
     let pNedoV2Norm1: any = null;
     let pNedoV2Block: any = null;
     let pNedoV2DirHead: any = null;
     let pNedoV2ScaleFused: any = null;
     function ensureV2Pipelines(): void {
-      if (pNedoV2StepStart) return;
-      pNedoV2StepStart = createComputePipeline(device, host, prefix + "nedo-v2-step-start", WGSL_NEDO_V2_STEP_START, "nedo_v2_step_start");
-      pNedoV2FitFrames = createComputePipeline(device, host, prefix + "nedo-v2-fit-frames", WGSL_NEDO_V2_FIT_FRAMES, "nedo_v2_fit_frames");
-      pNedoV2RMSSingle = createComputePipeline(device, host, prefix + "nedo-v2-rms-single", WGSL_NEDO_V2_RMS_SINGLE, "nedo_v2_rms_single");
-      pNedoV2Encode = createComputePipeline(device, host, prefix + "nedo-v2-encode", WGSL_NEDO_V2_ENCODE, "nedo_v2_encode");
-      pNedoV2Norm1 = createComputePipeline(device, host, prefix + "nedo-v2-norm1", WGSL_NEDO_V2_NORM1, "nedo_v2_norm1");
-      pNedoV2Block = createComputePipeline(device, host, prefix + "nedo-v2-block", WGSL_NEDO_V2_BLOCK, "nedo_v2_block");
-      pNedoV2DirHead = createComputePipeline(device, host, prefix + "nedo-v2-dir-head", WGSL_NEDO_V2_DIR_HEAD, "nedo_v2_dir_head");
-      pNedoV2ScaleFused = createComputePipeline(device, host, prefix + "nedo-v2-scale-fused", WGSL_NEDO_V2_SCALE_FUSED, "nedo_v2_scale_fused");
+      if (!pNedoV2StepStart) {
+        pNedoV2StepStart = createComputePipeline(device, host, prefix + "nedo-v2-step-start", WGSL_NEDO_V2_STEP_START, "nedo_v2_step_start");
+        pNedoV2FitFrames = createComputePipeline(device, host, prefix + "nedo-v2-fit-frames", WGSL_NEDO_V2_FIT_FRAMES, "nedo_v2_fit_frames");
+        pNedoV2RMSSingle = createComputePipeline(device, host, prefix + "nedo-v2-rms-single", WGSL_NEDO_V2_RMS_SINGLE, "nedo_v2_rms_single");
+        pNedoV2ScaleFused = createComputePipeline(device, host, prefix + "nedo-v2-scale-fused", WGSL_NEDO_V2_SCALE_FUSED, "nedo_v2_scale_fused");
+      }
+      if (fusedFastPath) {
+        if (!pNedoV2EncodeNorm1) {
+          pNedoV2EncodeNorm1 = createComputePipeline(device, host, prefix + "nedo-v2-encode-norm1", WGSL_NEDO_V2_ENCODE_NORM1, "nedo_v2_encode_norm1");
+          pNedoV2BlockDir = createComputePipeline(device, host, prefix + "nedo-v2-block-dir", WGSL_NEDO_V2_BLOCK_DIR, "nedo_v2_block_dir");
+        }
+      } else if (!pNedoV2Encode) {
+        pNedoV2Encode = createComputePipeline(device, host, prefix + "nedo-v2-encode", WGSL_NEDO_V2_ENCODE, "nedo_v2_encode");
+        pNedoV2Norm1 = createComputePipeline(device, host, prefix + "nedo-v2-norm1", WGSL_NEDO_V2_NORM1, "nedo_v2_norm1");
+        pNedoV2Block = createComputePipeline(device, host, prefix + "nedo-v2-block", WGSL_NEDO_V2_BLOCK, "nedo_v2_block");
+        pNedoV2DirHead = createComputePipeline(device, host, prefix + "nedo-v2-dir-head", WGSL_NEDO_V2_DIR_HEAD, "nedo_v2_dir_head");
+      }
     }
     if (activeWeights.config.arch === NEDO_ARCH_V2_NEWTON) {
       ensureV2Pipelines();
+    } else if (solverMode === "nedo") {
+      ensureV1Pipelines();
     }
 
     const pInertial = createComputePipeline(device, host, prefix + "inertial-predict", WGSL_INERTIAL_PREDICT, "inertial_predict");
@@ -5052,14 +5517,20 @@ interface DeformableSystem {
       return bg;
     }
 
+    let cachedDispatchKey = "";
+    let cachedDispatchPlan: Array<{ label: string; pipe: any; bg: any; gx: number; gy: number; gz: number }> | null = null;
+
     function invalidateBindGroupsWithPrefix(pfx: string): void {
       bgCache.forEach((_, k) => {
         if (k.startsWith(pfx)) bgCache.delete(k);
       });
+      cachedDispatchKey = "";
+      cachedDispatchPlan = null;
     }
 
     let disposed = false;
     let lastPassesEncoded = 0;
+    let lastDispatchesEncoded = 0;
     let chunkCount = 0;
     let submittedCommandBuffers = 0;
     let inlineTimingGuarded = false;
@@ -5183,6 +5654,9 @@ interface DeformableSystem {
         ensureV2FrameBuffers();
         ensureV2Pipelines();
         invalidateBindGroupsWithPrefix("nedo-");
+      } else {
+        ensureV1Pipelines();
+        invalidateBindGroupsWithPrefix("nedo-");
       }
 
       const resetScale = new Float32Array([parsed.config.scale_init, 1.0, 0.0, parsed.config.scale_init]);
@@ -5197,8 +5671,16 @@ interface DeformableSystem {
     }
 
     function step(encoder: any, frameInput: DeformableFrameInput = {}): boolean {
-      if (disposed || !encoder || numVerts <= 0) return false;
+      if (disposed || (!encoder && !frameInput.sharedComputePass) || numVerts <= 0) return false;
       if (frameInput.dt !== undefined && (!Number.isFinite(frameInput.dt) || Number(frameInput.dt) <= 0)) return false;
+
+      // Stage any per-frame collider/plane uploads BEFORE compute passes open.
+      if (frameInput.colliders !== undefined) {
+        setColliders(frameInput.colliders, frameInput.colliderCount);
+      }
+      if (frameInput.planes !== undefined) {
+        setPlanes(frameInput.planes, frameInput.planeCount);
+      }
 
       const pipeInertial = resolvePipeline(host, pInertial);
       const pipeGradInertial = resolvePipeline(host, pGradInertial);
@@ -5216,52 +5698,60 @@ interface DeformableSystem {
       if (isTet && !pipeGradTet) return false;
 
       const isNedoV2 = activeWeights.config.arch === NEDO_ARCH_V2_NEWTON;
-      if (isNedoV2) {
-        ensureV2FrameBuffers();
-        ensureV2Pipelines();
-      }
-      const pipeNedoRMSPart = resolvePipeline(host, pNedoRMSPart);
-      const pipeNedoRMSFin = resolvePipeline(host, pNedoRMSFin);
-      const pipeNedoEnc = resolvePipeline(host, pNedoEnc);
-      const pipeNedoAgg = resolvePipeline(host, pNedoAgg);
-      const pipeNedoDir = resolvePipeline(host, pNedoDir);
-      const pipeNedoPoolPart = resolvePipeline(host, pNedoPoolPart);
-      const pipeNedoScaleFin = resolvePipeline(host, pNedoScaleFin);
-      const pipeNedoApplyScale = resolvePipeline(host, pNedoApplyScale);
-      const pipeNedoRMSSingle = pNedoRMSSingle ? resolvePipeline(host, pNedoRMSSingle) : null;
-      const pipeNedoScaleFused = pNedoScaleFused ? resolvePipeline(host, pNedoScaleFused) : null;
       const pipeGradClothFused = pGradClothFused ? resolvePipeline(host, pGradClothFused) : null;
       const pipeDATFusedNedo = pDATFusedNedo ? resolvePipeline(host, pDATFusedNedo) : null;
+      const useFusedClothGrad = Boolean(fusedFastPath && isCloth && pipeGradClothFused && clothTopoU32Buf && clothRestF32Buf && clothFusedUniformBuf);
+      const useFusedNedoDAT = Boolean(fusedFastPath && solverMode === "nedo" && pipeDATFusedNedo && planeCount === 0);
+
+      if (solverMode === "nedo") {
+        if (isNedoV2) {
+          ensureV2FrameBuffers();
+          ensureV2Pipelines();
+        } else {
+          ensureV1Pipelines();
+        }
+        if (!isNedoV2 || !useFusedNedoDAT) {
+          ensureApplyScalePipeline();
+        }
+      }
+
+      const pipeNedoRMSPart = !isNedoV2 && pNedoRMSPart ? resolvePipeline(host, pNedoRMSPart) : null;
+      const pipeNedoRMSFin = !isNedoV2 && pNedoRMSFin ? resolvePipeline(host, pNedoRMSFin) : null;
+      const pipeNedoEnc = !isNedoV2 && pNedoEnc ? resolvePipeline(host, pNedoEnc) : null;
+      const pipeNedoAgg = !isNedoV2 && pNedoAgg ? resolvePipeline(host, pNedoAgg) : null;
+      const pipeNedoDir = !isNedoV2 && pNedoDir ? resolvePipeline(host, pNedoDir) : null;
+      const pipeNedoPoolPart = !isNedoV2 && pNedoPoolPart ? resolvePipeline(host, pNedoPoolPart) : null;
+      const pipeNedoScaleFin = !isNedoV2 && pNedoScaleFin ? resolvePipeline(host, pNedoScaleFin) : null;
+      const pipeNedoApplyScale = pNedoApplyScale ? resolvePipeline(host, pNedoApplyScale) : null;
+      const pipeNedoRMSSingle = !isNedoV2 && pNedoRMSSingle ? resolvePipeline(host, pNedoRMSSingle) : null;
+      const pipeNedoScaleFused = !isNedoV2 && pNedoScaleFused ? resolvePipeline(host, pNedoScaleFused) : null;
       const pipeV2StepStart = isNedoV2 && pNedoV2StepStart ? resolvePipeline(host, pNedoV2StepStart) : null;
       const pipeV2FitFrames = isNedoV2 && pNedoV2FitFrames ? resolvePipeline(host, pNedoV2FitFrames) : null;
       const pipeV2RMSSingle = isNedoV2 && pNedoV2RMSSingle ? resolvePipeline(host, pNedoV2RMSSingle) : null;
+      const pipeV2EncodeNorm1 = isNedoV2 && pNedoV2EncodeNorm1 ? resolvePipeline(host, pNedoV2EncodeNorm1) : null;
+      const pipeV2BlockDir = isNedoV2 && pNedoV2BlockDir ? resolvePipeline(host, pNedoV2BlockDir) : null;
       const pipeV2Encode = isNedoV2 && pNedoV2Encode ? resolvePipeline(host, pNedoV2Encode) : null;
       const pipeV2Norm1 = isNedoV2 && pNedoV2Norm1 ? resolvePipeline(host, pNedoV2Norm1) : null;
       const pipeV2Block = isNedoV2 && pNedoV2Block ? resolvePipeline(host, pNedoV2Block) : null;
       const pipeV2DirHead = isNedoV2 && pNedoV2DirHead ? resolvePipeline(host, pNedoV2DirHead) : null;
       const pipeV2ScaleFused = isNedoV2 && pNedoV2ScaleFused ? resolvePipeline(host, pNedoV2ScaleFused) : null;
+      const useFusedV2MLPs = Boolean(isNedoV2 && fusedFastPath && pipeV2EncodeNorm1 && pipeV2BlockDir);
+
       if (solverMode === "nedo") {
         if (isNedoV2) {
-          if (!pipeV2StepStart || !pipeV2FitFrames || !pipeV2RMSSingle || !pipeV2Encode || !pipeV2Norm1 || !pipeV2Block || !pipeV2DirHead || !pipeV2ScaleFused || !pipeNedoApplyScale) {
-            return false;
-          }
+          const v2CoreReady = Boolean(pipeV2StepStart && pipeV2FitFrames && pipeV2RMSSingle && pipeV2ScaleFused);
+          const v2MlpReady = fusedFastPath
+            ? Boolean(pipeV2EncodeNorm1 && pipeV2BlockDir)
+            : Boolean(pipeV2Encode && pipeV2Norm1 && pipeV2Block && pipeV2DirHead);
+          const scaleReady = useFusedNedoDAT || Boolean(pipeNedoApplyScale);
+          if (!v2CoreReady || !v2MlpReady || !scaleReady) return false;
         } else if (!pipeNedoRMSPart || !pipeNedoRMSFin || !pipeNedoEnc || !pipeNedoAgg || !pipeNedoDir || !pipeNedoPoolPart || !pipeNedoScaleFin || !pipeNedoApplyScale) {
           return false;
         }
       }
 
-      // Stage any per-frame collider/plane uploads BEFORE compute passes open.
-      if (frameInput.colliders !== undefined) {
-        setColliders(frameInput.colliders, frameInput.colliderCount);
-      }
-      if (frameInput.planes !== undefined) {
-        setPlanes(frameInput.planes, frameInput.planeCount);
-      }
-
-      const useFusedClothGrad = Boolean(fusedFastPath && isCloth && pipeGradClothFused && clothTopoU32Buf && clothRestF32Buf && clothFusedUniformBuf);
       const useFusedNedoRMS = Boolean(fusedFastPath && solverMode === "nedo" && pipeNedoRMSSingle && numVerts <= 8192);
       const useFusedNedoScale = Boolean(fusedFastPath && solverMode === "nedo" && pipeNedoScaleFused && activeWeights.config.latent_dim <= 128);
-      const useFusedNedoDAT = Boolean(fusedFastPath && solverMode === "nedo" && pipeDATFusedNedo && planeCount === 0);
 
       const frameDT = clampNum(frameInput.dt, 1 / 60, 1e-5, 0.25);
       const subDT = frameDT / substeps;
@@ -5530,295 +6020,344 @@ interface DeformableSystem {
         { binding: 6, resource: { buffer: strainAOBuf } },
       ]);
 
-      let bgNedoRMSPart: any = null;
-      let bgNedoRMSFin: any = null;
-      let bgNedoEnc: any = null;
-      let bgNedoAgg: any = null;
-      let bgNedoDir: any = null;
-      let bgNedoPoolPart: any = null;
-      let bgNedoScaleFin: any = null;
-      let bgNedoApplyScale: any = null;
-      let bgNedoRMSSingle: any = null;
-      let bgNedoScaleFused: any = null;
-      let bgV2StepStart: any = null;
-      let bgV2FitFrames: any = null;
-      let bgV2RMSSingle: any = null;
-      let bgV2Encode: any = null;
-      let bgV2Norm1: any = null;
-      let bgV2Block: any = null;
-      let bgV2DirHead: any = null;
-      let bgV2ScaleFused: any = null;
-      let bgGradClothFused: any = null;
-      let bgDATFusedNedo: any = null;
-      if (useFusedClothGrad && pipeGradClothFused) {
-        bgGradClothFused = cachedBindGroup("grad-cloth-fused", pipeGradClothFused, [
-          { binding: 0, resource: { buffer: clothFusedUniformBuf } },
-          { binding: 1, resource: { buffer: positionsBuf } },
-          { binding: 2, resource: { buffer: posPrevBuf } },
-          { binding: 3, resource: { buffer: invMassBuf } },
-          { binding: 4, resource: { buffer: clothTopoU32Buf } },
-          { binding: 5, resource: { buffer: clothRestF32Buf } },
-          { binding: 6, resource: { buffer: hingeStateBuf } },
-          { binding: 7, resource: { buffer: collidersBuf } },
-          { binding: 8, resource: { buffer: gradBuf } },
-        ]);
-      }
-      if (useFusedNedoDAT && pipeDATFusedNedo) {
-        bgDATFusedNedo = cachedBindGroup("dat-fused-nedo", pipeDATFusedNedo, [
-          { binding: 0, resource: { buffer: datUniformBuf } },
-          { binding: 1, resource: { buffer: positionsBuf } },
-          { binding: 2, resource: { buffer: posPrevBuf } },
-          { binding: 3, resource: { buffer: dirOutBuf } },
-          { binding: 4, resource: { buffer: gradBuf } },
-          { binding: 5, resource: { buffer: invMassBuf } },
-          { binding: 6, resource: { buffer: collidersBuf } },
-          { binding: 7, resource: { buffer: scaleStateBuf } },
-          { binding: 8, resource: { buffer: histBuf } },
-        ]);
-      }
-      if (solverMode === "nedo") {
-        if (isNedoV2) {
-          bgV2StepStart = cachedBindGroup("nedo-v2-step-start", pipeV2StepStart, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-            { binding: 1, resource: { buffer: histBuf } },
-            { binding: 2, resource: { buffer: scaleStateBuf } },
-          ]);
-          bgV2FitFrames = cachedBindGroup("nedo-v2-fit-frames", pipeV2FitFrames, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+      const clearAtStart = isNedoV2 && effectiveHistoryPolicy() === "clear";
+      const dispatchKey = [
+        substeps,
+        iterations,
+        solverMode,
+        isNedoV2 ? 1 : 0,
+        useFusedClothGrad ? 1 : 0,
+        useFusedNedoRMS ? 1 : 0,
+        useFusedNedoScale ? 1 : 0,
+        useFusedNedoDAT ? 1 : 0,
+        useFusedV2MLPs ? 1 : 0,
+        colliderCount > 0 ? 1 : 0,
+        clearAtStart ? 1 : 0,
+      ].join("|");
+
+      let dispatches = cachedDispatchKey === dispatchKey ? cachedDispatchPlan : null;
+      if (!dispatches) {
+        let bgNedoRMSPart: any = null;
+        let bgNedoRMSFin: any = null;
+        let bgNedoEnc: any = null;
+        let bgNedoAgg: any = null;
+        let bgNedoDir: any = null;
+        let bgNedoPoolPart: any = null;
+        let bgNedoScaleFin: any = null;
+        let bgNedoApplyScale: any = null;
+        let bgNedoRMSSingle: any = null;
+        let bgNedoScaleFused: any = null;
+        let bgV2StepStart: any = null;
+        let bgV2FitFrames: any = null;
+        let bgV2RMSSingle: any = null;
+        let bgV2EncodeNorm1: any = null;
+        let bgV2BlockDir: any = null;
+        let bgV2Encode: any = null;
+        let bgV2Norm1: any = null;
+        let bgV2Block: any = null;
+        let bgV2DirHead: any = null;
+        let bgV2ScaleFused: any = null;
+        let bgGradClothFused: any = null;
+        let bgDATFusedNedo: any = null;
+        if (useFusedClothGrad && pipeGradClothFused) {
+          bgGradClothFused = cachedBindGroup("grad-cloth-fused", pipeGradClothFused, [
+            { binding: 0, resource: { buffer: clothFusedUniformBuf } },
             { binding: 1, resource: { buffer: positionsBuf } },
-            { binding: 2, resource: { buffer: restPosBuf } },
-            { binding: 3, resource: { buffer: csrRowPtrBuf } },
-            { binding: 4, resource: { buffer: csrColIdxBuf } },
-            { binding: 5, resource: { buffer: restFramesBuf } },
-            { binding: 6, resource: { buffer: framesBuf } },
+            { binding: 2, resource: { buffer: posPrevBuf } },
+            { binding: 3, resource: { buffer: invMassBuf } },
+            { binding: 4, resource: { buffer: clothTopoU32Buf } },
+            { binding: 5, resource: { buffer: clothRestF32Buf } },
+            { binding: 6, resource: { buffer: hingeStateBuf } },
+            { binding: 7, resource: { buffer: collidersBuf } },
+            { binding: 8, resource: { buffer: gradBuf } },
           ]);
-          bgV2RMSSingle = cachedBindGroup("nedo-v2-rms-single", pipeV2RMSSingle, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-            { binding: 1, resource: { buffer: gradBuf } },
-            { binding: 2, resource: { buffer: invMassBuf } },
-            { binding: 3, resource: { buffer: scaleStateBuf } },
+        }
+        if (useFusedNedoDAT && pipeDATFusedNedo) {
+          bgDATFusedNedo = cachedBindGroup("dat-fused-nedo", pipeDATFusedNedo, [
+            { binding: 0, resource: { buffer: datUniformBuf } },
+            { binding: 1, resource: { buffer: positionsBuf } },
+            { binding: 2, resource: { buffer: posPrevBuf } },
+            { binding: 3, resource: { buffer: dirOutBuf } },
+            { binding: 4, resource: { buffer: gradBuf } },
+            { binding: 5, resource: { buffer: invMassBuf } },
+            { binding: 6, resource: { buffer: collidersBuf } },
+            { binding: 7, resource: { buffer: scaleStateBuf } },
+            { binding: 8, resource: { buffer: histBuf } },
           ]);
-          bgV2Encode = cachedBindGroup("nedo-v2-encode", pipeV2Encode, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-            { binding: 1, resource: { buffer: gradBuf } },
-            { binding: 2, resource: { buffer: histBuf } },
-            { binding: 3, resource: { buffer: framesBuf } },
-            { binding: 4, resource: { buffer: scaleStateBuf } },
-            { binding: 5, resource: { buffer: weightsBuf } },
-            { binding: 6, resource: { buffer: v0Buf } },
-          ]);
-          bgV2Norm1 = cachedBindGroup("nedo-v2-norm1", pipeV2Norm1, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-            { binding: 1, resource: { buffer: v0Buf } },
-            { binding: 2, resource: { buffer: weightsBuf } },
-            { binding: 3, resource: { buffer: v1Buf } },
-          ]);
-          bgV2Block = cachedBindGroup("nedo-v2-block", pipeV2Block, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-            { binding: 1, resource: { buffer: v0Buf } },
-            { binding: 2, resource: { buffer: v1Buf } },
-            { binding: 3, resource: { buffer: csrRowPtrBuf } },
-            { binding: 4, resource: { buffer: csrColIdxBuf } },
-            { binding: 5, resource: { buffer: weightsBuf } },
-            { binding: 6, resource: { buffer: vOutBuf } },
-          ]);
-          bgV2DirHead = cachedBindGroup("nedo-v2-dir-head", pipeV2DirHead, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-            { binding: 1, resource: { buffer: vOutBuf } },
-            { binding: 2, resource: { buffer: framesBuf } },
-            { binding: 3, resource: { buffer: weightsBuf } },
-            { binding: 4, resource: { buffer: dirOutBuf } },
-          ]);
-          bgV2ScaleFused = cachedBindGroup("nedo-v2-scale-fused", pipeV2ScaleFused, [
-            { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-            { binding: 1, resource: { buffer: vOutBuf } },
-            { binding: 2, resource: { buffer: weightsBuf } },
-            { binding: 3, resource: { buffer: scaleStateBuf } },
-          ]);
-          if (!useFusedNedoDAT) {
-            bgNedoApplyScale = cachedBindGroup("nedo-apply-scale", pipeNedoApplyScale, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: dirOutBuf } },
+        }
+        if (solverMode === "nedo") {
+          if (isNedoV2) {
+            bgV2StepStart = cachedBindGroup("nedo-v2-step-start", pipeV2StepStart, [
+              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+              { binding: 1, resource: { buffer: histBuf } },
               { binding: 2, resource: { buffer: scaleStateBuf } },
-              { binding: 3, resource: { buffer: dxPredBuf } },
-              { binding: 4, resource: { buffer: invMassBuf } },
             ]);
-          }
-        } else {
-          if (useFusedNedoRMS && pipeNedoRMSSingle) {
-            bgNedoRMSSingle = cachedBindGroup("nedo-rms-single", pipeNedoRMSSingle, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
+            bgV2FitFrames = cachedBindGroup("nedo-v2-fit-frames", pipeV2FitFrames, [
+              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+              { binding: 1, resource: { buffer: positionsBuf } },
+              { binding: 2, resource: { buffer: restPosBuf } },
+              { binding: 3, resource: { buffer: csrRowPtrBuf } },
+              { binding: 4, resource: { buffer: csrColIdxBuf } },
+              { binding: 5, resource: { buffer: restFramesBuf } },
+              { binding: 6, resource: { buffer: framesBuf } },
+            ]);
+            bgV2RMSSingle = cachedBindGroup("nedo-v2-rms-single", pipeV2RMSSingle, [
+              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
               { binding: 1, resource: { buffer: gradBuf } },
               { binding: 2, resource: { buffer: invMassBuf } },
               { binding: 3, resource: { buffer: scaleStateBuf } },
             ]);
+            if (useFusedV2MLPs) {
+              bgV2EncodeNorm1 = cachedBindGroup("nedo-v2-encode-norm1", pipeV2EncodeNorm1, [
+                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+                { binding: 1, resource: { buffer: gradBuf } },
+                { binding: 2, resource: { buffer: histBuf } },
+                { binding: 3, resource: { buffer: framesBuf } },
+                { binding: 4, resource: { buffer: scaleStateBuf } },
+                { binding: 5, resource: { buffer: weightsBuf } },
+                { binding: 6, resource: { buffer: v0Buf } },
+                { binding: 7, resource: { buffer: v1Buf } },
+              ]);
+              bgV2BlockDir = cachedBindGroup("nedo-v2-block-dir", pipeV2BlockDir, [
+                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+                { binding: 1, resource: { buffer: v0Buf } },
+                { binding: 2, resource: { buffer: v1Buf } },
+                { binding: 3, resource: { buffer: csrRowPtrBuf } },
+                { binding: 4, resource: { buffer: csrColIdxBuf } },
+                { binding: 5, resource: { buffer: weightsBuf } },
+                { binding: 6, resource: { buffer: framesBuf } },
+                { binding: 7, resource: { buffer: vOutBuf } },
+                { binding: 8, resource: { buffer: dirOutBuf } },
+              ]);
+            } else {
+              bgV2Encode = cachedBindGroup("nedo-v2-encode", pipeV2Encode, [
+                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+                { binding: 1, resource: { buffer: gradBuf } },
+                { binding: 2, resource: { buffer: histBuf } },
+                { binding: 3, resource: { buffer: framesBuf } },
+                { binding: 4, resource: { buffer: scaleStateBuf } },
+                { binding: 5, resource: { buffer: weightsBuf } },
+                { binding: 6, resource: { buffer: v0Buf } },
+              ]);
+              bgV2Norm1 = cachedBindGroup("nedo-v2-norm1", pipeV2Norm1, [
+                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+                { binding: 1, resource: { buffer: v0Buf } },
+                { binding: 2, resource: { buffer: weightsBuf } },
+                { binding: 3, resource: { buffer: v1Buf } },
+              ]);
+              bgV2Block = cachedBindGroup("nedo-v2-block", pipeV2Block, [
+                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+                { binding: 1, resource: { buffer: v0Buf } },
+                { binding: 2, resource: { buffer: v1Buf } },
+                { binding: 3, resource: { buffer: csrRowPtrBuf } },
+                { binding: 4, resource: { buffer: csrColIdxBuf } },
+                { binding: 5, resource: { buffer: weightsBuf } },
+                { binding: 6, resource: { buffer: vOutBuf } },
+              ]);
+              bgV2DirHead = cachedBindGroup("nedo-v2-dir-head", pipeV2DirHead, [
+                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+                { binding: 1, resource: { buffer: vOutBuf } },
+                { binding: 2, resource: { buffer: framesBuf } },
+                { binding: 3, resource: { buffer: weightsBuf } },
+                { binding: 4, resource: { buffer: dirOutBuf } },
+              ]);
+            }
+            bgV2ScaleFused = cachedBindGroup("nedo-v2-scale-fused", pipeV2ScaleFused, [
+              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+              { binding: 1, resource: { buffer: vOutBuf } },
+              { binding: 2, resource: { buffer: weightsBuf } },
+              { binding: 3, resource: { buffer: scaleStateBuf } },
+            ]);
+            if (!useFusedNedoDAT) {
+              bgNedoApplyScale = cachedBindGroup("nedo-apply-scale", pipeNedoApplyScale, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: dirOutBuf } },
+                { binding: 2, resource: { buffer: scaleStateBuf } },
+                { binding: 3, resource: { buffer: dxPredBuf } },
+                { binding: 4, resource: { buffer: invMassBuf } },
+              ]);
+            }
           } else {
-            bgNedoRMSPart = cachedBindGroup("nedo-rms-part", pipeNedoRMSPart, [
+            if (useFusedNedoRMS && pipeNedoRMSSingle) {
+              bgNedoRMSSingle = cachedBindGroup("nedo-rms-single", pipeNedoRMSSingle, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: gradBuf } },
+                { binding: 2, resource: { buffer: invMassBuf } },
+                { binding: 3, resource: { buffer: scaleStateBuf } },
+              ]);
+            } else {
+              bgNedoRMSPart = cachedBindGroup("nedo-rms-part", pipeNedoRMSPart, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: gradBuf } },
+                { binding: 2, resource: { buffer: rmsPartialsBuf } },
+                { binding: 3, resource: { buffer: invMassBuf } },
+              ]);
+              bgNedoRMSFin = cachedBindGroup("nedo-rms-fin", pipeNedoRMSFin, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: rmsPartialsBuf } },
+                { binding: 2, resource: { buffer: scaleStateBuf } },
+              ]);
+            }
+            bgNedoEnc = cachedBindGroup("nedo-encode", pipeNedoEnc, [
               { binding: 0, resource: { buffer: nedoUniformBuf } },
               { binding: 1, resource: { buffer: gradBuf } },
-              { binding: 2, resource: { buffer: rmsPartialsBuf } },
-              { binding: 3, resource: { buffer: invMassBuf } },
+              { binding: 2, resource: { buffer: histBuf, offset: 0, size: histSectionBytes } },
+              { binding: 3, resource: { buffer: histBuf, offset: dxHistByteOffset, size: histSectionBytes } },
+              { binding: 4, resource: { buffer: scaleStateBuf } },
+              { binding: 5, resource: { buffer: weightsBuf } },
+              { binding: 6, resource: { buffer: v0Buf } },
             ]);
-            bgNedoRMSFin = cachedBindGroup("nedo-rms-fin", pipeNedoRMSFin, [
+            bgNedoAgg = cachedBindGroup("nedo-agg", pipeNedoAgg, [
               { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: rmsPartialsBuf } },
-              { binding: 2, resource: { buffer: scaleStateBuf } },
+              { binding: 1, resource: { buffer: v0Buf } },
+              { binding: 2, resource: { buffer: csrRowPtrBuf } },
+              { binding: 3, resource: { buffer: csrColIdxBuf } },
+              { binding: 4, resource: { buffer: weightsBuf } },
+              { binding: 5, resource: { buffer: v1Buf } },
             ]);
-          }
-          bgNedoEnc = cachedBindGroup("nedo-encode", pipeNedoEnc, [
-            { binding: 0, resource: { buffer: nedoUniformBuf } },
-            { binding: 1, resource: { buffer: gradBuf } },
-            { binding: 2, resource: { buffer: histBuf, offset: 0, size: histSectionBytes } },
-            { binding: 3, resource: { buffer: histBuf, offset: dxHistByteOffset, size: histSectionBytes } },
-            { binding: 4, resource: { buffer: scaleStateBuf } },
-            { binding: 5, resource: { buffer: weightsBuf } },
-            { binding: 6, resource: { buffer: v0Buf } },
-          ]);
-          bgNedoAgg = cachedBindGroup("nedo-agg", pipeNedoAgg, [
-            { binding: 0, resource: { buffer: nedoUniformBuf } },
-            { binding: 1, resource: { buffer: v0Buf } },
-            { binding: 2, resource: { buffer: csrRowPtrBuf } },
-            { binding: 3, resource: { buffer: csrColIdxBuf } },
-            { binding: 4, resource: { buffer: weightsBuf } },
-            { binding: 5, resource: { buffer: v1Buf } },
-          ]);
-          bgNedoDir = cachedBindGroup("nedo-dir", pipeNedoDir, [
-            { binding: 0, resource: { buffer: nedoUniformBuf } },
-            { binding: 1, resource: { buffer: v1Buf } },
-            { binding: 2, resource: { buffer: weightsBuf } },
-            { binding: 3, resource: { buffer: dirOutBuf } },
-          ]);
-          if (useFusedNedoScale && pipeNedoScaleFused) {
-            bgNedoScaleFused = cachedBindGroup("nedo-scale-fused", pipeNedoScaleFused, [
+            bgNedoDir = cachedBindGroup("nedo-dir", pipeNedoDir, [
               { binding: 0, resource: { buffer: nedoUniformBuf } },
               { binding: 1, resource: { buffer: v1Buf } },
               { binding: 2, resource: { buffer: weightsBuf } },
-              { binding: 3, resource: { buffer: scaleStateBuf } },
+              { binding: 3, resource: { buffer: dirOutBuf } },
             ]);
-          } else {
-            bgNedoPoolPart = cachedBindGroup("nedo-pool-part", pipeNedoPoolPart, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: v1Buf } },
-              { binding: 2, resource: { buffer: poolPartialsBuf } },
-            ]);
-            bgNedoScaleFin = cachedBindGroup("nedo-scale-fin", pipeNedoScaleFin, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: poolPartialsBuf } },
-              { binding: 2, resource: { buffer: weightsBuf } },
-              { binding: 3, resource: { buffer: scaleStateBuf } },
-            ]);
-          }
-          if (!useFusedNedoDAT) {
-            bgNedoApplyScale = cachedBindGroup("nedo-apply-scale", pipeNedoApplyScale, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: dirOutBuf } },
-              { binding: 2, resource: { buffer: scaleStateBuf } },
-              { binding: 3, resource: { buffer: dxPredBuf } },
-              { binding: 4, resource: { buffer: invMassBuf } },
-            ]);
-          }
-        }
-      }
-
-      const wgVerts = Math.ceil(numVerts / DEFAULT_WORKGROUP_SIZE);
-      const wgScalars = Math.ceil((3 * numVerts) / 256);
-      const wgPerVertX = Math.min(numVerts, 65535);
-      const wgPerVertY = Math.ceil(numVerts / 65535);
-      const latentDimNow = activeWeights.config.latent_dim;
-      const dispatches: Array<{ label: string; pipe: any; bg: any; gx: number; gy: number; gz: number }> = [];
-
-      const enqueue = (label: string, pipe: any, bg: any, gx: number, gy = 1, gz = 1) => {
-        dispatches.push({ label, pipe, bg, gx, gy, gz });
-      };
-
-      const clearAtStart = isNedoV2 && effectiveHistoryPolicy() === "clear";
-      for (let s = 0; s < substeps; s++) {
-        enqueue("inertial-" + s, pipeInertial, bgInertial, wgVerts);
-        if (clearAtStart && s === 0 && pipeV2StepStart && bgV2StepStart) {
-          enqueue("nedo-v2-step-start", pipeV2StepStart, bgV2StepStart, wgVerts);
-        }
-
-        for (let k = 0; k < iterations; k++) {
-          const tag = s + "-" + k;
-          enqueue("grad-inertial-" + tag, pipeGradInertial, bgGradInertial, wgVerts);
-          if (useFusedClothGrad && pipeGradClothFused && bgGradClothFused) {
-            enqueue("grad-cloth-fused-" + tag, pipeGradClothFused, bgGradClothFused, wgVerts);
-          } else {
-            if (pipeGradTri && bgGradTri) {
-              enqueue("grad-tri-" + tag, pipeGradTri, bgGradTri, wgVerts);
-            }
-            if (pipeGradHinge && bgGradHinge) {
-              enqueue("grad-hinge-" + tag, pipeGradHinge, bgGradHinge, wgVerts);
-            }
-            if (pipeGradTet && bgGradTet) {
-              enqueue("grad-tet-" + tag, pipeGradTet, bgGradTet, wgVerts);
-            }
-            if (colliderCount > 0) {
-              enqueue("grad-contact-" + tag, pipeGradContact, bgContact, wgVerts);
-            }
-          }
-
-          if (solverMode === "nedo") {
-            if (isNedoV2) {
-              enqueue("nedo-v2-fit-frames-" + tag, pipeV2FitFrames, bgV2FitFrames, wgVerts);
-              enqueue("nedo-v2-rms-single-" + tag, pipeV2RMSSingle, bgV2RMSSingle, 1);
-              enqueue("nedo-v2-encode-" + tag, pipeV2Encode, bgV2Encode, wgPerVertX, wgPerVertY, 1);
-              enqueue("nedo-v2-norm1-" + tag, pipeV2Norm1, bgV2Norm1, wgPerVertX, wgPerVertY, 1);
-              enqueue("nedo-v2-block-" + tag, pipeV2Block, bgV2Block, wgPerVertX, wgPerVertY, 1);
-              enqueue("nedo-v2-dir-head-" + tag, pipeV2DirHead, bgV2DirHead, wgPerVertX, wgPerVertY, 1);
-              enqueue("nedo-v2-scale-fused-" + tag, pipeV2ScaleFused, bgV2ScaleFused, 1);
+            if (useFusedNedoScale && pipeNedoScaleFused) {
+              bgNedoScaleFused = cachedBindGroup("nedo-scale-fused", pipeNedoScaleFused, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: v1Buf } },
+                { binding: 2, resource: { buffer: weightsBuf } },
+                { binding: 3, resource: { buffer: scaleStateBuf } },
+              ]);
             } else {
-              if (useFusedNedoRMS && pipeNedoRMSSingle && bgNedoRMSSingle) {
-                enqueue("nedo-rms-single-" + tag, pipeNedoRMSSingle, bgNedoRMSSingle, 1);
-              } else {
-                enqueue("nedo-rms-part-" + tag, pipeNedoRMSPart, bgNedoRMSPart, rmsNumGroups);
-                enqueue("nedo-rms-fin-" + tag, pipeNedoRMSFin, bgNedoRMSFin, 1);
-              }
-              enqueue("nedo-encode-" + tag, pipeNedoEnc, bgNedoEnc, wgPerVertX, wgPerVertY, 1);
-              enqueue("nedo-agg-" + tag, pipeNedoAgg, bgNedoAgg, wgPerVertX, wgPerVertY, 1);
-              enqueue("nedo-dir-" + tag, pipeNedoDir, bgNedoDir, wgPerVertX, wgPerVertY, 1);
-              if (useFusedNedoScale && pipeNedoScaleFused && bgNedoScaleFused) {
-                enqueue("nedo-scale-fused-" + tag, pipeNedoScaleFused, bgNedoScaleFused, 1);
-              } else {
-                enqueue("nedo-pool-part-" + tag, pipeNedoPoolPart, bgNedoPoolPart, poolNumGroups, latentDimNow, 1);
-                enqueue("nedo-scale-fin-" + tag, pipeNedoScaleFin, bgNedoScaleFin, 1);
-              }
+              bgNedoPoolPart = cachedBindGroup("nedo-pool-part", pipeNedoPoolPart, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: v1Buf } },
+                { binding: 2, resource: { buffer: poolPartialsBuf } },
+              ]);
+              bgNedoScaleFin = cachedBindGroup("nedo-scale-fin", pipeNedoScaleFin, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: poolPartialsBuf } },
+                { binding: 2, resource: { buffer: weightsBuf } },
+                { binding: 3, resource: { buffer: scaleStateBuf } },
+              ]);
             }
             if (!useFusedNedoDAT) {
-              enqueue("nedo-apply-scale-" + tag, pipeNedoApplyScale, bgNedoApplyScale, wgScalars);
+              bgNedoApplyScale = cachedBindGroup("nedo-apply-scale", pipeNedoApplyScale, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
+                { binding: 1, resource: { buffer: dirOutBuf } },
+                { binding: 2, resource: { buffer: scaleStateBuf } },
+                { binding: 3, resource: { buffer: dxPredBuf } },
+                { binding: 4, resource: { buffer: invMassBuf } },
+              ]);
+            }
+          }
+        }
+
+        const wgVerts = Math.ceil(numVerts / DEFAULT_WORKGROUP_SIZE);
+        const wgScalars = Math.ceil((3 * numVerts) / 256);
+        const wgPerVertX = Math.min(numVerts, 65535);
+        const wgPerVertY = Math.ceil(numVerts / 65535);
+        const latentDimNow = activeWeights.config.latent_dim;
+        dispatches = [];
+
+        const enqueue = (label: string, pipe: any, bg: any, gx: number, gy = 1, gz = 1) => {
+          dispatches!.push({ label, pipe, bg, gx, gy, gz });
+        };
+
+        for (let s = 0; s < substeps; s++) {
+          enqueue("inertial-" + s, pipeInertial, bgInertial, wgVerts);
+          if (clearAtStart && s === 0 && pipeV2StepStart && bgV2StepStart) {
+            enqueue("nedo-v2-step-start", pipeV2StepStart, bgV2StepStart, wgVerts);
+          }
+
+          for (let k = 0; k < iterations; k++) {
+            const tag = s + "-" + k;
+            enqueue("grad-inertial-" + tag, pipeGradInertial, bgGradInertial, wgVerts);
+            if (useFusedClothGrad && pipeGradClothFused && bgGradClothFused) {
+              enqueue("grad-cloth-fused-" + tag, pipeGradClothFused, bgGradClothFused, wgVerts);
+            } else {
+              if (pipeGradTri && bgGradTri) {
+                enqueue("grad-tri-" + tag, pipeGradTri, bgGradTri, wgVerts);
+              }
+              if (pipeGradHinge && bgGradHinge) {
+                enqueue("grad-hinge-" + tag, pipeGradHinge, bgGradHinge, wgVerts);
+              }
+              if (pipeGradTet && bgGradTet) {
+                enqueue("grad-tet-" + tag, pipeGradTet, bgGradTet, wgVerts);
+              }
+              if (colliderCount > 0) {
+                enqueue("grad-contact-" + tag, pipeGradContact, bgContact, wgVerts);
+              }
+            }
+
+            if (solverMode === "nedo") {
+              if (isNedoV2) {
+                enqueue("nedo-v2-fit-frames-" + tag, pipeV2FitFrames, bgV2FitFrames, wgVerts);
+                enqueue("nedo-v2-rms-single-" + tag, pipeV2RMSSingle, bgV2RMSSingle, 1);
+                if (useFusedV2MLPs && pipeV2EncodeNorm1 && bgV2EncodeNorm1 && pipeV2BlockDir && bgV2BlockDir) {
+                  enqueue("nedo-v2-encode-norm1-" + tag, pipeV2EncodeNorm1, bgV2EncodeNorm1, wgPerVertX, wgPerVertY, 1);
+                  enqueue("nedo-v2-block-dir-" + tag, pipeV2BlockDir, bgV2BlockDir, wgPerVertX, wgPerVertY, 1);
+                } else {
+                  enqueue("nedo-v2-encode-" + tag, pipeV2Encode, bgV2Encode, wgPerVertX, wgPerVertY, 1);
+                  enqueue("nedo-v2-norm1-" + tag, pipeV2Norm1, bgV2Norm1, wgPerVertX, wgPerVertY, 1);
+                  enqueue("nedo-v2-block-" + tag, pipeV2Block, bgV2Block, wgPerVertX, wgPerVertY, 1);
+                  enqueue("nedo-v2-dir-head-" + tag, pipeV2DirHead, bgV2DirHead, wgPerVertX, wgPerVertY, 1);
+                }
+                enqueue("nedo-v2-scale-fused-" + tag, pipeV2ScaleFused, bgV2ScaleFused, 1);
+              } else {
+                if (useFusedNedoRMS && pipeNedoRMSSingle && bgNedoRMSSingle) {
+                  enqueue("nedo-rms-single-" + tag, pipeNedoRMSSingle, bgNedoRMSSingle, 1);
+                } else {
+                  enqueue("nedo-rms-part-" + tag, pipeNedoRMSPart, bgNedoRMSPart, rmsNumGroups);
+                  enqueue("nedo-rms-fin-" + tag, pipeNedoRMSFin, bgNedoRMSFin, 1);
+                }
+                enqueue("nedo-encode-" + tag, pipeNedoEnc, bgNedoEnc, wgPerVertX, wgPerVertY, 1);
+                enqueue("nedo-agg-" + tag, pipeNedoAgg, bgNedoAgg, wgPerVertX, wgPerVertY, 1);
+                enqueue("nedo-dir-" + tag, pipeNedoDir, bgNedoDir, wgPerVertX, wgPerVertY, 1);
+                if (useFusedNedoScale && pipeNedoScaleFused && bgNedoScaleFused) {
+                  enqueue("nedo-scale-fused-" + tag, pipeNedoScaleFused, bgNedoScaleFused, 1);
+                } else {
+                  enqueue("nedo-pool-part-" + tag, pipeNedoPoolPart, bgNedoPoolPart, poolNumGroups, latentDimNow, 1);
+                  enqueue("nedo-scale-fin-" + tag, pipeNedoScaleFin, bgNedoScaleFin, 1);
+                }
+              }
+              if (!useFusedNedoDAT) {
+                enqueue("nedo-apply-scale-" + tag, pipeNedoApplyScale, bgNedoApplyScale, wgScalars);
+              }
+            }
+
+            if (useFusedNedoDAT && pipeDATFusedNedo && bgDATFusedNedo) {
+              enqueue("dat-update-fused-" + tag, pipeDATFusedNedo, bgDATFusedNedo, wgVerts);
+            } else {
+              enqueue("dat-update-" + tag, pipeDAT, bgDAT, wgVerts);
             }
           }
 
-          if (useFusedNedoDAT && pipeDATFusedNedo && bgDATFusedNedo) {
-            enqueue("dat-update-fused-" + tag, pipeDATFusedNedo, bgDATFusedNedo, wgVerts);
-          } else {
-            enqueue("dat-update-" + tag, pipeDAT, bgDAT, wgVerts);
+          if (pipeGradHinge && bgCommitHinge) {
+            enqueue("commit-hinge-" + s, pipeGradHinge, bgCommitHinge, wgVerts);
           }
+          enqueue("vel-normal-" + s, pipeVelNormal, bgVelNormal, wgVerts);
         }
 
-        if (pipeGradHinge && bgCommitHinge) {
-          enqueue("commit-hinge-" + s, pipeGradHinge, bgCommitHinge, wgVerts);
-        }
-        enqueue("vel-normal-" + s, pipeVelNormal, bgVelNormal, wgVerts);
+        // Compute per-vertex strain micro-wrinkles, crease micro-AO, and speed once per frame.
+        enqueue("strain-wrinkle", pipeStrainWrinkle, bgStrainWrinkle, wgVerts);
+        cachedDispatchKey = dispatchKey;
+        cachedDispatchPlan = dispatches;
       }
 
-      // Compute per-vertex strain micro-wrinkles, crease micro-AO, and speed once per frame.
-      enqueue("strain-wrinkle", pipeStrainWrinkle, bgStrainWrinkle, wgVerts);
-
+      lastDispatchesEncoded = dispatches.length;
       const inlineTiming = Boolean(frameInput.inlineTiming ?? frameInput.host?.inlineTiming ?? host?.inlineTiming);
       const hasTS = supportsTimestampQuery(device);
       inlineTimingGuarded = inlineTiming || hasTS;
 
-      // Single-compute-pass hyper-fast batching: WebGPU guarantees coherent storage buffer
-      // barriers between dispatches inside one compute pass, cutting 134 passes + 3 submits
-      // down to 1 single compute pass and 0 internal queue submits!
+      // Single-compute-pass hyper-fast batching (supports per-system OR host-shared compute pass).
       if (batchComputePass) {
         chunkCount = 1;
         lastPassesEncoded = 1;
-        if (substeps > 1 && typeof encoder.copyBufferToBuffer === "function") {
+        if (!frameInput.skipSubstepCopy && substeps > 1 && encoder && typeof encoder.copyBufferToBuffer === "function") {
           encoder.copyBufferToBuffer(positionsBuf, 0, prevPositionsBuf, 0, vertVecBytes);
         }
-        const cp = encoder.beginComputePass(makePassDesc(prefix + "batched-step", !inlineTiming, frameInput.timestampWrites));
+        const cp = frameInput.sharedComputePass || encoder.beginComputePass(makePassDesc(prefix + "batched-step", !inlineTiming, frameInput.timestampWrites));
         let lastPipe: any = null;
         for (let i = 0; i < dispatches.length; i++) {
           const d = dispatches[i];
@@ -5829,7 +6368,9 @@ interface DeformableSystem {
           cp.setBindGroup(0, d.bg);
           cp.dispatchWorkgroups(d.gx, d.gy, d.gz);
         }
-        cp.end();
+        if (!frameInput.sharedComputePass) {
+          cp.end();
+        }
         return true;
       }
 
@@ -5872,6 +6413,14 @@ interface DeformableSystem {
         }
       }
 
+      return true;
+    }
+
+    function copyPrevPositions(encoder: any): boolean {
+      if (disposed || !encoder || substeps <= 1 || typeof encoder.copyBufferToBuffer !== "function") {
+        return false;
+      }
+      encoder.copyBufferToBuffer(positionsBuf, 0, prevPositionsBuf, 0, vertVecBytes);
       return true;
     }
 
@@ -6013,6 +6562,7 @@ interface DeformableSystem {
 
     return {
       step,
+      copyPrevPositions,
       renderVelocity,
       setIterations,
       applyQualityTier,
@@ -6041,6 +6591,7 @@ interface DeformableSystem {
         weightBytes: activeWeights.byteLength,
         colliderCount,
         lastPassesEncoded,
+        lastDispatchesEncoded,
         chunkCount,
         submittedCommandBuffers,
         inlineTimingGuarded,
@@ -6067,6 +6618,8 @@ interface DeformableSystem {
       WGSL_NEDO_V2_NORM1,
       WGSL_NEDO_V2_BLOCK,
       WGSL_NEDO_V2_DIR_HEAD,
+      WGSL_NEDO_V2_ENCODE_NORM1,
+      WGSL_NEDO_V2_BLOCK_DIR,
       WGSL_NEDO_V2_SCALE_FUSED,
     },
     parseNeDOMLL,
@@ -6074,6 +6627,7 @@ interface DeformableSystem {
     buildClothMeshData,
     buildTetMeshData,
     computeRestFrames,
+    getPipelineCacheStats,
     createDeformableSystem,
   };
 })();

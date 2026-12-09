@@ -946,8 +946,44 @@ test("parseNeDOMLL and createDeformableSystem hot-swap and step synthetic nedo_v
   const enc = mock.device.createCommandEncoder({ label: "newton-v2-frame" });
   assert.equal(sys.step(enc, { dt: 1 / 60 }), true);
   assert.equal(enc.passes.length, 1);
-  assert.equal(enc.passes[0].dispatches.length, 65);
+  assert.equal(enc.passes[0].dispatches.length, 53);
+  assert.equal(sys.stats().lastDispatchesEncoded, 53);
   sys.dispose();
+});
+
+test("device-level compute pipeline cache reuses pipelines across systems without recompilation", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  const mll = buildSyntheticNeDOV2MLL(96, "q8");
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+
+  const sys1 = api.createDeformableSystem(mock.device, cloth, {
+    weights: mll.bytes,
+    substeps: 1,
+    iterations: 2,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    batchComputePass: true,
+    fusedFastPath: true,
+  });
+  const afterFirst = api.getPipelineCacheStats();
+  assert.ok(afterFirst.compiles > 0, "first nedo_v2_newton system must compile required compute pipelines");
+
+  const sys2 = api.createDeformableSystem(mock.device, cloth, {
+    weights: mll.bytes,
+    substeps: 1,
+    iterations: 2,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    batchComputePass: true,
+    fusedFastPath: true,
+  });
+  const afterSecond = api.getPipelineCacheStats();
+  assert.equal(afterSecond.compiles, afterFirst.compiles, "second system on same device must compile 0 new compute pipelines");
+  assert.ok(afterSecond.hits > afterFirst.hits, "second system must record pipeline cache hits");
+
+  sys1.dispose();
+  sys2.dispose();
 });
 
 test("canonical Go/schema solver enums map identically to internal policy aliases", () => {
