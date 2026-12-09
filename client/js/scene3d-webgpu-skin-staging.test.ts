@@ -115,7 +115,7 @@ test("first-use skin staging builds rigs within the budget, keeps waiting while 
 });
 
 test("an interrupted shadow pass uploads the matrices its recorded draws will read", () => {
-  const { wgpuWriteDirtyRuns } = loadSection("  var WGPU_DIRTY_RUN_GAP_BYTES", "  // webGPUFiniteOr");
+  const { wgpuWriteDirtyRuns } = loadSection("  function wgpuWriteDirtyRuns(", "  // webGPUFiniteOr");
   const arena = loadSection("  // The shadow arena keeps", "  function ensureShadowFrameBufferCapacity", { wgpuWriteDirtyRuns });
   const state = { shadowFrameBuffer: {}, shadowFrameBufferCapacity: 2, shadowFrameBufferStride: 256 };
   const gpu = new Float32Array(128);

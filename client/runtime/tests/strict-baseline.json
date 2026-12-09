@@ -136,7 +136,7 @@
   "../js/runtime-28-visibility-heartbeat.test.ts": 2,
   "../js/runtime-29-scene-declarative-pause.test.ts": 3,
   "../js/runtime-30-region-rescan.test.ts": 4,
-  "../js/runtime-31-scene-indexed-buffergeometry.test.ts": 48,
+  "../js/runtime-31-scene-indexed-buffergeometry.test.ts": 47,
   "../js/runtime-32-countdown-retarget.test.ts": 9,
   "../js/runtime-32-scene-webgl-selena-custom-attributes.test.ts": 36,
   "../js/runtime-33-live-bind-attr-class.test.ts": 7,

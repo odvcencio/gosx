@@ -287,6 +287,13 @@ test("WebGPU indexed shadow casters bind distinct aligned matrix slots", async (
     castShadow: true,
   }, 0, null);
 
+  let submittedWrites = 0;
+  const queue = harness.fake.device.queue;
+  const submit = queue.submit.bind(queue);
+  queue.submit = (...args: any[]) => {
+    submittedWrites = harness.fake.state.writeBufferCalls.length;
+    return submit(...args);
+  };
   harness.renderer.render(renderBundle(api, [left, right], 0, [], true, [light]), viewport);
   const shadowPass = harness.fake.state.renderPasses.find((pass) =>
     pass.drawIndexeds.filter((draw) => draw.indexCount === 6).length >= 2
@@ -299,15 +306,19 @@ test("WebGPU indexed shadow casters bind distinct aligned matrix slots", async (
   assert.ok(casterOffsets.every((offset) => offset % 256 === 0), "dynamic offsets respect WebGPU alignment");
 
   const shadowBuffer = shadowPass.bindGroups[0].group.desc.entries[0].resource.buffer;
-  const casterWrites = harness.fake.state.writeBufferCalls.filter((call) =>
-    call.buffer === shadowBuffer && casterOffsets.includes(call.offset)
-  );
-  assert.equal(casterWrites.length, 2, "both per-caster matrices are uploaded before submit");
-  assert.notDeepEqual(
-    Array.from(casterWrites[0].data),
-    Array.from(casterWrites[1].data),
-    "different model transforms keep different light-space matrices",
-  );
+  const uploaded = new Uint8Array(shadowBuffer.size);
+  const covered = new Uint8Array(shadowBuffer.size);
+  for (const call of harness.fake.state.writeBufferCalls.slice(0, submittedWrites)) {
+    if (call.buffer !== shadowBuffer) continue;
+    const bytes = new Uint8Array(call.data.buffer, call.data.byteOffset, call.data.byteLength);
+    uploaded.set(bytes, call.offset);
+    covered.fill(1, call.offset, call.offset + bytes.byteLength);
+  }
+  const matrices = Array.from(new Set<number>(casterOffsets), offset => {
+    assert.ok(covered.subarray(offset, offset + 64).every(Boolean), "matrix bytes were uploaded before submit");
+    return new Float32Array(uploaded.buffer, offset, 16);
+  });
+  assert.notDeepEqual(matrices[0], matrices[1], "different model transforms keep different light-space matrices");
   harness.renderer.dispose();
 });
 
