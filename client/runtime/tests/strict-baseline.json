@@ -373,7 +373,7 @@
   "../js/timeline-motion.bench.mts": 36,
   "../js/video-feature.test.mts": 23,
   "../js/video-parity.test.mts": 11,
-  "../js/w1-aot-islands.test.mts": 26,
+  "../js/w1-aot-islands.test.mts": 20,
   "../js/w1-gpu-wireup.test.mts": 145,
   "../js/w1-htmlsurface-css3d.test.mts": 123,
   "../js/w1-selena-devswap.test.mts": 34,
