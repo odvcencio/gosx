@@ -337,6 +337,13 @@ func applyToneMap(x [3]float32, mode, exposure float32) [3]float32 {
 	return acesFilmicToneMap(exposed)
 }
 
+func minF(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func maxF(a, b float32) float32 {
 	if a > b {
 		return a

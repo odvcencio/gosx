@@ -137,7 +137,7 @@ test("the planner signature follows every field and matrix entry of a retained r
   const base = sig();
   assert.equal(sig(), base, "an unchanged bundle hashes the same twice");
   const keys = ["id", "kind", "materialIndex", "vertexOffset", "vertexCount", "viewCulled", "castShadow",
-    "receiveShadow", "overlay", "overlayOrder", "renderPass", "_renderPassDerived", "geometryRevision"];
+    "receiveShadow", "staticShadow", "overlay", "overlayOrder", "renderPass", "_renderPassDerived", "geometryRevision"];
   const change = (value: unknown) => typeof value === "boolean" ? !value : typeof value === "number" ? value + 3 : String(value) + "x";
   for (const key of keys) {
     const before = record[key];

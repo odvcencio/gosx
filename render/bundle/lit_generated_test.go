@@ -17,10 +17,15 @@ import (
 // perturbNormal sampled a texture in non-uniform control flow (Chrome rejected
 // the module), and shadow depth stayed in GL's -1..1 range (WebGPU clipped
 // every caster). Change a hash only with a GPU parity run that proves the change.
+//
+// They changed a second time for the static shadow layer, which adds two Scene
+// uniform members and one more shadow sample to the lit path. The headless CPU
+// path and the browser renderers carry the same layer; TestNativeGPUShaderParity
+// (e2e) is the GPU run that covers the WGSL.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "393df0ae3328331f6e7eebacb01c3c45e612538a10e825380a1526f3ff000113"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "098ab5c10fa47a9aedebafe5843a70276acb3b236c7d48dbadb708281c650154"},
+		{"lit.wgsl", "litWGSL", litWGSL, "fcb9e7562f1ebb8a97f8608ad1452fcc84846e13c0aa7ec9d2c4ab828cffd093"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "8fafa4e47058ca893c20fcfacef380732b863eb37744ac8d41e3bf2efbe780c8"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "ccdc0bb51598deba5de4d7f16e3518864b7367a2b835a77043a0994a080bd680"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

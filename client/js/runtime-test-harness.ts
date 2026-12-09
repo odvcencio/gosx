@@ -4897,14 +4897,14 @@ function deviceCallDelta(before, after) {
 
 // Retry the same frame after builtin pipeline compilation settles. Authored
 // shader fallback/recovery remains visible to tests after the first submission.
-// shadowUniformState rebuilds the WebGPU ShadowUniforms buffer (656 bytes)
+// shadowUniformState rebuilds the WebGPU ShadowUniforms buffer (816 bytes)
 // from every queue.writeBuffer to it, because a frame uploads only the span
 // that changed (wgpuPackShadowUniforms).
 function shadowUniformState(fake) {
-  const writes = fake.state.writeBufferCalls.filter((call) => call.buffer && call.buffer.size === 656 && call.data);
+  const writes = fake.state.writeBufferCalls.filter((call) => call.buffer && call.buffer.size === 816 && call.data);
   assert.ok(writes.length > 0, "expected a ShadowUniforms upload");
   const target = writes.at(-1).buffer;
-  const bytes = new Uint8Array(656);
+  const bytes = new Uint8Array(816);
   for (const call of writes) {
     if (call.buffer !== target) continue;
     const data = call.data;
