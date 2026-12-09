@@ -73,7 +73,7 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // Use the exact sRGB transfer for the final display color.
   // Double-sided back-face normals flip N via gl_FrontFacing before normal mapping and lighting.
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "c6504de1a1f03949a3ae7adb1ace5047430b6bfe4a10780a64bfb5f02f57d04f");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "c0e0745ec7629fb98092da3d91bda699ef20e4b180df48794119a63ff45d557a");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -121,8 +121,9 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // The base shader includes exact sRGB output, local probes ordered before physical indirect light, clustered light lists, and double-sided back-face normal flipping.
   // Reviewed shadow-atlas + WBOIT + Selena v3 base: WBOIT fragment entry points, shadowAtlasTex sampling, and Selena v3 region markers leave the detail splice points unchanged.
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
+  // Static shadow layer: the WebGL shadowFactor takes a clampDepth flag and the per-light cascade-plus-static loop; the WebGPU slot struct gains staticMatrix/staticParams and shadowSlotFactor takes the darker of the cascades and the static layer.
   // Shadow atlas reuse: shadowAtlas uniforms at @binding(19); sampling reuses @binding(6)/@binding(7) (shadowMap1/shadowSampler1) as texture_depth_2d_array layer 0 to stay <= 16 fragment sampled textures.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "7537d2cea84919d8fd311786db0adcf7507ab81dea5e467b69e8fc8f3e161079");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "51276c4e230797797b9b82fb2aadc87043b834b31268ecdc779253924139115c");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);
