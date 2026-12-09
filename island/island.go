@@ -53,6 +53,7 @@ type Renderer struct {
 	releaseManifestText                   bool
 	programDir                            string // directory where island programs are stored
 	programFormat                         string // "json" or "bin"
+	preloadIslandPrograms                 bool
 	programAssets                         map[string]programAsset
 	wasmExecPath                          string
 	standardGoWASMExecPath                string
@@ -482,6 +483,13 @@ func (r *Renderer) SetProgramDir(dir string) {
 // SetProgramFormat sets the program format ("json" or "bin").
 func (r *Renderer) SetProgramFormat(format string) {
 	r.programFormat = format
+}
+
+// EnableIslandProgramPreload starts fetching island programs during HTML
+// parsing. Call before rendering head hints on pages that budget for these
+// eager requests. Other pages keep their default, lower-priority prefetches.
+func (r *Renderer) EnableIslandProgramPreload() {
+	r.preloadIslandPrograms = true
 }
 
 // SetProgramAsset registers an exact program asset for a component.
@@ -2383,17 +2391,17 @@ func childProgramPath(parent string, idx int) string {
 	return b.String()
 }
 
-// PreloadHints returns <link rel="preload"> tags for the HTML <head>.
-// These tell the browser to start downloading WASM and island programs
-// during HTML parsing, BEFORE the scripts execute — eliminating the
-// serial dependency of HTML → JS → fetch WASM.
+// PreloadHints returns resource hints for the HTML head. The browser can start
+// loading the shared WASM runtime before the page scripts execute. Island
+// programs are prefetched unless eager preloads are enabled on this renderer.
 func (r *Renderer) PreloadHints() gosx.Node {
 	return r.PreloadHintsWithNonce("")
 }
 
 // PreloadHintsWithNonce attaches the request nonce to script preload hints.
 func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
-	if !r.needsClientBootstrap() {
+	plan := r.clientRuntimePlan()
+	if !plan.Bootstrap {
 		return gosx.Text("")
 	}
 
@@ -2402,7 +2410,7 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 	// Preload the shared WASM runtime only when the page declares islands or a
 	// shared-runtime engine bridge. Preview-only pages wait for the browser to
 	// confirm preview context before downloading WASM.
-	if r.needsSharedRuntime() && r.clientRuntimePlan().Mode != "preview" {
+	if r.needsSharedRuntime() && plan.Mode != "preview" {
 		runtime := r.selectedRuntimeRef()
 		if runtime.Path != "" {
 			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="fetch" type="application/wasm" crossorigin>`, runtime.Path))
@@ -2410,29 +2418,36 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 		}
 	}
 
-	// Preload island programs — downloaded during WASM compile.
+	eagerPrograms := r.preloadIslandPrograms && plan.Mode != "preview"
 	seenProgramRefs := make(map[string]struct{}, len(r.manifest.Islands)+len(r.manifest.ComputeIslands))
-	writeIslandProgramPreload := func(programRef, programFormat string) {
-		if programRef == "" {
+	writeIslandProgramHint := func(ref, format string) {
+		if ref == "" {
 			return
 		}
-		if _, ok := seenProgramRefs[programRef]; ok {
+		if _, seen := seenProgramRefs[ref]; seen {
 			return
 		}
-		seenProgramRefs[programRef] = struct{}{}
-		if programFormat == "aot" || strings.HasSuffix(programRef, ".wasm") {
-			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="fetch" type="application/wasm" crossorigin>`, programRef))
+		seenProgramRefs[ref] = struct{}{}
+		href := html.EscapeString(ref)
+		if !eagerPrograms {
+			fmt.Fprintf(&b, "<link rel=\"prefetch\" href=\"%s\">\n", href)
+			return
+		}
+		parsed, err := neturl.Parse(ref)
+		isWASM := format == "aot" || format == "wasm" || (err == nil && strings.EqualFold(filepath.Ext(parsed.Path), ".wasm"))
+		if isWASM {
+			fmt.Fprintf(&b, "<link rel=\"preload\" href=\"%s\" as=\"fetch\" type=\"application/wasm\" crossorigin>\n", href)
 		} else {
-			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="fetch" crossorigin>`, programRef))
+			fmt.Fprintf(&b, "<link rel=\"preload\" href=\"%s\" as=\"fetch\" crossorigin>\n", href)
 		}
-		b.WriteByte('\n')
 	}
-	for _, island := range r.manifest.Islands {
-		writeIslandProgramPreload(island.ProgramRef, island.ProgramFormat)
+	for _, entry := range r.manifest.Islands {
+		if !eagerPrograms || !entry.Static {
+			writeIslandProgramHint(entry.ProgramRef, entry.ProgramFormat)
+		}
 	}
-
-	for _, island := range r.manifest.ComputeIslands {
-		writeIslandProgramPreload(island.ProgramRef, island.ProgramFormat)
+	for _, entry := range r.manifest.ComputeIslands {
+		writeIslandProgramHint(entry.ProgramRef, entry.ProgramFormat)
 	}
 
 	for _, entry := range r.manifest.Engines {
@@ -2538,6 +2553,8 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
+		{"ribbon", r.requiredFeaturePath("scene3d-ribbon"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons)},
+		{"deformable", r.requiredFeaturePath("scene3d-deformable"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsDeformable)},
 		{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes)},
 		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
@@ -3664,6 +3681,8 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"ocean-fft":          r.scene3DNeedsOceanFFTChunk(),
 		"terrain":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain),
 		"crowd":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
+		"ribbon":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons),
+		"deformable":         r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsDeformable),
 		"environment-probes": r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes),
 		"clustered-lights":   r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting),
 		"smaa":               r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA),

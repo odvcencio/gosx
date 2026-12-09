@@ -139,7 +139,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: citest verify | cli <0|1|2> | browser <0|1|2> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
+		return errors.New("usage: citest verify | cli <0|1|2> | cli-race <0|1|2> | browser <0|1|2> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
 	}
 
 	goBinary := os.Getenv("GOSX_CI_GO")
@@ -151,6 +151,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runCLIShard(args[1:], goBinary, stdout, stderr)
 	case "browser":
 		return runBrowserShard(args[1:], goBinary, stdout, stderr)
+	case "cli-race":
+		return runCLIRaceShard(args[1:], goBinary, stdout, stderr)
 	}
 	plan, err := buildTestPlan(goBinary)
 	if err != nil {
@@ -438,9 +440,19 @@ func inspectConcurrencySource(filename string, source []byte) (int, int, error) 
 
 func resolveExhaustiveRacePackages(modulePath string, all []listedPackage) ([]listedPackage, scopedRacePackage, error) {
 	ouroborosImportPath := modulePath + "/" + ouroborosRaceRelativePath
+	cliImportPath := modulePath + "/" + cliRelativePath
 	fullRace := make([]listedPackage, 0, len(all)-1)
+	var cliRace []listedPackage
 	var ouroboros listedPackage
 	for _, pkg := range all {
+		if pkg.ImportPath == cliImportPath {
+			// The CLI package spends over 45 minutes under the race detector
+			// in one process (main run 47610294662 took 2847s and runs
+			// 47587824461, 47598022502, 47604415977 and 47614306806 hit the
+			// 60-minute alarm), so it runs in name shards: `citest cli-race`.
+			cliRace = append(cliRace, pkg)
+			continue
+		}
 		if pkg.ImportPath == ouroborosImportPath {
 			if ouroboros.ImportPath != "" {
 				return nil, scopedRacePackage{}, fmt.Errorf("exhaustive race package %s is listed more than once", ouroborosImportPath)
@@ -455,6 +467,7 @@ func resolveExhaustiveRacePackages(modulePath string, all []listedPackage) ([]li
 	}
 	if err := validateCoverage(all, map[string][]listedPackage{
 		"full-race":      fullRace,
+		"cli-race":       cliRace,
 		"ouroboros-race": {ouroboros},
 	}); err != nil {
 		return nil, scopedRacePackage{}, err
@@ -739,6 +752,22 @@ func runCLIShard(args []string, goBinary string, stdout, stderr io.Writer) error
 		return err
 	}
 	return runShard(cliLayout, index, goBinary, []string{"-v", "-timeout", "25m"}, "./cmd/gosx", stdout, stderr)
+}
+
+// cliRaceTimeout bounds each race shard. A shard that hangs fails after this
+// time with Go's goroutine dump, not after the 60-minute full-package alarm.
+// Measured under -race on one host: the eight slowest tests took 36 to 351s
+// each (about 1440s together); the other 500 took a few seconds each.
+const cliRaceTimeout = "40m"
+
+// runCLIRaceShard runs one name shard of the CLI tests under the race
+// detector, using the same shard layout as the ordinary CLI lanes.
+func runCLIRaceShard(args []string, goBinary string, stdout, stderr io.Writer) error {
+	index, err := shardIndex(args, cliLayout)
+	if err != nil {
+		return err
+	}
+	return runShard(cliLayout, index, goBinary, []string{"-race", "-v", "-timeout", cliRaceTimeout}, "./"+cliRelativePath, stdout, stderr)
 }
 
 // runBrowserShard runs one share of the e2e browser suite. -v prints each

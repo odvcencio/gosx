@@ -144,7 +144,7 @@
   // GLSL and WGSL of the physical sky. Both renderers' sky passes and any
   // pass that reflects the sky include these; inputs come from
   // sceneSkyPhysicalParams.
-  var SCENE_SKY_PHYSICAL_GLSL = `vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g) {
+  var SCENE_SKY_PHYSICAL_GLSL = `vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g, vec3 tint) {
   float zenith = acos(clamp(dir.y, 0., 1.));
   float inv = 1. / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
   vec3 fex = exp(-(betaR.xyz * (8400. * inv) + betaM.xyz * (1250. * inv)));
@@ -158,10 +158,20 @@
   float disk = sun.w <= 1. ? smoothstep(sun.w, sun.w + 0.00002, ct) : 0.;
   vec3 l0 = 0.1 * fex + betaR.w * 19000. * fex * disk;
   vec3 c = (lin + l0) * 0.04 + vec3(0., 0.0003, 0.00075);
-  return pow(max(c, vec3(0.)), vec3(1. / (1.2 + 1.2 * betaM.w)));
+  vec3 rad = pow(max(c, vec3(0.)), vec3(1. / (1.2 + 1.2 * betaM.w)));
+  if (tint.z > 0.) rad *= 1. - tint.z * smoothstep(0.2, 1., dir.y);
+  if (tint.y > 0.) {
+    float hi = floor(tint.x / 65536.), mid = floor(tint.x / 256.) - hi * 256., lo = tint.x - floor(tint.x / 256.) * 256.;
+    vec3 tc = pow(vec3(hi, mid, lo) / 255., vec3(2.2));
+    vec2 d2 = dir.xz, s2 = sun.xz;
+    float face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
+    float k = pow(1. - max(dir.y, 0.), 3.) * face * tint.y;
+    rad = rad * (1. - k) + tc * k;
+  }
+  return rad;
 }`;
 
-  var SCENE_SKY_PHYSICAL_WGSL = `fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32) -> vec3f {
+  var SCENE_SKY_PHYSICAL_WGSL = `fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32, tint: vec3f) -> vec3f {
   let zenith = acos(clamp(dir.y, 0.0, 1.0));
   let inv = 1.0 / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
   let fex = exp(-(betaR.xyz * (8400.0 * inv) + betaM.xyz * (1250.0 * inv)));
@@ -176,7 +186,20 @@
   if (sun.w <= 1.0) { disk = smoothstep(sun.w, sun.w + 0.00002, ct); }
   let l0 = 0.1 * fex + betaR.w * 19000.0 * fex * disk;
   let c = (lin + l0) * 0.04 + vec3f(0.0, 0.0003, 0.00075);
-  return pow(max(c, vec3f(0.0)), vec3f(1.0 / (1.2 + 1.2 * betaM.w)));
+  var rad = pow(max(c, vec3f(0.0)), vec3f(1.0 / (1.2 + 1.2 * betaM.w)));
+  if (tint.z > 0.0) { rad = rad * (1.0 - tint.z * smoothstep(0.2, 1.0, dir.y)); }
+  if (tint.y > 0.0) {
+    let hi = floor(tint.x / 65536.0);
+    let mid = floor(tint.x / 256.0) - hi * 256.0;
+    let lo = tint.x - floor(tint.x / 256.0) * 256.0;
+    let tc = pow(vec3f(hi, mid, lo) / 255.0, vec3f(2.2));
+    let d2 = dir.xz;
+    let s2 = sun.xz;
+    let face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
+    let k = pow(1.0 - max(dir.y, 0.0), 3.0) * face * tint.y;
+    rad = rad * (1.0 - k) + tc * k;
+  }
+  return rad;
 }`;
 
   // --- Ocean ---
@@ -227,6 +250,18 @@
       var scatter = (p[i] * rPhase + p[4 + i] * mPhase) / Math.max(p[i] + p[4 + i], 1e-30);
       var lin = Math.pow(p[3] * scatter * (1 - fex), 1.5) * (1 + (Math.pow(p[3] * scatter * fex, 0.5) - 1) * horizon);
       out[offset + i] = Math.pow(Math.max((lin + 0.1 * fex) * 0.04 + bias[i], 0), exponent);
+    }
+    // ZenithDarken and the horizon tint: the same terms as gosxPhysicalSky.
+    if (p[15] > 0) {
+      var e = Math.max(0, Math.min(1, (dy - 0.2) / 0.8)), scale = 1 - p[15] * (e * e * (3 - 2 * e));
+      for (var d = 0; d < 3; d++) out[offset + d] *= scale;
+    }
+    if (p[14] > 0) {
+      var hi = Math.floor(p[13] / 65536), mid = Math.floor(p[13] / 256) - hi * 256, lo = p[13] - Math.floor(p[13] / 256) * 256;
+      var dd = dx * dx + dz * dz, ss = p[8] * p[8] + p[10] * p[10];
+      var face = 0.5 + 0.5 * (dx * p[8] + dz * p[10]) / Math.sqrt(Math.max(dd * ss, 1e-12));
+      var k = Math.pow(1 - Math.max(dy, 0), 3) * face * p[14], tc = [hi, mid, lo];
+      for (var t = 0; t < 3; t++) out[offset + t] = out[offset + t] * (1 - k) + Math.pow(tc[t] / 255, 2.2) * k;
     }
     return out;
   }
@@ -343,13 +378,14 @@
   function sceneSkyPhysicalSource(kind) {
     if (typeof sceneSkyPhysicalShaderSource === "function") return sceneSkyPhysicalShaderSource(kind);
     return kind === "wgsl"
-      ? "fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32) -> vec3f { return vec3f(0.0); }"
-      : "vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g) { return vec3(0.); }";
+      ? "fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32, tint: vec3f) -> vec3f { return vec3f(0.0); }"
+      : "vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g, vec3 tint) { return vec3(0.); }";
   }
 
   // sceneSkyPhysicalParams writes the view-independent terms of the physical
   // sky (Preetham 1999; Hoffman and Preetham 2002) as four vec4s at offset:
-  // [betaR.xyz, sunE], [betaM.xyz, sunFade], [sun.xyz, diskCos], [g, 0, 0, 0].
+  // [betaR.xyz, sunE], [betaM.xyz, sunFade], [sun.xyz, diskCos],
+  // [g, packed horizon tint colour, tint strength, zenith darken].
   // scene/sky_physical.go (newPhysicalSkyParams) computes the same values;
   // scene3d-sky-physical.test.js pins both to one golden block.
   function sceneSkyPhysicalParams(sky, out, offset) {
@@ -375,7 +411,16 @@
     out[offset + 3] = sunE; out[offset + 7] = sunFade;
     out[offset + 8] = sx; out[offset + 9] = sy; out[offset + 10] = sz;
     out[offset + 11] = disk < 0 ? 2 : Math.cos(disk * Math.PI / 180);
-    out[offset + 12] = g; out[offset + 13] = 0; out[offset + 14] = 0; out[offset + 15] = 0;
+    out[offset + 12] = g; out[offset + 13] = 0; out[offset + 14] = 0;
+    // Horizon tint: the sRGB colour packed as r*65536 + g*256 + b (exact in
+    // float32), the strength, and ZenithDarken. All three stay 0 when unset.
+    var tint = typeof sky.horizonTint === "string" ? sky.horizonTint.trim() : "", strength = Math.max(0, Math.min(1, sceneNumber(sky.horizonTintStrength, 0)));
+    if (strength > 0 && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(tint)) {
+      var rgb = sceneColorRGBA(tint, [0, 0, 0, 1]);
+      out[offset + 13] = Math.round(rgb[0] * 255) * 65536 + Math.round(rgb[1] * 255) * 256 + Math.round(rgb[2] * 255);
+      out[offset + 14] = strength;
+    }
+    out[offset + 15] = Math.max(0, Math.min(1, sceneNumber(sky.zenithDarken, 0)));
     return out;
   }
 
@@ -1380,8 +1425,73 @@
     return h;
   }
 
-  // Determine the render pass for an object given its material.
+  // Overlay objects (scene.Mesh.Overlay, scene.InstancedMesh.Overlay) draw in
+  // their own phase after the opaque, alpha and additive passes and before
+  // post-processing. "always" skips the depth test; "bias" keeps it and pulls
+  // the object toward the camera by SCENE_OVERLAY_BIAS. Neither writes depth.
+  // Both backends read the same bias so they agree on what "slightly
+  // occluding" means: units are depth-buffer steps (2^-24 for a 24-bit buffer).
+  const SCENE_OVERLAY_BIAS = { slope: -2, units: -2000 };
+  function sceneOverlayBias() { return SCENE_OVERLAY_BIAS; }
+
+  // WebGPU carries the overlay mode in the pipeline depth argument: the mode
+  // for an overlay object, the ordinary depth-write boolean otherwise.
+  /** @param {*} obj @param {*} depthWrite */
+  function sceneOverlayDepthState(obj, depthWrite) {
+    return sceneOverlayMode(obj) || depthWrite;
+  }
+
+  // True when a batch belongs to the pass being drawn. `only`, when set, names
+  // the single overlay batch the overlay driver is drawing right now.
+  /** @param {*} mesh @param {*} material @param {*} renderPass @param {*} only */
+  function sceneInstancedPassMatches(mesh, material, renderPass, only) {
+    return scenePBRObjectRenderPass(mesh, material) === renderPass && (!only || only === mesh);
+  }
+
+  /** @param {*} a @param {*} b */
+  function sceneOverlayCompare(a, b) {
+    return a.order - b.order || a.group - b.group || a.index - b.index;
+  }
+
+  // Orders overlay meshes and overlay instanced batches into draw steps.
+  // Authored OverlayOrder wins; at a tie meshes draw before batches, then
+  // authored order. Neighbouring meshes with the same blend and depth mode
+  // share one step so they still draw as a single list. Returns a shared empty
+  // array when nothing overlays, so ordinary frames allocate nothing.
+  /** @param {*} meshes @param {*} instanced @param {*} materials */
+  function sceneOverlaySteps(meshes, instanced, materials) {
+    const entries = [];
+    const add = function(list, group) {
+      for (let index = 0; list && index < list.length; index += 1) {
+        const object = list[index];
+        if (sceneOverlayMode(object)) entries.push({ object, group, index, order: sceneNumber(object.overlayOrder, 0) });
+      }
+    };
+    add(meshes, 0);
+    add(instanced, 1);
+    if (entries.length === 0) return SCENE_OVERLAY_NO_STEPS;
+    entries.sort(sceneOverlayCompare);
+    const steps = [];
+    for (const entry of entries) {
+      const object = entry.object;
+      const blend = scenePBRObjectBlendPass(object, (materials || [])[object.materialIndex] || null);
+      const mode = sceneOverlayMode(object);
+      const last = steps[steps.length - 1];
+      if (entry.group === 0 && last && last.objects && last.blend === blend && last.mode === mode) last.objects.push(object);
+      else steps.push(entry.group === 0 ? { blend, mode, objects: [object] } : { blend, mode, mesh: object });
+    }
+    return steps;
+  }
+  const SCENE_OVERLAY_NO_STEPS = [];
+
+  // Determine the render pass for an object given its material. Overlay
+  // objects route to the "overlay" phase; scenePBRObjectBlendPass still says
+  // how they blend.
   function scenePBRObjectRenderPass(obj, material) {
+    return sceneOverlayMode(obj) ? "overlay" : scenePBRObjectBlendPass(obj, material);
+  }
+
+  function scenePBRObjectBlendPass(obj, material) {
     if (sceneTransmissionMaterial(material)) return "alpha";
     // Derived object passes are cached defaults; after CSS substitution the
     // effective material must be allowed to choose the route again.
@@ -1442,6 +1552,7 @@
 
   /** @param {*} object @param {*} mat @param {*} defaultWrite */
   function sceneTransmissionDepthWrite(object, mat, defaultWrite) {
+    if (sceneOverlayMode(object)) return false;
     if (object && typeof object.depthWrite === "boolean") return object.depthWrite;
     // Opaque glass must depth-test its own facets after the background capture.
     return defaultWrite || sceneTransmissionMaterial(mat) && sceneNumber(mat.opacity, 1) >= 1;

@@ -51,15 +51,17 @@ func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b engine.RenderB
 		if res == nil || res.vertexCount == 0 || res.instance == nil {
 			continue
 		}
+		key := objectMeshKey(i, object)
 		fp := resolveObjectMaterialFingerprint(b, object)
 		mat, err := r.ensureMaterial(fp)
 		if err != nil {
 			return fmt.Errorf("bundle.objectMesh: ensure material: %w", err)
 		}
+		posBuf, normBuf := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
 		pass.SetBindGroup(1, mat.bindGroup)
-		pass.SetVertexBuffer(0, res.positions)
+		pass.SetVertexBuffer(0, posBuf)
 		pass.SetVertexBuffer(1, res.colors)
-		pass.SetVertexBuffer(2, res.normals)
+		pass.SetVertexBuffer(2, normBuf)
 		pass.SetVertexBuffer(3, res.uvs)
 		pass.SetVertexBuffer(4, res.instance)
 		pass.Draw(res.vertexCount, 1, 0, 0)

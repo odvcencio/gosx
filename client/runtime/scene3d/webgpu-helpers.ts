@@ -829,7 +829,7 @@
     var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
     var opaque = [];
     var alpha = [];
-    var additive = [];
+    var additive = [], overlay = [];
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
@@ -839,13 +839,14 @@
       var pass = scenePBRObjectRenderPass(obj, mat);
       if (pass === "alpha") alpha.push(obj);
       else if (pass === "additive") additive.push(obj);
+      else if (pass === "overlay") overlay.push(obj);
       else opaque.push(obj);
     }
 
     alpha.sort(scenePBRDepthSort);
     additive.sort(scenePBRDepthSort);
 
-    return { opaque: opaque, alpha: alpha, additive: additive };
+    return { opaque: opaque, alpha: alpha, additive: additive, overlay: overlay };
   }
 
   function instancedMeshCount(mesh) {
@@ -1558,7 +1559,7 @@
       shader,
       JSON.stringify(layout),
       blendMode,
-      depthWrite ? "1" : "0",
+      depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0",
       pipelineTargetFormat,
       pipelineSampleCount,
       pipelineCullMode,
@@ -1607,7 +1608,7 @@
         multisample: { count: pipelineSampleCount },
       };
       /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (pipelineDepthStencil) {
-        pipelineDescriptor.depthStencil = { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" };
+        pipelineDescriptor.depthStencil = wgpuDepthStencil(depthWrite);
       }
       var pipeline = wgpuCreateValidatedPipeline(device, "render", pipelineDescriptor);
       cached = { pipeline: pipeline, bindGroupLayout: bindGroupLayout, layout: layout, attrs: attrs };

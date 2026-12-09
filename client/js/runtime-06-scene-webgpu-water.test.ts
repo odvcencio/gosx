@@ -1634,7 +1634,8 @@ test("Scene3D executes Selena custom shader materials in WebGL and WebGPU", () =
   assert.match(webgpu, /entryPoint: "vertexMain"/);
   assert.match(webgpu, /entryPoint: "fragmentMain"/);
   assert.match(webgpu, /function createSelenaBindGroup\(meshState\s*, selenaState\s*, device\s*, material, resource, cacheOwner, renderContext = sceneWaterMainSelenaContext\(selenaState, material\)\)/);
-  assert.match(webgpu, /createSelenaBindGroup\(drawState\.meshState, drawState\.selenaState, device, mat, selenaResource, obj\)/);
+  assert.match(webgpu, /selenaObj = defRec\?\.owner \|\| obj;/);
+  assert.match(webgpu, /createSelenaBindGroup\(drawState\.meshState, drawState\.selenaState, device, mat, selenaResource, selenaObj\)/);
   assert.match(webgpu, /function sceneSelenaRenderContextUniformValue/);
   assert.match(webgpu, /function sceneSelenaUniformBufferSlot/);
   assert.match(webgpu, /var vectorValue = Array\.isArray\(value\) \|\| \(value && typeof value\.length === "number"\)/);

@@ -357,6 +357,39 @@ jobs:
         if: github.event_name != 'pull_request'
         run: make test-race
 
+  # go-race-cli: the CLI package under the race detector, in the same three name
+  # shards as go-cli-tests. In one process it took 2847s on main run
+  # 47610294662 and hit the 60-minute package alarm in runs 47587824461,
+  # 47598022502, 47604415977 and 47614306806; the goroutine dumps showed
+  # production builds still running (Brotli quality 11 under -race), not a hang.
+  # Pull requests run the focused test-race-pr suite, which leaves out cmd/gosx.
+  go-race-cli:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+
+      - name: CLI race tests
+        run: make test-race-cli CLI_SHARD=${{ matrix.shard }}
+
   # The full CLI package approaches its unchanged 25-minute test timeout.
   # Two exhaustive partitions assign tests by name, including examples and
   # fuzz seeds. Both jobs are required; documentation gates run once in job 0.
@@ -450,8 +483,11 @@ jobs:
   # built output. `make test-without-bundles` copies the tree, fails if any
   # bundle is present, and runs the runtime-reading packages. Whole cmd/gosx
   # runs in it, so it needs TinyGo and Node like the CLI shards.
+  # Runs on pushes only. A pull request run costs about 162 job-minutes; this job
+  # (22 min) runs after merge on main. `buildbootstrap --check` already fails on
+  # any committed bundle, so a PR cannot reintroduce one.
   go-runtime-without-bundles:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
 
@@ -1018,9 +1054,12 @@ jobs:
 
   # browser-tests: Go + Chrome + TinyGo. The wider browser suite executes WASM
   # directly; the bounded Scene3D proof runs in its separately named job.
+  # browser-tests, -b and -c run on pushes only. They take about 60 job-minutes
+  # together, and a pull request run costs about 162. Before merge, the local
+  # gate runs the real-GPU browser checks (wasm-scene, water-gpu).
   browser-tests:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser == 'true')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -1148,6 +1187,7 @@ jobs:
       - go-tests
       - go-desktop-fuzz
       - go-race-tests
+      - go-race-cli
       - desktop-macos
       - go-cli-tests
       - go-cli-tests-b
@@ -1177,6 +1217,7 @@ jobs:
           GO_TESTS_RESULT: ${{ needs.go-tests.result }}
           GO_DESKTOP_FUZZ_RESULT: ${{ needs.go-desktop-fuzz.result }}
           GO_RACE_TESTS_RESULT: ${{ needs.go-race-tests.result }}
+          GO_RACE_CLI_RESULT: ${{ needs.go-race-cli.result }}
           DESKTOP_MACOS_RESULT: ${{ needs.desktop-macos.result }}
           GO_CLI_TESTS_RESULT: ${{ needs.go-cli-tests.result }}
           GO_CLI_TESTS_B_RESULT: ${{ needs.go-cli-tests-b.result }}
@@ -1214,6 +1255,7 @@ jobs:
             "go-tests=$GO_TESTS_RESULT" \
             "go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT" \
             "go-race-tests=$GO_RACE_TESTS_RESULT" \
+            "go-race-cli=$GO_RACE_CLI_RESULT" \
             "desktop-macos=$DESKTOP_MACOS_RESULT" \
             "go-cli-tests=$GO_CLI_TESTS_RESULT" \
             "go-cli-tests-b=$GO_CLI_TESTS_B_RESULT" \
@@ -1242,8 +1284,9 @@ jobs:
                     js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
                     wasm-tests) [ "$WASM" = false ] && continue ;;
                     wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
-                    browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER" = false ] && continue ;;
+                    browser-tests|browser-tests-b|browser-tests-c) continue ;;
                     go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
+                    go-race-cli|go-runtime-without-bundles) continue ;;
                   esac
                 fi
                 ;;
@@ -1259,7 +1302,7 @@ jobs:
   # three run in parallel on separate runners.
   browser-tests-b:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser == 'true')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -1300,7 +1343,7 @@ jobs:
 
   browser-tests-c:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser == 'true')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 

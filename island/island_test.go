@@ -244,7 +244,7 @@ func TestRegisterComputeIslandUsesSharedRuntimeWithoutDOMPatch(t *testing.T) {
 		t.Fatalf("compute island page should preload islands feature chunk: %s", preloads)
 	}
 	if !strings.Contains(preloads, "/gosx/islands/FightController.json") {
-		t.Fatalf("compute island program should be preloaded: %s", preloads)
+		t.Fatalf("compute island program should be prefetched: %s", preloads)
 	}
 
 	summary := r.Summary()

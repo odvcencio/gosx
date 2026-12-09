@@ -8,78 +8,54 @@ import (
 	"m31labs.dev/gosx/hydrate"
 )
 
-// TestIslandProgramPreloadHints verifies island programs are emitted as
-// fetch preloads (not prefetches), with a WASM type for AOT/inferred-WASM
-// programs and no type for binary (.gxi) programs.
-func TestIslandProgramPreloadHints(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		island  hydrate.IslandEntry
-		want    string
-		wantTyp bool
-	}{
-		{
-			name:   "gxi",
-			island: hydrate.IslandEntry{Component: "Counter", ProgramRef: "/gosx/islands/Counter.gxi", ProgramFormat: "bin"},
-			want:   `<link rel="preload" href="/gosx/islands/Counter.gxi" as="fetch" crossorigin>`,
-		},
-		{
-			name:    "aot wasm",
-			island:  hydrate.IslandEntry{Component: "Counter", ProgramRef: "/gosx/islands/Counter.wasm", ProgramFormat: "aot"},
-			want:    `<link rel="preload" href="/gosx/islands/Counter.wasm" as="fetch" type="application/wasm" crossorigin>`,
-			wantTyp: true,
-		},
-		{
-			name:    "inferred wasm",
-			island:  hydrate.IslandEntry{Component: "Counter", ProgramRef: "/gosx/islands/Counter.wasm"},
-			want:    `<link rel="preload" href="/gosx/islands/Counter.wasm" as="fetch" type="application/wasm" crossorigin>`,
-			wantTyp: true,
-		},
+func TestIslandProgramHintsKeepDefaultPriority(t *testing.T) {
+	r := islandProgramHintRenderer()
+	r.Manifest().Islands = []hydrate.IslandEntry{{ProgramRef: "/gosx/islands/Counter.gxi"}}
+	r.Manifest().ComputeIslands = []hydrate.ComputeIslandEntry{
+		{ProgramRef: "/gosx/islands/Counter.gxi"},
+		{ProgramRef: "/gosx/islands/Worker.wasm", ProgramFormat: "aot"},
+	}
+	hints := gosx.RenderHTML(r.PreloadHints())
+	for _, want := range []string{
+		`<link rel="prefetch" href="/gosx/islands/Counter.gxi">`,
+		`<link rel="prefetch" href="/gosx/islands/Worker.wasm">`,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := NewRenderer("main")
-			r.SetBundle("main", "/gosx/runtime.wasm")
-			r.SetRuntime("/gosx/runtime.wasm", "", 0)
-			r.Manifest().Islands = []hydrate.IslandEntry{tc.island}
-
-			hints := gosx.RenderHTML(r.PreloadHints())
-			if !strings.Contains(hints, tc.want) {
-				t.Fatalf("expected island preload %q in hints:\n%s", tc.want, hints)
-			}
-			if strings.Contains(hints, `rel="prefetch"`) && strings.Contains(hints, tc.island.ProgramRef) {
-				t.Fatalf("island program %s must not be prefetched:\n%s", tc.island.ProgramRef, hints)
-			}
-			if tc.wantTyp && !strings.Contains(hints, `type="application/wasm"`) {
-				t.Fatalf("expected WASM type for %s:\n%s", tc.island.ProgramRef, hints)
-			}
-			if !tc.wantTyp && strings.Contains(hints, tc.island.ProgramRef) && strings.Contains(hints, `type="application/wasm"`) {
-				// The shared runtime also carries a WASM type; only fail if
-				// the island tag itself carries one.
-				for _, line := range strings.Split(hints, "\n") {
-					if strings.Contains(line, tc.island.ProgramRef) && strings.Contains(line, `type="application/wasm"`) {
-						t.Fatalf("gxi island preload must not carry WASM type: %s", line)
-					}
-				}
-			}
-		})
+		if strings.Count(hints, want) != 1 {
+			t.Fatalf("expected one %s in %s", want, hints)
+		}
 	}
 }
 
-// TestIslandProgramPreloadHintsDeduplicatesProgramRef verifies duplicate
-// islands sharing a ProgramRef emit a single preload link.
-func TestIslandProgramPreloadHintsDeduplicatesProgramRef(t *testing.T) {
+func TestIslandProgramPreloadHints(t *testing.T) {
+	r := islandProgramHintRenderer()
+	r.EnableIslandProgramPreload()
+	r.Manifest().Islands = []hydrate.IslandEntry{
+		{ProgramRef: "/gosx/islands/Static.gxi", Static: true},
+		{ProgramRef: "/gosx/islands/Counter.gxi", ProgramFormat: "bin"},
+		{ProgramRef: "/gosx/islands/Renderer?build=1", ProgramFormat: "aot"},
+	}
+	r.Manifest().ComputeIslands = []hydrate.ComputeIslandEntry{
+		{ProgramRef: "/gosx/islands/Counter.gxi", ProgramFormat: "bin"},
+		{ProgramRef: "/gosx/islands/Worker.wasm?mode=dev&v=1"},
+	}
+	hints := gosx.RenderHTML(r.PreloadHints())
+	for _, want := range []string{
+		`<link rel="preload" href="/gosx/islands/Counter.gxi" as="fetch" crossorigin>`,
+		`<link rel="preload" href="/gosx/islands/Renderer?build=1" as="fetch" type="application/wasm" crossorigin>`,
+		`<link rel="preload" href="/gosx/islands/Worker.wasm?mode=dev&amp;v=1" as="fetch" type="application/wasm" crossorigin>`,
+	} {
+		if strings.Count(hints, want) != 1 {
+			t.Fatalf("expected one %s in %s", want, hints)
+		}
+	}
+	if strings.Contains(hints, "Static.gxi") || strings.Contains(hints, `rel="prefetch"`) {
+		t.Fatalf("unexpected program hint in %s", hints)
+	}
+}
+
+func islandProgramHintRenderer() *Renderer {
 	r := NewRenderer("main")
 	r.SetBundle("main", "/gosx/runtime.wasm")
 	r.SetRuntime("/gosx/runtime.wasm", "", 0)
-	entry := hydrate.IslandEntry{Component: "Counter", ProgramRef: "/gosx/islands/Counter.gxi", ProgramFormat: "bin"}
-	r.Manifest().Islands = []hydrate.IslandEntry{entry, entry}
-
-	hints := gosx.RenderHTML(r.PreloadHints())
-	const want = `<link rel="preload" href="/gosx/islands/Counter.gxi" as="fetch" crossorigin>`
-	if got := strings.Count(hints, want); got != 1 {
-		t.Fatalf("expected exactly 1 deduplicated island preload, got %d:\n%s", got, hints)
-	}
-	if got := strings.Count(hints, "/gosx/islands/Counter.gxi"); got != 1 {
-		t.Fatalf("expected ProgramRef to appear once, got %d:\n%s", got, hints)
-	}
+	return r
 }

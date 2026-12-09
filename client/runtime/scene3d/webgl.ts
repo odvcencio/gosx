@@ -6840,7 +6840,7 @@
     "color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",
-    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
+    "} else if (u_sky[5].w == 4.) { color = gosxPhysicalSky(ray, u_sky[7], u_sky[8], u_sky[9], u_sky[10].x, u_sky[10].yzw); if (u_sky[12].x > 0. || u_sky[12].w > 0. || u_sky[13].z > 0.) color = color * (1. - 0.85 * u_sky[12].w) + gosxNightSky(ray, u_sky[11], u_sky[12], u_sky[13], px) / max(u_sky[3].w, 0.001); }",
     "color = max(color*u_sky[3].w,vec3(0));",
     "if (u_sky[6].x == 0.) { color = mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308))); }",
     "fragColor = vec4(color,1);",
@@ -7997,6 +7997,7 @@
     }
 
     function applyBlendMode(gl: any, renderPass: any) {
+      if (renderPass === "overlay") return; // drawOverlayPass owns blend and depth state
       if (renderPass === "alpha") {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -8009,6 +8010,7 @@
     }
 
     function applyDepthMode(gl: any, renderPass: any) {
+      if (renderPass === "overlay") return;
       gl.enable(gl.DEPTH_TEST);
       if (renderPass === "opaque") {
         gl.depthMask(true);
@@ -8026,7 +8028,9 @@
     const _drawListOpaque = [];
     const _drawListAlpha = [];
     const _drawListAdditive = [];
-    const _drawListResult = { opaque: _drawListOpaque, alpha: _drawListAlpha, additive: _drawListAdditive };
+    const _drawListOverlay: any[] = [];
+    const _drawListResult = { opaque: _drawListOpaque, alpha: _drawListAlpha, additive: _drawListAdditive, overlay: _drawListOverlay };
+    let overlayOnly: any = null; // the one overlay batch drawInstancedMeshes may draw
 
     // Collect objects into render-pass groups and sort translucent objects
     // by depth (back-to-front). Returns a renderer-scoped scratch object —
@@ -8038,6 +8042,7 @@
       _drawListOpaque.length = 0;
       _drawListAlpha.length = 0;
       _drawListAdditive.length = 0;
+      _drawListOverlay.length = 0;
 
       for (var i = 0; i < objects.length; i++) {
         const obj = objects[i];
@@ -8058,6 +8063,8 @@
           _drawListAlpha.push(obj);
         } else if (pass === "additive") {
           _drawListAdditive.push(obj);
+        } else if (pass === "overlay") {
+          _drawListOverlay.push(obj);
         } else {
           _drawListOpaque.push(obj);
         }
@@ -8125,7 +8132,7 @@
         bundle.meshObjects.length > 0
       );
       const hasPointsData = (Array.isArray(bundle.points) && bundle.points.length > 0) ||
-        (Array.isArray(bundle.computeParticles) && bundle.computeParticles.length > 0);
+        (Array.isArray(bundle.computeParticles) && bundle.computeParticles.length > 0) || bundle.ribbons?.length > 0;
       const hasInstancedData = Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length > 0;
       const hasLineData = bundle.worldVertexCount > 0 ||
         (Array.isArray(bundle.surfaces) && bundle.surfaces.some(function(surface) {
@@ -8428,12 +8435,12 @@
       }
 
       // Draw points entries (after meshes, before post-processing).
-      var frameTimeSeconds = performance.now() / 1000;
+      drawOverlayPass(gl, drawList, bundle, viewMatrix, projMatrix, materials, frameMeta); var frameTimeSeconds = performance.now() / 1000;
       activeStaticPointEntries.clear();
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
       softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers();
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: renderH, program }); // Ribbons (ribbon.ts); it skips an empty list and rebinds program
       publishWebGLComputeParticleDrawStats();
 
       sceneReflectWebGLEnd(oceanResources, renderW, renderH);
@@ -9808,6 +9815,25 @@
       return mesh._cachedInstanceColors = scenePrepareInstancedColors(owner, mesh.colors, count);
     }
 
+    // Overlay phase: runs after the alpha and additive passes and before
+    // points and post-processing, so tone mapping and bloom treat overlays like
+    // the rest of the scene. Overlays never write depth. "always" skips the
+    // depth test; "bias" keeps it and pulls the draw toward the camera.
+    function drawOverlayPass(gl: any, drawList: any, bundle: any, viewMatrix: any, projMatrix: any, materials: any, frameMeta: any) {
+      const steps = sceneOverlaySteps(drawList && drawList.overlay, bundle.instancedMeshes, materials);
+      for (const step of steps) {
+        applyBlendMode(gl, step.blend);
+        gl.enable(gl.DEPTH_TEST); gl.depthMask(false);
+        gl.depthFunc(step.mode === "always" ? gl.ALWAYS : gl.LEQUAL);
+        gl.polygonOffset(sceneOverlayBias().slope, sceneOverlayBias().units);
+        if (step.mode === "bias") gl.enable(gl.POLYGON_OFFSET_FILL);
+        if (step.mesh) { overlayOnly = step.mesh; drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "overlay"); overlayOnly = null; }
+        else drawPBRObjectList(gl, step.objects, bundle, materials, frameMeta?.frameRequest);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+      }
+      if (steps.length > 0) gl.depthFunc(gl.LEQUAL);
+    }
+
     function drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, renderPass) {
       var meshes = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
       if (meshes.length === 0) {
@@ -9855,7 +9881,7 @@
             metalness: sceneNumber(mesh.metalness, 0),
           };
         }
-        if (scenePBRObjectRenderPass(mesh, mat) !== renderPass) continue;
+        if (!sceneInstancedPassMatches(mesh, mat, renderPass, overlayOnly)) continue;
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
         ip = surfaceIP || selectInstancedDetailLobeProgram(mat);
@@ -9959,7 +9985,7 @@
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
       if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
-      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl);
+      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl);
       softParticles.dispose(); exposureGL.dispose();
       scenePBRDisposeProgramQueue(gl);
 
