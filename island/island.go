@@ -54,6 +54,7 @@ type Renderer struct {
 	programDir                            string // directory where island programs are stored
 	programFormat                         string // "json" or "bin"
 	preloadIslandPrograms                 bool
+	preloadScene3DBackend                 bool
 	programAssets                         map[string]programAsset
 	wasmExecPath                          string
 	standardGoWASMExecPath                string
@@ -1727,6 +1728,7 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 	}
 
 	r.manifest.Engines[len(r.manifest.Engines)-1].DeferUntilOpen = cfg.DeferUntilOpen
+	r.manifest.Engines[len(r.manifest.Engines)-1].DeferUntil = cfg.DeferUntil
 	if cfg.LitSurface != nil {
 		r.manifest.Engines[len(r.manifest.Engines)-1].LitSurface = cfg.LitSurface
 		if err := r.manifest.RequireFeature("lit2d"); err != nil {
