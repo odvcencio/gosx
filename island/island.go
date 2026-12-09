@@ -53,6 +53,7 @@ type Renderer struct {
 	releaseManifestText                   bool
 	programDir                            string // directory where island programs are stored
 	programFormat                         string // "json" or "bin"
+	preloadIslandPrograms                 bool
 	programAssets                         map[string]programAsset
 	wasmExecPath                          string
 	standardGoWASMExecPath                string
@@ -482,6 +483,13 @@ func (r *Renderer) SetProgramDir(dir string) {
 // SetProgramFormat sets the program format ("json" or "bin").
 func (r *Renderer) SetProgramFormat(format string) {
 	r.programFormat = format
+}
+
+// EnableIslandProgramPreload starts fetching island programs during HTML
+// parsing. Call before rendering head hints on pages that budget for these
+// eager requests. Other pages keep their default, lower-priority prefetches.
+func (r *Renderer) EnableIslandProgramPreload() {
+	r.preloadIslandPrograms = true
 }
 
 // SetProgramAsset registers an exact program asset for a component.
@@ -2383,17 +2391,17 @@ func childProgramPath(parent string, idx int) string {
 	return b.String()
 }
 
-// PreloadHints returns <link rel="preload"> tags for the HTML <head>.
-// These tell the browser to start downloading WASM and island programs
-// during HTML parsing, BEFORE the scripts execute — eliminating the
-// serial dependency of HTML → JS → fetch WASM.
+// PreloadHints returns resource hints for the HTML head. The browser can start
+// loading the shared WASM runtime before the page scripts execute. Island
+// programs are prefetched unless eager preloads are enabled on this renderer.
 func (r *Renderer) PreloadHints() gosx.Node {
 	return r.PreloadHintsWithNonce("")
 }
 
 // PreloadHintsWithNonce attaches the request nonce to script preload hints.
 func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
-	if !r.needsClientBootstrap() {
+	plan := r.clientRuntimePlan()
+	if !plan.Bootstrap {
 		return gosx.Text("")
 	}
 
@@ -2402,7 +2410,7 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 	// Preload the shared WASM runtime only when the page declares islands or a
 	// shared-runtime engine bridge. Preview-only pages wait for the browser to
 	// confirm preview context before downloading WASM.
-	if r.needsSharedRuntime() && r.clientRuntimePlan().Mode != "preview" {
+	if r.needsSharedRuntime() && plan.Mode != "preview" {
 		runtime := r.selectedRuntimeRef()
 		if runtime.Path != "" {
 			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="fetch" type="application/wasm" crossorigin>`, runtime.Path))
@@ -2410,19 +2418,36 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 		}
 	}
 
-	// Prefetch island programs — downloaded during WASM compile.
-	for _, island := range r.manifest.Islands {
-		if island.ProgramRef != "" {
-			b.WriteString(fmt.Sprintf(`<link rel="prefetch" href="%s">`, island.ProgramRef))
-			b.WriteByte('\n')
+	eagerPrograms := r.preloadIslandPrograms && plan.Mode != "preview"
+	seenProgramRefs := make(map[string]struct{}, len(r.manifest.Islands)+len(r.manifest.ComputeIslands))
+	writeIslandProgramHint := func(ref, format string) {
+		if ref == "" {
+			return
+		}
+		if _, seen := seenProgramRefs[ref]; seen {
+			return
+		}
+		seenProgramRefs[ref] = struct{}{}
+		href := html.EscapeString(ref)
+		if !eagerPrograms {
+			fmt.Fprintf(&b, "<link rel=\"prefetch\" href=\"%s\">\n", href)
+			return
+		}
+		parsed, err := neturl.Parse(ref)
+		isWASM := format == "aot" || format == "wasm" || (err == nil && strings.EqualFold(filepath.Ext(parsed.Path), ".wasm"))
+		if isWASM {
+			fmt.Fprintf(&b, "<link rel=\"preload\" href=\"%s\" as=\"fetch\" type=\"application/wasm\" crossorigin>\n", href)
+		} else {
+			fmt.Fprintf(&b, "<link rel=\"preload\" href=\"%s\" as=\"fetch\" crossorigin>\n", href)
 		}
 	}
-
-	for _, island := range r.manifest.ComputeIslands {
-		if island.ProgramRef != "" {
-			b.WriteString(fmt.Sprintf(`<link rel="prefetch" href="%s">`, island.ProgramRef))
-			b.WriteByte('\n')
+	for _, entry := range r.manifest.Islands {
+		if !eagerPrograms || !entry.Static {
+			writeIslandProgramHint(entry.ProgramRef, entry.ProgramFormat)
 		}
+	}
+	for _, entry := range r.manifest.ComputeIslands {
+		writeIslandProgramHint(entry.ProgramRef, entry.ProgramFormat)
 	}
 
 	for _, entry := range r.manifest.Engines {
