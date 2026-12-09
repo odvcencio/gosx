@@ -130,3 +130,17 @@ func TestBrowserStoreQuotaErrorsAndEnumerationFailure(t *testing.T) {
 		t.Fatal("failed enumeration returned partial keys")
 	}
 }
+
+func TestBrowserStoreWrapsQuotaExceededDOMException(t *testing.T) {
+	g := js.Global()
+	store := g.Get("Object").New()
+	store.Set("setItem", g.Get("Function").New("throw new DOMException('full', 'QuotaExceededError')"))
+	withStorageProperty(t, "localStorage", map[string]any{"value": store, "writable": true})
+	if err := Local().Set("key", "value"); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("Set = %v, want ErrQuotaExceeded", err)
+	}
+	store.Set("setItem", g.Get("Function").New("throw new Error('disk on fire')"))
+	if err := Local().Set("key", "value"); err == nil || errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("other failure = %v, want an error that is not ErrQuotaExceeded", err)
+	}
+}

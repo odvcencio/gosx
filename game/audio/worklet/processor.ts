@@ -9,19 +9,22 @@ interface AudioTransport {
 interface AudioBackend {
   prefix?: string; maxFrames: number; channels: number; commandBytes: number;
   messageBytes: number; messageCapacity: number; supportedCapabilities: number;
-  sharedBank?: boolean; faultOpcode?: number; faultArgumentOffset?: number;
+  sharedBank?: boolean; samplePool?: boolean; faultOpcode?: number; faultArgumentOffset?: number;
   opcodeCapabilities?: { opcode: number; mask: number }[];
   transport?: AudioTransport;
 }
-interface AudioImageInfo { tempoMilli: number; requiredCapabilities: number; }
+interface SampleNeed { id: string; rate: number; frames: number; stereo: boolean; }
+interface AudioImageInfo { tempoMilli: number; requiredCapabilities: number; needs?: SampleNeed[]; }
+// One recording in the sample pool: planar float32, the left channel and then the right one when stereo.
+interface PoolEntry { rate: number; frames: number; stereo: boolean; pcm: Float32Array; }
 interface ReactorOptions {
   backend: AudioBackend; m: WebAssembly.Module; i?: ArrayBuffer;
-  info: AudioImageInfo; l?: number; r?: string;
+  info: AudioImageInfo; l?: number; r?: string; pool?: boolean;
 }
 type ReactorFunction = (...args: number[]) => number;
 type ReactorExportName = 'init' | 'render' | 'out_ptr' | 'cmd_ptr' | 'cmd_cap' |
   'cmd_commit' | 'msg_ptr' | 'msg_drain' | 'msg_fault' | 'capabilities' |
-  'project_alloc' | 'bank_alloc' | 'bank_install' | 'bank_image_ptr' | 'bank_image_len';
+  'project_alloc' | 'pcm_alloc' | 'bank_alloc' | 'bank_install' | 'bank_image_ptr' | 'bank_image_len';
 // Required exports are checked in create; bank exports are checked when sharedBank is enabled.
 type ReactorExports = Record<Exclude<ReactorExportName, 'msg_fault' | 'capabilities'>, ReactorFunction> & {
   memory: WebAssembly.Memory; msg_fault?: ReactorFunction; capabilities?: ReactorFunction;
@@ -35,11 +38,26 @@ interface BankCopy {
   chunks: [Uint8Array, Uint8Array][];
   offset: number; resolve(): void; reject(error: Error): void;
 }
+
+// The sample pool belongs to the audio worklet's global scope, so every node of one audio context shares it and
+// a recording crosses from the page once, however many scores play it. Entries are never changed after they are
+// stored; a reactor copies what its image needs into its own memory before it starts.
+const samplePool = new Map<string, PoolEntry>();
+let samplePoolBytes = 0;
+const SAMPLE_POOL_LIMIT = 192 << 20;
+// Bytes copied into a reactor in one render callback. A 20 MiB band then takes 80 callbacks (0.2 s at 128 frames)
+// instead of 320 at the 64 KiB step of the oscillator bank. In a Node microbenchmark with a warm cache, a copy of
+// this size took 4.5 us at p50 and 14 us at p99; a cold copy in a browser has not been measured.
+const SAMPLE_COPY_STEP = 1 << 18;
+const SAMPLE_ID = /^[0-9a-f]{16}$/;
 type AudioRequest =
   | { t: 'close' | 'p' }
   | { t: 'b'; bytes: ArrayBuffer }
   | { t: 'c'; bytes: Uint8Array }
   | { t: 'i'; i: ArrayBuffer; info: AudioImageInfo; r?: string }
+  | { t: 's'; id: string; rate: number; frames: number; stereo: boolean; pcm: ArrayBuffer }
+  | { t: 'h'; ids?: string[]; r?: string }
+  | { t: 'd'; ids: string[] }
   | { t: 'q'; l: number };
 
 // GoSX WASM audio reactor host. Backend data defines record/transport layouts;
@@ -52,6 +70,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   declare previous: AudioReactor | null;
   declare pending: AudioReactor | true | null;
   declare bankCopy: BankCopy | null;
+  declare copies: BankCopy[];
   declare bank: ArrayBuffer | null;
   declare closed: boolean;
   declare playing: boolean;
@@ -94,6 +113,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.b = o.backend;
     this.t = this.b.transport;
     this.active = this.previous = this.pending = this.bankCopy = null;
+    this.copies = [];
     this.bank = null;
     this.closed = this.playing = this.stranded = false;
     this.deferredCount = this.engineSample = this.anchorSample = this.anchorTick = 0;
@@ -134,6 +154,11 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         catch (error) { this.fail(error); }
       }
     };
+    if (o.pool) {
+      // A pool node holds no reactor. The page uses its port to fill the scope's sample pool before any score starts.
+      this.post({t: 'r', r: o.r, mem: 0, c: this.preciseClock, p: 0});
+      return;
+    }
     this.create(o.i, o.info).then(next => {
       if (this.closed) return;
       this.active = next;
@@ -155,6 +180,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.playing = false;
     this.active = this.previous = this.pending = null;
     if (this.bankCopy) { this.bankCopy.reject(new Error('audio: processor closed')); this.bankCopy = null; }
+    for (const copy of this.copies.splice(0)) copy.reject(new Error('audio: processor closed'));
     this.port.onmessage = null;
     this.port.close();
   }
@@ -173,7 +199,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     const prefix = b.prefix || 'gosx_audio_';
     x.memory = exports.memory as WebAssembly.Memory;
     for (const name of ['init', 'render', 'out_ptr', 'cmd_ptr', 'cmd_cap', 'cmd_commit', 'msg_ptr', 'msg_drain', 'msg_fault',
-      'capabilities', 'project_alloc', 'bank_alloc', 'bank_install', 'bank_image_ptr', 'bank_image_len'] as const) {
+      'capabilities', 'project_alloc', 'pcm_alloc', 'bank_alloc', 'bank_install', 'bank_image_ptr', 'bank_image_len'] as const) {
       x[name] = exports[prefix + name] as ReactorFunction;
     }
     for (const name of ['init', 'render', 'out_ptr', 'cmd_ptr', 'cmd_cap', 'cmd_commit', 'msg_ptr', 'msg_drain'] as const) {
@@ -205,6 +231,30 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         if (this.closed) throw new Error('audio: processor closed');
         if (x.bank_install(sampleRate) !== 0) throw new Error('audio: bank installation failed');
       }
+    }
+    const needs = info.needs || [];
+    if (needs.length) {
+      if (!b.samplePool || typeof x.pcm_alloc !== 'function') throw new Error('audio: sample pool unsupported');
+      const chunks: BankCopy["chunks"] = [], targets: [number, Uint8Array][] = [];
+      // Reserve every buffer first: an allocation may grow memory, which detaches earlier views.
+      for (const need of needs) {
+        const entry = samplePool.get(need.id);
+        if (!entry || entry.rate !== need.rate || entry.frames !== need.frames || entry.stereo !== !!need.stereo) {
+          throw new Error('audio: sample missing from the pool: ' + need.id);
+        }
+        const ptr = x.pcm_alloc(parseInt(need.id.slice(8), 16), parseInt(need.id.slice(0, 8), 16), need.rate, need.frames, need.stereo ? 1 : 0);
+        if (!ptr) throw new Error('audio: sample allocation failed: ' + need.id);
+        targets.push([ptr, new Uint8Array(entry.pcm.buffer, entry.pcm.byteOffset, entry.pcm.byteLength)]);
+      }
+      for (const [ptr, source] of targets) {
+        const destination = new Uint8Array(x.memory.buffer, ptr, source.byteLength);
+        for (let at = 0; at < source.length; at += SAMPLE_COPY_STEP) {
+          const end = Math.min(at + SAMPLE_COPY_STEP, source.length);
+          chunks.push([source.subarray(at, end), destination.subarray(at, end)]);
+        }
+      }
+      await new Promise<void>((resolve, reject) => { this.copies.push({chunks, offset: 0, resolve, reject}); });
+      if (this.closed) throw new Error('audio: processor closed');
     }
     if (image) {
       if (typeof x.project_alloc !== 'function') throw new Error('audio: image upload unsupported');
@@ -252,6 +302,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         break;
       case 'c': this.commit(this.active, data.bytes); break;
       case 'i': {
+        if (this.o.pool) return this.reject('audio: a pool node takes no image', data.r);
         if (this.pending === true) return this.reject('audio: image load in progress', data.r);
         const staged = this.pending;
         this.pending = true;
@@ -269,6 +320,18 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         break;
       }
       case 'p': this.histogram.fill(0); break;
+      case 's': this.store(data); break;
+      case 'h': {
+        const ids = Array.isArray(data.ids) ? data.ids : [...samplePool.keys()];
+        this.post({t: 'h', r: data.r, have: ids.filter(id => samplePool.has(id)), bytes: samplePoolBytes});
+        break;
+      }
+      case 'd':
+        for (const id of Array.isArray(data.ids) ? data.ids : []) {
+          const entry = samplePool.get(id);
+          if (entry) { samplePoolBytes -= entry.pcm.byteLength; samplePool.delete(id); }
+        }
+        break;
       case 'q':
         this.latencyMS = Number.isFinite(data.l) && data.l >= 0 ? data.l : 0;
         this.gapLimit = this.latencyMS + this.durationLimit;
@@ -276,6 +339,25 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
           m: this.active?.x.memory.buffer.byteLength || 0, d: this.histogram.slice()});
         break;
     }
+  }
+
+  // A page sends each recording once, as a transferred buffer. The pool keeps the first copy of an ID.
+  store(data: Extract<AudioRequest, { t: 's' }>) {
+    const {id, rate, frames, stereo, pcm} = data;
+    if (typeof id !== 'string' || !SAMPLE_ID.test(id) || !Number.isInteger(rate) || rate < 8000 || rate > 192000 ||
+        !Number.isInteger(frames) || frames < 1 || frames > 8 << 20 || !(pcm instanceof ArrayBuffer) ||
+        pcm.byteLength !== frames * (stereo ? 2 : 1) * 4) {
+      return this.reject('audio: invalid sample', String(id));
+    }
+    const held = samplePool.get(id);
+    if (held) {
+      if (held.rate !== rate || held.frames !== frames || held.stereo !== !!stereo) return this.reject('audio: sample id reused with other dimensions', id);
+    } else {
+      if (samplePoolBytes + pcm.byteLength > SAMPLE_POOL_LIMIT) return this.reject('audio: sample pool full', id);
+      samplePool.set(id, {rate, frames, stereo: !!stereo, pcm: new Float32Array(pcm)});
+      samplePoolBytes += pcm.byteLength;
+    }
+    this.post({t: 'k', id});
   }
 
   putTick(bytes: Uint8Array, at: number, tick: number) {
@@ -429,7 +511,11 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.callbacks++;
     const measuredPlaying = this.playing;
     try {
-      if (this.bankCopy) {
+      if (this.copies.length) {
+        const copy = this.copies[0], chunk = copy.chunks[copy.offset++];
+        if (chunk) chunk[1].set(chunk[0]);
+        if (copy.offset >= copy.chunks.length) { this.copies.shift(); copy.resolve(); }
+      } else if (this.bankCopy) {
         const copy = this.bankCopy, chunk = copy.chunks[copy.offset++];
         // Views are prepared during setup; copying is bounded per block.
         chunk[1].set(chunk[0]);

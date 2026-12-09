@@ -383,6 +383,17 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 			return !sceneRecordJSONEqual(previous.ShaderLib, next.ShaderLib)
 		},
 	},
+	"ModelTemplates": {
+		policy: sceneIRRemount,
+		reason: "A content-addressed side table for the uniforms, shader layout and attachments " +
+			"that models share. UnmarshalJSON inflates every model's template back into the model " +
+			"and clears the table, so a decoded scene never reaches here with entries. A hand-built " +
+			"scene can, and then the models hold template names whose meaning lives only in this " +
+			"table: comparing models alone would call two different templates equal.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.ModelTemplates, next.ModelTemplates)
+		},
+	},
 	"MotionProgram": {
 		policy: sceneIRRemount,
 		reason: "The encoded transform motion timeline. No command kind carries it. A spin edit also " +

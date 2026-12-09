@@ -274,7 +274,16 @@ func renderNodeHTML(b *strings.Builder, n Node) {
 		if strings.EqualFold(n.tag, "form") {
 			attrs = expandManagedFormAttrs(attrs)
 		}
+		icon := htmlattr.IsIconLink(n.tag, attributeLookup(attrs, "rel"))
 		for _, attr := range attrs {
+			if icon && strings.EqualFold(attr.name, "href") {
+				if v, ok := attr.value.(string); ok && htmlattr.IconDataURL(v) {
+					b.WriteString(` href="`)
+					b.WriteString(html.EscapeString(v))
+					b.WriteByte('"')
+					continue
+				}
+			}
 			renderAttrHTML(b, attr)
 		}
 		if isVoidElement(n.tag) && len(n.children) == 0 {
@@ -356,6 +365,19 @@ func expandManagedFormAttrs(attrs []Attribute) []Attribute {
 // `data-gosx-managed="false"` opts out the same way in either surface.
 func managedFormShorthandTruthy(attr Attribute) bool {
 	return ManagedFormShorthandTruthy(attr.presence, attr.value)
+}
+
+// attributeLookup returns the string value of the first attribute with the
+// given name, or "".
+func attributeLookup(attrs []Attribute, name string) string {
+	for _, attr := range attrs {
+		if strings.EqualFold(attr.name, name) {
+			if v, ok := attr.value.(string); ok {
+				return v
+			}
+		}
+	}
+	return ""
 }
 
 func renderAttrHTML(b *strings.Builder, attr Attribute) {

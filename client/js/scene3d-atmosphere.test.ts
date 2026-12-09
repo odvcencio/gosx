@@ -61,6 +61,11 @@ test("Environment.VolumetricFog lowers cleanly, works with empty postEffects, in
  assert.ok(Array.from(fParams.data).every(Number.isFinite)&&Array.from(fLights.data).every(Number.isFinite));
  assert.ok(Math.abs(fParams.data[0]-1)>1e-3||Math.abs(fParams.data[14])>1e-3,"invViewProj must be real inverse of camera viewProj, not identity");
  assert.ok(fLights.data[4]>0.99&&fLights.data[5]<0.3&&fLights.data[5]>0.2&&fLights.data[6]<0.07,"hex spot light #ff8844 decodes to linear RGB");
+ h.fake.state.writeBufferCalls.length=0;
+ const scaledBundle=structuredClone(soloBundle);scaledBundle.computeBudgetScale=0.25;
+ h.renderer.render(scaledBundle,{width:64,height:64});
+ const scaledParams=h.fake.state.writeBufferCalls.find((w:{data?:{length:number}})=>w.data&&w.data.length===64);
+ assert.ok(scaledParams&&scaledParams.data[52]<160&&scaledParams.data[54]<64,"computeBudgetScale<1 scales VolumetricFog froxel grid dispatch");
 
  const offState=a.createSceneState({scene:{environment:{volumetricFog:{enabled:false,baseDensity:0.025}}}});
  assert.equal(offState.environment.volumetricFog,null);

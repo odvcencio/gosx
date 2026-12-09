@@ -206,3 +206,38 @@ func TestExplicitLegacyRequirementsAreAdvertised(t *testing.T) {
 		t.Errorf("hubs chunk advertised without a requirement: %q", got)
 	}
 }
+
+func TestOpenGameFeaturePublishesItsLazySDKChunkWithoutLoadingIt(t *testing.T) {
+	m := &buildmanifest.Manifest{}
+	m.Runtime.BootstrapRuntime = buildmanifest.HashedAsset{File: "bootstrap-runtime.loader.js", Hash: "loader"}
+	m.Runtime.Features = map[string]buildmanifest.HashedAsset{
+		"opengame":     {File: "bootstrap-feature-opengame.aaaa.js", Hash: "aaaa"},
+		"opengame-sdk": {File: "bootstrap-feature-opengame-sdk.bbbb.js", Hash: "bbbb"},
+	}
+	r := NewRenderer("page")
+	if err := r.ApplyBuildManifest(m, "/gosx/assets"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RequireFeature("opengame"); err != nil {
+		t.Fatal(err)
+	}
+	paths := r.FeaturePaths()
+	if paths["opengame"] != "/gosx/assets/runtime/bootstrap-feature-opengame.aaaa.js" ||
+		paths["opengame-sdk"] != "/gosx/assets/runtime/bootstrap-feature-opengame-sdk.bbbb.js" {
+		t.Fatalf("paths = %v", paths)
+	}
+	if got := r.explicitFeatures(); len(got) != 1 || got[0] != "opengame" {
+		t.Fatalf("the loader would load %v; only opengame may load at page start", got)
+	}
+	if hints := gosx.RenderHTML(r.PreloadHints()); strings.Contains(hints, "opengame-sdk") {
+		t.Fatalf("the SDK chunk is preloaded for every page: %s", hints)
+	}
+	// A page that does not require the feature publishes neither.
+	other := NewRenderer("page")
+	if err := other.ApplyBuildManifest(m, "/gosx/assets"); err != nil {
+		t.Fatal(err)
+	}
+	if p := other.FeaturePaths(); len(p) != 0 {
+		t.Fatalf("a page that did not opt in publishes %v", p)
+	}
+}

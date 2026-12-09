@@ -101,3 +101,42 @@ func TestStaticExportShipsDeformableChunk(t *testing.T) {
 		t.Fatalf("exported page lacks the relative %s:\n%s", want, rewritten)
 	}
 }
+
+func TestStaticExportShipsClusteredLightsForDynamicToggle(t *testing.T) {
+	dist, out := t.TempDir(), t.TempDir()
+	files := map[string]string{
+		"bootstrap-feature-scene3d.b1.js":                  "base",
+		"bootstrap-feature-scene3d-clustered-lights.cl.js": "clustered lights chunk",
+	}
+	for name, body := range files {
+		mustWriteFile(t, filepath.Join(dist, "assets", "runtime", name), body)
+	}
+	manifest := &BuildManifest{}
+	manifest.Runtime.BootstrapFeatureScene3D = HashedAsset{File: "bootstrap-feature-scene3d.b1.js", Hash: "b1"}
+	manifest.Runtime.Features = map[string]HashedAsset{
+		"scene3d-clustered-lights": {File: "bootstrap-feature-scene3d-clustered-lights.cl.js", Hash: "cl"},
+	}
+
+	r := island.NewRenderer("main")
+	r.ApplyBuildManifest(manifest, "/gosx/assets")
+	props := json.RawMessage(`{"scene":{"environment":{"clusteredLighting":false}}}`)
+	r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: props}, gosx.Text(""))
+	page := "<!doctype html><html><head></head><body>" + gosx.RenderHTML(r.BootstrapScript()) + "</body></html>"
+
+	refs := map[string]struct{}{}
+	addExportRuntimeAssetRefs(refs, page)
+	if err := stageManifestCompatibilityRuntime(dist, manifest, out, sortedExportRuntimeAssetRefs(refs)); err != nil {
+		t.Fatal(err)
+	}
+	rewritten, err := rewriteStaticExportHTMLWith("/play", page, staticRewriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "gosx", "assets", "runtime", "bootstrap-feature-scene3d-clustered-lights.cl.js"))
+	if err != nil || string(got) != "clustered lights chunk" {
+		t.Fatalf("export did not copy clustered-lights chunk: %q, %v (refs %v)", got, err, sortedExportRuntimeAssetRefs(refs))
+	}
+	if want := `data-gosx-scene3d-clustered-lights-url="../gosx/assets/runtime/bootstrap-feature-scene3d-clustered-lights.cl.js"`; !strings.Contains(rewritten, want) {
+		t.Fatalf("exported page lacks %s:\n%s", want, rewritten)
+	}
+}

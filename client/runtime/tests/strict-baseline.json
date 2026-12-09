@@ -170,7 +170,7 @@
   "../js/scene3d-alpha-mask-typed.test.ts": 21,
   "../js/scene3d-alpha-mask.test.ts": 48,
   "../js/scene3d-animation-graph.bench.mts": 46,
-  "../js/scene3d-animation-graph.test.mts": 150,
+  "../js/scene3d-animation-graph.test.mts": 148,
   "../js/scene3d-asset-ext-uv1.test.ts": 63,
   "../js/scene3d-atmosphere-tier.test.ts": 9,
   "../js/scene3d-atmosphere.test.ts": 30,

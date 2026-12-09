@@ -51,6 +51,7 @@
     if (sample) state.missingRendererSamples = 0;
     else if (rendererTimingLocked) state.missingRendererSamples += 1;
     else state.missingRendererSamples = 0;
+    if (state.rungPinned) return false;
     const rendererTimingStale = rendererTimingLocked && state.missingRendererSamples >= state.rendererTimingFallbackFrames;
     if (!sample && (!rendererTimingLocked || (rendererTimingStale && state.gpuBudget !== true)) && rafIntervalMS > 0 && cpuDurationMS >= 0) {
       sample = {
@@ -687,7 +688,7 @@
     }
     const rung = (state.ladder && state.ladder[state.rungIndex]) || null;
     mount.__gosxScene3DQualityState = {
-      enabled: true,
+      enabled: !state.rungPinned,
       mode: "ladder",
       rungIndex: state.rungIndex,
       rungName: rung ? rung.name : "",

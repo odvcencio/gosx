@@ -27,6 +27,30 @@ package scene
 //	gate.Add(boot.CountTask("shaders", 1, surface.ShaderWarmupProgress))
 type ShaderWarmup struct {
 	Materials []WarmupMaterial
+	// PostEffects names post-processing effects to pre-compile at boot
+	// (e.g., "dof", "taa", "bloom", "ssao", "volumetricFog", "toneMapping").
+	// Including "dof" also pre-warms the MSAA depth resolve pipeline
+	// ("post-depth-resolve") when MSAA is active.
+	PostEffects []string
+	// PostEffectVariants pre-compiles effects whose settings select the shader
+	// pipeline, such as Bloom{Mode: "mip"}.
+	PostEffectVariants []PostEffect
+	// Particles declares particle burst draw variants (soft-points,
+	// compute-particle-builtin, and taa-particle-mask) to pre-compile at boot.
+	Particles []WarmupParticles
+}
+
+// WarmupParticles lists particle burst pipeline variants to pre-compile
+// before the first frame so mid-game bursts never stall on shader creation.
+type WarmupParticles struct {
+	// Blend selects the particle blend pipeline (BlendAlpha or BlendAdditive).
+	Blend MaterialBlendMode
+	// Soft compiles the soft-points depth-faded continuation pipeline.
+	Soft bool
+	// Compute compiles the compute-particle-builtin simulation pipeline.
+	Compute bool
+	// ParticleMask compiles the TAA particle-mask pipeline when TAA is active.
+	ParticleMask bool
 }
 
 // WarmupMaterial is one material in one draw variant. Add one entry per
@@ -76,10 +100,50 @@ func (w *ShaderWarmup) legacyProps() map[string]any {
 		setInt(record, "instances", entry.Instances)
 		materials = append(materials, record)
 	}
-	if len(materials) == 0 {
+	postEffects := make([]any, 0, len(w.PostEffects)+len(w.PostEffectVariants))
+	for _, kind := range w.PostEffects {
+		if kind == "" {
+			continue
+		}
+		postEffects = append(postEffects, map[string]any{"kind": kind})
+	}
+	for _, effect := range (PostFX{Effects: w.PostEffectVariants}).sceneIR() {
+		postEffects = append(postEffects, effect.legacyProps())
+	}
+	particles := make([]any, 0, len(w.Particles))
+	for _, p := range w.Particles {
+		if !p.Soft && !p.Compute && !p.ParticleMask && p.Blend == "" {
+			continue
+		}
+		rec := map[string]any{}
+		if p.Blend != "" {
+			rec["blend"] = string(p.Blend)
+		}
+		if p.Soft {
+			rec["soft"] = true
+		}
+		if p.Compute {
+			rec["compute"] = true
+		}
+		if p.ParticleMask {
+			rec["particleMask"] = true
+		}
+		particles = append(particles, rec)
+	}
+	if len(materials) == 0 && len(postEffects) == 0 && len(particles) == 0 {
 		return nil
 	}
-	return map[string]any{"materials": materials}
+	out := map[string]any{}
+	if len(materials) > 0 {
+		out["materials"] = materials
+	}
+	if len(postEffects) > 0 {
+		out["postEffects"] = postEffects
+	}
+	if len(particles) > 0 {
+		out["particles"] = particles
+	}
+	return out
 }
 
 // shaderWarmupGateCounts maps published warm-up progress onto boot gate

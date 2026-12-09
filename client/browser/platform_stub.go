@@ -16,6 +16,7 @@ func (*Timer) Active() bool                      { return false }
 func (*Timer) Stop()                             {}
 func (*Timer) Dispose()                          {}
 func CurrentLocation() Location                  { return Location{} }
+func BundledAsset(string) (bool, bool)           { return false, false }
 func Navigate(string)                            {}
 func ReplaceHistory(string)                      {}
 func Reload()                                    {}

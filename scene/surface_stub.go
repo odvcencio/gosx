@@ -66,3 +66,5 @@ func (*Surface) OnFrameSubmitted(func(MountFrameSubmission)) (func(), error) {
 func (*Surface) CancelFrameRequest(string) error { return errSurfaceBrowser }
 
 func (*Surface) FrameStats() (FrameStats, error) { return FrameStats{}, errSurfaceBrowser }
+
+func (*Surface) Diagnostics() (FrameDiagnostics, error) { return FrameDiagnostics{}, errSurfaceBrowser }

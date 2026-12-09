@@ -58,3 +58,24 @@ func TestNodeSpreadCannotInstallFrameworkBindings(t *testing.T) {
 		t.Fatalf("authored binding dropped: %s", got)
 	}
 }
+
+func TestNodeRenderKeepsDataURLOnIconLinkOnly(t *testing.T) {
+	icon := RenderHTML(El("link", Attrs(Attr("rel", "icon"), Attr("href", "data:,"))))
+	if !strings.Contains(icon, `href="data:,"`) {
+		t.Fatalf("icon link lost its empty data URL: %s", icon)
+	}
+	svg := RenderHTML(El("link", Attrs(Attr("rel", "shortcut icon"), Attr("href", "data:image/svg+xml,%3Csvg/%3E"))))
+	if !strings.Contains(svg, `href="data:image/svg+xml,%3Csvg/%3E"`) {
+		t.Fatalf("icon link lost its image data URL: %s", svg)
+	}
+	for _, node := range []Node{
+		El("a", Attrs(Attr("href", "data:,"))),
+		El("link", Attrs(Attr("rel", "stylesheet"), Attr("href", "data:,"))),
+		El("link", Attrs(Attr("rel", "icon"), Attr("href", "data:text/html,x"))),
+		El("link", Attrs(Attr("rel", "icon"), Attr("href", "javascript:x"))),
+	} {
+		if got := RenderHTML(node); !strings.Contains(got, `href="#"`) {
+			t.Fatalf("unsafe URL kept: %s", got)
+		}
+	}
+}

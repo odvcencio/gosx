@@ -371,6 +371,7 @@ var runtimeExcludableAssetRoles = map[string][]string{
 	"hubs":        {"bootstrap-feature-hubs.js", "bootstrap-feature-hub-document.js", "bootstrap-feature-netplay.js", "bootstrap-feature-arcade-audio.js"},
 	"controllers": {"bootstrap-feature-controllers.js", "bootstrap-controller-input.js"},
 	"workbench":   {"bootstrap-feature-workbench.js"},
+	"opengame":    {"bootstrap-feature-opengame.js", "bootstrap-feature-opengame-sdk.js"},
 	"motion":      {"bootstrap-feature-motion-transport.js", "bootstrap-feature-motion-svg.js", "bootstrap-feature-motion-scene.js", "bootstrap-feature-motion-track.js"},
 	"textlayout":  {"bootstrap-feature-textlayout.js"},
 	"scene3d": {
