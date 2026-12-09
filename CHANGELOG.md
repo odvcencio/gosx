@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.63.0
+
 ### Fixed
 
 - GSXR binary frames now reach the page over a hub. The browser runtime used to
