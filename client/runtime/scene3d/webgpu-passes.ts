@@ -2196,10 +2196,11 @@
     var currentPipelineKind = "";
     var objectDepthWrite = depthWrite, worldBuffersBound = false, lean = false;
     function bindMeshAttribute(attr, obj, offset, count) {
+      if (defRec) { if (defRec.bind(pass, attr)) return true; if (attr.source !== "custom") return false; }
       return webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, attr, obj, offset, count);
     }
-    function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "") {
-      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(obj, material);
+    function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "", forceDoubleSided = false) {
+      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = forceDoubleSided || wgpuObjectIsDoubleSided(obj, material);
       var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
       if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
@@ -2212,9 +2213,12 @@
       lastReceiveShadow = null;
       lastMaterialOwner = null;
     }
+    const recDraw = () => { if (frameRequest) frameRequest.record(obj.id); if (stats) stats.meshDrawCalls = (stats.meshDrawCalls || 0) + 1; };
     for (var i = 0; i < objectList.length; i++) {
       var obj = objectList[i];
-      if (obj._crowdBatch === true || obj._crowdSkin || drawState?.deformableSkipIds?.has(obj.id)) continue;
+      if (obj._crowdBatch === true || obj._crowdSkin) continue;
+      var defRec = drawState?.deformableHost?.getDrawRecord?.(obj.id);
+      if (!defRec && drawState?.deformableSkipIds?.has(obj.id)) continue;
       var matIndex = sceneNumber(obj.materialIndex, 0);
       var mat = materials[matIndex] || null;
       objectDepthWrite = sceneOverlayDepthState(obj, drawState.pipeState.wboitActive ? false : sceneTransmissionDepthWrite(obj, mat, depthWrite));
@@ -2223,7 +2227,7 @@
       var count = obj.vertexCount;
       var isSkinned = webGPUObjectIsSkinned(obj);
       var computedMorphRecord = !isSkinned ? webGPUObjectComputedMorphDrawRecord(obj) : null;
-      if (isSkinned || computedMorphRecord || obj.retainedGeometry) worldBuffersBound = false;
+      if (isSkinned || computedMorphRecord || obj.retainedGeometry || defRec) worldBuffersBound = false;
       // cullMode: "back" is getSelenaPipeline's own default (every OTHER
       // caller passes no options and relies on it -- see the comment on
       // pipelineCullMode there). obj.doubleSided opts a single mesh object
@@ -2262,16 +2266,16 @@
       // render/bundle/shadow_drift_test.go measures that move and pins all
       // three settings. See client/js/12-scene-geometry-winding.test.mjs for
       // the winding numbers.
-      var reflectedDirect = sceneWebGPUObjectReflected(obj);
-      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, obj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
+      var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj), selenaObj = defRec ? defRec.owner : obj;
+      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, selenaObj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
       if (selenaResource) {
         worldBuffersBound = false;
-        var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(obj, reflectedDirect);
+        var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(selenaObj, reflectedDirect);
         if (currentPipelineKind !== selenaKey) {
           pass.setPipeline(wgpuRequirePipeline(selenaResource.pipeline));
           currentPipelineKind = selenaKey;
         }
-        var selenaBG = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, mat, selenaResource, obj);
+        var selenaBG = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, mat, selenaResource, selenaObj);
         if (selenaBG) {
           pass.setBindGroup(0, selenaBG);
           var allBound = true;
@@ -2284,28 +2288,25 @@
           // Fail closed: skip the whole object (and its draw-call stat)
           // when any declared attribute could not be bound.
           if (!allBound) continue;
-          var selenaIndexCount = webGPUSelenaIndexCount(drawState.meshState, device, pass, obj);
-          if (selenaIndexCount > 0) pass.drawIndexed(selenaIndexCount);
-          else pass.draw(count);
-          if (frameRequest) frameRequest.record(obj.id);
-          if (stats) stats.meshDrawCalls = (stats.meshDrawCalls || 0) + 1;
-          continue;
+          if (defRec) defRec.draw(pass, true);
+          else { var selenaIndexCount = webGPUSelenaIndexCount(drawState.meshState, device, pass, obj); if (selenaIndexCount > 0) pass.drawIndexed(selenaIndexCount); else pass.draw(count); }
+          recDraw(); continue;
         }
       }
       if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
       const getMatBG = (m: any, r: any, o: any) => createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, m, r, o, lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout);
       const uv1 = window.__gosx_scene3d_asset_ext.uv1;
-      if (isSkinned) {
-        bindPBRPipeline(reflectedDirect, mat);
-        var skinnedOwner = mat || obj;
-        if (matIndex !== lastMaterialIndex || receiveShadow !== lastReceiveShadow || skinnedOwner !== lastMaterialOwner) {
-          pass.setBindGroup(1, webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG), [0]);
-          lastModelOffset = 0; lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = skinnedOwner;
+      if (isSkinned || defRec) {
+        bindPBRPipeline(reflectedDirect, mat, "", defRec?.doubleSided);
+        var dynBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG), dynOwner = defRec ? dynBG : (mat || obj);
+        if (matIndex !== lastMaterialIndex || receiveShadow !== lastReceiveShadow || dynOwner !== lastMaterialOwner || lastModelOffset !== 0) {
+          pass.setBindGroup(1, dynBG, [0]); lastModelOffset = 0; lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = dynOwner;
         }
-        if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count)) {
+        if (defRec) { defRec.draw(pass); recDraw(); }
+        else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count)) {
           var sIdx = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
           if (sIdx > 0) pass.drawIndexed(sIdx); else pass.draw(count);
-          if (frameRequest) frameRequest.record(obj.id); if (stats) stats.meshDrawCalls = (stats.meshDrawCalls || 0) + 1;
+          recDraw();
         }
         continue;
       }
@@ -2318,7 +2319,6 @@
         pass.setBindGroup(1, matBG, drawState.modelDynamicOffsets);
         lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = matBG; lastModelOffset = modelOffset;
       }
-      const recDraw = () => { if (frameRequest) frameRequest.record(obj.id); if (stats) stats.meshDrawCalls = (stats.meshDrawCalls || 0) + 1; };
       if (computedMorphRecord) {
         if (!webGPUBindComputedMorphBuffer(pass, 0, computedMorphRecord.positionBuffer, count, 3) ||
             !webGPUBindComputedMorphBuffer(pass, 1, computedMorphRecord.normalBuffer, count, 3) ||

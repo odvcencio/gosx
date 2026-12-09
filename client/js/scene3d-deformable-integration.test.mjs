@@ -335,13 +335,18 @@ test("mount, backend selector, and WebGPU renderer source-set wire lazy deformab
   assert.match(mountSrc, /setDeformableWind\(/);
   assert.match(backendSrc, /function scenePrefersWebGPU\([\s\S]*?deformables/);
 
+  assert.match(combinedWebgpuSrc, /deformableHost\?\.getDrawRecord\?\.\(obj\.id\)/);
+  assert.match(combinedWebgpuSrc, /defRec\.bind\(/);
+  assert.match(combinedWebgpuSrc, /defRec\.draw\(/);
   assert.match(combinedWebgpuSrc, /deformableSkipIds\?\.has\(obj\.id\)/);
   assert.match(combinedWebgpuSrc, /deformableHost\.drawShadows\(pass,\s*lightMatrix,\s*drawState,\s*device\)/);
   assert.match(combinedWebgpuSrc, /__gosx_scene3d_deformable_api\?\.createDeformableHost/);
   assert.match(combinedWebgpuSrc, /syncAndStep\(encoder,\s*bundle/);
-  assert.match(combinedWebgpuSrc, /s\.deformableHost\.prepareDraw\(/);
-  assert.match(combinedWebgpuSrc, /s\.deformableHost\.drawMain\(mainPass,/);
+  assert.match(combinedWebgpuSrc, /s\.deformableHost\?\.hasActive\(\)/);
   assert.match(combinedWebgpuSrc, /s\.deformableHost\?\.dispose\(\)/);
+  assert.doesNotMatch(combinedWebgpuSrc, /deformableHost\.prepareDraw/);
+  assert.doesNotMatch(combinedWebgpuSrc, /deformableHost\.drawMain/);
+  assert.doesNotMatch(combinedWebgpuSrc, /WGSL_DEFORMABLE_CLOTH_SURFACE/);
 });
 
 test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers each", (t) => {
@@ -354,16 +359,13 @@ test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers e
   const api = ctx.__gosx_scene3d_deformable_api;
   const shaders = {
     ...api.WGSL_NEDO_V2_SHADERS,
-    clothSurface: api.WGSL_DEFORMABLE_CLOTH_SURFACE,
     shadowVertex: api.WGSL_DEFORMABLE_SHADOW_VERTEX,
   };
   assert.ok(api.WGSL_NEDO_V2_SHADERS && Object.keys(api.WGSL_NEDO_V2_SHADERS).length >= 11);
   assert.equal(typeof api.WGSL_NEDO_V2_SHADERS.WGSL_NEDO_V2_ENCODE_NORM1, "string");
   assert.equal(typeof api.WGSL_NEDO_V2_SHADERS.WGSL_NEDO_V2_BLOCK_DIR, "string");
-  assert.equal(typeof api.WGSL_DEFORMABLE_CLOTH_SURFACE, "string");
+  assert.equal(api.WGSL_DEFORMABLE_CLOTH_SURFACE, undefined);
   assert.equal(typeof api.WGSL_DEFORMABLE_SHADOW_VERTEX, "string");
-  assert.ok(api.WGSL_DEFORMABLE_CLOTH_SURFACE.includes("if (rawExp < 0.0)"));
-  assert.ok(api.WGSL_DEFORMABLE_CLOTH_SURFACE.includes("1.055 * pow"));
 
   const tmpDir = fs.mkdtempSync(path.join(REPO_ROOT, ".tmp-naga-v2-"));
   try {
@@ -393,7 +395,7 @@ test("deformableHost is inert and zero-overhead when bundle has no deformables",
   assert.equal(state.buffers.length, 0);
   assert.equal(state.computePasses.length, 0);
   assert.equal(host.drawShadows({}, null, s.drawState, device), 0);
-  assert.equal(host.drawMain({}, { bundle: {}, materials: [], format: "rgba16float", samples: 1 }), 0);
+  assert.equal(host.getDrawRecord("banner"), null);
   host.dispose();
 });
 
@@ -474,7 +476,7 @@ test("usePhysicsColliders=false vs true controls collider packing inside deforma
   host.dispose();
 });
 
-test("prepareDraw stages uniforms before render pass, respects usePostProcessing exposure, and disposes cleanly", async () => {
+test("getDrawRecord exposes live GPU buffers, Selena identity owner, and tangents without cloth draw bypass", async () => {
   const fetchCalls = [];
   const warned = [];
   const fetchMock = (url) => {
@@ -523,39 +525,45 @@ test("prepareDraw stages uniforms before render pass, respects usePostProcessing
   assert.deepEqual(fetchCalls, ["/models/missing-nedo.mll"]);
   assert.equal(warned.length, 1, "failed weight fetch should log one console.warn per URL");
 
-  // prepareDraw stages cloth uniforms prior to mainPass; drawMain emits zero queue.writeBuffer calls
-  const drawOpts = {
-    bundle,
-    materials: bundle.materials,
-    cam: { x: 0, y: 1.8, z: 4.5 },
-    viewProj: s.uniformState.scratchSelenaViewProjection,
-    shadowLightMatrix: shadowSlot0.cascades[0].lightMatrix,
-    format: "rgba16float",
-    samples: 1,
-    selectiveBloom: false,
-    usePostProcessing: true,
-  };
-  assert.equal(host.prepareDraw(drawOpts), 1);
-  const writesAfterPrepare = state.writeBufferCalls.length;
-  const clothUniformWrites = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-banner-cloth");
-  assert.equal(clothUniformWrites.length, 1);
-  assert.equal(clothUniformWrites[0].byteLength, 496);
-  const uF32Post = new Float32Array(clothUniformWrites[0].bytes.buffer);
-  assert.equal(uF32Post[87], -1.0, "usePostProcessing=true must write exposure=-1.0 to emit linear HDR without double tone-mapping");
+  const rec = host.getDrawRecord("banner");
+  assert.ok(rec, "getDrawRecord must return active record for target object");
+  assert.ok(rec.positions && rec.normals && rec.uvs && rec.tangents && rec.strainAO && rec.indices);
+  assert.equal(rec.doubleSided, true);
+  assert.ok(rec.indexCount > 0 && rec.numVerts > 0);
+  assert.equal(rec.selenaOwner?.id ?? rec.owner.id, "banner");
+  assert.equal(rec.owner.directVertices, false, "world-space deformables must use identity model matrix in Selena");
+  assert.equal(rec.owner.doubleSided, true);
+  assert.equal(host.getDrawRecord("unknown-id"), null);
+
+  // bind binds builtin and custom strainAO slots cleanly and rejects unknown custom names
+  const attrPass = encoder.beginRenderPass({ label: "selena-attr-check" });
+  assert.equal(rec.bind(attrPass, { source: "positions", components: 3, slot: 0 }), true);
+  assert.equal(rec.bind(attrPass, { source: "normals", components: 3, slot: 1 }), true);
+  assert.equal(rec.bind(attrPass, { source: "uvs", components: 2, slot: 2 }), true);
+  assert.equal(rec.bind(attrPass, { source: "tangents", components: 4, slot: 3 }), true);
+  assert.equal(rec.bind(attrPass, { source: "custom", name: "strainAO", components: 4, slot: 4 }), true);
+  assert.equal(rec.bind(attrPass, { source: "custom", name: "otherAttr", components: 4, slot: 5 }), false);
+  rec.draw(attrPass, false);
+  rec.draw(attrPass, true);
+  attrPass.end();
+
+  const tangentWrites = state.writeBufferCalls.filter((w) => String(w.buf.label).includes("gosx-deformable-tangent-banner-cloth"));
+  assert.equal(tangentWrites.length, 1);
+  assert.equal(tangentWrites[0].byteLength, rec.numVerts * 16);
+  const tangF32 = new Float32Array(tangentWrites[0].bytes.buffer);
+  assert.deepEqual([tangF32[0], tangF32[1], tangF32[2], tangF32[3]], [1, 0, 0, 1]);
+
+  const clothUniformBuffers = state.buffers.filter((b) => String(b.label).includes("gosx-deformable-cloth-u-"));
+  assert.equal(clothUniformBuffers.length, 0, "bespoke cloth uniform buffers must not be allocated");
 
   const shadowPass = encoder.beginRenderPass({ label: "shadow-pass" });
   assert.equal(host.drawShadows(shadowPass, shadowSlot0.cascades[0].lightMatrix, s.drawState, device), 1);
   shadowPass.end();
 
-  const mainPass = encoder.beginRenderPass({ label: "main-pass" });
-  assert.equal(host.drawMain(mainPass, drawOpts), 1);
-  mainPass.end();
-  assert.equal(state.writeBufferCalls.length, writesAfterPrepare, "drawMain must perform 0 queue.writeBuffer calls when prepareDraw already ran");
-
   const stats = ctx.__gosx_scene3d_deformable_api.stats;
   assert.ok(stats && stats.systemsCreated >= 1, "stats.systemsCreated must increment");
   assert.ok(stats.steps >= 2, "stats.steps must track simulated frames");
-  assert.equal(stats.draws, 1, "stats.draws must track main cloth draws");
+  assert.equal(stats.draws, 2, "stats.draws must increment via draw calls");
   assert.equal(stats.shadowDraws, 1, "stats.shadowDraws must track shadow draws");
   assert.equal(stats.weightsFailed, 1, "stats.weightsFailed must record failed weight fetch once");
   assert.equal(stats.activeCount, 1, "stats.activeCount must reflect active deformables");
@@ -563,16 +571,12 @@ test("prepareDraw stages uniforms before render pass, respects usePostProcessing
   assert.ok(stats.lastLatentDim > 0);
   assert.ok(stats.lastPassesEncoded >= 0);
 
-  // When usePostProcessing=false, env.exposure (2.25) is applied
-  assert.equal(host.prepareDraw({ ...drawOpts, usePostProcessing: false }), 1);
-  const latestClothWrite = state.writeBufferCalls[state.writeBufferCalls.length - 1];
-  const uF32Direct = new Float32Array(latestClothWrite.bytes.buffer);
-  assert.equal(uF32Direct[87], 2.25);
-
   host.dispose();
   assert.equal(host.hasActive(), false);
+  assert.equal(host.getDrawRecord("banner"), null);
   assert.equal(s.drawState.deformableSkipIds, null);
-  assert.ok(state.destroyed.length > 0);
+  assert.ok(state.destroyed.includes(rec.uvs));
+  assert.ok(state.destroyed.includes(rec.tangents));
 });
 
 test("structural configKey rebuilds on pin/material change while live-updating windCoupling/friction, and reads s.canvas.parentNode timeScale/wind", () => {
@@ -620,52 +624,6 @@ test("structural configKey rebuilds on pin/material change while live-updating w
   host.dispose();
 });
 
-test("default white attenuationColor [1,1,1] falls back to warm base-tinted cloth SSS while custom tint is honored", () => {
-  const { device, state } = makeMockWebGPUDevice();
-  const ctx = loadDeformableHostSandbox();
-  const { s } = makeRendererState(device);
-  const host = createHost(ctx, s);
-  const enc = device.createCommandEncoder();
-
-  const bundle = {
-    meshObjects: [{ id: "banner", kind: "plane", materialIndex: 0, bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } }],
-    materials: [{ color: "#8c1420", roughness: 0.78, attenuationColor: [1, 1, 1] }],
-    deformables: [{ id: "b1", targetObjectId: "banner", kind: "cloth", pinnedVertices: [0, 20] }],
-  };
-
-  assert.equal(host.syncAndStep(enc, bundle, 1 / 60, {}), 1);
-  assert.equal(host.prepareDraw({
-    bundle,
-    materials: bundle.materials,
-    cam: { x: 0, y: 1.5, z: 4 },
-    viewProj: s.uniformState.scratchSelenaViewProjection,
-    format: "rgba16float",
-    samples: 1,
-    usePostProcessing: true,
-  }), 1);
-
-  const defaultWrite = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-b1").pop();
-  const uDefault = new Float32Array(defaultWrite.bytes.buffer);
-  assert.ok(uDefault[76] > uDefault[77] && uDefault[77] < 0.25 && uDefault[78] < 0.25, "default white attenuationColor must fall back to warm crimson-tinted SSS, not white [1,1,1]");
-
-  // Custom tinted attenuationColor must be honored
-  bundle.materials[0].attenuationColor = [0.2, 0.9, 0.4];
-  assert.equal(host.prepareDraw({
-    bundle,
-    materials: bundle.materials,
-    cam: { x: 0, y: 1.5, z: 4 },
-    viewProj: s.uniformState.scratchSelenaViewProjection,
-    format: "rgba16float",
-    samples: 1,
-    usePostProcessing: true,
-  }), 1);
-  const customWrite = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-b1").pop();
-  const uCustom = new Float32Array(customWrite.bytes.buffer);
-  assert.ok(uCustom[77] > uCustom[76] && uCustom[77] > 0.7, "explicit non-white attenuationColor must be respected");
-
-  host.dispose();
-});
-
 test("async createValidatedPipeline placeholders resolve via requirePipeline without exposing pipelineValidation", () => {
   const { device } = makeMockWebGPUDevice();
   const ctx = loadDeformableHostSandbox();
@@ -690,10 +648,7 @@ test("async createValidatedPipeline placeholders resolve via requirePipeline wit
     },
     shadowInfo() {
       return {
-        slot0: s.drawState.shadowSlots[0],
         bgl: s.drawState.pipeState.shadowBindGroupLayout,
-        cmpSampler: s.gpuRes.comparisonSampler,
-        dummyView: s.gpuRes.dummyShadowView,
       };
     },
   });
@@ -711,45 +666,29 @@ test("async createValidatedPipeline placeholders resolve via requirePipeline wit
   // Complete async pipeline compilation.
   for (const r of records) r.ready = true;
 
-  // Frame 2: compute pipelines resolve and step succeeds; render/shadow pipelines still compiling must return 0 safely without throwing out of an open pass.
+  // Step 2: compute pipelines resolve and step succeeds; shadow pipeline still compiling must return 0 safely without throwing out of an open pass.
   assert.equal(host.syncAndStep(enc, bundle, 1 / 60, {}), 1);
   assert.equal(host.stats.steps, 1, "steps must increment once async pipelines become ready");
 
-  const drawOpts = {
-    bundle,
-    materials: [],
-    cam: { x: 0, y: 1.5, z: 4 },
-    viewProj: s.uniformState.scratchSelenaViewProjection,
-    shadowLightMatrix: s.drawState.shadowSlots[0].cascades[0].lightMatrix,
-    format: "rgba16float",
-    samples: 1,
-    usePostProcessing: true,
-  };
+  const drawRecReady = host.getDrawRecord("banner");
+  assert.ok(drawRecReady, "getDrawRecord exposes live buffers immediately once system steps");
+
   const shadowPending = enc.beginRenderPass({ label: "shadow-pass-pending" });
   assert.equal(host.drawShadows(shadowPending, s.drawState.shadowSlots[0].cascades[0].lightMatrix, s.drawState, device), 0, "drawShadows must return 0 cleanly while shadow pipeline compiles");
   shadowPending.end();
-
-  const passPending = enc.beginRenderPass({ label: "main-pass-pending" });
-  assert.equal(host.drawMain(passPending, drawOpts), 0, "drawMain must return 0 cleanly while cloth pipeline compiles");
-  passPending.end();
-  assert.equal(host.stats.draws, 0);
   assert.equal(host.stats.shadowDraws, 0);
 
-  // Complete async render/shadow pipeline compilation and retry.
+  // Complete async shadow pipeline compilation and retry.
   for (const r of records) r.ready = true;
   const shadowReady = enc.beginRenderPass({ label: "shadow-pass-ready" });
   assert.equal(host.drawShadows(shadowReady, s.drawState.shadowSlots[0].cascades[0].lightMatrix, s.drawState, device), 1);
   shadowReady.end();
-  const passReady = enc.beginRenderPass({ label: "main-pass-ready" });
-  assert.equal(host.drawMain(passReady, drawOpts), 1);
-  passReady.end();
   assert.equal(host.stats.shadowDraws, 1, "shadowDraws must increment once shadow pipeline resolves");
-  assert.equal(host.stats.draws, 1, "draws must increment once render pipeline resolves");
 
   host.dispose();
 });
 
-test("multi-light packing, shared compute pass, zero steady-state geometry rebuilds, and cached parsed weights", async () => {
+test("shared compute pass, zero steady-state geometry rebuilds, and cached parsed weights", async () => {
   const cfgObj = {
     arch: "nedo_v1",
     latent_dim: 16,
@@ -878,23 +817,11 @@ test("multi-light packing, shared compute pass, zero steady-state geometry rebui
   assert.equal(meshBuilds, 2, "steady frame must perform 0 redundant buildClothMeshData calls");
   assert.ok(host.stats.pipelineCacheHits > 0, "second deformable must hit device compute pipeline cache");
 
-  host.prepareDraw({
-    bundle,
-    materials: bundle.materials,
-    cam: { x: 0, y: 1.5, z: 5 },
-    viewProj: s.uniformState.scratchSelenaViewProjection,
-    format: "rgba16float",
-    samples: 1,
-    usePostProcessing: true,
-  });
-  const shellWrite = state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-cloth-u-d2").pop();
-  assert.ok(shellWrite);
-  const sf32 = new Float32Array(shellWrite.bytes.buffer);
-  assert.ok(Math.abs(sf32[88] - 0.92) < 1e-4, "metalParams.x must encode metalness 0.92");
-  assert.ok(sf32[89] > 0.5, "metalParams.y must enable anisotropic brushed sheen on shell");
-  assert.equal(sf32[90], 1, "metalParams.z must encode 1 extra directional rim light");
-  assert.equal(sf32[95], 1, "extraLightPosType[0].w must be 1 for directional rim light");
-  assert.ok(sf32[110] > sf32[108], "blueish rim light linear b > r");
+  const rec1 = host.getDrawRecord("banner-a");
+  const rec2 = host.getDrawRecord("shell-b");
+  assert.ok(rec1 && rec2);
+  assert.equal(rec1.doubleSided, true);
+  assert.equal(rec2.doubleSided, true);
 
   host.dispose();
 });

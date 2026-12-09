@@ -890,11 +890,11 @@ test("3D tetrahedral soft-body system compiles and steps grad_tetra_neohookean +
   assert.ok(mock.state.buffers.every((b) => b.destroyed));
 });
 
-test("renderVelocity and WGSL_DEFORMABLE_CLOTH_SURFACE preserve required contracts", () => {
+test("renderVelocity preserves required contracts and removes bespoke cloth surface WGSL", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
   assert.equal(typeof api.WGSL_STRAIN_WRINKLE, "string");
   assert.equal(typeof api.WGSL_DEFORMABLE_VELOCITY_RENDER, "string");
-  assert.equal(typeof api.WGSL_DEFORMABLE_CLOTH_SURFACE, "string");
+  assert.equal(api.WGSL_DEFORMABLE_CLOTH_SURFACE, undefined);
 
   const { positions, triangles, pinned } = makeClothGrid3x3();
   const cloth = api.buildClothMeshData(positions, triangles, pinned);

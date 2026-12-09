@@ -50,33 +50,6 @@
     return Number.isFinite(n) ? n : fallback;
   }
 
-  function defaultSRGBToLinear(c: number): number {
-    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  }
-
-  function defaultColorRGBA(val: any, fallback: [number, number, number, number]): [number, number, number, number] {
-    if (Array.isArray(val) && val.length >= 3) {
-      return [
-        defaultNum(val[0], fallback[0]),
-        defaultNum(val[1], fallback[1]),
-        defaultNum(val[2], fallback[2]),
-        defaultNum(val[3], fallback[3]),
-      ];
-    }
-    if (typeof val === "string") {
-      const hex = val.trim().replace(/^#/, "");
-      if (hex.length === 6) {
-        const r = parseInt(hex.slice(0, 2), 16) / 255;
-        const g = parseInt(hex.slice(2, 4), 16) / 255;
-        const b = parseInt(hex.slice(4, 6), 16) / 255;
-        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-          return [r, g, b, 1.0];
-        }
-      }
-    }
-    return fallback;
-  }
-
   function isFetchableModelURL(url: string): boolean {
     if (!url) return false;
     return /^(https?:\/\/|\/|\.\/|\.\.\/|blob:|data:)/i.test(url);
@@ -590,24 +563,18 @@
     const onTelemetry = deps.onTelemetry || (() => {});
     const readShadowInfo: () => DeformableHostShadowInfo = deps.shadowInfo || (() => ({}));
     const destroyGPUResource = deps.destroyGPUResource || ((res: any) => {
-      if (res && typeof res.destroy === "function") res.destroy();
+      if (res && typeof res.destroy === "function") { try { res.destroy(); } catch (_err) {} }
     });
     const num = deps.number || defaultNum;
-    const colorRGBA = deps.colorRGBA || defaultColorRGBA;
-    const srgbToLinear = deps.srgbToLinear || defaultSRGBToLinear;
 
     const entries = new Map<string, any>();
+    const targetEntries = new Map<string, any>();
     const activeTargets = new Set<string>();
     const weightCache = new Map<string, { state: string; buffer: ArrayBuffer | null; parsed: any }>();
     const warnedFailedUrls = new Set<string>();
     const colliderScratch = new Float32Array(64 * 12);
     let shadowModule: any = null;
     let shadowPipeline: any = null;
-    let clothModule: any = null;
-    let clothBindGroupLayout: any = null;
-    let clothPipelineLayout: any = null;
-    const clothPipelines = new Map<string, any>();
-    let prepareSeq = 0;
     let disposed = false;
     const hostStats = {
       systemsCreated: 0,
@@ -643,15 +610,18 @@
       if (!entry) return;
       try { entry.system && typeof entry.system.dispose === "function" && entry.system.dispose(); } catch (_err) {}
       destroyGPUResource(entry.uvBuf);
-      destroyGPUResource(entry.clothUniformBuf);
+      destroyGPUResource(entry.tangentBuf);
       entry.uvBuf = null;
-      entry.clothUniformBuf = null;
-      entry.clothBindGroup = null;
+      entry.tangentBuf = null;
+      entry.selenaOwner = null;
+      entry.drawRecord = null;
+      entry.onDrawn = null;
     }
 
     function clearAllEntries(): void {
       entries.forEach((entry) => destroyEntry(entry));
       entries.clear();
+      targetEntries.clear();
       activeTargets.clear();
       hostStats.activeCount = 0;
       if (s && s.drawState) s.drawState.deformableSkipIds = null;
@@ -727,6 +697,7 @@
 
       if (enabledDefs.length === 0) {
         activeTargets.clear();
+        targetEntries.clear();
         if (s.drawState) s.drawState.deformableSkipIds = null;
         return 0;
       }
@@ -745,6 +716,7 @@
       const inlineTiming = Boolean(s.timingState && s.timingState.gpuTiming && !s.timingState.gpuFrameTimerUnusable);
       const hostOpts = { create: createValidatedPipeline, require: requirePipeline, validation: pipelineValidation, inlineTiming };
       activeTargets.clear();
+      targetEntries.clear();
 
       for (let di = 0; di < enabledDefs.length; di++) {
         const item = enabledDefs[di]!;
@@ -839,11 +811,59 @@
             usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
           });
           s.device.queue.writeBuffer(uvBuf, 0, geom.uvs);
-          const clothUniformBuf = s.device.createBuffer({
-            label: "gosx-deformable-cloth-u-" + item.key,
-            size: 496,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+          const tangents = new Float32Array(meshData.numVerts * 4);
+          for (let ti = 0; ti < meshData.numVerts; ti++) {
+            tangents[ti * 4] = 1.0;
+            tangents[ti * 4 + 3] = 1.0;
+          }
+          const tangentBuf = s.device.createBuffer({
+            label: "gosx-deformable-tangent-" + item.key,
+            size: Math.max(16, (tangents.byteLength + 3) & ~3),
+            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
           });
+          s.device.queue.writeBuffer(tangentBuf, 0, tangents);
+          const doubleSided = defKind === "softbody" ? Boolean(obj.doubleSided) : (obj.doubleSided !== false);
+          const selenaOwner = { id: targetId, doubleSided, directVertices: false };
+          const onDrawn = () => {
+            hostStats.draws++;
+            onTelemetry("deformable-surface", 1);
+          };
+          const drawRecord: any = {
+            positions: null,
+            normals: null,
+            uvs: uvBuf,
+            tangents: tangentBuf,
+            strainAO: null,
+            indices: null,
+            indexCount: meshData.numTris * 3,
+            numVerts: meshData.numVerts,
+            doubleSided,
+            owner: selenaOwner,
+            bind(pass: any, attr: any): boolean {
+              const src = attr.source, c = attr.components;
+              const buf = src === "positions" && c === 3 ? drawRecord.positions
+                : src === "normals" && c === 3 ? drawRecord.normals
+                : src === "uvs" && c === 2 ? drawRecord.uvs
+                : src === "tangents" && c === 4 ? drawRecord.tangents
+                : src === "custom" && (attr.name === "strainAO" || attr.name === "strain_ao") && c === 4 ? drawRecord.strainAO
+                : null;
+              if (!buf) return false;
+              pass.setVertexBuffer(attr.slot, buf);
+              return true;
+            },
+            draw(pass: any, selenaOnly = false): void {
+              if (!selenaOnly) {
+                pass.setVertexBuffer(0, drawRecord.positions);
+                pass.setVertexBuffer(1, drawRecord.normals);
+                pass.setVertexBuffer(2, drawRecord.uvs);
+                pass.setVertexBuffer(3, drawRecord.tangents);
+              }
+              pass.setIndexBuffer(drawRecord.indices, "uint32");
+              pass.drawIndexed(drawRecord.indexCount);
+              onDrawn();
+            },
+            onDrawn,
+          };
           entry = {
             id: item.key,
             targetObjectId: targetId,
@@ -853,15 +873,14 @@
             center: geom.center,
             system,
             uvBuf,
-            clothUniformBuf,
-            clothUniformF: new Float32Array(124),
-            clothBindGroup: null,
-            clothBindGroupShadowView: null,
-            lastPreparedSeq: -1,
+            tangentBuf,
+            selenaOwner,
+            onDrawn,
+            drawRecord,
             numVerts: meshData.numVerts,
             indexCount: meshData.numTris * 3,
             materialIndex: num(obj.materialIndex, 0),
-            doubleSided: defKind === "softbody" ? Boolean(obj.doubleSided) : (obj.doubleSided !== false),
+            doubleSided,
             castShadow: obj.castShadow !== false,
             receiveShadow: obj.receiveShadow !== false,
             lastTier: "",
@@ -876,6 +895,7 @@
           if (geom) entry.center = geom.center;
           entry.materialIndex = num(obj.materialIndex, 0);
           entry.doubleSided = defKind === "softbody" ? Boolean(obj.doubleSided) : (obj.doubleSided !== false);
+          if (entry.selenaOwner) entry.selenaOwner.doubleSided = entry.doubleSided;
           entry.castShadow = obj.castShadow !== false;
           entry.receiveShadow = obj.receiveShadow !== false;
           const nextModelUrl = String(solverIn.optimizerModel || def.optimizerModel || "").trim();
@@ -903,6 +923,7 @@
           entry.lastTier = tier;
         }
         activeTargets.add(targetId);
+        targetEntries.set(targetId, entry);
       }
 
       if (s.drawState) s.drawState.deformableSkipIds = activeTargets.size > 0 ? activeTargets : null;
@@ -1085,314 +1106,24 @@
       return drawn;
     }
 
-    function ensureClothPipeline(format: string, samples: number, doubleSided: boolean, selectiveBloom: boolean): any {
-      const api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_deformable_api : null;
-      if (!api || typeof api.WGSL_DEFORMABLE_CLOTH_SURFACE !== "string") return null;
-      if (!clothBindGroupLayout) {
-        clothBindGroupLayout = s.device.createBindGroupLayout({
-          label: "gosx-deformable-cloth-bgl",
-          entries: [
-            { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
-            { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d" } },
-            { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
-          ],
-        });
-        clothPipelineLayout = s.device.createPipelineLayout({ bindGroupLayouts: [clothBindGroupLayout] });
-      }
-      if (!clothModule) {
-        clothModule = s.device.createShaderModule({ label: "gosx-deformable-cloth-mod", code: api.WGSL_DEFORMABLE_CLOTH_SURFACE });
-      }
-      const key = format + "|" + samples + "|" + (doubleSided ? "ds" : "ccw") + "|" + (selectiveBloom ? "spec" : "std");
-      let pipe = clothPipelines.get(key);
-      if (!pipe) {
-        pipe = createValidatedPipeline(s.device, "render", {
-          label: "gosx-deformable-cloth-" + key,
-          layout: clothPipelineLayout,
-          vertex: {
-            module: clothModule,
-            entryPoint: "vs_deformable_cloth",
-            buffers: [
-              { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },
-              { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x3" }] },
-              { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },
-              { arrayStride: 16, attributes: [{ shaderLocation: 3, offset: 0, format: "float32x4" }] },
-            ],
-          },
-          fragment: {
-            module: clothModule,
-            entryPoint: "fs_deformable_cloth",
-            targets: selectiveBloom ? [{ format }, { format: "rgba16float", writeMask: 0 }] : [{ format }],
-          },
-          primitive: { topology: "triangle-list", cullMode: doubleSided ? "none" : "back" },
-          multisample: { count: samples },
-          depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
-        });
-        clothPipelines.set(key, pipe);
-      }
-      return pipe;
-    }
-
-    function writeEntryDrawState(entry: any, envCtx: ReturnType<typeof resolveDrawEnvironment>, opts: any): void {
-      const { env, materials, cam, viewProj, shadowView2D, hasShadowMap, lightMat, shadowTexel, ldx, ldy, ldz, sunIntensity, sunRGBA, sunBias, skyRGBA, gndRGBA, ambIntensity, extraLights } = envCtx;
-      const mat = materials[entry.materialIndex] || {};
-      const baseRGBA = colorRGBA(mat.baseColor || mat.color, [0.76, 0.22, 0.24, 1.0]);
-      const baseR = srgbToLinear(baseRGBA[0]);
-      const baseG = srgbToLinear(baseRGBA[1]);
-      const baseB = srgbToLinear(baseRGBA[2]);
-      const rough = Math.max(0.04, Math.min(0.98, num(mat.roughness, entry.kind === "softbody" ? 0.35 : 0.72)));
-      const metalVal = Math.max(0, Math.min(1, num(mat.metalness ?? mat.metallic, entry.kind === "shell" ? 0.92 : 0)));
-      const transVal = Math.max(0, Math.min(1, num(mat.transmission, 0)));
-      const isOpticalGel = transVal >= 0.1 || (entry.kind === "softbody" && rough <= 0.32 && metalVal < 0.35);
-      const isMetallicShell = !isOpticalGel && (metalVal >= 0.5 || entry.kind === "shell");
-      const surfaceMode = isOpticalGel ? 2 : (isMetallicShell ? 1 : 0);
-      const sheenAmt = mat.sheen !== undefined ? Math.max(0, Math.min(1, num(mat.sheen, 0))) : (surfaceMode === 0 ? 0.24 : 0.0);
-      const sheenRGBA: [number, number, number, number] = mat.sheenColor
-        ? colorRGBA(mat.sheenColor, [1, 1, 1, 1])
-        : [baseRGBA[0] * 0.5 + 0.5, baseRGBA[1] * 0.5 + 0.5, baseRGBA[2] * 0.5 + 0.5, 1];
-      const sheenRough = Math.max(0.07, Math.min(1.0, num(mat.sheenRoughness, 0.48)));
-
-      const u: Float32Array = entry.clothUniformF;
-      for (let mi = 0; mi < 16; mi++) {
-        u[mi] = viewProj ? (Number(viewProj[mi]) || 0) : (mi % 5 === 0 ? 1 : 0);
-        u[16 + mi] = mi % 5 === 0 ? 1 : 0;
-        u[32 + mi] = lightMat ? (Number(lightMat[mi]) || 0) : (mi % 5 === 0 ? 1 : 0);
-      }
-      u[48] = num(cam.x, 0); u[49] = num(cam.y, 2); u[50] = num(cam.z, 5);
-      u[51] = hasShadowMap && entry.receiveShadow ? 1.0 : 0.0;
-      u[52] = ldx; u[53] = ldy; u[54] = ldz; u[55] = sunIntensity;
-      u[56] = srgbToLinear(sunRGBA[0]);
-      u[57] = srgbToLinear(sunRGBA[1]);
-      u[58] = srgbToLinear(sunRGBA[2]);
-      u[59] = sunBias;
-      u[60] = skyRGBA[0];
-      u[61] = skyRGBA[1];
-      u[62] = skyRGBA[2];
-      u[63] = ambIntensity;
-      u[64] = gndRGBA[0];
-      u[65] = gndRGBA[1];
-      u[66] = gndRGBA[2];
-      u[67] = shadowTexel;
-      u[68] = baseR; u[69] = baseG; u[70] = baseB; u[71] = rough;
-      u[72] = srgbToLinear(sheenRGBA[0]) * sheenAmt;
-      u[73] = srgbToLinear(sheenRGBA[1]) * sheenAmt;
-      u[74] = srgbToLinear(sheenRGBA[2]) * sheenAmt;
-      u[75] = sheenRough;
-      const rawAtten = mat.attenuationColor ? colorRGBA(mat.attenuationColor, [1, 1, 1, 1]) : null;
-      const isDefaultWhiteAtten = !rawAtten || (
-        Math.abs(rawAtten[0] - 1) < 1e-3 &&
-        Math.abs(rawAtten[1] - 1) < 1e-3 &&
-        Math.abs(rawAtten[2] - 1) < 1e-3
-      );
-      const sssRGBA = !isDefaultWhiteAtten ? rawAtten : null;
-      u[76] = sssRGBA ? srgbToLinear(sssRGBA[0]) : Math.min(1.0, baseR * 1.15 + 0.08);
-      u[77] = sssRGBA ? srgbToLinear(sssRGBA[1]) : Math.min(1.0, baseG * 1.05 + 0.05);
-      u[78] = sssRGBA ? srgbToLinear(sssRGBA[2]) : Math.min(1.0, baseB * 0.95 + 0.04);
-      u[79] = isOpticalGel ? Math.max(0.75, transVal) : (isMetallicShell ? 0.0 : (transVal > 0 ? transVal : 0.24));
-      u[80] = isOpticalGel ? 8.0 : (isMetallicShell ? 56.0 : 48.0);
-      u[81] = isOpticalGel ? 0.0 : (isMetallicShell ? 0.04 : 0.08);
-      u[82] = isOpticalGel ? 6.0 : 12.0;
-      u[83] = isOpticalGel ? 0.08 : 0.28;
-      u[84] = isOpticalGel ? 0.52 : 0.72;
-      u[85] = 0.15;
-      u[86] = surfaceMode * 2 + (entry.doubleSided ? 1.0 : 0.0);
-      // Negative exposure outputs linear HDR for post-FX; positive applies ACES + sRGB encode.
-      u[87] = opts && opts.usePostProcessing ? -1.0 : Math.max(0.01, num(env.exposure, 1.0));
-      u[88] = metalVal;
-      u[89] = isMetallicShell ? Math.max(0.25, Math.min(0.92, 1.0 - rough * 0.65)) : 0.0;
-      u[90] = extraLights.length;
-      u[91] = Math.max(1.05, Math.min(2.2, num(mat.ior, 1.46)));
-      for (let ei = 0; ei < 4; ei++) {
-        const el = ei < extraLights.length ? extraLights[ei]! : null;
-        const pOff = 92 + ei * 4;
-        const cOff = 108 + ei * 4;
-        if (el) {
-          u[pOff + 0] = el.x; u[pOff + 1] = el.y; u[pOff + 2] = el.z; u[pOff + 3] = el.type;
-          u[cOff + 0] = el.r; u[cOff + 1] = el.g; u[cOff + 2] = el.b; u[cOff + 3] = el.invRange2;
-        } else {
-          u[pOff + 0] = 0; u[pOff + 1] = 0; u[pOff + 2] = 0; u[pOff + 3] = 0;
-          u[cOff + 0] = 0; u[cOff + 1] = 0; u[cOff + 2] = 0; u[cOff + 3] = 0;
-        }
-      }
-
-      s.device.queue.writeBuffer(entry.clothUniformBuf, 0, u);
-      const cmpSampler = readShadowInfo().cmpSampler;
-      if (!entry.clothBindGroup || entry.clothBindGroupShadowView !== shadowView2D) {
-        entry.clothBindGroup = s.device.createBindGroup({
-          label: "gosx-deformable-cloth-bg-" + entry.id,
-          layout: clothBindGroupLayout,
-          entries: [
-            { binding: 0, resource: { buffer: entry.clothUniformBuf } },
-            { binding: 1, resource: shadowView2D },
-            { binding: 2, resource: cmpSampler },
-          ],
-        });
-        entry.clothBindGroupShadowView = shadowView2D;
-      }
-    }
-
-    function resolveDrawEnvironment(opts: any) {
-      const bundle = (opts && opts.bundle) || {};
-      const materials: any[] = Array.isArray(opts && opts.materials) ? opts.materials : [];
-      const cam = (opts && opts.cam) || { x: 0, y: 2, z: 5 };
-      const viewProj = opts && opts.viewProj;
-      const sInfo = readShadowInfo();
-      const slot0 = sInfo.slot0 || null;
-      const shadowView2D = (slot0 && slot0.layerViews && slot0.layerViews[0]) || sInfo.dummyView;
-      const hasShadowMap = Boolean(slot0 && slot0.layerViews && slot0.layerViews[0]);
-      const lightMat = (slot0 && slot0.cascades && slot0.cascades[0] && slot0.cascades[0].lightMatrix) ||
-        (opts && opts.shadowLightMatrix) || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      const shadowTexel = 1.0 / Math.max(256, num(slot0 && slot0.size, 2048));
-
-      let keyLight: any = null;
-      const extraLights: Array<{ x: number; y: number; z: number; type: number; r: number; g: number; b: number; invRange2: number }> = [];
-      let hemiSkyR = 0, hemiSkyG = 0, hemiSkyB = 0;
-      let hemiGndR = 0, hemiGndG = 0, hemiGndB = 0;
-      let ambLightR = 0, ambLightG = 0, ambLightB = 0;
-
-      const lights: any[] = Array.isArray(bundle.lights) ? bundle.lights : [];
-      for (let li = 0; li < lights.length; li++) {
-        const lt = lights[li];
-        if (!lt) continue;
-        const kind = String(lt.kind || "").toLowerCase();
-        if (kind === "directional") {
-          if (!keyLight) {
-            keyLight = lt;
-          } else if (extraLights.length < 4) {
-            let ex = -num(lt.directionX, 0);
-            let ey = -num(lt.directionY, -1);
-            let ez = -num(lt.directionZ, 0);
-            const eLen = Math.hypot(ex, ey, ez) || 1;
-            const eInt = Math.max(0, num(lt.intensity, 1.0));
-            const eCol = colorRGBA(lt.color, [1, 1, 1, 1]);
-            extraLights.push({
-              x: ex / eLen,
-              y: ey / eLen,
-              z: ez / eLen,
-              type: 1.0,
-              r: srgbToLinear(eCol[0]) * eInt,
-              g: srgbToLinear(eCol[1]) * eInt,
-              b: srgbToLinear(eCol[2]) * eInt,
-              invRange2: 0.0,
-            });
-          }
-        } else if ((kind === "point" || kind === "spot") && extraLights.length < 4) {
-          const pInt = Math.max(0, num(lt.intensity, 1.0));
-          const pCol = colorRGBA(lt.color, [1, 1, 1, 1]);
-          const range = Math.max(0.5, num(lt.range ?? lt.distance, 18.0));
-          extraLights.push({
-            x: num(lt.x ?? lt.positionX, 0),
-            y: num(lt.y ?? lt.positionY, 2),
-            z: num(lt.z ?? lt.positionZ, 0),
-            type: 2.0,
-            r: srgbToLinear(pCol[0]) * pInt,
-            g: srgbToLinear(pCol[1]) * pInt,
-            b: srgbToLinear(pCol[2]) * pInt,
-            invRange2: 1.0 / (range * range),
-          });
-        } else if (kind === "hemisphere") {
-          const hInt = Math.max(0, num(lt.intensity, 0.5));
-          const sC = colorRGBA(lt.skyColor || lt.color, [0.85, 0.9, 1.0, 1.0]);
-          const gC = colorRGBA(lt.groundColor, [0.22, 0.2, 0.18, 1.0]);
-          hemiSkyR += srgbToLinear(sC[0]) * hInt;
-          hemiSkyG += srgbToLinear(sC[1]) * hInt;
-          hemiSkyB += srgbToLinear(sC[2]) * hInt;
-          hemiGndR += srgbToLinear(gC[0]) * hInt;
-          hemiGndG += srgbToLinear(gC[1]) * hInt;
-          hemiGndB += srgbToLinear(gC[2]) * hInt;
-        } else if (kind === "ambient") {
-          const aInt = Math.max(0, num(lt.intensity, 0.2));
-          const aC = colorRGBA(lt.color, [1, 1, 1, 1]);
-          ambLightR += srgbToLinear(aC[0]) * aInt;
-          ambLightG += srgbToLinear(aC[1]) * aInt;
-          ambLightB += srgbToLinear(aC[2]) * aInt;
-        }
-      }
-
-      let ldx = -num(keyLight && keyLight.directionX, -0.45);
-      let ldy = -num(keyLight && keyLight.directionY, -0.82);
-      let ldz = -num(keyLight && keyLight.directionZ, -0.35);
-      const lLen = Math.hypot(ldx, ldy, ldz) || 1;
-      ldx /= lLen; ldy /= lLen; ldz /= lLen;
-      const sunIntensity = num(keyLight && keyLight.intensity, 2.4);
-      const sunRGBA = colorRGBA(keyLight && keyLight.color, [1.0, 0.96, 0.9, 1.0]);
-      const sunBias = num(keyLight && keyLight.shadowBias, 0.002);
-
-      const env = bundle.environment || {};
-      const skyC = colorRGBA(env.skyColor || env.ambientColor, [0.55, 0.68, 0.88, 1.0]);
-      const gndC = colorRGBA(env.groundColor, [0.22, 0.2, 0.18, 1.0]);
-      const envSkyInt = num(env.skyIntensity, 0.48);
-      const envGndInt = num(env.groundIntensity, 0.35);
-      const envAmbInt = num(env.ambientIntensity, 0.25);
-      const envSkyScale = Math.max(envSkyInt, envAmbInt, 0.2);
-
-      const skyLin: [number, number, number, number] = [
-        srgbToLinear(skyC[0]) * envSkyScale + hemiSkyR + ambLightR,
-        srgbToLinear(skyC[1]) * envSkyScale + hemiSkyG + ambLightG,
-        srgbToLinear(skyC[2]) * envSkyScale + hemiSkyB + ambLightB,
-        1.0,
-      ];
-      const gndLin: [number, number, number, number] = [
-        srgbToLinear(gndC[0]) * envGndInt + hemiGndR + ambLightR,
-        srgbToLinear(gndC[1]) * envGndInt + hemiGndG + ambLightG,
-        srgbToLinear(gndC[2]) * envGndInt + hemiGndB + ambLightB,
-        1.0,
-      ];
-      const ambIntensity = 1.0;
-
-      return { env, materials, cam, viewProj, shadowView2D, hasShadowMap, lightMat, shadowTexel, ldx, ldy, ldz, sunIntensity, sunRGBA, sunBias, skyRGBA: skyLin, gndRGBA: gndLin, ambIntensity, extraLights };
-    }
-
-    function prepareDraw(opts: any): number {
-      if (disposed || activeTargets.size === 0 || !s || !s.device) return 0;
-      prepareSeq++;
-      const envCtx = resolveDrawEnvironment(opts);
-      let prepared = 0;
-      entries.forEach((entry) => {
-        if (!activeTargets.has(entry.targetObjectId) || !(entry.indexCount > 0)) return;
-        const pipeHandle = ensureClothPipeline(opts.format, opts.samples, entry.doubleSided, Boolean(opts.selectiveBloom));
-        if (!pipeHandle) return;
-        writeEntryDrawState(entry, envCtx, opts);
-        entry.lastPreparedSeq = prepareSeq;
-        prepared++;
-      });
-      return prepared;
-    }
-
-    function drawMain(pass: any, opts: any): number {
-      if (disposed || activeTargets.size === 0 || !pass || !s || !s.device) return 0;
-      let envCtx: ReturnType<typeof resolveDrawEnvironment> | null = null;
-      let drawn = 0;
-      entries.forEach((entry) => {
-        if (!activeTargets.has(entry.targetObjectId) || !(entry.indexCount > 0)) return;
-        const pipeHandle = ensureClothPipeline(opts.format, opts.samples, entry.doubleSided, Boolean(opts.selectiveBloom));
-        if (!pipeHandle) return;
-        const resolvedPipe = tryResolvePipeline(pipeHandle);
-        if (!resolvedPipe) return;
-        const bufs = entry.system.buffers();
-        if (!bufs || !bufs.positions || !bufs.normals || !bufs.strainAO || !bufs.indices || !entry.uvBuf) return;
-
-        if (entry.lastPreparedSeq !== prepareSeq || prepareSeq === 0) {
-          if (!envCtx) envCtx = resolveDrawEnvironment(opts);
-          writeEntryDrawState(entry, envCtx, opts);
-          entry.lastPreparedSeq = prepareSeq;
-        }
-        if (!entry.clothBindGroup) return;
-
-        pass.setPipeline(resolvedPipe);
-        pass.setBindGroup(0, entry.clothBindGroup);
-        pass.setVertexBuffer(0, bufs.positions);
-        pass.setVertexBuffer(1, bufs.normals);
-        pass.setVertexBuffer(2, entry.uvBuf);
-        pass.setVertexBuffer(3, bufs.strainAO);
-        pass.setIndexBuffer(bufs.indices, "uint32");
-        pass.drawIndexed(entry.indexCount);
-        drawn++;
-      });
-      if (drawn > 0) {
-        hostStats.draws += drawn;
-        onTelemetry("deformable-cloth", drawn);
-      }
-      return drawn;
+    function getDrawRecord(targetObjectId: string): any {
+      if (disposed || !targetObjectId || !activeTargets.has(targetObjectId)) return null;
+      const entry = targetEntries.get(targetObjectId);
+      if (!entry || !(entry.indexCount > 0)) return null;
+      const bufs = entry.system && typeof entry.system.buffers === "function" ? entry.system.buffers() : null;
+      if (!bufs || !bufs.positions || !bufs.normals || !bufs.indices || !entry.uvBuf || !entry.tangentBuf) return null;
+      const rec = entry.drawRecord;
+      rec.positions = bufs.positions;
+      rec.normals = bufs.normals;
+      rec.uvs = entry.uvBuf;
+      rec.tangents = entry.tangentBuf;
+      rec.strainAO = bufs.strainAO || null;
+      rec.indices = bufs.indices;
+      rec.indexCount = entry.indexCount;
+      rec.numVerts = entry.numVerts;
+      rec.doubleSided = entry.doubleSided;
+      rec.owner = entry.selenaOwner;
+      return rec;
     }
 
     function renderVelocity(encoder: any, targetView: any, depthView: any, viewProj: any, prevViewProj: any, inlineTiming: boolean): boolean {
@@ -1424,19 +1155,14 @@
       clearAllEntries();
       weightCache.clear();
       warnedFailedUrls.clear();
-      clothPipelines.clear();
       shadowPipeline = null;
       shadowModule = null;
-      clothModule = null;
-      clothBindGroupLayout = null;
-      clothPipelineLayout = null;
     }
 
     const host = {
       syncAndStep,
-      prepareDraw,
+      getDrawRecord,
       drawShadows,
-      drawMain,
       renderVelocity,
       hasActive: () => !disposed && activeTargets.size > 0,
       activeCount: () => (disposed ? 0 : activeTargets.size),
