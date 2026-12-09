@@ -30,6 +30,9 @@ func Fetch(ctx context.Context, request FetchRequest) (response FetchResponse, e
 		method = "GET"
 	}
 	options := map[string]any{"method": method}
+	if request.SameOrigin {
+		options["mode"] = "same-origin"
+	}
 	headers := map[string]any{}
 	if request.ContentType != "" {
 		headers["Content-Type"] = request.ContentType

@@ -143,3 +143,53 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestServeRPCOriginPolicy(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		target  string
+		origins []string
+		allowed []string
+		want    int
+	}{
+		{name: "non-browser client", target: "https://app.example/mcp", want: http.StatusOK},
+		{name: "same origin on loopback", target: "http://localhost:8080/mcp", origins: []string{"http://LOCALHOST:8080"}, want: http.StatusOK},
+		{name: "same origin on IPv6 loopback", target: "http://[::1]:80/mcp", origins: []string{"http://[::1]"}, want: http.StatusOK},
+		{name: "public host requires an allowlist", target: "https://app.example/mcp", origins: []string{"https://app.example"}, want: http.StatusForbidden},
+		{name: "different host", target: "https://app.example/mcp", origins: []string{"https://other.example"}, want: http.StatusForbidden},
+		{name: "different scheme", target: "https://localhost/mcp", origins: []string{"http://localhost"}, want: http.StatusForbidden},
+		{name: "different port", target: "https://localhost:8443/mcp", origins: []string{"https://localhost"}, want: http.StatusForbidden},
+		{name: "opaque origin", target: "https://app.example/mcp", origins: []string{"null"}, want: http.StatusForbidden},
+		{name: "empty origin", target: "https://app.example/mcp", origins: []string{""}, want: http.StatusForbidden},
+		{name: "multiple origins", target: "https://app.example/mcp", origins: []string{"https://app.example", "https://other.example"}, want: http.StatusForbidden},
+		{name: "public origin at proxy", target: "http://backend.example:8080/mcp", origins: []string{"https://app.example"}, allowed: []string{"https://app.example"}, want: http.StatusOK},
+		{name: "allowlist overrides host", target: "http://backend.example:8080/mcp", origins: []string{"http://backend.example:8080"}, allowed: []string{"https://app.example"}, want: http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := webmcp.NewServer(webmcp.Config[testCaller]{AllowedOrigins: tt.allowed})
+			r := httptest.NewRequest(http.MethodPost, tt.target, bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			r.Header.Set("Content-Type", "application/json; charset=utf-8")
+			for _, origin := range tt.origins {
+				r.Header.Add("Origin", origin)
+			}
+			w := httptest.NewRecorder()
+			srv.ServeRPC(w, r, testCaller{})
+			if w.Code != tt.want {
+				t.Fatalf("status = %d, want %d, body = %s", w.Code, tt.want, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestServeRPCRequiresJSON(t *testing.T) {
+	srv := webmcp.NewServer(webmcp.Config[testCaller]{})
+	for _, mediaType := range []string{"", "text/plain", "application/json-extra"} {
+		r := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		r.Header.Set("Content-Type", mediaType)
+		w := httptest.NewRecorder()
+		srv.ServeRPC(w, r, testCaller{})
+		if w.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("Content-Type %q: status = %d, want %d", mediaType, w.Code, http.StatusUnsupportedMediaType)
+		}
+	}
+}

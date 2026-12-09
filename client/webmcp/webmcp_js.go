@@ -14,15 +14,15 @@ import (
 )
 
 type bridge struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	cfg      Config
-	doc      browser.Document
-	mc       js.Value
-	endpoint string
+	ctx    context.Context
+	cancel context.CancelFunc
+	cfg    Config
+	doc    browser.Document
+	mc     js.Value
 
 	mu            sync.Mutex
 	disposed      bool
+	refreshID     uint64
 	mode          string // "registerTool" or "provideContext"
 	registered    []string
 	execCallbacks []js.Func
@@ -32,11 +32,10 @@ type bridge struct {
 func mountPlatform(parent context.Context, cfg Config) *Handle {
 	ctx, cancel := context.WithCancel(parent)
 	b := &bridge{
-		ctx:      ctx,
-		cancel:   cancel,
-		cfg:      cfg,
-		doc:      browser.CurrentDocument(),
-		endpoint: "/mcp",
+		ctx:    ctx,
+		cancel: cancel,
+		cfg:    cfg,
+		doc:    browser.CurrentDocument(),
 	}
 	nav := js.Global().Get("navigator")
 	if !nav.Truthy() {
@@ -56,12 +55,12 @@ func mountPlatform(parent context.Context, cfg Config) *Handle {
 	}
 
 	b.listeners = append(b.listeners,
-		b.doc.On("gosx:navigate", func(browser.Event) { go b.refresh() }),
-		browser.Window().On("popstate", func(browser.Event) { go b.refresh() }),
+		b.doc.On("gosx:navigate", func(browser.Event) { b.refresh() }),
+		browser.Window().On("popstate", func(browser.Event) { b.refresh() }),
 	)
-	go b.refresh()
+	b.refresh()
 	return &Handle{
-		refresh: func() { go b.refresh() },
+		refresh: b.refresh,
 		dispose: b.dispose,
 	}
 }
@@ -106,19 +105,51 @@ func (b *bridge) clearLocked() {
 	b.execCallbacks = nil
 }
 
+// Resolve using the browser's URL parser so the check and fetch agree on
+// how to interpret the destination.
+func sameOriginURL(raw, href, origin string) (resolved js.Value, ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	resolved = js.Global().Get("URL").New(raw, href)
+	protocol := resolved.Get("protocol").String()
+	return resolved, (protocol == "http:" || protocol == "https:") &&
+		resolved.Get("origin").String() == origin &&
+		resolved.Get("username").String() == "" && resolved.Get("password").String() == ""
+}
+
 func (b *bridge) refresh() {
-	if b.ctx.Err() != nil {
+	b.mu.Lock()
+	if b.disposed || b.ctx.Err() != nil {
+		b.mu.Unlock()
 		return
 	}
-	loc := browser.CurrentLocation()
-	manifestURL := b.cfg.ManifestURL
+	b.refreshID++
+	id := b.refreshID
+	b.mu.Unlock()
+	go b.loadManifest(id, browser.CurrentLocation())
+}
+
+func (b *bridge) loadManifest(id uint64, loc browser.Location) {
+	manifestURL, ok := sameOriginURL(b.cfg.ManifestURL, loc.Href, loc.Origin)
+	if !ok {
+		return
+	}
+	query := manifestURL.Get("search").String()
 	if loc.Search != "" {
-		manifestURL += loc.Search
+		if query == "" {
+			manifestURL.Set("search", loc.Search)
+		} else {
+			manifestURL.Set("search", query+"&"+loc.Search[1:])
+		}
 	}
 	resp, err := browser.Fetch(b.ctx, browser.FetchRequest{
-		Method:  "GET",
-		URL:     manifestURL,
-		Headers: map[string]string{"Accept": "application/json"},
+		Method:     "GET",
+		URL:        manifestURL.Get("href").String(),
+		Headers:    map[string]string{"Accept": "application/json"},
+		SameOrigin: true,
 	})
 	if err != nil || b.ctx.Err() != nil || resp.Status < 200 || resp.Status >= 300 {
 		return
@@ -128,19 +159,25 @@ func (b *bridge) refresh() {
 		return
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.disposed || b.ctx.Err() != nil {
+	rawEndpoint := manifest.MCPEndpoint
+	if rawEndpoint == "" {
+		rawEndpoint = "/mcp"
+	}
+	endpoint, ok := sameOriginURL(rawEndpoint, loc.Href, loc.Origin)
+	if !ok {
 		return
 	}
-	if manifest.MCPEndpoint != "" {
-		b.endpoint = manifest.MCPEndpoint
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.disposed || b.ctx.Err() != nil || b.refreshID != id {
+		return
 	}
 	b.clearLocked()
 
 	defs := make([]any, 0, len(manifest.Tools))
 	for _, tool := range manifest.Tools {
-		def, fn := b.buildToolDef(tool)
+		def, fn := b.buildToolDef(tool, endpoint.Get("href").String(), id)
 		b.execCallbacks = append(b.execCallbacks, fn)
 		b.registered = append(b.registered, tool.Name)
 		defs = append(defs, def)
@@ -171,7 +208,7 @@ func (b *bridge) refresh() {
 	}
 }
 
-func (b *bridge) buildToolDef(tool wire.ManifestTool) (js.Value, js.Func) {
+func (b *bridge) buildToolDef(tool wire.ManifestTool, endpoint string, refreshID uint64) (js.Value, js.Func) {
 	obj := js.Global().Get("Object").New()
 	obj.Set("name", tool.Name)
 	obj.Set("description", tool.Description)
@@ -198,21 +235,25 @@ func (b *bridge) buildToolDef(tool wire.ManifestTool) (js.Value, js.Func) {
 			rawArgs = stringifyJSJSON(args[0])
 		}
 		return newJSPromise(func(resolve, reject js.Value) {
-			go b.invokeTool(toolName, rawArgs, readOnly, resolve, reject)
+			go b.invokeTool(endpoint, toolName, rawArgs, readOnly, refreshID, resolve, reject)
 		})
 	})
 	obj.Set("execute", execFn)
 	return obj, execFn
 }
 
-func (b *bridge) invokeTool(toolName, rawArgs string, readOnly bool, resolve, reject js.Value) {
+func (b *bridge) invokeTool(endpoint, toolName, rawArgs string, readOnly bool, refreshID uint64, resolve, reject js.Value) {
 	if b.ctx.Err() != nil {
 		rejectError(reject, "WebMCP bridge disposed")
 		return
 	}
 	b.mu.Lock()
-	endpoint := b.endpoint
+	stale := b.refreshID != refreshID
 	b.mu.Unlock()
+	if stale {
+		rejectError(reject, "WebMCP tool registration has changed")
+		return
+	}
 
 	rpcPayload := wire.RPCRequest{
 		JSONRPC: "2.0",
@@ -240,10 +281,11 @@ func (b *bridge) invokeTool(toolName, rawArgs string, readOnly bool, resolve, re
 	}
 
 	resp, err := browser.Fetch(b.ctx, browser.FetchRequest{
-		Method:  "POST",
-		URL:     endpoint,
-		Headers: headers,
-		Body:    bodyBytes,
+		Method:     "POST",
+		URL:        endpoint,
+		Headers:    headers,
+		Body:       bodyBytes,
+		SameOrigin: true,
 	})
 	if err != nil {
 		rejectError(reject, err.Error())
@@ -264,6 +306,10 @@ func (b *bridge) invokeTool(toolName, rawArgs string, readOnly bool, resolve, re
 	}
 	if rpcResp.Error != nil {
 		rejectError(reject, rpcResp.Error.Message)
+		return
+	}
+	if resp.Status < 200 || resp.Status >= 300 {
+		rejectError(reject, fmt.Sprintf("MCP request failed (HTTP %d)", resp.Status))
 		return
 	}
 	if rpcResp.Result.IsError {

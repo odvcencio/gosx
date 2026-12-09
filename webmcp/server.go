@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -42,7 +43,12 @@ type Config[C any] struct {
 	RateLimit        int           // defaults to 60 when Limiter != nil
 	RateWindow       time.Duration // defaults to time.Minute when Limiter != nil
 	LimiterKey       func(*http.Request, C) string
-	Tools            []Tool[C]
+	// AllowedOrigins lists the public HTTP(S) origins permitted to call
+	// ServeRPC. Use the external HTTPS origin when terminating TLS at a proxy.
+	// The default allows same-origin requests on loopback hosts. Non-browser
+	// requests may omit Origin.
+	AllowedOrigins []string
+	Tools          []Tool[C]
 }
 
 type compiledTool[C any] struct {
@@ -52,9 +58,10 @@ type compiledTool[C any] struct {
 
 // Server serves JSON-RPC 2.0 MCP requests and W3C WebMCP tool manifests.
 type Server[C any] struct {
-	cfg   Config[C]
-	tools []compiledTool[C]
-	byID  map[string]int
+	cfg     Config[C]
+	tools   []compiledTool[C]
+	byID    map[string]int
+	origins map[rpcOrigin]struct{}
 }
 
 // NewServer compiles tool schemas and returns a ready Server.
@@ -86,6 +93,14 @@ func NewServer[C any](cfg Config[C]) *Server[C] {
 		cfg:   cfg,
 		tools: make([]compiledTool[C], 0, len(cfg.Tools)),
 		byID:  make(map[string]int, len(cfg.Tools)),
+	}
+	if len(cfg.AllowedOrigins) > 0 {
+		s.origins = make(map[rpcOrigin]struct{}, len(cfg.AllowedOrigins))
+		for _, allowed := range cfg.AllowedOrigins {
+			if origin, ok := parseRPCOrigin(allowed); ok {
+				s.origins[origin] = struct{}{}
+			}
+		}
 	}
 	for _, t := range cfg.Tools {
 		rawSchema := marshalSchema(t.InputSchema)
@@ -158,6 +173,10 @@ func (s *Server[C]) ServeManifest(w http.ResponseWriter, r *http.Request, caller
 
 // ServeRPC handles one Streamable HTTP JSON-RPC 2.0 MCP request or notification.
 func (s *Server[C]) ServeRPC(w http.ResponseWriter, r *http.Request, caller C) {
+	if !s.allowsOrigin(r) {
+		writeRPCError(w, http.StatusForbidden, json.RawMessage("null"), wire.CodeInvalidRequest, "Origin is not allowed")
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -176,8 +195,8 @@ func (s *Server[C]) ServeRPC(w http.ResponseWriter, r *http.Request, caller C) {
 			return
 		}
 	}
-	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
-	if ct != "" && !strings.HasPrefix(ct, "application/json") {
+	ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || ct != "application/json" {
 		writeRPCError(w, http.StatusUnsupportedMediaType, json.RawMessage("null"), wire.CodeInvalidRequest, "Content-Type must be application/json")
 		return
 	}

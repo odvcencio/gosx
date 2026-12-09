@@ -37,6 +37,9 @@ func TestFetchPreservesBytesHeadersAndHTTPFailures(t *testing.T) {
 			defer body.Release()
 			fetch := js.FuncOf(func(_ js.Value, args []js.Value) any {
 				options := args[1]
+				if options.Get("mode").String() != "same-origin" {
+					t.Error("browser fetch did not enforce same-origin mode")
+				}
 				if args[0].String() != "/sample" || options.Get("method").String() != "POST" || options.Get("headers").Get("Content-Type").String() != "application/json" || options.Get("headers").Get("X-Queue").String() != "1" {
 					t.Error("request headers changed")
 				}
@@ -56,7 +59,7 @@ func TestFetchPreservesBytesHeadersAndHTTPFailures(t *testing.T) {
 			})
 			defer fetch.Release()
 			js.Global().Set("fetch", fetch)
-			response, err := Fetch(context.Background(), FetchRequest{URL: "/sample", Method: "POST", ContentType: "application/json", Headers: map[string]string{"X-Queue": "1"}, Body: []byte("{}")})
+			response, err := Fetch(context.Background(), FetchRequest{URL: "/sample", Method: "POST", ContentType: "application/json", Headers: map[string]string{"X-Queue": "1"}, Body: []byte("{}"), SameOrigin: true})
 			if scenario == "transport" || scenario == "body" {
 				if err == nil {
 					t.Fatal("promise failure lost")
