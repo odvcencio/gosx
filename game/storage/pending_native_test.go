@@ -304,3 +304,83 @@ func TestBackendResultKeepsNewerQueuedWrite(t *testing.T) {
 		})
 	}
 }
+
+type rejectingFallbackWrites struct {
+	*MemoryBackend
+	reject error
+}
+
+func (b *rejectingFallbackWrites) Set(key, value string) error {
+	if b.reject != nil {
+		return b.reject
+	}
+	return b.MemoryBackend.Set(key, value)
+}
+
+func (b *rejectingFallbackWrites) Delete(key string) error {
+	if b.reject != nil {
+		return b.reject
+	}
+	return b.MemoryBackend.Delete(key)
+}
+
+func TestFallbackWriteFailureKeepsDurableValue(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		key     string
+		persist bool
+		write   func(*IndexedDBStore, string) error
+	}{
+		{
+			name:    "set existing key",
+			key:     "save",
+			persist: true,
+			write:   func(s *IndexedDBStore, key string) error { return s.Set(key, "uncommitted") },
+		},
+		{
+			name:  "set new key",
+			key:   "new",
+			write: func(s *IndexedDBStore, key string) error { return s.Set(key, "uncommitted") },
+		},
+		{
+			name:    "delete existing key",
+			key:     "save",
+			persist: true,
+			write:   (*IndexedDBStore).Delete,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fb := &rejectingFallbackWrites{MemoryBackend: NewMemoryBackend()}
+			s := fallbackOnlyStore(fb)
+			defer s.Close()
+			if tt.persist {
+				if err := s.Set(tt.key, "old"); err != nil {
+					t.Fatal(err)
+				}
+				if got, ok := s.Get(tt.key); !ok || got != "old" {
+					t.Fatalf("Get after Set = (%q, %v), want old", got, ok)
+				}
+				_ = fb.MemoryBackend.Set(tt.key, "other writer")
+			}
+
+			fb.reject = errors.New("fallback write failed")
+			if err := tt.write(s, tt.key); !errors.Is(err, fb.reject) {
+				t.Fatalf("write = %v, want %v", err, fb.reject)
+			}
+			s.mu.RLock()
+			cached, exists := s.cache[tt.key]
+			s.mu.RUnlock()
+			if exists != tt.persist || (exists && cached != "other writer") {
+				t.Fatalf("cache after rejected write = (%q, %v), want current durable state", cached, exists)
+			}
+
+			fb.reject = nil
+			if err := s.Delete(tt.key); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := s.Get(tt.key); ok {
+				t.Fatalf("Get after Delete found %q", got)
+			}
+		})
+	}
+}

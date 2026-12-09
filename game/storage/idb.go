@@ -244,21 +244,19 @@ func (s *IndexedDBStore) Set(key, value string) error {
 		s.mu.Unlock()
 		return errIndexedDBClosed
 	}
+	if s.unavail && s.fallback != nil {
+		defer s.mu.Unlock()
+		return s.writeFallbackLocked(key, value, true)
+	}
 	s.cache[key] = value
 	if !s.hydrated {
 		s.dirty[key] = struct{}{}
 	}
 	s.beginMutationLocked(key, true, value)
 	unavail := s.unavail
-	fb := s.fallback
 	openErr := s.openErr
 	s.mu.Unlock()
 
-	if fb != nil && unavail {
-		err := fb.Set(key, value)
-		s.endMutation(key, err != nil)
-		return err
-	}
 	if unavail {
 		s.endMutation(key, true)
 		if openErr != nil {
@@ -283,21 +281,19 @@ func (s *IndexedDBStore) Delete(key string) error {
 		s.mu.Unlock()
 		return errIndexedDBClosed
 	}
+	if s.unavail && s.fallback != nil {
+		defer s.mu.Unlock()
+		return s.writeFallbackLocked(key, "", false)
+	}
 	delete(s.cache, key)
 	if !s.hydrated {
 		s.dirty[key] = struct{}{}
 	}
 	s.beginMutationLocked(key, false, "")
 	unavail := s.unavail
-	fb := s.fallback
 	openErr := s.openErr
 	s.mu.Unlock()
 
-	if fb != nil && unavail {
-		err := fb.Delete(key)
-		s.endMutation(key, err != nil)
-		return err
-	}
 	if unavail {
 		s.endMutation(key, true)
 		if openErr != nil {
@@ -310,6 +306,32 @@ func (s *IndexedDBStore) Delete(key string) error {
 		return err
 	}
 	return nil
+}
+
+// writeFallbackLocked publishes the result of a synchronous fallback write
+// and marks the cache change for any in-flight refresh. The caller holds s.mu.
+func (s *IndexedDBStore) writeFallbackLocked(key, value string, present bool) error {
+	fb := s.fallback
+	var err error
+	if present {
+		err = fb.Set(key, value)
+	} else {
+		err = fb.Delete(key)
+	}
+	if err != nil {
+		stored, exists, readErr := readBackendKey(fb, key)
+		if readErr != nil {
+			return err
+		}
+		value, present = stored, exists
+	}
+	if present {
+		s.cache[key] = value
+	} else {
+		delete(s.cache, key)
+	}
+	s.recordSyncMutationLocked(key, present, value)
+	return err
 }
 
 // Keys lists sorted keys matching prefix when total entries do not exceed limit.

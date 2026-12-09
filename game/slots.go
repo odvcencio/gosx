@@ -152,7 +152,8 @@ func (s *SlotStore) newestCtx(ctx context.Context, name string) (env slotEnvelop
 }
 
 // SaveBytes writes payload (which must be valid JSON) to the slot. label is
-// free text for a load screen, such as a level name.
+// free text for a load screen, such as a level name. Use SaveBytesIfSeq for
+// every writer to a slot whose writers need conflict detection.
 func (s *SlotStore) SaveBytes(name string, kind SaveKind, label string, payload []byte) error {
 	_, err := s.saveCtx(context.Background(), name, kind, label, payload, nil)
 	return err
@@ -167,8 +168,10 @@ func (s *SlotStore) SaveBytesContext(ctx context.Context, name string, kind Save
 // SaveBytesIfSeq is SaveBytes that writes only when the slot's newest save
 // still has sequence number seq (the SlotInfo.Seq the caller loaded, or 0
 // for a slot that had no save). Otherwise it writes nothing and returns
-// ErrSaveConflict: another tab, say, has saved since. It returns the new
-// save's sequence number after durable commit and verification.
+// ErrSaveConflict. The backend must support storage.CASBackend. A backend
+// that cannot compare and write atomically returns storage.ErrAtomicUnsupported
+// when asked to commit. This method returns the new save's sequence number
+// after durable commit and verification.
 func (s *SlotStore) SaveBytesIfSeq(name string, seq uint64, kind SaveKind, label string, payload []byte) (uint64, error) {
 	return s.saveCtx(context.Background(), name, kind, label, payload, &seq)
 }
