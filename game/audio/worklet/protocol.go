@@ -16,6 +16,8 @@ const (
 	MsgReject  = "x" // a request was refused
 	MsgSwapped = "t" // an image replacement was accepted
 	MsgTiming  = "q" // timing histogram, memory and underruns
+	MsgStored  = "k" // a recording is in the sample pool (Request holds its key)
+	MsgHave    = "h" // the pool's answer to a query: the keys it holds
 )
 
 // Event is one processor message, decoded from the structured-clone object
@@ -41,6 +43,11 @@ type Event struct {
 	Underruns   int
 	MemoryBytes int
 	Histogram   []uint32
+	// Keys and PoolBytes come with MsgHave: the keys the pool holds among those
+	// asked for (all of them when none were asked for), and the pool's size in
+	// bytes. A MsgStored event names its key in Request.
+	Keys      []string
+	PoolBytes int
 }
 
 // State is what the page knows about one kernel node. It is a plain value

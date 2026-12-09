@@ -28,6 +28,7 @@ __THEME_META__<title>__TITLE__</title>
     const packed = toBytes(document.getElementById("package").textContent.trim());
     const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
     const {page, assets} = await new Response(stream).json();
+    window.gosxSingleFileAssets = new Set(Object.keys(assets));
 
     const root = new URL("./", location.href);
     const rootPath = decodeURIComponent(root.pathname);

@@ -43,3 +43,15 @@ func TestScene3DWarmupAndTextAtlasURLsAreContentGated(t *testing.T) {
 		}
 	}
 }
+
+func TestScene3DWarmupAdvertisesLaterPostEffects(t *testing.T) {
+	r := NewRenderer("main")
+	r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(
+		`{"shaderWarmup":{"postEffects":["decals",{"kind":"smaa"}]}}`)}, gosx.Text(""))
+	markup := gosx.RenderHTML(r.BootstrapScript())
+	for _, name := range []string{"depthfx", "smaa"} {
+		if !strings.Contains(markup, "data-gosx-scene3d-"+name+"-url=") {
+			t.Errorf("warmup did not advertise the %s chunk", name)
+		}
+	}
+}

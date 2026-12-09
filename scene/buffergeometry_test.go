@@ -282,3 +282,26 @@ func TestMeshSpreadPropsCarriesIndicesAndTangents(t *testing.T) {
 		t.Fatalf("vertices.tangents = %#v, want 16 floats", vertices["tangents"])
 	}
 }
+
+// A rejected BufferGeometry must not leave a "gltf-mesh" batch with no vertices: the
+// renderer draws its default box for that kind.
+func TestInstancedMeshWithRejectedBufferGeometryIsNotLowered(t *testing.T) {
+	t.Parallel()
+
+	bad := BufferGeometry{Positions: []float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, Indices: []int{0, 1, 3}}
+	good := BufferGeometry{Positions: []float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, Indices: []int{0, 1, 2}}
+	positions := []Vector3{Vec3(0, 0, 0)}
+	graph := NewGraph(
+		InstancedMesh{ID: "bad", Count: 1, Positions: positions, Geometry: bad},
+		InstancedMesh{ID: "bad-pointer", Count: 1, Positions: positions, Geometry: &bad},
+		InstancedMesh{ID: "good", Count: 1, Positions: positions, Geometry: good},
+	)
+	got := graph.SceneIR().InstancedMeshes
+	if len(got) != 1 || got[0].ID != "good" || got[0].Vertices == nil {
+		ids := make([]string, len(got))
+		for i, mesh := range got {
+			ids[i] = mesh.ID
+		}
+		t.Fatalf("lowered instanced meshes %v, want only the valid \"good\" batch", ids)
+	}
+}

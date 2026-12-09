@@ -206,8 +206,17 @@ func TestCicadaKernelAndMixerInRealBrowser(t *testing.T) {
 	defer browser.Close()
 	ctx, cancel := context.WithTimeout(browser.Context, 90*time.Second)
 	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(url), chromedp.WaitReady("body")); err != nil {
-		t.Fatalf("navigate: %v", err)
+	// The Windows relay's listener can take a moment to accept: try again
+	// before failing on a refused connection.
+	var navErr error
+	for attempt := 0; attempt < 8; attempt++ {
+		if navErr = chromedp.Run(ctx, chromedp.Navigate(url), chromedp.WaitReady("body")); navErr == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if navErr != nil {
+		t.Fatalf("navigate: %v", navErr)
 	}
 	var raw string
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.runCicada()`, &raw, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {

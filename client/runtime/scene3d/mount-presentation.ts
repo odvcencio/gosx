@@ -166,6 +166,14 @@ function sceneCreateDayCycle(config: any, state: any, hashes?: { light: any; env
         }
         if (config.weather && env.haze)
             env.haze.density = mix(.00065, .0016, coverage);
+        if (env.volumetricFog?.enabled !== false && env.volumetricFog) {
+            const dc = (a: number, b: number) => mix(a / 255, b / 255, midday);
+            Object.assign(env.volumetricFog, {
+                sunDirection: [sun.x, sun.y, sun.z],
+                sunColor: [mix(.38, 1, daytime), mix(.48, dc(188, 244), daytime), mix(.75, dc(133, 230), daytime)],
+                sunIntensity: Math.max(.02, 2.5 * daytime * mix(.45, 1, midday)),
+            });
+        }
         const light = state.lights instanceof Map ? state.lights.get(config.sunLightId) : null;
         if (light) {
             light.directionX = -sun.x;

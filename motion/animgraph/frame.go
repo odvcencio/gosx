@@ -114,6 +114,9 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 		if in.hasRoot {
 			size += 16
 		}
+		if in.springEpoch != 0 {
+			size += 4
+		}
 		if in.placementOnly() {
 			continue
 		}
@@ -144,6 +147,20 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 					size += 2 + len(nodeName)
 				}
 				size += 4 + len(in.morphs[mi].weights)*4
+			}
+		}
+		if len(in.poseOverrides) > 0 {
+			size += 1
+			for oi := range in.poseOverrides {
+				boneName := in.poseOverrides[oi].Bone
+				if e.nameIndex(boneName) < 0 {
+					if len(e.names) >= 0x8000 {
+						return nil, errors.New("animgraph: frame has too many bone override names")
+					}
+					e.names = append(e.names, boneName)
+					size += 2 + len(boneName)
+				}
+				size += 7 + 12 + 16
 			}
 		}
 	}
@@ -183,21 +200,38 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 	if in.hasRoot {
 		flags |= frameFlagRoot
 	}
+	if in.springEpoch != 0 {
+		flags |= frameFlagSpringEpoch
+	}
 	if in.placementOnly() {
 		// The pose is not due this frame. Keep the time since the last pose
 		// for the frame that does carry one.
 		out = appendF32(out, 0)
 		out = append(out, flags|frameFlagPlacementOnly)
-		return appendRoot(out, in.root)
+		if in.hasRoot {
+			out = appendRoot(out, in.root)
+		}
+		if in.springEpoch != 0 {
+			out = binary.LittleEndian.AppendUint32(out, in.springEpoch)
+			in.sentSpringEpoch = in.springEpoch
+		}
+		return out
 	}
 	out = appendF32(out, in.sinceEncode)
 	in.sinceEncode = 0
 	if len(in.morphs) > 0 {
 		flags |= frameFlagMorphWeights
 	}
+	if len(in.poseOverrides) > 0 {
+		flags |= frameFlagBoneOverrides
+	}
 	out = append(out, flags)
 	if in.hasRoot {
 		out = appendRoot(out, in.root)
+	}
+	if in.springEpoch != 0 {
+		out = binary.LittleEndian.AppendUint32(out, in.springEpoch)
+		in.sentSpringEpoch = in.springEpoch
 	}
 	out = append(out, byte(len(in.layers)))
 	for li := range in.layers {
@@ -298,6 +332,38 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 			}
 		}
 	}
+	if len(in.poseOverrides) > 0 {
+		n := len(in.poseOverrides)
+		if n > MaxBonePoseOverrides {
+			n = MaxBonePoseOverrides
+		}
+		out = append(out, byte(n))
+		for oi := 0; oi < n; oi++ {
+			o := &in.poseOverrides[oi]
+			out = binary.LittleEndian.AppendUint16(out, uint16(e.nameIndex(o.Bone)))
+			var opFlags byte
+			if o.HasTranslation {
+				opFlags |= 1
+			}
+			if o.HasRotation {
+				opFlags |= 2
+			}
+			if o.WorldSpace {
+				opFlags |= 4
+			}
+			out = append(out, opFlags)
+			out = appendF32(out, o.Weight)
+			if o.HasTranslation {
+				out = appendVec3(out, o.Translation)
+			}
+			if o.HasRotation {
+				out = appendF32(out, o.Rotation[0])
+				out = appendF32(out, o.Rotation[1])
+				out = appendF32(out, o.Rotation[2])
+				out = appendF32(out, o.Rotation[3])
+			}
+		}
+	}
 	return out
 }
 
@@ -305,13 +371,17 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 const (
 	frameFlagRoot          = 1 << 2
 	frameFlagPlacementOnly = 1 << 3
+	frameFlagBoneOverrides = 1 << 4
 	frameFlagMorphWeights  = 1 << 5
+	frameFlagSpringEpoch   = 1 << 6
 )
 
 // placementOnly reports whether this frame sends the instance's root alone:
 // a level-of-detail schedule held its pose this frame and it has a root to
 // keep moving.
-func (in *Instance) placementOnly() bool { return in.lod.hold && in.hasRoot }
+func (in *Instance) placementOnly() bool {
+	return in.lod.hold && in.hasRoot && len(in.poseOverrides) == 0 && in.springEpoch == in.sentSpringEpoch
+}
 
 func appendRoot(out []byte, p Pose) []byte {
 	return appendF32(appendF32(appendF32(appendF32(out, p.X), p.Y), p.Z), p.Yaw)

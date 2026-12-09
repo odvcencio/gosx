@@ -76,6 +76,7 @@ var runtimeFeatureChunks = func() []struct{ name, role string } {
 		{"hub-document", "hubs"}, {"netplay", "hubs"}, {"arcade-audio", "hubs"},
 		{"engine-worker", "engines"}, {"deferred-engines", "engines"},
 		{"lit2d", "engines"},
+		{"opengame", "opengame"}, {"opengame-sdk", "opengame"},
 		{"motion-transport", "motion"}, {"motion-svg", "motion"},
 		{"motion-scene", "motion"}, {"motion-track", "motion"}, {"audio-worklet", "hubs"},
 	}

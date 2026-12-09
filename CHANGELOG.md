@@ -48,6 +48,15 @@
   at zero the output is bit-identical to before (a hash test pins it).
   Consumers: none break; a renderer that calls `gosxPhysicalSky` itself must pass
   the new sixth argument (`vec3(0.)` for no tint).
+- `platform/opengame` is the host adapter for OpenGame (opengame.io). A Go
+  WebAssembly game calls `Init`, `Ready`, `OnPause`, `OnHostMute`,
+  `OnPlayerChange`, `RequestFullscreen` and `Track`; the page opts in with
+  `RequireFeature(opengame.Feature)`. Two build-only runtime chunks carry it:
+  `opengame` (the bridge, a few hundred bytes of gzip) and `opengame-sdk` (the
+  vendored `@opengamehq/sdk` 0.5.1, Apache-2.0), which loads only inside an
+  OpenGame frame. Outside OpenGame every call does nothing and nothing waits.
+- `actions.BrowserConfig.PreventWheel` makes the wheel listener active and lets
+  a game cancel the wheel turns it uses, so the page around it does not scroll.
 - Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
   width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
   in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.

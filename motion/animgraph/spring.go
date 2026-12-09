@@ -24,6 +24,7 @@ type springJointState struct {
 	boneLen     float64
 	currTail    [3]float64
 	prevTail    [3]float64
+	lastRoot    [3]float64
 	initialized bool
 }
 
@@ -165,6 +166,37 @@ func (s *SpringSolver) Reset() {
 	}
 }
 
+func (s *SpringSolver) resolveSpringColliders(pose *WorldPose, ch *springChainState, worldPos, restDir [3]float64, boneLen float64, nextTail [3]float64) [3]float64 {
+	for iter := 0; iter < 3 && len(ch.colliders) > 0; iter++ {
+		hit := false
+		for _, colIdx := range ch.colliders {
+			col := &s.colliders[colIdx]
+			cm := pose.world[col.bone]
+			cx := float64(cm[0]*col.offset[0]) + float64(cm[4]*col.offset[1]) + float64(cm[8]*col.offset[2]) + cm[12]
+			cy := float64(cm[1]*col.offset[0]) + float64(cm[5]*col.offset[1]) + float64(cm[9]*col.offset[2]) + cm[13]
+			cz := float64(cm[2]*col.offset[0]) + float64(cm[6]*col.offset[1]) + float64(cm[10]*col.offset[2]) + cm[14]
+			dx, dy, dz := nextTail[0]-cx, nextTail[1]-cy, nextTail[2]-cz
+			minDist := ch.hitRadius + col.radius
+			distSq := float64(dx*dx) + float64(dy*dy) + float64(dz*dz)
+			if distSq < float64(minDist*minDist) {
+				hit = true
+				dist := math.Sqrt(distSq)
+				if dist > 1e-9 {
+					inv := minDist / dist
+					nextTail = [3]float64{cx + float64(dx*inv), cy + float64(dy*inv), cz + float64(dz*inv)}
+				} else {
+					nextTail = [3]float64{cx, cy + minDist, cz}
+				}
+				nextTail = constrainSpringLength(worldPos, nextTail, boneLen, restDir)
+			}
+		}
+		if !hit {
+			break
+		}
+	}
+	return nextTail
+}
+
 // Step advances spring-bone secondary motion by dt seconds and writes solved
 // bone rotations and world transforms into pose.
 func (s *SpringSolver) Step(pose *WorldPose, dt float64) {
@@ -195,13 +227,24 @@ func (s *SpringSolver) Step(pose *WorldPose, dt float64) {
 			if restDir == [3]float64{} {
 				restDir = [3]float64{0, -1, 0}
 			}
-			if !j.initialized {
-				j.currTail = [3]float64{
+			rootJump := det.Hypot(det.Hypot(worldPos[0]-j.lastRoot[0], worldPos[1]-j.lastRoot[1]), worldPos[2]-j.lastRoot[2])
+			jumpLimit := math.Max(0.5, float64(j.boneLen*2.5))
+			if !j.initialized || rootJump > jumpLimit || (dt == 0 && rootJump > 1e-4) {
+				nextTail := [3]float64{
 					worldPos[0] + float64(restDir[0]*j.boneLen),
 					worldPos[1] + float64(restDir[1]*j.boneLen),
 					worldPos[2] + float64(restDir[2]*j.boneLen),
 				}
-				j.prevTail = j.currTail
+				if ch.gravityPower != 0 && ch.stiffness > 0 {
+					gx := nextTail[0] + float64(ch.gravityDir[0]*(ch.gravityPower/(float64(ch.stiffness*60.0)+1.0)))
+					gy := nextTail[1] + float64(ch.gravityDir[1]*(ch.gravityPower/(float64(ch.stiffness*60.0)+1.0)))
+					gz := nextTail[2] + float64(ch.gravityDir[2]*(ch.gravityPower/(float64(ch.stiffness*60.0)+1.0)))
+					nextTail = constrainSpringLength(worldPos, [3]float64{gx, gy, gz}, j.boneLen, restDir)
+				}
+				nextTail = s.resolveSpringColliders(pose, ch, worldPos, restDir, j.boneLen, nextTail)
+				j.currTail = nextTail
+				j.prevTail = nextTail
+				j.lastRoot = worldPos
 				j.initialized = true
 			} else if dt > 0 {
 				stiffStep := float64(float64(ch.stiffness*j.boneLen) * dt)
@@ -212,35 +255,12 @@ func (s *SpringSolver) Step(pose *WorldPose, dt float64) {
 					j.currTail[2] + float64((j.currTail[2]-j.prevTail[2])*damping) + float64(restDir[2]*stiffStep) + float64(ch.gravityDir[2]*gravStep),
 				}
 				nextTail = constrainSpringLength(worldPos, nextTail, j.boneLen, restDir)
-				for iter := 0; iter < 3 && len(ch.colliders) > 0; iter++ {
-					hit := false
-					for _, colIdx := range ch.colliders {
-						col := &s.colliders[colIdx]
-						cm := pose.world[col.bone]
-						cx := float64(cm[0]*col.offset[0]) + float64(cm[4]*col.offset[1]) + float64(cm[8]*col.offset[2]) + cm[12]
-						cy := float64(cm[1]*col.offset[0]) + float64(cm[5]*col.offset[1]) + float64(cm[9]*col.offset[2]) + cm[13]
-						cz := float64(cm[2]*col.offset[0]) + float64(cm[6]*col.offset[1]) + float64(cm[10]*col.offset[2]) + cm[14]
-						dx, dy, dz := nextTail[0]-cx, nextTail[1]-cy, nextTail[2]-cz
-						minDist := ch.hitRadius + col.radius
-						distSq := float64(dx*dx) + float64(dy*dy) + float64(dz*dz)
-						if distSq < float64(minDist*minDist) {
-							hit = true
-							dist := math.Sqrt(distSq)
-							if dist > 1e-9 {
-								inv := minDist / dist
-								nextTail = [3]float64{cx + float64(dx*inv), cy + float64(dy*inv), cz + float64(dz*inv)}
-							} else {
-								nextTail = [3]float64{cx, cy + minDist, cz}
-							}
-							nextTail = constrainSpringLength(worldPos, nextTail, j.boneLen, restDir)
-						}
-					}
-					if !hit {
-						break
-					}
-				}
+				nextTail = s.resolveSpringColliders(pose, ch, worldPos, restDir, j.boneLen, nextTail)
 				j.prevTail = j.currTail
 				j.currTail = nextTail
+				j.lastRoot = worldPos
+			} else {
+				j.lastRoot = worldPos
 			}
 			solvedDir := vecUnit([3]float64{
 				j.currTail[0] - worldPos[0],
