@@ -298,7 +298,7 @@ function sceneWebGPUSelenaSurfaceFragment(source: string, material: any): string
     let emissiveStrength = 1.0;
     var emissiveColor = gosxS.emissive;
 `;
-  const normalBlock = `    var N = normalize(gosxS.normal);
+  const normalBlock = `    var N = normalize(gosxS.normal); if (!gosxFrontFacing) { N = -N; }
     let surfaceClearcoat = gosxS.clearcoat; var surfaceClearcoatRoughness = gosxS.clearcoatRoughness; let surfaceSheen = gosxS.sheen; var surfaceTransmission = gosxS.transmission;
 ` + lobeDecls;
 

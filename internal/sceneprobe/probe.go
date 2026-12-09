@@ -184,6 +184,7 @@ type Probe struct {
 	TextAtlases                                                                                                                              Presence
 	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, WaterSystems, Nodes []Record
 	ComputeGraphs                                                                                                                            []struct{ Enabled *bool }
+	Deformables                                                                                                                              []struct{ Enabled *bool }
 	Animations                                                                                                                               []Clip
 	Environment                                                                                                                              struct {
 		EnvMap            string
@@ -429,6 +430,21 @@ func (p *Probe) NeedsCrowds() bool {
 // bootstrap-feature-scene3d-ribbon.js.
 func (p *Probe) NeedsRibbons() bool {
 	return p != nil && (len(p.Ribbons) > 0 || p.Scene.NeedsRibbons())
+}
+
+// NeedsDeformable reports whether the scene declares at least one enabled
+// deformable mesh, in either accepted props shape. Only such a scene fetches
+// bootstrap-feature-scene3d-deformable.js.
+func (p *Probe) NeedsDeformable() bool {
+	if p == nil {
+		return false
+	}
+	for _, d := range p.Deformables {
+		if d.Enabled == nil || *d.Enabled {
+			return true
+		}
+	}
+	return p.Scene.NeedsDeformable()
 }
 
 func (p *Probe) NeedsEnvironmentProbes() bool {

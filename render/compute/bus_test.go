@@ -172,3 +172,81 @@ func TestPassContextPublishReachesTheHost(t *testing.T) {
 func TestExternalComputePassInterfaceIsSatisfied(t *testing.T) {
 	var _ ExternalComputePass = &recordingPass{}
 }
+
+func TestVertexStreamLayoutsAndKeys(t *testing.T) {
+	if VertexVec3Stride != 12 {
+		t.Fatalf("VertexVec3Stride = %d, want 12", VertexVec3Stride)
+	}
+	pos := VertexPositionLayout()
+	if pos.Stride != VertexVec3Stride || len(pos.Fields) != 1 {
+		t.Fatalf("VertexPositionLayout() = %+v", pos)
+	}
+	if pos.Fields[0] != (FieldDesc{Name: "position", Location: 0, Offset: 0, Format: gpu.VertexFormatFloat32x3}) {
+		t.Fatalf("position field = %+v", pos.Fields[0])
+	}
+	posVBL := pos.VertexBufferLayout(gpu.StepVertex)
+	if posVBL.ArrayStride != 12 || posVBL.StepMode != gpu.StepVertex || len(posVBL.Attributes) != 1 || posVBL.Attributes[0].ShaderLocation != 0 {
+		t.Fatalf("position VertexBufferLayout = %+v", posVBL)
+	}
+
+	norm := VertexNormalLayout()
+	if norm.Stride != VertexVec3Stride || len(norm.Fields) != 1 {
+		t.Fatalf("VertexNormalLayout() = %+v", norm)
+	}
+	if norm.Fields[0] != (FieldDesc{Name: "normal", Location: 2, Offset: 0, Format: gpu.VertexFormatFloat32x3}) {
+		t.Fatalf("normal field = %+v", norm.Fields[0])
+	}
+	normVBL := norm.VertexBufferLayout(gpu.StepVertex)
+	if normVBL.ArrayStride != 12 || normVBL.StepMode != gpu.StepVertex || len(normVBL.Attributes) != 1 || normVBL.Attributes[0].ShaderLocation != 2 {
+		t.Fatalf("normal VertexBufferLayout = %+v", normVBL)
+	}
+
+	if got := DeformablePositionsKey("object:cape"); got != "object:cape.positions" {
+		t.Fatalf("DeformablePositionsKey = %q, want object:cape.positions", got)
+	}
+	if got := DeformableNormalsKey("object:cape"); got != "object:cape.normals" {
+		t.Fatalf("DeformableNormalsKey = %q, want object:cape.normals", got)
+	}
+	if got := DeformablePrevPositionsKey("object:cape"); got != "object:cape.prevPositions" {
+		t.Fatalf("DeformablePrevPositionsKey = %q, want object:cape.prevPositions", got)
+	}
+	if got := DeformableStrainKey("object:cape"); got != "object:cape.strain" {
+		t.Fatalf("DeformableStrainKey = %q, want object:cape.strain", got)
+	}
+
+	if VertexVec4Stride != 16 {
+		t.Fatalf("VertexVec4Stride = %d, want 16", VertexVec4Stride)
+	}
+	strain := VertexStrainLayout()
+	if strain.Stride != VertexVec4Stride || len(strain.Fields) != 1 {
+		t.Fatalf("VertexStrainLayout() = %+v", strain)
+	}
+	if strain.Fields[0] != (FieldDesc{Name: "strain", Location: 9, Offset: 0, Format: gpu.VertexFormatFloat32x4}) {
+		t.Fatalf("strain field = %+v", strain.Fields[0])
+	}
+	strainVBL := strain.VertexBufferLayout(gpu.StepVertex)
+	if strainVBL.ArrayStride != 16 || strainVBL.StepMode != gpu.StepVertex || len(strainVBL.Attributes) != 1 ||
+		strainVBL.Attributes[0].ShaderLocation != 9 || strainVBL.Attributes[0].Format != gpu.VertexFormatFloat32x4 {
+		t.Fatalf("strain VertexBufferLayout = %+v", strainVBL)
+	}
+
+	prevPos := VertexPrevPositionLayout()
+	if prevPos.Stride != VertexVec3Stride || len(prevPos.Fields) != 1 {
+		t.Fatalf("VertexPrevPositionLayout() = %+v", prevPos)
+	}
+	if prevPos.Fields[0] != (FieldDesc{Name: "prevPosition", Location: 10, Offset: 0, Format: gpu.VertexFormatFloat32x3}) {
+		t.Fatalf("prevPosition field = %+v", prevPos.Fields[0])
+	}
+	prevVBL := prevPos.VertexBufferLayout(gpu.StepVertex)
+	if prevVBL.ArrayStride != 12 || prevVBL.StepMode != gpu.StepVertex || len(prevVBL.Attributes) != 1 ||
+		prevVBL.Attributes[0].ShaderLocation != 10 || prevVBL.Attributes[0].Format != gpu.VertexFormatFloat32x3 {
+		t.Fatalf("prevPosition VertexBufferLayout = %+v", prevVBL)
+	}
+
+	if ColliderBufferKey != "gosx:physics:colliders" {
+		t.Fatalf("ColliderBufferKey = %q, want gosx:physics:colliders", ColliderBufferKey)
+	}
+	if GPUColliderStride != 48 {
+		t.Fatalf("GPUColliderStride = %d, want 48", GPUColliderStride)
+	}
+}

@@ -175,6 +175,7 @@
       "labels",
       "sprites",
       "ribbons",
+      "deformables",
       "html",
       "htmlOverlays",
       "lights",
@@ -258,6 +259,8 @@
   function sceneStateRibbons(state) {
     return state && state.ribbons ? Array.from(state.ribbons.values()) : [];
   }
+
+  function sceneDeformables(props) { const s = sceneProps(props); return (s && Array.isArray(s.deformables) ? s.deformables : (props && Array.isArray(props.deformables) ? props.deformables : [])).map(sceneCloneData); }
 
   function applySceneRibbonPointsCommand(state, objectID, data) {
     const entry = state && state.ribbons && state.ribbons.get(sceneObjectKey(objectID));
@@ -3503,6 +3506,7 @@
       computeParticles: sceneComputeParticles(props),
       waterSystems: sceneWaterSystems(props),
       computeGraphs: rawSceneComputeGraphs(props).map(sceneCloneData),
+      deformables: sceneDeformables(props),
       animations: sceneAnimations(props),
       materials: sceneMaterials(props, capability),
       _materialSource: rawSceneMaterials(props).map(sceneCloneData),
