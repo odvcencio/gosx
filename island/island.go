@@ -56,6 +56,7 @@ type Renderer struct {
 	preloadIslandPrograms                 bool
 	preloadScene3DBackend                 bool
 	programAssets                         map[string]programAsset
+	appProgramRefs                        []string
 	wasmExecPath                          string
 	standardGoWASMExecPath                string
 	patchPath                             string
@@ -137,9 +138,10 @@ type Renderer struct {
 }
 
 type programAsset struct {
-	path   string
-	format string
-	hash   string
+	path     string
+	format   string
+	hash     string
+	appOwned bool
 }
 
 // Summary describes the client bootstrap/runtime surface required by a page.
@@ -496,13 +498,18 @@ func (r *Renderer) EnableIslandProgramPreload() {
 // SetProgramAsset registers an exact program asset for a component.
 // Use this when build output is content-hashed and can't be inferred from name.
 func (r *Renderer) SetProgramAsset(componentName, path, format, hash string) {
+	r.setProgramAsset(componentName, path, format, hash, true)
+}
+
+func (r *Renderer) setProgramAsset(componentName, path, format, hash string, appOwned bool) {
 	if format == "" {
 		format = r.programFormat
 	}
 	r.programAssets[componentName] = programAsset{
-		path:   path,
-		format: format,
-		hash:   hash,
+		path:     path,
+		format:   format,
+		hash:     hash,
+		appOwned: appOwned,
 	}
 }
 
@@ -1238,7 +1245,7 @@ func (r *Renderer) ApplyBuildManifest(manifest *buildmanifest.Manifest, assetBas
 	r.SetVideoHLSPath(runtime.VideoHLS)
 
 	for _, asset := range manifest.Islands {
-		r.SetProgramAsset(asset.Name, manifest.IslandURL(assetBaseURL, asset), asset.Format, asset.Hash)
+		r.setProgramAsset(asset.Name, manifest.IslandURL(assetBaseURL, asset), asset.Format, asset.Hash, false)
 	}
 
 	return nil
@@ -2345,6 +2352,9 @@ func (r *Renderer) applyProgramRef(entry *hydrate.IslandEntry, componentName str
 		entry.ProgramRef = asset.path
 		entry.ProgramFormat = asset.format
 		entry.ProgramHash = asset.hash
+		if asset.appOwned && asset.format == "bin" {
+			r.appProgramRefs = append(r.appProgramRefs, asset.path)
+		}
 		return
 	}
 
@@ -2402,6 +2412,45 @@ func childProgramPath(parent string, idx int) string {
 	return b.String()
 }
 
+// AppProgramPrefetchHints returns prefetches for explicitly registered binary
+// island programs used by this page. Those files can be served by the app
+// independently of a staged GoSX runtime build.
+func (r *Renderer) AppProgramPrefetchHints() gosx.Node {
+	if len(r.appProgramRefs) == 0 {
+		return gosx.Text("")
+	}
+	var b strings.Builder
+	seen := make(map[string]struct{}, len(r.appProgramRefs))
+	for _, ref := range r.appProgramRefs {
+		// Only hint same-origin paths to binary program assets. The app may
+		// rewrite its public URLs after the document is rendered.
+		parsed, err := neturl.Parse(ref)
+		if err != nil || parsed.Host != "" || !strings.HasPrefix(ref, "/") || strings.HasPrefix(ref, "//") ||
+			strings.Contains(parsed.Path, `\`) || !strings.EqualFold(filepath.Ext(parsed.Path), ".gxi") {
+			continue
+		}
+		if claimProgramHint(seen, ref) {
+			writeProgramPrefetch(&b, ref)
+		}
+	}
+	return gosx.RawHTML(b.String())
+}
+
+func claimProgramHint(seen map[string]struct{}, ref string) bool {
+	if ref == "" {
+		return false
+	}
+	if _, ok := seen[ref]; ok {
+		return false
+	}
+	seen[ref] = struct{}{}
+	return true
+}
+
+func writeProgramPrefetch(b *strings.Builder, ref string) {
+	fmt.Fprintf(b, "<link rel=\"prefetch\" href=\"%s\">\n", html.EscapeString(ref))
+}
+
 // PreloadHints returns resource hints for the HTML head. The browser can start
 // loading the shared WASM runtime before the page scripts execute. Island
 // programs are prefetched unless eager preloads are enabled on this renderer.
@@ -2432,18 +2481,14 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 	eagerPrograms := r.preloadIslandPrograms && plan.Mode != "preview"
 	seenProgramRefs := make(map[string]struct{}, len(r.manifest.Islands)+len(r.manifest.ComputeIslands))
 	writeIslandProgramHint := func(ref, format string) {
-		if ref == "" {
+		if !claimProgramHint(seenProgramRefs, ref) {
 			return
 		}
-		if _, seen := seenProgramRefs[ref]; seen {
-			return
-		}
-		seenProgramRefs[ref] = struct{}{}
-		href := html.EscapeString(ref)
 		if !eagerPrograms {
-			fmt.Fprintf(&b, "<link rel=\"prefetch\" href=\"%s\">\n", href)
+			writeProgramPrefetch(&b, ref)
 			return
 		}
+		href := html.EscapeString(ref)
 		parsed, err := neturl.Parse(ref)
 		isWASM := format == "aot" || format == "wasm" || (err == nil && strings.EqualFold(filepath.Ext(parsed.Path), ".wasm"))
 		if isWASM {

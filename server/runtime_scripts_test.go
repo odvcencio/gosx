@@ -17,6 +17,7 @@ import (
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/game/audio/worklet"
+	"m31labs.dev/gosx/island/program"
 )
 
 // Existing rendering tests need a runtime root, but do not need a compiler.
@@ -189,5 +190,42 @@ func TestNoRuntimeBuildKeepsManifestAndDocumentContract(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "no runtime build") {
 		t.Errorf("missing-build log absent: %q", logs.String())
+	}
+}
+
+func TestNoRuntimeBuildPrefetchesOnlyDeclaredAppPrograms(t *testing.T) {
+	const ref = "/assets/Counter.0123456789abcdef.gxi?revision=1&channel=prod"
+	const hint = `<link rel="prefetch" href="/assets/Counter.0123456789abcdef.gxi?revision=1&amp;channel=prod">`
+	app := New()
+	app.SetRuntimeRoot(t.TempDir())
+	app.Page("GET /", func(ctx *Context) gosx.Node {
+		runtime := ctx.Runtime()
+		runtime.EnableIslandProgramPreload()
+		runtime.SetProgramDir("/gosx/islands")
+		runtime.SetProgramAsset("Unused", "/assets/Unused.0123456789abcdef.gxi", "bin", "")
+		counter := &program.Program{Name: "Counter"}
+		return gosx.Fragment(
+			runtime.IslandWithProgramAsset(counter, nil, ref, "bin", ""),
+			runtime.IslandWithProgramAsset(counter, nil, ref, "bin", ""),
+			runtime.Island(&program.Program{Name: "Inferred"}, nil),
+			runtime.IslandWithProgramAsset(&program.Program{Name: "Remote"}, nil, "//example.com/Remote.gxi", "bin", ""),
+			runtime.IslandWithProgramAsset(&program.Program{Name: "WrongType"}, nil, "/assets/Missing.js", "bin", ""),
+		)
+	})
+
+	w := httptest.NewRecorder()
+	app.Build().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	body := w.Body.String()
+	if w.Code != http.StatusOK || strings.Count(body, hint) != 1 || strings.Count(body, `rel="prefetch"`) != 1 {
+		t.Fatalf("expected one escaped app program prefetch, status=%d\n%s", w.Code, body)
+	}
+	if !strings.Contains(body, `<script id="gosx-manifest" type="application/json"`) ||
+		!strings.Contains(body, `"programRef":"/gosx/islands/Inferred.json"`) {
+		t.Fatalf("missing inert manifest or inferred program reference\n%s", body)
+	}
+	for _, banned := range []string{`rel="preload"`, `<script defer`, `data-gosx-script=`} {
+		if strings.Contains(body, banned) {
+			t.Errorf("unbuilt page emitted %s\n%s", banned, body)
+		}
 	}
 }
