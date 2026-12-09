@@ -317,15 +317,22 @@ test("model arena offsets preserve transforms and growth refreshes cached bindin
   t.after(() => h.renderer.dispose());
   for (let i = 0; i < 3; i++) await h.render();
   const b = h.bundle();
+  const firstWrite = h.fake.state.writeBufferCalls.length;
   b.meshObjects[0].modelMatrix[12] = 3.25;
   b.meshObjects[1].modelMatrix[12] = -2.5;
   await h.render(b);
   const bound = h.fake.state.renderPasses.at(-1).bindGroups.filter(c => c.slot === 1 && c.group.desc.entries.some(e => e.binding === 19));
   assert.deepEqual(bound.map(c => c.dynamicOffsets[0]), [256, 512]);
   const arena = bound[0].group.desc.entries.find(e => e.binding === 19).resource.buffer;
-  const upload = h.fake.state.writeBufferCalls.filter(c => c.buffer === arena).at(-1);
-  assert.equal(upload.offset, 256);
-  assert.equal(upload.data[12], 3.25); assert.equal(upload.data[64 + 12], -2.5);
+  const uploaded = new Uint8Array(arena.size);
+  const writes = h.fake.state.writeBufferCalls.slice(firstWrite).filter(c => c.buffer === arena);
+  for (const { offset, data } of writes) {
+    uploaded.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), offset);
+  }
+  for (const [i, binding] of bound.entries()) {
+    const matrix = new Float32Array(uploaded.buffer, binding.dynamicOffsets[0], 16);
+    assert.deepEqual(Array.from(matrix), Array.from(new Float32Array(b.meshObjects[i].modelMatrix)));
+  }
   const material = bound[0].group.desc.entries.find(e => e.binding === 0).resource.buffer;
   const big = h.bundle();
   big.meshObjects = Array.from({ length: 8 }, (_, i) => ({ ...big.meshObjects[i % 2], id: 'grown-' + i,
