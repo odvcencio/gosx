@@ -188,16 +188,17 @@ function buildCounterElements(options) {
 
 function installStreamingEnv(env, wasmRoutes) {
   const fetchedUrls = [];
-  const streamingUrls = [];
-  const origInstantiateStreaming = WebAssembly.instantiateStreaming.bind(WebAssembly);
+  const streamingUrls: string[] = [];
+  const responseURLs = new WeakMap<Response, string>();
   env.context.WebAssembly = {
     instantiate: WebAssembly.instantiate.bind(WebAssembly),
     compile: WebAssembly.compile.bind(WebAssembly),
-    instantiateStreaming(responsePromise, imports) {
-      return Promise.resolve(responsePromise).then((resp) => {
-        if (resp && resp.__url) streamingUrls.push(resp.__url);
-        return origInstantiateStreaming(resp, imports);
-      });
+    instantiateStreaming: WebAssembly.instantiateStreaming.bind(WebAssembly),
+    async compileStreaming(responsePromise: Response | PromiseLike<Response>) {
+      const response = await responsePromise;
+      const url = responseURLs.get(response);
+      if (url !== undefined) streamingUrls.push(url);
+      return WebAssembly.compileStreaming(response);
     },
   };
   env.context.TextEncoder = TextEncoder;
@@ -212,11 +213,11 @@ function installStreamingEnv(env, wasmRoutes) {
       status: 200,
       headers: { "content-type": "application/wasm" },
     });
-    resp.__url = url;
+    responseURLs.set(resp, url);
     const origClone = resp.clone.bind(resp);
     resp.clone = function() {
       const cloned = origClone();
-      cloned.__url = url;
+      responseURLs.set(cloned, url);
       return cloned;
     };
     return resp;
