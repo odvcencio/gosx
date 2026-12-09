@@ -944,10 +944,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 				// fault the device.
 				continue
 			}
+			posBuf, normBuf := r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
 			mainPass.SetBindGroup(1, st.mat.bindGroup)
-			mainPass.SetVertexBuffer(0, st.prim.positions)
+			mainPass.SetVertexBuffer(0, posBuf)
 			mainPass.SetVertexBuffer(1, st.prim.colors)
-			mainPass.SetVertexBuffer(2, st.prim.normals)
+			mainPass.SetVertexBuffer(2, normBuf)
 			mainPass.SetVertexBuffer(3, st.prim.uvs)
 			mainPass.SetVertexBuffer(4, inst)
 			mainPass.DrawIndirect(args, 0)
@@ -975,11 +976,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 				mainPass.End()
 				return fmt.Errorf("bundle.Frame: skinned mesh %q has no bone palette", im.ID)
 			}
+			posBuf, normBuf := r.instancedVertexDrawSource(st, im.ID)
 			mainPass.SetBindGroup(1, st.mat.skinnedBindGroup)
 			mainPass.SetBindGroup(2, palette.bindGroup)
-			mainPass.SetVertexBuffer(0, st.prim.positions)
+			mainPass.SetVertexBuffer(0, posBuf)
 			mainPass.SetVertexBuffer(1, st.prim.colors)
-			mainPass.SetVertexBuffer(2, st.prim.normals)
+			mainPass.SetVertexBuffer(2, normBuf)
 			mainPass.SetVertexBuffer(3, st.prim.uvs)
 			mainPass.SetVertexBuffer(5, skin.joints)
 			mainPass.SetVertexBuffer(6, skin.weights)
@@ -1093,6 +1095,114 @@ func (r *Renderer) instanceDrawSource(st *meshFrameState) (instances, drawArgs g
 // specific mesh's draw without replicating the key construction.
 func InstancedMeshKey(idx int, im engine.RenderInstancedMesh) string {
 	return instancedMeshKey(idx, im)
+}
+
+// ObjectMeshBusKey returns the stable compute-bus prefix for targeting a scene
+// object or instanced mesh by its authored ID ("object:" + objectID). External
+// compute passes (such as deformable vertex solvers) can publish RoleVertex
+// resources under compute.DeformablePositionsKey(ObjectMeshBusKey(id)) and
+// compute.DeformableNormalsKey(ObjectMeshBusKey(id)) to drive both shadow and
+// main-pass draws without replicating internal cache keys.
+func ObjectMeshBusKey(objectID string) string {
+	return "object:" + objectID
+}
+
+// vertexDrawSource resolves optional RoleVertex position and normal buffers
+// published on the per-frame compute bus under "<key>.positions" and
+// "<key>.normals". Each stream falls back independently to fallbackPos or
+// fallbackNorm when no matching RoleVertex buffer is published for key.
+func (r *Renderer) vertexDrawSource(key string, fallbackPos, fallbackNorm gpu.Buffer) (pos, norm gpu.Buffer) {
+	pos, norm = fallbackPos, fallbackNorm
+	if len(r.published) == 0 || key == "" {
+		return pos, norm
+	}
+	if p, ok := r.published[compute.DeformablePositionsKey(key)]; ok && p.Role == compute.RoleVertex && p.Buffer != nil {
+		pos = p.Buffer
+	}
+	if n, ok := r.published[compute.DeformableNormalsKey(key)]; ok && n.Role == compute.RoleVertex && n.Buffer != nil {
+		norm = n.Buffer
+	}
+	return pos, norm
+}
+
+func (r *Renderer) objectVertexDrawSource(cacheKey, objectID string, fallbackPos, fallbackNorm gpu.Buffer) (pos, norm gpu.Buffer) {
+	pos, norm = fallbackPos, fallbackNorm
+	if len(r.published) == 0 {
+		return pos, norm
+	}
+	if objectID != "" {
+		pos, norm = r.vertexDrawSource(ObjectMeshBusKey(objectID), pos, norm)
+	}
+	if cacheKey != "" {
+		pos, norm = r.vertexDrawSource(cacheKey, pos, norm)
+	}
+	return pos, norm
+}
+
+func (r *Renderer) instancedVertexDrawSource(st *meshFrameState, meshID string) (pos, norm gpu.Buffer) {
+	pos, norm = st.prim.positions, st.prim.normals
+	if len(r.published) == 0 {
+		return pos, norm
+	}
+	if meshID != "" {
+		pos, norm = r.vertexDrawSource(ObjectMeshBusKey(meshID), pos, norm)
+	}
+	pos, norm = r.vertexDrawSource(st.key, pos, norm)
+	return pos, norm
+}
+
+// DeformableOpticalBuffers resolves optional RoleVertex previous-step position
+// and strain/wrinkle/crease-AO/speed buffers published on the per-frame compute
+// bus under "<meshKey>.prevPositions" and "<meshKey>.strain".
+func (r *Renderer) DeformableOpticalBuffers(meshKey string) (prevPos, strain gpu.Buffer) {
+	if len(r.published) == 0 || meshKey == "" {
+		return nil, nil
+	}
+	if p, ok := r.published[compute.DeformablePrevPositionsKey(meshKey)]; ok && p.Role == compute.RoleVertex && p.Buffer != nil {
+		prevPos = p.Buffer
+	}
+	if s, ok := r.published[compute.DeformableStrainKey(meshKey)]; ok && s.Role == compute.RoleVertex && s.Buffer != nil {
+		strain = s.Buffer
+	}
+	return prevPos, strain
+}
+
+func (r *Renderer) opticalDrawSource(key string, prevPos, strain gpu.Buffer) (gpu.Buffer, gpu.Buffer) {
+	if p, s := r.DeformableOpticalBuffers(key); p != nil || s != nil {
+		if p != nil {
+			prevPos = p
+		}
+		if s != nil {
+			strain = s
+		}
+	}
+	return prevPos, strain
+}
+
+func (r *Renderer) objectOpticalDrawSource(cacheKey, objectID string) (prevPos, strain gpu.Buffer) {
+	if len(r.published) == 0 {
+		return nil, nil
+	}
+	if objectID != "" {
+		prevPos, strain = r.opticalDrawSource(ObjectMeshBusKey(objectID), prevPos, strain)
+	}
+	if cacheKey != "" {
+		prevPos, strain = r.opticalDrawSource(cacheKey, prevPos, strain)
+	}
+	return prevPos, strain
+}
+
+func (r *Renderer) instancedOpticalDrawSource(st *meshFrameState, meshID string) (prevPos, strain gpu.Buffer) {
+	if len(r.published) == 0 {
+		return nil, nil
+	}
+	if meshID != "" {
+		prevPos, strain = r.opticalDrawSource(ObjectMeshBusKey(meshID), prevPos, strain)
+	}
+	if st != nil && st.key != "" {
+		prevPos, strain = r.opticalDrawSource(st.key, prevPos, strain)
+	}
+	return prevPos, strain
 }
 
 // instancedMeshKey returns the cull/skin-cache key for one InstancedMesh slot.
@@ -1304,15 +1414,16 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 			if !st.drawable || !st.castShadow {
 				continue
 			}
+			posBuf, _ := r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
 			if caster := st.cull.casters[cascade]; caster != nil {
 				// Per-cascade caster cull: draw only the instances whose
 				// bounding spheres reach this cascade's light volume.
-				pass.SetVertexBuffer(0, st.prim.positions)
+				pass.SetVertexBuffer(0, posBuf)
 				pass.SetVertexBuffer(1, caster.outputBuf)
 				pass.DrawIndirect(caster.drawArgsBuf, 0)
 				continue
 			}
-			pass.SetVertexBuffer(0, st.prim.positions)
+			pass.SetVertexBuffer(0, posBuf)
 			pass.SetVertexBuffer(1, st.cull.inputBuf)
 			pass.Draw(st.vertexCount, st.instanceCount, 0, 0)
 		}
@@ -1324,11 +1435,13 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 			if !object.CastShadow || !nativeObjectDrawable(b, object) {
 				continue
 			}
-			res := r.objectMeshCache[objectMeshKey(i, object)]
+			key := objectMeshKey(i, object)
+			res := r.objectMeshCache[key]
 			if res == nil || res.vertexCount == 0 || res.instance == nil {
 				continue
 			}
-			pass.SetVertexBuffer(0, res.positions)
+			posBuf, _ := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
+			pass.SetVertexBuffer(0, posBuf)
 			pass.SetVertexBuffer(1, res.instance)
 			pass.Draw(res.vertexCount, 1, 0, 0)
 		}

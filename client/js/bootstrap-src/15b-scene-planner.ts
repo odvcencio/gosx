@@ -1383,11 +1383,13 @@
     if (!plan || plan.meshCount !== objects.length) {
       return prepareScenePBRPasses(bundle, cached);
     }
-    const opaque = cached.opaque, alpha = cached.alpha, additive = cached.additive;
-    const oi = plan.opaqueIndices, ai = plan.alphaIndices, di = plan.additiveIndices;
+    const opaque = cached.opaque, alpha = cached.alpha, additive = cached.additive, overlay = cached.overlay;
+    const oi = plan.opaqueIndices, ai = plan.alphaIndices, di = plan.additiveIndices, vi = plan.overlayIndices;
     opaque.length = oi.length;
     alpha.length = ai.length;
     additive.length = di.length;
+    overlay.length = vi.length;
+    for (let i = 0; i < vi.length; i += 1) overlay[i] = objects[vi[i]];
     for (let i = 0; i < oi.length; i += 1) opaque[i] = objects[oi[i]];
     for (let i = 0; i < ai.length; i += 1) alpha[i] = objects[ai[i]];
     for (let i = 0; i < di.length; i += 1) additive[i] = objects[di[i]];
@@ -1406,11 +1408,12 @@
   function prepareScenePBRPasses(bundle, reuse) {
     const objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     const materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
-    const passes = reuse || { opaque: [], alpha: [], additive: [] };
+    const passes = reuse || { opaque: [], alpha: [], additive: [], overlay: [] };
     const opaque = passes.opaque;
     const alpha = passes.alpha;
     const additive = passes.additive;
-    opaque.length = alpha.length = additive.length = 0;
+    const overlay = passes.overlay;
+    opaque.length = alpha.length = additive.length = overlay.length = 0;
     let pipelineVariants = 0;
     const pipelineMaterials = new Set();
     const indexByObject = new Map();
@@ -1440,6 +1443,8 @@
         alpha.push(object);
       } else if (pass === "additive") {
         additive.push(object);
+      } else if (pass === "overlay") {
+        overlay.push(object);
       } else {
         opaque.push(object);
       }
@@ -1496,6 +1501,7 @@
       opaqueSpans,
       alphaIndices: alpha.map(function(o) { return indexByObject.get(o); }),
       additiveIndices: additive.map(function(o) { return indexByObject.get(o); }),
+      overlayIndices: overlay.map(function(o) { return indexByObject.get(o); }),
     };
 
     return Object.assign(passes, { pipelineVariantHash: pipelineVariants + ":" + Array.from(pipelineMaterials).sort().join(",") });
@@ -1774,6 +1780,7 @@
       entry.materialIndex === object.materialIndex && entry.vertexOffset === object.vertexOffset &&
       entry.vertexCount === object.vertexCount && entry.viewCulled === object.viewCulled &&
       entry.castShadow === object.castShadow && entry.receiveShadow === object.receiveShadow &&
+      entry.overlay === object.overlay && entry.overlayOrder === object.overlayOrder &&
       entry.renderPass === object.renderPass && entry.derived === object._renderPassDerived &&
       entry.geometryRevision === object.geometryRevision && entry.rigid === object._rigidImportedBatch &&
       entry.crowd === object._crowdBatch && entry.crowdMotion === object.crowdMotion &&
@@ -1810,6 +1817,7 @@
     entry.vertexOffset = object.vertexOffset; entry.vertexCount = object.vertexCount;
     entry.viewCulled = object.viewCulled; entry.castShadow = object.castShadow;
     entry.receiveShadow = object.receiveShadow; entry.renderPass = object.renderPass;
+    entry.overlay = object.overlay; entry.overlayOrder = object.overlayOrder;
     entry.derived = object._renderPassDerived; entry.geometryRevision = object.geometryRevision;
     entry.rigid = object._rigidImportedBatch; entry.crowd = object._crowdBatch;
     entry.crowdMotion = object.crowdMotion; entry.instanceCount = object.instanceCount;
@@ -1839,6 +1847,8 @@
     hash = scenePlannerHashNumber(hash, object && object.viewCulled ? 1 : 0);
     hash = scenePlannerHashNumber(hash, object && object.castShadow ? 1 : 0);
     hash = scenePlannerHashNumber(hash, object && object.receiveShadow ? 1 : 0);
+    hash = scenePlannerHashString(hash, object && typeof object.overlay === "string" ? object.overlay : "");
+    hash = scenePlannerHashNumber(hash, sceneNumber(object && object.overlayOrder, 0));
     // Pass routing and derived provenance participate in the signature so a
     // raw/derived override toggle on an unchanged material cannot reuse a
     // stale prepared bucket — before the retained fast-path return.
@@ -2067,6 +2077,7 @@
     hash = scenePlannerHashNumber(hash, sceneNumber(entry && entry.count, 0));
     hash = scenePlannerHashNumber(hash, sceneNumber(entry && entry.materialIndex, 0));
     hash = scenePlannerHashString(hash, entry && entry.blendMode || "");
+    hash = scenePlannerHashString(hash, entry && entry.overlay || "");
     if (entry && entry.vertices) {
       hash = scenePlannerHashMeshVertices(hash, entry.vertices);
     }

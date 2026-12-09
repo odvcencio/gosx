@@ -13,7 +13,7 @@ const vm = require("node:vm");
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name) {
+function readBootstrapSource(name: string) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
@@ -119,7 +119,7 @@ function cube() {
 
 const caps = { retainedGeometry: true, worldBakedAttributeViews: true, rigidImportedBatches: true, crowdBatches: true };
 
-function bundleOf(objects) {
+function bundleOf(objects: unknown[]) {
   return api.createSceneRenderBundle(64, 64, "#000000", {}, objects, [], [], [], [], {}, 0, [], [], [], [], [], 0, false, caps);
 }
 
@@ -137,11 +137,11 @@ test("the planner signature follows every field and matrix entry of a retained r
   const base = sig();
   assert.equal(sig(), base, "an unchanged bundle hashes the same twice");
   const keys = ["id", "kind", "materialIndex", "vertexOffset", "vertexCount", "viewCulled", "castShadow",
-    "receiveShadow", "renderPass", "_renderPassDerived", "geometryRevision"];
-  const change = (value) => typeof value === "boolean" ? !value : typeof value === "number" ? value + 3 : String(value) + "x";
+    "receiveShadow", "overlay", "overlayOrder", "renderPass", "_renderPassDerived", "geometryRevision"];
+  const change = (value: unknown) => typeof value === "boolean" ? !value : typeof value === "number" ? value + 3 : String(value) + "x";
   for (const key of keys) {
     const before = record[key];
-    record[key] = change(before === undefined ? 0 : before);
+    record[key] = key === "overlay" ? "hud" : change(before === undefined ? 0 : before);
     assert.notEqual(sig(), base, `${key} changes the signature`);
     record[key] = before;
     assert.equal(sig(), base, `restoring ${key} restores the signature`);

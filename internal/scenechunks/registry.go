@@ -20,6 +20,7 @@ const (
 	ElioSynth        = "elio-synth"
 	WorldStream      = "world-stream"
 	PipelineIDBCache = "pipeline-idb-cache"
+	Deformable       = "deformable"
 )
 
 // Spec describes a chunk, its browser contract and the scene content using it.
@@ -250,6 +251,9 @@ func specs() []Spec {
 				"../runtime/scene3d/crowd.ts"),
 			chunk("ribbon", "__gosx_scene3d_ribbon_api", "", "ribbons", 0, 0, true,
 				"../runtime/scene3d/ribbon.ts"),
+			chunk(Deformable, "__gosx_scene3d_deformable_api", "", "deformables", 0, 0, true,
+				"../runtime/scene3d/deformable-wgpu.ts",
+				"../runtime/scene3d/deformable-host-wgpu.ts"),
 			chunk("zoom", "__gosx_runtime_api.scene3DZoom", "", "controlZoom, optics or experienceRef", 0, 0, false,
 				"../runtime/scene3d/mount-pan.ts",
 				"../runtime/scene3d/mount-zoom.ts"),

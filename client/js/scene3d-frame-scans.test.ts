@@ -185,14 +185,14 @@ const crowdCapabilities = { retainedGeometry: true, worldBakedAttributeViews: tr
 
 // build makes a frame's bundle the way the mount does: the scene state's
 // objects, after a list transform when given one, with the state as hierarchy.
-function build(api, state, transform) {
+function build(api: any, state: any, transform?: (objects: any[]) => any[]) {
   const objects = api.sceneStateObjects(state);
   return api.createSceneRenderBundle(640, 360, "#000000", { x: 0, y: 2, z: 30, fov: 60, near: .1, far: 900 },
     transform ? transform(objects) : objects, [], [], [], [], {}, 0, [], [], [], [], [], 0, false, crowdCapabilities, state);
 }
 
-function batches(bundle) {
-  const out = {};
+function batches(bundle: { meshObjects: any[] }) {
+  const out: Record<string, { record: any; revision: number; count: number; members: any[] }> = {};
   for (const record of bundle.meshObjects) {
     if (record._crowdBatch !== true) continue;
     out[record.crowdMembers[0].id.split("/")[0]] = { record, revision: record.crowdRevision, count: record.instanceCount, members: record.crowdMembers.slice() };
@@ -267,12 +267,12 @@ test("a table write or a touch on an agent that left its batch makes the next fr
   assert.equal(next.players.count, 21);
 });
 
-function ball(api, F32, id, x) {
+function ball(api: any, F32: Float32ArrayConstructor, id: string, x: number) {
   const vertices = cubeVertices(F32);
   return api.normalizeSceneObject({ id, kind: "mesh", vertices, materialKind: "standard", color: "#ffffff", pickable: false, x }, 0);
 }
 
-function plainRecords(bundle) {
+function plainRecords(bundle: { meshObjects: { _crowdBatch?: boolean }[] }) {
   return JSON.parse(JSON.stringify(bundle.meshObjects.filter((record) => record._crowdBatch !== true)));
 }
 
@@ -298,7 +298,7 @@ test("patching ordinary objects between frames keeps the crowd's walk and the sa
     for (const [key, object] of state.objects) reference.objects.set(key, object);
     const expected = build(api, reference);
     assert.deepEqual(plainRecords(bundle), plainRecords(expected));
-    assert.equal(bundle.meshObjects.find((record) => record.id === "ball").modelMatrix[12], frame);
+    assert.equal(bundle.meshObjects.find((record: { id: string }) => record.id === "ball").modelMatrix[12], frame);
     // The shared groups were walked by the reference scene; the next frame of
     // this scene must see that and walk again, or stay correct either way.
     assert.deepEqual(Object.keys(batches(build(api, state))).sort(), ["fans", "players"]);
@@ -327,7 +327,7 @@ test("a patched object keeps its material profile and a color patch still reache
   const { api, F32, state } = await crowdScene(10, 0);
   const SET_TRANSFORM = 2, SET_MATERIAL = 3;
   state.objects.set("ball", ball(api, F32, "ball", 0));
-  const colorOf = (bundle) => bundle.materials[bundle.meshObjects.find((record) => record.id === "ball").materialIndex].color;
+  const colorOf = (bundle: any) => bundle.materials[bundle.meshObjects.find((record: { id: string }) => record.id === "ball").materialIndex].color;
   assert.equal(colorOf(build(api, state)), "#ffffff");
   for (let frame = 1; frame <= 3; frame++) {
     api.applySceneCommands(state, [{ kind: SET_TRANSFORM, objectId: "ball", data: { x: frame } }]);
@@ -337,7 +337,7 @@ test("a patched object keeps its material profile and a color patch still reache
   assert.equal(colorOf(build(api, state)), "#102030", "a color patch is not hidden by the carried profile");
   api.applySceneCommands(state, [{ kind: SET_MATERIAL, objectId: "ball", data: { roughness: 0.25 } }]);
   const bundle = build(api, state);
-  assert.equal(bundle.materials[bundle.meshObjects.find((record) => record.id === "ball").materialIndex].roughness, 0.25);
+  assert.equal(bundle.materials[bundle.meshObjects.find((record: { id: string }) => record.id === "ball").materialIndex].roughness, 0.25);
 });
 
 test("two scenes whose batches share a group each draw their own agents", async () => {

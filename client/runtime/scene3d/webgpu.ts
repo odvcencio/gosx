@@ -848,7 +848,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "if (material.hasEmissiveColor != 0u) { emissiveColor = material.emissiveColor; if (material.hasEmissiveMap != 0u) { emissiveColor = emissiveColor * textureSample(emissiveTex, emissiveSamp, in.uv).rgb; } } else if (material.hasEmissiveMap != 0u) { emissiveColor = textureSample(emissiveTex, emissiveSamp, in.uv).rgb; } else { emissiveColor = albedo; }",
     "if (material.unlit != 0u) { gosxLastNR = vec4f(normalize(in.normal) * 0.5 + 0.5, roughness); let color = albedo + emissiveColor * emissiveStrength; if (alphaEnabled && coverage < cutoff) { discard; } return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }",
     "var N = normalize(in.normal); if (!gosxFrontFacing) { N = -N; }",
-    "if (material.hasNormalMap != 0u) { let T = normalize(in.tangent); let B = normalize(in.bitangent); let TBN = mat3x3f(T, B, N); var mapNormal = textureSample(normalTex, normalSamp, in.uv * vec2f(material.modelScaleSigns.w, material.normalUVScaleV)).rgb * 2.0 - 1.0; mapNormal = vec3f(mapNormal.xy * material.normalScale, mapNormal.z); N = normalize(TBN * mapNormal); }",
+    "if (material.hasNormalMap != 0u) { let T = normalize(in.tangent); let B = normalize(in.bitangent) * select(-1.0, 1.0, gosxFrontFacing); let TBN = mat3x3f(T, B, N); var mapNormal = textureSample(normalTex, normalSamp, in.uv * vec2f(material.modelScaleSigns.w, material.normalUVScaleV)).rgb * 2.0 - 1.0; mapNormal = vec3f(mapNormal.xy * material.normalScale, mapNormal.z); N = normalize(TBN * mapNormal); }",
     "let surfaceClearcoat = material.clearcoat; var surfaceClearcoatRoughness = material.clearcoatRoughness; let surfaceSheen = material.sheen; var surfaceTransmission = material.transmission;",
     "/* @selena:frag:surface-override */ gosxLastNR = vec4f(N * 0.5 + 0.5, roughness); let V = normalize(frame.cameraPos - in.worldPos); let NoV = max(dot(N, V), 0.0);",
     "var specIntensity = 1.0; if (material.hasSpecularIntensityMap != 0u) { specIntensity = textureSample(specularIntensityTex, specularIntensitySamp, in.uv).a; }",
@@ -1155,8 +1155,11 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   // -----------------------------------------------------------------------
 
   // Build a cache key from pipeline configuration parameters.
+  // Pipeline depth state: `depth` is the depth-write boolean, or "always" / "bias" for an overlay object (never writes depth).
+  function wgpuDepthStencil(depth: any) { var bias = depth === "bias" ? sceneOverlayBias() : null;
+    return { format: "depth24plus", depthWriteEnabled: Boolean(depth) && !bias && depth !== "always", depthCompare: depth === "always" ? "always" : "less-equal", ...(bias && { depthBias: bias.units, depthBiasSlopeScale: bias.slope }) }; }
   function wgpuPipelineKey(shaderVariant, blendMode, depthWrite, targetFormat, depthFormat, sampleCount) {
-    return shaderVariant + "|" + blendMode + "|" + (depthWrite ? "1" : "0") + "|" + targetFormat + "|" + (depthFormat || "") + "|" + Math.max(1, Math.floor(sampleCount || 1));
+    return shaderVariant + "|" + blendMode + "|" + (depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0") + "|" + targetFormat + "|" + (depthFormat || "") + "|" + Math.max(1, Math.floor(sampleCount || 1));
   }
 
   // -----------------------------------------------------------------------
@@ -1822,7 +1825,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       vertex: { module: vertexModule, entryPoint: "vertexMain", buffers, constants: authoredVertex && variant.constants?.vertex || undefined },
       fragment,
       primitive: { topology: "triangle-list", cullMode: cullMode, frontFace: signedSampleCount < 0 ? "cw" : "ccw" },
-      depthStencil: { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" },
+      depthStencil: wgpuDepthStencil(depthWrite),
       multisample: { count: Math.max(1, Math.floor(Math.abs(signedSampleCount) || 1)) },
     });
   }
@@ -2690,14 +2693,14 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         return stats;
       },
 
+      trimTargets: function() { releasePostColors(); releaseBloomPingPong(); mipBloom.dispose(); postRG.dispose(); for (const r of [sceneTex, depthTex]) r?.destroy?.(); sceneTex = sceneTexView = depthTex = depthTexView = null; currentWidth = currentHeight = 0; },
       dispose: function() {
-        wgpuDepthFxDispose(depthFx); disposed = true; releasePostColors();
-        for (const r of [mipBloom, atmospherePost, gtaoPost, ssrPost, wboitPass, volumetricsPost, postRG, sceneTex, depthTex, pingPongA, pingPongB]) r?.dispose ? r.dispose() : r?.destroy?.();
+        wgpuDepthFxDispose(depthFx); disposed = true; this.trimTargets();
+        for (const r of [atmospherePost, gtaoPost, ssrPost, wboitPass, volumetricsPost]) r?.dispose?.();
         for (var key in postParamBuffers) postParamBuffers[key]?.destroy();
         customPostUniformBuffers.forEach(buf => buf?.destroy());
         customPostUniformBuffers.clear(); customPostPipelineCache.clear(); customPostFailed.clear();
-        selenaPostBGL = depthSampler = sceneTex = depthTex = pingPongA = pingPongB = null;
-        currentWidth = currentHeight = pingPongWidth = pingPongHeight = 0;
+        selenaPostBGL = depthSampler = null;
       },
     };
   }
@@ -4084,7 +4087,7 @@ if (sky.bottom.w == 1) {
 let uv = vec2f(atan2(d.z,d.x)/6.28318530718+0.5, asin(clamp(d.y,-1.0,1.0))/3.14159265359+0.5);
 color = textureSampleLevel(skyImage, skySampler, uv, sky.horizon.w).rgb;
 } else if (sky.bottom.w == 2) { color = textureSampleLevel(skyCube, skySampler, d, sky.horizon.w).rgb;
-} else if (sky.bottom.w == 3) { color = sky.horizon.xyz; } else if (sky.bottom.w == 4) { color = gosxPhysicalSky(ray, sky.betaR, sky.betaM, sky.sun, sky.extra.x); if (sky.stars.x > 0 || sky.stars.w > 0 || sky.phase.z > 0) { color = color * (1.0 - 0.85 * sky.stars.w) + gosxNightSky(ray, sky.moon, sky.stars, sky.phase, px) / max(sky.top.w, 0.001); } }
+} else if (sky.bottom.w == 3) { color = sky.horizon.xyz; } else if (sky.bottom.w == 4) { color = gosxPhysicalSky(ray, sky.betaR, sky.betaM, sky.sun, sky.extra.x, sky.extra.yzw); if (sky.stars.x > 0 || sky.stars.w > 0 || sky.phase.z > 0) { color = color * (1.0 - 0.85 * sky.stars.w) + gosxNightSky(ray, sky.moon, sky.stars, sky.phase, px) / max(sky.top.w, 0.001); } }
 color = max(color * sky.top.w, vec3f(0));
 if (sky.output.x == 0) { color = gosxEncodeSRGB(color); }
 return vec4f(color, 1);
@@ -4369,7 +4372,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var hdrColor = wgpuCompositeFrameTransparency(pp, encoder, f.postTarget.colorView, f);
       screenView = wgpuDeferredCanvasView(s.pipelineGuard, s.gpuCtx);
       var effects = f.postEffects.filter(e => e.kind !== "wboit");
-      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix });
+      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });
       var rec = ta.reconstructedView();
       // Upscaled TAA history stays in its own texture. Native TAA already
       // copied history into HDR, which exposure can multiply in place.
@@ -4484,7 +4487,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     webGPUPrepareMaterialFrame(uniformState.materialFrame, s.device, bundle, meshState.retainedMeshAttributeEpoch, function(usage, size) { return wgpuCreateTrackedBuffer(meshState, s.device, usage, size); }, meshState.pointsEntryGPUBuffers);
     meshState.instancedCacheOwnerEpoch += 1;
     webGPUSweepInstancedCacheOwners(drawState, s.device);
-    if (!hasPBRData && !hasPointsData && !(Array.isArray(bundle.ribbons) && bundle.ribbons.length > 0) && !hasInstancedData && !hasWorldLines && !hasScreenLines && !hasSurfaces && !hasLabels && !hasWaterData && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !s.skyResources.renderer && !s.oceanResources.renderer) {
+    if (!hasPBRData && !hasPointsData && !(Array.isArray(bundle.ribbons) && bundle.ribbons.length > 0) && !(Array.isArray(bundle.deformables) && bundle.deformables.length > 0) && !hasInstancedData && !hasWorldLines && !hasScreenLines && !hasSurfaces && !hasLabels && !hasWaterData && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !s.skyResources.renderer && !s.oceanResources.renderer) {
       webGPUSweepMaterialFrame(uniformState.materialFrame, meshState.pointsEntryGPUBuffers);
       webGPUSweepRetainedMeshBuffers(meshState);
       return "empty";
@@ -4541,13 +4544,11 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // Rigs drawn for the first time upload in budgeted batches over a few frames, not in one stall.
     if (webGPUStageSkinFirstUse(meshState, s.device, bundle, meshState.skinFirstUseBudget)) { pipelineGuard.changed(); return "pending"; }
     var wboitEnabled = usePostProcessing && postEffects.some(function(e: any) { return e && e.kind === "wboit" && e.enabled !== false; }) && Boolean(s.postProcessor && s.postProcessor.wboitPass);
-    // The standard mesh, shadow and post variants are prepared above. Other
-    // feature renderers can discover pipelines while encoding; defer their
-    // canvas commands until the entire frame has encoded successfully.
-    pipelineGuard.framePipelinesReady = !(hasPointsData || hasInstancedData || webGPUCrowdHost(drawState, s.device).present(bundle) || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled ||
+    var lazyPass = hasInstancedData || webGPUCrowdHost(drawState, s.device).present(bundle) || Boolean(bundle.deformables?.length) || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled ||
       bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.clouds || bundle.environment.autoExposure || bundle.environment.terrain || wgpuEnvUsesHDR(bundle.environment) || wgpuLazyFlag(bundle.environment.vsm) || wgpuLazyFlag(bundle.environment.visBuffer)) ||
-      (bundle.materials || []).some(function(material: any) { return sceneWebGPUIsSelenaMaterial(material); }) ||
-      postEffects.some(function(effect: any) { return effect.kind === SCENE_POST_CUSTOM_POST || effect.kind === "taa" || effect.kind === "wboit" || wgpuIsVolumetricEffect(effect); }));
+      postEffects.some(function(effect: any) { return effect.kind === SCENE_POST_CUSTOM_POST || effect.kind === "taa" || effect.kind === "wboit" || wgpuIsVolumetricEffect(effect); });
+    var needsWarm = hasPointsData || (bundle.materials || []).some(function(m: any) { return sceneWebGPUIsSelenaMaterial(m); });
+    pipelineGuard.framePipelinesReady = !lazyPass && (!needsWarm || Boolean(s.preparedPipelineKey && s.warmPipelineKey === s.preparedPipelineKey));
 
     // Upload per-frame uniforms (use scaled dims so point sprites and
     // projection aspect match the actual render target, not the canvas).
@@ -4612,7 +4613,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
     var instancedDrawList = hasInstancedData
       ? buildInstancedDrawList(drawState, s.device, bundle, materials)
-      : { opaque: [], alpha: [], additive: [] };
+      : { opaque: [] as any[], alpha: [] as any[], additive: [] as any[], overlay: [] as any[] };
     var gpuDriven = webGPUGPUDrivenHost(drawState, s.device);
     gpuDriven.beginFrame(bundle, encoder, { viewProjection: uniformState.scratchSelenaViewProjection, camera: cam, width: scaledW,
       height: scaledH, sampleCount: sampleCount, targetFormat: pipeState.targetFormat, specular: pipeState.selectiveBloom,
@@ -4633,7 +4634,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       time: selenaState.frame.time, dt: frameMeta?.dt, usePostProcessing,
       pbrBuffers: pbrSceneBuffers,
     });
-    sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, pbrSceneBuffers });
+    if (bundle.deformables?.length || s.deformableHost) (s.deformableHost || (window as any).__gosx_scene3d_deformable_api?.createDeformableHost?.({ s, createValidatedPipeline: wgpuCreateValidatedPipeline, requirePipeline: wgpuRequirePipeline, shadowInfo: () => ({ bgl: pipeState?.shadowBindGroupLayout }) }))?.syncAndStep(encoder, bundle, frameMeta); sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, pbrSceneBuffers });
 
     for (var li = 0; li < lightArray.length && activeShadowCount < s.shadowSlotLimit; li++) {
       var light = lightArray[li];
@@ -4776,7 +4777,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var bundleReason = sceneWebGPUBundleIneligibleReason({
       // Both halves must exist. An implementation that can build a bundle but
       // not replay one would leave the frame blank.
-      disabled: Boolean(frameMeta?.frameRequest) || pipeState.selectiveBloom || hasTransmission || (wboitEnabled && (drawList.alpha.length > 0 || instancedDrawList.alpha.length > 0)) || !webGPURenderBundlesEnabled() || Boolean(bundle.environment && bundle.environment.wind) ||
+      disabled: Boolean(frameMeta?.frameRequest) || pipeState.selectiveBloom || hasTransmission || !!s.deformableHost?.hasActive() || (wboitEnabled && (drawList.alpha.length > 0 || instancedDrawList.alpha.length > 0)) || !webGPURenderBundlesEnabled() || Boolean(bundle.environment && bundle.environment.wind) ||
         typeof s.device.createRenderBundleEncoder !== "function" ||
         typeof mainPass.executeBundles !== "function",
       gpuDrivenSplit: gpuDriven.splitsMainPass(),
@@ -4898,7 +4899,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (hasWaterData && !waterDrawnBeforeAlpha && !sceneWebGPUWaterDebugSkipsDraw(waterDebugMode)) {
       Object.assign(telemetryState.frameStats, drawWaterPoolEntries(mainPass, waterUpdateStats.records, frameBindGroup, waterState, s.device), drawWaterSystemEntries(mainPass, waterUpdateStats.records, frameBindGroup, cam, waterState, s.device));
     }
-    if (!oceanOpts.drawn) { prepareOceanReflection(); wgpuOceanDraw(s.oceanResources, mainPass, oceanOpts); }
+    if (!oceanOpts.drawn) { prepareOceanReflection(); wgpuOceanDraw(s.oceanResources, mainPass, oceanOpts); } wgpuDrawOverlayPass({ drawState, device: s.device, frameBindGroup, buffers: pbrSceneBuffers, stats: telemetryState.frameStats, frameRequest: frameMeta?.frameRequest }, mainPass, drawList, instancedDrawList, bundle, materials);
 
     // Board label glyphs (M1 GPU-text slice 2). Drawn after the opaque/alpha
     // board fills so the alpha-blended glyphs composite over the rects. Lives
@@ -4945,7 +4946,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     gpuDriven.finishEncoding(encoder);
     crowd.finishEncoding(encoder);
     if (crowdEncoder !== encoder) { s.device.queue.submit([crowdEncoder.finish()]); crowdEncoder = encoder; }
-    s.device.queue.submit([encoder.finish()]);
+    s.device.queue.submit([encoder.finish()]); wgpuTrackInFlight(telemetryState, s.device);
     wgpuReleaseRetiredTextures(gpuRes.textureCache._gosxGeneration);
     webGPUSweepMaterialFrame(uniformState.materialFrame, meshState.pointsEntryGPUBuffers);
     Object.assign(telemetryState.frameStats, gpuDriven.endFrame(s.webGPUAttributeSink), crowd.endFrame());
@@ -4964,18 +4965,19 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       performance.clearMarks("scene3d-render-end");
     }
     s.initialPipelinesReady = true;
+    if (s.preparedPipelineKey && !pipelineGuard.pending) s.warmPipelineKey = s.preparedPipelineKey;
     return "submitted";
   }
   function dispose(s: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, ext = typeof window !== "undefined" ? window.__gosx_scene3d_asset_ext : null; s.pipelineGuard.release(s.rawDevice);
     if (telemetryState.rendererResourcesDisposed) return;
-    telemetryState.rendererResourcesDisposed = true; clearTimeout(telemetryState.webGPUAttributeTimer); telemetryState.webGPUAttributeTimer = null;
+    telemetryState.rendererResourcesDisposed = true; clearTimeout(telemetryState.webGPUAttributeTimer); telemetryState.webGPUAttributeTimer = null; if (telemetryState.webGPUFrameProof) telemetryState.webGPUFrameProof.inFlight = 0;
     for (const fn of [
       () => s.skyResources.renderer?.dispose(), () => s.terrainResources.dispose?.(), () => sceneCloudDispose(s.skyResources),
       () => s.oceanResources.renderer?.dispose(), () => s.oceanResources.fft?.dispose(), () => sceneReflectDispose(s.oceanResources),
       () => wgpuSyncElioSceneGraphs(s, null, null, null, 0, null, selenaState, true), () => uniformState.transmissionResources?.dispose(),
       () => s.shadowAtlas?.dispose(), () => destroyGPUTimingResources(timingState.gpuTiming), () => destroyGPUPassTimingResources(timingState),
       () => s.webGPUBundleCache?.invalidate(), () => drawState.scenePicker?.dispose(), () => pipeState.nrT?.destroy(), () => pipeState.nrD?.destroy(), () => pipeState.sssT?.destroy(),
-      () => ext?.uv1?.gpuDispose?.(s), () => ext?.color0?.gpuDispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose(s.device), () => window.__gosx_scene3d_ribbon_api?.dispose(s),
+      () => ext?.uv1?.gpuDispose?.(s), () => ext?.color0?.gpuDispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose(s.device), () => window.__gosx_scene3d_ribbon_api?.dispose(s), () => { s.deformableHost?.dispose(); s.deformableHost = drawState.deformableHost = null; },
       () => destroyRendererGPUResource(s.vsmCasterState?.shadowFrameBuffer), () => wgpuLazyDispose(s),
     ]) wgpuSafeDispose(fn);
     uniformState.transmissionResources = uniformState.transmissionView = s.shadowAtlas = s.skyResources.renderer = s.webGPUBundleCache = timingState.gpuTiming = drawState.scenePicker = drawState.activePickMeshPositions = pipeState.nrT = pipeState.nrV = pipeState.nrD = pipeState.nrDV = pipeState.sssT = pipeState.sssV = uniformState._ffg = uniformState._lfg = uniformState._lfc = uniformState._tfc = null;
@@ -5021,6 +5023,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     telemetryState.webGPUEssentialAttributeCache = Object.create(null);
     gpuRes.defaultMaterialOwner = {}; drawState.thickLineOwner = {}; drawState.screenLineOwner = {};
     uniformState._frameBindGroupCache = s.lastPreparedScene = telemetryState.lastWebGPUFrameStats = null;
+    s.preparedPipelineKey = s.warmPipelineKey = "";
     waterState.waterManifestShaderSourcesByID = null; waterState.activeWaterShaderSourcesByID = null;
     for (const r of [s.temporalAA, s.autoExposure, s.specularTarget, s.postProcessor]) wgpuSafeDispose(() => r?.dispose());
     s.postProcessor = s.device = null; telemetryState.configuredSurfaceKey = ""; s.postFXForceDisabled = false;
@@ -5382,28 +5385,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         pipeState.pointsPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, drawState.pointsBindGroupLayout);
         pipeState.pointsVertexPipelineLayout = mkPL(gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, drawState.pointsUniformBindGroupLayout);
 
-        pipeState._lpS = wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT);
-        pipeState.pbrUnshadowedFragmentModule = pipeState._lpu = null;
-        const mkSM = (label: string, code: string) => s.device.createShaderModule({ label, code });
-        pipeState.pbrVertexModule = mkSM("pbr-vert", WGSL_PBR_VERTEX);
-        pipeState.pbrInstancedVertexModule = mkSM("pbr-instanced-vert", WGSL_PBR_INSTANCED_VERTEX);
-        pipeState.pbrInstancedCullVertexModule = mkSM("pbr-instanced-cull-vert", WGSL_PBR_INSTANCED_CULL_VERTEX);
-        pipeState.pbrFragmentModule = mkSM("pbr-frag", WGSL_PBR_FRAGMENT);
-        pipeState._lpM = mkSM("pbr-frag-lean", pipeState._lpS);
-        pipeState.shadowVertexModule = mkSM("shadow-vert", WGSL_SHADOW_VERTEX);
-        pipeState.shadowInstancedVertexModule = mkSM("shadow-instanced-vert", WGSL_SHADOW_INSTANCED_VERTEX);
-        pipeState.shadowFragmentModule = mkSM("shadow-frag", WGSL_SHADOW_FRAGMENT);
-        pipeState.sceneWorldColorVertexModule = mkSM("scene-world-color-vert", WGSL_SCENE_WORLD_COLOR_VERTEX);
-        pipeState.sceneClipColorVertexModule = mkSM("scene-clip-color-vert", WGSL_SCENE_CLIP_COLOR_VERTEX);
-        pipeState.sceneColorFragmentModule = mkSM("scene-color-frag", WGSL_SCENE_COLOR_FRAGMENT);
-        pipeState.surfaceVertexModule = mkSM("surface-vert", WGSL_SURFACE_VERTEX);
-        pipeState.surfaceFragmentModule = mkSM("surface-frag", WGSL_SURFACE_FRAGMENT);
-        pipeState.thickLineVertexModule = mkSM("thick-line-vert", WGSL_THICK_LINE_VERTEX);
-        pipeState.thickLineFragmentModule = mkSM("thick-line-frag", WGSL_THICK_LINE_FRAGMENT);
-        pipeState.pointsVertexModule = mkSM("points-vert", WGSL_POINTS_VERTEX);
-        pipeState.pointsInstancedVertexModule = mkSM("points-instanced-vert", WGSL_POINTS_INSTANCED_VERTEX);
-        pipeState.pointsFragmentModule = mkSM("points-frag", WGSL_POINTS_FRAGMENT);
-        pipeState._nrM = pipeState._lpM;
+        wgpuInstallLazyShaderModules(pipeState, s);
 
         const bu = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
         const mkBuf = (size: number, usage: number = bu, label?: string) => s.device.createBuffer(label ? { label, size, usage } : { size, usage });
@@ -5539,14 +5521,14 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       prepareCrowdAtlas: function(atlas: any, ownsRenderer?: () => boolean) { return webGPUPrepareCrowdAtlas(s, atlas, ownsRenderer); },
       prepareCrowdMotionShaders: function() { return webGPUActiveCrowdHost(s, s.device).prepareCrowdMotionShaders(); }, texturePreparation: { generation: gpuRes.textureCache["_gosxGeneration"], load: (url: any, descriptor: any, role: any, colorSpace: any, retryFailed = false) => wgpuLoadTexture(s.device, url, gpuRes.textureCache, descriptor, role, colorSpace, retryFailed) },
       queuePick: function(x: any, y: any, width: any, height: any, callback: any) { return queuePick(drawState, s.device, x, y, width, height, callback); },
-      setLifecycle: function(state: any) { return sceneWebGPUWaterAPI()?.setLifecycle(waterState, state); },
+      setLifecycle: function(state: any) { return wgpuSetLifecycle(s, state); },
       pollPerformanceSample: function() { return pollPerformanceSample(timingState, s.device); },
       getPerformanceTimingStatus: function() { return getPerformanceTimingStatus(timingState, s.device); },
       getFrameTiming: function() { return getFrameTiming(timingState, s.device, s.lastDeviceLostInfo); },
       diagnostics: function() { return diagnostics(s); }, iblStatus: function() { return wgpuIBLStatus(s); },
       textureReadiness: function() { return wgpuTextureReadiness(gpuRes.textureCache); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length }; },
       startTextureRefinements: function() { wgpuStartTextureRefinements(gpuRes.textureCache._gosxGeneration); },
-      render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { endWebGPUErrorScope(telemetryState, s.device); }),
+      render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { wgpuFinishWrappedFrame(s); }),
       getFailureReason: function() { return sceneWebGPUFailureReason(s); },
       dispose: function() { return dispose(s); },
       disablePostProcessing: function() { return disablePostProcessing(s); },
@@ -5556,13 +5538,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
 
   function sceneWebGPUCommandSequence(bundle, viewport, previousPrepared) {
-    var prepared = prepareScene(
-      bundle || {},
-      bundle && bundle.camera || {},
-      viewport || {},
-      previousPrepared || null
-    );
-    return scenePreparedCommandSequence(prepared);
+    return scenePreparedCommandSequence(prepareScene(bundle || {}, bundle && bundle.camera || {}, viewport || {}, previousPrepared || null));
   }
 
   // -----------------------------------------------------------------------
@@ -5688,50 +5664,33 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function webGPUSweepMaterialFrame(materialFrame: any, buffers: Set<any>) {
     materialFrame.resources.forEach(function(record: any, key: string) {
       if (record.seenEpoch === materialFrame.epoch) return;
-      for (var slot of ["_gosxWGPUMaterialUniform", "_gosxWGPUMaterialShadowUniform"]) {
-        var buffer = record.owner[slot];
-        if (buffer) { buffers.delete(buffer); destroyRendererGPUResource(buffer); }
-      }
+      for (var slot of ["_gosxWGPUMaterialUniform", "_gosxWGPUMaterialShadowUniform"]) { var b = record.owner[slot]; if (b) { buffers.delete(b); destroyRendererGPUResource(b); } }
       materialFrame.resources.delete(key);
     });
   }
   function webGPUFrameMaterialGroup(materialFrame: any, index: number, material: any, receiveShadow: boolean, lean: boolean, createGroup: any): any {
-    var slot = (receiveShadow ? 1 : 0) + (lean ? 2 : 0);
-    var groups = materialFrame.groups[index];
-    if (!groups) groups = materialFrame.groups[index] = [];
+    var slot = (receiveShadow ? 1 : 0) + (lean ? 2 : 0), groups = materialFrame.groups[index] || (materialFrame.groups[index] = []);
     if (groups[slot]) return groups[slot];
-    var key = (materialFrame.signatures[index] || webGPUMaterialSignature(material)) + ":" + slot;
-    var record = materialFrame.resources.get(key);
-    if (!record) {
-      record = { owner: {}, bg: null, textureRevision: -1, modelBuffer: null, seenEpoch: materialFrame.epoch };
-      materialFrame.resources.set(key, record);
-    }
+    var key = (materialFrame.signatures[index] || webGPUMaterialSignature(material)) + ":" + slot, record = materialFrame.resources.get(key);
+    if (!record) { record = { owner: {}, bg: null, textureRevision: -1, modelBuffer: null, seenEpoch: materialFrame.epoch }; materialFrame.resources.set(key, record); }
     record.seenEpoch = materialFrame.epoch;
     if (!record.bg || record.textureRevision !== materialFrame.textureRevision || record.modelBuffer !== materialFrame.buffer) {
-      wgpuPackPBRMaterialExtra(materialFrame.uniformState, material);
-      record.bg = createGroup(material, receiveShadow, record.owner);
-      wgpuPackPBRMaterialExtra(materialFrame.uniformState, null);
+      wgpuPackPBRMaterialExtra(materialFrame.uniformState, material); record.bg = createGroup(material, receiveShadow, record.owner); wgpuPackPBRMaterialExtra(materialFrame.uniformState, null);
       record.textureRevision = materialFrame.textureRevision; record.modelBuffer = materialFrame.buffer;
     }
     return groups[slot] = record.bg;
   }
   function wgpuTrim(s: any) { return typeof s === "string" ? s.trim() : ""; }
-  function sceneWebGPUIsSelenaMaterial(material: any) {
-    return Boolean(material && material.shaderBackend === "selena" && sceneSelenaMaterialLayout(material) && !sceneWebGPUSelenaSurfaceHook(material) &&
-      (wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL)));
-  }
+  function sceneWebGPUIsSelenaMaterial(material: any) { return Boolean(material && material.shaderBackend === "selena" && sceneSelenaMaterialLayout(material) && !sceneWebGPUSelenaSurfaceHook(material) && (wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL))); }
   function webGPUCustomMaterialStats(materials: any) {
-    var stats = { customMaterialFallbacks: 0, customWGSLFallbacks: 0, customUniformFallbacks: 0 };
-    var source = Array.isArray(materials) ? materials : [];
+    var stats = { customMaterialFallbacks: 0, customWGSLFallbacks: 0, customUniformFallbacks: 0 }, source = Array.isArray(materials) ? materials : [];
     for (var i = 0; i < source.length; i++) {
       var material = source[i] || {};
       if (sceneWebGPUIsSelenaMaterial(material) || sceneWebGPUSelenaSurfaceHook(material)) continue;
       var hasWGSL = wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL);
       var hasCustomUniforms = material.customUniforms && typeof material.customUniforms === "object" && Object.keys(material.customUniforms).length > 0;
       if (!hasWGSL && !hasCustomUniforms) continue;
-      stats.customMaterialFallbacks += 1;
-      if (hasWGSL) stats.customWGSLFallbacks += 1;
-      if (hasCustomUniforms) stats.customUniformFallbacks += 1;
+      stats.customMaterialFallbacks += 1; if (hasWGSL) stats.customWGSLFallbacks += 1; if (hasCustomUniforms) stats.customUniformFallbacks += 1;
     }
     return stats;
   }
@@ -5745,3 +5704,31 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     selenaState.elioExports = Object.assign(Object.create(null), custom || {}, s.oceanResources?.fft?.exports?.() ? { ocean: s.oceanResources.fft.exports() } : {});
   }
   function wgpuCloneRenderPassDescriptor(d: any) { return { ...d, colorAttachments: d.colorAttachments.map((c: any) => ({ ...c })), depthStencilAttachment: { ...d.depthStencilAttachment } }; }
+  function wgpuInstallLazyShaderModules(pipeState: any, s: any) {
+    const mk = (fn: () => any) => { var v: any = null; return { configurable: true, enumerable: true, get: () => v || (v = fn()), set: (x: any) => { v = x; } }; };
+    const sm = (l: string, c: string) => mk(() => s.device.createShaderModule({ label: l, code: c }));
+    pipeState.pbrUnshadowedFragmentModule = pipeState._lpu = null;
+    Object.defineProperties(pipeState, {
+      _lpS: mk(() => wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT)), _lpM: mk(() => s.device.createShaderModule({ label: "pbr-frag-lean", code: pipeState._lpS })), _nrM: mk(() => pipeState._lpM),
+      pbrVertexModule: sm("pbr-vert", WGSL_PBR_VERTEX), pbrInstancedVertexModule: sm("pbr-instanced-vert", WGSL_PBR_INSTANCED_VERTEX), pbrInstancedCullVertexModule: sm("pbr-instanced-cull-vert", WGSL_PBR_INSTANCED_CULL_VERTEX), pbrFragmentModule: sm("pbr-frag", WGSL_PBR_FRAGMENT),
+      shadowVertexModule: sm("shadow-vert", WGSL_SHADOW_VERTEX), shadowInstancedVertexModule: sm("shadow-instanced-vert", WGSL_SHADOW_INSTANCED_VERTEX), shadowFragmentModule: sm("shadow-frag", WGSL_SHADOW_FRAGMENT),
+      sceneWorldColorVertexModule: sm("scene-world-color-vert", WGSL_SCENE_WORLD_COLOR_VERTEX), sceneClipColorVertexModule: sm("scene-clip-color-vert", WGSL_SCENE_CLIP_COLOR_VERTEX), sceneColorFragmentModule: sm("scene-color-frag", WGSL_SCENE_COLOR_FRAGMENT),
+      surfaceVertexModule: sm("surface-vert", WGSL_SURFACE_VERTEX), surfaceFragmentModule: sm("surface-frag", WGSL_SURFACE_FRAGMENT), thickLineVertexModule: sm("thick-line-vert", WGSL_THICK_LINE_VERTEX), thickLineFragmentModule: sm("thick-line-frag", WGSL_THICK_LINE_FRAGMENT),
+      pointsVertexModule: sm("points-vert", WGSL_POINTS_VERTEX), pointsInstancedVertexModule: sm("points-instanced-vert", WGSL_POINTS_INSTANCED_VERTEX), pointsFragmentModule: sm("points-frag", WGSL_POINTS_FRAGMENT),
+    });
+  }
+  function wgpuFinishWrappedFrame(s: any) { if (s.pipelineGuard.pending) s.warmPipelineKey = ""; endWebGPUErrorScope(s.telemetryState, s.device); }
+  function wgpuTrackInFlight(telemetryState: any, device: any) {
+    var q = device && device.queue, fp = telemetryState && telemetryState.webGPUFrameProof; if (!fp || !q || typeof q.onSubmittedWorkDone !== "function") return;
+    fp.inFlight = (fp.inFlight || 0) + 1; fp.inFlightAt = Date.now();
+    var done = () => { fp.inFlight = Math.max(0, (fp.inFlight || 1) - 1); };
+    try { Promise.resolve(q.onSubmittedWorkDone()).then(done, done); } catch (_e) { done(); }
+  }
+  function wgpuTrimTransientTargets(s: any) {
+    if (!s || s.telemetryState?.rendererResourcesDisposed) return; var ps = s.pipeState;
+    wgpuSafeDispose(() => s.postProcessor?.trimTargets?.()); wgpuSafeDispose(() => s.specularTarget?.dispose?.());
+    for (const r of [ps.mainDepthTexture, ps.mainMSAATexture, ps.nrT, ps.nrD, ps.sssT]) destroyRendererGPUResource(r);
+    ps.mainDepthTexture = ps.mainDepthView = ps.mainMSAATexture = ps.mainMSAAView = ps.nrT = ps.nrV = ps.nrD = ps.nrDV = ps.sssT = ps.sssV = null;
+    ps.mainDepthWidth = ps.mainDepthHeight = ps.mainMSAAWidth = ps.mainMSAAHeight = ps.nrW = ps.nrH = 0;
+  }
+  function wgpuSetLifecycle(s: any, state: any) { if (state && state.trim) wgpuTrimTransientTargets(s); return sceneWebGPUWaterAPI()?.setLifecycle(s.waterState, state); }

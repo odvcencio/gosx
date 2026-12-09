@@ -557,7 +557,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// WASM export the hub client calls to apply a binary GSXR frame (client/wasm/gsxr_export.go).
 		"__gosx_apply_gsxr_frame",
 		// Lazy Scene3D ribbon chunk API (client/runtime/scene3d/ribbon.ts).
-		"__gosx_scene3d_ribbon_api"))
+		"__gosx_scene3d_ribbon_api",
+		// Lazy Scene3D deformable solver and model-loading API.
+		"__gosx_scene3d_deformable_api"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}

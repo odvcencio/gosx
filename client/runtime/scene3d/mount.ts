@@ -32,7 +32,7 @@
     }
     // A spectral ocean needs the FFT chunk; if it cannot load, the renderer keeps the Gerstner ocean.
     if ((props.scene || props).environment?.ocean?.spectrum || ((props.scene || props).computeGraphs || props.computeGraphs)?.length) { try { await ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; }
-    for (const [on, kind, key] of [[props.shaderWarmup, "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
+    for (const [on, kind, key] of [[props.shaderWarmup, "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"], [(props.scene?.deformables || props.deformables)?.some((d: any) => d && d.enabled !== false), "deformable", "gosxScene3dDeformableUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
     // Decals and motion blur live in their own chunk, loaded before the first frame; without it the renderers skip those effects.
     if (scenePostEffects(props).some((effect: any) => effect.kind === "decals" || effect.kind === "motionBlur")) { try { await ensureSceneGatedFeatureLoaded("depthfx", "gosxScene3dDepthfxUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } await sceneLoadLazyChunks(props, { mount });
     const runtimeScene = ctx.runtimeMode === "shared" && Boolean(ctx.programRef);
@@ -212,7 +212,7 @@
       if (Array.isArray(sceneState.computeParticles) && sceneState.computeParticles.length > 0) {
         return { wants: true, reason: "compute-particles" };
       }
-      if (sceneState.environment && sceneState.environment.ocean) return { wants: true, reason: "ocean" };
+      if (Array.isArray(sceneState.deformables) && sceneState.deformables.some((d: any) => d && d.enabled !== false)) return { wants: true, reason: "deformable" }; if (sceneState.environment && sceneState.environment.ocean) return { wants: true, reason: "ocean" };
       if (sceneState.environment?.crowds?.length) return { wants: true, reason: "crowd" }; // crowd fans animate on the scene clock (crowd*.ts)
       if (Array.isArray(sceneState.waterSystems) && sceneState.waterSystems.length > 0) {
         if (sceneWaterSystemsPaused(sceneState)) {
@@ -518,10 +518,10 @@
       return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
     }
 
-    function notifySceneRendererLifecycle(reason, force, disposing) {
+    function notifySceneRendererLifecycle(reason, force, disposing, trim?: boolean) {
       const active = !disposing && sceneCanRender();
       const paused = sceneWaterSystemsPaused(sceneState);
-      if (!force && rendererLifecycleActive === active && rendererLifecyclePaused === paused) return;
+      if (!force && !trim && rendererLifecycleActive === active && rendererLifecyclePaused === paused) return;
       if (active && !paused && (rendererLifecycleActive !== true || rendererLifecyclePaused === true)) {
         adaptiveQuality.resumePending = true;
         adaptiveQuality.lastRAFNowMS = null;
@@ -536,6 +536,7 @@
           paused: paused,
           disposed: Boolean(disposing),
           reason: reason || "lifecycle",
+          trim: Boolean(trim),
         });
       }
     }
@@ -699,7 +700,7 @@
     let lastRenderReason = "";
     let lastRenderLoopReason = "initializing";
     const SCENE_RENDER_WATCHDOG_INTERVAL_MS = 2000;
-    const SCENE_RENDER_STALL_MS = 6500;
+    const SCENE_RENDER_STALL_MS = 6500, SCENE_RENDER_PENDING_PIPELINE_STALL_MS = 20000;
     const SCENE_RENDER_FALLBACK_STALL_MS = 12000;
     // SCENE_WEBGPU_FRAME_ERROR_STREAK_THRESHOLD: consecutive erroring WebGPU
     // frames (see 16a-scene-webgpu.js's reportWebGPUFrameError /
@@ -737,7 +738,7 @@
     let renderWatchdogLastAt = 0;
     let renderWatchdogLastAdvanceAt = 0;
     let renderWatchdogRecoveries = 0;
-    let renderWatchdogFallbacks = 0;
+    let renderWatchdogFallbacks = 0, renderWatchdogStallRetries = 0;
     let renderWatchdogSawHidden = false;
     // renderWatchdogDeviceLostInfo: { reason, message, adapterInfo } read off
     // the OLD renderer's diagnostics().deviceLostInfo (see 16a-scene-webgpu.js's
@@ -1122,7 +1123,7 @@
         const hiddenProgress = readSceneWebGPUProgress();
         renderWatchdogLastSeq = hiddenProgress.seq;
         renderWatchdogLastAt = hiddenProgress.at;
-        renderWatchdogLastAdvanceAt = now;
+        renderWatchdogLastAdvanceAt = now; renderWatchdogStallRetries = 0;
         publishSceneRenderWatchdogState("", 0);
         return;
       }
@@ -1139,7 +1140,7 @@
       if (progress.seq > renderWatchdogLastSeq || progress.at > renderWatchdogLastAt) {
         renderWatchdogLastSeq = progress.seq;
         renderWatchdogLastAt = progress.at;
-        renderWatchdogLastAdvanceAt = now;
+        renderWatchdogLastAdvanceAt = now; if (progress.seq > 0) renderWatchdogStallRetries = 0;
         renderWatchdogDeviceLostInfo = null;
         publishSceneRenderWatchdogState("", 0);
         return;
@@ -1151,12 +1152,10 @@
         return;
       }
       const stalledFor = now - renderWatchdogLastAdvanceAt;
-      if (stalledFor < SCENE_RENDER_STALL_MS) {
-        return;
-      }
+      if (stalledFor < (progress.seq === 0 && Number(diagnostics?.pipelinePending || 0) > 0 ? SCENE_RENDER_PENDING_PIPELINE_STALL_MS : SCENE_RENDER_STALL_MS)) return;
       const reason = progress.seq > 0 || progress.at > 0 ? "webgpu-render-stall" : "webgpu-render-not-started";
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ const forceFallback = stalledFor >= SCENE_RENDER_FALLBACK_STALL_MS;
-      if (recoverSceneWebGPURenderer(reason, stalledFor, forceFallback)) {
+      const forceFallback = stalledFor >= SCENE_RENDER_FALLBACK_STALL_MS || renderWatchdogStallRetries++ >= 1;
+      if (recoverSceneWebGPURenderer(reason, stalledFor, forceFallback, false)) {
         renderWatchdogLastAdvanceAt = now;
       }
     }
@@ -1183,7 +1182,10 @@
 
     function scheduleIdleContextRelease() {
       clearIdleContextRelease();
-      if (disposed || contextVoluntarilyLost) return;
+      if (disposed || contextVoluntarilyLost || !renderer || typeof renderer.setLifecycle !== "function") return;
+      const t: any = setTimeout(function() { idleContextTimer = null; if (!disposed && (!sceneCanRender() || animationPaused)) notifySceneRendererLifecycle("idle-trim", false, false, true); }, 8000);
+      if (t && typeof t.unref === "function") t.unref();
+      idleContextTimer = t;
     }
 
     function clearIdleContextRelease() {
@@ -1499,7 +1501,9 @@
         if (disposed) return;
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
-        if (scheduledRender) { renderFrame(now, lastRenderReason || "refresh"); return; }
+        const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "hub-motion" || lastRenderReason === "css");
+        if (scheduledRender && !passiveScheduled) { if (typeof now === "number") lastAnimationFrameAt = now; renderFrame(now, lastRenderReason || "refresh"); return; }
+        if (sceneWebGPUInFlightBusy(renderer)) { scheduleNextAnimationFrame(); return; }
         if (animation.wants && framePacingEnabled) {
           var rawTickDeltaMS = lastAnimationFrameAt > 0 && typeof now === "number" ? Math.max(0, now - lastAnimationFrameAt) : 0;
           if (typeof now === "number") {
@@ -2103,7 +2107,7 @@
         sceneCSSAnimationUntil = Date.now() + transitionWindow;
       }
       mount.__gosxScene3DCSSAnimationUntil = sceneCSSAnimationUntil;
-      scheduleRender(reason || "css");
+      if (!animationPaused) scheduleRender(reason || "css");
     }
 
     function sceneCSSTransitionWindowMillis(element) {
@@ -2653,7 +2657,7 @@
       }
       const modelChanged = sceneApplyModelLiveEvent(sceneState, eventName, data);
       const liveChanged = sceneApplyLiveEvent(sceneState, eventName, data, motion.reducedMotion, sceneNowMilliseconds());
-      if (cameraChanged || modelChanged || liveChanged) {
+      if ((cameraChanged || modelChanged || liveChanged) && !animationPaused) {
         scheduleRender(reason || "hub-event");
       }
     }
@@ -3074,7 +3078,7 @@
       renderSceneLayers(bundle);
       if (statsOverlay) statsOverlay.update(bundle, frameStart, renderer, viewport);
       if (inspectorOverlay) inspectorOverlay.update();
-      if (sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer)) {
+      if (frameOutcome !== "pending" && sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer)) {
         viewportDirty = true;
         scheduleRender("quality-transition");
       }
@@ -3147,7 +3151,7 @@
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
             sceneCurrentControlCamera(sceneControlController(sceneControlHandle), runtimeBundle.camera || sceneState.camera, sceneState._scrollCamera),
           );
-          effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
+          effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
           latestBundle = effectiveBundle;
           publishMountedSceneCamera(effectiveBundle.camera, reason || "render");
@@ -3223,7 +3227,7 @@
       ), sceneState, sceneControlHandle);
       sceneFrameOwnerRetain(frameOwner, bundleSerial, renderer, viewport, activeCamera);
       latestBundle.ribbons = sceneStateRibbons(sceneState);
-      latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
+      latestBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
       publishMountedSceneCamera(latestBundle.camera, reason || "render");
       // point-quality-skipped: entries dropped by sceneFilterPointsByQualityGroups
       // this frame (0 when no ladder is active or nothing was tagged). Same
@@ -3535,6 +3539,7 @@
         clockSeconds = seconds; animationPaused = c.paused !== false;
         clockSubmission.requested++;
         clockLastFrameMS = NaN; lastModelAnimationTimeSeconds = null;
+        if (animationPaused) scheduleIdleContextRelease(); else clearIdleContextRelease();
         publishSceneAnimationState(); scheduleRender("animation-clock");
       },
       applyCommands(commands) {
@@ -3573,6 +3578,7 @@
         return window.__gosx_scene3d_apply_instance_stream_frame(sceneState, bytes, scheduleRender, mount);
       },
       applyDataTexture(bytes: any) { const api = window.__gosx_scene3d_data_texture_api, copy = api ? bytes : bytes.slice(); return api ? api.apply(copy, scheduleRender, mount) : ensureSceneGatedFeatureLoaded("data-texture", "gosxScene3dDataTextureUrl", "").then((loaded: any) => loaded.apply(copy, scheduleRender, mount)); },
+      setDeformableTimeScale(scale: any) { if (disposed) throw new Error("disposed"); const n = Number(scale); if (!Number.isFinite(n) || n < 0 || n > 4) throw new RangeError("deformableTimeScale"); mount.__gosxScene3DDeformableTimeScale = n; if (n > 0) scheduleRender("deformable-time-scale"); }, setDeformableWind(x: any, y: any, z: any) { if (disposed) throw new Error("disposed"); const wx = Number(x), wy = Number(y), wz = Number(z); if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) throw new RangeError("deformableWind"); mount.__gosxScene3DDeformableWind = [wx, wy, wz]; scheduleRender("deformable-wind"); },
       // setFrameHook(fn) installs the one engine frame callback and returns its remover (frame-owner.ts).
       setFrameHook(fn: any) { if (disposed) throw new Error("disposed"); return sceneFrameOwnerSet(frameOwner, fn, sceneNowMilliseconds(), (on: boolean) => on ? scheduleRender("frame-hook") : applySceneRenderLoopState("frame-hook")); },
       /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ getCamera() {
@@ -3958,30 +3964,16 @@ function sceneFramePacingObserveTickGate(ticksSinceRender = 0, activeK = 1) {
 // already reduced by sceneFramePacingMedianOf3; minIntervalMS is
 // sceneAnimationFrameIntervalMS()'s result (0 when the scene authored no
 // frameIntervalMS/MaxFrameRate/MaxFPS cap).
-function sceneFramePacingAdvanceOnTick(
-  vsyncSampleMS = 0,
-  vsyncEstimateMS = 0,
-  costEstimateMS = 0,
-  activeK = 1,
-  pendingK = 1,
-  pendingStreak = 0,
-  ticksSinceRender = 0,
-  minIntervalMS = 0,
-  commitStreak = 12
-) {
+function sceneFramePacingAdvanceOnTick(vsyncSampleMS = 0, vsyncEstimateMS = 0, costEstimateMS = 0, activeK = 1, pendingK = 1, pendingStreak = 0, ticksSinceRender = 0, minIntervalMS = 0, commitStreak = 12) {
   var nextVsyncEstimateMS = sceneFramePacingBlendVsync(vsyncEstimateMS, vsyncSampleMS);
   var costCandidateK = sceneFramePacingCandidateK(nextVsyncEstimateMS, costEstimateMS);
   var boundCandidateK = sceneFramePacingMinKForInterval(nextVsyncEstimateMS, minIntervalMS);
-  var rawCandidateK = Math.max(costCandidateK, boundCandidateK);
-  var observed = sceneFramePacingObserveCandidate(pendingK, pendingStreak, rawCandidateK);
+  var observed = sceneFramePacingObserveCandidate(pendingK, pendingStreak, Math.max(costCandidateK, boundCandidateK));
   var nextActiveK = sceneFramePacingCommitK(activeK, observed.pendingK, observed.pendingStreak, commitStreak);
   var gate = sceneFramePacingObserveTickGate(ticksSinceRender, nextActiveK);
-  return {
-    vsyncEstimateMS: nextVsyncEstimateMS,
-    activeK: nextActiveK,
-    pendingK: observed.pendingK,
-    pendingStreak: observed.pendingStreak,
-    ticksSinceRender: gate.ticksSinceRender,
-    shouldRender: gate.shouldRender,
-  };
+  return { vsyncEstimateMS: nextVsyncEstimateMS, activeK: nextActiveK, pendingK: observed.pendingK, pendingStreak: observed.pendingStreak, ticksSinceRender: gate.ticksSinceRender, shouldRender: gate.shouldRender };
+}
+function sceneWebGPUInFlightBusy(r: any): boolean {
+  const fp = r && typeof r.getFrameProgress === "function" ? r.getFrameProgress() : null;
+  return Boolean(fp && fp.inFlight >= 2 && (Date.now() - fp.inFlightAt) < 1500);
 }

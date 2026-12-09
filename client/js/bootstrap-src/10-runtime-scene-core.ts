@@ -175,6 +175,7 @@
       "labels",
       "sprites",
       "ribbons",
+      "deformables",
       "html",
       "htmlOverlays",
       "lights",
@@ -239,6 +240,8 @@
       tailAlpha: alpha("tailAlpha", 0),
       color: typeof color === "string" && color ? color : "#ffffff",
       blend: pick("blend", "alpha") === "additive" ? "additive" : "alpha",
+      overlay: sceneOverlayMode({ overlay: pick("overlay", "") }),
+      overlayOrder: Math.floor(sceneNumber(pick("overlayOrder", 0), 0)),
       rev: (current.rev | 0) + 1,
     };
   }
@@ -256,6 +259,8 @@
   function sceneStateRibbons(state) {
     return state && state.ribbons ? Array.from(state.ribbons.values()) : [];
   }
+
+  function sceneDeformables(props) { const s = sceneProps(props); return (s && Array.isArray(s.deformables) ? s.deformables : (props && Array.isArray(props.deformables) ? props.deformables : [])).map(sceneCloneData); }
 
   function applySceneRibbonPointsCommand(state, objectID, data) {
     const entry = state && state.ribbons && state.ribbons.get(sceneObjectKey(objectID));
@@ -956,6 +961,13 @@
     return out;
   }
 
+  // Overlay mode of an object, or "" (see scene.OverlayMode and 16c).
+  /** @param {*} obj */
+  function sceneOverlayMode(obj) {
+    const mode = obj && obj.overlay;
+    return mode === "always" || mode === "bias" ? mode : "";
+  }
+
   function normalizeSceneObject(object, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(object) ? object : {};
@@ -1135,6 +1147,8 @@
       planarReflection: sceneBool(Object.prototype.hasOwnProperty.call(item, "planarReflection") ? item.planarReflection : current.planarReflection, true),
       doubleSided: sceneBool(Object.prototype.hasOwnProperty.call(item, "doubleSided") ? item.doubleSided : current.doubleSided, false),
       depthWrite: Object.prototype.hasOwnProperty.call(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lodGroup: typeof item.lodGroup === "string" && item.lodGroup ? item.lodGroup : (typeof current.lodGroup === "string" ? current.lodGroup : ""),
       lodLevel: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "lodLevel", 0))),
       lodMinDistance: Math.max(0, sceneFallbackNumber(item, current, "lodMinDistance", 0)),
@@ -2424,6 +2438,8 @@
       ),
       wireframe: sceneBool(sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.wireframe, false),
       depthWrite: sceneObjectMaterialHasValue(item, "depthWrite") ? sceneBool(sceneObjectMaterialValue(item, "depthWrite"), true) : current.depthWrite,
+      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lineDash: sceneBool(sceneObjectMaterialHasValue(item, "lineDash") ? sceneObjectMaterialValue(item, "lineDash") : current.lineDash, false),
       dashSize: sceneNumber(sceneObjectMaterialValue(item, "dashSize"), sceneNumber(current.dashSize, 0)),
       gapSize: sceneNumber(sceneObjectMaterialValue(item, "gapSize"), sceneNumber(current.gapSize, 0)),
@@ -3290,6 +3306,7 @@
       turbidity: clamp("turbidity", 1, 20), rayleigh: clamp("rayleigh", 0, 8),
       mieCoefficient: clamp("mieCoefficient", 0, 0.1), mieDirectionalG: clamp("mieDirectionalG", 0, 0.999),
       sunDiskRadius: Math.min(5, sceneNumber(raw.sunDiskRadius, 0)),
+      horizonTint: color("horizonTint"), horizonTintStrength: clamp("horizonTintStrength", 0, 1), zenithDarken: clamp("zenithDarken", 0, 1),
     });
     if (sceneIsPlainObject(raw.night)) { // Night layer (scene.SkyNight); zero keeps its documented default.
       const n = raw.night, num = key => sceneNumber(n[key], 0);
@@ -3489,6 +3506,7 @@
       computeParticles: sceneComputeParticles(props),
       waterSystems: sceneWaterSystems(props),
       computeGraphs: rawSceneComputeGraphs(props).map(sceneCloneData),
+      deformables: sceneDeformables(props),
       animations: sceneAnimations(props),
       materials: sceneMaterials(props, capability),
       _materialSource: rawSceneMaterials(props).map(sceneCloneData),
@@ -6003,7 +6021,7 @@
       const sourceMaterial = sceneObjectMaterialProfile(object);
       if (sceneMeshObjectEffectivelyInvisible(object, sourceMaterial) ||
           sceneMaterialUsesAuthoredMeshShader(sourceMaterial) ||
-          sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" ||
+          sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" || sceneOverlayMode(object) ||
           (!sceneMaterialSuppressesGeneratedWireSegments(sourceMaterial) && sourceMaterial.wireframe)) return null;
       const revision = currentRevision;
       const key = [sourceMaterial.key || sceneMaterialProfileKey(sourceMaterial), revision,
@@ -7377,7 +7395,7 @@
         static: Boolean(object.static),
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
-        depthWrite: object.depthWrite,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
         bounds: bounds || {
           minX: 0,
           minY: 0,
@@ -7878,7 +7896,7 @@
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
         planarReflection: object.planarReflection !== false,
-        depthWrite: object.depthWrite,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
         bounds: bounds,
         depthNear: 0,
         depthFar: 0,
@@ -7927,7 +7945,7 @@
           castShadow: Boolean(object.castShadow),
           receiveShadow: Boolean(object.receiveShadow),
           planarReflection: object.planarReflection !== false,
-          depthWrite: object.depthWrite,
+          depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
           bounds,
           depthNear: depth.near,
           depthFar: depth.far,
@@ -8159,7 +8177,7 @@
       castShadow: Boolean(object.castShadow),
       receiveShadow: Boolean(object.receiveShadow),
       planarReflection: object.planarReflection !== false,
-      depthWrite: object.depthWrite,
+      depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
       bounds: bounds,
       // These bounds cover the emitted world-space triangle soup. Consumers
       // can round its extrema to Float32 instead of rescanning every vertex.
@@ -8722,6 +8740,7 @@
     normalizeSceneOcean,
     sceneSkyUniformData: typeof sceneSkyUniformData === "function" ? sceneSkyUniformData : undefined,
     sceneSkyPhysicalParams: typeof sceneSkyPhysicalParams === "function" ? sceneSkyPhysicalParams : undefined,
+    sceneSkyPhysicalRadianceInto: typeof sceneSkyPhysicalRadianceInto === "function" ? sceneSkyPhysicalRadianceInto : undefined,
     sceneSkyPhysicalShaderSource: typeof sceneSkyPhysicalShaderSource === "function" ? sceneSkyPhysicalShaderSource : undefined,
     sceneSkyPhysicalSource: typeof sceneSkyPhysicalSource === "function" ? sceneSkyPhysicalSource : undefined,
     sceneAtmosphereQuality: typeof sceneAtmosphereQuality === "function" ? sceneAtmosphereQuality : undefined,
@@ -8840,6 +8859,12 @@
     // the literal captures them even though 16 lexically follows 10.
     scenePBRDepthSort: typeof scenePBRDepthSort === "function" ? scenePBRDepthSort : undefined,
     scenePBRObjectRenderPass: typeof scenePBRObjectRenderPass === "function" ? scenePBRObjectRenderPass : undefined,
+    scenePBRObjectBlendPass: typeof scenePBRObjectBlendPass === "function" ? scenePBRObjectBlendPass : undefined,
+    sceneOverlayMode: typeof sceneOverlayMode === "function" ? sceneOverlayMode : undefined,
+    sceneOverlayDepthState: typeof sceneOverlayDepthState === "function" ? sceneOverlayDepthState : undefined,
+    sceneOverlaySteps: typeof sceneOverlaySteps === "function" ? sceneOverlaySteps : undefined,
+    sceneInstancedPassMatches: typeof sceneInstancedPassMatches === "function" ? sceneInstancedPassMatches : undefined,
+    sceneOverlayBias: typeof sceneOverlayBias === "function" ? sceneOverlayBias : undefined,
     sceneTransmissionPublish: typeof sceneTransmissionPublish === "function" ? sceneTransmissionPublish : undefined,
     sceneTransmissionMaterial: typeof sceneTransmissionMaterial === "function" ? sceneTransmissionMaterial : undefined,
     sceneTransmissionPresent: typeof sceneTransmissionPresent === "function" ? sceneTransmissionPresent : undefined,

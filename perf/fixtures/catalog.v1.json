@@ -183,6 +183,7 @@
     {"id":"app/docs/public/env/blackglass-beach/noon.ibl.ktx2","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/env/blackglass-beach/noon.irradiance.ktx2","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/models/blackglass/detail/PROVENANCE.md","owner":"app","kind":"other","phase":"dormant","condition":"always","dependencies":[]},
+    {"id":"app/docs/public/models/nedo/gosx-nedo-32.mll","owner":"app","kind":"model","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/models/runner.gosx3d.json","owner":"app","kind":"model","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/site.webmanifest","owner":"app","kind":"other","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/scaffold/public/styles.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},

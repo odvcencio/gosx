@@ -122,7 +122,7 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed shadow-atlas + WBOIT + Selena v3 base: WBOIT fragment entry points, shadowAtlasTex sampling, and Selena v3 region markers leave the detail splice points unchanged.
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
   // Shadow atlas reuse: shadowAtlas uniforms at @binding(19); sampling reuses @binding(6)/@binding(7) (shadowMap1/shadowSampler1) as texture_depth_2d_array layer 0 to stay <= 16 fragment sampled textures.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "427cbe595c5aeaade94df4296fe032ceb7283ba7c876fae97f82d36984451c7b");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "7537d2cea84919d8fd311786db0adcf7507ab81dea5e467b69e8fc8f3e161079");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

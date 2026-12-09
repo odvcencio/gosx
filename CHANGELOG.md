@@ -26,6 +26,16 @@
 
 ### Added
 
+- `scene.Sky` gains `HorizonTint`, `HorizonTintStrength` and `ZenithDarken` for
+  the physical sky (issue #989). The tint mixes a colour into the radiance by a
+  horizon weight, `pow(1 - max(dir.y, 0), 3)`, times a sun-facing term, so a low
+  sun can give a golden-hour horizon on its side while `ZenithDarken` keeps the
+  top of the frame deep blue. `Sky.PhysicalRadiance`, the GLSL and WGSL
+  `gosxPhysicalSky` (which takes a new `tint` argument), the ocean reflection
+  and the atmosphere haze and clouds share the formulas. With all three fields
+  at zero the output is bit-identical to before (a hash test pins it).
+  Consumers: none break; a renderer that calls `gosxPhysicalSky` itself must pass
+  the new sixth argument (`vec3(0.)` for no tint).
 - Scene3D ribbons: `scene.Ribbon` draws a camera-facing strip that tapers in
   width (`HeadWidth` to `TailWidth`, in world units or screen pixels) and fades
   in alpha (`HeadAlpha` to `TailAlpha`), for a trail behind a moving object.
@@ -37,6 +47,15 @@
   `DiffScene` turns a points-only change into it. The renderer lives in the lazy
   `bootstrap-feature-scene3d-ribbon.js` chunk, advertised only for scenes that
   declare a ribbon. Guide: `docs/scene3d-ribbons.md`. Closes #992 (option 1).
+- Scene3D overlays: `scene.Mesh`, `scene.InstancedMesh` and `scene.Ribbon` take `Overlay`
+  (`scene.OverlayAlways`, `scene.OverlayBias`) and `OverlayOrder`, so a ground marker
+  stays visible through characters standing on it. An overlay draws after the opaque, alpha
+  and additive passes and before post-processing, never writes depth, and keeps its
+  material's blending. `OverlayAlways` turns the depth test off; `OverlayBias` keeps it and
+  pulls the object toward the camera by a fixed depth bias. Both WebGL2 and WebGPU honour
+  it; WebGPU uses its own pipeline variant per mode. See `docs/scene3d-overlay.md`. Proof:
+  `go test ./scene -run Overlay`, `node --test client/js/scene3d-overlay.test.ts`.
+
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
@@ -183,6 +202,35 @@
 
 ### Fixed
 
+- Before its first `Set`, a struct signal (`signal.New` or `signal.NewShared`) now
+  reads each field as the typed Go zero value: `""` for a string, `0` for a
+  number, `false` for a bool, and an empty slice or map. Fields the initializer
+  leaves out are filled from the Go type, resolved with the host type check
+  (sibling files and imported packages included). Before, an island read every
+  such field as the untyped `"0"`, so empty strings rendered `0`, a bool
+  attribute rendered `"0"` instead of `"false"`, and `hidden={x.Get().N == 0}`
+  was false (#996). If the type check cannot resolve the type, the initializer
+  stays as written.
+- CI: the full race run no longer times out in `cmd/gosx`. Four of the last five
+  main runs hit the 60-minute package alarm, and the one pass took 2847s. It was
+  not a hang: the production-build tests run Brotli quality 11 under `-race`.
+  The new `go-race-cli` job (`make test-race-cli CLI_SHARD=0|1|2`) runs the
+  package in three shards with a 40-minute alarm each.
+- Scene3D model hydration no longer restages characters a command did not change.
+  A command that rebuilds the hydration set (a new crowd batch, a replaced model
+  list, a move of one model) restaged every skinned or animated model, so the
+  renderers copied and uploaded every character's streams again and restarted
+  every clip. On the same scene (45 skinned characters, 2,000 crowd instances), a
+  crowd command's frame after commit fell from 55 to 6 ms on WebGPU and from 21 to
+  5 ms on WebGL2, and the upload from 41.7 MB to 0.25 MB. An animated model whose
+  declaration is unchanged keeps its staged objects and its playback record; the
+  model a command changed is staged alone. Skinned models of one asset also share
+  one bind-pose vertices object, so the GPU keeps one packed copy for all of them.
+  Models with morph targets or attachments keep their own streams. A model that
+  reached a pose through a clip, pose or computed-pose frame now keeps that pose
+  through an unrelated rehydration instead of returning to its declared one.
+  `scripts/scene3d-environment-swap-bench.mts` measures the frame that applies a
+  batch of lighting, environment, venue and model commands, with device calls.
 - WebGPU skinned rigs no longer stall the frame on which many of them first
   appear. A rig's skin input (72 bytes a vertex) was packed with one `DataView`
   write per field and uploaded in the first frame that drew it, so 50
@@ -264,6 +312,17 @@
   0.59 ms when 44 objects are patched each frame, and from 0.63 ms to 0.39 ms when
   only the table revision moves.
 
+- Scene3D pose maths and animation graph feedback cost less per frame. A
+  sampled clip model whose layers, joint scales and placement repeat reuses its
+  joint matrices instead of sampling again, and an animation graph model with no
+  IK, look-at or spring chains does the same when a frame repeats its data and
+  the model has not moved; both results equal a full evaluation bit for bit.
+  `animgraph.Dispatch` now reads every model's feedback from one buffer that
+  `dispatchAnimationFrame` fills, instead of one `animationFeedback` call per
+  model (a runtime without batching still works). Measured in Node with a
+  22 moving plus 40 held model scene, the frame apply drops from 748 to 267
+  microseconds, and `Dispatch` of 62 models from 213 to 48 microseconds.
+  New `animationFeedbackBatch` function; no breaking change.
 - Smaller WebAssembly runtimes (TinyGo 0.41.1, `gosx build-runtime`, bytes raw
   and brotli). Engine 1,640,836 and 502,375 to 1,226,117 and 390,136; full
   2,171,988 and 642,900 to 1,762,534 and 532,767; islands 701,584 and 232,053 to

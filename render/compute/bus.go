@@ -119,3 +119,94 @@ func IndirectArgsLayout() ElementLayout {
 		},
 	}
 }
+
+// VertexVec3Stride is the byte stride of a packed vec3<f32> per-vertex stream
+// (positions or normals) consumed by render/bundle's lit, skinned, and shadow
+// pipelines.
+const VertexVec3Stride = 12
+
+// VertexVec4Stride is the byte stride of a packed vec4<f32> per-vertex stream
+// (such as deformable strain/wrinkle/crease-AO/speed) consumed by optical
+// cloth-wrinkle and temporal motion passes.
+const VertexVec4Stride = 16
+
+// VertexPositionLayout is the canonical per-vertex position layout consumed at
+// shader location 0 (slot 0) by render/bundle's lit, skinned, and shadow
+// pipelines.
+func VertexPositionLayout() ElementLayout {
+	return ElementLayout{
+		Stride: VertexVec3Stride,
+		Fields: []FieldDesc{
+			{Name: "position", Location: 0, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+		},
+	}
+}
+
+// VertexNormalLayout is the canonical per-vertex normal layout consumed at
+// shader location 2 (slot 2) by render/bundle's lit and skinned pipelines.
+func VertexNormalLayout() ElementLayout {
+	return ElementLayout{
+		Stride: VertexVec3Stride,
+		Fields: []FieldDesc{
+			{Name: "normal", Location: 2, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+		},
+	}
+}
+
+// VertexStrainLayout is the canonical per-vertex strain, wrinkle, crease-AO,
+// and speed layout ([compression, stretch, creaseAO, speed] as vec4<f32>) at
+// shader location 9 (stride 16 bytes).
+func VertexStrainLayout() ElementLayout {
+	return ElementLayout{
+		Stride: VertexVec4Stride,
+		Fields: []FieldDesc{
+			{Name: "strain", Location: 9, Offset: 0, Format: gpu.VertexFormatFloat32x4},
+		},
+	}
+}
+
+// VertexPrevPositionLayout is the canonical per-vertex previous-step position
+// layout (vec3<f32>) at shader location 10 (stride 12 bytes) used to derive
+// per-vertex motion vectors for TAAU and motion blur.
+func VertexPrevPositionLayout() ElementLayout {
+	return ElementLayout{
+		Stride: VertexVec3Stride,
+		Fields: []FieldDesc{
+			{Name: "prevPosition", Location: 10, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+		},
+	}
+}
+
+// DeformablePositionsKey returns the canonical bus resource key for a
+// deformable mesh's per-vertex positions stream (RoleVertex).
+func DeformablePositionsKey(meshKey string) string {
+	return meshKey + ".positions"
+}
+
+// DeformableNormalsKey returns the canonical bus resource key for a
+// deformable mesh's per-vertex normals stream (RoleVertex).
+func DeformableNormalsKey(meshKey string) string {
+	return meshKey + ".normals"
+}
+
+// DeformablePrevPositionsKey returns the canonical bus resource key for a
+// deformable mesh's per-vertex previous-step positions stream (RoleVertex).
+func DeformablePrevPositionsKey(meshKey string) string {
+	return meshKey + ".prevPositions"
+}
+
+// DeformableStrainKey returns the canonical bus resource key for a deformable
+// mesh's packed per-vertex [compression, stretch, creaseAO, speed] stream
+// (RoleVertex).
+func DeformableStrainKey(meshKey string) string {
+	return meshKey + ".strain"
+}
+
+// ColliderBufferKey is the canonical bus resource key for the active physics
+// analytical collider array uploaded to GPU storage buffers.
+const ColliderBufferKey = "gosx:physics:colliders"
+
+// GPUColliderStride is the byte stride of one packed GPU collider record
+// (3 × vec4<f32> = 48 bytes), matching the physics/Elio analytical collider
+// storage buffer contract.
+const GPUColliderStride = 48
