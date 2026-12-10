@@ -2323,12 +2323,14 @@ fn rotating_capsule_contact(old: ColliderRecord, current: ColliderRecord, p: vec
   ].join("\n");
 
   const WGSL_CLOTH_SELF_CONTACT = `
+${WGSL_COLLIDER_STRUCT}
 struct ClothContactParams {
   vertices: u32,
   nodeCount: u32,
   radius: f32,
   fixedScale: f32,
 }
+struct ClothExternalContactParams { vertices: u32, colliderCount: u32, padding: vec2u }
 struct ClothContactBounds { low: vec3f, high: vec3f }
 struct ClothContactPair { a: vec3f, b: vec3f, distance2: f32 }
 alias ClothTri = array<vec3f, 3>;
@@ -2340,6 +2342,8 @@ alias ClothTri = array<vec3f, 3>;
 @group(0) @binding(4) var<storage, read> clothTopology: array<vec4u>;
 @group(0) @binding(5) var<storage, read_write> clothBounds: array<ClothContactBounds>;
 @group(0) @binding(6) var<storage, read_write> clothCorrection: array<atomic<i32>>;
+@group(0) @binding(7) var<uniform> clothExternal: ClothExternalContactParams;
+@group(0) @binding(8) var<storage, read> clothColliders: array<ColliderRecord>;
 
 fn cloth_now(index: u32) -> vec3f {
   let i = 3u * index;
@@ -2555,11 +2559,24 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
   let dx = f32(atomicExchange(&clothCorrection[i], 0));
   let dy = f32(atomicExchange(&clothCorrection[i + 1u], 0));
   let dz = f32(atomicExchange(&clothCorrection[i + 2u], 0));
-  let scale = 1.0 / (f32(count) * contact.fixedScale);
+  let correction = vec3f(dx, dy, dz) / (f32(count) * contact.fixedScale);
+  // Self-contact follows DAT. Bound its correction by the active rigid
+  // surfaces so resolving a fold cannot push cloth through a collider.
+  let current = cloth_now(id.x);
+  var fraction = 1.0;
+  for (var j = 0u; j < clothExternal.colliderCount; j++) {
+    let collider = clothColliders[j];
+    if (collider.c.x <= 0.0 || collider.c.w < -0.5) { continue; }
+    let surface = eval_collider(collider, current);
+    let inward = -dot(surface.nrm, correction);
+    if (inward > 1e-10) {
+      fraction = min(fraction, 0.999 * max(surface.dist, 0.0) / inward);
+    }
+  }
   let p = 3u * id.x;
-  clothPosition[p] += dx * scale;
-  clothPosition[p + 1u] += dy * scale;
-  clothPosition[p + 2u] += dz * scale;
+  clothPosition[p] += fraction * correction.x;
+  clothPosition[p + 1u] += fraction * correction.y;
+  clothPosition[p + 2u] += fraction * correction.z;
 }
 `;
 
@@ -5898,6 +5915,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         buffersView.colliders = collidersBuf;
         resized = true;
         invalidateBindGroupsWithPrefix("contact");
+        invalidateBindGroupsWithPrefix("cloth-contact-apply");
         invalidateBindGroupsWithPrefix("grad-cloth-fused");
         invalidateBindGroupsWithPrefix("grad-tet-fused");
         invalidateBindGroupsWithPrefix("dat");
@@ -6762,7 +6780,11 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
             ].map((buffer, binding) => ({ binding, resource: { buffer } }));
             const refit = cachedBindGroup("cloth-contact-refit", pipeClothRefit, [entries[0], entries[1], entries[2], entries[4], entries[5]]);
             const gather = cachedBindGroup("cloth-contact-gather", pipeClothGather, entries);
-            const apply = cachedBindGroup("cloth-contact-apply", pipeClothApply, [entries[0], entries[1], entries[6]]);
+            const apply = cachedBindGroup("cloth-contact-apply", pipeClothApply, [
+              entries[0], entries[1], entries[6],
+              { binding: 7, resource: { buffer: datUniformBuf } },
+              { binding: 8, resource: { buffer: collidersBuf } },
+            ]);
             for (let pass = 0; pass < 4; pass++) {
               const suffix = s + "-" + pass;
               enqueue("cloth-contact-refit-" + suffix, pipeClothRefit, refit, Math.ceil(clothContact.nodes / 64));
