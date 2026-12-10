@@ -1178,17 +1178,22 @@ test("rotated capsule records keep their local radius and transformed axis", () 
   const capsule = [...new Float32Array([2.8, 1, 0, 2, 1.2, 1, 0, .2])];
   assert.deepEqual([...records.subarray(0, 8)], capsule);
   const arm = objects[0]!;
+  const localPoints = [[-.2, -1, -.2], [.2, -1, -.2], [-.2, 1, -.2], [-.2, -1, .2], [.2, 1, .2]];
+  const indices = new Uint32Array([0, 1, 2, 1, 2, 3, 2, 1, 4, 3, 2, 4]);
+  const bakedPositions = [
+    0, 0, 0,
+    ...[...indices].flatMap((index) => {
+      const [x, y, z] = localPoints[index]!;
+      return [2 - y!, 1 + x!, z!];
+    }),
+  ];
   const baked = {
-    ...arm,
-    modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
-    vertices: { positions: new Float32Array([1, .8, -.2, 3, 1.2, .2]) },
-    _deformableColliderPose: {
-      matrix: arm.modelMatrix,
-      bounds: { minX: -.2, minY: -1, minZ: -.2, maxX: .2, maxY: 1, maxZ: .2 },
-    },
+    id: arm.id, kind: arm.kind, bounds: arm.bounds,
+    vertexCount: indices.length, vertexOffset: 1, _worldBakedBounds: true,
+    vertices: { positions: new Float32Array(localPoints.flat()), indices },
   };
-  assert.equal(api._packDeformableColliders({ meshObjects: [baked] }, new Set(), records, [], 1, .2, .01, [0, 0, 0]), 1);
-  assert.deepEqual([...records.subarray(0, 8)], capsule, "use the authored transform when drawing uses baked vertices");
+  assert.equal(api._packDeformableColliders({ meshObjects: [baked], worldMeshPositions: bakedPositions }, new Set(), records, [], 1, .2, .01, [0, 0, 0]), 1);
+  assert.deepEqual([...records.subarray(0, 8)], capsule, "recover the authored transform from the baked triangles");
 });
 
 test("enabled cloth contact runs refit, gather and apply before velocity reconstruction", () => {
