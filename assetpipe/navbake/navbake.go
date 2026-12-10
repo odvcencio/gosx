@@ -1314,7 +1314,7 @@ func reverseLoop(pts []gridContourPt) {
 
 func bridgeHolesIntoOuter(outer []gridContourPt, holes [][]gridContourPt) []gridContourPt {
 	poly := append([]gridContourPt(nil), outer...)
-	for _, hole := range holes {
+	for hn, hole := range holes {
 		if len(hole) < 3 {
 			continue
 		}
@@ -1325,17 +1325,35 @@ func bridgeHolesIntoOuter(outer []gridContourPt, holes [][]gridContourPt) []grid
 				hi = i
 			}
 		}
-		// Find closest visible vertex in outer polygon.
-		bestOuter := 0
+		// Find closest vertex in the merged outer polygon that is visible from the hole vertex.
+		// The bridge must not cross the polygon, this hole, or any hole not merged yet: a bridge
+		// that runs through a later hole makes the spliced polygon self-intersecting, and ear
+		// clipping then fills that hole.
+		bestOuter := -1
 		bestDist := math.Inf(1)
 		hx, hz := float64(hole[hi].x), float64(hole[hi].z)
 		for oi, op := range poly {
 			dx := float64(op.x) - hx
 			dz := float64(op.z) - hz
 			d := dx*dx + dz*dz
-			if d < bestDist && bridgeClear(poly, hole, oi, hi) {
+			if d < bestDist && bridgeClear(poly, hole, holes[hn+1:], oi, hi) {
 				bestDist = d
 				bestOuter = oi
+			}
+		}
+		if bestOuter < 0 {
+			// No fully visible vertex (degenerate contours): fall back to the nearest vertex
+			// the polygon and this hole can see.
+			bestOuter = 0
+			bestDist = math.Inf(1)
+			for oi, op := range poly {
+				dx := float64(op.x) - hx
+				dz := float64(op.z) - hz
+				d := dx*dx + dz*dz
+				if d < bestDist && bridgeClear(poly, hole, nil, oi, hi) {
+					bestDist = d
+					bestOuter = oi
+				}
 			}
 		}
 		// Splice hole into outer at bestOuter <-> hi.
@@ -1350,23 +1368,70 @@ func bridgeHolesIntoOuter(outer []gridContourPt, holes [][]gridContourPt) []grid
 	return poly
 }
 
-func bridgeClear(outer, hole []gridContourPt, oi, hi int) bool {
+// bridgeClear reports whether the segment from outer[oi] to hole[hi] stays clear of every edge of
+// the merged polygon, of the hole itself, and of the holes that are not merged yet. Edges that
+// merely touch the segment at its own end points do not block it; an edge that passes through the
+// segment or ends on its interior does.
+func bridgeClear(outer, hole []gridContourPt, pending [][]gridContourPt, oi, hi int) bool {
 	ax, az := float64(outer[oi].x), float64(outer[oi].z)
 	bx, bz := float64(hole[hi].x), float64(hole[hi].z)
-	checkLoop := func(loop []gridContourPt, skipIdx int) bool {
+	checkLoop := func(loop []gridContourPt) bool {
 		n := len(loop)
 		for i := 0; i < n; i++ {
 			j := (i + 1) % n
-			if i == skipIdx || j == skipIdx {
-				continue
+			cx, cz := float64(loop[i].x), float64(loop[i].z)
+			dx, dz := float64(loop[j].x), float64(loop[j].z)
+			if segsProperlyIntersect(ax, az, bx, bz, cx, cz, dx, dz) {
+				return false
 			}
-			if segsProperlyIntersect(ax, az, bx, bz, float64(loop[i].x), float64(loop[i].z), float64(loop[j].x), float64(loop[j].z)) {
+			// An edge end point lying strictly inside the segment blocks it.
+			if pointOnSegInterior(cx, cz, ax, az, bx, bz) || pointOnSegInterior(dx, dz, ax, az, bx, bz) {
 				return false
 			}
 		}
 		return true
 	}
-	return checkLoop(outer, oi) && checkLoop(hole, hi)
+	// The bridge must also leave each end inside the region: a vertex can appear twice in the
+	// merged polygon (an earlier bridge ends there), and only one copy faces the new hole.
+	if !inCone(outer, oi, bx, bz) || !inCone(hole, hi, ax, az) {
+		return false
+	}
+	if !checkLoop(outer) || !checkLoop(hole) {
+		return false
+	}
+	for _, h := range pending {
+		if !checkLoop(h) {
+			return false
+		}
+	}
+	return true
+}
+
+// inCone reports whether the direction from loop[i] to (tx, tz) lies strictly inside the interior
+// angle at loop[i]. The region interior is on the left of every edge (outer loops run
+// counter-clockwise, holes clockwise).
+func inCone(loop []gridContourPt, i int, tx, tz float64) bool {
+	n := len(loop)
+	pv, v, nx := loop[(i+n-1)%n], loop[i], loop[(i+1)%n]
+	vx, vz := float64(v.x), float64(v.z)
+	px, pz := float64(pv.x), float64(pv.z)
+	nxx, nxz := float64(nx.x), float64(nx.z)
+	if cross2(px, pz, vx, vz, nxx, nxz) >= 0 { // convex or straight corner
+		return cross2(vx, vz, tx, tz, px, pz) > 0 && cross2(tx, tz, vx, vz, nxx, nxz) > 0
+	}
+	// Reflex corner: the target must not lie in the exterior wedge.
+	return !(cross2(vx, vz, tx, tz, nxx, nxz) >= 0 && cross2(tx, tz, vx, vz, px, pz) >= 0)
+}
+
+// pointOnSegInterior reports whether (px, pz) lies on segment a-b, excluding its end points.
+func pointOnSegInterior(px, pz, ax, az, bx, bz float64) bool {
+	if (px == ax && pz == az) || (px == bx && pz == bz) {
+		return false
+	}
+	if math.Abs(cross2(ax, az, bx, bz, px, pz)) > 1e-9 {
+		return false
+	}
+	return px >= math.Min(ax, bx) && px <= math.Max(ax, bx) && pz >= math.Min(az, bz) && pz <= math.Max(az, bz)
 }
 
 func segsProperlyIntersect(ax, az, bx, bz, cx, cz, dx, dz float64) bool {
@@ -1452,6 +1517,11 @@ func isEar(pts []gridContourPt, active []int, ip, ic, in int) bool {
 			continue
 		}
 		px, pz := float64(pts[k].x), float64(pts[k].z)
+		// A bridge repeats a vertex position. A copy of a triangle corner touches the triangle
+		// without lying inside it, so it must not veto the ear.
+		if (px == ax && pz == az) || (px == bx && pz == bz) || (px == cx && pz == cz) {
+			continue
+		}
 		if pointInTri2D(px, pz, ax, az, bx, bz, cx, cz) {
 			return false
 		}

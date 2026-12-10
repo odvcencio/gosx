@@ -28,6 +28,29 @@
   primitive per pass. A casting crowd also redraws cached shadow-atlas tiles
   every frame, so its shadows follow the animation.
 
+### Fixed
+
+- `navmesh.FindPath` no longer routes a path corner to the wrong end of a
+  shared edge when a wide polygon borders a long thin one. The funnel ordered
+  each portal's left and right ends by the line between the two polygon
+  centers, which can run past the edge; it now looks from inside the first
+  polygon toward the edge midpoint.
+
+- `navmesh.FindPath` no longer returns a `Partial` path just because the start
+  point snapped to a polygon cut off from the rest of the mesh (a body standing
+  a little off the mesh edge, next to the walled-in floor inside a solid box).
+  When the nearest polygon cannot reach the goal, it tries the next nearest
+  polygons around the start (up to eight) and keeps the first that does.
+
+- `assetpipe/navbake` no longer bakes polygons over obstacles or splits a floor
+  into disconnected pieces. When a walkable region had two or more holes, the
+  bridge that joins a hole to the outer contour could cross a hole not yet
+  joined, could end at the wrong copy of a repeated vertex, and the ear clipper
+  rejected valid ears next to a repeated vertex, so it filled holes with
+  triangles and left rooms joined by a wide doorway unconnected (`FindPath`
+  returned a `Partial` path). Bridges are now checked against every hole and
+  against the angle at both ends, and repeated vertices no longer veto an ear.
+
 ## v0.63.0
 
 ### Fixed
