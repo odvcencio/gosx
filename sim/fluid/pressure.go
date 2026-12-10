@@ -3,6 +3,7 @@ package fluid
 import (
 	"errors"
 	"math"
+	"math/bits"
 )
 
 const maxProjectionIterations = 4096
@@ -47,6 +48,23 @@ func (p PressureProblem) Residual(dst, candidate []float32) bool {
 	return true
 }
 
+// Smooth applies damped Jacobi to a pressure guess, often useful after
+// prolongating a coarse solution. Scratch must be distinct and the same size.
+func (p PressureProblem) Smooth(guess, scratch []float32, iterations int) bool {
+	if iterations < 0 || iterations > maxProjectionIterations || len(guess) != len(p.grid.solid) || len(scratch) != len(guess) {
+		return false
+	}
+	for range iterations {
+		p.Residual(scratch, guess)
+		for i, degree := range p.grid.pressure.degree {
+			if degree > 0 {
+				guess[i] += (2.0 / 3.0) * (scratch[i] / float32(degree))
+			}
+		}
+	}
+	return allFinite(guess)
+}
+
 // PressurePredictor fills a pressure warm start in x-fastest cell order.
 // Returning false, writing a non-finite value, or increasing the measured
 // residual rejects the guess. Predictors must be deterministic for replay.
@@ -78,13 +96,14 @@ type ProjectionStats struct {
 
 type pressureScratch struct {
 	rhs, p, residual, direction, product []float32
-	degree                               []uint8
+	degree, openFaceMask                 []uint8
+	stencilValid                         bool
 }
 
 func newPressureScratch(n int) pressureScratch {
 	return pressureScratch{
 		rhs: make([]float32, n), p: make([]float32, n), residual: make([]float32, n),
-		direction: make([]float32, n), product: make([]float32, n), degree: make([]uint8, n),
+		direction: make([]float32, n), product: make([]float32, n), degree: make([]uint8, n), openFaceMask: make([]uint8, n),
 	}
 }
 
@@ -103,17 +122,48 @@ func (g *Grid) forEachNeighbor(p [3]int, visit func(int)) {
 	}
 }
 
-func (g *Grid) applyPressure(dst, pressure []float32) {
-	for i := range dst {
-		dst[i] = 0
-		if g.pressure.degree[i] == 0 {
+func (g *Grid) rebuildPressureStencil() {
+	w := &g.pressure
+	if w.stencilValid {
+		return
+	}
+	clear(w.openFaceMask)
+	clear(w.degree)
+	for i, solid := range g.solid {
+		if solid {
 			continue
 		}
+		p := coords(i, g.size)
+		var mask uint8
+		for axis := range p {
+			lo := p
+			lo[axis]--
+			hi := p
+			hi[axis]++
+			if lo[axis] >= 0 && !g.solid[index(lo, g.size)] {
+				mask |= 1 << (2 * axis)
+			}
+			if hi[axis] < g.size[axis] && !g.solid[index(hi, g.size)] {
+				mask |= 1 << (2*axis + 1)
+			}
+		}
+		w.openFaceMask[i] = mask
+		w.degree[i] = uint8(bits.OnesCount8(mask))
+	}
+	w.stencilValid = true
+}
+
+func (g *Grid) applyPressure(dst, pressure []float32) {
+	x, xy := g.size[0], g.size[0]*g.size[1]
+	offsets := [6]int{-1, 1, -x, x, -xy, xy}
+	for i, mask := range g.pressure.openFaceMask {
 		p := float64(pressure[i])
 		var v float64
-		g.forEachNeighbor(coords(i, g.size), func(j int) {
-			v += p - float64(pressure[j])
-		})
+		for mask != 0 {
+			offset := offsets[bits.TrailingZeros8(mask)]
+			v += p - float64(pressure[i+offset])
+			mask &= mask - 1
+		}
 		dst[i] = float32(v)
 	}
 }
@@ -131,15 +181,15 @@ func (g *Grid) Project(opts ProjectionOptions) (ProjectionStats, error) {
 		opts.Tolerance = 1e-5
 	}
 	w := &g.pressure
+	g.rebuildPressureStencil()
 	var open int
 	for i := range w.rhs {
-		w.rhs[i], w.degree[i] = 0, 0
+		w.rhs[i] = 0
 		if g.solid[i] {
 			continue
 		}
 		open++
 		p := coords(i, g.size)
-		g.forEachNeighbor(p, func(int) { w.degree[i]++ })
 		w.rhs[i] = float32(-g.flux(p) * float64(g.cellWidth))
 		if !finite(w.rhs[i]) {
 			return ProjectionStats{}, errors.New("fluid: divergence overflow")
@@ -168,13 +218,15 @@ func (g *Grid) Project(opts ProjectionOptions) (ProjectionStats, error) {
 		copy(w.residual, w.rhs)
 	}
 
-	stats.Iterations = g.solvePressure(opts.Iterations, threshold)
+	// Solve below the published threshold to leave room for cancellation
+	// when pressure gradients are rounded back to float32 face velocities.
+	stats.Iterations = g.solvePressure(opts.Iterations, threshold*0.5)
 	problem.Residual(w.residual, w.p)
 	after := norm(w.residual)
 	if stats.UsedPredictor && !(after <= threshold && g.correctionFits()) {
 		clear(w.p)
 		copy(w.residual, w.rhs)
-		stats.Iterations += g.solvePressure(opts.Iterations, threshold)
+		stats.Iterations += g.solvePressure(opts.Iterations, threshold*0.5)
 		problem.Residual(w.residual, w.p)
 		after = norm(w.residual)
 		stats.UsedPredictor = false

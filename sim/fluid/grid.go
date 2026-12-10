@@ -87,7 +87,11 @@ func (g *Grid) SetSolid(p [3]int, solid bool) bool {
 		return false
 	}
 	i := index(p, g.size)
+	if g.solid[i] == solid {
+		return true
+	}
 	g.solid[i] = solid
+	g.pressure.stencilValid = false
 	if solid {
 		g.density[i] = 0
 		for axis := range g.velocity {
