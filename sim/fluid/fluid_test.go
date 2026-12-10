@@ -219,3 +219,31 @@ func TestSymmetricPressurePreconditioner(t *testing.T) {
 		}
 	}
 }
+
+func TestSampleBoundaryAndPlanarClamping(t *testing.T) {
+	// Flat x-fastest data for size {2, 1, 2}: z=0 layer {0, 1}, z=1 {20, 21}
+	// (the unused y neighbours coincide because size[1] == 1).
+	data := []float32{0, 1, 20, 21}
+	size := [3]int{2, 1, 2}
+	if got := sample(data, size, [3]float32{.25, -3, .5}); got != 10.25 {
+		t.Fatalf("interior/planar mix = %g, want 10.25", got)
+	}
+	if got := sample(data, size, [3]float32{5, 0, -1}); got != 1 {
+		t.Fatalf("high-x/low-z clamp = %g, want 1", got)
+	}
+	if got := sample(data, size, [3]float32{-1, 9, 5}); got != 20 {
+		t.Fatalf("low-x/high-z clamp = %g, want 20", got)
+	}
+	if got := sample([]float32{7}, [3]int{1, 1, 1}, [3]float32{9, -9, 9}); got != 7 {
+		t.Fatalf("degenerate 1x1x1 sample = %g, want 7", got)
+	}
+}
+
+func TestPressureFinalBudgetIterationCount(t *testing.T) {
+	g, _ := New([3]int{2, 1, 1}, .5)
+	g.SetFaceVelocity(0, [3]int{1, 0, 0}, 2)
+	stats, err := g.Project(ProjectionOptions{Iterations: 1})
+	if err != nil || !stats.Converged || stats.Iterations != 1 {
+		t.Fatalf("single-budget projection: %+v %v", stats, err)
+	}
+}

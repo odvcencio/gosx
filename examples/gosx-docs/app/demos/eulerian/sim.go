@@ -1,8 +1,10 @@
 package eulerian
 
 import (
+	"encoding/binary"
 	"log"
 	"math"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,11 +36,21 @@ type dyeFrame struct {
 	Sizes     []float32 `json:"sizes"`
 }
 
+type packedDyeFrame struct {
+	// Each record is three little-endian int16 millimetre offsets and a
+	// uint8 size in quarter-pixel units. JSON encodes this slice as base64.
+	Points16 []byte `json:"points16"`
+}
+
 type recording struct {
 	grid   *fluid.Grid
 	tick   uint64
 	latest atomic.Pointer[dyeFrame]
 	once   sync.Once
+
+	density []float32
+	order   []int
+	fixedMM [][3]int16
 }
 
 func startRecording() *recording {
@@ -63,8 +75,32 @@ func startRecording() *recording {
 			}
 		}
 	}
-	s := &recording{grid: grid}
+	s := newRecording(grid)
 	s.publishFrame(nil)
+	return s
+}
+
+func newRecording(grid *fluid.Grid) *recording {
+	s := &recording{
+		grid:    grid,
+		density: make([]float32, cellsX*cellsY*cellsZ),
+		fixedMM: make([][3]int16, cellsX*cellsY*cellsZ),
+	}
+	for i := range s.fixedMM {
+		p := pointPosition(i)
+		for axis, coordinate := range [3]float64{p.X, p.Y, p.Z} {
+			noise := uint32(i+17) * uint32(2654435761-axis*911)
+			jitter := (float64(noise>>24)/255 - .5) * cellWidth * .7
+			s.fixedMM[i][axis] = int16(math.Round((coordinate + jitter) * 1000))
+		}
+	}
+	s.order = make([]int, len(s.fixedMM))
+	for i := range s.order {
+		s.order[i] = i
+	}
+	rand.New(rand.NewPCG(821, 389)).Shuffle(len(s.order), func(i, j int) {
+		s.order[i], s.order[j] = s.order[j], s.order[i]
+	})
 	return s
 }
 
@@ -117,43 +153,41 @@ func (s *recording) start(stream *hub.Hub) {
 }
 
 func (s *recording) publishFrame(stream *hub.Hub) {
-	field := s.grid.DensityField()
+	s.grid.CopyDensity(s.density)
 	const visible = .045
-	occupied := 0
-	for _, density := range field.Data {
-		if density >= visible {
-			occupied++
-		}
-	}
+	// A fixed ranking avoids spatial bias when over budget and keeps
+	// unchanged cells stable when nearby cells cross the density cutoff.
 	frame := &dyeFrame{
-		Positions: make([]float32, 0, 3*min(occupied, maxPoints)),
-		Sizes:     make([]float32, 0, min(occupied, maxPoints)),
+		Positions: make([]float32, 0, 3*maxPoints),
+		Sizes:     make([]float32, 0, maxPoints),
 	}
-	budget := min(occupied, maxPoints)
-	var carry int
-	for i, density := range field.Data {
-		if density < visible {
+	var points16 []byte
+	if stream != nil {
+		points16 = make([]byte, 0, 7*maxPoints)
+	}
+	for _, idx := range s.order {
+		if s.density[idx] < visible {
 			continue
 		}
-		carry += budget
-		if carry < occupied {
-			continue
+		if len(frame.Sizes) >= maxPoints {
+			break
 		}
-		carry -= occupied
-		position := pointPosition(i)
-		for axis, coordinate := range [3]float64{position.X, position.Y, position.Z} {
-			// Stable subcell jitter softens the visible lattice without
-			// introducing any visual motion independent of the fluid.
-			noise := uint32(i+17) * uint32(2654435761-axis*911)
-			jitter := (float64(noise>>24)/255 - .5) * cellWidth * .7
-			frame.Positions = append(frame.Positions, roundFrame(coordinate+jitter))
+		for _, mm := range s.fixedMM[idx] {
+			frame.Positions = append(frame.Positions, float32(mm)/1000)
+			if points16 != nil {
+				points16 = binary.LittleEndian.AppendUint16(points16, uint16(mm))
+			}
 		}
-		frame.Sizes = append(frame.Sizes, roundFrame(3+22*math.Sqrt(float64(min(density, 1)))))
+		size := math.Round(4 * (2 + 15*math.Sqrt(float64(min(s.density[idx], 1)))))
+		frame.Sizes = append(frame.Sizes, float32(size)/4)
+		if points16 != nil {
+			points16 = append(points16, uint8(size))
+		}
 	}
 	frame.Count = len(frame.Sizes)
 	s.latest.Store(frame)
-	if stream != nil {
-		stream.Broadcast(dyeEvent, frame)
+	if points16 != nil {
+		stream.Broadcast(dyeEvent, packedDyeFrame{Points16: points16})
 	}
 }
 
@@ -164,5 +198,3 @@ func pointPosition(i int) scene.Vector3 {
 		(float64(i/(cellsX*cellsY))+.5-cellsZ*.5)*cellWidth,
 	)
 }
-
-func roundFrame(v float64) float32 { return float32(math.Round(v*1000) * .001) }

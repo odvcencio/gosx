@@ -144,8 +144,14 @@ func (g *Grid) FaceVelocity(axis int, p [3]int) float32 {
 // volume rendering, or binary field streaming.
 func (g *Grid) DensityField() *field.Field {
 	f := field.New(g.size, 1, g.fieldBounds())
-	copy(f.Data, g.density)
+	g.CopyDensity(f.Data)
 	return f
+}
+
+// CopyDensity writes the current density in x-fastest cell order into dst.
+// It returns the number of cells copied.
+func (g *Grid) CopyDensity(dst []float32) int {
+	return copy(dst, g.density)
 }
 
 // VelocityField reconstructs the cell-centered velocity for GoSX field
@@ -203,6 +209,7 @@ func (g *Grid) Step(dt float32, opts StepOptions) (ProjectionStats, error) {
 
 	// Advect the old velocity first. Force injection then shares the same
 	// pressure projection so new forcing cannot leave a divergent field.
+	scale := float64(dt) / float64(g.cellWidth)
 	for axis := range g.velocity {
 		f := &g.velocity[axis]
 		for i := range f.next {
@@ -217,7 +224,7 @@ func (g *Grid) Step(dt float32, opts StepOptions) (ProjectionStats, error) {
 			if axis == 1 {
 				force += opts.Buoyancy * (.5*g.density[index(p, g.size)] + .5*g.density[index(previous, g.size)])
 			}
-			back := g.trace(g.facePoint(axis, p), dt)
+			back := g.traceScaled(g.facePoint(axis, p), scale)
 			f.next[i] = f.sample(axis, back) + dt*force
 			if !finite(f.next[i]) {
 				return ProjectionStats{}, errors.New("fluid: forcing overflow")
@@ -244,7 +251,7 @@ func (g *Grid) Step(dt float32, opts StepOptions) (ProjectionStats, error) {
 		}
 		p := coords(i, g.size)
 		center := [3]float32{float32(p[0]) + .5, float32(p[1]) + .5, float32(p[2]) + .5}
-		x := g.trace(center, dt)
+		x := g.traceScaled(center, scale)
 		for axis := range x {
 			x[axis] -= .5
 		}
@@ -270,9 +277,13 @@ func (f faceGrid) sample(axis int, p [3]float32) float32 {
 }
 
 func (g *Grid) trace(p [3]float32, dt float32) [3]float32 {
+	return g.traceScaled(p, float64(dt)/float64(g.cellWidth))
+}
+
+// traceScaled is trace with the invariant dt/cellWidth already hoisted by Step.
+func (g *Grid) traceScaled(p [3]float32, scale float64) [3]float32 {
 	// Midpoint backtrace in grid coordinates. Clamping each component
 	// handles degenerate planar grids and keeps traces within the box.
-	scale := float64(dt) / float64(g.cellWidth)
 	var mid, end [3]float32
 	for axis, f := range g.velocity {
 		mid[axis] = float32(max(0, min(float64(g.size[axis]), float64(p[axis])-.5*scale*float64(f.sample(axis, p)))))
@@ -328,19 +339,31 @@ func (g *Grid) clipTrace(from, to [3]float32) [3]float32 {
 }
 
 func sample(data []float32, size [3]int, p [3]float32) float32 {
-	var a, b [3]int
-	var t [3]float32
-	for axis := range p {
-		v := max(0, min(float32(size[axis]-1), p[axis]))
-		a[axis] = int(v)
-		b[axis] = min(a[axis]+1, size[axis]-1)
-		t[axis] = v - float32(a[axis])
-	}
+	vx := max(0, min(float32(size[0]-1), p[0]))
+	vy := max(0, min(float32(size[1]-1), p[1]))
+	vz := max(0, min(float32(size[2]-1), p[2]))
+	ax, ay, az := int(vx), int(vy), int(vz)
+	bx := min(ax+1, size[0]-1)
+	by := min(ay+1, size[1]-1)
+	bz := min(az+1, size[2]-1)
+	tx := vx - float32(ax)
+	ty := vy - float32(ay)
+	tz := vz - float32(az)
 	mix := func(u, v, t float32) float32 { return (1-t)*u + t*v }
-	layer := func(z int) float32 {
-		x0 := mix(data[index([3]int{a[0], a[1], z}, size)], data[index([3]int{b[0], a[1], z}, size)], t[0])
-		x1 := mix(data[index([3]int{a[0], b[1], z}, size)], data[index([3]int{b[0], b[1], z}, size)], t[0])
-		return mix(x0, x1, t[1])
-	}
-	return mix(layer(a[2]), layer(b[2]), t[2])
+	// Flat x-fastest offsets are exactly index(p, size) expanded; when a
+	// clamped coordinate is on the last cell the offset is zero, matching
+	// the previous a == b behaviour on boundaries and size-one axes.
+	strideY := size[0]
+	strideZ := size[0] * size[1]
+	base := ax + ay*strideY + az*strideZ
+	dx := bx - ax
+	dy := (by - ay) * strideY
+	dz := (bz - az) * strideZ
+	x0 := mix(data[base], data[base+dx], tx)
+	x1 := mix(data[base+dy], data[base+dy+dx], tx)
+	y0 := mix(x0, x1, ty)
+	x2 := mix(data[base+dz], data[base+dz+dx], tx)
+	x3 := mix(data[base+dz+dy], data[base+dz+dy+dx], tx)
+	y1 := mix(x2, x3, ty)
+	return mix(y0, y1, tz)
 }

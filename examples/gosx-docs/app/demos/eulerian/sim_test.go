@@ -1,6 +1,7 @@
 package eulerian
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -61,8 +62,25 @@ func TestDyeStreamStartsOnConnection(t *testing.T) {
 		if err := conn.ReadJSON(&frame); err != nil {
 			t.Fatal(err)
 		}
-		if frame.Event == dyeEvent {
-			return
+		if frame.Event != dyeEvent {
+			continue
 		}
+		var packed packedDyeFrame
+		if err := json.Unmarshal(frame.Data, &packed); err != nil {
+			t.Fatal(err)
+		}
+		size := len(packed.Points16)
+		if size == 0 || size%7 != 0 || size > maxPoints*7 || packed.Points16[6] == 0 {
+			t.Fatalf("invalid packed dye frame: %d bytes", size)
+		}
+		return
+	}
+}
+
+func TestDyeMaterialPreservesWebGLFallback(t *testing.T) {
+	material := dyeMaterial()
+	if material == nil || material.VertexWGSL == "" || material.FragmentWGSL == "" ||
+		material.VertexGLSL != "" || material.FragmentGLSL != "" {
+		t.Fatal("want an authored WebGPU density shader with builtin WebGL fallback")
 	}
 }
