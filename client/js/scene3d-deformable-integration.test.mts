@@ -438,7 +438,9 @@ test("opt-in usePhysicsColliders defaults to false and spatial sorting packs pla
     { id: "near-sphere", kind: "sphere", bounds: { minX: 1.5, minY: 0.5, minZ: -0.5, maxX: 2.5, maxY: 1.5, maxZ: 0.5 } },
     { id: "floor-plane", kind: "plane", bounds: { minX: -10, minY: -0.02, minZ: -10, maxX: 10, maxY: 0, maxZ: 10 } },
   ];
-  const count = pack({ meshObjects: objs }, activeTargets, out, 64, 0.35, 0.015, [0, 1, 0]);
+  const ids: string[] = [];
+  const count = pack({ meshObjects: objs }, activeTargets, out, ids, 64, 0.35, 0.015, [0, 1, 0]);
+  assert.deepEqual(ids, ["floor-plane", "near-sphere", "far-box"]);
   assert.equal(count, 3, "hidden and collidable:false objects must be skipped");
   assert.equal(out[3], 0, "planes must be packed first (kind=0)");
   assert.equal(out[12 + 3], 1, "nearest sphere (dist2=4) must precede far box (kind=1)");
@@ -449,7 +451,7 @@ test("opt-in usePhysicsColliders defaults to false and spatial sorting packs pla
   for (let i = 0; i < 80; i++) {
     manyObjs.push({ id: "s" + i, kind: "sphere", bounds: { minX: i, minY: 0, minZ: 0, maxX: i + 1, maxY: 1, maxZ: 1 } });
   }
-  assert.equal(pack({ meshObjects: manyObjs }, activeTargets, out, 64, 0.35, 0.015, [0, 0, 0]), 64);
+  assert.equal(pack({ meshObjects: manyObjs }, activeTargets, out, ids, 64, 0.35, 0.015, [0, 0, 0]), 64);
 
   // Host integration: omitted usePhysicsColliders packs 0 colliders; true packs colliders
   const encoder = device.createCommandEncoder();
