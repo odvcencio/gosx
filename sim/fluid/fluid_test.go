@@ -127,3 +127,39 @@ func TestCoarsePressureKeepsObstacleSeparatedRegions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTwoLevelProjectionReusesAndInvalidatesGauge(t *testing.T) {
+	g, err := New([3]int{12, 10, 8}, .15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := func() {
+		for axis, f := range g.velocity {
+			for i := range f.now {
+				g.SetFaceVelocity(axis, coords(i, f.size), float32(math.Sin(float64(i)*.123)))
+			}
+		}
+	}
+	seed()
+	opts := ProjectionOptions{CoarseBlockSize: 3, Iterations: 256, Tolerance: 1e-4}
+	first, err := g.Project(opts)
+	if err != nil || !first.UsedCoarse || !first.Converged {
+		t.Fatalf("first projection: %+v %v", first, err)
+	}
+	factor := g.pressure.coarse
+	seed()
+	again, err := g.Project(opts)
+	if err != nil || !again.Converged || g.pressure.coarse != factor {
+		t.Fatalf("static obstacles did not reuse the coarse factor: %+v %v", again, err)
+	}
+	for y := range g.size[1] {
+		for z := range g.size[2] {
+			g.SetSolid([3]int{4, y, z}, true)
+		}
+	}
+	seed()
+	split, err := g.Project(opts)
+	if err != nil || !split.UsedCoarse || !split.Converged || g.pressure.coarse == factor {
+		t.Fatalf("obstacle change did not rebuild the pressure gauge: %+v %v", split, err)
+	}
+}

@@ -166,3 +166,7 @@ flow.
 Use `PressureProblem.Coarsen` to supply a smaller weighted pressure graph to
 an experimental predictor. `CoarsePressure.Prolong` maps the candidate back
 to fine cells before the runtime checks divergence.
+
+Set `ProjectionOptions.CoarseBlockSize` to use a two-level preconditioner for
+larger grids. The grid caches its coarse factor and rebuilds it when solids
+change. The same fine-grid divergence tolerance applies.

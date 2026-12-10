@@ -76,11 +76,15 @@ type ProjectionOptions struct {
 	Iterations int
 	// Tolerance is the absolute RMS divergence target, default 1e-5.
 	Tolerance float32
-	Predict   PressurePredictor
+	// CoarseBlockSize enables a cached two-level preconditioner with a
+	// Galerkin coarse solve. Zero uses diagonal preconditioning. If the
+	// coarse graph exceeds 512 nodes the solver uses the diagonal path.
+	CoarseBlockSize int
+	Predict         PressurePredictor
 }
 
 func (o ProjectionOptions) validate() error {
-	if o.Iterations < 0 || o.Iterations > maxProjectionIterations || !finite(o.Tolerance) || o.Tolerance < 0 {
+	if o.Iterations < 0 || o.Iterations > maxProjectionIterations || !finite(o.Tolerance) || o.Tolerance < 0 || o.CoarseBlockSize < 0 || o.CoarseBlockSize == 1 {
 		return errors.New("fluid: invalid pressure projection options")
 	}
 	return nil
@@ -91,6 +95,7 @@ type ProjectionStats struct {
 	Before, After float64
 	Iterations    int  // total across the warm start and any cold retry
 	UsedPredictor bool // the accepted solve used the proposed initial iterate
+	UsedCoarse    bool // the solve used a cached Galerkin coarse correction
 	Converged     bool
 }
 
@@ -98,6 +103,8 @@ type pressureScratch struct {
 	rhs, p, residual, direction, product []float32
 	degree, openFaceMask                 []uint8
 	stencilValid                         bool
+	coarseBlockSize                      int
+	coarse                               *coarsePreconditioner
 }
 
 func newPressureScratch(n int) pressureScratch {
@@ -218,15 +225,17 @@ func (g *Grid) Project(opts ProjectionOptions) (ProjectionStats, error) {
 		copy(w.residual, w.rhs)
 	}
 
+	coarse := g.coarsePreconditioner(opts.CoarseBlockSize)
+	stats.UsedCoarse = coarse != nil
 	// Solve below the published threshold to leave room for cancellation
 	// when pressure gradients are rounded back to float32 face velocities.
-	stats.Iterations = g.solvePressure(opts.Iterations, threshold*0.5)
+	stats.Iterations = g.solvePressure(opts.Iterations, threshold*0.5, coarse)
 	problem.Residual(w.residual, w.p)
 	after := norm(w.residual)
 	if stats.UsedPredictor && !(after <= threshold && g.correctionFits()) {
 		clear(w.p)
 		copy(w.residual, w.rhs)
-		stats.Iterations += g.solvePressure(opts.Iterations, threshold*0.5)
+		stats.Iterations += g.solvePressure(opts.Iterations, threshold*0.5, coarse)
 		problem.Residual(w.residual, w.p)
 		after = norm(w.residual)
 		stats.UsedPredictor = false
@@ -287,34 +296,40 @@ func (g *Grid) flux(p [3]int) float64 {
 	return flux
 }
 
-func (g *Grid) solvePressure(iterations int, threshold float64) int {
-	w := &g.pressure
+func (w *pressureScratch) precondition(dst []float32, coarse *coarsePreconditioner) float64 {
 	var rz float64
 	for i, r := range w.residual {
-		d := float32(max(w.degree[i], 1))
-		w.direction[i] = r / d
-		rz += float64(r) * float64(w.direction[i])
+		dst[i] = r / float32(max(w.degree[i], 1))
+		rz += float64(r) * float64(dst[i])
 	}
+	if coarse != nil {
+		coarse.addCorrection(dst, w.residual)
+		rz = dot(w.residual, dst)
+	}
+	return rz
+}
+
+func (g *Grid) solvePressure(iterations int, threshold float64, coarse *coarsePreconditioner) int {
+	w := &g.pressure
+	rz := w.precondition(w.direction, coarse)
 	for step := range iterations {
 		if norm(w.residual) <= threshold {
 			return step
 		}
 		g.applyPressure(w.product, w.direction)
 		pap := dot(w.direction, w.product)
-		if !(pap > 0) || math.IsInf(pap, 0) {
+		if !(pap > 0 && rz > 0) || math.IsInf(pap, 0) || math.IsInf(rz, 0) {
 			return step
 		}
 		alpha := rz / pap
-		var nextRZ float64
 		for i, d := range w.direction {
 			w.p[i] += float32(alpha * float64(d))
-			r := w.residual[i] - float32(alpha*float64(w.product[i]))
-			w.residual[i] = r
-			nextRZ += float64(r) * float64(r) / float64(max(w.degree[i], 1))
+			w.residual[i] -= float32(alpha * float64(w.product[i]))
 		}
+		nextRZ := w.precondition(w.product, coarse)
 		beta := nextRZ / rz
 		for i := range w.direction {
-			w.direction[i] = w.residual[i]/float32(max(w.degree[i], 1)) + float32(beta*float64(w.direction[i]))
+			w.direction[i] = w.product[i] + float32(beta*float64(w.direction[i]))
 		}
 		rz = nextRZ
 	}
