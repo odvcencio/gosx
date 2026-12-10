@@ -10,6 +10,7 @@ import (
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/cms"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/collab"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/deformable"
+	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/eulerian"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/fluid"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/html-surface"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/livesim"

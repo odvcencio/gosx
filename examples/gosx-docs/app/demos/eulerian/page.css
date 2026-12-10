@@ -1,0 +1,67 @@
+.eulerian {
+  --ink: #e6f3f2;
+  --caption: #add1d8;
+  --border: #3f626c;
+  --dye: #75eed0;
+  max-inline-size: 80rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  color: var(--ink);
+}
+
+.eulerian-head, .eulerian-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .8rem 1.5rem;
+}
+
+.eulerian-head h1 {
+  margin: 0;
+  font-size: clamp(2.15rem, 6vw, 4rem);
+  line-height: 1;
+  letter-spacing: -.045em;
+}
+
+.eulerian-head p, .eulerian-footer p {
+  margin: .6rem 0 0;
+  color: var(--caption);
+}
+
+.eulerian-head a {
+  color: var(--dye);
+  text-underline-offset: .2em;
+  padding-block: .65rem;
+}
+
+.eulerian-stage {
+  min-inline-size: 0;
+  margin-block: 1.3rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: .9rem;
+  overflow: hidden;
+  background: #07131f;
+}
+
+.eulerian-footer dl {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem 1.4rem;
+}
+
+.eulerian-footer dl > div {
+  display: grid;
+  gap: .2rem;
+}
+
+.eulerian-footer dt {
+  color: var(--caption);
+  font-size: .82rem;
+}
+
+.eulerian-footer dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
