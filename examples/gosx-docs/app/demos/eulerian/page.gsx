@@ -5,7 +5,7 @@ func Page() Node {
 		<header class="eulerian-head">
 			<div>
 				<h1 id="eulerian-title">Eulerian Fluid</h1>
-				<p>Dye rises from the inlet and curls around the brass baffle.</p>
+				<p>Watch dye mix with water as the current splits around a submerged baffle.</p>
 			</div>
 			<a href="/demos/fluid">Velocity field demo</a>
 		</header>
