@@ -2,6 +2,7 @@ package eulerian
 
 import (
 	_ "embed"
+	"math"
 	"sync"
 
 	docsapp "m31labs.dev/gosx/examples/gosx-docs/app"
@@ -22,7 +23,7 @@ func init() {
 	Hub.On("join", func(ctx *hub.Context) {
 		simulation.start(ctx.Hub)
 	})
-	docsapp.RegisterStaticDocsPage("Eulerian Fluid", "Explore a rising dye plume in the native Scene3D fluid simulation.", route.FileModuleOptions{Load: load})
+	docsapp.RegisterStaticDocsPage("Eulerian Fluid", "Watch a rising smoke plume shed vortices around a cylinder in Scene3D.", route.FileModuleOptions{Load: load})
 }
 
 func load(ctx *route.RouteContext, _ route.FilePage) (any, error) {
@@ -42,54 +43,30 @@ func load(ctx *route.RouteContext, _ route.FilePage) (any, error) {
 //go:embed dye.sel
 var dyeShader []byte
 
-const tankWidth, tankHeight, tankDepth = cellsX * cellWidth, cellsY * cellWidth, cellsZ * cellWidth
-
 var dyeMaterial = sync.OnceValues(func() (scene.CustomMaterial, error) {
 	material, _, err := scene.CompileSelenaMaterial(dyeShader, scene.SelenaMaterialOptions{
 		Material: "EulerianDye",
-		Standard: scene.StandardMaterial{Color: "#147e82", BlendMode: scene.BlendAlpha},
 		Uniforms: map[string]any{
-			"densityField": scene.DataTextureRef("eulerian-density"),
-			"tankMin":      [3]float64{-tankWidth / 2, 0, -tankDepth / 2},
-			"tankMax":      [3]float64{tankWidth / 2, tankHeight, tankDepth / 2},
-			"baffleMin":    baffleCorner(baffleLow),
-			"baffleMax":    baffleCorner(baffleHigh),
+			"densityField": scene.DataTextureRef("eulerian-smoke"),
+			"fieldSize":    [2]float64{cellsX, cellsY},
+			"obstacle":     [3]float64{cylinderX, cylinderY, cylinderRadius},
 		},
 	})
 	return material, err
 })
 
-func baffleCorner(cell [3]int) [3]float64 {
-	return [3]float64{
-		float64(cell[0])*cellWidth - tankWidth/2,
-		float64(cell[1]) * cellWidth,
-		float64(cell[2])*cellWidth - tankDepth/2,
-	}
-}
-
 func fluidScene(material scene.CustomMaterial) scene.Props {
-	low, high := baffleCorner(baffleLow), baffleCorner(baffleHigh)
-	baffle := scene.Vec3(
-		(low[0]+high[0])/2,
-		(low[1]+high[1])/2,
-		(low[2]+high[2])/2,
-	)
-	nodes := fluidApparatus(baffle)
-	nodes = append(nodes, scene.Mesh{
-		ID: "dye-volume", Position: scene.Vec3(0, tankHeight/2, 0),
-		Geometry: scene.BoxGeometry{Width: tankWidth, Height: tankHeight, Depth: tankDepth},
-		Material: material, DepthWrite: scene.Bool(false), Pickable: scene.Bool(false),
-	})
 	return scene.Props{
-		Label: "Eulerian fluid scene", AriaLabel: "A live dye plume mixing with water around a submerged baffle",
-		Width: 1152, Height: 640, Responsive: scene.Bool(true),
-		PreferWebGPU: scene.Bool(true), Controls: "orbit",
-		Background:    "#2e464e",
-		Camera:        scene.PerspectiveCamera{Position: scene.Vec3(3.45, 3.15, 5.75), FOV: 34, Near: .08, Far: 40},
-		ControlTarget: scene.Vec3(0, 1.11, 0),
-		// Keep the orbit camera outside the volume proxy.
-		ControlMinDistance: 2.75,
-		Environment:        scene.Environment{AmbientColor: "#a9ccc9", AmbientIntensity: .42, Exposure: .84, ToneMapping: "aces"},
-		Graph:              scene.NewGraph(nodes...),
+		Label: "Cylinder wake", AriaLabel: "False color view of live smoke curling around a fixed circular obstacle",
+		Width: cellsX * 10, Height: cellsY * 10, Responsive: scene.Bool(true),
+		PreferWebGPU: scene.Bool(true), Background: "#090816",
+		OrthographicCamera: &scene.OrthographicCamera{
+			Position: scene.Vec3(0, 0, 8), Left: -cellsX / 2.0, Right: cellsX / 2.0,
+			Bottom: -cellsY / 2.0, Top: cellsY / 2.0, Near: .1, Far: 20,
+		},
+		Graph: scene.NewGraph(scene.Mesh{
+			ID: "smoke-density", Geometry: scene.PlaneGeometry{Width: cellsX, Height: cellsY},
+			Rotation: scene.Euler{X: math.Pi / 2}, Material: material, Pickable: scene.Bool(false),
+		}),
 	}
 }

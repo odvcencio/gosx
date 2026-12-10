@@ -2,23 +2,25 @@ package eulerian
 
 func Page() Node {
 	return <section class="eulerian" aria-labelledby="eulerian-title">
-		<header class="eulerian-head">
-			<div>
-				<h1 id="eulerian-title">Eulerian Fluid</h1>
-				<p>Watch dye mix with water as the current splits around a submerged baffle.</p>
-			</div>
-			<a href="/demos/fluid">Velocity field demo</a>
-		</header>
-		<div class="eulerian-stage">
-			<Scene3D id="eulerian-plume" {...data.scene} />
-		</div>
-		<footer class="eulerian-footer">
-			<p>Drag to orbit. Scroll or pinch to zoom.</p>
-			<dl>
-				<div><dt>Grid</dt><dd>22 × 20 × 16</dd></div>
-				<div><dt>Flow</dt><dd>Incompressible</dd></div>
+		<div class="eulerian-copy">
+			<header>
+				<h1 id="eulerian-title">Smoke around a cylinder</h1>
+				<p>A rising plume splits around a fixed cylinder and rolls into vortices in its wake.</p>
+			</header>
+			<dl class="eulerian-specs">
+				<div><dt>Grid</dt><dd>96 × 136 cells</dd></div>
 				<div><dt>Pressure</dt><dd>Eos-calibrated projection</dd></div>
 			</dl>
-		</footer>
+			<a href="/demos/fluid">Velocity field demo</a>
+		</div>
+		<figure class="eulerian-study">
+			<div class="eulerian-stage">
+				<Scene3D id="eulerian-plume" {...data.scene} />
+			</div>
+			<figcaption>
+				<span>Smoke density</span>
+				<span class="eulerian-legend">Low <i aria-hidden="true"></i> High</span>
+			</figcaption>
+		</figure>
 	</section>
 }

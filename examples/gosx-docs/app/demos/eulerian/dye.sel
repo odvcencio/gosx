@@ -1,87 +1,38 @@
-fn reciprocal(direction: float) -> float {
-    return (direction < 0.0 ? -1.0 : 1.0) / max(abs(direction), 0.00001)
-}
-
-fn rayBox(origin: vec3, invDir: vec3, low: vec3, high: vec3) -> vec2 {
-    let a = (low - origin) * invDir
-    let b = (high - origin) * invDir
-    let near3 = min(a, b)
-    let far3 = max(a, b)
-    return vec2f(max(near3.x, max(near3.y, near3.z)), min(far3.x, min(far3.y, far3.z)))
-}
-
-fn interpolateXY(t: vec4, f: vec2) -> float {
-    return mix(mix(t.r, t.g, f.x), mix(t.b, t.a, f.x), f.y)
+fn smokeColor(d: float) -> vec3 {
+    let night = vec3f(0.014, 0.011, 0.035)
+    let indigo = vec3f(0.16, 0.10, 0.46)
+    let orchid = vec3f(0.72, 0.11, 0.56)
+    let ember = vec3f(0.98, 0.27, 0.33)
+    let honey = vec3f(1.0, 0.66, 0.23)
+    let core = vec3f(1.0, 0.96, 0.77)
+    let c0 = mix(night, indigo, smoothstep(0.033, 0.13, d))
+    let c1 = mix(c0, orchid, smoothstep(0.12, 0.25, d))
+    let c2 = mix(c1, ember, smoothstep(0.23, 0.39, d))
+    let c3 = mix(c2, honey, smoothstep(0.39, 0.57, d))
+    return mix(c3, core, smoothstep(0.64, 0.93, d))
 }
 
 material EulerianDye {
-    context {
-        cameraPos : vec3
-        cameraForward : vec3
-    }
     param densityField : texture2d format rgba8unorm
-    param tankMin : vec3
-    param tankMax : vec3
-    param baffleMin : vec3
-    param baffleMax : vec3
+    param fieldSize : vec2
+    param obstacle : vec3
 
     surface(geo) -> color {
-        if (size(densityField).x < 80.0) {
-            discard
+        let p = geo.worldPos.xy + fieldSize * 0.5
+        let sd = length(p - obstacle.xy) - obstacle.z
+        let coords = clamp(p - vec2f(0.5, 0.5), vec2f(0.0, 0.0), fieldSize - vec2f(1.0, 1.0))
+        let cell = floor(coords)
+        let f = coords - cell
+        var smoke = 0.0
+        if (size(densityField).x > 1.0) {
+            let texel = load(densityField, int(cell.x), int(cell.y))
+            smoke = mix(mix(texel.r, texel.g, f.x), mix(texel.b, texel.a, f.x), f.y)
         }
-
-        let origin = geo.worldPos
-        let ray = normalize(origin - cameraPos)
-        if (dot(ray, cameraForward) <= 0.0) {
-            discard
-        }
-        let invDir = vec3f(reciprocal(ray.x), reciprocal(ray.y), reciprocal(ray.z))
-        let tank = rayBox(origin, invDir, tankMin, tankMax)
-        let baffle = rayBox(origin, invDir, baffleMin, baffleMax)
-        let start = max(tank.x, 0.0)
-        var end = tank.y
-        if (baffle.y >= max(baffle.x, start) && baffle.x < end) {
-            end = min(end, baffle.x)
-        }
-        if (end <= start) {
-            discard
-        }
-
-        let stepSize = (end - start) / 24.0
-        let gridScale = vec3f(22.0, 20.0, 16.0) / (tankMax - tankMin)
-        let cellCenter = vec3f(0.5, 0.5, 0.5)
-        let gridStep = ray * (stepSize * gridScale)
-        var p = (origin + ray * (start + 0.5 * stepSize) - tankMin) * gridScale - cellCenter
-        var transmission = 1.0
-        var color = vec3f(0.0, 0.0, 0.0)
-        for (var i = 0i; i < 24i; i = i + 1i) {
-            let coords = clamp(p, vec3f(0.0, 0.0, 0.0), vec3f(21.0, 19.0, 15.0))
-            let cell = floor(coords)
-            let f = coords - cell
-            let x = int(cell.x)
-            let y = int(cell.y)
-            let z = int(cell.z)
-            let nextZ = min(z + 1i, 15i)
-            let rowA = z / 4i
-            let rowB = nextZ / 4i
-            let a = load(densityField, (z - rowA * 4i) * 22i + x, rowA * 20i + y)
-            let b = load(densityField, (nextZ - rowB * 4i) * 22i + x, rowB * 20i + y)
-            let value = mix(interpolateXY(a, f.xy), interpolateXY(b, f.xy), f.z)
-            let density = value * value
-            if (density > 0.006) {
-                let through = exp(-(density - 0.006) * stepSize * 13.5)
-                let absorption = transmission * (1.0 - through)
-                let tint = mix(vec3f(0.018, 0.23, 0.38), vec3f(0.003, 0.075, 0.18), smoothstep(0.02, 0.50, density))
-                color = color + tint * absorption
-                transmission = transmission * through
-            }
-            p = p + gridStep
-        }
-        let alpha = 1.0 - transmission
-        if (alpha < 0.001) {
-            discard
-        }
-        let straight = color / alpha
-        return rgb(straight.r, straight.g, straight.b, alpha)
+        let fluid = smokeColor(smoke)
+        let light = clamp((p.y - obstacle.y) / (obstacle.z * 2.0) + 0.5, 0.0, 1.0)
+        let disk = mix(vec3f(0.11, 0.12, 0.19), vec3f(0.26, 0.24, 0.32), light)
+        let rim = mix(disk, vec3f(0.64, 0.53, 0.47), smoothstep(-0.28, -0.03, sd))
+        let c = mix(rim, fluid, smoothstep(-0.06, 0.14, sd))
+        return rgb(c.r, c.g, c.b, 1.0)
     }
 }
