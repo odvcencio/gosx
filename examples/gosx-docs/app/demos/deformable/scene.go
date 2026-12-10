@@ -826,6 +826,8 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ID:            "hero-capsule-mesh",
 				Geometry:      scene.CylinderGeometry{RadiusTop: 0.15, RadiusBottom: 0.15, Height: 1.84, Segments: 28},
 				Position:      scene.Vec3(-0.72, 1.12, 0.11),
+				Rotation:      scene.Euler{Z: 0.3},
+				Spin:          scene.Euler{Z: -1.6},
 				Material:      scene.StandardMaterial{Color: "#d3a456", Roughness: 0.26, Metalness: 0.65},
 				CastShadow:    true,
 				ReceiveShadow: true,
@@ -838,12 +840,6 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				TargetNode: len(nodes) - 2, Property: "translation",
 				Times:  []float64{0, 1.5, 3.0, 5},
 				Values: []float64{0, 0, 0, 0, 0.15, -0.82, 0, 0.15, -0.82, 0, 0, 0},
-			}, {
-				TargetNode: len(nodes) - 1, Property: "rotation",
-				Times: []float64{0, 0.80, 1.10, 2.1, 2.55, 5},
-				Values: []float64{0, 0, math.Sin(.11), math.Cos(.11), 0, 0, math.Sin(.11), math.Cos(.11),
-					0, 0, math.Sin(-.58), math.Cos(-.58), 0, 0, math.Sin(-.58), math.Cos(-.58),
-					0, 0, math.Sin(.11), math.Cos(.11), 0, 0, math.Sin(.11), math.Cos(.11)},
 			}},
 		})
 		camPos = scene.Vec3(2.25, 2.04, 4.35)

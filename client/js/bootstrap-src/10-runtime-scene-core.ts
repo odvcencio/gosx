@@ -8210,6 +8210,13 @@
       vertexOffset: meshVertexOffset,
       vertexCount: meshVertexCount,
     });
+    if (object.kind === "capsule" || object.kind === "cylinder") {
+      // Baked drawing uses world-space vertices. The deformable collider still
+      // needs the authored capsule frame to follow rotations and preserve size.
+      Object.defineProperty(meshRecord, "_deformableColliderPose", {
+        value: { matrix: modelMatrix, bounds: sceneMeshLocalBounds(vertices, geometryRevision) },
+      });
+    }
     if (uvs1Out) meshRecord.uvs1 = meshVertexCount * 2 === uvs1Out.length ? uvs1Out : uvs1Out.subarray(0, meshVertexCount * 2);
     if (cachedView) {
       // These vertices already include the authored transform, index expansion

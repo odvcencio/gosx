@@ -1175,7 +1175,20 @@ test("rotated capsule records keep their local radius and transformed axis", () 
   }];
   const records = new Float32Array(12);
   assert.equal(api._packDeformableColliders({ meshObjects: objects }, new Set(), records, [], 1, .2, .01, [0, 0, 0]), 1);
-  assert.deepEqual([...records.subarray(0, 8)], [...new Float32Array([2.8, 1, 0, 2, 1.2, 1, 0, .2])]);
+  const capsule = [...new Float32Array([2.8, 1, 0, 2, 1.2, 1, 0, .2])];
+  assert.deepEqual([...records.subarray(0, 8)], capsule);
+  const arm = objects[0]!;
+  const baked = {
+    ...arm,
+    modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+    vertices: { positions: new Float32Array([1, .8, -.2, 3, 1.2, .2]) },
+    _deformableColliderPose: {
+      matrix: arm.modelMatrix,
+      bounds: { minX: -.2, minY: -1, minZ: -.2, maxX: .2, maxY: 1, maxZ: .2 },
+    },
+  };
+  assert.equal(api._packDeformableColliders({ meshObjects: [baked] }, new Set(), records, [], 1, .2, .01, [0, 0, 0]), 1);
+  assert.deepEqual([...records.subarray(0, 8)], capsule, "use the authored transform when drawing uses baked vertices");
 });
 
 test("enabled cloth contact runs refit, gather and apply before velocity reconstruction", () => {

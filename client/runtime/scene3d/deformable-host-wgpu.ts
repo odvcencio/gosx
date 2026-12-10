@@ -439,13 +439,14 @@
   const deformableColliderLocalBounds = new WeakMap<ArrayLike<number> & object, ReturnType<typeof computePositionBounds>>();
 
   function deformableCapsuleSegment(obj: any, center: [number, number, number], fallback: [number, number, number]): [number, number, number, number] {
-    const m = obj.modelMatrix;
+    const authoredPose = obj._deformableColliderPose;
+    const m = authoredPose?.matrix || obj.modelMatrix;
     const positions = obj.vertices?.positions;
     if (!m || m.length < 16) {
       const radius = Math.max(0.02, fallback[0], fallback[2]);
       return [0, Math.max(0, fallback[1] - radius), 0, radius];
     }
-    let local = positions && deformableColliderLocalBounds.get(positions);
+    let local = authoredPose?.bounds || (positions && deformableColliderLocalBounds.get(positions));
     if (!local && positions?.length >= 3) {
       local = computePositionBounds(positions);
       deformableColliderLocalBounds.set(positions, local);
@@ -784,6 +785,9 @@
         const defKind: "cloth" | "softbody" | "shell" = (kindRaw === "softbody" || kindRaw === "tet") ? "softbody" : (kindRaw === "shell" ? "shell" : "cloth");
         const matIn = def.material && typeof def.material === "object" ? def.material : {};
         const solverIn = def.solver && typeof def.solver === "object" ? def.solver : {};
+        const selfContactRadius = Number(solverIn.selfContactRadius ?? def.selfContactRadius) || undefined;
+        const drawBothSides = (defKind === "cloth" && Number(selfContactRadius) > 0) ||
+          (defKind === "softbody" ? Boolean(obj.doubleSided) : obj.doubleSided !== false);
         let entry = entries.get(item.key);
         const peekKey = entry ? peekDeformableGeometryKey(obj, bundle, defKind, def, num) : null;
         const peekConfigKey = entry && peekKey ? buildStructuralConfigKey(peekKey, targetId, defKind, def, matIn, solverIn, num) : "";
@@ -832,7 +836,7 @@
             solverMode: (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo",
             collisionMode: String(solverIn.collisionMode || def.collisionMode || "").toLowerCase() === "analytical" ? "analytical" : "dat",
             contactRadius: Number(solverIn.contactRadius ?? def.contactRadius) || undefined,
-            selfContactRadius: Number(solverIn.selfContactRadius ?? def.selfContactRadius) || undefined,
+            selfContactRadius,
             queryRadius: Number(solverIn.queryRadius ?? def.queryRadius) || undefined,
             datRelaxation: Number(solverIn.datRelaxation ?? def.datRelaxation) || undefined,
             damping: Number.isFinite(dampingVal) ? dampingVal : undefined,
@@ -862,7 +866,7 @@
           }
           const system = api.createDeformableSystem(s.device, meshData, createOpts);
           hostStats.systemsCreated++;
-          const doubleSided = defKind === "softbody" ? Boolean(obj.doubleSided) : (obj.doubleSided !== false);
+          const doubleSided = drawBothSides;
           const onDrawn = () => {
             hostStats.draws++;
             onTelemetry("deformable-surface", 1);
@@ -930,7 +934,7 @@
           entry.def = def;
           if (geom) entry.center = geom.center;
           entry.materialIndex = num(obj.materialIndex, 0);
-          entry.doubleSided = defKind === "softbody" ? Boolean(obj.doubleSided) : (obj.doubleSided !== false);
+          entry.doubleSided = drawBothSides;
           if (entry.selenaOwner) entry.selenaOwner.doubleSided = entry.doubleSided;
           entry.castShadow = obj.castShadow !== false;
           entry.receiveShadow = obj.receiveShadow !== false;
