@@ -109,6 +109,9 @@ type DeformableSolverConfig struct {
 	CollisionMode DeformableCollisionMode `json:"collisionMode,omitempty"`
 	// ContactRadius is the analytical/DAT contact offset thickness (rc).
 	ContactRadius float64 `json:"contactRadius,omitempty"`
+	// SelfContactRadius is the minimum thickness between disjoint cloth
+	// triangles, in scene units. Zero disables the self-contact pass.
+	SelfContactRadius float64 `json:"selfContactRadius,omitempty"`
 	// QueryRadius is the broadphase/DAT contact search radius.
 	QueryRadius float64 `json:"queryRadius,omitempty"`
 	// DATRelaxation scales the DAT projection relaxation factor.
@@ -132,6 +135,7 @@ func (s DeformableSolverConfig) IsZero() bool {
 		len(s.TierIterations) == 0 &&
 		strings.TrimSpace(string(s.CollisionMode)) == "" &&
 		s.ContactRadius == 0 &&
+		s.SelfContactRadius == 0 &&
 		s.QueryRadius == 0 &&
 		s.DATRelaxation == 0 &&
 		strings.TrimSpace(s.HistoryAtStepStart) == "" &&
@@ -146,6 +150,7 @@ func (s DeformableSolverConfig) normalized() DeformableSolverConfig {
 		Iterations:         s.Iterations,
 		CollisionMode:      DeformableCollisionMode(strings.ToLower(strings.TrimSpace(string(s.CollisionMode)))),
 		ContactRadius:      s.ContactRadius,
+		SelfContactRadius:  s.SelfContactRadius,
 		QueryRadius:        s.QueryRadius,
 		DATRelaxation:      s.DATRelaxation,
 		HistoryAtStepStart: strings.ToLower(strings.TrimSpace(s.HistoryAtStepStart)),
@@ -191,6 +196,9 @@ func (s DeformableSolverConfig) legacyProps() map[string]any {
 	}
 	if s.ContactRadius != 0 {
 		out["contactRadius"] = s.ContactRadius
+	}
+	if s.SelfContactRadius != 0 {
+		out["selfContactRadius"] = s.SelfContactRadius
 	}
 	if s.QueryRadius != 0 {
 		out["queryRadius"] = s.QueryRadius
