@@ -1853,8 +1853,7 @@
         ? sceneBool(raw.visible, true)
         : (Object.prototype.hasOwnProperty.call(current, "visible") ? sceneBool(current.visible, true) : true),
       static: Object.prototype.hasOwnProperty.call(raw, "static") ? sceneBool(raw.static, false) : current.static,
-      // The batch asks its agents to cast shadows; undefined when it says nothing.
-      castShadow: Object.prototype.hasOwnProperty.call(raw, "castShadow") ? sceneBool(raw.castShadow, false) : current.castShadow,
+      castShadow: "castShadow" in raw ? sceneBool(raw.castShadow, false) : current.castShadow,
       sharedAppearance: Object.prototype.hasOwnProperty.call(raw, "sharedAppearance")
         ? sceneBool(raw.sharedAppearance, false)
         : sceneBool(current.sharedAppearance, false),
