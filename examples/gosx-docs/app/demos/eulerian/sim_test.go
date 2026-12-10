@@ -1,8 +1,15 @@
 package eulerian
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"m31labs.dev/gosx/hub"
 )
 
 func TestDyeFramesComeFromProjectedFlow(t *testing.T) {
@@ -33,6 +40,29 @@ func TestDyeFramesComeFromProjectedFlow(t *testing.T) {
 					t.Fatalf("solid baffle cell received dye: %g", v)
 				}
 			}
+		}
+	}
+}
+
+func TestDyeStreamStartsOnConnection(t *testing.T) {
+	server := httptest.NewServer(Hub)
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"),
+		http.Header{"Origin": {server.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var frame hub.Message
+		if err := conn.ReadJSON(&frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Event == dyeEvent {
+			return
 		}
 	}
 }

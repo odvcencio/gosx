@@ -15,12 +15,14 @@ func init() {
 	Hub.RequireOrigin = true
 	Hub.MaxMessagesPerSecond = 5
 	Hub.MaxMessageBurst = 10
+	Hub.On("join", func(ctx *hub.Context) {
+		simulation.start(ctx.Hub)
+	})
 	docsapp.RegisterStaticDocsPage("Eulerian Fluid", "Explore a rising dye plume in the native Scene3D fluid simulation.", route.FileModuleOptions{Load: load})
 }
 
 func load(ctx *route.RouteContext, _ route.FilePage) (any, error) {
 	ctx.Runtime().BindHub("eulerian", "/demos/eulerian/ws", nil)
-	simulation.start(Hub)
 	return map[string]any{"scene": fluidScene(simulation.latest.Load())}, nil
 }
 
