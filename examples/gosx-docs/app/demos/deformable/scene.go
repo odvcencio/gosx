@@ -522,7 +522,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			Direction: rimDir,
 		},
 		scene.Mesh{
-			ID:            "studio-floor",
+			ID:            "floor-deformables",
 			Geometry:      scene.CylinderGeometry{RadiusTop: 4.6, RadiusBottom: 4.8, Height: 0.16, Segments: 64},
 			Position:      scene.Vec3(0, -0.08, 0),
 			Material:      scene.StandardMaterial{Color: "#10161e", Roughness: 0.72, Metalness: 0.12},
