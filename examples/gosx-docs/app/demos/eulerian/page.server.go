@@ -9,6 +9,7 @@ import (
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/scene"
+	"m31labs.dev/gosx/server"
 )
 
 var Hub = hub.New("eulerian")
@@ -30,11 +31,9 @@ func load(ctx *route.RouteContext, _ route.FilePage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx.AddHead(server.LifecycleScript("/demos/eulerian/points.js?v=" + asset.hash))
 	ctx.Runtime().BindHub("eulerian", "/demos/eulerian/ws", nil)
-	return map[string]any{
-		"scene":       fluidScene(simulation.latest.Load()),
-		"pointStream": "/demos/eulerian/points.js?v=" + asset.hash,
-	}, nil
+	return map[string]any{"scene": fluidScene(simulation.latest.Load())}, nil
 }
 
 //go:embed dye.sel

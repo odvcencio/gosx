@@ -20,6 +20,5 @@ func Page() Node {
 				<div><dt>Pressure</dt><dd>Eos-calibrated projection</dd></div>
 			</dl>
 		</footer>
-		<script src={data.pointStream} defer></script>
 	</section>
 }
