@@ -4,6 +4,14 @@
 
 ### Added
 
+- Large meshes can stay out of the page. Set `scene.Props.GeometryAssets` to a
+  `scene.NewGeometryAssets` store and mount it (`app.Mount("/gosx/geometry/",
+  store)`): every immutable object or instanced mesh whose vertex data is at
+  least 8 KiB (`scene.GeometryAssetMinBytes`) is written as a `verticesURL` to
+  a content-addressed file the store serves, and the browser fetches the files
+  before the scene mounts. `InstancedMeshIR` gains `VerticesURL`, the mount
+  resolves it as it already did for objects, and `gosx export` stages each
+  referenced file under `/gosx/geometry/`. See `docs/game-performance.md`.
 - First-person input without `syscall/js` in the game. `Map.MouseDelta` and
   `Map.WheelDelta` (`game/actions`) return the pointer and wheel movement the
   most recent `Update` took in, in the units the events carried; an axis action

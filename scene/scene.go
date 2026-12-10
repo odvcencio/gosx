@@ -308,6 +308,14 @@ type Props struct {
 	// renderer has a GPU timer, so a frame that is slow on the CPU keeps its
 	// resolution and effects. Empty (default): the slower of CPU and GPU time.
 	AdaptiveBudget string `json:"adaptiveBudget,omitempty"`
+	// GeometryAssets, when set, takes immutable mesh vertex data of at least
+	// GeometryAssetMinBytes out of the page: the scene carries a verticesURL
+	// for each such object and instanced mesh, and the browser fetches the
+	// data before it mounts. Mount the store's handler at its prefix
+	// (app.Mount("/gosx/geometry/", assets)); `gosx export` stages the files
+	// it serves under /gosx/geometry/. A scene made of large procedural meshes
+	// otherwise writes every vertex into the HTML.
+	GeometryAssets *GeometryAssets `json:"-"`
 	// MSAASamples selects the geometry sample count. One disables multisampling.
 	// Zero uses the backend's default.
 	MSAASamples           int    `json:"msaaSamples,omitempty"`
@@ -2184,6 +2192,9 @@ func (p Props) LegacyProps() map[string]any {
 func (p Props) spreadPropsFast() map[string]any {
 	base := p.legacyBaseProps()
 	sceneIR := p.SceneIR()
+	if p.GeometryAssets != nil {
+		sceneIR = p.GeometryAssets.externalize(sceneIR)
+	}
 	if !sceneIR.isZero() {
 		// marshalWire, not json.Marshal(sceneIR): both produce the same
 		// bytes, but json.Marshal would re-scan every one of them through

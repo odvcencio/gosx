@@ -132,3 +132,65 @@ func (a *GeometryAssets) Commands(commands []Command) []Command {
 	}
 	return out
 }
+
+// GeometryAssetMinBytes is the smallest vertex block (as JSON) that
+// Props.GeometryAssets takes out of the page. A smaller one costs less inline
+// than the request that would fetch it.
+const GeometryAssetMinBytes = 8 << 10
+
+// Prefix is the URL path the store's files are served under.
+func (a *GeometryAssets) Prefix() string { return a.prefix }
+
+// internLarge interns v when it is immutable, not dynamic, and its JSON is
+// at least GeometryAssetMinBytes, and returns its URL; otherwise "".
+func (a *GeometryAssets) internLarge(v *MeshVertices) string {
+	if v == nil || v.Dynamic || !v.Immutable {
+		return ""
+	}
+	name := GeometryHash(v)
+	a.mu.Lock()
+	if _, ok := a.geometry[name]; ok {
+		a.mu.Unlock()
+		return a.prefix + name
+	}
+	a.mu.Unlock()
+	data, err := json.Marshal(v)
+	if err != nil || len(data) < GeometryAssetMinBytes {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.geometry[name]; !ok {
+		if len(data) > a.budget-a.bytes {
+			return ""
+		}
+		a.geometry[name] = geometryAsset{data: data, vertices: v}
+		a.bytes += len(data)
+	}
+	return a.prefix + name
+}
+
+// externalize returns ir with the vertex data of its large immutable objects
+// and instanced meshes replaced by URLs into the store. The slices are
+// copied; ir itself is not changed.
+func (a *GeometryAssets) externalize(ir SceneIR) SceneIR {
+	if len(ir.Objects) > 0 {
+		objects := append([]ObjectIR(nil), ir.Objects...)
+		for i := range objects {
+			if uri := a.internLarge(objects[i].Vertices); uri != "" {
+				objects[i].VerticesURL, objects[i].Vertices = uri, nil
+			}
+		}
+		ir.Objects = objects
+	}
+	if len(ir.InstancedMeshes) > 0 {
+		meshes := append([]InstancedMeshIR(nil), ir.InstancedMeshes...)
+		for i := range meshes {
+			if uri := a.internLarge(meshes[i].Vertices); uri != "" {
+				meshes[i].VerticesURL, meshes[i].Vertices = uri, nil
+			}
+		}
+		ir.InstancedMeshes = meshes
+	}
+	return ir
+}

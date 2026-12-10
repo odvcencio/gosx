@@ -486,3 +486,26 @@ func TestStaticExportStagesManagedHostAndVideo(t *testing.T) {
 		}
 	}
 }
+
+// A page that references mesh data by verticesURL (scene.Props.GeometryAssets)
+// gets each referenced file in its static bundle; other unknown /gosx/ paths
+// are still not fetched.
+func TestStaticExportStagesReferencedGeometry(t *testing.T) {
+	root := t.TempDir()
+	refMap := map[string]struct{}{}
+	addExportRuntimeAssetRefs(refMap, `<script>{"scene":{"instancedMeshes":[{"id":"gun","verticesURL":"/gosx/geometry/abc123.json"}]}}</script><a href="/gosx/unknown.js">`)
+	refs := sortedExportRuntimeAssetRefs(refMap)
+	var fetched []string
+	if err := stageEmbeddedRuntimeAssets(root, refs, func(ref string) (string, error) {
+		fetched = append(fetched, ref)
+		return `{"count":0}`, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fetched) != 1 || fetched[0] != "/gosx/geometry/abc123.json" {
+		t.Fatalf("fetched %v, want only the geometry file", fetched)
+	}
+	if got := readFile(t, filepath.Join(root, "gosx", "geometry", "abc123.json")); got != `{"count":0}` {
+		t.Fatalf("staged geometry = %q", got)
+	}
+}

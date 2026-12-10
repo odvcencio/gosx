@@ -722,23 +722,26 @@ type PointsIR struct {
 // InstancedMeshIR is the typed compatibility record for one instanced mesh.
 type InstancedMeshIR struct {
 	// ParentNode names a retained group or scene node carrying this batch.
-	ParentNode              string                     `json:"parentNode,omitempty"`
-	Detail                  *Detail                    `json:"detail,omitempty"`
-	ID                      string                     `json:"id"`
-	Count                   int                        `json:"count"`
-	Kind                    string                     `json:"kind"`
-	Size                    float64                    `json:"size,omitempty"`
-	Width                   float64                    `json:"width,omitempty"`
-	Height                  float64                    `json:"height,omitempty"`
-	Depth                   float64                    `json:"depth,omitempty"`
-	Radius                  float64                    `json:"radius,omitempty"`
-	RadiusTop               float64                    `json:"radiusTop,omitempty"`
-	RadiusBottom            float64                    `json:"radiusBottom,omitempty"`
-	Tube                    float64                    `json:"tube,omitempty"`
-	Segments                int                        `json:"segments,omitempty"`
-	RadialSegments          int                        `json:"radialSegments,omitempty"`
-	TubularSegments         int                        `json:"tubularSegments,omitempty"`
-	Vertices                *MeshVertices              `json:"vertices,omitempty"`
+	ParentNode      string        `json:"parentNode,omitempty"`
+	Detail          *Detail       `json:"detail,omitempty"`
+	ID              string        `json:"id"`
+	Count           int           `json:"count"`
+	Kind            string        `json:"kind"`
+	Size            float64       `json:"size,omitempty"`
+	Width           float64       `json:"width,omitempty"`
+	Height          float64       `json:"height,omitempty"`
+	Depth           float64       `json:"depth,omitempty"`
+	Radius          float64       `json:"radius,omitempty"`
+	RadiusTop       float64       `json:"radiusTop,omitempty"`
+	RadiusBottom    float64       `json:"radiusBottom,omitempty"`
+	Tube            float64       `json:"tube,omitempty"`
+	Segments        int           `json:"segments,omitempty"`
+	RadialSegments  int           `json:"radialSegments,omitempty"`
+	TubularSegments int           `json:"tubularSegments,omitempty"`
+	Vertices        *MeshVertices `json:"vertices,omitempty"`
+	// VerticesURL references immutable MeshVertices JSON served by
+	// GeometryAssets, in place of Vertices (see Props.GeometryAssets).
+	VerticesURL             string                     `json:"verticesURL,omitempty"`
 	MaterialKind            string                     `json:"materialKind,omitempty"`
 	Color                   string                     `json:"color,omitempty"`
 	Texture                 string                     `json:"texture,omitempty"`
