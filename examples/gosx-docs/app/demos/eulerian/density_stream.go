@@ -10,17 +10,17 @@ import (
 	"github.com/evanw/esbuild/pkg/api"
 )
 
-//go:embed point-stream.ts
-var pointStreamSource string
+//go:embed density-stream.ts
+var densityStreamSource string
 
 type streamAsset struct {
 	body []byte
 	hash string
 }
 
-var pointStreamAsset = sync.OnceValues(func() (streamAsset, error) {
-	result := api.Transform(pointStreamSource, api.TransformOptions{
-		Sourcefile:        "eulerian/point-stream.ts",
+var densityStreamAsset = sync.OnceValues(func() (streamAsset, error) {
+	result := api.Transform(densityStreamSource, api.TransformOptions{
+		Sourcefile:        "eulerian/density-stream.ts",
 		Loader:            api.LoaderTS,
 		Format:            api.FormatIIFE,
 		Target:            api.ES2020,
@@ -29,17 +29,17 @@ var pointStreamAsset = sync.OnceValues(func() (streamAsset, error) {
 		MinifySyntax:      true,
 	})
 	if len(result.Errors) > 0 {
-		return streamAsset{}, fmt.Errorf("compile Eulerian point stream: %s", result.Errors[0].Text)
+		return streamAsset{}, fmt.Errorf("compile Eulerian density stream: %s", result.Errors[0].Text)
 	}
 	digest := sha256.Sum256(result.Code)
 	return streamAsset{body: result.Code, hash: fmt.Sprintf("%x", digest[:8])}, nil
 })
 
-// PointStream serves the Eulerian page's TypeScript adapter after compilation.
-func PointStream(w http.ResponseWriter, r *http.Request) {
-	asset, err := pointStreamAsset()
+// DensityStream serves the Eulerian page's TypeScript adapter after compilation.
+func DensityStream(w http.ResponseWriter, r *http.Request) {
+	asset, err := densityStreamAsset()
 	if err != nil {
-		http.Error(w, "Eulerian point stream unavailable", http.StatusInternalServerError)
+		http.Error(w, "Eulerian density stream unavailable", http.StatusInternalServerError)
 		return
 	}
 	if r.URL.Query().Get("v") != asset.hash {

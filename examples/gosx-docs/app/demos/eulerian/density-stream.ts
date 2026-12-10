@@ -1,0 +1,170 @@
+export {};
+
+const densityEvent = "eulerian:dye";
+const textureKey = "eulerian-density";
+const nx = 22;
+const ny = 20;
+const nz = 16;
+const tiles = 4;
+const cellCount = nx * ny * nz;
+const packedSize = cellCount * 3 / 4;
+const atlasWidth = nx * tiles;
+const atlasHeight = ny * tiles;
+
+interface Mount extends HTMLElement {
+  __gosxScene3DHandle?: { applyDataTexture(bytes: Uint8Array): unknown };
+}
+
+interface Playback {
+  mount: Mount;
+  handle: NonNullable<Mount["__gosxScene3DHandle"]>;
+  current: Uint8Array;
+  from: Uint8Array;
+  target: Uint8Array;
+  start: number;
+  duration: number;
+}
+
+function decode(encoded: string): Uint8Array | undefined {
+  if (encoded.length !== packedSize / 3 * 4) return;
+  let packed: string;
+  try {
+    packed = atob(encoded);
+  } catch {
+    return;
+  }
+  if (packed.length !== packedSize) return;
+
+  const result = new Uint8Array(cellCount);
+  for (let input = 0, output = 0; input < packedSize; input += 3, output += 4) {
+    const a = packed.charCodeAt(input);
+    const b = packed.charCodeAt(input + 1);
+    const c = packed.charCodeAt(input + 2);
+    result[output] = Math.round((a & 63) * 255 / 63);
+    result[output + 1] = Math.round(((a >>> 6) | ((b & 15) << 2)) * 255 / 63);
+    result[output + 2] = Math.round(((b >>> 4) | ((c & 3) << 4)) * 255 / 63);
+    result[output + 3] = Math.round((c >>> 2) * 255 / 63);
+  }
+  return result;
+}
+
+function texelSources(): Uint16Array {
+  // RGBA holds the four XY corners of one Z slice. Two texture loads
+  // reconstruct a trilinear sample on either native renderer.
+  const sources = new Uint16Array(cellCount * 4);
+  for (let z = 0; z < nz; z++) {
+    const tx = (z % tiles) * nx;
+    const ty = Math.floor(z / tiles) * ny;
+    for (let y = 0; y < ny; y++) {
+      for (let x = 0; x < nx; x++) {
+        const out = ((ty + y) * atlasWidth + tx + x) * 4;
+        const row0 = (z * ny + y) * nx;
+        const row1 = (z * ny + Math.min(y + 1, ny - 1)) * nx;
+        const right = Math.min(x + 1, nx - 1);
+        sources[out] = row0 + x;
+        sources[out + 1] = row0 + right;
+        sources[out + 2] = row1 + x;
+        sources[out + 3] = row1 + right;
+      }
+    }
+  }
+  return sources;
+}
+
+function textureFrame(): { bytes: Uint8Array; header: DataView; texels: Uint8Array } {
+  // Native Scene3D GSXT write frame for a full RGBA8 rectangle.
+  const key = new TextEncoder().encode(textureKey);
+  const headerSize = 44;
+  const dataStart = (headerSize + key.length + 3) & ~3;
+  const bytes = new Uint8Array(dataStart + cellCount * 4);
+  const header = new DataView(bytes.buffer, 0, dataStart);
+  bytes.set([71, 83, 88, 84, 1]); // GSXT v1, write, RGBA8
+  header.setUint32(16, atlasWidth, true);
+  header.setUint32(20, atlasHeight, true);
+  header.setUint32(32, atlasWidth, true);
+  header.setUint32(36, atlasHeight, true);
+  header.setUint16(40, key.length, true);
+  bytes.set(key, headerSize);
+  return { bytes, header, texels: bytes.subarray(dataStart) };
+}
+
+function install(): void {
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const sources = texelSources();
+  const { bytes, header, texels } = textureFrame();
+  const deleteFrame = bytes.slice(0, header.byteLength);
+  const deleteHeader = new DataView(deleteFrame.buffer);
+  deleteFrame[5] = 2; // GSXT delete
+  deleteFrame.fill(0, 16, 40);
+  let revision = 0;
+  let frame = 0;
+  let lastWrite = -Infinity;
+  let playback: Playback | undefined;
+
+  function retire(state: Playback): void {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    deleteHeader.setBigUint64(8, BigInt(++revision), true);
+    void Promise.resolve(state.handle.applyDataTexture(deleteFrame)).catch(() => {});
+    playback = undefined;
+  }
+
+  document.addEventListener("gosx:navigation:state", () => {
+    if (playback && !playback.mount.isConnected) retire(playback);
+  });
+
+  function present(state: Playback, now: number): void {
+    for (let i = 0; i < texels.length; i++) texels[i] = state.current[sources[i]];
+    header.setBigUint64(8, BigInt(++revision), true);
+    lastWrite = now;
+    void Promise.resolve(state.handle.applyDataTexture(bytes)).catch(() => {
+      if (playback === state) playback = undefined;
+    });
+  }
+
+  function tick(now: number): void {
+    frame = 0;
+    const state = playback;
+    if (!state) return;
+    if (!state.mount.isConnected || state.mount.__gosxScene3DHandle !== state.handle) {
+      retire(state);
+      return;
+    }
+    const progress = motion.matches ? 1 : Math.min(1, Math.max(0, (now - state.start) / state.duration));
+    if (now - lastWrite >= 32 || progress === 1) {
+      for (let i = 0; i < cellCount; i++) {
+        state.current[i] = Math.round(state.from[i] + (state.target[i] - state.from[i]) * progress);
+      }
+      present(state, now);
+    }
+    if (progress < 1) frame = requestAnimationFrame(tick);
+  }
+
+  document.addEventListener("gosx:hub:event", (event) => {
+    const detail = (event as CustomEvent<{ event?: string; data?: { density6?: string } }>).detail;
+    if (detail?.event !== densityEvent || typeof detail.data?.density6 !== "string") return;
+    const mount = document.getElementById("eulerian-plume") as Mount | null;
+    const handle = mount?.__gosxScene3DHandle;
+    if (!mount || !handle) return;
+    const target = decode(detail.data.density6);
+    if (!target) return;
+
+    const now = performance.now();
+    const previous = playback?.handle === handle ? playback : undefined;
+    const snap = motion.matches || !previous;
+    const from = previous?.current ?? target;
+    const duration = previous ? Math.max(48, Math.min(150, now - previous.start)) : 100;
+    playback = { mount, handle, from, target, current: snap ? target : from.slice(), start: now, duration };
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    if (snap) present(playback, now);
+    else frame = requestAnimationFrame(tick);
+  });
+}
+
+// Enhanced navigation can load the same adapter again in one document.
+const owner = document as Document & { __gosxEulerianDensityStream?: boolean };
+if (!owner.__gosxEulerianDensityStream) {
+  owner.__gosxEulerianDensityStream = true;
+  install();
+}

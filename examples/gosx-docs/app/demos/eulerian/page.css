@@ -41,7 +41,26 @@
   border: 1px solid var(--border);
   border-radius: .75rem;
   overflow: hidden;
-  background: #02070b;
+  background: #5d777b;
+}
+
+@media (max-width: 42rem) {
+  .eulerian-stage {
+    position: relative;
+    aspect-ratio: 6 / 5;
+  }
+
+  #eulerian-plume {
+    position: absolute !important;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    overflow: hidden;
+  }
+
+  #eulerian-plume canvas {
+    height: 100% !important;
+  }
 }
 
 .eulerian-footer dl {

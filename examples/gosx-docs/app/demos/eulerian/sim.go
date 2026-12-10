@@ -1,16 +1,12 @@
 package eulerian
 
 import (
-	"encoding/binary"
 	"log"
 	"math"
-	"math/rand/v2"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"m31labs.dev/gosx/hub"
-	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/sim/fluid"
 )
 
@@ -20,7 +16,6 @@ const (
 	cellsX          = 22
 	cellsY          = 20
 	cellsZ          = 16
-	maxPoints       = 768
 	tickHz          = 30
 	publishInterval = 100 * time.Millisecond
 )
@@ -31,26 +26,17 @@ var (
 )
 
 type dyeFrame struct {
-	Count     int       `json:"count"`
-	Positions []float32 `json:"positions"`
-	Sizes     []float32 `json:"sizes"`
-}
-
-type packedDyeFrame struct {
-	// Each record is three little-endian int16 millimetre offsets and a
-	// uint8 size in quarter-pixel units. JSON encodes this slice as base64.
-	Points16 []byte `json:"points16"`
+	// Four square-root densities fit in three bytes. Cell order is X, Y, Z
+	// from fastest to slowest, matching the solver and the texture adapter.
+	Density6 []byte `json:"density6"`
 }
 
 type recording struct {
-	grid   *fluid.Grid
-	tick   uint64
-	latest atomic.Pointer[dyeFrame]
-	once   sync.Once
+	grid *fluid.Grid
+	tick uint64
+	once sync.Once
 
 	density []float32
-	order   []int
-	fixedMM [][3]int16
 }
 
 type publishSchedule struct {
@@ -85,7 +71,7 @@ func startRecording() *recording {
 			}
 		}
 	}
-	// Include a visible starting plume in the SSR snapshot.
+	// Start with dye already in the inlet stream.
 	for y := 1; y < 7; y++ {
 		for z := 6; z <= 10; z++ {
 			for x := 7; x <= 12; x++ {
@@ -95,48 +81,29 @@ func startRecording() *recording {
 			}
 		}
 	}
-	s := newRecording(grid)
-	s.publishFrame(nil)
-	return s
-}
-
-func newRecording(grid *fluid.Grid) *recording {
-	s := &recording{
+	return &recording{
 		grid:    grid,
 		density: make([]float32, cellsX*cellsY*cellsZ),
-		fixedMM: make([][3]int16, cellsX*cellsY*cellsZ),
 	}
-	for i := range s.fixedMM {
-		p := pointPosition(i)
-		for axis, coordinate := range [3]float64{p.X, p.Y, p.Z} {
-			noise := uint32(i+17) * uint32(2654435761-axis*911)
-			jitter := (float64(noise>>24)/255 - .5) * cellWidth * .7
-			s.fixedMM[i][axis] = int16(math.Round((coordinate + jitter) * 1000))
-		}
-	}
-	s.order = make([]int, len(s.fixedMM))
-	for i := range s.order {
-		s.order[i] = i
-	}
-	rand.New(rand.NewPCG(821, 389)).Shuffle(len(s.order), func(i, j int) {
-		s.order[i], s.order[j] = s.order[j], s.order[i]
-	})
-	return s
 }
 
 func (s *recording) step() (fluid.ProjectionStats, error) {
 	s.tick++
-	pulse := float32(.85 + .32*math.Sin(float64(s.tick)*.045))
+	// Release distinct dye boluses into a continuous current so the mixing
+	// around the baffle is visible throughout the demonstration.
+	phase := float64(s.tick)
+	dose := max(0, math.Sin(phase*.095))
+	concentration := float32(.30 + .70*dose)
+	lift := float32(2.4 + .23*math.Sin(phase*.051))
 	for z := 7; z <= 9; z++ {
 		for x := 8; x <= 11; x++ {
-			s.grid.SetDensity([3]int{x, 1, z}, pulse)
-			s.grid.SetFaceVelocity(1, [3]int{x, 2, z}, pulse*2.1)
+			s.grid.SetDensity([3]int{x, 1, z}, concentration)
+			s.grid.SetFaceVelocity(1, [3]int{x, 2, z}, lift)
 		}
 	}
-	phase := float64(s.tick) * .03
-	s.grid.SetFaceVelocity(0, [3]int{10, 2, 8}, float32(.35*math.Sin(phase)))
+	s.grid.SetFaceVelocity(0, [3]int{10, 2, 8}, float32(.55*math.Sin(phase*.061)))
 	return s.grid.Step(1.0/tickHz, fluid.StepOptions{
-		Buoyancy: 1.4, DyeDecay: .46,
+		Buoyancy: 1.25, DyeDecay: .64,
 		Projection: fluid.ProjectionOptions{
 			CoarseBlockSize: 4, Iterations: 128, Tolerance: 2e-4,
 			// Coefficients fitted by Eos on independent synthetic flows.
@@ -167,56 +134,26 @@ func (s *recording) start(stream *hub.Hub) {
 				}
 				reportError = false
 				if schedule.due(time.Now()) {
-					s.publishFrame(stream)
+					stream.Broadcast(dyeEvent, s.dyeFrame())
 				}
 			}
 		}()
 	})
 }
 
-func (s *recording) publishFrame(stream *hub.Hub) {
+func (s *recording) dyeFrame() dyeFrame {
 	s.grid.CopyDensity(s.density)
-	const visible = .045
-	// A fixed ranking avoids spatial bias when over budget and keeps
-	// unchanged cells stable when nearby cells cross the density cutoff.
-	frame := &dyeFrame{
-		Positions: make([]float32, 0, 3*maxPoints),
-		Sizes:     make([]float32, 0, maxPoints),
+	packed := make([]byte, 0, len(s.density)*3/4)
+	for base := 0; base < len(s.density); base += 4 {
+		a := quantizeDye(s.density[base])
+		b := quantizeDye(s.density[base+1])
+		c := quantizeDye(s.density[base+2])
+		d := quantizeDye(s.density[base+3])
+		packed = append(packed, a|(b<<6), (b>>2)|(c<<4), (c>>4)|(d<<2))
 	}
-	var points16 []byte
-	if stream != nil {
-		points16 = make([]byte, 0, 7*maxPoints)
-	}
-	for _, idx := range s.order {
-		if s.density[idx] < visible {
-			continue
-		}
-		if len(frame.Sizes) >= maxPoints {
-			break
-		}
-		for _, mm := range s.fixedMM[idx] {
-			frame.Positions = append(frame.Positions, float32(mm)/1000)
-			if points16 != nil {
-				points16 = binary.LittleEndian.AppendUint16(points16, uint16(mm))
-			}
-		}
-		size := math.Round(4 * (2 + 15*math.Sqrt(float64(min(s.density[idx], 1)))))
-		frame.Sizes = append(frame.Sizes, float32(size)/4)
-		if points16 != nil {
-			points16 = append(points16, uint8(size))
-		}
-	}
-	frame.Count = len(frame.Sizes)
-	s.latest.Store(frame)
-	if points16 != nil {
-		stream.Broadcast(dyeEvent, packedDyeFrame{Points16: points16})
-	}
+	return dyeFrame{Density6: packed}
 }
 
-func pointPosition(i int) scene.Vector3 {
-	return scene.Vec3(
-		(float64(i%cellsX)+.5-cellsX*.5)*cellWidth,
-		(float64(i/cellsX%cellsY)+.5)*cellWidth,
-		(float64(i/(cellsX*cellsY))+.5-cellsZ*.5)*cellWidth,
-	)
+func quantizeDye(density float32) byte {
+	return byte(63*math.Sqrt(float64(max(0, min(density, 1)))) + .5)
 }
