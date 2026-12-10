@@ -43,7 +43,7 @@ test('mount resolves vertex URLs on instanced meshes as it does on objects',asyn
  const lifeCode=ts.transpileModule(life,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  const ctx:any={window:{__gosx_scene3d_assets:api},Promise,Number,Math};
  vm.runInNewContext(lifeCode,ctx);
- const props={scene:{objects:[{id:'inline',vertices:{count:0}}],instancedMeshes:[{id:'vm-gun',verticesURL:'/gosx/geometry/gun.json',count:1}]}};
+ const props:any={scene:{objects:[{id:'inline',vertices:{count:0}}],instancedMeshes:[{id:'vm-gun',verticesURL:'/gosx/geometry/gun.json',count:1}]}};
  const out=await ctx.sceneResolveMountGeometry(props,null);
  assert.equal(out.props.scene.instancedMeshes[0].vertices.count,3);
  assert.equal(out.props.scene.instancedMeshes[0].id,'vm-gun');

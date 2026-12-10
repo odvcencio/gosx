@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -107,10 +106,13 @@ func TestPropsGeometryAssetsExternaliseLargeImmutableMeshes(t *testing.T) {
 			t.Errorf("%s: url %q, %d inline bytes; want it inline", id, m.VerticesURL, len(m.Vertices))
 		}
 	}
-	rec := httptest.NewRecorder()
-	assets.ServeHTTP(rec, httptest.NewRequest("GET", bigIR.VerticesURL, nil))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"count":3000`) {
-		t.Fatalf("store answers %d with %d bytes for %s", rec.Code, rec.Body.Len(), bigIR.VerticesURL)
+	// The store holds the data the URL names. (ServeHTTP is not built for
+	// js/wasm, so the test reads the store directly.)
+	assets.mu.Lock()
+	entry, ok := assets.geometry[strings.TrimPrefix(bigIR.VerticesURL, assets.Prefix())]
+	assets.mu.Unlock()
+	if !ok || !strings.Contains(string(entry.data), `"count":3000`) {
+		t.Fatalf("store holds %v for %s; want the mesh's vertex data", ok, bigIR.VerticesURL)
 	}
 	if again, _ := props.MarshalJSON(); string(again) != string(data) {
 		t.Error("a second marshal differs: externalising changed the props")
