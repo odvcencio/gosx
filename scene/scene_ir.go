@@ -186,6 +186,9 @@ type InstancedGLBMeshIR struct {
 	// ParentNode names the scene node whose world matrix carries the batch;
 	// see InstancedGLBMesh.ParentNode.
 	ParentNode string `json:"parentNode,omitempty"`
+	// CastShadow asks the renderer to draw the batch into shadow passes; see
+	// InstancedGLBMesh.CastShadow.
+	CastShadow bool `json:"castShadow,omitempty"`
 	// Palette lists the distinct instance colours of the batch, in first-use
 	// order. MeshInstanceIR.Tint indexes it, 1-based.
 	Palette []string `json:"palette,omitempty"`

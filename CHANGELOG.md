@@ -22,6 +22,11 @@
   now 2. A request made while the session is still opening is held and sent
   when it opens, and a request with no answer after 30 seconds reports
   `timeout` to its callback. See `docs/opengame.md`.
+- Animated glTF crowds can cast shadows. Set `scene.InstancedGLBMesh.CastShadow`
+  (off by default) and each instance in the batch draws into the shadow passes
+  on WebGPU and WebGL, at the cost of one extra instanced skinned draw per batch
+  primitive per pass. A casting crowd also redraws cached shadow-atlas tiles
+  every frame, so its shadows follow the animation.
 
 ## v0.63.0
 

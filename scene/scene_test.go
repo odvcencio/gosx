@@ -4529,3 +4529,30 @@ func TestInstancedGLBMeshColorWireIsSmallerThanPerInstanceStrings(t *testing.T) 
 		t.Fatalf("colour costs %.1f bytes per agent, want at most 9.5", perAgent)
 	}
 }
+
+func TestInstancedGLBMeshCastShadowReachesTheWire(t *testing.T) {
+	lower := func(cast bool) InstancedGLBMeshIR {
+		ir := Props{Graph: NewGraph(InstancedGLBMesh{
+			ID: "crowd", Src: "/actor.glb", CastShadow: cast,
+			Instances: []MeshInstance{{ID: "a"}},
+		})}.SceneIR()
+		if len(ir.InstancedGLBMeshes) != 1 {
+			t.Fatalf("expected 1 batch, got %d", len(ir.InstancedGLBMeshes))
+		}
+		return ir.InstancedGLBMeshes[0]
+	}
+	if !lower(true).CastShadow {
+		t.Fatal("CastShadow was not lowered to the IR")
+	}
+	if lower(false).CastShadow {
+		t.Fatal("CastShadow must default to off")
+	}
+	on, _ := json.Marshal(lower(true))
+	if !strings.Contains(string(on), `"castShadow":true`) {
+		t.Fatalf("castShadow missing from JSON: %s", on)
+	}
+	off, _ := json.Marshal(lower(false))
+	if strings.Contains(string(off), "castShadow") {
+		t.Fatalf("castShadow should be omitted when off: %s", off)
+	}
+}

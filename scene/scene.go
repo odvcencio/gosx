@@ -814,6 +814,11 @@ type InstancedGLBMesh struct {
 	// of static instances ignores it, so use InstancedMesh.ParentNode for
 	// those. Leave it empty elsewhere.
 	ParentNode string
+	// CastShadow makes every instance of the batch cast a shadow. It is off by
+	// default. Turning it on adds one instanced skinned draw per batch primitive
+	// to each shadow pass, so enable it only for crowds near the camera that
+	// need to ground themselves in the light.
+	CastShadow bool
 }
 
 // MeshInstance describes the transform for a single instance within an
@@ -4088,6 +4093,7 @@ func (l *graphLowerer) lowerInstancedGLBMesh(igm InstancedGLBMesh, parent worldT
 		Static:           igm.Static,
 		SharedAppearance: igm.SharedAppearance,
 		ParentNode:       strings.TrimSpace(igm.ParentNode),
+		CastShadow:       igm.CastShadow,
 		Palette:          palette,
 		Instances:        instances,
 	}
