@@ -170,3 +170,11 @@ to fine cells before the runtime checks divergence.
 Set `ProjectionOptions.CoarseBlockSize` to use a two-level preconditioner for
 larger grids. The grid caches its coarse factor and rebuilds it when solids
 change. The same fine-grid divergence tolerance applies.
+
+Use `ProjectionOptions.FineRelaxation` to select symmetric successive
+over-relaxation (SSOR) for the fine-grid preconditioner. With a coarse solve
+enabled, `ProjectionOptions.CoarseWeight` scales its correction. Both
+weights stay fixed during each solve. You can fit the weights on
+representative flow snapshots with Eos's
+`nedotrain.CalibratePressurePreconditioner`, then compare the full
+projection time and final divergence on unseen snapshots.

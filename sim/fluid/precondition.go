@@ -97,7 +97,7 @@ func (c *coarsePreconditioner) factor(graph *CoarsePressure) bool {
 	return true
 }
 
-func (c *coarsePreconditioner) addCorrection(dst, residual []float32) {
+func (c *coarsePreconditioner) addCorrection(dst, residual []float32, weight float32) {
 	n, l, q := len(c.rhs), c.lower, c.rhs
 	clear(q)
 	for i, node := range c.fineToCoarse {
@@ -116,6 +116,11 @@ func (c *coarsePreconditioner) addCorrection(dst, residual []float32) {
 			q[i] -= l[j*n+i] * q[j]
 		}
 		q[i] /= l[i*n+i]
+	}
+	if weight != 1 {
+		for i, value := range q {
+			q[i] = float64(weight * float32(value))
+		}
 	}
 	for i, node := range c.fineToCoarse {
 		if node >= 0 {

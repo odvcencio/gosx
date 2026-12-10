@@ -77,15 +77,25 @@ type ProjectionOptions struct {
 	// Tolerance is the absolute RMS divergence target, default 1e-5.
 	Tolerance float32
 	// CoarseBlockSize enables a cached two-level preconditioner with a
-	// Galerkin coarse solve. Zero uses diagonal preconditioning. If the
-	// coarse graph exceeds 512 nodes the solver uses the diagonal path.
+	// Galerkin coarse solve. Zero disables the coarse correction. If the
+	// coarse graph exceeds 512 nodes, only the fine preconditioner is used.
 	CoarseBlockSize int
-	Predict         PressurePredictor
+	// FineRelaxation selects symmetric successive over-relaxation (SSOR)
+	// for a value strictly between zero and two. Zero uses the diagonal.
+	FineRelaxation float32
+	// CoarseWeight scales the Galerkin correction. Zero defaults to one.
+	// Positive weights keep the combined preconditioner symmetric positive.
+	CoarseWeight float32
+	Predict      PressurePredictor
 }
 
 func (o ProjectionOptions) validate() error {
 	if o.Iterations < 0 || o.Iterations > maxProjectionIterations || !finite(o.Tolerance) || o.Tolerance < 0 || o.CoarseBlockSize < 0 || o.CoarseBlockSize == 1 {
 		return errors.New("fluid: invalid pressure projection options")
+	}
+	if !finite(o.FineRelaxation) || o.FineRelaxation < 0 || o.FineRelaxation >= 2 ||
+		!finite(o.CoarseWeight) || o.CoarseWeight < 0 {
+		return errors.New("fluid: invalid pressure preconditioner weights")
 	}
 	return nil
 }
@@ -104,6 +114,8 @@ type pressureScratch struct {
 	degree, openFaceMask                 []uint8
 	stencilValid                         bool
 	coarseBlockSize                      int
+	strideY, strideZ                     int
+	inverseDegree                        []float32
 	coarse                               *coarsePreconditioner
 }
 
@@ -136,6 +148,8 @@ func (g *Grid) rebuildPressureStencil() {
 	}
 	clear(w.openFaceMask)
 	clear(w.degree)
+	w.inverseDegree = w.inverseDegree[:0]
+	w.strideY, w.strideZ = g.size[0], g.size[0]*g.size[1]
 	for i, solid := range g.solid {
 		if solid {
 			continue
@@ -225,17 +239,30 @@ func (g *Grid) Project(opts ProjectionOptions) (ProjectionStats, error) {
 		copy(w.residual, w.rhs)
 	}
 
+	if opts.FineRelaxation > 0 && len(w.inverseDegree) == 0 {
+		if cap(w.inverseDegree) < len(w.degree) {
+			w.inverseDegree = make([]float32, len(w.degree))
+		} else {
+			w.inverseDegree = w.inverseDegree[:len(w.degree)]
+		}
+		for i, degree := range w.degree {
+			w.inverseDegree[i] = 1 / float32(max(degree, 1))
+		}
+	}
+	if opts.CoarseWeight == 0 {
+		opts.CoarseWeight = 1
+	}
 	coarse := g.coarsePreconditioner(opts.CoarseBlockSize)
 	stats.UsedCoarse = coarse != nil
 	// Solve below the published threshold to leave room for cancellation
 	// when pressure gradients are rounded back to float32 face velocities.
-	stats.Iterations = g.solvePressure(opts.Iterations, threshold*0.5, coarse)
+	stats.Iterations = g.solvePressure(opts.Iterations, threshold*0.5, coarse, opts.FineRelaxation, opts.CoarseWeight)
 	problem.Residual(w.residual, w.p)
 	after := norm(w.residual)
 	if stats.UsedPredictor && !(after <= threshold && g.correctionFits()) {
 		clear(w.p)
 		copy(w.residual, w.rhs)
-		stats.Iterations += g.solvePressure(opts.Iterations, threshold*0.5, coarse)
+		stats.Iterations += g.solvePressure(opts.Iterations, threshold*0.5, coarse, opts.FineRelaxation, opts.CoarseWeight)
 		problem.Residual(w.residual, w.p)
 		after = norm(w.residual)
 		stats.UsedPredictor = false
@@ -296,22 +323,75 @@ func (g *Grid) flux(p [3]int) float64 {
 	return flux
 }
 
-func (w *pressureScratch) precondition(dst []float32, coarse *coarsePreconditioner) float64 {
+const allPressureFaces = 0b111111
+
+func (w *pressureScratch) relaxPressure(dst []float32, omega float32) {
+	sy, sz := w.strideY, w.strideZ
+
+	// Forward solve with (D - omega L), followed by a backward solve with
+	// its transpose. The omega*(2-omega) factor is positive for valid
+	// relaxation weights and keeps the SSOR inverse symmetric positive.
+	for i, mask := range w.openFaceMask {
+		var sum float32
+		if mask == allPressureFaces {
+			sum = dst[i-1] + dst[i-sy] + dst[i-sz]
+		} else {
+			if mask&1 != 0 {
+				sum += dst[i-1]
+			}
+			if mask&4 != 0 {
+				sum += dst[i-sy]
+			}
+			if mask&16 != 0 {
+				sum += dst[i-sz]
+			}
+		}
+		dst[i] = (w.residual[i] + omega*sum) * w.inverseDegree[i]
+	}
+	symmetricScale := omega * (2 - omega)
+	for i := len(dst) - 1; i >= 0; i-- {
+		mask := w.openFaceMask[i]
+		var sum float32
+		if mask == allPressureFaces {
+			sum = dst[i+1] + dst[i+sy] + dst[i+sz]
+		} else {
+			if mask&2 != 0 {
+				sum += dst[i+1]
+			}
+			if mask&8 != 0 {
+				sum += dst[i+sy]
+			}
+			if mask&32 != 0 {
+				sum += dst[i+sz]
+			}
+		}
+		dst[i] = symmetricScale*dst[i] + omega*sum*w.inverseDegree[i]
+	}
+}
+
+func (w *pressureScratch) precondition(dst []float32, coarse *coarsePreconditioner, omega, coarseWeight float32) float64 {
 	var rz float64
-	for i, r := range w.residual {
-		dst[i] = r / float32(max(w.degree[i], 1))
-		rz += float64(r) * float64(dst[i])
+	if omega > 0 {
+		w.relaxPressure(dst, omega)
+		if coarse == nil {
+			return dot(w.residual, dst)
+		}
+	} else {
+		for i, r := range w.residual {
+			dst[i] = r / float32(max(w.degree[i], 1))
+			rz += float64(r) * float64(dst[i])
+		}
 	}
 	if coarse != nil {
-		coarse.addCorrection(dst, w.residual)
-		rz = dot(w.residual, dst)
+		coarse.addCorrection(dst, w.residual, coarseWeight)
+		return dot(w.residual, dst)
 	}
 	return rz
 }
 
-func (g *Grid) solvePressure(iterations int, threshold float64, coarse *coarsePreconditioner) int {
+func (g *Grid) solvePressure(iterations int, threshold float64, coarse *coarsePreconditioner, omega, coarseWeight float32) int {
 	w := &g.pressure
-	rz := w.precondition(w.direction, coarse)
+	rz := w.precondition(w.direction, coarse, omega, coarseWeight)
 	for step := range iterations {
 		if norm(w.residual) <= threshold {
 			return step
@@ -326,7 +406,7 @@ func (g *Grid) solvePressure(iterations int, threshold float64, coarse *coarsePr
 			w.p[i] += float32(alpha * float64(d))
 			w.residual[i] -= float32(alpha * float64(w.product[i]))
 		}
-		nextRZ := w.precondition(w.product, coarse)
+		nextRZ := w.precondition(w.product, coarse, omega, coarseWeight)
 		beta := nextRZ / rz
 		for i := range w.direction {
 			w.direction[i] = w.product[i] + float32(beta*float64(w.direction[i]))
