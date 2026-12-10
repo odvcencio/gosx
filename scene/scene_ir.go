@@ -2203,17 +2203,17 @@ func legacyMeshVertices(v *MeshVertices) map[string]any {
 		return nil
 	}
 	vert := map[string]any{
-		"positions": append([]float64(nil), v.Positions...),
+		"positions": vertexStream(append([]float64(nil), v.Positions...)),
 		"count":     v.Count,
 	}
 	if len(v.Normals) > 0 {
-		vert["normals"] = append([]float64(nil), v.Normals...)
+		vert["normals"] = vertexStream(append([]float64(nil), v.Normals...))
 	}
 	if len(v.UVs) > 0 {
-		vert["uvs"] = append([]float64(nil), v.UVs...)
+		vert["uvs"] = vertexStream(append([]float64(nil), v.UVs...))
 	}
 	if len(v.Tangents) > 0 {
-		vert["tangents"] = append([]float64(nil), v.Tangents...)
+		vert["tangents"] = vertexStream(append([]float64(nil), v.Tangents...))
 	}
 	// Indexed BufferGeometry keeps UNIQUE vertices in the streams above, so
 	// the index list must travel with them. Dropping it made the browser
