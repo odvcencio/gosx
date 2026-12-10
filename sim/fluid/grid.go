@@ -25,6 +25,7 @@ type Grid struct {
 	nextDye   []float32
 	velocity  [3]faceGrid
 	pressure  pressureScratch
+	planar    planarScratch
 }
 
 type faceGrid struct {
@@ -190,6 +191,11 @@ type StepOptions struct {
 	Buoyancy     float32
 	DyeDecay     float32
 	Projection   ProjectionOptions
+	// DyeMacCormack limits second-order density advection to its source
+	// range. VorticityConfinement counters dissipation of rotation. Both
+	// are available on XY grids with one Z cell.
+	DyeMacCormack        bool
+	VorticityConfinement float32
 }
 
 // Step advects velocity, applies forces, projects it to near-zero divergence,
@@ -206,11 +212,21 @@ func (g *Grid) Step(dt float32, opts StepOptions) (ProjectionStats, error) {
 	if err := opts.Projection.validate(); err != nil {
 		return ProjectionStats{}, err
 	}
+	if !finite(opts.VorticityConfinement) || opts.VorticityConfinement < 0 ||
+		(g.size[2] != 1 && (opts.DyeMacCormack || opts.VorticityConfinement > 0)) {
+		return ProjectionStats{}, errors.New("fluid: invalid planar advection or vorticity confinement")
+	}
+	if opts.VorticityConfinement > 0 {
+		g.computeVorticityForces(opts.VorticityConfinement)
+	}
 
 	// Advect the old velocity first. Force injection then shares the same
 	// pressure projection so new forcing cannot leave a divergent field.
 	scale := float64(dt) / float64(g.cellWidth)
 	for axis := range g.velocity {
+		if g.size[axis] == 1 {
+			continue // Both faces along a collapsed axis are closed.
+		}
 		f := &g.velocity[axis]
 		for i := range f.next {
 			p := coords(i, f.size)
@@ -223,6 +239,9 @@ func (g *Grid) Step(dt float32, opts StepOptions) (ProjectionStats, error) {
 			force := opts.Acceleration[axis]
 			if axis == 1 {
 				force += opts.Buoyancy * (.5*g.density[index(p, g.size)] + .5*g.density[index(previous, g.size)])
+			}
+			if opts.VorticityConfinement > 0 {
+				force += .5*g.planar.force[index(p, g.size)][axis] + .5*g.planar.force[index(previous, g.size)][axis]
 			}
 			back := g.traceScaled(g.facePoint(axis, p), scale)
 			f.next[i] = f.sample(axis, back) + dt*force
@@ -244,6 +263,10 @@ func (g *Grid) Step(dt float32, opts StepOptions) (ProjectionStats, error) {
 		return ProjectionStats{}, err
 	}
 	decay := float32(math.Exp(-float64(opts.DyeDecay) * float64(dt)))
+	if opts.DyeMacCormack {
+		g.advectPlanarDye(scale, decay)
+		return stats, nil
+	}
 	for i := range g.density {
 		if g.solid[i] {
 			g.nextDye[i] = 0
@@ -282,6 +305,9 @@ func (g *Grid) trace(p [3]float32, dt float32) [3]float32 {
 
 // traceScaled is trace with the invariant dt/cellWidth already hoisted by Step.
 func (g *Grid) traceScaled(p [3]float32, scale float64) [3]float32 {
+	if g.size[2] == 1 {
+		return g.tracePlanar(p, scale)
+	}
 	// Midpoint backtrace in grid coordinates. Clamping each component
 	// handles degenerate planar grids and keeps traces within the box.
 	var mid, end [3]float32
@@ -339,6 +365,10 @@ func (g *Grid) clipTrace(from, to [3]float32) [3]float32 {
 }
 
 func sample(data []float32, size [3]int, p [3]float32) float32 {
+	if size[2] == 1 {
+		base, dx, dy, tx, ty := planarFootprint(size, p[0], p[1])
+		return samplePlanar(data, base, dx, dy, tx, ty)
+	}
 	vx := max(0, min(float32(size[0]-1), p[0]))
 	vy := max(0, min(float32(size[1]-1), p[1]))
 	vz := max(0, min(float32(size[2]-1), p[2]))

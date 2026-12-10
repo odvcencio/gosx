@@ -20,7 +20,7 @@ func TestDyeFramesComeFromProjectedFlow(t *testing.T) {
 		t.Fatal("initial plume is empty")
 	}
 	var moved bool
-	for range 45 {
+	for range 160 {
 		stats, err := s.step()
 		if err != nil || !stats.Converged || stats.After > 2e-4 {
 			t.Fatalf("step %d: %+v %v", s.tick, stats, err)
@@ -28,9 +28,10 @@ func TestDyeFramesComeFromProjectedFlow(t *testing.T) {
 		moved = moved || stats.Before > .01
 	}
 	frame := s.dyeFrame().Density6
-	if !moved || len(frame) != cellsX*cellsY*cellsZ*3/4 || slices.Equal(frame, initial) {
+	if !moved || slices.Equal(frame, initial) {
 		t.Fatalf("dye frame did not reflect the evolving flow: size=%d moved=%v", len(frame), moved)
 	}
+	frame = unpackDye(t, frame)
 	density := s.grid.DensityField()
 	for index, value := range density.Data {
 		start := index / 4 * 3
@@ -39,15 +40,50 @@ func TestDyeFramesComeFromProjectedFlow(t *testing.T) {
 			t.Fatalf("packed density at cell %d = %d, want %d", index, got, want)
 		}
 	}
-	for z := baffleLow[2]; z < baffleHigh[2]; z++ {
-		for y := baffleLow[1]; y < baffleHigh[1]; y++ {
-			for x := baffleLow[0]; x < baffleHigh[0]; x++ {
-				if v := density.Data[(z*cellsY+y)*cellsX+x]; v != 0 {
-					t.Fatalf("solid baffle cell received dye: %g", v)
+	var left, right float32
+	for y := range cellsY {
+		for x := range cellsX {
+			v := density.Data[y*cellsX+x]
+			if cylinderCell(x, y) && v != 0 {
+				t.Fatalf("solid cylinder received dye: %g at %d,%d", v, x, y)
+			}
+			if float64(y) > cylinderY+cylinderRadius+2 {
+				if x < cylinderX {
+					left = max(left, v)
+				} else {
+					right = max(right, v)
 				}
 			}
 		}
 	}
+	if left < .015 || right < .015 {
+		t.Fatalf("plume did not cross both sides of the cylinder: left=%g right=%g", left, right)
+	}
+}
+
+func unpackDye(t *testing.T, packed []byte) []byte {
+	t.Helper()
+	if len(packed) == denseFrameBytes {
+		return packed
+	}
+	if len(packed) < dyeMaskBytes || len(packed) > denseFrameBytes {
+		t.Fatalf("invalid density frame length %d", len(packed))
+	}
+	dense := make([]byte, denseFrameBytes)
+	cursor := dyeMaskBytes
+	for group := range groupsInFrame {
+		if packed[group/8]&(1<<(group%8)) != 0 {
+			if cursor+3 > len(packed) {
+				t.Fatal("truncated active density group")
+			}
+			copy(dense[group*3:group*3+3], packed[cursor:cursor+3])
+			cursor += 3
+		}
+	}
+	if cursor != len(packed) {
+		t.Fatal("density frame has trailing bytes")
+	}
+	return dense
 }
 
 func TestDyeStreamStartsOnConnection(t *testing.T) {
@@ -74,7 +110,7 @@ func TestDyeStreamStartsOnConnection(t *testing.T) {
 		if err := json.Unmarshal(frame.Data, &packed); err != nil {
 			t.Fatal(err)
 		}
-		if len(packed.Density6) != cellsX*cellsY*cellsZ*3/4 || !slices.ContainsFunc(packed.Density6, func(v byte) bool { return v != 0 }) {
+		if !slices.ContainsFunc(unpackDye(t, packed.Density6), func(v byte) bool { return v != 0 }) {
 			t.Fatalf("invalid packed dye frame: %d bytes", len(packed.Density6))
 		}
 		return
@@ -87,7 +123,7 @@ func TestDyeMaterialCompilesForBothRenderers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(material.FragmentWGSL, "textureLoad") ||
-		!strings.Contains(material.FragmentGLSL, "texelFetch") || material.Uniforms["densityField"] != "gosx:data:eulerian-density" {
+		!strings.Contains(material.FragmentGLSL, "texelFetch") || material.Uniforms["densityField"] != "gosx:data:eulerian-smoke" {
 		t.Fatal("want both native density texture renderers")
 	}
 }

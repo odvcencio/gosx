@@ -1,15 +1,13 @@
 export {};
 
-const densityEvent = "eulerian:dye";
-const textureKey = "eulerian-density";
-const nx = 22;
-const ny = 20;
-const nz = 16;
-const tiles = 4;
-const cellCount = nx * ny * nz;
-const packedSize = cellCount * 3 / 4;
-const atlasWidth = nx * tiles;
-const atlasHeight = ny * tiles;
+const densityEvent = "eulerian:smoke";
+const textureKey = "eulerian-smoke";
+const nx = 96;
+const ny = 136;
+const cellCount = nx * ny;
+const groupCount = cellCount / 4;
+const packedSize = groupCount * 3;
+const maskSize = Math.ceil(groupCount / 8);
 
 interface Mount extends HTMLElement {
   __gosxScene3DHandle?: { applyDataTexture(bytes: Uint8Array): unknown };
@@ -26,46 +24,48 @@ interface Playback {
 }
 
 function decode(encoded: string): Uint8Array | undefined {
-  if (encoded.length !== packedSize / 3 * 4) return;
+  if (encoded.length > packedSize / 3 * 4) return;
   let packed: string;
   try {
     packed = atob(encoded);
   } catch {
     return;
   }
-  if (packed.length !== packedSize) return;
+  const sparse = packed.length !== packedSize;
+  if (sparse && (packed.length < maskSize || (packed.length - maskSize) % 3 !== 0)) return;
 
   const result = new Uint8Array(cellCount);
-  for (let input = 0, output = 0; input < packedSize; input += 3, output += 4) {
-    const a = packed.charCodeAt(input);
-    const b = packed.charCodeAt(input + 1);
-    const c = packed.charCodeAt(input + 2);
+  let input = sparse ? maskSize : 0;
+  for (let group = 0; group < groupCount; group++) {
+    if (sparse && !(packed.charCodeAt(group >>> 3) & (1 << (group & 7)))) continue;
+    if (input + 3 > packed.length) return;
+    const a = packed.charCodeAt(input++);
+    const b = packed.charCodeAt(input++);
+    const c = packed.charCodeAt(input++);
+    const output = group * 4;
     result[output] = Math.round((a & 63) * 255 / 63);
     result[output + 1] = Math.round(((a >>> 6) | ((b & 15) << 2)) * 255 / 63);
     result[output + 2] = Math.round(((b >>> 4) | ((c & 3) << 4)) * 255 / 63);
     result[output + 3] = Math.round((c >>> 2) * 255 / 63);
   }
+  if (input !== packed.length) return;
   return result;
 }
 
 function texelSources(): Uint16Array {
-  // RGBA holds the four XY corners of one Z slice. Two texture loads
-  // reconstruct a trilinear sample on either native renderer.
+  // A single load holds the four density samples for bilinear filtering
+  // on both of Scene3D's native backends.
   const sources = new Uint16Array(cellCount * 4);
-  for (let z = 0; z < nz; z++) {
-    const tx = (z % tiles) * nx;
-    const ty = Math.floor(z / tiles) * ny;
-    for (let y = 0; y < ny; y++) {
-      for (let x = 0; x < nx; x++) {
-        const out = ((ty + y) * atlasWidth + tx + x) * 4;
-        const row0 = (z * ny + y) * nx;
-        const row1 = (z * ny + Math.min(y + 1, ny - 1)) * nx;
-        const right = Math.min(x + 1, nx - 1);
-        sources[out] = row0 + x;
-        sources[out + 1] = row0 + right;
-        sources[out + 2] = row1 + x;
-        sources[out + 3] = row1 + right;
-      }
+  for (let y = 0; y < ny; y++) {
+    const row0 = y * nx;
+    const row1 = Math.min(y + 1, ny - 1) * nx;
+    for (let x = 0; x < nx; x++) {
+      const out = (row0 + x) * 4;
+      const right = Math.min(x + 1, nx - 1);
+      sources[out] = row0 + x;
+      sources[out + 1] = row0 + right;
+      sources[out + 2] = row1 + x;
+      sources[out + 3] = row1 + right;
     }
   }
   return sources;
@@ -79,10 +79,10 @@ function textureFrame(): { bytes: Uint8Array; header: DataView; texels: Uint8Arr
   const bytes = new Uint8Array(dataStart + cellCount * 4);
   const header = new DataView(bytes.buffer, 0, dataStart);
   bytes.set([71, 83, 88, 84, 1]); // GSXT v1, write, RGBA8
-  header.setUint32(16, atlasWidth, true);
-  header.setUint32(20, atlasHeight, true);
-  header.setUint32(32, atlasWidth, true);
-  header.setUint32(36, atlasHeight, true);
+  header.setUint32(16, nx, true);
+  header.setUint32(20, ny, true);
+  header.setUint32(32, nx, true);
+  header.setUint32(36, ny, true);
   header.setUint16(40, key.length, true);
   bytes.set(key, headerSize);
   return { bytes, header, texels: bytes.subarray(dataStart) };

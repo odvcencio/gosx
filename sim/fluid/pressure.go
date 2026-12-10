@@ -323,7 +323,10 @@ func (g *Grid) flux(p [3]int) float64 {
 	return flux
 }
 
-const allPressureFaces = 0b111111
+const (
+	allPressureFaces    = 0b111111
+	planarPressureFaces = 0b001111
+)
 
 func (w *pressureScratch) relaxPressure(dst []float32, omega float32) {
 	sy, sz := w.strideY, w.strideZ
@@ -332,6 +335,11 @@ func (w *pressureScratch) relaxPressure(dst []float32, omega float32) {
 	// its transpose. The omega*(2-omega) factor is positive for valid
 	// relaxation weights and keeps the SSOR inverse symmetric positive.
 	for i, mask := range w.openFaceMask {
+		// A planar interior has diagonal four and no Z neighbors.
+		if mask == planarPressureFaces {
+			dst[i] = (w.residual[i] + omega*(dst[i-1]+dst[i-sy])) * .25
+			continue
+		}
 		var sum float32
 		if mask == allPressureFaces {
 			sum = dst[i-1] + dst[i-sy] + dst[i-sz]
@@ -351,6 +359,10 @@ func (w *pressureScratch) relaxPressure(dst []float32, omega float32) {
 	symmetricScale := omega * (2 - omega)
 	for i := len(dst) - 1; i >= 0; i-- {
 		mask := w.openFaceMask[i]
+		if mask == planarPressureFaces {
+			dst[i] = symmetricScale*dst[i] + omega*(dst[i+1]+dst[i+sy])*.25
+			continue
+		}
 		var sum float32
 		if mask == allPressureFaces {
 			sum = dst[i+1] + dst[i+sy] + dst[i+sz]
