@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readSceneRendererBackendSrc } from "./scene3d-renderer-source-set.ts";
+import { createRequire } from "node:module";
+
+const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 
 // wgpuShadowAtlasCastersHash is private to the WebGPU renderer, so cut it out
 // of the governed source and run it alone. A crowd batch record has skin null
