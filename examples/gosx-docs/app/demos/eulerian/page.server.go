@@ -26,8 +26,15 @@ func init() {
 }
 
 func load(ctx *route.RouteContext, _ route.FilePage) (any, error) {
+	asset, err := pointStreamAsset()
+	if err != nil {
+		return nil, err
+	}
 	ctx.Runtime().BindHub("eulerian", "/demos/eulerian/ws", nil)
-	return map[string]any{"scene": fluidScene(simulation.latest.Load())}, nil
+	return map[string]any{
+		"scene":       fluidScene(simulation.latest.Load()),
+		"pointStream": "/demos/eulerian/points.js?v=" + asset.hash,
+	}, nil
 }
 
 //go:embed dye.sel

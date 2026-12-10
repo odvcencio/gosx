@@ -9,26 +9,6 @@
       return {};
     }
 
-    type PackedPointEntry = {
-      _live: string[];
-      count: number;
-      positions: ArrayLike<number>;
-      sizes: ArrayLike<number>;
-      _cachedPos?: Float32Array;
-      _cachedSizes?: Float32Array;
-    };
-    type PackedPointTween = {
-      positions: Float32Array;
-      startMS: number;
-      durationMS: number;
-      from: Float32Array;
-      to: Float32Array;
-      output: [Float32Array, Float32Array];
-      next: 0 | 1;
-    };
-    const packedPointTweens = new Map<PackedPointEntry, PackedPointTween>();
-    const packedPointArrivals = new WeakMap<PackedPointEntry, number>();
-
     let props=ctx.props||{};
     const needsExperience=props.experienceRef||props.presentation||props.dayCycle||props.exploration||props.metricsSignal;
     if(needsExperience&&!window.__gosx_runtime_api.scene3DExperience)await ensureSceneGatedFeatureLoaded("experience","gosxScene3dExperienceUrl","");
@@ -224,9 +204,6 @@
       if (!animationPaused && props.dayCycle) return { wants: true, reason: "day-cycle" };
       if (animationPaused) {
         return { wants: false, reason: "paused" };
-      }
-      if (packedPointTweens.size > 0) {
-        return { wants: true, reason: "live-points" };
       }
       if (mount && mount.__gosxScene3DCSSDynamic && Date.now() < sceneCSSAnimationUntil) {
         return { wants: true, reason: "css-transition" };
@@ -2681,105 +2658,6 @@
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
 
-    function packedPointKey(x: number, y: number, z: number) {
-      // Signed millimetres compose an exact 48-bit position key.
-      return (x + 32768) * 4294967296 + (y + 32768) * 65536 + (z + 32768);
-    }
-
-    function setPackedPointSizes(entry: PackedPointEntry, sizes: Float32Array) {
-      entry.sizes = sizes;
-      entry._cachedSizes = sizes;
-    }
-
-    function applyPackedScenePoints(event: string, encoded: string) {
-      const points: PackedPointEntry[] = sceneState.points;
-      const layers = points.filter(entry => entry._live?.includes(event));
-      const stride = 7;
-      const limit = 4096;
-      if (!layers.length || encoded.length > Math.ceil(limit * stride / 3) * 4) return;
-      let raw: string;
-      try {
-        raw = atob(encoded);
-      } catch {
-        return;
-      }
-      const count = raw.length / stride;
-      if (!Number.isInteger(count) || count > limit) return;
-      const bytes = Uint8Array.from(raw, byte => byte.charCodeAt(0));
-      const view = new DataView(bytes.buffer);
-      const positions = new Float32Array(count * 3);
-      const target = new Float32Array(count);
-      const keys = new Float64Array(count);
-      // One record is three int16 millimetre coordinates and a uint8
-      // quarter-pixel size, with all two-byte fields in little-endian order.
-      for (let index = 0; index < count; index++) {
-        const offset = index * stride;
-        const x = view.getInt16(offset, true);
-        const y = view.getInt16(offset + 2, true);
-        const z = view.getInt16(offset + 4, true);
-        positions[index * 3] = x / 1000;
-        positions[index * 3 + 1] = y / 1000;
-        positions[index * 3 + 2] = z / 1000;
-        target[index] = view.getUint8(offset + 6) / 4;
-        keys[index] = packedPointKey(x, y, z);
-      }
-      const now = sceneNowMilliseconds();
-      for (const entry of layers) {
-        if (motion.reducedMotion || animationPaused || count === 0) {
-          setPackedPointSizes(entry, target);
-          packedPointTweens.delete(entry);
-        } else {
-          const previous = new Map<number, number>();
-          const oldPositions = entry.positions;
-          for (let index = 0; index < Math.min(entry.count, limit, entry.sizes.length); index++) {
-            const offset = index * 3;
-            if (offset + 2 >= oldPositions.length) break;
-            const x = Math.round(oldPositions[offset] * 1000);
-            const y = Math.round(oldPositions[offset + 1] * 1000);
-            const z = Math.round(oldPositions[offset + 2] * 1000);
-            if ([x, y, z].every(axis => axis >= -32768 && axis <= 32767)) {
-              previous.set(packedPointKey(x, y, z), entry.sizes[index]);
-            }
-          }
-          const from = Float32Array.from(keys, key => previous.get(key) || 0);
-          const arrival = packedPointArrivals.get(entry);
-          const durationMS = arrival === undefined ? 100 : Math.max(48, Math.min(150, now - arrival));
-          packedPointTweens.set(entry, {
-            positions, startMS: now, durationMS, from, to: target,
-            output: [new Float32Array(count), new Float32Array(count)], next: 0,
-          });
-          setPackedPointSizes(entry, from);
-        }
-        packedPointArrivals.set(entry, now);
-        entry.positions = positions;
-        entry._cachedPos = positions;
-        entry.count = count;
-      }
-      if (!animationPaused) scheduleRender("live-points");
-    }
-
-    function advancePackedPointTweens(now: number) {
-      for (const [entry, tween] of packedPointTweens) {
-        if (!sceneState.points.includes(entry) || entry.positions !== tween.positions) {
-          packedPointTweens.delete(entry);
-          continue;
-        }
-        const progress = Math.max(0, (now - tween.startMS) / tween.durationMS);
-        if (progress >= 1 || motion.reducedMotion) {
-          setPackedPointSizes(entry, tween.to);
-          packedPointTweens.delete(entry);
-          continue;
-        }
-        const sizes = tween.output[tween.next];
-        for (let index = 0; index < sizes.length; index++) {
-          sizes[index] = tween.from[index] + (tween.to[index] - tween.from[index]) * progress;
-        }
-        // Renderers observe a new reference while the same two arrays are reused.
-        setPackedPointSizes(entry, sizes);
-        tween.next = tween.next === 0 ? 1 : 0;
-      }
-    }
-
     function applySceneHubEvent(eventName, data, reason) {
       const cameraChanged = sceneApplyCameraLiveEvent(sceneState, data);
       if (cameraChanged) {
@@ -2873,10 +2751,6 @@
       }
       if (detail.event === "audio") {
         applySceneAudioCue(detail.data);
-        return;
-      }
-      if (detail.data && typeof detail.data === "object" && "points16" in detail.data) {
-        if (typeof detail.data.points16 === "string") applyPackedScenePoints(detail.event, detail.data.points16);
         return;
       }
       applySceneHubEvent(detail.event, detail.data, "hub-event");
@@ -3304,7 +3178,6 @@
       // the bundle build below, so the next createSceneRenderBundle (and the
       // selena per-frame re-pack) observes them.
       applyWasmMaterialMotionFrame(timeSeconds);
-      advancePackedPointTweens(now);
       sceneAdvanceTransitions(sceneState, now);
       // LOD: swap vertex data based on camera distance before building render bundle.
       // sceneApplyLOD lives in the lazily fetched decompress chunk. Resolve it
@@ -3914,7 +3787,6 @@
       }
       detachSceneCanvasContextListeners(canvas);
       document.removeEventListener("gosx:hub:event", sceneHubListener);
-      packedPointTweens.clear();
       if (unsubCameraSignal) unsubCameraSignal();
       if (unsubSelectionSignal) unsubSelectionSignal();
       if (unsubGizmoSignal) unsubGizmoSignal();
