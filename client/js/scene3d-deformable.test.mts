@@ -1152,7 +1152,9 @@ test("swept warm start follows stable collider IDs across reordering and runs on
   system.setColliders(new Float32Array([...capsule(1), ...plane]), 2, ["actor", "floor"]);
   const upload = mock.state.writeBufferCalls.find((write) => write.buf.label?.endsWith("collider-motion"));
   if (!upload) throw new Error("expected the collider motion upload");
-  assert.deepEqual([...new Float32Array(upload.bytes.buffer)], [2, 0, 0, 1, 0, 0, 0, 0]);
+  assert.deepEqual([...new Float32Array(upload.bytes.buffer)], [
+    ...new Float32Array([...capsule(-1).slice(0, 11), 1]), ...new Float32Array(12),
+  ]);
   const start = mock.state.computePasses.length;
   system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
   system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
@@ -1160,4 +1162,31 @@ test("swept warm start follows stable collider IDs across reordering and runs on
   assert.deepEqual(passes.filter((entry) => entry?.includes("warm_start")), [
     "contact_swept_warm_start", "contact_warm_start", "contact_warm_start", "contact_warm_start",
   ]);
+});
+
+
+test("rotated capsule records keep their local radius and transformed axis", () => {
+  const { api } = loadDeformableChunk();
+  const objects = [{
+    id: "arm", kind: "cylinder",
+    modelMatrix: new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 1, 0, 1]),
+    vertices: { positions: new Float32Array([-.2, -1, -.2, .2, 1, .2]) },
+    bounds: { minX: 1, maxX: 3, minY: .8, maxY: 1.2, minZ: -.2, maxZ: .2 },
+  }];
+  const records = new Float32Array(12);
+  assert.equal(api._packDeformableColliders({ meshObjects: objects }, new Set(), records, [], 1, .2, .01, [0, 0, 0]), 1);
+  assert.deepEqual([...records.subarray(0, 8)], [...new Float32Array([2.8, 1, 0, 2, 1.2, 1, 0, .2])]);
+});
+
+test("enabled cloth contact runs refit, gather and apply before velocity reconstruction", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const mesh = api.buildClothMeshData(positions, triangles, pinned);
+  const system = api.createDeformableSystem(mock.device, mesh, { solverMode: "gd", selfContactRadius: .045 });
+  assert.equal(system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 }), true);
+  const entries = mock.state.computePasses.map((pass) => pass.pipeline?.entryPoint);
+  assert.deepEqual(entries.filter((name) => name?.startsWith("cloth_")), Array.from({ length: 4 }, () => [
+    "cloth_refit", "cloth_gather", "cloth_apply",
+  ]).flat());
+  assert.ok(entries.lastIndexOf("cloth_apply") < entries.indexOf("velocity_normal_update"));
 });

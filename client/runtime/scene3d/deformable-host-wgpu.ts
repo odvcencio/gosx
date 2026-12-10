@@ -436,6 +436,41 @@
     order: number;
   }
 
+  const deformableColliderLocalBounds = new WeakMap<ArrayLike<number> & object, ReturnType<typeof computePositionBounds>>();
+
+  function deformableCapsuleSegment(obj: any, center: [number, number, number], fallback: [number, number, number]): [number, number, number, number] {
+    const m = obj.modelMatrix;
+    const positions = obj.vertices?.positions;
+    if (!m || m.length < 16) {
+      const radius = Math.max(0.02, fallback[0], fallback[2]);
+      return [0, Math.max(0, fallback[1] - radius), 0, radius];
+    }
+    let local = positions && deformableColliderLocalBounds.get(positions);
+    if (!local && positions?.length >= 3) {
+      local = computePositionBounds(positions);
+      deformableColliderLocalBounds.set(positions, local);
+    }
+    if (!local && !Number.isFinite(obj.height)) {
+      const radius = Math.max(0.02, fallback[0], fallback[2]);
+      return [0, Math.max(0, fallback[1] - radius), 0, radius];
+    }
+    const xScale = Math.hypot(m[0], m[1], m[2]);
+    const yScale = Math.hypot(m[4], m[5], m[6]);
+    const zScale = Math.hypot(m[8], m[9], m[10]);
+    const localX = local ? (local.maxX - local.minX) * 0.5 : Math.max(obj.radiusTop || 0, obj.radiusBottom || 0);
+    const localZ = local ? (local.maxZ - local.minZ) * 0.5 : localX;
+    const localY = local ? (local.maxY - local.minY) * 0.5 : obj.height * 0.5;
+    const radius = Math.max(0.02, localX * xScale, localZ * zScale);
+    if (local) {
+      const x = (local.minX + local.maxX) * 0.5;
+      const y = (local.minY + local.maxY) * 0.5;
+      const z = (local.minZ + local.maxZ) * 0.5;
+      for (let axis = 0; axis < 3; axis++) center[axis] = m[axis] * x + m[4 + axis] * y + m[8 + axis] * z + m[12 + axis];
+    }
+    const half = Math.max(0, localY * yScale - radius) / Math.max(yScale, 1e-8);
+    return [m[4] * half, m[5] * half, m[6] * half, radius];
+  }
+
   function packDeformableColliders(
     bundle: any,
     skipIds: Set<string>,
@@ -474,14 +509,15 @@
         const dz = cz - entryCenter[2];
         const dist2 = dx * dx + dy * dy + dz * dz;
         const kind = String(obj.kind || "").toLowerCase();
-        if (kind === "plane" || (hy <= 0.06 && hx >= 1.0 && hz >= 1.0) || (/^(floor|ground|plane)/i.test(id) && hy <= 0.25)) {
+        if (kind === "plane" || (kind !== "capsule" && kind !== "cylinder" && hy <= 0.06 && hx >= 1.0 && hz >= 1.0) || (/^(floor|ground|plane)/i.test(id) && hy <= 0.25)) {
           planes.push({ id, a0: 0, a1: 1, a2: 0, kind: 0, b0: cx, b1: b.maxY, b2: cz, b3: 0, dist2, order: orderSeq++ });
         } else if (kind === "sphere" || kind === "icosphere") {
           shapes.push({ id, a0: cx, a1: cy, a2: cz, kind: 1, b0: 0, b1: 0, b2: 0, b3: Math.max(0.02, Math.max(hx, hy, hz)), dist2, order: orderSeq++ });
         } else if (kind === "capsule" || kind === "cylinder") {
-          const rad = Math.max(0.02, Math.max(hx, hz));
-          const halfSeg = Math.max(0.0, hy - rad);
-          shapes.push({ id, a0: cx, a1: cy - halfSeg, a2: cz, kind: 2, b0: cx, b1: cy + halfSeg, b2: cz, b3: rad, dist2, order: orderSeq++ });
+          const center: [number, number, number] = [cx, cy, cz];
+          const [x, y, z, radius] = deformableCapsuleSegment(obj, center, [hx, hy, hz]);
+          shapes.push({ id, a0: center[0] - x, a1: center[1] - y, a2: center[2] - z, kind: 2,
+            b0: center[0] + x, b1: center[1] + y, b2: center[2] + z, b3: radius, dist2, order: orderSeq++ });
         } else if (hx > 0.01 && hy > 0.01 && hz > 0.01) {
           shapes.push({ id, a0: cx, a1: cy, a2: cz, kind: 3, b0: hx, b1: hy, b2: hz, b3: 0.005, dist2, order: orderSeq++ });
         }
@@ -541,6 +577,7 @@
       Number(solverIn.iterations ?? def.iterations) || 0,
       solverMode,
       latentDim,
+      num(solverIn.selfContactRadius ?? def.selfContactRadius, 0),
       num(solverIn.queryRadius ?? def.queryRadius, 0),
       num(solverIn.datRelaxation ?? def.datRelaxation, 0),
     ].join("|");
@@ -795,6 +832,7 @@
             solverMode: (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo",
             collisionMode: String(solverIn.collisionMode || def.collisionMode || "").toLowerCase() === "analytical" ? "analytical" : "dat",
             contactRadius: Number(solverIn.contactRadius ?? def.contactRadius) || undefined,
+            selfContactRadius: Number(solverIn.selfContactRadius ?? def.selfContactRadius) || undefined,
             queryRadius: Number(solverIn.queryRadius ?? def.queryRadius) || undefined,
             datRelaxation: Number(solverIn.datRelaxation ?? def.datRelaxation) || undefined,
             damping: Number.isFinite(dampingVal) ? dampingVal : undefined,

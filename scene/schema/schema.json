@@ -1329,6 +1329,7 @@
             "collisionMode": { "type": "string", "enum": ["", "analytical", "dat"] },
             "contactRadius": { "type": "number", "minimum": 0 },
             "queryRadius": { "type": "number", "minimum": 0 },
+            "selfContactRadius": { "type": "number", "minimum": 0 },
             "datRelaxation": { "type": "number", "minimum": 0 },
             "historyAtStepStart": { "type": "string", "enum": ["", "carry", "clear", "keep_scale", "reset_scale"] },
             "initialization": { "type": "string", "enum": ["", "inertia-adaptive", "inertia-velocity-only", "inertia-full"] },

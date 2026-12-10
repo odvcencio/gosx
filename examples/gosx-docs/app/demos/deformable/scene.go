@@ -9,6 +9,7 @@ import (
 
 const (
 	PresetHeroCape       = "hero-cape"
+	PresetClothFold      = "cloth-fold"
 	PresetTrampolineDrop = "trampoline-drop"
 	PresetJellyDrop      = "jelly-drop"
 	PresetSquishyBar     = "squishy-bar"
@@ -130,9 +131,11 @@ func DefaultQualityLadder() []scene.QualityRung {
 }
 
 // NormalizePreset maps user-supplied preset slugs or aliases to a canonical
-// preset ID ("hero-cape", "trampoline-drop", "jelly-drop", "squishy-bar", or "crush-shell").
+// preset ID.
 func NormalizePreset(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case PresetClothFold, "fold":
+		return PresetClothFold
 	case PresetTrampolineDrop, "trampoline", "cannonball", "drum":
 		return PresetTrampolineDrop
 	case PresetJellyDrop, "jelly", "jelly-cube", "cube", "drop":
@@ -148,7 +151,7 @@ func NormalizePreset(raw string) string {
 
 // PresetIDs returns all canonical preset identifiers in tab order.
 func PresetIDs() []string {
-	return []string{PresetHeroCape, PresetTrampolineDrop, PresetJellyDrop, PresetSquishyBar, PresetCrushShell}
+	return []string{PresetHeroCape, PresetClothFold, PresetTrampolineDrop, PresetJellyDrop, PresetSquishyBar, PresetCrushShell}
 }
 
 // MaterialPresetIDs returns all canonical Movie-Look fabric/alloy material slugs.
@@ -375,8 +378,16 @@ func TabsForPreset(preset string) []PresetTab {
 			Title:      "Hero Cloth (DAT)",
 			ShortTitle: "Hero Cloth",
 			Kind:       string(scene.DeformableCloth),
-			Subtitle:   "Multi-segment draped cape with wind & DAT sphere/capsule contact",
+			Subtitle:   "A draped cape swept by an animated capsule",
 			Href:       "/demos/deformable?preset=" + PresetHeroCape,
+		},
+		{
+			Slug:       PresetClothFold,
+			Title:      "Cloth Self-Contact",
+			ShortTitle: "Cloth Fold",
+			Kind:       string(scene.DeformableCloth),
+			Subtitle:   "A single strip folds back over its pinned end",
+			Href:       "/demos/deformable?preset=" + PresetClothFold,
 		},
 		{
 			Slug:       PresetTrampolineDrop,
@@ -531,6 +542,30 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	}
 
 	switch preset {
+	case PresetClothFold:
+		title = "Cloth Self-Contact"
+		summary = "A single strip falls onto its own pinned end. Swept vertex–face and edge–edge contact keeps the layers apart as they settle."
+		geom, pins := buildFoldGeometry()
+		def = scene.Deformable{
+			ID: "fold-sim", TargetObjectID: PresetClothFold, Kind: scene.DeformableCloth,
+			Material: scene.DeformableMaterial{
+				Density: 0.36, Mu: 1100, Lambda: 850, BendingStiffness: 0.035, Damping: 1.2, Friction: friction,
+			},
+			Solver: scene.DeformableSolverConfig{
+				OptimizerModel: weightsURL, Substeps: 2, Iterations: iters, TierIterations: tiers,
+				CollisionMode: collisionMode, ContactRadius: 0.015, QueryRadius: 0.045,
+				DATRelaxation: 0.8, SelfContactRadius: 0.045,
+			},
+			UsePhysicsColliders: true,
+			PinnedVertices:      pins,
+		}
+		heroMat.Color = "#38a694"
+		nodes = append(studioNodes, scene.Mesh{
+			ID: PresetClothFold, Geometry: geom, Material: heroMat, CastShadow: true, ReceiveShadow: true,
+		})
+		camPos = scene.Vec3(2.2, 1.65, 3.3)
+		camTarget = scene.Vec3(0, 0.72, 0)
+
 	case PresetTrampolineDrop:
 		title = "Trampoline Impact"
 
@@ -741,7 +776,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 		preset = PresetHeroCape
 		title = "Hero Cloth (DAT)"
 
-		summary = "Multi-segment draped cape colliding against a moving sphere, character capsule, and floor plane with wind coupling and DAT contact."
+		summary = "The brass arm rotates into the cape. Scene3D sweeps its capsule through the angle between frames, alongside the moving sphere and floor contact."
 		geom, pins := buildClothCapeGeometry(15, 18)
 
 		def = scene.Deformable{
@@ -789,9 +824,9 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			},
 			scene.Mesh{
 				ID:            "hero-capsule-mesh",
-				Geometry:      scene.CylinderGeometry{RadiusTop: 0.32, RadiusBottom: 0.32, Height: 1.44, Segments: 28},
-				Position:      scene.Vec3(-0.45, 0.92, -0.18),
-				Material:      scene.StandardMaterial{Color: "#1e293b", Roughness: 0.42, Metalness: 0.32},
+				Geometry:      scene.CylinderGeometry{RadiusTop: 0.15, RadiusBottom: 0.15, Height: 1.84, Segments: 28},
+				Position:      scene.Vec3(-0.72, 1.12, 0.11),
+				Material:      scene.StandardMaterial{Color: "#d3a456", Roughness: 0.26, Metalness: 0.65},
 				CastShadow:    true,
 				ReceiveShadow: true,
 			},
@@ -803,6 +838,12 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				TargetNode: len(nodes) - 2, Property: "translation",
 				Times:  []float64{0, 1.5, 3.0, 5},
 				Values: []float64{0, 0, 0, 0, 0.15, -0.82, 0, 0.15, -0.82, 0, 0, 0},
+			}, {
+				TargetNode: len(nodes) - 1, Property: "rotation",
+				Times: []float64{0, 0.80, 1.10, 2.1, 2.55, 5},
+				Values: []float64{0, 0, math.Sin(.11), math.Cos(.11), 0, 0, math.Sin(.11), math.Cos(.11),
+					0, 0, math.Sin(-.58), math.Cos(-.58), 0, 0, math.Sin(-.58), math.Cos(-.58),
+					0, 0, math.Sin(.11), math.Cos(.11), 0, 0, math.Sin(.11), math.Cos(.11)},
 			}},
 		})
 		camPos = scene.Vec3(2.25, 2.04, 4.35)
@@ -964,6 +1005,37 @@ func buildClothCapeGeometry(cols, rows int) (scene.BufferGeometry, []int) {
 		UVs:       uvs,
 		Indices:   indices,
 	}, pinned
+}
+
+// buildFoldGeometry makes a connected strip with a pinned lower leaf and
+// a raised free end. Matching row spacing keeps triangle sizes comparable
+// around the fold and across the two leaves.
+func buildFoldGeometry() (scene.BufferGeometry, []int) {
+	const columns = 9
+	type row struct{ x, y float64 }
+	rows := []row{
+		{-1.02, .56}, {-.77, .56}, {-.52, .56}, {-.27, .56}, {-.02, .56},
+		{.23, .56}, {.48, .56}, {.73, .57}, {.94, .66}, {1.01, .86},
+		{.85, 1.02}, {.62, 1.03}, {.38, 1.04}, {.14, 1.06}, {-.1, 1.1},
+		{-.34, 1.18}, {-.58, 1.29}, {-.81, 1.44},
+	}
+	var geo scene.BufferGeometry
+	var pins []int
+	for r, p := range rows {
+		for c := range columns {
+			u := float64(c) / (columns - 1)
+			geo.Positions = append(geo.Positions, p.x, p.y, (u-.5)*1.15)
+			geo.UVs = append(geo.UVs, u, float64(r)/float64(len(rows)-1))
+			if r <= 6 {
+				pins = append(pins, r*columns+c)
+			}
+			if r+1 < len(rows) && c+1 < columns {
+				i := r*columns + c
+				geo.Indices = append(geo.Indices, i, i+1, i+columns, i+1, i+columns+1, i+columns)
+			}
+		}
+	}
+	return geo, pins
 }
 
 // buildTrampolineGeometry builds a taut circular cloth drum mapped via

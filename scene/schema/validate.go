@@ -595,14 +595,16 @@ func validateDeformables(report *Report, items []scene.DeformableIR, addID func(
 			"fractureStretchThreshold": d.Material.FractureStretchThreshold,
 		})
 		validateNumericFields(report, d.ID, path+".solver", map[string]float64{
-			"contactRadius": d.Solver.ContactRadius,
-			"queryRadius":   d.Solver.QueryRadius,
-			"datRelaxation": d.Solver.DATRelaxation,
+			"contactRadius":     d.Solver.ContactRadius,
+			"selfContactRadius": d.Solver.SelfContactRadius,
+			"queryRadius":       d.Solver.QueryRadius,
+			"datRelaxation":     d.Solver.DATRelaxation,
 		})
 		validateNonNegativeNumericFields(report, d.ID, path+".solver", map[string]float64{
-			"contactRadius": d.Solver.ContactRadius,
-			"queryRadius":   d.Solver.QueryRadius,
-			"datRelaxation": d.Solver.DATRelaxation,
+			"contactRadius":     d.Solver.ContactRadius,
+			"selfContactRadius": d.Solver.SelfContactRadius,
+			"queryRadius":       d.Solver.QueryRadius,
+			"datRelaxation":     d.Solver.DATRelaxation,
 		})
 		validateNumericFields(report, d.ID, path, map[string]float64{
 			"windCoupling":  d.WindCoupling,
