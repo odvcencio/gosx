@@ -61,6 +61,21 @@ func TestDyeFramesComeFromProjectedFlow(t *testing.T) {
 	}
 }
 
+func TestFlowSettingsChangeTheProjectedWake(t *testing.T) {
+	baseline, experiment := NewFlow(), NewFlow()
+	settings := Settings{Lift: 1.25, Crosswind: .9, Curl: 8}
+	for range 100 {
+		left, leftErr := baseline.Step(DefaultSettings())
+		right, rightErr := experiment.Step(settings)
+		if leftErr != nil || rightErr != nil || !left.Converged || !right.Converged {
+			t.Fatalf("step %d: baseline %+v (%v), experiment %+v (%v)", baseline.tick, left, leftErr, right, rightErr)
+		}
+	}
+	if slices.Equal(baseline.PackedDensity(), experiment.PackedDensity()) {
+		t.Fatal("changing the inlet and curl strength produced the same wake")
+	}
+}
+
 func unpackDye(t *testing.T, packed []byte) []byte {
 	t.Helper()
 	if len(packed) == denseFrameBytes {

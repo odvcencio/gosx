@@ -64,6 +64,96 @@
   font-variant-numeric: tabular-nums;
 }
 
+.eulerian-controls {
+  max-inline-size: 26rem;
+  margin-block: 1.75rem .75rem;
+}
+
+.eulerian-controls h2 {
+  margin: 0 0 .65rem;
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+.eulerian-controls button {
+  min-block-size: 2.75rem;
+  padding: .5rem .85rem;
+  border: 1px solid #f8cdc14a;
+  border-radius: .35rem;
+  background: #181118;
+  color: var(--smoke-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.eulerian-controls [data-smoke-start] {
+  border-color: var(--smoke-accent);
+  color: var(--smoke-accent);
+}
+
+.eulerian-controls button:hover:not(:disabled) {
+  background: #32212b;
+}
+
+.eulerian-controls button:focus-visible,
+.eulerian-controls input:focus-visible {
+  outline: 2px solid var(--smoke-accent);
+  outline-offset: 3px;
+}
+
+.eulerian-controls button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.eulerian-controls .eulerian-control-status {
+  margin: .5rem 0;
+  font-size: .85rem;
+}
+
+.eulerian-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  margin-block-start: .5rem;
+}
+
+.eulerian-slider output {
+  color: var(--smoke-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.eulerian-slider input {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  margin: 0;
+  accent-color: var(--smoke-accent);
+  cursor: pointer;
+}
+
+.eulerian-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block: .6rem;
+}
+
+.eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-study {
+  position: sticky;
+  inset-block-start: 5rem;
+  align-self: start;
+  z-index: 1;
+  background: #0a0a0a;
+}
+
+@media (min-width: 48.01rem) {
+  .eulerian:has([data-smoke-settings]:not([hidden])) h1 {
+    max-inline-size: 11ch;
+    font-size: clamp(2.7rem, 5vw, 4rem);
+  }
+}
+
 .eulerian-study {
   min-inline-size: 0;
   margin: 0;
@@ -157,5 +247,15 @@
 
   .eulerian-specs {
     margin: .25rem 0 0;
+  }
+
+  .eulerian-controls {
+    inline-size: 100%;
+    margin: .25rem auto 0;
+  }
+
+  .eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-study {
+    inline-size: min(100%, clamp(11rem, calc((100svh - 22rem) * .706), 25rem));
+    inset-block-start: 4rem;
   }
 }
