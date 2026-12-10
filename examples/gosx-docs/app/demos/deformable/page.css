@@ -1,0 +1,88 @@
+.deformable-demo {
+  --surface: #111b21;
+  --line: #30424b;
+  --text: #eaf2ef;
+  --muted: #adc2c2;
+  --accent: #c7ffca;
+  max-inline-size: 96rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  color: var(--text);
+}
+.deformable-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-block-end: 1.25rem;
+}
+.deformable-head h1 {
+  font-size: clamp(1.9rem, 4.5vw, 3.6rem);
+  line-height: 1.05;
+  letter-spacing: -.045em;
+  margin: 0;
+}
+.deformable-head p, .deformable-controls p {
+  color: var(--muted);
+  line-height: 1.55;
+  margin: .6rem 0;
+}
+.deformable-head > a, .deformable-controls > a {
+  color: var(--accent);
+  text-underline-offset: .2em;
+}
+.deformable-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.deformable-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: .8rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--surface);
+}
+.deformable-nav a[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #112119;
+  font-weight: 650;
+}
+.deformable-nav a:hover, .deformable-nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.deformable-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 19rem);
+  gap: .9rem;
+  margin-block-start: .9rem;
+}
+.deformable-viewport {
+  block-size: clamp(27rem, 68vh, 46rem);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  background: #070b11;
+}
+.deformable-controls {
+  align-self: start;
+  padding: 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  background: var(--surface);
+}
+.deformable-controls h2, .deformable-controls h3 { margin: 0; }
+.deformable-controls h3 {
+  font-size: .82rem;
+  margin-block: 1.2rem .6rem;
+}
+@media (max-width: 52rem) {
+  .deformable-workspace { grid-template-columns: minmax(0, 1fr); }
+  .deformable-viewport { block-size: clamp(21rem, 54vh, 33rem); }
+}

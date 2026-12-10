@@ -837,7 +837,7 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
   assert.equal(st.modelArch, "nedo_v1");
   assert.equal(st.latentDim, 32);
   assert.equal(st.colliderCount, 2);
-  assert.equal(st.lastPassesEncoded, 56);
+  assert.equal(st.lastPassesEncoded, 57);
   assert.equal(st.chunkCount, 2);
   assert.equal(st.submittedCommandBuffers, 2);
   assert.equal(st.inlineTimingGuarded, true);
@@ -858,10 +858,10 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
   const gdStats = sys.stats();
   assert.equal(gdStats.solverMode, "gd");
   assert.equal(gdStats.collisionMode, "analytical");
-  assert.equal(gdStats.lastPassesEncoded, 14);
+  assert.equal(gdStats.lastPassesEncoded, 15);
   assert.equal(gdStats.chunkCount, 1);
   const newPasses = mock.state.computePasses.slice(prevPasses);
-  assert.equal(newPasses.length, 14);
+  assert.equal(newPasses.length, 15);
   assert.ok(!newPasses.some((p) => String(p.pipeline?.entryPoint).startsWith("nedo_")));
 
   const mll64 = buildSyntheticNeDOMLL(64, "q8");
@@ -1136,4 +1136,28 @@ test("fused tet+contact, zero-alloc buffers(), live UV tangents, and drawVelocit
   openPass.end();
 
   sys.dispose();
+});
+
+test("swept warm start follows stable collider IDs across reordering and runs once", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const system = api.createDeformableSystem(mock.device, cloth, { substeps: 2, iterations: 0 });
+  const plane = [0, 1, 0, 0, 0, 0, 0, 0, 1000, 0.3, 0, 0];
+  const capsule = (x: number) => [x, 0.2, 0, 2, x, 1.6, 0, 0.2, 1000, 0.3, 0, 0];
+  system.setColliders(new Float32Array([...plane, ...capsule(-1)]), 2, ["floor", "actor"]);
+  system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
+  assert.ok(!mock.state.computePasses.some((pass) => pass.pipeline?.entryPoint === "contact_swept_warm_start"));
+
+  system.setColliders(new Float32Array([...capsule(1), ...plane]), 2, ["actor", "floor"]);
+  const upload = mock.state.writeBufferCalls.findLast((write) => write.buf.label?.endsWith("collider-motion"));
+  assert.ok(upload);
+  assert.deepEqual([...new Float32Array(upload.bytes.buffer)], [2, 0, 0, 1, 0, 0, 0, 0]);
+  const start = mock.state.computePasses.length;
+  system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
+  system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
+  const passes = mock.state.computePasses.slice(start).map((pass) => pass.pipeline?.entryPoint);
+  assert.deepEqual(passes.filter((entry) => entry?.includes("warm_start")), [
+    "contact_swept_warm_start", "contact_warm_start", "contact_warm_start", "contact_warm_start",
+  ]);
 });

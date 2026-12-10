@@ -292,7 +292,7 @@ interface DeformableSystem {
   applyQualityTier: (tier: string) => { iterations: number; matched: boolean };
   setSolverMode: (mode: "nedo" | "gd") => void;
   setCollisionMode: (mode: "analytical" | "dat") => void;
-  setColliders: (recordsFloat32OrBytes: Float32Array | Uint8Array | ArrayBuffer | null, count?: number) => void;
+  setColliders: (recordsFloat32OrBytes: Float32Array | Uint8Array | ArrayBuffer | null, count?: number, ids?: readonly string[]) => void;
   resetWeights: () => void;
   loadWeights: (
     mllOrSafetensorsBytes: ArrayBuffer | Uint8Array | ParsedNeDOWeights,
@@ -2132,6 +2132,121 @@ interface DeformableSystem {
     "    }",
     "  }",
     "}",
+  ].join("\n");
+
+  const WGSL_CONTACT_WARM_START = [
+    WGSL_COLLIDER_STRUCT,
+    "struct ContactWarmStartParams {",
+    "  vertCount: u32,",
+    "  colliderCount: u32,",
+    "  _pad0: vec2<u32>,",
+    "  _pad1: vec4<u32>,",
+    "  gamma: f32,",
+    "}",
+    "@group(0) @binding(0) var<uniform> params: ContactWarmStartParams;",
+    "@group(0) @binding(1) var<storage, read_write> pos: array<f32>;",
+    "@group(0) @binding(2) var<storage, read> pos_prev: array<f32>;",
+    "@group(0) @binding(3) var<storage, read> inv_mass: array<f32>;",
+    "@group(0) @binding(4) var<storage, read> colliders: array<ColliderRecord>;",
+    "@group(0) @binding(5) var<storage, read_write> pos_anchor: array<f32>;",
+    "@group(0) @binding(6) var<storage, read> collider_motion: array<vec4<f32>>;",
+    // Ray against the Minkowski sphere, also used for the capsule cylinder.
+    "fn contact_sweep_root(offset: vec3<f32>, delta: vec3<f32>, radius: f32) -> f32 {",
+    "  let a = dot(delta, delta);",
+    "  let b = dot(offset, delta);",
+    "  let c = dot(offset, offset) - radius * radius;",
+    "  let discriminant = b * b - a * c;",
+    "  if (a < 1e-16 || b >= 0.0 || discriminant < 0.0 || c < -1e-7) { return 1.0; }",
+    "  return clamp(max(c, 0.0) / (-b + sqrt(discriminant)), 0.0, 1.0);",
+    "}",
+    "fn contact_sweep_fraction(col: ColliderRecord, p: vec3<f32>, delta: vec3<f32>) -> f32 {",
+    "  let a = col.a.xyz;",
+    "  let m = p - a;",
+    "  let radius = col.b.w;",
+    "  var hit = contact_sweep_root(m, delta, radius);",
+    "  if (u32(col.a.w + 0.5) != 2u) { return hit; }",
+    "  let segment = col.b.xyz - a;",
+    "  let segmentLen = length(segment);",
+    "  if (segmentLen <= 1e-8) { return hit; }",
+    "  hit = min(hit, contact_sweep_root(p - col.b.xyz, delta, radius));",
+    "  let axis = segment / segmentLen;",
+    "  let along = dot(m, axis);",
+    "  let speed = dot(delta, axis);",
+    "  let band = contact_sweep_root(m - along * axis, delta - speed * axis, radius);",
+    "  let y = along + band * speed;",
+    "  if (y >= 0.0 && y <= segmentLen) { hit = min(hit, band); }",
+    "  return hit;",
+    "}",
+    "fn contact_warm_start_vertex(i: u32, sweep: bool) {",
+    "  if (i >= params.vertCount) { return; }",
+    "  let b = i * 3u;",
+    "  let predicted = vec3<f32>(pos[b], pos[b + 1u], pos[b + 2u]);",
+    "  var anchor = predicted;",
+    "  if (inv_mass[i] > 0.0) {",
+    "    let carried = vec3<f32>(pos_prev[b], pos_prev[b + 1u], pos_prev[b + 2u]);",
+    "    anchor = carried;",
+    "    let delta = predicted - carried;",
+    "    if (sweep) {",
+    "      var hit = 1.0;",
+    "      var correction = vec3<f32>(0.0);",
+    "      for (var c = 0u; c < params.colliderCount; c++) {",
+    "        let motion = collider_motion[c];",
+    "        if (motion.w == 0.0) { continue; }",
+    "        var previous = colliders[c];",
+    "        previous.a = vec4<f32>(previous.a.xyz - motion.xyz, previous.a.w);",
+    "        if (u32(previous.a.w + 0.5) == 2u) {",
+    "          previous.b = vec4<f32>(previous.b.xyz - motion.xyz, previous.b.w);",
+    "        }",
+    "        let relative = delta - motion.xyz;",
+    "        let fraction = contact_sweep_fraction(previous, carried, relative);",
+    "        if (fraction >= hit) { continue; }",
+    "        let contact = eval_collider(previous, carried + fraction * relative);",
+    "        if (dot(relative, contact.nrm) >= 0.0) { continue; }",
+    "        hit = fraction;",
+    "        // Carry the point with the inward normal component of the kinematic motion.",
+    "        correction = ((1.0 - fraction) * -dot(relative, contact.nrm) + 1e-5) * contact.nrm;",
+    "      }",
+    "      anchor += correction;",
+    "    }",
+    "    // Match Eos ContactWarmStart. Repair the deepest end-pose overlap first.",
+    "    for (var recovery = 0u; recovery < 12u; recovery++) {",
+    "      var depth = 0.0;",
+    "      var direction = vec3<f32>(0.0);",
+    "      for (var c = 0u; c < params.colliderCount; c++) {",
+    "        let col = colliders[c];",
+    "        if (col.c.x <= 0.0 || col.c.w < -0.5) { continue; }",
+    "        let ev = eval_collider(col, anchor);",
+    "        if (-ev.dist <= depth) { continue; }",
+    "        depth = -ev.dist;",
+    "        direction = ev.nrm;",
+    "        if (u32(col.a.w + 0.5) == 2u && ev.dist <= -col.b.w + 1e-8) {",
+    "          let axis = col.b.xyz - col.a.xyz;",
+    "          let side = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), axis.x * axis.x > axis.y * axis.y);",
+    "          let radial = cross(axis, side);",
+    "          if (dot(radial, radial) > 0.0) { direction = normalize(radial); }",
+    "        }",
+    "      }",
+    "      if (depth == 0.0) { break; }",
+    "      anchor += (depth + 1e-5) * direction;",
+    "    }",
+    "    var fraction = 1.0;",
+    "    let gamma = clamp(params.gamma, 0.01, 0.999);",
+    "    for (var c = 0u; c < params.colliderCount; c++) {",
+    "      let col = colliders[c];",
+    "      if (col.c.x <= 0.0 || col.c.w < -0.5) { continue; }",
+    "      let ev = eval_collider(col, anchor);",
+    "      let inward = -dot(ev.nrm, delta);",
+    "      if (inward > 1e-10) { fraction = min(fraction, gamma * max(ev.dist, 0.0) / inward); }",
+    "    }",
+    "    let start = anchor + fraction * delta;",
+    "    pos[b] = start.x; pos[b + 1u] = start.y; pos[b + 2u] = start.z;",
+    "  }",
+    "  pos_anchor[b] = anchor.x; pos_anchor[b + 1u] = anchor.y; pos_anchor[b + 2u] = anchor.z;",
+    "}",
+    "@compute @workgroup_size(64, 1, 1)",
+    "fn contact_warm_start(@builtin(global_invocation_id) gid: vec3<u32>) { contact_warm_start_vertex(gid.x, false); }",
+    "@compute @workgroup_size(64, 1, 1)",
+    "fn contact_swept_warm_start(@builtin(global_invocation_id) gid: vec3<u32>) { contact_warm_start_vertex(gid.x, true); }",
   ].join("\n");
 
   const WGSL_GRAD_INERTIAL_EXTERNAL = [
@@ -4779,6 +4894,7 @@ interface DeformableSystem {
     }
     const tangentsBuf = makeBuffer("tangents", numVerts * 16, VERTEX_STORAGE_RW, initTangents);
     const posPrevBuf = makeBuffer("pos-prev", vertVecBytes, VERTEX_STORAGE_RW, meshData.positions);
+    const posAnchorBuf = makeBuffer("pos-anchor", vertVecBytes, STORAGE_RW);
     const prevPositionsBuf = makeBuffer("prev-positions", vertVecBytes, VERTEX_STORAGE_RW, meshData.positions);
     const restPosBuf = makeBuffer("rest-pos", vertVecBytes, STORAGE_RW, meshData.positions);
     const initStrainAO = new Float32Array(numVerts * 4);
@@ -4946,6 +5062,10 @@ interface DeformableSystem {
     let colliderCap = 16;
     let colliderCount = 0;
     let collidersBuf = makeBuffer("colliders", colliderCap * COLLIDER_RECORD_BYTES, STORAGE_RW);
+    let colliderMotionBuf = makeBuffer("collider-motion", colliderCap * 16, STORAGE_RW);
+    let colliderMotion = new Float32Array(colliderCap * 4);
+    let previousColliderPoses = new Map<string, Float32Array>();
+    let motionPending = false;
     let planeCap = 16;
     let planeCount = 0;
     let planesBuf = makeBuffer("planes", planeCap * 16, STORAGE_RW);
@@ -5069,6 +5189,8 @@ interface DeformableSystem {
     const pGradTet = isTet ? createComputePipeline(device, host, prefix + "grad-tet", WGSL_GRAD_TETRA_NEOHOOKEAN, "grad_tetra_neohookean") : null;
     const pGradTetFused = isTet && fusedFastPath ? createComputePipeline(device, host, prefix + "grad-tet-fused", WGSL_GRAD_TET_INTERNAL_CONTACT, "grad_tet_internal_contact") : null;
     const pGradContact = createComputePipeline(device, host, prefix + "grad-contact", WGSL_GRAD_ANALYTICAL_CONTACT, "grad_analytical_contact");
+    const pContactWarmStart = createComputePipeline(device, host, prefix + "contact-warm-start", WGSL_CONTACT_WARM_START, "contact_warm_start");
+    let pSweptContact: any = null;
     const pDAT = createComputePipeline(device, host, prefix + "dat-update", WGSL_DAT_TRUNCATE_AND_UPDATE, "dat_truncate_and_update");
     const pDATFusedNedo = fusedFastPath ? createComputePipeline(device, host, prefix + "dat-update-fused", WGSL_DAT_UPDATE_FUSED_NEDO, "dat_update_fused_nedo") : null;
     const pVelNormal = createComputePipeline(device, host, prefix + "vel-normal", WGSL_VELOCITY_NORMAL_UPDATE, "velocity_normal_update");
@@ -5352,8 +5474,10 @@ interface DeformableSystem {
 
     let uploadedColliderCount = -1;
     let uploadedColliderShadow: Uint8Array | null = null;
-    function setColliders(recordsFloat32OrBytes: Float32Array | Uint8Array | ArrayBuffer | null, count?: number): void {
+    function setColliders(recordsFloat32OrBytes: Float32Array | Uint8Array | ArrayBuffer | null, count?: number, ids?: readonly string[]): void {
       if (disposed) return;
+      motionPending = false;
+      if (!ids || !recordsFloat32OrBytes) previousColliderPoses.clear();
       if (!recordsFloat32OrBytes) {
         colliderCount = 0;
         uploadedColliderCount = 0;
@@ -5364,6 +5488,7 @@ interface DeformableSystem {
       const n = count !== undefined ? clampInt(count, inferred, 0, inferred) : inferred;
       colliderCount = n;
       if (n <= 0) {
+        previousColliderPoses.clear();
         uploadedColliderCount = 0;
         return;
       }
@@ -5372,13 +5497,44 @@ interface DeformableSystem {
       if (n > colliderCap) {
         colliderCap = Math.max(n, colliderCap * 2);
         destroyOwnedBuffer(collidersBuf);
+        destroyOwnedBuffer(colliderMotionBuf);
         collidersBuf = makeBuffer("colliders", colliderCap * COLLIDER_RECORD_BYTES, STORAGE_RW);
+        colliderMotionBuf = makeBuffer("collider-motion", colliderCap * 16, STORAGE_RW);
+        colliderMotion = new Float32Array(colliderCap * 4);
         buffersView.colliders = collidersBuf;
         resized = true;
         invalidateBindGroupsWithPrefix("contact");
         invalidateBindGroupsWithPrefix("grad-cloth-fused");
         invalidateBindGroupsWithPrefix("grad-tet-fused");
         invalidateBindGroupsWithPrefix("dat");
+      }
+      if (ids) {
+        const nextPoses = new Map<string, Float32Array>();
+        const data = new DataView(bytes.buffer, bytes.byteOffset, uploadLen);
+        colliderMotion.fill(0, 0, n * 4);
+        for (let slot = 0; slot < n; slot++) {
+          const id = ids[slot];
+          if (!id) continue;
+          const offset = slot * COLLIDER_RECORD_BYTES;
+          const pose = new Float32Array(12);
+          for (let lane = 0; lane < 12; lane++) pose[lane] = data.getFloat32(offset + lane * 4, true);
+          nextPoses.set(id, pose);
+          const kind = pose[3]!;
+          const prev = previousColliderPoses.get(id);
+          if (!prev || (kind !== 1 && kind !== 2) || pose[8]! <= 0 || pose[11]! < -0.5 ||
+              prev[3] !== kind || prev[7] !== pose[7] || prev[8]! <= 0 || prev[11]! < -0.5) continue;
+          const x = pose[0]! - prev[0]!, y = pose[1]! - prev[1]!, z = pose[2]! - prev[2]!;
+          if (x * x + y * y + z * z <= 1e-12) continue;
+          if (kind === 2 && (
+            Math.abs(pose[4]! - prev[4]! - x) > 1e-6 ||
+            Math.abs(pose[5]! - prev[5]! - y) > 1e-6 ||
+            Math.abs(pose[6]! - prev[6]! - z) > 1e-6
+          )) continue;
+          colliderMotion.set([x, y, z, 1], slot * 4);
+          motionPending = true;
+        }
+        previousColliderPoses = nextPoses;
+        if (motionPending) device.queue.writeBuffer(colliderMotionBuf, 0, colliderMotion.subarray(0, n * 4));
       }
       if (!resized && uploadedColliderCount === n && uploadedColliderShadow && uploadedColliderShadow.length >= uploadLen) {
         let same = true;
@@ -5491,6 +5647,14 @@ interface DeformableSystem {
       const pipeGradHinge = pGradHinge ? resolvePipeline(host, pGradHinge) : null;
       const pipeGradTet = pGradTet ? resolvePipeline(host, pGradTet) : null;
       const pipeGradContact = resolvePipeline(host, pGradContact);
+      const pipeContactWarmStart = colliderCount > 0 ? resolvePipeline(host, pContactWarmStart) : null;
+      if (colliderCount > 0 && !pipeContactWarmStart) return false;
+      if (motionPending && !pSweptContact) {
+        pSweptContact = createComputePipeline(device, host, prefix + "contact-swept-warm-start", WGSL_CONTACT_WARM_START, "contact_swept_warm_start");
+      }
+      const pipeSweptContact = motionPending ? resolvePipeline(host, pSweptContact) : null;
+      if (motionPending && !pipeSweptContact) return false;
+      const datAnchor = pipeContactWarmStart ? posAnchorBuf : posPrevBuf;
       const pipeDAT = resolvePipeline(host, pDAT);
       const pipeVelNormal = resolvePipeline(host, pVelNormal);
       const pipeStrainWrinkle = resolvePipeline(host, pStrainWrinkle);
@@ -5813,10 +5977,23 @@ interface DeformableSystem {
         { binding: 4, resource: { buffer: gradBuf } },
       ]);
 
-      const bgDAT = cachedBindGroup("dat", pipeDAT, [
+      const warmStartBindings = pipeContactWarmStart ? [
         { binding: 0, resource: { buffer: datUniformBuf } },
         { binding: 1, resource: { buffer: positionsBuf } },
         { binding: 2, resource: { buffer: posPrevBuf } },
+        { binding: 3, resource: { buffer: invMassBuf } },
+        { binding: 4, resource: { buffer: collidersBuf } },
+        { binding: 5, resource: { buffer: posAnchorBuf } },
+        { binding: 6, resource: { buffer: colliderMotionBuf } },
+      ] : null;
+      const bgWarmStart = warmStartBindings ? cachedBindGroup("contact-warm-start", pipeContactWarmStart, warmStartBindings) : null;
+      const bgSweptContact = pipeSweptContact && warmStartBindings
+        ? cachedBindGroup("contact-swept-warm-start", pipeSweptContact, warmStartBindings)
+        : null;
+      const bgDAT = cachedBindGroup(pipeContactWarmStart ? "dat-warm-anchor" : "dat", pipeDAT, [
+        { binding: 0, resource: { buffer: datUniformBuf } },
+        { binding: 1, resource: { buffer: positionsBuf } },
+        { binding: 2, resource: { buffer: datAnchor } },
         { binding: 3, resource: { buffer: dxPredBuf } },
         { binding: 4, resource: { buffer: gradBuf } },
         { binding: 5, resource: { buffer: invMassBuf } },
@@ -5863,6 +6040,7 @@ interface DeformableSystem {
         useFusedNedoDAT ? 1 : 0,
         useFusedV2MLPs ? 1 : 0,
         colliderCount > 0 ? 1 : 0,
+        pipeSweptContact ? 1 : 0,
         clearAtStart ? 1 : 0,
       ].join("|");
 
@@ -5917,10 +6095,10 @@ interface DeformableSystem {
           ]);
         }
         if (useFusedNedoDAT && pipeDATFusedNedo) {
-          bgDATFusedNedo = cachedBindGroup("dat-fused-nedo", pipeDATFusedNedo, [
+          bgDATFusedNedo = cachedBindGroup(pipeContactWarmStart ? "dat-fused-warm-anchor" : "dat-fused-nedo", pipeDATFusedNedo, [
             { binding: 0, resource: { buffer: datUniformBuf } },
             { binding: 1, resource: { buffer: positionsBuf } },
-            { binding: 2, resource: { buffer: posPrevBuf } },
+            { binding: 2, resource: { buffer: datAnchor } },
             { binding: 3, resource: { buffer: dirOutBuf } },
             { binding: 4, resource: { buffer: gradBuf } },
             { binding: 5, resource: { buffer: invMassBuf } },
@@ -6110,6 +6288,11 @@ interface DeformableSystem {
 
         for (let s = 0; s < substeps; s++) {
           enqueue("inertial-" + s, pipeInertial, bgInertial, wgVerts);
+          if (s === 0 && bgSweptContact) {
+            enqueue("contact-swept-warm-start", pipeSweptContact, bgSweptContact, wgVerts);
+          } else if (bgWarmStart) {
+            enqueue("contact-warm-start-" + s, pipeContactWarmStart, bgWarmStart, wgVerts);
+          }
           if (clearAtStart && s === 0 && pipeV2StepStart && bgV2StepStart) {
             enqueue("nedo-v2-step-start", pipeV2StepStart, bgV2StepStart, wgVerts);
           }
@@ -6191,6 +6374,7 @@ interface DeformableSystem {
         cachedDispatchPlan = dispatches;
       }
 
+      motionPending = false;
       lastDispatchesEncoded = dispatches.length;
       const inlineTiming = Boolean(frameInput.inlineTiming ?? frameInput.host?.inlineTiming ?? host?.inlineTiming);
       const hasTS = supportsTimestampQuery(device);
