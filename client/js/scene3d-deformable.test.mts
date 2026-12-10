@@ -1150,8 +1150,8 @@ test("swept warm start follows stable collider IDs across reordering and runs on
   assert.ok(!mock.state.computePasses.some((pass) => pass.pipeline?.entryPoint === "contact_swept_warm_start"));
 
   system.setColliders(new Float32Array([...capsule(1), ...plane]), 2, ["actor", "floor"]);
-  const upload = mock.state.writeBufferCalls.findLast((write) => write.buf.label?.endsWith("collider-motion"));
-  assert.ok(upload);
+  const upload = mock.state.writeBufferCalls.find((write) => write.buf.label?.endsWith("collider-motion"));
+  if (!upload) throw new Error("expected the collider motion upload");
   assert.deepEqual([...new Float32Array(upload.bytes.buffer)], [2, 0, 0, 1, 0, 0, 0, 0]);
   const start = mock.state.computePasses.length;
   system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
