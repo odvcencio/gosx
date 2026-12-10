@@ -134,3 +134,35 @@ very large time ratios, keep the tick rate modest and use coarse steps with
 - **Snapshot ring** — 128-frame history for rollback support (configurable)
 - **Replay recording** — full input log for match replay
 - **Spectator sync** — joining clients receive current snapshot
+
+## Eulerian fluids
+
+Use `sim/fluid` for closed-box smoke or dye on a staggered velocity grid.
+Choose a fixed timestep and keep the grid under the same ownership as the
+rest of the simulation. A dimension of one gives a planar grid.
+
+```go
+grid, err := fluid.New([3]int{32, 24, 16}, 0.1)
+if err != nil {
+    return err
+}
+grid.SetDensity([3]int{16, 3, 8}, 1)
+stats, err := grid.Step(1.0/60, fluid.StepOptions{Buoyancy: 2, DyeDecay: 0.2})
+```
+
+Use `SetSolid` for closed obstacles and `SetFaceVelocity` for flow injection.
+`DensityField` and `VelocityField` return copies for the field streaming and
+visualization APIs. Save `MarshalBinary` with your simulation snapshot and
+restore it with `UnmarshalBinary`. Supply the same timestep, options, and
+deterministic predictor when replaying.
+
+An optional `PressurePredictor` proposes a pressure iterate for an existing
+Poisson problem. The runtime checks the proposal against the raw divergence,
+uses conjugate gradient to solve to the configured tolerance, and retries
+from zero when a proposed iterate misses the target. Inspect
+`ProjectionStats.After` and `ProjectionStats.Converged` to measure the final
+flow.
+
+Use `PressureProblem.Coarsen` to supply a smaller weighted pressure graph to
+an experimental predictor. `CoarsePressure.Prolong` maps the candidate back
+to fine cells before the runtime checks divergence.

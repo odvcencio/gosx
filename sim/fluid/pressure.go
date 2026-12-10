@@ -1,0 +1,289 @@
+package fluid
+
+import (
+	"errors"
+	"math"
+)
+
+const maxProjectionIterations = 4096
+
+// PressureProblem is a read-only view of Lp = rhs for the current velocity,
+// where L is the graph Laplacian over open cells. Pressure is scaled by
+// timestep and density, and has an arbitrary constant per connected region.
+// The view is valid only during the predictor callback.
+type PressureProblem struct {
+	grid *Grid
+}
+
+// Dimensions returns the pressure grid size.
+func (p PressureProblem) Dimensions() [3]int { return p.grid.size }
+
+// CellWidth returns the spacing used by the divergence operator.
+func (p PressureProblem) CellWidth() float32 { return p.grid.cellWidth }
+
+// Cell returns the right-hand side and open-face count at a cell. Outside and
+// solid cells return zero, zero, false.
+func (p PressureProblem) Cell(cell [3]int) (rhs float32, degree int, open bool) {
+	g := p.grid
+	if !inside(cell, g.size) || g.solid[index(cell, g.size)] {
+		return 0, 0, false
+	}
+	i := index(cell, g.size)
+	return g.pressure.rhs[i], int(g.pressure.degree[i]), true
+}
+
+// Residual writes rhs - Lp to dst in x-fastest cell order, with zero in solid
+// cells. dst and candidate must be distinct, each with one element per cell.
+// The residual divided by cellWidth² is the predicted negative divergence.
+func (p PressureProblem) Residual(dst, candidate []float32) bool {
+	g := p.grid
+	if len(dst) != len(g.solid) || len(candidate) != len(dst) {
+		return false
+	}
+	g.applyPressure(dst, candidate)
+	for i := range dst {
+		dst[i] = g.pressure.rhs[i] - dst[i]
+	}
+	return true
+}
+
+// PressurePredictor fills a pressure warm start in x-fastest cell order.
+// Returning false, writing a non-finite value, or increasing the measured
+// residual rejects the guess. Predictors must be deterministic for replay.
+type PressurePredictor func(problem PressureProblem, pressure []float32) bool
+
+// ProjectionOptions configures residual-checked conjugate gradient.
+type ProjectionOptions struct {
+	// Iterations is the maximum iteration count, with a default of 128.
+	Iterations int
+	// Tolerance is the absolute RMS divergence target, default 1e-5.
+	Tolerance float32
+	Predict   PressurePredictor
+}
+
+func (o ProjectionOptions) validate() error {
+	if o.Iterations < 0 || o.Iterations > maxProjectionIterations || !finite(o.Tolerance) || o.Tolerance < 0 {
+		return errors.New("fluid: invalid pressure projection options")
+	}
+	return nil
+}
+
+// ProjectionStats measures normalized divergence over open cells.
+type ProjectionStats struct {
+	Before, After float64
+	Iterations    int  // total across the warm start and any cold retry
+	UsedPredictor bool // the accepted solve used the proposed initial iterate
+	Converged     bool
+}
+
+type pressureScratch struct {
+	rhs, p, residual, direction, product []float32
+	degree                               []uint8
+}
+
+func newPressureScratch(n int) pressureScratch {
+	return pressureScratch{
+		rhs: make([]float32, n), p: make([]float32, n), residual: make([]float32, n),
+		direction: make([]float32, n), product: make([]float32, n), degree: make([]uint8, n),
+	}
+}
+
+func (g *Grid) forEachNeighbor(p [3]int, visit func(int)) {
+	for axis := range p {
+		for _, offset := range [2]int{-1, 1} {
+			q := p
+			q[axis] += offset
+			if q[axis] >= 0 && q[axis] < g.size[axis] {
+				j := index(q, g.size)
+				if !g.solid[j] {
+					visit(j)
+				}
+			}
+		}
+	}
+}
+
+func (g *Grid) applyPressure(dst, pressure []float32) {
+	for i := range dst {
+		dst[i] = 0
+		if g.pressure.degree[i] == 0 {
+			continue
+		}
+		p := float64(pressure[i])
+		var v float64
+		g.forEachNeighbor(coords(i, g.size), func(j int) {
+			v += p - float64(pressure[j])
+		})
+		dst[i] = float32(v)
+	}
+}
+
+// Project removes divergence from the face velocities. If a warm start fails
+// to converge in budget, the solver retries from zero and keeps the cold result.
+func (g *Grid) Project(opts ProjectionOptions) (ProjectionStats, error) {
+	if err := opts.validate(); err != nil {
+		return ProjectionStats{}, err
+	}
+	if opts.Iterations == 0 {
+		opts.Iterations = 128
+	}
+	if opts.Tolerance == 0 {
+		opts.Tolerance = 1e-5
+	}
+	w := &g.pressure
+	var open int
+	for i := range w.rhs {
+		w.rhs[i], w.degree[i] = 0, 0
+		if g.solid[i] {
+			continue
+		}
+		open++
+		p := coords(i, g.size)
+		g.forEachNeighbor(p, func(int) { w.degree[i]++ })
+		w.rhs[i] = float32(-g.flux(p) * float64(g.cellWidth))
+		if !finite(w.rhs[i]) {
+			return ProjectionStats{}, errors.New("fluid: divergence overflow")
+		}
+	}
+	if open == 0 {
+		return ProjectionStats{Converged: true}, nil
+	}
+	units := float64(g.cellWidth) * float64(g.cellWidth) * math.Sqrt(float64(open))
+	before := norm(w.rhs)
+	stats := ProjectionStats{Before: before / units, After: before / units}
+	if stats.Before <= float64(opts.Tolerance) {
+		stats.Converged = true
+		return stats, nil
+	}
+	threshold := float64(opts.Tolerance) * units
+	clear(w.p)
+	copy(w.residual, w.rhs)
+	problem := PressureProblem{g}
+	if opts.Predict != nil && opts.Predict(problem, w.p) && allFinite(w.p) {
+		problem.Residual(w.residual, w.p)
+		stats.UsedPredictor = norm(w.residual) < before
+	}
+	if !stats.UsedPredictor {
+		clear(w.p)
+		copy(w.residual, w.rhs)
+	}
+
+	stats.Iterations = g.solvePressure(opts.Iterations, threshold)
+	problem.Residual(w.residual, w.p)
+	after := norm(w.residual)
+	if stats.UsedPredictor && !(after <= threshold && g.correctionFits()) {
+		clear(w.p)
+		copy(w.residual, w.rhs)
+		stats.Iterations += g.solvePressure(opts.Iterations, threshold)
+		problem.Residual(w.residual, w.p)
+		after = norm(w.residual)
+		stats.UsedPredictor = false
+	}
+	if !(after < before && g.correctionFits()) {
+		return stats, nil
+	}
+	for axis := range g.velocity {
+		f := &g.velocity[axis]
+		for i := range f.now {
+			p := coords(i, f.size)
+			if g.openFace(axis, p) {
+				f.now[i] = g.correctedFace(w.p, axis, p, f.now[i])
+			}
+		}
+	}
+	var sum float64
+	for i := range g.solid {
+		if !g.solid[i] {
+			d := g.flux(coords(i, g.size)) / float64(g.cellWidth)
+			sum += d * d
+		}
+	}
+	stats.After = math.Sqrt(sum / float64(open))
+	stats.Converged = stats.After <= float64(opts.Tolerance)
+	return stats, nil
+}
+
+func (g *Grid) correctedFace(pressure []float32, axis int, p [3]int, velocity float32) float32 {
+	r := pressure[index(p, g.size)]
+	p[axis]--
+	l := pressure[index(p, g.size)]
+	return float32(float64(velocity) - (float64(r)-float64(l))/float64(g.cellWidth))
+}
+
+func (g *Grid) correctionFits() bool {
+	if !allFinite(g.pressure.p) {
+		return false
+	}
+	for axis, f := range g.velocity {
+		for i, v := range f.now {
+			p := coords(i, f.size)
+			if g.openFace(axis, p) && !finite(g.correctedFace(g.pressure.p, axis, p, v)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (g *Grid) flux(p [3]int) float64 {
+	var flux float64
+	for axis, f := range g.velocity {
+		q := p
+		q[axis]++
+		flux += float64(f.now[index(q, f.size)]) - float64(f.now[index(p, f.size)])
+	}
+	return flux
+}
+
+func (g *Grid) solvePressure(iterations int, threshold float64) int {
+	w := &g.pressure
+	var rz float64
+	for i, r := range w.residual {
+		d := float32(max(w.degree[i], 1))
+		w.direction[i] = r / d
+		rz += float64(r) * float64(w.direction[i])
+	}
+	for step := range iterations {
+		if norm(w.residual) <= threshold {
+			return step
+		}
+		g.applyPressure(w.product, w.direction)
+		pap := dot(w.direction, w.product)
+		if !(pap > 0) || math.IsInf(pap, 0) {
+			return step
+		}
+		alpha := rz / pap
+		var nextRZ float64
+		for i, d := range w.direction {
+			w.p[i] += float32(alpha * float64(d))
+			r := w.residual[i] - float32(alpha*float64(w.product[i]))
+			w.residual[i] = r
+			nextRZ += float64(r) * float64(r) / float64(max(w.degree[i], 1))
+		}
+		beta := nextRZ / rz
+		for i := range w.direction {
+			w.direction[i] = w.residual[i]/float32(max(w.degree[i], 1)) + float32(beta*float64(w.direction[i]))
+		}
+		rz = nextRZ
+	}
+	return iterations
+}
+
+func dot(a, b []float32) float64 {
+	var sum float64
+	for i := range a {
+		sum += float64(a[i]) * float64(b[i])
+	}
+	return sum
+}
+
+func norm(v []float32) float64 { return math.Sqrt(dot(v, v)) }
+
+func allFinite(values []float32) bool {
+	for _, v := range values {
+		if !finite(v) {
+			return false
+		}
+	}
+	return true
+}

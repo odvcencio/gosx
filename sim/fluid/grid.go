@@ -1,0 +1,340 @@
+// Package fluid implements an incompressible Eulerian grid for fixed-step
+// simulations. The grid owns its state and is intended to be stepped by one
+// goroutine, such as the owner of a sim.Simulation.
+package fluid
+
+import (
+	"errors"
+	"fmt"
+	"math"
+
+	"m31labs.dev/gosx/field"
+)
+
+// MaxCells bounds the storage owned by one grid.
+const MaxCells = 1 << 20
+
+// Grid stores density at cell centers and one velocity component at each face
+// (a staggered MAC grid). Coordinates use the corner of cell (0,0,0) as origin.
+// The outside walls and solid cells have zero normal flux.
+type Grid struct {
+	size      [3]int
+	cellWidth float32
+	solid     []bool
+	density   []float32
+	nextDye   []float32
+	velocity  [3]faceGrid
+	pressure  pressureScratch
+}
+
+type faceGrid struct {
+	size [3]int
+	now  []float32
+	next []float32
+}
+
+// New creates a closed box. A dimension of one is valid for planar flow.
+func New(size [3]int, cellWidth float32) (*Grid, error) {
+	if !finite(cellWidth) || cellWidth <= 0 || !finite(cellWidth*cellWidth) || !finite(1/(cellWidth*cellWidth)) {
+		return nil, errors.New("fluid: cell width must be positive and finite")
+	}
+	n := 1
+	for _, axis := range size {
+		if axis < 1 || axis > MaxCells/n || !finite(float32(axis)*cellWidth) {
+			return nil, fmt.Errorf("fluid: invalid grid dimensions %v", size)
+		}
+		n *= axis
+	}
+	g := &Grid{size: size, cellWidth: cellWidth, solid: make([]bool, n), density: make([]float32, n), nextDye: make([]float32, n)}
+	for axis := range 3 {
+		dims := size
+		dims[axis]++
+		count := dims[0] * dims[1] * dims[2]
+		g.velocity[axis] = faceGrid{size: dims, now: make([]float32, count), next: make([]float32, count)}
+	}
+	g.pressure = newPressureScratch(n)
+	return g, nil
+}
+
+// Dimensions returns the extent in cells.
+func (g *Grid) Dimensions() [3]int { return g.size }
+
+// CellWidth returns the world-space width of one grid cell.
+func (g *Grid) CellWidth() float32 { return g.cellWidth }
+
+func index(p, size [3]int) int { return (p[2]*size[1]+p[1])*size[0] + p[0] }
+
+func coords(i int, size [3]int) [3]int {
+	return [3]int{i % size[0], (i / size[0]) % size[1], i / (size[0] * size[1])}
+}
+
+func inside(p, size [3]int) bool {
+	return p[0] >= 0 && p[1] >= 0 && p[2] >= 0 && p[0] < size[0] && p[1] < size[1] && p[2] < size[2]
+}
+
+func (g *Grid) openFace(axis int, p [3]int) bool {
+	if p[axis] == 0 || p[axis] == g.size[axis] || g.solid[index(p, g.size)] {
+		return false
+	}
+	p[axis]--
+	return !g.solid[index(p, g.size)]
+}
+
+// SetSolid changes a cell boundary. Closing a cell clears its density and all
+// six bordering face velocities immediately.
+func (g *Grid) SetSolid(p [3]int, solid bool) bool {
+	if !inside(p, g.size) {
+		return false
+	}
+	i := index(p, g.size)
+	g.solid[i] = solid
+	if solid {
+		g.density[i] = 0
+		for axis := range g.velocity {
+			f := &g.velocity[axis]
+			right := p
+			right[axis]++
+			f.now[index(p, f.size)] = 0
+			f.now[index(right, f.size)] = 0
+		}
+	}
+	return true
+}
+
+// SetDensity sets non-negative dye or smoke density in an open cell.
+func (g *Grid) SetDensity(p [3]int, value float32) bool {
+	if !inside(p, g.size) || !finite(value) || value < 0 {
+		return false
+	}
+	i := index(p, g.size)
+	if g.solid[i] {
+		return false
+	}
+	g.density[i] = value
+	return true
+}
+
+// SetFaceVelocity sets the normal component at a staggered face. The face
+// coordinate along axis ranges from zero to the number of cells, inclusive.
+func (g *Grid) SetFaceVelocity(axis int, p [3]int, value float32) bool {
+	if axis < 0 || axis >= 3 || !finite(value) || !inside(p, g.velocity[axis].size) || !g.openFace(axis, p) {
+		return false
+	}
+	f := &g.velocity[axis]
+	f.now[index(p, f.size)] = value
+	return true
+}
+
+// FaceVelocity returns the normal component at a face or zero outside the grid.
+func (g *Grid) FaceVelocity(axis int, p [3]int) float32 {
+	if axis < 0 || axis >= 3 || !inside(p, g.velocity[axis].size) {
+		return 0
+	}
+	f := &g.velocity[axis]
+	return f.now[index(p, f.size)]
+}
+
+// DensityField copies the current density into a GoSX field for sampling,
+// volume rendering, or binary field streaming.
+func (g *Grid) DensityField() *field.Field {
+	f := field.New(g.size, 1, g.fieldBounds())
+	copy(f.Data, g.density)
+	return f
+}
+
+// VelocityField reconstructs the cell-centered velocity for GoSX field
+// streaming and visualization. Use FaceVelocity for pressure diagnostics.
+func (g *Grid) VelocityField() *field.Field {
+	f := field.New(g.size, 3, g.fieldBounds())
+	for i, solid := range g.solid {
+		if solid {
+			continue
+		}
+		p := coords(i, g.size)
+		for axis := range g.velocity {
+			q := p
+			q[axis]++
+			f.Data[3*i+axis] = .5*g.FaceVelocity(axis, p) + .5*g.FaceVelocity(axis, q)
+		}
+	}
+	return f
+}
+
+func (g *Grid) fieldBounds() field.AABB {
+	var bounds field.AABB
+	for axis, n := range g.size {
+		bounds.Min[axis] = .5 * g.cellWidth
+		bounds.Max[axis] = (float32(n) - .5) * g.cellWidth
+	}
+	return bounds
+}
+
+func finite(v float32) bool { return v == v && v <= math.MaxFloat32 && v >= -math.MaxFloat32 }
+
+// StepOptions controls body forces and the pressure solve. Accelerations and
+// buoyancy use world units. DyeDecay is a per-second exponential decay.
+type StepOptions struct {
+	Acceleration [3]float32
+	Buoyancy     float32
+	DyeDecay     float32
+	Projection   ProjectionOptions
+}
+
+// Step advects velocity, applies forces, projects it to near-zero divergence,
+// then advects density with the projected velocity. dt is in seconds.
+func (g *Grid) Step(dt float32, opts StepOptions) (ProjectionStats, error) {
+	if !finite(dt) || dt <= 0 || !finite(opts.DyeDecay) || opts.DyeDecay < 0 || !finite(opts.Buoyancy) {
+		return ProjectionStats{}, errors.New("fluid: invalid timestep, decay, or buoyancy")
+	}
+	for _, force := range opts.Acceleration {
+		if !finite(force) {
+			return ProjectionStats{}, errors.New("fluid: acceleration must be finite")
+		}
+	}
+	if err := opts.Projection.validate(); err != nil {
+		return ProjectionStats{}, err
+	}
+
+	// Advect the old velocity first. Force injection then shares the same
+	// pressure projection so new forcing cannot leave a divergent field.
+	for axis := range g.velocity {
+		f := &g.velocity[axis]
+		for i := range f.next {
+			p := coords(i, f.size)
+			if !g.openFace(axis, p) {
+				f.next[i] = 0
+				continue
+			}
+			previous := p
+			previous[axis]--
+			force := opts.Acceleration[axis]
+			if axis == 1 {
+				force += opts.Buoyancy * (.5*g.density[index(p, g.size)] + .5*g.density[index(previous, g.size)])
+			}
+			back := g.trace(g.facePoint(axis, p), dt)
+			f.next[i] = f.sample(axis, back) + dt*force
+			if !finite(f.next[i]) {
+				return ProjectionStats{}, errors.New("fluid: forcing overflow")
+			}
+		}
+	}
+	for axis := range g.velocity {
+		f := &g.velocity[axis]
+		f.now, f.next = f.next, f.now
+	}
+	stats, err := g.Project(opts.Projection)
+	if err != nil {
+		for axis := range g.velocity {
+			f := &g.velocity[axis]
+			f.now, f.next = f.next, f.now
+		}
+		return ProjectionStats{}, err
+	}
+	decay := float32(math.Exp(-float64(opts.DyeDecay) * float64(dt)))
+	for i := range g.density {
+		if g.solid[i] {
+			g.nextDye[i] = 0
+			continue
+		}
+		p := coords(i, g.size)
+		center := [3]float32{float32(p[0]) + .5, float32(p[1]) + .5, float32(p[2]) + .5}
+		x := g.trace(center, dt)
+		for axis := range x {
+			x[axis] -= .5
+		}
+		g.nextDye[i] = decay * sample(g.density, g.size, x)
+	}
+	g.density, g.nextDye = g.nextDye, g.density
+	return stats, nil
+}
+
+func (g *Grid) facePoint(axis int, p [3]int) [3]float32 {
+	point := [3]float32{float32(p[0]) + .5, float32(p[1]) + .5, float32(p[2]) + .5}
+	point[axis] -= .5
+	return point
+}
+
+func (f faceGrid) sample(axis int, p [3]float32) float32 {
+	for direction := range p {
+		if direction != axis {
+			p[direction] -= .5
+		}
+	}
+	return sample(f.now, f.size, p)
+}
+
+func (g *Grid) trace(p [3]float32, dt float32) [3]float32 {
+	// Midpoint backtrace in grid coordinates. Clamping each component
+	// handles degenerate planar grids and keeps traces within the box.
+	scale := float64(dt) / float64(g.cellWidth)
+	var mid, end [3]float32
+	for axis, f := range g.velocity {
+		mid[axis] = float32(max(0, min(float64(g.size[axis]), float64(p[axis])-.5*scale*float64(f.sample(axis, p)))))
+	}
+	for axis, f := range g.velocity {
+		end[axis] = float32(max(0, min(float64(g.size[axis]), float64(p[axis])-scale*float64(f.sample(axis, mid)))))
+	}
+	return g.clipTrace(p, end)
+}
+
+// Walk the backtrace through grid faces to prevent advection through a wall
+// even when the endpoint lies in fluid on the other side.
+func (g *Grid) clipTrace(from, to [3]float32) [3]float32 {
+	var cell, step [3]int
+	var next, interval [3]float32
+	for axis := range from {
+		cell[axis] = min(int(from[axis]), g.size[axis]-1)
+		delta := to[axis] - from[axis]
+		switch {
+		case delta > 0:
+			step[axis] = 1
+			next[axis] = (float32(cell[axis]+1) - from[axis]) / delta
+			interval[axis] = 1 / delta
+		case delta < 0:
+			step[axis] = -1
+			next[axis] = (float32(cell[axis]) - from[axis]) / delta
+			interval[axis] = -1 / delta
+		default:
+			next[axis] = math.MaxFloat32
+		}
+	}
+	for {
+		a := 0
+		if next[1] < next[a] {
+			a = 1
+		}
+		if next[2] < next[a] {
+			a = 2
+		}
+		t := next[a]
+		if t >= 1 {
+			return to
+		}
+		cell[a] += step[a]
+		if !inside(cell, g.size) || g.solid[index(cell, g.size)] {
+			for axis := range from {
+				to[axis] = from[axis] + max(0, t-1e-5)*(to[axis]-from[axis])
+			}
+			return to
+		}
+		next[a] += interval[a]
+	}
+}
+
+func sample(data []float32, size [3]int, p [3]float32) float32 {
+	var a, b [3]int
+	var t [3]float32
+	for axis := range p {
+		v := max(0, min(float32(size[axis]-1), p[axis]))
+		a[axis] = int(v)
+		b[axis] = min(a[axis]+1, size[axis]-1)
+		t[axis] = v - float32(a[axis])
+	}
+	mix := func(u, v, t float32) float32 { return (1-t)*u + t*v }
+	layer := func(z int) float32 {
+		x0 := mix(data[index([3]int{a[0], a[1], z}, size)], data[index([3]int{b[0], a[1], z}, size)], t[0])
+		x1 := mix(data[index([3]int{a[0], b[1], z}, size)], data[index([3]int{b[0], b[1], z}, size)], t[0])
+		return mix(x0, x1, t[1])
+	}
+	return mix(layer(a[2]), layer(b[2]), t[2])
+}

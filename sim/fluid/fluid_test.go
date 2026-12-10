@@ -1,0 +1,129 @@
+package fluid
+
+import (
+	"bytes"
+	"math"
+	"testing"
+)
+
+func TestPressureProjectionWithSolidWalls(t *testing.T) {
+	for _, size := range [][3]int{{24, 16, 1}, {12, 8, 6}} {
+		grid, err := New(size, .1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := range size[1] {
+			for z := range size[2] {
+				grid.SetSolid([3]int{size[0] / 2, y, z}, true)
+			}
+		}
+		for axis, f := range grid.velocity {
+			for i := range f.now {
+				grid.SetFaceVelocity(axis, coords(i, f.size), float32(math.Sin(float64(i)*.53)))
+			}
+		}
+		stats, err := grid.Project(ProjectionOptions{Iterations: 256, Tolerance: 3e-5})
+		if err != nil || !stats.Converged || stats.Before < 1 || stats.After > 3e-5 {
+			t.Fatalf("%v: stats=%+v, err=%v", size, stats, err)
+		}
+		t.Logf("%v cells: RMS divergence %.6g → %.6g in %d iterations", size, stats.Before, stats.After, stats.Iterations)
+		for y := range size[1] {
+			for z := range size[2] {
+				for x := size[0] / 2; x <= size[0]/2+1; x++ {
+					if v := grid.FaceVelocity(0, [3]int{x, y, z}); v != 0 {
+						t.Fatalf("solid wall leaked %g", v)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestPressureGuessIsResidualChecked(t *testing.T) {
+	makeGrid := func() *Grid {
+		g, _ := New([3]int{2, 1, 1}, .5)
+		g.SetFaceVelocity(0, [3]int{1, 0, 0}, 2)
+		return g
+	}
+	g := makeGrid()
+	good, err := g.Project(ProjectionOptions{Predict: func(problem PressureProblem, p []float32) bool {
+		b, degree, ok := problem.Cell([3]int{0, 0, 0})
+		p[0] = b / float32(degree)
+		return ok
+	}})
+	if err != nil || !good.UsedPredictor || !good.Converged || good.Iterations != 0 {
+		t.Fatalf("valid exact guess: %+v %v", good, err)
+	}
+	g = makeGrid()
+	bad, err := g.Project(ProjectionOptions{Predict: func(_ PressureProblem, p []float32) bool {
+		p[0] = float32(math.NaN())
+		return true
+	}})
+	if err != nil || bad.UsedPredictor || !bad.Converged || bad.Iterations != 1 {
+		t.Fatalf("invalid guess: %+v %v", bad, err)
+	}
+}
+
+func TestSnapshotReplaysFluidWithObstacle(t *testing.T) {
+	g, _ := New([3]int{17, 13, 1}, .1)
+	for y := 0; y < 9; y++ {
+		g.SetSolid([3]int{8, y, 0}, true)
+	}
+	g.SetDensity([3]int{6, 3, 0}, 1)
+	g.SetFaceVelocity(1, [3]int{6, 4, 0}, 2)
+	opts := StepOptions{Buoyancy: 3, DyeDecay: .25}
+	if _, err := g.Step(1.0/60, opts); err != nil {
+		t.Fatal(err)
+	}
+	f := g.DensityField()
+	if f == nil || len(f.Data) != 17*13 || f.Data[8+3*17] != 0 || f.Data[6+3*17] == 1 {
+		t.Fatal("expected advected and decayed density on the open side of the wall")
+	}
+	saved, err := g.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copyGrid Grid
+	if err := copyGrid.UnmarshalBinary(saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyGrid.UnmarshalBinary(saved[:len(saved)-1]); err == nil {
+		t.Fatal("truncated state accepted")
+	}
+	for i := 0; i < 8; i++ {
+		left, e1 := g.Step(1.0/60, opts)
+		right, e2 := copyGrid.Step(1.0/60, opts)
+		if left != right || e1 != nil || e2 != nil {
+			t.Fatalf("step %d differs: %+v %v / %+v %v", i, left, e1, right, e2)
+		}
+	}
+	left, _ := g.MarshalBinary()
+	right, _ := copyGrid.MarshalBinary()
+	if !bytes.Equal(left, right) {
+		t.Fatal("replayed state does not match")
+	}
+}
+
+func TestCoarsePressureKeepsObstacleSeparatedRegions(t *testing.T) {
+	g, _ := New([3]int{7, 1, 1}, 1)
+	g.SetSolid([3]int{2, 0, 0}, true)
+	g.SetFaceVelocity(0, [3]int{1, 0, 0}, 1)
+	g.SetFaceVelocity(0, [3]int{4, 0, 0}, 2)
+	_, err := g.Project(ProjectionOptions{Predict: func(p PressureProblem, dst []float32) bool {
+		c, err := p.Coarsen(4)
+		if err != nil || len(c.RHS) != 3 || len(c.ColIdx) != 2 {
+			t.Fatalf("coarse graph combined disconnected regions: %+v %v", c, err)
+		}
+		if c.RowPtr[1] != 0 || c.ColIdx[0] != 2 || c.ColIdx[1] != 1 || c.Conductance[0] != 1 ||
+			c.RHS[0] != 0 || c.RHS[1] != -2 || c.RHS[2] != 2 {
+			t.Fatalf("wrong Galerkin pressure system: %+v", c)
+		}
+		if !c.Prolong(dst, []float32{1, 2, 3}) || dst[2] != 0 || dst[1] != 1 || dst[3] != 2 || dst[6] != 3 {
+			t.Fatalf("wrong prolongation: %v", dst)
+		}
+		return false
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
