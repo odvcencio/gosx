@@ -20,6 +20,8 @@ func init() {
 	Hub.RequireOrigin = true
 	Hub.MaxMessagesPerSecond = 5
 	Hub.MaxMessageBurst = 10
+	Hub.Latch(dyeEvent)
+	Hub.Broadcast(dyeEvent, simulation.dyeFrame())
 	Hub.On("join", func(ctx *hub.Context) {
 		simulation.start(ctx.Hub)
 	})
@@ -60,6 +62,8 @@ func fluidScene(material scene.CustomMaterial) scene.Props {
 		Label: "Cylinder wake", AriaLabel: "False color view of live smoke curling around a fixed circular obstacle",
 		Width: cellsX * 10, Height: cellsY * 10, Responsive: scene.Bool(true),
 		PreferWebGPU: scene.Bool(true), Background: "#090816",
+		// The plane fills the viewport and Selena filters the obstacle edge.
+		MSAASamples: 1,
 		OrthographicCamera: &scene.OrthographicCamera{
 			Position: scene.Vec3(0, 0, 8), Left: -cellsX / 2.0, Right: cellsX / 2.0,
 			Bottom: -cellsY / 2.0, Top: cellsY / 2.0, Near: .1, Far: 20,

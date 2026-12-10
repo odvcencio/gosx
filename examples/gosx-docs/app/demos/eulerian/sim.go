@@ -21,7 +21,7 @@ const (
 	cylinderRadius  = 11.3
 	tickHz          = 30
 	spinUpTicks     = 75
-	publishInterval = 100 * time.Millisecond
+	publishInterval = time.Second / 15
 	groupsInFrame   = cellsX * cellsY / 4
 	denseFrameBytes = groupsInFrame * 3
 	dyeMaskBytes    = (groupsInFrame + 7) / 8

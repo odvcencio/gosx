@@ -98,6 +98,7 @@ func TestDyeStreamStartsOnConnection(t *testing.T) {
 	if err := conn.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	var first []byte
 	for {
 		var frame hub.Message
 		if err := conn.ReadJSON(&frame); err != nil {
@@ -113,7 +114,11 @@ func TestDyeStreamStartsOnConnection(t *testing.T) {
 		if !slices.ContainsFunc(unpackDye(t, packed.Density6), func(v byte) bool { return v != 0 }) {
 			t.Fatalf("invalid packed dye frame: %d bytes", len(packed.Density6))
 		}
-		return
+		if first == nil {
+			first = packed.Density6
+		} else if !slices.Equal(first, packed.Density6) {
+			return
+		}
 	}
 }
 
@@ -128,17 +133,17 @@ func TestDyeMaterialCompilesForBothRenderers(t *testing.T) {
 	}
 }
 
-func TestPublishSchedule95msCadence(t *testing.T) {
+func TestPublishScheduleUsesEveryOtherSimulationTick(t *testing.T) {
 	var schedule publishSchedule
 	start := time.Unix(0, 0)
 	sends := 0
-	for i := range 11 {
-		if schedule.due(start.Add(time.Duration(i) * 95 * time.Millisecond)) {
+	for i := range tickHz {
+		if schedule.due(start.Add(time.Duration(i) * (time.Second / tickHz))) {
 			sends++
 		}
 	}
-	if sends != 10 {
-		t.Fatalf("95ms cadence over 11 steps: sends=%d, want 10", sends)
+	if sends != 15 {
+		t.Fatalf("publishes over %d ticks: got %d, want 15", tickHz, sends)
 	}
 }
 
