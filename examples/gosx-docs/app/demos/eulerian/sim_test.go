@@ -84,3 +84,43 @@ func TestDyeMaterialPreservesWebGLFallback(t *testing.T) {
 		t.Fatal("want an authored WebGPU density shader with builtin WebGL fallback")
 	}
 }
+
+func TestPublishSchedule95msCadence(t *testing.T) {
+	var schedule publishSchedule
+	start := time.Unix(0, 0)
+	sends := 0
+	for i := range 11 {
+		if schedule.due(start.Add(time.Duration(i) * 95 * time.Millisecond)) {
+			sends++
+		}
+	}
+	if sends != 10 {
+		t.Fatalf("95ms cadence over 11 steps: sends=%d, want 10", sends)
+	}
+}
+
+func TestPublishScheduleLongStall(t *testing.T) {
+	var schedule publishSchedule
+	start := time.Unix(0, 0)
+	if !schedule.due(start) {
+		t.Fatal("initial completion should send")
+	}
+	if !schedule.due(start.Add(10 * time.Second)) {
+		t.Fatal("completion after stall should send once")
+	}
+	if schedule.due(start.Add(10*time.Second + time.Millisecond)) {
+		t.Fatal("missed deadlines must not burst")
+	}
+}
+
+func TestPublishScheduleReset(t *testing.T) {
+	var schedule publishSchedule
+	start := time.Unix(0, 0)
+	if !schedule.due(start) {
+		t.Fatal("initial completion should send")
+	}
+	schedule.reset()
+	if !schedule.due(start.Add(time.Millisecond)) {
+		t.Fatal("next solve after reset should send")
+	}
+}
