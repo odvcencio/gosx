@@ -15,14 +15,14 @@ import (
 )
 
 const (
-	dyeEvent   = "eulerian:dye"
-	cellWidth  = .12
-	cellsX     = 22
-	cellsY     = 20
-	cellsZ     = 16
-	maxPoints  = 768
-	tickHz     = 30
-	frameEvery = 3
+	dyeEvent        = "eulerian:dye"
+	cellWidth       = .12
+	cellsX          = 22
+	cellsY          = 20
+	cellsZ          = 16
+	maxPoints       = 768
+	tickHz          = 30
+	publishInterval = 100 * time.Millisecond
 )
 
 var (
@@ -51,6 +51,26 @@ type recording struct {
 	density []float32
 	order   []int
 	fixedMM [][3]int16
+}
+
+type publishSchedule struct {
+	next time.Time
+}
+
+func (s *publishSchedule) due(now time.Time) bool {
+	if s.next.IsZero() {
+		s.next = now
+	}
+	if now.Before(s.next) {
+		return false
+	}
+	// Preserve the deadline phase and skip any missed intervals.
+	s.next = now.Add(publishInterval - now.Sub(s.next)%publishInterval)
+	return true
+}
+
+func (s *publishSchedule) reset() {
+	s.next = time.Time{}
 }
 
 func startRecording() *recording {
@@ -130,9 +150,11 @@ func (s *recording) start(stream *hub.Hub) {
 		go func() {
 			ticker := time.NewTicker(time.Second / tickHz)
 			defer ticker.Stop()
+			var schedule publishSchedule
 			var reportError bool
 			for range ticker.C {
 				if stream.ClientCount() == 0 {
+					schedule.reset()
 					continue
 				}
 				stats, err := s.step()
@@ -144,7 +166,7 @@ func (s *recording) start(stream *hub.Hub) {
 					continue
 				}
 				reportError = false
-				if s.tick%frameEvery == 0 {
+				if schedule.due(time.Now()) {
 					s.publishFrame(stream)
 				}
 			}
