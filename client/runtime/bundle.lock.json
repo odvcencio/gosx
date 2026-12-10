@@ -451,16 +451,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-deformable.js",
-      "sha256": "303af1e976f9151beeb2b95a81093152e44f7f0d16c3f82c3bbeda6f22131dbc",
-      "size": 197408,
+      "sha256": "ca3a15f174402056f2f6d68b36789d095b38b0eb8a05cfa9ddb3d88febb3c180",
+      "size": 204228,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-deformable.js.map",
-      "sha256": "f05c82050cf534fa8dda4fdfb85f51419f69aba93ac5dfe820c108e2499ecf16",
-      "size": 505486,
+      "sha256": "509c46ef3fbf1f1d096fca351b54b76cf382255056e4e06d80f6116df68eade3",
+      "size": 519666,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

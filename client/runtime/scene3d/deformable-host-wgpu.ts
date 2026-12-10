@@ -423,6 +423,7 @@
   }
 
   interface ColliderCandidate {
+    id: string;
     a0: number;
     a1: number;
     a2: number;
@@ -439,6 +440,7 @@
     bundle: any,
     skipIds: Set<string>,
     out: Float32Array,
+    ids: string[],
     maxCount: number,
     friction: number,
     contactRadius: number,
@@ -473,15 +475,15 @@
         const dist2 = dx * dx + dy * dy + dz * dz;
         const kind = String(obj.kind || "").toLowerCase();
         if (kind === "plane" || (hy <= 0.06 && hx >= 1.0 && hz >= 1.0) || (/^(floor|ground|plane)/i.test(id) && hy <= 0.25)) {
-          planes.push({ a0: 0, a1: 1, a2: 0, kind: 0, b0: cx, b1: b.maxY, b2: cz, b3: 0, dist2, order: orderSeq++ });
+          planes.push({ id, a0: 0, a1: 1, a2: 0, kind: 0, b0: cx, b1: b.maxY, b2: cz, b3: 0, dist2, order: orderSeq++ });
         } else if (kind === "sphere" || kind === "icosphere") {
-          shapes.push({ a0: cx, a1: cy, a2: cz, kind: 1, b0: 0, b1: 0, b2: 0, b3: Math.max(0.02, Math.max(hx, hy, hz)), dist2, order: orderSeq++ });
+          shapes.push({ id, a0: cx, a1: cy, a2: cz, kind: 1, b0: 0, b1: 0, b2: 0, b3: Math.max(0.02, Math.max(hx, hy, hz)), dist2, order: orderSeq++ });
         } else if (kind === "capsule" || kind === "cylinder") {
           const rad = Math.max(0.02, Math.max(hx, hz));
           const halfSeg = Math.max(0.0, hy - rad);
-          shapes.push({ a0: cx, a1: cy - halfSeg, a2: cz, kind: 2, b0: cx, b1: cy + halfSeg, b2: cz, b3: rad, dist2, order: orderSeq++ });
+          shapes.push({ id, a0: cx, a1: cy - halfSeg, a2: cz, kind: 2, b0: cx, b1: cy + halfSeg, b2: cz, b3: rad, dist2, order: orderSeq++ });
         } else if (hx > 0.01 && hy > 0.01 && hz > 0.01) {
-          shapes.push({ a0: cx, a1: cy, a2: cz, kind: 3, b0: hx, b1: hy, b2: hz, b3: 0.005, dist2, order: orderSeq++ });
+          shapes.push({ id, a0: cx, a1: cy, a2: cz, kind: 3, b0: hx, b1: hy, b2: hz, b3: 0.005, dist2, order: orderSeq++ });
         }
       }
     };
@@ -495,6 +497,7 @@
     const emitList = (items: ColliderCandidate[]): void => {
       for (let i = 0; i < items.length && count < maxCount; i++) {
         const c = items[i]!;
+        ids[count] = c.id;
         const base = count * 12;
         out[base + 0] = c.a0; out[base + 1] = c.a1; out[base + 2] = c.a2; out[base + 3] = c.kind;
         out[base + 4] = c.b0; out[base + 5] = c.b1; out[base + 6] = c.b2; out[base + 7] = c.b3;
@@ -571,6 +574,7 @@
     const weightCache = new Map<string, { state: string; buffer: ArrayBuffer | null; parsed: any }>();
     const warnedFailedUrls = new Set<string>();
     const colliderScratch = new Float32Array(64 * 12);
+    const colliderIDs: string[] = [];
     let shadowModule: any = null;
     let shadowPipeline: any = null;
     let disposed = false;
@@ -989,8 +993,8 @@
         const friction = Math.max(0, Math.min(2.0, num(matIn.friction ?? d.friction, 0.35)));
         const contactRadius = Math.max(0.002, Math.min(0.25, num(solverIn.contactRadius ?? d.contactRadius, 0.015)));
         if (d.usePhysicsColliders === true) {
-          const colCount = packDeformableColliders(bundle, activeTargets, colliderScratch, 64, friction, contactRadius, entry.center);
-          entry.system.setColliders(colCount > 0 ? colliderScratch.subarray(0, colCount * 12) : null, colCount);
+          const colCount = packDeformableColliders(bundle, activeTargets, colliderScratch, colliderIDs, 64, friction, contactRadius, entry.center);
+          entry.system.setColliders(colCount > 0 ? colliderScratch.subarray(0, colCount * 12) : null, colCount, colliderIDs);
         } else {
           entry.system.setColliders(null, 0);
         }
