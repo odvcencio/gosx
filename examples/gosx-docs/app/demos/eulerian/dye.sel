@@ -12,10 +12,10 @@ material EulerianDye kind points {
         let centered      = pt.pointUV - vec2f(0.5, 0.5)
         let radial        = length(centered) * 2.0
         let density       = clamp((pt.pointSize - 2.0) / 12.0, 0.0, 1.0)
-        let falloff       = mix(4.6, 3.1, density)
+        let falloff       = mix(3.2, 2.0, density)
         let core          = exp(-(radial * radial * falloff))
-        let edge          = 1.0 - smoothstep(0.58, 1.0, radial)
-        let densityAlpha  = mix(0.09, 0.30, density)
+        let edge          = 1.0 - smoothstep(0.62, 1.0, radial)
+        let densityAlpha  = mix(0.16, 0.58, density)
         let sheen         = clamp((-centered.x * 0.65 - centered.y * 0.55), 0.0, 1.0) * 0.22 * core
         let baseRGB       = mix(pt.color, dyeColor, 0.68)
         let litRGB        = mix(baseRGB, rgb(0.62, 0.94, 1.0), sheen)

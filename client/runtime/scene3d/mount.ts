@@ -14,6 +14,8 @@
       count: number;
       positions: ArrayLike<number>;
       sizes: ArrayLike<number>;
+      _cachedPos?: Float32Array;
+      _cachedSizes?: Float32Array;
     };
     type PackedPointTween = {
       positions: Float32Array;
@@ -2684,6 +2686,11 @@
       return (x + 32768) * 4294967296 + (y + 32768) * 65536 + (z + 32768);
     }
 
+    function setPackedPointSizes(entry: PackedPointEntry, sizes: Float32Array) {
+      entry.sizes = sizes;
+      entry._cachedSizes = sizes;
+    }
+
     function applyPackedScenePoints(event: string, encoded: string) {
       const points: PackedPointEntry[] = sceneState.points;
       const layers = points.filter(entry => entry._live?.includes(event));
@@ -2719,7 +2726,7 @@
       const now = sceneNowMilliseconds();
       for (const entry of layers) {
         if (motion.reducedMotion || animationPaused || count === 0) {
-          entry.sizes = target;
+          setPackedPointSizes(entry, target);
           packedPointTweens.delete(entry);
         } else {
           const previous = new Map<number, number>();
@@ -2741,10 +2748,11 @@
             positions, startMS: now, durationMS, from, to: target,
             output: [new Float32Array(count), new Float32Array(count)], next: 0,
           });
-          entry.sizes = from;
+          setPackedPointSizes(entry, from);
         }
         packedPointArrivals.set(entry, now);
         entry.positions = positions;
+        entry._cachedPos = positions;
         entry.count = count;
       }
       if (!animationPaused) scheduleRender("live-points");
@@ -2758,7 +2766,7 @@
         }
         const progress = Math.max(0, (now - tween.startMS) / tween.durationMS);
         if (progress >= 1 || motion.reducedMotion) {
-          entry.sizes = tween.to;
+          setPackedPointSizes(entry, tween.to);
           packedPointTweens.delete(entry);
           continue;
         }
@@ -2767,7 +2775,7 @@
           sizes[index] = tween.from[index] + (tween.to[index] - tween.from[index]) * progress;
         }
         // Renderers observe a new reference while the same two arrays are reused.
-        entry.sizes = sizes;
+        setPackedPointSizes(entry, sizes);
         tween.next = tween.next === 0 ? 1 : 0;
       }
     }
