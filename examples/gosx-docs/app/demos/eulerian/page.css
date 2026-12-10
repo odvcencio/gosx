@@ -1,9 +1,9 @@
 .eulerian {
-  --ink: #e6f3f2;
-  --caption: #add1d8;
-  --border: #3f626c;
-  --dye: #75eed0;
-  max-inline-size: 80rem;
+  --ink: #e8f4f4;
+  --caption: #9db8c2;
+  --border: #1e3947;
+  --dye: #5ee6ff;
+  max-inline-size: 88rem;
   margin-inline: auto;
   padding: clamp(1rem, 3vw, 2.5rem);
   color: var(--ink);
@@ -19,7 +19,7 @@
 
 .eulerian-head h1 {
   margin: 0;
-  font-size: clamp(2.15rem, 6vw, 4rem);
+  font-size: clamp(2.4rem, 6vw, 4.25rem);
   line-height: 1;
   letter-spacing: -.045em;
 }
@@ -39,9 +39,9 @@
   min-inline-size: 0;
   margin-block: 1.3rem 1rem;
   border: 1px solid var(--border);
-  border-radius: .9rem;
+  border-radius: .75rem;
   overflow: hidden;
-  background: #07131f;
+  background: #02070b;
 }
 
 .eulerian-footer dl {

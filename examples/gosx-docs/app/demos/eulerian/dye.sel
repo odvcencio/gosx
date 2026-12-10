@@ -1,0 +1,26 @@
+// EulerianDye: translucent cyan dye splat for Eulerian Scene3D voxels.
+// Density is encoded by pointSize (2..17, clamped by render settings);
+// opacity rises sub-linearly with density so overlapping points do not
+// saturate the plume, and a soft radial edge preserves silhouettes
+// (e.g. the brass baffle) behind the dye.
+
+material EulerianDye kind points {
+    param fogColor : vec3 = rgb(0, 0, 0)
+    param dyeColor : vec3 = rgb(0.07, 0.55, 0.66)
+
+    surface(pt) -> color {
+        let centered      = pt.pointUV - vec2f(0.5, 0.5)
+        let radial        = length(centered) * 2.0
+        let density       = clamp((pt.pointSize - 2.0) / 12.0, 0.0, 1.0)
+        let falloff       = mix(3.2, 2.0, density)
+        let core          = exp(-(radial * radial * falloff))
+        let edge          = 1.0 - smoothstep(0.62, 1.0, radial)
+        let densityAlpha  = mix(0.16, 0.58, density)
+        let sheen         = clamp((-centered.x * 0.65 - centered.y * 0.55), 0.0, 1.0) * 0.22 * core
+        let baseRGB       = mix(pt.color, dyeColor, 0.68)
+        let litRGB        = mix(baseRGB, rgb(0.62, 0.94, 1.0), sheen)
+        let foggedRGB     = mix(fogColor, litRGB, pt.fogFactor)
+        let a             = core * edge * densityAlpha * pt.alpha
+        return rgb(foggedRGB.r, foggedRGB.g, foggedRGB.b, a)
+    }
+}

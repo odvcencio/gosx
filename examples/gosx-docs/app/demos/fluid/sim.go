@@ -29,14 +29,28 @@ type Sim struct {
 	once      sync.Once
 	previous  *field.Field
 	tick      uint64
+	forceKey  atomic.Bool
+	wake      chan struct{}
 }
 
 // NewSim constructs a Sim backed by the given hub.
 func NewSim(h *hub.Hub) *Sim {
-	return &Sim{
+	s := &Sim{
 		hub:       h,
 		startTime: time.Now(),
+		wake:      make(chan struct{}, 1),
 	}
+	// Pause quantization while no client is connected. A reconnect is a
+	// fresh subscription, so drop any stale delta base and wake the tick
+	// loop to publish an absolute keyframe immediately.
+	h.On("join", func(ctx *hub.Context) {
+		s.forceKey.Store(true)
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	})
+	return s
 }
 
 // Start spins the background tick goroutine. Safe to call multiple times;
@@ -76,9 +90,18 @@ func (s *Sim) tickLoop() {
 	interval := time.Second / tickRateHz
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for range ticker.C {
+	for {
+		select {
+		case <-s.wake:
+		case <-ticker.C:
+		}
 		if !s.running.Load() {
 			return
+		}
+		// Paused: do not compute or quantize frames without an audience.
+		if s.hub.ClientCount() == 0 {
+			s.previous = nil
+			continue
 		}
 		t := float32(time.Since(s.startTime).Seconds())
 		f := s.computeFrame(t)
@@ -91,8 +114,9 @@ func (s *Sim) tickLoop() {
 		// so this cadence is purely a join-latency knob, not a bandwidth one.
 		// The client (fluid-client.js onHubEvent) now correctly ignores any
 		// delta seen before the first keyframe rather than misrendering it.
+		forceKey := s.forceKey.Swap(false)
 		var base *field.Field
-		if s.tick%40 != 1 {
+		if !forceKey && s.tick%40 != 1 {
 			base = s.previous
 		}
 		q, err := f.QuantizeChecked(field.QuantizeOptions{BitWidth: bitWidth, DeltaAgainst: base})

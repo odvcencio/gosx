@@ -391,20 +391,33 @@ func (w *pressureScratch) precondition(dst []float32, coarse *coarsePrecondition
 
 func (g *Grid) solvePressure(iterations int, threshold float64, coarse *coarsePreconditioner, omega, coarseWeight float32) int {
 	w := &g.pressure
+	// Check the initial guess before running the preconditioner.
+	if norm(w.residual) <= threshold {
+		return 0
+	}
 	rz := w.precondition(w.direction, coarse, omega, coarseWeight)
 	for step := range iterations {
-		if norm(w.residual) <= threshold {
-			return step
-		}
 		g.applyPressure(w.product, w.direction)
 		pap := dot(w.direction, w.product)
 		if !(pap > 0 && rz > 0) || math.IsInf(pap, 0) || math.IsInf(rz, 0) {
 			return step
 		}
 		alpha := rz / pap
+		// Accumulate the squared residual from the committed float32
+		// residual values, in the same order dot would sum them after
+		// the update, instead of a second full pass for norm.
+		var residualSquared float64
 		for i, d := range w.direction {
 			w.p[i] += float32(alpha * float64(d))
 			w.residual[i] -= float32(alpha * float64(w.product[i]))
+			r := float64(w.residual[i])
+			residualSquared += r * r
+		}
+		if math.Sqrt(residualSquared) <= threshold {
+			return step + 1
+		}
+		if step == iterations-1 {
+			break
 		}
 		nextRZ := w.precondition(w.product, coarse, omega, coarseWeight)
 		beta := nextRZ / rz
