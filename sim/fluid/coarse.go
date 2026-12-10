@@ -13,6 +13,7 @@ type CoarsePressure struct {
 	Conductance    []float32
 	RHS            []float32
 	fineToCoarse   []int
+	nodeCount      int
 }
 
 // Coarsen constructs the Galerkin operator PᵀLP for piecewise-constant
@@ -56,7 +57,8 @@ func (p PressureProblem) Coarsen(blockSize int) (*CoarsePressure, error) {
 		}
 		out.RHS = append(out.RHS, float32(rhs))
 	}
-	touches := make([]map[int]int, len(out.RHS))
+	out.nodeCount = len(out.RHS)
+	touches := make([]map[int]int, out.nodeCount)
 	for i, id := range out.fineToCoarse {
 		if id < 0 {
 			continue
@@ -90,7 +92,7 @@ func (p PressureProblem) Coarsen(blockSize int) (*CoarsePressure, error) {
 // Prolong writes the coarse pressure guess to the fine grid. Solid cells
 // receive zero. dst must have one element per fine cell.
 func (c *CoarsePressure) Prolong(dst, coarse []float32) bool {
-	if len(dst) != len(c.fineToCoarse) || len(coarse) != len(c.RHS) || !allFinite(coarse) {
+	if len(dst) != len(c.fineToCoarse) || len(coarse) != c.nodeCount || !allFinite(coarse) {
 		return false
 	}
 	for i, id := range c.fineToCoarse {

@@ -121,6 +121,10 @@ func TestCoarsePressureKeepsObstacleSeparatedRegions(t *testing.T) {
 		if !c.Prolong(dst, []float32{1, 2, 3}) || dst[2] != 0 || dst[1] != 1 || dst[3] != 2 || dst[6] != 3 {
 			t.Fatalf("wrong prolongation: %v", dst)
 		}
+		c.RHS = nil
+		if c.Prolong(dst, nil) {
+			t.Fatal("prolongation accepted pressure with the wrong original shape")
+		}
 		return false
 	}})
 	if err != nil {
