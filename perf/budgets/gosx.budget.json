@@ -3,7 +3,7 @@
   "profile": {"file":"perf/profiles/mid-tier-mobile.v1.json","sha256":"9b0a475dcf760674ed2bbd9a104bcf07c0303918f2c95b99ce1931729b202343"},
   "coefficients": {"file":"perf/profiles/mid-tier-mobile.v1.coefficients.json","sha256":"f4f3f9387f4e439444e92f09f3a744466fbf0a49767b5b94f661f583c1f99210"},
   "toolchain": {"file":"perf/toolchain/v1.json","sha256":"64f5f8af8d10c18a1e92b41d21d8d9fd4801aa8017cad0b351b9e82435c0dc27"},
-  "fixtures": {"file":"perf/fixtures/catalog.v1.json","sha256":"6a15f701d45226d88fb5a3799e65aa3223cd93727b377fe6e2f076b33032cb70"},
+  "fixtures": {"file":"perf/fixtures/catalog.v1.json","sha256":"e85559464f52cf7d938c52ffef0c5f8733e1ce0b7da3c2b69e0fadcada9c4eda"},
   "tripwire": {"minBytes":1024,"fractionPPM":10000},
   "pageTypes": {
     "engine/js": {
