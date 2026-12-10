@@ -150,7 +150,7 @@ func components(nm *navmesh.NavMesh) []int {
 	return comp
 }
 
-// Two rooms joined by a 3.2 m doorway in a 0.8 m thick wall (the Act I lounge door), with seeded
+// Two rooms joined by a 3.2 m doorway in a 0.8 m thick wall (a typical interior door), with seeded
 // random furniture in both rooms. Each box is a hole in the floor region.
 func TestNavBakeDoorwayJoinsTwoRooms(t *testing.T) {
 	for seed := int64(0); seed <= 30; seed++ {

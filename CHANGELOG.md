@@ -65,8 +65,8 @@
   the page at float32 precision, the precision the browser uploads them at:
   each value is the shortest decimal that reads back to the same float32.
   Nothing drawn changes. A scene with large procedural meshes serialises
-  about a third smaller (Velvet Caliber's page went from 16.06 to 10.50 MiB,
-  which had crossed the 16 MiB limit `gosx export` analyses). Go code keeps
+  about a third smaller (one game's page went from 16.06 to 10.50 MiB, back
+  under the 16 MiB limit `gosx export` analyses). Go code keeps
   the float64 values; a value outside float32's range keeps float64
   precision.
 

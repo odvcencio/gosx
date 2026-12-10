@@ -182,7 +182,7 @@ checks every referenced file before the scene mounts. Dynamic geometry and
 smaller meshes stay inline. `gosx export` stages each file the page references
 into the static bundle under `/gosx/geometry/`.
 
-Velvet Caliber's page went from 11.1 MiB to 1.2 MiB of scene this way.
+One game's page went from 11.1 MiB to 1.2 MiB of scene this way.
 
 ## Run the simulation in a Web Worker
 
