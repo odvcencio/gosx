@@ -179,6 +179,13 @@ func (g *Grid) applyPressure(dst, pressure []float32) {
 	offsets := [6]int{-1, 1, -x, x, -xy, xy}
 	for i, mask := range g.pressure.openFaceMask {
 		p := float64(pressure[i])
+		if mask == planarPressureFaces {
+			v := (p - float64(pressure[i-1])) + (p - float64(pressure[i+1]))
+			v += p - float64(pressure[i-x])
+			v += p - float64(pressure[i+x])
+			dst[i] = float32(v)
+			continue
+		}
 		var v float64
 		for mask != 0 {
 			offset := offsets[bits.TrailingZeros8(mask)]

@@ -10,7 +10,11 @@ const packedSize = groupCount * 3;
 const maskSize = Math.ceil(groupCount / 8);
 
 interface Mount extends HTMLElement {
-  __gosxScene3DHandle?: { applyDataTexture(bytes: Uint8Array): unknown };
+  __gosxScene3DHandle?: { applyDataTexture(bytes: Uint8Array): TextureWrite | Promise<TextureWrite> };
+}
+
+interface TextureWrite {
+  applied: boolean;
 }
 
 interface Playback {
@@ -100,6 +104,19 @@ function install(): void {
   let frame = 0;
   let lastWrite = -Infinity;
   let playback: Playback | undefined;
+  let waiting: { mount: Mount; target: Uint8Array } | undefined;
+  const ready = new MutationObserver(() => {
+    const pending = waiting;
+    const handle = pending?.mount.__gosxScene3DHandle;
+    if (!pending || !handle) return;
+    stopWaiting();
+    accept(pending.mount, handle, pending.target);
+  });
+
+  function stopWaiting(): void {
+    ready.disconnect();
+    waiting = undefined;
+  }
 
   function retire(state: Playback): void {
     if (frame) cancelAnimationFrame(frame);
@@ -111,13 +128,18 @@ function install(): void {
 
   document.addEventListener("gosx:navigation:state", () => {
     if (playback && !playback.mount.isConnected) retire(playback);
+    if (waiting && !waiting.mount.isConnected) stopWaiting();
   });
 
   function present(state: Playback, now: number): void {
     for (let i = 0; i < texels.length; i++) texels[i] = state.current[sources[i]];
     header.setBigUint64(8, BigInt(++revision), true);
     lastWrite = now;
-    void Promise.resolve(state.handle.applyDataTexture(bytes)).catch(() => {
+    void Promise.resolve(state.handle.applyDataTexture(bytes)).then((result) => {
+      if (!result.applied || !state.mount.isConnected) return;
+      const status = state.mount.parentElement?.querySelector<HTMLElement>(".eulerian-connection");
+      if (status) status.hidden = true;
+    }).catch(() => {
       if (playback === state) playback = undefined;
     });
   }
@@ -144,22 +166,35 @@ function install(): void {
     const detail = (event as CustomEvent<{ event?: string; data?: { density6?: string } }>).detail;
     if (detail?.event !== densityEvent || typeof detail.data?.density6 !== "string") return;
     const mount = document.getElementById("eulerian-plume") as Mount | null;
-    const handle = mount?.__gosxScene3DHandle;
-    if (!mount || !handle) return;
+    if (!mount) return;
     const target = decode(detail.data.density6);
     if (!target) return;
+    const handle = mount.__gosxScene3DHandle;
+    if (handle) {
+      stopWaiting();
+      accept(mount, handle, target);
+      return;
+    }
+    if (waiting?.mount !== mount) {
+      ready.disconnect();
+      ready.observe(mount, { attributes: true, attributeFilter: ["data-gosx-scene3d-command-ready"] });
+    }
+    // Each packet is a complete density field. Use the newest one on mount.
+    waiting = { mount, target };
+  });
 
+  function accept(mount: Mount, handle: Playback["handle"], target: Uint8Array): void {
     const now = performance.now();
     const previous = playback?.handle === handle ? playback : undefined;
     const snap = motion.matches || !previous;
     const from = previous?.current ?? target;
-    const duration = previous ? Math.max(48, Math.min(150, now - previous.start)) : 100;
+    const duration = previous ? Math.max(40, Math.min(120, now - previous.start)) : 100;
     playback = { mount, handle, from, target, current: snap ? target : from.slice(), start: now, duration };
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     if (snap) present(playback, now);
     else frame = requestAnimationFrame(tick);
-  });
+  }
 }
 
 // Enhanced navigation can load the same adapter again in one document.

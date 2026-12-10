@@ -90,6 +90,17 @@
   height: 100% !important;
 }
 
+.eulerian-connection {
+  position: absolute;
+  inset-inline: 1rem;
+  inset-block-end: 1rem;
+  margin: 0;
+  color: var(--smoke-muted);
+  text-align: center;
+  font-size: .85rem;
+  pointer-events: none;
+}
+
 .eulerian-study figcaption,
 .eulerian-legend {
   display: flex;

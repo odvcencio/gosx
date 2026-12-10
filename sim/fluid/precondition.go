@@ -7,10 +7,11 @@ const maxCoarsePressureNodes = 512
 // coarsePreconditioner adds a Galerkin coarse solve to diagonal smoothing.
 // The fine-to-coarse map and factor depend only on solids and block size.
 type coarsePreconditioner struct {
-	fineToCoarse []int
-	lower        []float64
-	gauge        []bool
-	rhs          []float64
+	fineToCoarse  []int
+	lower         []float64
+	gauge         []bool
+	rhs           []float64
+	halfBandwidth int
 }
 
 func (g *Grid) coarsePreconditioner(blockSize int) *coarsePreconditioner {
@@ -29,7 +30,6 @@ func (g *Grid) coarsePreconditioner(blockSize int) *coarsePreconditioner {
 	c := &coarsePreconditioner{
 		fineToCoarse: graph.fineToCoarse,
 		gauge:        pressureGauge(graph),
-		lower:        make([]float64, len(graph.RHS)*len(graph.RHS)),
 		rhs:          make([]float64, len(graph.RHS)),
 	}
 	if c.factor(graph) {
@@ -64,33 +64,49 @@ func pressureGauge(graph *CoarsePressure) []bool {
 }
 
 func (c *coarsePreconditioner) factor(graph *CoarsePressure) bool {
-	n, l := len(c.rhs), c.lower
+	n := len(c.rhs)
+	// Cholesky fill stays inside the symmetric matrix's band. The grid's
+	// block order keeps the band much narrower than the full coarse graph.
 	for i := range n {
+		for k := graph.RowPtr[i]; k < graph.RowPtr[i+1]; k++ {
+			c.halfBandwidth = max(c.halfBandwidth, i-int(graph.ColIdx[k]))
+		}
+	}
+	band := c.halfBandwidth
+	stride := band + 1
+	// The diagonal is at column zero. Column d holds the subdiagonal d.
+	l := make([]float64, n*stride)
+	c.lower = l
+	for i := range n {
+		row := l[i*stride : (i+1)*stride]
 		if c.gauge[i] {
-			l[i*n+i] = 1
+			row[0] = 1
 			continue
 		}
 		for k := graph.RowPtr[i]; k < graph.RowPtr[i+1]; k++ {
 			j, weight := int(graph.ColIdx[k]), float64(graph.Conductance[k])
-			l[i*n+i] += weight
+			row[0] += weight
 			if j < i && !c.gauge[j] {
-				l[i*n+j] = -weight
+				row[i-j] = -weight
 			}
 		}
 	}
 	for i := range n {
-		for j := 0; j <= i; j++ {
-			v := l[i*n+j]
-			for k := 0; k < j; k++ {
-				v -= l[i*n+k] * l[j*n+k]
+		row := l[i*stride : (i+1)*stride]
+		first := max(0, i-band)
+		for j := first; j <= i; j++ {
+			other := l[j*stride : (j+1)*stride]
+			v := row[i-j]
+			for k := first; k < j; k++ {
+				v -= row[i-k] * other[j-k]
 			}
 			if i == j {
 				if !(v > 0) || math.IsInf(v, 0) {
 					return false
 				}
-				l[i*n+i] = math.Sqrt(v)
+				row[0] = math.Sqrt(v)
 			} else {
-				l[i*n+j] = v / l[j*n+j]
+				row[i-j] = v / other[0]
 			}
 		}
 	}
@@ -99,6 +115,8 @@ func (c *coarsePreconditioner) factor(graph *CoarsePressure) bool {
 
 func (c *coarsePreconditioner) addCorrection(dst, residual []float32, weight float32) {
 	n, l, q := len(c.rhs), c.lower, c.rhs
+	band := c.halfBandwidth
+	stride := band + 1
 	clear(q)
 	for i, node := range c.fineToCoarse {
 		if node >= 0 && !c.gauge[node] {
@@ -106,16 +124,17 @@ func (c *coarsePreconditioner) addCorrection(dst, residual []float32, weight flo
 		}
 	}
 	for i := range q {
-		for j := 0; j < i; j++ {
-			q[i] -= l[i*n+j] * q[j]
+		row := l[i*stride : (i+1)*stride]
+		for j := max(0, i-band); j < i; j++ {
+			q[i] -= row[i-j] * q[j]
 		}
-		q[i] /= l[i*n+i]
+		q[i] /= row[0]
 	}
 	for i := n - 1; i >= 0; i-- {
-		for j := i + 1; j < n; j++ {
-			q[i] -= l[j*n+i] * q[j]
+		for j := i + 1; j < min(n, i+stride); j++ {
+			q[i] -= l[j*stride+j-i] * q[j]
 		}
-		q[i] /= l[i*n+i]
+		q[i] /= l[i*stride]
 	}
 	if weight != 1 {
 		for i, value := range q {

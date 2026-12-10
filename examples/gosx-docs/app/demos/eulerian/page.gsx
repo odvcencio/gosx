@@ -16,6 +16,7 @@ func Page() Node {
 		<figure class="eulerian-study">
 			<div class="eulerian-stage">
 				<Scene3D id="eulerian-plume" {...data.scene} />
+				<p class="eulerian-connection" role="status">Connecting to live smoke…</p>
 			</div>
 			<figcaption>
 				<span>Smoke density</span>
