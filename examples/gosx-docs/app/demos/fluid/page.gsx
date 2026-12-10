@@ -74,6 +74,8 @@ func Page() Node {
 					target="_blank"
 					rel="noopener noreferrer"
 				>Hub snapshots</a>
+				·
+				<a href="/demos/eulerian">Live Eulerian fluid</a>
 			</span>
 		</div>
 		<script src="/fluid-client.js" defer></script>

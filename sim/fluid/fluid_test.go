@@ -167,3 +167,55 @@ func TestTwoLevelProjectionReusesAndInvalidatesGauge(t *testing.T) {
 		t.Fatalf("obstacle change did not rebuild the pressure gauge: %+v %v", split, err)
 	}
 }
+
+func TestSymmetricPressurePreconditioner(t *testing.T) {
+	for _, options := range []ProjectionOptions{
+		{FineRelaxation: -1},
+		{FineRelaxation: 2},
+		{FineRelaxation: float32(math.NaN())},
+		{CoarseWeight: -1},
+		{CoarseWeight: float32(math.Inf(1))},
+	} {
+		g, _ := New([3]int{3, 3, 1}, .15)
+		if _, err := g.Project(options); err == nil {
+			t.Fatalf("accepted invalid preconditioner options: %+v", options)
+		}
+	}
+
+	g, _ := New([3]int{14, 11, 7}, .15)
+	options := ProjectionOptions{
+		Iterations: 256, Tolerance: 1e-4, CoarseBlockSize: 4,
+		FineRelaxation: 1.65, CoarseWeight: .5,
+	}
+	for wall := 4; wall < 7; wall++ {
+		if wall > 4 {
+			for y := range g.size[1] {
+				for z := range g.size[2] {
+					g.SetSolid([3]int{wall - 1, y, z}, false)
+				}
+			}
+		}
+		for y := range g.size[1] {
+			for z := range g.size[2] {
+				g.SetSolid([3]int{wall, y, z}, true)
+			}
+		}
+		for axis, faces := range g.velocity {
+			for i := range faces.now {
+				g.SetFaceVelocity(axis, coords(i, faces.size), float32(math.Sin(float64(i)*.123)))
+			}
+		}
+		stats, err := g.Project(options)
+		if err != nil || !stats.Converged || !stats.UsedCoarse || stats.Before < 1 || stats.After > float64(options.Tolerance) {
+			t.Fatalf("wall at %d: pressure stats %+v, error %v", wall, stats, err)
+		}
+		// Each side of the wall must keep its own pressure gauge.
+		for y := range g.size[1] {
+			for z := range g.size[2] {
+				if g.FaceVelocity(0, [3]int{wall, y, z}) != 0 || g.FaceVelocity(0, [3]int{wall + 1, y, z}) != 0 {
+					t.Fatalf("velocity crossed the wall at (%d, %d, %d)", wall, y, z)
+				}
+			}
+		}
+	}
+}
