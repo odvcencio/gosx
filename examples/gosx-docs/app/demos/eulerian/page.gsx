@@ -11,7 +11,12 @@ func Page() Node {
 				<div><dt>Grid</dt><dd>96 × 136 cells</dd></div>
 				<div><dt>Pressure</dt><dd>Eos-calibrated projection</dd></div>
 			</dl>
-			<div class="eulerian-controls" data-worker={data.streamURL} data-wasm={data.wasm} data-wasm-shim={data.wasmShim}>
+			<div
+				class="eulerian-controls"
+				data-worker={data.streamURL}
+				data-wasm={data.wasm}
+				data-wasm-shim={data.wasmShim}
+			>
 				<h2>Shape the wake</h2>
 				<button type="button" data-smoke-start="" disabled={!data.experimentReady}>Try the controls</button>
 				<p class="eulerian-control-status" role="status" hidden></p>
