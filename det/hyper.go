@@ -38,7 +38,14 @@ func Sinh(x float64) float64 {
 	var temp float64
 	switch {
 	case x > 21:
-		temp = Exp(x) * 0.5
+		if x > 709.782712893384 {
+			// Exp(x) would overflow though Exp(x)/2 is still finite:
+			// evaluate exp(x-ln2) instead (the -exp(-x)/2 term is far
+			// below one ulp at this magnitude).
+			temp = Exp(x - 0.6931471805599453)
+		} else {
+			temp = Exp(x) * 0.5
+		}
 
 	case x > 0.5:
 		ex := Exp(x)
@@ -71,6 +78,9 @@ func Sinh(x float64) float64 {
 //	Cosh(NaN) = NaN
 func Cosh(x float64) float64 {
 	x = Abs(x)
+	if x > 709.782712893384 {
+		return Exp(x - 0.6931471805599453)
+	}
 	if x > 21 {
 		return Exp(x) * 0.5
 	}

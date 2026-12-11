@@ -283,11 +283,16 @@ func (w *World) Step(elapsed float64) int {
 	}
 	w.accumulator += elapsed
 
+	// The tolerance must stay below the timestep: with a timestep at or
+	// below epsilon, a zero accumulator satisfies accumulator+epsilon >= dt
+	// and the loop would step forever. Keeping only a negative remainder
+	// clamped to zero preserves genuine fractional remainders.
+	tol := math.Min(epsilon, w.fixedTimestep*0.25)
 	steps := 0
-	for w.accumulator+epsilon >= w.fixedTimestep {
+	for w.accumulator > 0 && w.accumulator+tol >= w.fixedTimestep {
 		w.stepFixed(w.fixedTimestep)
 		w.accumulator -= w.fixedTimestep
-		if w.accumulator < epsilon {
+		if w.accumulator < 0 {
 			w.accumulator = 0
 		}
 		steps++

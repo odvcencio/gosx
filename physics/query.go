@@ -25,10 +25,11 @@ type staticQueryEntry struct {
 
 type movableQueryEntry struct {
 	collider *Collider
-	position Vec3
-	rotation Quat
-	height   float64
-	leaf     int32
+	// aabb is the collider's world AABB when its leaf was last placed.
+	// Comparing current bounds (not just body pose) catches in-place
+	// collider resizes: radius, width, depth, offset, local rotation.
+	aabb AABB
+	leaf int32
 }
 
 // prepareQueries brings the query DBVHs up to date with the collider set and
@@ -41,27 +42,23 @@ func (w *World) prepareQueries() {
 		w.queryTreesReady = true
 		return
 	}
-	if w.queryBuilt != w.broadphase.Built() {
-		for i := range w.staticTracked {
-			e := &w.staticTracked[i]
-			aabb := e.collider.AABB()
-			if aabb != e.aabb {
-				e.aabb = aabb
-				w.staticQueryTree.move(e.leaf, aabb, 0)
-			}
+	for i := range w.staticTracked {
+		e := &w.staticTracked[i]
+		aabb := e.collider.AABB()
+		if aabb != e.aabb {
+			e.aabb = aabb
+			w.staticQueryTree.move(e.leaf, aabb, 0)
 		}
-		w.queryBuilt = w.broadphase.Built()
 	}
+	w.queryBuilt = w.broadphase.Built()
 	for i := range w.movableTracked {
 		e := &w.movableTracked[i]
-		body := e.collider.Body
-		if body.Position == e.position && body.Rotation == e.rotation && e.collider.Height == e.height {
+		aabb := e.collider.AABB()
+		if aabb == e.aabb {
 			continue
 		}
-		e.position = body.Position
-		e.rotation = body.Rotation
-		e.height = e.collider.Height
-		w.movableQueryTree.move(e.leaf, e.collider.AABB(), dbvhFatMargin)
+		e.aabb = aabb
+		w.movableQueryTree.move(e.leaf, aabb, dbvhFatMargin)
 	}
 }
 
@@ -96,9 +93,7 @@ func (w *World) rebuildQueryTrees() {
 		leaf := w.movableQueryTree.insert(collider, int32(len(w.movableTracked)), aabb, dbvhFatMargin)
 		w.movableTracked = append(w.movableTracked, movableQueryEntry{
 			collider: collider,
-			position: collider.Body.Position,
-			rotation: collider.Body.Rotation,
-			height:   collider.Height,
+			aabb:     aabb,
 			leaf:     leaf,
 		})
 	}

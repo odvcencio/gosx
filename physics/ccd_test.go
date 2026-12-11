@@ -151,3 +151,31 @@ func TestResolveDynamicCCDStandalone(t *testing.T) {
 		t.Fatalf("expected velocity reversal, got velA=%+v velB=%+v", a.Velocity, b.Velocity)
 	}
 }
+
+func TestDynamicCCDCatchesFastBodyThroughSleepingBody(t *testing.T) {
+	run := func(asleep bool) (mover, target *RigidBody) {
+		w := NewWorld(WorldConfig{Gravity: Vec3{}, FixedTimestep: 1.0 / 60.0})
+		w.SetDynamicCCD(true)
+		target = w.AddBody(BodyConfig{Mass: 1})
+		target.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 1})
+		if asleep {
+			target.sleeping = true
+		}
+		mover = w.AddBody(BodyConfig{Mass: 1, Position: Vec3{X: -5}, Velocity: Vec3{X: 600}})
+		mover.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 1})
+		w.StepFixed()
+		return mover, target
+	}
+	for _, asleep := range []bool{false, true} {
+		mover, target := run(asleep)
+		if target.Velocity.X <= 100 {
+			t.Fatalf("asleep=%v: target velocity = %+v, want momentum transfer", asleep, target.Velocity)
+		}
+		if mover.Position.X >= 5 {
+			t.Fatalf("asleep=%v: mover tunneled to %v", asleep, mover.Position.X)
+		}
+		if target.IsSleeping() {
+			t.Fatalf("asleep=%v: target still sleeping after impact", asleep)
+		}
+	}
+}

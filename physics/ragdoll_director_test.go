@@ -266,3 +266,31 @@ func TestRagdollDirectorPerBoneWeight(t *testing.T) {
 		}
 	}
 }
+
+func TestRagdollDirectorHalfStepsAdvanceAtPhysicsRate(t *testing.T) {
+	half := newTestDirector(t, 1)
+	for i := 0; i < 120; i++ {
+		half.Step(1.0 / 120.0)
+	}
+	full := newTestDirector(t, 1)
+	for i := 0; i < 60; i++ {
+		full.Step(1.0 / 60.0)
+	}
+	if half.Digest() != full.Digest() {
+		t.Fatal("120 half-period steps diverged from 60 full-period steps")
+	}
+
+	// Capture/restore after an odd half-period keeps the remainder.
+	odd := newTestDirector(t, 1)
+	odd.Step(1.0 / 120.0)
+	saved := odd.Capture()
+	if err := odd.Restore(saved); err != nil {
+		t.Fatal(err)
+	}
+	odd.Step(1.0 / 120.0)
+	one := newTestDirector(t, 1)
+	one.Step(1.0 / 60.0)
+	if odd.Digest() != one.Digest() {
+		t.Fatal("capture/restore after odd half-period lost the fractional remainder")
+	}
+}

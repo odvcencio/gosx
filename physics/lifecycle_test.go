@@ -59,3 +59,26 @@ func TestWorldRemoveBodyPrunesCollidersContactsAndConstraints(t *testing.T) {
 		t.Fatalf("body not detached: world=%+v colliders=%d", bob.world, len(bob.Colliders()))
 	}
 }
+
+func TestRemoveColliderRefreshesBodyInertia(t *testing.T) {
+	world := NewWorld(WorldConfig{Gravity: Vec3{}, FixedTimestep: 1.0 / 60.0})
+	body := world.AddBody(BodyConfig{Mass: 1})
+	collider := body.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 2})
+	if got := body.Inertia().X; got < 1.5 || got > 1.7 {
+		t.Fatalf("inertia with radius-2 sphere = %v, want ~1.6", got)
+	}
+	if !world.RemoveCollider(collider) {
+		t.Fatal("RemoveCollider returned false")
+	}
+	fresh := NewRigidBody(BodyConfig{Mass: 1})
+	if body.Inertia() != fresh.Inertia() {
+		t.Fatalf("inertia after removal = %+v, want fresh colliderless %+v", body.Inertia(), fresh.Inertia())
+	}
+	// Same angular response as the fresh body.
+	impulse := Vec3{X: 1}
+	body.ApplyAngularImpulse(impulse)
+	fresh.ApplyAngularImpulse(impulse)
+	if body.AngularVelocity != fresh.AngularVelocity {
+		t.Fatalf("angular velocity after removal = %+v, want %+v", body.AngularVelocity, fresh.AngularVelocity)
+	}
+}

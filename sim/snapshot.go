@@ -33,6 +33,15 @@ func (r *snapshotRing) Push(frame uint64, data []byte) {
 	}
 }
 
+// clear drops every entry.
+func (r *snapshotRing) clear() {
+	for i := range r.entries {
+		r.entries[i] = snapshotEntry{}
+	}
+	r.head = 0
+	r.size = 0
+}
+
 // Get retrieves the snapshot for a given frame, scanning from newest to oldest.
 // Returns nil, false if the frame is not in the buffer.
 func (r *snapshotRing) Get(frame uint64) ([]byte, bool) {

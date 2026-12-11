@@ -48,8 +48,12 @@ func (w *World) RemoveCollider(collider *Collider) bool {
 		return false
 	}
 
-	if collider.Body != nil {
-		collider.Body.colliders = removeColliderFromSlice(collider.Body.colliders, collider)
+	owner := collider.Body
+	if owner != nil {
+		owner.colliders = removeColliderFromSlice(owner.colliders, collider)
+		// The cached inertia tensor must follow the remaining shapes,
+		// not the removed one.
+		owner.UpdateInertia()
 	}
 	removed := map[*Collider]struct{}{collider: {}}
 	w.colliders = filterColliders(w.colliders, removed)

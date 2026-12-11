@@ -53,11 +53,14 @@ type SpatialHash struct {
 	dynLarge []int32
 	dynTree  dbvh
 
-	staticCells     map[cellKey][]int32
-	staticEntries   []spatialEntry
-	staticInfinite  []int32
-	staticTree      dbvh
-	staticSmallTree dbvh
+	staticCells map[cellKey][]int32
+	// staticBucketPool recycles backing arrays of buckets emptied by a
+	// moving collider, so deleting the key does not make reinsertion allocate.
+	staticBucketPool [][]int32
+	staticEntries    []spatialEntry
+	staticInfinite   []int32
+	staticTree       dbvh
+	staticSmallTree  dbvh
 	// staticSlot maps a collider's identity (the *Collider pointer itself,
 	// not collider.index) to its slot in staticEntries. The slot is stable
 	// for the collider's lifetime, which is what lets staticCells cache cell
@@ -264,7 +267,13 @@ func (s *SpatialHash) insertStatic(slot int32, aabb AABB) {
 		for y := minCell.y; y <= maxCell.y; y++ {
 			for z := minCell.z; z <= maxCell.z; z++ {
 				key := cellKey{x: x, y: y, z: z}
-				s.insert(s.staticCells, nil, key, slot)
+				bucket, ok := s.staticCells[key]
+				if !ok && len(s.staticBucketPool) > 0 {
+					n := len(s.staticBucketPool)
+					bucket = s.staticBucketPool[n-1][:0]
+					s.staticBucketPool = s.staticBucketPool[:n-1]
+				}
+				s.staticCells[key] = append(bucket, slot)
 			}
 		}
 	}
@@ -294,7 +303,15 @@ func (s *SpatialHash) removeStatic(slot int32, aabb AABB, infinite bool) {
 			for z := minCell.z; z <= maxCell.z; z++ {
 				key := cellKey{x: x, y: y, z: z}
 				if bucket, ok := s.staticCells[key]; ok {
-					s.staticCells[key] = removeInt32Value(bucket, slot)
+					bucket = removeInt32Value(bucket, slot)
+					if len(bucket) == 0 {
+						delete(s.staticCells, key)
+						if cap(bucket) > 0 {
+							s.staticBucketPool = append(s.staticBucketPool, bucket[:0])
+						}
+					} else {
+						s.staticCells[key] = bucket
+					}
 				}
 			}
 		}
