@@ -43,6 +43,7 @@ jobs:
           CORPUS_ROOT: ${{ runner.temp }}/gosx-corpus
           TMPDIR: ${{ runner.temp }}
           CORPUS_BUDGET: '3000'
+          CORPUS_REQUIRE_COMPLETE: '1'
         run: scripts/corpus/run.sh -g "$GITHUB_WORKSPACE" -c gridiron-2000,cicada -b
 
       - name: Upload matrix and logs

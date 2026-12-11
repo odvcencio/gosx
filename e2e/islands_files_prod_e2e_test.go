@@ -61,6 +61,32 @@ func TestProductionBuildHydratesIslandsAcrossFiles(t *testing.T) {
 				}
 			}
 			wait := func(script, label string) { t.Helper(); page.waitFor(t, script, 10*time.Second, label) }
+			assertSelected := func(name string) {
+				t.Helper()
+				if name == "" {
+					wait(`document.querySelector('#roster-selected').textContent==='' && !document.querySelector('#bare button[aria-current]')`, "no roster aria-current initially")
+					return
+				}
+				wait(fmt.Sprintf(`(() => {
+				const current = document.querySelectorAll('#bare button[aria-current]');
+				const expected = %q;
+				return document.querySelector('#roster-selected').textContent === expected &&
+					current.length === 1 &&
+					current[0].textContent === expected &&
+					current[0].getAttribute('aria-current') === 'true';
+				})()`, name), "roster aria-current "+name)
+			}
+			assertUnkeyed := func(expected string) {
+				t.Helper()
+				wait(fmt.Sprintf(`(() => {
+					const rows = Array.from(document.querySelectorAll('#unkeyed li'));
+					const expected = %q;
+					return rows.every(row => row.dataset.name === row.textContent) &&
+						rows.map(row => row.dataset.name).join(',') === expected &&
+						document.querySelector('#roster-count').textContent === String(rows.length) &&
+						document.querySelector('#roster-marks').textContent === 'Rows:' + '+'.repeat(rows.length) + '.';
+				})()`, expected), "unkeyed roster "+expected)
+			}
 			click("#sibling-inc")
 			wait(`document.querySelector('#sibling-count').textContent==='1'`, "sibling island counter")
 			click("#imported-map-show")
@@ -76,20 +102,35 @@ func TestProductionBuildHydratesIslandsAcrossFiles(t *testing.T) {
 			wait(`!document.querySelector('#equation')`, "foreign subtree removal")
 			click("#foreign-toggle")
 			wait(islandsFilesForeignNamespaces, "foreign subtree re-creation")
+			assertSelected("")
 			click("#roster-add")
 			wait(`document.querySelectorAll('#bare tr.row').length===4`, "row insertion")
+			assertUnkeyed("ada,bo,cy,di")
 			click("#roster-remove")
-			wait(`Array.from(document.querySelectorAll('#bare tr.row'),n=>n.textContent).join(',')==='ada,cy'`, "row removal")
-			page.eval(t, `window.__islandsFilesAda=Array.from(document.querySelectorAll('#bare tr.row')).find(n=>n.textContent==='ada')`, nil)
+			wait(`Array.from(document.querySelectorAll('#bare tr.row'),n=>n.querySelector("button").textContent).join(',')==='ada,cy'`, "row removal")
+			assertUnkeyed("ada,cy")
+			page.eval(t, `Array.from(document.querySelectorAll('#bare tr.row')).find(n=>n.querySelector("button").textContent==='cy').querySelector('button').click()`, nil)
+			assertSelected("cy")
+			page.eval(t, `window.__islandsFilesAda=Array.from(document.querySelectorAll('#bare tr.row')).find(n=>n.querySelector("button").textContent==='ada')`, nil)
 			click("#roster-reorder")
-			wait(`Array.from(document.querySelectorAll('#bare tr.row'),n=>n.textContent).join(',')==='cy,ada,bo' && document.querySelectorAll('#bare tr.row')[1]===window.__islandsFilesAda`, "keyed row identity and reorder")
+			wait(`Array.from(document.querySelectorAll('#bare tr.row'),n=>n.querySelector("button").textContent).join(',')==='cy,ada,bo' && document.querySelectorAll('#bare tr.row')[1]===window.__islandsFilesAda`, "keyed row identity and reorder")
+			assertUnkeyed("cy,ada,bo")
+			assertSelected("cy")
 			page.eval(t, `document.querySelectorAll('#bare tr.row')[1].querySelector('button').click()`, nil)
-			wait(`document.querySelector('#roster-selected').textContent==='ada'`, "moved ada row click selects ada")
+			assertSelected("ada")
+			click("#roster-clear")
+			assertUnkeyed("")
+			click("#roster-reorder")
+			assertUnkeyed("cy,ada,bo")
+			assertSelected("ada")
+			wait(`document.querySelector('#section-summary').textContent==='Rows: end'`, "initial section summary Rows: end")
 			for i := 0; i < 3; i++ {
 				click("#section-toggle")
 				wait(`Array.from(document.querySelectorAll('#split-table tr'),n=>n.textContent).join(',')==='left,middle,right' && document.querySelector('#split-middle').parentElement.id==='split-table'`, "explicit middle section preserves row order")
+				wait(`document.querySelector('#section-summary').textContent==='Rows: middle end'`, "section summary Rows: middle end")
 				click("#section-toggle")
 				wait(`!document.querySelector('#split-middle') && Array.from(document.querySelectorAll('#split-table tr'),n=>n.textContent).join(',')==='left,right'`, "section removal preserves trailing row")
+				wait(`document.querySelector('#section-summary').textContent==='Rows: end'`, "section summary Rows: end")
 			}
 			if errors := page.PageErrors(); len(errors) > 0 {
 				t.Fatalf("page errors: %v", errors)

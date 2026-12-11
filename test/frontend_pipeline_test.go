@@ -1,10 +1,12 @@
 package test
 
 import (
+	"strconv"
 	"testing"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/client/bridge"
+	"m31labs.dev/gosx/client/vm"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/island/program"
 )
@@ -220,14 +222,28 @@ func TestFrontendLenBuiltinFromSource(t *testing.T) {
 //gosx:island
 func Lengths() Node {
 	items := signal.New([]string{"source", "trace", "runtime"})
+	shown := signal.New(0)
+	refresh := func() { shown.Set(len(items.Get())) }
 	return <div>
-		<span>{len(items.Get())}</span>
+		<span>{shown.Get()}</span>
+		<button onClick={refresh}>show</button>
 	</div>
 }`)
 
 	if b == nil {
 		t.Fatal("expected hydrated bridge")
 	}
+	patches, err := b.DispatchAction("test-0", "refresh", "{}")
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	for _, p := range patches {
+		if p.Kind == vm.PatchSetText && p.Text == "3" {
+			return
+		}
+	}
+	pj, _ := bridge.MarshalPatches(patches)
+	t.Fatalf("expected a text patch rendering len(items) as 3, got patches %s", pj)
 }
 
 func TestFrontendBinaryRoundTrip(t *testing.T) {
@@ -606,6 +622,16 @@ func Counter() Node {
 		pj, _ := bridge.MarshalPatches(patches)
 		if len(pj) == 0 {
 			t.Fatalf("dispatch %d: empty patch JSON", i)
+		}
+		want := strconv.Itoa(i + 1)
+		found := false
+		for _, p := range patches {
+			if p.Kind == vm.PatchSetText && p.Text == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("dispatch %d: expected counter text %q, got patches %s", i, want, pj)
 		}
 	}
 

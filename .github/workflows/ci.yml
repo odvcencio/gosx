@@ -29,6 +29,7 @@ jobs:
       wasm: ${{ steps.paths.outputs.wasm }}
       browser: ${{ steps.paths.outputs.browser }}
       nested_mods: ${{ steps.paths.outputs.nested_mods }}
+      fuzz: ${{ steps.paths.outputs.fuzz }}
 
     steps:
       - name: Check out pull request merge commit
@@ -82,13 +83,17 @@ jobs:
           emit_flag js_client client/ island/ server/ hydrate/ cmd/buildbootstrap/ \
             internal/runtimebundle/ perf/
           emit_flag scene3d scene/ client/runtime/scene3d/ \
-            ':(glob)client/js/bootstrap-src/*scene3d*' engine/ assetpipe/ vessel/ \
+            ':(glob)client/js/bootstrap-src/*scene3d*' \
+            ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \
             motion/ physics/ island/scene_preload.go
           emit_flag wasm client/wasm/ client/vm/ client/runtime/wasm/ cmd/gosx/ \
-            island/ ir/ game/ crdt/ hub/ netplay/
+            island/ ir/ game/ crdt/ hub/ netplay/ motion/ physics/ det/ vessel/ \
+            ':(glob)client/js/*parity*'
           emit_flag browser client/ island/ server/ route/ router/ hydrate/ \
             session/ auth/ form/ scene/ examples/
-          emit_flag nested_mods netplay/webrtc/ ':(glob)**/go.mod'
+          emit_flag nested_mods netplay/webrtc/ hub/webtransport/ editor/ build/ \
+            examples/native-webgpu/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
+          emit_flag fuzz server/ telemetry/ session/ crdt/ physics/ route/ client/vm/
 
   release-gate:
     runs-on: ubuntu-latest
@@ -123,8 +128,14 @@ jobs:
           if ! git cat-file -e "${EVENT_HEAD_SHA}^{commit}" 2>/dev/null; then
             git fetch --quiet --no-tags --depth=1 origin "$EVENT_HEAD_SHA"
           fi
-          echo "checking whitespace in ${EVENT_NAME} patch ${base_sha}..${EVENT_HEAD_SHA}"
-          git diff --check "$base_sha" "$EVENT_HEAD_SHA"
+          head_sha="$EVENT_HEAD_SHA"
+          if [ "$EVENT_NAME" = pull_request ]; then
+            # PRs: compare the base with the checked-out merge commit, not
+            # the head tree, so base-only changes are not blamed on the PR.
+            head_sha="$(git rev-parse HEAD)"
+          fi
+          echo "checking whitespace in ${EVENT_NAME} patch ${base_sha}..${head_sha}"
+          git diff --check "$base_sha" "$head_sha"
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -234,7 +245,7 @@ jobs:
   # a fail-safe above that cold-cache link, not an expected duration.
   go-desktop-fuzz:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.fuzz == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -1206,6 +1217,7 @@ jobs:
       - browser-tests
       - browser-tests-b
       - browser-tests-c
+      - water-webgpu-certification
     timeout-minutes: 5
 
     steps:
@@ -1236,12 +1248,16 @@ jobs:
           BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
           BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests-b.result }}
           BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-c.result }}
+          WATER_WEBGPU_CERTIFICATION_RESULT: ${{ needs.water-webgpu-certification.result }}
+          WATER_WEBGPU_RUNNER_ENABLED: ${{ vars.WATER_WEBGPU_RUNNER != '' }}
+          REF: ${{ github.ref }}
           DESKTOP: ${{ needs.changes.outputs.desktop }}
           JS_CLIENT: ${{ needs.changes.outputs.js_client }}
           SCENE3D: ${{ needs.changes.outputs.scene3d }}
           WASM: ${{ needs.changes.outputs.wasm }}
           BROWSER: ${{ needs.changes.outputs.browser }}
           NESTED_MODS: ${{ needs.changes.outputs.nested_mods }}
+          FUZZ: ${{ needs.changes.outputs.fuzz }}
         run: |
           set -eu
           if [ "$DRAFT_PULL_REQUEST" = true ]; then
@@ -1273,14 +1289,17 @@ jobs:
             "scene3d-v1-adapter-proof=$SCENE3D_V1_ADAPTER_PROOF_RESULT" \
             "browser-tests=$BROWSER_TESTS_RESULT" \
             "browser-tests-b=$BROWSER_TESTS_B_RESULT" \
-            "browser-tests-c=$BROWSER_TESTS_C_RESULT"
+            "browser-tests-c=$BROWSER_TESTS_C_RESULT" \
+            "water-webgpu-certification=$WATER_WEBGPU_CERTIFICATION_RESULT"
           do
             case "$result" in
               *=success) continue ;;
               *=skipped)
                 if [ "$EVENT_NAME" = pull_request ]; then
                   case "${result%=*}" in
-                    desktop-macos|go-desktop-fuzz) [ "$DESKTOP" = false ] && continue ;;
+                    desktop-macos) [ "$DESKTOP" = false ] && continue ;;
+                    go-desktop-fuzz) [ "$DESKTOP" = false ] && [ "$FUZZ" = false ] && continue ;;
+                    water-webgpu-certification) continue ;;
                     js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
                     js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
                     wasm-tests) [ "$WASM" = false ] && continue ;;
@@ -1289,6 +1308,16 @@ jobs:
                     go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
                     go-race-cli|go-runtime-without-bundles) continue ;;
                   esac
+                fi
+                if [ "${result%=*}" = water-webgpu-certification ]; then
+                  # Trusted-refs-only job: a skip is fine when the runner is
+                  # disabled or this ref/event cannot run it.
+                  if [ "$WATER_WEBGPU_RUNNER_ENABLED" != true ]; then continue; fi
+                  case "$REF" in
+                    refs/heads/main|refs/heads/master) ;;
+                    *) continue ;;
+                  esac
+                  if [ "$EVENT_NAME" = pull_request ]; then continue; fi
                 fi
                 ;;
             esac
@@ -1387,7 +1416,7 @@ jobs:
   # GitHub runners use SwiftShader and cannot produce meaningful WebGPU frame
   # timing. Set WATER_WEBGPU_RUNNER to the runner label to enable this job.
   water-webgpu-certification:
-    if: ${{ vars.WATER_WEBGPU_RUNNER != '' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ vars.WATER_WEBGPU_RUNNER != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
     runs-on: ${{ vars.WATER_WEBGPU_RUNNER }}
     timeout-minutes: 15
 
@@ -1404,5 +1433,6 @@ jobs:
       - name: Certify water on hardware WebGPU
         env:
           GOSX_WATER_E2E_REQUIRE_WEBGPU: "1"
+          GOSX_REQUIRE_CHROME: "1"
           GOSX_E2E_CHROME: ${{ vars.WATER_WEBGPU_CHROME }}
         run: go test -tags e2e -timeout 30m -run 'TestWater' ./e2e

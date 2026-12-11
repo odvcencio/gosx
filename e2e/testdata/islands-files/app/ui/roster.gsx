@@ -16,6 +16,7 @@ func Roster() Node {
 		<button id="roster-add" onClick={add}>Add</button>
 		<button id="roster-remove" onClick={remove}>Remove</button>
 		<button id="roster-reorder" onClick={reorder}>Reorder</button>
+		<button id="roster-clear" onClick={func() { names.Set([]string{}) }}>Clear</button>
 		<p id="roster-selected">{selected.Get()}</p>
 		<table id="full">
 			<thead><tr><th>name</th></tr></thead>
@@ -23,7 +24,20 @@ func Roster() Node {
 			<tfoot><tr><td>{len(names.Get())} names</td></tr></tfoot>
 		</table>
 		<table id="bare">
-			<Each of={names.Get()} as="name"><tr class="row" key={name}><td><button onClick={func() { selected.Set(name) }}>{name}</button></td></tr></Each>
+			<Each of={names.Get()} as="name">
+				<tr class="row" key={name}>
+					<td>
+						<button aria-current={selected.Get() == name ? "true" : nil} onClick={func() { selected.Set(name) }}>{name}</button>
+					</td>
+				</tr>
+			</Each>
 		</table>
+		<ol id="unkeyed">
+			<Each of={names.Get()} as="name">
+				<li data-name={name}>{name}</li>
+			</Each>
+		</ol>
+		<p id="roster-count">{len(names.Get())}</p>
+		<p id="roster-marks">Rows:<Each of={names.Get()} as="name">+</Each>.</p>
 	</section>
 }

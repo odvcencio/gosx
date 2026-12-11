@@ -223,26 +223,41 @@ type framePerformance struct {
 	P99     float64 `json:"p99"`
 }
 
-func sampleWaterFramePerformance(t *testing.T, page *browserPage, sampleCount int) framePerformance {
-	t.Helper()
-	var intervals []float64
-	page.eval(t, fmt.Sprintf(`new Promise((resolve) => {
-    const samples = [];
-    let previous = 0;
-    let warmup = 20;
-    function frame(now) {
-      if (warmup > 0) {
-        warmup--;
-      } else if (previous > 0) {
-        samples.push(now - previous);
-      }
-      previous = now;
-      if (samples.length >= %d) resolve(samples);
-      else requestAnimationFrame(frame);
-    }
-    requestAnimationFrame(frame);
-  })`, sampleCount), &intervals)
+type waterFrameSample struct {
+	Seq float64 `json:"seq"`
+	Now float64 `json:"now"`
+}
 
+// waterFrameIntervals converts per-callback samples to intervals between
+// distinct rendered water frames (by frame sequence), dropping callbacks
+// that produced no new frame.
+func waterFrameIntervals(samples []waterFrameSample) []float64 {
+	var intervals []float64
+	var lastSeq, lastNow float64
+	seen := false
+	for _, s := range samples {
+		if seen && s.Seq == lastSeq {
+			continue
+		}
+		if seen {
+			if d := s.Now - lastNow; d > 0 {
+				intervals = append(intervals, d)
+			}
+		}
+		seen = true
+		lastSeq, lastNow = s.Seq, s.Now
+	}
+	return intervals
+}
+
+func framePerformanceFromSamples(samples []waterFrameSample) framePerformance {
+	return framePerformanceFromIntervals(waterFrameIntervals(samples))
+}
+
+func framePerformanceFromIntervals(intervals []float64) framePerformance {
+	if len(intervals) == 0 {
+		return framePerformance{}
+	}
 	sorted := append([]float64(nil), intervals...)
 	sort.Float64s(sorted)
 	mean := 0.0
@@ -266,6 +281,55 @@ func sampleWaterFramePerformance(t *testing.T, page *browserPage, sampleCount in
 		Mean:    mean,
 		P95:     percentile(0.95),
 		P99:     percentile(0.99),
+	}
+}
+
+func sampleWaterFramePerformance(t *testing.T, page *browserPage, sampleCount int) framePerformance {
+	t.Helper()
+	var samples []waterFrameSample
+	page.eval(t, fmt.Sprintf(`new Promise((resolve) => {
+    const samples = [];
+    let lastSeq = null;
+    let settled = false;
+    const finish = () => { if (!settled) { settled = true; resolve(samples); } };
+    const seq = () => {
+      const el = document.querySelector("[data-gosx-scene3d-mounted]") ||
+        document.querySelector("[data-gosx-scene3d-water-renderer]");
+      return Number(el?.__gosxScene3DWaterFrameSeq ||
+        el?.getAttribute("data-gosx-scene3d-water-frame-seq") || 0);
+    };
+    function frame(now) {
+      const s = seq();
+      if (lastSeq === null || s !== lastSeq) {
+        samples.push({seq: s, now});
+        lastSeq = s;
+      }
+      if (samples.length >= %d) finish();
+      else if (!settled) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    setTimeout(finish, 15000);
+  })`, sampleCount), &samples)
+	return framePerformanceFromSamples(samples)
+}
+
+// F7: callbacks at 60 Hz with the water frame advancing every other
+// callback must report ~30 FPS, not the callback rate.
+func TestWaterFramePerformanceUsesRenderedFrames(t *testing.T) {
+	var samples []waterFrameSample
+	seq := 0.0
+	for i := 0; i < 300; i++ {
+		if i%2 == 0 {
+			seq++
+		}
+		samples = append(samples, waterFrameSample{Seq: seq, Now: float64(i) * 1000 / 60})
+	}
+	perf := framePerformanceFromSamples(samples)
+	if perf.FPS < 28 || perf.FPS > 32 {
+		t.Fatalf("FPS = %.2f, want approximately 30 (rendered frames, not callbacks): %+v", perf.FPS, perf)
+	}
+	if perf.Mean < 30 || perf.Mean > 36 {
+		t.Fatalf("mean interval = %.2fms, want approximately 33.3ms: %+v", perf.Mean, perf)
 	}
 }
 
