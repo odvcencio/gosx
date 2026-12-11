@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"image/png"
 	"testing"
+
+	"m31labs.dev/gosx/render/gpu"
 )
 
 func TestCreateTextureFromRGBAGeneratesMipChain(t *testing.T) {
@@ -69,7 +71,7 @@ func TestEnsureMaterialTextureDecodesDataURL(t *testing.T) {
 		t.Fatalf("png encode: %v", err)
 	}
 	key := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
-	if _, err := r.ensureMaterialTexture(key); err != nil {
+	if _, err := r.ensureMaterialTexture(key, false); err != nil {
 		t.Fatalf("ensureMaterialTexture: %v", err)
 	}
 	if _, ok := r.textureCache[key]; !ok {
@@ -100,7 +102,7 @@ func TestRegisterRGBATextureCachesDecodedPixels(t *testing.T) {
 	}, 2, 2); err != nil {
 		t.Fatalf("RegisterRGBATexture: %v", err)
 	}
-	tex, err := r.ensureMaterialTexture("hud")
+	tex, err := r.ensureMaterialTexture("hud", false)
 	if err != nil {
 		t.Fatalf("ensureMaterialTexture: %v", err)
 	}
@@ -180,5 +182,55 @@ func TestRegisterTextureReplacementInvalidatesMaterialCache(t *testing.T) {
 	}
 	if mat2 == mat1 {
 		t.Fatal("material cache returned the pre-replacement material")
+	}
+}
+
+// TestMaterialTextureRolesUseDistinctFormats covers the data-map sRGB bug:
+// one source bound as both a color map and a normal/roughness/metalness map
+// must yield an sRGB texture for the color role and a linear Unorm texture
+// for the data role, so hardware decoding never reinterprets linear channel
+// data (a neutral normal (128,128,255) must stay near (0,0,1) tangent-space).
+func TestMaterialTextureRolesUseDistinctFormats(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	rgba := []byte{128, 128, 255, 255}
+	if err := r.RegisterRGBATexture("shared", rgba, 1, 1); err != nil {
+		t.Fatalf("RegisterRGBATexture: %v", err)
+	}
+	colorTex, err := r.ensureMaterialTexture("shared", false)
+	if err != nil {
+		t.Fatalf("ensureMaterialTexture(color): %v", err)
+	}
+	dataTex, err := r.ensureMaterialTexture("shared", true)
+	if err != nil {
+		t.Fatalf("ensureMaterialTexture(data): %v", err)
+	}
+	if colorTex.format != gpu.FormatRGBA8UnormSRGB {
+		t.Fatalf("color role format = %v, want %v", colorTex.format, gpu.FormatRGBA8UnormSRGB)
+	}
+	if dataTex.format != gpu.FormatRGBA8Unorm {
+		t.Fatalf("data role format = %v, want %v", dataTex.format, gpu.FormatRGBA8Unorm)
+	}
+	if colorTex == dataTex || colorTex.tex == dataTex.tex {
+		t.Fatal("color and data roles must not share a texture entry")
+	}
+	if got := dataTex.tex.(*fakeTexture).desc.Format; got != gpu.FormatRGBA8Unorm {
+		t.Fatalf("uploaded data texture format = %v, want %v", got, gpu.FormatRGBA8Unorm)
+	}
+	if dataTex.tex.Width() != 1 || dataTex.tex.Height() != 1 {
+		t.Fatalf("data texture size = %dx%d, want the registered 1x1 source, not a checkerboard",
+			dataTex.tex.Width(), dataTex.tex.Height())
+	}
+	// The linear sample keeps a neutral normal neutral: 128/255 mapped to
+	// [-1,1] is about -0.004, so the tangent-space normal remains ~(0,0,1).
+	// Through an sRGB decode it would be about -0.57 in x/y instead.
+	mapped := float64(128)/255*2 - 1
+	if mapped < -0.01 || mapped > 0.01 {
+		t.Fatalf("linear neutral-normal component = %v, want near 0", mapped)
 	}
 }

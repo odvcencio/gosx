@@ -89,7 +89,7 @@ func (r *Renderer) LoadKTX2Texture(data []byte) (*textureResources, error) {
 	}
 
 	viewDesc := ktx2TextureViewDesc(img, gpuFormat)
-	return &textureResources{tex: tex, view: tex.CreateViewDesc(viewDesc), viewDimension: viewDesc.Dimension}, nil
+	return &textureResources{tex: tex, view: tex.CreateViewDesc(viewDesc), viewDimension: viewDesc.Dimension, format: gpuFormat}, nil
 }
 
 // RegisterKTX2Texture loads a KTX2 payload and caches it under key for later
@@ -104,9 +104,7 @@ func (r *Renderer) RegisterKTX2Texture(key string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if old := r.textureCache[key]; old != nil && old.tex != nil {
-		old.tex.Destroy()
-	}
+	r.evictTextureCacheEntries(key)
 	r.textureCache[key] = res
 	r.invalidateMaterialCacheForTexture(key)
 	return nil

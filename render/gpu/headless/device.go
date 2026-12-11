@@ -86,8 +86,15 @@ type Surface struct {
 
 // Satisfaction of gpu.Device ------------------------------------------------
 
-func (d *Device) Queue() gpu.Queue                          { return d.queue }
-func (d *Device) PreferredSurfaceFormat() gpu.TextureFormat { return gpu.FormatRGBA8UnormSRGB }
+func (d *Device) Queue() gpu.Queue { return d.queue }
+
+// PreferredSurfaceFormat returns the linear Unorm format, matching the
+// preferred canvas format a real WebGPU device reports. render/bundle
+// encodes sRGB in software for a non-sRGB surface (when SRGBColors is on),
+// so advertising sRGB here instead would skip that encoding while this
+// backend stored raw linear bytes — darkening SRGBColors frames. Explicit
+// sRGB textures still encode on store (see encodesSRGB in postfx.go).
+func (d *Device) PreferredSurfaceFormat() gpu.TextureFormat { return gpu.FormatRGBA8Unorm }
 func (d *Device) SupportsTextureFormat(format gpu.TextureFormat) bool {
 	switch format {
 	case gpu.FormatRGBA8Unorm, gpu.FormatRGBA8UnormSRGB,
@@ -852,6 +859,9 @@ func copyTextureToFramebuffer(src *Texture, dst *image.RGBA) {
 	bounds := dst.Bounds()
 	w := min(src.width, bounds.Dx())
 	h := min(src.height, bounds.Dy())
+	// The framebuffer is the non-sRGB surface (see PreferredSurfaceFormat),
+	// so sources store verbatim; bundle's software encoding already happened
+	// in the present pass when SRGBColors is on.
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			srcOff := (y*src.width + x) * 4
@@ -871,15 +881,24 @@ func copyTextureToTexture(src, dst *Texture) {
 	}
 	w := min(src.width, dst.width)
 	h := min(src.height, dst.height)
+	// A linear source landing in an sRGB destination encodes on store, as
+	// hardware would; every other pairing copies verbatim.
+	encode := isSRGBFormat(dst.format) && !isSRGBFormat(src.format)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			srcOff := (y*src.width + x) * 4
-			writeTextureRGBA(dst, -1, x, y, color.RGBA{
+			col := color.RGBA{
 				R: src.rgba[srcOff+0],
 				G: src.rgba[srcOff+1],
 				B: src.rgba[srcOff+2],
 				A: src.rgba[srcOff+3],
-			})
+			}
+			if encode {
+				col.R = srgbEncodeByte(col.R)
+				col.G = srgbEncodeByte(col.G)
+				col.B = srgbEncodeByte(col.B)
+			}
+			writeTextureRGBA(dst, -1, x, y, col)
 		}
 	}
 }
@@ -2281,6 +2300,10 @@ func (m materialState) resolve(vertex [3]float32, uv [2]float32) [4]float32 {
 }
 
 type sceneLighting struct {
+	// viewProj is the camera view-projection from the Scene uniform. The PCF
+	// cascade selection reads view depth from its w lane, exactly as litWGSL
+	// reads out.pos.w; the single-tap path selects by radial distance instead.
+	viewProj       [16]float32
 	lightViewProjs [3][16]float32
 	cameraPos      [3]float32
 	lightDir       [3]float32
@@ -2427,6 +2450,7 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			if offset < 0 || offset+sceneUniformSize > len(buf.data) {
 				continue
 			}
+			state.viewProj = readMat4At(buf, offset)
 			for i := range state.lightViewProjs {
 				state.lightViewProjs[i] = readMat4At(buf, offset+64+i*64)
 			}
@@ -3054,8 +3078,39 @@ func (l sceneLighting) sampleShadow(worldPos [3]float32) float32 {
 	return minF(l.sampleCascadeShadow(worldPos), l.sampleStaticShadow(worldPos))
 }
 
+// sampleCascadeShadow mirrors sampleShadow in litWGSL. With PCF off it
+// selects a cascade by radial distance from the camera and takes one tap.
+// With PCF on (lightParams.z) it selects by view depth (the clip-space w the
+// vertex shader emits), blends across the far edge of the selected cascade
+// band, and takes the four rotated taps of sampleShadowCascade.
 func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
-	cascade := l.pickCascade(worldPos)
+	if l.lightParams[2] <= 0 {
+		return l.sampleCascadeTap(worldPos, l.pickCascade(worldPos))
+	}
+	viewZ := transformToClip(l.viewProj, worldPos)[3]
+	idx := l.pickCascadeViewZ(viewZ)
+	if l.cascadeSplits[2] > 0 && viewZ >= l.cascadeSplits[2] {
+		return 1
+	}
+	far := l.cascadeSplits[idx]
+	var near float32
+	if idx > 0 {
+		near = l.cascadeSplits[idx-1]
+	}
+	band := maxF((far-near)*0.12, 0.0001)
+	t := clamp01f((viewZ - (far - band)) / band)
+	current := l.sampleCascadePCF(worldPos, idx)
+	if t <= 0 {
+		return current
+	}
+	if idx == 2 {
+		return mix(current, 1, t)
+	}
+	return mix(current, l.sampleCascadePCF(worldPos, idx+1), t)
+}
+
+// sampleCascadeTap is the single comparison tap of sampleShadowCascade.
+func (l sceneLighting) sampleCascadeTap(worldPos [3]float32, cascade int) float32 {
 	proj, ok := transformToNDC(l.lightViewProjs[cascade], worldPos)
 	if !ok || pointOutsideClip(proj[2]) {
 		return 1
@@ -3073,6 +3128,49 @@ func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
 	// depth has to travel through the same mapping the raster write uses.
 	bias := float32(0.003 + float32(0.003*float32(cascade)))
 	return sampleShadowCompare(l.shadow, layer, u, v, ndcToDepth(proj[2])-bias)
+}
+
+// sampleCascadePCF is the four-tap branch of sampleShadowCascade: the same
+// bias, applied inside the depth remap as the shader applies it, sampled at
+// the two rotated texel offsets and their negations.
+func (l sceneLighting) sampleCascadePCF(worldPos [3]float32, cascade int) float32 {
+	proj, ok := transformToNDC(l.lightViewProjs[cascade], worldPos)
+	if !ok || pointOutsideClip(proj[2]) {
+		return 1
+	}
+	u := proj[0]*0.5 + 0.5
+	v := 0.5 - proj[1]*0.5
+	if u < 0 || u > 1 || v < 0 || v > 1 {
+		return 1
+	}
+	layer := cascade
+	if l.shadowLayer >= 0 {
+		layer = l.shadowLayer
+	}
+	bias := float32(0.003 + float32(0.003*float32(cascade)))
+	depthRef := (proj[2]-bias)*0.5 + 0.5
+	texelX := 1 / float32(l.shadow.width)
+	texelY := 1 / float32(l.shadow.height)
+	aU, aV := 0.85*texelX, 0.35*texelY
+	bU, bV := -0.35*texelX, 0.85*texelY
+	return 0.25 * (sampleShadowCompare(l.shadow, layer, u+aU, v+aV, depthRef) +
+		sampleShadowCompare(l.shadow, layer, u-aU, v-aV, depthRef) +
+		sampleShadowCompare(l.shadow, layer, u+bU, v+bV, depthRef) +
+		sampleShadowCompare(l.shadow, layer, u-bU, v-bV, depthRef))
+}
+
+// pickCascadeViewZ selects a cascade by view depth, the PCF path's measure.
+func (l sceneLighting) pickCascadeViewZ(viewZ float32) int {
+	if l.cascadeSplits[0] > 0 && viewZ < l.cascadeSplits[0] {
+		return 0
+	}
+	if l.cascadeSplits[1] > 0 && viewZ < l.cascadeSplits[1] {
+		return 1
+	}
+	if l.cascadeSplits[2] > 0 {
+		return 2
+	}
+	return 0
 }
 
 // sampleStaticShadow reads the static layer, the way sampleStaticShadow in

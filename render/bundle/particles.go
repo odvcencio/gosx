@@ -222,6 +222,9 @@ fn vs_main(
 
   var out : VSOut;
   out.pos = scene.viewProj * vec4<f32>(world, 1.0);
+  // viewProj carries OpenGL clip depth (-w..w); remap z into WebGPU's 0..w
+  // range at the pass boundary. CPU/headless clipping consumes the GL form.
+  out.pos.z = (out.pos.z + out.pos.w) * 0.5;
   let rgb = mix(scene.colorStart.rgb * scene.colorStart.a,
                 scene.colorEnd.rgb   * scene.colorEnd.a,   t);
   // Alpha fades at spawn + death so the billboards don't pop in/out.

@@ -277,3 +277,60 @@ func brightPassProbeBindGroup(t *testing.T, threshold, grey float32) *BindGroup 
 		{Binding: 4, Buffer: uniform, Size: 16},
 	}}}
 }
+
+// TestHeadlessSRGBStoreEncodesLinear covers the missing display transfer.
+// bundle disables its software sRGB encoding for an sRGB surface because
+// hardware encodes on store, but this device advertised an sRGB surface
+// while storing raw linear bytes, so an SRGBColors frame (flat linear
+// 0.25) landed in the framebuffer as byte 64 instead of about 137. The
+// device now advertises the non-sRGB surface format a real canvas reports,
+// engaging bundle's software encoding; stores into explicitly sRGB textures
+// still encode on store, and linear attachments stay raw.
+func TestHeadlessSRGBStoreEncodesLinear(t *testing.T) {
+	if got := (&Device{}).PreferredSurfaceFormat(); got != gpu.FormatRGBA8Unorm {
+		t.Fatalf("PreferredSurfaceFormat = %v, want %v (bundle software-encodes for a non-sRGB surface)", got, gpu.FormatRGBA8Unorm)
+	}
+
+	// The trigger: SRGBColors on, linear tone mapping at exposure 1, a flat
+	// field whose linear channel is 64/255 (background #404040). The final
+	// framebuffer byte must be the sRGB encoding, about 137, not raw 64.
+	device, surface := New(24, 16)
+	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface, SRGBColors: true})
+	if err != nil {
+		t.Fatalf("bundle.New: %v", err)
+	}
+	defer renderer.Destroy()
+	frame := toneProbeScene("#404040", "linear", 1)
+	if err := renderer.Frame(frame, 24, 16, 0); err != nil {
+		t.Fatalf("Frame: %v", err)
+	}
+	if got := device.Framebuffer().RGBAAt(12, 8).R; got < 136 || got > 138 {
+		t.Fatalf("SRGBColors flat field presented red %d, want about 137 (raw linear would be 64)", got)
+	}
+
+	// Stores into an explicitly sRGB texture encode; linear stays raw.
+	shade := func([2]float32) [3]float32 { return [3]float32{0.25, 0.25, 0.25} }
+	srgbTexDev, _ := New(2, 2)
+	srgbGPU, err := srgbTexDev.CreateTexture(gpu.TextureDesc{
+		Width: 2, Height: 2, Format: gpu.FormatRGBA8UnormSRGB,
+	})
+	if err != nil {
+		t.Fatalf("CreateTexture(sRGB): %v", err)
+	}
+	srgbTex := srgbGPU.(*Texture)
+	runPostPass(postTarget{tex: srgbTex, w: 2, h: 2}, shade)
+	if got := readTextureRGBA(srgbTex, -1, 0, 0).R; got < 136 || got > 138 {
+		t.Fatalf("sRGB texture store of linear 0.25 = %d, want about 137", got)
+	}
+	linGPU, err := srgbTexDev.CreateTexture(gpu.TextureDesc{
+		Width: 2, Height: 2, Format: gpu.FormatRGBA8Unorm,
+	})
+	if err != nil {
+		t.Fatalf("CreateTexture(linear): %v", err)
+	}
+	linearTex := linGPU.(*Texture)
+	runPostPass(postTarget{tex: linearTex, w: 2, h: 2}, shade)
+	if got := readTextureRGBA(linearTex, -1, 0, 0).R; got < 63 || got > 65 {
+		t.Fatalf("linear texture store of 0.25 = %d, want about 64 (no transfer)", got)
+	}
+}

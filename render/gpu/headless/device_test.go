@@ -1051,3 +1051,51 @@ func TestOversizedParticleCoversSmallTargetPromptly(t *testing.T) {
 		}
 	}
 }
+
+// TestHeadlessShadowPCFHonorsLightParams covers the headless PCF omission:
+// Renderer.Frame writes Config.ShadowPCF into lightParams.z, and litWGSL
+// switches to four rotated taps (plus view-depth cascade selection) when it
+// is set. The headless sampler used to ignore the lane and always take the
+// single radial tap, so toggling ShadowPCF changed nothing headlessly.
+func TestHeadlessShadowPCFHonorsLightParams(t *testing.T) {
+	// 15x15 depth map: the centre texel column is lit (depth 1), every other
+	// column is fully occluding (depth 0). A receiver at the centre samples
+	// lit with the single tap, but the PCF taps straddle the lit column and
+	// blend in shadowed texels on both sides.
+	shadow := &Texture{
+		width:  15,
+		height: 15,
+		layers: 3,
+		format: gpu.FormatDepth32Float,
+		depth:  make([]float32, 15*15*3),
+	}
+	for y := 0; y < 15; y++ {
+		writeDepth(shadow, 0, 7, y, 1)
+	}
+
+	lighting := func(pcf float32) sceneLighting {
+		id := identityMat4()
+		return sceneLighting{
+			viewProj:       id,
+			lightViewProjs: [3][16]float32{id, id, id},
+			cameraPos:      [3]float32{0, 0, -5},
+			cascadeSplits:  [3]float32{10, 20, 30},
+			lightParams:    [4]float32{1, 0, pcf, 0},
+			shadow:         shadow,
+			shadowLayer:    -1,
+		}
+	}
+	receiver := [3]float32{0, 0, 0.2}
+
+	single := lighting(0).sampleCascadeShadow(receiver)
+	if single != 1 {
+		t.Fatalf("single-tap shadow = %v, want 1 (centre texel is lit)", single)
+	}
+	pcf := lighting(1).sampleCascadeShadow(receiver)
+	if pcf == single {
+		t.Fatalf("PCF shadow = %v, want a distinct partial value (the PCF lane was ignored)", pcf)
+	}
+	if pcf <= 0.05 || pcf >= 0.95 {
+		t.Fatalf("PCF shadow = %v, want partial coverage strictly between the taps", pcf)
+	}
+}

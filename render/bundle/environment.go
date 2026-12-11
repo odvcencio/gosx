@@ -58,7 +58,7 @@ func (r *Renderer) environmentTexture(url string) (string, *textureResources, er
 				Dimension:       gpu.TextureViewDimensionCube,
 				ArrayLayerCount: 6,
 			})
-			cube := &textureResources{tex: cached.tex, view: view, viewDimension: gpu.TextureViewDimensionCube}
+			cube := &textureResources{tex: cached.tex, view: view, viewDimension: gpu.TextureViewDimensionCube, format: cached.format}
 			if r.textureCache == nil {
 				r.textureCache = map[string]*textureResources{}
 			}
@@ -141,7 +141,7 @@ func (r *Renderer) createCubeTexture(colors [6][3]byte, label string) (*textureR
 		Dimension:       gpu.TextureViewDimensionCube,
 		ArrayLayerCount: 6,
 	})
-	return &textureResources{tex: tex, view: view, viewDimension: gpu.TextureViewDimensionCube}, nil
+	return &textureResources{tex: tex, view: view, viewDimension: gpu.TextureViewDimensionCube, format: gpu.FormatRGBA8UnormSRGB}, nil
 }
 
 func environmentParams(env engine.RenderEnvironment) [4]float32 {

@@ -91,9 +91,13 @@ func RenderIR(ir scene.SceneIR, opts Options) (*Result, error) {
 // artifacts instead of a live Go value.
 func RenderJSON(data []byte, opts Options) (*Result, error) {
 	var envelope struct {
-		Scene      json.RawMessage `json:"scene"`
-		Background string          `json:"background"`
-		Camera     struct {
+		Scene         json.RawMessage `json:"scene"`
+		Background    string          `json:"background"`
+		Controls      string          `json:"controls"`
+		ControlTarget struct {
+			X, Y, Z float64
+		} `json:"controlTarget"`
+		Camera struct {
 			X, Y, Z                         float64
 			RotationX, RotationY, RotationZ float64
 			FOV, Near, Far                  float64
@@ -110,12 +114,14 @@ func RenderJSON(data []byte, opts Options) (*Result, error) {
 		}
 		if opts.Camera == nil && (envelope.Camera.X != 0 || envelope.Camera.Y != 0 || envelope.Camera.Z != 0 ||
 			envelope.Camera.RotationX != 0 || envelope.Camera.RotationY != 0 || envelope.Camera.RotationZ != 0 ||
-			envelope.Camera.FOV != 0 || envelope.Camera.Near != 0 || envelope.Camera.Far != 0) {
-			opts.Camera = &scene.PerspectiveCamera{
+			envelope.Camera.FOV != 0 || envelope.Camera.Near != 0 || envelope.Camera.Far != 0 ||
+			envelope.Controls != "" || envelope.ControlTarget.X != 0 || envelope.ControlTarget.Y != 0 || envelope.ControlTarget.Z != 0) {
+			camera := resolveAuthoredCamera(scene.PerspectiveCamera{
 				Position: scene.Vec3(envelope.Camera.X, envelope.Camera.Y, envelope.Camera.Z),
-				Rotation: viewRotation(scene.Euler{X: envelope.Camera.RotationX, Y: envelope.Camera.RotationY, Z: envelope.Camera.RotationZ}),
+				Rotation: scene.Euler{X: envelope.Camera.RotationX, Y: envelope.Camera.RotationY, Z: envelope.Camera.RotationZ},
 				FOV:      envelope.Camera.FOV, Near: envelope.Camera.Near, Far: envelope.Camera.Far,
-			}
+			}, envelope.Controls, scene.Vec3(envelope.ControlTarget.X, envelope.ControlTarget.Y, envelope.ControlTarget.Z))
+			opts.Camera = &camera
 		}
 	}
 	opts = normalizeOptions(opts)
@@ -223,15 +229,22 @@ func Bundle(props scene.Props, opts Options) engine.RenderBundle {
 		opts.Background = props.Background
 	}
 	if opts.Camera == nil {
-		camera := props.Camera
-		if camera.Rotation == (scene.Euler{}) && strings.EqualFold(props.Controls, scene.ControlOrbit) {
-			camera.Rotation = lookAtRotation(camera.Position, props.ControlTarget)
-		} else {
-			camera.Rotation = viewRotation(camera.Rotation)
-		}
+		camera := resolveAuthoredCamera(props.Camera, props.Controls, props.ControlTarget)
 		opts.Camera = &camera
 	}
 	return BundleIR(props.SceneIR(), opts)
+}
+
+// resolveAuthoredCamera converts an authored camera into the view-space
+// rotation Options.Camera carries, deriving a look-at rotation
+// for an orbit camera with no explicit rotation.
+func resolveAuthoredCamera(camera scene.PerspectiveCamera, controls string, target scene.Vector3) scene.PerspectiveCamera {
+	if camera.Rotation == (scene.Euler{}) && strings.EqualFold(controls, scene.ControlOrbit) {
+		camera.Rotation = lookAtRotation(camera.Position, target)
+	} else {
+		camera.Rotation = viewRotation(camera.Rotation)
+	}
+	return camera
 }
 
 func lookAtRotation(eye, target scene.Vector3) scene.Euler {
@@ -325,12 +338,13 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		})
 	}
 	for _, mesh := range ir.InstancedMeshes {
+		transforms := decodedFloats(mesh.Transforms, mesh.CompressedTransforms, mesh.TransformStride)
 		if matrix, ok := groupMatrices[mesh.ParentNode]; ok {
-			transforms := make([]float64, len(mesh.Transforms))
-			for i := 0; i+15 < len(transforms); i += 16 {
-				copy(transforms[i:i+16], composeParentMatrix(matrix[:], mesh.Transforms[i:i+16]))
+			parented := make([]float64, len(transforms))
+			for i := 0; i+15 < len(parented); i += 16 {
+				copy(parented[i:i+16], composeParentMatrix(matrix[:], transforms[i:i+16]))
 			}
-			mesh.Transforms = transforms
+			transforms = parented
 		}
 		if diagnostic, ok := geometryDiagnostic(mesh.Kind, mesh.ID); ok {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
@@ -339,7 +353,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		material := materialFromInstance(mesh)
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
 		count := mesh.Count
-		if matrixCount := len(mesh.Transforms) / 16; count <= 0 || count > matrixCount {
+		if matrixCount := len(transforms) / 16; count <= 0 || count > matrixCount {
 			count = matrixCount
 		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
@@ -349,11 +363,13 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Tube: mesh.Tube, Segments: mesh.Segments,
 			RadialSegments: mesh.RadialSegments, TubularSegments: mesh.TubularSegments,
 			MaterialIndex: materialIndex, InstanceCount: count,
-			Transforms: append([]float64(nil), mesh.Transforms...), Colors: colorsToFloats(mesh.Colors),
+			Transforms: append([]float64(nil), transforms...), Colors: colorsToFloats(mesh.Colors),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 		})
 	}
 	for _, points := range ir.Points {
+		points.Positions = decodedFloats(points.Positions, points.CompressedPositions, points.PositionStride)
+		points.Sizes = decodedFloats(points.Sizes, points.CompressedSizes, 0)
 		points.ParentMatrix = parentMatrix(points.ParentNode, points.ParentMatrix)
 		frame.Points = append(frame.Points, engine.RenderPoints{
 			ID: points.ID, Count: points.Count, Positions: transformPointPositions(points),
@@ -399,9 +415,14 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	for _, clip := range ir.Animations {
 		converted := engine.RenderAnimation{Name: clip.Name, Duration: clip.Duration}
 		for _, channel := range clip.Channels {
+			targetID := channel.TargetID
+			if targetID == "" {
+				targetID = strconv.Itoa(channel.TargetNode)
+			}
 			converted.Channels = append(converted.Channels, engine.RenderAnimationChannel{
-				TargetID: strconv.Itoa(channel.TargetNode), Property: channel.Property,
-				Times: append([]float64(nil), channel.Times...), Values: append([]float64(nil), channel.Values...),
+				TargetID: targetID, Property: channel.Property,
+				Times:         append([]float64(nil), decodedFloats(channel.Times, channel.CompressedTimes, 0)...),
+				Values:        append([]float64(nil), decodedFloats(channel.Values, channel.CompressedValues, 0)...),
 				Interpolation: channel.Interpolation,
 			})
 		}
@@ -433,6 +454,33 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	return frame
 }
 
+// decodedFloats returns the raw stream when present, otherwise decodes the
+// compressed stream compressionSceneIR emitted in its place. A stride > 1
+// marks a deinterleaved stream (per-lane/per-component quantization), which
+// is reinterleaved back to record order; a length that is not a whole number
+// of records is left as decoded.
+func decodedFloats(raw []float64, compressed []scene.CompressedArray, stride int) []float64 {
+	if len(raw) > 0 || len(compressed) == 0 {
+		return raw
+	}
+	decoded := scene.DecompressFloat64Array(compressed)
+	if stride > 1 && len(decoded)%stride == 0 {
+		return reinterleaveFloats(decoded, stride)
+	}
+	return decoded
+}
+
+func reinterleaveFloats(data []float64, stride int) []float64 {
+	n := len(data) / stride
+	out := make([]float64, len(data))
+	for c := 0; c < stride; c++ {
+		for i := 0; i < n; i++ {
+			out[i*stride+c] = data[c*n+i]
+		}
+	}
+	return out
+}
+
 func normalizeOptions(opts Options) Options {
 	opts = normalizeSize(opts)
 	if opts.Camera == nil {
@@ -457,9 +505,7 @@ func renderCamera(camera scene.PerspectiveCamera) engine.RenderCamera {
 		fov = 50
 	}
 	// Public Scene3D FOV is authored in degrees; RenderBundle uses radians.
-	if math.Abs(fov) > math.Pi*2 {
-		fov = float64(fov * (math.Pi / 180))
-	}
+	fov = fov * (math.Pi / 180)
 	near, far := camera.Near, camera.Far
 	if near <= 0 {
 		near = 0.1

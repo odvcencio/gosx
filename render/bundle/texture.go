@@ -22,6 +22,16 @@ type textureResources struct {
 	tex           gpu.Texture
 	view          gpu.TextureView
 	viewDimension gpu.TextureViewDimension
+	// format is the color space the texture was uploaded in: sRGB for color
+	// maps, linear Unorm for data maps (normal/roughness/metalness). The two
+	// roles must never share an entry, because hardware sRGB decoding would
+	// reinterpret linear channel data.
+	format gpu.TextureFormat
+	// srcRGBA retains the uploaded pixels for textures registered through
+	// RegisterRGBATexture, so the same source can be re-uploaded in the other
+	// role's format. Nil for every other texture.
+	srcRGBA             []byte
+	srcWidth, srcHeight int
 }
 
 // checkerBytes generates a size×size sRGB checkerboard as RGBA8 bytes. Used
@@ -59,6 +69,15 @@ func whitePixelBytes() []byte {
 // createTextureFromRGBA allocates a 2D sRGB texture sized for RGBA8 input
 // and uploads the pixel bytes. Size must match len(rgba)/4.
 func (r *Renderer) createTextureFromRGBA(rgba []byte, width, height int, label string) (*textureResources, error) {
+	return r.createTextureFromRGBAFormat(rgba, width, height, label, gpu.FormatRGBA8UnormSRGB)
+}
+
+// createTextureFromRGBAFormat is createTextureFromRGBA with an explicit
+// upload format. A zero format means sRGB.
+func (r *Renderer) createTextureFromRGBAFormat(rgba []byte, width, height int, label string, format gpu.TextureFormat) (*textureResources, error) {
+	if format == gpu.FormatUndefined {
+		format = gpu.FormatRGBA8UnormSRGB
+	}
 	if width*height*4 != len(rgba) {
 		return nil, fmt.Errorf("bundle.createTextureFromRGBA: data len %d != %dx%dx4",
 			len(rgba), width, height)
@@ -67,7 +86,7 @@ func (r *Renderer) createTextureFromRGBA(rgba []byte, width, height int, label s
 	tex, err := r.device.CreateTexture(gpu.TextureDesc{
 		Width:         width,
 		Height:        height,
-		Format:        gpu.FormatRGBA8UnormSRGB,
+		Format:        format,
 		Usage:         gpu.TextureUsageTextureBinding | gpu.TextureUsageCopyDst,
 		MipLevelCount: len(mips),
 		Label:         label,
@@ -78,7 +97,7 @@ func (r *Renderer) createTextureFromRGBA(rgba []byte, width, height int, label s
 	for level, mip := range mips {
 		r.device.Queue().WriteTextureLevel(tex, level, mip.Pixels, mip.Width*4, mip.Width, mip.Height)
 	}
-	return &textureResources{tex: tex, view: tex.CreateView(), viewDimension: gpu.TextureViewDimension2D}, nil
+	return &textureResources{tex: tex, view: tex.CreateView(), viewDimension: gpu.TextureViewDimension2D, format: format}, nil
 }
 
 // RegisterRGBATexture uploads caller-supplied RGBA8 pixels and stores them in
@@ -93,12 +112,40 @@ func (r *Renderer) RegisterRGBATexture(key string, rgba []byte, width, height in
 	if err != nil {
 		return err
 	}
-	if old := r.textureCache[key]; old != nil && old.tex != nil {
-		old.tex.Destroy()
-	}
+	res.srcRGBA = append([]byte(nil), rgba...)
+	res.srcWidth, res.srcHeight = width, height
+	r.evictTextureCacheEntries(key)
 	r.textureCache[key] = res
 	r.invalidateMaterialCacheForTexture(key)
 	return nil
+}
+
+// evictTextureCacheEntries destroys and drops every cached variant (color
+// and linear) stored under key.
+func (r *Renderer) evictTextureCacheEntries(key string) {
+	for _, k := range []string{key, materialTextureCacheKey(key, true)} {
+		if old := r.textureCache[k]; old != nil && old.tex != nil {
+			old.tex.Destroy()
+		}
+		delete(r.textureCache, k)
+	}
+}
+
+// materialTextureCacheKey separates the linear (data-map) variant of a source
+// from its sRGB (color-map) entry so one URL can serve both roles.
+func materialTextureCacheKey(url string, linear bool) string {
+	if linear {
+		return url + "\x00linear"
+	}
+	return url
+}
+
+// textureFormatForRole maps a texture role to its upload format.
+func textureFormatForRole(linear bool) gpu.TextureFormat {
+	if linear {
+		return gpu.FormatRGBA8Unorm
+	}
+	return gpu.FormatRGBA8UnormSRGB
 }
 
 // invalidateMaterialCacheForTexture drops every cached material bind group
@@ -147,6 +194,10 @@ func (r *Renderer) invalidateMaterialCacheForTexture(key string) {
 // uploads the result as RGBA8. WebP/AVIF and SVG remain host-decoded inputs
 // through RegisterRGBATexture or KTX2 variants.
 func (r *Renderer) LoadImageTexture(data []byte, label string) (*textureResources, error) {
+	return r.loadImageTexture(data, label, gpu.FormatRGBA8UnormSRGB)
+}
+
+func (r *Renderer) loadImageTexture(data []byte, label string, format gpu.TextureFormat) (*textureResources, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("bundle.LoadImageTexture: decode: %w", err)
@@ -174,7 +225,7 @@ func (r *Renderer) LoadImageTexture(data []byte, label string) (*textureResource
 	if strings.TrimSpace(label) == "" {
 		label = "bundle.texture.image"
 	}
-	return r.createTextureFromRGBA(rgba, width, height, label)
+	return r.createTextureFromRGBAFormat(rgba, width, height, label, format)
 }
 
 type rgbaMipLevel struct {
@@ -247,37 +298,56 @@ func (r *Renderer) ensureFallbackTexture() (*textureResources, error) {
 	return res, nil
 }
 
-// ensureMaterialTexture vends a textureResources for a material's Texture URL.
-// Procedural URL-keyed checkerboards keep the material texture path exercised
-// in pure-Go tests; KTX2 payloads enter through LoadKTX2Texture.
-func (r *Renderer) ensureMaterialTexture(url string) (*textureResources, error) {
+// ensureMaterialTexture vends a textureResources for a material's Texture URL
+// in the color space its role needs: linear=true for data maps (normal,
+// roughness, metalness), false for color maps (base color, emissive). The
+// two roles cache separate entries under the same URL. Procedural URL-keyed
+// checkerboards keep the material texture path exercised in pure-Go tests;
+// KTX2 payloads enter through LoadKTX2Texture.
+func (r *Renderer) ensureMaterialTexture(url string, linear bool) (*textureResources, error) {
 	url = strings.TrimSpace(url)
 	if url == "" {
 		return r.ensureFallbackTexture()
 	}
-	if cached, ok := r.textureCache[url]; ok {
+	format := textureFormatForRole(linear)
+	cacheKey := materialTextureCacheKey(url, linear)
+	if cached, ok := r.textureCache[cacheKey]; ok {
 		return cached, nil
 	}
-	if res, ok, err := r.tryLoadTextureSource(url); err != nil {
+	// A texture registered under the plain key in the requested format (a
+	// linear KTX2 payload, say) already serves this role.
+	if cached, ok := r.textureCache[url]; ok && cached.format == format {
+		return cached, nil
+	} else if ok && cached.srcRGBA != nil {
+		// Same source, other role: re-upload the retained pixels in the
+		// requested format instead of falling through to a checkerboard.
+		res, err := r.createTextureFromRGBAFormat(cached.srcRGBA, cached.srcWidth, cached.srcHeight, "bundle.texture:"+url, format)
+		if err != nil {
+			return nil, err
+		}
+		r.textureCache[cacheKey] = res
+		return res, nil
+	}
+	if res, ok, err := r.tryLoadTextureSource(url, format); err != nil {
 		return nil, err
 	} else if ok {
-		r.textureCache[url] = res
+		r.textureCache[cacheKey] = res
 		return res, nil
 	}
 	// Seed a checker pattern from the URL's hash so different URLs render
 	// visibly different without needing a real decoder.
 	a, b := colorPairFromString(url)
-	res, err := r.createTextureFromRGBA(checkerBytes(64, a, b), 64, 64, "bundle.texture:"+url)
+	res, err := r.createTextureFromRGBAFormat(checkerBytes(64, a, b), 64, 64, "bundle.texture:"+url, format)
 	if err != nil {
 		return nil, err
 	}
-	r.textureCache[url] = res
+	r.textureCache[cacheKey] = res
 	return res, nil
 }
 
-func (r *Renderer) tryLoadTextureSource(key string) (*textureResources, bool, error) {
+func (r *Renderer) tryLoadTextureSource(key string, format gpu.TextureFormat) (*textureResources, bool, error) {
 	if data, ok := decodeDataURLBytes(key); ok {
-		res, err := r.LoadImageTexture(data, "bundle.texture:data")
+		res, err := r.loadImageTexture(data, "bundle.texture:data", format)
 		if err != nil {
 			// SVG/WebP/AVIF data URLs are expected until the host supplies
 			// decoded bytes. Keep the visible checker fallback instead of
@@ -299,7 +369,7 @@ func (r *Renderer) tryLoadTextureSource(key string) (*textureResources, bool, er
 	if err != nil {
 		return nil, false, nil
 	}
-	res, err := r.LoadImageTexture(data, "bundle.texture:"+key)
+	res, err := r.loadImageTexture(data, "bundle.texture:"+key, format)
 	if err != nil {
 		return nil, false, nil
 	}

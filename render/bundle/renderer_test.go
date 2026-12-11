@@ -911,3 +911,123 @@ func TestSkinBuffersRefreshWhenJointIndicesChange(t *testing.T) {
 		t.Fatalf("second frame joint = %d, want 1 (skin buffers must refresh)", got)
 	}
 }
+
+// TestMainPassShadersRemapClipDepthForWebGPU pins the near-plane fix: every
+// main-pass vertex shader that consumes the OpenGL-style viewProj/MVP must
+// remap clip z into WebGPU's 0..w range before output, while the matrix
+// itself stays in GL form for CPU culling and the headless backend.
+func TestMainPassShadersRemapClipDepthForWebGPU(t *testing.T) {
+	shaders := map[string]string{
+		"lit":       litWGSL,
+		"skinned":   skinnedLitWGSL(),
+		"unlit":     unlitWGSL,
+		"instanced": instancedWGSL,
+		"surface":   surfaceWGSL,
+		"worldLine": worldLineWGSL,
+		"particles": particleRenderWGSL,
+	}
+	for name, src := range shaders {
+		if !strings.Contains(src, "(out.pos.z + out.pos.w) * 0.5") {
+			t.Errorf("%s shader does not remap clip depth for WebGPU", name)
+		}
+	}
+
+	// The trigger case: near 1, far 10, a point at camera-space z = -1.5 is
+	// inside the frustum. In GL clip depth its normalized z is about -0.259,
+	// which WebGPU clips; after the remap it lands inside 0..1. A point at
+	// z = -0.5 (inside the near plane) stays negative after the remap.
+	proj := mat4Perspective(1.0, 1.5, 1, 10)
+	remappedNDC := func(z float32) float32 {
+		clipZ := proj[10]*z + proj[14]
+		w := -z
+		return ((clipZ + w) * 0.5) / w
+	}
+	if got := remappedNDC(-1.5); got <= 0 || got >= 1 {
+		t.Fatalf("remapped depth at z=-1.5 = %v, want inside 0..1 (WebGPU would clip the GL value)", got)
+	}
+	if got := remappedNDC(-0.5); got >= 0 {
+		t.Fatalf("remapped depth at z=-0.5 = %v, want negative (still clipped by the near plane)", got)
+	}
+}
+
+// TestUnkeyedPassBuffersAreReleasedAfterSubmission covers the transient
+// pass-buffer leak: unkeyed passes allocate fresh buffers every frame, and
+// nothing in the cache owned them, so a backend requiring explicit release
+// accumulated an unbounded number of live buffers.
+func TestUnkeyedPassBuffersAreReleasedAfterSubmission(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	livePassBuffers := func() int {
+		live := 0
+		for _, b := range d.buffers {
+			if strings.HasPrefix(b.label, "bundle.pass.") && !b.destroyed {
+				live++
+			}
+		}
+		return live
+	}
+
+	b := engine.RenderBundle{
+		Camera: engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+		Passes: []engine.RenderPassBundle{{
+			Positions: []float64{-1, -1, 0, 1, -1, 0, 0, 1, 0},
+		}},
+	}
+	for frame := 0; frame < 3; frame++ {
+		if err := r.Frame(b, 64, 64, float64(frame)/60); err != nil {
+			t.Fatalf("Frame %d: %v", frame, err)
+		}
+		if got := livePassBuffers(); got != 0 {
+			t.Fatalf("after frame %d: %d live pass buffers, want 0 (transient buffers must be released after submission)", frame, got)
+		}
+	}
+
+	// An abandoned allocation (never submitted) is released by Destroy.
+	if _, err := r.ensurePassBuffers(b.Passes[0]); err != nil {
+		t.Fatalf("ensurePassBuffers: %v", err)
+	}
+	if got := livePassBuffers(); got == 0 {
+		t.Fatal("expected a live transient pass buffer before Destroy")
+	}
+	r.Destroy()
+	if got := livePassBuffers(); got != 0 {
+		t.Fatalf("after Destroy: %d live pass buffers, want 0", got)
+	}
+}
+
+// TestFrameStatsRecordActualIntervalAfterStall covers the frame-stats clamp
+// bug: Stats recorded the clamped simulation step, so a half-second stall
+// reported as a nominal 16.7 ms frame and never counted as dropped. The
+// first frame must report zero (the LastFrameMS contract).
+func TestFrameStatsRecordActualIntervalAfterStall(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	b := engine.RenderBundle{
+		Camera: engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+	}
+	if err := r.Frame(b, 64, 64, 1.0); err != nil {
+		t.Fatalf("Frame(1.0): %v", err)
+	}
+	if got := r.Stats(); got.LastFrameMS != 0 || got.DroppedCount != 0 {
+		t.Fatalf("first frame stats = %+v, want LastFrameMS 0 and DroppedCount 0", got)
+	}
+	if err := r.Frame(b, 64, 64, 1.5); err != nil {
+		t.Fatalf("Frame(1.5): %v", err)
+	}
+	got := r.Stats()
+	if got.LastFrameMS < 499 || got.LastFrameMS > 501 {
+		t.Fatalf("second frame LastFrameMS = %v, want ~500", got.LastFrameMS)
+	}
+	if got.DroppedCount != 1 {
+		t.Fatalf("second frame DroppedCount = %d, want 1", got.DroppedCount)
+	}
+}
