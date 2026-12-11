@@ -486,3 +486,76 @@ func TestStaticExportStagesManagedHostAndVideo(t *testing.T) {
 		}
 	}
 }
+
+func TestRewriteStaticExportSrcsetKeepsDataURLIntact(t *testing.T) {
+	got := rewriteStaticExportSrcset("/docs/page", "data:image/png;base64,AAAA 1x, /large.png 2x")
+	if !strings.Contains(got, "data:image/png;base64,AAAA 1x") {
+		t.Fatalf("data URL candidate corrupted: %q", got)
+	}
+	if !strings.Contains(got, "../large.png 2x") && !strings.Contains(got, "large.png 2x") {
+		t.Fatalf("second candidate not rewritten relative: %q", got)
+	}
+	if strings.Contains(got, "base64, AAAA") {
+		t.Fatalf("space inserted inside data URL: %q", got)
+	}
+}
+
+func TestRunExportRejectsCoincidentZipAndSingleFilePaths(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	if err := os.MkdirAll(project, 0755); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(root, "release.bin")
+	mustWriteFile(t, dst, "keep")
+	err := RunExportWithOptions(project, ExportOptions{Zip: dst, SingleFile: dst})
+	if err == nil || !strings.Contains(err.Error(), "name the same file") {
+		t.Fatalf("coincident artifacts error = %v, want same-file rejection before build", err)
+	}
+	if got := readFile(t, dst); got != "keep" {
+		t.Fatalf("coincident artifacts overwrote %s with %q", dst, got)
+	}
+	real := filepath.Join(root, "real.bin")
+	mustWriteFile(t, real, "keep")
+	alias := filepath.Join(root, "alias.bin")
+	if err := os.Link(real, alias); err != nil {
+		t.Skipf("hard link unavailable: %v", err)
+	}
+	if err := checkExportArtifactsDistinct(real, alias); err == nil {
+		t.Fatal("two paths naming the same existing file were accepted")
+	}
+}
+
+func TestCheckExportArtifactNotInOutRejectsSymlinkEntryInsideOut(t *testing.T) {
+	root := t.TempDir()
+	out := filepath.Join(root, "out")
+	if err := os.MkdirAll(out, 0755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(out, "index.html"), "index")
+	external := filepath.Join(root, "external.zip")
+	mustWriteFile(t, external, "external")
+	link := filepath.Join(out, "release.zip")
+	if err := os.Symlink(external, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := checkExportArtifactNotInOut(link, out, "--zip"); err == nil {
+		t.Fatal("symlink entry inside --out pointing outside was accepted")
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("symlink entry changed during validation: %v", err)
+	}
+	if got := readFile(t, external); got != "external" {
+		t.Fatalf("symlink target changed during validation: %q", got)
+	}
+}
+
+func TestRewriteStaticExportSrcsetTreatsFormFeedAsWhitespace(t *testing.T) {
+	got := rewriteStaticExportSrcset("/docs/page", "/small.png\f1x, /large.png 2x")
+	if !strings.Contains(got, "../small.png 1x") {
+		t.Fatalf("form-feed candidate not rewritten relative with descriptor: %q", got)
+	}
+	if !strings.Contains(got, "../large.png 2x") {
+		t.Fatalf("second candidate not rewritten relative with descriptor: %q", got)
+	}
+}

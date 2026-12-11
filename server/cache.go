@@ -405,7 +405,7 @@ func ApplyCacheHeaders(r *http.Request, headers http.Header, status int, cache *
 	if !isConditionalCacheRequest(r, status) {
 		return false
 	}
-	if ifNoneMatch := r.Header.Get("If-None-Match"); ifNoneMatch != "" {
+	if ifNoneMatch := strings.Join(r.Header.Values("If-None-Match"), ","); ifNoneMatch != "" {
 		return etag != "" && matchETag(ifNoneMatch, etag)
 	}
 	if !cache.lastModified.IsZero() {

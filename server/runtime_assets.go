@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -10,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/andybalholm/brotli"
 
 	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/mediatype"
@@ -301,7 +306,7 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 		sourceModTime = info.ModTime()
 	}
 	if compression && canServeCompressedFile(r) && requestAcceptsBrotli(r) {
-		if brPath := fsPath + ".br"; isFile(brPath) && freshSidecar(brPath, sourceModTime) {
+		if brPath := fsPath + ".br"; isFile(brPath) && freshSidecar(fsPath, brPath, sourceModTime) {
 			w.Header().Set("Content-Encoding", "br")
 			setRuntimeContentType(w.Header(), fsPath)
 			http.ServeFile(w, r, brPath)
@@ -309,7 +314,7 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 		}
 	}
 	if compression && canServeCompressedFile(r) && requestAcceptsGzip(r) {
-		if gzPath := fsPath + ".gz"; isFile(gzPath) && freshSidecar(gzPath, sourceModTime) {
+		if gzPath := fsPath + ".gz"; isFile(gzPath) && freshSidecar(fsPath, gzPath, sourceModTime) {
 			w.Header().Set("Content-Encoding", "gzip")
 			setRuntimeContentType(w.Header(), fsPath)
 			http.ServeFile(w, r, gzPath)
@@ -322,13 +327,55 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 // freshSidecar reports whether a compressed sidecar is at least as new as
 // its source file; a rebuild that replaces the source in place leaves the
 // older sidecar behind, and serving it would pair new and old bytes under
-// one URL.
-func freshSidecar(path string, sourceModTime time.Time) bool {
+// one URL. Equal timestamps are ambiguous (the source may have been
+// replaced while retaining its timestamp), so an equal-timestamp sidecar
+// is fresh only when its decompressed bytes match the source exactly.
+func freshSidecar(sourcePath, sidecarPath string, sourceModTime time.Time) bool {
 	if sourceModTime.IsZero() {
 		return false
 	}
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir() && !info.ModTime().Before(sourceModTime)
+	info, err := os.Stat(sidecarPath)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if info.ModTime().After(sourceModTime) {
+		return true
+	}
+	if info.ModTime().Before(sourceModTime) {
+		return false
+	}
+	if sourceInfo, err := os.Stat(sourcePath); err != nil || sourceInfo.IsDir() {
+		return false
+	}
+	return sidecarMatchesSource(sourcePath, sidecarPath)
+}
+
+func sidecarMatchesSource(sourcePath, sidecarPath string) bool {
+	source, err := os.ReadFile(sourcePath)
+	if err != nil {
+		return false
+	}
+	file, err := os.Open(sidecarPath)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var reader io.Reader = file
+	switch strings.ToLower(filepath.Ext(sidecarPath)) {
+	case ".gz":
+		gzReader, err := gzip.NewReader(file)
+		if err != nil {
+			return false
+		}
+		defer gzReader.Close()
+		reader = gzReader
+	case ".br":
+		reader = brotli.NewReader(file)
+	default:
+		return false
+	}
+	decoded, err := io.ReadAll(io.LimitReader(reader, int64(len(source))+1))
+	return err == nil && bytes.Equal(decoded, source)
 }
 
 func requestAcceptsBrotli(r *http.Request) bool {

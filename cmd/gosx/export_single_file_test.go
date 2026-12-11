@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -480,5 +482,133 @@ func TestRunExportWritesOutFolderWithoutPrecompressedCopiesAndSingleFile(t *test
 	}
 	if got := readFile(t, filepath.Join(foreign, "notes.txt")); got != "keep" {
 		t.Error("a refused export changed the folder")
+	}
+}
+
+func TestCheckExportOutDirRejectsSymlinkToStaticBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory symlinks need privileges on Windows")
+	}
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	staticDir := filepath.Join(project, "dist", "static")
+	mustWriteFile(t, filepath.Join(staticDir, "index.html"), "keep me")
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(staticDir, link); err != nil {
+		t.Fatal(err)
+	}
+	err := checkExportOutDir(link, project)
+	if err == nil || !strings.Contains(err.Error(), "dist/static") {
+		t.Fatalf("checkExportOutDir(symlink to dist/static) err = %v, want dist/static refusal", err)
+	}
+	if got := readFile(t, filepath.Join(staticDir, "index.html")); got != "keep me" {
+		t.Fatalf("static bundle changed after rejected --out: %q", got)
+	}
+}
+
+func TestCheckExportArtifactNotInOut(t *testing.T) {
+	root := t.TempDir()
+	site := filepath.Join(root, "site")
+	mustWriteFile(t, filepath.Join(site, "index.html"), "old")
+	if err := checkExportArtifactNotInOut(filepath.Join(site, "game.html"), site, "--single-file"); err == nil {
+		t.Fatal("artifact directly inside --out accepted")
+	}
+	if err := checkExportArtifactNotInOut(filepath.Join(site, "a.zip"), site, "--zip"); err == nil {
+		t.Fatal("zip artifact inside --out accepted")
+	}
+	if err := checkExportArtifactNotInOut(filepath.Join(root, "game.html"), site, "--single-file"); err != nil {
+		t.Fatalf("artifact outside --out rejected: %v", err)
+	}
+	if err := checkExportArtifactNotInOut("", site, "--zip"); err != nil {
+		t.Fatalf("empty artifact rejected: %v", err)
+	}
+}
+
+func TestMountedStaticContentDirPacksAtRoot(t *testing.T) {
+	staticDir := filepath.Join(t.TempDir(), "static")
+	content := staticContentDir(staticDir, "/games/demo")
+	mustWriteFile(t, filepath.Join(content, "index.html"), `<html><head><title>M</title></head><body><script src="app.js"></script></body></html>`)
+	mustWriteFile(t, filepath.Join(content, "app.js"), "asset-bytes")
+
+	out := filepath.Join(t.TempDir(), "game.html")
+	if _, err := writeSingleFile(content, out); err != nil {
+		t.Fatal(err)
+	}
+	packed, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload := decodeSingleFile(t, packed)
+	if !strings.Contains(payload.Page, "app.js") {
+		t.Fatalf("single-file page lost: %q", payload.Page)
+	}
+	if _, ok := payload.Assets["app.js"]; !ok {
+		t.Fatalf("single-file assets = %v, want app.js at root", payload.Assets)
+	}
+
+	zipPath := filepath.Join(t.TempDir(), "game.zip")
+	if _, err := writeStaticZip(content, zipPath); err != nil {
+		t.Fatal(err)
+	}
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	names := map[string]bool{}
+	for _, f := range r.File {
+		names[f.Name] = true
+	}
+	if !names["index.html"] || !names["app.js"] || names["games/demo/index.html"] {
+		t.Fatalf("zip names = %v, want index.html and app.js at root", names)
+	}
+}
+
+func TestPackagersKeepStandaloneCompressedAssets(t *testing.T) {
+	staticDir := filepath.Join(t.TempDir(), "static")
+	mustWriteFile(t, filepath.Join(staticDir, "index.html"), "<html><body>hi</body></html>")
+	mustWriteFile(t, filepath.Join(staticDir, "app.js"), "js")
+	mustWriteFile(t, filepath.Join(staticDir, "app.js.gz"), "gz-sidecar")
+	mustWriteFile(t, filepath.Join(staticDir, "data.gz"), "standalone-gz")
+	mustWriteFile(t, filepath.Join(staticDir, "data.br"), "standalone-br")
+
+	out := filepath.Join(t.TempDir(), "game.html")
+	if _, err := writeSingleFile(staticDir, out); err != nil {
+		t.Fatal(err)
+	}
+	packed, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload := decodeSingleFile(t, packed)
+	for _, want := range []string{"data.gz", "data.br", "app.js"} {
+		if _, ok := payload.Assets[want]; !ok {
+			t.Errorf("single-file assets missing %q: %v", want, payload.Assets)
+		}
+	}
+	if _, ok := payload.Assets["app.js.gz"]; ok {
+		t.Error("paired app.js.gz sidecar packed into single file")
+	}
+
+	zipPath := filepath.Join(t.TempDir(), "game.zip")
+	if _, err := writeStaticZip(staticDir, zipPath); err != nil {
+		t.Fatal(err)
+	}
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	names := map[string]bool{}
+	for _, f := range r.File {
+		names[f.Name] = true
+	}
+	for _, want := range []string{"data.gz", "data.br", "app.js", "index.html"} {
+		if !names[want] {
+			t.Errorf("zip missing %q: %v", want, names)
+		}
+	}
+	if names["app.js.gz"] {
+		t.Error("paired app.js.gz sidecar in zip")
 	}
 }

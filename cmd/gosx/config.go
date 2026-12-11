@@ -182,6 +182,9 @@ func loadProjectConfig(dir string) (projectConfig, error) {
 	if err := validateRuntimeExcludeRoles(cfg.Build.Runtime.Exclude); err != nil {
 		return projectConfig{}, fmt.Errorf("decode %s: %w", path, err)
 	}
+	for i := range cfg.Build.Runtime.Exclude {
+		cfg.Build.Runtime.Exclude[i] = strings.TrimSpace(cfg.Build.Runtime.Exclude[i])
+	}
 	if err := validateGoWASMEntries(cfg.Build.GoWASM); err != nil {
 		return projectConfig{}, fmt.Errorf("decode %s: %w", path, err)
 	}

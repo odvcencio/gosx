@@ -660,3 +660,48 @@ func TestServeRuntimeFileSkipsStaleCompressedSidecar(t *testing.T) {
 		t.Fatalf("expected source body, got %q", got)
 	}
 }
+
+func TestServeRuntimeFileSkipsSidecarWithEqualTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "patch.js")
+	if err := os.WriteFile(src, []byte("new-source"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gz := src + ".gz"
+	if err := writeTestGzip(gz, []byte("old-source")); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(1700000000, 0)
+	if err := os.Chtimes(src, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(gz, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if freshSidecar(src, gz, stamp) {
+		t.Fatal("sidecar with timestamp equal to source treated as fresh")
+	}
+	for _, encoding := range []string{"", "gzip"} {
+		req := httptest.NewRequest(http.MethodGet, "/gosx/patch.js", nil)
+		if encoding != "" {
+			req.Header.Set("Accept-Encoding", encoding)
+		}
+		w := httptest.NewRecorder()
+		serveRuntimeFileWithCompression(w, req, src, true)
+		if got := w.Header().Get("Content-Encoding"); got != "" {
+			t.Fatalf("encoding %q: expected identity for equal-timestamp sidecar, got Content-Encoding %q", encoding, got)
+		}
+		if got := w.Body.String(); got != "new-source" {
+			t.Fatalf("encoding %q: expected new source body, got %q", encoding, got)
+		}
+	}
+	if err := writeTestGzip(gz, []byte("new-source")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(gz, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if !freshSidecar(src, gz, stamp) {
+		t.Fatal("sidecar with equal timestamp but matching content treated as stale")
+	}
+}

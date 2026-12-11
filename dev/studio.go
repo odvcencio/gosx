@@ -127,6 +127,9 @@ func (s *Server) ServeStudioCommit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if rejectForeignDevWrite(w, r) {
+		return
+	}
 	if s == nil || strings.TrimSpace(s.Dir) == "" {
 		http.Error(w, "dev server Dir is not configured", http.StatusBadRequest)
 		return
@@ -922,7 +925,27 @@ func extractFloatLiteral(expr ast.Expr) (float64, bool) {
 	if !ok || (lit.Kind != token.INT && lit.Kind != token.FLOAT) {
 		return 0, false
 	}
-	val, err := strconv.ParseFloat(lit.Value, 64)
+	var val float64
+	var err error
+	if lit.Kind == token.INT {
+		// Go integer literals: base 0 honours 0x/0b/0o prefixes and a
+		// leading-zero octal, unlike ParseFloat's decimal reading.
+		var iv int64
+		iv, err = strconv.ParseInt(lit.Value, 0, 64)
+		if err != nil {
+			var uv uint64
+			uv, uerr := strconv.ParseUint(lit.Value, 0, 64)
+			if uerr != nil {
+				return 0, false
+			}
+			val = float64(uv)
+			err = nil
+		} else {
+			val = float64(iv)
+		}
+	} else {
+		val, err = strconv.ParseFloat(lit.Value, 64)
+	}
 	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
 		return 0, false
 	}

@@ -234,3 +234,14 @@ func TestConcurrentRevalidationNeverMovesVersionBackward(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyCacheHeadersMatchesETagOnSecondIfNoneMatchLine(t *testing.T) {
+	cache := publicCacheState()
+	cache.SetETag("new")
+	req := cachedRequest("/cached")
+	req.Header.Add("If-None-Match", `"old"`)
+	req.Header.Add("If-None-Match", `"new"`)
+	if !ApplyCacheHeaders(req, http.Header{}, http.StatusOK, cache, NewRevalidator()) {
+		t.Fatal("matching ETag on second If-None-Match line did not produce a 304")
+	}
+}

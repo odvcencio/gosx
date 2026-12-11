@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -254,5 +258,64 @@ func TestDesktopAppChangeStrictGateStopsUnsafeUpstream(t *testing.T) {
 	}
 	if !runner.stopped {
 		t.Fatal("invalid desktop change left the old upstream process running")
+	}
+}
+
+func TestDecodePrivateKeyAcceptsHexAndBase64(t *testing.T) {
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, encoded := range map[string][]byte{
+		"hex":    []byte(hex.EncodeToString(privateKey)),
+		"base64": []byte(base64.StdEncoding.EncodeToString(privateKey)),
+		"raw":    privateKey,
+	} {
+		got, err := decodePrivateKey(encoded)
+		if err != nil {
+			t.Fatalf("%s private key rejected: %v", name, err)
+		}
+		if !bytes.Equal(got, privateKey) {
+			t.Fatalf("%s private key decoded to different bytes", name)
+		}
+	}
+	// The public half of the same keypair must survive either encoding too;
+	// exercise it through the seed/public relationship.
+	if !bytes.Equal(publicKey, privateKey.Public().(ed25519.PublicKey)) {
+		t.Fatal("fixture keypair mismatch")
+	}
+}
+
+func TestDecodePrivateKeyAcceptsRawKeyWithLeadingWhitespaceByte(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	seed[0] = 0x20
+	for i := range seed[1:] {
+		seed[1+i] = 0xff
+	}
+	privateKey := ed25519.NewKeyFromSeed(seed)
+	if privateKey[0] != 0x20 {
+		t.Fatalf("fixture seed first byte = %#x, want 0x20", privateKey[0])
+	}
+	got, err := decodePrivateKey(privateKey)
+	if err != nil {
+		t.Fatalf("raw private key with leading whitespace byte rejected: %v", err)
+	}
+	if !bytes.Equal(got, privateKey) {
+		t.Fatal("raw private key decoded to different bytes")
+	}
+}
+
+func TestCopyWebView2BootstrapperRejectsOversizedResponse(t *testing.T) {
+	const limit = 32 << 20
+	var out bytes.Buffer
+	if err := copyWebView2Bootstrapper(&out, bytes.NewReader(make([]byte, limit))); err != nil {
+		t.Fatalf("exactly-limit bootstrapper rejected: %v", err)
+	}
+	if out.Len() != limit {
+		t.Fatalf("copied %d bytes, want %d", out.Len(), limit)
+	}
+	out.Reset()
+	if err := copyWebView2Bootstrapper(&out, bytes.NewReader(make([]byte, limit+1))); err == nil {
+		t.Fatal("limit+1 bootstrapper accepted after truncation")
 	}
 }

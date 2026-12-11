@@ -96,3 +96,19 @@ func TestEmojiCompleteScriptUsesBasePath(t *testing.T) {
 		t.Fatal("emoji autocomplete does not resolve the document base path")
 	}
 }
+
+func TestEmojiCodesHandlerPreservesExistingVary(t *testing.T) {
+	for _, encoding := range []string{"", "gzip"} {
+		req := httptest.NewRequest(http.MethodGet, "/_gosx/emoji-codes.json", nil)
+		if encoding != "" {
+			req.Header.Set("Accept-Encoding", encoding)
+		}
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Vary", "Origin")
+		EmojiCodesHandler().ServeHTTP(rec, req)
+		vary := strings.Join(rec.Header().Values("Vary"), ",")
+		if !strings.Contains(vary, "Origin") || !strings.Contains(vary, "Accept-Encoding") {
+			t.Fatalf("Vary = %q for encoding %q, want Origin and Accept-Encoding", vary, encoding)
+		}
+	}
+}

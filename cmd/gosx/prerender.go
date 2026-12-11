@@ -823,16 +823,42 @@ func looksLikeExportURLValue(attrs []html.Attribute, value string) bool {
 }
 
 func rewriteStaticExportSrcset(routePath, raw string) string {
-	parts := strings.Split(raw, ",")
-	for i, part := range parts {
-		fields := strings.Fields(strings.TrimSpace(part))
-		if len(fields) == 0 {
-			continue
+	// Parse candidates per the srcset grammar: a candidate URL runs to the
+	// next whitespace (so a comma inside it, as in a data URL, is part of the
+	// URL), then optional descriptors run to the separating comma.
+	var candidates []string
+	i := 0
+	for i < len(raw) {
+		for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\f' || raw[i] == '\r' || raw[i] == ',') {
+			i++
 		}
-		fields[0] = rewriteStaticExportURL(routePath, fields[0])
-		parts[i] = strings.Join(fields, " ")
+		if i >= len(raw) {
+			break
+		}
+		start := i
+		for i < len(raw) && raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\n' && raw[i] != '\f' && raw[i] != '\r' {
+			i++
+		}
+		urlToken := raw[start:i]
+		url := strings.TrimSuffix(urlToken, ",")
+		descriptor := ""
+		if !strings.HasSuffix(urlToken, ",") {
+			descStart := i
+			for i < len(raw) && raw[i] != ',' {
+				i++
+			}
+			descriptor = strings.Join(strings.Fields(raw[descStart:i]), " ")
+			if i < len(raw) {
+				i++
+			}
+		}
+		candidate := rewriteStaticExportURL(routePath, url)
+		if descriptor != "" {
+			candidate += " " + descriptor
+		}
+		candidates = append(candidates, candidate)
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(candidates, ", ")
 }
 
 func rewriteStaticExportURL(routePath, raw string) string {
