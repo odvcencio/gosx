@@ -293,6 +293,41 @@ func (s *nullSim) Snapshot() []byte              { return []byte{byte(s.n), byte
 func (s *nullSim) Restore(b []byte)              { s.n = uint64(b[0]) | uint64(b[1])<<8 }
 func (s *nullSim) State() []byte                 { return nil }
 
+func TestNewPlayerRejectsSubNanosecondTickRate(t *testing.T) {
+	rec := replay.NewRecorder(&nullSim{}, replay.Config{TickRate: 2e9})
+	rec.Tick(nil)
+	if _, err := replay.NewPlayer(&nullSim{}, rec.Recording()); err == nil {
+		t.Fatal("NewPlayer accepted a tick rate whose period rounds to zero")
+	}
+}
+
+func TestRecorderRestoreBeforeFirstTickBecomesKeyframe(t *testing.T) {
+	sim := &nullSim{} // state A: n = 0
+	rec := replay.NewRecorder(sim, replay.Config{TickRate: 60})
+	rec.Restore([]byte{42, 0}) // state B
+	rec.Tick(nil)              // tick runs from B, ending at 43
+	if sim.n != 43 {
+		t.Fatalf("recorded sim n = %d, want 43", sim.n)
+	}
+	played := &nullSim{}
+	p, err := replay.NewPlayer(played, rec.Recording())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Seek(0); err != nil {
+		t.Fatal(err)
+	}
+	if played.n != 42 {
+		t.Fatalf("playback at start n = %d, want restored 42", played.n)
+	}
+	if err := p.Seek(1); err != nil {
+		t.Fatal(err)
+	}
+	if played.n != 43 {
+		t.Fatalf("playback at end n = %d, want 43", played.n)
+	}
+}
+
 func TestPlaybackDoesNotAllocate(t *testing.T) {
 	rec := replay.NewRecorder(&nullSim{}, replay.Config{Interval: 50})
 	in := map[string]simcore.Input{"p0": {Data: []byte{1}}, "p1": {Data: []byte{2}}}

@@ -34,8 +34,30 @@ type Player struct {
 	mu         sync.Mutex
 	clips      map[game.AssetID]game.AudioClip
 	buffers    map[game.AssetID]Buffer
+	bufferURIs map[game.AssetID]string
+	clipGens   map[game.AssetID]uint64
 	playing    map[string]activeVoice
 	nextHandle uint64
+}
+
+// initMapsLocked lazily initializes the registration maps, so a Player
+// assembled by hand (as some tests do) behaves like NewPlayer's.
+func (p *Player) initMapsLocked() {
+	if p.clips == nil {
+		p.clips = map[game.AssetID]game.AudioClip{}
+	}
+	if p.buffers == nil {
+		p.buffers = map[game.AssetID]Buffer{}
+	}
+	if p.bufferURIs == nil {
+		p.bufferURIs = map[game.AssetID]string{}
+	}
+	if p.clipGens == nil {
+		p.clipGens = map[game.AssetID]uint64{}
+	}
+	if p.playing == nil {
+		p.playing = map[string]activeVoice{}
+	}
 }
 
 // NewPlayer creates a Player that decodes clips through host and plays them
@@ -43,12 +65,14 @@ type Player struct {
 // RegisterBuffer instead of loaded by URI.
 func NewPlayer(host Host, graph *BusGraph, loader ClipLoader) *Player {
 	return &Player{
-		host:    host,
-		graph:   graph,
-		loader:  loader,
-		clips:   make(map[game.AssetID]game.AudioClip),
-		buffers: make(map[game.AssetID]Buffer),
-		playing: make(map[string]activeVoice),
+		host:       host,
+		graph:      graph,
+		loader:     loader,
+		clips:      make(map[game.AssetID]game.AudioClip),
+		buffers:    make(map[game.AssetID]Buffer),
+		bufferURIs: make(map[game.AssetID]string),
+		clipGens:   make(map[game.AssetID]uint64),
+		playing:    make(map[string]activeVoice),
 	}
 }
 
@@ -59,6 +83,14 @@ func (p *Player) LoadManifest(manifest game.AudioManifest) error {
 	var firstErr error
 	for _, clip := range manifest.Clips {
 		p.mu.Lock()
+		p.initMapsLocked()
+		if old, ok := p.clips[clip.ID]; !ok || old.URI != clip.URI {
+			// A new source for this ID invalidates the cached buffer and
+			// any decode still in flight for the old registration.
+			delete(p.buffers, clip.ID)
+			delete(p.bufferURIs, clip.ID)
+			p.clipGens[clip.ID]++
+		}
 		p.clips[clip.ID] = clip
 		p.mu.Unlock()
 		if clip.Preload {
@@ -76,16 +108,23 @@ func (p *Player) LoadManifest(manifest game.AudioManifest) error {
 func (p *Player) RegisterBuffer(clip game.AudioClip, buffer Buffer) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.initMapsLocked()
+	if old, ok := p.clips[clip.ID]; !ok || old.URI != clip.URI {
+		p.clipGens[clip.ID]++
+	}
 	p.clips[clip.ID] = clip
 	p.buffers[clip.ID] = buffer
+	p.bufferURIs[clip.ID] = clip.URI
 }
 
 func (p *Player) ensureBuffer(clip game.AudioClip) (Buffer, error) {
 	p.mu.Lock()
-	if buffer, ok := p.buffers[clip.ID]; ok {
+	p.initMapsLocked()
+	if buffer, ok := p.buffers[clip.ID]; ok && p.bufferURIs[clip.ID] == clip.URI {
 		p.mu.Unlock()
 		return buffer, nil
 	}
+	gen := p.clipGens[clip.ID]
 	p.mu.Unlock()
 	if p.loader == nil {
 		return nil, ErrNoLoader
@@ -99,8 +138,21 @@ func (p *Player) ensureBuffer(clip game.AudioClip) (Buffer, error) {
 		return nil, err
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.initMapsLocked()
+	if current, ok := p.clips[clip.ID]; ok && current.URI != clip.URI {
+		// The registration moved to a new source while this decode ran;
+		// the caller keeps its snapshot, but nothing stale is published.
+		return buffer, nil
+	}
+	if p.clipGens[clip.ID] != gen {
+		return buffer, nil
+	}
+	if existing, ok := p.buffers[clip.ID]; ok && p.bufferURIs[clip.ID] == clip.URI {
+		return existing, nil
+	}
 	p.buffers[clip.ID] = buffer
-	p.mu.Unlock()
+	p.bufferURIs[clip.ID] = clip.URI
 	return buffer, nil
 }
 
@@ -142,21 +194,36 @@ func (p *Player) ScheduleAt(playback game.AudioPlayback, at float64) (string, er
 	source.Connect(gain)
 	gain.Connect(dest)
 
+	// Reserve the handle under the lock: an explicit handle must not
+	// silently take over a live voice, and a generated one must skip names
+	// a caller already claimed (an explicit "voice-1" included).
 	handle := playback.Handle
-	if handle == "" {
-		p.mu.Lock()
-		p.nextHandle++
-		handle = fmt.Sprintf("voice-%d", p.nextHandle)
-		p.mu.Unlock()
-	}
-
 	p.mu.Lock()
+	p.initMapsLocked()
+	if handle == "" {
+		for {
+			p.nextHandle++
+			handle = fmt.Sprintf("voice-%d", p.nextHandle)
+			if _, taken := p.playing[handle]; !taken {
+				break
+			}
+		}
+	} else if _, taken := p.playing[handle]; taken {
+		p.mu.Unlock()
+		source.Disconnect()
+		gain.Disconnect()
+		return "", fmt.Errorf("audio: handle %q is already playing", handle)
+	}
 	p.playing[handle] = activeVoice{source: source, gain: gain}
 	p.mu.Unlock()
 
 	source.OnEnded(func() {
 		p.mu.Lock()
-		delete(p.playing, handle)
+		// Only the owning source may retire the handle: a stale voice that
+		// ended late must not unregister the voice that replaced it.
+		if current, ok := p.playing[handle]; ok && current.source == source {
+			delete(p.playing, handle)
+		}
 		p.mu.Unlock()
 		source.Disconnect()
 		gain.Disconnect()

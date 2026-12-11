@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -13,6 +14,94 @@ import (
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/sim"
 )
+
+func TestInputReleaseWaitsForLastBinding(t *testing.T) {
+	keyDown := InputEvent{Kind: EventKeyDown, Code: "KeyU", Value: 1}
+	keyUp := InputEvent{Kind: EventKeyUp, Code: "KeyU"}
+	padDown := InputEvent{Kind: EventGamepad, Code: "button0", Value: 1}
+	padUp := InputEvent{Kind: EventGamepad, Code: "button0"}
+
+	in := NewInput(Key("attack", "KeyU"), Button("attack", "button0"))
+	in.Apply(keyDown)
+	in.Apply(padDown)
+	in.EndFrame()
+	in.Apply(padUp)
+	if !in.Down("attack") || in.Released("attack") {
+		t.Fatalf("pad release while key held: %+v", in.Action("attack"))
+	}
+	in.Apply(keyUp)
+	if in.Down("attack") || !in.Released("attack") {
+		t.Fatalf("last release should end action: %+v", in.Action("attack"))
+	}
+
+	in2 := NewInput(Key("attack", "KeyU"), Button("attack", "button0"))
+	in2.Apply(padDown)
+	in2.Apply(keyDown)
+	in2.EndFrame()
+	in2.Apply(keyUp)
+	if !in2.Down("attack") || in2.Released("attack") {
+		t.Fatalf("key release while pad held: %+v", in2.Action("attack"))
+	}
+	in2.Apply(padUp)
+	if in2.Down("attack") || !in2.Released("attack") {
+		t.Fatalf("last release should end action: %+v", in2.Action("attack"))
+	}
+}
+
+func TestStoreRemovalClearsRetainedPointers(t *testing.T) {
+	d := &denseStore[*int]{}
+	probe := new(int)
+	d.set(1, probe)
+	d.set(2, new(int))
+	if !d.removeEntity(1) {
+		t.Fatal("dense remove failed")
+	}
+	if d.values[0] != nil {
+		t.Fatal("dense dead slot retains removed pointer")
+	}
+	// Above the compaction threshold the vacated tail must be cleared too.
+	d2 := &denseStore[*int]{}
+	for i := EntityID(1); i <= 64; i++ {
+		d2.set(i, new(int))
+	}
+	for i := EntityID(1); i <= 32; i++ {
+		d2.removeEntity(i)
+	}
+	if len(d2.values) != 32 {
+		t.Fatalf("dense compacted len = %d, want 32", len(d2.values))
+	}
+	backing := d2.values[:cap(d2.values)]
+	for i, v := range backing[32:] {
+		if v != nil {
+			t.Fatalf("dense backing tail %d retains %v", i, v)
+		}
+	}
+
+	b := &boxedStore{typ: reflect.TypeOf(probe)}
+	b.setAny(1, probe)
+	if !b.removeEntity(1) {
+		t.Fatal("boxed remove failed")
+	}
+	if b.values[0] != nil {
+		t.Fatal("boxed dead slot retains removed pointer")
+	}
+	b2 := &boxedStore{typ: reflect.TypeOf(probe)}
+	for i := EntityID(1); i <= 64; i++ {
+		b2.setAny(i, new(int))
+	}
+	for i := EntityID(1); i <= 32; i++ {
+		b2.removeEntity(i)
+	}
+	if len(b2.values) != 32 {
+		t.Fatalf("boxed compacted len = %d, want 32", len(b2.values))
+	}
+	backingAny := b2.values[:cap(b2.values)]
+	for i, v := range backingAny[32:] {
+		if v != nil {
+			t.Fatalf("boxed backing tail %d retains %v", i, v)
+		}
+	}
+}
 
 func TestClockFixedStepAndClamp(t *testing.T) {
 	clock := NewClock(LoopConfig{
@@ -823,6 +912,35 @@ func TestApplyNetworkInputsIsDeterministicAcrossPlayers(t *testing.T) {
 		if x, _ := rt.Input().Pointer(); x != 5 {
 			t.Fatalf("run %d: last pointer position should come from p5 (sorted order), got %v", run, x)
 		}
+	}
+}
+
+func TestApplyNetworkInputsOverridesBodyPlayerID(t *testing.T) {
+	arrayData, _ := json.Marshal([]InputEvent{
+		{Kind: EventPointerMove, PlayerID: "mallory", X: 1},
+		{Kind: EventPointerMove, PlayerID: "", X: 2},
+	})
+	rt := New(Config{})
+	rt.ApplyNetworkInputs(map[string]sim.Input{"alice": {Data: arrayData}})
+	events := rt.Input().Events()
+	if len(events) != 2 {
+		t.Fatalf("array path: got %d events, want 2", len(events))
+	}
+	for i, ev := range events {
+		if ev.PlayerID != "alice" {
+			t.Errorf("array event %d PlayerID = %q, want alice", i, ev.PlayerID)
+		}
+	}
+
+	singleData, _ := json.Marshal(InputEvent{Kind: EventPointerMove, PlayerID: "mallory", X: 3})
+	rt2 := New(Config{})
+	rt2.ApplyNetworkInputs(map[string]sim.Input{"bob": {Data: singleData}})
+	events = rt2.Input().Events()
+	if len(events) != 1 {
+		t.Fatalf("single path: got %d events, want 1", len(events))
+	}
+	if events[0].PlayerID != "bob" {
+		t.Errorf("single event PlayerID = %q, want bob", events[0].PlayerID)
 	}
 }
 

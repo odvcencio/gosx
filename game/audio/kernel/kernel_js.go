@@ -67,6 +67,7 @@ type Node struct {
 	onFault   func(code uint16)
 	onTiming  func(worklet.Event)
 	nextReq   int
+	disposed  bool // local browser-side disposal ran (distinct from processor state)
 	// latency is Config.LatencyMS. A timing request carries it, because the
 	// processor takes the request's latency as its gap budget from then on.
 	latency float64
@@ -354,18 +355,25 @@ func (n *Node) WaitFor(ctx context.Context, pred func(worklet.State) bool) error
 	}
 }
 
-// Close stops the kernel and disconnects the node.
+// Close stops the kernel and disconnects the node. A processor error also
+// marks the state closed, so local disposal tracks its own flag: cleanup
+// runs exactly once whether or not the processor failed first.
 func (n *Node) Close() error {
 	n.mu.Lock()
-	if n.state.Closed {
+	if n.disposed {
 		n.mu.Unlock()
 		return nil
 	}
+	n.disposed = true
 	n.state.Closed = true
+	node, gain := n.node, n.gain
 	n.mu.Unlock()
-	err := n.node.Close()
-	if n.gain != nil {
-		n.gain.Disconnect()
+	var err error
+	if node != nil {
+		err = node.Close()
+	}
+	if gain != nil {
+		gain.Disconnect()
 	}
 	return err
 }

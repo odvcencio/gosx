@@ -632,3 +632,65 @@ func TestPadReturnsWhatWasLastSent(t *testing.T) {
 		t.Fatal("Pad(0) still reports an unplugged pad")
 	}
 }
+
+func TestQueuedMutationHonoursDeadline(t *testing.T) {
+	srv := startServer(t)
+	p := readyPage(t, srv)
+	first := make(chan error, 1)
+	go func() {
+		_, err := srv.SetPad(context.Background(), 0, host.NeutralStandardPad(0, "A", "standard"))
+		first <- err
+	}()
+	p.waitSets(1) // the first change is sent and holds the mutation slot
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := srv.SetPad(ctx, 1, host.NeutralStandardPad(1, "B", "standard"))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued mutation err = %v, want the deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("queued mutation returned after %v, past its deadline", elapsed)
+	}
+	if got := p.sets.Load(); got != 1 {
+		t.Fatalf("the timed-out mutation was transmitted (%d sets)", got)
+	}
+	// Release the first mutation by stepping reading frames.
+	for i := 0; i < 200; i++ {
+		p.frame(true)
+		select {
+		case err := <-first:
+			if err != nil {
+				t.Fatalf("first mutation: %v", err)
+			}
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	t.Fatal("first mutation never receipted")
+}
+
+func TestSetPadClonesCallerSlices(t *testing.T) {
+	srv := startServer(t)
+	p := readyPage(t, srv)
+	p.run()
+	ctx := ctxFor(t)
+	state := host.NeutralStandardPad(0, "A", "standard")
+	must(t)(srv.SetPad(ctx, 0, state))
+	state.Buttons[0] = 1
+	state.Axes[0] = 0.9
+	got, ok := srv.Pad(0)
+	if !ok || got.Buttons[0] != 0 || got.Axes[0] != 0 {
+		t.Fatalf("Pad observed caller edits made after SetPad: %+v", got)
+	}
+	must(t)(srv.Axis(ctx, 0, 0, 0.5))
+	got, _ = srv.Pad(0)
+	if got.Buttons[0] != 0 || got.Axes[0] != 0.5 {
+		t.Fatalf("unrelated update transmitted caller edits: %+v", got)
+	}
+	for _, e := range eventsFor(p, "pad:0") {
+		if e.Code == "button0" {
+			t.Fatalf("page saw a button press never submitted: %+v", e)
+		}
+	}
+}

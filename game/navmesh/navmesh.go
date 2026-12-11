@@ -528,11 +528,20 @@ func UnmarshalBinary(data []byte) (*NavMesh, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Reject counts the remaining bytes cannot possibly contain before
+	// allocating from them (a vertex record is 24 bytes, a poly header 87).
+	remaining := func() uint64 { return uint64(len(data) - off) }
+	if uint64(nVerts)*24 > remaining() || uint64(nPolys)*87 > remaining() {
+		return nil, errors.New("navmesh: truncated data")
+	}
 	m.Verts = make([]Vec3, nVerts)
 	for i := range m.Verts {
 		if m.Verts[i], err = readVec(); err != nil {
 			return nil, err
 		}
+	}
+	if uint64(nPolys)*87 > remaining() {
+		return nil, errors.New("navmesh: truncated data")
 	}
 	m.Polys = make([]Poly, nPolys)
 	for i := range m.Polys {
@@ -564,6 +573,9 @@ func UnmarshalBinary(data []byte) (*NavMesh, error) {
 		if err != nil {
 			return nil, err
 		}
+		if uint64(nv)*8 > remaining() {
+			return nil, errors.New("navmesh: truncated poly")
+		}
 		verts := make([]int32, nv)
 		nbs := make([]int32, nv)
 		for k := uint32(0); k < nv; k++ {
@@ -574,6 +586,12 @@ func UnmarshalBinary(data []byte) (*NavMesh, error) {
 			nbIdx, err := readU32()
 			if err != nil {
 				return nil, err
+			}
+			if vIdx >= uint32(len(m.Verts)) {
+				return nil, fmt.Errorf("navmesh: poly %d vertex %d out of range", i, vIdx)
+			}
+			if nbIdx != ^uint32(0) && nbIdx >= nPolys {
+				return nil, fmt.Errorf("navmesh: poly %d neighbor %d out of range", i, nbIdx)
 			}
 			verts[k] = int32(vIdx)
 			nbs[k] = int32(nbIdx)
@@ -593,6 +611,9 @@ func UnmarshalBinary(data []byte) (*NavMesh, error) {
 		nLinks, err := readU32()
 		if err != nil {
 			return nil, err
+		}
+		if uint64(nLinks)*81 > remaining() {
+			return nil, errors.New("navmesh: truncated data")
 		}
 		m.OffMeshLinks = make([]OffMeshLink, nLinks)
 		for i := range m.OffMeshLinks {
@@ -658,6 +679,26 @@ func UnmarshalBinary(data []byte) (*NavMesh, error) {
 	}
 	if off != len(data) {
 		return nil, fmt.Errorf("navmesh: %d unexpected trailing bytes", len(data)-off)
+	}
+	// The binary form stores a bound link's polygons but not its snapped
+	// points; rebuild them from the stored references so pathing uses the
+	// mesh surface points, as it did before serialization. Unbound or
+	// unresolvable links keep boundPts unset and use their authored points.
+	for i := range m.OffMeshLinks {
+		l := &m.OffMeshLinks[i]
+		if !l.Bound {
+			continue
+		}
+		sp, ep := int(l.StartPoly), int(l.EndPoly)
+		if sp < 0 || sp >= len(m.Polys) || ep < 0 || ep >= len(m.Polys) {
+			continue
+		}
+		if len(m.Polys[sp].Verts) == 0 || len(m.Polys[ep].Verts) == 0 {
+			continue
+		}
+		l.BoundStart, _ = m.ClosestPointOnPoly(l.Start, sp)
+		l.BoundEnd, _ = m.ClosestPointOnPoly(l.End, ep)
+		l.boundPts = true
 	}
 	m.BuildBVH()
 	return m, nil
@@ -1156,7 +1197,7 @@ func (m *NavMesh) FindPath(start, end Vec3, filter QueryFilter) (PathResult, boo
 		return PathResult{
 			Waypoints: []Vec3{startPt, endPt},
 			Polys:     []int{startPoly},
-			TotalCost: startPt.Distance(endPt),
+			TotalCost: float64(startPt.Distance(endPt) * filter.costFor(m.Polys[startPoly].Area)),
 		}, true
 	}
 
@@ -1497,9 +1538,16 @@ func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, ext
 
 			portalMid := va.Add(vb).Mul(0.5)
 			edgeLen := curNode.entry.Distance(portalMid)
-			stepCost := float64(edgeLen * filter.costFor(nbPoly.Area))
+			// The leg to the portal is travelled in the current polygon;
+			// entering the destination adds its final leg in that polygon
+			// and completes the cost, so it compares exactly.
+			stepCost := float64(edgeLen * filter.costFor(curPoly.Area))
 			candG := curNode.g + stepCost
 			candH := heur.estimate(portalMid)
+			if nbIdx == endPoly {
+				candG += float64(portalMid.Distance(endPt) * filter.costFor(nbPoly.Area))
+				candH = 0
+			}
 			candF := candG + candH
 
 			if !seen[nbIdx] || candG < nodes[nbIdx].g-navEpsilon {
@@ -1527,6 +1575,10 @@ func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, ext
 				walkCost := float64(curNode.entry.Distance(edge.fromPt) * filter.costFor(curPoly.Area))
 				candG := curNode.g + walkCost + edge.cost
 				candH := heur.estimate(edge.toPt)
+				if nbIdx == endPoly {
+					candG += float64(edge.toPt.Distance(endPt) * filter.costFor(m.Polys[nbIdx].Area))
+					candH = 0
+				}
 				candF := candG + candH
 				if !seen[nbIdx] || candG < nodes[nbIdx].g-navEpsilon {
 					nodes[nbIdx] = astarNode{
@@ -1572,7 +1624,15 @@ func (m *NavMesh) astarCorridor(startPoly, endPoly int, startPt, endPt Vec3, ext
 			})
 		}
 	}
-	return corridor, linkSteps, nodes[target].g, reached
+	total := nodes[target].g
+	if !reached {
+		// Partial paths end at the closest point on the last corridor
+		// polygon (as FindPath computes finalEnd); charge that final leg
+		// in the polygon it is travelled in.
+		pt, _ := m.ClosestPointOnPoly(endPt, target)
+		total += float64(nodes[target].entry.Distance(pt) * filter.costFor(m.Polys[target].Area))
+	}
+	return corridor, linkSteps, total, reached
 }
 
 func (m *NavMesh) stringPullWithLinks(corridor []int, linkSteps []astarLinkEdge, startPt, endPt Vec3, extraRadius float64) ([]Vec3, []PathLinkStep) {

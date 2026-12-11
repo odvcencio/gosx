@@ -36,11 +36,17 @@ type Pool struct {
 	node    *audiohost.WorkletNodeJS
 	timeout time.Duration
 
-	mu      sync.Mutex
-	held    map[string]bool
-	waiting map[string][]chan error
-	ready   chan struct{}
-	closed  bool
+	mu       sync.Mutex
+	held     map[string]worklet.SampleNeed
+	inflight map[string]worklet.SampleNeed
+	waiting  map[string][]poolWaiter
+	ready    chan struct{}
+	closed   bool
+}
+
+type poolWaiter struct {
+	need worklet.SampleNeed
+	ch   chan error
 }
 
 // StartPool starts the pool node and returns when it is ready. Call it from a
@@ -72,7 +78,7 @@ func StartPool(cfg PoolConfig) (*Pool, error) {
 	if err := host.AddWorkletModule(processor); err != nil {
 		return nil, err
 	}
-	p := &Pool{host: host, timeout: timeout, held: map[string]bool{}, waiting: map[string][]chan error{}, ready: make(chan struct{})}
+	p := &Pool{host: host, timeout: timeout, held: map[string]worklet.SampleNeed{}, inflight: map[string]worklet.SampleNeed{}, waiting: map[string][]poolWaiter{}, ready: make(chan struct{})}
 	node, err := host.NewSamplePool(cfg.Backend)
 	if err != nil {
 		return nil, err
@@ -113,24 +119,71 @@ func (p *Pool) finish(key string, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err == nil && key != "" {
-		p.held[key] = true
+		need := p.inflight[key]
+		if p.held != nil {
+			p.held[key] = need
+		}
+		delete(p.inflight, key)
+		for _, w := range p.waiting[key] {
+			if w.need == need {
+				w.ch <- nil
+			} else {
+				w.ch <- fmt.Errorf("audio/kernel: sample %s was stored with different dimensions", key)
+			}
+		}
+		delete(p.waiting, key)
+		return
+	}
+	if key != "" {
+		delete(p.inflight, key)
 	}
 	for k, list := range p.waiting {
 		if key != "" && k != key {
 			continue
 		}
-		for _, ch := range list {
-			ch <- err
+		for _, w := range list {
+			w.ch <- err
 		}
 		delete(p.waiting, k)
+		delete(p.inflight, k)
 	}
+}
+
+// declare records need as the (only) accepted dimensions for its ID while
+// the sample is held or in flight. It reports held when the pool already
+// stores exactly this declaration.
+func (p *Pool) declare(need worklet.SampleNeed) (key string, held bool, err error) {
+	key = worklet.SampleKey(need.ID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return key, false, audiohost.ErrClosed
+	}
+	if p.held == nil {
+		p.held = map[string]worklet.SampleNeed{}
+	}
+	if p.inflight == nil {
+		p.inflight = map[string]worklet.SampleNeed{}
+	}
+	if have, ok := p.held[key]; ok {
+		if have != need {
+			return key, false, fmt.Errorf("audio/kernel: sample %s already held at %d Hz, %d frames, stereo=%v", key, have.Rate, have.Frames, have.Stereo)
+		}
+		return key, true, nil
+	}
+	if flying, ok := p.inflight[key]; ok && flying != need {
+		return key, false, fmt.Errorf("audio/kernel: sample %s already in flight at %d Hz, %d frames, stereo=%v", key, flying.Rate, flying.Frames, flying.Stereo)
+	}
+	p.inflight[key] = need
+	return key, false, nil
 }
 
 // Has reports whether the pool holds the recording.
 func (p *Pool) Has(id uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.held[worklet.SampleKey(id)]
+	_, ok := p.held[worklet.SampleKey(id)]
+	return ok
 }
 
 // Put decodes encoded (an audio file the browser decodes: Ogg Opus, say) and
@@ -138,36 +191,38 @@ func (p *Pool) Has(id uint64) bool {
 // channel count need declares; otherwise Put returns an error and the pool is
 // unchanged. It returns when the processor has stored the recording.
 func (p *Pool) Put(need worklet.SampleNeed, encoded []byte) error {
-	key := worklet.SampleKey(need.ID)
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return audiohost.ErrClosed
+	key, held, err := p.declare(need)
+	if err != nil {
+		return err
 	}
-	if p.held[key] {
-		p.mu.Unlock()
+	if held {
 		return nil
 	}
-	p.mu.Unlock()
 	buffer, err := p.host.DecodeAudioData(encoded)
 	if err != nil {
-		return fmt.Errorf("audio/kernel: decode sample %s: %w", key, err)
+		werr := fmt.Errorf("audio/kernel: decode sample %s: %w", key, err)
+		p.finish(key, werr)
+		return werr
 	}
-	return p.awaitStored(key, func() error { return p.node.PutSample(need, buffer) })
+	return p.awaitStored(key, need, func() error { return p.node.PutSample(need, buffer) })
 }
 
-func (p *Pool) awaitStored(key string, send func() error) error {
+func (p *Pool) awaitStored(key string, need worklet.SampleNeed, send func() error) error {
 	done := make(chan error, 1)
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return audiohost.ErrClosed
 	}
-	p.waiting[key] = append(p.waiting[key], done)
+	if p.waiting == nil {
+		p.waiting = map[string][]poolWaiter{}
+	}
+	p.waiting[key] = append(p.waiting[key], poolWaiter{need: need, ch: done})
 	p.mu.Unlock()
 	defer p.removeWaiter(key, done)
 
 	if err := send(); err != nil {
+		p.finish(key, err)
 		return err
 	}
 	timer := time.NewTimer(p.timeout)
@@ -184,7 +239,14 @@ func (p *Pool) removeWaiter(key string, done chan error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	waiters := p.waiting[key]
-	if i := slices.Index(waiters, done); i >= 0 {
+	index := -1
+	for i, w := range waiters {
+		if w.ch == done {
+			index = i
+			break
+		}
+	}
+	if i := index; i >= 0 {
 		waiters = slices.Delete(waiters, i, i+1)
 		if len(waiters) == 0 {
 			delete(p.waiting, key)

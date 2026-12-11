@@ -130,7 +130,7 @@ func lufs(power float64) float64 {
 // whole clip.
 func blockPowers(a Audio) []float64 {
 	w := weighted(a)
-	size := int(0.4 * float64(a.Rate))
+	size := max(1, int(0.4*float64(a.Rate)))
 	if len(w) == 0 {
 		return nil
 	}
@@ -144,7 +144,7 @@ func blockPowers(a Audio) []float64 {
 	if len(w) < size {
 		return []float64{meanSq(w)}
 	}
-	step := size / 4
+	step := max(1, size/4)
 	var out []float64
 	for start := 0; start+size <= len(w); start += step {
 		out = append(out, meanSq(w[start:start+size]))

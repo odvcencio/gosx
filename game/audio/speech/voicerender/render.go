@@ -101,11 +101,12 @@ type Result struct {
 }
 
 type job struct {
-	req   speech.Request
-	fp    string
-	voice speech.Voice
-	prov  Provider
-	audio loudness.Audio
+	req    speech.Request
+	fp     string
+	voice  speech.Voice
+	prov   Provider
+	audio  loudness.Audio
+	cached bool
 }
 
 // Render produces the clips for every request in the manifest and writes the
@@ -195,6 +196,16 @@ func Render(ctx context.Context, o Options) (*Result, error) {
 		return nil, fmt.Errorf("voicerender: %d takes are not recorded (first: %s); record them or allow a partial render", len(missing), missing[0])
 	}
 
+	// Resolve the unique jobs' actual cache hits once, before the budget
+	// check below: a Stat-sized estimate must not wave through a job whose
+	// cache entry turns out unreadable at fetch time.
+	for _, j := range jobs {
+		if a, ok := c.get(j.fp); ok {
+			j.audio = a
+			j.cached = true
+		}
+	}
+
 	est := EstimateManifest(o.Manifest, EstimateOptions{DefaultProvider: o.DefaultProvider, Providers: o.Providers, CacheDir: o.CacheDir})
 	if est.Total.Billable > 0 {
 		if o.MaxChars <= 0 {
@@ -225,8 +236,7 @@ func Render(ctx context.Context, o Options) (*Result, error) {
 	textReqs := 0
 	for _, j := range jobs {
 		textReqs++
-		if a, ok := c.get(j.fp); ok {
-			j.audio = a
+		if j.cached {
 			hits.Add(1)
 			say("cache  %s/%s", j.req.Key, j.req.Variant)
 			continue
@@ -251,6 +261,7 @@ func Render(ctx context.Context, o Options) (*Result, error) {
 				return
 			}
 			calls.Add(1)
+			a = canonicalAudio(a)
 			if perr := c.put(j.fp, a); perr != nil {
 				errOnce.Do(func() { firstErr = perr; cancel() })
 				return

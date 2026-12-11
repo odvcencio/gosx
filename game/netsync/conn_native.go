@@ -92,6 +92,19 @@ func (c *nativeConn) Poll(fn func([]byte)) wire.ConnState {
 	frames := c.queue.take(c.scratch)
 	c.scratch = nil
 	state := c.state
+	overflow := c.queue.overflow
+	c.queue.overflow = false
+	if overflow {
+		// Frames were dropped while nobody polled: the stream is missing
+		// pieces, so close and let the client resynchronize on reconnect
+		// rather than deliver a partial sequence.
+		c.queue.recycle(frames)
+		clear(frames)
+		c.scratch = frames[:0]
+		c.mu.Unlock()
+		c.Close(1011, "netsync: incoming frame queue overflow")
+		return wire.ConnClosed
+	}
 	c.mu.Unlock()
 	for _, f := range frames {
 		fn(f)

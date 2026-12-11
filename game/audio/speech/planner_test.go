@@ -1,6 +1,8 @@
 package speech
 
 import (
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 )
@@ -390,5 +392,119 @@ func TestSubmitDoesNotAllocate(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Errorf("Submit allocates %v times per run", allocs)
+	}
+}
+
+func TestRenderManifestRejectsTraversalVoiceName(t *testing.T) {
+	for _, name := range []string{"../narrator", "a/b", "a\\b", "..", "."} {
+		m := &RenderManifest{
+			Voices:  map[string]Voice{name: {Provider: "mock"}},
+			Phrases: []RenderPhrase{{Key: "hi", Text: "hi", Voice: name}},
+		}
+		if err := m.Validate(); err == nil {
+			t.Errorf("voice name %q accepted", name)
+		}
+	}
+}
+
+func TestRenderManifestRejectsEmptyOverride(t *testing.T) {
+	m := &RenderManifest{
+		Voices:  map[string]Voice{"narrator": {Provider: "mock"}},
+		Phrases: []RenderPhrase{{Key: "hi", Text: "hi", Voice: "narrator", Variants: []string{"mid"}, Override: map[string]string{"mid": ""}}},
+	}
+	if err := m.Validate(); err == nil {
+		t.Fatal("empty mid override accepted")
+	}
+}
+
+func TestParseClipManifestRejectsOverflowingFrameRange(t *testing.T) {
+	marshal := func(atlasFrames, offset, frames int) []byte {
+		b, err := json.Marshal(ClipManifest{Version: 1, Rate: 48000,
+			Atlases: []Atlas{{File: "a.wav", Frames: atlasFrames}},
+			Clips:   []ClipEntry{{Key: "hi", Variant: "mid", Offset: offset, Frames: frames}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	cases := []struct {
+		name                        string
+		atlasFrames, offset, frames int
+		wantErr                     bool
+	}{
+		{"offset overflow", 10, math.MaxInt, 1, true},
+		{"frames past int32", 1 << 32, 0, 1 << 31, true},
+		{"past end", 10, 5, 6, true},
+		{"ends at boundary", 10, 5, 5, false},
+	}
+	for _, tc := range cases {
+		_, err := ParseClipManifest(marshal(tc.atlasFrames, tc.offset, tc.frames))
+		if tc.wantErr && err == nil {
+			t.Errorf("%s: accepted offset=%d frames=%d in %d-frame atlas", tc.name, tc.offset, tc.frames, tc.atlasFrames)
+		}
+		if !tc.wantErr && err != nil {
+			t.Errorf("%s: rejected valid range: %v", tc.name, err)
+		}
+	}
+}
+
+func TestAttachRejectsOverflowingFrameRange(t *testing.T) {
+	lib := NewLibrary(48000)
+	lib.Intern("lit/hi")
+	called := false
+	m := &ClipManifest{Version: 1, Rate: 48000,
+		Atlases: []Atlas{{File: "a.wav", Frames: 1 << 32}},
+		Clips:   []ClipEntry{{Key: "lit/hi", Variant: "mid", Frames: 1 << 31}}}
+	if _, _, err := lib.Attach(m, func(*Atlas, *ClipEntry) any { called = true; return nil }); err == nil {
+		t.Fatal("Attach accepted a clip with 2^31 frames")
+	}
+	if called {
+		t.Fatal("Attach invoked the handle callback for an invalid clip")
+	}
+	m.Clips[0].Frames = 10
+	m.Atlases[0].Frames = 10
+	n, _, err := lib.Attach(m, func(*Atlas, *ClipEntry) any { called = true; return nil })
+	if err != nil || n != 1 || !called {
+		t.Fatalf("Attach boundary clip: n=%d err=%v called=%v", n, err, called)
+	}
+}
+
+func TestConsecutivePausesCannotOverflowGap(t *testing.T) {
+	compile := func(say string) *Planner {
+		g, err := ParseGrammar([]byte(`{"phrases":[{"id":"a","event":"e","variants":[{"say":"` + say + `"}]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := g.Compile(NewLibrary(48000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewPlanner(c, PlannerConfig{Seed: 1})
+	}
+	submit := func(p *Planner) Decision {
+		var ev Event
+		ev.Reset("e")
+		return p.Submit(&ev, 0, Playing{})
+	}
+	// Seven legal 5 s pauses accumulate past int16: the utterance must be
+	// rejected, never scheduled with a wrapped negative gap.
+	tooMuch := "hi" + strings.Repeat("{~5000}", 7) + " there"
+	d := submit(compile(tooMuch))
+	for i := 0; i < d.Utt.N; i++ {
+		if d.Utt.Frags[i].GapMs < 0 {
+			t.Fatalf("gap wrapped negative: %d", d.Utt.Frags[i].GapMs)
+		}
+	}
+	if d.Action == Play {
+		t.Fatal("unrepresentable cumulative pause was scheduled")
+	}
+	// Just below the limit still schedules with the exact gap.
+	justFits := "hi" + strings.Repeat("{~5000}", 6) + " there"
+	d = submit(compile(justFits))
+	if d.Action != Play {
+		t.Fatalf("30000 ms cumulative pause dropped: %+v", d)
+	}
+	if d.Utt.Frags[0].GapMs != 30000 {
+		t.Fatalf("gap = %d ms, want 30000", d.Utt.Frags[0].GapMs)
 	}
 }

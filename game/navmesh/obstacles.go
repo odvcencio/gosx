@@ -894,13 +894,17 @@ func (d *DynamicNavMesh) splitLocalTJunctions(affectedIDs []int) {
 						}
 						d.vertStamp[vi] = stamp
 						v := d.active.Verts[vi]
-						if math.Abs(v.Y-va.Y) > 0.25 && math.Abs(v.Y-vb.Y) > 0.25 {
-							continue
-						}
 						dx := v.X - va.X
 						dz := v.Z - va.Z
 						t := (float64(dx*edge.X) + float64(dz*edge.Z)) / edgeLen2
 						if t <= 1e-5 || t >= 1-1e-5 {
+							continue
+						}
+						// Compare height against the edge interpolated at t,
+						// not the endpoints: a vertex on a sloping edge can
+						// be far from both endpoint heights.
+						interpY := va.Y + float64(t*edge.Y)
+						if math.Abs(v.Y-interpY) > 0.25 {
 							continue
 						}
 						projX := va.X + float64(t*edge.X)

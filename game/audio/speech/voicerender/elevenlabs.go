@@ -106,9 +106,25 @@ func (e *ElevenLabs) Synthesize(ctx context.Context, v speech.Voice, text string
 		base = "https://api.elevenlabs.io"
 	}
 	endpoint := strings.TrimRight(base, "/") + "/v1/text-to-speech/" + url.PathEscape(v.VoiceID) + "?output_format=" + url.QueryEscape(format)
-	client := e.Client
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+	baseClient := e.Client
+	if baseClient == nil {
+		baseClient = &http.Client{Timeout: 60 * time.Second}
+	}
+	// Never let the API key follow a redirect to another origin: Go copies
+	// custom headers across redirects. Work on a copy so a caller-supplied
+	// client (and its redirect policy) is left untouched.
+	client := *baseClient
+	prevRedirect := baseClient.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 {
+			if origin := via[0].URL; req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host {
+				return errors.New("voicerender: elevenlabs endpoint redirected to a different origin")
+			}
+		}
+		if prevRedirect != nil {
+			return prevRedirect(req, via)
+		}
+		return nil
 	}
 	retries, backoff := e.Retries, e.RetryBase
 	if retries == 0 {

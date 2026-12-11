@@ -94,7 +94,20 @@ func NewCrowd(cfg CrowdConfig) *Crowd {
 		cellSize = 4.0
 	}
 	filter := cfg.Filter
-	if filter.IncludeFlags == 0 && filter.ExcludeFlags == 0 {
+	// Only an entirely unspecified filter gets the default: a caller may set
+	// just AgentHeight (or AgentRadius/AreaCost) and rely on flag masks of
+	// zero meaning "no restriction" in QueryFilter.allows.
+	unspecified := filter.IncludeFlags == 0 && filter.ExcludeFlags == 0 &&
+		filter.AgentHeight == 0 && filter.AgentRadius == 0
+	if unspecified {
+		for _, c := range filter.AreaCost {
+			if c != 0 {
+				unspecified = false
+				break
+			}
+		}
+	}
+	if unspecified {
 		filter = DefaultFilter()
 	}
 	return &Crowd{

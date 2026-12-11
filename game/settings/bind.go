@@ -27,6 +27,10 @@ func (m *Manager) BindActions(target *actions.Map) {
 		return
 	}
 	m.OnChange(FieldBindings, func(s Settings, _ Field) {
+		if s.Bindings.Version > actions.BindingsVersion {
+			return
+		}
+		target.ResetAll()
 		if len(s.Bindings.Contexts) == 0 {
 			return
 		}

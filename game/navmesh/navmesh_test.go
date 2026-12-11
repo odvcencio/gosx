@@ -1,6 +1,7 @@
 package navmesh_test
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
 
@@ -453,5 +454,248 @@ func TestAStarAdmissibleHeuristicFindsOptimalShortcutPortal(t *testing.T) {
 	}
 	if res.TotalCost > 15.0 {
 		t.Fatalf("expected shortcut total cost <= 15, got %.2f", res.TotalCost)
+	}
+}
+
+func twoSquareMesh() *navmesh.NavMesh {
+	m := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.3,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			{0, 0, 0}, {4, 0, 0}, {4, 0, 4}, {0, 0, 4},
+			{7, 2, 0}, {11, 2, 0}, {11, 2, 4}, {7, 2, 4},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1, MinClearanceHeight: 3.0},
+			{Verts: []int32{4, 5, 6, 7}, Area: 1, Flags: 1, MinClearanceHeight: 3.0},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	return m
+}
+
+func TestUnmarshalRejectsCountsBeyondRemainingBytes(t *testing.T) {
+	bin, err := twoSquareMesh().MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Header plus the two count fields only: no vertex bytes follow.
+	head := append([]byte(nil), bin[:104]...)
+	binary.LittleEndian.PutUint32(head[96:100], ^uint32(0))
+	if _, err := navmesh.UnmarshalBinary(head); err == nil {
+		t.Fatal("huge vertex count accepted")
+	}
+	binary.LittleEndian.PutUint32(head[96:100], 8)
+	binary.LittleEndian.PutUint32(head[100:104], ^uint32(0))
+	if _, err := navmesh.UnmarshalBinary(head); err == nil {
+		t.Fatal("huge poly count accepted")
+	}
+	// Poly header complete (87 bytes) but no vertex records for a huge nv.
+	polyOff := 104 + 8*24
+	trunc := append([]byte(nil), bin[:polyOff+87]...)
+	binary.LittleEndian.PutUint32(trunc[polyOff:polyOff+4], ^uint32(0))
+	if _, err := navmesh.UnmarshalBinary(trunc); err == nil {
+		t.Fatal("huge per-poly vertex count accepted")
+	}
+}
+
+func TestUnmarshalRejectsOutOfRangeReferences(t *testing.T) {
+	bin, err := twoSquareMesh().MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := navmesh.UnmarshalBinary(bin); err != nil {
+		t.Fatalf("valid mesh rejected: %v", err)
+	}
+	polyOff := 104 + 8*24
+	entryOff := polyOff + 87 // first (vertex, neighbor) pair of poly 0
+
+	badVert := append([]byte(nil), bin...)
+	binary.LittleEndian.PutUint32(badVert[entryOff:entryOff+4], 9999)
+	if _, err := navmesh.UnmarshalBinary(badVert); err == nil {
+		t.Fatal("out-of-range vertex reference accepted")
+	}
+
+	badNb := append([]byte(nil), bin...)
+	binary.LittleEndian.PutUint32(badNb[entryOff+4:entryOff+8], 9999)
+	if _, err := navmesh.UnmarshalBinary(badNb); err == nil {
+		t.Fatal("out-of-range neighbor reference accepted")
+	}
+}
+
+func TestUnmarshalRejectsHugeLinkCount(t *testing.T) {
+	m := twoSquareMesh()
+	m.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind: navmesh.OffMeshJump, Start: navmesh.Vec3{X: 2, Y: 0, Z: 2}, End: navmesh.Vec3{X: 9, Y: 2, Z: 2},
+		Bidirectional: true, Area: 1, Flags: 1,
+	})
+	bin, err := m.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	countOff := len(bin) - 4 - 81 // one link record follows the count
+	trunc := append([]byte(nil), bin[:countOff+4]...)
+	binary.LittleEndian.PutUint32(trunc[countOff:countOff+4], ^uint32(0))
+	if _, err := navmesh.UnmarshalBinary(trunc); err == nil {
+		t.Fatal("huge link count accepted")
+	}
+}
+
+func TestBinaryRoundTripRestoresSnappedLinkEndpoints(t *testing.T) {
+	m := twoSquareMesh()
+	m.AddOffMeshLink(navmesh.OffMeshLink{
+		Kind:          navmesh.OffMeshJump,
+		Start:         navmesh.Vec3{X: 2, Y: 0.5, Z: 2},
+		End:           navmesh.Vec3{X: 9, Y: 2.5, Z: 2},
+		Bidirectional: true, Area: 1, Flags: 1,
+	})
+	f := navmesh.DefaultFilter()
+	start := navmesh.Vec3{X: 1, Y: 0, Z: 2}
+	end := navmesh.Vec3{X: 10, Y: 2, Z: 2}
+	before, ok := m.FindPath(start, end, f)
+	if !ok || len(before.Links) != 1 {
+		t.Fatalf("path before round-trip: ok=%v links=%+v", ok, before.Links)
+	}
+	bin, err := m.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := navmesh.UnmarshalBinary(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, ok := decoded.FindPath(start, end, f)
+	if !ok || len(after.Links) != 1 {
+		t.Fatalf("path after round-trip: ok=%v links=%+v", ok, after.Links)
+	}
+	if after.Links[0].From != before.Links[0].From || after.Links[0].To != before.Links[0].To {
+		t.Fatalf("link endpoints changed across round-trip: before %+v -> %+v, after %+v -> %+v",
+			before.Links[0].From, before.Links[0].To, after.Links[0].From, after.Links[0].To)
+	}
+	if after.Links[0].From.Y != 0 || after.Links[0].To.Y != 2 {
+		t.Fatalf("link endpoints not snapped to floors: %+v -> %+v", after.Links[0].From, after.Links[0].To)
+	}
+}
+
+func TestFindPathChargesFinalLegAndAreaRates(t *testing.T) {
+	m := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.3,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			{0, 0, 0}, {1, 0, 0}, {2, 0, 0},
+			{0, 0, 1}, {1, 0, 1}, {2, 0, 1},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 4, 3}, Area: 1, Flags: 1, MinClearanceHeight: 3},
+			{Verts: []int32{1, 2, 5, 4}, Area: 2, Flags: 1, MinClearanceHeight: 3},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	centerL := navmesh.Vec3{X: 0.5, Y: 0, Z: 0.5}
+	centerR := navmesh.Vec3{X: 1.5, Y: 0, Z: 0.5}
+
+	f := navmesh.DefaultFilter()
+	res, ok := m.FindPath(centerL, centerR, f)
+	if !ok || res.Partial {
+		t.Fatalf("adjacent path: ok=%v partial=%v", ok, res.Partial)
+	}
+	if math.Abs(res.TotalCost-1) > 1e-9 {
+		t.Fatalf("unit-cost center-to-center TotalCost = %v, want 1", res.TotalCost)
+	}
+
+	f.AreaCost[2] = 3
+	res, ok = m.FindPath(centerL, centerR, f)
+	if !ok {
+		t.Fatal("weighted adjacent path failed")
+	}
+	if math.Abs(res.TotalCost-2) > 1e-9 {
+		t.Fatalf("weighted TotalCost = %v, want 2 (0.5 at rate 1 + 0.5 at rate 3)", res.TotalCost)
+	}
+
+	f2 := navmesh.DefaultFilter()
+	f2.AreaCost[2] = 2
+	res, ok = m.FindPath(navmesh.Vec3{X: 1.25, Y: 0, Z: 0.5}, navmesh.Vec3{X: 1.75, Y: 0, Z: 0.5}, f2)
+	if !ok {
+		t.Fatal("same-poly path failed")
+	}
+	if math.Abs(res.TotalCost-1) > 1e-9 {
+		t.Fatalf("same-poly weighted TotalCost = %v, want 1 (0.5 at rate 2)", res.TotalCost)
+	}
+}
+
+func rampTMesh(midY float64) *navmesh.NavMesh {
+	m := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.25,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			{0, 0, 0}, {2, 0, 0}, {2, 2, 4}, {0, 2, 4}, // west ramp, long east edge
+			{4, 0, 0}, {4, midY, 2}, {4, 2, 4}, // east outer corners + midpoint level
+			{2, midY, 2}, // shared midpoint on the sloping edge line
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1, MinClearanceHeight: 5},
+			{Verts: []int32{1, 4, 5, 7}, Area: 1, Flags: 1, MinClearanceHeight: 5},
+			{Verts: []int32{7, 5, 6, 2}, Area: 1, Flags: 1, MinClearanceHeight: 5},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	return m
+}
+
+func TestDynamicRebuildSplitsRampTJunction(t *testing.T) {
+	f := navmesh.DefaultFilter()
+	start := navmesh.Vec3{X: 1, Y: 1, Z: 2}
+	goal := navmesh.Vec3{X: 3, Y: 1, Z: 2}
+
+	connected := navmesh.NewDynamicNavMesh(rampTMesh(1)).Mesh()
+	res, ok := connected.FindPath(start, goal, f)
+	if !ok || res.Partial {
+		t.Fatalf("ramp T-junction at interpolated height should connect: ok=%v partial=%v polys=%v", ok, res.Partial, res.Polys)
+	}
+
+	broken := navmesh.NewDynamicNavMesh(rampTMesh(3)).Mesh()
+	// Goal on the raised east surface, so the nearest poly is unambiguously east.
+	res, ok = broken.FindPath(start, navmesh.Vec3{X: 3, Y: 3, Z: 2}, f)
+	if !ok || !res.Partial {
+		t.Fatalf("midpoint moved off the edge should stay disconnected: ok=%v partial=%v", ok, res.Partial)
+	}
+}
+
+func TestCrowdHeightOnlyFilterSurvivesNewCrowd(t *testing.T) {
+	m := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.3,
+		AgentHeight: 1.8,
+		Verts: []navmesh.Vec3{
+			{0, 0, 0}, {4, 0, 0}, {4, 0, 4}, {0, 0, 4},
+			{0, 3, 0}, {4, 3, 0}, {4, 3, 4}, {0, 3, 4},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1, MinClearanceHeight: 1},
+			{Verts: []int32{4, 5, 6, 7}, Area: 1, Flags: 1, MinClearanceHeight: 3},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	crowd := navmesh.NewCrowd(navmesh.CrowdConfig{
+		Mesh:   m,
+		Filter: navmesh.QueryFilter{AgentHeight: 2},
+	})
+	id := crowd.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 2, Y: 1.2, Z: 2},
+		PreferredVelocity: navmesh.Vec3{X: 0.5},
+		Radius:            0.4,
+		MaxSpeed:          1,
+		NeighborDist:      4,
+	})
+	crowd.Step(0.1)
+	ag, ok := crowd.Agent(id)
+	if !ok {
+		t.Fatal("agent missing")
+	}
+	if ag.Position.Y < 2.5 {
+		t.Fatalf("agent clamped to low-clearance floor: Y=%v, want upper floor", ag.Position.Y)
 	}
 }

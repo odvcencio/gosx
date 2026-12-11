@@ -172,10 +172,13 @@ func (n *WorkletNodeJS) Close() (err error) {
 	if n.closed {
 		return nil
 	}
-	if n.wasmProcessor {
+	if n.wasmProcessor && n.port.Type() == js.TypeObject {
 		// Stop the audio-thread reactor before disconnecting its main-thread
-		// node. Generic external processors retain their own shutdown protocol.
-		_ = n.PostMessage(map[string]any{"t": "close"})
+		// node. Post directly: when the owning host is already closing, its
+		// closed guard would refuse PostMessage and the shutdown would
+		// never reach the processor. Generic external processors retain
+		// their own shutdown protocol.
+		n.port.Call("postMessage", map[string]any{"t": "close"})
 	}
 	n.closed = true
 	n.OnMessage(nil)

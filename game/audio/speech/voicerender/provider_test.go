@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/game/audio/speech"
+	"m31labs.dev/gosx/game/audio/speech/loudness"
 )
 
 const fakeKey = "sk-test-0123456789-secret"
@@ -241,5 +243,91 @@ func TestOpusCodecWithFFmpeg(t *testing.T) {
 	o.Rate = 44100
 	if _, err := Render(context.Background(), o); err == nil {
 		t.Error("opus at 44100 accepted")
+	}
+}
+
+func TestElevenLabsKeyDoesNotFollowCrossOriginRedirect(t *testing.T) {
+	var leaked atomic.Int64
+	var firstSawKey atomic.Int64
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("xi-api-key") == fakeKey {
+			leaked.Add(1)
+		}
+		w.Write(pcmBody(2400))
+	}))
+	defer second.Close()
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("xi-api-key") == fakeKey {
+			firstSawKey.Add(1)
+		}
+		http.Redirect(w, r, second.URL+"/elsewhere", http.StatusFound)
+	}))
+	defer first.Close()
+	e, _ := NewElevenLabs(func(string) string { return fakeKey })
+	e.BaseURL = first.URL
+	e.RetryBase = time.Millisecond
+	original := e.Client
+	if _, err := e.Synthesize(context.Background(), speech.Voice{VoiceID: "v1"}, "hello"); err == nil {
+		t.Fatal("cross-origin redirect unexpectedly succeeded")
+	}
+	if original != e.Client {
+		t.Fatal("Synthesize replaced the caller's client")
+	}
+	if leaked.Load() != 0 {
+		t.Fatalf("the API key reached the redirected origin %d times", leaked.Load())
+	}
+	if firstSawKey.Load() == 0 {
+		t.Fatal("the first origin never received the key; the test exercised nothing")
+	}
+}
+
+func TestMockRejectsEmptyText(t *testing.T) {
+	m := &Mock{}
+	if _, err := m.Synthesize(context.Background(), speech.Voice{VoiceID: "v1"}, ""); err == nil {
+		t.Fatal("Mock accepted empty text")
+	}
+}
+
+type tinyProvider struct{ calls atomic.Int64 }
+
+func (p *tinyProvider) Name() string { return "tiny" }
+
+func (p *tinyProvider) Synthesize(context.Context, speech.Voice, string) (loudness.Audio, error) {
+	p.calls.Add(1)
+	out := loudness.Audio{Rate: 48000, Samples: make([]float64, 48000)}
+	for i := range out.Samples {
+		out.Samples[i] = 0.00001 * math.Sin(2*math.Pi*440*float64(i)/48000)
+	}
+	return out, nil
+}
+
+func TestColdAndWarmCacheRendersMatch(t *testing.T) {
+	prov := &tinyProvider{}
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	mk := func(out string) Options {
+		return Options{Manifest: singlePhraseManifest("tiny"), OutDir: out, CacheDir: cacheDir,
+			Providers: map[string]Provider{"tiny": prov}, DefaultProvider: "tiny", TrimDB: -110}
+	}
+	out1 := filepath.Join(t.TempDir(), "out1")
+	if _, err := Render(context.Background(), mk(out1)); err != nil {
+		t.Fatalf("cold render: %v", err)
+	}
+	out2 := filepath.Join(t.TempDir(), "out2")
+	if _, err := Render(context.Background(), mk(out2)); err != nil {
+		t.Fatalf("warm render: %v", err)
+	}
+	if prov.calls.Load() != 1 {
+		t.Fatalf("provider calls = %d, want 1 (second render from cache)", prov.calls.Load())
+	}
+	cold, err := os.ReadFile(filepath.Join(out1, "default", "narrator.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	warm, err := os.ReadFile(filepath.Join(out2, "default", "narrator.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(cold, warm) {
+		t.Fatal("cold and warm cache renders differ")
 	}
 }

@@ -288,6 +288,9 @@ func compileAssignment(is *issues, path string, as *AssignmentSpec, b *Book, mar
 		return a
 	}
 	labels := func(name string) int {
+		if name == "" {
+			return -1 // an omitted goto never matches an unlabeled step
+		}
 		for i := range as.Steps {
 			if as.Steps[i].Label == name {
 				return i

@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"errors"
 	"math"
 	"runtime"
 	"testing"
@@ -362,5 +363,43 @@ func TestStreamTrackLifecycle(t *testing.T) {
 	tr.Close()
 	if tr.Routed() || tr.Play() == nil {
 		t.Fatalf("expected Play after Close to fail")
+	}
+}
+
+type nonSharedStreamHost struct{ *dspFakeHost }
+
+func (nonSharedStreamHost) Shared() bool { return false }
+
+type sharedStreamHost struct{ *dspFakeHost }
+
+func (sharedStreamHost) Shared() bool { return true }
+
+func TestMixerOpenStreamNeedsSharedHost(t *testing.T) {
+	private := NewMixer(nonSharedStreamHost{newDSPFakeHost()})
+	if _, err := private.OpenStream(StreamOptions{URL: "/music/x.ogg"}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("private mixer stream err = %v, want ErrUnsupported", err)
+	}
+	shared := NewMixer(sharedStreamHost{newDSPFakeHost()})
+	tr, err := shared.OpenStream(StreamOptions{URL: "/music/x.ogg"})
+	if err != nil {
+		t.Fatalf("shared mixer stream: %v", err)
+	}
+	tr.Close()
+}
+
+func TestNilStreamTrackIsSafe(t *testing.T) {
+	var tr *StreamTrack
+	if err := tr.Play(); err == nil {
+		t.Fatal("nil track Play reported success")
+	}
+	tr.Pause()
+	tr.Stop()
+	tr.Close()
+	tr.SetLoop(true)
+	tr.SetVolume(0.5)
+	tr.SetPlaybackRate(2)
+	tr.Seek(3)
+	if tr.URL() != "" || tr.Bus() != "" || tr.Position() != 0 || tr.Duration() != 0 || tr.Playing() || tr.Routed() {
+		t.Fatal("nil track getters returned non-zero values")
 	}
 }

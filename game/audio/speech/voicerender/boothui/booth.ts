@@ -13,7 +13,7 @@
   let s_hasRef = true;
   let lines: Line[] = [], cur = 0, voice = "";
   let ctx: AudioContext | null = null, node: AudioWorkletNode | null = null, stream: MediaStream | null = null;
-  let recording = false, chunks: Float32Array[] = [], lastTake: ArrayBuffer | null = null, previewURL: string | null = null, busy = false;
+  let recording = false, chunks: Float32Array[] = [], lastTake: ArrayBuffer | null = null, lastTakeLine = -1, previewURL: string | null = null, busy = false;
 
   const api = (path: string, opt: RequestInit = {}) => fetch(path, { ...opt, headers: { ...(opt.headers || {}), "X-Booth-Token": token } });
   const say = (m: string) => { $("status").textContent = m; };
@@ -61,6 +61,24 @@
     if (recording) return;
     cur = Math.min(Math.max(i, 0), lines.length - 1);
     lastTake = null;
+    lastTakeLine = -1;
+    render();
+  }
+
+  // saveTake uploads wav for line l. The take stays in lastTake (set before
+  // the upload) until it is saved or explicitly discarded, so a failed
+  // upload can be played back or retried without recording again.
+  async function saveTake(wav: ArrayBuffer, l: Line) {
+    try {
+      const r = await api("/api/take?index=" + l.index, { method: "POST", body: wav });
+      if (!r.ok) { say("Save failed: " + (await r.text()) + " Take kept: press Record to retry, r to retake."); return; }
+      l.have = true; lastTake = wav; lastTakeLine = l.index;
+      say("Saved. Press n for the next line, or r to retake.");
+    } catch (e) {
+      say("Save failed: " + (e as Error).message + " Take kept: press Record to retry, r to retake.");
+    } finally {
+      busy = false;
+    }
     render();
   }
 
@@ -90,6 +108,12 @@
 
   async function toggle() {
     if (busy) return;
+    if (!recording && lastTake && lines[cur] && !lines[cur].have && lines[cur].index === lastTakeLine) {
+      // A kept take whose upload failed: Record retries the upload.
+      busy = true;
+      await saveTake(lastTake, lines[cur]);
+      return;
+    }
     if (!recording) {
       try { await ensureAudio(); await ctx!.resume(); } catch (e) { say("No microphone: " + (e as Error).message); return; }
       chunks = []; recording = true; node!.port.postMessage({ record: true });
@@ -102,13 +126,10 @@
     const wav = toWAV(chunks, ctx!.sampleRate);
     chunks = [];
     if (!wav) { busy = false; say("Nothing was recorded."); render(); return; }
-    const l = lines[cur];
-    const r = await api("/api/take?index=" + l.index, { method: "POST", body: wav });
-    busy = false;
-    if (!r.ok) { say("Save failed: " + (await r.text())); render(); return; }
-    l.have = true; lastTake = wav;
-    say("Saved. Press n for the next line, or r to retake.");
-    render();
+    // Keep the take before uploading: a dropped connection must not lose
+    // the recording or leave busy stuck on.
+    lastTake = wav; lastTakeLine = lines[cur].index;
+    await saveTake(wav, lines[cur]);
   }
 
   function toWAV(parts: Float32Array[], rate: number) {
@@ -135,7 +156,7 @@
   }
 
   $("record").onclick = toggle;
-  $("retake").onclick = () => { if (!recording) { lastTake = null; toggle(); } };
+  $("retake").onclick = () => { if (!recording) { lastTake = null; lastTakeLine = -1; toggle(); } };
   $("play").onclick = () => { if (lastTake) playBlob(lastTake); };
   $("ref").onclick = async () => {
     const r = await api("/api/ref?index=" + lines[cur].index);

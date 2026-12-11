@@ -222,7 +222,12 @@ func (d *Director) Play(seq Sequence) bool {
 		return false
 	}
 	d.seq = &seq
+	started := d.seq
 	d.emit(Event{Kind: EventSequenceStart, Sequence: seq.Name})
+	if d.seq != started {
+		// The start handler stopped or replaced the sequence.
+		return false
+	}
 	d.beginStep(0)
 	return true
 }
@@ -289,6 +294,9 @@ func (d *Director) advanceSequence(dt float64) {
 	st := d.seq.Steps[d.step]
 	d.stepHold += dt
 	if d.stepHold < st.Hold || (st.Until != nil && !st.Until()) {
+		return
+	}
+	if d.seq == nil {
 		return
 	}
 	if next := d.step + 1; next < len(d.seq.Steps) {

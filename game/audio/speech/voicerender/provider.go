@@ -73,6 +73,9 @@ func (m *Mock) Synthesize(ctx context.Context, v speech.Voice, text string) (lou
 	if err := ctx.Err(); err != nil {
 		return loudness.Audio{}, err
 	}
+	if text == "" {
+		return loudness.Audio{}, fmt.Errorf("voicerender: mock provider got empty text")
+	}
 	for k, err := range m.Fail {
 		if len(k) > 0 && contains(text, k) {
 			return loudness.Audio{}, err
