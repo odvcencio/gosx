@@ -150,3 +150,55 @@ func F() int {
 		t.Errorf("F() = %d, want 3", int(got.Number()))
 	}
 }
+
+// TestLowerAppendSpread verifies that append(dst, src...) appends
+// every element of src, rather than src as a single element.
+func TestLowerAppendSpread(t *testing.T) {
+	src := []byte(`package handlers
+
+func F() int {
+	s := append([]int{1}, []int{2, 3}...)
+	return len(s)*100 + s[1]*10 + s[2]
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 323 {
+		t.Errorf("F() = %d, want 323 ([1 2 3] with length 3)", int(got.Number()))
+	}
+}
+
+// TestLowerMakeEvaluatesHintAndCap verifies that the optional
+// capacity/hint arguments to make are evaluated once, in source
+// order, even though the VM ignores their numeric result.
+func TestLowerMakeEvaluatesHintAndCap(t *testing.T) {
+	src := []byte(`package handlers
+
+var calls int
+
+func hint() int {
+	calls = calls + 1
+	return 3
+}
+
+func F() int {
+	_ = make([]int, 0, hint())
+	_ = make(map[string]int, hint())
+	return calls
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	vm.InitSignals(machine, prog)
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 2 {
+		t.Errorf("F() = %d, want 2 (one hint() call per make)", int(got.Number()))
+	}
+}

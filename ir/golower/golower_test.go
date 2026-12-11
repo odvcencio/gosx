@@ -253,3 +253,41 @@ func F() int {
 		t.Errorf("F() = %f, want 60", got.Number())
 	}
 }
+
+// TestLowerBlockShadowDoesNotOverwriteOuter verifies that a
+// block-local declaration shadows the outer local without
+// overwriting it, while a plain assignment inside the block still
+// updates the outer local.
+func TestLowerBlockShadowDoesNotOverwriteOuter(t *testing.T) {
+	src := []byte(`package handlers
+
+func F() int {
+	x := 1
+	if true {
+		x := 2
+		_ = x
+	}
+	return x
+}
+
+func G() int {
+	x := 1
+	if true {
+		x = 2
+	}
+	return x
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	machine := vm.NewVM(prog, nil)
+	got := machine.EvalWithFrame(findHandler(t, prog.Handlers, "F").Body[0])
+	if int(got.Number()) != 1 {
+		t.Errorf("F() = %d, want 1 (inner x := 2 must not overwrite outer x)", int(got.Number()))
+	}
+	got = machine.EvalWithFrame(findHandler(t, prog.Handlers, "G").Body[0])
+	if int(got.Number()) != 2 {
+		t.Errorf("G() = %d, want 2 (x = 2 must update the outer x)", int(got.Number()))
+	}
+}

@@ -185,3 +185,18 @@ func parseAOT(t *testing.T, source []byte) (*ir.Program, error) {
 	}
 	return p, err
 }
+
+func TestIslandAOTCheckerMethodDoesNotReplaceComponent(t *testing.T) {
+	body := `count := signal.New[int32](0); return <div>{count.Get()}</div>`
+	p := checkerProgram(t, "", body)
+	source := []byte("package example\nimport signal \"m31labs.dev/gosx/signal\"\n" + "" + "\ntype Props struct { Value int }\n//gosx:island\nfunc Counter(props Props) Node {\n" + body + "\n}\n")
+	if err := os.WriteFile(filepath.Join(p.Dir, "a.gsx"), source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.Dir, "z.go"), []byte("package example\n\ntype Meter struct{}\n\nfunc (Meter) Counter() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ir.LowerIslandAOT(p, 0); err != nil {
+		t.Fatalf("same-named method changed AOT admission: %v", err)
+	}
+}

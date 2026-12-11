@@ -211,3 +211,79 @@ func F(label string) string {
 		t.Errorf("F(\"héllo world\") = %q, want %q", got.Text(), "hél…")
 	}
 }
+
+// TestLowerSwitchBreakDoesNotExitLoop verifies that a break inside a
+// switch within a loop exits only the switch, while a break inside a
+// nested loop still exits that loop.
+func TestLowerSwitchBreakDoesNotExitLoop(t *testing.T) {
+	src := []byte(`package handlers
+
+func F() int {
+	n := 0
+	for i := 0; i < 3; i++ {
+		switch i {
+		case 1:
+			break
+		}
+		n++
+	}
+	return n
+}
+
+func G() int {
+	n := 0
+	for i := 0; i < 3; i++ {
+		for j := 0; j < 3; j++ {
+			if j == 1 {
+				break
+			}
+			n++
+		}
+		n++
+	}
+	return n
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	machine := vm.NewVM(prog, nil)
+	got := machine.EvalWithFrame(findHandler(t, prog.Handlers, "F").Body[0])
+	if int(got.Number()) != 3 {
+		t.Errorf("F() = %d, want 3 (switch break must not exit the loop)", int(got.Number()))
+	}
+	got = machine.EvalWithFrame(findHandler(t, prog.Handlers, "G").Body[0])
+	if int(got.Number()) != 6 {
+		t.Errorf("G() = %d, want 6 (inner-loop break must still exit the inner loop)", int(got.Number()))
+	}
+}
+
+// TestLowerSliceOmittedHighEvaluatesReceiverOnce verifies that
+// items()[:] evaluates the receiver exactly once when deriving the
+// omitted upper bound.
+func TestLowerSliceOmittedHighEvaluatesReceiverOnce(t *testing.T) {
+	src := []byte(`package handlers
+
+var calls int
+
+func items() []int {
+	calls = calls + 1
+	return []int{5, 6, 7}
+}
+
+func F() int {
+	s := items()[:]
+	return calls*100 + len(s)*10 + s[2]
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	vm.InitSignals(machine, prog)
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 137 {
+		t.Errorf("F() = %d, want 137 (items() called once, 3 elements, last is 7)", int(got.Number()))
+	}
+}
