@@ -108,7 +108,7 @@ func TestClipperLODsMaterialsAndBudget(t *testing.T) {
 	if total > 300000 {
 		t.Fatalf("ship LODs use %d bytes; budget 300000", total)
 	}
-	if len(assets["jetty.glb"]) > 110000 || len(assets["wake-foam.png"]) > 16384 {
+	if len(assets["jetty.glb"]) > 80000 || len(assets["wake-foam.png"]) > 16384 {
 		t.Fatal("jetty or wake exceeds its budget")
 	}
 }

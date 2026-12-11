@@ -128,8 +128,8 @@
       if (localDirty) {
         lastPublished = file.content;
         if (unsent) flushPending();
-        return;
       }
+      if (localDirty) return;
       const start = source.selectionStart, end = source.selectionEnd;
       source.value = file.content;
       lastPublished = file.content;

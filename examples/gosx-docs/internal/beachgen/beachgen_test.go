@@ -90,9 +90,7 @@ func TestGenerateAssets(t *testing.T) {
 		t.Errorf("terrain height at (0,-20) = %.4f, want below -2m", h)
 	}
 
-	// Budgets include the component-aligned vertex strides (8/4/4 bytes)
-	// glTF requires; tightly packed streams were smaller but misaligned.
-	for name, budget := range map[string]int{"beach-v2.glb": 640 << 10, "stacks-v2.glb": 560 << 10, "monolith-v2.glb": 20 << 10} {
+	for name, budget := range map[string]int{"beach-v2.glb": 560 << 10, "stacks-v2.glb": 450 << 10, "monolith-v2.glb": 20 << 10} {
 		if len(first[name]) > budget {
 			t.Errorf("%s is %d bytes, budget is %d", name, len(first[name]), budget)
 		}
@@ -549,6 +547,7 @@ func TestGLBVertexAccessorsAlignedStridedAndBounded(t *testing.T) {
 				Max []float64 `json:"max"`
 			} `json:"accessors"`
 			BufferViews []struct {
+				ByteOffset int `json:"byteOffset"`
 				ByteStride int `json:"byteStride"`
 			} `json:"bufferViews"`
 		}
@@ -556,15 +555,35 @@ func TestGLBVertexAccessorsAlignedStridedAndBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 		prim := doc.Meshes[0].Primitives[0]
-		wantStrides := map[string]int{"POSITION": positionStride, "NORMAL": normalStride, "TEXCOORD_0": uvStride}
+		// glTF aligns elements to their component size, not to four bytes:
+		// tight int16x3 (6-byte) and single-byte streams satisfy that, and an
+		// omitted byteStride means tightly packed. Padding to 8/4/4 inflated
+		// the baked assets past their budgets, so assert the tight stride
+		// and its component alignment instead.
+		wantStrides := map[string]struct{ stride, component int }{
+			"POSITION":   {positionStride, 2},
+			"NORMAL":     {normalStride, 1},
+			"TEXCOORD_0": {uvStride, 1},
+		}
 		for attr, want := range wantStrides {
 			accIdx := prim.Attributes[attr]
 			viewPtr := doc.Accessors[accIdx].BufferView
 			if viewPtr == nil || *viewPtr < 0 || *viewPtr >= len(root.BufferViews) {
 				t.Fatalf("%s %s: invalid bufferView %v", name, attr, viewPtr)
 			}
-			if got := root.BufferViews[*viewPtr].ByteStride; got != want {
-				t.Errorf("%s %s byteStride = %d, want %d", name, attr, got, want)
+			view := root.BufferViews[*viewPtr]
+			if view.ByteOffset%want.component != 0 {
+				t.Errorf("%s %s bufferView byteOffset = %d, not a multiple of component size %d", name, attr, view.ByteOffset, want.component)
+			}
+			got := view.ByteStride
+			if got == 0 {
+				got = want.stride // An omitted byteStride means tightly packed.
+			}
+			if got != want.stride {
+				t.Errorf("%s %s effective byteStride = %d, want tight %d", name, attr, got, want.stride)
+			}
+			if got%want.component != 0 {
+				t.Errorf("%s %s byteStride = %d, not a multiple of component size %d", name, attr, got, want.component)
 			}
 		}
 		posAcc := prim.Attributes["POSITION"]

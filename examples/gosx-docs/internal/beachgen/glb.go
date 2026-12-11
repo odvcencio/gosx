@@ -66,11 +66,8 @@ func writeGLB(mesh *geometry, material map[string]any, images []embeddedImage, s
 	}
 	positionBytes, positionScale, positionTranslation := encodePositions(mesh.positions)
 	positionView := bin.addView(positionBytes, 34962)
-	bin.views[positionView]["byteStride"] = positionStride
 	normalView := bin.addView(encodeNormals(mesh.normals), 34962)
-	bin.views[normalView]["byteStride"] = normalStride
 	uvView := bin.addView(encodeUVs(mesh.uvs), 34962)
-	bin.views[uvView]["byteStride"] = uvStride
 	indexView := bin.addView(encodeIndices(mesh.indices), 34963)
 	posMin, posMax := quantizedPositionExtrema(positionBytes, vertexCount)
 
@@ -149,14 +146,17 @@ func writeGLB(mesh *geometry, material map[string]any, images []embeddedImage, s
 	return out.Bytes(), nil
 }
 
-// Vertex attribute strides in bytes. glTF requires the offset of every
-// vertex attribute element to be a multiple of its component size, so each
-// stream is padded to a component-aligned stride; tightly packed int16x3
-// (6 bytes) and byte streams would misalign every vertex after the first.
+// Tightly packed vertex element sizes in bytes. glTF requires every
+// element offset to be a multiple of its component size, which tight
+// packing already satisfies: int16x3 elements start at multiples of 6
+// (hence of the 2-byte component size) and the single-byte streams at
+// multiples of their element size. Padding each element to a multiple
+// of four bytes is not required and inflated every baked asset past
+// the static-asset and scatter budgets.
 const (
-	positionStride = 8 // int16x3 plus 2 pad bytes
-	normalStride   = 4 // int8x3 plus 1 pad byte
-	uvStride       = 4 // uint8x2 plus 2 pad bytes
+	positionStride = 6 // int16x3
+	normalStride   = 3 // int8x3
+	uvStride       = 2 // uint8x2
 )
 
 // quantizedPositionExtrema returns the per-axis bounds of the encoded

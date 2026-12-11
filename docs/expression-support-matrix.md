@@ -19,7 +19,7 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 | Backend | Agrees | Diverges | Unsupported | Total |
 |---|---|---|---|---|
 | transpile | 90 | 0 | 39 | 129 |
-| route | 108 | 21 | 0 | 129 |
+| route | 107 | 21 | 1 | 129 |
 | client-vm | 128 | 0 | 1 | 129 |
 
 ## numeric
@@ -125,12 +125,13 @@ Notes:
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
-| `signal_update_scalar_rejected` | `count.Update(props.Next)` | unsupported | agrees: `(empty)` | unsupported |
+| `signal_update_scalar_rejected` | `count.Update(props.Next)` | unsupported | unsupported | unsupported |
 
 Notes:
 
 - `signal_update_scalar_rejected`: The island parser cannot emit a transform function for Update. Lowering rejects Update explicitly; existing OpSignalUpdate bytecode reports unsupported_signal_update without evaluating its operand or changing the signal. Native Signal.Update still calls fn(cur).
   - transpile unsupported: Go requires a func(int) int transform and Update has no result value.
+  - route unsupported: gosx.Compile validation lowers the island and rejects Update before route can render the compiled IR; use Set with a computed value.
   - client-vm unsupported: Signal.Update transforms cannot be emitted by the island parser; use Set with a computed value.
 
 ## string

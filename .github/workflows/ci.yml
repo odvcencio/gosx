@@ -1317,7 +1317,6 @@ jobs:
                     refs/heads/main|refs/heads/master) ;;
                     *) continue ;;
                   esac
-                  if [ "$EVENT_NAME" = pull_request ]; then continue; fi
                 fi
                 ;;
             esac

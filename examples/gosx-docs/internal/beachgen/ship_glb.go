@@ -32,9 +32,6 @@ func writeShipGLB(parts []shipPart, materials []map[string]any) ([]byte, error) 
 		}
 		pos, scale, translation := encodePositions(g.positions)
 		views := []int{bin.addView(pos, 34962), bin.addView(encodeNormals(g.normals), 34962), bin.addView(encodeUVs(g.uvs), 34962), bin.addView(encodeIndices(g.indices), 34963)}
-		bin.views[views[0]]["byteStride"] = positionStride
-		bin.views[views[1]]["byteStride"] = normalStride
-		bin.views[views[2]]["byteStride"] = uvStride
 		posMin, posMax := quantizedPositionExtrema(pos, count)
 		a := len(accessors)
 		accessors = append(accessors,

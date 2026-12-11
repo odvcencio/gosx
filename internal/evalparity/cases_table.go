@@ -35,6 +35,7 @@ var cases = []Case{
 		Expr: "count.Update(props.Next)", PropsFields: "Next int", PropsLiteral: "Next: 9", PropsValue: map[string]any{"Next": 9}, Want: "",
 		Unsupported: map[Backend]string{
 			Transpile: "Go requires a func(int) int transform and Update has no result value.",
+			Route:     "gosx.Compile validation lowers the island and rejects Update before route can render the compiled IR; use Set with a computed value.",
 			VM:        "Signal.Update transforms cannot be emitted by the island parser; use Set with a computed value.",
 		},
 	},
