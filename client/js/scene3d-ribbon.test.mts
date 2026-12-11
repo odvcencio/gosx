@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
+const { readSceneRendererBackendSrc } = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
 const source = fs.readFileSync(new URL('../runtime/scene3d/ribbon.ts', import.meta.url), 'utf8');
 
 function load(extra = {}) {
@@ -308,10 +309,10 @@ test('screen ribbons are sized in displayed CSS pixels, not render pixels', () =
   near(cssWidth(600), 10, 1e-3, 'backing scale 1');
   near(cssWidth(1200), 10, 1e-3, 'backing scale 2');
   near(cssWidth(300), 10, 1e-3, 'post target at half resolution');
-  const webglSrc = fs.readFileSync(new URL('../runtime/scene3d/webgl.ts', import.meta.url), 'utf8');
+  const webglSrc = readSceneRendererBackendSrc('webgl');
   const webglCall = webglSrc.slice(webglSrc.indexOf('__gosx_scene3d_ribbon_api?.webgl'), webglSrc.indexOf('__gosx_scene3d_ribbon_api?.webgl') + 200);
   assert.match(webglCall, /height:\s*canvas\.clientHeight/, 'WebGL caller passes the displayed canvas height');
-  const webgpuSrc = fs.readFileSync(new URL('../runtime/scene3d/webgpu.ts', import.meta.url), 'utf8');
+  const webgpuSrc = readSceneRendererBackendSrc('webgpu');
   const gpuAt = webgpuSrc.indexOf('__gosx_scene3d_ribbon_api?.webgpu');
   const webgpuCall = webgpuSrc.slice(gpuAt, gpuAt + 400);
   assert.match(webgpuCall, /height:\s*s\.canvas\.clientHeight/, 'WebGPU caller passes the displayed canvas height');

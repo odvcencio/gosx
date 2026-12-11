@@ -127,6 +127,8 @@ test("scene3d-bench-client.js statsFrom aligns on p50/p95/mean", () => {
     navigator: { userAgent: "parity-test", clipboard: { writeText: async (s) => { copied = JSON.parse(s); } } },
     document: {
       readyState: "complete",
+      addEventListener() {},
+      removeEventListener() {},
       getElementById: (id) => elements.get(id) ?? null,
       querySelector: () => mount,
       querySelectorAll: () => [],

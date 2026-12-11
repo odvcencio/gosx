@@ -353,7 +353,11 @@ test("GET and framework action forms are automatic while other POST and native f
   assert.equal(env.document.getElementById("results").textContent, "mesh results");
 });
 
-test("automatic action transport failure performs one native fallback without re-interception", async () => {
+// A failed POST may already have committed server-side, so transport
+// failure must not fall back to a native resubmission (double-apply risk);
+// only failures known to precede dispatch, or idempotent GETs, may fall
+// back. See submitFormWith in navigation.ts.
+test("automatic action transport failure does not resubmit a POST that may have committed", async () => {
   const form = new FakeElement("form", null);
   form.setAttribute("action", "/scene/__actions/save");
   form.setAttribute("method", "post");
@@ -379,9 +383,9 @@ test("automatic action transport failure performs one native fallback without re
   await flushAsyncWork();
 
   assert.equal(event.prevented(), true);
-  assert.equal(fallbackCalls, 1);
-  assert.equal(nativeMarkerDuringFallback, true, "fallback requestSubmit must run behind the native opt-out");
-  assert.equal(form.hasAttribute("data-gosx-native"), false, "temporary opt-out must be restored afterward");
+  assert.equal(fallbackCalls, 0, "a POST transport failure may have committed; native resubmission would apply it twice");
+  assert.equal(nativeMarkerDuringFallback, false);
+  assert.equal(form.hasAttribute("data-gosx-native"), false);
 });
 
 test("a superseded navigation cannot dispose the new page after awaiting async engine reuse", async () => {

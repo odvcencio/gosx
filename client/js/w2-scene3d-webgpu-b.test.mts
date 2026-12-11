@@ -273,7 +273,9 @@ test("F3: physical-sky cloud predicate disables selective bloom (same check as t
 
 test("F6: instanced caster translation changes the shadow-atlas caster hash", () => {
   const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
-  const start = webgpu.indexOf("function wgpuShadowAtlasCastersHash(");
+  // wgpuShadowAtlasCastersHash delegates instanced casters to the helper
+  // defined immediately before it; include both in the sliced source.
+  const start = webgpu.indexOf("function wgpuShadowAtlasInstancedHash(");
   const end = webgpu.indexOf("function wgpuCompositeFrameTransparency", start);
   const ctx = makeCtx({ sceneNumber });
   vm.runInContext(ts.transpileModule(webgpu.slice(start, end) + "\nglobalThis.__hash = wgpuShadowAtlasCastersHash;", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, ctx);

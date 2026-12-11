@@ -74,13 +74,16 @@ test("gpu-driven plumbing: the instance stream stamps _instanceStreamRevision", 
   const mount = { dispatchEvent() {} };
 
   assert.deepEqual(apply(sceneState, instanceStreamFrame("crowd", 5, 2), () => {}, mount), { applied: true, revision: 5 });
-  assert.equal(entry._instanceStreamRevision, 5);
+  // The stamp is a local change counter (1, 2, ...), not the wire revision:
+  // the wire revision is a uint64 that can exceed the exact integer range,
+  // while consumers only need "changed since last read". See instance-stream.ts.
+  assert.equal(entry._instanceStreamRevision, 1);
   const buffer = entry.transforms;
 
   assert.deepEqual(apply(sceneState, instanceStreamFrame("crowd", 7, 2), () => {}, mount), { applied: true, revision: 7 });
-  assert.equal(entry._instanceStreamRevision, 7);
+  assert.equal(entry._instanceStreamRevision, 2);
   assert.equal(entry.transforms, buffer, "the stream rewrites the same buffer, so identity alone cannot detect the change");
 
   assert.equal(apply(sceneState, instanceStreamFrame("crowd", 6, 2), () => {}, mount).applied, false);
-  assert.equal(entry._instanceStreamRevision, 7, "a stale frame leaves the stamp alone");
+  assert.equal(entry._instanceStreamRevision, 2, "a stale frame leaves the stamp alone");
 });
