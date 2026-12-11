@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -163,5 +164,73 @@ func TestExplicitETagStaysAuthoritative(t *testing.T) {
 	}
 	if !cache.ContentAddressed() {
 		t.Fatal("an explicit ETag must count as content addressed")
+	}
+}
+
+// A present but non-matching If-None-Match must win over If-Modified-Since:
+// falling through to the date check would 304 a changed body.
+func TestStaleETagBeatsIfModifiedSince(t *testing.T) {
+	revalidator := NewRevalidator()
+	body := []byte("<p>new body</p>")
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	cache := publicCacheState()
+	cache.SetLastModified(ts)
+	req := cachedRequest("/cached")
+	req.Header.Set("If-None-Match", `"old"`)
+	req.Header.Set("If-Modified-Since", ts.Format(http.TimeFormat))
+	if ApplyCacheHeadersForBody(req, http.Header{}, http.StatusOK, cache, revalidator, body) {
+		t.Fatal("stale ETag with matching If-Modified-Since won a 304 for a changed body")
+	}
+
+	// A matching ETag still returns 304.
+	first := http.Header{}
+	etagCache := publicCacheState()
+	etagCache.SetLastModified(ts)
+	ApplyCacheHeadersForBody(cachedRequest("/cached"), first, http.StatusOK, etagCache, revalidator, body)
+	req2 := cachedRequest("/cached")
+	req2.Header.Set("If-None-Match", first.Get("ETag"))
+	req2.Header.Set("If-Modified-Since", ts.Add(-time.Hour).Format(http.TimeFormat))
+	cache2 := publicCacheState()
+	cache2.SetLastModified(ts)
+	if !ApplyCacheHeadersForBody(req2, http.Header{}, http.StatusOK, cache2, revalidator, body) {
+		t.Fatal("matching ETag did not win a 304")
+	}
+}
+
+func TestConcurrentRevalidationNeverMovesVersionBackward(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		store := NewInMemoryRevalidationStore()
+		const callers = 32
+		start := make(chan struct{})
+		pathVersions := make(chan uint64, callers)
+		tagVersions := make(chan uint64, callers)
+		var wg sync.WaitGroup
+		for i := 0; i < callers; i++ {
+			wg.Add(2)
+			go func() { defer wg.Done(); <-start; pathVersions <- store.RevalidatePath("/news") }()
+			go func() { defer wg.Done(); <-start; tagVersions <- store.RevalidateTag("posts") }()
+		}
+		close(start)
+		wg.Wait()
+		close(pathVersions)
+		close(tagVersions)
+		var maxPath, maxTag uint64
+		for v := range pathVersions {
+			if v > maxPath {
+				maxPath = v
+			}
+		}
+		for v := range tagVersions {
+			if v > maxTag {
+				maxTag = v
+			}
+		}
+		if got := store.PathVersion("/news"); got != maxPath {
+			t.Fatalf("round %d: PathVersion = %d, want maximum returned %d", round, got, maxPath)
+		}
+		if got := store.TagVersion("posts"); got != maxTag {
+			t.Fatalf("round %d: TagVersion = %d, want maximum returned %d", round, got, maxTag)
+		}
 	}
 }

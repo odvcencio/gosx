@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx"
 )
@@ -242,8 +243,8 @@ func TestAppServesOptimizedPNGVariant(t *testing.T) {
 	if got := w.Header().Get("Content-Type"); got != "image/png" {
 		t.Fatalf("expected png content type, got %q", got)
 	}
-	if cache := w.Header().Get("Cache-Control"); !strings.Contains(cache, "immutable") {
-		t.Fatalf("expected immutable cache header, got %q", cache)
+	if cache := w.Header().Get("Cache-Control"); strings.Contains(cache, "immutable") || !strings.Contains(cache, "must-revalidate") {
+		t.Fatalf("expected revalidating cache header for mutable source, got %q", cache)
 	}
 
 	img, err := png.Decode(bytes.NewReader(w.Body.Bytes()))
@@ -671,4 +672,45 @@ func writeTestPNG(path string, width, height int) error {
 	}
 	defer file.Close()
 	return png.Encode(file, img)
+}
+
+func TestImageHandlerRevalidatesMutableSource(t *testing.T) {
+	dir := t.TempDir()
+	publicDir := filepath.Join(dir, "public")
+	if err := os.MkdirAll(publicDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(publicDir, "hero.png")
+	if err := writeTestPNG(src, 120, 60); err != nil {
+		t.Fatal(err)
+	}
+	app := New()
+	app.SetPublicDir(publicDir)
+	handler := app.Build()
+	target := defaultImageEndpoint + "?src=/hero.png&w=40"
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	if cache := w.Header().Get("Cache-Control"); strings.Contains(cache, "immutable") || !strings.Contains(cache, "must-revalidate") {
+		t.Fatalf("expected revalidating cache header, got %q", cache)
+	}
+	first := w.Body.Bytes()
+
+	if err := writeTestPNG(src, 120, 30); err != nil {
+		t.Fatal(err)
+	}
+	// Ensure the replacement is visibly newer.
+	now := time.Now()
+	_ = os.Chtimes(src, now, now)
+	w2 := httptest.NewRecorder()
+	handler.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, target, nil))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 after replacement, got %d", w2.Code)
+	}
+	if bytes.Equal(first, w2.Body.Bytes()) {
+		t.Fatal("second response still served the replaced image variant")
+	}
 }

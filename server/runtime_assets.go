@@ -296,8 +296,12 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 	if compression {
 		addAcceptEncodingVary(w.Header())
 	}
+	var sourceModTime time.Time
+	if info, err := os.Stat(fsPath); err == nil {
+		sourceModTime = info.ModTime()
+	}
 	if compression && canServeCompressedFile(r) && requestAcceptsBrotli(r) {
-		if brPath := fsPath + ".br"; isFile(brPath) {
+		if brPath := fsPath + ".br"; isFile(brPath) && freshSidecar(brPath, sourceModTime) {
 			w.Header().Set("Content-Encoding", "br")
 			setRuntimeContentType(w.Header(), fsPath)
 			http.ServeFile(w, r, brPath)
@@ -305,7 +309,7 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 		}
 	}
 	if compression && canServeCompressedFile(r) && requestAcceptsGzip(r) {
-		if gzPath := fsPath + ".gz"; isFile(gzPath) {
+		if gzPath := fsPath + ".gz"; isFile(gzPath) && freshSidecar(gzPath, sourceModTime) {
 			w.Header().Set("Content-Encoding", "gzip")
 			setRuntimeContentType(w.Header(), fsPath)
 			http.ServeFile(w, r, gzPath)
@@ -313,6 +317,18 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 		}
 	}
 	http.ServeFile(w, r, fsPath)
+}
+
+// freshSidecar reports whether a compressed sidecar is at least as new as
+// its source file; a rebuild that replaces the source in place leaves the
+// older sidecar behind, and serving it would pair new and old bytes under
+// one URL.
+func freshSidecar(path string, sourceModTime time.Time) bool {
+	if sourceModTime.IsZero() {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && !info.ModTime().Before(sourceModTime)
 }
 
 func requestAcceptsBrotli(r *http.Request) bool {

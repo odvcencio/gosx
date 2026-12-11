@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andybalholm/brotli"
 	"m31labs.dev/gosx/buildmanifest"
@@ -631,5 +632,31 @@ func TestAppServesManifestFeatureChunk(t *testing.T) {
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gosx/bootstrap-feature-painter.js", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("unlisted feature chunk = %d, want 404", w.Code)
+	}
+}
+
+func TestServeRuntimeFileSkipsStaleCompressedSidecar(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "patch.js")
+	if err := os.WriteFile(src, []byte("new-source"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gz := src + ".gz"
+	if err := os.WriteFile(gz, []byte("old-gzip-bytes"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(gz, old, old); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/gosx/patch.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	serveRuntimeFileWithCompression(w, req, src, true)
+	if got := w.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("expected identity for stale sidecar, got Content-Encoding %q body %q", got, w.Body.String())
+	}
+	if got := w.Body.String(); got != "new-source" {
+		t.Fatalf("expected source body, got %q", got)
 	}
 }

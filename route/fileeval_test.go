@@ -168,3 +168,15 @@ func TestMarshalEnginePropsCanonicalizesCaseAliasesRecursively(t *testing.T) {
 		t.Fatalf("did not expect exported object aliases in %#v", object)
 	}
 }
+
+func TestTryCallValuePreservesPointerIdentity(t *testing.T) {
+	p := 42
+	fn := func(q *int) bool { return q == &p }
+	got, ok := tryCallValue(fn, []any{&p})
+	if !ok {
+		t.Fatal("expected reflected call to succeed")
+	}
+	if got != true {
+		t.Fatalf("helper received a copied pointer, got %v, want true", got)
+	}
+}
