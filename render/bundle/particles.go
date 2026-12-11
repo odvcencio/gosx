@@ -1,6 +1,8 @@
 package bundle
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strings"
@@ -337,18 +339,16 @@ type particleRenderOverride struct {
 }
 
 // particleRenderOverrideKey is the dedup key for authored render pipelines:
-// first 64 bytes of the combined vertex+fragment WGSL source.
+// a hash of the full combined vertex+fragment WGSL source. Truncating the
+// source aliased distinct shaders that shared a common prefix.
 func particleRenderOverrideKey(cp engine.RenderComputeParticles) string {
 	v := strings.TrimSpace(cp.RenderVertexWGSL)
 	f := strings.TrimSpace(cp.RenderFragmentWGSL)
 	if v == "" || f == "" {
 		return ""
 	}
-	src := v + "\n---\n" + f
-	if len(src) > 128 {
-		src = src[:128]
-	}
-	return src
+	sum := sha256.Sum256([]byte(v + "\n---\n" + f))
+	return hex.EncodeToString(sum[:])
 }
 
 // buildParticlePipelines constructs the compute (state integration) and

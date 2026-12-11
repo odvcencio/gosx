@@ -184,8 +184,11 @@ func TestNewSelectsCompactHDRFormatWhenMemoryBudgetIsTight(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	if r.hdrFormat != gpu.FormatRGB9E5Ufloat {
-		t.Fatalf("tight HDR budget selected %v, want RGB9E5", r.hdrFormat)
+	if r.hdrFormat == gpu.FormatRGB9E5Ufloat {
+		t.Fatalf("tight HDR budget selected non-renderable RGB9E5")
+	}
+	if r.hdrFormat != gpu.FormatRGBA8Unorm {
+		t.Fatalf("tight HDR budget selected %v, want renderable RGBA8 fallback", r.hdrFormat)
 	}
 }
 
@@ -778,4 +781,133 @@ func abs(f float64) float64 {
 		return -f
 	}
 	return f
+}
+
+func TestSurfaceMaterialBindGroupHasOnlySurfaceBindings(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	fp := materialFingerprint{textureURL: "screen"}
+	mat, err := r.ensureMaterial(fp)
+	if err != nil {
+		t.Fatalf("ensureMaterial: %v", err)
+	}
+	bindGroupsBefore := len(d.bindGroups)
+	bg, err := r.ensureSurfaceMaterialBindGroup(mat, fp, "opaque", r.surfaceMaterialLayouts["opaque"])
+	if err != nil {
+		t.Fatalf("ensureSurfaceMaterialBindGroup: %v", err)
+	}
+	if bg == nil {
+		t.Fatal("nil surface bind group")
+	}
+	created := d.bindGroups[bindGroupsBefore:]
+	if len(created) != 1 {
+		t.Fatalf("bind groups created = %d, want 1", len(created))
+	}
+	entries := created[0].desc.Entries
+	if len(entries) != 3 {
+		t.Fatalf("surface material entries = %d, want only bindings 0-2: %+v", len(entries), entries)
+	}
+	for i, want := range []int{0, 1, 2} {
+		if entries[i].Binding != want {
+			t.Fatalf("entry %d binding = %d, want %d", i, entries[i].Binding, want)
+		}
+	}
+}
+
+func TestBoardPainterPipelineSelectedForOrtho2DObjects(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	pickable := true
+	b := engine.RenderBundle{
+		Camera: OrthoCamera2D(1, 0, 0, 64, 64),
+		Materials: []engine.RenderMaterial{{
+			Kind: "standard", Color: "#ff0000", RenderPass: "opaque",
+		}},
+		Objects: []engine.RenderObject{{
+			ID: "rect", Kind: "model-mesh", Pickable: &pickable,
+			MaterialIndex: 0, VertexOffset: 0, VertexCount: 3,
+		}},
+		WorldPositions:   []float64{-10, -10, 0, 10, -10, 0, 0, 10, 0},
+		WorldNormals:     []float64{0, 0, 1, 0, 0, 1, 0, 0, 1},
+		WorldUVs:         []float64{0, 0, 1, 0, 0.5, 1},
+		WorldColors:      []float64{1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1},
+		WorldVertexCount: 3,
+	}
+	if err := r.prepareObjectMeshResources(b); err != nil {
+		t.Fatalf("prepareObjectMeshResources: %v", err)
+	}
+	pass := &fakeRenderPass{}
+	if err := r.drawObjectMeshes(pass, b); err != nil {
+		t.Fatalf("drawObjectMeshes: %v", err)
+	}
+	if !stringSliceContains(pass.pipelineLabels, "bundle.lit.boardPainter") {
+		t.Fatalf("board object pipelines = %v, want painter pipeline", pass.pipelineLabels)
+	}
+	painter := r.surfacePipelines[boardPainterPipelineKey].(*fakePipeline)
+	if painter.desc.DepthStencil == nil || painter.desc.DepthStencil.DepthWriteEnabled || painter.desc.DepthStencil.DepthCompare != gpu.CompareLessEqual {
+		t.Fatalf("painter depth state = %+v, want no depth write + LessEqual", painter.desc.DepthStencil)
+	}
+}
+
+func TestSkinBuffersRefreshWhenJointIndicesChange(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	meshForJoint := func(joint uint32) engine.RenderBundle {
+		joints := make([]uint32, 4096)
+		for i := range joints {
+			joints[i] = joint
+		}
+		return engine.RenderBundle{
+			Camera:    engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+			Materials: []engine.RenderMaterial{{Kind: "standard", Color: "#ffffff"}},
+			InstancedMeshes: []engine.RenderInstancedMesh{{
+				Kind:          "cube",
+				Size:          1,
+				MaterialIndex: 0,
+				InstanceCount: 1,
+				Transforms:    scaledTransform(1, 0, 0, 0),
+				SkinID:        "skin",
+				JointIndices:  joints,
+			}},
+		}
+	}
+	firstJoint := func(b engine.RenderBundle) uint32 {
+		if err := r.prepareMeshStates(b); err != nil {
+			t.Fatalf("prepareMeshStates: %v", err)
+		}
+		st := r.meshStates[0]
+		skin, err := r.ensureSkinBuffers(st.key, st.vertexCount, b.InstancedMeshes[0])
+		if err != nil {
+			t.Fatalf("ensureSkinBuffers: %v", err)
+		}
+		for _, w := range d.queue.writes {
+			if w.buffer == skin.joints && len(w.data) >= 4 {
+				return uint32(w.data[0]) | uint32(w.data[1])<<8 | uint32(w.data[2])<<16 | uint32(w.data[3])<<24
+			}
+		}
+		t.Fatal("no joint buffer write recorded")
+		return 0
+	}
+
+	if got := firstJoint(meshForJoint(0)); got != 0 {
+		t.Fatalf("first frame joint = %d, want 0", got)
+	}
+	if got := firstJoint(meshForJoint(1)); got != 1 {
+		t.Fatalf("second frame joint = %d, want 1 (skin buffers must refresh)", got)
+	}
 }

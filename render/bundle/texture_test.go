@@ -108,3 +108,77 @@ func TestRegisterRGBATextureCachesDecodedPixels(t *testing.T) {
 		t.Fatal("registered texture was not reused for material lookup")
 	}
 }
+
+func TestLoadImageTexturePreservesStraightAlpha(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	img := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 128})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png encode: %v", err)
+	}
+	writesBefore := len(d.queue.textureWrites)
+	if _, err := r.LoadImageTexture(buf.Bytes(), "bundle.texture.straight"); err != nil {
+		t.Fatalf("LoadImageTexture: %v", err)
+	}
+	found := false
+	for _, write := range d.queue.textureWrites[writesBefore:] {
+		if write.mipLevel == 0 && len(write.data) == 4 {
+			found = true
+			if write.data[0] != 255 || write.data[3] != 128 {
+				t.Fatalf("uploaded texel = %v, want straight (255,0,0,128)", write.data[:4])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no level-0 texel upload recorded")
+	}
+}
+
+func TestRegisterTextureReplacementInvalidatesMaterialCache(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	if err := r.RegisterRGBATexture("screen", []byte{255, 0, 0, 255}, 1, 1); err != nil {
+		t.Fatalf("RegisterRGBATexture red: %v", err)
+	}
+	fp := materialFingerprint{textureURL: "screen"}
+	mat1, err := r.ensureMaterial(fp)
+	if err != nil {
+		t.Fatalf("ensureMaterial: %v", err)
+	}
+	view1 := mat1.bindGroup.(*fakeBindGroup).desc.Entries[1].TextureView
+	// Simulate a retained frame-state pointer like prepareMeshStates keeps.
+	r.meshStates = make([]meshFrameState, 1)
+	r.meshStates[0].fp = fp
+	r.meshStates[0].mat = mat1
+	r.meshStates[0].haveFP = true
+
+	if err := r.RegisterRGBATexture("screen", []byte{0, 0, 255, 255}, 1, 1); err != nil {
+		t.Fatalf("RegisterRGBATexture blue: %v", err)
+	}
+	if r.meshStates[0].mat != nil {
+		t.Fatal("retained mesh-state material still points at the destroyed texture's bind group")
+	}
+	mat2, err := r.ensureMaterial(fp)
+	if err != nil {
+		t.Fatalf("ensureMaterial after replacement: %v", err)
+	}
+	view2 := mat2.bindGroup.(*fakeBindGroup).desc.Entries[1].TextureView
+	if view2 == view1 {
+		t.Fatal("material bind group still binds the replaced (destroyed) texture view")
+	}
+	if mat2 == mat1 {
+		t.Fatal("material cache returned the pre-replacement material")
+	}
+}

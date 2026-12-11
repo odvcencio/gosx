@@ -285,23 +285,19 @@ func (r *Renderer) ensureSurfaceMaterialBindGroup(mat *materialResources, fp mat
 	if err != nil {
 		return nil, fmt.Errorf("bundle.surface: resolve material texture: %w", err)
 	}
-	normalTex, err := r.ensureMaterialTexture(fp.normalURL)
-	if err != nil {
-		return nil, fmt.Errorf("bundle.surface: resolve normal map: %w", err)
-	}
-	roughTex, err := r.ensureMaterialTexture(fp.roughnessURL)
-	if err != nil {
-		return nil, fmt.Errorf("bundle.surface: resolve roughness map: %w", err)
-	}
-	metalTex, err := r.ensureMaterialTexture(fp.metalnessURL)
-	if err != nil {
-		return nil, fmt.Errorf("bundle.surface: resolve metalness map: %w", err)
-	}
-	emissiveTex, err := r.ensureMaterialTexture(fp.emissiveURL)
-	if err != nil {
-		return nil, fmt.Errorf("bundle.surface: resolve emissive map: %w", err)
-	}
-	bg, err := r.createMaterialBindGroup(layout, mat.buf, tex, normalTex, roughTex, metalTex, emissiveTex, "bundle.surface.material."+mode)
+	// The surface entry points statically use only bindings 0-2 of the
+	// material group, so the automatic pipeline layout contains only
+	// those. Supplying the lit pipeline's bindings 3-7 would make the
+	// group incompatible with the surface pipeline.
+	bg, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
+		Layout: layout,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, Buffer: mat.buf, Size: materialUniformSize},
+			{Binding: 1, TextureView: tex.view},
+			{Binding: 2, Sampler: r.materialSampler},
+		},
+		Label: "bundle.surface.material." + mode,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("bundle.surface: create material bind group: %w", err)
 	}

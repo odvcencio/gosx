@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
@@ -96,8 +97,50 @@ func (r *Renderer) RegisterRGBATexture(key string, rgba []byte, width, height in
 		old.tex.Destroy()
 	}
 	r.textureCache[key] = res
-	r.envBindGroupKey = ""
+	r.invalidateMaterialCacheForTexture(key)
 	return nil
+}
+
+// invalidateMaterialCacheForTexture drops every cached material bind group
+// that sampled the texture registered under key, plus the retained
+// frame-state material pointers that would otherwise keep binding the
+// destroyed texture view on the next frame. The environment bind group is
+// invalidated unconditionally, as before.
+func (r *Renderer) invalidateMaterialCacheForTexture(key string) {
+	referencesKey := func(fp materialFingerprint) bool {
+		return fp.textureURL == key || fp.normalURL == key || fp.roughnessURL == key ||
+			fp.metalnessURL == key || fp.emissiveURL == key
+	}
+	//gosx:allow map-range entries are deleted in this loop
+	for fp, res := range r.materialCache {
+		if !referencesKey(fp) {
+			continue
+		}
+		if res != nil {
+			if res.bindGroup != nil {
+				res.bindGroup.Destroy()
+			}
+			if res.skinnedBindGroup != nil {
+				res.skinnedBindGroup.Destroy()
+			}
+			for _, bg := range res.surfaceBindGroups {
+				if bg != nil {
+					bg.Destroy()
+				}
+			}
+			if res.buf != nil {
+				res.buf.Destroy()
+			}
+		}
+		delete(r.materialCache, fp)
+	}
+	for i := range r.meshStates {
+		if referencesKey(r.meshStates[i].fp) {
+			r.meshStates[i].mat = nil
+			r.meshStates[i].haveFP = false
+		}
+	}
+	r.envBindGroupKey = ""
 }
 
 // LoadImageTexture decodes PNG/JPEG/GIF bytes through Go's image package and
@@ -116,12 +159,16 @@ func (r *Renderer) LoadImageTexture(data []byte, label string) (*textureResource
 	rgba := make([]byte, width*height*4)
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
-			cr, cg, cb, ca := img.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
+			// Convert through NRGBA: Color.RGBA() returns alpha-
+			// premultiplied components, and the renderer blends with
+			// straight alpha, so premultiplying here would darken
+			// translucent pixels twice.
+			nc := color.NRGBAModel.Convert(img.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
 			idx := (y*width + x) * 4
-			rgba[idx+0] = byte(cr >> 8)
-			rgba[idx+1] = byte(cg >> 8)
-			rgba[idx+2] = byte(cb >> 8)
-			rgba[idx+3] = byte(ca >> 8)
+			rgba[idx+0] = nc.R
+			rgba[idx+1] = nc.G
+			rgba[idx+2] = nc.B
+			rgba[idx+3] = nc.A
 		}
 	}
 	if strings.TrimSpace(label) == "" {

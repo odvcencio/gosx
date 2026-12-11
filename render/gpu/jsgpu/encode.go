@@ -313,6 +313,10 @@ func encodeTextureFormat(f gpu.TextureFormat) string {
 	switch f {
 	case gpu.FormatRGBA8Unorm:
 		return "rgba8unorm"
+	case gpu.FormatR8Unorm:
+		return "r8unorm"
+	case gpu.FormatRG8Unorm:
+		return "rg8unorm"
 	case gpu.FormatRGBA8UnormSRGB:
 		return "rgba8unorm-srgb"
 	case gpu.FormatBGRA8Unorm:

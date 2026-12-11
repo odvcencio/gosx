@@ -361,32 +361,46 @@ func (p *DeformablePass) Record(ctx PassContext) error {
 	buffers := p.buffers
 	colliderSource := p.colliderSource
 	publishColliders := p.publishColliders
-	var uploadBytes []byte
-	var colliderCount uint32
-	needUpload := false
-	if colliderSource != nil {
-		uploadBytes, colliderCount = colliderSource()
-		needUpload = len(uploadBytes) > 0 && colliderCount > 0
-		p.lastColliderCount = colliderCount
-	} else if p.stagedDirty {
-		if len(p.stagedColliderBytes) > 0 && p.stagedColliderCount > 0 {
-			uploadBytes = append([]byte(nil), p.stagedColliderBytes...)
-			colliderCount = p.stagedColliderCount
-			needUpload = true
-		} else {
-			colliderCount = 0
-		}
-		p.lastColliderCount = colliderCount
-		p.stagedDirty = false
-	} else {
-		colliderCount = p.lastColliderCount
-	}
+	stagedDirty := p.stagedDirty
+	stagedBytes := append([]byte(nil), p.stagedColliderBytes...)
+	stagedCount := p.stagedColliderCount
+	lastColliderCount := p.lastColliderCount
 	ownedBuf := p.ownedColliderBuf
 	ownedCap := p.ownedColliderCap
 	p.mu.Unlock()
 
+	// A disabled pass must return before invoking the collider source
+	// or consuming staged colliders, so a later enabled frame still
+	// uploads them.
 	if !enabled {
 		return nil
+	}
+
+	var uploadBytes []byte
+	var colliderCount uint32
+	needUpload := false
+	fromStaged := false
+	if colliderSource != nil {
+		// Invoke the caller-supplied source WITHOUT holding p.mu: the
+		// source may call pass getters (Enabled, Substeps, ...) that
+		// acquire the read lock, which would deadlock against a
+		// writer-held lock.
+		uploadBytes, colliderCount = colliderSource()
+		needUpload = len(uploadBytes) > 0 && colliderCount > 0
+		p.mu.Lock()
+		p.lastColliderCount = colliderCount
+		p.mu.Unlock()
+	} else if stagedDirty {
+		if len(stagedBytes) > 0 && stagedCount > 0 {
+			uploadBytes = stagedBytes
+			colliderCount = stagedCount
+			needUpload = true
+			fromStaged = true
+		} else {
+			colliderCount = 0
+		}
+	} else {
+		colliderCount = lastColliderCount
 	}
 
 	// Queue writes must happen BEFORE any compute pass opens on ctx.Encoder.
@@ -425,15 +439,13 @@ func (p *DeformablePass) Record(ctx PassContext) error {
 			ctx.Device.Queue().WriteBuffer(targetBuf, 0, uploadBytes)
 		}
 		buffers.Colliders = targetBuf
-		if publishColliders && ctx.Publish != nil {
-			ctx.Publish(GPUResource{
-				Name:    ColliderBufferKey,
-				Buffer:  targetBuf,
-				Role:    RoleStorage,
-				Element: ElementLayout{Stride: GPUColliderStride},
-				Count:   int(colliderCount),
-				Access:  Read,
-			})
+		// Commit the staged revision only after its upload succeeded,
+		// so an allocation failure above leaves it staged for retry.
+		if fromStaged {
+			p.mu.Lock()
+			p.stagedDirty = false
+			p.lastColliderCount = colliderCount
+			p.mu.Unlock()
 		}
 	} else if buffers.Colliders == nil {
 		if ownedBuf != nil {
@@ -446,6 +458,20 @@ func (p *DeformablePass) Record(ctx PassContext) error {
 				}
 			}
 		}
+	}
+
+	// Publish the live collider buffer every frame, not only on frames
+	// that uploaded bytes: the renderer clears published resources each
+	// frame, and unchanged collider data remains live between frames.
+	if publishColliders && ctx.Publish != nil && buffers.Colliders != nil {
+		ctx.Publish(GPUResource{
+			Name:    ColliderBufferKey,
+			Buffer:  buffers.Colliders,
+			Role:    RoleStorage,
+			Element: ElementLayout{Stride: GPUColliderStride},
+			Count:   int(colliderCount),
+			Access:  Read,
+		})
 	}
 
 	substepDT := dt / float32(substeps)

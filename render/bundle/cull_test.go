@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/render/gpu"
 	"m31labs.dev/gosx/render/gpu/headless"
 )
 
@@ -382,5 +383,23 @@ func TestConfigShadowCascadeLambdaSelectsTheSchedule(t *testing.T) {
 	if tight.farSplits[cascadeCount-1] != loose.farSplits[cascadeCount-1] {
 		t.Fatalf("both schedules must reach the far plane: %v vs %v",
 			tight.farSplits[cascadeCount-1], loose.farSplits[cascadeCount-1])
+	}
+}
+
+func TestEnsureCullResourcesInputBufferHasVertexUsage(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	res, err := r.ensureCullResources("vbuf", 4, false)
+	if err != nil {
+		t.Fatalf("ensureCullResources: %v", err)
+	}
+	input := res.inputBuf.(*fakeBuffer)
+	if input.usage&gpu.BufferUsageVertex == 0 {
+		t.Fatalf("input buffer usage = %v, want vertex usage for the static-shadow vertex binding", input.usage)
 	}
 }

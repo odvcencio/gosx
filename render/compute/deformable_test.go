@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/render/gpu"
 )
@@ -39,8 +40,9 @@ func (q *mockQueue) WriteTextureLevelLayer(gpu.Texture, int, int, []byte, int, i
 func (q *mockQueue) Submit(...gpu.CommandBuffer)                                              {}
 
 type mockDevice struct {
-	queue   *mockQueue
-	buffers []*mockBuffer
+	queue       *mockQueue
+	buffers     []*mockBuffer
+	failCreates int
 }
 
 func newMockDevice() *mockDevice { return &mockDevice{queue: &mockQueue{}} }
@@ -48,6 +50,10 @@ func newMockDevice() *mockDevice { return &mockDevice{queue: &mockQueue{}} }
 func (d *mockDevice) Queue() gpu.Queue                          { return d.queue }
 func (d *mockDevice) PreferredSurfaceFormat() gpu.TextureFormat { return gpu.FormatBGRA8Unorm }
 func (d *mockDevice) CreateBuffer(desc gpu.BufferDesc) (gpu.Buffer, error) {
+	if d.failCreates > 0 {
+		d.failCreates--
+		return nil, fmt.Errorf("mock create buffer failure")
+	}
 	b := &mockBuffer{size: desc.Size, usage: desc.Usage, label: desc.Label}
 	d.buffers = append(d.buffers, b)
 	return b, nil
@@ -458,5 +464,136 @@ func TestDeformablePassLocalFrameHookAndNewtonConfig(t *testing.T) {
 	}
 	if trace.lastHistory != "clear" || trace.lastInit != "inertia-velocity-only" || trace.lastScale != "original" {
 		t.Fatalf("unexpected Newton params: %q %q %q", trace.lastHistory, trace.lastInit, trace.lastScale)
+	}
+}
+
+func newTracePass(t *testing.T, dev *mockDevice) (*DeformablePass, *traceRecorder) {
+	t.Helper()
+	trace := &traceRecorder{queue: dev.queue}
+	posBuf := &mockBuffer{size: 1024 * VertexVec3Stride, label: "cloth.pos"}
+	normBuf := &mockBuffer{size: 1024 * VertexVec3Stride, label: "cloth.norm"}
+	pass, err := NewDeformablePass(DeformablePassConfig{
+		MeshKey: "object:cloak", NumVerts: 1024,
+		Buffers:   NeDOBindingSet{Positions: posBuf, Normals: normBuf},
+		Optimizer: trace, Kernels: trace,
+		PublishColliders: true,
+	})
+	if err != nil {
+		t.Fatalf("NewDeformablePass: %v", err)
+	}
+	t.Cleanup(pass.Destroy)
+	return pass, trace
+}
+
+func TestDeformableColliderSourceMayCallEnabled(t *testing.T) {
+	dev := newMockDevice()
+	trace := &traceRecorder{queue: dev.queue}
+	posBuf := &mockBuffer{size: 1024 * VertexVec3Stride, label: "cloth.pos"}
+	normBuf := &mockBuffer{size: 1024 * VertexVec3Stride, label: "cloth.norm"}
+	var pass *DeformablePass
+	var err error
+	pass, err = NewDeformablePass(DeformablePassConfig{
+		MeshKey: "object:cloak", NumVerts: 1024,
+		Buffers:   NeDOBindingSet{Positions: posBuf, Normals: normBuf},
+		Optimizer: trace, Kernels: trace,
+		ColliderSource: func() ([]byte, uint32) {
+			if !pass.Enabled() {
+				return nil, 0
+			}
+			return make([]byte, GPUColliderStride), 1
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewDeformablePass: %v", err)
+	}
+	defer pass.Destroy()
+
+	done := make(chan error, 1)
+	go func() { done <- pass.Record(PassContext{Device: dev, Frame: 1}) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Record: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Record deadlocked: ColliderSource calling Enabled() never returned")
+	}
+	if trace.colliderCount != 1 {
+		t.Fatalf("collider count = %d, want 1", trace.colliderCount)
+	}
+}
+
+func TestDeformableDisabledRecordKeepsStagedColliders(t *testing.T) {
+	dev := newMockDevice()
+	pass, _ := newTracePass(t, dev)
+	colliderBytes := make([]byte, GPUColliderStride)
+	colliderBytes[0] = 0x7e
+
+	pass.SetEnabled(false)
+	pass.SetColliders(colliderBytes, 1)
+	if err := pass.Record(PassContext{Device: dev, Frame: 1}); err != nil {
+		t.Fatalf("disabled Record: %v", err)
+	}
+	if len(dev.queue.writes) != 0 {
+		t.Fatalf("disabled Record uploaded %d writes, want 0", len(dev.queue.writes))
+	}
+
+	pass.SetEnabled(true)
+	if err := pass.Record(PassContext{Device: dev, Frame: 2}); err != nil {
+		t.Fatalf("enabled Record: %v", err)
+	}
+	if len(dev.queue.writes) != 1 || !reflect.DeepEqual(dev.queue.writes[0].data, colliderBytes) {
+		t.Fatalf("staged colliders upload = %+v, want exact staged bytes", dev.queue.writes)
+	}
+}
+
+func TestDeformableStagedCollidersRetryAfterAllocFailure(t *testing.T) {
+	dev := newMockDevice()
+	pass, _ := newTracePass(t, dev)
+	colliderBytes := make([]byte, GPUColliderStride)
+	pass.SetColliders(colliderBytes, 1)
+
+	dev.failCreates = 1
+	if err := pass.Record(PassContext{Device: dev, Frame: 1}); err == nil {
+		t.Fatal("Record with failing allocation must error")
+	}
+	if err := pass.Record(PassContext{Device: dev, Frame: 2}); err != nil {
+		t.Fatalf("retry Record: %v", err)
+	}
+	if len(dev.queue.writes) != 1 || !reflect.DeepEqual(dev.queue.writes[0].data, colliderBytes) {
+		t.Fatalf("retry upload = %+v, want exact staged bytes", dev.queue.writes)
+	}
+}
+
+func TestDeformablePublishesCollidersEveryFrame(t *testing.T) {
+	dev := newMockDevice()
+	pass, _ := newTracePass(t, dev)
+	pass.SetColliders(make([]byte, GPUColliderStride), 1)
+
+	published := map[string]GPUResource{}
+	ctx := PassContext{
+		Device: dev, Frame: 1,
+		Publish: func(res GPUResource) { published[res.Name] = res },
+		Resolve: func(name string) (GPUResource, bool) { res, ok := published[name]; return res, ok },
+	}
+	if err := pass.Record(ctx); err != nil {
+		t.Fatalf("frame 1: %v", err)
+	}
+	first, ok := published[ColliderBufferKey]
+	if !ok || first.Buffer == nil || first.Count != 1 {
+		t.Fatalf("frame 1 published = %+v ok=%v", first, ok)
+	}
+	// The renderer clears published resources each frame.
+	clear(published)
+	ctx.Frame = 2
+	if err := pass.Record(ctx); err != nil {
+		t.Fatalf("frame 2: %v", err)
+	}
+	second, ok := published[ColliderBufferKey]
+	if !ok || second.Buffer != first.Buffer || second.Count != 1 {
+		t.Fatalf("frame 2 published = %+v ok=%v, want same buffer/count as frame 1", second, ok)
+	}
+	if len(dev.queue.writes) != 1 {
+		t.Fatalf("uploads = %d, want exactly 1 across both frames", len(dev.queue.writes))
 	}
 }

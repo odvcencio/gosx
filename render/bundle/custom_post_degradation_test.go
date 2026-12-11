@@ -5,6 +5,7 @@ package bundle
 import (
 	"bytes"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -135,5 +136,103 @@ func TestHeadlessCustomPostDiagnosticsKeepDeclarationOrder(t *testing.T) {
 	_, diagnostics := renderHeadlessFrame(t, b)
 	if len(diagnostics) != 3 {
 		t.Fatalf("rendered diagnostics = %v, want 3", diagnosticCodes(diagnostics))
+	}
+}
+
+func TestCreateNativePostFXBindGroupOmitsDepthWhenNil(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	buf := &fakeBuffer{size: 16}
+	before := len(d.bindGroups)
+	// Vignette/color-grade shape: no depth view.
+	if _, err := r.createNativePostFXBindGroup(&fakeBindGroupLayout{}, &fakeTextureView{}, nil, buf, "test.noDepth"); err != nil {
+		t.Fatalf("createNativePostFXBindGroup no depth: %v", err)
+	}
+	entries := d.bindGroups[before].desc.Entries
+	var bindings []int
+	for _, e := range entries {
+		bindings = append(bindings, e.Binding)
+	}
+	if len(bindings) != 3 || bindings[0] != 0 || bindings[1] != 1 || bindings[2] != 3 {
+		t.Fatalf("no-depth bindings = %v, want [0 1 3]", bindings)
+	}
+	before = len(d.bindGroups)
+	if _, err := r.createNativePostFXBindGroup(&fakeBindGroupLayout{}, &fakeTextureView{}, &fakeTextureView{}, buf, "test.withDepth"); err != nil {
+		t.Fatalf("createNativePostFXBindGroup with depth: %v", err)
+	}
+	entries = d.bindGroups[before].desc.Entries
+	bindings = bindings[:0]
+	for _, e := range entries {
+		bindings = append(bindings, e.Binding)
+	}
+	if len(bindings) != 4 || bindings[2] != 2 || bindings[3] != 3 {
+		t.Fatalf("with-depth bindings = %v, want [0 1 2 3]", bindings)
+	}
+}
+
+func TestEnsureCustomPostPipelineKeysOnFullSource(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	prefix := ""
+	for len(prefix) < 200 {
+		prefix += "// padding padding padding\n"
+	}
+	red := nativePostFXEffect{kind: nativePostFXCustom, customName: "same", customWGSL: prefix + "red", customLabel: "bundle.postfx.custom:same"}
+	blue := nativePostFXEffect{kind: nativePostFXCustom, customName: "same", customWGSL: prefix + "blue", customLabel: "bundle.postfx.custom:same"}
+	pipelinesBefore := len(d.pipelines)
+	resRed := r.ensureCustomPostPipeline(red)
+	resBlue := r.ensureCustomPostPipeline(blue)
+	if resRed == nil || resBlue == nil {
+		t.Fatal("custom post pipelines must build on the fake device")
+	}
+	if resRed == resBlue || resRed.pipeline == resBlue.pipeline {
+		t.Fatal("distinct custom shaders sharing a 128-byte prefix aliased to one pipeline")
+	}
+	if got := len(d.pipelines) - pipelinesBefore; got != 2 {
+		t.Fatalf("pipelines created = %d, want 2", got)
+	}
+}
+
+func TestDOFWeightsSumToOne(t *testing.T) {
+	// Parse the tap weights out of dofWGSL and require they sum to 1,
+	// so a constant image is unchanged at perfect focus.
+	var sum float64
+	rest := dofWGSL
+	for {
+		i := strings.Index(rest, "textureSample(srcTexture, srcSampler, in.uv")
+		if i < 0 {
+			break
+		}
+		rest = rest[i:]
+		star := strings.Index(rest, ".rgb * ")
+		if star < 0 {
+			break
+		}
+		rest = rest[star+len(".rgb * "):]
+		end := 0
+		for end < len(rest) && ((rest[end] >= '0' && rest[end] <= '9') || rest[end] == '.') {
+			end++
+		}
+		w, err := strconv.ParseFloat(rest[:end], 64)
+		if err != nil {
+			t.Fatalf("parse DOF weight %q: %v", rest[:end], err)
+		}
+		sum += w
+	}
+	if sum <= 0 {
+		t.Fatal("no DOF weights found in dofWGSL")
+	}
+	if math.Abs(sum-1.0) > 1e-6 {
+		t.Fatalf("DOF weights sum to %v, want 1", sum)
 	}
 }
