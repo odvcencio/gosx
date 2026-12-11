@@ -170,3 +170,20 @@ test("generated entry gains plain float arrays and drops the descriptor", () => 
   for (const value of entry.positions) assert.ok(Number.isFinite(value));
   for (const value of entry.sizes) assert.ok(value >= 1 && value <= 2);
 });
+
+test("w2-F3: an oversized generated layer is budgeted out instead of throwing RangeError", () => {
+  type PointsEntry = { positions?: number[] };
+  const ctx = loadModule();
+  const generatePointsEntry = (ctx as unknown as { sceneGeneratePointsEntry(entry: PointsEntry): void }).sceneGeneratePointsEntry;
+  const entry: PointsEntry & { id: string; generator: { kind: string; extentX: number; extentY: number; extentZ: number }; count: number } = {
+    id: "huge",
+    generator: { kind: "box-scatter", extentX: 1, extentY: 1, extentZ: 1 },
+    count: 1500000000,
+  };
+  assert.doesNotThrow(() => generatePointsEntry(entry));
+  assert.equal(entry.positions, undefined, "no positions were allocated for the oversized layer");
+  assert.equal(entry.count, 0, "the layer is drawn as empty");
+  const ordinary: PointsEntry & { id: string; generator: { kind: string }; count: number } = { id: "ok", generator: { kind: "box-scatter" }, count: 4 };
+  generatePointsEntry(ordinary);
+  assert.equal(ordinary.positions!.length, 12, "an ordinary layer beside it still expands");
+});

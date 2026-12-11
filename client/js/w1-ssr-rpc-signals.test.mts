@@ -509,3 +509,139 @@ test("gsxr.ts zero-JSON binary codec and SharedArrayBuffer ring-frame protocol",
   unbindVec();
   unbindCB();
 });
+
+type GsxrSignalTable = {
+  registerID(id: number, name: string): boolean;
+  register(name: string): number;
+  name(id: number): string;
+  id(name: string): number;
+};
+type GsxrDecodedValue = {
+  "__proto__": unknown;
+  nested: { "__proto__": { x: number }; [key: string]: unknown };
+  [key: string]: unknown;
+};
+type GsxrApi = {
+  TARGET_DOM: number;
+  TARGET_ALL: number;
+  createSignalTable(): GsxrSignalTable;
+  encodeFrame(entries: Array<{ id?: number; name?: string; targets: number; value: unknown }>): Uint8Array;
+  decodeFrame(bytes: Uint8Array): { entries: Array<{ value: GsxrDecodedValue }> };
+  applyFrame(bytes: Uint8Array, opts: { table: GsxrSignalTable }): number;
+  applyBytes(bytes: Uint8Array, opts: { skipTargets: number }): number;
+  bindGPUSink(name: string, fn: () => void): () => void;
+  createRingWriter(sab: SharedArrayBuffer, chunkCount: number, maxComponents: number): { pushVec32(id: number, values: number[], targets: number): boolean };
+  createRingReader(table: GsxrSignalTable): { header(sab: SharedArrayBuffer): { head: number } };
+};
+type GsxrSharedSignals = { values: Map<string, unknown>; subscribers: Map<string, unknown> };
+type GsxrContext = {
+  console: Console;
+  Uint8Array: typeof Uint8Array; Uint32Array: typeof Uint32Array; Float32Array: typeof Float32Array;
+  DataView: typeof DataView; ArrayBuffer: typeof ArrayBuffer; SharedArrayBuffer: typeof SharedArrayBuffer;
+  Atomics: typeof Atomics; Map: typeof Map; Set: typeof Set; TextEncoder: typeof TextEncoder; TextDecoder: typeof TextDecoder;
+  Math: typeof Math; Number: typeof Number; Object: typeof Object; Array: typeof Array; String: typeof String; Error: typeof Error; BigInt: typeof BigInt;
+  globalThis: GsxrContext;
+  window: GsxrContext & { __gosx: { gsxr: GsxrApi; sharedSignals: GsxrSharedSignals } };
+  __gosx: { gsxr: GsxrApi; sharedSignals: GsxrSharedSignals };
+};
+
+function loadGSXR() {
+  const ctx: GsxrContext = {
+    console, Uint8Array, Uint32Array, Float32Array, DataView, ArrayBuffer, SharedArrayBuffer,
+    Atomics, Map, Set, TextEncoder, TextDecoder, Math, Number, Object, Array, String, Error, BigInt,
+    globalThis: undefined as unknown as GsxrContext,
+    window: undefined as unknown as GsxrContext["window"],
+    __gosx: undefined as unknown as GsxrContext["__gosx"],
+  };
+  ctx.globalThis = ctx;
+  ctx.window = ctx as GsxrContext["window"];
+  vm.createContext(ctx);
+  vm.runInContext(gsxrSrc, ctx);
+  return { ctx, gsxr: ctx.window.__gosx.gsxr };
+}
+
+test("gsxr signal table rejects conflicting registerID bindings", () => {
+  const { ctx, gsxr } = loadGSXR();
+  ctx.window.__gosx.sharedSignals = { values: new Map<string, unknown>(), subscribers: new Map<string, unknown>() };
+  const tbl = gsxr.createSignalTable();
+  assert.equal(tbl.registerID(1, "a"), true);
+  assert.equal(tbl.registerID(1, "a"), true, "identical registration is idempotent");
+  assert.equal(tbl.registerID(1, "b"), false, "id already bound to another name");
+  assert.equal(tbl.registerID(2, "a"), false, "name already bound to another id");
+  assert.equal(tbl.name(1), "a");
+  assert.equal(tbl.id("b"), 0);
+
+  const bytes = gsxr.encodeFrame([{ id: 1, targets: gsxr.TARGET_DOM, value: 5 }]);
+  assert.equal(gsxr.applyFrame(bytes, { table: tbl }), 1);
+  assert.equal(ctx.window.__gosx.sharedSignals.values.get("a"), 5);
+  assert.equal(ctx.window.__gosx.sharedSignals.values.has("b"), false);
+});
+
+test("nested gsxr delivery does not clear the outer frame target mask", () => {
+  const { ctx, gsxr } = loadGSXR();
+  ctx.window.__gosx.sharedSignals = { values: new Map<string, unknown>(), subscribers: new Map<string, unknown>() };
+  const nested = gsxr.encodeFrame([{ name: "nested", targets: gsxr.TARGET_ALL, value: 42 }]);
+  const unbind = gsxr.bindGPUSink("outer-a", () => { gsxr.applyBytes(nested, { skipTargets: 0 }); });
+  const outer = gsxr.encodeFrame([
+    { name: "outer-a", targets: gsxr.TARGET_ALL, value: 1 },
+    { name: "outer-b", targets: gsxr.TARGET_ALL, value: 2 },
+  ]);
+  assert.equal(gsxr.applyBytes(outer, { skipTargets: gsxr.TARGET_DOM }), 2);
+  const values = ctx.window.__gosx.sharedSignals.values;
+  assert.equal(values.get("nested"), 42, "nested frame follows its own mask");
+  assert.equal(values.has("outer-a"), false);
+  assert.equal(values.has("outer-b"), false, "outer mask must survive the nested delivery");
+  unbind();
+});
+
+test("gsxr map decoding preserves __proto__ keys and a leading U+FEFF", () => {
+  const { gsxr } = loadGSXR();
+  const value = JSON.parse('{"__proto__":"field","nested":{"__proto__":{"x":1}}}');
+  const decoded = gsxr.decodeFrame(gsxr.encodeFrame([{ name: "m", targets: gsxr.TARGET_ALL, value }]));
+  const out = decoded.entries[0].value;
+  assert.equal(Object.prototype.hasOwnProperty.call(out, "__proto__"), true);
+  assert.equal(out["__proto__"], "field");
+  assert.equal(Object.prototype.hasOwnProperty.call(out.nested, "__proto__"), true);
+  assert.equal(out.nested["__proto__"].x, 1);
+  assert.equal(({} as { polluted?: unknown }).polluted, undefined);
+
+  const objectValue = JSON.parse('{"__proto__":{"a":2}}');
+  const decodedObject = gsxr.decodeFrame(gsxr.encodeFrame([{ name: "m2", targets: gsxr.TARGET_ALL, value: objectValue }]));
+  assert.equal((decodedObject.entries[0].value["__proto__"] as { a: number }).a, 2);
+
+  const decodedBOM = gsxr.decodeFrame(gsxr.encodeFrame([{ name: "s", targets: gsxr.TARGET_ALL, value: "\uFEFFtext" }]));
+  assert.equal(decodedBOM.entries[0].value, "\uFEFFtext");
+});
+
+test("gsxr ring writer rejects vectors beyond the shared 16-component ceiling", () => {
+  const { gsxr } = loadGSXR();
+  const tbl = gsxr.createSignalTable();
+  const id = tbl.register("v");
+  const sab = new SharedArrayBuffer(64 + 4 * 65 * 4);
+  const writer = gsxr.createRingWriter(sab, 4, 65);
+  assert.equal(writer.pushVec32(id, Array.from({ length: 17 }, (_, i) => i), gsxr.TARGET_ALL), false);
+  const reader = gsxr.createRingReader(tbl);
+  assert.equal(reader.header(sab).head, 0, "rejected push must not advance the head");
+  assert.equal(writer.pushVec32(id, Array.from({ length: 16 }, (_, i) => i + 0.5), gsxr.TARGET_ALL), true);
+  assert.equal(reader.header(sab).head, 1);
+});
+
+test("gosxRequest preserves headers from a Request input alongside its explicit CSRF token", async () => {
+  const fetches: Array<{ url: string; opts: { headers: Record<string, string> } }> = [];
+  const env = createActionEnv((url: string, opts: { headers: Record<string, string> }) => {
+    fetches.push({ url, opts });
+    return Promise.resolve({ headers: { get: () => null }, url: "https://app.example/api" });
+  });
+  const { ctx, targets } = env;
+  targets.set('meta[name="csrf-token"]', { getAttribute: () => "doc-token" });
+  const gosxRequest = vm.runInContext("gosxRequest", ctx);
+  const req = new Request("https://app.example/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": "explicit-token" },
+    body: JSON.stringify({ a: 1 }),
+  });
+  await gosxRequest(req);
+  assert.equal(fetches.length, 1);
+  assert.equal(fetches[0].opts.headers["content-type"], "application/json");
+  assert.equal(fetches[0].opts.headers["x-csrf-token"], "explicit-token");
+});

@@ -240,6 +240,48 @@ test("a src terrain fetches its samples once and reports pending until they land
   assert.equal(calls, 1);
 });
 
+function terrainHeightsBase64(samples: number[]) {
+  const bytes = new Uint8Array(samples.length * 2);
+  samples.forEach((s, i) => { bytes[2 * i] = s & 255; bytes[2 * i + 1] = s >> 8; });
+  return Buffer.from(bytes).toString("base64");
+}
+const tinyTerrainIR = (heights: string) => ({ id: "tiny", columns: 2, rows: 2, heights, minX: -1, minZ: -1, sizeX: 2, sizeZ: 2, baseY: 0, heightScale: 10, levels: 1, spacing: 1 });
+
+test("replacing terrain heights with equally sized data replaces the cached model", () => {
+  const { t } = runtime();
+  const res = {};
+  const first = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([0, 0, 0, 0])));
+  assert.equal(first.heights[0], 0);
+  const second = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([65535, 65535, 65535, 65535])));
+  assert.notEqual(second, first, "a new model object makes both backends re-upload the height texture");
+  assert.equal(second.heights[0], 1);
+});
+
+test("an HTTP error body is not decoded as terrain heights", async () => {
+  const context = runtime();
+  const { t } = context;
+  context.fetch = async () => new Response("NotFound", { status: 404 });
+  const res: { modelError?: string } = {};
+  const ir = { ...tinyTerrainIR(""), src: "/terrain.r16" };
+  assert.equal(t.sceneTerrainModelFor(res, ir), null);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(t.sceneTerrainModelFor(res, ir), null, "the model stays absent");
+  assert.equal(res.modelError, "src", "the backend reports failed, not pending");
+});
+
+test("invalid inline terrain data stays failed and a valid replacement recovers", () => {
+  const { t } = runtime();
+  const res: { modelError?: string } = {};
+  assert.equal(t.sceneTerrainModelFor(res, tinyTerrainIR("?")), null);
+  assert.equal(res.modelError, "heights");
+  assert.equal(t.sceneTerrainModelFor(res, tinyTerrainIR("?")), null);
+  assert.equal(res.modelError, "heights", "the second frame is still failed, not pending");
+  const model = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([65535, 65535, 65535, 65535])));
+  assert.equal(model.heights[0], 1);
+  assert.equal(res.modelError, "");
+});
+
 test("wind gusts match scene.Wind.Sample from the Go fixture", () => {
   const { t } = runtime();
   const state = t.sceneWindUpdate({ wind: fixture.wind }, 0);

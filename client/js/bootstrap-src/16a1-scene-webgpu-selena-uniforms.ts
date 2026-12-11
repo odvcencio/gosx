@@ -149,6 +149,17 @@
     var flat = (Array.isArray(value) || (value && typeof value.length === "number")) ? value : [];
     for (var i = 0; i < arrayCount; i++) {
       var elementBase = base + i * strideFloats;
+      if (type === "mat3") {
+        // Each column takes a four-float slot (std140), as the
+        // single-matrix writer below does; writing nine components
+        // contiguously would shift columns 2 and 3.
+        for (var col = 0; col < 3; col++) {
+          for (var row = 0; row < 3; row++) {
+            f32[elementBase + col * 4 + row] = sceneNumber(flat[i * componentsPerElement + col * 3 + row], 0);
+          }
+        }
+        continue;
+      }
       for (var c = 0; c < componentsPerElement; c++) {
         f32[elementBase + c] = sceneNumber(flat[i * componentsPerElement + c], 0);
       }

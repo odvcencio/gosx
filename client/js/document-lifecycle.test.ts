@@ -95,3 +95,29 @@ test("page disposal revokes a pending factory even when native navigation is lat
   await flushAsyncWork();
   assert.equal(calls, 0);
 });
+
+test("canceled beforeunload restores activity so later mounts proceed", async () => {
+  const env = createContext({});
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  const api = env.context.__gosx.host.lifecycle;
+  const event = {
+    type: "beforeunload",
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+  env.context.dispatchEvent(event);
+  assert.equal(api.documentActive(), false, "beforeunload suspends immediately");
+  // Another listener (e.g. an unsaved-draft guard) cancels the unload
+  // after our listener ran but before the dispatch settles.
+  event.preventDefault();
+  await flushAsyncWork();
+  assert.equal(api.documentActive(), true, "canceled unload must restore activity");
+
+  // A real pagehide still suspends mounting.
+  env.context.dispatchEvent({ type: "pagehide" });
+  assert.equal(api.documentActive(), false);
+  let resumed = false;
+  api.whenDocumentActive().then(() => { resumed = true; });
+  await flushAsyncWork();
+  assert.equal(resumed, false);
+});

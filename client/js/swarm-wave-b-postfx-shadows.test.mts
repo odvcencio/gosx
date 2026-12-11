@@ -236,7 +236,8 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-shadows.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-shadow-atlas.ts"), ctx);
 
-  // Plan 1 directional (4 cascades) + 4 spot lights + 1 cube6 point light + 1 paraboloid point light = 16 tiles.
+  // Plan 1 directional (4 cascades) + 4 spot lights + 1 cube6 point light + 1 paraboloid point light = 20 tiles.
+  // A requested paraboloid has no caster shader yet, so it falls back to the six-face cube path.
   const lights = [
     { kind: "directional", castShadow: true, shadowCascades: 4, shadowSize: 1024, directionX: 0, directionY: -1, directionZ: 0 },
     { kind: "spot", castShadow: true, shadowSize: 512, x: 2, y: 5, z: 0, range: 20, intensity: 4 },
@@ -253,7 +254,7 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   const bounds = { minX: -20, minY: -5, minZ: -20, maxX: 20, maxY: 15, maxZ: 20 };
   const plan = ctx.wgpuPlanShadowAtlas(lights, { fov: 60, near: 0.1, far: 100, x: 0, y: 0, z: 0 }, view, bounds, 16 / 9, 2048, 0);
   assert.equal(plan.lights.length, 7);
-  assert.equal(plan.tiles.length, 16);
+  assert.equal(plan.tiles.length, 20);
 
   // Verify zero tile overlaps.
   for (let i = 0; i < plan.tiles.length; i++) {
@@ -271,16 +272,16 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   assert.equal(packed.byteLength, 6672);
   const u32 = new Uint32Array(packed);
   assert.equal(u32[0], 7);
-  assert.equal(u32[1], 16);
+  assert.equal(u32[1], 20);
 
   const atlasRenderer = ctx.wgpuCreateShadowAtlasRenderer(device, 2048);
   const encoder = device.createCommandEncoder({ label: "atlas" });
   const renderedCount = atlasRenderer.renderTiles(encoder, plan, () => {}, { staticHash: "s1", dynamicHash: "d0", hasDynamicCasters: false });
-  assert.equal(renderedCount, 16);
+  assert.equal(renderedCount, 20);
   assert.equal(calls.renderPasses[0].label, "gosx-shadow-atlas-clear");
   // Static cache hit on identical signature -> 0 tiles rendered.
   assert.equal(atlasRenderer.renderTiles(encoder, plan, () => {}, { staticHash: "s1", dynamicHash: "d0", hasDynamicCasters: false }), 0);
-  assert.equal(atlasRenderer.stats().cachedTiles, 16);
+  assert.equal(atlasRenderer.stats().cachedTiles, 20);
   // Dirty/dynamic tile -> viewport+scissor tile clear & draw only dirty tile.
   plan.tiles[3].dynamic = true;
   const drew = [];

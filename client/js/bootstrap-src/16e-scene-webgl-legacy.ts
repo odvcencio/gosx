@@ -558,6 +558,7 @@
       return record;
     }
     image.onload = function() {
+      if (record.disposed) return;
       try {
         uploadSceneWebGLTextureImage(gl, resources, texture, image);
         record.loaded = true;
@@ -573,6 +574,7 @@
       }
     };
     image.onerror = function() {
+      if (record.disposed) return;
       record.failed = true;
       record.error = "image decode failed";
       if (typeof notifySceneTextureLoaded === "function") {
@@ -633,9 +635,14 @@
         deleteSceneWebGLBufferSet(gl, b);
       }
     }
-    if (resources && resources.textureCache && typeof gl.deleteTexture === "function") {
+    if (resources && resources.textureCache) {
       for (const record of resources.textureCache.values()) {
-        if (record && record.texture) {
+        if (record) {
+          // Mark before deleting: a pending image callback holding this
+          // record must not upload through the deleted texture afterwards.
+          record.disposed = true;
+        }
+        if (record && record.texture && typeof gl.deleteTexture === "function") {
           gl.deleteTexture(record.texture);
         }
       }

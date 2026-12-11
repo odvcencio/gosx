@@ -373,4 +373,97 @@ test("the pick path branches on no render backend", () => {
   assert.ok(code.includes("function sceneraycastpick("));
 });
 
+test("a direct mesh hit publishes local coordinates distinct from world coordinates", () => {
+  const context = createContext();
+  // Local triangle through the origin (centroid (0,0,0)), translated ten
+  // units along X by the model matrix. The ray straight down -Z at x=10
+  // hits the local origin: world (10,0,0), local (0,0,0).
+  const bundle = {
+    directVertices: true,
+    id: "tri",
+    kind: "box",
+    pickable: true,
+    vertexOffset: 0,
+    vertexCount: 3,
+    vertices: {
+      positions: new Float32Array([-1, -1, 0, 2, -1, 0, -1, 2, 0]),
+      uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+    },
+    modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1]),
+    bounds: { minX: 9, minY: -1, minZ: 0, maxX: 12, maxY: 2, maxZ: 0 },
+  };
+  context.__ray = { origin: { x: 10, y: 0, z: 4 }, dir: { x: 0, y: 0, z: -1 } };
+  context.__obj = bundle;
+  const hit = vm.runInContext(
+    "sceneRaycastPickGroup(__ray, [__obj], null, 0, null)",
+    context,
+  );
+  assert.ok(hit, "expected a hit on the translated triangle");
+  assert.ok(Math.abs(hit.worldPosition.x - 10) < 1e-9, `worldX ${hit.worldPosition.x}, want 10`);
+  assert.ok(Math.abs(hit.localPosition.x) < 1e-9, `localX ${hit.localPosition.x}, want 0`);
+  assert.ok(Math.abs(hit.localPosition.y) < 1e-9, `localY ${hit.localPosition.y}, want 0`);
+});
+
+test("a scene interaction event carries the picking ray, not zeros", () => {
+  const context = createContext();
+  // Drive the same state path a pointer-down takes: the raycast hit is
+  // applied to the pick state, the snapshot target is rebuilt from that
+  // state, and the interaction event is recorded from the snapshot.
+  const detail = vm.runInContext(`(function() {
+    var state = createScenePickState(640, 360);
+    var ray = sceneScreenToRay(320, 180, 640, 360, { x: 0, y: 0, z: 5, fov: 75, near: 0.05, far: 128 });
+    var target = {
+      index: 0,
+      object: { id: "quad", kind: "box" },
+      ray: ray,
+      worldPosition: { x: 0, y: 0, z: 0 },
+      localPosition: { x: 0, y: 0, z: 0 },
+      uv: { x: 0.5, y: 0.5 },
+      depth: 5,
+      instanceIndex: -1,
+      primitiveIndex: 0,
+      triangleIndex: 0,
+    };
+    sceneApplyPickTarget(state, { pointer: { x: 320, y: 180 }, target: target });
+    var hit = sceneCurrentHitTarget(state);
+    var snapshotTarget = Object.assign({ index: 0, object: { id: "quad", kind: "box" } }, hit);
+    return sceneRecordInteractionEvent(state, { type: "down", target: snapshotTarget });
+  })()`, context);
+  assert.ok(detail, "expected an interaction detail");
+  assert.ok(Math.abs(detail.rayOriginZ - 5) < 1e-9, `rayOriginZ ${detail.rayOriginZ}, want 5`);
+  assert.ok(Math.abs(detail.rayDirZ + 1) < 1e-9, `rayDirZ ${detail.rayDirZ}, want -1`);
+  assert.equal(detail.rayDirX, 0);
+  assert.equal(detail.rayDirY, 0);
+});
+
+test("cursor signals normalize against the viewport size at publish time", () => {
+  const context = createContext();
+  const signals = {} as { cursor: { x: number; y: number } };
+  context.__signals = signals;
+  vm.runInContext("queueInputSignal = function(name, value) { __signals[name] = value; };", context);
+  const viewport = { cssWidth: 200, cssHeight: 200 };
+  context.__viewport = viewport;
+  const handlers: Record<string, (event: { clientX: number; clientY: number; pointerId: number; pointerType: string; button: number }) => void> = {};
+  const canvas = {
+    width: 200,
+    height: 200,
+    getBoundingClientRect() { return { left: 0, top: 0, width: viewport.cssWidth, height: viewport.cssHeight }; },
+    addEventListener(type: string, fn: (event: { clientX: number; clientY: number; pointerId: number; pointerType: string; button: number }) => void) { handlers[type] = fn; },
+    removeEventListener() {},
+    setPointerCapture() {},
+  };
+  context.__canvas = canvas;
+  vm.runInContext(
+    "setupScenePickInteractions(__canvas, { cursorOutputSignal: 'cursor' }, function() { return __viewport; }, function() { return null; }, function() {}, false, function() {})",
+    context,
+  );
+  // Resize to 400 CSS pixels without reinstalling the handlers, then move
+  // to the horizontal centre (200px): the normalized X must be 0.5.
+  viewport.cssWidth = 400;
+  viewport.cssHeight = 400;
+  handlers.pointermove({ clientX: 200, clientY: 200, pointerId: 1, pointerType: "mouse", button: 0 });
+  assert.equal(signals.cursor.x, 0.5);
+  assert.equal(signals.cursor.y, 0.5);
+});
+
 export { createContext, baseBundle, quad };

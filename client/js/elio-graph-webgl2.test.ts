@@ -381,3 +381,47 @@ test("throttle: parameters the group holds read as of its last run, so a surface
   go(12);
   assert.equal(s.runner.value("cellv"), 12);
 });
+
+test("a copy pass re-copies when another pass overwrote the destination in between", () => {
+  const s = setup(undefined, (g: { passes: { name: string; bindings?: { name: string; resource: string }[]; [key: string]: unknown }[] }) => {
+    wideGraph(g, undefined);
+    const evolve = g.passes.find((p) => p.name === "evolve");
+    const overwrite = JSON.parse(JSON.stringify(evolve));
+    overwrite.name = "overwrite";
+    overwrite.when = "always";
+    overwrite.target = Object.assign({}, overwrite.target, { elioWidth: 32 });
+    overwrite.bindings = overwrite.bindings.map((b: { name: string; resource: string }) =>
+      b.resource === "a0" ? Object.assign({}, b, { resource: "a0_w" }) :
+      b.resource === "b0" ? Object.assign({}, b, { resource: "b0_w" }) : b);
+    const at = g.passes.findIndex((p) => p.name === "assemble");
+    g.passes.splice(at, 0, overwrite, { name: "copy-a2", type: "copy", from: "a0", to: "a0_w", width: 32, when: "always" });
+  }, undefined);
+  assert.equal(s.runner.failed, null, s.runner.error && s.runner.error.message);
+  assert.equal(s.step({}), true);
+  const writes = s.gl.ops.filter((o: readonly unknown[]) => o[0] === "texSubImage2D" && o[1] === s.tex("a0_w"));
+  assert.equal(writes.length, 2, "the second copy into the overwritten destination actually copies");
+  assert.equal(s.gl.ops.filter((o: readonly unknown[]) => o[0] === "readPixels").length, 3, "copy-a, copy-b and the repeated copy-a");
+});
+
+test("host uniform-buffer and pixel-buffer bindings survive a graph run", () => {
+  const s = setup(undefined, undefined, undefined), gl = s.gl;
+  const hostRange = gl.createBuffer(); hostRange.data = new Uint8Array(64);
+  const hostHigh = gl.createBuffer(); hostHigh.data = new Uint8Array(16);
+  const hostGeneric = gl.createBuffer();
+  const hostPack = gl.createBuffer(), hostUnpack = gl.createBuffer();
+  gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, hostRange, 16, 32);
+  gl.bindBufferRange(gl.UNIFORM_BUFFER, 2, hostHigh, 0, 16);
+  gl.bindBuffer(gl.UNIFORM_BUFFER, hostGeneric);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, hostPack);
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, hostUnpack);
+  assert.equal(s.step({}), true);
+  assert.equal(gl.buffers[gl.UNIFORM_BUFFER], hostGeneric, "generic UBO binding restored");
+  assert.equal(gl.buffers[gl.PIXEL_PACK_BUFFER], hostPack, "pixel-pack binding restored");
+  assert.equal(gl.buffers[gl.PIXEL_UNPACK_BUFFER], hostUnpack, "pixel-unpack binding restored");
+  assert.deepEqual(
+    { buffer: gl.uboBindings[0].buffer, offset: gl.uboBindings[0].offset, size: gl.uboBindings[0].size },
+    { buffer: hostRange, offset: 16, size: 32 }, "indexed UBO binding 0 restored with its range");
+  assert.deepEqual(
+    { buffer: gl.uboBindings[2].buffer, offset: gl.uboBindings[2].offset, size: gl.uboBindings[2].size },
+    { buffer: hostHigh, offset: 0, size: 16 }, "indexed UBO binding 2 restored with its range");
+});

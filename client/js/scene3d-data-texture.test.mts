@@ -61,7 +61,10 @@ const material = (name, ref) => ({ customUniforms: { [name]: ref } });
 const spectrum = (extra = {}) => ({ name: "spectrum", dimension: "2d", format: "r16float", sampleMode: "load", ...extra });
 
 // Frame builder for hand-made (non-Go) frames; mirrors the documented wire format.
-function frame({ key = "k", op = 0, format = 0, revision = 1, width = 2, height = 2, x = 0, y = 0, w = 0, h = 0, texels = [], magic = "GSXT", keyLen }) {
+function frame({ key = "k", op = 0, format = 0, revision = 1, width = 2, height = 2, x = 0, y = 0, w = 0, h = 0, texels = [], magic = "GSXT", keyLen }: {
+  key?: string; op?: number; format?: number; revision?: number; width?: number; height?: number;
+  x?: number; y?: number; w?: number; h?: number; texels?: number[]; magic?: string; keyLen?: number;
+}) {
   const keyBytes = Buffer.from(key), payload = (44 + keyBytes.length + 3) & ~3;
   const out = new Uint8Array(payload + texels.length), view = new DataView(out.buffer);
   out.set(Buffer.from(magic));
@@ -603,4 +606,49 @@ test("handle.applyDataTexture applies synchronously once loaded and copies the b
   assert.deepEqual(seen, [[[1, 2, 3], "render", "mount"]]);
   window.__gosx_scene3d_data_texture_api = { apply: (bytes, render, mount) => ({ sync: Array.from(bytes), render, mount }) };
   assert.deepEqual(JSON.parse(JSON.stringify(handle.applyDataTexture(new Uint8Array([7])))), { sync: [7], render: "render", mount: "mount" });
+});
+
+test("WebGL: releasing one context frees only its entry; a restored context does not grow live entries", () => {
+  const { api } = loadChunk();
+  const mat = material("spectrum", "gosx:data:shared");
+  const tex = spectrum({ format: "rgba8unorm" });
+  api.apply(frame({ key: "shared", op: 1, format: 0, width: 1, height: 1 }));
+  api.apply(frame({ key: "shared", revision: 2, format: 0, width: 1, height: 1, w: 1, h: 1, texels: [1, 2, 3, 4] }));
+  const a = fakeGL(), b = fakeGL();
+  api.webglBind(a, info(), 0, "s", mat, tex, null);
+  api.webglBind(b, info(), 0, "s", mat, tex, null);
+  assert.equal(callsOf(a, "texImage2D").length, 1);
+  assert.equal(callsOf(b, "texImage2D").length, 1);
+
+  api.release(a);
+  assert.equal(callsOf(a, "deleteTexture").length, 1, "the disposed context's texture is deleted");
+  assert.equal(callsOf(b, "deleteTexture").length, 0, "the other context is untouched");
+  api.webglBind(b, info(), 0, "s", mat, tex, null);
+  assert.equal(callsOf(b, "texImage2D").length, 1, "the surviving context reuses its texture");
+
+  // Context restoration replaces the invalid entry instead of retaining it:
+  // deleting the texture afterwards deletes exactly the live handle.
+  const c2 = fakeGL();
+  const mat2 = material("spectrum", "gosx:data:restored");
+  api.apply(frame({ key: "restored", op: 1, format: 0, width: 1, height: 1 }));
+  api.webglBind(c2, info(), 0, "s", mat2, tex, null);
+  c2.state.textures.clear();
+  api.webglBind(c2, info(), 0, "s", mat2, tex, null);
+  assert.equal(callsOf(c2, "texImage2D").length, 2, "restoration re-created the texture once");
+  api.apply(frame({ key: "restored", revision: 2, op: 2 }));
+  assert.equal(callsOf(c2, "deleteTexture").length, 1, "the retired entry was not retained for a second delete");
+});
+
+test("store: revisions above the exact-integer range still advance (2^53 and 2^53+1)", () => {
+  const { api } = loadChunk();
+  const base = 9007199254740992; // 2^53: lo word 0, hi word 2^21
+  const first = frame({ key: "bigrev", op: 1, format: 0, width: 1, height: 1, revision: base });
+  const second = frame({ key: "bigrev", revision: base, format: 0, width: 1, height: 1, w: 1, h: 1, texels: [9, 8, 7, 6] });
+  new DataView(second.buffer).setUint32(8, 1, true); // base + 1, inexpressible as a JS number
+  assert.equal(api.apply(first).applied, true);
+  assert.equal(api.apply(second).applied, true, "the +1 revision is not stale");
+  const gl = fakeGL();
+  api.webglBind(gl, info(), 0, "s", material("spectrum", "gosx:data:bigrev"), spectrum({ format: "rgba8unorm" }), null);
+  assert.deepEqual(Array.from(callsOf(gl, "texSubImage2D")[0][9]), [9, 8, 7, 6], "the second payload reached the renderer");
+  assert.deepEqual(api.apply(first), { applied: false, reason: "stale-revision" });
 });

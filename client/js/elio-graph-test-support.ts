@@ -28,6 +28,8 @@ const GLC = {
   RGBA32F: 0x8814, R32F: 0x822E, RGBA16F: 0x881A, RGBA: 0x1908, FLOAT: 0x1406, NEAREST: 0x2600, LINEAR: 0x2601, LINEAR_MIPMAP_LINEAR: 0x2703, REPEAT: 0x2901,
   CLAMP_TO_EDGE: 0x812F, TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800, TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803,
   MAX_VERTEX_TEXTURE_IMAGE_UNITS: 0x8B4C, MAX_TEXTURE_IMAGE_UNITS: 0x8872, MAX_DRAW_BUFFERS: 0x8824, UNIFORM_BUFFER_OFFSET_ALIGNMENT: 0x8A34,
+  UNIFORM_BUFFER_BINDING: 0x8A2F, UNIFORM_BUFFER_OFFSET: 0x8A30, UNIFORM_BUFFER_SIZE: 0x8A31, MAX_UNIFORM_BUFFER_BINDINGS: 0x8A2E,
+  PIXEL_PACK_BUFFER_BINDING: 0x88ED, PIXEL_UNPACK_BUFFER_BINDING: 0x88EF,
 };
 const FORMAT = { [GLC.RGBA32F]: "RGBA32F", [GLC.R32F]: "R32F", [GLC.RGBA16F]: "RGBA16F" };
 
@@ -35,7 +37,7 @@ class RecordingGL {
   constructor(options = {}) {
     Object.assign(this, GLC);
     this.extensions = new Set(options.extensions || ["EXT_color_buffer_float"]);
-    this.limits = Object.assign({ [GLC.MAX_VERTEX_TEXTURE_IMAGE_UNITS]: 16, [GLC.MAX_TEXTURE_IMAGE_UNITS]: 16, [GLC.MAX_DRAW_BUFFERS]: 8, [GLC.UNIFORM_BUFFER_OFFSET_ALIGNMENT]: 256 }, options.limits);
+    this.limits = Object.assign({ [GLC.MAX_VERTEX_TEXTURE_IMAGE_UNITS]: 16, [GLC.MAX_TEXTURE_IMAGE_UNITS]: 16, [GLC.MAX_DRAW_BUFFERS]: 8, [GLC.UNIFORM_BUFFER_OFFSET_ALIGNMENT]: 256, [GLC.MAX_UNIFORM_BUFFER_BINDINGS]: 4 }, options.limits);
     this.incompleteMultiTarget = Boolean(options.incompleteMultiTarget);
     this.ops = []; this.draws = []; this.calls = 0;
     this.created = { texture: [], framebuffer: [], program: [], shader: [], buffer: [], vao: [] };
@@ -43,13 +45,13 @@ class RecordingGL {
     this.drawFB = null; this.readFB = null; this.currentProgram = null; this.vao = null; this.unit = 0; this.viewportRect = [0, 0, 640, 360];
     this.colorMaskValue = [true, true, true, true]; this.depthMaskValue = true;
     this.buffers = { [GLC.UNIFORM_BUFFER]: null, [GLC.PIXEL_PACK_BUFFER]: null, [GLC.PIXEL_UNPACK_BUFFER]: null, [GLC.ARRAY_BUFFER]: null };
-    this.uboBase = null; this.textureUnits = new Map(); this.boundTexture = null;
+    this.uboBase = null; this.uboBindings = []; this.textureUnits = new Map(); this.boundTexture = null;
     this.mipmaps = [];
   }
   get lost() { return Boolean(this.contextLost); }
   isContextLost() { return Boolean(this.contextLost); }
   getExtension(name) { return this.extensions.has(name) ? {} : null; }
-  getParameter(p) {
+  getParameter(p: number) {
     switch (p) {
       case GLC.DRAW_FRAMEBUFFER_BINDING: return this.drawFB;
       case GLC.READ_FRAMEBUFFER_BINDING: return this.readFB;
@@ -59,6 +61,9 @@ class RecordingGL {
       case GLC.ACTIVE_TEXTURE: return GLC.TEXTURE0 + this.unit;
       case GLC.COLOR_WRITEMASK: return this.colorMaskValue.slice();
       case GLC.DEPTH_WRITEMASK: return this.depthMaskValue;
+      case GLC.UNIFORM_BUFFER_BINDING: return this.buffers[GLC.UNIFORM_BUFFER];
+      case GLC.PIXEL_PACK_BUFFER_BINDING: return this.buffers[GLC.PIXEL_PACK_BUFFER];
+      case GLC.PIXEL_UNPACK_BUFFER_BINDING: return this.buffers[GLC.PIXEL_UNPACK_BUFFER];
       default: return p in this.limits ? this.limits[p] : null;
     }
   }
@@ -92,8 +97,23 @@ class RecordingGL {
   uniform4fv(loc, v) { if (loc) { loc.program.uniforms.set(loc.name, Float32Array.from(v)); this.ops.push(["uniform4fv", loc.name]); } }
   createBuffer() { return this.make("buffer", { data: new Uint8Array(0) }); }
   bindBuffer(target, b) { this.buffers[target] = b; }
-  bindBufferBase(target, index, b) { if (target === GLC.UNIFORM_BUFFER) this.uboBase = b ? { buffer: b, offset: 0, size: b.data.length } : null; }
-  bindBufferRange(target, index, b, offset, size) { if (target === GLC.UNIFORM_BUFFER) this.uboBase = { buffer: b, offset, size }; }
+  bindBufferBase(target: number, index: number, b: { data: Uint8Array } | null) {
+    if (target !== GLC.UNIFORM_BUFFER) return;
+    this.uboBindings[index] = b ? { buffer: b, offset: 0, size: b.data.length } : null;
+    this.uboBase = this.uboBindings[0] || null;
+  }
+  bindBufferRange(target: number, index: number, b: { data: Uint8Array }, offset: number, size: number) {
+    if (target !== GLC.UNIFORM_BUFFER) return;
+    this.uboBindings[index] = { buffer: b, offset, size };
+    this.uboBase = this.uboBindings[0] || null;
+  }
+  getIndexedParameter(p: number, index: number) {
+    const b = this.uboBindings[index];
+    if (p === GLC.UNIFORM_BUFFER_BINDING) return b ? b.buffer : null;
+    if (p === GLC.UNIFORM_BUFFER_OFFSET) return b ? b.offset : 0;
+    if (p === GLC.UNIFORM_BUFFER_SIZE) return b ? b.size : 0;
+    return null;
+  }
   bufferData(target, size) { const b = this.buffers[target]; b.data = new Uint8Array(typeof size === "number" ? size : size.byteLength); b.target = target; }
   bufferSubData(target, offset, data) { this.buffers[target].data.set(new Uint8Array(data.buffer || data, data.byteOffset || 0, data.byteLength), offset); }
   deleteBuffer(b) { this.del(b); }

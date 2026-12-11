@@ -42,15 +42,56 @@
       if (!match) {
         return null;
       }
+      // X-major: scanlines run along Y. Keep the axis order and both signs
+      // so pixels can be mapped to canonical (top row, left-to-right) order.
       return {
         width: Math.max(0, parseInt(match[2], 10) || 0),
         height: Math.max(0, parseInt(match[4], 10) || 0),
+        xMajor: true,
+        xSign: match[1] === "-" ? -1 : 1,
+        ySign: match[3] === "-" ? -1 : 1,
       };
     }
     return {
       width: Math.max(0, parseInt(match[4], 10) || 0),
       height: Math.max(0, parseInt(match[2], 10) || 0),
+      xMajor: false,
+      xSign: match[3] === "-" ? -1 : 1,
+      ySign: match[1] === "-" ? -1 : 1,
     };
+  }
+
+  // Reorder decoded pixels from stored scan order to canonical order
+  // (top row first, left to right within a row). Stored order follows the
+  // declared resolution axes: the first axis advances slowest (scanlines),
+  // and a '+' sign on Y (or X) means that axis increases from the bottom
+  // (or right), so stored order runs bottom-up (or right-to-left).
+  function sceneHDRCanonicalize(data, resolution) {
+    var width = resolution.width;
+    var height = resolution.height;
+    if (!resolution.xMajor && resolution.xSign > 0 && resolution.ySign < 0) {
+      return data;
+    }
+    var out = new Float32Array(data.length);
+    for (var stored = 0; stored < width * height; stored++) {
+      var storedX;
+      var storedY;
+      if (resolution.xMajor) {
+        storedX = Math.floor(stored / height);
+        storedY = stored % height;
+      } else {
+        storedX = stored % width;
+        storedY = Math.floor(stored / width);
+      }
+      var canonicalX = resolution.xSign > 0 ? storedX : width - 1 - storedX;
+      var canonicalY = resolution.ySign < 0 ? storedY : height - 1 - storedY;
+      var src = stored * 3;
+      var dst = (canonicalY * width + canonicalX) * 3;
+      out[dst] = data[src];
+      out[dst + 1] = data[src + 1];
+      out[dst + 2] = data[src + 2];
+    }
+    return out;
   }
 
   function sceneHDRDecodeRawRGBE(bytes, offset, width, height) {
@@ -150,9 +191,15 @@
       throw new Error("Radiance HDR exceeds Scene3D size limit");
     }
 
-    var data = (resolution.width >= 8 && resolution.width <= 32767)
-      ? sceneHDRDecodeRLEScanlines(bytes, cursor.offset, resolution.width, resolution.height)
-      : sceneHDRDecodeRawRGBE(bytes, cursor.offset, resolution.width, resolution.height);
+    // RLE scanlines follow the stored axis order: an X-major file scans
+    // along Y, so each scanline holds `height` pixels and there are
+    // `width` of them.
+    var scanWidth = resolution.xMajor ? resolution.height : resolution.width;
+    var scanCount = resolution.xMajor ? resolution.width : resolution.height;
+    var storedData = (scanWidth >= 8 && scanWidth <= 32767)
+      ? sceneHDRDecodeRLEScanlines(bytes, cursor.offset, scanWidth, scanCount)
+      : sceneHDRDecodeRawRGBE(bytes, cursor.offset, scanWidth, scanCount);
+    var data = sceneHDRCanonicalize(storedData, resolution);
     return {
       width: resolution.width,
       height: resolution.height,

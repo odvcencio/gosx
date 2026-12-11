@@ -6,6 +6,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import vm from "node:vm";
+import { createRequire } from "node:module";
+
+const { transpileRuntimeSource }: { transpileRuntimeSource: (file: string, source?: string) => string } =
+  createRequire(import.meta.url)("./runtime-source.ts");
 import {
   bootstrapRuntimeSource,
   navigationSource,
@@ -422,4 +427,32 @@ test("a superseded navigation cannot dispose the new page after awaiting async e
   assert.equal(disposeSets.length, 1, "stale navigation must stop before disposal after its await");
   assert.equal(disposeSets[0].size, 0);
   assert.equal(env.document.getElementById("page-two").textContent, "page-two");
+});
+
+test("scene navigation reuse refuses an ID that moves between record collections", async () => {
+  // The remove command deletes an ID from every record collection, and the
+  // diff emits collections one at a time (objects before labels). Reusing a
+  // plan that creates mesh "marker" and later removes label "marker" would
+  // delete the mesh it just created, so the plan must be unsafe and the
+  // caller remounts.
+  const source = fs.readFileSync(new URL("./bootstrap-src/scene3d-navigation-reuse.ts", import.meta.url), "utf8");
+  const window = {
+    __gosx_scene3d_api: {
+      tryReuseNavigation: async (_record: unknown, _previous: unknown, _next: unknown): Promise<boolean> => false,
+    },
+  };
+  const context = vm.createContext({ window, console });
+  context.window = window;
+  vm.runInContext(transpileRuntimeSource("bootstrap-src/scene3d-navigation-reuse.ts", source), context);
+  const applied: unknown[] = [];
+  const record = {
+    handle: {
+      async applyCommands(commands: unknown[]) { applied.push(...commands); },
+    },
+  };
+  const previous = { scene: { labels: [{ id: "marker", text: "hi" }] } };
+  const next = { scene: { objects: [{ id: "marker", kind: "box" }] } };
+  const reused = await window.__gosx_scene3d_api.tryReuseNavigation(record, previous, next);
+  assert.equal(reused, false, "a cross-collection ID move must fall back to remount");
+  assert.deepEqual(applied, [], "no commands may run, so nothing created is deleted again");
 });

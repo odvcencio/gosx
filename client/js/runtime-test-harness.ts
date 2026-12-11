@@ -2078,12 +2078,32 @@ class FakeFile {
   }
 }
 
+type FakeFormSubmitter = {
+  getAttribute(name: string): string | null;
+  hasAttribute(name: string): boolean;
+  value?: string;
+};
+
 class FakeFormData {
-  constructor(form) {
+  values: [string, unknown][];
+
+  constructor(form: { getAttribute(name: string): string | null; hasAttribute(name: string): boolean } | null | undefined, submitter?: FakeFormSubmitter | null) {
     this.values = [];
     if (form) {
       this._collect(form);
     }
+    // Mirrors the FormData(form, submitter) constructor: the submitter is
+    // included even when another control shares its name.
+    if (submitter && typeof submitter.getAttribute === "function" && submitter.hasAttribute("name")) {
+      const submitterName = submitter.getAttribute("name");
+      const submitterValue = submitter.value || submitter.getAttribute("value") || "";
+      const alreadyCollected = this.values.some(([name, value]) => name === submitterName && String(value) === String(submitterValue));
+      if (!alreadyCollected) this.append(submitterName, submitterValue);
+    }
+  }
+
+  getAll(name: string) {
+    return this.values.filter((entry) => entry[0] === name).map((entry) => entry[1]);
   }
 
   append(name, value) {
@@ -5847,10 +5867,10 @@ function loadCullFunctions() {
 
   // Extract extractFrustumPlanesJS (indented 2 spaces inside the IIFE).
   const extractMatch = mathSrc.match(
-    /function extractFrustumPlanesJS\(vp\)\s*\{([\s\S]*?)\n  \}/);
+    /function extractFrustumPlanesJS\(vp[^)]*\)\s*\{([\s\S]*?)\n  \}/);
   assert.ok(extractMatch, "extractFrustumPlanesJS must be extractable from 11-scene-math.ts");
   const extractFn = new Function(
-    "return (function extractFrustumPlanesJS(vp) {" + extractMatch[1] + "\n  })")();
+    "return (function extractFrustumPlanesJS(vp, glClipDepth) {" + extractMatch[1] + "\n  })")();
 
   // Extract instancePassesCullTest (indented 2 spaces).
   const passMatch = mathSrc.match(

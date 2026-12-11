@@ -847,3 +847,32 @@ test("active clip ownership preserves order, mutable playback and removal lifecy
   assert.deepEqual(result.finished, []);
   assert.equal(result.hasClips, false);
 });
+
+test("STEP interpolation takes the new value exactly at an interior key (mixer and sampled paths, forward and backward)", () => {
+  const { context } = createMixerContext();
+  const seq = `
+    (() => {
+      const mk = () => ({
+        property: "translation", componentCount: 3, interpolation: "STEP",
+        times: new Float32Array([0, 1, 2]),
+        values: new Float32Array([0, 0, 0, 10, 0, 0, 20, 0, 0]),
+        _lastIndex: 0, _ci: 0,
+      });
+      const mixed = [], sampled = [];
+      const buf = new Float64Array(1), out = new Float64Array(3);
+      const c1 = mk(), c2 = mk();
+      for (const t of [0.5, 1, 1.5, 2, 1, 0.5, 1]) {
+        mixed.push(sceneAnimInterpolateChannel(c1, t)[0]);
+        buf[0] = t;
+        sceneClipEvalChannel(c2, buf, out);
+        sampled.push(out[0]);
+      }
+      return { mixed, sampled };
+    })()
+  `;
+  const out = run(context, seq);
+  // At the key (t=1) STEP holds the value authored at that key; seeking
+  // backward and forward again must not resurrect the previous interval.
+  assert.deepEqual(out.mixed, [0, 10, 10, 20, 10, 0, 10]);
+  assert.deepEqual(out.sampled, [0, 10, 10, 20, 10, 0, 10]);
+});

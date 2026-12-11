@@ -55,7 +55,7 @@ function createMockWebGPUDevice(opts = {}) {
 
   const device = {
     limits: {
-      maxStorageBuffersPerShaderStage: 8,
+      maxStorageBuffersPerShaderStage: 16,
       maxComputeInvocationsPerWorkgroup: 256,
       ...(opts.limits || {}),
     },

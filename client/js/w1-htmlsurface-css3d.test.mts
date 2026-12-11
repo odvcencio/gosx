@@ -553,3 +553,58 @@ test("dom-regions.ts and island/island.go keep optional Scene3D helpers behind l
   assert.match(islandSrc, /Scene3DChunkGates/);
   assert.doesNotMatch(islandSrc, /"m31labs\.dev\/gosx\/scene"/);
 });
+
+test("HTMLSurface attached to a canvas activates a click exactly once", () => {
+  const env = createSandbox();
+  type Ray = { origin: { x: number; y: number; z: number }; dir: { x: number; y: number; z: number } };
+  type HtmlSurfaceRouter = {
+    routePointerEvent: (type: string, ray: Ray, event: { button: number }) => void;
+    attachToCanvas: (canvas: ReturnType<typeof createFakeElement>, rayForEvent: () => Ray) => void;
+    dispose: () => void;
+  };
+  type HtmlSurfaceAPI = { createRouter: (options: unknown) => HtmlSurfaceRouter };
+  const api = (env.win as unknown as { __gosx_scene3d_html_surface_api: HtmlSurfaceAPI }).__gosx_scene3d_html_surface_api;
+  const rootEl = createFakeElement("div");
+  rootEl.setRect({ left: 0, top: 0, width: 800, height: 400 });
+  const buttonEl = createFakeElement("button");
+  buttonEl.id = "buy-btn";
+  buttonEl.setRect({ left: 100, top: 50, width: 200, height: 100 });
+  rootEl.appendChild(buttonEl);
+  const positions = [
+    -1, 0.5, 0, 1, 0.5, 0, 1, 1.5, 0,
+    -1, 0.5, 0, 1, 1.5, 0, -1, 1.5, 0,
+  ];
+  const uvs = [0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0];
+  const makeRouter = () => api.createRouter({
+    bundle: {
+      surfaces: [{
+        id: "hud-quad", sourceID: "hud-quad", kind: "html", interactive: true,
+        textureWidth: 800, textureHeight: 400, positions, uv: uvs,
+      }],
+      html: [{
+        id: "hud-quad", target: "console", mode: "texture", pointerEvents: "auto",
+        interactive: true, textureWidth: 800, textureHeight: 400,
+      }],
+    },
+    elements: new Map([["hud-quad", rootEl]]),
+  });
+  const rayOnButton = { origin: { x: -0.5, y: 1.25, z: 3 }, dir: { x: 0, y: 0, z: -1 } };
+  const clicks = () => buttonEl._dispatched.filter((ev) => ev.type === "click").length;
+
+  // Direct callers supply only pointer events and keep click synthesis.
+  const direct = makeRouter();
+  direct.routePointerEvent("pointerdown", rayOnButton, { button: 0 });
+  direct.routePointerEvent("pointerup", rayOnButton, { button: 0 });
+  assert.equal(clicks(), 1, "direct pointer events still synthesize one click");
+  direct.dispose();
+
+  // A canvas attachment forwards the browser's own click instead.
+  const canvasEl = createFakeElement("canvas");
+  const attached = makeRouter();
+  attached.attachToCanvas(canvasEl, () => rayOnButton);
+  canvasEl.dispatchEvent({ type: "pointerdown", button: 0 });
+  canvasEl.dispatchEvent({ type: "pointerup", button: 0 });
+  canvasEl.dispatchEvent({ type: "click", button: 0 });
+  assert.equal(clicks(), 2, "the attached sequence adds exactly one more click, from the native event");
+  attached.dispose();
+});

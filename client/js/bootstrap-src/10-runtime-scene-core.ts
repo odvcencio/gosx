@@ -2325,6 +2325,31 @@
     } else if (Array.isArray(current.previewSizes)) {
       normalized.previewSizes = current.previewSizes;
     }
+    // LOD (decompression): carry the decoded full/preview arrays and the
+    // threshold into the normalized record so sceneApplyLOD can switch
+    // it per frame. The active array must alias whichever decoded array
+    // it came from, because sceneApplyLOD detects the active side by
+    // identity; the other side is a copy.
+    var lodFullSource = item._fullPositions != null ? item._fullPositions : current._fullPositions;
+    var lodPreviewSource = item._previewPositions != null ? item._previewPositions : current._previewPositions;
+    if (lodFullSource != null || lodPreviewSource != null) {
+      var lodActiveSource = itemPositions !== null ? item.positions : current.positions;
+      var lodFull = scenePointDataBuffer(lodFullSource, true);
+      var lodPreview = scenePointDataBuffer(lodPreviewSource, true);
+      if (lodActiveSource != null && lodActiveSource === lodFullSource) {
+        lodFull = positions;
+      } else if (lodActiveSource != null && lodActiveSource === lodPreviewSource) {
+        lodPreview = positions;
+      }
+      if (lodFull) {
+        normalized._fullPositions = lodFull;
+      }
+      if (lodPreview) {
+        normalized._previewPositions = lodPreview;
+      }
+      var lodThresholdValue = sceneNumber(item._lodThreshold, sceneNumber(current._lodThreshold, 0));
+      normalized._lodThreshold = lodThresholdValue > 0 ? lodThresholdValue : 20;
+    }
     return normalized;
   }
 
@@ -8769,6 +8794,7 @@
     normalizeSceneHTML,
     normalizeSceneInstancedGLBMeshEntry,
     normalizeSceneInstancedMeshEntry,
+    normalizeScenePointsEntry,
     normalizeSceneLabel,
     normalizeSceneLabelAlign,
     normalizeSceneLabelCollision,
