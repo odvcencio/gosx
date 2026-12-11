@@ -411,3 +411,23 @@ func TestShortOutageStallsThenRecovers(t *testing.T) {
 	}
 	p.requireAgreement(10)
 }
+
+func TestNewSessionRejectsNegativePredictionWindow(t *testing.T) {
+	transport, _ := NewLoopbackPair()
+	for _, window := range []int{-8, -1} {
+		cfg := Config[pad]{
+			Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+			PredictionWindow: window,
+		}
+		if _, err := NewSession(cfg); err == nil {
+			t.Fatalf("PredictionWindow %d: expected error", window)
+		}
+	}
+	overflow := Config[pad]{
+		Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+		PredictionWindow: int(^uint(0) >> 1), MaxInputDelay: 3,
+	}
+	if _, err := NewSession(overflow); err == nil {
+		t.Fatal("overflowing PredictionWindow: expected error")
+	}
+}

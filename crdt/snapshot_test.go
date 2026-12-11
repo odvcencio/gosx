@@ -286,3 +286,23 @@ func TestSnapshotSurvivesTombstoneRunsAndMerge(t *testing.T) {
 		t.Fatalf("merged text = %q, want %q", got, "PREFIX"+want)
 	}
 }
+
+func TestReadChangeRejectsOutOfRangeDependencyRefs(t *testing.T) {
+	var hash ChangeHash
+	hash[0] = 7
+	existing := []Change{{Hash: hash}}
+	for _, ref := range []uint64{2, (1 << 63) + 1, ^uint64(0)} {
+		buf := []byte{changeFlagDefaultGroup}
+		buf = enc.AppendULEB128(buf, 0) // actor index
+		buf = enc.AppendULEB128(buf, 1) // seq
+		buf = enc.AppendULEB128(buf, 1) // start op
+		buf = enc.AppendULEB128(buf, 0) // seconds delta (zigzag)
+		buf = enc.AppendULEB128(buf, 0) // nanos
+		buf = enc.AppendULEB128(buf, 1) // dependency count
+		buf = enc.AppendULEB128(buf, ref)
+		r := &snapReader{buf: buf, actors: []string{"actor-a"}}
+		if _, _, err := r.readChange(existing, 0); err == nil {
+			t.Fatalf("ref %d: expected out-of-range dependency error", ref)
+		}
+	}
+}

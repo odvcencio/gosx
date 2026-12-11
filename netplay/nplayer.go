@@ -341,6 +341,19 @@ func (r *NInputRing[I]) GetUsed(frame int64, player int) (I, bool) {
 	return s.used[player], true
 }
 
+// UsedMask returns the active mask recorded when frame was last simulated,
+// or 0 if the frame's slot does not hold it.
+func (r *NInputRing[I]) UsedMask(frame int64) PlayerMask {
+	if frame < 0 {
+		return 0
+	}
+	s := r.slot(frame)
+	if s.frame != frame {
+		return 0
+	}
+	return s.usedMask
+}
+
 // KnownMask returns the bitmask of players whose confirmed input is stored for frame.
 func (r *NInputRing[I]) KnownMask(frame int64) PlayerMask {
 	if frame < 0 {
@@ -615,6 +628,9 @@ func NewNPlayerSession[I any](cfg NPlayerConfig[I]) (*NPlayerSession[I], error) 
 	if cfg.PredictionWindow == 0 {
 		cfg.PredictionWindow = 8
 	}
+	if cfg.PredictionWindow < 0 {
+		return nil, fmt.Errorf("netplay: PredictionWindow must not be negative")
+	}
 	if cfg.StallTimeout == 0 {
 		cfg.StallTimeout = 5 * time.Second
 	}
@@ -664,6 +680,9 @@ func NewNPlayerSession[I any](cfg NPlayerConfig[I]) (*NPlayerSession[I], error) 
 	mask &= FullPlayerMask(cfg.MaxPlayers)
 
 	nring := cfg.PredictionWindow + cfg.MaxInputDelay + 4
+	if nring < cfg.PredictionWindow || nring <= 0 {
+		return nil, fmt.Errorf("netplay: PredictionWindow and MaxInputDelay overflow the history ring size")
+	}
 	s := &NPlayerSession[I]{
 		cfg:          cfg,
 		me:           cfg.LocalPlayer,
@@ -789,9 +808,14 @@ func (s *NPlayerSession[I]) JoinPlayer(slot int, tr Transport) error {
 	if !s.activeMask.Has(slot) {
 		s.activeMask = s.activeMask.With(slot)
 		// Backfill confirmed cursor up to current frame so joining mid-match
-		// does not immediately trigger a stall on historical frames.
+		// does not immediately trigger a stall on historical frames. Only
+		// frames the ring slot still represents may be written: writing an
+		// evicted frame would alias (and erase) a newer frame's slot,
+		// including queued future inputs of other players.
 		for f := int64(0); f < s.frame; f++ {
-			s.ring.SetConfirmed(f, slot, s.zero)
+			if tick := s.ring.slot(f); tick.frame == f {
+				s.ring.SetConfirmed(f, slot, s.zero)
+			}
 		}
 		if s.peers[slot].confirmed < s.frame {
 			s.peers[slot].confirmed = s.frame
@@ -973,9 +997,19 @@ func (s *NPlayerSession[I]) stepFrame(g int64, isResim bool) {
 	s.states[idx] = s.game.Save(s.states[idx][:0])
 	s.stFrame[idx] = g
 
+	// Resimulation must use the membership frame g was originally stepped
+	// with, not the current one: a player who joined or left since then
+	// neither loses nor gains an input for g.
+	mask := s.activeMask
+	if isResim {
+		if used := s.ring.UsedMask(g); used != 0 {
+			mask = used
+		}
+	}
+
 	var predMask PlayerMask
 	for p := 0; p < s.maxPlayers; p++ {
-		if !s.activeMask.Has(p) {
+		if !mask.Has(p) {
 			s.inSlice[p] = s.zero
 			continue
 		}
@@ -999,7 +1033,7 @@ func (s *NPlayerSession[I]) stepFrame(g int64, isResim bool) {
 		}
 	}
 
-	s.ring.RecordUsed(g, s.inSlice, s.activeMask)
+	s.ring.RecordUsed(g, s.inSlice, mask)
 	if isResim {
 		if s.cfg.OnResimulate != nil {
 			s.cfg.OnResimulate(g, s.inSlice, predMask)
@@ -1097,9 +1131,15 @@ func (s *NPlayerSession[I]) flushReplay(limit, confirmed int64) {
 			}
 			return
 		}
+		// Record with the membership f was simulated under, not the
+		// current one.
+		recordMask := s.activeMask
+		if used := s.ring.UsedMask(f); used != 0 {
+			recordMask = used
+		}
 		// Gather confirmed inputs for frame f without allocating.
 		for p := 0; p < s.maxPlayers; p++ {
-			if s.activeMask.Has(p) {
+			if recordMask.Has(p) {
 				if in, ok := s.ring.GetConfirmed(f, p); ok {
 					s.inSlice[p] = in
 				} else {
@@ -1117,7 +1157,7 @@ func (s *NPlayerSession[I]) flushReplay(limit, confirmed int64) {
 			s.replayPreBuf = s.game.Save(s.replayPreBuf[:0])
 			postSum = Checksum(s.replayPreBuf)
 		}
-		s.recorder.RecordTick(f, s.activeMask, s.inSlice, s.states[idx], postSum)
+		s.recorder.RecordTick(f, recordMask, s.inSlice, s.states[idx], postSum)
 		s.nextReplay++
 	}
 }

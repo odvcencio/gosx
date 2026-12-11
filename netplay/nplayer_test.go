@@ -474,3 +474,95 @@ func TestGNRP128TickReplayRoundTripAndVerify(t *testing.T) {
 		t.Fatalf("want ReplayDivergeError at frame %d, got %v", snap.BaseFrame+11, err)
 	}
 }
+
+func TestNewNPlayerSessionRejectsNegativePredictionWindow(t *testing.T) {
+	for _, window := range []int{-8, -1} {
+		cfg := NPlayerConfig[arenaInput]{
+			Game: newArenaGame(2), Codec: arenaCodec{},
+			MaxPlayers: 2, LocalPlayer: 0, PredictionWindow: window,
+		}
+		if _, err := NewNPlayerSession(cfg); err == nil {
+			t.Fatalf("PredictionWindow %d: expected error", window)
+		}
+	}
+	overflow := NPlayerConfig[arenaInput]{
+		Game: newArenaGame(2), Codec: arenaCodec{},
+		MaxPlayers: 2, LocalPlayer: 0,
+		PredictionWindow: int(^uint(0) >> 1), MaxInputDelay: 3,
+	}
+	if _, err := NewNPlayerSession(overflow); err == nil {
+		t.Fatal("overflowing PredictionWindow: expected error")
+	}
+}
+
+func TestJoinPlayerBackfillPreservesQueuedFutureInput(t *testing.T) {
+	s, err := NewNPlayerSession(NPlayerConfig[arenaInput]{
+		Game: newArenaGame(3), Codec: arenaCodec{},
+		MaxPlayers: 3, LocalPlayer: 0, ActiveMask: PlayerMask(0).With(0),
+		PredictionWindow: 8,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Frame 256 (one ring capacity ahead of frame 0) already carries a
+	// distinctive local input.
+	s.frame = historyFrames
+	s.ring.SetConfirmed(historyFrames, 0, arenaInput(0x2A))
+	if err := s.JoinPlayer(1, nil); err != nil {
+		t.Fatal(err)
+	}
+	in, ok := s.ring.GetConfirmed(historyFrames, 0)
+	if !ok || in != arenaInput(0x2A) {
+		t.Fatalf("queued local input erased by join backfill: %v ok=%v", in, ok)
+	}
+}
+
+func TestRollbackAndReplayUseHistoricalActiveMask(t *testing.T) {
+	s, err := NewNPlayerSession(NPlayerConfig[arenaInput]{
+		Game: newArenaGame(3), Codec: arenaCodec{},
+		MaxPlayers: 3, LocalPlayer: 0,
+		ActiveMask:   PlayerMask(0).With(0).With(1).With(2),
+		EnableReplay: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const g = 5
+	// B (slot 1) confirmed input 2 at frame g; C (slot 2) is predicted as 1.
+	s.ring.SetConfirmed(g, 1, arenaInput(2))
+	s.peers[2].haveLast = true
+	s.peers[2].lastInput = arenaInput(1)
+	s.stepFrame(g, false)
+	s.frame = g + 1
+
+	// B leaves, then a late correction confirms C's input as 3 at frame g.
+	if err := s.LeavePlayer(1); err != nil {
+		t.Fatal(err)
+	}
+	s.ring.SetConfirmed(g, 2, arenaInput(3))
+	s.rollback(g)
+
+	usedB, okB := s.ring.GetUsed(g, 1)
+	usedC, okC := s.ring.GetUsed(g, 2)
+	if !okB || usedB != arenaInput(2) {
+		t.Fatalf("resimulation lost B's historical input: %v ok=%v", usedB, okB)
+	}
+	if !okC || usedC != arenaInput(3) {
+		t.Fatalf("resimulation missed C's correction: %v ok=%v", usedC, okC)
+	}
+
+	// Replay recording for frame g must also use the historical mask.
+	s.nextReplay = g
+	s.flushReplay(g+1, g+1)
+	snap := s.ReplaySnapshot()
+	if snap == nil {
+		t.Fatal("no replay snapshot")
+	}
+	idx := g - snap.BaseFrame
+	if idx < 0 || idx >= int64(len(snap.Ticks)) {
+		t.Fatalf("replay tick for frame %d missing (base %d, %d ticks)", g, snap.BaseFrame, len(snap.Ticks))
+	}
+	if mask := snap.Ticks[idx].ActiveMask; !mask.Has(1) || !mask.Has(2) {
+		t.Fatalf("replay tick mask = %#x, want B and C active", uint32(mask))
+	}
+}

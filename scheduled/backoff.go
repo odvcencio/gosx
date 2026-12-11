@@ -39,8 +39,14 @@ func (e exponentialPolicy) NextDelay(attempt int) time.Duration {
 		attempt = 1
 	}
 	delay := float64(e.base) * math.Pow(e.factor, float64(attempt-1))
-	if e.max > 0 && time.Duration(delay) > e.max {
+	if e.max > 0 && delay > float64(e.max) {
 		return e.max
+	}
+	if delay >= float64(math.MaxInt64) {
+		return time.Duration(math.MaxInt64)
+	}
+	if delay < 0 || math.IsNaN(delay) {
+		return 0
 	}
 	return time.Duration(delay)
 }

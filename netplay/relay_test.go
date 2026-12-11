@@ -1,6 +1,7 @@
 package netplay
 
 import (
+	"encoding/binary"
 	"errors"
 	"testing"
 	"time"
@@ -453,6 +454,109 @@ func TestMatchOverSurvivesLossOfTheBurst(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		if !r.s[i].MatchOver() {
 			t.Fatalf("peer %d err = %v", i, r.s[i].Err())
+		}
+	}
+}
+
+// queueTransport is a Transport that replays queued inbound datagrams and
+// captures outbound ones.
+type queueTransport struct {
+	in  [][]byte
+	out [][]byte
+}
+
+func (q *queueTransport) Send(p []byte) error {
+	q.out = append(q.out, append([]byte(nil), p...))
+	return nil
+}
+
+func (q *queueTransport) Recv(buf []byte) (int, bool) {
+	if len(q.in) == 0 {
+		return 0, false
+	}
+	m := copy(buf, q.in[0])
+	q.in = q.in[1:]
+	return m, true
+}
+
+func spectatePacket(tag uint64, start int64, frames [][2]arenaInput) []byte {
+	b := make([]byte, specMaxHdr+len(frames)*4)
+	b[0], b[1] = protoVersion, ptSpectate
+	binary.LittleEndian.PutUint64(b[2:], tag)
+	binary.LittleEndian.PutUint32(b[10:], uint32(start))
+	binary.LittleEndian.PutUint16(b[14:], uint16(len(frames)))
+	for i, f := range frames {
+		o := specMaxHdr + i*4
+		binary.LittleEndian.PutUint16(b[o:], uint16(f[0]))
+		binary.LittleEndian.PutUint16(b[o+2:], uint16(f[1]))
+	}
+	return b
+}
+
+func TestSpectatorDiscardsConsumedFrames(t *testing.T) {
+	tr := &queueTransport{}
+	spec := NewSpectator(SpectatorConfig[arenaInput]{
+		Game: newArenaGame(2), Codec: arenaCodec{}, Transport: tr,
+	})
+	tag := idTag(&[32]byte{})
+	tr.in = append(tr.in, spectatePacket(tag, 0, [][2]arenaInput{{1, 2}, {3, 1}}))
+	if stepped := spec.Poll(0); stepped != 2 {
+		t.Fatalf("stepped = %d, want 2", stepped)
+	}
+	if len(spec.buf) != 0 || spec.base != spec.frame || spec.frame != 2 {
+		t.Fatalf("consumed frames retained: buf=%d base=%d frame=%d", len(spec.buf), spec.base, spec.frame)
+	}
+	if _, _, next, ok := parseSmall(tr.out[len(tr.out)-1], ptSpecAck); !ok || next != 2 {
+		t.Fatalf("ack next = %d ok=%v, want 2", next, ok)
+	}
+
+	tr.in = append(tr.in, spectatePacket(tag, 2, [][2]arenaInput{{2, 2}}))
+	if stepped := spec.Poll(0); stepped != 1 {
+		t.Fatalf("second poll stepped = %d, want 1", stepped)
+	}
+	if len(spec.buf) != 0 || spec.base != 3 || spec.frame != 3 {
+		t.Fatalf("second batch retained: buf=%d base=%d frame=%d", len(spec.buf), spec.base, spec.frame)
+	}
+	if _, _, next, ok := parseSmall(tr.out[len(tr.out)-1], ptSpecAck); !ok || next != 3 {
+		t.Fatalf("ack next = %d ok=%v, want 3", next, ok)
+	}
+
+	ref := newArenaGame(2)
+	for _, in := range [][2]arenaInput{{1, 2}, {3, 1}, {2, 2}} {
+		ref.Step(in[:])
+	}
+	if spec.Checksum() != Checksum(ref.Save(nil)) {
+		t.Fatal("spectator state differs after compaction")
+	}
+}
+
+func TestSendResyncsUsesStoredCheckpointSum(t *testing.T) {
+	tr := &queueTransport{}
+	blob := make([]byte, 3000)
+	for i := range blob {
+		blob[i] = byte(i * 7)
+	}
+	r := &Relay[arenaInput]{
+		cfg: RelayConfig[arenaInput]{
+			Peers:         [2]Transport{tr, tr},
+			FrameDuration: time.Millisecond,
+		},
+		tag: 99,
+		now: time.Second,
+	}
+	r.rs[0] = relayResync{active: true, epoch: 3, frame: 42, sum: 0xDEADBEEF, blob: blob, last: 0}
+
+	r.sendResyncs()
+	if len(tr.out) == 0 {
+		t.Fatal("no resync fragments sent")
+	}
+	for _, pkt := range tr.out {
+		p, _, ok := parseResync(pkt)
+		if !ok {
+			t.Fatal("unparsable resync fragment")
+		}
+		if p.sum != 0xDEADBEEF {
+			t.Fatalf("fragment sum = %#x, want stored checkpoint sum", p.sum)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -764,4 +766,114 @@ func (b *syncLogBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+type fillQueueOnConnectObserver struct {
+	NoopObserver
+}
+
+func (fillQueueOnConnectObserver) ClientConnected(_ *Hub, c *Client, _ *http.Request) {
+	// Fill the text queue to capacity with non-blocking sends.
+	for i := 0; i < 512; i++ {
+		c.trySend([]byte(`{"event":"fill"}`))
+	}
+}
+
+func TestWelcomeQueuedBeforeConnectObserverFillsQueue(t *testing.T) {
+	h := New("fillqueue")
+	if _, err := h.UseObserver(fillQueueOnConnectObserver{}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(h)
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	// The dial returning and the welcome arriving first prove the handshake
+	// handler did not block on the observer-filled queue.
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var first Message
+	if err := conn.ReadJSON(&first); err != nil {
+		t.Fatalf("read first message: %v", err)
+	}
+	if first.Event != "__welcome" {
+		t.Fatalf("first message = %q, want __welcome", first.Event)
+	}
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- h.Close(context.Background()) }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("hub close: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("hub close did not complete")
+	}
+}
+
+func TestClientCannotInvokeJoinOrLeaveHandlers(t *testing.T) {
+	h := New("lifecycle")
+	var joins, leaves atomic.Int32
+	h.On("join", func(*Context) { joins.Add(1) })
+	h.On("leave", func(*Context) { leaves.Add(1) })
+	ponged := make(chan struct{}, 1)
+	h.On("ping-custom", func(*Context) {
+		select {
+		case ponged <- struct{}{}:
+		default:
+		}
+	})
+	server := httptest.NewServer(h)
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	_ = readUntilEvent(t, conn, "__welcome")
+	if got := joins.Load(); got != 1 {
+		t.Fatalf("joins after connect = %d, want 1", got)
+	}
+
+	for _, event := range []string{"join", "leave", "ping-custom"} {
+		payload, _ := json.Marshal(Message{Event: event})
+		if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+			t.Fatalf("write %s: %v", event, err)
+		}
+	}
+	// The custom event proves the preceding lifecycle frames were dispatched
+	// (in order) and ignored.
+	select {
+	case <-ponged:
+	case <-time.After(2 * time.Second):
+		t.Fatal("custom event was not dispatched")
+	}
+	if got := joins.Load(); got != 1 {
+		t.Fatalf("client-sent join re-invoked the handler: joins = %d", got)
+	}
+	if got := leaves.Load(); got != 0 {
+		t.Fatalf("client-sent leave invoked the handler while connected: leaves = %d", got)
+	}
+
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for leaves.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := leaves.Load(); got != 1 {
+		t.Fatalf("leaves after disconnect = %d, want exactly 1", got)
+	}
+	if got := joins.Load(); got != 1 {
+		t.Fatalf("joins after disconnect = %d, want exactly 1", got)
+	}
 }

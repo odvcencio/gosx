@@ -269,6 +269,11 @@ func (r *Registry) State(groupID string) []byte {
 // AppendEvent adds rec to the group's event log and returns its sequence.
 // The log keeps the newest entries, bounded by the store's MaxLogEntries.
 func (r *Registry) AppendEvent(groupID string, rec []byte) (uint64, error) {
+	// Hold the registry lock across the existence check and the append so a
+	// concurrent Delete cannot remove the group and its log between them
+	// (which would resurrect the deleted group's log on recreation).
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, ok := r.st.Get(keyGroup + groupID); !ok {
 		return 0, ErrNotFound
 	}

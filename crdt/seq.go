@@ -167,7 +167,6 @@ func (s *seq) reset(elems []listElem) {
 	s.byID = make(map[OpID]*seqBlock, len(elems))
 	s.total = 0
 	s.vis = 0
-	s.tree.dirty = true
 
 	for start := 0; start < len(elems); start += seqBlockTarget {
 		end := min(start+seqBlockTarget, len(elems))
@@ -188,6 +187,9 @@ func (s *seq) reset(elems []listElem) {
 	if len(s.blocks) == 0 {
 		s.blocks = []*seqBlock{{pos: 0}}
 	}
+	// Build now, while the sequence is still private: readers take only a
+	// read lock and must never rebuild the tree themselves.
+	s.tree.build(s.blocks)
 }
 
 // length returns the number of elements, visible and tombstoned.
@@ -388,8 +390,10 @@ func (s *seq) split(bi int) {
 	for i := bi + 1; i < len(s.blocks); i++ {
 		s.blocks[i].pos = i
 	}
-	// The block list changed shape, so the tree must be built again.
-	s.tree.dirty = true
+	// The block list changed shape, so the tree must be built again. Splits
+	// run under exclusive ownership, so rebuild here rather than leaving a
+	// dirty tree for concurrent readers.
+	s.tree.build(s.blocks)
 }
 
 // setVisibility flips the tombstone on id when visID wins the comparison against

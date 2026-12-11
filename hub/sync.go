@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	"m31labs.dev/gosx/crdt"
 	crdtsync "m31labs.dev/gosx/crdt/sync"
@@ -56,14 +57,37 @@ type BinaryChangeAuthorizer func(client *Client, docName string, changes []crdt.
 type BinaryMessageHandler func(client *Client, data []byte) bool
 
 type peerSyncState struct {
-	mu    sync.Mutex
-	state map[byte]*crdtsync.State
+	mu       sync.Mutex
+	state    map[byte]*crdtsync.State
+	retrying map[byte]bool
 }
 
 func newPeerSyncState() *peerSyncState {
 	return &peerSyncState{
-		state: make(map[byte]*crdtsync.State),
+		state:    make(map[byte]*crdtsync.State),
+		retrying: make(map[byte]bool),
 	}
+}
+
+// beginRetry marks a (client, doc) retry as running, reporting false if one
+// is already active so concurrent drops do not spawn duplicate retries.
+func (p *peerSyncState) beginRetry(prefix byte) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.retrying == nil {
+		p.retrying = make(map[byte]bool)
+	}
+	if p.retrying[prefix] {
+		return false
+	}
+	p.retrying[prefix] = true
+	return true
+}
+
+func (p *peerSyncState) endRetry(prefix byte) {
+	p.mu.Lock()
+	delete(p.retrying, prefix)
+	p.mu.Unlock()
 }
 
 func (p *peerSyncState) docState(prefix byte) *crdtsync.State {
@@ -248,23 +272,68 @@ func (h *Hub) initClientSync(client *Client) {
 	}
 }
 
+type syncQueueResult int
+
+const (
+	syncQueued syncQueueResult = iota
+	syncDropped
+	syncDone
+)
+
 func (h *Hub) queueSyncMessage(client *Client, binding *syncedDoc) {
+	if h.queueSyncMessageResult(client, binding) == syncDropped &&
+		client.syncStates.beginRetry(binding.prefix) {
+		go h.retrySyncMessage(client, binding)
+	}
+}
+
+// queueSyncMessageResult generates and enqueues one sync frame. A frame
+// dropped because the client's binary queue is full invalidates the peer
+// sync state (GenerateSyncMessage already marked it sent) so the retry can
+// regenerate it, and reports syncDropped so the caller schedules that retry.
+func (h *Hub) queueSyncMessageResult(client *Client, binding *syncedDoc) syncQueueResult {
 	if client == nil || binding == nil || client.syncStates == nil {
-		return
+		return syncDone
 	}
 	h.syncMu.RLock()
 	authorizer := h.binaryReadAuthorizer
 	h.syncMu.RUnlock()
 	if authorizer != nil && !authorizer(client, binding.name) {
-		return
+		return syncDone
 	}
 	state := client.syncStates.docState(binding.prefix)
 	msg, ok := binding.doc.GenerateSyncMessage(state)
 	if !ok {
-		return
+		return syncDone
 	}
 	payload := append([]byte{binding.prefix}, msg...)
-	client.tryBinarySend(payload)
+	sent, dropped := client.tryBinarySendResult(payload)
+	switch {
+	case sent:
+		return syncQueued
+	case dropped:
+		client.syncStates.delete(binding.prefix)
+		return syncDropped
+	default:
+		return syncDone
+	}
+}
+
+// retrySyncMessage redelivers a dropped sync frame with capped backoff until
+// it is queued, the client is gone, or there is nothing left to send.
+func (h *Hub) retrySyncMessage(client *Client, binding *syncedDoc) {
+	defer client.syncStates.endRetry(binding.prefix)
+	backoff := 10 * time.Millisecond
+	for {
+		time.Sleep(backoff)
+		if h.queueSyncMessageResult(client, binding) != syncDropped {
+			return
+		}
+		backoff *= 2
+		if backoff > 250*time.Millisecond {
+			backoff = 250 * time.Millisecond
+		}
+	}
 }
 
 func (h *Hub) broadcastSyncDoc(prefix byte) {
