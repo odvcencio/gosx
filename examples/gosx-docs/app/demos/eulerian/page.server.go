@@ -1,10 +1,14 @@
+//go:build !js || !wasm
+
 package eulerian
 
 import (
 	_ "embed"
 	"math"
+	"path/filepath"
 	"sync"
 
+	"m31labs.dev/gosx/buildmanifest"
 	docsapp "m31labs.dev/gosx/examples/gosx-docs/app"
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/route"
@@ -28,7 +32,7 @@ func init() {
 	docsapp.RegisterStaticDocsPage("Eulerian Fluid", "Watch a rising smoke plume shed vortices around a cylinder in Scene3D.", route.FileModuleOptions{Load: load})
 }
 
-func load(ctx *route.RouteContext, _ route.FilePage) (any, error) {
+func load(ctx *route.RouteContext, page route.FilePage) (any, error) {
 	asset, err := densityStreamAsset()
 	if err != nil {
 		return nil, err
@@ -37,9 +41,28 @@ func load(ctx *route.RouteContext, _ route.FilePage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx.AddHead(server.LifecycleScript("/demos/eulerian/density.js?v=" + asset.hash))
+	streamURL := "/demos/eulerian/density.js?v=" + asset.hash
+	ctx.AddHead(server.LifecycleScript(streamURL))
 	ctx.Runtime().BindHub("eulerian", "/demos/eulerian/ws", nil)
-	return map[string]any{"scene": fluidScene(material)}, nil
+	wasm, shim := experimentAssets(filepath.Join(filepath.Dir(page.FilePath), "..", "..", ".."))
+	return map[string]any{
+		"scene": fluidScene(material), "streamURL": streamURL, "wasm": wasm,
+		"wasmShim": shim, "experimentReady": wasm != "" && shim != "",
+	}, nil
+}
+
+func experimentAssets(root string) (wasm, shim string) {
+	for _, dir := range []string{root, filepath.Join(root, "dist")} {
+		manifest, err := buildmanifest.Load(filepath.Join(dir, "build.json"))
+		if err != nil {
+			continue
+		}
+		wasm := manifest.GoWASMURL("/gosx/assets", "smoke-worker")
+		if wasm != "" && manifest.Runtime.StandardGoWASMExec.File != "" {
+			return wasm, "/gosx/assets/runtime/" + manifest.Runtime.StandardGoWASMExec.File
+		}
+	}
+	return "", ""
 }
 
 //go:embed dye.sel

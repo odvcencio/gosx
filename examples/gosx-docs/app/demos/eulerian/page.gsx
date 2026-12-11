@@ -11,6 +11,37 @@ func Page() Node {
 				<div><dt>Grid</dt><dd>96 × 136 cells</dd></div>
 				<div><dt>Pressure</dt><dd>Eos-calibrated projection</dd></div>
 			</dl>
+			<div
+				class="eulerian-controls"
+				data-worker={data.streamURL}
+				data-wasm={data.wasm}
+				data-wasm-shim={data.wasmShim}
+			>
+				<h2>Shape the wake</h2>
+				<button type="button" data-smoke-start="" disabled={!data.experimentReady}>Try the controls</button>
+				<p class="eulerian-control-status" role="status" hidden></p>
+				<form data-smoke-settings="" hidden>
+					<div class="eulerian-slider">
+						<label for="eulerian-lift">Plume speed</label>
+						<output for="eulerian-lift">1.00×</output>
+						<input id="eulerian-lift" name="lift" type="range" min="0.8" max="1.25" step="0.05" value="1" />
+					</div>
+					<div class="eulerian-slider">
+						<label for="eulerian-wind">Inlet crosswind</label>
+						<output for="eulerian-wind">0.00</output>
+						<input id="eulerian-wind" name="crosswind" type="range" min="-0.9" max="0.9" step="0.1" value="0" />
+					</div>
+					<div class="eulerian-slider">
+						<label for="eulerian-curl">Curl strength</label>
+						<output for="eulerian-curl">5.2</output>
+						<input id="eulerian-curl" name="curl" type="range" min="0" max="8" step="0.2" value="5.2" />
+					</div>
+					<div class="eulerian-control-actions">
+						<button type="button" data-smoke-reset="">Reset plume</button>
+						<button type="button" data-smoke-stop="">Back to live</button>
+					</div>
+				</form>
+			</div>
 			<a href="/demos/fluid">Velocity field demo</a>
 		</div>
 		<figure class="eulerian-study">

@@ -19,12 +19,51 @@ interface TextureWrite {
 
 interface Playback {
   mount: Mount;
+  source: "live" | "experiment";
   handle: NonNullable<Mount["__gosxScene3DHandle"]>;
   current: Uint8Array;
   from: Uint8Array;
   target: Uint8Array;
   start: number;
   duration: number;
+}
+
+interface Experiment {
+  panel: HTMLElement;
+  button: HTMLButtonElement;
+  form: HTMLFormElement;
+  status: HTMLElement;
+  worker: Worker;
+  timeout: number;
+  hasFrame: boolean;
+}
+
+interface GoWASM {
+  importObject: WebAssembly.Imports;
+  run(instance: WebAssembly.Instance): Promise<void>;
+}
+
+function installWorker(): void {
+  const scope = globalThis as unknown as {
+    addEventListener(type: "message", handler: (event: MessageEvent) => void, options: { once: boolean }): void;
+    importScripts(url: string): void;
+    postMessage(data: unknown): void;
+    __gosx_standard_go_wasm_ctor?: new () => GoWASM;
+  };
+  scope.addEventListener("message", async ({ data }) => {
+    try {
+      scope.importScripts(data.shim);
+      const Go = scope.__gosx_standard_go_wasm_ctor;
+      if (!Go) throw new Error("Go worker runtime is unavailable");
+      const go = new Go();
+      const response = await fetch(data.wasm);
+      if (!response.ok) throw new Error("Smoke solver could not load");
+      const { instance } = await WebAssembly.instantiateStreaming(response, go.importObject);
+      await go.run(instance);
+    } catch {
+      scope.postMessage({ error: true });
+    }
+  }, { once: true });
 }
 
 function decode(encoded: string): Uint8Array | undefined {
@@ -104,13 +143,15 @@ function install(): void {
   let frame = 0;
   let lastWrite = -Infinity;
   let playback: Playback | undefined;
-  let waiting: { mount: Mount; target: Uint8Array } | undefined;
+  let waiting: { mount: Mount; target: Uint8Array; source: Playback["source"] } | undefined;
+  let latestLive: { mount: Mount; encoded: string } | undefined;
+  let experiment: Experiment | undefined;
   const ready = new MutationObserver(() => {
     const pending = waiting;
     const handle = pending?.mount.__gosxScene3DHandle;
     if (!pending || !handle) return;
     stopWaiting();
-    accept(pending.mount, handle, pending.target);
+    accept(pending.mount, handle, pending.target, pending.source);
   });
 
   function stopWaiting(): void {
@@ -129,7 +170,10 @@ function install(): void {
   document.addEventListener("gosx:navigation:state", () => {
     if (playback && !playback.mount.isConnected) retire(playback);
     if (waiting && !waiting.mount.isConnected) stopWaiting();
+    if (latestLive && !latestLive.mount.isConnected) latestLive = undefined;
+    if (experiment && !experiment.panel.isConnected) stopExperiment();
   });
+  window.addEventListener("pagehide", () => stopExperiment());
 
   function present(state: Playback, now: number): void {
     for (let i = 0; i < texels.length; i++) texels[i] = state.current[sources[i]];
@@ -167,12 +211,17 @@ function install(): void {
     if (detail?.event !== densityEvent || typeof detail.data?.density6 !== "string") return;
     const mount = document.getElementById("eulerian-plume") as Mount | null;
     if (!mount) return;
-    const target = decode(detail.data.density6);
+    latestLive = { mount, encoded: detail.data.density6 };
+    if (!experiment?.hasFrame) useDensity(mount, detail.data.density6, "live");
+  });
+
+  function useDensity(mount: Mount, encoded: string, source: Playback["source"]): void {
+    const target = decode(encoded);
     if (!target) return;
     const handle = mount.__gosxScene3DHandle;
     if (handle) {
       stopWaiting();
-      accept(mount, handle, target);
+      accept(mount, handle, target, source);
       return;
     }
     if (waiting?.mount !== mount) {
@@ -180,26 +229,115 @@ function install(): void {
       ready.observe(mount, { attributes: true, attributeFilter: ["data-gosx-scene3d-command-ready"] });
     }
     // Each packet is a complete density field. Use the newest one on mount.
-    waiting = { mount, target };
-  });
+    waiting = { mount, target, source };
+  }
 
-  function accept(mount: Mount, handle: Playback["handle"], target: Uint8Array): void {
+  function accept(mount: Mount, handle: Playback["handle"], target: Uint8Array, source: Playback["source"]): void {
     const now = performance.now();
-    const previous = playback?.handle === handle ? playback : undefined;
+    const previous = playback?.handle === handle && playback.source === source ? playback : undefined;
     const snap = motion.matches || !previous;
     const from = previous?.current ?? target;
     const duration = previous ? Math.max(40, Math.min(120, now - previous.start)) : 100;
-    playback = { mount, handle, from, target, current: snap ? target : from.slice(), start: now, duration };
+    playback = { mount, source, handle, from, target, current: snap ? target : from.slice(), start: now, duration };
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     if (snap) present(playback, now);
     else frame = requestAnimationFrame(tick);
   }
+
+  function stopExperiment(message = "", restoreFocus = false): void {
+    const local = experiment;
+    if (!local) return;
+    experiment = undefined;
+    clearTimeout(local.timeout);
+    local.worker.terminate();
+    local.form.hidden = true;
+    local.button.hidden = false;
+    local.button.disabled = false;
+    local.status.textContent = message;
+    local.status.hidden = !message;
+    if (restoreFocus) local.button.focus();
+    if (latestLive?.mount.isConnected && local.hasFrame) useDensity(latestLive.mount, latestLive.encoded, "live");
+  }
+
+  function updateExperiment(local: Experiment, reset = false): void {
+    const settings: Record<string, number | boolean> = { reset };
+    for (const input of local.form.querySelectorAll<HTMLInputElement>("input[type=range]")) {
+      if (reset) input.value = input.defaultValue;
+      const value = input.valueAsNumber;
+      settings[input.name] = value;
+      const readout = input.parentElement?.querySelector("output");
+      if (readout) readout.textContent = value.toFixed(input.name === "curl" ? 1 : 2) + (input.name === "lift" ? "×" : "");
+    }
+    local.worker.postMessage(settings);
+  }
+
+  function startExperiment(button: HTMLButtonElement): void {
+    const panel = button.closest<HTMLElement>(".eulerian-controls");
+    const form = panel?.querySelector<HTMLFormElement>("form");
+    const status = panel?.querySelector<HTMLElement>("[role=status]");
+    const urls = panel?.dataset;
+    if (experiment || !panel || !form || !status || !urls?.worker || !urls.wasm || !urls.wasmShim) return;
+    const unavailable = "The local solver could not start. Live smoke is still available.";
+    let worker: Worker;
+    try {
+      worker = new Worker(urls.worker);
+    } catch {
+      status.textContent = unavailable;
+      status.hidden = false;
+      return;
+    }
+    button.disabled = true;
+    status.textContent = "Starting the local solver…";
+    status.hidden = false;
+    const timeout = window.setTimeout(() => stopExperiment(unavailable), 12_000);
+    const local: Experiment = { panel, button, form, status, worker, timeout, hasFrame: false };
+    experiment = local;
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      if (experiment === local) stopExperiment(unavailable);
+    });
+    worker.addEventListener("message", ({ data }) => {
+      if (experiment !== local) return;
+      if (!panel.isConnected) { stopExperiment(); return; }
+      if (data?.error) { stopExperiment(unavailable); return; }
+      if (data?.ready) { updateExperiment(local); return; }
+      const mount = document.getElementById("eulerian-plume") as Mount | null;
+      if (!mount || typeof data?.density6 !== "string") return;
+      if (!local.hasFrame) {
+        local.hasFrame = true;
+        clearTimeout(local.timeout);
+        form.hidden = false;
+        button.hidden = true;
+        status.textContent = "Adjustments run in this tab.";
+        form.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+      }
+      useDensity(mount, data.density6, "experiment");
+    });
+    worker.postMessage({ wasm: urls.wasm, shim: urls.wasmShim });
+  }
+
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const start = event.target.closest<HTMLButtonElement>("[data-smoke-start]");
+    if (start) startExperiment(start);
+    const local = experiment;
+    if (!local) return;
+    if (local.form.contains(event.target.closest("[data-smoke-reset]"))) updateExperiment(local, true);
+    if (local.form.contains(event.target.closest("[data-smoke-stop]"))) stopExperiment("", true);
+  });
+  document.addEventListener("input", (event) => {
+    if (experiment && event.target instanceof Node && experiment.form.contains(event.target)) updateExperiment(experiment);
+  });
 }
 
 // Enhanced navigation can load the same adapter again in one document.
-const owner = document as Document & { __gosxEulerianDensityStream?: boolean };
-if (!owner.__gosxEulerianDensityStream) {
-  owner.__gosxEulerianDensityStream = true;
-  install();
+if (typeof document === "undefined") {
+  installWorker();
+} else {
+  const owner = document as Document & { __gosxEulerianDensityStream?: boolean };
+  if (!owner.__gosxEulerianDensityStream) {
+    owner.__gosxEulerianDensityStream = true;
+    install();
+  }
 }
