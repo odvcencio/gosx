@@ -1,6 +1,7 @@
 package animgraph
 
 import (
+	"bytes"
 	"math"
 	"reflect"
 	"testing"
@@ -90,5 +91,73 @@ func TestRestoreRejectsIncompatibleAndNil(t *testing.T) {
 	otherInst := otherProg.New("other")
 	if err := in.Restore(otherInst.Snapshot()); err == nil {
 		t.Fatal("expected error restoring snapshot from different Program")
+	}
+}
+
+func TestRestoreRejectsSnapshotFromDifferentProgramWithSameLayout(t *testing.T) {
+	makeGraph := func(entry string, extra bool) Graph {
+		states := []State{{Name: "Idle", Clip: "Idle"}}
+		if extra {
+			states = append(states, State{Name: "Walk", Clip: "Walk"})
+		}
+		return Graph{
+			Clips: []Clip{
+				{Name: "Idle", Duration: 1, Loop: true},
+				{Name: "Walk", Duration: 1, Loop: true},
+			},
+			Layers: []Layer{{
+				Name:    "base",
+				Machine: StateMachine{Entry: entry, States: states},
+			}},
+		}
+	}
+	progA := mustProgram(t, makeGraph("Walk", true))
+	progB := mustProgram(t, makeGraph("Idle", false))
+	a := progA.New("a")
+	snap := a.Snapshot()
+
+	b := progB.New("b")
+	if err := b.Restore(snap); err == nil {
+		t.Fatal("snapshot from a different Program with the same layout was accepted")
+	}
+	if got := b.State(0); got.Name != "Idle" {
+		t.Fatalf("destination state after rejected restore = %+v, want Idle", got)
+	}
+	a2 := progA.New("a2")
+	if err := a2.Restore(snap); err != nil {
+		t.Fatalf("snapshot into another instance of the originating Program rejected: %v", err)
+	}
+	if got := a2.State(0); got.Name != "Walk" {
+		t.Fatalf("restored state = %+v, want Walk", got)
+	}
+}
+
+func TestSnapshotRestoreIncludesBoneOverridesAndSpringEpoch(t *testing.T) {
+	prog := mustProgram(t, locomotion())
+	in := prog.New("hero")
+	in.Step(frameDT)
+	snap := in.Snapshot()
+
+	enc := new(FrameEncoder)
+	ref, err := enc.Encode(in)
+	if err != nil {
+		t.Fatalf("Encode reference: %v", err)
+	}
+	ref = append([]byte(nil), ref...)
+
+	in.SetBoneOverride("pelvis", [4]float64{0, 0, 0, 1}, 1)
+	in.ResetSprings()
+	if err := in.Restore(snap); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if got := in.BonePoseOverrides(); len(got) != 0 {
+		t.Fatalf("overrides survived restore: %+v", got)
+	}
+	got, err := enc.Encode(in)
+	if err != nil {
+		t.Fatalf("Encode after restore: %v", err)
+	}
+	if !bytes.Equal(got, ref) {
+		t.Fatalf("frame after restore differs from snapshot branch:\n got %x\nwant %x", got, ref)
 	}
 }

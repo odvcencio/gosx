@@ -2,6 +2,7 @@ package animgraph
 
 import (
 	"math"
+	"sync"
 	"testing"
 )
 
@@ -105,4 +106,49 @@ func TestSpringSolverResetsOnSeekZeroDtAndTeleport(t *testing.T) {
 	if dist < 0.15 || (-dy/dist) < 0.95 {
 		t.Fatalf("after paused replay seek, spring bone rotated away from vertical (dir=[%.3f, %.3f, %.3f])", dx/dist, dy/dist, dz/dist)
 	}
+}
+
+func TestBonePoseOverridesGetterReturnsCopyAndConcurrentEncode(t *testing.T) {
+	prog := mustProgram(t, locomotion())
+	in := prog.New("hero")
+	in.Step(frameDT)
+	in.SetBoneOverride("pelvis", [4]float64{0, 0, 0, 1}, 0.75)
+
+	got := in.BonePoseOverrides()
+	if len(got) != 1 {
+		t.Fatalf("got %d overrides, want 1", len(got))
+	}
+	got[0].Weight = 0.125
+	got[0].Bone = "mutated"
+	again := in.BonePoseOverrides()
+	if len(again) != 1 || again[0].Bone != "pelvis" || again[0].Weight != 0.75 {
+		t.Fatalf("getter result aliases instance state: %+v", again)
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 2; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			enc := new(FrameEncoder)
+			for i := 0; i < 100; i++ {
+				if _, err := enc.Encode(in); err != nil {
+					t.Errorf("Encode: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			in.SetBoneOverride("pelvis", [4]float64{0, 0, 0, 1}, 0.5)
+			in.SetBonePoseOverrides(BonePoseOverride{Bone: "spine", Rotation: [4]float64{0, 0, 0, 1}, HasRotation: true, Weight: 0.5})
+			_ = in.BonePoseOverrides()
+			in.ResetSprings()
+			in.ClearBoneOverrides()
+		}
+	}()
+	wg.Wait()
 }

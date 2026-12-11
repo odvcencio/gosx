@@ -209,7 +209,7 @@ func (s *LODScheduler) Update(dt float64, cam LODCamera, chars []LODTarget) []*I
 		want := levelFor(levels, st.pixels)
 		if chars[i].Pinned {
 			want = 0
-		} else if st.set && want != st.level {
+		} else if st.set && want != st.level && st.level >= 0 && st.level < len(levels) {
 			// Hysteresis: move up only once well above the better level's
 			// threshold, down only once well below the current one.
 			if want < st.level && st.pixels < levels[want].MinPixels*(1+hysteresis) {

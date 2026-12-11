@@ -75,6 +75,8 @@ func (in *Instance) SetBonePoseOverride(o BonePoseOverride) {
 		return
 	}
 	clean, ok := sanitizeBoneOverride(o)
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	for i := range in.poseOverrides {
 		if in.poseOverrides[i].Bone == o.Bone {
 			if !ok {
@@ -97,6 +99,8 @@ func (in *Instance) SetBonePoseOverrides(overrides ...BonePoseOverride) {
 	if in == nil {
 		return
 	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	in.poseOverrides = in.poseOverrides[:0]
 	for _, o := range overrides {
 		if len(in.poseOverrides) >= MaxBonePoseOverrides {
@@ -113,6 +117,8 @@ func (in *Instance) ClearBoneOverrides() {
 	if in == nil {
 		return
 	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	in.poseOverrides = in.poseOverrides[:0]
 }
 
@@ -124,7 +130,9 @@ func (in *Instance) BonePoseOverrides() []BonePoseOverride {
 	if in == nil {
 		return nil
 	}
-	return in.poseOverrides
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	return append([]BonePoseOverride(nil), in.poseOverrides...)
 }
 
 // ResetSprings signals the renderer's spring-bone solver to re-initialize
@@ -134,5 +142,7 @@ func (in *Instance) ResetSprings() {
 	if in == nil {
 		return
 	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	in.springEpoch++
 }

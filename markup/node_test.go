@@ -57,3 +57,16 @@ func TestPlainTextAndExpr(t *testing.T) {
 		t.Fatal("IsZero must hold only for the zero Node")
 	}
 }
+
+func TestElReusedAttrListDoesNotShareBackingArray(t *testing.T) {
+	base := make(markup.AttrList, 1, 2)
+	base[0] = markup.Attr("id", "x")
+	first := markup.El("span", base, markup.Attrs(markup.Attr("title", "first")))
+	second := markup.El("span", base, markup.Attrs(markup.Attr("title", "second")))
+	if got, want := markup.RenderHTML(first), `<span id="x" title="first"></span>`; got != want {
+		t.Fatalf("first = %q, want %q", got, want)
+	}
+	if got, want := markup.RenderHTML(second), `<span id="x" title="second"></span>`; got != want {
+		t.Fatalf("second = %q, want %q", got, want)
+	}
+}

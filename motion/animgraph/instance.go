@@ -1246,6 +1246,17 @@ func (in *Instance) buildSamples(li int) {
 	ls.weight = clamp01(float64(in.layerScale(li) * playing))
 }
 
+// resolvedSampleTime maps a sample's raw time into its clip's key range:
+// looping samples wrap at the clip duration (matching how the renderer
+// evaluates the pose), other samples hold their time for the curve and
+// morph evaluators to clamp.
+func resolvedSampleTime(s *Sample, duration float64) float64 {
+	if s.Loop && duration > 0 && s.Time >= 0 {
+		return s.Time - float64(math.Floor(s.Time/duration)*duration)
+	}
+	return s.Time
+}
+
 func clipTime(phase, duration float64, loop bool) float64 {
 	if loop {
 		return float64((phase - math.Floor(phase)) * duration)
@@ -1272,8 +1283,9 @@ func (in *Instance) updateCurves() {
 		for i := 0; i < ls.sampleCount; i++ {
 			s := &ls.samples[i]
 			total += s.Weight
+			t := resolvedSampleTime(s, in.prog.clips[s.Clip].duration)
 			for _, cd := range in.prog.clips[s.Clip].curves {
-				in.curveAcc[cd.curve] += float64(s.Weight * evalCurve(cd.keys, s.Time))
+				in.curveAcc[cd.curve] += float64(s.Weight * evalCurve(cd.keys, t))
 				in.curveHas[cd.curve] = true
 			}
 		}
@@ -1348,7 +1360,7 @@ func (in *Instance) updateMorphs() {
 			for mi := range clip.morphs {
 				mt := &clip.morphs[mi]
 				nIdx := mt.morphNode
-				evalMorphTrack(mt, s.Time, in.morphTmp[:mt.targetCount])
+				evalMorphTrack(mt, resolvedSampleTime(s, clip.duration), in.morphTmp[:mt.targetCount])
 				if additive {
 					in.subtractMorphRef(layerDef, mt, in.morphTmp[:mt.targetCount])
 				}
