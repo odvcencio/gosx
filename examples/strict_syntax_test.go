@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/ir"
+	"m31labs.dev/gosx/transpile"
 )
 
 // legacyPropsDeclaration matches `func Name(props ...) Node`, which the README
@@ -61,16 +61,18 @@ func TestExamplesUseStrictComponentSyntax(t *testing.T) {
 				t.Errorf("%s declares legacy props component %s; use component %s(props: Type)", slash, m[1], m[1])
 			}
 		}
-		prog, err := gosx.Compile(source)
+		pkg, err := transpile.LoadParsedPackage(path)
 		if err != nil {
 			t.Errorf("compile %s: %v", slash, err)
 			return nil
 		}
+		prog := pkg.Entry().Program
 		for _, diag := range ir.ValidateWarnings(prog) {
 			if strings.Contains(diag.Message, "untyped legacy") {
 				t.Errorf("%s: %s", slash, diag.Message)
 			}
 		}
+		pkg.Release()
 		return nil
 	})
 	if err != nil {
