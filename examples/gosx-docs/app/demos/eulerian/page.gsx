@@ -47,7 +47,14 @@ func Page() Node {
 		</div>
 		<figure class="eulerian-study">
 			<div class="eulerian-stage">
-				<Scene3D id="eulerian-plume" {...data.scene} />
+					<Scene3D id="eulerian-plume" {...data.scene}>
+						<div class="eulerian-preview">
+							<img src="/demos/posters/eulerian.webp" width="960" height="600" alt="Smoke curling around the cylinder" />
+							<strong>Smoke preview</strong>
+							<p>Live smoke needs WebGL2 or WebGPU.</p>
+							<a href="/demos/eulerian" data-gosx-native="true">Retry live smoke</a>
+						</div>
+					</Scene3D>
 				<p class="eulerian-connection" role="status">Connecting to live smoke…</p>
 			</div>
 			<figcaption>

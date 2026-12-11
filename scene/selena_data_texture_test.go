@@ -4,10 +4,12 @@ package scene
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/internal/sceneprobe"
+	"m31labs.dev/gosx/scene/capability"
 )
 
 const spectrogramSource = `material Spectrogram {
@@ -39,7 +41,17 @@ func TestSelenaDataTextureMaterialCarriesFormatAndGatesChunk(t *testing.T) {
 	if got := material.Uniforms["spectrum"]; got != "gosx:data:spectrum" {
 		t.Fatalf("uniform = %v, want the data reference", got)
 	}
-	props, err := json.Marshal(map[string]any{"scene": Props{Graph: NewGraph(Mesh{ID: "wall", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: material})}.SceneIR()})
+	wall := Mesh{ID: "wall", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: material}
+	ir := Props{Graph: NewGraph(wall)}.SceneIR()
+	if !slices.Equal(ir.BackendCaps.Capable, []capability.Backend{capability.BackendWebGPU, capability.BackendWebGL}) ||
+		!hasExcludeReason(ir.BackendCaps.Reasons, capability.FeatureCustomShader, capability.BackendCanvas2D) {
+		t.Fatalf("streamed surface needs a shader renderer: %+v", ir.BackendCaps)
+	}
+	mixed := Props{Graph: NewGraph(wall, Points{ID: "markers", Positions: []Vector3{Vec3(0, 1, 0)}})}.SceneIR()
+	if !slices.Contains(mixed.BackendCaps.Capable, capability.BackendCanvas2D) {
+		t.Fatalf("point layer lost its Canvas fallback: %+v", mixed.BackendCaps)
+	}
+	props, err := json.Marshal(map[string]any{"scene": ir})
 	if err != nil {
 		t.Fatal(err)
 	}
