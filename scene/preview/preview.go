@@ -63,8 +63,9 @@ type Result struct {
 	Stats  bundle.FrameStats
 	// Duration is the wall-clock time that this process spent inside the CPU
 	// rasterizer for this frame. Read it as a measurement of this machine, not
-	// as a property of the scene. Bundle.Stats.LastFrameMS is a simulation step,
-	// not a render measurement, so tools must not print it as a render time.
+	// as a property of the scene. Bundle.Stats.LastFrameMS is the renderer's
+	// frame interval (0 on a renderer's first frame), not a render
+	// measurement, so tools must not print it as a render time.
 	Duration time.Duration
 }
 
