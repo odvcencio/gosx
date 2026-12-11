@@ -187,3 +187,23 @@ func TestPublishScheduleReset(t *testing.T) {
 		t.Fatal("next solve after reset should send")
 	}
 }
+
+func TestPuffIsLocalAndRespectsSolids(t *testing.T) {
+	flow := NewFlow()
+	before := flow.PackedDensity()
+	flow.Puff(.5, float32(cylinderY)/cellsY, 3, 3)
+	if !slices.Equal(before, flow.PackedDensity()) {
+		t.Fatal("dye entered the obstacle")
+	}
+	flow.Puff(.75, .75, 3, -2)
+	if slices.Equal(before, flow.PackedDensity()) || flow.grid.FaceVelocity(0, [3]int{72, 102, 0}) < 2 {
+		t.Fatal("stroke did not inject dye and horizontal momentum")
+	}
+	for i := range 90 {
+		flow.Puff(float32(i%11)/10, float32(i%7)/6, 3, -3)
+		stats, err := flow.Step(Settings{Lift: 1.25, Crosswind: .9, Curl: 8})
+		if err != nil || !stats.Converged || stats.After > 2e-4 {
+			t.Fatalf("step %d: %+v %v", i, stats, err)
+		}
+	}
+}

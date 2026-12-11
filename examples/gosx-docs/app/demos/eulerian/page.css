@@ -259,3 +259,33 @@
     inset-block-start: 4rem;
   }
 }
+
+.eulerian:has([data-smoke-settings]:not([hidden])) #eulerian-plume {
+  touch-action: none;
+}
+
+.eulerian:has([data-smoke-settings]:not([hidden])) #eulerian-plume canvas {
+  cursor: crosshair;
+}
+
+.eulerian-controls [data-smoke-puff] {
+  color: var(--smoke-bg);
+  background: var(--smoke-accent);
+}
+
+.eulerian-controls [data-smoke-puff]:hover:not(:disabled) {
+  background: var(--smoke-ink);
+}
+
+@media (min-width: 48.01rem) {
+  .eulerian:has([data-smoke-settings]:not([hidden])) {
+    padding-block: 1.5rem;
+  }
+  .eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-specs {
+    margin-block: .85rem;
+    padding-block: .65rem;
+  }
+  .eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-controls {
+    margin-block: 1rem .25rem;
+  }
+}

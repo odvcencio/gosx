@@ -36,6 +36,7 @@ interface Experiment {
   worker: Worker;
   timeout: number;
   hasFrame: boolean;
+  input: AbortController;
 }
 
 interface GoWASM {
@@ -250,6 +251,7 @@ function install(): void {
     if (!local) return;
     experiment = undefined;
     clearTimeout(local.timeout);
+    local.input.abort();
     local.worker.terminate();
     local.form.hidden = true;
     local.button.hidden = false;
@@ -272,6 +274,34 @@ function install(): void {
     local.worker.postMessage(settings);
   }
 
+  function installBrush(mount: Mount, local: Experiment): void {
+    const options = { signal: local.input.signal };
+    let last: { id: number; x: number; y: number } | undefined;
+    function stroke(e: PointerEvent): void {
+      const bounds = mount.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const x = (e.clientX - bounds.left) / bounds.width;
+      const y = 1 - (e.clientY - bounds.top) / bounds.height;
+      if (x < 0 || x > 1 || y < 0 || y > 1) return;
+      const dx = last ? (x - last.x) * nx : 0;
+      const dy = last ? (y - last.y) * ny : 0;
+      const scale = 2.8 / Math.max(2, Math.hypot(dx, dy));
+      local.worker.postMessage({ puff: true, x, y, vx: dx * scale, vy: last ? dy * scale : 1.8 });
+      last = { id: e.pointerId, x, y };
+    }
+    mount.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || e.button !== 0 || last) return;
+      mount.setPointerCapture(e.pointerId);
+      stroke(e);
+    }, options);
+    mount.addEventListener("pointermove", (e) => {
+      if (last?.id === e.pointerId) stroke(e);
+    }, options);
+    mount.addEventListener("lostpointercapture", (e) => {
+      if (last?.id === e.pointerId) last = undefined;
+    }, options);
+  }
+
   function startExperiment(button: HTMLButtonElement): void {
     const panel = button.closest<HTMLElement>(".eulerian-controls");
     const form = panel?.querySelector<HTMLFormElement>("form");
@@ -291,7 +321,7 @@ function install(): void {
     status.textContent = "Starting the local solver…";
     status.hidden = false;
     const timeout = window.setTimeout(() => stopExperiment(unavailable), 12_000);
-    const local: Experiment = { panel, button, form, status, worker, timeout, hasFrame: false };
+    const local: Experiment = { panel, button, form, status, worker, timeout, hasFrame: false, input: new AbortController() };
     experiment = local;
     worker.addEventListener("error", (event) => {
       event.preventDefault();
@@ -309,7 +339,8 @@ function install(): void {
         clearTimeout(local.timeout);
         form.hidden = false;
         button.hidden = true;
-        status.textContent = "Adjustments run in this tab.";
+        status.textContent = "Tap or drag on the smoke. Changes stay in this tab.";
+        installBrush(mount, local);
         form.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
       }
       useDensity(mount, data.density6, "experiment");
@@ -323,6 +354,9 @@ function install(): void {
     if (start) startExperiment(start);
     const local = experiment;
     if (!local) return;
+    if (local.form.contains(event.target.closest("[data-smoke-puff]"))) {
+      local.worker.postMessage({ puff: true, x: .27, y: .48, vx: 2.4, vy: 1.5 });
+    }
     if (local.form.contains(event.target.closest("[data-smoke-reset]"))) updateExperiment(local, true);
     if (local.form.contains(event.target.closest("[data-smoke-stop]"))) stopExperiment("", true);
   });

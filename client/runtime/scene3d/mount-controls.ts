@@ -1438,19 +1438,32 @@
       flyFrame = sceneMotionRequestFrame.call(null, step);
     }
 
+    // Keep buttons and keyboard on the same camera path, including authored
+    // bounds, camera moves, optical zoom reset and inertia cancellation.
+    function applyOrbitAction(orbitKey = "") {
+      // A reused render bundle may already contain the orbited pose.
+      const source = orbitKey === "reset" && sceneState?.camera ? () => sceneState.camera : readSourceCamera;
+      if (!sceneOrbitApplyKey(controls, source, orbitKey)) return false;
+      cancelOrbitInertia();
+      sceneCameraMoveStop(sceneState);
+      scheduleRender(orbitKey === "reset" ? "controls-reset" : "controls-keyboard");
+      return true;
+    }
+
+    const scopeSelector = "[data-gosx-scene3d-control-scope]";
+    const orbitScope = !flyMode && canvas.closest && canvas.closest(scopeSelector);
+    function onOrbitClick(event = Object.create(null)) {
+      const button = event.target?.closest?.("button[data-gosx-scene3d-orbit]");
+      if (!button || button.disabled || button.closest(scopeSelector) !== orbitScope) return;
+      const action = button.getAttribute("data-gosx-scene3d-orbit");
+      if (!["left", "right", "up", "down", "zoom-in", "zoom-out", "reset"].includes(action)) return;
+      if (applyOrbitAction(action)) event.preventDefault();
+    }
+
     function onKeyDown(event) {
       if (!flyMode) {
-        if (document.activeElement !== canvas) {
-          return;
-        }
-        const orbitKey = sceneOrbitKeyCode(event);
-        if (!sceneOrbitApplyKey(controls, readSourceCamera, orbitKey)) {
-          return;
-        }
-        cancelOrbitInertia();
-        sceneCameraMoveStop(sceneState);
-        scheduleRender(orbitKey === "reset" ? "controls-reset" : "controls-keyboard");
-        if (typeof event.preventDefault === "function") {
+        if (document.activeElement !== canvas) return;
+        if (applyOrbitAction(sceneOrbitKeyCode(event)) && typeof event.preventDefault === "function") {
           event.preventDefault();
         }
         return;
@@ -1492,6 +1505,7 @@
     canvas.addEventListener("pointercancel", finishPointerDrag);
     canvas.addEventListener("lostpointercapture", finishPointerDrag);
     canvas.addEventListener("wheel", onWheel, { passive: false });
+    if (orbitScope) orbitScope.addEventListener("click", onOrbitClick);
     document.addEventListener("keydown", onKeyDown);
     if (flyMode) {
       document.addEventListener("keyup", onKeyUp);
@@ -1504,6 +1518,7 @@
 
     return {
       controller: controls,
+      reset: flyMode ? undefined : () => applyOrbitAction("reset"),
       cancelTouch() { controls.active = false; controls.pointerId = null; detachDocumentListeners(); cancelOrbitInertia(); sceneOrbitStopInertia(controls); },
       // stopInertia cancels an orbit glide. The managed control-forms camera
       // callback used to read flyMode, cancelOrbitInertia and controls
@@ -1529,6 +1544,7 @@
         canvas.removeEventListener("pointercancel", finishPointerDrag);
         canvas.removeEventListener("lostpointercapture", finishPointerDrag);
         canvas.removeEventListener("wheel", onWheel);
+        if (orbitScope) orbitScope.removeEventListener("click", onOrbitClick);
         document.removeEventListener("keydown", onKeyDown);
         if (flyMode) {
           sceneExitPointerLock(canvas);
