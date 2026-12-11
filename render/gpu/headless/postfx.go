@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 
+	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/render/gpu"
 )
 
@@ -387,9 +388,9 @@ func newComposePresentFragment(bg *BindGroup, dst postTarget) postFragment {
 		if encodeSRGB {
 			for i, channel := range mapped {
 				if channel <= 0.0031308 {
-					mapped[i] = channel * 12.92
+					mapped[i] = float32(channel * 12.92)
 				} else {
-					mapped[i] = float32(1.055*math.Pow(float64(channel), 1/2.4) - 0.055)
+					mapped[i] = float32(float64(1.055*det.Pow(float64(channel), 1.0/2.4)) - 0.055)
 				}
 			}
 		}

@@ -35,7 +35,7 @@ component TextField(props: FieldProps) {
 			value={props.Value}
 			aria-invalid={props.Invalid ? "true" : nil}
 			aria-describedby={props.Invalid ? props.ID + "-error" : nil}
-		/>
+		 />
 		<FieldError {...props} />
 	</div>
 }

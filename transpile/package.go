@@ -78,7 +78,7 @@ func loadPackage(path string, compile func(string, []byte) (*ir.Program, error))
 	}
 	targetProgram, err := compile(abs, targetSource)
 	if err != nil {
-		return nil, fmt.Errorf("compile %s: %w", abs, err)
+		return nil, fmt.Errorf("%s:%w", abs, err)
 	}
 
 	entries, err := os.ReadDir(filepath.Dir(abs))
@@ -114,7 +114,7 @@ func loadPackage(path string, compile func(string, []byte) (*ir.Program, error))
 		if !isTarget {
 			program, err = compile(file, source)
 			if err != nil {
-				return nil, fmt.Errorf("compile %s: %w", file, err)
+				return nil, fmt.Errorf("%s:%w", file, err)
 			}
 		}
 		files = append(files, PackageFile{Path: file, Source: source, Program: program})
