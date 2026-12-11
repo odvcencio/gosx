@@ -44,33 +44,55 @@ func loadDeformableDemo(ctx *route.RouteContext, _ route.FilePage) (any, error) 
 	config.Scene.RequiredCapabilities = scene.RequireWebGPU()
 	config.Scene.UnsupportedMessage = "Live deformable simulation requires WebGPU."
 
-	selection := func(preset, model string, iterations int) string {
+	material := ""
+	if opts.Material != "" {
+		material = NormalizeMaterialPreset(opts.Material, config.Preset)
+	}
+	lighting := NormalizeLightingMood(opts.Lighting)
+	selection := func(preset, model string, iterations int, surface, light string) string {
 		query := url.Values{
 			"preset": {preset},
 			"model":  {model},
 			"k":      {strconv.Itoa(iterations)},
 		}
+		if surface != "" {
+			query.Set("material", surface)
+		}
+		query.Set("lighting", light)
 		return "/demos/deformable?" + query.Encode()
 	}
 	presets := make([]sceneChoice, 0, len(config.Tabs))
 	for _, tab := range config.Tabs {
 		presets = append(presets, sceneChoice{
-			Label: tab.ShortTitle, Href: selection(tab.Slug, model, config.Iterations), Current: tab.Active,
+			Label: tab.ShortTitle, Href: selection(tab.Slug, model, config.Iterations, material, lighting), Current: tab.Active,
 		})
 	}
 	budgets := make([]sceneChoice, 0, len(config.TierButtons))
 	for _, tier := range config.TierButtons {
 		budgets = append(budgets, sceneChoice{
-			Label: tier.Label, Href: selection(config.Preset, model, tier.Iterations), Current: tier.Active,
+			Label: tier.Label, Href: selection(config.Preset, model, tier.Iterations, material, lighting), Current: tier.Active,
+		})
+	}
+
+	var surfaces, lights []sceneChoice
+	for _, surface := range MaterialButtonsForPreset(NormalizeMaterialPreset(material, config.Preset)) {
+		surfaces = append(surfaces, sceneChoice{
+			Label: surface.Label, Href: selection(config.Preset, model, config.Iterations, surface.Slug, lighting), Current: surface.Active,
+		})
+	}
+	for _, light := range LightingButtonsForMood(lighting) {
+		lights = append(lights, sceneChoice{
+			Label: light.Label, Href: selection(config.Preset, model, config.Iterations, material, light.Slug), Current: light.Active,
 		})
 	}
 
 	return map[string]any{
+		"surfaces": surfaces, "lights": lights,
 		"scene": config.Scene, "title": config.Title, "summary": config.Summary,
 		"model": model, "presets": presets, "budgets": budgets,
 		"models": []sceneChoice{
-			{Label: "96-wide · 216 KB", Href: selection(config.Preset, DefaultOptimizerModel, config.Iterations), Current: model == DefaultOptimizerModel},
-			{Label: "32-wide · 30 KB", Href: selection(config.Preset, LiteOptimizerModel, config.Iterations), Current: model == LiteOptimizerModel},
+			{Label: "96-wide · 216 KB", Href: selection(config.Preset, DefaultOptimizerModel, config.Iterations, material, lighting), Current: model == DefaultOptimizerModel},
+			{Label: "32-wide · 30 KB", Href: selection(config.Preset, LiteOptimizerModel, config.Iterations, material, lighting), Current: model == LiteOptimizerModel},
 		},
 	}, nil
 }

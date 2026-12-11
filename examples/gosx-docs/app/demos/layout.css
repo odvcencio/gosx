@@ -912,3 +912,33 @@
 .demos-shell .visually-hidden[data-gosx-scene3d-status] {
   display: inline !important;
 }
+
+.demo-orbit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .375rem;
+  margin-block: .75rem;
+}
+
+.demo-orbit button {
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding-inline: .6rem;
+  border: 1px solid var(--demo-hair);
+  border-radius: .5rem;
+  background: var(--demo-bg);
+  color: var(--demo-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.demo-orbit button[aria-label] { font-size: 1.25rem; }
+.demo-orbit button:is(:hover, :focus-visible) {
+  color: var(--demo-accent);
+  border-color: currentColor;
+}
+
+[data-gosx-scene3d-control-scope]:has(.gosx-scene3d-unsupported) .demo-orbit {
+  display: none;
+}

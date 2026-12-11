@@ -5,7 +5,7 @@ func Page() Node {
 		<div class="eulerian-copy">
 			<header>
 				<h1 id="eulerian-title">Smoke around a cylinder</h1>
-				<p>A rising plume splits around a fixed cylinder and rolls into vortices in its wake.</p>
+				<p>Watch the plume split and curl. Take control to paint smoke into the flow.</p>
 			</header>
 			<dl class="eulerian-specs">
 				<div><dt>Grid</dt><dd>96 × 136 cells</dd></div>
@@ -37,6 +37,7 @@ func Page() Node {
 						<input id="eulerian-curl" name="curl" type="range" min="0" max="8" step="0.2" value="5.2" />
 					</div>
 					<div class="eulerian-control-actions">
+						<button type="button" data-smoke-puff="">Add a puff</button>
 						<button type="button" data-smoke-reset="">Reset plume</button>
 						<button type="button" data-smoke-stop="">Back to live</button>
 					</div>
