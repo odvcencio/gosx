@@ -8,6 +8,22 @@ const assert = require("node:assert/strict");
 const { flushAsyncWork, bootstrapFeatureScene3DCommandSource, runScript } = require("./runtime-test-harness.ts");
 const { SET_CAMERA, mountScene, drag, distance, aimError } = require("./runtime-camera-test-helpers.ts");
 
+test("orbit ignores a pointer gesture claimed by a pick, then accepts the next drag", async () => {
+  const { mounted, canvas } = await mountScene({ controls: "orbit", controlTarget: { x: 0, y: 0, z: 0 } });
+  mounted.handle.setCamera({ kind: "perspective", x: 0, y: 5, z: 30, fov: 60 });
+  await flushAsyncWork();
+  const before = mounted.handle.getCamera();
+  const base = { button: 0, pointerId: 4, preventDefault() {}, stopPropagation() {} };
+  canvas.dispatchEvent({ ...base, type: "pointerdown", clientX: 320, clientY: 180, defaultPrevented: true });
+  canvas.dispatchEvent({ ...base, type: "pointermove", buttons: 1, clientX: 420, clientY: 160 });
+  canvas.dispatchEvent({ ...base, type: "pointerup", clientX: 420, clientY: 160 });
+  await flushAsyncWork();
+  assert.deepEqual(mounted.handle.getCamera(), before);
+  drag(canvas, [320, 180], [420, 160]);
+  await flushAsyncWork();
+  assert.ok(Math.abs(mounted.handle.getCamera().x - before.x) > 0.1);
+});
+
 test("a camera with an orbit target is aimed at it and orbits around it", async () => {
   const { mounted, canvas } = await mountScene({ controls: "orbit", controlTarget: { x: 0, y: 0.2, z: 0 }, controlMinDistance: 1, controlMaxDistance: 400 });
   const target = { x: 0, y: 20, z: -260 };
