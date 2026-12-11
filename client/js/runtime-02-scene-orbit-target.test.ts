@@ -221,12 +221,14 @@ test("camera batches preserve earlier orbit updates when a later camera omits or
 });
 
 test("scoped orbit buttons honor camera bounds, ignore unknown actions and reset", async () => {
-  const { mount, mounted } = await mountScene({ controls: "orbit", controlMinDistance: 5.9 }, {}, env => {
+  const { mount, mounted } = await mountScene({ controls: "orbit", controlMinDistance: 5.9 }, {}, (env: {
+    context: { document: { getElementById(id: string): { setAttribute(name: string, value: string): void } } };
+  }) => {
     env.context.document.getElementById("scene-camera-commands").setAttribute("data-gosx-scene3d-control-scope", "");
   });
   const button = mount.ownerDocument.createElement("button");
   mount.appendChild(button);
-  const press = async action => {
+  const press = async (action: string) => {
     button.setAttribute("data-gosx-scene3d-orbit", action);
     mount.dispatchEvent({ type: "click", target: button, preventDefault() {} });
     await flushAsyncWork();
