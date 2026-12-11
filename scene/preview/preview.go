@@ -505,7 +505,7 @@ func renderCamera(camera scene.PerspectiveCamera) engine.RenderCamera {
 		fov = 50
 	}
 	// Public Scene3D FOV is authored in degrees; RenderBundle uses radians.
-	fov = fov * (math.Pi / 180)
+	fov = float64(fov * (math.Pi / 180))
 	near, far := camera.Near, camera.Far
 	if near <= 0 {
 		near = 0.1

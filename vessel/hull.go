@@ -121,7 +121,7 @@ func (c HullClass) Resistance(u float64) float64 {
 // water.
 func (c HullClass) PowerForSpeed(u float64) float64 {
 	u = det.Abs(u)
-	flow := det.Max(u, bollardShare*c.ServiceSpeed)
+	flow := det.Max(u, float64(bollardShare*c.ServiceSpeed))
 	return float64(c.Resistance(u)*flow) / (c.Efficiency * c.InstalledPower)
 }
 

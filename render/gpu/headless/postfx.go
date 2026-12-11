@@ -96,7 +96,7 @@ func (dst postTarget) encodesSRGB() bool {
 // encodeSRGBChannel applies the sRGB transfer to one linear channel.
 func encodeSRGBChannel(v float32) float32 {
 	if v <= 0.0031308 {
-		return v * 12.92
+		return float32(v * 12.92)
 	}
 	return float32(1.055*det.Pow(float64(v), 1.0/2.4)) - 0.055
 }

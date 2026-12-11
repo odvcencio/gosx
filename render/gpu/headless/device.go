@@ -3097,7 +3097,7 @@ func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
 	if idx > 0 {
 		near = l.cascadeSplits[idx-1]
 	}
-	band := maxF((far-near)*0.12, 0.0001)
+	band := maxF(float32((far-near)*0.12), 0.0001)
 	t := clamp01f((viewZ - (far - band)) / band)
 	current := l.sampleCascadePCF(worldPos, idx)
 	if t <= 0 {
@@ -3151,8 +3151,8 @@ func (l sceneLighting) sampleCascadePCF(worldPos [3]float32, cascade int) float3
 	depthRef := (proj[2]-bias)*0.5 + 0.5
 	texelX := 1 / float32(l.shadow.width)
 	texelY := 1 / float32(l.shadow.height)
-	aU, aV := 0.85*texelX, 0.35*texelY
-	bU, bV := -0.35*texelX, 0.85*texelY
+	aU, aV := float32(0.85*texelX), float32(0.35*texelY)
+	bU, bV := float32(-0.35*texelX), float32(0.85*texelY)
 	return 0.25 * (sampleShadowCompare(l.shadow, layer, u+aU, v+aV, depthRef) +
 		sampleShadowCompare(l.shadow, layer, u-aU, v-aV, depthRef) +
 		sampleShadowCompare(l.shadow, layer, u+bU, v+bV, depthRef) +
