@@ -257,30 +257,42 @@ func Parse(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
 // otherwise sibling Go and GoSX declarations are not available to resolve
 // package types. File-based CLI, route, and development paths do this for you.
 func Compile(source []byte) (*ir.Program, error) {
-	tree, lang, err := Parse(source)
+	tree, _, prog, err := ParseAndCompile(source)
 	defer tree.Release()
+	return prog, err
+}
+
+// ParseAndCompile validates GoSX and returns the syntax tree used to build
+// its IR. Callers must release any returned tree, including on error.
+func ParseAndCompile(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, *ir.Program, error) {
+	return ParseAndCompileFile("", source)
+}
+
+// ParseAndCompileFile validates a source snapshot with access to companion Go
+// schemas beside path. Callers must release any returned tree.
+func ParseAndCompileFile(path string, source []byte) (*gotreesitter.Tree, *gotreesitter.Language, *ir.Program, error) {
+	tree, lang, err := Parse(source)
 	if err != nil {
-		return nil, err
+		return tree, lang, nil, err
 	}
 
 	root := tree.RootNode()
 	if root.HasError() {
-		return nil, DescribeParseError(root, source, lang)
+		return tree, lang, nil, DescribeParseError(root, source, lang)
 	}
 	if err := requirePackageClause(root, lang); err != nil {
-		return nil, err
+		return tree, lang, nil, err
 	}
 
-	prog, err := ir.Lower(root, source, lang)
+	prog, err := ir.LowerFile(root, source, lang, path)
 	if err != nil {
-		return nil, err
+		return tree, lang, nil, err
 	}
 
-	// Run validation
 	diags := ir.Validate(prog)
 	if len(diags) > 0 {
-		return nil, ir.NewDiagnosticsError("validation", diags)
+		return tree, lang, nil, ir.NewDiagnosticsError("validation", diags)
 	}
 
-	return prog, nil
+	return tree, lang, prog, nil
 }

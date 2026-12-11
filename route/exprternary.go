@@ -1,6 +1,6 @@
 package route
 
-import "strings"
+import "m31labs.dev/gosx/internal/gsxexpr"
 
 // GSX-only plain-value ternary support for `{expr}` holes.
 //
@@ -32,11 +32,11 @@ import "strings"
 // Each part lowers through compiledFileExpr, not a direct parser call, so
 // it shares the ordinary cache and — since GSX ternaries are
 // right-associative (`a ? b : c ? d : e` means `a ? b : (c ? d : e)`,
-// matching splitTopLevelTernary's matching rule) — a chained ternary in
+// matching gsxexpr.SplitTernary's matching rule) — a chained ternary in
 // the alternative position lowers correctly through the same recursion,
 // no special-casing needed.
 func lowerTernaryExprSource(src string) (fileExprFunc, bool) {
-	condSrc, consSrc, altSrc, ok := splitTopLevelTernary(src)
+	condSrc, consSrc, altSrc, ok := gsxexpr.SplitTernary(src)
 	if !ok {
 		return nil, false
 	}
@@ -52,88 +52,4 @@ func lowerTernaryExprSource(src string) (fileExprFunc, bool) {
 		}
 		return alt(env)
 	}, true
-}
-
-// splitTopLevelTernary finds src's outermost `cond ? cons : alt` and
-// returns its three parts trimmed of surrounding whitespace. ok is false
-// when src has no top-level '?' — the common case, since compiledFileExpr
-// calls this only after go/parser has already rejected src for some
-// reason, not all of which are a ternary.
-//
-// "Top-level" means outside (), [], {} nesting and outside any string,
-// rune, or raw-string literal — the same exclusions go/parser itself
-// would apply were "?" a legal operator. Byte-wise scanning is safe here
-// because every rune this function treats specially ('(', ')', '[', ']',
-// '{', '}', '"', '\”, '`', '?', ':', '\\') is ASCII, and UTF-8
-// continuation bytes are always >= 0x80 — a multibyte rune inside a
-// literal can never be misread as one of these.
-//
-// The matching ':' is found with a ternary-depth counter, not simply the
-// first top-level ':', so a right-associative chain resolves correctly:
-// `a ? b : c ? d : e` must split as cond="a" cons="b" alt="c ? d : e" (the
-// alt re-splits on its own recursive compiledFileExpr call), not
-// mis-pair the first '?' with the SECOND ':' just because both are
-// top-level.
-func splitTopLevelTernary(src string) (cond, cons, alt string, ok bool) {
-	depth := 0
-	questionAt := -1
-	ternaryDepth := 0
-
-	for i := 0; i < len(src); i++ {
-		switch src[i] {
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			depth--
-		case '"', '\'', '`':
-			end := skipStringLiteral(src, i)
-			if end < 0 {
-				// Unterminated literal: src is malformed for a reason this
-				// function isn't equipped to fix. Let the caller's existing
-				// "not a ternary" fallback handle it.
-				return "", "", "", false
-			}
-			i = end
-		case '?':
-			if depth != 0 {
-				continue
-			}
-			if questionAt < 0 {
-				questionAt = i
-			}
-			ternaryDepth++
-		case ':':
-			if depth != 0 || questionAt < 0 {
-				continue
-			}
-			ternaryDepth--
-			if ternaryDepth == 0 {
-				return strings.TrimSpace(src[:questionAt]),
-					strings.TrimSpace(src[questionAt+1 : i]),
-					strings.TrimSpace(src[i+1:]),
-					true
-			}
-		}
-	}
-	return "", "", "", false
-}
-
-// skipStringLiteral returns the index of the closing quote matching the
-// string/rune/raw-string literal that starts at src[start], or -1 if src
-// ends before the literal closes. A raw string (“ ` “) has no escape
-// sequences in Go; the others honor a backslash escaping the next byte,
-// including an escaped quote of the same kind.
-func skipStringLiteral(src string, start int) int {
-	quote := src[start]
-	for i := start + 1; i < len(src); i++ {
-		switch src[i] {
-		case '\\':
-			if quote != '`' {
-				i++
-			}
-		case quote:
-			return i
-		}
-	}
-	return -1
 }

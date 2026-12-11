@@ -98,12 +98,15 @@ nested model never has to be flattened into scalar fields to satisfy the
 check. A named attribute keeps the exact-type rule, because its generated Go
 call site is a composite literal the Go compiler proves.
 
-A strict component's props struct, and every struct its body reaches by
-field access, must be declared in the same `.gsx` file. The reason is the
-file renderer: it executes the IR and never compiles Go, so it resolves each
-rendered field from schema data the compiler writes into the IR, and the
-compiler builds that data from the one `.gsx` file it reads. A type declared
-in a sibling `.go` file is invisible at that moment.
+A strict component can declare its props in the `.gsx` file or use a named
+props struct from a sibling `.go` file in the same package. File-based tools
+read explicitly declared exported fields from companion Go structs, so a
+route loader and its strict view can share the same type. If the props
+declaration is in `.gsx`, declare nested schema types there too.
+
+Use `aria-current={props.Active ? "page" : nil}` to omit an HTML attribute
+when the condition is false. The browser VM updates the attribute as an
+island's state changes.
 
 `gosx compile` transpiles a strict `component Name` to a package-level Go
 `func Name`. A `.gsx` type declaration compiles to itself. `gosx check`

@@ -82,6 +82,27 @@ func exprLowerTestEnv() fileRenderEnv {
 
 var errNotUsed = errTestSentinel("boom")
 
+func TestLowerFileExprAppendKeepsInputAndResolvesCustomFunctions(t *testing.T) {
+	type member struct{ name string }
+	type members []*member
+	first, second := &member{"one"}, &member{"two"}
+	backing := members{first, second}
+	env := fileRenderEnv{
+		values: map[string]any{"items": backing[:1], "next": first},
+	}
+	eval := lowerFileExprSource("append(items, next)")
+	if got, ok := eval(env).(members); !ok || len(got) != 2 || got[0] != first || got[1] != first {
+		t.Fatalf("append returned %#v", got)
+	}
+	if backing[1] != second {
+		t.Fatal("append modified the source backing array")
+	}
+	env.funcs = map[string]any{"append": func(members, *member) string { return "custom" }}
+	if got := eval(env); got != "custom" {
+		t.Fatalf("registered append returned %#v", got)
+	}
+}
+
 type errTestSentinel string
 
 func (e errTestSentinel) Error() string { return string(e) }

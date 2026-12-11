@@ -393,7 +393,8 @@ func collectIslandProgramsFromPackage(pkg islandPackageSource) ([]*IslandProgram
 			return nil, nil, nil, fmt.Errorf("read %s: %w", file, err)
 		}
 
-		irProg, err := gosx.Compile(source)
+		tree, _, irProg, err := gosx.ParseAndCompileFile(file, source)
+		tree.Release()
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("compile %s: %w", file, err)
 		}

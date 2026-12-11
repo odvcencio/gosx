@@ -1080,7 +1080,10 @@ func validateIslandExprs(prog *Program, comp *Component) []Diagnostic {
 		if _, err := LowerIsland(prog, compIdx); err != nil {
 			var expansionErr *islandExpansionError
 			var callbackErr *islandCallbackError
-			if errors.As(err, &expansionErr) || errors.As(err, &callbackErr) {
+			var inlineErr *islandInlineHandlerError
+			if errors.As(err, &inlineErr) {
+				diags = append(diags, Diagnostic{Span: inlineErr.span, Message: inlineErr.Error()})
+			} else if errors.As(err, &expansionErr) || errors.As(err, &callbackErr) {
 				diags = append(diags, Diagnostic{Span: comp.Span, Message: err.Error()})
 			}
 		}

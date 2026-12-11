@@ -24,6 +24,7 @@ import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/internal/strictcomponent"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/ir/exprcheck"
 )
 
@@ -56,23 +57,15 @@ type Options struct {
 
 // Transpile converts GoSX source into valid Go code that uses the gosx/node package.
 func Transpile(source []byte, opts Options) (string, error) {
-	tree, lang, err := gosx.Parse(source)
+	tree, lang, compiled, err := gosx.ParseAndCompileFile(opts.SourceFile, source)
+	defer tree.Release()
 	if err != nil {
 		return "", err
 	}
+	return transpileCompiled(source, opts, tree.RootNode(), lang, compiled)
+}
 
-	root := tree.RootNode()
-	if root.HasError() {
-		return "", gosx.DescribeParseError(root, source, lang)
-	}
-	// Transpilation must apply the same semantic gate as the IR renderer. In
-	// particular, strict components may not contain Go statements that would
-	// survive in generated Go but be ignored by file-routed IR rendering.
-	compiled, err := gosx.Compile(source)
-	if err != nil {
-		return "", err
-	}
-
+func transpileCompiled(source []byte, opts Options, root *gotreesitter.Node, lang *gotreesitter.Language, compiled *ir.Program) (string, error) {
 	t := &transpiler{
 		src:              source,
 		lang:             lang,
@@ -83,12 +76,13 @@ func Transpile(source []byte, opts Options) (string, error) {
 		sharedImports:    opts.SharedImports,
 		islandSliceTypes: islandSliceTypes(compiled),
 	}
+	t.collectGoStructFields(compiled)
 
 	result := t.emit(root)
 	if len(t.errs) > 0 {
 		return "", fmt.Errorf("transpile errors:\n%s", strings.Join(t.errs, "\n"))
 	}
-	result, err = projectIslandEvents(result, compiled, t.imports)
+	result, err := projectIslandEvents(result, compiled, t.imports, t.gosxAlias)
 	if err != nil {
 		return "", err
 	}
@@ -603,6 +597,18 @@ func lineDirective(sourceFile string, decl *gotreesitter.Node) string {
 // case for why that declaration kind still needs this shape.
 func lineDirectiveNoColumn(sourceFile string, decl *gotreesitter.Node) string {
 	return fmt.Sprintf("//line %s:%d\n", filepathForLineDirective(sourceFile), decl.StartPoint().Row+1)
+}
+
+func (t *transpiler) collectGoStructFields(program *ir.Program) {
+	if len(program.GoStructSchemas) == 0 {
+		return
+	}
+	t.propsFields = make(map[string]map[string]string, len(program.GoStructSchemas))
+	t.structFieldTypes = make(map[string]map[string]string, len(program.GoStructSchemas))
+	for name, fields := range program.GoStructSchemas {
+		t.propsFields[name] = ir.FieldAliases(fields)
+		t.structFieldTypes[name] = fields
+	}
 }
 
 func (t *transpiler) collectStructFields(n *gotreesitter.Node) {
@@ -1956,6 +1962,7 @@ func (t *transpiler) emitReparsedAttrExpr(inner string) string {
 	const prefix = "package _p\nfunc _f() { _ = ("
 	wrapper := []byte(prefix + inner + ") }\n")
 	tree, lang, err := gosx.Parse(wrapper)
+	defer tree.Release()
 	if err != nil {
 		return inner
 	}
@@ -2002,6 +2009,7 @@ func (t *transpiler) emitReparsedAttrExpr(inner string) string {
 		gosxAlias:         t.gosxAlias,
 		hasStrict:         t.hasStrict,
 		injectGosx:        t.injectGosx,
+		strictProjection:  t.strictProjection,
 	}
 	return sub.emitGoExpr(exprNode)
 }

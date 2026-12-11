@@ -83,6 +83,8 @@ func TestProductionBuildHydratesIslandsAcrossFiles(t *testing.T) {
 			page.eval(t, `window.__islandsFilesAda=Array.from(document.querySelectorAll('#bare tr.row')).find(n=>n.textContent==='ada')`, nil)
 			click("#roster-reorder")
 			wait(`Array.from(document.querySelectorAll('#bare tr.row'),n=>n.textContent).join(',')==='cy,ada,bo' && document.querySelectorAll('#bare tr.row')[1]===window.__islandsFilesAda`, "keyed row identity and reorder")
+			page.eval(t, `document.querySelectorAll('#bare tr.row')[1].querySelector('button').click()`, nil)
+			wait(`document.querySelector('#roster-selected').textContent==='ada'`, "moved ada row click selects ada")
 			for i := 0; i < 3; i++ {
 				click("#section-toggle")
 				wait(`Array.from(document.querySelectorAll('#split-table tr'),n=>n.textContent).join(',')==='left,middle,right' && document.querySelector('#split-middle').parentElement.id==='split-table'`, "explicit middle section preserves row order")
