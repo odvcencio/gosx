@@ -741,11 +741,11 @@ func TestBaseColorMapIsSampledPerPixel(t *testing.T) {
 		Texture: pngDataURL(t, checker),
 	}, -1))
 
-	// The plane fills the frame, so a quarter of it holds one checker cell. Sample
-	// the middle of two opposite quarters.
+	// The plane fills the frame. From directly above, the far (-Z) edge
+	// samples the bottom texture row, where the right cell is white.
 	quarter := materialProbeSize / 4
-	white := frame.RGBAAt(quarter, quarter)
-	black := frame.RGBAAt(materialProbeSize-quarter, quarter)
+	black := frame.RGBAAt(quarter, quarter)
+	white := frame.RGBAAt(materialProbeSize-quarter, quarter)
 	if int(white.R)-int(black.R) < 16 {
 		t.Fatalf("two opposite checker cells read %+v and %+v; "+
 			"the base colour map is being sampled at the triangle corners, not per pixel", white, black)

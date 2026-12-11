@@ -84,15 +84,21 @@ func CheckFile(ctx context.Context, path string) error {
 // CheckFileWithOptions checks the package containing path with an explicit Go
 // command environment.
 func CheckFileWithOptions(ctx context.Context, path string, opts Options) error {
-	files, err := transpile.LoadPackage(path)
+	pkg, err := transpile.LoadParsedPackage(path)
 	if err != nil {
 		return err
 	}
+	defer pkg.Release()
+	return CheckParsedPackage(ctx, pkg, opts)
+}
+
+// CheckParsedPackage type-checks a loaded package using its validated syntax.
+func CheckParsedPackage(ctx context.Context, pkg *transpile.ParsedPackage, opts Options) error {
 	// findProjectRoot's best-effort go.mod search (gosx#201) is the only way
 	// this entry point ever learns a project root: unlike CheckTreeWithOptions,
 	// a single-file/package check receives no root parameter of its own.
-	root := findProjectRoot(filepath.Dir(path))
-	return checkPackage(ctx, files, opts, root)
+	root := findProjectRoot(filepath.Dir(pkg.Entry().Path))
+	return checkPackage(ctx, pkg, opts, root)
 }
 
 // CheckPackage checks every distinct .gsx package found directly in dir.
@@ -137,9 +143,9 @@ func CheckPackageWithOptions(ctx context.Context, dir string, opts Options) erro
 // resolution, or transpilation still has a fully compiled *ir.Program for
 // every file a lint can check (see LintFile.Program). Their findings join
 // into every return path, including every one of those early-error paths.
-func checkPackage(ctx context.Context, files []transpile.PackageFile, opts Options, root string) error {
-	builtinErr := runBuiltinChecks(ctx, files, opts, root)
-	extraErr := runExtraLints(files, opts.ExtraLints)
+func checkPackage(ctx context.Context, pkg *transpile.ParsedPackage, opts Options, root string) error {
+	builtinErr := runBuiltinChecks(ctx, pkg, opts, root)
+	extraErr := runExtraLints(pkg.Files(), opts.ExtraLints)
 	switch {
 	case builtinErr != nil && extraErr != nil:
 		return errors.Join(builtinErr, extraErr)
@@ -157,7 +163,8 @@ func checkPackage(ctx context.Context, files []transpile.PackageFile, opts Optio
 // stage passes (or is skipped because the package has no strict syntax). No
 // extra lint (Options.ExtraLints) runs inside this function; see
 // checkPackage for why that ordering matters.
-func runBuiltinChecks(ctx context.Context, files []transpile.PackageFile, opts Options, root string) error {
+func runBuiltinChecks(ctx context.Context, pkg *transpile.ParsedPackage, opts Options, root string) error {
+	files := pkg.Files()
 	if err := validateStrictRenderEntries(files); err != nil {
 		return err
 	}
@@ -190,7 +197,7 @@ func runBuiltinChecks(ctx context.Context, files []transpile.PackageFile, opts O
 	if !packageHasStrict(files) {
 		return nil
 	}
-	importNames, err := resolveImportNames(ctx, files, opts)
+	importNames, err := resolveImportNames(ctx, files, pkg.UnaliasedImportPaths(), opts)
 	if err != nil {
 		return err
 	}
@@ -203,7 +210,7 @@ func runBuiltinChecks(ctx context.Context, files []transpile.PackageFile, opts O
 	if err != nil {
 		return err
 	}
-	return goCheck(ctx, files, importNames, sharedImports, sharedOverlay, opts)
+	return goCheck(ctx, pkg, importNames, sharedImports, sharedOverlay, opts)
 }
 
 // validateStrictRenderEntries refuses a strict render entry's declared props
@@ -284,8 +291,7 @@ func packageHasStrict(files []transpile.PackageFile) bool {
 	return false
 }
 
-func resolveImportNames(ctx context.Context, files []transpile.PackageFile, opts Options) (map[string]string, error) {
-	imports := transpile.UnaliasedImportPaths(files)
+func resolveImportNames(ctx context.Context, files []transpile.PackageFile, imports []string, opts Options) (map[string]string, error) {
 	if len(imports) == 0 || len(files) == 0 {
 		return nil, nil
 	}
@@ -327,7 +333,8 @@ func resolveImportNames(ctx context.Context, files []transpile.PackageFile, opts
 // (transpile.emitImportDeclaration) actually resolve against real
 // declarations, exactly as if the target directory had been `gosx check`ed
 // on its own first.
-func goCheck(ctx context.Context, files []transpile.PackageFile, importNames map[string]string, sharedImports map[string]transpile.SharedImport, sharedOverlay map[string]string, opts Options) error {
+func goCheck(ctx context.Context, pkg *transpile.ParsedPackage, importNames map[string]string, sharedImports map[string]transpile.SharedImport, sharedOverlay map[string]string, opts Options) error {
+	files := pkg.Files()
 	dir := filepath.Dir(files[0].Path)
 	tempDir, err := os.MkdirTemp("", "gosx-strictcheck-*")
 	if err != nil {
@@ -363,7 +370,7 @@ func goCheck(ctx context.Context, files []transpile.PackageFile, importNames map
 			sharedImports[rawPath] = shared
 		}
 	}
-	generated, err := transpile.TranspilePackageWithSharedImports(files, importNames, sharedImports)
+	generated, err := pkg.Transpile(importNames, sharedImports)
 	if err != nil {
 		return err
 	}
@@ -548,20 +555,27 @@ func checkSourcePackages(ctx context.Context, paths []string, opts Options, root
 	seen := make(map[string]struct{})
 	var errs []error
 	for _, path := range paths {
-		files, err := transpile.LoadPackage(path)
+		abs, err := filepath.Abs(path)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if len(files) == 0 || files[0].Program == nil {
+		if _, checked := seen[abs]; checked {
 			continue
 		}
-		key := filepath.Dir(files[0].Path) + "\x00" + files[0].Program.Package
-		if _, ok := seen[key]; ok {
+		pkg, err := transpile.LoadParsedPackage(abs)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		seen[key] = struct{}{}
-		if err := checkPackage(ctx, files, opts, root); err != nil {
+		for _, file := range pkg.Files() {
+			seen[file.Path] = struct{}{}
+		}
+		if len(pkg.Files()) > 0 {
+			err = checkPackage(ctx, pkg, opts, root)
+		}
+		pkg.Release()
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}

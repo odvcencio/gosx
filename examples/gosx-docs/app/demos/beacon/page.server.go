@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	blackglassDiscoveriesStylesSrc = "/blackglass-discoveries.css?v=63f19240c55b"
+	blackglassDiscoveriesStylesSrc = "/blackglass-discoveries.css?v=b00e788e5ee6"
 )
 
 func init() {

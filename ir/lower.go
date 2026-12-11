@@ -35,6 +35,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"m31labs.dev/gosx/internal/gsxexpr"
 	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/internal/lazyre"
 	"m31labs.dev/gosx/internal/strictcomponent"
@@ -42,12 +43,28 @@ import (
 
 // Lower converts a parsed GoSX CST into the component IR.
 func Lower(root *gotreesitter.Node, source []byte, lang *gotreesitter.Language) (*Program, error) {
+	return LowerWithGoSchemas(root, source, lang, nil)
+}
+
+// LowerFile allows strict components to use structs declared in companion Go files.
+func LowerFile(root *gotreesitter.Node, source []byte, lang *gotreesitter.Language, path string) (*Program, error) {
+	if path == "" {
+		return Lower(root, source, lang)
+	}
+	return LowerWithGoSchemas(root, source, lang, func(packageName string) (GoStructSchemas, error) {
+		return readGoStructSchemas(path, packageName)
+	})
+}
+
+// LowerWithGoSchemas lowers using a caller-owned, read-only schema snapshot.
+func LowerWithGoSchemas(root *gotreesitter.Node, source []byte, lang *gotreesitter.Language, lookup func(string) (GoStructSchemas, error)) (*Program, error) {
 	l := &lowerer{
-		src:     source,
-		srcStr:  string(source),
-		lang:    lang,
-		prog:    &Program{},
-		imports: NewImportTable(),
+		src:       source,
+		srcStr:    string(source),
+		lang:      lang,
+		prog:      &Program{},
+		imports:   NewImportTable(),
+		goSchemas: lookup,
 	}
 
 	l.lowerSourceFile(root)
@@ -65,6 +82,7 @@ type lowerer struct {
 	prog          *Program
 	errs          []Diagnostic
 	imports       *ImportTable // file-wide import table; see binding.go
+	goSchemas     func(string) (GoStructSchemas, error)
 	strict        bool
 	strictNames   map[string]struct{}
 	legacyNames   map[string]struct{}
@@ -1282,7 +1300,10 @@ func isArrayLiteral(expr string) bool {
 func (l *lowerer) lowerSourceFile(root *gotreesitter.Node) {
 	for i := 0; i < int(root.NamedChildCount()); i++ {
 		child := root.NamedChild(i)
-		if l.nodeType(child) == "import_declaration" {
+		switch l.nodeType(child) {
+		case "package_clause":
+			l.lowerPackageClause(child)
+		case "import_declaration":
 			l.lowerImportDecl(child)
 		}
 	}
@@ -1291,10 +1312,6 @@ func (l *lowerer) lowerSourceFile(root *gotreesitter.Node) {
 	for i := 0; i < int(root.NamedChildCount()); i++ {
 		child := root.NamedChild(i)
 		switch l.nodeType(child) {
-		case "package_clause":
-			l.lowerPackageClause(child)
-		case "import_declaration":
-			// Imports were collected before the renderer schemas.
 		case "function_declaration":
 			l.lowerFunctionDecl(child)
 		case "gosx_component_declaration":
@@ -1403,6 +1420,7 @@ func (l *lowerer) collectStrictSchemas(root *gotreesitter.Node) {
 			l.typedLegacyProps[componentName] = propsType
 		}
 	}
+	l.collectCompanionStructs(root)
 	// Pass 2: each strict and each typed legacy component's prop reads, now
 	// that l.strictNames holds every same-file strict component regardless
 	// of where in the file it is declared.
@@ -1432,6 +1450,32 @@ func (l *lowerer) collectStrictSchemas(root *gotreesitter.Node) {
 			continue
 		}
 		l.strictReads[componentName] = l.collectStrictPropReads(child)
+	}
+}
+
+func (l *lowerer) collectCompanionStructs(root *gotreesitter.Node) {
+	if l.goSchemas == nil {
+		return
+	}
+	for _, props := range l.strictProps {
+		name := propsBaseType(props)
+		if name != props || l.structTypes[name] != nil {
+			continue
+		}
+		schemas, err := l.goSchemas(l.prog.Package)
+		if err != nil {
+			l.errorf(root, "read companion Go schemas: %v", err)
+			return
+		}
+		l.prog.GoStructSchemas = make(GoStructSchemas)
+		for name, fields := range schemas {
+			if l.structTypes[name] == nil {
+				l.structTypes[name] = fields
+				l.structFields[name] = FieldAliases(fields)
+				l.prog.GoStructSchemas[name] = fields
+			}
+		}
+		return
 	}
 }
 
@@ -1570,6 +1614,18 @@ func (l *lowerer) componentDeclaredSlots(decl *gotreesitter.Node) []string {
 func (l *lowerer) collectStrictPropReads(n *gotreesitter.Node) map[string]strictReadClass {
 	reads := make(map[string]strictReadClass)
 	readClass := strictReadScalar
+	var collectAttrReads func(string)
+	collectAttrReads = func(expr string) {
+		if cond, yes, no, ok := gsxexpr.SplitTernary(expr); ok {
+			collectAttrReads(cond)
+			collectAttrReads(yes)
+			collectAttrReads(no)
+			return
+		}
+		for _, path := range strictcomponent.ServerExpressionPropPaths(expr) {
+			registerStrictPropRead(reads, path, readClass)
+		}
+	}
 	var walk func(*gotreesitter.Node)
 	walk = func(node *gotreesitter.Node) {
 		if node == nil {
@@ -1582,10 +1638,7 @@ func (l *lowerer) collectStrictPropReads(n *gotreesitter.Node) map[string]strict
 				return
 			}
 		case "jsx_attribute_expression":
-			expr := stripGSXAttributeExpressionText(l.text(node))
-			for _, path := range strictcomponent.ServerExpressionPropPaths(expr) {
-				registerStrictPropRead(reads, path, readClass)
-			}
+			collectAttrReads(stripGSXAttributeExpressionText(l.text(node)))
 			return
 		case "jsx_element", "jsx_self_closing_element":
 			l.collectStrictElementReads(node, reads, walk)
@@ -3365,7 +3418,7 @@ func (l *lowerer) validateStrictServerExpressions(root NodeID, componentName, pr
 				continue
 			}
 			if isBuiltinIf && attr.Name == "cond" && attr.Kind == AttrExpr {
-				l.validateStrictConditionalExpression(node.Span, attr.Expr, componentName, propsType, scope)
+				l.validateStrictConditionalExpression(node.Span, attr.Expr, componentName, propsType, scope, "<If cond>")
 				continue
 			}
 			if attr.Kind == AttrExpr {
@@ -3374,7 +3427,11 @@ func (l *lowerer) validateStrictServerExpressions(root NodeID, componentName, pr
 				// splicing rendered markup there produces broken HTML that no
 				// escaping rule can repair. See
 				// ValidateServerChildExpressionScope's doc comment.
-				l.validateStrictServerExpression(node.Span, attr.Expr, componentName, propsType, scope)
+				if node.Kind == NodeElement {
+					l.validateStrictHTMLAttribute(node.Span, attr.Name, attr.Expr, componentName, propsType, scope)
+				} else {
+					l.validateStrictServerExpression(node.Span, attr.Expr, componentName, propsType, scope)
+				}
 			}
 			// AttrSpread is not revalidated as an ordinary expression here:
 			// every spread position already has its own, more specific
@@ -3397,6 +3454,22 @@ func (l *lowerer) validateStrictServerExpressions(root NodeID, componentName, pr
 		return nil
 	}
 	return slices
+}
+
+func (l *lowerer) validateStrictHTMLAttribute(span Span, name, source, componentName, propsType string, scope *eachScope) {
+	cond, yes, no, ok := gsxexpr.SplitTernary(source)
+	if !ok {
+		l.validateStrictServerExpression(span, source, componentName, propsType, scope)
+		return
+	}
+	if cond != "true" && cond != "false" {
+		l.validateStrictConditionalExpression(span, cond, componentName, propsType, scope, "conditional attribute "+name)
+	}
+	for _, branch := range []string{yes, no} {
+		if !gsxexpr.IsNil(branch) {
+			l.validateStrictHTMLAttribute(span, name, branch, componentName, propsType, scope)
+		}
+	}
 }
 
 func (l *lowerer) validateStrictServerExpression(span Span, source, componentName, propsType string, scope *eachScope) {
@@ -3541,10 +3614,9 @@ func (l *lowerer) validateStrictExpressionTypes(span Span, source, componentName
 // attribute's expression content: the syntactic shape (bare bool selector,
 // possibly a nested path rooted at props or, section 2.4, at a binding, or
 // that selector == false) through the dedicated cond validator, then the
-// exact bool type through the same-file struct schema. General expression
-// positions never reach this function — only the cond attribute of an
-// unshadowed <If> does, dispatched from validateStrictServerExpressions.
-func (l *lowerer) validateStrictConditionalExpression(span Span, source, componentName, propsType string, scope *eachScope) {
+// exact bool type through the struct schema. Conditional HTML attributes
+// use the same predicate check.
+func (l *lowerer) validateStrictConditionalExpression(span Span, source, componentName, propsType string, scope *eachScope, position string) {
 	root, path, _, err := strictcomponent.ValidateServerCondExpressionScope(source, scope.strictScope())
 	if err != nil {
 		l.errs = append(l.errs, Diagnostic{
@@ -3569,7 +3641,7 @@ func (l *lowerer) validateStrictConditionalExpression(span Span, source, compone
 		pathText := root + "." + strings.Join(path, ".")
 		l.errs = append(l.errs, Diagnostic{
 			Span:    span,
-			Message: fmt.Sprintf("strict component %s cannot use %s of type %s in <If cond>; cond requires an exact bool %s", componentName, pathText, fieldType, suffix),
+			Message: fmt.Sprintf("strict component %s cannot use %s of type %s in %s; cond requires an exact bool %s", componentName, pathText, fieldType, position, suffix),
 		})
 	}
 }
@@ -4311,11 +4383,12 @@ func (l *lowerer) extractAttrs(n *gotreesitter.Node) []Attr {
 		return nil
 	}
 	attrs := make([]Attr, 0, count)
+	inlineElement := l.inIsland && !IsComponent(l.extractTagName(n))
 	for i := 0; i < count; i++ {
 		child := n.NamedChild(i)
 		switch l.nodeType(child) {
 		case "jsx_attribute":
-			attrs = append(attrs, l.lowerAttr(child))
+			attrs = append(attrs, l.lowerAttr(child, inlineElement))
 		case "jsx_spread_attribute":
 			attrs = append(attrs, l.lowerSpreadAttr(child))
 		}
@@ -4323,8 +4396,13 @@ func (l *lowerer) extractAttrs(n *gotreesitter.Node) []Attr {
 	return attrs
 }
 
-func (l *lowerer) lowerAttr(n *gotreesitter.Node) (attr Attr) {
-	defer func() { attr.Span = l.span(n) }()
+func (l *lowerer) lowerAttr(n *gotreesitter.Node, inlineElement bool) (attr Attr) {
+	defer func() {
+		attr.Span = l.span(n)
+		if l.inIsland && attr.IsEvent {
+			l.readInlineIslandHandler(n, &attr, inlineElement)
+		}
+	}()
 	nameNode := l.childByField(n, "name")
 	name := ""
 	if nameNode != nil {

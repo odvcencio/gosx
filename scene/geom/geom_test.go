@@ -197,6 +197,35 @@ func TestBuildWindingAgreesWithNormals(t *testing.T) {
 	}
 }
 
+func TestPlaneTextureCoordinatesMatchScene3D(t *testing.T) {
+	mesh := Build(Params{Kind: KindPlane, Width: 6, Height: 2}, AttrUVs)
+	for i := range mesh.VertexCount() {
+		x, z := mesh.Positions[3*i], mesh.Positions[3*i+2]
+		wantU, wantV := (x+3)/6, (1-z)/2
+		if u, v := mesh.UVs[2*i], mesh.UVs[2*i+1]; u != wantU || v != wantV {
+			t.Fatalf("plane vertex (%g, %g): got UV (%g, %g), want (%g, %g)", x, z, u, v, wantU, wantV)
+		}
+	}
+}
+
+func TestBoxTextureCoordinatesMatchScene3D(t *testing.T) {
+	mesh := Build(Params{Kind: KindBox, Width: 2, Height: 2, Depth: 2}, AttrUVs|AttrNormals)
+	for i := range mesh.VertexCount() {
+		x, y, z := mesh.Positions[3*i], mesh.Positions[3*i+1], mesh.Positions[3*i+2]
+		nx, ny, nz := mesh.Normals[3*i], mesh.Normals[3*i+1], mesh.Normals[3*i+2]
+		var u, v float64
+		if ny != 0 {
+			u, v = (1+x)/2, (1+z*ny)/2
+		} else {
+			u, v = (1-x*nz+z*nx)/2, (1+y)/2
+		}
+		if mesh.UVs[2*i] != u || mesh.UVs[2*i+1] != v {
+			t.Fatalf("box vertex (%g, %g, %g) with normal (%g, %g, %g): got UV (%g, %g), want (%g, %g)",
+				x, y, z, nx, ny, nz, mesh.UVs[2*i], mesh.UVs[2*i+1], u, v)
+		}
+	}
+}
+
 // TestBuildBoundsStayInsideTheDeclaredRadius proves BoundingRadius never
 // understates a body. A broad phase that understates drops real hits, and a cull
 // that understates makes an object blink out while it is still on screen.

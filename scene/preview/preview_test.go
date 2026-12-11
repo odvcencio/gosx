@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"math"
 	"testing"
 
 	"m31labs.dev/gosx/scene"
@@ -116,4 +117,19 @@ func countImageDifferences(a, b interface {
 		}
 	}
 	return count
+}
+
+func TestAuthoredCameraRotationMatchesOrbitView(t *testing.T) {
+	props := scene.Props{
+		Controls: scene.ControlOrbit,
+		Camera: scene.PerspectiveCamera{
+			Position: scene.Vec3(0, 1, 1), FOV: 45,
+		},
+	}
+	orbit := preview.Bundle(props, preview.Options{}).Camera
+	props.Camera.Rotation = scene.Euler{X: -math.Pi / 4}
+	authored := preview.Bundle(props, preview.Options{}).Camera
+	if authored != orbit || authored.RotationX != math.Pi/4 {
+		t.Fatalf("authored camera = %+v, orbit camera = %+v", authored, orbit)
+	}
 }

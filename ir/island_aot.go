@@ -52,6 +52,11 @@ func LowerIslandAOTWithProfile(src *Program, index int, profile aot.Profile) (ao
 	if err != nil {
 		return aot.Unit{}, aotSourceError(comp, "source_graph", err.Error())
 	}
+	for _, expr := range graph.Exprs {
+		if expr.Op == program.OpOmitAttr {
+			return aot.Unit{}, aotSourceError(comp, "optional_attribute", "conditional attribute omission is handled by the island VM")
+		}
+	}
 	if err := aotGraphLimits(graph); err != nil {
 		return aot.Unit{}, aotSourceError(comp, "source_graph", err.Error())
 	}

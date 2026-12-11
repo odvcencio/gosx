@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	"m31labs.dev/gosx"
@@ -171,7 +172,15 @@ func URIToPath(uri string) string {
 	if strings.HasPrefix(uri, "file://") {
 		parsed, err := url.Parse(uri)
 		if err == nil {
-			return parsed.Path
+			path := parsed.Path
+			if filepath.Separator == '\\' {
+				if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+					path = "//" + parsed.Host + path
+				} else if strings.HasPrefix(path, "/") && filepath.VolumeName(path[1:]) != "" {
+					path = path[1:]
+				}
+			}
+			return filepath.FromSlash(path)
 		}
 	}
 	return uri

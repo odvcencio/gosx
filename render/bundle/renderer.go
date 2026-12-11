@@ -42,6 +42,7 @@ type Renderer struct {
 	surface       gpu.Surface
 	surfaceFormat gpu.TextureFormat
 	depthFormat   gpu.TextureFormat
+	srgbColors    bool
 
 	// Render-coupled compute extension (M0): external passes plus the
 	// per-frame bus of resources they publish for later passes to consume.
@@ -105,6 +106,7 @@ type Renderer struct {
 	// may recordShadowPass skip a caster-free frame. It starts false, so the
 	// first such frame still runs the pass once and clears.
 	shadowCascadesClear bool
+	shadowPCF           bool
 	// staticShadowDrawn and staticShadowKey record the static layer's last
 	// pass: it is drawn again only when the key changes. staticShadowActive is
 	// true while the current frame has a static layer, and staticShadowPassCount
@@ -388,6 +390,13 @@ type Config struct {
 	Device gpu.Device
 	// Surface is the render surface (typically a canvas). Required.
 	Surface gpu.Surface
+	// SRGBColors decodes authored base colors before lighting and presents
+	// sRGB on unorm SDR surfaces. Use it for browser-compatible SDR output.
+	SRGBColors bool
+	// ShadowPCF applies the Scene3D browser's four-tap directional shadow
+	// filter and view-depth cascade blending. The zero value uses a single
+	// hardware comparison.
+	ShadowPCF bool
 	// HDRFormat overrides automatic HDR intermediate selection when set.
 	HDRFormat gpu.TextureFormat
 	// HDRMemoryBudgetBytes controls automatic HDR format selection. Zero uses
@@ -442,6 +451,8 @@ func New(cfg Config) (*Renderer, error) {
 		surface:                      cfg.Surface,
 		surfaceFormat:                cfg.Device.PreferredSurfaceFormat(),
 		depthFormat:                  gpu.FormatDepth24Plus,
+		srgbColors:                   cfg.SRGBColors,
+		shadowPCF:                    cfg.ShadowPCF,
 		hdrFormat:                    hdrFormat,
 		surfacePipelines:             make(map[string]gpu.RenderPipeline),
 		surfaceBGLayouts:             make(map[string]gpu.BindGroupLayout),
@@ -791,6 +802,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if static.active {
 		staticParams = [4]float32{1, staticShadowDepthBias, 0, 0}
 	}
+	var shadowPCF float32
+	if r.shadowPCF {
+		shadowPCF = 1
+	}
 	r.device.Queue().WriteBuffer(r.sceneUniformBuf, 0, r.sceneUniformBytes(sceneUniformBlock{
 		viewProj:            viewProj,
 		lightViewProjs:      cascades.viewProjs,
@@ -802,7 +817,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		groundColor:         groundColor,
 		cascadeSplits:       cascades.farSplits,
 		envParams:           environmentParams(b.Environment),
-		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), 0, 0},
+		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, 0},
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
 	}))

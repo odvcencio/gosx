@@ -3,6 +3,7 @@ package route
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -253,5 +254,48 @@ func TestRenderFilePageStrictPageRejectsMissingField(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error = %v, want it to contain %q", err, want)
 		}
+	}
+}
+
+func TestStrictPageUsesCompanionGoSchemaAndReloadsIt(t *testing.T) {
+	root := t.TempDir()
+	writeRouteFile(t, root, "page.gsx", `package docs
+component Page(props: signalPageProps) {
+	return <main data-down={props.Down}>{props.Scene}</main>
+}
+`)
+	writeRouteFile(t, root, "page.server.go", `package docs
+type signalPageProps struct { Scene string; Down int }
+`)
+	writeRouteFile(t, root, "other.go", `package unrelated
+type signalPageProps struct { Bogus bool }
+`)
+	writeRouteFile(t, root, "ignored_test.go", `package docs
+type signalPageProps struct { Bogus bool }
+`)
+	page := FilePage{FilePath: filepath.Join(root, "page.gsx"), Pattern: "/"}
+	module := FileModule{
+		Load: func(*RouteContext, FilePage) (any, error) {
+			return signalPageProps{Scene: "Fourth and Long", Down: 4}, nil
+		},
+	}
+	ctx := &RouteContext{}
+	if err := prepareFileRouteContext(ctx, page, module, nil); err != nil {
+		t.Fatal(err)
+	}
+	node, err := renderFilePage(ctx, page, module, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `<main data-down="4">Fourth and Long</main>`
+	if html := gosx.RenderHTML(node); html != want {
+		t.Fatalf("rendered %q, want %q", html, want)
+	}
+
+	writeRouteFile(t, root, "page.server.go", `package docs
+type signalPageProps struct { Renamed string; Down int }
+`)
+	if _, err := renderFilePage(ctx, page, module, nil); err == nil || !strings.Contains(err.Error(), "Scene") {
+		t.Fatalf("expected an error for the renamed Scene field, got %v", err)
 	}
 }

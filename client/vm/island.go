@@ -328,18 +328,20 @@ func (island *Island) DispatchWithFlush(handlerName string, eventDataJSON string
 		})
 		return nil
 	}
-	handler, ok := island.handlers[handlerName]
-	if !ok {
+	handler, captures := island.resolveHandler(handlerName)
+	if handler == nil {
 		return nil
 	}
 	island.dispatching = true
 	defer func() { island.dispatching = false }()
 
 	island.vm.SetEventData(parseEventData(eventDataJSON))
+	island.vm.eventCaptures = captures
 	signal.Batch(func() {
 		island.evalHandlerBody(handler)
 	})
 	island.vm.ClearEventData()
+	island.vm.eventCaptures = nil
 	if flush != nil {
 		flush()
 	}
