@@ -55,15 +55,7 @@ func HTML(prefix, markup string) string {
 			case "srcset":
 				// A data URL can contain commas; leave such lists to their author.
 				if !strings.Contains(value, "data:") {
-					parts := strings.Split(value, ",")
-					for j, part := range parts {
-						fields := strings.Fields(part)
-						if len(fields) > 0 {
-							fields[0] = URL(prefix, fields[0])
-							parts[j] = strings.Join(fields, " ")
-						}
-					}
-					a.Val = strings.Join(parts, ", ")
+					a.Val = rewriteSrcset(prefix, value)
 				}
 			}
 			if (strings.HasPrefix(a.Key, "data-gosx-scene3d-") || strings.HasPrefix(a.Key, "data-gosx-navigation-")) && strings.HasSuffix(a.Key, "-url") {
@@ -79,4 +71,48 @@ func HTML(prefix, markup string) string {
 		}
 	}
 	return out.String()
+}
+
+// rewriteSrcset prefixes each candidate URL. A comma may be part of a URL,
+// so candidates are split by the WHATWG rule: the URL runs to whitespace
+// (trailing commas are separators), descriptors run to the next comma.
+func rewriteSrcset(prefix, value string) string {
+	var out []string
+	rest := value
+	for {
+		rest = strings.TrimLeft(rest, " \t\n\r\f,")
+		if rest == "" {
+			break
+		}
+		end := strings.IndexAny(rest, " \t\n\r\f")
+		var url, descriptors string
+		var hasDescriptor bool
+		if end < 0 {
+			url = strings.TrimRight(rest, ",")
+			rest = ""
+		} else {
+			url = rest[:end]
+			rest = rest[end:]
+			if strings.HasSuffix(url, ",") {
+				url = strings.TrimRight(url, ",")
+			} else {
+				// Descriptors run to the next comma.
+				rest = strings.TrimLeft(rest, " \t\n\r\f")
+				if comma := strings.Index(rest, ","); comma >= 0 {
+					descriptors = strings.TrimSpace(rest[:comma])
+					rest = rest[comma+1:]
+				} else {
+					descriptors = strings.TrimSpace(rest)
+					rest = ""
+				}
+				hasDescriptor = descriptors != ""
+			}
+		}
+		candidate := URL(prefix, url)
+		if hasDescriptor {
+			candidate += " " + strings.Join(strings.Fields(descriptors), " ")
+		}
+		out = append(out, candidate)
+	}
+	return strings.Join(out, ", ")
 }

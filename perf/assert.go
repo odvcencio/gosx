@@ -21,6 +21,9 @@ type AssertionResult struct {
 	Assertion
 	Actual float64
 	Passed bool
+	// URL identifies the measured page the assertion ran against. It is
+	// empty for legacy single-page reports that carry no page URL.
+	URL string
 }
 
 // ParseAssertion parses "p95 < 12" into an Assertion.
@@ -53,23 +56,44 @@ func ParseAssertion(expr string) (Assertion, error) {
 }
 
 // EvalAssertions evaluates all assertions against a Report.
-// Returns results with Passed set for each.
+// Returns results with Passed set for each. A multi-page report evaluates
+// every assertion against each measured page (one result per assertion per
+// page, assertion-major order); a report without Pages falls back to the
+// embedded single-page report.
 func EvalAssertions(assertions []Assertion, r *Report) []AssertionResult {
-	results := make([]AssertionResult, len(assertions))
-	for i, a := range assertions {
-		actual, ok := ResolveMetric(a.Metric, r)
-		res := AssertionResult{
-			Assertion: a,
-			Actual:    actual,
+	if r == nil || len(r.Pages) == 0 {
+		results := make([]AssertionResult, len(assertions))
+		var legacy PageReport
+		if r != nil {
+			legacy = r.PageReport
 		}
-		if ok {
-			res.Passed = compare(actual, a.Op, a.Value)
-		} else if a.Optional {
-			res.Passed = true
+		for i, a := range assertions {
+			results[i] = evalAssertionOnPage(a, &legacy)
 		}
-		results[i] = res
+		return results
+	}
+	results := make([]AssertionResult, 0, len(assertions)*len(r.Pages))
+	for _, a := range assertions {
+		for i := range r.Pages {
+			results = append(results, evalAssertionOnPage(a, &r.Pages[i]))
+		}
 	}
 	return results
+}
+
+func evalAssertionOnPage(a Assertion, p *PageReport) AssertionResult {
+	actual, ok := ResolvePageMetric(a.Metric, p)
+	res := AssertionResult{
+		Assertion: a,
+		Actual:    actual,
+		URL:       p.URL,
+	}
+	if ok {
+		res.Passed = compare(actual, a.Op, a.Value)
+	} else if a.Optional {
+		res.Passed = true
+	}
+	return res
 }
 
 // ResolveMetric extracts a named metric value from a Report.

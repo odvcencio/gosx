@@ -899,3 +899,47 @@ func TestMeasurePolicyObservationsReachGate(t *testing.T) {
 		}
 	}
 }
+
+type cookieOnSecondDocumentTransport struct {
+	base  http.RoundTripper
+	count int
+}
+
+func (c *cookieOnSecondDocumentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := c.base.RoundTrip(req)
+	if err != nil {
+		return resp, err
+	}
+	if req.URL.Path == "/counter/" {
+		c.count++
+		if c.count == 2 {
+			resp.Header.Set("Set-Cookie", "second=1")
+		}
+	}
+	return resp, nil
+}
+
+func TestMeasureSecondDocumentCookieReachesRowPolicies(t *testing.T) {
+	opts, _, _, _ := testRouteMeasurement(t)
+	transport := &cookieOnSecondDocumentTransport{base: http.DefaultTransport}
+	opts.Client = &http.Client{Transport: transport}
+	report, err := measureApp(context.Background(), opts, testBodyNormalizer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport.count < 2 {
+		t.Fatalf("document fetched %d times, want the double verification fetch", transport.count)
+	}
+	found := false
+	for _, policy := range report.Rows[0].Policies {
+		if policy.Name == "no-cookie" {
+			found = true
+			if policy.Passed {
+				t.Fatal("no-cookie passed even though the second document response set a cookie")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no-cookie policy missing from row: %+v", report.Rows[0].Policies)
+	}
+}

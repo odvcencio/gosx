@@ -67,6 +67,14 @@ for (const route of lighthousePaths) {
         throw new Error(`invalid Lighthouse ${id} for ${route} run ${index + 1}`);
       }
     }
+    // A missing category score is null (or absent), not a measured 0:
+    // validate every score `value` publishes before multiplying by 100.
+    for (const id of ['performance', 'accessibility', 'best-practices', 'seo']) {
+      const score = report.categories?.[id]?.score;
+      if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 1) {
+        throw new Error(`invalid Lighthouse category score ${id} for ${route} run ${index + 1}`);
+      }
+    }
   }
   lighthouseVersion ||= runFiles[0].lighthouseVersion || 'unknown Lighthouse';
   userAgent ||= runFiles[0].userAgent || runFiles[0].environment?.networkUserAgent || 'unknown Chrome';

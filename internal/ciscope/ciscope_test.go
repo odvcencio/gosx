@@ -2,6 +2,7 @@ package ciscope
 
 import (
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -217,5 +218,227 @@ func TestNestedModulesTestedInCI(t *testing.T) {
 		if strings.Contains(r, strings.TrimPrefix(m, "./")) {
 			t.Errorf("test-nested-modules names %s; it must discover modules instead", m)
 		}
+	}
+}
+
+// jobBlock returns the raw YAML block for a top-level job (two-space indent).
+func jobBlock(t *testing.T, raw, job string) string {
+	t.Helper()
+	lines := strings.Split(raw, "\n")
+	start := -1
+	for i, l := range lines {
+		if l == "  "+job+":" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("job %s not found", job)
+	}
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		l := lines[i]
+		if len(l) > 2 && l[:2] == "  " && l[2] != ' ' && strings.HasSuffix(l, ":") {
+			end = i
+			break
+		}
+	}
+	return strings.Join(lines[start:end], "\n")
+}
+
+func stepRun(t *testing.T, w workflow, job, name string) string {
+	t.Helper()
+	for _, s := range w.Jobs[job].Steps {
+		if s.Name == name {
+			return s.Run
+		}
+	}
+	t.Fatalf("job %s has no step %q", job, name)
+	return ""
+}
+
+// F1: the self-hosted GPU job must not run PR code; only trusted branches.
+func TestWaterWebGPUCertificationTrustedRefsOnly(t *testing.T) {
+	block := jobBlock(t, read(t, ".github/workflows/ci.yml"), "water-webgpu-certification")
+	if strings.Contains(block, "pull_request") {
+		t.Errorf("water-webgpu-certification must not be eligible on pull_request events:\n%s", block)
+	}
+	for _, want := range []string{"refs/heads/main", "refs/heads/master", "vars.WATER_WEBGPU_RUNNER"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("water-webgpu-certification if must contain %q:\n%s", want, block)
+		}
+	}
+}
+
+// F6: hardware water certification must fail, not skip, without Chrome.
+func TestWaterWebGPUCertificationRequiresChrome(t *testing.T) {
+	block := jobBlock(t, read(t, ".github/workflows/ci.yml"), "water-webgpu-certification")
+	if !strings.Contains(block, `GOSX_REQUIRE_CHROME: "1"`) {
+		t.Errorf("water-webgpu-certification must set GOSX_REQUIRE_CHROME=1:\n%s", block)
+	}
+}
+
+// F8: the required aggregate must observe the hardware certification.
+func TestAggregateRequiresWaterCertification(t *testing.T) {
+	block := jobBlock(t, read(t, ".github/workflows/ci.yml"), "test")
+	if !strings.Contains(block, "- water-webgpu-certification") {
+		t.Errorf("test aggregate needs must include water-webgpu-certification:\n%s", block)
+	}
+	for _, want := range []string{"WATER_WEBGPU_CERTIFICATION_RESULT", "water-webgpu-certification"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("test aggregate must check %q:\n%s", want, block)
+		}
+	}
+	// A skip is allowed only when the runner is disabled or the event/ref
+	// is ineligible for the trusted-only job.
+	if !strings.Contains(block, "WATER_WEBGPU_RUNNER_ENABLED") {
+		t.Errorf("test aggregate must gate the certification skip on the runner being enabled:\n%s", block)
+	}
+}
+
+// emitFlagTokens returns the path tokens of one emit_flag invocation in the
+// changed-domains step.
+func emitFlagTokens(t *testing.T, script, domain string) []string {
+	t.Helper()
+	joined := strings.ReplaceAll(script, "\\\n", " ")
+	marker := "emit_flag " + domain + " "
+	i := strings.Index(joined, marker)
+	if i < 0 {
+		t.Fatalf("changed-domains step has no emit_flag %s", domain)
+	}
+	rest := joined[i+len(marker):]
+	if j := strings.Index(rest, "emit_flag "); j >= 0 {
+		rest = rest[:j]
+	}
+	var out []string
+	for _, tok := range strings.Fields(rest) {
+		out = append(out, strings.Trim(tok, "'\""))
+	}
+	return out
+}
+
+func domainCovers(tokens []string, file string) bool {
+	for _, tok := range tokens {
+		if pat, ok := strings.CutPrefix(tok, ":(glob)"); ok {
+			if ok, _ := path.Match(pat, file); ok {
+				return true
+			}
+			if base, ok := strings.CutPrefix(pat, "**/"); ok {
+				if ok, _ := path.Match(base, file); ok {
+					return true
+				}
+			}
+			continue
+		}
+		if strings.HasSuffix(tok, "/") && strings.HasPrefix(file, tok) {
+			return true
+		}
+		if file == tok {
+			return true
+		}
+	}
+	return false
+}
+
+// F3: each changed-domain flag must cover the inputs of the jobs it gates.
+func TestChangedDomainFlagsCoverOwningJobs(t *testing.T) {
+	ci := loadWorkflow(t, "ci.yml")
+	script := stepRun(t, ci, "changes", "Detect changed domains")
+	cases := []struct {
+		file, domain string
+	}{
+		{"hub/webtransport/transport_test.go", "nested_mods"},
+		{"client/js/scene3d-readiness.test.ts", "scene3d"},
+		{"physics/parity_test.go", "wasm"},
+		{"session/session.go", "fuzz"},
+		{"server/server.go", "fuzz"},
+		{"telemetry/telemetry.go", "fuzz"},
+		{"crdt/doc.go", "fuzz"},
+		{"route/route.go", "fuzz"},
+		{"client/vm/vm.go", "fuzz"},
+		{"motion/eval.go", "wasm"},
+	}
+	for _, c := range cases {
+		if !domainCovers(emitFlagTokens(t, script, c.domain), c.file) {
+			t.Errorf("emit_flag %s does not cover %s", c.domain, c.file)
+		}
+	}
+	for _, domain := range []string{"nested_mods", "scene3d", "wasm", "fuzz", "desktop"} {
+		if domainCovers(emitFlagTokens(t, script, domain), "docs/unrelated.md") {
+			t.Errorf("emit_flag %s unexpectedly covers docs/unrelated.md", domain)
+		}
+	}
+	raw := read(t, ".github/workflows/ci.yml")
+	if !strings.Contains(jobBlock(t, raw, "go-desktop-fuzz"), "needs.changes.outputs.fuzz") {
+		t.Error("go-desktop-fuzz must run when the fuzz domain changes, independent of desktop")
+	}
+	if !strings.Contains(jobBlock(t, raw, "test"), "FUZZ") {
+		t.Error("test aggregate must gate go-desktop-fuzz skips on the fuzz flag")
+	}
+}
+
+// F4: the hosted corpus job must opt into complete-rows enforcement.
+func TestCorpusWorkflowRequiresCompleteRows(t *testing.T) {
+	raw := read(t, ".github/workflows/corpus.yml")
+	if !strings.Contains(raw, "CORPUS_REQUIRE_COMPLETE") {
+		t.Error("corpus.yml public-consumers must set CORPUS_REQUIRE_COMPLETE so SKIP rows fail")
+	}
+}
+
+// F5: a failing `go list ./...` in the release vet step must fail the step,
+// not silently vet zero packages.
+func TestReleaseVetFailsWhenPackageDiscoveryFails(t *testing.T) {
+	rel := loadWorkflow(t, "release-governed.yml")
+	script := stepRun(t, rel, "vet", "Vet production files")
+	dir := t.TempDir()
+	stub := "#!/bin/sh\nif [ \"$1\" = list ] && [ \"$2\" = ./... ]; then echo 'stub discovery failure' >&2; exit 1; fi\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Errorf("vet step succeeded despite go list failure; output:\n%s\nscript:\n%s", out, script)
+	}
+}
+
+// F2: the governed release workflow must take the historical-layout path
+// (committed bundles, no --emit) for old tags.
+func TestReleaseBrowserRuntimeHistoricalLayout(t *testing.T) {
+	rel := loadWorkflow(t, "release-governed.yml")
+	joined := strings.Join(rel.runs("browser-runtime"), "\n")
+	for _, want := range []string{"bootstrap.js", "client/js"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("browser-runtime must detect the committed-bundle layout (%q missing):\n%s", want, joined)
+		}
+	}
+}
+
+// F9: marking a draft PR ready must start the arm64 golden tests.
+func TestArm64WorkflowReadyForReview(t *testing.T) {
+	arm := loadWorkflow(t, "determinism-arm64.yml")
+	node, ok := arm.On["pull_request"]
+	if !ok {
+		t.Fatal("determinism-arm64.yml has no pull_request trigger")
+	}
+	var trigger struct {
+		Types []string `yaml:"types"`
+	}
+	if err := node.Decode(&trigger); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(trigger.Types, "ready_for_review") {
+		t.Errorf("determinism-arm64.yml pull_request types must include ready_for_review; got %v", trigger.Types)
+	}
+}
+
+// F10: for PRs the whitespace check compares the base with the checked-out
+// merge commit, not the PR head tree.
+func TestWhitespaceCheckUsesMergeCommitForPR(t *testing.T) {
+	ci := loadWorkflow(t, "ci.yml")
+	script := stepRun(t, ci, "release-gate", "Patch whitespace check")
+	if !strings.Contains(script, "git rev-parse HEAD") || !strings.Contains(script, "pull_request") {
+		t.Errorf("whitespace check must diff PRs against the merge commit (git rev-parse HEAD):\n%s", script)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/chromedp/cdproto/page"
@@ -50,7 +51,26 @@ func isExecutable(path string) bool {
 	if err != nil {
 		return false
 	}
-	return info.Mode().IsRegular() && info.Mode()&0o111 != 0
+	return executableForGOOS(path, info, runtime.GOOS)
+}
+
+// executableForGOOS applies platform executable semantics: Unix needs an
+// execute bit, while Windows reports ordinary files with read/write bits
+// only, so the extension decides there.
+func executableForGOOS(path string, info os.FileInfo, goos string) bool {
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	if goos == "windows" {
+		lower := strings.ToLower(path)
+		for _, ext := range []string{".exe", ".bat", ".cmd", ".com"} {
+			if strings.HasSuffix(lower, ext) {
+				return true
+			}
+		}
+		return false
+	}
+	return info.Mode()&0o111 != 0
 }
 
 // Options choose the browser Launch opens a tab in.

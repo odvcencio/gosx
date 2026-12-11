@@ -52,7 +52,7 @@ func walkActiveDocuments(tree *DocumentTree, visit func(*html.Node, map[string]s
 		if err := doc.Walk(func(node *html.Node, attrs map[string]string, _ int) error {
 			if node.Type == html.ElementNode {
 				for key, value := range attrs {
-					url := key != "srcdoc" && javascriptURL(value)
+					url := key != "srcdoc" && javascriptURLAttribute(node.Data, key) && javascriptURL(value)
 					if node.Namespace == "" && node.Data == "iframe" && key == "src" {
 						_, embedded := attrs["srcdoc"]
 						url = url && !embedded && scriptsAllowed(attrs)

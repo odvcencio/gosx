@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/debugger"
@@ -89,31 +90,7 @@ func CaptureCoverage(d *Driver, during func() error) ([]CoverageEntry, error) {
 			// Script might have been GC'd or from a worker — skip.
 			continue
 		}
-		total := len(src)
-		// Correct coverage algorithm for Chrome's block format:
-		//
-		// Per function, range[0] is the whole function body with its
-		// call count; inner ranges are conditional blocks within. With
-		// CallCount disabled, count is 0 for unexecuted blocks and 1
-		// for executed ones.
-		//
-		// Compute USED as (total script length) − (bytes covered by a
-		// count=0 range). This works because Chrome's block ranges are
-		// non-overlapping leaves when count is 0 (if a block never ran,
-		// no child range was emitted inside it). It also correctly
-		// handles whole-function count=0 ranges (never-called funcs).
-		unused := 0
-		for _, fn := range sc.Functions {
-			for _, r := range fn.Ranges {
-				if r.Count == 0 {
-					unused += int(r.EndOffset - r.StartOffset)
-				}
-			}
-		}
-		used := total - unused
-		if used < 0 {
-			used = 0
-		}
+		total, used := coverageUsedBytes(src, sc.Functions)
 		a, ok := sums[sc.URL]
 		if !ok {
 			a = &agg{url: sc.URL}
@@ -151,6 +128,68 @@ func CaptureCoverage(d *Driver, during func() error) ([]CoverageEntry, error) {
 		return out[i].UnusedBytes > out[j].UnusedBytes
 	})
 	return out, cbErr
+}
+
+// coverageUsedBytes returns the total UTF-8 byte length of src and how many
+// of those bytes executed. V8 range offsets are UTF-16 code-unit offsets,
+// so they are converted to byte offsets before subtracting: a non-ASCII
+// character inside an unused range must not read as used bytes.
+//
+// Correct coverage algorithm for Chrome's block format: per function,
+// range[0] is the whole function body with its call count; inner ranges are
+// conditional blocks within. With CallCount disabled, count is 0 for
+// unexecuted blocks and 1 for executed ones. USED is (total script length)
+// minus the bytes covered by count=0 ranges, which works because Chrome's
+// block ranges are non-overlapping leaves when count is 0. It also correctly
+// handles whole-function count=0 ranges (never-called funcs).
+func coverageUsedBytes(src string, functions []*profiler.FunctionCoverage) (total int, used int) {
+	total = len(src)
+	offsets := utf16ByteOffsets(src)
+	toByte := func(unitOffset int64) int {
+		if unitOffset < 0 {
+			return 0
+		}
+		if unitOffset >= int64(len(offsets)) {
+			return total
+		}
+		return offsets[unitOffset]
+	}
+	unused := 0
+	for _, fn := range functions {
+		if fn == nil {
+			continue
+		}
+		for _, r := range fn.Ranges {
+			if r == nil {
+				continue
+			}
+			if r.Count == 0 {
+				unused += toByte(r.EndOffset) - toByte(r.StartOffset)
+			}
+		}
+	}
+	used = total - unused
+	if used < 0 {
+		used = 0
+	}
+	return total, used
+}
+
+// utf16ByteOffsets maps each UTF-16 code-unit offset in src to the UTF-8
+// byte offset of the corresponding position. Offsets inside a surrogate
+// pair (which cannot bound a V8 range) map to the rune's end byte.
+func utf16ByteOffsets(src string) []int {
+	offsets := make([]int, 0, len(src)+1)
+	offsets = append(offsets, 0)
+	byteOffset := 0
+	for _, r := range src {
+		byteOffset += utf8.RuneLen(r)
+		offsets = append(offsets, byteOffset)
+		if r > 0xFFFF {
+			offsets = append(offsets, byteOffset)
+		}
+	}
+	return offsets
 }
 
 // FormatCoverageSummary renders a coverage slice as a table fragment.

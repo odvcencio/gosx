@@ -16,6 +16,14 @@ func TestProbeScansMaterialsPostEffectsWarmupAndSurfaceDataTextures(t *testing.T
 	if !Decode(rawPost).NeedsSelenaLighting() {
 		t.Fatal("expected PostEffects customPost with exposure context to request selena-lighting")
 	}
+	for _, raw := range []string{
+		`{"scene":{"postEffects":["taa",{"kind":"customPost","shaderLayout":{"context":["exposure"]}}]}}`,
+		`{"scene":{"postEffects":[{"kind":"customPost","shaderLayout":{"context":["exposure"]}},"taa"]}}`,
+	} {
+		if !Decode(json.RawMessage(raw)).NeedsSelenaLighting() {
+			t.Fatalf("string postEffects sibling hid customPost lighting: %s", raw)
+		}
+	}
 
 	rawWarmup := json.RawMessage(`{"scene":{"shaderWarmup":{"materials":[{"shaderLayout":{"textures":[{"name":"depth","engine":"opaqueDepth"}]}}]}}}`)
 	if !Decode(rawWarmup).NeedsSelenaLighting() {

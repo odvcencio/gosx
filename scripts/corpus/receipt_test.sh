@@ -46,6 +46,7 @@ mention() { # name file pattern
 
 o="$(mkrun complete)"; runreceipt "$o" "$D/known-none.tsv" v0.63.0; check "complete run passes the gate" 0 $?
 jq -e '.complete == true and .gosx.commit == "'$SHA'" and .runner_version == "2" and (.consumers | length) == 2' "$o/receipt.json" >/dev/null; check "receipt carries commit, runner version, consumers" 0 $?
+jq -e '.consumers[0].checks[0].detail == "" and .consumers[0].checks[0].log == "logs/game-resolve.log"' "$o/receipt.json" >/dev/null; check "passing row keeps empty detail and exact log path" 0 $?
 validate "$o" $SHA v0.63.0; check "validator accepts the complete receipt" 0 $?
 validate "$o" fedcba9876543210fedcba9876543210fedcba98 v0.63.0; check "validator rejects a receipt for another commit" 1 $?
 mention "  names the commit mismatch" "$o/validate.out" "receipt is for GoSX commit"
@@ -71,6 +72,14 @@ o="$(mkrun waived)"; setcell "$o" game test FAIL PASS "x"
 runreceipt "$o" "$D/known-live.tsv" v0.63.0; check "an unexpired waiver passes the gate" 0 $?
 jq -e '.waivers[0].expires == "v0.64.0" and (.waivers[0].known_row | startswith("game\ttest"))' "$o/receipt.json" >/dev/null; check "receipt records the waiver and its known.tsv row" 0 $?
 validate "$o" $SHA v0.63.0; check "validator accepts an unexpired waiver" 0 $?
+
+printf 'game\ttest\treason\tapp/x:TestA\tv0.64.0\n' >"$D/known-named.tsv"
+o="$(mkrun timeoutnamed)"; setcell "$o" game test TIMEOUT PASS "x"
+printf -- '--- FAIL: TestA (0.1s)\nFAIL\nFAIL\tapp/x\t0.2s\n' >"$o/logs/game-test.log"
+runreceipt "$o" "$D/known-named.tsv" v0.63.0; check "named waiver cannot excuse TIMEOUT" 1 $?
+mention "  names timeout without waiver" "$o/stderr" "TIMEOUT without a waiver"
+o2="$(mkrun timeoutwhole)"; setcell "$o2" game test TIMEOUT PASS "x"
+runreceipt "$o2" "$D/known-live.tsv" v0.63.0; check "whole-check waiver still excuses TIMEOUT" 0 $?
 
 o="$(mkrun expired)"; setcell "$o" game test FAIL PASS "x"
 runreceipt "$o" "$D/known-expired.tsv" v0.63.0; check "an expired waiver fails the gate" 1 $?
@@ -98,5 +107,21 @@ ev; check "evidence: a newer failure status overrides an older success" 1 $?
 mkstatus '[{"context":"ci/corpus-release","state":"success","description":"receipt sha256=deadbeef"}]'
 ev; check "evidence: status bound to another receipt" 1 $?
 mention "  names the digest mismatch" "$D/ev.out" "supplied receipt is sha256="
+
+# evidence.sh status must fail (and print no description) for a missing
+# or malformed receipt instead of hashing empty input.
+if "$HERE/evidence.sh" status "$D/no-such-receipt.json" >"$D/status-missing.out" 2>/dev/null; then
+  echo "FAIL evidence status accepted missing receipt"; fails=$((fails+1))
+else
+  echo "ok   evidence status rejects missing receipt"
+fi
+if [ -s "$D/status-missing.out" ]; then echo "FAIL evidence status printed description for missing receipt"; fails=$((fails+1)); fi
+printf 'not json\n' >"$D/bad-receipt.json"
+if "$HERE/evidence.sh" status "$D/bad-receipt.json" >"$D/status-bad.out" 2>/dev/null; then
+  echo "FAIL evidence status accepted malformed receipt"; fails=$((fails+1))
+else
+  echo "ok   evidence status rejects malformed receipt"
+fi
+if [ -s "$D/status-bad.out" ]; then echo "FAIL evidence status printed description for malformed receipt"; fails=$((fails+1)); fi
 
 exit $((fails > 0))

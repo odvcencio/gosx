@@ -2,14 +2,22 @@ package wire
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/andybalholm/brotli"
 )
+
+// gzipWriter is a tiny test helper producing identity gzip streams.
+func gzipWriter(w io.Writer) *gzip.Writer { return gzip.NewWriter(w) }
 
 func TestIsHashedURL(t *testing.T) {
 	for _, tc := range []struct {
@@ -450,4 +458,180 @@ func TestOnDemandURLsResolveAgainstThePage(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFetchOnceEnforcesWireAndDecodedLimits(t *testing.T) {
+	oldWire, oldDecoded := maxWireResponseBytes, maxDecodedResponseBytes
+	t.Cleanup(func() { maxWireResponseBytes, maxDecodedResponseBytes = oldWire, oldDecoded })
+	maxWireResponseBytes, maxDecodedResponseBytes = 64, 64
+
+	gzipBytes := func(data []byte) []byte {
+		var buf bytes.Buffer
+		w := gzipWriter(&buf)
+		_, _ = w.Write(data)
+		_ = w.Close()
+		return buf.Bytes()
+	}
+
+	// Exactly at both limits succeeds.
+	atLimit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(bytes.Repeat([]byte("a"), 64))
+	}))
+	defer atLimit.Close()
+	res, body, _, _, err := fetchOnce(context.Background(), atLimit.Client(), MobileUserAgent, atLimit.URL, "navigation")
+	if err != nil {
+		t.Fatalf("body at the limit failed: %v", err)
+	}
+	if res.WireBytes != 64 || len(body) != 64 {
+		t.Fatalf("at-limit fetch = wire %d decoded %d, want 64/64", res.WireBytes, len(body))
+	}
+
+	// One byte over the wire limit fails.
+	overWire := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(bytes.Repeat([]byte("a"), 65))
+	}))
+	defer overWire.Close()
+	if _, _, _, _, err := fetchOnce(context.Background(), overWire.Client(), MobileUserAgent, overWire.URL, "navigation"); err == nil {
+		t.Fatal("wire body one byte over the limit succeeded, want error")
+	}
+
+	// Wire bytes fit but the decoded body overflows (gzip bomb shape).
+	overDecoded := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(gzipBytes(bytes.Repeat([]byte("b"), 4096)))
+	}))
+	defer overDecoded.Close()
+	if _, _, _, _, err := fetchOnce(context.Background(), overDecoded.Client(), MobileUserAgent, overDecoded.URL, "navigation"); err == nil {
+		t.Fatal("decoded body over the limit succeeded, want error")
+	}
+}
+
+func TestCrawlResolvesReferencesAgainstBaseHref(t *testing.T) {
+	var staticHits, shopHits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/shop/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><html><head><base href="/static/"><script src="app.js"></script></head><body></body></html>`))
+	})
+	mux.HandleFunc("/static/app.js", func(w http.ResponseWriter, r *http.Request) {
+		staticHits++
+		w.Write([]byte(strings.Repeat("s", 111)))
+	})
+	mux.HandleFunc("/shop/app.js", func(w http.ResponseWriter, r *http.Request) {
+		shopHits++
+		w.Write([]byte(strings.Repeat("x", 999)))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	route, err := Crawl(context.Background(), Options{}, "app", srv.URL, "/shop/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staticHits != 1 || shopHits != 0 {
+		t.Fatalf("app.js hits: /static=%d /shop=%d, want 1/0", staticHits, shopHits)
+	}
+	var script *Resource
+	for i := range route.Resources {
+		if route.Resources[i].Kind == KindScript {
+			script = &route.Resources[i]
+		}
+	}
+	if script == nil || script.URL != "/static/app.js" || script.WireBytes != 111 {
+		t.Fatalf("script resource = %+v, want /static/app.js with 111 wire bytes", script)
+	}
+}
+
+func TestCrawlSkipsOrdinaryTemplateContents(t *testing.T) {
+	var requests, unusedHits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><html><body><template><script src="/unused.js"></script></template></body></html>`))
+	})
+	mux.HandleFunc("/unused.js", func(w http.ResponseWriter, r *http.Request) {
+		unusedHits++
+		w.WriteHeader(404)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	route, err := Crawl(context.Background(), Options{}, "app", srv.URL, "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unusedHits != 0 {
+		t.Fatalf("/unused.js fetched %d times, want 0", unusedHits)
+	}
+	if requests != 1 || route.Requests != 1 {
+		t.Fatalf("document requests = %d (route %d), want exactly the document", requests, route.Requests)
+	}
+}
+
+func TestCrawlFetchesEcmascriptTypedScriptsOnly(t *testing.T) {
+	var appHits, dataHits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><html><head><script type="application/ecmascript" src="/app.js"></script><script type="application/json" src="/data.js"></script></head></html>`))
+	})
+	mux.HandleFunc("/app.js", func(w http.ResponseWriter, r *http.Request) {
+		appHits++
+		w.Write([]byte("app();"))
+	})
+	mux.HandleFunc("/data.js", func(w http.ResponseWriter, r *http.Request) {
+		dataHits++
+		w.Write([]byte("{}"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	route, err := Crawl(context.Background(), Options{}, "app", srv.URL, "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if appHits != 1 {
+		t.Fatalf("application/ecmascript script hits = %d, want 1", appHits)
+	}
+	if dataHits != 0 {
+		t.Fatalf("application/json script hits = %d, want 0", dataHits)
+	}
+	if len(route.Resources) != 1 || route.Resources[0].URL != "/app.js" {
+		t.Fatalf("resources = %+v, want only /app.js", route.Resources)
+	}
+}
+
+func TestCrawlReleasesIdleConnections(t *testing.T) {
+	open := 0
+	var mu sync.Mutex
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte("<!doctype html><html><body>ok</body></html>"))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch state {
+		case http.StateNew:
+			open++
+		case http.StateClosed:
+			open--
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	if _, err := Crawl(context.Background(), Options{}, "app", srv.URL, "/"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := open
+		mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Fatalf("%d idle connection(s) still open after crawl returned", open)
 }

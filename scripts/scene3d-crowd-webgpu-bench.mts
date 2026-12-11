@@ -368,3 +368,4 @@ for (const [backend, list] of Object.entries(results)) {
   }
 }
 console.log(JSON.stringify(results, (key, value) => (key === 'last' ? undefined : value)));
+if (Object.values(results).flat().some((r: any) => r.error)) process.exitCode = 1;

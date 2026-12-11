@@ -246,9 +246,17 @@ func (p *Probe) postEffectRecords() []Record {
 		if len(bytes.TrimSpace(field)) == 0 {
 			continue
 		}
-		var list []Record
-		if json.Unmarshal(field, &list) == nil {
-			out = append(out, list...)
+		// Decode entries individually: one malformed entry (for example a
+		// plain-string kind) must not discard usable siblings such as a
+		// customPost object, matching the browser's normalizer.
+		var entries []json.RawMessage
+		if json.Unmarshal(field, &entries) == nil {
+			for _, entry := range entries {
+				var rec Record
+				if json.Unmarshal(entry, &rec) == nil {
+					out = append(out, rec)
+				}
+			}
 		}
 	}
 	return out

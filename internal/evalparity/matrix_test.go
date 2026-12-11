@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +42,36 @@ func TestSupportMatrixUpToDate(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Fatalf("%s is out of date; regenerate it with:\n\tgo test ./internal/evalparity/... -run TestSupportMatrixUpToDate -update", path)
+	}
+}
+
+func TestGenerateMatrixEscapesPipesInCells(t *testing.T) {
+	c := Case{ID: "bool_or_nonbool_string_fallback", Expr: `props.S || "fallback"`, Want: "a|b", Category: "test"}
+	out := GenerateMatrix([]Case{c})
+	var row string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "bool_or_nonbool_string_fallback") && strings.HasPrefix(line, "| `") {
+			row = line
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("no table row in matrix:\n%s", out)
+	}
+	if !strings.Contains(row, `props.S \|\| "fallback"`) {
+		t.Fatalf("expression pipes not escaped in row: %s", row)
+	}
+	if !strings.Contains(row, "a\\|b") {
+		t.Fatalf("result pipes not escaped in row: %s", row)
+	}
+	// 5 cells => 6 delimiters, counting only unescaped pipes.
+	unescaped := 0
+	for i := 0; i < len(row); i++ {
+		if row[i] == '|' && (i == 0 || row[i-1] != '\\') {
+			unescaped++
+		}
+	}
+	if unescaped != 6 {
+		t.Fatalf("row has %d unescaped delimiters, want 6 (5 cells): %s", unescaped, row)
 	}
 }

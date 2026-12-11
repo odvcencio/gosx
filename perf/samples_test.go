@@ -172,3 +172,36 @@ func TestMedianTimingIgnoresMissingLoadTimings(t *testing.T) {
 		t.Fatal("all-zero lcp stays 0")
 	}
 }
+
+func TestSampleTimingsUnavailableReadingsDoNotBecomeZero(t *testing.T) {
+	unavailable := timedPage(900, 0, 1)
+	unavailable.MetricAvailability = &MetricAvailability{Navigation: true, LCP: true, Network: true}
+	report := &Report{Pages: []PageReport{timedPage(900, 180, 1000)}}
+	sampleTimings(&Scenario{diagnostics: &bytes.Buffer{}}, report, 3, func(*Scenario) (*Report, error) {
+		return &Report{Pages: []PageReport{unavailable}}, nil
+	})
+	page := report.Pages[0]
+	if page.TotalBlockingTimeMs != 180 {
+		t.Fatalf("TBT median = %v, want 180 (only measured reading)", page.TotalBlockingTimeMs)
+	}
+	if page.MetricAvailability == nil || !page.MetricAvailability.LongTasks {
+		t.Fatalf("TBT must stay available after a measured median: %+v", page.MetricAvailability)
+	}
+}
+
+func TestSampleTimingsMeasuredZerosStayMeasured(t *testing.T) {
+	report := &Report{Pages: []PageReport{timedPage(900, 0, 1000)}}
+	sampleTimings(&Scenario{diagnostics: &bytes.Buffer{}}, report, 3, func(*Scenario) (*Report, error) {
+		return &Report{Pages: []PageReport{timedPage(900, 0, 1)}}, nil
+	})
+	page := report.Pages[0]
+	if page.TotalBlockingTimeMs != 0 {
+		t.Fatalf("TBT median = %v, want measured 0", page.TotalBlockingTimeMs)
+	}
+	if page.MetricAvailability == nil || !page.MetricAvailability.LongTasks {
+		t.Fatalf("measured zero TBT must stay available: %+v", page.MetricAvailability)
+	}
+	if _, ok := ResolvePageMetric("tbt", &page); !ok {
+		t.Fatal("tbt assertion metric must resolve for a measured zero")
+	}
+}

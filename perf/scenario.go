@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -346,7 +347,9 @@ func RunScenario(s *Scenario) (*Report, error) {
 	if len(s.Interactions) > 0 && len(s.URLs) > 0 {
 		lastIdx := len(report.Pages) - 1
 		for _, inter := range s.Interactions {
-			metric, err := runInteraction(d, inter)
+			interactionD, interactionCancel := interactionDriver(d, s.Timeout)
+			metric, err := runInteraction(interactionD, inter)
+			interactionCancel()
 			if err != nil {
 				finalizeScenarioReport(report)
 				return report, fmt.Errorf("interaction %s %s: %w", inter.Kind, inter.Selector, err)
@@ -594,7 +597,35 @@ func scene3DSurfacePresent(d *Driver) bool {
 	return err == nil && present
 }
 
+// interactionDriver bounds one interaction phase with a fresh timeout. The
+// route drivers carried the per-route deadline, which is canceled by now,
+// so reusing the scenario driver would wait without a deadline.
+func interactionDriver(d *Driver, timeout time.Duration) (*Driver, context.CancelFunc) {
+	return d.WithOperationContext(context.Background(), timeout)
+}
+
+// parseScrollPixels parses a scroll interaction value. The whole value must
+// be a signed decimal pixel count; anything else is an error rather than a
+// silent zero-pixel scroll.
+func parseScrollPixels(value string) (int, error) {
+	pixels, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid scroll pixels %q: %w", value, err)
+	}
+	return pixels, nil
+}
+
 func runInteraction(d *Driver, inter Interaction) (*InteractionMetric, error) {
+	// Validate scroll input before touching the driver so bad input fails
+	// without a misleading successful zero-pixel interaction.
+	scrollPixels := 0
+	if inter.Kind == "scroll" {
+		pixels, err := parseScrollPixels(inter.Value)
+		if err != nil {
+			return nil, err
+		}
+		scrollPixels = pixels
+	}
 	// Clear dispatch log before interaction so we measure only this one.
 	_ = d.Evaluate(`window.__gosx_perf && (window.__gosx_perf.dispatchLog = [])`, nil)
 
@@ -609,8 +640,7 @@ func runInteraction(d *Driver, inter Interaction) (*InteractionMetric, error) {
 			return nil, err
 		}
 	case "scroll":
-		pixels := 0
-		fmt.Sscanf(inter.Value, "%d", &pixels)
+		pixels := scrollPixels
 		if err := Scroll(d, pixels); err != nil {
 			return nil, err
 		}

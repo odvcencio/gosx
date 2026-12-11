@@ -227,6 +227,53 @@ func TestPublicationPreservesNewFileAfterValidation(t *testing.T) {
 	}
 }
 
+// An editor save landing between revalidate and the rename is captured
+// by the rename into the backup. The installer must detect that the
+// backup no longer matches the revalidated bytes and restore the
+// editor save instead of deleting it during cleanup.
+func TestEditorSaveCapturedByRenameIsRestored(t *testing.T) {
+	root := testAppRoot(t)
+	catalog := mustCatalog(t)
+	if _, err := catalog.Add(root, "button", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	catalog = advancedCatalog(catalog)
+	target := filepath.Join(root, "app/ui/button.gsx")
+	_, err := catalog.add(root, "button", AddOptions{Update: true}, func(phase string, i int) error {
+		if phase == "publish" && i == 0 {
+			backups, err := filepath.Glob(filepath.Join(root, "app/ui", ".gosx-ui-backup-*"))
+			if err != nil || len(backups) != 1 {
+				return fmt.Errorf("backups=%v err=%v", backups, err)
+			}
+			// Simulate the rename having captured the editor's save:
+			// the backup now holds editor bytes, not the revalidated ones.
+			return os.WriteFile(backups[0], []byte("editor save\n"), 0644)
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("editor save captured by rename was published over")
+	}
+	if got := string(mustRead(t, target)); got != "editor save\n" {
+		t.Fatalf("editor bytes lost: %q", got)
+	}
+}
+
+func TestUnifiedDiffShowsFinalNewlineChange(t *testing.T) {
+	for _, tc := range []struct{ current, desired string }{
+		{"x", "x\n"},
+		{"x\n", "x"},
+	} {
+		patch := unifiedDiff([]byte(tc.current), []byte(tc.desired), "app/ui/button.gsx")
+		if !strings.Contains(patch, "No newline at end of file") {
+			t.Fatalf("patch for %q -> %q hides newline change:\n%s", tc.current, tc.desired, patch)
+		}
+		if !strings.Contains(patch, "-x") || !strings.Contains(patch, "+x") {
+			t.Fatalf("patch for %q -> %q lacks +/- lines:\n%s", tc.current, tc.desired, patch)
+		}
+	}
+}
+
 func TestRollbackFailureRetainsRecoverableOriginalsAndBlocksNextAdd(t *testing.T) {
 	root := testAppRoot(t)
 	catalog := mustCatalog(t)

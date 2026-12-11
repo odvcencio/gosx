@@ -80,7 +80,9 @@ await page.route('http://localhost/**', route => route.fulfill({ contentType: 't
 await page.goto('http://localhost/');
 const compatibility = fs.existsSync(path.join(root, 'host-compat.js')) ? 'host-compat.js' : '../runtime/host/host-compat.js';
 for (const file of [compatibility, 'bootstrap.js', 'bootstrap-feature-scene3d-animation.js', 'bootstrap-feature-scene3d-vessel.js', ...(backendName === 'webgpu' ? ['bootstrap-feature-scene3d-webgpu.js'] : [])]) {
-  await page.addScriptTag({ path: file.startsWith('bootstrap') ? builtFile(file) : path.join(root, file) });
+  // An explicit SCENE3D_JS_DIR selects every bundle, not only the
+  // compatibility script; the built checkout is the default source.
+  await page.addScriptTag({ path: file.startsWith('bootstrap') && !process.env.SCENE3D_JS_DIR ? builtFile(file) : path.join(root, file) });
 }
 await page.waitForFunction(() => window.__gosx_scene3d_api && window.__gosx_scene3d_animation_api && window.__gosx_scene3d_vessel_cutaway_api, null, { timeout: 10000 });
 

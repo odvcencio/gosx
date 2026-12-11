@@ -264,3 +264,30 @@ func TestWaitFramesReturnsWhenTheConditionHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClockStepBoundCoversStalledRenderer(t *testing.T) {
+	p := clockPage(t, "") // skips unless a Chrome is configured
+	c := p.Clock()
+	if err := c.Take(1000.0 / 30); err != nil {
+		t.Fatal(err)
+	}
+	// Stall the renderer main thread: CDP evaluations never answer.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = chromedp.Run(p.Ctx, chromedp.Evaluate(`for (;;) {}`, nil))
+	}()
+	// Give the loop a moment to start.
+	time.Sleep(100 * time.Millisecond)
+	c.Bound = 250 * time.Millisecond
+	start := time.Now()
+	err := c.Step(1)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("Step succeeded against a stalled renderer")
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("Step took %v past a 250ms bound against a stalled renderer: %v", elapsed, err)
+	}
+	_ = done
+}
