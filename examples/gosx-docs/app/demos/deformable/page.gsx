@@ -14,6 +14,21 @@ func Page() Node {
 			</div>
 			<a href="/demos">All demos</a>
 		</header>
+		<div class="deformable-preview" role="status">
+			<img
+				src="/demos/posters/deformable.webp"
+				alt="A frame from Hero Cloth showing a sheet draped over a moving sphere and a brass arm."
+				width="960"
+				height="600"
+				loading="lazy"
+			 />
+			<div>
+				<h2>Hero Cloth preview</h2>
+				<p>Live deformable simulation requires WebGPU. This browser can’t start it here.</p>
+				<a href="/demos/eulerian" data-gosx-native="true">Try the live smoke simulation →</a>
+				<a href="/docs/scene3d" data-gosx-link="true">Read the Scene3D guide →</a>
+			</div>
+		</div>
 		<nav class="deformable-nav" aria-label="Scenes">
 			<Each of={data.presets} as="choice">
 				<a href={choice.Href} aria-current={choice.Current ? "true" : nil}>{choice.Label}</a>
