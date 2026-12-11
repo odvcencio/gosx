@@ -290,6 +290,25 @@ type MediaInfo struct {
 	ExpectedUploadBytes int64  `json:"expectedUploadBytes,omitempty"`
 }
 
+// commonDirectory returns the deepest directory containing every dir.
+func commonDirectory(dirs []string) string {
+	if len(dirs) == 0 {
+		return "."
+	}
+	common := filepath.Clean(dirs[0])
+	for _, dir := range dirs[1:] {
+		dir = filepath.Clean(dir)
+		for common != dir && !strings.HasPrefix(dir, common+string(os.PathSeparator)) {
+			parent := filepath.Dir(common)
+			if parent == common {
+				return common
+			}
+			common = parent
+		}
+	}
+	return common
+}
+
 // Plan scans roots and returns a low-memory asset optimization plan.
 func Plan(roots []string, opts Options) (Report, error) {
 	opts = normalizeOptions(opts)
@@ -297,6 +316,25 @@ func Plan(roots []string, opts Options) (Report, error) {
 		roots = []string{"."}
 	}
 	report := Report{SchemaVersion: SchemaVersion, Assets: []Asset{}}
+	// Asset paths are relative to the common directory of every root, so
+	// Execute can resolve each one against a single base. A file root
+	// contributes its containing directory.
+	var rootBases []string
+	for _, root := range roots {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			continue
+		}
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(absRoot); err == nil && !info.IsDir() {
+			absRoot = filepath.Dir(absRoot)
+		}
+		rootBases = append(rootBases, absRoot)
+	}
+	commonBase := commonDirectory(rootBases)
 	for _, root := range roots {
 		root = strings.TrimSpace(root)
 		if root == "" {
@@ -312,7 +350,7 @@ func Plan(roots []string, opts Options) (Report, error) {
 			return Report{}, fmt.Errorf("stat %s: %w", root, err)
 		}
 		if !info.IsDir() {
-			asset, ok, err := planFile(absRoot, filepath.Dir(absRoot), opts)
+			asset, ok, err := planFile(absRoot, commonBase, opts)
 			if err != nil {
 				return Report{}, err
 			}
@@ -332,7 +370,7 @@ func Plan(roots []string, opts Options) (Report, error) {
 				}
 				return nil
 			}
-			asset, ok, err := planFile(path, absRoot, opts)
+			asset, ok, err := planFile(path, commonBase, opts)
 			if err != nil {
 				return err
 			}

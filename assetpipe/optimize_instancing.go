@@ -72,9 +72,13 @@ func findInstanceGroups(document *gltfedit.Document, threshold int) []instanceGr
 	for i := range sceneOf {
 		sceneOf[i] = -1
 	}
+	multiScene := make([]bool, len(document.Nodes))
 	for sceneIndex, scene := range document.Scenes {
 		for _, root := range scene.Nodes {
 			if root >= 0 && root < len(sceneOf) {
+				if sceneOf[root] >= 0 && sceneOf[root] != sceneIndex {
+					multiScene[root] = true
+				}
 				sceneOf[root] = sceneIndex
 			}
 		}
@@ -119,7 +123,7 @@ func findInstanceGroups(document *gltfedit.Document, threshold int) []instanceGr
 			// triple can express. Leave those nodes alone.
 			continue
 		}
-		if animated[index] || joint[index] || multiParent[index] {
+		if animated[index] || joint[index] || multiParent[index] || multiScene[index] {
 			continue
 		}
 		bucket := key{parent: parents[index], scene: sceneOf[index], mesh: *node.Mesh}
@@ -142,7 +146,10 @@ func findInstanceGroups(document *gltfedit.Document, threshold int) []instanceGr
 		if out[i].mesh != out[j].mesh {
 			return out[i].mesh < out[j].mesh
 		}
-		return out[i].parent < out[j].parent
+		if out[i].parent != out[j].parent {
+			return out[i].parent < out[j].parent
+		}
+		return out[i].scene < out[j].scene
 	})
 	return out
 }

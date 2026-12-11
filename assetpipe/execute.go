@@ -1,6 +1,7 @@
 package assetpipe
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -111,6 +112,31 @@ type ActionResult struct {
 	Metrics     map[string]string `json:"metrics,omitempty"`
 }
 
+// reportBaseRoot returns the common directory of a report's roots, which is
+// the base every asset path in the report is relative to. A root that names
+// a file contributes its containing directory.
+func reportBaseRoot(roots []string) string {
+	var bases []string
+	for _, root := range roots {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			continue
+		}
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(absRoot); err == nil && !info.IsDir() {
+			absRoot = filepath.Dir(absRoot)
+		}
+		bases = append(bases, absRoot)
+	}
+	if len(bases) == 0 {
+		return ""
+	}
+	return commonDirectory(bases)
+}
+
 // executor runs one action for one asset.
 type executor struct {
 	action string
@@ -140,6 +166,7 @@ type executeContext struct {
 	peakReadBytes int64
 	cache         *buildCache
 	sourceCache   map[string][]byte
+	externalCache map[string][]byte
 	written       map[string][]byte
 }
 
@@ -154,7 +181,10 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 	start := time.Now()
 	root := strings.TrimSpace(opts.Root)
 	if root == "" && len(report.Roots) > 0 {
-		root = report.Roots[0]
+		root = reportBaseRoot(report.Roots)
+		if root == "" {
+			root = report.Roots[0]
+		}
 	}
 	if root == "" {
 		return report, ExecutionReport{}, fmt.Errorf("assetpipe: execute needs a root directory")
@@ -423,7 +453,10 @@ func (c *executeContext) readSource(relPath string) ([]byte, error) {
 // writeOutput writes one generated file below the output directory and
 // returns its size.
 func (c *executeContext) writeOutput(relURI string, data []byte) (int64, error) {
-	path := filepath.Join(c.outputDir, filepath.FromSlash(relURI))
+	path, err := rootedOutputPath(c.outputDir, relURI)
+	if err != nil {
+		return 0, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, fmt.Errorf("create output directory: %w", err)
 	}
@@ -520,49 +553,99 @@ func computeActionCacheKey(ctx *executeContext, asset Asset, action string) (str
 			Path string     `json:"path"`
 			Opts LODOptions `json:"opts"`
 		}{Path: asset.Path, Opts: ctx.opts.LOD}
-		extra = append(extra, gltfExternalDigest(ctx, asset, src)...)
+		digest, err := gltfExternalDigest(ctx, asset, src)
+		if err != nil {
+			return "", err
+		}
+		extra = append(extra, digest...)
 	case "optimize-mesh":
 		optsPayload = struct {
 			Path string          `json:"path"`
 			URI  string          `json:"uri"`
 			Opts OptimizeOptions `json:"opts"`
 		}{Path: asset.Path, URI: plannedVariantURI(asset, "optimize-mesh", ".opt", ".glb"), Opts: ctx.opts.Optimize}
-		extra = append(extra, gltfExternalDigest(ctx, asset, src)...)
+		digest, err := gltfExternalDigest(ctx, asset, src)
+		if err != nil {
+			return "", err
+		}
+		extra = append(extra, digest...)
 	case "meshopt-compress":
 		optsPayload = struct {
 			Path string `json:"path"`
 			URI  string `json:"uri"`
 		}{Path: asset.Path, URI: plannedVariantURI(asset, "meshopt-compress", ".meshopt", ".glb")}
-		extra = append(extra, gltfExternalDigest(ctx, asset, src)...)
+		digest, err := gltfExternalDigest(ctx, asset, src)
+		if err != nil {
+			return "", err
+		}
+		extra = append(extra, digest...)
 	default:
 		return "", nil
 	}
 	return hashJSONKey(action, optsPayload, extra...)
 }
 
-func gltfExternalDigest(ctx *executeContext, asset Asset, src []byte) [][]byte {
-	if asset.Kind != "gltf" {
-		return nil
+// gltfExternalDigest hashes the external buffers a glTF (JSON or GLB)
+// document references, through the same bounded resolver the actions use.
+// Errors propagate so an oversized dependency is refused here, before any
+// action reads it in full.
+func gltfExternalDigest(ctx *executeContext, asset Asset, src []byte) ([][]byte, error) {
+	if asset.Kind != "gltf" && asset.Kind != "glb" {
+		return nil, nil
+	}
+	jsonData := src
+	if asset.Kind == "glb" || (len(src) >= 4 && string(src[:4]) == "glTF") {
+		chunk, ok := glbJSONChunk(src)
+		if !ok {
+			return nil, nil
+		}
+		jsonData = chunk
 	}
 	var doc struct {
 		Buffers []struct {
 			URI string `json:"uri"`
 		} `json:"buffers"`
 	}
-	if json.Unmarshal(src, &doc) != nil {
-		return nil
+	if json.Unmarshal(jsonData, &doc) != nil {
+		return nil, nil
 	}
-	sourceDir := filepath.Dir(filepath.Join(ctx.root, filepath.FromSlash(asset.Path)))
+	resolve := gltfBufferResolver(ctx, asset.Path)
 	var parts [][]byte
 	for _, b := range doc.Buffers {
-		if b.URI == "" || strings.HasPrefix(b.URI, "data:") || strings.Contains(b.URI, "..") {
+		if b.URI == "" || strings.HasPrefix(b.URI, "data:") {
 			continue
 		}
-		if payload, err := os.ReadFile(filepath.Join(sourceDir, filepath.FromSlash(b.URI))); err == nil {
-			parts = append(parts, []byte(b.URI), payload)
+		payload, err := resolve(b.URI)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, []byte(b.URI), payload)
+	}
+	return parts, nil
+}
+
+// glbJSONChunk returns the JSON chunk of a GLB container.
+func glbJSONChunk(data []byte) ([]byte, bool) {
+	if len(data) < 20 || string(data[:4]) != "glTF" {
+		return nil, false
+	}
+	offset := 12
+	for offset+8 <= len(data) {
+		length := int(binary.LittleEndian.Uint32(data[offset:]))
+		kind := binary.LittleEndian.Uint32(data[offset+4:])
+		start := offset + 8
+		if start+length > len(data) {
+			return nil, false
+		}
+		if kind == 0x4E4F534A {
+			return data[start : start+length], true
+		}
+		offset = start + length
+		if pad := offset % 4; pad != 0 {
+			offset += 4 - pad
 		}
 	}
-	return parts
+	return nil, false
 }
 
 func runMeshoptCompress(ctx *executeContext, asset Asset) (actionOutcome, error) {

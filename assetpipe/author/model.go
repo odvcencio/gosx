@@ -42,7 +42,7 @@ func (m *Model) Document() (*gltfedit.Document, error) {
 	if sk == nil || mesh == nil || len(sk.Joints) == 0 || len(mesh.P) == 0 {
 		return nil, fmt.Errorf("author: model needs a skeleton and a mesh")
 	}
-	if len(sk.Joints) > 255 {
+	if len(sk.Joints) > 256 {
 		return nil, fmt.Errorf("author: %d joints do not fit JOINTS_0 bytes", len(sk.Joints))
 	}
 	d := gltfedit.New(m.Generator)
@@ -53,6 +53,9 @@ func (m *Model) Document() (*gltfedit.Document, error) {
 		uv = append(uv, mesh.UV[i][0], mesh.UV[i][1])
 		s := mesh.Skin[i]
 		for k := 0; k < 4; k++ {
+			if s.Joint[k] < 0 || s.Joint[k] >= len(sk.Joints) {
+				return nil, fmt.Errorf("author: vertex %d joint index %d outside %d joints", i, s.Joint[k], len(sk.Joints))
+			}
 			joints = append(joints, int32(s.Joint[k]))
 			weights = append(weights, s.Weight[k])
 		}

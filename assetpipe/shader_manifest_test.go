@@ -149,3 +149,72 @@ func TestBuildShaderManifestFromDirScansSelenaAndElioArtifacts(t *testing.T) {
 		t.Fatalf("unexpected elio entry[2]: %+v", m.Entries[2])
 	}
 }
+
+func TestShaderManifestVerifyRejectsTamperedStageConstantAndPrewarmFlag(t *testing.T) {
+	m, err := BuildShaderManifest([]ShaderManifestInput{{
+		Source:   "materials/rock.sel",
+		Artifact: "materials/rock.sel.json",
+		Backend:  "selena",
+		Material: "Rock",
+		Kind:     "surface",
+		Targets:  []string{"wgsl"},
+		TargetPayloads: map[string]string{
+			"wgsl": "fn selenaSurface() -> SelenaSurface {}",
+		},
+		StageConstants: map[string]map[string]float64{
+			"fragment": {"USE_DETAIL": 1},
+		},
+		Prewarm: &ShaderPrewarmSpec{
+			Priority:  10,
+			Instanced: true,
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := MarshalShaderManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseShaderManifest(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Entries) != 1 || len(parsed.Prewarm) != 1 {
+		t.Fatalf("got %d entries and %d prewarm records, want 1 each", len(parsed.Entries), len(parsed.Prewarm))
+	}
+
+	// Change one serialized stage constant, leaving the recorded hashes
+	// alone: verification must reject it.
+	tamperedStage := parsed
+	tamperedStage.Entries = append([]ShaderManifestEntry(nil), parsed.Entries...)
+	tamperedStage.Entries[0].StageConstants = map[string]map[string]float64{
+		"fragment": {"USE_DETAIL": 2},
+	}
+	if err := tamperedStage.Verify(); err == nil {
+		t.Fatal("expected Verify to reject tampered stage constant")
+	}
+	tamperedData, err := MarshalShaderManifest(tamperedStage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseShaderManifest(tamperedData); err == nil {
+		t.Fatal("expected ParseShaderManifest to reject tampered stage constant")
+	}
+
+	// Change one prewarm flag, leaving the recorded hashes alone:
+	// verification must reject it.
+	tamperedPrewarm := parsed
+	tamperedPrewarm.Prewarm = append([]ShaderPrewarmEntry(nil), parsed.Prewarm...)
+	tamperedPrewarm.Prewarm[0].Instanced = false
+	if err := tamperedPrewarm.Verify(); err == nil {
+		t.Fatal("expected Verify to reject tampered prewarm flag")
+	}
+	tamperedData, err = MarshalShaderManifest(tamperedPrewarm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseShaderManifest(tamperedData); err == nil {
+		t.Fatal("expected ParseShaderManifest to reject tampered prewarm flag")
+	}
+}

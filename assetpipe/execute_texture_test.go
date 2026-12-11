@@ -745,3 +745,38 @@ func TestBuildTexturePublishesExplicitRoleColorAndAlpha(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTextureNormalRoleDecodesLinear(t *testing.T) {
+	data := writeTestPNG(t, 4, 4, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: 128, G: 128, B: 255, A: 255}
+	})
+	unnamed, variants, err := BuildTexture("crate.textures/image0.png", data, TextureOptions{Role: "normal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unnamed.ColorSpace != "linear" {
+		t.Fatalf("ColorSpace = %q, want linear for a normal map", unnamed.ColorSpace)
+	}
+	_ = variants
+	var portable []byte
+	for _, plan := range unnamed.Variants {
+		if plan.Portable {
+			portable = plan.Data
+			break
+		}
+	}
+	if portable == nil {
+		t.Fatal("no portable variant")
+	}
+	images, space, _, err := texture.DecodeKTX2(portable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if space != texture.Linear {
+		t.Fatalf("decoded space = %s, want linear", space)
+	}
+	r := images[0].Pix[0]
+	if r < 0.48 || r > 0.53 {
+		t.Fatalf("red texel = %v, want about 0.502 (128/255 linear)", r)
+	}
+}

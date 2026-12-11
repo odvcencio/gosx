@@ -285,3 +285,44 @@ func TestBuildInvalidInputs(t *testing.T) {
 		t.Fatal("expected error for out-of-range index")
 	}
 }
+
+func TestPartitionFrontierDeterministicKeepsEveryCluster(t *testing.T) {
+	nodes := make([]ClusterNode, 5)
+	var frontier []uint32
+	for i := range nodes {
+		nodes[i].Meshlet.Bounds.Center = [3]float32{float32(i * 10), 0, 0}
+		frontier = append(frontier, uint32(i))
+	}
+	groups := partitionFrontierDeterministic(nodes, frontier, 4)
+	if len(groups) != 2 || len(groups[0]) != 3 || len(groups[1]) != 2 {
+		t.Fatalf("group sizes = %v, want [3 2]", groups)
+	}
+	seen := map[uint32]int{}
+	for _, g := range groups {
+		for _, id := range g {
+			seen[id]++
+		}
+	}
+	for i := 0; i < 5; i++ {
+		if seen[uint32(i)] != 1 {
+			t.Fatalf("cluster %d appears %d times, want exactly once (groups %v)", i, seen[uint32(i)], groups)
+		}
+	}
+}
+
+func TestPackHalf2x16RoundsUpToTwo(t *testing.T) {
+	mesh := Mesh{
+		Positions: []float32{0, 0, 0},
+		Normals:   []float32{0, 0, 1},
+		UVs:       []float32{1.9999, 0},
+		Indices:   []uint32{0, 0, 0},
+	}
+	packed := PackGPUBuffers(mesh, nil)
+	if len(packed.VertexPool) < 20 {
+		t.Fatalf("vertex pool too small: %d bytes", len(packed.VertexPool))
+	}
+	word := binary.LittleEndian.Uint32(packed.VertexPool[16:20])
+	if got := uint16(word); got != 0x4000 {
+		t.Fatalf("packed u half = %#04x, want 0x4000 (2.0)", got)
+	}
+}

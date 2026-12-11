@@ -1,6 +1,8 @@
 package worldstream
 
 import (
+	"encoding/binary"
+	"hash/fnv"
 	"math"
 	"reflect"
 	"testing"
@@ -106,5 +108,21 @@ func TestWorldStreamJSONAndBinaryCodecRoundTrip(t *testing.T) {
 	corrupt[len(corrupt)-1] ^= 0xff
 	if _, err := UnmarshalManifestBinary(corrupt); err == nil {
 		t.Fatal("expected binary checksum error on corrupt payload")
+	}
+}
+
+func TestUnmarshalManifestBinaryRejectsInflatedCellCount(t *testing.T) {
+	data, err := MarshalManifestBinary(Manifest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// cellCount is the fourth u32 in the payload.
+	payload := data[:len(data)-8]
+	binary.LittleEndian.PutUint32(payload[12:16], 0xffffffff)
+	h := fnv.New64a()
+	_, _ = h.Write(payload)
+	binary.LittleEndian.PutUint64(data[len(data)-8:], h.Sum64())
+	if _, err := UnmarshalManifestBinary(data); err == nil {
+		t.Fatal("inflated cell count was accepted")
 	}
 }

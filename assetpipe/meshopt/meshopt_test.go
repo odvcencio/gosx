@@ -159,6 +159,25 @@ func TestIndexKeepsWinding(t *testing.T) {
 	}
 }
 
+func TestIndexRestartCodes(t *testing.T) {
+	// The reference stream for two [0,1,2] triangles: the second uses the
+	// packed-0x00 restart code, which resets the implicit sequence.
+	enc := []byte{225, 240, 254, 0, 0, 118, 135, 86, 103, 120, 169, 134, 101, 137, 104, 152, 1, 105, 0, 0}
+	got, err := DecodeIndexBuffer(enc, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []uint32{0, 1, 2, 0, 1, 2}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("restart stream decoded to %v, want %v", got, want)
+		}
+	}
+	// Continuing all-next triangles and a later restart round-trip too.
+	indices := []uint32{0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 9, 10, 11}
+	checkIndexRoundTrip(t, "restart", indices, 12)
+}
+
 func TestIndexRejectsBadInput(t *testing.T) {
 	if _, err := EncodeIndexBuffer([]uint32{0, 1}, 2); err == nil {
 		t.Fatal("a partial triangle must fail")
@@ -188,4 +207,17 @@ func TestFloatPositionsSurviveExactly(t *testing.T) {
 	if err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("float bytes differ: %v", err)
 	}
+}
+
+func TestIndexSuccessiveTrianglesUseAuxOpcode(t *testing.T) {
+	enc, err := EncodeIndexBuffer([]uint32{0, 1, 2, 3, 4, 5}, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both triangles are the next three implicit vertices, so both use
+	// the aux-table opcode 0xf0 rather than a packed 0x00 restart.
+	if len(enc) < 3 || enc[1] != 0xf0 || enc[2] != 0xf0 {
+		t.Fatalf("codes = %v, want [f0 f0] after the header", enc)
+	}
+	checkIndexRoundTrip(t, "successive", []uint32{0, 1, 2, 3, 4, 5}, 6)
 }

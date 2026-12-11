@@ -512,7 +512,7 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 	for _, glb := range glbs {
 		data := glb.data
 		if opts.StripEmbeddedTextures && len(builtVariants) > 0 {
-			stripped, err := stripReplacedEmbeddedImages(data, resolve, builtVariants, dir)
+			stripped, err := stripReplacedEmbeddedImages(data, resolve, builtVariants, dir, writeModelFile)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("%s: %s kept embedded images: %v", input.Name, glb.uri, err))
 			} else {
@@ -634,12 +634,47 @@ func lodDistance(scale, radius, ratio float64) float64 {
 
 func round4(v float64) float64 { return math.Round(v*1e4) / 1e4 }
 
-func writeFileUnder(root, rel string, data []byte) error {
+// rootedOutputPath resolves rel inside root and proves the result stays
+// there, following symlinks in every existing component.
+func rootedOutputPath(root, rel string) (string, error) {
 	clean := path.Clean(filepath.ToSlash(rel))
-	if strings.HasPrefix(clean, "../") || clean == ".." || path.IsAbs(clean) {
-		return fmt.Errorf("output path %q leaves the output directory", rel)
+	if clean == "." || strings.HasPrefix(clean, "../") || clean == ".." || path.IsAbs(clean) {
+		return "", fmt.Errorf("output path %q leaves the output directory", rel)
 	}
-	full := filepath.Join(root, filepath.FromSlash(clean))
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve output directory: %w", err)
+	}
+	if evaluated, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = evaluated
+	}
+	target := filepath.Join(absRoot, filepath.FromSlash(clean))
+	ancestor := target
+	for ancestor != absRoot {
+		if _, err := os.Lstat(ancestor); err == nil {
+			evaluated, err := filepath.EvalSymlinks(ancestor)
+			if err != nil {
+				return "", fmt.Errorf("resolve output path %q: %w", rel, err)
+			}
+			if evaluated != absRoot && !strings.HasPrefix(evaluated, absRoot+string(os.PathSeparator)) {
+				return "", fmt.Errorf("output path %q leaves the output directory", rel)
+			}
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			break
+		}
+		ancestor = parent
+	}
+	return target, nil
+}
+
+func writeFileUnder(root, rel string, data []byte) error {
+	full, err := rootedOutputPath(root, rel)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return err
 	}
@@ -812,6 +847,23 @@ func analyzeGLB(data []byte, resolve func(string) ([]byte, error)) (glbAnalysis,
 	min := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
 	max := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
 	vertices := map[int]bool{}
+	// Instance transforms live in an accessor, which this lightweight
+	// analysis does not decode. Parse lazily through gltfedit when a
+	// holder node shows up, and fall back to the holder transform alone.
+	var instDoc *gltfedit.Document
+	instTried := false
+	instanceWorlds := func(nodeIdx int, world mat4) []mat4 {
+		if !instTried {
+			instTried = true
+			if parsed, err := gltfedit.Parse(data, resolve); err == nil {
+				instDoc = parsed
+			}
+		}
+		if instDoc == nil || nodeIdx < 0 || nodeIdx >= len(instDoc.Nodes) {
+			return []mat4{world}
+		}
+		return instanceWorldMatrices(instDoc, &instDoc.Nodes[nodeIdx], world)
+	}
 	var walk func(index int, parent mat4, depth int)
 	walk = func(index int, parent mat4, depth int) {
 		if index < 0 || index >= len(doc.Nodes) || depth > 256 {
@@ -833,6 +885,14 @@ func analyzeGLB(data []byte, resolve func(string) ([]byte, error)) (glbAnalysis,
 						}
 					}
 				}
+			}
+			worlds := []mat4{world}
+			if _, hasInstancing := node.Extensions["EXT_mesh_gpu_instancing"]; hasInstancing {
+				worlds = instanceWorlds(index, world)
+			}
+			multiplier := instances
+			if len(worlds) > 1 {
+				multiplier = len(worlds)
 			}
 			for _, primitive := range doc.Meshes[*node.Mesh].Primitives {
 				out.stats.DrawCalls++
@@ -856,7 +916,7 @@ func analyzeGLB(data []byte, resolve func(string) ([]byte, error)) (glbAnalysis,
 						triangles = count - 2
 					}
 				}
-				out.stats.Triangles += triangles * instances
+				out.stats.Triangles += triangles * multiplier
 				if hasPosition && position < len(doc.Accessors) {
 					accessor := doc.Accessors[position]
 					if !vertices[position] {
@@ -864,17 +924,19 @@ func analyzeGLB(data []byte, resolve func(string) ([]byte, error)) (glbAnalysis,
 						out.stats.Vertices += accessor.Count
 					}
 					if len(accessor.Min) == 3 && len(accessor.Max) == 3 {
-						for corner := 0; corner < 8; corner++ {
-							p := [3]float64{accessor.Min[0], accessor.Min[1], accessor.Min[2]}
-							for axis := 0; axis < 3; axis++ {
-								if corner>>axis&1 == 1 {
-									p[axis] = accessor.Max[axis]
+						for _, instanceWorld := range worlds {
+							for corner := 0; corner < 8; corner++ {
+								p := [3]float64{accessor.Min[0], accessor.Min[1], accessor.Min[2]}
+								for axis := 0; axis < 3; axis++ {
+									if corner>>axis&1 == 1 {
+										p[axis] = accessor.Max[axis]
+									}
 								}
-							}
-							w := world.point(p)
-							for axis := 0; axis < 3; axis++ {
-								min[axis] = math.Min(min[axis], w[axis])
-								max[axis] = math.Max(max[axis], w[axis])
+								w := instanceWorld.point(p)
+								for axis := 0; axis < 3; axis++ {
+									min[axis] = math.Min(min[axis], w[axis])
+									max[axis] = math.Max(max[axis], w[axis])
+								}
 							}
 						}
 					}
@@ -1094,32 +1156,71 @@ func injectImageVariants(glb []byte, variants map[int][]Variant, dir string) ([]
 	return out, nil
 }
 
-func stripReplacedEmbeddedImages(glb []byte, resolve func(string) ([]byte, error), variants map[int][]Variant, dir string) ([]byte, error) {
+// stripReplacedEmbeddedImages externalizes each embedded image that has
+// built KTX2 variants. The core image becomes a plain PNG/JPEG file (the
+// original bytes), and the KTX2 variants ride along under
+// GOSX_texture_variants via injectImageVariants. Declaring
+// KHR_texture_basisu here would be wrong: the variants are ordinary
+// KTX2, not Basis Universal, and the core source must stay loadable by a
+// standards-compliant loader.
+func stripReplacedEmbeddedImages(glb []byte, resolve func(string) ([]byte, error), variants map[int][]Variant, dir string, write func(string, []byte) error) ([]byte, error) {
 	doc, err := gltfedit.Parse(glb, resolve)
 	if err != nil {
 		return nil, err
+	}
+	// Original embedded bytes per image index, read from the GLB chunks.
+	originals := map[int][]byte{}
+	if jsonChunk, bin, err := splitGLBChunks(glb); err == nil {
+		var root struct {
+			Images []struct {
+				BufferView *int `json:"bufferView"`
+			} `json:"images"`
+		}
+		if json.Unmarshal(jsonChunk, &root) == nil {
+			// Buffer views come from the parsed document, which has
+			// already resolved offsets against the binary chunk.
+			for i := range root.Images {
+				if root.Images[i].BufferView == nil || *root.Images[i].BufferView < 0 || *root.Images[i].BufferView >= len(doc.BufferViews) {
+					continue
+				}
+				view := doc.BufferViews[*root.Images[i].BufferView]
+				if view.Buffer == 0 && view.ByteOffset >= 0 && view.ByteOffset+view.ByteLength <= len(bin) && view.ByteLength > 0 {
+					originals[i] = append([]byte(nil), bin[view.ByteOffset:view.ByteOffset+view.ByteLength]...)
+				}
+			}
+		}
 	}
 	prefix := ""
 	if dir != "." && dir != "" {
 		prefix = dir + "/"
 	}
-	stripped, err := doc.StripEmbeddedImages(func(index int, _, _ string) (string, string, bool) {
+	extForMime := map[string]string{"image/png": ".png", "image/jpeg": ".jpg"}
+	stripped, err := doc.StripEmbeddedImages(func(index int, mimeType, _ string) (string, string, bool) {
 		list := variants[index]
-		if len(list) == 0 {
+		payload := originals[index]
+		ext := extForMime[mimeType]
+		if len(list) == 0 || len(payload) == 0 || ext == "" || write == nil {
 			return "", "", false
 		}
-		chosen := list[0].URI
-		for _, v := range list {
-			if strings.HasSuffix(v.URI, ".ktx2") && !strings.Contains(v.Compression, "bc") {
-				chosen = v.URI
-				break
-			}
+		// Variant URIs look like "<name>.textures/<label>.<tier>.ktx2";
+		// the core file shares the stem and carries the original format.
+		rel := strings.TrimPrefix(list[0].URI, prefix)
+		base := rel
+		if slash := strings.LastIndex(rel, "/"); slash >= 0 {
+			base = rel[slash+1:]
 		}
-		return strings.TrimPrefix(chosen, prefix), "image/ktx2", true
+		stem := base
+		if dot := strings.Index(base, "."); dot >= 0 {
+			stem = base[:dot]
+		}
+		coreRel := rel[:len(rel)-len(base)] + stem + ext
+		if err := write(prefix+coreRel, payload); err != nil {
+			return "", "", false
+		}
+		return coreRel, mimeType, true
 	})
 	if err != nil || stripped == 0 {
 		return glb, err
 	}
-	doc.DeclareExtension("KHR_texture_basisu")
 	return doc.WriteGLB()
 }
