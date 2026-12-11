@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+### Changed (action needed)
+
+- `physics/hubrunner` now checks who sent each network input. A hub client
+  could name another player's body in its input payload and push it, because
+  the adapter dropped the sender before applying impulse, force or torque
+  commands. The runner now asks an authorizer about each command and drops it
+  by default. Pass a per-body ownership policy in `Options.InputAuthorizer`
+  (or through `NewRunnerWithOptions`), or set `AllowUnrestrictedInputs: true`
+  only when control is truly shared. Until you do one of these, existing
+  `New` and `NewRunner` callers lose their network inputs.
+- Redis revalidation keys now share one cluster hash tag,
+  `{<prefix>:revalidation}`. On Redis Cluster every `RevalidatePath` and
+  `RevalidateTag` used to fail because the keys lived in different slots, so
+  cached pages stayed stale. The keys have new names: upgrade every instance
+  that shares a Redis namespace together, issue outstanding invalidations again
+  after the upgrade, and delete the old `…:revalidation:…` keys when
+  convenient.
+- Shader manifests now hash every entry and prewarm field, and the schema
+  version is 2. Before, an edited stage constant or prewarm flag still passed
+  `Verify`. Rebuild manifests with `BuildShaderManifest` or
+  `BuildShaderManifestFromDir`; `ParseShaderManifest` and `Verify` reject
+  version 1 manifests.
+- `RagdollBodyState` carries `Force` and `Torque`, and the ragdoll binary format
+  is version 2. A force applied just before a snapshot used to be lost on
+  replay. Version 1 snapshots still load, with zero pending force and torque.
+- `host.GamepadReader` has an idempotent `Release()`. A polled reader used to
+  keep two window listeners and its callback forever. Call `reader.Release()`
+  when the code that owns the reader tears down.
+- The preview relay stays off until the host page sets
+  `window.__gosx_preview_trusted_relays` to the trusted `{prefix,
+  allowedOrigin}` pairs before the runtime starts. A preview URL used to be
+  able to authorize its own relay origin.
+- Managed form actions to another origin are rejected, and adding a CSRF token
+  keeps a `Request`'s existing headers. Programmatic actions used to send the
+  document's CSRF token to any origin. Point managed actions at a same-origin
+  endpoint.
+
+### Fixed
+
+- A repository-wide review (GPT-6.2 Astra, 29 slices covering every source
+  file) found about 700 defects. The fixes, each with a regression test, cover
+  the compiler and Go lowering, the island VM and generated ESM, routing, ISR
+  and caching, auth and sessions, the CLI and static export, the client
+  runtime, Scene3D's WebGL and WebGPU renderers, the native renderer, physics,
+  networking, game systems, the asset pipeline, tooling and the examples. The
+  findings and fixes are listed in the pull request.
+
 ## v0.63.0
 
 ### Fixed
