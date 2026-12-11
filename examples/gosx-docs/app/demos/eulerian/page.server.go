@@ -37,7 +37,7 @@ func load(ctx *route.RouteContext, page route.FilePage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	material, err := dyeMaterial()
+	plume, err := SmokeScene()
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func load(ctx *route.RouteContext, page route.FilePage) (any, error) {
 	ctx.Runtime().BindHub("eulerian", "/demos/eulerian/ws", nil)
 	wasm, shim := experimentAssets(filepath.Join(filepath.Dir(page.FilePath), "..", "..", ".."))
 	return map[string]any{
-		"scene": fluidScene(material), "streamURL": streamURL, "wasm": wasm,
+		"scene": plume, "streamURL": streamURL, "wasm": wasm,
 		"wasmShim": shim, "experimentReady": wasm != "" && shim != "",
 	}, nil
 }
@@ -79,6 +79,15 @@ var dyeMaterial = sync.OnceValues(func() (scene.CustomMaterial, error) {
 	})
 	return material, err
 })
+
+// SmokeScene supplies both the live mount and the gallery capability check.
+func SmokeScene() (scene.Props, error) {
+	material, err := dyeMaterial()
+	if err != nil {
+		return scene.Props{}, err
+	}
+	return fluidScene(material), nil
+}
 
 func fluidScene(material scene.CustomMaterial) scene.Props {
 	return scene.Props{

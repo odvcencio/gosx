@@ -361,12 +361,6 @@
   gap: var(--space-xs);
 }
 
-.site-footer__build p {
-  margin: var(--space-xs) 0 0;
-  color: var(--text-muted);
-  font-size: var(--text-small);
-}
-
 .site-footer__build small {
   display: block;
   margin-top: var(--space-xs);
@@ -408,12 +402,23 @@
   }
 
   .pill-links {
+    gap: clamp(.85rem, 5vw, 1.5rem);
+    margin-inline: auto;
+  }
+
+  .pill-links .nav-search, .pill-links .pill-version, .pill-links .pill-github {
     display: none;
+  }
+
+  .pill-link {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
   }
 
   .pill-toggle {
     display: flex;
-    margin-left: auto;
+    margin-left: 0;
   }
 
   .site-footer__inner {
@@ -443,18 +448,8 @@
    Page transitions via GoSX client navigation
    ------------------------------------------------------------ */
 
-[data-gosx-navigating] #main-content {
-  opacity: 0;
-  transition: opacity 150ms ease-out;
+[data-gosx-navigating] .pill-nav {
+  border-bottom-color: var(--accent);
 }
 
-#main-content {
-  transition: opacity 300ms var(--ease-out-expo);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-gosx-navigating] #main-content,
-  #main-content {
-    transition: none;
-  }
-}
+#main-content { scroll-margin-top: 5rem; }
