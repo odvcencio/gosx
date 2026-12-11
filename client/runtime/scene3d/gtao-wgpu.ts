@@ -8,7 +8,7 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "fn gtaoDepthAt(px: vec2i, dims: vec2i) -> f32 { return textureLoad(depthTex, clamp(px, vec2i(0), dims - vec2i(1)), 0); }",
   "fn gtaoViewPos(uv: vec2f, depth: f32) -> vec3f { let vp = params.invProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0); return vp.xyz / max(abs(vp.w), 1e-6) * sign(vp.w); }",
   "fn gtaoViewNormal(uv: vec2f, px: vec2i, dims: vec2i, p: vec3f) -> vec3f {",
-  "let t = 1.0 / vec2f(dims); let pl = gtaoViewPos(uv - vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(-1, 0), dims)); let pr = gtaoViewPos(uv + vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(1, 0), dims)); let pt = gtaoViewPos(uv + vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, -1), dims)); let pb = gtaoViewPos(uv - vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, 1), dims));",
+  "let t = 1.0 / vec2f(dims); let pl = gtaoViewPos(uv - vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(-1, 0), dims)); let pr = gtaoViewPos(uv + vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(1, 0), dims)); let pt = gtaoViewPos(uv - vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, -1), dims)); let pb = gtaoViewPos(uv + vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, 1), dims));",
   "let n = cross(select(p - pl, pr - p, abs(pr.z - p.z) < abs(p.z - pl.z)), select(p - pb, pt - p, abs(pt.z - p.z) < abs(p.z - pb.z))); let len = length(n); if (len < 1e-6) { return vec3f(0.0, 0.0, 1.0); }",
   "var nn = n / len; if (dot(nn, select(p, vec3f(0.0, 0.0, -1.0), params.proj[2][3] == 0.0)) > 0.0) { nn = -nn; } return nn; }",
   "fn gtaoIGN(px: vec2f, frame: f32) -> f32 { return fract(52.9829189 * fract(dot(px + vec2f(5.588238 * frame, 5.588238 * frame), vec2f(0.06711056, 0.00583715)))); }",

@@ -11,14 +11,16 @@ var BLOCK_BYTES = 8192;
 var BLOCK_MAX_VERTICES = 256;
 var GROUP = 16;
 function fail(m) { throw new Error('meshopt: ' + m); }
-function decodeGroup(src, pos, mode, out, outPos) {
+function decodeGroup(src, pos, modeBits, out, outPos) {
   var i;
-  if (mode === 0) { for (i = 0; i < GROUP; i++) out[outPos + i] = 0; return pos; }
-  if (mode === 3) { if (pos + GROUP > src.length) fail('truncated vertex data'); for (i = 0; i < GROUP; i++) out[outPos + i] = src[pos + i]; return pos + GROUP; }
-  var bits = mode === 1 ? 2 : 4, packed = (GROUP * bits) >> 3, sentinel = (1 << bits) - 1, escape = pos + packed;
+  if (modeBits === 0) { for (i = 0; i < GROUP; i++) out[outPos + i] = 0; return pos; }
+  if (modeBits === 8) { if (pos + GROUP > src.length) fail('truncated vertex data'); for (i = 0; i < GROUP; i++) out[outPos + i] = src[pos + i]; return pos + GROUP; }
+  var bits = modeBits, packed = (GROUP * bits) >> 3, sentinel = (1 << bits) - 1, escape = pos + packed;
   if (escape > src.length) fail('truncated vertex data');
   for (i = 0; i < GROUP; i++) {
-    var byte = src[pos + ((i * bits) >> 3)], shift = 8 - bits - ((i * bits) & 7), value = (byte >> shift) & sentinel;
+    var value;
+    if (bits === 1) { value = (src[pos + (i >> 3)] >> (i & 7)) & 1; }
+    else { var byte = src[pos + ((i * bits) >> 3)], shift = 8 - bits - ((i * bits) & 7); value = (byte >> shift) & sentinel; }
     if (value === sentinel) { if (escape >= src.length) fail('truncated vertex data'); value = src[escape++]; }
     out[outPos + i] = value;
   }
@@ -39,12 +41,24 @@ function decodeVertexBuffer(count, stride, src) {
   var cols = [new Uint8Array(BLOCK_MAX_VERTICES), new Uint8Array(BLOCK_MAX_VERTICES), new Uint8Array(BLOCK_MAX_VERTICES), new Uint8Array(BLOCK_MAX_VERTICES)];
   for (var start = 0; start < count; start += block) {
     var n = Math.min(block, count - start), aligned = (n + GROUP - 1) & ~(GROUP - 1), groups = aligned / GROUP, headerSize = (groups + 3) >> 2;
+    var controlPos = pos;
+    if (version === 1) { if (pos + (stride >> 2) > end) fail('truncated vertex data'); pos += stride >> 2; }
     for (var c = 0; c < (stride >> 2); c++) {
       var kBase = c * 4, ch = channels ? channels[c] : 0, chMode = ch & 0x0f;
       for (var j = 0; j < 4; j++) {
-        if (pos + headerSize > end) fail('truncated vertex data');
-        var header = pos; pos += headerSize;
-        for (var g = 0; g < groups; g++) pos = decodeGroup(src, pos, (src[header + (g >> 2)] >> ((g & 3) * 2)) & 3, cols[j], g * GROUP);
+        var byteIndex = kBase + j;
+        var controlMode = version === 1 ? (src[controlPos + (byteIndex >> 2)] >> ((byteIndex & 3) * 2)) & 3 : 0;
+        if (version === 1 && controlMode === 2) { cols[j].fill(0); }
+        else if (version === 1 && controlMode === 3) { if (pos + n > end) fail('truncated vertex data'); cols[j].set(src.subarray(pos, pos + n)); pos += n; }
+        else {
+          if (pos + headerSize > end) fail('truncated vertex data');
+          var header = pos; pos += headerSize;
+          for (var g = 0; g < groups; g++) {
+            var groupMode = (src[header + (g >> 2)] >> ((g & 3) * 2)) & 3;
+            var modeBits = version === 0 ? [0, 2, 4, 8][groupMode] : controlMode === 0 ? [0, 1, 2, 4][groupMode] : [1, 2, 4, 8][groupMode];
+            pos = decodeGroup(src, pos, modeBits, cols[j], g * GROUP);
+          }
+        }
       }
       if (chMode === 0) {
         for (var j = 0; j < 4; j++) { var prev = last[kBase + j]; for (var v = 0; v < n; v++) { var z = cols[j][v]; prev = (prev + ((z >> 1) ^ -(z & 1))) & 0xff; out[(start + v) * stride + kBase + j] = prev; } last[kBase + j] = prev; }
@@ -83,7 +97,7 @@ function decodeIndexBuffer(count, size, src) {
     var tri = src[code++], a, b, c;
     if (tri < 0xf0) { var fe = tri >> 4, slot = (edgeOffset - 1 - fe) & 15; a = edgeA[slot]; b = edgeB[slot]; var fec = tri & 15; if (fec === 0) { c = next++; pushVertex(c, true); } else if (fec <= 12) { c = fifo[(fifoOffset - 1 - fec) & 15]; } else if (fec === 13) { c = last = (last - 1) >>> 0; pushVertex(c, true); } else if (fec === 14) { c = last = (last + 1) >>> 0; pushVertex(c, true); } else { c = freeIndex(); pushVertex(c, true); } pushEdge(c, b); pushEdge(a, c); }
     else if (tri < 0xfe) { var table = src[aux + (tri & 15)], feb = table >> 4, fc = table & 15; a = next++; b = feb === 0 ? next++ : fifo[(fifoOffset - feb) & 15]; c = fc === 0 ? next++ : fifo[(fifoOffset - fc) & 15]; pushVertex(a, true); if (feb === 0) pushVertex(b, true); if (fc === 0) pushVertex(c, true); pushEdge(b, a); pushEdge(c, b); pushEdge(a, c); }
-    else { var packed = src[state.pos++], f0 = tri === 0xfe ? 0 : 15, f1 = packed >> 4, f2 = packed & 15; a = f0 === 0 ? next++ : freeIndex(); b = f1 === 0 ? next++ : f1 === 15 ? freeIndex() : fifo[(fifoOffset - f1) & 15]; c = f2 === 0 ? next++ : f2 === 15 ? freeIndex() : fifo[(fifoOffset - f2) & 15]; pushVertex(a, true); pushVertex(b, f1 === 0 || f1 === 15); pushVertex(c, f2 === 0 || f2 === 15); pushEdge(b, a); pushEdge(c, b); pushEdge(a, c); }
+    else { var packed = src[state.pos++]; if (packed === 0) next = 0; var f0 = tri === 0xfe ? 0 : 15, f1 = packed >> 4, f2 = packed & 15; a = f0 === 0 ? next++ : freeIndex(); b = f1 === 0 ? next++ : f1 === 15 ? freeIndex() : fifo[(fifoOffset - f1) & 15]; c = f2 === 0 ? next++ : f2 === 15 ? freeIndex() : fifo[(fifoOffset - f2) & 15]; pushVertex(a, true); pushVertex(b, f1 === 0 || f1 === 15); pushVertex(c, f2 === 0 || f2 === 15); pushEdge(b, a); pushEdge(c, b); pushEdge(a, c); }
     writeIndex(out, i, size, a); writeIndex(out, i + 1, size, b); writeIndex(out, i + 2, size, c);
   }
   return out;
@@ -95,8 +109,8 @@ function decodeIndexSequence(count, size, src) {
   var out = new Uint8Array(count * size), last = [0, 0], state = { pos: 1 };
   for (var i = 0; i < count; i++) {
     var v = readVByte(src, state);
-    if (version === 0) { var d0 = ((v >>> 1) ^ -(v & 1)) | 0; last[0] = (last[0] + d0) >>> 0; writeIndex(out, i, size, last[0]); }
-    else { var c = v & 1, vv = v >>> 1, d1 = ((vv >>> 1) ^ -(vv & 1)) | 0; last[c] = (last[c] + d1) >>> 0; writeIndex(out, i, size, last[c]); }
+    var c = v & 1, vv = v >>> 1, d = ((vv >>> 1) ^ -(vv & 1)) | 0;
+    last[c] = (last[c] + d) >>> 0; writeIndex(out, i, size, last[c]);
   }
   return out;
 }
@@ -288,6 +302,8 @@ self.onmessage = function (ev) {
   }
 
   function dispose(): void {
+    var stranded = Array.from(pending.values());
+    pending.clear();
     if (workerInstance) {
       try { workerInstance.terminate(); } catch (_e) {}
       workerInstance = null;
@@ -296,6 +312,7 @@ self.onmessage = function (ev) {
       try { win.URL.revokeObjectURL(workerURL); } catch (_e) {}
       workerURL = "";
     }
+    for (var i = 0; i < stranded.length; i++) stranded[i].reject(new Error("glTF worker disposed"));
   }
 
   win.__gosx_scene3d_gltf_worker = {

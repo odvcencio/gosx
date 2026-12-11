@@ -1083,13 +1083,13 @@ function visBufferExtractSun(ctx: any): { sunDir: [number, number, number]; sunC
     const l = lights[i];
     if (!l || String(l.kind || "").toLowerCase() !== "directional") continue;
     if (typeof l.directionX === "number" || typeof l.directionY === "number") {
-      sunDir = [-Number(l.directionX || 0), -Number(l.directionY || -1), -Number(l.directionZ || 0)];
+      sunDir = [-Number(l.directionX ?? 0), -Number(l.directionY ?? -1), -Number(l.directionZ ?? 0)];
     } else if (Array.isArray(l.direction)) {
-      sunDir = [-Number(l.direction[0] || 0), -Number(l.direction[1] || -1), -Number(l.direction[2] || 0)];
+      sunDir = [-Number(l.direction[0] ?? 0), -Number(l.direction[1] ?? -1), -Number(l.direction[2] ?? 0)];
     }
     if (Array.isArray(l.color)) {
       const inten = typeof l.intensity === "number" ? l.intensity : 1;
-      sunColor = [Number(l.color[0] || 1) * inten, Number(l.color[1] || 1) * inten, Number(l.color[2] || 1) * inten];
+      sunColor = [Number(l.color[0] ?? 1) * inten, Number(l.color[1] ?? 1) * inten, Number(l.color[2] ?? 1) * inten];
     }
     break;
   }

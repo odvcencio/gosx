@@ -268,18 +268,18 @@ function wgpuCreatePostRenderGraphManager(device: any, presentationFormat: strin
 // AMD FidelityFX RCAS (Robust Contrast-Adaptive Sharpening) for WebGPU postfx.
 var WGSL_POST_RCAS_FRAGMENT = `struct RCASParams { strength: f32, clampLimit: f32, texelX: f32, texelY: f32 };
 @group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: RCASParams;
-fn rcasCompress(c: vec3f) -> vec3f { let l = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.0); return c / (1.0 + max(0.0, l - 1.0)); }
-fn rcasTap(p: vec2i, mx: vec2i) -> vec3f { return clamp(rcasCompress(textureLoad(inputTex, clamp(p, vec2i(0), mx), 0).rgb), vec3f(0.0), vec3f(1.0)); }
+fn rcasScale(c: vec3f) -> f32 { return max(1.0, max(c.r, max(c.g, c.b))); }
+fn rcasTap(p: vec2i, mx: vec2i, s: f32) -> vec3f { return clamp(textureLoad(inputTex, clamp(p, vec2i(0), mx), 0).rgb / s, vec3f(0.0), vec3f(1.0)); }
 @fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {
 let dm = vec2i(textureDimensions(inputTex)); let mx = dm - vec2i(1); let px = clamp(vec2i(uv * vec2f(dm)), vec2i(0), mx); let cR = textureLoad(inputTex, px, 0);
-let c = clamp(rcasCompress(cR.rgb), vec3f(0.0), vec3f(1.0));
-let n = rcasTap(px + vec2i(0, -1), mx); let s = rcasTap(px + vec2i(0, 1), mx); let w = rcasTap(px + vec2i(-1, 0), mx); let e = rcasTap(px + vec2i(1, 0), mx);
-let mn4 = min(min(n, s), min(w, e)); let mx4 = max(max(n, s), max(w, e)); let mn5 = min(mn4, c); let mx5 = max(mx4, c);
+let s = rcasScale(cR.rgb);
+let c = clamp(cR.rgb / s, vec3f(0.0), vec3f(1.0));
+let n = rcasTap(px + vec2i(0, -1), mx, s); let south = rcasTap(px + vec2i(0, 1), mx, s); let w = rcasTap(px + vec2i(-1, 0), mx, s); let e = rcasTap(px + vec2i(1, 0), mx, s);
+let mn4 = min(min(n, south), min(w, e)); let mx4 = max(max(n, south), max(w, e)); let mn5 = min(mn4, c); let mx5 = max(mx4, c);
 let hitMin = mn5 / max(4.0 * mx4, vec3f(1e-4)); let hitMax = (vec3f(1.0) - mx5) / max(4.0 * (vec3f(1.0) - mn4), vec3f(1e-4)); let lobe3 = min(hitMin, hitMax);
 let lm = clamp(0.25 - 0.18 * clamp(params.clampLimit, 0.0, 1.0), 0.04, 0.25); let lb = max(-lm, -min(lobe3.r, min(lobe3.g, lobe3.b)));
-let wt = clamp(lb * clamp(params.strength, 0.0, 1.0), -0.24, 0.0); let sharpened = (c + wt * (n + s + w + e)) / (1.0 + 4.0 * wt);
-let sc = max(dot(cR.rgb, vec3f(0.2126, 0.7152, 0.0722)), 0.0);
-return vec4f(max(sharpened * (1.0 + max(0.0, sc - 1.0)), vec3f(0.0)), cR.a); }`;
+let wt = clamp(lb * clamp(params.strength, 0.0, 1.0), -0.24, 0.0); let sharpened = (c + wt * (n + south + w + e)) / (1.0 + 4.0 * wt);
+return vec4f(max(sharpened * s, vec3f(0.0)), cR.a); }`;
 function wgpuPostfxRCASFragment(): string { return WGSL_POST_RCAS_FRAGMENT; }
 function wgpuPostfxRCASParams(effect: any, width: number, height: number): Float32Array {
   return new Float32Array([Math.max(0, Math.min(1, sceneNumber(effect?.strength, 0.5))), Math.max(0, Math.min(1, sceneNumber(effect?.clamp, 0.25))), 1 / Math.max(1, width || 1), 1 / Math.max(1, height || 1)]);

@@ -125,10 +125,12 @@ interface GPUSceneHostController {
     if (exp <= 0) {
       if (exp < -10) return sign;
       const m = (mant | 0x800000) >>> (1 - exp);
-      return sign | ((m + 0x1000) >>> 13);
+      const bias = 0xfff + ((m >>> 12) & 1);
+      return sign | ((m + bias) >>> 13);
     }
     if (exp >= 31) return sign | 0x7c00;
-    return sign | (exp << 10) | ((mant + 0x1000) >>> 13);
+    const bias = 0xfff + ((mant >>> 12) & 1);
+    return sign | ((exp << 10) + ((mant + bias) >>> 13));
   }
 
   function packOctNormalU32(nx: number, ny: number, nz: number): number {
@@ -180,17 +182,17 @@ interface GPUSceneHostController {
       dv.setFloat32(off + 0, positions[v * 3 + 0] || 0, true);
       dv.setFloat32(off + 4, positions[v * 3 + 1] || 0, true);
       dv.setFloat32(off + 8, positions[v * 3 + 2] || 0, true);
-      const nx = normals ? normals[v * 3 + 0] || 0 : 0;
-      const ny = normals ? normals[v * 3 + 1] || 1 : 1;
-      const nz = normals ? normals[v * 3 + 2] || 0 : 0;
+      const nx = normals ? normals[v * 3 + 0] ?? 0 : 0;
+      const ny = normals ? normals[v * 3 + 1] ?? 1 : 1;
+      const nz = normals ? normals[v * 3 + 2] ?? 0 : 0;
       dv.setUint32(off + 12, packOctNormalU32(nx, ny, nz), true);
       const u = uvs ? uvs[v * 2 + 0] || 0 : 0;
       const tv = uvs ? uvs[v * 2 + 1] || 0 : 0;
       dv.setUint32(off + 16, packHalf2x16(u, tv), true);
-      const tx = tangents ? tangents[v * 4 + 0] || 1 : 1;
-      const ty = tangents ? tangents[v * 4 + 1] || 0 : 0;
-      const tz = tangents ? tangents[v * 4 + 2] || 0 : 0;
-      const tw = tangents ? tangents[v * 4 + 3] || 1 : 1;
+      const tx = tangents ? tangents[v * 4 + 0] ?? 1 : 1;
+      const ty = tangents ? tangents[v * 4 + 1] ?? 0 : 0;
+      const tz = tangents ? tangents[v * 4 + 2] ?? 0 : 0;
+      const tw = tangents ? tangents[v * 4 + 3] ?? 1 : 1;
       dv.setUint32(off + 20, packSnorm4x8(tx, ty, tz, tw), true);
       dv.setUint32(off + 24, 0xffffffff, true);
       dv.setUint32(off + 28, materialId >>> 0, true);

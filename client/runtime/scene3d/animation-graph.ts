@@ -179,10 +179,10 @@
       for (let k = 0; k < width; k++) {
         out[k] = h00 * values[s0 + k] + h10 * values[m0 + k] * dt + h01 * values[s1 + k] + h11 * values[m1 + k] * dt;
       }
-      if (width === 4) agNormalizeQuat(out, 0);
+      if (ch.code === 1) agNormalizeQuat(out, 0);
       return;
     }
-    if (width === 4) {
+    if (ch.code === 1) {
       agSlerpKeys(out, values, s0, s1, u);
       return;
     }

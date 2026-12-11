@@ -145,15 +145,27 @@ void main() {
       const fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("motion blur target incomplete");
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        gl.deleteFramebuffer(fbo); gl.deleteTexture(texture);
+        throw new Error("motion blur target incomplete");
+      }
       return { texture, fbo, width, height };
     }
     function ensureTargets(w: number, h: number, tile: number): any {
       if (targets && targets.w === w && targets.h === h && targets.tile === tile) return targets;
       destroyTargets();
       const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
-      targets = { w, h, tile, velocity: makeTarget(w, h, gl.RGBA16F, gl.RGBA), tileMax: makeTarget(tw, th, gl.RG16F, gl.RG), neighbor: makeTarget(tw, th, gl.RG16F, gl.RG) };
-      return targets;
+      const made: any[] = [];
+      try {
+        const velocity = makeTarget(w, h, gl.RGBA16F, gl.RGBA); made.push(velocity);
+        const tileMax = makeTarget(tw, th, gl.RG16F, gl.RG); made.push(tileMax);
+        const neighbor = makeTarget(tw, th, gl.RG16F, gl.RG); made.push(neighbor);
+        targets = { w, h, tile, velocity, tileMax, neighbor };
+        return targets;
+      } catch (error: any) {
+        for (const t of made) { gl.deleteTexture(t.texture); gl.deleteFramebuffer(t.fbo); }
+        throw error;
+      }
     }
     function destroyTargets(): void {
       if (!targets) return;

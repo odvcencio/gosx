@@ -12,7 +12,7 @@
   "host/engine-worker.ts": 530,
   "host/events.ts": 94,
   "host/facade.ts": 80,
-  "host/gsxr.ts": 145,
+  "host/gsxr.ts": 144,
   "host/hub-disposal.ts": 15,
   "host/hub-document.ts": 123,
   "host/hubs.ts": 99,

@@ -52,7 +52,15 @@
   }
   // Also covers reload/close and browsers without the Navigation API. This
   // listener never prevents unloading or asks the browser to show a prompt.
-  window.addEventListener("beforeunload", suspend);
+  // If another listener cancels the unload (e.g. an unsaved-draft guard),
+  // no pagehide/pageshow follows, so restore activity once the dispatch
+  // settles instead of leaving mounting suspended indefinitely.
+  window.addEventListener("beforeunload", function(event) {
+    suspend();
+    queueMicrotask(function() {
+      if (event && event.defaultPrevented) resume();
+    });
+  });
   window.addEventListener("pagehide", function() { hidden = true; suspend(); });
   window.addEventListener("pageshow", function(event) {
     // A cold outgoing document can finish its initial load while its native

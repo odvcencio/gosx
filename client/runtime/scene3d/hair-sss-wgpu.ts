@@ -1344,7 +1344,27 @@ interface HairSSSController {
       const depthFmt = input.depthFormat || "depth32float";
       if (!prepare(0, 0, colorFmt, depthFmt) || !hairPipelineObj) return false;
 
-      const stamp = `${input.strands.length}:${input.strands[0]?.points?.length || 0}:${input.strands[0]?.points?.[0]?.join(",") || ""}`;
+      const stamp = (() => {
+        let h = 2166136261 >>> 0;
+        const dv = new DataView(new ArrayBuffer(4));
+        const mixF = (v: number): void => {
+          dv.setFloat32(0, v);
+          const bits = dv.getUint32(0);
+          for (let b = 0; b < 4; b++) { h ^= (bits >>> (b * 8)) & 0xff; h = Math.imul(h, 16777619); }
+        };
+        const mixU = (v: number): void => { h ^= v >>> 0; h = Math.imul(h, 16777619); };
+        mixU(input.strands.length);
+        for (const strand of input.strands) {
+          mixU(strand.points.length);
+          mixU(strand.widths ? strand.widths.length : 0xffffffff);
+          for (let pi = 0; pi < strand.points.length; pi++) {
+            const pt = strand.points[pi]!;
+            mixF(pt[0] ?? 0); mixF(pt[1] ?? 0); mixF(pt[2] ?? 0);
+            mixF(strand.widths && strand.widths[pi] !== undefined ? strand.widths[pi]! : NaN);
+          }
+        }
+        return `${input.strands.length}:${h >>> 0}`;
+      })();
       if (!hairPosBuf || hairMeshStamp !== stamp) {
         destroyHairMeshBuffers();
         const mesh = buildHairRibbonMesh(input.strands);

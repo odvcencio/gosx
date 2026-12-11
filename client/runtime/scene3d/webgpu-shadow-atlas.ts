@@ -127,7 +127,9 @@ function wgpuCollectShadowRequests(lights: any[], camera: any, maxPixels: number
     const kind = typeof l.kind === "string" ? l.kind.toLowerCase() : "";
     if (kind !== "directional" && kind !== "spot" && kind !== "point") continue;
     const isDir = kind === "directional";
-    const tileCount = isDir ? sceneWebGPUShadowCascadeCount(l, cam) : (kind === "point" ? (l.shadowPointMode === "paraboloid" ? 2 : 6) : 1);
+    // No paraboloid caster shader exists yet: requesting paraboloid falls
+    // back to the six-face cube path on both the render and sampling sides.
+    const tileCount = isDir ? sceneWebGPUShadowCascadeCount(l, cam) : (kind === "point" ? 6 : 1);
     const d = isDir ? 1 : Math.hypot(sn(l.x, 0) - camX, sn(l.y, 0) - camY, sn(l.z, 0) - camZ);
     const priority = isDir ? 1e6 + Math.max(0, sn(l.intensity, 1)) : 1e3 * Math.max(0.1, sn(l.intensity, 1)) / Math.max(1, d);
     const defSize = isDir ? 1024 : (kind === "point" ? 256 : 512);

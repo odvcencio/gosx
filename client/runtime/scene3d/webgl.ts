@@ -8402,11 +8402,8 @@
         renderW = scaled.width;
         renderH = scaled.height;
         renderTarget = Object.assign({}, scaled, { linear: frameLinear });
-        var temporalRequested = false, spatialRequested = false;
-        for (var postIndex = 0; postIndex < postEffects.length; postIndex++) {
-          temporalRequested = temporalRequested || postEffects[postIndex].kind === "taa";
-          spatialRequested = spatialRequested || postEffects[postIndex].kind === "fxaa";
-        }
+        var requestedPostAA = sceneWebGLRequestedPostAA(postEffects);
+        var temporalRequested = requestedPostAA.temporalRequested, spatialRequested = requestedPostAA.spatialRequested;
         var temporalActive = false;
         if (temporalRequested) {
           temporalActive = postProcessor.prepareTemporal(postEffects, projMatrix, viewMatrix, !hasLineData && (frameMeta?.compositeOverWater !== true), bundle.lights);
@@ -8495,7 +8492,7 @@
       } // end if (hasPBRData)
       const extraCfg = { environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix, viewMatrix), height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
-      const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list = []) => drawPBRObjectList(gl, list, bundle, materials) }, v, p) });
+      const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list = []) => drawPBRObjectList(gl, list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLDraw(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
         meta: frameMeta, aspect, linear: frameLinear, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
@@ -8536,7 +8533,7 @@
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
       softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: renderH, program }); // Ribbons (ribbon.ts); it skips an empty list and rebinds program
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: canvas.clientHeight || renderH, program }); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's; it skips an empty list and rebinds program
       publishWebGLComputeParticleDrawStats();
 
       sceneReflectWebGLEnd(oceanResources, renderW, renderH);
@@ -9009,7 +9006,7 @@
       meshColorVisibility.clear();
       rigidFrameDraws = rigidFrameInstances = rigidFrameShadowDraws = 0;
       const materials = bundle.materials || [];
-      const planes = extractFrustumPlanesJS(scratchSelenaViewProjection);
+      const planes = extractFrustumPlanesJS(scratchSelenaViewProjection, true);
       for (const groups of rigidBatchRecords.values()) {
         for (const batch of groups.values()) batch.objects.length = 0;
       }
@@ -10017,7 +10014,7 @@
         var instanceColorData = sceneInstancedColorBuffer(mesh, instanceCount, preparationOwner);
         if (hasCullConfig) {
           var cullRadius = (typeof mesh.cullRadius === "number" && mesh.cullRadius > 0) ? mesh.cullRadius : 2.0;
-          var planes = extractFrustumPlanesJS(scratchSelenaViewProjection);
+          var planes = extractFrustumPlanesJS(scratchSelenaViewProjection, true);
           var maxTFloats = instanceCount * 16;
           if (!mesh._cpuCullScratchTransforms || mesh._cpuCullScratchTransforms.length < maxTFloats) mesh._cpuCullScratchTransforms = new Float32Array(maxTFloats);
           var scratchT = mesh._cpuCullScratchTransforms;
@@ -10076,6 +10073,7 @@
     }
 
     function dispose() {
+      window.__gosx_scene3d_data_texture_api?.release?.(gl);
       sceneWebGLDisposeDetail(gl, detailResources);
       sceneWebGLDisposePBRLobeResources(gl, lobeResources);
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
@@ -10506,4 +10504,13 @@
       const eb = cachedBufferFn(ec, geom.indices, () => { const b = gl.createBuffer(); ownedBuffers.add(b); return b; }, (b: any, d: Uint32Array) => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); });
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb); gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     } else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
+  }
+  // Which post effects request temporal/spatial antialiasing, scanned once per frame.
+  function sceneWebGLRequestedPostAA(postEffects: any): any {
+    var temporalRequested = false, spatialRequested = false;
+    for (var postIndex = 0; postIndex < postEffects.length; postIndex++) {
+      temporalRequested = temporalRequested || postEffects[postIndex].kind === "taa";
+      spatialRequested = spatialRequested || postEffects[postIndex].kind === "fxaa";
+    }
+    return { temporalRequested, spatialRequested };
   }

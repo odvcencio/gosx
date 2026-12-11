@@ -46,7 +46,7 @@
 
   var MAX_DEPTH = 128;
   var utf8Encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
-  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
+  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
 
   function encodeUTF8(str) {
     if (utf8Encoder) return utf8Encoder.encode(str);
@@ -109,6 +109,12 @@
         var numID = id >>> 0;
         var key = String(name || "").trim();
         if (!numID || !key) return false;
+        var existingID = byName.get(key);
+        var existingName = byID.get(numID);
+        if ((existingID !== undefined && existingID !== numID) ||
+            (existingName !== undefined && existingName !== key)) {
+          return false;
+        }
         byName.set(key, numID);
         byID.set(numID, key);
         if (numID >= nextID) nextID = (numID + 1) >>> 0;
@@ -436,7 +442,7 @@
           pos += keyLen;
           var mapped = readBinaryValue(view, dv, pos, end, depth + 1);
           if (!mapped) return null;
-          obj[key] = mapped.value;
+          Object.defineProperty(obj, key, { value: mapped.value, enumerable: true, writable: true, configurable: true });
           pos = mapped.next;
         }
         return { value: obj, next: pos, isVec32: false };
@@ -797,7 +803,7 @@
         return true;
       },
       pushVec32: function (sigID, vec, targets) {
-        if (!vec || !vec.length || vec.length > stride - 4 || !sigID) return false;
+        if (!vec || !vec.length || vec.length > stride - 4 || vec.length > 16 || !sigID) return false;
         var slot = acquireSlot();
         if (slot < 0) return false;
         writeSlotHeader(slot, OP_SET_VEC32, sigID, targets, vec.length);
@@ -839,12 +845,13 @@
     var dv = new DataView(view.buffer, view.byteOffset, view.byteLength);
     if (dv.getUint32(0, true) !== GSXR_MAGIC) return -1;
     var version = dv.getUint32(4, true);
+    var previousSkipMask = skipMask;
     skipMask = ((options && options.skipTargets) || 0) & 0xff;
     try {
       if (version === GSXR_RING_VERSION) return sharedRingReader.drainToSignals(view, options);
       if (version === GSXR_FRAME_VERSION) return applyFrame(view, options);
     } finally {
-      skipMask = 0;
+      skipMask = previousSkipMask;
     }
     return -1;
   }
