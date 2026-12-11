@@ -359,7 +359,13 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 	if err != nil {
 		return nil, fmt.Errorf("bundle: create material buffer: %w", err)
 	}
-	r.device.Queue().WriteBuffer(buf, 0, materialUniformBytes(fp))
+	upload := fp
+	if r.srgbColors {
+		upload.baseColorR = linearizeSRGB16(fp.baseColorR)
+		upload.baseColorG = linearizeSRGB16(fp.baseColorG)
+		upload.baseColorB = linearizeSRGB16(fp.baseColorB)
+	}
+	r.device.Queue().WriteBuffer(buf, 0, materialUniformBytes(upload))
 
 	tex, err := r.ensureMaterialTexture(fp.textureURL)
 	if err != nil {
@@ -418,6 +424,14 @@ func (r *Renderer) createMaterialBindGroup(layout gpu.BindGroupLayout, buf gpu.B
 		},
 		Label: label,
 	})
+}
+
+func linearizeSRGB16(encoded uint16) uint16 {
+	value := dequantize(encoded)
+	if value <= 0.04045 {
+		return quantize(value / 12.92)
+	}
+	return quantize(float32(math.Pow((float64(value)+0.055)/1.055, 2.4)))
 }
 
 // materialUniformBytes encodes the Material struct layout expected by

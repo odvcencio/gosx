@@ -106,7 +106,7 @@
 .bgb__day{display:flex;align-items:center;gap:10px;font-size:11px;color:#b4c7c4}
 .bgb__day .bgb__link{font-size:11px}
 .bgb__group button{font-family:inherit}
-.bgb__group button[aria-pressed="true"]{background:rgba(210,238,223,.17);border-color:rgba(210,238,223,.4)}
+.bgb__group button:is([aria-current="true"],[aria-pressed="true"]){background:rgba(210,238,223,.17);border-color:rgba(210,238,223,.4)}
 
 @media(max-width:640px) {
   .bgb__tools { right:48px; }

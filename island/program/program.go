@@ -366,6 +366,12 @@ const (
 	// Backwards-compatible — programs that never emit
 	// OpClosure keep evaluating exactly as before.
 	OpClosure
+
+	// OpOmitAttr supplies the nil result of a conditional HTML attribute.
+	OpOmitAttr
+
+	// OpRowCapture reads the positional row binding saved for this event.
+	OpRowCapture
 )
 
 // FuncDef defines a user-defined function callable from a handler or
@@ -434,6 +440,7 @@ const (
 	TypeBool
 	TypeNode
 	TypeAny
+	TypeOmittedAttr
 )
 
 // IndexTypedMap marks an OpIndex whose statically known map element type is

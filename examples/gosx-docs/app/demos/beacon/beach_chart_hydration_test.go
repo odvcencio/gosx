@@ -14,6 +14,91 @@ import (
 	"m31labs.dev/gosx/island/program"
 )
 
+func TestCoastViewsMovesCurrentAttribute(t *testing.T) {
+	source, err := os.ReadFile("page.gsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := gosx.Compile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var encoded []byte
+	for i, component := range compiled.Components {
+		if component.Name != "CoastViews" {
+			continue
+		}
+		prog, err := ir.LowerIsland(compiled, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err = program.EncodeBinary(prog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		break
+	}
+	if len(encoded) == 0 {
+		t.Fatal("missing CoastViews program")
+	}
+	b := bridge.New()
+	defer b.DisposeIsland("views")
+	if err := b.HydrateIsland("views", "CoastViews", `{"View":"shore","Period":"noon"}`, encoded, "bin"); err != nil {
+		t.Fatal(err)
+	}
+	reconciler, ok := b.LookupReconciler("views")
+	if !ok {
+		t.Fatal("CoastViews did not hydrate")
+	}
+	views := reconciler.(*vm.Island)
+	assertCurrent := func(want string) {
+		t.Helper()
+		var viewsWithCurrent []string
+		for _, node := range views.CurrentTree().Nodes {
+			var view, current string
+			for _, attr := range node.Attrs {
+				switch attr.Name {
+				case "data-gosx-event-value":
+					view = attr.Value
+				case "aria-current":
+					if attr.Value != "true" {
+						t.Errorf("aria-current = %q, want true or absence", attr.Value)
+					}
+					current = attr.Value
+				}
+			}
+			if current != "" {
+				viewsWithCurrent = append(viewsWithCurrent, view)
+			}
+		}
+		if len(viewsWithCurrent) != 1 || viewsWithCurrent[0] != want {
+			t.Fatalf("current views = %v, want only %q", viewsWithCurrent, want)
+		}
+	}
+	assertCurrent("shore")
+	var patchKinds []vm.PatchKind
+	b.SetPatchCallback(func(id, raw string) {
+		var patches []vm.PatchOp
+		if err := json.Unmarshal([]byte(raw), &patches); err != nil {
+			t.Fatal(err)
+		}
+		for _, patch := range patches {
+			if id == "views" && patch.AttrName == "aria-current" {
+				patchKinds = append(patchKinds, patch.Kind)
+			}
+		}
+	})
+	if err := b.SetSharedSignalJSON("$blackglass.presentationState", `{"View":"glass","Period":"noon"}`); err != nil {
+		t.Fatal(err)
+	}
+	assertCurrent("glass")
+	if len(patchKinds) != 2 || patchKinds[0] == patchKinds[1] ||
+		(patchKinds[0] != vm.PatchSetAttr && patchKinds[1] != vm.PatchSetAttr) ||
+		(patchKinds[0] != vm.PatchRemoveAttr && patchKinds[1] != vm.PatchRemoveAttr) {
+		t.Fatalf("aria-current patches = %v, want one set and one removal", patchKinds)
+	}
+}
+
 // Island programs load concurrently. Either chart reader can create the shared
 // navigation signal before the renderer publishes its first instrument reading.
 func TestBeachChartHydrationOrderPreservesSVGInstruments(t *testing.T) {

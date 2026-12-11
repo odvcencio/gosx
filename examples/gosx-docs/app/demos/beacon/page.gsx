@@ -119,35 +119,35 @@ func CoastViews(props struct{ View, Period string }) Node {
 				class="bgb__link"
 				onClick={selectView}
 				data-gosx-event-value="shore"
-				aria-pressed={state.Get().View=="shore"}
+				aria-current={state.Get().View == "shore" ? "true" : nil}
 			>Shore</button>
 			<button
 				type="button"
 				class="bgb__link"
 				onClick={selectView}
 				data-gosx-event-value="glass"
-				aria-pressed={state.Get().View=="glass"}
+				aria-current={state.Get().View == "glass" ? "true" : nil}
 			>Glass</button>
 			<button
 				type="button"
 				class="bgb__link"
 				onClick={selectView}
 				data-gosx-event-value="cliff"
-				aria-pressed={state.Get().View=="cliff"}
+				aria-current={state.Get().View == "cliff" ? "true" : nil}
 			>Overlook</button>
 			<button
 				type="button"
 				class="bgb__link"
 				onClick={selectView}
 				data-gosx-event-value="pools"
-				aria-pressed={state.Get().View=="pools"}
+				aria-current={state.Get().View == "pools" ? "true" : nil}
 			>Tide pools</button>
 			<button
 				type="button"
 				class="bgb__link"
 				onClick={selectView}
 				data-gosx-event-value="ship"
-				aria-pressed={state.Get().View=="ship"}
+				aria-current={state.Get().View == "ship" ? "true" : nil}
 			>Ship view</button>
 			<button type="button" class="bgb__link bgb__reset" onClick={reset}>Reset view</button>
 		</nav>

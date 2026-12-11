@@ -19,7 +19,7 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 | Backend | Agrees | Diverges | Unsupported | Total |
 |---|---|---|---|---|
 | transpile | 90 | 0 | 39 | 129 |
-| route | 105 | 24 | 0 | 129 |
+| route | 108 | 21 | 0 | 129 |
 | client-vm | 128 | 0 | 1 | 129 |
 
 ## numeric
@@ -374,9 +374,9 @@ Notes:
 | `collection_filter` | `props.Items.filter(_item > 15)[0]` | unsupported | diverges: `(empty)` | agrees: `20` |
 | `collection_find` | `props.Items.find(_item > 15)` | unsupported | diverges: `(empty)` | agrees: `20` |
 | `collection_find_missing` | `props.Items.find(_item > 30)` | unsupported | diverges: `(empty)` | agrees: `0` |
-| `collection_append` | `append(props.Items, 40, 50)[4]` | agrees: `50` | diverges: `(empty)` | agrees: `50` |
-| `collection_append_empty` | `len(append(props.Items, 7))` | agrees: `1` | diverges: `0` | agrees: `1` |
-| `collection_composite_slice` | `len([]int{2, 4, 6})` | agrees: `3` | diverges: `0` | agrees: `3` |
+| `collection_append` | `append(props.Items, 40, 50)[4]` | agrees: `50` | agrees: `50` | agrees: `50` |
+| `collection_append_empty` | `len(append(props.Items, 7))` | agrees: `1` | agrees: `1` | agrees: `1` |
+| `collection_composite_slice` | `len([]int{2, 4, 6})` | agrees: `3` | agrees: `3` | agrees: `3` |
 
 Notes:
 
@@ -402,11 +402,8 @@ Notes:
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
   - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `collection_append`: Go append lowers to OpAppend and preserves appended elements
-  - route diverges: Route does not implement the append builtin, so indexing its unresolved result renders empty text.
 - `collection_append_empty`: append grows an empty slice
-  - route diverges: Route does not implement append; len of its unresolved result is zero.
 - `collection_composite_slice`: typed slice literal materializes all elements
-  - route diverges: Route does not evaluate composite literals; len of its unresolved result is zero.
 
 ## conversion
 

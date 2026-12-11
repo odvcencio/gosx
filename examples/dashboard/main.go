@@ -14,6 +14,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"log"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/route"
+	"m31labs.dev/gosx/session"
 )
 
 func main() {
@@ -200,11 +202,26 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux.Handle("/", rootHandler)
+	dashboard, err := dashboardSessionRoutes(rootHandler)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mux.Handle("/", dashboard)
 
 	addr := ":3000"
 	fmt.Printf("GoSX dashboard at http://localhost%s\n", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+func dashboardSessionRoutes(routes http.Handler) (http.Handler, error) {
+	sessions, err := session.New(rand.Text()+rand.Text(), session.Options{AllowInsecure: true})
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("POST /users/new/__actions/createUser", sessions.Protect(routes))
+	mux.Handle("/", routes)
+	return sessions.Middleware(mux), nil
 }
 
 // emitRuntime compiles the browser runtime into a new temporary directory and

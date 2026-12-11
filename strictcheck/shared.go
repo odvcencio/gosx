@@ -63,22 +63,7 @@ func resolveSharedImports(ctx context.Context, files []transpile.PackageFile, op
 		if appRoot != "" && !withinDir(appRoot, targetDir) {
 			return nil, nil, fmt.Errorf("shared import %q in %s resolves to %s, outside %s; gosx build stages only app/, content/, and public/ into the deployment bundle, so a shared component directory must live under app/", rawPath, dir, targetDir, appRoot)
 		}
-		targetFiles, err := transpile.LoadPackageDir(targetDir)
-		if err != nil {
-			return nil, nil, fmt.Errorf("shared import %q in %s: %w", rawPath, dir, err)
-		}
-		targetImportNames, err := resolveImportNames(ctx, targetFiles, opts)
-		if err != nil {
-			return nil, nil, fmt.Errorf("shared import %q in %s: %w", rawPath, dir, err)
-		}
-		// No recursion: a shared target's OWN shared imports (a nested "./"
-		// import inside app/ui, for example) are not resolved here. Nothing
-		// in the shared components design v1 scope requires it, and every
-		// real caller today is one directory deep (design section 1.2's own
-		// headline example). A shared directory that itself imports another
-		// shared directory fails the same way an unresolved shared import
-		// always has: errUnresolvedSharedCall's message naming gosx check.
-		targetGenerated, err := transpile.TranspilePackageWithSharedImports(targetFiles, targetImportNames, nil)
+		targetGenerated, components, err := loadSharedProjection(ctx, targetDir, opts)
 		if err != nil {
 			return nil, nil, fmt.Errorf("shared import %q in %s: %w", rawPath, dir, err)
 		}
@@ -100,11 +85,30 @@ func resolveSharedImports(ctx context.Context, files []transpile.PackageFile, op
 
 		sharedImports[rawPath] = transpile.SharedImport{
 			GoImportPath: goImportPath,
-			Components:   transpile.CollectSharedComponents(targetFiles),
+			Components:   components,
 		}
 	}
 
 	return sharedImports, overlay, nil
+}
+
+func loadSharedProjection(ctx context.Context, dir string, opts Options) (map[string]string, map[string]transpile.SharedComponent, error) {
+	pkg, err := transpile.LoadParsedPackageDir(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer pkg.Release()
+	importNames, err := resolveImportNames(ctx, pkg.Files(), pkg.UnaliasedImportPaths(), opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Shared target projection resolves one level of imports. Nested shared
+	// calls get the standard unresolved-shared-call diagnostic.
+	generated, err := pkg.Transpile(importNames, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return generated, pkg.SharedComponents(), nil
 }
 
 // collectSharedImportPaths returns every distinct shared (./ or ../

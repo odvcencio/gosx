@@ -28,7 +28,7 @@ struct Scene {
   groundColor      : vec4<f32>,
   cascadeSplits    : vec4<f32>, // xyz = view-space far distances for cascades 0/1/2
   envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap
-  lightParams      : vec4<f32>, // x = light count, y = shadowed light index, zw reserved
+  lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
 };
@@ -124,12 +124,10 @@ fn vs_main(
   out.worldPos = world.xyz;
   out.worldNrm = worldNormal;
   out.color    = color;
-  // viewZ is the camera-relative depth used for cascade selection in fs_main.
-  // We approximate it as the distance from the camera to the vertex — exact
-  // enough for picking the right cascade while the view matrix stays
-  // orthographic-approximated in R3.
+  // Perspective clip W is view depth. The single-tap path still selects
+  // cascades by radial distance, while PCF uses the browser's view depth.
   let toCam = world.xyz - scene.cameraPos.xyz;
-  out.viewZ    = length(toCam);
+  out.viewZ    = select(length(toCam), out.pos.w, scene.lightParams.z > 0.0);
   out.uv       = uv;
   out.pickId   = pickData.x;
   out.orientation = affine.orientation;
@@ -148,8 +146,7 @@ fn pickCascade(viewZ : f32) -> i32 {
   return 2;
 }
 
-fn sampleShadow(worldPos : vec3<f32>, viewZ : f32) -> f32 {
-  let idx = pickCascade(viewZ);
+fn sampleShadowCascade(worldPos : vec3<f32>, idx : i32) -> f32 {
   let lm  = cascadeLightMatrix(idx);
   let lightUV = lm * vec4<f32>(worldPos, 1.0);
   let proj = lightUV.xyz / lightUV.w;
@@ -157,14 +154,39 @@ fn sampleShadow(worldPos : vec3<f32>, viewZ : f32) -> f32 {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
     return 1.0;
   }
-  // Tighter cascades need less bias; loosen it for cascade 2 which spans
-  // a larger volume per texel.
   let bias = 0.003 + 0.003 * f32(idx);
-  // The light matrix yields GL clip depth (-1..1); the shadow pass remaps it
-  // to WebGPU's 0..1 (see shadow-depth.wgsl vs_main), so the reference takes
-  // the same mapping. The headless port does this in ndcToDepth.
+  // The cascade matrix uses -w..w clip depth. The shadow pass remaps it to
+  // WebGPU's depth range before rasterization, so compare in that range.
+  if (scene.lightParams.z > 0.0) {
+    let depthRef = (proj.z - bias) * 0.5 + 0.5;
+    let texel = 1.0 / vec2<f32>(textureDimensions(shadowMap));
+    let a = vec2<f32>(0.85, 0.35) * texel;
+    let b = vec2<f32>(-0.35, 0.85) * texel;
+    return 0.25 * (textureSampleCompareLevel(shadowMap, shadowSampler, uv + a, idx, depthRef)
+                 + textureSampleCompareLevel(shadowMap, shadowSampler, uv - a, idx, depthRef)
+                 + textureSampleCompareLevel(shadowMap, shadowSampler, uv + b, idx, depthRef)
+                 + textureSampleCompareLevel(shadowMap, shadowSampler, uv - b, idx, depthRef));
+  }
+  // Single-tap path keeps the preexisting bias application.
   let depthRef = proj.z * 0.5 + 0.5 - bias;
   return textureSampleCompareLevel(shadowMap, shadowSampler, uv, idx, depthRef);
+}
+
+fn sampleShadow(worldPos : vec3<f32>, viewZ : f32) -> f32 {
+  let idx = pickCascade(viewZ);
+  if (scene.lightParams.z <= 0.0) {
+    return sampleShadowCascade(worldPos, idx);
+  }
+  if (viewZ >= scene.cascadeSplits.z) { return 1.0; }
+  let far = scene.cascadeSplits[idx];
+  var near = 0.0;
+  if (idx > 0) { near = scene.cascadeSplits[idx - 1]; }
+  let band = max((far - near) * 0.12, 0.0001);
+  let t = clamp((viewZ - (far - band)) / band, 0.0, 1.0);
+  let current = sampleShadowCascade(worldPos, idx);
+  if (t <= 0.0) { return current; }
+  if (idx == 2) { return mix(current, 1.0, t); }
+  return mix(current, sampleShadowCascade(worldPos, idx + 1), t);
 }
 
 // The static shadow layer is array layer 3, after the three cascades. It is fitted to the static

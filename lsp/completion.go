@@ -57,6 +57,10 @@ var (
 
 // CompleteAt computes context-aware LSP completions for a .gsx file at pos.
 func CompleteAt(path string, source []byte, pos Position) []CompletionItem {
+	return completeWithSchemas(path, source, pos, nil)
+}
+
+func completeWithSchemas(path string, source []byte, pos Position, schemas schemaLookup) []CompletionItem {
 	text := string(source)
 	offset := positionOffset(text, pos)
 	if offset < 0 {
@@ -66,7 +70,13 @@ func CompleteAt(path string, source []byte, pos Position) []CompletionItem {
 		offset = len(text)
 	}
 
-	idx, _ := indexSource(path, source)
+	idx, _ := indexSourceWithSchemas(path, source, schemas)
+	if ident, prefix, ok := detectExprDotContext(text, offset); ok && schemas != nil {
+		comps, structs := collectWorkspaceSymbols("", text, idx)
+		if items := completePropFields(ident, prefix, offset, text, comps, structs); len(items) > 0 {
+			return items
+		}
+	}
 	comps, structs := collectWorkspaceSymbols(path, text, idx)
 
 	// 1. Typeoracle-powered dot completion (`props.`, `props.User.`, `count.`, `signal.`, etc.).
@@ -124,6 +134,26 @@ func collectWorkspaceSymbols(path, currentText string, idx sourceIndex) (map[str
 	}
 
 	addFromSource(currentText, idx.program)
+	if idx.goSchemas != nil {
+		var packageName string
+		if idx.program != nil {
+			packageName = idx.program.Package
+		} else if file, _ := parser.ParseFile(token.NewFileSet(), path, currentText, parser.PackageClauseOnly); file != nil && file.Name != nil {
+			packageName = file.Name.Name
+		}
+		types, _ := idx.goSchemas(packageName)
+		for name, fields := range types {
+			if _, exists := structs[name]; exists {
+				continue
+			}
+			projected := make([]propField, 0, len(fields))
+			for field, fieldType := range fields {
+				projected = append(projected, propField{Name: field, Type: fieldType})
+			}
+			sort.Slice(projected, func(i, j int) bool { return projected[i].Name < projected[j].Name })
+			structs[name] = projected
+		}
+	}
 
 	if path == "" {
 		return comps, structs
@@ -140,7 +170,7 @@ func collectWorkspaceSymbols(path, currentText string, idx sourceIndex) (map[str
 		}
 		name := entry.Name()
 		ext := strings.ToLower(filepath.Ext(name))
-		if ext != ".gsx" && ext != ".go" {
+		if ext != ".gsx" && (ext != ".go" || idx.goSchemas != nil) {
 			continue
 		}
 		full := filepath.Join(dir, name)
@@ -156,7 +186,7 @@ func collectWorkspaceSymbols(path, currentText string, idx sourceIndex) (map[str
 			extractStructsFromGoFile(string(data), structs)
 			continue
 		}
-		sibIdx, _ := indexSource(full, data)
+		sibIdx, _ := indexSourceWithSchemas(full, data, idx.goSchemas)
 		for k, v := range structsFromMap(string(data)) {
 			if _, exists := structs[k]; !exists {
 				structs[k] = v

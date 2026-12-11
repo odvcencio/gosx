@@ -1,7 +1,5 @@
 @group(0) @binding(0) var _sceneColorTex  : texture_2d<f32>;
 @group(0) @binding(1) var _sceneColorSamp : sampler;
-@group(0) @binding(2) var _sceneDepthTex  : texture_depth_2d;
-@group(0) @binding(3) var _sceneDepthSamp : sampler;
 
 struct UserUniforms {
 bloomParams : vec4<f32>,

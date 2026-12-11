@@ -29,9 +29,17 @@ type PackageFile struct {
 // this way and the identical directory loaded by naming one of its files
 // directly can never resolve two different package sets.
 func LoadPackageDir(dir string) ([]PackageFile, error) {
-	entries, err := os.ReadDir(dir)
+	first, err := firstPackageFile(dir)
 	if err != nil {
 		return nil, err
+	}
+	return LoadPackage(first)
+}
+
+func firstPackageFile(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
 	}
 	var first string
 	for _, entry := range entries {
@@ -43,15 +51,23 @@ func LoadPackageDir(dir string) ([]PackageFile, error) {
 		}
 	}
 	if first == "" {
-		return nil, fmt.Errorf("no .gsx files found in %s", dir)
+		return "", fmt.Errorf("no .gsx files found in %s", dir)
 	}
-	return LoadPackage(filepath.Join(dir, first))
+	return filepath.Join(dir, first), nil
 }
 
 // LoadPackage reads and compiles every .gsx file in the same directory and
 // package as path. The target file selects the package; an alphabetically
 // earlier route helper with a different package can never redirect the load.
 func LoadPackage(path string) ([]PackageFile, error) {
+	return loadPackage(path, func(path string, source []byte) (*ir.Program, error) {
+		tree, _, program, err := gosx.ParseAndCompileFile(path, source)
+		tree.Release()
+		return program, err
+	})
+}
+
+func loadPackage(path string, compile func(string, []byte) (*ir.Program, error)) ([]PackageFile, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -60,9 +76,9 @@ func LoadPackage(path string) ([]PackageFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", abs, err)
 	}
-	targetProgram, err := gosx.Compile(targetSource)
+	targetProgram, err := compile(abs, targetSource)
 	if err != nil {
-		return nil, fmt.Errorf("compile %s: %w", abs, err)
+		return nil, fmt.Errorf("%s:%w", abs, err)
 	}
 
 	entries, err := os.ReadDir(filepath.Dir(abs))
@@ -81,21 +97,24 @@ func LoadPackage(path string) ([]PackageFile, error) {
 	files := make([]PackageFile, 0, len(paths))
 	for _, file := range paths {
 		source := targetSource
-		if !samePackageFile(file, abs) {
+		isTarget := samePackageFile(file, abs)
+		if !isTarget {
 			source, err = os.ReadFile(file)
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", file, err)
 			}
-		}
-		packageName, ok := sourcePackageName(source)
-		if !ok || packageName != targetProgram.Package {
-			continue
+			// The Go package clause is identical in GoSX. Screening siblings
+			// takes only the header, so their full syntax is parsed once.
+			header, _ := parser.ParseFile(token.NewFileSet(), file, source, parser.PackageClauseOnly)
+			if header == nil || header.Name == nil || header.Name.Name != targetProgram.Package {
+				continue
+			}
 		}
 		program := targetProgram
-		if !samePackageFile(file, abs) {
-			program, err = gosx.Compile(source)
+		if !isTarget {
+			program, err = compile(file, source)
 			if err != nil {
-				return nil, fmt.Errorf("compile %s: %w", file, err)
+				return nil, fmt.Errorf("%s:%w", file, err)
 			}
 		}
 		files = append(files, PackageFile{Path: file, Source: source, Program: program})
@@ -148,59 +167,50 @@ type SharedComponent struct {
 // omitted: shared components design section 4.3 admits only a strict
 // component as a shared call target.
 func CollectSharedComponents(files []PackageFile) map[string]SharedComponent {
+	return collectSharedComponents(files, nil)
+}
+
+func collectSharedComponents(files []PackageFile, syntax map[string]packageSyntax) map[string]SharedComponent {
 	components := make(map[string]SharedComponent)
 	for _, file := range files {
+		if parsed, ok := syntax[file.Path]; ok {
+			collectFileSharedComponents(file, parsed, components)
+			continue
+		}
 		tree, lang, err := gosx.Parse(file.Source)
-		if err != nil {
-			continue
+		if err == nil && !tree.RootNode().HasError() {
+			collectFileSharedComponents(file, packageSyntax{tree: tree, lang: lang}, components)
 		}
-		root := tree.RootNode()
-		if root.HasError() {
-			continue
-		}
-		ft := &transpiler{src: file.Source, lang: lang}
-		ft.collectStructFields(root)
-		ft.collectComponentProps(root)
-		for name := range ft.strictNames {
-			propsType := strings.TrimSpace(ft.propsTypes[name])
-			if propsType == "" {
-				continue
-			}
-			baseType := propsType
-			if idx := strings.LastIndex(baseType, "."); idx >= 0 {
-				baseType = baseType[idx+1:]
-			}
-			if idx := strings.Index(baseType, "["); idx >= 0 {
-				baseType = baseType[:idx]
-			}
-			components[name] = SharedComponent{
-				PropsType: propsType,
-				Fields:    ft.propsFields[baseType],
-			}
-		}
+		tree.Release()
 	}
 	return components
 }
 
-func sourcePackageName(source []byte) (string, bool) {
-	tree, lang, err := gosx.Parse(source)
-	if err != nil {
-		return "", false
+func collectFileSharedComponents(file PackageFile, syntax packageSyntax, components map[string]SharedComponent) {
+	root := syntax.tree.RootNode()
+	ft := &transpiler{src: file.Source, lang: syntax.lang}
+	if file.Program != nil {
+		ft.collectGoStructFields(file.Program)
 	}
-	root := tree.RootNode()
-	for i := 0; i < int(root.NamedChildCount()); i++ {
-		child := root.NamedChild(i)
-		if child.Type(lang) != "package_clause" {
+	ft.collectStructFields(root)
+	ft.collectComponentProps(root)
+	for name := range ft.strictNames {
+		propsType := strings.TrimSpace(ft.propsTypes[name])
+		if propsType == "" {
 			continue
 		}
-		for j := 0; j < int(child.NamedChildCount()); j++ {
-			name := child.NamedChild(j)
-			if name.Type(lang) == "package_identifier" {
-				return string(source[name.StartByte():name.EndByte()]), true
-			}
+		baseType := propsType
+		if idx := strings.LastIndex(baseType, "."); idx >= 0 {
+			baseType = baseType[idx+1:]
+		}
+		if idx := strings.Index(baseType, "["); idx >= 0 {
+			baseType = baseType[:idx]
+		}
+		components[name] = SharedComponent{
+			PropsType: propsType,
+			Fields:    ft.propsFields[baseType],
 		}
 	}
-	return "", false
 }
 
 // StrictProjection emits one coherent strict-only Go file. The full original
@@ -232,32 +242,21 @@ func StrictProjectionWithImportNames(file PackageFile, importNames map[string]st
 // UnaliasedImportPaths returns stable-sorted imports whose package identifier
 // must be resolved by Go rather than supplied explicitly in source.
 func UnaliasedImportPaths(files []PackageFile) []string {
+	return unaliasedImportPaths(files, nil)
+}
+
+func unaliasedImportPaths(files []PackageFile, syntax map[string]packageSyntax) []string {
 	paths := make(map[string]struct{})
 	for _, packageFile := range files {
-		tree, lang, err := gosx.Parse(packageFile.Source)
-		if err != nil {
-			continue
-		}
-		root := tree.RootNode()
-		for i := 0; i < int(root.NamedChildCount()); i++ {
-			child := root.NamedChild(i)
-			if child.Type(lang) != "import_declaration" {
-				continue
+		parsed, ok := syntax[packageFile.Path]
+		if ok {
+			collectUnaliasedImports(packageFile, parsed, paths)
+		} else {
+			tree, lang, err := gosx.Parse(packageFile.Source)
+			if err == nil {
+				collectUnaliasedImports(packageFile, packageSyntax{tree: tree, lang: lang}, paths)
 			}
-			text := string(packageFile.Source[child.StartByte():child.EndByte()])
-			parsed, err := parser.ParseFile(token.NewFileSet(), packageFile.Path, "package gosximports\n"+text, parser.ImportsOnly)
-			if err != nil {
-				continue
-			}
-			for _, spec := range parsed.Imports {
-				if spec.Name != nil {
-					continue
-				}
-				importPath, err := strconv.Unquote(spec.Path.Value)
-				if err == nil {
-					paths[importPath] = struct{}{}
-				}
-			}
+			tree.Release()
 		}
 	}
 	out := make([]string, 0, len(paths))
@@ -266,6 +265,29 @@ func UnaliasedImportPaths(files []PackageFile) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func collectUnaliasedImports(file PackageFile, syntax packageSyntax, paths map[string]struct{}) {
+	root := syntax.tree.RootNode()
+	for i := 0; i < int(root.NamedChildCount()); i++ {
+		child := root.NamedChild(i)
+		if child.Type(syntax.lang) != "import_declaration" {
+			continue
+		}
+		text := string(file.Source[child.StartByte():child.EndByte()])
+		parsed, err := parser.ParseFile(token.NewFileSet(), file.Path, "package gosximports\n"+text, parser.ImportsOnly)
+		if err != nil {
+			continue
+		}
+		for _, spec := range parsed.Imports {
+			if spec.Name != nil {
+				continue
+			}
+			if importPath, err := strconv.Unquote(spec.Path.Value); err == nil {
+				paths[importPath] = struct{}{}
+			}
+		}
+	}
 }
 
 func fileHasStrict(file PackageFile) bool {
@@ -355,6 +377,10 @@ func TranspilePackageWithImportNames(files []PackageFile, importNames map[string
 // LoadPackageDir and CollectSharedComponents. A nil or empty sharedImports
 // reproduces TranspilePackageWithImportNames exactly.
 func TranspilePackageWithSharedImports(files []PackageFile, importNames map[string]string, sharedImports map[string]SharedImport) (map[string]string, error) {
+	return transpilePackage(files, importNames, sharedImports, nil)
+}
+
+func transpilePackage(files []PackageFile, importNames map[string]string, sharedImports map[string]SharedImport, syntax map[string]packageSyntax) (map[string]string, error) {
 	if err := ValidateStrictPackageBoundaries(files); err != nil {
 		return nil, err
 	}
@@ -368,12 +394,19 @@ func TranspilePackageWithSharedImports(files []PackageFile, importNames map[stri
 
 	out := make(map[string]string, len(files))
 	for _, file := range files {
-		generated, err := Transpile(file.Source, Options{
+		opts := Options{
 			SourceFile:       file.Path,
 			strictProjection: true,
 			importNames:      importNames,
 			SharedImports:    sharedImports,
-		})
+		}
+		var generated string
+		var err error
+		if parsed, ok := syntax[file.Path]; ok {
+			generated, err = transpileCompiled(file.Source, opts, parsed.tree.RootNode(), parsed.lang, file.Program)
+		} else {
+			generated, err = Transpile(file.Source, opts)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("transpile %s: %w", file.Path, err)
 		}

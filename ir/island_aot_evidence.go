@@ -641,6 +641,12 @@ func (e *aotEvidence) validateSourceRoots(src *Program, names map[string]bool) e
 			}
 		}
 		for _, attr := range n.Attrs {
+			if attr.InlineHandler != nil {
+				if err := e.validateInlineStatements(attr.InlineHandler.Statements, attr.Span, mergedIslandScope(src, owner)); err != nil {
+					return err
+				}
+				continue
+			}
 			callbackCall := false
 			if n.Kind == NodeComponent {
 				for _, target := range src.Components {
@@ -712,6 +718,20 @@ func (e *aotEvidence) validateSourceRoots(src *Program, names map[string]bool) e
 			if err := visit(comp.Root, comp); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func (e *aotEvidence) validateInlineStatements(statements []string, span Span, scope *ExprScope) error {
+	scope = handlerExprScope(scope)
+	for i, source := range statements {
+		exprs, root, err := ParseExpr(source, scope)
+		if err != nil {
+			return fmt.Errorf("evidence_shape_mismatch: %w", err)
+		}
+		if _, err := e.pair(source, islandExprOrigin{span: span, statement: i}, exprs, root); err != nil {
+			return err
 		}
 	}
 	return nil
