@@ -25,6 +25,7 @@ The hosted docs site is gosx.m31labs.dev.
 
 ### Scene3D
 
+- [Simulate smoke in Scene3D](scene3d-smoke.md), [Compare cloth, soft bodies and contact](scene3d-deformables.md)
 - [v1 support contract](scene3d-v1-support.md), [Selena materials](scene3d-selena.md), [Shadows](scene3d-shadows.md), [Image quality: TAA, auto exposure, depth of field](scene3d-image-quality.md), [Decals](scene3d-decals.md), [Overlays](scene3d-overlay.md), [Text](scene3d-text.md)
 - [Terrain, scatter, wind and shorelines](scene3d-terrain.md), [Crowds](scene3d-crowd.md), [Crowds on a moving parent](scene3d-crowd-motion.md), [Particle bursts](scene3d-particle-bursts.md), [Ribbons](scene3d-ribbons.md), [Deformable physics](scene3d-deformable.md)
 - [Character animation](scene3d-animation.md), [Clip frames](scene3d-clip-frames.md), [Post effect parameters](scene3d-post-effect-params.md), [Readiness](scene3d-readiness.md), [Timelines](scene3d-timeline.md), [Hierarchical spin](scene3d-group-spin.md), [Shared motion and shader surfaces](motion-transport.md)
