@@ -20,10 +20,28 @@ type control struct {
 func main() {
 	worker := js.Global()
 	updates := make(chan control, 1)
+	// Keep only the newest pointer sample between solver ticks.
+	type puff struct{ x, y, vx, vy float32 }
+	puffs := make(chan puff, 1)
 	receive := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		data := args[0].Get("data")
 		if data.Type() != js.TypeObject || data.IsNull() {
 			return nil
+		}
+		if data.Get("puff").Truthy() {
+			select {
+			case <-puffs:
+			default:
+			}
+			puffs <- puff{setting(data.Get("x"), 0, 1, -1), setting(data.Get("y"), 0, 1, -1),
+				setting(data.Get("vx"), -3, 3, 0), setting(data.Get("vy"), -3, 3, 1)}
+			return nil
+		}
+		if data.Get("reset").Truthy() {
+			select {
+			case <-puffs:
+			default:
+			}
 		}
 		change := control{settings: eulerian.Settings{
 			Lift:      setting(data.Get("lift"), .8, 1.25, 1),
@@ -44,8 +62,9 @@ func main() {
 
 	flow := eulerian.NewFlow()
 	settings := eulerian.DefaultSettings()
-	ticker := time.NewTicker(time.Second / eulerian.TickRate)
-	defer ticker.Stop()
+	const period = time.Second / eulerian.TickRate
+	timer := time.NewTimer(period)
+	defer timer.Stop()
 	publish := true
 	for {
 		select {
@@ -55,7 +74,13 @@ func main() {
 				flow = eulerian.NewFlow()
 				publish = true
 			}
-		case <-ticker.C:
+		case <-timer.C:
+			start := time.Now()
+			select {
+			case p := <-puffs:
+				flow.Puff(p.x, p.y, p.vx, p.vy)
+			default:
+			}
 			stats, err := flow.Step(settings)
 			if err != nil || !stats.Converged {
 				worker.Call("postMessage", map[string]any{"error": true})
@@ -67,6 +92,9 @@ func main() {
 				})
 			}
 			publish = !publish
+			// A slow solve can keep a ticker perpetually ready, starving
+			// the worker message loop. Always give the browser a turn.
+			timer.Reset(max(time.Millisecond, period-time.Since(start)))
 		}
 	}
 }

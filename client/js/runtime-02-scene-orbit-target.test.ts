@@ -219,3 +219,32 @@ test("camera batches preserve earlier orbit updates when a later camera omits or
   assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit.target), JSON.stringify(target));
   assert.ok(aimError(mounted.handle.getCamera(), target) < 1e-6);
 });
+
+test("scoped orbit buttons honor camera bounds, ignore unknown actions and reset", async () => {
+  const { mount, mounted } = await mountScene({ controls: "orbit", controlMinDistance: 5.9 }, {}, (env: {
+    context: { document: { getElementById(id: string): { setAttribute(name: string, value: string): void } } };
+  }) => {
+    env.context.document.getElementById("scene-camera-commands").setAttribute("data-gosx-scene3d-control-scope", "");
+  });
+  const button = mount.ownerDocument.createElement("button");
+  mount.appendChild(button);
+  const press = async (action: string) => {
+    button.setAttribute("data-gosx-scene3d-orbit", action);
+    mount.dispatchEvent({ type: "click", target: button, preventDefault() {} });
+    await flushAsyncWork();
+    return mounted.handle.getCamera();
+  };
+  const start = mounted.handle.getCamera();
+  assert.deepEqual(await press("typo"), start);
+  assert.ok(Math.abs((await press("right")).x - start.x) > 0.1);
+  const zoomed = await press("zoom-in");
+  assert.ok(Math.abs(Math.hypot(zoomed.x, zoomed.y, zoomed.z) - 5.9) < 1e-5);
+  const reset = await press("reset");
+  assert.ok(distance(start, reset) < 1e-6, JSON.stringify({start, reset}));
+  await press("left");
+  assert.equal(mounted.handle.resetCamera(), true);
+  await flushAsyncWork();
+  assert.ok(distance(start, mounted.handle.getCamera()) < 1e-6);
+  button.setAttribute("data-gosx-scene3d-control-scope", "");
+  assert.deepEqual(await press("left"), reset);
+});

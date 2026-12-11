@@ -24,6 +24,8 @@ type ComponentID uint32
 
 // Program is the top-level IR container for a GoSX compilation unit.
 type Program struct {
+	// GoStructSchemas contains source-only fields of companion Go structs.
+	GoStructSchemas GoStructSchemas `json:"-"`
 	// aotScalarShadows is source-only evidence; it is never serialized.
 	aotScalarShadows map[string]bool
 	// Package is the Go package name.
@@ -435,6 +437,9 @@ type Attr struct {
 
 	// IsEvent is true for event handler attributes (onClick, onSubmit, etc.).
 	IsEvent bool
+
+	// InlineHandler carries a func() declared directly on an island event.
+	InlineHandler *HandlerInfo `json:",omitempty"`
 }
 
 // Span records a source location for diagnostics.

@@ -16,10 +16,15 @@ type ExprScope struct {
 	Handlers      map[string]bool   // handler names
 	EventFields   map[string]bool   // current event payload fields available inside handlers
 	Browser       bool              // reserved browser host receiver is available (handler scope only)
+	rowCapture    func(string) (int, bool)
 }
 
 // ParseExpr parses a GoSX island expression into VM opcodes.
 func ParseExpr(source string, scope *ExprScope) ([]program.Expr, program.ExprID, error) {
+	return parseIslandExpr(source, scope, false)
+}
+
+func parseIslandExpr(source string, scope *ExprScope, htmlAttr bool) ([]program.Expr, program.ExprID, error) {
 	source = strings.TrimSpace(source)
 	if source == "" {
 		return nil, 0, fmt.Errorf("empty expression")
@@ -46,7 +51,23 @@ func ParseExpr(source string, scope *ExprScope) ([]program.Expr, program.ExprID,
 	if p.peek().kind != tokenEOF {
 		return nil, 0, fmt.Errorf("unexpected token %q", p.peek().text)
 	}
+	if htmlAttr && p.exprs[rootID].Op == program.OpCond && strings.Contains(source, "nil") {
+		lowerAttributeOmissionArms(p.exprs, rootID)
+	}
 	return p.exprs, rootID, nil
+}
+
+func lowerAttributeOmissionArms(exprs []program.Expr, id program.ExprID) {
+	expr := &exprs[id]
+	switch expr.Op {
+	case program.OpPropGet:
+		if expr.Value == "nil" {
+			*expr = program.Expr{Op: program.OpOmitAttr, Type: program.TypeOmittedAttr}
+		}
+	case program.OpCond:
+		lowerAttributeOmissionArms(exprs, expr.Operands[1])
+		lowerAttributeOmissionArms(exprs, expr.Operands[2])
+	}
 }
 
 type exprParser struct {
@@ -895,6 +916,15 @@ func (p *exprParser) resolveIdent(name string) (program.ExprID, error) {
 			Value: aliased,
 			Type:  program.TypeAny,
 		}), nil
+	}
+	if p.scope != nil && p.scope.rowCapture != nil {
+		if index, ok := p.scope.rowCapture(name); ok {
+			return p.addExpr(program.Expr{
+				Op:    program.OpRowCapture,
+				Value: strconv.Itoa(index),
+				Type:  program.TypeAny,
+			}), nil
+		}
 	}
 	if p.scope != nil && p.scope.SignalAliases != nil {
 		if signalName, ok := p.scope.SignalAliases[name]; ok && signalName != "" {

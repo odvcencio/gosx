@@ -3,6 +3,8 @@ package route
 import (
 	"go/ast"
 	"go/token"
+	"reflect"
+
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/exprvalue"
 )
@@ -95,6 +97,25 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 			return indexValue(value, key)
 		}
 
+	case *ast.CompositeLit:
+		sliceType := fileSliceType(node.Type)
+		if sliceType == nil {
+			return nilFileExpr
+		}
+		for _, element := range node.Elts {
+			if _, keyed := element.(*ast.KeyValueExpr); keyed {
+				return nilFileExpr
+			}
+		}
+		elements := lowerFileExprs(node.Elts)
+		return func(env fileRenderEnv) any {
+			slice := reflect.MakeSlice(sliceType, len(elements), len(elements))
+			if !fillFileSlice(slice, elements, env) {
+				return nil
+			}
+			return slice.Interface()
+		}
+
 	case *ast.CallExpr:
 		// len(x) is a language builtin on every other evaluator — transpile
 		// compiles to Go's real len(), and the island DSL's own parser
@@ -116,26 +137,100 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 			}
 		}
 		fn := lowerFileExpr(node.Fun)
-		args := make([]fileExprFunc, len(node.Args))
-		for i, arg := range node.Args {
-			args[i] = lowerFileExpr(arg)
-		}
-		if len(args) == 0 {
+		args := lowerFileExprs(node.Args)
+		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "append" && len(args) > 0 && !node.Ellipsis.IsValid() {
 			return func(env fileRenderEnv) any {
-				return callValue(fn(env), nil)
+				if value, exists := env.lookupValue("append"); exists {
+					return callFileExpr(value, args, env)
+				}
+				if value, exists := env.funcs["append"]; exists {
+					return callFileExpr(value, args, env)
+				}
+				return appendFileSlice(args[0](env), args[1:], env)
 			}
 		}
 		return func(env fileRenderEnv) any {
-			values := make([]any, len(args))
-			for i, arg := range args {
-				values[i] = arg(env)
-			}
-			return callValue(fn(env), values)
+			return callFileExpr(fn(env), args, env)
 		}
 
 	default:
 		return nilFileExpr
 	}
+}
+
+func lowerFileExprs(exprs []ast.Expr) []fileExprFunc {
+	out := make([]fileExprFunc, len(exprs))
+	for i, expr := range exprs {
+		out[i] = lowerFileExpr(expr)
+	}
+	return out
+}
+
+func callFileExpr(fn any, args []fileExprFunc, env fileRenderEnv) any {
+	values := make([]any, len(args))
+	for i, arg := range args {
+		values[i] = arg(env)
+	}
+	return callValue(fn, values)
+}
+
+func fileSliceType(expr ast.Expr) reflect.Type {
+	slice, ok := expr.(*ast.ArrayType)
+	if !ok || slice.Len != nil {
+		return nil
+	}
+	if elem, ok := slice.Elt.(*ast.Ident); ok {
+		if zero, ok := strictScalarZeroValue(elem.Name); ok {
+			return reflect.SliceOf(reflect.TypeOf(zero))
+		}
+		if elem.Name == "any" {
+			return reflect.TypeFor[[]any]()
+		}
+	}
+	if elem := fileSliceType(slice.Elt); elem != nil {
+		return reflect.SliceOf(elem)
+	}
+	return nil
+}
+
+func appendFileSlice(value any, elements []fileExprFunc, env fileRenderEnv) any {
+	src := reflect.ValueOf(value)
+	if !src.IsValid() || src.Kind() != reflect.Slice {
+		return nil
+	}
+	if len(elements) == 0 {
+		return value
+	}
+	// Props may be shared between renders. Match the island VM's append
+	// semantics and leave even the unused capacity of the source alone.
+	size := src.Len() + len(elements)
+	dst := reflect.MakeSlice(src.Type(), size, size)
+	reflect.Copy(dst, src)
+	if !fillFileSlice(dst.Slice(src.Len(), size), elements, env) {
+		return nil
+	}
+	return dst.Interface()
+}
+
+func fillFileSlice(dst reflect.Value, elements []fileExprFunc, env fileRenderEnv) bool {
+	elemType := dst.Type().Elem()
+	for i, element := range elements {
+		raw := element(env)
+		value := reflect.ValueOf(raw)
+		if value.IsValid() && value.Type().AssignableTo(elemType) {
+			dst.Index(i).Set(value)
+			continue
+		}
+		if value.IsValid() && value.Type().ConvertibleTo(elemType) && !value.CanConvert(elemType) {
+			return false
+		}
+		value, ok := reflectValue(raw, elemType)
+		if !ok {
+			return false
+		}
+		dst.Index(i).Set(value)
+	}
+	return true
 }
 
 func applyFileBinaryOp(op token.Token, left, right any) any {

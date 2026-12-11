@@ -32,8 +32,8 @@ func TestAttrFlagsMatchRenderTimeChecks(t *testing.T) {
 	if flags == nil {
 		t.Fatal("NewVM left no verdicts for a node with attributes")
 	}
-	wantR, wantD, wantE, wantK, wantEK := machine.resolveElementAttrs(attrs, nil)
-	gotR, gotD, gotE, gotK, gotEK := machine.resolveElementAttrs(attrs, flags)
+	wantR, wantD, wantE, wantK, wantEK := machine.resolveElementAttrs(attrs, nil, -1)
+	gotR, gotD, gotE, gotK, gotEK := machine.resolveElementAttrs(attrs, flags, -1)
 	if !reflect.DeepEqual(wantR, gotR) || !reflect.DeepEqual(wantD, gotD) || !reflect.DeepEqual(wantE, gotE) || wantK != gotK || wantEK != gotEK {
 		t.Fatalf("flags changed output:\nwant %#v %#v %#v\ngot  %#v %#v %#v", wantR, wantD, wantE, gotR, gotD, gotE)
 	}
@@ -80,7 +80,7 @@ func benchResolveAttrs(b *testing.B, useFlags bool) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		machine.resolveElementAttrs(attrs, flags)
+		machine.resolveElementAttrs(attrs, flags, -1)
 	}
 }
 

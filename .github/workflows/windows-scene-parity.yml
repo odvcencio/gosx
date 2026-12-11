@@ -1,0 +1,65 @@
+name: Windows Scene3D parity
+
+# This job runs on an interactive Windows GPU host. Keep repository code
+# execution on trusted branch pushes and dispatches from those branches.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - '.github/workflows/windows-scene-parity.yml'
+      - 'scripts/test-desktop-scene-parity.ps1'
+      - 'examples/native-webgpu/**'
+      - 'render/**'
+      - 'engine/**'
+      - 'scene/**'
+      - 'desktop/**'
+      - 'island/**'
+      - 'server/**'
+      - 'client/**'
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-scene-parity
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: ${{ vars.SCENE3D_WINDOWS_GPU_RUNNER != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+    runs-on: [self-hosted, Windows, X64, "${{ vars.SCENE3D_WINDOWS_GPU_RUNNER }}"]
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/native-webgpu/go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/native-webgpu/go.sum
+
+      - name: Compare D3D12 and WebView2
+        shell: pwsh
+        env:
+          PARITY_OUTPUT: ${{ runner.temp }}/gosx-scene-parity-${{ github.run_id }}-${{ github.run_attempt }}
+          ENFORCE_PARITY_BUDGETS: ${{ vars.SCENE3D_WINDOWS_ENFORCE_BUDGETS }}
+        run: |
+          $measure = $env:ENFORCE_PARITY_BUDGETS -eq 'false'
+          ./scripts/test-desktop-scene-parity.ps1 -OutputDirectory $env:PARITY_OUTPUT -MeasureOnly:$measure
+
+      - name: Retain captures, diffs, and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-scene-parity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gosx-scene-parity-${{ github.run_id }}-${{ github.run_attempt }}/captures
+          if-no-files-found: ignore
+          retention-days: 14

@@ -653,35 +653,27 @@ func runCheck(file string, stderr io.Writer) error {
 	if err := checkVersionSkew(filepath.Dir(file)); err != nil {
 		return err
 	}
-	source, err := os.ReadFile(file)
+	pkg, err := transpile.LoadParsedPackage(file)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", file, err)
+		return err
 	}
+	defer pkg.Release()
 
-	prog, err := gosx.Compile(source)
-	if err != nil {
+	if err := pkg.DescribeMissingEntryComponents(); err != nil {
 		return fmt.Errorf("%s:%w", file, err)
-	}
-	prog.Dir = filepath.Dir(file)
-	if len(prog.Components) == 0 {
-		tree, lang, err := gosx.Parse(source)
-		if err == nil {
-			err = gosx.DescribeMissingComponents(tree.RootNode(), source, lang)
-		}
-		if err != nil {
-			return fmt.Errorf("%s:%w", file, err)
-		}
 	}
 	// Warnings (gosx#249) are collected and printed regardless of whether
 	// the check itself passes or fails below -- a warning never changes
 	// this command's exit code; see strictcheck.Options.Warnings' doc
 	// comment for why that split exists.
 	var warnings []ir.Diagnostic
-	checkErr := strictcheck.CheckFileWithOptions(context.Background(), file, strictcheck.Options{Warnings: &warnings})
+	checkErr := strictcheck.CheckParsedPackage(context.Background(), pkg, strictcheck.Options{Warnings: &warnings})
 	printCheckWarnings(stderr, warnings)
 	if checkErr != nil {
 		return checkErr
 	}
+	prog := pkg.Entry().Program
+	prog.Dir = filepath.Dir(file)
 	for i, component := range prog.Components {
 		if !component.IsIsland {
 			continue
@@ -719,18 +711,15 @@ func cmdRender() {
 }
 
 func runRender(file, componentName string, stdout io.Writer) error {
-	if err := strictcheck.CheckFile(context.Background(), file); err != nil {
+	pkg, err := transpile.LoadParsedPackage(file)
+	if err != nil {
 		return err
 	}
-	source, err := os.ReadFile(file)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", file, err)
+	defer pkg.Release()
+	if err := strictcheck.CheckParsedPackage(context.Background(), pkg, strictcheck.Options{}); err != nil {
+		return err
 	}
-
-	prog, err := gosx.Compile(source)
-	if err != nil {
-		return fmt.Errorf("compile: %w", err)
-	}
+	prog := pkg.Entry().Program
 
 	if componentName == "" && len(prog.Components) > 0 {
 		componentName = prog.Components[0].Name

@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 
+	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/render/gpu"
 )
 
@@ -360,7 +361,7 @@ func maxF(a, b float32) float32 {
 // then tone map.
 //
 // Selena binds color at 0, bloom at 5, and the packed uniform block at 4.
-// Its first vec4 is bloom, the second is tone-map mode/exposure.
+// Its three vec4s hold bloom, tone mapping, and display options.
 func newComposePresentFragment(bg *BindGroup, dst postTarget) postFragment {
 	source := postBindTexture(bg, 0)
 	if source == nil {
@@ -374,6 +375,7 @@ func newComposePresentFragment(bg *BindGroup, dst postTarget) postFragment {
 	present := postBindVec4At(bg, 4, 16)
 	intensity := bloom[1]
 	mode, exposure := present[0], present[1]
+	encodeSRGB := postBindVec4At(bg, 4, 32)[0] > 0 && int(mode) != 3
 	return func(uv [2]float32) [3]float32 {
 		hdr := src.at(uv)
 		if intensity != 0 && glowTex != nil {
@@ -382,7 +384,17 @@ func newComposePresentFragment(bg *BindGroup, dst postTarget) postFragment {
 			hdr[1] += float32(g[1] * intensity)
 			hdr[2] += float32(g[2] * intensity)
 		}
-		return applyToneMap(hdr, mode, exposure)
+		mapped := applyToneMap(hdr, mode, exposure)
+		if encodeSRGB {
+			for i, channel := range mapped {
+				if channel <= 0.0031308 {
+					mapped[i] = float32(channel * 12.92)
+				} else {
+					mapped[i] = float32(float64(1.055*det.Pow(float64(channel), 1.0/2.4)) - 0.055)
+				}
+			}
+		}
+		return mapped
 	}
 }
 

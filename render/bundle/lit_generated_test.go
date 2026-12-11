@@ -24,8 +24,8 @@ import (
 // (e2e) is the GPU run that covers the WGSL.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "fcb9e7562f1ebb8a97f8608ad1452fcc84846e13c0aa7ec9d2c4ab828cffd093"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "8fafa4e47058ca893c20fcfacef380732b863eb37744ac8d41e3bf2efbe780c8"},
+		{"lit.wgsl", "litWGSL", litWGSL, "89058b9c68f13079c16a2b78b23827ee6f563e5a7f2c30f49919e3567f7ea0ed"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "dbf13368eeda04e19a40d5835ca67804b125c2b60129c6c1382a9e392fc8a733"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "ccdc0bb51598deba5de4d7f16e3518864b7367a2b835a77043a0994a080bd680"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

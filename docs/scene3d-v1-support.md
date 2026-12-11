@@ -176,6 +176,13 @@ props and fetched only for first-person walking. Evidence lives in
 
 ## Orbit target and camera commands after mount
 
+For touch and keyboard access, wrap one orbit scene and its buttons in a
+`data-gosx-scene3d-control-scope` element. Use
+`<button type="button" data-gosx-scene3d-orbit="reset">Reset view</button>`
+to restore the camera. Other actions are `left`, `right`, `up`, `down`,
+`zoom-in` and `zoom-out`. Each press moves one keyboard step within the
+scene's orbit limits. Nested scopes operate independently.
+
 With `Controls: scene.ControlOrbit`, `ControlTarget`, `ControlMinDistance`,
 `ControlMaxDistance` and `ControlPitchLimit` set the orbit at mount. They can
 change afterwards, and the player's mouse orbit continues from the new target

@@ -135,3 +135,32 @@ func quantizeDye(density float32) byte {
 	}
 	return code
 }
+
+// Puff injects a soft spot of dye and entrains nearby fluid toward the
+// stroke velocity. Coordinates are normalized from the lower left. The
+// grid rejects closed faces and solid cells. Step projects the result.
+func (s *Flow) Puff(x, y, vx, vy float32) {
+	if !(x >= 0 && x <= 1 && y >= 0 && y <= 1 && vx >= -3 && vx <= 3 && vy >= -3 && vy <= 3) {
+		return
+	}
+	x *= cellsX
+	y *= cellsY
+	const radius = 6
+	s.grid.CopyDensity(s.density)
+	for j := max(0, int(y)-radius); j < min(cellsY, int(y)+radius+1); j++ {
+		for i := max(0, int(x)-radius); i < min(cellsX, int(x)+radius+1); i++ {
+			dx, dy := float32(i)+.5-x, float32(j)+.5-y
+			w := 1 - (dx*dx+dy*dy)/(radius*radius)
+			if w <= 0 {
+				continue
+			}
+			w *= w
+			p := [3]int{i, j, 0}
+			s.grid.SetDensity(p, max(s.density[j*cellsX+i], .9*w))
+			for axis, v := range [2]float32{vx, vy} {
+				old := s.grid.FaceVelocity(axis, p)
+				s.grid.SetFaceVelocity(axis, p, old+w*(v-old))
+			}
+		}
+	}
+}

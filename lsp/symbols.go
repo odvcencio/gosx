@@ -45,6 +45,7 @@ type sourceIndex struct {
 	program    *ir.Program
 	components map[string]componentSymbol
 	refs       []componentRef
+	goSchemas  schemaLookup
 }
 
 type componentSymbol struct {
@@ -60,13 +61,21 @@ type componentRef struct {
 	selectionRange Range
 }
 
+type schemaLookup func(packageName string) (ir.GoStructSchemas, error)
+
 func indexSource(path string, source []byte) (sourceIndex, []Diagnostic) {
+	return indexSourceWithSchemas(path, source, nil)
+}
+
+func indexSourceWithSchemas(path string, source []byte, lookup schemaLookup) (sourceIndex, []Diagnostic) {
 	idx := sourceIndex{
 		source:     string(source),
 		components: make(map[string]componentSymbol),
+		goSchemas:  lookup,
 	}
 
 	tree, lang, err := gosx.Parse(source)
+	defer tree.Release()
 	if err != nil {
 		return idx, diagnosticsForError(err)
 	}
@@ -76,7 +85,7 @@ func indexSource(path string, source []byte) (sourceIndex, []Diagnostic) {
 		return idx, diagnosticsForError(gosx.DescribeParseError(root, source, lang))
 	}
 
-	prog, err := ir.Lower(root, source, lang)
+	prog, err := ir.LowerWithGoSchemas(root, source, lang, lookup)
 	if err != nil {
 		return idx, diagnosticsForError(err)
 	}
@@ -156,6 +165,10 @@ func (idx *sourceIndex) indexComponentRefs() {
 // DocumentSymbols returns top-level GoSX component symbols for an editor.
 func DocumentSymbols(path string, source []byte) []DocumentSymbol {
 	idx, _ := indexSource(path, source)
+	return idx.documentSymbols()
+}
+
+func (idx sourceIndex) documentSymbols() []DocumentSymbol {
 	if idx.program == nil {
 		return nil
 	}
@@ -179,6 +192,10 @@ func DocumentSymbols(path string, source []byte) []DocumentSymbol {
 // HoverAt returns component hover information for a source position.
 func HoverAt(path string, source []byte, pos Position) *Hover {
 	idx, _ := indexSource(path, source)
+	return idx.hoverAt(path, source, pos)
+}
+
+func (idx sourceIndex) hoverAt(path string, source []byte, pos Position) *Hover {
 	if idx.program == nil {
 		return oracleHoverAt(path, source, idx, pos)
 	}
@@ -205,6 +222,10 @@ func HoverAt(path string, source []byte, pos Position) *Hover {
 // DefinitionAt resolves a local component reference or Go/typeoracle symbol to its definition.
 func DefinitionAt(uri, path string, source []byte, pos Position) *Location {
 	idx, _ := indexSource(path, source)
+	return idx.definitionAt(uri, path, source, pos)
+}
+
+func (idx sourceIndex) definitionAt(uri, path string, source []byte, pos Position) *Location {
 	if idx.program == nil {
 		return oracleDefinitionAt(uri, path, source, idx, pos)
 	}

@@ -64,8 +64,9 @@ type ResolvedAttr struct {
 
 // ResolvedEvent is a delegated DOM event binding attached to a concrete node.
 type ResolvedEvent struct {
-	Name    string
-	Handler string
+	Name     string
+	Handler  string
+	captures []Value
 }
 
 func (node *ResolvedNode) effectiveDOMAttrs() []ResolvedAttr {

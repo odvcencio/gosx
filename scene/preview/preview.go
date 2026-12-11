@@ -35,7 +35,8 @@ type Options struct {
 	Height     int
 	Time       float64
 	Background string
-	Camera     *scene.PerspectiveCamera
+	// Camera overrides the authored camera using native view-space rotations.
+	Camera *scene.PerspectiveCamera
 	// DisableShadows skips CPU shadow-map rasterization. This is useful for
 	// quick editor thumbnails; leave false for fuller visual-regression parity.
 	DisableShadows bool
@@ -112,7 +113,7 @@ func RenderJSON(data []byte, opts Options) (*Result, error) {
 			envelope.Camera.FOV != 0 || envelope.Camera.Near != 0 || envelope.Camera.Far != 0) {
 			opts.Camera = &scene.PerspectiveCamera{
 				Position: scene.Vec3(envelope.Camera.X, envelope.Camera.Y, envelope.Camera.Z),
-				Rotation: scene.Euler{X: envelope.Camera.RotationX, Y: envelope.Camera.RotationY, Z: envelope.Camera.RotationZ},
+				Rotation: viewRotation(scene.Euler{X: envelope.Camera.RotationX, Y: envelope.Camera.RotationY, Z: envelope.Camera.RotationZ}),
 				FOV:      envelope.Camera.FOV, Near: envelope.Camera.Near, Far: envelope.Camera.Far,
 			}
 		}
@@ -225,6 +226,8 @@ func Bundle(props scene.Props, opts Options) engine.RenderBundle {
 		camera := props.Camera
 		if camera.Rotation == (scene.Euler{}) && strings.EqualFold(props.Controls, scene.ControlOrbit) {
 			camera.Rotation = lookAtRotation(camera.Position, props.ControlTarget)
+		} else {
+			camera.Rotation = viewRotation(camera.Rotation)
 		}
 		opts.Camera = &camera
 	}
@@ -235,6 +238,10 @@ func lookAtRotation(eye, target scene.Vector3) scene.Euler {
 	dx, dy, dz := eye.X-target.X, eye.Y-target.Y, eye.Z-target.Z
 	horizontal := det.Hypot(dx, dz)
 	return scene.Euler{X: det.Atan2(dy, horizontal), Y: -det.Atan2(dx, dz)}
+}
+
+func viewRotation(rotation scene.Euler) scene.Euler {
+	return scene.Euler{X: -rotation.X, Y: -rotation.Y, Z: -rotation.Z}
 }
 
 // BundleIR maps canonical SceneIR records onto the shared native renderer
