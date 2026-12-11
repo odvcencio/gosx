@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -167,6 +168,7 @@ type Options struct {
 
 // App is a native desktop host for a GoSX application or HTML document.
 type App struct {
+	optionsMu       sync.RWMutex
 	options         Options
 	windowState     *windowStatePersister
 	impl            platformApp
@@ -298,7 +300,76 @@ func (a *App) Options() Options {
 	if a == nil {
 		return Options{}
 	}
+	return a.optionsSnapshot()
+}
+
+// optionsSnapshot returns a copy of the app's options under optionsMu.
+// Public setters (SetTitle, OnFileDrop) write individual fields under
+// the same mutex, so snapshots never race those writes.
+func (a *App) optionsSnapshot() Options {
+	a.optionsMu.RLock()
+	defer a.optionsMu.RUnlock()
 	return a.options
+}
+
+// webOriginOf returns the normalized origin (scheme://host, with
+// default ports dropped) used to authorize native web messages. It
+// returns "" for unparseable inputs and for opaque schemes (data:,
+// blob:) that can never be a host-authorized document. Host-loaded
+// HTML and the default blank document both report about:blank.
+func webOriginOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "about":
+		return "about:blank"
+	case "data", "blob":
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	if host == "" {
+		return scheme + "://"
+	}
+	if port := u.Port(); port != "" {
+		if (scheme == "http" || scheme == "ws") && port == "80" ||
+			(scheme == "https" || scheme == "wss") && port == "443" {
+			host = u.Hostname()
+		}
+	}
+	return scheme + "://" + host
+}
+
+// hostAuthorizedOrigin is the origin of the document the host itself
+// chose to load: the configured URL, or about:blank for host-supplied
+// HTML (and for the default blank document). Navigate and SetHTML
+// update Options, so a later host-initiated load moves the authorized
+// origin with it; a page-initiated navigation to another origin does
+// not.
+func hostAuthorizedOrigin(options Options) string {
+	if strings.TrimSpace(options.HTML) != "" {
+		return "about:blank"
+	}
+	return webOriginOf(options.URL)
+}
+
+// webMessageSourceAllowed reports whether a native web message from
+// source (the sending document's URL) may reach the bridge router and
+// raw callback. A document at any other origin inherited no trust
+// from following a link out of the packaged app.
+func webMessageSourceAllowed(options Options, source string) bool {
+	want := hostAuthorizedOrigin(options)
+	if want == "" {
+		return false
+	}
+	if want == "about:blank" && strings.TrimSpace(source) == "" {
+		// Host-loaded HTML may report no source URL at all; a real
+		// navigation away from it always carries its URL.
+		return true
+	}
+	return webOriginOf(source) == want
 }
 
 // Window returns the primary native window after it has been created.
@@ -325,8 +396,8 @@ func (a *App) Run() error {
 	if a == nil || a.impl == nil {
 		return fmt.Errorf("%w: nil app", ErrInvalidOptions)
 	}
-	if a.options.CrashReporter.Enabled {
-		return runWithCrashReporter(a.options.CrashReporter, func() error {
+	if snapshot := a.optionsSnapshot(); snapshot.CrashReporter.Enabled {
+		return runWithCrashReporter(snapshot.CrashReporter, func() error {
 			return a.impl.Run()
 		})
 	}
@@ -428,16 +499,18 @@ func (a *App) addPreloadScript(script string) error {
 		return nil
 	}
 	a.preloadMu.Lock()
+	defer a.preloadMu.Unlock()
 	for _, existing := range a.preloadScripts {
 		if existing == script {
-			a.preloadMu.Unlock()
 			return nil
 		}
 	}
-	a.preloadScripts = append(a.preloadScripts, script)
-	combined := strings.Join(a.preloadScripts, "\n;\n")
-	a.preloadMu.Unlock()
-	return a.impl.PrependBootstrapScript(combined)
+	candidate := append(append([]string(nil), a.preloadScripts...), script)
+	if err := a.impl.PrependBootstrapScript(strings.Join(candidate, "\n;\n")); err != nil {
+		return err
+	}
+	a.preloadScripts = candidate
+	return nil
 }
 
 // refreshBridgeCapabilities updates document-start metadata and the current
@@ -683,7 +756,9 @@ func (a *App) SetTitle(title string) error {
 	if title == "" {
 		title = defaultTitle
 	}
+	a.optionsMu.Lock()
 	a.options.Title = title
+	a.optionsMu.Unlock()
 	return a.impl.SetTitle(title)
 }
 
@@ -767,7 +842,7 @@ func (a *App) NewWindow(options WindowOptions) (*Window, error) {
 	if a == nil || a.impl == nil {
 		return nil, fmt.Errorf("%w: nil app", ErrInvalidOptions)
 	}
-	normalized, err := normalizeWindowOptions(a.options, options)
+	normalized, err := normalizeWindowOptions(a.optionsSnapshot(), options)
 	if err != nil {
 		return nil, err
 	}
@@ -791,7 +866,7 @@ func (a *App) Tray(options TrayOptions) (*Tray, error) {
 	if a == nil || a.impl == nil {
 		return nil, fmt.Errorf("%w: nil app", ErrInvalidOptions)
 	}
-	if _, err := BuildTrayRegistration(a.options.AppID, options); err != nil {
+	if _, err := BuildTrayRegistration(a.optionsSnapshot().AppID, options); err != nil {
 		return nil, err
 	}
 	if err := a.impl.SetTray(options); err != nil {
@@ -823,7 +898,9 @@ func (a *App) OnFileDrop(handler func([]string)) error {
 	if a == nil || a.impl == nil {
 		return fmt.Errorf("%w: nil app", ErrInvalidOptions)
 	}
+	a.optionsMu.Lock()
 	a.options.OnFileDrop = handler
+	a.optionsMu.Unlock()
 	return a.impl.SetFileDropHandler(handler)
 }
 
@@ -833,7 +910,8 @@ func (a *App) UpdateCheck() (UpdateInfo, error) {
 	if a == nil {
 		return UpdateInfo{}, fmt.Errorf("%w: nil app", ErrInvalidOptions)
 	}
-	return CheckAppInstallerUpdate(a.options.UpdateFeed, a.options.Version)
+	snapshot := a.optionsSnapshot()
+	return CheckAppInstallerUpdate(snapshot.UpdateFeed, snapshot.Version)
 }
 
 // UpdateApply opens the configured AppInstaller feed with the platform shell.
@@ -842,7 +920,7 @@ func (a *App) UpdateApply() error {
 	if a == nil || a.impl == nil {
 		return fmt.Errorf("%w: nil app", ErrInvalidOptions)
 	}
-	feed := strings.TrimSpace(a.options.UpdateFeed)
+	feed := strings.TrimSpace(a.optionsSnapshot().UpdateFeed)
 	if feed == "" {
 		return fmt.Errorf("%w: update feed is empty", ErrInvalidOptions)
 	}

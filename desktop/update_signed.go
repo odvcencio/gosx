@@ -115,8 +115,9 @@ func (a *App) CheckSignedUpdate(ctx context.Context, options SignedUpdateCheckOp
 	if a == nil {
 		return SignedUpdateResult{}, fmt.Errorf("%w: nil app", ErrInvalidOptions)
 	}
-	options.App = a.options.AppID
-	options.CurrentVersion = a.options.Version
+	snapshot := a.optionsSnapshot()
+	options.App = snapshot.AppID
+	options.CurrentVersion = snapshot.Version
 	return CheckSignedUpdate(ctx, options)
 }
 
@@ -137,25 +138,32 @@ func checkSignedUpdate(ctx context.Context, options SignedUpdateCheckOptions) (S
 		return SignedUpdateResult{}, err
 	}
 
+	// The state mutex guards only the daily-limit decision and its
+	// persisted write. It is released before any network I/O or the
+	// caller-supplied verifier runs, so a verifier that itself checks
+	// for updates cannot deadlock against this call.
 	signedUpdateStateMu.Lock()
-	defer signedUpdateStateMu.Unlock()
-
 	now := time.Now().UTC()
 	state, err := readSignedUpdateState(options.StateFile)
 	if err != nil {
+		signedUpdateStateMu.Unlock()
 		return SignedUpdateResult{}, err
 	}
 	if !state.LastAttempt.IsZero() && now.Sub(state.LastAttempt) < updateCheckInterval {
-		return SignedUpdateResult{
+		result := SignedUpdateResult{
 			Status:      SignedUpdateSkippedDaily,
 			CheckedAt:   state.LastAttempt,
 			NextCheckAt: state.LastAttempt.Add(updateCheckInterval),
-		}, nil
+		}
+		signedUpdateStateMu.Unlock()
+		return result, nil
 	}
 	state.LastAttempt = now
 	if err := writeSignedUpdateState(options.StateFile, state); err != nil {
+		signedUpdateStateMu.Unlock()
 		return SignedUpdateResult{}, err
 	}
+	signedUpdateStateMu.Unlock()
 	result := SignedUpdateResult{
 		Status:      SignedUpdateCheckFailed,
 		CheckedAt:   now,

@@ -130,9 +130,18 @@ func (a *Adapter) Init() {
 		a.mu.Unlock()
 		return
 	}
+	before := a.mutedLocked()
 	a.opened = true
 	host := a.host
+	after := a.mutedLocked()
+	var cbs []func(bool)
+	if before != after {
+		cbs = a.muteSubs.mark(after)
+	}
 	a.mu.Unlock()
+	for _, f := range cbs {
+		f(after)
+	}
 	if host == nil {
 		return
 	}

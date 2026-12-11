@@ -170,3 +170,26 @@ func serviceMethodNames(binding ServiceBinding) []string {
 	}
 	return names
 }
+
+func TestBindReturnedBindingMutationDoesNotCorruptUnbind(t *testing.T) {
+	app, sent := newServiceTestApp()
+	binding, err := app.Bind("prefs", &desktopTestService{})
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	// Corrupt the returned metadata: the stored binding must not move.
+	for i := range binding.Methods {
+		binding.Methods[i].Method = "bogus.method"
+	}
+	if err := app.Unbind("prefs"); err != nil {
+		t.Fatalf("Unbind: %v", err)
+	}
+	if len(app.ServiceBindings()) != 0 {
+		t.Fatalf("bindings after unbind = %+v, want none", app.ServiceBindings())
+	}
+	dispatchServiceRequest(t, app, `{"op":"req","id":"after","method":"gosx.desktop.service.prefs.ping"}`)
+	env := lastEnvelope(t, sent)
+	if env.Error == nil || env.Error.Code != bridge.CodeNotFound {
+		t.Fatalf("dispatch after unbind = %+v %+v, want CodeNotFound", env, env.Error)
+	}
+}

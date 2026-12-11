@@ -91,6 +91,11 @@ type CanvasHostReceiver struct {
 	// (rather than only inside the canvas.stepFn) so HasLoop() and
 	// RunFrames() have a single source of truth for the active state.
 	loop vm.Value
+	// loopStarted reports whether the current loop has produced its
+	// first (zero-delta) frame. It persists across RunFrames calls so
+	// successive single-frame ticks advance time instead of each
+	// restarting at zero; startLoop and Dispose reset it.
+	loopStarted bool
 }
 
 // NewCanvasHostReceiver wraps machine + canvas as a vm.HostReceiver
@@ -178,6 +183,7 @@ func (r *CanvasHostReceiver) startLoop(args []vm.Value) (vm.Value, error) {
 
 	r.mu.Lock()
 	r.loop = cv
+	r.loopStarted = false
 	r.mu.Unlock()
 	machine := r.vm
 	step := func(dt float64) {
@@ -207,6 +213,7 @@ func (r *CanvasHostReceiver) HasLoop() bool {
 func (r *CanvasHostReceiver) Dispose() {
 	r.mu.Lock()
 	r.loop = vm.Value{}
+	r.loopStarted = false
 	r.mu.Unlock()
 	if r.canvas != nil {
 		// SetStepFn is the existing exported seam on Canvas that
@@ -222,11 +229,12 @@ func (r *CanvasHostReceiver) Dispose() {
 // browser to schedule rAF callbacks). Returns immediately if no loop
 // is active.
 //
-// Each frame's dt is the elapsed time since the previous RunFrames
-// invocation in the same call (frame 0 dt = 0, frame i dt =
-// frameDuration for i > 0). This matches the canvas_js.go contract
-// where TickFrame computes dt = ts - lastTS and the first frame
-// records 0.
+// Each frame's dt is the elapsed time in milliseconds since the
+// previous frame of the same installed loop, matching the
+// Canvas.StartLoop contract: the first frame of a loop reports 0 and
+// later frames report frameDuration. Timing persists across calls so
+// the browser's one-frame-per-animation-tick cadence still advances; replacing
+// or disposing the loop resets it.
 //
 // On WASM, the production rAF path drives invocations directly via
 // canvas.TickFrame; this method is not used in the browser.
@@ -240,18 +248,25 @@ func (r *CanvasHostReceiver) RunFrames(n int) {
 	r.mu.Lock()
 	loop := r.loop
 	active := vm.IsClosure(loop)
+	started := r.loopStarted
 	r.mu.Unlock()
 	if !active {
 		return
 	}
-	const frameDuration = 1.0 / 60.0 // seconds (~16.67ms at 60fps)
+	const frameDuration = 1000.0 / 60.0 // milliseconds (~16.67ms at 60fps)
 	for i := 0; i < n; i++ {
 		dt := frameDuration
-		if i == 0 {
+		if !started {
 			dt = 0
+			started = true
 		}
 		r.vm.InvokeClosure(loop, []vm.Value{vm.FloatVal(dt)})
 	}
+	r.mu.Lock()
+	if vm.IsClosure(r.loop) {
+		r.loopStarted = true
+	}
+	r.mu.Unlock()
 }
 
 // dispatchCanvasMethod handles non-StartLoop calls against the

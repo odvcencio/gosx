@@ -91,25 +91,34 @@ type windowsApp struct {
 	// Fullscreen events and public toggles can arrive on different goroutines,
 	// so their source state and saved window state use fullscreenMu. Min/max
 	// dimensions remain protected by mu.
-	fullscreenMu     sync.Mutex
-	fullscreen       fullscreenState
-	fullscreenManual bool
-	fullscreenHTML   bool
-	minWidth         int32
-	minHeight        int32
-	maxWidth         int32
-	maxHeight        int32
+	fullscreenMu sync.Mutex
+	// fullscreenTransitionMu serializes whole fullscreen transitions.
+	// It is separate from fullscreenMu: the state snapshot is
+	// published under fullscreenMu and released before any Win32
+	// call that can synchronously deliver WM_SIZE/WM_MOVE, whose
+	// handlers re-enter through WindowPlacement (fullscreenMu).
+	fullscreenTransitionMu sync.Mutex
+	fullscreen             fullscreenState
+	fullscreenManual       bool
+	fullscreenHTML         bool
+	minWidth               int32
+	minHeight              int32
+	maxWidth               int32
+	maxHeight              int32
 
 	// Native UI integration owned by the UI thread. The maps are guarded
 	// by mu because public App methods may install menus before Run.
-	pendingMenuBar      *Menu
-	menuBar             uintptr
-	contextMenus        map[uintptr]uintptr
-	pendingTray         *TrayOptions
-	focusTracker        focusStateTracker
-	tray                *windowsTray
-	nextNativeCommandID uint16
-	menuActions         map[uint16]func()
+	pendingMenuBar        *Menu
+	menuBar               uintptr
+	menuBarCommandIDs     []uint16
+	contextMenus          map[uintptr]uintptr
+	contextMenuCommandIDs map[uintptr][]uint16
+	freeCommandIDs        []uint16
+	pendingTray           *TrayOptions
+	focusTracker          focusStateTracker
+	tray                  *windowsTray
+	nextNativeCommandID   uint16
+	menuActions           map[uint16]func()
 }
 
 func newPlatformApp(options Options) (platformApp, error) {
@@ -1031,14 +1040,22 @@ func (a *windowsApp) setFullscreenSource(html, enabled bool) error {
 	if hwnd == 0 {
 		return fmt.Errorf("%w: fullscreen requires a live window", ErrInvalidOptions)
 	}
+	a.fullscreenTransitionMu.Lock()
+	defer a.fullscreenTransitionMu.Unlock()
 	a.fullscreenMu.Lock()
-	defer a.fullscreenMu.Unlock()
 	if html {
 		a.fullscreenHTML = enabled
 	} else {
 		a.fullscreenManual = enabled
 	}
-	return applyFullscreen(hwnd, &a.fullscreen, a.fullscreenManual || a.fullscreenHTML)
+	// Publish the new placement snapshot under fullscreenMu, then
+	// release it before the Win32 calls in perform: SetWindowPos can
+	// synchronously deliver WM_SIZE/WM_MOVE on this thread, and those
+	// handlers call WindowPlacement, which takes fullscreenMu.
+	transition := prepareFullscreenTransition(hwnd, &a.fullscreen, a.fullscreenManual || a.fullscreenHTML)
+	a.fullscreenMu.Unlock()
+	performFullscreenTransition(hwnd, transition)
+	return nil
 }
 
 // SetMinSize configures the minimum resize dimensions the window enforces
@@ -1089,6 +1106,16 @@ func (a *windowsApp) applyMinMaxTo(info *mINMAXINFO) {
 	if maxH > 0 {
 		info.ptMaxTrackSize.Y = maxH
 	}
+}
+
+// webMessageSourceAllowed reports whether a message from source may
+// reach the bridge: the source origin must be the origin of the
+// document the host loaded (Options.URL / host HTML).
+func (a *windowsApp) webMessageSourceAllowed(source string) bool {
+	a.mu.Lock()
+	options := a.options
+	a.mu.Unlock()
+	return webMessageSourceAllowed(options, source)
 }
 
 // onWebMessage dispatches an incoming JS→Go message to the user callback

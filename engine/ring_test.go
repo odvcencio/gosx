@@ -224,3 +224,51 @@ func TestRingRejectsUnalignedBacking(t *testing.T) {
 		t.Fatal("InitRing accepted an unaligned buffer")
 	}
 }
+
+// TestRingByteSwappedConcurrentProducerConsumer exercises the
+// big-endian (byte-swapped) cursor path on any host by flipping the
+// native-order flag: concurrent producer/consumer must still deliver
+// ordered payloads race-free, and header words must land in the
+// little-endian wire format.
+func TestRingByteSwappedConcurrentProducerConsumer(t *testing.T) {
+	restore := nativeLittleEndian
+	nativeLittleEndian = false
+	defer func() { nativeLittleEndian = restore }()
+
+	const records = 5000
+	ring, err := NewRing(8, 4)
+	if err != nil {
+		t.Fatalf("NewRing: %v", err)
+	}
+	// Header words written at init are little-endian on the wire.
+	if got := binary.LittleEndian.Uint32(ring.buf[RingWordMagic*4:]); got != RingMagic {
+		t.Fatalf("wire magic = %#x, want %#x", got, RingMagic)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := uint32(1); i <= records; {
+			if ring.PushWords([]uint32{i, ^i, i * 3, 7}) {
+				i++
+			}
+		}
+	}()
+	dst := make([]uint32, 4)
+	for want := uint32(1); want <= records; {
+		if !ring.PopWords(dst) {
+			continue
+		}
+		if dst[0] != want || dst[1] != ^want || dst[2] != want*3 || dst[3] != 7 {
+			t.Fatalf("record %d read as %v: torn or reordered", want, dst)
+		}
+		want++
+	}
+	<-done
+	if !ring.IsEmpty() {
+		t.Fatalf("ring not empty after drain: len=%d", ring.Len())
+	}
+	// Both cursors wrap to the same value after a full drain cycle.
+	if h := ring.Header(); h.Head != h.Tail {
+		t.Fatalf("head = %d, tail = %d after drain", h.Head, h.Tail)
+	}
+}
