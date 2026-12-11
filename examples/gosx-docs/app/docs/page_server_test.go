@@ -115,3 +115,34 @@ func TestDocsSearchResultDataExposesEvidence(t *testing.T) {
 		t.Fatalf("result data = %#v", results)
 	}
 }
+
+func TestDemoSearchRequiresEveryTerm(t *testing.T) {
+	for query, slug := range map[string]string{
+		"  smoke SELENA ": "eulerian", "Eos cloth": "deformable", "": "", "smoke no-such-feature": "",
+	} {
+		got := matchingDemos(query)
+		if slug == "" {
+			if len(got) != 0 {
+				t.Errorf("query %q should not match any demos", query)
+			}
+		} else if len(got) != 1 || got[0].Slug != slug || got[0].PosterPath == "" {
+			t.Errorf("query %q should match just %s with a poster", query, slug)
+		}
+	}
+}
+
+func TestSearchIncludesGuideAndDemoLinks(t *testing.T) {
+	router := guideRouter(t)
+	for q, want := range map[string][]string{
+		"smoke":                       {"1 guide and 1 demo", `href="/demos/eulerian"`, `href="/docs/guides/smoke"`},
+		"missing-nonexistent-keyword": {"No guides or demos match", `href="#browse"`},
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/docs?q="+q, nil))
+		for _, token := range want {
+			if !strings.Contains(response.Body.String(), token) {
+				t.Errorf("search %q missing %q", q, token)
+			}
+		}
+	}
+}

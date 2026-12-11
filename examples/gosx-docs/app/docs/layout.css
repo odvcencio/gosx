@@ -9,9 +9,9 @@
 
 .docs-grid {
   display: grid;
-  grid-template-columns: minmax(15rem, 18rem) minmax(0, 1fr);
-  gap: var(--space-xl);
-  max-width: 72rem;
+  grid-template-columns: 14rem minmax(0, 1fr) 12rem;
+  gap: clamp(1.5rem, 3vw, 3rem);
+  max-width: 83rem;
   margin: 0 auto;
   padding: var(--space-xl) var(--space-lg);
   padding-top: calc(var(--space-xl) + 4rem);
@@ -21,7 +21,12 @@
    Persistent guide rail
    ------------------------------------------------------------ */
 
+.docs-grid > .docs-content { grid-area: 1 / 2; }
+.docs-outline { grid-area: 1 / 3; }
+.docs-outline-toggle { display: none; }
+.docs-outline,
 .docs-rail {
+  align-self: start;
   position: sticky;
   top: calc(4rem + var(--space-md));
   max-height: calc(100vh - 6rem);
@@ -140,9 +145,8 @@
 .docs-page-toc {
   display: grid;
   gap: 0;
-  margin-top: var(--space-lg);
-  padding-top: var(--space-md);
-  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  padding-inline-start: .85rem;
 }
 
 .docs-page-toc > p {
@@ -156,7 +160,9 @@
 
 .toc-link {
   display: block;
-  padding: var(--space-xs) 0 var(--space-xs) var(--space-sm);
+  padding: .4rem 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
   color: var(--text-muted);
   border-left: 1px solid transparent;
   font-size: var(--text-small);
@@ -308,13 +314,9 @@
 }
 
 .docs-header {
-	margin-bottom: var(--space-sm);
-	padding-bottom: var(--space-xs);
+	margin-bottom: 1.25rem;
+  padding-bottom: .6rem;
   border-bottom: 1px solid var(--border);
-}
-
-.docs-header__eyebrow {
-  margin: 0 0 var(--space-sm);
 }
 
 .docs-header__title {
@@ -329,22 +331,6 @@
   color: var(--text-secondary);
   line-height: var(--lh-prose);
   margin: 0 0 var(--space-sm) 0;
-}
-
-.docs-header__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-}
-
-.docs-tag {
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-  color: var(--text-muted);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 0.15em 0.5em;
-  border-radius: 0.25em;
 }
 
 /* Live proof link: guides whose capability a catalog demo exercises point
@@ -734,11 +720,6 @@
    ------------------------------------------------------------ */
 
 @media (max-width: 767px) {
-  .docs-header__eyebrow,
-  .docs-header__tags {
-    display: none;
-  }
-
   .docs-guide-navigation {
     display: none;
   }
@@ -805,9 +786,7 @@
     max-width: 65%;
   }
 
-  .docs-page-toc {
-    display: none;
-  }
+
 
   .doc-scene {
     grid-template-columns: 1fr;
@@ -861,4 +840,104 @@
     padding-top: var(--space-md);
   }
 
+}
+
+.docs-content,
+.docs-content :is(h2, h3, section)[id] {
+  scroll-margin-top: calc(var(--site-nav-offset, 4rem) + 1rem);
+}
+
+.docs-content { overflow-wrap: anywhere; }
+.docs-content :is(pre, table) { max-width: 100%; overflow-x: auto; }
+.docs-content table { display: block; }
+.docs-content :is(h2, h3, section):target { border-color: var(--accent); }
+.docs-content :is(h2, h3):target,
+.docs-content section:target > h2:first-child { color: var(--accent); }
+
+.docs-header__title { letter-spacing: -.045em; text-wrap: balance; }
+.docs-content .docs-header__description { margin-bottom: .5rem; max-width: 66ch; }
+.docs-rail, .docs-outline { overscroll-behavior: contain; }
+.docs-guide-group h2, .docs-page-toc > p {
+  font-family: var(--font-body);
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.docs-guide-link { line-height: 1.4; padding-block: .45rem; }
+.docs-return, .toc-top {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  font-size: .875rem;
+  text-decoration: none;
+}
+
+@media (max-width: 70rem) {
+  .docs-grid { grid-template-columns: 13rem minmax(0, 1fr); gap: 1.25rem; }
+  .docs-grid > .docs-content { grid-area: 2 / 2; }
+  .docs-rail { grid-row: 1 / 3; }
+  .docs-outline {
+    grid-area: 1 / 2;
+    position: static;
+    max-height: none;
+    padding: 0;
+    overflow: visible;
+  }
+  .docs-outline-toggle { display: inline-block; }
+  .docs-outline .docs-guide-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    padding: .6rem .9rem;
+    border-radius: .4rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: .94rem;
+    cursor: pointer;
+  }
+  .docs-outline-toggle:focus-visible + label { outline: 2px solid var(--accent); }
+  .docs-page-toc, .docs-page-toc > p { display: none; }
+  .docs-outline-toggle:checked ~ .docs-page-toc { display: grid; }
+  .docs-guide-summary::after { content: '+'; color: var(--accent); }
+  input:checked + .docs-guide-summary::after { content: '−'; }
+  .docs-page-toc { margin-top: .75rem; }
+  .toc-link, .docs-guide-link { display: flex; align-items: center; min-height: 44px; }
+}
+
+@media (max-width: 767px) {
+  .docs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; padding-inline: 1rem; }
+  .docs-grid > .docs-content { grid-area: 2 / 1 / auto / -1; }
+  .docs-rail { grid-area: 1 / 1; padding: 0; margin: 0; border: 0; }
+  .docs-guide-summary, .docs-outline .docs-guide-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .3rem;
+    padding: .55rem .65rem;
+    min-height: 44px;
+    border-radius: .4rem;
+    font-size: .875rem;
+    line-height: 1.25;
+    font-weight: 600;
+  }
+  .docs-rail:has(:checked) .docs-guide-navigation,
+  .docs-outline:has(:checked) .docs-page-toc {
+    width: calc(200% + .75rem);
+    max-height: 48svh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .docs-outline:has(:checked) .docs-page-toc { margin-left: calc(-100% - .75rem); }
+  .docs-grid:has(.docs-guide-toggle:checked) .docs-outline:has(:checked) .docs-page-toc {
+    width: 100%;
+    margin-left: 0;
+  }
+  .docs-grid:has(.docs-outline-toggle:checked) .docs-rail:has(:checked) .docs-guide-navigation { width: 100%; }
+  .docs-footer__link { max-width: none; flex-basis: 100%; }
+  .docs-footer__source code { white-space: normal; }
 }

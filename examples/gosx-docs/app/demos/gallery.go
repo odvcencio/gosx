@@ -7,6 +7,8 @@ import (
 
 	beaconDemo "m31labs.dev/gosx/examples/gosx-docs/app/demos/beacon"
 	checkersDemo "m31labs.dev/gosx/examples/gosx-docs/app/demos/checkers"
+	deformableDemo "m31labs.dev/gosx/examples/gosx-docs/app/demos/deformable"
+	eulerianDemo "m31labs.dev/gosx/examples/gosx-docs/app/demos/eulerian"
 	htmlSurfaceDemo "m31labs.dev/gosx/examples/gosx-docs/app/demos/html-surface"
 	orreryDemo "m31labs.dev/gosx/examples/gosx-docs/app/demos/orrery"
 	scene3dDemo "m31labs.dev/gosx/examples/gosx-docs/app/demos/scene3d"
@@ -16,6 +18,8 @@ import (
 )
 
 var demoSummaries = map[string]string{
+	"eulerian":      "Paint smoke into a rising plume and change the crosswind.",
+	"deformable":    "Orbit a moving collider and compare cloth, gel and shell behavior.",
 	"showreel":      "Orbit a compact Physical PBR sculpture assembled from typed Go scene data.",
 	"checkers":      "Play a two-seat Chinese Checkers match with Go-checked moves, Selena optics, and CPU turns.",
 	"beacon":        "Walk a volcanic shoreline with physical sky, SSR ocean, and volumetric haze, then sail from the jetty.",
@@ -35,6 +39,8 @@ var demoSummaries = map[string]string{
 // demoShows is the one-line "what this shows" on every gallery card. It names
 // the capability, not the interaction (demoSummaries covers the interaction).
 var demoShows = map[string]string{
+	"eulerian":      "A Go fluid solver feeds a Selena density texture in Scene3D.",
+	"deformable":    "WebGPU simulates soft bodies with two served Eos NeDO checkpoints.",
 	"showreel":      "Typed Go scene data becomes a Physical PBR, post-processed 3D scene with no asset files.",
 	"checkers":      "A hub that owns the turn order, with Go-checked rules, Selena materials, bounded CPU search, and replay.",
 	"beacon":        "One Go program generates terrain, physical sky, volumetric haze, and SSR/planar open ocean.",
@@ -54,6 +60,8 @@ var demoShows = map[string]string{
 // demoDocPages names the site doc page that teaches each demo's subject. A
 // test checks every href against the docs catalog.
 var demoDocPages = map[string]string{
+	"eulerian":      "/docs/guides/smoke",
+	"deformable":    "/docs/guides/deformables",
 	"showreel":      "/docs/scene3d",
 	"checkers":      "/docs/hubs",
 	"beacon":        "/docs/scene3d",
@@ -71,6 +79,8 @@ var demoDocPages = map[string]string{
 }
 
 var demoGroups = map[string]string{
+	"eulerian":      "Live systems",
+	"deformable":    "Scenes and materials",
 	"showreel":      "Scenes and materials",
 	"scene3d":       "Scenes and materials",
 	"html-surface":  "Scenes and materials",
@@ -88,6 +98,16 @@ var demoGroups = map[string]string{
 }
 
 var demoSources = map[string][]string{
+	"eulerian": {
+		"examples/gosx-docs/app/demos/eulerian/flow.go",
+		"examples/gosx-docs/app/demos/eulerian/dye.sel",
+		"examples/gosx-docs/app/demos/eulerian/density-stream.ts",
+		"examples/gosx-docs/cmd/smoke-worker/main.go",
+	},
+	"deformable": {
+		"examples/gosx-docs/app/demos/deformable/scene.go",
+		"examples/gosx-docs/app/demos/deformable/page.server.go",
+	},
 	"showreel": {
 		"examples/gosx-docs/app/demos/showreel.go",
 		"examples/gosx-docs/app/demos/showreel/page.gsx",
@@ -420,6 +440,13 @@ func GroupedGalleryDemos(demos []DemoDefinition) []DemoGroup {
 
 func scenePropsForDemo(slug string) (scene.Props, bool) {
 	switch slug {
+	case "deformable":
+		props := deformableDemo.SceneConfigForOptions(deformableDemo.DemoOptions{}).Scene
+		props.RequiredCapabilities = scene.RequireWebGPU()
+		return props, true
+	case "eulerian":
+		props, err := eulerianDemo.SmokeScene()
+		return props, err == nil
 	case "showreel":
 		return DemoShowreelProgram(), true
 	case "checkers":

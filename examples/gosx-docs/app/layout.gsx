@@ -10,10 +10,17 @@ func Layout() Node {
 				<a href="/demos" data-gosx-link="true" class="pill-link">Demos</a>
 				<form class="nav-search" action="/docs" method="get" role="search">
 					<label class="visually-hidden" for="site-search">Search documentation</label>
-					<input id="site-search" name="q" type="search" placeholder="Search docs" autocomplete="off" />
+					<input
+						id="site-search"
+						name="q"
+						maxlength="80"
+						type="search"
+						placeholder="Search docs"
+						autocomplete="off"
+					 />
 					<button type="submit">Search</button>
 				</form>
-				<a href="https://github.com/odvcencio/gosx" rel="noopener" class="pill-link">GitHub</a>
+				<a href="https://github.com/odvcencio/gosx" rel="noopener" class="pill-link pill-github">GitHub</a>
 				<a
 					href="/api/site"
 					class="pill-version"
@@ -43,10 +50,11 @@ func Layout() Node {
 					autofocus
 				>Close</button>
 				<form class="overlay-search" action="/docs" method="get" role="search">
-					<label for="overlay-site-search">Search all guides</label>
+					<label for="overlay-site-search">Search guides and demos</label>
 					<div>
 						<input
 							id="overlay-site-search"
+							maxlength="80"
 							name="q"
 							type="search"
 							placeholder="Components, routing, Scene3D…"
@@ -61,7 +69,7 @@ func Layout() Node {
 						<a href="/docs" data-gosx-native="true" class="nav-link">All documentation</a>
 						<a href="/docs/getting-started" data-gosx-native="true" class="nav-link">Getting started</a>
 						<a href="/docs/components" data-gosx-native="true" class="nav-link">Components</a>
-						<a href="/docs/typed-live" data-gosx-native="true" class="nav-link">Typed component proof</a>
+						<a href="/docs/typed-live" data-gosx-native="true" class="nav-link">Typed components</a>
 					</div>
 					<div class="nav-group">
 						<span class="nav-group__label">See it work</span>
@@ -69,6 +77,7 @@ func Layout() Node {
 						<a href="/demos/playground" data-gosx-native="true" class="nav-link">Compiler playground</a>
 						<a href="/demos/collab" data-gosx-native="true" class="nav-link">Realtime collaboration</a>
 						<a href="/demos/beacon" data-gosx-native="true" class="nav-link">Scene3D world</a>
+						<a href="/demos/eulerian" data-gosx-native="true" class="nav-link">Smoke simulation</a>
 					</div>
 					<div class="nav-group">
 						<span class="nav-group__label">Project</span>
@@ -91,29 +100,26 @@ func Layout() Node {
 				<div class="site-footer__brand">
 					<span class="site-footer__logo chrome-text">GoSX</span>
 					<span class="site-footer__tagline">
-						GoSX runs this documentation site and its demos.
+						Built with GoSX.
 					</span>
 				</div>
 				<div class="site-footer__links" aria-label="Project links">
 					<a href="/docs" data-gosx-link="true" class="site-footer__link">Documentation</a>
+					<a href="/docs/getting-started" data-gosx-link="true" class="site-footer__link">Getting started</a>
 					<a href="/demos" data-gosx-link="true" class="site-footer__link">Live demos</a>
 					<a href="https://github.com/odvcencio/gosx" class="site-footer__link" rel="noopener">Source</a>
 				</div>
 				<div class="site-footer__build">
 					<a href="/api/site" class="site-footer__version">
-						Running GoSX
+						GoSX
 						{site.frameworkVersion}
-						from revision
+						·
 						{site.revision}
 					</a>
 					<small>
 						Built at
 						{site.builtAt}
-						· Build details are available at /api/site.
 					</small>
-					<p>
-						The source, build version, revision, and build time are published with the site response.
-					</p>
 				</div>
 			</div>
 		</footer>

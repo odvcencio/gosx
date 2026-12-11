@@ -15,8 +15,7 @@ func Layout() Node {
 					<label for="docs-guide-toggle" class="docs-guide-summary">Guide index</label>
 					<nav class="docs-guide-navigation" aria-label="All documentation guides">
 						<a href="/docs" data-gosx-link="true" class={docsIndexClassName} aria-current={docsIndexCurrent}>
-							<span>Search &amp; guide index</span>
-							<small>All documentation</small>
+							<span>All guides</span>
 						</a>
 						<Each of={docsNavigation} as="section">
 							<section class="docs-guide-group" aria-label={section.title}>
@@ -32,23 +31,27 @@ func Layout() Node {
 							</section>
 						</Each>
 					</nav>
+				</aside>
+				<aside class="docs-outline" aria-label="Page outline">
+					<input
+						type="checkbox"
+						id="docs-outline-toggle"
+						class="docs-outline-toggle visually-hidden"
+						aria-label="Show page outline"
+					 />
+					<label for="docs-outline-toggle" class="docs-guide-summary">On this page</label>
 					<nav id="toc" class="docs-page-toc" aria-label="On this page">
 						<p>On this page</p>
 						<Each of={data.toc} as="entry">
 							<a href={entry.href} class="toc-link">{entry.label}</a>
 						</Each>
+						<a class="toc-top" href="#docs-content">Back to top ↑</a>
 					</nav>
 				</aside>
 				<article id="docs-content" class="docs-content prose" tabindex="-1">
 					<header class="docs-header">
-						<p class="docs-header__eyebrow kicker">GoSX Docs</p>
 						<h1 class="docs-header__title">{data.title}</h1>
 						<p class="docs-header__description">{data.description}</p>
-						<div class="docs-header__tags">
-							<Each of={data.tags} as="tag">
-								<span class="docs-tag">{tag}</span>
-							</Each>
-						</div>
 						<If cond={docsLiveDemo != nil}>
 							<a class="docs-header__live" href={docsLiveDemo.href} data-gosx-link="true">
 								<span class="docs-header__live-kicker">See it live</span>
@@ -59,6 +62,7 @@ func Layout() Node {
 					</header>
 					<Slot />
 					<footer class="docs-footer">
+						<a class="docs-return" href="#docs-content">Back to top ↑</a>
 						<If cond={docsSourceURL != nil}>
 							<a href={docsSourceURL} rel="noopener" class="docs-footer__source">
 								<span>Page source</span>

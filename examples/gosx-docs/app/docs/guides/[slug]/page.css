@@ -2,7 +2,7 @@
   max-width: var(--measure-prose);
 }
 
-.docs-guide-body pre {
+.docs-guide-body pre:not(.code-block, .code-sample__gutter) {
   padding: var(--space-md);
   overflow-x: auto;
   background: var(--code-bg);
@@ -50,7 +50,7 @@
 }
 
 @media (max-width: 767px) {
-  .docs-guide-body pre {
+  .docs-guide-body pre:not(.code-block, .code-sample__gutter) {
     margin-inline: calc(var(--space-sm) * -1);
     padding: var(--space-sm);
     border-radius: 0;

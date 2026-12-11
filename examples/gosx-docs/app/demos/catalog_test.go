@@ -16,8 +16,8 @@ import (
 )
 
 func TestDemoCatalogContracts(t *testing.T) {
-	if len(Demos()) != 14 {
-		t.Fatalf("Demos() length = %d, want 14", len(Demos()))
+	if len(Demos()) != 16 {
+		t.Fatalf("Demos() length = %d, want 16", len(Demos()))
 	}
 	if _, ok := FindDemo("showreel"); !ok {
 		t.Fatal("the showreel route must have catalog metadata for the dock and details panel")
@@ -338,9 +338,9 @@ func TestDemoLayoutDirectLoadsRenderCurrentProofMetadata(t *testing.T) {
 			}
 			visit(doc)
 
-			if want.Slug == "beacon" {
+			if want.Slug == "beacon" || want.Slug == "deformable" || want.Slug == "eulerian" {
 				if shellSlug != want.Slug || len(currentHrefs) != 0 || title != "" || !strings.Contains(rendered, "<main>") {
-					t.Fatal("full-window Beach must retain its content without hidden dock or details")
+					t.Fatal("full-window demo must retain its content without hidden dock or details")
 				}
 				return
 			}

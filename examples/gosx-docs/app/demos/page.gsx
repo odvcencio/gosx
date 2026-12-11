@@ -3,26 +3,21 @@ package docs
 func Page() Node {
 	return <section class="demos-gallery" aria-labelledby="demos-gallery-title">
 		<header class="demos-gallery__header">
-			<p class="demos-gallery__eyebrow">GoSX v0.61.0 · Interactive showcase</p>
-			<h1 id="demos-gallery-title">Explore what you can build.</h1>
-			<p>
-				Every demo on this site is below, with what it shows, the capabilities it covers, the doc page that teaches it, and its source. Open one to try it.
-			</p>
-			<ul class="demos-gallery__highlights" aria-label="Showcase highlights">
-				<li>{data.total + " live studies"}</li>
-				<li>WebGPU · WebGL2 parity</li>
-				<li>Elio ComputeGraph + Selena Surface v2</li>
-				<li>Go-authored · zero demo JS</li>
-			</ul>
+			<h1 id="demos-gallery-title">Live demos</h1>
+			<p>Try {data.total} examples. Each one links to its guide, source files and supported renderers.</p>
+			<nav class="gallery-topics" aria-label="Demo topics">
+				<Each of={data.groups} as="group">
+					<a href={"#demo-group-" + group.ID}>{group.Title}</a>
+				</Each>
+			</nav>
 		</header>
 		<section class="demos-gallery__featured" aria-labelledby="demos-featured-title">
 			<div class="demos-gallery__section-heading">
 				<div>
-					<p class="demos-gallery__eyebrow">Featured</p>
-					<h2 id="demos-featured-title">Start here.</h2>
+					<h2 id="demos-featured-title">Featured demo</h2>
 				</div>
 				<p>
-					Try the flagship study and follow its source into GoSX.
+					Drag across the pool to send ripples through the light.
 				</p>
 			</div>
 			<div class="demos-gallery__featured-list">
@@ -99,7 +94,6 @@ func Page() Node {
 			<section class="demos-gallery__group" aria-labelledby={"demo-group-" + group.ID}>
 				<header class="demos-gallery__section-heading">
 					<div>
-						<p class="demos-gallery__eyebrow">Browse by topic</p>
 						<h2 id={"demo-group-" + group.ID}>{group.Title}</h2>
 					</div>
 					<p>{group.Description}</p>
