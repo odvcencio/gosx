@@ -119,7 +119,7 @@ func Page() Node {
 						<dl class="showcase-metrics">
 							<div><dt>Players</dt><dd>{data.arena.PlayerCount} ({data.arena.ActiveMaskHex})</dd></div>
 							<div><dt>Simulated ticks</dt><dd>{data.arena.Ticks}</dd></div>
-							<div><dt>Rollback test</dt><dd>tick {data.arena.RollbackAtTick} (-{data.arena.RollbackDepth})</dd></div>
+							<div><dt>Rollback test</dt><dd>{data.arena.RollbackLabel}</dd></div>
 							<div><dt>Replay bytes</dt><dd>{data.arena.ReplayBytes} B</dd></div>
 							<div><dt>Final state hash</dt><dd>{data.arena.FinalHashHex}</dd></div>
 							<div><dt>Zero divergence</dt><dd>{data.arena.ZeroDivergence ? "verified" : "mismatch"}</dd></div>

@@ -1,7 +1,12 @@
 package deformable
 
 func Page() Node {
-	return <section class="deformable-demo" data-deformable-model={data.model} aria-labelledby="deformable-title">
+	return <section
+		class="deformable-demo"
+		data-gosx-scene3d-control-scope
+		data-deformable-model={data.model}
+		aria-labelledby="deformable-title"
+	>
 		<header class="deformable-head">
 			<div>
 				<h1 id="deformable-title">Scene3D Deformables</h1>
@@ -15,12 +20,34 @@ func Page() Node {
 			</Each>
 		</nav>
 		<div class="deformable-workspace">
-			<div class="deformable-viewport">
-				<Scene3D id="eos-deformable-scene" {...data.scene} />
+			<div>
+				<div class="deformable-viewport">
+					<Scene3D id="eos-deformable-scene" {...data.scene} />
+					<p class="deformable-loading" role="status">Preparing the WebGPU simulation…</p>
+				</div>
+				<div class="demo-orbit" role="group" aria-label="Camera controls">
+					<button type="button" data-gosx-scene3d-orbit="left" aria-label="Orbit left">←</button>
+					<button type="button" data-gosx-scene3d-orbit="right" aria-label="Orbit right">→</button>
+					<button type="button" data-gosx-scene3d-orbit="zoom-out" aria-label="Zoom out">−</button>
+					<button type="button" data-gosx-scene3d-orbit="zoom-in" aria-label="Zoom in">+</button>
+					<button type="button" data-gosx-scene3d-orbit="reset">Reset view</button>
+				</div>
 			</div>
 			<aside class="deformable-controls" aria-label="Simulation controls">
 				<h2>{data.title}</h2>
 				<p>{data.summary}</p>
+				<h3>Surface</h3>
+				<nav class="deformable-nav" aria-label="Surface">
+					<Each of={data.surfaces} as="choice">
+						<a href={choice.Href} aria-current={choice.Current ? "true" : nil}>{choice.Label}</a>
+					</Each>
+				</nav>
+				<h3>Lighting</h3>
+				<nav class="deformable-nav" aria-label="Lighting">
+					<Each of={data.lights} as="choice">
+						<a href={choice.Href} aria-current={choice.Current ? "true" : nil}>{choice.Label}</a>
+					</Each>
+				</nav>
 				<h3>Eos checkpoint</h3>
 				<nav class="deformable-nav" aria-label="Eos checkpoint">
 					<Each of={data.models} as="choice">

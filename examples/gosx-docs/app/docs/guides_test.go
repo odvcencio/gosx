@@ -135,3 +135,19 @@ func TestGuideAnchorFollowsGitHubRules(t *testing.T) {
 		}
 	}
 }
+
+func TestGuideCodeSamplesAreCopyableAndEscapeSource(t *testing.T) {
+	input := `<pre><code class="language-html">&lt;script&gt;alert(1)&lt;/script&gt; &amp;amp;</code></pre>`
+	got := guideCodeSamples(input)
+	if !strings.Contains(got, "data-gosx-copy-button") || strings.Contains(got, "<script>") {
+		t.Fatalf("unsafe or missing code sample: %s", got)
+	}
+	text := html.UnescapeString(guideTag.ReplaceAllString(got, ""))
+	if !strings.Contains(text, "<script>alert(1)</script> &amp;") {
+		t.Fatalf("code sample text changed: %q", text)
+	}
+	nested := "<pre><code><b>nested</b></code></pre>"
+	if guideCodeSamples(nested) != nested {
+		t.Fatal("code containing markup must be left alone")
+	}
+}

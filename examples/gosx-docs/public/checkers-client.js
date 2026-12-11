@@ -9,6 +9,9 @@
   var state = null;
   var revision = -1;
   var visualMatchRevision = -1;
+  var lastSceneMount = null;
+  var sceneMountObserver = null;
+  var commandRevisions = typeof WeakMap === "function" ? new WeakMap() : null;
   var activeAnim = null;
   var reduceMotionQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
@@ -39,6 +42,13 @@
     document.addEventListener("gosx:hub:event", onHubEvent);
     document.addEventListener("gosx:scene3d:input", onSceneInput);
     document.addEventListener("gosx:navigate", teardown, { once: true });
+    // A snapshot can arrive before the Scene3D mount exists; watch for the
+    // mount to appear so the latest board is applied without waiting for
+    // the next hub update.
+    if (typeof MutationObserver === "function") {
+      sceneMountObserver = new MutationObserver(function () { syncScene(); });
+      sceneMountObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-gosx-scene3d-mounted"] });
+    }
   }
 
   function syncMaterialFromURL() {
@@ -92,7 +102,20 @@
 
   function onHubEvent(event) {
     var detail = event.detail;
-    if (!detail || detail.hubName !== HUB_NAME || detail.event !== STATE_EVENT) return;
+    if (!detail || detail.hubName !== HUB_NAME) return;
+    if (detail.event === "__connection") {
+      // A (re)connected hub may be a restarted server whose revision
+      // sequence starts over; reset the baselines so its join snapshot is
+      // not filtered out as stale.
+      if (detail.data && detail.data.state === "open") {
+        revision = -1;
+        visualMatchRevision = -1;
+        lastSceneMount = null;
+        stopMoveAnimation(false);
+      }
+      return;
+    }
+    if (detail.event !== STATE_EVENT) return;
     if (!detail.data || Number(detail.data.revision) <= revision) return;
     revision = Number(detail.data.revision);
     state = detail.data;
@@ -136,7 +159,18 @@
   }
 
   function dispatchScene(sceneMount, commands) {
-    sceneMount.dispatchEvent(new CustomEvent("gosx:scene3d:commands", { detail: { revision: state.revision, commands: commands } }));
+    // Scene3D accepts only strictly increasing command revisions per mount,
+    // so animation frames for one snapshot need their own counter instead
+    // of reusing the hub snapshot revision.
+    var next = 1;
+    if (commandRevisions) {
+      next = (commandRevisions.get(sceneMount) || 0) + 1;
+      commandRevisions.set(sceneMount, next);
+    } else {
+      next = (sceneMount.__checkersCommandRevision || 0) + 1;
+      sceneMount.__checkersCommandRevision = next;
+    }
+    sceneMount.dispatchEvent(new CustomEvent("gosx:scene3d:commands", { detail: { revision: next, commands: commands } }));
   }
 
   function stopMoveAnimation(applyFinal) {
@@ -149,7 +183,14 @@
 
   function syncScene() {
     var sceneMount = document.querySelector(".checkers-showcase__scene [data-gosx-scene3d-mounted]");
-    if (!sceneMount || !Array.isArray(state.sceneCommands)) return;
+    if (!state || !sceneMount || !Array.isArray(state.sceneCommands)) return;
+    if (sceneMount !== lastSceneMount) {
+      // A fresh mount starts from the server-rendered opening arrangement;
+      // reapply the current board even if its revision was already shown
+      // on a previous mount element.
+      lastSceneMount = sceneMount;
+      visualMatchRevision = -1;
+    }
     var rev = Number(state.matchRevision);
     if (rev === visualMatchRevision) return;
     var previous = visualMatchRevision;
@@ -309,6 +350,7 @@
 
   function teardown() {
     stopMoveAnimation(false);
+    if (sceneMountObserver) { sceneMountObserver.disconnect(); sceneMountObserver = null; }
     document.removeEventListener("gosx:hub:event", onHubEvent);
     document.removeEventListener("gosx:scene3d:input", onSceneInput);
     if (board) board.removeEventListener("click", onBoardClick);

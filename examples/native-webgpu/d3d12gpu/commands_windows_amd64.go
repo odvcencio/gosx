@@ -29,18 +29,18 @@ func (q *queue) WriteTextureLevel(dst gpu.Texture, mipLevel int, data []byte, by
 
 func (q *queue) WriteTextureLevelLayer(dst gpu.Texture, level, layer int, data []byte, bytesPerRow, rowsPerImage, width, height int) {
 	tex := dst.(*texture)
-	blockSize, ok := textureFormat(tex.Format()).BlockCopySizeAspect(gputypes.TextureAspectAll)
-	rowBytes := width * int(blockSize)
-	if !ok || width <= 0 || height <= 0 || bytesPerRow < rowBytes ||
-		rowsPerImage < height || len(data) < (height-1)*bytesPerRow+rowBytes {
+	blockSize, formatOK := textureFormat(tex.Format()).BlockCopySizeAspect(gputypes.TextureAspectAll)
+	// Validate the extent against the destination mip and compute the
+	// staging layout with checked arithmetic before slicing any buffer:
+	// an overflowing descriptor records ErrInvalidDesc here instead of
+	// panicking in the row-copy loop below.
+	rowBytes, pitch, stagingSize, ok := checkedTextureUploadLayout(
+		int(blockSize), tex.desc.Width, tex.desc.Height, max(1, tex.desc.DepthOrArrayLayers),
+		level, layer, bytesPerRow, rowsPerImage, width, height, len(data))
+	if !formatOK || !ok {
 		q.owner.record(fmt.Errorf("texture upload for %q: %w", tex.desc.Label, gpu.ErrInvalidDesc))
 		return
 	}
-	// GoGPU's staging belt can place an upload between D3D12's 512-byte
-	// footprint boundaries. Keep room for the resulting source X offset,
-	// otherwise its copy planner silently skips a row that no longer fits.
-	pitch := (rowBytes + 511 + 255) &^ 255
-	stagingSize := pitch * height
 	if cap(q.textureUpload) < stagingSize {
 		q.textureUpload = make([]byte, stagingSize)
 	}

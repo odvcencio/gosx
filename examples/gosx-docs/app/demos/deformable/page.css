@@ -4,6 +4,8 @@
   --text: #eaf2ef;
   --muted: #adc2c2;
   --accent: #c7ffca;
+  box-sizing: border-box;
+  inline-size: 100%;
   max-inline-size: 96rem;
   margin-inline: auto;
   padding: clamp(1rem, 3vw, 2.5rem);
@@ -85,4 +87,35 @@
 @media (max-width: 52rem) {
   .deformable-workspace { grid-template-columns: minmax(0, 1fr); }
   .deformable-viewport { block-size: clamp(21rem, 54vh, 33rem); }
+}
+.deformable-workspace > div { min-inline-size: 0; }
+.deformable-controls .deformable-nav a { padding-inline: .6rem; font-size: .875rem; }
+@media (min-width: 52.01rem) {
+  .deformable-workspace > div {
+    position: sticky;
+    inset-block-start: calc(var(--site-nav-offset) + 1rem);
+    align-self: start;
+  }
+}
+
+.deformable-viewport { position: relative; }
+#eos-deformable-scene {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+#eos-deformable-scene canvas { height: 100% !important; }
+.deformable-loading {
+  position: absolute;
+  inset: 50% 1rem auto;
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+  pointer-events: none;
+}
+#eos-deformable-scene[data-gosx-scene3d-mounted="true"] + .deformable-loading,
+#eos-deformable-scene:has([data-gosx-scene3d-unsupported]) + .deformable-loading,
+#eos-deformable-scene[data-gosx-scene3d-renderer="unsupported"] + .deformable-loading {
+  display: none;
 }

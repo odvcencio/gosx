@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"m31labs.dev/gosx/internal/httpcompress"
 )
 
 //go:embed client.html
@@ -85,7 +87,7 @@ func serveAsset(w http.ResponseWriter, r *http.Request, dir, name string) {
 	contentType := "application/javascript; charset=utf-8"
 	if name == "main.wasm" {
 		contentType = "application/wasm"
-		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if httpcompress.Accepts(strings.Join(r.Header.Values("Accept-Encoding"), ","), "gzip") {
 			if _, err := os.Stat(path + ".gz"); err == nil {
 				path += ".gz"
 				w.Header().Set("Content-Encoding", "gzip")

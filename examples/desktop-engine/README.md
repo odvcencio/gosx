@@ -18,7 +18,14 @@ Build the GoSX runtime assets once, from the repository root:
 
 ```sh
 go run ./cmd/gosx build-runtime build
+GOOS=js GOARCH=wasm go build -o build/engines/counter.wasm ./examples/desktop-engine
 ```
+
+The second build is the counter engine as a WASM worker module
+(`worker_js.go`), served at the manifest's `/engines/counter.wasm`. It is
+only fetched when the page actually runs the engine in a worker (a browser,
+or `-worker` on desktop); without it the native desktop engine needs no
+worker binary.
 
 Pass `-worker` to set `enginehost.Options.DisableNative` to `[]string{"*"}` and
 run the same engine in the page's WASM Worker instead of in the host process.

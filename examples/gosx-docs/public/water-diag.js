@@ -211,8 +211,12 @@
     // Long Animation Frames: splits a slow frame into script vs render vs the rest, so
     // a stall inside the browser's own pipeline is distinguishable from our JS.
     var loaf = { count: 0, maxMS: 0, scriptMS: 0, renderMS: 0 };
+    var loafObserver = null;
+    var disposed = false;
+    var rafID = 0;
+    var paintInterval = 0;
     try {
-      new PerformanceObserver(function (list) {
+      loafObserver = new PerformanceObserver(function (list) {
         list.getEntries().forEach(function (e) {
           loaf.count += 1;
           loaf.maxMS = Math.max(loaf.maxMS, e.duration || 0);
@@ -221,24 +225,26 @@
             loaf.scriptMS = Math.max(loaf.scriptMS, sc.duration || 0);
           });
         });
-      }).observe({ type: "long-animation-frame", buffered: true });
+      });
+      loafObserver.observe({ type: "long-animation-frame", buffered: true });
     } catch (_) {}
 
     function tick(now) {
+      if (disposed) return;
       if (last > 0) {
         times.push(now - last);
         if (times.length > 180) times.shift();
       }
       last = now;
       sampleCanvasSize(now);
-      requestAnimationFrame(tick);
+      rafID = requestAnimationFrame(tick);
     }
-    requestAnimationFrame(tick);
-    setInterval(paint, 500);
+    rafID = requestAnimationFrame(tick);
+    paintInterval = setInterval(paint, 500);
     paint();
 
     // One-shot copyable summary for pasting back.
-    window.waterDiagReport = function () {
+    var waterReport = function () {
       var canvas = mount.querySelector("canvas");
       var sorted = times.slice().sort(function (a, b) { return a - b; });
       var med = pct(sorted, 50);
@@ -285,5 +291,19 @@
       console.log(JSON.stringify(out, null, 1));
       return out;
     };
+    window.waterDiagReport = waterReport;
+
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (rafID) cancelAnimationFrame(rafID);
+      if (paintInterval) clearInterval(paintInterval);
+      if (loafObserver) loafObserver.disconnect();
+      if (window.waterDiagReport === waterReport) delete window.waterDiagReport;
+      delete window.__gosx_scene3d_webgpu_telemetry;
+      if (box.parentNode) box.parentNode.removeChild(box);
+      document.removeEventListener("gosx:navigate", dispose);
+    }
+    document.addEventListener("gosx:navigate", dispose, { once: true });
   });
 })();

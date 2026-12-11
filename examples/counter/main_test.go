@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"m31labs.dev/gosx/buildmanifest"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,4 +127,15 @@ func TestStandaloneSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("new runtime")
+}
+
+func TestNoscriptCounterAtIntLimits(t *testing.T) {
+	maxHTML := noscriptCounter(math.MaxInt)
+	if !strings.Contains(maxHTML, fmt.Sprintf(`href="/?count=%d"`, math.MaxInt-1)) || strings.Contains(maxHTML, fmt.Sprintf(`href="/?count=%d"`, math.MinInt)) {
+		t.Fatalf("at MaxInt: %s", maxHTML)
+	}
+	minHTML := noscriptCounter(math.MinInt)
+	if !strings.Contains(minHTML, fmt.Sprintf(`href="/?count=%d"`, math.MinInt+1)) || strings.Contains(minHTML, fmt.Sprintf(`href="/?count=%d"`, math.MaxInt)) {
+		t.Fatalf("at MinInt: %s", minHTML)
+	}
 }

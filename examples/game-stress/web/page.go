@@ -99,6 +99,52 @@ func ParseRun(q map[string][]string) Run {
 	return r
 }
 
+// pageCache retains rendered pages keyed by their parsed Run (so queries
+// that differ only in ignored fields share an entry), bounded in total bytes
+// with oldest-first eviction.
+type pageCache struct {
+	mu       sync.Mutex
+	maxBytes int
+	bytes    int
+	entries  map[Run][]byte
+	order    []Run
+}
+
+func newPageCache(maxBytes int) *pageCache {
+	return &pageCache{maxBytes: maxBytes, entries: map[Run][]byte{}}
+}
+
+func (c *pageCache) get(run Run) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	body, ok := c.entries[run]
+	return body, ok
+}
+
+func (c *pageCache) put(run Run, body []byte) {
+	if len(body) > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if old, ok := c.entries[run]; ok {
+		c.bytes -= len(old)
+	} else {
+		c.order = append(c.order, run)
+	}
+	c.entries[run] = body
+	c.bytes += len(body)
+	for c.bytes > c.maxBytes && len(c.order) > 0 {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		if oldest == run {
+			continue
+		}
+		c.bytes -= len(c.entries[oldest])
+		delete(c.entries, oldest)
+	}
+}
+
 // Handler serves the example.
 func Handler(opts Options) (http.Handler, error) {
 	if opts.RuntimeDir == "" && opts.RuntimeFile == nil {
@@ -112,22 +158,17 @@ func Handler(opts Options) (http.Handler, error) {
 	runner, fan := RunnerGLB(), FanGLB()
 	kernel := silentKernelWASM()
 	mux := http.NewServeMux()
-	var pageMu sync.Mutex
-	pages := map[string][]byte{}
+	pages := newPageCache(1 << 20)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
-		key := r.URL.RawQuery
-		pageMu.Lock()
-		body, ok := pages[key]
-		pageMu.Unlock()
+		run := ParseRun(r.URL.Query())
+		body, ok := pages.get(run)
 		if !ok {
-			body = []byte(Page(ParseRun(r.URL.Query()), opts.CicadaDir != ""))
-			pageMu.Lock()
-			pages[key] = body
-			pageMu.Unlock()
+			body = []byte(Page(run, opts.CicadaDir != ""))
+			pages.put(run, body)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

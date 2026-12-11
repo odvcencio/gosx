@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -177,4 +180,83 @@ func TestPageDeclaresTheWorkerEngineTheDesktopHostAnswers(t *testing.T) {
 		t.Fatalf("island program: %v %v", err, prog)
 	}
 	prog.Body.Close()
+}
+
+type gatingPublisher struct {
+	mu      sync.Mutex
+	counts  []int
+	entered chan struct{}
+	release chan struct{}
+	gated   bool
+}
+
+func (g *gatingPublisher) Set(signals map[string]any) error {
+	v := signals[viewSignal].(View)
+	if g.gated {
+		g.gated = false
+		close(g.entered)
+		<-g.release
+	}
+	g.mu.Lock()
+	g.counts = append(g.counts, v.Count)
+	g.mu.Unlock()
+	return nil
+}
+
+func TestCounterPublishNeverDeliversOlderAfterNewer(t *testing.T) {
+	pub := &gatingPublisher{entered: make(chan struct{}), release: make(chan struct{})}
+	c := NewCounter(pub, time.Hour)
+	defer c.Dispose()
+	pub.gated = true
+	done := make(chan struct{})
+	go func() { c.publish(); close(done) }()
+	<-pub.entered // tick snapshot (count 0) is inside Set, holding the lock
+	callDone := make(chan struct{})
+	go func() {
+		if _, err := c.Call("increment", IncArgs{By: 1}); err != nil {
+			t.Error(err)
+		}
+		close(callDone)
+	}()
+	time.Sleep(50 * time.Millisecond) // let the increment try to publish
+	close(pub.release)
+	<-done
+	<-callDone
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	for i := 1; i < len(pub.counts); i++ {
+		if pub.counts[i] < pub.counts[i-1] {
+			t.Fatalf("published counts went backwards: %v", pub.counts)
+		}
+	}
+	if pub.counts[len(pub.counts)-1] != 1 {
+		t.Fatalf("last published count = %d, counts %v", pub.counts[len(pub.counts)-1], pub.counts)
+	}
+}
+
+func TestHandlerServesCounterWorkerWASM(t *testing.T) {
+	root := t.TempDir()
+	wasmPath := filepath.Join(root, "build", "engines", "counter.wasm")
+	if err := os.MkdirAll(filepath.Dir(wasmPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
+	if err := os.WriteFile(wasmPath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := newHandler(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/engines/counter.wasm", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /engines/counter.wasm = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/wasm" {
+		t.Fatalf("Content-Type = %q, want application/wasm", ct)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), payload) {
+		t.Fatalf("body = %v, want the counter.wasm bytes", rec.Body.Bytes())
+	}
 }

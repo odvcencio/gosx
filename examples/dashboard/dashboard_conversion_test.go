@@ -170,3 +170,126 @@ func TestDashboardNewUserFormKeepsSelectedRoleAndLinksErrors(t *testing.T) {
 		t.Fatalf("resubmit: %d %s", result.Code, result.Body.String())
 	}
 }
+
+func TestDashboardCreateUserAppearsInUsersSearch(t *testing.T) {
+	router := route.NewRouter()
+	if err := router.AddDir("app", route.FileRoutesOptions{}); err != nil {
+		t.Fatalf("AddDir: %v", err)
+	}
+	routes, err := router.BuildChecked()
+	if err != nil {
+		t.Fatalf("BuildChecked: %v", err)
+	}
+	handler, err := dashboardSessionRoutes(routes)
+	if err != nil {
+		t.Fatalf("dashboardSessionRoutes: %v", err)
+	}
+
+	initial := httptest.NewRecorder()
+	handler.ServeHTTP(initial, httptest.NewRequest("GET", "http://dashboard.test/users/new", nil))
+	if initial.Code != http.StatusOK {
+		t.Fatalf("initial form: %d %s", initial.Code, initial.Body.String())
+	}
+	// The CSRF token is issued on the validation round-trip (see
+	// TestDashboardNewUserFormKeepsSelectedRoleAndLinksErrors): submit
+	// without a name first, then read the token off the re-rendered form.
+	values := url.Values{"email": {"ada.created@example.test"}, "role": {"editor"}}
+	post := httptest.NewRequest("POST", "http://dashboard.test/users/new/__actions/createUser", strings.NewReader(values.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.Header.Set("Origin", "http://dashboard.test")
+	for _, cookie := range initial.Result().Cookies() {
+		post.AddCookie(cookie)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, post)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("validation submit: %d %s", response.Code, response.Body.String())
+	}
+	get := httptest.NewRequest("GET", "http://dashboard.test/users/new", nil)
+	for _, cookie := range response.Result().Cookies() {
+		get.AddCookie(cookie)
+	}
+	formPage := httptest.NewRecorder()
+	handler.ServeHTTP(formPage, get)
+	if formPage.Code != http.StatusOK {
+		t.Fatalf("form after validation: %d %s", formPage.Code, formPage.Body.String())
+	}
+	token := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(formPage.Body.String())
+	if len(token) != 2 {
+		t.Fatal("validation form is missing a CSRF token")
+	}
+	values.Set("name", "Ada Created")
+	values.Set("csrf_token", token[1])
+	retry := httptest.NewRequest("POST", post.URL.String(), strings.NewReader(values.Encode()))
+	retry.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	retry.Header.Set("Origin", "http://dashboard.test")
+	cookies := formPage.Result().Cookies()
+	if len(cookies) == 0 {
+		cookies = response.Result().Cookies()
+	}
+	for _, cookie := range cookies {
+		retry.AddCookie(cookie)
+	}
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, retry)
+	if result.Code != http.StatusSeeOther || result.Header().Get("Location") != "/users" {
+		t.Fatalf("createUser: %d %s", result.Code, result.Body.String())
+	}
+
+	search := httptest.NewRequest("GET", "http://dashboard.test/users?q=ada.created%40example.test", nil)
+	for _, cookie := range result.Result().Cookies() {
+		search.AddCookie(cookie)
+	}
+	page := httptest.NewRecorder()
+	handler.ServeHTTP(page, search)
+	if page.Code != http.StatusOK {
+		t.Fatalf("search: %d %s", page.Code, page.Body.String())
+	}
+	body := page.Body.String()
+	if count := strings.Count(body, "<td>ada.created@example.test</td>"); count != 1 {
+		t.Fatalf("search found %d rows for the submitted email:\n%s", count, body)
+	}
+	for _, want := range []string{"Ada Created", "Editor"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("created row lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestDashboardUserBadge(t *testing.T) {
+	router := route.NewRouter()
+	if err := router.AddDir("app", route.FileRoutesOptions{}); err != nil {
+		t.Fatalf("AddDir: %v", err)
+	}
+	routes, err := router.BuildChecked()
+	if err != nil {
+		t.Fatalf("BuildChecked: %v", err)
+	}
+	handler, err := dashboardSessionRoutes(routes)
+	if err != nil {
+		t.Fatalf("dashboardSessionRoutes: %v", err)
+	}
+
+	page := httptest.NewRecorder()
+	handler.ServeHTTP(page, httptest.NewRequest("GET", "http://dashboard.test/users", nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("users: %d %s", page.Code, page.Body.String())
+	}
+	body := page.Body.String()
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"Alice Johnson", `<span class="badge badge-active">Active</span>`},
+		{"Carol Williams", `<span class="badge badge-inactive">Inactive</span>`},
+	} {
+		_, row, ok := strings.Cut(body, "<td>"+tc.name+"</td>")
+		if !ok {
+			t.Fatalf("user %q not found:\n%s", tc.name, body)
+		}
+		row, _, _ = strings.Cut(row, "</tr>")
+		if !strings.Contains(row, tc.want) {
+			t.Fatalf("user %q row missing badge %q: %q", tc.name, tc.want, row)
+		}
+	}
+}

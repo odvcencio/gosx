@@ -2,6 +2,7 @@ package livesim
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"m31labs.dev/gosx/sim"
@@ -324,4 +325,81 @@ func parseState(t *testing.T, g *game) stateSnapshot {
 		t.Fatalf("parseState: %v", err)
 	}
 	return s
+}
+
+func burstInput(x, y int) map[string]sim.Input {
+	data, _ := json.Marshal(map[string]any{"x": x, "y": y, "burst": true})
+	return map[string]sim.Input{"player-1": {Data: data}}
+}
+
+// TestSimSnapshotRestoreReplaysRandomSequence verifies rollback restores the
+// RNG state: replaying the same burst after a restore reproduces the first
+// run's circles exactly (IDs, radii, positions).
+func TestSimSnapshotRestoreReplaysRandomSequence(t *testing.T) {
+	g := newGame()
+	g.Tick(burstInput(400, 200))
+	first := parseState(t, g)
+	if len(first.Circles) == 0 {
+		t.Fatal("burst spawned no circles")
+	}
+
+	// Rewind to before the burst and replay it.
+	g2 := newGame()
+	snap := g2.Snapshot()
+	g2.Tick(burstInput(400, 200))
+	g2.Restore(snap)
+	g2.Tick(burstInput(400, 200))
+	replayed := parseState(t, g2)
+	if len(replayed.Circles) != len(first.Circles) {
+		t.Fatalf("replay spawned %d circles, first run %d", len(replayed.Circles), len(first.Circles))
+	}
+	for i := range first.Circles {
+		if replayed.Circles[i] != first.Circles[i] {
+			t.Fatalf("circle %d differs after restore: first %+v replay %+v", i, first.Circles[i], replayed.Circles[i])
+		}
+	}
+}
+
+// TestSimTickProcessesSimultaneousInputsInPlayerOrder verifies that when two
+// players click in the same tick, the lower player ID's circle always gets
+// the first ID (and first RNG draw), regardless of Go map iteration order.
+func TestSimTickProcessesSimultaneousInputsInPlayerOrder(t *testing.T) {
+	for run := 0; run < 25; run++ {
+		g := newGame()
+		a, _ := json.Marshal(map[string]int{"x": 150, "y": 100})
+		b, _ := json.Marshal(map[string]int{"x": 650, "y": 100})
+		g.Tick(map[string]sim.Input{
+			"player-b": {Data: b},
+			"player-a": {Data: a},
+		})
+		state := parseState(t, g)
+		if len(state.Circles) != 2 {
+			t.Fatalf("run %d: expected 2 circles, got %d", run, len(state.Circles))
+		}
+		first := state.Circles[0]
+		if first.ID != 1 || first.X < 100 || first.X > 200 {
+			t.Fatalf("run %d: first circle %+v is not player-a's spawn at x~150", run, first)
+		}
+	}
+}
+
+// TestSimCoincidentCirclesSeparate verifies that two circles spawned at the
+// same point in one tick are separated to at least the sum of their radii.
+func TestSimCoincidentCirclesSeparate(t *testing.T) {
+	g := newGame()
+	a, _ := json.Marshal(map[string]int{"x": 400, "y": 250})
+	g.Tick(map[string]sim.Input{
+		"player-a": {Data: a},
+		"player-b": {Data: a},
+	})
+	state := parseState(t, g)
+	if len(state.Circles) != 2 {
+		t.Fatalf("expected 2 circles, got %d", len(state.Circles))
+	}
+	c0, c1 := state.Circles[0], state.Circles[1]
+	dx, dy := c1.X-c0.X, c1.Y-c0.Y
+	dist := math.Sqrt(dx*dx + dy*dy)
+	if dist < c0.R+c1.R-1e-3 {
+		t.Fatalf("coincident circles distance %v < sum of radii %v (circles %+v %+v)", dist, c0.R+c1.R, c0, c1)
+	}
 }

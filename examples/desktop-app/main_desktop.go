@@ -186,31 +186,32 @@ func runHost(smoke bool) error {
 
 	// Start the engine while the window and WebView2 start. The sidecar
 	// has no console window and ends with this process, even after a crash.
-	engines := make(chan *sidecar.Process, 1)
-	go func() {
-		engine, err := sidecar.Start(context.Background(), sidecar.Options{
+	// Startup runs under a cancellable context: if the window closes before
+	// the engine is ready, finishStartup cancels the wait (sidecar.Start
+	// stops the child) and collects the outcome, so a late-ready engine is
+	// stopped instead of orphaned.
+	cancelStartup, started := beginStartup(context.Background(), func(ctx context.Context) (*sidecar.Process, error) {
+		return sidecar.Start(ctx, sidecar.Options{
 			Path:      self,
 			Args:      []string{"-serve"},
 			Output:    os.Stderr,
 			ReadyLine: regexp.MustCompile(`^` + regexp.QuoteMeta(readyPrefix) + `(http://\S+)`),
 		})
-		if err != nil {
-			_ = app.SetHTML(fmt.Sprintf("<body style='background:#10151c;color:#f88;padding:32px'>Engine failed: %v</body>", err))
-			return
-		}
-		engines <- engine
+	}, func(engine *sidecar.Process) {
 		// Navigate from a goroutine: GoSX runs it on the window thread.
 		_ = app.Navigate(engine.Ready())
 		if smoke {
-			time.Sleep(5 * time.Second)
-			_ = app.Close()
+			go func() {
+				time.Sleep(5 * time.Second)
+				_ = app.Close()
+			}()
 		}
-	}()
+	}, func(err error) {
+		_ = app.SetHTML(fmt.Sprintf("<body style='background:#10151c;color:#f88;padding:32px'>Engine failed: %v</body>", err))
+	})
 	runErr := app.Run()
-	select {
-	case engine := <-engines:
+	finishStartup(cancelStartup, started, func(engine *sidecar.Process) {
 		_ = engine.Stop(2 * time.Second)
-	default:
-	}
+	})
 	return runErr
 }

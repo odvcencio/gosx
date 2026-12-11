@@ -138,10 +138,12 @@ func Search(ctx context.Context, state *MatchState, opts SearchOptions) (Move, S
 	if tableSize <= 0 {
 		tableSize = 1 << 14
 	}
-	tableSize = nextPowerOfTwo(tableSize)
+	// Clamp before rounding up: nextPowerOfTwo shifts unboundedly, and for
+	// very large requests the shift overflows and never reaches the cap.
 	if tableSize > 1<<20 {
 		tableSize = 1 << 20
 	}
+	tableSize = nextPowerOfTwo(tableSize)
 	s := &searcher{ctx: ctx, deadline: opts.Deadline, root: state.Active, weights: weights, table: make([]ttEntry, tableSize)}
 	for ply := range s.moves {
 		s.moves[ply] = make([]Move, 0, 192)
@@ -327,13 +329,37 @@ func evaluateSeat(state *MatchState, seat Seat, w EvalWeights) int {
 		}
 	}
 	opponent := state.nextSeat(seat)
+	// Blocking counts opposing pieces whose forward exits this seat blocks:
+	// a piece counts once when a neighboring hole occupied by this seat lies
+	// on the opponent's shortest route to its destination camp. Counting
+	// adjacent opposing pairs instead would be symmetric between the two
+	// seats and cancel out of evaluate()'s seat-minus-opponent difference.
+	oppDest := OppositeCamp(int(opponent))
 	for h, p := range state.Board {
 		if p == 0 || state.Owner[p] != opponent {
 			continue
 		}
+		hole := Hole(h)
+		best := 99
+		for _, target := range Standard.Camps[oppDest] {
+			if d := cubeDistance(Standard.Coords[hole], Standard.Coords[target]); d < best {
+				best = d
+			}
+		}
 		for _, n := range Standard.Neighbors[h] {
-			if n != NoHole && state.Board[n] != 0 && state.Owner[state.Board[n]] == seat {
+			if n == NoHole || state.Board[n] == 0 || state.Owner[state.Board[n]] != seat {
+				continue
+			}
+			forward := false
+			for _, target := range Standard.Camps[oppDest] {
+				if cubeDistance(Standard.Coords[n], Standard.Coords[target]) < best {
+					forward = true
+					break
+				}
+			}
+			if forward {
 				blocking++
+				break
 			}
 		}
 	}

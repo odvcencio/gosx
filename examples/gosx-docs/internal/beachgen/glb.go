@@ -66,12 +66,16 @@ func writeGLB(mesh *geometry, material map[string]any, images []embeddedImage, s
 	}
 	positionBytes, positionScale, positionTranslation := encodePositions(mesh.positions)
 	positionView := bin.addView(positionBytes, 34962)
+	bin.views[positionView]["byteStride"] = positionStride
 	normalView := bin.addView(encodeNormals(mesh.normals), 34962)
+	bin.views[normalView]["byteStride"] = normalStride
 	uvView := bin.addView(encodeUVs(mesh.uvs), 34962)
+	bin.views[uvView]["byteStride"] = uvStride
 	indexView := bin.addView(encodeIndices(mesh.indices), 34963)
+	posMin, posMax := quantizedPositionExtrema(positionBytes, vertexCount)
 
 	accessors := []map[string]any{
-		{"bufferView": positionView, "componentType": 5122, "normalized": true, "count": vertexCount, "type": "VEC3"},
+		{"bufferView": positionView, "componentType": 5122, "normalized": true, "count": vertexCount, "type": "VEC3", "min": posMin, "max": posMax},
 		{"bufferView": normalView, "componentType": 5120, "normalized": true, "count": vertexCount, "type": "VEC3"},
 		{"bufferView": uvView, "componentType": 5121, "normalized": true, "count": vertexCount, "type": "VEC2"},
 		{"bufferView": indexView, "componentType": 5123, "count": len(mesh.indices), "type": "SCALAR"},
@@ -145,6 +149,35 @@ func writeGLB(mesh *geometry, material map[string]any, images []embeddedImage, s
 	return out.Bytes(), nil
 }
 
+// Vertex attribute strides in bytes. glTF requires the offset of every
+// vertex attribute element to be a multiple of its component size, so each
+// stream is padded to a component-aligned stride; tightly packed int16x3
+// (6 bytes) and byte streams would misalign every vertex after the first.
+const (
+	positionStride = 8 // int16x3 plus 2 pad bytes
+	normalStride   = 4 // int8x3 plus 1 pad byte
+	uvStride       = 4 // uint8x2 plus 2 pad bytes
+)
+
+// quantizedPositionExtrema returns the per-axis bounds of the encoded
+// normalized int16 positions, which glTF requires on the POSITION accessor.
+func quantizedPositionExtrema(data []byte, vertexCount int) ([]float64, []float64) {
+	low := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
+	high := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+	for v := 0; v < vertexCount; v++ {
+		for axis := 0; axis < 3; axis++ {
+			off := v*positionStride + axis*2
+			if off+2 > len(data) {
+				continue
+			}
+			value := float64(int16(binary.LittleEndian.Uint16(data[off:]))) / 32767
+			low[axis] = math.Min(low[axis], value)
+			high[axis] = math.Max(high[axis], value)
+		}
+	}
+	return low[:], high[:]
+}
+
 func encodePositions(values []float64) ([]byte, float64, []float64) {
 	low := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
 	high := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
@@ -161,31 +194,35 @@ func encodePositions(values []float64) ([]byte, float64, []float64) {
 	step := extent / 65534
 	scale := step * 32767
 	translation := []float64{low[0] + scale, low[1] + scale, low[2] + scale}
-	out := make([]byte, len(values)*2)
+	out := make([]byte, (len(values)/3)*positionStride)
 	for i := 0; i+2 < len(values); i += 3 {
 		for axis := 0; axis < 3; axis++ {
 			q := int(math.Round((values[i+axis] - low[axis]) / step))
 			q = int(clamp(float64(q), 0, 65534))
-			binary.LittleEndian.PutUint16(out[(i+axis)*2:], uint16(int16(q-32767)))
+			binary.LittleEndian.PutUint16(out[(i/3)*positionStride+axis*2:], uint16(int16(q-32767)))
 		}
 	}
 	return out, scale, translation
 }
 
 func encodeNormals(values []float64) []byte {
-	out := make([]byte, len(values))
-	for i, value := range values {
-		q := int(math.Round(clamp(value, -1, 1) * 127))
-		out[i] = byte(int8(q))
+	out := make([]byte, (len(values)/3)*normalStride)
+	for vertex := 0; vertex*3 < len(values); vertex++ {
+		for axis := 0; axis < 3; axis++ {
+			q := int(math.Round(clamp(values[vertex*3+axis], -1, 1) * 127))
+			out[vertex*normalStride+axis] = byte(int8(q))
+		}
 	}
 	return out
 }
 
 func encodeUVs(values []float64) []byte {
-	out := make([]byte, len(values))
-	for i, value := range values {
-		q := uint8(math.Round(clamp(value, 0, 1) * 255))
-		out[i] = q
+	out := make([]byte, (len(values)/2)*uvStride)
+	for vertex := 0; vertex*2 < len(values); vertex++ {
+		for axis := 0; axis < 2; axis++ {
+			q := uint8(math.Round(clamp(values[vertex*2+axis], 0, 1) * 255))
+			out[vertex*uvStride+axis] = q
+		}
 	}
 	return out
 }

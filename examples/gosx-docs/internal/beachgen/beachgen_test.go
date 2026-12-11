@@ -90,7 +90,9 @@ func TestGenerateAssets(t *testing.T) {
 		t.Errorf("terrain height at (0,-20) = %.4f, want below -2m", h)
 	}
 
-	for name, budget := range map[string]int{"beach-v2.glb": 560 << 10, "stacks-v2.glb": 450 << 10, "monolith-v2.glb": 20 << 10} {
+	// Budgets include the component-aligned vertex strides (8/4/4 bytes)
+	// glTF requires; tightly packed streams were smaller but misaligned.
+	for name, budget := range map[string]int{"beach-v2.glb": 640 << 10, "stacks-v2.glb": 560 << 10, "monolith-v2.glb": 20 << 10} {
 		if len(first[name]) > budget {
 			t.Errorf("%s is %d bytes, budget is %d", name, len(first[name]), budget)
 		}
@@ -214,7 +216,7 @@ func TestStackNormalUVsPreserveFullHeight(t *testing.T) {
 	// Samples above eight metres used to clamp to the same final texel.
 	// Their vertical separation must survive encoding and sampler tiling.
 	a, b := 40*49, 56*49
-	va, vb := float64(encoded[a*2+1])/255, float64(encoded[b*2+1])/255
+	va, vb := float64(encoded[a*uvStride+1])/255, float64(encoded[b*uvStride+1])/255
 	height := g.positions[b*3+1] - g.positions[a*3+1]
 	if got := (vb - va) * 9; math.Abs(got-height*3/8) > 9.0/255 {
 		t.Fatalf("normal map repeats %g times over %gm of rock", got, height)
@@ -521,5 +523,72 @@ func TestAlbedoIsJPEG(t *testing.T) {
 	}
 	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
 		t.Fatalf("albedo is %dx%d", b.Dx(), b.Dy())
+	}
+}
+
+func TestGLBVertexAccessorsAlignedStridedAndBounded(t *testing.T) {
+	mesh := &geometry{
+		positions: []float64{0, 0, 0, 10, 2, -4, -3, 8, 5},
+		normals:   []float64{0, 1, 0, 1, 0, 0, 0, 0, 1},
+		uvs:       []float64{0, 0, 1, 0, 0, 1},
+		indices:   []uint16{0, 1, 2},
+	}
+	terrain, err := writeGLB(mesh, solidMaterial([4]float64{1, 1, 1, 1}, 1, 0), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ship, err := writeShipGLB([]shipPart{{name: "hull", mesh: mesh, material: 0}}, []map[string]any{solidMaterial([4]float64{1, 1, 1, 1}, 1, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"terrain": terrain, "ship": ship} {
+		doc := mustParse(t, data)
+		var root struct {
+			Accessors []struct {
+				Min []float64 `json:"min"`
+				Max []float64 `json:"max"`
+			} `json:"accessors"`
+			BufferViews []struct {
+				ByteStride int `json:"byteStride"`
+			} `json:"bufferViews"`
+		}
+		if err := json.Unmarshal(glbJSON(t, data), &root); err != nil {
+			t.Fatal(err)
+		}
+		prim := doc.Meshes[0].Primitives[0]
+		wantStrides := map[string]int{"POSITION": positionStride, "NORMAL": normalStride, "TEXCOORD_0": uvStride}
+		for attr, want := range wantStrides {
+			accIdx := prim.Attributes[attr]
+			viewPtr := doc.Accessors[accIdx].BufferView
+			if viewPtr == nil || *viewPtr < 0 || *viewPtr >= len(root.BufferViews) {
+				t.Fatalf("%s %s: invalid bufferView %v", name, attr, viewPtr)
+			}
+			if got := root.BufferViews[*viewPtr].ByteStride; got != want {
+				t.Errorf("%s %s byteStride = %d, want %d", name, attr, got, want)
+			}
+		}
+		posAcc := prim.Attributes["POSITION"]
+		if len(root.Accessors[posAcc].Min) != 3 || len(root.Accessors[posAcc].Max) != 3 {
+			t.Fatalf("%s POSITION accessor missing min/max: %+v", name, root.Accessors[posAcc])
+		}
+		// Accessor bounds must match the extrema of the decoded samples.
+		positions, _, err := doc.ReadAccessor(posAcc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		low := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
+		high := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+		for i := 0; i+2 < len(positions); i += 3 {
+			for axis := 0; axis < 3; axis++ {
+				low[axis] = math.Min(low[axis], positions[i+axis])
+				high[axis] = math.Max(high[axis], positions[i+axis])
+			}
+		}
+		for axis := 0; axis < 3; axis++ {
+			if math.Abs(root.Accessors[posAcc].Min[axis]-low[axis]) > 1e-6 || math.Abs(root.Accessors[posAcc].Max[axis]-high[axis]) > 1e-6 {
+				t.Errorf("%s POSITION bounds axis %d = [%v, %v], decoded samples [%v, %v]",
+					name, axis, root.Accessors[posAcc].Min[axis], root.Accessors[posAcc].Max[axis], low[axis], high[axis])
+			}
+		}
 	}
 }

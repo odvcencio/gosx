@@ -8,18 +8,18 @@ func Page() Node {
 			<form method="post" action={actionPath("saveSettings")}>
 				<div class="form-group">
 					<label>Site Name</label>
-					<input type="text" name="siteName" value="GoSX Dashboard"></input>
+					<input type="text" name="siteName" value={data.SiteName}></input>
 				</div>
 				<div class="form-group">
 					<label>Theme</label>
 					<select name="theme">
-						<option value="light">Light</option>
-						<option value="dark">Dark</option>
+						<option value="light" selected={data.Theme == "light"}>Light</option>
+						<option value="dark" selected={data.Theme == "dark"}>Dark</option>
 					</select>
 				</div>
 				<div class="form-group">
 					<label>Items per page</label>
-					<input type="number" name="pageSize" value="25" min="10" max="100"></input>
+					<input type="number" name="pageSize" value={data.PageSize} min="10" max="100"></input>
 				</div>
 				<If cond={action.message != ""}>
 					<p class="form-status">{action.message}</p>

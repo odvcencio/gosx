@@ -18,8 +18,9 @@ import (
 // cmsMaxBlocks caps how many blocks a single publish request may submit.
 // Defense in depth only: the demo has no server-side reordering or removal,
 // and normal use (clicking the palette a reasonable number of times) never
-// approaches this, but a raw HTTP client could otherwise post an unbounded
-// block_count and force the server to loop arbitrarily.
+// approaches this. A submission above the cap is a validation error rather
+// than a silent truncation, which would lose content the publisher believes
+// was saved.
 const cmsMaxBlocks = 60
 
 // publishStore is an in-memory store for the last published CMS state.
@@ -41,13 +42,16 @@ func (s *publishStore) snapshot() ([]map[string]string, int, string) {
 	return cloneCMSBlocks(s.blocks), s.count, s.at.Format("15:04:05")
 }
 
-// save records a new publish event with the given block count.
-func (s *publishStore) save(blocks []map[string]string) {
+// save records a new publish event with the given blocks and returns the
+// count and timestamp recorded under the same lock acquisition, so a
+// concurrent publish cannot swap the receipt this caller reports.
+func (s *publishStore) save(blocks []map[string]string) (int, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.blocks = cloneCMSBlocks(blocks)
 	s.count = len(blocks)
 	s.at = time.Now()
+	return s.count, s.at.Format("15:04:05")
 }
 
 var (
@@ -97,8 +101,7 @@ func init() {
 						ctx.ValidationFailure("Fix the highlighted content before publishing.", fieldErrors)
 						return nil
 					}
-					cmsStore.save(blocks)
-					_, n, at := cmsStore.snapshot()
+					n, at := cmsStore.save(blocks)
 					return ctx.Success(
 						fmt.Sprintf("Published %d blocks", n),
 						map[string]any{
@@ -130,7 +133,8 @@ func cmsBlocksFromForm(values map[string]string) ([]map[string]string, map[strin
 		count = 0
 	}
 	if count > cmsMaxBlocks {
-		count = cmsMaxBlocks
+		errs["block_count"] = fmt.Sprintf("A document may contain at most %d blocks.", cmsMaxBlocks)
+		return nil, errs
 	}
 	if count == 0 {
 		errs["block_count"] = "Add at least one block before publishing."
@@ -143,7 +147,7 @@ func cmsBlocksFromForm(values map[string]string) ([]map[string]string, map[strin
 		if required && v == "" {
 			errs[field] = "Required"
 		}
-		if limit, ok := limits[role]; ok && len(v) > limit {
+		if limit, ok := limits[role]; ok && utf16UnitCount(v) > limit {
 			errs[field] = fmt.Sprintf("Must be %d characters or fewer", limit)
 		}
 		return v
@@ -170,6 +174,19 @@ func cmsBlocksFromForm(values map[string]string) ([]map[string]string, map[strin
 		}
 	}
 	return blocks, errs
+}
+
+// utf16UnitCount counts UTF-16 code units, matching the browser's
+// maxlength semantics: characters outside the BMP occupy a surrogate pair.
+func utf16UnitCount(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		if r > 0xffff {
+			n++
+		}
+	}
+	return n
 }
 
 // cmsSummarizeBlocks counts published blocks by kind, always reporting the

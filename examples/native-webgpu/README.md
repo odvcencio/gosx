@@ -70,11 +70,10 @@ branch pushes and manual runs. Set the repository variable
 `SCENE3D_WINDOWS_GPU_RUNNER` to the label of an interactive Windows x64 runner
 with a hardware D3D12 adapter and the WebView2 Evergreen runtime. The script
 builds the profiles and browser runtime from the checkout, verifies the
-pinned SDK loader, and retains the captures and logs. CI records
-measurements by default. Set
-`SCENE3D_WINDOWS_ENFORCE_BUDGETS=true` after checking the candidate limits
-below against repeated runs on the CI adapter. To record measurements
-locally, pass `-MeasureOnly` to the PowerShell script.
+pinned SDK loader, and retains the captures and logs. CI enforces the
+numeric budgets below by default. Set
+`SCENE3D_WINDOWS_ENFORCE_BUDGETS=false` in CI or pass `-MeasureOnly`
+locally to skip the numeric limits. Both modes check repeatability.
 
 | Fixture | Changed pixels at tolerance 2 | Mean channel delta | Shadow checks |
 | --- | ---: | ---: | --- |

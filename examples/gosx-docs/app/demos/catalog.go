@@ -83,6 +83,24 @@ var demoCatalog = []DemoDefinition{
 		Limitations: "Compilation is rate-limited and intentionally supports a focused demo-safe source subset.",
 	},
 	{
+		Slug: "eulerian", Title: "Smoke around a cylinder", Tag: "Interactive fluid simulation",
+		Promise: "Paint a streak of smoke into a rising plume and steer it around a cylinder.",
+		Lesson:  "GoSX runs the same projection solver on the server and in a private Go WebAssembly worker. Selena shades the density field in Scene3D.",
+		Accent:  "#ff9660", Facets: []string{"Scene3D", "Simulation", "Selena", "Hub"},
+		SourcePath: "examples/gosx-docs/app/demos/eulerian/flow.go", Packages: []string{"sim/fluid", "scene", "hub"},
+		Status: "live", RenderMode: "Scene3D with a streamed or local density texture",
+		Limitations: "The grid is planar. Painting starts a private simulation in this tab.",
+	},
+	{
+		Slug: "deformable", Title: "Cloth and soft bodies", Tag: "Eos NeDO",
+		Promise: "Compare six simulations under different lights, materials and solver budgets.",
+		Lesson:  "Scene3D uses Eos NeDO checkpoints to simulate deformable bodies and contact on WebGPU.",
+		Accent:  "#adb9ff", Facets: []string{"Scene3D", "Simulation", "Eos", "Physical PBR"},
+		SourcePath: "examples/gosx-docs/app/demos/deformable/scene.go", Packages: []string{"scene", "route"},
+		Status: "live", RenderMode: "Scene3D on WebGPU",
+		Limitations: "This simulation requires WebGPU. Changing a preset restarts the scene.",
+	},
+	{
 		Slug: "fluid", Title: "Velocity Field", Tag: "quantized server stream",
 		Promise: "Watch particles follow a server-computed 3D velocity field.",
 		Lesson:  "A GoSX hub streams compact six-bit field deltas while the client performs lightweight presentation.",
@@ -301,6 +319,13 @@ func RelatedGuides(demoSlug string) []docsapp.DocEntry {
 // demoNativeNavigation marks demos whose page-owned scripts require a fresh
 // document. These scripts are not managed runtime modules and do not replay
 // when enhanced navigation adopts their HTML.
+// DemoNativeNavigation reports whether a demo's page-owned scripts require
+// a fresh document (see demoNativeNavigation), for cross-package callers
+// such as the docs layout's live-demo link.
+func DemoNativeNavigation(slug string) any {
+	return demoNativeNavigation(slug)
+}
+
 func demoNativeNavigation(slug string) any {
 	switch slug {
 	case "checkers", "playground", "fluid", "livesim", "collab", "cms", "scene3d-bench":

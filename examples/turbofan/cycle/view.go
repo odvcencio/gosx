@@ -38,6 +38,7 @@ func Format(r Result, err error) Display {
 		"net-thrust": "—", "fuel-flow": "—", "tsfc": "—", "bypass-share": "—",
 		"fan-power": "—", "compressor-power": "—", "core-nozzle": "—", "bypass-nozzle": "—",
 		"core-area": "—", "bypass-area": "—", "residual": "—", "status": "",
+		"n1": "—", "n2": "—", "mapped-opr": "—", "mapped-bypass": "—",
 	}}
 	for _, s := range stationRows(r) {
 		row := StationRow{ID: s.id, Name: s.name, T: "—", P: "—", Flow: "—"}
